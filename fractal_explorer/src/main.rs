@@ -4,10 +4,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::Path;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::http::{StatusCode, header};
-use axum::response::{Html, IntoResponse};
+use axum::http::{StatusCode, Uri, header};
+use axum::response::IntoResponse;
 use axum::routing::get;
 use rust_embed::RustEmbed;
 
@@ -27,17 +26,13 @@ async fn main() -> std::io::Result<()> {
 
   // --- 2. Setup the Web Server ---
   let app = Router::new()
-    .route("/", get(index_handler))
-    // TODO: consider fallback
-    .route("/*file", get(static_handler))
     .route(
       "/ws/stream_fractal",
-      get(move |ws_upgrade: WebSocketUpgrade| {
-        // Clone handles for the specific connection
-        let stream_buffer = renderer.buffer.clone();
-        async move { ws_upgrade.on_upgrade(move |socket| stream_fractal(socket, stream_buffer)) }
+      get(move |ws_upgrade: WebSocketUpgrade| async move {
+        ws_upgrade.on_upgrade(move |socket| stream_fractal(socket, renderer.buffer))
       }),
-    );
+    )
+    .fallback(static_handler);
 
   let addr = "127.0.0.1:3000";
   let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -45,30 +40,24 @@ async fn main() -> std::io::Result<()> {
   axum::serve(listener, app).await
 }
 
-// --- Index Handler ---
-async fn index_handler() -> impl IntoResponse {
-  match Assets::get("index.html") {
-    Some(content) => Html(content.data).into_response(),
-    None => (StatusCode::NOT_FOUND, "index.html not found").into_response(),
-  }
-}
-
 // --- Static File Handler ---
-async fn static_handler(Path(path): Path<String>) -> impl IntoResponse {
+async fn static_handler(uri: Uri) -> impl IntoResponse {
+  let mut path = uri.path().trim_start_matches('/').to_string();
+  if path.is_empty() {
+    path = "index.html".to_string();
+  }
   match Assets::get(&path) {
-    Some(content) => {
-      let mime = get_mime_type(&path);
-      ([(header::CONTENT_TYPE, mime)], content.data.into_owned()).into_response()
-    }
+    Some(content) => ([(header::CONTENT_TYPE, mime_type(&path))], content.data.into_owned()).into_response(),
     None => (StatusCode::NOT_FOUND, format!("File '{path}' not found")).into_response(),
   }
 }
 
-fn get_mime_type(path: &str) -> &'static str {
+fn mime_type(path: &str) -> &'static str {
   let extension = path.rfind('.').map_or("", |idx| &path[idx + 1..]);
   match extension {
     "css" => "text/css",
     "js" => "text/javascript",
+    "html" => "text/html",
     _ => "application/octet-stream",
   }
 }
