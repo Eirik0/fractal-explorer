@@ -1,0 +1,18 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_size = 2
+indent_style = space
+insert_final_newline = true
+max_line_length = 127
+trim_trailing_whitespace = true
+
+[{Makefile,makefile,*.mk}]
+indent_size = 4
+indent_style = tab
+
+[*.{md,markdown}]
+# two trailing spaces indicates a line break
+trim_trailing_whitespace = false

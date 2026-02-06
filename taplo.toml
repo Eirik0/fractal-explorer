@@ -1,0 +1,16 @@
+include = [
+  "**/*.toml",
+]
+
+exclude = [
+  "**/__pycache__/**",
+  "**/.venv/**",
+  "**/dist/**",
+  "**/node_modules/**",
+  "**/target/**",
+]
+
+[formatting]
+column_width = 127
+align_comments = false
+array_auto_collapse = false

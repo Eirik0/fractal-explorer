@@ -1,0 +1,30 @@
+{
+  "recommendations": [
+    // general
+    "editorconfig.editorconfig",
+    "streetsidesoftware.code-spell-checker",
+    // css
+    "stylelint.vscode-stylelint",
+    // css, html, javascript, json, md, typescript, yaml
+    "esbenp.prettier-vscode",
+    // html
+    "htmlhint.vscode-htmlhint",
+    // javascript, typescript
+    "dbaeumer.vscode-eslint",
+    // markdown
+    "davidanson.vscode-markdownlint",
+    // makefile
+    "ms-vscode.makefile-tools",
+    // python
+    "charliermarsh.ruff",
+    "ms-python.python",
+    "ms-python.vscode-pylance",
+    // rust
+    "dustypomerleau.rust-syntax",
+    "rust-lang.rust-analyzer",
+    // toml
+    "tamasfe.even-better-toml",
+    // yaml
+    "github.vscode-github-actions"
+  ]
+}

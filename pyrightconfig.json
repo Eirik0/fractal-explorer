@@ -1,0 +1,8 @@
+{
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "strict",
+  "venvPath": ".",
+  "venv": ".venv",
+  "include": ["tools"],
+  "exclude": ["**/__pycache__", "**/.venv", "**/dist", "**/node_modules", "**/target"]
+}

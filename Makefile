@@ -1,0 +1,340 @@
+# --- Configuration for make ---
+
+# Suppress predefined rules
+MAKEFLAGS += --no-builtin-rules
+# Clear suffixes
+.SUFFIXES:
+
+# --- Helper functions ---
+
+# Return a list of subdirectories in $1 (removes trailing slashes)
+list_subdirs = $(patsubst %/,%,$(wildcard $1/*/))
+
+# Return all files matching $2 in $1 and all subdirectories
+_find_files = $(wildcard $1/$2) $(foreach d,$(call list_subdirs,$1),$(call _find_files,$d,$2))
+
+# Return all files matching $2 in $1 and all subdirectories (removes leading and trailing whitespace)
+find_files = $(strip $(call _find_files,$1,$2))
+
+# --- Files and Directories ---
+
+## node.js - npm
+
+NODE_MODULES_DIR := node_modules
+NODE_MANIFEST_FILES := \
+	package-lock.json \
+	package.json \
+
+TSCONFIG_FILE := tsconfig.base.json
+
+NODE_DEPENDENCIES_SENTINEL := $(NODE_MODULES_DIR)/.make.dependencies-installed
+
+## python - venv
+
+VENV_DIR := .venv
+
+SYSTEM_PYTHON := python3
+VENV_PYTHON := $(VENV_DIR)/bin/python
+VENV_PIP := $(VENV_DIR)/bin/pip
+ifeq ($(OS),Windows_NT)
+	SYSTEM_PYTHON := python
+	VENV_PYTHON := $(VENV_DIR)/Scripts/python.exe
+	VENV_PIP := $(VENV_DIR)/Scripts/pip.exe
+endif
+
+VENV_REQUIREMENTS_DEV_FILE := requirements-dev.txt
+
+VENV_PIP_SENTINEL := $(VENV_DIR)/.make.pip-updated
+VENV_REQUIREMENTS_SENTINEL := $(VENV_DIR)/.make.requirements-dev-installed
+
+## fractal_explorer
+
+SERVER_ROOT_DIR := fractal_explorer
+SERVER_SRC_DIR := $(SERVER_ROOT_DIR)/src
+SERVER_TARGET_DIR := target
+
+SERVER_DEBUG_BINARY_FILE := $(SERVER_TARGET_DIR)/debug/fractal_explorer
+SERVER_RELEASE_BINARY_FILE := $(SERVER_TARGET_DIR)/release/fractal_explorer
+ifeq ($(OS),Windows_NT)
+	SERVER_DEBUG_BINARY_FILE := $(SERVER_DEBUG_BINARY_FILE).exe
+	SERVER_RELEASE_BINARY_FILE := $(SERVER_RELEASE_BINARY_FILE).exe
+endif
+
+SERVER_SRC_FILES := $(call find_files,$(SERVER_SRC_DIR),*)
+
+SERVER_CARGO_MANIFEST_FILES := \
+	Cargo.lock \
+	Cargo.toml \
+	$(SERVER_ROOT_DIR)/Cargo.toml \
+
+## fractal-explorer-ui
+
+UI_ROOT_DIR := fractal-explorer-ui
+UI_NODE_MODULES_DIR := $(UI_ROOT_DIR)/node_modules
+
+UI_TSCONFIG_FILE := $(UI_ROOT_DIR)/tsconfig.json
+UI_BUILD_CONFIG_FILES := \
+	$(UI_ROOT_DIR)/vite.config.ts \
+	$(TSCONFIG_FILE) \
+	$(UI_TSCONFIG_FILE) \
+
+UI_SRC_DIR := $(UI_ROOT_DIR)/src
+UI_SRC_FILES := \
+	$(UI_ROOT_DIR)/index.html \
+	$(call find_files,$(UI_SRC_DIR),*) \
+
+UI_DIST_DIR := $(UI_ROOT_DIR)/dist
+UI_DIST_INDEX_FILE := $(UI_DIST_DIR)/index.html
+
+# --- Commands and Flags ---
+
+## General
+
+RM := rm -rf
+TOUCH := touch
+
+## Node.js - npm
+
+NPM_INSTALL := npm install
+NPX := npx
+TSC := $(NPX) tsc
+VITE := $(NPX) vite
+
+## Rust
+
+CARGO_BUILD := cargo build
+
+## Linting and Formatting
+
+CSPELL := $(NPX) cspell
+ESLINT := $(NPX) eslint
+HTMLHINT := $(NPX) htmlhint
+MARKDOWNLINT := $(NPX) markdownlint-cli2
+PRETTIER := $(NPX) prettier
+PYRIGHT := $(NPX) pyright
+STYLELINT := $(NPX) stylelint
+CLIPPY := cargo clippy
+RUST_FMT := cargo +nightly fmt
+TAPLO := taplo
+RUFF := $(VENV_PYTHON) -m ruff
+
+HTMLHINT_IGNORE_FLAG := --ignore "**/__pycache__/**,**/.venv/**,**/dist/**,**/node_modules/**,**/target/**"
+
+VERBOSE_FLAG := --verbose
+ESLINT_VERBOSE_FLAG := --debug
+PRETTIER_VERBOSE_FLAG := --log-level debug
+STYLELINT_VERBOSE_FLAG := --formatter verbose
+
+# --- Rules ---
+
+## General
+
+.DEFAULT_GOAL := help
+
+.PHONY: \
+	help \
+	clean \
+	clean-all \
+
+help:
+	@echo "Fractal Explorer Makefile"
+	@echo "========================="
+	@echo ""
+	@echo "Environment:"
+	@echo "  OS: $(OS)"
+	@echo "  Shell: $(SHELL)"
+	@echo ""
+	@echo "General:"
+	@echo "  clean                  - Remove build artifacts"
+	@echo "  clean-all              - Remove build artifacts and dependencies (node_modules, .venv)"
+	@echo ""
+	@echo "Server (Rust):"
+	@echo "  run-server-release     - Run server in release mode"
+	@echo "  run-server-dev         - Run server with HMR"
+	@echo ""
+	@echo "Checks & Linting:"
+	@echo "  check                  - Run all checks (format, types, lint, spelling)"
+	@echo "  fix                    - Auto-fix formatting and linting issues"
+
+clean-all: clean
+	$(RM) $(VENV_DIR)
+	$(RM) $(NODE_MODULES_DIR)
+	$(RM) $(UI_NODE_MODULES_DIR)
+
+clean:
+	cargo clean
+	$(TSC) -b $(UI_TSCONFIG_FILE) --clean
+	$(RM) $(UI_DIST_DIR)
+
+## Server
+
+.PHONY: \
+	run-server-release \
+	run-server-dev \
+	build-server-release \
+	build-server-dev \
+
+run-server-release: $(SERVER_RELEASE_BINARY_FILE) $(VENV_PYTHON)
+	$(VENV_PYTHON) -m tools.launcher.release
+
+run-server-dev: $(SERVER_DEBUG_BINARY_FILE) $(VENV_PYTHON)
+	$(VENV_PYTHON) -m tools.launcher.dev
+
+build-server-release: $(SERVER_RELEASE_BINARY_FILE)
+
+build-server-dev: $(SERVER_DEBUG_BINARY_FILE)
+
+$(SERVER_RELEASE_BINARY_FILE): $(UI_DIST_INDEX_FILE) $(SERVER_SRC_FILES) $(SERVER_CARGO_MANIFEST_FILES)
+	$(CARGO_BUILD) --release
+
+# Do not depend on the UI_DIST_INDEX_FILE in debug mode; instead, depend on vite to serve the files with HMR.
+$(SERVER_DEBUG_BINARY_FILE): $(SERVER_SRC_FILES) $(SERVER_CARGO_MANIFEST_FILES)
+	$(CARGO_BUILD)
+
+## UI
+
+$(UI_DIST_INDEX_FILE): $(NODE_DEPENDENCIES_SENTINEL) $(UI_SRC_FILES) $(UI_BUILD_CONFIG_FILES)
+	$(TSC) -b $(UI_TSCONFIG_FILE)
+	$(VITE) build $(UI_ROOT_DIR)
+
+## Development
+
+### Node modules
+
+$(NODE_DEPENDENCIES_SENTINEL): $(NODE_MANIFEST_FILES)
+	$(NPM_INSTALL)
+	$(TOUCH) $(NODE_DEPENDENCIES_SENTINEL)
+
+### Python venv
+
+$(VENV_REQUIREMENTS_SENTINEL): $(VENV_PIP_SENTINEL) $(VENV_REQUIREMENTS_DEV_FILE)
+	$(VENV_PIP) install -r $(VENV_REQUIREMENTS_DEV_FILE)
+	$(TOUCH) $(VENV_REQUIREMENTS_SENTINEL)
+
+$(VENV_PIP_SENTINEL): $(VENV_PYTHON)
+	$(VENV_PYTHON) -m pip install --upgrade pip
+	$(TOUCH) $(VENV_PIP_SENTINEL)
+
+$(VENV_PYTHON):
+	$(SYSTEM_PYTHON) -m venv $(VENV_DIR)
+
+### Checks and Fixes
+
+.PHONY: \
+	check \
+	check-format \
+	check-types \
+	check-lint \
+	fix \
+	fix-format \
+	fix-lint \
+	check-spelling \
+	check-format-prettier \
+	fix-format-prettier \
+	check-format-python \
+	fix-format-python \
+	check-format-rust \
+	fix-format-rust \
+	check-format-toml \
+	fix-format-toml \
+	check-types-python \
+	check-types-ts \
+	check-lint-css \
+	fix-lint-css \
+	check-lint-html \
+	check-lint-ts \
+	fix-lint-ts \
+	check-lint-markdown \
+	check-lint-python \
+	fix-lint-python \
+	check-lint-rust \
+	fix-lint-rust \
+	check-lint-toml \
+
+check: check-format check-types check-lint check-spelling
+
+check-format: check-format-prettier check-format-python check-format-rust check-format-toml
+
+check-types: check-types-python check-types-ts
+
+check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml
+
+fix: fix-format fix-lint
+
+fix-format: fix-format-prettier fix-format-python fix-format-rust fix-format-toml
+
+fix-lint: fix-lint-css fix-lint-ts fix-lint-python fix-lint-rust
+
+# Spelling
+
+check-spelling: $(NODE_DEPENDENCIES_SENTINEL)
+	$(CSPELL) "**"
+
+# Formatting
+
+check-format-prettier: $(NODE_DEPENDENCIES_SENTINEL)
+	$(PRETTIER) . --check $(PRETTIER_VERBOSE_FLAG)
+
+fix-format-prettier: $(NODE_DEPENDENCIES_SENTINEL)
+	$(PRETTIER) . --write $(PRETTIER_VERBOSE_FLAG)
+
+check-format-python: $(VENV_REQUIREMENTS_SENTINEL)
+	$(RUFF) format . --check $(VERBOSE_FLAG)
+
+fix-format-python: $(VENV_REQUIREMENTS_SENTINEL)
+	$(RUFF) format . $(VERBOSE_FLAG)
+
+check-format-rust:
+	$(RUST_FMT) -- --check $(VERBOSE_FLAG)
+
+fix-format-rust:
+	$(RUST_FMT) -- $(VERBOSE_FLAG)
+
+check-format-toml:
+	$(TAPLO) fmt --check $(VERBOSE_FLAG)
+
+fix-format-toml:
+	$(TAPLO) fmt $(VERBOSE_FLAG)
+
+# Types
+
+check-types-python: $(NODE_DEPENDENCIES_SENTINEL) $(VENV_REQUIREMENTS_SENTINEL)
+	$(PYRIGHT) . $(VERBOSE_FLAG)
+
+check-types-ts: $(NODE_DEPENDENCIES_SENTINEL)
+	$(TSC) -b $(UI_TSCONFIG_FILE) $(VERBOSE_FLAG)
+
+# Lint
+
+check-lint-css: $(NODE_DEPENDENCIES_SENTINEL)
+	$(STYLELINT) "**/*.css" --ignore-path .gitignore $(STYLELINT_VERBOSE_FLAG)
+
+fix-lint-css: $(NODE_DEPENDENCIES_SENTINEL)
+	$(STYLELINT) **/*.css --fix --ignore-path .gitignore $(STYLELINT_VERBOSE_FLAG)
+
+check-lint-html: $(NODE_DEPENDENCIES_SENTINEL)
+	$(HTMLHINT) "**/*.html" $(HTMLHINT_IGNORE_FLAG)
+
+check-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
+	$(ESLINT) . $(ESLINT_VERBOSE_FLAG)
+
+fix-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
+	$(ESLINT) . --fix $(ESLINT_VERBOSE_FLAG)
+
+check-lint-markdown: $(NODE_DEPENDENCIES_SENTINEL)
+	$(MARKDOWNLINT) "**/*.md"
+
+check-lint-python: $(VENV_REQUIREMENTS_SENTINEL)
+	$(RUFF) check . $(VERBOSE_FLAG)
+
+fix-lint-python: $(VENV_REQUIREMENTS_SENTINEL)
+	$(RUFF) check . --fix $(VERBOSE_FLAG)
+
+check-lint-rust:
+	$(CLIPPY) -- -D warnings
+
+fix-lint-rust:
+	$(CLIPPY) --fix
+
+check-lint-toml:
+	$(TAPLO) check $(VERBOSE_FLAG)

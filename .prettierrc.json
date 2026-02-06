@@ -1,0 +1,21 @@
+{
+  "arrowParens": "avoid",
+  "bracketSpacing": true,
+  "proseWrap": "always",
+  "semi": false,
+  "singleQuote": false,
+  "overrides": [
+    {
+      "files": [".htmlhintrc"],
+      "options": {
+        "parser": "json"
+      }
+    },
+    {
+      "files": ["*.jsonc"],
+      "options": {
+        "trailingComma": "none"
+      }
+    }
+  ]
+}

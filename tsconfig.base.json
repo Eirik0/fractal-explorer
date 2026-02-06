@@ -1,0 +1,44 @@
+{
+  // Reference: https://www.typescriptlang.org/tsconfig/
+  "compilerOptions": {
+    // Type Checking
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "exactOptionalPropertyTypes": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitAny": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "strict": true,
+    "strictNullChecks": true,
+    // Modules
+    "allowImportingTsExtensions": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noUncheckedSideEffectImports": true,
+    // Emit
+    "declaration": false,
+    "declarationMap": false,
+    "noEmit": true,
+    // JavaScript Support
+    "allowJs": true,
+    "checkJs": true,
+    // Interop Constraints
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    // Language and Environment
+    "moduleDetection": "force",
+    "target": "ESNext",
+    // Compiler Diagnostics
+    // Output Formatting
+    "noErrorTruncation": true,
+    "pretty": true,
+    // Completeness
+    "skipLibCheck": true
+  },
+  "exclude": ["**/__pycache__", "**/.venv", "**/dist", "**/node_modules", "**/target"]
+}

@@ -1,0 +1,20 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "words": [
+    "clippy",
+    "docstrings",
+    "eirik",
+    "htmlhint",
+    "ipynb",
+    "isort",
+    "pycache",
+    "rfind",
+    "specialchars",
+    "tagname",
+    "taplo",
+    "venv",
+    "vite"
+  ],
+  "useGitignore": true
+}

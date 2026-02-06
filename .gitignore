@@ -1,0 +1,18 @@
+# Python bytecode-compiled
+__pycache__/
+
+# Python virtual environment
+.venv/
+
+# Typescript build output
+dist/
+*.tsbuildinfo
+
+# Node.js dependencies
+node_modules/
+
+# Rust build output
+target/
+
+# Linting and formatting artifacts
+.ruff_cache
