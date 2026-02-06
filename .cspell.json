@@ -16,5 +16,8 @@
     "venv",
     "vite"
   ],
+  /* cSpell:disable */
+  "flagWords": ["teh"],
+  /* cSpell:enable */
   "useGitignore": true
 }

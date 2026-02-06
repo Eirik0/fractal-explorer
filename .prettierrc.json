@@ -1,6 +1,7 @@
 {
   "arrowParens": "avoid",
   "bracketSpacing": true,
+  "experimentalOperatorPosition": "start",
   "proseWrap": "always",
   "semi": false,
   "singleQuote": false,

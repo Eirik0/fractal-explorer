@@ -1,14 +1,12 @@
 edition = "2024"
 style_edition = "2024"
-unstable_features = true
 
 max_width = 127
 tab_spaces = 2
 
-imports_layout = "HorizontalVertical"
+# Unstable
+unstable_features = true
 
-# Merge imports from the same module into a single use statement
-imports_granularity = "Module"
-# Discard existing import groups, and create three groups for:
-# 1. std/core/alloc, 2. external crates, 3. self/super/crate
 group_imports = "StdExternalCrate"
+imports_granularity = "Module"
+imports_layout = "HorizontalVertical"
