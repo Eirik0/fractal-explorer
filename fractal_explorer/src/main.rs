@@ -1,6 +1,7 @@
 mod renderer;
 
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::Router;
@@ -18,25 +19,45 @@ use self::renderer::{ImageBuffer, Renderer};
 #[cfg_attr(debug_assertions, allow_missing = true)]
 struct Assets;
 
+struct AppState {
+  renderer: Renderer,
+  is_streaming: AtomicBool,
+}
+
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
-  // --- 1. Setup and start the Renderer ---
-  let renderer = Renderer::new();
-  renderer.render();
+  let app_state = Arc::new(AppState {
+    renderer: Renderer::new(),
+    is_streaming: AtomicBool::new(false),
+  });
 
-  // --- 2. Setup the Web Server ---
+  // TODO change when rendering begins
+  app_state.renderer.render();
+
   let app = Router::new()
     .route(
       "/ws/stream_fractal",
       get(move |ws_upgrade: WebSocketUpgrade| async move {
-        ws_upgrade.on_upgrade(move |socket| stream_fractal(socket, renderer.buffer))
+        println!("Connecting to /ws/stream_fractal ...");
+        if app_state.is_streaming.swap(true, Ordering::SeqCst) {
+          println!("Error: Only one client allowed");
+          return (StatusCode::SERVICE_UNAVAILABLE, "Only one client allowed").into_response();
+        }
+        ws_upgrade.on_upgrade(move |socket| async move {
+          println!("Beginning stream ...");
+          stream_fractal(socket, app_state.renderer.buffer.clone()).await;
+          println!("Disconnecting from /ws/stream_fractal");
+          app_state.is_streaming.store(false, Ordering::SeqCst);
+        })
       }),
     )
     .fallback(static_handler);
 
   let addr = "127.0.0.1:3000";
   let listener = tokio::net::TcpListener::bind(addr).await?;
+
   println!("Listening on http://{addr}");
+
   axum::serve(listener, app).await
 }
 
@@ -64,7 +85,7 @@ fn mime_type(path: &str) -> &'static str {
 
 // --- WebSocket Handler ---
 async fn stream_fractal(mut socket: WebSocket, buffer: ImageBuffer) {
-  // Poll at ~30 FPS (33ms)
+  // 30 fps
   let mut interval = tokio::time::interval(Duration::from_millis(33));
 
   loop {
