@@ -1,39 +1,46 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 // Image dimensions
 const WIDTH: usize = 800;
 const HEIGHT: usize = 600;
+const MAX_ITERATIONS: u32 = 100;
 
 // Shared state to hold the current image buffer.
 // We use RGBA, so 4 bytes per pixel.
 pub type ImageBuffer = Arc<Vec<AtomicU8>>;
 
+#[derive(Clone)]
 pub struct Renderer {
   pub buffer: ImageBuffer,
+  pub is_interrupted: Arc<AtomicBool>,
 }
 
 impl Renderer {
   pub fn new() -> Self {
-    let buffer = Arc::new((0..WIDTH * HEIGHT * 4).map(|_| AtomicU8::new(0)).collect());
-    Self { buffer }
+    Self {
+      buffer: Arc::new((0..WIDTH * HEIGHT * 4).map(|_| AtomicU8::new(0)).collect()),
+      is_interrupted: Arc::new(AtomicBool::new(false)),
+    }
   }
 
   pub fn render(&self) {
+    self.is_interrupted.store(false, Ordering::SeqCst);
     let buffer = self.buffer.clone();
+    let is_interrupted = self.is_interrupted.clone();
     std::thread::spawn(move || {
-      render_fractal_internal(buffer);
+      render_fractal(&buffer, &is_interrupted);
     });
+  }
+
+  pub fn interrupt(&self) {
+    self.is_interrupted.store(true, Ordering::SeqCst);
   }
 }
 
-// The internal rendering logic for the Mandelbrot fractal.
-fn render_fractal_internal(buffer: ImageBuffer) {
-  let max_iterations = 100;
-
-  // Infinite loop to restart rendering once finished (for demo purposes)
-  loop {
+fn render_fractal(buffer: &ImageBuffer, is_interrupted: &Arc<AtomicBool>) {
+  while !is_interrupted.load(Ordering::Relaxed) {
     // Reset buffer to black
     for pixel in buffer.iter() {
       pixel.store(0, Ordering::Relaxed);
@@ -41,32 +48,16 @@ fn render_fractal_internal(buffer: ImageBuffer) {
 
     // Render Row by Row
     for y in 0..HEIGHT {
+      if is_interrupted.load(Ordering::Relaxed) {
+        break;
+      }
       for x in 0..WIDTH {
         // Map pixel coordinate to complex plane
         let cx = (x as f64 / WIDTH as f64) * 3.5 - 2.5;
         let cy = (y as f64 / HEIGHT as f64) * 2.0 - 1.0;
 
-        let mut zx = 0.0;
-        let mut zy = 0.0;
-        let mut i = 0;
-
-        while zx * zx + zy * zy < 4.0 && i < max_iterations {
-          let temp = zx * zx - zy * zy + cx;
-          zy = 2.0 * zx * zy + cy;
-          zx = temp;
-          i += 1;
-        }
-
-        // Simple coloring logic
-        let (r, g, b) = if i == max_iterations {
-          (0, 0, 0)
-        } else {
-          // A simple RGB gradient function
-          let r = (i * 2) as u8;
-          let g = (i * 5) as u8;
-          let b = (i * 13) as u8;
-          (r, g, b)
-        };
+        let i = count_mandelbrot_iterations(cx, cy);
+        let (r, g, b) = get_color(i);
 
         // Update the shared buffer
         // 4 bytes per pixel: R, G, B, Alpha
@@ -82,6 +73,38 @@ fn render_fractal_internal(buffer: ImageBuffer) {
     }
 
     // Pause before restarting
-    std::thread::sleep(Duration::from_secs(2));
+    for _ in 0..40 {
+      if is_interrupted.load(Ordering::Relaxed) {
+        break;
+      }
+      std::thread::sleep(Duration::from_millis(50));
+    }
+  }
+}
+
+const fn count_mandelbrot_iterations(cx: f64, cy: f64) -> u32 {
+  let mut zx = cx;
+  let mut zy = cy;
+  let mut i = 0;
+
+  while zx * zx + zy * zy < 4.0 && i < MAX_ITERATIONS {
+    let temp = zx * zx - zy * zy + cx;
+    zy = 2.0 * zx * zy + cy;
+    zx = temp;
+    i += 1;
+  }
+
+  i
+}
+
+const fn get_color(i: u32) -> (u8, u8, u8) {
+  if i == MAX_ITERATIONS {
+    (0, 0, 0)
+  } else {
+    // A simple RGB gradient function
+    let r = (i * 2) as u8;
+    let g = (i * 5) as u8;
+    let b = (i * 13) as u8;
+    (r, g, b)
   }
 }

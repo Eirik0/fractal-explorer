@@ -31,9 +31,6 @@ async fn main() -> std::io::Result<()> {
     is_streaming: AtomicBool::new(false),
   });
 
-  // TODO change when rendering begins
-  app_state.renderer.render();
-
   let app = Router::new()
     .route(
       "/ws/stream_fractal",
@@ -45,7 +42,9 @@ async fn main() -> std::io::Result<()> {
         }
         ws_upgrade.on_upgrade(move |socket| async move {
           println!("Beginning stream ...");
+          app_state.renderer.render();
           stream_fractal(socket, app_state.renderer.buffer.clone()).await;
+          app_state.renderer.interrupt();
           println!("Disconnecting from /ws/stream_fractal");
           app_state.is_streaming.store(false, Ordering::SeqCst);
         })
