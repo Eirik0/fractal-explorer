@@ -5,13 +5,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use rust_embed::RustEmbed;
 
-use self::renderer::{ImageBuffer, Renderer};
+use self::renderer::Renderer;
 
 #[derive(RustEmbed)]
 #[folder = "../fractal-explorer-ui/dist/"]
@@ -32,25 +33,9 @@ async fn main() -> std::io::Result<()> {
   });
 
   let app = Router::new()
-    .route(
-      "/ws/stream_fractal",
-      get(move |ws_upgrade: WebSocketUpgrade| async move {
-        println!("Connecting to /ws/stream_fractal ...");
-        if app_state.is_streaming.swap(true, Ordering::SeqCst) {
-          println!("Error: Only one client allowed");
-          return (StatusCode::SERVICE_UNAVAILABLE, "Only one client allowed").into_response();
-        }
-        ws_upgrade.on_upgrade(move |socket| async move {
-          println!("Beginning stream ...");
-          app_state.renderer.render();
-          stream_fractal(socket, app_state.renderer.buffer.clone()).await;
-          app_state.renderer.interrupt();
-          println!("Disconnecting from /ws/stream_fractal");
-          app_state.is_streaming.store(false, Ordering::SeqCst);
-        })
-      }),
-    )
-    .fallback(static_handler);
+    .route("/ws/stream_fractal", get(ws_handler))
+    .fallback(static_handler)
+    .with_state(app_state);
 
   let addr = "127.0.0.1:3000";
   let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -58,6 +43,35 @@ async fn main() -> std::io::Result<()> {
   println!("Listening on http://{addr}");
 
   axum::serve(listener, app).await
+}
+
+// --- WebSocket Handler ---
+async fn ws_handler(ws_upgrade: WebSocketUpgrade, State(app_state): State<Arc<AppState>>) -> impl IntoResponse {
+  println!("Connecting to /ws/stream_fractal ...");
+  if app_state.is_streaming.swap(true, Ordering::SeqCst) {
+    println!("Error: Only one client allowed");
+    return (StatusCode::SERVICE_UNAVAILABLE, "Only one client allowed").into_response();
+  }
+  ws_upgrade.on_upgrade(move |socket| async move {
+    stream_fractal(socket, app_state).await;
+    println!("Disconnecting from /ws/stream_fractal");
+  })
+}
+
+async fn stream_fractal(mut socket: WebSocket, app_state: Arc<AppState>) {
+  println!("Beginning rendering ...");
+  app_state.renderer.render();
+  let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
+  loop {
+    interval.tick().await;
+    let data: Vec<u8> = app_state.renderer.buffer.iter().map(|x| x.load(Ordering::Relaxed)).collect();
+    if socket.send(Message::Binary(data)).await.is_err() {
+      println!("Stopping rendering...");
+      app_state.renderer.interrupt();
+      app_state.is_streaming.store(false, Ordering::SeqCst);
+      break;
+    }
+  }
 }
 
 // --- Static File Handler ---
@@ -79,19 +93,5 @@ fn mime_type(path: &str) -> &'static str {
     "js" => "text/javascript",
     "html" => "text/html",
     _ => "application/octet-stream",
-  }
-}
-
-// --- WebSocket Handler ---
-async fn stream_fractal(mut socket: WebSocket, buffer: ImageBuffer) {
-  // 30 fps
-  let mut interval = tokio::time::interval(Duration::from_millis(33));
-
-  loop {
-    interval.tick().await;
-    let data: Vec<u8> = buffer.iter().map(|x| x.load(Ordering::Relaxed)).collect();
-    if socket.send(Message::Binary(data)).await.is_err() {
-      break;
-    }
   }
 }
