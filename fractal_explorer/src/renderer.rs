@@ -10,8 +10,8 @@ pub type ImageBuffer = Arc<Vec<AtomicU32>>;
 
 #[derive(Clone)]
 pub struct Renderer {
-  pub buffer: ImageBuffer,
-  pub is_interrupted: Arc<AtomicBool>,
+  buffer: ImageBuffer,
+  is_interrupted: Arc<AtomicBool>,
 }
 
 impl Renderer {
@@ -20,6 +20,10 @@ impl Renderer {
       buffer: Arc::new((0..WIDTH * HEIGHT).map(|_| AtomicU32::new(0)).collect()),
       is_interrupted: Arc::new(AtomicBool::new(false)),
     }
+  }
+
+  pub const fn buffer(&self) -> &ImageBuffer {
+    &self.buffer
   }
 
   pub fn render(&self) {
