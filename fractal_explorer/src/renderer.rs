@@ -1,15 +1,12 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-// Image dimensions
-const WIDTH: usize = 800;
-const HEIGHT: usize = 600;
+const WIDTH: u32 = 800;
+const HEIGHT: u32 = 600;
 const MAX_ITERATIONS: u32 = 100;
 
-// Shared state to hold the current image buffer.
-// We use RGBA, so 4 bytes per pixel.
-pub type ImageBuffer = Arc<Vec<AtomicU8>>;
+pub type ImageBuffer = Arc<Vec<AtomicU32>>;
 
 #[derive(Clone)]
 pub struct Renderer {
@@ -20,7 +17,7 @@ pub struct Renderer {
 impl Renderer {
   pub fn new() -> Self {
     Self {
-      buffer: Arc::new((0..WIDTH * HEIGHT * 4).map(|_| AtomicU8::new(0)).collect()),
+      buffer: Arc::new((0..WIDTH * HEIGHT).map(|_| AtomicU32::new(0)).collect()),
       is_interrupted: Arc::new(AtomicBool::new(false)),
     }
   }
@@ -46,26 +43,20 @@ fn render_fractal(buffer: &ImageBuffer, is_interrupted: &Arc<AtomicBool>) {
       pixel.store(0, Ordering::Relaxed);
     }
 
-    // Render Row by Row
     for y in 0..HEIGHT {
       if is_interrupted.load(Ordering::Relaxed) {
         break;
       }
       for x in 0..WIDTH {
-        // Map pixel coordinate to complex plane
-        let cx = (x as f64 / WIDTH as f64) * 3.5 - 2.5;
-        let cy = (y as f64 / HEIGHT as f64) * 2.0 - 1.0;
+        let cx = (f64::from(x) / f64::from(WIDTH)).mul_add(3.5, -2.5);
+        let cy = (f64::from(y) / f64::from(HEIGHT)).mul_add(2.0, -1.0);
 
         let i = count_mandelbrot_iterations(cx, cy);
         let (r, g, b) = get_color(i);
 
-        // Update the shared buffer
-        // 4 bytes per pixel: R, G, B, Alpha
-        let idx = (y * WIDTH + x) * 4;
-        buffer[idx].store(r, Ordering::Relaxed);
-        buffer[idx + 1].store(g, Ordering::Relaxed);
-        buffer[idx + 2].store(b, Ordering::Relaxed);
-        buffer[idx + 3].store(255, Ordering::Relaxed); // Alpha
+        let val: u32 = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16) | (255 << 24);
+        let idx = y * WIDTH + x;
+        buffer[idx as usize].store(val, Ordering::Relaxed);
       }
 
       // Artificial delay so we can watch it happen
@@ -97,6 +88,7 @@ const fn count_mandelbrot_iterations(cx: f64, cy: f64) -> u32 {
   i
 }
 
+#[allow(clippy::cast_possible_truncation)]
 const fn get_color(i: u32) -> (u8, u8, u8) {
   if i == MAX_ITERATIONS {
     (0, 0, 0)

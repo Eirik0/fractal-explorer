@@ -11,10 +11,11 @@ self.addEventListener("message", (event: MessageEvent) => {
     const canvas = event.data.canvas
     const { width, height } = canvas
 
-    const context = canvas.getContext("2d")
-    if (!context) throw new Error("Failed to get Offscreen 2D context")
+    const canvasContext = canvas.getContext("2d")
+    if (!canvasContext) throw new Error("Failed to get Offscreen 2D context")
 
-    const imageData = context.createImageData(width, height)
+    const canvasImageData = canvasContext.createImageData(width, height)
+    const canvasImageBuffer = new Uint32Array(canvasImageData.data.buffer)
 
     // Connect to WebSocket
     const wsProtocol = self.location.protocol === "https:" ? "wss" : "ws"
@@ -22,13 +23,13 @@ self.addEventListener("message", (event: MessageEvent) => {
     socket.binaryType = "arraybuffer"
 
     socket.addEventListener("message", (event: MessageEvent) => {
-      const buffer = new Uint8Array(event.data as ArrayBuffer)
+      const incomingImageBuffer = new Uint32Array(event.data as ArrayBuffer)
 
       // This is enforcing that the image received is the same size as the canvas
       // TODO handle mismatched sizes
-      if (buffer.length === imageData.data.length) {
-        imageData.data.set(buffer)
-        context.putImageData(imageData, 0, 0)
+      if (incomingImageBuffer.length === canvasImageBuffer.length) {
+        canvasImageBuffer.set(incomingImageBuffer)
+        canvasContext.putImageData(canvasImageData, 0, 0)
       }
     })
   }

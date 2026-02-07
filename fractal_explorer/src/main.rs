@@ -64,8 +64,12 @@ async fn stream_fractal(mut socket: WebSocket, app_state: Arc<AppState>) {
   let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
   loop {
     interval.tick().await;
-    let data: Vec<u8> = app_state.renderer.buffer.iter().map(|x| x.load(Ordering::Relaxed)).collect();
-    if socket.send(Message::Binary(data)).await.is_err() {
+    let buffer = &app_state.renderer.buffer;
+    let mut data = Vec::with_capacity(buffer.len() * 4);
+    for pixel in buffer.iter() {
+      data.extend_from_slice(&pixel.load(Ordering::Relaxed).to_le_bytes());
+    }
+    if socket.send(Message::Binary(data.into())).await.is_err() {
       println!("Stopping rendering...");
       app_state.renderer.interrupt();
       app_state.is_streaming.store(false, Ordering::SeqCst);
