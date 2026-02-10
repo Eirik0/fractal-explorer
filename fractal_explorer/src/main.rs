@@ -1,4 +1,5 @@
 mod renderer;
+mod thread_worker;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

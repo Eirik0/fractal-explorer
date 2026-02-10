@@ -1,6 +1,8 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use crate::thread_worker::ThreadWorker;
 
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 600;
@@ -8,9 +10,9 @@ const MAX_ITERATIONS: u32 = 100;
 
 pub type ImageBuffer = Arc<Vec<AtomicU32>>;
 
-#[derive(Clone)]
 pub struct Renderer {
   buffer: ImageBuffer,
+  thread_worker: Mutex<ThreadWorker>,
   is_interrupted: Arc<AtomicBool>,
 }
 
@@ -18,6 +20,7 @@ impl Renderer {
   pub fn new() -> Self {
     Self {
       buffer: Arc::new((0..WIDTH * HEIGHT).map(|_| AtomicU32::new(0)).collect()),
+      thread_worker: Mutex::new(ThreadWorker::new("Worker".into(), || {})),
       is_interrupted: Arc::new(AtomicBool::new(false)),
     }
   }
@@ -28,11 +31,14 @@ impl Renderer {
 
   pub fn render(&self) {
     self.is_interrupted.store(false, Ordering::SeqCst);
+    // TODO: we should wait for the worker to become available again.
     let buffer = self.buffer.clone();
     let is_interrupted = self.is_interrupted.clone();
-    std::thread::spawn(move || {
-      render_fractal(&buffer, &is_interrupted);
-    });
+    if let Ok(thread_worker) = self.thread_worker.lock() {
+      thread_worker.work_on(move || {
+        render_fractal(&buffer, &is_interrupted);
+      });
+    }
   }
 
   pub fn interrupt(&self) {
