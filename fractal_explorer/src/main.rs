@@ -27,23 +27,17 @@ struct AppState {
 }
 
 #[tokio::main]
-async fn main() -> std::io::Result<()> {
-  let app_state = Arc::new(AppState {
-    renderer: Renderer::new(),
-    is_streaming: AtomicBool::new(false),
-  });
+async fn main() -> () {
+  let app_state = Arc::new(AppState { renderer: Renderer::new(), is_streaming: AtomicBool::new(false) });
 
-  let app = Router::new()
-    .route("/ws/stream_fractal", get(ws_handler))
-    .fallback(static_handler)
-    .with_state(app_state);
+  let app = Router::new().route("/ws/stream_fractal", get(ws_handler)).fallback(static_handler).with_state(app_state);
 
   let addr = "127.0.0.1:3000";
-  let listener = tokio::net::TcpListener::bind(addr).await?;
+  let listener = tokio::net::TcpListener::bind(addr).await.expect("failed to bind TCP listener");
 
   println!("Listening on http://{addr}");
 
-  axum::serve(listener, app).await
+  axum::serve(listener, app).await.expect("server error");
 }
 
 // --- WebSocket Handler ---

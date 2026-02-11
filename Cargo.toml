@@ -20,7 +20,7 @@ cargo = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 
-expect_used = "warn"
+# Prefer using expect("...") over unwrap() when we can't recover from the error
 unwrap_used = "warn"
 # print_stdout = "warn"
 # print_stderr = "warn"

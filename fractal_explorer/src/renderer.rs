@@ -34,11 +34,9 @@ impl Renderer {
     // TODO: we should wait for the worker to become available again.
     let buffer = self.buffer.clone();
     let is_interrupted = self.is_interrupted.clone();
-    if let Ok(thread_worker) = self.thread_worker.lock() {
-      thread_worker.work_on(move || {
-        render_fractal(&buffer, &is_interrupted);
-      });
-    }
+    self.thread_worker.lock().expect("Mutex poisoned").work_on(move || {
+      render_fractal(&buffer, &is_interrupted);
+    });
   }
 
   pub fn interrupt(&self) {

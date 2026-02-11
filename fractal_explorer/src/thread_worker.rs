@@ -16,16 +16,19 @@ impl ThreadWorker {
   {
     let (task_sender, task_receiver) = mpsc::sync_channel(1);
 
-    let _ = thread::Builder::new().name(name).spawn(move || {
-      while let Ok(task) = task_receiver.recv() {
-        match task {
-          Task::Run(runnable) => {
-            runnable();
-            on_complete();
+    thread::Builder::new()
+      .name(name)
+      .spawn(move || {
+        while let Ok(task) = task_receiver.recv() {
+          match task {
+            Task::Run(runnable) => {
+              runnable();
+              on_complete();
+            }
           }
         }
-      }
-    });
+      })
+      .expect("failed to spawn thread");
 
     Self { task_sender }
   }
@@ -34,6 +37,6 @@ impl ThreadWorker {
   where
     F: FnOnce() + Send + 'static,
   {
-    let _ = self.task_sender.send(Task::Run(Box::new(task)));
+    self.task_sender.send(Task::Run(Box::new(task))).expect("failed to send task to worker thread");
   }
 }

@@ -10,3 +10,4 @@ unstable_features = true
 group_imports = "StdExternalCrate"
 imports_granularity = "Module"
 imports_layout = "HorizontalVertical"
+use_small_heuristics = "Max"
