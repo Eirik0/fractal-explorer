@@ -1,21 +1,39 @@
 {
   "version": "0.2",
   "language": "en",
-  "words": [
-    "clippy",
-    "docstrings",
-    "eirik",
-    "htmlhint",
-    "ipynb",
-    "isort",
-    "pycache",
-    "rfind",
-    "specialchars",
-    "tagname",
-    "taplo",
-    "venv",
-    "vite"
+  "dictionaries": ["software-terms", "filetypes"],
+  // https://github.com/streetsidesoftware/cspell-dicts
+  "languageSettings": [
+    {
+      "languageId": "css",
+      "dictionaries": ["css", "fonts"]
+    },
+    {
+      "languageId": "html",
+      "dictionaries": ["html"]
+    },
+    {
+      "languageId": "javascript,typescript",
+      "dictionaries": ["css", "html", "node", "npm", "typescript"]
+    },
+    {
+      "languageId": "makefile",
+      "dictionaries": ["bash", "fullstack", "makefile", "npm"]
+    },
+    {
+      "languageId": "markdown,plaintext",
+      "dictionaries": ["fonts", "fullstack", "npm"]
+    },
+    {
+      "languageId": "python",
+      "dictionaries": ["npm", "python", "python-common"]
+    },
+    {
+      "languageId": "rust",
+      "dictionaries": ["rust", "rust-crates"]
+    }
   ],
+  "words": ["clippy", "condvar", "eirik", "htmlhint", "pycache", "rfind", "taplo", "venv"],
   /* cSpell:disable */
   "flagWords": ["teh"],
   /* cSpell:enable */
