@@ -18,11 +18,11 @@
     },
     {
       "languageId": "makefile",
-      "dictionaries": ["bash", "fullstack", "makefile", "npm"]
+      "dictionaries": ["makefile", "python", "npm"]
     },
     {
       "languageId": "markdown,plaintext",
-      "dictionaries": ["fonts", "fullstack", "npm"]
+      "dictionaries": ["fonts", "python", "npm"]
     },
     {
       "languageId": "python",
@@ -30,10 +30,17 @@
     },
     {
       "languageId": "rust",
-      "dictionaries": ["rust", "rust-crates"]
+      "dictionaries": ["rust", "rust-crates"],
+      /* cSpell:disable */
+      "words": ["condvar", "rfind"]
+      /* cSpell:enable */
+    },
+    {
+      "languageId": "toml",
+      "dictionaries": ["rust"]
     }
   ],
-  "words": ["clippy", "condvar", "eirik", "htmlhint", "pycache", "rfind", "taplo", "venv"],
+  "words": ["eirik", "htmlhint", "pycache", "taplo", "venv"],
   /* cSpell:disable */
   "flagWords": ["teh"],
   /* cSpell:enable */
