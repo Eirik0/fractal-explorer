@@ -7,7 +7,9 @@ tab_spaces = 2
 # Unstable
 unstable_features = true
 
+comment_width = 127
 group_imports = "StdExternalCrate"
 imports_granularity = "Module"
 imports_layout = "HorizontalVertical"
 use_small_heuristics = "Max"
+wrap_comments = true

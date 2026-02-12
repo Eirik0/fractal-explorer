@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::thread_worker::ThreadWorker;
@@ -7,20 +7,39 @@ use crate::thread_worker::ThreadWorker;
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 600;
 const MAX_ITERATIONS: u32 = 100;
+const WORKER_COUNT: usize = 1;
 
 pub type ImageBuffer = Arc<Vec<AtomicU32>>;
 
 pub struct Renderer {
   buffer: ImageBuffer,
-  thread_worker: Mutex<ThreadWorker>,
+  available_workers: Arc<Mutex<Vec<ThreadWorker>>>,
+  worker_monitor: Arc<Condvar>,
   is_interrupted: Arc<AtomicBool>,
 }
 
 impl Renderer {
   pub fn new() -> Self {
+    let available_workers = Arc::new(Mutex::new(Vec::with_capacity(WORKER_COUNT)));
+    let worker_monitor = Arc::new(Condvar::new());
+
+    for i in 0..WORKER_COUNT {
+      let workers_clone = available_workers.clone();
+      let monitor_clone = worker_monitor.clone();
+
+      let worker = ThreadWorker::spawn(format!("Worker {i}"), move |worker| {
+        workers_clone.lock().expect("failed to lock workers mutex").push(worker.clone());
+        monitor_clone.notify_all();
+      })
+      .expect("failed to spawn ThreadWorker");
+
+      available_workers.lock().expect("failed to lock workers mutex").push(worker);
+    }
+
     Self {
       buffer: Arc::new((0..WIDTH * HEIGHT).map(|_| AtomicU32::new(0)).collect()),
-      thread_worker: Mutex::new(ThreadWorker::new("Worker".into(), || {})),
+      available_workers,
+      worker_monitor,
       is_interrupted: Arc::new(AtomicBool::new(false)),
     }
   }
@@ -31,12 +50,21 @@ impl Renderer {
 
   pub fn render(&self) {
     self.is_interrupted.store(false, Ordering::SeqCst);
-    // TODO: we should wait for the worker to become available again.
-    let buffer = self.buffer.clone();
-    let is_interrupted = self.is_interrupted.clone();
-    self.thread_worker.lock().expect("Mutex poisoned").work_on(move || {
-      render_fractal(&buffer, &is_interrupted);
-    });
+
+    let mut available_workers = self.available_workers.lock().expect("failed to lock workers mutex");
+    while available_workers.len() < WORKER_COUNT {
+      available_workers = self.worker_monitor.wait(available_workers).expect("failed to wait for worker notification");
+    }
+
+    while let Some(worker) = available_workers.pop() {
+      let buffer = self.buffer.clone();
+      let is_interrupted = self.is_interrupted.clone();
+      worker
+        .work_on(move || {
+          render_fractal(&buffer, &is_interrupted);
+        })
+        .expect("failed to work on task");
+    }
   }
 
   pub fn interrupt(&self) {
