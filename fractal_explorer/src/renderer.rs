@@ -1,18 +1,28 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Duration;
 
 use crate::thread_worker::ThreadWorker;
 
-const WIDTH: u32 = 800;
-const HEIGHT: u32 = 600;
-const MAX_ITERATIONS: u32 = 100;
 const WORKER_COUNT: usize = 1;
+
+const FRACTAL_VIEW_WIDTH: f64 = 4.0;
+const FRACTAL_VIEW_HEIGHT: f64 = 4.0;
+const FRACTAL_CENTER_X: f64 = 0.0;
+const FRACTAL_CENTER_Y: f64 = 0.0;
 
 pub type ImageBuffer = Arc<Vec<AtomicU32>>;
 
+#[derive(Clone, Copy)]
+pub struct RenderParameters {
+  pub width: u32,
+  pub height: u32,
+  pub max_iterations: u32,
+}
+
+#[derive(Clone)]
 pub struct Renderer {
-  buffer: ImageBuffer,
+  image_buffer: Arc<RwLock<ImageBuffer>>,
   available_workers: Arc<Mutex<Vec<ThreadWorker>>>,
   worker_monitor: Arc<Condvar>,
   is_interrupted: Arc<AtomicBool>,
@@ -37,31 +47,43 @@ impl Renderer {
     }
 
     Self {
-      buffer: Arc::new((0..WIDTH * HEIGHT).map(|_| AtomicU32::new(0)).collect()),
+      image_buffer: Arc::new(RwLock::new(Arc::new(Vec::new()))),
       available_workers,
       worker_monitor,
       is_interrupted: Arc::new(AtomicBool::new(false)),
     }
   }
 
-  pub const fn buffer(&self) -> &ImageBuffer {
-    &self.buffer
+  pub fn image_buffer(&self) -> ImageBuffer {
+    self.image_buffer.read().expect("failed to lock image buffer").clone()
   }
 
-  pub fn render(&self) {
-    self.is_interrupted.store(false, Ordering::SeqCst);
+  pub fn render(&self, params: RenderParameters) {
+    // After the workers are available, move them to a temp Vec to avoid locking the mutex when assigning work.
+    let workers = {
+      let mut available_workers = self.available_workers.lock().expect("failed to lock workers mutex");
+      while available_workers.len() < WORKER_COUNT {
+        available_workers = self.worker_monitor.wait(available_workers).expect("failed to wait for worker notification");
+      }
+      available_workers.drain(..).collect::<Vec<_>>()
+    };
 
-    let mut available_workers = self.available_workers.lock().expect("failed to lock workers mutex");
-    while available_workers.len() < WORKER_COUNT {
-      available_workers = self.worker_monitor.wait(available_workers).expect("failed to wait for worker notification");
+    let buffer_size = (params.width * params.height) as usize;
+    let new_buffer: ImageBuffer = Arc::new((0..buffer_size).map(|_| AtomicU32::new(0)).collect());
+
+    {
+      let mut guard = self.image_buffer.write().expect("failed to lock image buffer");
+      *guard = new_buffer.clone();
     }
 
-    while let Some(worker) = available_workers.pop() {
-      let buffer = self.buffer.clone();
+    self.is_interrupted.store(false, Ordering::SeqCst);
+
+    for worker in workers {
+      let buffer = new_buffer.clone();
       let is_interrupted = self.is_interrupted.clone();
       worker
         .work_on(move || {
-          render_fractal(&buffer, &is_interrupted);
+          render_fractal(&buffer, &is_interrupted, params);
         })
         .expect("failed to work on task");
     }
@@ -72,27 +94,33 @@ impl Renderer {
   }
 }
 
-fn render_fractal(buffer: &ImageBuffer, is_interrupted: &Arc<AtomicBool>) {
+fn render_fractal(image_buffer: &[AtomicU32], is_interrupted: &AtomicBool, params: RenderParameters) {
   while !is_interrupted.load(Ordering::Relaxed) {
     // Reset buffer to black
-    for pixel in buffer.iter() {
+    for pixel in image_buffer {
       pixel.store(0, Ordering::Relaxed);
     }
 
-    for y in 0..HEIGHT {
+    let width = f64::from(params.width);
+    let height = f64::from(params.height);
+    let scale = (FRACTAL_VIEW_WIDTH / width).max(FRACTAL_VIEW_HEIGHT / height);
+    let x_offset = FRACTAL_CENTER_X - (width * scale / 2.0);
+    let y_offset = FRACTAL_CENTER_Y - (height * scale / 2.0);
+
+    for y in 0..params.height {
       if is_interrupted.load(Ordering::Relaxed) {
         break;
       }
-      for x in 0..WIDTH {
-        let cx = (f64::from(x) / f64::from(WIDTH)).mul_add(3.5, -2.5);
-        let cy = (f64::from(y) / f64::from(HEIGHT)).mul_add(2.0, -1.0);
+      let cy = f64::from(y).mul_add(scale, y_offset);
+      for x in 0..params.width {
+        let cx = f64::from(x).mul_add(scale, x_offset);
 
-        let i = count_mandelbrot_iterations(cx, cy);
-        let (r, g, b) = get_color(i);
+        let i = count_mandelbrot_iterations(cx, cy, params.max_iterations);
+        let (r, g, b) = get_color(i, params.max_iterations);
 
         let val: u32 = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16) | (255 << 24);
-        let idx = y * WIDTH + x;
-        buffer[idx as usize].store(val, Ordering::Relaxed);
+        let idx = y * params.width + x;
+        image_buffer[idx as usize].store(val, Ordering::Relaxed);
       }
 
       // Artificial delay so we can watch it happen
@@ -109,12 +137,12 @@ fn render_fractal(buffer: &ImageBuffer, is_interrupted: &Arc<AtomicBool>) {
   }
 }
 
-const fn count_mandelbrot_iterations(cx: f64, cy: f64) -> u32 {
+const fn count_mandelbrot_iterations(cx: f64, cy: f64, max_iterations: u32) -> u32 {
   let mut zx = cx;
   let mut zy = cy;
   let mut i = 0;
 
-  while zx * zx + zy * zy < 4.0 && i < MAX_ITERATIONS {
+  while zx * zx + zy * zy < 4.0 && i < max_iterations {
     let temp = zx * zx - zy * zy + cx;
     zy = 2.0 * zx * zy + cy;
     zx = temp;
@@ -125,8 +153,8 @@ const fn count_mandelbrot_iterations(cx: f64, cy: f64) -> u32 {
 }
 
 #[allow(clippy::cast_possible_truncation)]
-const fn get_color(i: u32) -> (u8, u8, u8) {
-  if i == MAX_ITERATIONS {
+const fn get_color(i: u32, max_iterations: u32) -> (u8, u8, u8) {
+  if i == max_iterations {
     (0, 0, 0)
   } else {
     // A simple RGB gradient function

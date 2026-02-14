@@ -13,7 +13,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use rust_embed::RustEmbed;
 
-use self::renderer::Renderer;
+use self::renderer::{RenderParameters, Renderer};
 
 #[derive(RustEmbed)]
 #[folder = "../fractal-explorer-ui/dist/"]
@@ -55,11 +55,12 @@ async fn ws_handler(ws_upgrade: WebSocketUpgrade, State(app_state): State<Arc<Ap
 
 async fn stream_fractal(mut socket: WebSocket, app_state: Arc<AppState>) {
   println!("Beginning rendering ...");
-  app_state.renderer.render();
+  let params = RenderParameters { width: 800, height: 600, max_iterations: 100 };
+  app_state.renderer.render(params);
   let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
+  let buffer = app_state.renderer.image_buffer();
   loop {
     interval.tick().await;
-    let buffer = app_state.renderer.buffer();
     let mut data = Vec::with_capacity(buffer.len() * 4);
     for pixel in buffer.iter() {
       data.extend_from_slice(&pixel.load(Ordering::Relaxed).to_le_bytes());
