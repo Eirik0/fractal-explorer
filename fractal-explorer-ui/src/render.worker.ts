@@ -1,3 +1,5 @@
+import type { FractalConfig } from "./api"
+
 export interface WorkerInitMessage {
   canvas: OffscreenCanvas
 }
@@ -21,6 +23,11 @@ self.addEventListener("message", (event: MessageEvent) => {
     const wsProtocol = self.location.protocol === "https:" ? "wss" : "ws"
     const socket = new WebSocket(`${wsProtocol}://${self.location.host}/ws/stream_fractal`)
     socket.binaryType = "arraybuffer"
+
+    socket.addEventListener("open", () => {
+      const config: FractalConfig = { width, height }
+      socket.send(JSON.stringify(config))
+    })
 
     socket.addEventListener("message", (event: MessageEvent) => {
       const incomingImageBuffer = new Uint32Array(event.data as ArrayBuffer)

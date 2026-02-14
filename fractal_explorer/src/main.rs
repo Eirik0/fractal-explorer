@@ -1,3 +1,4 @@
+mod api;
 mod renderer;
 mod thread_worker;
 
@@ -13,6 +14,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use rust_embed::RustEmbed;
 
+use self::api::FractalConfig;
 use self::renderer::{RenderParameters, Renderer};
 
 #[derive(RustEmbed)]
@@ -37,7 +39,7 @@ async fn main() -> () {
 
   println!("Listening on http://{addr}");
 
-  axum::serve(listener, app).await.expect("server error");
+  axum::serve(listener, app).await.expect("failed to serve server");
 }
 
 // --- WebSocket Handler ---
@@ -54,8 +56,17 @@ async fn ws_handler(ws_upgrade: WebSocketUpgrade, State(app_state): State<Arc<Ap
 }
 
 async fn stream_fractal(mut socket: WebSocket, app_state: Arc<AppState>) {
+  // Wait for the client to send the dimensions
+  let mut params = RenderParameters { width: 800, height: 600, max_iterations: 100 };
+
+  if let Some(Ok(Message::Text(msg))) = socket.recv().await
+    && let Ok(config) = serde_json::from_str::<FractalConfig>(&msg)
+  {
+    params.width = config.width;
+    params.height = config.height;
+  }
+
   println!("Beginning rendering ...");
-  let params = RenderParameters { width: 800, height: 600, max_iterations: 100 };
   app_state.renderer.render(params);
   let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
   let buffer = app_state.renderer.image_buffer();
