@@ -69,17 +69,18 @@ impl Renderer {
     };
 
     let buffer_size = (params.width * params.height) as usize;
-    let new_buffer: ImageBuffer = Arc::new((0..buffer_size).map(|_| AtomicU32::new(0)).collect());
-
-    {
+    let buffer = {
       let mut guard = self.image_buffer.write().expect("failed to lock image buffer");
-      *guard = new_buffer.clone();
-    }
+      if guard.len() != buffer_size {
+        *guard = Arc::new((0..buffer_size).map(|_| AtomicU32::new(0)).collect());
+      }
+      guard.clone()
+    };
 
     self.is_interrupted.store(false, Ordering::SeqCst);
 
     for worker in workers {
-      let buffer = new_buffer.clone();
+      let buffer = buffer.clone();
       let is_interrupted = self.is_interrupted.clone();
       worker
         .work_on(move || {
