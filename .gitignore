@@ -16,3 +16,6 @@ target/
 
 # Linting and formatting artifacts
 .ruff_cache
+
+# Git Bundle
+fractal-explorer.bundle

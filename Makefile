@@ -135,6 +135,7 @@ STYLELINT_VERBOSE_FLAG := --formatter verbose
 	help \
 	clean \
 	clean-all \
+	bundle \
 
 help:
 	@echo "Fractal Explorer Makefile"
@@ -165,6 +166,10 @@ clean:
 	cargo clean
 	$(TSC) -b $(UI_TSCONFIG_FILE) --clean
 	$(RM) $(UI_DIST_DIR)
+
+bundle:
+	git bundle create fractal-explorer.bundle --all
+	@echo "Git bundle created: fractal-explorer.bundle"
 
 ## Server
 
