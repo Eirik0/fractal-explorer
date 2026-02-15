@@ -25,7 +25,11 @@ PROCESS_CONFIG: _ProcessConfig = {
 
 def start_fractal_explorer_release() -> subprocess.Popen[str]:
   """Start release/fractal_explorer."""
-  return subprocess.Popen(["./target/release/fractal_explorer.exe"], **PROCESS_CONFIG)
+  match platform.system():
+    case "Windows":
+      return subprocess.Popen(["./target/release/fractal_explorer.exe"], **PROCESS_CONFIG)
+    case _:
+      return subprocess.Popen(["./target/release/fractal_explorer"], **PROCESS_CONFIG)
 
 
 def start_fractal_explorer_dev() -> subprocess.Popen[str]:
