@@ -1,4 +1,5 @@
 mod api;
+mod cartesian_space;
 mod renderer;
 mod thread_worker;
 
@@ -7,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
@@ -16,7 +17,7 @@ use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 use rust_embed::RustEmbed;
 
-use self::api::ResizeEvent;
+use self::api::Resolution;
 use self::renderer::{RenderParameters, Renderer};
 
 #[derive(RustEmbed)]
@@ -32,7 +33,7 @@ struct AppState {
 
 #[tokio::main]
 async fn main() -> () {
-  let app_state = Arc::new(AppState { renderer: Renderer::new(), is_streaming: AtomicBool::new(false) });
+  let app_state = Arc::new(AppState { renderer: Renderer::spawn(), is_streaming: AtomicBool::new(false) });
 
   let app = Router::new().route("/ws/stream_fractal", get(ws_handler)).fallback(static_handler).with_state(app_state);
 
@@ -45,33 +46,34 @@ async fn main() -> () {
 }
 
 // --- WebSocket Handler ---
-async fn ws_handler(ws_upgrade: WebSocketUpgrade, State(app_state): State<Arc<AppState>>) -> impl IntoResponse {
+async fn ws_handler(
+  ws_upgrade: WebSocketUpgrade,
+  State(app_state): State<Arc<AppState>>,
+  Query(params): Query<Resolution>,
+) -> impl IntoResponse {
   println!("Connecting to /ws/stream_fractal ...");
   if app_state.is_streaming.swap(true, Ordering::SeqCst) {
     println!("Error: Only one client allowed");
     return (StatusCode::SERVICE_UNAVAILABLE, "Only one client allowed").into_response();
   }
   ws_upgrade.on_upgrade(move |socket| async move {
-    stream_fractal(socket, app_state).await;
+    stream_fractal(socket, app_state, params).await;
     println!("Disconnecting from /ws/stream_fractal");
   })
 }
 
-async fn stream_fractal(socket: WebSocket, app_state: Arc<AppState>) {
-  let (sender, mut receiver) = socket.split();
+async fn stream_fractal(socket: WebSocket, app_state: Arc<AppState>, ws_params: Resolution) {
+  let (sender, receiver) = socket.split();
 
-  let mut params = RenderParameters { width: 800, height: 600, max_iterations: 100 };
-
-  // Wait for the client to send the dimensions
-  if let Some(Ok(Message::Text(msg))) = receiver.next().await
-    && let Ok(resize_event) = serde_json::from_str::<ResizeEvent>(&msg)
-  {
-    params.width = resize_event.width;
-    params.height = resize_event.height;
-  }
+  let params = RenderParameters { width: ws_params.width, height: ws_params.height, max_iterations: 100 };
 
   println!("Beginning rendering ...");
-  app_state.renderer.render(params);
+  let app_state_clone = app_state.clone();
+  tokio::task::spawn_blocking(move || {
+    app_state_clone.renderer.render(params);
+  })
+  .await
+  .expect("failed to spawn blocking render task");
 
   tokio::select! {
     () = handle_incoming_messages(receiver, app_state.clone()) => {},
@@ -86,10 +88,15 @@ async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_stat
   while let Some(msg) = receiver.next().await {
     match msg {
       Ok(Message::Text(msg)) => {
-        if let Ok(resize_event) = serde_json::from_str::<ResizeEvent>(&msg) {
-          let params = RenderParameters { width: resize_event.width, height: resize_event.height, max_iterations: 100 };
-          app_state.renderer.interrupt();
-          app_state.renderer.render(params);
+        if let Ok(resolution) = serde_json::from_str::<Resolution>(&msg) {
+          let params = RenderParameters { width: resolution.width, height: resolution.height, max_iterations: 100 };
+          let app_state = app_state.clone();
+          tokio::task::spawn_blocking(move || {
+            app_state.renderer.interrupt();
+            app_state.renderer.render(params);
+          })
+          .await
+          .expect("failed to spawn blocking render task");
         }
       }
       Err(e) => {

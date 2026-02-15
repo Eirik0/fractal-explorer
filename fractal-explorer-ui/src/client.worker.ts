@@ -32,12 +32,13 @@ class FractalClient {
     if (!canvasContext) throw new Error("Failed to get Offscreen 2D context")
 
     const wsProtocol = self.location.protocol === "https:" ? "wss" : "ws"
-    const webSocket = new WebSocket(`${wsProtocol}://${self.location.host}/ws/stream_fractal`)
+    const queryParameters = new URLSearchParams({
+      width: canvas.width.toString(),
+      height: canvas.height.toString(),
+    })
+    const webSocket = new WebSocket(`${wsProtocol}://${self.location.host}/ws/stream_fractal?${queryParameters.toString()}`)
     webSocket.binaryType = "arraybuffer"
 
-    webSocket.addEventListener("open", () => {
-      this.sendResizeMessage()
-    })
     webSocket.addEventListener("message", event => {
       this.onSocketMessage(event)
     })
@@ -70,6 +71,7 @@ class FractalClient {
     this.state.canvas.width = width
     this.state.canvas.height = height
     this.state.imageData = this.state.canvasContext.createImageData(width, height)
+    this.state.buffer = new Uint32Array(this.state.imageData.data.buffer)
     this.sendResizeMessage()
   }
 }

@@ -2,14 +2,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Duration;
 
+use crate::cartesian_space::CartesianSpace;
 use crate::thread_worker::ThreadWorker;
 
 const WORKER_COUNT: usize = 1;
-
-const FRACTAL_VIEW_WIDTH: f64 = 4.0;
-const FRACTAL_VIEW_HEIGHT: f64 = 4.0;
-const FRACTAL_CENTER_X: f64 = 0.0;
-const FRACTAL_CENTER_Y: f64 = 0.0;
 
 pub type ImageBuffer = Arc<Vec<AtomicU32>>;
 
@@ -23,13 +19,14 @@ pub struct RenderParameters {
 #[derive(Clone)]
 pub struct Renderer {
   image_buffer: Arc<RwLock<ImageBuffer>>,
+  cartesian_space: Arc<RwLock<CartesianSpace>>,
   available_workers: Arc<Mutex<Vec<ThreadWorker>>>,
   worker_monitor: Arc<Condvar>,
   is_interrupted: Arc<AtomicBool>,
 }
 
 impl Renderer {
-  pub fn new() -> Self {
+  pub fn spawn() -> Self {
     let available_workers = Arc::new(Mutex::new(Vec::with_capacity(WORKER_COUNT)));
     let worker_monitor = Arc::new(Condvar::new());
 
@@ -46,8 +43,14 @@ impl Renderer {
       available_workers.lock().expect("failed to lock workers mutex").push(worker);
     }
 
+    let (image_width, image_height) = (800.0, 600.0);
+    let (x0, y0) = (-2.0, -2.0);
+    let (width, height) = (4.0, 4.0);
+    let cartesian_space = CartesianSpace::new(image_width, image_height, x0, y0, width, height);
+
     Self {
       image_buffer: Arc::new(RwLock::new(Arc::new(Vec::new()))),
+      cartesian_space: Arc::new(RwLock::new(cartesian_space)),
       available_workers,
       worker_monitor,
       is_interrupted: Arc::new(AtomicBool::new(false)),
@@ -77,14 +80,21 @@ impl Renderer {
       guard.clone()
     };
 
+    let cartesian_space = {
+      let mut cartesian_space = self.cartesian_space.write().expect("failed to lock cartesian space");
+      cartesian_space.set_size(f64::from(params.width), f64::from(params.height));
+      cartesian_space.clone()
+    };
+
     self.is_interrupted.store(false, Ordering::SeqCst);
 
     for worker in workers {
       let buffer = buffer.clone();
       let is_interrupted = self.is_interrupted.clone();
+      let cartesian_space = cartesian_space.clone();
       worker
         .work_on(move || {
-          render_fractal(&buffer, &is_interrupted, params);
+          render_fractal(&buffer, &cartesian_space, params, &is_interrupted);
         })
         .expect("failed to work on task");
     }
@@ -95,26 +105,20 @@ impl Renderer {
   }
 }
 
-fn render_fractal(image_buffer: &[AtomicU32], is_interrupted: &AtomicBool, params: RenderParameters) {
+fn render_fractal(image_buffer: &[AtomicU32], cs: &CartesianSpace, params: RenderParameters, is_interrupted: &AtomicBool) {
   while !is_interrupted.load(Ordering::Relaxed) {
     // Reset buffer to black
     for pixel in image_buffer {
       pixel.store(0, Ordering::Relaxed);
     }
 
-    let width = f64::from(params.width);
-    let height = f64::from(params.height);
-    let scale = (FRACTAL_VIEW_WIDTH / width).max(FRACTAL_VIEW_HEIGHT / height);
-    let x_offset = FRACTAL_CENTER_X - (width * scale / 2.0);
-    let y_offset = FRACTAL_CENTER_Y - (height * scale / 2.0);
-
     for y in 0..params.height {
       if is_interrupted.load(Ordering::Relaxed) {
         break;
       }
-      let cy = f64::from(y).mul_add(scale, y_offset);
+      let cy = cs.get_y(f64::from(y));
       for x in 0..params.width {
-        let cx = f64::from(x).mul_add(scale, x_offset);
+        let cx = cs.get_x(f64::from(x));
 
         let i = count_mandelbrot_iterations(cx, cy, params.max_iterations);
         let (r, g, b) = get_color(i, params.max_iterations);
