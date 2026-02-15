@@ -1,4 +1,4 @@
-export interface FractalConfig {
+export interface ResizeEvent {
   width: number
   height: number
 }

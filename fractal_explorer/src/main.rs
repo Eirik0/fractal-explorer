@@ -12,9 +12,11 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
+use futures::sink::SinkExt;
+use futures::stream::{SplitSink, SplitStream, StreamExt};
 use rust_embed::RustEmbed;
 
-use self::api::FractalConfig;
+use self::api::ResizeEvent;
 use self::renderer::{RenderParameters, Renderer};
 
 #[derive(RustEmbed)]
@@ -55,31 +57,61 @@ async fn ws_handler(ws_upgrade: WebSocketUpgrade, State(app_state): State<Arc<Ap
   })
 }
 
-async fn stream_fractal(mut socket: WebSocket, app_state: Arc<AppState>) {
-  // Wait for the client to send the dimensions
+async fn stream_fractal(socket: WebSocket, app_state: Arc<AppState>) {
+  let (sender, mut receiver) = socket.split();
+
   let mut params = RenderParameters { width: 800, height: 600, max_iterations: 100 };
 
-  if let Some(Ok(Message::Text(msg))) = socket.recv().await
-    && let Ok(config) = serde_json::from_str::<FractalConfig>(&msg)
+  // Wait for the client to send the dimensions
+  if let Some(Ok(Message::Text(msg))) = receiver.next().await
+    && let Ok(resize_event) = serde_json::from_str::<ResizeEvent>(&msg)
   {
-    params.width = config.width;
-    params.height = config.height;
+    params.width = resize_event.width;
+    params.height = resize_event.height;
   }
 
   println!("Beginning rendering ...");
   app_state.renderer.render(params);
+
+  tokio::select! {
+    () = handle_incoming_messages(receiver, app_state.clone()) => {},
+    () = send_frames(sender, app_state.clone()) => {},
+  }
+
+  app_state.renderer.interrupt();
+  app_state.is_streaming.store(false, Ordering::SeqCst);
+}
+
+async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_state: Arc<AppState>) {
+  while let Some(msg) = receiver.next().await {
+    match msg {
+      Ok(Message::Text(msg)) => {
+        if let Ok(resize_event) = serde_json::from_str::<ResizeEvent>(&msg) {
+          let params = RenderParameters { width: resize_event.width, height: resize_event.height, max_iterations: 100 };
+          app_state.renderer.interrupt();
+          app_state.renderer.render(params);
+        }
+      }
+      Err(e) => {
+        println!("Error receiving message: {e}");
+        break;
+      }
+      _ => {}
+    }
+  }
+}
+
+async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: Arc<AppState>) {
   let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
-  let buffer = app_state.renderer.image_buffer();
   loop {
     interval.tick().await;
+    let buffer = app_state.renderer.image_buffer();
     let mut data = Vec::with_capacity(buffer.len() * 4);
     for pixel in buffer.iter() {
       data.extend_from_slice(&pixel.load(Ordering::Relaxed).to_le_bytes());
     }
-    if socket.send(Message::Binary(data.into())).await.is_err() {
-      println!("Stopping rendering...");
-      app_state.renderer.interrupt();
-      app_state.is_streaming.store(false, Ordering::SeqCst);
+    if let Err(e) = sender.send(Message::Binary(data.into())).await {
+      println!("Error sending message: {e}");
       break;
     }
   }

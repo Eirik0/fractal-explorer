@@ -12,6 +12,7 @@ categories.workspace = true
 
 [dependencies]
 axum = { version = "0.8.8", features = ["ws"] }
+futures = { version = "0.3.31" }
 rust-embed = { version = "8.11.0" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0" }

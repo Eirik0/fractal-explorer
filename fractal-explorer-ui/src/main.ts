@@ -1,15 +1,17 @@
-import type { WorkerInitMessage } from "./render.worker"
+import type { WorkerMessage } from "./client.worker"
 
 const canvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas")
 if (!canvas) throw new Error("Canvas element 'fractal-canvas' not found")
-
 canvas.width = window.innerWidth
 canvas.height = window.innerHeight
-
-// Transfer control to offscreen
 const offscreen = canvas.transferControlToOffscreen()
-const worker = new Worker(new URL("render.worker.ts", import.meta.url), { type: "module" })
 
-const message: WorkerInitMessage = { canvas: offscreen }
+const worker = new Worker(new URL("client.worker.ts", import.meta.url), { type: "module" })
 
-worker.postMessage(message, [offscreen])
+const initMessage: WorkerMessage = { type: "init", canvas: offscreen }
+worker.postMessage(initMessage, [offscreen])
+
+window.addEventListener("resize", () => {
+  const resizeMessage: WorkerMessage = { type: "resize", width: window.innerWidth, height: window.innerHeight }
+  worker.postMessage(resizeMessage)
+})

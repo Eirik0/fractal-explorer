@@ -123,9 +123,6 @@ fn render_fractal(image_buffer: &[AtomicU32], is_interrupted: &AtomicBool, param
         let idx = y * params.width + x;
         image_buffer[idx as usize].store(val, Ordering::Relaxed);
       }
-
-      // Artificial delay so we can watch it happen
-      std::thread::sleep(Duration::from_millis(5));
     }
 
     // Pause before restarting
