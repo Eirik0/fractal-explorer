@@ -42,7 +42,9 @@
   ],
   "words": ["eirik", "htmlhint", "pycache", "taplo", "venv"],
   /* cSpell:disable */
-  "flagWords": ["teh"],
+  "flagWords": ["hte", "teh"],
   /* cSpell:enable */
+  "enableGlobDot": true,
+  "ignorePaths": [".git"],
   "useGitignore": true
 }
