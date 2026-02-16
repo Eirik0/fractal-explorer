@@ -1,6 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
-use std::time::Duration;
 
 use crate::cartesian_space::CartesianSpace;
 use crate::thread_worker::ThreadWorker;
@@ -8,13 +7,6 @@ use crate::thread_worker::ThreadWorker;
 const WORKER_COUNT: usize = 1;
 
 pub type ImageBuffer = Arc<Vec<AtomicU32>>;
-
-#[derive(Clone, Copy)]
-pub struct RenderParameters {
-  pub width: u32,
-  pub height: u32,
-  pub max_iterations: u32,
-}
 
 #[derive(Clone)]
 pub struct Renderer {
@@ -43,7 +35,7 @@ impl Renderer {
       available_workers.lock().expect("failed to lock workers mutex").push(worker);
     }
 
-    let (image_width, image_height) = (800.0, 600.0);
+    let (image_width, image_height) = (800, 600);
     let (x0, y0) = (-2.0, -2.0);
     let (width, height) = (4.0, 4.0);
     let cartesian_space = CartesianSpace::new(image_width, image_height, x0, y0, width, height);
@@ -61,7 +53,7 @@ impl Renderer {
     self.image_buffer.read().expect("failed to lock image buffer").clone()
   }
 
-  pub fn render(&self, params: RenderParameters) {
+  fn render(&self) {
     // After the workers are available, move them to a temp Vec to avoid locking the mutex when assigning work.
     let workers = {
       let mut available_workers = self.available_workers.lock().expect("failed to lock workers mutex");
@@ -71,7 +63,12 @@ impl Renderer {
       available_workers.drain(..).collect::<Vec<_>>()
     };
 
-    let buffer_size = (params.width * params.height) as usize;
+    let cartesian_space = {
+      let cs = self.cartesian_space.read().expect("failed to lock cartesian space");
+      cs.clone()
+    };
+
+    let buffer_size = (cartesian_space.image_width() * cartesian_space.image_height()) as usize;
     let buffer = {
       let mut guard = self.image_buffer.write().expect("failed to lock image buffer");
       if guard.len() != buffer_size {
@@ -80,21 +77,16 @@ impl Renderer {
       guard.clone()
     };
 
-    let cartesian_space = {
-      let mut cartesian_space = self.cartesian_space.write().expect("failed to lock cartesian space");
-      cartesian_space.set_size(f64::from(params.width), f64::from(params.height));
-      cartesian_space.clone()
-    };
-
     self.is_interrupted.store(false, Ordering::SeqCst);
 
     for worker in workers {
       let buffer = buffer.clone();
-      let is_interrupted = self.is_interrupted.clone();
       let cartesian_space = cartesian_space.clone();
+      let max_iterations = 100;
+      let is_interrupted = self.is_interrupted.clone();
       worker
         .work_on(move || {
-          render_fractal(&buffer, &cartesian_space, params, &is_interrupted);
+          render_fractal(&buffer, &cartesian_space, max_iterations, &is_interrupted);
         })
         .expect("failed to work on task");
     }
@@ -103,39 +95,49 @@ impl Renderer {
   pub fn interrupt(&self) {
     self.is_interrupted.store(true, Ordering::SeqCst);
   }
+
+  pub fn set_size(&self, width: u32, height: u32) {
+    self.interrupt();
+    {
+      let mut cs = self.cartesian_space.write().expect("failed to lock cartesian space");
+      cs.set_size(width, height);
+    }
+    self.render();
+  }
+
+  pub fn zoom(&self, x: f64, y: f64, delta: f64) {
+    self.interrupt();
+    {
+      let mut cs = self.cartesian_space.write().expect("failed to lock cartesian space");
+      let percent = if delta > 0.0 { -0.05 } else { 0.05 };
+      cs.zoom_at(percent, x, y);
+    }
+    self.render();
+  }
 }
 
-fn render_fractal(image_buffer: &[AtomicU32], cs: &CartesianSpace, params: RenderParameters, is_interrupted: &AtomicBool) {
-  while !is_interrupted.load(Ordering::Relaxed) {
-    // Reset buffer to black
-    for pixel in image_buffer {
-      pixel.store(0, Ordering::Relaxed);
-    }
+fn render_fractal(image_buffer: &[AtomicU32], cs: &CartesianSpace, mut max_iterations: u32, is_interrupted: &AtomicBool) {
+  let width = cs.image_width();
+  let height = cs.image_height();
 
-    for y in 0..params.height {
+  while !is_interrupted.load(Ordering::Relaxed) {
+    for y in 0..height {
       if is_interrupted.load(Ordering::Relaxed) {
         break;
       }
       let cy = cs.get_y(f64::from(y));
-      for x in 0..params.width {
+      for x in 0..width {
         let cx = cs.get_x(f64::from(x));
 
-        let i = count_mandelbrot_iterations(cx, cy, params.max_iterations);
-        let (r, g, b) = get_color(i, params.max_iterations);
+        let i = count_mandelbrot_iterations(cx, cy, max_iterations);
+        let (r, g, b) = get_color(i, max_iterations);
 
         let val: u32 = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16) | (255 << 24);
-        let idx = y * params.width + x;
+        let idx = y * width + x;
         image_buffer[idx as usize].store(val, Ordering::Relaxed);
       }
     }
-
-    // Pause before restarting
-    for _ in 0..40 {
-      if is_interrupted.load(Ordering::Relaxed) {
-        break;
-      }
-      std::thread::sleep(Duration::from_millis(50));
-    }
+    max_iterations += 100;
   }
 }
 

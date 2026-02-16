@@ -15,3 +15,13 @@ window.addEventListener("resize", () => {
   const resizeMessage: WorkerMessage = { type: "resize", width: window.innerWidth, height: window.innerHeight }
   worker.postMessage(resizeMessage)
 })
+
+window.addEventListener(
+  "wheel",
+  event => {
+    event.preventDefault()
+    const zoomMessage: WorkerMessage = { type: "zoom", x: event.clientX, y: event.clientY, delta: event.deltaY }
+    worker.postMessage(zoomMessage)
+  },
+  { passive: false },
+)

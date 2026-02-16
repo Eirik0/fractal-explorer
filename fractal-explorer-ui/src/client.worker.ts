@@ -1,6 +1,9 @@
-import type { ResizeEvent } from "./api"
+import type { ClientMessage } from "./api"
 
-export type WorkerMessage = { type: "init"; canvas: OffscreenCanvas } | { type: "resize"; width: number; height: number }
+export type WorkerMessage =
+  | { type: "init"; canvas: OffscreenCanvas }
+  | { type: "resize"; width: number; height: number }
+  | { type: "zoom"; x: number; y: number; delta: number }
 
 interface ClientState {
   webSocket: WebSocket
@@ -22,6 +25,10 @@ class FractalClient {
       }
       case "resize": {
         this.resize(message.width, message.height)
+        break
+      }
+      case "zoom": {
+        this.zoom(message.x, message.y, message.delta)
         break
       }
     }
@@ -49,13 +56,6 @@ class FractalClient {
     this.state = { webSocket, canvas, canvasContext, imageData, buffer }
   }
 
-  private sendResizeMessage() {
-    if (this.state?.webSocket.readyState === WebSocket.OPEN) {
-      const resizeEvent: ResizeEvent = { width: this.state.canvas.width, height: this.state.canvas.height }
-      this.state.webSocket.send(JSON.stringify(resizeEvent))
-    }
-  }
-
   private onSocketMessage(event: MessageEvent) {
     if (!this.state) return
     const incomingImageBuffer = new Uint32Array(event.data as ArrayBuffer)
@@ -73,6 +73,20 @@ class FractalClient {
     this.state.imageData = this.state.canvasContext.createImageData(width, height)
     this.state.buffer = new Uint32Array(this.state.imageData.data.buffer)
     this.sendResizeMessage()
+  }
+
+  private sendResizeMessage() {
+    if (this.state?.webSocket.readyState === WebSocket.OPEN) {
+      const resizeMessage: ClientMessage = { type: "resize", width: this.state.canvas.width, height: this.state.canvas.height }
+      this.state.webSocket.send(JSON.stringify(resizeMessage))
+    }
+  }
+
+  private zoom(x: number, y: number, delta: number) {
+    if (this.state?.webSocket.readyState === WebSocket.OPEN) {
+      const zoomMessage: ClientMessage = { type: "zoom", x, y, delta }
+      this.state.webSocket.send(JSON.stringify(zoomMessage))
+    }
   }
 }
 

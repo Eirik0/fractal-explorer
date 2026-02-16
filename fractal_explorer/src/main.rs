@@ -17,8 +17,8 @@ use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 use rust_embed::RustEmbed;
 
-use self::api::Resolution;
-use self::renderer::{RenderParameters, Renderer};
+use self::api::{ClientMessage, Resolution};
+use self::renderer::Renderer;
 
 #[derive(RustEmbed)]
 #[folder = "../fractal-explorer-ui/dist/"]
@@ -62,15 +62,13 @@ async fn ws_handler(
   })
 }
 
-async fn stream_fractal(socket: WebSocket, app_state: Arc<AppState>, ws_params: Resolution) {
+async fn stream_fractal(socket: WebSocket, app_state: Arc<AppState>, params: Resolution) {
   let (sender, receiver) = socket.split();
-
-  let params = RenderParameters { width: ws_params.width, height: ws_params.height, max_iterations: 100 };
 
   println!("Beginning rendering ...");
   let app_state_clone = app_state.clone();
   tokio::task::spawn_blocking(move || {
-    app_state_clone.renderer.render(params);
+    app_state_clone.renderer.set_size(params.width, params.height);
   })
   .await
   .expect("failed to spawn blocking render task");
@@ -87,23 +85,31 @@ async fn stream_fractal(socket: WebSocket, app_state: Arc<AppState>, ws_params: 
 async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_state: Arc<AppState>) {
   while let Some(msg) = receiver.next().await {
     match msg {
-      Ok(Message::Text(msg)) => {
-        if let Ok(resolution) = serde_json::from_str::<Resolution>(&msg) {
-          let params = RenderParameters { width: resolution.width, height: resolution.height, max_iterations: 100 };
-          let app_state = app_state.clone();
-          tokio::task::spawn_blocking(move || {
-            app_state.renderer.interrupt();
-            app_state.renderer.render(params);
-          })
-          .await
-          .expect("failed to spawn blocking render task");
-        }
-      }
-      Err(e) => {
-        println!("Error receiving message: {e}");
-        break;
-      }
+      Ok(Message::Text(msg)) => match serde_json::from_str::<ClientMessage>(&msg) {
+        Ok(message) => handle_client_message(app_state.clone(), message).await,
+        Err(e) => println!("Error parsing message: {e}"),
+      },
+      Err(e) => println!("Error receiving message: {e}"),
       _ => {}
+    }
+  }
+}
+
+async fn handle_client_message(app_state: Arc<AppState>, message: ClientMessage) {
+  match message {
+    ClientMessage::Resize { width, height } => {
+      tokio::task::spawn_blocking(move || {
+        app_state.renderer.set_size(width, height);
+      })
+      .await
+      .expect("failed to spawn blocking render task");
+    }
+    ClientMessage::Zoom { x, y, delta } => {
+      tokio::task::spawn_blocking(move || {
+        app_state.renderer.zoom(x, y, delta);
+      })
+      .await
+      .expect("failed to spawn blocking render task");
     }
   }
 }
