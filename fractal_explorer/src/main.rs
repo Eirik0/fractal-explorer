@@ -1,6 +1,7 @@
 mod api;
 mod cartesian_space;
 mod renderer;
+mod safe_image;
 mod thread_worker;
 
 use std::sync::Arc;
@@ -118,10 +119,11 @@ async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: Arc<A
   let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
   loop {
     interval.tick().await;
-    let buffer = app_state.renderer.image_buffer();
+    let image = app_state.renderer.image();
+    let buffer = image.buffer();
     let mut data = Vec::with_capacity(buffer.len() * 4);
-    for pixel in buffer.iter() {
-      data.extend_from_slice(&pixel.load(Ordering::Relaxed).to_le_bytes());
+    for pixel in buffer {
+      data.extend_from_slice(&pixel.to_le_bytes());
     }
     if let Err(e) = sender.send(Message::Binary(data.into())).await {
       println!("Error sending message: {e}");

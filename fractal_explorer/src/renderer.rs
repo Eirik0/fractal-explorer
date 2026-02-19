@@ -1,17 +1,15 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 use crate::cartesian_space::CartesianSpace;
+use crate::safe_image::{SafeImage, SafeImageView};
 use crate::thread_worker::ThreadWorker;
 
-const WORKER_COUNT: usize = 1;
+const WORKER_COUNT: usize = 4;
 
-pub type ImageBuffer = Arc<Vec<AtomicU32>>;
-
-#[derive(Clone)]
 pub struct Renderer {
-  image_buffer: Arc<RwLock<ImageBuffer>>,
-  cartesian_space: Arc<RwLock<CartesianSpace>>,
+  image: Mutex<SafeImage>,
+  cartesian_space: Mutex<CartesianSpace>,
   available_workers: Arc<Mutex<Vec<ThreadWorker>>>,
   worker_monitor: Arc<Condvar>,
   is_interrupted: Arc<AtomicBool>,
@@ -36,21 +34,20 @@ impl Renderer {
     }
 
     let (image_width, image_height) = (800, 600);
-    let (x0, y0) = (-2.0, -2.0);
-    let (width, height) = (4.0, 4.0);
-    let cartesian_space = CartesianSpace::new(image_width, image_height, x0, y0, width, height);
+    let (x, y, width, height) = (-2.0, -2.0, 4.0, 4.0);
+    let cartesian_space = CartesianSpace::new(image_width, image_height, x, y, width, height);
 
     Self {
-      image_buffer: Arc::new(RwLock::new(Arc::new(Vec::new()))),
-      cartesian_space: Arc::new(RwLock::new(cartesian_space)),
+      image: Mutex::new(SafeImage::new(image_width, image_height)),
+      cartesian_space: Mutex::new(cartesian_space),
       available_workers,
       worker_monitor,
       is_interrupted: Arc::new(AtomicBool::new(false)),
     }
   }
 
-  pub fn image_buffer(&self) -> ImageBuffer {
-    self.image_buffer.read().expect("failed to lock image buffer").clone()
+  pub fn image(&self) -> SafeImage {
+    self.image.lock().expect("failed to lock image buffer").clone()
   }
 
   fn render(&self) {
@@ -63,30 +60,35 @@ impl Renderer {
       available_workers.drain(..).collect::<Vec<_>>()
     };
 
-    let cartesian_space = {
-      let cs = self.cartesian_space.read().expect("failed to lock cartesian space");
-      cs.clone()
-    };
+    let cartesian_space = *self.cartesian_space.lock().expect("failed to lock cartesian space");
 
     let buffer_size = (cartesian_space.image_width() * cartesian_space.image_height()) as usize;
-    let buffer = {
-      let mut guard = self.image_buffer.write().expect("failed to lock image buffer");
-      if guard.len() != buffer_size {
-        *guard = Arc::new((0..buffer_size).map(|_| AtomicU32::new(0)).collect());
+    let mut sub_images = {
+      let mut guard = self.image.lock().expect("failed to lock image buffer");
+      if guard.buffer().len() != buffer_size {
+        *guard = SafeImage::new(cartesian_space.image_width(), cartesian_space.image_height());
       }
-      guard.clone()
+      vec![guard.as_view()]
     };
+
+    // Keep splitting the largest image until there is an image for each worker.
+    while sub_images.len() < WORKER_COUNT {
+      let (index, _) =
+        sub_images.iter().enumerate().max_by_key(|(_, img)| img.width() * img.height()).expect("images vector is empty");
+      let image = sub_images.remove(index);
+      let (left, right) = image.split();
+      sub_images.push(left);
+      sub_images.push(right);
+    }
 
     self.is_interrupted.store(false, Ordering::SeqCst);
 
-    for worker in workers {
-      let buffer = buffer.clone();
-      let cartesian_space = cartesian_space.clone();
-      let max_iterations = 100;
+    for (worker, sub_image) in workers.into_iter().zip(sub_images) {
       let is_interrupted = self.is_interrupted.clone();
+
       worker
         .work_on(move || {
-          render_fractal(&buffer, &cartesian_space, max_iterations, &is_interrupted);
+          render_fractal(&sub_image, &cartesian_space, 100, &is_interrupted);
         })
         .expect("failed to work on task");
     }
@@ -99,8 +101,8 @@ impl Renderer {
   pub fn set_size(&self, width: u32, height: u32) {
     self.interrupt();
     {
-      let mut cs = self.cartesian_space.write().expect("failed to lock cartesian space");
-      cs.set_size(width, height);
+      let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
+      cs.set_image_size(width, height);
     }
     self.render();
   }
@@ -108,33 +110,30 @@ impl Renderer {
   pub fn zoom(&self, x: f64, y: f64, delta: f64) {
     self.interrupt();
     {
-      let mut cs = self.cartesian_space.write().expect("failed to lock cartesian space");
-      let percent = if delta > 0.0 { -0.05 } else { 0.05 };
-      cs.zoom_at(percent, x, y);
+      let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
+      // TODO take into account delta?
+      let zoom_factor = if delta > 0.0 { -0.05 } else { 0.05 };
+      cs.zoom(x, y, zoom_factor);
     }
     self.render();
   }
 }
 
-fn render_fractal(image_buffer: &[AtomicU32], cs: &CartesianSpace, mut max_iterations: u32, is_interrupted: &AtomicBool) {
-  let width = cs.image_width();
-  let height = cs.image_height();
+fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, mut max_iterations: u32, is_interrupted: &AtomicBool) {
+  let width = image.width();
+  let height = image.height();
 
   while !is_interrupted.load(Ordering::Relaxed) {
     for y in 0..height {
       if is_interrupted.load(Ordering::Relaxed) {
         break;
       }
-      let cy = cs.get_y(f64::from(y));
+      let cy = cs.get_y(f64::from(image.y() + y));
       for x in 0..width {
-        let cx = cs.get_x(f64::from(x));
-
+        let cx = cs.get_x(f64::from(image.x() + x));
         let i = count_mandelbrot_iterations(cx, cy, max_iterations);
         let (r, g, b) = get_color(i, max_iterations);
-
-        let val: u32 = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16) | (255 << 24);
-        let idx = y * width + x;
-        image_buffer[idx as usize].store(val, Ordering::Relaxed);
+        image.set(x, y, r, g, b);
       }
     }
     max_iterations += 100;
