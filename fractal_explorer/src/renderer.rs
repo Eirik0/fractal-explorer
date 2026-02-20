@@ -51,6 +51,30 @@ impl Renderer {
     self.image.lock().expect("failed to lock image buffer").clone()
   }
 
+  pub fn interrupt(&self) {
+    self.is_interrupted.store(true, Ordering::SeqCst);
+  }
+
+  pub fn set_size(&self, size: Size<u32>) {
+    self.interrupt();
+    {
+      let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
+      cs.set_image_size(size);
+    }
+    self.render();
+  }
+
+  pub fn zoom(&self, center: Point<f64>, delta: f64) {
+    self.interrupt();
+    {
+      let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
+      // TODO take into account delta?
+      let zoom_factor = if delta > 0.0 { -0.1 } else { 0.1 };
+      cs.zoom(center, zoom_factor);
+    }
+    self.render();
+  }
+
   fn render(&self) {
     // After the workers are available, move them to a temp Vec to avoid locking the mutex when assigning work.
     let workers = {
@@ -93,30 +117,6 @@ impl Renderer {
         })
         .expect("failed to work on task");
     }
-  }
-
-  pub fn interrupt(&self) {
-    self.is_interrupted.store(true, Ordering::SeqCst);
-  }
-
-  pub fn set_size(&self, size: Size<u32>) {
-    self.interrupt();
-    {
-      let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
-      cs.set_image_size(size);
-    }
-    self.render();
-  }
-
-  pub fn zoom(&self, center: Point<f64>, delta: f64) {
-    self.interrupt();
-    {
-      let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
-      // TODO take into account delta?
-      let zoom_factor = if delta > 0.0 { -0.1 } else { 0.1 };
-      cs.zoom(center, zoom_factor);
-    }
-    self.render();
   }
 }
 
