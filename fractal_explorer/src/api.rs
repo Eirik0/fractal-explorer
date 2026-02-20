@@ -1,12 +1,20 @@
 use serde::Deserialize;
 
-#[derive(Clone, Debug, Deserialize)]
-pub struct Resolution {
+use crate::cartesian_space::Size;
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct ImageDimensions {
   pub width: u32,
   pub height: u32,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+impl From<ImageDimensions> for Size<u32> {
+  fn from(value: ImageDimensions) -> Self {
+    Self { width: value.width, height: value.height }
+  }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ClientMessage {
   Resize { width: u32, height: u32 },

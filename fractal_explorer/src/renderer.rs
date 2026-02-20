@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use crate::cartesian_space::CartesianSpace;
-use crate::safe_image::{SafeImage, SafeImageView};
+use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
+use crate::safe_image::{Rgb, SafeImage, SafeImageView};
 use crate::thread_worker::ThreadWorker;
 
 const WORKER_COUNT: usize = 4;
@@ -33,12 +33,13 @@ impl Renderer {
       available_workers.lock().expect("failed to lock workers mutex").push(worker);
     }
 
-    let (image_width, image_height) = (800, 600);
-    let (x, y, width, height) = (-2.0, -2.0, 4.0, 4.0);
-    let cartesian_space = CartesianSpace::new(image_width, image_height, x, y, width, height);
+    let image_size = Size { width: 800, height: 600 };
+    let origin = Point { x: -2.0, y: -2.0 };
+    let size = Size { width: 4.0, height: 4.0 };
+    let cartesian_space = CartesianSpace::new(image_size, Rect { origin, size });
 
     Self {
-      image: Mutex::new(SafeImage::new(image_width, image_height)),
+      image: Mutex::new(SafeImage::new(image_size)),
       cartesian_space: Mutex::new(cartesian_space),
       available_workers,
       worker_monitor,
@@ -62,11 +63,11 @@ impl Renderer {
 
     let cartesian_space = *self.cartesian_space.lock().expect("failed to lock cartesian space");
 
-    let buffer_size = (cartesian_space.image_width() * cartesian_space.image_height()) as usize;
+    let buffer_size = cartesian_space.image_size().area() as usize;
     let mut sub_images = {
       let mut guard = self.image.lock().expect("failed to lock image buffer");
       if guard.buffer().len() != buffer_size {
-        *guard = SafeImage::new(cartesian_space.image_width(), cartesian_space.image_height());
+        *guard = SafeImage::new(cartesian_space.image_size());
       }
       vec![guard.as_view()]
     };
@@ -74,7 +75,7 @@ impl Renderer {
     // Keep splitting the largest image until there is an image for each worker.
     while sub_images.len() < WORKER_COUNT {
       let (index, _) =
-        sub_images.iter().enumerate().max_by_key(|(_, img)| img.width() * img.height()).expect("images vector is empty");
+        sub_images.iter().enumerate().max_by_key(|(_, img)| img.bounds().size.area()).expect("images vector is empty");
       let image = sub_images.remove(index);
       let (left, right) = image.split();
       sub_images.push(left);
@@ -88,7 +89,7 @@ impl Renderer {
 
       worker
         .work_on(move || {
-          render_fractal(&sub_image, &cartesian_space, 100, &is_interrupted);
+          render_fractal(&sub_image, &cartesian_space, 1000, &is_interrupted);
         })
         .expect("failed to work on task");
     }
@@ -98,45 +99,44 @@ impl Renderer {
     self.is_interrupted.store(true, Ordering::SeqCst);
   }
 
-  pub fn set_size(&self, width: u32, height: u32) {
+  pub fn set_size(&self, size: Size<u32>) {
     self.interrupt();
     {
       let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
-      cs.set_image_size(width, height);
+      cs.set_image_size(size);
     }
     self.render();
   }
 
-  pub fn zoom(&self, x: f64, y: f64, delta: f64) {
+  pub fn zoom(&self, center: Point<f64>, delta: f64) {
     self.interrupt();
     {
       let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
       // TODO take into account delta?
-      let zoom_factor = if delta > 0.0 { -0.05 } else { 0.05 };
-      cs.zoom(x, y, zoom_factor);
+      let zoom_factor = if delta > 0.0 { -0.1 } else { 0.1 };
+      cs.zoom(center, zoom_factor);
     }
     self.render();
   }
 }
 
 fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, mut max_iterations: u32, is_interrupted: &AtomicBool) {
-  let width = image.width();
-  let height = image.height();
+  let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = image.bounds();
 
   while !is_interrupted.load(Ordering::Relaxed) {
     for y in 0..height {
       if is_interrupted.load(Ordering::Relaxed) {
         break;
       }
-      let cy = cs.get_y(f64::from(image.y() + y));
+      let cy = cs.transform_y(f64::from(y0 + y));
       for x in 0..width {
-        let cx = cs.get_x(f64::from(image.x() + x));
+        let cx = cs.transform_x(f64::from(x0 + x));
         let i = count_mandelbrot_iterations(cx, cy, max_iterations);
-        let (r, g, b) = get_color(i, max_iterations);
-        image.set(x, y, r, g, b);
+        let color = get_color(i, max_iterations);
+        image.set_color(Point { x, y }, color);
       }
     }
-    max_iterations += 100;
+    max_iterations += 1000;
   }
 }
 
@@ -156,14 +156,14 @@ const fn count_mandelbrot_iterations(cx: f64, cy: f64, max_iterations: u32) -> u
 }
 
 #[allow(clippy::cast_possible_truncation)]
-const fn get_color(i: u32, max_iterations: u32) -> (u8, u8, u8) {
+const fn get_color(i: u32, max_iterations: u32) -> Rgb {
   if i == max_iterations {
-    (0, 0, 0)
+    Rgb { r: 0, g: 0, b: 0 }
   } else {
     // A simple RGB gradient function
     let r = (i * 2) as u8;
     let g = (i * 5) as u8;
     let b = (i * 13) as u8;
-    (r, g, b)
+    Rgb { r, g, b }
   }
 }

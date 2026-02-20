@@ -18,8 +18,9 @@ use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 use rust_embed::RustEmbed;
 
-use self::api::{ClientMessage, Resolution};
+use self::api::{ClientMessage, ImageDimensions};
 use self::renderer::Renderer;
+use crate::cartesian_space::{Point, Size};
 
 #[derive(RustEmbed)]
 #[folder = "../fractal-explorer-ui/dist/"]
@@ -50,7 +51,7 @@ async fn main() -> () {
 async fn ws_handler(
   ws_upgrade: WebSocketUpgrade,
   State(app_state): State<Arc<AppState>>,
-  Query(params): Query<Resolution>,
+  Query(image_dimensions): Query<ImageDimensions>,
 ) -> impl IntoResponse {
   println!("Connecting to /ws/stream_fractal ...");
   if app_state.is_streaming.swap(true, Ordering::SeqCst) {
@@ -58,18 +59,18 @@ async fn ws_handler(
     return (StatusCode::SERVICE_UNAVAILABLE, "Only one client allowed").into_response();
   }
   ws_upgrade.on_upgrade(move |socket| async move {
-    stream_fractal(socket, app_state, params).await;
+    stream_fractal(socket, app_state, image_dimensions).await;
     println!("Disconnecting from /ws/stream_fractal");
   })
 }
 
-async fn stream_fractal(socket: WebSocket, app_state: Arc<AppState>, params: Resolution) {
+async fn stream_fractal(socket: WebSocket, app_state: Arc<AppState>, params: ImageDimensions) {
   let (sender, receiver) = socket.split();
 
   println!("Beginning rendering ...");
   let app_state_clone = app_state.clone();
   tokio::task::spawn_blocking(move || {
-    app_state_clone.renderer.set_size(params.width, params.height);
+    app_state_clone.renderer.set_size(params.into());
   })
   .await
   .expect("failed to spawn blocking render task");
@@ -100,14 +101,14 @@ async fn handle_client_message(app_state: Arc<AppState>, message: ClientMessage)
   match message {
     ClientMessage::Resize { width, height } => {
       tokio::task::spawn_blocking(move || {
-        app_state.renderer.set_size(width, height);
+        app_state.renderer.set_size(Size { width, height });
       })
       .await
       .expect("failed to spawn blocking render task");
     }
     ClientMessage::Zoom { x, y, delta } => {
       tokio::task::spawn_blocking(move || {
-        app_state.renderer.zoom(x, y, delta);
+        app_state.renderer.zoom(Point { x, y }, delta);
       })
       .await
       .expect("failed to spawn blocking render task");
