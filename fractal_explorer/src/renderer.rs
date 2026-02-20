@@ -8,7 +8,7 @@ use crate::thread_worker::ThreadWorker;
 const WORKER_COUNT: usize = 4;
 
 pub struct Renderer {
-  image: Mutex<SafeImage>,
+  image: Mutex<Arc<SafeImage>>,
   cartesian_space: Mutex<CartesianSpace>,
   available_workers: Arc<Mutex<Vec<ThreadWorker>>>,
   worker_monitor: Arc<Condvar>,
@@ -39,7 +39,7 @@ impl Renderer {
     let cartesian_space = CartesianSpace::new(image_size, Rect { origin, size });
 
     Self {
-      image: Mutex::new(SafeImage::new(image_size)),
+      image: Mutex::new(Arc::new(SafeImage::new(image_size))),
       cartesian_space: Mutex::new(cartesian_space),
       available_workers,
       worker_monitor,
@@ -47,7 +47,7 @@ impl Renderer {
     }
   }
 
-  pub fn image(&self) -> SafeImage {
+  pub fn image(&self) -> Arc<SafeImage> {
     self.image.lock().expect("failed to lock image buffer").clone()
   }
 
@@ -87,14 +87,14 @@ impl Renderer {
 
     let cartesian_space = *self.cartesian_space.lock().expect("failed to lock cartesian space");
 
-    let buffer_size = cartesian_space.image_size().area() as usize;
-    let mut sub_images = {
+    let view = {
       let mut guard = self.image.lock().expect("failed to lock image buffer");
-      if guard.buffer().len() != buffer_size {
-        *guard = SafeImage::new(cartesian_space.image_size());
+      if guard.size() != cartesian_space.image_size() {
+        *guard = Arc::new(SafeImage::new(cartesian_space.image_size()));
       }
-      vec![guard.as_view()]
+      guard.as_view()
     };
+    let mut sub_images = vec![view];
 
     // Keep splitting the largest image until there is an image for each worker.
     while sub_images.len() < WORKER_COUNT {
@@ -141,10 +141,12 @@ fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, mut max_iterations
 }
 
 const fn count_mandelbrot_iterations(cx: f64, cy: f64, max_iterations: u32) -> u32 {
+  // TODO implement period 2 checking
   let mut zx = cx;
   let mut zy = cy;
   let mut i = 0;
 
+  // TODO remove redundant squaring
   while zx * zx + zy * zy < 4.0 && i < max_iterations {
     let temp = zx * zx - zy * zy + cx;
     zy = 2.0 * zx * zy + cy;

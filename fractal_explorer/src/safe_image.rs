@@ -56,6 +56,11 @@ impl SafeImage {
     unsafe { &*self.buffer.get() }
   }
 
+  // Returns the size of the image.
+  pub const fn size(&self) -> Size<u32> {
+    self.size
+  }
+
   /// Creates a view of the entire image.
   ///
   /// The returned `SafeImageView` can be split into smaller views for parallel processing.
@@ -64,17 +69,6 @@ impl SafeImage {
     let start_ptr = unsafe { (*self.buffer.get()).as_mut_ptr() };
     let bounds = Rect { origin: Point { x: 0, y: 0 }, size: self.size };
     SafeImageView { start_ptr, stride: self.size.width, bounds }
-  }
-}
-
-#[allow(unsafe_code)]
-impl Clone for SafeImage {
-  /// Creates a deep copy of the image.
-  ///
-  /// This allocates a new buffer and copies all pixel data.
-  fn clone(&self) -> Self {
-    let buffer = unsafe { &*self.buffer.get() };
-    Self { size: self.size, buffer: UnsafeCell::new(buffer.clone()) }
   }
 }
 

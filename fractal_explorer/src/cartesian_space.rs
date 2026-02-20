@@ -1,7 +1,7 @@
 use std::ops::Mul;
 
 /// A point in 2D space.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Point<T> {
   /// The x coordinate.
   pub x: T,
@@ -10,7 +10,7 @@ pub struct Point<T> {
 }
 
 /// The size of a 2D object, such as a bounding box or rectangle, defined by its width and height.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Size<T> {
   /// The width.
   pub width: T,
@@ -29,7 +29,7 @@ where
 }
 
 /// A rectangle in 2D space, defined by its position and size.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rect<T> {
   /// The origin (top-left corner) of the rectangle.
   pub origin: Point<T>,
