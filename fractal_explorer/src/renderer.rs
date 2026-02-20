@@ -68,8 +68,7 @@ impl Renderer {
     self.interrupt();
     {
       let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
-      // A delta of 100 (typical for a mouse wheel step) results in a zoom factor of 0.1.
-      // The negative sign ensures that scrolling up zooms in.
+      // A delta of 100 is typical for scrolling down. Negating ensures that scrolling up zooms in.
       let zoom_factor = -delta * 0.001;
       cs.zoom(center, zoom_factor);
     }
