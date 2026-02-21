@@ -5,6 +5,7 @@ use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::safe_image::{SafeImage, SafeImageView};
 use crate::thread_worker::ThreadWorker;
 use crate::{fractals, palette};
+
 const WORKER_COUNT: usize = 4;
 
 pub struct Renderer {
