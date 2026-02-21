@@ -3,6 +3,7 @@ import type { ClientMessage } from "./api"
 export type WorkerMessage =
   | { type: "init"; canvas: OffscreenCanvas }
   | { type: "resize"; width: number; height: number }
+  | { type: "pan"; dx: number; dy: number }
   | { type: "zoom"; x: number; y: number; delta: number }
 
 interface ClientState {
@@ -24,11 +25,16 @@ class FractalClient {
         break
       }
       case "resize": {
-        this.resize(message.width, message.height)
+        this.updateCanvasSize(message.width, message.height)
+        this.sendResizeMessage()
+        break
+      }
+      case "pan": {
+        this.sendPanMessage(message.dx, message.dy)
         break
       }
       case "zoom": {
-        this.zoom(message.x, message.y, message.delta)
+        this.sendZoomMessage(message.x, message.y, message.delta)
         break
       }
     }
@@ -66,27 +72,30 @@ class FractalClient {
     }
   }
 
-  private resize(width: number, height: number) {
+  private updateCanvasSize(width: number, height: number) {
     if (!this.state) return
     this.state.canvas.width = width
     this.state.canvas.height = height
     this.state.imageData = this.state.canvasContext.createImageData(width, height)
     this.state.buffer = new Uint32Array(this.state.imageData.data.buffer)
-    this.sendResizeMessage()
   }
 
   private sendResizeMessage() {
-    if (this.state?.webSocket.readyState === WebSocket.OPEN) {
-      const resizeMessage: ClientMessage = { type: "resize", width: this.state.canvas.width, height: this.state.canvas.height }
-      this.state.webSocket.send(JSON.stringify(resizeMessage))
-    }
+    if (this.state?.webSocket.readyState !== WebSocket.OPEN) return
+    const resizeMessage: ClientMessage = { type: "resize", width: this.state.canvas.width, height: this.state.canvas.height }
+    this.state.webSocket.send(JSON.stringify(resizeMessage))
   }
 
-  private zoom(x: number, y: number, delta: number) {
-    if (this.state?.webSocket.readyState === WebSocket.OPEN) {
-      const zoomMessage: ClientMessage = { type: "zoom", x, y, delta }
-      this.state.webSocket.send(JSON.stringify(zoomMessage))
-    }
+  private sendPanMessage(dx: number, dy: number) {
+    if (this.state?.webSocket.readyState !== WebSocket.OPEN) return
+    const panMessage: ClientMessage = { type: "pan", dx, dy }
+    this.state.webSocket.send(JSON.stringify(panMessage))
+  }
+
+  private sendZoomMessage(x: number, y: number, delta: number) {
+    if (this.state?.webSocket.readyState !== WebSocket.OPEN) return
+    const zoomMessage: ClientMessage = { type: "zoom", x, y, delta }
+    this.state.webSocket.send(JSON.stringify(zoomMessage))
   }
 }
 

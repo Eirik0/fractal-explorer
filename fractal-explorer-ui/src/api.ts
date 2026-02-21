@@ -4,6 +4,12 @@ export interface Resize {
   height: number
 }
 
+export interface Pan {
+  type: "pan"
+  dx: number
+  dy: number
+}
+
 export interface Zoom {
   type: "zoom"
   x: number
@@ -11,4 +17,4 @@ export interface Zoom {
   delta: number
 }
 
-export type ClientMessage = Resize | Zoom
+export type ClientMessage = Resize | Pan | Zoom

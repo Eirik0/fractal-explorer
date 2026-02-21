@@ -106,6 +106,13 @@ async fn handle_client_message(app_state: Arc<AppState>, message: ClientMessage)
       .await
       .expect("failed to spawn blocking render task");
     }
+    ClientMessage::Pan { dx, dy } => {
+      tokio::task::spawn_blocking(move || {
+        app_state.renderer.pan(Point { x: dx, y: dy });
+      })
+      .await
+      .expect("failed to spawn blocking render task");
+    }
     ClientMessage::Zoom { x, y, delta } => {
       tokio::task::spawn_blocking(move || {
         app_state.renderer.zoom(Point { x, y }, delta);

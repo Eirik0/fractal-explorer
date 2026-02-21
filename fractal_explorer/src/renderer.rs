@@ -64,6 +64,15 @@ impl Renderer {
     self.render();
   }
 
+  pub fn pan(&self, offset: Point<f64>) {
+    self.interrupt();
+    {
+      let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
+      cs.translate(Point { x: -offset.x, y: -offset.y });
+    }
+    self.render();
+  }
+
   pub fn zoom(&self, center: Point<f64>, delta: f64) {
     self.interrupt();
     {
