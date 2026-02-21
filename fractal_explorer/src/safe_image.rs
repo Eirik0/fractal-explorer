@@ -1,20 +1,7 @@
 use std::cell::UnsafeCell;
 
 use crate::cartesian_space::{Point, Rect, Size};
-
-/// A simple RGB color.
-#[derive(Clone, Copy, Debug)]
-pub struct Rgb {
-  pub r: u8,
-  pub g: u8,
-  pub b: u8,
-}
-
-impl Rgb {
-  pub fn to_u32(self) -> u32 {
-    u32::from(self.r) | (u32::from(self.g) << 8) | (u32::from(self.b) << 16) | (255 << 24)
-  }
-}
+use crate::palette::Rgb;
 
 /// An image buffer that allows concurrent writes to disjoint regions.
 ///

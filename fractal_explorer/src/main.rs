@@ -1,5 +1,7 @@
 mod api;
 mod cartesian_space;
+mod fractals;
+mod palette;
 mod renderer;
 mod safe_image;
 mod thread_worker;

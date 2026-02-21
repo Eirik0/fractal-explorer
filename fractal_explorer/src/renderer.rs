@@ -2,9 +2,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
-use crate::safe_image::{Rgb, SafeImage, SafeImageView};
+use crate::safe_image::{SafeImage, SafeImageView};
 use crate::thread_worker::ThreadWorker;
-
+use crate::{fractals, palette};
 const WORKER_COUNT: usize = 4;
 
 pub struct Renderer {
@@ -129,7 +129,7 @@ impl Renderer {
   }
 }
 
-fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, mut max_iterations: u32, is_interrupted: &AtomicBool) {
+pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, mut max_iterations: u32, is_interrupted: &AtomicBool) {
   let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = image.bounds();
 
   while !is_interrupted.load(Ordering::Relaxed) {
@@ -140,41 +140,11 @@ fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, mut max_iterations
       let cy = cs.transform_y(f64::from(y0 + y));
       for x in 0..width {
         let cx = cs.transform_x(f64::from(x0 + x));
-        let i = count_mandelbrot_iterations(cx, cy, max_iterations);
-        let color = get_color(i, max_iterations);
+        let iterations = fractals::mandelbrot_escape_time(Point { x: cx, y: cy }, max_iterations);
+        let color = palette::get_color(iterations, max_iterations);
         image.set_color(Point { x, y }, color);
       }
     }
     max_iterations += 1000;
-  }
-}
-
-const fn count_mandelbrot_iterations(cx: f64, cy: f64, max_iterations: u32) -> u32 {
-  // TODO implement period 2 checking
-  let mut zx = cx;
-  let mut zy = cy;
-  let mut i = 0;
-
-  // TODO remove redundant squaring
-  while zx * zx + zy * zy < 4.0 && i < max_iterations {
-    let temp = zx * zx - zy * zy + cx;
-    zy = 2.0 * zx * zy + cy;
-    zx = temp;
-    i += 1;
-  }
-
-  i
-}
-
-#[allow(clippy::cast_possible_truncation)]
-const fn get_color(i: u32, max_iterations: u32) -> Rgb {
-  if i == max_iterations {
-    Rgb { r: 0, g: 0, b: 0 }
-  } else {
-    // A simple RGB gradient function
-    let r = (i * 2) as u8;
-    let g = (i * 5) as u8;
-    let b = (i * 13) as u8;
-    Rgb { r, g, b }
   }
 }
