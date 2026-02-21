@@ -6,6 +6,22 @@ import eslintPluginUnicorn from "eslint-plugin-unicorn"
 import globals from "globals"
 import tseslint from "typescript-eslint"
 
+// Allow unused variables starting with "_". This matches the behavior of the TypeScript compiler (tsc).
+const unusedIgnorePattern = "^_"
+const unusedVariablesConfig = [
+  "warn",
+  {
+    args: "all",
+    argsIgnorePattern: unusedIgnorePattern,
+    caughtErrors: "all",
+    caughtErrorsIgnorePattern: unusedIgnorePattern,
+    destructuredArrayIgnorePattern: unusedIgnorePattern,
+    varsIgnorePattern: unusedIgnorePattern,
+    ignoreRestSiblings: true,
+    reportUsedIgnorePattern: true,
+  },
+]
+
 export default defineConfig([
   // Ignore patterns
   { ignores: ["**/__pycache__", "**/.venv", "**/dist", "**/node_modules", "**/target"] },
@@ -28,6 +44,7 @@ export default defineConfig([
     rules: {
       "simple-import-sort/imports": "warn",
       "simple-import-sort/exports": "warn",
+      "no-unused-vars": unusedVariablesConfig,
     },
   },
 
@@ -44,6 +61,10 @@ export default defineConfig([
         },
         tsconfigRootDir: import.meta.dirname,
       },
+    },
+    rules: {
+      "no-unused-vars": "off",
+      "@typescript-eslint/no-unused-vars": unusedVariablesConfig,
     },
   },
 

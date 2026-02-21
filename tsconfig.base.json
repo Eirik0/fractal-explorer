@@ -11,8 +11,9 @@
     "noImplicitReturns": true,
     "noPropertyAccessFromIndexSignature": true,
     "noUncheckedIndexedAccess": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
+    // Do not treat unused variables as a compiler error, instead configure this as a lint warning elsewhere.
+    // "noUnusedLocals": true,
+    // "noUnusedParameters": true,
     "strict": true,
     "strictNullChecks": true,
     // Modules
