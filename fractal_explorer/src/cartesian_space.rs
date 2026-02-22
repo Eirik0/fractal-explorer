@@ -42,6 +42,9 @@ pub struct CartesianSpace {
 }
 
 impl CartesianSpace {
+  /// Creates a new `CartesianSpace`.
+  ///
+  /// The bounds are automatically expanded to match the aspect ratio of the image.
   pub fn new(image_size: Size<u32>, bounds: Rect<f64>) -> Self {
     let mut cs = Self { image_size, bounds, scale: 1.0, scale_inv: 1.0 };
     cs.normalize();

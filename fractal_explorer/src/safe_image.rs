@@ -5,14 +5,11 @@ use crate::palette::Rgb;
 
 /// An image buffer that allows concurrent writes to disjoint regions.
 ///
-/// This struct wraps a `Vec<u32>` in an `UnsafeCell` to allow interior mutability. This enables writing to the buffer through
-/// a shared reference without the performance cost of `Mutex` locking or atomic operations.
-///
 /// # Safety
 ///
-/// Despite the name (which is intended to be ironic), this struct is not strictly thread-safe. Safety is achieved only by
-/// ensuring that writers (via `SafeImageView`) operate on disjoint regions within the buffer. Concurrent reads are safe only
-/// if there are no active writers to the buffer; or, if reading partially written data (tearing) is acceptable.
+/// This struct is not strictly thread-safe. Safety is achieved only by ensuring that writers (via `SafeImageView`) operate on
+/// disjoint regions within the buffer. Concurrent reads are safe only if there are no active writers to the buffer, or if
+/// reading partially written data (tearing) is acceptable.
 pub struct SafeImage {
   buffer: UnsafeCell<Vec<u32>>,
   size: Size<u32>,
@@ -43,14 +40,10 @@ impl SafeImage {
     unsafe { &*self.buffer.get() }
   }
 
-  // Returns the size of the image.
   pub const fn size(&self) -> Size<u32> {
     self.size
   }
 
-  /// Creates a view of the entire image.
-  ///
-  /// The returned `SafeImageView` can be split into smaller views for parallel processing.
   #[allow(unsafe_code)]
   pub fn as_view(&self) -> SafeImageView {
     let start_ptr = unsafe { (*self.buffer.get()).as_mut_ptr() };
@@ -76,27 +69,15 @@ unsafe impl Send for SafeImageView {}
 unsafe impl Sync for SafeImageView {}
 
 impl SafeImageView {
-  /// Returns the bounds of this view relative to the original image.
   pub const fn bounds(&self) -> Rect<u32> {
     self.bounds
   }
 
-  /// Sets the color of a pixel within this view.
-  ///
-  /// # Arguments
-  ///
-  /// * `coordinate` - The coordinate of the pixel being set, measured relative to the view's origin.
-  /// * `color` - The RGB color to set.
-  ///
-  /// # Warning
-  ///
-  /// This method performs no bounds checking. Providing coordinates outside the view's bounds will result in undefined
-  /// behavior. This includes overwriting memory owned by other views or writing to unallocated memory, causing crashes or heap
-  /// corruption.
   #[allow(clippy::inline_always)]
   #[inline(always)]
   #[allow(unsafe_code)]
   pub fn set_color(&self, coordinate: Point<u32>, color: Rgb) {
+    // TODO make writing out of bounds a noop
     let offset = (coordinate.y * self.stride + coordinate.x) as usize;
     let val = color.to_u32();
     unsafe {
@@ -104,10 +85,7 @@ impl SafeImageView {
     }
   }
 
-  /// Splits the view into two halves.
-  ///
-  /// The split direction is determined by the aspect ratio: if the width is greater than the height, it splits vertically;
-  /// otherwise, it splits horizontally.
+  /// Splits the view into two halves based on aspect ratio.
   pub const fn split(&self) -> (Self, Self) {
     // TODO: handle the case where the image is too small to split (1x1)
     if self.bounds.size.width > self.bounds.size.height { self.split_vertically() } else { self.split_horizontally() }
