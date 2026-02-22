@@ -1,21 +1,26 @@
 use crate::cartesian_space::Point;
 
-pub const fn mandelbrot_escape_time(c: Point<f64>, max_iterations: u32) -> u32 {
-  // TODO implement period 2 checking
+/// Calculates the escape time for a point in the Mandelbrot set.
+pub fn mandelbrot_escape_time(c: Point<f64>, max_iterations: u32) -> u32 {
+  let mut x = c.x;
+  let mut y = c.y;
+
+  let mut cycle_detector = CycleDetector::new(x, y);
+
+  let mut x_sq = x * x;
+  let mut y_sq = y * y;
 
   let mut iterations = 0;
-
-  let mut x = 0.0;
-  let mut y = 0.0;
-
-  let mut x_sq = 0.0;
-  let mut y_sq = 0.0;
 
   while x_sq + y_sq < 4.0 && iterations < max_iterations {
     let xy = x * y;
 
     x = x_sq - y_sq + c.x;
     y = xy + xy + c.y;
+
+    if cycle_detector.check(x, y) {
+      return max_iterations;
+    }
 
     x_sq = x * x;
     y_sq = y * y;
@@ -24,4 +29,34 @@ pub const fn mandelbrot_escape_time(c: Point<f64>, max_iterations: u32) -> u32 {
   }
 
   iterations
+}
+
+/// Checks for cycles using a variation of Brent's cycle finding algorithm.
+struct CycleDetector {
+  limit: u32,
+  counter: u32,
+  tortoise_x: f64,
+  tortoise_y: f64,
+}
+
+impl CycleDetector {
+  const fn new(start_x: f64, start_y: f64) -> Self {
+    Self { limit: 1, counter: 1, tortoise_x: start_x, tortoise_y: start_y }
+  }
+
+  fn check(&mut self, x: f64, y: f64) -> bool {
+    // bitwise comparisons have false negatives whereas epsilon-based comparisons have false positives
+    #[allow(clippy::float_cmp)]
+    if x == self.tortoise_x && y == self.tortoise_y {
+      return true;
+    }
+    self.counter -= 1;
+    if self.counter == 0 {
+      self.limit = self.limit.saturating_mul(2);
+      self.counter = self.limit;
+      self.tortoise_x = x;
+      self.tortoise_y = y;
+    }
+    false
+  }
 }
