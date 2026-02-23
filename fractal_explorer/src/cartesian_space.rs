@@ -7,6 +7,12 @@ pub struct Point<T> {
   pub y: T,
 }
 
+impl<T> Point<T> {
+  pub const fn new(x: T, y: T) -> Self {
+    Self { x, y }
+  }
+}
+
 /// The size of a 2D object, such as a bounding box or rectangle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Size<T> {
@@ -14,11 +20,17 @@ pub struct Size<T> {
   pub height: T,
 }
 
+impl<T> Size<T> {
+  pub const fn new(width: T, height: T) -> Self {
+    Self { width, height }
+  }
+}
+
 impl<T> Size<T>
 where
   T: Mul<Output = T> + Copy,
 {
-  pub fn area(self) -> T {
+  pub fn area(&self) -> T {
     self.width * self.height
   }
 }
@@ -28,6 +40,12 @@ where
 pub struct Rect<T> {
   pub origin: Point<T>,
   pub size: Size<T>,
+}
+
+impl<T> Rect<T> {
+  pub const fn new(origin: Point<T>, size: Size<T>) -> Self {
+    Self { origin, size }
+  }
 }
 
 /// Manages the affine transformation from pixel coordinates to a bounded area within a continuous Cartesian domain (ℝ²).
@@ -90,7 +108,7 @@ impl CartesianSpace {
     let x = width_delta.mul_add(center.x / f64::from(self.image_size.width), self.bounds.origin.x);
     let y = height_delta.mul_add(center.y / f64::from(self.image_size.height), self.bounds.origin.y);
     let (width, height) = (self.bounds.size.width - width_delta, self.bounds.size.height - height_delta);
-    self.bounds = Rect { origin: Point { x, y }, size: Size { width, height } };
+    self.bounds = Rect::new(Point::new(x, y), Size::new(width, height));
 
     self.normalize();
   }
@@ -109,7 +127,7 @@ impl CartesianSpace {
       let new_height = width / image_aspect_ratio;
       (x, y - (new_height - height) / 2.0, width, new_height)
     };
-    self.bounds = Rect { origin: Point { x, y }, size: Size { width, height } };
+    self.bounds = Rect::new(Point::new(x, y), Size::new(width, height));
 
     self.scale = f64::from(self.image_size.width) / self.bounds.size.width;
     self.scale_inv = self.bounds.size.width / f64::from(self.image_size.width);

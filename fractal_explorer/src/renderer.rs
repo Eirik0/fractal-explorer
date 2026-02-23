@@ -34,10 +34,9 @@ impl Renderer {
       available_workers.lock().expect("failed to lock workers mutex").push(worker);
     }
 
-    let image_size = Size { width: 800, height: 600 };
-    let origin = Point { x: -2.0, y: -2.0 };
-    let size = Size { width: 4.0, height: 4.0 };
-    let cartesian_space = CartesianSpace::new(image_size, Rect { origin, size });
+    let image_size = Size::new(800, 600);
+    let bounds = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
+    let cartesian_space = CartesianSpace::new(image_size, bounds);
 
     Self {
       image: Mutex::new(Arc::new(SafeImage::new(image_size))),
@@ -69,7 +68,7 @@ impl Renderer {
     self.interrupt();
     {
       let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
-      cs.translate(Point { x: -offset.x, y: -offset.y });
+      cs.translate(Point::new(-offset.x, -offset.y));
     }
     self.render();
   }
@@ -141,9 +140,9 @@ pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, mut max_iterat
       let cy = cs.transform_y(f64::from(y0 + y));
       for x in 0..width {
         let cx = cs.transform_x(f64::from(x0 + x));
-        let iterations = fractals::mandelbrot_escape_time(Point { x: cx, y: cy }, max_iterations);
+        let iterations = fractals::mandelbrot_escape_time(Point::new(cx, cy), max_iterations);
         let color = palette::get_color(iterations, max_iterations);
-        image.set_color(Point { x, y }, color);
+        image.draw_pixel(Point::new(x, y), color);
       }
     }
     max_iterations += 1000;

@@ -102,7 +102,9 @@ VITE := $(NPX) vite
 
 ## Rust
 
-CARGO_BUILD := cargo build
+CARGO := cargo
+CARGO_BUILD := $(CARGO) build
+CARGO_TEST := $(CARGO) test
 
 ## Linting and Formatting
 
@@ -113,10 +115,14 @@ MARKDOWNLINT := $(NPX) markdownlint-cli2
 PRETTIER := $(NPX) prettier
 PYRIGHT := $(NPX) pyright
 STYLELINT := $(NPX) stylelint
-CLIPPY := cargo clippy
-RUST_FMT := cargo +nightly fmt
+CLIPPY := $(CARGO) clippy
+RUST_FMT := $(CARGO) +nightly fmt
 TAPLO := taplo
+TAPLO_FMT := $(TAPLO) fmt
+TAPLO_CHECK := $(TAPLO) check
 RUFF := $(VENV_PYTHON) -m ruff
+RUFF_FORMAT := $(RUFF) format
+RUFF_CHECK := $(RUFF) check
 
 HTMLHINT_IGNORE_FLAG := --ignore "**/__pycache__/**,**/.venv/**,**/dist/**,**/node_modules/**,**/target/**"
 
@@ -153,7 +159,7 @@ help:
 	@echo "  run-server-dev         - Run server with HMR"
 	@echo ""
 	@echo "Checks & Linting:"
-	@echo "  check                  - Run all checks (format, types, lint, spelling)"
+	@echo "  check                  - Run all checks (spelling, format, types, lint, tests)"
 	@echo "  fix                    - Auto-fix formatting and linting issues"
 
 clean-all: clean
@@ -174,10 +180,10 @@ clean:
 	build-server-release \
 	build-server-dev \
 
-run-server-release: $(SERVER_RELEASE_BINARY_FILE) $(VENV_PYTHON)
+run-server-release: $(SERVER_RELEASE_BINARY_FILE) $(VENV_REQUIREMENTS_SENTINEL)
 	$(VENV_PYTHON) -m tools.launcher.release
 
-run-server-dev: $(SERVER_DEBUG_BINARY_FILE) $(VENV_PYTHON)
+run-server-dev: $(SERVER_DEBUG_BINARY_FILE) $(VENV_REQUIREMENTS_SENTINEL)
 	$(VENV_PYTHON) -m tools.launcher.dev
 
 build-server-release: $(SERVER_RELEASE_BINARY_FILE)
@@ -222,13 +228,14 @@ $(VENV_PYTHON):
 
 .PHONY: \
 	check \
+	check-spelling \
 	check-format \
 	check-types \
 	check-lint \
+	check-test \
 	fix \
 	fix-format \
 	fix-lint \
-	check-spelling \
 	check-format-prettier \
 	fix-format-prettier \
 	check-format-python \
@@ -250,14 +257,17 @@ $(VENV_PYTHON):
 	check-lint-rust \
 	fix-lint-rust \
 	check-lint-toml \
+	check-test-rs \
 
-check: check-format check-types check-lint check-spelling
+check: check-spelling check-format check-types check-lint check-test
 
 check-format: check-format-prettier check-format-python check-format-rust check-format-toml
 
 check-types: check-types-python check-types-ts
 
 check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml
+
+check-test: check-test-rs
 
 fix: fix-format fix-lint
 
@@ -279,10 +289,10 @@ fix-format-prettier: $(NODE_DEPENDENCIES_SENTINEL)
 	$(PRETTIER) . --write $(PRETTIER_VERBOSE_FLAG)
 
 check-format-python: $(VENV_REQUIREMENTS_SENTINEL)
-	$(RUFF) format . --check $(VERBOSE_FLAG)
+	$(RUFF_FORMAT) . --check $(VERBOSE_FLAG)
 
 fix-format-python: $(VENV_REQUIREMENTS_SENTINEL)
-	$(RUFF) format . $(VERBOSE_FLAG)
+	$(RUFF_FORMAT) . $(VERBOSE_FLAG)
 
 check-format-rust:
 	$(RUST_FMT) -- --check $(VERBOSE_FLAG)
@@ -291,10 +301,10 @@ fix-format-rust:
 	$(RUST_FMT) -- $(VERBOSE_FLAG)
 
 check-format-toml:
-	$(TAPLO) fmt --check $(VERBOSE_FLAG)
+	$(TAPLO_FMT) --check $(VERBOSE_FLAG)
 
 fix-format-toml:
-	$(TAPLO) fmt $(VERBOSE_FLAG)
+	$(TAPLO_FMT) $(VERBOSE_FLAG)
 
 # Types
 
@@ -325,10 +335,10 @@ check-lint-markdown: $(NODE_DEPENDENCIES_SENTINEL)
 	$(MARKDOWNLINT) "**/*.md"
 
 check-lint-python: $(VENV_REQUIREMENTS_SENTINEL)
-	$(RUFF) check . $(VERBOSE_FLAG)
+	$(RUFF_CHECK) . $(VERBOSE_FLAG)
 
 fix-lint-python: $(VENV_REQUIREMENTS_SENTINEL)
-	$(RUFF) check . --fix $(VERBOSE_FLAG)
+	$(RUFF_CHECK) . --fix $(VERBOSE_FLAG)
 
 check-lint-rust:
 	$(CLIPPY) -- -D warnings
@@ -337,4 +347,9 @@ fix-lint-rust:
 	$(CLIPPY) --fix
 
 check-lint-toml:
-	$(TAPLO) check $(VERBOSE_FLAG)
+	$(TAPLO_CHECK) $(VERBOSE_FLAG)
+
+# Tests
+
+check-test-rs:
+	$(CARGO_TEST)
