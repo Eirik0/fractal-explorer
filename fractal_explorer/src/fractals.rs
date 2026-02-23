@@ -2,29 +2,18 @@ use crate::cartesian_space::Point;
 
 /// Calculates the escape time for a point in the Mandelbrot set.
 pub fn mandelbrot_escape_time(c: Point<f64>, max_iterations: u32) -> u32 {
-  let mut x = c.x;
-  let mut y = c.y;
-
-  let mut cycle_detector = CycleDetector::new(x, y);
-
-  let mut x_sq = x * x;
-  let mut y_sq = y * y;
-
+  let mut cycle_detector = CycleDetector::new(c.x, c.y);
+  let (mut x, mut y) = (c.x, c.y);
+  let (mut x_sq, mut y_sq) = (x * x, y * y);
   let mut iterations = 0;
 
   while x_sq + y_sq < 4.0 && iterations < max_iterations {
     let xy = x * y;
-
-    x = x_sq - y_sq + c.x;
-    y = xy + xy + c.y;
-
+    (x, y) = (x_sq - y_sq + c.x, xy + xy + c.y);
     if cycle_detector.check(x, y) {
       return max_iterations;
     }
-
-    x_sq = x * x;
-    y_sq = y * y;
-
+    (x_sq, y_sq) = (x * x, y * y);
     iterations += 1;
   }
 
@@ -54,8 +43,7 @@ impl CycleDetector {
     if self.counter == 0 {
       self.limit = self.limit.saturating_mul(2);
       self.counter = self.limit;
-      self.tortoise_x = x;
-      self.tortoise_y = y;
+      (self.tortoise_x, self.tortoise_y) = (x, y);
     }
     false
   }
