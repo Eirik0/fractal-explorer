@@ -33,9 +33,9 @@ impl CycleDetector {
     Self { limit: 1, counter: 1, tortoise_x: start_x, tortoise_y: start_y }
   }
 
+  #[allow(clippy::float_cmp)]
   fn check(&mut self, x: f64, y: f64) -> bool {
     // bitwise comparisons have false negatives whereas epsilon-based comparisons have false positives
-    #[allow(clippy::float_cmp)]
     if x == self.tortoise_x && y == self.tortoise_y {
       return true;
     }
