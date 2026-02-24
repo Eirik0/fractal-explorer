@@ -73,19 +73,46 @@ impl SafeImageView {
     self.bounds
   }
 
+  /// Sets the pixel at the specified coordinates to the given color.
+  ///
+  /// # Safety
+  ///
+  /// The caller must ensure that `point` is within the bounds of the view.
   #[allow(unsafe_code)]
-  pub fn draw_pixel(&self, point: Point<u32>, color: Rgb) {
-    if point.x >= self.bounds.size.width || point.y >= self.bounds.size.height {
-      return;
-    }
+  pub fn set_pixel(&self, point: Point<u32>, color: Rgb) {
     let offset = (point.y * self.stride + point.x) as usize;
-    let val = color.to_u32();
+    let color_val = color.to_u32();
     unsafe {
-      *self.start_ptr.add(offset) = val;
+      *self.start_ptr.add(offset) = color_val;
     }
   }
 
-  // TODO fill_rect
+  /// Fills a rectangular region with the specified color.
+  ///
+  /// The region is clipped to the bounds of the view.
+  ///
+  /// # Safety
+  ///
+  /// The caller must ensure that `rect.origin` is within the bounds of the view.
+  #[allow(unsafe_code)]
+  pub fn fill_rect(&self, rect: Rect<u32>, color: Rgb) {
+    let Rect { origin: Point { x, y }, size: Size { width, height } } = rect;
+
+    let width = width.min(self.bounds.size.width - x);
+    let height = height.min(self.bounds.size.height - y);
+    let color_val = color.to_u32();
+
+    let stride = self.stride as usize;
+    let mut offset = (y as usize * stride) + x as usize;
+
+    for _ in 0..height {
+      unsafe {
+        let ptr = self.start_ptr.add(offset);
+        std::slice::from_raw_parts_mut(ptr, width as usize).fill(color_val);
+      }
+      offset += stride;
+    }
+  }
 
   /// Splits the view into two halves based on aspect ratio.
   pub const fn split(&self) -> (Self, Self) {
@@ -130,6 +157,15 @@ impl SafeImageView {
 mod tests {
   use super::*;
 
+  const RED: Rgb = Rgb::new(255, 0, 0);
+  const GREEN: Rgb = Rgb::new(0, 255, 0);
+  const BLUE: Rgb = Rgb::new(0, 0, 255);
+  const WHITE: Rgb = Rgb::new(255, 255, 255);
+
+  fn image_buffer<const W: usize, const H: usize>(grid: [[u32; W]; H]) -> Vec<u32> {
+    grid.into_iter().flatten().collect()
+  }
+
   #[test]
   fn test_split() {
     let size = Size::new(10, 10);
@@ -148,7 +184,7 @@ mod tests {
   }
 
   #[test]
-  fn test_draw_pixel() {
+  fn test_set_pixel() {
     let image = SafeImage::new(Size::new(4, 4));
     let view = image.as_view();
 
@@ -157,41 +193,41 @@ mod tests {
     let (top_left, bottom_left) = left.split(); // vertical
     let (top_right, bottom_right) = right.split(); // vertical
 
-    let red = Rgb::new(255, 0, 0);
-    let green = Rgb::new(0, 255, 0);
-    let blue = Rgb::new(0, 0, 255);
-    let white = Rgb::new(255, 255, 255);
+    top_left.set_pixel(Point::new(0, 0), RED);
+    top_left.set_pixel(Point::new(1, 1), RED);
+    top_right.set_pixel(Point::new(1, 0), GREEN);
+    top_right.set_pixel(Point::new(0, 1), GREEN);
+    bottom_left.set_pixel(Point::new(0, 0), BLUE);
+    bottom_left.set_pixel(Point::new(1, 1), BLUE);
+    bottom_right.set_pixel(Point::new(1, 0), WHITE);
+    bottom_right.set_pixel(Point::new(0, 1), WHITE);
 
-    top_left.draw_pixel(Point::new(0, 0), red);
-    top_left.draw_pixel(Point::new(1, 1), red);
-    top_right.draw_pixel(Point::new(1, 0), green);
-    top_right.draw_pixel(Point::new(0, 1), green);
-    bottom_left.draw_pixel(Point::new(0, 0), blue);
-    bottom_left.draw_pixel(Point::new(1, 1), blue);
-    bottom_right.draw_pixel(Point::new(1, 0), white);
-    bottom_right.draw_pixel(Point::new(0, 1), white);
-
-    let expected = [
-      [red.to_u32(), 0, 0, green.to_u32()], // line break
-      [0, red.to_u32(), green.to_u32(), 0],
-      [blue.to_u32(), 0, 0, white.to_u32()],
-      [0, blue.to_u32(), white.to_u32(), 0],
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
+    let expected = image_buffer([
+      [RED.to_u32(), 0, 0, GREEN.to_u32()],
+      [0, RED.to_u32(), GREEN.to_u32(), 0],
+      [BLUE.to_u32(), 0, 0, WHITE.to_u32()],
+      [0, BLUE.to_u32(), WHITE.to_u32(), 0],
+    ]);
 
     assert_eq!(image.buffer(), expected);
   }
 
   #[test]
-  fn test_draw_pixel_out_of_bounds() {
-    let image = SafeImage::new(Size::new(2, 2));
+  fn test_fill_rect() {
+    let image = SafeImage::new(Size::new(5, 5));
     let view = image.as_view();
 
-    view.draw_pixel(Point::new(2, 0), Rgb::new(255, 0, 0));
-    view.draw_pixel(Point::new(0, 2), Rgb::new(255, 0, 0));
+    view.fill_rect(Rect::new(Point::new(1, 1), Size::new(4, 4)), RED);
+    view.fill_rect(Rect::new(Point::new(2, 2), Size::new(2, 2)), BLUE);
 
-    assert_eq!(image.buffer(), vec![0, 0, 0, 0]);
+    let expected = image_buffer([
+      [0, 0, 0, 0, 0],
+      [0, RED.to_u32(), RED.to_u32(), RED.to_u32(), RED.to_u32()],
+      [0, RED.to_u32(), BLUE.to_u32(), BLUE.to_u32(), RED.to_u32()],
+      [0, RED.to_u32(), BLUE.to_u32(), BLUE.to_u32(), RED.to_u32()],
+      [0, RED.to_u32(), RED.to_u32(), RED.to_u32(), RED.to_u32()],
+    ]);
+
+    assert_eq!(image.buffer(), expected);
   }
 }

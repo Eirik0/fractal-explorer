@@ -142,7 +142,7 @@ pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, mut max_iterat
         let cx = cs.transform_x(f64::from(x0 + x));
         let iterations = fractals::mandelbrot_escape_time(Point::new(cx, cy), max_iterations);
         let color = palette::get_color(iterations, max_iterations);
-        image.draw_pixel(Point::new(x, y), color);
+        image.set_pixel(Point::new(x, y), color);
       }
     }
     max_iterations += 1000;
