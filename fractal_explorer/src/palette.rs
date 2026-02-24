@@ -28,18 +28,3 @@ pub const fn get_color(i: u32, max_iterations: u32) -> Rgb {
     Rgb::new(r, g, b)
   }
 }
-
-#[allow(clippy::cast_possible_truncation)]
-pub fn get_average_color(iterations: &[u32], max_iterations: u32) -> Rgb {
-  let mut r = 0;
-  let mut g = 0;
-  let mut b = 0;
-  for &i in iterations {
-    let color = get_color(i, max_iterations);
-    r += u32::from(color.r);
-    g += u32::from(color.g);
-    b += u32::from(color.b);
-  }
-  let count = iterations.len() as u32;
-  Rgb::new((r / count) as u8, (g / count) as u8, (b / count) as u8)
-}

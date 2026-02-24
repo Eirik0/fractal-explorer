@@ -143,42 +143,39 @@ pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, max_iterations
 
   let sampling_modes = [
     SamplingMode::Subsample { step: 64 },
-    SamplingMode::Subsample { step: 32 },
     SamplingMode::Subsample { step: 16 },
-    SamplingMode::Subsample { step: 8 },
     SamplingMode::Subsample { step: 4 },
     SamplingMode::Subsample { step: 2 },
     SamplingMode::Normal,
     SamplingMode::Supersample { factor: 2 },
     SamplingMode::Supersample { factor: 4 },
     SamplingMode::Supersample { factor: 16 },
+    SamplingMode::Supersample { factor: 64 },
   ];
 
   for mode in sampling_modes {
     let step = if let SamplingMode::Subsample { step } = mode { step } else { 1 };
-
+    let half_step = f64::from(step) / 2.0;
     for y in (0..height).step_by(step as usize) {
+      let image_y = f64::from(y0 + y);
       for x in (0..width).step_by(step as usize) {
         if is_interrupted.load(Ordering::Relaxed) {
           return;
         }
 
-        let fx = f64::from(x0 + x);
-        let fy = f64::from(y0 + y);
-
+        let image_x = f64::from(x0 + x);
         let color = match mode {
           SamplingMode::Subsample { .. } | SamplingMode::Normal => {
-            let half_step = f64::from(step) / 2.0;
-            let point = Point::new(cs.transform_x(fx + half_step), cs.transform_y(fy + half_step));
+            let point = Point::new(cs.transform_x(image_x + half_step), cs.transform_y(image_y + half_step));
             let iterations = fractals::mandelbrot_escape_time(point, max_iterations);
             palette::get_color(iterations, max_iterations)
           }
-          SamplingMode::Supersample { factor } => match factor {
-            2 => supersample_pixel::<2, 4>(cs, fx, fy, max_iterations),
-            4 => supersample_pixel::<4, 16>(cs, fx, fy, max_iterations),
-            16 => supersample_pixel::<16, 256>(cs, fx, fy, max_iterations),
-            _ => unimplemented!("Supersampling factor {factor} is not supported"),
-          },
+          SamplingMode::Supersample { factor } => {
+            match supersample_pixel(cs, Point::new(image_x, image_y), max_iterations, factor, is_interrupted) {
+              Some(color) => color,
+              None => return,
+            }
+          }
         };
 
         if step == 1 {
@@ -191,17 +188,33 @@ pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, max_iterations
   }
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn supersample_pixel<const FACTOR: usize, const LEN: usize>(cs: &CartesianSpace, x: f64, y: f64, max_iterations: u32) -> Rgb {
-  let step = 1.0 / (FACTOR as f64);
+/// Returns the average color at `point`, or `None` if interrupted.
+#[allow(clippy::cast_possible_truncation)]
+fn supersample_pixel(
+  cs: &CartesianSpace,
+  point: Point<f64>,
+  max_iterations: u32,
+  factor: u32,
+  is_interrupted: &AtomicBool,
+) -> Option<Rgb> {
+  let step = 1.0 / f64::from(factor);
   let half_step = step / 2.0;
-  let mut iterations = [0; LEN];
-  for sy in 0..FACTOR {
-    let cy = cs.transform_y((sy as f64).mul_add(step, y + half_step));
-    for sx in 0..FACTOR {
-      let cx = cs.transform_x((sx as f64).mul_add(step, x + half_step));
-      iterations[sy * FACTOR + sx] = fractals::mandelbrot_escape_time(Point::new(cx, cy), max_iterations);
+  let (mut r_sum, mut g_sum, mut b_sum) = (0u32, 0u32, 0u32);
+
+  for sub_y in 0..factor {
+    let cy = cs.transform_y(f64::from(sub_y).mul_add(step, point.y + half_step));
+    for sub_x in 0..factor {
+      if is_interrupted.load(Ordering::Relaxed) {
+        return None;
+      }
+
+      let cx = cs.transform_x(f64::from(sub_x).mul_add(step, point.x + half_step));
+      let iterations = fractals::mandelbrot_escape_time(Point::new(cx, cy), max_iterations);
+      let color = palette::get_color(iterations, max_iterations);
+      (r_sum, g_sum, b_sum) = (r_sum + u32::from(color.r), g_sum + u32::from(color.g), b_sum + u32::from(color.b));
     }
   }
-  palette::get_average_color(&iterations, max_iterations)
+
+  let count = factor * factor;
+  Some(Rgb::new((r_sum / count) as u8, (g_sum / count) as u8, (b_sum / count) as u8))
 }
