@@ -2,11 +2,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
+use crate::palette::Rgb;
 use crate::safe_image::{SafeImage, SafeImageView};
 use crate::thread_worker::ThreadWorker;
 use crate::{fractals, palette};
 
-const WORKER_COUNT: usize = 4;
+const WORKER_COUNT: usize = 16;
+const MAX_ITERATIONS: u32 = 100_000;
 
 pub struct Renderer {
   image: Mutex<Arc<SafeImage>>,
@@ -122,29 +124,84 @@ impl Renderer {
 
       worker
         .work_on(move || {
-          render_fractal(&sub_image, &cartesian_space, 1000, &is_interrupted);
+          render_fractal(&sub_image, &cartesian_space, MAX_ITERATIONS, &is_interrupted);
         })
         .expect("failed to work on task");
     }
   }
 }
 
-pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, mut max_iterations: u32, is_interrupted: &AtomicBool) {
+#[derive(Clone, Copy, Debug)]
+enum SamplingMode {
+  Subsample { step: u32 },
+  Normal,
+  Supersample { factor: u32 },
+}
+
+pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, max_iterations: u32, is_interrupted: &AtomicBool) {
   let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = image.bounds();
 
-  while !is_interrupted.load(Ordering::Relaxed) {
-    for y in 0..height {
-      if is_interrupted.load(Ordering::Relaxed) {
-        break;
-      }
-      let cy = cs.transform_y(f64::from(y0 + y));
-      for x in 0..width {
-        let cx = cs.transform_x(f64::from(x0 + x));
-        let iterations = fractals::mandelbrot_escape_time(Point::new(cx, cy), max_iterations);
-        let color = palette::get_color(iterations, max_iterations);
-        image.set_pixel(Point::new(x, y), color);
+  let sampling_modes = [
+    SamplingMode::Subsample { step: 64 },
+    SamplingMode::Subsample { step: 32 },
+    SamplingMode::Subsample { step: 16 },
+    SamplingMode::Subsample { step: 8 },
+    SamplingMode::Subsample { step: 4 },
+    SamplingMode::Subsample { step: 2 },
+    SamplingMode::Normal,
+    SamplingMode::Supersample { factor: 2 },
+    SamplingMode::Supersample { factor: 4 },
+    SamplingMode::Supersample { factor: 16 },
+  ];
+
+  for mode in sampling_modes {
+    let step = if let SamplingMode::Subsample { step } = mode { step } else { 1 };
+
+    for y in (0..height).step_by(step as usize) {
+      for x in (0..width).step_by(step as usize) {
+        if is_interrupted.load(Ordering::Relaxed) {
+          return;
+        }
+
+        let fx = f64::from(x0 + x);
+        let fy = f64::from(y0 + y);
+
+        let color = match mode {
+          SamplingMode::Subsample { .. } | SamplingMode::Normal => {
+            let half_step = f64::from(step) / 2.0;
+            let point = Point::new(cs.transform_x(fx + half_step), cs.transform_y(fy + half_step));
+            let iterations = fractals::mandelbrot_escape_time(point, max_iterations);
+            palette::get_color(iterations, max_iterations)
+          }
+          SamplingMode::Supersample { factor } => match factor {
+            2 => supersample_pixel::<2, 4>(cs, fx, fy, max_iterations),
+            4 => supersample_pixel::<4, 16>(cs, fx, fy, max_iterations),
+            16 => supersample_pixel::<16, 256>(cs, fx, fy, max_iterations),
+            _ => unimplemented!("Supersampling factor {factor} is not supported"),
+          },
+        };
+
+        if step == 1 {
+          image.set_pixel(Point::new(x, y), color);
+        } else {
+          image.fill_rect(Rect::new(Point::new(x, y), Size::new(step, step)), color);
+        }
       }
     }
-    max_iterations += 1000;
   }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn supersample_pixel<const FACTOR: usize, const LEN: usize>(cs: &CartesianSpace, x: f64, y: f64, max_iterations: u32) -> Rgb {
+  let step = 1.0 / (FACTOR as f64);
+  let half_step = step / 2.0;
+  let mut iterations = [0; LEN];
+  for sy in 0..FACTOR {
+    let cy = cs.transform_y((sy as f64).mul_add(step, y + half_step));
+    for sx in 0..FACTOR {
+      let cx = cs.transform_x((sx as f64).mul_add(step, x + half_step));
+      iterations[sy * FACTOR + sx] = fractals::mandelbrot_escape_time(Point::new(cx, cy), max_iterations);
+    }
+  }
+  palette::get_average_color(&iterations, max_iterations)
 }

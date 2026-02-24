@@ -40,7 +40,7 @@
       "dictionaries": ["rust"]
     }
   ],
-  "words": ["eirik", "htmlhint", "pycache", "taplo", "venv"],
+  "words": ["eirik", "htmlhint", "pycache", "subsample", "subsampling", "supersample", "supersampling", "taplo", "venv"],
   /* cSpell:disable */
   "flagWords": ["hte", "teh"],
   /* cSpell:enable */
