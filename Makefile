@@ -344,7 +344,7 @@ check-lint-rust:
 	$(CLIPPY) -- -D warnings
 
 fix-lint-rust:
-	$(CLIPPY) --fix
+	$(CLIPPY) --fix --allow-dirty --allow-staged
 
 check-lint-toml:
 	$(TAPLO_CHECK) $(VERBOSE_FLAG)
