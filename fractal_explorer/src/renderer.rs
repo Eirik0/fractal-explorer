@@ -7,7 +7,7 @@ use crate::safe_image::{SafeImage, SafeImageView};
 use crate::thread_worker::ThreadWorker;
 use crate::{fractals, palette};
 
-const WORKER_COUNT: usize = 16;
+const WORKER_COUNT: usize = 32;
 const MAX_ITERATIONS: u32 = 100_000;
 
 pub struct Renderer {
@@ -132,7 +132,7 @@ impl Renderer {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum SamplingMode {
+enum RenderPass {
   Subsample { step: u32 },
   Normal,
   Supersample { factor: u32 },
@@ -141,20 +141,20 @@ enum SamplingMode {
 pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, max_iterations: u32, is_interrupted: &AtomicBool) {
   let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = image.bounds();
 
-  let sampling_modes = [
-    SamplingMode::Subsample { step: 64 },
-    SamplingMode::Subsample { step: 16 },
-    SamplingMode::Subsample { step: 4 },
-    SamplingMode::Subsample { step: 2 },
-    SamplingMode::Normal,
-    SamplingMode::Supersample { factor: 2 },
-    SamplingMode::Supersample { factor: 4 },
-    SamplingMode::Supersample { factor: 16 },
-    SamplingMode::Supersample { factor: 64 },
+  let passes = [
+    RenderPass::Subsample { step: 64 },
+    RenderPass::Subsample { step: 16 },
+    RenderPass::Subsample { step: 4 },
+    RenderPass::Subsample { step: 2 },
+    RenderPass::Normal,
+    RenderPass::Supersample { factor: 2 },
+    RenderPass::Supersample { factor: 4 },
+    RenderPass::Supersample { factor: 16 },
+    RenderPass::Supersample { factor: 64 },
   ];
 
-  for mode in sampling_modes {
-    let step = if let SamplingMode::Subsample { step } = mode { step } else { 1 };
+  for pass in passes {
+    let step = if let RenderPass::Subsample { step } = pass { step } else { 1 };
     let half_step = f64::from(step) / 2.0;
     for y in (0..height).step_by(step as usize) {
       let image_y = f64::from(y0 + y);
@@ -163,14 +163,19 @@ pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, max_iterations
           return;
         }
 
+        // TODO: Temporary render indicator (keep for now)
+        let Rgb { r, g, b } = image.get_pixel(Point::new(x, y));
+        let temp_color = Rgb::new(g.wrapping_add(27), b.wrapping_add(37), r.wrapping_add(47));
+        image.fill_rect(Rect::new(Point::new(x, y), Size::new(4, 1)), temp_color);
+
         let image_x = f64::from(x0 + x);
-        let color = match mode {
-          SamplingMode::Subsample { .. } | SamplingMode::Normal => {
+        let color = match pass {
+          RenderPass::Subsample { .. } | RenderPass::Normal => {
             let point = Point::new(cs.transform_x(image_x + half_step), cs.transform_y(image_y + half_step));
             let iterations = fractals::mandelbrot_escape_time(point, max_iterations);
             palette::get_color(iterations, max_iterations)
           }
-          SamplingMode::Supersample { factor } => {
+          RenderPass::Supersample { factor } => {
             match supersample_pixel(cs, Point::new(image_x, image_y), max_iterations, factor, is_interrupted) {
               Some(color) => color,
               None => return,

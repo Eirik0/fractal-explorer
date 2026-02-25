@@ -56,6 +56,10 @@ impl SafeImage {
 ///
 /// This struct allows writing to the underlying image buffer. It is designed to be split into smaller, disjoint views to
 /// facilitate parallel rendering.
+///
+/// # Safety
+///
+/// Methods do not check bounds. Accessing pixels outside the view is potentially undefined behavior.
 #[derive(Clone, Copy, Debug)]
 pub struct SafeImageView {
   start_ptr: *mut u32,
@@ -74,10 +78,6 @@ impl SafeImageView {
   }
 
   /// Sets the pixel at the specified coordinates to the given color.
-  ///
-  /// # Safety
-  ///
-  /// The caller must ensure that `point` is within the bounds of the view.
   #[allow(unsafe_code)]
   pub fn set_pixel(&self, point: Point<u32>, color: Rgb) {
     let offset = (point.y * self.stride + point.x) as usize;
@@ -87,13 +87,19 @@ impl SafeImageView {
     }
   }
 
+  /// Returns the pixel at the specified coordinates.
+  #[allow(unsafe_code)]
+  pub fn get_pixel(&self, point: Point<u32>) -> Rgb {
+    let offset = (point.y * self.stride + point.x) as usize;
+    unsafe {
+      let val = *self.start_ptr.add(offset);
+      Rgb::from_u32(val)
+    }
+  }
+
   /// Fills a rectangular region with the specified color.
   ///
   /// The region is clipped to the bounds of the view.
-  ///
-  /// # Safety
-  ///
-  /// The caller must ensure that `rect.origin` is within the bounds of the view.
   #[allow(unsafe_code)]
   pub fn fill_rect(&self, rect: Rect<u32>, color: Rgb) {
     let Rect { origin: Point { x, y }, size: Size { width, height } } = rect;
@@ -157,6 +163,7 @@ impl SafeImageView {
 mod tests {
   use super::*;
 
+  const BLACK: Rgb = Rgb::new(0, 0, 0);
   const RED: Rgb = Rgb::new(255, 0, 0);
   const GREEN: Rgb = Rgb::new(0, 255, 0);
   const BLUE: Rgb = Rgb::new(0, 0, 255);
@@ -210,6 +217,16 @@ mod tests {
     ]);
 
     assert_eq!(image.buffer(), expected);
+  }
+
+  #[test]
+  fn test_get_pixel() {
+    let image = SafeImage::new(Size::new(4, 4));
+    let view = image.as_view();
+
+    view.set_pixel(Point::new(0, 0), RED);
+    assert_eq!(view.get_pixel(Point::new(0, 0)), RED);
+    assert_eq!(view.get_pixel(Point::new(1, 1)), BLACK);
   }
 
   #[test]
