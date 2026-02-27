@@ -4,7 +4,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::palette::Rgb;
 use crate::safe_image::{SafeImage, SafeImageView};
-use crate::thread_worker::ThreadWorker;
+use crate::thread_worker::{CompletionHandler, Task, ThreadWorker};
 use crate::{fractals, palette};
 
 const WORKER_COUNT: usize = 32;
@@ -13,25 +13,21 @@ const MAX_ITERATIONS: u32 = 100_000;
 pub struct Renderer {
   image: Mutex<Arc<SafeImage>>,
   cartesian_space: Mutex<CartesianSpace>,
-  available_workers: Arc<Mutex<Vec<ThreadWorker>>>,
+  available_workers: Arc<Mutex<Vec<ThreadWorker<RenderTask>>>>,
   worker_monitor: Arc<Condvar>,
   is_interrupted: Arc<AtomicBool>,
 }
 
 impl Renderer {
   pub fn spawn() -> Self {
-    let available_workers = Arc::new(Mutex::new(Vec::with_capacity(WORKER_COUNT)));
+    let available_workers: Arc<Mutex<Vec<ThreadWorker<RenderTask>>>> = Arc::new(Mutex::new(Vec::with_capacity(WORKER_COUNT)));
     let worker_monitor = Arc::new(Condvar::new());
 
     for i in 0..WORKER_COUNT {
-      let workers_clone = available_workers.clone();
-      let monitor_clone = worker_monitor.clone();
+      let completion_handler =
+        WorkerCompletionHandler { available_workers: available_workers.clone(), worker_monitor: worker_monitor.clone() };
 
-      let worker = ThreadWorker::spawn(format!("Worker {i}"), move |worker| {
-        workers_clone.lock().expect("failed to lock workers mutex").push(worker.clone());
-        monitor_clone.notify_all();
-      })
-      .expect("failed to spawn ThreadWorker");
+      let worker = ThreadWorker::spawn(format!("Worker {i}"), completion_handler).expect("failed to spawn ThreadWorker");
 
       available_workers.lock().expect("failed to lock workers mutex").push(worker);
     }
@@ -122,12 +118,38 @@ impl Renderer {
     for (worker, sub_image) in workers.into_iter().zip(sub_images) {
       let is_interrupted = self.is_interrupted.clone();
 
-      worker
-        .work_on(move || {
-          render_fractal(&sub_image, &cartesian_space, MAX_ITERATIONS, &is_interrupted);
-        })
-        .expect("failed to work on task");
+      let max_iterations = MAX_ITERATIONS;
+      let task = RenderTask { sub_image, cartesian_space, max_iterations, is_interrupted };
+
+      worker.work_on(task).expect("failed to work on task");
     }
+  }
+}
+
+#[derive(Debug)]
+struct WorkerCompletionHandler {
+  available_workers: Arc<Mutex<Vec<ThreadWorker<RenderTask>>>>,
+  worker_monitor: Arc<Condvar>,
+}
+
+impl CompletionHandler<RenderTask> for WorkerCompletionHandler {
+  fn on_complete(&self, worker: &ThreadWorker<RenderTask>) {
+    self.available_workers.lock().expect("failed to lock workers mutex").push(worker.clone());
+    self.worker_monitor.notify_all();
+  }
+}
+
+#[derive(Debug)]
+struct RenderTask {
+  sub_image: SafeImageView,
+  cartesian_space: CartesianSpace,
+  max_iterations: u32,
+  is_interrupted: Arc<AtomicBool>,
+}
+
+impl Task for RenderTask {
+  fn run(self) {
+    render_fractal(&self);
   }
 }
 
@@ -138,8 +160,8 @@ enum RenderPass {
   Supersample { factor: u32 },
 }
 
-pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, max_iterations: u32, is_interrupted: &AtomicBool) {
-  let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = image.bounds();
+fn render_fractal(task: &RenderTask) {
+  let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = task.sub_image.bounds();
 
   let passes = [
     RenderPass::Subsample { step: 64 },
@@ -159,34 +181,35 @@ pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, max_iterations
     for y in (0..height).step_by(step as usize) {
       let image_y = f64::from(y0 + y);
       for x in (0..width).step_by(step as usize) {
-        if is_interrupted.load(Ordering::Relaxed) {
+        if task.is_interrupted.load(Ordering::Relaxed) {
           return;
         }
 
         // TODO: Temporary render indicator (keep for now)
-        let Rgb { r, g, b } = image.get_pixel(Point::new(x, y));
+        let Rgb { r, g, b } = task.sub_image.get_pixel(Point::new(x, y));
         let temp_color = Rgb::new(g.wrapping_add(27), b.wrapping_add(37), r.wrapping_add(47));
-        image.fill_rect(Rect::new(Point::new(x, y), Size::new(4, 1)), temp_color);
+        task.sub_image.fill_rect(Rect::new(Point::new(x, y), Size::new(4, 1)), temp_color);
 
         let image_x = f64::from(x0 + x);
         let color = match pass {
           RenderPass::Subsample { .. } | RenderPass::Normal => {
-            let point = Point::new(cs.transform_x(image_x + half_step), cs.transform_y(image_y + half_step));
-            let iterations = fractals::mandelbrot_escape_time(point, max_iterations);
-            palette::get_color(iterations, max_iterations)
+            let point = Point::new(
+              task.cartesian_space.transform_x(image_x + half_step),
+              task.cartesian_space.transform_y(image_y + half_step),
+            );
+            let iterations = fractals::mandelbrot_escape_time(point, task.max_iterations);
+            palette::get_color(iterations, task.max_iterations)
           }
-          RenderPass::Supersample { factor } => {
-            match supersample_pixel(cs, Point::new(image_x, image_y), max_iterations, factor, is_interrupted) {
-              Some(color) => color,
-              None => return,
-            }
-          }
+          RenderPass::Supersample { factor } => match supersample_pixel(task, Point::new(image_x, image_y), factor) {
+            Some(color) => color,
+            None => return,
+          },
         };
 
         if step == 1 {
-          image.set_pixel(Point::new(x, y), color);
+          task.sub_image.set_pixel(Point::new(x, y), color);
         } else {
-          image.fill_rect(Rect::new(Point::new(x, y), Size::new(step, step)), color);
+          task.sub_image.fill_rect(Rect::new(Point::new(x, y), Size::new(step, step)), color);
         }
       }
     }
@@ -195,27 +218,21 @@ pub fn render_fractal(image: &SafeImageView, cs: &CartesianSpace, max_iterations
 
 /// Returns the average color at `point`, or `None` if interrupted.
 #[allow(clippy::cast_possible_truncation)]
-fn supersample_pixel(
-  cs: &CartesianSpace,
-  point: Point<f64>,
-  max_iterations: u32,
-  factor: u32,
-  is_interrupted: &AtomicBool,
-) -> Option<Rgb> {
+fn supersample_pixel(task: &RenderTask, point: Point<f64>, factor: u32) -> Option<Rgb> {
   let step = 1.0 / f64::from(factor);
   let half_step = step / 2.0;
   let (mut r_sum, mut g_sum, mut b_sum) = (0u32, 0u32, 0u32);
 
   for sub_y in 0..factor {
-    let cy = cs.transform_y(f64::from(sub_y).mul_add(step, point.y + half_step));
+    let cy = task.cartesian_space.transform_y(f64::from(sub_y).mul_add(step, point.y + half_step));
     for sub_x in 0..factor {
-      if is_interrupted.load(Ordering::Relaxed) {
+      if task.is_interrupted.load(Ordering::Relaxed) {
         return None;
       }
 
-      let cx = cs.transform_x(f64::from(sub_x).mul_add(step, point.x + half_step));
-      let iterations = fractals::mandelbrot_escape_time(Point::new(cx, cy), max_iterations);
-      let color = palette::get_color(iterations, max_iterations);
+      let cx = task.cartesian_space.transform_x(f64::from(sub_x).mul_add(step, point.x + half_step));
+      let iterations = fractals::mandelbrot_escape_time(Point::new(cx, cy), task.max_iterations);
+      let color = palette::get_color(iterations, task.max_iterations);
       (r_sum, g_sum, b_sum) = (r_sum + u32::from(color.r), g_sum + u32::from(color.g), b_sum + u32::from(color.b));
     }
   }

@@ -1,8 +1,12 @@
 use std::sync::mpsc;
 use std::{io, thread};
 
-pub enum Task {
-  Run(Box<dyn FnOnce() + Send + 'static>),
+pub trait Task: Send + 'static {
+  fn run(self);
+}
+
+pub trait CompletionHandler<T: Task>: Send + 'static {
+  fn on_complete(&self, worker: &ThreadWorker<T>);
 }
 
 /// A worker thread designed for orchestrated, synchronous task execution.
@@ -11,39 +15,42 @@ pub enum Task {
 ///
 /// The worker is intended to be used by an orchestrator that manages task interruption and waits for the worker to be
 /// available before submitting new work.
-#[derive(Clone)]
-pub struct ThreadWorker {
-  task_sender: mpsc::SyncSender<Task>,
+#[derive(Debug)]
+pub struct ThreadWorker<T> {
+  name: String,
+  task_sender: mpsc::SyncSender<T>,
 }
 
-impl ThreadWorker {
-  pub fn spawn<F>(name: String, on_complete: F) -> io::Result<Self>
+impl<T> Clone for ThreadWorker<T> {
+  fn clone(&self) -> Self {
+    Self { name: self.name.clone(), task_sender: self.task_sender.clone() }
+  }
+}
+
+impl<T> ThreadWorker<T>
+where
+  T: Task,
+{
+  pub fn spawn<C>(name: String, completion_handler: C) -> io::Result<Self>
   where
-    F: Fn(&Self) + Send + 'static,
+    C: CompletionHandler<T>,
   {
     let (task_sender, task_receiver) = mpsc::sync_channel(1);
 
-    let worker = Self { task_sender };
+    let worker = Self { name: name.clone(), task_sender };
     let worker_clone = worker.clone();
 
     thread::Builder::new().name(name).spawn(move || {
       while let Ok(task) = task_receiver.recv() {
-        match task {
-          Task::Run(runnable) => {
-            runnable();
-            on_complete(&worker_clone);
-          }
-        }
+        task.run();
+        completion_handler.on_complete(&worker_clone);
       }
     })?;
 
     Ok(worker)
   }
 
-  pub fn work_on<F>(&self, task: F) -> Result<(), mpsc::TrySendError<Task>>
-  where
-    F: FnOnce() + Send + 'static,
-  {
-    self.task_sender.try_send(Task::Run(Box::new(task)))
+  pub fn work_on(&self, task: T) -> Result<(), mpsc::TrySendError<T>> {
+    self.task_sender.try_send(task)
   }
 }
