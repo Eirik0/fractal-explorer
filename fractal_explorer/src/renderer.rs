@@ -101,26 +101,20 @@ impl Renderer {
 
   fn run(&mut self) {
     while let Ok(message) = self.receiver.recv() {
-      self.handle_message(message);
+      match message {
+        Message::Render { command } => self.process_request(Some(command)),
+        Message::WorkerAvailable { worker } => self.available_workers.push(worker),
+        Message::Pause => self.process_request(None),
+      }
     }
   }
 
-  fn handle_message(&mut self, message: Message) {
-    match message {
-      Message::Render { command } => self.handle_render_command(command),
-      Message::WorkerAvailable { worker } => self.available_workers.push(worker),
-      // TODO pause should wait for workers to be come available somehow
-      Message::Pause => self.is_interrupted.store(true, Ordering::SeqCst),
-    }
-  }
-
-  fn handle_render_command(&mut self, command: Command) {
+  fn process_request(&mut self, initial_command: Option<Command>) {
     self.is_interrupted.store(true, Ordering::SeqCst);
     let messages = self.wait_for_workers();
 
-    self.apply_command(command);
+    let mut should_render = initial_command.map(|c| self.apply_command(c)).is_some();
 
-    let mut should_render = true;
     for message in messages {
       match message {
         Message::Render { command } => {
