@@ -69,10 +69,6 @@ impl CartesianSpace {
     cs
   }
 
-  pub const fn image_size(&self) -> Size<u32> {
-    self.image_size
-  }
-
   pub fn transform_x(&self, image_x: f64) -> f64 {
     image_x.mul_add(self.scale_inv, self.bounds.origin.x)
   }
