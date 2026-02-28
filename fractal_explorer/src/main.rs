@@ -37,7 +37,7 @@ struct AppState {
 
 #[tokio::main]
 async fn main() {
-  let app_state = Arc::new(AppState { renderer: RenderHandle::spawn(), is_streaming: AtomicBool::new(false) });
+  let app_state = Arc::new(AppState { renderer: RenderHandle::new(), is_streaming: AtomicBool::new(false) });
 
   let app = Router::new().route("/ws/stream_fractal", get(ws_handler)).fallback(static_handler).with_state(app_state);
 

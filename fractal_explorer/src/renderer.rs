@@ -35,7 +35,7 @@ pub struct RenderHandle {
 }
 
 impl RenderHandle {
-  pub fn spawn() -> Self {
+  pub fn new() -> Self {
     let (sender, receiver) = mpsc::channel();
     let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(INITIAL_IMAGE_SIZE))));
 
@@ -285,6 +285,7 @@ impl RenderTask {
   /// Returns the average color at `point`, or `None` if interrupted.
   #[allow(clippy::cast_possible_truncation)]
   fn supersample_pixel(&self, point: Point<f64>, factor: u32) -> Option<Rgb> {
+    // TODO: consider uniformity check
     let step = 1.0 / f64::from(factor);
     let half_step = step / 2.0;
     let (mut r_sum, mut g_sum, mut b_sum) = (0u32, 0u32, 0u32);
