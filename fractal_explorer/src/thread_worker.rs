@@ -17,13 +17,12 @@ pub trait CompletionHandler<T: Task>: Send + 'static {
 /// available before submitting new work.
 #[derive(Debug)]
 pub struct ThreadWorker<T> {
-  name: String,
   task_sender: mpsc::SyncSender<T>,
 }
 
 impl<T> Clone for ThreadWorker<T> {
   fn clone(&self) -> Self {
-    Self { name: self.name.clone(), task_sender: self.task_sender.clone() }
+    Self { task_sender: self.task_sender.clone() }
   }
 }
 
@@ -37,7 +36,7 @@ where
   {
     let (task_sender, task_receiver) = mpsc::sync_channel(1);
 
-    let worker = Self { name: name.clone(), task_sender };
+    let worker = Self { task_sender };
     let worker_clone = worker.clone();
 
     thread::Builder::new().name(name).spawn(move || {
