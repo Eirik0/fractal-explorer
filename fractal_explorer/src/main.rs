@@ -21,7 +21,7 @@ use futures::stream::{SplitSink, SplitStream, StreamExt};
 use rust_embed::RustEmbed;
 
 use self::api::{ClientMessage, ImageDimensions};
-use self::renderer::Renderer;
+use self::renderer::RenderHandle;
 use crate::cartesian_space::{Point, Size};
 
 #[derive(RustEmbed)]
@@ -31,13 +31,13 @@ use crate::cartesian_space::{Point, Size};
 struct Assets;
 
 struct AppState {
-  renderer: Renderer,
+  renderer: RenderHandle,
   is_streaming: AtomicBool,
 }
 
 #[tokio::main]
-async fn main() -> () {
-  let app_state = Arc::new(AppState { renderer: Renderer::spawn(), is_streaming: AtomicBool::new(false) });
+async fn main() {
+  let app_state = Arc::new(AppState { renderer: RenderHandle::spawn(), is_streaming: AtomicBool::new(false) });
 
   let app = Router::new().route("/ws/stream_fractal", get(ws_handler)).fallback(static_handler).with_state(app_state);
 
@@ -57,86 +57,63 @@ async fn ws_handler(
 ) -> impl IntoResponse {
   println!("Connecting to /ws/stream_fractal ...");
   if app_state.is_streaming.swap(true, Ordering::SeqCst) {
-    println!("Error: Only one client allowed");
+    eprintln!("Error: Only one client allowed");
     return (StatusCode::SERVICE_UNAVAILABLE, "Only one client allowed").into_response();
   }
   ws_upgrade.on_upgrade(move |socket| async move {
-    stream_fractal(socket, app_state, image_dimensions).await;
+    stream_fractal(socket, &app_state, image_dimensions).await;
     println!("Disconnecting from /ws/stream_fractal");
   })
 }
 
-async fn stream_fractal(socket: WebSocket, app_state: Arc<AppState>, params: ImageDimensions) {
+async fn stream_fractal(socket: WebSocket, app_state: &AppState, dimensions: ImageDimensions) {
   let (sender, receiver) = socket.split();
 
   println!("Beginning rendering ...");
-  let app_state_clone = app_state.clone();
-  tokio::task::spawn_blocking(move || {
-    app_state_clone.renderer.set_size(params.into());
-  })
-  .await
-  .expect("failed to spawn blocking render task");
+  app_state.renderer.set_size(dimensions.into());
 
   tokio::select! {
-    () = handle_incoming_messages(receiver, app_state.clone()) => {},
-    () = send_frames(sender, app_state.clone()) => {},
+    () = handle_incoming_messages(receiver, app_state) => {},
+    () = send_frames(sender, app_state) => {},
   }
 
-  app_state.renderer.interrupt();
+  app_state.renderer.pause();
   app_state.is_streaming.store(false, Ordering::SeqCst);
 }
 
-async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_state: Arc<AppState>) {
-  while let Some(msg) = receiver.next().await {
-    match msg {
-      Ok(Message::Text(msg)) => match serde_json::from_str::<ClientMessage>(&msg) {
-        Ok(message) => handle_client_message(app_state.clone(), message).await,
-        Err(e) => println!("Error parsing message: {e}"),
+async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_state: &AppState) {
+  while let Some(message) = receiver.next().await {
+    match message {
+      Ok(Message::Text(text)) => match serde_json::from_str::<ClientMessage>(&text) {
+        Ok(client_message) => handle_client_message(app_state, client_message),
+        Err(e) => eprintln!("Error parsing message: {e}"),
       },
-      Err(e) => println!("Error receiving message: {e}"),
+      Err(e) => eprintln!("Error receiving message: {e}"),
       _ => {}
     }
   }
 }
 
-async fn handle_client_message(app_state: Arc<AppState>, message: ClientMessage) {
-  match message {
-    ClientMessage::Resize { width, height } => {
-      tokio::task::spawn_blocking(move || {
-        app_state.renderer.set_size(Size { width, height });
-      })
-      .await
-      .expect("failed to spawn blocking render task");
-    }
-    ClientMessage::Pan { dx, dy } => {
-      tokio::task::spawn_blocking(move || {
-        app_state.renderer.pan(Point { x: dx, y: dy });
-      })
-      .await
-      .expect("failed to spawn blocking render task");
-    }
-    ClientMessage::Zoom { x, y, delta } => {
-      tokio::task::spawn_blocking(move || {
-        app_state.renderer.zoom(Point { x, y }, delta);
-      })
-      .await
-      .expect("failed to spawn blocking render task");
-    }
+fn handle_client_message(app_state: &AppState, client_message: ClientMessage) {
+  match client_message {
+    ClientMessage::Resize { width, height } => app_state.renderer.set_size(Size { width, height }),
+    ClientMessage::Pan { dx, dy } => app_state.renderer.pan(Point { x: dx, y: dy }),
+    ClientMessage::Zoom { x, y, delta } => app_state.renderer.zoom(Point { x, y }, delta),
   }
 }
 
-async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: Arc<AppState>) {
+async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppState) {
   let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
   loop {
     interval.tick().await;
     let image = app_state.renderer.image();
     let buffer = image.buffer();
-    let mut data = Vec::with_capacity(buffer.len() * 4);
+    let mut frame_data = Vec::with_capacity(buffer.len() * 4);
     for pixel in buffer {
-      data.extend_from_slice(&pixel.to_le_bytes());
+      frame_data.extend_from_slice(&pixel.to_le_bytes());
     }
-    if let Err(e) = sender.send(Message::Binary(data.into())).await {
-      println!("Error sending message: {e}");
+    if let Err(e) = sender.send(Message::Binary(frame_data.into())).await {
+      eprintln!("Error sending message: {e}");
       break;
     }
   }
@@ -144,12 +121,11 @@ async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: Arc<A
 
 // --- Static File Handler ---
 async fn static_handler(uri: Uri) -> impl IntoResponse {
-  let mut path = uri.path().trim_start_matches('/').to_string();
-  if path.is_empty() {
-    path = "index.html".to_string();
-  }
-  match Assets::get(&path) {
-    Some(content) => ([(header::CONTENT_TYPE, mime_type(&path))], content.data.into_owned()).into_response(),
+  let path = uri.path().trim_start_matches('/');
+  let path = if path.is_empty() { "index.html" } else { path };
+
+  match Assets::get(path) {
+    Some(content) => ([(header::CONTENT_TYPE, mime_type(path))], content.data.into_owned()).into_response(),
     None => (StatusCode::NOT_FOUND, format!("File '{path}' not found")).into_response(),
   }
 }

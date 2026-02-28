@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::palette::Rgb;
@@ -8,100 +9,171 @@ use crate::thread_worker::{CompletionHandler, Task, ThreadWorker};
 use crate::{fractals, palette};
 
 const WORKER_COUNT: usize = 32;
+
+const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
+const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
+
 const MAX_ITERATIONS: u32 = 100_000;
 
-pub struct Renderer {
-  image: Mutex<Arc<SafeImage>>,
-  cartesian_space: Mutex<CartesianSpace>,
-  available_workers: Arc<Mutex<Vec<ThreadWorker<RenderTask>>>>,
-  worker_monitor: Arc<Condvar>,
-  is_interrupted: Arc<AtomicBool>,
+#[derive(Debug, Clone, Copy)]
+enum Command {
+  SetSize { size: Size<u32> },
+  Pan { offset: Point<f64> },
+  Zoom { center: Point<f64>, delta: f64 },
 }
 
-impl Renderer {
+#[derive(Debug)]
+enum Message {
+  Render { command: Command },
+  WorkerAvailable { worker: ThreadWorker<RenderTask> },
+  Pause,
+}
+
+pub struct RenderHandle {
+  image: Arc<Mutex<Arc<SafeImage>>>,
+  sender: mpsc::Sender<Message>,
+}
+
+impl RenderHandle {
   pub fn spawn() -> Self {
-    let available_workers: Arc<Mutex<Vec<ThreadWorker<RenderTask>>>> = Arc::new(Mutex::new(Vec::with_capacity(WORKER_COUNT)));
-    let worker_monitor = Arc::new(Condvar::new());
+    let (sender, receiver) = mpsc::channel();
+    let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(INITIAL_IMAGE_SIZE))));
 
-    for i in 0..WORKER_COUNT {
-      let completion_handler =
-        WorkerCompletionHandler { available_workers: available_workers.clone(), worker_monitor: worker_monitor.clone() };
+    let image_clone = image.clone();
+    let sender_clone = sender.clone();
 
-      let worker = ThreadWorker::spawn(format!("Worker {i}"), completion_handler).expect("failed to spawn ThreadWorker");
+    thread::spawn(move || {
+      let mut renderer = Renderer::new(image_clone, &sender_clone, receiver);
+      renderer.run();
+    });
 
-      available_workers.lock().expect("failed to lock workers mutex").push(worker);
-    }
-
-    let image_size = Size::new(800, 600);
-    let bounds = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
-    let cartesian_space = CartesianSpace::new(image_size, bounds);
-
-    Self {
-      image: Mutex::new(Arc::new(SafeImage::new(image_size))),
-      cartesian_space: Mutex::new(cartesian_space),
-      available_workers,
-      worker_monitor,
-      is_interrupted: Arc::new(AtomicBool::new(false)),
-    }
+    Self { image, sender }
   }
 
   pub fn image(&self) -> Arc<SafeImage> {
     self.image.lock().expect("failed to lock image buffer").clone()
   }
 
-  pub fn interrupt(&self) {
-    self.is_interrupted.store(true, Ordering::SeqCst);
+  pub fn pause(&self) {
+    self.sender.send(Message::Pause).expect("failed to send pause command");
   }
 
   pub fn set_size(&self, size: Size<u32>) {
-    self.interrupt();
-    {
-      let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
-      cs.set_image_size(size);
-    }
-    self.render();
+    self.send_render_command(Command::SetSize { size });
   }
 
   pub fn pan(&self, offset: Point<f64>) {
-    self.interrupt();
-    {
-      let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
-      cs.translate(Point::new(-offset.x, -offset.y));
-    }
-    self.render();
+    self.send_render_command(Command::Pan { offset });
   }
 
   pub fn zoom(&self, center: Point<f64>, delta: f64) {
-    self.interrupt();
-    {
-      let mut cs = self.cartesian_space.lock().expect("failed to lock cartesian space");
-      // A delta of 100 is typical for scrolling down. Negating ensures that scrolling up zooms in.
-      let zoom_factor = -delta * 0.001;
-      cs.zoom(center, zoom_factor);
-    }
-    self.render();
+    self.send_render_command(Command::Zoom { center, delta });
   }
 
-  fn render(&self) {
-    // After the workers are available, move them to a temp Vec to avoid locking the mutex when assigning work.
-    let workers = {
-      let mut available_workers = self.available_workers.lock().expect("failed to lock workers mutex");
-      while available_workers.len() < WORKER_COUNT {
-        available_workers = self.worker_monitor.wait(available_workers).expect("failed to wait for worker notification");
-      }
-      available_workers.drain(..).collect::<Vec<_>>()
-    };
+  fn send_render_command(&self, command: Command) {
+    self.sender.send(Message::Render { command }).expect("failed to send render command");
+  }
+}
 
-    let cartesian_space = *self.cartesian_space.lock().expect("failed to lock cartesian space");
+struct Renderer {
+  image: Arc<Mutex<Arc<SafeImage>>>,
+  cartesian_space: CartesianSpace,
+  receiver: mpsc::Receiver<Message>,
+  available_workers: Vec<ThreadWorker<RenderTask>>,
+  is_interrupted: Arc<AtomicBool>,
+}
 
-    let view = {
-      let mut guard = self.image.lock().expect("failed to lock image buffer");
-      if guard.size() != cartesian_space.image_size() {
-        *guard = Arc::new(SafeImage::new(cartesian_space.image_size()));
+impl Renderer {
+  fn new(image: Arc<Mutex<Arc<SafeImage>>>, sender: &mpsc::Sender<Message>, receiver: mpsc::Receiver<Message>) -> Self {
+    let mut available_workers = Vec::with_capacity(WORKER_COUNT);
+
+    for i in 0..WORKER_COUNT {
+      let completion_handler = WorkerCompletionHandler { sender: sender.clone() };
+      let worker = ThreadWorker::spawn(format!("Worker {i}"), completion_handler).expect("failed to spawn ThreadWorker");
+      available_workers.push(worker);
+    }
+
+    let cartesian_space = CartesianSpace::new(INITIAL_IMAGE_SIZE, INITIAL_BOUNDS);
+    let is_interrupted = Arc::new(AtomicBool::new(false));
+
+    Self { image, cartesian_space, receiver, available_workers, is_interrupted }
+  }
+
+  fn run(&mut self) {
+    while let Ok(message) = self.receiver.recv() {
+      self.handle_message(message);
+    }
+  }
+
+  fn handle_message(&mut self, message: Message) {
+    match message {
+      Message::Render { command } => self.handle_render_command(command),
+      Message::WorkerAvailable { worker } => self.available_workers.push(worker),
+      // TODO pause should wait for workers to be come available somehow
+      Message::Pause => self.is_interrupted.store(true, Ordering::SeqCst),
+    }
+  }
+
+  fn handle_render_command(&mut self, command: Command) {
+    self.is_interrupted.store(true, Ordering::SeqCst);
+    let messages = self.wait_for_workers();
+
+    self.apply_command(command);
+
+    let mut should_render = true;
+    for message in messages {
+      match message {
+        Message::Render { command } => {
+          self.apply_command(command);
+          should_render = true;
+        }
+        Message::Pause => should_render = false,
+        Message::WorkerAvailable { .. } => unreachable!("wait_for_workers should not return WorkerAvailable messages"),
       }
-      guard.as_view()
-    };
-    let mut sub_images = vec![view];
+    }
+
+    if should_render {
+      self.render();
+    }
+  }
+
+  fn apply_command(&mut self, command: Command) {
+    match command {
+      Command::SetSize { size } => {
+        self.maybe_resize_image(size);
+        self.cartesian_space.set_image_size(size);
+      }
+      Command::Pan { offset } => self.cartesian_space.translate(Point::new(-offset.x, -offset.y)),
+      Command::Zoom { center, delta } => {
+        // A delta of 100 is typical for scrolling down.
+        let zoom_factor = -delta * 0.001;
+        self.cartesian_space.zoom(center, zoom_factor);
+      }
+    }
+  }
+
+  /// Blocks until all workers are available, collecting any other messages received in the meantime.
+  fn wait_for_workers(&mut self) -> Vec<Message> {
+    let mut messages = Vec::new();
+    while self.available_workers.len() < WORKER_COUNT {
+      let message = self.receiver.recv().expect("channel disconnected");
+      match message {
+        Message::WorkerAvailable { worker } => self.available_workers.push(worker),
+        _ => messages.push(message),
+      }
+    }
+    messages
+  }
+
+  fn maybe_resize_image(&self, size: Size<u32>) {
+    let mut guard = self.image.lock().expect("failed to lock image buffer");
+    if guard.size() != size {
+      *guard = Arc::new(SafeImage::new(size));
+    }
+  }
+
+  fn render(&mut self) {
+    let mut sub_images = vec![self.image.lock().expect("failed to lock image buffer").as_view()];
 
     // Keep splitting the largest image until there is an image for each worker.
     while sub_images.len() < WORKER_COUNT {
@@ -115,12 +187,13 @@ impl Renderer {
 
     self.is_interrupted.store(false, Ordering::SeqCst);
 
-    for (worker, sub_image) in workers.into_iter().zip(sub_images) {
-      let is_interrupted = self.is_interrupted.clone();
-
-      let max_iterations = MAX_ITERATIONS;
-      let task = RenderTask { sub_image, cartesian_space, max_iterations, is_interrupted };
-
+    for (worker, sub_image) in self.available_workers.drain(..).zip(sub_images) {
+      let task = RenderTask {
+        sub_image,
+        cartesian_space: self.cartesian_space,
+        max_iterations: MAX_ITERATIONS,
+        is_interrupted: self.is_interrupted.clone(),
+      };
       worker.work_on(task).expect("failed to work on task");
     }
   }
@@ -128,14 +201,12 @@ impl Renderer {
 
 #[derive(Debug)]
 struct WorkerCompletionHandler {
-  available_workers: Arc<Mutex<Vec<ThreadWorker<RenderTask>>>>,
-  worker_monitor: Arc<Condvar>,
+  sender: mpsc::Sender<Message>,
 }
 
 impl CompletionHandler<RenderTask> for WorkerCompletionHandler {
   fn on_complete(&self, worker: &ThreadWorker<RenderTask>) {
-    self.available_workers.lock().expect("failed to lock workers mutex").push(worker.clone());
-    self.worker_monitor.notify_all();
+    self.sender.send(Message::WorkerAvailable { worker: worker.clone() }).expect("failed to send worker available message");
   }
 }
 
