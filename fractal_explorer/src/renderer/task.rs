@@ -12,11 +12,12 @@ pub struct RenderTask {
   pub sub_image: SafeImageView,
   pub cartesian_space: CartesianSpace,
   pub max_iterations: u32,
+  pub passes: [RenderPass; 9],
   pub is_interrupted: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Copy, Debug)]
-enum RenderPass {
+pub enum RenderPass {
   Subsample { step: u32 },
   Normal,
   Supersample { factor: u32 },
@@ -32,19 +33,7 @@ impl RenderTask {
   fn render(&self) {
     let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = self.sub_image.bounds();
 
-    let passes = [
-      RenderPass::Subsample { step: 64 },
-      RenderPass::Subsample { step: 16 },
-      RenderPass::Subsample { step: 4 },
-      RenderPass::Subsample { step: 2 },
-      RenderPass::Normal,
-      RenderPass::Supersample { factor: 2 },
-      RenderPass::Supersample { factor: 4 },
-      RenderPass::Supersample { factor: 16 },
-      RenderPass::Supersample { factor: 64 },
-    ];
-
-    for pass in passes {
+    for &pass in &self.passes {
       let step = if let RenderPass::Subsample { step } = pass { step } else { 1 };
       let half_step = f64::from(step) / 2.0;
       for y in (0..height).step_by(step as usize) {

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use self::task::RenderTask;
+use self::task::{RenderPass, RenderTask};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::safe_image::SafeImage;
 use crate::thread_worker::{CompletionHandler, ThreadWorker};
@@ -15,6 +15,18 @@ const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
 
 const MAX_ITERATIONS: u32 = 100_000;
+
+const RENDER_PASSES: [RenderPass; 9] = [
+  RenderPass::Subsample { step: 64 },
+  RenderPass::Subsample { step: 16 },
+  RenderPass::Subsample { step: 4 },
+  RenderPass::Subsample { step: 2 },
+  RenderPass::Normal,
+  RenderPass::Supersample { factor: 2 },
+  RenderPass::Supersample { factor: 4 },
+  RenderPass::Supersample { factor: 16 },
+  RenderPass::Supersample { factor: 64 },
+];
 
 #[derive(Debug, Clone, Copy)]
 enum Command {
@@ -187,6 +199,7 @@ impl Renderer {
         sub_image,
         cartesian_space: self.cartesian_space,
         max_iterations: MAX_ITERATIONS,
+        passes: RENDER_PASSES,
         is_interrupted: self.is_interrupted.clone(),
       };
       worker.work_on(task).expect("failed to work on task");
