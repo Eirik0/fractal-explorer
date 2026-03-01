@@ -88,12 +88,17 @@ impl RenderHandle {
   }
 }
 
+struct WorkerControl {
+  is_interrupted: Arc<AtomicBool>,
+  // TODO add progress
+}
+
 struct Renderer {
   image: Arc<Mutex<Arc<SafeImage>>>,
   cartesian_space: CartesianSpace,
   receiver: mpsc::Receiver<Message>,
   available_workers: Vec<ThreadWorker<RenderTask>>,
-  is_interrupted: Arc<AtomicBool>,
+  active_tasks: Vec<WorkerControl>,
 }
 
 impl Renderer {
@@ -107,9 +112,8 @@ impl Renderer {
     }
 
     let cartesian_space = CartesianSpace::new(INITIAL_IMAGE_SIZE, INITIAL_BOUNDS);
-    let is_interrupted = Arc::new(AtomicBool::new(false));
 
-    Self { image, cartesian_space, receiver, available_workers, is_interrupted }
+    Self { image, cartesian_space, receiver, available_workers, active_tasks: Vec::new() }
   }
 
   fn run(&mut self) {
@@ -123,8 +127,11 @@ impl Renderer {
   }
 
   fn process_request(&mut self, initial_command: Option<Command>) {
-    self.is_interrupted.store(true, Ordering::SeqCst);
+    for task in &self.active_tasks {
+      task.is_interrupted.store(true, Ordering::SeqCst);
+    }
     let messages = self.wait_for_workers();
+    self.active_tasks.clear();
 
     let mut should_render = initial_command.map(|c| self.apply_command(c)).is_some();
 
@@ -192,15 +199,17 @@ impl Renderer {
       sub_images.push(right);
     }
 
-    self.is_interrupted.store(false, Ordering::SeqCst);
-
     for (worker, sub_image) in self.available_workers.drain(..).zip(sub_images) {
+      let is_interrupted = Arc::new(AtomicBool::new(false));
+
+      self.active_tasks.push(WorkerControl { is_interrupted: is_interrupted.clone() });
+
       let task = RenderTask {
         sub_image,
         cartesian_space: self.cartesian_space,
         max_iterations: MAX_ITERATIONS,
         passes: RENDER_PASSES,
-        is_interrupted: self.is_interrupted.clone(),
+        is_interrupted,
       };
       worker.work_on(task).expect("failed to work on task");
     }

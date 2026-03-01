@@ -14,6 +14,7 @@ pub struct RenderTask {
   pub max_iterations: u32,
   pub passes: [RenderPass; 9],
   pub is_interrupted: Arc<AtomicBool>,
+  // TODO: add progress
 }
 
 #[derive(Clone, Copy, Debug)]
