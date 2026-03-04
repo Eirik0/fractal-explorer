@@ -1,5 +1,4 @@
 mod task;
-// TODO: move and rename this file
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
