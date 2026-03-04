@@ -35,16 +35,16 @@ impl CycleDetector {
   }
 
   #[allow(clippy::float_cmp)]
-  fn check(&mut self, x: f64, y: f64) -> bool {
+  fn check(&mut self, hare_x: f64, hare_y: f64) -> bool {
     // bitwise comparisons have false negatives whereas epsilon-based comparisons have false positives
-    if x == self.tortoise_x && y == self.tortoise_y {
+    if hare_x == self.tortoise_x && hare_y == self.tortoise_y {
       return true;
     }
     self.counter -= 1;
     if self.counter == 0 {
       self.limit = self.limit.saturating_mul(2);
       self.counter = self.limit;
-      (self.tortoise_x, self.tortoise_y) = (x, y);
+      (self.tortoise_x, self.tortoise_y) = (hare_x, hare_y);
     }
     false
   }
