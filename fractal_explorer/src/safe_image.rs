@@ -120,14 +120,11 @@ impl SafeImageView {
     }
   }
 
-  /// Splits the view into two halves based on aspect ratio.
-  pub const fn split(&self) -> (Self, Self) {
-    // TODO: handle the case where the image is too small to split (1x1)
-    // Prefer splitting vertically
-    if self.bounds.size.width >= self.bounds.size.height { self.split_vertically() } else { self.split_horizontally() }
+  pub const fn is_landscape(&self) -> bool {
+    self.bounds.size.width >= self.bounds.size.height
   }
 
-  const fn split_horizontally(&self) -> (Self, Self) {
+  pub const fn split_horizontally(self) -> (Self, Self) {
     let Rect { origin: _, size: Size { width, height } } = self.bounds;
     let h1 = height.div_ceil(2);
     let h2 = height - h1;
@@ -136,7 +133,7 @@ impl SafeImageView {
     (left, right)
   }
 
-  const fn split_vertically(&self) -> (Self, Self) {
+  pub const fn split_vertically(self) -> (Self, Self) {
     let Rect { origin: _, size: Size { width, height } } = self.bounds;
     let w1 = width.div_ceil(2);
     let w2 = width - w1;
@@ -145,17 +142,28 @@ impl SafeImageView {
     (top, bottom)
   }
 
+  /// Returns a new view with the top `n` rows discarded.
+  pub const fn discard_top_rows(self, n: u32) -> Self {
+    let Rect { origin: _, size: Size { width, height } } = self.bounds;
+    let new_height = height - n;
+    self.sub_image(Rect::new(Point::new(0, n), Size::new(width, new_height)))
+  }
+
+  /// Returns a new view with the left `n` columns discarded.
+  pub const fn discard_left_columns(self, n: u32) -> Self {
+    let Rect { origin: _, size: Size { width, height } } = self.bounds;
+    let new_width = width - n;
+    self.sub_image(Rect::new(Point::new(n, 0), Size::new(new_width, height)))
+  }
+
   /// Creates a sub-view representing a rectangular region within this view.
   ///
   /// The `rect` is relative to the current view's origin.
   #[allow(unsafe_code)]
-  const fn sub_image(&self, rect: Rect<u32>) -> Self {
+  const fn sub_image(self, rect: Rect<u32>) -> Self {
     let offset = (rect.origin.y * self.stride + rect.origin.x) as usize;
-    Self {
-      start_ptr: unsafe { self.start_ptr.add(offset) },
-      stride: self.stride,
-      bounds: Rect::new(Point::new(self.bounds.origin.x + rect.origin.x, self.bounds.origin.y + rect.origin.y), rect.size),
-    }
+    let origin = Point::new(self.bounds.origin.x + rect.origin.x, self.bounds.origin.y + rect.origin.y);
+    Self { start_ptr: unsafe { self.start_ptr.add(offset) }, stride: self.stride, bounds: Rect::new(origin, rect.size) }
   }
 }
 
@@ -179,12 +187,14 @@ mod tests {
     let image = SafeImage::new(size);
     let view = image.as_view();
 
-    let (left, right) = view.split(); // vertical
+    assert!(view.is_landscape());
+    let (left, right) = view.split_vertically();
 
     assert_eq!(left.bounds(), Rect::new(Point::new(0, 0), Size::new(5, 10)));
     assert_eq!(right.bounds(), Rect::new(Point::new(5, 0), Size::new(5, 10)));
 
-    let (top_right, bottom_right) = right.split(); // horizontal
+    assert!(!right.is_landscape());
+    let (top_right, bottom_right) = right.split_horizontally();
 
     assert_eq!(top_right.bounds(), Rect::new(Point::new(5, 0), Size::new(5, 5)));
     assert_eq!(bottom_right.bounds(), Rect::new(Point::new(5, 5), Size::new(5, 5)));
@@ -196,9 +206,9 @@ mod tests {
     let view = image.as_view();
 
     // Split into quadrants
-    let (left, right) = view.split(); // horizontal
-    let (top_left, bottom_left) = left.split(); // vertical
-    let (top_right, bottom_right) = right.split(); // vertical
+    let (left, right) = view.split_vertically();
+    let (top_left, bottom_left) = left.split_horizontally();
+    let (top_right, bottom_right) = right.split_horizontally();
 
     top_left.set_pixel(Point::new(0, 0), RED);
     top_left.set_pixel(Point::new(1, 1), RED);
@@ -246,5 +256,17 @@ mod tests {
     ]);
 
     assert_eq!(image.buffer(), expected);
+  }
+
+  #[test]
+  fn test_discard() {
+    let image = SafeImage::new(Size::new(10, 10));
+    let view = image.as_view();
+
+    let bottom = view.discard_top_rows(3);
+    assert_eq!(bottom.bounds(), Rect::new(Point::new(0, 3), Size::new(10, 7)));
+
+    let right = bottom.discard_left_columns(4);
+    assert_eq!(right.bounds(), Rect::new(Point::new(4, 3), Size::new(6, 7)));
   }
 }

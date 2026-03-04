@@ -1,22 +1,23 @@
 mod task;
+// TODO: move and rename this file
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use self::task::{RenderPass, RenderTask};
+use self::task::{RenderPass, RenderResult, RenderTask, RenderWork};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::safe_image::SafeImage;
 use crate::thread_worker::{CompletionHandler, ThreadWorker};
 
-const WORKER_COUNT: usize = 32;
+const WORKER_COUNT: usize = 48;
 
 const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
 
 const MAX_ITERATIONS: u32 = 100_000;
 
-const RENDER_PASSES: [RenderPass; 9] = [
+const RENDER_PASSES: [RenderPass; task::RENDER_PASS_COUNT] = [
   RenderPass::Subsample { step: 64 },
   RenderPass::Subsample { step: 16 },
   RenderPass::Subsample { step: 4 },
@@ -24,8 +25,8 @@ const RENDER_PASSES: [RenderPass; 9] = [
   RenderPass::Normal,
   RenderPass::Supersample { factor: 2 },
   RenderPass::Supersample { factor: 4 },
+  RenderPass::Supersample { factor: 8 },
   RenderPass::Supersample { factor: 16 },
-  RenderPass::Supersample { factor: 64 },
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -38,7 +39,7 @@ enum Command {
 #[derive(Debug)]
 enum Message {
   Render { command: Command },
-  WorkerAvailable { worker: ThreadWorker<RenderTask> },
+  WorkerAvailable { worker: ThreadWorker<RenderTask>, result: RenderResult },
   Pause,
 }
 
@@ -89,8 +90,10 @@ impl RenderHandle {
 }
 
 struct WorkerControl {
+  worker: ThreadWorker<RenderTask>,
   is_interrupted: Arc<AtomicBool>,
-  // TODO add progress
+  samples_computed: Arc<AtomicU64>,
+  total_samples: u64,
 }
 
 struct Renderer {
@@ -107,7 +110,7 @@ impl Renderer {
 
     for i in 0..WORKER_COUNT {
       let completion_handler = WorkerCompletionHandler { sender: sender.clone() };
-      let worker = ThreadWorker::spawn(format!("Worker {i}"), completion_handler).expect("failed to spawn ThreadWorker");
+      let worker = ThreadWorker::spawn(i, completion_handler).expect("failed to spawn ThreadWorker");
       available_workers.push(worker);
     }
 
@@ -120,9 +123,47 @@ impl Renderer {
     while let Ok(message) = self.receiver.recv() {
       match message {
         Message::Render { command } => self.process_request(Some(command)),
-        Message::WorkerAvailable { worker } => self.available_workers.push(worker),
+        Message::WorkerAvailable { worker, result } => self.handle_worker_result(worker, &result),
         Message::Pause => self.process_request(None),
       }
+    }
+  }
+
+  fn handle_worker_result(&mut self, worker: ThreadWorker<RenderTask>, result: &RenderResult) {
+    // TODO: only do this in the complete case
+    if let Some(index) = self.active_tasks.iter().position(|t| t.worker.id() == worker.id()) {
+      self.active_tasks.remove(index);
+    }
+
+    match result {
+      RenderResult::Complete => {
+        self.interrupt_slowest_task();
+        self.available_workers.push(worker);
+      }
+      RenderResult::Partial(work) => {
+        let (left_work, right_work) = work.split();
+
+        let task = Self::start_worker(worker, left_work);
+        self.active_tasks.push(task);
+
+        if let Some(right_work) = right_work
+          && let Some(other_worker) = self.available_workers.pop()
+        {
+          let task = Self::start_worker(other_worker, right_work);
+          self.active_tasks.push(task);
+        }
+      }
+    }
+  }
+
+  fn interrupt_slowest_task(&self) {
+    if let Some(slowest_task) = self.active_tasks.iter().max_by_key(|task| {
+      // TODO: this could be more efficient, i.e., subtract from the total samples in the render task
+      let computed = task.samples_computed.load(Ordering::Relaxed);
+      task.total_samples.saturating_sub(computed)
+    }) {
+      // It doesn't matter if the work completes before the task is interrupted because we recreate the flag in start_work
+      slowest_task.is_interrupted.store(true, Ordering::SeqCst);
     }
   }
 
@@ -142,7 +183,7 @@ impl Renderer {
           should_render = true;
         }
         Message::Pause => should_render = false,
-        Message::WorkerAvailable { .. } => unreachable!("wait_for_workers should not return WorkerAvailable messages"),
+        Message::WorkerAvailable { .. } => unreachable!("wait_for_workers does not return WorkerAvailable messages"),
       }
     }
 
@@ -170,9 +211,9 @@ impl Renderer {
   fn wait_for_workers(&mut self) -> Vec<Message> {
     let mut messages = Vec::new();
     while self.available_workers.len() < WORKER_COUNT {
-      let message = self.receiver.recv().expect("channel disconnected");
+      let message = self.receiver.recv().expect("failed to receive message");
       match message {
-        Message::WorkerAvailable { worker } => self.available_workers.push(worker),
+        Message::WorkerAvailable { worker, result: _ } => self.available_workers.push(worker),
         _ => messages.push(message),
       }
     }
@@ -194,25 +235,38 @@ impl Renderer {
       let (index, _) =
         sub_images.iter().enumerate().max_by_key(|(_, img)| img.bounds().size.area()).expect("images vector is empty");
       let image = sub_images.remove(index);
-      let (left, right) = image.split();
+      let (left, right) = if image.is_landscape() { image.split_vertically() } else { image.split_horizontally() };
       sub_images.push(left);
       sub_images.push(right);
     }
 
     for (worker, sub_image) in self.available_workers.drain(..).zip(sub_images) {
-      let is_interrupted = Arc::new(AtomicBool::new(false));
-
-      self.active_tasks.push(WorkerControl { is_interrupted: is_interrupted.clone() });
-
-      let task = RenderTask {
-        sub_image,
-        cartesian_space: self.cartesian_space,
-        max_iterations: MAX_ITERATIONS,
-        passes: RENDER_PASSES,
-        is_interrupted,
-      };
-      worker.work_on(task).expect("failed to work on task");
+      let work = RenderWork::new(sub_image, self.cartesian_space, Point::new(0, 0), 0);
+      let task = Self::start_worker(worker, work);
+      // TODO: push active_tasks in start_worker method?
+      self.active_tasks.push(task);
     }
+  }
+
+  fn start_worker(worker: ThreadWorker<RenderTask>, work: RenderWork) -> WorkerControl {
+    let is_interrupted = Arc::new(AtomicBool::new(false));
+    let samples_computed = Arc::new(AtomicU64::new(0));
+
+    let bounds = work.sub_image.bounds();
+    // TODO: rethink total samples
+    let total_samples =
+      RENDER_PASSES[work.pass_index..].iter().map(|pass| pass.sample_count(bounds.size.width, bounds.size.height)).sum();
+
+    let task = RenderTask {
+      work,
+      max_iterations: MAX_ITERATIONS,
+      passes: RENDER_PASSES,
+      is_interrupted: is_interrupted.clone(),
+      samples_computed: samples_computed.clone(),
+    };
+    worker.work_on(task).expect("failed to work on task");
+
+    WorkerControl { worker, is_interrupted, samples_computed, total_samples }
   }
 }
 
@@ -222,7 +276,10 @@ struct WorkerCompletionHandler {
 }
 
 impl CompletionHandler<RenderTask> for WorkerCompletionHandler {
-  fn on_complete(&self, worker: &ThreadWorker<RenderTask>) {
-    self.sender.send(Message::WorkerAvailable { worker: worker.clone() }).expect("failed to send worker available message");
+  fn on_complete(&self, worker: &ThreadWorker<RenderTask>, result: RenderResult) {
+    self
+      .sender
+      .send(Message::WorkerAvailable { worker: worker.clone(), result })
+      .expect("failed to send worker available message");
   }
 }

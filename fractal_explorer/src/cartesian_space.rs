@@ -1,5 +1,3 @@
-use std::ops::Mul;
-
 /// A point in 2D space.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Point<T> {
@@ -26,11 +24,8 @@ impl<T> Size<T> {
   }
 }
 
-impl<T> Size<T>
-where
-  T: Mul<Output = T> + Copy,
-{
-  pub fn area(&self) -> T {
+impl Size<u32> {
+  pub const fn area(self) -> u32 {
     self.width * self.height
   }
 }
