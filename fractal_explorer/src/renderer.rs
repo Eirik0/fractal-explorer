@@ -17,7 +17,8 @@ const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.
 
 const MAX_ITERATIONS: u32 = 100_000;
 
-const RENDER_PASSES: [RenderPass; task::RENDER_PASS_COUNT] = [
+pub const RENDER_PASS_COUNT: usize = 9;
+const RENDER_PASSES: [RenderPass; RENDER_PASS_COUNT] = [
   RenderPass::Subsample { step: 64 },
   RenderPass::Subsample { step: 16 },
   RenderPass::Subsample { step: 4 },

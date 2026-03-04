@@ -7,8 +7,7 @@ use crate::palette::{self, Rgb};
 use crate::safe_image::SafeImageView;
 use crate::thread_worker::Task;
 
-// TODO remove this constant - replace with FINAL_PASS_INDEX = renderer::RENDER_PASS_COUNT - 1
-pub const RENDER_PASS_COUNT: usize = 9;
+const FINAL_PASS_INDEX: usize = super::RENDER_PASS_COUNT - 1;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RenderWork {
@@ -30,7 +29,7 @@ impl RenderWork {
   }
 
   pub const fn split(mut self) -> (Self, Option<Self>) {
-    if self.pass_index == RENDER_PASS_COUNT - 1 {
+    if self.pass_index == FINAL_PASS_INDEX {
       if self.start_pixel.y > 0 {
         self.sub_image = self.sub_image.discard_top_rows(self.start_pixel.y);
         self.start_pixel.y = 0;
@@ -87,7 +86,7 @@ impl RenderWork {
 pub struct RenderTask {
   pub work: RenderWork,
   pub max_iterations: u32,
-  pub passes: [RenderPass; RENDER_PASS_COUNT],
+  pub passes: [RenderPass; super::RENDER_PASS_COUNT],
   pub is_interrupted: Arc<AtomicBool>,
   pub samples_computed: Arc<AtomicU64>,
 }
@@ -293,37 +292,37 @@ mod tests {
     #[test]
     fn split_horizontal_final_pass_top_half_complete() {
       let image = SafeImage::new(Size::new(10, 20));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(0, 10), RENDER_PASS_COUNT - 1);
+      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(0, 10), FINAL_PASS_INDEX);
 
       let (top, bottom) = work.split();
       let bottom = bottom.expect("expected split");
 
-      check_work(&top, Rect::new(Point::new(0, 10), Size::new(5, 10)), Point::new(0, 0), RENDER_PASS_COUNT - 1);
-      check_work(&bottom, Rect::new(Point::new(5, 10), Size::new(5, 10)), Point::new(0, 0), RENDER_PASS_COUNT - 1);
+      check_work(&top, Rect::new(Point::new(0, 10), Size::new(5, 10)), Point::new(0, 0), FINAL_PASS_INDEX);
+      check_work(&bottom, Rect::new(Point::new(5, 10), Size::new(5, 10)), Point::new(0, 0), FINAL_PASS_INDEX);
     }
 
     #[test]
     fn split_vertical_final_pass_top_row_complete() {
       let image = SafeImage::new(Size::new(20, 10));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(1, 1), RENDER_PASS_COUNT - 1);
+      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(1, 1), FINAL_PASS_INDEX);
 
       let (left, right) = work.split();
       let right = right.expect("expected split");
 
-      check_work(&left, Rect::new(Point::new(0, 1), Size::new(10, 9)), Point::new(1, 0), RENDER_PASS_COUNT - 1);
-      check_work(&right, Rect::new(Point::new(10, 1), Size::new(10, 9)), Point::new(0, 0), RENDER_PASS_COUNT - 1);
+      check_work(&left, Rect::new(Point::new(0, 1), Size::new(10, 9)), Point::new(1, 0), FINAL_PASS_INDEX);
+      check_work(&right, Rect::new(Point::new(10, 1), Size::new(10, 9)), Point::new(0, 0), FINAL_PASS_INDEX);
     }
 
     #[test]
     fn split_horizontal_final_pass_two_pixels_remaining() {
       let image = SafeImage::new(Size::new(10, 10));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(8, 9), RENDER_PASS_COUNT - 1);
+      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(8, 9), FINAL_PASS_INDEX);
 
       let (left, right) = work.split();
       let right = right.expect("expected split");
 
-      check_work(&left, Rect::new(Point::new(8, 9), Size::new(1, 1)), Point::new(0, 0), RENDER_PASS_COUNT - 1);
-      check_work(&right, Rect::new(Point::new(9, 9), Size::new(1, 1)), Point::new(0, 0), RENDER_PASS_COUNT - 1);
+      check_work(&left, Rect::new(Point::new(8, 9), Size::new(1, 1)), Point::new(0, 0), FINAL_PASS_INDEX);
+      check_work(&right, Rect::new(Point::new(9, 9), Size::new(1, 1)), Point::new(0, 0), FINAL_PASS_INDEX);
     }
 
     #[test]
