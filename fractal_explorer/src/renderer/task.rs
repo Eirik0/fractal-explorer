@@ -11,82 +11,66 @@ const FINAL_PASS_INDEX: usize = super::RENDER_PASS_COUNT - 1;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RenderWork {
-  pub sub_image: SafeImageView,
-  // TODO: we don't need the cartesian space
-  pub cartesian_space: CartesianSpace,
-  pub start_pixel: Point<u32>,
+  pub image: SafeImageView,
+  pub start: Point<u32>,
   pub pass_index: usize,
 }
 
 impl RenderWork {
-  pub const fn new(
-    sub_image: SafeImageView,
-    cartesian_space: CartesianSpace,
-    start_pixel: Point<u32>,
-    pass_index: usize,
-  ) -> Self {
-    Self { sub_image, cartesian_space, start_pixel, pass_index }
+  pub const fn new(image: SafeImageView, start: Point<u32>, pass_index: usize) -> Self {
+    Self { image, start, pass_index }
   }
 
   pub const fn split(mut self) -> (Self, Option<Self>) {
     if self.pass_index == FINAL_PASS_INDEX {
-      if self.start_pixel.y > 0 {
-        self.sub_image = self.sub_image.discard_top_rows(self.start_pixel.y);
-        self.start_pixel.y = 0;
+      if self.start.y > 0 {
+        self.image = self.image.discard_top_rows(self.start.y);
+        self.start.y = 0;
       }
-      if self.sub_image.bounds().size.height == 1 && self.start_pixel.x > 0 {
-        self.sub_image = self.sub_image.discard_left_columns(self.start_pixel.x);
-        self.start_pixel.x = 0;
+      if self.image.bounds().size.height == 1 && self.start.x > 0 {
+        self.image = self.image.discard_left_columns(self.start.x);
+        self.start.x = 0;
       }
     }
 
-    if self.sub_image.bounds().size.area() == 1 {
+    if self.image.bounds().size.area() == 1 {
       return (self, None);
     }
 
-    let (left, right) = if self.sub_image.is_landscape() { self.split_vertically() } else { self.split_horizontally() };
+    let (left, right) = if self.image.is_landscape() { self.split_vertically() } else { self.split_horizontally() };
     (left, Some(right))
   }
 
   const fn split_vertically(self) -> (Self, Self) {
-    let (left, right) = self.sub_image.split_vertically();
-    let split_width = left.bounds().size.width;
+    let (left, right) = self.image.split_vertically();
+    let width = left.bounds().size.width;
+    let Point { x, y } = self.start;
 
-    if self.start_pixel.x < split_width {
-      (
-        Self { sub_image: left, start_pixel: self.start_pixel, ..self },
-        Self { sub_image: right, start_pixel: Point::new(0, self.start_pixel.y), ..self },
-      )
+    if x < width {
+      (Self::new(left, self.start, self.pass_index), Self::new(right, Point::new(0, y), self.pass_index))
     } else {
-      (
-        Self { sub_image: left, start_pixel: Point::new(0, self.start_pixel.y + 1), ..self },
-        Self { sub_image: right, start_pixel: Point::new(self.start_pixel.x - split_width, self.start_pixel.y), ..self },
-      )
+      (Self::new(left, Point::new(0, y + 1), self.pass_index), Self::new(right, Point::new(x - width, y), self.pass_index))
     }
   }
 
   const fn split_horizontally(self) -> (Self, Self) {
-    let (top, bottom) = self.sub_image.split_horizontally();
-    let split_height = top.bounds().size.height;
+    let (top, bottom) = self.image.split_horizontally();
+    let height = top.bounds().size.height;
+    let Point { x, y } = self.start;
 
-    if self.start_pixel.y < split_height {
-      (
-        Self { sub_image: top, start_pixel: self.start_pixel, ..self },
-        Self { sub_image: bottom, start_pixel: Point::new(0, 0), ..self },
-      )
+    if y < height {
+      (Self::new(top, self.start, self.pass_index), Self::new(bottom, Point::new(0, 0), self.pass_index))
     } else {
-      (
-        Self { sub_image: top, start_pixel: Point::new(0, 0), pass_index: self.pass_index + 1, ..self },
-        Self { sub_image: bottom, start_pixel: Point::new(self.start_pixel.x, self.start_pixel.y - split_height), ..self },
-      )
+      (Self::new(top, Point::new(0, 0), self.pass_index + 1), Self::new(bottom, Point::new(x, y - height), self.pass_index))
     }
   }
 }
 #[derive(Clone, Debug)]
 pub struct RenderTask {
   pub work: RenderWork,
-  pub max_iterations: u32,
+  pub cartesian_space: CartesianSpace,
   pub passes: [RenderPass; super::RENDER_PASS_COUNT],
+  pub max_iterations: u32,
   pub is_interrupted: Arc<AtomicBool>,
   pub samples_computed: Arc<AtomicU64>,
 }
@@ -113,8 +97,8 @@ impl RenderPass {
 
 #[derive(Debug, Clone)]
 pub enum RenderResult {
-  Complete,
   Partial(RenderWork),
+  Complete,
 }
 
 impl Task for RenderTask {
@@ -127,8 +111,8 @@ impl Task for RenderTask {
 
 impl RenderTask {
   fn render(self) -> RenderResult {
-    let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = self.work.sub_image.bounds();
-    let Point { x: mut start_x, y: mut start_y } = self.work.start_pixel;
+    let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = self.work.image.bounds();
+    let Point { x: mut start_x, y: mut start_y } = self.work.start;
 
     for (pass_index, &pass) in self.passes.iter().enumerate().skip(self.work.pass_index) {
       let step = if let RenderPass::Subsample { step } = pass { step } else { 1 };
@@ -141,16 +125,16 @@ impl RenderTask {
           }
 
           // TODO: Make this a setting
-          let Rgb { r, g, b } = self.work.sub_image.get_pixel(Point::new(x, y));
+          let Rgb { r, g, b } = self.work.image.get_pixel(Point::new(x, y));
           let temp_color = Rgb::new(g.wrapping_add(27), b.wrapping_add(37), r.wrapping_add(47));
-          self.work.sub_image.fill_rect(Rect::new(Point::new(x, y), Size::new(4, 1)), temp_color);
+          self.work.image.fill_rect(Rect::new(Point::new(x, y), Size::new(4, 1)), temp_color);
 
           let image_x = f64::from(x0 + x);
           let color = match pass {
             RenderPass::Subsample { .. } | RenderPass::Normal => {
               let point = Point::new(
-                self.work.cartesian_space.transform_x(image_x + half_step),
-                self.work.cartesian_space.transform_y(image_y + half_step),
+                self.cartesian_space.transform_x(image_x + half_step),
+                self.cartesian_space.transform_y(image_y + half_step),
               );
               let iterations = fractals::mandelbrot_escape_time(point, self.max_iterations);
               palette::get_color(iterations, self.max_iterations)
@@ -165,9 +149,9 @@ impl RenderTask {
           self.samples_computed.fetch_add(u64::from(samples_computed), Ordering::Relaxed);
 
           if step == 1 {
-            self.work.sub_image.set_pixel(Point::new(x, y), color);
+            self.work.image.set_pixel(Point::new(x, y), color);
           } else {
-            self.work.sub_image.fill_rect(Rect::new(Point::new(x, y), Size::new(step, step)), color);
+            self.work.image.fill_rect(Rect::new(Point::new(x, y), Size::new(step, step)), color);
           }
         }
         start_x = 0;
@@ -180,7 +164,7 @@ impl RenderTask {
   }
 
   fn partial_result(self, current_pixel: Point<u32>, pass_index: usize) -> RenderResult {
-    RenderResult::Partial(RenderWork { start_pixel: current_pixel, pass_index, ..self.work })
+    RenderResult::Partial(RenderWork { start: current_pixel, pass_index, ..self.work })
   }
 
   /// Returns the average color at `point`, or `None` if interrupted.
@@ -192,13 +176,13 @@ impl RenderTask {
     let (mut r_sum, mut g_sum, mut b_sum) = (0u32, 0u32, 0u32);
 
     for sub_y in 0..factor {
-      let cy = self.work.cartesian_space.transform_y(f64::from(sub_y).mul_add(step, point.y + half_step));
+      let cy = self.cartesian_space.transform_y(f64::from(sub_y).mul_add(step, point.y + half_step));
       for sub_x in 0..factor {
         if self.is_interrupted.load(Ordering::Relaxed) {
           return None;
         }
 
-        let cx = self.work.cartesian_space.transform_x(f64::from(sub_x).mul_add(step, point.x + half_step));
+        let cx = self.cartesian_space.transform_x(f64::from(sub_x).mul_add(step, point.x + half_step));
         let iterations = fractals::mandelbrot_escape_time(Point::new(cx, cy), self.max_iterations);
         let color = palette::get_color(iterations, self.max_iterations);
         (r_sum, g_sum, b_sum) = (r_sum + u32::from(color.r), g_sum + u32::from(color.g), b_sum + u32::from(color.b));
@@ -231,20 +215,16 @@ mod tests {
     use super::*;
     use crate::safe_image::SafeImage;
 
-    fn cartesian_space() -> CartesianSpace {
-      CartesianSpace::new(Size::new(20, 20), Rect::new(Point::new(0.0, 0.0), Size::new(1.0, 1.0)))
-    }
-
-    fn check_work(work: &RenderWork, bounds: Rect<u32>, start_pixel: Point<u32>, pass_index: usize) {
-      assert_eq!(work.sub_image.bounds(), bounds);
-      assert_eq!(work.start_pixel, start_pixel);
+    fn check_work(work: &RenderWork, bounds: Rect<u32>, start: Point<u32>, pass_index: usize) {
+      assert_eq!(work.image.bounds(), bounds);
+      assert_eq!(work.start, start);
       assert_eq!(work.pass_index, pass_index);
     }
 
     #[test]
     fn split_horizontal() {
       let image = SafeImage::new(Size::new(10, 20));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(4, 4), 1);
+      let work = RenderWork::new(image.as_view(), Point::new(4, 4), 1);
 
       let (top, bottom) = work.split();
       let bottom = bottom.expect("expected split");
@@ -256,7 +236,7 @@ mod tests {
     #[test]
     fn split_vertical() {
       let image = SafeImage::new(Size::new(20, 10));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(9, 9), 1);
+      let work = RenderWork::new(image.as_view(), Point::new(9, 9), 1);
 
       let (left, right) = work.split();
       let right = right.expect("expected split");
@@ -268,7 +248,7 @@ mod tests {
     #[test]
     fn split_horizontal_top_half_complete() {
       let image = SafeImage::new(Size::new(10, 20));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(0, 10), 1);
+      let work = RenderWork::new(image.as_view(), Point::new(0, 10), 1);
 
       let (top, bottom) = work.split();
       let bottom = bottom.expect("expected split");
@@ -280,7 +260,7 @@ mod tests {
     #[test]
     fn split_vertical_row_almost_complete() {
       let image = SafeImage::new(Size::new(20, 10));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(19, 1), 1);
+      let work = RenderWork::new(image.as_view(), Point::new(19, 1), 1);
 
       let (left, right) = work.split();
       let right = right.expect("expected split");
@@ -292,7 +272,7 @@ mod tests {
     #[test]
     fn split_horizontal_final_pass_top_half_complete() {
       let image = SafeImage::new(Size::new(10, 20));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(0, 10), FINAL_PASS_INDEX);
+      let work = RenderWork::new(image.as_view(), Point::new(0, 10), FINAL_PASS_INDEX);
 
       let (top, bottom) = work.split();
       let bottom = bottom.expect("expected split");
@@ -304,7 +284,7 @@ mod tests {
     #[test]
     fn split_vertical_final_pass_top_row_complete() {
       let image = SafeImage::new(Size::new(20, 10));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(1, 1), FINAL_PASS_INDEX);
+      let work = RenderWork::new(image.as_view(), Point::new(1, 1), FINAL_PASS_INDEX);
 
       let (left, right) = work.split();
       let right = right.expect("expected split");
@@ -316,7 +296,7 @@ mod tests {
     #[test]
     fn split_horizontal_final_pass_two_pixels_remaining() {
       let image = SafeImage::new(Size::new(10, 10));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(8, 9), FINAL_PASS_INDEX);
+      let work = RenderWork::new(image.as_view(), Point::new(8, 9), FINAL_PASS_INDEX);
 
       let (left, right) = work.split();
       let right = right.expect("expected split");
@@ -328,7 +308,7 @@ mod tests {
     #[test]
     fn split_single_pixel() {
       let image = SafeImage::new(Size::new(1, 1));
-      let work = RenderWork::new(image.as_view(), cartesian_space(), Point::new(0, 0), 0);
+      let work = RenderWork::new(image.as_view(), Point::new(0, 0), 0);
 
       let (left, right) = work.split();
 

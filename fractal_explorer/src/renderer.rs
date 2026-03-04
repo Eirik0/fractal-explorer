@@ -137,22 +137,22 @@ impl Renderer {
     }
 
     match result {
-      RenderResult::Complete => {
-        self.interrupt_slowest_task();
-        self.available_workers.push(worker);
-      }
       RenderResult::Partial(work) => {
         let (left_work, right_work) = work.split();
 
-        let task = Self::start_worker(worker, left_work);
+        let task = Self::start_worker(worker, left_work, self.cartesian_space);
         self.active_tasks.push(task);
 
         if let Some(right_work) = right_work
           && let Some(other_worker) = self.available_workers.pop()
         {
-          let task = Self::start_worker(other_worker, right_work);
+          let task = Self::start_worker(other_worker, right_work, self.cartesian_space);
           self.active_tasks.push(task);
         }
+      }
+      RenderResult::Complete => {
+        self.interrupt_slowest_task();
+        self.available_workers.push(worker);
       }
     }
   }
@@ -242,26 +242,27 @@ impl Renderer {
     }
 
     for (worker, sub_image) in self.available_workers.drain(..).zip(sub_images) {
-      let work = RenderWork::new(sub_image, self.cartesian_space, Point::new(0, 0), 0);
-      let task = Self::start_worker(worker, work);
+      let work = RenderWork::new(sub_image, Point::new(0, 0), 0);
+      let task = Self::start_worker(worker, work, self.cartesian_space);
       // TODO: push active_tasks in start_worker method?
       self.active_tasks.push(task);
     }
   }
 
-  fn start_worker(worker: ThreadWorker<RenderTask>, work: RenderWork) -> WorkerControl {
+  fn start_worker(worker: ThreadWorker<RenderTask>, work: RenderWork, cartesian_space: CartesianSpace) -> WorkerControl {
     let is_interrupted = Arc::new(AtomicBool::new(false));
     let samples_computed = Arc::new(AtomicU64::new(0));
 
-    let bounds = work.sub_image.bounds();
+    let bounds = work.image.bounds();
     // TODO: rethink total samples
     let total_samples =
       RENDER_PASSES[work.pass_index..].iter().map(|pass| pass.sample_count(bounds.size.width, bounds.size.height)).sum();
 
     let task = RenderTask {
       work,
-      max_iterations: MAX_ITERATIONS,
+      cartesian_space,
       passes: RENDER_PASSES,
+      max_iterations: MAX_ITERATIONS,
       is_interrupted: is_interrupted.clone(),
       samples_computed: samples_computed.clone(),
     };
