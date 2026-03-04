@@ -23,15 +23,15 @@ pub fn mandelbrot_escape_time(c: Point<f64>, max_iterations: u32) -> u32 {
 
 /// Checks for cycles using a variation of Brent's cycle finding algorithm.
 struct CycleDetector {
-  limit: u32,
-  counter: u32,
+  interval: u32,
+  countdown: u32,
   tortoise_x: f64,
   tortoise_y: f64,
 }
 
 impl CycleDetector {
-  const fn new(start_x: f64, start_y: f64) -> Self {
-    Self { limit: 1, counter: 1, tortoise_x: start_x, tortoise_y: start_y }
+  const fn new(tortoise_x: f64, tortoise_y: f64) -> Self {
+    Self { interval: 1, countdown: 1, tortoise_x, tortoise_y }
   }
 
   #[allow(clippy::float_cmp)]
@@ -40,10 +40,10 @@ impl CycleDetector {
     if hare_x == self.tortoise_x && hare_y == self.tortoise_y {
       return true;
     }
-    self.counter -= 1;
-    if self.counter == 0 {
-      self.limit = self.limit.saturating_mul(2);
-      self.counter = self.limit;
+    self.countdown -= 1;
+    if self.countdown == 0 {
+      self.interval = self.interval.saturating_mul(2);
+      self.countdown = self.interval;
       (self.tortoise_x, self.tortoise_y) = (hare_x, hare_y);
     }
     false
