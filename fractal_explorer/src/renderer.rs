@@ -1,6 +1,7 @@
 mod task;
 // TODO: move and rename this file
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -91,7 +92,6 @@ impl RenderHandle {
 }
 
 struct WorkerControl {
-  worker: ThreadWorker<RenderTask>,
   is_interrupted: Arc<AtomicBool>,
   samples_computed: Arc<AtomicU64>,
   total_samples: u64,
@@ -102,7 +102,7 @@ struct Renderer {
   cartesian_space: CartesianSpace,
   receiver: mpsc::Receiver<Message>,
   available_workers: Vec<ThreadWorker<RenderTask>>,
-  active_tasks: Vec<WorkerControl>,
+  active_tasks: HashMap<usize, WorkerControl>,
 }
 
 impl Renderer {
@@ -117,7 +117,7 @@ impl Renderer {
 
     let cartesian_space = CartesianSpace::new(INITIAL_IMAGE_SIZE, INITIAL_BOUNDS);
 
-    Self { image, cartesian_space, receiver, available_workers, active_tasks: Vec::new() }
+    Self { image, cartesian_space, receiver, available_workers, active_tasks: HashMap::new() }
   }
 
   fn run(&mut self) {
@@ -131,34 +131,28 @@ impl Renderer {
   }
 
   fn handle_worker_result(&mut self, worker: ThreadWorker<RenderTask>, result: &RenderResult) {
-    // TODO: only do this in the complete case
-    if let Some(index) = self.active_tasks.iter().position(|t| t.worker.id() == worker.id()) {
-      self.active_tasks.remove(index);
-    }
-
     match result {
       RenderResult::Partial(work) => {
         let (left_work, right_work) = work.split();
 
-        let task = Self::start_worker(worker, left_work, self.cartesian_space);
-        self.active_tasks.push(task);
+        self.start_worker(&worker, left_work);
 
         if let Some(right_work) = right_work
           && let Some(other_worker) = self.available_workers.pop()
         {
-          let task = Self::start_worker(other_worker, right_work, self.cartesian_space);
-          self.active_tasks.push(task);
+          self.start_worker(&other_worker, right_work);
         }
       }
       RenderResult::Complete => {
-        self.interrupt_slowest_task();
+        self.active_tasks.remove(&worker.id());
         self.available_workers.push(worker);
+        self.interrupt_slowest_task();
       }
     }
   }
 
   fn interrupt_slowest_task(&self) {
-    if let Some(slowest_task) = self.active_tasks.iter().max_by_key(|task| {
+    if let Some(slowest_task) = self.active_tasks.values().max_by_key(|task| {
       // TODO: this could be more efficient, i.e., subtract from the total samples in the render task
       let computed = task.samples_computed.load(Ordering::Relaxed);
       task.total_samples.saturating_sub(computed)
@@ -169,7 +163,7 @@ impl Renderer {
   }
 
   fn process_request(&mut self, initial_command: Option<Command>) {
-    for task in &self.active_tasks {
+    for task in self.active_tasks.values() {
       task.is_interrupted.store(true, Ordering::SeqCst);
     }
     let messages = self.wait_for_workers();
@@ -241,26 +235,26 @@ impl Renderer {
       sub_images.push(right);
     }
 
-    for (worker, sub_image) in self.available_workers.drain(..).zip(sub_images) {
+    // Collect workers and sub_images first to release the mutable borrow on self.available_workers
+    let workers_and_images: Vec<_> = self.available_workers.drain(..).zip(sub_images).collect();
+
+    for (worker, sub_image) in workers_and_images {
       let work = RenderWork::new(sub_image, Point::new(0, 0), 0);
-      let task = Self::start_worker(worker, work, self.cartesian_space);
-      // TODO: push active_tasks in start_worker method?
-      self.active_tasks.push(task);
+      self.start_worker(&worker, work);
     }
   }
 
-  fn start_worker(worker: ThreadWorker<RenderTask>, work: RenderWork, cartesian_space: CartesianSpace) -> WorkerControl {
+  fn start_worker(&mut self, worker: &ThreadWorker<RenderTask>, work: RenderWork) {
     let is_interrupted = Arc::new(AtomicBool::new(false));
     let samples_computed = Arc::new(AtomicU64::new(0));
 
-    let bounds = work.image.bounds();
     // TODO: rethink total samples
-    let total_samples =
-      RENDER_PASSES[work.pass_index..].iter().map(|pass| pass.sample_count(bounds.size.width, bounds.size.height)).sum();
+    let Size { width, height } = work.image.bounds().size;
+    let total_samples = RENDER_PASSES[work.pass_index..].iter().map(|pass| pass.sample_count(width, height)).sum();
 
     let task = RenderTask {
       work,
-      cartesian_space,
+      cartesian_space: self.cartesian_space,
       passes: RENDER_PASSES,
       max_iterations: MAX_ITERATIONS,
       is_interrupted: is_interrupted.clone(),
@@ -268,7 +262,7 @@ impl Renderer {
     };
     worker.work_on(task).expect("failed to work on task");
 
-    WorkerControl { worker, is_interrupted, samples_computed, total_samples }
+    self.active_tasks.insert(worker.id(), WorkerControl { is_interrupted, samples_computed, total_samples });
   }
 }
 
