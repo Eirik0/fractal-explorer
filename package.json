@@ -12,7 +12,7 @@
     "eslint-plugin-unicorn": "^62.0.0",
     "globals": "^17.2.0",
     "htmlhint": "^1.8.0",
-    "markdownlint-cli2": "^0.20.0",
+    "markdownlint-cli2": "^0.21.0",
     "prettier": "^3.5.3",
     "pyright": "^1.1.408",
     "stylelint": "^17.0.0",
