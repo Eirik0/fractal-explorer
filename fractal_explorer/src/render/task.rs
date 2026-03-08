@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use super::render_pass::{FINAL_PASS_INDEX, RENDER_PASS_COUNT, RenderPass};
+use super::pass::{FINAL_PASS_INDEX, NUM_PASSES, RenderPass};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::fractals;
 use crate::palette::{self, Rgb};
@@ -68,7 +68,7 @@ impl RenderWork {
 pub struct RenderTask {
   pub work: RenderWork,
   pub cartesian_space: CartesianSpace,
-  pub passes: [RenderPass; RENDER_PASS_COUNT],
+  pub passes: [RenderPass; NUM_PASSES],
   pub max_iterations: u32,
   pub is_interrupted: Arc<AtomicBool>,
   pub samples_computed: Arc<AtomicU64>,

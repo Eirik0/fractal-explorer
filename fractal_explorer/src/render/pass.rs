@@ -2,10 +2,10 @@ use crate::cartesian_space::{Point, Rect, Size};
 use crate::palette::Rgb;
 use crate::safe_image::SafeImageView;
 
-pub const RENDER_PASS_COUNT: usize = 9;
-pub const FINAL_PASS_INDEX: usize = RENDER_PASS_COUNT - 1;
+pub const NUM_PASSES: usize = 9;
+pub const FINAL_PASS_INDEX: usize = NUM_PASSES - 1;
 
-pub const RENDER_PASSES: [RenderPass; RENDER_PASS_COUNT] = [
+pub const PASSES: [RenderPass; NUM_PASSES] = [
   RenderPass { step: 64, samples: 1 },
   RenderPass { step: 16, samples: 1 },
   RenderPass { step: 4, samples: 1 },

@@ -1,4 +1,4 @@
-mod render_pass;
+mod pass;
 mod renderer;
 mod task;
 

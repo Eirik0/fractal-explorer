@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use super::render_pass::RENDER_PASSES;
+use super::pass::PASSES;
 use super::task::{RenderResult, RenderTask, RenderWork};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::safe_image::SafeImage;
@@ -235,12 +235,12 @@ impl Renderer {
 
     // TODO: rethink total samples
     let Size { width, height } = work.image.bounds().size;
-    let total_samples = RENDER_PASSES[work.pass_index..].iter().map(|pass| pass.sample_count(width, height)).sum();
+    let total_samples = PASSES[work.pass_index..].iter().map(|pass| pass.sample_count(width, height)).sum();
 
     let task = RenderTask {
       work,
       cartesian_space: self.cartesian_space,
-      passes: RENDER_PASSES,
+      passes: PASSES,
       max_iterations: MAX_ITERATIONS,
       is_interrupted: is_interrupted.clone(),
       samples_computed: samples_computed.clone(),
