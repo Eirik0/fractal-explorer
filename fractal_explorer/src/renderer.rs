@@ -19,15 +19,15 @@ const MAX_ITERATIONS: u32 = 100_000;
 
 pub const RENDER_PASS_COUNT: usize = 9;
 const RENDER_PASSES: [RenderPass; RENDER_PASS_COUNT] = [
-  RenderPass::Subsample { step: 64 },
-  RenderPass::Subsample { step: 16 },
-  RenderPass::Subsample { step: 4 },
-  RenderPass::Subsample { step: 2 },
-  RenderPass::Normal,
-  RenderPass::Supersample { factor: 2 },
-  RenderPass::Supersample { factor: 4 },
-  RenderPass::Supersample { factor: 8 },
-  RenderPass::Supersample { factor: 16 },
+  RenderPass { step: 64, samples: 1 },
+  RenderPass { step: 16, samples: 1 },
+  RenderPass { step: 4, samples: 1 },
+  RenderPass { step: 2, samples: 1 },
+  RenderPass { step: 1, samples: 1 },
+  RenderPass { step: 1, samples: 2 },
+  RenderPass { step: 1, samples: 4 },
+  RenderPass { step: 1, samples: 8 },
+  RenderPass { step: 1, samples: 16 },
 ];
 
 #[derive(Debug, Clone, Copy)]

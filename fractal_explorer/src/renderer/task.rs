@@ -76,21 +76,26 @@ pub struct RenderTask {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum RenderPass {
-  Subsample { step: u32 },
-  Normal,
-  Supersample { factor: u32 },
+pub struct RenderPass {
+  pub step: u32,
+  pub samples: u32,
 }
 
 impl RenderPass {
   pub fn sample_count(self, width: u32, height: u32) -> u64 {
-    match self {
-      Self::Subsample { step } => u64::from(width.div_ceil(step) * height.div_ceil(step)),
-      Self::Normal => u64::from(width * height),
-      Self::Supersample { factor } => {
-        let factor = u64::from(factor);
-        u64::from(width * height) * factor * factor
-      }
+    let pixels = u64::from(width.div_ceil(self.step)) * u64::from(height.div_ceil(self.step));
+    pixels * self.samples_per_pixel()
+  }
+
+  fn samples_per_pixel(self) -> u64 {
+    u64::from(self.samples) * u64::from(self.samples)
+  }
+
+  fn draw_pixel(self, image: &SafeImageView, view_pixel: Point<u32>, color: Rgb) {
+    if self.step > 1 {
+      image.fill_rect(Rect::new(view_pixel, Size::new(self.step, self.step)), color);
+    } else {
+      image.set_pixel(view_pixel, color);
     }
   }
 }
@@ -112,77 +117,72 @@ impl Task for RenderTask {
 impl RenderTask {
   fn render(self) -> RenderResult {
     let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = self.work.image.bounds();
-    let Point { x: mut start_x, y: mut start_y } = self.work.start;
 
     for (pass_index, &pass) in self.passes.iter().enumerate().skip(self.work.pass_index) {
-      let step = if let RenderPass::Subsample { step } = pass { step } else { 1 };
-      let half_step = f64::from(step) / 2.0;
-      for y in (start_y..height).step_by(step as usize) {
-        let image_y = f64::from(y0 + y);
-        for x in (start_x..width).step_by(step as usize) {
+      let start = if pass_index == self.work.pass_index { self.work.start } else { Point::new(0, 0) };
+      for y in (start.y..height).step_by(pass.step as usize) {
+        let render_y = f64::from(y0 + y) + f64::from(pass.step) / 2.0;
+        let start_x = if y == start.y { start.x } else { 0 };
+        for x in (start_x..width).step_by(pass.step as usize) {
+          let view_pixel = Point::new(x, y);
           if self.is_interrupted.load(Ordering::Relaxed) {
-            return self.partial_result(Point::new(x, y), pass_index);
+            return self.partial_result(view_pixel, pass_index);
           }
 
-          // TODO: Make this a setting
-          let Rgb { r, g, b } = self.work.image.get_pixel(Point::new(x, y));
-          let temp_color = Rgb::new(g.wrapping_add(27), b.wrapping_add(37), r.wrapping_add(47));
-          self.work.image.fill_rect(Rect::new(Point::new(x, y), Size::new(4, 1)), temp_color);
+          self.draw_render_indicator(view_pixel);
 
-          let image_x = f64::from(x0 + x);
-          let color = match pass {
-            RenderPass::Subsample { .. } | RenderPass::Normal => {
-              let point = Point::new(
-                self.cartesian_space.transform_x(image_x + half_step),
-                self.cartesian_space.transform_y(image_y + half_step),
-              );
-              let iterations = fractals::mandelbrot_escape_time(point, self.max_iterations);
-              palette::get_color(iterations, self.max_iterations)
-            }
-            RenderPass::Supersample { factor } => match self.supersample_pixel(Point::new(image_x, image_y), factor) {
-              Some(color) => color,
-              None => return self.partial_result(Point::new(x, y), pass_index),
-            },
+          let render_x = f64::from(x0 + x) + f64::from(pass.step) / 2.0;
+          let Some(color) = self.compute_color(pass, Point::new(render_x, render_y)) else {
+            return self.partial_result(view_pixel, pass_index);
           };
+          pass.draw_pixel(&self.work.image, view_pixel, color);
 
-          let samples_computed = if let RenderPass::Supersample { factor } = pass { factor * factor } else { 1 };
-          self.samples_computed.fetch_add(u64::from(samples_computed), Ordering::Relaxed);
-
-          if step == 1 {
-            self.work.image.set_pixel(Point::new(x, y), color);
-          } else {
-            self.work.image.fill_rect(Rect::new(Point::new(x, y), Size::new(step, step)), color);
-          }
+          self.samples_computed.fetch_add(pass.samples_per_pixel(), Ordering::Relaxed);
         }
-        start_x = 0;
       }
-      start_y = 0;
-      start_x = 0;
     }
 
     RenderResult::Complete
   }
 
   fn partial_result(self, current_pixel: Point<u32>, pass_index: usize) -> RenderResult {
-    RenderResult::Partial(RenderWork { start: current_pixel, pass_index, ..self.work })
+    RenderResult::Partial(RenderWork::new(self.work.image, current_pixel, pass_index))
   }
 
-  /// Returns the average color at `point`, or `None` if interrupted.
+  fn draw_render_indicator(&self, view_pixel: Point<u32>) {
+    // TODO: Make this a setting
+    let Rgb { r, g, b } = self.work.image.get_pixel(view_pixel);
+    let color = Rgb::new(g.wrapping_add(27), b.wrapping_add(37), r.wrapping_add(47));
+    self.work.image.fill_rect(Rect::new(view_pixel, Size::new(4, 1)), color);
+  }
+
+  fn compute_color(&self, pass: RenderPass, render_point: Point<f64>) -> Option<Rgb> {
+    if pass.samples == 1 { Some(self.sample_pixel(render_point)) } else { self.supersample_pixel(render_point, pass.samples) }
+  }
+
+  fn sample_pixel(&self, render_point: Point<f64>) -> Rgb {
+    let point = Point::new(self.cartesian_space.transform_x(render_point.x), self.cartesian_space.transform_y(render_point.y));
+    let iterations = fractals::mandelbrot_escape_time(point, self.max_iterations);
+    palette::get_color(iterations, self.max_iterations)
+  }
+
+  /// Returns the average color at `render_point`, or `None` if interrupted.
   #[allow(clippy::cast_possible_truncation)]
-  fn supersample_pixel(&self, point: Point<f64>, factor: u32) -> Option<Rgb> {
+  fn supersample_pixel(&self, render_point: Point<f64>, factor: u32) -> Option<Rgb> {
     // TODO: consider uniformity check
     let step = 1.0 / f64::from(factor);
-    let half_step = step / 2.0;
+    let start_offset = step / 2.0 - 0.5;
+    let (start_x, start_y) = (render_point.x + start_offset, render_point.y + start_offset);
     let (mut r_sum, mut g_sum, mut b_sum) = (0u32, 0u32, 0u32);
 
     for sub_y in 0..factor {
-      let cy = self.cartesian_space.transform_y(f64::from(sub_y).mul_add(step, point.y + half_step));
+      let cy = self.cartesian_space.transform_y(f64::from(sub_y).mul_add(step, start_y));
       for sub_x in 0..factor {
         if self.is_interrupted.load(Ordering::Relaxed) {
           return None;
         }
 
-        let cx = self.cartesian_space.transform_x(f64::from(sub_x).mul_add(step, point.x + half_step));
+        let cx = self.cartesian_space.transform_x(f64::from(sub_x).mul_add(step, start_x));
         let iterations = fractals::mandelbrot_escape_time(Point::new(cx, cy), self.max_iterations);
         let color = palette::get_color(iterations, self.max_iterations);
         (r_sum, g_sum, b_sum) = (r_sum + u32::from(color.r), g_sum + u32::from(color.g), b_sum + u32::from(color.b));
@@ -203,11 +203,11 @@ mod tests {
 
     #[test]
     fn sample_count() {
-      assert_eq!(RenderPass::Subsample { step: 10 }.sample_count(100, 100), 100);
-      assert_eq!(RenderPass::Subsample { step: 3 }.sample_count(10, 10), 16);
-      assert_eq!(RenderPass::Normal.sample_count(100, 100), 10_000);
-      assert_eq!(RenderPass::Supersample { factor: 2 }.sample_count(100, 100), 40_000);
-      assert_eq!(RenderPass::Supersample { factor: 64 }.sample_count(3840, 2160), 33_973_862_400);
+      assert_eq!(RenderPass { step: 10, samples: 1 }.sample_count(100, 100), 100);
+      assert_eq!(RenderPass { step: 3, samples: 1 }.sample_count(10, 10), 16);
+      assert_eq!(RenderPass { step: 1, samples: 1 }.sample_count(100, 100), 10_000);
+      assert_eq!(RenderPass { step: 1, samples: 2 }.sample_count(100, 100), 40_000);
+      assert_eq!(RenderPass { step: 1, samples: 64 }.sample_count(3840, 2160), 33_973_862_400);
     }
   }
 
