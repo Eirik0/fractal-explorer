@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use super::pass::{NUM_PASSES, RenderPass};
 use super::work::RenderWork;
@@ -8,20 +8,27 @@ use crate::fractals;
 use crate::palette::{self, Rgb};
 use crate::thread_worker::Task;
 
+pub mod interrupt {
+  pub const NONE: u8 = 0;
+  pub const SPLIT: u8 = 1;
+  pub const CANCEL: u8 = 2;
+}
+
 #[derive(Clone, Debug)]
 pub struct RenderTask {
   pub work: RenderWork,
   pub cartesian_space: CartesianSpace,
   pub passes: [RenderPass; NUM_PASSES],
   pub max_iterations: u32,
-  pub is_interrupted: Arc<AtomicBool>,
+  pub interrupt_flag: Arc<AtomicU8>,
   pub samples_computed: Arc<AtomicU64>,
 }
 
 #[derive(Debug, Clone)]
 pub enum RenderResult {
-  Partial(RenderWork),
+  Split { left_work: RenderWork, right_work: Option<RenderWork> },
   Complete,
+  Cancelled,
 }
 
 impl Task for RenderTask {
@@ -43,15 +50,17 @@ impl RenderTask {
         let start_x = if y == start.y { start.x } else { 0 };
         for x in (start_x..width).step_by(pass.step as usize) {
           let view_pixel = Point::new(x, y);
-          if self.is_interrupted.load(Ordering::Relaxed) {
-            return self.partial_result(view_pixel, pass_index);
+
+          if let Err(flag) = self.check_interrupt() {
+            return self.result_from_interrupt(flag, view_pixel, pass_index);
           }
 
           self.draw_render_indicator(view_pixel);
 
           let render_x = f64::from(x0 + x) + f64::from(pass.step) / 2.0;
-          let Some(color) = self.compute_color(pass, Point::new(render_x, render_y)) else {
-            return self.partial_result(view_pixel, pass_index);
+          let color = match self.compute_color(pass, Point::new(render_x, render_y)) {
+            Ok(color) => color,
+            Err(flag) => return self.result_from_interrupt(flag, view_pixel, pass_index),
           };
           pass.draw_pixel(&self.work.image, view_pixel, color);
 
@@ -63,8 +72,18 @@ impl RenderTask {
     RenderResult::Complete
   }
 
-  fn partial_result(self, current_pixel: Point<u32>, pass_index: usize) -> RenderResult {
-    RenderResult::Partial(RenderWork::new(self.work.image, current_pixel, pass_index))
+  fn check_interrupt(&self) -> Result<(), u8> {
+    let flag = self.interrupt_flag.load(Ordering::Relaxed);
+    if flag == interrupt::NONE { Ok(()) } else { Err(flag) }
+  }
+
+  fn result_from_interrupt(self, flag: u8, current_pixel: Point<u32>, pass_index: usize) -> RenderResult {
+    if flag == interrupt::CANCEL {
+      return RenderResult::Cancelled;
+    }
+    let work = RenderWork::new(self.work.image, current_pixel, pass_index);
+    let (left_work, right_work) = work.split();
+    RenderResult::Split { left_work, right_work }
   }
 
   fn draw_render_indicator(&self, view_pixel: Point<u32>) {
@@ -74,8 +93,8 @@ impl RenderTask {
     self.work.image.fill_rect(Rect::new(view_pixel, Size::new(4, 1)), color);
   }
 
-  fn compute_color(&self, pass: RenderPass, render_point: Point<f64>) -> Option<Rgb> {
-    if pass.samples == 1 { Some(self.sample_pixel(render_point)) } else { self.supersample_pixel(render_point, pass.samples) }
+  fn compute_color(&self, pass: RenderPass, render_point: Point<f64>) -> Result<Rgb, u8> {
+    if pass.samples == 1 { Ok(self.sample_pixel(render_point)) } else { self.supersample_pixel(render_point, pass.samples) }
   }
 
   fn sample_pixel(&self, render_point: Point<f64>) -> Rgb {
@@ -84,9 +103,9 @@ impl RenderTask {
     palette::get_color(iterations, self.max_iterations)
   }
 
-  /// Returns the average color at `render_point`, or `None` if interrupted.
+  /// Returns the average color at `render_point`, or the `interrupt` if interrupted.
   #[allow(clippy::cast_possible_truncation)]
-  fn supersample_pixel(&self, render_point: Point<f64>, factor: u32) -> Option<Rgb> {
+  fn supersample_pixel(&self, render_point: Point<f64>, factor: u32) -> Result<Rgb, u8> {
     // TODO: consider uniformity check
     let step = 1.0 / f64::from(factor);
     let start_offset = step / 2.0 - 0.5;
@@ -96,9 +115,7 @@ impl RenderTask {
     for sub_y in 0..factor {
       let cy = self.cartesian_space.transform_y(f64::from(sub_y).mul_add(step, start_y));
       for sub_x in 0..factor {
-        if self.is_interrupted.load(Ordering::Relaxed) {
-          return None;
-        }
+        self.check_interrupt()?;
 
         let cx = self.cartesian_space.transform_x(f64::from(sub_x).mul_add(step, start_x));
         let iterations = fractals::mandelbrot_escape_time(Point::new(cx, cy), self.max_iterations);
@@ -108,6 +125,6 @@ impl RenderTask {
     }
 
     let count = factor * factor;
-    Some(Rgb::new((r_sum / count) as u8, (g_sum / count) as u8, (b_sum / count) as u8))
+    Ok(Rgb::new((r_sum / count) as u8, (g_sum / count) as u8, (b_sum / count) as u8))
   }
 }

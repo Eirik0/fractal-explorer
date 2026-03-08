@@ -1,9 +1,9 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::pass::PASSES;
-use super::task::{RenderResult, RenderTask};
+use super::task::{RenderResult, RenderTask, interrupt};
 use super::work::RenderWork;
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::safe_image::SafeImage;
@@ -31,7 +31,7 @@ pub enum Message {
 }
 
 struct WorkerControl {
-  is_interrupted: Arc<AtomicBool>,
+  interrupt_flag: Arc<AtomicU8>,
   samples_computed: Arc<AtomicU64>,
   total_samples: u64,
 }
@@ -71,15 +71,13 @@ impl Renderer {
 
   fn handle_worker_result(&mut self, worker: ThreadWorker<RenderTask>, result: &RenderResult) {
     match result {
-      RenderResult::Partial(work) => {
-        let (left_work, right_work) = work.split();
-
-        self.start_worker(&worker, left_work);
+      RenderResult::Split { left_work, right_work } => {
+        self.start_worker(&worker, *left_work);
 
         if let Some(right_work) = right_work
           && let Some(other_worker) = self.available_workers.pop()
         {
-          self.start_worker(&other_worker, right_work);
+          self.start_worker(&other_worker, *right_work);
         }
       }
       RenderResult::Complete => {
@@ -87,6 +85,7 @@ impl Renderer {
         self.available_workers.push(worker);
         self.interrupt_slowest_task();
       }
+      RenderResult::Cancelled => unreachable!("Cancelled results only occur in wait_for_workers"),
     }
   }
 
@@ -97,13 +96,13 @@ impl Renderer {
       task.total_samples.saturating_sub(computed)
     }) {
       // It doesn't matter if the work completes before the task is interrupted because we recreate the flag in start_work
-      slowest_task.is_interrupted.store(true, Ordering::SeqCst);
+      slowest_task.interrupt_flag.store(interrupt::SPLIT, Ordering::SeqCst);
     }
   }
 
   fn process_request(&mut self, initial_command: Option<Command>) {
     for task in self.active_tasks.values() {
-      task.is_interrupted.store(true, Ordering::SeqCst);
+      task.interrupt_flag.store(interrupt::CANCEL, Ordering::SeqCst);
     }
     let messages = self.wait_for_workers();
     self.active_tasks.clear();
@@ -184,7 +183,7 @@ impl Renderer {
   }
 
   fn start_worker(&mut self, worker: &ThreadWorker<RenderTask>, work: RenderWork) {
-    let is_interrupted = Arc::new(AtomicBool::new(false));
+    let interrupt_flag = Arc::new(AtomicU8::new(interrupt::NONE));
     let samples_computed = Arc::new(AtomicU64::new(0));
 
     // TODO: rethink total samples
@@ -196,12 +195,12 @@ impl Renderer {
       cartesian_space: self.cartesian_space,
       passes: PASSES,
       max_iterations: MAX_ITERATIONS,
-      is_interrupted: is_interrupted.clone(),
+      interrupt_flag: interrupt_flag.clone(),
       samples_computed: samples_computed.clone(),
     };
     worker.work_on(task).expect("failed to work on task");
 
-    let _ = self.active_tasks.insert(worker.id(), WorkerControl { is_interrupted, samples_computed, total_samples });
+    let _ = self.active_tasks.insert(worker.id(), WorkerControl { interrupt_flag, samples_computed, total_samples });
   }
 }
 
