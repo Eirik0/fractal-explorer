@@ -2,7 +2,7 @@ mod api;
 mod cartesian_space;
 mod fractals;
 mod palette;
-mod renderer;
+mod render;
 mod safe_image;
 mod thread_worker;
 
@@ -21,7 +21,7 @@ use futures::stream::{SplitSink, SplitStream, StreamExt};
 use rust_embed::RustEmbed;
 
 use self::api::{ClientMessage, ImageDimensions};
-use self::renderer::RenderHandle;
+use self::render::RenderHandle;
 use crate::cartesian_space::{Point, Size};
 
 #[derive(RustEmbed)]

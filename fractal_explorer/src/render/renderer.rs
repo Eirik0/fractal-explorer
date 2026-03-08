@@ -1,11 +1,9 @@
-mod task;
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use self::task::{RenderPass, RenderResult, RenderTask, RenderWork};
+use super::task::{RenderPass, RenderResult, RenderTask, RenderWork};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::safe_image::SafeImage;
 use crate::thread_worker::{CompletionHandler, ThreadWorker};

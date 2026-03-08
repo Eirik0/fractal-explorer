@@ -7,7 +7,7 @@ use crate::palette::{self, Rgb};
 use crate::safe_image::SafeImageView;
 use crate::thread_worker::Task;
 
-const FINAL_PASS_INDEX: usize = super::RENDER_PASS_COUNT - 1;
+const FINAL_PASS_INDEX: usize = super::renderer::RENDER_PASS_COUNT - 1;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RenderWork {
@@ -69,7 +69,7 @@ impl RenderWork {
 pub struct RenderTask {
   pub work: RenderWork,
   pub cartesian_space: CartesianSpace,
-  pub passes: [RenderPass; super::RENDER_PASS_COUNT],
+  pub passes: [RenderPass; super::renderer::RENDER_PASS_COUNT],
   pub max_iterations: u32,
   pub is_interrupted: Arc<AtomicBool>,
   pub samples_computed: Arc<AtomicU64>,
