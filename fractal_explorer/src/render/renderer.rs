@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use super::task::{RenderPass, RenderResult, RenderTask, RenderWork};
+use super::render_pass::RENDER_PASSES;
+use super::task::{RenderResult, RenderTask, RenderWork};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::safe_image::SafeImage;
 use crate::thread_worker::{CompletionHandler, ThreadWorker};
@@ -14,19 +15,6 @@ const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
 
 const MAX_ITERATIONS: u32 = 100_000;
-
-pub const RENDER_PASS_COUNT: usize = 9;
-const RENDER_PASSES: [RenderPass; RENDER_PASS_COUNT] = [
-  RenderPass { step: 64, samples: 1 },
-  RenderPass { step: 16, samples: 1 },
-  RenderPass { step: 4, samples: 1 },
-  RenderPass { step: 2, samples: 1 },
-  RenderPass { step: 1, samples: 1 },
-  RenderPass { step: 1, samples: 2 },
-  RenderPass { step: 1, samples: 4 },
-  RenderPass { step: 1, samples: 8 },
-  RenderPass { step: 1, samples: 16 },
-];
 
 #[derive(Debug, Clone, Copy)]
 enum Command {
