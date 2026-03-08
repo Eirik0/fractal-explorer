@@ -137,7 +137,7 @@ impl RenderTask {
           };
           pass.draw_pixel(&self.work.image, view_pixel, color);
 
-          self.samples_computed.fetch_add(pass.samples_per_pixel(), Ordering::Relaxed);
+          let _ = self.samples_computed.fetch_add(pass.samples_per_pixel(), Ordering::Relaxed);
         }
       }
     }

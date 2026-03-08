@@ -55,7 +55,7 @@ impl RenderHandle {
     let image_clone = image.clone();
     let sender_clone = sender.clone();
 
-    thread::spawn(move || {
+    let _ = thread::spawn(move || {
       let mut renderer = Renderer::new(image_clone, &sender_clone, receiver);
       renderer.run();
     });
@@ -141,7 +141,7 @@ impl Renderer {
         }
       }
       RenderResult::Complete => {
-        self.active_tasks.remove(&worker.id());
+        let _ = self.active_tasks.remove(&worker.id());
         self.available_workers.push(worker);
         self.interrupt_slowest_task();
       }
@@ -259,7 +259,7 @@ impl Renderer {
     };
     worker.work_on(task).expect("failed to work on task");
 
-    self.active_tasks.insert(worker.id(), WorkerControl { is_interrupted, samples_computed, total_samples });
+    let _ = self.active_tasks.insert(worker.id(), WorkerControl { is_interrupted, samples_computed, total_samples });
   }
 }
 

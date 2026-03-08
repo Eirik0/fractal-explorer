@@ -41,7 +41,7 @@ where
     let worker = Self { id, task_sender };
     let worker_clone = worker.clone();
 
-    thread::Builder::new().name(format!("ThreadWorker {id}")).spawn(move || {
+    let _ = thread::Builder::new().name(format!("ThreadWorker {id}")).spawn(move || {
       while let Ok(task) = task_receiver.recv() {
         let result = task.run();
         completion_handler.on_complete(&worker_clone, result);

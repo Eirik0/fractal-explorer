@@ -1,3 +1,8 @@
+//! A concurrent fractal explorer backend server.
+//!
+//! This application renders fractals using a custom thread pool and streams the frames to a web client via `WebSockets`. It
+//! supports interactive panning and zooming.
+
 mod api;
 mod cartesian_space;
 mod fractals;
@@ -105,7 +110,7 @@ fn handle_client_message(app_state: &AppState, client_message: ClientMessage) {
 async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppState) {
   let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
   loop {
-    interval.tick().await;
+    let _ = interval.tick().await;
     let image = app_state.renderer.image();
     let buffer = image.buffer();
     let mut frame_data = Vec::with_capacity(buffer.len() * 4);
