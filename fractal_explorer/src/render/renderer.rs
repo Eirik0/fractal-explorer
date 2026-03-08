@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
 
 use super::pass::PASSES;
 use super::task::{RenderResult, RenderTask};
@@ -12,69 +11,23 @@ use crate::thread_worker::{CompletionHandler, ThreadWorker};
 
 const WORKER_COUNT: usize = 48;
 
-const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
+pub const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
 
 const MAX_ITERATIONS: u32 = 100_000;
 
 #[derive(Debug, Clone, Copy)]
-enum Command {
+pub enum Command {
   SetSize { size: Size<u32> },
   Pan { offset: Point<f64> },
   Zoom { center: Point<f64>, delta: f64 },
 }
 
 #[derive(Debug)]
-enum Message {
+pub enum Message {
   Render { command: Command },
   WorkerAvailable { worker: ThreadWorker<RenderTask>, result: RenderResult },
   Pause,
-}
-
-pub struct RenderHandle {
-  image: Arc<Mutex<Arc<SafeImage>>>,
-  sender: mpsc::Sender<Message>,
-}
-
-impl RenderHandle {
-  pub fn new() -> Self {
-    let (sender, receiver) = mpsc::channel();
-    let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(INITIAL_IMAGE_SIZE))));
-
-    let image_clone = image.clone();
-    let sender_clone = sender.clone();
-
-    let _ = thread::spawn(move || {
-      let mut renderer = Renderer::new(image_clone, &sender_clone, receiver);
-      renderer.run();
-    });
-
-    Self { image, sender }
-  }
-
-  pub fn image(&self) -> Arc<SafeImage> {
-    self.image.lock().expect("failed to lock image buffer").clone()
-  }
-
-  pub fn pause(&self) {
-    self.sender.send(Message::Pause).expect("failed to send pause command");
-  }
-
-  pub fn set_size(&self, size: Size<u32>) {
-    self.send_render_command(Command::SetSize { size });
-  }
-
-  pub fn pan(&self, offset: Point<f64>) {
-    self.send_render_command(Command::Pan { offset });
-  }
-
-  pub fn zoom(&self, center: Point<f64>, delta: f64) {
-    self.send_render_command(Command::Zoom { center, delta });
-  }
-
-  fn send_render_command(&self, command: Command) {
-    self.sender.send(Message::Render { command }).expect("failed to send render command");
-  }
 }
 
 struct WorkerControl {
@@ -83,7 +36,7 @@ struct WorkerControl {
   total_samples: u64,
 }
 
-struct Renderer {
+pub struct Renderer {
   image: Arc<Mutex<Arc<SafeImage>>>,
   cartesian_space: CartesianSpace,
   receiver: mpsc::Receiver<Message>,
@@ -92,7 +45,7 @@ struct Renderer {
 }
 
 impl Renderer {
-  fn new(image: Arc<Mutex<Arc<SafeImage>>>, sender: &mpsc::Sender<Message>, receiver: mpsc::Receiver<Message>) -> Self {
+  pub fn new(image: Arc<Mutex<Arc<SafeImage>>>, sender: &mpsc::Sender<Message>, receiver: mpsc::Receiver<Message>) -> Self {
     let mut available_workers = Vec::with_capacity(WORKER_COUNT);
 
     for i in 0..WORKER_COUNT {
@@ -106,7 +59,7 @@ impl Renderer {
     Self { image, cartesian_space, receiver, available_workers, active_tasks: HashMap::new() }
   }
 
-  fn run(&mut self) {
+  pub fn run(&mut self) {
     while let Ok(message) = self.receiver.recv() {
       match message {
         Message::Render { command } => self.process_request(Some(command)),
