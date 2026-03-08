@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 use super::pass::PASSES;
-use super::task::{RenderResult, RenderTask, RenderWork};
+use super::task::{RenderResult, RenderTask};
+use super::work::RenderWork;
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::safe_image::SafeImage;
 use crate::thread_worker::{CompletionHandler, ThreadWorker};
