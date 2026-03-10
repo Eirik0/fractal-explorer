@@ -9,7 +9,7 @@ use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::safe_image::SafeImage;
 use crate::thread_worker::{CompletionHandler, ThreadWorker};
 
-const WORKER_COUNT: usize = 48;
+const WORKER_COUNT: usize = 32;
 
 pub const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
@@ -32,8 +32,7 @@ pub enum Message {
 
 struct WorkerControl {
   interrupt_flag: Arc<AtomicU8>,
-  samples_computed: Arc<AtomicU64>,
-  total_samples: u64,
+  samples_remaining: Arc<AtomicU64>,
 }
 
 pub struct Renderer {
@@ -90,11 +89,7 @@ impl Renderer {
   }
 
   fn interrupt_slowest_task(&self) {
-    if let Some(slowest_task) = self.active_tasks.values().max_by_key(|task| {
-      // TODO: this could be more efficient, i.e., subtract from the total samples in the render task
-      let computed = task.samples_computed.load(Ordering::Relaxed);
-      task.total_samples.saturating_sub(computed)
-    }) {
+    if let Some(slowest_task) = self.active_tasks.values().max_by_key(|task| task.samples_remaining.load(Ordering::Relaxed)) {
       // It doesn't matter if the work completes before the task is interrupted because we recreate the flag in start_work
       slowest_task.interrupt_flag.store(interrupt::SPLIT, Ordering::SeqCst);
     }
@@ -184,23 +179,18 @@ impl Renderer {
 
   fn start_worker(&mut self, worker: &ThreadWorker<RenderTask>, work: RenderWork) {
     let interrupt_flag = Arc::new(AtomicU8::new(interrupt::NONE));
-    let samples_computed = Arc::new(AtomicU64::new(0));
-
-    // TODO: rethink total samples
-    let Size { width, height } = work.image.bounds().size;
-    let total_samples = PASSES[work.pass_index..].iter().map(|pass| pass.sample_count(width, height)).sum();
-
+    let samples_remaining = Arc::new(AtomicU64::new(work.count_remaining_samples()));
     let task = RenderTask {
       work,
       cartesian_space: self.cartesian_space,
       passes: PASSES,
       max_iterations: MAX_ITERATIONS,
       interrupt_flag: interrupt_flag.clone(),
-      samples_computed: samples_computed.clone(),
+      samples_remaining: samples_remaining.clone(),
     };
-    worker.work_on(task).expect("failed to work on task");
 
-    let _ = self.active_tasks.insert(worker.id(), WorkerControl { interrupt_flag, samples_computed, total_samples });
+    worker.work_on(task).expect("failed to work on task");
+    let _ = self.active_tasks.insert(worker.id(), WorkerControl { interrupt_flag, samples_remaining });
   }
 }
 

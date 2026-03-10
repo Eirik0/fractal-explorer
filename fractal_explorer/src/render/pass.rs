@@ -24,9 +24,12 @@ pub struct RenderPass {
 }
 
 impl RenderPass {
-  pub fn sample_count(self, width: u32, height: u32) -> u64 {
-    let pixels = u64::from(width.div_ceil(self.step)) * u64::from(height.div_ceil(self.step));
-    pixels * self.samples_per_pixel()
+  pub fn samples_remaining(self, start: Point<u32>, size: Size<u32>) -> u64 {
+    let rows = (size.height - start.y).div_ceil(self.step);
+    let full_row_pixels = size.width.div_ceil(self.step);
+    let first_row_pixels = size.width.saturating_sub(start.x).div_ceil(self.step);
+
+    (u64::from(first_row_pixels) + u64::from(rows - 1) * u64::from(full_row_pixels)) * self.samples_per_pixel()
   }
 
   pub fn samples_per_pixel(self) -> u64 {
@@ -47,11 +50,23 @@ mod tests {
   use super::*;
 
   #[test]
-  fn sample_count() {
-    assert_eq!(RenderPass { step: 10, samples: 1 }.sample_count(100, 100), 100);
-    assert_eq!(RenderPass { step: 3, samples: 1 }.sample_count(10, 10), 16);
-    assert_eq!(RenderPass { step: 1, samples: 1 }.sample_count(100, 100), 10_000);
-    assert_eq!(RenderPass { step: 1, samples: 2 }.sample_count(100, 100), 40_000);
-    assert_eq!(RenderPass { step: 1, samples: 64 }.sample_count(3840, 2160), 33_973_862_400);
+  fn samples_remaining() {
+    assert_eq!(RenderPass { step: 10, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)), 100);
+    assert_eq!(RenderPass { step: 3, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(10, 10)), 16);
+    assert_eq!(RenderPass { step: 1, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)), 10_000);
+    assert_eq!(RenderPass { step: 1, samples: 2 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)), 40_000);
+    assert_eq!(RenderPass { step: 1, samples: 64 }.samples_remaining(Point::new(0, 0), Size::new(3840, 2160)), 33_973_862_400);
+  }
+
+  #[test]
+  fn samples_remaining_with_start() {
+    let pass = RenderPass { step: 2, samples: 1 };
+    let size = Size::new(10, 10);
+    assert_eq!(pass.samples_remaining(Point::new(0, 0), size), 25);
+    assert_eq!(pass.samples_remaining(Point::new(0, 2), size), 20);
+    assert_eq!(pass.samples_remaining(Point::new(2, 0), size), 24);
+    assert_eq!(pass.samples_remaining(Point::new(1, 0), size), 25);
+    assert_eq!(pass.samples_remaining(Point::new(9, 8), size), 1);
+    assert_eq!(pass.samples_remaining(Point::new(8, 8), size), 1);
   }
 }

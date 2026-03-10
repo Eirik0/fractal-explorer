@@ -21,7 +21,7 @@ pub struct RenderTask {
   pub passes: [RenderPass; NUM_PASSES],
   pub max_iterations: u32,
   pub interrupt_flag: Arc<AtomicU8>,
-  pub samples_computed: Arc<AtomicU64>,
+  pub samples_remaining: Arc<AtomicU64>,
 }
 
 #[derive(Debug, Clone)]
@@ -64,7 +64,7 @@ impl RenderTask {
           };
           pass.draw_pixel(&self.work.image, view_pixel, color);
 
-          let _ = self.samples_computed.fetch_add(pass.samples_per_pixel(), Ordering::Relaxed);
+          let _ = self.samples_remaining.fetch_sub(pass.samples_per_pixel(), Ordering::Relaxed);
         }
       }
     }

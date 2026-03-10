@@ -1,4 +1,4 @@
-use super::pass::FINAL_PASS_INDEX;
+use super::pass::{FINAL_PASS_INDEX, PASSES};
 use crate::cartesian_space::Point;
 use crate::safe_image::SafeImageView;
 
@@ -12,6 +12,12 @@ pub struct RenderWork {
 impl RenderWork {
   pub const fn new(image: SafeImageView, start: Point<u32>, pass_index: usize) -> Self {
     Self { image, start, pass_index }
+  }
+
+  pub fn count_remaining_samples(&self) -> u64 {
+    let size = self.image.bounds().size;
+    PASSES[self.pass_index].samples_remaining(self.start, size)
+      + PASSES[self.pass_index + 1..].iter().map(|p| p.samples_remaining(Point::new(0, 0), size)).sum::<u64>()
   }
 
   pub const fn split(mut self) -> (Self, Option<Self>) {
@@ -124,46 +130,67 @@ mod tests {
   fn split_horizontal_final_pass_top_half_complete() {
     let image = SafeImage::new(Size::new(10, 20));
     let work = RenderWork::new(image.as_view(), Point::new(0, 10), FINAL_PASS_INDEX);
+    let samples_remaining = work.count_remaining_samples();
 
     let (top, bottom) = work.split();
     let bottom = bottom.expect("expected split");
 
     check_work(&top, Rect::new(Point::new(0, 10), Size::new(5, 10)), Point::new(0, 0), FINAL_PASS_INDEX);
     check_work(&bottom, Rect::new(Point::new(5, 10), Size::new(5, 10)), Point::new(0, 0), FINAL_PASS_INDEX);
+    assert_eq!(samples_remaining, top.count_remaining_samples() + bottom.count_remaining_samples());
   }
 
   #[test]
   fn split_vertical_final_pass_top_row_complete() {
     let image = SafeImage::new(Size::new(20, 10));
     let work = RenderWork::new(image.as_view(), Point::new(1, 1), FINAL_PASS_INDEX);
+    let samples_remaining = work.count_remaining_samples();
 
     let (left, right) = work.split();
     let right = right.expect("expected split");
 
     check_work(&left, Rect::new(Point::new(0, 1), Size::new(10, 9)), Point::new(1, 0), FINAL_PASS_INDEX);
     check_work(&right, Rect::new(Point::new(10, 1), Size::new(10, 9)), Point::new(0, 0), FINAL_PASS_INDEX);
+    assert_eq!(samples_remaining, left.count_remaining_samples() + right.count_remaining_samples());
   }
 
   #[test]
   fn split_horizontal_final_pass_two_pixels_remaining() {
     let image = SafeImage::new(Size::new(10, 10));
     let work = RenderWork::new(image.as_view(), Point::new(8, 9), FINAL_PASS_INDEX);
+    let samples_remaining = work.count_remaining_samples();
 
     let (left, right) = work.split();
     let right = right.expect("expected split");
 
     check_work(&left, Rect::new(Point::new(8, 9), Size::new(1, 1)), Point::new(0, 0), FINAL_PASS_INDEX);
     check_work(&right, Rect::new(Point::new(9, 9), Size::new(1, 1)), Point::new(0, 0), FINAL_PASS_INDEX);
+    assert_eq!(samples_remaining, left.count_remaining_samples() + right.count_remaining_samples());
   }
 
   #[test]
   fn split_single_pixel() {
     let image = SafeImage::new(Size::new(1, 1));
     let work = RenderWork::new(image.as_view(), Point::new(0, 0), 0);
+    let samples_remaining = work.count_remaining_samples();
 
     let (left, right) = work.split();
 
     check_work(&left, Rect::new(Point::new(0, 0), Size::new(1, 1)), Point::new(0, 0), 0);
     assert!(right.is_none());
+    assert_eq!(samples_remaining, left.count_remaining_samples());
+  }
+
+  #[test]
+  fn split_samples_remaining_conserved() {
+    let image = SafeImage::new(Size::new(100, 100));
+    let work = RenderWork::new(image.as_view(), Point::new(0, 0), 0);
+    let initial_samples = work.count_remaining_samples();
+
+    let (left, right) = work.split();
+    let right = right.expect("expected split");
+
+    // The number of samples can increase slightly after a split due to division rounding.
+    assert!(left.count_remaining_samples() + right.count_remaining_samples() >= initial_samples);
   }
 }
