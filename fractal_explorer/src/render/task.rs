@@ -106,7 +106,6 @@ impl RenderTask {
   /// Returns the average color at `render_point`, or the `interrupt` if interrupted.
   #[allow(clippy::cast_possible_truncation)]
   fn supersample_pixel(&self, render_point: Point<f64>, factor: u32) -> Result<Rgb, u8> {
-    // TODO: consider uniformity check
     let step = 1.0 / f64::from(factor);
     let start_offset = step / 2.0 - 0.5;
     let (start_x, start_y) = (render_point.x + start_offset, render_point.y + start_offset);
