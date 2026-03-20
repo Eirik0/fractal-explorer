@@ -61,6 +61,7 @@ async fn ws_handler(
   Query(image_dimensions): Query<ImageDimensions>,
 ) -> impl IntoResponse {
   println!("Connecting to /ws/stream_fractal ...");
+  // TODO: replace existing client if a new one connects
   if app_state.is_streaming.swap(true, Ordering::SeqCst) {
     eprintln!("Error: Only one client allowed");
     return (StatusCode::SERVICE_UNAVAILABLE, "Only one client allowed").into_response();
@@ -104,6 +105,7 @@ fn handle_client_message(app_state: &AppState, client_message: ClientMessage) {
     ClientMessage::Resize { width, height } => app_state.renderer.set_size(Size { width, height }),
     ClientMessage::Pan { dx, dy } => app_state.renderer.pan(Point { x: dx, y: dy }),
     ClientMessage::Zoom { x, y, delta } => app_state.renderer.zoom(Point { x, y }, delta),
+    ClientMessage::Settings { max_iterations } => app_state.renderer.update_settings(max_iterations),
   }
 }
 

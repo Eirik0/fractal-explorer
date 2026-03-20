@@ -46,6 +46,10 @@ impl RenderHandle {
     self.send_render_command(Command::Zoom { center, delta });
   }
 
+  pub fn update_settings(&self, max_iterations: u32) {
+    self.send_render_command(Command::UpdateSettings { max_iterations });
+  }
+
   fn send_render_command(&self, command: Command) {
     self.sender.send(Message::Render { command }).expect("failed to send render command");
   }

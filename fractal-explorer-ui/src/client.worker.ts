@@ -5,6 +5,7 @@ export type WorkerMessage =
   | { type: "resize"; width: number; height: number }
   | { type: "pan"; dx: number; dy: number }
   | { type: "zoom"; x: number; y: number; delta: number }
+  | { type: "settings"; maxIterations: number }
 
 interface ClientState {
   webSocket: WebSocket
@@ -35,6 +36,10 @@ class FractalClient {
       }
       case "zoom": {
         this.sendZoomMessage(message.x, message.y, message.delta)
+        break
+      }
+      case "settings": {
+        this.sendSettingsMessage(message.maxIterations)
         break
       }
     }
@@ -96,6 +101,12 @@ class FractalClient {
     if (this.state?.webSocket.readyState !== WebSocket.OPEN) return
     const zoomMessage: ClientMessage = { type: "zoom", x, y, delta }
     this.state.webSocket.send(JSON.stringify(zoomMessage))
+  }
+
+  private sendSettingsMessage(maxIterations: number) {
+    if (this.state?.webSocket.readyState !== WebSocket.OPEN) return
+    const settingsMessage: ClientMessage = { type: "settings", maxIterations }
+    this.state.webSocket.send(JSON.stringify(settingsMessage))
   }
 }
 

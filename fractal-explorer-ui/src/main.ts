@@ -1,4 +1,5 @@
 import type { WorkerMessage } from "./client.worker"
+import { SettingsController } from "./settings"
 
 const canvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas")
 if (!canvas) throw new Error("Canvas element 'fractal-canvas' not found")
@@ -15,6 +16,8 @@ globalThis.addEventListener("resize", () => {
   const resizeMessage: WorkerMessage = { type: "resize", width: globalThis.innerWidth, height: globalThis.innerHeight }
   worker.postMessage(resizeMessage)
 })
+
+new SettingsController(worker).initialize()
 
 class MouseController {
   private isDragging = false
@@ -42,7 +45,8 @@ class MouseController {
     const dy = event.clientY - this.mouseY
     this.mouseX = event.clientX
     this.mouseY = event.clientY
-    this.worker.postMessage({ type: "pan", dx, dy } satisfies WorkerMessage)
+    const panMessage: WorkerMessage = { type: "pan", dx, dy }
+    this.worker.postMessage(panMessage)
   }
 
   private handleMouseUp = (_event: MouseEvent) => {

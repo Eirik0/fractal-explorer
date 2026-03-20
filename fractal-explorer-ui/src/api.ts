@@ -17,4 +17,9 @@ export interface Zoom {
   delta: number
 }
 
-export type ClientMessage = Resize | Pan | Zoom
+export interface Settings {
+  type: "settings"
+  maxIterations: number
+}
+
+export type ClientMessage = Resize | Pan | Zoom | Settings

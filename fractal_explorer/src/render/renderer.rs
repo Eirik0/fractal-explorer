@@ -14,13 +14,12 @@ const WORKER_COUNT: usize = 32;
 pub const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
 
-const MAX_ITERATIONS: u32 = 100_000;
-
 #[derive(Debug, Clone, Copy)]
 pub enum Command {
   SetSize { size: Size<u32> },
   Pan { offset: Point<f64> },
   Zoom { center: Point<f64>, delta: f64 },
+  UpdateSettings { max_iterations: u32 },
 }
 
 #[derive(Debug)]
@@ -41,6 +40,7 @@ pub struct Renderer {
   receiver: mpsc::Receiver<Message>,
   available_workers: Vec<ThreadWorker<RenderTask>>,
   active_tasks: HashMap<usize, WorkerControl>,
+  max_iterations: u32,
 }
 
 impl Renderer {
@@ -55,7 +55,7 @@ impl Renderer {
 
     let cartesian_space = CartesianSpace::new(INITIAL_IMAGE_SIZE, INITIAL_BOUNDS);
 
-    Self { image, cartesian_space, receiver, available_workers, active_tasks: HashMap::new() }
+    Self { image, cartesian_space, receiver, available_workers, active_tasks: HashMap::new(), max_iterations: 100_000 }
   }
 
   pub fn run(&mut self) {
@@ -132,6 +132,7 @@ impl Renderer {
         let zoom_factor = -delta * 0.001;
         self.cartesian_space.zoom(center, zoom_factor);
       }
+      Command::UpdateSettings { max_iterations } => self.max_iterations = max_iterations,
     }
   }
 
@@ -184,7 +185,7 @@ impl Renderer {
       work,
       cartesian_space: self.cartesian_space,
       passes: PASSES,
-      max_iterations: MAX_ITERATIONS,
+      max_iterations: self.max_iterations,
       interrupt_flag: interrupt_flag.clone(),
       samples_remaining: samples_remaining.clone(),
     };
