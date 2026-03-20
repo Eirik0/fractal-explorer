@@ -6,6 +6,7 @@ use super::pass::PASSES;
 use super::task::{RenderResult, RenderTask, interrupt};
 use super::work::RenderWork;
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
+use crate::fractals::Fractal;
 use crate::safe_image::SafeImage;
 use crate::thread_worker::{CompletionHandler, ThreadWorker};
 
@@ -35,6 +36,7 @@ struct WorkerControl {
 }
 
 pub struct Renderer {
+  fractal: Fractal,
   image: Arc<Mutex<Arc<SafeImage>>>,
   cartesian_space: CartesianSpace,
   receiver: mpsc::Receiver<Message>,
@@ -55,7 +57,15 @@ impl Renderer {
 
     let cartesian_space = CartesianSpace::new(INITIAL_IMAGE_SIZE, INITIAL_BOUNDS);
 
-    Self { image, cartesian_space, receiver, available_workers, active_tasks: HashMap::new(), max_iterations: 100_000 }
+    Self {
+      fractal: Fractal::Mandelbrot,
+      image,
+      cartesian_space,
+      receiver,
+      available_workers,
+      active_tasks: HashMap::new(),
+      max_iterations: 100_000,
+    }
   }
 
   pub fn run(&mut self) {
@@ -182,6 +192,7 @@ impl Renderer {
     let interrupt_flag = Arc::new(AtomicU8::new(interrupt::NONE));
     let samples_remaining = Arc::new(AtomicU64::new(work.count_remaining_samples()));
     let task = RenderTask {
+      fractal: self.fractal,
       work,
       cartesian_space: self.cartesian_space,
       passes: PASSES,

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use super::pass::{NUM_PASSES, RenderPass};
 use super::work::RenderWork;
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
-use crate::fractals;
+use crate::fractals::Fractal;
 use crate::palette::{self, Rgb};
 use crate::thread_worker::Task;
 
@@ -16,6 +16,7 @@ pub mod interrupt {
 
 #[derive(Clone, Debug)]
 pub struct RenderTask {
+  pub fractal: Fractal,
   pub work: RenderWork,
   pub cartesian_space: CartesianSpace,
   pub passes: [RenderPass; NUM_PASSES],
@@ -99,7 +100,7 @@ impl RenderTask {
 
   fn sample_pixel(&self, render_point: Point<f64>) -> Rgb {
     let point = Point::new(self.cartesian_space.transform_x(render_point.x), self.cartesian_space.transform_y(render_point.y));
-    let iterations = fractals::mandelbrot_escape_time(point, self.max_iterations);
+    let iterations = self.fractal.escape_time(point, self.max_iterations);
     palette::get_color(iterations, self.max_iterations)
   }
 
@@ -117,7 +118,7 @@ impl RenderTask {
         self.check_interrupt()?;
 
         let cx = self.cartesian_space.transform_x(f64::from(sub_x).mul_add(step, start_x));
-        let iterations = fractals::mandelbrot_escape_time(Point::new(cx, cy), self.max_iterations);
+        let iterations = self.fractal.escape_time(Point::new(cx, cy), self.max_iterations);
         let color = palette::get_color(iterations, self.max_iterations);
         (r_sum, g_sum, b_sum) = (r_sum + u32::from(color.r), g_sum + u32::from(color.g), b_sum + u32::from(color.b));
       }
