@@ -2,5 +2,6 @@
   "extends": ["stylelint-config-standard", "stylelint-config-recess-order"],
   "rules": {
     "comment-empty-line-before": null
-  }
+  },
+  "ignoreFiles": ["**/__pycache__/**/*", "**/.venv/**/*", "**/dist/**/*", "**/node_modules/**/*", "**/target/**/*"]
 }

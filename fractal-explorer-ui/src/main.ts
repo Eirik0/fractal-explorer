@@ -20,43 +20,43 @@ globalThis.addEventListener("resize", () => {
 new SettingsController(worker).initialize()
 
 class MouseController {
-  private isDragging = false
-  private mouseX = 0
-  private mouseY = 0
+  private isDragging_ = false
+  private mouseX_ = 0
+  private mouseY_ = 0
 
-  constructor(private worker: Worker) {}
+  constructor(private worker_: Worker) {}
 
   public initialize() {
-    globalThis.addEventListener("mousedown", this.handleMouseDown)
-    globalThis.addEventListener("mousemove", this.handleMouseMove)
-    globalThis.addEventListener("mouseup", this.handleMouseUp)
-    globalThis.addEventListener("wheel", this.handleWheel, { passive: false })
+    globalThis.addEventListener("mousedown", this.handleMouseDown_)
+    globalThis.addEventListener("mousemove", this.handleMouseMove_)
+    globalThis.addEventListener("mouseup", this.handleMouseUp_)
+    globalThis.addEventListener("wheel", this.handleWheel_, { passive: false })
   }
 
-  private handleMouseDown = (event: MouseEvent) => {
-    this.isDragging = true
-    this.mouseX = event.clientX
-    this.mouseY = event.clientY
+  private handleMouseDown_ = (event: MouseEvent) => {
+    this.isDragging_ = true
+    this.mouseX_ = event.clientX
+    this.mouseY_ = event.clientY
   }
 
-  private handleMouseMove = (event: MouseEvent) => {
-    if (!this.isDragging) return
-    const dx = event.clientX - this.mouseX
-    const dy = event.clientY - this.mouseY
-    this.mouseX = event.clientX
-    this.mouseY = event.clientY
+  private handleMouseMove_ = (event: MouseEvent) => {
+    if (!this.isDragging_) return
+    const dx = event.clientX - this.mouseX_
+    const dy = event.clientY - this.mouseY_
+    this.mouseX_ = event.clientX
+    this.mouseY_ = event.clientY
     const panMessage: WorkerMessage = { type: "pan", dx, dy }
-    this.worker.postMessage(panMessage)
+    this.worker_.postMessage(panMessage)
   }
 
-  private handleMouseUp = (_event: MouseEvent) => {
-    this.isDragging = false
+  private handleMouseUp_ = (_event: MouseEvent) => {
+    this.isDragging_ = false
   }
 
-  private handleWheel = (event: WheelEvent) => {
+  private handleWheel_ = (event: WheelEvent) => {
     event.preventDefault()
     const zoomMessage: WorkerMessage = { type: "zoom", x: event.clientX, y: event.clientY, delta: event.deltaY }
-    this.worker.postMessage(zoomMessage)
+    this.worker_.postMessage(zoomMessage)
   }
 }
 

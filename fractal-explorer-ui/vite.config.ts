@@ -4,9 +4,19 @@ import { defineConfig } from "vite"
 export default defineConfig({
   // Force vite to generate relative links
   base: "./",
+  // TODO: consider terser
+  // TODO: consider lightning css
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    target: "esnext",
+    modulePreload: {
+      polyfill: false,
+    },
+  },
+  esbuild: {
+    mangleProps: /_$/,
+    drop: ["console", "debugger"],
   },
   server: {
     proxy: {

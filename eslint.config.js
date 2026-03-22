@@ -6,7 +6,7 @@ import eslintPluginUnicorn from "eslint-plugin-unicorn"
 import globals from "globals"
 import tseslint from "typescript-eslint"
 
-// Allow unused variables starting with "_". This matches the behavior of the TypeScript compiler (tsc).
+// Unused variables are allowed when prefixed with an underscore. This matches the behavior of the TypeScript compiler (tsc).
 const unusedIgnorePattern = "^_"
 const unusedVariablesConfig = [
   "warn",
@@ -19,6 +19,43 @@ const unusedVariablesConfig = [
     varsIgnorePattern: unusedIgnorePattern,
     ignoreRestSiblings: true,
     reportUsedIgnorePattern: true,
+  },
+]
+
+// Naming conventions are optimized for property mangling. A trailing underscore is required generally, but is prohibited for API definitions.
+const classAndTypeMembers = ["classProperty", "classMethod", "typeProperty", "typeMethod", "accessor", "parameterProperty"]
+const requireMangleUnderscoreConfig = [
+  "error",
+  {
+    selector: classAndTypeMembers,
+    // eslint-disable-next-line unicorn/no-null -- undefined doesn't work here
+    format: null,
+    trailingUnderscore: "require",
+  },
+]
+const forbidApiUnderscoreConfig = [
+  "error",
+  {
+    selector: classAndTypeMembers,
+    format: ["camelCase"],
+    trailingUnderscore: "forbid",
+  },
+]
+const namingConventionsConfig = [
+  "warn",
+  {
+    selector: classAndTypeMembers,
+    format: ["camelCase"],
+    trailingUnderscore: "allow",
+  },
+  {
+    selector: "typeLike",
+    format: ["PascalCase"],
+  },
+  {
+    selector: "parameter",
+    format: ["camelCase"],
+    leadingUnderscore: "allow",
   },
 ]
 
@@ -40,6 +77,8 @@ export default defineConfig([
     },
     plugins: {
       "simple-import-sort": simpleImportSort,
+      // Alias to allow configuring the same rule multiple times with different severities
+      "@typescript-eslint-alias": tseslint.plugin,
     },
     rules: {
       "simple-import-sort/imports": "warn",
@@ -65,6 +104,16 @@ export default defineConfig([
     rules: {
       "no-unused-vars": "off",
       "@typescript-eslint/no-unused-vars": unusedVariablesConfig,
+      "@typescript-eslint/naming-convention": requireMangleUnderscoreConfig,
+      "@typescript-eslint-alias/naming-convention": namingConventionsConfig,
+    },
+  },
+
+  // API definitions (prevent mangling)
+  {
+    files: ["**/api.ts"],
+    rules: {
+      "@typescript-eslint/naming-convention": forbidApiUnderscoreConfig,
     },
   },
 
@@ -73,6 +122,10 @@ export default defineConfig([
     files: ["**/*.config.{js,mjs,cjs,ts,mts,cts}"],
     languageOptions: {
       globals: globals.node,
+    },
+    rules: {
+      "@typescript-eslint/naming-convention": "off",
+      "@typescript-eslint-alias/naming-convention": "off",
     },
   },
 

@@ -73,17 +73,17 @@ function createSliderSettingRows(
 }
 
 export class SettingsController {
-  private settingsButton: HTMLButtonElement
-  private settingsPane: HTMLDivElement
-  private fractalSelect: HTMLSelectElement
-  private fractalSettings: HTMLDivElement
+  private settingsButton_: HTMLButtonElement
+  private settingsPane_: HTMLDivElement
+  private fractalSelect_: HTMLSelectElement
+  private fractalSettings_: HTMLDivElement
 
   // TODO think about this more
-  private maxIterations = 100_000
-  private cx = -0.8
-  private cy = 0.156
+  private maxIterations_ = 100_000
+  private cx_ = -0.8
+  private cy_ = 0.156
 
-  constructor(private worker: Worker) {
+  constructor(private worker_: Worker) {
     const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button")
     const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane")
     const fractalSelect = document.querySelector<HTMLSelectElement>("#fractal-select")
@@ -93,75 +93,75 @@ export class SettingsController {
       throw new Error("Required settings elements not found in the DOM")
     }
 
-    this.settingsButton = settingsButton
-    this.settingsPane = settingsPane
-    this.fractalSelect = fractalSelect
-    this.fractalSettings = fractalSettings
+    this.settingsButton_ = settingsButton
+    this.settingsPane_ = settingsPane
+    this.fractalSelect_ = fractalSelect
+    this.fractalSettings_ = fractalSettings
   }
 
   public initialize() {
-    this.settingsButton.addEventListener("click", () => this.settingsPane.classList.toggle("hidden"))
-    this.settingsButton.addEventListener("mousedown", preventPropagation)
+    this.settingsButton_.addEventListener("click", () => this.settingsPane_.classList.toggle("hidden"))
+    this.settingsButton_.addEventListener("mousedown", preventPropagation)
 
-    this.settingsPane.addEventListener("mousedown", preventPropagation)
-    this.settingsPane.addEventListener("wheel", preventPropagation, { passive: false })
+    this.settingsPane_.addEventListener("mousedown", preventPropagation)
+    this.settingsPane_.addEventListener("wheel", preventPropagation, { passive: false })
 
-    this.fractalSelect.addEventListener("change", this.handleFractalChange)
+    this.fractalSelect_.addEventListener("change", this.handleFractalChange_)
 
-    this.handleFractalChange()
+    this.handleFractalChange_()
   }
 
-  private handleFractalChange = () => {
-    this.buildSettingsUi()
-    this.sendSettings()
+  private handleFractalChange_ = () => {
+    this.buildSettingsUi_()
+    this.sendSettings_()
   }
 
-  private buildSettingsUi() {
-    this.fractalSettings.innerHTML = ""
-    const fractal = this.fractalSelect.value
+  private buildSettingsUi_() {
+    this.fractalSettings_.innerHTML = ""
+    const fractal = this.fractalSelect_.value
 
     switch (fractal) {
       case "mandelbrot": {
-        this.buildMandelbrotSettings()
+        this.buildMandelbrotSettings_()
         break
       }
       case "julia": {
-        this.buildJuliaSettings()
+        this.buildJuliaSettings_()
         break
       }
     }
   }
 
-  private buildMandelbrotSettings() {
-    this.fractalSettings.append(...this.createMaxIterationsRows())
+  private buildMandelbrotSettings_() {
+    this.fractalSettings_.append(...this.createMaxIterationsRows_())
   }
 
-  private buildJuliaSettings() {
-    const cxRows = createSliderSettingRows("cx:", "-2", "2", "0.001", this.cx.toString(), value => {
-      this.cx = Number.parseFloat(value)
-      this.sendSettings()
+  private buildJuliaSettings_() {
+    const cxRows = createSliderSettingRows("cx:", "-2", "2", "0.001", this.cx_.toString(), value => {
+      this.cx_ = Number.parseFloat(value)
+      this.sendSettings_()
     })
 
-    const cyRows = createSliderSettingRows("cy:", "-2", "2", "0.001", this.cy.toString(), value => {
-      this.cy = Number.parseFloat(value)
-      this.sendSettings()
+    const cyRows = createSliderSettingRows("cy:", "-2", "2", "0.001", this.cy_.toString(), value => {
+      this.cy_ = Number.parseFloat(value)
+      this.sendSettings_()
     })
 
-    this.fractalSettings.append(...cxRows, ...cyRows, ...this.createMaxIterationsRows())
+    this.fractalSettings_.append(...cxRows, ...cyRows, ...this.createMaxIterationsRows_())
   }
 
-  private createMaxIterationsRows() {
-    return createSliderSettingRows("Max Iterations:", "1000", "1000000", "1000", this.maxIterations.toString(), value => {
+  private createMaxIterationsRows_() {
+    return createSliderSettingRows("Max Iterations:", "1000", "1000000", "1000", this.maxIterations_.toString(), value => {
       const parsed = Number.parseInt(value, 10)
       if (!Number.isNaN(parsed)) {
-        this.maxIterations = parsed
-        this.sendSettings()
+        this.maxIterations_ = parsed
+        this.sendSettings_()
       }
     })
   }
 
-  private sendSettings = () => {
-    const fractal = this.fractalSelect.value
+  private sendSettings_ = () => {
+    const fractal = this.fractalSelect_.value
     let descriptor: FractalDescriptor
 
     switch (fractal) {
@@ -170,7 +170,7 @@ export class SettingsController {
         break
       }
       case "julia": {
-        descriptor = { fractal: "julia", cx: this.cx, cy: this.cy }
+        descriptor = { fractal: "julia", cx: this.cx_, cy: this.cy_ }
         break
       }
       default: {
@@ -180,10 +180,10 @@ export class SettingsController {
 
     const settingsMessage: WorkerMessage = {
       type: "settings",
-      maxIterations: this.maxIterations,
+      maxIterations: this.maxIterations_,
       ...descriptor,
     }
 
-    this.worker.postMessage(settingsMessage)
+    this.worker_.postMessage(settingsMessage)
   }
 }
