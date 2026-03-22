@@ -1,11 +1,12 @@
-import type { ClientMessage } from "./api"
+import type { ClientMessage, Settings } from "./api"
 
 export type WorkerMessage =
   | { type: "init"; canvas: OffscreenCanvas }
   | { type: "resize"; width: number; height: number }
   | { type: "pan"; dx: number; dy: number }
   | { type: "zoom"; x: number; y: number; delta: number }
-  | { type: "settings"; maxIterations: number }
+  // TODO: is there opportunity for simplification here?
+  | Settings
 
 interface ClientState {
   webSocket: WebSocket
@@ -39,7 +40,7 @@ class FractalClient {
         break
       }
       case "settings": {
-        this.sendSettingsMessage(message.maxIterations)
+        this.sendSettingsMessage(message)
         break
       }
     }
@@ -103,9 +104,8 @@ class FractalClient {
     this.state.webSocket.send(JSON.stringify(zoomMessage))
   }
 
-  private sendSettingsMessage(maxIterations: number) {
+  private sendSettingsMessage(settingsMessage: Settings) {
     if (this.state?.webSocket.readyState !== WebSocket.OPEN) return
-    const settingsMessage: ClientMessage = { type: "settings", maxIterations }
     this.state.webSocket.send(JSON.stringify(settingsMessage))
   }
 }

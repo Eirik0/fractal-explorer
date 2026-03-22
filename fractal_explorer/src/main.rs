@@ -105,7 +105,7 @@ fn handle_client_message(app_state: &AppState, client_message: ClientMessage) {
     ClientMessage::Resize { width, height } => app_state.renderer.set_size(Size { width, height }),
     ClientMessage::Pan { dx, dy } => app_state.renderer.pan(Point { x: dx, y: dy }),
     ClientMessage::Zoom { x, y, delta } => app_state.renderer.zoom(Point { x, y }, delta),
-    ClientMessage::Settings { max_iterations } => app_state.renderer.update_settings(max_iterations),
+    ClientMessage::Settings { max_iterations, fractal } => app_state.renderer.update_settings(fractal.into(), max_iterations),
   }
 }
 

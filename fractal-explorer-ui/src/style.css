@@ -1,5 +1,6 @@
 :root {
-  --color-bg: rgb(30 30 30 / 40%);
+  --color-bg-base: rgb(30 30 30);
+  --color-bg: color-mix(in srgb, var(--color-bg-base) 40%, transparent);
   --color-fg: white;
   --color-border: #555;
   --thumb-size: 14px;
@@ -102,6 +103,17 @@ body {
   backdrop-filter: blur(2px);
 }
 
+/* Dropdown Options */
+select.ui-interactive option {
+  background-color: var(--color-bg-base);
+}
+
+select.ui-interactive option:checked,
+select.ui-interactive option:hover {
+  color: var(--color-fg);
+  background-color: var(--color-border);
+}
+
 /* Hide Native Number Input Arrows - Firefox */
 input[type="number"].ui-interactive {
   appearance: textfield;
@@ -118,7 +130,7 @@ input[type="number"].ui-interactive::-webkit-outer-spin-button {
 input[type="range"].ui-interactive {
   width: 100%;
   height: 5px;
-  margin-top: var(--thumb-size);
+  margin: var(--thumb-size) 0;
   appearance: none;
   border-radius: 2px;
 }

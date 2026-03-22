@@ -1,3 +1,4 @@
+import type { FractalDescriptor } from "./api"
 import type { WorkerMessage } from "./client.worker"
 
 const preventPropagation = (event: Event) => {
@@ -52,11 +53,35 @@ function createLinkedInputs(
   return { valueInput, slider }
 }
 
+function createSliderSettingRows(
+  labelText: string,
+  min: string,
+  max: string,
+  step: string,
+  value: string,
+  onChange: (value: string) => void,
+): HTMLDivElement[] {
+  const row1 = createRow()
+  const label = createLabel(labelText)
+  const { valueInput, slider } = createLinkedInputs(min, max, step, value, onChange)
+  row1.append(label, valueInput)
+
+  const row2 = createRow()
+  row2.append(slider)
+
+  return [row1, row2]
+}
+
 export class SettingsController {
   private settingsButton: HTMLButtonElement
   private settingsPane: HTMLDivElement
   private fractalSelect: HTMLSelectElement
   private fractalSettings: HTMLDivElement
+
+  // TODO think about this more
+  private maxIterations = 100_000
+  private cx = -0.8
+  private cy = 0.156
 
   constructor(private worker: Worker) {
     const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button")
@@ -75,47 +100,90 @@ export class SettingsController {
   }
 
   public initialize() {
-    this.settingsButton.addEventListener("click", this.handleToggleSettings)
+    this.settingsButton.addEventListener("click", () => this.settingsPane.classList.toggle("hidden"))
     this.settingsButton.addEventListener("mousedown", preventPropagation)
 
     this.settingsPane.addEventListener("mousedown", preventPropagation)
     this.settingsPane.addEventListener("wheel", preventPropagation, { passive: false })
 
-    this.fractalSelect.addEventListener("change", this.buildSettings)
+    this.fractalSelect.addEventListener("change", this.handleFractalChange)
 
-    this.buildSettings()
+    this.handleFractalChange()
   }
 
-  private handleToggleSettings = () => {
-    this.settingsPane.classList.toggle("hidden")
+  private handleFractalChange = () => {
+    this.buildSettingsUi()
+    this.sendSettings()
   }
 
-  private buildSettings = () => {
+  private buildSettingsUi() {
     this.fractalSettings.innerHTML = ""
-    const fractalType = this.fractalSelect.value
+    const fractal = this.fractalSelect.value
 
-    if (fractalType === "mandelbrot") {
-      this.buildMandelbrotSettings()
+    switch (fractal) {
+      case "mandelbrot": {
+        this.buildMandelbrotSettings()
+        break
+      }
+      case "julia": {
+        this.buildJuliaSettings()
+        break
+      }
     }
   }
 
   private buildMandelbrotSettings() {
-    const row1 = createRow()
-    const label = createLabel("Max Iterations:")
-    const { valueInput, slider } = createLinkedInputs("1000", "1000000", "1000", "100000", this.updateMaxIterations)
-    row1.append(label, valueInput)
-
-    const row2 = createRow()
-    row2.append(slider)
-
-    this.fractalSettings.append(row1, row2)
+    this.fractalSettings.append(...this.createMaxIterationsRows())
   }
 
-  private updateMaxIterations = (value: string) => {
-    const maxIterations = Number.parseInt(value, 10)
-    if (!Number.isNaN(maxIterations)) {
-      const settingsMessage: WorkerMessage = { type: "settings", maxIterations }
-      this.worker.postMessage(settingsMessage)
+  private buildJuliaSettings() {
+    const cxRows = createSliderSettingRows("cx:", "-2", "2", "0.001", this.cx.toString(), value => {
+      this.cx = Number.parseFloat(value)
+      this.sendSettings()
+    })
+
+    const cyRows = createSliderSettingRows("cy:", "-2", "2", "0.001", this.cy.toString(), value => {
+      this.cy = Number.parseFloat(value)
+      this.sendSettings()
+    })
+
+    this.fractalSettings.append(...cxRows, ...cyRows, ...this.createMaxIterationsRows())
+  }
+
+  private createMaxIterationsRows() {
+    return createSliderSettingRows("Max Iterations:", "1000", "1000000", "1000", this.maxIterations.toString(), value => {
+      const parsed = Number.parseInt(value, 10)
+      if (!Number.isNaN(parsed)) {
+        this.maxIterations = parsed
+        this.sendSettings()
+      }
+    })
+  }
+
+  private sendSettings = () => {
+    const fractal = this.fractalSelect.value
+    let descriptor: FractalDescriptor
+
+    switch (fractal) {
+      case "mandelbrot": {
+        descriptor = { fractal: "mandelbrot" }
+        break
+      }
+      case "julia": {
+        descriptor = { fractal: "julia", cx: this.cx, cy: this.cy }
+        break
+      }
+      default: {
+        throw new Error(`Unknown fractal: ${fractal}`)
+      }
     }
+
+    const settingsMessage: WorkerMessage = {
+      type: "settings",
+      maxIterations: this.maxIterations,
+      ...descriptor,
+    }
+
+    this.worker.postMessage(settingsMessage)
   }
 }

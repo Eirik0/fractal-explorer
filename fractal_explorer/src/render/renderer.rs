@@ -20,7 +20,7 @@ pub enum Command {
   SetSize { size: Size<u32> },
   Pan { offset: Point<f64> },
   Zoom { center: Point<f64>, delta: f64 },
-  UpdateSettings { max_iterations: u32 },
+  UpdateSettings { fractal: Fractal, max_iterations: u32 },
 }
 
 #[derive(Debug)]
@@ -142,7 +142,10 @@ impl Renderer {
         let zoom_factor = -delta * 0.001;
         self.cartesian_space.zoom(center, zoom_factor);
       }
-      Command::UpdateSettings { max_iterations } => self.max_iterations = max_iterations,
+      Command::UpdateSettings { fractal, max_iterations } => {
+        self.fractal = fractal;
+        self.max_iterations = max_iterations;
+      }
     }
   }
 

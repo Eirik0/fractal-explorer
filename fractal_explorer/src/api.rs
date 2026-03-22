@@ -1,6 +1,7 @@
 use serde::Deserialize;
 
-use crate::cartesian_space::Size;
+use crate::cartesian_space::{Point, Size};
+use crate::fractals::{self, Fractal};
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct ImageDimensions {
@@ -11,6 +12,22 @@ pub struct ImageDimensions {
 impl From<ImageDimensions> for Size<u32> {
   fn from(value: ImageDimensions) -> Self {
     Self { width: value.width, height: value.height }
+  }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(tag = "fractal", rename_all = "camelCase")]
+pub enum FractalDescriptor {
+  Julia { cx: f64, cy: f64 },
+  Mandelbrot,
+}
+
+impl From<FractalDescriptor> for Fractal {
+  fn from(value: FractalDescriptor) -> Self {
+    match value {
+      FractalDescriptor::Julia { cx, cy } => Self::Julia { julia: fractals::Julia { c: Point::new(cx, cy) } },
+      FractalDescriptor::Mandelbrot => Self::Mandelbrot,
+    }
   }
 }
 
@@ -33,5 +50,7 @@ pub enum ClientMessage {
   #[serde(rename_all = "camelCase")]
   Settings {
     max_iterations: u32,
+    #[serde(flatten)]
+    fractal: FractalDescriptor,
   },
 }

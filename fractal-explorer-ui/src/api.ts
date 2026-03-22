@@ -17,9 +17,12 @@ export interface Zoom {
   delta: number
 }
 
-export interface Settings {
+export type FractalDescriptor = { fractal: "julia"; cx: number; cy: number } | { fractal: "mandelbrot" }
+
+// TODO make general settings or shared setting to encapsulate maxIterations etc
+export type Settings = {
   type: "settings"
   maxIterations: number
-}
+} & FractalDescriptor
 
 export type ClientMessage = Resize | Pan | Zoom | Settings
