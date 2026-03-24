@@ -1,5 +1,6 @@
 {
   "name": "fractal-explorer",
+  "private": true,
   "type": "module",
   "workspaces": [
     "fractal-explorer-ui"

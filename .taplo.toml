@@ -1,16 +1,17 @@
-include = [
-  "**/*.toml",
-]
-
 exclude = [
-  "**/__pycache__/**",
   "**/.venv/**",
+  "**/__pycache__/**",
   "**/dist/**",
   "**/node_modules/**",
   "**/target/**",
 ]
+include = [
+  "**/*.toml",
+]
 
 [formatting]
-column_width = 127
 align_comments = false
 array_auto_collapse = false
+column_width = 127
+reorder_arrays = true
+reorder_keys = true

@@ -1,6 +1,9 @@
 {
   // general
   "editor.formatOnSave": true,
+  "files.associations": {
+    ".htmlhintrc": "jsonc"
+  },
   "makefile.configureOnOpen": false,
   // css
   "[css]": {
@@ -35,7 +38,7 @@
   // python
   "[python]": {
     "editor.codeActionsOnSave": {
-      "source.organizeImports": "explicit"
+      "source.fixAll.ruff": "explicit"
     },
     "editor.defaultFormatter": "charliermarsh.ruff"
   },

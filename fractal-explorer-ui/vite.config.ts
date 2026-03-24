@@ -1,10 +1,10 @@
 import { defineConfig } from "vite"
 
-//  TODO: consider html minification
+// TODO: consider html minification - vite-plugin-html-minifier-terser?
 export default defineConfig({
   // Force vite to generate relative links
   base: "./",
-  // TODO: consider terser
+  // TODO: consider terser - maybe terser for release and default for dev?
   // TODO: consider lightning css
   build: {
     outDir: "dist",

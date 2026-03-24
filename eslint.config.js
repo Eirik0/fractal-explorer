@@ -7,61 +7,105 @@ import globals from "globals"
 import tseslint from "typescript-eslint"
 
 // Unused variables are allowed when prefixed with an underscore. This matches the behavior of the TypeScript compiler (tsc).
-const unusedIgnorePattern = "^_"
+const UNUSED_IGNORE_PATTERN = "^_"
 const unusedVariablesConfig = [
   "warn",
   {
     args: "all",
-    argsIgnorePattern: unusedIgnorePattern,
+    argsIgnorePattern: UNUSED_IGNORE_PATTERN,
     caughtErrors: "all",
-    caughtErrorsIgnorePattern: unusedIgnorePattern,
-    destructuredArrayIgnorePattern: unusedIgnorePattern,
-    varsIgnorePattern: unusedIgnorePattern,
+    caughtErrorsIgnorePattern: UNUSED_IGNORE_PATTERN,
+    destructuredArrayIgnorePattern: UNUSED_IGNORE_PATTERN,
+    varsIgnorePattern: UNUSED_IGNORE_PATTERN,
     ignoreRestSiblings: true,
     reportUsedIgnorePattern: true,
   },
 ]
 
 // Naming conventions are optimized for property mangling. A trailing underscore is required generally, but is prohibited for API definitions.
-const classAndTypeMembers = ["classProperty", "classMethod", "typeProperty", "typeMethod", "accessor", "parameterProperty"]
-const requireMangleUnderscoreConfig = [
+const classAndTypeMembers = ["classProperty", "classMethod", "typeProperty", "typeMethod", "parameterProperty", "accessor"]
+const objectLiteralMembers = ["objectLiteralProperty", "objectLiteralMethod"]
+// eslint-disable-next-line unicorn/no-null -- undefined doesn't work to clear the format
+const NO_FORMAT = null
+
+const createTrailingUnderscoreConfig = requireOrForbid => [
   "error",
   {
     selector: classAndTypeMembers,
-    // eslint-disable-next-line unicorn/no-null -- undefined doesn't work here
-    format: null,
-    trailingUnderscore: "require",
+    format: NO_FORMAT,
+    trailingUnderscore: requireOrForbid,
   },
-]
-const forbidApiUnderscoreConfig = [
-  "error",
+  // Exception: Ignore quoted properties for mangling requirements
   {
     selector: classAndTypeMembers,
-    format: ["camelCase"],
-    trailingUnderscore: "forbid",
+    modifiers: ["requiresQuotes"],
+    format: NO_FORMAT,
   },
 ]
+
+const requireMangleUnderscoreConfig = createTrailingUnderscoreConfig("require")
+const forbidApiUnderscoreConfig = createTrailingUnderscoreConfig("forbid")
+
 const namingConventionsConfig = [
   "warn",
+  // Default
   {
-    selector: classAndTypeMembers,
-    format: ["camelCase"],
-    trailingUnderscore: "allow",
+    selector: "default",
+    format: ["strictCamelCase"],
+    leadingUnderscore: "forbid",
+    trailingUnderscore: "forbid",
   },
+  // Types and enums
   {
     selector: "typeLike",
     format: ["PascalCase"],
   },
   {
-    selector: "parameter",
-    format: ["camelCase"],
+    selector: "enumMember",
+    format: ["UPPER_CASE"],
+  },
+  // Class & Object Members
+  {
+    selector: [...classAndTypeMembers, ...objectLiteralMembers],
+    format: ["strictCamelCase"],
+    trailingUnderscore: "allow",
+  },
+  {
+    selector: "classProperty",
+    modifiers: ["static", "readonly"],
+    format: ["UPPER_CASE"],
+    trailingUnderscore: "allow",
+  },
+  // Variables & Parameters
+  {
+    selector: ["variable", "parameter"],
+    format: ["strictCamelCase"],
     leadingUnderscore: "allow",
+  },
+  {
+    selector: "variable",
+    modifiers: ["const", "global"],
+    format: ["strictCamelCase", "UPPER_CASE"],
+    leadingUnderscore: "allow",
+  },
+  {
+    selector: "variable",
+    modifiers: ["const", "global"],
+    types: ["string", "number", "boolean"],
+    format: ["UPPER_CASE"],
+    leadingUnderscore: "allow",
+  },
+  // Exceptions
+  {
+    selector: [...classAndTypeMembers, ...objectLiteralMembers, "enumMember"],
+    modifiers: ["requiresQuotes"],
+    format: NO_FORMAT,
   },
 ]
 
-export default defineConfig([
+export default defineConfig(
   // Ignore patterns
-  { ignores: ["**/__pycache__", "**/.venv", "**/dist", "**/node_modules", "**/target"] },
+  { ignores: ["**/.venv", "**/__pycache__", "**/dist", "**/node_modules", "**/target"] },
 
   // Base configs
   eslintJs.configs.recommended,
@@ -73,17 +117,30 @@ export default defineConfig([
     languageOptions: {
       sourceType: "module",
       ecmaVersion: "latest",
-      globals: globals.browser,
+      globals: { ...globals.browser },
+      parser: tseslint.parser,
+      parserOptions: {
+        projectService: {
+          allowDefaultProject: ["eslint.config.js", "fractal-explorer-ui/vite.config.ts"],
+          defaultProject: "tsconfig.base.json",
+        },
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
     plugins: {
       "simple-import-sort": simpleImportSort,
-      // Alias to allow configuring the same rule multiple times with different severities
-      "@typescript-eslint-alias": tseslint.plugin,
+      // Alias to separate mangling naming conventions from general naming conventions to allow different severities.
+      mangling: tseslint.plugin,
+      // Required to resolve @typescript-eslint rules for JS files, since the preset configs are restricted to TS files.
+      "@typescript-eslint": tseslint.plugin,
     },
     rules: {
       "simple-import-sort/imports": "warn",
       "simple-import-sort/exports": "warn",
-      "no-unused-vars": unusedVariablesConfig,
+      "no-unused-vars": "off",
+      "@typescript-eslint/no-unused-vars": unusedVariablesConfig,
+      "@typescript-eslint/naming-convention": namingConventionsConfig,
+      "mangling/naming-convention": requireMangleUnderscoreConfig,
     },
   },
 
@@ -91,29 +148,13 @@ export default defineConfig([
   {
     files: ["**/*.{ts,mts,cts}"],
     extends: [...tseslint.configs.strictTypeChecked, ...tseslint.configs.stylisticTypeChecked],
-    languageOptions: {
-      parser: tseslint.parser,
-      parserOptions: {
-        projectService: {
-          allowDefaultProject: ["fractal-explorer-ui/vite.config.ts"],
-          defaultProject: "tsconfig.base.json",
-        },
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
-    rules: {
-      "no-unused-vars": "off",
-      "@typescript-eslint/no-unused-vars": unusedVariablesConfig,
-      "@typescript-eslint/naming-convention": requireMangleUnderscoreConfig,
-      "@typescript-eslint-alias/naming-convention": namingConventionsConfig,
-    },
   },
 
   // API definitions (prevent mangling)
   {
-    files: ["**/api.ts"],
+    files: ["**/*api.ts"],
     rules: {
-      "@typescript-eslint/naming-convention": forbidApiUnderscoreConfig,
+      "mangling/naming-convention": forbidApiUnderscoreConfig,
     },
   },
 
@@ -121,14 +162,13 @@ export default defineConfig([
   {
     files: ["**/*.config.{js,mjs,cjs,ts,mts,cts}"],
     languageOptions: {
-      globals: globals.node,
+      globals: { ...globals.node },
     },
     rules: {
-      "@typescript-eslint/naming-convention": "off",
-      "@typescript-eslint-alias/naming-convention": "off",
+      "mangling/naming-convention": "off",
     },
   },
 
   // Prettier
   eslintConfigPrettier,
-])
+)

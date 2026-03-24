@@ -1,8 +1,8 @@
-# Python bytecode-compiled
-__pycache__/
-
 # Python virtual environment
 .venv/
+
+# Python bytecode-compiled
+__pycache__/
 
 # Typescript build output
 dist/

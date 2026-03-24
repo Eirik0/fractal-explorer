@@ -4,5 +4,5 @@
   "venvPath": ".",
   "venv": ".venv",
   "include": ["tools"],
-  "exclude": ["**/__pycache__", "**/.venv", "**/dist", "**/node_modules", "**/target"]
+  "exclude": ["**/.venv", "**/__pycache__", "**/dist", "**/node_modules", "**/target", "**/.*"]
 }

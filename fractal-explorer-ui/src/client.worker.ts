@@ -1,24 +1,19 @@
 import type { ClientMessage, Settings } from "./api"
 
-export type WorkerMessage =
-  | { type: "init"; canvas: OffscreenCanvas }
-  | { type: "resize"; width: number; height: number }
-  | { type: "pan"; dx: number; dy: number }
-  | { type: "zoom"; x: number; y: number; delta: number }
-  // TODO: is there opportunity for simplification here?
-  | Settings
+export type WorkerMessage = { type: "init"; canvas: OffscreenCanvas } | ClientMessage
 
 interface ClientState {
-  webSocket: WebSocket
-  canvas: OffscreenCanvas
-  canvasContext: OffscreenCanvasRenderingContext2D
-  imageData: ImageData
-  buffer: Uint32Array
+  webSocket_: WebSocket
+  canvas_: OffscreenCanvas
+  canvasContext_: OffscreenCanvasRenderingContext2D
+  imageData_: ImageData
+  buffer_: Uint32Array
 }
 
 class FractalClient {
   private state_: ClientState | undefined = undefined
 
+  // TODO: simplify the methods to all take a message
   public handleMessage_ = (event: MessageEvent) => {
     const message = event.data as WorkerMessage
     switch (message.type) {
@@ -65,48 +60,58 @@ class FractalClient {
     const imageData = canvasContext.createImageData(canvas.width, canvas.height)
     const buffer = new Uint32Array(imageData.data.buffer)
 
-    this.state_ = { webSocket, canvas, canvasContext, imageData, buffer }
+    this.state_ = {
+      webSocket_: webSocket,
+      canvas_: canvas,
+      canvasContext_: canvasContext,
+      imageData_: imageData,
+      buffer_: buffer,
+    }
   }
 
   private onSocketMessage_(event: MessageEvent) {
     if (!this.state_) return
     const incomingImageBuffer = new Uint32Array(event.data as ArrayBuffer)
     // TODO: handle mismatched image sizes
-    if (incomingImageBuffer.length === this.state_.buffer.length) {
-      this.state_.buffer.set(incomingImageBuffer)
-      this.state_.canvasContext.putImageData(this.state_.imageData, 0, 0)
+    if (incomingImageBuffer.length === this.state_.buffer_.length) {
+      this.state_.buffer_.set(incomingImageBuffer)
+      this.state_.canvasContext_.putImageData(this.state_.imageData_, 0, 0)
     }
   }
 
   private updateCanvasSize_(width: number, height: number) {
     if (!this.state_) return
-    this.state_.canvas.width = width
-    this.state_.canvas.height = height
-    this.state_.imageData = this.state_.canvasContext.createImageData(width, height)
-    this.state_.buffer = new Uint32Array(this.state_.imageData.data.buffer)
+    this.state_.canvas_.width = width
+    this.state_.canvas_.height = height
+    this.state_.imageData_ = this.state_.canvasContext_.createImageData(width, height)
+    this.state_.buffer_ = new Uint32Array(this.state_.imageData_.data.buffer)
   }
 
   private sendResizeMessage_() {
-    if (this.state_?.webSocket.readyState !== WebSocket.OPEN) return
-    const resizeMessage: ClientMessage = { type: "resize", width: this.state_.canvas.width, height: this.state_.canvas.height }
-    this.state_.webSocket.send(JSON.stringify(resizeMessage))
+    if (this.state_?.webSocket_.readyState !== WebSocket.OPEN) return
+    const resizeMessage: ClientMessage = {
+      type: "resize",
+      width: this.state_.canvas_.width,
+      height: this.state_.canvas_.height,
+    }
+    this.state_.webSocket_.send(JSON.stringify(resizeMessage))
   }
 
   private sendPanMessage_(dx: number, dy: number) {
-    if (this.state_?.webSocket.readyState !== WebSocket.OPEN) return
+    if (this.state_?.webSocket_.readyState !== WebSocket.OPEN) return
     const panMessage: ClientMessage = { type: "pan", dx, dy }
-    this.state_.webSocket.send(JSON.stringify(panMessage))
+    this.state_.webSocket_.send(JSON.stringify(panMessage))
   }
 
   private sendZoomMessage_(x: number, y: number, delta: number) {
-    if (this.state_?.webSocket.readyState !== WebSocket.OPEN) return
+    if (this.state_?.webSocket_.readyState !== WebSocket.OPEN) return
     const zoomMessage: ClientMessage = { type: "zoom", x, y, delta }
-    this.state_.webSocket.send(JSON.stringify(zoomMessage))
+    this.state_.webSocket_.send(JSON.stringify(zoomMessage))
   }
 
   private sendSettingsMessage_(settingsMessage: Settings) {
-    if (this.state_?.webSocket.readyState !== WebSocket.OPEN) return
-    this.state_.webSocket.send(JSON.stringify(settingsMessage))
+    if (this.state_?.webSocket_.readyState !== WebSocket.OPEN) return
+    this.state_.webSocket_.send(JSON.stringify(settingsMessage))
   }
 }
 

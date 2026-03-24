@@ -124,7 +124,7 @@ RUFF := $(VENV_PYTHON) -m ruff
 RUFF_FORMAT := $(RUFF) format
 RUFF_CHECK := $(RUFF) check
 
-HTMLHINT_IGNORE_FLAG := --ignore "**/__pycache__/**,**/.venv/**,**/dist/**,**/node_modules/**,**/target/**"
+HTMLHINT_IGNORE_FLAG := --ignore "**/.venv/**,**/__pycache__/**,**/dist/**,**/node_modules/**,**/target/**"
 
 VERBOSE_FLAG := --verbose
 ESLINT_VERBOSE_FLAG := --debug

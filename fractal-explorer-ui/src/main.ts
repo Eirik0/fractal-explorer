@@ -17,7 +17,8 @@ globalThis.addEventListener("resize", () => {
   worker.postMessage(resizeMessage)
 })
 
-new SettingsController(worker).initialize()
+// TODO: have an init method
+new SettingsController(worker)
 
 class MouseController {
   private isDragging_ = false
@@ -26,7 +27,7 @@ class MouseController {
 
   constructor(private worker_: Worker) {}
 
-  public initialize() {
+  public initialize_() {
     globalThis.addEventListener("mousedown", this.handleMouseDown_)
     globalThis.addEventListener("mousemove", this.handleMouseMove_)
     globalThis.addEventListener("mouseup", this.handleMouseUp_)
@@ -60,4 +61,4 @@ class MouseController {
   }
 }
 
-new MouseController(worker).initialize()
+new MouseController(worker).initialize_()

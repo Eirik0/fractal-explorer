@@ -36,7 +36,7 @@ function createLinkedInputs(
   step: string,
   value: string,
   onChange: (value: string) => void,
-): { valueInput: HTMLInputElement; slider: HTMLInputElement } {
+): { valueInput_: HTMLInputElement; slider_: HTMLInputElement } {
   const valueInput = createInput("number", min, max, step, value)
   const slider = createInput("range", min, max, step, value)
 
@@ -50,7 +50,7 @@ function createLinkedInputs(
     onChange(valueInput.value)
   })
 
-  return { valueInput, slider }
+  return { valueInput_: valueInput, slider_: slider }
 }
 
 function createSliderSettingRows(
@@ -63,7 +63,7 @@ function createSliderSettingRows(
 ): HTMLDivElement[] {
   const row1 = createRow()
   const label = createLabel(labelText)
-  const { valueInput, slider } = createLinkedInputs(min, max, step, value, onChange)
+  const { valueInput_: valueInput, slider_: slider } = createLinkedInputs(min, max, step, value, onChange)
   row1.append(label, valueInput)
 
   const row2 = createRow()
@@ -97,9 +97,11 @@ export class SettingsController {
     this.settingsPane_ = settingsPane
     this.fractalSelect_ = fractalSelect
     this.fractalSettings_ = fractalSettings
+
+    this.initialize_()
   }
 
-  public initialize() {
+  private initialize_() {
     this.settingsButton_.addEventListener("click", () => this.settingsPane_.classList.toggle("hidden"))
     this.settingsButton_.addEventListener("mousedown", preventPropagation)
 

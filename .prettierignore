@@ -22,8 +22,8 @@
 !*/
 
 # Regular ignore semantics follow:
-__pycache__/
 .venv/
+__pycache__/
 dist/
 target/
 node_modules/

@@ -112,6 +112,7 @@ fn handle_client_message(app_state: &AppState, client_message: ClientMessage) {
 async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppState) {
   let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
   loop {
+    // TODO: replace interval and remove time dependency
     let _ = interval.tick().await;
     let image = app_state.renderer.image();
     let buffer = image.buffer();

@@ -5,18 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Fractal Explorer</title>
     <link rel="stylesheet" href="./src/style.css" />
-    <script type="module" src="./src/main.ts"></script>
+    <script src="./src/main.ts" type="module"></script>
   </head>
   <body>
     <main>
       <canvas id="fractal-canvas"></canvas>
-      <button id="settings-button" class="ui-panel ui-interactive" type="button">⚙</button>
-      <div id="settings-pane" class="ui-panel hidden">
+      <button class="ui-panel ui-interactive" id="settings-button" type="button">⚙</button>
+      <div class="ui-panel hidden" id="settings-pane">
         <div class="setting-row">
           <label class="ui-element">Fractal:</label>
-          <select id="fractal-select" class="ui-interactive">
+          <select class="ui-interactive" id="fractal-select">
             <option value="julia">Julia</option>
-            <option value="mandelbrot" selected="selected">Mandelbrot</option>
+            <option value="mandelbrot" selected>Mandelbrot</option>
           </select>
         </div>
         <div id="fractal-settings"></div>

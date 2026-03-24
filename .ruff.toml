@@ -5,11 +5,11 @@ indent-width = 2
 # The GitHub editor is 127 chars wide.
 line-length = 127
 
-src = [
-  "tools",
-]
 extend-exclude = [
   "*.ipynb",
+]
+src = [
+  "tools",
 ]
 
 target-version = "py311"
@@ -21,12 +21,16 @@ docstring-code-format = true
 quote-style = "double"
 
 [lint]
+ignore = [
+  "D203", # incorrect-blank-line-before-class (conflicts with "D211": blank-line-before-class)
+  "D213", # multi-line-summary-second-line (conflicts with "D212": multi-line-summary-first-line)
+]
 select = [
   # /* cSpell:disable */
   "A", # flake8-builtins
   "ANN", # flake8-annotations
-  "ASYNC", # flake8-async
   "ARG", # flake8-unused-arguments
+  "ASYNC", # flake8-async
   "B", # flake8-bugbear
   "C4", # flake8-comprehensions
   "D", # pydocstyle
@@ -55,10 +59,6 @@ select = [
   "UP", # pyupgrade
   "W", # pycodestyle warning
   # /* cSpell:enable */
-]
-ignore = [
-  "D203", # incorrect-blank-line-before-class (conflicts with "D211": blank-line-before-class)
-  "D213", # multi-line-summary-second-line (conflicts with "D212": multi-line-summary-first-line)
 ]
 
 [lint.per-file-ignores]

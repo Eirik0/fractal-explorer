@@ -10,7 +10,10 @@
     },
     {
       "languageId": "html",
-      "dictionaries": ["html"]
+      "dictionaries": ["html"],
+      /* cSpell:disable */
+      "words": ["specialchars"]
+      /* cSpell:enable */
     },
     {
       "languageId": "javascript,typescript",
@@ -37,9 +40,19 @@
     },
     {
       "languageId": "toml",
-      "dictionaries": ["rust"]
+      "dictionaries": ["python", "rust"],
+      /* cSpell:disable */
+      "words": ["docstrings", "ipynb"]
+      /* cSpell:enable */
     }
   ],
+  "overrides": [
+    {
+      "filename": ".htmlhintrc",
+      "languageId": "html"
+    }
+  ],
+  /* cSpell:disable */
   "words": ["eirik", "htmlhint", "pycache", "subsample", "subsampling", "supersample", "supersampling", "taplo", "venv"],
   /* cSpell:disable */
   "flagWords": ["hte", "teh"],

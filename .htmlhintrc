@@ -1,13 +1,14 @@
 {
+  // TODO: Consider html-validate
   "alt-require": true,
   "attr-lowercase": true,
   "attr-no-duplication": true,
   "attr-no-unnecessary-whitespace": true,
-  "attr-sorted": false,
+  "attr-sorted": true,
   "attr-unsafe-chars": true,
   "attr-value-double-quotes": true,
   "attr-value-no-duplication": true,
-  "attr-value-not-empty": true,
+  "attr-value-not-empty": false,
   "attr-whitespace": true,
   "button-type-require": true,
   "doctype-first": true,
