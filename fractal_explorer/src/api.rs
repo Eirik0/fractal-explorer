@@ -32,22 +32,15 @@ impl From<FractalDescriptor> for Fractal {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(tag = "type")]
 pub enum ClientMessage {
-  Resize {
-    width: u32,
-    height: u32,
-  },
-  Pan {
-    dx: f64,
-    dy: f64,
-  },
-  Zoom {
-    x: f64,
-    y: f64,
-    delta: f64,
-  },
-  #[serde(rename_all = "camelCase")]
+  #[serde(rename = "0")]
+  Resize { width: u32, height: u32 },
+  #[serde(rename = "1")]
+  Pan { dx: f64, dy: f64 },
+  #[serde(rename = "2")]
+  Zoom { x: f64, y: f64, delta: f64 },
+  #[serde(rename = "3", rename_all = "camelCase")]
   Settings {
     max_iterations: u32,
     #[serde(flatten)]

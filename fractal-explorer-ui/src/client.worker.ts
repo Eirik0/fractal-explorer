@@ -1,6 +1,13 @@
-import type { ClientMessage, Settings } from "./api"
-
-export type WorkerMessage = { type: "init"; canvas: OffscreenCanvas } | ClientMessage
+import {
+  type ClientMessage,
+  MSG_TYPE_INIT,
+  MSG_TYPE_PAN,
+  MSG_TYPE_RESIZE,
+  MSG_TYPE_SETTINGS,
+  MSG_TYPE_ZOOM,
+  type WorkerMessage,
+} from "./api"
+import { assert } from "./assert"
 
 interface ClientState {
   webSocket_: WebSocket
@@ -12,30 +19,25 @@ interface ClientState {
 
 class FractalClient {
   private state_: ClientState | undefined = undefined
+  // Queue to hold messages sent from the main thread while the WebSocket is still connecting
+  private messageQueue_: ClientMessage[] = []
 
-  // TODO: simplify the methods to all take a message
-  public handleMessage_ = (event: MessageEvent) => {
+  public handleWorkerMessage_ = (event: MessageEvent) => {
     const message = event.data as WorkerMessage
     switch (message.type) {
-      case "init": {
+      case MSG_TYPE_INIT: {
         this.init_(message.canvas)
         break
       }
-      case "resize": {
+      case MSG_TYPE_RESIZE: {
         this.updateCanvasSize_(message.width, message.height)
-        this.sendResizeMessage_()
+        this.sendClientMessage_(message)
         break
       }
-      case "pan": {
-        this.sendPanMessage_(message.dx, message.dy)
-        break
-      }
-      case "zoom": {
-        this.sendZoomMessage_(message.x, message.y, message.delta)
-        break
-      }
-      case "settings": {
-        this.sendSettingsMessage_(message)
+      case MSG_TYPE_PAN:
+      case MSG_TYPE_ZOOM:
+      case MSG_TYPE_SETTINGS: {
+        this.sendClientMessage_(message)
         break
       }
     }
@@ -43,18 +45,23 @@ class FractalClient {
 
   private init_(canvas: OffscreenCanvas) {
     const canvasContext = canvas.getContext("2d")
-    if (!canvasContext) throw new Error("Failed to get Offscreen 2D context")
+    assert(canvasContext, "Failed to get Offscreen 2D context")
 
-    const wsProtocol = self.location.protocol === "https:" ? "wss" : "ws"
     const queryParameters = new URLSearchParams({
       width: canvas.width.toString(),
       height: canvas.height.toString(),
     })
-    const webSocket = new WebSocket(`${wsProtocol}://${self.location.host}/ws/stream_fractal?${queryParameters.toString()}`)
+    const webSocket = new WebSocket(`ws://${self.location.host}/ws/stream_fractal?${queryParameters.toString()}`)
     webSocket.binaryType = "arraybuffer"
 
     webSocket.addEventListener("message", event => {
       this.onSocketMessage_(event)
+    })
+
+    webSocket.addEventListener("open", () => {
+      for (const message of this.messageQueue_.splice(0)) {
+        this.sendClientMessage_(message)
+      }
     })
 
     const imageData = canvasContext.createImageData(canvas.width, canvas.height)
@@ -70,7 +77,7 @@ class FractalClient {
   }
 
   private onSocketMessage_(event: MessageEvent) {
-    if (!this.state_) return
+    assert(this.state_, "onSocketMessage_ called before initialization")
     const incomingImageBuffer = new Uint32Array(event.data as ArrayBuffer)
     // TODO: handle mismatched image sizes
     if (incomingImageBuffer.length === this.state_.buffer_.length) {
@@ -80,40 +87,24 @@ class FractalClient {
   }
 
   private updateCanvasSize_(width: number, height: number) {
-    if (!this.state_) return
+    assert(this.state_, "updateCanvasSize_ called before initialization")
     this.state_.canvas_.width = width
     this.state_.canvas_.height = height
     this.state_.imageData_ = this.state_.canvasContext_.createImageData(width, height)
     this.state_.buffer_ = new Uint32Array(this.state_.imageData_.data.buffer)
   }
 
-  private sendResizeMessage_() {
-    if (this.state_?.webSocket_.readyState !== WebSocket.OPEN) return
-    const resizeMessage: ClientMessage = {
-      type: "resize",
-      width: this.state_.canvas_.width,
-      height: this.state_.canvas_.height,
+  private sendClientMessage_(message: ClientMessage) {
+    assert(this.state_, "sendClientMessage_ called before initialization")
+    const ws = this.state_.webSocket_
+    const readyState = ws.readyState
+    if (readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(message))
+    } else if (readyState === WebSocket.CONNECTING) {
+      this.messageQueue_.push(message)
     }
-    this.state_.webSocket_.send(JSON.stringify(resizeMessage))
-  }
-
-  private sendPanMessage_(dx: number, dy: number) {
-    if (this.state_?.webSocket_.readyState !== WebSocket.OPEN) return
-    const panMessage: ClientMessage = { type: "pan", dx, dy }
-    this.state_.webSocket_.send(JSON.stringify(panMessage))
-  }
-
-  private sendZoomMessage_(x: number, y: number, delta: number) {
-    if (this.state_?.webSocket_.readyState !== WebSocket.OPEN) return
-    const zoomMessage: ClientMessage = { type: "zoom", x, y, delta }
-    this.state_.webSocket_.send(JSON.stringify(zoomMessage))
-  }
-
-  private sendSettingsMessage_(settingsMessage: Settings) {
-    if (this.state_?.webSocket_.readyState !== WebSocket.OPEN) return
-    this.state_.webSocket_.send(JSON.stringify(settingsMessage))
   }
 }
 
 const client = new FractalClient()
-self.addEventListener("message", client.handleMessage_)
+self.addEventListener("message", client.handleWorkerMessage_)

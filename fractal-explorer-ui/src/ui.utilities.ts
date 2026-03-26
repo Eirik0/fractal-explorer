@@ -1,0 +1,109 @@
+export function createRow(...children: (Node | string)[]): HTMLDivElement {
+  const row = document.createElement("div")
+  row.classList.add("setting-row")
+  if (children.length > 0) {
+    row.append(...children)
+  }
+  return row
+}
+
+export function createLabel(text: string): HTMLLabelElement {
+  const label = document.createElement("label")
+  label.classList.add("ui-element")
+  label.textContent = text
+  return label
+}
+
+export function createSelect<T extends string>(
+  options: [T, string][],
+  defaultValue: T,
+  onChange: (value: T) => void,
+): HTMLSelectElement {
+  const select = document.createElement("select")
+  select.classList.add("ui-interactive")
+
+  for (const [value, label] of options) {
+    const optionElement = document.createElement("option")
+    optionElement.value = value
+    optionElement.textContent = label
+    if (value === defaultValue) optionElement.selected = true
+    select.append(optionElement)
+  }
+
+  select.addEventListener("change", () => {
+    onChange(select.value as T)
+  })
+
+  return select
+}
+
+export function createSelectRow<T extends string>(
+  labelText: string,
+  options: [T, string][],
+  defaultValue: T,
+  onChange: (value: T) => void,
+): HTMLDivElement {
+  const label = createLabel(labelText)
+  const select = createSelect(options, defaultValue, onChange)
+  return createRow(label, select)
+}
+
+export function createInput(
+  type: "number" | "range",
+  min: string,
+  max: string,
+  step: string,
+  value: string,
+): HTMLInputElement {
+  const input = document.createElement("input")
+  input.classList.add("ui-interactive")
+  input.type = type
+  input.min = min
+  input.max = max
+  input.step = step
+  input.value = value
+  input.style.width = type === "number" ? "100px" : "100%"
+  return input
+}
+
+export function createLinkedInputs(
+  min: string,
+  max: string,
+  step: string,
+  value: string,
+  onChange: (value: string) => void,
+): [HTMLInputElement, HTMLInputElement] {
+  const valueInput = createInput("number", min, max, step, value)
+  const slider = createInput("range", min, max, step, value)
+
+  slider.addEventListener("input", () => {
+    valueInput.value = slider.value
+    onChange(slider.value)
+  })
+
+  valueInput.addEventListener("input", () => {
+    slider.value = valueInput.value
+    onChange(valueInput.value)
+  })
+
+  return [valueInput, slider]
+}
+
+export function createSliderSettingRows(
+  labelText: string,
+  min: string,
+  max: string,
+  step: string,
+  value: number,
+  parser: (value: string) => number,
+  onChange: (parsedValue: number) => void,
+): HTMLDivElement[] {
+  const [valueInput, slider] = createLinkedInputs(min, max, step, value.toString(), stringValue => {
+    const parsed = parser(stringValue)
+    if (Number.isNaN(parsed)) return
+    onChange(parsed)
+  })
+  const row1 = createRow(createLabel(labelText), valueInput)
+  const row2 = createRow(slider)
+  return [row1, row2]
+}

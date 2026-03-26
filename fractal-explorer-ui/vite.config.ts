@@ -4,7 +4,6 @@ import { defineConfig } from "vite"
 export default defineConfig({
   // Force vite to generate relative links
   base: "./",
-  // TODO: consider terser - maybe terser for release and default for dev?
   // TODO: consider lightning css
   build: {
     outDir: "dist",
@@ -13,10 +12,33 @@ export default defineConfig({
     modulePreload: {
       polyfill: false,
     },
-  },
-  esbuild: {
-    mangleProps: /_$/,
-    drop: ["console", "debugger"],
+    // Using terser allows for maximum minification.
+    minify: "terser",
+    terserOptions: {
+      ecma: 2020,
+      module: true,
+      toplevel: true,
+      compress: {
+        passes: 3,
+        /* eslint-disable @typescript-eslint/naming-convention */
+        drop_console: true,
+        drop_debugger: true,
+        unsafe: true,
+        booleans_as_integers: true,
+        unsafe_arrows: true,
+        unsafe_math: true,
+        unsafe_methods: true,
+        pure_getters: true,
+        // Because `assert` is `pure` and returns `void` it will be removed from production builds.
+        pure_funcs: ["assert"],
+        /* eslint-enable @typescript-eslint/naming-convention */
+      },
+      mangle: {
+        properties: {
+          regex: /_$/,
+        },
+      },
+    },
   },
   server: {
     proxy: {
