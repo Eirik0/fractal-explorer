@@ -42,6 +42,7 @@
     },
     "editor.defaultFormatter": "charliermarsh.ruff"
   },
+  "python.languageServer": "None",
   // rust
   "[rust]": {
     "editor.defaultFormatter": "rust-lang.rust-analyzer"

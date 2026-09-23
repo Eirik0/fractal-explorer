@@ -1,13 +1,6 @@
-import {
-  type ClientMessage,
-  MSG_TYPE_INIT,
-  MSG_TYPE_PAN,
-  MSG_TYPE_RESIZE,
-  MSG_TYPE_SETTINGS,
-  MSG_TYPE_ZOOM,
-  type WorkerMessage,
-} from "./api"
+import { type ClientMessage, type WorkerMessage } from "./api"
 import { assert } from "./assert"
+import * as Message from "./message.types"
 
 interface ClientState {
   webSocket_: WebSocket
@@ -25,18 +18,18 @@ class FractalClient {
   public handleWorkerMessage_ = (event: MessageEvent) => {
     const message = event.data as WorkerMessage
     switch (message.type) {
-      case MSG_TYPE_INIT: {
+      case Message.INIT: {
         this.init_(message.canvas)
         break
       }
-      case MSG_TYPE_RESIZE: {
+      case Message.RESIZE: {
         this.updateCanvasSize_(message.width, message.height)
         this.sendClientMessage_(message)
         break
       }
-      case MSG_TYPE_PAN:
-      case MSG_TYPE_ZOOM:
-      case MSG_TYPE_SETTINGS: {
+      case Message.PAN:
+      case Message.ZOOM:
+      case Message.SETTINGS: {
         this.sendClientMessage_(message)
         break
       }

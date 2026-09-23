@@ -55,6 +55,11 @@ const namingConventionsConfig = [
     leadingUnderscore: "forbid",
     trailingUnderscore: "forbid",
   },
+  // Imports
+  {
+    selector: "import",
+    format: ["strictCamelCase", "PascalCase", "UPPER_CASE"],
+  },
   // Types and enums
   {
     selector: "typeLike",
@@ -141,6 +146,7 @@ export default defineConfig(
       "@typescript-eslint/no-unused-vars": unusedVariablesConfig,
       "@typescript-eslint/naming-convention": namingConventionsConfig,
       "mangling/naming-convention": requireMangleUnderscoreConfig,
+      "unicorn/prevent-abbreviations": "off",
     },
   },
 

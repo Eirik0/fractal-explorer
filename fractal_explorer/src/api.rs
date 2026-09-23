@@ -16,9 +16,11 @@ impl From<ImageDimensions> for Size<u32> {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(tag = "fractal", rename_all = "camelCase")]
+#[serde(tag = "fractal")]
 pub enum FractalDescriptor {
+  #[serde(rename = "0")]
   Julia { cx: f64, cy: f64 },
+  #[serde(rename = "1")]
   Mandelbrot,
 }
 
@@ -42,8 +44,8 @@ pub enum ClientMessage {
   Zoom { x: f64, y: f64, delta: f64 },
   #[serde(rename = "3", rename_all = "camelCase")]
   Settings {
-    max_iterations: u32,
     #[serde(flatten)]
     fractal: FractalDescriptor,
+    max_iterations: u32,
   },
 }

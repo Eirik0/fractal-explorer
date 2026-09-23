@@ -1,17 +1,15 @@
-import { type FractalDescriptor, MSG_TYPE_SETTINGS, type WorkerMessage } from "./api"
+import { type FractalDescriptor, type RenderSettings, type WorkerMessage } from "./api"
 import { assert } from "./assert"
-import { createSelectRow, createSliderSettingRows } from "./ui.utilities"
+import * as Fractal from "./fractal.types"
+import * as Message from "./message.types"
+import { createSelectRow, createSliderSettingRows } from "./ui.utils"
 
-const FRACTAL_MANDELBROT = "mandelbrot"
 const LABEL_MANDELBROT = "Mandelbrot"
-const FRACTAL_JULIA = "julia"
 const LABEL_JULIA = "Julia"
 
-type FractalType = typeof FRACTAL_MANDELBROT | typeof FRACTAL_JULIA
-
-const FRACTAL_OPTIONS: [FractalType, string][] = [
-  [FRACTAL_MANDELBROT, LABEL_MANDELBROT],
-  [FRACTAL_JULIA, LABEL_JULIA],
+const FRACTAL_OPTIONS: [Fractal.FractalType, string][] = [
+  [Fractal.MANDELBROT, LABEL_MANDELBROT],
+  [Fractal.JULIA, LABEL_JULIA],
 ]
 
 const preventPropagation = (event: Event) => {
@@ -19,10 +17,10 @@ const preventPropagation = (event: Event) => {
 }
 
 class SettingsController {
-  private fractalSettings_: HTMLDivElement
+  private fractalParams_: HTMLDivElement
 
-  private fractal_: FractalType = FRACTAL_MANDELBROT
-  private maxIterations_ = 100_000
+  private fractal_: Fractal.FractalType = Fractal.MANDELBROT
+  private settings_: RenderSettings = { maxIterations: 100_000 }
   private cx_ = -0.8
   private cy_ = 0.156
 
@@ -30,19 +28,21 @@ class SettingsController {
     const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button")
     const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane")
     const fractalSelector = document.querySelector<HTMLDivElement>("#fractal-selector")
-    const fractalSettings = document.querySelector<HTMLDivElement>("#fractal-settings")
+    const fractalParams = document.querySelector<HTMLDivElement>("#fractal-params")
+    const renderSettings = document.querySelector<HTMLDivElement>("#render-settings")
 
     assert(
-      settingsButton && settingsPane && fractalSelector && fractalSettings,
+      settingsButton && settingsPane && fractalSelector && fractalParams && renderSettings,
       "Required settings elements not found in the DOM",
     )
 
-    this.fractalSettings_ = fractalSettings
-    const selectRow = createSelectRow("Fractal:", FRACTAL_OPTIONS, FRACTAL_MANDELBROT, fractal => {
+    this.fractalParams_ = fractalParams
+    const selectRow = createSelectRow("Fractal:", FRACTAL_OPTIONS, Fractal.MANDELBROT, fractal => {
       this.fractal_ = fractal
       this.handleFractalChange_()
     })
     fractalSelector.append(selectRow)
+    renderSettings.append(...this.createMaxIterationsRows_())
 
     settingsButton.addEventListener("click", () => settingsPane.classList.toggle("hidden"))
     settingsButton.addEventListener("mousedown", preventPropagation)
@@ -54,19 +54,19 @@ class SettingsController {
   }
 
   private handleFractalChange_() {
-    this.buildFractalSettings_()
+    this.buildFractalParams_()
     this.sendSettings_()
   }
 
-  private buildFractalSettings_() {
-    this.fractalSettings_.innerHTML = ""
+  private buildFractalParams_() {
+    this.fractalParams_.innerHTML = ""
 
     switch (this.fractal_) {
-      case FRACTAL_MANDELBROT: {
+      case Fractal.MANDELBROT: {
         this.buildMandelbrotSettings_()
         break
       }
-      case FRACTAL_JULIA: {
+      case Fractal.JULIA: {
         this.buildJuliaSettings_()
         break
       }
@@ -74,7 +74,7 @@ class SettingsController {
   }
 
   private buildMandelbrotSettings_() {
-    this.fractalSettings_.append(...this.createMaxIterationsRows_())
+    // No Mandelbrot-specific settings for now
   }
 
   private buildJuliaSettings_() {
@@ -88,7 +88,7 @@ class SettingsController {
       this.sendSettings_()
     })
 
-    this.fractalSettings_.append(...cxRows, ...cyRows, ...this.createMaxIterationsRows_())
+    this.fractalParams_.append(...cxRows, ...cyRows)
   }
 
   private createMaxIterationsRows_() {
@@ -97,10 +97,10 @@ class SettingsController {
       "1000",
       "1000000",
       "1000",
-      this.maxIterations_,
+      this.settings_.maxIterations,
       Number.parseInt,
       parsed => {
-        this.maxIterations_ = parsed
+        this.settings_.maxIterations = parsed
         this.sendSettings_()
       },
     )
@@ -110,20 +110,20 @@ class SettingsController {
     let descriptor: FractalDescriptor
 
     switch (this.fractal_) {
-      case FRACTAL_MANDELBROT: {
-        descriptor = { fractal: FRACTAL_MANDELBROT }
+      case Fractal.MANDELBROT: {
+        descriptor = { fractal: Fractal.MANDELBROT }
         break
       }
-      case FRACTAL_JULIA: {
-        descriptor = { fractal: FRACTAL_JULIA, cx: this.cx_, cy: this.cy_ }
+      case Fractal.JULIA: {
+        descriptor = { fractal: Fractal.JULIA, cx: this.cx_, cy: this.cy_ }
         break
       }
     }
 
     const settingsMessage: WorkerMessage = {
-      type: MSG_TYPE_SETTINGS,
-      maxIterations: this.maxIterations_,
+      type: Message.SETTINGS,
       ...descriptor,
+      ...this.settings_,
     }
 
     this.worker_.postMessage(settingsMessage)

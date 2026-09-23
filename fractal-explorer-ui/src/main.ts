@@ -1,5 +1,6 @@
-import { MSG_TYPE_INIT, MSG_TYPE_RESIZE, type WorkerMessage } from "./api"
+import { type WorkerMessage } from "./api"
 import { assert } from "./assert"
+import * as Message from "./message.types"
 import { initializeMouseController } from "./mouse.controller"
 import { initializeSettingsController } from "./settings.controller"
 
@@ -11,12 +12,12 @@ const offscreen = canvas.transferControlToOffscreen()
 
 const worker = new Worker(new URL("client.worker.ts", import.meta.url), { type: "module" })
 
-const initMessage: WorkerMessage = { type: MSG_TYPE_INIT, canvas: offscreen }
+const initMessage: WorkerMessage = { type: Message.INIT, canvas: offscreen }
 worker.postMessage(initMessage, [offscreen])
 
 globalThis.addEventListener("resize", () => {
   const resizeMessage: WorkerMessage = {
-    type: MSG_TYPE_RESIZE,
+    type: Message.RESIZE,
     width: globalThis.innerWidth,
     height: globalThis.innerHeight,
   }

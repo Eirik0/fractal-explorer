@@ -1,4 +1,5 @@
-import { MSG_TYPE_PAN, MSG_TYPE_ZOOM, type WorkerMessage } from "./api"
+import { type WorkerMessage } from "./api"
+import * as Message from "./message.types"
 
 class MouseController {
   private isDragging_ = false
@@ -26,7 +27,7 @@ class MouseController {
     const dy = event.clientY - this.mouseY_
     this.mouseX_ = event.clientX
     this.mouseY_ = event.clientY
-    const panMessage: WorkerMessage = { type: MSG_TYPE_PAN, dx, dy }
+    const panMessage: WorkerMessage = { type: Message.PAN, dx, dy }
     this.worker_.postMessage(panMessage)
   }
 
@@ -36,7 +37,7 @@ class MouseController {
 
   private handleWheel_ = (event: WheelEvent) => {
     event.preventDefault()
-    const zoomMessage: WorkerMessage = { type: MSG_TYPE_ZOOM, x: event.clientX, y: event.clientY, delta: event.deltaY }
+    const zoomMessage: WorkerMessage = { type: Message.ZOOM, x: event.clientX, y: event.clientY, delta: event.deltaY }
     this.worker_.postMessage(zoomMessage)
   }
 }
