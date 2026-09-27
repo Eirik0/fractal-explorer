@@ -4,7 +4,7 @@
   "bracketSpacing": true,
   "experimentalOperatorPosition": "start",
   "proseWrap": "always",
-  "semi": false,
+  "semi": true,
   "singleQuote": false,
   "overrides": [
     {
