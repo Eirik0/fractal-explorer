@@ -2,7 +2,7 @@ import { type FractalDescriptor, type RenderSettings, type WorkerMessage } from 
 import { assert } from "../assert";
 import * as Fractal from "../fractal.types";
 import * as Message from "../message.types";
-import { createSelectRow, createSliderSettingRows } from "../ui.utils";
+import { createSelectRow, createSliderSettingRows } from "./ui.utils";
 
 const LABEL_MANDELBROT = "Mandelbrot";
 const LABEL_JULIA = "Julia";
