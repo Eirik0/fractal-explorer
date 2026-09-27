@@ -42,7 +42,11 @@ body {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: min-content;
+  min-height: min-content;
   padding: 5px;
+  overflow: auto;
+  resize: both;
   border-radius: 6px;
 }
 
