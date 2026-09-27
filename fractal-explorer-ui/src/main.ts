@@ -2,7 +2,7 @@ import { type WorkerMessage } from "./api";
 import { assert } from "./assert";
 import * as Message from "./message.types";
 import { initializeMouseController } from "./mouse.controller";
-import { initializeSettingsController } from "./settings.controller";
+import { initializeSettingsController } from "./settings/controller";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
 assert(canvas, "Canvas element 'fractal-canvas' not found");
