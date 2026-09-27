@@ -14,6 +14,7 @@ class FractalClient {
   private state_: ClientState | undefined = undefined
   // Queue to hold messages sent from the main thread while the WebSocket is still connecting
   private messageQueue_: ClientMessage[] = []
+  private frameRequested_ = false
 
   public handleWorkerMessage_ = (event: MessageEvent) => {
     const message = event.data as WorkerMessage
@@ -73,10 +74,15 @@ class FractalClient {
     assert(this.state_, "onSocketMessage_ called before initialization")
     const incomingImageBuffer = new Uint32Array(event.data as ArrayBuffer)
     // TODO: handle mismatched image sizes
-    if (incomingImageBuffer.length === this.state_.buffer_.length) {
-      this.state_.buffer_.set(incomingImageBuffer)
+    if (incomingImageBuffer.length !== this.state_.buffer_.length) return
+    this.state_.buffer_.set(incomingImageBuffer)
+    if (this.frameRequested_) return
+    this.frameRequested_ = true
+    globalThis.requestAnimationFrame(() => {
+      assert(this.state_, "requestAnimationFrame callback called before initialization")
       this.state_.canvasContext_.putImageData(this.state_.imageData_, 0, 0)
-    }
+      this.frameRequested_ = false
+    })
   }
 
   private updateCanvasSize_(width: number, height: number) {
