@@ -1,4 +1,4 @@
-import { defineConfig } from "vite"
+import { defineConfig } from "vite";
 
 // TODO: consider html minification - vite-plugin-html-minifier-terser?
 export default defineConfig({
@@ -54,4 +54,4 @@ export default defineConfig({
       },
     },
   },
-})
+});

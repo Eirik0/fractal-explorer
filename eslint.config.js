@@ -1,13 +1,13 @@
-import eslintJs from "@eslint/js"
-import { defineConfig } from "eslint/config"
-import eslintConfigPrettier from "eslint-config-prettier"
-import simpleImportSort from "eslint-plugin-simple-import-sort"
-import eslintPluginUnicorn from "eslint-plugin-unicorn"
-import globals from "globals"
-import tseslint from "typescript-eslint"
+import eslintJs from "@eslint/js";
+import { defineConfig } from "eslint/config";
+import eslintConfigPrettier from "eslint-config-prettier";
+import simpleImportSort from "eslint-plugin-simple-import-sort";
+import eslintPluginUnicorn from "eslint-plugin-unicorn";
+import globals from "globals";
+import tseslint from "typescript-eslint";
 
 // Unused variables are allowed when prefixed with an underscore. This matches the behavior of the TypeScript compiler (tsc).
-const UNUSED_IGNORE_PATTERN = "^_"
+const UNUSED_IGNORE_PATTERN = "^_";
 const unusedVariablesConfig = [
   "warn",
   {
@@ -20,13 +20,13 @@ const unusedVariablesConfig = [
     ignoreRestSiblings: true,
     reportUsedIgnorePattern: true,
   },
-]
+];
 
 // Naming conventions are optimized for property mangling. A trailing underscore is required generally, but is prohibited for API definitions.
-const classAndTypeMembers = ["classProperty", "classMethod", "typeProperty", "typeMethod", "parameterProperty", "accessor"]
-const objectLiteralMembers = ["objectLiteralProperty", "objectLiteralMethod"]
+const classAndTypeMembers = ["classProperty", "classMethod", "typeProperty", "typeMethod", "parameterProperty", "accessor"];
+const objectLiteralMembers = ["objectLiteralProperty", "objectLiteralMethod"];
 // eslint-disable-next-line unicorn/no-null -- undefined doesn't work to clear the format
-const NO_FORMAT = null
+const NO_FORMAT = null;
 
 const createTrailingUnderscoreConfig = requireOrForbid => [
   "error",
@@ -41,10 +41,10 @@ const createTrailingUnderscoreConfig = requireOrForbid => [
     modifiers: ["requiresQuotes"],
     format: NO_FORMAT,
   },
-]
+];
 
-const requireMangleUnderscoreConfig = createTrailingUnderscoreConfig("require")
-const forbidApiUnderscoreConfig = createTrailingUnderscoreConfig("forbid")
+const requireMangleUnderscoreConfig = createTrailingUnderscoreConfig("require");
+const forbidApiUnderscoreConfig = createTrailingUnderscoreConfig("forbid");
 
 const namingConventionsConfig = [
   "warn",
@@ -106,7 +106,7 @@ const namingConventionsConfig = [
     modifiers: ["requiresQuotes"],
     format: NO_FORMAT,
   },
-]
+];
 
 export default defineConfig(
   // Ignore patterns
@@ -177,4 +177,4 @@ export default defineConfig(
 
   // Prettier
   eslintConfigPrettier,
-)
+);
