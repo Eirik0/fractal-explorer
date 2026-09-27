@@ -18,7 +18,7 @@
     // python
     "charliermarsh.ruff",
     "ms-python.python",
-    "ms-python.vscode-pylance",
+    "detachhead.basedpyright",
     // rust
     "dustypomerleau.rust-syntax",
     "rust-lang.rust-analyzer",
