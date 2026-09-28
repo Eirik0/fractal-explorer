@@ -9,6 +9,7 @@ import time
 import webbrowser
 from collections.abc import Callable
 
+from tools.launcher import ansi_enabler
 from tools.launcher import processes
 
 
@@ -36,6 +37,8 @@ class Launcher:
     # Configure logging
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     logger = logging.getLogger(__name__)
+
+    ansi_enabler.enable_on_win32()
 
     # Begin
     server_processes: list[subprocess.Popen[str]] = []
