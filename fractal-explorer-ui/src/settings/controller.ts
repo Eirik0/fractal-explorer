@@ -1,5 +1,6 @@
 import { assert } from "../assert";
 import { FractalTabSettings } from "./fractal.tab";
+import { GeneralTabSettings } from "./general.tab";
 import { initializeTabs } from "./ui.utils";
 
 const preventPropagation = (event: Event) => {
@@ -14,11 +15,11 @@ export function initializeSettingsController(worker: Worker) {
 
   settingsButton.addEventListener("click", () => settingsPane.classList.toggle("hidden"));
   settingsButton.addEventListener("mousedown", preventPropagation);
-
   settingsPane.addEventListener("mousedown", preventPropagation);
   settingsPane.addEventListener("wheel", preventPropagation, { passive: false });
 
   initializeTabs(settingsPane);
 
+  new GeneralTabSettings();
   new FractalTabSettings(worker);
 }

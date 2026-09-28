@@ -110,6 +110,19 @@ export function createSliderSettingRows(
   return [row1, row2];
 }
 
+export function createColorSettingRow(labelText: string, value: string, onChange: (value: string) => void): HTMLDivElement {
+  const input = document.createElement("input");
+  input.classList.add("ui-interactive");
+  input.type = "color";
+  input.value = value;
+
+  input.addEventListener("input", () => {
+    onChange(input.value);
+  });
+
+  return createRow(createLabel(labelText), input);
+}
+
 class Tab {
   constructor(
     private readonly button_: HTMLButtonElement,

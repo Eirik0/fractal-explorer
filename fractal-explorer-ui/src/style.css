@@ -1,6 +1,7 @@
 :root {
   --color-bg-base: rgb(30 30 30);
-  --color-bg: color-mix(in srgb, var(--color-bg-base) 40%, transparent);
+  --color-bg-opacity: 40%;
+  --color-bg: color-mix(in srgb, var(--color-bg-base) var(--color-bg-opacity), transparent);
   --color-fg: white;
   --color-border: #555;
   --thumb-size: 14px;
