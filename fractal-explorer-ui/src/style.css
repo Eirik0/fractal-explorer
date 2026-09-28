@@ -179,3 +179,13 @@ input[type="range"].ui-interactive::-webkit-slider-thumb:hover {
 input[type="range"].ui-interactive::-moz-range-thumb:hover {
   background: var(--color-fg);
 }
+
+/* Tabs */
+.tabs-header {
+  display: flex;
+  gap: 5px;
+}
+
+.tab-button.active {
+  background: var(--color-border);
+}

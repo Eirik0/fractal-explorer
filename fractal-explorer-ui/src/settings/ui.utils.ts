@@ -1,3 +1,5 @@
+import { assert } from "../assert";
+
 export function createRow(...children: (Node | string)[]): HTMLDivElement {
   const row = document.createElement("div");
   row.classList.add("setting-row");
@@ -106,4 +108,40 @@ export function createSliderSettingRows(
   const row1 = createRow(createLabel(labelText), valueInput);
   const row2 = createRow(slider);
   return [row1, row2];
+}
+
+class Tab {
+  constructor(
+    private readonly button_: HTMLButtonElement,
+    private readonly content_: HTMLElement,
+  ) {}
+
+  addSelectionListener_(allTabs: Tab[]) {
+    this.button_.addEventListener("click", () => {
+      for (const tab of allTabs) {
+        tab.setActive_(tab === this);
+      }
+    });
+  }
+
+  setActive_(active: boolean) {
+    this.button_.classList.toggle("active", active);
+    this.content_.classList.toggle("hidden", !active);
+  }
+}
+
+export function initializeTabs(container: HTMLElement) {
+  const tabButtons = container.querySelectorAll<HTMLButtonElement>(".tab-button");
+
+  const tabs = [...tabButtons].map(button => {
+    const tabSelector = button.dataset["tabTarget"];
+    assert(tabSelector, "Tab button must have a data-tab-target attribute");
+    const tabContent = container.querySelector<HTMLElement>(tabSelector);
+    assert(tabContent, `Content for tab ${tabSelector} not found`);
+    return new Tab(button, tabContent);
+  });
+
+  for (const tab of tabs) {
+    tab.addSelectionListener_(tabs);
+  }
 }

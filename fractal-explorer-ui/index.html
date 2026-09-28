@@ -12,12 +12,25 @@
       <canvas id="fractal-canvas"></canvas>
       <button class="ui-panel ui-interactive" id="settings-button" type="button">⚙</button>
       <div class="ui-panel hidden" id="settings-pane">
-        <div class="settings-group">
-          <div id="fractal-selector"></div>
-          <div id="fractal-params"></div>
+        <div class="tabs-header">
+          <button class="tab-button ui-interactive" type="button" data-tab-target="#ui-tab">UI</button>
+          <button class="tab-button ui-interactive active" type="button" data-tab-target="#fractal-tab">Fractal</button>
+          <button class="tab-button ui-interactive" type="button" data-tab-target="#colors-tab">Colors</button>
         </div>
-        <div class="settings-group">
-          <div id="render-settings"></div>
+        <div class="tab-content hidden" id="ui-tab">
+          <div class="settings-group"></div>
+        </div>
+        <div class="tab-content" id="fractal-tab">
+          <div class="settings-group">
+            <div id="fractal-selector"></div>
+            <div id="fractal-params"></div>
+          </div>
+          <div class="settings-group">
+            <div id="render-settings"></div>
+          </div>
+        </div>
+        <div class="tab-content hidden" id="colors-tab">
+          <div class="settings-group"></div>
         </div>
       </div>
     </main>
