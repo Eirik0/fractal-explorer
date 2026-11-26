@@ -11,8 +11,10 @@ mod render;
 mod safe_image;
 mod thread_worker;
 
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::Duration;
 
 use axum::Router;
@@ -25,7 +27,7 @@ use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 use rust_embed::RustEmbed;
 
-use self::api::{ClientMessage, ImageDimensions};
+use self::api::{ClientMessage, ImageDimensions, ServerInit};
 use self::render::RenderHandle;
 use crate::cartesian_space::{Point, Size};
 
@@ -37,12 +39,15 @@ struct Assets;
 
 struct AppState {
   renderer: RenderHandle,
+  max_threads: usize,
   is_streaming: AtomicBool,
 }
 
 #[tokio::main]
 async fn main() {
-  let app_state = Arc::new(AppState { renderer: RenderHandle::new(), is_streaming: AtomicBool::new(false) });
+  let max_threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+  let app_state =
+    Arc::new(AppState { renderer: RenderHandle::new(max_threads), max_threads, is_streaming: AtomicBool::new(false) });
 
   let app = Router::new().route("/ws/stream_fractal", get(ws_handler)).fallback(static_handler).with_state(app_state);
 
@@ -73,9 +78,18 @@ async fn ws_handler(
 }
 
 async fn stream_fractal(socket: WebSocket, app_state: &AppState, dimensions: ImageDimensions) {
-  let (sender, receiver) = socket.split();
+  let (mut sender, receiver) = socket.split();
+
+  let max_threads = app_state.max_threads;
+  let init_json = serde_json::to_string(&ServerInit { max_threads }).expect("failed to serialize server init message");
+  if let Err(e) = sender.send(Message::Text(init_json.into())).await {
+    eprintln!("Error sending init message: {e}");
+    app_state.is_streaming.store(false, Ordering::SeqCst);
+    return;
+  }
 
   println!("Beginning rendering ...");
+  app_state.renderer.set_thread_count(max_threads);
   app_state.renderer.set_size(dimensions.into());
 
   tokio::select! {
@@ -108,6 +122,7 @@ fn handle_client_message(app_state: &AppState, client_message: ClientMessage) {
     ClientMessage::FractalSettings { fractal } => app_state.renderer.set_fractal_settings(fractal.into()),
     ClientMessage::RenderSettings { max_iterations } => app_state.renderer.set_render_settings(max_iterations),
     ClientMessage::ColorSettings { palette } => app_state.renderer.set_color_settings(palette.into()),
+    ClientMessage::ThreadSettings { thread_count } => app_state.renderer.set_thread_count(thread_count),
   }
 }
 

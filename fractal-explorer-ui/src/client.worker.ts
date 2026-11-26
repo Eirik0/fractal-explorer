@@ -1,4 +1,4 @@
-import { type ClientMessage, type WorkerMessage } from "./api";
+import { type ClientMessage, type ServerInit, type WorkerMessage } from "./api";
 import { assert } from "./assert";
 import * as Message from "./message.types";
 
@@ -32,7 +32,8 @@ class FractalClient {
       case Message.ZOOM:
       case Message.FRACTAL_SETTINGS:
       case Message.RENDER_SETTINGS:
-      case Message.COLOR_SETTINGS: {
+      case Message.COLOR_SETTINGS:
+      case Message.THREAD_SETTINGS: {
         this.sendClientMessage_(message);
         break;
       }
@@ -73,6 +74,11 @@ class FractalClient {
   }
 
   private onSocketMessage_(event: MessageEvent) {
+    if (typeof event.data === "string") {
+      const message = JSON.parse(event.data) as ServerInit;
+      self.postMessage(message);
+      return;
+    }
     assert(this.state_, "onSocketMessage_ called before initialization");
     const incomingImageBuffer = new Uint32Array(event.data as ArrayBuffer);
     // TODO: handle mismatched image sizes

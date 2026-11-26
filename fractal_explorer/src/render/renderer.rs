@@ -11,8 +11,6 @@ use crate::palette::Palette;
 use crate::safe_image::SafeImage;
 use crate::thread_worker::{CompletionHandler, ThreadWorker};
 
-const WORKER_COUNT: usize = 32;
-
 pub const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
 
@@ -24,6 +22,7 @@ pub enum Command {
   SetFractalSettings { fractal: Fractal },
   SetRenderSettings { max_iterations: u32 },
   SetColorSettings { palette: Palette },
+  SetThreadCount { thread_count: usize },
 }
 
 #[derive(Debug)]
@@ -42,6 +41,8 @@ pub struct Renderer {
   fractal: Fractal,
   max_iterations: u32,
   palette: Arc<Palette>,
+  max_threads: usize,
+  thread_count: usize,
   image: Arc<Mutex<Arc<SafeImage>>>,
   cartesian_space: CartesianSpace,
   receiver: mpsc::Receiver<Message>,
@@ -50,10 +51,16 @@ pub struct Renderer {
 }
 
 impl Renderer {
-  pub fn new(image: Arc<Mutex<Arc<SafeImage>>>, sender: &mpsc::Sender<Message>, receiver: mpsc::Receiver<Message>) -> Self {
-    let mut available_workers = Vec::with_capacity(WORKER_COUNT);
+  pub fn new(
+    max_threads: usize,
+    image: Arc<Mutex<Arc<SafeImage>>>,
+    sender: &mpsc::Sender<Message>,
+    receiver: mpsc::Receiver<Message>,
+  ) -> Self {
+    let max_threads = max_threads.max(1);
+    let mut available_workers = Vec::with_capacity(max_threads);
 
-    for i in 0..WORKER_COUNT {
+    for i in 0..max_threads {
       let completion_handler = WorkerCompletionHandler { sender: sender.clone() };
       let worker = ThreadWorker::spawn(i, completion_handler).expect("failed to spawn ThreadWorker");
       available_workers.push(worker);
@@ -65,6 +72,8 @@ impl Renderer {
       fractal: Fractal::Mandelbrot,
       max_iterations: 100_000,
       palette: Arc::new(Palette::default()),
+      max_threads,
+      thread_count: max_threads,
       image,
       cartesian_space,
       receiver,
@@ -89,6 +98,7 @@ impl Renderer {
         self.start_worker(&worker, *left_work);
 
         if let Some(right_work) = right_work
+          && self.active_tasks.len() < self.thread_count
           && let Some(other_worker) = self.available_workers.pop()
         {
           self.start_worker(&other_worker, *right_work);
@@ -97,7 +107,9 @@ impl Renderer {
       RenderResult::Complete => {
         let _ = self.active_tasks.remove(&worker.id());
         self.available_workers.push(worker);
-        self.interrupt_slowest_task();
+        if self.active_tasks.len() < self.thread_count {
+          self.interrupt_slowest_task();
+        }
       }
       RenderResult::Cancelled => unreachable!("Cancelled results only occur in wait_for_workers"),
     }
@@ -150,13 +162,16 @@ impl Renderer {
       Command::SetFractalSettings { fractal } => self.fractal = fractal,
       Command::SetRenderSettings { max_iterations } => self.max_iterations = max_iterations,
       Command::SetColorSettings { palette } => self.palette = Arc::new(palette),
+      Command::SetThreadCount { thread_count } => {
+        self.thread_count = thread_count.clamp(1, self.max_threads);
+      }
     }
   }
 
   /// Blocks until all workers are available, collecting any other messages received in the meantime.
   fn wait_for_workers(&mut self) -> Vec<Message> {
     let mut messages = Vec::new();
-    while self.available_workers.len() < WORKER_COUNT {
+    while self.available_workers.len() < self.max_threads {
       let message = self.receiver.recv().expect("failed to receive message");
       match message {
         Message::WorkerAvailable { worker, result: _ } => self.available_workers.push(worker),
@@ -176,10 +191,13 @@ impl Renderer {
   fn render(&mut self) {
     let mut sub_images = vec![self.image.lock().expect("failed to lock image buffer").as_view()];
 
-    // Keep splitting the largest image until there is an image for each worker.
-    while sub_images.len() < WORKER_COUNT {
+    // Keep splitting the largest image until there is an image for each active thread.
+    while sub_images.len() < self.thread_count {
       let (index, _) =
         sub_images.iter().enumerate().max_by_key(|(_, img)| img.bounds().size.area()).expect("images vector is empty");
+      if sub_images[index].bounds().size.area() <= 1 {
+        break;
+      }
       let image = sub_images.remove(index);
       let (left, right) = if image.is_landscape() { image.split_vertically() } else { image.split_horizontally() };
       sub_images.push(left);
@@ -187,7 +205,8 @@ impl Renderer {
     }
 
     // Collect workers and sub_images first to release the mutable borrow on self.available_workers
-    let workers_and_images: Vec<_> = self.available_workers.drain(..).zip(sub_images).collect();
+    let worker_start = self.available_workers.len() - sub_images.len();
+    let workers_and_images: Vec<_> = self.available_workers.drain(worker_start..).zip(sub_images).collect();
 
     for (worker, sub_image) in workers_and_images {
       let work = RenderWork::new(sub_image, Point::new(0, 0), 0);
@@ -225,5 +244,29 @@ impl CompletionHandler<RenderTask> for WorkerCompletionHandler {
       .sender
       .send(Message::WorkerAvailable { worker: worker.clone(), result })
       .expect("failed to send worker available message");
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_thread_count_clamping() {
+    let (sender, receiver) = mpsc::channel();
+    let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(Size::new(8, 8)))));
+    let mut renderer = Renderer::new(4, image, &sender, receiver);
+
+    assert_eq!(renderer.max_threads, 4);
+    assert_eq!(renderer.thread_count, 4);
+
+    renderer.apply_command(Command::SetThreadCount { thread_count: 2 });
+    assert_eq!(renderer.thread_count, 2);
+
+    renderer.apply_command(Command::SetThreadCount { thread_count: 0 });
+    assert_eq!(renderer.thread_count, 1);
+
+    renderer.apply_command(Command::SetThreadCount { thread_count: 99 });
+    assert_eq!(renderer.thread_count, 4);
   }
 }

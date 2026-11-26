@@ -21,7 +21,7 @@ export function initializeSettingsController(worker: Worker) {
 
   initializeTabs(settingsPane);
 
-  new GeneralTabSettings();
+  new GeneralTabSettings(worker);
   new FractalTabSettings(worker);
   new ColorTabSettings(worker);
 }

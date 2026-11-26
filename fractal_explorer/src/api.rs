@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::cartesian_space::{Point, Size};
 use crate::fractals::{self, Fractal};
@@ -73,6 +73,14 @@ pub enum ClientMessage {
   RenderSettings { max_iterations: u32 },
   #[serde(rename = "5", rename_all = "camelCase")]
   ColorSettings { palette: Vec<ColorStep> },
+  #[serde(rename = "6", rename_all = "camelCase")]
+  ThreadSettings { thread_count: usize },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInit {
+  pub max_threads: usize,
 }
 
 #[cfg(test)]
@@ -94,5 +102,15 @@ mod tests {
     let colors: ClientMessage =
       serde_json::from_str(r#"{"type":"5","palette":[{"r":0,"g":128,"b":255,"steps":256}]}"#).expect("valid color json");
     assert!(matches!(colors, ClientMessage::ColorSettings { ref palette } if palette.len() == 1 && palette[0].steps == 256));
+
+    let threads: ClientMessage = serde_json::from_str(r#"{"type":"6","threadCount":16}"#).expect("valid thread json");
+    assert!(matches!(threads, ClientMessage::ThreadSettings { thread_count: 16 }));
+  }
+
+  #[test]
+  fn test_serialize_server_init() {
+    let init = ServerInit { max_threads: 32 };
+    let serialized = serde_json::to_string(&init).expect("valid server init json");
+    assert_eq!(serialized, r#"{"maxThreads":32}"#);
   }
 }

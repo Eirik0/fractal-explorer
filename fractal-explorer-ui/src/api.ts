@@ -45,7 +45,12 @@ export interface ColorSettings {
   palette: ColorStep[];
 }
 
-export type ClientMessage = Resize | Pan | Zoom | FractalSettings | RenderSettings | ColorSettings;
+export interface ThreadSettings {
+  type: typeof Message.THREAD_SETTINGS;
+  threadCount: number;
+}
+
+export type ClientMessage = Resize | Pan | Zoom | FractalSettings | RenderSettings | ColorSettings | ThreadSettings;
 
 export interface Init {
   type: typeof Message.INIT;
@@ -53,3 +58,7 @@ export interface Init {
 }
 
 export type WorkerMessage = Init | ClientMessage;
+
+export interface ServerInit {
+  maxThreads: number;
+}
