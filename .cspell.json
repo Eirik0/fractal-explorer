@@ -50,6 +50,22 @@
     {
       "filename": ".htmlhintrc",
       "languageId": "html"
+    },
+    {
+      "filename": ".vscode/*.json",
+      /* cSpell:disable */
+      "words": [
+        "basedpyright",
+        "charliermarsh",
+        "clippy",
+        "davidanson",
+        "dbaeumer",
+        "detachhead",
+        "dustypomerleau",
+        "esbenp",
+        "tamasfe"
+      ]
+      /* cSpell:enable */
     }
   ],
   /* cSpell:disable */

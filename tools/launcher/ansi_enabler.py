@@ -3,6 +3,7 @@
 import ctypes
 import sys
 
+
 STD_OUTPUT_HANDLE = -11
 ENABLE_VIRTUAL_TERMINAL_PROCESSING = 4
 

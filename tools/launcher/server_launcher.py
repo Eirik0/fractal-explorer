@@ -9,8 +9,7 @@ import time
 import webbrowser
 from collections.abc import Callable
 
-from tools.launcher import ansi_enabler
-from tools.launcher import processes
+from tools.launcher import ansi_enabler, processes
 
 
 @dataclasses.dataclass(frozen=True)
