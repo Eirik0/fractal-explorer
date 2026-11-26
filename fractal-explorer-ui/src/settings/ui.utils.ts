@@ -1,5 +1,13 @@
 import { assert } from "../assert";
 
+function channelToHex(channel: number): string {
+  return channel.toString(16).padStart(2, "0");
+}
+
+export function rgbToHex(r: number, g: number, b: number): string {
+  return `#${channelToHex(r)}${channelToHex(g)}${channelToHex(b)}`;
+}
+
 export function hexToRgb(hex: string): [number, number, number] {
   const r = Number.parseInt(hex.slice(1, 3), 16);
   const g = Number.parseInt(hex.slice(3, 5), 16);

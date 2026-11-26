@@ -1,5 +1,11 @@
 const MAX_STEPS_PER_COLOR: u32 = 100_000;
-const DEFAULT_STEPS: u32 = 256;
+const DEFAULT_COLOR_STEPS: [ColorStep; 5] = [
+  ColorStep { color: Rgb::new(0, 7, 100), steps: 32 },
+  ColorStep { color: Rgb::new(32, 107, 203), steps: 48 },
+  ColorStep { color: Rgb::new(237, 255, 255), steps: 64 },
+  ColorStep { color: Rgb::new(255, 170, 0), steps: 48 },
+  ColorStep { color: Rgb::new(120, 14, 72), steps: 64 },
+];
 
 /// A simple RGB color.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,10 +54,7 @@ pub struct Palette {
 
 impl Default for Palette {
   fn default() -> Self {
-    Self::new(&[
-      ColorStep { color: Rgb::new(0, 0, 0), steps: DEFAULT_STEPS },
-      ColorStep { color: Rgb::new(255, 255, 255), steps: DEFAULT_STEPS },
-    ])
+    Self::new(&DEFAULT_COLOR_STEPS)
   }
 }
 
@@ -124,6 +127,13 @@ mod tests {
     assert_eq!(palette.get_color(3, 10), Rgb::new(100, 50, 0));
     assert_eq!(palette.get_color(4, 10), Rgb::new(0, 0, 0));
     assert_eq!(palette.get_color(10, 10), Rgb::new(0, 0, 0));
+  }
+
+  #[test]
+  fn test_default_palette() {
+    let palette = Palette::default();
+    assert_eq!(palette.colors.len(), 256);
+    assert_eq!(palette.get_color(0, 1_000), Rgb::new(0, 7, 100));
   }
 
   #[test]

@@ -8,12 +8,27 @@ import {
   createSliderSettingRows,
   createSwatchButton,
   hexToRgb,
+  rgbToHex,
 } from "./ui.utils";
 
-const DEFAULT_STEPS = 256;
-const INITIAL_START_COLOR = "#000000";
-const INITIAL_END_COLOR = "#ffffff";
-const DEFAULT_ADDED_COLOR = "#ff0000";
+const MIN_RANDOM_STEPS = 16;
+const MAX_RANDOM_STEPS = 256;
+
+const INITIAL_COLOR_STOPS: [string, number][] = [
+  [rgbToHex(0, 7, 100), 32],
+  [rgbToHex(32, 107, 203), 48],
+  [rgbToHex(237, 255, 255), 64],
+  [rgbToHex(255, 170, 0), 48],
+  [rgbToHex(120, 14, 72), 64],
+];
+
+function randomInt(min: number, max: number): number {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function randomColor(): string {
+  return rgbToHex(randomInt(0, 255), randomInt(0, 255), randomInt(0, 255));
+}
 
 class ColorStop {
   public readonly swatch_: HTMLButtonElement;
@@ -80,16 +95,17 @@ export class ColorTabSettings {
     this.swatchesContainer_ = createDiv("color-swatches");
 
     const addButton = createButton("Add Color", () => {
-      const stop = this.createStop_(DEFAULT_ADDED_COLOR, DEFAULT_STEPS);
+      const stop = this.createStop_(randomColor(), randomInt(MIN_RANDOM_STEPS, MAX_RANDOM_STEPS));
       this.selectStop_(stop);
       this.handlePaletteChange_();
     });
 
     paletteOverview.append(this.previewBar_, this.swatchesContainer_, addButton);
 
-    const firstStop = this.createStop_(INITIAL_START_COLOR, DEFAULT_STEPS);
-    this.createStop_(INITIAL_END_COLOR, DEFAULT_STEPS);
-    this.selectStop_(firstStop);
+    for (const [color, steps] of INITIAL_COLOR_STOPS) {
+      this.createStop_(color, steps);
+    }
+    this.selectStop_(this.stops_[0]);
     this.handlePaletteChange_();
   }
 
