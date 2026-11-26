@@ -7,22 +7,17 @@ export function hexToRgb(hex: string): [number, number, number] {
   return [r, g, b];
 }
 
-export function createGroup(...children: (Node | string)[]): HTMLDivElement {
-  const group = document.createElement("div");
-  group.classList.add("settings-group");
+export function createDiv(className: string, ...children: (Node | string)[]): HTMLDivElement {
+  const div = document.createElement("div");
+  div.classList.add(className);
   if (children.length > 0) {
-    group.append(...children);
+    div.append(...children);
   }
-  return group;
+  return div;
 }
 
 export function createRow(...children: (Node | string)[]): HTMLDivElement {
-  const row = document.createElement("div");
-  row.classList.add("setting-row");
-  if (children.length > 0) {
-    row.append(...children);
-  }
-  return row;
+  return createDiv("setting-row", ...children);
 }
 
 export function createButton(text: string, onClick: () => void): HTMLButtonElement {
@@ -30,6 +25,14 @@ export function createButton(text: string, onClick: () => void): HTMLButtonEleme
   button.classList.add("ui-interactive");
   button.type = "button";
   button.textContent = text;
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+export function createSwatchButton(onClick: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.classList.add("color-swatch");
+  button.type = "button";
   button.addEventListener("click", onClick);
   return button;
 }

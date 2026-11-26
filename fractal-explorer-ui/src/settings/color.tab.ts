@@ -1,7 +1,14 @@
 import { type ColorStep, type WorkerMessage } from "../api";
 import { assert } from "../assert";
 import * as Message from "../message.types";
-import { createButton, createColorSettingRow, createGroup, createSliderSettingRows, hexToRgb } from "./ui.utils";
+import {
+  createButton,
+  createColorSettingRow,
+  createDiv,
+  createSliderSettingRows,
+  createSwatchButton,
+  hexToRgb,
+} from "./ui.utils";
 
 const DEFAULT_STEPS = 256;
 const INITIAL_START_COLOR = "#000000";
@@ -9,82 +16,165 @@ const INITIAL_END_COLOR = "#ffffff";
 const DEFAULT_ADDED_COLOR = "#ff0000";
 
 class ColorStop {
-  public readonly element_: HTMLDivElement;
+  public readonly swatch_: HTMLButtonElement;
 
   constructor(
     private color_: string,
     private steps_: number,
-    onUpdate: () => void,
-    onRemove: (stop: ColorStop) => void,
+    onSelect: (stop: ColorStop) => void,
   ) {
-    const colorRow = createColorSettingRow("Color:", this.color_, value => {
-      this.color_ = value;
-      onUpdate();
+    this.swatch_ = createSwatchButton(() => {
+      onSelect(this);
     });
+    this.updateSwatch_();
+  }
 
-    const stepRows = createSliderSettingRows("Steps:", "1", "1000", "1", this.steps_, Number.parseInt, parsed => {
-      if (parsed < 1) return;
-      this.steps_ = parsed;
-      onUpdate();
-    });
+  public getColor_(): string {
+    return this.color_;
+  }
 
-    const removeButton = createButton("Remove", () => {
-      onRemove(this);
-    });
+  public setColor_(color: string) {
+    this.color_ = color;
+    this.updateSwatch_();
+  }
 
-    this.element_ = createGroup(colorRow, ...stepRows, removeButton);
+  public getSteps_(): number {
+    return this.steps_;
+  }
+
+  public setSteps_(steps: number) {
+    this.steps_ = steps;
+    this.updateSwatch_();
+  }
+
+  public setActive_(active: boolean) {
+    this.swatch_.classList.toggle("active", active);
   }
 
   public toColorStep_(): ColorStep {
     const [r, g, b] = hexToRgb(this.color_);
     return { r, g, b, steps: this.steps_ };
   }
+
+  private updateSwatch_() {
+    this.swatch_.style.backgroundColor = this.color_;
+    this.swatch_.title = `${this.color_} (${this.steps_.toString()} steps)`;
+  }
 }
 
 export class ColorTabSettings {
-  private readonly colorList_: HTMLDivElement;
+  private readonly previewBar_: HTMLDivElement;
+  private readonly swatchesContainer_: HTMLDivElement;
+  private readonly colorEditor_: HTMLDivElement;
   private readonly stops_: ColorStop[] = [];
+  private selectedStop_: ColorStop | undefined = undefined;
 
   constructor(private readonly worker_: Worker) {
-    const colorList = document.querySelector<HTMLDivElement>("#color-list");
-    const colorControls = document.querySelector<HTMLDivElement>("#color-controls");
+    const paletteOverview = document.querySelector<HTMLDivElement>("#palette-overview");
+    const colorEditor = document.querySelector<HTMLDivElement>("#color-editor");
 
-    assert(colorList && colorControls, "Required color settings elements not found in the DOM");
+    assert(paletteOverview && colorEditor, "Required color settings elements not found in the DOM");
 
-    this.colorList_ = colorList;
+    this.colorEditor_ = colorEditor;
+    this.previewBar_ = createDiv("palette-preview");
+    this.swatchesContainer_ = createDiv("color-swatches");
 
     const addButton = createButton("Add Color", () => {
-      this.addStop_(DEFAULT_ADDED_COLOR, DEFAULT_STEPS);
-      this.sendColorSettings_();
+      const stop = this.createStop_(DEFAULT_ADDED_COLOR, DEFAULT_STEPS);
+      this.selectStop_(stop);
+      this.handlePaletteChange_();
     });
-    colorControls.append(addButton);
 
-    this.addStop_(INITIAL_START_COLOR, DEFAULT_STEPS);
-    this.addStop_(INITIAL_END_COLOR, DEFAULT_STEPS);
-    this.sendColorSettings_();
+    paletteOverview.append(this.previewBar_, this.swatchesContainer_, addButton);
+
+    const firstStop = this.createStop_(INITIAL_START_COLOR, DEFAULT_STEPS);
+    this.createStop_(INITIAL_END_COLOR, DEFAULT_STEPS);
+    this.selectStop_(firstStop);
+    this.handlePaletteChange_();
   }
 
-  private addStop_(color: string, steps: number) {
-    const stop = new ColorStop(
-      color,
-      steps,
-      () => {
-        this.sendColorSettings_();
-      },
-      removed => {
-        this.removeStop_(removed);
-      },
-    );
+  private createStop_(color: string, steps: number): ColorStop {
+    const stop = new ColorStop(color, steps, selected => {
+      this.selectStop_(selected);
+    });
     this.stops_.push(stop);
-    this.colorList_.append(stop.element_);
+    this.swatchesContainer_.append(stop.swatch_);
+    return stop;
+  }
+
+  private selectStop_(stop: ColorStop | undefined) {
+    this.selectedStop_ = stop;
+    for (const candidate of this.stops_) {
+      candidate.setActive_(candidate === stop);
+    }
+    this.buildColorEditor_();
   }
 
   private removeStop_(stop: ColorStop) {
     const index = this.stops_.indexOf(stop);
     if (index === -1) return;
     this.stops_.splice(index, 1);
-    stop.element_.remove();
+    stop.swatch_.remove();
+
+    const nextStop = this.stops_[Math.min(index, this.stops_.length - 1)];
+    this.selectStop_(nextStop);
+    this.handlePaletteChange_();
+  }
+
+  private buildColorEditor_() {
+    this.colorEditor_.innerHTML = "";
+    const stop = this.selectedStop_;
+    this.colorEditor_.classList.toggle("hidden", !stop);
+    if (!stop) return;
+
+    const colorRow = createColorSettingRow("Color:", stop.getColor_(), value => {
+      stop.setColor_(value);
+      this.handlePaletteChange_();
+    });
+
+    const stepRows = createSliderSettingRows("Steps:", "1", "1000", "1", stop.getSteps_(), Number.parseInt, parsed => {
+      if (parsed < 1) return;
+      stop.setSteps_(parsed);
+      this.handlePaletteChange_();
+    });
+
+    const removeButton = createButton("Remove Color", () => {
+      this.removeStop_(stop);
+    });
+
+    this.colorEditor_.append(colorRow, ...stepRows, removeButton);
+  }
+
+  private handlePaletteChange_() {
+    this.updatePreview_();
     this.sendColorSettings_();
+  }
+
+  private updatePreview_() {
+    const firstStop = this.stops_[0];
+    if (!firstStop) {
+      this.previewBar_.style.background = "#ffffff";
+      return;
+    }
+    if (this.stops_.length === 1) {
+      this.previewBar_.style.background = firstStop.getColor_();
+      return;
+    }
+
+    let totalSteps = 0;
+    for (const stop of this.stops_) {
+      totalSteps += stop.getSteps_();
+    }
+
+    let cumulativeSteps = 0;
+    const gradientStops = this.stops_.map(stop => {
+      const percent = (cumulativeSteps / totalSteps) * 100;
+      cumulativeSteps += stop.getSteps_();
+      return `${stop.getColor_()} ${percent.toFixed(2)}%`;
+    });
+    gradientStops.push(`${firstStop.getColor_()} 100%`);
+
+    this.previewBar_.style.background = `linear-gradient(to right, ${gradientStops.join(", ")})`;
   }
 
   private sendColorSettings_() {
