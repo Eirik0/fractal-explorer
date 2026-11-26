@@ -78,7 +78,6 @@ impl CartesianSpace {
   }
 
   /// Moves the Cartesian viewport by the given offset in pixels.
-  #[allow(dead_code)]
   pub fn translate(&mut self, offset: Point<f64>) {
     self.bounds.origin.x += offset.x / self.scale;
     self.bounds.origin.y += offset.y / self.scale;
