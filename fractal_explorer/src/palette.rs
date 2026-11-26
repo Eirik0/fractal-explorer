@@ -1,3 +1,6 @@
+const MAX_STEPS_PER_COLOR: u32 = 100_000;
+const DEFAULT_STEPS: u32 = 256;
+
 /// A simple RGB color.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rgb {
@@ -19,18 +22,62 @@ impl Rgb {
   pub const fn to_u32(self) -> u32 {
     u32::from_le_bytes([self.r, self.g, self.b, 255])
   }
+
+  #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+  pub fn fade_to_color(current: Self, next: Self, percent: f64) -> Self {
+    let current_r = f64::from(current.r);
+    let current_g = f64::from(current.g);
+    let current_b = f64::from(current.b);
+    let r = percent.mul_add(f64::from(next.r) - current_r, current_r);
+    let g = percent.mul_add(f64::from(next.g) - current_g, current_g);
+    let b = percent.mul_add(f64::from(next.b) - current_b, current_b);
+    Self::new(r.round() as u8, g.round() as u8, b.round() as u8)
+  }
 }
 
-#[allow(clippy::cast_possible_truncation)]
-pub const fn get_color(i: u32, max_iterations: u32) -> Rgb {
-  if i == max_iterations {
-    Rgb::new(0, 0, 0)
-  } else {
-    // A simple RGB gradient function
-    let r = i.wrapping_mul(2) as u8;
-    let g = i.wrapping_mul(5) as u8;
-    let b = i.wrapping_mul(13) as u8;
-    Rgb::new(r, g, b)
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ColorStep {
+  pub color: Rgb,
+  pub steps: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Palette {
+  colors: Vec<Rgb>,
+}
+
+impl Default for Palette {
+  fn default() -> Self {
+    Self::new(&[
+      ColorStep { color: Rgb::new(0, 0, 0), steps: DEFAULT_STEPS },
+      ColorStep { color: Rgb::new(255, 255, 255), steps: DEFAULT_STEPS },
+    ])
+  }
+}
+
+impl Palette {
+  /// Creates a new `Palette` from the given color steps.
+  ///
+  /// If `color_steps` is empty, or if all `steps` are 0, the palette will contain a single white color.
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn new(color_steps: &[ColorStep]) -> Self {
+    let total_steps =
+      color_steps.iter().map(|s| s.steps.min(MAX_STEPS_PER_COLOR) as usize).fold(0usize, usize::saturating_add);
+    let mut colors = Vec::with_capacity(total_steps);
+    for (i, current_color) in color_steps.iter().enumerate() {
+      let steps = current_color.steps.min(MAX_STEPS_PER_COLOR);
+      let next_color = &color_steps[(i + 1) % color_steps.len()];
+      for step in 0..steps {
+        let percent = f64::from(step) / f64::from(steps);
+        colors.push(Rgb::fade_to_color(current_color.color, next_color.color, percent));
+      }
+    }
+    if colors.is_empty() { Self { colors: vec![Rgb::new(255, 255, 255)] } } else { Self { colors } }
+  }
+
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn get_color(&self, i: u32, max_iterations: u32) -> Rgb {
+    if i == max_iterations { Rgb::new(0, 0, 0) } else { self.colors[(i as usize) % self.colors.len()] }
   }
 }
 
@@ -43,5 +90,48 @@ mod tests {
     let color = Rgb::new(0xEE, 0xFF, 0xC0);
     assert_eq!(color.to_u32(), 0xFFC0_FFEE);
     assert_eq!(Rgb::from_u32(0xFFC0_FFEE), color);
+  }
+
+  #[test]
+  fn test_fade_to_color_yellow_to_cyan() {
+    let yellow = Rgb::new(255, 255, 0);
+    let cyan = Rgb::new(0, 255, 255);
+    assert_eq!(Rgb::fade_to_color(yellow, cyan, 0.0), yellow);
+    assert_eq!(Rgb::fade_to_color(yellow, cyan, 0.4999), Rgb::new(128, 255, 127));
+    assert_eq!(Rgb::fade_to_color(yellow, cyan, 0.5), Rgb::new(128, 255, 128));
+    assert_eq!(Rgb::fade_to_color(yellow, cyan, 0.5001), Rgb::new(127, 255, 128));
+    assert_eq!(Rgb::fade_to_color(yellow, cyan, 1.0), cyan);
+  }
+
+  #[test]
+  fn test_palette_empty_and_zero_steps_fallback() {
+    let empty_palette = Palette::new(&[]);
+    assert_eq!(empty_palette.get_color(0, 100), Rgb::new(255, 255, 255));
+    assert_eq!(empty_palette.get_color(100, 100), Rgb::new(0, 0, 0));
+
+    let zero_steps = Palette::new(&[ColorStep { color: Rgb::new(255, 0, 0), steps: 0 }]);
+    assert_eq!(zero_steps.get_color(5, 100), Rgb::new(255, 255, 255));
+  }
+
+  #[test]
+  fn test_palette_interpolation_and_wrapping() {
+    let palette =
+      Palette::new(&[ColorStep { color: Rgb::new(0, 0, 0), steps: 2 }, ColorStep { color: Rgb::new(200, 100, 0), steps: 2 }]);
+
+    assert_eq!(palette.get_color(0, 10), Rgb::new(0, 0, 0));
+    assert_eq!(palette.get_color(1, 10), Rgb::new(100, 50, 0));
+    assert_eq!(palette.get_color(2, 10), Rgb::new(200, 100, 0));
+    assert_eq!(palette.get_color(3, 10), Rgb::new(100, 50, 0));
+    assert_eq!(palette.get_color(4, 10), Rgb::new(0, 0, 0));
+    assert_eq!(palette.get_color(10, 10), Rgb::new(0, 0, 0));
+  }
+
+  #[test]
+  fn test_palette_caps_excessive_steps() {
+    let palette = Palette::new(&[
+      ColorStep { color: Rgb::new(0, 0, 0), steps: u32::MAX },
+      ColorStep { color: Rgb::new(255, 255, 255), steps: u32::MAX },
+    ]);
+    assert_eq!(palette.colors.len(), (MAX_STEPS_PER_COLOR as usize) * 2);
   }
 }

@@ -1,5 +1,21 @@
 import { assert } from "../assert";
 
+export function hexToRgb(hex: string): [number, number, number] {
+  const r = Number.parseInt(hex.slice(1, 3), 16);
+  const g = Number.parseInt(hex.slice(3, 5), 16);
+  const b = Number.parseInt(hex.slice(5, 7), 16);
+  return [r, g, b];
+}
+
+export function createGroup(...children: (Node | string)[]): HTMLDivElement {
+  const group = document.createElement("div");
+  group.classList.add("settings-group");
+  if (children.length > 0) {
+    group.append(...children);
+  }
+  return group;
+}
+
 export function createRow(...children: (Node | string)[]): HTMLDivElement {
   const row = document.createElement("div");
   row.classList.add("setting-row");
@@ -7,6 +23,15 @@ export function createRow(...children: (Node | string)[]): HTMLDivElement {
     row.append(...children);
   }
   return row;
+}
+
+export function createButton(text: string, onClick: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.classList.add("ui-interactive");
+  button.type = "button";
+  button.textContent = text;
+  button.addEventListener("click", onClick);
+  return button;
 }
 
 export function createLabel(text: string): HTMLLabelElement {

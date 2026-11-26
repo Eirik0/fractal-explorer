@@ -4,6 +4,7 @@ use std::thread;
 use super::renderer::{Command, INITIAL_IMAGE_SIZE, Message, Renderer};
 use crate::cartesian_space::{Point, Size};
 use crate::fractals::Fractal;
+use crate::palette::Palette;
 use crate::safe_image::SafeImage;
 
 pub struct RenderHandle {
@@ -47,8 +48,16 @@ impl RenderHandle {
     self.send_render_command(Command::Zoom { center, delta });
   }
 
-  pub fn update_settings(&self, fractal: Fractal, max_iterations: u32) {
-    self.send_render_command(Command::UpdateSettings { fractal, max_iterations });
+  pub fn set_fractal_settings(&self, fractal: Fractal) {
+    self.send_render_command(Command::SetFractalSettings { fractal });
+  }
+
+  pub fn set_render_settings(&self, max_iterations: u32) {
+    self.send_render_command(Command::SetRenderSettings { max_iterations });
+  }
+
+  pub fn set_color_settings(&self, palette: Palette) {
+    self.send_render_command(Command::SetColorSettings { palette });
   }
 
   fn send_render_command(&self, command: Command) {

@@ -7,6 +7,7 @@ use super::task::{RenderResult, RenderTask, interrupt};
 use super::work::RenderWork;
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::fractals::Fractal;
+use crate::palette::Palette;
 use crate::safe_image::SafeImage;
 use crate::thread_worker::{CompletionHandler, ThreadWorker};
 
@@ -15,12 +16,14 @@ const WORKER_COUNT: usize = 32;
 pub const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Command {
   SetSize { size: Size<u32> },
   Pan { offset: Point<f64> },
   Zoom { center: Point<f64>, delta: f64 },
-  UpdateSettings { fractal: Fractal, max_iterations: u32 },
+  SetFractalSettings { fractal: Fractal },
+  SetRenderSettings { max_iterations: u32 },
+  SetColorSettings { palette: Palette },
 }
 
 #[derive(Debug)]
@@ -37,12 +40,13 @@ struct WorkerControl {
 
 pub struct Renderer {
   fractal: Fractal,
+  max_iterations: u32,
+  palette: Arc<Palette>,
   image: Arc<Mutex<Arc<SafeImage>>>,
   cartesian_space: CartesianSpace,
   receiver: mpsc::Receiver<Message>,
   available_workers: Vec<ThreadWorker<RenderTask>>,
   active_tasks: HashMap<usize, WorkerControl>,
-  max_iterations: u32,
 }
 
 impl Renderer {
@@ -59,12 +63,13 @@ impl Renderer {
 
     Self {
       fractal: Fractal::Mandelbrot,
+      max_iterations: 100_000,
+      palette: Arc::new(Palette::default()),
       image,
       cartesian_space,
       receiver,
       available_workers,
       active_tasks: HashMap::new(),
-      max_iterations: 100_000,
     }
   }
 
@@ -142,10 +147,9 @@ impl Renderer {
         let zoom_factor = -delta * 0.001;
         self.cartesian_space.zoom(center, zoom_factor);
       }
-      Command::UpdateSettings { fractal, max_iterations } => {
-        self.fractal = fractal;
-        self.max_iterations = max_iterations;
-      }
+      Command::SetFractalSettings { fractal } => self.fractal = fractal,
+      Command::SetRenderSettings { max_iterations } => self.max_iterations = max_iterations,
+      Command::SetColorSettings { palette } => self.palette = Arc::new(palette),
     }
   }
 
@@ -196,10 +200,11 @@ impl Renderer {
     let samples_remaining = Arc::new(AtomicU64::new(work.count_remaining_samples()));
     let task = RenderTask {
       fractal: self.fractal,
+      max_iterations: self.max_iterations,
+      palette: self.palette.clone(),
       work,
       cartesian_space: self.cartesian_space,
       passes: PASSES,
-      max_iterations: self.max_iterations,
       interrupt_flag: interrupt_flag.clone(),
       samples_remaining: samples_remaining.clone(),
     };

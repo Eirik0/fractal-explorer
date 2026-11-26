@@ -2,6 +2,7 @@ use serde::Deserialize;
 
 use crate::cartesian_space::{Point, Size};
 use crate::fractals::{self, Fractal};
+use crate::palette::{self, Palette, Rgb};
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct ImageDimensions {
@@ -34,6 +35,27 @@ impl From<FractalDescriptor> for Fractal {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
+pub struct ColorStep {
+  pub r: u8,
+  pub g: u8,
+  pub b: u8,
+  pub steps: u32,
+}
+
+impl From<ColorStep> for palette::ColorStep {
+  fn from(value: ColorStep) -> Self {
+    Self { color: Rgb::new(value.r, value.g, value.b), steps: value.steps }
+  }
+}
+
+impl From<Vec<ColorStep>> for Palette {
+  fn from(value: Vec<ColorStep>) -> Self {
+    let steps: Vec<palette::ColorStep> = value.into_iter().map(Into::into).collect();
+    Self::new(&steps)
+  }
+}
+
+#[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type")]
 pub enum ClientMessage {
   #[serde(rename = "0")]
@@ -42,10 +64,35 @@ pub enum ClientMessage {
   Pan { dx: f64, dy: f64 },
   #[serde(rename = "2")]
   Zoom { x: f64, y: f64, delta: f64 },
-  #[serde(rename = "3", rename_all = "camelCase")]
-  Settings {
+  #[serde(rename = "3")]
+  FractalSettings {
     #[serde(flatten)]
     fractal: FractalDescriptor,
-    max_iterations: u32,
   },
+  #[serde(rename = "4", rename_all = "camelCase")]
+  RenderSettings { max_iterations: u32 },
+  #[serde(rename = "5", rename_all = "camelCase")]
+  ColorSettings { palette: Vec<ColorStep> },
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_deserialize_settings_messages() {
+    let mandelbrot: ClientMessage = serde_json::from_str(r#"{"type":"3","fractal":"1"}"#).expect("valid mandelbrot json");
+    assert!(matches!(mandelbrot, ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot }));
+
+    let julia: ClientMessage =
+      serde_json::from_str(r#"{"type":"3","fractal":"0","cx":-1,"cy":0.25}"#).expect("valid julia json");
+    assert!(matches!(julia, ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { .. } }));
+
+    let render: ClientMessage = serde_json::from_str(r#"{"type":"4","maxIterations":50000}"#).expect("valid render json");
+    assert!(matches!(render, ClientMessage::RenderSettings { max_iterations: 50_000 }));
+
+    let colors: ClientMessage =
+      serde_json::from_str(r#"{"type":"5","palette":[{"r":0,"g":128,"b":255,"steps":256}]}"#).expect("valid color json");
+    assert!(matches!(colors, ClientMessage::ColorSettings { ref palette } if palette.len() == 1 && palette[0].steps == 256));
+  }
 }

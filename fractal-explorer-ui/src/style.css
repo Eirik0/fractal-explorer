@@ -190,3 +190,26 @@ input[type="range"].ui-interactive::-moz-range-thumb:hover {
 .tab-button.active {
   background: var(--color-border);
 }
+
+.tab-content,
+#color-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+#fractal-params {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#color-list:empty,
+#fractal-params:empty {
+  display: none;
+}
+
+#color-controls {
+  display: flex;
+  flex-direction: column;
+}

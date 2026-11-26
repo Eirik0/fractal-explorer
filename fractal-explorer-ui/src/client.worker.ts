@@ -30,7 +30,9 @@ class FractalClient {
       }
       case Message.PAN:
       case Message.ZOOM:
-      case Message.SETTINGS: {
+      case Message.FRACTAL_SETTINGS:
+      case Message.RENDER_SETTINGS:
+      case Message.COLOR_SETTINGS: {
         this.sendClientMessage_(message);
         break;
       }

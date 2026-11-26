@@ -24,16 +24,28 @@ export type FractalDescriptor =
   | { fractal: typeof Fractal.JULIA; cx: number; cy: number }
   | { fractal: typeof Fractal.MANDELBROT };
 
+export type FractalSettings = {
+  type: typeof Message.FRACTAL_SETTINGS;
+} & FractalDescriptor;
+
 export interface RenderSettings {
+  type: typeof Message.RENDER_SETTINGS;
   maxIterations: number;
 }
 
-export type Settings = {
-  type: typeof Message.SETTINGS;
-} & FractalDescriptor
-  & RenderSettings;
+export interface ColorStep {
+  r: number;
+  g: number;
+  b: number;
+  steps: number;
+}
 
-export type ClientMessage = Resize | Pan | Zoom | Settings;
+export interface ColorSettings {
+  type: typeof Message.COLOR_SETTINGS;
+  palette: ColorStep[];
+}
+
+export type ClientMessage = Resize | Pan | Zoom | FractalSettings | RenderSettings | ColorSettings;
 
 export interface Init {
   type: typeof Message.INIT;

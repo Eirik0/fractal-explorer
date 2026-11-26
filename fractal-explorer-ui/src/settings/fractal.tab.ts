@@ -1,4 +1,4 @@
-import { type FractalDescriptor, type RenderSettings, type WorkerMessage } from "../api";
+import { type FractalDescriptor, type WorkerMessage } from "../api";
 import { assert } from "../assert";
 import * as Fractal from "../fractal.types";
 import * as Message from "../message.types";
@@ -16,7 +16,7 @@ export class FractalTabSettings {
   private fractalParams_: HTMLDivElement;
 
   private fractal_: Fractal.FractalType = Fractal.MANDELBROT;
-  private settings_: RenderSettings = { maxIterations: 100_000 };
+  private maxIterations_ = 100_000;
   private cx_ = -0.8;
   private cy_ = 0.156;
 
@@ -36,11 +36,12 @@ export class FractalTabSettings {
     renderSettings.append(...this.createMaxIterationsRows_());
 
     this.handleFractalChange_();
+    this.sendRenderSettings_();
   }
 
   private handleFractalChange_() {
     this.buildFractalParams_();
-    this.sendSettings_();
+    this.sendFractalSettings_();
   }
 
   private buildFractalParams_() {
@@ -65,12 +66,12 @@ export class FractalTabSettings {
   private buildJuliaSettings_() {
     const cxRows = createSliderSettingRows("cx:", "-2", "2", "0.001", this.cx_, Number.parseFloat, parsed => {
       this.cx_ = parsed;
-      this.sendSettings_();
+      this.sendFractalSettings_();
     });
 
     const cyRows = createSliderSettingRows("cy:", "-2", "2", "0.001", this.cy_, Number.parseFloat, parsed => {
       this.cy_ = parsed;
-      this.sendSettings_();
+      this.sendFractalSettings_();
     });
 
     this.fractalParams_.append(...cxRows, ...cyRows);
@@ -82,18 +83,18 @@ export class FractalTabSettings {
       "1000",
       "1000000",
       "1000",
-      this.settings_.maxIterations,
+      this.maxIterations_,
       Number.parseInt,
       parsed => {
-        this.settings_.maxIterations = parsed;
-        this.sendSettings_();
+        if (parsed < 1) return;
+        this.maxIterations_ = parsed;
+        this.sendRenderSettings_();
       },
     );
   }
 
-  private sendSettings_() {
+  private sendFractalSettings_() {
     let descriptor: FractalDescriptor;
-
     switch (this.fractal_) {
       case Fractal.MANDELBROT: {
         descriptor = { fractal: Fractal.MANDELBROT };
@@ -105,12 +106,20 @@ export class FractalTabSettings {
       }
     }
 
-    const settingsMessage: WorkerMessage = {
-      type: Message.SETTINGS,
+    const message: WorkerMessage = {
+      type: Message.FRACTAL_SETTINGS,
       ...descriptor,
-      ...this.settings_,
     };
 
-    this.worker_.postMessage(settingsMessage);
+    this.worker_.postMessage(message);
+  }
+
+  private sendRenderSettings_() {
+    const message: WorkerMessage = {
+      type: Message.RENDER_SETTINGS,
+      maxIterations: this.maxIterations_,
+    };
+
+    this.worker_.postMessage(message);
   }
 }

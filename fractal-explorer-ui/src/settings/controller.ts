@@ -1,4 +1,5 @@
 import { assert } from "../assert";
+import { ColorTabSettings } from "./color.tab";
 import { FractalTabSettings } from "./fractal.tab";
 import { GeneralTabSettings } from "./general.tab";
 import { initializeTabs } from "./ui.utils";
@@ -22,4 +23,5 @@ export function initializeSettingsController(worker: Worker) {
 
   new GeneralTabSettings();
   new FractalTabSettings(worker);
+  new ColorTabSettings(worker);
 }
