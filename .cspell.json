@@ -25,7 +25,10 @@
     },
     {
       "languageId": "markdown,plaintext",
-      "dictionaries": ["fonts", "python", "npm"]
+      "dictionaries": ["css", "fonts", "html", "npm", "python", "rust", "rust-crates", "typescript"],
+      /* cSpell:disable */
+      "words": ["clippy", "docstrings"]
+      /* cSpell:enable */
     },
     {
       "languageId": "python",
