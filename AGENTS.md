@@ -88,6 +88,18 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
     whereas debug builds omit it (`#[cfg_attr(debug_assertions, allow_missing = true)]`). Always remove
     `fractal-explorer-ui/dist/` (or run `make clean`) after standalone release/UI builds.
 
+### Automated Review Loop & Context Discipline
+
+- **Mandatory fresh-context review gate (`.agents/skills/review-loop/`):** Before reporting completion or committing any
+  multi-file or non-trivial code change (skipping pure Q&A and trivial 1–2 line edits), first pass `make check`, then run the
+  `review-loop` skill (`run_workflow` on `.agents/skills/review-loop/scripts/review_loop.py`). Auto-apply unambiguous
+  `auto_fix` bugs, races, dead code, comment bloat, and visibility cleanups (up to 2 rounds), and present genuine design/UX
+  trade-offs (`needs_decision`) to the user via `ask_question` with `(Recommended)` first.
+- **Context-window protection:** Offload broad codebase exploration and post-implementation audits to `research` subagents or
+  `run_workflow` so multi-file reads stay out of the main conversation. Keep `AGENTS.md` strictly below **`22,000` bytes**
+  (Antigravity truncates rule files at `24,000` bytes). After committing a major phase in a multi-phase task, recommend
+  `/compact` or offer a self-contained handoff prompt so the next phase starts in a clean context.
+
 ---
 
 ## Repository Architecture & Key Invariants
