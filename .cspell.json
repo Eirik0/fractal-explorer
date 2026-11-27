@@ -55,9 +55,15 @@
       "languageId": "html"
     },
     {
+      "filename": ".oxlintrc.json",
+      /* cSpell:disable */
+      "words": ["classlist"]
+      /* cSpell:enable */
+    },
+    {
       "filename": ".vscode/*.json",
       /* cSpell:disable */
-      "words": ["basedpyright", "charliermarsh", "clippy", "davidanson", "dbaeumer", "detachhead", "dustypomerleau", "tamasfe"]
+      "words": ["basedpyright", "charliermarsh", "clippy", "davidanson", "detachhead", "dustypomerleau", "tamasfe"]
       /* cSpell:enable */
     }
   ],
@@ -67,12 +73,15 @@
     "htmlhint",
     "oxfmt",
     "oxfmtrc",
+    "oxlint",
+    "oxlintrc",
     "pycache",
     "subsample",
     "subsampling",
     "supersample",
     "supersampling",
     "taplo",
+    "tsgolint",
     "venv"
   ],
   /* cSpell:disable */

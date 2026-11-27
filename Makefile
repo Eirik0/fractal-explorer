@@ -109,10 +109,10 @@ CARGO_TEST := $(CARGO) test
 ## Linting and Formatting
 
 CSPELL := $(NPX) cspell
-ESLINT := $(NPX) eslint
 HTMLHINT := $(NPX) htmlhint
 MARKDOWNLINT := $(NPX) markdownlint-cli2
 OXFMT := $(NPX) oxfmt
+OXLINT := $(NPX) oxlint
 PYRIGHT := $(NPX) pyright
 STYLELINT := $(NPX) stylelint
 CLIPPY := $(CARGO) clippy
@@ -127,7 +127,6 @@ RUFF_CHECK := $(RUFF) check
 HTMLHINT_IGNORE_FLAG := --ignore "**/.venv/**,**/__pycache__/**,**/dist/**,**/node_modules/**,**/target/**"
 
 VERBOSE_FLAG := --verbose
-ESLINT_VERBOSE_FLAG := --debug
 STYLELINT_VERBOSE_FLAG := --formatter verbose
 
 # --- Rules ---
@@ -325,10 +324,10 @@ check-lint-html: $(NODE_DEPENDENCIES_SENTINEL)
 	$(HTMLHINT) "**/*.html" $(HTMLHINT_IGNORE_FLAG)
 
 check-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
-	$(ESLINT) . $(ESLINT_VERBOSE_FLAG)
+	$(OXLINT) .
 
 fix-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
-	$(ESLINT) . --fix $(ESLINT_VERBOSE_FLAG)
+	$(OXLINT) . --fix
 
 check-lint-markdown: $(NODE_DEPENDENCIES_SENTINEL)
 	$(MARKDOWNLINT) "**/*.md"

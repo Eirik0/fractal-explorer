@@ -1,0 +1,94 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise"],
+  "jsPlugins": ["./tools/oxlint/naming.plugin.js"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error"
+  },
+  "env": {
+    "browser": true,
+    "builtin": true
+  },
+  "options": {
+    "typeAware": true,
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  "ignorePatterns": ["**/.venv", "**/__pycache__", "**/dist", "**/node_modules", "**/target"],
+  "rules": {
+    "eslint/eqeqeq": "error",
+    "eslint/no-new": "off",
+    "eslint/no-underscore-dangle": "off",
+    "eslint/no-unused-vars": [
+      "error",
+      {
+        "args": "all",
+        "argsIgnorePattern": "^_",
+        "caughtErrors": "all",
+        "caughtErrorsIgnorePattern": "^_",
+        "destructuredArrayIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "ignoreRestSiblings": true,
+        "reportUsedIgnorePattern": true
+      }
+    ],
+    "eslint/no-var": "error",
+    "eslint/prefer-const": "error",
+    "naming/identifier-case": "error",
+    "naming/mangling-underscore": ["error", "require"],
+    "naming/no-ts-enum": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/no-unsafe-type-assertion": "off",
+    "typescript/prefer-for-of": "error",
+    "typescript/prefer-nullish-coalescing": "error",
+    "typescript/prefer-optional-chain": "error",
+    "unicorn/no-array-for-each": "error",
+    "unicorn/no-array-reduce": "error",
+    "unicorn/no-null": "error",
+    "unicorn/prefer-add-event-listener": "error",
+    "unicorn/prefer-classlist-toggle": "error",
+    "unicorn/prefer-dom-node-append": "error",
+    "unicorn/prefer-dom-node-remove": "error",
+    "unicorn/prefer-global-this": "error",
+    "unicorn/prefer-number-properties": "error",
+    "unicorn/prefer-query-selector": "error",
+    "unicorn/prefer-spread": "error",
+    "unicorn/require-post-message-target-origin": "off"
+  },
+  "overrides": [
+    {
+      "files": ["**/*api.ts"],
+      "rules": {
+        "naming/mangling-underscore": ["error", "forbid"]
+      }
+    },
+    {
+      "files": ["**/*.config.{js,mjs,cjs,ts,mts,cts}"],
+      "env": {
+        "node": true
+      },
+      "rules": {
+        "naming/mangling-underscore": "off"
+      }
+    },
+    {
+      "files": ["tools/oxlint/**/*.js"],
+      "env": {
+        "node": true
+      },
+      "rules": {
+        "naming/identifier-case": [
+          "error",
+          {
+            "allowObjectLiteralPascalCase": true
+          }
+        ],
+        "naming/mangling-underscore": "off"
+      }
+    }
+  ]
+}

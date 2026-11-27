@@ -9,8 +9,6 @@
     "oxc.oxc-vscode",
     // html
     "htmlhint.vscode-htmlhint",
-    // javascript, typescript
-    "dbaeumer.vscode-eslint",
     // markdown
     "davidanson.vscode-markdownlint",
     // makefile

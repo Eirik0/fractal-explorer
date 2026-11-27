@@ -20,10 +20,11 @@
   // javascript, typescript
   "[javascript][typescript]": {
     "editor.codeActionsOnSave": {
-      "source.fixAll.eslint": "explicit"
+      "source.fixAll.oxc": "explicit"
     },
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
+  "oxc.typeAware": true,
   // json
   "[json][jsonc]": {
     "editor.defaultFormatter": "oxc.oxc-vscode"

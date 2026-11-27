@@ -42,7 +42,7 @@ class FractalClient {
     const canvasContext = canvas.getContext("2d");
     assert(canvasContext, "Failed to get Offscreen 2D context");
 
-    const webSocket = new WebSocket(`ws://${self.location.host}/ws/stream_fractal`);
+    const webSocket = new WebSocket(`ws://${globalThis.location.host}/ws/stream_fractal`);
     webSocket.binaryType = "arraybuffer";
 
     webSocket.addEventListener("message", event => {
@@ -64,7 +64,7 @@ class FractalClient {
   private onSocketMessage_(event: MessageEvent) {
     if (typeof event.data === "string") {
       const message = JSON.parse(event.data) as ServerInit;
-      self.postMessage(message);
+      globalThis.postMessage(message);
       return;
     }
     assert(this.state_, "onSocketMessage_ called before initialization");
@@ -100,4 +100,4 @@ class FractalClient {
 }
 
 const client = new FractalClient();
-self.addEventListener("message", client.handleWorkerMessage_);
+globalThis.addEventListener("message", client.handleWorkerMessage_);

@@ -20,7 +20,7 @@ export default defineConfig({
       toplevel: true,
       compress: {
         passes: 3,
-        /* eslint-disable @typescript-eslint/naming-convention */
+        /* oxlint-disable naming/identifier-case */
         drop_console: true,
         drop_debugger: true,
         unsafe: true,
@@ -31,7 +31,7 @@ export default defineConfig({
         pure_getters: true,
         // Because `assert` is `pure` and returns `void` it will be removed from production builds.
         pure_funcs: ["assert"],
-        /* eslint-enable @typescript-eslint/naming-convention */
+        /* oxlint-enable naming/identifier-case */
       },
       mangle: {
         properties: {

@@ -67,17 +67,13 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 5.1, chain shell commands with `; if ($LastExitCode -eq 0) { ... }` rather than `&&`):
 
 - **Auto-format & auto-fix:** `make fix`
-  - Runs `oxfmt --write`, `ruff format`, `cargo +nightly fmt`, `taplo fmt`, `stylelint --fix`, `eslint --fix`,
+  - Runs `oxfmt --write`, `ruff format`, `cargo +nightly fmt`, `taplo fmt`, `stylelint --fix`, `oxlint --fix`,
     `ruff check --fix`, and `cargo clippy --fix`. (`htmlhint`, `markdownlint-cli2`, `cspell`, `taplo check`, `tsc`, and
     `pyright` are check-only.)
 - **Full verification gate (mandatory before finishing any task):** `make check`
   - Runs spelling (`cspell`), formatting (`oxfmt`, `ruff`, `cargo +nightly fmt`, `taplo`), type-checking (`pyright`, `tsc`),
-    linting (`stylelint`, `htmlhint`, `eslint`, `markdownlint-cli2`, `ruff`, `cargo clippy -- -D warnings`, `taplo`), and tests
+    linting (`stylelint`, `htmlhint`, `oxlint`, `markdownlint-cli2`, `ruff`, `cargo clippy -- -D warnings`, `taplo`), and tests
     (`cargo test`).
-- **ESLint zero-warning trap (CRITICAL):** `@typescript-eslint/naming-convention` and `@typescript-eslint/no-unused-vars` are
-  configured as `"warn"` in `eslint.config.js`, so `make check-lint-ts` exits `0` even when warnings exist, and `--debug`
-  output is verbose. Always inspect output for zero warnings or run `npx eslint . --max-warnings 0` alongside `make check`
-  whenever editing JS/TS files.
 - **Targeted fast checks during iteration:**
   - Rust: `make check-format-rust`, `make check-lint-rust`, `make check-test-rs`
   - UI: `make check-format-oxfmt`, `make check-types-ts`, `make check-lint-ts`, `make check-lint-css`, `make check-lint-html`
@@ -181,11 +177,11 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 
 - **Terser property mangling & `*api.ts` boundary (CRITICAL RELEASE INVARIANT):**
   - `vite.config.ts` mangles **every property ending in `_`** (`regex: /_$/`) during production builds (Vite dev mode does not
-    mangle, so violations break release builds silently if unchecked). `eslint.config.js` enforces this via
-    `mangling/naming-convention`:
-  - **Wire/Worker interfaces MUST live in `src/api.ts`** (matching `**/*api.ts` in `eslint.config.js`): Inside `*api.ts`,
+    mangle, so violations break release builds silently if unchecked). `.oxlintrc.json` and `tools/oxlint/naming.plugin.js`
+    enforce this via `naming/mangling-underscore`:
+  - **Wire/Worker interfaces MUST live in `src/api.ts`** (matching `**/*api.ts` in `.oxlintrc.json`): Inside `*api.ts`,
     trailing underscores are **forbidden** (`error`) so serialized WebSocket JSON keys and `WorkerMessage` fields are never
-    mangled. Never place wire-protocol interfaces in `*.types.ts` or other files, or ESLint will force `_` suffixes and corrupt
+    mangled. Never place wire-protocol interfaces in `*.types.ts` or other files, or Oxlint will force `_` suffixes and corrupt
     runtime messages.
   - **Everywhere else (`*.ts` outside `*api.ts` and `*.config.*`):** Every `classProperty`, `classMethod`, `typeProperty`,
     `typeMethod`, `parameterProperty`, and `accessor` **must** end with a trailing underscore (`worker_`, `state_`,
@@ -194,24 +190,24 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
     internal helpers so return types do not require `_`-suffixed property names.
   - Define constants at module scope (`const DEFAULT_STEPS = 256;`) rather than `static readonly` class fields.
 - **Zero-enum discriminated unions:**
-  - **Never use TypeScript `enum`** (emits runtime objects that impede Terser constant inlining). Export primitive string
-    constants from `*.types.ts` (`export const RESIZE = "0";`), import as a namespace
+  - **Never use TypeScript `enum`** (enforced by `naming/no-ts-enum`; emits runtime objects that impede Terser constant
+    inlining). Export primitive string constants from `*.types.ts` (`export const RESIZE = "0";`), import as a namespace
     (`import * as Message from "./message.types";`), and reference via `typeof Message.RESIZE` in `api.ts`.
 - **Assertions & Terser `pure_funcs`:**
   - Validate DOM queries and state preconditions with `assert(condition, "message")` from `assert.ts`.
   - **Never put side effects inside `assert(...)`:** `vite.config.ts` sets `pure_funcs: ["assert"]`, stripping the entire call
     expression from production builds. Always evaluate into a `const` variable first, then `assert(value, "...")`.
-- **TypeScript, Oxfmt, & Unicorn idioms (`tsconfig.base.json`, `eslint.config.js`, `.oxfmtrc.json`):**
-  - Strictness flags: `strict`, `strictTypeChecked`, `stylisticTypeChecked`, `noUncheckedIndexedAccess`,
-    `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`, and `verbatimModuleSyntax`.
+- **TypeScript, Oxfmt, & Oxlint idioms (`tsconfig.base.json`, `.oxlintrc.json`, `.oxfmtrc.json`):**
+  - Strictness flags: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`,
+    `verbatimModuleSyntax`, and `oxlint` `typeAware: true` (`oxlint-tsgolint`) with `denyWarnings: true`.
   - Sorted imports without file extensions (`oxfmt` `sortImports`) and inline `type` specifiers
     (`import { type WorkerMessage } from "./api";`).
   - Formatting: double quotes, semicolons, `arrowParens: "avoid"` (`x => ...`), and `experimentalOperatorPosition: "start"`
     (leading `|`, `&&`, `||` on wrapped lines).
-  - Naming: `strictCamelCase` for variables/functions/parameters (prefix intentionally unused parameters with `_`),
-    `PascalCase` for types/classes, and `UPPER_CASE` mandatory for module-level `const` primitives (`string`, `number`,
-    `boolean`). Keep helper/controller classes module-private (`MouseController`, `Tab`, `ColorStop`, `FractalClient`) and
-    export focused `initialize*(...)` entry points or `*TabSettings` classes.
+  - Naming (`naming/identifier-case`): `strictCamelCase` for variables/functions/parameters (prefix intentionally unused
+    parameters with `_`), `PascalCase` for types/classes, and `UPPER_CASE` mandatory for module-level `const` primitives
+    (`string`, `number`, `boolean`). Keep helper/controller classes module-private (`MouseController`, `Tab`, `ColorStop`,
+    `FractalClient`) and export focused `initialize*(...)` entry points or `*TabSettings` classes.
   - Use `undefined` instead of `null` (`unicorn/no-null`); initialize nullable class properties explicitly as
     `private state_: ClientState | undefined = undefined;`; access index-signature objects like `dataset` with brackets
     (`button.dataset["tabTarget"]`).
@@ -220,8 +216,8 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
     `() => { doWork(); }` for void-returning arrow callbacks and concise single-line `if (!ready) return;` guards.
   - Explicitly type worker payloads (`const message: WorkerMessage = ...`) before calling `worker.postMessage(message)`, since
     `postMessage` accepts `any`.
-  - Follow `eslint-plugin-unicorn`: `globalThis` over `window`, `Number.parseInt` / `Number.parseFloat`, `.querySelector` over
-    `.getElementById`, `.append()` / `.remove()`, and `for...of` loops over `.reduce()` or `.forEach()`.
+  - Follow `oxlint`'s `unicorn` rules: `globalThis` over `window`, `Number.parseInt` / `Number.parseFloat`, `.querySelector`
+    over `.getElementById`, `.append()` / `.remove()`, and `for...of` loops over `.reduce()` or `.forEach()`.
 - **HTML (`.htmlhintrc`):** Lowercase tags/attributes, double-quoted values, `dash-case` IDs and classes, explicit
   `type="button"` on every `<button>`, `<label>` required for any static `<input>` (`input-requires-label`), `<main>` required,
   no inline styles or scripts, and **`attr-sorted` canonical attribute order**: `class`, `id`, `name`, `src`, `for`, `type`,
