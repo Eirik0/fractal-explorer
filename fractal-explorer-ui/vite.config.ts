@@ -30,7 +30,7 @@ export default defineConfig({
       toplevel: true,
       compress: {
         passes: 3,
-        /* oxlint-disable naming/identifier-case */
+        /* oxlint-disable project/identifier-case */
         drop_console: true,
         drop_debugger: true,
         unsafe: true,
@@ -41,7 +41,7 @@ export default defineConfig({
         pure_getters: true,
         // Because `assert` is `pure` and returns `void` it will be removed from production builds.
         pure_funcs: ["assert"],
-        /* oxlint-enable naming/identifier-case */
+        /* oxlint-enable project/identifier-case */
       },
       mangle: {
         properties: {

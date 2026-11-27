@@ -26,8 +26,8 @@
     "declarationMap": false,
     "noEmit": true,
     // JavaScript Support
-    "allowJs": true,
-    "checkJs": true,
+    "allowJs": false,
+    "checkJs": false,
     // Interop Constraints
     "isolatedModules": true,
     "verbatimModuleSyntax": true,

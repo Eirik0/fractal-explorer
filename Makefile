@@ -72,10 +72,12 @@ UI_ROOT_DIR := fractal-explorer-ui
 UI_NODE_MODULES_DIR := $(UI_ROOT_DIR)/node_modules
 
 UI_TSCONFIG_FILE := $(UI_ROOT_DIR)/tsconfig.json
+UI_NODE_TSCONFIG_FILE := $(UI_ROOT_DIR)/tsconfig.node.json
 UI_BUILD_CONFIG_FILES := \
 	$(UI_ROOT_DIR)/vite.config.ts \
 	$(TSCONFIG_FILE) \
 	$(UI_TSCONFIG_FILE) \
+	$(UI_NODE_TSCONFIG_FILE) \
 
 UI_SRC_DIR := $(UI_ROOT_DIR)/src
 UI_SRC_FILES := \
@@ -84,6 +86,14 @@ UI_SRC_FILES := \
 
 UI_DIST_DIR := $(UI_ROOT_DIR)/dist
 UI_DIST_INDEX_FILE := $(UI_DIST_DIR)/index.html
+
+## tools/linters
+
+LINTERS_ROOT_DIR := tools/linters
+LINTERS_TSCONFIG_FILE := $(LINTERS_ROOT_DIR)/tsconfig.json
+LINTERS_SRC_FILES := $(call find_files,$(LINTERS_ROOT_DIR),*.ts)
+LINTERS_DIST_DIR := $(LINTERS_ROOT_DIR)/dist
+LINTERS_BUILD_SENTINEL := $(LINTERS_DIST_DIR)/.make.linters-built
 
 # --- Commands and Flags ---
 
@@ -165,8 +175,9 @@ clean-all: clean
 
 clean:
 	cargo clean
-	$(TSC) -b $(UI_TSCONFIG_FILE) --clean
+	$(TSC) -b $(UI_TSCONFIG_FILE) $(UI_NODE_TSCONFIG_FILE) $(LINTERS_TSCONFIG_FILE) --clean
 	$(RM) $(UI_DIST_DIR)
+	$(RM) $(LINTERS_DIST_DIR)
 
 ## Server
 
@@ -206,6 +217,12 @@ $(UI_DIST_INDEX_FILE): $(NODE_DEPENDENCIES_SENTINEL) $(UI_SRC_FILES) $(UI_BUILD_
 $(NODE_DEPENDENCIES_SENTINEL): $(NODE_MANIFEST_FILES)
 	$(NPM_INSTALL)
 	$(TOUCH) $(NODE_DEPENDENCIES_SENTINEL)
+
+### Custom TypeScript linters
+
+$(LINTERS_BUILD_SENTINEL): $(NODE_DEPENDENCIES_SENTINEL) $(TSCONFIG_FILE) $(LINTERS_TSCONFIG_FILE) $(LINTERS_SRC_FILES)
+	$(TSC) -b $(LINTERS_TSCONFIG_FILE)
+	$(TOUCH) $(LINTERS_BUILD_SENTINEL)
 
 ### Python venv
 
@@ -308,8 +325,8 @@ fix-format-toml: $(VENV_REQUIREMENTS_SENTINEL)
 check-types-python: $(VENV_REQUIREMENTS_SENTINEL)
 	$(BASEDPYRIGHT) . $(VERBOSE_FLAG)
 
-check-types-ts: $(NODE_DEPENDENCIES_SENTINEL)
-	$(TSC) -b $(UI_TSCONFIG_FILE) $(VERBOSE_FLAG)
+check-types-ts: $(LINTERS_BUILD_SENTINEL)
+	$(TSC) -b $(UI_TSCONFIG_FILE) $(UI_NODE_TSCONFIG_FILE) $(VERBOSE_FLAG)
 
 # Lint
 
@@ -319,13 +336,13 @@ check-lint-css: $(NODE_DEPENDENCIES_SENTINEL)
 fix-lint-css: $(NODE_DEPENDENCIES_SENTINEL)
 	$(STYLELINT) **/*.css --fix --ignore-path .gitignore $(STYLELINT_VERBOSE_FLAG)
 
-check-lint-html: $(NODE_DEPENDENCIES_SENTINEL)
+check-lint-html: $(LINTERS_BUILD_SENTINEL)
 	$(HTML_VALIDATE) . --max-warnings 0
 
-check-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
+check-lint-ts: $(LINTERS_BUILD_SENTINEL)
 	$(OXLINT) .
 
-fix-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
+fix-lint-ts: $(LINTERS_BUILD_SENTINEL)
 	$(OXLINT) . --fix
 
 check-lint-markdown: $(VENV_REQUIREMENTS_SENTINEL)

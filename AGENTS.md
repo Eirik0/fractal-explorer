@@ -176,34 +176,37 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 
 - **Terser property mangling & `*api.ts` boundary (CRITICAL RELEASE INVARIANT):**
   - `vite.config.ts` mangles **every property ending in `_`** (`regex: /_$/`) during production builds (Vite dev mode does not
-    mangle, so violations break release builds silently if unchecked). `.oxlintrc.json` and `tools/oxlint/naming.plugin.js`
-    enforce this via `naming/mangling-underscore`:
+    mangle, so violations break release builds silently if unchecked). `.oxlintrc.json` and `tools/linters/oxlint/` enforce
+    this via `project/mangling-underscore`:
   - **Wire/Worker interfaces MUST live in `src/api.ts`** (matching `**/*api.ts` in `.oxlintrc.json`): Inside `*api.ts`,
     trailing underscores are **forbidden** (`error`) so serialized WebSocket JSON keys and `WorkerMessage` fields are never
     mangled. Never place wire-protocol interfaces in `*.types.ts` or other files, or Oxlint will force `_` suffixes and corrupt
     runtime messages.
-  - **Everywhere else (`*.ts` outside `*api.ts` and `*.config.*`):** Every `classProperty`, `classMethod`, `typeProperty`,
-    `typeMethod`, `parameterProperty`, and `accessor` **must** end with a trailing underscore (`worker_`, `state_`,
-    `sendColorSettings_()`).
+  - **Everywhere else (`*.ts` outside `*api.ts`, `*.config.*`, and `tools/linters/`):** Every `classProperty`, `classMethod`,
+    `typeProperty`, `typeMethod`, `parameterProperty`, and `accessor` **must** end with a trailing underscore (`worker_`,
+    `state_`, `sendColorSettings_()`).
   - Return **tuples** (`[number, number, number]`, `[HTMLInputElement, HTMLInputElement]`) rather than ad-hoc object types from
     internal helpers so return types do not require `_`-suffixed property names.
   - Define constants at module scope (`const DEFAULT_STEPS = 256;`) rather than `static readonly` class fields.
-- **Zero-enum discriminated unions:**
-  - **Never use TypeScript `enum`** (enforced by `naming/no-ts-enum`; emits runtime objects that impede Terser constant
+- **TypeScript-only & zero-enum invariants:**
+  - **JavaScript and JSX/TSX files are forbidden** (`project/no-js-files`, `allowJs: false` in `tsconfig.base.json`); author
+    all UI, config, and custom linter code in strict TypeScript (`.ts`).
+  - **Never use TypeScript `enum`** (enforced by `project/no-ts-enum`; emits runtime objects that impede Terser constant
     inlining). Export primitive string constants from `*.types.ts` (`export const RESIZE = "0";`), import as a namespace
     (`import * as Message from "./message.types";`), and reference via `typeof Message.RESIZE` in `api.ts`.
 - **Assertions & Terser `pure_funcs`:**
   - Validate DOM queries and state preconditions with `assert(condition, "message")` from `assert.ts`.
-  - **Never put side effects inside `assert(...)`:** `vite.config.ts` sets `pure_funcs: ["assert"]`, stripping the entire call
-    expression from production builds. Always evaluate into a `const` variable first, then `assert(value, "...")`.
+  - **Never put side effects inside `assert(...)`** (enforced by `project/no-side-effect-assert`): `vite.config.ts` sets
+    `pure_funcs: ["assert"]`, stripping the entire call expression from production builds. Always evaluate into a `const`
+    variable first, then `assert(value, "...")`.
 - **TypeScript, Oxfmt, & Oxlint idioms (`tsconfig.base.json`, `.oxlintrc.json`, `.oxfmtrc.json`):**
   - Strictness flags: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`,
     `verbatimModuleSyntax`, and `oxlint` `typeAware: true` (`oxlint-tsgolint`) with `denyWarnings: true`.
-  - Sorted imports without file extensions (`oxfmt` `sortImports`) and inline `type` specifiers
+  - Sorted imports without file extensions in UI code (`oxfmt` `sortImports`) and inline `type` specifiers
     (`import { type WorkerMessage } from "./api";`).
   - Formatting: double quotes, semicolons, `arrowParens: "avoid"` (`x => ...`), and `experimentalOperatorPosition: "start"`
     (leading `|`, `&&`, `||` on wrapped lines).
-  - Naming (`naming/identifier-case`): `strictCamelCase` for variables/functions/parameters (prefix intentionally unused
+  - Naming (`project/identifier-case`): `strictCamelCase` for variables/functions/parameters (prefix intentionally unused
     parameters with `_`), `PascalCase` for types/classes, and `UPPER_CASE` mandatory for module-level `const` primitives
     (`string`, `number`, `boolean`). Keep helper/controller classes module-private (`MouseController`, `Tab`, `ColorStop`,
     `FractalClient`) and export focused `initialize*(...)` entry points or `*TabSettings` classes.
@@ -217,7 +220,7 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
     `postMessage` accepts `any`.
   - Follow `oxlint`'s `unicorn` rules: `globalThis` over `window`, `Number.parseInt` / `Number.parseFloat`, `.querySelector`
     over `.getElementById`, `.append()` / `.remove()`, and `for...of` loops over `.reduce()` or `.forEach()`.
-- **HTML (`.htmlvalidate.json`, `tools/html-validate/strict-html.plugin.js`):** HTML5 content-model & accessibility validation
+- **HTML (`.htmlvalidate.json`, `tools/linters/html-validate/`):** HTML5 content-model & accessibility validation
   (`html-validate:recommended`, `html-validate:document`, `html-validate:prettier`), `kebab-case` IDs and classes, explicit
   `type="button"` on every `<button>`, `<label>` required for any static `<input>`, `<main>` required
   (`strict-html/require-main`), no inline styles or scripts (`strict-html/no-inline-script`), and **`strict-html/attr-sorted`

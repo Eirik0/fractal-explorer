@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise"],
-  "jsPlugins": ["./tools/oxlint/naming.plugin.js"],
+  "jsPlugins": ["./tools/linters/dist/oxlint/index.js"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -36,9 +36,11 @@
     ],
     "eslint/no-var": "error",
     "eslint/prefer-const": "error",
-    "naming/identifier-case": "error",
-    "naming/mangling-underscore": ["error", "require"],
-    "naming/no-ts-enum": "error",
+    "project/identifier-case": "error",
+    "project/mangling-underscore": ["error", "require"],
+    "project/no-js-files": "error",
+    "project/no-side-effect-assert": "error",
+    "project/no-ts-enum": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "error",
     "typescript/no-unnecessary-condition": "error",
@@ -54,6 +56,7 @@
     "unicorn/prefer-dom-node-append": "error",
     "unicorn/prefer-dom-node-remove": "error",
     "unicorn/prefer-global-this": "error",
+    "unicorn/prefer-node-protocol": "error",
     "unicorn/prefer-number-properties": "error",
     "unicorn/prefer-query-selector": "error",
     "unicorn/prefer-spread": "error",
@@ -63,31 +66,31 @@
     {
       "files": ["**/*api.ts"],
       "rules": {
-        "naming/mangling-underscore": ["error", "forbid"]
+        "project/mangling-underscore": ["error", "forbid"]
       }
     },
     {
-      "files": ["**/*.config.{js,mjs,cjs,ts,mts,cts}"],
+      "files": ["**/*.config.{ts,mts,cts}"],
       "env": {
         "node": true
       },
       "rules": {
-        "naming/mangling-underscore": "off"
+        "project/mangling-underscore": "off"
       }
     },
     {
-      "files": ["tools/**/*.js"],
+      "files": ["tools/linters/**/*.ts"],
       "env": {
         "node": true
       },
       "rules": {
-        "naming/identifier-case": [
+        "project/identifier-case": [
           "error",
           {
             "allowObjectLiteralPascalCase": true
           }
         ],
-        "naming/mangling-underscore": "off"
+        "project/mangling-underscore": "off"
       }
     }
   ]

@@ -13,8 +13,8 @@
   "[html]": {
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
-  // javascript, typescript
-  "[javascript][typescript]": {
+  // typescript
+  "[typescript]": {
     "editor.codeActionsOnSave": {
       "source.fixAll.oxc": "explicit"
     },
