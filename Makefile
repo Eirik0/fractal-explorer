@@ -108,7 +108,7 @@ CARGO_TEST := $(CARGO) test
 ## Linting and Formatting
 
 CSPELL := $(NPX) cspell
-HTMLHINT := $(NPX) htmlhint
+HTML_VALIDATE := $(NPX) html-validate
 OXFMT := $(NPX) oxfmt
 OXLINT := $(NPX) oxlint
 STYLELINT := $(NPX) stylelint
@@ -123,8 +123,6 @@ RUMDL_CHECK := $(RUMDL) check
 TOMBI := $(VENV_BIN_DIR)/tombi$(EXE_EXT)
 TOMBI_FMT := $(TOMBI) format
 TOMBI_LINT := $(TOMBI) lint
-
-HTMLHINT_IGNORE_FLAG := --ignore "**/.venv/**,**/__pycache__/**,**/dist/**,**/node_modules/**,**/target/**"
 
 VERBOSE_FLAG := --verbose
 STYLELINT_VERBOSE_FLAG := --formatter verbose
@@ -322,7 +320,7 @@ fix-lint-css: $(NODE_DEPENDENCIES_SENTINEL)
 	$(STYLELINT) **/*.css --fix --ignore-path .gitignore $(STYLELINT_VERBOSE_FLAG)
 
 check-lint-html: $(NODE_DEPENDENCIES_SENTINEL)
-	$(HTMLHINT) "**/*.html" $(HTMLHINT_IGNORE_FLAG)
+	$(HTML_VALIDATE) . --max-warnings 0
 
 check-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 	$(OXLINT) .

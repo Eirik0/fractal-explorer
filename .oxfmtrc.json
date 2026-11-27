@@ -17,17 +17,10 @@
       }
     }
   ],
-  "associations": [
-    {
-      "files": [".htmlhintrc"],
-      "language": "json"
-    }
-  ],
   "ignorePatterns": [
     "*",
     "!*.css",
     "!*.html",
-    "!.htmlhintrc",
     "!*.js",
     "!*.json",
     "!*.jsonc",

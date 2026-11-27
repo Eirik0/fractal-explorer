@@ -76,7 +76,7 @@
       }
     },
     {
-      "files": ["tools/oxlint/**/*.js"],
+      "files": ["tools/**/*.js"],
       "env": {
         "node": true
       },

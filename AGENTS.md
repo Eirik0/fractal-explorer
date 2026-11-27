@@ -68,12 +68,12 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 
 - **Auto-format & auto-fix:** `make fix`
   - Runs `oxfmt --write`, `ruff format`, `cargo +nightly fmt`, `tombi format`, `stylelint --fix`, `oxlint --fix`,
-    `rumdl check --fix`, `ruff check --fix`, and `cargo clippy --fix`. (`htmlhint`, `cspell`, `tombi lint`, `tsc`, and
+    `rumdl check --fix`, `ruff check --fix`, and `cargo clippy --fix`. (`html-validate`, `cspell`, `tombi lint`, `tsc`, and
     `basedpyright` are check-only.)
 - **Full verification gate (mandatory before finishing any task):** `make check`
   - Runs spelling (`cspell`), formatting (`oxfmt`, `ruff`, `cargo +nightly fmt`, `tombi`), type-checking (`basedpyright`,
-    `tsc`), linting (`stylelint`, `htmlhint`, `oxlint`, `rumdl`, `ruff`, `cargo clippy -- -D warnings`, `tombi`), and tests
-    (`cargo test`).
+    `tsc`), linting (`stylelint`, `html-validate`, `oxlint`, `rumdl`, `ruff`, `cargo clippy -- -D warnings`, `tombi`), and
+    tests (`cargo test`).
 - **Targeted fast checks during iteration:**
   - Rust: `make check-format-rust`, `make check-lint-rust`, `make check-test-rs`
   - UI: `make check-format-oxfmt`, `make check-types-ts`, `make check-lint-ts`, `make check-lint-css`, `make check-lint-html`
@@ -85,8 +85,7 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
     blocking until `SIGINT`—do **not** run them as synchronous test commands expecting exit.
   - **Release artifact hygiene:** `make build-server-release` (or `npx vite build`) generates `fractal-explorer-ui/dist/`.
     Debug builds omit it (`#[cfg_attr(debug_assertions, allow_missing = true)]`). Always remove `fractal-explorer-ui/dist/` (or
-    run `make clean`) after standalone release/UI builds so generated HTML does not trigger VS Code `htmlhint` diagnostics
-    (`"htmlhint.ignoreGitignore": true`).
+    run `make clean`) after standalone release/UI builds to keep the workspace clean.
 
 ---
 
@@ -218,11 +217,13 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
     `postMessage` accepts `any`.
   - Follow `oxlint`'s `unicorn` rules: `globalThis` over `window`, `Number.parseInt` / `Number.parseFloat`, `.querySelector`
     over `.getElementById`, `.append()` / `.remove()`, and `for...of` loops over `.reduce()` or `.forEach()`.
-- **HTML (`.htmlhintrc`):** Lowercase tags/attributes, double-quoted values, `dash-case` IDs and classes, explicit
-  `type="button"` on every `<button>`, `<label>` required for any static `<input>` (`input-requires-label`), `<main>` required,
-  no inline styles or scripts, and **`attr-sorted` canonical attribute order**: `class`, `id`, `name`, `src`, `for`, `type`,
-  `rel`, `href`, `value`, `title`, `alt`, `role`, followed alphabetically by any other attributes (such as `aria-*` and
-  `data-*`, e.g., `class="..." type="button" data-tab-target="..."` and `<link rel="stylesheet" href="..." />`).
+- **HTML (`.htmlvalidate.json`, `tools/html-validate/strict-html.plugin.js`):** HTML5 content-model & accessibility validation
+  (`html-validate:recommended`, `html-validate:document`, `html-validate:prettier`), `kebab-case` IDs and classes, explicit
+  `type="button"` on every `<button>`, `<label>` required for any static `<input>`, `<main>` required
+  (`strict-html/require-main`), no inline styles or scripts (`strict-html/no-inline-script`), and **`strict-html/attr-sorted`
+  canonical attribute order**: `class`, `id`, `name`, `src`, `for`, `type`, `rel`, `href`, `value`, `title`, `alt`, `role`,
+  followed alphabetically by any other attributes (such as `aria-*` and `data-*`, e.g.,
+  `class="..." type="button" data-tab-target="..."` and `<link rel="stylesheet" href="..." />`).
 - **CSS (`.stylelintrc.json`):** Must pass `stylelint-config-standard` and **`stylelint-config-recess-order`** (positioning ->
   display/flex/gap -> box-sizing/width/height -> padding/margin/overflow/resize -> typography ->
   background/color/border/outline -> transitions). Compose UI controls with `.ui-panel`, `.ui-interactive`, `.ui-element`,

@@ -7,7 +7,7 @@
   "type": "module",
   "devDependencies": {
     "cspell": "^9.6.2",
-    "htmlhint": "^1.8.0",
+    "html-validate": "^10.9.0",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "oxlint-tsgolint": "^7.0.2009",

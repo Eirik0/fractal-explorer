@@ -1,9 +1,6 @@
 {
   // general
   "editor.formatOnSave": true,
-  "files.associations": {
-    ".htmlhintrc": "jsonc"
-  },
   "makefile.configureOnOpen": false,
   // css
   "[css]": {
@@ -16,7 +13,6 @@
   "[html]": {
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
-  "htmlhint.ignoreGitignore": true,
   // javascript, typescript
   "[javascript][typescript]": {
     "editor.codeActionsOnSave": {

@@ -8,7 +8,7 @@
     // css, html, javascript, json, md, typescript, yaml
     "oxc.oxc-vscode",
     // html
-    "htmlhint.vscode-htmlhint",
+    "html-validate.vscode-html-validate",
     // markdown
     "rvben.rumdl",
     // makefile

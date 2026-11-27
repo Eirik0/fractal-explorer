@@ -1,0 +1,15 @@
+{
+  "$schema": "./node_modules/html-validate/dist/schema/config.json",
+  "root": true,
+  "extends": ["html-validate:recommended", "html-validate:document", "html-validate:prettier"],
+  "plugins": ["./tools/html-validate/strict-html.plugin.js"],
+  "rules": {
+    "class-pattern": ["error", { "pattern": "kebabcase" }],
+    "id-pattern": ["error", { "pattern": "kebabcase" }],
+    "input-missing-label": "error",
+    "require-sri": ["error", { "target": "crossorigin" }],
+    "strict-html/attr-sorted": "error",
+    "strict-html/no-inline-script": "error",
+    "strict-html/require-main": "error"
+  }
+}

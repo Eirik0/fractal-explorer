@@ -10,10 +10,7 @@
     },
     {
       "languageId": "html",
-      "dictionaries": ["html"],
-      /* cSpell:disable */
-      "words": ["specialchars"]
-      /* cSpell:enable */
+      "dictionaries": ["html"]
     },
     {
       "languageId": "javascript,typescript",
@@ -51,8 +48,10 @@
   ],
   "overrides": [
     {
-      "filename": ".htmlhintrc",
-      "languageId": "html"
+      "filename": ".htmlvalidate.json",
+      /* cSpell:disable */
+      "words": ["crossorigin", "kebabcase"]
+      /* cSpell:enable */
     },
     {
       "filename": ".oxlintrc.json",
@@ -71,7 +70,8 @@
   "words": [
     "basedpyright",
     "eirik",
-    "htmlhint",
+    "htmlvalidate",
+    "htmlvalidateignore",
     "oxfmt",
     "oxfmtrc",
     "oxlint",
