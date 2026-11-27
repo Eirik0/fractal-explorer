@@ -13,14 +13,14 @@ const FRACTAL_OPTIONS: [Fractal.FractalType, string][] = [
 ];
 
 export class FractalTabSettings {
-  private fractalParams_: HTMLDivElement;
+  private readonly fractalParams_: HTMLDivElement;
 
   private fractal_: Fractal.FractalType = Fractal.MANDELBROT;
   private maxIterations_ = 100_000;
   private cx_ = -0.8;
   private cy_ = 0.156;
 
-  constructor(private worker_: Worker) {
+  constructor(private readonly worker_: Worker) {
     const fractalSelector = document.querySelector<HTMLDivElement>("#fractal-selector");
     const fractalParams = document.querySelector<HTMLDivElement>("#fractal-params");
     const renderSettings = document.querySelector<HTMLDivElement>("#render-settings");

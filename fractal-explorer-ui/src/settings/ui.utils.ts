@@ -165,7 +165,7 @@ class Tab {
     private readonly content_: HTMLElement,
   ) {}
 
-  addSelectionListener_(allTabs: Tab[]) {
+  public addSelectionListener_(allTabs: Tab[]): void {
     this.button_.addEventListener("click", () => {
       for (const tab of allTabs) {
         tab.setActive_(tab === this);
@@ -173,13 +173,13 @@ class Tab {
     });
   }
 
-  setActive_(active: boolean) {
+  public setActive_(active: boolean): void {
     this.button_.classList.toggle("active", active);
     this.content_.classList.toggle("hidden", !active);
   }
 }
 
-export function initializeTabs(container: HTMLElement) {
+export function initializeTabs(container: HTMLElement): void {
   const tabButtons = container.querySelectorAll<HTMLButtonElement>(".tab-button");
 
   const tabs = [...tabButtons].map(button => {

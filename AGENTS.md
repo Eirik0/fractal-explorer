@@ -201,10 +201,12 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
     `pure_funcs: ["assert"]`, stripping the entire call expression from production builds. Always evaluate into a `const`
     variable first, then `assert(value, "...")`.
 - **TypeScript, Oxfmt, & Oxlint idioms (`tsconfig.base.json`, `.oxlintrc.json`, `.oxfmtrc.json`):**
-  - Strictness flags: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`,
-    `verbatimModuleSyntax`, and `oxlint` `typeAware: true` (`oxlint-tsgolint`) with `denyWarnings: true`.
+  - Strictness flags: `strict`, `noUnusedLocals`, `noUnusedParameters`, `noUncheckedIndexedAccess`,
+    `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`, `useUnknownInCatchVariables`, `verbatimModuleSyntax`,
+    and `oxlint` `typeAware: true` (`oxlint-tsgolint`) with `denyWarnings: true`, `switch-exhaustiveness-check`,
+    `strict-void-return`, `prefer-readonly`, `explicit-member-accessibility`, and `explicit-module-boundary-types`.
   - Sorted imports without file extensions in UI code (`oxfmt` `sortImports`) and inline `type` specifiers
-    (`import { type WorkerMessage } from "./api";`).
+    (`import/consistent-type-specifier-style`: `import { type WorkerMessage } from "./api";`).
   - Formatting: double quotes, semicolons, `arrowParens: "avoid"` (`x => ...`), and `experimentalOperatorPosition: "start"`
     (leading `|`, `&&`, `||` on wrapped lines).
   - Naming (`project/identifier-case`): `strictCamelCase` for variables/functions/parameters (prefix intentionally unused

@@ -36,11 +36,24 @@
     ],
     "eslint/no-var": "error",
     "eslint/prefer-const": "error",
+    "import/consistent-type-specifier-style": ["error", "prefer-inline"],
+    "import/no-cycle": "error",
+    "import/no-duplicates": "error",
+    "import/no-self-import": "error",
     "project/identifier-case": "error",
     "project/mangling-underscore": ["error", "require"],
     "project/no-js-files": "error",
     "project/no-side-effect-assert": "error",
     "project/no-ts-enum": "error",
+    "typescript/explicit-member-accessibility": [
+      "error",
+      {
+        "overrides": {
+          "constructors": "no-public"
+        }
+      }
+    ],
+    "typescript/explicit-module-boundary-types": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "error",
     "typescript/no-unnecessary-condition": "error",
@@ -48,6 +61,20 @@
     "typescript/prefer-for-of": "error",
     "typescript/prefer-nullish-coalescing": "error",
     "typescript/prefer-optional-chain": "error",
+    "typescript/prefer-readonly": "error",
+    "typescript/strict-void-return": "error",
+    "typescript/switch-exhaustiveness-check": [
+      "error",
+      {
+        "considerDefaultExhaustiveForUnions": true
+      }
+    ],
+    "unicorn/filename-case": [
+      "error",
+      {
+        "case": "kebabCase"
+      }
+    ],
     "unicorn/no-array-for-each": "error",
     "unicorn/no-array-reduce": "error",
     "unicorn/no-null": "error",

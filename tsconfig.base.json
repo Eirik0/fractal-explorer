@@ -11,11 +11,11 @@
     "noImplicitReturns": true,
     "noPropertyAccessFromIndexSignature": true,
     "noUncheckedIndexedAccess": true,
-    // Do not treat unused variables as a compiler error, instead configure this as a lint warning elsewhere.
-    // "noUnusedLocals": true,
-    // "noUnusedParameters": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "strict": true,
     "strictNullChecks": true,
+    "useUnknownInCatchVariables": true,
     // Modules
     "allowImportingTsExtensions": true,
     "module": "ESNext",
@@ -29,6 +29,7 @@
     "allowJs": false,
     "checkJs": false,
     // Interop Constraints
+    "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     // Language and Environment

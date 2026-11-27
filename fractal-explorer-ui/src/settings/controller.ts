@@ -9,13 +9,15 @@ const preventPropagation = (event: Event) => {
   event.stopPropagation();
 };
 
-export function initializeSettingsController(worker: Worker, init: ServerInit) {
+export function initializeSettingsController(worker: Worker, init: ServerInit): void {
   const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button");
   const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
 
   assert(settingsButton && settingsPane, "Required settings elements not found in the DOM");
 
-  settingsButton.addEventListener("click", () => settingsPane.classList.toggle("hidden"));
+  settingsButton.addEventListener("click", () => {
+    settingsPane.classList.toggle("hidden");
+  });
   settingsButton.addEventListener("mousedown", preventPropagation);
   settingsPane.addEventListener("mousedown", preventPropagation);
   settingsPane.addEventListener("wheel", preventPropagation, { passive: false });
