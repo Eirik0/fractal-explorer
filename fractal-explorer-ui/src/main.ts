@@ -6,17 +6,20 @@ import { initializeSettingsController } from "./settings/controller";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
 assert(canvas, "Canvas element 'fractal-canvas' not found");
-canvas.width = globalThis.innerWidth;
-canvas.height = globalThis.innerHeight;
+canvas.width = Math.max(1, globalThis.innerWidth);
+canvas.height = Math.max(1, globalThis.innerHeight);
 const offscreen = canvas.transferControlToOffscreen();
 
 const worker = new Worker(new URL("client.worker.ts", import.meta.url), { type: "module" });
 
 const sendResize = () => {
+  const width = globalThis.innerWidth;
+  const height = globalThis.innerHeight;
+  if (width === 0 || height === 0) return;
   const resizeMessage: WorkerMessage = {
     type: Message.RESIZE,
-    width: globalThis.innerWidth,
-    height: globalThis.innerHeight,
+    width,
+    height,
   };
   worker.postMessage(resizeMessage);
 };

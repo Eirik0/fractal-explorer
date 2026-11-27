@@ -25,6 +25,9 @@ pub struct RenderPass {
 
 impl RenderPass {
   pub fn samples_remaining(self, start: Point<u32>, size: Size<u32>) -> u64 {
+    if start.y >= size.height {
+      return 0;
+    }
     let rows = (size.height - start.y).div_ceil(self.step);
     let full_row_pixels = size.width.div_ceil(self.step);
     let first_row_pixels = size.width.saturating_sub(start.x).div_ceil(self.step);
@@ -59,7 +62,7 @@ mod tests {
   }
 
   #[test]
-  fn samples_remaining_with_start() {
+  fn samples_remaining_with_start_and_completed_bounds() {
     let pass = RenderPass { step: 2, samples: 1 };
     let size = Size::new(10, 10);
     assert_eq!(pass.samples_remaining(Point::new(0, 0), size), 25);
@@ -68,5 +71,6 @@ mod tests {
     assert_eq!(pass.samples_remaining(Point::new(1, 0), size), 25);
     assert_eq!(pass.samples_remaining(Point::new(9, 8), size), 1);
     assert_eq!(pass.samples_remaining(Point::new(8, 8), size), 1);
+    assert_eq!(pass.samples_remaining(Point::new(0, 10), size), 0);
   }
 }

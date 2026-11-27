@@ -2,7 +2,7 @@ use super::pass::{FINAL_PASS_INDEX, PASSES};
 use crate::cartesian_space::Point;
 use crate::safe_image::SafeImageView;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RenderWork {
   pub image: SafeImageView,
   pub start: Point<u32>,
@@ -20,7 +20,7 @@ impl RenderWork {
       + PASSES[self.pass_index + 1..].iter().map(|p| p.samples_remaining(Point::new(0, 0), size)).sum::<u64>()
   }
 
-  pub const fn split(mut self) -> (Self, Option<Self>) {
+  pub fn split(mut self) -> (Self, Option<Self>) {
     if self.pass_index == FINAL_PASS_INDEX {
       if self.start.y > 0 {
         self.image = self.image.discard_top_rows(self.start.y);
@@ -32,7 +32,7 @@ impl RenderWork {
       }
     }
 
-    if self.image.bounds().size.area() == 1 {
+    if self.image.bounds().size.area() <= 1 {
       return (self, None);
     }
 
@@ -40,33 +40,43 @@ impl RenderWork {
     (left, Some(right))
   }
 
-  const fn split_vertically(self) -> (Self, Self) {
-    let (left, right) = self.image.split_vertically();
+  fn split_vertically(self) -> (Self, Self) {
+    let Self { image, start: Point { x, y }, pass_index } = self;
+    let step = PASSES[pass_index].step;
+    let (left, right) = image.split_vertically();
     let width = left.bounds().size.width;
-    let Point { x, y } = self.start;
+    let height = left.bounds().size.height;
 
     if x < width {
-      (Self::new(left, self.start, self.pass_index), Self::new(right, Point::new(0, y), self.pass_index))
+      (Self::new(left, Point::new(x, y), pass_index), Self::new(right, Point::new(0, y), pass_index))
     } else {
-      (Self::new(left, Point::new(0, y + 1), self.pass_index), Self::new(right, Point::new(x - width, y), self.pass_index))
+      let next_y = y.saturating_add(step);
+      let left_work = if next_y < height {
+        Self::new(left, Point::new(0, next_y), pass_index)
+      } else {
+        Self::new(left, Point::new(0, 0), pass_index + 1)
+      };
+      (left_work, Self::new(right, Point::new(x - width, y), pass_index))
     }
   }
 
-  const fn split_horizontally(self) -> (Self, Self) {
-    let (top, bottom) = self.image.split_horizontally();
+  fn split_horizontally(self) -> (Self, Self) {
+    let Self { image, start: Point { x, y }, pass_index } = self;
+    let (top, bottom) = image.split_horizontally();
     let height = top.bounds().size.height;
-    let Point { x, y } = self.start;
 
     if y < height {
-      (Self::new(top, self.start, self.pass_index), Self::new(bottom, Point::new(0, 0), self.pass_index))
+      (Self::new(top, Point::new(x, y), pass_index), Self::new(bottom, Point::new(0, 0), pass_index))
     } else {
-      (Self::new(top, Point::new(0, 0), self.pass_index + 1), Self::new(bottom, Point::new(x, y - height), self.pass_index))
+      (Self::new(top, Point::new(0, 0), pass_index + 1), Self::new(bottom, Point::new(x, y - height), pass_index))
     }
   }
 }
 
 #[cfg(test)]
 mod tests {
+  use std::sync::Arc;
+
   use super::*;
   use crate::cartesian_space::{Point, Rect, Size};
   use crate::render::pass::FINAL_PASS_INDEX;
@@ -80,55 +90,81 @@ mod tests {
 
   #[test]
   fn split_horizontal() {
-    let image = SafeImage::new(Size::new(10, 20));
-    let work = RenderWork::new(image.as_view(), Point::new(4, 4), 1);
+    let image = Arc::new(SafeImage::new(Size::new(10, 20)));
+    let work = RenderWork::new(image.as_view(), Point::new(4, 4), 4);
 
     let (top, bottom) = work.split();
     let bottom = bottom.expect("expected split");
 
-    check_work(&top, Rect::new(Point::new(0, 0), Size::new(10, 10)), Point::new(4, 4), 1);
-    check_work(&bottom, Rect::new(Point::new(0, 10), Size::new(10, 10)), Point::new(0, 0), 1);
+    check_work(&top, Rect::new(Point::new(0, 0), Size::new(10, 10)), Point::new(4, 4), 4);
+    check_work(&bottom, Rect::new(Point::new(0, 10), Size::new(10, 10)), Point::new(0, 0), 4);
   }
 
   #[test]
   fn split_vertical() {
-    let image = SafeImage::new(Size::new(20, 10));
-    let work = RenderWork::new(image.as_view(), Point::new(9, 9), 1);
+    let image = Arc::new(SafeImage::new(Size::new(20, 10)));
+    let work = RenderWork::new(image.as_view(), Point::new(9, 9), 4);
 
     let (left, right) = work.split();
     let right = right.expect("expected split");
 
-    check_work(&left, Rect::new(Point::new(0, 0), Size::new(10, 10)), Point::new(9, 9), 1);
-    check_work(&right, Rect::new(Point::new(10, 0), Size::new(10, 10)), Point::new(0, 9), 1);
+    check_work(&left, Rect::new(Point::new(0, 0), Size::new(10, 10)), Point::new(9, 9), 4);
+    check_work(&right, Rect::new(Point::new(10, 0), Size::new(10, 10)), Point::new(0, 9), 4);
   }
 
   #[test]
   fn split_horizontal_top_half_complete() {
-    let image = SafeImage::new(Size::new(10, 20));
-    let work = RenderWork::new(image.as_view(), Point::new(0, 10), 1);
+    let image = Arc::new(SafeImage::new(Size::new(10, 20)));
+    let work = RenderWork::new(image.as_view(), Point::new(0, 10), 4);
 
     let (top, bottom) = work.split();
     let bottom = bottom.expect("expected split");
 
-    check_work(&top, Rect::new(Point::new(0, 0), Size::new(10, 10)), Point::new(0, 0), 2);
-    check_work(&bottom, Rect::new(Point::new(0, 10), Size::new(10, 10)), Point::new(0, 0), 1);
+    check_work(&top, Rect::new(Point::new(0, 0), Size::new(10, 10)), Point::new(0, 0), 5);
+    check_work(&bottom, Rect::new(Point::new(0, 10), Size::new(10, 10)), Point::new(0, 0), 4);
   }
 
   #[test]
-  fn split_vertical_row_almost_complete() {
-    let image = SafeImage::new(Size::new(20, 10));
-    let work = RenderWork::new(image.as_view(), Point::new(19, 1), 1);
+  fn split_vertical_row_almost_complete_unit_step() {
+    let image = Arc::new(SafeImage::new(Size::new(20, 10)));
+    let work = RenderWork::new(image.as_view(), Point::new(19, 1), 4);
 
     let (left, right) = work.split();
     let right = right.expect("expected split");
 
-    check_work(&left, Rect::new(Point::new(0, 0), Size::new(10, 10)), Point::new(0, 2), 1);
-    check_work(&right, Rect::new(Point::new(10, 0), Size::new(10, 10)), Point::new(9, 1), 1);
+    check_work(&left, Rect::new(Point::new(0, 0), Size::new(10, 10)), Point::new(0, 2), 4);
+    check_work(&right, Rect::new(Point::new(10, 0), Size::new(10, 10)), Point::new(9, 1), 4);
+  }
+
+  #[test]
+  fn split_vertical_subsampling_advances_by_pass_step() {
+    let image = Arc::new(SafeImage::new(Size::new(64, 32)));
+    let work = RenderWork::new(image.as_view(), Point::new(48, 0), 1);
+
+    let (left, right) = work.split();
+    let right = right.expect("expected split");
+
+    check_work(&left, Rect::new(Point::new(0, 0), Size::new(32, 32)), Point::new(0, 16), 1);
+    check_work(&right, Rect::new(Point::new(32, 0), Size::new(32, 32)), Point::new(16, 0), 1);
+  }
+
+  #[test]
+  fn split_vertical_last_row_completes_pass() {
+    let image = Arc::new(SafeImage::new(Size::new(20, 10)));
+    let work = RenderWork::new(image.as_view(), Point::new(15, 9), 7);
+
+    let (left, right) = work.split();
+    let right = right.expect("expected split");
+
+    check_work(&left, Rect::new(Point::new(0, 0), Size::new(10, 10)), Point::new(0, 0), 8);
+    check_work(&right, Rect::new(Point::new(10, 0), Size::new(10, 10)), Point::new(5, 9), 7);
+    assert!(left.count_remaining_samples() > 0);
+    assert!(right.count_remaining_samples() > 0);
   }
 
   #[test]
   fn split_horizontal_final_pass_top_half_complete() {
-    let image = SafeImage::new(Size::new(10, 20));
+    let image = Arc::new(SafeImage::new(Size::new(10, 20)));
     let work = RenderWork::new(image.as_view(), Point::new(0, 10), FINAL_PASS_INDEX);
     let samples_remaining = work.count_remaining_samples();
 
@@ -142,7 +178,7 @@ mod tests {
 
   #[test]
   fn split_vertical_final_pass_top_row_complete() {
-    let image = SafeImage::new(Size::new(20, 10));
+    let image = Arc::new(SafeImage::new(Size::new(20, 10)));
     let work = RenderWork::new(image.as_view(), Point::new(1, 1), FINAL_PASS_INDEX);
     let samples_remaining = work.count_remaining_samples();
 
@@ -156,7 +192,7 @@ mod tests {
 
   #[test]
   fn split_horizontal_final_pass_two_pixels_remaining() {
-    let image = SafeImage::new(Size::new(10, 10));
+    let image = Arc::new(SafeImage::new(Size::new(10, 10)));
     let work = RenderWork::new(image.as_view(), Point::new(8, 9), FINAL_PASS_INDEX);
     let samples_remaining = work.count_remaining_samples();
 
@@ -170,7 +206,7 @@ mod tests {
 
   #[test]
   fn split_single_pixel() {
-    let image = SafeImage::new(Size::new(1, 1));
+    let image = Arc::new(SafeImage::new(Size::new(1, 1)));
     let work = RenderWork::new(image.as_view(), Point::new(0, 0), 0);
     let samples_remaining = work.count_remaining_samples();
 
@@ -183,7 +219,7 @@ mod tests {
 
   #[test]
   fn split_samples_remaining_conserved() {
-    let image = SafeImage::new(Size::new(100, 100));
+    let image = Arc::new(SafeImage::new(Size::new(100, 100)));
     let work = RenderWork::new(image.as_view(), Point::new(0, 0), 0);
     let initial_samples = work.count_remaining_samples();
 

@@ -51,11 +51,14 @@ repository is governed by four non-negotiable engineering laws:
 
 ### 4. Invariants by Construction & Total Automated Enforcement
 
-- **Enforce invariants at construction, fail fast internally, sanitize externally:** Keep struct fields private whenever
-  maintaining invariants (e.g., aspect-normalized `CartesianSpace`, clamped non-empty `Palette`). Express internal programmer
-  preconditions with `.expect("lowercase reason")` / `unreachable!("reason")` in Rust and `assert(condition, "message")` in
-  TypeScript. Clamp or log untrusted external inputs (network JSON, extreme user step counts, socket disconnects) gracefully
-  without panicking.
+- **Enforce invariants at construction, fail fast internally, trust the local loopback client:** Keep struct fields private
+  whenever maintaining invariants (e.g., aspect-normalized `CartesianSpace`, clamped non-empty `Palette`). Express internal
+  programmer preconditions with `assert!(...)` / `.expect("lowercase reason")` / `unreachable!("reason")` in Rust and
+  `assert(condition, "message")` in TypeScript. Because the server binds strictly to `127.0.0.1` and communicates exclusively
+  with its own embedded frontend (`serde_json` already guarantees finite numbers and valid wire types), do **not** clutter
+  handlers or domain types with speculative `.is_finite()` checks or artificial upper caps; guard **only** real OS, browser, or
+  hardware states reachable in normal local use (`0`-pixel minimized windows, `thread_count` vs. `max_threads`, `Palette`
+  step/empty invariants, and fast mouse-wheel `deltaY`).
 - **Never weaken the gates:** Every style, naming, sorting, typing, mangling, and spelling rule is enforced by config files.
   Never relax linter/compiler configs, add broad suppressions, or pad `.cspell.json` to excuse avoidable abbreviations.
 
@@ -100,13 +103,15 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
     concurrent tasks at `thread_count` (`Command::SetThreadCount`).
   - `PASSES` progresses through 9 passes: `64x64`, `16x16`, `4x4`, `2x2`, and `1x1` subsampling, followed by `2x2`, `4x4`,
     `8x8`, and `16x16` supersampling.
-  - Workers check `interrupt_flag` (`NONE`, `SPLIT`, `CANCEL`) on every pixel and supersample iteration. On `Complete`,
-    `Renderer` sends `SPLIT` to the active worker with the highest `samples_remaining`. On `Render`/`Pause`, `Renderer` sends
-    `CANCEL` to all active workers and folds queued messages in `wait_for_workers()` before starting a fresh render.
+  - Workers check `interrupt_flag` (`NONE`, `SPLIT`, `CANCEL`) on every pixel and supersample iteration. On `Split` or
+    `Complete`, `Renderer` schedules `SPLIT` on unsplit active workers with the highest `samples_remaining` while
+    `active_tasks.len() + splits_in_flight < thread_count`. On `Render`/`Pause`, `Renderer` sends `CANCEL` to all active
+    workers and folds queued messages in `wait_for_workers()` before starting a fresh render.
   - Any modification to `PASSES`, `RenderPass::samples_remaining`, or `RenderWork::split` **must** preserve sample-accounting
     and disjoint-bounds invariants verified by unit tests in `pass.rs` and `work.rs`.
-- **`safe_image.rs`:** `SafeImage` wraps `UnsafeCell<Vec<u32>>`; `SafeImageView` splits along the longer axis
-  (`is_landscape()`) into strictly disjoint sub-rectangles for lock-free concurrent writes (`set_pixel`, `fill_rect`).
+- **`safe_image.rs`:** `SafeImage` owns `Box<[AtomicU32]>`; `SafeImageView` holds `Arc<SafeImage>` and splits along the longer
+  axis (`is_landscape()`) into strictly disjoint sub-rectangles for safe, lock-free concurrent writes (`set_pixel`,
+  `fill_rect`) and reads (`Ordering::Relaxed`).
 - **`cartesian_space.rs` & `fractals/`:** `CartesianSpace` expands bounds (`normalize()`) to preserve square pixels across
   aspect ratios and caches both `scale` and `scale_inv`. `CycleDetector` runs Brent's power-of-two tortoise/hare check with
   intentional bitwise `f64` equality (`#[allow(clippy::float_cmp)]`—false negatives only cost extra iterations, whereas
@@ -147,6 +152,8 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 - **Spelling (`.cspell.json`):** All identifiers, comments, configs, and docs are spell-checked. Use complete words
   (`removeButton`, `incomingImageBuffer`). Never add abbreviations or typos to `.cspell.json`; scope genuine technical terms
   under `languageSettings` when possible and wrap custom `"words"` lists in `/* cSpell:disable */ ... /* cSpell:enable */`.
+- **Comments:** Keep comments sparse and high-signal—explain only non-obvious math or invariants. Never restate signatures,
+  narrate obvious code or test assertions, or reference previous/historical behavior.
 
 ### Rust (`fractal_explorer/`)
 
@@ -163,7 +170,7 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
     narrow `#[allow(clippy::cast_possible_truncation, ...)]`, and prefer `div_ceil` / `saturating_*` / `wrapping_*`.
   - Never call `.unwrap()`—propagate errors or use `.expect("lowercase invariant")`. Bind intentionally ignored return values
     with `let _ = ...` (`unused_results = "warn"`).
-  - Minimize `unsafe`; every `unsafe` block/impl requires a narrow `#[allow(unsafe_code)]` and a `# Safety` doc section.
+  - `unsafe_code = "forbid"` is enforced workspace-wide; never introduce `unsafe` blocks or `#[allow(unsafe_code)]`.
 
 ### TypeScript, HTML, & CSS (`fractal-explorer-ui/`, `tools/linters/`)
 

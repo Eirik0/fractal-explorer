@@ -88,39 +88,50 @@ impl Renderer {
     while let Ok(message) = self.receiver.recv() {
       match message {
         Message::Render { command } => self.process_request(Some(command)),
-        Message::WorkerAvailable { worker, result } => self.handle_worker_result(worker, &result),
+        Message::WorkerAvailable { worker, result } => self.handle_worker_result(worker, result),
         Message::Pause => self.process_request(None),
       }
     }
   }
 
-  fn handle_worker_result(&mut self, worker: ThreadWorker<RenderTask>, result: &RenderResult) {
+  fn handle_worker_result(&mut self, worker: ThreadWorker<RenderTask>, result: RenderResult) {
     match result {
       RenderResult::Split { left_work, right_work } => {
-        self.start_worker(&worker, *left_work);
+        self.start_worker(&worker, left_work);
 
-        if let Some(right_work) = right_work
-          && self.active_tasks.len() < self.thread_count
-          && let Some(other_worker) = self.available_workers.pop()
-        {
-          self.start_worker(&other_worker, *right_work);
+        if let Some(right_work) = right_work {
+          assert!(self.active_tasks.len() < self.thread_count, "split exceeded configured thread_count");
+          let other_worker = self.available_workers.pop().expect("no available worker for split right_work");
+          self.start_worker(&other_worker, right_work);
         }
+
+        self.schedule_splits();
       }
       RenderResult::Complete => {
         let _ = self.active_tasks.remove(&worker.id());
         self.available_workers.push(worker);
-        if self.active_tasks.len() < self.thread_count {
-          self.interrupt_slowest_task();
-        }
+        self.schedule_splits();
       }
       RenderResult::Cancelled => unreachable!("Cancelled results only occur in wait_for_workers"),
     }
   }
 
-  fn interrupt_slowest_task(&self) {
-    if let Some(slowest_task) = self.active_tasks.values().max_by_key(|task| task.samples_remaining.load(Ordering::Relaxed)) {
-      // It doesn't matter if the work completes before the task is interrupted because we recreate the flag in start_work
+  fn schedule_splits(&self) {
+    let mut splits_in_flight =
+      self.active_tasks.values().filter(|task| task.interrupt_flag.load(Ordering::Relaxed) == interrupt::SPLIT).count();
+
+    while self.active_tasks.len() + splits_in_flight < self.thread_count {
+      let Some(slowest_task) = self
+        .active_tasks
+        .values()
+        .filter(|task| task.interrupt_flag.load(Ordering::Relaxed) == interrupt::NONE)
+        .max_by_key(|task| task.samples_remaining.load(Ordering::Relaxed))
+      else {
+        break;
+      };
+      // It doesn't matter if the work completes before the task is interrupted because we recreate the flag in start_worker
       slowest_task.interrupt_flag.store(interrupt::SPLIT, Ordering::SeqCst);
+      splits_in_flight += 1;
     }
   }
 
@@ -270,5 +281,32 @@ mod tests {
 
     renderer.apply_command(Command::SetThreadCount { thread_count: 99 });
     assert_eq!(renderer.thread_count, 4);
+  }
+
+  #[test]
+  fn test_schedule_splits_skips_already_splitting_tasks_and_respects_thread_cap() {
+    let (sender, receiver) = mpsc::channel();
+    let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(Size::new(16, 16)))));
+    let mut renderer = Renderer::new(4, 4, image, &sender, receiver);
+
+    let flag_0 = Arc::new(AtomicU8::new(interrupt::NONE));
+    let flag_1 = Arc::new(AtomicU8::new(interrupt::NONE));
+    let _ = renderer
+      .active_tasks
+      .insert(0, WorkerControl { interrupt_flag: Arc::clone(&flag_0), samples_remaining: Arc::new(AtomicU64::new(1_000)) });
+    let _ = renderer
+      .active_tasks
+      .insert(1, WorkerControl { interrupt_flag: Arc::clone(&flag_1), samples_remaining: Arc::new(AtomicU64::new(500)) });
+
+    renderer.schedule_splits();
+    assert_eq!(flag_0.load(Ordering::Relaxed), interrupt::SPLIT);
+    assert_eq!(flag_1.load(Ordering::Relaxed), interrupt::SPLIT);
+
+    let flag_2 = Arc::new(AtomicU8::new(interrupt::NONE));
+    let _ = renderer
+      .active_tasks
+      .insert(2, WorkerControl { interrupt_flag: Arc::clone(&flag_2), samples_remaining: Arc::new(AtomicU64::new(9_000)) });
+    renderer.schedule_splits();
+    assert_eq!(flag_2.load(Ordering::Relaxed), interrupt::NONE);
   }
 }

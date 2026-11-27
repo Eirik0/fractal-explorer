@@ -117,7 +117,11 @@ async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_stat
 
 fn handle_client_message(app_state: &AppState, client_message: ClientMessage) {
   match client_message {
-    ClientMessage::Resize { width, height } => app_state.renderer.set_size(Size { width, height }),
+    ClientMessage::Resize { width, height } => {
+      if width > 0 && height > 0 {
+        app_state.renderer.set_size(Size { width, height });
+      }
+    }
     ClientMessage::Pan { dx, dy } => app_state.renderer.pan(Point { x: dx, y: dy }),
     ClientMessage::Zoom { x, y, delta } => app_state.renderer.zoom(Point { x, y }, delta),
     ClientMessage::FractalSettings { fractal } => app_state.renderer.set_fractal_settings(fractal.into()),
@@ -140,7 +144,7 @@ async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppS
     let buffer = image.buffer();
     let mut frame_data = Vec::with_capacity(buffer.len() * 4);
     for pixel in buffer {
-      frame_data.extend_from_slice(&pixel.to_le_bytes());
+      frame_data.extend_from_slice(&pixel.load(Ordering::Relaxed).to_le_bytes());
     }
     if let Err(e) = sender.send(Message::Binary(frame_data.into())).await {
       eprintln!("Error sending message: {e}");
