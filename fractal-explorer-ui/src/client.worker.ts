@@ -12,8 +12,6 @@ interface ClientState {
 
 class FractalClient {
   private state_: ClientState | undefined = undefined;
-  // Queue to hold messages sent from the main thread while the WebSocket is still connecting
-  private messageQueue_: ClientMessage[] = [];
   private frameRequested_ = false;
 
   public handleWorkerMessage_ = (event: MessageEvent) => {
@@ -44,21 +42,11 @@ class FractalClient {
     const canvasContext = canvas.getContext("2d");
     assert(canvasContext, "Failed to get Offscreen 2D context");
 
-    const queryParameters = new URLSearchParams({
-      width: canvas.width.toString(),
-      height: canvas.height.toString(),
-    });
-    const webSocket = new WebSocket(`ws://${self.location.host}/ws/stream_fractal?${queryParameters.toString()}`);
+    const webSocket = new WebSocket(`ws://${self.location.host}/ws/stream_fractal`);
     webSocket.binaryType = "arraybuffer";
 
     webSocket.addEventListener("message", event => {
       this.onSocketMessage_(event);
-    });
-
-    webSocket.addEventListener("open", () => {
-      for (const message of this.messageQueue_.splice(0)) {
-        this.sendClientMessage_(message);
-      }
     });
 
     const imageData = canvasContext.createImageData(canvas.width, canvas.height);
@@ -95,6 +83,7 @@ class FractalClient {
 
   private updateCanvasSize_(width: number, height: number) {
     assert(this.state_, "updateCanvasSize_ called before initialization");
+    if (this.state_.canvas_.width === width && this.state_.canvas_.height === height) return;
     this.state_.canvas_.width = width;
     this.state_.canvas_.height = height;
     this.state_.imageData_ = this.state_.canvasContext_.createImageData(width, height);
@@ -104,11 +93,8 @@ class FractalClient {
   private sendClientMessage_(message: ClientMessage) {
     assert(this.state_, "sendClientMessage_ called before initialization");
     const ws = this.state_.webSocket_;
-    const readyState = ws.readyState;
-    if (readyState === WebSocket.OPEN) {
+    if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(message));
-    } else if (readyState === WebSocket.CONNECTING) {
-      this.messageQueue_.push(message);
     }
   }
 }

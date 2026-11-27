@@ -1,4 +1,4 @@
-import { type WorkerMessage } from "./api";
+import { type ServerInit, type WorkerMessage } from "./api";
 import { assert } from "./assert";
 import * as Message from "./message.types";
 import { initializeMouseController } from "./mouse.controller";
@@ -12,17 +12,26 @@ const offscreen = canvas.transferControlToOffscreen();
 
 const worker = new Worker(new URL("client.worker.ts", import.meta.url), { type: "module" });
 
-const initMessage: WorkerMessage = { type: Message.INIT, canvas: offscreen };
-worker.postMessage(initMessage, [offscreen]);
-
-globalThis.addEventListener("resize", () => {
+const sendResize = () => {
   const resizeMessage: WorkerMessage = {
     type: Message.RESIZE,
     width: globalThis.innerWidth,
     height: globalThis.innerHeight,
   };
   worker.postMessage(resizeMessage);
-});
+};
 
-initializeMouseController(worker);
-initializeSettingsController(worker);
+worker.addEventListener(
+  "message",
+  (event: MessageEvent) => {
+    const serverInit = event.data as ServerInit;
+    sendResize();
+    globalThis.addEventListener("resize", sendResize);
+    initializeMouseController(worker);
+    initializeSettingsController(worker, serverInit.maxThreads);
+  },
+  { once: true },
+);
+
+const initMessage: WorkerMessage = { type: Message.INIT, canvas: offscreen };
+worker.postMessage(initMessage, [offscreen]);

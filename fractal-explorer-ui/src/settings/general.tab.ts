@@ -1,21 +1,24 @@
-import { type ServerInit, type WorkerMessage } from "../api";
+import { type WorkerMessage } from "../api";
 import { assert } from "../assert";
 import * as Message from "../message.types";
 import { createColorSettingRow, createSliderSettingRows } from "./ui.utils";
 
 export class GeneralTabSettings {
-  private readonly performanceSettings_: HTMLDivElement;
+  private threads_: number;
   private opacity_ = 40;
   private bgColor_ = "#1e1e1e";
   private fgColor_ = "#ffffff";
 
-  constructor(private readonly worker_: Worker) {
+  constructor(
+    private readonly worker_: Worker,
+    maxThreads: number,
+  ) {
+    this.threads_ = maxThreads;
+
     const uiSettings = document.querySelector<HTMLDivElement>("#ui-settings");
     const performanceSettings = document.querySelector<HTMLDivElement>("#performance-settings");
 
     assert(uiSettings && performanceSettings, "Required general settings elements not found in the DOM");
-
-    this.performanceSettings_ = performanceSettings;
 
     const opacityRows = createSliderSettingRows("Opacity:", "0", "100", "1", this.opacity_, Number.parseInt, parsed => {
       this.opacity_ = parsed;
@@ -32,37 +35,30 @@ export class GeneralTabSettings {
       this.applyColors_();
     });
 
-    uiSettings.append(...opacityRows, bgColorRow, fgColorRow);
-    this.worker_.addEventListener("message", this.handleWorkerMessage_);
-  }
-
-  private handleWorkerMessage_ = (event: MessageEvent) => {
-    const message = event.data as ServerInit;
-    this.initThreadSettings_(message.maxThreads);
-  };
-
-  private initThreadSettings_(maxThreads: number) {
-    this.performanceSettings_.innerHTML = "";
     const threadRows = createSliderSettingRows(
       "Threads:",
       "1",
       maxThreads.toString(),
       "1",
-      maxThreads,
+      this.threads_,
       Number.parseInt,
       parsed => {
         if (parsed < 1 || parsed > maxThreads) return;
-        this.sendThreadSettings_(parsed);
+        this.threads_ = parsed;
+        this.sendThreadSettings_();
       },
     );
-    this.performanceSettings_.append(...threadRows);
-    this.performanceSettings_.classList.remove("hidden");
+
+    uiSettings.append(...opacityRows, bgColorRow, fgColorRow);
+    performanceSettings.append(...threadRows);
+
+    this.sendThreadSettings_();
   }
 
-  private sendThreadSettings_(threadCount: number) {
+  private sendThreadSettings_() {
     const message: WorkerMessage = {
       type: Message.THREAD_SETTINGS,
-      threadCount,
+      threadCount: this.threads_,
     };
     this.worker_.postMessage(message);
   }

@@ -18,8 +18,8 @@ use std::thread;
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
@@ -27,7 +27,7 @@ use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 use rust_embed::RustEmbed;
 
-use self::api::{ClientMessage, ImageDimensions, ServerInit};
+use self::api::{ClientMessage, ServerInit};
 use self::render::RenderHandle;
 use crate::cartesian_space::{Point, Size};
 
@@ -60,11 +60,7 @@ async fn main() {
 }
 
 // --- WebSocket Handler ---
-async fn ws_handler(
-  ws_upgrade: WebSocketUpgrade,
-  State(app_state): State<Arc<AppState>>,
-  Query(image_dimensions): Query<ImageDimensions>,
-) -> impl IntoResponse {
+async fn ws_handler(ws_upgrade: WebSocketUpgrade, State(app_state): State<Arc<AppState>>) -> impl IntoResponse {
   println!("Connecting to /ws/stream_fractal ...");
   // TODO: replace existing client if a new one connects
   if app_state.is_streaming.swap(true, Ordering::SeqCst) {
@@ -72,25 +68,21 @@ async fn ws_handler(
     return (StatusCode::SERVICE_UNAVAILABLE, "Only one client allowed").into_response();
   }
   ws_upgrade.on_upgrade(move |socket| async move {
-    stream_fractal(socket, &app_state, image_dimensions).await;
+    stream_fractal(socket, &app_state).await;
     println!("Disconnecting from /ws/stream_fractal");
   })
 }
 
-async fn stream_fractal(socket: WebSocket, app_state: &AppState, dimensions: ImageDimensions) {
+async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
   let (mut sender, receiver) = socket.split();
 
-  let max_threads = app_state.max_threads;
-  let init_json = serde_json::to_string(&ServerInit { max_threads }).expect("failed to serialize server init message");
+  let init_message = ServerInit { max_threads: app_state.max_threads };
+  let init_json = serde_json::to_string(&init_message).expect("failed to serialize server init message");
   if let Err(e) = sender.send(Message::Text(init_json.into())).await {
     eprintln!("Error sending init message: {e}");
     app_state.is_streaming.store(false, Ordering::SeqCst);
     return;
   }
-
-  println!("Beginning rendering ...");
-  app_state.renderer.set_thread_count(max_threads);
-  app_state.renderer.set_size(dimensions.into());
 
   tokio::select! {
     () = handle_incoming_messages(receiver, app_state) => {},

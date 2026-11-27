@@ -8,7 +8,7 @@ const preventPropagation = (event: Event) => {
   event.stopPropagation();
 };
 
-export function initializeSettingsController(worker: Worker) {
+export function initializeSettingsController(worker: Worker, maxThreads: number) {
   const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button");
   const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
 
@@ -21,7 +21,7 @@ export function initializeSettingsController(worker: Worker) {
 
   initializeTabs(settingsPane);
 
-  new GeneralTabSettings(worker);
+  new GeneralTabSettings(worker, maxThreads);
   new FractalTabSettings(worker);
   new ColorTabSettings(worker);
 }

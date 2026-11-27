@@ -1,20 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use crate::cartesian_space::{Point, Size};
+use crate::cartesian_space::Point;
 use crate::fractals::{self, Fractal};
 use crate::palette::{self, Palette, Rgb};
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-pub struct ImageDimensions {
-  pub width: u32,
-  pub height: u32,
-}
-
-impl From<ImageDimensions> for Size<u32> {
-  fn from(value: ImageDimensions) -> Self {
-    Self { width: value.width, height: value.height }
-  }
-}
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(tag = "fractal")]
