@@ -67,12 +67,12 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 5.1, chain shell commands with `; if ($LastExitCode -eq 0) { ... }` rather than `&&`):
 
 - **Auto-format & auto-fix:** `make fix`
-  - Runs `oxfmt --write`, `ruff format`, `cargo +nightly fmt`, `taplo fmt`, `stylelint --fix`, `oxlint --fix`,
-    `ruff check --fix`, and `cargo clippy --fix`. (`htmlhint`, `markdownlint-cli2`, `cspell`, `taplo check`, `tsc`, and
-    `pyright` are check-only.)
+  - Runs `oxfmt --write`, `ruff format`, `cargo +nightly fmt`, `tombi format`, `stylelint --fix`, `oxlint --fix`,
+    `rumdl check --fix`, `ruff check --fix`, and `cargo clippy --fix`. (`htmlhint`, `cspell`, `tombi lint`, `tsc`, and
+    `basedpyright` are check-only.)
 - **Full verification gate (mandatory before finishing any task):** `make check`
-  - Runs spelling (`cspell`), formatting (`oxfmt`, `ruff`, `cargo +nightly fmt`, `taplo`), type-checking (`pyright`, `tsc`),
-    linting (`stylelint`, `htmlhint`, `oxlint`, `markdownlint-cli2`, `ruff`, `cargo clippy -- -D warnings`, `taplo`), and tests
+  - Runs spelling (`cspell`), formatting (`oxfmt`, `ruff`, `cargo +nightly fmt`, `tombi`), type-checking (`basedpyright`,
+    `tsc`), linting (`stylelint`, `htmlhint`, `oxlint`, `rumdl`, `ruff`, `cargo clippy -- -D warnings`, `tombi`), and tests
     (`cargo test`).
 - **Targeted fast checks during iteration:**
   - Rust: `make check-format-rust`, `make check-lint-rust`, `make check-test-rs`
@@ -231,11 +231,11 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 
 ### Python, TOML, & Markdown
 
-- **Python (`tools/launcher/`, `.ruff.toml`):** Python 3.11+, standard-library-only runtime, `pyright` `strict` mode, Ruff
+- **Python (`tools/launcher/`, `.ruff.toml`):** Python 3.11+, standard-library-only runtime, `basedpyright` `strict` mode, Ruff
   2-space indent, double quotes, 127-char width, `isort` with `lines-after-imports = 2` before classes/functions, docstrings on
   all modules/classes/functions (`D`), full type annotations (`ANN`), `logging`/`sys.stdout.write` instead of `print()`
   (`T20`), and `pathlib` over `os.path` (`PTH`).
-- **TOML (`.taplo.toml`):** `taplo` enforces `column_width = 127`, `array_auto_collapse = false`, `reorder_keys = true`, and
-  `reorder_arrays = true`.
-- **Markdown (`.markdownlint-cli2.jsonc`):** Single `#` top-level heading on line 1 (`MD041`), explicit language tags on all
-  fenced code blocks (`MD040`), and `<= 127` characters per line (`MD013`, `oxfmt` `proseWrap: "always"`).
+- **TOML (`.tombi.toml`):** `tombi` enforces 2-space indent, `LF` line endings, `line-width = 127`, schema-driven key ordering,
+  and strict schema validation (`tombi lint --error-on-warnings`).
+- **Markdown (`.rumdl.toml`):** Single `#` top-level heading on line 1 (`MD041`), explicit language tags on all fenced code
+  blocks (`MD040`), and `<= 127` characters per line (`MD013`, `oxfmt` `proseWrap: "always"`).

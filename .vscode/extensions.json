@@ -10,7 +10,7 @@
     // html
     "htmlhint.vscode-htmlhint",
     // markdown
-    "davidanson.vscode-markdownlint",
+    "rvben.rumdl",
     // makefile
     "ms-vscode.makefile-tools",
     // python
@@ -21,7 +21,7 @@
     "dustypomerleau.rust-syntax",
     "rust-lang.rust-analyzer",
     // toml
-    "tamasfe.even-better-toml",
+    "tombi-toml.tombi",
     // yaml
     "github.vscode-github-actions"
   ]

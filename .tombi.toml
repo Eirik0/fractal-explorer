@@ -1,0 +1,15 @@
+[files]
+include = ["**/*.toml"]
+exclude = [
+  "**/.venv/**",
+  "**/__pycache__/**",
+  "**/dist/**",
+  "**/node_modules/**",
+  "**/target/**",
+]
+
+[format.rules]
+indent-style = "space"
+indent-width = 2
+line-ending = "lf"
+line-width = 127

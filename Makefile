@@ -34,13 +34,16 @@ NODE_DEPENDENCIES_SENTINEL := $(NODE_MODULES_DIR)/.make.dependencies-installed
 VENV_DIR := .venv
 
 SYSTEM_PYTHON := python3
-VENV_PYTHON := $(VENV_DIR)/bin/python
-VENV_PIP := $(VENV_DIR)/bin/pip
+VENV_BIN_DIR := $(VENV_DIR)/bin
+EXE_EXT :=
 ifeq ($(OS),Windows_NT)
 	SYSTEM_PYTHON := python
-	VENV_PYTHON := $(VENV_DIR)/Scripts/python.exe
-	VENV_PIP := $(VENV_DIR)/Scripts/pip.exe
+	VENV_BIN_DIR := $(VENV_DIR)/Scripts
+	EXE_EXT := .exe
 endif
+
+VENV_PYTHON := $(VENV_BIN_DIR)/python$(EXE_EXT)
+VENV_PIP := $(VENV_BIN_DIR)/pip$(EXE_EXT)
 
 VENV_REQUIREMENTS_DEV_FILE := requirements-dev.txt
 
@@ -53,12 +56,8 @@ SERVER_ROOT_DIR := fractal_explorer
 SERVER_SRC_DIR := $(SERVER_ROOT_DIR)/src
 SERVER_TARGET_DIR := target
 
-SERVER_DEBUG_BINARY_FILE := $(SERVER_TARGET_DIR)/debug/fractal_explorer
-SERVER_RELEASE_BINARY_FILE := $(SERVER_TARGET_DIR)/release/fractal_explorer
-ifeq ($(OS),Windows_NT)
-	SERVER_DEBUG_BINARY_FILE := $(SERVER_DEBUG_BINARY_FILE).exe
-	SERVER_RELEASE_BINARY_FILE := $(SERVER_RELEASE_BINARY_FILE).exe
-endif
+SERVER_DEBUG_BINARY_FILE := $(SERVER_TARGET_DIR)/debug/fractal_explorer$(EXE_EXT)
+SERVER_RELEASE_BINARY_FILE := $(SERVER_TARGET_DIR)/release/fractal_explorer$(EXE_EXT)
 
 SERVER_SRC_FILES := $(call find_files,$(SERVER_SRC_DIR),*)
 
@@ -110,19 +109,20 @@ CARGO_TEST := $(CARGO) test
 
 CSPELL := $(NPX) cspell
 HTMLHINT := $(NPX) htmlhint
-MARKDOWNLINT := $(NPX) markdownlint-cli2
 OXFMT := $(NPX) oxfmt
 OXLINT := $(NPX) oxlint
-PYRIGHT := $(NPX) pyright
 STYLELINT := $(NPX) stylelint
 CLIPPY := $(CARGO) clippy
 RUST_FMT := $(CARGO) +nightly fmt
-TAPLO := taplo
-TAPLO_FMT := $(TAPLO) fmt
-TAPLO_CHECK := $(TAPLO) check
-RUFF := $(VENV_PYTHON) -m ruff
+BASEDPYRIGHT := $(VENV_BIN_DIR)/basedpyright$(EXE_EXT)
+RUFF := $(VENV_BIN_DIR)/ruff$(EXE_EXT)
 RUFF_FORMAT := $(RUFF) format
 RUFF_CHECK := $(RUFF) check
+RUMDL := $(VENV_BIN_DIR)/rumdl$(EXE_EXT)
+RUMDL_CHECK := $(RUMDL) check
+TOMBI := $(VENV_BIN_DIR)/tombi$(EXE_EXT)
+TOMBI_FMT := $(TOMBI) format
+TOMBI_LINT := $(TOMBI) lint
 
 HTMLHINT_IGNORE_FLAG := --ignore "**/.venv/**,**/__pycache__/**,**/dist/**,**/node_modules/**,**/target/**"
 
@@ -250,6 +250,7 @@ $(VENV_PYTHON):
 	check-lint-ts \
 	fix-lint-ts \
 	check-lint-markdown \
+	fix-lint-markdown \
 	check-lint-python \
 	fix-lint-python \
 	check-lint-rust \
@@ -271,7 +272,7 @@ fix: fix-format fix-lint
 
 fix-format: fix-format-oxfmt fix-format-python fix-format-rust fix-format-toml
 
-fix-lint: fix-lint-css fix-lint-ts fix-lint-python fix-lint-rust
+fix-lint: fix-lint-css fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-rust
 
 # Spelling
 
@@ -298,16 +299,16 @@ check-format-rust:
 fix-format-rust:
 	$(RUST_FMT) -- $(VERBOSE_FLAG)
 
-check-format-toml:
-	$(TAPLO_FMT) --check $(VERBOSE_FLAG)
+check-format-toml: $(VENV_REQUIREMENTS_SENTINEL)
+	$(TOMBI_FMT) --check $(VERBOSE_FLAG)
 
-fix-format-toml:
-	$(TAPLO_FMT) $(VERBOSE_FLAG)
+fix-format-toml: $(VENV_REQUIREMENTS_SENTINEL)
+	$(TOMBI_FMT) $(VERBOSE_FLAG)
 
 # Types
 
-check-types-python: $(NODE_DEPENDENCIES_SENTINEL) $(VENV_REQUIREMENTS_SENTINEL)
-	$(PYRIGHT) . $(VERBOSE_FLAG)
+check-types-python: $(VENV_REQUIREMENTS_SENTINEL)
+	$(BASEDPYRIGHT) . $(VERBOSE_FLAG)
 
 check-types-ts: $(NODE_DEPENDENCIES_SENTINEL)
 	$(TSC) -b $(UI_TSCONFIG_FILE) $(VERBOSE_FLAG)
@@ -329,8 +330,11 @@ check-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 fix-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 	$(OXLINT) . --fix
 
-check-lint-markdown: $(NODE_DEPENDENCIES_SENTINEL)
-	$(MARKDOWNLINT) "**/*.md"
+check-lint-markdown: $(VENV_REQUIREMENTS_SENTINEL)
+	$(RUMDL_CHECK) . --deny-config-warnings $(VERBOSE_FLAG)
+
+fix-lint-markdown: $(VENV_REQUIREMENTS_SENTINEL)
+	$(RUMDL_CHECK) . --fix --deny-config-warnings $(VERBOSE_FLAG)
 
 check-lint-python: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUFF_CHECK) . $(VERBOSE_FLAG)
@@ -344,8 +348,8 @@ check-lint-rust:
 fix-lint-rust:
 	$(CLIPPY) --fix --allow-dirty --allow-staged
 
-check-lint-toml:
-	$(TAPLO_CHECK) $(VERBOSE_FLAG)
+check-lint-toml: $(VENV_REQUIREMENTS_SENTINEL)
+	$(TOMBI_LINT) --error-on-warnings $(VERBOSE_FLAG)
 
 # Tests
 

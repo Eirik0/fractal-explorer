@@ -8,11 +8,9 @@
   "devDependencies": {
     "cspell": "^9.6.2",
     "htmlhint": "^1.8.0",
-    "markdownlint-cli2": "^0.21.0",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "oxlint-tsgolint": "^7.0.2009",
-    "pyright": "^1.1.408",
     "stylelint": "^17.0.0",
     "stylelint-config-recess-order": "^7.6.0",
     "stylelint-config-standard": "^40.0.0",

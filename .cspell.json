@@ -63,12 +63,13 @@
     {
       "filename": ".vscode/*.json",
       /* cSpell:disable */
-      "words": ["basedpyright", "charliermarsh", "clippy", "davidanson", "detachhead", "dustypomerleau", "tamasfe"]
+      "words": ["charliermarsh", "clippy", "detachhead", "dustypomerleau", "rvben"]
       /* cSpell:enable */
     }
   ],
   /* cSpell:disable */
   "words": [
+    "basedpyright",
     "eirik",
     "htmlhint",
     "oxfmt",
@@ -76,11 +77,12 @@
     "oxlint",
     "oxlintrc",
     "pycache",
+    "rumdl",
     "subsample",
     "subsampling",
     "supersample",
     "supersampling",
-    "taplo",
+    "tombi",
     "tsgolint",
     "venv"
   ],

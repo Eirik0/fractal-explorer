@@ -1,18 +1,17 @@
 [workspace]
-default-members = ["fractal_explorer"]
-members = ["fractal_explorer"]
 resolver = "3"
+members = ["fractal_explorer"]
+default-members = ["fractal_explorer"]
 
 [workspace.package]
-authors = ["Eirik0"]
-categories = ["mathematics", "rendering", "visualization"]
-description = "A multithreaded fractal explorer with a browser-based GUI"
+version = "0.1.0"
 edition = "2024"
-keywords = ["explorer", "fractal", "mandelbrot"]
-license = "MIT"
+description = "A multithreaded fractal explorer with a browser-based GUI"
 readme = "README.md"
 repository = "https://github.com/Eirik0/fractal-explorer"
-version = "0.1.0"
+license = "MIT"
+keywords = ["explorer", "fractal", "mandelbrot"]
+categories = ["mathematics", "rendering", "visualization"]
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

@@ -16,3 +16,4 @@ target/
 
 # Linting and formatting artifacts
 .ruff_cache
+.rumdl_cache

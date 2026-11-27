@@ -32,7 +32,7 @@
   // markdown
   "[markdown]": {
     "editor.codeActionsOnSave": {
-      "source.fixAll.markdownlint": "explicit"
+      "source.fixAll.rumdl": "explicit"
     },
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
@@ -52,7 +52,7 @@
   "rust-analyzer.rustfmt.extraArgs": ["+nightly"],
   // toml
   "[toml]": {
-    "editor.defaultFormatter": "tamasfe.even-better-toml"
+    "editor.defaultFormatter": "tombi-toml.tombi"
   },
   // yaml, github actions
   "[yaml][github-actions-workflow]": {
