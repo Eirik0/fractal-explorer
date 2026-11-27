@@ -50,6 +50,7 @@ pub struct ColorStep {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Palette {
   colors: Vec<Rgb>,
+  steps: Box<[ColorStep]>,
 }
 
 impl Default for Palette {
@@ -64,18 +65,23 @@ impl Palette {
   /// If `color_steps` is empty, or if all `steps` are 0, the palette will contain a single white color.
   #[allow(clippy::cast_possible_truncation)]
   pub fn new(color_steps: &[ColorStep]) -> Self {
+    let steps: Box<[ColorStep]> = color_steps.into();
     let total_steps =
       color_steps.iter().map(|s| s.steps.min(MAX_STEPS_PER_COLOR) as usize).fold(0usize, usize::saturating_add);
     let mut colors = Vec::with_capacity(total_steps);
     for (i, current_color) in color_steps.iter().enumerate() {
-      let steps = current_color.steps.min(MAX_STEPS_PER_COLOR);
+      let step_count = current_color.steps.min(MAX_STEPS_PER_COLOR);
       let next_color = &color_steps[(i + 1) % color_steps.len()];
-      for step in 0..steps {
-        let percent = f64::from(step) / f64::from(steps);
+      for step in 0..step_count {
+        let percent = f64::from(step) / f64::from(step_count);
         colors.push(Rgb::fade_to_color(current_color.color, next_color.color, percent));
       }
     }
-    if colors.is_empty() { Self { colors: vec![Rgb::new(255, 255, 255)] } } else { Self { colors } }
+    if colors.is_empty() { Self { colors: vec![Rgb::new(255, 255, 255)], steps } } else { Self { colors, steps } }
+  }
+
+  pub const fn steps(&self) -> &[ColorStep] {
+    &self.steps
   }
 
   #[allow(clippy::cast_possible_truncation)]
@@ -109,6 +115,7 @@ mod tests {
   #[test]
   fn test_palette_empty_and_zero_steps_fallback() {
     let empty_palette = Palette::new(&[]);
+    assert!(empty_palette.steps().is_empty());
     assert_eq!(empty_palette.get_color(0, 100), Rgb::new(255, 255, 255));
     assert_eq!(empty_palette.get_color(100, 100), Rgb::new(0, 0, 0));
 
@@ -133,6 +140,7 @@ mod tests {
   fn test_default_palette() {
     let palette = Palette::default();
     assert_eq!(palette.colors.len(), 256);
+    assert_eq!(palette.steps().len(), 5);
     assert_eq!(palette.get_color(0, 1_000), Rgb::new(0, 7, 100));
   }
 

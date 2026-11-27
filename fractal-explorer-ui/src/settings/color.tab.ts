@@ -14,14 +14,6 @@ import {
 const MIN_RANDOM_STEPS = 16;
 const MAX_RANDOM_STEPS = 256;
 
-const INITIAL_COLOR_STOPS: [string, number][] = [
-  [rgbToHex(0, 7, 100), 32],
-  [rgbToHex(32, 107, 203), 48],
-  [rgbToHex(237, 255, 255), 64],
-  [rgbToHex(255, 170, 0), 48],
-  [rgbToHex(120, 14, 72), 64],
-];
-
 function randomInt(min: number, max: number): number {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
@@ -84,7 +76,10 @@ export class ColorTabSettings {
   private readonly stops_: ColorStop[] = [];
   private selectedStop_: ColorStop | undefined = undefined;
 
-  constructor(private readonly worker_: Worker) {
+  constructor(
+    private readonly worker_: Worker,
+    initialPalette: ColorStep[],
+  ) {
     const paletteOverview = document.querySelector<HTMLDivElement>("#palette-overview");
     const colorEditor = document.querySelector<HTMLDivElement>("#color-editor");
 
@@ -102,11 +97,11 @@ export class ColorTabSettings {
 
     paletteOverview.append(this.previewBar_, this.swatchesContainer_, addButton);
 
-    for (const [color, steps] of INITIAL_COLOR_STOPS) {
-      this.createStop_(color, steps);
+    for (const step of initialPalette) {
+      this.createStop_(rgbToHex(step.r, step.g, step.b), step.steps);
     }
     this.selectStop_(this.stops_[0]);
-    this.handlePaletteChange_();
+    this.updatePreview_();
   }
 
   private createStop_(color: string, steps: number): ColorStop {

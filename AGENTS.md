@@ -94,13 +94,13 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 
 ### Backend (`fractal_explorer/src/`)
 
-- **`main.rs` & `api.rs`:** Axum server on `127.0.0.1:3000` guarding single-client `/ws/stream_fractal` access via
-  `AtomicBool`. Queries `available_parallelism()` (capped at `128`, defaulting `thread_count` to `3/4` of `max_threads`), sends
-  a JSON `ServerInit` handshake on socket upgrade, and concurrently streams binary frames while handling compact JSON
-  `ClientMessage`s.
-- **`render/` (`handle.rs`, `renderer.rs`, `task.rs`, `work.rs`, `pass.rs`) & `thread_worker.rs`:**
-  - `Renderer` spawns `max_threads` `ThreadWorker<RenderTask>` threads over capacity-1 `sync_channel`s and caps active
-    concurrent tasks at `thread_count` (`Command::SetThreadCount`).
+- **`main.rs`, `assets.rs`, & `api.rs`:** Axum server on `127.0.0.1:3000` replacing any stale `/ws/stream_fractal` session via
+  `active_client_id: AtomicU64` and serving embedded static assets from `assets.rs`. Queries `available_parallelism()` (capped
+  at `128`), sends a JSON `ServerInit` handshake converted from `RenderConfig` on socket upgrade, and streams frames while
+  `Renderer` is active (plus one final frame on idle via `render_state`) while handling compact JSON `ClientMessage`s.
+- **`render/` (`config.rs`, `handle.rs`, `renderer.rs`, `task.rs`, `work.rs`, `pass.rs`) & `thread_worker.rs`:**
+  - `Renderer` owns `RenderConfig` (defaulting `thread_count` to `3/4` of `max_threads`), spawns `max_threads`
+    `ThreadWorker<RenderTask>` threads over capacity-1 `sync_channel`s, and caps active concurrent tasks at `thread_count`.
   - `PASSES` progresses through 9 passes: `64x64`, `16x16`, `4x4`, `2x2`, and `1x1` subsampling, followed by `2x2`, `4x4`,
     `8x8`, and `16x16` supersampling.
   - Workers check `interrupt_flag` (`NONE`, `SPLIT`, `CANCEL`) on every pixel and supersample iteration. On `Split` or
@@ -112,10 +112,11 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 - **`safe_image.rs`:** `SafeImage` owns `Box<[AtomicU32]>`; `SafeImageView` holds `Arc<SafeImage>` and splits along the longer
   axis (`is_landscape()`) into strictly disjoint sub-rectangles for safe, lock-free concurrent writes (`set_pixel`,
   `fill_rect`) and reads (`Ordering::Relaxed`).
-- **`cartesian_space.rs` & `fractals/`:** `CartesianSpace` expands bounds (`normalize()`) to preserve square pixels across
-  aspect ratios and caches both `scale` and `scale_inv`. `CycleDetector` runs Brent's power-of-two tortoise/hare check with
-  intentional bitwise `f64` equality (`#[allow(clippy::float_cmp)]`—false negatives only cost extra iterations, whereas
-  epsilon-based false positives corrupt fractal boundaries).
+- **`cartesian_space.rs` & `fractals/`:** `CartesianSpace` expands initial/reset bounds (`normalize()`) to preserve square
+  pixels, preserves viewport center and area across window resizes (`set_image_size()`), and caches `scale_inv`.
+  `CycleDetector` runs Brent's power-of-two tortoise/hare check with intentional bitwise `f64` equality
+  (`#[allow(clippy::float_cmp)]`—false negatives only cost extra iterations, whereas epsilon-based false positives corrupt
+  fractal boundaries).
 - **`palette.rs`:** Pre-computes cyclic `Rgb` lookup vectors wrapped in `Arc<Palette>`, clamping per-stop steps to
   `MAX_STEPS_PER_COLOR` (`100_000`) with `saturating_add` and falling back to single-color white when empty or zero-stepped so
   modulo indexing in `get_color` can never panic.

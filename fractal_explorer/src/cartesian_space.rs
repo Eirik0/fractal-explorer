@@ -48,12 +48,11 @@ impl<T> Rect<T> {
 
 /// Manages the affine transformation from pixel coordinates to a bounded area within a continuous Cartesian domain (ℝ²).
 ///
-/// Preserves square pixels by automatically expanding the visible bounds to match the target image's aspect ratio.
+/// Preserves square pixels across aspect ratios.
 #[derive(Clone, Copy, Debug)]
 pub struct CartesianSpace {
   image_size: Size<u32>,
   bounds: Rect<f64>,
-  scale: f64,
   scale_inv: f64,
 }
 
@@ -61,9 +60,9 @@ impl CartesianSpace {
   /// Creates a new `CartesianSpace`, expanding `bounds` to match the aspect ratio of `image_size`.
   pub fn new(image_size: Size<u32>, bounds: Rect<f64>) -> Self {
     assert!(image_size.width > 0 && image_size.height > 0, "image dimensions must be non-zero");
-    let mut cs = Self { image_size, bounds, scale: 1.0, scale_inv: 1.0 };
-    cs.normalize();
-    cs
+    let mut space = Self { image_size, bounds, scale_inv: 1.0 };
+    space.normalize();
+    space
   }
 
   pub fn transform_x(&self, image_x: f64) -> f64 {
@@ -74,16 +73,35 @@ impl CartesianSpace {
     image_y.mul_add(self.scale_inv, self.bounds.origin.y)
   }
 
+  /// Resets the Cartesian viewport to `bounds`, expanding to match the current image aspect ratio.
+  pub fn set_bounds(&mut self, bounds: Rect<f64>) {
+    self.bounds = bounds;
+    self.normalize();
+  }
+
+  /// Updates the target image dimensions while preserving the Cartesian viewport center, area, and square pixels.
   pub fn set_image_size(&mut self, image_size: Size<u32>) {
     assert!(image_size.width > 0 && image_size.height > 0, "image dimensions must be non-zero");
+    if self.image_size == image_size {
+      return;
+    }
+    let center_x = self.bounds.size.width.mul_add(0.5, self.bounds.origin.x);
+    let center_y = self.bounds.size.height.mul_add(0.5, self.bounds.origin.y);
+    let old_pixels = f64::from(self.image_size.width) * f64::from(self.image_size.height);
+    let new_pixels = f64::from(image_size.width) * f64::from(image_size.height);
+
+    self.scale_inv *= (old_pixels / new_pixels).sqrt();
+    let width = f64::from(image_size.width) * self.scale_inv;
+    let height = f64::from(image_size.height) * self.scale_inv;
     self.image_size = image_size;
-    self.normalize();
+    self.bounds =
+      Rect::new(Point::new(width.mul_add(-0.5, center_x), height.mul_add(-0.5, center_y)), Size::new(width, height));
   }
 
   /// Moves the Cartesian viewport by the given offset in pixels.
   pub fn translate(&mut self, offset: Point<f64>) {
-    self.bounds.origin.x += offset.x / self.scale;
-    self.bounds.origin.y += offset.y / self.scale;
+    self.bounds.origin.x = offset.x.mul_add(self.scale_inv, self.bounds.origin.x);
+    self.bounds.origin.y = offset.y.mul_add(self.scale_inv, self.bounds.origin.y);
   }
 
   /// Zooms centered on a specific pixel coordinate.
@@ -122,8 +140,6 @@ impl CartesianSpace {
       (x, y - (new_height - height) / 2.0, width, new_height)
     };
     self.bounds = Rect::new(Point::new(x, y), Size::new(width, height));
-
-    self.scale = f64::from(self.image_size.width) / self.bounds.size.width;
     self.scale_inv = self.bounds.size.width / f64::from(self.image_size.width);
   }
 }
@@ -166,5 +182,29 @@ mod tests {
     }
     assert!(space.transform_x(400.0).is_finite());
     assert!(space.transform_y(300.0).is_finite());
+  }
+
+  #[test]
+  fn test_resize_round_trip_preserves_center_area_and_bounds() {
+    let initial_bounds = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
+    let mut space = CartesianSpace::new(Size::new(800, 600), initial_bounds);
+    let initial_left = space.transform_x(0.0);
+    let initial_right = space.transform_x(800.0);
+    let initial_top = space.transform_y(0.0);
+    let initial_bottom = space.transform_y(600.0);
+    let initial_area = (initial_right - initial_left) * (initial_bottom - initial_top);
+
+    space.set_image_size(Size::new(300, 900));
+    let portrait_area =
+      (space.transform_x(300.0) - space.transform_x(0.0)) * (space.transform_y(900.0) - space.transform_y(0.0));
+    assert!((portrait_area - initial_area).abs() < 1e-12);
+    assert!(space.transform_x(150.0).abs() < 1e-12);
+    assert!(space.transform_y(450.0).abs() < 1e-12);
+
+    space.set_image_size(Size::new(800, 600));
+    assert!((space.transform_x(0.0) - initial_left).abs() < 1e-12);
+    assert!((space.transform_x(800.0) - initial_right).abs() < 1e-12);
+    assert!((space.transform_y(0.0) - initial_top).abs() < 1e-12);
+    assert!((space.transform_y(600.0) - initial_bottom).abs() < 1e-12);
   }
 }

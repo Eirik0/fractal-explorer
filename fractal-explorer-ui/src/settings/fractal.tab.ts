@@ -2,7 +2,7 @@ import { type FractalDescriptor, type WorkerMessage } from "../api";
 import { assert } from "../assert";
 import * as Fractal from "../fractal.types";
 import * as Message from "../message.types";
-import { createSelectRow, createSliderSettingRows } from "./ui.utils";
+import { createButton, createSelectRow, createSliderSettingRows } from "./ui.utils";
 
 const LABEL_MANDELBROT = "Mandelbrot";
 const LABEL_JULIA = "Julia";
@@ -15,12 +15,23 @@ const FRACTAL_OPTIONS: [Fractal.FractalType, string][] = [
 export class FractalTabSettings {
   private readonly fractalParams_: HTMLDivElement;
 
-  private fractal_: Fractal.FractalType = Fractal.MANDELBROT;
-  private maxIterations_ = 100_000;
+  private fractal_: Fractal.FractalType;
+  private maxIterations_: number;
   private cx_ = -0.8;
   private cy_ = 0.156;
 
-  constructor(private readonly worker_: Worker) {
+  constructor(
+    private readonly worker_: Worker,
+    initialFractal: FractalDescriptor,
+    initialMaxIterations: number,
+  ) {
+    this.fractal_ = initialFractal.fractal;
+    this.maxIterations_ = initialMaxIterations;
+    if (initialFractal.fractal === Fractal.JULIA) {
+      this.cx_ = initialFractal.cx;
+      this.cy_ = initialFractal.cy;
+    }
+
     const fractalSelector = document.querySelector<HTMLDivElement>("#fractal-selector");
     const fractalParams = document.querySelector<HTMLDivElement>("#fractal-params");
     const renderSettings = document.querySelector<HTMLDivElement>("#render-settings");
@@ -28,15 +39,17 @@ export class FractalTabSettings {
     assert(fractalSelector && fractalParams && renderSettings, "Required fractal settings elements not found in the DOM");
 
     this.fractalParams_ = fractalParams;
-    const selectRow = createSelectRow("Fractal:", FRACTAL_OPTIONS, Fractal.MANDELBROT, fractal => {
+    const selectRow = createSelectRow("Fractal:", FRACTAL_OPTIONS, this.fractal_, fractal => {
       this.fractal_ = fractal;
       this.handleFractalChange_();
     });
+    const resetViewButton = createButton("Reset View", () => {
+      this.sendResetView_();
+    });
     fractalSelector.append(selectRow);
-    renderSettings.append(...this.createMaxIterationsRows_());
+    renderSettings.append(...this.createMaxIterationsRows_(), resetViewButton);
 
-    this.handleFractalChange_();
-    this.sendRenderSettings_();
+    this.buildFractalParams_();
   }
 
   private handleFractalChange_() {
@@ -49,7 +62,6 @@ export class FractalTabSettings {
 
     switch (this.fractal_) {
       case Fractal.MANDELBROT: {
-        this.buildMandelbrotSettings_();
         break;
       }
       case Fractal.JULIA: {
@@ -57,10 +69,6 @@ export class FractalTabSettings {
         break;
       }
     }
-  }
-
-  private buildMandelbrotSettings_() {
-    // No Mandelbrot-specific settings for now
   }
 
   private buildJuliaSettings_() {
@@ -118,6 +126,14 @@ export class FractalTabSettings {
     const message: WorkerMessage = {
       type: Message.RENDER_SETTINGS,
       maxIterations: this.maxIterations_,
+    };
+
+    this.worker_.postMessage(message);
+  }
+
+  private sendResetView_() {
+    const message: WorkerMessage = {
+      type: Message.RESET_VIEW,
     };
 
     this.worker_.postMessage(message);

@@ -1,9 +1,9 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
-use super::pass::PASSES;
-use super::task::{RenderResult, RenderTask, interrupt};
+use super::config::RenderConfig;
+use super::task::{RenderResult, RenderTask, TaskControl, interrupt};
 use super::work::RenderWork;
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::fractals::Fractal;
@@ -14,15 +14,17 @@ use crate::thread_worker::{CompletionHandler, ThreadWorker};
 pub const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
 
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 pub enum Command {
   SetSize { size: Size<u32> },
   Pan { offset: Point<f64> },
   Zoom { center: Point<f64>, delta: f64 },
+  ResetView,
   SetFractalSettings { fractal: Fractal },
   SetRenderSettings { max_iterations: u32 },
   SetColorSettings { palette: Palette },
   SetThreadCount { thread_count: usize },
+  SetRenderIndicator { enabled: bool },
 }
 
 #[derive(Debug)]
@@ -32,37 +34,29 @@ pub enum Message {
   Pause,
 }
 
-struct WorkerControl {
-  interrupt_flag: Arc<AtomicU8>,
-  samples_remaining: Arc<AtomicU64>,
-}
-
 pub struct Renderer {
-  fractal: Fractal,
-  max_iterations: u32,
-  palette: Arc<Palette>,
-  max_threads: usize,
-  thread_count: usize,
+  config: RenderConfig,
+  shared_config: Arc<Mutex<RenderConfig>>,
   image: Arc<Mutex<Arc<SafeImage>>>,
+  render_state: Arc<AtomicU64>,
   cartesian_space: CartesianSpace,
   receiver: mpsc::Receiver<Message>,
   available_workers: Vec<ThreadWorker<RenderTask>>,
-  active_tasks: HashMap<usize, WorkerControl>,
+  active_tasks: HashMap<usize, TaskControl>,
 }
 
 impl Renderer {
   pub fn new(
-    max_threads: usize,
-    thread_count: usize,
+    config: RenderConfig,
+    shared_config: Arc<Mutex<RenderConfig>>,
     image: Arc<Mutex<Arc<SafeImage>>>,
+    render_state: Arc<AtomicU64>,
     sender: &mpsc::Sender<Message>,
     receiver: mpsc::Receiver<Message>,
   ) -> Self {
-    let max_threads = max_threads.max(1);
-    let thread_count = thread_count.clamp(1, max_threads);
-    let mut available_workers = Vec::with_capacity(max_threads);
+    let mut available_workers = Vec::with_capacity(config.max_threads());
 
-    for i in 0..max_threads {
+    for i in 0..config.max_threads() {
       let completion_handler = WorkerCompletionHandler { sender: sender.clone() };
       let worker = ThreadWorker::spawn(i, completion_handler).expect("failed to spawn ThreadWorker");
       available_workers.push(worker);
@@ -71,12 +65,10 @@ impl Renderer {
     let cartesian_space = CartesianSpace::new(INITIAL_IMAGE_SIZE, INITIAL_BOUNDS);
 
     Self {
-      fractal: Fractal::Mandelbrot,
-      max_iterations: 100_000,
-      palette: Arc::new(Palette::default()),
-      max_threads,
-      thread_count,
+      config,
+      shared_config,
       image,
+      render_state,
       cartesian_space,
       receiver,
       available_workers,
@@ -100,7 +92,7 @@ impl Renderer {
         self.start_worker(&worker, left_work);
 
         if let Some(right_work) = right_work {
-          assert!(self.active_tasks.len() < self.thread_count, "split exceeded configured thread_count");
+          assert!(self.active_tasks.len() < self.config.thread_count(), "split exceeded configured thread_count");
           let other_worker = self.available_workers.pop().expect("no available worker for split right_work");
           self.start_worker(&other_worker, right_work);
         }
@@ -110,7 +102,11 @@ impl Renderer {
       RenderResult::Complete => {
         let _ = self.active_tasks.remove(&worker.id());
         self.available_workers.push(worker);
-        self.schedule_splits();
+        if self.active_tasks.is_empty() {
+          self.mark_render_idle();
+        } else {
+          self.schedule_splits();
+        }
       }
       RenderResult::Cancelled => unreachable!("Cancelled results only occur in wait_for_workers"),
     }
@@ -120,7 +116,7 @@ impl Renderer {
     let mut splits_in_flight =
       self.active_tasks.values().filter(|task| task.interrupt_flag.load(Ordering::Relaxed) == interrupt::SPLIT).count();
 
-    while self.active_tasks.len() + splits_in_flight < self.thread_count {
+    while self.active_tasks.len() + splits_in_flight < self.config.thread_count() {
       let Some(slowest_task) = self
         .active_tasks
         .values()
@@ -155,8 +151,12 @@ impl Renderer {
       }
     }
 
+    self.shared_config.lock().expect("failed to lock render config").clone_from(&self.config);
+
     if should_render {
       self.render();
+    } else {
+      self.mark_render_idle();
     }
   }
 
@@ -172,19 +172,19 @@ impl Renderer {
         let zoom_factor = -delta * 0.001;
         self.cartesian_space.zoom(center, zoom_factor);
       }
-      Command::SetFractalSettings { fractal } => self.fractal = fractal,
-      Command::SetRenderSettings { max_iterations } => self.max_iterations = max_iterations,
-      Command::SetColorSettings { palette } => self.palette = Arc::new(palette),
-      Command::SetThreadCount { thread_count } => {
-        self.thread_count = thread_count.clamp(1, self.max_threads);
-      }
+      Command::ResetView => self.cartesian_space.set_bounds(INITIAL_BOUNDS),
+      Command::SetFractalSettings { fractal } => self.config.fractal = fractal,
+      Command::SetRenderSettings { max_iterations } => self.config.max_iterations = max_iterations,
+      Command::SetColorSettings { palette } => self.config.palette = Arc::new(palette),
+      Command::SetThreadCount { thread_count } => self.config.set_thread_count(thread_count),
+      Command::SetRenderIndicator { enabled } => self.config.render_indicator = enabled,
     }
   }
 
   /// Blocks until all workers are available, collecting any other messages received in the meantime.
   fn wait_for_workers(&mut self) -> Vec<Message> {
     let mut messages = Vec::new();
-    while self.available_workers.len() < self.max_threads {
+    while self.available_workers.len() < self.config.max_threads() {
       let message = self.receiver.recv().expect("failed to receive message");
       match message {
         Message::WorkerAvailable { worker, result: _ } => self.available_workers.push(worker),
@@ -202,10 +202,11 @@ impl Renderer {
   }
 
   fn render(&mut self) {
+    self.mark_render_active();
     let mut sub_images = vec![self.image.lock().expect("failed to lock image buffer").as_view()];
 
     // Keep splitting the largest image until there is an image for each active thread.
-    while sub_images.len() < self.thread_count {
+    while sub_images.len() < self.config.thread_count() {
       let (index, _) =
         sub_images.iter().enumerate().max_by_key(|(_, img)| img.bounds().size.area()).expect("images vector is empty");
       if sub_images[index].bounds().size.area() <= 1 {
@@ -217,32 +218,33 @@ impl Renderer {
       sub_images.push(right);
     }
 
-    // Collect workers and sub_images first to release the mutable borrow on self.available_workers
-    let worker_start = self.available_workers.len() - sub_images.len();
-    let workers_and_images: Vec<_> = self.available_workers.drain(worker_start..).zip(sub_images).collect();
-
-    for (worker, sub_image) in workers_and_images {
-      let work = RenderWork::new(sub_image, Point::new(0, 0), 0);
-      self.start_worker(&worker, work);
+    for sub_image in sub_images {
+      let worker = self.available_workers.pop().expect("no available worker");
+      self.start_worker(&worker, RenderWork::new(sub_image, Point::new(0, 0), 0));
     }
   }
 
   fn start_worker(&mut self, worker: &ThreadWorker<RenderTask>, work: RenderWork) {
-    let interrupt_flag = Arc::new(AtomicU8::new(interrupt::NONE));
-    let samples_remaining = Arc::new(AtomicU64::new(work.count_remaining_samples()));
-    let task = RenderTask {
-      fractal: self.fractal,
-      max_iterations: self.max_iterations,
-      palette: self.palette.clone(),
-      work,
-      cartesian_space: self.cartesian_space,
-      passes: PASSES,
-      interrupt_flag: interrupt_flag.clone(),
-      samples_remaining: samples_remaining.clone(),
-    };
+    let control = TaskControl::new(work.count_remaining_samples());
+    let task =
+      RenderTask { config: self.config.clone(), work, cartesian_space: self.cartesian_space, control: control.clone() };
 
     worker.work_on(task).expect("failed to work on task");
-    let _ = self.active_tasks.insert(worker.id(), WorkerControl { interrupt_flag, samples_remaining });
+    let _ = self.active_tasks.insert(worker.id(), control);
+  }
+
+  /// Odd `render_state` values indicate an active render; even values indicate a completed/idle state.
+  fn mark_render_active(&self) {
+    let current = self.render_state.load(Ordering::Relaxed);
+    let next_odd = if current.is_multiple_of(2) { current + 1 } else { current + 2 };
+    self.render_state.store(next_odd, Ordering::Release);
+  }
+
+  fn mark_render_idle(&self) {
+    let current = self.render_state.load(Ordering::Relaxed);
+    if !current.is_multiple_of(2) {
+      self.render_state.store(current + 1, Ordering::Release);
+    }
   }
 }
 
@@ -264,49 +266,67 @@ impl CompletionHandler<RenderTask> for WorkerCompletionHandler {
 mod tests {
   use super::*;
 
+  fn test_renderer(max_threads: usize, thread_count: usize) -> Renderer {
+    let (sender, receiver) = mpsc::channel();
+    let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(Size::new(16, 16)))));
+    let mut config = RenderConfig::new(max_threads);
+    config.set_thread_count(thread_count);
+    let shared_config = Arc::new(Mutex::new(config.clone()));
+    let render_state = Arc::new(AtomicU64::new(0));
+    Renderer::new(config, shared_config, image, render_state, &sender, receiver)
+  }
+
   #[test]
   fn test_thread_count_clamping() {
-    let (sender, receiver) = mpsc::channel();
-    let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(Size::new(8, 8)))));
-    let mut renderer = Renderer::new(4, 3, image, &sender, receiver);
+    let mut renderer = test_renderer(4, 3);
 
-    assert_eq!(renderer.max_threads, 4);
-    assert_eq!(renderer.thread_count, 3);
+    assert_eq!(renderer.config.max_threads(), 4);
+    assert_eq!(renderer.config.thread_count(), 3);
 
     renderer.apply_command(Command::SetThreadCount { thread_count: 2 });
-    assert_eq!(renderer.thread_count, 2);
+    assert_eq!(renderer.config.thread_count(), 2);
 
     renderer.apply_command(Command::SetThreadCount { thread_count: 0 });
-    assert_eq!(renderer.thread_count, 1);
+    assert_eq!(renderer.config.thread_count(), 1);
 
     renderer.apply_command(Command::SetThreadCount { thread_count: 99 });
-    assert_eq!(renderer.thread_count, 4);
+    assert_eq!(renderer.config.thread_count(), 4);
   }
 
   #[test]
   fn test_schedule_splits_skips_already_splitting_tasks_and_respects_thread_cap() {
-    let (sender, receiver) = mpsc::channel();
-    let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(Size::new(16, 16)))));
-    let mut renderer = Renderer::new(4, 4, image, &sender, receiver);
+    let mut renderer = test_renderer(4, 4);
 
-    let flag_0 = Arc::new(AtomicU8::new(interrupt::NONE));
-    let flag_1 = Arc::new(AtomicU8::new(interrupt::NONE));
-    let _ = renderer
-      .active_tasks
-      .insert(0, WorkerControl { interrupt_flag: Arc::clone(&flag_0), samples_remaining: Arc::new(AtomicU64::new(1_000)) });
-    let _ = renderer
-      .active_tasks
-      .insert(1, WorkerControl { interrupt_flag: Arc::clone(&flag_1), samples_remaining: Arc::new(AtomicU64::new(500)) });
+    let control_0 = TaskControl::new(1_000);
+    let control_1 = TaskControl::new(500);
+    let _ = renderer.active_tasks.insert(0, control_0.clone());
+    let _ = renderer.active_tasks.insert(1, control_1.clone());
 
     renderer.schedule_splits();
-    assert_eq!(flag_0.load(Ordering::Relaxed), interrupt::SPLIT);
-    assert_eq!(flag_1.load(Ordering::Relaxed), interrupt::SPLIT);
+    assert_eq!(control_0.interrupt_flag.load(Ordering::Relaxed), interrupt::SPLIT);
+    assert_eq!(control_1.interrupt_flag.load(Ordering::Relaxed), interrupt::SPLIT);
 
-    let flag_2 = Arc::new(AtomicU8::new(interrupt::NONE));
-    let _ = renderer
-      .active_tasks
-      .insert(2, WorkerControl { interrupt_flag: Arc::clone(&flag_2), samples_remaining: Arc::new(AtomicU64::new(9_000)) });
+    let control_2 = TaskControl::new(9_000);
+    let _ = renderer.active_tasks.insert(2, control_2.clone());
     renderer.schedule_splits();
-    assert_eq!(flag_2.load(Ordering::Relaxed), interrupt::NONE);
+    assert_eq!(control_2.interrupt_flag.load(Ordering::Relaxed), interrupt::NONE);
+  }
+
+  #[test]
+  fn test_render_state_transitions_between_odd_active_and_even_idle() {
+    let renderer = test_renderer(2, 2);
+    assert_eq!(renderer.render_state.load(Ordering::Relaxed), 0);
+
+    renderer.mark_render_active();
+    assert_eq!(renderer.render_state.load(Ordering::Relaxed), 1);
+
+    renderer.mark_render_active();
+    assert_eq!(renderer.render_state.load(Ordering::Relaxed), 3);
+
+    renderer.mark_render_idle();
+    assert_eq!(renderer.render_state.load(Ordering::Relaxed), 4);
+
+    renderer.mark_render_idle();
+    assert_eq!(renderer.render_state.load(Ordering::Relaxed), 4);
   }
 }

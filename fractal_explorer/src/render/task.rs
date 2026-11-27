@@ -1,11 +1,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
-use super::pass::{NUM_PASSES, RenderPass};
+use super::config::RenderConfig;
+use super::pass::{PASSES, RenderPass};
 use super::work::RenderWork;
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
-use crate::fractals::Fractal;
-use crate::palette::{Palette, Rgb};
+use crate::palette::Rgb;
 use crate::thread_worker::Task;
 
 pub mod interrupt {
@@ -15,18 +15,29 @@ pub mod interrupt {
 }
 
 #[derive(Clone, Debug)]
-pub struct RenderTask {
-  pub fractal: Fractal,
-  pub max_iterations: u32,
-  pub palette: Arc<Palette>,
-  pub work: RenderWork,
-  pub cartesian_space: CartesianSpace,
-  pub passes: [RenderPass; NUM_PASSES],
+pub struct TaskControl {
   pub interrupt_flag: Arc<AtomicU8>,
   pub samples_remaining: Arc<AtomicU64>,
 }
 
-#[derive(Debug, Clone)]
+impl TaskControl {
+  pub fn new(samples_remaining: u64) -> Self {
+    Self {
+      interrupt_flag: Arc::new(AtomicU8::new(interrupt::NONE)),
+      samples_remaining: Arc::new(AtomicU64::new(samples_remaining)),
+    }
+  }
+}
+
+#[derive(Clone, Debug)]
+pub struct RenderTask {
+  pub config: RenderConfig,
+  pub work: RenderWork,
+  pub cartesian_space: CartesianSpace,
+  pub control: TaskControl,
+}
+
+#[derive(Clone, Debug)]
 pub enum RenderResult {
   Split { left_work: RenderWork, right_work: Option<RenderWork> },
   Complete,
@@ -45,7 +56,8 @@ impl RenderTask {
   fn render(self) -> RenderResult {
     let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = self.work.image.bounds();
 
-    for (pass_index, &pass) in self.passes.iter().enumerate().skip(self.work.pass_index) {
+    for (pass_index, &pass) in PASSES.iter().enumerate().skip(self.work.pass_index) {
+      let draw_indicator = self.config.render_indicator && pass.samples == 1;
       let start = if pass_index == self.work.pass_index { self.work.start } else { Point::new(0, 0) };
       for y in (start.y..height).step_by(pass.step as usize) {
         let render_y = f64::from(y0 + y) + f64::from(pass.step) / 2.0;
@@ -57,7 +69,9 @@ impl RenderTask {
             return self.result_from_interrupt(flag, view_pixel, pass_index);
           }
 
-          self.draw_render_indicator(view_pixel);
+          if draw_indicator {
+            self.draw_render_indicator(view_pixel);
+          }
 
           let render_x = f64::from(x0 + x) + f64::from(pass.step) / 2.0;
           let color = match self.compute_color(pass, Point::new(render_x, render_y)) {
@@ -66,7 +80,7 @@ impl RenderTask {
           };
           pass.draw_pixel(&self.work.image, view_pixel, color);
 
-          let _ = self.samples_remaining.fetch_sub(pass.samples_per_pixel(), Ordering::Relaxed);
+          let _ = self.control.samples_remaining.fetch_sub(pass.samples_per_pixel(), Ordering::Relaxed);
         }
       }
     }
@@ -75,7 +89,7 @@ impl RenderTask {
   }
 
   fn check_interrupt(&self) -> Result<(), u8> {
-    let flag = self.interrupt_flag.load(Ordering::Relaxed);
+    let flag = self.control.interrupt_flag.load(Ordering::Relaxed);
     if flag == interrupt::NONE { Ok(()) } else { Err(flag) }
   }
 
@@ -89,7 +103,6 @@ impl RenderTask {
   }
 
   fn draw_render_indicator(&self, view_pixel: Point<u32>) {
-    // TODO: Make this a setting
     let Rgb { r, g, b } = self.work.image.get_pixel(view_pixel);
     let color = Rgb::new(g.wrapping_add(27), b.wrapping_add(37), r.wrapping_add(47));
     self.work.image.fill_rect(Rect::new(view_pixel, Size::new(4, 1)), color);
@@ -101,8 +114,8 @@ impl RenderTask {
 
   fn sample_pixel(&self, render_point: Point<f64>) -> Rgb {
     let point = Point::new(self.cartesian_space.transform_x(render_point.x), self.cartesian_space.transform_y(render_point.y));
-    let iterations = self.fractal.escape_time(point, self.max_iterations);
-    self.palette.get_color(iterations, self.max_iterations)
+    let iterations = self.config.fractal.escape_time(point, self.config.max_iterations);
+    self.config.palette.get_color(iterations, self.config.max_iterations)
   }
 
   /// Returns the average color at `render_point`, or the `interrupt` if interrupted.
@@ -119,8 +132,8 @@ impl RenderTask {
         self.check_interrupt()?;
 
         let cx = self.cartesian_space.transform_x(f64::from(sub_x).mul_add(step, start_x));
-        let iterations = self.fractal.escape_time(Point::new(cx, cy), self.max_iterations);
-        let color = self.palette.get_color(iterations, self.max_iterations);
+        let iterations = self.config.fractal.escape_time(Point::new(cx, cy), self.config.max_iterations);
+        let color = self.config.palette.get_color(iterations, self.config.max_iterations);
         (r_sum, g_sum, b_sum) = (r_sum + u32::from(color.r), g_sum + u32::from(color.g), b_sum + u32::from(color.b));
       }
     }

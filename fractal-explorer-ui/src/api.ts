@@ -50,7 +50,25 @@ export interface ThreadSettings {
   threadCount: number;
 }
 
-export type ClientMessage = Resize | Pan | Zoom | FractalSettings | RenderSettings | ColorSettings | ThreadSettings;
+export interface ResetView {
+  type: typeof Message.RESET_VIEW;
+}
+
+export interface IndicatorSettings {
+  type: typeof Message.INDICATOR_SETTINGS;
+  renderIndicator: boolean;
+}
+
+export type ClientMessage =
+  | Resize
+  | Pan
+  | Zoom
+  | FractalSettings
+  | RenderSettings
+  | ColorSettings
+  | ThreadSettings
+  | ResetView
+  | IndicatorSettings;
 
 export interface Init {
   type: typeof Message.INIT;
@@ -66,4 +84,8 @@ export interface ThreadConfig {
 
 export interface ServerInit {
   threads: ThreadConfig;
+  fractal: FractalDescriptor;
+  maxIterations: number;
+  palette: ColorStep[];
+  renderIndicator: boolean;
 }

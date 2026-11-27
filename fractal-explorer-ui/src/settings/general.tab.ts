@@ -1,10 +1,11 @@
 import { type ThreadConfig, type WorkerMessage } from "../api";
 import { assert } from "../assert";
 import * as Message from "../message.types";
-import { createColorSettingRow, createSliderSettingRows } from "./ui.utils";
+import { createCheckboxSettingRow, createColorSettingRow, createSliderSettingRows } from "./ui.utils";
 
 export class GeneralTabSettings {
   private threads_: number;
+  private renderIndicator_: boolean;
   private opacity_ = 40;
   private bgColor_ = "#1e1e1e";
   private fgColor_ = "#ffffff";
@@ -12,8 +13,10 @@ export class GeneralTabSettings {
   constructor(
     private readonly worker_: Worker,
     threads: ThreadConfig,
+    renderIndicator: boolean,
   ) {
     this.threads_ = threads.threadCount;
+    this.renderIndicator_ = renderIndicator;
 
     const uiSettings = document.querySelector<HTMLDivElement>("#ui-settings");
     const performanceSettings = document.querySelector<HTMLDivElement>("#performance-settings");
@@ -35,6 +38,11 @@ export class GeneralTabSettings {
       this.applyColors_();
     });
 
+    const indicatorRow = createCheckboxSettingRow("Render Indicator:", this.renderIndicator_, checked => {
+      this.renderIndicator_ = checked;
+      this.sendIndicatorSettings_();
+    });
+
     const threadRows = createSliderSettingRows(
       "Threads:",
       "1",
@@ -50,13 +58,21 @@ export class GeneralTabSettings {
     );
 
     uiSettings.append(...opacityRows, bgColorRow, fgColorRow);
-    performanceSettings.append(...threadRows);
+    performanceSettings.append(...threadRows, indicatorRow);
   }
 
   private sendThreadSettings_() {
     const message: WorkerMessage = {
       type: Message.THREAD_SETTINGS,
       threadCount: this.threads_,
+    };
+    this.worker_.postMessage(message);
+  }
+
+  private sendIndicatorSettings_() {
+    const message: WorkerMessage = {
+      type: Message.INDICATOR_SETTINGS,
+      renderIndicator: this.renderIndicator_,
     };
     this.worker_.postMessage(message);
   }

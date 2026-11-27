@@ -159,6 +159,23 @@ export function createColorSettingRow(labelText: string, value: string, onChange
   return createRow(createLabel(labelText), input);
 }
 
+export function createCheckboxSettingRow(
+  labelText: string,
+  checked: boolean,
+  onChange: (checked: boolean) => void,
+): HTMLDivElement {
+  const input = document.createElement("input");
+  input.classList.add("ui-interactive");
+  input.type = "checkbox";
+  input.checked = checked;
+
+  input.addEventListener("change", () => {
+    onChange(input.checked);
+  });
+
+  return createRow(createLabel(labelText), input);
+}
+
 class Tab {
   constructor(
     private readonly button_: HTMLButtonElement,

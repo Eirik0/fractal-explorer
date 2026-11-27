@@ -42,7 +42,7 @@
       "languageId": "toml",
       "dictionaries": ["python", "rust"],
       /* cSpell:disable */
-      "words": ["docstrings", "ipynb"]
+      "words": ["codegen", "docstrings", "ipynb"]
       /* cSpell:enable */
     }
   ],
