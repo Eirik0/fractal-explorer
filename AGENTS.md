@@ -73,10 +73,11 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 - **Full verification gate (mandatory before finishing any task):** `make check`
   - Runs spelling (`cspell`), formatting (`oxfmt`, `ruff`, `cargo +nightly fmt`, `tombi`), type-checking (`basedpyright`,
     `tsc`), linting (`stylelint`, `html-validate`, `oxlint`, `rumdl`, `ruff`, `cargo clippy -- -D warnings`, `tombi`), and
-    tests (`cargo test`).
+    tests (`cargo test`, `node --test` for custom linters).
 - **Targeted fast checks during iteration:**
   - Rust: `make check-format-rust`, `make check-lint-rust`, `make check-test-rs`
-  - UI: `make check-format-oxfmt`, `make check-types-ts`, `make check-lint-ts`, `make check-lint-css`, `make check-lint-html`
+  - UI & Linters: `make check-format-oxfmt`, `make check-types-ts`, `make check-lint-ts`, `make check-lint-css`,
+    `make check-lint-html`, `make check-test-linters`
   - Python / Docs / Config: `make check-types-python`, `make check-lint-python`, `make check-spelling`,
     `make check-lint-markdown`, `make check-lint-toml`
 - **Building vs. running the app:**

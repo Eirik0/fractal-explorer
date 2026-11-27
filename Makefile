@@ -105,6 +105,7 @@ TOUCH := touch
 ## Node.js - npm
 
 NPM_INSTALL := npm install
+NODE := node
 NPX := npx
 TSC := $(NPX) tsc
 VITE := $(NPX) vite
@@ -271,6 +272,7 @@ $(VENV_PYTHON):
 	check-lint-rust \
 	fix-lint-rust \
 	check-lint-toml \
+	check-test-linters \
 	check-test-rs \
 
 check: check-spelling check-format check-types check-lint check-test
@@ -281,7 +283,7 @@ check-types: check-types-python check-types-ts
 
 check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml
 
-check-test: check-test-rs
+check-test: check-test-rs check-test-linters
 
 fix: fix-format fix-lint
 
@@ -367,6 +369,9 @@ check-lint-toml: $(VENV_REQUIREMENTS_SENTINEL)
 	$(TOMBI_LINT) --error-on-warnings $(VERBOSE_FLAG)
 
 # Tests
+
+check-test-linters: $(LINTERS_BUILD_SENTINEL)
+	$(NODE) --test "$(LINTERS_DIST_DIR)/**/*.test.js"
 
 check-test-rs:
 	$(CARGO_TEST)
