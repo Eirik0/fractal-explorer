@@ -224,11 +224,12 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
   canonical attribute order**: `class`, `id`, `name`, `src`, `for`, `type`, `rel`, `href`, `value`, `title`, `alt`, `role`,
   followed alphabetically by any other attributes (such as `aria-*` and `data-*`, e.g.,
   `class="..." type="button" data-tab-target="..."` and `<link rel="stylesheet" href="..." />`).
-- **CSS (`.stylelintrc.json`):** Must pass `stylelint-config-standard` and **`stylelint-config-recess-order`** (positioning ->
-  display/flex/gap -> box-sizing/width/height -> padding/margin/overflow/resize -> typography ->
-  background/color/border/outline -> transitions). Compose UI controls with `.ui-panel`, `.ui-interactive`, `.ui-element`,
-  `.setting-row`, `.settings-group`, `.hidden`, and `.active`, using `:root` `--color-*` variables. Only set `.style` in JS for
-  runtime user-chosen colors/gradients or `:root` custom properties (apart from `createInput` width sizing in `ui.utils.ts`).
+- **CSS (`.stylelintrc.json`, `vite.config.ts`):** Transformed and minified via LightningCSS in Vite 8, and linted against
+  `stylelint-config-standard` and **`stylelint-config-recess-order`** (positioning -> display/flex/gap ->
+  box-sizing/width/height -> padding/margin/overflow/resize -> typography -> background/color/border/outline -> transitions).
+  Compose UI controls with `.ui-panel`, `.ui-interactive`, `.ui-element`, `.setting-row`, `.settings-group`, `.hidden`, and
+  `.active`, using `:root` `--color-*` variables. Only set `.style` in JS for runtime user-chosen colors/gradients or `:root`
+  custom properties (apart from `createInput` width sizing in `ui.utils.ts`).
 
 ### Python, TOML, & Markdown
 

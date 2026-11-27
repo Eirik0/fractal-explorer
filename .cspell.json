@@ -64,6 +64,12 @@
       /* cSpell:disable */
       "words": ["charliermarsh", "clippy", "detachhead", "dustypomerleau", "rvben"]
       /* cSpell:enable */
+    },
+    {
+      "filename": "**/vite.config.ts",
+      /* cSpell:disable */
+      "words": ["lightningcss"]
+      /* cSpell:enable */
     }
   ],
   /* cSpell:disable */

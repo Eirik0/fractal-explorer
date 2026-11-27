@@ -4,7 +4,17 @@ import { defineConfig } from "vite";
 export default defineConfig({
   // Force vite to generate relative links
   base: "./",
-  // TODO: consider lightning css
+  css: {
+    transformer: "lightningcss",
+  },
+  worker: {
+    format: "es",
+    rolldownOptions: {
+      output: {
+        minify: true,
+      },
+    },
+  },
   build: {
     outDir: "dist",
     emptyOutDir: true,
