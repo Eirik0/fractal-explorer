@@ -67,8 +67,15 @@ pub enum ClientMessage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ServerInit {
+pub struct ThreadConfig {
   pub max_threads: usize,
+  pub thread_count: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInit {
+  pub threads: ThreadConfig,
 }
 
 #[cfg(test)]
@@ -97,8 +104,8 @@ mod tests {
 
   #[test]
   fn test_serialize_server_init() {
-    let init = ServerInit { max_threads: 32 };
+    let init = ServerInit { threads: ThreadConfig { max_threads: 32, thread_count: 16 } };
     let serialized = serde_json::to_string(&init).expect("valid server init json");
-    assert_eq!(serialized, r#"{"maxThreads":32}"#);
+    assert_eq!(serialized, r#"{"threads":{"maxThreads":32,"threadCount":16}}"#);
   }
 }

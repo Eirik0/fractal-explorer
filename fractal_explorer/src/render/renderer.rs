@@ -53,11 +53,13 @@ pub struct Renderer {
 impl Renderer {
   pub fn new(
     max_threads: usize,
+    thread_count: usize,
     image: Arc<Mutex<Arc<SafeImage>>>,
     sender: &mpsc::Sender<Message>,
     receiver: mpsc::Receiver<Message>,
   ) -> Self {
     let max_threads = max_threads.max(1);
+    let thread_count = thread_count.clamp(1, max_threads);
     let mut available_workers = Vec::with_capacity(max_threads);
 
     for i in 0..max_threads {
@@ -73,7 +75,7 @@ impl Renderer {
       max_iterations: 100_000,
       palette: Arc::new(Palette::default()),
       max_threads,
-      thread_count: max_threads,
+      thread_count,
       image,
       cartesian_space,
       receiver,
@@ -255,10 +257,10 @@ mod tests {
   fn test_thread_count_clamping() {
     let (sender, receiver) = mpsc::channel();
     let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(Size::new(8, 8)))));
-    let mut renderer = Renderer::new(4, image, &sender, receiver);
+    let mut renderer = Renderer::new(4, 3, image, &sender, receiver);
 
     assert_eq!(renderer.max_threads, 4);
-    assert_eq!(renderer.thread_count, 4);
+    assert_eq!(renderer.thread_count, 3);
 
     renderer.apply_command(Command::SetThreadCount { thread_count: 2 });
     assert_eq!(renderer.thread_count, 2);

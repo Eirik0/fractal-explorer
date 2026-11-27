@@ -11,9 +11,8 @@ mod render;
 mod safe_image;
 mod thread_worker;
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -27,9 +26,12 @@ use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 use rust_embed::RustEmbed;
 
-use self::api::{ClientMessage, ServerInit};
+use self::api::{ClientMessage, ServerInit, ThreadConfig};
 use self::render::RenderHandle;
 use crate::cartesian_space::{Point, Size};
+
+const DEFAULT_MAX_THREADS: usize = 8;
+const MAX_THREADS_CAP: usize = 128;
 
 #[derive(RustEmbed)]
 #[folder = "../fractal-explorer-ui/dist/"]
@@ -40,14 +42,20 @@ struct Assets;
 struct AppState {
   renderer: RenderHandle,
   max_threads: usize,
+  thread_count: AtomicUsize,
   is_streaming: AtomicBool,
 }
 
 #[tokio::main]
 async fn main() {
-  let max_threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
-  let app_state =
-    Arc::new(AppState { renderer: RenderHandle::new(max_threads), max_threads, is_streaming: AtomicBool::new(false) });
+  let max_threads = thread::available_parallelism().map_or(DEFAULT_MAX_THREADS, |n| n.get().min(MAX_THREADS_CAP));
+  let initial_threads = (max_threads * 3 / 4).max(1);
+  let app_state = Arc::new(AppState {
+    renderer: RenderHandle::new(max_threads, initial_threads),
+    max_threads,
+    thread_count: AtomicUsize::new(initial_threads),
+    is_streaming: AtomicBool::new(false),
+  });
 
   let app = Router::new().route("/ws/stream_fractal", get(ws_handler)).fallback(static_handler).with_state(app_state);
 
@@ -76,7 +84,8 @@ async fn ws_handler(ws_upgrade: WebSocketUpgrade, State(app_state): State<Arc<Ap
 async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
   let (mut sender, receiver) = socket.split();
 
-  let init_message = ServerInit { max_threads: app_state.max_threads };
+  let thread_count = app_state.thread_count.load(Ordering::Relaxed);
+  let init_message = ServerInit { threads: ThreadConfig { max_threads: app_state.max_threads, thread_count } };
   let init_json = serde_json::to_string(&init_message).expect("failed to serialize server init message");
   if let Err(e) = sender.send(Message::Text(init_json.into())).await {
     eprintln!("Error sending init message: {e}");
@@ -114,7 +123,11 @@ fn handle_client_message(app_state: &AppState, client_message: ClientMessage) {
     ClientMessage::FractalSettings { fractal } => app_state.renderer.set_fractal_settings(fractal.into()),
     ClientMessage::RenderSettings { max_iterations } => app_state.renderer.set_render_settings(max_iterations),
     ClientMessage::ColorSettings { palette } => app_state.renderer.set_color_settings(palette.into()),
-    ClientMessage::ThreadSettings { thread_count } => app_state.renderer.set_thread_count(thread_count),
+    ClientMessage::ThreadSettings { thread_count } => {
+      let clamped = thread_count.clamp(1, app_state.max_threads);
+      app_state.thread_count.store(clamped, Ordering::Relaxed);
+      app_state.renderer.set_thread_count(clamped);
+    }
   }
 }
 

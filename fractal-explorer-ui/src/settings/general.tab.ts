@@ -1,4 +1,4 @@
-import { type WorkerMessage } from "../api";
+import { type ThreadConfig, type WorkerMessage } from "../api";
 import { assert } from "../assert";
 import * as Message from "../message.types";
 import { createColorSettingRow, createSliderSettingRows } from "./ui.utils";
@@ -11,9 +11,9 @@ export class GeneralTabSettings {
 
   constructor(
     private readonly worker_: Worker,
-    maxThreads: number,
+    threads: ThreadConfig,
   ) {
-    this.threads_ = maxThreads;
+    this.threads_ = threads.threadCount;
 
     const uiSettings = document.querySelector<HTMLDivElement>("#ui-settings");
     const performanceSettings = document.querySelector<HTMLDivElement>("#performance-settings");
@@ -38,12 +38,12 @@ export class GeneralTabSettings {
     const threadRows = createSliderSettingRows(
       "Threads:",
       "1",
-      maxThreads.toString(),
+      threads.maxThreads.toString(),
       "1",
       this.threads_,
       Number.parseInt,
       parsed => {
-        if (parsed < 1 || parsed > maxThreads) return;
+        if (parsed < 1 || parsed > threads.maxThreads) return;
         this.threads_ = parsed;
         this.sendThreadSettings_();
       },
@@ -51,8 +51,6 @@ export class GeneralTabSettings {
 
     uiSettings.append(...opacityRows, bgColorRow, fgColorRow);
     performanceSettings.append(...threadRows);
-
-    this.sendThreadSettings_();
   }
 
   private sendThreadSettings_() {

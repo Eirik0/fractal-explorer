@@ -1,3 +1,4 @@
+import { type ServerInit } from "../api";
 import { assert } from "../assert";
 import { ColorTabSettings } from "./color.tab";
 import { FractalTabSettings } from "./fractal.tab";
@@ -8,7 +9,7 @@ const preventPropagation = (event: Event) => {
   event.stopPropagation();
 };
 
-export function initializeSettingsController(worker: Worker, maxThreads: number) {
+export function initializeSettingsController(worker: Worker, init: ServerInit) {
   const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button");
   const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
 
@@ -21,7 +22,7 @@ export function initializeSettingsController(worker: Worker, maxThreads: number)
 
   initializeTabs(settingsPane);
 
-  new GeneralTabSettings(worker, maxThreads);
+  new GeneralTabSettings(worker, init.threads);
   new FractalTabSettings(worker);
   new ColorTabSettings(worker);
 }

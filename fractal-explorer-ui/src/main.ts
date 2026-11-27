@@ -28,7 +28,7 @@ worker.addEventListener(
     sendResize();
     globalThis.addEventListener("resize", sendResize);
     initializeMouseController(worker);
-    initializeSettingsController(worker, serverInit.maxThreads);
+    initializeSettingsController(worker, serverInit);
   },
   { once: true },
 );

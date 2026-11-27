@@ -13,7 +13,7 @@ pub struct RenderHandle {
 }
 
 impl RenderHandle {
-  pub fn new(max_threads: usize) -> Self {
+  pub fn new(max_threads: usize, thread_count: usize) -> Self {
     let (sender, receiver) = mpsc::channel();
     let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(INITIAL_IMAGE_SIZE))));
 
@@ -21,7 +21,7 @@ impl RenderHandle {
     let sender_clone = sender.clone();
 
     let _ = thread::spawn(move || {
-      let mut renderer = Renderer::new(max_threads, image_clone, &sender_clone, receiver);
+      let mut renderer = Renderer::new(max_threads, thread_count, image_clone, &sender_clone, receiver);
       renderer.run();
     });
 

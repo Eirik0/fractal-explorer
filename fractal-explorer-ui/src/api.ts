@@ -59,6 +59,11 @@ export interface Init {
 
 export type WorkerMessage = Init | ClientMessage;
 
-export interface ServerInit {
+export interface ThreadConfig {
   maxThreads: number;
+  threadCount: number;
+}
+
+export interface ServerInit {
+  threads: ThreadConfig;
 }
