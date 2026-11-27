@@ -92,6 +92,7 @@
     "tsgolint",
     "venv"
   ],
+  /* cSpell:enable */
   /* cSpell:disable */
   "flagWords": ["hte", "teh"],
   /* cSpell:enable */

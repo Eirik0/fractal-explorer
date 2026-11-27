@@ -28,7 +28,7 @@ repository is governed by four non-negotiable engineering laws:
 - **Zero new dependencies by default:** Do **not** add Cargo crates, npm packages, or Python libraries unless explicitly asked.
   The UI has **zero** runtime dependencies (pure Web/DOM APIs), the Python launcher uses **zero** third-party runtime libraries
   (standard library only), and the Rust backend uses a minimal crate set with explicit `tokio`/`axum` feature flags
-  (`clippy::cargo` also fails on duplicate transitive crate versions unless allowlisted in `.clippy.toml`).
+  (`clippy::cargo` fails on duplicate transitive crate versions unless allowlisted in `.clippy.toml`).
 - **Solve concrete problems, never hypothetical ones:** Do not introduce speculative traits, registries, event buses, reactive
   wrappers, or framework-like abstractions. Extract a generic primitive or helper only when enforcing a real boundary (such as
   `ThreadWorker<T>`, `SafeImageView`, or DOM builders in `ui.utils.ts`).
@@ -63,17 +63,14 @@ repository is governed by four non-negotiable engineering laws:
 
 ## Fast Workflow & Verification
 
-Always use the repository's `Makefile` targets rather than improvising ad-hoc tool invocations (note: on Windows PowerShell
-5.1, chain shell commands with `; if ($LastExitCode -eq 0) { ... }` rather than `&&`):
+Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows PowerShell 5.1, chain commands with
+`; if ($LastExitCode -eq 0) { ... }` rather than `&&`):
 
-- **Auto-format & auto-fix:** `make fix`
-  - Runs `oxfmt --write`, `ruff format`, `cargo +nightly fmt`, `tombi format`, `stylelint --fix`, `oxlint --fix`,
-    `rumdl check --fix`, `ruff check --fix`, and `cargo clippy --fix`. (`html-validate`, `cspell`, `tombi lint`, `tsc`, and
-    `basedpyright` are check-only.)
-- **Full verification gate (mandatory before finishing any task):** `make check`
-  - Runs spelling (`cspell`), formatting (`oxfmt`, `ruff`, `cargo +nightly fmt`, `tombi`), type-checking (`basedpyright`,
-    `tsc`), linting (`stylelint`, `html-validate`, `oxlint`, `rumdl`, `ruff`, `cargo clippy -- -D warnings`, `tombi`), and
-    tests (`cargo test`, `node --test` for custom linters).
+- **Auto-format & auto-fix:** `make fix` (`oxfmt`, `ruff`, `cargo +nightly fmt`, `tombi`, `stylelint`, `oxlint`, `rumdl`, and
+  `cargo clippy --fix`).
+- **Full verification gate (mandatory before finishing any task):** `make check` (runs `cspell`, all formatters,
+  `basedpyright`, `tsc`, `stylelint`, `html-validate`, `oxlint`, `rumdl`, `ruff`, `cargo clippy -- -D warnings`, `tombi lint`,
+  `cargo test`, and `node --test` for custom linters).
 - **Targeted fast checks during iteration:**
   - Rust: `make check-format-rust`, `make check-lint-rust`, `make check-test-rs`
   - UI & Linters: `make check-format-oxfmt`, `make check-types-ts`, `make check-lint-ts`, `make check-lint-css`,
@@ -83,10 +80,10 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 - **Building vs. running the app:**
   - Non-interactive build verification: `make build-server-dev` or `make build-server-release`.
   - Interactive launchers (`make run-server-dev`, `make run-server-release`) spawn server processes and open a browser window,
-    blocking until `SIGINT`—do **not** run them as synchronous test commands expecting exit.
-  - **Release artifact hygiene:** `make build-server-release` (or `npx vite build`) generates `fractal-explorer-ui/dist/`.
-    Debug builds omit it (`#[cfg_attr(debug_assertions, allow_missing = true)]`). Always remove `fractal-explorer-ui/dist/` (or
-    run `make clean`) after standalone release/UI builds to keep the workspace clean.
+    blocking until `SIGINT`—never run them as synchronous test commands expecting exit.
+  - **Release artifact hygiene:** `make build-server-release` (or `npx vite build`) generates `fractal-explorer-ui/dist/`,
+    whereas debug builds omit it (`#[cfg_attr(debug_assertions, allow_missing = true)]`). Always remove
+    `fractal-explorer-ui/dist/` (or run `make clean`) after standalone release/UI builds.
 
 ---
 
@@ -94,15 +91,18 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 
 ### Backend (`fractal_explorer/src/`)
 
-- **`main.rs` & `api.rs`:** Axum server listening on `127.0.0.1:3000`, streaming binary frames on `/ws/stream_fractal` and
-  deserializing compact JSON `ClientMessage`s. Single-client access is guarded via `AtomicBool`.
+- **`main.rs` & `api.rs`:** Axum server on `127.0.0.1:3000` guarding single-client `/ws/stream_fractal` access via
+  `AtomicBool`. Queries `available_parallelism()` (capped at `128`, defaulting `thread_count` to `3/4` of `max_threads`), sends
+  a JSON `ServerInit` handshake on socket upgrade, and concurrently streams binary frames while handling compact JSON
+  `ClientMessage`s.
 - **`render/` (`handle.rs`, `renderer.rs`, `task.rs`, `work.rs`, `pass.rs`) & `thread_worker.rs`:**
-  - `Renderer` coordinates `WORKER_COUNT` (`32`) `ThreadWorker<RenderTask>` threads over capacity-1 `sync_channel`s.
+  - `Renderer` spawns `max_threads` `ThreadWorker<RenderTask>` threads over capacity-1 `sync_channel`s and caps active
+    concurrent tasks at `thread_count` (`Command::SetThreadCount`).
   - `PASSES` progresses through 9 passes: `64x64`, `16x16`, `4x4`, `2x2`, and `1x1` subsampling, followed by `2x2`, `4x4`,
     `8x8`, and `16x16` supersampling.
-  - Workers check `interrupt_flag` (`NONE`, `SPLIT`, `CANCEL`) on every pixel and every supersample iteration. On `Complete`,
+  - Workers check `interrupt_flag` (`NONE`, `SPLIT`, `CANCEL`) on every pixel and supersample iteration. On `Complete`,
     `Renderer` sends `SPLIT` to the active worker with the highest `samples_remaining`. On `Render`/`Pause`, `Renderer` sends
-    `CANCEL` to all active workers and folds all queued messages in `wait_for_workers()` before starting a fresh render.
+    `CANCEL` to all active workers and folds queued messages in `wait_for_workers()` before starting a fresh render.
   - Any modification to `PASSES`, `RenderPass::samples_remaining`, or `RenderWork::split` **must** preserve sample-accounting
     and disjoint-bounds invariants verified by unit tests in `pass.rs` and `work.rs`.
 - **`safe_image.rs`:** `SafeImage` wraps `UnsafeCell<Vec<u32>>`; `SafeImageView` splits along the longer axis
@@ -117,16 +117,24 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 
 ### Frontend (`fractal-explorer-ui/`)
 
-- **Main thread (`main.ts`, `mouse.controller.ts`, `settings/`):** Transfers `#fractal-canvas` via
-  `transferControlToOffscreen()` to `client.worker.ts`, forwards `resize`, `mousedown`/`mousemove`/`mouseup`, and non-passive
-  `wheel` events as `WorkerMessage`s, and synchronizes initial tab settings (`FractalTabSettings`, `ColorTabSettings`) with the
-  worker during construction.
-- **Worker (`client.worker.ts`):** Owns the `WebSocket` (`binaryType = "arraybuffer"`), queues `ClientMessage`s in
-  `messageQueue_` while `WebSocket.CONNECTING` (flushing on `open`), copies incoming binary frames via a `Uint32Array` view
-  into `ImageData.data.buffer` (`buffer_.set(incomingImageBuffer)`), and coalesces `putImageData` onto `requestAnimationFrame`.
+- **Two-step startup & main thread (`main.ts`, `mouse.controller.ts`, `settings/`):** Transfers `#fractal-canvas` via
+  `transferControlToOffscreen()` (`INIT`) to `client.worker.ts`, waits (`{ once: true }`) for `ServerInit` confirming the
+  WebSocket is open, then dispatches initial `RESIZE` and initializes `MouseController`, `GeneralTabSettings`,
+  `FractalTabSettings`, and `ColorTabSettings`.
+- **Worker (`client.worker.ts`):** Owns the `WebSocket` (`binaryType = "arraybuffer"`) and `OffscreenCanvas`, forwards the
+  initial text `ServerInit` frame to the main thread, copies incoming binary frames via `Uint32Array`
+  (`buffer_.set(incomingImageBuffer)`), and coalesces `putImageData` onto `requestAnimationFrame`.
 - **Wire protocol lockstep (`api.ts`, `message.types.ts`, `fractal.types.ts` <-> `api.rs`):** Discriminants use compact numeric
-  strings (`"0"`, `"1"`, ...). Update TypeScript types, Rust `#[serde(...)]` attributes, and `api.rs` deserialization unit
-  tests in lockstep whenever touching messages.
+  strings (`"0"`, `"1"`, ...). Update TypeScript types, Rust `#[serde(...)]` attributes, and `api.rs` unit tests in lockstep
+  (see `.agents/skills/wire-protocol-and-fractals/`).
+
+### Tooling (`tools/`)
+
+- **`tools/linters/`:** Standalone TypeScript project (`tsconfig.json`, `NodeNext` with `.ts` import rewriting) compiled via
+  `tsc -b` to gitignored `tools/linters/dist/`. Implements custom `oxlint` AST rules (`project/*`) and `html-validate` rules
+  (`strict-html/*`), tested via `node:test` (`make check-test-linters`; see `.agents/skills/custom-linter-rules/`).
+- **`tools/launcher/`:** Standard-library-only Python 3.11+ supervisors (`dev.py`, `release.py`) managing server/Vite lifecycle
+  and browser launch.
 
 ---
 
@@ -134,116 +142,68 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 
 ### All Files
 
-- **Formatting (`.editorconfig`, `.oxfmtrc.json`):** Maximum **127 characters** per line everywhere, UTF-8, `LF` endings, final
-  newline, 2-space indent (`Makefile` uses tabs; Markdown preserves intentional double-space line breaks).
-- **Spelling (`.cspell.json`):** All code identifiers, comments, config files, and docs are spell-checked. Use complete words
-  (`removeButton`, `queryParameters`, `incomingImageBuffer`). Never add abbreviations or typos to `.cspell.json`; if a genuine
-  technical term is needed, scope it under `languageSettings` when possible and wrap custom `"words"` lists in
-  `/* cSpell:disable */ ... /* cSpell:enable */` so `.cspell.json` itself passes `cspell`.
+- **Line width & formatting (`.editorconfig`, `.oxfmtrc.json`):** Maximum **127 characters** per line everywhere, UTF-8, `LF`
+  endings, final newline, and 2-space indent (`Makefile` uses tabs). Run `make fix` to apply formatting automatically.
+- **Spelling (`.cspell.json`):** All identifiers, comments, configs, and docs are spell-checked. Use complete words
+  (`removeButton`, `incomingImageBuffer`). Never add abbreviations or typos to `.cspell.json`; scope genuine technical terms
+  under `languageSettings` when possible and wrap custom `"words"` lists in `/* cSpell:disable */ ... /* cSpell:enable */`.
 
 ### Rust (`fractal_explorer/`)
 
-- **Edition, modules, & imports (`.rustfmt.toml`):**
-  - Rust 2024 (`edition = "2024"`, `resolver = "3"`), formatted with `cargo +nightly fmt` (`tab_spaces = 2`, `max_width = 127`,
-    `comment_width = 127`, `wrap_comments = true`, `use_small_heuristics = "Max"`, `imports_granularity = "Module"`,
-    `group_imports = "StdExternalCrate"`). Use Rust 2024 `let`-chains to flatten nested conditionals.
-  - **Never create `mod.rs` files:** Place `foo.rs` alongside `foo/bar.rs` (see `fractals.rs` + `fractals/`, `render.rs` +
-    `render/`). Keep child `mod` items private and re-export only the minimal facade via `pub use`; use `pub(crate)` for
-    helpers shared only inside a subsystem.
-  - Separate imports into three blank-line-delimited groups: `std`, external crates, and `self`/`super`/`crate` (prefer
-    `super::` for sibling submodules, `self::` in `main.rs`, and `crate::` across top-level modules).
-- **Idiom & type conventions:**
-  - **Use struct-style enum variants (`Variant { field: Type }`), never positional tuple variants (`Variant(Type)`):** Every
-    data-carrying enum in this codebase (`Command`, `Message`, `Fractal`, `FractalDescriptor`, `ClientMessage`, `RenderResult`)
-    uses named fields.
-  - Mark pure constructors, getters, and integer geometry transformations `const fn`.
-  - Derive traits in alphabetical order (`#[derive(Clone, Copy, Debug, Eq, PartialEq)]`) wherever applicable
-    (`missing_copy_implementations` and `missing_debug_implementations` are enabled in workspace lints), and document public
-    types and non-obvious invariants with `///` doc comments (`missing_docs` is enabled in workspace lints).
-- **Strict lints & safety (`Cargo.toml`):** `clippy::all`, `pedantic`, `nursery`, and `cargo` are all active and denied under
-  `-D warnings`.
-  - **Numeric casts & overflow:** Always widen losslessly via `From` (`f64::from(x)`, `u64::from(x)`, `u32::from(x)`—never
-    `as`). Reserve `as` strictly for bounded narrowing (`as u8`, `as usize`) paired with a narrow item-level
-    `#[allow(clippy::cast_possible_truncation, ...)]`. Prefer `div_ceil`, `saturating_sub`, `saturating_mul`, `saturating_add`,
-    and `wrapping_add` over unchecked integer arithmetic.
-  - **Errors & return values:** Never call `.unwrap()` (`unwrap_used = "warn"`)—propagate errors or use
-    `.expect("descriptive lowercase invariant")`. Never silently discard non-`()` results (`unused_results = "warn"`)—bind
-    `let _ = ...` explicitly when ignoring is intentional.
-  - **`unsafe` discipline:** Minimize `unsafe` (`unsafe_code = "warn"`). Every `unsafe` block and `unsafe impl` requires a
-    local `#[allow(unsafe_code)]` on the narrowest item and a `# Safety` doc section stating the exact aliasing, bounds, or
-    concurrency invariant.
+- **Edition, modules, & imports (`.rustfmt.toml`):** Rust 2024 (`edition = "2024"`, `resolver = "3"`), formatted with
+  `cargo +nightly fmt`. Use `let`-chains to flatten nested conditionals. **Never create `mod.rs` files**—place `foo.rs`
+  alongside `foo/bar.rs`, keep child `mod` items private, re-export minimal facades via `pub use`, and group imports into
+  `std`, external crates, and `self`/`super`/`crate`.
+- **Idiom & type conventions:** Use **struct-style enum variants (`Variant { field: Type }`)**, never tuple variants. Mark pure
+  constructors/getters/geometry helpers `const fn`. Derive traits alphabetically
+  (`#[derive(Clone, Copy, Debug, Eq, PartialEq)]`) and document public items and invariants with `///`
+  (`missing_copy_implementations`, `missing_debug_implementations`, and `missing_docs` are active).
+- **Strict lints & safety (`Cargo.toml`):** `clippy::all`, `pedantic`, `nursery`, and `cargo` are denied under `-D warnings`.
+  - Widen numbers losslessly via `From` (`f64::from(x)`—never `as`); reserve `as` strictly for bounded narrowing paired with a
+    narrow `#[allow(clippy::cast_possible_truncation, ...)]`, and prefer `div_ceil` / `saturating_*` / `wrapping_*`.
+  - Never call `.unwrap()`—propagate errors or use `.expect("lowercase invariant")`. Bind intentionally ignored return values
+    with `let _ = ...` (`unused_results = "warn"`).
+  - Minimize `unsafe`; every `unsafe` block/impl requires a narrow `#[allow(unsafe_code)]` and a `# Safety` doc section.
 
-### TypeScript, HTML, & CSS (`fractal-explorer-ui/`)
+### TypeScript, HTML, & CSS (`fractal-explorer-ui/`, `tools/linters/`)
 
 - **Terser property mangling & `*api.ts` boundary (CRITICAL RELEASE INVARIANT):**
-  - `vite.config.ts` mangles **every property ending in `_`** (`regex: /_$/`) during production builds (Vite dev mode does not
-    mangle, so violations break release builds silently if unchecked). `.oxlintrc.json` and `tools/linters/oxlint/` enforce
-    this via `project/mangling-underscore`:
-  - **Wire/Worker interfaces MUST live in `src/api.ts`** (matching `**/*api.ts` in `.oxlintrc.json`): Inside `*api.ts`,
-    trailing underscores are **forbidden** (`error`) so serialized WebSocket JSON keys and `WorkerMessage` fields are never
-    mangled. Never place wire-protocol interfaces in `*.types.ts` or other files, or Oxlint will force `_` suffixes and corrupt
-    runtime messages.
-  - **Everywhere else (`*.ts` outside `*api.ts`, `*.config.*`, and `tools/linters/`):** Every `classProperty`, `classMethod`,
-    `typeProperty`, `typeMethod`, `parameterProperty`, and `accessor` **must** end with a trailing underscore (`worker_`,
-    `state_`, `sendColorSettings_()`).
-  - Return **tuples** (`[number, number, number]`, `[HTMLInputElement, HTMLInputElement]`) rather than ad-hoc object types from
-    internal helpers so return types do not require `_`-suffixed property names.
-  - Define constants at module scope (`const DEFAULT_STEPS = 256;`) rather than `static readonly` class fields.
-- **TypeScript-only & zero-enum invariants:**
-  - **JavaScript and JSX/TSX files are forbidden** (`project/no-js-files`, `allowJs: false` in `tsconfig.base.json`); author
-    all UI, config, and custom linter code in strict TypeScript (`.ts`).
-  - **Never use TypeScript `enum`** (enforced by `project/no-ts-enum`; emits runtime objects that impede Terser constant
-    inlining). Export primitive string constants from `*.types.ts` (`export const RESIZE = "0";`), import as a namespace
-    (`import * as Message from "./message.types";`), and reference via `typeof Message.RESIZE` in `api.ts`.
-- **Assertions & Terser `pure_funcs`:**
-  - Validate DOM queries and state preconditions with `assert(condition, "message")` from `assert.ts`.
-  - **Never put side effects inside `assert(...)`** (enforced by `project/no-side-effect-assert`): `vite.config.ts` sets
-    `pure_funcs: ["assert"]`, stripping the entire call expression from production builds. Always evaluate into a `const`
-    variable first, then `assert(value, "...")`.
-- **TypeScript, Oxfmt, & Oxlint idioms (`tsconfig.base.json`, `.oxlintrc.json`, `.oxfmtrc.json`):**
-  - Strictness flags: `strict`, `noUnusedLocals`, `noUnusedParameters`, `noUncheckedIndexedAccess`,
-    `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`, `useUnknownInCatchVariables`, `verbatimModuleSyntax`,
-    and `oxlint` `typeAware: true` (`oxlint-tsgolint`) with `denyWarnings: true`, `switch-exhaustiveness-check`,
-    `strict-void-return`, `prefer-readonly`, `explicit-member-accessibility`, and `explicit-module-boundary-types`.
-  - Sorted imports without file extensions in UI code (`oxfmt` `sortImports`) and inline `type` specifiers
-    (`import/consistent-type-specifier-style`: `import { type WorkerMessage } from "./api";`).
-  - Formatting: double quotes, semicolons, `arrowParens: "avoid"` (`x => ...`), and `experimentalOperatorPosition: "start"`
-    (leading `|`, `&&`, `||` on wrapped lines).
-  - Naming (`project/identifier-case`): `strictCamelCase` for variables/functions/parameters (prefix intentionally unused
-    parameters with `_`), `PascalCase` for types/classes, and `UPPER_CASE` mandatory for module-level `const` primitives
-    (`string`, `number`, `boolean`). Keep helper/controller classes module-private (`MouseController`, `Tab`, `ColorStop`,
-    `FractalClient`) and export focused `initialize*(...)` entry points or `*TabSettings` classes.
-  - Use `undefined` instead of `null` (`unicorn/no-null`); initialize nullable class properties explicitly as
-    `private state_: ClientState | undefined = undefined;`; access index-signature objects like `dataset` with brackets
-    (`button.dataset["tabTarget"]`).
-  - Declare methods passed directly to `addEventListener` as arrow class properties
-    (`private handleWheel_ = (event: WheelEvent) => { ... };`) and internal methods as standard class methods; use block bodies
-    `() => { doWork(); }` for void-returning arrow callbacks and concise single-line `if (!ready) return;` guards.
-  - Explicitly type worker payloads (`const message: WorkerMessage = ...`) before calling `worker.postMessage(message)`, since
-    `postMessage` accepts `any`.
-  - Follow `oxlint`'s `unicorn` rules: `globalThis` over `window`, `Number.parseInt` / `Number.parseFloat`, `.querySelector`
-    over `.getElementById`, `.append()` / `.remove()`, and `for...of` loops over `.reduce()` or `.forEach()`.
-- **HTML (`.htmlvalidate.json`, `tools/linters/html-validate/`):** HTML5 content-model & accessibility validation
-  (`html-validate:recommended`, `html-validate:document`, `html-validate:prettier`), `kebab-case` IDs and classes, explicit
-  `type="button"` on every `<button>`, `<label>` required for any static `<input>`, `<main>` required
-  (`strict-html/require-main`), no inline styles or scripts (`strict-html/no-inline-script`), and **`strict-html/attr-sorted`
-  canonical attribute order**: `class`, `id`, `name`, `src`, `for`, `type`, `rel`, `href`, `value`, `title`, `alt`, `role`,
-  followed alphabetically by any other attributes (such as `aria-*` and `data-*`, e.g.,
-  `class="..." type="button" data-tab-target="..."` and `<link rel="stylesheet" href="..." />`).
-- **CSS (`.stylelintrc.json`, `vite.config.ts`):** Transformed and minified via LightningCSS in Vite 8, and linted against
-  `stylelint-config-standard` and **`stylelint-config-recess-order`** (positioning -> display/flex/gap ->
-  box-sizing/width/height -> padding/margin/overflow/resize -> typography -> background/color/border/outline -> transitions).
-  Compose UI controls with `.ui-panel`, `.ui-interactive`, `.ui-element`, `.setting-row`, `.settings-group`, `.hidden`, and
-  `.active`, using `:root` `--color-*` variables. Only set `.style` in JS for runtime user-chosen colors/gradients or `:root`
-  custom properties (apart from `createInput` width sizing in `ui.utils.ts`).
+  - `vite.config.ts` mangles **every property ending in `_`** (`regex: /_$/`) in production builds, enforced by
+    `project/mangling-underscore`:
+  - **Wire/Worker interfaces MUST live in `src/api.ts`** (`**/*api.ts`), where trailing underscores are **forbidden** so
+    WebSocket JSON keys and `WorkerMessage` fields are never mangled.
+  - **Everywhere else in UI code (`*.ts` outside `*api.ts`, `*.config.*`, and `tools/linters/`):** Every class/type/parameter
+    property, method, and accessor **must** end with `_` (`worker_`, `state_`, `sendColorSettings_()`). Return tuples
+    (`[number, number, number]`) from internal helpers and define constants at module scope rather than `static readonly`
+    fields.
+- **TypeScript-only, zero-enum, & pure `assert` invariants:**
+  - `.js`/`.jsx`/`.tsx` files (`project/no-js-files`) and TypeScript `enum`s (`project/no-ts-enum`) are forbidden. Export
+    string constants from `*.types.ts`, import as `import * as Message from "./message.types"`, and type via
+    `typeof Message.RESIZE`.
+  - **Never put side effects inside `assert(...)`** (`project/no-side-effect-assert`): Terser `pure_funcs: ["assert"]` strips
+    the entire call in release builds. Assign to a `const` variable first, then `assert(value, "...")`.
+- **TypeScript & Oxlint idioms (`tsconfig.base.json`, `.oxlintrc.json`):**
+  - Use inline `type` specifiers (`import { type WorkerMessage } from "./api"`), explicit `public`/`private` and `readonly`
+    modifiers, explicit return types on exported functions, exhaustive `switch` statements, `undefined` instead of `null`, and
+    bracket access on index signatures (`button.dataset["tabTarget"]`).
+  - Naming (`project/identifier-case`, `unicorn/filename-case`): `kebab-case` filenames, `strictCamelCase` variables/functions
+    (`_`-prefixed unused parameters), `PascalCase` types/classes, and `UPPER_CASE` module-level primitive `const`s.
+  - Declare DOM listener methods as arrow class properties (`private readonly handleWheel_ = (event: WheelEvent) => { ... };`),
+    explicitly type `const message: WorkerMessage = ...` before `worker.postMessage(message)`, and prefer `globalThis`,
+    `Number.parseInt`/`parseFloat`, `.querySelector`, `.append()`/`.remove()`, and `for...of`.
+- **HTML (`.htmlvalidate.json`):** `kebab-case` IDs/classes, explicit `type="button"` on `<button>`, `<label>` for static
+  `<input>`, `<main>` landmark (`strict-html/require-main`), no inline styles/scripts (`strict-html/no-inline-script`), and
+  **`strict-html/attr-sorted` attribute order**: `class`, `id`, `name`, `src`, `for`, `type`, `rel`, `href`, `value`, `title`,
+  `alt`, `role`, then alphabetical (`aria-*`, `data-*`).
+- **CSS (`.stylelintrc.json`):** `stylelint-config-standard` + **`stylelint-config-recess-order`**. Compose controls with
+  `.ui-panel`, `.ui-interactive`, `.ui-element`, `.setting-row`, `.settings-group`, `.hidden`, `.active`, and `:root`
+  `--color-*` variables; only touch `.style` in TS for dynamic user colors/gradients or `:root` custom properties.
 
 ### Python, TOML, & Markdown
 
-- **Python (`tools/launcher/`, `.ruff.toml`):** Python 3.11+, standard-library-only runtime, `basedpyright` `strict` mode, Ruff
-  2-space indent, double quotes, 127-char width, `isort` with `lines-after-imports = 2` before classes/functions, docstrings on
-  all modules/classes/functions (`D`), full type annotations (`ANN`), `logging`/`sys.stdout.write` instead of `print()`
-  (`T20`), and `pathlib` over `os.path` (`PTH`).
-- **TOML (`.tombi.toml`):** `tombi` enforces 2-space indent, `LF` line endings, `line-width = 127`, schema-driven key ordering,
-  and strict schema validation (`tombi lint --error-on-warnings`).
-- **Markdown (`.rumdl.toml`):** Single `#` top-level heading on line 1 (`MD041`), explicit language tags on all fenced code
-  blocks (`MD040`), and `<= 127` characters per line (`MD013`, `oxfmt` `proseWrap: "always"`).
+- **Python (`tools/launcher/`, `.ruff.toml`):** Python 3.11+ standard-library-only, `basedpyright` `strict`, docstrings on all
+  modules/classes/functions (`D`), full type annotations (`ANN`), `logging`/`sys.stdout.write` over `print()` (`T20`), and
+  `pathlib` over `os.path` (`PTH`).
+- **TOML (`.tombi.toml`):** Schema-validated and key-ordered via `tombi format` and `tombi lint --error-on-warnings`.
+- **Markdown (`.rumdl.toml`):** Single `#` top-level heading (`MD041`), explicit language tags on fenced code blocks (`MD040`),
+  and `<= 127` characters per line (`MD013`).

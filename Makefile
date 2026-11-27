@@ -99,8 +99,10 @@ LINTERS_BUILD_SENTINEL := $(LINTERS_DIST_DIR)/.make.linters-built
 
 ## General
 
-RM := rm -rf
-TOUCH := touch
+RM := $(SYSTEM_PYTHON) -c "import pathlib, shutil, sys; \
+	[shutil.rmtree(p, True) if pathlib.Path(p).is_dir() else pathlib.Path(p).unlink(True) for p in sys.argv[1:]]"
+TOUCH := $(SYSTEM_PYTHON) -c "import pathlib, sys; \
+	[(pathlib.Path(p).parent.mkdir(parents=True, exist_ok=True), pathlib.Path(p).touch()) for p in sys.argv[1:]]"
 
 ## Node.js - npm
 
