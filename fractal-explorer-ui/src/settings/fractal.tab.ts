@@ -2,10 +2,12 @@ import { type FractalDescriptor, type WorkerMessage } from "../api";
 import { assert } from "../assert";
 import * as Fractal from "../fractal.types";
 import * as Message from "../message.types";
-import { createButton, createSelectRow, createSliderSettingRows } from "./ui.utils";
+import { clampNumber, createButton, createLogSliderSettingRows, createSelectRow, createSliderSettingRows } from "./ui.utils";
 
 const LABEL_MANDELBROT = "Mandelbrot";
 const LABEL_JULIA = "Julia";
+const MIN_ITERATIONS = 1;
+const MAX_ITERATIONS = 1_000_000;
 
 const FRACTAL_OPTIONS: [Fractal.FractalType, string][] = [
   [Fractal.MANDELBROT, LABEL_MANDELBROT],
@@ -26,7 +28,7 @@ export class FractalTabSettings {
     initialMaxIterations: number,
   ) {
     this.fractal_ = initialFractal.fractal;
-    this.maxIterations_ = initialMaxIterations;
+    this.maxIterations_ = clampNumber(initialMaxIterations, MIN_ITERATIONS, MAX_ITERATIONS);
     if (initialFractal.fractal === Fractal.JULIA) {
       this.cx_ = initialFractal.cx;
       this.cy_ = initialFractal.cy;
@@ -72,13 +74,13 @@ export class FractalTabSettings {
   }
 
   private buildJuliaSettings_() {
-    const cxRows = createSliderSettingRows("cx:", "-2", "2", "0.001", this.cx_, Number.parseFloat, parsed => {
-      this.cx_ = parsed;
+    const cxRows = createSliderSettingRows("cx:", -2, 2, 0.001, this.cx_, value => {
+      this.cx_ = value;
       this.sendFractalSettings_();
     });
 
-    const cyRows = createSliderSettingRows("cy:", "-2", "2", "0.001", this.cy_, Number.parseFloat, parsed => {
-      this.cy_ = parsed;
+    const cyRows = createSliderSettingRows("cy:", -2, 2, 0.001, this.cy_, value => {
+      this.cy_ = value;
       this.sendFractalSettings_();
     });
 
@@ -86,19 +88,10 @@ export class FractalTabSettings {
   }
 
   private createMaxIterationsRows_() {
-    return createSliderSettingRows(
-      "Max Iterations:",
-      "1000",
-      "1000000",
-      "1000",
-      this.maxIterations_,
-      Number.parseInt,
-      parsed => {
-        if (parsed < 1) return;
-        this.maxIterations_ = parsed;
-        this.sendRenderSettings_();
-      },
-    );
+    return createLogSliderSettingRows("Max Iterations:", MIN_ITERATIONS, MAX_ITERATIONS, this.maxIterations_, value => {
+      this.maxIterations_ = value;
+      this.sendRenderSettings_();
+    });
   }
 
   private sendFractalSettings_() {

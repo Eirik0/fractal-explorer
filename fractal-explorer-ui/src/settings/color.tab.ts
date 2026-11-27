@@ -2,6 +2,7 @@ import { type ColorStep, type WorkerMessage } from "../api";
 import { assert } from "../assert";
 import * as Message from "../message.types";
 import {
+  clampNumber,
   createButton,
   createColorSettingRow,
   createDiv,
@@ -11,6 +12,8 @@ import {
   rgbToHex,
 } from "./ui.utils";
 
+const MIN_COLOR_STEPS = 1;
+const MAX_COLOR_STEPS = 1000;
 const MIN_RANDOM_STEPS = 16;
 const MAX_RANDOM_STEPS = 256;
 
@@ -105,7 +108,7 @@ export class ColorTabSettings {
   }
 
   private createStop_(color: string, steps: number): ColorStop {
-    const stop = new ColorStop(color, steps, selected => {
+    const stop = new ColorStop(color, clampNumber(steps, MIN_COLOR_STEPS, MAX_COLOR_STEPS), selected => {
       this.selectStop_(selected);
     });
     this.stops_.push(stop);
@@ -143,9 +146,8 @@ export class ColorTabSettings {
       this.handlePaletteChange_();
     });
 
-    const stepRows = createSliderSettingRows("Steps:", "1", "1000", "1", stop.getSteps_(), Number.parseInt, parsed => {
-      if (parsed < 1) return;
-      stop.setSteps_(parsed);
+    const stepRows = createSliderSettingRows("Steps:", MIN_COLOR_STEPS, MAX_COLOR_STEPS, 1, stop.getSteps_(), value => {
+      stop.setSteps_(value);
       this.handlePaletteChange_();
     });
 

@@ -35,7 +35,7 @@
       "languageId": "rust",
       "dictionaries": ["rust", "rust-crates"],
       /* cSpell:disable */
-      "words": ["condvar", "rfind"]
+      "words": ["condvar"]
       /* cSpell:enable */
     },
     {

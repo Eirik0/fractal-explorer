@@ -71,7 +71,6 @@ class FractalClient {
     }
     assert(this.state_, "onSocketMessage_ called before initialization");
     const incomingImageBuffer = new Uint32Array(event.data as ArrayBuffer);
-    // TODO: handle mismatched image sizes
     if (incomingImageBuffer.length !== this.state_.buffer_.length) return;
     this.state_.buffer_.set(incomingImageBuffer);
     if (this.frameRequested_) return;

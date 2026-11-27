@@ -1,3 +1,67 @@
 # Fractal Explorer
 
-TODO
+A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering server and a zero-dependency TypeScript web UI.
+
+## Overview
+
+`fractal_explorer` renders escape-time fractals across a bounded worker pool and streams progressive RGBA frames over a local
+`WebSocket` (`127.0.0.1:3000`) to an `OffscreenCanvas` inside a Web Worker:
+
+- **9-pass progressive refinement:** Starts with `64x64`, `16x16`, `4x4`, `2x2`, and `1x1` subsampling for immediate feedback,
+  followed by `2x2`, `4x4`, `8x8`, and `16x16` supersampling for anti-aliased detail.
+- **Lock-free parallel rendering & work stealing:** Partitions `SafeImage` (`Box<[AtomicU32]>`) into disjoint rectangular views
+  and dynamically splits the active worker with the most remaining samples.
+- **Fast interior detection:** Combines analytical Mandelbrot cardioid/period-2 bulb checks with Brent's cycle detection.
+- **Responsive browser frontend:** Uses Pointer Events with pointer capture for panning, cursor-centered wheel zooming,
+  optional native HiDPI (`devicePixelRatio`) rendering, and live settings for fractal parameters, thread count, iterations, UI
+  theme, and cyclic RGB color palettes.
+
+## Prerequisites
+
+- **Rust:** Stable toolchain plus `nightly` `rustfmt` (`rustup toolchain install nightly --component rustfmt`)
+- **Node.js & npm:** For Vite UI bundling and frontend/HTML/CSS/spelling linters
+- **Python 3.11+:** For process launchers and Python/TOML/Markdown tooling (`.venv` is created automatically by `make`)
+- **GNU Make:** Entry point for building, running, formatting, and verification
+
+## Quick Start
+
+```sh
+# Build the embedded production binary and open http://127.0.0.1:3000 in your browser
+make run-server-release
+
+# Run the debug Rust backend alongside the Vite dev server with HMR (http://localhost:5173)
+make run-server-dev
+```
+
+## Controls
+
+- **Pan:** Primary-button drag (or touch drag) on the canvas.
+- **Zoom:** Scroll wheel over the canvas (zooms centered on the pointer).
+- **Settings (`⚙`):**
+  - **General:** Panel opacity, background/text colors, native HiDPI pixel toggle, active worker thread count, and render
+    progress indicator toggle.
+  - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`), adjust maximum iterations (`1` to `1,000,000`), or reset the
+    viewport.
+  - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
+
+## Make Targets
+
+| Target                      | Description                                                                      |
+| :-------------------------- | :------------------------------------------------------------------------------- |
+| `make run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser    |
+| `make run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser          |
+| `make build-server-release` | Compile the production UI bundle and release Rust server binary                  |
+| `make build-server-dev`     | Compile the debug Rust server binary                                             |
+| `make check`                | Run all spelling, formatting, type, lint, and unit test gates                    |
+| `make fix`                  | Auto-format and auto-fix TypeScript, CSS, Rust, Python, TOML, and Markdown files |
+| `make clean`                | Remove Rust, TypeScript, Vite, and custom linter build artifacts                 |
+| `make clean-all`            | Run `make clean` and remove `.venv` and `node_modules`                           |
+
+## Repository Layout
+
+- `fractal_explorer/` — Rust backend (`axum` HTTP/WebSocket server, `CartesianSpace`, `fractals`, `Palette`, `SafeImage`,
+  `ThreadWorker`, and progressive `Renderer`).
+- `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, `Viewport`, `MouseController`, and tabbed
+  settings UI).
+- `tools/launcher/` — Standard-library Python supervisors for `dev` and `release` server lifecycle management.
+- `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.

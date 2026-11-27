@@ -1,13 +1,15 @@
 """Shared logic for the fractal_explorer and vite processes."""
 
-import dataclasses
 import platform
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 
-@dataclasses.dataclass(frozen=True)
+STOP_TIMEOUT_SECONDS = 5
+
+
 class _ProcessConfig(TypedDict):
   stdout: int
   stderr: int
@@ -23,31 +25,29 @@ PROCESS_CONFIG: _ProcessConfig = {
 }
 
 
+def _start_fractal_explorer(profile: Literal["debug", "release"]) -> subprocess.Popen[str]:
+  """Start the compiled fractal_explorer binary for the given Cargo profile."""
+  binary_name = "fractal_explorer.exe" if platform.system() == "Windows" else "fractal_explorer"
+  binary_path = Path("target") / profile / binary_name
+  return subprocess.Popen([str(binary_path)], **PROCESS_CONFIG)  # noqa: S603
+
+
 def start_fractal_explorer_release() -> subprocess.Popen[str]:
   """Start release/fractal_explorer."""
-  match platform.system():
-    case "Windows":
-      return subprocess.Popen(["./target/release/fractal_explorer.exe"], **PROCESS_CONFIG)
-    case _:
-      return subprocess.Popen(["./target/release/fractal_explorer"], **PROCESS_CONFIG)
+  return _start_fractal_explorer("release")
 
 
 def start_fractal_explorer_dev() -> subprocess.Popen[str]:
-  """Start the debug/fractal."""
-  match platform.system():
-    case "Windows":
-      return subprocess.Popen(["./target/debug/fractal_explorer.exe"], **PROCESS_CONFIG)
-    case _:
-      return subprocess.Popen(["./target/debug/fractal_explorer"], **PROCESS_CONFIG)
+  """Start debug/fractal_explorer."""
+  return _start_fractal_explorer("debug")
 
 
 def start_vite_server() -> subprocess.Popen[str]:
-  """Start vite."""
-  match platform.system():
-    case "Windows":
-      return subprocess.Popen([".\\node_modules\\.bin\\vite.cmd", "./fractal-explorer-ui"], **PROCESS_CONFIG)
-    case _:
-      return subprocess.Popen(["./node_modules/.bin/vite", "./fractal-explorer-ui"], **PROCESS_CONFIG)
+  """Start vite directly via node so terminating does not orphan a child process on Windows."""
+  return subprocess.Popen(
+    ["node", "./node_modules/vite/bin/vite.js", "./fractal-explorer-ui"],  # noqa: S607
+    **PROCESS_CONFIG,
+  )
 
 
 def stream_output(name: str, process: subprocess.Popen[str]) -> None:
@@ -55,9 +55,16 @@ def stream_output(name: str, process: subprocess.Popen[str]) -> None:
   if process.stdout:
     for line in process.stdout:
       sys.stdout.write(f"{name}: {line}")
+      sys.stdout.flush()
 
 
 def stop_process(process: subprocess.Popen[Any]) -> None:
-  """Terminate the process and wait for it to stop."""
+  """Terminate the process and wait for it to stop, killing it on timeout."""
+  if process.poll() is not None:
+    return
   process.terminate()
-  process.wait()
+  try:
+    process.wait(timeout=STOP_TIMEOUT_SECONDS)
+  except subprocess.TimeoutExpired:
+    process.kill()
+    process.wait()

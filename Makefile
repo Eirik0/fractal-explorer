@@ -338,7 +338,7 @@ check-lint-css: $(NODE_DEPENDENCIES_SENTINEL)
 	$(STYLELINT) "**/*.css" --ignore-path .gitignore $(STYLELINT_VERBOSE_FLAG)
 
 fix-lint-css: $(NODE_DEPENDENCIES_SENTINEL)
-	$(STYLELINT) **/*.css --fix --ignore-path .gitignore $(STYLELINT_VERBOSE_FLAG)
+	$(STYLELINT) "**/*.css" --fix --ignore-path .gitignore $(STYLELINT_VERBOSE_FLAG)
 
 check-lint-html: $(LINTERS_BUILD_SENTINEL)
 	$(HTML_VALIDATE) . --max-warnings 0

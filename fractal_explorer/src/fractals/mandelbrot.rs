@@ -24,7 +24,6 @@ pub fn escape_time(c: Point<f64>, max_iterations: u32) -> u32 {
     (x_sq, y_sq) = (x * x, y * y);
     iterations += 1;
   }
-  // TODO: consider smooth coloring
 
   iterations
 }

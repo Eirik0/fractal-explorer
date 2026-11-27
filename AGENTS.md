@@ -123,9 +123,10 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 
 ### Frontend (`fractal-explorer-ui/`)
 
-- **Two-step startup & main thread (`main.ts`, `mouse.controller.ts`, `settings/`):** Transfers `#fractal-canvas` via
-  `transferControlToOffscreen()` (`INIT`) to `client.worker.ts`, waits (`{ once: true }`) for `ServerInit` confirming the
-  WebSocket is open, then dispatches initial `RESIZE` and initializes `MouseController`, `GeneralTabSettings`,
+- **Two-step startup & main thread (`main.ts`, `viewport.ts`, `mouse.controller.ts`, `settings/`):** Transfers
+  `#fractal-canvas` via `transferControlToOffscreen()` (`INIT`) to `client.worker.ts`, waits (`{ once: true }`) for
+  `ServerInit` confirming the WebSocket is open, then initializes `Viewport` (managing HiDPI `devicePixelRatio` scaling and
+  `RESIZE` dispatch), `MouseController` (Pointer Events with pointer capture and normalized wheel zoom), `GeneralTabSettings`,
   `FractalTabSettings`, and `ColorTabSettings`.
 - **Worker (`client.worker.ts`):** Owns the `WebSocket` (`binaryType = "arraybuffer"`) and `OffscreenCanvas`, forwards the
   initial text `ServerInit` frame to the main thread, copies incoming binary frames via `Uint32Array`

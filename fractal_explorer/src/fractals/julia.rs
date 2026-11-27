@@ -1,7 +1,7 @@
 use super::cycle_detector::CycleDetector;
 use crate::cartesian_space::Point;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Julia {
   pub c: Point<f64>,
 }
@@ -25,5 +25,23 @@ impl Julia {
     }
 
     iterations
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_julia_interior_cycles_and_exterior_escape() {
+    let origin_julia = Julia { c: Point::new(0.0, 0.0) };
+    assert_eq!(origin_julia.escape_time(Point::new(0.0, 0.0), 10_000), 10_000);
+    assert_eq!(origin_julia.escape_time(Point::new(0.5, 0.0), 1_000), 1_000);
+    assert_eq!(origin_julia.escape_time(Point::new(2.0, 0.0), 1_000), 0);
+    assert_eq!(origin_julia.escape_time(Point::new(1.5, 0.0), 1_000), 1);
+    assert_eq!(origin_julia.escape_time(Point::new(1.2, 0.0), 1_000), 2);
+
+    let period_two_julia = Julia { c: Point::new(-1.0, 0.0) };
+    assert_eq!(period_two_julia.escape_time(Point::new(0.0, 0.0), 50_000), 50_000);
   }
 }

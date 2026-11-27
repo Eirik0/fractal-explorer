@@ -26,6 +26,7 @@ body {
   display: block;
   width: 100vw;
   height: 100vh;
+  touch-action: none;
 }
 
 #settings-button {
@@ -107,10 +108,17 @@ body {
 }
 
 /* Buttons, Selects, and Text/Number Inputs */
-.ui-interactive:not([type="range"]) {
+.ui-interactive:not([type="range"], [type="checkbox"]) {
   padding: 4px 8px;
   border-radius: 4px;
   backdrop-filter: blur(2px);
+}
+
+input[type="checkbox"].ui-interactive {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--color-fg);
 }
 
 /* Dropdown Options */
@@ -126,6 +134,7 @@ select.ui-interactive option:hover {
 
 /* Hide Native Number Input Arrows - Firefox */
 input[type="number"].ui-interactive {
+  width: 100px;
   appearance: textfield;
 }
 

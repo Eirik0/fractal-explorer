@@ -42,3 +42,40 @@ impl RenderConfig {
     self.thread_count = thread_count.clamp(1, self.max_threads);
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_render_config_defaults_and_zero_max_threads_clamp() {
+    let zero_config = RenderConfig::new(0);
+    assert_eq!(zero_config.max_threads(), 1);
+    assert_eq!(zero_config.thread_count(), 1);
+
+    let single_config = RenderConfig::new(1);
+    assert_eq!(single_config.max_threads(), 1);
+    assert_eq!(single_config.thread_count(), 1);
+
+    let eight_config = RenderConfig::new(8);
+    assert_eq!(eight_config.max_threads(), 8);
+    assert_eq!(eight_config.thread_count(), 6);
+    assert_eq!(eight_config.max_iterations, DEFAULT_MAX_ITERATIONS);
+    assert_eq!(eight_config.render_indicator, DEFAULT_RENDER_INDICATOR);
+    assert_eq!(eight_config.fractal, Fractal::Mandelbrot);
+    assert_eq!(*eight_config.palette, Palette::default());
+  }
+
+  #[test]
+  fn test_render_config_set_thread_count_clamps_to_bounds() {
+    let mut config = RenderConfig::new(8);
+    config.set_thread_count(0);
+    assert_eq!(config.thread_count(), 1);
+
+    config.set_thread_count(4);
+    assert_eq!(config.thread_count(), 4);
+
+    config.set_thread_count(64);
+    assert_eq!(config.thread_count(), 8);
+  }
+}

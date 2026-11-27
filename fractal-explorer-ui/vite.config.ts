@@ -1,6 +1,5 @@
 import { defineConfig } from "vite";
 
-// TODO: consider html minification - vite-plugin-html-minifier-terser?
 export default defineConfig({
   // Force vite to generate relative links
   base: "./",
@@ -9,11 +8,6 @@ export default defineConfig({
   },
   worker: {
     format: "es",
-    rolldownOptions: {
-      output: {
-        minify: true,
-      },
-    },
   },
   build: {
     outDir: "dist",

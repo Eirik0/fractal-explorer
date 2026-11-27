@@ -1,6 +1,7 @@
 import { type ThreadConfig, type WorkerMessage } from "../api";
 import { assert } from "../assert";
 import * as Message from "../message.types";
+import { type Viewport } from "../viewport";
 import { createCheckboxSettingRow, createColorSettingRow, createSliderSettingRows } from "./ui.utils";
 
 export class GeneralTabSettings {
@@ -12,6 +13,7 @@ export class GeneralTabSettings {
 
   constructor(
     private readonly worker_: Worker,
+    viewport: Viewport,
     threads: ThreadConfig,
     renderIndicator: boolean,
   ) {
@@ -23,8 +25,8 @@ export class GeneralTabSettings {
 
     assert(uiSettings && performanceSettings, "Required general settings elements not found in the DOM");
 
-    const opacityRows = createSliderSettingRows("Opacity:", "0", "100", "1", this.opacity_, Number.parseInt, parsed => {
-      this.opacity_ = parsed;
+    const opacityRows = createSliderSettingRows("Opacity:", 0, 100, 1, this.opacity_, value => {
+      this.opacity_ = value;
       this.applyOpacity_();
     });
 
@@ -38,26 +40,21 @@ export class GeneralTabSettings {
       this.applyColors_();
     });
 
+    const highDpiRow = createCheckboxSettingRow("HiDPI (Native Pixels):", viewport.isHighDpi_(), checked => {
+      viewport.setHighDpi_(checked);
+    });
+
     const indicatorRow = createCheckboxSettingRow("Render Indicator:", this.renderIndicator_, checked => {
       this.renderIndicator_ = checked;
       this.sendIndicatorSettings_();
     });
 
-    const threadRows = createSliderSettingRows(
-      "Threads:",
-      "1",
-      threads.maxThreads.toString(),
-      "1",
-      this.threads_,
-      Number.parseInt,
-      parsed => {
-        if (parsed < 1 || parsed > threads.maxThreads) return;
-        this.threads_ = parsed;
-        this.sendThreadSettings_();
-      },
-    );
+    const threadRows = createSliderSettingRows("Threads:", 1, threads.maxThreads, 1, this.threads_, value => {
+      this.threads_ = value;
+      this.sendThreadSettings_();
+    });
 
-    uiSettings.append(...opacityRows, bgColorRow, fgColorRow);
+    uiSettings.append(...opacityRows, bgColorRow, fgColorRow, highDpiRow);
     performanceSettings.append(...threadRows, indicatorRow);
   }
 

@@ -4,6 +4,10 @@ function channelToHex(channel: number): string {
   return channel.toString(16).padStart(2, "0");
 }
 
+export function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
 export function rgbToHex(r: number, g: number, b: number): string {
   return `#${channelToHex(r)}${channelToHex(g)}${channelToHex(b)}`;
 }
@@ -24,7 +28,7 @@ export function createDiv(className: string, ...children: (Node | string)[]): HT
   return div;
 }
 
-export function createRow(...children: (Node | string)[]): HTMLDivElement {
+function createRow(...children: (Node | string)[]): HTMLDivElement {
   return createDiv("setting-row", ...children);
 }
 
@@ -45,14 +49,14 @@ export function createSwatchButton(onClick: () => void): HTMLButtonElement {
   return button;
 }
 
-export function createLabel(text: string): HTMLLabelElement {
+function createLabel(text: string): HTMLLabelElement {
   const label = document.createElement("label");
   label.classList.add("ui-element");
   label.textContent = text;
   return label;
 }
 
-export function createSelect<T extends string>(
+function createSelect<T extends string>(
   options: [T, string][],
   defaultValue: T,
   onChange: (value: T) => void,
@@ -86,64 +90,117 @@ export function createSelectRow<T extends string>(
   return createRow(label, select);
 }
 
-export function createInput(
-  type: "number" | "range",
-  min: string,
-  max: string,
-  step: string,
-  value: string,
-): HTMLInputElement {
+function createInput(type: "number" | "range", min: number, max: number, step: number, value: number): HTMLInputElement {
   const input = document.createElement("input");
   input.classList.add("ui-interactive");
   input.type = type;
-  input.min = min;
-  input.max = max;
-  input.step = step;
-  input.value = value;
-  input.style.width = type === "number" ? "100px" : "100%";
+  input.min = min.toString();
+  input.max = max.toString();
+  input.step = step.toString();
+  input.value = value.toString();
   return input;
 }
 
-export function createLinkedInputs(
-  min: string,
-  max: string,
-  step: string,
-  value: string,
-  onChange: (value: string) => void,
-): [HTMLInputElement, HTMLInputElement] {
-  const valueInput = createInput("number", min, max, step, value);
-  const slider = createInput("range", min, max, step, value);
+function bindNumberAndSlider(
+  labelText: string,
+  valueInput: HTMLInputElement,
+  slider: HTMLInputElement,
+  initialValue: number,
+  normalizeNumber: (raw: number) => number,
+  sliderToValue: () => number,
+  valueToSlider: (value: number) => string,
+  onChange: (value: number) => void,
+): HTMLDivElement[] {
+  let currentValue = initialValue;
+
+  const emitIfChanged = (next: number): void => {
+    if (next === currentValue) return;
+    currentValue = next;
+    onChange(next);
+  };
 
   slider.addEventListener("input", () => {
-    valueInput.value = slider.value;
-    onChange(slider.value);
+    const next = sliderToValue();
+    valueInput.value = next.toString();
+    emitIfChanged(next);
   });
 
   valueInput.addEventListener("input", () => {
-    slider.value = valueInput.value;
-    onChange(valueInput.value);
+    const parsed = valueInput.valueAsNumber;
+    if (Number.isNaN(parsed)) return;
+    const next = normalizeNumber(parsed);
+    slider.value = valueToSlider(next);
+    emitIfChanged(next);
   });
 
-  return [valueInput, slider];
+  valueInput.addEventListener("change", () => {
+    const parsed = valueInput.valueAsNumber;
+    const next = Number.isNaN(parsed) ? currentValue : normalizeNumber(parsed);
+    valueInput.value = next.toString();
+    slider.value = valueToSlider(next);
+    emitIfChanged(next);
+  });
+
+  return [createRow(createLabel(labelText), valueInput), createRow(slider)];
 }
 
 export function createSliderSettingRows(
   labelText: string,
-  min: string,
-  max: string,
-  step: string,
+  min: number,
+  max: number,
+  step: number,
   value: number,
-  parser: (value: string) => number,
-  onChange: (parsedValue: number) => void,
+  onChange: (value: number) => void,
 ): HTMLDivElement[] {
-  const [valueInput, slider] = createLinkedInputs(min, max, step, value.toString(), stringValue => {
-    const parsed = parser(stringValue);
-    if (Number.isNaN(parsed)) return;
-    onChange(parsed);
-  });
-  const row1 = createRow(createLabel(labelText), valueInput);
-  const row2 = createRow(slider);
-  return [row1, row2];
+  const isIntegerStep = Number.isInteger(step);
+  const normalize = (raw: number): number => clampNumber(isIntegerStep ? Math.round(raw) : raw, min, max);
+  const initialValue = normalize(value);
+
+  const valueInput = createInput("number", min, max, step, initialValue);
+  const slider = createInput("range", min, max, step, initialValue);
+
+  return bindNumberAndSlider(
+    labelText,
+    valueInput,
+    slider,
+    initialValue,
+    normalize,
+    () => normalize(slider.valueAsNumber),
+    next => next.toString(),
+    onChange,
+  );
+}
+
+export function createLogSliderSettingRows(
+  labelText: string,
+  min: number,
+  max: number,
+  value: number,
+  onChange: (value: number) => void,
+): HTMLDivElement[] {
+  assert(min >= 1 && max > min, "Logarithmic slider bounds must satisfy 1 <= min < max");
+  const normalize = (raw: number): number => clampNumber(Math.round(raw), min, max);
+  const initialValue = normalize(value);
+  const logMin = Math.log10(min);
+  const logMax = Math.log10(max);
+
+  const valueInput = createInput("number", min, max, 1, initialValue);
+  const slider = createInput("range", logMin, logMax, 0.01, Math.log10(initialValue));
+
+  return bindNumberAndSlider(
+    labelText,
+    valueInput,
+    slider,
+    initialValue,
+    normalize,
+    () => {
+      const raw = 10 ** slider.valueAsNumber;
+      const magnitude = 10 ** Math.max(0, Math.floor(Math.log10(raw)) - 1);
+      return normalize(Math.round(raw / magnitude) * magnitude);
+    },
+    next => Math.log10(next).toString(),
+    onChange,
+  );
 }
 
 export function createColorSettingRow(labelText: string, value: string, onChange: (value: string) => void): HTMLDivElement {
