@@ -83,13 +83,7 @@ body {
 .ui-element,
 .ui-interactive {
   /* System Font Stack */
-  font-family:
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   color: var(--color-fg);
 }
 

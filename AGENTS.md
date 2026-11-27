@@ -67,20 +67,20 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 5.1, chain shell commands with `; if ($LastExitCode -eq 0) { ... }` rather than `&&`):
 
 - **Auto-format & auto-fix:** `make fix`
-  - Runs `prettier --write`, `ruff format`, `cargo +nightly fmt`, `taplo fmt`, `stylelint --fix`, `eslint --fix`,
+  - Runs `oxfmt --write`, `ruff format`, `cargo +nightly fmt`, `taplo fmt`, `stylelint --fix`, `eslint --fix`,
     `ruff check --fix`, and `cargo clippy --fix`. (`htmlhint`, `markdownlint-cli2`, `cspell`, `taplo check`, `tsc`, and
     `pyright` are check-only.)
 - **Full verification gate (mandatory before finishing any task):** `make check`
-  - Runs spelling (`cspell`), formatting (`prettier`, `ruff`, `cargo +nightly fmt`, `taplo`), type-checking (`pyright`, `tsc`),
+  - Runs spelling (`cspell`), formatting (`oxfmt`, `ruff`, `cargo +nightly fmt`, `taplo`), type-checking (`pyright`, `tsc`),
     linting (`stylelint`, `htmlhint`, `eslint`, `markdownlint-cli2`, `ruff`, `cargo clippy -- -D warnings`, `taplo`), and tests
     (`cargo test`).
-- **ESLint zero-warning trap (CRITICAL):** `@typescript-eslint/naming-convention`, `simple-import-sort/*`, and
-  `@typescript-eslint/no-unused-vars` are configured as `"warn"` in `eslint.config.js`, so `make check-lint-ts` exits `0` even
-  when warnings exist, and `--debug` output is verbose. Always inspect output for zero warnings or run
-  `npx eslint . --max-warnings 0` alongside `make check` whenever editing JS/TS files.
+- **ESLint zero-warning trap (CRITICAL):** `@typescript-eslint/naming-convention` and `@typescript-eslint/no-unused-vars` are
+  configured as `"warn"` in `eslint.config.js`, so `make check-lint-ts` exits `0` even when warnings exist, and `--debug`
+  output is verbose. Always inspect output for zero warnings or run `npx eslint . --max-warnings 0` alongside `make check`
+  whenever editing JS/TS files.
 - **Targeted fast checks during iteration:**
   - Rust: `make check-format-rust`, `make check-lint-rust`, `make check-test-rs`
-  - UI: `make check-types-ts`, `make check-lint-ts`, `make check-lint-css`, `make check-lint-html`
+  - UI: `make check-format-oxfmt`, `make check-types-ts`, `make check-lint-ts`, `make check-lint-css`, `make check-lint-html`
   - Python / Docs / Config: `make check-types-python`, `make check-lint-python`, `make check-spelling`,
     `make check-lint-markdown`, `make check-lint-toml`
 - **Building vs. running the app:**
@@ -138,8 +138,8 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 
 ### All Files
 
-- **Formatting (`.editorconfig`, `.prettierrc.json`):** Maximum **127 characters** per line everywhere, UTF-8, `LF` endings,
-  final newline, 2-space indent (`Makefile` uses tabs; Markdown preserves intentional double-space line breaks).
+- **Formatting (`.editorconfig`, `.oxfmtrc.json`):** Maximum **127 characters** per line everywhere, UTF-8, `LF` endings, final
+  newline, 2-space indent (`Makefile` uses tabs; Markdown preserves intentional double-space line breaks).
 - **Spelling (`.cspell.json`):** All code identifiers, comments, config files, and docs are spell-checked. Use complete words
   (`removeButton`, `queryParameters`, `incomingImageBuffer`). Never add abbreviations or typos to `.cspell.json`; if a genuine
   technical term is needed, scope it under `languageSettings` when possible and wrap custom `"words"` lists in
@@ -201,10 +201,10 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
   - Validate DOM queries and state preconditions with `assert(condition, "message")` from `assert.ts`.
   - **Never put side effects inside `assert(...)`:** `vite.config.ts` sets `pure_funcs: ["assert"]`, stripping the entire call
     expression from production builds. Always evaluate into a `const` variable first, then `assert(value, "...")`.
-- **TypeScript, Prettier, & Unicorn idioms (`tsconfig.base.json`, `eslint.config.js`, `.prettierrc.json`):**
+- **TypeScript, Oxfmt, & Unicorn idioms (`tsconfig.base.json`, `eslint.config.js`, `.oxfmtrc.json`):**
   - Strictness flags: `strict`, `strictTypeChecked`, `stylisticTypeChecked`, `noUncheckedIndexedAccess`,
     `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`, and `verbatimModuleSyntax`.
-  - Sorted imports without file extensions (`simple-import-sort`) and inline `type` specifiers
+  - Sorted imports without file extensions (`oxfmt` `sortImports`) and inline `type` specifiers
     (`import { type WorkerMessage } from "./api";`).
   - Formatting: double quotes, semicolons, `arrowParens: "avoid"` (`x => ...`), and `experimentalOperatorPosition: "start"`
     (leading `|`, `&&`, `||` on wrapped lines).
@@ -242,4 +242,4 @@ Always use the repository's `Makefile` targets rather than improvising ad-hoc to
 - **TOML (`.taplo.toml`):** `taplo` enforces `column_width = 127`, `array_auto_collapse = false`, `reorder_keys = true`, and
   `reorder_arrays = true`.
 - **Markdown (`.markdownlint-cli2.jsonc`):** Single `#` top-level heading on line 1 (`MD041`), explicit language tags on all
-  fenced code blocks (`MD040`), and `<= 127` characters per line (`MD013`, Prettier `proseWrap: "always"`).
+  fenced code blocks (`MD040`), and `<= 127` characters per line (`MD013`, `oxfmt` `proseWrap: "always"`).

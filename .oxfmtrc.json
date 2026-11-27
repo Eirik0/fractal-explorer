@@ -1,0 +1,45 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 127,
+  "arrowParens": "avoid",
+  "bracketSpacing": true,
+  "experimentalOperatorPosition": "start",
+  "proseWrap": "always",
+  "semi": true,
+  "singleQuote": false,
+  "sortImports": true,
+  "sortPackageJson": true,
+  "overrides": [
+    {
+      "files": ["*.jsonc"],
+      "options": {
+        "trailingComma": "none"
+      }
+    }
+  ],
+  "associations": [
+    {
+      "files": [".htmlhintrc"],
+      "language": "json"
+    }
+  ],
+  "ignorePatterns": [
+    "*",
+    "!*.css",
+    "!*.html",
+    "!.htmlhintrc",
+    "!*.js",
+    "!*.json",
+    "!*.jsonc",
+    "!*.md",
+    "!*.ts",
+    "!*.yaml",
+    "!*/",
+    ".venv/",
+    "__pycache__/",
+    "dist/",
+    "target/",
+    "node_modules/",
+    "package-lock.json"
+  ]
+}

@@ -1,7 +1,7 @@
 {
   "name": "fractal-explorer-ui",
   "version": "0.1.0",
-  "description": "Fractal Explorer UI",
   "private": true,
+  "description": "Fractal Explorer UI",
   "type": "module"
 }

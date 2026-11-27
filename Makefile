@@ -112,7 +112,7 @@ CSPELL := $(NPX) cspell
 ESLINT := $(NPX) eslint
 HTMLHINT := $(NPX) htmlhint
 MARKDOWNLINT := $(NPX) markdownlint-cli2
-PRETTIER := $(NPX) prettier
+OXFMT := $(NPX) oxfmt
 PYRIGHT := $(NPX) pyright
 STYLELINT := $(NPX) stylelint
 CLIPPY := $(CARGO) clippy
@@ -128,7 +128,6 @@ HTMLHINT_IGNORE_FLAG := --ignore "**/.venv/**,**/__pycache__/**,**/dist/**,**/no
 
 VERBOSE_FLAG := --verbose
 ESLINT_VERBOSE_FLAG := --debug
-PRETTIER_VERBOSE_FLAG := --log-level debug
 STYLELINT_VERBOSE_FLAG := --formatter verbose
 
 # --- Rules ---
@@ -236,8 +235,8 @@ $(VENV_PYTHON):
 	fix \
 	fix-format \
 	fix-lint \
-	check-format-prettier \
-	fix-format-prettier \
+	check-format-oxfmt \
+	fix-format-oxfmt \
 	check-format-python \
 	fix-format-python \
 	check-format-rust \
@@ -261,7 +260,7 @@ $(VENV_PYTHON):
 
 check: check-spelling check-format check-types check-lint check-test
 
-check-format: check-format-prettier check-format-python check-format-rust check-format-toml
+check-format: check-format-oxfmt check-format-python check-format-rust check-format-toml
 
 check-types: check-types-python check-types-ts
 
@@ -271,7 +270,7 @@ check-test: check-test-rs
 
 fix: fix-format fix-lint
 
-fix-format: fix-format-prettier fix-format-python fix-format-rust fix-format-toml
+fix-format: fix-format-oxfmt fix-format-python fix-format-rust fix-format-toml
 
 fix-lint: fix-lint-css fix-lint-ts fix-lint-python fix-lint-rust
 
@@ -282,11 +281,11 @@ check-spelling: $(NODE_DEPENDENCIES_SENTINEL)
 
 # Formatting
 
-check-format-prettier: $(NODE_DEPENDENCIES_SENTINEL)
-	$(PRETTIER) . --check $(PRETTIER_VERBOSE_FLAG)
+check-format-oxfmt: $(NODE_DEPENDENCIES_SENTINEL)
+	$(OXFMT) . --check
 
-fix-format-prettier: $(NODE_DEPENDENCIES_SENTINEL)
-	$(PRETTIER) . --write $(PRETTIER_VERBOSE_FLAG)
+fix-format-oxfmt: $(NODE_DEPENDENCIES_SENTINEL)
+	$(OXFMT) . --write
 
 check-format-python: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUFF_FORMAT) . --check $(VERBOSE_FLAG)

@@ -6,7 +6,7 @@
     // css
     "stylelint.vscode-stylelint",
     // css, html, javascript, json, md, typescript, yaml
-    "esbenp.prettier-vscode",
+    "oxc.oxc-vscode",
     // html
     "htmlhint.vscode-htmlhint",
     // javascript, typescript

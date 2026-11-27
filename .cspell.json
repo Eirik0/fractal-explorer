@@ -57,22 +57,24 @@
     {
       "filename": ".vscode/*.json",
       /* cSpell:disable */
-      "words": [
-        "basedpyright",
-        "charliermarsh",
-        "clippy",
-        "davidanson",
-        "dbaeumer",
-        "detachhead",
-        "dustypomerleau",
-        "esbenp",
-        "tamasfe"
-      ]
+      "words": ["basedpyright", "charliermarsh", "clippy", "davidanson", "dbaeumer", "detachhead", "dustypomerleau", "tamasfe"]
       /* cSpell:enable */
     }
   ],
   /* cSpell:disable */
-  "words": ["eirik", "htmlhint", "pycache", "subsample", "subsampling", "supersample", "supersampling", "taplo", "venv"],
+  "words": [
+    "eirik",
+    "htmlhint",
+    "oxfmt",
+    "oxfmtrc",
+    "pycache",
+    "subsample",
+    "subsampling",
+    "supersample",
+    "supersampling",
+    "taplo",
+    "venv"
+  ],
   /* cSpell:disable */
   "flagWords": ["hte", "teh"],
   /* cSpell:enable */

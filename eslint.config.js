@@ -1,8 +1,7 @@
 import eslintJs from "@eslint/js";
-import { defineConfig } from "eslint/config";
 import eslintConfigPrettier from "eslint-config-prettier";
-import simpleImportSort from "eslint-plugin-simple-import-sort";
 import eslintPluginUnicorn from "eslint-plugin-unicorn";
+import { defineConfig } from "eslint/config";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
@@ -133,15 +132,12 @@ export default defineConfig(
       },
     },
     plugins: {
-      "simple-import-sort": simpleImportSort,
       // Alias to separate mangling naming conventions from general naming conventions to allow different severities.
       mangling: tseslint.plugin,
       // Required to resolve @typescript-eslint rules for JS files, since the preset configs are restricted to TS files.
       "@typescript-eslint": tseslint.plugin,
     },
     rules: {
-      "simple-import-sort/imports": "warn",
-      "simple-import-sort/exports": "warn",
       "no-unused-vars": "off",
       "@typescript-eslint/no-unused-vars": unusedVariablesConfig,
       "@typescript-eslint/naming-convention": namingConventionsConfig,
