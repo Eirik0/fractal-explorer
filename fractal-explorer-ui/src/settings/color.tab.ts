@@ -103,7 +103,7 @@ export class ColorTabSettings {
     for (const step of initialPalette) {
       this.createStop_(rgbToHex(step.r, step.g, step.b), step.steps);
     }
-    this.selectStop_(this.stops_[0]);
+    this.selectStop_(this.stops_.at(-1));
     this.updatePreview_();
   }
 
@@ -111,8 +111,15 @@ export class ColorTabSettings {
     const stop = new ColorStop(color, clampNumber(steps, MIN_COLOR_STEPS, MAX_COLOR_STEPS), selected => {
       this.selectStop_(selected);
     });
-    this.stops_.push(stop);
-    this.swatchesContainer_.append(stop.swatch_);
+    if (this.selectedStop_) {
+      const selectedIndex = this.stops_.indexOf(this.selectedStop_);
+      assert(selectedIndex !== -1, "Selected color stop not found in palette");
+      this.stops_.splice(selectedIndex + 1, 0, stop);
+      this.selectedStop_.swatch_.after(stop.swatch_);
+    } else {
+      this.stops_.push(stop);
+      this.swatchesContainer_.append(stop.swatch_);
+    }
     return stop;
   }
 
