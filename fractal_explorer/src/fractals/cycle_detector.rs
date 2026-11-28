@@ -1,4 +1,5 @@
 /// Checks for cycles using a variation of Brent's cycle finding algorithm.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CycleDetector {
   interval: u32,
   countdown: u32,
@@ -7,12 +8,12 @@ pub struct CycleDetector {
 }
 
 impl CycleDetector {
-  pub(crate) const fn new(tortoise_x: f64, tortoise_y: f64) -> Self {
+  pub const fn new(tortoise_x: f64, tortoise_y: f64) -> Self {
     Self { interval: 1, countdown: 1, tortoise_x, tortoise_y }
   }
 
-  #[allow(clippy::float_cmp)]
-  pub(crate) fn check(&mut self, hare_x: f64, hare_y: f64) -> bool {
+  #[expect(clippy::float_cmp)]
+  pub fn check(&mut self, hare_x: f64, hare_y: f64) -> bool {
     // bitwise comparisons have false negatives whereas epsilon-based comparisons have false positives
     if hare_x == self.tortoise_x && hare_y == self.tortoise_y {
       return true;
@@ -24,5 +25,26 @@ impl CycleDetector {
       (self.tortoise_x, self.tortoise_y) = (hare_x, hare_y);
     }
     false
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_cycle_detector_finds_periodic_sequence_and_ignores_diverging() {
+    let mut diverging = CycleDetector::new(0.0, 0.0);
+    for i in 1..=32 {
+      assert!(!diverging.check(f64::from(i), 0.0));
+    }
+
+    let mut periodic = CycleDetector::new(1.0, 0.0);
+    let cycle = [(2.0, 0.0), (3.0, 0.0), (1.0, 0.0)];
+    let detected = (0..12).any(|step| {
+      let (x, y) = cycle[step % cycle.len()];
+      periodic.check(x, y)
+    });
+    assert!(detected);
   }
 }

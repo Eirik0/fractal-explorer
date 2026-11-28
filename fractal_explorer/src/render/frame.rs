@@ -98,6 +98,12 @@ impl FrameState {
     self.idle_generation += 1;
   }
 
+  pub const fn notify_idle(&mut self) {
+    if self.active_controls.is_empty() {
+      self.idle_generation += 1;
+    }
+  }
+
   pub fn snapshot(&mut self, last_idle_generation: &mut u64) -> Option<FrameSnapshot> {
     if self.active_controls.is_empty() {
       if self.idle_generation == *last_idle_generation {

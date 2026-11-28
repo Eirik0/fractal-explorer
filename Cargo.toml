@@ -19,15 +19,17 @@ cargo = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 
-# Prefer using expect("...") over unwrap() when we can't recover from the error
+allow_attributes = "warn"
+clone_on_ref_ptr = "warn"
+dbg_macro = "warn"
+empty_enum_variants_with_brackets = "warn"
+empty_structs_with_brackets = "warn"
+mod_module_files = "warn"
+todo = "warn"
+unimplemented = "warn"
 unwrap_used = "warn"
-# print_stdout = "warn"
-# print_stderr = "warn"
 
 [workspace.lints.rust]
-missing_copy_implementations = "warn"
-missing_debug_implementations = "warn"
-missing_docs = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
 trivial_casts = "warn"
 trivial_numeric_casts = "warn"

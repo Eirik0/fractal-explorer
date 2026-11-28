@@ -1,8 +1,8 @@
-import { type ClientMessage, type ServerInit, type WorkerMessage } from "./api";
-import { assert } from "./assert";
-import { decodeFrame } from "./frame.decoder";
-import * as Message from "./message.types";
-import { OverlayRenderer } from "./overlay.renderer";
+import { type ClientMessage, type ServerInit, type WorkerMessage } from "./api.ts";
+import { assert } from "./assert.ts";
+import { decodeFrame } from "./frame.decoder.ts";
+import * as Message from "./message.types.ts";
+import { OverlayRenderer } from "./overlay.renderer.ts";
 
 interface ClientState {
   readonly webSocket_: WebSocket;
@@ -18,7 +18,7 @@ class FractalClient {
   private frameRequested_ = false;
   private fractalDirty_ = false;
 
-  public readonly handleWorkerMessage_ = (event: MessageEvent) => {
+  public readonly handleWorkerMessage_ = (event: MessageEvent): void => {
     const message = event.data as WorkerMessage;
     switch (message.type) {
       case Message.INIT: {
@@ -56,22 +56,38 @@ class FractalClient {
     }
   };
 
-  private init_(fractalCanvas: OffscreenCanvas, overlayCanvas: OffscreenCanvas, pixelRatio: number) {
+  private readonly handleSocketMessage_ = (event: MessageEvent): void => {
+    if (typeof event.data === "string") {
+      const message = JSON.parse(event.data) as ServerInit;
+      globalThis.postMessage(message);
+      return;
+    }
+    assert(this.state_, "handleSocketMessage_ called before initialization");
+    const frame = decodeFrame(event.data as ArrayBuffer);
+    if (!frame) return;
+    if (frame.width_ !== this.state_.fractalCanvas_.width || frame.height_ !== this.state_.fractalCanvas_.height) return;
+
+    this.state_.buffer_.set(frame.pixels_);
+    this.fractalDirty_ = true;
+    this.state_.overlay_.updateTelemetry_(frame.renderId_, frame.cursors_, frame.splits_, globalThis.performance.now());
+    this.scheduleFrame_();
+  };
+
+  private readonly handleSocketClose_ = (): void => {
+    if (!this.state_) return;
+    this.state_.overlay_.clear_();
+    this.scheduleFrame_();
+  };
+
+  private init_(fractalCanvas: OffscreenCanvas, overlayCanvas: OffscreenCanvas, pixelRatio: number): void {
     const fractalContext = fractalCanvas.getContext("2d");
     assert(fractalContext, "Failed to get fractal Offscreen 2D context");
     const overlay = new OverlayRenderer(overlayCanvas, pixelRatio);
 
     const webSocket = new WebSocket(`ws://${globalThis.location.host}/ws/stream_fractal`);
     webSocket.binaryType = "arraybuffer";
-
-    webSocket.addEventListener("message", event => {
-      this.onSocketMessage_(event);
-    });
-    webSocket.addEventListener("close", () => {
-      if (!this.state_) return;
-      this.state_.overlay_.clear_();
-      this.scheduleFrame_();
-    });
+    webSocket.addEventListener("message", this.handleSocketMessage_);
+    webSocket.addEventListener("close", this.handleSocketClose_);
 
     const imageData = fractalContext.createImageData(fractalCanvas.width, fractalCanvas.height);
     const buffer = new Uint32Array(imageData.data.buffer);
@@ -86,32 +102,13 @@ class FractalClient {
     };
   }
 
-  private onSocketMessage_(event: MessageEvent) {
-    if (typeof event.data === "string") {
-      const message = JSON.parse(event.data) as ServerInit;
-      globalThis.postMessage(message);
-      return;
-    }
-    assert(this.state_, "onSocketMessage_ called before initialization");
-    const frame = decodeFrame(event.data as ArrayBuffer);
-    if (!frame) return;
-    if (frame.width_ !== this.state_.fractalCanvas_.width || frame.height_ !== this.state_.fractalCanvas_.height) return;
-
-    this.state_.buffer_.set(frame.pixels_);
-    this.fractalDirty_ = true;
-    this.state_.overlay_.updateTelemetry_(frame.renderId_, frame.cursors_, frame.splits_, globalThis.performance.now());
-    this.scheduleFrame_();
-  }
-
-  private scheduleFrame_() {
+  private scheduleFrame_(): void {
     if (this.frameRequested_) return;
     this.frameRequested_ = true;
-    globalThis.requestAnimationFrame(now => {
-      this.renderFrame_(now);
-    });
+    globalThis.requestAnimationFrame(this.renderFrame_);
   }
 
-  private renderFrame_(now: number) {
+  private readonly renderFrame_ = (now: number): void => {
     this.frameRequested_ = false;
     assert(this.state_, "renderFrame_ called before initialization");
 
@@ -128,9 +125,9 @@ class FractalClient {
     if (keepAnimating) {
       this.scheduleFrame_();
     }
-  }
+  };
 
-  private updateFractalSize_(width: number, height: number) {
+  private updateFractalSize_(width: number, height: number): void {
     assert(this.state_, "updateFractalSize_ called before initialization");
     if (this.state_.fractalCanvas_.width === width && this.state_.fractalCanvas_.height === height) return;
     this.state_.fractalCanvas_.width = width;
@@ -142,7 +139,7 @@ class FractalClient {
     this.scheduleFrame_();
   }
 
-  private sendClientMessage_(message: ClientMessage) {
+  private sendClientMessage_(message: ClientMessage): void {
     assert(this.state_, "sendClientMessage_ called before initialization");
     const ws = this.state_.webSocket_;
     if (ws.readyState === WebSocket.OPEN) {

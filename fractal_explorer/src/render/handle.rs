@@ -14,6 +14,7 @@ pub struct RenderHandle {
   frame_state: Arc<Mutex<FrameState>>,
   config: Arc<Mutex<RenderConfig>>,
   sender: mpsc::Sender<Message>,
+  join_handle: Option<thread::JoinHandle<()>>,
 }
 
 impl RenderHandle {
@@ -26,12 +27,15 @@ impl RenderHandle {
     let config_clone = Arc::clone(&config);
     let sender_clone = sender.clone();
 
-    let _ = thread::spawn(move || {
-      let mut renderer = Renderer::new(config_clone, state_clone, &sender_clone, receiver);
-      renderer.run();
-    });
+    let join_handle = thread::Builder::new()
+      .name("Renderer".to_owned())
+      .spawn(move || {
+        let mut renderer = Renderer::new(config_clone, state_clone, &sender_clone, receiver);
+        renderer.run();
+      })
+      .expect("failed to spawn Renderer thread");
 
-    Self { frame_state, config, sender }
+    Self { frame_state, config, sender, join_handle: Some(join_handle) }
   }
 
   pub fn config(&self) -> RenderConfig {
@@ -80,5 +84,51 @@ impl RenderHandle {
 
   fn send_render_command(&self, command: Command) {
     self.sender.send(Message::Render { command }).expect("failed to send render command");
+  }
+}
+
+impl Drop for RenderHandle {
+  fn drop(&mut self) {
+    let _ = self.sender.send(Message::Shutdown);
+    if let Some(join_handle) = self.join_handle.take() {
+      let _ = join_handle.join();
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::time::{Duration, Instant};
+
+  use super::*;
+
+  #[test]
+  fn test_render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
+    let handle = RenderHandle::new(4);
+    handle.set_thread_count(1);
+    handle.set_render_settings(64);
+    handle.set_size(Size::new(6, 4));
+    handle.set_thread_count(3);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last_idle = u64::MAX;
+    let mut final_snapshot = None;
+
+    while Instant::now() < deadline {
+      if let Some(snapshot) = handle.snapshot_frame(&mut last_idle)
+        && snapshot.image.size() == Size::new(6, 4)
+        && snapshot.cursors.is_empty()
+        && last_idle != u64::MAX
+      {
+        final_snapshot = Some(snapshot);
+        break;
+      }
+      thread::sleep(Duration::from_millis(2));
+    }
+
+    let snapshot = final_snapshot.expect("render completed within timeout");
+    assert_eq!(snapshot.image.pixel_count(), 24);
+    assert!(snapshot.image.pixels().all(|pixel| pixel != 0));
+    assert!(handle.snapshot_frame(&mut last_idle).is_none());
   }
 }

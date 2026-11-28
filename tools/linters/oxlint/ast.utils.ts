@@ -7,6 +7,7 @@ import {
   type MemberLikeNode,
   type ObjectPatternNode,
   type ParameterPropertyNode,
+  type PrivateIdentifierNode,
   type PropertyPatternNode,
   type RestElementNode,
   type TemplateLiteralNode,
@@ -63,6 +64,11 @@ export function getMemberKey(node: AstNode): MemberKey | undefined {
     return { keyNode: identifier, name: identifier.name };
   }
 
+  if (member.key.type === "PrivateIdentifier") {
+    const identifier = member.key as PrivateIdentifierNode;
+    return { keyNode: identifier, name: identifier.name };
+  }
+
   if (member.key.type === "Literal") {
     const literal = member.key as LiteralNode;
     if (typeof literal.value === "string" && UNQUOTED_IDENTIFIER_PATTERN.test(literal.value)) {
@@ -114,7 +120,7 @@ export function isPrimitiveLiteralInitializer(init: AstNode | undefined): boolea
   if (!init) return false;
   if (init.type === "Literal") {
     const valueType = typeof (init as LiteralNode).value;
-    return valueType === "string" || valueType === "number" || valueType === "boolean";
+    return valueType === "string" || valueType === "number" || valueType === "boolean" || valueType === "bigint";
   }
   if (init.type === "TemplateLiteral") {
     return (init as TemplateLiteralNode).expressions.length === 0;

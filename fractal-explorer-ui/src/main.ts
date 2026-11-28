@@ -1,9 +1,9 @@
-import { type ServerInit, type WorkerMessage } from "./api";
-import { assert } from "./assert";
-import * as Message from "./message.types";
-import { initializeMouseController } from "./mouse.controller";
-import { initializeSettingsController } from "./settings/controller";
-import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "./viewport";
+import { type ServerInit, type WorkerMessage } from "./api.ts";
+import { assert } from "./assert.ts";
+import * as Message from "./message.types.ts";
+import { initializeMouseController } from "./mouse.controller.ts";
+import { initializeSettingsController } from "./settings/controller.ts";
+import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "./viewport.ts";
 
 const fractalCanvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
 const overlayCanvas = document.querySelector<HTMLCanvasElement>("#overlay-canvas");

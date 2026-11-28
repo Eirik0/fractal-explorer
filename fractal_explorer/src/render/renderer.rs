@@ -16,7 +16,7 @@ use crate::thread_worker::{CompletionHandler, ThreadWorker};
 pub const INITIAL_IMAGE_SIZE: Size<u32> = Size::new(800, 600);
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Command {
   SetSize { size: Size<u32> },
   Pan { offset: Point<f64> },
@@ -31,18 +31,22 @@ pub enum Command {
 #[derive(Debug)]
 pub enum Message {
   Render { command: Command },
-  WorkerAvailable { worker: ThreadWorker<RenderTask>, result: RenderResult },
+  WorkerAvailable { worker_id: usize, result: RenderResult },
   Pause,
+  Shutdown,
 }
 
+#[derive(Debug)]
 pub struct Renderer {
   config: RenderConfig,
   shared_config: Arc<Mutex<RenderConfig>>,
   image: Arc<SafeImage>,
   frame_state: Arc<Mutex<FrameState>>,
   cartesian_space: CartesianSpace,
+  has_valid_render: bool,
+  workers: Box<[ThreadWorker<RenderTask>]>,
   receiver: mpsc::Receiver<Message>,
-  available_workers: Vec<ThreadWorker<RenderTask>>,
+  available_workers: Vec<usize>,
   active_tasks: HashMap<usize, Arc<TaskControl>>,
 }
 
@@ -55,13 +59,15 @@ impl Renderer {
   ) -> Self {
     let config = shared_config.lock().expect("failed to lock render config").clone();
     let image = frame_state.lock().expect("failed to lock frame state").image();
-    let mut available_workers = Vec::with_capacity(config.max_threads());
-
-    for i in 0..config.max_threads() {
-      let completion_handler = WorkerCompletionHandler { sender: sender.clone() };
-      let worker = ThreadWorker::spawn(i, completion_handler).expect("failed to spawn ThreadWorker");
-      available_workers.push(worker);
-    }
+    let max_threads = config.max_threads();
+    let workers = (0..max_threads)
+      .map(|id| {
+        let completion_handler = WorkerCompletionHandler { sender: sender.clone() };
+        ThreadWorker::spawn(id, completion_handler).expect("failed to spawn ThreadWorker")
+      })
+      .collect::<Vec<_>>()
+      .into_boxed_slice();
+    let available_workers = (0..max_threads).collect();
 
     let cartesian_space = CartesianSpace::new(image.size(), INITIAL_BOUNDS);
 
@@ -71,6 +77,8 @@ impl Renderer {
       image,
       frame_state,
       cartesian_space,
+      has_valid_render: false,
+      workers,
       receiver,
       available_workers,
       active_tasks: HashMap::new(),
@@ -79,26 +87,36 @@ impl Renderer {
 
   pub fn run(&mut self) {
     while let Ok(message) = self.receiver.recv() {
-      match message {
+      let keep_running = match message {
         Message::Render { command } => self.process_request(Some(command)),
-        Message::WorkerAvailable { worker, result } => self.handle_worker_result(worker, result),
+        Message::WorkerAvailable { worker_id, result } => {
+          self.handle_worker_result(worker_id, result);
+          true
+        }
         Message::Pause => self.process_request(None),
+        Message::Shutdown => {
+          let _ = self.cancel_and_drain_workers();
+          false
+        }
+      };
+      if !keep_running {
+        break;
       }
     }
   }
 
-  fn handle_worker_result(&mut self, worker: ThreadWorker<RenderTask>, result: RenderResult) {
+  fn handle_worker_result(&mut self, worker_id: usize, result: RenderResult) {
     match result {
       RenderResult::Split { left_work, right_work } => {
         let mut split_line = None;
         if let Some(right_work) = right_work {
           assert!(self.active_tasks.len() < self.config.thread_count(), "split exceeded configured thread_count");
           split_line = Some(SplitLine::between(left_work.image.bounds(), right_work.image.bounds()));
-          self.start_worker(&worker, left_work);
-          let other_worker = self.available_workers.pop().expect("no available worker for split right_work");
-          self.start_worker(&other_worker, right_work);
+          self.start_worker(worker_id, left_work);
+          let other_worker_id = self.available_workers.pop().expect("no available worker for split right_work");
+          self.start_worker(other_worker_id, right_work);
         } else {
-          self.start_worker(&worker, left_work);
+          self.start_worker(worker_id, left_work);
         }
 
         self.schedule_splits();
@@ -109,8 +127,8 @@ impl Renderer {
           .record_split(self.active_tasks.values().cloned(), split_line);
       }
       RenderResult::Complete => {
-        let _ = self.active_tasks.remove(&worker.id());
-        self.available_workers.push(worker);
+        let _ = self.active_tasks.remove(&worker_id);
+        self.available_workers.push(worker_id);
         if !self.active_tasks.is_empty() {
           self.schedule_splits();
         }
@@ -144,22 +162,31 @@ impl Renderer {
     }
   }
 
-  fn process_request(&mut self, initial_command: Option<Command>) {
-    for task in self.active_tasks.values() {
-      task.interrupt_flag.store(interrupt::CANCEL, Ordering::SeqCst);
-    }
-    let messages = self.wait_for_workers();
-    self.active_tasks.clear();
+  fn process_request(&mut self, initial_command: Option<Command>) -> bool {
+    let mut should_render = if let Some(command) = initial_command {
+      let is_set_size = matches!(command, Command::SetSize { .. });
+      let changed = self.apply_command(command);
+      if !changed && self.has_valid_render {
+        if is_set_size {
+          self.frame_state.lock().expect("failed to lock frame state").notify_idle();
+        }
+        return true;
+      }
+      true
+    } else {
+      false
+    };
 
-    let mut should_render = initial_command.map(|c| self.apply_command(c)).is_some();
+    let messages = self.cancel_and_drain_workers();
 
     for message in messages {
       match message {
         Message::Render { command } => {
-          self.apply_command(command);
+          let _ = self.apply_command(command);
           should_render = true;
         }
         Message::Pause => should_render = false,
+        Message::Shutdown => return false,
         Message::WorkerAvailable { .. } => unreachable!("wait_for_workers does not return WorkerAvailable messages"),
       }
     }
@@ -169,29 +196,74 @@ impl Renderer {
     if should_render {
       self.render();
     } else {
+      self.has_valid_render = false;
       self.frame_state.lock().expect("failed to lock frame state").pause(Arc::clone(&self.image));
     }
+    true
   }
 
-  fn apply_command(&mut self, command: Command) {
+  fn cancel_and_drain_workers(&mut self) -> Vec<Message> {
+    for task in self.active_tasks.values() {
+      task.interrupt_flag.store(interrupt::CANCEL, Ordering::SeqCst);
+    }
+    let messages = self.wait_for_workers();
+    self.active_tasks.clear();
+    messages
+  }
+
+  fn apply_command(&mut self, command: Command) -> bool {
     match command {
       Command::SetSize { size } => {
-        if self.image.size() != size {
-          self.image = Arc::new(SafeImage::new(size));
+        if self.image.size() == size {
+          return false;
         }
+        self.image = Arc::new(SafeImage::new(size));
         self.cartesian_space.set_image_size(size);
+        true
       }
-      Command::Pan { offset } => self.cartesian_space.translate(Point::new(-offset.x, -offset.y)),
+      Command::Pan { offset } => {
+        let before = self.cartesian_space;
+        self.cartesian_space.translate(Point::new(-offset.x, -offset.y));
+        self.cartesian_space != before
+      }
       Command::Zoom { center, delta } => {
+        let before = self.cartesian_space;
         // A delta of 100 is typical for scrolling down.
         let zoom_factor = -delta * 0.001;
         self.cartesian_space.zoom(center, zoom_factor);
+        self.cartesian_space != before
       }
-      Command::ResetView => self.cartesian_space.set_bounds(INITIAL_BOUNDS),
-      Command::SetFractalSettings { fractal } => self.config.fractal = fractal,
-      Command::SetRenderSettings { max_iterations } => self.config.max_iterations = max_iterations,
-      Command::SetColorSettings { palette } => self.config.palette = Arc::new(palette),
-      Command::SetThreadCount { thread_count } => self.config.set_thread_count(thread_count),
+      Command::ResetView => {
+        let before = self.cartesian_space;
+        self.cartesian_space.set_bounds(INITIAL_BOUNDS);
+        self.cartesian_space != before
+      }
+      Command::SetFractalSettings { fractal } => {
+        if self.config.fractal == fractal {
+          return false;
+        }
+        self.config.fractal = fractal;
+        true
+      }
+      Command::SetRenderSettings { max_iterations } => {
+        if self.config.max_iterations == max_iterations {
+          return false;
+        }
+        self.config.max_iterations = max_iterations;
+        true
+      }
+      Command::SetColorSettings { palette } => {
+        if *self.config.palette == palette {
+          return false;
+        }
+        self.config.palette = Arc::new(palette);
+        true
+      }
+      Command::SetThreadCount { thread_count } => {
+        let before = self.config.thread_count();
+        self.config.set_thread_count(thread_count);
+        self.config.thread_count() != before
+      }
     }
   }
 
@@ -201,7 +273,7 @@ impl Renderer {
     while self.available_workers.len() < self.config.max_threads() {
       let message = self.receiver.recv().expect("failed to receive message");
       match message {
-        Message::WorkerAvailable { worker, result: _ } => self.available_workers.push(worker),
+        Message::WorkerAvailable { worker_id, result: _ } => self.available_workers.push(worker_id),
         _ => messages.push(message),
       }
     }
@@ -227,10 +299,11 @@ impl Renderer {
     }
 
     for sub_image in sub_images {
-      let worker = self.available_workers.pop().expect("no available worker");
-      self.start_worker(&worker, RenderWork::new(sub_image, Point::new(0, 0), 0));
+      let worker_id = self.available_workers.pop().expect("no available worker");
+      self.start_worker(worker_id, RenderWork::new(sub_image, Point::new(0, 0), 0));
     }
 
+    self.has_valid_render = true;
     self.frame_state.lock().expect("failed to lock frame state").start_render(
       Arc::clone(&self.image),
       self.active_tasks.values().cloned(),
@@ -238,14 +311,14 @@ impl Renderer {
     );
   }
 
-  fn start_worker(&mut self, worker: &ThreadWorker<RenderTask>, work: RenderWork) {
+  fn start_worker(&mut self, worker_id: usize, work: RenderWork) {
     let can_split = work.image.bounds().size.area() > 1;
     let control = Arc::new(TaskControl::new(work.count_remaining_samples(), can_split));
     let task =
       RenderTask { config: self.config.clone(), work, cartesian_space: self.cartesian_space, control: Arc::clone(&control) };
 
-    worker.work_on(task).expect("failed to work on task");
-    let _ = self.active_tasks.insert(worker.id(), control);
+    self.workers[worker_id].work_on(task).expect("failed to work on task");
+    let _ = self.active_tasks.insert(worker_id, control);
   }
 }
 
@@ -255,11 +328,8 @@ struct WorkerCompletionHandler {
 }
 
 impl CompletionHandler<RenderTask> for WorkerCompletionHandler {
-  fn on_complete(&self, worker: &ThreadWorker<RenderTask>, result: RenderResult) {
-    self
-      .sender
-      .send(Message::WorkerAvailable { worker: worker.clone(), result })
-      .expect("failed to send worker available message");
+  fn on_complete(&self, worker_id: usize, result: RenderResult) {
+    self.sender.send(Message::WorkerAvailable { worker_id, result }).expect("failed to send worker available message");
   }
 }
 
@@ -284,13 +354,14 @@ mod tests {
     assert_eq!(renderer.config.max_threads(), 4);
     assert_eq!(renderer.config.thread_count(), 3);
 
-    renderer.apply_command(Command::SetThreadCount { thread_count: 2 });
+    assert!(renderer.apply_command(Command::SetThreadCount { thread_count: 2 }));
     assert_eq!(renderer.config.thread_count(), 2);
+    assert!(!renderer.apply_command(Command::SetThreadCount { thread_count: 2 }));
 
-    renderer.apply_command(Command::SetThreadCount { thread_count: 0 });
+    assert!(renderer.apply_command(Command::SetThreadCount { thread_count: 0 }));
     assert_eq!(renderer.config.thread_count(), 1);
 
-    renderer.apply_command(Command::SetThreadCount { thread_count: 99 });
+    assert!(renderer.apply_command(Command::SetThreadCount { thread_count: 99 }));
     assert_eq!(renderer.config.thread_count(), 4);
   }
 
@@ -337,10 +408,31 @@ mod tests {
     assert_eq!(active_snapshot.render_id, 1);
     assert_eq!(active_snapshot.splits.len(), 3);
 
-    renderer.process_request(None);
+    assert!(renderer.process_request(None));
     let paused_snapshot = renderer.frame_state.lock().expect("lock frame state").snapshot(&mut last_idle).expect("snapshot");
     assert_eq!(paused_snapshot.cursors, []);
     assert_eq!(paused_snapshot.splits, []);
     assert!(renderer.frame_state.lock().expect("lock frame state").snapshot(&mut last_idle).is_none());
+  }
+
+  #[test]
+  fn test_noop_commands_preserve_active_render() {
+    let mut renderer = test_renderer(2, 2);
+    let mut last_idle = u64::MAX;
+
+    assert!(renderer.process_request(Some(Command::SetSize { size: Size::new(16, 16) })));
+    assert_eq!(
+      renderer.frame_state.lock().expect("lock frame state").snapshot(&mut last_idle).expect("snapshot").render_id,
+      1
+    );
+
+    assert!(renderer.process_request(Some(Command::ResetView)));
+    assert!(renderer.process_request(Some(Command::Zoom { center: Point::new(8.0, 8.0), delta: 0.0 })));
+    assert_eq!(
+      renderer.frame_state.lock().expect("lock frame state").snapshot(&mut last_idle).expect("snapshot").render_id,
+      1
+    );
+
+    assert!(renderer.process_request(None));
   }
 }

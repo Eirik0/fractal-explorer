@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use super::config::RenderConfig;
-use super::pass::{PASSES, RenderPass};
+use super::pass::PASSES;
 use super::work::RenderWork;
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::palette::Rgb;
@@ -39,7 +39,7 @@ impl TaskControl {
     self.current_pixel.store(packed, Ordering::Relaxed);
   }
 
-  #[allow(clippy::cast_possible_truncation)]
+  #[expect(clippy::cast_possible_truncation)]
   pub fn current_pixel(&self) -> Option<Point<u32>> {
     let packed = self.current_pixel.load(Ordering::Relaxed);
     if packed == NO_PIXEL { None } else { Some(Point::new((packed >> 32) as u32, packed as u32)) }
@@ -74,9 +74,15 @@ impl RenderTask {
     let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = self.work.image.bounds();
 
     for (pass_index, &pass) in PASSES.iter().enumerate().skip(self.work.pass_index) {
+      let half_step = f64::from(pass.step) * 0.5;
+      let samples_per_pixel = pass.samples_per_pixel();
+      let sub_step = 1.0 / f64::from(pass.samples);
+      let sub_start_offset = sub_step.mul_add(0.5, -0.5);
       let start = if pass_index == self.work.pass_index { self.work.start } else { Point::new(0, 0) };
+
       for y in (start.y..height).step_by(pass.step as usize) {
-        let render_y = f64::from(y0 + y) + f64::from(pass.step) / 2.0;
+        let render_y = f64::from(y0 + y) + half_step;
+        let row_cy = self.cartesian_space.transform_y(render_y);
         let indicator_y = y0 + y + (height - y).min(pass.step) / 2;
         let start_x = if y == start.y { start.x } else { 0 };
         for x in (start_x..width).step_by(pass.step as usize) {
@@ -89,14 +95,18 @@ impl RenderTask {
           let indicator_x = x0 + x + (width - x).min(pass.step) / 2;
           self.control.set_current_pixel(Point::new(indicator_x, indicator_y));
 
-          let render_x = f64::from(x0 + x) + f64::from(pass.step) / 2.0;
-          let color = match self.compute_color(pass, Point::new(render_x, render_y)) {
-            Ok(color) => color,
-            Err(flag) => return self.result_from_interrupt(flag, view_pixel, pass_index),
+          let render_x = f64::from(x0 + x) + half_step;
+          let color = if pass.samples == 1 {
+            self.sample_pixel(render_x, row_cy)
+          } else {
+            match self.supersample_pixel(Point::new(render_x, render_y), pass.samples, sub_step, sub_start_offset) {
+              Ok(color) => color,
+              Err(flag) => return self.result_from_interrupt(flag, view_pixel, pass_index),
+            }
           };
           pass.draw_pixel(&self.work.image, view_pixel, color);
 
-          let _ = self.control.samples_remaining.fetch_sub(pass.samples_per_pixel(), Ordering::Relaxed);
+          let _ = self.control.samples_remaining.fetch_sub(samples_per_pixel, Ordering::Relaxed);
         }
       }
     }
@@ -118,21 +128,14 @@ impl RenderTask {
     RenderResult::Split { left_work, right_work }
   }
 
-  fn compute_color(&self, pass: RenderPass, render_point: Point<f64>) -> Result<Rgb, u8> {
-    if pass.samples == 1 { Ok(self.sample_pixel(render_point)) } else { self.supersample_pixel(render_point, pass.samples) }
-  }
-
-  fn sample_pixel(&self, render_point: Point<f64>) -> Rgb {
-    let point = Point::new(self.cartesian_space.transform_x(render_point.x), self.cartesian_space.transform_y(render_point.y));
+  fn sample_pixel(&self, render_x: f64, cy: f64) -> Rgb {
+    let point = Point::new(self.cartesian_space.transform_x(render_x), cy);
     let iterations = self.config.fractal.escape_time(point, self.config.max_iterations);
     self.config.palette.get_color(iterations, self.config.max_iterations)
   }
 
-  /// Returns the average color at `render_point`, or the `interrupt` if interrupted.
-  #[allow(clippy::cast_possible_truncation)]
-  fn supersample_pixel(&self, render_point: Point<f64>, factor: u32) -> Result<Rgb, u8> {
-    let step = 1.0 / f64::from(factor);
-    let start_offset = step / 2.0 - 0.5;
+  #[expect(clippy::cast_possible_truncation)]
+  fn supersample_pixel(&self, render_point: Point<f64>, factor: u32, step: f64, start_offset: f64) -> Result<Rgb, u8> {
     let (start_x, start_y) = (render_point.x + start_offset, render_point.y + start_offset);
     let (mut r_sum, mut g_sum, mut b_sum) = (0u32, 0u32, 0u32);
 

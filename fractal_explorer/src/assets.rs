@@ -74,4 +74,26 @@ mod tests {
     assert_eq!(mime_type(".css"), "application/octet-stream");
     assert_eq!(mime_type("trailing."), "application/octet-stream");
   }
+
+  #[tokio::test]
+  async fn test_static_handler_missing_file_returns_not_found() {
+    let uri = Uri::from_static("/missing-asset.js");
+    let response = static_handler(uri).await.into_response();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+  }
+
+  #[cfg(not(feature = "embed-assets"))]
+  #[tokio::test]
+  async fn test_static_handler_root_without_embed_returns_not_found() {
+    let response = static_handler(Uri::from_static("/")).await.into_response();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+  }
+
+  #[cfg(feature = "embed-assets")]
+  #[tokio::test]
+  async fn test_static_handler_root_with_embed_serves_index_html() {
+    let response = static_handler(Uri::from_static("/")).await.into_response();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()), Some("text/html"));
+  }
 }

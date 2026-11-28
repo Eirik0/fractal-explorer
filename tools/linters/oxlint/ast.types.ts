@@ -8,6 +8,11 @@ export interface IdentifierNode extends AstNode {
   readonly name: string;
 }
 
+export interface PrivateIdentifierNode extends AstNode {
+  readonly type: "PrivateIdentifier";
+  readonly name: string;
+}
+
 export interface LiteralNode extends AstNode {
   readonly type: "Literal";
   readonly value: string | number | bigint | boolean | RegExp | undefined;
@@ -81,6 +86,16 @@ export interface CatchClauseNode extends AstNode {
 
 export interface ImportBindingNode extends AstNode {
   readonly local: IdentifierNode;
+}
+
+export interface ImportSpecifierNode extends ImportBindingNode {
+  readonly type: "ImportSpecifier";
+  readonly imported: IdentifierNode | LiteralNode;
+}
+
+export interface ChainExpressionNode extends AstNode {
+  readonly type: "ChainExpression";
+  readonly expression: AstNode;
 }
 
 export interface TypeParameterNode extends AstNode {

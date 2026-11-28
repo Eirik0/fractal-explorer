@@ -5,7 +5,7 @@ use crate::palette::Palette;
 
 const DEFAULT_MAX_ITERATIONS: u32 = 100_000;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RenderConfig {
   pub fractal: Fractal,
   pub max_iterations: u32,

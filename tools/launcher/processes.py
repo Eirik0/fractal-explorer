@@ -1,10 +1,9 @@
 """Shared logic for the fractal_explorer and vite processes."""
 
-import platform
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Literal, TypedDict
 
 
 STOP_TIMEOUT_SECONDS = 5
@@ -27,7 +26,7 @@ PROCESS_CONFIG: _ProcessConfig = {
 
 def _start_fractal_explorer(profile: Literal["debug", "release"]) -> subprocess.Popen[str]:
   """Start the compiled fractal_explorer binary for the given Cargo profile."""
-  binary_name = "fractal_explorer.exe" if platform.system() == "Windows" else "fractal_explorer"
+  binary_name = "fractal_explorer.exe" if sys.platform == "win32" else "fractal_explorer"
   binary_path = Path("target") / profile / binary_name
   return subprocess.Popen([str(binary_path)], **PROCESS_CONFIG)  # noqa: S603
 
@@ -58,7 +57,7 @@ def stream_output(name: str, process: subprocess.Popen[str]) -> None:
       sys.stdout.flush()
 
 
-def stop_process(process: subprocess.Popen[Any]) -> None:
+def stop_process(process: subprocess.Popen[str]) -> None:
   """Terminate the process and wait for it to stop, killing it on timeout."""
   if process.poll() is not None:
     return

@@ -133,7 +133,8 @@ help:
 	@echo "  build-server-dev       - Build debug Rust server binary"
 	@echo ""
 	@echo "Checks & Linting:"
-	@echo "  check                  - Run all checks (spelling, format, types, lint, tests)"
+	@echo "  check                  - Run all checks (spelling, format, types, lint, tests, embed)"
+	@echo "  check-embed            - Build production UI and verify Rust embed-assets lint/tests"
 	@echo "  fix                    - Auto-fix formatting and linting issues"
 
 install: $(NODE_DEPENDENCIES_SENTINEL) $(VENV_REQUIREMENTS_SENTINEL)
@@ -168,8 +169,7 @@ build-server-release: build-ui
 build-server-dev:
 	$(CARGO_BUILD)
 
-build-ui: $(NODE_DEPENDENCIES_SENTINEL)
-	$(TSC) -b $(UI_TSCONFIG_FILE) $(UI_NODE_TSCONFIG_FILE)
+build-ui: check-types-ts
 	$(VITE) build $(UI_ROOT_DIR)
 
 ## Development Dependencies
@@ -197,6 +197,7 @@ $(VENV_PYTHON):
 
 .PHONY: \
 	check \
+	check-embed \
 	check-spelling \
 	check-format \
 	check-types \
@@ -231,7 +232,11 @@ $(VENV_PYTHON):
 	check-test-rs \
 	check-test-ui \
 
-check: check-spelling check-format check-types check-lint check-test
+check: check-spelling check-format check-types check-lint check-test check-embed
+
+check-embed: build-ui
+	$(CLIPPY) --all-targets --features embed-assets -- -D warnings
+	$(CARGO_TEST) --features embed-assets
 
 check-format: check-format-oxfmt check-format-python check-format-rust check-format-toml
 
@@ -306,6 +311,8 @@ fix-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 
 check-lint-markdown: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUMDL_CHECK) . --deny-config-warnings $(VERBOSE_FLAG)
+	$(SYSTEM_PYTHON) -c "import pathlib, sys; n = len(pathlib.Path('AGENTS.md').read_bytes()); \
+		sys.exit(f'AGENTS.md is {n} bytes (must be < 22000)') if n >= 22000 else None"
 
 fix-lint-markdown: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUMDL_CHECK) . --fix --deny-config-warnings $(VERBOSE_FLAG)

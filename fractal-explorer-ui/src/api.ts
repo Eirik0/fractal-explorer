@@ -1,70 +1,70 @@
-import * as Fractal from "./fractal.types";
-import * as Message from "./message.types";
+import * as Fractal from "./fractal.types.ts";
+import * as Message from "./message.types.ts";
 
 export interface Resize {
-  type: typeof Message.RESIZE;
-  width: number;
-  height: number;
+  readonly type: typeof Message.RESIZE;
+  readonly width: number;
+  readonly height: number;
 }
 
 export interface Pan {
-  type: typeof Message.PAN;
-  dx: number;
-  dy: number;
+  readonly type: typeof Message.PAN;
+  readonly dx: number;
+  readonly dy: number;
 }
 
 export interface Zoom {
-  type: typeof Message.ZOOM;
-  x: number;
-  y: number;
-  delta: number;
+  readonly type: typeof Message.ZOOM;
+  readonly x: number;
+  readonly y: number;
+  readonly delta: number;
 }
 
 export type FractalDescriptor =
-  | { fractal: typeof Fractal.JULIA; cx: number; cy: number }
-  | { fractal: typeof Fractal.MANDELBROT };
+  | { readonly fractal: typeof Fractal.JULIA; readonly cx: number; readonly cy: number }
+  | { readonly fractal: typeof Fractal.MANDELBROT };
 
 export type FractalSettings = {
-  type: typeof Message.FRACTAL_SETTINGS;
+  readonly type: typeof Message.FRACTAL_SETTINGS;
 } & FractalDescriptor;
 
 export interface RenderSettings {
-  type: typeof Message.RENDER_SETTINGS;
-  maxIterations: number;
+  readonly type: typeof Message.RENDER_SETTINGS;
+  readonly maxIterations: number;
 }
 
 export interface ColorStep {
-  r: number;
-  g: number;
-  b: number;
-  steps: number;
+  readonly r: number;
+  readonly g: number;
+  readonly b: number;
+  readonly steps: number;
 }
 
 export interface ColorSettings {
-  type: typeof Message.COLOR_SETTINGS;
-  palette: ColorStep[];
+  readonly type: typeof Message.COLOR_SETTINGS;
+  readonly palette: readonly ColorStep[];
 }
 
 export interface ThreadSettings {
-  type: typeof Message.THREAD_SETTINGS;
-  threadCount: number;
+  readonly type: typeof Message.THREAD_SETTINGS;
+  readonly threadCount: number;
 }
 
 export interface ResetView {
-  type: typeof Message.RESET_VIEW;
+  readonly type: typeof Message.RESET_VIEW;
 }
 
 export interface IndicatorSettings {
-  type: typeof Message.INDICATOR_SETTINGS;
-  renderIndicator: boolean;
-  splitIndicator: boolean;
+  readonly type: typeof Message.INDICATOR_SETTINGS;
+  readonly renderIndicator: boolean;
+  readonly splitIndicator: boolean;
 }
 
 export interface OverlayResize {
-  type: typeof Message.OVERLAY_RESIZE;
-  width: number;
-  height: number;
-  pixelRatio: number;
+  readonly type: typeof Message.OVERLAY_RESIZE;
+  readonly width: number;
+  readonly height: number;
+  readonly pixelRatio: number;
 }
 
 export type ClientMessage =
@@ -78,22 +78,22 @@ export type ClientMessage =
   | ResetView;
 
 export interface Init {
-  type: typeof Message.INIT;
-  fractalCanvas: OffscreenCanvas;
-  overlayCanvas: OffscreenCanvas;
-  pixelRatio: number;
+  readonly type: typeof Message.INIT;
+  readonly fractalCanvas: OffscreenCanvas;
+  readonly overlayCanvas: OffscreenCanvas;
+  readonly pixelRatio: number;
 }
 
 export type WorkerMessage = Init | IndicatorSettings | OverlayResize | ClientMessage;
 
 export interface ThreadConfig {
-  maxThreads: number;
-  threadCount: number;
+  readonly maxThreads: number;
+  readonly threadCount: number;
 }
 
 export interface ServerInit {
-  threads: ThreadConfig;
-  fractal: FractalDescriptor;
-  maxIterations: number;
-  palette: ColorStep[];
+  readonly threads: ThreadConfig;
+  readonly fractal: FractalDescriptor;
+  readonly maxIterations: number;
+  readonly palette: readonly ColorStep[];
 }

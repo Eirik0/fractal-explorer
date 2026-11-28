@@ -1,7 +1,9 @@
 import {
   type AstNode,
   type CallExpressionNode,
+  type ChainExpressionNode,
   type IdentifierNode,
+  type ImportSpecifierNode,
   type OxlintRule,
   type UnaryExpressionNode,
 } from "./ast.types.ts";
@@ -53,9 +55,18 @@ export const noSideEffectAssertRule: OxlintRule = {
     schema: [],
   },
   create(context) {
+    const assertNames = new Set<string>(["assert"]);
+
     return {
+      ImportSpecifier(node: ImportSpecifierNode): void {
+        const importedName = node.imported.type === "Identifier" ? node.imported.name : String(node.imported.value);
+        if (importedName === "assert") {
+          assertNames.add(node.local.name);
+        }
+      },
       CallExpression(node: CallExpressionNode): void {
-        if (node.callee.type !== "Identifier" || (node.callee as IdentifierNode).name !== "assert") {
+        const callee = node.callee.type === "ChainExpression" ? (node.callee as ChainExpressionNode).expression : node.callee;
+        if (callee.type !== "Identifier" || !assertNames.has((callee as IdentifierNode).name)) {
           return;
         }
 

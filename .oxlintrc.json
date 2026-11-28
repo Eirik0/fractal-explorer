@@ -18,6 +18,7 @@
   "ignorePatterns": ["**/.venv", "**/__pycache__", "**/node_modules", "**/target"],
   "rules": {
     "eslint/eqeqeq": "error",
+    "eslint/no-console": "error",
     "eslint/no-new": "off",
     "eslint/no-underscore-dangle": "off",
     "eslint/no-unused-vars": [
@@ -33,9 +34,17 @@
         "reportUsedIgnorePattern": true
       }
     ],
+    "eslint/no-useless-computed-key": "error",
     "eslint/no-var": "error",
     "eslint/prefer-const": "error",
     "import/consistent-type-specifier-style": ["error", "prefer-inline"],
+    "import/extensions": [
+      "error",
+      "always",
+      {
+        "ignorePackages": true
+      }
+    ],
     "import/no-cycle": "error",
     "import/no-duplicates": "error",
     "import/no-self-import": "error",
@@ -85,18 +94,41 @@
   },
   "overrides": [
     {
-      "files": ["fractal-explorer-ui/**/*", "**/*.config.*"],
+      "files": ["**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
       "jsPlugins": ["./tools/linters/oxlint/index.ts"],
       "rules": {
-        "project/identifier-case": "error",
-        "project/mangling-underscore": ["error", "require"],
         "project/no-js-files": "error",
-        "project/no-side-effect-assert": "error",
         "project/no-ts-enum": "error"
       }
     },
     {
-      "files": ["fractal-explorer-ui/**/*api.ts"],
+      "files": ["fractal-explorer-ui/**/*", "**/*.config.*"],
+      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
+      "rules": {
+        "eslint/no-restricted-properties": [
+          "error",
+          {
+            "property": "createElement",
+            "message": "Use DOM builders in settings/ui.utils.ts instead of calling createElement directly."
+          },
+          {
+            "property": "createElementNS",
+            "message": "Use DOM builders in settings/ui.utils.ts instead of calling createElementNS directly."
+          }
+        ],
+        "project/identifier-case": "error",
+        "project/mangling-underscore": ["error", "require"],
+        "project/no-side-effect-assert": "error"
+      }
+    },
+    {
+      "files": ["fractal-explorer-ui/src/settings/ui.utils.ts"],
+      "rules": {
+        "eslint/no-restricted-properties": "off"
+      }
+    },
+    {
+      "files": ["fractal-explorer-ui/**/api.ts", "fractal-explorer-ui/**/*.api.ts"],
       "jsPlugins": ["./tools/linters/oxlint/index.ts"],
       "rules": {
         "project/mangling-underscore": ["error", "forbid"]
@@ -113,7 +145,19 @@
       }
     },
     {
-      "files": ["fractal-explorer-ui/**/*.test.ts", "tools/linters/**/*.ts"],
+      "files": ["fractal-explorer-ui/**/*.test.ts"],
+      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
+      "env": {
+        "node": true
+      },
+      "rules": {
+        "eslint/no-restricted-properties": "off",
+        "project/mangling-underscore": "off",
+        "project/no-side-effect-assert": "off"
+      }
+    },
+    {
+      "files": ["tools/linters/**/*.ts"],
       "env": {
         "node": true
       }

@@ -1,8 +1,8 @@
-import { type FractalDescriptor, type WorkerMessage } from "../api";
-import { assert } from "../assert";
-import * as Fractal from "../fractal.types";
-import * as Message from "../message.types";
-import { clampNumber, createButton, createLogSliderSettingRows, createSelectRow, createSliderSettingRows } from "./ui.utils";
+import { type FractalDescriptor, type WorkerMessage } from "../api.ts";
+import { assert } from "../assert.ts";
+import * as Fractal from "../fractal.types.ts";
+import * as Message from "../message.types.ts";
+import { createButton, createLogSliderSettingRows, createSelectRow, createSliderSettingRows } from "./ui.utils.ts";
 
 const LABEL_MANDELBROT = "Mandelbrot";
 const LABEL_JULIA = "Julia";
@@ -15,20 +15,16 @@ const FRACTAL_OPTIONS: [Fractal.FractalType, string][] = [
 ];
 
 export class FractalTabSettings {
+  private readonly worker_: Worker;
   private readonly fractalParams_: HTMLDivElement;
 
   private fractal_: Fractal.FractalType;
-  private maxIterations_: number;
   private cx_ = -0.8;
   private cy_ = 0.156;
 
-  constructor(
-    private readonly worker_: Worker,
-    initialFractal: FractalDescriptor,
-    initialMaxIterations: number,
-  ) {
+  constructor(worker: Worker, initialFractal: FractalDescriptor, initialMaxIterations: number) {
+    this.worker_ = worker;
     this.fractal_ = initialFractal.fractal;
-    this.maxIterations_ = clampNumber(initialMaxIterations, MIN_ITERATIONS, MAX_ITERATIONS);
     if (initialFractal.fractal === Fractal.JULIA) {
       this.cx_ = initialFractal.cx;
       this.cy_ = initialFractal.cy;
@@ -45,22 +41,31 @@ export class FractalTabSettings {
       this.fractal_ = fractal;
       this.handleFractalChange_();
     });
+    const maxIterationsRows = createLogSliderSettingRows(
+      "Max Iterations:",
+      MIN_ITERATIONS,
+      MAX_ITERATIONS,
+      initialMaxIterations,
+      value => {
+        this.sendRenderSettings_(value);
+      },
+    );
     const resetViewButton = createButton("Reset View", () => {
       this.sendResetView_();
     });
     fractalSelector.append(selectRow);
-    renderSettings.append(...this.createMaxIterationsRows_(), resetViewButton);
+    renderSettings.append(...maxIterationsRows, resetViewButton);
 
     this.buildFractalParams_();
   }
 
-  private handleFractalChange_() {
+  private handleFractalChange_(): void {
     this.buildFractalParams_();
     this.sendFractalSettings_();
   }
 
-  private buildFractalParams_() {
-    this.fractalParams_.innerHTML = "";
+  private buildFractalParams_(): void {
+    this.fractalParams_.replaceChildren();
 
     switch (this.fractal_) {
       case Fractal.MANDELBROT: {
@@ -73,7 +78,7 @@ export class FractalTabSettings {
     }
   }
 
-  private buildJuliaSettings_() {
+  private buildJuliaSettings_(): void {
     const cxRows = createSliderSettingRows("cx:", -2, 2, 0.001, this.cx_, value => {
       this.cx_ = value;
       this.sendFractalSettings_();
@@ -87,14 +92,7 @@ export class FractalTabSettings {
     this.fractalParams_.append(...cxRows, ...cyRows);
   }
 
-  private createMaxIterationsRows_() {
-    return createLogSliderSettingRows("Max Iterations:", MIN_ITERATIONS, MAX_ITERATIONS, this.maxIterations_, value => {
-      this.maxIterations_ = value;
-      this.sendRenderSettings_();
-    });
-  }
-
-  private sendFractalSettings_() {
+  private sendFractalSettings_(): void {
     let descriptor: FractalDescriptor;
     switch (this.fractal_) {
       case Fractal.MANDELBROT: {
@@ -115,16 +113,16 @@ export class FractalTabSettings {
     this.worker_.postMessage(message);
   }
 
-  private sendRenderSettings_() {
+  private sendRenderSettings_(maxIterations: number): void {
     const message: WorkerMessage = {
       type: Message.RENDER_SETTINGS,
-      maxIterations: this.maxIterations_,
+      maxIterations,
     };
 
     this.worker_.postMessage(message);
   }
 
-  private sendResetView_() {
+  private sendResetView_(): void {
     const message: WorkerMessage = {
       type: Message.RESET_VIEW,
     };

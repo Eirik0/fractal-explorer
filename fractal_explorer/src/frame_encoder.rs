@@ -1,5 +1,3 @@
-use std::sync::atomic::Ordering;
-
 use crate::render::FrameSnapshot;
 
 const FRAME_HEADER_WORDS: usize = 5;
@@ -8,12 +6,14 @@ const SPLIT_WORDS: usize = 4;
 
 /// Encodes a `FrameSnapshot` into a little-endian `u32` word stream:
 /// `[render_id, width, height, cursor_count, split_count, cursors..., splits..., pixels...]`.
-#[allow(clippy::cast_possible_truncation)]
 pub fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
-  let buffer = snapshot.image.buffer();
   let size = snapshot.image.size();
-  let total_words =
-    FRAME_HEADER_WORDS + snapshot.cursors.len() * CURSOR_WORDS + snapshot.splits.len() * SPLIT_WORDS + buffer.len();
+  let cursor_count = u32::try_from(snapshot.cursors.len()).expect("cursor count fits in u32");
+  let split_count = u32::try_from(snapshot.splits.len()).expect("split count fits in u32");
+  let total_words = FRAME_HEADER_WORDS
+    + snapshot.cursors.len() * CURSOR_WORDS
+    + snapshot.splits.len() * SPLIT_WORDS
+    + snapshot.image.pixel_count();
 
   let mut frame_data = vec![0u8; total_words * 4];
   let (chunks, _) = frame_data.as_chunks_mut::<4>();
@@ -26,8 +26,8 @@ pub fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
   write_u32(snapshot.render_id);
   write_u32(size.width);
   write_u32(size.height);
-  write_u32(snapshot.cursors.len() as u32);
-  write_u32(snapshot.splits.len() as u32);
+  write_u32(cursor_count);
+  write_u32(split_count);
 
   for cursor in &snapshot.cursors {
     write_u32(cursor.x);
@@ -41,8 +41,8 @@ pub fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
     write_u32(split.end().y);
   }
 
-  for (pixel, dst) in buffer.iter().zip(writer) {
-    *dst = pixel.load(Ordering::Relaxed).to_le_bytes();
+  for (pixel, dst) in snapshot.image.pixels().zip(writer) {
+    *dst = pixel.to_le_bytes();
   }
 
   frame_data
@@ -70,10 +70,9 @@ mod tests {
 
     let bytes = encode_frame(&snapshot);
     let (chunks, remainder) = bytes.as_chunks::<4>();
-    let expected_remainder: &[u8] = &[];
-    assert_eq!(remainder, expected_remainder);
+    assert_eq!(remainder, [0u8; 0]);
     let words: Vec<u32> = chunks.iter().copied().map(u32::from_le_bytes).collect();
 
-    assert_eq!(words, vec![7, 2, 1, 1, 1, 1, 0, 1, 0, 1, 1, Rgb::new(10, 20, 30).to_u32(), Rgb::new(40, 50, 60).to_u32()]);
+    assert_eq!(words, [7, 2, 1, 1, 1, 1, 0, 1, 0, 1, 1, Rgb::new(10, 20, 30).to_u32(), Rgb::new(40, 50, 60).to_u32()]);
   }
 }

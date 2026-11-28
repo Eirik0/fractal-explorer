@@ -46,23 +46,24 @@ make run-server-dev
 
 ## Make Targets
 
-| Target                      | Description                                                                      |
-| :-------------------------- | :------------------------------------------------------------------------------- |
-| `make run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser    |
-| `make run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser          |
-| `make build-server-release` | Compile the production UI bundle and release Rust server binary                  |
-| `make build-server-dev`     | Compile the debug Rust server binary                                             |
-| `make install`              | Install Node.js (`npm install`) and Python (`.venv`) dev dependencies            |
-| `make check`                | Run all spelling, formatting, type, lint, and unit test gates                    |
-| `make fix`                  | Auto-format and auto-fix TypeScript, CSS, Rust, Python, TOML, and Markdown files |
-| `make clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts             |
-| `make clean-all`            | Run `make clean` and remove `.venv` and `node_modules`                           |
+| Target                      | Description                                                                        |
+| :-------------------------- | :--------------------------------------------------------------------------------- |
+| `make run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser      |
+| `make run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser            |
+| `make build-server-release` | Compile the production UI bundle and release Rust server binary                    |
+| `make build-server-dev`     | Compile the debug Rust server binary                                               |
+| `make install`              | Install Node.js (`npm install`) and Python (`.venv`) dev dependencies              |
+| `make check`                | Run all spelling, formatting, type, lint, unit test, and embedded-asset gates      |
+| `make check-embed`          | Build the production UI bundle and verify Rust `embed-assets` lints and unit tests |
+| `make fix`                  | Auto-format and auto-fix TypeScript, CSS, Rust, Python, TOML, and Markdown files   |
+| `make clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts               |
+| `make clean-all`            | Run `make clean` and remove `.venv` and `node_modules`                             |
 
 ## Repository Layout
 
-- `fractal_explorer/` — Rust backend (`axum` HTTP/WebSocket server, `CartesianSpace`, `fractals`, `Palette`, `SafeImage`,
-  `ThreadWorker`, and progressive `Renderer`).
-- `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, `Viewport`, `MouseController`, and tabbed
-  settings UI).
+- `fractal_explorer/` — Rust backend (`axum` HTTP/WebSocket server, binary `frame_encoder`, `CartesianSpace`, `fractals`,
+  `Palette`, `SafeImage`, `ThreadWorker`, and progressive `Renderer`).
+- `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary `decodeFrame`, `OverlayRenderer`,
+  `Viewport`, `MouseController`, and tabbed settings UI).
 - `tools/launcher/` — Standard-library Python supervisors for `dev` and `release` server lifecycle management.
 - `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.

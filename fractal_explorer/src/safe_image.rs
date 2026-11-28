@@ -12,7 +12,6 @@ pub struct SafeImage {
 }
 
 impl SafeImage {
-  /// Creates a new `SafeImage` with the specified dimensions, initialized with zeros (black).
   pub fn new(size: Size<u32>) -> Self {
     assert!(size.width > 0 && size.height > 0, "image dimensions must be non-zero");
     let buffer_size = usize::try_from(size.area()).expect("image area fits in usize");
@@ -20,8 +19,12 @@ impl SafeImage {
     Self { buffer, size }
   }
 
-  pub fn buffer(&self) -> &[AtomicU32] {
-    &self.buffer
+  pub const fn pixel_count(&self) -> usize {
+    self.buffer.len()
+  }
+
+  pub fn pixels(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
+    self.buffer.iter().map(|pixel| pixel.load(Ordering::Relaxed))
   }
 
   pub const fn size(&self) -> Size<u32> {
@@ -50,8 +53,8 @@ impl SafeImageView {
     self.bounds
   }
 
-  /// Sets the pixel at the view-local coordinates to the given color.
   pub fn set_pixel(&self, point: Point<u32>, color: Rgb) {
+    debug_assert!(point.x < self.bounds.size.width && point.y < self.bounds.size.height, "pixel out of view bounds");
     let index = self.start_offset + (point.y as usize) * self.stride + (point.x as usize);
     self.image.buffer[index].store(color.to_u32(), Ordering::Relaxed);
   }
@@ -81,46 +84,37 @@ impl SafeImageView {
   }
 
   pub fn split_horizontally(self) -> (Self, Self) {
-    let Rect { origin: _, size: Size { width, height } } = self.bounds;
+    let Size { width, height } = self.bounds.size;
+    assert!(height >= 2, "cannot split view with height < 2 horizontally");
     let h1 = height.div_ceil(2);
     let h2 = height - h1;
-    let top = self.sub_image_cloned(Rect { origin: Point::new(0, 0), size: Size::new(width, h1) });
-    let bottom = self.into_sub_image(Rect { origin: Point::new(0, h1), size: Size::new(width, h2) });
+    let top = self.clone().into_sub_image(Rect::new(Point::new(0, 0), Size::new(width, h1)));
+    let bottom = self.into_sub_image(Rect::new(Point::new(0, h1), Size::new(width, h2)));
     (top, bottom)
   }
 
   pub fn split_vertically(self) -> (Self, Self) {
-    let Rect { origin: _, size: Size { width, height } } = self.bounds;
+    let Size { width, height } = self.bounds.size;
+    assert!(width >= 2, "cannot split view with width < 2 vertically");
     let w1 = width.div_ceil(2);
     let w2 = width - w1;
-    let left = self.sub_image_cloned(Rect { origin: Point::new(0, 0), size: Size::new(w1, height) });
-    let right = self.into_sub_image(Rect { origin: Point::new(w1, 0), size: Size::new(w2, height) });
+    let left = self.clone().into_sub_image(Rect::new(Point::new(0, 0), Size::new(w1, height)));
+    let right = self.into_sub_image(Rect::new(Point::new(w1, 0), Size::new(w2, height)));
     (left, right)
   }
 
-  /// Returns a new view with the top `n` rows discarded.
   pub fn discard_top_rows(self, n: u32) -> Self {
-    let Rect { origin: _, size: Size { width, height } } = self.bounds;
+    let Size { width, height } = self.bounds.size;
+    assert!(n < height, "cannot discard all rows from view");
     let new_height = height - n;
     self.into_sub_image(Rect::new(Point::new(0, n), Size::new(width, new_height)))
   }
 
-  /// Returns a new view with the left `n` columns discarded.
   pub fn discard_left_columns(self, n: u32) -> Self {
-    let Rect { origin: _, size: Size { width, height } } = self.bounds;
+    let Size { width, height } = self.bounds.size;
+    assert!(n < width, "cannot discard all columns from view");
     let new_width = width - n;
     self.into_sub_image(Rect::new(Point::new(n, 0), Size::new(new_width, height)))
-  }
-
-  fn sub_image_cloned(&self, rect: Rect<u32>) -> Self {
-    let offset = (rect.origin.y as usize) * self.stride + (rect.origin.x as usize);
-    let origin = Point::new(self.bounds.origin.x + rect.origin.x, self.bounds.origin.y + rect.origin.y);
-    Self {
-      image: Arc::clone(&self.image),
-      start_offset: self.start_offset + offset,
-      stride: self.stride,
-      bounds: Rect::new(origin, rect.size),
-    }
   }
 
   fn into_sub_image(self, rect: Rect<u32>) -> Self {
@@ -149,26 +143,33 @@ mod tests {
   }
 
   fn snapshot(image: &SafeImage) -> Vec<u32> {
-    image.buffer().iter().map(|p| p.load(Ordering::Relaxed)).collect()
+    image.pixels().collect()
+  }
+
+  #[test]
+  #[should_panic(expected = "image dimensions must be non-zero")]
+  fn test_zero_dimension_panics() {
+    let _ = SafeImage::new(Size::new(0, 4));
   }
 
   #[test]
   fn test_split() {
-    let size = Size::new(10, 10);
+    let size = Size::new(9, 7);
     let image = Arc::new(SafeImage::new(size));
+    assert_eq!(image.pixel_count(), 63);
     let view = image.as_view();
 
     assert!(view.is_landscape());
     let (left, right) = view.split_vertically();
 
-    assert_eq!(left.bounds(), Rect::new(Point::new(0, 0), Size::new(5, 10)));
-    assert_eq!(right.bounds(), Rect::new(Point::new(5, 0), Size::new(5, 10)));
+    assert_eq!(left.bounds(), Rect::new(Point::new(0, 0), Size::new(5, 7)));
+    assert_eq!(right.bounds(), Rect::new(Point::new(5, 0), Size::new(4, 7)));
 
     assert!(!right.is_landscape());
     let (top_right, bottom_right) = right.split_horizontally();
 
-    assert_eq!(top_right.bounds(), Rect::new(Point::new(5, 0), Size::new(5, 5)));
-    assert_eq!(bottom_right.bounds(), Rect::new(Point::new(5, 5), Size::new(5, 5)));
+    assert_eq!(top_right.bounds(), Rect::new(Point::new(5, 0), Size::new(4, 4)));
+    assert_eq!(bottom_right.bounds(), Rect::new(Point::new(5, 4), Size::new(4, 3)));
   }
 
   #[test]
@@ -221,13 +222,15 @@ mod tests {
 
   #[test]
   fn test_discard() {
-    let image = Arc::new(SafeImage::new(Size::new(10, 10)));
+    let image = Arc::new(SafeImage::new(Size::new(4, 4)));
     let view = image.as_view();
 
-    let bottom = view.discard_top_rows(3);
-    assert_eq!(bottom.bounds(), Rect::new(Point::new(0, 3), Size::new(10, 7)));
+    let bottom = view.discard_top_rows(1);
+    assert_eq!(bottom.bounds(), Rect::new(Point::new(0, 1), Size::new(4, 3)));
 
-    let right = bottom.discard_left_columns(4);
-    assert_eq!(right.bounds(), Rect::new(Point::new(4, 3), Size::new(6, 7)));
+    let right = bottom.discard_left_columns(2);
+    assert_eq!(right.bounds(), Rect::new(Point::new(2, 1), Size::new(2, 3)));
+    right.set_pixel(Point::new(0, 0), RED);
+    assert_eq!(snapshot(&image)[6], RED.to_u32());
   }
 }

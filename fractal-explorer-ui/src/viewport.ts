@@ -1,5 +1,5 @@
-import { type WorkerMessage } from "./api";
-import * as Message from "./message.types";
+import { type WorkerMessage } from "./api.ts";
+import * as Message from "./message.types.ts";
 
 export function getDevicePixelRatio(): number {
   return globalThis.devicePixelRatio > 0 ? globalThis.devicePixelRatio : 1;
@@ -13,6 +13,7 @@ export function getInitialCanvasSize(pixelRatio: number): [number, number] {
 }
 
 export class Viewport {
+  private readonly worker_: Worker;
   private highDpi_ = true;
   private lastWidth_ = 0;
   private lastHeight_ = 0;
@@ -20,7 +21,8 @@ export class Viewport {
   private lastOverlayHeight_ = 0;
   private lastPixelRatio_ = 0;
 
-  constructor(private readonly worker_: Worker) {
+  constructor(worker: Worker) {
+    this.worker_ = worker;
     this.sendResize_();
     globalThis.addEventListener("resize", this.sendResize_);
     this.watchDevicePixelRatio_();

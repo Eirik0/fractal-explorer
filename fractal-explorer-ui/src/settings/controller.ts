@@ -1,10 +1,10 @@
-import { type ServerInit } from "../api";
-import { assert } from "../assert";
-import { type Viewport } from "../viewport";
-import { ColorTabSettings } from "./color.tab";
-import { FractalTabSettings } from "./fractal.tab";
-import { GeneralTabSettings } from "./general.tab";
-import { initializeTabs } from "./ui.utils";
+import { type ServerInit } from "../api.ts";
+import { assert } from "../assert.ts";
+import { type Viewport } from "../viewport.ts";
+import { ColorTabSettings } from "./color.tab.ts";
+import { FractalTabSettings } from "./fractal.tab.ts";
+import { GeneralTabSettings } from "./general.tab.ts";
+import { initializeTabs } from "./ui.utils.ts";
 
 export function initializeSettingsController(worker: Worker, viewport: Viewport, init: ServerInit): void {
   const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button");

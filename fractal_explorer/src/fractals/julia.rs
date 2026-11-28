@@ -7,7 +7,6 @@ pub struct Julia {
 }
 
 impl Julia {
-  /// Calculates the escape time for a point in the Julia set.
   pub fn escape_time(&self, z: Point<f64>, max_iterations: u32) -> u32 {
     let mut cycle_detector = CycleDetector::new(z.x, z.y);
     let (mut x, mut y) = (z.x, z.y);

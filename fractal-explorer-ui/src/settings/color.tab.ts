@@ -1,6 +1,6 @@
-import { type ColorStep, type WorkerMessage } from "../api";
-import { assert } from "../assert";
-import * as Message from "../message.types";
+import { type ColorStep, type WorkerMessage } from "../api.ts";
+import { assert } from "../assert.ts";
+import * as Message from "../message.types.ts";
 import {
   clampNumber,
   createButton,
@@ -10,7 +10,7 @@ import {
   createSwatchButton,
   hexToRgb,
   rgbToHex,
-} from "./ui.utils";
+} from "./ui.utils.ts";
 
 const MIN_COLOR_STEPS = 1;
 const MAX_COLOR_STEPS = 1000;
@@ -27,12 +27,12 @@ function randomColor(): string {
 
 class ColorStop {
   public readonly swatch_: HTMLButtonElement;
+  private color_: string;
+  private steps_: number;
 
-  constructor(
-    private color_: string,
-    private steps_: number,
-    onSelect: (stop: ColorStop) => void,
-  ) {
+  constructor(color: string, steps: number, onSelect: (stop: ColorStop) => void) {
+    this.color_ = color;
+    this.steps_ = steps;
     this.swatch_ = createSwatchButton(() => {
       onSelect(this);
     });
@@ -43,7 +43,7 @@ class ColorStop {
     return this.color_;
   }
 
-  public setColor_(color: string) {
+  public setColor_(color: string): void {
     this.color_ = color;
     this.updateSwatch_();
   }
@@ -52,12 +52,12 @@ class ColorStop {
     return this.steps_;
   }
 
-  public setSteps_(steps: number) {
+  public setSteps_(steps: number): void {
     this.steps_ = steps;
     this.updateSwatch_();
   }
 
-  public setActive_(active: boolean) {
+  public setActive_(active: boolean): void {
     this.swatch_.classList.toggle("active", active);
   }
 
@@ -66,23 +66,22 @@ class ColorStop {
     return { r, g, b, steps: this.steps_ };
   }
 
-  private updateSwatch_() {
+  private updateSwatch_(): void {
     this.swatch_.style.backgroundColor = this.color_;
     this.swatch_.title = `${this.color_} (${this.steps_.toString()} steps)`;
   }
 }
 
 export class ColorTabSettings {
+  private readonly worker_: Worker;
   private readonly previewBar_: HTMLDivElement;
   private readonly swatchesContainer_: HTMLDivElement;
   private readonly colorEditor_: HTMLDivElement;
   private readonly stops_: ColorStop[] = [];
   private selectedStop_: ColorStop | undefined = undefined;
 
-  constructor(
-    private readonly worker_: Worker,
-    initialPalette: ColorStep[],
-  ) {
+  constructor(worker: Worker, initialPalette: readonly ColorStep[]) {
+    this.worker_ = worker;
     const paletteOverview = document.querySelector<HTMLDivElement>("#palette-overview");
     const colorEditor = document.querySelector<HTMLDivElement>("#color-editor");
 
@@ -123,7 +122,7 @@ export class ColorTabSettings {
     return stop;
   }
 
-  private selectStop_(stop: ColorStop | undefined) {
+  private selectStop_(stop: ColorStop | undefined): void {
     this.selectedStop_ = stop;
     for (const candidate of this.stops_) {
       candidate.setActive_(candidate === stop);
@@ -131,7 +130,7 @@ export class ColorTabSettings {
     this.buildColorEditor_();
   }
 
-  private removeStop_(stop: ColorStop) {
+  private removeStop_(stop: ColorStop): void {
     const index = this.stops_.indexOf(stop);
     if (index === -1) return;
     this.stops_.splice(index, 1);
@@ -142,8 +141,8 @@ export class ColorTabSettings {
     this.handlePaletteChange_();
   }
 
-  private buildColorEditor_() {
-    this.colorEditor_.innerHTML = "";
+  private buildColorEditor_(): void {
+    this.colorEditor_.replaceChildren();
     const stop = this.selectedStop_;
     this.colorEditor_.classList.toggle("hidden", !stop);
     if (!stop) return;
@@ -165,12 +164,12 @@ export class ColorTabSettings {
     this.colorEditor_.append(colorRow, ...stepRows, removeButton);
   }
 
-  private handlePaletteChange_() {
+  private handlePaletteChange_(): void {
     this.updatePreview_();
     this.sendColorSettings_();
   }
 
-  private updatePreview_() {
+  private updatePreview_(): void {
     const firstStop = this.stops_[0];
     if (!firstStop) {
       this.previewBar_.style.background = "#ffffff";
@@ -197,7 +196,7 @@ export class ColorTabSettings {
     this.previewBar_.style.background = `linear-gradient(to right, ${gradientStops.join(", ")})`;
   }
 
-  private sendColorSettings_() {
+  private sendColorSettings_(): void {
     const message: WorkerMessage = {
       type: Message.COLOR_SETTINGS,
       palette: this.stops_.map(stop => stop.toColorStep_()),

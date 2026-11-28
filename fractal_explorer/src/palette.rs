@@ -7,7 +7,6 @@ const DEFAULT_COLOR_STEPS: [ColorStep; 5] = [
   ColorStep { color: Rgb::new(120, 14, 72), steps: 64 },
 ];
 
-/// A simple RGB color.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rgb {
   pub r: u8,
@@ -24,8 +23,8 @@ impl Rgb {
     u32::from_le_bytes([self.r, self.g, self.b, 255])
   }
 
-  #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-  pub fn fade_to_color(current: Self, next: Self, percent: f64) -> Self {
+  #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+  fn fade_to_color(current: Self, next: Self, percent: f64) -> Self {
     let current_r = f64::from(current.r);
     let current_g = f64::from(current.g);
     let current_b = f64::from(current.b);
@@ -55,10 +54,7 @@ impl Default for Palette {
 }
 
 impl Palette {
-  /// Creates a new `Palette` from the given color steps.
-  ///
-  /// If `color_steps` is empty, or if all `steps` are 0, the palette will contain a single white color.
-  #[allow(clippy::cast_possible_truncation)]
+  /// Falls back to a single white color when `color_steps` is empty or all step counts are zero.
   pub fn new(color_steps: &[ColorStep]) -> Self {
     let steps: Box<[ColorStep]> = color_steps.into();
     let total_steps =
@@ -79,7 +75,6 @@ impl Palette {
     &self.steps
   }
 
-  #[allow(clippy::cast_possible_truncation)]
   pub fn get_color(&self, i: u32, max_iterations: u32) -> Rgb {
     if i == max_iterations { Rgb::new(0, 0, 0) } else { self.colors[(i as usize) % self.colors.len()] }
   }

@@ -26,7 +26,7 @@ function compareAttributes(left: string, right: string): number {
   }
   if (leftRank !== undefined) return -1;
   if (rightRank !== undefined) return 1;
-  return left.localeCompare(right);
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 export class AttrSortedRule extends Rule {

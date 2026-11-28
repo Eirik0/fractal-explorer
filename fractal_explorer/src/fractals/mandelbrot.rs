@@ -1,7 +1,6 @@
 use super::cycle_detector::CycleDetector;
 use crate::cartesian_space::Point;
 
-/// Calculates the escape time for a parameter point `c` in the Mandelbrot set.
 pub fn escape_time(c: Point<f64>, max_iterations: u32) -> u32 {
   let y_sq_init = c.y * c.y;
   let x_shifted = c.x - 0.25;

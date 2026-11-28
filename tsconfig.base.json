@@ -29,6 +29,7 @@
     "allowJs": false,
     "checkJs": false,
     // Interop Constraints
+    "erasableSyntaxOnly": true,
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,

@@ -8,31 +8,38 @@ description: >-
 
 # Adversarial Review Loop
 
-This skill runs three isolated, read-only `research` reviewers in parallel via `run_workflow` so author bias is broken and
-multi-file review reads never bloat the main conversation context.
+This skill runs three isolated, read-only `research` reviewers in parallel via `run_workflow` (each receiving only its own
+assigned lens from `checklist.md`) so author bias is broken and multi-file review reads stay out of the main conversation.
 
 ## Procedure (Max 2 Rounds)
 
 1. **Pass static gates first:** Run `make fix` and `make check` before invoking the workflow so compiler, formatter, spelling,
-   and linter issues never waste reviewer attention.
-2. **Launch the review workflow:** Call `run_workflow` with:
+   type, linter, unit-test, and `embed-assets` issues never waste reviewer attention.
+2. **Launch Round 1:** Call `run_workflow` with:
    - `Script`:
      `"import sys; sys.path.insert(0, '.agents/skills/review-loop/scripts'); import review_loop; await review_loop.run_review(globals())"`
    - `Description`: `"Run fresh-context adversarial review"`
    - `Args`:
-     - `"base"`: `"HEAD"` for uncommitted working-tree changes (default), or a git revision such as `"HEAD~1"` when reviewing
-       committed work.
-     - `"scope_note"`: 1–3 sentences stating agreed user decisions and explicit non-goals so fresh reviewers do not re-litigate
-       settled choices.
+     - `"base"`: `"HEAD"` for uncommitted working-tree + untracked changes (default), or a commit range such as
+       `"HEAD~1..HEAD"` when reviewing already-committed work without mixing dirty working-tree edits.
+     - `"scope_note"`: 1–3 sentences stating **only** explicit user-approved product/UX choices and non-goals. Do **not**
+       narrate your own implementation choices in `scope_note` (reviewers are instructed to challenge implementation
+       mechanics).
+     - `"model"` _(optional)_: `"inherit"` (default), `"flash_lite"`, `"flash"`, or `"pro"`—override only when explicitly
+       requested by the user.
 3. **Act on the returned JSON (`static_issues`, `auto_fix`, `needs_decision`):**
-   - **`clean` (`0` issues across all lists):** Stop the loop and report completion (or pause for commit inspection).
-   - **`auto_fix` / `static_issues` only (`needs_decision` is empty):** Apply every unambiguous fix in one batched turn, run
-     `make fix` and `make check`, and run **one** verification pass (Round 2) to confirm convergence.
-   - **`needs_decision` is non-empty:** Apply any independent `auto_fix` items (or hold ones coupled to a decision), then ask
-     the user every `needs_decision` item via `ask_question` with `(Recommended) <recommendation>` first followed by
-     `alternatives`. Apply the chosen answers, run `make fix` and `make check`, and finish.
+   - **`clean` (`0` issues across all lists):** Stop the loop and report completion (or pause for commit confirmation).
+   - **`needs_decision` is non-empty:** Apply independent `auto_fix` items first (holding any coupled to a pending question),
+     then present every `needs_decision` item to the user via `ask_question` with `(Recommended) <recommendation>` first
+     followed by `alternatives`. Apply the chosen answers and run `make fix` and `make check`.
+   - **When to run Round 2 (hard cap of 2 rounds total):**
+     - **Skip Round 2** if Round 1 only touched comments, `#[derive]` lists, or `pub`/`private` visibility modifiers.
+     - **Run Round 2** whenever Round 1 or post-`ask_question` edits modified non-trivial logic, control flow, concurrency,
+       wire contracts, or module boundaries—passing `"prior_fixes"` in `Args` (1–3 sentences summarizing the Round 1 fixes
+       applied) so reviewers verify convergence without ping-ponging. Apply any final `auto_fix` items, re-run `make fix` and
+       `make check`, and finish.
 
 ## Progressive References
 
-- Reviewer prompts automatically load [checklist.md](./references/checklist.md) inside Python—do **not** read `checklist.md`
+- Reviewer prompts automatically slice [checklist.md](./references/checklist.md) inside Python—do **not** read `checklist.md`
   into the main conversation unless editing the review rubric itself.

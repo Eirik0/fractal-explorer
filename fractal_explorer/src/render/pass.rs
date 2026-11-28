@@ -2,7 +2,7 @@ use crate::cartesian_space::{Point, Rect, Size};
 use crate::palette::Rgb;
 use crate::safe_image::SafeImageView;
 
-pub const NUM_PASSES: usize = 9;
+const NUM_PASSES: usize = 9;
 pub const FINAL_PASS_INDEX: usize = NUM_PASSES - 1;
 
 pub const PASSES: [RenderPass; NUM_PASSES] = [
@@ -17,7 +17,7 @@ pub const PASSES: [RenderPass; NUM_PASSES] = [
   RenderPass { step: 1, samples: 16 },
 ];
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RenderPass {
   pub step: u32,
   pub samples: u32,

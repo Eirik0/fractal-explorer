@@ -29,14 +29,11 @@
     },
     {
       "languageId": "python",
-      "dictionaries": ["npm", "python", "python-common"]
+      "dictionaries": ["npm", "python", "python-common", "rust", "rust-crates"]
     },
     {
       "languageId": "rust",
-      "dictionaries": ["rust", "rust-crates"],
-      /* cSpell:disable */
-      "words": ["condvar"]
-      /* cSpell:enable */
+      "dictionaries": ["rust", "rust-crates"]
     },
     {
       "languageId": "toml",
@@ -46,7 +43,7 @@
       /* cSpell:enable */
     },
     {
-      "languageId": "yaml",
+      "languageId": "yaml,github-actions-workflow",
       "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript"]
     }
   ],

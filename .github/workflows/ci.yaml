@@ -63,6 +63,8 @@ jobs:
             ':(glob)**/*.ts' \
             ':(glob)**/*.yaml' \
             '.editorconfig' \
+            '.gitattributes' \
+            '.gitignore' \
             '.oxfmtrc.json' \
             'package-lock.json' \
             'package.json'
@@ -73,6 +75,8 @@ jobs:
         with:
           pathspec: |-
             ':(glob)**/*.py' \
+            '.gitattributes' \
+            '.gitignore' \
             '.ruff.toml' \
             'requirements-dev.txt'
       # formatting (rust)
@@ -82,6 +86,7 @@ jobs:
         with:
           pathspec: |-
             ':(glob)**/*.rs' \
+            '.gitattributes' \
             '.rustfmt.toml' \
             'Cargo.lock' \
             'Cargo.toml' \
@@ -93,6 +98,8 @@ jobs:
         with:
           pathspec: |-
             ':(glob)**/*.toml' \
+            '.gitattributes' \
+            '.gitignore' \
             '.tombi.toml' \
             'requirements-dev.txt'
       # linting (css)
@@ -104,6 +111,7 @@ jobs:
             ':(glob)**/*.css' \
             '.gitignore' \
             '.stylelintrc.json' \
+            'fractal-explorer-ui/package.json' \
             'package-lock.json' \
             'package.json'
       # linting (html)
@@ -114,8 +122,10 @@ jobs:
           pathspec: |-
             ':(glob)**/*.html' \
             ':(glob)tools/linters/html-validate/**/*.ts' \
+            '.gitignore' \
             '.htmlvalidate.json' \
             '.htmlvalidateignore' \
+            'fractal-explorer-ui/package.json' \
             'package-lock.json' \
             'package.json'
       # linting (typescript and forbidden js/jsx/tsx)
@@ -132,6 +142,7 @@ jobs:
             ':(glob)**/*.mts' \
             ':(glob)**/*.ts' \
             ':(glob)**/*.tsx' \
+            '.gitignore' \
             '.oxlintrc.json' \
             'fractal-explorer-ui/package.json' \
             'fractal-explorer-ui/tsconfig.json' \
@@ -157,6 +168,7 @@ jobs:
         with:
           pathspec: |-
             ':(glob)**/*.py' \
+            '.gitignore' \
             '.ruff.toml' \
             'requirements-dev.txt'
       # linting (rust)
@@ -169,6 +181,8 @@ jobs:
             '.clippy.toml' \
             'Cargo.lock' \
             'Cargo.toml' \
+            'LICENSE' \
+            'README.md' \
             'fractal_explorer/Cargo.toml'
       # linting (toml)
       - name: 👷 Determine check-lint-toml
@@ -209,6 +223,8 @@ jobs:
         with:
           pathspec: |-
             ':(glob)tools/linters/**/*.ts' \
+            '.gitattributes' \
+            'fractal-explorer-ui/package.json' \
             'package-lock.json' \
             'package.json'
       # tests (ui)
@@ -218,9 +234,13 @@ jobs:
         with:
           pathspec: |-
             ':(glob)fractal-explorer-ui/**/*.ts' \
+            '.gitattributes' \
             'fractal-explorer-ui/package.json' \
+            'fractal-explorer-ui/tsconfig.json' \
+            'fractal-explorer-ui/tsconfig.node.json' \
             'package-lock.json' \
-            'package.json'
+            'package.json' \
+            'tsconfig.base.json'
       # tests (rust)
       - name: 🦀 Determine run-tests-rust
         id: run-tests-rust
@@ -228,6 +248,7 @@ jobs:
         with:
           pathspec: |-
             ':(glob)fractal_explorer/**' \
+            '.gitattributes' \
             'Cargo.lock' \
             'Cargo.toml'
       # release embedded build integration
@@ -459,6 +480,14 @@ jobs:
       - name: ✨ Check lint (rumdl)
         run: |
           rumdl check . --deny-config-warnings --verbose
+      - name: 📏 Check AGENTS.md byte budget
+        run: |
+          python -c "
+          import pathlib, sys
+          size = len(pathlib.Path('AGENTS.md').read_bytes())
+          if size >= 22000:
+            sys.exit(f'AGENTS.md is {size} bytes (must be < 22000)')
+          "
 
   # Check linting (python)
   check-lint-python:
@@ -798,4 +827,5 @@ jobs:
           npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json
           npx vite build fractal-explorer-ui
           cargo clippy --all-targets --features embed-assets -- -D warnings
+          cargo test --features embed-assets
           cargo build --release --features embed-assets

@@ -28,13 +28,15 @@ use futures::stream::{SplitSink, SplitStream, StreamExt};
 
 use self::api::{ClientMessage, ServerInit};
 use self::assets::static_handler;
+use self::cartesian_space::{Point, Size};
 use self::frame_encoder::encode_frame;
 use self::render::RenderHandle;
-use crate::cartesian_space::{Point, Size};
 
 const DEFAULT_MAX_THREADS: usize = 8;
 const MAX_THREADS_CAP: usize = 128;
+const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
+#[derive(Debug)]
 struct AppState {
   renderer: RenderHandle,
   active_client_id: AtomicU64,
@@ -72,12 +74,11 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState, client_id: u64)
   let init_json = serde_json::to_string(&init_message).expect("failed to serialize server init message");
   if let Err(e) = sender.send(Message::Text(init_json.into())).await {
     eprintln!("Error sending init message: {e}");
-    return;
-  }
-
-  tokio::select! {
-    () = handle_incoming_messages(receiver, app_state, client_id) => {},
-    () = send_frames(sender, app_state, client_id) => {},
+  } else {
+    tokio::select! {
+      () = handle_incoming_messages(receiver, app_state, client_id) => {},
+      () = send_frames(sender, app_state, client_id) => {},
+    }
   }
 
   if app_state.active_client_id.load(Ordering::SeqCst) == client_id {
@@ -95,7 +96,11 @@ async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_stat
         Ok(client_message) => handle_client_message(&app_state.renderer, client_message),
         Err(e) => eprintln!("Error parsing message: {e}"),
       },
-      Err(e) => eprintln!("Error receiving message: {e}"),
+      Ok(Message::Close(_)) => break,
+      Err(e) => {
+        eprintln!("Error receiving message: {e}");
+        break;
+      }
       _ => {}
     }
   }
@@ -119,7 +124,7 @@ fn handle_client_message(renderer: &RenderHandle, client_message: ClientMessage)
 }
 
 async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppState, client_id: u64) {
-  let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
+  let mut interval = tokio::time::interval(FRAME_INTERVAL);
   interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   let mut last_idle_generation = u64::MAX;
 
@@ -138,5 +143,26 @@ async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppS
       eprintln!("Error sending message: {e}");
       break;
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_handle_client_message_ignores_zero_dimensions_and_applies_settings() {
+    let handle = RenderHandle::new(2);
+    handle_client_message(&handle, ClientMessage::Resize { width: 0, height: 600 });
+    handle_client_message(&handle, ClientMessage::Resize { width: 800, height: 0 });
+    handle_client_message(&handle, ClientMessage::ThreadSettings { thread_count: 1 });
+    handle_client_message(&handle, ClientMessage::RenderSettings { max_iterations: 512 });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline && handle.config().max_iterations != 512 {
+      thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(handle.config().max_iterations, 512);
+    assert_eq!(handle.config().thread_count(), 1);
   }
 }

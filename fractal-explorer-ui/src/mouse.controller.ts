@@ -1,6 +1,6 @@
-import { type WorkerMessage } from "./api";
-import * as Message from "./message.types";
-import { type Viewport } from "./viewport";
+import { type WorkerMessage } from "./api.ts";
+import * as Message from "./message.types.ts";
+import { type Viewport } from "./viewport.ts";
 
 const LINE_DELTA_PIXELS = 32;
 
@@ -19,15 +19,17 @@ function normalizeWheelDelta(event: WheelEvent): number {
 }
 
 class MouseController {
+  private readonly worker_: Worker;
+  private readonly canvas_: HTMLCanvasElement;
+  private readonly viewport_: Viewport;
   private activePointerId_: number | undefined = undefined;
   private pointerX_ = 0;
   private pointerY_ = 0;
 
-  constructor(
-    private readonly worker_: Worker,
-    private readonly canvas_: HTMLCanvasElement,
-    private readonly viewport_: Viewport,
-  ) {
+  constructor(worker: Worker, canvas: HTMLCanvasElement, viewport: Viewport) {
+    this.worker_ = worker;
+    this.canvas_ = canvas;
+    this.viewport_ = viewport;
     this.canvas_.addEventListener("pointerdown", this.handlePointerDown_);
     this.canvas_.addEventListener("pointermove", this.handlePointerMove_);
     this.canvas_.addEventListener("pointerup", this.handlePointerEnd_);
@@ -36,7 +38,7 @@ class MouseController {
     this.canvas_.addEventListener("wheel", this.handleWheel_, { passive: false });
   }
 
-  private readonly handlePointerDown_ = (event: PointerEvent) => {
+  private readonly handlePointerDown_ = (event: PointerEvent): void => {
     if (this.activePointerId_ !== undefined || event.button !== 0) return;
     this.activePointerId_ = event.pointerId;
     this.pointerX_ = event.clientX;
@@ -44,7 +46,7 @@ class MouseController {
     this.canvas_.setPointerCapture(event.pointerId);
   };
 
-  private readonly handlePointerMove_ = (event: PointerEvent) => {
+  private readonly handlePointerMove_ = (event: PointerEvent): void => {
     if (event.pointerId !== this.activePointerId_) return;
     const scale = this.viewport_.getScale_();
     const dx = (event.clientX - this.pointerX_) * scale;
@@ -56,12 +58,12 @@ class MouseController {
     this.worker_.postMessage(panMessage);
   };
 
-  private readonly handlePointerEnd_ = (event: PointerEvent) => {
+  private readonly handlePointerEnd_ = (event: PointerEvent): void => {
     if (event.pointerId !== this.activePointerId_) return;
     this.activePointerId_ = undefined;
   };
 
-  private readonly handleWheel_ = (event: WheelEvent) => {
+  private readonly handleWheel_ = (event: WheelEvent): void => {
     event.preventDefault();
     const delta = normalizeWheelDelta(event);
     if (delta === 0) return;

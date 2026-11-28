@@ -68,6 +68,16 @@ export const identifierCaseRule: OxlintRule = {
       checkParameters(node.params);
     }
 
+    function checkNamedFunction(node: FunctionLikeNode): void {
+      if (node.id && !isStrictCamelCase(node.id.name)) {
+        context.report({
+          node: node.id,
+          message: `Function '${node.id.name}' must use strictCamelCase.`,
+        });
+      }
+      checkParameters(node.params);
+    }
+
     function checkMember(node: AstNode): void {
       const memberLike = node as MemberLikeNode;
       if (node.type === "MethodDefinition" && memberLike.kind === "constructor") return;
@@ -77,17 +87,15 @@ export const identifierCaseRule: OxlintRule = {
       if (!member) return;
 
       const rawName = member.name;
-      const stripped = rawName.endsWith("_") ? rawName.slice(0, -1) : rawName;
-
-      if (node.type === "PropertyDefinition" && memberLike.static && memberLike.readonly) {
-        if (!isUpperCase(stripped)) {
-          context.report({
-            node: member.keyNode,
-            message: `Static readonly property '${rawName}' must use UPPER_CASE.`,
-          });
-        }
+      if (memberLike.static) {
+        context.report({
+          node: member.keyNode,
+          message: `Static member '${rawName}' is forbidden; define constants or helpers at module scope.`,
+        });
         return;
       }
+
+      const stripped = rawName.endsWith("_") ? rawName.slice(0, -1) : rawName;
 
       if (!isStrictCamelCase(stripped)) {
         context.report({
@@ -105,16 +113,8 @@ export const identifierCaseRule: OxlintRule = {
       },
       ClassDeclaration: checkTypeLike,
       ClassExpression: checkTypeLike,
-      FunctionDeclaration(node: FunctionLikeNode): void {
-        if (node.id && !isStrictCamelCase(node.id.name)) {
-          context.report({
-            node: node.id,
-            message: `Function '${node.id.name}' must use strictCamelCase.`,
-          });
-        }
-        checkParameters(node.params);
-      },
-      FunctionExpression: checkFunction,
+      FunctionDeclaration: checkNamedFunction,
+      FunctionExpression: checkNamedFunction,
       ImportDefaultSpecifier: checkImportLocal,
       ImportNamespaceSpecifier: checkImportLocal,
       ImportSpecifier: checkImportLocal,
@@ -126,8 +126,8 @@ export const identifierCaseRule: OxlintRule = {
       TSAbstractPropertyDefinition: checkMember,
       TSCallSignatureDeclaration: checkFunction,
       TSConstructSignatureDeclaration: checkFunction,
-      TSDeclareFunction: checkFunction,
-      TSEmptyBodyFunctionExpression: checkFunction,
+      TSDeclareFunction: checkNamedFunction,
+      TSEmptyBodyFunctionExpression: checkNamedFunction,
       TSFunctionType: checkFunction,
       TSInterfaceDeclaration: checkTypeLike,
       TSMethodSignature(node: FunctionLikeNode): void {

@@ -1,5 +1,5 @@
-import { assert } from "./assert";
-import { CURSOR_WORDS, SPLIT_WORDS } from "./frame.decoder";
+import { assert } from "./assert.ts";
+import { CURSOR_WORDS, SPLIT_WORDS } from "./frame.decoder.ts";
 
 const SPLIT_FADE_DURATION_MS = 550;
 const FULL_CIRCLE_RADIANS = Math.PI * 2;

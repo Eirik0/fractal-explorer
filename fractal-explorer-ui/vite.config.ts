@@ -1,7 +1,6 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  // Force vite to generate relative links
   base: "./",
   css: {
     transformer: "lightningcss",
@@ -16,7 +15,6 @@ export default defineConfig({
     modulePreload: {
       polyfill: false,
     },
-    // Using terser allows for maximum minification.
     minify: "terser",
     terserOptions: {
       ecma: 2020,
@@ -46,11 +44,6 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      "/api": {
-        target: "http://127.0.0.1:3000",
-        changeOrigin: true,
-        secure: false,
-      },
       "/ws": {
         target: "ws://127.0.0.1:3000",
         ws: true,

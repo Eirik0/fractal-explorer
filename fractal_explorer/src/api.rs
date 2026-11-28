@@ -59,7 +59,7 @@ impl From<Vec<ColorStep>> for Palette {
   }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(tag = "type")]
 pub enum ClientMessage {
   #[serde(rename = "0")]
@@ -115,40 +115,55 @@ mod tests {
   use super::*;
 
   #[test]
-  fn test_deserialize_settings_messages() {
+  fn test_deserialize_client_messages() {
+    let resize: ClientMessage = serde_json::from_str(r#"{"type":"0","width":1920,"height":1080}"#).expect("valid resize json");
+    assert_eq!(resize, ClientMessage::Resize { width: 1_920, height: 1_080 });
+
+    let pan: ClientMessage = serde_json::from_str(r#"{"type":"1","dx":12.5,"dy":-4.25}"#).expect("valid pan json");
+    assert_eq!(pan, ClientMessage::Pan { dx: 12.5, dy: -4.25 });
+
+    let zoom: ClientMessage =
+      serde_json::from_str(r#"{"type":"2","x":400.0,"y":300.0,"delta":-120.0}"#).expect("valid zoom json");
+    assert_eq!(zoom, ClientMessage::Zoom { x: 400.0, y: 300.0, delta: -120.0 });
+
     let mandelbrot: ClientMessage = serde_json::from_str(r#"{"type":"3","fractal":"1"}"#).expect("valid mandelbrot json");
-    assert!(matches!(mandelbrot, ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot }));
+    assert_eq!(mandelbrot, ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot });
 
     let julia: ClientMessage =
       serde_json::from_str(r#"{"type":"3","fractal":"0","cx":-1,"cy":0.25}"#).expect("valid julia json");
-    assert!(matches!(julia, ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { .. } }));
+    assert_eq!(julia, ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { cx: -1.0, cy: 0.25 } });
 
     let render: ClientMessage = serde_json::from_str(r#"{"type":"4","maxIterations":50000}"#).expect("valid render json");
-    assert!(matches!(render, ClientMessage::RenderSettings { max_iterations: 50_000 }));
+    assert_eq!(render, ClientMessage::RenderSettings { max_iterations: 50_000 });
 
     let colors: ClientMessage =
       serde_json::from_str(r#"{"type":"5","palette":[{"r":0,"g":128,"b":255,"steps":256}]}"#).expect("valid color json");
-    assert!(matches!(colors, ClientMessage::ColorSettings { ref palette } if palette.len() == 1 && palette[0].steps == 256));
+    assert_eq!(colors, ClientMessage::ColorSettings { palette: vec![ColorStep { r: 0, g: 128, b: 255, steps: 256 }] });
 
     let threads: ClientMessage = serde_json::from_str(r#"{"type":"6","threadCount":16}"#).expect("valid thread json");
-    assert!(matches!(threads, ClientMessage::ThreadSettings { thread_count: 16 }));
+    assert_eq!(threads, ClientMessage::ThreadSettings { thread_count: 16 });
 
     let reset: ClientMessage = serde_json::from_str(r#"{"type":"7"}"#).expect("valid reset view json");
-    assert!(matches!(reset, ClientMessage::ResetView));
+    assert_eq!(reset, ClientMessage::ResetView);
   }
 
   #[test]
-  fn test_serialize_server_init() {
-    let init = ServerInit {
-      threads: ThreadConfig { max_threads: 32, thread_count: 16 },
-      fractal: FractalDescriptor::Mandelbrot,
-      max_iterations: 100_000,
-      palette: vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }],
-    };
+  fn test_domain_conversions_and_serialize_server_init() {
+    let julia_dto = FractalDescriptor::Julia { cx: -0.8, cy: 0.156 };
+    let domain_fractal = Fractal::from(julia_dto);
+    assert_eq!(FractalDescriptor::from(domain_fractal), julia_dto);
+    assert_eq!(FractalDescriptor::from(Fractal::from(FractalDescriptor::Mandelbrot)), FractalDescriptor::Mandelbrot);
+
+    let mut config = RenderConfig::new(8);
+    config.set_thread_count(4);
+    config.max_iterations = 25_000;
+    config.palette = std::sync::Arc::new(Palette::from(vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }]));
+
+    let init = ServerInit::from(config);
     let serialized = serde_json::to_string(&init).expect("valid server init json");
     assert_eq!(
       serialized,
-      r#"{"threads":{"maxThreads":32,"threadCount":16},"fractal":{"fractal":"1"},"maxIterations":100000,"palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
+      r#"{"threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
     );
   }
 }

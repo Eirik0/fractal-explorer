@@ -1,4 +1,11 @@
-import { assert } from "../assert";
+import { assert } from "../assert.ts";
+
+let nextControlId = 0;
+
+function allocateControlId(): string {
+  nextControlId += 1;
+  return `setting-control-${nextControlId.toString()}`;
+}
 
 function channelToHex(channel: number): string {
   return channel.toString(16).padStart(2, "0");
@@ -49,9 +56,10 @@ export function createSwatchButton(onClick: () => void): HTMLButtonElement {
   return button;
 }
 
-function createLabel(text: string): HTMLLabelElement {
+function createLabel(text: string, htmlFor: string): HTMLLabelElement {
   const label = document.createElement("label");
   label.classList.add("ui-element");
+  label.htmlFor = htmlFor;
   label.textContent = text;
   return label;
 }
@@ -85,8 +93,9 @@ export function createSelectRow<T extends string>(
   defaultValue: T,
   onChange: (value: T) => void,
 ): HTMLDivElement {
-  const label = createLabel(labelText);
   const select = createSelect(options, defaultValue, onChange);
+  select.id = allocateControlId();
+  const label = createLabel(labelText, select.id);
   return createRow(label, select);
 }
 
@@ -141,7 +150,10 @@ function bindNumberAndSlider(
     emitIfChanged(next);
   });
 
-  return [createRow(createLabel(labelText), valueInput), createRow(slider)];
+  valueInput.id = allocateControlId();
+  slider.ariaLabel = labelText;
+
+  return [createRow(createLabel(labelText, valueInput.id), valueInput), createRow(slider)];
 }
 
 export function createSliderSettingRows(
@@ -206,14 +218,18 @@ export function createLogSliderSettingRows(
 export function createColorSettingRow(labelText: string, value: string, onChange: (value: string) => void): HTMLDivElement {
   const input = document.createElement("input");
   input.classList.add("ui-interactive");
+  input.id = allocateControlId();
   input.type = "color";
   input.value = value;
+  let currentValue = input.value;
 
   input.addEventListener("input", () => {
-    onChange(input.value);
+    if (input.value === currentValue) return;
+    currentValue = input.value;
+    onChange(currentValue);
   });
 
-  return createRow(createLabel(labelText), input);
+  return createRow(createLabel(labelText, input.id), input);
 }
 
 export function createCheckboxSettingRow(
@@ -223,6 +239,7 @@ export function createCheckboxSettingRow(
 ): HTMLDivElement {
   const input = document.createElement("input");
   input.classList.add("ui-interactive");
+  input.id = allocateControlId();
   input.type = "checkbox";
   input.checked = checked;
 
@@ -230,14 +247,17 @@ export function createCheckboxSettingRow(
     onChange(input.checked);
   });
 
-  return createRow(createLabel(labelText), input);
+  return createRow(createLabel(labelText, input.id), input);
 }
 
 class Tab {
-  constructor(
-    private readonly button_: HTMLButtonElement,
-    private readonly content_: HTMLElement,
-  ) {}
+  private readonly button_: HTMLButtonElement;
+  private readonly content_: HTMLElement;
+
+  constructor(button: HTMLButtonElement, content: HTMLElement) {
+    this.button_ = button;
+    this.content_ = content;
+  }
 
   public addSelectionListener_(allTabs: Tab[]): void {
     this.button_.addEventListener("click", () => {

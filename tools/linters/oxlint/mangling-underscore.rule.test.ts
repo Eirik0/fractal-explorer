@@ -16,11 +16,18 @@ testOxlintRule("project/mangling-underscore", manglingUnderscoreRule, {
       `,
     },
     {
-      name: "allows underscore-suffixed interface and type members in require mode",
+      name: "allows underscore-suffixed interface, type literal, and private identifier members in require mode",
       code: `
         interface ClientState {
           buffer_: Uint32Array;
           reset_(): void;
+        }
+        type OverlaySnapshot = {
+          ready_: boolean;
+        };
+        class Counter {
+          #count_ = 0;
+          public read_(): number { return this.#count_; }
         }
       `,
     },
@@ -62,15 +69,22 @@ testOxlintRule("project/mangling-underscore", manglingUnderscoreRule, {
       errors: [{ message: /Member 'refresh' must end with a trailing underscore/u }],
     },
     {
-      name: "rejects interface property without trailing underscore in require mode",
-      code: "interface InternalState { ready: boolean; }",
-      errors: [{ message: /Member 'ready' must end with a trailing underscore/u }],
+      name: "rejects interface, type literal, and private identifier members without trailing underscore in require mode",
+      code: "interface InternalState { ready: boolean; } type Box = { size: number; }; class Counter { #count = 0; }",
+      errors: [
+        { message: /Member 'ready' must end with a trailing underscore/u },
+        { message: /Member 'size' must end with a trailing underscore/u },
+        { message: /Member 'count' must end with a trailing underscore/u },
+      ],
     },
     {
-      name: "rejects underscore-suffixed interface property in forbid mode (*api.ts)",
+      name: "rejects underscore-suffixed interface and accessor members in forbid mode (api.ts)",
       options: ["forbid"],
-      code: "export interface WirePayload { threadCount_: number; }",
-      errors: [{ message: /API member 'threadCount_' must not end with a trailing underscore/u }],
+      code: "export interface WirePayload { threadCount_: number; } class DTO { public get value_(): number { return 1; } }",
+      errors: [
+        { message: /API member 'threadCount_' must not end with a trailing underscore/u },
+        { message: /API member 'value_' must not end with a trailing underscore/u },
+      ],
     },
   ],
 });

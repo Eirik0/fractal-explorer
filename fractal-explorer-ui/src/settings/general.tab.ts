@@ -1,42 +1,36 @@
-import { type ThreadConfig, type WorkerMessage } from "../api";
-import { assert } from "../assert";
-import * as Message from "../message.types";
-import { type Viewport } from "../viewport";
-import { createCheckboxSettingRow, createColorSettingRow, createSliderSettingRows } from "./ui.utils";
+import { type ThreadConfig, type WorkerMessage } from "../api.ts";
+import { assert } from "../assert.ts";
+import * as Message from "../message.types.ts";
+import { type Viewport } from "../viewport.ts";
+import { createCheckboxSettingRow, createColorSettingRow, createSliderSettingRows } from "./ui.utils.ts";
+
+const DEFAULT_OPACITY = 40;
+const DEFAULT_BG_COLOR = "#1e1e1e";
+const DEFAULT_FG_COLOR = "#ffffff";
 
 export class GeneralTabSettings {
-  private threads_: number;
+  private readonly worker_: Worker;
   private renderIndicator_ = true;
   private splitIndicator_ = true;
-  private opacity_ = 40;
-  private bgColor_ = "#1e1e1e";
-  private fgColor_ = "#ffffff";
 
-  constructor(
-    private readonly worker_: Worker,
-    viewport: Viewport,
-    threads: ThreadConfig,
-  ) {
-    this.threads_ = threads.threadCount;
+  constructor(worker: Worker, viewport: Viewport, threads: ThreadConfig) {
+    this.worker_ = worker;
 
     const uiSettings = document.querySelector<HTMLDivElement>("#ui-settings");
     const performanceSettings = document.querySelector<HTMLDivElement>("#performance-settings");
 
     assert(uiSettings && performanceSettings, "Required general settings elements not found in the DOM");
 
-    const opacityRows = createSliderSettingRows("Opacity:", 0, 100, 1, this.opacity_, value => {
-      this.opacity_ = value;
-      this.applyOpacity_();
+    const opacityRows = createSliderSettingRows("Opacity:", 0, 100, 1, DEFAULT_OPACITY, value => {
+      document.documentElement.style.setProperty("--color-bg-opacity", `${value.toString()}%`);
     });
 
-    const bgColorRow = createColorSettingRow("Background:", this.bgColor_, value => {
-      this.bgColor_ = value;
-      this.applyColors_();
+    const bgColorRow = createColorSettingRow("Background:", DEFAULT_BG_COLOR, value => {
+      document.documentElement.style.setProperty("--color-bg-base", value);
     });
 
-    const fgColorRow = createColorSettingRow("Text:", this.fgColor_, value => {
-      this.fgColor_ = value;
-      this.applyColors_();
+    const fgColorRow = createColorSettingRow("Text:", DEFAULT_FG_COLOR, value => {
+      document.documentElement.style.setProperty("--color-fg", value);
     });
 
     const highDpiRow = createCheckboxSettingRow("HiDPI (Native Pixels):", viewport.isHighDpi_(), checked => {
@@ -53,38 +47,28 @@ export class GeneralTabSettings {
       this.sendIndicatorSettings_();
     });
 
-    const threadRows = createSliderSettingRows("Threads:", 1, threads.maxThreads, 1, this.threads_, value => {
-      this.threads_ = value;
-      this.sendThreadSettings_();
+    const threadRows = createSliderSettingRows("Threads:", 1, threads.maxThreads, 1, threads.threadCount, value => {
+      this.sendThreadSettings_(value);
     });
 
     uiSettings.append(...opacityRows, bgColorRow, fgColorRow, highDpiRow);
     performanceSettings.append(...threadRows, renderIndicatorRow, splitIndicatorRow);
   }
 
-  private sendThreadSettings_() {
+  private sendThreadSettings_(threadCount: number): void {
     const message: WorkerMessage = {
       type: Message.THREAD_SETTINGS,
-      threadCount: this.threads_,
+      threadCount,
     };
     this.worker_.postMessage(message);
   }
 
-  private sendIndicatorSettings_() {
+  private sendIndicatorSettings_(): void {
     const message: WorkerMessage = {
       type: Message.INDICATOR_SETTINGS,
       renderIndicator: this.renderIndicator_,
       splitIndicator: this.splitIndicator_,
     };
     this.worker_.postMessage(message);
-  }
-
-  private applyColors_() {
-    document.documentElement.style.setProperty("--color-bg-base", this.bgColor_);
-    document.documentElement.style.setProperty("--color-fg", this.fgColor_);
-  }
-
-  private applyOpacity_() {
-    document.documentElement.style.setProperty("--color-bg-opacity", `${this.opacity_.toString()}%`);
   }
 }
