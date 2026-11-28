@@ -18,7 +18,7 @@ export function initializeSettingsController(worker: Worker, viewport: Viewport,
 
   initializeTabs(settingsPane);
 
-  new GeneralTabSettings(worker, viewport, init.threads, init.renderIndicator);
+  new GeneralTabSettings(worker, viewport, init.threads);
   new FractalTabSettings(worker, init.fractal, init.maxIterations);
   new ColorTabSettings(worker, init.palette);
 }

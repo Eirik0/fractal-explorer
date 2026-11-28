@@ -8,24 +8,41 @@ use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::palette::Rgb;
 use crate::thread_worker::Task;
 
+const NO_PIXEL: u64 = u64::MAX;
+
 pub mod interrupt {
   pub const NONE: u8 = 0;
   pub const SPLIT: u8 = 1;
   pub const CANCEL: u8 = 2;
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TaskControl {
-  pub interrupt_flag: Arc<AtomicU8>,
-  pub samples_remaining: Arc<AtomicU64>,
+  pub interrupt_flag: AtomicU8,
+  pub samples_remaining: AtomicU64,
+  pub can_split: bool,
+  current_pixel: AtomicU64,
 }
 
 impl TaskControl {
-  pub fn new(samples_remaining: u64) -> Self {
+  pub const fn new(samples_remaining: u64, can_split: bool) -> Self {
     Self {
-      interrupt_flag: Arc::new(AtomicU8::new(interrupt::NONE)),
-      samples_remaining: Arc::new(AtomicU64::new(samples_remaining)),
+      interrupt_flag: AtomicU8::new(interrupt::NONE),
+      samples_remaining: AtomicU64::new(samples_remaining),
+      can_split,
+      current_pixel: AtomicU64::new(NO_PIXEL),
     }
+  }
+
+  fn set_current_pixel(&self, pixel: Point<u32>) {
+    let packed = (u64::from(pixel.x) << 32) | u64::from(pixel.y);
+    self.current_pixel.store(packed, Ordering::Relaxed);
+  }
+
+  #[allow(clippy::cast_possible_truncation)]
+  pub fn current_pixel(&self) -> Option<Point<u32>> {
+    let packed = self.current_pixel.load(Ordering::Relaxed);
+    if packed == NO_PIXEL { None } else { Some(Point::new((packed >> 32) as u32, packed as u32)) }
   }
 }
 
@@ -34,7 +51,7 @@ pub struct RenderTask {
   pub config: RenderConfig,
   pub work: RenderWork,
   pub cartesian_space: CartesianSpace,
-  pub control: TaskControl,
+  pub control: Arc<TaskControl>,
 }
 
 #[derive(Clone, Debug)]
@@ -57,10 +74,10 @@ impl RenderTask {
     let Rect { origin: Point { x: x0, y: y0 }, size: Size { width, height } } = self.work.image.bounds();
 
     for (pass_index, &pass) in PASSES.iter().enumerate().skip(self.work.pass_index) {
-      let draw_indicator = self.config.render_indicator && pass.samples == 1;
       let start = if pass_index == self.work.pass_index { self.work.start } else { Point::new(0, 0) };
       for y in (start.y..height).step_by(pass.step as usize) {
         let render_y = f64::from(y0 + y) + f64::from(pass.step) / 2.0;
+        let indicator_y = y0 + y + (height - y).min(pass.step) / 2;
         let start_x = if y == start.y { start.x } else { 0 };
         for x in (start_x..width).step_by(pass.step as usize) {
           let view_pixel = Point::new(x, y);
@@ -69,9 +86,8 @@ impl RenderTask {
             return self.result_from_interrupt(flag, view_pixel, pass_index);
           }
 
-          if draw_indicator {
-            self.draw_render_indicator(view_pixel);
-          }
+          let indicator_x = x0 + x + (width - x).min(pass.step) / 2;
+          self.control.set_current_pixel(Point::new(indicator_x, indicator_y));
 
           let render_x = f64::from(x0 + x) + f64::from(pass.step) / 2.0;
           let color = match self.compute_color(pass, Point::new(render_x, render_y)) {
@@ -100,12 +116,6 @@ impl RenderTask {
     let work = RenderWork::new(self.work.image, current_pixel, pass_index);
     let (left_work, right_work) = work.split();
     RenderResult::Split { left_work, right_work }
-  }
-
-  fn draw_render_indicator(&self, view_pixel: Point<u32>) {
-    let Rgb { r, g, b } = self.work.image.get_pixel(view_pixel);
-    let color = Rgb::new(g.wrapping_add(27), b.wrapping_add(37), r.wrapping_add(47));
-    self.work.image.fill_rect(Rect::new(view_pixel, Size::new(4, 1)), color);
   }
 
   fn compute_color(&self, pass: RenderPass, render_point: Point<f64>) -> Result<Rgb, u8> {
@@ -140,5 +150,22 @@ impl RenderTask {
 
     let count = factor * factor;
     Ok(Rgb::new((r_sum / count) as u8, (g_sum / count) as u8, (b_sum / count) as u8))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_task_control_current_pixel_packing() {
+    let control = TaskControl::new(100, true);
+    assert_eq!(control.current_pixel(), None);
+
+    control.set_current_pixel(Point::new(0, 0));
+    assert_eq!(control.current_pixel(), Some(Point::new(0, 0)));
+
+    control.set_current_pixel(Point::new(3_840, 2_160));
+    assert_eq!(control.current_pixel(), Some(Point::new(3_840, 2_160)));
   }
 }

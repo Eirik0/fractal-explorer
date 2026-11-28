@@ -6,7 +6,8 @@ import { createCheckboxSettingRow, createColorSettingRow, createSliderSettingRow
 
 export class GeneralTabSettings {
   private threads_: number;
-  private renderIndicator_: boolean;
+  private renderIndicator_ = true;
+  private splitIndicator_ = true;
   private opacity_ = 40;
   private bgColor_ = "#1e1e1e";
   private fgColor_ = "#ffffff";
@@ -15,10 +16,8 @@ export class GeneralTabSettings {
     private readonly worker_: Worker,
     viewport: Viewport,
     threads: ThreadConfig,
-    renderIndicator: boolean,
   ) {
     this.threads_ = threads.threadCount;
-    this.renderIndicator_ = renderIndicator;
 
     const uiSettings = document.querySelector<HTMLDivElement>("#ui-settings");
     const performanceSettings = document.querySelector<HTMLDivElement>("#performance-settings");
@@ -44,8 +43,13 @@ export class GeneralTabSettings {
       viewport.setHighDpi_(checked);
     });
 
-    const indicatorRow = createCheckboxSettingRow("Render Indicator:", this.renderIndicator_, checked => {
+    const renderIndicatorRow = createCheckboxSettingRow("Render Indicator:", this.renderIndicator_, checked => {
       this.renderIndicator_ = checked;
+      this.sendIndicatorSettings_();
+    });
+
+    const splitIndicatorRow = createCheckboxSettingRow("Split Indicator:", this.splitIndicator_, checked => {
+      this.splitIndicator_ = checked;
       this.sendIndicatorSettings_();
     });
 
@@ -55,7 +59,7 @@ export class GeneralTabSettings {
     });
 
     uiSettings.append(...opacityRows, bgColorRow, fgColorRow, highDpiRow);
-    performanceSettings.append(...threadRows, indicatorRow);
+    performanceSettings.append(...threadRows, renderIndicatorRow, splitIndicatorRow);
   }
 
   private sendThreadSettings_() {
@@ -70,6 +74,7 @@ export class GeneralTabSettings {
     const message: WorkerMessage = {
       type: Message.INDICATOR_SETTINGS,
       renderIndicator: this.renderIndicator_,
+      splitIndicator: this.splitIndicator_,
     };
     this.worker_.postMessage(message);
   }

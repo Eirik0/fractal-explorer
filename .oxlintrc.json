@@ -113,7 +113,7 @@
       }
     },
     {
-      "files": ["tools/linters/**/*.ts"],
+      "files": ["fractal-explorer-ui/**/*.test.ts", "tools/linters/**/*.ts"],
       "env": {
         "node": true
       }

@@ -1,8 +1,10 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::config::RenderConfig;
+use super::frame::{FrameState, SplitLine};
+use super::pass::{FINAL_PASS_INDEX, PASSES};
 use super::task::{RenderResult, RenderTask, TaskControl, interrupt};
 use super::work::RenderWork;
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
@@ -24,7 +26,6 @@ pub enum Command {
   SetRenderSettings { max_iterations: u32 },
   SetColorSettings { palette: Palette },
   SetThreadCount { thread_count: usize },
-  SetRenderIndicator { enabled: bool },
 }
 
 #[derive(Debug)]
@@ -37,23 +38,23 @@ pub enum Message {
 pub struct Renderer {
   config: RenderConfig,
   shared_config: Arc<Mutex<RenderConfig>>,
-  image: Arc<Mutex<Arc<SafeImage>>>,
-  render_state: Arc<AtomicU64>,
+  image: Arc<SafeImage>,
+  frame_state: Arc<Mutex<FrameState>>,
   cartesian_space: CartesianSpace,
   receiver: mpsc::Receiver<Message>,
   available_workers: Vec<ThreadWorker<RenderTask>>,
-  active_tasks: HashMap<usize, TaskControl>,
+  active_tasks: HashMap<usize, Arc<TaskControl>>,
 }
 
 impl Renderer {
   pub fn new(
-    config: RenderConfig,
     shared_config: Arc<Mutex<RenderConfig>>,
-    image: Arc<Mutex<Arc<SafeImage>>>,
-    render_state: Arc<AtomicU64>,
+    frame_state: Arc<Mutex<FrameState>>,
     sender: &mpsc::Sender<Message>,
     receiver: mpsc::Receiver<Message>,
   ) -> Self {
+    let config = shared_config.lock().expect("failed to lock render config").clone();
+    let image = frame_state.lock().expect("failed to lock frame state").image();
     let mut available_workers = Vec::with_capacity(config.max_threads());
 
     for i in 0..config.max_threads() {
@@ -62,13 +63,13 @@ impl Renderer {
       available_workers.push(worker);
     }
 
-    let cartesian_space = CartesianSpace::new(INITIAL_IMAGE_SIZE, INITIAL_BOUNDS);
+    let cartesian_space = CartesianSpace::new(image.size(), INITIAL_BOUNDS);
 
     Self {
       config,
       shared_config,
       image,
-      render_state,
+      frame_state,
       cartesian_space,
       receiver,
       available_workers,
@@ -89,30 +90,38 @@ impl Renderer {
   fn handle_worker_result(&mut self, worker: ThreadWorker<RenderTask>, result: RenderResult) {
     match result {
       RenderResult::Split { left_work, right_work } => {
-        self.start_worker(&worker, left_work);
-
+        let mut split_line = None;
         if let Some(right_work) = right_work {
           assert!(self.active_tasks.len() < self.config.thread_count(), "split exceeded configured thread_count");
+          split_line = Some(SplitLine::between(left_work.image.bounds(), right_work.image.bounds()));
+          self.start_worker(&worker, left_work);
           let other_worker = self.available_workers.pop().expect("no available worker for split right_work");
           self.start_worker(&other_worker, right_work);
+        } else {
+          self.start_worker(&worker, left_work);
         }
 
         self.schedule_splits();
+        self
+          .frame_state
+          .lock()
+          .expect("failed to lock frame state")
+          .record_split(self.active_tasks.values().cloned(), split_line);
       }
       RenderResult::Complete => {
         let _ = self.active_tasks.remove(&worker.id());
         self.available_workers.push(worker);
-        if self.active_tasks.is_empty() {
-          self.mark_render_idle();
-        } else {
+        if !self.active_tasks.is_empty() {
           self.schedule_splits();
         }
+        self.frame_state.lock().expect("failed to lock frame state").complete_task(self.active_tasks.values().cloned());
       }
       RenderResult::Cancelled => unreachable!("Cancelled results only occur in wait_for_workers"),
     }
   }
 
   fn schedule_splits(&self) {
+    let min_split_samples = PASSES[FINAL_PASS_INDEX].samples_per_pixel();
     let mut splits_in_flight =
       self.active_tasks.values().filter(|task| task.interrupt_flag.load(Ordering::Relaxed) == interrupt::SPLIT).count();
 
@@ -120,7 +129,11 @@ impl Renderer {
       let Some(slowest_task) = self
         .active_tasks
         .values()
-        .filter(|task| task.interrupt_flag.load(Ordering::Relaxed) == interrupt::NONE)
+        .filter(|task| {
+          task.can_split
+            && task.interrupt_flag.load(Ordering::Relaxed) == interrupt::NONE
+            && task.samples_remaining.load(Ordering::Relaxed) > min_split_samples
+        })
         .max_by_key(|task| task.samples_remaining.load(Ordering::Relaxed))
       else {
         break;
@@ -156,14 +169,16 @@ impl Renderer {
     if should_render {
       self.render();
     } else {
-      self.mark_render_idle();
+      self.frame_state.lock().expect("failed to lock frame state").pause(Arc::clone(&self.image));
     }
   }
 
   fn apply_command(&mut self, command: Command) {
     match command {
       Command::SetSize { size } => {
-        self.maybe_resize_image(size);
+        if self.image.size() != size {
+          self.image = Arc::new(SafeImage::new(size));
+        }
         self.cartesian_space.set_image_size(size);
       }
       Command::Pan { offset } => self.cartesian_space.translate(Point::new(-offset.x, -offset.y)),
@@ -177,7 +192,6 @@ impl Renderer {
       Command::SetRenderSettings { max_iterations } => self.config.max_iterations = max_iterations,
       Command::SetColorSettings { palette } => self.config.palette = Arc::new(palette),
       Command::SetThreadCount { thread_count } => self.config.set_thread_count(thread_count),
-      Command::SetRenderIndicator { enabled } => self.config.render_indicator = enabled,
     }
   }
 
@@ -194,16 +208,9 @@ impl Renderer {
     messages
   }
 
-  fn maybe_resize_image(&self, size: Size<u32>) {
-    let mut guard = self.image.lock().expect("failed to lock image buffer");
-    if guard.size() != size {
-      *guard = Arc::new(SafeImage::new(size));
-    }
-  }
-
   fn render(&mut self) {
-    self.mark_render_active();
-    let mut sub_images = vec![self.image.lock().expect("failed to lock image buffer").as_view()];
+    let mut sub_images = vec![self.image.as_view()];
+    let mut initial_splits = Vec::with_capacity(self.config.thread_count().saturating_sub(1));
 
     // Keep splitting the largest image until there is an image for each active thread.
     while sub_images.len() < self.config.thread_count() {
@@ -214,6 +221,7 @@ impl Renderer {
       }
       let image = sub_images.remove(index);
       let (left, right) = if image.is_landscape() { image.split_vertically() } else { image.split_horizontally() };
+      initial_splits.push(SplitLine::between(left.bounds(), right.bounds()));
       sub_images.push(left);
       sub_images.push(right);
     }
@@ -222,29 +230,22 @@ impl Renderer {
       let worker = self.available_workers.pop().expect("no available worker");
       self.start_worker(&worker, RenderWork::new(sub_image, Point::new(0, 0), 0));
     }
+
+    self.frame_state.lock().expect("failed to lock frame state").start_render(
+      Arc::clone(&self.image),
+      self.active_tasks.values().cloned(),
+      initial_splits,
+    );
   }
 
   fn start_worker(&mut self, worker: &ThreadWorker<RenderTask>, work: RenderWork) {
-    let control = TaskControl::new(work.count_remaining_samples());
+    let can_split = work.image.bounds().size.area() > 1;
+    let control = Arc::new(TaskControl::new(work.count_remaining_samples(), can_split));
     let task =
-      RenderTask { config: self.config.clone(), work, cartesian_space: self.cartesian_space, control: control.clone() };
+      RenderTask { config: self.config.clone(), work, cartesian_space: self.cartesian_space, control: Arc::clone(&control) };
 
     worker.work_on(task).expect("failed to work on task");
     let _ = self.active_tasks.insert(worker.id(), control);
-  }
-
-  /// Odd `render_state` values indicate an active render; even values indicate a completed/idle state.
-  fn mark_render_active(&self) {
-    let current = self.render_state.load(Ordering::Relaxed);
-    let next_odd = if current.is_multiple_of(2) { current + 1 } else { current + 2 };
-    self.render_state.store(next_odd, Ordering::Release);
-  }
-
-  fn mark_render_idle(&self) {
-    let current = self.render_state.load(Ordering::Relaxed);
-    if !current.is_multiple_of(2) {
-      self.render_state.store(current + 1, Ordering::Release);
-    }
   }
 }
 
@@ -268,12 +269,12 @@ mod tests {
 
   fn test_renderer(max_threads: usize, thread_count: usize) -> Renderer {
     let (sender, receiver) = mpsc::channel();
-    let image = Arc::new(Mutex::new(Arc::new(SafeImage::new(Size::new(16, 16)))));
+    let image = Arc::new(SafeImage::new(Size::new(16, 16)));
     let mut config = RenderConfig::new(max_threads);
     config.set_thread_count(thread_count);
-    let shared_config = Arc::new(Mutex::new(config.clone()));
-    let render_state = Arc::new(AtomicU64::new(0));
-    Renderer::new(config, shared_config, image, render_state, &sender, receiver)
+    let shared_config = Arc::new(Mutex::new(config));
+    let frame_state = Arc::new(Mutex::new(FrameState::new(image)));
+    Renderer::new(shared_config, frame_state, &sender, receiver)
   }
 
   #[test]
@@ -297,36 +298,49 @@ mod tests {
   fn test_schedule_splits_skips_already_splitting_tasks_and_respects_thread_cap() {
     let mut renderer = test_renderer(4, 4);
 
-    let control_0 = TaskControl::new(1_000);
-    let control_1 = TaskControl::new(500);
-    let _ = renderer.active_tasks.insert(0, control_0.clone());
-    let _ = renderer.active_tasks.insert(1, control_1.clone());
+    let control_0 = Arc::new(TaskControl::new(1_000, true));
+    let control_1 = Arc::new(TaskControl::new(500, true));
+    let _ = renderer.active_tasks.insert(0, Arc::clone(&control_0));
+    let _ = renderer.active_tasks.insert(1, Arc::clone(&control_1));
 
     renderer.schedule_splits();
     assert_eq!(control_0.interrupt_flag.load(Ordering::Relaxed), interrupt::SPLIT);
     assert_eq!(control_1.interrupt_flag.load(Ordering::Relaxed), interrupt::SPLIT);
 
-    let control_2 = TaskControl::new(9_000);
-    let _ = renderer.active_tasks.insert(2, control_2.clone());
+    let control_2 = Arc::new(TaskControl::new(9_000, true));
+    let _ = renderer.active_tasks.insert(2, Arc::clone(&control_2));
     renderer.schedule_splits();
     assert_eq!(control_2.interrupt_flag.load(Ordering::Relaxed), interrupt::NONE);
   }
 
   #[test]
-  fn test_render_state_transitions_between_odd_active_and_even_idle() {
-    let renderer = test_renderer(2, 2);
-    assert_eq!(renderer.render_state.load(Ordering::Relaxed), 0);
+  fn test_schedule_splits_ignores_single_pixel_and_final_pixel_tasks() {
+    let mut renderer = test_renderer(4, 4);
 
-    renderer.mark_render_active();
-    assert_eq!(renderer.render_state.load(Ordering::Relaxed), 1);
+    let single_pixel = Arc::new(TaskControl::new(10_000, false));
+    let final_pixel = Arc::new(TaskControl::new(PASSES[FINAL_PASS_INDEX].samples_per_pixel(), true));
+    let _ = renderer.active_tasks.insert(0, Arc::clone(&single_pixel));
+    let _ = renderer.active_tasks.insert(1, Arc::clone(&final_pixel));
 
-    renderer.mark_render_active();
-    assert_eq!(renderer.render_state.load(Ordering::Relaxed), 3);
+    renderer.schedule_splits();
+    assert_eq!(single_pixel.interrupt_flag.load(Ordering::Relaxed), interrupt::NONE);
+    assert_eq!(final_pixel.interrupt_flag.load(Ordering::Relaxed), interrupt::NONE);
+  }
 
-    renderer.mark_render_idle();
-    assert_eq!(renderer.render_state.load(Ordering::Relaxed), 4);
+  #[test]
+  fn test_render_publishes_initial_splits_and_pause_clears_state() {
+    let mut renderer = test_renderer(4, 4);
+    let mut last_idle = u64::MAX;
 
-    renderer.mark_render_idle();
-    assert_eq!(renderer.render_state.load(Ordering::Relaxed), 4);
+    renderer.render();
+    let active_snapshot = renderer.frame_state.lock().expect("lock frame state").snapshot(&mut last_idle).expect("snapshot");
+    assert_eq!(active_snapshot.render_id, 1);
+    assert_eq!(active_snapshot.splits.len(), 3);
+
+    renderer.process_request(None);
+    let paused_snapshot = renderer.frame_state.lock().expect("lock frame state").snapshot(&mut last_idle).expect("snapshot");
+    assert_eq!(paused_snapshot.cursors, []);
+    assert_eq!(paused_snapshot.splits, []);
+    assert!(renderer.frame_state.lock().expect("lock frame state").snapshot(&mut last_idle).is_none());
   }
 }

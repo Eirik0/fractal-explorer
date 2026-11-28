@@ -1,28 +1,45 @@
 import { type ClientMessage, type ServerInit, type WorkerMessage } from "./api";
 import { assert } from "./assert";
+import { decodeFrame } from "./frame.decoder";
 import * as Message from "./message.types";
+import { OverlayRenderer } from "./overlay.renderer";
 
 interface ClientState {
-  webSocket_: WebSocket;
-  canvas_: OffscreenCanvas;
-  canvasContext_: OffscreenCanvasRenderingContext2D;
+  readonly webSocket_: WebSocket;
+  readonly fractalCanvas_: OffscreenCanvas;
+  readonly fractalContext_: OffscreenCanvasRenderingContext2D;
   imageData_: ImageData;
   buffer_: Uint32Array;
+  readonly overlay_: OverlayRenderer;
 }
 
 class FractalClient {
   private state_: ClientState | undefined = undefined;
   private frameRequested_ = false;
+  private fractalDirty_ = false;
 
-  public handleWorkerMessage_ = (event: MessageEvent) => {
+  public readonly handleWorkerMessage_ = (event: MessageEvent) => {
     const message = event.data as WorkerMessage;
     switch (message.type) {
       case Message.INIT: {
-        this.init_(message.canvas);
+        this.init_(message.fractalCanvas, message.overlayCanvas, message.pixelRatio);
+        break;
+      }
+      case Message.OVERLAY_RESIZE: {
+        assert(this.state_, "OVERLAY_RESIZE called before initialization");
+        if (this.state_.overlay_.resize_(message.width, message.height, message.pixelRatio)) {
+          this.scheduleFrame_();
+        }
+        break;
+      }
+      case Message.INDICATOR_SETTINGS: {
+        assert(this.state_, "INDICATOR_SETTINGS called before initialization");
+        this.state_.overlay_.setIndicators_(message.renderIndicator, message.splitIndicator);
+        this.scheduleFrame_();
         break;
       }
       case Message.RESIZE: {
-        this.updateCanvasSize_(message.width, message.height);
+        this.updateFractalSize_(message.width, message.height);
         this.sendClientMessage_(message);
         break;
       }
@@ -32,17 +49,17 @@ class FractalClient {
       case Message.RENDER_SETTINGS:
       case Message.COLOR_SETTINGS:
       case Message.THREAD_SETTINGS:
-      case Message.RESET_VIEW:
-      case Message.INDICATOR_SETTINGS: {
+      case Message.RESET_VIEW: {
         this.sendClientMessage_(message);
         break;
       }
     }
   };
 
-  private init_(canvas: OffscreenCanvas) {
-    const canvasContext = canvas.getContext("2d");
-    assert(canvasContext, "Failed to get Offscreen 2D context");
+  private init_(fractalCanvas: OffscreenCanvas, overlayCanvas: OffscreenCanvas, pixelRatio: number) {
+    const fractalContext = fractalCanvas.getContext("2d");
+    assert(fractalContext, "Failed to get fractal Offscreen 2D context");
+    const overlay = new OverlayRenderer(overlayCanvas, pixelRatio);
 
     const webSocket = new WebSocket(`ws://${globalThis.location.host}/ws/stream_fractal`);
     webSocket.binaryType = "arraybuffer";
@@ -50,16 +67,22 @@ class FractalClient {
     webSocket.addEventListener("message", event => {
       this.onSocketMessage_(event);
     });
+    webSocket.addEventListener("close", () => {
+      if (!this.state_) return;
+      this.state_.overlay_.clear_();
+      this.scheduleFrame_();
+    });
 
-    const imageData = canvasContext.createImageData(canvas.width, canvas.height);
+    const imageData = fractalContext.createImageData(fractalCanvas.width, fractalCanvas.height);
     const buffer = new Uint32Array(imageData.data.buffer);
 
     this.state_ = {
       webSocket_: webSocket,
-      canvas_: canvas,
-      canvasContext_: canvasContext,
+      fractalCanvas_: fractalCanvas,
+      fractalContext_: fractalContext,
       imageData_: imageData,
       buffer_: buffer,
+      overlay_: overlay,
     };
   }
 
@@ -70,25 +93,53 @@ class FractalClient {
       return;
     }
     assert(this.state_, "onSocketMessage_ called before initialization");
-    const incomingImageBuffer = new Uint32Array(event.data as ArrayBuffer);
-    if (incomingImageBuffer.length !== this.state_.buffer_.length) return;
-    this.state_.buffer_.set(incomingImageBuffer);
+    const frame = decodeFrame(event.data as ArrayBuffer);
+    if (!frame) return;
+    if (frame.width_ !== this.state_.fractalCanvas_.width || frame.height_ !== this.state_.fractalCanvas_.height) return;
+
+    this.state_.buffer_.set(frame.pixels_);
+    this.fractalDirty_ = true;
+    this.state_.overlay_.updateTelemetry_(frame.renderId_, frame.cursors_, frame.splits_, globalThis.performance.now());
+    this.scheduleFrame_();
+  }
+
+  private scheduleFrame_() {
     if (this.frameRequested_) return;
     this.frameRequested_ = true;
-    globalThis.requestAnimationFrame(() => {
-      assert(this.state_, "requestAnimationFrame callback called before initialization");
-      this.state_.canvasContext_.putImageData(this.state_.imageData_, 0, 0);
-      this.frameRequested_ = false;
+    globalThis.requestAnimationFrame(now => {
+      this.renderFrame_(now);
     });
   }
 
-  private updateCanvasSize_(width: number, height: number) {
-    assert(this.state_, "updateCanvasSize_ called before initialization");
-    if (this.state_.canvas_.width === width && this.state_.canvas_.height === height) return;
-    this.state_.canvas_.width = width;
-    this.state_.canvas_.height = height;
-    this.state_.imageData_ = this.state_.canvasContext_.createImageData(width, height);
+  private renderFrame_(now: number) {
+    this.frameRequested_ = false;
+    assert(this.state_, "renderFrame_ called before initialization");
+
+    if (this.fractalDirty_) {
+      this.state_.fractalContext_.putImageData(this.state_.imageData_, 0, 0);
+      this.fractalDirty_ = false;
+    }
+
+    const keepAnimating = this.state_.overlay_.render_(
+      now,
+      this.state_.fractalCanvas_.width,
+      this.state_.fractalCanvas_.height,
+    );
+    if (keepAnimating) {
+      this.scheduleFrame_();
+    }
+  }
+
+  private updateFractalSize_(width: number, height: number) {
+    assert(this.state_, "updateFractalSize_ called before initialization");
+    if (this.state_.fractalCanvas_.width === width && this.state_.fractalCanvas_.height === height) return;
+    this.state_.fractalCanvas_.width = width;
+    this.state_.fractalCanvas_.height = height;
+    this.state_.imageData_ = this.state_.fractalContext_.createImageData(width, height);
     this.state_.buffer_ = new Uint32Array(this.state_.imageData_.data.buffer);
+    this.fractalDirty_ = false;
+    this.state_.overlay_.clear_();
+    this.scheduleFrame_();
   }
 
   private sendClientMessage_(message: ClientMessage) {

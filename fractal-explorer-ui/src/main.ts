@@ -3,14 +3,21 @@ import { assert } from "./assert";
 import * as Message from "./message.types";
 import { initializeMouseController } from "./mouse.controller";
 import { initializeSettingsController } from "./settings/controller";
-import { Viewport, getInitialCanvasSize } from "./viewport";
+import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "./viewport";
 
-const canvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
-assert(canvas, "Canvas element 'fractal-canvas' not found");
-const [initialWidth, initialHeight] = getInitialCanvasSize();
-canvas.width = initialWidth;
-canvas.height = initialHeight;
-const offscreen = canvas.transferControlToOffscreen();
+const fractalCanvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
+const overlayCanvas = document.querySelector<HTMLCanvasElement>("#overlay-canvas");
+assert(fractalCanvas && overlayCanvas, "Required canvas elements not found");
+
+const initialPixelRatio = getDevicePixelRatio();
+const [initialWidth, initialHeight] = getInitialCanvasSize(initialPixelRatio);
+fractalCanvas.width = initialWidth;
+fractalCanvas.height = initialHeight;
+overlayCanvas.width = initialWidth;
+overlayCanvas.height = initialHeight;
+
+const offscreenFractal = fractalCanvas.transferControlToOffscreen();
+const offscreenOverlay = overlayCanvas.transferControlToOffscreen();
 
 const worker = new Worker(new URL("client.worker.ts", import.meta.url), { type: "module" });
 
@@ -19,11 +26,16 @@ worker.addEventListener(
   (event: MessageEvent) => {
     const serverInit = event.data as ServerInit;
     const viewport = new Viewport(worker);
-    initializeMouseController(worker, canvas, viewport);
+    initializeMouseController(worker, fractalCanvas, viewport);
     initializeSettingsController(worker, viewport, serverInit);
   },
   { once: true },
 );
 
-const initMessage: WorkerMessage = { type: Message.INIT, canvas: offscreen };
-worker.postMessage(initMessage, [offscreen]);
+const initMessage: WorkerMessage = {
+  type: Message.INIT,
+  fractalCanvas: offscreenFractal,
+  overlayCanvas: offscreenOverlay,
+  pixelRatio: initialPixelRatio,
+};
+worker.postMessage(initMessage, [offscreenFractal, offscreenOverlay]);

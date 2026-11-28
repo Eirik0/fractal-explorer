@@ -229,6 +229,7 @@ $(VENV_PYTHON):
 	check-lint-toml \
 	check-test-linters \
 	check-test-rs \
+	check-test-ui \
 
 check: check-spelling check-format check-types check-lint check-test
 
@@ -238,7 +239,7 @@ check-types: check-types-python check-types-ts
 
 check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml
 
-check-test: check-test-rs check-test-linters
+check-test: check-test-rs check-test-ui check-test-linters
 
 fix: fix-format fix-lint
 
@@ -331,3 +332,6 @@ check-test-linters: $(NODE_DEPENDENCIES_SENTINEL)
 
 check-test-rs:
 	$(CARGO_TEST)
+
+check-test-ui: $(NODE_DEPENDENCIES_SENTINEL)
+	$(NODE) --test "$(UI_ROOT_DIR)/**/*.test.ts"

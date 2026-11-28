@@ -38,8 +38,8 @@ make run-server-dev
 - **Pan:** Primary-button drag (or touch drag) on the canvas.
 - **Zoom:** Scroll wheel over the canvas (zooms centered on the pointer).
 - **Settings (`⚙`):**
-  - **General:** Panel opacity, background/text colors, native HiDPI pixel toggle, active worker thread count, and render
-    progress indicator toggle.
+  - **General:** Panel opacity, background/text colors, native HiDPI pixel toggle, active worker thread count, and render/split
+    indicator toggles.
   - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`), adjust maximum iterations (`1` to `1,000,000`), or reset the
     viewport.
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.

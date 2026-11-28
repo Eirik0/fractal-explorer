@@ -7,6 +7,7 @@ mod api;
 mod assets;
 mod cartesian_space;
 mod fractals;
+mod frame_encoder;
 mod palette;
 mod render;
 mod safe_image;
@@ -27,6 +28,7 @@ use futures::stream::{SplitSink, SplitStream, StreamExt};
 
 use self::api::{ClientMessage, ServerInit};
 use self::assets::static_handler;
+use self::frame_encoder::encode_frame;
 use self::render::RenderHandle;
 use crate::cartesian_space::{Point, Size};
 
@@ -113,14 +115,13 @@ fn handle_client_message(renderer: &RenderHandle, client_message: ClientMessage)
     ClientMessage::RenderSettings { max_iterations } => renderer.set_render_settings(max_iterations),
     ClientMessage::ColorSettings { palette } => renderer.set_color_settings(palette.into()),
     ClientMessage::ThreadSettings { thread_count } => renderer.set_thread_count(thread_count),
-    ClientMessage::IndicatorSettings { render_indicator } => renderer.set_render_indicator(render_indicator),
   }
 }
 
 async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppState, client_id: u64) {
   let mut interval = tokio::time::interval(Duration::from_millis(33)); // 30 fps
   interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-  let mut last_idle_state = u64::MAX;
+  let mut last_idle_generation = u64::MAX;
 
   loop {
     let _ = interval.tick().await;
@@ -128,21 +129,11 @@ async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppS
       break;
     }
 
-    let state = app_state.renderer.render_state();
-    if state.is_multiple_of(2) {
-      if state == last_idle_state {
-        continue;
-      }
-      last_idle_state = state;
-    }
+    let Some(snapshot) = app_state.renderer.snapshot_frame(&mut last_idle_generation) else {
+      continue;
+    };
 
-    let image = app_state.renderer.image();
-    let buffer = image.buffer();
-    let mut frame_data = vec![0u8; buffer.len() * 4];
-    let (chunks, _) = frame_data.as_chunks_mut::<4>();
-    for (pixel, dst) in buffer.iter().zip(chunks) {
-      *dst = pixel.load(Ordering::Relaxed).to_le_bytes();
-    }
+    let frame_data = encode_frame(&snapshot);
     if let Err(e) = sender.send(Message::Binary(frame_data.into())).await {
       eprintln!("Error sending message: {e}");
       break;

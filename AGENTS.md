@@ -78,7 +78,7 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 - **Targeted fast checks during iteration:**
   - Rust: `make check-format-rust`, `make check-lint-rust`, `make check-test-rs`
   - UI & Linters: `make check-format-oxfmt`, `make check-types-ts`, `make check-lint-ts`, `make check-lint-css`,
-    `make check-lint-html`, `make check-test-linters`
+    `make check-lint-html`, `make check-test-ui`, `make check-test-linters`
   - Python / Docs / Config: `make check-types-python`, `make check-lint-python`, `make check-spelling`,
     `make check-lint-markdown`, `make check-lint-toml`
 - **Building vs. running the app:**
@@ -106,24 +106,28 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 
 ### Backend (`fractal_explorer/src/`)
 
-- **`main.rs`, `assets.rs`, & `api.rs`:** Axum server on `127.0.0.1:3000` replacing any stale `/ws/stream_fractal` session via
-  `active_client_id: AtomicU64` and serving embedded static assets from `assets.rs`. Queries `available_parallelism()` (capped
-  at `128`), sends a JSON `ServerInit` handshake converted from `RenderConfig` on socket upgrade, and streams frames while
-  `Renderer` is active (plus one final frame on idle via `render_state`) while handling compact JSON `ClientMessage`s.
-- **`render/` (`config.rs`, `handle.rs`, `renderer.rs`, `task.rs`, `work.rs`, `pass.rs`) & `thread_worker.rs`:**
+- **`main.rs`, `assets.rs`, `api.rs`, & `frame_encoder.rs`:** Axum server on `127.0.0.1:3000` replacing any stale
+  `/ws/stream_fractal` session via `active_client_id: AtomicU64` and serving embedded static assets from `assets.rs`. Queries
+  `available_parallelism()` (capped at `128`), sends a JSON `ServerInit` handshake converted from `RenderConfig` on socket
+  upgrade, and streams `u32` binary frames (`frame_encoder::encode_frame`: header + active worker cursors + tile split lines +
+  RGBA pixels) while `Renderer` is active (plus one final frame on idle) while handling compact JSON `ClientMessage`s.
+- **`render/` (`config.rs`, `frame.rs`, `handle.rs`, `renderer.rs`, `task.rs`, `work.rs`, `pass.rs`) & `thread_worker.rs`:**
   - `Renderer` owns `RenderConfig` (defaulting `thread_count` to `3/4` of `max_threads`), spawns `max_threads`
-    `ThreadWorker<RenderTask>` threads over capacity-1 `sync_channel`s, and caps active concurrent tasks at `thread_count`.
+    `ThreadWorker<RenderTask>` threads over capacity-1 `sync_channel`s, caps active concurrent tasks at `thread_count`, and
+    publishes encapsulated `FrameState` snapshots (`FrameSnapshot`: active `TaskControl` cursors and `SplitLine`s) to
+    `RenderHandle`.
   - `PASSES` progresses through 9 passes: `64x64`, `16x16`, `4x4`, `2x2`, and `1x1` subsampling, followed by `2x2`, `4x4`,
     `8x8`, and `16x16` supersampling.
-  - Workers check `interrupt_flag` (`NONE`, `SPLIT`, `CANCEL`) on every pixel and supersample iteration. On `Split` or
-    `Complete`, `Renderer` schedules `SPLIT` on unsplit active workers with the highest `samples_remaining` while
+  - Workers check `interrupt_flag` (`NONE`, `SPLIT`, `CANCEL`) on every pixel and supersample iteration and publish their
+    current global pixel via `TaskControl::set_current_pixel` (`Ordering::Relaxed`). On `Split` or `Complete`, `Renderer`
+    schedules `SPLIT` on unsplit active workers with the highest `samples_remaining` while
     `active_tasks.len() + splits_in_flight < thread_count`. On `Render`/`Pause`, `Renderer` sends `CANCEL` to all active
     workers and folds queued messages in `wait_for_workers()` before starting a fresh render.
   - Any modification to `PASSES`, `RenderPass::samples_remaining`, or `RenderWork::split` **must** preserve sample-accounting
     and disjoint-bounds invariants verified by unit tests in `pass.rs` and `work.rs`.
 - **`safe_image.rs`:** `SafeImage` owns `Box<[AtomicU32]>`; `SafeImageView` holds `Arc<SafeImage>` and splits along the longer
   axis (`is_landscape()`) into strictly disjoint sub-rectangles for safe, lock-free concurrent writes (`set_pixel`,
-  `fill_rect`) and reads (`Ordering::Relaxed`).
+  `fill_rect`) and streaming reads (`Ordering::Relaxed`).
 - **`cartesian_space.rs` & `fractals/`:** `CartesianSpace` expands initial/reset bounds (`normalize()`) to preserve square
   pixels, preserves viewport center and area across window resizes (`set_image_size()`), and caches `scale_inv`.
   `CycleDetector` runs Brent's power-of-two tortoise/hare check with intentional bitwise `f64` equality
@@ -136,13 +140,14 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 ### Frontend (`fractal-explorer-ui/`)
 
 - **Two-step startup & main thread (`main.ts`, `viewport.ts`, `mouse.controller.ts`, `settings/`):** Transfers
-  `#fractal-canvas` via `transferControlToOffscreen()` (`INIT`) to `client.worker.ts`, waits (`{ once: true }`) for
-  `ServerInit` confirming the WebSocket is open, then initializes `Viewport` (managing HiDPI `devicePixelRatio` scaling and
-  `RESIZE` dispatch), `MouseController` (Pointer Events with pointer capture and normalized wheel zoom), `GeneralTabSettings`,
-  `FractalTabSettings`, and `ColorTabSettings`.
-- **Worker (`client.worker.ts`):** Owns the `WebSocket` (`binaryType = "arraybuffer"`) and `OffscreenCanvas`, forwards the
-  initial text `ServerInit` frame to the main thread, copies incoming binary frames via `Uint32Array`
-  (`buffer_.set(incomingImageBuffer)`), and coalesces `putImageData` onto `requestAnimationFrame`.
+  `#fractal-canvas` and `#overlay-canvas` via `transferControlToOffscreen()` (`INIT`) to `client.worker.ts`, waits
+  (`{ once: true }`) for `ServerInit` confirming the WebSocket is open, then initializes `Viewport` (managing HiDPI
+  `devicePixelRatio` scaling and `RESIZE` / `OVERLAY_RESIZE` dispatch), `MouseController` (Pointer Events with pointer capture
+  and normalized wheel zoom), `GeneralTabSettings`, `FractalTabSettings`, and `ColorTabSettings`.
+- **Worker & overlay (`client.worker.ts`, `frame.decoder.ts`, `overlay.renderer.ts`):** `client.worker.ts` owns the `WebSocket`
+  (`binaryType = "arraybuffer"`), `#fractal-canvas` `ImageData`, and `requestAnimationFrame` scheduling; `frame.decoder.ts`
+  unpacks `u32` binary frames (tested via `make check-test-ui`); `overlay.renderer.ts` renders batched two-pass dual-stroke
+  split lines and cursor circles on `#overlay-canvas` at native DPI.
 - **Wire protocol lockstep (`api.ts`, `message.types.ts`, `fractal.types.ts` <-> `api.rs`):** Discriminants use compact numeric
   strings (`"0"`, `"1"`, ...). Update TypeScript types, Rust `#[serde(...)]` attributes, and `api.rs` unit tests in lockstep
   (see `.agents/skills/wire-protocol-and-fractals/`).

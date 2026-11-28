@@ -56,12 +56,6 @@ impl SafeImageView {
     self.image.buffer[index].store(color.to_u32(), Ordering::Relaxed);
   }
 
-  /// Returns the pixel at the view-local coordinates.
-  pub fn get_pixel(&self, point: Point<u32>) -> Rgb {
-    let index = self.start_offset + (point.y as usize) * self.stride + (point.x as usize);
-    Rgb::from_u32(self.image.buffer[index].load(Ordering::Relaxed))
-  }
-
   /// Fills a rectangular region (in view-local coordinates) with the specified color, clipped to the view bounds.
   pub fn fill_rect(&self, rect: Rect<u32>, color: Rgb) {
     let Rect { origin: Point { x, y }, size: Size { width, height } } = rect;
@@ -145,7 +139,6 @@ impl SafeImageView {
 mod tests {
   use super::*;
 
-  const BLACK: Rgb = Rgb::new(0, 0, 0);
   const RED: Rgb = Rgb::new(255, 0, 0);
   const GREEN: Rgb = Rgb::new(0, 255, 0);
   const BLUE: Rgb = Rgb::new(0, 0, 255);
@@ -204,16 +197,6 @@ mod tests {
     ]);
 
     assert_eq!(snapshot(&image), expected);
-  }
-
-  #[test]
-  fn test_get_pixel() {
-    let image = Arc::new(SafeImage::new(Size::new(4, 4)));
-    let view = image.as_view();
-
-    view.set_pixel(Point::new(0, 0), RED);
-    assert_eq!(view.get_pixel(Point::new(0, 0)), RED);
-    assert_eq!(view.get_pixel(Point::new(1, 1)), BLACK);
   }
 
   #[test]

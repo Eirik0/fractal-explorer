@@ -4,13 +4,11 @@ use crate::fractals::Fractal;
 use crate::palette::Palette;
 
 const DEFAULT_MAX_ITERATIONS: u32 = 100_000;
-const DEFAULT_RENDER_INDICATOR: bool = true;
 
 #[derive(Clone, Debug)]
 pub struct RenderConfig {
   pub fractal: Fractal,
   pub max_iterations: u32,
-  pub render_indicator: bool,
   pub palette: Arc<Palette>,
   max_threads: usize,
   thread_count: usize,
@@ -23,7 +21,6 @@ impl RenderConfig {
     Self {
       fractal: Fractal::Mandelbrot,
       max_iterations: DEFAULT_MAX_ITERATIONS,
-      render_indicator: DEFAULT_RENDER_INDICATOR,
       palette: Arc::new(Palette::default()),
       max_threads,
       thread_count,
@@ -61,7 +58,6 @@ mod tests {
     assert_eq!(eight_config.max_threads(), 8);
     assert_eq!(eight_config.thread_count(), 6);
     assert_eq!(eight_config.max_iterations, DEFAULT_MAX_ITERATIONS);
-    assert_eq!(eight_config.render_indicator, DEFAULT_RENDER_INDICATOR);
     assert_eq!(eight_config.fractal, Fractal::Mandelbrot);
     assert_eq!(*eight_config.palette, Palette::default());
   }

@@ -57,6 +57,14 @@ export interface ResetView {
 export interface IndicatorSettings {
   type: typeof Message.INDICATOR_SETTINGS;
   renderIndicator: boolean;
+  splitIndicator: boolean;
+}
+
+export interface OverlayResize {
+  type: typeof Message.OVERLAY_RESIZE;
+  width: number;
+  height: number;
+  pixelRatio: number;
 }
 
 export type ClientMessage =
@@ -67,15 +75,16 @@ export type ClientMessage =
   | RenderSettings
   | ColorSettings
   | ThreadSettings
-  | ResetView
-  | IndicatorSettings;
+  | ResetView;
 
 export interface Init {
   type: typeof Message.INIT;
-  canvas: OffscreenCanvas;
+  fractalCanvas: OffscreenCanvas;
+  overlayCanvas: OffscreenCanvas;
+  pixelRatio: number;
 }
 
-export type WorkerMessage = Init | ClientMessage;
+export type WorkerMessage = Init | IndicatorSettings | OverlayResize | ClientMessage;
 
 export interface ThreadConfig {
   maxThreads: number;
@@ -87,5 +96,4 @@ export interface ServerInit {
   fractal: FractalDescriptor;
   maxIterations: number;
   palette: ColorStep[];
-  renderIndicator: boolean;
 }

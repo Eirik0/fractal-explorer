@@ -1,19 +1,24 @@
 import { type WorkerMessage } from "./api";
 import * as Message from "./message.types";
 
-function getDevicePixelRatio(): number {
+export function getDevicePixelRatio(): number {
   return globalThis.devicePixelRatio > 0 ? globalThis.devicePixelRatio : 1;
 }
 
-export function getInitialCanvasSize(): [number, number] {
-  const scale = getDevicePixelRatio();
-  return [Math.max(1, Math.round(globalThis.innerWidth * scale)), Math.max(1, Math.round(globalThis.innerHeight * scale))];
+export function getInitialCanvasSize(pixelRatio: number): [number, number] {
+  return [
+    Math.max(1, Math.round(globalThis.innerWidth * pixelRatio)),
+    Math.max(1, Math.round(globalThis.innerHeight * pixelRatio)),
+  ];
 }
 
 export class Viewport {
   private highDpi_ = true;
   private lastWidth_ = 0;
   private lastHeight_ = 0;
+  private lastOverlayWidth_ = 0;
+  private lastOverlayHeight_ = 0;
+  private lastPixelRatio_ = 0;
 
   constructor(private readonly worker_: Worker) {
     this.sendResize_();
@@ -41,19 +46,41 @@ export class Viewport {
   };
 
   private readonly sendResize_ = (): void => {
-    const scale = this.getScale_();
+    const pixelRatio = getDevicePixelRatio();
+    const scale = this.highDpi_ ? pixelRatio : 1;
     const width = Math.round(globalThis.innerWidth * scale);
     const height = Math.round(globalThis.innerHeight * scale);
-    if (width <= 0 || height <= 0) return;
-    if (width === this.lastWidth_ && height === this.lastHeight_) return;
-    this.lastWidth_ = width;
-    this.lastHeight_ = height;
-    const resizeMessage: WorkerMessage = {
-      type: Message.RESIZE,
-      width,
-      height,
-    };
-    this.worker_.postMessage(resizeMessage);
+    const overlayWidth = Math.round(globalThis.innerWidth * pixelRatio);
+    const overlayHeight = Math.round(globalThis.innerHeight * pixelRatio);
+    if (width <= 0 || height <= 0 || overlayWidth <= 0 || overlayHeight <= 0) return;
+
+    if (
+      overlayWidth !== this.lastOverlayWidth_
+      || overlayHeight !== this.lastOverlayHeight_
+      || pixelRatio !== this.lastPixelRatio_
+    ) {
+      this.lastOverlayWidth_ = overlayWidth;
+      this.lastOverlayHeight_ = overlayHeight;
+      this.lastPixelRatio_ = pixelRatio;
+      const overlayMessage: WorkerMessage = {
+        type: Message.OVERLAY_RESIZE,
+        width: overlayWidth,
+        height: overlayHeight,
+        pixelRatio,
+      };
+      this.worker_.postMessage(overlayMessage);
+    }
+
+    if (width !== this.lastWidth_ || height !== this.lastHeight_) {
+      this.lastWidth_ = width;
+      this.lastHeight_ = height;
+      const resizeMessage: WorkerMessage = {
+        type: Message.RESIZE,
+        width,
+        height,
+      };
+      this.worker_.postMessage(resizeMessage);
+    }
   };
 
   private watchDevicePixelRatio_(): void {

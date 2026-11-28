@@ -81,8 +81,6 @@ pub enum ClientMessage {
   ThreadSettings { thread_count: usize },
   #[serde(rename = "7")]
   ResetView,
-  #[serde(rename = "8", rename_all = "camelCase")]
-  IndicatorSettings { render_indicator: bool },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -99,7 +97,6 @@ pub struct ServerInit {
   pub fractal: FractalDescriptor,
   pub max_iterations: u32,
   pub palette: Vec<ColorStep>,
-  pub render_indicator: bool,
 }
 
 impl From<RenderConfig> for ServerInit {
@@ -109,7 +106,6 @@ impl From<RenderConfig> for ServerInit {
       fractal: config.fractal.into(),
       max_iterations: config.max_iterations,
       palette: config.palette.steps().iter().copied().map(Into::into).collect(),
-      render_indicator: config.render_indicator,
     }
   }
 }
@@ -139,10 +135,6 @@ mod tests {
 
     let reset: ClientMessage = serde_json::from_str(r#"{"type":"7"}"#).expect("valid reset view json");
     assert!(matches!(reset, ClientMessage::ResetView));
-
-    let indicator: ClientMessage =
-      serde_json::from_str(r#"{"type":"8","renderIndicator":false}"#).expect("valid indicator json");
-    assert!(matches!(indicator, ClientMessage::IndicatorSettings { render_indicator: false }));
   }
 
   #[test]
@@ -152,12 +144,11 @@ mod tests {
       fractal: FractalDescriptor::Mandelbrot,
       max_iterations: 100_000,
       palette: vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }],
-      render_indicator: true,
     };
     let serialized = serde_json::to_string(&init).expect("valid server init json");
     assert_eq!(
       serialized,
-      r#"{"threads":{"maxThreads":32,"threadCount":16},"fractal":{"fractal":"1"},"maxIterations":100000,"palette":[{"r":0,"g":7,"b":100,"steps":32}],"renderIndicator":true}"#
+      r#"{"threads":{"maxThreads":32,"threadCount":16},"fractal":{"fractal":"1"},"maxIterations":100000,"palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
     );
   }
 }
