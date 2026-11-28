@@ -16,7 +16,8 @@ multi-file review reads never bloat the main conversation context.
 1. **Pass static gates first:** Run `make fix` and `make check` before invoking the workflow so compiler, formatter, spelling,
    and linter issues never waste reviewer attention.
 2. **Launch the review workflow:** Call `run_workflow` with:
-   - `ScriptPath`: absolute path to [review_loop.py](./scripts/review_loop.py)
+   - `Script`:
+     `"import sys; sys.path.insert(0, '.agents/skills/review-loop/scripts'); import review_loop; await review_loop.run_review(globals())"`
    - `Description`: `"Run fresh-context adversarial review"`
    - `Args`:
      - `"base"`: `"HEAD"` for uncommitted working-tree changes (default), or a git revision such as `"HEAD~1"` when reviewing

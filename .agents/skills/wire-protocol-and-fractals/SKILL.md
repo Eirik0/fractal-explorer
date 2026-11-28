@@ -47,5 +47,5 @@ TypeScript types, and Terser `_*` property mangling stay aligned.
 ## Verification
 
 1. Run `make fix` then `make check`.
-2. Run `make build-server-release` followed by `make clean` to verify production Terser mangling builds cleanly and leaves no
-   `fractal-explorer-ui/dist/` artifacts behind.
+2. Run `make build-server-release` to verify production Terser mangling (`target/ui-dist/`) and `--features embed-assets`
+   compilation.

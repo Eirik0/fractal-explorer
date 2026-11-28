@@ -29,7 +29,6 @@
     "!*/",
     ".venv/",
     "__pycache__/",
-    "dist/",
     "target/",
     "node_modules/",
     "package-lock.json"

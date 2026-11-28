@@ -10,7 +10,7 @@ export default defineConfig({
     format: "es",
   },
   build: {
-    outDir: "dist",
+    outDir: "../target/ui-dist",
     emptyOutDir: true,
     target: "esnext",
     modulePreload: {

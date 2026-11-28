@@ -1,0 +1,41 @@
+name: 🦋 Check Dependencies Changed
+description: Determine if the dependencies for a particular CI job have changed
+
+inputs:
+  # https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-aiddefpathspecapathspec
+  pathspec:
+    description: The pathspec to pass to git diff
+    required: true
+
+outputs:
+  changed:
+    description: Whether or not one of the dependencies has changed
+    value: ${{ steps.check-diff.outputs.changed }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: ⚖️ Check diff
+      id: check-diff
+      shell: bash
+      run: |
+        if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+          echo "Event is '${{ github.event_name }}'; running job unconditionally."
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        base_ref="origin/${{ github.base_ref }}"
+        changed_files="$(git diff --name-only "${base_ref}...HEAD" -- \
+          '.github/actions/check-dependencies-changed/action.yaml' \
+          '.github/workflows/ci.yaml' \
+          ${{ inputs.pathspec }})"
+
+        if [[ -z "${changed_files}" ]]; then
+          echo "No matching changes detected."
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "Changed dependencies:"
+          echo "${changed_files}"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        fi

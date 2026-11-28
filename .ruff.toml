@@ -62,6 +62,9 @@ select = [
 ]
 
 [lint.per-file-ignores]
+".agents/skills/**/scripts/*.py" = [
+  "INP001",  # implicit-namespace-package
+]
 "test_*.py" = [
   "D102",  # undocumented-public-method
 ]

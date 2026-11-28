@@ -3,11 +3,9 @@
   "include": ["./**/*.ts"],
   "compilerOptions": {
     "rootDir": ".",
-    "outDir": "./dist",
-    "noEmit": false,
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "rewriteRelativeImportExtensions": true,
+    "erasableSyntaxOnly": true,
     "types": ["node"]
   }
 }

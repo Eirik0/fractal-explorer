@@ -8,8 +8,8 @@ Evaluate every touched and newly created file (plus immediate callers and siblin
 - **`auto_fix`:** Unambiguous bugs, race conditions, duplicate message/render-cancellation storms, split-brain state, dead or
   obsolete code left behind by a refactor, redundant clamping or struct fields, over-exposed `public`/`export` visibility with
   zero external callers, speculative `.is_finite()` or anti-DoS caps violating the `127.0.0.1` loopback model, comment bloat
-  (restating signatures/test names, `# Panics` on obvious `assert!`, or referencing previous behavior), missing `const fn` or
-  alphabetical `#[derive]`, and leftover `dist/` artifacts.
+  (restating signatures/test names, `# Panics` on obvious `assert!`, or referencing previous behavior), and missing `const fn`
+  or alphabetical `#[derive]`.
 - **`needs_decision`:** User-visible UX behavior changes (e.g., slider scaling, default settings), wire-protocol or
   `ServerInit` contract changes, or architectural trade-offs with genuine pros and cons. Always populate `recommendation` and
   1–2 concrete `alternatives`.

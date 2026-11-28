@@ -19,7 +19,7 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
 ## Prerequisites
 
 - **Rust:** Stable toolchain plus `nightly` `rustfmt` (`rustup toolchain install nightly --component rustfmt`)
-- **Node.js & npm:** For Vite UI bundling and frontend/HTML/CSS/spelling linters
+- **Node.js (>= 22.18 / 24 LTS) & npm:** For Vite UI bundling and native TypeScript frontend/HTML/CSS/spelling linters
 - **Python 3.11+:** For process launchers and Python/TOML/Markdown tooling (`.venv` is created automatically by `make`)
 - **GNU Make:** Entry point for building, running, formatting, and verification
 
@@ -52,9 +52,10 @@ make run-server-dev
 | `make run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser          |
 | `make build-server-release` | Compile the production UI bundle and release Rust server binary                  |
 | `make build-server-dev`     | Compile the debug Rust server binary                                             |
+| `make install`              | Install Node.js (`npm install`) and Python (`.venv`) dev dependencies            |
 | `make check`                | Run all spelling, formatting, type, lint, and unit test gates                    |
 | `make fix`                  | Auto-format and auto-fix TypeScript, CSS, Rust, Python, TOML, and Markdown files |
-| `make clean`                | Remove Rust, TypeScript, Vite, and custom linter build artifacts                 |
+| `make clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts             |
 | `make clean-all`            | Run `make clean` and remove `.venv` and `node_modules`                           |
 
 ## Repository Layout

@@ -1,7 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise"],
-  "jsPlugins": ["./tools/linters/dist/oxlint/index.js"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -16,7 +15,7 @@
     "denyWarnings": true,
     "reportUnusedDisableDirectives": "error"
   },
-  "ignorePatterns": ["**/.venv", "**/__pycache__", "**/dist", "**/node_modules", "**/target"],
+  "ignorePatterns": ["**/.venv", "**/__pycache__", "**/node_modules", "**/target"],
   "rules": {
     "eslint/eqeqeq": "error",
     "eslint/no-new": "off",
@@ -40,11 +39,6 @@
     "import/no-cycle": "error",
     "import/no-duplicates": "error",
     "import/no-self-import": "error",
-    "project/identifier-case": "error",
-    "project/mangling-underscore": ["error", "require"],
-    "project/no-js-files": "error",
-    "project/no-side-effect-assert": "error",
-    "project/no-ts-enum": "error",
     "typescript/explicit-member-accessibility": [
       "error",
       {
@@ -91,13 +85,26 @@
   },
   "overrides": [
     {
-      "files": ["**/*api.ts"],
+      "files": ["fractal-explorer-ui/**/*", "**/*.config.*"],
+      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
+      "rules": {
+        "project/identifier-case": "error",
+        "project/mangling-underscore": ["error", "require"],
+        "project/no-js-files": "error",
+        "project/no-side-effect-assert": "error",
+        "project/no-ts-enum": "error"
+      }
+    },
+    {
+      "files": ["fractal-explorer-ui/**/*api.ts"],
+      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
       "rules": {
         "project/mangling-underscore": ["error", "forbid"]
       }
     },
     {
-      "files": ["**/*.config.{ts,mts,cts}"],
+      "files": ["**/*.config.*"],
+      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
       "env": {
         "node": true
       },
@@ -109,15 +116,6 @@
       "files": ["tools/linters/**/*.ts"],
       "env": {
         "node": true
-      },
-      "rules": {
-        "project/identifier-case": [
-          "error",
-          {
-            "allowObjectLiteralPascalCase": true
-          }
-        ],
-        "project/mangling-underscore": "off"
       }
     }
   ]

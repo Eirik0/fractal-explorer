@@ -2,7 +2,7 @@
   "$schema": "./node_modules/html-validate/dist/schema/config.json",
   "root": true,
   "extends": ["html-validate:recommended", "html-validate:document", "html-validate:prettier"],
-  "plugins": ["./tools/linters/dist/html-validate/index.js"],
+  "plugins": ["./tools/linters/html-validate/index.ts"],
   "rules": {
     "class-pattern": ["error", { "pattern": "kebabcase" }],
     "id-pattern": ["error", { "pattern": "kebabcase" }],

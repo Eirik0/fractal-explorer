@@ -45,11 +45,6 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
         const proxy = { "/api": "http://127.0.0.1:3000", changeOrigin: true };
       `,
     },
-    {
-      name: "allows PascalCase object literal methods when allowObjectLiteralPascalCase is enabled",
-      options: [{ allowObjectLiteralPascalCase: true }],
-      code: "const visitors = { CallExpression(): void {}, normalHelper(): void {} };",
-    },
   ],
   invalid: [
     {
@@ -80,7 +75,7 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
       errors: [{ message: /Member 'drop_console' must use strictCamelCase/u }],
     },
     {
-      name: "rejects PascalCase object literal properties when allowObjectLiteralPascalCase is false",
+      name: "rejects PascalCase object literal properties",
       code: "const visitors = { CallExpression(): void {} };",
       errors: [{ message: /Member 'CallExpression' must use strictCamelCase/u }],
     },

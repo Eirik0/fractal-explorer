@@ -1,12 +1,12 @@
-"""Parallel fresh-context adversarial code review workflow for fractal-explorer."""  # noqa: INP001
+"""Parallel fresh-context adversarial code review workflow for fractal-explorer."""
 
 import dataclasses
 import json
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TypeAlias, cast
 
 
 AGENTS_SOFT_LIMIT_BYTES = 22_000
@@ -14,7 +14,7 @@ AGENTS_HARD_LIMIT_BYTES = 24_000
 MAX_INLINE_DIFF_CHARS = 40_000
 MAX_UNTRACKED_FILE_BYTES = 100_000
 
-FINDING_SCHEMA = {
+FINDING_SCHEMA: dict[str, object] = {
   "type": "object",
   "properties": {
     "findings": {
@@ -39,11 +39,13 @@ FINDING_SCHEMA = {
 
 SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 
-_RUNTIME = globals()
-_log: Callable[..., None] = _RUNTIME["log"]
-_phase: Callable[[str], None] = _RUNTIME["phase"]
-_agent: Callable[..., Awaitable[dict[str, Any]]] = _RUNTIME["agent"]
-_parallel: Callable[..., Awaitable[list[dict[str, Any]]]] = _RUNTIME["parallel"]
+_LogFn: TypeAlias = Callable[..., None]
+_PhaseFn: TypeAlias = Callable[[str], None]
+_AgentFn: TypeAlias = Callable[..., Awaitable[Mapping[str, object]]]
+_ParallelFn: TypeAlias = Callable[
+  [Sequence[tuple[str, str]], Callable[[tuple[str, str]], Awaitable[Mapping[str, object]]]],
+  Awaitable[list[Mapping[str, object]]],
+]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -61,6 +63,17 @@ def _git(*git_args: str) -> str:
     encoding="utf-8",
     errors="replace",
   )
+
+
+def _read_string_arg(raw_args: object, key: str, default: str = "") -> str:
+  if not isinstance(raw_args, Mapping):
+    return default
+  args_map = cast("Mapping[str, object]", raw_args)
+  value = args_map.get(key)
+  if value is None:
+    return default
+  text = str(value).strip()
+  return text or default
 
 
 def _collect_changes(base: str) -> tuple[list[str], str]:
@@ -106,16 +119,6 @@ def _check_static_invariants(changed_files: list[str]) -> list[dict[str, str]]:
         }
       )
 
-  if Path("fractal-explorer-ui/dist").exists():
-    issues.append(
-      {
-        "severity": "high",
-        "file": "fractal-explorer-ui/dist",
-        "title": "Leftover release build directory fractal-explorer-ui/dist/ exists",
-        "recommendation": "Remove fractal-explorer-ui/dist/ (or run make clean) per release artifact hygiene.",
-      }
-    )
-
   for rel_path in changed_files:
     path = Path(rel_path)
     if path.exists() and path.name.lower() == "mod.rs":
@@ -131,7 +134,7 @@ def _check_static_invariants(changed_files: list[str]) -> list[dict[str, str]]:
   return issues
 
 
-def _write_report(report: dict[str, object]) -> None:
+def _write_report(report: Mapping[str, object]) -> None:
   sys.stdout.write(f"{json.dumps(report, indent=2)}\n")
   sys.stdout.flush()
 
@@ -166,16 +169,21 @@ def _build_prompt(lens_title: str, lens_focus: str, context: _ReviewContext) -> 
   )
 
 
-async def _run_review() -> None:
-  raw_args = _RUNTIME.get("args")
-  args_dict = raw_args if isinstance(raw_args, dict) else {}
-  base_ref = str(args_dict.get("base") or "").strip() or "HEAD"
-  scope_note = str(args_dict.get("scope_note") or "").strip()
+async def run_review(runtime: Mapping[str, object]) -> None:
+  """Run the parallel fresh-context review workflow using host primitives from runtime."""
+  log = cast("_LogFn", runtime["log"])
+  phase = cast("_PhaseFn", runtime["phase"])
+  agent = cast("_AgentFn", runtime["agent"])
+  parallel = cast("_ParallelFn", runtime["parallel"])
 
-  _phase("Collect Diff & Static Checks")
+  raw_args = runtime.get("args")
+  base_ref = _read_string_arg(raw_args, "base", default="HEAD")
+  scope_note = _read_string_arg(raw_args, "scope_note")
+
+  phase("Collect Diff & Static Checks")
   changed_files, diff_text = _collect_changes(base_ref)
   static_issues = _check_static_invariants(changed_files)
-  _log(f"Base={base_ref}, touched_files={len(changed_files)}, diff_chars={len(diff_text)}, static_issues={len(static_issues)}")
+  log(f"Base={base_ref}, touched_files={len(changed_files)}, diff_chars={len(diff_text)}, static_issues={len(static_issues)}")
 
   if not changed_files:
     status = "action_required" if static_issues else "clean"
@@ -196,7 +204,7 @@ async def _run_review() -> None:
     diff_text=diff_text,
     scope_note=scope_note,
   )
-  lenses = [
+  lenses: list[tuple[str, str]] = [
     (
       "Systems & Lifecycle Reviewer",
       "Focus strictly on **Lens 1 (Systems, Concurrency, Math, & Lifecycle Races)** and the Classification Contract.",
@@ -211,29 +219,35 @@ async def _run_review() -> None:
     ),
   ]
 
-  _phase("Parallel Fresh-Context Reviews")
-  results = await _parallel(
-    lenses,
-    lambda item: _agent(
+  def _spawn_lens(item: tuple[str, str]) -> Awaitable[Mapping[str, object]]:
+    return agent(
       _build_prompt(item[0], item[1], context),
       schema=FINDING_SCHEMA,
       role=item[0],
       type_name="research",
-    ),
-  )
+    )
 
-  _phase("Aggregate Findings")
+  phase("Parallel Fresh-Context Reviews")
+  results = await parallel(lenses, _spawn_lens)
+
+  phase("Aggregate Findings")
   seen_keys: set[tuple[str, str]] = set()
   auto_fix: list[dict[str, object]] = []
   needs_decision: list[dict[str, object]] = []
 
   for lens_info, res in zip(lenses, results, strict=True):
-    for finding in res.get("findings", []):
+    raw_findings = res.get("findings")
+    if not isinstance(raw_findings, list):
+      continue
+    for raw_finding in cast("list[object]", raw_findings):
+      if not isinstance(raw_finding, Mapping):
+        continue
+      finding = cast("Mapping[str, object]", raw_finding)
       finding_key = (str(finding.get("file", "")), str(finding.get("title", "")).lower())
       if finding_key in seen_keys:
         continue
       seen_keys.add(finding_key)
-      enriched = {"reviewer": lens_info[0], **finding}
+      enriched: dict[str, object] = {"reviewer": lens_info[0], **finding}
       if finding.get("disposition") == "needs_decision":
         needs_decision.append(enriched)
       else:
@@ -243,7 +257,7 @@ async def _run_review() -> None:
   needs_decision.sort(key=lambda item: SEVERITY_RANK.get(str(item.get("severity", "low")), 3))
 
   status = "clean" if not (static_issues or auto_fix or needs_decision) else "action_required"
-  _log(f"Review complete: status={status}, auto_fix={len(auto_fix)}, needs_decision={len(needs_decision)}")
+  log(f"Review complete: status={status}, auto_fix={len(auto_fix)}, needs_decision={len(needs_decision)}")
 
   _write_report(
     {
@@ -254,6 +268,3 @@ async def _run_review() -> None:
       "needs_decision": needs_decision,
     }
   )
-
-
-await _run_review()  # noqa: F704, PLE1142

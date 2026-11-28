@@ -5,27 +5,25 @@ MAKEFLAGS += --no-builtin-rules
 # Clear suffixes
 .SUFFIXES:
 
-# --- Helper functions ---
-
-# Return a list of subdirectories in $1 (removes trailing slashes)
-list_subdirs = $(patsubst %/,%,$(wildcard $1/*/))
-
-# Return all files matching $2 in $1 and all subdirectories
-_find_files = $(wildcard $1/$2) $(foreach d,$(call list_subdirs,$1),$(call _find_files,$d,$2))
-
-# Return all files matching $2 in $1 and all subdirectories (removes leading and trailing whitespace)
-find_files = $(strip $(call _find_files,$1,$2))
-
 # --- Files and Directories ---
+
+## General
+
+UI_ROOT_DIR := fractal-explorer-ui
+LINTERS_ROOT_DIR := tools/linters
 
 ## node.js - npm
 
 NODE_MODULES_DIR := node_modules
 NODE_MANIFEST_FILES := \
+	$(UI_ROOT_DIR)/package.json \
 	package-lock.json \
 	package.json \
 
-TSCONFIG_FILE := tsconfig.base.json
+UI_TSCONFIG_FILE := $(UI_ROOT_DIR)/tsconfig.json
+UI_NODE_TSCONFIG_FILE := $(UI_ROOT_DIR)/tsconfig.node.json
+LINTERS_TSCONFIG_FILE := $(LINTERS_ROOT_DIR)/tsconfig.json
+ALL_TSCONFIG_FILES := $(UI_TSCONFIG_FILE) $(UI_NODE_TSCONFIG_FILE) $(LINTERS_TSCONFIG_FILE)
 
 NODE_DEPENDENCIES_SENTINEL := $(NODE_MODULES_DIR)/.make.dependencies-installed
 
@@ -50,51 +48,6 @@ VENV_REQUIREMENTS_DEV_FILE := requirements-dev.txt
 VENV_PIP_SENTINEL := $(VENV_DIR)/.make.pip-updated
 VENV_REQUIREMENTS_SENTINEL := $(VENV_DIR)/.make.requirements-dev-installed
 
-## fractal_explorer
-
-SERVER_ROOT_DIR := fractal_explorer
-SERVER_SRC_DIR := $(SERVER_ROOT_DIR)/src
-SERVER_TARGET_DIR := target
-
-SERVER_DEBUG_BINARY_FILE := $(SERVER_TARGET_DIR)/debug/fractal_explorer$(EXE_EXT)
-SERVER_RELEASE_BINARY_FILE := $(SERVER_TARGET_DIR)/release/fractal_explorer$(EXE_EXT)
-
-SERVER_SRC_FILES := $(call find_files,$(SERVER_SRC_DIR),*)
-
-SERVER_CARGO_MANIFEST_FILES := \
-	Cargo.lock \
-	Cargo.toml \
-	$(SERVER_ROOT_DIR)/Cargo.toml \
-
-## fractal-explorer-ui
-
-UI_ROOT_DIR := fractal-explorer-ui
-UI_NODE_MODULES_DIR := $(UI_ROOT_DIR)/node_modules
-
-UI_TSCONFIG_FILE := $(UI_ROOT_DIR)/tsconfig.json
-UI_NODE_TSCONFIG_FILE := $(UI_ROOT_DIR)/tsconfig.node.json
-UI_BUILD_CONFIG_FILES := \
-	$(UI_ROOT_DIR)/vite.config.ts \
-	$(TSCONFIG_FILE) \
-	$(UI_TSCONFIG_FILE) \
-	$(UI_NODE_TSCONFIG_FILE) \
-
-UI_SRC_DIR := $(UI_ROOT_DIR)/src
-UI_SRC_FILES := \
-	$(UI_ROOT_DIR)/index.html \
-	$(call find_files,$(UI_SRC_DIR),*) \
-
-UI_DIST_DIR := $(UI_ROOT_DIR)/dist
-UI_DIST_INDEX_FILE := $(UI_DIST_DIR)/index.html
-
-## tools/linters
-
-LINTERS_ROOT_DIR := tools/linters
-LINTERS_TSCONFIG_FILE := $(LINTERS_ROOT_DIR)/tsconfig.json
-LINTERS_SRC_FILES := $(call find_files,$(LINTERS_ROOT_DIR),*.ts)
-LINTERS_DIST_DIR := $(LINTERS_ROOT_DIR)/dist
-LINTERS_BUILD_SENTINEL := $(LINTERS_DIST_DIR)/.make.linters-built
-
 # --- Commands and Flags ---
 
 ## General
@@ -111,6 +64,14 @@ NODE := node
 NPX := npx
 TSC := $(NPX) tsc
 VITE := $(NPX) vite
+
+# Enable type stripping automatically on Node < 22.18; native unflagged support is built into Node >= 22.18 / 24 LTS.
+NODE_STRIP_TYPES_FLAGS := $(shell $(NODE) -e \
+	"const [major,minor]=process.versions.node.split('.').map(Number); \
+	if(major<22||(major===22&&minor<18))process.stdout.write('--experimental-strip-types --no-warnings=ExperimentalWarning')")
+ifneq ($(NODE_STRIP_TYPES_FLAGS),)
+  export NODE_OPTIONS := $(strip $(NODE_OPTIONS) $(NODE_STRIP_TYPES_FLAGS))
+endif
 
 ## Rust
 
@@ -148,6 +109,7 @@ STYLELINT_VERBOSE_FLAG := --formatter verbose
 
 .PHONY: \
 	help \
+	install \
 	clean \
 	clean-all \
 
@@ -160,72 +122,63 @@ help:
 	@echo "  Shell: $(SHELL)"
 	@echo ""
 	@echo "General:"
-	@echo "  clean                  - Remove build artifacts"
+	@echo "  install                - Install locked Node.js and Python dev dependencies"
+	@echo "  clean                  - Remove Rust, UI, and TypeScript build artifacts"
 	@echo "  clean-all              - Remove build artifacts and dependencies (node_modules, .venv)"
 	@echo ""
-	@echo "Server (Rust):"
-	@echo "  run-server-release     - Run server in release mode"
-	@echo "  run-server-dev         - Run server with HMR"
+	@echo "Server (Rust & UI):"
+	@echo "  run-server-release     - Build embedded release binary and launch in browser"
+	@echo "  run-server-dev         - Run debug server alongside Vite HMR dev server"
+	@echo "  build-server-release   - Build production UI bundle and embedded release binary"
+	@echo "  build-server-dev       - Build debug Rust server binary"
 	@echo ""
 	@echo "Checks & Linting:"
 	@echo "  check                  - Run all checks (spelling, format, types, lint, tests)"
 	@echo "  fix                    - Auto-fix formatting and linting issues"
 
+install: $(NODE_DEPENDENCIES_SENTINEL) $(VENV_REQUIREMENTS_SENTINEL)
+
 clean-all: clean
 	$(RM) $(VENV_DIR)
 	$(RM) $(NODE_MODULES_DIR)
-	$(RM) $(UI_NODE_MODULES_DIR)
+	$(RM) $(UI_ROOT_DIR)/node_modules
 
 clean:
-	cargo clean
-	$(TSC) -b $(UI_TSCONFIG_FILE) $(UI_NODE_TSCONFIG_FILE) $(LINTERS_TSCONFIG_FILE) --clean
-	$(RM) $(UI_DIST_DIR)
-	$(RM) $(LINTERS_DIST_DIR)
+	$(CARGO) clean
+	$(RM) $(patsubst %.json,%.tsbuildinfo,$(ALL_TSCONFIG_FILES))
 
-## Server
+## Server & UI
 
 .PHONY: \
 	run-server-release \
 	run-server-dev \
 	build-server-release \
 	build-server-dev \
+	build-ui \
 
-run-server-release: $(SERVER_RELEASE_BINARY_FILE) $(VENV_REQUIREMENTS_SENTINEL)
-	$(VENV_PYTHON) -m tools.launcher.release
+run-server-release: build-server-release
+	$(SYSTEM_PYTHON) -m tools.launcher.release
 
-run-server-dev: $(SERVER_DEBUG_BINARY_FILE) $(VENV_REQUIREMENTS_SENTINEL)
-	$(VENV_PYTHON) -m tools.launcher.dev
+run-server-dev: build-server-dev $(NODE_DEPENDENCIES_SENTINEL)
+	$(SYSTEM_PYTHON) -m tools.launcher.dev
 
-build-server-release: $(SERVER_RELEASE_BINARY_FILE)
+build-server-release: build-ui
+	$(CARGO_BUILD) --release --features embed-assets
 
-build-server-dev: $(SERVER_DEBUG_BINARY_FILE)
-
-$(SERVER_RELEASE_BINARY_FILE): $(UI_DIST_INDEX_FILE) $(SERVER_SRC_FILES) $(SERVER_CARGO_MANIFEST_FILES)
-	$(CARGO_BUILD) --release
-
-# Do not depend on the UI_DIST_INDEX_FILE in debug mode; instead, depend on vite to serve the files with HMR.
-$(SERVER_DEBUG_BINARY_FILE): $(SERVER_SRC_FILES) $(SERVER_CARGO_MANIFEST_FILES)
+build-server-dev:
 	$(CARGO_BUILD)
 
-## UI
-
-$(UI_DIST_INDEX_FILE): $(NODE_DEPENDENCIES_SENTINEL) $(UI_SRC_FILES) $(UI_BUILD_CONFIG_FILES)
-	$(TSC) -b $(UI_TSCONFIG_FILE)
+build-ui: $(NODE_DEPENDENCIES_SENTINEL)
+	$(TSC) -b $(UI_TSCONFIG_FILE) $(UI_NODE_TSCONFIG_FILE)
 	$(VITE) build $(UI_ROOT_DIR)
 
-## Development
+## Development Dependencies
 
 ### Node modules
 
 $(NODE_DEPENDENCIES_SENTINEL): $(NODE_MANIFEST_FILES)
 	$(NPM_INSTALL)
 	$(TOUCH) $(NODE_DEPENDENCIES_SENTINEL)
-
-### Custom TypeScript linters
-
-$(LINTERS_BUILD_SENTINEL): $(NODE_DEPENDENCIES_SENTINEL) $(TSCONFIG_FILE) $(LINTERS_TSCONFIG_FILE) $(LINTERS_SRC_FILES)
-	$(TSC) -b $(LINTERS_TSCONFIG_FILE)
-	$(TOUCH) $(LINTERS_BUILD_SENTINEL)
 
 ### Python venv
 
@@ -240,7 +193,7 @@ $(VENV_PIP_SENTINEL): $(VENV_PYTHON)
 $(VENV_PYTHON):
 	$(SYSTEM_PYTHON) -m venv $(VENV_DIR)
 
-### Checks and Fixes
+## Checks and Fixes
 
 .PHONY: \
 	check \
@@ -327,10 +280,11 @@ fix-format-toml: $(VENV_REQUIREMENTS_SENTINEL)
 # Types
 
 check-types-python: $(VENV_REQUIREMENTS_SENTINEL)
-	$(BASEDPYRIGHT) . $(VERBOSE_FLAG)
+	$(BASEDPYRIGHT) $(VERBOSE_FLAG)
+	$(BASEDPYRIGHT) -p .agents $(VERBOSE_FLAG)
 
-check-types-ts: $(LINTERS_BUILD_SENTINEL)
-	$(TSC) -b $(UI_TSCONFIG_FILE) $(UI_NODE_TSCONFIG_FILE) $(VERBOSE_FLAG)
+check-types-ts: $(NODE_DEPENDENCIES_SENTINEL)
+	$(TSC) -b $(ALL_TSCONFIG_FILES) $(VERBOSE_FLAG)
 
 # Lint
 
@@ -340,13 +294,13 @@ check-lint-css: $(NODE_DEPENDENCIES_SENTINEL)
 fix-lint-css: $(NODE_DEPENDENCIES_SENTINEL)
 	$(STYLELINT) "**/*.css" --fix --ignore-path .gitignore $(STYLELINT_VERBOSE_FLAG)
 
-check-lint-html: $(LINTERS_BUILD_SENTINEL)
+check-lint-html: $(NODE_DEPENDENCIES_SENTINEL)
 	$(HTML_VALIDATE) . --max-warnings 0
 
-check-lint-ts: $(LINTERS_BUILD_SENTINEL)
+check-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 	$(OXLINT) .
 
-fix-lint-ts: $(LINTERS_BUILD_SENTINEL)
+fix-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 	$(OXLINT) . --fix
 
 check-lint-markdown: $(VENV_REQUIREMENTS_SENTINEL)
@@ -362,18 +316,18 @@ fix-lint-python: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUFF_CHECK) . --fix $(VERBOSE_FLAG)
 
 check-lint-rust:
-	$(CLIPPY) -- -D warnings
+	$(CLIPPY) --all-targets -- -D warnings
 
 fix-lint-rust:
-	$(CLIPPY) --fix --allow-dirty --allow-staged
+	$(CLIPPY) --fix --all-targets --allow-dirty --allow-staged
 
 check-lint-toml: $(VENV_REQUIREMENTS_SENTINEL)
 	$(TOMBI_LINT) --error-on-warnings $(VERBOSE_FLAG)
 
 # Tests
 
-check-test-linters: $(LINTERS_BUILD_SENTINEL)
-	$(NODE) --test "$(LINTERS_DIST_DIR)/**/*.test.js"
+check-test-linters: $(NODE_DEPENDENCIES_SENTINEL)
+	$(NODE) --test "$(LINTERS_ROOT_DIR)/**/*.test.ts"
 
 check-test-rs:
 	$(CARGO_TEST)

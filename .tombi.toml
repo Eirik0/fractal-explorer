@@ -3,7 +3,6 @@ include = ["**/*.toml"]
 exclude = [
   "**/.venv/**",
   "**/__pycache__/**",
-  "**/dist/**",
   "**/node_modules/**",
   "**/target/**",
 ]

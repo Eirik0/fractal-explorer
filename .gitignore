@@ -4,8 +4,7 @@
 # Python bytecode-compiled
 __pycache__/
 
-# Typescript build output
-dist/
+# TypeScript incremental build info
 *.tsbuildinfo
 
 # Node.js dependencies

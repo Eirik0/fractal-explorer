@@ -18,7 +18,7 @@
     },
     {
       "languageId": "makefile",
-      "dictionaries": ["makefile", "python", "npm"]
+      "dictionaries": ["makefile", "npm", "python", "typescript"]
     },
     {
       "languageId": "markdown,plaintext",
@@ -44,9 +44,22 @@
       /* cSpell:disable */
       "words": ["codegen", "docstrings", "ipynb"]
       /* cSpell:enable */
+    },
+    {
+      "languageId": "yaml",
+      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript"],
+      /* cSpell:disable */
+      "words": ["clippy"]
+      /* cSpell:enable */
     }
   ],
   "overrides": [
+    {
+      "filename": ".github/**/*.yaml",
+      /* cSpell:disable */
+      "words": ["dtolnay", "swatinem"]
+      /* cSpell:enable */
+    },
     {
       "filename": ".htmlvalidate.json",
       /* cSpell:disable */
@@ -83,6 +96,7 @@
     "oxlint",
     "oxlintrc",
     "pycache",
+    "pyrightconfig",
     "rumdl",
     "subsample",
     "subsampling",

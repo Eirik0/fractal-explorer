@@ -70,10 +70,11 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 `; if ($LastExitCode -eq 0) { ... }` rather than `&&`):
 
 - **Auto-format & auto-fix:** `make fix` (`oxfmt`, `ruff`, `cargo +nightly fmt`, `tombi`, `stylelint`, `oxlint`, `rumdl`, and
-  `cargo clippy --fix`).
-- **Full verification gate (mandatory before finishing any task):** `make check` (runs `cspell`, all formatters,
-  `basedpyright`, `tsc`, `stylelint`, `html-validate`, `oxlint`, `rumdl`, `ruff`, `cargo clippy -- -D warnings`, `tombi lint`,
-  `cargo test`, and `node --test` for custom linters).
+  `cargo clippy --fix --all-targets`).
+- **Full verification gate (mandatory before finishing any task):** `make check` (auto-bootstraps `npm install` + `.venv`
+  tooling as needed, then runs `cspell`, all formatters, `basedpyright`, `tsc`, `stylelint`, `html-validate`, `oxlint`,
+  `rumdl`, `ruff`, `cargo clippy --all-targets -- -D warnings`, `tombi lint`, `cargo test`, and `node --test`). Run
+  `make install` to pre-install dev dependencies explicitly.
 - **Targeted fast checks during iteration:**
   - Rust: `make check-format-rust`, `make check-lint-rust`, `make check-test-rs`
   - UI & Linters: `make check-format-oxfmt`, `make check-types-ts`, `make check-lint-ts`, `make check-lint-css`,
@@ -81,18 +82,17 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
   - Python / Docs / Config: `make check-types-python`, `make check-lint-python`, `make check-spelling`,
     `make check-lint-markdown`, `make check-lint-toml`
 - **Building vs. running the app:**
-  - Non-interactive build verification: `make build-server-dev` or `make build-server-release`.
+  - Non-interactive build verification: `make build-server-dev` (pure Rust) or `make build-server-release` (Vite build into
+    `target/ui-dist/` followed by `cargo build --release --features embed-assets`). Default Cargo builds omit `rust-embed`, so
+    pure-Rust checks never depend on Node.js or embed stale UI assets.
   - Interactive launchers (`make run-server-dev`, `make run-server-release`) spawn server processes and open a browser window,
     blocking until `SIGINT`—never run them as synchronous test commands expecting exit.
-  - **Release artifact hygiene:** `make build-server-release` (or `npx vite build`) generates `fractal-explorer-ui/dist/`,
-    whereas debug builds omit it (`#[cfg_attr(debug_assertions, allow_missing = true)]`). Always remove
-    `fractal-explorer-ui/dist/` (or run `make clean`) after standalone release/UI builds.
 
 ### Automated Review Loop & Context Discipline
 
 - **Mandatory fresh-context review gate (`.agents/skills/review-loop/`):** Before reporting completion or committing any
   multi-file or non-trivial code change (skipping pure Q&A and trivial 1–2 line edits), first pass `make check`, then run the
-  `review-loop` skill (`run_workflow` on `.agents/skills/review-loop/scripts/review_loop.py`). Auto-apply unambiguous
+  `review-loop` skill (`run_workflow` invoking `review_loop.run_review(globals())` per `SKILL.md`). Auto-apply unambiguous
   `auto_fix` bugs, races, dead code, comment bloat, and visibility cleanups (up to 2 rounds), and present genuine design/UX
   trade-offs (`needs_decision`) to the user via `ask_question` with `(Recommended)` first.
 - **Context-window protection:** Offload broad codebase exploration and post-implementation audits to `research` subagents or
@@ -147,13 +147,16 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
   strings (`"0"`, `"1"`, ...). Update TypeScript types, Rust `#[serde(...)]` attributes, and `api.rs` unit tests in lockstep
   (see `.agents/skills/wire-protocol-and-fractals/`).
 
-### Tooling (`tools/`)
+### Tooling & CI (`tools/`, `.github/`)
 
-- **`tools/linters/`:** Standalone TypeScript project (`tsconfig.json`, `NodeNext` with `.ts` import rewriting) compiled via
-  `tsc -b` to gitignored `tools/linters/dist/`. Implements custom `oxlint` AST rules (`project/*`) and `html-validate` rules
+- **`tools/linters/`:** Zero-build TypeScript project (`tsconfig.json`, `NodeNext`, `noEmit: true`, `erasableSyntaxOnly: true`)
+  loaded directly as native `.ts` plugins on Node `>=22.18` / `24 LTS`. Implements custom `oxlint` AST rules (`project/*`,
+  scoped in `.oxlintrc.json` to `fractal-explorer-ui/**` and `*.config.*` so linters never self-host) and `html-validate` rules
   (`strict-html/*`), tested via `node:test` (`make check-test-linters`; see `.agents/skills/custom-linter-rules/`).
 - **`tools/launcher/`:** Standard-library-only Python 3.11+ supervisors (`dev.py`, `release.py`) managing server/Vite lifecycle
   and browser launch.
+- **`.github/`:** GitHub Actions CI (`workflows/ci.yaml` + `actions/check-dependencies-changed/action.yaml`) staging format,
+  lint, typecheck, OS-matrix tests, and embedded release builds; keep job `pathspec`s aligned when adding new config files.
 
 ---
 
@@ -222,9 +225,9 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 
 ### Python, TOML, & Markdown
 
-- **Python (`tools/launcher/`, `.ruff.toml`):** Python 3.11+ standard-library-only, `basedpyright` `strict`, docstrings on all
-  modules/classes/functions (`D`), full type annotations (`ANN`), `logging`/`sys.stdout.write` over `print()` (`T20`), and
-  `pathlib` over `os.path` (`PTH`).
+- **Python (`tools/launcher/`, `.agents/`, `.ruff.toml`, `pyrightconfig.json`):** Python 3.11+ standard-library-only,
+  `basedpyright` `strict`, docstrings on all public modules/classes/functions (`D`), full type annotations (`ANN`),
+  `logging`/`sys.stdout.write` over `print()` (`T20`), and `pathlib` over `os.path` (`PTH`).
 - **TOML (`.tombi.toml`):** Schema-validated and key-ordered via `tombi format` and `tombi lint --error-on-warnings`.
 - **Markdown (`.rumdl.toml`):** Single `#` top-level heading (`MD041`), explicit language tags on fenced code blocks (`MD040`),
   and `<= 127` characters per line (`MD013`).

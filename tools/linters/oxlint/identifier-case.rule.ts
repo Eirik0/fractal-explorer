@@ -19,31 +19,15 @@ import {
   isUpperCase,
 } from "./ast.utils.ts";
 
-export interface IdentifierCaseOptions {
-  readonly allowObjectLiteralPascalCase?: boolean | undefined;
-}
-
-export const identifierCaseRule: OxlintRule<readonly [IdentifierCaseOptions?]> = {
+export const identifierCaseRule: OxlintRule = {
   meta: {
     type: "suggestion",
     docs: {
       description: "Enforce repository identifier casing conventions across declarations, parameters, and members.",
     },
-    schema: [
-      {
-        type: "object",
-        properties: {
-          allowObjectLiteralPascalCase: {
-            type: "boolean",
-          },
-        },
-        additionalProperties: false,
-      },
-    ],
+    schema: [],
   },
   create(context) {
-    const allowObjectLiteralPascalCase = context.options[0]?.allowObjectLiteralPascalCase === true;
-
     function checkTypeLike(node: NamedDeclarationNode): void {
       if (!node.id) return;
       if (!isPascalCase(node.id.name)) {
@@ -102,10 +86,6 @@ export const identifierCaseRule: OxlintRule<readonly [IdentifierCaseOptions?]> =
             message: `Static readonly property '${rawName}' must use UPPER_CASE.`,
           });
         }
-        return;
-      }
-
-      if (allowObjectLiteralPascalCase && node.type === "Property" && isPascalCase(stripped)) {
         return;
       }
 

@@ -1,26 +1,33 @@
+#[cfg(any(feature = "embed-assets", test))]
 use std::ffi::OsStr;
+#[cfg(any(feature = "embed-assets", test))]
 use std::path::Path;
 
-use axum::http::{StatusCode, Uri, header};
+#[cfg(feature = "embed-assets")]
+use axum::http::header;
+use axum::http::{StatusCode, Uri};
 use axum::response::IntoResponse;
+#[cfg(feature = "embed-assets")]
 use rust_embed::RustEmbed;
 
+#[cfg(feature = "embed-assets")]
 #[derive(RustEmbed)]
-#[folder = "../fractal-explorer-ui/dist/"]
-// Allow this to be missing when running in debug mode
-#[cfg_attr(debug_assertions, allow_missing = true)]
+#[folder = "../target/ui-dist/"]
 struct Assets;
 
 pub async fn static_handler(uri: Uri) -> impl IntoResponse {
   let path = uri.path().trim_start_matches('/');
   let path = if path.is_empty() { "index.html" } else { path };
 
-  match Assets::get(path) {
-    Some(content) => ([(header::CONTENT_TYPE, mime_type(path))], content.data.into_owned()).into_response(),
-    None => (StatusCode::NOT_FOUND, format!("File '{path}' not found")).into_response(),
+  #[cfg(feature = "embed-assets")]
+  if let Some(content) = Assets::get(path) {
+    return ([(header::CONTENT_TYPE, mime_type(path))], content.data).into_response();
   }
+
+  (StatusCode::NOT_FOUND, format!("File '{path}' not found")).into_response()
 }
 
+#[cfg(any(feature = "embed-assets", test))]
 fn mime_type(path: &str) -> &'static str {
   let Some(extension) = Path::new(path).extension().and_then(OsStr::to_str) else {
     return "application/octet-stream";
