@@ -19,7 +19,7 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
 ## Prerequisites
 
 - **Rust:** Stable toolchain plus `nightly` `rustfmt` (`rustup toolchain install nightly --component rustfmt`)
-- **Node.js (>= 22.18 / 24 LTS) & npm:** For Vite UI bundling and native TypeScript frontend/HTML/CSS/spelling linters
+- **Node.js (>= 22.18 / 26 LTS) & npm:** For Vite UI bundling and native TypeScript frontend/HTML/CSS/spelling linters
 - **Python 3.11+:** For process launchers and Python/TOML/Markdown tooling (`.venv` is created automatically by `make`)
 - **GNU Make:** Entry point for building, running, formatting, and verification
 

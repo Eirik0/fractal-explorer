@@ -65,7 +65,7 @@ NPX := npx
 TSC := $(NPX) tsc
 VITE := $(NPX) vite
 
-# Enable type stripping automatically on Node < 22.18; native unflagged support is built into Node >= 22.18 / 24 LTS.
+# Enable type stripping automatically on Node < 22.18; native unflagged support is built into Node >= 22.18 / 26 LTS.
 NODE_STRIP_TYPES_FLAGS := $(shell $(NODE) -e \
 	"const [major,minor]=process.versions.node.split('.').map(Number); \
 	if(major<22||(major===22&&minor<18))process.stdout.write('--experimental-strip-types --no-warnings=ExperimentalWarning')")

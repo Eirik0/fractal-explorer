@@ -150,7 +150,7 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 ### Tooling & CI (`tools/`, `.github/`)
 
 - **`tools/linters/`:** Zero-build TypeScript project (`tsconfig.json`, `NodeNext`, `noEmit: true`, `erasableSyntaxOnly: true`)
-  loaded directly as native `.ts` plugins on Node `>=22.18` / `24 LTS`. Implements custom `oxlint` AST rules (`project/*`,
+  loaded directly as native `.ts` plugins on Node `>=22.18` / `26 LTS`. Implements custom `oxlint` AST rules (`project/*`,
   scoped in `.oxlintrc.json` to `fractal-explorer-ui/**` and `*.config.*` so linters never self-host) and `html-validate` rules
   (`strict-html/*`), tested via `node:test` (`make check-test-linters`; see `.agents/skills/custom-linter-rules/`).
 - **`tools/launcher/`:** Standard-library-only Python 3.11+ supervisors (`dev.py`, `release.py`) managing server/Vite lifecycle

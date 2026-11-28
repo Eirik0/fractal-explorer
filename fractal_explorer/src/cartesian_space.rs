@@ -65,11 +65,11 @@ impl CartesianSpace {
     space
   }
 
-  pub fn transform_x(&self, image_x: f64) -> f64 {
+  pub const fn transform_x(&self, image_x: f64) -> f64 {
     image_x.mul_add(self.scale_inv, self.bounds.origin.x)
   }
 
-  pub fn transform_y(&self, image_y: f64) -> f64 {
+  pub const fn transform_y(&self, image_y: f64) -> f64 {
     image_y.mul_add(self.scale_inv, self.bounds.origin.y)
   }
 
@@ -99,7 +99,7 @@ impl CartesianSpace {
   }
 
   /// Moves the Cartesian viewport by the given offset in pixels.
-  pub fn translate(&mut self, offset: Point<f64>) {
+  pub const fn translate(&mut self, offset: Point<f64>) {
     self.bounds.origin.x = offset.x.mul_add(self.scale_inv, self.bounds.origin.x);
     self.bounds.origin.y = offset.y.mul_add(self.scale_inv, self.bounds.origin.y);
   }

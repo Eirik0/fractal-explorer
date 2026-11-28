@@ -115,7 +115,7 @@ mod tests {
   #[test]
   fn test_palette_empty_and_zero_steps_fallback() {
     let empty_palette = Palette::new(&[]);
-    assert!(empty_palette.steps().is_empty());
+    assert_eq!(empty_palette.steps(), []);
     assert_eq!(empty_palette.get_color(0, 100), Rgb::new(255, 255, 255));
     assert_eq!(empty_palette.get_color(100, 100), Rgb::new(0, 0, 0));
 

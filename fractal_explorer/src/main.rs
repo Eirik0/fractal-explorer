@@ -139,8 +139,9 @@ async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppS
     let image = app_state.renderer.image();
     let buffer = image.buffer();
     let mut frame_data = vec![0u8; buffer.len() * 4];
-    for (pixel, dst) in buffer.iter().zip(frame_data.chunks_exact_mut(4)) {
-      dst.copy_from_slice(&pixel.load(Ordering::Relaxed).to_le_bytes());
+    let (chunks, _) = frame_data.as_chunks_mut::<4>();
+    for (pixel, dst) in buffer.iter().zip(chunks) {
+      *dst = pixel.load(Ordering::Relaxed).to_le_bytes();
     }
     if let Err(e) = sender.send(Message::Binary(frame_data.into())).await {
       eprintln!("Error sending message: {e}");
