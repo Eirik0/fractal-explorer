@@ -24,7 +24,7 @@
       "languageId": "markdown,plaintext",
       "dictionaries": ["css", "fonts", "html", "npm", "python", "rust", "rust-crates", "typescript"],
       /* cSpell:disable */
-      "words": ["clippy", "docstrings"]
+      "words": ["docstrings"]
       /* cSpell:enable */
     },
     {
@@ -47,13 +47,16 @@
     },
     {
       "languageId": "yaml",
-      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript"],
-      /* cSpell:disable */
-      "words": ["clippy"]
-      /* cSpell:enable */
+      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript"]
     }
   ],
   "overrides": [
+    {
+      "filename": ".clippy.toml",
+      /* cSpell:disable */
+      "words": ["cpufeatures"]
+      /* cSpell:enable */
+    },
     {
       "filename": ".github/**/*.yaml",
       /* cSpell:disable */
@@ -75,7 +78,7 @@
     {
       "filename": ".vscode/*.json",
       /* cSpell:disable */
-      "words": ["charliermarsh", "clippy", "detachhead", "dustypomerleau", "rvben"]
+      "words": ["charliermarsh", "detachhead", "dustypomerleau", "rvben"]
       /* cSpell:enable */
     },
     {
@@ -88,6 +91,7 @@
   /* cSpell:disable */
   "words": [
     "basedpyright",
+    "clippy",
     "eirik",
     "htmlvalidate",
     "htmlvalidateignore",

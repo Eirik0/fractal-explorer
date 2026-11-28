@@ -1,1 +1,7 @@
-allowed-duplicate-crates = ["windows-sys"]
+allowed-duplicate-crates = [
+  "block-buffer",
+  "cpufeatures",
+  "crypto-common",
+  "digest",
+  "syn",
+]

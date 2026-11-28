@@ -169,6 +169,15 @@ def _build_prompt(lens_title: str, lens_focus: str, context: _ReviewContext) -> 
   )
 
 
+def _build_review_context(changed_files: list[str], diff_text: str, scope_note: str) -> _ReviewContext:
+  return _ReviewContext(
+    rubric=Path(".agents/skills/review-loop/references/checklist.md").read_text(encoding="utf-8"),
+    changed_files=changed_files,
+    diff_text=diff_text,
+    scope_note=scope_note,
+  )
+
+
 async def run_review(runtime: Mapping[str, object]) -> None:
   """Run the parallel fresh-context review workflow using host primitives from runtime."""
   log = cast("_LogFn", runtime["log"])
@@ -198,12 +207,7 @@ async def run_review(runtime: Mapping[str, object]) -> None:
     )
     return
 
-  context = _ReviewContext(
-    rubric=Path(".agents/skills/review-loop/references/checklist.md").read_text(encoding="utf-8"),
-    changed_files=changed_files,
-    diff_text=diff_text,
-    scope_note=scope_note,
-  )
+  context = _build_review_context(changed_files, diff_text, scope_note)
   lenses: list[tuple[str, str]] = [
     (
       "Systems & Lifecycle Reviewer",
