@@ -67,6 +67,6 @@ make run-server-dev
 - `fractal_explorer/` — Rust backend (`axum` HTTP/WebSocket server, binary `frame_encoder`, `CartesianSpace`, `fractals`,
   `Palette`, `SafeImage`, `ThreadWorker`, and progressive `Renderer`).
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary `decodeFrame`, `OverlayRenderer`,
-  `Viewport`, `MouseController`, and tabbed settings UI).
+  `Viewport`, `mouse.controller.ts`, and tabbed settings UI).
 - `tools/launcher/` — Standard-library Python supervisors for `dev` and `release` server lifecycle management.
 - `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.

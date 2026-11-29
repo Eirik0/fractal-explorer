@@ -6,6 +6,8 @@ import { createButton, createDiv, createSelectRow, createSliderSettingRows } fro
 
 const LABEL_MANDELBROT = "Mandelbrot";
 const LABEL_JULIA = "Julia";
+const DEFAULT_JULIA_CX = -0.8;
+const DEFAULT_JULIA_CY = 0.156;
 const JULIA_PARAM_BOUNDS: readonly [number, number, number] = [-2, 2, 0.001];
 
 const FRACTAL_OPTIONS: [Fractal.FractalType, string][] = [
@@ -13,100 +15,74 @@ const FRACTAL_OPTIONS: [Fractal.FractalType, string][] = [
   [Fractal.JULIA, LABEL_JULIA],
 ];
 
-export class FractalSettings {
-  private readonly worker_: Worker;
-  private readonly fractalParams_: HTMLDivElement;
-
-  private fractal_: Fractal.FractalType;
-  private cx_ = -0.8;
-  private cy_ = 0.156;
-
-  constructor(worker: Worker, initialFractal: FractalDescriptor) {
-    this.worker_ = worker;
-    this.fractal_ = initialFractal.fractal;
-    if (initialFractal.fractal === Fractal.JULIA) {
-      this.cx_ = initialFractal.cx;
-      this.cy_ = initialFractal.cy;
+function buildFractalDescriptor(fractal: Fractal.FractalType, cx: number, cy: number): FractalDescriptor {
+  let descriptor: FractalDescriptor;
+  switch (fractal) {
+    case Fractal.MANDELBROT: {
+      descriptor = { fractal: Fractal.MANDELBROT };
+      break;
     }
-
-    const fractalSettings = document.querySelector<HTMLFieldSetElement>("#fractal-settings");
-    const viewSettings = document.querySelector<HTMLFieldSetElement>("#view-settings");
-
-    assert(fractalSettings && viewSettings, "Required fractal settings elements not found in the DOM");
-
-    this.fractalParams_ = createDiv("settings-group-body");
-    const selectRow = createSelectRow("Fractal:", FRACTAL_OPTIONS, this.fractal_, fractal => {
-      this.fractal_ = fractal;
-      this.handleFractalChange_();
-    });
-    fractalSettings.append(selectRow, this.fractalParams_);
-    this.buildFractalParams_();
-
-    const resetViewButton = createButton("Reset View", () => {
-      this.sendResetView_();
-    });
-    viewSettings.append(resetViewButton);
-  }
-
-  private handleFractalChange_(): void {
-    this.buildFractalParams_();
-    this.sendFractalSettings_();
-  }
-
-  private buildFractalParams_(): void {
-    this.fractalParams_.replaceChildren();
-
-    switch (this.fractal_) {
-      case Fractal.MANDELBROT: {
-        break;
-      }
-      case Fractal.JULIA: {
-        this.buildJuliaSettings_();
-        break;
-      }
+    case Fractal.JULIA: {
+      descriptor = { fractal: Fractal.JULIA, cx, cy };
+      break;
     }
   }
+  return descriptor;
+}
 
-  private buildJuliaSettings_(): void {
-    const cxRows = createSliderSettingRows("cx:", JULIA_PARAM_BOUNDS, this.cx_, value => {
-      this.cx_ = value;
-      this.sendFractalSettings_();
-    });
+export function mountFractalSettings(worker: Worker, initialFractal: FractalDescriptor): void {
+  const fractalSettings = document.querySelector<HTMLFieldSetElement>("#fractal-settings");
+  const viewSettings = document.querySelector<HTMLFieldSetElement>("#view-settings");
 
-    const cyRows = createSliderSettingRows("cy:", JULIA_PARAM_BOUNDS, this.cy_, value => {
-      this.cy_ = value;
-      this.sendFractalSettings_();
-    });
+  assert(fractalSettings && viewSettings, "Required fractal settings elements not found in the DOM");
 
-    this.fractalParams_.append(...cxRows, ...cyRows);
-  }
+  let fractal: Fractal.FractalType = initialFractal.fractal;
+  let cx = initialFractal.fractal === Fractal.JULIA ? initialFractal.cx : DEFAULT_JULIA_CX;
+  let cy = initialFractal.fractal === Fractal.JULIA ? initialFractal.cy : DEFAULT_JULIA_CY;
 
-  private sendFractalSettings_(): void {
-    let descriptor: FractalDescriptor;
-    switch (this.fractal_) {
-      case Fractal.MANDELBROT: {
-        descriptor = { fractal: Fractal.MANDELBROT };
-        break;
-      }
-      case Fractal.JULIA: {
-        descriptor = { fractal: Fractal.JULIA, cx: this.cx_, cy: this.cy_ };
-        break;
-      }
-    }
+  const fractalParams = createDiv("settings-group-body");
 
+  const sendFractalSettings = (): void => {
     const message: WorkerMessage = {
       type: Message.FRACTAL_SETTINGS,
-      ...descriptor,
+      ...buildFractalDescriptor(fractal, cx, cy),
     };
+    worker.postMessage(message);
+  };
 
-    this.worker_.postMessage(message);
-  }
+  const buildFractalParams = (): void => {
+    fractalParams.replaceChildren();
+    switch (fractal) {
+      case Fractal.MANDELBROT: {
+        break;
+      }
+      case Fractal.JULIA: {
+        const cxRows = createSliderSettingRows("cx:", JULIA_PARAM_BOUNDS, cx, value => {
+          cx = value;
+          sendFractalSettings();
+        });
+        const cyRows = createSliderSettingRows("cy:", JULIA_PARAM_BOUNDS, cy, value => {
+          cy = value;
+          sendFractalSettings();
+        });
+        fractalParams.append(...cxRows, ...cyRows);
+        break;
+      }
+    }
+  };
 
-  private sendResetView_(): void {
-    const message: WorkerMessage = {
-      type: Message.RESET_VIEW,
-    };
+  const selectRow = createSelectRow("Fractal:", FRACTAL_OPTIONS, fractal, nextFractal => {
+    fractal = nextFractal;
+    buildFractalParams();
+    sendFractalSettings();
+  });
+  fractalSettings.append(selectRow, fractalParams);
+  buildFractalParams();
 
-    this.worker_.postMessage(message);
-  }
+  viewSettings.append(
+    createButton("Reset View", () => {
+      const message: WorkerMessage = { type: Message.RESET_VIEW };
+      worker.postMessage(message);
+    }),
+  );
 }

@@ -75,8 +75,9 @@ four non-negotiable engineering laws:
   with `assert!(...)` / `.expect("lowercase reason")` / `unreachable!("reason")` in Rust and `assert(condition, "message")` in
   TS. Because the server binds strictly to `127.0.0.1` and talks exclusively to its embedded frontend (`serde_json` guarantees
   finite wire numbers):
-  - Normalize, clamp, and deduplicate user events **once** at the UI source (`Viewport`, `MouseController`, `ui.utils.ts`); on
-    the server, deduplicate only reachable cross-reconnect or precision-floor no-ops (`SetSize`, `Pan`, `Zoom`, `ResetView`).
+  - Normalize, clamp, and deduplicate user events **once** at the UI source (`Viewport`, `mouse.controller.ts`, `ui.utils.ts`);
+    on the server, deduplicate only reachable cross-reconnect or precision-floor no-ops (`SetSize`, `Pan`, `Zoom`,
+    `ResetView`).
   - Guard **only** reachable OS, browser, hardware, or `f64`-precision states (`0`-pixel minimized windows in `Viewport`,
     `thread_count` vs. `max_threads`, empty-`Palette` white fallback, fast wheel `deltaY`, and deep zoom-in `f64` mantissa
     precision exhaustion)—never speculative `.is_finite()` checks, `f64::MAX` zoom-out overflow, or anti-DoS upper caps.

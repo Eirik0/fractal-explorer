@@ -8,72 +8,60 @@ const DEFAULT_OPACITY = 40;
 const DEFAULT_BG_COLOR = "#1e1e1e";
 const DEFAULT_FG_COLOR = "#ffffff";
 
-export class GeneralSettings {
-  private readonly worker_: Worker;
-  private renderIndicator_ = true;
-  private splitIndicator_ = true;
+function mountPanelThemeSettings(container: HTMLFieldSetElement): void {
+  const opacityRows = createSliderSettingRows("Opacity:", [0, 100, 1], DEFAULT_OPACITY, value => {
+    document.documentElement.style.setProperty("--color-bg-opacity", `${value.toString()}%`);
+  });
 
-  constructor(worker: Worker, viewport: Viewport) {
-    this.worker_ = worker;
+  const bgColorRow = createColorSettingRow("Background:", DEFAULT_BG_COLOR, value => {
+    document.documentElement.style.setProperty("--color-bg-base", value);
+  });
 
-    const panelThemeSettings = document.querySelector<HTMLFieldSetElement>("#panel-theme-settings");
-    const displaySettings = document.querySelector<HTMLFieldSetElement>("#display-settings");
-    const overlaySettings = document.querySelector<HTMLFieldSetElement>("#overlay-settings");
+  const fgColorRow = createColorSettingRow("Text:", DEFAULT_FG_COLOR, value => {
+    document.documentElement.style.setProperty("--color-fg", value);
+  });
 
-    assert(
-      panelThemeSettings && displaySettings && overlaySettings,
-      "Required general settings elements not found in the DOM",
-    );
+  container.append(...opacityRows, bgColorRow, fgColorRow);
+}
 
-    this.mountPanelThemeSettings_(panelThemeSettings);
-    this.mountDisplaySettings_(displaySettings, viewport);
-    this.mountOverlaySettings_(overlaySettings);
-  }
+function mountOverlaySettings(container: HTMLFieldSetElement, worker: Worker): void {
+  let renderIndicator = true;
+  let splitIndicator = true;
 
-  private mountPanelThemeSettings_(container: HTMLFieldSetElement): void {
-    const opacityRows = createSliderSettingRows("Opacity:", [0, 100, 1], DEFAULT_OPACITY, value => {
-      document.documentElement.style.setProperty("--color-bg-opacity", `${value.toString()}%`);
-    });
-
-    const bgColorRow = createColorSettingRow("Background:", DEFAULT_BG_COLOR, value => {
-      document.documentElement.style.setProperty("--color-bg-base", value);
-    });
-
-    const fgColorRow = createColorSettingRow("Text:", DEFAULT_FG_COLOR, value => {
-      document.documentElement.style.setProperty("--color-fg", value);
-    });
-
-    container.append(...opacityRows, bgColorRow, fgColorRow);
-  }
-
-  private mountDisplaySettings_(container: HTMLFieldSetElement, viewport: Viewport): void {
-    const highDpiRow = createCheckboxSettingRow("HiDPI (Native Pixels):", viewport.isHighDpi_(), checked => {
-      viewport.setHighDpi_(checked);
-    });
-
-    container.append(highDpiRow);
-  }
-
-  private mountOverlaySettings_(container: HTMLFieldSetElement): void {
-    const renderIndicatorRow = createCheckboxSettingRow("Render Indicator:", this.renderIndicator_, checked => {
-      this.renderIndicator_ = checked;
-      this.sendIndicatorSettings_();
-    });
-
-    const splitIndicatorRow = createCheckboxSettingRow("Split Indicator:", this.splitIndicator_, checked => {
-      this.splitIndicator_ = checked;
-      this.sendIndicatorSettings_();
-    });
-
-    container.append(renderIndicatorRow, splitIndicatorRow);
-  }
-
-  private sendIndicatorSettings_(): void {
+  const sendIndicatorSettings = (): void => {
     const message: WorkerMessage = {
       type: Message.INDICATOR_SETTINGS,
-      renderIndicator: this.renderIndicator_,
-      splitIndicator: this.splitIndicator_,
+      renderIndicator,
+      splitIndicator,
     };
-    this.worker_.postMessage(message);
-  }
+    worker.postMessage(message);
+  };
+
+  const renderIndicatorRow = createCheckboxSettingRow("Render Indicator:", renderIndicator, checked => {
+    renderIndicator = checked;
+    sendIndicatorSettings();
+  });
+
+  const splitIndicatorRow = createCheckboxSettingRow("Split Indicator:", splitIndicator, checked => {
+    splitIndicator = checked;
+    sendIndicatorSettings();
+  });
+
+  container.append(renderIndicatorRow, splitIndicatorRow);
+}
+
+export function mountGeneralSettings(worker: Worker, viewport: Viewport): void {
+  const panelThemeSettings = document.querySelector<HTMLFieldSetElement>("#panel-theme-settings");
+  const displaySettings = document.querySelector<HTMLFieldSetElement>("#display-settings");
+  const overlaySettings = document.querySelector<HTMLFieldSetElement>("#overlay-settings");
+
+  assert(panelThemeSettings && displaySettings && overlaySettings, "Required general settings elements not found in the DOM");
+
+  mountPanelThemeSettings(panelThemeSettings);
+  displaySettings.append(
+    createCheckboxSettingRow("HiDPI (Native Pixels):", viewport.isHighDpi_(), checked => {
+      viewport.setHighDpi_(checked);
+    }),
+  );
+  mountOverlaySettings(overlaySettings, worker);
 }

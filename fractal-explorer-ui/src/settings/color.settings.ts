@@ -98,7 +98,7 @@ class ColorStop {
   }
 }
 
-export class ColorSettings {
+class ColorSettings {
   private readonly worker_: Worker;
   private readonly previewBar_: HTMLDivElement;
   private readonly swatchesContainer_: HTMLDivElement;
@@ -220,4 +220,8 @@ export class ColorSettings {
 
     this.worker_.postMessage(message);
   }
+}
+
+export function mountColorSettings(worker: Worker, initialPalette: readonly ColorStep[]): void {
+  new ColorSettings(worker, initialPalette);
 }

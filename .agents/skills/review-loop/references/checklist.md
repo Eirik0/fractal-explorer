@@ -41,8 +41,8 @@ every finding so cross-lens findings fuse deterministically.
    displayed controls.
 4. **Cross-process & async lifecycle races:** Check multi-server startup/shutdown (`tools/launcher/`, `RenderHandle` `Drop`),
    WebSocket upgrade/close/reconnect transitions (cold connect, F5 refresh while idle, second-tab handoff, mid-render abort),
-   and duplicate event filtering—**always inspect the UI emitter (`Viewport`, `MouseController`, `ui.utils.ts`) first and never
-   duplicate UI deduplication on the server**.
+   and duplicate event filtering—**always inspect the UI emitter (`Viewport`, `mouse.controller.ts`, `ui.utils.ts`) first and
+   never duplicate UI deduplication on the server**.
 5. **Geometry, memory, & work-splitting invariants:** Verify `RenderWork::split` (`area > 1`), `RenderPass::samples_remaining`,
    `SafeImageView` disjoint bounds, non-empty `.slice()` vs. `EMPTY_WORDS` frame telemetry retention, `0`-pixel minimized
    window handling in `Viewport`, and `CartesianSpace` square-pixel, resize, and `f64` mantissa precision-floor math.

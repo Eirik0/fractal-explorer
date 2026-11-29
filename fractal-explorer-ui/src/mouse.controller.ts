@@ -20,66 +20,55 @@ export function normalizeWheelDelta(deltaY: number, deltaMode: number, pageHeigh
   }
 }
 
-class MouseController {
-  private readonly worker_: Worker;
-  private readonly canvas_: HTMLCanvasElement;
-  private readonly viewport_: Viewport;
-  private activePointerId_: number | undefined = undefined;
-  private pointerX_ = 0;
-  private pointerY_ = 0;
+export function initializeMouseController(worker: Worker, canvas: HTMLCanvasElement, viewport: Viewport): void {
+  let activePointerId: number | undefined = undefined;
+  let pointerX = 0;
+  let pointerY = 0;
 
-  constructor(worker: Worker, canvas: HTMLCanvasElement, viewport: Viewport) {
-    this.worker_ = worker;
-    this.canvas_ = canvas;
-    this.viewport_ = viewport;
-    this.canvas_.addEventListener("pointerdown", this.handlePointerDown_);
-    this.canvas_.addEventListener("pointermove", this.handlePointerMove_);
-    this.canvas_.addEventListener("pointerup", this.handlePointerEnd_);
-    this.canvas_.addEventListener("pointercancel", this.handlePointerEnd_);
-    this.canvas_.addEventListener("lostpointercapture", this.handlePointerEnd_);
-    this.canvas_.addEventListener("wheel", this.handleWheel_, { passive: false });
-  }
-
-  private readonly handlePointerDown_ = (event: PointerEvent): void => {
-    if (this.activePointerId_ !== undefined || event.button !== 0) return;
-    this.activePointerId_ = event.pointerId;
-    this.pointerX_ = event.clientX;
-    this.pointerY_ = event.clientY;
-    this.canvas_.setPointerCapture(event.pointerId);
+  const handlePointerEnd = (event: PointerEvent): void => {
+    if (event.pointerId !== activePointerId) return;
+    activePointerId = undefined;
   };
 
-  private readonly handlePointerMove_ = (event: PointerEvent): void => {
-    if (event.pointerId !== this.activePointerId_) return;
-    const scale = this.viewport_.getScale_();
-    const dx = (event.clientX - this.pointerX_) * scale;
-    const dy = (event.clientY - this.pointerY_) * scale;
-    this.pointerX_ = event.clientX;
-    this.pointerY_ = event.clientY;
+  canvas.addEventListener("pointerdown", (event: PointerEvent) => {
+    if (activePointerId !== undefined || event.button !== 0) return;
+    activePointerId = event.pointerId;
+    pointerX = event.clientX;
+    pointerY = event.clientY;
+    canvas.setPointerCapture(event.pointerId);
+  });
+
+  canvas.addEventListener("pointermove", (event: PointerEvent) => {
+    if (event.pointerId !== activePointerId) return;
+    const scale = viewport.getScale_();
+    const dx = (event.clientX - pointerX) * scale;
+    const dy = (event.clientY - pointerY) * scale;
+    pointerX = event.clientX;
+    pointerY = event.clientY;
     if (dx === 0 && dy === 0) return;
     const panMessage: WorkerMessage = { type: Message.PAN, dx, dy };
-    this.worker_.postMessage(panMessage);
-  };
+    worker.postMessage(panMessage);
+  });
 
-  private readonly handlePointerEnd_ = (event: PointerEvent): void => {
-    if (event.pointerId !== this.activePointerId_) return;
-    this.activePointerId_ = undefined;
-  };
+  canvas.addEventListener("pointerup", handlePointerEnd);
+  canvas.addEventListener("pointercancel", handlePointerEnd);
+  canvas.addEventListener("lostpointercapture", handlePointerEnd);
 
-  private readonly handleWheel_ = (event: WheelEvent): void => {
-    event.preventDefault();
-    const delta = normalizeWheelDelta(event.deltaY, event.deltaMode, globalThis.innerHeight);
-    if (delta === 0) return;
-    const scale = this.viewport_.getScale_();
-    const zoomMessage: WorkerMessage = {
-      type: Message.ZOOM,
-      x: event.clientX * scale,
-      y: event.clientY * scale,
-      delta,
-    };
-    this.worker_.postMessage(zoomMessage);
-  };
-}
-
-export function initializeMouseController(worker: Worker, canvas: HTMLCanvasElement, viewport: Viewport): void {
-  new MouseController(worker, canvas, viewport);
+  canvas.addEventListener(
+    "wheel",
+    (event: WheelEvent) => {
+      event.preventDefault();
+      const delta = normalizeWheelDelta(event.deltaY, event.deltaMode, globalThis.innerHeight);
+      if (delta === 0) return;
+      const scale = viewport.getScale_();
+      const zoomMessage: WorkerMessage = {
+        type: Message.ZOOM,
+        x: event.clientX * scale,
+        y: event.clientY * scale,
+        delta,
+      };
+      worker.postMessage(zoomMessage);
+    },
+    { passive: false },
+  );
 }
