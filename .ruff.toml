@@ -9,6 +9,7 @@ extend-exclude = [
   "*.ipynb",
 ]
 src = [
+  ".agents/skills/review-loop/scripts",
   "tools",
 ]
 
@@ -33,6 +34,7 @@ select = [
   "ASYNC",  # flake8-async
   "B",  # flake8-bugbear
   "C4",  # flake8-comprehensions
+  "C90",  # mccabe
   "D",  # pydocstyle
   "DTZ",  # flake8-datetimez
   "E",  # pycodestyle error
@@ -61,18 +63,27 @@ select = [
   # /* cSpell:enable */
 ]
 
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-args = 5
+max-branches = 10
+max-nested-blocks = 3
+max-returns = 5
+max-statements = 45
+
 [lint.per-file-ignores]
-".agents/skills/**/scripts/*.py" = [
-  "INP001",  # implicit-namespace-package
+"**/test_*.py" = [
+  "D101",  # undocumented-public-class
+  "D102",  # undocumented-public-method
+  "PLR2004",  # magic-value-comparison
 ]
 
 [lint.isort]
 combine-as-imports = true
-# If a class or a top-level function directly following imports, there will be two blank lines.
-# If global variables directly following imports, by default there will only be one blank line.
-# PEP 8 leaves it up to our discretion to decide what is best here.
 lines-after-imports = 2
-# First party imports appear as a separate section.
 known-first-party = [
+  "review_loop",
   "tools",
 ]

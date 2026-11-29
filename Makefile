@@ -221,6 +221,7 @@ $(VENV_PYTHON):
 	fix-lint-rust \
 	check-lint-toml \
 	check-test-linters \
+	check-test-python \
 	check-test-rs \
 	check-test-ui \
 
@@ -236,7 +237,7 @@ check-types: check-types-python check-types-ts
 
 check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml
 
-check-test: check-test-rs check-test-ui check-test-linters
+check-test: check-test-rs check-test-ui check-test-linters check-test-python
 
 fix: fix-format fix-lint
 
@@ -303,8 +304,9 @@ fix-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 
 check-lint-markdown: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUMDL_CHECK) . --deny-config-warnings $(VERBOSE_FLAG)
-	$(SYSTEM_PYTHON) -c "import pathlib, sys; n = len(pathlib.Path('AGENTS.md').read_bytes()); \
-		sys.exit(f'AGENTS.md is {n} bytes (must be < 22000)') if n >= 22000 else None"
+	$(SYSTEM_PYTHON) -c "import pathlib, sys; raw = pathlib.Path('AGENTS.md').read_bytes(); \
+		sys.exit('AGENTS.md contains CRLF line endings; must use LF') if 13 in raw else \
+		sys.exit(f'AGENTS.md is {len(raw)} bytes (must be < 22000)') if len(raw) >= 22000 else None"
 
 fix-lint-markdown: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUMDL_CHECK) . --fix --deny-config-warnings $(VERBOSE_FLAG)
@@ -328,6 +330,10 @@ check-lint-toml: $(VENV_REQUIREMENTS_SENTINEL)
 
 check-test-linters: $(NODE_DEPENDENCIES_SENTINEL)
 	$(NODE) --test "$(LINTERS_ROOT_DIR)/**/*.test.ts"
+
+check-test-python:
+	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -p "test_*.py" -v
+	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
 
 check-test-rs:
 	$(CARGO_TEST)

@@ -1,4 +1,5 @@
 {
   "extends": "../pyrightconfig.json",
-  "include": ["skills"]
+  "include": ["skills"],
+  "extraPaths": ["skills/review-loop/scripts"]
 }

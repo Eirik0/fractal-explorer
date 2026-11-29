@@ -1,30 +1,25 @@
 use std::collections::HashMap;
 use std::ops::ControlFlow;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 
-use super::config::{RenderConfig, RenderStrategy};
+use super::config::RenderConfig;
 use super::frame::{FrameState, SplitLine};
 use super::pass::{FINAL_PASS_INDEX, PASSES};
-use super::task::{RenderResult, RenderTask, RenderWork, TaskControl, interrupt};
+use super::task::{RenderResult, RenderTask, RenderWork, TaskControl};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
-use crate::fractals::Fractal;
-use crate::palette::Palette;
-use crate::safe_image::SafeImage;
+use crate::safe_image::{SafeImage, SafeImageView};
 use crate::thread_worker::{CompletionHandler, ThreadWorker};
 
 const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
+const ZOOM_SENSITIVITY: f64 = 0.001;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum Command {
   SetSize { size: Size<u32> },
   Pan { offset: Point<f64> },
   Zoom { center: Point<f64>, delta: f64 },
   ResetView,
-  SetFractalSettings { fractal: Fractal },
-  SetRenderSettings { max_iterations: u32, strategy: RenderStrategy },
-  SetColorSettings { palette: Palette },
-  SetThreadCount { thread_count: usize },
+  SyncConfig,
 }
 
 #[derive(Debug)]
@@ -39,6 +34,46 @@ pub enum Message {
 struct ViewportState {
   image: Arc<SafeImage>,
   cartesian_space: CartesianSpace,
+}
+
+impl ViewportState {
+  fn new(size: Size<u32>) -> Self {
+    Self { image: Arc::new(SafeImage::new(size)), cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS) }
+  }
+
+  fn set_size(&mut self, size: Size<u32>) -> bool {
+    if self.image.size() == size {
+      return false;
+    }
+    self.image = Arc::new(SafeImage::new(size));
+    self.cartesian_space.set_image_size(size);
+    true
+  }
+
+  fn update_space(&mut self, mutate: impl FnOnce(&mut CartesianSpace)) -> bool {
+    let before = self.cartesian_space;
+    mutate(&mut self.cartesian_space);
+    self.cartesian_space != before
+  }
+}
+
+fn partition_viewport(image: &Arc<SafeImage>, thread_count: usize) -> (Vec<SafeImageView>, Vec<SplitLine>) {
+  let mut sub_images = vec![image.as_view()];
+  let mut initial_splits = Vec::with_capacity(thread_count.saturating_sub(1));
+
+  while sub_images.len() < thread_count {
+    let (index, _) =
+      sub_images.iter().enumerate().max_by_key(|(_, img)| img.bounds().size.area()).expect("images vector is empty");
+    if sub_images[index].bounds().size.area() <= 1 {
+      break;
+    }
+    let (left, right) = sub_images.remove(index).split_longest_axis();
+    initial_splits.push(SplitLine::between(left.bounds(), right.bounds()));
+    sub_images.push(left);
+    sub_images.push(right);
+  }
+
+  (sub_images, initial_splits)
 }
 
 #[derive(Debug)]
@@ -139,24 +174,19 @@ impl Renderer {
 
   fn schedule_splits(&self) {
     let min_split_samples = PASSES[FINAL_PASS_INDEX].samples_per_pixel();
-    let mut splits_in_flight =
-      self.active_tasks.values().filter(|task| task.interrupt_flag.load(Ordering::Relaxed) == interrupt::SPLIT).count();
+    let mut splits_in_flight = self.active_tasks.values().filter(|task| task.is_splitting()).count();
 
     while self.active_tasks.len() + splits_in_flight < self.config.thread_count() {
       let Some(slowest_task) = self
         .active_tasks
         .values()
-        .filter(|task| {
-          task.can_split
-            && task.interrupt_flag.load(Ordering::Relaxed) == interrupt::NONE
-            && task.samples_remaining.load(Ordering::Relaxed) > min_split_samples
-        })
-        .max_by_key(|task| task.samples_remaining.load(Ordering::Relaxed))
+        .filter(|task| task.can_split_above(min_split_samples))
+        .max_by_key(|task| task.samples_remaining())
       else {
         break;
       };
-      // It doesn't matter if the work completes before the task is interrupted because we recreate the flag in start_worker
-      slowest_task.interrupt_flag.store(interrupt::SPLIT, Ordering::SeqCst);
+      // Recreating `TaskControl` in `start_worker` makes racing against natural task completion harmless.
+      slowest_task.request_split();
       splits_in_flight += 1;
     }
   }
@@ -189,8 +219,6 @@ impl Renderer {
       }
     }
 
-    self.shared_config.lock().expect("failed to lock render config").clone_from(&self.config);
-
     if !should_render {
       self.has_valid_render = false;
       self.frame_state.lock().expect("failed to lock frame state").abort_render();
@@ -202,7 +230,7 @@ impl Renderer {
 
   fn cancel_and_drain_workers(&mut self) -> Vec<Message> {
     for task in self.active_tasks.values() {
-      task.interrupt_flag.store(interrupt::CANCEL, Ordering::SeqCst);
+      task.request_cancel();
     }
     let messages = self.wait_for_workers();
     self.active_tasks.clear();
@@ -213,63 +241,28 @@ impl Renderer {
     match command {
       Command::SetSize { size } => {
         if let Some(viewport) = &mut self.viewport {
-          if viewport.image.size() == size {
-            return false;
-          }
-          viewport.image = Arc::new(SafeImage::new(size));
-          viewport.cartesian_space.set_image_size(size);
+          viewport.set_size(size)
         } else {
-          self.viewport = Some(ViewportState {
-            image: Arc::new(SafeImage::new(size)),
-            cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS),
-          });
+          self.viewport = Some(ViewportState::new(size));
+          true
         }
-        true
       }
-      Command::Pan { offset } => {
-        let Some(viewport) = &mut self.viewport else {
+      Command::Pan { offset } => self.update_viewport_space(|space| space.translate(Point::new(-offset.x, -offset.y))),
+      Command::Zoom { center, delta } => self.update_viewport_space(|space| space.zoom(center, -delta * ZOOM_SENSITIVITY)),
+      Command::ResetView => self.update_viewport_space(|space| space.set_bounds(INITIAL_BOUNDS)),
+      Command::SyncConfig => {
+        let latest = self.shared_config.lock().expect("failed to lock render config").clone();
+        if self.config == latest {
           return false;
-        };
-        let before = viewport.cartesian_space;
-        viewport.cartesian_space.translate(Point::new(-offset.x, -offset.y));
-        viewport.cartesian_space != before
-      }
-      Command::Zoom { center, delta } => {
-        let Some(viewport) = &mut self.viewport else {
-          return false;
-        };
-        let before = viewport.cartesian_space;
-        // A delta of 100 is typical for scrolling down.
-        let zoom_factor = -delta * 0.001;
-        viewport.cartesian_space.zoom(center, zoom_factor);
-        viewport.cartesian_space != before
-      }
-      Command::ResetView => {
-        let Some(viewport) = &mut self.viewport else {
-          return false;
-        };
-        let before = viewport.cartesian_space;
-        viewport.cartesian_space.set_bounds(INITIAL_BOUNDS);
-        viewport.cartesian_space != before
-      }
-      Command::SetFractalSettings { fractal } => {
-        self.config.fractal = fractal;
-        true
-      }
-      Command::SetRenderSettings { max_iterations, strategy } => {
-        self.config.max_iterations = max_iterations;
-        self.config.strategy = strategy;
-        true
-      }
-      Command::SetColorSettings { palette } => {
-        self.config.palette = Arc::new(palette);
-        true
-      }
-      Command::SetThreadCount { thread_count } => {
-        self.config.set_thread_count(thread_count);
+        }
+        self.config = latest;
         true
       }
     }
+  }
+
+  fn update_viewport_space(&mut self, mutate: impl FnOnce(&mut CartesianSpace)) -> bool {
+    self.viewport.as_mut().is_some_and(|viewport| viewport.update_space(mutate))
   }
 
   /// Blocks until all workers are available, collecting any other messages received in the meantime.
@@ -282,27 +275,13 @@ impl Renderer {
         _ => messages.push(message),
       }
     }
+    messages.extend(self.receiver.try_iter());
     messages
   }
 
   fn render(&mut self) {
     let image = Arc::clone(&self.viewport.as_ref().expect("render requires initialized viewport").image);
-    let mut sub_images = vec![image.as_view()];
-    let mut initial_splits = Vec::with_capacity(self.config.thread_count().saturating_sub(1));
-
-    // Keep splitting the largest image until there is an image for each active thread.
-    while sub_images.len() < self.config.thread_count() {
-      let (index, _) =
-        sub_images.iter().enumerate().max_by_key(|(_, img)| img.bounds().size.area()).expect("images vector is empty");
-      if sub_images[index].bounds().size.area() <= 1 {
-        break;
-      }
-      let sub_image = sub_images.remove(index);
-      let (left, right) = if sub_image.is_landscape() { sub_image.split_vertically() } else { sub_image.split_horizontally() };
-      initial_splits.push(SplitLine::between(left.bounds(), right.bounds()));
-      sub_images.push(left);
-      sub_images.push(right);
-    }
+    let (sub_images, initial_splits) = partition_viewport(&image, self.config.thread_count());
 
     for sub_image in sub_images {
       let worker_id = self.available_workers.pop().expect("no available worker");
@@ -364,13 +343,13 @@ mod tests {
     let _ = renderer.active_tasks.insert(1, Arc::clone(&control_1));
 
     renderer.schedule_splits();
-    assert_eq!(control_0.interrupt_flag.load(Ordering::Relaxed), interrupt::SPLIT);
-    assert_eq!(control_1.interrupt_flag.load(Ordering::Relaxed), interrupt::SPLIT);
+    assert!(control_0.is_splitting());
+    assert!(control_1.is_splitting());
 
     let control_2 = Arc::new(TaskControl::new(9_000, true));
     let _ = renderer.active_tasks.insert(2, Arc::clone(&control_2));
     renderer.schedule_splits();
-    assert_eq!(control_2.interrupt_flag.load(Ordering::Relaxed), interrupt::NONE);
+    assert!(!control_2.is_splitting());
   }
 
   #[test]
@@ -383,8 +362,8 @@ mod tests {
     let _ = renderer.active_tasks.insert(1, Arc::clone(&final_pixel));
 
     renderer.schedule_splits();
-    assert_eq!(single_pixel.interrupt_flag.load(Ordering::Relaxed), interrupt::NONE);
-    assert_eq!(final_pixel.interrupt_flag.load(Ordering::Relaxed), interrupt::NONE);
+    assert!(!single_pixel.is_splitting());
+    assert!(!final_pixel.is_splitting());
   }
 
   #[test]
@@ -446,5 +425,33 @@ mod tests {
     }
     assert!(!renderer.apply_command(Command::Zoom { center: Point::new(4.0, 4.0), delta: -500.0 }));
     assert!(!renderer.apply_command(Command::Pan { offset: Point::new(1.0, 1.0) }));
+  }
+
+  #[test]
+  fn test_sync_config_deduplication_and_idle_burst_coalescing() {
+    let (sender, receiver) = mpsc::channel();
+    let shared_config = Arc::new(Mutex::new(RenderConfig::new(2)));
+    let frame_state = Arc::new(Mutex::new(FrameState::new()));
+    let mut renderer = Renderer::new(Arc::clone(&shared_config), frame_state, &sender, receiver);
+    let size = Size::new(16, 16);
+    let mut last_idle = None;
+
+    shared_config.lock().expect("lock config").max_iterations = 250;
+    sender.send(Message::Render { command: Command::SyncConfig }).expect("send sync #2");
+    sender.send(Message::Render { command: Command::Pan { offset: Point::new(2.0, 0.0) } }).expect("send pan");
+
+    assert!(renderer.handle_command(Command::SetSize { size }).is_continue());
+    assert_eq!(renderer.config.max_iterations, 250);
+    assert_eq!(
+      renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("snapshot").render_id,
+      1
+    );
+
+    assert!(renderer.handle_command(Command::SyncConfig).is_continue());
+    assert_eq!(
+      renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("snapshot").render_id,
+      1
+    );
+    assert!(renderer.handle_pause().is_continue());
   }
 }

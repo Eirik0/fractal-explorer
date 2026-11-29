@@ -31,7 +31,7 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
 # Build the embedded production binary and open http://127.0.0.1:3000 in your browser
 make run-server-release
 
-# Run the debug Rust backend alongside the Vite dev server with HMR (http://localhost:5173)
+# Run the debug Rust backend alongside the Vite dev server with HMR (http://127.0.0.1:5173)
 make run-server-dev
 ```
 

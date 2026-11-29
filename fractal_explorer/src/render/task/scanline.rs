@@ -1,10 +1,6 @@
-use std::sync::Arc;
-
-use super::super::config::RenderConfig;
 use super::super::pass::{FINAL_PASS_INDEX, PASSES};
-use super::sampler::{PassSampler, TaskControl, interrupt};
-use super::{RenderResult, RenderWork};
-use crate::cartesian_space::{CartesianSpace, Point};
+use super::sampler::{Interrupt, PassSampler, StepOutcome, TaskContext};
+use crate::cartesian_space::Point;
 use crate::safe_image::SafeImageView;
 
 #[derive(Debug)]
@@ -27,6 +23,42 @@ impl ScanlineWork {
     let size = self.image.bounds().size;
     PASSES[self.pass_index].samples_remaining(self.start, size)
       + PASSES[self.pass_index + 1..].iter().map(|p| p.samples_remaining(Point::new(0, 0), size)).sum::<u64>()
+  }
+
+  pub fn run(self, ctx: TaskContext<'_>) -> StepOutcome<Self> {
+    for (pass_index, &pass) in PASSES.iter().enumerate().skip(self.pass_index) {
+      let sampler = PassSampler::new(ctx, &self.image, pass);
+      let start = if pass_index == self.pass_index { self.start } else { Point::new(0, 0) };
+      if let Err((interrupt, current_pixel)) = self.run_pass(&sampler, pass.step, start) {
+        return match interrupt {
+          Interrupt::Cancel => StepOutcome::Cancelled,
+          Interrupt::Split => {
+            let (left, right) = Self::new(self.image, current_pixel, pass_index).split();
+            StepOutcome::Split { left, right }
+          }
+        };
+      }
+    }
+
+    StepOutcome::Complete
+  }
+
+  fn run_pass(&self, sampler: &PassSampler<'_>, step: u32, start: Point<u32>) -> Result<(), (Interrupt, Point<u32>)> {
+    let size = self.image.bounds().size;
+    let step_usize = step as usize;
+
+    for y in (start.y..size.height).step_by(step_usize) {
+      let row = sampler.prepare_row(y);
+      let start_x = if y == start.y { start.x } else { 0 };
+      for x in (start_x..size.width).step_by(step_usize) {
+        let view_pixel = Point::new(x, y);
+        if let Err(interrupt) = sampler.sample_row_pixel(view_pixel, row) {
+          return Err((interrupt, view_pixel));
+        }
+      }
+    }
+
+    Ok(())
   }
 
   fn split(mut self) -> (Self, Option<Self>) {
@@ -82,49 +114,6 @@ impl ScanlineWork {
   }
 }
 
-#[derive(Debug)]
-pub struct ScanlineTask {
-  pub config: RenderConfig,
-  pub work: ScanlineWork,
-  pub cartesian_space: CartesianSpace,
-  pub control: Arc<TaskControl>,
-}
-
-impl ScanlineTask {
-  pub fn run(self) -> RenderResult {
-    let size = self.work.image.bounds().size;
-    let width = size.width;
-    let height = size.height;
-
-    for (pass_index, &pass) in PASSES.iter().enumerate().skip(self.work.pass_index) {
-      let sampler = PassSampler::new(&self.config, self.cartesian_space, &self.control, &self.work.image, pass);
-      let start = if pass_index == self.work.pass_index { self.work.start } else { Point::new(0, 0) };
-
-      for y in (start.y..height).step_by(pass.step as usize) {
-        let (render_y, row_cy, indicator_y) = sampler.prepare_row(y);
-        let start_x = if y == start.y { start.x } else { 0 };
-        for x in (start_x..width).step_by(pass.step as usize) {
-          let view_pixel = Point::new(x, y);
-          if let Err(flag) = sampler.sample_row_pixel(view_pixel, render_y, row_cy, indicator_y) {
-            return self.result_from_interrupt(flag, view_pixel, pass_index);
-          }
-        }
-      }
-    }
-
-    RenderResult::Complete
-  }
-
-  fn result_from_interrupt(self, flag: u8, current_pixel: Point<u32>, pass_index: usize) -> RenderResult {
-    if flag == interrupt::CANCEL {
-      return RenderResult::Cancelled;
-    }
-    let work = ScanlineWork::new(self.work.image, current_pixel, pass_index);
-    let (left_work, right_work) = work.split();
-    RenderResult::split(RenderWork::Scanline { work: left_work }, right_work.map(|work| RenderWork::Scanline { work }))
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use std::sync::Arc;
@@ -141,7 +130,7 @@ mod tests {
   }
 
   #[test]
-  fn split_horizontal() {
+  fn test_split_horizontal() {
     let image = Arc::new(SafeImage::new(Size::new(10, 20)));
     let work = ScanlineWork::new(image.as_view(), Point::new(4, 4), 4);
 
@@ -153,7 +142,7 @@ mod tests {
   }
 
   #[test]
-  fn split_vertical() {
+  fn test_split_vertical() {
     let image = Arc::new(SafeImage::new(Size::new(20, 10)));
     let work = ScanlineWork::new(image.as_view(), Point::new(9, 9), 4);
 
@@ -165,7 +154,7 @@ mod tests {
   }
 
   #[test]
-  fn split_horizontal_top_half_complete() {
+  fn test_split_horizontal_top_half_complete() {
     let image = Arc::new(SafeImage::new(Size::new(10, 20)));
     let work = ScanlineWork::new(image.as_view(), Point::new(0, 10), 4);
 
@@ -177,7 +166,7 @@ mod tests {
   }
 
   #[test]
-  fn split_vertical_row_almost_complete_unit_step() {
+  fn test_split_vertical_row_almost_complete_unit_step() {
     let image = Arc::new(SafeImage::new(Size::new(20, 10)));
     let work = ScanlineWork::new(image.as_view(), Point::new(19, 1), 4);
 
@@ -189,7 +178,7 @@ mod tests {
   }
 
   #[test]
-  fn split_vertical_subsampling_advances_by_pass_step() {
+  fn test_split_vertical_subsampling_advances_by_pass_step() {
     let image = Arc::new(SafeImage::new(Size::new(64, 32)));
     let work = ScanlineWork::new(image.as_view(), Point::new(48, 0), 1);
 
@@ -201,7 +190,7 @@ mod tests {
   }
 
   #[test]
-  fn split_vertical_last_row_completes_pass() {
+  fn test_split_vertical_last_row_completes_pass() {
     let image = Arc::new(SafeImage::new(Size::new(20, 10)));
     let work = ScanlineWork::new(image.as_view(), Point::new(15, 9), 7);
 
@@ -215,7 +204,7 @@ mod tests {
   }
 
   #[test]
-  fn split_horizontal_final_pass_top_half_complete() {
+  fn test_split_horizontal_final_pass_top_half_complete() {
     let image = Arc::new(SafeImage::new(Size::new(10, 20)));
     let work = ScanlineWork::new(image.as_view(), Point::new(0, 10), FINAL_PASS_INDEX);
     let samples_remaining = work.count_remaining_samples();
@@ -229,7 +218,7 @@ mod tests {
   }
 
   #[test]
-  fn split_vertical_final_pass_top_row_complete() {
+  fn test_split_vertical_final_pass_top_row_complete() {
     let image = Arc::new(SafeImage::new(Size::new(20, 10)));
     let work = ScanlineWork::new(image.as_view(), Point::new(1, 1), FINAL_PASS_INDEX);
     let samples_remaining = work.count_remaining_samples();
@@ -243,7 +232,7 @@ mod tests {
   }
 
   #[test]
-  fn split_horizontal_final_pass_two_pixels_remaining() {
+  fn test_split_horizontal_final_pass_two_pixels_remaining() {
     let image = Arc::new(SafeImage::new(Size::new(10, 10)));
     let work = ScanlineWork::new(image.as_view(), Point::new(8, 9), FINAL_PASS_INDEX);
     let samples_remaining = work.count_remaining_samples();
@@ -257,7 +246,7 @@ mod tests {
   }
 
   #[test]
-  fn split_single_pixel() {
+  fn test_split_single_pixel() {
     let image = Arc::new(SafeImage::new(Size::new(1, 1)));
     let work = ScanlineWork::new(image.as_view(), Point::new(0, 0), 0);
     let samples_remaining = work.count_remaining_samples();
@@ -270,7 +259,7 @@ mod tests {
   }
 
   #[test]
-  fn split_samples_remaining_conserved() {
+  fn test_split_samples_remaining_conserved() {
     let image = Arc::new(SafeImage::new(Size::new(100, 100)));
     let work = ScanlineWork::new(image.as_view(), Point::new(0, 0), 0);
     let initial_samples = work.count_remaining_samples();

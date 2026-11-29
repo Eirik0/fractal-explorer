@@ -24,6 +24,31 @@ function randomColor(): string {
   return rgbToHex(randomInt(0, 255), randomInt(0, 255), randomInt(0, 255));
 }
 
+export function formatPaletteBackground(stops: readonly (readonly [string, number])[]): string {
+  const firstStop = stops[0];
+  if (!firstStop) {
+    return "#ffffff";
+  }
+  if (stops.length === 1) {
+    return firstStop[0];
+  }
+
+  let totalSteps = 0;
+  for (const [, steps] of stops) {
+    totalSteps += steps;
+  }
+
+  let cumulativeSteps = 0;
+  const gradientStops = stops.map(([color, steps]) => {
+    const percent = (cumulativeSteps / totalSteps) * 100;
+    cumulativeSteps += steps;
+    return `${color} ${percent.toFixed(2)}%`;
+  });
+  gradientStops.push(`${firstStop[0]} 100%`);
+
+  return `linear-gradient(to right, ${gradientStops.join(", ")})`;
+}
+
 class ColorStop {
   public readonly swatch_: HTMLButtonElement;
   private color_: string;
@@ -66,8 +91,10 @@ class ColorStop {
   }
 
   private updateSwatch_(): void {
+    const label = `${this.color_} (${this.steps_.toString()} steps)`;
     this.swatch_.style.backgroundColor = this.color_;
-    this.swatch_.title = `${this.color_} (${this.steps_.toString()} steps)`;
+    this.swatch_.title = label;
+    this.swatch_.ariaLabel = label;
   }
 }
 
@@ -91,7 +118,7 @@ export class ColorTabSettings {
     this.swatchesContainer_ = createDiv("color-swatches");
 
     const addButton = createButton("Add Color", () => {
-      const stop = this.createStop_(randomColor(), randomInt(MIN_RANDOM_STEPS, MAX_RANDOM_STEPS));
+      const stop = this.insertStopAfterSelected_(randomColor(), randomInt(MIN_RANDOM_STEPS, MAX_RANDOM_STEPS));
       this.selectStop_(stop);
       this.handlePaletteChange_();
     });
@@ -99,25 +126,34 @@ export class ColorTabSettings {
     paletteOverview.append(this.previewBar_, this.swatchesContainer_, addButton);
 
     for (const step of initialPalette) {
-      this.createStop_(rgbToHex(step.r, step.g, step.b), step.steps);
+      this.appendStop_(rgbToHex(step.r, step.g, step.b), step.steps);
     }
     this.selectStop_(this.stops_.at(-1));
     this.updatePreview_();
   }
 
-  private createStop_(color: string, steps: number): ColorStop {
-    const stop = new ColorStop(color, steps, selected => {
+  private newStop_(color: string, steps: number): ColorStop {
+    return new ColorStop(color, steps, selected => {
       this.selectStop_(selected);
     });
-    if (this.selectedStop_) {
-      const selectedIndex = this.stops_.indexOf(this.selectedStop_);
-      assert(selectedIndex !== -1, "Selected color stop not found in palette");
-      this.stops_.splice(selectedIndex + 1, 0, stop);
-      this.selectedStop_.swatch_.after(stop.swatch_);
-    } else {
-      this.stops_.push(stop);
-      this.swatchesContainer_.append(stop.swatch_);
+  }
+
+  private appendStop_(color: string, steps: number): ColorStop {
+    const stop = this.newStop_(color, steps);
+    this.stops_.push(stop);
+    this.swatchesContainer_.append(stop.swatch_);
+    return stop;
+  }
+
+  private insertStopAfterSelected_(color: string, steps: number): ColorStop {
+    if (!this.selectedStop_) {
+      return this.appendStop_(color, steps);
     }
+    const stop = this.newStop_(color, steps);
+    const selectedIndex = this.stops_.indexOf(this.selectedStop_);
+    assert(selectedIndex !== -1, "Selected color stop not found in palette");
+    this.stops_.splice(selectedIndex + 1, 0, stop);
+    this.selectedStop_.swatch_.after(stop.swatch_);
     return stop;
   }
 
@@ -131,7 +167,7 @@ export class ColorTabSettings {
 
   private removeStop_(stop: ColorStop): void {
     const index = this.stops_.indexOf(stop);
-    if (index === -1) return;
+    assert(index !== -1, "Selected color stop not found in palette");
     this.stops_.splice(index, 1);
     stop.swatch_.remove();
 
@@ -151,7 +187,7 @@ export class ColorTabSettings {
       this.handlePaletteChange_();
     });
 
-    const stepRows = createSliderSettingRows("Steps:", MIN_COLOR_STEPS, MAX_COLOR_STEPS, 1, stop.getSteps_(), value => {
+    const stepRows = createSliderSettingRows("Steps:", [MIN_COLOR_STEPS, MAX_COLOR_STEPS, 1], stop.getSteps_(), value => {
       stop.setSteps_(value);
       this.handlePaletteChange_();
     });
@@ -169,30 +205,8 @@ export class ColorTabSettings {
   }
 
   private updatePreview_(): void {
-    const firstStop = this.stops_[0];
-    if (!firstStop) {
-      this.previewBar_.style.background = "#ffffff";
-      return;
-    }
-    if (this.stops_.length === 1) {
-      this.previewBar_.style.background = firstStop.getColor_();
-      return;
-    }
-
-    let totalSteps = 0;
-    for (const stop of this.stops_) {
-      totalSteps += stop.getSteps_();
-    }
-
-    let cumulativeSteps = 0;
-    const gradientStops = this.stops_.map(stop => {
-      const percent = (cumulativeSteps / totalSteps) * 100;
-      cumulativeSteps += stop.getSteps_();
-      return `${stop.getColor_()} ${percent.toFixed(2)}%`;
-    });
-    gradientStops.push(`${firstStop.getColor_()} 100%`);
-
-    this.previewBar_.style.background = `linear-gradient(to right, ${gradientStops.join(", ")})`;
+    const stops = this.stops_.map((stop): [string, number] => [stop.getColor_(), stop.getSteps_()]);
+    this.previewBar_.style.background = formatPaletteBackground(stops);
   }
 
   private sendColorSettings_(): void {

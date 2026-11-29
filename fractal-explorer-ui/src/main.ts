@@ -1,4 +1,4 @@
-import { type ServerInit, type WorkerMessage } from "./api.ts";
+import { type ServerMessage, type WorkerMessage } from "./api.ts";
 import { assert } from "./assert.ts";
 import * as Message from "./message.types.ts";
 import { initializeMouseController } from "./mouse.controller.ts";
@@ -19,18 +19,18 @@ overlayCanvas.height = initialHeight;
 const offscreenFractal = fractalCanvas.transferControlToOffscreen();
 const offscreenOverlay = overlayCanvas.transferControlToOffscreen();
 
-const worker = new Worker(new URL("client.worker.ts", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("worker/client.worker.ts", import.meta.url), { type: "module" });
 
-worker.addEventListener(
-  "message",
-  (event: MessageEvent) => {
-    const serverInit = event.data as ServerInit;
-    const viewport = new Viewport(worker);
-    initializeMouseController(worker, fractalCanvas, viewport);
-    initializeSettingsController(worker, viewport, serverInit);
-  },
-  { once: true },
-);
+let initialized = false;
+
+worker.addEventListener("message", (event: MessageEvent) => {
+  const message = event.data as ServerMessage;
+  assert(!initialized, "Received duplicate SERVER_INIT handshake");
+  initialized = true;
+  const viewport = new Viewport(worker);
+  initializeMouseController(worker, fractalCanvas, viewport);
+  initializeSettingsController(worker, viewport, message);
+});
 
 const initMessage: WorkerMessage = {
   type: Message.INIT,

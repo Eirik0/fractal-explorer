@@ -1,0 +1,111 @@
+"""Tests for spatial/symbol overlap and shared defect-token finding fusion."""
+
+import unittest
+from collections.abc import Mapping
+from typing import cast
+
+from review_loop.deduplicate import aggregate_findings
+from review_loop.rubric import LensSpec
+
+
+LENSES = [
+  LensSpec(1, "Lens 1: Systems", "Focus 1", "Rubric 1"),
+  LensSpec(2, "Lens 2: Simplification", "Focus 2", "Rubric 2"),
+  LensSpec(3, "Lens 3: Idioms", "Focus 3", "Rubric 3"),
+]
+
+
+class TestDeduplicate(unittest.TestCase):
+  def test_merges_paraphrased_cross_lens_duplicates_and_escalates_coherently(self) -> None:
+    results: list[Mapping[str, object]] = [
+      {
+        "findings": [
+          {
+            "disposition": "auto_fix",
+            "severity": "medium",
+            "file": "./fractal_explorer/src/render/renderer.rs:215",
+            "line_start": 225,
+            "line_end": 212,
+            "symbol": "Renderer::apply_command",
+            "title": "Split-brain width shadowed inside apply_command",
+            "reachability": "Resize command from Viewport",
+            "why": "Duplicates image.size() width tracking.",
+            "recommendation": "Delete shadowed width field.",
+          }
+        ]
+      },
+      {
+        "findings": [
+          {
+            "disposition": "needs_decision",
+            "severity": "high",
+            "file": "fractal_explorer/src/render/renderer.rs",
+            "line_start": 214,
+            "line_end": 228,
+            "symbol": "apply_command",
+            "title": "Redundant width field and resize comparison",
+            "reachability": "Triggered on browser window resize via Viewport -> Resize wire message",
+            "why": "SafeImage already stores authoritative width and height.",
+            "recommendation": "(Recommended) Query SafeImage::size() directly on ViewportState.",
+            "alternatives": ["Keep cached Size<u32> only if SafeImage drops dimensions"],
+          }
+        ]
+      },
+      {"findings": []},
+    ]
+
+    auto_fix, needs_decision = aggregate_findings(LENSES, results)
+
+    self.assertEqual(auto_fix, [])
+    self.assertEqual(len(needs_decision), 1)
+    merged = needs_decision[0]
+    self.assertEqual(merged["severity"], "high")
+    self.assertEqual(merged["reviewers"], ["Lens 1: Systems", "Lens 2: Simplification"])
+    self.assertEqual(merged["line_start"], 212)
+    self.assertEqual(merged["line_end"], 228)
+    self.assertIn("ViewportState", str(merged["recommendation"]))
+    self.assertEqual(len(cast("list[str]", merged["alternatives"])), 1)
+
+  def test_preserves_distinct_defects_co_located_in_same_function(self) -> None:
+    results: list[Mapping[str, object]] = [
+      {
+        "findings": [
+          {
+            "disposition": "auto_fix",
+            "severity": "high",
+            "file": "fractal_explorer/src/main.rs",
+            "line_start": 95,
+            "line_end": 108,
+            "symbol": "stream_fractal",
+            "title": "Session handoff race pauses newly connected client",
+            "reachability": "Opening a second browser tab while first tab closes",
+            "why": "Unconditional pause cancels the active client's render.",
+            "recommendation": "Check is_active_client before calling renderer.pause().",
+          }
+        ]
+      },
+      {"findings": []},
+      {
+        "findings": [
+          {
+            "disposition": "auto_fix",
+            "severity": "low",
+            "file": "fractal_explorer/src/main.rs",
+            "line_start": 94,
+            "line_end": 96,
+            "symbol": "stream_fractal",
+            "title": "Doc comment restates function signature verbatim",
+            "reachability": "Static code readability",
+            "why": "Violates comment hygiene rule in AGENTS.md.",
+            "recommendation": "Delete the redundant signature-restating comment.",
+          }
+        ]
+      },
+    ]
+
+    auto_fix, needs_decision = aggregate_findings(LENSES, results)
+
+    self.assertEqual(needs_decision, [])
+    self.assertEqual(len(auto_fix), 2)
+    self.assertEqual(auto_fix[0]["severity"], "high")
+    self.assertEqual(auto_fix[1]["severity"], "low")

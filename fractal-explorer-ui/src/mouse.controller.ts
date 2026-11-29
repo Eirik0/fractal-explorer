@@ -2,18 +2,20 @@ import { type WorkerMessage } from "./api.ts";
 import * as Message from "./message.types.ts";
 import { type Viewport } from "./viewport.ts";
 
+const DOM_DELTA_LINE = 1;
+const DOM_DELTA_PAGE = 2;
 const LINE_DELTA_PIXELS = 32;
 
-function normalizeWheelDelta(event: WheelEvent): number {
-  switch (event.deltaMode) {
-    case WheelEvent.DOM_DELTA_LINE: {
-      return event.deltaY * LINE_DELTA_PIXELS;
+export function normalizeWheelDelta(deltaY: number, deltaMode: number, pageHeight: number): number {
+  switch (deltaMode) {
+    case DOM_DELTA_LINE: {
+      return deltaY * LINE_DELTA_PIXELS;
     }
-    case WheelEvent.DOM_DELTA_PAGE: {
-      return event.deltaY * globalThis.innerHeight;
+    case DOM_DELTA_PAGE: {
+      return deltaY * pageHeight;
     }
     default: {
-      return event.deltaY;
+      return deltaY;
     }
   }
 }
@@ -65,7 +67,7 @@ class MouseController {
 
   private readonly handleWheel_ = (event: WheelEvent): void => {
     event.preventDefault();
-    const delta = normalizeWheelDelta(event);
+    const delta = normalizeWheelDelta(event.deltaY, event.deltaMode, globalThis.innerHeight);
     if (delta === 0) return;
     const scale = this.viewport_.getScale_();
     const zoomMessage: WorkerMessage = {

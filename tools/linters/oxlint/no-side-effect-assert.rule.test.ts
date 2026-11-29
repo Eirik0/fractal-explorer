@@ -35,9 +35,16 @@ testOxlintRule("project/no-side-effect-assert", noSideEffectAssertRule, {
       errors: [{ message: /Side-effecting expressions are forbidden inside assert/u }],
     },
     {
-      name: "rejects side effects inside optional-chained or aliased assert imports",
-      code: 'import { assert as check } from "./assert.ts"; assert?.(computeValue()); check(computeValue());',
+      name: "rejects side effects inside optional-chained, aliased, or namespace-imported assert calls",
+      code: `
+        import { assert as check } from "./assert.ts";
+        import * as AssertModule from "../assert.ts";
+        assert?.(computeValue());
+        check(computeValue());
+        AssertModule.assert(computeValue());
+      `,
       errors: [
+        { message: /Side-effecting expressions are forbidden inside assert/u },
         { message: /Side-effecting expressions are forbidden inside assert/u },
         { message: /Side-effecting expressions are forbidden inside assert/u },
       ],

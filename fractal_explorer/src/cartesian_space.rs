@@ -1,5 +1,7 @@
 const MIN_ZOOM_FACTOR: f64 = -0.5;
 const MAX_ZOOM_FACTOR: f64 = 0.5;
+// Ensures `origin < origin + size * scale_inv` across IEEE-754 exponent boundaries.
+const MIN_VIEWPORT_ULP_COUNT: f64 = f64::EPSILON * 4.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Point<T> {
@@ -93,13 +95,20 @@ impl CartesianSpace {
       return;
     }
 
-    let min_scale = ((center.x.abs() * (f64::EPSILON * 4.0)) / f64::from(image_size.width))
-      .max((center.y.abs() * (f64::EPSILON * 4.0)) / f64::from(image_size.height));
+    let min_scale = ((center.x.abs() * MIN_VIEWPORT_ULP_COUNT) / f64::from(image_size.width))
+      .max((center.y.abs() * MIN_VIEWPORT_ULP_COUNT) / f64::from(image_size.height));
     *self = Self::from_center_and_scale(image_size, center, min_scale);
   }
 
-  pub const fn translate(&mut self, offset: Point<f64>) {
-    self.origin = Point::new(self.transform_x(offset.x), self.transform_y(offset.y));
+  pub fn translate(&mut self, offset: Point<f64>) {
+    let candidate = Self {
+      image_size: self.image_size,
+      origin: Point::new(self.transform_x(offset.x), self.transform_y(offset.y)),
+      scale_inv: self.scale_inv,
+    };
+    if candidate.has_precision() {
+      *self = candidate;
+    }
   }
 
   /// Zooms centered on a specific pixel coordinate.
@@ -231,5 +240,22 @@ mod tests {
     assert!((space.transform_x(800.0) - initial_right).abs() < 1e-12);
     assert!((space.transform_y(0.0) - initial_top).abs() < 1e-12);
     assert!((space.transform_y(600.0) - initial_bottom).abs() < 1e-12);
+  }
+
+  #[test]
+  fn test_translate_across_exponent_boundary_preserves_precision_and_zoom_out() {
+    let scale_inv = 0.25 * 2.0_f64.powi(-55);
+    let mut space =
+      CartesianSpace { image_size: Size::new(3, 3), origin: Point::new(0.25 - 2.0_f64.powi(-55), 0.0), scale_inv };
+    assert!(space.has_precision());
+
+    let before_pan = space;
+    space.translate(Point::new(4.0, 0.0));
+    assert_eq!(space, before_pan);
+    assert!(space.has_precision());
+
+    space.zoom(Point::new(1.5, 1.5), -0.1);
+    assert!(space.scale_inv > scale_inv);
+    assert!(space.has_precision());
   }
 }

@@ -14,6 +14,9 @@ pub struct Rgb {
 }
 
 impl Rgb {
+  pub const BLACK: Self = Self::new(0, 0, 0);
+  pub const WHITE: Self = Self::new(255, 255, 255);
+
   pub const fn new(r: u8, g: u8, b: u8) -> Self {
     Self { r, g, b }
   }
@@ -22,7 +25,11 @@ impl Rgb {
     u32::from_le_bytes([self.r, self.g, self.b, 255])
   }
 
-  #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+  #[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "interpolated channel values remain within 0.0..=255.0"
+  )]
   fn fade_to_color(current: Self, next: Self, percent: f64) -> Self {
     let current_r = f64::from(current.r);
     let current_g = f64::from(current.g);
@@ -40,7 +47,7 @@ pub struct ColorStep {
   pub steps: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Palette {
   colors: Vec<Rgb>,
   steps: Box<[ColorStep]>,
@@ -53,6 +60,8 @@ impl Default for Palette {
 }
 
 impl Palette {
+  pub const INTERIOR_COLOR: Rgb = Rgb::BLACK;
+
   /// Falls back to a single white color when `color_steps` is empty.
   pub fn new(color_steps: &[ColorStep]) -> Self {
     let steps: Box<[ColorStep]> = color_steps.into();
@@ -70,7 +79,7 @@ impl Palette {
       }
     }
     if colors.is_empty() {
-      colors.push(Rgb::new(255, 255, 255));
+      colors.push(Rgb::WHITE);
     }
     Self { colors, steps }
   }
@@ -80,7 +89,7 @@ impl Palette {
   }
 
   pub fn get_color(&self, i: u32, max_iterations: u32) -> Rgb {
-    if i == max_iterations { Rgb::new(0, 0, 0) } else { self.colors[(i as usize) % self.colors.len()] }
+    if i == max_iterations { Self::INTERIOR_COLOR } else { self.colors[(i as usize) % self.colors.len()] }
   }
 }
 

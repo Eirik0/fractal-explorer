@@ -3,14 +3,12 @@
 //! This application renders fractals using a custom thread pool and streams the frames to a web client via `WebSockets`. It
 //! supports interactive panning and zooming.
 
-mod api;
-mod assets;
 mod cartesian_space;
 mod fractals;
-mod frame_encoder;
 mod palette;
 mod render;
 mod safe_image;
+mod server;
 mod thread_worker;
 
 use std::sync::Arc;
@@ -26,11 +24,9 @@ use axum::routing::get;
 use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 
-use self::api::{ClientMessage, ServerInit};
-use self::assets::static_handler;
 use self::cartesian_space::{Point, Size};
-use self::frame_encoder::encode_frame;
 use self::render::RenderHandle;
+use self::server::{ClientMessage, ServerMessage, encode_frame, static_handler};
 
 const DEFAULT_MAX_THREADS: usize = 8;
 const MAX_THREADS_CAP: usize = 128;
@@ -42,13 +38,29 @@ struct AppState {
   active_client_id: AtomicU64,
 }
 
+impl AppState {
+  fn next_client_id(&self) -> u64 {
+    self.active_client_id.fetch_add(1, Ordering::SeqCst) + 1
+  }
+
+  fn is_active_client(&self, client_id: u64) -> bool {
+    self.active_client_id.load(Ordering::SeqCst) == client_id
+  }
+
+  fn pause_if_active(&self, client_id: u64) {
+    if self.is_active_client(client_id) {
+      self.renderer.pause();
+    }
+  }
+}
+
 #[derive(Debug, Default)]
 struct ClientSize {
   packed: AtomicU64,
 }
 
 impl ClientSize {
-  #[expect(clippy::cast_possible_truncation)]
+  #[expect(clippy::cast_possible_truncation, reason = "low 32 bits store packed height")]
   fn load(&self) -> Option<Size<u32>> {
     let raw = self.packed.load(Ordering::Acquire);
     if raw == 0 {
@@ -81,7 +93,7 @@ async fn main() {
 
 async fn ws_handler(ws_upgrade: WebSocketUpgrade, State(app_state): State<Arc<AppState>>) -> impl IntoResponse {
   println!("Connecting to /ws/stream_fractal ...");
-  let client_id = app_state.active_client_id.fetch_add(1, Ordering::SeqCst) + 1;
+  let client_id = app_state.next_client_id();
 
   ws_upgrade.on_upgrade(move |socket| async move {
     stream_fractal(socket, &app_state, client_id).await;
@@ -92,7 +104,7 @@ async fn ws_handler(ws_upgrade: WebSocketUpgrade, State(app_state): State<Arc<Ap
 async fn stream_fractal(socket: WebSocket, app_state: &AppState, client_id: u64) {
   let (mut sender, receiver) = socket.split();
 
-  let init_message = ServerInit::from(app_state.renderer.config());
+  let init_message = ServerMessage::from(app_state.renderer.config());
   let init_json = serde_json::to_string(&init_message).expect("failed to serialize server init message");
   if let Err(e) = sender.send(Message::Text(init_json.into())).await {
     eprintln!("Error sending init message: {e}");
@@ -104,13 +116,7 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState, client_id: u64)
     }
   }
 
-  pause_if_active_client(app_state, client_id);
-}
-
-fn pause_if_active_client(app_state: &AppState, client_id: u64) {
-  if app_state.active_client_id.load(Ordering::SeqCst) == client_id {
-    app_state.renderer.pause();
-  }
+  app_state.pause_if_active(client_id);
 }
 
 async fn handle_incoming_messages(
@@ -120,7 +126,7 @@ async fn handle_incoming_messages(
   client_size: &ClientSize,
 ) {
   while let Some(message) = receiver.next().await {
-    if app_state.active_client_id.load(Ordering::SeqCst) != client_id {
+    if !app_state.is_active_client(client_id) {
       break;
     }
     match message {
@@ -169,7 +175,7 @@ async fn send_frames(
 
   loop {
     let _ = interval.tick().await;
-    if app_state.active_client_id.load(Ordering::SeqCst) != client_id {
+    if !app_state.is_active_client(client_id) {
       break;
     }
 
@@ -190,62 +196,10 @@ async fn send_frames(
 
 #[cfg(test)]
 mod tests {
-  use std::path::Path;
   use std::time::Instant;
 
   use super::*;
-
-  fn collect_rs_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
-    let entries = std::fs::read_dir(dir).expect("read src directory");
-    for entry in entries {
-      let path = entry.expect("directory entry").path();
-      if path.is_dir() {
-        collect_rs_files(&path, files);
-      } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
-        files.push(path);
-      }
-    }
-  }
-
-  fn strip_line_comment(line: &str) -> &str {
-    line.split_once("//").map_or(line, |(code, _)| code)
-  }
-
-  #[test]
-  fn test_strict_unidirectional_module_layering() {
-    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut rs_files = Vec::new();
-    collect_rs_files(&src_dir, &mut rs_files);
-
-    let core_prefixes = ["cartesian_space", "fractals", "palette", "render", "safe_image", "thread_worker"];
-    let foundational_prefixes = ["cartesian_space", "palette", "safe_image", "thread_worker"];
-    let forbidden_core = ["serde", "axum", "crate::api", "crate::assets", "crate::frame_encoder"];
-    let forbidden_foundational = ["crate::fractals", "crate::render"];
-
-    for path in rs_files {
-      assert_ne!(path.file_name().and_then(|n| n.to_str()), Some("mod.rs"), "mod.rs is forbidden: {}", path.display());
-      let rel = path.strip_prefix(&src_dir).expect("under src").to_string_lossy().replace('\\', "/");
-      let source = std::fs::read_to_string(&path).expect("read rust source");
-
-      if core_prefixes.iter().any(|prefix| rel.starts_with(prefix)) {
-        for (line_num, raw_line) in source.lines().enumerate() {
-          let code = strip_line_comment(raw_line);
-          for banned in forbidden_core {
-            assert!(!code.contains(banned), "Law 3 violation in {rel}:{}: references `{banned}`", line_num + 1);
-          }
-        }
-      }
-
-      if foundational_prefixes.iter().any(|prefix| rel.starts_with(prefix)) {
-        for (line_num, raw_line) in source.lines().enumerate() {
-          let code = strip_line_comment(raw_line);
-          for banned in forbidden_foundational {
-            assert!(!code.contains(banned), "Law 3 upward dependency in {rel}:{}: references `{banned}`", line_num + 1);
-          }
-        }
-      }
-    }
-  }
+  use crate::server::RenderStrategyDescriptor;
 
   #[test]
   fn test_client_message_updates_client_size_and_session_handoff_preserves_new_client() {
@@ -258,11 +212,11 @@ mod tests {
     handle_client_message(
       &app_state.renderer,
       &client_size,
-      ClientMessage::RenderSettings { max_iterations: 64, strategy: api::RenderStrategyDescriptor::FloodFillDepthFirst },
+      ClientMessage::RenderSettings { max_iterations: 64, strategy: RenderStrategyDescriptor::FloodFillDepthFirst },
     );
     assert_eq!(client_size.load(), Some(Size::new(4, 4)));
 
-    pause_if_active_client(&app_state, 1);
+    app_state.pause_if_active(1);
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut last_idle = None;

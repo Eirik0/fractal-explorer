@@ -19,7 +19,6 @@ impl Fractal {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fractals::Julia;
 
   #[test]
   fn test_fractal_dispatch_matches_underlying_implementations() {
@@ -27,7 +26,7 @@ mod tests {
     assert_eq!(mandelbrot.escape_time(Point::new(0.0, 0.0), 1_000), 1_000);
     assert_eq!(mandelbrot.escape_time(Point::new(0.5, 0.5), 1_000), mandelbrot::escape_time(Point::new(0.5, 0.5), 1_000));
 
-    let julia = Julia { c: Point::new(-0.8, 0.156) };
+    let julia = julia::Julia { c: Point::new(-0.8, 0.156) };
     let julia_fractal = Fractal::Julia { julia };
     assert_eq!(julia_fractal.escape_time(Point::new(0.1, 0.2), 1_000), julia.escape_time(Point::new(0.1, 0.2), 1_000));
     assert_eq!(julia_fractal.escape_time(Point::new(3.0, 0.0), 1_000), 0);

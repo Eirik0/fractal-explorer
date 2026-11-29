@@ -94,9 +94,12 @@ export interface ThreadConfig {
 }
 
 export interface ServerInit {
+  readonly type: typeof Message.SERVER_INIT;
   readonly threads: ThreadConfig;
   readonly fractal: FractalDescriptor;
   readonly maxIterations: number;
   readonly strategy: Strategy.RenderStrategyType;
   readonly palette: readonly ColorStep[];
 }
+
+export type ServerMessage = ServerInit;

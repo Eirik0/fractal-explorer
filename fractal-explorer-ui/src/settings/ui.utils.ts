@@ -26,6 +26,12 @@ export function hexToRgb(hex: string): [number, number, number] {
   return [r, g, b];
 }
 
+export function quantizeLogSliderValue(sliderExponent: number, min: number, max: number): number {
+  const raw = 10 ** sliderExponent;
+  const magnitude = 10 ** Math.max(0, Math.floor(Math.log10(raw)) - 1);
+  return clampNumber(Math.round(raw / magnitude) * magnitude, min, max);
+}
+
 export function createDiv(className: string, ...children: (Node | string)[]): HTMLDivElement {
   const div = document.createElement("div");
   div.classList.add(className);
@@ -111,7 +117,8 @@ export function createSelectSettingRows<T extends string>(
   return [createRow(label), createRow(select)];
 }
 
-function createInput(type: "number" | "range", min: number, max: number, step: number, value: number): HTMLInputElement {
+function createInput(type: "number" | "range", bounds: readonly [number, number, number], value: number): HTMLInputElement {
+  const [min, max, step] = bounds;
   const input = document.createElement("input");
   input.classList.add("ui-interactive");
   input.type = type;
@@ -122,77 +129,78 @@ function createInput(type: "number" | "range", min: number, max: number, step: n
   return input;
 }
 
-function bindNumberAndSlider(
-  labelText: string,
-  valueInput: HTMLInputElement,
-  slider: HTMLInputElement,
-  initialValue: number,
-  normalizeNumber: (raw: number) => number,
-  sliderToValue: () => number,
-  valueToSlider: (value: number) => string,
-  onChange: (value: number) => void,
-): HTMLDivElement[] {
-  let currentValue = initialValue;
+interface SliderBindingConfig {
+  readonly labelText_: string;
+  readonly valueInput_: HTMLInputElement;
+  readonly slider_: HTMLInputElement;
+  readonly initialValue_: number;
+  readonly normalizeNumber_: (raw: number) => number;
+  readonly sliderToValue_: () => number;
+  readonly valueToSlider_: (value: number) => string;
+  readonly onChange_: (value: number) => void;
+}
+
+function bindNumberAndSlider(config: SliderBindingConfig): HTMLDivElement[] {
+  let currentValue = config.initialValue_;
 
   const emitIfChanged = (next: number): void => {
     if (next === currentValue) return;
     currentValue = next;
-    onChange(next);
+    config.onChange_(next);
   };
 
-  slider.addEventListener("input", () => {
-    const next = sliderToValue();
-    valueInput.value = next.toString();
+  config.slider_.addEventListener("input", () => {
+    const next = config.sliderToValue_();
+    config.valueInput_.value = next.toString();
     emitIfChanged(next);
   });
 
-  valueInput.addEventListener("input", () => {
-    const parsed = valueInput.valueAsNumber;
+  config.valueInput_.addEventListener("input", () => {
+    const parsed = config.valueInput_.valueAsNumber;
     if (Number.isNaN(parsed)) return;
-    const next = normalizeNumber(parsed);
-    slider.value = valueToSlider(next);
+    const next = config.normalizeNumber_(parsed);
+    config.slider_.value = config.valueToSlider_(next);
     emitIfChanged(next);
   });
 
-  valueInput.addEventListener("change", () => {
-    const parsed = valueInput.valueAsNumber;
-    const next = Number.isNaN(parsed) ? currentValue : normalizeNumber(parsed);
-    valueInput.value = next.toString();
-    slider.value = valueToSlider(next);
+  config.valueInput_.addEventListener("change", () => {
+    const parsed = config.valueInput_.valueAsNumber;
+    const next = Number.isNaN(parsed) ? currentValue : config.normalizeNumber_(parsed);
+    config.valueInput_.value = next.toString();
+    config.slider_.value = config.valueToSlider_(next);
     emitIfChanged(next);
   });
 
-  valueInput.id = allocateControlId();
-  slider.ariaLabel = labelText;
+  config.valueInput_.id = allocateControlId();
+  config.slider_.ariaLabel = config.labelText_;
 
-  return [createRow(createLabel(labelText, valueInput.id), valueInput), createRow(slider)];
+  return [createRow(createLabel(config.labelText_, config.valueInput_.id), config.valueInput_), createRow(config.slider_)];
 }
 
 export function createSliderSettingRows(
   labelText: string,
-  min: number,
-  max: number,
-  step: number,
+  bounds: readonly [number, number, number],
   value: number,
   onChange: (value: number) => void,
 ): HTMLDivElement[] {
+  const [min, max, step] = bounds;
   const isIntegerStep = Number.isInteger(step);
   const normalize = (raw: number): number => clampNumber(isIntegerStep ? Math.round(raw) : raw, min, max);
   const initialValue = normalize(value);
 
-  const valueInput = createInput("number", min, max, step, initialValue);
-  const slider = createInput("range", min, max, step, initialValue);
+  const valueInput = createInput("number", bounds, initialValue);
+  const slider = createInput("range", bounds, initialValue);
 
-  return bindNumberAndSlider(
-    labelText,
-    valueInput,
-    slider,
-    initialValue,
-    normalize,
-    () => normalize(slider.valueAsNumber),
-    next => next.toString(),
-    onChange,
-  );
+  return bindNumberAndSlider({
+    labelText_: labelText,
+    valueInput_: valueInput,
+    slider_: slider,
+    initialValue_: initialValue,
+    normalizeNumber_: normalize,
+    sliderToValue_: () => normalize(slider.valueAsNumber),
+    valueToSlider_: next => next.toString(),
+    onChange_: onChange,
+  });
 }
 
 export function createLogSliderSettingRows(
@@ -208,23 +216,19 @@ export function createLogSliderSettingRows(
   const logMin = Math.log10(min);
   const logMax = Math.log10(max);
 
-  const valueInput = createInput("number", min, max, 1, initialValue);
-  const slider = createInput("range", logMin, logMax, 0.01, Math.log10(initialValue));
+  const valueInput = createInput("number", [min, max, 1], initialValue);
+  const slider = createInput("range", [logMin, logMax, 0.01], Math.log10(initialValue));
 
-  return bindNumberAndSlider(
-    labelText,
-    valueInput,
-    slider,
-    initialValue,
-    normalize,
-    () => {
-      const raw = 10 ** slider.valueAsNumber;
-      const magnitude = 10 ** Math.max(0, Math.floor(Math.log10(raw)) - 1);
-      return normalize(Math.round(raw / magnitude) * magnitude);
-    },
-    next => Math.log10(next).toString(),
-    onChange,
-  );
+  return bindNumberAndSlider({
+    labelText_: labelText,
+    valueInput_: valueInput,
+    slider_: slider,
+    initialValue_: initialValue,
+    normalizeNumber_: normalize,
+    sliderToValue_: () => quantizeLogSliderValue(slider.valueAsNumber, min, max),
+    valueToSlider_: next => Math.log10(next).toString(),
+    onChange_: onChange,
+  });
 }
 
 export function createColorSettingRow(labelText: string, value: string, onChange: (value: string) => void): HTMLDivElement {
@@ -279,7 +283,7 @@ class Tab {
     });
   }
 
-  public setActive_(active: boolean): void {
+  private setActive_(active: boolean): void {
     this.button_.classList.toggle("active", active);
     this.content_.classList.toggle("hidden", !active);
   }

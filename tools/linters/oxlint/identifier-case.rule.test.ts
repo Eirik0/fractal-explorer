@@ -4,7 +4,7 @@ import { testOxlintRule } from "./test.utils.ts";
 testOxlintRule("project/identifier-case", identifierCaseRule, {
   valid: [
     {
-      name: "allows PascalCase classes, interfaces, type aliases, and type parameters",
+      name: "allows strict PascalCase classes, interfaces, type aliases, and T-prefixed type parameters",
       code: `
         interface PaletteEntry<TValue> {
           value_: TValue;
@@ -14,10 +14,12 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
       `,
     },
     {
-      name: "allows UPPER_CASE top-level primitive constants and camelCase/UPPER_CASE non-primitive constants",
+      name: "allows UPPER_CASE top-level primitive, bitwise, binary, Math, and as-const constants",
       code: `
         const MAX_STEPS = 256;
-        const MASK_BITS = 16n;
+        const MASK_BITS = ~0xff;
+        const FULL_CIRCLE = Math.PI * 2;
+        const KIND = "0" as const;
         const DEFAULT_CX = -0.8;
         const LABEL = "Mandelbrot";
         export const ENABLED = true;
@@ -54,19 +56,23 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
   ],
   invalid: [
     {
-      name: "rejects non-PascalCase class and interface names",
-      code: "class fractal_client {} interface badInterface {}",
+      name: "rejects non-PascalCase or acronym-heavy class, interface, and type parameter names",
+      code: "class fractal_client {} interface badInterface {} class ASTNode<HTMLItem> {}",
       errors: [
-        { message: /Type or class 'fractal_client' must use PascalCase/u },
-        { message: /Type or class 'badInterface' must use PascalCase/u },
+        { message: /Type or class 'fractal_client' must use strict PascalCase/u },
+        { message: /Type or class 'badInterface' must use strict PascalCase/u },
+        { message: /Type or class 'ASTNode' must use strict PascalCase/u },
+        { message: /Type parameter 'HTMLItem' must use strict PascalCase/u },
       ],
     },
     {
-      name: "rejects non-UPPER_CASE top-level primitive constants including bigint",
-      code: "const defaultSteps = 256; const maskBits = 16n;",
+      name: "rejects non-UPPER_CASE top-level primitive, bitwise, binary, Math, and const-asserted constants",
+      code: "const defaultSteps = 256; const maskBits = ~0xff; const fullTurn = Math.PI * 2; const tag = '0' as const;",
       errors: [
         { message: /Top-level primitive constant 'defaultSteps' must use UPPER_CASE/u },
         { message: /Top-level primitive constant 'maskBits' must use UPPER_CASE/u },
+        { message: /Top-level primitive constant 'fullTurn' must use UPPER_CASE/u },
+        { message: /Top-level primitive constant 'tag' must use UPPER_CASE/u },
       ],
     },
     {
@@ -103,14 +109,12 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
       errors: [{ message: /Member 'bad_name_' must use strictCamelCase/u }],
     },
     {
-      name: "rejects snake_case object literal properties by default",
-      code: "const options = { drop_console: true };",
-      errors: [{ message: /Member 'drop_console' must use strictCamelCase/u }],
-    },
-    {
-      name: "rejects PascalCase object literal properties",
-      code: "const visitors = { CallExpression(): void {} };",
-      errors: [{ message: /Member 'CallExpression' must use strictCamelCase/u }],
+      name: "rejects snake_case and PascalCase object literal properties",
+      code: "const options = { drop_console: true }; const visitors = { CallExpression(): void {} };",
+      errors: [
+        { message: /Member 'drop_console' must use strictCamelCase/u },
+        { message: /Member 'CallExpression' must use strictCamelCase/u },
+      ],
     },
   ],
 });

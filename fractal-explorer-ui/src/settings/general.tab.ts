@@ -21,7 +21,12 @@ export class GeneralTabSettings {
 
     assert(uiSettings && performanceSettings, "Required general settings elements not found in the DOM");
 
-    const opacityRows = createSliderSettingRows("Opacity:", 0, 100, 1, DEFAULT_OPACITY, value => {
+    this.mountUiSettings_(uiSettings, viewport);
+    this.mountPerformanceSettings_(performanceSettings, threads);
+  }
+
+  private mountUiSettings_(container: HTMLDivElement, viewport: Viewport): void {
+    const opacityRows = createSliderSettingRows("Opacity:", [0, 100, 1], DEFAULT_OPACITY, value => {
       document.documentElement.style.setProperty("--color-bg-opacity", `${value.toString()}%`);
     });
 
@@ -37,6 +42,10 @@ export class GeneralTabSettings {
       viewport.setHighDpi_(checked);
     });
 
+    container.append(...opacityRows, bgColorRow, fgColorRow, highDpiRow);
+  }
+
+  private mountPerformanceSettings_(container: HTMLDivElement, threads: ThreadConfig): void {
     const renderIndicatorRow = createCheckboxSettingRow("Render Indicator:", this.renderIndicator_, checked => {
       this.renderIndicator_ = checked;
       this.sendIndicatorSettings_();
@@ -47,12 +56,11 @@ export class GeneralTabSettings {
       this.sendIndicatorSettings_();
     });
 
-    const threadRows = createSliderSettingRows("Threads:", 1, threads.maxThreads, 1, threads.threadCount, value => {
+    const threadRows = createSliderSettingRows("Threads:", [1, threads.maxThreads, 1], threads.threadCount, value => {
       this.sendThreadSettings_(value);
     });
 
-    uiSettings.append(...opacityRows, bgColorRow, fgColorRow, highDpiRow);
-    performanceSettings.append(...threadRows, renderIndicatorRow, splitIndicatorRow);
+    container.append(...threadRows, renderIndicatorRow, splitIndicatorRow);
   }
 
   private sendThreadSettings_(threadCount: number): void {

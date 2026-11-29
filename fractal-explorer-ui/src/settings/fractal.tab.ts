@@ -19,6 +19,7 @@ const LABEL_MARIANI_SILVER = "Mariani-Silver (Quadtree)";
 const LABEL_SCANLINE = "Scanline";
 const MIN_ITERATIONS = 1;
 const MAX_ITERATIONS = 1_000_000;
+const JULIA_PARAM_BOUNDS: readonly [number, number, number] = [-2, 2, 0.001];
 
 const FRACTAL_OPTIONS: [Fractal.FractalType, string][] = [
   [Fractal.MANDELBROT, LABEL_MANDELBROT],
@@ -68,6 +69,12 @@ export class FractalTabSettings {
       this.fractal_ = fractal;
       this.handleFractalChange_();
     });
+    fractalSelector.append(selectRow);
+    this.mountRenderSettings_(renderSettings);
+    this.buildFractalParams_();
+  }
+
+  private mountRenderSettings_(container: HTMLDivElement): void {
     const strategyRows = createSelectSettingRows("Render Strategy:", STRATEGY_OPTIONS, this.strategy_, strategy => {
       this.strategy_ = strategy;
       this.sendRenderSettings_();
@@ -85,10 +92,7 @@ export class FractalTabSettings {
     const resetViewButton = createButton("Reset View", () => {
       this.sendResetView_();
     });
-    fractalSelector.append(selectRow);
-    renderSettings.append(...strategyRows, ...maxIterationsRows, resetViewButton);
-
-    this.buildFractalParams_();
+    container.append(...strategyRows, ...maxIterationsRows, resetViewButton);
   }
 
   private handleFractalChange_(): void {
@@ -111,12 +115,12 @@ export class FractalTabSettings {
   }
 
   private buildJuliaSettings_(): void {
-    const cxRows = createSliderSettingRows("cx:", -2, 2, 0.001, this.cx_, value => {
+    const cxRows = createSliderSettingRows("cx:", JULIA_PARAM_BOUNDS, this.cx_, value => {
       this.cx_ = value;
       this.sendFractalSettings_();
     });
 
-    const cyRows = createSliderSettingRows("cy:", -2, 2, 0.001, this.cy_, value => {
+    const cyRows = createSliderSettingRows("cy:", JULIA_PARAM_BOUNDS, this.cy_, value => {
       this.cy_ = value;
       this.sendFractalSettings_();
     });

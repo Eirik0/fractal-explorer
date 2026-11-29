@@ -42,20 +42,33 @@ def start_fractal_explorer_dev() -> subprocess.Popen[str]:
 
 
 def start_vite_server() -> subprocess.Popen[str]:
-  """Start vite directly via node so terminating does not orphan a child process on Windows."""
+  """Start vite directly via node on 127.0.0.1:5173 without port fallback."""
   return subprocess.Popen(
-    ["node", "./node_modules/vite/bin/vite.js", "./fractal-explorer-ui"],  # noqa: S607
+    [  # noqa: S607
+      "node",
+      "./node_modules/vite/bin/vite.js",
+      "./fractal-explorer-ui",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "5173",
+      "--strictPort",
+    ],
     **PROCESS_CONFIG,
   )
 
 
 def stream_output(name: str, process: subprocess.Popen[str]) -> None:
   """Stream output from the process to stdout with the process name as a prefix."""
-  if process.stdout is None:
+  stdout = process.stdout
+  if stdout is None:
     return
-  for line in process.stdout:
-    sys.stdout.write(f"{name}: {line}")
-    sys.stdout.flush()
+  try:
+    for line in stdout:
+      sys.stdout.write(f"{name}: {line}")
+      sys.stdout.flush()
+  finally:
+    stdout.close()
 
 
 def stop_process(process: subprocess.Popen[str]) -> None:

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { hexToRgb, rgbToHex } from "./ui.utils.ts";
+import { hexToRgb, quantizeLogSliderValue, rgbToHex } from "./ui.utils.ts";
 
-void describe("ui.utils color helpers", () => {
+void describe("ui.utils helpers", () => {
   void it("formats RGB channels as zero-padded lowercase hex and round-trips", () => {
     assert.equal(rgbToHex(0, 0, 0), "#000000");
     assert.equal(rgbToHex(7, 15, 255), "#070fff");
@@ -12,5 +12,12 @@ void describe("ui.utils color helpers", () => {
     assert.deepEqual(hexToRgb("#000000"), [0, 0, 0]);
     assert.deepEqual(hexToRgb("#070fff"), [7, 15, 255]);
     assert.deepEqual(hexToRgb("#FF8040"), [255, 128, 64]);
+  });
+
+  void it("quantizes logarithmic slider exponents to 2 significant digits within bounds", () => {
+    assert.equal(quantizeLogSliderValue(0, 1, 1_000_000), 1);
+    assert.equal(quantizeLogSliderValue(2.39794, 1, 1_000_000), 250);
+    assert.equal(quantizeLogSliderValue(5, 1, 1_000_000), 100_000);
+    assert.equal(quantizeLogSliderValue(7, 1, 1_000_000), 1_000_000);
   });
 });

@@ -1,8 +1,9 @@
-import { assert } from "./assert.ts";
+import { assert } from "../assert.ts";
 
 const FRAME_HEADER_WORDS = 5;
 export const CURSOR_WORDS = 2;
 export const SPLIT_WORDS = 4;
+export const EMPTY_WORDS = new Uint32Array(0);
 
 export interface DecodedFrame {
   readonly renderId_: number;
@@ -37,8 +38,8 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
     renderId_: renderId,
     width_: width,
     height_: height,
-    cursors_: words.slice(FRAME_HEADER_WORDS, splitOffset),
-    splits_: words.slice(splitOffset, pixelOffset),
+    cursors_: cursorCount === 0 ? EMPTY_WORDS : words.slice(FRAME_HEADER_WORDS, splitOffset),
+    splits_: splitCount === 0 ? EMPTY_WORDS : words.slice(splitOffset, pixelOffset),
     pixels_: words.subarray(pixelOffset),
   };
 }

@@ -1,5 +1,5 @@
-import { assert } from "./assert.ts";
-import { CURSOR_WORDS, SPLIT_WORDS } from "./frame.decoder.ts";
+import { assert } from "../assert.ts";
+import { CURSOR_WORDS, EMPTY_WORDS, SPLIT_WORDS } from "./frame.decoder.ts";
 
 const SPLIT_FADE_DURATION_MS = 550;
 const FULL_CIRCLE_RADIANS = Math.PI * 2;
@@ -10,12 +10,23 @@ const CURSOR_RING_WIDTH_PX = 1;
 const CURSOR_HALO_STYLE = "rgb(0 0 0 / 75%)";
 const CURSOR_RING_STYLE = "rgb(255 255 255 / 95%)";
 
-const SPLIT_HALO_WIDTH_PX = 3;
-const SPLIT_CORE_WIDTH_PX = 1.25;
-const SPLIT_HALO_STYLE = "rgb(0 0 0)";
-const SPLIT_CORE_STYLE = "rgb(255 255 255)";
-const SPLIT_HALO_MAX_ALPHA = 0.65;
-const SPLIT_CORE_MAX_ALPHA = 0.9;
+interface SplitPassStyle {
+  readonly style_: string;
+  readonly widthPx_: number;
+  readonly maxAlpha_: number;
+}
+
+const SPLIT_HALO_PASS: SplitPassStyle = {
+  style_: "rgb(0 0 0)",
+  widthPx_: 3,
+  maxAlpha_: 0.65,
+};
+
+const SPLIT_CORE_PASS: SplitPassStyle = {
+  style_: "rgb(255 255 255)",
+  widthPx_: 1.25,
+  maxAlpha_: 0.9,
+};
 
 interface SplitBatch {
   readonly coords_: Uint32Array;
@@ -36,7 +47,7 @@ export class OverlayRenderer {
   private renderIndicator_ = true;
   private splitIndicator_ = true;
   private lastRenderId_ = 0;
-  private cursors_: Uint32Array = new Uint32Array(0);
+  private cursors_: Uint32Array = EMPTY_WORDS;
   private readonly splitBatches_: SplitBatch[] = [];
 
   constructor(canvas: OffscreenCanvas, pixelRatio: number) {
@@ -65,7 +76,7 @@ export class OverlayRenderer {
   }
 
   public clear_(): void {
-    this.cursors_ = new Uint32Array(0);
+    this.cursors_ = EMPTY_WORDS;
     this.splitBatches_.length = 0;
   }
 
@@ -116,49 +127,45 @@ export class OverlayRenderer {
     const overlayHeight = this.canvas_.height;
     const scaleX = overlayWidth / fractalWidth;
     const scaleY = overlayHeight / fractalHeight;
-    const pixelRatio = this.pixelRatio_;
 
     this.context_.clearRect(0, 0, overlayWidth, overlayHeight);
 
     if (showSplits) {
-      this.strokeSplitPass_(now, scaleX, scaleY, SPLIT_HALO_STYLE, SPLIT_HALO_WIDTH_PX * pixelRatio, SPLIT_HALO_MAX_ALPHA);
-      this.strokeSplitPass_(now, scaleX, scaleY, SPLIT_CORE_STYLE, SPLIT_CORE_WIDTH_PX * pixelRatio, SPLIT_CORE_MAX_ALPHA);
+      this.strokeSplitPass_(now, scaleX, scaleY, SPLIT_HALO_PASS);
+      this.strokeSplitPass_(now, scaleX, scaleY, SPLIT_CORE_PASS);
       this.context_.globalAlpha = 1;
     }
 
     if (showCursors) {
-      const radius = CURSOR_RADIUS_PX * pixelRatio;
-      this.context_.beginPath();
-      for (let i = 0; i < this.cursors_.length; i += CURSOR_WORDS) {
-        const cursorX = this.cursors_[i];
-        const cursorY = this.cursors_[i + 1];
-        assert(cursorX !== undefined && cursorY !== undefined, "Cursor buffer must contain X/Y pairs");
-        const centerX = (cursorX + 0.5) * scaleX;
-        const centerY = (cursorY + 0.5) * scaleY;
-        this.context_.moveTo(centerX + radius, centerY);
-        this.context_.arc(centerX, centerY, radius, 0, FULL_CIRCLE_RADIANS);
-      }
-      this.context_.strokeStyle = CURSOR_HALO_STYLE;
-      this.context_.lineWidth = CURSOR_HALO_WIDTH_PX * pixelRatio;
-      this.context_.stroke();
-      this.context_.strokeStyle = CURSOR_RING_STYLE;
-      this.context_.lineWidth = CURSOR_RING_WIDTH_PX * pixelRatio;
-      this.context_.stroke();
+      this.strokeCursors_(scaleX, scaleY, this.pixelRatio_);
     }
   }
 
-  private strokeSplitPass_(
-    now: number,
-    scaleX: number,
-    scaleY: number,
-    strokeStyle: string,
-    lineWidth: number,
-    maxAlpha: number,
-  ): void {
-    this.context_.strokeStyle = strokeStyle;
-    this.context_.lineWidth = lineWidth;
+  private strokeCursors_(scaleX: number, scaleY: number, pixelRatio: number): void {
+    const radius = CURSOR_RADIUS_PX * pixelRatio;
+    this.context_.beginPath();
+    for (let i = 0; i < this.cursors_.length; i += CURSOR_WORDS) {
+      const cursorX = this.cursors_[i];
+      const cursorY = this.cursors_[i + 1];
+      assert(cursorX !== undefined && cursorY !== undefined, "Cursor buffer must contain X/Y pairs");
+      const centerX = (cursorX + 0.5) * scaleX;
+      const centerY = (cursorY + 0.5) * scaleY;
+      this.context_.moveTo(centerX + radius, centerY);
+      this.context_.arc(centerX, centerY, radius, 0, FULL_CIRCLE_RADIANS);
+    }
+    this.context_.strokeStyle = CURSOR_HALO_STYLE;
+    this.context_.lineWidth = CURSOR_HALO_WIDTH_PX * pixelRatio;
+    this.context_.stroke();
+    this.context_.strokeStyle = CURSOR_RING_STYLE;
+    this.context_.lineWidth = CURSOR_RING_WIDTH_PX * pixelRatio;
+    this.context_.stroke();
+  }
+
+  private strokeSplitPass_(now: number, scaleX: number, scaleY: number, passStyle: SplitPassStyle): void {
+    this.context_.strokeStyle = passStyle.style_;
+    this.context_.lineWidth = passStyle.widthPx_ * this.pixelRatio_;
     for (const batch of this.splitBatches_) {
-      this.context_.globalAlpha = maxAlpha * computeSplitFade(now, batch.createdAt_);
+      this.context_.globalAlpha = passStyle.maxAlpha_ * computeSplitFade(now, batch.createdAt_);
       this.strokeSplitBatch_(batch.coords_, scaleX, scaleY);
     }
   }

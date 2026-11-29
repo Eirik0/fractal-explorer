@@ -34,6 +34,7 @@ jobs:
       check-types-python: ${{ steps.check-types-python.outputs.changed }}
       check-types-ts: ${{ steps.check-types-ts.outputs.changed }}
       run-tests-linters: ${{ steps.run-tests-linters.outputs.changed }}
+      run-tests-python: ${{ steps.run-tests-python.outputs.changed }}
       run-tests-rust: ${{ steps.run-tests-rust.outputs.changed }}
       run-tests-ui: ${{ steps.run-tests-ui.outputs.changed }}
       build-release: ${{ steps.build-release.outputs.changed }}
@@ -158,6 +159,7 @@ jobs:
         with:
           pathspec: |-
             ':(glob)**/*.md' \
+            '.gitattributes' \
             '.gitignore' \
             '.rumdl.toml' \
             'requirements-dev.txt'
@@ -229,6 +231,16 @@ jobs:
             'package.json' \
             'tools/linters/tsconfig.json' \
             'tsconfig.base.json'
+      # tests (python)
+      - name: 🐍 Determine run-tests-python
+        id: run-tests-python
+        uses: ./.github/actions/check-dependencies-changed
+        with:
+          pathspec: |-
+            ':(glob)**/*.py' \
+            '.agents/skills/review-loop/references/checklist.md' \
+            '.gitattributes' \
+            'AGENTS.md'
       # tests (ui)
       - name: 🧪 Determine run-tests-ui
         id: run-tests-ui
@@ -485,9 +497,11 @@ jobs:
         run: |
           python -c "
           import pathlib, sys
-          size = len(pathlib.Path('AGENTS.md').read_bytes())
-          if size >= 22000:
-            sys.exit(f'AGENTS.md is {size} bytes (must be < 22000)')
+          raw = pathlib.Path('AGENTS.md').read_bytes()
+          if 13 in raw:
+            sys.exit('AGENTS.md contains CRLF line endings; must use LF')
+          if len(raw) >= 22000:
+            sys.exit(f'AGENTS.md is {len(raw)} bytes (must be < 22000)')
           "
 
   # Check linting (python)
@@ -678,6 +692,57 @@ jobs:
             echo "run-tests-linters succeeded!"
           else
             echo "run-tests-linters did not succeed!"
+            exit 1
+          fi
+
+  # Run Python standard-library unit tests across ubuntu, windows, and macos
+  run-tests-python:
+    name: 🐍 run-tests-python / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    needs:
+      - determine-which-jobs
+      - check-types-python
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.run-tests-python == 'true' &&
+      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
+    strategy:
+      matrix:
+        include:
+          - { name: 🐧 ubuntu, os: ubuntu-latest }
+          - { name: 🖼️ windows, os: windows-latest }
+          - { name: 🍏 macos, os: macos-latest }
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@v7
+      - name: 🐍 Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: ⚗️ Run Python unit tests
+        run: |
+          python -m unittest discover -s tools/launcher -p "test_*.py" -v
+          python -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
+
+  # Stable gate for branch protection when run-tests-python is matrix-expanded
+  check-test-python-result:
+    name: 🩺 check-test-python-result / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    needs:
+      - determine-which-jobs
+      - run-tests-python
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.run-tests-python == 'true'
+    steps:
+      - name: 🙄 Check result
+        run: |
+          if ${{ needs.run-tests-python.result == 'success' }}; then
+            echo "run-tests-python succeeded!"
+          else
+            echo "run-tests-python did not succeed!"
             exit 1
           fi
 

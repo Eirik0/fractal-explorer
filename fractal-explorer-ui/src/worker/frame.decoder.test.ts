@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { decodeFrame } from "./frame.decoder.ts";
+import { EMPTY_WORDS, decodeFrame } from "./frame.decoder.ts";
 
 void describe("decodeFrame", () => {
   void it("decodes header, cursors, splits, and RGBA pixels", () => {
@@ -22,13 +22,13 @@ void describe("decodeFrame", () => {
     assert.equal(decoded.pixels_.buffer, raw.buffer);
   });
 
-  void it("decodes idle frames with zero cursors and zero splits", () => {
+  void it("reuses EMPTY_WORDS for idle frames with zero cursors and zero splits", () => {
     const raw = new Uint32Array([12, 1, 1, 0, 0, 0xff00_0000]);
     const decoded = decodeFrame(raw.buffer);
 
     assert.equal(decoded.renderId_, 12);
-    assert.equal(decoded.cursors_.length, 0);
-    assert.equal(decoded.splits_.length, 0);
+    assert.equal(decoded.cursors_, EMPTY_WORDS);
+    assert.equal(decoded.splits_, EMPTY_WORDS);
     assert.deepEqual([...decoded.pixels_], [0xff00_0000]);
   });
 

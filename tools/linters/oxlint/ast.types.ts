@@ -18,15 +18,43 @@ export interface LiteralNode extends AstNode {
   readonly value: string | number | bigint | boolean | RegExp | undefined;
 }
 
+interface TemplateElementNode extends AstNode {
+  readonly type: "TemplateElement";
+  readonly value: {
+    readonly raw: string;
+    readonly cooked?: string | undefined;
+  };
+}
+
 export interface TemplateLiteralNode extends AstNode {
   readonly type: "TemplateLiteral";
   readonly expressions: readonly AstNode[];
+  readonly quasis: readonly TemplateElementNode[];
 }
 
 export interface UnaryExpressionNode extends AstNode {
   readonly type: "UnaryExpression";
   readonly operator: string;
   readonly argument: AstNode;
+}
+
+export interface BinaryExpressionNode extends AstNode {
+  readonly type: "BinaryExpression";
+  readonly operator: string;
+  readonly left: AstNode;
+  readonly right: AstNode;
+}
+
+export interface MemberExpressionNode extends AstNode {
+  readonly type: "MemberExpression";
+  readonly object: AstNode;
+  readonly property: AstNode;
+  readonly computed: boolean;
+}
+
+export interface TypeAssertionExpressionNode extends AstNode {
+  readonly type: "TSAsExpression";
+  readonly expression: AstNode;
 }
 
 export interface AssignmentPatternNode extends AstNode {
@@ -93,6 +121,16 @@ export interface ImportSpecifierNode extends ImportBindingNode {
   readonly imported: IdentifierNode | LiteralNode;
 }
 
+export interface ImportNamespaceSpecifierNode extends ImportBindingNode {
+  readonly type: "ImportNamespaceSpecifier";
+}
+
+export interface ImportDeclarationNode extends AstNode {
+  readonly type: "ImportDeclaration";
+  readonly source: LiteralNode;
+  readonly specifiers: readonly AstNode[];
+}
+
 export interface ChainExpressionNode extends AstNode {
   readonly type: "ChainExpression";
   readonly expression: AstNode;
@@ -120,7 +158,7 @@ export interface CallExpressionNode extends AstNode {
   readonly arguments: readonly AstNode[];
 }
 
-export interface RuleReportDescriptor {
+interface RuleReportDescriptor {
   readonly node: AstNode;
   readonly message: string;
 }
@@ -131,7 +169,7 @@ export interface RuleContext<TOptions extends readonly unknown[] = readonly unkn
   report(descriptor: RuleReportDescriptor): void;
 }
 
-export type RuleVisitors = Readonly<Record<string, ((node: never) => void) | undefined>>;
+type RuleVisitors = Readonly<Record<string, ((node: never) => void) | undefined>>;
 
 export interface OxlintRule<TOptions extends readonly unknown[] = readonly unknown[]> {
   readonly meta: {

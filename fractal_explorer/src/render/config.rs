@@ -14,7 +14,7 @@ pub enum RenderStrategy {
   Scanline,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RenderConfig {
   pub fractal: Fractal,
   pub max_iterations: u32,

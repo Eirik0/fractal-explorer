@@ -9,3 +9,5 @@ export const RESET_VIEW = "7";
 export const INDICATOR_SETTINGS = "8";
 export const INIT = "9";
 export const OVERLAY_RESIZE = "10";
+
+export const SERVER_INIT = "0";

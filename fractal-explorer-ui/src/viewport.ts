@@ -12,6 +12,23 @@ export function getInitialCanvasSize(pixelRatio: number): [number, number] {
   ];
 }
 
+export function computeViewportSizes(
+  innerWidth: number,
+  innerHeight: number,
+  pixelRatio: number,
+  highDpi: boolean,
+): [number, number, number, number] | undefined {
+  const scale = highDpi ? pixelRatio : 1;
+  const width = Math.round(innerWidth * scale);
+  const height = Math.round(innerHeight * scale);
+  const overlayWidth = Math.round(innerWidth * pixelRatio);
+  const overlayHeight = Math.round(innerHeight * pixelRatio);
+  if (width <= 0 || height <= 0 || overlayWidth <= 0 || overlayHeight <= 0) {
+    return undefined;
+  }
+  return [width, height, overlayWidth, overlayHeight];
+}
+
 export class Viewport {
   private readonly worker_: Worker;
   private highDpi_ = true;
@@ -49,12 +66,9 @@ export class Viewport {
 
   private readonly sendResize_ = (): void => {
     const pixelRatio = getDevicePixelRatio();
-    const scale = this.highDpi_ ? pixelRatio : 1;
-    const width = Math.round(globalThis.innerWidth * scale);
-    const height = Math.round(globalThis.innerHeight * scale);
-    const overlayWidth = Math.round(globalThis.innerWidth * pixelRatio);
-    const overlayHeight = Math.round(globalThis.innerHeight * pixelRatio);
-    if (width <= 0 || height <= 0 || overlayWidth <= 0 || overlayHeight <= 0) return;
+    const sizes = computeViewportSizes(globalThis.innerWidth, globalThis.innerHeight, pixelRatio, this.highDpi_);
+    if (!sizes) return;
+    const [width, height, overlayWidth, overlayHeight] = sizes;
 
     if (
       overlayWidth !== this.lastOverlayWidth_

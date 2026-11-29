@@ -17,6 +17,15 @@ pub const PASSES: [RenderPass; NUM_PASSES] = [
   RenderPass { step: 1, samples: 16 },
 ];
 
+const _: () = {
+  let mut index = 0;
+  while index < PASSES.len() {
+    assert!(PASSES[index].step > 0);
+    assert!(PASSES[index].samples.is_power_of_two());
+    index += 1;
+  }
+};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RenderPass {
   pub step: u32,
@@ -24,6 +33,9 @@ pub struct RenderPass {
 }
 
 impl RenderPass {
+  pub const fn grid_size(self, size: Size<u32>) -> Size<u32> {
+    Size::new(size.width.div_ceil(self.step), size.height.div_ceil(self.step))
+  }
   pub fn samples_remaining(self, start: Point<u32>, size: Size<u32>) -> u64 {
     if start.y >= size.height {
       return 0;
@@ -53,7 +65,7 @@ mod tests {
   use super::*;
 
   #[test]
-  fn samples_remaining() {
+  fn test_samples_remaining() {
     assert_eq!(RenderPass { step: 10, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)), 100);
     assert_eq!(RenderPass { step: 3, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(10, 10)), 16);
     assert_eq!(RenderPass { step: 1, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)), 10_000);
@@ -62,7 +74,7 @@ mod tests {
   }
 
   #[test]
-  fn samples_remaining_with_start_and_completed_bounds() {
+  fn test_samples_remaining_with_start_and_completed_bounds() {
     let pass = RenderPass { step: 2, samples: 1 };
     let size = Size::new(10, 10);
     assert_eq!(pass.samples_remaining(Point::new(0, 0), size), 25);

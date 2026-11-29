@@ -125,18 +125,21 @@ pub struct ThreadConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ServerInit {
-  pub threads: ThreadConfig,
-  pub fractal: FractalDescriptor,
-  pub max_iterations: u32,
-  pub strategy: RenderStrategyDescriptor,
-  pub palette: Vec<ColorStep>,
+#[serde(tag = "type")]
+pub enum ServerMessage {
+  #[serde(rename = "0", rename_all = "camelCase")]
+  Init {
+    threads: ThreadConfig,
+    fractal: FractalDescriptor,
+    max_iterations: u32,
+    strategy: RenderStrategyDescriptor,
+    palette: Vec<ColorStep>,
+  },
 }
 
-impl From<RenderConfig> for ServerInit {
+impl From<RenderConfig> for ServerMessage {
   fn from(config: RenderConfig) -> Self {
-    Self {
+    Self::Init {
       threads: ThreadConfig { max_threads: config.max_threads(), thread_count: config.thread_count() },
       fractal: config.fractal.into(),
       max_iterations: config.max_iterations,
@@ -208,11 +211,11 @@ mod tests {
     config.max_iterations = 25_000;
     config.palette = std::sync::Arc::new(Palette::from(vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }]));
 
-    let init = ServerInit::from(config);
+    let init = ServerMessage::from(config);
     let serialized = serde_json::to_string(&init).expect("valid server init json");
     assert_eq!(
       serialized,
-      r#"{"threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
+      r#"{"type":"0","threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
     );
   }
 }

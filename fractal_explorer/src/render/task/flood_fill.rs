@@ -1,13 +1,12 @@
 use std::collections::VecDeque;
-use std::sync::Arc;
 
-use super::super::config::RenderConfig;
 use super::super::pass::PASSES;
-use super::grid::{count_grid_remaining_samples, slice_grid, split_active_grid};
-use super::sampler::{PassSampler, TaskControl, interrupt};
-use super::{RenderResult, RenderWork};
-use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
+use super::grid::{GridState, count_grid_remaining_samples, slice_grid, split_active_grid};
+use super::sampler::{Interrupt, PassSampler, StepOutcome, TaskContext};
+use crate::cartesian_space::{Point, Rect, Size};
 use crate::safe_image::SafeImageView;
+
+const CLOCKWISE_OFFSETS: [(i32, i32); 8] = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FloodFillOrder {
@@ -45,8 +44,12 @@ impl FloodFillState {
     state
   }
 
+  const fn cell_index(&self, x: u32, y: u32) -> usize {
+    (y as usize) * (self.grid_size.width as usize) + (x as usize)
+  }
+
   fn enqueue(&mut self, x: u32, y: u32) {
-    let idx = (y as usize) * (self.grid_size.width as usize) + (x as usize);
+    let idx = self.cell_index(x, y);
     if self.status[idx] == CellStatus::Unvisited {
       self.status[idx] = CellStatus::Enqueued;
       self.frontier.push_back(Point::new(x, y));
@@ -107,7 +110,7 @@ impl FloodFillState {
   }
 
   fn mark_evaluated(&mut self, cell: Point<u32>, escaped: bool) {
-    let idx = (cell.y as usize) * (self.grid_size.width as usize) + (cell.x as usize);
+    let idx = self.cell_index(cell.x, cell.y);
     self.status[idx] = if escaped { CellStatus::Escaped } else { CellStatus::Trapped };
 
     if !escaped {
@@ -134,29 +137,14 @@ impl FloodFillState {
       return;
     }
 
-    if y > 0 {
-      self.enqueue(x, y - 1);
-    }
-    if x + 1 < width && y > 0 {
-      self.enqueue(x + 1, y - 1);
-    }
-    if x + 1 < width {
-      self.enqueue(x + 1, y);
-    }
-    if x + 1 < width && y + 1 < height {
-      self.enqueue(x + 1, y + 1);
-    }
-    if y + 1 < height {
-      self.enqueue(x, y + 1);
-    }
-    if x > 0 && y + 1 < height {
-      self.enqueue(x - 1, y + 1);
-    }
-    if x > 0 {
-      self.enqueue(x - 1, y);
-    }
-    if x > 0 && y > 0 {
-      self.enqueue(x - 1, y - 1);
+    for (dx, dy) in CLOCKWISE_OFFSETS {
+      if let Some(nx) = x.checked_add_signed(dx)
+        && let Some(ny) = y.checked_add_signed(dy)
+        && nx < width
+        && ny < height
+      {
+        self.enqueue(nx, ny);
+      }
     }
   }
 
@@ -185,8 +173,30 @@ impl FloodFillState {
     }
   }
 
+  fn fill_unvisited_as_trapped(&self, sampler: &PassSampler<'_>) {
+    let mut skipped_cells = 0_u64;
+    let mut idx = 0_usize;
+    for gy in 0..self.grid_size.height {
+      for gx in 0..self.grid_size.width {
+        if self.status[idx] == CellStatus::Unvisited {
+          sampler.fill_trapped_cell(Point::new(gx, gy));
+          skipped_cells += 1;
+        }
+        idx += 1;
+      }
+    }
+    sampler.record_skipped_cells(skipped_cells);
+  }
+}
+
+impl GridState for FloodFillState {
+  fn grid_size(&self) -> Size<u32> {
+    self.grid_size
+  }
+
   fn pending_cells(&self) -> u64 {
-    self.status.iter().filter(|&&status| matches!(status, CellStatus::Unvisited | CellStatus::Enqueued)).count() as u64
+    let pending = self.status.iter().filter(|&&status| matches!(status, CellStatus::Unvisited | CellStatus::Enqueued)).count();
+    u64::try_from(pending).expect("cell count fits in u64")
   }
 
   fn active_bounds(&self) -> Rect<u32> {
@@ -230,21 +240,6 @@ impl FloodFillState {
     sliced.enqueue_perimeter();
     sliced
   }
-
-  fn fill_unvisited_as_trapped(&self, sampler: &PassSampler<'_>) {
-    let mut skipped_cells = 0_u64;
-    let mut idx = 0_usize;
-    for gy in 0..self.grid_size.height {
-      for gx in 0..self.grid_size.width {
-        if self.status[idx] == CellStatus::Unvisited {
-          sampler.fill_trapped_cell(Point::new(gx, gy));
-          skipped_cells += 1;
-        }
-        idx += 1;
-      }
-    }
-    sampler.record_skipped_cells(skipped_cells);
-  }
 }
 
 #[derive(Debug)]
@@ -260,17 +255,59 @@ impl FloodFillWork {
     Self { image, order, pass_index, state: None }
   }
 
+  #[cfg(test)]
+  pub fn new_seeded_for_test(
+    image: SafeImageView,
+    order: FloodFillOrder,
+    pass_index: usize,
+    ctx: TaskContext<'_>,
+    steps: usize,
+  ) -> Self {
+    let size = image.bounds().size;
+    let pass = PASSES[pass_index];
+    let mut state = FloodFillState::new(pass.grid_size(size), order);
+    let sampler = PassSampler::new(ctx, &image, pass);
+    for _ in 0..steps {
+      let cell = state.pop_next().expect("non-empty frontier");
+      let escaped = sampler.evaluate_grid_cell(cell).expect("no interrupt");
+      state.mark_evaluated(cell, escaped);
+    }
+    Self { image, order, pass_index, state: Some(Box::new(state)) }
+  }
+
   pub const fn image(&self) -> &SafeImageView {
     &self.image
   }
 
   pub fn count_remaining_samples(&self) -> u64 {
-    count_grid_remaining_samples(
-      self.image.bounds().size,
-      self.pass_index,
-      self.state.as_deref(),
-      FloodFillState::pending_cells,
-    )
+    count_grid_remaining_samples(self.image.bounds().size, self.pass_index, self.state.as_deref())
+  }
+
+  pub fn run(mut self, ctx: TaskContext<'_>) -> StepOutcome<Self> {
+    let size = self.image.bounds().size;
+    let order = self.order;
+
+    for (pass_index, &pass) in PASSES.iter().enumerate().skip(self.pass_index) {
+      let grid_size = pass.grid_size(size);
+      let mut state = self.state.take().map_or_else(|| FloodFillState::new(grid_size, order), |boxed| *boxed);
+      let sampler = PassSampler::new(ctx, &self.image, pass);
+
+      while let Some(cell) = state.pop_next() {
+        match sampler.evaluate_grid_cell(cell) {
+          Ok(escaped) => state.mark_evaluated(cell, escaped),
+          Err(Interrupt::Cancel) => return StepOutcome::Cancelled,
+          Err(Interrupt::Split) => {
+            state.restore_interrupted(cell);
+            let (left, right) = Self::split_active(self.image, order, pass_index, state);
+            return StepOutcome::Split { left, right };
+          }
+        }
+      }
+
+      state.fill_unvisited_as_trapped(&sampler);
+    }
+
+    StepOutcome::Complete
   }
 
   fn split_active(
@@ -279,8 +316,7 @@ impl FloodFillWork {
     pass_index: usize,
     state: FloodFillState,
   ) -> (Self, Option<Self>) {
-    let ((first_image, first_state), second) =
-      split_active_grid(image, pass_index, state, |s| s.grid_size, FloodFillState::active_bounds, FloodFillState::slice);
+    let ((first_image, first_state), second) = split_active_grid(image, pass_index, state);
     (
       Self { image: first_image, order, pass_index, state: first_state },
       second.map(|(second_image, second_state)| Self { image: second_image, order, pass_index, state: second_state }),
@@ -288,62 +324,9 @@ impl FloodFillWork {
   }
 }
 
-#[derive(Debug)]
-pub struct FloodFillTask {
-  pub config: RenderConfig,
-  pub work: FloodFillWork,
-  pub cartesian_space: CartesianSpace,
-  pub control: Arc<TaskControl>,
-}
-
-impl FloodFillTask {
-  pub fn run(mut self) -> RenderResult {
-    let size = self.work.image.bounds().size;
-    let order = self.work.order;
-
-    for (pass_index, &pass) in PASSES.iter().enumerate().skip(self.work.pass_index) {
-      let grid_size = Size::new(size.width.div_ceil(pass.step), size.height.div_ceil(pass.step));
-      let mut state = if pass_index == self.work.pass_index {
-        self.work.state.take().map_or_else(|| FloodFillState::new(grid_size, order), |boxed| *boxed)
-      } else {
-        FloodFillState::new(grid_size, order)
-      };
-
-      let sampler = PassSampler::new(&self.config, self.cartesian_space, &self.control, &self.work.image, pass);
-
-      while let Some(cell) = state.pop_next() {
-        match sampler.evaluate_grid_cell(cell) {
-          Ok(escaped) => state.mark_evaluated(cell, escaped),
-          Err(flag) => {
-            if flag == interrupt::CANCEL {
-              return RenderResult::Cancelled;
-            }
-            state.restore_interrupted(cell);
-            let (left_work, right_work) = FloodFillWork::split_active(self.work.image, order, pass_index, state);
-            return RenderResult::split(
-              RenderWork::FloodFill { work: left_work },
-              right_work.map(|work| RenderWork::FloodFill { work }),
-            );
-          }
-        }
-      }
-
-      state.fill_unvisited_as_trapped(&sampler);
-    }
-
-    RenderResult::Complete
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fractals::{Fractal, Julia};
-  use crate::palette::{ColorStep, Palette, Rgb};
-  use crate::render::config::RenderStrategy;
-  use crate::render::pass::FINAL_PASS_INDEX;
-  use crate::render::task::grid::test_utils::{render_complete_with_strategy, run_with_forced_splits};
-  use crate::safe_image::SafeImage;
 
   #[test]
   fn test_flood_fill_skips_enclosed_trapped_interior_and_preserves_distinct_orders() {
@@ -372,67 +355,5 @@ mod tests {
     assert_eq!(dfs_visited.len(), 48);
     assert_eq!(bfs_state.pending_cells(), 16);
     assert_eq!(dfs_state.pending_cells(), 16);
-  }
-
-  #[test]
-  fn test_flood_fill_matches_scanline_across_fractals_and_black_palette() {
-    let mut config = RenderConfig::new(1);
-    config.max_iterations = 64;
-    config.palette = Arc::new(Palette::new(&[
-      ColorStep { color: Rgb::new(0, 0, 0), steps: 4 },
-      ColorStep { color: Rgb::new(220, 120, 40), steps: 8 },
-    ]));
-
-    for (size, bounds, fractal) in [
-      (Size::new(29, 23), Rect::new(Point::new(-2.0, -1.5), Size::new(3.0, 3.0)), Fractal::Mandelbrot),
-      (
-        Size::new(21, 27),
-        Rect::new(Point::new(-1.6, -1.6), Size::new(3.2, 3.2)),
-        Fractal::Julia { julia: Julia { c: Point::new(-0.8, 0.156) } },
-      ),
-    ] {
-      config.fractal = fractal;
-      let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
-      let bfs = render_complete_with_strategy(size, bounds, &config, RenderStrategy::FloodFillBreadthFirst);
-      let dfs = render_complete_with_strategy(size, bounds, &config, RenderStrategy::FloodFillDepthFirst);
-      assert_eq!(bfs, expected);
-      assert_eq!(dfs, expected);
-    }
-  }
-
-  #[test]
-  fn test_flood_fill_mid_pass_splits_preserve_exact_pixels() {
-    let mut config = RenderConfig::new(4);
-    config.max_iterations = 48;
-    let size = Size::new(20, 14);
-    let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
-    let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
-    let cartesian_space = CartesianSpace::new(size, bounds);
-
-    for order in [FloodFillOrder::BreadthFirst, FloodFillOrder::DepthFirst] {
-      let coarse_image = Arc::new(SafeImage::new(size));
-      run_with_forced_splits(
-        &config,
-        cartesian_space,
-        RenderWork::FloodFill { work: FloodFillWork::new(coarse_image.as_view(), order, 1) },
-      );
-      assert_eq!(coarse_image.pixels().collect::<Vec<_>>(), expected);
-
-      let final_image = Arc::new(SafeImage::new(size));
-      let view = final_image.as_view();
-      let mut partial_state = FloodFillState::new(size, order);
-      let sampler_control = TaskControl::new(u64::MAX, true);
-      let sampler = PassSampler::new(&config, cartesian_space, &sampler_control, &view, PASSES[FINAL_PASS_INDEX]);
-      for _ in 0..45 {
-        let cell = partial_state.pop_next().expect("non-empty frontier");
-        let escaped = sampler.evaluate_grid_cell(cell).expect("no interrupt");
-        partial_state.mark_evaluated(cell, escaped);
-      }
-
-      let final_work =
-        FloodFillWork { image: view, order, pass_index: FINAL_PASS_INDEX, state: Some(Box::new(partial_state)) };
-      run_with_forced_splits(&config, cartesian_space, RenderWork::FloodFill { work: final_work });
-      assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
-    }
   }
 }

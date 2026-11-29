@@ -17,7 +17,34 @@
   },
   "ignorePatterns": ["**/.venv", "**/__pycache__", "**/node_modules", "**/target"],
   "rules": {
+    "eslint/complexity": [
+      "error",
+      {
+        "max": 10,
+        "variant": "modified"
+      }
+    ],
     "eslint/eqeqeq": "error",
+    "eslint/max-depth": [
+      "error",
+      {
+        "max": 3
+      }
+    ],
+    "eslint/max-lines-per-function": [
+      "error",
+      {
+        "max": 65,
+        "skipBlankLines": true,
+        "skipComments": true
+      }
+    ],
+    "eslint/max-params": [
+      "error",
+      {
+        "max": 5
+      }
+    ],
     "eslint/no-console": "error",
     "eslint/no-else-return": [
       "error",
@@ -120,6 +147,18 @@
           {
             "property": "createElementNS",
             "message": "Use DOM builders in settings/ui.utils.ts instead of calling createElementNS directly."
+          },
+          {
+            "property": "innerHTML",
+            "message": "Raw HTML string assignment is forbidden; construct DOM nodes via settings/ui.utils.ts."
+          },
+          {
+            "property": "outerHTML",
+            "message": "Raw HTML string assignment is forbidden; construct DOM nodes via settings/ui.utils.ts."
+          },
+          {
+            "property": "insertAdjacentHTML",
+            "message": "Raw HTML string insertion is forbidden; construct DOM nodes via settings/ui.utils.ts."
           }
         ],
         "project/identifier-case": "error",
@@ -128,9 +167,29 @@
       }
     },
     {
+      "files": ["fractal-explorer-ui/src/worker/**/*.ts"],
+      "rules": {
+        "eslint/no-restricted-globals": ["error", "document", "window"]
+      }
+    },
+    {
       "files": ["fractal-explorer-ui/src/settings/ui.utils.ts"],
       "rules": {
-        "eslint/no-restricted-properties": "off"
+        "eslint/no-restricted-properties": [
+          "error",
+          {
+            "property": "innerHTML",
+            "message": "Raw HTML string assignment is forbidden; construct DOM nodes via createElement."
+          },
+          {
+            "property": "outerHTML",
+            "message": "Raw HTML string assignment is forbidden; construct DOM nodes via createElement."
+          },
+          {
+            "property": "insertAdjacentHTML",
+            "message": "Raw HTML string insertion is forbidden; construct DOM nodes via createElement."
+          }
+        ]
       }
     },
     {
@@ -148,6 +207,12 @@
       },
       "rules": {
         "project/mangling-underscore": "off"
+      }
+    },
+    {
+      "files": ["**/*.test.ts"],
+      "rules": {
+        "eslint/max-lines-per-function": "off"
       }
     },
     {

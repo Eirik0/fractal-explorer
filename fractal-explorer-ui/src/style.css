@@ -123,6 +123,11 @@ body {
   outline: none;
 }
 
+.ui-interactive:focus-visible {
+  outline: 2px solid var(--color-fg);
+  outline-offset: 1px;
+}
+
 .ui-interactive:hover {
   background: color-mix(in srgb, var(--color-bg), currentcolor 15%);
 }
@@ -172,6 +177,10 @@ input[type="range"].ui-interactive {
   margin: var(--thumb-size) 0;
   appearance: none;
   border-radius: 2px;
+}
+
+input[type="range"].ui-interactive:focus-visible {
+  outline-offset: 6px;
 }
 
 /* Slider Thumb - Chrome, Safari, Edge */
@@ -245,7 +254,7 @@ input[type="range"].ui-interactive::-moz-range-thumb:hover {
   flex-wrap: wrap;
   gap: 6px;
   max-height: 120px;
-  padding: 2px;
+  padding: 4px;
   overflow-y: auto;
 }
 
@@ -265,8 +274,23 @@ input[type="range"].ui-interactive::-moz-range-thumb:hover {
   border-color: var(--color-fg);
 }
 
+.color-swatch:focus {
+  outline: none;
+}
+
+.color-swatch:focus-visible {
+  outline: 2px solid var(--color-fg);
+  outline-offset: 2px;
+  transform: scale(1.1);
+}
+
 .color-swatch.active {
   outline: 2px solid var(--color-fg);
   outline-offset: 1px;
   border-color: var(--color-fg);
+}
+
+.color-swatch.active:focus-visible {
+  outline-offset: 3px;
+  transform: scale(1.1);
 }

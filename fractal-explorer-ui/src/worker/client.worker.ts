@@ -1,7 +1,7 @@
-import { type ClientMessage, type ServerInit, type WorkerMessage } from "./api.ts";
-import { assert } from "./assert.ts";
+import { type ClientMessage, type ServerMessage, type WorkerMessage } from "../api.ts";
+import { assert } from "../assert.ts";
+import * as Message from "../message.types.ts";
 import { decodeFrame } from "./frame.decoder.ts";
-import * as Message from "./message.types.ts";
 import { OverlayRenderer } from "./overlay.renderer.ts";
 
 interface ClientState {
@@ -58,7 +58,7 @@ class FractalClient {
 
   private readonly handleSocketMessage_ = (event: MessageEvent): void => {
     if (typeof event.data === "string") {
-      const message = JSON.parse(event.data) as ServerInit;
+      const message = JSON.parse(event.data) as ServerMessage;
       globalThis.postMessage(message);
       return;
     }
@@ -73,7 +73,7 @@ class FractalClient {
   };
 
   private readonly handleSocketClose_ = (): void => {
-    if (!this.state_) return;
+    assert(this.state_, "handleSocketClose_ called before initialization");
     this.state_.overlay_.clear_();
     this.scheduleFrame_();
   };

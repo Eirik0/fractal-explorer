@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::cartesian_space::{Point, Rect, Size};
 use crate::palette::Rgb;
 
+const _: () = assert!(usize::BITS >= u32::BITS);
+
 /// A lock-free image buffer backed by `AtomicU32` pixels for concurrent disjoint-region rendering and streaming.
 #[derive(Debug)]
 pub struct SafeImage {
@@ -81,6 +83,10 @@ impl SafeImageView {
 
   pub const fn is_landscape(&self) -> bool {
     self.bounds.size.width >= self.bounds.size.height
+  }
+
+  pub fn split_longest_axis(self) -> (Self, Self) {
+    if self.is_landscape() { self.split_vertically() } else { self.split_horizontally() }
   }
 
   pub fn split_horizontally(self) -> (Self, Self) {
@@ -270,7 +276,7 @@ mod tests {
             break;
           }
           let view = views.remove(index);
-          let (first, second) = if view.is_landscape() { view.split_vertically() } else { view.split_horizontally() };
+          let (first, second) = view.split_longest_axis();
           views.push(first);
           views.push(second);
         }

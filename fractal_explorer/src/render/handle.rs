@@ -66,19 +66,28 @@ impl RenderHandle {
   }
 
   pub fn set_fractal_settings(&self, fractal: Fractal) {
-    self.send_render_command(Command::SetFractalSettings { fractal });
+    self.update_config(|config| config.fractal = fractal);
   }
 
   pub fn set_render_settings(&self, max_iterations: u32, strategy: RenderStrategy) {
-    self.send_render_command(Command::SetRenderSettings { max_iterations, strategy });
+    self.update_config(|config| {
+      config.max_iterations = max_iterations;
+      config.strategy = strategy;
+    });
   }
 
   pub fn set_color_settings(&self, palette: Palette) {
-    self.send_render_command(Command::SetColorSettings { palette });
+    let palette = Arc::new(palette);
+    self.update_config(|config| config.palette = palette);
   }
 
   pub fn set_thread_count(&self, thread_count: usize) {
-    self.send_render_command(Command::SetThreadCount { thread_count });
+    self.update_config(|config| config.set_thread_count(thread_count));
+  }
+
+  fn update_config(&self, mutate: impl FnOnce(&mut RenderConfig)) {
+    mutate(&mut self.config.lock().expect("failed to lock render config"));
+    self.send_render_command(Command::SyncConfig);
   }
 
   fn send_render_command(&self, command: Command) {

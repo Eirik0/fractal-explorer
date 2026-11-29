@@ -5,3 +5,7 @@ allowed-duplicate-crates = [
   "digest",
   "syn",
 ]
+cognitive-complexity-threshold = 15
+too-many-arguments-threshold = 5
+too-many-lines-threshold = 80
+type-complexity-threshold = 150
