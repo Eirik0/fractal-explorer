@@ -11,7 +11,18 @@
     <main>
       <canvas id="fractal-canvas"></canvas>
       <canvas id="overlay-canvas" aria-hidden="true"></canvas>
-      <button class="ui-panel ui-interactive" id="settings-button" type="button" aria-label="Settings">⚙</button>
+      <div id="canvas-controls">
+        <button class="ui-interactive" id="settings-button" type="button" title="Settings" aria-label="Settings">⚙</button>
+        <button
+          class="ui-interactive"
+          id="reset-view-button"
+          type="button"
+          title="Reset View (R / Home)"
+          aria-label="Reset View"
+        >
+          ↺
+        </button>
+      </div>
       <div class="ui-panel hidden" id="settings-pane">
         <div class="tabs-header">
           <button class="tab-button ui-interactive" type="button" data-tab-target="#general-tab">General</button>
@@ -35,9 +46,6 @@
           </fieldset>
           <fieldset class="settings-group" id="render-settings">
             <legend>Render</legend>
-          </fieldset>
-          <fieldset class="settings-group" id="view-settings">
-            <legend>View</legend>
           </fieldset>
         </div>
         <div class="tab-content hidden" id="colors-tab">

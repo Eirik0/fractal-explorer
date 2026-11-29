@@ -39,12 +39,13 @@ make run-server-dev
 
 - **Pan:** Primary-button drag (or touch drag) on the canvas.
 - **Zoom:** Scroll wheel over the canvas (zooms centered on the pointer).
+- **Reset View (`↺`, `R`, or `Home`):** Recenter and reset the viewport to its default bounds.
 - **Settings (`⚙`):**
   - **General:** Panel theme (opacity, background/text colors), display (native HiDPI pixel toggle), and overlays (render/split
     indicator toggles).
-  - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`), configure rendering (strategy: `Flood Fill (Breadth-First)`,
-    `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, or `Scanline`; maximum iterations `1` to `1,000,000`; active
-    worker thread count), or reset the viewport.
+  - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`) and configure rendering (strategy:
+    `Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, or `Scanline`; maximum iterations
+    `1` to `1,000,000`; active worker thread count).
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
 
 ## Make Targets
@@ -67,6 +68,6 @@ make run-server-dev
 - `fractal_explorer/` — Rust backend (`axum` HTTP/WebSocket server, binary `frame_encoder`, `CartesianSpace`, `fractals`,
   `Palette`, `SafeImage`, `ThreadWorker`, and progressive `Renderer`).
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary `decodeFrame`, `OverlayRenderer`,
-  `Viewport`, `mouse.controller.ts`, and tabbed settings UI).
+  `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and tabbed settings UI).
 - `tools/launcher/` — Standard-library Python supervisors for `dev` and `release` server lifecycle management.
 - `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.

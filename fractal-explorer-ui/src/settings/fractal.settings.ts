@@ -2,7 +2,7 @@ import { type FractalDescriptor, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Fractal from "../fractal.types.ts";
 import * as Message from "../message.types.ts";
-import { createButton, createDiv, createSelectRow, createSliderSettingRows } from "./ui.utils.ts";
+import { createDiv, createSelectRow, createSliderSettingRows } from "./ui.utils.ts";
 
 const LABEL_MANDELBROT = "Mandelbrot";
 const LABEL_JULIA = "Julia";
@@ -32,9 +32,8 @@ function buildFractalDescriptor(fractal: Fractal.FractalType, cx: number, cy: nu
 
 export function mountFractalSettings(worker: Worker, initialFractal: FractalDescriptor): void {
   const fractalSettings = document.querySelector<HTMLFieldSetElement>("#fractal-settings");
-  const viewSettings = document.querySelector<HTMLFieldSetElement>("#view-settings");
 
-  assert(fractalSettings && viewSettings, "Required fractal settings elements not found in the DOM");
+  assert(fractalSettings, "Required fractal settings element not found in the DOM");
 
   let fractal: Fractal.FractalType = initialFractal.fractal;
   let cx = initialFractal.fractal === Fractal.JULIA ? initialFractal.cx : DEFAULT_JULIA_CX;
@@ -78,11 +77,4 @@ export function mountFractalSettings(worker: Worker, initialFractal: FractalDesc
   });
   fractalSettings.append(selectRow, fractalParams);
   buildFractalParams();
-
-  viewSettings.append(
-    createButton("Reset View", () => {
-      const message: WorkerMessage = { type: Message.RESET_VIEW };
-      worker.postMessage(message);
-    }),
-  );
 }

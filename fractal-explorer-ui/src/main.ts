@@ -1,5 +1,6 @@
 import { type ServerMessage, type WorkerMessage } from "./api.ts";
 import { assert } from "./assert.ts";
+import { initializeKeyboardController } from "./keyboard.controller.ts";
 import * as Message from "./message.types.ts";
 import { initializeMouseController } from "./mouse.controller.ts";
 import { initializeSettingsController } from "./settings/controller.ts";
@@ -29,6 +30,7 @@ worker.addEventListener("message", (event: MessageEvent) => {
   initialized = true;
   const viewport = new Viewport(worker);
   initializeMouseController(worker, fractalCanvas, viewport);
+  initializeKeyboardController(worker);
   initializeSettingsController(worker, viewport, message);
 });
 
