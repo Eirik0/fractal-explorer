@@ -2,10 +2,21 @@ import { type FractalDescriptor, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Fractal from "../fractal.types.ts";
 import * as Message from "../message.types.ts";
-import { createButton, createLogSliderSettingRows, createSelectRow, createSliderSettingRows } from "./ui.utils.ts";
+import * as Strategy from "../strategy.types.ts";
+import {
+  createButton,
+  createLogSliderSettingRows,
+  createSelectRow,
+  createSelectSettingRows,
+  createSliderSettingRows,
+} from "./ui.utils.ts";
 
 const LABEL_MANDELBROT = "Mandelbrot";
 const LABEL_JULIA = "Julia";
+const LABEL_FLOOD_FILL_BREADTH_FIRST = "Flood Fill (Breadth-First)";
+const LABEL_FLOOD_FILL_DEPTH_FIRST = "Flood Fill (Depth-First)";
+const LABEL_MARIANI_SILVER = "Mariani-Silver (Quadtree)";
+const LABEL_SCANLINE = "Scanline";
 const MIN_ITERATIONS = 1;
 const MAX_ITERATIONS = 1_000_000;
 
@@ -14,17 +25,33 @@ const FRACTAL_OPTIONS: [Fractal.FractalType, string][] = [
   [Fractal.JULIA, LABEL_JULIA],
 ];
 
+const STRATEGY_OPTIONS: [Strategy.RenderStrategyType, string][] = [
+  [Strategy.FLOOD_FILL_BREADTH_FIRST, LABEL_FLOOD_FILL_BREADTH_FIRST],
+  [Strategy.FLOOD_FILL_DEPTH_FIRST, LABEL_FLOOD_FILL_DEPTH_FIRST],
+  [Strategy.MARIANI_SILVER, LABEL_MARIANI_SILVER],
+  [Strategy.SCANLINE, LABEL_SCANLINE],
+];
+
 export class FractalTabSettings {
   private readonly worker_: Worker;
   private readonly fractalParams_: HTMLDivElement;
 
   private fractal_: Fractal.FractalType;
+  private maxIterations_: number;
+  private strategy_: Strategy.RenderStrategyType;
   private cx_ = -0.8;
   private cy_ = 0.156;
 
-  constructor(worker: Worker, initialFractal: FractalDescriptor, initialMaxIterations: number) {
+  constructor(
+    worker: Worker,
+    initialFractal: FractalDescriptor,
+    initialMaxIterations: number,
+    initialStrategy: Strategy.RenderStrategyType,
+  ) {
     this.worker_ = worker;
     this.fractal_ = initialFractal.fractal;
+    this.maxIterations_ = initialMaxIterations;
+    this.strategy_ = initialStrategy;
     if (initialFractal.fractal === Fractal.JULIA) {
       this.cx_ = initialFractal.cx;
       this.cy_ = initialFractal.cy;
@@ -41,20 +68,25 @@ export class FractalTabSettings {
       this.fractal_ = fractal;
       this.handleFractalChange_();
     });
+    const strategyRows = createSelectSettingRows("Render Strategy:", STRATEGY_OPTIONS, this.strategy_, strategy => {
+      this.strategy_ = strategy;
+      this.sendRenderSettings_();
+    });
     const maxIterationsRows = createLogSliderSettingRows(
       "Max Iterations:",
       MIN_ITERATIONS,
       MAX_ITERATIONS,
-      initialMaxIterations,
+      this.maxIterations_,
       value => {
-        this.sendRenderSettings_(value);
+        this.maxIterations_ = value;
+        this.sendRenderSettings_();
       },
     );
     const resetViewButton = createButton("Reset View", () => {
       this.sendResetView_();
     });
     fractalSelector.append(selectRow);
-    renderSettings.append(...maxIterationsRows, resetViewButton);
+    renderSettings.append(...strategyRows, ...maxIterationsRows, resetViewButton);
 
     this.buildFractalParams_();
   }
@@ -113,10 +145,11 @@ export class FractalTabSettings {
     this.worker_.postMessage(message);
   }
 
-  private sendRenderSettings_(maxIterations: number): void {
+  private sendRenderSettings_(): void {
     const message: WorkerMessage = {
       type: Message.RENDER_SETTINGS,
-      maxIterations,
+      maxIterations: this.maxIterations_,
+      strategy: this.strategy_,
     };
 
     this.worker_.postMessage(message);

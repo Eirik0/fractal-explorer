@@ -3,11 +3,10 @@ use std::ops::ControlFlow;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 
-use super::config::RenderConfig;
+use super::config::{RenderConfig, RenderStrategy};
 use super::frame::{FrameState, SplitLine};
 use super::pass::{FINAL_PASS_INDEX, PASSES};
-use super::task::{RenderResult, RenderTask, TaskControl, interrupt};
-use super::work::RenderWork;
+use super::task::{RenderResult, RenderTask, RenderWork, TaskControl, interrupt};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::fractals::Fractal;
 use crate::palette::Palette;
@@ -23,7 +22,7 @@ pub enum Command {
   Zoom { center: Point<f64>, delta: f64 },
   ResetView,
   SetFractalSettings { fractal: Fractal },
-  SetRenderSettings { max_iterations: u32 },
+  SetRenderSettings { max_iterations: u32, strategy: RenderStrategy },
   SetColorSettings { palette: Palette },
   SetThreadCount { thread_count: usize },
 }
@@ -108,15 +107,15 @@ impl Renderer {
 
   fn handle_worker_result(&mut self, worker_id: usize, result: RenderResult) {
     match result {
-      RenderResult::Split { left_work, right_work } => {
-        let left_bounds = left_work.image.bounds();
-        self.start_worker(worker_id, left_work);
-        let split_line = right_work.map(|right_work| {
+      RenderResult::Split { split } => {
+        let left_bounds = split.left_work.image().bounds();
+        self.start_worker(worker_id, split.left_work);
+        let split_line = split.right_work.map(|right_work| {
           assert!(self.active_tasks.len() < self.config.thread_count(), "split exceeded configured thread_count");
-          let split = SplitLine::between(left_bounds, right_work.image.bounds());
+          let split_seam = SplitLine::between(left_bounds, right_work.image().bounds());
           let other_worker_id = self.available_workers.pop().expect("no available worker for split right_work");
           self.start_worker(other_worker_id, right_work);
-          split
+          split_seam
         });
 
         self.schedule_splits();
@@ -257,8 +256,9 @@ impl Renderer {
         self.config.fractal = fractal;
         true
       }
-      Command::SetRenderSettings { max_iterations } => {
+      Command::SetRenderSettings { max_iterations, strategy } => {
         self.config.max_iterations = max_iterations;
+        self.config.strategy = strategy;
         true
       }
       Command::SetColorSettings { palette } => {
@@ -306,7 +306,7 @@ impl Renderer {
 
     for sub_image in sub_images {
       let worker_id = self.available_workers.pop().expect("no available worker");
-      self.start_worker(worker_id, RenderWork::new(sub_image, Point::new(0, 0), 0));
+      self.start_worker(worker_id, RenderWork::new(sub_image, self.config.strategy));
     }
 
     self.has_valid_render = true;
@@ -319,7 +319,7 @@ impl Renderer {
 
   fn start_worker(&mut self, worker_id: usize, work: RenderWork) {
     let cartesian_space = self.viewport.as_ref().expect("worker task requires initialized viewport").cartesian_space;
-    let can_split = work.image.bounds().size.area() > 1;
+    let can_split = work.image().bounds().size.area() > 1;
     let control = Arc::new(TaskControl::new(work.count_remaining_samples(), can_split));
     let task = RenderTask { config: self.config.clone(), work, cartesian_space, control: Arc::clone(&control) };
 

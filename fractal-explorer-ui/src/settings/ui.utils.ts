@@ -99,6 +99,18 @@ export function createSelectRow<T extends string>(
   return createRow(label, select);
 }
 
+export function createSelectSettingRows<T extends string>(
+  labelText: string,
+  options: [T, string][],
+  defaultValue: T,
+  onChange: (value: T) => void,
+): HTMLDivElement[] {
+  const select = createSelect(options, defaultValue, onChange);
+  select.id = allocateControlId();
+  const label = createLabel(labelText, select.id);
+  return [createRow(label), createRow(select)];
+}
+
 function createInput(type: "number" | "range", min: number, max: number, step: number, value: number): HTMLInputElement {
   const input = document.createElement("input");
   input.classList.add("ui-interactive");

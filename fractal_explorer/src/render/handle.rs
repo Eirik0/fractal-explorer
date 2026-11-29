@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use super::config::RenderConfig;
+use super::config::{RenderConfig, RenderStrategy};
 use super::frame::{FrameSnapshot, FrameState};
 use super::renderer::{Command, Message, Renderer};
 use crate::cartesian_space::{Point, Size};
@@ -69,8 +69,8 @@ impl RenderHandle {
     self.send_render_command(Command::SetFractalSettings { fractal });
   }
 
-  pub fn set_render_settings(&self, max_iterations: u32) {
-    self.send_render_command(Command::SetRenderSettings { max_iterations });
+  pub fn set_render_settings(&self, max_iterations: u32, strategy: RenderStrategy) {
+    self.send_render_command(Command::SetRenderSettings { max_iterations, strategy });
   }
 
   pub fn set_color_settings(&self, palette: Palette) {
@@ -103,31 +103,38 @@ mod tests {
 
   #[test]
   fn test_render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
-    let handle = RenderHandle::new(4);
-    handle.set_thread_count(1);
-    handle.set_render_settings(64);
-    let target_size = Size::new(6, 4);
-    handle.set_size(target_size);
-    handle.set_thread_count(3);
+    for strategy in [
+      RenderStrategy::FloodFillBreadthFirst,
+      RenderStrategy::FloodFillDepthFirst,
+      RenderStrategy::MarianiSilver,
+      RenderStrategy::Scanline,
+    ] {
+      let handle = RenderHandle::new(4);
+      handle.set_thread_count(1);
+      handle.set_render_settings(64, strategy);
+      let target_size = Size::new(6, 4);
+      handle.set_size(target_size);
+      handle.set_thread_count(3);
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut last_idle = None;
-    let mut final_snapshot = None;
+      let deadline = Instant::now() + Duration::from_secs(5);
+      let mut last_idle = None;
+      let mut final_snapshot = None;
 
-    while Instant::now() < deadline {
-      if let Some(snapshot) = handle.snapshot_frame(target_size, &mut last_idle)
-        && snapshot.cursors.is_empty()
-        && last_idle.is_some()
-      {
-        final_snapshot = Some(snapshot);
-        break;
+      while Instant::now() < deadline {
+        if let Some(snapshot) = handle.snapshot_frame(target_size, &mut last_idle)
+          && snapshot.cursors.is_empty()
+          && last_idle.is_some()
+        {
+          final_snapshot = Some(snapshot);
+          break;
+        }
+        thread::sleep(Duration::from_millis(2));
       }
-      thread::sleep(Duration::from_millis(2));
-    }
 
-    let snapshot = final_snapshot.expect("render completed within timeout");
-    assert_eq!(snapshot.image.pixel_count(), 24);
-    assert!(snapshot.image.pixels().all(|pixel| pixel != 0));
-    assert!(handle.snapshot_frame(target_size, &mut last_idle).is_none());
+      let snapshot = final_snapshot.expect("render completed within timeout");
+      assert_eq!(snapshot.image.pixel_count(), 24);
+      assert!(snapshot.image.pixels().all(|pixel| pixel != 0));
+      assert!(handle.snapshot_frame(target_size, &mut last_idle).is_none());
+    }
   }
 }

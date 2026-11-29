@@ -4,9 +4,8 @@ mod handle;
 mod pass;
 mod renderer;
 mod task;
-mod work;
 
-pub use config::RenderConfig;
+pub use config::{RenderConfig, RenderStrategy};
 pub use frame::FrameSnapshot;
 #[cfg(test)]
 pub use frame::SplitLine;

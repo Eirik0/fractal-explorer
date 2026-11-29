@@ -72,6 +72,15 @@ body {
   justify-content: space-between;
 }
 
+.setting-row label {
+  white-space: nowrap;
+}
+
+.setting-row > select:only-child {
+  width: 100%;
+  min-width: 0;
+}
+
 .hidden {
   display: none !important;
 }

@@ -5,10 +5,20 @@ use crate::palette::Palette;
 
 const DEFAULT_MAX_ITERATIONS: u32 = 100_000;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RenderStrategy {
+  #[default]
+  FloodFillBreadthFirst,
+  FloodFillDepthFirst,
+  MarianiSilver,
+  Scanline,
+}
+
 #[derive(Clone, Debug)]
 pub struct RenderConfig {
   pub fractal: Fractal,
   pub max_iterations: u32,
+  pub strategy: RenderStrategy,
   pub palette: Arc<Palette>,
   max_threads: usize,
   thread_count: usize,
@@ -21,6 +31,7 @@ impl RenderConfig {
     Self {
       fractal: Fractal::Mandelbrot,
       max_iterations: DEFAULT_MAX_ITERATIONS,
+      strategy: RenderStrategy::default(),
       palette: Arc::new(Palette::default()),
       max_threads,
       thread_count,
@@ -58,6 +69,7 @@ mod tests {
     assert_eq!(eight_config.max_threads(), 8);
     assert_eq!(eight_config.thread_count(), 6);
     assert_eq!(eight_config.max_iterations, DEFAULT_MAX_ITERATIONS);
+    assert_eq!(eight_config.strategy, RenderStrategy::FloodFillBreadthFirst);
     assert_eq!(eight_config.fractal, Fractal::Mandelbrot);
     assert_eq!(eight_config.palette.steps(), Palette::default().steps());
   }

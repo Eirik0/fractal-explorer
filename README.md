@@ -11,7 +11,9 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
   followed by `2x2`, `4x4`, `8x8`, and `16x16` supersampling for anti-aliased detail.
 - **Lock-free parallel rendering & work stealing:** Partitions `SafeImage` (`Box<[AtomicU32]>`) into disjoint rectangular views
   and dynamically splits the active worker with the most remaining samples.
-- **Fast interior detection:** Combines analytical Mandelbrot cardioid/period-2 bulb checks with Brent's cycle detection.
+- **Fast interior detection & skipping:** Combines analytical Mandelbrot cardioid/period-2 bulb checks and Brent's cycle
+  detection with selectable render strategies (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`,
+  `Mariani-Silver (Quadtree)`, and `Scanline`).
 - **Responsive browser frontend:** Uses Pointer Events with pointer capture for panning, cursor-centered wheel zooming,
   optional native HiDPI (`devicePixelRatio`) rendering, and live settings for fractal parameters, thread count, iterations, UI
   theme, and cyclic RGB color palettes.
@@ -40,8 +42,9 @@ make run-server-dev
 - **Settings (`⚙`):**
   - **General:** Panel opacity, background/text colors, native HiDPI pixel toggle, active worker thread count, and render/split
     indicator toggles.
-  - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`), adjust maximum iterations (`1` to `1,000,000`), or reset the
-    viewport.
+  - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`), select the render strategy (`Flood Fill (Breadth-First)`,
+    `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, or `Scanline`), adjust maximum iterations (`1` to `1,000,000`), or
+    reset the viewport.
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
 
 ## Make Targets

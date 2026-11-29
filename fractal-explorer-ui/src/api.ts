@@ -1,5 +1,6 @@
 import * as Fractal from "./fractal.types.ts";
 import * as Message from "./message.types.ts";
+import * as Strategy from "./strategy.types.ts";
 
 export interface Resize {
   readonly type: typeof Message.RESIZE;
@@ -31,6 +32,7 @@ export type FractalSettings = {
 export interface RenderSettings {
   readonly type: typeof Message.RENDER_SETTINGS;
   readonly maxIterations: number;
+  readonly strategy: Strategy.RenderStrategyType;
 }
 
 export interface ColorStep {
@@ -95,5 +97,6 @@ export interface ServerInit {
   readonly threads: ThreadConfig;
   readonly fractal: FractalDescriptor;
   readonly maxIterations: number;
+  readonly strategy: Strategy.RenderStrategyType;
   readonly palette: readonly ColorStep[];
 }

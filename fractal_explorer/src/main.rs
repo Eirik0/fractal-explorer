@@ -149,7 +149,9 @@ fn handle_client_message(renderer: &RenderHandle, client_size: &ClientSize, clie
     ClientMessage::Zoom { x, y, delta } => renderer.zoom(Point { x, y }, delta),
     ClientMessage::ResetView => renderer.reset_view(),
     ClientMessage::FractalSettings { fractal } => renderer.set_fractal_settings(fractal.into()),
-    ClientMessage::RenderSettings { max_iterations } => renderer.set_render_settings(max_iterations),
+    ClientMessage::RenderSettings { max_iterations, strategy } => {
+      renderer.set_render_settings(max_iterations, strategy.into());
+    }
     ClientMessage::ColorSettings { palette } => renderer.set_color_settings(palette.into()),
     ClientMessage::ThreadSettings { thread_count } => renderer.set_thread_count(thread_count),
   }
@@ -253,7 +255,11 @@ mod tests {
 
     handle_client_message(&app_state.renderer, &client_size, ClientMessage::Resize { width: 4, height: 4 });
     handle_client_message(&app_state.renderer, &client_size, ClientMessage::ThreadSettings { thread_count: 1 });
-    handle_client_message(&app_state.renderer, &client_size, ClientMessage::RenderSettings { max_iterations: 64 });
+    handle_client_message(
+      &app_state.renderer,
+      &client_size,
+      ClientMessage::RenderSettings { max_iterations: 64, strategy: api::RenderStrategyDescriptor::FloodFillDepthFirst },
+    );
     assert_eq!(client_size.load(), Some(Size::new(4, 4)));
 
     pause_if_active_client(&app_state, 1);

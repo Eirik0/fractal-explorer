@@ -33,7 +33,10 @@
     },
     {
       "languageId": "rust",
-      "dictionaries": ["rust", "rust-crates"]
+      "dictionaries": ["rust", "rust-crates"],
+      /* cSpell:disable */
+      "words": ["deque"]
+      /* cSpell:enable */
     },
     {
       "languageId": "toml",
@@ -92,13 +95,16 @@
     "eirik",
     "htmlvalidate",
     "htmlvalidateignore",
+    "mariani",
     "oxfmt",
     "oxfmtrc",
     "oxlint",
     "oxlintrc",
     "pycache",
     "pyrightconfig",
+    "quadtree",
     "rumdl",
+    "scanline",
     "subsample",
     "subsampling",
     "supersample",

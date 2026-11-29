@@ -124,14 +124,15 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
   JSON `ServerInit` handshake (`From<RenderConfig>`) on socket upgrade and streams binary `u32` frames matching the client's
   `Resize` dimensions (`frame_encoder::encode_frame`: header + active worker cursors + tile split lines + RGBA pixels) while
   `Renderer` is active (plus at most one completed frame per `render_id` on idle).
-- **`render/` (`config.rs`, `frame.rs`, `handle.rs`, `renderer.rs`, `task.rs`, `work.rs`, `pass.rs`) & `thread_worker.rs`:**
+- **`render/` (`config.rs`, `frame.rs`, `handle.rs`, `pass.rs`, `renderer.rs`, `task.rs` +
+  `task/{flood_fill,grid,mariani_silver,sampler,scanline}.rs`) & `thread_worker.rs`:**
   - `Renderer` owns `RenderConfig`, spawns `max_threads` `ThreadWorker<RenderTask>` threads over capacity-1 `sync_channel`s,
     caps concurrent tasks at `thread_count`, publishes `FrameState` updates consumed via `RenderHandle::snapshot_frame`, and
     drains workers cleanly on `RenderHandle` `Drop` (`Message::Shutdown`).
   - `PASSES` progresses through 9 passes (`64x64`..`1x1` subsampling, then `2x2`..`16x16` supersampling). Workers check
     `interrupt_flag` (`NONE`, `SPLIT`, `CANCEL`) on every pixel/subsample and publish their cursor via
-    `TaskControl::set_current_pixel` (`Ordering::Relaxed`). Any change to `PASSES`, `samples_remaining`, or `RenderWork::split`
-    **must** preserve sample-accounting and disjoint-bounds invariants tested in `pass.rs` and `work.rs`.
+    `TaskControl::set_current_pixel` (`Ordering::Relaxed`). Any change to `PASSES`, `samples_remaining`, `ScanlineWork::split`,
+    or `split_active_grid` **must** preserve sample-accounting and disjoint-bounds invariants tested across `render/`.
 - **`safe_image.rs`, `cartesian_space.rs`, `fractals/`, & `palette.rs`:** `SafeImageView` splits `SafeImage` along its longer
   axis into strictly disjoint sub-rectangles. `CartesianSpace` stores `(image_size, origin, scale_inv)`, preserving square
   pixels and viewport center/area across resizes while stopping cleanly at the `f64` mantissa precision floor. `CycleDetector`

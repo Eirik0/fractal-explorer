@@ -117,6 +117,17 @@ impl SafeImageView {
     self.into_sub_image(Rect::new(Point::new(n, 0), Size::new(new_width, height)))
   }
 
+  pub fn crop(self, rect: Rect<u32>) -> Self {
+    assert!(
+      rect.size.width > 0
+        && rect.size.height > 0
+        && rect.origin.x.saturating_add(rect.size.width) <= self.bounds.size.width
+        && rect.origin.y.saturating_add(rect.size.height) <= self.bounds.size.height,
+      "crop rect must be non-empty and within view bounds"
+    );
+    self.into_sub_image(rect)
+  }
+
   fn into_sub_image(self, rect: Rect<u32>) -> Self {
     let offset = (rect.origin.y as usize) * self.stride + (rect.origin.x as usize);
     let origin = Point::new(self.bounds.origin.x + rect.origin.x, self.bounds.origin.y + rect.origin.y);
@@ -232,6 +243,18 @@ mod tests {
     assert_eq!(right.bounds(), Rect::new(Point::new(2, 1), Size::new(2, 3)));
     right.set_pixel(Point::new(0, 0), RED);
     assert_eq!(snapshot(&image)[6], RED.to_u32());
+
+    let cropped = right.crop(Rect::new(Point::new(1, 1), Size::new(1, 2)));
+    assert_eq!(cropped.bounds(), Rect::new(Point::new(3, 2), Size::new(1, 2)));
+    cropped.set_pixel(Point::new(0, 1), BLUE);
+    assert_eq!(snapshot(&image)[15], BLUE.to_u32());
+  }
+
+  #[test]
+  #[should_panic(expected = "crop rect must be non-empty and within view bounds")]
+  fn test_crop_out_of_bounds_panics() {
+    let image = Arc::new(SafeImage::new(Size::new(4, 4)));
+    let _ = image.as_view().crop(Rect::new(Point::new(2, 2), Size::new(3, 2)));
   }
 
   #[test]

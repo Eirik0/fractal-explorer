@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::cartesian_space::Point;
 use crate::fractals::{self, Fractal};
 use crate::palette::{self, Palette, Rgb};
-use crate::render::RenderConfig;
+use crate::render::{RenderConfig, RenderStrategy};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "fractal")]
@@ -28,6 +28,40 @@ impl From<Fractal> for FractalDescriptor {
     match value {
       Fractal::Julia { julia } => Self::Julia { cx: julia.c.x, cy: julia.c.y },
       Fractal::Mandelbrot => Self::Mandelbrot,
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum RenderStrategyDescriptor {
+  #[serde(rename = "0")]
+  Scanline,
+  #[serde(rename = "1")]
+  FloodFillBreadthFirst,
+  #[serde(rename = "2")]
+  FloodFillDepthFirst,
+  #[serde(rename = "3")]
+  MarianiSilver,
+}
+
+impl From<RenderStrategyDescriptor> for RenderStrategy {
+  fn from(value: RenderStrategyDescriptor) -> Self {
+    match value {
+      RenderStrategyDescriptor::Scanline => Self::Scanline,
+      RenderStrategyDescriptor::FloodFillBreadthFirst => Self::FloodFillBreadthFirst,
+      RenderStrategyDescriptor::FloodFillDepthFirst => Self::FloodFillDepthFirst,
+      RenderStrategyDescriptor::MarianiSilver => Self::MarianiSilver,
+    }
+  }
+}
+
+impl From<RenderStrategy> for RenderStrategyDescriptor {
+  fn from(value: RenderStrategy) -> Self {
+    match value {
+      RenderStrategy::Scanline => Self::Scanline,
+      RenderStrategy::FloodFillBreadthFirst => Self::FloodFillBreadthFirst,
+      RenderStrategy::FloodFillDepthFirst => Self::FloodFillDepthFirst,
+      RenderStrategy::MarianiSilver => Self::MarianiSilver,
     }
   }
 }
@@ -74,7 +108,7 @@ pub enum ClientMessage {
     fractal: FractalDescriptor,
   },
   #[serde(rename = "4", rename_all = "camelCase")]
-  RenderSettings { max_iterations: u32 },
+  RenderSettings { max_iterations: u32, strategy: RenderStrategyDescriptor },
   #[serde(rename = "5", rename_all = "camelCase")]
   ColorSettings { palette: Vec<ColorStep> },
   #[serde(rename = "6", rename_all = "camelCase")]
@@ -96,6 +130,7 @@ pub struct ServerInit {
   pub threads: ThreadConfig,
   pub fractal: FractalDescriptor,
   pub max_iterations: u32,
+  pub strategy: RenderStrategyDescriptor,
   pub palette: Vec<ColorStep>,
 }
 
@@ -105,6 +140,7 @@ impl From<RenderConfig> for ServerInit {
       threads: ThreadConfig { max_threads: config.max_threads(), thread_count: config.thread_count() },
       fractal: config.fractal.into(),
       max_iterations: config.max_iterations,
+      strategy: config.strategy.into(),
       palette: config.palette.steps().iter().copied().map(Into::into).collect(),
     }
   }
@@ -133,8 +169,12 @@ mod tests {
       serde_json::from_str(r#"{"type":"3","fractal":"0","cx":-1,"cy":0.25}"#).expect("valid julia json");
     assert_eq!(julia, ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { cx: -1.0, cy: 0.25 } });
 
-    let render: ClientMessage = serde_json::from_str(r#"{"type":"4","maxIterations":50000}"#).expect("valid render json");
-    assert_eq!(render, ClientMessage::RenderSettings { max_iterations: 50_000 });
+    let render: ClientMessage =
+      serde_json::from_str(r#"{"type":"4","maxIterations":50000,"strategy":"2"}"#).expect("valid render json");
+    assert_eq!(
+      render,
+      ClientMessage::RenderSettings { max_iterations: 50_000, strategy: RenderStrategyDescriptor::FloodFillDepthFirst }
+    );
 
     let colors: ClientMessage =
       serde_json::from_str(r#"{"type":"5","palette":[{"r":0,"g":128,"b":255,"steps":256}]}"#).expect("valid color json");
@@ -154,6 +194,15 @@ mod tests {
     assert_eq!(FractalDescriptor::from(domain_fractal), julia_dto);
     assert_eq!(FractalDescriptor::from(Fractal::from(FractalDescriptor::Mandelbrot)), FractalDescriptor::Mandelbrot);
 
+    for strategy_dto in [
+      RenderStrategyDescriptor::Scanline,
+      RenderStrategyDescriptor::FloodFillBreadthFirst,
+      RenderStrategyDescriptor::FloodFillDepthFirst,
+      RenderStrategyDescriptor::MarianiSilver,
+    ] {
+      assert_eq!(RenderStrategyDescriptor::from(RenderStrategy::from(strategy_dto)), strategy_dto);
+    }
+
     let mut config = RenderConfig::new(8);
     config.set_thread_count(4);
     config.max_iterations = 25_000;
@@ -163,7 +212,7 @@ mod tests {
     let serialized = serde_json::to_string(&init).expect("valid server init json");
     assert_eq!(
       serialized,
-      r#"{"threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
+      r#"{"threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
     );
   }
 }
