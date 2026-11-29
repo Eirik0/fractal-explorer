@@ -26,7 +26,8 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
    - **Server-to-client messages & handshake (`ServerMessage` / `ServerInit`):** add to `ServerMessage` in both `src/api.ts`
      and `fractal_explorer/src/server/api.rs` (`#[serde(tag = "type")]`), routing persistently in `src/worker/client.worker.ts`
      and `src/main.ts`. Whenever adding a server-owned setting, update `RenderConfig` (`render/config.rs`),
-     `impl From<RenderConfig> for ServerMessage`, `ServerInit`, and the matching UI tab constructor.
+     `impl From<RenderConfig> for ServerMessage`, `ServerInit`, `settings/controller.ts`, and the matching
+     `settings/*.settings.ts` constructor.
 3. **Worker & UI dispatch (`fractal-explorer-ui/src/`):**
    - Normalize, clamp, and deduplicate user inputs **once** at the UI source (`Viewport`, `MouseController`, `ui.utils.ts`).
    - Handle the variant in `FractalClient.handleWorkerMessage_` (`src/worker/client.worker.ts`; exhaustive `switch` required)
@@ -69,7 +70,7 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
 3. **Frontend types & controls (`fractal-explorer-ui/src/`):**
    - Export the string discriminant in `fractal.types.ts`, widen `FractalType`, and add the variant to `FractalDescriptor` in
      `api.ts`.
-   - Update `FractalTabSettings` in `settings/fractal.tab.ts` (all class fields/methods outside `api.ts` must end with `_`).
+   - Update `FractalSettings` in `settings/fractal.settings.ts` (all class fields/methods outside `api.ts` must end with `_`).
 
 ## Verification
 

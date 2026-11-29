@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { formatPaletteBackground } from "./color.tab.ts";
+import { formatPaletteBackground } from "./color.settings.ts";
 
 void describe("formatPaletteBackground", () => {
   void it("falls back to white when empty and returns flat color for a single stop", () => {

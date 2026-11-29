@@ -1,9 +1,10 @@
 import { type ServerInit } from "../api.ts";
 import { assert } from "../assert.ts";
 import { type Viewport } from "../viewport.ts";
-import { ColorTabSettings } from "./color.tab.ts";
-import { FractalTabSettings } from "./fractal.tab.ts";
-import { GeneralTabSettings } from "./general.tab.ts";
+import { ColorSettings } from "./color.settings.ts";
+import { FractalSettings } from "./fractal.settings.ts";
+import { GeneralSettings } from "./general.settings.ts";
+import { RenderSettings } from "./render.settings.ts";
 import { initializeTabs } from "./ui.utils.ts";
 
 export function initializeSettingsController(worker: Worker, viewport: Viewport, init: ServerInit): void {
@@ -18,7 +19,8 @@ export function initializeSettingsController(worker: Worker, viewport: Viewport,
 
   initializeTabs(settingsPane);
 
-  new GeneralTabSettings(worker, viewport, init.threads);
-  new FractalTabSettings(worker, init.fractal, init.maxIterations, init.strategy);
-  new ColorTabSettings(worker, init.palette);
+  new GeneralSettings(worker, viewport);
+  new FractalSettings(worker, init.fractal);
+  new RenderSettings(worker, init.maxIterations, init.strategy, init.threads);
+  new ColorSettings(worker, init.palette);
 }

@@ -98,7 +98,7 @@ class ColorStop {
   }
 }
 
-export class ColorTabSettings {
+export class ColorSettings {
   private readonly worker_: Worker;
   private readonly previewBar_: HTMLDivElement;
   private readonly swatchesContainer_: HTMLDivElement;

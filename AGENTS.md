@@ -62,7 +62,7 @@ four non-negotiable engineering laws:
   - `src/worker/` (`client.worker.ts`, `frame.decoder.ts`, `overlay.renderer.ts`) owns the `WebSocket`, frame decoding, and
     `OffscreenCanvas` rendering (`document` and `window` globals banned).
   - `src/api.ts` and `src/*.types.ts` own pure contracts (`src/api.ts` has **zero** runtime executable code); `viewport.ts`,
-    `mouse.controller.ts`, `settings/controller.ts`, and `settings/*.tab.ts` own main-thread UI state and `WorkerMessage`
+    `mouse.controller.ts`, `settings/controller.ts`, and `settings/*.settings.ts` own main-thread UI state and `WorkerMessage`
     dispatch.
 
 ### 4. Invariants by Construction & Reachability-Driven Enforcement
