@@ -89,9 +89,30 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px;
+  min-width: 0;
+  padding: 6px 10px 10px;
+  margin: 0;
   border: 1px solid var(--color-border);
   border-radius: 4px;
+}
+
+.settings-group > legend {
+  padding: 0 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--color-fg) 80%, transparent);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.settings-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-group-body:empty {
+  display: none;
 }
 
 /* Settings Panel Container */
@@ -228,17 +249,7 @@ input[type="range"].ui-interactive::-moz-range-thumb:hover {
 .tab-content {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-}
-
-#fractal-params {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-#fractal-params:empty {
-  display: none;
+  gap: 8px;
 }
 
 /* Color Palette */

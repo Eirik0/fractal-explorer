@@ -102,18 +102,21 @@ export class ColorTabSettings {
   private readonly worker_: Worker;
   private readonly previewBar_: HTMLDivElement;
   private readonly swatchesContainer_: HTMLDivElement;
-  private readonly colorEditor_: HTMLDivElement;
+  private readonly colorEditor_: HTMLFieldSetElement;
+  private readonly colorEditorControls_: HTMLDivElement;
   private readonly stops_: ColorStop[] = [];
   private selectedStop_: ColorStop | undefined = undefined;
 
   constructor(worker: Worker, initialPalette: readonly ColorStep[]) {
     this.worker_ = worker;
-    const paletteOverview = document.querySelector<HTMLDivElement>("#palette-overview");
-    const colorEditor = document.querySelector<HTMLDivElement>("#color-editor");
+    const paletteOverview = document.querySelector<HTMLFieldSetElement>("#palette-overview");
+    const colorEditor = document.querySelector<HTMLFieldSetElement>("#color-editor");
+    const colorEditorControls = document.querySelector<HTMLDivElement>("#color-editor-controls");
 
-    assert(paletteOverview && colorEditor, "Required color settings elements not found in the DOM");
+    assert(paletteOverview && colorEditor && colorEditorControls, "Required color settings elements not found in the DOM");
 
     this.colorEditor_ = colorEditor;
+    this.colorEditorControls_ = colorEditorControls;
     this.previewBar_ = createDiv("palette-preview");
     this.swatchesContainer_ = createDiv("color-swatches");
 
@@ -177,7 +180,7 @@ export class ColorTabSettings {
   }
 
   private buildColorEditor_(): void {
-    this.colorEditor_.replaceChildren();
+    this.colorEditorControls_.replaceChildren();
     const stop = this.selectedStop_;
     this.colorEditor_.classList.toggle("hidden", !stop);
     if (!stop) return;
@@ -196,7 +199,7 @@ export class ColorTabSettings {
       this.removeStop_(stop);
     });
 
-    this.colorEditor_.append(colorRow, ...stepRows, removeButton);
+    this.colorEditorControls_.append(colorRow, ...stepRows, removeButton);
   }
 
   private handlePaletteChange_(): void {

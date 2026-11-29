@@ -60,7 +60,7 @@ export class FractalTabSettings {
 
     const fractalSelector = document.querySelector<HTMLDivElement>("#fractal-selector");
     const fractalParams = document.querySelector<HTMLDivElement>("#fractal-params");
-    const renderSettings = document.querySelector<HTMLDivElement>("#render-settings");
+    const renderSettings = document.querySelector<HTMLFieldSetElement>("#render-settings");
 
     assert(fractalSelector && fractalParams && renderSettings, "Required fractal settings elements not found in the DOM");
 
@@ -74,7 +74,7 @@ export class FractalTabSettings {
     this.buildFractalParams_();
   }
 
-  private mountRenderSettings_(container: HTMLDivElement): void {
+  private mountRenderSettings_(container: HTMLFieldSetElement): void {
     const strategyRows = createSelectSettingRows("Render Strategy:", STRATEGY_OPTIONS, this.strategy_, strategy => {
       this.strategy_ = strategy;
       this.sendRenderSettings_();

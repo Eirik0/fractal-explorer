@@ -16,8 +16,8 @@ export class GeneralTabSettings {
   constructor(worker: Worker, viewport: Viewport, threads: ThreadConfig) {
     this.worker_ = worker;
 
-    const uiSettings = document.querySelector<HTMLDivElement>("#ui-settings");
-    const performanceSettings = document.querySelector<HTMLDivElement>("#performance-settings");
+    const uiSettings = document.querySelector<HTMLFieldSetElement>("#ui-settings");
+    const performanceSettings = document.querySelector<HTMLFieldSetElement>("#performance-settings");
 
     assert(uiSettings && performanceSettings, "Required general settings elements not found in the DOM");
 
@@ -25,7 +25,7 @@ export class GeneralTabSettings {
     this.mountPerformanceSettings_(performanceSettings, threads);
   }
 
-  private mountUiSettings_(container: HTMLDivElement, viewport: Viewport): void {
+  private mountUiSettings_(container: HTMLFieldSetElement, viewport: Viewport): void {
     const opacityRows = createSliderSettingRows("Opacity:", [0, 100, 1], DEFAULT_OPACITY, value => {
       document.documentElement.style.setProperty("--color-bg-opacity", `${value.toString()}%`);
     });
@@ -45,7 +45,7 @@ export class GeneralTabSettings {
     container.append(...opacityRows, bgColorRow, fgColorRow, highDpiRow);
   }
 
-  private mountPerformanceSettings_(container: HTMLDivElement, threads: ThreadConfig): void {
+  private mountPerformanceSettings_(container: HTMLFieldSetElement, threads: ThreadConfig): void {
     const renderIndicatorRow = createCheckboxSettingRow("Render Indicator:", this.renderIndicator_, checked => {
       this.renderIndicator_ = checked;
       this.sendIndicatorSettings_();

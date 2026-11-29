@@ -19,19 +19,31 @@
           <button class="tab-button ui-interactive" type="button" data-tab-target="#colors-tab">Colors</button>
         </div>
         <div class="tab-content hidden" id="general-tab">
-          <div class="settings-group" id="ui-settings"></div>
-          <div class="settings-group" id="performance-settings"></div>
+          <fieldset class="settings-group" id="ui-settings">
+            <legend>Interface</legend>
+          </fieldset>
+          <fieldset class="settings-group" id="performance-settings">
+            <legend>Performance</legend>
+          </fieldset>
         </div>
         <div class="tab-content" id="fractal-tab">
-          <div class="settings-group">
+          <fieldset class="settings-group">
+            <legend>Fractal</legend>
             <div id="fractal-selector"></div>
-            <div id="fractal-params"></div>
-          </div>
-          <div class="settings-group" id="render-settings"></div>
+            <div class="settings-group-body" id="fractal-params"></div>
+          </fieldset>
+          <fieldset class="settings-group" id="render-settings">
+            <legend>Render</legend>
+          </fieldset>
         </div>
         <div class="tab-content hidden" id="colors-tab">
-          <div class="settings-group" id="palette-overview"></div>
-          <div class="settings-group" id="color-editor"></div>
+          <fieldset class="settings-group" id="palette-overview">
+            <legend>Palette</legend>
+          </fieldset>
+          <fieldset class="settings-group" id="color-editor">
+            <legend>Selected Color</legend>
+            <div class="settings-group-body" id="color-editor-controls"></div>
+          </fieldset>
         </div>
       </div>
     </main>
