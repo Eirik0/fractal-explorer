@@ -5,7 +5,7 @@ use crate::palette::Palette;
 
 const DEFAULT_MAX_ITERATIONS: u32 = 100_000;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct RenderConfig {
   pub fractal: Fractal,
   pub max_iterations: u32,
@@ -59,7 +59,7 @@ mod tests {
     assert_eq!(eight_config.thread_count(), 6);
     assert_eq!(eight_config.max_iterations, DEFAULT_MAX_ITERATIONS);
     assert_eq!(eight_config.fractal, Fractal::Mandelbrot);
-    assert_eq!(*eight_config.palette, Palette::default());
+    assert_eq!(eight_config.palette.steps(), Palette::default().steps());
   }
 
   #[test]

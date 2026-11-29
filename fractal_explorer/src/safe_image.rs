@@ -233,4 +233,41 @@ mod tests {
     right.set_pixel(Point::new(0, 0), RED);
     assert_eq!(snapshot(&image)[6], RED.to_u32());
   }
+
+  #[test]
+  fn test_recursive_partition_is_disjoint_and_exhaustive() {
+    for size in [Size::new(17, 13), Size::new(65, 3)] {
+      for target_tiles in [1_usize, 3, 7, 16] {
+        let image = Arc::new(SafeImage::new(size));
+        let mut views = vec![image.as_view()];
+        while views.len() < target_tiles {
+          let (index, _) =
+            views.iter().enumerate().max_by_key(|(_, view)| view.bounds().size.area()).expect("non-empty views");
+          if views[index].bounds().size.area() <= 1 {
+            break;
+          }
+          let view = views.remove(index);
+          let (first, second) = if view.is_landscape() { view.split_vertically() } else { view.split_horizontally() };
+          views.push(first);
+          views.push(second);
+        }
+
+        let total_area: u64 = views.iter().map(|view| view.bounds().size.area()).sum();
+        assert_eq!(total_area, size.area());
+
+        for (tile_index, view) in views.iter().enumerate() {
+          let marker = Rgb::new(u8::try_from(tile_index + 1).expect("tile marker fits in u8"), 0, 0);
+          for y in 0..view.bounds().size.height {
+            for x in 0..view.bounds().size.width {
+              let global_index = view.start_offset + (y as usize) * view.stride + (x as usize);
+              assert_eq!(image.buffer[global_index].load(Ordering::Relaxed), 0);
+              view.set_pixel(Point::new(x, y), marker);
+            }
+          }
+        }
+
+        assert!(image.pixels().all(|pixel| pixel != 0));
+      }
+    }
+  }
 }

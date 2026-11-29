@@ -3,11 +3,10 @@ use std::thread;
 
 use super::config::RenderConfig;
 use super::frame::{FrameSnapshot, FrameState};
-use super::renderer::{Command, INITIAL_IMAGE_SIZE, Message, Renderer};
+use super::renderer::{Command, Message, Renderer};
 use crate::cartesian_space::{Point, Size};
 use crate::fractals::Fractal;
 use crate::palette::Palette;
-use crate::safe_image::SafeImage;
 
 #[derive(Debug)]
 pub struct RenderHandle {
@@ -20,7 +19,7 @@ pub struct RenderHandle {
 impl RenderHandle {
   pub fn new(max_threads: usize) -> Self {
     let (sender, receiver) = mpsc::channel();
-    let frame_state = Arc::new(Mutex::new(FrameState::new(Arc::new(SafeImage::new(INITIAL_IMAGE_SIZE)))));
+    let frame_state = Arc::new(Mutex::new(FrameState::new()));
     let config = Arc::new(Mutex::new(RenderConfig::new(max_threads)));
 
     let state_clone = Arc::clone(&frame_state);
@@ -42,8 +41,8 @@ impl RenderHandle {
     self.config.lock().expect("failed to lock render config").clone()
   }
 
-  pub fn snapshot_frame(&self, last_idle_generation: &mut u64) -> Option<FrameSnapshot> {
-    self.frame_state.lock().expect("failed to lock frame state").snapshot(last_idle_generation)
+  pub fn snapshot_frame(&self, expected_size: Size<u32>, last_idle_render_id: &mut Option<u32>) -> Option<FrameSnapshot> {
+    self.frame_state.lock().expect("failed to lock frame state").snapshot(expected_size, last_idle_render_id)
   }
 
   pub fn pause(&self) {
@@ -107,18 +106,18 @@ mod tests {
     let handle = RenderHandle::new(4);
     handle.set_thread_count(1);
     handle.set_render_settings(64);
-    handle.set_size(Size::new(6, 4));
+    let target_size = Size::new(6, 4);
+    handle.set_size(target_size);
     handle.set_thread_count(3);
 
     let deadline = Instant::now() + Duration::from_secs(5);
-    let mut last_idle = u64::MAX;
+    let mut last_idle = None;
     let mut final_snapshot = None;
 
     while Instant::now() < deadline {
-      if let Some(snapshot) = handle.snapshot_frame(&mut last_idle)
-        && snapshot.image.size() == Size::new(6, 4)
+      if let Some(snapshot) = handle.snapshot_frame(target_size, &mut last_idle)
         && snapshot.cursors.is_empty()
-        && last_idle != u64::MAX
+        && last_idle.is_some()
       {
         final_snapshot = Some(snapshot);
         break;
@@ -129,6 +128,6 @@ mod tests {
     let snapshot = final_snapshot.expect("render completed within timeout");
     assert_eq!(snapshot.image.pixel_count(), 24);
     assert!(snapshot.image.pixels().all(|pixel| pixel != 0));
-    assert!(handle.snapshot_frame(&mut last_idle).is_none());
+    assert!(handle.snapshot_frame(target_size, &mut last_idle).is_none());
   }
 }

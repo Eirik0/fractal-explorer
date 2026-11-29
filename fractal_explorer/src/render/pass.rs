@@ -73,4 +73,23 @@ mod tests {
     assert_eq!(pass.samples_remaining(Point::new(8, 8), size), 1);
     assert_eq!(pass.samples_remaining(Point::new(0, 10), size), 0);
   }
+
+  #[test]
+  fn test_all_passes_samples_remaining_matches_visited_loop_steps() {
+    for pass in PASSES {
+      let step = usize::try_from(pass.step).expect("step fits in usize");
+      for size in [Size::new(17, 13), Size::new(65, 3)] {
+        for start in [Point::new(0, 0), Point::new(4, 2), Point::new(16, 5)] {
+          let mut visited_pixels = 0_u64;
+          for y in (start.y..size.height).step_by(step) {
+            let start_x = if y == start.y { start.x } else { 0 };
+            for _ in (start_x..size.width).step_by(step) {
+              visited_pixels += 1;
+            }
+          }
+          assert_eq!(pass.samples_remaining(start, size), visited_pixels * pass.samples_per_pixel());
+        }
+      }
+    }
+  }
 }

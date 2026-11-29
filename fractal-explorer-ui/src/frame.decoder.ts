@@ -1,3 +1,5 @@
+import { assert } from "./assert.ts";
+
 const FRAME_HEADER_WORDS = 5;
 export const CURSOR_WORDS = 2;
 export const SPLIT_WORDS = 4;
@@ -11,26 +13,25 @@ export interface DecodedFrame {
   readonly pixels_: Uint32Array;
 }
 
-export function decodeFrame(data: ArrayBuffer): DecodedFrame | undefined {
-  if (data.byteLength % Uint32Array.BYTES_PER_ELEMENT !== 0) return undefined;
+export function decodeFrame(data: ArrayBuffer): DecodedFrame {
+  assert(data.byteLength % Uint32Array.BYTES_PER_ELEMENT === 0, "Frame buffer must be 4-byte aligned");
   const words = new Uint32Array(data);
   const [renderId, width, height, cursorCount, splitCount] = words;
-  if (
-    renderId === undefined
-    || width === undefined
-    || height === undefined
-    || cursorCount === undefined
-    || splitCount === undefined
-  ) {
-    return undefined;
-  }
+  assert(
+    renderId !== undefined
+      && width !== undefined
+      && height !== undefined
+      && cursorCount !== undefined
+      && splitCount !== undefined,
+    "Frame buffer shorter than header",
+  );
 
   const splitOffset = FRAME_HEADER_WORDS + cursorCount * CURSOR_WORDS;
   const pixelOffset = splitOffset + splitCount * SPLIT_WORDS;
-  const pixelCount = width * height;
-  if (width === 0 || height === 0 || pixelOffset + pixelCount !== words.length) {
-    return undefined;
-  }
+  assert(
+    width > 0 && height > 0 && pixelOffset + width * height === words.length,
+    "Frame payload length does not match header dimensions",
+  );
 
   return {
     renderId_: renderId,

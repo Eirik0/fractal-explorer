@@ -42,6 +42,28 @@ struct AppState {
   active_client_id: AtomicU64,
 }
 
+#[derive(Debug, Default)]
+struct ClientSize {
+  packed: AtomicU64,
+}
+
+impl ClientSize {
+  #[expect(clippy::cast_possible_truncation)]
+  fn load(&self) -> Option<Size<u32>> {
+    let raw = self.packed.load(Ordering::Acquire);
+    if raw == 0 {
+      return None;
+    }
+    Some(Size::new((raw >> 32) as u32, raw as u32))
+  }
+
+  fn store(&self, size: Size<u32>) {
+    assert!(size.width > 0 && size.height > 0, "client resize dimensions must be non-zero");
+    let raw = (u64::from(size.width) << 32) | u64::from(size.height);
+    self.packed.store(raw, Ordering::Release);
+  }
+}
+
 #[tokio::main]
 async fn main() {
   let max_threads = thread::available_parallelism().map_or(DEFAULT_MAX_THREADS, |n| n.get().min(MAX_THREADS_CAP));
@@ -75,25 +97,35 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState, client_id: u64)
   if let Err(e) = sender.send(Message::Text(init_json.into())).await {
     eprintln!("Error sending init message: {e}");
   } else {
+    let client_size = ClientSize::default();
     tokio::select! {
-      () = handle_incoming_messages(receiver, app_state, client_id) => {},
-      () = send_frames(sender, app_state, client_id) => {},
+      () = handle_incoming_messages(receiver, app_state, client_id, &client_size) => {},
+      () = send_frames(sender, app_state, client_id, &client_size) => {},
     }
   }
 
+  pause_if_active_client(app_state, client_id);
+}
+
+fn pause_if_active_client(app_state: &AppState, client_id: u64) {
   if app_state.active_client_id.load(Ordering::SeqCst) == client_id {
     app_state.renderer.pause();
   }
 }
 
-async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_state: &AppState, client_id: u64) {
+async fn handle_incoming_messages(
+  mut receiver: SplitStream<WebSocket>,
+  app_state: &AppState,
+  client_id: u64,
+  client_size: &ClientSize,
+) {
   while let Some(message) = receiver.next().await {
     if app_state.active_client_id.load(Ordering::SeqCst) != client_id {
       break;
     }
     match message {
       Ok(Message::Text(text)) => match serde_json::from_str::<ClientMessage>(&text) {
-        Ok(client_message) => handle_client_message(&app_state.renderer, client_message),
+        Ok(client_message) => handle_client_message(&app_state.renderer, client_size, client_message),
         Err(e) => eprintln!("Error parsing message: {e}"),
       },
       Ok(Message::Close(_)) => break,
@@ -106,12 +138,12 @@ async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_stat
   }
 }
 
-fn handle_client_message(renderer: &RenderHandle, client_message: ClientMessage) {
+fn handle_client_message(renderer: &RenderHandle, client_size: &ClientSize, client_message: ClientMessage) {
   match client_message {
     ClientMessage::Resize { width, height } => {
-      if width > 0 && height > 0 {
-        renderer.set_size(Size { width, height });
-      }
+      let size = Size { width, height };
+      client_size.store(size);
+      renderer.set_size(size);
     }
     ClientMessage::Pan { dx, dy } => renderer.pan(Point { x: dx, y: dy }),
     ClientMessage::Zoom { x, y, delta } => renderer.zoom(Point { x, y }, delta),
@@ -123,10 +155,15 @@ fn handle_client_message(renderer: &RenderHandle, client_message: ClientMessage)
   }
 }
 
-async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppState, client_id: u64) {
+async fn send_frames(
+  mut sender: SplitSink<WebSocket, Message>,
+  app_state: &AppState,
+  client_id: u64,
+  client_size: &ClientSize,
+) {
   let mut interval = tokio::time::interval(FRAME_INTERVAL);
   interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-  let mut last_idle_generation = u64::MAX;
+  let mut last_idle_render_id = None;
 
   loop {
     let _ = interval.tick().await;
@@ -134,7 +171,10 @@ async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppS
       break;
     }
 
-    let Some(snapshot) = app_state.renderer.snapshot_frame(&mut last_idle_generation) else {
+    let Some(expected_size) = client_size.load() else {
+      continue;
+    };
+    let Some(snapshot) = app_state.renderer.snapshot_frame(expected_size, &mut last_idle_render_id) else {
       continue;
     };
 
@@ -148,21 +188,88 @@ async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppS
 
 #[cfg(test)]
 mod tests {
+  use std::path::Path;
+  use std::time::Instant;
+
   use super::*;
 
-  #[test]
-  fn test_handle_client_message_ignores_zero_dimensions_and_applies_settings() {
-    let handle = RenderHandle::new(2);
-    handle_client_message(&handle, ClientMessage::Resize { width: 0, height: 600 });
-    handle_client_message(&handle, ClientMessage::Resize { width: 800, height: 0 });
-    handle_client_message(&handle, ClientMessage::ThreadSettings { thread_count: 1 });
-    handle_client_message(&handle, ClientMessage::RenderSettings { max_iterations: 512 });
+  fn collect_rs_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
+    let entries = std::fs::read_dir(dir).expect("read src directory");
+    for entry in entries {
+      let path = entry.expect("directory entry").path();
+      if path.is_dir() {
+        collect_rs_files(&path, files);
+      } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+        files.push(path);
+      }
+    }
+  }
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while std::time::Instant::now() < deadline && handle.config().max_iterations != 512 {
+  fn strip_line_comment(line: &str) -> &str {
+    line.split_once("//").map_or(line, |(code, _)| code)
+  }
+
+  #[test]
+  fn test_strict_unidirectional_module_layering() {
+    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut rs_files = Vec::new();
+    collect_rs_files(&src_dir, &mut rs_files);
+
+    let core_prefixes = ["cartesian_space", "fractals", "palette", "render", "safe_image", "thread_worker"];
+    let foundational_prefixes = ["cartesian_space", "palette", "safe_image", "thread_worker"];
+    let forbidden_core = ["serde", "axum", "crate::api", "crate::assets", "crate::frame_encoder"];
+    let forbidden_foundational = ["crate::fractals", "crate::render"];
+
+    for path in rs_files {
+      assert_ne!(path.file_name().and_then(|n| n.to_str()), Some("mod.rs"), "mod.rs is forbidden: {}", path.display());
+      let rel = path.strip_prefix(&src_dir).expect("under src").to_string_lossy().replace('\\', "/");
+      let source = std::fs::read_to_string(&path).expect("read rust source");
+
+      if core_prefixes.iter().any(|prefix| rel.starts_with(prefix)) {
+        for (line_num, raw_line) in source.lines().enumerate() {
+          let code = strip_line_comment(raw_line);
+          for banned in forbidden_core {
+            assert!(!code.contains(banned), "Law 3 violation in {rel}:{}: references `{banned}`", line_num + 1);
+          }
+        }
+      }
+
+      if foundational_prefixes.iter().any(|prefix| rel.starts_with(prefix)) {
+        for (line_num, raw_line) in source.lines().enumerate() {
+          let code = strip_line_comment(raw_line);
+          for banned in forbidden_foundational {
+            assert!(!code.contains(banned), "Law 3 upward dependency in {rel}:{}: references `{banned}`", line_num + 1);
+          }
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn test_client_message_updates_client_size_and_session_handoff_preserves_new_client() {
+    let app_state = AppState { renderer: RenderHandle::new(2), active_client_id: AtomicU64::new(2) };
+    let client_size = ClientSize::default();
+    assert_eq!(client_size.load(), None);
+
+    handle_client_message(&app_state.renderer, &client_size, ClientMessage::Resize { width: 4, height: 4 });
+    handle_client_message(&app_state.renderer, &client_size, ClientMessage::ThreadSettings { thread_count: 1 });
+    handle_client_message(&app_state.renderer, &client_size, ClientMessage::RenderSettings { max_iterations: 64 });
+    assert_eq!(client_size.load(), Some(Size::new(4, 4)));
+
+    pause_if_active_client(&app_state, 1);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last_idle = None;
+    let mut completed = false;
+    while Instant::now() < deadline {
+      if app_state.renderer.snapshot_frame(Size::new(4, 4), &mut last_idle).is_some() && last_idle.is_some() {
+        completed = true;
+        break;
+      }
       thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(handle.config().max_iterations, 512);
-    assert_eq!(handle.config().thread_count(), 1);
+    assert!(completed);
+    assert_eq!(app_state.renderer.config().max_iterations, 64);
+    assert_eq!(app_state.renderer.config().thread_count(), 1);
   }
 }

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::task::TaskControl;
-use crate::cartesian_space::{Point, Rect};
+use crate::cartesian_space::{Point, Rect, Size};
 use crate::safe_image::SafeImage;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,27 +42,22 @@ pub struct FrameSnapshot {
 
 #[derive(Debug)]
 pub struct FrameState {
-  image: Arc<SafeImage>,
+  image: Option<Arc<SafeImage>>,
   render_id: u32,
-  idle_generation: u64,
   active_controls: Vec<Arc<TaskControl>>,
   pending_splits: Vec<SplitLine>,
 }
 
 impl FrameState {
-  pub const fn new(image: Arc<SafeImage>) -> Self {
-    Self { image, render_id: 0, idle_generation: 0, active_controls: Vec::new(), pending_splits: Vec::new() }
-  }
-
-  pub fn image(&self) -> Arc<SafeImage> {
-    Arc::clone(&self.image)
+  pub const fn new() -> Self {
+    Self { image: None, render_id: 0, active_controls: Vec::new(), pending_splits: Vec::new() }
   }
 
   pub fn start_render<I>(&mut self, image: Arc<SafeImage>, controls: I, initial_splits: Vec<SplitLine>)
   where
     I: IntoIterator<Item = Arc<TaskControl>>,
   {
-    self.image = image;
+    self.image = Some(image);
     self.render_id = self.render_id.wrapping_add(1);
     self.active_controls.clear();
     self.active_controls.extend(controls);
@@ -83,45 +78,41 @@ impl FrameState {
   where
     I: IntoIterator<Item = Arc<TaskControl>>,
   {
-    let was_active = !self.active_controls.is_empty();
     self.active_controls.clear();
     self.active_controls.extend(controls);
-    if was_active && self.active_controls.is_empty() {
-      self.idle_generation += 1;
-    }
   }
 
-  pub fn pause(&mut self, image: Arc<SafeImage>) {
-    self.image = image;
+  pub fn abort_render(&mut self) {
+    self.image = None;
     self.active_controls.clear();
     self.pending_splits.clear();
-    self.idle_generation += 1;
   }
 
-  pub const fn notify_idle(&mut self) {
-    if self.active_controls.is_empty() {
-      self.idle_generation += 1;
+  pub fn snapshot(&mut self, expected_size: Size<u32>, last_idle_render_id: &mut Option<u32>) -> Option<FrameSnapshot> {
+    let image = self.image.as_ref()?;
+    if image.size() != expected_size {
+      return None;
     }
-  }
 
-  pub fn snapshot(&mut self, last_idle_generation: &mut u64) -> Option<FrameSnapshot> {
     if self.active_controls.is_empty() {
-      if self.idle_generation == *last_idle_generation {
+      if *last_idle_render_id == Some(self.render_id) {
         return None;
       }
-      *last_idle_generation = self.idle_generation;
+      *last_idle_render_id = Some(self.render_id);
+    } else {
+      *last_idle_render_id = None;
     }
 
+    let image = Arc::clone(image);
     let cursors = self.active_controls.iter().filter_map(|control| control.current_pixel()).collect();
     let splits = std::mem::take(&mut self.pending_splits);
-    Some(FrameSnapshot { render_id: self.render_id, image: Arc::clone(&self.image), cursors, splits })
+    Some(FrameSnapshot { render_id: self.render_id, image, cursors, splits })
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::cartesian_space::Size;
 
   #[test]
   fn test_split_line_between_vertical_and_horizontal_bounds() {
@@ -144,29 +135,39 @@ mod tests {
 
   #[test]
   fn test_frame_state_lifecycle_and_idle_deduplication() {
-    let image = Arc::new(SafeImage::new(Size::new(16, 16)));
-    let mut state = FrameState::new(Arc::clone(&image));
-    let mut last_idle = u64::MAX;
+    let size = Size::new(16, 16);
+    let image = Arc::new(SafeImage::new(size));
+    let mut state = FrameState::new();
+    let mut last_idle = None;
 
-    let initial = state.snapshot(&mut last_idle).expect("initial idle snapshot");
-    assert_eq!(initial.render_id, 0);
-    assert!(state.snapshot(&mut last_idle).is_none());
+    assert!(state.snapshot(size, &mut last_idle).is_none());
 
     let split =
       SplitLine::between(Rect::new(Point::new(0, 0), Size::new(8, 16)), Rect::new(Point::new(8, 0), Size::new(8, 16)));
     let control = Arc::new(TaskControl::new(1_000, true));
     state.start_render(Arc::clone(&image), [Arc::clone(&control)], vec![split]);
 
-    let active = state.snapshot(&mut last_idle).expect("active snapshot");
+    assert!(state.snapshot(Size::new(8, 8), &mut last_idle).is_none());
+
+    let active = state.snapshot(size, &mut last_idle).expect("active snapshot");
     assert_eq!(active.render_id, 1);
     assert_eq!(active.splits, [split]);
 
-    let active_second = state.snapshot(&mut last_idle).expect("second active snapshot drains splits");
+    let active_second = state.snapshot(size, &mut last_idle).expect("second active snapshot drains splits");
     assert_eq!(active_second.splits, []);
 
     state.complete_task([]);
-    let completed = state.snapshot(&mut last_idle).expect("final idle snapshot after completion");
+    let completed = state.snapshot(size, &mut last_idle).expect("final idle snapshot after completion");
     assert_eq!(completed.render_id, 1);
-    assert!(state.snapshot(&mut last_idle).is_none());
+    assert!(state.snapshot(size, &mut last_idle).is_none());
+
+    let mut reconnected_last_idle = None;
+    let reconnected = state.snapshot(size, &mut reconnected_last_idle).expect("reconnected client receives completed render");
+    assert_eq!(reconnected.render_id, 1);
+    assert!(state.snapshot(size, &mut reconnected_last_idle).is_none());
+
+    state.start_render(Arc::clone(&image), [Arc::clone(&control)], vec![split]);
+    state.abort_render();
+    assert!(state.snapshot(size, &mut reconnected_last_idle).is_none());
   }
 }

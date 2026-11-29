@@ -1,4 +1,3 @@
-const MAX_STEPS_PER_COLOR: u32 = 100_000;
 const DEFAULT_COLOR_STEPS: [ColorStep; 5] = [
   ColorStep { color: Rgb::new(0, 7, 100), steps: 32 },
   ColorStep { color: Rgb::new(32, 107, 203), steps: 48 },
@@ -41,7 +40,7 @@ pub struct ColorStep {
   pub steps: u32,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Palette {
   colors: Vec<Rgb>,
   steps: Box<[ColorStep]>,
@@ -54,21 +53,26 @@ impl Default for Palette {
 }
 
 impl Palette {
-  /// Falls back to a single white color when `color_steps` is empty or all step counts are zero.
+  /// Falls back to a single white color when `color_steps` is empty.
   pub fn new(color_steps: &[ColorStep]) -> Self {
     let steps: Box<[ColorStep]> = color_steps.into();
-    let total_steps =
-      color_steps.iter().map(|s| s.steps.min(MAX_STEPS_PER_COLOR) as usize).fold(0usize, usize::saturating_add);
+    let total_steps = color_steps
+      .iter()
+      .map(|s| usize::try_from(s.steps).expect("color steps fit in usize"))
+      .fold(0usize, usize::saturating_add);
     let mut colors = Vec::with_capacity(total_steps);
     for (i, current_color) in color_steps.iter().enumerate() {
-      let step_count = current_color.steps.min(MAX_STEPS_PER_COLOR);
+      let step_count = current_color.steps;
       let next_color = &color_steps[(i + 1) % color_steps.len()];
       for step in 0..step_count {
         let percent = f64::from(step) / f64::from(step_count);
         colors.push(Rgb::fade_to_color(current_color.color, next_color.color, percent));
       }
     }
-    if colors.is_empty() { Self { colors: vec![Rgb::new(255, 255, 255)], steps } } else { Self { colors, steps } }
+    if colors.is_empty() {
+      colors.push(Rgb::new(255, 255, 255));
+    }
+    Self { colors, steps }
   }
 
   pub const fn steps(&self) -> &[ColorStep] {
@@ -102,14 +106,11 @@ mod tests {
   }
 
   #[test]
-  fn test_palette_empty_and_zero_steps_fallback() {
+  fn test_empty_palette_falls_back_to_white() {
     let empty_palette = Palette::new(&[]);
     assert_eq!(empty_palette.steps(), []);
     assert_eq!(empty_palette.get_color(0, 100), Rgb::new(255, 255, 255));
     assert_eq!(empty_palette.get_color(100, 100), Rgb::new(0, 0, 0));
-
-    let zero_steps = Palette::new(&[ColorStep { color: Rgb::new(255, 0, 0), steps: 0 }]);
-    assert_eq!(zero_steps.get_color(5, 100), Rgb::new(255, 255, 255));
   }
 
   #[test]
@@ -131,14 +132,5 @@ mod tests {
     assert_eq!(palette.colors.len(), 256);
     assert_eq!(palette.steps().len(), 5);
     assert_eq!(palette.get_color(0, 1_000), Rgb::new(0, 7, 100));
-  }
-
-  #[test]
-  fn test_palette_caps_excessive_steps() {
-    let palette = Palette::new(&[
-      ColorStep { color: Rgb::new(0, 0, 0), steps: u32::MAX },
-      ColorStep { color: Rgb::new(255, 255, 255), steps: u32::MAX },
-    ]);
-    assert_eq!(palette.colors.len(), (MAX_STEPS_PER_COLOR as usize) * 2);
   }
 }

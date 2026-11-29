@@ -17,7 +17,7 @@ repository is governed by four non-negotiable engineering laws:
 - **Preserve lock-free concurrency and work stealing:** Partition pixel buffers spatially via disjoint `SafeImageView` regions
   for lock-free parallel writes, poll `AtomicU8` `interrupt_flag` with `Ordering::Relaxed`, keep `ThreadWorker` channels
   bounded to capacity `1` so stale tasks never queue up, steal work by splitting the active worker (`can_split`) with the
-  largest `AtomicU64` `samples_remaining`, and coalesce burst inputs in `wait_for_workers()` after cancelling in-flight tasks.
+  largest `AtomicU64` `samples_remaining`, and coalesce burst inputs while draining cancelled workers.
 - **Maintain zero-overhead client delivery:** Pack pixels on the server as `u32::from_le_bytes([r, g, b, 255])` to match HTML5
   `ImageData` `Uint32Array` byte order directly, render off-main-thread on `OffscreenCanvas` inside a Web Worker, drop
   intermediate frames via `requestAnimationFrame` coalescing, and preserve Terser `_*` property mangling and `pure_funcs`
@@ -32,8 +32,10 @@ repository is governed by four non-negotiable engineering laws:
 - **Solve concrete problems, never hypothetical ones:** Do not introduce speculative traits, registries, event buses, reactive
   wrappers, or framework-like abstractions. Extract a focused module or helper only when enforcing a real boundary (such as
   `ThreadWorker<T>`, `SafeImageView`, `frame_encoder` / `frame.decoder`, `OverlayRenderer`, or DOM builders in `ui.utils.ts`).
-- **Refactor toward clarity on every touch:** Flatten nested control flow, shrink state surfaces, delete dead code outright
-  (never comment it out or silence warnings), and prefer small, self-evident types over clever indirection.
+- **Refactor toward clarity on every touch:** Flatten nested control flow (use early-return/`continue`/`break`/`let ... else`
+  guard clauses for preconditions and no-ops; keep `if ... else` for post-branch cleanup invariants, immutable value
+  expressions, and symmetric domain splits), shrink state surfaces, delete dead code outright, and prefer small, self-evident
+  types over clever indirection.
 
 ### 3. Strict Unidirectional Layering
 
@@ -52,19 +54,27 @@ repository is governed by four non-negotiable engineering laws:
   - `api.ts` and `*.types.ts` own wire/worker contracts; `client.worker.ts`, `frame.decoder.ts`, and `overlay.renderer.ts` own
     the `WebSocket`, binary frame decoding, and off-main-thread `OffscreenCanvas` rendering.
 
-### 4. Invariants by Construction & Total Automated Enforcement
+### 4. Invariants by Construction & Reachability-Driven Enforcement
 
+- **Core Engineering Axiom:** If a situation **cannot** occur in real execution, do **not** write production code or synthetic
+  tests to anticipate or tolerate it. If a situation **can** occur in real execution, handle it cleanly at a single boundary
+  with minimal ceremony.
 - **Enforce invariants at construction, fail fast internally, trust the local loopback client:** Keep struct fields private
-  whenever maintaining invariants (e.g., aspect-normalized `CartesianSpace`, clamped non-empty `Palette`, encapsulated
-  `SafeImage`). Express internal programmer preconditions with `assert!(...)` / `.expect("lowercase reason")` /
-  `unreachable!("reason")` in Rust and `assert(condition, "message")` in TypeScript. Because the server binds strictly to
-  `127.0.0.1` and communicates exclusively with its own embedded frontend (`serde_json` guarantees finite wire numbers and
-  valid wire types), do **not** clutter handlers with speculative wire `.is_finite()` checks or anti-DoS upper caps; guard
-  **only** real OS, browser, hardware, or `f64`-precision states reachable in normal local use (`0`-pixel minimized windows,
-  `thread_count` vs. `max_threads`, `Palette` step/empty invariants, extreme zoom-out `f64` overflow saturation, and fast wheel
-  `deltaY`).
-- **Never weaken the gates:** Every style, naming, sorting, typing, mangling, and spelling rule is enforced by config files.
-  Never relax linter/compiler configs, add broad suppressions, or pad `.cspell.json` to excuse avoidable abbreviations.
+  whenever maintaining invariants (e.g., square-pixel `CartesianSpace`, non-empty `Palette`, encapsulated `SafeImage`). Express
+  internal programmer and wire-lockstep preconditions with `assert!(...)` / `.expect("lowercase reason")` /
+  `unreachable!("reason")` in Rust and `assert(condition, "message")` in TypeScript (never silent `undefined` / no-op drops).
+  Because the server binds strictly to `127.0.0.1` and communicates exclusively with its own embedded frontend (`serde_json`
+  guarantees finite wire numbers and valid wire types):
+  - Normalize, clamp, and deduplicate user events **once** at the UI source (`Viewport`, `MouseController`, `ui.utils.ts`); on
+    the server, deduplicate only genuinely reachable cross-reconnect or precision-floor no-ops (`SetSize`, `Pan`, `Zoom`,
+    `ResetView`).
+  - Guard **only** real OS, browser, hardware, or `f64`-precision states reachable in normal local exploration (`0`-pixel
+    minimized windows in `Viewport`, `thread_count` vs. `max_threads`, empty-`Palette` white fallback, fast wheel `deltaY`, and
+    deep zoom-in `f64` mantissa precision exhaustion)—never speculative `.is_finite()` checks, `f64::MAX` multi-thousand-step
+    zoom-out overflow, or anti-DoS upper caps.
+- **Never weaken the gates:** Every style, naming, sorting, typing, mangling, layering, and spelling rule is enforced
+  automatically. Never relax linter/compiler configs, add broad suppressions, or pad `.cspell.json` to excuse avoidable
+  abbreviations.
 
 ---
 
@@ -94,8 +104,9 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 
 - **Mandatory fresh-context review gate (`.agents/skills/review-loop/`):** Before reporting completion or committing any
   multi-file or non-trivial code change (skipping pure Q&A and trivial 1–2 line edits), first pass `make check`, then run the
-  `review-loop` skill (`run_workflow` calling `await review_loop.run_review(globals())` per `SKILL.md`). Auto-apply unambiguous
-  `auto_fix` findings (running Round 2 with `prior_fixes` after non-trivial code fixes; max 2 rounds), and present genuine
+  `review-loop` skill (`run_workflow` calling `await review_loop.run_review(globals())` per `SKILL.md`). Critically verify end-
+  to-end reachability on every `auto_fix` finding (discarding any suggestion that guards unreachable states or duplicates
+  upstream UI guarantees), run Round 2 with `prior_fixes` after non-trivial code fixes (max 2 rounds), and present genuine
   product/UX trade-offs (`needs_decision`) to the user via `ask_question` with `(Recommended)` first.
 - **Context-window protection:** Offload broad codebase exploration and post-implementation audits to `research` subagents or
   `run_workflow` so multi-file reads stay out of the main conversation. Keep `AGENTS.md` strictly below **`22,000` bytes**
@@ -110,22 +121,22 @@ Always use `Makefile` targets rather than ad-hoc tool invocations (on Windows Po
 
 - **`main.rs`, `assets.rs`, `api.rs`, & `frame_encoder.rs`:** Axum server on `127.0.0.1:3000` replacing any stale
   `/ws/stream_fractal` session via `active_client_id: AtomicU64` and serving embedded static assets from `assets.rs`. Sends a
-  JSON `ServerInit` handshake (`From<RenderConfig>`) on socket upgrade and streams binary `u32` frames
-  (`frame_encoder::encode_frame`: header + active worker cursors + tile split lines + RGBA pixels) while `Renderer` is active
-  (plus one final frame on idle).
+  JSON `ServerInit` handshake (`From<RenderConfig>`) on socket upgrade and streams binary `u32` frames matching the client's
+  `Resize` dimensions (`frame_encoder::encode_frame`: header + active worker cursors + tile split lines + RGBA pixels) while
+  `Renderer` is active (plus at most one completed frame per `render_id` on idle).
 - **`render/` (`config.rs`, `frame.rs`, `handle.rs`, `renderer.rs`, `task.rs`, `work.rs`, `pass.rs`) & `thread_worker.rs`:**
   - `Renderer` owns `RenderConfig`, spawns `max_threads` `ThreadWorker<RenderTask>` threads over capacity-1 `sync_channel`s,
-    caps concurrent tasks at `thread_count`, publishes `FrameSnapshot`s to `RenderHandle`, and drains workers cleanly on
-    `RenderHandle` `Drop` (`Message::Shutdown`).
+    caps concurrent tasks at `thread_count`, publishes `FrameState` updates consumed via `RenderHandle::snapshot_frame`, and
+    drains workers cleanly on `RenderHandle` `Drop` (`Message::Shutdown`).
   - `PASSES` progresses through 9 passes (`64x64`..`1x1` subsampling, then `2x2`..`16x16` supersampling). Workers check
     `interrupt_flag` (`NONE`, `SPLIT`, `CANCEL`) on every pixel/subsample and publish their cursor via
     `TaskControl::set_current_pixel` (`Ordering::Relaxed`). Any change to `PASSES`, `samples_remaining`, or `RenderWork::split`
     **must** preserve sample-accounting and disjoint-bounds invariants tested in `pass.rs` and `work.rs`.
-- **`safe_image.rs`, `cartesian_space.rs`, `fractals/`, & `palette.rs`:** `SafeImageView` splits `SafeImage`
-  (`Box<[AtomicU32]>`, read via `pixels()`) along its longer axis into strictly disjoint sub-rectangles. `CartesianSpace`
-  preserves square pixels, viewport center/area across resizes, and cached `scale_inv`. `CycleDetector` uses intentional
-  bitwise `f64` equality (`#[expect(clippy::float_cmp)]`). `Palette` clamps per-stop steps and falls back to single-color white
-  when empty so modulo indexing never panics.
+- **`safe_image.rs`, `cartesian_space.rs`, `fractals/`, & `palette.rs`:** `SafeImageView` splits `SafeImage` along its longer
+  axis into strictly disjoint sub-rectangles. `CartesianSpace` stores `(image_size, origin, scale_inv)`, preserving square
+  pixels and viewport center/area across resizes while stopping cleanly at the `f64` mantissa precision floor. `CycleDetector`
+  uses intentional bitwise `f64` equality (`#[expect(clippy::float_cmp)]`). `Palette` falls back to single-color white when
+  empty so modulo indexing never panics.
 
 ### Frontend (`fractal-explorer-ui/`) & Tooling (`tools/`, `.github/`)
 

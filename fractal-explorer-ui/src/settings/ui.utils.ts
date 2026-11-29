@@ -11,7 +11,7 @@ function channelToHex(channel: number): string {
   return channel.toString(16).padStart(2, "0");
 }
 
-export function clampNumber(value: number, min: number, max: number): number {
+function clampNumber(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 

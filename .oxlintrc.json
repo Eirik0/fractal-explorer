@@ -19,6 +19,12 @@
   "rules": {
     "eslint/eqeqeq": "error",
     "eslint/no-console": "error",
+    "eslint/no-else-return": [
+      "error",
+      {
+        "allowElseIf": false
+      }
+    ],
     "eslint/no-new": "off",
     "eslint/no-underscore-dangle": "off",
     "eslint/no-unused-vars": [

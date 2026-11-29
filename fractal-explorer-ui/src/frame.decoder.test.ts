@@ -10,7 +10,6 @@ void describe("decodeFrame", () => {
     const raw = new Uint32Array([7, 2, 1, 1, 1, 1, 0, 1, 0, 1, 1, pixelA, pixelB]);
 
     const decoded = decodeFrame(raw.buffer);
-    assert.ok(decoded);
 
     assert.equal(decoded.renderId_, 7);
     assert.equal(decoded.width_, 2);
@@ -26,7 +25,6 @@ void describe("decodeFrame", () => {
   void it("decodes idle frames with zero cursors and zero splits", () => {
     const raw = new Uint32Array([12, 1, 1, 0, 0, 0xff00_0000]);
     const decoded = decodeFrame(raw.buffer);
-    assert.ok(decoded);
 
     assert.equal(decoded.renderId_, 12);
     assert.equal(decoded.cursors_.length, 0);
@@ -34,11 +32,9 @@ void describe("decodeFrame", () => {
     assert.deepEqual([...decoded.pixels_], [0xff00_0000]);
   });
 
-  void it("rejects unaligned, truncated, zero-sized, or mismatched buffers", () => {
-    assert.equal(decodeFrame(new ArrayBuffer(22)), undefined);
-    assert.equal(decodeFrame(new Uint32Array([1, 2, 2]).buffer), undefined);
-    assert.equal(decodeFrame(new Uint32Array([1, 0, 1, 0, 0]).buffer), undefined);
-    assert.equal(decodeFrame(new Uint32Array([1, 2, 0, 0, 0]).buffer), undefined);
-    assert.equal(decodeFrame(new Uint32Array([1, 2, 2, 1, 0, 5, 5, 0, 0, 0]).buffer), undefined);
+  void it("asserts wire-protocol frame layout invariants", () => {
+    assert.throws(() => decodeFrame(new ArrayBuffer(22)));
+    assert.throws(() => decodeFrame(new Uint32Array([1, 2, 2]).buffer));
+    assert.throws(() => decodeFrame(new Uint32Array([1, 2, 2, 1, 0, 5, 5, 0, 0, 0]).buffer));
   });
 });

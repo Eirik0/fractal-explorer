@@ -2,7 +2,6 @@ import { type ColorStep, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Message from "../message.types.ts";
 import {
-  clampNumber,
   createButton,
   createColorSettingRow,
   createDiv,
@@ -107,7 +106,7 @@ export class ColorTabSettings {
   }
 
   private createStop_(color: string, steps: number): ColorStop {
-    const stop = new ColorStop(color, clampNumber(steps, MIN_COLOR_STEPS, MAX_COLOR_STEPS), selected => {
+    const stop = new ColorStop(color, steps, selected => {
       this.selectStop_(selected);
     });
     if (this.selectedStop_) {

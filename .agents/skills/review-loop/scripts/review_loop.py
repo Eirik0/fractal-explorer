@@ -30,7 +30,14 @@ CORE_RUST_PREFIXES = (
   "fractal_explorer/src/safe_image",
   "fractal_explorer/src/thread_worker",
 )
-FORBIDDEN_CORE_RUST_USE_RE = re.compile(r"^\s*use\s+.*\b(?:serde|axum|crate::(?:api|assets|frame_encoder))\b")
+FOUNDATIONAL_RUST_PREFIXES = (
+  "fractal_explorer/src/cartesian_space",
+  "fractal_explorer/src/palette",
+  "fractal_explorer/src/safe_image",
+  "fractal_explorer/src/thread_worker",
+)
+FORBIDDEN_CORE_RUST_RE = re.compile(r"\b(?:serde|axum|crate::(?:api|assets|frame_encoder))\b")
+FORBIDDEN_FOUNDATIONAL_RUST_RE = re.compile(r"\bcrate::(?:fractals|render)\b")
 DIFF_FILE_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
 DIFF_HEADER_PATH_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
 BACKTICK_RUN_RE = re.compile(r"`+")
@@ -48,11 +55,12 @@ FINDING_SCHEMA: dict[str, object] = {
           "severity": {"type": "string", "enum": ["high", "medium", "low"]},
           "file": {"type": "string"},
           "title": {"type": "string"},
+          "reachability": {"type": "string"},
           "why": {"type": "string"},
           "recommendation": {"type": "string"},
           "alternatives": {"type": "array", "items": {"type": "string"}},
         },
-        "required": ["disposition", "severity", "file", "title", "why", "recommendation"],
+        "required": ["disposition", "severity", "file", "title", "reachability", "why", "recommendation"],
       },
     },
   },
@@ -254,14 +262,25 @@ def _check_static_invariants(changed_files: list[str]) -> list[dict[str, str]]:
         }
       )
     if normalized.startswith(CORE_RUST_PREFIXES) and normalized.endswith(".rs") and path.is_file():
-      source = path.read_text(encoding="utf-8", errors="replace")
-      if any(FORBIDDEN_CORE_RUST_USE_RE.match(line) for line in source.splitlines()):
+      code_lines = [line.split("//", 1)[0] for line in path.read_text(encoding="utf-8", errors="replace").splitlines()]
+      if any(FORBIDDEN_CORE_RUST_RE.search(line) for line in code_lines):
         issues.append(
           {
             "severity": "high",
             "file": normalized,
-            "title": "Core Rust domain module imports wire/HTTP layer (Law 3 violation)",
+            "title": "Core Rust domain module references wire/HTTP layer (Law 3 violation)",
             "recommendation": "Move serde, axum, api, assets, and frame_encoder dependencies to the wire boundary.",
+          }
+        )
+      if normalized.startswith(FOUNDATIONAL_RUST_PREFIXES) and any(
+        FORBIDDEN_FOUNDATIONAL_RUST_RE.search(line) for line in code_lines
+      ):
+        issues.append(
+          {
+            "severity": "high",
+            "file": normalized,
+            "title": "Foundational Rust module depends upward on fractals or render (Law 3 violation)",
+            "recommendation": "Keep foundational modules independent of fractals and render.",
           }
         )
 
@@ -324,12 +343,26 @@ def _build_prompt(spec: _LensSpec, context: _ReviewContext) -> str:
     )
 
   prior_fixes_section = ""
+  posture = (
+    "Audit rigorously against the Core Engineering Axiom: prove end-to-end UI->backend reachability before reporting any "
+    "bug or missing guard, and flag unreachable defensive code or duplicate cross-layer checks for deletion."
+  )
   if context.prior_fixes:
-    prior_fixes_section = f"\n## Round 1 Fixes Already Applied (Verify Without Re-Litigating)\n{context.prior_fixes}\n"
+    prior_fixes_section = (
+      "\n## Round 2 Convergence & Anti-Bloat Verification (`prior_fixes`)\n"
+      "Verify that Round 1's changes resolved real issues cleanly without introducing regressions, dead leftovers, or "
+      'speculative defensive ceremony. Do NOT invent second-order synthetic edge cases; return `{"findings": []}` unless '
+      "a genuinely reachable defect or Law 2 bloat exists.\n\n"
+      f"{context.prior_fixes}\n"
+    )
+    posture = (
+      "Operate in Round 2 convergence mode: reject any speculative guards or cross-layer duplication added in Round 1, "
+      'verify regressions on real execution paths only, and return `{"findings": []}` when clean.'
+    )
 
   return (
     f"You are the fresh-context **{lens_title}** for `fractal-explorer`.\n"
-    "Assume the author missed subtle bugs, race conditions, dead leftovers, or simplifications. "
+    f"{posture} "
     "Follow `AGENTS.md` (already loaded in your system rules—only call `read_file` on `AGENTS.md` if it is in Touched Files). "
     "Inspect omitted files and surrounding callers/siblings with `read_file` whenever boundaries or state ownership changed. "
     "Never call `run_command` (shell commands are disabled in workflow reviewers; use the Repository Files list and "
@@ -468,7 +501,7 @@ async def run_review(runtime: Mapping[str, object]) -> None:
   phase("Aggregate Findings")
   auto_fix, needs_decision = _aggregate_findings(lenses, results)
 
-  status = "clean" if not (static_issues or auto_fix or needs_decision) else "action_required"
+  status = "action_required" if (static_issues or auto_fix or needs_decision) else "clean"
   log(f"Review complete: status={status}, auto_fix={len(auto_fix)}, needs_decision={len(needs_decision)}")
 
   _write_report(

@@ -129,10 +129,10 @@ export class OverlayRenderer {
     if (showCursors) {
       const radius = CURSOR_RADIUS_PX * pixelRatio;
       this.context_.beginPath();
-      for (let i = 0; i + CURSOR_WORDS <= this.cursors_.length; i += CURSOR_WORDS) {
+      for (let i = 0; i < this.cursors_.length; i += CURSOR_WORDS) {
         const cursorX = this.cursors_[i];
         const cursorY = this.cursors_[i + 1];
-        if (cursorX === undefined || cursorY === undefined) continue;
+        assert(cursorX !== undefined && cursorY !== undefined, "Cursor buffer must contain X/Y pairs");
         const centerX = (cursorX + 0.5) * scaleX;
         const centerY = (cursorY + 0.5) * scaleY;
         this.context_.moveTo(centerX + radius, centerY);
@@ -165,12 +165,15 @@ export class OverlayRenderer {
 
   private strokeSplitBatch_(coords: Uint32Array, scaleX: number, scaleY: number): void {
     this.context_.beginPath();
-    for (let i = 0; i + SPLIT_WORDS <= coords.length; i += SPLIT_WORDS) {
+    for (let i = 0; i < coords.length; i += SPLIT_WORDS) {
       const x1 = coords[i];
       const y1 = coords[i + 1];
       const x2 = coords[i + 2];
       const y2 = coords[i + 3];
-      if (x1 === undefined || y1 === undefined || x2 === undefined || y2 === undefined) continue;
+      assert(
+        x1 !== undefined && y1 !== undefined && x2 !== undefined && y2 !== undefined,
+        "Split buffer must contain 4-word line coordinates",
+      );
       this.context_.moveTo(x1 * scaleX, y1 * scaleY);
       this.context_.lineTo(x2 * scaleX, y2 * scaleY);
     }

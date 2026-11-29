@@ -145,7 +145,13 @@ void describe("OverlayRenderer", () => {
     assert.equal(context.clearCalls.length, 1);
 
     renderer.setIndicators_(true, true);
+    assert.equal(renderer.render_(65, 80, 45), true);
+
+    context.clearCalls.length = 0;
     renderer.clear_();
     assert.equal(renderer.render_(70, 80, 45), false);
+    assert.equal(context.clearCalls.length, 1);
+    assert.equal(renderer.render_(80, 80, 45), false);
+    assert.equal(context.clearCalls.length, 1);
   });
 });

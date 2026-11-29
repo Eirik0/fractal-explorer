@@ -64,7 +64,6 @@ class FractalClient {
     }
     assert(this.state_, "handleSocketMessage_ called before initialization");
     const frame = decodeFrame(event.data as ArrayBuffer);
-    if (!frame) return;
     if (frame.width_ !== this.state_.fractalCanvas_.width || frame.height_ !== this.state_.fractalCanvas_.height) return;
 
     this.state_.buffer_.set(frame.pixels_);

@@ -51,10 +51,11 @@ def start_vite_server() -> subprocess.Popen[str]:
 
 def stream_output(name: str, process: subprocess.Popen[str]) -> None:
   """Stream output from the process to stdout with the process name as a prefix."""
-  if process.stdout:
-    for line in process.stdout:
-      sys.stdout.write(f"{name}: {line}")
-      sys.stdout.flush()
+  if process.stdout is None:
+    return
+  for line in process.stdout:
+    sys.stdout.write(f"{name}: {line}")
+    sys.stdout.flush()
 
 
 def stop_process(process: subprocess.Popen[str]) -> None:
