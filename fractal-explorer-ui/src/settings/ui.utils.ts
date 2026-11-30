@@ -7,23 +7,8 @@ function allocateControlId(): string {
   return `setting-control-${nextControlId.toString()}`;
 }
 
-function channelToHex(channel: number): string {
-  return channel.toString(16).padStart(2, "0");
-}
-
 function clampNumber(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
-}
-
-export function rgbToHex(r: number, g: number, b: number): string {
-  return `#${channelToHex(r)}${channelToHex(g)}${channelToHex(b)}`;
-}
-
-export function hexToRgb(hex: string): [number, number, number] {
-  const r = Number.parseInt(hex.slice(1, 3), 16);
-  const g = Number.parseInt(hex.slice(3, 5), 16);
-  const b = Number.parseInt(hex.slice(5, 7), 16);
-  return [r, g, b];
 }
 
 export function quantizeLogSliderValue(sliderExponent: number, min: number, max: number): number {
@@ -330,43 +315,4 @@ export function createCheckboxMaskSettingRows(
 
   syncDisabled();
   return [createRow(createDiv("ui-element", labelText)), grid];
-}
-
-class Tab {
-  private readonly button_: HTMLButtonElement;
-  private readonly content_: HTMLElement;
-
-  constructor(button: HTMLButtonElement, content: HTMLElement) {
-    this.button_ = button;
-    this.content_ = content;
-  }
-
-  public addSelectionListener_(allTabs: Tab[]): void {
-    this.button_.addEventListener("click", () => {
-      for (const tab of allTabs) {
-        tab.setActive_(tab === this);
-      }
-    });
-  }
-
-  private setActive_(active: boolean): void {
-    this.button_.classList.toggle("active", active);
-    this.content_.classList.toggle("hidden", !active);
-  }
-}
-
-export function initializeTabs(container: HTMLElement): void {
-  const tabButtons = container.querySelectorAll<HTMLButtonElement>(".tab-button");
-
-  const tabs = [...tabButtons].map(button => {
-    const tabSelector = button.dataset["tabTarget"];
-    assert(tabSelector, "Tab button must have a data-tab-target attribute");
-    const tabContent = container.querySelector<HTMLElement>(tabSelector);
-    assert(tabContent, `Content for tab ${tabSelector} not found`);
-    return new Tab(button, tabContent);
-  });
-
-  for (const tab of tabs) {
-    tab.addSelectionListener_(tabs);
-  }
 }

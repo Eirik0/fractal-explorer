@@ -6,7 +6,27 @@ import { mountColorSettings } from "./color.settings.ts";
 import { mountFractalSettings } from "./fractal.settings.ts";
 import { mountGeneralSettings } from "./general.settings.ts";
 import { mountRenderSettings } from "./render.settings.ts";
-import { initializeTabs } from "./ui.utils.ts";
+
+function initializeTabs(container: HTMLElement): void {
+  const tabButtons = container.querySelectorAll<HTMLButtonElement>(".tab-button");
+  const tabs: [HTMLButtonElement, HTMLElement][] = [...tabButtons].map(button => {
+    const tabSelector = button.dataset["tabTarget"];
+    assert(tabSelector, "Tab button must have a data-tab-target attribute");
+    const tabContent = container.querySelector<HTMLElement>(tabSelector);
+    assert(tabContent, `Content for tab ${tabSelector} not found`);
+    return [button, tabContent];
+  });
+
+  for (const [selectedButton] of tabs) {
+    selectedButton.addEventListener("click", () => {
+      for (const [button, content] of tabs) {
+        const active = button === selectedButton;
+        button.classList.toggle("active", active);
+        content.classList.toggle("hidden", !active);
+      }
+    });
+  }
+}
 
 export function initializeSettingsController(worker: Worker, viewport: Viewport, init: ServerInit): void {
   const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button");

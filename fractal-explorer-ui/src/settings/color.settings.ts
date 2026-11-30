@@ -1,20 +1,27 @@
 import { type ColorStep, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Message from "../message.types.ts";
-import {
-  createButton,
-  createColorSettingRow,
-  createDiv,
-  createLogSliderSettingRows,
-  createSwatchButton,
-  hexToRgb,
-  rgbToHex,
-} from "./ui.utils.ts";
+import { createButton, createColorSettingRow, createDiv, createLogSliderSettingRows, createSwatchButton } from "./ui.utils.ts";
 
 const MIN_COLOR_STEPS = 1;
 const MAX_COLOR_STEPS = 1000;
 const MIN_RANDOM_STEPS = 8;
 const MAX_RANDOM_STEPS = 64;
+
+function channelToHex(channel: number): string {
+  return channel.toString(16).padStart(2, "0");
+}
+
+export function rgbToHex(r: number, g: number, b: number): string {
+  return `#${channelToHex(r)}${channelToHex(g)}${channelToHex(b)}`;
+}
+
+export function hexToRgb(hex: string): [number, number, number] {
+  const r = Number.parseInt(hex.slice(1, 3), 16);
+  const g = Number.parseInt(hex.slice(3, 5), 16);
+  const b = Number.parseInt(hex.slice(5, 7), 16);
+  return [r, g, b];
+}
 
 function randomInt(min: number, max: number): number {
   return Math.floor(Math.random() * (max - min + 1)) + min;
