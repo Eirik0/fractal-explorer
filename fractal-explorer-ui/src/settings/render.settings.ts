@@ -2,12 +2,7 @@ import { type ServerInit, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Message from "../message.types.ts";
 import * as Strategy from "../strategy.types.ts";
-import {
-  createCheckboxMaskSettingRows,
-  createLogSliderSettingRows,
-  createSelectSettingRows,
-  createSliderSettingRows,
-} from "./ui.utils.ts";
+import { createCheckboxMaskSetting, createLogSliderSetting, createSelectSetting, createSliderSetting } from "./ui.utils.ts";
 
 const LABEL_FLOOD_FILL_BREADTH_FIRST = "Flood Fill (Breadth-First)";
 const LABEL_FLOOD_FILL_DEPTH_FIRST = "Flood Fill (Depth-First)";
@@ -56,11 +51,11 @@ export function mountRenderSettings(worker: Worker, init: ServerInit): void {
     worker.postMessage(message);
   };
 
-  const strategyRows = createSelectSettingRows("Render Strategy:", STRATEGY_OPTIONS, strategy, nextStrategy => {
+  const strategySetting = createSelectSetting("Render Strategy:", STRATEGY_OPTIONS, strategy, nextStrategy => {
     strategy = nextStrategy;
     sendRenderSettings();
   });
-  const maxIterationsRows = createLogSliderSettingRows(
+  const maxIterationsSetting = createLogSliderSetting(
     "Max Iterations:",
     MIN_ITERATIONS,
     MAX_ITERATIONS,
@@ -70,11 +65,11 @@ export function mountRenderSettings(worker: Worker, init: ServerInit): void {
       sendRenderSettings();
     },
   );
-  const passRows = createCheckboxMaskSettingRows("Sampling:", PASS_OPTIONS, passMask, nextPassMask => {
+  const samplingSetting = createCheckboxMaskSetting("Sampling:", PASS_OPTIONS, passMask, nextPassMask => {
     passMask = nextPassMask;
     sendRenderSettings();
   });
-  const threadRows = createSliderSettingRows(
+  const threadsSetting = createSliderSetting(
     "Threads:",
     [1, init.threads.maxThreads, 1],
     init.threads.threadCount,
@@ -87,5 +82,5 @@ export function mountRenderSettings(worker: Worker, init: ServerInit): void {
     },
   );
 
-  renderSettings.append(...strategyRows, ...maxIterationsRows, ...passRows, ...threadRows);
+  renderSettings.append(strategySetting, maxIterationsSetting, samplingSetting, threadsSetting);
 }

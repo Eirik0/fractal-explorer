@@ -2,14 +2,14 @@ import { type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Message from "../message.types.ts";
 import { type Viewport } from "../viewport.ts";
-import { createCheckboxSettingRow, createColorSettingRow, createSliderSettingRows } from "./ui.utils.ts";
+import { createCheckboxSettingRow, createColorSettingRow, createSliderSetting } from "./ui.utils.ts";
 
 const DEFAULT_OPACITY = 40;
 const DEFAULT_BG_COLOR = "#1e1e1e";
 const DEFAULT_FG_COLOR = "#ffffff";
 
 function mountPanelThemeSettings(container: HTMLFieldSetElement): void {
-  const opacityRows = createSliderSettingRows("Opacity:", [0, 100, 1], DEFAULT_OPACITY, value => {
+  const opacitySetting = createSliderSetting("Opacity:", [0, 100, 1], DEFAULT_OPACITY, value => {
     document.documentElement.style.setProperty("--color-bg-opacity", `${value.toString()}%`);
   });
 
@@ -21,7 +21,7 @@ function mountPanelThemeSettings(container: HTMLFieldSetElement): void {
     document.documentElement.style.setProperty("--color-fg", value);
   });
 
-  container.append(...opacityRows, bgColorRow, fgColorRow);
+  container.append(opacitySetting, bgColorRow, fgColorRow);
 }
 
 function mountOverlaySettings(container: HTMLFieldSetElement, worker: Worker): void {

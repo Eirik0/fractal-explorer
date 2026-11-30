@@ -2,7 +2,7 @@ import { type FractalDescriptor, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Fractal from "../fractal.types.ts";
 import * as Message from "../message.types.ts";
-import { createDiv, createSelectRow, createSliderSettingRows } from "./ui.utils.ts";
+import { createDiv, createSelectRow, createSliderSetting } from "./ui.utils.ts";
 
 const LABEL_MANDELBROT = "Mandelbrot";
 const LABEL_JULIA = "Julia";
@@ -56,15 +56,15 @@ export function mountFractalSettings(worker: Worker, initialFractal: FractalDesc
         break;
       }
       case Fractal.JULIA: {
-        const cxRows = createSliderSettingRows("cx:", JULIA_PARAM_BOUNDS, cx, value => {
+        const cxSetting = createSliderSetting("cx:", JULIA_PARAM_BOUNDS, cx, value => {
           cx = value;
           sendFractalSettings();
         });
-        const cyRows = createSliderSettingRows("cy:", JULIA_PARAM_BOUNDS, cy, value => {
+        const cySetting = createSliderSetting("cy:", JULIA_PARAM_BOUNDS, cy, value => {
           cy = value;
           sendFractalSettings();
         });
-        fractalParams.append(...cxRows, ...cyRows);
+        fractalParams.append(cxSetting, cySetting);
         break;
       }
     }

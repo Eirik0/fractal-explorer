@@ -39,6 +39,10 @@ function createRow(...children: (Node | string)[]): HTMLDivElement {
   return createDiv("setting-row", ...children);
 }
 
+function createControl(...children: (Node | string)[]): HTMLDivElement {
+  return createDiv("setting-control", ...children);
+}
+
 export function createButton(text: string, onClick: () => void): HTMLButtonElement {
   const button = document.createElement("button");
   button.classList.add("ui-interactive");
@@ -58,7 +62,7 @@ export function createSwatchButton(onClick: () => void): HTMLButtonElement {
 
 function createLabel(text: string, htmlFor: string): HTMLLabelElement {
   const label = document.createElement("label");
-  label.classList.add("ui-element");
+  label.classList.add("setting-label");
   label.htmlFor = htmlFor;
   label.textContent = text;
   return label;
@@ -99,16 +103,16 @@ export function createSelectRow<T extends string>(
   return createRow(label, select);
 }
 
-export function createSelectSettingRows<T extends string>(
+export function createSelectSetting<T extends string>(
   labelText: string,
   options: [T, string][],
   defaultValue: T,
   onChange: (value: T) => void,
-): HTMLDivElement[] {
+): HTMLDivElement {
   const select = createSelect(options, defaultValue, onChange);
   select.id = allocateControlId();
   const label = createLabel(labelText, select.id);
-  return [createRow(label), createRow(select)];
+  return createControl(label, select);
 }
 
 function createInput(type: "number" | "range", bounds: readonly [number, number, number], value: number): HTMLInputElement {
@@ -134,7 +138,7 @@ interface SliderBindingConfig {
   readonly onChange_: (value: number) => void;
 }
 
-function bindNumberAndSlider(config: SliderBindingConfig): HTMLDivElement[] {
+function bindNumberAndSlider(config: SliderBindingConfig): HTMLDivElement {
   let currentValue = config.initialValue_;
 
   const emitIfChanged = (next: number): void => {
@@ -168,15 +172,15 @@ function bindNumberAndSlider(config: SliderBindingConfig): HTMLDivElement[] {
   config.valueInput_.id = allocateControlId();
   config.slider_.ariaLabel = config.labelText_;
 
-  return [createRow(createLabel(config.labelText_, config.valueInput_.id), config.valueInput_), createRow(config.slider_)];
+  return createControl(createRow(createLabel(config.labelText_, config.valueInput_.id), config.valueInput_), config.slider_);
 }
 
-export function createSliderSettingRows(
+export function createSliderSetting(
   labelText: string,
   bounds: readonly [number, number, number],
   value: number,
   onChange: (value: number) => void,
-): HTMLDivElement[] {
+): HTMLDivElement {
   const [min, max, step] = bounds;
   const isIntegerStep = Number.isInteger(step);
   const normalize = (raw: number): number => clampNumber(isIntegerStep ? Math.round(raw) : raw, min, max);
@@ -197,13 +201,13 @@ export function createSliderSettingRows(
   });
 }
 
-export function createLogSliderSettingRows(
+export function createLogSliderSetting(
   labelText: string,
   min: number,
   max: number,
   value: number,
   onChange: (value: number) => void,
-): HTMLDivElement[] {
+): HTMLDivElement {
   assert(min >= 1 && max > min, "Logarithmic slider bounds must satisfy 1 <= min < max");
   const normalize = (raw: number): number => clampNumber(Math.round(raw), min, max);
   const initialValue = normalize(value);
@@ -277,17 +281,17 @@ function createStackedCheckbox(
   caption.textContent = labelText;
 
   const label = document.createElement("label");
-  label.classList.add("checkbox-grid-option", "ui-element");
+  label.classList.add("checkbox-grid-option");
   label.append(caption, input);
   return [label, input];
 }
 
-export function createCheckboxMaskSettingRows(
+export function createCheckboxMaskSetting(
   labelText: string,
   options: readonly (readonly [number, string])[],
   initialMask: number,
   onChange: (mask: number) => void,
-): HTMLDivElement[] {
+): HTMLDivElement {
   assert(initialMask > 0, "Checkbox mask must start with at least one option enabled");
   let currentMask = initialMask;
   const inputs: HTMLInputElement[] = [];
@@ -314,5 +318,5 @@ export function createCheckboxMaskSettingRows(
   }
 
   syncDisabled();
-  return [createRow(createDiv("ui-element", labelText)), grid];
+  return createControl(createDiv("setting-label", labelText), grid);
 }

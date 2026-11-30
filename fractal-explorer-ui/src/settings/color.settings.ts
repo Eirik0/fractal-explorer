@@ -1,7 +1,7 @@
 import { type ColorStep, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Message from "../message.types.ts";
-import { createButton, createColorSettingRow, createDiv, createLogSliderSettingRows, createSwatchButton } from "./ui.utils.ts";
+import { createButton, createColorSettingRow, createDiv, createLogSliderSetting, createSwatchButton } from "./ui.utils.ts";
 
 const MIN_COLOR_STEPS = 1;
 const MAX_COLOR_STEPS = 1000;
@@ -205,12 +205,12 @@ class ColorSettings {
       this.handlePaletteChange_();
     });
 
-    const stepRows = createLogSliderSettingRows("Steps:", MIN_COLOR_STEPS, MAX_COLOR_STEPS, stop.getSteps_(), value => {
+    const stepsSetting = createLogSliderSetting("Steps:", MIN_COLOR_STEPS, MAX_COLOR_STEPS, stop.getSteps_(), value => {
       stop.setSteps_(value);
       this.handlePaletteChange_();
     });
 
-    this.colorEditorControls_.append(colorRow, ...stepRows);
+    this.colorEditorControls_.append(colorRow, stepsSetting);
   }
 
   private handlePaletteChange_(): void {
