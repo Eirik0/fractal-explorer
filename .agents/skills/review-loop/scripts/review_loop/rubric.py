@@ -8,6 +8,7 @@ from review_loop.git_diff import SKILL_DIR, DiffBundle
 
 
 EXPECTED_LENS_COUNT = 3
+MIN_COMMIT_CHAIN_DISPLAY = 2
 MIN_FENCE_LENGTH = 3
 BACKTICK_RUN_RE = re.compile(r"`+")
 LENS_HEADING_SPLIT_RE = re.compile(r"\n(?=## Lens )")
@@ -163,12 +164,25 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
   return omitted_section, scope_section, prior_fixes_section, posture
 
 
+def _format_commits_section(bundle: DiffBundle) -> str:
+  if len(bundle.commit_subjects) < MIN_COMMIT_CHAIN_DISPLAY:
+    return ""
+  commits_list = "\n".join(f"- {subject}" for subject in bundle.commit_subjects)
+  return (
+    f"\n## Branch Commit Chain ({len(bundle.commit_subjects)})\n"
+    "Evaluate the combined net diff holistically across this commit chain—flag cross-commit dead leftovers, "
+    "redundant adapters, or boundary/naming drift across commits, without penalizing clean multi-commit decomposition:\n"
+    f"{commits_list}\n"
+  )
+
+
 def build_prompt(spec: LensSpec, context: ReviewContext) -> str:
   """Construct the self-contained prompt for a single fresh-context reviewer."""
   bundle = context.diff_bundle
   files_block = "\n".join(f"- {label}" for label in bundle.file_labels)
   repo_tree_block = "\n".join(f"- {path}" for path in context.tracked_files)
   diff_block = wrap_code_fence(bundle.inline_diff) if bundle.inline_diff else "_All file diffs omitted; use `read_file`._"
+  commits_section = _format_commits_section(bundle)
   omitted_section, scope_section, prior_fixes_section, posture = _format_optional_sections(context)
 
   return (
@@ -179,6 +193,7 @@ def build_prompt(spec: LensSpec, context: ReviewContext) -> str:
     "Never call `run_command` (shell commands are disabled in workflow reviewers; use the Repository Files list and "
     "`read_file` directly).\n"
     f"{scope_section}"
+    f"{commits_section}"
     f"{prior_fixes_section}\n"
     f"## Your Assigned Lens\n{spec.focus}\n\n"
     f"{spec.rubric_markdown}\n\n"

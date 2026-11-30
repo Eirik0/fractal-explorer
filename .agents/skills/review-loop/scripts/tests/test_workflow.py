@@ -14,6 +14,42 @@ from review_loop import run_review
 from review_loop.rubric import LensSpec, load_lens_specs, wrap_code_fence
 
 
+def _git(repo: Path, *args: str) -> None:
+  subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)  # noqa: S603, S607
+
+
+def _run_mock_review(repo: Path, base: str, scope_note: str) -> tuple[dict[str, object], list[str]]:
+  spawned_prompts: list[str] = []
+
+  async def fake_agent(prompt: str, **_kwargs: object) -> Mapping[str, object]:
+    spawned_prompts.append(prompt)
+    return {"findings": []}
+
+  async def fake_parallel(
+    items: Sequence[LensSpec],
+    fn: Callable[[LensSpec], Awaitable[Mapping[str, object]]],
+  ) -> list[Mapping[str, object]]:
+    return [await fn(item) for item in items]
+
+  def fake_log(*_parts: object) -> None:
+    return
+
+  def fake_phase(_name: str) -> None:
+    return
+
+  runtime: dict[str, object] = {
+    "args": {"base": base, "scope_note": scope_note},
+    "log": fake_log,
+    "phase": fake_phase,
+    "agent": fake_agent,
+    "parallel": fake_parallel,
+  }
+  stdout = io.StringIO()
+  with patch("sys.stdout", stdout):
+    asyncio.run(run_review(runtime, repo_root=repo))
+  return json.loads(stdout.getvalue()), spawned_prompts
+
+
 class TestWorkflow(unittest.TestCase):
   def test_live_checklist_slicing_and_path_triggered_addenda(self) -> None:
     ui_only = load_lens_specs(["fractal-explorer-ui/src/style.css"])
@@ -35,48 +71,37 @@ class TestWorkflow(unittest.TestCase):
     self.assertTrue(fenced.startswith("`````markdown\n"))
     self.assertTrue(fenced.endswith("\n`````"))
 
-  def test_run_review_executes_mock_runtime_and_reports_json(self) -> None:
+  def test_run_review_executes_branch_convergence_and_skips_lockfile_only_diffs(self) -> None:
     with tempfile.TemporaryDirectory() as tmp:
       repo = Path(tmp)
-      subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)  # noqa: S603, S607
-      subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@e.com"], check=True, capture_output=True)  # noqa: S603, S607
-      subprocess.run(["git", "-C", str(repo), "config", "user.name", "T"], check=True, capture_output=True)  # noqa: S603, S607
+      subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)  # noqa: S603, S607
+      _git(repo, "config", "user.email", "t@e.com")
+      _git(repo, "config", "user.name", "T")
       (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
-      subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)  # noqa: S603, S607
-      subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)  # noqa: S603, S607
+      (repo / "Cargo.lock").write_text("v1\n", encoding="utf-8")
+      _git(repo, "add", "-A")
+      _git(repo, "commit", "--no-gpg-sign", "-m", "init")
+
+      _git(repo, "switch", "-c", "update-docs")
+      (repo / "Cargo.lock").write_text("v2\n", encoding="utf-8")
+      lock_report, lock_prompts = _run_mock_review(repo, "HEAD", "Lockfile update")
+      self.assertEqual(lock_report["status"], "clean")
+      self.assertEqual(lock_report["touched_files"], ["Cargo.lock"])
+      self.assertEqual(lock_prompts, [])
 
       (repo / "README.md").write_text("# Updated\n", encoding="utf-8")
+      _git(repo, "add", "-A")
+      _git(repo, "commit", "--no-gpg-sign", "-m", "Update README")
+      _, single_prompts = _run_mock_review(repo, "main...", "Single commit check")
+      self.assertNotIn("## Branch Commit Chain", single_prompts[0])
 
-      logs: list[str] = []
-      phases: list[str] = []
-
-      async def fake_agent(prompt: str, **_kwargs: object) -> Mapping[str, object]:
-        self.assertIn("README.md", prompt)
-        return {"findings": []}
-
-      async def fake_parallel(
-        items: Sequence[LensSpec],
-        fn: Callable[[LensSpec], Awaitable[Mapping[str, object]]],
-      ) -> list[Mapping[str, object]]:
-        return [await fn(item) for item in items]
-
-      def fake_log(*parts: object) -> None:
-        logs.append(" ".join(str(p) for p in parts))
-
-      runtime: dict[str, object] = {
-        "args": {"base": "HEAD", "scope_note": "Docs update"},
-        "log": fake_log,
-        "phase": phases.append,
-        "agent": fake_agent,
-        "parallel": fake_parallel,
-      }
-
-      stdout = io.StringIO()
-      with patch("sys.stdout", stdout):
-        asyncio.run(run_review(runtime, repo_root=repo))
-
-      report = json.loads(stdout.getvalue())
+      (repo / "NOTES.md").write_text("Step 2\n", encoding="utf-8")
+      _git(repo, "add", "-A")
+      _git(repo, "commit", "--no-gpg-sign", "-m", "Add notes")
+      report, branch_prompts = _run_mock_review(repo, "main...", "Docs update")
       self.assertEqual(report["status"], "clean")
-      self.assertEqual(report["touched_files"], ["README.md"])
-      self.assertEqual(len(phases), 3)
-      self.assertTrue(logs)
+      self.assertIn("README.md", str(report["touched_files"]))
+      self.assertEqual(len(branch_prompts), 3)
+      self.assertIn("## Branch Commit Chain (2)", branch_prompts[0])
+      self.assertIn("Update README", branch_prompts[0])
+      self.assertIn("Add notes", branch_prompts[0])

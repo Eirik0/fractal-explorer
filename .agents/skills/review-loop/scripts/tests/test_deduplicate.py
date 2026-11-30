@@ -1,7 +1,9 @@
 """Tests for spatial/symbol overlap and shared defect-token finding fusion."""
 
+import tempfile
 import unittest
 from collections.abc import Mapping
+from pathlib import Path
 from typing import cast
 
 from review_loop.deduplicate import aggregate_findings
@@ -109,3 +111,49 @@ class TestDeduplicate(unittest.TestCase):
     self.assertEqual(len(auto_fix), 2)
     self.assertEqual(auto_fix[0]["severity"], "high")
     self.assertEqual(auto_fix[1]["severity"], "low")
+
+  def test_normalizes_windows_absolute_paths_without_drive_letter_truncation(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      repo = Path(tmp).resolve()
+      win_file = f"{str(repo).replace('/', '\\')}\\src\\main.ts:42:5"
+      results: list[Mapping[str, object]] = [
+        {
+          "findings": [
+            {
+              "disposition": "auto_fix",
+              "severity": "medium",
+              "file": win_file,
+              "line_start": 40,
+              "line_end": 44,
+              "symbol": "mountControls_",
+              "title": "Redundant event listener bind inside mountControls_",
+              "reachability": "Page startup",
+              "why": "Duplicates initialization listener.",
+              "recommendation": "Bind listener once.",
+            }
+          ]
+        },
+        {
+          "findings": [
+            {
+              "disposition": "auto_fix",
+              "severity": "medium",
+              "file": "./src/main.ts",
+              "line_start": 41,
+              "line_end": 45,
+              "symbol": "mountControls_",
+              "title": "Duplicate listener registration in mountControls_",
+              "reachability": "Initial boot",
+              "why": "Binds the same listener twice.",
+              "recommendation": "Remove duplicate listener.",
+            }
+          ]
+        },
+        {"findings": []},
+      ]
+
+      auto_fix, needs_decision = aggregate_findings(LENSES, results, repo_root=repo)
+
+      self.assertEqual(needs_decision, [])
+      self.assertEqual(len(auto_fix), 1)
+      self.assertEqual(auto_fix[0]["file"], "src/main.ts")

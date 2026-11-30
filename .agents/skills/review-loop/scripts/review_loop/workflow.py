@@ -57,19 +57,19 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
 
   phase("Collect Diff & Static Checks")
   diff_bundle = collect_changes(base_ref, repo_root=repo_root)
-  static_issues = check_static_invariants(repo_root=repo_root)
+  static_issues = check_static_invariants(repo_root=repo_root, check_branch=diff_bundle.targets_worktree)
   log(
     f"Base={base_ref}, model={model}, touched_files={len(diff_bundle.changed_files)}, "
     f"inline_diff_chars={len(diff_bundle.inline_diff)}, omitted_files={len(diff_bundle.omitted_files)}, "
-    f"static_issues={len(static_issues)}"
+    f"commits={len(diff_bundle.commit_subjects)}, static_issues={len(static_issues)}"
   )
 
-  if not diff_bundle.changed_files:
+  if not diff_bundle.inline_diff and not diff_bundle.omitted_files:
     status = "action_required" if static_issues else "clean"
     _write_report(
       {
         "status": status,
-        "touched_files": [],
+        "touched_files": diff_bundle.changed_files,
         "omitted_files": [],
         "static_issues": static_issues,
         "auto_fix": [],
@@ -100,7 +100,7 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
   results = await parallel(lenses, _spawn_lens)
 
   phase("Aggregate Findings")
-  auto_fix, needs_decision = aggregate_findings(lenses, results)
+  auto_fix, needs_decision = aggregate_findings(lenses, results, repo_root=repo_root)
 
   status = "action_required" if (static_issues or auto_fix or needs_decision) else "clean"
   log(f"Review complete: status={status}, auto_fix={len(auto_fix)}, needs_decision={len(needs_decision)}")
