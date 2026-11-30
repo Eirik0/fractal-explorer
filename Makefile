@@ -125,9 +125,9 @@ help:
 	@echo "  build-server-dev       - Build debug Rust server binary"
 	@echo ""
 	@echo "Checks & Linting:"
-	@echo "  check                  - Run all checks (spelling, format, types, lint, tests, embed)"
+	@echo "  check                  - Run all checks (CI sync, spelling, format, types, lint, tests, embed)"
 	@echo "  check-embed            - Build production UI and verify Rust embed-assets lint/tests"
-	@echo "  fix                    - Auto-fix formatting and linting issues"
+	@echo "  fix                    - Regenerate ci.yaml and auto-fix formatting and linting issues"
 
 install: $(NODE_DEPENDENCIES_SENTINEL) $(VENV_REQUIREMENTS_SENTINEL)
 
@@ -189,6 +189,7 @@ $(VENV_PYTHON):
 
 .PHONY: \
 	check \
+	check-ci \
 	check-embed \
 	check-spelling \
 	check-format \
@@ -196,6 +197,7 @@ $(VENV_PYTHON):
 	check-lint \
 	check-test \
 	fix \
+	fix-ci \
 	fix-format \
 	fix-lint \
 	check-format-oxfmt \
@@ -225,7 +227,10 @@ $(VENV_PYTHON):
 	check-test-rs \
 	check-test-ui \
 
-check: check-spelling check-format check-types check-lint check-test check-embed
+check: check-ci check-spelling check-format check-types check-lint check-test check-embed
+
+check-ci:
+	$(SYSTEM_PYTHON) -m tools.ci.generator --check
 
 check-embed: build-ui
 	$(CLIPPY) --all-targets --features embed-assets -- -D warnings
@@ -239,7 +244,10 @@ check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown che
 
 check-test: check-test-rs check-test-ui check-test-linters check-test-python
 
-fix: fix-format fix-lint
+fix: fix-ci fix-format fix-lint
+
+fix-ci:
+	$(SYSTEM_PYTHON) -m tools.ci.generator
 
 fix-format: fix-format-oxfmt fix-format-python fix-format-rust fix-format-toml
 
@@ -255,7 +263,7 @@ check-spelling: $(NODE_DEPENDENCIES_SENTINEL)
 check-format-oxfmt: $(NODE_DEPENDENCIES_SENTINEL)
 	$(OXFMT) . --check
 
-fix-format-oxfmt: $(NODE_DEPENDENCIES_SENTINEL)
+fix-format-oxfmt: $(NODE_DEPENDENCIES_SENTINEL) fix-ci
 	$(OXFMT) . --write
 
 check-format-python: $(VENV_REQUIREMENTS_SENTINEL)
@@ -304,9 +312,7 @@ fix-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 
 check-lint-markdown: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUMDL_CHECK) . --deny-config-warnings $(VERBOSE_FLAG)
-	$(SYSTEM_PYTHON) -c "import pathlib, sys; raw = pathlib.Path('AGENTS.md').read_bytes(); \
-		sys.exit('AGENTS.md contains CRLF line endings; must use LF') if 13 in raw else \
-		sys.exit(f'AGENTS.md is {len(raw)} bytes (must be < 22000)') if len(raw) >= 22000 else None"
+	$(SYSTEM_PYTHON) -m tools.ci.agents_md
 
 fix-lint-markdown: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUMDL_CHECK) . --fix --deny-config-warnings $(VERBOSE_FLAG)
@@ -332,7 +338,8 @@ check-test-linters: $(NODE_DEPENDENCIES_SENTINEL)
 	$(NODE) --test "$(LINTERS_ROOT_DIR)/**/*.test.ts"
 
 check-test-python:
-	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -p "test_*.py" -v
+	$(SYSTEM_PYTHON) -m unittest discover -s tools/ci -t . -p "test_*.py" -v
+	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -t . -p "test_*.py" -v
 	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
 
 check-test-rs:

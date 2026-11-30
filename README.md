@@ -57,9 +57,9 @@ make run-server-dev
 | `make build-server-release` | Compile the production UI bundle and release Rust server binary                    |
 | `make build-server-dev`     | Compile the debug Rust server binary                                               |
 | `make install`              | Install Node.js (`npm install`) and Python (`.venv`) dev dependencies              |
-| `make check`                | Run all spelling, formatting, type, lint, unit test, and embedded-asset gates      |
+| `make check`                | Run all CI sync, spelling, formatting, type, lint, test, and `embed-assets` gates  |
 | `make check-embed`          | Build the production UI bundle and verify Rust `embed-assets` lints and unit tests |
-| `make fix`                  | Auto-format and auto-fix TypeScript, CSS, Rust, Python, TOML, and Markdown files   |
+| `make fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown    |
 | `make clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts               |
 | `make clean-all`            | Run `make clean` and remove `.venv` and `node_modules`                             |
 
@@ -69,5 +69,7 @@ make run-server-dev
   `Palette`, `SafeImage`, `ThreadWorker`, and progressive `Renderer`).
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary `decodeFrame`, `OverlayRenderer`,
   `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and tabbed settings UI).
+- `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`), PR change detector, and
+  terminal gate evaluator.
 - `tools/launcher/` — Standard-library Python supervisors for `dev` and `release` server lifecycle management.
 - `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.

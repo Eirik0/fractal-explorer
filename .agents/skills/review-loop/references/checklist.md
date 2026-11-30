@@ -92,7 +92,8 @@ every finding so cross-lens findings fuse deterministically.
    _non-analytic_, _reference orbit_ vs. _delta orbit_, _bytecode VM_ vs. _AST_).
 4. **Comment & documentation hygiene:** Flag every comment that restates a signature, narrates obvious code or test names, adds
    `# Panics` boilerplate to self-evident `assert!` preconditions, or mentions previous/historical behavior. Verify
-   `AGENTS.md`, skills, `ci.yaml` `pathspec`s, and `README.md` stay accurate when files or configs move.
+   `AGENTS.md`, skills, `.github/ci.toml` `paths` (plus generated `ci.yaml`), and `README.md` stay accurate when files or
+   configs move.
 5. **Interactive UX & edge-case polish:** Check logarithmic/linear slider sensitivity, keyboard `:focus-visible` accessibility,
    theme contrast (`var(--color-fg)` reactivity), HiDPI coordinate scaling, and focused unit tests for pure domain logic.
 

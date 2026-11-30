@@ -1,0 +1,19 @@
+name: 🐸 Setup Node.js
+description: Set up Node.js with npm cache and install locked dependencies
+
+inputs:
+  node-version:
+    description: Node.js version to install
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: 🐸 Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: "npm"
+    - name: 📦 Install dependencies (Node.js)
+      shell: bash
+      run: npm ci

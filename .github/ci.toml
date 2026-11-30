@@ -1,0 +1,394 @@
+# Declarative specification for .github/workflows/ci.yaml.
+# Edit this file and run `make fix` to regenerate the workflow.
+
+name = "🌀 CI"
+
+always_trigger_paths = [
+  ".github/actions/**",
+  ".github/ci.toml",
+  ".github/workflows/ci.yaml",
+  "tools/ci/**",
+]
+
+[env]
+CARGO_TERM_COLOR = "always"
+NODE_VERSION = "26"
+PYTHON_VERSION = "3.11"
+
+[toolchains.node]
+name = "🐸 Set up Node.js"
+uses = "./.github/actions/setup-node"
+with = { node-version = "${{ env.NODE_VERSION }}" }
+
+[toolchains.python]
+name = "🐍 Set up Python"
+uses = "./.github/actions/setup-python"
+with = { python-version = "${{ env.PYTHON_VERSION }}" }
+
+[toolchains.python-base]
+name = "🐍 Set up Python"
+uses = "./.github/actions/setup-python"
+with = { python-version = "${{ env.PYTHON_VERSION }}", install-deps = "false" }
+
+[toolchains.rust-fmt]
+name = "🦀 Set up Rust nightly rustfmt"
+uses = "./.github/actions/setup-rust"
+with = { toolchain = "nightly", components = "rustfmt", cache = "false" }
+
+[toolchains.rust-clippy]
+name = "🦀 Set up Rust stable clippy"
+uses = "./.github/actions/setup-rust"
+with = { components = "clippy" }
+
+[toolchains.rust]
+name = "🦀 Set up Rust stable"
+uses = "./.github/actions/setup-rust"
+
+[path_groups]
+node = [
+  "fractal-explorer-ui/package.json",
+  "package-lock.json",
+  "package.json",
+]
+python = [
+  "requirements-dev.txt",
+]
+rust = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "fractal_explorer/Cargo.toml",
+]
+ts_configs = [
+  "fractal-explorer-ui/tsconfig.json",
+  "fractal-explorer-ui/tsconfig.node.json",
+  "tools/linters/tsconfig.json",
+  "tsconfig.base.json",
+]
+
+[[matrix_os]]
+name = "🐧 ubuntu"
+os = "ubuntu-latest"
+
+[[matrix_os]]
+name = "🖼️ windows"
+os = "windows-latest"
+
+[[matrix_os]]
+name = "🍏 macos"
+os = "macos-latest"
+
+# --- Spelling & Formatting ---
+
+[[jobs]]
+id = "check-spelling"
+emoji = "📖"
+toolchains = ["node"]
+paths = ["**/*"]
+step_name = "📖 Check spelling (cspell)"
+run = ['npx cspell "**" --verbose']
+
+[[jobs]]
+id = "check-format-oxfmt"
+emoji = "🧚"
+toolchains = ["node"]
+paths = [
+  "**/*.css",
+  "**/*.html",
+  "**/*.json",
+  "**/*.jsonc",
+  "**/*.md",
+  "**/*.ts",
+  "**/*.yaml",
+  ".editorconfig",
+  ".gitattributes",
+  ".gitignore",
+  ".oxfmtrc.json",
+  "@node",
+]
+step_name = "🧹 Check format (oxfmt)"
+run = ["npx oxfmt . --check"]
+
+[[jobs]]
+id = "check-format-python"
+emoji = "🐍"
+toolchains = ["python"]
+paths = [
+  "**/*.py",
+  ".gitattributes",
+  ".gitignore",
+  ".ruff.toml",
+  "@python",
+]
+step_name = "🧹 Check format (ruff)"
+run = ["ruff format . --check --verbose"]
+
+[[jobs]]
+id = "check-format-rust"
+emoji = "🦀"
+toolchains = ["rust-fmt"]
+paths = [
+  "**/*.rs",
+  ".gitattributes",
+  ".rustfmt.toml",
+  "@rust",
+]
+step_name = "🧹 Check format (rustfmt)"
+run = ["cargo +nightly fmt -- --check --verbose"]
+
+[[jobs]]
+id = "check-format-toml"
+emoji = "📐"
+toolchains = ["python"]
+paths = [
+  "**/*.toml",
+  ".gitattributes",
+  ".gitignore",
+  ".tombi.toml",
+  "@python",
+]
+step_name = "🧹 Check format (tombi)"
+run = ["tombi format --check --verbose"]
+
+# --- Linting ---
+
+[[jobs]]
+id = "check-lint-css"
+emoji = "👨‍🎨"
+toolchains = ["node"]
+needs = ["check-format-oxfmt"]
+paths = [
+  "**/*.css",
+  ".gitignore",
+  ".stylelintrc.json",
+  "@node",
+]
+step_name = "✨ Check lint (stylelint)"
+run = ['npx stylelint "**/*.css" --ignore-path .gitignore --formatter verbose']
+
+[[jobs]]
+id = "check-lint-html"
+emoji = "🌐"
+toolchains = ["node"]
+needs = ["check-format-oxfmt"]
+paths = [
+  "**/*.html",
+  "tools/linters/html-validate/**/*.ts",
+  ".gitignore",
+  ".htmlvalidate.json",
+  ".htmlvalidateignore",
+  "@node",
+]
+step_name = "✨ Check lint (html-validate)"
+run = ["npx html-validate . --max-warnings 0"]
+
+[[jobs]]
+id = "check-lint-ts"
+emoji = "⚡"
+toolchains = ["node"]
+needs = ["check-format-oxfmt"]
+paths = [
+  "**/*.cjs",
+  "**/*.cts",
+  "**/*.js",
+  "**/*.jsx",
+  "**/*.mjs",
+  "**/*.mts",
+  "**/*.ts",
+  "**/*.tsx",
+  ".gitignore",
+  ".oxlintrc.json",
+  "@node",
+  "@ts_configs",
+]
+step_name = "✨ Check lint (oxlint)"
+run = ["npx oxlint ."]
+
+[[jobs]]
+id = "check-lint-markdown"
+emoji = "👩‍💼"
+toolchains = ["python"]
+needs = ["check-format-oxfmt"]
+paths = [
+  "**/*.md",
+  ".gitattributes",
+  ".gitignore",
+  ".rumdl.toml",
+  "@python",
+]
+step_name = "✨ Check lint (rumdl & AGENTS.md budget)"
+run = [
+  "rumdl check . --deny-config-warnings --verbose",
+  "python -m tools.ci.agents_md",
+]
+
+[[jobs]]
+id = "check-lint-python"
+emoji = "🤵"
+toolchains = ["python"]
+needs = ["check-format-python"]
+paths = [
+  "**/*.py",
+  ".gitignore",
+  ".ruff.toml",
+  "@python",
+]
+step_name = "✨ Check lint (ruff)"
+run = ["ruff check . --verbose"]
+
+[[jobs]]
+id = "check-lint-rust"
+emoji = "🔎"
+toolchains = ["rust-clippy"]
+needs = ["check-format-rust"]
+paths = [
+  "**/*.rs",
+  ".clippy.toml",
+  "LICENSE",
+  "README.md",
+  "@rust",
+]
+step_name = "✨ Check lint (clippy)"
+run = ["cargo clippy --all-targets -- -D warnings"]
+
+[[jobs]]
+id = "check-lint-toml"
+emoji = "👷"
+toolchains = ["python"]
+needs = ["check-format-toml"]
+paths = [
+  "**/*.toml",
+  ".tombi.toml",
+  "@python",
+]
+step_name = "✨ Check lint (tombi)"
+run = ["tombi lint --error-on-warnings --verbose"]
+
+# --- Static Type Checking ---
+
+[[jobs]]
+id = "check-types-python"
+emoji = "⌨️"
+toolchains = ["python"]
+needs = ["check-lint-python"]
+paths = [
+  "**/*.py",
+  "**/pyrightconfig.json",
+  "@python",
+]
+step_name = "🗿 Perform static type checking (basedpyright)"
+run = [
+  "basedpyright --verbose",
+  "basedpyright -p .agents --verbose",
+]
+
+[[jobs]]
+id = "check-types-ts"
+emoji = "🔷"
+toolchains = ["node"]
+needs = ["check-lint-ts"]
+paths = [
+  "**/*.ts",
+  "@node",
+  "@ts_configs",
+]
+step_name = "🗿 Perform static type checking (tsc)"
+run = [
+  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json --verbose",
+]
+
+# --- Cross-OS Unit Tests & Embedded Release Build ---
+
+[[jobs]]
+id = "run-tests-linters"
+emoji = "🧪"
+toolchains = ["node"]
+needs = ["check-types-ts"]
+os_matrix = true
+paths = [
+  "tools/linters/**/*.ts",
+  ".gitattributes",
+  "tools/linters/tsconfig.json",
+  "tsconfig.base.json",
+  "@node",
+]
+step_name = "⚗️ Run custom linter unit tests"
+run = ['node --test "tools/linters/**/*.test.ts"']
+
+[[jobs]]
+id = "run-tests-python"
+emoji = "🐍"
+toolchains = ["python-base"]
+needs = ["check-types-python"]
+os_matrix = true
+paths = [
+  "**/*.py",
+  ".agents/skills/review-loop/references/checklist.md",
+  ".gitattributes",
+  "AGENTS.md",
+  "Makefile",
+]
+step_name = "⚗️ Run Python unit tests"
+run = [
+  'python -m unittest discover -s tools/ci -t . -p "test_*.py" -v',
+  'python -m unittest discover -s tools/launcher -t . -p "test_*.py" -v',
+  'python -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v',
+]
+
+[[jobs]]
+id = "run-tests-ui"
+emoji = "🧪"
+toolchains = ["node"]
+needs = ["check-types-ts"]
+os_matrix = true
+paths = [
+  "fractal-explorer-ui/**/*.ts",
+  ".gitattributes",
+  "fractal-explorer-ui/tsconfig.json",
+  "fractal-explorer-ui/tsconfig.node.json",
+  "tsconfig.base.json",
+  "@node",
+]
+step_name = "⚗️ Run UI unit tests"
+run = ['node --test "fractal-explorer-ui/**/*.test.ts"']
+
+[[jobs]]
+id = "run-tests-rust"
+emoji = "🦀"
+toolchains = ["rust"]
+needs = ["check-lint-rust"]
+os_matrix = true
+paths = [
+  "fractal_explorer/**",
+  ".gitattributes",
+  "@rust",
+]
+step_name = "⚗️ Run Rust unit tests"
+run = ["cargo test"]
+
+[[jobs]]
+id = "build-release"
+emoji = "📦"
+toolchains = ["node", "rust-clippy"]
+needs = [
+  "check-lint-css",
+  "check-lint-html",
+  "check-types-ts",
+  "check-lint-rust",
+]
+paths = [
+  "fractal_explorer/**",
+  "fractal-explorer-ui/**",
+  ".clippy.toml",
+  "LICENSE",
+  "README.md",
+  "tsconfig.base.json",
+  "@node",
+  "@rust",
+]
+step_name = "🏗️ Build production UI and embedded release server"
+run = [
+  "npx vite build fractal-explorer-ui",
+  "cargo clippy --all-targets --features embed-assets -- -D warnings",
+  "cargo test --features embed-assets",
+  "cargo build --release --features embed-assets",
+]

@@ -1,0 +1,63 @@
+name: __CI_NAME__
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# __CI_ENV__
+
+jobs:
+  # Determine which jobs need to run and verify ci.yaml matches ci.toml
+  determine-which-jobs:
+    name: 🔮 determine-which-jobs / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    # __CI_OUTPUTS__
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - name: 🐍 Set up Python
+        uses: ./.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          install-deps: "false"
+      - name: 🔒 Verify ci.yaml matches ci.toml
+        run: |
+          python -m tools.ci.generator --check
+      - name: 🔮 Detect changed dependencies
+        id: detect
+        run: |
+          python -m tools.ci.detect
+
+  # __CI_JOBS__
+
+  # Single required status gate and workflow scorecard
+  ci-gate:
+    name: 🏁 ci-gate / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    needs:
+      - determine-which-jobs
+      # __CI_GATE_NEEDS__
+    if: always()
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@v7
+      - name: 🐍 Set up Python
+        uses: ./.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          install-deps: "false"
+      - name: 🏁 Evaluate CI gate and write summary
+        env:
+          NEEDS_JSON: ${{ toJson(needs) }}
+        run: |
+          python -m tools.ci.gate

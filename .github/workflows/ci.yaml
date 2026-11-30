@@ -1,3 +1,6 @@
+# GENERATED FROM .github/ci.toml AND tools/ci/template.yaml - DO NOT EDIT MANUALLY.
+# Run `make fix` to regenerate and `make check-ci` to verify.
+
 name: 🌀 CI
 
 on:
@@ -8,281 +11,58 @@ on:
     types: [opened, reopened, synchronize]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   NODE_VERSION: "26"
   PYTHON_VERSION: "3.11"
 
 jobs:
-  # Determine which jobs need to be run
+  # Determine which jobs need to run and verify ci.yaml matches ci.toml
   determine-which-jobs:
     name: 🔮 determine-which-jobs / 🐧 ubuntu
     runs-on: ubuntu-latest
     outputs:
-      check-spelling: ${{ steps.check-spelling.outputs.changed }}
-      check-format-oxfmt: ${{ steps.check-format-oxfmt.outputs.changed }}
-      check-format-python: ${{ steps.check-format-python.outputs.changed }}
-      check-format-rust: ${{ steps.check-format-rust.outputs.changed }}
-      check-format-toml: ${{ steps.check-format-toml.outputs.changed }}
-      check-lint-css: ${{ steps.check-lint-css.outputs.changed }}
-      check-lint-html: ${{ steps.check-lint-html.outputs.changed }}
-      check-lint-ts: ${{ steps.check-lint-ts.outputs.changed }}
-      check-lint-markdown: ${{ steps.check-lint-markdown.outputs.changed }}
-      check-lint-python: ${{ steps.check-lint-python.outputs.changed }}
-      check-lint-rust: ${{ steps.check-lint-rust.outputs.changed }}
-      check-lint-toml: ${{ steps.check-lint-toml.outputs.changed }}
-      check-types-python: ${{ steps.check-types-python.outputs.changed }}
-      check-types-ts: ${{ steps.check-types-ts.outputs.changed }}
-      run-tests-linters: ${{ steps.run-tests-linters.outputs.changed }}
-      run-tests-python: ${{ steps.run-tests-python.outputs.changed }}
-      run-tests-rust: ${{ steps.run-tests-rust.outputs.changed }}
-      run-tests-ui: ${{ steps.run-tests-ui.outputs.changed }}
-      build-release: ${{ steps.build-release.outputs.changed }}
+      check-spelling: ${{ steps.detect.outputs.check-spelling }}
+      check-format-oxfmt: ${{ steps.detect.outputs.check-format-oxfmt }}
+      check-format-python: ${{ steps.detect.outputs.check-format-python }}
+      check-format-rust: ${{ steps.detect.outputs.check-format-rust }}
+      check-format-toml: ${{ steps.detect.outputs.check-format-toml }}
+      check-lint-css: ${{ steps.detect.outputs.check-lint-css }}
+      check-lint-html: ${{ steps.detect.outputs.check-lint-html }}
+      check-lint-ts: ${{ steps.detect.outputs.check-lint-ts }}
+      check-lint-markdown: ${{ steps.detect.outputs.check-lint-markdown }}
+      check-lint-python: ${{ steps.detect.outputs.check-lint-python }}
+      check-lint-rust: ${{ steps.detect.outputs.check-lint-rust }}
+      check-lint-toml: ${{ steps.detect.outputs.check-lint-toml }}
+      check-types-python: ${{ steps.detect.outputs.check-types-python }}
+      check-types-ts: ${{ steps.detect.outputs.check-types-ts }}
+      run-tests-linters: ${{ steps.detect.outputs.run-tests-linters }}
+      run-tests-python: ${{ steps.detect.outputs.run-tests-python }}
+      run-tests-ui: ${{ steps.detect.outputs.run-tests-ui }}
+      run-tests-rust: ${{ steps.detect.outputs.run-tests-rust }}
+      build-release: ${{ steps.detect.outputs.build-release }}
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-      # spelling
-      - name: 📖 Determine check-spelling
-        id: check-spelling
-        uses: ./.github/actions/check-dependencies-changed
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - name: 🐍 Set up Python
+        uses: ./.github/actions/setup-python
         with:
-          pathspec: |-
-            ':(glob)**/*'
-      # formatting (css, html, json, jsonc, md, ts, yaml)
-      - name: 🧚 Determine check-format-oxfmt
-        id: check-format-oxfmt
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.css' \
-            ':(glob)**/*.html' \
-            ':(glob)**/*.json' \
-            ':(glob)**/*.jsonc' \
-            ':(glob)**/*.md' \
-            ':(glob)**/*.ts' \
-            ':(glob)**/*.yaml' \
-            '.editorconfig' \
-            '.gitattributes' \
-            '.gitignore' \
-            '.oxfmtrc.json' \
-            'package-lock.json' \
-            'package.json'
-      # formatting (python)
-      - name: 🐍 Determine check-format-python
-        id: check-format-python
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.py' \
-            '.gitattributes' \
-            '.gitignore' \
-            '.ruff.toml' \
-            'requirements-dev.txt'
-      # formatting (rust)
-      - name: 🦀 Determine check-format-rust
-        id: check-format-rust
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.rs' \
-            '.gitattributes' \
-            '.rustfmt.toml' \
-            'Cargo.lock' \
-            'Cargo.toml' \
-            'fractal_explorer/Cargo.toml'
-      # formatting (toml)
-      - name: 📐 Determine check-format-toml
-        id: check-format-toml
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.toml' \
-            '.gitattributes' \
-            '.gitignore' \
-            '.tombi.toml' \
-            'requirements-dev.txt'
-      # linting (css)
-      - name: 👨‍🎨 Determine check-lint-css
-        id: check-lint-css
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.css' \
-            '.gitignore' \
-            '.stylelintrc.json' \
-            'fractal-explorer-ui/package.json' \
-            'package-lock.json' \
-            'package.json'
-      # linting (html)
-      - name: 🌐 Determine check-lint-html
-        id: check-lint-html
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.html' \
-            ':(glob)tools/linters/html-validate/**/*.ts' \
-            '.gitignore' \
-            '.htmlvalidate.json' \
-            '.htmlvalidateignore' \
-            'fractal-explorer-ui/package.json' \
-            'package-lock.json' \
-            'package.json'
-      # linting (typescript and forbidden js/jsx/tsx)
-      - name: ⚡ Determine check-lint-ts
-        id: check-lint-ts
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.cjs' \
-            ':(glob)**/*.cts' \
-            ':(glob)**/*.js' \
-            ':(glob)**/*.jsx' \
-            ':(glob)**/*.mjs' \
-            ':(glob)**/*.mts' \
-            ':(glob)**/*.ts' \
-            ':(glob)**/*.tsx' \
-            '.gitignore' \
-            '.oxlintrc.json' \
-            'fractal-explorer-ui/package.json' \
-            'fractal-explorer-ui/tsconfig.json' \
-            'fractal-explorer-ui/tsconfig.node.json' \
-            'package-lock.json' \
-            'package.json' \
-            'tools/linters/tsconfig.json' \
-            'tsconfig.base.json'
-      # linting (markdown)
-      - name: 👩‍💼 Determine check-lint-markdown
-        id: check-lint-markdown
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.md' \
-            '.gitattributes' \
-            '.gitignore' \
-            '.rumdl.toml' \
-            'requirements-dev.txt'
-      # linting (python)
-      - name: 🤵 Determine check-lint-python
-        id: check-lint-python
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.py' \
-            '.gitignore' \
-            '.ruff.toml' \
-            'requirements-dev.txt'
-      # linting (rust)
-      - name: 🔎 Determine check-lint-rust
-        id: check-lint-rust
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.rs' \
-            '.clippy.toml' \
-            'Cargo.lock' \
-            'Cargo.toml' \
-            'LICENSE' \
-            'README.md' \
-            'fractal_explorer/Cargo.toml'
-      # linting (toml)
-      - name: 👷 Determine check-lint-toml
-        id: check-lint-toml
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.toml' \
-            '.tombi.toml' \
-            'requirements-dev.txt'
-      # static type checking (python)
-      - name: ⌨️ Determine check-types-python
-        id: check-types-python
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.py' \
-            ':(glob)**/pyrightconfig.json' \
-            'requirements-dev.txt'
-      # static type checking (typescript)
-      - name: 🔷 Determine check-types-ts
-        id: check-types-ts
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.ts' \
-            'fractal-explorer-ui/package.json' \
-            'fractal-explorer-ui/tsconfig.json' \
-            'fractal-explorer-ui/tsconfig.node.json' \
-            'package-lock.json' \
-            'package.json' \
-            'tools/linters/tsconfig.json' \
-            'tsconfig.base.json'
-      # tests (custom linters)
-      - name: 🧪 Determine run-tests-linters
-        id: run-tests-linters
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)tools/linters/**/*.ts' \
-            '.gitattributes' \
-            'fractal-explorer-ui/package.json' \
-            'package-lock.json' \
-            'package.json' \
-            'tools/linters/tsconfig.json' \
-            'tsconfig.base.json'
-      # tests (python)
-      - name: 🐍 Determine run-tests-python
-        id: run-tests-python
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)**/*.py' \
-            '.agents/skills/review-loop/references/checklist.md' \
-            '.gitattributes' \
-            'AGENTS.md'
-      # tests (ui)
-      - name: 🧪 Determine run-tests-ui
-        id: run-tests-ui
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)fractal-explorer-ui/**/*.ts' \
-            '.gitattributes' \
-            'fractal-explorer-ui/package.json' \
-            'fractal-explorer-ui/tsconfig.json' \
-            'fractal-explorer-ui/tsconfig.node.json' \
-            'package-lock.json' \
-            'package.json' \
-            'tsconfig.base.json'
-      # tests (rust)
-      - name: 🦀 Determine run-tests-rust
-        id: run-tests-rust
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)fractal_explorer/**' \
-            '.gitattributes' \
-            'Cargo.lock' \
-            'Cargo.toml'
-      # release embedded build integration
-      - name: 📦 Determine build-release
-        id: build-release
-        uses: ./.github/actions/check-dependencies-changed
-        with:
-          pathspec: |-
-            ':(glob)fractal_explorer/**' \
-            ':(glob)fractal-explorer-ui/**' \
-            '.clippy.toml' \
-            'Cargo.lock' \
-            'Cargo.toml' \
-            'LICENSE' \
-            'README.md' \
-            'package-lock.json' \
-            'package.json' \
-            'tsconfig.base.json'
+          python-version: ${{ env.PYTHON_VERSION }}
+          install-deps: "false"
+      - name: 🔒 Verify ci.yaml matches ci.toml
+        run: |
+          python -m tools.ci.generator --check
+      - name: 🔮 Detect changed dependencies
+        id: detect
+        run: |
+          python -m tools.ci.detect
 
-  # Check spelling across the repository
   check-spelling:
     name: 📖 check-spelling / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -291,19 +71,14 @@ jobs:
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
-      - name: 🐸 Set up node.js
-        uses: actions/setup-node@v7
+      - name: 🐸 Set up Node.js
+        uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-      - name: 📦 Install dependencies (node.js)
-        run: |
-          npm ci
       - name: 📖 Check spelling (cspell)
         run: |
           npx cspell "**" --verbose
 
-  # Check formatting (css, html, json, jsonc, md, ts, yaml)
   check-format-oxfmt:
     name: 🧚 check-format-oxfmt / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -312,19 +87,14 @@ jobs:
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
-      - name: 🐸 Set up node.js
-        uses: actions/setup-node@v7
+      - name: 🐸 Set up Node.js
+        uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-      - name: 📦 Install dependencies (node.js)
-        run: |
-          npm ci
       - name: 🧹 Check format (oxfmt)
         run: |
           npx oxfmt . --check
 
-  # Check formatting (python)
   check-format-python:
     name: 🐍 check-format-python / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -334,19 +104,13 @@ jobs:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
       - name: 🐍 Set up Python
-        uses: actions/setup-python@v7
+        uses: ./.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-          cache-dependency-path: requirements-dev.txt
-      - name: 🛠️ Install dependencies (python)
-        run: |
-          pip install -r requirements-dev.txt
       - name: 🧹 Check format (ruff)
         run: |
           ruff format . --check --verbose
 
-  # Check formatting (rust)
   check-format-rust:
     name: 🦀 check-format-rust / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -356,14 +120,15 @@ jobs:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
       - name: 🦀 Set up Rust nightly rustfmt
-        uses: dtolnay/rust-toolchain@nightly
+        uses: ./.github/actions/setup-rust
         with:
+          toolchain: nightly
           components: rustfmt
+          cache: "false"
       - name: 🧹 Check format (rustfmt)
         run: |
           cargo +nightly fmt -- --check --verbose
 
-  # Check formatting (toml)
   check-format-toml:
     name: 📐 check-format-toml / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -373,19 +138,13 @@ jobs:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
       - name: 🐍 Set up Python
-        uses: actions/setup-python@v7
+        uses: ./.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-          cache-dependency-path: requirements-dev.txt
-      - name: 🛠️ Install dependencies (python)
-        run: |
-          pip install -r requirements-dev.txt
       - name: 🧹 Check format (tombi)
         run: |
           tombi format --check --verbose
 
-  # Check linting (css)
   check-lint-css:
     name: 👨‍🎨 check-lint-css / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -400,19 +159,14 @@ jobs:
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
-      - name: 🐸 Set up node.js
-        uses: actions/setup-node@v7
+      - name: 🐸 Set up Node.js
+        uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-      - name: 📦 Install dependencies (node.js)
-        run: |
-          npm ci
       - name: ✨ Check lint (stylelint)
         run: |
           npx stylelint "**/*.css" --ignore-path .gitignore --formatter verbose
 
-  # Check linting (html)
   check-lint-html:
     name: 🌐 check-lint-html / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -427,19 +181,14 @@ jobs:
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
-      - name: 🐸 Set up node.js
-        uses: actions/setup-node@v7
+      - name: 🐸 Set up Node.js
+        uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-      - name: 📦 Install dependencies (node.js)
-        run: |
-          npm ci
       - name: ✨ Check lint (html-validate)
         run: |
           npx html-validate . --max-warnings 0
 
-  # Check linting (typescript)
   check-lint-ts:
     name: ⚡ check-lint-ts / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -454,19 +203,14 @@ jobs:
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
-      - name: 🐸 Set up node.js
-        uses: actions/setup-node@v7
+      - name: 🐸 Set up Node.js
+        uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-      - name: 📦 Install dependencies (node.js)
-        run: |
-          npm ci
       - name: ✨ Check lint (oxlint)
         run: |
           npx oxlint .
 
-  # Check linting (markdown)
   check-lint-markdown:
     name: 👩‍💼 check-lint-markdown / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -482,29 +226,14 @@ jobs:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
       - name: 🐍 Set up Python
-        uses: actions/setup-python@v7
+        uses: ./.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-          cache-dependency-path: requirements-dev.txt
-      - name: 🛠️ Install dependencies (python)
-        run: |
-          pip install -r requirements-dev.txt
-      - name: ✨ Check lint (rumdl)
+      - name: ✨ Check lint (rumdl & AGENTS.md budget)
         run: |
           rumdl check . --deny-config-warnings --verbose
-      - name: 📏 Check AGENTS.md byte budget
-        run: |
-          python -c "
-          import pathlib, sys
-          raw = pathlib.Path('AGENTS.md').read_bytes()
-          if 13 in raw:
-            sys.exit('AGENTS.md contains CRLF line endings; must use LF')
-          if len(raw) >= 22000:
-            sys.exit(f'AGENTS.md is {len(raw)} bytes (must be < 22000)')
-          "
+          python -m tools.ci.agents_md
 
-  # Check linting (python)
   check-lint-python:
     name: 🤵 check-lint-python / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -520,19 +249,13 @@ jobs:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
       - name: 🐍 Set up Python
-        uses: actions/setup-python@v7
+        uses: ./.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-          cache-dependency-path: requirements-dev.txt
-      - name: 🛠️ Install dependencies (python)
-        run: |
-          pip install -r requirements-dev.txt
       - name: ✨ Check lint (ruff)
         run: |
           ruff check . --verbose
 
-  # Check linting (rust)
   check-lint-rust:
     name: 🔎 check-lint-rust / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -548,16 +271,13 @@ jobs:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
       - name: 🦀 Set up Rust stable clippy
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
           components: clippy
-      - name: 🗄️ Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
       - name: ✨ Check lint (clippy)
         run: |
           cargo clippy --all-targets -- -D warnings
 
-  # Check linting (toml)
   check-lint-toml:
     name: 👷 check-lint-toml / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -573,19 +293,13 @@ jobs:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
       - name: 🐍 Set up Python
-        uses: actions/setup-python@v7
+        uses: ./.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-          cache-dependency-path: requirements-dev.txt
-      - name: 🛠️ Install dependencies (python)
-        run: |
-          pip install -r requirements-dev.txt
       - name: ✨ Check lint (tombi)
         run: |
           tombi lint --error-on-warnings --verbose
 
-  # Static type checking (python)
   check-types-python:
     name: ⌨️ check-types-python / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -601,20 +315,14 @@ jobs:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
       - name: 🐍 Set up Python
-        uses: actions/setup-python@v7
+        uses: ./.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-          cache-dependency-path: requirements-dev.txt
-      - name: 🛠️ Install dependencies (python)
-        run: |
-          pip install -r requirements-dev.txt
       - name: 🗿 Perform static type checking (basedpyright)
         run: |
           basedpyright --verbose
           basedpyright -p .agents --verbose
 
-  # Static type checking (typescript)
   check-types-ts:
     name: 🔷 check-types-ts / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -629,19 +337,14 @@ jobs:
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
-      - name: 🐸 Set up node.js
-        uses: actions/setup-node@v7
+      - name: 🐸 Set up Node.js
+        uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-      - name: 📦 Install dependencies (node.js)
-        run: |
-          npm ci
       - name: 🗿 Perform static type checking (tsc)
         run: |
           npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json --verbose
 
-  # Run custom linter unit tests across ubuntu, windows, and macos
   run-tests-linters:
     name: 🧪 run-tests-linters / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -662,40 +365,14 @@ jobs:
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
-      - name: 🐸 Set up node.js
-        uses: actions/setup-node@v7
+      - name: 🐸 Set up Node.js
+        uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-      - name: 📦 Install dependencies (node.js)
-        run: |
-          npm ci
       - name: ⚗️ Run custom linter unit tests
         run: |
           node --test "tools/linters/**/*.test.ts"
 
-  # Stable gate for branch protection when run-tests-linters is matrix-expanded
-  check-test-linters-result:
-    name: 🩺 check-test-linters-result / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    needs:
-      - determine-which-jobs
-      - run-tests-linters
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.run-tests-linters == 'true'
-    steps:
-      - name: 🙄 Check result
-        run: |
-          if ${{ needs.run-tests-linters.result == 'success' }}; then
-            echo "run-tests-linters succeeded!"
-          else
-            echo "run-tests-linters did not succeed!"
-            exit 1
-          fi
-
-  # Run Python standard-library unit tests across ubuntu, windows, and macos
   run-tests-python:
     name: 🐍 run-tests-python / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -717,36 +394,16 @@ jobs:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
       - name: 🐍 Set up Python
-        uses: actions/setup-python@v7
+        uses: ./.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          install-deps: "false"
       - name: ⚗️ Run Python unit tests
         run: |
-          python -m unittest discover -s tools/launcher -p "test_*.py" -v
+          python -m unittest discover -s tools/ci -t . -p "test_*.py" -v
+          python -m unittest discover -s tools/launcher -t . -p "test_*.py" -v
           python -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
 
-  # Stable gate for branch protection when run-tests-python is matrix-expanded
-  check-test-python-result:
-    name: 🩺 check-test-python-result / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    needs:
-      - determine-which-jobs
-      - run-tests-python
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.run-tests-python == 'true'
-    steps:
-      - name: 🙄 Check result
-        run: |
-          if ${{ needs.run-tests-python.result == 'success' }}; then
-            echo "run-tests-python succeeded!"
-          else
-            echo "run-tests-python did not succeed!"
-            exit 1
-          fi
-
-  # Run UI unit tests across ubuntu, windows, and macos
   run-tests-ui:
     name: 🧪 run-tests-ui / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -767,40 +424,14 @@ jobs:
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
-      - name: 🐸 Set up node.js
-        uses: actions/setup-node@v7
+      - name: 🐸 Set up Node.js
+        uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-      - name: 📦 Install dependencies (node.js)
-        run: |
-          npm ci
       - name: ⚗️ Run UI unit tests
         run: |
           node --test "fractal-explorer-ui/**/*.test.ts"
 
-  # Stable gate for branch protection when run-tests-ui is matrix-expanded
-  check-test-ui-result:
-    name: 🩺 check-test-ui-result / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    needs:
-      - determine-which-jobs
-      - run-tests-ui
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.run-tests-ui == 'true'
-    steps:
-      - name: 🙄 Check result
-        run: |
-          if ${{ needs.run-tests-ui.result == 'success' }}; then
-            echo "run-tests-ui succeeded!"
-          else
-            echo "run-tests-ui did not succeed!"
-            exit 1
-          fi
-
-  # Run Rust unit tests across ubuntu, windows, and macos
   run-tests-rust:
     name: 🦀 run-tests-rust / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -822,35 +453,11 @@ jobs:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
       - name: 🦀 Set up Rust stable
-        uses: dtolnay/rust-toolchain@stable
-      - name: 🗄️ Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: ./.github/actions/setup-rust
       - name: ⚗️ Run Rust unit tests
         run: |
           cargo test
 
-  # Stable gate for branch protection when run-tests-rust is matrix-expanded
-  check-test-rust-result:
-    name: 🩺 check-test-rust-result / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    needs:
-      - determine-which-jobs
-      - run-tests-rust
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.run-tests-rust == 'true'
-    steps:
-      - name: 🙄 Check result
-        run: |
-          if ${{ needs.run-tests-rust.result == 'success' }}; then
-            echo "run-tests-rust succeeded!"
-          else
-            echo "run-tests-rust did not succeed!"
-            exit 1
-          fi
-
-  # Verify full production UI bundling (Terser mangling) + Rust embed-assets Clippy and release compilation
   build-release:
     name: 📦 build-release / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -871,23 +478,57 @@ jobs:
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
-      - name: 🐸 Set up node.js
-        uses: actions/setup-node@v7
+      - name: 🐸 Set up Node.js
+        uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "npm"
-      - name: 📦 Install dependencies (node.js)
-        run: |
-          npm ci
       - name: 🦀 Set up Rust stable clippy
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
           components: clippy
-      - name: 🗄️ Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
       - name: 🏗️ Build production UI and embedded release server
         run: |
           npx vite build fractal-explorer-ui
           cargo clippy --all-targets --features embed-assets -- -D warnings
           cargo test --features embed-assets
           cargo build --release --features embed-assets
+
+  # Single required status gate and workflow scorecard
+  ci-gate:
+    name: 🏁 ci-gate / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    needs:
+      - determine-which-jobs
+      - check-spelling
+      - check-format-oxfmt
+      - check-format-python
+      - check-format-rust
+      - check-format-toml
+      - check-lint-css
+      - check-lint-html
+      - check-lint-ts
+      - check-lint-markdown
+      - check-lint-python
+      - check-lint-rust
+      - check-lint-toml
+      - check-types-python
+      - check-types-ts
+      - run-tests-linters
+      - run-tests-python
+      - run-tests-ui
+      - run-tests-rust
+      - build-release
+    if: always()
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@v7
+      - name: 🐍 Set up Python
+        uses: ./.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          install-deps: "false"
+      - name: 🏁 Evaluate CI gate and write summary
+        env:
+          NEEDS_JSON: ${{ toJson(needs) }}
+        run: |
+          python -m tools.ci.gate

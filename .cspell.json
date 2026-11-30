@@ -40,7 +40,7 @@
     },
     {
       "languageId": "toml",
-      "dictionaries": ["python", "rust"],
+      "dictionaries": ["npm", "python", "rust", "typescript"],
       /* cSpell:disable */
       "words": ["codegen", "docstrings", "ipynb"]
       /* cSpell:enable */

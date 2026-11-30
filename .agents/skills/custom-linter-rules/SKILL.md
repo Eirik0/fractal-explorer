@@ -35,8 +35,8 @@ resolution, `noEmit: true`, `erasableSyntaxOnly: true`) and execute directly as 
    - **Override invariant:** Every entry in `.oxlintrc.json` `"overrides"` that configures any `"project/*"` rule **must** also
      include `"jsPlugins": ["./tools/linters/oxlint/index.ts"]` (`oxlint` requires plugin registration in each override block
      referencing the plugin's namespace).
-   - If the rule targets new file extensions, keep `.github/workflows/ci.yaml` `determine-which-jobs` (`check-lint-ts`,
-     `run-tests-linters`) `pathspec`s aligned.
+   - If the rule targets new file extensions, keep `.github/ci.toml` (`check-lint-ts`, `run-tests-linters` `paths`) aligned and
+     regenerate `.github/workflows/ci.yaml` via `make fix`.
 3. **Unit tests (`tools/linters/oxlint/<rule-name>.rule.test.ts`):**
    - Test both `valid` and `invalid` cases (including rule options and Windows/POSIX file-path boundaries) using
      `testOxlintRule` from `./test.utils.ts` (`RuleTester` from `oxlint/plugins-dev`).

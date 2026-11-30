@@ -1,0 +1,33 @@
+name: 🦀 Setup Rust
+description: Set up a Rust toolchain and optional Cargo build cache
+
+inputs:
+  toolchain:
+    description: Rust toolchain channel (stable or nightly)
+    required: false
+    default: "stable"
+  components:
+    description: Optional rustup components (e.g. clippy or rustfmt)
+    required: false
+    default: ""
+  cache:
+    description: Whether to enable Swatinem/rust-cache
+    required: false
+    default: "true"
+
+runs:
+  using: "composite"
+  steps:
+    - name: 🦀 Set up Rust stable
+      if: inputs.toolchain == 'stable'
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: ${{ inputs.components }}
+    - name: 🦀 Set up Rust nightly
+      if: inputs.toolchain == 'nightly'
+      uses: dtolnay/rust-toolchain@nightly
+      with:
+        components: ${{ inputs.components }}
+    - name: 🗄️ Cache Cargo artifacts
+      if: inputs.cache == 'true'
+      uses: Swatinem/rust-cache@v2
