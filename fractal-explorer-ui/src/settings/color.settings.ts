@@ -5,7 +5,7 @@ import {
   createButton,
   createColorSettingRow,
   createDiv,
-  createSliderSettingRows,
+  createLogSliderSettingRows,
   createSwatchButton,
   hexToRgb,
   rgbToHex,
@@ -13,8 +13,8 @@ import {
 
 const MIN_COLOR_STEPS = 1;
 const MAX_COLOR_STEPS = 1000;
-const MIN_RANDOM_STEPS = 16;
-const MAX_RANDOM_STEPS = 256;
+const MIN_RANDOM_STEPS = 8;
+const MAX_RANDOM_STEPS = 64;
 
 function randomInt(min: number, max: number): number {
   return Math.floor(Math.random() * (max - min + 1)) + min;
@@ -102,6 +102,7 @@ class ColorSettings {
   private readonly worker_: Worker;
   private readonly previewBar_: HTMLDivElement;
   private readonly swatchesContainer_: HTMLDivElement;
+  private readonly removeButton_: HTMLButtonElement;
   private readonly colorEditor_: HTMLFieldSetElement;
   private readonly colorEditorControls_: HTMLDivElement;
   private readonly stops_: ColorStop[] = [];
@@ -125,8 +126,13 @@ class ColorSettings {
       this.selectStop_(stop);
       this.handlePaletteChange_();
     });
+    this.removeButton_ = createButton("Remove Color", () => {
+      assert(this.selectedStop_, "Remove Color button must be disabled when no color stop is selected");
+      this.removeStop_(this.selectedStop_);
+    });
+    const actionsRow = createDiv("palette-actions", addButton, this.removeButton_);
 
-    paletteOverview.append(this.previewBar_, this.swatchesContainer_, addButton);
+    paletteOverview.append(this.previewBar_, this.swatchesContainer_, actionsRow);
 
     for (const step of initialPalette) {
       this.appendStop_(rgbToHex(step.r, step.g, step.b), step.steps);
@@ -162,9 +168,11 @@ class ColorSettings {
 
   private selectStop_(stop: ColorStop | undefined): void {
     this.selectedStop_ = stop;
+    this.removeButton_.disabled = !stop;
     for (const candidate of this.stops_) {
       candidate.setActive_(candidate === stop);
     }
+    stop?.swatch_.scrollIntoView({ block: "nearest" });
     this.buildColorEditor_();
   }
 
@@ -190,16 +198,12 @@ class ColorSettings {
       this.handlePaletteChange_();
     });
 
-    const stepRows = createSliderSettingRows("Steps:", [MIN_COLOR_STEPS, MAX_COLOR_STEPS, 1], stop.getSteps_(), value => {
+    const stepRows = createLogSliderSettingRows("Steps:", MIN_COLOR_STEPS, MAX_COLOR_STEPS, stop.getSteps_(), value => {
       stop.setSteps_(value);
       this.handlePaletteChange_();
     });
 
-    const removeButton = createButton("Remove Color", () => {
-      this.removeStop_(stop);
-    });
-
-    this.colorEditorControls_.append(colorRow, ...stepRows, removeButton);
+    this.colorEditorControls_.append(colorRow, ...stepRows);
   }
 
   private handlePaletteChange_(): void {

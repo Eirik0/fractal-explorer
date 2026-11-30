@@ -161,8 +161,9 @@ body {
   outline-offset: 1px;
 }
 
-.ui-interactive:hover {
-  background: color-mix(in srgb, var(--color-bg), currentcolor 15%);
+.ui-interactive:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 /* Buttons, Selects, and Text/Number Inputs */
@@ -170,6 +171,10 @@ body {
   padding: 4px 8px;
   border-radius: 4px;
   backdrop-filter: blur(2px);
+}
+
+.ui-interactive:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-bg), currentcolor 15%);
 }
 
 input[type="checkbox"].ui-interactive {
@@ -276,9 +281,22 @@ input[type="range"].ui-interactive::-moz-range-thumb:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  max-height: 120px;
-  padding: 4px;
+  align-content: flex-start;
+  height: 120px;
+  padding: 6px;
   overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+
+.palette-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.palette-actions > * {
+  flex: 1;
+  white-space: nowrap;
 }
 
 .color-swatch {
