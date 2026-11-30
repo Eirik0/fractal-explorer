@@ -25,7 +25,7 @@ use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 
 use self::cartesian_space::{Point, Size};
-use self::render::RenderHandle;
+use self::render::{PassMask, RenderHandle};
 use self::server::{ClientMessage, ServerMessage, encode_frame, static_handler};
 
 const DEFAULT_MAX_THREADS: usize = 8;
@@ -155,8 +155,8 @@ fn handle_client_message(renderer: &RenderHandle, client_size: &ClientSize, clie
     ClientMessage::Zoom { x, y, delta } => renderer.zoom(Point { x, y }, delta),
     ClientMessage::ResetView => renderer.reset_view(),
     ClientMessage::FractalSettings { fractal } => renderer.set_fractal_settings(fractal.into()),
-    ClientMessage::RenderSettings { max_iterations, strategy } => {
-      renderer.set_render_settings(max_iterations, strategy.into());
+    ClientMessage::RenderSettings { max_iterations, strategy, pass_mask } => {
+      renderer.set_render_settings(max_iterations, strategy.into(), PassMask::new(pass_mask));
     }
     ClientMessage::ColorSettings { palette } => renderer.set_color_settings(palette.into()),
     ClientMessage::ThreadSettings { thread_count } => renderer.set_thread_count(thread_count),
@@ -212,7 +212,11 @@ mod tests {
     handle_client_message(
       &app_state.renderer,
       &client_size,
-      ClientMessage::RenderSettings { max_iterations: 64, strategy: RenderStrategyDescriptor::FloodFillDepthFirst },
+      ClientMessage::RenderSettings {
+        max_iterations: 64,
+        strategy: RenderStrategyDescriptor::FloodFillDepthFirst,
+        pass_mask: PassMask::DEFAULT.bits(),
+      },
     );
     assert_eq!(client_size.load(), Some(Size::new(4, 4)));
 

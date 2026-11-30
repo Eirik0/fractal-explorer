@@ -3,6 +3,7 @@ use std::thread;
 
 use super::config::{RenderConfig, RenderStrategy};
 use super::frame::{FrameSnapshot, FrameState};
+use super::pass::PassMask;
 use super::renderer::{Command, Message, Renderer};
 use crate::cartesian_space::{Point, Size};
 use crate::fractals::Fractal;
@@ -69,10 +70,11 @@ impl RenderHandle {
     self.update_config(|config| config.fractal = fractal);
   }
 
-  pub fn set_render_settings(&self, max_iterations: u32, strategy: RenderStrategy) {
+  pub fn set_render_settings(&self, max_iterations: u32, strategy: RenderStrategy, passes: PassMask) {
     self.update_config(|config| {
       config.max_iterations = max_iterations;
       config.strategy = strategy;
+      config.passes = passes;
     });
   }
 
@@ -120,7 +122,7 @@ mod tests {
     ] {
       let handle = RenderHandle::new(4);
       handle.set_thread_count(1);
-      handle.set_render_settings(64, strategy);
+      handle.set_render_settings(64, strategy, PassMask::DEFAULT);
       let target_size = Size::new(6, 4);
       handle.set_size(target_size);
       handle.set_thread_count(3);

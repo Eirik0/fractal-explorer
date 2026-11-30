@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use super::config::RenderConfig;
 use super::frame::{FrameState, SplitLine};
-use super::pass::{FINAL_PASS_INDEX, PASSES};
+use super::pass::PASSES;
 use super::task::{RenderResult, RenderTask, RenderWork, TaskControl};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
 use crate::safe_image::{SafeImage, SafeImageView};
@@ -173,7 +173,7 @@ impl Renderer {
   }
 
   fn schedule_splits(&self) {
-    let min_split_samples = PASSES[FINAL_PASS_INDEX].samples_per_pixel();
+    let min_split_samples = PASSES[self.config.passes.last_pass()].samples_per_pixel();
     let mut splits_in_flight = self.active_tasks.values().filter(|task| task.is_splitting()).count();
 
     while self.active_tasks.len() + splits_in_flight < self.config.thread_count() {
@@ -285,7 +285,7 @@ impl Renderer {
 
     for sub_image in sub_images {
       let worker_id = self.available_workers.pop().expect("no available worker");
-      self.start_worker(worker_id, RenderWork::new(sub_image, self.config.strategy));
+      self.start_worker(worker_id, RenderWork::new(sub_image, self.config.strategy, self.config.passes));
     }
 
     self.has_valid_render = true;
@@ -299,7 +299,7 @@ impl Renderer {
   fn start_worker(&mut self, worker_id: usize, work: RenderWork) {
     let cartesian_space = self.viewport.as_ref().expect("worker task requires initialized viewport").cartesian_space;
     let can_split = work.image().bounds().size.area() > 1;
-    let control = Arc::new(TaskControl::new(work.count_remaining_samples(), can_split));
+    let control = Arc::new(TaskControl::new(work.count_remaining_samples(self.config.passes), can_split));
     let task = RenderTask { config: self.config.clone(), work, cartesian_space, control: Arc::clone(&control) };
 
     self.workers[worker_id].work_on(task).expect("failed to work on task");
@@ -357,7 +357,7 @@ mod tests {
     let mut renderer = test_renderer(4, 4);
 
     let single_pixel = Arc::new(TaskControl::new(10_000, false));
-    let final_pixel = Arc::new(TaskControl::new(PASSES[FINAL_PASS_INDEX].samples_per_pixel(), true));
+    let final_pixel = Arc::new(TaskControl::new(PASSES[renderer.config.passes.last_pass()].samples_per_pixel(), true));
     let _ = renderer.active_tasks.insert(0, Arc::clone(&single_pixel));
     let _ = renderer.active_tasks.insert(1, Arc::clone(&final_pixel));
 

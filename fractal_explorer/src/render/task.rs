@@ -13,6 +13,7 @@ use sampler::{StepOutcome, TaskContext};
 use scanline::ScanlineWork;
 
 use super::config::{RenderConfig, RenderStrategy};
+use super::pass::PassMask;
 use crate::cartesian_space::{CartesianSpace, Point};
 use crate::safe_image::SafeImageView;
 use crate::thread_worker::Task;
@@ -25,16 +26,17 @@ pub enum RenderWork {
 }
 
 impl RenderWork {
-  pub const fn new(image: SafeImageView, strategy: RenderStrategy) -> Self {
+  pub const fn new(image: SafeImageView, strategy: RenderStrategy, passes: PassMask) -> Self {
+    let first_pass = passes.first_pass();
     match strategy {
       RenderStrategy::FloodFillBreadthFirst => {
-        Self::FloodFill { work: FloodFillWork::new(image, FloodFillOrder::BreadthFirst, 0) }
+        Self::FloodFill { work: FloodFillWork::new(image, FloodFillOrder::BreadthFirst, first_pass) }
       }
       RenderStrategy::FloodFillDepthFirst => {
-        Self::FloodFill { work: FloodFillWork::new(image, FloodFillOrder::DepthFirst, 0) }
+        Self::FloodFill { work: FloodFillWork::new(image, FloodFillOrder::DepthFirst, first_pass) }
       }
-      RenderStrategy::MarianiSilver => Self::MarianiSilver { work: MarianiSilverWork::new(image, 0) },
-      RenderStrategy::Scanline => Self::Scanline { work: ScanlineWork::new(image, Point::new(0, 0), 0) },
+      RenderStrategy::MarianiSilver => Self::MarianiSilver { work: MarianiSilverWork::new(image, first_pass) },
+      RenderStrategy::Scanline => Self::Scanline { work: ScanlineWork::new(image, Point::new(0, 0), first_pass) },
     }
   }
 
@@ -46,11 +48,11 @@ impl RenderWork {
     }
   }
 
-  pub fn count_remaining_samples(&self) -> u64 {
+  pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     match self {
-      Self::FloodFill { work } => work.count_remaining_samples(),
-      Self::MarianiSilver { work } => work.count_remaining_samples(),
-      Self::Scanline { work } => work.count_remaining_samples(),
+      Self::FloodFill { work } => work.count_remaining_samples(passes),
+      Self::MarianiSilver { work } => work.count_remaining_samples(passes),
+      Self::Scanline { work } => work.count_remaining_samples(passes),
     }
   }
 }
@@ -111,7 +113,6 @@ mod tests {
   use crate::cartesian_space::{Rect, Size};
   use crate::fractals::{Fractal, Julia};
   use crate::palette::{ColorStep, Palette, Rgb};
-  use crate::render::pass::FINAL_PASS_INDEX;
   use crate::safe_image::SafeImage;
 
   fn render_complete_with_strategy(
@@ -122,8 +123,8 @@ mod tests {
   ) -> Vec<u32> {
     let image = Arc::new(SafeImage::new(size));
     let cartesian_space = CartesianSpace::new(size, bounds);
-    let work = RenderWork::new(image.as_view(), strategy);
-    let control = Arc::new(TaskControl::new(work.count_remaining_samples(), size.area() > 1));
+    let work = RenderWork::new(image.as_view(), strategy, config.passes);
+    let control = Arc::new(TaskControl::new(work.count_remaining_samples(config.passes), size.area() > 1));
     let mut cfg = config.clone();
     cfg.strategy = strategy;
 
@@ -138,7 +139,7 @@ mod tests {
 
     while let Some((work, split_depth)) = queue.pop_front() {
       let can_split = work.image().bounds().size.area() > 1;
-      let control = Arc::new(TaskControl::new(work.count_remaining_samples(), can_split));
+      let control = Arc::new(TaskControl::new(work.count_remaining_samples(config.passes), can_split));
       if can_split && split_depth < 3 {
         control.request_split();
       }
@@ -206,7 +207,8 @@ mod tests {
       let final_image = Arc::new(SafeImage::new(size));
       let seed_control = TaskControl::new(u64::MAX, true);
       let seed_ctx = TaskContext { config: &config, cartesian_space, control: &seed_control };
-      let final_work = FloodFillWork::new_seeded_for_test(final_image.as_view(), order, FINAL_PASS_INDEX, seed_ctx, 45);
+      let final_work =
+        FloodFillWork::new_seeded_for_test(final_image.as_view(), order, config.passes.last_pass(), seed_ctx, 45);
       run_with_forced_splits(&config, cartesian_space, RenderWork::FloodFill { work: final_work });
       assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
     }
@@ -232,8 +234,43 @@ mod tests {
     let final_image = Arc::new(SafeImage::new(size));
     let seed_control = TaskControl::new(u64::MAX, true);
     let seed_ctx = TaskContext { config: &config, cartesian_space, control: &seed_control };
-    let final_work = MarianiSilverWork::new_seeded_for_test(final_image.as_view(), FINAL_PASS_INDEX, seed_ctx, 3);
+    let final_work = MarianiSilverWork::new_seeded_for_test(final_image.as_view(), config.passes.last_pass(), seed_ctx, 3);
     run_with_forced_splits(&config, cartesian_space, RenderWork::MarianiSilver { work: final_work });
     assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
+  }
+
+  #[test]
+  fn test_custom_pass_masks_and_4096x_pass_match_scanline_under_splits() {
+    let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
+
+    for (size, passes) in [
+      (Size::new(16, 16), PassMask::new(1 << 3)),
+      (Size::new(12, 10), PassMask::new(1 << 5)),
+      (Size::new(12, 10), PassMask::new((1 << 2) | (1 << 6))),
+    ] {
+      let cartesian_space = CartesianSpace::new(size, bounds);
+      let mut config = RenderConfig::new(4);
+      config.max_iterations = 32;
+      config.passes = passes;
+      let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
+
+      for strategy in [
+        RenderStrategy::FloodFillBreadthFirst,
+        RenderStrategy::FloodFillDepthFirst,
+        RenderStrategy::MarianiSilver,
+        RenderStrategy::Scanline,
+      ] {
+        let image = Arc::new(SafeImage::new(size));
+        run_with_forced_splits(&config, cartesian_space, RenderWork::new(image.as_view(), strategy, passes));
+        assert_eq!(image.pixels().collect::<Vec<_>>(), expected);
+      }
+    }
+
+    let mut ultra_config = RenderConfig::new(1);
+    ultra_config.max_iterations = 16;
+    ultra_config.passes = PassMask::new(1 << 11);
+    let ultra_pixels = render_complete_with_strategy(Size::new(2, 2), bounds, &ultra_config, RenderStrategy::Scanline);
+    assert_eq!(ultra_pixels.len(), 4);
+    assert!(ultra_pixels.iter().all(|&pixel| pixel != 0));
   }
 }

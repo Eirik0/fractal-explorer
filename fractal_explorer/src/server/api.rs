@@ -108,7 +108,7 @@ pub enum ClientMessage {
     fractal: FractalDescriptor,
   },
   #[serde(rename = "4", rename_all = "camelCase")]
-  RenderSettings { max_iterations: u32, strategy: RenderStrategyDescriptor },
+  RenderSettings { max_iterations: u32, strategy: RenderStrategyDescriptor, pass_mask: u16 },
   #[serde(rename = "5", rename_all = "camelCase")]
   ColorSettings { palette: Vec<ColorStep> },
   #[serde(rename = "6", rename_all = "camelCase")]
@@ -133,6 +133,7 @@ pub enum ServerMessage {
     fractal: FractalDescriptor,
     max_iterations: u32,
     strategy: RenderStrategyDescriptor,
+    pass_mask: u16,
     palette: Vec<ColorStep>,
   },
 }
@@ -144,6 +145,7 @@ impl From<RenderConfig> for ServerMessage {
       fractal: config.fractal.into(),
       max_iterations: config.max_iterations,
       strategy: config.strategy.into(),
+      pass_mask: config.passes.bits(),
       palette: config.palette.steps().iter().copied().map(Into::into).collect(),
     }
   }
@@ -173,10 +175,14 @@ mod tests {
     assert_eq!(julia, ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { cx: -1.0, cy: 0.25 } });
 
     let render: ClientMessage =
-      serde_json::from_str(r#"{"type":"4","maxIterations":50000,"strategy":"2"}"#).expect("valid render json");
+      serde_json::from_str(r#"{"type":"4","maxIterations":50000,"strategy":"2","passMask":1045}"#).expect("valid render json");
     assert_eq!(
       render,
-      ClientMessage::RenderSettings { max_iterations: 50_000, strategy: RenderStrategyDescriptor::FloodFillDepthFirst }
+      ClientMessage::RenderSettings {
+        max_iterations: 50_000,
+        strategy: RenderStrategyDescriptor::FloodFillDepthFirst,
+        pass_mask: 1_045,
+      }
     );
 
     let colors: ClientMessage =
@@ -215,7 +221,7 @@ mod tests {
     let serialized = serde_json::to_string(&init).expect("valid server init json");
     assert_eq!(
       serialized,
-      r#"{"type":"0","threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
+      r#"{"type":"0","threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","passMask":511,"palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
     );
   }
 }

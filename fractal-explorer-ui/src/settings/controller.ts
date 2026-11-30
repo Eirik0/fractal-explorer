@@ -28,6 +28,6 @@ export function initializeSettingsController(worker: Worker, viewport: Viewport,
 
   mountGeneralSettings(worker, viewport);
   mountFractalSettings(worker, init.fractal);
-  mountRenderSettings(worker, init.maxIterations, init.strategy, init.threads);
+  mountRenderSettings(worker, init);
   mountColorSettings(worker, init.palette);
 }

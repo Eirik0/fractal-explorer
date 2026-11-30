@@ -2,12 +2,14 @@ use crate::cartesian_space::{Point, Rect, Size};
 use crate::palette::Rgb;
 use crate::safe_image::SafeImageView;
 
-const NUM_PASSES: usize = 9;
-pub const FINAL_PASS_INDEX: usize = NUM_PASSES - 1;
+const NUM_PASSES: usize = 12;
+const ALL_PASS_BITS: u16 = (1 << NUM_PASSES) - 1;
+const DEFAULT_PASS_COUNT: usize = 9;
 
 pub const PASSES: [RenderPass; NUM_PASSES] = [
   RenderPass { step: 64, samples: 1 },
   RenderPass { step: 16, samples: 1 },
+  RenderPass { step: 8, samples: 1 },
   RenderPass { step: 4, samples: 1 },
   RenderPass { step: 2, samples: 1 },
   RenderPass { step: 1, samples: 1 },
@@ -15,9 +17,13 @@ pub const PASSES: [RenderPass; NUM_PASSES] = [
   RenderPass { step: 1, samples: 4 },
   RenderPass { step: 1, samples: 8 },
   RenderPass { step: 1, samples: 16 },
+  RenderPass { step: 1, samples: 32 },
+  RenderPass { step: 1, samples: 64 },
 ];
 
 const _: () = {
+  // Strict `<` ensures `1_u16 << NUM_PASSES` cannot overflow in mask shifts.
+  assert!(NUM_PASSES < u16::BITS as usize);
   let mut index = 0;
   while index < PASSES.len() {
     assert!(PASSES[index].step > 0);
@@ -25,6 +31,68 @@ const _: () = {
     index += 1;
   }
 };
+
+/// Non-empty bitmask selecting which entries of [`PASSES`] are executed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PassMask {
+  bits: u16,
+}
+
+impl PassMask {
+  /// Default passes: `1/4096` through `64x` (`256x`, `1024x`, and `4096x` are opt-in).
+  pub const DEFAULT: Self = Self { bits: (1 << DEFAULT_PASS_COUNT) - 1 };
+
+  pub const fn new(bits: u16) -> Self {
+    assert!(bits != 0 && (bits & !ALL_PASS_BITS) == 0, "pass mask must select at least one valid pass");
+    Self { bits }
+  }
+
+  pub const fn bits(self) -> u16 {
+    self.bits
+  }
+
+  pub const fn first_pass(self) -> usize {
+    self.bits.trailing_zeros() as usize
+  }
+
+  pub const fn last_pass(self) -> usize {
+    (u16::BITS - 1 - self.bits.leading_zeros()) as usize
+  }
+
+  pub const fn next_pass(self, current: usize) -> Option<usize> {
+    assert!(current < NUM_PASSES, "pass index out of bounds");
+    let remaining = self.bits & !((1_u16 << (current + 1)) - 1);
+    if remaining == 0 { None } else { Some(remaining.trailing_zeros() as usize) }
+  }
+
+  pub const fn iter_from(self, start: usize) -> PassIter {
+    assert!(start < NUM_PASSES, "pass index out of bounds");
+    PassIter { remaining: self.bits & !((1_u16 << start) - 1) }
+  }
+
+  pub const fn iter_after(self, current: usize) -> PassIter {
+    assert!(current < NUM_PASSES, "pass index out of bounds");
+    PassIter { remaining: self.bits & !((1_u16 << (current + 1)) - 1) }
+  }
+}
+
+#[derive(Clone, Debug)]
+pub struct PassIter {
+  remaining: u16,
+}
+
+impl Iterator for PassIter {
+  type Item = (usize, RenderPass);
+
+  fn next(&mut self) -> Option<Self::Item> {
+    if self.remaining == 0 {
+      return None;
+    }
+    let index = self.remaining.trailing_zeros() as usize;
+    self.remaining &= self.remaining - 1;
+    Some((index, PASSES[index]))
+  }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RenderPass {
@@ -103,5 +171,38 @@ mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn test_pass_mask_navigation_and_iteration() {
+    assert_eq!(PassMask::DEFAULT.first_pass(), 0);
+    assert_eq!(PassMask::DEFAULT.last_pass(), 8);
+    assert_eq!(PassMask::DEFAULT.bits(), 0b001_1111_1111);
+    assert_eq!(PASSES[PassMask::DEFAULT.last_pass()], RenderPass { step: 1, samples: 8 });
+
+    let sparse = PassMask::new((1 << 2) | (1 << 5) | (1 << 11));
+    assert_eq!(sparse.first_pass(), 2);
+    assert_eq!(sparse.last_pass(), 11);
+    assert_eq!(sparse.next_pass(2), Some(5));
+    assert_eq!(sparse.next_pass(5), Some(11));
+    assert_eq!(sparse.next_pass(11), None);
+    assert_eq!(sparse.iter_from(2).map(|(index, _)| index).collect::<Vec<_>>(), vec![2, 5, 11]);
+    assert_eq!(sparse.iter_after(2).map(|(index, _)| index).collect::<Vec<_>>(), vec![5, 11]);
+    assert_eq!(sparse.iter_after(11).count(), 0);
+    assert_eq!(PASSES[2], RenderPass { step: 8, samples: 1 });
+    assert_eq!(PASSES[10], RenderPass { step: 1, samples: 32 });
+    assert_eq!(PASSES[11], RenderPass { step: 1, samples: 64 });
+  }
+
+  #[test]
+  #[should_panic(expected = "pass mask must select at least one valid pass")]
+  fn test_pass_mask_rejects_empty() {
+    let _ = PassMask::new(0);
+  }
+
+  #[test]
+  #[should_panic(expected = "pass mask must select at least one valid pass")]
+  fn test_pass_mask_rejects_out_of_range_bits() {
+    let _ = PassMask::new(1 << NUM_PASSES);
   }
 }

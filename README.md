@@ -7,8 +7,9 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
 `fractal_explorer` renders escape-time fractals across a bounded worker pool and streams progressive RGBA frames over a local
 `WebSocket` (`127.0.0.1:3000`) to an `OffscreenCanvas` inside a Web Worker:
 
-- **9-pass progressive refinement:** Starts with `64x64`, `16x16`, `4x4`, `2x2`, and `1x1` subsampling for immediate feedback,
-  followed by `2x2`, `4x4`, `8x8`, and `16x16` supersampling for anti-aliased detail.
+- **Configurable 12-pass progressive refinement:** Supports `64x64`, `16x16`, `8x8`, `4x4`, and `2x2` subsampling
+  (`1/4096`–`1/4`) plus `1x1` through `64x64` supersampling (`1x`–`4096x`), defaulting to `1/4096`–`64x` with opt-in `256x`,
+  `1024x`, and `4096x`.
 - **Lock-free parallel rendering & work stealing:** Partitions `SafeImage` (`Box<[AtomicU32]>`) into disjoint rectangular views
   and dynamically splits the active worker with the most remaining samples.
 - **Fast interior detection & skipping:** Combines analytical Mandelbrot cardioid/period-2 bulb checks and Brent's cycle
@@ -45,7 +46,7 @@ make run-server-dev
     indicator toggles).
   - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`) and configure rendering (strategy:
     `Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, or `Scanline`; maximum iterations
-    `1` to `1,000,000`; active worker thread count).
+    `1` to `1,000,000`; per-pass sampling toggles `1/4096` through `4096x`; active worker thread count).
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
 
 ## Make Targets

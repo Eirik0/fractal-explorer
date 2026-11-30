@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 
+#[cfg(test)]
 use super::super::pass::PASSES;
+use super::super::pass::PassMask;
 use super::grid::{GridState, count_grid_remaining_samples, slice_grid, split_active_grid};
 use super::sampler::{Interrupt, PassSampler, StepOutcome, TaskContext};
 use crate::cartesian_space::{Point, Rect, Size};
@@ -279,15 +281,16 @@ impl FloodFillWork {
     &self.image
   }
 
-  pub fn count_remaining_samples(&self) -> u64 {
-    count_grid_remaining_samples(self.image.bounds().size, self.pass_index, self.state.as_deref())
+  pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
+    count_grid_remaining_samples(self.image.bounds().size, self.pass_index, passes, self.state.as_deref())
   }
 
   pub fn run(mut self, ctx: TaskContext<'_>) -> StepOutcome<Self> {
     let size = self.image.bounds().size;
     let order = self.order;
+    let passes = ctx.config.passes;
 
-    for (pass_index, &pass) in PASSES.iter().enumerate().skip(self.pass_index) {
+    for (pass_index, pass) in passes.iter_from(self.pass_index) {
       let grid_size = pass.grid_size(size);
       let mut state = self.state.take().map_or_else(|| FloodFillState::new(grid_size, order), |boxed| *boxed);
       let sampler = PassSampler::new(ctx, &self.image, pass);
@@ -298,7 +301,7 @@ impl FloodFillWork {
           Err(Interrupt::Cancel) => return StepOutcome::Cancelled,
           Err(Interrupt::Split) => {
             state.restore_interrupted(cell);
-            let (left, right) = Self::split_active(self.image, order, pass_index, state);
+            let (left, right) = Self::split_active(self.image, order, pass_index, passes, state);
             return StepOutcome::Split { left, right };
           }
         }
@@ -314,9 +317,10 @@ impl FloodFillWork {
     image: SafeImageView,
     order: FloodFillOrder,
     pass_index: usize,
+    passes: PassMask,
     state: FloodFillState,
   ) -> (Self, Option<Self>) {
-    let ((first_image, first_state), second) = split_active_grid(image, pass_index, state);
+    let ((first_image, first_state), second) = split_active_grid(image, pass_index, passes, state);
     (
       Self { image: first_image, order, pass_index, state: first_state },
       second.map(|(second_image, second_state)| Self { image: second_image, order, pass_index, state: second_state }),

@@ -1,4 +1,4 @@
-use super::super::pass::{FINAL_PASS_INDEX, PASSES};
+use super::super::pass::{PASSES, PassMask};
 use crate::cartesian_space::{Point, Rect, Size};
 use crate::safe_image::SafeImageView;
 
@@ -11,13 +11,18 @@ pub trait GridState: Sized {
   fn slice(&self, sub_rect: Rect<u32>) -> Self;
 }
 
-pub fn count_grid_remaining_samples<S: GridState>(size: Size<u32>, pass_index: usize, state: Option<&S>) -> u64 {
+pub fn count_grid_remaining_samples<S: GridState>(
+  size: Size<u32>,
+  pass_index: usize,
+  passes: PassMask,
+  state: Option<&S>,
+) -> u64 {
   let current_pass = PASSES[pass_index];
   let current_samples = state.map_or_else(
     || current_pass.samples_remaining(Point::new(0, 0), size),
     |current| current.pending_cells() * current_pass.samples_per_pixel(),
   );
-  let later_samples: u64 = PASSES[pass_index + 1..].iter().map(|pass| pass.samples_remaining(Point::new(0, 0), size)).sum();
+  let later_samples: u64 = passes.iter_after(pass_index).map(|(_, pass)| pass.samples_remaining(Point::new(0, 0), size)).sum();
   current_samples + later_samples
 }
 
@@ -45,9 +50,10 @@ struct GridPartition {
 pub fn split_active_grid<S: GridState>(
   mut image: SafeImageView,
   pass_index: usize,
+  passes: PassMask,
   mut state: S,
 ) -> (SplitGridHalf<S>, Option<SplitGridHalf<S>>) {
-  if pass_index == FINAL_PASS_INDEX {
+  if pass_index == passes.last_pass() && PASSES[pass_index].step == 1 {
     let crop_rect = state.active_bounds();
     if crop_rect.size != image.bounds().size {
       state = state.slice(crop_rect);

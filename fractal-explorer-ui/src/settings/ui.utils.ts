@@ -32,6 +32,15 @@ export function quantizeLogSliderValue(sliderExponent: number, min: number, max:
   return clampNumber(Math.round(raw / magnitude) * magnitude, min, max);
 }
 
+export function toggleBitMask(mask: number, bitIndex: number, enabled: boolean): number {
+  const bit = 1 << bitIndex;
+  return enabled ? mask | bit : mask & ~bit;
+}
+
+export function isSingleBitMask(mask: number): boolean {
+  return mask > 0 && (mask & (mask - 1)) === 0;
+}
+
 export function createDiv(className: string, ...children: (Node | string)[]): HTMLDivElement {
   const div = document.createElement("div");
   div.classList.add(className);
@@ -264,6 +273,63 @@ export function createCheckboxSettingRow(
   });
 
   return createRow(createLabel(labelText, input.id), input);
+}
+
+function createStackedCheckbox(
+  labelText: string,
+  checked: boolean,
+  onChange: (checked: boolean) => void,
+): [HTMLLabelElement, HTMLInputElement] {
+  const input = document.createElement("input");
+  input.classList.add("ui-interactive");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.addEventListener("change", () => {
+    onChange(input.checked);
+  });
+
+  const caption = document.createElement("span");
+  caption.textContent = labelText;
+
+  const label = document.createElement("label");
+  label.classList.add("checkbox-grid-option", "ui-element");
+  label.append(caption, input);
+  return [label, input];
+}
+
+export function createCheckboxMaskSettingRows(
+  labelText: string,
+  options: readonly (readonly [number, string])[],
+  initialMask: number,
+  onChange: (mask: number) => void,
+): HTMLDivElement[] {
+  assert(initialMask > 0, "Checkbox mask must start with at least one option enabled");
+  let currentMask = initialMask;
+  const inputs: HTMLInputElement[] = [];
+
+  const syncDisabled = (): void => {
+    const lockLastEnabled = isSingleBitMask(currentMask);
+    for (const input of inputs) {
+      input.disabled = lockLastEnabled && input.checked;
+    }
+  };
+
+  const grid = createDiv("checkbox-grid");
+  for (const [bitIndex, optionLabel] of options) {
+    const checked = (currentMask & (1 << bitIndex)) !== 0;
+    const [optionElement, input] = createStackedCheckbox(optionLabel, checked, nextChecked => {
+      const nextMask = toggleBitMask(currentMask, bitIndex, nextChecked);
+      assert(nextMask > 0, "Checkbox mask cannot disable the last enabled option");
+      currentMask = nextMask;
+      syncDisabled();
+      onChange(currentMask);
+    });
+    inputs.push(input);
+    grid.append(optionElement);
+  }
+
+  syncDisabled();
+  return [createRow(createDiv("ui-element", labelText)), grid];
 }
 
 class Tab {

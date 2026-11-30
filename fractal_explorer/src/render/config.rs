@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use super::pass::PassMask;
 use crate::fractals::Fractal;
 use crate::palette::Palette;
 
@@ -19,6 +20,7 @@ pub struct RenderConfig {
   pub fractal: Fractal,
   pub max_iterations: u32,
   pub strategy: RenderStrategy,
+  pub passes: PassMask,
   pub palette: Arc<Palette>,
   max_threads: usize,
   thread_count: usize,
@@ -32,6 +34,7 @@ impl RenderConfig {
       fractal: Fractal::Mandelbrot,
       max_iterations: DEFAULT_MAX_ITERATIONS,
       strategy: RenderStrategy::default(),
+      passes: PassMask::DEFAULT,
       palette: Arc::new(Palette::default()),
       max_threads,
       thread_count,
@@ -70,6 +73,7 @@ mod tests {
     assert_eq!(eight_config.thread_count(), 6);
     assert_eq!(eight_config.max_iterations, DEFAULT_MAX_ITERATIONS);
     assert_eq!(eight_config.strategy, RenderStrategy::FloodFillBreadthFirst);
+    assert_eq!(eight_config.passes, PassMask::DEFAULT);
     assert_eq!(eight_config.fractal, Fractal::Mandelbrot);
     assert_eq!(eight_config.palette.steps(), Palette::default().steps());
   }

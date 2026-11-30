@@ -1,8 +1,13 @@
-import { type ThreadConfig, type WorkerMessage } from "../api.ts";
+import { type ServerInit, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Message from "../message.types.ts";
 import * as Strategy from "../strategy.types.ts";
-import { createLogSliderSettingRows, createSelectSettingRows, createSliderSettingRows } from "./ui.utils.ts";
+import {
+  createCheckboxMaskSettingRows,
+  createLogSliderSettingRows,
+  createSelectSettingRows,
+  createSliderSettingRows,
+} from "./ui.utils.ts";
 
 const LABEL_FLOOD_FILL_BREADTH_FIRST = "Flood Fill (Breadth-First)";
 const LABEL_FLOOD_FILL_DEPTH_FIRST = "Flood Fill (Depth-First)";
@@ -18,23 +23,35 @@ const STRATEGY_OPTIONS: [Strategy.RenderStrategyType, string][] = [
   [Strategy.SCANLINE, LABEL_SCANLINE],
 ];
 
-export function mountRenderSettings(
-  worker: Worker,
-  initialMaxIterations: number,
-  initialStrategy: Strategy.RenderStrategyType,
-  threads: ThreadConfig,
-): void {
+const PASS_OPTIONS: readonly (readonly [number, string])[] = [
+  [0, "1/4096"],
+  [1, "1/256"],
+  [2, "1/64"],
+  [3, "1/16"],
+  [4, "1/4"],
+  [5, "1x"],
+  [6, "4x"],
+  [7, "16x"],
+  [8, "64x"],
+  [9, "256x"],
+  [10, "1024x"],
+  [11, "4096x"],
+];
+
+export function mountRenderSettings(worker: Worker, init: ServerInit): void {
   const renderSettings = document.querySelector<HTMLFieldSetElement>("#render-settings");
   assert(renderSettings, "Required render settings element not found in the DOM");
 
-  let maxIterations = initialMaxIterations;
-  let strategy = initialStrategy;
+  let maxIterations = init.maxIterations;
+  let strategy = init.strategy;
+  let passMask = init.passMask;
 
   const sendRenderSettings = (): void => {
     const message: WorkerMessage = {
       type: Message.RENDER_SETTINGS,
       maxIterations,
       strategy,
+      passMask,
     };
     worker.postMessage(message);
   };
@@ -53,13 +70,22 @@ export function mountRenderSettings(
       sendRenderSettings();
     },
   );
-  const threadRows = createSliderSettingRows("Threads:", [1, threads.maxThreads, 1], threads.threadCount, threadCount => {
-    const message: WorkerMessage = {
-      type: Message.THREAD_SETTINGS,
-      threadCount,
-    };
-    worker.postMessage(message);
+  const passRows = createCheckboxMaskSettingRows("Sampling:", PASS_OPTIONS, passMask, nextPassMask => {
+    passMask = nextPassMask;
+    sendRenderSettings();
   });
+  const threadRows = createSliderSettingRows(
+    "Threads:",
+    [1, init.threads.maxThreads, 1],
+    init.threads.threadCount,
+    threadCount => {
+      const message: WorkerMessage = {
+        type: Message.THREAD_SETTINGS,
+        threadCount,
+      };
+      worker.postMessage(message);
+    },
+  );
 
-  renderSettings.append(...strategyRows, ...maxIterationsRows, ...threadRows);
+  renderSettings.append(...strategyRows, ...maxIterationsRows, ...passRows, ...threadRows);
 }

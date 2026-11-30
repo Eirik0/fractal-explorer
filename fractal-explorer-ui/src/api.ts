@@ -33,6 +33,7 @@ export interface RenderSettings {
   readonly type: typeof Message.RENDER_SETTINGS;
   readonly maxIterations: number;
   readonly strategy: Strategy.RenderStrategyType;
+  readonly passMask: number;
 }
 
 export interface ColorStep {
@@ -99,6 +100,7 @@ export interface ServerInit {
   readonly fractal: FractalDescriptor;
   readonly maxIterations: number;
   readonly strategy: Strategy.RenderStrategyType;
+  readonly passMask: number;
   readonly palette: readonly ColorStep[];
 }
 
