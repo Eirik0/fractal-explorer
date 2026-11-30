@@ -1,23 +1,25 @@
 ---
 name: review-loop
 description: >-
-  Runs fresh-context parallel adversarial code review via run_workflow targeting concurrency/lifecycle races, Law 2
-  simplifications, SLAP/granularity, layering, idioms, comment hygiene, and UX. Use for per-commit (1-round) and end-of-branch
-  holistic (up to 2-round) reviews after make check on risky domains or >= 4 source-code files.
+  Runs dynamic path-routed parallel adversarial code review via run_workflow using 2 universal lenses plus up to 4 domain
+  specialists (Systems/Math, UI/Layout/CSS, CI/Build/Tooling, Linters/Agentic Meta). Use for per-commit (1-round) and
+  end-of-branch holistic (up to 2-round) reviews after make check on risky domains or >= 4 source-code files.
 ---
 
 # Adversarial Review Loop
 
-This skill runs three isolated, read-only `research` reviewers in parallel via `run_workflow` (each receiving only its assigned
-lens—plus any path-triggered `## Addendum`—from `checklist.md`), fusing cross-lens duplicates by spatial/symbol overlap and
-shared defect tokens. Pair with `.agents/skills/git-workflow/SKILL.md` for branching, commit seams, and fixup sealing.
+This skill runs isolated, read-only `research` reviewers in parallel via `run_workflow`. `rubric.py` dynamically selects **2
+universal lenses** (`simplification-architecture` and `idioms-tests-docs`) plus **only the path-matched domain specialists**
+(`systems-concurrency-math`, `ui-layout-css-a11y`, `ci-build-tooling`, `linters-agentic-meta`), scoping each reviewer's file
+list to its relevant neighborhood and fusing cross-lens duplicates deterministically. Pair with
+`.agents/skills/git-workflow/SKILL.md` for branching, commit seams, and fixup sealing.
 
 ## Review Trigger
 
-- **Required** after `make fix` and `make check` on commits touching concurrency, numerical/perturbation/VM, wire-protocol,
+- **Required** after `make fix` and `make check` on commits touching concurrency, numerical/math, wire-protocol, CI/tooling,
   custom-linter, or `>= 4` source-code files, and whenever the user explicitly asks for a code review.
-- **Optional (skip per-step LLM review)** on localized `<= 3`-file edits and pure docs, config, or `Makefile` commits once
-  `make fix` and `make check` pass cleanly (on multi-commit branches, the holistic review still audits the full branch).
+- **Optional (skip per-step LLM review)** on localized `<= 3`-file edits and pure docs/config commits once `make fix` and
+  `make check` pass cleanly (on multi-commit branches, the holistic review still audits the full branch).
 
 ## Workflow Invocation & Triage
 
@@ -33,10 +35,13 @@ Invoke `run_workflow` only after `make fix` and `make check` pass:
       `## Branch Commit Chain` when `>= 2` commits exist (used for whole-branch holistic convergence reviews, isolating
       upstream `origin/main` commits while seeing uncommitted Holistic Round 1 fixes).
     - `"<A>..<B>"` / `"<A>...<B>"`: explicit committed range when auditing historical commits.
-  - `"scope_note"`: 1–3 sentences stating **only** explicit user-approved product/UX choices and non-goals (never narrate your
-    own implementation mechanics).
+  - `"user_goal"`: 1–2 sentences stating **strictly** the user's desired product/UX outcome (never list or defend your own
+    chosen implementation mechanics, hooks, scripts, or abstractions—reviewers are explicitly empowered to challenge
+    over-engineered mechanics as `needs_decision`).
   - `"prior_fixes"` _(Round 2 only)_: 1–3 sentences summarizing Round 1 fixes applied so Round 2 verifies convergence without
     ratcheting complexity.
+  - `"focus_files"` _(Round 2 optional)_: list of repo-relative file paths edited by Round 1 fixes so Round 2 re-runs only the
+    universal lenses plus specialists matching Round 1's edits rather than unrelated domains.
   - `"model"` _(optional)_: `"inherit"` (default), `"flash_lite"`, `"flash"`, or `"pro"`—override only when requested.
 
 ### Triage Rules
@@ -44,7 +49,8 @@ Invoke `run_workflow` only after `make fix` and `make check` pass:
 - **Core Engineering Axiom check:** Verify every `auto_fix` item's `reachability` trace (`file`, `line_start..line_end`,
   `symbol`, `reviewers`) before applying it—discard findings that guard unreachable states or duplicate upstream UI checks.
 - **`needs_decision` handling:** Apply valid independent `auto_fix` items first, then ask genuine `needs_decision` trade-offs
-  via `ask_question` with `(Recommended) <recommendation>` first followed by `alternatives`.
+  (including Law 2 over-engineering challenges) via `ask_question` with `(Recommended) <recommendation>` first followed by
+  `alternatives`.
 - **Trivial-fix Round 2 skip:** Skip Round 2 whenever Round 1 only touched tests, comments, `#[derive]` lists, visibility
   modifiers, docs, help text, or localized CSS tweaks.
 
@@ -56,8 +62,8 @@ Invoke `run_workflow` only after `make fix` and `make check` pass:
 2. Run **Round 1** (`base="HEAD"`). If `clean`, `git commit` and finish (`1` round total—do **not** run a separate branch
    review).
 3. Apply valid fixes / `ask_question` answers and pass `make fix` and `make check`. If edits were non-trivial production logic,
-   control flow, concurrency, wire contracts, or module boundaries, run **Round 2** (`base="HEAD"`, `prior_fixes`), apply any
-   final valid `auto_fix`, and re-run `make fix` and `make check`. Seal with `git commit`.
+   control flow, concurrency, wire contracts, CI, or module boundaries, run **Round 2** (`base="HEAD"`, `prior_fixes`,
+   `focus_files`), apply any final valid `auto_fix`, and re-run `make fix` and `make check`. Seal with `git commit`.
 
 ### Multi-Commit Branch (`>= 2` Commits — 1 Round/Step + Max 2 Rounds Holistic)
 
@@ -69,8 +75,9 @@ Invoke `run_workflow` only after `make fix` and `make check` pass:
    - Once all planned commits are committed locally, run **Holistic Round 1** (`base="origin/main..."`).
    - If `clean`: **stop immediately**—the branch has converged (`0` amendments needed).
    - Otherwise, apply valid fixes in the working tree and pass `make fix` and `make check`. Run **Holistic Round 2**
-     (`base="origin/main..."`, `prior_fixes`) only if Round 1 modified non-trivial production code (skip on test/comment/doc/
-     help-only fixes). Fold fixes into their owning local commits per `.agents/skills/git-workflow/SKILL.md`.
+     (`base="origin/main..."`, `prior_fixes`, `focus_files`) only if Round 1 modified non-trivial production/CI/tooling code
+     (skip on test/comment/doc/help-only fixes). Fold fixes into their owning local commits per
+     `.agents/skills/git-workflow/SKILL.md`.
 
 ## Package Structure & Progressive References
 

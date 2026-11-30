@@ -11,9 +11,9 @@ from review_loop.rubric import LensSpec
 
 
 LENSES = [
-  LensSpec(1, "Lens 1: Systems", "Focus 1", "Rubric 1"),
-  LensSpec(2, "Lens 2: Simplification", "Focus 2", "Rubric 2"),
-  LensSpec(3, "Lens 3: Idioms", "Focus 3", "Rubric 3"),
+  LensSpec("systems-concurrency-math", "Lens [systems-concurrency-math]: Systems", "Focus 1", "Rubric 1"),
+  LensSpec("simplification-architecture", "Lens [simplification-architecture]: Simplification", "Focus 2", "Rubric 2"),
+  LensSpec("idioms-tests-docs", "Lens [idioms-tests-docs]: Idioms", "Focus 3", "Rubric 3"),
 ]
 
 
@@ -62,7 +62,13 @@ class TestDeduplicate(unittest.TestCase):
     self.assertEqual(len(needs_decision), 1)
     merged = needs_decision[0]
     self.assertEqual(merged["severity"], "high")
-    self.assertEqual(merged["reviewers"], ["Lens 1: Systems", "Lens 2: Simplification"])
+    self.assertEqual(
+      merged["reviewers"],
+      [
+        "Lens [systems-concurrency-math]: Systems",
+        "Lens [simplification-architecture]: Simplification",
+      ],
+    )
     self.assertEqual(merged["line_start"], 212)
     self.assertEqual(merged["line_end"], 228)
     self.assertIn("ViewportState", str(merged["recommendation"]))

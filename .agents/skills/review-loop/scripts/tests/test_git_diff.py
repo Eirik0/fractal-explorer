@@ -1,44 +1,25 @@
 """Tests for git diff collection, NUL status parsing, and inline budget packing."""
 
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
 from review_loop.git_diff import MAX_INLINE_DIFF_CHARS, collect_changes, resolve_base
-
-
-def _git(repo: Path, *args: str) -> None:
-  subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)  # noqa: S603, S607
-
-
-def _git_init(repo: Path) -> None:
-  subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)  # noqa: S603, S607
-  _git(repo, "config", "user.email", "test@example.com")
-  _git(repo, "config", "user.name", "Test")
-
-
-def _git_commit_all(repo: Path, message: str) -> None:
-  _git(repo, "add", "-A")
-  _git(repo, "commit", "--no-gpg-sign", "-m", message)
+from tests.git_helpers import git_commit_all, run_git_cmd, temp_git_repo
 
 
 class TestGitDiff(unittest.TestCase):
   def test_collect_changes_handles_renames_spaces_suffix_collision_and_untracked(self) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-      repo = Path(tmp)
-      _git_init(repo)
-      _git(repo, "config", "diff.mnemonicPrefix", "true")
+    with temp_git_repo() as repo:
+      run_git_cmd(repo, "config", "diff.mnemonicPrefix", "true")
 
       original = "pub fn alpha() -> u32 {\n  let x = 10;\n  let y = 20;\n  let z = 30;\n  x + y + z\n}\n"
       updated = "pub fn alpha() -> u32 {\n  let x = 10;\n  let y = 20;\n  let z = 31;\n  x + y + z\n}\n"
       (repo / "old name.rs").write_bytes(original.encode("utf-8"))
       (repo / "name.rs").write_text("pub fn root_name() {}\n", encoding="utf-8")
       (repo / "Cargo.lock").write_bytes(b"lock-v1\n")
-      _git_commit_all(repo, "initial")
+      git_commit_all(repo, "initial")
 
       (repo / "new b").mkdir()
-      _git(repo, "mv", "old name.rs", "new b/name.rs")
+      run_git_cmd(repo, "mv", "old name.rs", "new b/name.rs")
       (repo / "new b/name.rs").write_bytes(updated.encode("utf-8"))
       (repo / "name.rs").write_text("pub fn root_name() { let _ = 1; }\n", encoding="utf-8")
       (repo / "Cargo.lock").write_bytes(b"lock-v2\n")
@@ -58,25 +39,23 @@ class TestGitDiff(unittest.TestCase):
       self.assertTrue(any("renamed from old name.rs" in label for label in bundle.file_labels))
 
   def test_merge_base_worktree_mode_isolates_upstream_bumps_and_includes_dirty_fixes(self) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-      repo = Path(tmp)
-      _git_init(repo)
+    with temp_git_repo() as repo:
       (repo / "Cargo.toml").write_text('[package]\nversion = "0.1.0"\n', encoding="utf-8")
       (repo / "lib.rs").write_text("pub fn v0() {}\n", encoding="utf-8")
-      _git_commit_all(repo, "Initial main")
+      git_commit_all(repo, "Initial main")
 
-      _git(repo, "switch", "-c", "add-feature")
+      run_git_cmd(repo, "switch", "-c", "add-feature")
       (repo / "lib.rs").write_text("pub fn step1() {}\n", encoding="utf-8")
-      _git_commit_all(repo, "Add step one")
+      git_commit_all(repo, "Add step one")
       (repo / "step2.rs").write_text("pub fn step2() {}\n", encoding="utf-8")
-      _git_commit_all(repo, "Add step two")
+      git_commit_all(repo, "Add step two")
 
-      _git(repo, "switch", "main")
+      run_git_cmd(repo, "switch", "main")
       (repo / "Cargo.toml").write_text('[package]\nversion = "0.2.0"\n', encoding="utf-8")
       (repo / "upstream.rs").write_text("pub fn upstream_only() {}\n", encoding="utf-8")
-      _git_commit_all(repo, "Bump version to 0.2.0 in CI")
+      git_commit_all(repo, "Bump version to 0.2.0 in CI")
 
-      _git(repo, "switch", "add-feature")
+      run_git_cmd(repo, "switch", "add-feature")
       (repo / "lib.rs").write_text("pub fn step1_refined() {}\n", encoding="utf-8")
       (repo / "round1_test.rs").write_text("pub fn added_in_round1() {}\n", encoding="utf-8")
 
@@ -105,11 +84,9 @@ class TestGitDiff(unittest.TestCase):
       self.assertTrue(tip_commit.commit_subjects[0].endswith("Add step two"))
 
   def test_resolve_base_rejects_flag_injection_degenerate_ranges_and_unknown_revs(self) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-      repo = Path(tmp)
-      _git_init(repo)
+    with temp_git_repo() as repo:
       (repo / "seed.txt").write_text("ok\n", encoding="utf-8")
-      _git_commit_all(repo, "seed")
+      git_commit_all(repo, "seed")
 
       for invalid in ("", "--output=evil", "HEAD~99", "..", "...", "..HEAD", "HEAD..", "HEAD..HEAD..HEAD"):
         with self.assertRaises(ValueError):

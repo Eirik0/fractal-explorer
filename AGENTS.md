@@ -98,8 +98,8 @@ Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExi
 - **Checks & builds:** Run `make fix`, then `make check` before every commit (use targeted `make check-*` targets in the inner
   loop; keep `.github/ci.toml` `paths` synced). Use `make build-server-dev` / `make build-server-release` (`make check-embed`
   if `fractal_explorer.exe` is locked); never expect `make run-server-*` to exit synchronously.
-- **Two-tier review gate (`.agents/skills/review-loop/`):** Required after `make check` on concurrency, numerical/VM,
-  wire-protocol, custom-linter, or `>= 4` source-code files (and review requests); smaller or pure docs/config/`Makefile`
+- **Two-tier review gate (`.agents/skills/review-loop/`):** Required after `make check` on concurrency, numerical/math,
+  wire-protocol, CI/tooling, custom-linter, or `>= 4` source-code files (and review requests); smaller or pure docs/config
   commits may commit on `make check`. Single-commit branches run `<= 2` rounds (`base="HEAD"`); multi-commit branches run `1`
   round (`base="HEAD"`) per triggered commit, then holistic convergence (`base="origin/main..."`, `<= 2` rounds, skipping Round
   2 on clean or test/doc/help-only fixes) and fold fixes into owning local commits. Verify `reachability` against the Core
