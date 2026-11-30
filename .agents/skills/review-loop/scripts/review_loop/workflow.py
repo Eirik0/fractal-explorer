@@ -4,7 +4,7 @@ import json
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TypeAlias, cast
+from typing import cast
 
 from review_loop.deduplicate import FINDING_SCHEMA, aggregate_findings
 from review_loop.git_diff import DEFAULT_REPO_ROOT, collect_changes, run_git
@@ -14,10 +14,10 @@ from review_loop.static_checks import check_static_invariants
 
 VALID_MODELS = frozenset({"inherit", "flash_lite", "flash", "pro"})
 
-_LogFn: TypeAlias = Callable[..., None]
-_PhaseFn: TypeAlias = Callable[[str], None]
-_AgentFn: TypeAlias = Callable[..., Awaitable[Mapping[str, object]]]
-_ParallelFn: TypeAlias = Callable[
+type _LogFn = Callable[..., None]
+type _PhaseFn = Callable[[str], None]
+type _AgentFn = Callable[..., Awaitable[Mapping[str, object]]]
+type _ParallelFn = Callable[
   [Sequence[LensSpec], Callable[[LensSpec], Awaitable[Mapping[str, object]]]],
   Awaitable[list[Mapping[str, object]]],
 ]

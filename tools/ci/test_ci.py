@@ -282,21 +282,7 @@ run = ["echo a"]
     self.assertIn('colon: "Check lint: oxlint"', dumped)
     self.assertIn('  - { label: "a, b", os: ubuntu-latest }', dumped)
 
-  def test_glob_compiler_and_change_detection_modes(self) -> None:
-    ts_rx = detect.compile_glob("**/*.ts")
-    self.assertIsNotNone(ts_rx.match("vite.config.ts"))
-    self.assertIsNotNone(ts_rx.match("fractal-explorer-ui/src/api.ts"))
-    self.assertIsNone(ts_rx.match("fractal-explorer-ui/src/api.tsx"))
-
-    linters_rx = detect.compile_glob("tools/linters/**/*.ts")
-    self.assertIsNotNone(linters_rx.match("tools/linters/index.ts"))
-    self.assertIsNotNone(linters_rx.match("tools/linters/oxlint/rule.ts"))
-    self.assertIsNone(linters_rx.match("fractal-explorer-ui/src/api.ts"))
-
-    single_seg_rx = detect.compile_glob("*.json")
-    self.assertIsNotNone(single_seg_rx.match("package.json"))
-    self.assertIsNone(single_seg_rx.match("sub/package.json"))
-
+  def test_change_detection_modes(self) -> None:
     live_cfg = config.load_config()
     push_plan = detect.evaluate_changes(live_cfg, "push", ())
     self.assertTrue(all(item.run for item in push_plan.decisions))

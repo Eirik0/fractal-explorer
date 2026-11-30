@@ -5,7 +5,6 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import TypeAlias
 
 from tools.ci.config import (
   DEFAULT_CONFIG_PATH,
@@ -49,8 +48,8 @@ class FlowMap:
   items: dict[str, str]
 
 
-YamlItem: TypeAlias = str | FlowMap | dict[str, "YamlValue"]
-YamlValue: TypeAlias = str | BlockScalar | list[YamlItem] | dict[str, "YamlValue"]
+type YamlItem = str | FlowMap | dict[str, YamlValue]
+type YamlValue = str | BlockScalar | list[YamlItem] | dict[str, YamlValue]
 
 
 def _format_scalar(value: str, *, in_flow: bool = False) -> str:

@@ -160,7 +160,7 @@ Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExi
 
 ### Python, TOML, & Markdown
 
-- **Python (`.ruff.toml`, `pyrightconfig.json`, `.agents/pyrightconfig.json`):** Python 3.11+ standard-library-only,
+- **Python (`.ruff.toml`, `pyrightconfig.json`, `.agents/pyrightconfig.json`):** Python 3.15+ standard-library-only,
   `basedpyright` `strict`, docstrings on public items (`D`), full type annotations (`ANN`), `logging`/`sys.stdout.write` over
   `print()` (`T20`), and `pathlib` over `os.path` (`PTH`).
 - **TOML & Markdown (`.tombi.toml`, `.rumdl.toml`):** Schema-validated TOML (`tombi`); single `#` heading (`MD041`), explicit

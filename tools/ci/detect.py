@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from tools.ci.config import DEFAULT_CONFIG_PATH, REPO_ROOT, CiConfig, JobSpec, load_config
 
@@ -32,37 +32,13 @@ class DetectionPlan:
   decisions: tuple[JobDecision, ...]
 
 
-def compile_glob(pattern: str) -> re.Pattern[str]:
-  """Compile a POSIX-style repository glob pattern into an anchored regular expression."""
-  parts: list[str] = ["^"]
-  index = 0
-  length = len(pattern)
-  while index < length:
-    if pattern.startswith("**/", index):
-      parts.append("(?:.+/)?")
-      index += 3
-    elif pattern.startswith("/**", index) and index + 3 == length:
-      parts.append("(?:/.*)")
-      index += 3
-    elif pattern.startswith("**", index):
-      parts.append(".*")
-      index += 2
-    elif pattern[index] == "*":
-      parts.append("[^/]*")
-      index += 1
-    elif pattern[index] == "?":
-      parts.append("[^/]")
-      index += 1
-    else:
-      parts.append(re.escape(pattern[index]))
-      index += 1
-  parts.append("$")
-  return re.compile("".join(parts))
-
-
 def _match_files(patterns: tuple[str, ...], changed_files: tuple[str, ...]) -> tuple[str, ...]:
-  compiled = tuple(compile_glob(pat) for pat in patterns)
-  return tuple(path for path in changed_files if any(rx.match(path) for rx in compiled))
+  matched: list[str] = []
+  for path in changed_files:
+    posix = PurePosixPath(path)
+    if any(posix.full_match(pat) for pat in patterns):
+      matched.append(path)
+  return tuple(matched)
 
 
 def evaluate_changes(

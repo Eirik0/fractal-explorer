@@ -18,7 +18,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   NODE_VERSION: "26"
-  PYTHON_VERSION: "3.11"
+  PYTHON_VERSION: "3.15"
 
 jobs:
   # Determine which jobs need to run and verify ci.yaml matches ci.toml
