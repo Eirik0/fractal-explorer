@@ -40,10 +40,10 @@ jobs:
       check-lint-toml: ${{ steps.detect.outputs.check-lint-toml }}
       check-types-python: ${{ steps.detect.outputs.check-types-python }}
       check-types-ts: ${{ steps.detect.outputs.check-types-ts }}
-      run-tests-linters: ${{ steps.detect.outputs.run-tests-linters }}
-      run-tests-python: ${{ steps.detect.outputs.run-tests-python }}
-      run-tests-ui: ${{ steps.detect.outputs.run-tests-ui }}
-      run-tests-rust: ${{ steps.detect.outputs.run-tests-rust }}
+      check-tests-linters: ${{ steps.detect.outputs.check-tests-linters }}
+      check-tests-python: ${{ steps.detect.outputs.check-tests-python }}
+      check-tests-rust: ${{ steps.detect.outputs.check-tests-rust }}
+      check-tests-ui: ${{ steps.detect.outputs.check-tests-ui }}
       build-release: ${{ steps.detect.outputs.build-release }}
     steps:
       - name: 🛒 Checkout repo
@@ -318,7 +318,7 @@ jobs:
         uses: ./.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: 🗿 Perform static type checking (basedpyright)
+      - name: 🗿 Check types (basedpyright)
         run: |
           basedpyright --verbose
           basedpyright -p .agents --verbose
@@ -341,12 +341,12 @@ jobs:
         uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: 🗿 Perform static type checking (tsc)
+      - name: 🗿 Check types (tsc)
         run: |
           npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json --verbose
 
-  run-tests-linters:
-    name: 🧪 run-tests-linters / ${{ matrix.name }}
+  check-tests-linters:
+    name: 🧪 check-tests-linters / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     needs:
       - determine-which-jobs
@@ -354,7 +354,7 @@ jobs:
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.run-tests-linters == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-linters == 'true' &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
     strategy:
       matrix:
@@ -373,8 +373,8 @@ jobs:
         run: |
           node --test "tools/linters/**/*.test.ts"
 
-  run-tests-python:
-    name: 🐍 run-tests-python / ${{ matrix.name }}
+  check-tests-python:
+    name: 🐍 check-tests-python / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     needs:
       - determine-which-jobs
@@ -382,7 +382,7 @@ jobs:
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.run-tests-python == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-python == 'true' &&
       (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
     strategy:
       matrix:
@@ -404,8 +404,34 @@ jobs:
           python -m unittest discover -s tools/launcher -t . -p "test_*.py" -v
           python -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
 
-  run-tests-ui:
-    name: 🧪 run-tests-ui / ${{ matrix.name }}
+  check-tests-rust:
+    name: 🦀 check-tests-rust / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    needs:
+      - determine-which-jobs
+      - check-lint-rust
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
+      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+    strategy:
+      matrix:
+        include:
+          - { name: 🐧 ubuntu, os: ubuntu-latest }
+          - { name: 🖼️ windows, os: windows-latest }
+          - { name: 🍏 macos, os: macos-latest }
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@v7
+      - name: 🦀 Set up Rust stable
+        uses: ./.github/actions/setup-rust
+      - name: ⚗️ Run Rust unit tests
+        run: |
+          cargo test
+
+  check-tests-ui:
+    name: 🧪 check-tests-ui / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     needs:
       - determine-which-jobs
@@ -413,7 +439,7 @@ jobs:
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.run-tests-ui == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
     strategy:
       matrix:
@@ -431,32 +457,6 @@ jobs:
       - name: ⚗️ Run UI unit tests
         run: |
           node --test "fractal-explorer-ui/**/*.test.ts"
-
-  run-tests-rust:
-    name: 🦀 run-tests-rust / ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    needs:
-      - determine-which-jobs
-      - check-lint-rust
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.run-tests-rust == 'true' &&
-      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
-    strategy:
-      matrix:
-        include:
-          - { name: 🐧 ubuntu, os: ubuntu-latest }
-          - { name: 🖼️ windows, os: windows-latest }
-          - { name: 🍏 macos, os: macos-latest }
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
-      - name: 🦀 Set up Rust stable
-        uses: ./.github/actions/setup-rust
-      - name: ⚗️ Run Rust unit tests
-        run: |
-          cargo test
 
   build-release:
     name: 📦 build-release / 🐧 ubuntu
@@ -513,10 +513,10 @@ jobs:
       - check-lint-toml
       - check-types-python
       - check-types-ts
-      - run-tests-linters
-      - run-tests-python
-      - run-tests-ui
-      - run-tests-rust
+      - check-tests-linters
+      - check-tests-python
+      - check-tests-rust
+      - check-tests-ui
       - build-release
     if: always()
     steps:

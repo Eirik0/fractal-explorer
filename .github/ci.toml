@@ -58,7 +58,7 @@ rust = [
   "Cargo.toml",
   "fractal_explorer/Cargo.toml",
 ]
-ts_configs = [
+ts-configs = [
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
   "tools/linters/tsconfig.json",
@@ -198,7 +198,7 @@ paths = [
   ".gitignore",
   ".oxlintrc.json",
   "@node",
-  "@ts_configs",
+  "@ts-configs",
 ]
 step_name = "✨ Check lint (oxlint)"
 run = ["npx oxlint ."]
@@ -275,7 +275,7 @@ paths = [
   "**/pyrightconfig.json",
   "@python",
 ]
-step_name = "🗿 Perform static type checking (basedpyright)"
+step_name = "🗿 Check types (basedpyright)"
 run = [
   "basedpyright --verbose",
   "basedpyright -p .agents --verbose",
@@ -289,9 +289,9 @@ needs = ["check-lint-ts"]
 paths = [
   "**/*.ts",
   "@node",
-  "@ts_configs",
+  "@ts-configs",
 ]
-step_name = "🗿 Perform static type checking (tsc)"
+step_name = "🗿 Check types (tsc)"
 run = [
   "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json --verbose",
 ]
@@ -299,7 +299,7 @@ run = [
 # --- Cross-OS Unit Tests & Embedded Release Build ---
 
 [[jobs]]
-id = "run-tests-linters"
+id = "check-tests-linters"
 emoji = "🧪"
 toolchains = ["node"]
 needs = ["check-types-ts"]
@@ -315,7 +315,7 @@ step_name = "⚗️ Run custom linter unit tests"
 run = ['node --test "tools/linters/**/*.test.ts"']
 
 [[jobs]]
-id = "run-tests-python"
+id = "check-tests-python"
 emoji = "🐍"
 toolchains = ["python-base"]
 needs = ["check-types-python"]
@@ -335,7 +335,21 @@ run = [
 ]
 
 [[jobs]]
-id = "run-tests-ui"
+id = "check-tests-rust"
+emoji = "🦀"
+toolchains = ["rust"]
+needs = ["check-lint-rust"]
+os_matrix = true
+paths = [
+  "fractal_explorer/**",
+  ".gitattributes",
+  "@rust",
+]
+step_name = "⚗️ Run Rust unit tests"
+run = ["cargo test"]
+
+[[jobs]]
+id = "check-tests-ui"
 emoji = "🧪"
 toolchains = ["node"]
 needs = ["check-types-ts"]
@@ -350,20 +364,6 @@ paths = [
 ]
 step_name = "⚗️ Run UI unit tests"
 run = ['node --test "fractal-explorer-ui/**/*.test.ts"']
-
-[[jobs]]
-id = "run-tests-rust"
-emoji = "🦀"
-toolchains = ["rust"]
-needs = ["check-lint-rust"]
-os_matrix = true
-paths = [
-  "fractal_explorer/**",
-  ".gitattributes",
-  "@rust",
-]
-step_name = "⚗️ Run Rust unit tests"
-run = ["cargo test"]
 
 [[jobs]]
 id = "build-release"

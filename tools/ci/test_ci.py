@@ -12,25 +12,7 @@ from unittest.mock import patch
 from tools.ci import agents_md, config, detect, gate, generator
 
 
-JOB_TO_MAKEFILE_TARGETS: dict[str, tuple[str, ...]] = {
-  "check-spelling": ("check-spelling",),
-  "check-format-oxfmt": ("check-format-oxfmt",),
-  "check-format-python": ("check-format-python",),
-  "check-format-rust": ("check-format-rust",),
-  "check-format-toml": ("check-format-toml",),
-  "check-lint-css": ("check-lint-css",),
-  "check-lint-html": ("check-lint-html",),
-  "check-lint-ts": ("check-lint-ts",),
-  "check-lint-markdown": ("check-lint-markdown",),
-  "check-lint-python": ("check-lint-python",),
-  "check-lint-rust": ("check-lint-rust",),
-  "check-lint-toml": ("check-lint-toml",),
-  "check-types-python": ("check-types-python",),
-  "check-types-ts": ("check-types-ts",),
-  "run-tests-linters": ("check-test-linters",),
-  "run-tests-python": ("check-test-python",),
-  "run-tests-ui": ("check-test-ui",),
-  "run-tests-rust": ("check-test-rs",),
+COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
   "build-release": ("build-ui", "check-embed", "build-server-release"),
 }
 
@@ -109,7 +91,6 @@ os = "ubuntu-latest"
 class TestCiPackage(unittest.TestCase):
   def test_live_ci_config_workflow_sync_and_makefile_command_parity(self) -> None:
     live_cfg = config.load_config()
-    self.assertEqual({job.id for job in live_cfg.jobs}, set(JOB_TO_MAKEFILE_TARGETS))
     self.assertIsNone(generator.check_or_write_workflow(check_only=True))
     self.assertIsNone(agents_md.check_agents_md())
 
@@ -120,7 +101,8 @@ class TestCiPackage(unittest.TestCase):
 
     makefile_recipes = _parse_makefile_recipes((config.REPO_ROOT / "Makefile").read_text(encoding="utf-8"))
     for job in live_cfg.jobs:
-      expected_run = tuple(cmd for target in JOB_TO_MAKEFILE_TARGETS[job.id] for cmd in makefile_recipes[target])
+      targets = COMPOSITE_JOB_TARGETS.get(job.id, (job.id,))
+      expected_run = tuple(cmd for target in targets for cmd in makefile_recipes[target])
       self.assertEqual(job.run, expected_run, f"Makefile command drift for CI job '{job.id}'")
 
   def test_config_rejects_cycles_unknown_deps_unused_items_and_missing_paths(self) -> None:
@@ -294,7 +276,7 @@ run = ["echo a"]
     scheduled = {item.job.id for item in rust_only_plan.decisions if item.run}
     self.assertEqual(
       scheduled,
-      {"check-spelling", "check-format-rust", "check-lint-rust", "run-tests-rust", "build-release"},
+      {"check-spelling", "check-format-rust", "check-lint-rust", "check-tests-rust", "build-release"},
     )
     summary = detect.render_detection_summary(rust_only_plan)
     self.assertIn("**5 / 19**", summary)

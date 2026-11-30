@@ -79,7 +79,7 @@ OXFMT := $(NPX) oxfmt
 OXLINT := $(NPX) oxlint
 STYLELINT := $(NPX) stylelint
 CLIPPY := $(CARGO) clippy
-RUST_FMT := $(CARGO) +nightly fmt
+RUST_FORMAT := $(CARGO) +nightly fmt
 BASEDPYRIGHT := $(VENV_BIN_DIR)/basedpyright$(EXE_EXT)
 RUFF := $(VENV_BIN_DIR)/ruff$(EXE_EXT)
 RUFF_FORMAT := $(RUFF) format
@@ -87,7 +87,7 @@ RUFF_CHECK := $(RUFF) check
 RUMDL := $(VENV_BIN_DIR)/rumdl$(EXE_EXT)
 RUMDL_CHECK := $(RUMDL) check
 TOMBI := $(VENV_BIN_DIR)/tombi$(EXE_EXT)
-TOMBI_FMT := $(TOMBI) format
+TOMBI_FORMAT := $(TOMBI) format
 TOMBI_LINT := $(TOMBI) lint
 
 VERBOSE_FLAG := --verbose
@@ -195,7 +195,7 @@ $(VENV_PYTHON):
 	check-format \
 	check-types \
 	check-lint \
-	check-test \
+	check-tests \
 	fix \
 	fix-ci \
 	fix-format \
@@ -222,12 +222,12 @@ $(VENV_PYTHON):
 	check-lint-rust \
 	fix-lint-rust \
 	check-lint-toml \
-	check-test-linters \
-	check-test-python \
-	check-test-rs \
-	check-test-ui \
+	check-tests-linters \
+	check-tests-python \
+	check-tests-rust \
+	check-tests-ui \
 
-check: check-ci check-spelling check-format check-types check-lint check-test check-embed
+check: check-ci check-spelling check-format check-types check-lint check-tests check-embed
 
 check-ci:
 	$(SYSTEM_PYTHON) -m tools.ci.generator --check
@@ -242,7 +242,7 @@ check-types: check-types-python check-types-ts
 
 check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml
 
-check-test: check-test-rs check-test-ui check-test-linters check-test-python
+check-tests: check-tests-linters check-tests-python check-tests-rust check-tests-ui
 
 fix: fix-ci fix-format fix-lint
 
@@ -273,16 +273,16 @@ fix-format-python: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUFF_FORMAT) . $(VERBOSE_FLAG)
 
 check-format-rust:
-	$(RUST_FMT) -- --check $(VERBOSE_FLAG)
+	$(RUST_FORMAT) -- --check $(VERBOSE_FLAG)
 
 fix-format-rust:
-	$(RUST_FMT) -- $(VERBOSE_FLAG)
+	$(RUST_FORMAT) -- $(VERBOSE_FLAG)
 
 check-format-toml: $(VENV_REQUIREMENTS_SENTINEL)
-	$(TOMBI_FMT) --check $(VERBOSE_FLAG)
+	$(TOMBI_FORMAT) --check $(VERBOSE_FLAG)
 
 fix-format-toml: $(VENV_REQUIREMENTS_SENTINEL)
-	$(TOMBI_FMT) $(VERBOSE_FLAG)
+	$(TOMBI_FORMAT) $(VERBOSE_FLAG)
 
 # Types
 
@@ -334,16 +334,16 @@ check-lint-toml: $(VENV_REQUIREMENTS_SENTINEL)
 
 # Tests
 
-check-test-linters: $(NODE_DEPENDENCIES_SENTINEL)
+check-tests-linters: $(NODE_DEPENDENCIES_SENTINEL)
 	$(NODE) --test "$(LINTERS_ROOT_DIR)/**/*.test.ts"
 
-check-test-python:
+check-tests-python:
 	$(SYSTEM_PYTHON) -m unittest discover -s tools/ci -t . -p "test_*.py" -v
 	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -t . -p "test_*.py" -v
 	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
 
-check-test-rs:
+check-tests-rust:
 	$(CARGO_TEST)
 
-check-test-ui: $(NODE_DEPENDENCIES_SENTINEL)
+check-tests-ui: $(NODE_DEPENDENCIES_SENTINEL)
 	$(NODE) --test "$(UI_ROOT_DIR)/**/*.test.ts"

@@ -93,9 +93,9 @@ Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExi
 
 - **Format & full gate (mandatory before finishing):** `make fix`, then `make check` (spelling, formatters, `basedpyright`/
   `tsc`, CSS/HTML/TS/Markdown/Python/Rust/TOML linters, Rust + UI + linter + Python unit tests, and `check-embed`).
-- **Targeted fast checks:** `make check-lint-rust`, `make check-test-rs`, `make check-embed`, `make check-types-ts`,
-  `make check-lint-ts`, `make check-lint-css`, `make check-lint-html`, `make check-test-ui`, `make check-test-linters`,
-  `make check-types-python`, `make check-lint-python`, `make check-test-python`, `make check-ci`, `make check-spelling`,
+- **Targeted fast checks:** `make check-lint-rust`, `make check-tests-rust`, `make check-embed`, `make check-types-ts`,
+  `make check-lint-ts`, `make check-lint-css`, `make check-lint-html`, `make check-tests-ui`, `make check-tests-linters`,
+  `make check-types-python`, `make check-lint-python`, `make check-tests-python`, `make check-ci`, `make check-spelling`,
   `make check-lint-markdown`, `make check-lint-toml`. Keep `.github/ci.toml` `paths` aligned when adding files (`make fix`
   regenerates `.github/workflows/ci.yaml`).
 - **Builds vs. launchers:** Use `make build-server-dev` or `make build-server-release` (`make check-embed` if a running binary

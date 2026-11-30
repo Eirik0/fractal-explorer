@@ -55,6 +55,6 @@ spatial/symbol overlap (`file`, `line_start..line_end`, `symbol`) + shared defec
 ## Package Structure & Progressive References
 
 - Implementation lives under `.agents/skills/review-loop/scripts/review_loop/` (`git_diff.py`, `static_checks.py`, `rubric.py`,
-  `deduplicate.py`, `workflow.py`) with standard-library `unittest` suites under `scripts/tests/` (`make check-test-python`).
+  `deduplicate.py`, `workflow.py`) with standard-library `unittest` suites under `scripts/tests/` (`make check-tests-python`).
 - Reviewer prompts automatically slice [checklist.md](./references/checklist.md) inside Python—do **not** read `checklist.md`
   into the main conversation unless editing the review rubric itself.
