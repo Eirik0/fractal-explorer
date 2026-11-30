@@ -24,7 +24,7 @@
       "languageId": "markdown,plaintext",
       "dictionaries": ["css", "fonts", "html", "npm", "python", "rust", "rust-crates", "typescript"],
       /* cSpell:disable */
-      "words": ["bivariate", "docstrings", "pauldelbrot"]
+      "words": ["autosquash", "bivariate", "docstrings", "pauldelbrot"]
       /* cSpell:enable */
     },
     {

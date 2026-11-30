@@ -87,23 +87,23 @@ four non-negotiable engineering laws:
 
 ---
 
-## Fast Workflow, Review Gate, & Context Discipline
+## Branching, Atomic Commits, Review Gate, & Workflow
 
 Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExitCode -eq 0) { ... }`, never `&&`):
 
-- **Format & full gate (mandatory before finishing):** `make fix`, then `make check` (spelling, formatters, `basedpyright`/
-  `tsc`, CSS/HTML/TS/Markdown/Python/Rust/TOML linters, Rust + UI + linter + Python unit tests, and `check-embed`).
-- **Targeted fast checks:** `make check-lint-rust`, `make check-tests-rust`, `make check-embed`, `make check-types-ts`,
-  `make check-lint-ts`, `make check-lint-css`, `make check-lint-html`, `make check-tests-ui`, `make check-tests-linters`,
-  `make check-types-python`, `make check-lint-python`, `make check-tests-python`, `make check-ci`, `make check-spelling`,
-  `make check-lint-markdown`, `make check-lint-toml`. Keep `.github/ci.toml` `paths` aligned when adding files (`make fix`
-  regenerates `.github/workflows/ci.yaml`).
-- **Builds vs. launchers:** Use `make build-server-dev` or `make build-server-release` (`make check-embed` if a running binary
-  locks `fractal_explorer.exe`). Never run `make run-server-dev` / `make run-server-release` expecting synchronous exit.
-- **Fresh-context review gate (`.agents/skills/review-loop/`):** Required after `make check` on concurrency, numerical/VM,
-  wire-protocol, custom-linter, or `>= 4`-file changes (and explicit user review requests), up to 2 rounds; small `<= 3`-file
-  UI/docs/cleanup edits may finish directly on `make check`. Verify `reachability` on every `auto_fix` finding against the Core
-  Engineering Axiom and present genuine `needs_decision` trade-offs via `ask_question` with `(Recommended)` first.
+- **Branching & atomic commits (`.agents/skills/git-workflow/`):** Never commit on `main`. Sync `main` (`--ff-only` from
+  `origin/main`) and branch fresh before editing code; ask first on dirty trees or unmerged branches. Split multi-step work
+  into `make check`-green commits (no uncalled `dead_code` or half-wired protocol changes), commit verified work before
+  pivoting concerns, never bump `version` fields manually, and push/open PRs only when asked.
+- **Checks & builds:** Run `make fix`, then `make check` before every commit (use targeted `make check-*` targets in the inner
+  loop; keep `.github/ci.toml` `paths` synced). Use `make build-server-dev` / `make build-server-release` (`make check-embed`
+  if `fractal_explorer.exe` is locked); never expect `make run-server-*` to exit synchronously.
+- **Two-tier review gate (`.agents/skills/review-loop/`):** Required after `make check` on concurrency, numerical/VM,
+  wire-protocol, custom-linter, or `>= 4` source-code files (and review requests); smaller or pure docs/config/`Makefile`
+  commits may commit on `make check`. Single-commit branches run `<= 2` rounds (`base="HEAD"`); multi-commit branches run `1`
+  round (`base="HEAD"`) per triggered commit, then holistic convergence (`base="origin/main..."`, `<= 2` rounds, skipping Round
+  2 on clean or test/doc/help-only fixes) and fold fixes into owning local commits. Verify `reachability` against the Core
+  Engineering Axiom and ask `needs_decision` items via `ask_question` with `(Recommended)` first.
 - **Context-window budget:** Offload multi-file audits to `research` subagents or `run_workflow`. Keep `AGENTS.md` strictly LF
   (`\n`, zero `\r`) below `15,000` bytes (`< 22,000` hard cap), pushing domain procedures into `.agents/skills/`.
 
