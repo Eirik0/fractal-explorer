@@ -34,7 +34,7 @@ class FractalClient {
       }
       case Message.INDICATOR_SETTINGS: {
         assert(this.state_, "INDICATOR_SETTINGS called before initialization");
-        this.state_.overlay_.setIndicators_(message.renderIndicator, message.splitIndicator);
+        this.state_.overlay_.setIndicators_(message.renderIndicator, message.splitIndicator, message.completionIndicator);
         this.scheduleFrame_();
         break;
       }
@@ -68,7 +68,7 @@ class FractalClient {
 
     this.state_.buffer_.set(frame.pixels_);
     this.fractalDirty_ = true;
-    this.state_.overlay_.updateTelemetry_(frame.renderId_, frame.cursors_, frame.splits_, globalThis.performance.now());
+    this.state_.overlay_.updateTelemetry_(frame, globalThis.performance.now());
     this.scheduleFrame_();
   };
 

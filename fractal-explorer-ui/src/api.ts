@@ -61,6 +61,7 @@ export interface IndicatorSettings {
   readonly type: typeof Message.INDICATOR_SETTINGS;
   readonly renderIndicator: boolean;
   readonly splitIndicator: boolean;
+  readonly completionIndicator: boolean;
 }
 
 export interface OverlayResize {

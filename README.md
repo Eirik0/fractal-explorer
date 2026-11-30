@@ -47,7 +47,7 @@ make run-server-dev
   - **Render:** Strategy (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, or
     `Scanline`), maximum iterations (`1` to `1,000,000`), per-pass sampling toggles (`1/4096` through `4096x`), and active
     worker thread count.
-  - **Overlay:** Render and work-stealing split indicator toggles.
+  - **Overlay:** Render, work-stealing split, and section completion indicator toggles.
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
 
 ## Make Targets

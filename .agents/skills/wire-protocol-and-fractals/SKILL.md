@@ -45,13 +45,14 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
 ## Modifying the Binary Frame Stream (`server/frame_encoder.rs` <-> `worker/frame.decoder.ts`)
 
 1. **Server packing (`fractal_explorer/src/server/frame_encoder.rs` & `src/render/frame.rs`):**
-   - Pack little-endian `u32` words (`[render_id, width, height, cursor_count, split_count, ...cursors, ...splits, ...pixels]`)
+   - Pack little-endian `u32` words
+     (`[render_id, width, height, cursor_count, split_count, completed_count, ...cursors, ...splits, ...completed, ...pixels]`)
      converting lengths via `u32::try_from(...).expect(...)` and reading pixels via `SafeImage::pixels()`.
    - Update unit tests in `server/frame_encoder.rs`.
 2. **Client unpacking (`fractal-explorer-ui/src/worker/frame.decoder.ts` & `frame.decoder.test.ts`):**
    - Update `FRAME_HEADER_WORDS` / word stride constants and fail-fast `assert(...)` layout invariants in `decodeFrame`
-     (`cursors_` and `splits_` reuse `EMPTY_WORDS` when count is `0` and copy via `.slice(...)` when non-empty; `pixels_` uses
-     zero-copy `.subarray(...)`).
+     (`cursors_`, `splits_`, and `completed_` reuse `EMPTY_WORDS` when count is `0` and copy via `.slice(...)` when non-empty;
+     `pixels_` uses zero-copy `.subarray(...)`).
    - Update `node:test` unit tests in `src/worker/frame.decoder.test.ts` (and `src/worker/overlay.renderer.test.ts` if
      telemetry consumers change).
 

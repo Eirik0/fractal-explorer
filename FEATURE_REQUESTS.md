@@ -51,8 +51,8 @@ custom formula editor to the UI.
     `.tab-content`.
   - Add `cursor: grab` / `cursor: grabbing` visual feedback on `#fractal-canvas` during pointer panning.
 - **Optional client settings persistence:** Persist client-owned General and Overlay tab preferences (theme opacity/colors,
-  HiDPI toggle, and render/split indicator toggles) in `localStorage` so they survive browser reloads just like server-owned
-  settings.
+  HiDPI toggle, and render/split/completion indicator toggles) in `localStorage` so they survive browser reloads just like
+  server-owned settings.
 
 ---
 

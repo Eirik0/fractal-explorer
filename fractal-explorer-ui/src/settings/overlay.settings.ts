@@ -9,12 +9,14 @@ export function mountOverlaySettings(worker: Worker): void {
 
   let renderIndicator = true;
   let splitIndicator = true;
+  let completionIndicator = true;
 
   const sendIndicatorSettings = (): void => {
     const message: WorkerMessage = {
       type: Message.INDICATOR_SETTINGS,
       renderIndicator,
       splitIndicator,
+      completionIndicator,
     };
     worker.postMessage(message);
   };
@@ -29,5 +31,10 @@ export function mountOverlaySettings(worker: Worker): void {
     sendIndicatorSettings();
   });
 
-  overlaySettings.append(renderIndicatorRow, splitIndicatorRow);
+  const completionIndicatorRow = createCheckboxSettingRow("Completion Indicator:", completionIndicator, checked => {
+    completionIndicator = checked;
+    sendIndicatorSettings();
+  });
+
+  overlaySettings.append(renderIndicatorRow, splitIndicatorRow, completionIndicatorRow);
 }

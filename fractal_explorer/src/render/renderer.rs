@@ -3,7 +3,7 @@ use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::config::RenderConfig;
-use super::frame::{FrameState, SplitLine};
+use super::frame::{FrameState, SplitLine, cropped_regions};
 use super::pass::PASSES;
 use super::task::{RenderResult, RenderTask, RenderWork, TaskControl};
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
@@ -77,6 +77,12 @@ fn partition_viewport(image: &Arc<SafeImage>, thread_count: usize) -> (Vec<SafeI
 }
 
 #[derive(Debug)]
+struct ActiveTask {
+  control: Arc<TaskControl>,
+  bounds: Rect<u32>,
+}
+
+#[derive(Debug)]
 pub struct Renderer {
   config: RenderConfig,
   shared_config: Arc<Mutex<RenderConfig>>,
@@ -86,7 +92,7 @@ pub struct Renderer {
   workers: Box<[ThreadWorker<RenderTask>]>,
   receiver: mpsc::Receiver<Message>,
   available_workers: Vec<usize>,
-  active_tasks: HashMap<usize, Arc<TaskControl>>,
+  active_tasks: HashMap<usize, ActiveTask>,
 }
 
 impl Renderer {
@@ -140,33 +146,42 @@ impl Renderer {
     }
   }
 
+  fn active_controls(&self) -> impl Iterator<Item = Arc<TaskControl>> + '_ {
+    self.active_tasks.values().map(|task| Arc::clone(&task.control))
+  }
+
   fn handle_worker_result(&mut self, worker_id: usize, result: RenderResult) {
     match result {
       RenderResult::Split { split } => {
+        let previous_bounds = self.active_tasks.get(&worker_id).expect("split worker must be active").bounds;
         let left_bounds = split.left_work.image().bounds();
         self.start_worker(worker_id, split.left_work);
-        let split_line = split.right_work.map(|right_work| {
-          assert!(self.active_tasks.len() < self.config.thread_count(), "split exceeded configured thread_count");
-          let split_seam = SplitLine::between(left_bounds, right_work.image().bounds());
-          let other_worker_id = self.available_workers.pop().expect("no available worker for split right_work");
-          self.start_worker(other_worker_id, right_work);
-          split_seam
-        });
+        let (split_line, remaining_bounds) = match split.right_work {
+          Some(right_work) => {
+            assert!(self.active_tasks.len() < self.config.thread_count(), "split exceeded configured thread_count");
+            let right_bounds = right_work.image().bounds();
+            let (split_seam, combined_bounds) = SplitLine::between_and_union(left_bounds, right_bounds);
+            let other_worker_id = self.available_workers.pop().expect("no available worker for split right_work");
+            self.start_worker(other_worker_id, right_work);
+            (Some(split_seam), combined_bounds)
+          }
+          None => (None, left_bounds),
+        };
 
         self.schedule_splits();
-        self
-          .frame_state
-          .lock()
-          .expect("failed to lock frame state")
-          .record_split(self.active_tasks.values().cloned(), split_line);
+        self.frame_state.lock().expect("failed to lock frame state").record_split(
+          self.active_controls(),
+          split_line,
+          cropped_regions(previous_bounds, remaining_bounds),
+        );
       }
       RenderResult::Complete => {
-        let _ = self.active_tasks.remove(&worker_id);
+        let completed_bounds = self.active_tasks.remove(&worker_id).expect("completed worker must be active").bounds;
         self.available_workers.push(worker_id);
         if !self.active_tasks.is_empty() {
           self.schedule_splits();
         }
-        self.frame_state.lock().expect("failed to lock frame state").complete_task(self.active_tasks.values().cloned());
+        self.frame_state.lock().expect("failed to lock frame state").complete_task(self.active_controls(), completed_bounds);
       }
       RenderResult::Cancelled => unreachable!("Cancelled results only occur in wait_for_workers"),
     }
@@ -174,19 +189,19 @@ impl Renderer {
 
   fn schedule_splits(&self) {
     let min_split_samples = PASSES[self.config.passes.last_pass()].samples_per_pixel();
-    let mut splits_in_flight = self.active_tasks.values().filter(|task| task.is_splitting()).count();
+    let mut splits_in_flight = self.active_tasks.values().filter(|task| task.control.is_splitting()).count();
 
     while self.active_tasks.len() + splits_in_flight < self.config.thread_count() {
       let Some(slowest_task) = self
         .active_tasks
         .values()
-        .filter(|task| task.can_split_above(min_split_samples))
-        .max_by_key(|task| task.samples_remaining())
+        .filter(|task| task.control.can_split_above(min_split_samples))
+        .max_by_key(|task| task.control.samples_remaining())
       else {
         break;
       };
       // Recreating `TaskControl` in `start_worker` makes racing against natural task completion harmless.
-      slowest_task.request_split();
+      slowest_task.control.request_split();
       splits_in_flight += 1;
     }
   }
@@ -230,7 +245,7 @@ impl Renderer {
 
   fn cancel_and_drain_workers(&mut self) -> Vec<Message> {
     for task in self.active_tasks.values() {
-      task.request_cancel();
+      task.control.request_cancel();
     }
     let messages = self.wait_for_workers();
     self.active_tasks.clear();
@@ -289,21 +304,18 @@ impl Renderer {
     }
 
     self.has_valid_render = true;
-    self.frame_state.lock().expect("failed to lock frame state").start_render(
-      image,
-      self.active_tasks.values().cloned(),
-      initial_splits,
-    );
+    self.frame_state.lock().expect("failed to lock frame state").start_render(image, self.active_controls(), initial_splits);
   }
 
   fn start_worker(&mut self, worker_id: usize, work: RenderWork) {
     let cartesian_space = self.viewport.as_ref().expect("worker task requires initialized viewport").cartesian_space;
-    let can_split = work.image().bounds().size.area() > 1;
+    let bounds = work.image().bounds();
+    let can_split = bounds.size.area() > 1;
     let control = Arc::new(TaskControl::new(work.count_remaining_samples(self.config.passes), can_split));
     let task = RenderTask { config: self.config.clone(), work, cartesian_space, control: Arc::clone(&control) };
 
     self.workers[worker_id].work_on(task).expect("failed to work on task");
-    let _ = self.active_tasks.insert(worker_id, control);
+    let _ = self.active_tasks.insert(worker_id, ActiveTask { control, bounds });
   }
 }
 
@@ -333,21 +345,25 @@ mod tests {
     renderer
   }
 
+  fn active_task(control: Arc<TaskControl>) -> ActiveTask {
+    ActiveTask { control, bounds: Rect::new(Point::new(0, 0), Size::new(16, 16)) }
+  }
+
   #[test]
   fn test_schedule_splits_skips_already_splitting_tasks_and_respects_thread_cap() {
     let mut renderer = test_renderer(4, 4);
 
     let control_0 = Arc::new(TaskControl::new(1_000, true));
     let control_1 = Arc::new(TaskControl::new(500, true));
-    let _ = renderer.active_tasks.insert(0, Arc::clone(&control_0));
-    let _ = renderer.active_tasks.insert(1, Arc::clone(&control_1));
+    let _ = renderer.active_tasks.insert(0, active_task(Arc::clone(&control_0)));
+    let _ = renderer.active_tasks.insert(1, active_task(Arc::clone(&control_1)));
 
     renderer.schedule_splits();
     assert!(control_0.is_splitting());
     assert!(control_1.is_splitting());
 
     let control_2 = Arc::new(TaskControl::new(9_000, true));
-    let _ = renderer.active_tasks.insert(2, Arc::clone(&control_2));
+    let _ = renderer.active_tasks.insert(2, active_task(Arc::clone(&control_2)));
     renderer.schedule_splits();
     assert!(!control_2.is_splitting());
   }
@@ -358,8 +374,8 @@ mod tests {
 
     let single_pixel = Arc::new(TaskControl::new(10_000, false));
     let final_pixel = Arc::new(TaskControl::new(PASSES[renderer.config.passes.last_pass()].samples_per_pixel(), true));
-    let _ = renderer.active_tasks.insert(0, Arc::clone(&single_pixel));
-    let _ = renderer.active_tasks.insert(1, Arc::clone(&final_pixel));
+    let _ = renderer.active_tasks.insert(0, active_task(Arc::clone(&single_pixel)));
+    let _ = renderer.active_tasks.insert(1, active_task(Arc::clone(&final_pixel)));
 
     renderer.schedule_splits();
     assert!(!single_pixel.is_splitting());
@@ -402,7 +418,7 @@ mod tests {
     );
 
     let _ = renderer.cancel_and_drain_workers();
-    renderer.frame_state.lock().expect("lock frame state").complete_task([]);
+    renderer.frame_state.lock().expect("lock frame state").complete_task([], Rect::new(Point::new(0, 0), size));
     assert_eq!(
       renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("idle snapshot").render_id,
       1
@@ -453,5 +469,54 @@ mod tests {
       1
     );
     assert!(renderer.handle_pause().is_continue());
+  }
+
+  #[test]
+  fn test_cropped_split_and_completion_cover_viewport_exactly_once() {
+    let mut renderer = test_renderer(2, 2);
+    let size = Size::new(10, 10);
+    let _ = renderer.apply_command(Command::SetSize { size });
+    let image = Arc::clone(&renderer.viewport.as_ref().expect("viewport").image);
+
+    let worker_id = renderer.available_workers.pop().expect("worker 0");
+    let control = Arc::new(TaskControl::new(100, true));
+    let full_bounds = Rect::new(Point::new(0, 0), size);
+    let _ = renderer.active_tasks.insert(worker_id, ActiveTask { control: Arc::clone(&control), bounds: full_bounds });
+    renderer.frame_state.lock().expect("lock frame state").start_render(Arc::clone(&image), [control], Vec::new());
+
+    let cropped = image.as_view().crop(Rect::new(Point::new(2, 4), Size::new(8, 6)));
+    let (left_view, right_view) = cropped.split_vertically();
+    let split = super::super::task::SplitWork {
+      left_work: RenderWork::new(left_view, renderer.config.strategy, renderer.config.passes),
+      right_work: Some(RenderWork::new(right_view, renderer.config.strategy, renderer.config.passes)),
+    };
+    renderer.handle_worker_result(worker_id, RenderResult::Split { split: Box::new(split) });
+
+    let mut completed = Vec::new();
+    let mut last_idle = None;
+    let first_snapshot = renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("snap");
+    assert_eq!(first_snapshot.splits.len(), 1);
+    completed.extend(first_snapshot.completed);
+
+    while !renderer.active_tasks.is_empty() {
+      let Message::WorkerAvailable { worker_id: done_id, result } = renderer.receiver.recv().expect("worker message") else {
+        continue;
+      };
+      renderer.handle_worker_result(done_id, result);
+      let snapshot = renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle);
+      if let Some(snapshot) = snapshot {
+        completed.extend(snapshot.completed);
+      }
+    }
+
+    let mut coverage = vec![0_u8; usize::try_from(size.area()).expect("area fits")];
+    for rect in completed {
+      for y in rect.origin.y..(rect.origin.y + rect.size.height) {
+        for x in rect.origin.x..(rect.origin.x + rect.size.width) {
+          coverage[(y * size.width + x) as usize] += 1;
+        }
+      }
+    }
+    assert!(coverage.into_iter().all(|count| count == 1));
   }
 }
