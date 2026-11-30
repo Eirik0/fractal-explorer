@@ -1,6 +1,4 @@
-import { type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
-import * as Message from "../message.types.ts";
 import { type Viewport } from "../viewport.ts";
 import { createCheckboxSettingRow, createColorSettingRow, createSliderSetting } from "./ui.utils.ts";
 
@@ -24,38 +22,11 @@ function mountPanelThemeSettings(container: HTMLFieldSetElement): void {
   container.append(opacitySetting, bgColorRow, fgColorRow);
 }
 
-function mountOverlaySettings(container: HTMLFieldSetElement, worker: Worker): void {
-  let renderIndicator = true;
-  let splitIndicator = true;
-
-  const sendIndicatorSettings = (): void => {
-    const message: WorkerMessage = {
-      type: Message.INDICATOR_SETTINGS,
-      renderIndicator,
-      splitIndicator,
-    };
-    worker.postMessage(message);
-  };
-
-  const renderIndicatorRow = createCheckboxSettingRow("Render Indicator:", renderIndicator, checked => {
-    renderIndicator = checked;
-    sendIndicatorSettings();
-  });
-
-  const splitIndicatorRow = createCheckboxSettingRow("Split Indicator:", splitIndicator, checked => {
-    splitIndicator = checked;
-    sendIndicatorSettings();
-  });
-
-  container.append(renderIndicatorRow, splitIndicatorRow);
-}
-
-export function mountGeneralSettings(worker: Worker, viewport: Viewport): void {
+export function mountGeneralSettings(viewport: Viewport): void {
   const panelThemeSettings = document.querySelector<HTMLFieldSetElement>("#panel-theme-settings");
   const displaySettings = document.querySelector<HTMLFieldSetElement>("#display-settings");
-  const overlaySettings = document.querySelector<HTMLFieldSetElement>("#overlay-settings");
 
-  assert(panelThemeSettings && displaySettings && overlaySettings, "Required general settings elements not found in the DOM");
+  assert(panelThemeSettings && displaySettings, "Required general settings elements not found in the DOM");
 
   mountPanelThemeSettings(panelThemeSettings);
   displaySettings.append(
@@ -63,5 +34,4 @@ export function mountGeneralSettings(worker: Worker, viewport: Viewport): void {
       viewport.setHighDpi_(checked);
     }),
   );
-  mountOverlaySettings(overlaySettings, worker);
 }

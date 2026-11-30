@@ -5,6 +5,7 @@ import { type Viewport } from "../viewport.ts";
 import { mountColorSettings } from "./color.settings.ts";
 import { mountFractalSettings } from "./fractal.settings.ts";
 import { mountGeneralSettings } from "./general.settings.ts";
+import { mountOverlaySettings } from "./overlay.settings.ts";
 import { mountRenderSettings } from "./render.settings.ts";
 
 function initializeTabs(container: HTMLElement): void {
@@ -46,8 +47,9 @@ export function initializeSettingsController(worker: Worker, viewport: Viewport,
 
   initializeTabs(settingsPane);
 
-  mountGeneralSettings(worker, viewport);
+  mountGeneralSettings(viewport);
   mountFractalSettings(worker, init.fractal);
   mountRenderSettings(worker, init);
+  mountOverlaySettings(worker);
   mountColorSettings(worker, init.palette);
 }

@@ -42,11 +42,12 @@ make run-server-dev
 - **Zoom:** Scroll wheel over the canvas (zooms centered on the pointer).
 - **Reset View (`↺`, `R`, or `Home`):** Recenter and reset the viewport to its default bounds.
 - **Settings (`⚙`):**
-  - **General:** Panel theme (opacity, background/text colors), display (native HiDPI pixel toggle), and overlays (render/split
-    indicator toggles).
-  - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`) and configure rendering (strategy:
-    `Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, or `Scanline`; maximum iterations
-    `1` to `1,000,000`; per-pass sampling toggles `1/4096` through `4096x`; active worker thread count).
+  - **General:** Panel theme (opacity, background/text colors) and display (native HiDPI pixel toggle).
+  - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`).
+  - **Render:** Strategy (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, or
+    `Scanline`), maximum iterations (`1` to `1,000,000`), per-pass sampling toggles (`1/4096` through `4096x`), and active
+    worker thread count.
+  - **Overlay:** Render and work-stealing split indicator toggles.
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
 
 ## Make Targets

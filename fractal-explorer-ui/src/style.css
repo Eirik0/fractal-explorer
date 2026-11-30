@@ -67,7 +67,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  width: 270px;
+  width: 310px;
   min-width: min-content;
   max-width: calc(100vw - 20px);
   max-height: calc(100vh - 80px);
@@ -257,7 +257,14 @@ input[type="range"].ui-interactive::-moz-range-thumb:hover {
 /* Tabs */
 .tabs-header {
   display: flex;
-  gap: 5px;
+  gap: 4px;
+}
+
+.tabs-header > .tab-button {
+  flex: 1 1 auto;
+  padding: 4px 6px;
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
 
 .tab-button.active {
