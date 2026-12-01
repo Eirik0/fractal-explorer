@@ -3,6 +3,7 @@
 import dataclasses
 import re
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 
@@ -20,13 +21,24 @@ DIFF_HEADER_PATH_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
 
 
 @dataclasses.dataclass(frozen=True)
+class ResolvedBase:
+  """Resolved git diff target, worktree-target flag, and branch commit summary."""
+
+  diff_target: str
+  targets_worktree: bool
+  commit_subjects: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
 class DiffBundle:
-  """Collected changed file paths, human-readable labels, and packed unified diff text."""
+  """Collected changed file paths, human-readable labels, packed diff text, and branch metadata."""
 
   changed_files: list[str]
   file_labels: list[str]
   inline_diff: str
   omitted_files: list[str]
+  targets_worktree: bool = True
+  commit_subjects: tuple[str, ...] = ()
 
 
 def run_git(repo_root: Path, *git_args: str) -> str:
@@ -39,25 +51,59 @@ def run_git(repo_root: Path, *git_args: str) -> str:
   )
 
 
-def validate_base_ref(repo_root: Path, base: str) -> None:
-  """Validate that base is a safe git revision or commit range and resolves cleanly."""
+def _verify_commit(repo_root: Path, rev: str, base: str) -> None:
+  result = subprocess.run(  # noqa: S603
+    ["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],  # noqa: S607
+    check=False,
+    capture_output=True,
+    text=True,
+  )
+  if result.returncode != 0:
+    msg = f"Unknown git commit revision '{rev}' in base '{base}'"
+    raise ValueError(msg)
+
+
+def _commit_subjects(repo_root: Path, rev_range: str) -> tuple[str, ...]:
+  raw_log = run_git(repo_root, "log", "--reverse", "--format=%h %s", rev_range)
+  return tuple(line for line in raw_log.splitlines() if line)
+
+
+def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
+  """Validate base and resolve its effective git diff target and commit chain."""
   if not base or base.startswith("-") or not SAFE_BASE_REF_RE.match(base):
     msg = f"Invalid git base revision '{base}'"
     raise ValueError(msg)
 
-  endpoints = base.split("...") if "..." in base else base.split("..")
-  for rev in endpoints:
-    if not rev:
-      continue
-    result = subprocess.run(  # noqa: S603
-      ["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],  # noqa: S607
-      check=False,
-      capture_output=True,
-      text=True,
-    )
-    if result.returncode != 0:
-      msg = f"Unknown git commit revision '{rev}' in base '{base}'"
+  if base.endswith("..."):
+    upstream = base.removesuffix("...")
+    if not upstream or ".." in upstream:
+      msg = f"Invalid git base revision '{base}'"
       raise ValueError(msg)
+    _verify_commit(repo_root, upstream, base)
+    _verify_commit(repo_root, "HEAD", base)
+    merge_base = run_git(repo_root, "merge-base", upstream, "HEAD").strip()
+    return ResolvedBase(
+      diff_target=merge_base,
+      targets_worktree=True,
+      commit_subjects=_commit_subjects(repo_root, f"{merge_base}..HEAD"),
+    )
+
+  if ".." in base:
+    sep = "..." if "..." in base else ".."
+    left, _, right = base.partition(sep)
+    if not left or not right or ".." in left or ".." in right:
+      msg = f"Invalid git base revision '{base}'"
+      raise ValueError(msg)
+    _verify_commit(repo_root, left, base)
+    _verify_commit(repo_root, right, base)
+    return ResolvedBase(
+      diff_target=base,
+      targets_worktree=False,
+      commit_subjects=_commit_subjects(repo_root, f"{left}..{right}"),
+    )
+
+  _verify_commit(repo_root, base, base)
+  return ResolvedBase(diff_target=base, targets_worktree=True)
 
 
 def _parse_name_status_nul(repo_root: Path, base: str) -> tuple[list[str], list[str]]:
@@ -126,8 +172,8 @@ def _format_untracked_chunk(repo_root: Path, rel_path: str) -> tuple[str, bool]:
   return f"{header}{numbered}", False
 
 
-def _extract_chunk_path(chunk: str, known_paths: set[str]) -> str:
-  first_line = chunk.splitlines()[0] if chunk else ""
+def _extract_chunk_path(chunk: str, known_paths: Sequence[str]) -> str:
+  first_line = chunk.partition("\n")[0]
   for candidate in known_paths:
     if first_line.endswith(f" b/{candidate}"):
       return candidate
@@ -167,10 +213,19 @@ def _collect_untracked(
 
 def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundle:
   """Collect tracked and untracked changes against base within the inline diff budget."""
-  validate_base_ref(repo_root, base)
-  changed_files, file_labels = _parse_name_status_nul(repo_root, base)
-  known_set = set(changed_files)
-  raw_diff = run_git(repo_root, "diff", "-M", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", base)
+  resolved = resolve_base(repo_root, base)
+  changed_files, file_labels = _parse_name_status_nul(repo_root, resolved.diff_target)
+  known_paths = sorted(changed_files, key=len, reverse=True)
+  raw_diff = run_git(
+    repo_root,
+    "diff",
+    "-M",
+    "--no-ext-diff",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--unified=3",
+    resolved.diff_target,
+  )
 
   per_file_chunks: list[tuple[str, str]] = []
   omitted_files: list[str] = []
@@ -178,11 +233,11 @@ def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundl
     chunk = raw_chunk.strip()
     if not chunk:
       continue
-    rel_path = _extract_chunk_path(chunk, known_set)
+    rel_path = _extract_chunk_path(chunk, known_paths)
     if Path(rel_path).name not in LOCKFILE_NAMES:
       per_file_chunks.append((rel_path, chunk))
 
-  if ".." not in base:
+  if resolved.targets_worktree:
     _collect_untracked(repo_root, changed_files, file_labels, per_file_chunks, omitted_files)
 
   inline_parts: list[str] = []
@@ -200,4 +255,6 @@ def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundl
     file_labels=file_labels,
     inline_diff="\n\n".join(inline_parts),
     omitted_files=omitted_files,
+    targets_worktree=resolved.targets_worktree,
+    commit_subjects=resolved.commit_subjects,
   )

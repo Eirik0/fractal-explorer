@@ -1,10 +1,11 @@
-"""Tests for pre-review static AGENTS.md LF and byte-budget invariant checks."""
+"""Tests for pre-review protected-branch and AGENTS.md invariant checks."""
 
 import tempfile
 import unittest
 from pathlib import Path
 
 from review_loop.static_checks import RULE_HARD_LIMIT_BYTES, RULE_SOFT_LIMIT_BYTES, check_static_invariants
+from tests.git_helpers import run_git_cmd, temp_git_repo
 
 
 class TestStaticChecks(unittest.TestCase):
@@ -28,3 +29,16 @@ class TestStaticChecks(unittest.TestCase):
       (repo / "AGENTS.md").write_bytes(b"a" * RULE_HARD_LIMIT_BYTES)
       hard_issues = check_static_invariants(repo_root=repo)
       self.assertEqual(hard_issues[0]["severity"], "high")
+
+  def test_rejects_protected_main_branch_until_feature_branch_created(self) -> None:
+    with temp_git_repo() as repo:
+      (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
+
+      on_main = check_static_invariants(repo_root=repo)
+      self.assertEqual(len(on_main), 1)
+      self.assertEqual(on_main[0]["severity"], "high")
+      self.assertEqual(on_main[0]["file"], ".git/HEAD")
+      self.assertEqual(check_static_invariants(repo_root=repo, check_branch=False), [])
+
+      run_git_cmd(repo, "switch", "-c", "add-widget")
+      self.assertEqual(check_static_invariants(repo_root=repo), [])

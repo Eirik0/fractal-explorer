@@ -9,8 +9,7 @@ four non-negotiable engineering laws:
 
 - **Separate control plane from hot paths:** Escape-time loops, supersampling, pixel writes, frame encoding/decoding, and
   worker scheduling are hot paths. Perform allocations (`Vec`, `Arc`, `HashMap`, `String`), mutex locks, divisions (`1.0 / x`),
-  JSON parsing, and formula parsing/differentiation/bytecode compilation once per command, pass, or row—**never** per pixel or
-  sample.
+  and JSON parsing once per command, pass, or row—**never** per pixel or sample.
 - **Keep inner loops scalar, branch-light, and division-free:** Hold iteration state in registers (`x`, `y`, `x_sq`, `y_sq`);
   reuse `x_sq` and `y_sq` across bailout (`x_sq + y_sq < 4.0`) and updates (`x_sq - y_sq + c.x`); compute `2xy` as `xy + xy`;
   hoist row-invariant `cy`; pre-compute `scale_inv` for `f64::mul_add`; average power-of-two supersample sums via bit-shifts
@@ -23,14 +22,6 @@ four non-negotiable engineering laws:
   `Uint32Array` byte order, reuse `EMPTY_WORDS` when cursor/split counts are zero, render on `OffscreenCanvas` inside
   `src/worker/client.worker.ts` with `requestAnimationFrame` coalescing, and preserve Terser `_*` mangling and `pure_funcs`
   stripping.
-- **Numerical & compiler/VM roadmap contracts:**
-  - Keep VM bailout checks NaN-safe (`!(norm_sq < bailout_sq)`) and use strict IEEE-754 `*` and `+` by default (`0-ULP` parity
-    with `eval_ast` and native kernels), gating `mul_add` FMA behind explicit `OptFlags { fuse_fma: bool }`.
-  - Enable `FloodFill`/`MarianiSilver` interior skipping **if and only if** post-differentiation AST analysis proves a
-    bivariate polynomial in `(z, c)` with `deg_z >= 2` and infinity bailout; fall back to `Scanline` for meromorphic,
-    non-analytic, or transcendental formulas.
-  - Use single-reference dynamic perturbation rebasing (`|z| < |delta|` rebase to `Z_0`) when AST analysis proves a unique
-    critical point, reserving multi-reference passes for multi-critical ASTs.
 
 ### 2. Relentless Simplification, SLAP, & Zero Dependency Bloat
 
@@ -41,13 +32,17 @@ four non-negotiable engineering laws:
   abstractions. Flatten control flow with early-return/`continue`/`break`/`let ... else` guards for preconditions and no-ops
   (keeping `if ... else` for post-branch invariants, value expressions, and symmetric splits), place state mutations as methods
   on the owning struct, shrink state surfaces, and delete dead code outright.
+- **Native-first minimalism:** Before proposing any custom hook, scanner, script, or abstraction, verify whether a native
+  platform, compiler, or linter mechanism (GitHub branch protection, `rustc`, `oxlint`, `clippy`, `ruff`, `make check`) already
+  solves the goal with zero custom glue.
 - **Two-tier Composed Method (SLAP) vs. flat scalar kernels:** Decompose control-plane orchestrators, constructors, and
   DOM/wire handlers to a single level of abstraction within `.clippy.toml` (`<= 80` lines, cognitive complexity `<= 15`, `<= 5`
   args, type complexity `<= 150`), `.oxlintrc.json` (`<= 65` lines, modified complexity `<= 10`, depth `<= 3`, `<= 5` params),
-  and `.ruff.toml` (`<= 45` statements, complexity `<= 10`, `<= 5` args/returns). **Never** split inner per-pixel, supersample,
-  perturbation, or VM loops into non-inlined helpers that spill FP registers or slow debug builds.
-- **Module granularity & fan-out:** Target `4..9` cohesive files per directory at depth `<= 3` (never create UI `index.ts`
-  barrels), and split files `> 350–500` LoC only along cohesive boundaries that widen **zero** private fields.
+  and `.ruff.toml` (`<= 45` statements, complexity `<= 10`, `<= 5` args/returns). **Never** split inner per-pixel or
+  supersample hot loops into non-inlined helpers that spill FP registers or slow debug builds.
+- **Module granularity & cohesion:** Target `4..9` cohesive files per directory at depth `<= 3` (never create UI `index.ts`
+  barrels). Keep modules single-responsibility even below `350` LoC, and split larger files (`350–500` LoC) only along cohesive
+  boundaries that widen **zero** private fields.
 
 ### 3. Strict Unidirectional Layering
 
@@ -81,31 +76,37 @@ four non-negotiable engineering laws:
   - Guard **only** reachable OS, browser, hardware, or `f64`-precision states (`0`-pixel minimized windows in `Viewport`,
     `thread_count` vs. `max_threads`, empty-`Palette` white fallback, fast wheel `deltaY`, and deep zoom-in `f64` mantissa
     precision exhaustion)—never speculative `.is_finite()` checks, `f64::MAX` zoom-out overflow, or anti-DoS upper caps.
-- **Always-on deterministic verification & unweakened gates:** Keep `100%` of unit, property, differential, and deep-zoom
-  oracle tests deterministic and always-on in `make check` (`< 2.0 s` debug `cargo test`, zero `#[ignore]`). Never relax
-  linter/compiler configs, add broad suppressions, or pad `.cspell.json` with abbreviations.
+- **Always-on deterministic verification & unweakened gates:** Keep `100%` of unit and property tests deterministic and
+  always-on in `make check` (`< 2.0 s` debug `cargo test`, zero `#[ignore]`). Never relax linter/compiler configs, add broad
+  suppressions, or pad `.cspell.json` with abbreviations.
 
 ---
 
-## Fast Workflow, Review Gate, & Context Discipline
+## Alignment, Branching, Review Gate, & Workflow
 
 Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExitCode -eq 0) { ... }`, never `&&`):
 
-- **Format & full gate (mandatory before finishing):** `make fix`, then `make check` (spelling, formatters, `basedpyright`/
-  `tsc`, CSS/HTML/TS/Markdown/Python/Rust/TOML linters, Rust + UI + linter + Python unit tests, and `check-embed`).
-- **Targeted fast checks:** `make check-lint-rust`, `make check-tests-rust`, `make check-embed`, `make check-types-ts`,
-  `make check-lint-ts`, `make check-lint-css`, `make check-lint-html`, `make check-tests-ui`, `make check-tests-linters`,
-  `make check-types-python`, `make check-lint-python`, `make check-tests-python`, `make check-ci`, `make check-spelling`,
-  `make check-lint-markdown`, `make check-lint-toml`. Keep `.github/ci.toml` `paths` aligned when adding files (`make fix`
-  regenerates `.github/workflows/ci.yaml`).
-- **Builds vs. launchers:** Use `make build-server-dev` or `make build-server-release` (`make check-embed` if a running binary
-  locks `fractal_explorer.exe`). Never run `make run-server-dev` / `make run-server-release` expecting synchronous exit.
-- **Fresh-context review gate (`.agents/skills/review-loop/`):** Required after `make check` on concurrency, numerical/VM,
-  wire-protocol, custom-linter, or `>= 4`-file changes (and explicit user review requests), up to 2 rounds; small `<= 3`-file
-  UI/docs/cleanup edits may finish directly on `make check`. Verify `reachability` on every `auto_fix` finding against the Core
-  Engineering Axiom and present genuine `needs_decision` trade-offs via `ask_question` with `(Recommended)` first.
-- **Context-window budget:** Offload multi-file audits to `research` subagents or `run_workflow`. Keep `AGENTS.md` strictly LF
-  (`\n`, zero `\r`) below `15,000` bytes (`< 22,000` hard cap), pushing domain procedures into `.agents/skills/`.
+- **Upfront design alignment:** Whenever a request involves genuine UX, layout, architecture, or multi-option trade-offs—or
+  asks for thoughts/options—briefly summarize the trade-offs and proactively invoke `ask_question` with `(Recommended)` first
+  instead of waiting to be prompted.
+- **Branching & atomic commits (`.agents/skills/git-workflow/`):** Never commit on `main`. Check `git status -sb`, sync `main`
+  (`--ff-only` from `origin/main`), and branch fresh before editing code; ask first on dirty trees or unmerged branches. Split
+  multi-step work into `make check`-green commits (no uncalled `dead_code` or half-wired protocol changes), commit verified
+  work before pivoting concerns, never bump `version` fields manually, and push/open PRs only when asked.
+- **Checks & builds:** Run `make fix`, then `make check` before every commit (use targeted `make check-*` targets in the inner
+  loop; keep `.github/ci.toml` `paths` synced). Use `make build-server-dev` / `make build-server-release` (`make check-embed`
+  if `fractal_explorer.exe` is locked); never expect `make run-server-*` to exit synchronously.
+- **Two-tier dynamic review gate (`.agents/skills/review-loop/`):** Required after `make check` on concurrency, numerical/math,
+  wire-protocol, CI/tooling, custom-linter, or `>= 4` source-code files (and review requests); smaller or pure docs/config
+  commits may commit on `make check`. Single-commit branches run `<= 2` rounds (`base="HEAD"`); multi-commit branches run `1`
+  round (`base="HEAD"`) per triggered commit, then holistic convergence (`base="origin/main..."`, `<= 2` rounds, skipping Round
+  2 on clean or test/doc/help-only fixes) and fold fixes into owning local commits. Pass only the user's product goal in
+  `user_goal`, verify `reachability` against the Core Engineering Axiom, and ask `needs_decision` items via `ask_question` with
+  `(Recommended)` first.
+- **Context-window budget & progressive skills:** Offload multi-file audits to `research` subagents or `run_workflow`. Keep
+  `AGENTS.md` strictly LF (`\n`, zero `\r`) below `15,000` bytes (`< 22,000` hard cap), pushing domain procedures into
+  `.agents/skills/` (`git-workflow`, `review-loop`, `wire-protocol-and-fractals`, `ui-architecture-and-ux`,
+  `ci-and-build-tooling`, `custom-linter-rules`).
 
 ---
 

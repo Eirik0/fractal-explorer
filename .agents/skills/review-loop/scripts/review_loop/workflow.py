@@ -34,6 +34,19 @@ def _read_string_arg(raw_args: object, key: str, default: str = "") -> str:
   return text or default
 
 
+def _read_string_list_arg(raw_args: object, key: str) -> list[str]:
+  if not isinstance(raw_args, Mapping):
+    return []
+  args_map = cast("Mapping[str, object]", raw_args)
+  value = args_map.get(key)
+  if isinstance(value, str):
+    return [part.strip() for part in value.split(",") if part.strip()]
+  if not isinstance(value, Sequence):
+    return []
+  items = cast("Sequence[object]", value)
+  return [str(item).strip() for item in items if str(item).strip()]
+
+
 def _write_report(report: Mapping[str, object]) -> None:
   sys.stdout.write(f"{json.dumps(report, indent=2)}\n")
   sys.stdout.flush()
@@ -48,8 +61,9 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
 
   raw_args = runtime.get("args")
   base_ref = _read_string_arg(raw_args, "base", default="HEAD")
-  scope_note = _read_string_arg(raw_args, "scope_note")
+  user_goal = _read_string_arg(raw_args, "user_goal")
   prior_fixes = _read_string_arg(raw_args, "prior_fixes")
+  focus_files = _read_string_list_arg(raw_args, "focus_files")
   model = _read_string_arg(raw_args, "model", default="inherit")
   if model not in VALID_MODELS:
     msg = f"Invalid model '{model}'; expected one of {sorted(VALID_MODELS)}"
@@ -57,19 +71,20 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
 
   phase("Collect Diff & Static Checks")
   diff_bundle = collect_changes(base_ref, repo_root=repo_root)
-  static_issues = check_static_invariants(repo_root=repo_root)
+  static_issues = check_static_invariants(repo_root=repo_root, check_branch=diff_bundle.targets_worktree)
   log(
     f"Base={base_ref}, model={model}, touched_files={len(diff_bundle.changed_files)}, "
     f"inline_diff_chars={len(diff_bundle.inline_diff)}, omitted_files={len(diff_bundle.omitted_files)}, "
-    f"static_issues={len(static_issues)}"
+    f"commits={len(diff_bundle.commit_subjects)}, static_issues={len(static_issues)}"
   )
 
-  if not diff_bundle.changed_files:
+  if not diff_bundle.inline_diff and not diff_bundle.omitted_files:
     status = "action_required" if static_issues else "clean"
     _write_report(
       {
         "status": status,
-        "touched_files": [],
+        "active_lenses": [],
+        "touched_files": diff_bundle.changed_files,
         "omitted_files": [],
         "static_issues": static_issues,
         "auto_fix": [],
@@ -82,10 +97,12 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
   context = ReviewContext(
     diff_bundle=diff_bundle,
     tracked_files=tracked_files,
-    scope_note=scope_note,
+    user_goal=user_goal,
     prior_fixes=prior_fixes,
   )
-  lenses = load_lens_specs(diff_bundle.changed_files)
+  routing_files = focus_files if (prior_fixes and focus_files) else diff_bundle.changed_files
+  lenses = load_lens_specs(routing_files)
+  active_lens_ids = [spec.lens_id for spec in lenses]
 
   def _spawn_lens(spec: LensSpec) -> Awaitable[Mapping[str, object]]:
     return agent(
@@ -100,14 +117,18 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
   results = await parallel(lenses, _spawn_lens)
 
   phase("Aggregate Findings")
-  auto_fix, needs_decision = aggregate_findings(lenses, results)
+  auto_fix, needs_decision = aggregate_findings(lenses, results, repo_root=repo_root)
 
   status = "action_required" if (static_issues or auto_fix or needs_decision) else "clean"
-  log(f"Review complete: status={status}, auto_fix={len(auto_fix)}, needs_decision={len(needs_decision)}")
+  log(
+    f"Review complete: status={status}, lenses={active_lens_ids}, "
+    f"auto_fix={len(auto_fix)}, needs_decision={len(needs_decision)}"
+  )
 
   _write_report(
     {
       "status": status,
+      "active_lenses": active_lens_ids,
       "touched_files": diff_bundle.changed_files,
       "omitted_files": diff_bundle.omitted_files,
       "static_issues": static_issues,

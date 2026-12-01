@@ -3,8 +3,10 @@
 import dataclasses
 import re
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import cast
 
+from review_loop.git_diff import DEFAULT_REPO_ROOT
 from review_loop.rubric import LensSpec
 
 
@@ -53,6 +55,7 @@ MAX_HULL_MERGE_GAP = 5
 MIN_TOKEN_LENGTH = 2
 
 CAMEL_SPLIT_RE = re.compile(r"([a-z0-9])([A-Z])")
+LINE_SUFFIX_RE = re.compile(r":\d+(?::\d+)?$")
 WORD_RE = re.compile(r"[a-z0-9]+")
 
 STOP_WORDS = frozenset(
@@ -107,9 +110,11 @@ class _IndexedFinding:
   raw: Mapping[str, object]
 
 
-def _normalize_file_key(raw_file: str) -> str:
-  cleaned = raw_file.strip().replace("\\", "/").removeprefix("./")
-  return cleaned.split(":", 1)[0]
+def _normalize_file_key(raw_file: str, root_prefix: str) -> str:
+  cleaned = LINE_SUFFIX_RE.sub("", raw_file.strip().replace("\\", "/"))
+  if cleaned.lower().startswith(root_prefix.lower()):
+    cleaned = cleaned[len(root_prefix) :]
+  return cleaned.removeprefix("./").lstrip("/")
 
 
 def _tokenize(text: str) -> frozenset[str]:
@@ -117,8 +122,13 @@ def _tokenize(text: str) -> frozenset[str]:
   return frozenset(tok for tok in WORD_RE.findall(expanded) if len(tok) >= MIN_TOKEN_LENGTH and tok not in STOP_WORDS)
 
 
-def _index_finding(lens_index: int, reviewer: str, finding: Mapping[str, object]) -> _IndexedFinding:
-  file_key = _normalize_file_key(str(finding.get("file", "")))
+def _index_finding(
+  lens_index: int,
+  reviewer: str,
+  finding: Mapping[str, object],
+  root_prefix: str,
+) -> _IndexedFinding:
+  file_key = _normalize_file_key(str(finding.get("file", "")), root_prefix)
   raw_start = int(cast("int", finding.get("line_start", 1)))
   raw_end = int(cast("int", finding.get("line_end", raw_start)))
   line_start = max(1, min(raw_start, raw_end))
@@ -217,8 +227,10 @@ def _finding_sort_key(entry: Mapping[str, object]) -> tuple[int, str, int, str]:
 def aggregate_findings(
   lenses: Sequence[LensSpec],
   results: Sequence[Mapping[str, object]],
+  repo_root: Path = DEFAULT_REPO_ROOT,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
   """Cluster and fuse duplicate findings across isolated reviewer lenses."""
+  root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
   clusters: list[list[_IndexedFinding]] = []
 
   for lens_idx, (lens_spec, res) in enumerate(zip(lenses, results, strict=True)):
@@ -228,7 +240,12 @@ def aggregate_findings(
     for raw_item in cast("list[object]", raw_findings):
       if not isinstance(raw_item, Mapping):
         continue
-      indexed = _index_finding(lens_idx, lens_spec.role_title, cast("Mapping[str, object]", raw_item))
+      indexed = _index_finding(
+        lens_idx,
+        lens_spec.role_title,
+        cast("Mapping[str, object]", raw_item),
+        root_prefix,
+      )
       matched_cluster = next((c for c in clusters if any(_are_duplicates(member, indexed) for member in c)), None)
       if matched_cluster is None:
         clusters.append([indexed])

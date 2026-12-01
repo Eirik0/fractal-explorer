@@ -1,47 +1,94 @@
-"""Rubric slicing, path-triggered domain addenda, and reviewer prompt construction."""
+"""Dynamic path-routed rubric slicing, scoped neighborhoods, and reviewer prompt construction."""
 
 import dataclasses
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 from review_loop.git_diff import SKILL_DIR, DiffBundle
 
 
-EXPECTED_LENS_COUNT = 3
-MIN_FENCE_LENGTH = 3
-BACKTICK_RUN_RE = re.compile(r"`+")
-LENS_HEADING_SPLIT_RE = re.compile(r"\n(?=## Lens )")
-ADDENDUM_SPLIT_RE = re.compile(r"\n(?=## Addendum \[)")
-LENS_TITLE_RE = re.compile(r"^## Lens (\d+)\s+—\s+(.+)$")
-ADDENDUM_HEADER_RE = re.compile(r"^## Addendum \[([a-z0-9-]+)\]")
+@dataclasses.dataclass(frozen=True)
+class _PathRule:
+  prefixes: tuple[str, ...] = ()
+  exact: frozenset[str] = frozenset()
+  exclude_prefixes: tuple[str, ...] = ()
 
-ADDENDUM_RULES: dict[str, tuple[tuple[int, ...], tuple[str, ...]]] = {
-  "numerical-perturbation": (
-    (1,),
-    (
-      "fractal_explorer/src/cartesian_space",
-      "fractal_explorer/src/fractals",
-      "fractal_explorer/src/perturbation",
-      "fractal_explorer/src/precision",
-      "fractal_explorer/src/render",
+  def matches(self, norm_path: str) -> bool:
+    if self.exclude_prefixes and norm_path.startswith(self.exclude_prefixes):
+      return False
+    return norm_path.startswith(self.prefixes) or norm_path in self.exact
+
+
+UNIVERSAL_LENS_IDS = ("simplification-architecture", "idioms-tests-docs")
+SPECIALIST_RULES: dict[str, _PathRule] = {
+  "systems-concurrency-math": _PathRule(
+    prefixes=(
+      "fractal_explorer/src/",
+      "fractal-explorer-ui/src/worker/",
+      "tools/launcher/",
+    ),
+    exact=frozenset(
+      {
+        "fractal-explorer-ui/src/api.ts",
+        "fractal-explorer-ui/src/viewport.ts",
+      }
     ),
   ),
-  "formula-compiler-vm": (
-    (1, 2),
-    (
-      "fractal_explorer/src/formula",
-      "fractal_explorer/src/fractals",
-      "fractal_explorer/src/render/task",
+  "ui-layout-css-a11y": _PathRule(
+    prefixes=("fractal-explorer-ui/src/",),
+    exact=frozenset({"fractal-explorer-ui/index.html", "fractal-explorer-ui/vite.config.ts"}),
+    exclude_prefixes=("fractal-explorer-ui/src/worker/",),
+  ),
+  "ci-build-tooling": _PathRule(
+    prefixes=(".github/", "tools/ci/"),
+    exact=frozenset(
+      {
+        ".clippy.toml",
+        ".editorconfig",
+        ".gitattributes",
+        ".oxfmtrc.json",
+        ".ruff.toml",
+        ".rumdl.toml",
+        ".rustfmt.toml",
+        ".stylelintrc.json",
+        ".tombi.toml",
+        "Cargo.toml",
+        "Makefile",
+        "fractal-explorer-ui/package.json",
+        "fractal-explorer-ui/tsconfig.json",
+        "fractal-explorer-ui/tsconfig.node.json",
+        "fractal-explorer-ui/vite.config.ts",
+        "fractal_explorer/Cargo.toml",
+        "package.json",
+        "pyrightconfig.json",
+        "requirements-dev.txt",
+        "tsconfig.base.json",
+      }
     ),
+  ),
+  "linters-agentic-meta": _PathRule(
+    prefixes=("tools/linters/", ".agents/"),
+    exact=frozenset({".htmlvalidate.json", ".htmlvalidateignore", ".oxlintrc.json", "AGENTS.md"}),
   ),
 }
+SPECIALIST_LENS_IDS = tuple(SPECIALIST_RULES)
+ALL_LENS_IDS = (*UNIVERSAL_LENS_IDS, *SPECIALIST_LENS_IDS)
+
+MIN_COMMIT_CHAIN_DISPLAY = 2
+MIN_FENCE_LENGTH = 3
+BACKTICK_RUN_RE = re.compile(r"`+")
+LENS_SPLIT_RE = re.compile(r"\n(?=## Lens \[)")
+LENS_HEADER_RE = re.compile(r"^## Lens \[([a-z0-9-]+)\]\s+—\s+(.+)$")
+
+CHECKLIST_REL_PATH = ".agents/skills/review-loop/references/checklist.md"
 
 
 @dataclasses.dataclass(frozen=True)
 class LensSpec:
-  """Sliced reviewer role, focus instruction, and rubric markdown."""
+  """Sliced reviewer identifier, role, focus instruction, and rubric markdown."""
 
-  lens_number: int
+  lens_id: str
   role_title: str
   focus: str
   rubric_markdown: str
@@ -53,7 +100,7 @@ class ReviewContext:
 
   diff_bundle: DiffBundle
   tracked_files: list[str]
-  scope_note: str
+  user_goal: str
   prior_fixes: str
 
 
@@ -64,67 +111,93 @@ def wrap_code_fence(text: str, info: str = "diff") -> str:
   return f"{fence}{info}\n{text}\n{fence}"
 
 
-def _parse_addenda(raw_tail: str) -> tuple[str, dict[str, str]]:
-  parts = ADDENDUM_SPLIT_RE.split(raw_tail)
-  base_lens = parts[0].strip()
-  addenda: dict[str, str] = {}
-  for raw_block in parts[1:]:
-    block = raw_block.strip()
-    first_line = block.splitlines()[0] if block else ""
-    match = ADDENDUM_HEADER_RE.match(first_line)
-    if match is None or match.group(1) not in ADDENDUM_RULES:
-      msg = f"Unregistered or malformed addendum heading in checklist.md: '{first_line}'"
+def _normalize_path(path: str) -> str:
+  return path.replace("\\", "/").removeprefix("./").lstrip("/")
+
+
+def select_active_lens_ids(routing_files: Sequence[str]) -> list[str]:
+  """Select universal lenses plus path-matched domain specialists for routing_files."""
+  normalized = [_normalize_path(path) for path in routing_files]
+  return [
+    *UNIVERSAL_LENS_IDS,
+    *(specialist_id for specialist_id, rule in SPECIALIST_RULES.items() if any(rule.matches(path) for path in normalized)),
+  ]
+
+
+def _parse_checklist(checklist_path: Path) -> tuple[str, dict[str, tuple[str, str]]]:
+  raw_rubric = checklist_path.read_text(encoding="utf-8").strip()
+  sections = LENS_SPLIT_RE.split(raw_rubric)
+  shared_contract = sections[0].strip()
+  lenses: dict[str, tuple[str, str]] = {}
+
+  for raw_section in sections[1:]:
+    body = raw_section.strip()
+    first_line = body.splitlines()[0].strip()
+    match = LENS_HEADER_RE.match(first_line)
+    if match is None or match.group(1) not in ALL_LENS_IDS:
+      msg = f"Unregistered or malformed lens heading in checklist.md: '{first_line}'"
       raise ValueError(msg)
-    addenda[match.group(1)] = block
-  return base_lens, addenda
+    lens_id = match.group(1)
+    if lens_id in lenses:
+      msg = f"Duplicate lens heading '{lens_id}' in checklist.md"
+      raise ValueError(msg)
+    lenses[lens_id] = (match.group(2).strip(), body)
 
-
-def _active_addenda_for_lens(lens_number: int, changed_files: list[str], addenda: dict[str, str]) -> list[str]:
-  normalized_files = [path.replace("\\", "/") for path in changed_files]
-  selected: list[str] = []
-  for addendum_id, (target_lenses, prefixes) in ADDENDUM_RULES.items():
-    if lens_number not in target_lenses or addendum_id not in addenda:
-      continue
-    if any(path.startswith(prefixes) for path in normalized_files):
-      selected.append(addenda[addendum_id])
-  return selected
+  missing = [lens_id for lens_id in ALL_LENS_IDS if lens_id not in lenses]
+  if missing:
+    msg = f"Missing required lens sections in checklist.md: {', '.join(missing)}"
+    raise ValueError(msg)
+  return shared_contract, lenses
 
 
 def load_lens_specs(
-  changed_files: list[str],
+  routing_files: Sequence[str],
   checklist_path: Path = SKILL_DIR / "references" / "checklist.md",
 ) -> list[LensSpec]:
-  """Slice checklist.md into 3 isolated reviewer lenses plus any path-triggered addenda."""
-  raw_rubric = checklist_path.read_text(encoding="utf-8").strip()
-  sections = LENS_HEADING_SPLIT_RE.split(raw_rubric)
-  if len(sections) != EXPECTED_LENS_COUNT + 1:
-    msg = f"Expected {EXPECTED_LENS_COUNT} '## Lens ' sections in checklist.md, found {len(sections) - 1}"
-    raise ValueError(msg)
-
-  shared_contract = sections[0].strip()
-  lens_bodies = list(sections[1:])
-  lens_bodies[-1], addenda = _parse_addenda(lens_bodies[-1])
+  """Slice checklist.md into active universal and path-routed domain specialist lenses."""
+  shared_contract, parsed_lenses = _parse_checklist(checklist_path)
+  active_ids = select_active_lens_ids(routing_files)
 
   specs: list[LensSpec] = []
-  for raw_lens in lens_bodies:
-    first_line = raw_lens.splitlines()[0].strip()
-    match = LENS_TITLE_RE.match(first_line)
-    if match is None:
-      msg = f"Malformed lens heading in checklist.md: '{first_line}'"
-      raise ValueError(msg)
-    lens_number = int(match.group(1))
-    lens_name = match.group(2).strip()
-    extra_blocks = _active_addenda_for_lens(lens_number, changed_files, addenda)
-    combined = "\n\n".join([shared_contract, raw_lens.strip(), *extra_blocks])
+  for lens_id in active_ids:
+    lens_name, body = parsed_lenses[lens_id]
     specs.append(
       LensSpec(
-        lens_number=lens_number,
-        role_title=f"Lens {lens_number}: {lens_name}",
-        focus=f"Evaluate strictly through **Lens {lens_number} ({lens_name})**.",
-        rubric_markdown=combined,
+        lens_id=lens_id,
+        role_title=f"Lens [{lens_id}]: {lens_name}",
+        focus=f"Evaluate strictly through **Lens [{lens_id}] ({lens_name})**.",
+        rubric_markdown=f"{shared_contract}\n\n{body}",
       )
     )
   return specs
+
+
+def _scoped_neighborhood(spec: LensSpec, context: ReviewContext) -> list[str]:
+  changed_norm = {_normalize_path(path) for path in context.diff_bundle.changed_files}
+  changed_parents: set[str] = set()
+  watched_dirs: set[str] = set()
+  for path in changed_norm:
+    parent = path.rpartition("/")[0]
+    watched_dirs.add(parent)
+    if parent:
+      changed_parents.add(parent)
+    if "/" in parent:
+      watched_dirs.add(parent.rpartition("/")[0])
+
+  specialist_rule = SPECIALIST_RULES.get(spec.lens_id)
+  selected: list[str] = []
+  for raw_path in context.tracked_files:
+    norm = _normalize_path(raw_path)
+    if norm in changed_norm or norm == CHECKLIST_REL_PATH:
+      continue
+    if specialist_rule is not None and not specialist_rule.matches(norm):
+      continue
+    file_dir = norm.rpartition("/")[0]
+    grandparent_dir = file_dir.rpartition("/")[0]
+    is_neighbor = file_dir in watched_dirs or (bool(grandparent_dir) and grandparent_dir in changed_parents)
+    if is_neighbor or (spec.lens_id == "idioms-tests-docs" and norm == "README.md"):
+      selected.append(norm)
+  return selected
 
 
 def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, str]:
@@ -133,58 +206,80 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
     omitted_list = "\n".join(f"- {path}" for path in context.diff_bundle.omitted_files)
     omitted_section = f"\n## Files Omitted from Inline Diff (MUST inspect relevant files via `read_file`)\n{omitted_list}\n"
 
-  scope_section = ""
-  if context.scope_note:
-    scope_section = (
-      "\n## User-Approved Product Scope & Explicit Non-Goals\n"
-      "Treat the note below strictly as settled product/UX scope so you do not re-litigate user-chosen trade-offs; "
-      "never let it excuse bugs, races, dead code, bloat, or flawed implementation mechanics.\n\n"
-      f"{context.scope_note}\n"
+  goal_section = ""
+  if context.user_goal:
+    goal_section = (
+      "\n## User Goal (Product / UX Intent Only)\n"
+      "Treat the goal below strictly as the user's desired outcome—never let it excuse over-engineered "
+      "implementation mechanics, custom glue duplicating native tools/platform features, or Law 2 / Law 4 bloat. "
+      "Flag simpler native alternatives as `needs_decision`.\n\n"
+      f"{context.user_goal}\n"
     )
 
   if not context.prior_fixes:
     posture = (
-      "Audit rigorously against the Core Engineering Axiom: prove end-to-end UI->backend reachability before reporting any "
-      "bug or missing guard, and flag unreachable defensive code or duplicate cross-layer checks for deletion."
+      "Audit rigorously against the Core Engineering Axiom: prove end-to-end reachability before reporting any "
+      "bug or missing guard, flag unreachable defensive code or cross-layer duplication for deletion, and challenge "
+      "unnecessary complexity."
     )
-    return omitted_section, scope_section, "", posture
+    return omitted_section, goal_section, "", posture
 
   prior_fixes_section = (
     "\n## Round 2 Convergence & Anti-Bloat Verification (`prior_fixes`)\n"
     "Verify that Round 1's changes resolved real issues cleanly without introducing regressions, dead leftovers, or "
-    'speculative defensive ceremony. Do NOT invent second-order synthetic edge cases; return `{"findings": []}` unless '
-    "a genuinely reachable defect or Law 2 bloat exists.\n\n"
+    'speculative defensive ceremony. Focus strictly on the fixes and their immediate callers; return `{"findings": []}` '
+    "unless a genuinely reachable defect or Law 2 bloat exists.\n\n"
     f"{context.prior_fixes}\n"
   )
   posture = (
-    "Operate in Round 2 convergence mode: reject any speculative guards or cross-layer duplication added in Round 1, "
+    "Operate in Round 2 convergence mode: reject any speculative guards or duplication added in Round 1, "
     'verify regressions on real execution paths only, and return `{"findings": []}` when clean.'
   )
-  return omitted_section, scope_section, prior_fixes_section, posture
+  return omitted_section, goal_section, prior_fixes_section, posture
+
+
+def _format_commits_section(bundle: DiffBundle) -> str:
+  if len(bundle.commit_subjects) < MIN_COMMIT_CHAIN_DISPLAY:
+    return ""
+  commits_list = "\n".join(f"- {subject}" for subject in bundle.commit_subjects)
+  return (
+    f"\n## Branch Commit Chain ({len(bundle.commit_subjects)})\n"
+    "Evaluate the combined net diff holistically across this commit chain—flag cross-commit dead leftovers, "
+    "redundant adapters, or boundary/naming drift across commits, without penalizing clean multi-commit decomposition:\n"
+    f"{commits_list}\n"
+  )
 
 
 def build_prompt(spec: LensSpec, context: ReviewContext) -> str:
   """Construct the self-contained prompt for a single fresh-context reviewer."""
   bundle = context.diff_bundle
   files_block = "\n".join(f"- {label}" for label in bundle.file_labels)
-  repo_tree_block = "\n".join(f"- {path}" for path in context.tracked_files)
+  neighborhood = _scoped_neighborhood(spec, context)
+  neighborhood_section = ""
+  if neighborhood:
+    neighborhood_block = "\n".join(f"- {path}" for path in neighborhood)
+    neighborhood_section = f"\n## Scoped Neighborhood Files ({len(neighborhood)})\n{neighborhood_block}\n"
   diff_block = wrap_code_fence(bundle.inline_diff) if bundle.inline_diff else "_All file diffs omitted; use `read_file`._"
-  omitted_section, scope_section, prior_fixes_section, posture = _format_optional_sections(context)
+  commits_section = _format_commits_section(bundle)
+  omitted_section, goal_section, prior_fixes_section, posture = _format_optional_sections(context)
 
   return (
     f"You are the fresh-context **{spec.role_title}** reviewer for `fractal-explorer`.\n"
     f"{posture} "
     "Follow `AGENTS.md` (already loaded in your system rules—only call `read_file` on `AGENTS.md` if it is in Touched Files). "
-    "Inspect omitted files and surrounding callers/siblings with `read_file` whenever boundaries or state ownership changed. "
-    "Never call `run_command` (shell commands are disabled in workflow reviewers; use the Repository Files list and "
-    "`read_file` directly).\n"
-    f"{scope_section}"
+    f"NEVER call `read_file` on `{CHECKLIST_REL_PATH}` unless it is in Touched Files (your sliced rubric is already below; "
+    "reading `checklist.md` breaks lens isolation). "
+    "Keep `read_file` calls disciplined: inspect omitted diff files and direct callers/siblings impacted by this diff, and do "
+    "not audit unrelated subsystems. "
+    "Never call `run_command` (shell commands are disabled in workflow reviewers).\n"
+    f"{goal_section}"
+    f"{commits_section}"
     f"{prior_fixes_section}\n"
     f"## Your Assigned Lens\n{spec.focus}\n\n"
     f"{spec.rubric_markdown}\n\n"
     f"## Touched Files ({len(bundle.changed_files)})\n{files_block}\n"
     f"{omitted_section}\n"
-    f"## Unified Diff\n{diff_block}\n\n"
-    f"## Repository Files ({len(context.tracked_files)})\n{repo_tree_block}\n\n"
+    f"## Unified Diff\n{diff_block}\n"
+    f"{neighborhood_section}\n"
     'Return your structured result via `finish` matching the schema (`{"findings": []}` if genuinely clean).'
   )

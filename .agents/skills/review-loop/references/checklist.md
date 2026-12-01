@@ -1,8 +1,8 @@
 # Empirical Review Rubric
 
-Evaluate every touched and newly created file (plus immediate callers and sibling modules when boundaries shift) against
-`AGENTS.md` and your assigned lens below. Populate exact `line_start`, `line_end`, and `symbol` (`""` for whole-file issues) on
-every finding so cross-lens findings fuse deterministically.
+Evaluate every touched and newly created file (plus immediate callers and siblings when boundaries shift) against `AGENTS.md`
+and your assigned lens below. Populate exact `line_start`, `line_end`, and `symbol` (`""` for whole-file issues) on every
+finding so cross-lens findings fuse deterministically.
 
 ## Classification Contract
 
@@ -11,104 +11,136 @@ every finding so cross-lens findings fuse deterministically.
     anticipate or tolerate it. If a situation **can** occur in real execution, we must handle it cleanly at a single boundary
     with minimal ceremony.
   - Before reporting any bug, race, or missing guard, trace and cite the **exact end-to-end trigger path** in `reachability`
-    (from a real user/OS/browser event through `fractal-explorer-ui` -> WebSocket -> Rust). Never fuzz internal structs in
-    isolation with unreachable synthetic sequences (e.g., ~1,750 scroll-out steps to `f64::MAX`, `u32::MAX` color steps when UI
-    clamps `[1, 1000]`, corrupted `127.0.0.1` binary frames, or duplicate settings already filtered by `ui.utils.ts`).
-  - Distinguish _unreachable internal/loopback wire states_ (never guard) from _genuinely reachable user-authored formula
-    strings_ (validate lex/parse/AST depth once at the parser boundary and return structured diagnostics).
+    (from a real user/OS/browser/CI event through the real call chain). Never fuzz internal structs in isolation with
+    unreachable synthetic sequences (e.g., ~1,750 scroll-out steps to `f64::MAX`, `u32::MAX` color steps when UI clamps
+    `[1, 1000]`, corrupted `127.0.0.1` binary frames, or duplicate settings already filtered by `ui.utils.ts`).
   - When flagging dead/unreachable defensive code or duplicate cross-layer checks for **removal**, set `reachability` to
     explain why that state is unreachable (or already guarded upstream).
 - **`auto_fix`:** End-to-end reachable bugs/races, split-brain state, dead or obsolete code/tests, **unreachable defensive
   guards or duplicate cross-layer clamping/deduplication (delete them)**, silent `undefined`/no-op returns masking internal
-  invariants where `assert!` belongs, redundant struct fields, over-exposed `public`/`export` visibility, control-plane SLAP
-  violations, comment bloat (restating signatures/test names, `# Panics` on obvious `assert!`, referencing previous behavior),
-  and missing `const fn`, `#[expect(..., reason = "...")]`, or alphabetical `#[derive]`.
-- **`needs_decision`:** User-visible UX behavior changes (e.g., slider scaling, zoom floor UX, default settings), wire-protocol
-  or `ServerMessage` contract changes, or architectural trade-offs where neither option is strictly dominant. Always populate
-  `recommendation` and 1–2 concrete `alternatives`.
-- **Zero-noise discipline:** Respect `scope_note` strictly for settled product/UX choices, while never letting it excuse
-  implementation flaws. If your assigned lens has no real issues, return `{"findings": []}`.
+  invariants where `assert!` belongs, redundant struct fields, over-exposed `public`/`export` visibility, control-plane SLAP or
+  grab-bag cohesion violations, comment bloat (restating signatures/test names, `# Panics` on obvious `assert!`, referencing
+  previous behavior), and missing `const fn`, `#[expect(..., reason = "...")]`, or alphabetical `#[derive]`.
+- **`needs_decision`:** User-visible UX behavior changes, wire-protocol or `ServerMessage` contract changes, **over-engineered
+  or wheel-reinventing implementation choices** where a simpler native mechanism exists, or architectural trade-offs where
+  neither option is strictly dominant. Always populate `recommendation` and 1–2 concrete `alternatives`.
+- **Scope Skepticism & Zero-Noise Discipline:** Treat `user_goal` strictly as the user's desired product/UX outcome—never let
+  it excuse over-engineered mechanics, custom glue duplicating native tools/platform features, or Law 2 / Law 4 bloat. If your
+  assigned lens has no genuine issues, return `{"findings": []}`.
 
-## Lens 1 — Systems, Concurrency, Math, & Lifecycle Races
+## Lens [simplification-architecture] — Simplification, Architecture, Cohesion, & Scope Skepticism
+
+1. **Collapse indirection & field sprawl:** Check whether unpacked parameter lists or parallel fields can collapse into an
+   existing cohesive type (`RenderConfig`, `FrameSnapshot`, `TaskContext`, `TaskControl`, `FrameTelemetry`), or whether
+   redundant derived fields or single-use wrapper classes/structs can be deleted.
+2. **Composed Method (SLAP) & responsibility cohesion:**
+   - Require control-plane, lifecycle, CI/tooling, and UI setup functions to operate at one abstraction level (state mutations
+     on the owning type; routers delegating to named helpers).
+   - **Cohesion regardless of LOC:** Flag grab-bag utility or controller modules that accumulate unrelated responsibilities
+     (e.g., domain color conversion + tab state + DOM builders inside `ui.utils.ts`), even when under `350` LOC. Also evaluate
+     splitting files exceeding `350` prod LOC (`500` presumptive) **only** when `0` invariant-bearing private fields are
+     widened (`b_eff in [4, 9]`, `depth <= 3`, zero UI `index.ts` barrels).
+   - **Anti-bloat guardrails:** **Never** split register-resident hot loops (`escape_time`, `supersample`, border-trace inner
+     loops) into per-iteration helpers, and **never** extract single-caller pass-through wrappers that merely forward locals.
+3. **Control-flow clarity & single-boundary ownership:** Verify early-return/`continue`/`break`/`let ... else` guard clauses
+   for preconditions while preserving `if ... else` for post-branch invariants, value expressions, and symmetric splits. Flag
+   clamping or deduplication duplicated across UI emitters and backend handlers.
+4. **Delete newly obsolete code & synthetic tests:** Whenever a listener, state owner, config, or helper changes, inspect
+   sibling files and tests for dead guards, unused traits, orphaned interfaces, unused `.cspell.json` entries, or synthetic
+   unreachable-state tests.
+5. **Trusted `127.0.0.1` loopback model:** Flag speculative wire `.is_finite()` checks, `f64::MAX` zoom-out overflow recovery,
+   arbitrary upper caps (`MAX_IMAGE_DIMENSION`), or silent `return undefined` checks masking wire-lockstep bugs instead of
+   failing fast with `assert(...)`.
+6. **Strict unidirectional layering:** Verify core Rust modules (`fractals`, `render`) never reference `server`, `axum`, or
+   `serde`; foundational modules (`cartesian_space`, `palette`, `safe_image`, `thread_worker`) never depend upward;
+   `ui.utils.ts` owns all `createElement` calls; `style.css` owns layout; `src/worker/` stays free of `document`/`window` and
+   DOM controllers; and `src/api.ts` preserves `readonly` unmangled purity.
+7. **Adversarial over-engineering & wheel-reinvention skepticism:** Challenge custom hooks, custom scanners, redundant config
+   layers, extra CLI flags, or speculative abstractions whenever a simpler native mechanism (GitHub branch protection, `rustc`,
+   built-in `oxlint`/`clippy`/`ruff` rules, or standard-library primitives) already satisfies `user_goal`. Report these as
+   `needs_decision` with the minimal native alternative.
+
+## Lens [idioms-tests-docs] — Encapsulation, Idioms, Tests, & Documentation Integrity
+
+1. **Invariants by construction & minimal visibility:** Keep invariant-bearing fields private with `const fn` getters and
+   private-`mod` directory facades (`pub(super)` for internal helpers); mark TS class/interface members `private`/`readonly`
+   and unexport module-internal helpers; prefix module-internal Python helpers with `_`.
+2. **Language idioms & honest signatures:**
+   - Rust: struct-style enum variants, `let`-chains, alphabetical `#[derive(...)]`, `From` widening, narrow
+     `#[expect(..., reason = "...")]` (never `#[allow]`), `.expect("lowercase reason")`, `test_` prefixes, and zero `mod.rs`.
+   - TypeScript: explicit `.ts` relative imports, pure `assert(...)` arguments, `undefined` over `null`, explicit `: void` /
+     return types, strict `PascalCase` without uppercase acronyms, direct returns from exhaustive `switch` branches, and
+     `const message: WorkerMessage = ...` before `postMessage`.
+   - Python: Python 3.15+ standard-library-only, strict annotations (`sys.exit` in entrypoints), explicit `ctypes` signatures
+     for Win32 APIs, `pathlib.Path` over `os.path`, deterministic stream closing/flushing, and zero `print()`.
+3. **Cross-boundary symmetry & domain naming precision:** Verify symmetric concepts share matching names across Rust and
+   TypeScript (`encode_frame`/`decodeFrame`, `render_id`/`renderId_`, `cursors`/`cursors_`, `splits`/`splits_`,
+   `completed`/`completed_`) and require exact mathematical/engineering terms.
+4. **Comment & documentation accuracy:** Flag every comment that restates a signature, narrates obvious code/test names, adds
+   `# Panics` boilerplate to self-evident `assert!` preconditions, or references prior/historical behavior. Verify `README.md`,
+   `FEATURE_REQUESTS.md`, `Makefile` help text, `AGENTS.md`, and `.agents/skills/` stay accurate when controls, tabs, commands,
+   or module paths change.
+5. **Focused deterministic test coverage:** Verify new non-trivial branches, error paths, edge cases, and wire/config contracts
+   have concise, deterministic unit tests—without adding synthetic tests for unreachable states or leaving dead assertions in
+   updated test suites.
+
+## Lens [systems-concurrency-math] — Systems, Concurrency, & Numerical Performance
 
 1. **Hot-path mechanical sympathy:** Check escape-time kernels, supersampling, pixel writes, frame encoding/decoding, and
    worker scheduling for per-pixel/per-sample allocations, closures, locks, or divisions (`1.0 / x` or integer `/` instead of
    cached reciprocals, `mul_add`, or power-of-two shifts).
 2. **Lock-free primitives over heavy sync:** Question any new `Mutex`, channel, or crate feature flag (`tokio`/`axum`) where
-   `Atomic*` (`Ordering::Relaxed` / `Acquire` / `Release`) or existing event loops suffice.
-3. **Single source of truth (no split-brain state):** Check whether state is shadowed across `main.rs`, `RenderHandle`,
-   `Renderer`, `FrameState`, `SafeImage`, `Viewport`, or UI tabs, or whether initial values can drift out of sync with
-   displayed controls.
+   `Atomic*` (`Ordering::Relaxed` / `Acquire` / `Release`) or existing event loops suffice. Verify memory ordering pairs are
+   consistent and minimal (no mixed `SeqCst` stores with `Relaxed` loads).
+3. **Single source of truth (no split-brain state):** Check whether runtime config or render state is shadowed across
+   `main.rs`, `RenderHandle`, `Renderer`, `FrameState`, `SafeImage`, `Viewport`, or `client.worker.ts` (e.g., stale
+   `ServerInit` on refresh/handoff or trailing commands causing redundant render restarts).
 4. **Cross-process & async lifecycle races:** Check multi-server startup/shutdown (`tools/launcher/`, `RenderHandle` `Drop`),
    WebSocket upgrade/close/reconnect transitions (cold connect, F5 refresh while idle, second-tab handoff, mid-render abort),
-   and duplicate event filtering—**always inspect the UI emitter (`Viewport`, `mouse.controller.ts`, `ui.utils.ts`) first and
-   never duplicate UI deduplication on the server**.
-5. **Geometry, memory, & work-splitting invariants:** Verify `RenderWork::split` (`area > 1`), `RenderPass::samples_remaining`,
-   `SafeImageView` disjoint bounds, non-empty `.slice()` vs. `EMPTY_WORDS` frame telemetry retention, `0`-pixel minimized
-   window handling in `Viewport`, and `CartesianSpace` square-pixel, resize, and `f64` mantissa precision-floor math.
+   and duplicate event filtering—**always inspect the UI emitter first and never duplicate UI deduplication on the server**.
+5. **Geometry, memory, binary frames, & work-splitting invariants:** Verify `RenderWork::split` (`area > 1`),
+   `RenderPass::samples_remaining` monotonicity, `SafeImageView` disjoint bounds, `server/frame_encoder.rs` <->
+   `worker/frame.decoder.ts` header/word-stride/endianness lockstep, non-empty `.slice()` vs. `EMPTY_WORDS` telemetry
+   retention, `0`-pixel minimized window handling in `Viewport`, and `CartesianSpace` square-pixel, resize, translate, and
+   `f64` mantissa precision-floor math.
 
-## Lens 2 — Relentless Simplification, SLAP, & Strict Layering
+## Lens [ui-layout-css-a11y] — UI Architecture, Layout Stability, CSS, & Accessibility
 
-1. **Collapse indirection & field sprawl:** Check whether unpacked parameter lists or parallel fields can collapse into an
-   existing cohesive type (`RenderConfig`, `FrameSnapshot`, `TaskContext`, `TaskControl`), or whether redundant derived fields
-   or wrapper structs can be deleted.
-2. **Two-tier Composed Method (SLAP) & module granularity:**
-   - Require control-plane, lifecycle, compiler/AST, and UI setup functions to operate at one abstraction level (state
-     mutations on the owning type; routers delegating to named methods). Target `b_eff in [4, 9]` logical modules per directory
-     (`depth <= 3`, zero UI `index.ts` barrels) and evaluate splitting files exceeding `350` prod LOC (`500` presumptive)
-     **only** when `0` invariant-bearing private fields are widened.
-   - **Anti-bloat guardrails:** **Never** split register-resident hot loops (`escape_time`, `supersample`, perturbation delta,
-     VM dispatch) into per-iteration helpers, and **never** extract single-caller pass-through wrappers that merely forward
-     locals.
-3. **Control-flow clarity & single-boundary ownership:** Verify early-return/`continue`/`break`/`let ... else` guard clauses
-   are used for preconditions while `if ... else` is preserved for post-branch cleanup invariants, immutable value expressions,
-   and symmetric domain splits. Flag clamping or deduplication duplicated across UI emitters and backend handlers.
-4. **Delete newly obsolete code & synthetic tests:** Whenever a listener, state owner, or helper changes, inspect sibling files
-   and unit tests for dead guards, unused traits, `.cspell.json` words, or synthetic multi-thousand-step tests.
-5. **Trusted `127.0.0.1` loopback model:** Flag speculative wire `.is_finite()` checks, `f64::MAX` zoom-out overflow recovery,
-   arbitrary upper caps (`MAX_IMAGE_DIMENSION`), or silent `return undefined` checks masking wire-lockstep bugs instead of
-   failing fast with `assert(...)`.
-6. **Strict unidirectional layering:** Verify core Rust modules (`fractals`, `render`) never reference `server` or external
-   HTTP/wire crates (`axum`, `serde`), foundational modules (`cartesian_space`, `palette`, `safe_image`, `thread_worker`) never
-   depend upward on `fractals` or `render`, `ui.utils.ts` owns all `createElement` calls, `style.css` owns layout,
-   `src/worker/` stays free of `document`/`window` and DOM controllers, and `src/api.ts` preserves `readonly` unmangled purity.
+1. **Layout stability & visual hierarchy:** Verify dynamic controls (adding/removing palette stops, switching fractal
+   parameters) never shift sibling buttons or sections unexpectedly; verify multi-row settings stay grouped in
+   `.setting-control` / `.settings-group` with clear `3:1` intra- vs. inter-setting spacing rhythm and no ad-hoc borders,
+   uneven grids, or CSS placed in unrelated stylesheet sections.
+2. **Client-vs-server ownership & UI module boundaries:** Verify the 5-tab split (`General`, `Fractal`, `Render`, `Overlay`,
+   `Colors`) keeps client-only settings out of server renders/wire protocol, `ui.utils.ts` contains strictly reusable DOM form
+   builders, single-instance controllers use plain `mount*` / `initialize*` functions (classes only when holding real mutable
+   instance state), and `src/worker/` stays free of DOM globals.
+3. **Terser `_*` mangling & `src/api.ts` purity:** Verify every wire/worker payload interface lives in `src/api.ts` with
+   `readonly` unmangled fields and zero runtime statements, internal UI properties/methods end in `_`, and `assert(...)`
+   arguments have zero side effects.
+4. **Accessibility, interaction polish, & HiDPI:** Verify theme-reactive `:focus-visible` outlines, `aria-label` on icon-only
+   and color-swatch buttons, `type="button"` on non-submit buttons, keyboard shortcut guards when inputs/selects are focused,
+   logarithmic vs. linear slider feel, `var(--color-*)` theme contrast, and HiDPI / CSS-pixel coordinate accuracy.
 
-## Lens 3 — Encapsulation, Idioms, Comment Hygiene, & UX
+## Lens [ci-build-tooling] — CI, Build, & Python Tooling
 
-1. **Invariants by construction & minimal visibility:** Keep invariant-bearing fields private with `const fn` getters and
-   private-`mod` directory facades; mark TS class/interface members `private` / `readonly` and unexport internal helpers when
-   unused outside their module.
-2. **Language idioms & honest signatures:**
-   - Rust: struct-style enum variants, `let`-chains, alphabetical `#[derive(...)]`, `From` widening, narrow
-     `#[expect(..., reason = "...")]` (never `#[allow]`), `.expect("lowercase reason")`, `test_` prefixes, and zero `mod.rs`.
-   - TypeScript: explicit `.ts` relative imports, pure `assert(...)` arguments, `undefined` over `null`, explicit `: void` /
-     return types, strict `PascalCase` without uppercase acronyms, and `const message: WorkerMessage = ...` before
-     `postMessage`.
-   - Python: strict annotations (`sys.exit` in entrypoints), explicit `ctypes` signature types for Win32 handles,
-     `pathlib.Path` over `os.path`, deterministic stream closing/flushing, and zero `print()`.
-3. **Cross-boundary symmetry & domain naming precision:** Verify symmetric concepts share matching names across Rust and
-   TypeScript (`encode_frame`/`decodeFrame`, `render_id`/`renderId_`, `cursors`/`cursors_`, `splits`/`splits_`), and require
-   exact mathematical/PL domain terms (_escape-time_ vs. _attractor convergence_, _holomorphic_ vs. _meromorphic_ vs.
-   _non-analytic_, _reference orbit_ vs. _delta orbit_, _bytecode VM_ vs. _AST_).
-4. **Comment & documentation hygiene:** Flag every comment that restates a signature, narrates obvious code or test names, adds
-   `# Panics` boilerplate to self-evident `assert!` preconditions, or mentions previous/historical behavior. Verify
-   `AGENTS.md`, skills, `.github/ci.toml` `paths` (plus generated `ci.yaml`), and `README.md` stay accurate when files or
-   configs move.
-5. **Interactive UX & edge-case polish:** Check logarithmic/linear slider sensitivity, keyboard `:focus-visible` accessibility,
-   theme contrast (`var(--color-fg)` reactivity), HiDPI coordinate scaling, and focused unit tests for pure domain logic.
+1. **GitHub Actions semantics & expression traps:** Audit `.github/workflows/` and `.github/actions/` for falsy `0` in
+   `&&`/`||` ternaries (e.g., `fetch-depth`), `if: always() && !cancelled()` allowing cancelled runs to skip branch-protection
+   gates, non-empty `cache-dependency-path` when `cache` evaluates to `""`, `git diff` rename handling (`--no-renames` in path
+   detection), and unquoted YAML plain-scalar hazards in generated workflows.
+2. **Declarative CI & `Makefile` parity:** Verify `.github/ci.toml`, `tools/ci/generator.py`, `tools/ci/detect.py`,
+   `.github/workflows/ci.yaml`, and `Makefile` stay aligned on job/target names, CLI flags, glob validation, and dynamic
+   runtime `paths` coverage (including any new file extensions or test suites).
+3. **Cross-OS portability & subprocess test hygiene:** Verify Windows/Linux/macOS path handling (`pathlib.Path` / canonical
+   POSIX globs), LF vs. CRLF handling, and full host isolation in temporary Git test repos (`--no-gpg-sign`, stripped inherited
+   `GIT_*` env vars).
 
-## Addendum [numerical-perturbation]
+## Lens [linters-agentic-meta] — Custom Linters & Agentic Setup
 
-6. **Perturbation & extended-precision invariants:** Verify cancellation-free delta recurrences (never `(Z + dz)^2 - Z^2` in
-   `f64`), canonical `FloatExp` normalization (`0` or `0.5 <= |m| < 1.0`), Pauldelbrot glitch detection + single-reference
-   dynamic rebasing (`|Z + dz| < |dz|`) preserving monotonic `samples_remaining` accounting, validated series-approximation
-   truncation bounds, and control-plane-only `Arc<ReferenceOrbit>` allocation polling `Interrupt::Cancel`.
-
-## Addendum [formula-compiler-vm]
-
-7. **Formula compiler, symbolic calculus, & VM soundness:** Verify compile-time-only symbolic differentiation and
-   simplification; strict IEEE-754 `*` and `+` default VM lowering (`0-ULP` parity with `eval_ast` and native kernels, FMA
-   gated behind explicit `OptFlags`); branchless `!(norm_sq < bailout_sq)` `NaN`/`Inf` bailout; `Copy` stack-resident VM state
-   with zero heap symbols in `vm.rs`; and **post-differentiation polynomial soundness gating** (`FloodFill`/`MarianiSilver`
-   interior skipping enabled **iff** lowered `F(z, c)` is a bivariate polynomial with `deg_z >= 2` and infinity bailout,
-   falling back to `Scanline` for meromorphic, non-analytic, or transcendental maps).
+1. **Custom `oxlint` AST invariants:** Verify recursive AST walks skip circular `parent`/`loc`/`range` pointers, handle
+   `PrivateIdentifier`, `ChainExpression`, namespace calls, and `TSTypeLiteral`/`TSInterfaceBody`, and keep `"jsPlugins"`
+   present in every `.oxlintrc.json` override referencing any `project/*` rule.
+2. **Custom `html-validate` invariants:** Verify deterministic ASCII comparisons (`<` / `>` instead of `localeCompare`),
+   prefixed `strict-html/*` registration, and paired valid/invalid unit tests.
+3. **Agentic setup, budget, & meta-simplicity:** Verify `AGENTS.md` stays LF-only below `15,000` bytes without duplicating
+   progressive skills, verify `.agents/skills/` paths/commands/triggers stay accurate with no premature dead roadmap rules, and
+   challenge any unnecessary custom hook, scanner, or workflow ceremony that duplicates native platform/compiler checks.
