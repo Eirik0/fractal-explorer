@@ -24,7 +24,21 @@
       "languageId": "markdown,plaintext",
       "dictionaries": ["css", "fonts", "html", "npm", "python", "rust", "rust-crates", "typescript"],
       /* cSpell:disable */
-      "words": ["autosquash", "bivariate", "docstrings", "pauldelbrot"]
+      "words": [
+        "autosquash",
+        "bivariate",
+        "docstrings",
+        "jacobians",
+        "karatsuba",
+        "mandelbar",
+        "miri",
+        "multibrot",
+        "pauldelbrot",
+        "raphson",
+        "reprojection",
+        "veltkamp",
+        "wgpu"
+      ]
       /* cSpell:enable */
     },
     {

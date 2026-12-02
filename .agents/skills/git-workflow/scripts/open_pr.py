@@ -1,0 +1,296 @@
+"""Create a GitHub pull request via gh CLI or emit a repo-agnostic pre-filled compare URL."""
+
+import argparse
+import dataclasses
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TextIO
+from urllib.parse import quote, urlencode, urlsplit
+
+
+DEFAULT_REMOTE = "origin"
+FALLBACK_BASE_BRANCHES = ("main", "master")
+EXPECTED_REPO_PARTS = 2
+MAX_COMPARE_URL_LENGTH = 7_500
+WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+SCP_REMOTE_RE = re.compile(r"^(?:[^@:/\s]+@)?([^:/\s]+):(.+)$")
+SAFE_GIT_NAME_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
+
+
+@dataclasses.dataclass(frozen=True)
+class RepoRef:
+  """Parsed GitHub web host, repository owner, and repository name."""
+
+  host: str
+  owner: str
+  repo: str
+
+  @property
+  def slug(self) -> str:
+    """Return the host-qualified repository identifier accepted by gh --repo."""
+    return f"{self.host}/{self.owner}/{self.repo}"
+
+
+@dataclasses.dataclass(frozen=True)
+class PrContext:
+  """Resolved remote repository, optional verified base branch, and pushed head branch."""
+
+  repo_ref: RepoRef
+  base: str | None
+  head: str
+
+
+def _validate_git_name(value: str, label: str) -> str:
+  cleaned = value.strip()
+  if not cleaned or cleaned.startswith("-") or ".." in cleaned or not SAFE_GIT_NAME_RE.match(cleaned):
+    msg = f"Invalid git {label}: '{value}'"
+    raise ValueError(msg)
+  return cleaned
+
+
+def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+  return subprocess.run(  # noqa: S603
+    ["git", "-C", str(repo_root), "-c", "core.quotePath=false", *args],  # noqa: S607
+    check=False,
+    capture_output=True,
+    text=True,
+    encoding="utf-8",
+    errors="replace",
+  )
+
+
+def parse_remote_url(remote_url: str) -> RepoRef:
+  """Extract host, owner, and repository name from an HTTPS, SSH, or SCP-style Git remote URL."""
+  trimmed = remote_url.strip()
+  if "://" in trimmed:
+    parsed = urlsplit(trimmed)
+    host = parsed.hostname or ""
+    raw_path = parsed.path
+  else:
+    if "\\" in trimmed or WINDOWS_DRIVE_RE.match(trimmed):
+      msg = f"Local filesystem path is not a GitHub remote URL: '{remote_url}'"
+      raise ValueError(msg)
+    match = SCP_REMOTE_RE.match(trimmed)
+    if match is None:
+      msg = f"Unsupported Git remote URL format: '{remote_url}'"
+      raise ValueError(msg)
+    host, raw_path = match.group(1), match.group(2)
+
+  normalized_host = host.lower()
+  if normalized_host == "ssh.github.com" or normalized_host.startswith("github.com-"):
+    normalized_host = "github.com"
+
+  cleaned_path = raw_path.strip("/").removesuffix(".git")
+  parts = cleaned_path.split("/")
+
+  if (
+    not normalized_host
+    or len(parts) != EXPECTED_REPO_PARTS
+    or any(not part or part in {".", ".."} or any(ch.isspace() for ch in part) for part in parts)
+  ):
+    msg = f"Expected '<host>/<owner>/<repo>' in Git remote URL: '{remote_url}'"
+    raise ValueError(msg)
+
+  return RepoRef(host=normalized_host, owner=parts[0], repo=parts[1])
+
+
+def _detect_remote_base(repo_root: Path, remote: str) -> str | None:
+  sym_res = _run_git(repo_root, "symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD")
+  sym_ref = sym_res.stdout.strip()
+  prefix = f"{remote}/"
+  if sym_res.returncode == 0 and sym_ref.startswith(prefix):
+    return sym_ref.removeprefix(prefix)
+
+  for candidate in FALLBACK_BASE_BRANCHES:
+    if _run_git(repo_root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{candidate}").returncode == 0:
+      return candidate
+  return None
+
+
+def resolve_pr_context(
+  repo_root: Path,
+  base_override: str | None = None,
+) -> PrContext:
+  """Resolve origin metadata, base/head branches, and verify HEAD is pushed to origin."""
+  remote_res = _run_git(repo_root, "remote", "get-url", DEFAULT_REMOTE)
+  if remote_res.returncode != 0:
+    msg = f"Unable to read URL for Git remote '{DEFAULT_REMOTE}'"
+    raise ValueError(msg)
+  repo_ref = parse_remote_url(remote_res.stdout)
+
+  head_res = _run_git(repo_root, "symbolic-ref", "--quiet", "--short", "HEAD")
+  head = head_res.stdout.strip()
+  if head_res.returncode != 0 or not head:
+    msg = "Detached HEAD; switch to a feature branch before opening a pull request"
+    raise ValueError(msg)
+
+  base = (
+    _validate_git_name(base_override, "base branch")
+    if base_override is not None
+    else _detect_remote_base(repo_root, DEFAULT_REMOTE)
+  )
+  if base is not None and head == base:
+    msg = f"Current branch '{head}' matches base branch '{base}'; switch to a feature branch first"
+    raise ValueError(msg)
+
+  local_sha = _run_git(repo_root, "rev-parse", "--verify", "HEAD").stdout.strip()
+  remote_ref = _run_git(repo_root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{DEFAULT_REMOTE}/{head}")
+  remote_sha = remote_ref.stdout.strip()
+  if remote_ref.returncode != 0 or remote_sha != local_sha:
+    msg = f"Branch '{head}' is not synced with '{DEFAULT_REMOTE}/{head}'; run 'git push -u {DEFAULT_REMOTE} HEAD' first"
+    raise ValueError(msg)
+
+  return PrContext(repo_ref=repo_ref, base=base, head=head)
+
+
+def build_compare_url(repo_ref: RepoRef, base: str, head: str, title: str, body: str) -> tuple[str, bool]:
+  """Build a pre-filled GitHub compare URL, omitting body if URL length would risk HTTP 414."""
+  endpoint = (
+    f"https://{repo_ref.host}/{quote(repo_ref.owner, safe='')}/{quote(repo_ref.repo, safe='')}"
+    f"/compare/{quote(base, safe='/')}...{quote(head, safe='/')}"
+  )
+  full_query = urlencode({"expand": "1", "title": title, "body": body}, quote_via=quote)
+  full_url = f"{endpoint}?{full_query}"
+  if len(full_url) <= MAX_COMPARE_URL_LENGTH:
+    return full_url, True
+
+  short_query = urlencode({"expand": "1", "title": title}, quote_via=quote)
+  return f"{endpoint}?{short_query}", False
+
+
+def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
+  return subprocess.run(  # noqa: S603
+    [gh_bin, *args],
+    check=False,
+    capture_output=True,
+    text=True,
+    encoding="utf-8",
+    errors="replace",
+  )
+
+
+def _try_gh_cli(context: PrContext, title: str, body_file: Path, stderr: TextIO) -> str | None:
+  gh_bin = shutil.which("gh")
+  if gh_bin is None:
+    return None
+
+  if _run_gh(gh_bin, "auth", "status", "--hostname", context.repo_ref.host).returncode != 0:
+    return None
+
+  base_args = ("--base", context.base) if context.base is not None else ()
+  existing = _run_gh(
+    gh_bin,
+    "pr",
+    "list",
+    "--repo",
+    context.repo_ref.slug,
+    "--head",
+    context.head,
+    *base_args,
+    "--state",
+    "open",
+    "--json",
+    "url,isCrossRepository",
+    "--jq",
+    "[.[] | select(.isCrossRepository | not)][0].url // empty",
+  )
+  existing_url = existing.stdout.strip()
+  if existing.returncode == 0 and existing_url.startswith(("https://", "http://")):
+    return f"Existing open PR: {existing_url}"
+
+  created = _run_gh(
+    gh_bin,
+    "pr",
+    "create",
+    "--repo",
+    context.repo_ref.slug,
+    *base_args,
+    "--head",
+    context.head,
+    "--title",
+    title,
+    "--body-file",
+    str(body_file),
+  )
+  if created.returncode == 0:
+    return created.stdout.strip()
+
+  detail = created.stderr.strip() or "unknown gh error"
+  stderr.write(f"gh pr create failed ({detail}); falling back to pre-filled compare URL.\n")
+  return None
+
+
+def _read_body_file(body_file: Path) -> str:
+  try:
+    raw = body_file.read_text(encoding="utf-8")
+  except (OSError, UnicodeDecodeError) as exc:
+    msg = f"Unable to read UTF-8 pull request --body-file '{body_file}': {exc}"
+    raise ValueError(msg) from exc
+  body = raw.strip()
+  if not body:
+    msg = f"Pull request --body-file is empty: '{body_file}'"
+    raise ValueError(msg)
+  return body
+
+
+def run_open_pr(
+  title: str,
+  body_file: Path,
+  *,
+  base_override: str | None = None,
+  repo_root: Path | None = None,
+  streams: tuple[TextIO, TextIO] | None = None,
+) -> int:
+  """Validate inputs, create a pull request via gh when available, or print a compare URL."""
+  out_stream, err_stream = streams if streams is not None else (sys.stdout, sys.stderr)
+  cleaned_title = title.strip()
+  if not cleaned_title:
+    msg = "Pull request --title must not be empty"
+    raise ValueError(msg)
+  body = _read_body_file(body_file)
+
+  effective_root = repo_root if repo_root is not None else Path.cwd()
+  context = resolve_pr_context(effective_root, base_override=base_override)
+  gh_result = _try_gh_cli(context, cleaned_title, body_file, err_stream)
+  if gh_result is not None:
+    out_stream.write(f"{gh_result}\n")
+    return 0
+
+  if context.base is None:
+    msg = "Unable to determine remote default branch; run 'git remote set-head origin --auto' or pass '--base <branch>'"
+    raise ValueError(msg)
+
+  url, body_included = build_compare_url(context.repo_ref, context.base, context.head, cleaned_title, body)
+  if not body_included:
+    err_stream.write(
+      f"Note: Encoded PR description exceeded {MAX_COMPARE_URL_LENGTH} characters; "
+      f"omitted 'body' query parameter from compare URL (paste from '{body_file}').\n"
+    )
+  out_stream.write(f"{url}\n")
+  return 0
+
+
+def _build_parser() -> argparse.ArgumentParser:
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("--title", required=True, help="Concise pull request title.")
+  parser.add_argument("--body-file", required=True, type=Path, help="UTF-8 Markdown file containing the PR description.")
+  parser.add_argument("--base", default=None, help="Optional target base branch (defaults to remote HEAD).")
+  return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+  """CLI entrypoint for opening or linking a GitHub pull request."""
+  args = _build_parser().parse_args(argv)
+  try:
+    return run_open_pr(args.title, args.body_file, base_override=args.base)
+  except ValueError as exc:
+    sys.stderr.write(f"Error: {exc}\n")
+    return 1
+
+
+if __name__ == "__main__":
+  sys.exit(main())

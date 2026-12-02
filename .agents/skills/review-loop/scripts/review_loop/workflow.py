@@ -47,6 +47,19 @@ def _read_string_list_arg(raw_args: object, key: str) -> list[str]:
   return [str(item).strip() for item in items if str(item).strip()]
 
 
+def _read_decisions_arg(raw_args: object, key: str) -> str:
+  if not isinstance(raw_args, Mapping):
+    return ""
+  args_map = cast("Mapping[str, object]", raw_args)
+  value = args_map.get(key)
+  if value is None:
+    return ""
+  if isinstance(value, Sequence) and not isinstance(value, str):
+    items = [str(item).strip() for item in cast("Sequence[object]", value) if str(item).strip()]
+    return "\n".join(f"- {item}" for item in items)
+  return str(value).strip()
+
+
 def _write_report(report: Mapping[str, object]) -> None:
   sys.stdout.write(f"{json.dumps(report, indent=2)}\n")
   sys.stdout.flush()
@@ -62,6 +75,7 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
   raw_args = runtime.get("args")
   base_ref = _read_string_arg(raw_args, "base", default="HEAD")
   user_goal = _read_string_arg(raw_args, "user_goal")
+  approved_decisions = _read_decisions_arg(raw_args, "approved_decisions")
   prior_fixes = _read_string_arg(raw_args, "prior_fixes")
   focus_files = _read_string_list_arg(raw_args, "focus_files")
   model = _read_string_arg(raw_args, "model", default="inherit")
@@ -99,6 +113,7 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
     tracked_files=tracked_files,
     user_goal=user_goal,
     prior_fixes=prior_fixes,
+    approved_decisions=approved_decisions,
   )
   routing_files = focus_files if (prior_fixes and focus_files) else diff_bundle.changed_files
   lenses = load_lens_specs(routing_files)

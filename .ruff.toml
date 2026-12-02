@@ -9,6 +9,7 @@ extend-exclude = [
   "*.ipynb",
 ]
 src = [
+  ".agents/skills/git-workflow/scripts",
   ".agents/skills/review-loop/scripts",
   "tools",
 ]
@@ -84,6 +85,7 @@ max-statements = 45
 combine-as-imports = true
 lines-after-imports = 2
 known-first-party = [
+  "open_pr",
   "review_loop",
   "tools",
 ]
