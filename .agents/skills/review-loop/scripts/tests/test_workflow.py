@@ -81,6 +81,7 @@ class TestWorkflow(unittest.TestCase):
         {
           "base": "main...",
           "user_goal": "CI and UI update",
+          "approved_decisions": ["Use CSS custom properties", "Keep Makefile target names"],
           "focus_files": ["fractal-explorer-ui/src/style.css"],
         },
       )
@@ -91,6 +92,8 @@ class TestWorkflow(unittest.TestCase):
       )
       self.assertEqual(len(branch_prompts), 4)
       self.assertIn("## Branch Commit Chain (2)", branch_prompts[0])
+      self.assertIn("## User-Approved Architectural Decisions (Do Not Revisit)", branch_prompts[0])
+      self.assertIn("- Use CSS custom properties\n- Keep Makefile target names", branch_prompts[0])
       self.assertIn("Update Makefile", branch_prompts[0])
       self.assertIn("Add UI style", branch_prompts[0])
 

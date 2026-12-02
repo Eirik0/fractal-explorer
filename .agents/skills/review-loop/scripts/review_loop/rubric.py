@@ -102,6 +102,7 @@ class ReviewContext:
   tracked_files: list[str]
   user_goal: str
   prior_fixes: str
+  approved_decisions: str = ""
 
 
 def wrap_code_fence(text: str, info: str = "diff") -> str:
@@ -216,13 +217,24 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
       f"{context.user_goal}\n"
     )
 
+  decisions_section = ""
+  if context.approved_decisions:
+    decisions_section = (
+      "\n## User-Approved Architectural Decisions (Do Not Revisit)\n"
+      "The user explicitly selected the choices below via `ask_question`. Treat them as settled constraints—do not "
+      "emit `needs_decision` findings proposing to reverse them—while still auditing their implementation rigorously "
+      "for bugs, edge cases, and unapproved bloat.\n\n"
+      f"{context.approved_decisions}\n"
+    )
+  intent_section = f"{goal_section}{decisions_section}"
+
   if not context.prior_fixes:
     posture = (
       "Audit rigorously against the Core Engineering Axiom: prove end-to-end reachability before reporting any "
       "bug or missing guard, flag unreachable defensive code or cross-layer duplication for deletion, and challenge "
       "unnecessary complexity."
     )
-    return omitted_section, goal_section, "", posture
+    return omitted_section, intent_section, "", posture
 
   prior_fixes_section = (
     "\n## Round 2 Convergence & Anti-Bloat Verification (`prior_fixes`)\n"
@@ -235,7 +247,7 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
     "Operate in Round 2 convergence mode: reject any speculative guards or duplication added in Round 1, "
     'verify regressions on real execution paths only, and return `{"findings": []}` when clean.'
   )
-  return omitted_section, goal_section, prior_fixes_section, posture
+  return omitted_section, intent_section, prior_fixes_section, posture
 
 
 def _format_commits_section(bundle: DiffBundle) -> str:

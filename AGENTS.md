@@ -102,13 +102,13 @@ Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExi
   targeted `make check-*` targets in the inner loop; keep `.github/ci.toml` `paths` synced). Use `make build-server-dev` /
   `make build-server-release` (`make check-embed` if `fractal_explorer.exe` is locked); never expect `make run-server-*` to
   exit synchronously.
-- **Two-tier dynamic review gate (`.agents/skills/review-loop/`):** Required after `make check` on concurrency, numerical/math,
-  wire-protocol, CI/tooling, custom-linter, or `>= 4` source-code files (and review requests); smaller or pure docs/config
-  commits may commit on `make check`. Single-commit branches run `<= 2` rounds (`base="HEAD"`); multi-commit branches run `1`
-  round (`base="HEAD"`) per triggered commit, then holistic convergence (`base="origin/main..."`, `<= 2` rounds, skipping Round
-  2 on clean or test/doc/help-only fixes) and fold fixes into owning local commits. Pass only the user's product goal in
-  `user_goal`, verify `reachability` against the Core Engineering Axiom, and ask `needs_decision` items via `ask_question` with
-  `(Recommended)` first.
+- **Dynamic review gate (`.agents/skills/review-loop/`):** Required after `make check` on single-commit changes touching
+  concurrency, numerical/math, wire-protocol, CI/tooling, custom-linter, or `>= 4` source-code files (`<= 2` rounds, skipping
+  Round 2 on clean or test/doc/help-only fixes; ask if borderline). On multi-commit tasks (`>= 2` commits), align upfront via
+  `ask_question` (`(Recommended)` first) between set-and-forget holistic-only (`origin/main...`), tiered per-step + holistic
+  (`"flash"`/`"inherit"`), per-commit interactive control, or `make check`-only. Pass only product intent in `user_goal` and
+  explicit user choices in `approved_decisions`, verify `reachability` against the Core Engineering Axiom, and ask
+  `needs_decision` items via `ask_question`.
 - **Context-window budget & progressive skills:** Offload multi-file audits to `research` subagents or `run_workflow`. Keep
   `AGENTS.md` strictly LF (`\n`, zero `\r`) below `15,000` bytes (`< 22,000` hard cap), pushing domain procedures into
   `.agents/skills/` (`git-workflow`, `review-loop`, `wire-protocol-and-fractals`, `ui-architecture-and-ux`,

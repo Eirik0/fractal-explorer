@@ -120,11 +120,14 @@ class TestRubric(unittest.TestCase):
       tracked_files=TRACKED_SAMPLE,
       user_goal="Keep wire contracts minimal.",
       prior_fixes="",
+      approved_decisions="- Keep explicit api.ts boundary types.",
     )
     specs = {spec.lens_id: spec for spec in load_lens_specs(bundle.changed_files)}
 
     ui_prompt = build_prompt(specs["ui-layout-css-a11y"], context)
     self.assertIn("## User Goal (Product / UX Intent Only)", ui_prompt)
+    self.assertIn("## User-Approved Architectural Decisions (Do Not Revisit)", ui_prompt)
+    self.assertIn("- Keep explicit api.ts boundary types.", ui_prompt)
     self.assertIn(f"NEVER call `read_file` on `{CHECKLIST_REL_PATH}`", ui_prompt)
     self.assertIn("- fractal-explorer-ui/src/settings/controller.ts", ui_prompt)
     self.assertIn("- fractal-explorer-ui/src/main.ts", ui_prompt)
