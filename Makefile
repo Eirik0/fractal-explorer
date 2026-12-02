@@ -340,6 +340,7 @@ check-tests-linters: $(NODE_DEPENDENCIES_SENTINEL)
 check-tests-python:
 	$(SYSTEM_PYTHON) -m unittest discover -s tools/ci -t . -p "test_*.py" -v
 	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -t . -p "test_*.py" -v
+	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/git-workflow/scripts -p "test_*.py" -v
 	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
 
 check-tests-rust:

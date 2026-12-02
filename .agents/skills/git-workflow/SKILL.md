@@ -1,45 +1,51 @@
 ---
 name: git-workflow
 description: >-
-  Upstream origin/main branch sync, branch-per-PR creation, atomic make-check-green commit decomposition, pivot discipline, and
-  local --fixup/--autosquash commit hygiene. Use before starting code edits, when splitting multi-step work into commits, or
-  when folding end-of-branch review fixes into owning commits.
+  Upstream origin/main branch sync, branch-per-PR creation, atomic make-check-green commit decomposition, pivot discipline,
+  local --fixup/--autosquash commit hygiene, and repo-agnostic PR creation with pre-filled descriptions. Use before starting
+  code edits, when splitting multi-step work into commits, when folding review fixes, or when pushing and opening a PR.
 ---
 
-# Git Branching & Atomic Commit Workflow
+# Git Branching, Atomic Commits, & Pull Request Workflow
 
-This skill defines local Git hygiene for `fractal-explorer` so every PR is an easy-to-review chain of small, `make check`-green
-commits synced cleanly against upstream `origin/main` (including post-merge CI version-bump commits).
+This skill defines OS- and repository-agnostic Git hygiene so every PR is an easy-to-review chain of small, `make check`-green
+commits synced cleanly against upstream `origin/main`.
 
 ## 1. Sync `main` & Branch Before Editing Code
 
-- Never commit directly on `main` (enforced by `review-loop` static checks and GitHub branch protection).
+- Never commit directly on `main` (GitHub branch protection blocks direct pushes, and `review-loop` static checks flag `main`
+  only when `review-loop` runs—always verify active branch explicitly, including on small commits that skip `review-loop`).
 
-- Before editing files, inspect local state:
+- Before editing files, inspect local and remote state (run commands sequentially and stop on any non-zero exit):
 
-  ```powershell
-  git status -sb; git fetch --prune origin; git branch -vv
+  ```sh
+  git status -sb
+  git fetch --prune origin
+  git branch -vv
   ```
 
-- **On `main` or an already-merged branch with a clean tree** (`git merge-base --is-ancestor HEAD origin/main` or
-  `[origin/<branch>: gone]` after a squash-merged PR):
+- **On `main` or an already-merged branch with a clean tree**—recognized by `[origin/<branch>: gone]` in `git branch -vv`
+  (including multi-commit squash merges once GitHub deletes the head branch), `git merge-base --is-ancestor HEAD origin/main`
+  (merge/fast-forward), or `git cherry origin/main HEAD` having zero `+` lines (rebased or single-commit squash-merged branch):
 
-  ```powershell
+  ```sh
   git switch main
-  if ($LastExitCode -eq 0) { git merge --ff-only origin/main }
-  if ($LastExitCode -eq 0) { git switch -c <kebab-slug> }
+  git merge --ff-only origin/main
+  git switch -c <kebab-slug>
   ```
 
 - **On an active unmerged feature branch:** Continue on it only when the request continues that branch's topic. If starting a
-  new topic, if the working tree has uncommitted edits, or if `git fetch` / `--ff-only` fails, stop and ask the user first.
+  new topic with local-only commits, if the working tree has uncommitted edits, or if `git fetch` / `--ff-only` fails, stop and
+  ask the user first.
 
-- **Version & PR boundaries:** Never bump manifest `version` fields manually (CI owns post-merge version bumps). Push and open
-  PRs only when explicitly asked.
+- **Version & push boundaries:** Never bump manifest `version` fields manually; release builds stamp `X.Y.Z` without
+  version-bump commits on `main`. **Never run `git push` or open a PR unless explicitly asked in the current turn**—prior
+  pushes, upstream tracking, or an already-open PR never grant standing permission to push subsequent commits.
 
 ## 2. Decompose Multi-Step Work Along Valid Atomic Seams
 
-Every commit in a branch must independently pass `make fix` and `make check`. Because `fractal_explorer` is a single binary
-crate under `-D warnings`, never commit uncalled `dead_code` scaffolding or half-wired Rust/TS protocol changes.
+Every commit in a branch must independently pass `make fix` and `make check`. Under `-D warnings`, never commit uncalled
+`dead_code` scaffolding or half-wired Rust/TS protocol changes.
 
 Split multi-step projects strictly along three valid seams:
 
@@ -54,17 +60,61 @@ Split multi-step projects strictly along three valid seams:
 - Iterate freely in the working tree while refining a **single** concern (avoid committing rejected UX experiments).
 - Seal verified working-tree work into a commit **before** modifying files for any new distinct step or refactor.
 
-## 3. Sealing Local End-of-Branch Review Fixes
+## 3. Folding Review & User Feedback Into Commits
 
-When holistic branch review (`base="origin/main..."`) finds valid fixes on a local-only branch:
+After `make fix`, `make check`, and `review-loop` (when triggered) pass, seal verified changes into local atomic commits and
+**stop locally** (never auto-pushing) so the user can inspect the commit chain and give feedback first.
 
-- **Tip-commit files only:** Run `git commit --amend --no-edit` after `make fix` and `make check`.
+- **Local-only commits:**
+  - **Tip-commit files only:** Run `git commit --amend` (`--no-edit` unless updating the message) after `make fix` and
+    `make check`.
 
-- **Earlier commit(s):** Stage fixes per owning commit and fold them in cleanly without leaving trailing cleanup commits:
+  - **Earlier commit(s):** Stage fixes per owning commit and fold them in via Git's portable `-c` flag (works identically
+    across Windows, macOS, and Linux without mutating shell environment variables):
 
-  ```powershell
-  git commit --fixup=<target-sha>
-  $env:GIT_SEQUENCE_EDITOR = "true"; git rebase -i --autosquash origin/main; Remove-Item Env:GIT_SEQUENCE_EDITOR
-  ```
+    ```sh
+    git commit --fixup=<target-sha>
+    git -c sequence.editor=true rebase -i --autosquash origin/main
+    ```
 
-  Re-run `make check` after rebasing to verify the final tree (and verify rewritten commits when fixes span code dependencies).
+    Re-run `make check` after rebasing to verify the final tree (and verify rewritten commits when fixes span code
+    dependencies).
+
+- **Branch with already-pushed commits / an open PR:** Keep edits local (never auto-push). When incorporating feedback, ask
+  whether the user prefers **folding into the owning commit(s)** (pushed later via `git push --force-with-lease` once asked to
+  push) or **appending a separate follow-up commit**.
+
+## 4. Pushing & Opening Pull Requests
+
+- **Explicit per-turn push gate:** Run `git push` or `open_pr.py` **only** when the user explicitly asks to push in that turn.
+- **Updating an already-open PR (when asked to push):** Run `git push` (or `git push --force-with-lease` when commits were
+  amended or rebased per user preference)—never open a duplicate PR.
+- **PR description structure:** Write a high-signal Markdown description (avoiding file-by-file narration of `git diff` or
+  empty `make fix` boilerplate):
+  - `## Summary`: 1–4 bullets stating **why** the change exists (problem/goal), key architectural or invariant choices, and any
+    deliberate trade-offs.
+  - `## Verification`: Concrete evidence (`make check`, specific new/updated unit or regression tests, `make check-embed` /
+    release builds, or manual UI verification when relevant).
+  - On **single-commit** branches, include this body in the commit message (`<subject>\n\n<body>`) so GitHub's native compare
+    page also populates title and description automatically without URL length limits.
+- **Opening a new PR (OS- and repo-agnostic):**
+  1. Push the branch with upstream tracking first:
+
+     ```sh
+     git push -u origin HEAD
+     ```
+
+  2. Write the Markdown description to a temporary UTF-8 file outside the repository (e.g., `<scratch>/pr_body.md` via
+     `write_file`) so backticks, quotes, and Unicode never pass through shell pipes or OS-specific quoting.
+
+  3. Run `.agents/skills/git-workflow/scripts/open_pr.py` using the active Python interpreter (`.venv` Python, `python3` on
+     POSIX, or `python` on Windows):
+
+     ```sh
+     python .agents/skills/git-workflow/scripts/open_pr.py --title "<concise title>" --body-file "<path/to/pr_body.md>"
+     ```
+
+     Pass `--base <branch>` when targeting a non-default base branch. `open_pr.py` verifies `HEAD` matches `origin/<branch>`,
+     derives `<host>/<owner>/<repo>` and `<base>` dynamically from Git metadata, creates the PR via `gh` when authenticated (or
+     reports any existing same-repository open PR idempotently), and otherwise outputs a URL-encoded compare link guarded
+     against HTTP `414` URI length limits.
