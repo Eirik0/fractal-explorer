@@ -35,12 +35,12 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
      and construct payloads with `const message: WorkerMessage = { ... };` before `postMessage`.
 4. **Rust DTO & tests (`fractal_explorer/src/server/api.rs`):**
    - Add the matching struct-style variant (`#[serde(rename = "...")]`, plus `rename_all = "camelCase"` for multi-word fields)
-     to `ClientMessage` or `ServerMessage`, convert via `From`, and **add or update `serde_json` unit tests** in
-     `server/api.rs`.
+     to `ClientMessage` or `ServerMessage`, convert via `From`/`TryFrom` (enforcing untrusted WebSocket input bounds once at
+     the `server/api.rs` boundary), and **add or update `serde_json` unit tests** in `server/api.rs`.
 5. **Backend routing (`fractal_explorer/src/main.rs` & `src/render/`):**
    - Route in `handle_client_message` -> `RenderHandle` -> `Command` (coalesced while draining cancelled workers). Keep `serde`
-     and wire DTOs strictly inside `server/` and `main.rs`, and do **not** duplicate UI clamping or settings deduplication on
-     the server.
+     and wire DTOs strictly inside `server/` and `main.rs`, and do **not** duplicate UI clamping or settings deduplication
+     inside domain modules (`render/`, `fractals/`, `palette.rs`).
 
 ## Modifying the Binary Frame Stream (`server/frame_encoder.rs` <-> `worker/frame.decoder.ts`)
 

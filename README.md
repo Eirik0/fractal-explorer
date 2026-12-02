@@ -75,3 +75,6 @@ make run-server-dev
   terminal gate evaluator.
 - `tools/launcher/` — Standard-library Python supervisors for `dev` and `release` server lifecycle management.
 - `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.
+- [`ROADMAP.md`](ROADMAP.md) — Sequenced 10-phase engineering and product roadmap across live numerical/bundler fixes,
+  localhost security, workspace crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming, `Oklab`/3D shading, BLA
+  deep-zoom perturbation, Forward-Mode AD formula compilation, and co-located WebGPU acceleration.

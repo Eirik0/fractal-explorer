@@ -79,6 +79,8 @@ Invoke `run_workflow` only after `make fix` and `make check` pass:
      (skip on test/comment/doc/help-only fixes). Fold fixes into their owning local commits per
      `.agents/skills/git-workflow/SKILL.md`.
 
+Always stop locally after sealing commit(s)—never run `git push` unless explicitly requested in the current turn.
+
 ## Package Structure & Progressive References
 
 - Implementation lives under `.agents/skills/review-loop/scripts/review_loop/` (`git_diff.py`, `static_checks.py`, `rubric.py`,

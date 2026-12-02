@@ -12,8 +12,9 @@ finding so cross-lens findings fuse deterministically.
     with minimal ceremony.
   - Before reporting any bug, race, or missing guard, trace and cite the **exact end-to-end trigger path** in `reachability`
     (from a real user/OS/browser/CI event through the real call chain). Never fuzz internal structs in isolation with
-    unreachable synthetic sequences (e.g., ~1,750 scroll-out steps to `f64::MAX`, `u32::MAX` color steps when UI clamps
-    `[1, 1000]`, corrupted `127.0.0.1` binary frames, or duplicate settings already filtered by `ui.utils.ts`).
+    unreachable synthetic sequences (e.g., bypassing fallible `server/api.rs` boundary parsing to pass unchecked values
+    directly into domain constructors, speculative `.is_finite()` checks after `serde_json`, corrupted server-to-worker binary
+    frames, or duplicate settings already filtered by `ui.utils.ts`).
   - When flagging dead/unreachable defensive code or duplicate cross-layer checks for **removal**, set `reachability` to
     explain why that state is unreachable (or already guarded upstream).
 - **`auto_fix`:** End-to-end reachable bugs/races, split-brain state, dead or obsolete code/tests, **unreachable defensive
@@ -48,9 +49,10 @@ finding so cross-lens findings fuse deterministically.
 4. **Delete newly obsolete code & synthetic tests:** Whenever a listener, state owner, config, or helper changes, inspect
    sibling files and tests for dead guards, unused traits, orphaned interfaces, unused `.cspell.json` entries, or synthetic
    unreachable-state tests.
-5. **Trusted `127.0.0.1` loopback model:** Flag speculative wire `.is_finite()` checks, `f64::MAX` zoom-out overflow recovery,
-   arbitrary upper caps (`MAX_IMAGE_DIMENSION`), or silent `return undefined` checks masking wire-lockstep bugs instead of
-   failing fast with `assert(...)`.
+5. **Single-boundary validation vs. fail-fast internals:** Verify untrusted external inputs (HTTP/WebSocket boundaries, URLs,
+   imported files) are validated once at the entry boundary without duplicating UI clamping inside domain hot paths, and flag
+   speculative `.is_finite()` checks after `serde_json` or silent `return undefined` checks masking internal lockstep bugs
+   instead of failing fast with `assert(...)`.
 6. **Strict unidirectional layering:** Verify core Rust modules (`fractals`, `render`) never reference `server`, `axum`, or
    `serde`; foundational modules (`cartesian_space`, `palette`, `safe_image`, `thread_worker`) never depend upward;
    `ui.utils.ts` owns all `createElement` calls; `style.css` owns layout; `src/worker/` stays free of `document`/`window` and
@@ -78,8 +80,8 @@ finding so cross-lens findings fuse deterministically.
    `completed`/`completed_`) and require exact mathematical/engineering terms.
 4. **Comment & documentation accuracy:** Flag every comment that restates a signature, narrates obvious code/test names, adds
    `# Panics` boilerplate to self-evident `assert!` preconditions, or references prior/historical behavior. Verify `README.md`,
-   `FEATURE_REQUESTS.md`, `Makefile` help text, `AGENTS.md`, and `.agents/skills/` stay accurate when controls, tabs, commands,
-   or module paths change.
+   `ROADMAP.md`, `Makefile` help text, `AGENTS.md`, and `.agents/skills/` stay accurate when controls, tabs, commands, or
+   module paths change.
 5. **Focused deterministic test coverage:** Verify new non-trivial branches, error paths, edge cases, and wire/config contracts
    have concise, deterministic unit tests—without adding synthetic tests for unreachable states or leaving dead assertions in
    updated test suites.
@@ -88,7 +90,7 @@ finding so cross-lens findings fuse deterministically.
 
 1. **Hot-path mechanical sympathy:** Check escape-time kernels, supersampling, pixel writes, frame encoding/decoding, and
    worker scheduling for per-pixel/per-sample allocations, closures, locks, or divisions (`1.0 / x` or integer `/` instead of
-   cached reciprocals, `mul_add`, or power-of-two shifts).
+   cached reciprocals, hardware-FMA-gated `mul_add`, or power-of-two shifts).
 2. **Lock-free primitives over heavy sync:** Question any new `Mutex`, channel, or crate feature flag (`tokio`/`axum`) where
    `Atomic*` (`Ordering::Relaxed` / `Acquire` / `Release`) or existing event loops suffice. Verify memory ordering pairs are
    consistent and minimal (no mixed `SeqCst` stores with `Relaxed` loads).
