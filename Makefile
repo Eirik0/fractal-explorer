@@ -126,7 +126,7 @@ help:
 	@echo ""
 	@echo "Checks & Linting:"
 	@echo "  check                  - Run all checks (CI sync, spelling, format, types, lint, tests, embed)"
-	@echo "  check-embed            - Build production UI and verify Rust embed-assets lint/tests"
+	@echo "  check-embed            - Build production UI, run bundle smoke test, and verify Rust embed-assets"
 	@echo "  fix                    - Regenerate ci.yaml and auto-fix formatting and linting issues"
 
 install: $(NODE_DEPENDENCIES_SENTINEL) $(VENV_REQUIREMENTS_SENTINEL)
@@ -233,6 +233,7 @@ check-ci:
 	$(SYSTEM_PYTHON) -m tools.ci.generator --check
 
 check-embed: build-ui
+	$(NODE) --test $(UI_ROOT_DIR)/bundle.smoke.test.ts
 	$(CLIPPY) --all-targets --features embed-assets -- -D warnings
 	$(CARGO_TEST) --features embed-assets
 
@@ -347,4 +348,4 @@ check-tests-rust:
 	$(CARGO_TEST)
 
 check-tests-ui: $(NODE_DEPENDENCIES_SENTINEL)
-	$(NODE) --test "$(UI_ROOT_DIR)/**/*.test.ts"
+	$(NODE) --test "$(UI_ROOT_DIR)/src/**/*.test.ts"

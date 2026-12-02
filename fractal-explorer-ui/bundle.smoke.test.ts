@@ -1,0 +1,531 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import { type IndicatorSettings, type ServerInit, type WorkerMessage } from "./src/api.ts";
+import * as Fractal from "./src/fractal.types.ts";
+import * as Message from "./src/message.types.ts";
+import * as Strategy from "./src/strategy.types.ts";
+
+const DIST_DIR_URL = new URL("../target/ui-dist/", import.meta.url);
+const ASSETS_DIR_URL = new URL("../target/ui-dist/assets/", import.meta.url);
+const GOLDEN_CLIENT_MESSAGES_URL = new URL("../fractal_explorer/src/server/client-messages.golden.json", import.meta.url);
+
+type Listener = (event: unknown) => void;
+
+class FakeClassList {
+  private readonly classes = new Set<string>();
+
+  public has(token: string): boolean {
+    return this.classes.has(token);
+  }
+
+  public add(...tokens: string[]): void {
+    for (const token of tokens) {
+      this.classes.add(token);
+    }
+  }
+
+  public toggle(token: string, force?: boolean): boolean {
+    if (force === true) {
+      this.classes.add(token);
+      return true;
+    }
+    if (force === false) {
+      this.classes.delete(token);
+      return false;
+    }
+    if (this.classes.has(token)) {
+      this.classes.delete(token);
+      return false;
+    }
+    this.classes.add(token);
+    return true;
+  }
+}
+
+class FakeElement {
+  public readonly tagName: string;
+  public readonly classList = new FakeClassList();
+  public readonly children: FakeElement[] = [];
+  public readonly dataset: Record<string, string> = {};
+  public readonly style: Record<string, string> = {};
+  public id = "";
+  public type = "";
+  public value = "";
+  public checked = false;
+  public disabled = false;
+  public selected = false;
+  public textContent = "";
+  public title = "";
+  public ariaLabel = "";
+  public htmlFor = "";
+  public min = "";
+  public max = "";
+  public step = "";
+  public width = 0;
+  public height = 0;
+  private readonly listeners = new Map<string, Listener[]>();
+
+  constructor(tagName: string) {
+    this.tagName = tagName.toUpperCase();
+  }
+
+  public addEventListener(type: string, listener: Listener): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+
+  public dispatch(type: string, event: unknown = {}): void {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+
+  public append(...nodes: (FakeElement | string)[]): void {
+    for (const node of nodes) {
+      if (typeof node !== "string") {
+        this.children.push(node);
+      }
+    }
+  }
+
+  public replaceChildren(...nodes: (FakeElement | string)[]): void {
+    this.children.length = 0;
+    this.append(...nodes);
+  }
+
+  public scrollIntoView(): void {
+    // No-op in minimal DOM shim.
+  }
+
+  public transferControlToOffscreen(): FakeOffscreenCanvas {
+    return new FakeOffscreenCanvas(this.width, this.height);
+  }
+
+  public querySelector(selector: string): FakeElement | undefined {
+    return this.querySelectorAll(selector)[0];
+  }
+
+  public querySelectorAll(selector: string): FakeElement[] {
+    const matches: FakeElement[] = [];
+    this.collectMatches(selector, matches);
+    return matches;
+  }
+
+  private collectMatches(selector: string, matches: FakeElement[]): void {
+    for (const child of this.children) {
+      if (child.matchesSelector(selector)) {
+        matches.push(child);
+      }
+      child.collectMatches(selector, matches);
+    }
+  }
+
+  private matchesSelector(selector: string): boolean {
+    if (selector.startsWith("#")) {
+      return this.id === selector.slice(1);
+    }
+    if (selector.startsWith(".")) {
+      return this.classList.has(selector.slice(1));
+    }
+    return this.tagName === selector.toUpperCase();
+  }
+}
+
+interface FakeImageData {
+  readonly data: Uint8ClampedArray;
+  readonly width: number;
+  readonly height: number;
+}
+
+class FakeContext2d {
+  public readonly putImageDataCalls: FakeImageData[] = [];
+
+  public createImageData(width: number, height: number): FakeImageData {
+    return { data: new Uint8ClampedArray(width * height * 4), width, height };
+  }
+
+  public putImageData(imageData: FakeImageData): void {
+    this.putImageDataCalls.push(imageData);
+  }
+
+  public clearRect(): void {
+    // No-op in minimal 2D context shim.
+  }
+}
+
+class FakeOffscreenCanvas {
+  public width: number;
+  public height: number;
+  public readonly context = new FakeContext2d();
+
+  constructor(width: number, height: number) {
+    this.width = width;
+    this.height = height;
+  }
+
+  public getContext(type: string): FakeContext2d | undefined {
+    return type === "2d" ? this.context : undefined;
+  }
+}
+
+interface WorkerListenerEntry {
+  readonly listener: Listener;
+  readonly once: boolean;
+}
+
+class FakeWorker {
+  public readonly postedMessages: WorkerMessage[] = [];
+  private readonly listeners = new Map<string, WorkerListenerEntry[]>();
+
+  public addEventListener(type: string, listener: Listener, options?: { readonly once?: boolean }): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push({ listener, once: options?.once === true });
+    this.listeners.set(type, list);
+  }
+
+  public postMessage(message: WorkerMessage): void {
+    this.postedMessages.push(message);
+  }
+
+  public emitMessage(data: unknown): void {
+    const list = this.listeners.get("message") ?? [];
+    const remaining: WorkerListenerEntry[] = [];
+    for (const entry of list) {
+      if (!entry.once) remaining.push(entry);
+    }
+    this.listeners.set("message", remaining);
+    for (const entry of list) {
+      entry.listener({ data });
+    }
+  }
+}
+
+const WEB_SOCKET_OPEN = 1;
+const createdSockets: FakeWebSocket[] = [];
+
+class FakeWebSocket {
+  public readonly url: string;
+  public readonly sentPayloads: string[] = [];
+  public binaryType = "";
+  public readyState = WEB_SOCKET_OPEN;
+  private readonly listeners = new Map<string, Listener[]>();
+
+  constructor(url: string) {
+    this.url = url;
+    createdSockets.push(this);
+  }
+
+  public addEventListener(type: string, listener: Listener): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+
+  public send(payload: string): void {
+    this.sentPayloads.push(payload);
+  }
+
+  public emitMessage(data: unknown): void {
+    for (const listener of this.listeners.get("message") ?? []) {
+      listener({ data });
+    }
+  }
+}
+
+Object.defineProperty(FakeWebSocket, "OPEN", { value: WEB_SOCKET_OPEN });
+
+function findBuiltAssetUrl(prefix: string, extension: string): URL {
+  const matches = readdirSync(ASSETS_DIR_URL).filter(name => name.startsWith(prefix) && name.endsWith(extension));
+  assert.equal(
+    matches.length,
+    1,
+    `Expected 1 built asset matching ${prefix}*${extension}, found ${matches.length.toString()}`,
+  );
+  const match = matches[0];
+  assert.ok(match);
+  return new URL(match, ASSETS_DIR_URL);
+}
+
+function createSampleServerInit(): ServerInit {
+  return {
+    type: Message.SERVER_INIT,
+    threads: { maxThreads: 8, threadCount: 4 },
+    fractal: { fractal: Fractal.MANDELBROT },
+    maxIterations: 25_000,
+    strategy: Strategy.FLOOD_FILL_BREADTH_FIRST,
+    passMask: 511,
+    palette: [{ r: 0, g: 7, b: 100, steps: 32 }],
+  };
+}
+
+function buildMinimalDom(): {
+  readonly documentRoot: FakeElement;
+  readonly byId: ReadonlyMap<string, FakeElement>;
+} {
+  const documentRoot = new FakeElement("main");
+  const byId = new Map<string, FakeElement>();
+  const register = (tag: string, id: string): FakeElement => {
+    const element = new FakeElement(tag);
+    element.id = id;
+    byId.set(id, element);
+    return element;
+  };
+
+  documentRoot.append(
+    register("canvas", "fractal-canvas"),
+    register("canvas", "overlay-canvas"),
+    register("button", "settings-button"),
+    register("button", "reset-view-button"),
+  );
+
+  const settingsPane = register("div", "settings-pane");
+  const tabTargets = ["#general-tab", "#fractal-tab", "#render-tab", "#overlay-tab", "#colors-tab"];
+  for (const target of tabTargets) {
+    const tabButton = new FakeElement("button");
+    tabButton.classList.add("tab-button");
+    tabButton.dataset["tabTarget"] = target;
+    settingsPane.append(tabButton);
+  }
+
+  const groups: readonly (readonly [string, readonly string[]])[] = [
+    ["general-tab", ["panel-theme-settings", "display-settings"]],
+    ["fractal-tab", ["fractal-settings"]],
+    ["render-tab", ["render-settings"]],
+    ["overlay-tab", ["overlay-settings"]],
+    ["colors-tab", ["palette-overview", "color-editor", "color-editor-controls"]],
+  ];
+  for (const [tabId, childIds] of groups) {
+    const tabContent = register("div", tabId);
+    for (const childId of childIds) {
+      tabContent.append(register("fieldset", childId));
+    }
+    settingsPane.append(tabContent);
+  }
+  documentRoot.append(settingsPane);
+
+  return { documentRoot, byId };
+}
+
+function withPatchedGlobals<T>(overrides: readonly (readonly [string, unknown])[], run: () => Promise<T>): Promise<T> {
+  const target = globalThis as Record<string, unknown>;
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of overrides) {
+    saved.set(key, Object.getOwnPropertyDescriptor(target, key));
+    Object.defineProperty(target, key, { value, configurable: true, writable: true });
+  }
+
+  return run().finally(() => {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) {
+        Object.defineProperty(target, key, descriptor);
+      } else {
+        Reflect.deleteProperty(target, key);
+      }
+    }
+  });
+}
+
+void describe("Terser production bundle smoke tests", () => {
+  void it("preserves mobile viewport metadata, mobile input font-size rule, and strips assert calls", () => {
+    const indexHtml = readFileSync(new URL("index.html", DIST_DIR_URL), "utf8");
+    assert.match(indexHtml, /interactive-widget=resizes-visual/);
+
+    const cssText = readFileSync(findBuiltAssetUrl("index-", ".css"), "utf8");
+    assert.match(cssText, /100dvh/);
+    assert.match(cssText, /pointer:\s*coarse/);
+    assert.match(cssText, /font-size:\s*16px/);
+
+    const mainJs = readFileSync(findBuiltAssetUrl("index-", ".js"), "utf8");
+    const workerJs = readFileSync(findBuiltAssetUrl("client.worker-", ".js"), "utf8");
+    assert.equal(mainJs.includes("Required canvas elements not found"), false);
+    assert.equal(workerJs.includes("OVERLAY_RESIZE called before initialization"), false);
+  });
+
+  void it("executes the Terser-minified worker bundle cleanly and preserves unmangled ClientMessage JSON", async () => {
+    createdSockets.length = 0;
+    const goldenRaw = JSON.parse(readFileSync(GOLDEN_CLIENT_MESSAGES_URL, "utf8")) as unknown[];
+    const workerListeners: Listener[] = [];
+    const postedToMain: unknown[] = [];
+    const rafQueue: ((now: number) => void)[] = [];
+
+    await withPatchedGlobals(
+      [
+        ["WebSocket", FakeWebSocket],
+        ["location", { host: "127.0.0.1:3000" }],
+        [
+          "addEventListener",
+          (type: string, listener: Listener): void => {
+            if (type === "message") workerListeners.push(listener);
+          },
+        ],
+        [
+          "postMessage",
+          (message: unknown): void => {
+            postedToMain.push(message);
+          },
+        ],
+        [
+          "requestAnimationFrame",
+          (callback: (now: number) => void): number => {
+            rafQueue.push(callback);
+            return rafQueue.length;
+          },
+        ],
+      ],
+      async () => {
+        const workerHref = findBuiltAssetUrl("client.worker-", ".js").href;
+        await import(`${workerHref}?smoke=worker`);
+
+        assert.equal(workerListeners.length, 1);
+        const dispatchWorker = workerListeners[0];
+        assert.ok(dispatchWorker);
+
+        const fractalCanvas = new FakeOffscreenCanvas(1, 1);
+        const overlayCanvas = new FakeOffscreenCanvas(1, 1);
+        dispatchWorker({
+          data: {
+            type: Message.INIT,
+            fractalCanvas,
+            overlayCanvas,
+            pixelRatio: 1,
+          },
+        });
+
+        assert.equal(createdSockets.length, 1);
+        const socket = createdSockets[0];
+        assert.ok(socket);
+        assert.equal(socket.url, "ws://127.0.0.1:3000/ws/stream_fractal");
+        assert.equal(socket.binaryType, "arraybuffer");
+
+        const sampleInit = createSampleServerInit();
+        socket.emitMessage(JSON.stringify(sampleInit));
+        assert.deepEqual(postedToMain, [sampleInit]);
+
+        for (const payload of goldenRaw) {
+          dispatchWorker({ data: payload });
+        }
+        assert.deepEqual(
+          socket.sentPayloads.map(raw => JSON.parse(raw) as unknown),
+          goldenRaw,
+        );
+
+        dispatchWorker({
+          data: { type: Message.RESIZE, width: 1, height: 1 },
+        });
+        dispatchWorker({
+          data: {
+            type: Message.INDICATOR_SETTINGS,
+            renderIndicator: true,
+            splitIndicator: false,
+            completionIndicator: true,
+          },
+        });
+
+        // Header: [renderId=1, width=1, height=1, cursors=0, splits=0, completed=0], pixel: RGBA(10, 20, 30, 255).
+        const frameWords = new Uint32Array([1, 1, 1, 0, 0, 0, 0xff1e_140a]);
+        socket.emitMessage(frameWords.buffer);
+        while (rafQueue.length > 0) {
+          const nextFrame = rafQueue.shift();
+          nextFrame?.(16);
+        }
+
+        assert.ok(fractalCanvas.context.putImageDataCalls.length >= 1);
+        const drawn = fractalCanvas.context.putImageDataCalls.at(-1);
+        assert.ok(drawn);
+        assert.deepEqual([...drawn.data], [10, 20, 30, 255]);
+      },
+    );
+  });
+
+  void it("executes the Terser-minified main bundle with real booleans and duplicate SERVER_INIT protection", async () => {
+    const { documentRoot, byId } = buildMinimalDom();
+    const workers: FakeWorker[] = [];
+    const fakeDocument = {
+      createElement: (tag: string): FakeElement => new FakeElement(tag),
+      querySelector: (selector: string): FakeElement | undefined => documentRoot.querySelector(selector),
+      querySelectorAll: (selector: string): FakeElement[] => documentRoot.querySelectorAll(selector),
+    };
+
+    class CapturingWorker extends FakeWorker {
+      constructor() {
+        super();
+        workers.push(this);
+      }
+    }
+
+    await withPatchedGlobals(
+      [
+        ["document", fakeDocument],
+        ["Worker", CapturingWorker],
+        ["devicePixelRatio", 2],
+        ["innerWidth", 800],
+        ["innerHeight", 600],
+        [
+          "addEventListener",
+          (): void => {
+            // No-op in minimal window shim.
+          },
+        ],
+        [
+          "matchMedia",
+          (): { addEventListener: () => void } => ({
+            addEventListener: (): void => {
+              // No-op in minimal matchMedia shim.
+            },
+          }),
+        ],
+      ],
+      async () => {
+        const mainHref = findBuiltAssetUrl("index-", ".js").href;
+        await import(`${mainHref}?smoke=main`);
+
+        assert.equal(workers.length, 1);
+        const worker = workers[0];
+        assert.ok(worker);
+        assert.equal(worker.postedMessages.length, 1);
+        assert.equal(worker.postedMessages[0]?.type, Message.INIT);
+
+        const sampleInit = createSampleServerInit();
+        worker.emitMessage(sampleInit);
+
+        const fractalSettings = byId.get("fractal-settings");
+        const overlaySettings = byId.get("overlay-settings");
+        const resetButton = byId.get("reset-view-button");
+        assert.ok(fractalSettings && overlaySettings && resetButton);
+
+        const controlsAfterFirstInit = fractalSettings.children.length;
+        const messagesAfterFirstInit = worker.postedMessages.length;
+        assert.ok(controlsAfterFirstInit > 0);
+
+        // A second SERVER_INIT must be ignored by the `{ once: true }` listener.
+        worker.emitMessage(sampleInit);
+        assert.equal(fractalSettings.children.length, controlsAfterFirstInit);
+        assert.equal(worker.postedMessages.length, messagesAfterFirstInit);
+
+        // Toggle an overlay checkbox to verify Terser did not rewrite booleans to integers (1/0).
+        const checkboxes = overlaySettings.querySelectorAll("input");
+        const firstCheckbox = checkboxes[0];
+        assert.ok(firstCheckbox);
+        firstCheckbox.checked = false;
+        firstCheckbox.dispatch("change");
+
+        const indicatorMessage = worker.postedMessages.find(
+          (msg): msg is IndicatorSettings => msg.type === Message.INDICATOR_SETTINGS,
+        );
+        assert.ok(indicatorMessage);
+        assert.equal(typeof indicatorMessage.renderIndicator, "boolean");
+        assert.equal(typeof indicatorMessage.splitIndicator, "boolean");
+        assert.equal(typeof indicatorMessage.completionIndicator, "boolean");
+        assert.equal(indicatorMessage.renderIndicator, false);
+        assert.equal(indicatorMessage.splitIndicator, true);
+        assert.equal(indicatorMessage.completionIndicator, true);
+
+        resetButton.dispatch("click");
+        assert.deepEqual(worker.postedMessages.at(-1), { type: Message.RESET_VIEW });
+      },
+    );
+  });
+});

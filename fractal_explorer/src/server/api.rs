@@ -94,6 +94,7 @@ impl From<Vec<ColorStep>> for Palette {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(Serialize))]
 #[serde(tag = "type")]
 pub enum ClientMessage {
   #[serde(rename = "0")]
@@ -156,44 +157,38 @@ mod tests {
   use super::*;
 
   #[test]
-  fn test_deserialize_client_messages() {
-    let resize: ClientMessage = serde_json::from_str(r#"{"type":"0","width":1920,"height":1080}"#).expect("valid resize json");
-    assert_eq!(resize, ClientMessage::Resize { width: 1_920, height: 1_080 });
+  fn test_golden_client_messages_round_trip() {
+    let raw = include_str!("client-messages.golden.json");
+    let expected_values: Vec<serde_json::Value> = serde_json::from_str(raw).expect("valid golden json array");
+    let decoded: Vec<ClientMessage> = serde_json::from_str(raw).expect("all golden messages deserialize");
 
-    let pan: ClientMessage = serde_json::from_str(r#"{"type":"1","dx":12.5,"dy":-4.25}"#).expect("valid pan json");
-    assert_eq!(pan, ClientMessage::Pan { dx: 12.5, dy: -4.25 });
-
-    let zoom: ClientMessage =
-      serde_json::from_str(r#"{"type":"2","x":400.0,"y":300.0,"delta":-120.0}"#).expect("valid zoom json");
-    assert_eq!(zoom, ClientMessage::Zoom { x: 400.0, y: 300.0, delta: -120.0 });
-
-    let mandelbrot: ClientMessage = serde_json::from_str(r#"{"type":"3","fractal":"1"}"#).expect("valid mandelbrot json");
-    assert_eq!(mandelbrot, ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot });
-
-    let julia: ClientMessage =
-      serde_json::from_str(r#"{"type":"3","fractal":"0","cx":-1,"cy":0.25}"#).expect("valid julia json");
-    assert_eq!(julia, ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { cx: -1.0, cy: 0.25 } });
-
-    let render: ClientMessage =
-      serde_json::from_str(r#"{"type":"4","maxIterations":50000,"strategy":"2","passMask":1045}"#).expect("valid render json");
     assert_eq!(
-      render,
-      ClientMessage::RenderSettings {
-        max_iterations: 50_000,
-        strategy: RenderStrategyDescriptor::FloodFillDepthFirst,
-        pass_mask: 1_045,
-      }
+      decoded,
+      vec![
+        ClientMessage::Resize { width: 1_920, height: 1_080 },
+        ClientMessage::Pan { dx: 12.5, dy: -4.25 },
+        ClientMessage::Zoom { x: 400.5, y: 300.25, delta: -120.5 },
+        ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot },
+        ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { cx: -0.8, cy: 0.156 } },
+        ClientMessage::RenderSettings {
+          max_iterations: 50_000,
+          strategy: RenderStrategyDescriptor::FloodFillDepthFirst,
+          pass_mask: 1_045,
+        },
+        ClientMessage::ColorSettings { palette: vec![ColorStep { r: 0, g: 128, b: 255, steps: 256 }] },
+        ClientMessage::ThreadSettings { thread_count: 16 },
+        ClientMessage::ResetView,
+      ]
     );
 
-    let colors: ClientMessage =
-      serde_json::from_str(r#"{"type":"5","palette":[{"r":0,"g":128,"b":255,"steps":256}]}"#).expect("valid color json");
-    assert_eq!(colors, ClientMessage::ColorSettings { palette: vec![ColorStep { r: 0, g: 128, b: 255, steps: 256 }] });
+    let re_serialized: Vec<serde_json::Value> =
+      decoded.iter().map(|message| serde_json::to_value(message).expect("serialize client message")).collect();
+    assert_eq!(re_serialized, expected_values);
 
-    let threads: ClientMessage = serde_json::from_str(r#"{"type":"6","threadCount":16}"#).expect("valid thread json");
-    assert_eq!(threads, ClientMessage::ThreadSettings { thread_count: 16 });
-
-    let reset: ClientMessage = serde_json::from_str(r#"{"type":"7"}"#).expect("valid reset view json");
-    assert_eq!(reset, ClientMessage::ResetView);
+    // JavaScript omits trailing `.0` for integer-valued floats; verify serde coerces integer JSON numbers into f64.
+    let integer_float: ClientMessage =
+      serde_json::from_str(r#"{"type":"3","fractal":"0","cx":-1,"cy":0.25}"#).expect("valid integer-float julia json");
+    assert_eq!(integer_float, ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { cx: -1.0, cy: 0.25 } });
   }
 
   #[test]

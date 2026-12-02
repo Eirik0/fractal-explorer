@@ -52,18 +52,18 @@ make run-server-dev
 
 ## Make Targets
 
-| Target                      | Description                                                                        |
-| :-------------------------- | :--------------------------------------------------------------------------------- |
-| `make run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser      |
-| `make run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser            |
-| `make build-server-release` | Compile the production UI bundle and release Rust server binary                    |
-| `make build-server-dev`     | Compile the debug Rust server binary                                               |
-| `make install`              | Install Node.js (`npm install`) and Python (`.venv`) dev dependencies              |
-| `make check`                | Run all CI sync, spelling, formatting, type, lint, test, and `embed-assets` gates  |
-| `make check-embed`          | Build the production UI bundle and verify Rust `embed-assets` lints and unit tests |
-| `make fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown    |
-| `make clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts               |
-| `make clean-all`            | Run `make clean` and remove `.venv` and `node_modules`                             |
+| Target                      | Description                                                                               |
+| :-------------------------- | :---------------------------------------------------------------------------------------- |
+| `make run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser             |
+| `make run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser                   |
+| `make build-server-release` | Compile the production UI bundle and release Rust server binary                           |
+| `make build-server-dev`     | Compile the debug Rust server binary                                                      |
+| `make install`              | Install Node.js (`npm install`) and Python (`.venv`) dev dependencies                     |
+| `make check`                | Run all CI sync, spelling, formatting, type, lint, test, and `embed-assets` gates         |
+| `make check-embed`          | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets` |
+| `make fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown           |
+| `make clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                      |
+| `make clean-all`            | Run `make clean` and remove `.venv` and `node_modules`                                    |
 
 ## Repository Layout
 

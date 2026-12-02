@@ -26,9 +26,7 @@ export default defineConfig({
         drop_console: true,
         drop_debugger: true,
         unsafe: true,
-        booleans_as_integers: true,
         unsafe_arrows: true,
-        unsafe_math: true,
         unsafe_methods: true,
         pure_getters: true,
         // Because `assert` is `pure` and returns `void` it will be removed from production builds.

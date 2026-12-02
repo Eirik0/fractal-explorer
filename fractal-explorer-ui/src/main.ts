@@ -22,17 +22,17 @@ const offscreenOverlay = overlayCanvas.transferControlToOffscreen();
 
 const worker = new Worker(new URL("worker/client.worker.ts", import.meta.url), { type: "module" });
 
-let initialized = false;
-
-worker.addEventListener("message", (event: MessageEvent) => {
-  const message = event.data as ServerMessage;
-  assert(!initialized, "Received duplicate SERVER_INIT handshake");
-  initialized = true;
-  const viewport = new Viewport(worker);
-  initializeMouseController(worker, fractalCanvas, viewport);
-  initializeKeyboardController(worker);
-  initializeSettingsController(worker, viewport, message);
-});
+worker.addEventListener(
+  "message",
+  (event: MessageEvent) => {
+    const message = event.data as ServerMessage;
+    const viewport = new Viewport(worker);
+    initializeMouseController(worker, fractalCanvas, viewport);
+    initializeKeyboardController(worker);
+    initializeSettingsController(worker, viewport, message);
+  },
+  { once: true },
+);
 
 const initMessage: WorkerMessage = {
   type: Message.INIT,
