@@ -199,6 +199,7 @@ impl<'a> PassSampler<'a> {
   }
 
   #[expect(clippy::cast_possible_truncation, reason = "shifted channel sum is bounded to 0..=255")]
+  #[expect(clippy::suboptimal_flops, reason = "exact dyadic subsample grid avoids software libm::fma in hot loop")]
   fn supersample(&self, render_point: Point<f64>) -> Result<(Rgb, bool), Interrupt> {
     let factor = self.pass.samples;
     let (start_x, start_y) = (render_point.x + self.sub_start_offset, render_point.y + self.sub_start_offset);
@@ -206,11 +207,11 @@ impl<'a> PassSampler<'a> {
     let mut any_escaped = false;
 
     for sub_y in 0..factor {
-      let cy = self.cartesian_space.transform_y(f64::from(sub_y).mul_add(self.sub_step, start_y));
+      let cy = self.cartesian_space.transform_y(f64::from(sub_y) * self.sub_step + start_y);
       for sub_x in 0..factor {
         self.control.check_interrupt()?;
 
-        let cx = self.cartesian_space.transform_x(f64::from(sub_x).mul_add(self.sub_step, start_x));
+        let cx = self.cartesian_space.transform_x(f64::from(sub_x) * self.sub_step + start_x);
         let iterations = self.config.fractal.escape_time(Point::new(cx, cy), self.config.max_iterations);
         any_escaped |= iterations < self.config.max_iterations;
         let color = self.config.palette.get_color(iterations, self.config.max_iterations);
@@ -219,13 +220,22 @@ impl<'a> PassSampler<'a> {
     }
 
     let shift = self.sample_shift;
-    Ok((Rgb::new((r_sum >> shift) as u8, (g_sum >> shift) as u8, (b_sum >> shift) as u8), any_escaped))
+    let half = 1_u32 << (shift - 1);
+    Ok((
+      Rgb::new(((r_sum + half) >> shift) as u8, ((g_sum + half) >> shift) as u8, ((b_sum + half) >> shift) as u8),
+      any_escaped,
+    ))
   }
 }
 
 #[cfg(test)]
 mod tests {
+  use std::sync::Arc;
+
   use super::*;
+  use crate::fractals::{Fractal, Julia};
+  use crate::palette::ColorStep;
+  use crate::safe_image::SafeImage;
 
   #[test]
   fn test_task_control_current_pixel_and_interrupt_transitions() {
@@ -247,5 +257,27 @@ mod tests {
 
     control.request_cancel();
     assert_eq!(control.check_interrupt(), Err(Interrupt::Cancel));
+  }
+
+  #[test]
+  fn test_supersample_rounds_power_of_two_channel_averages() {
+    let size = Size::new(1, 1);
+    let image = Arc::new(SafeImage::new(size));
+    let view = image.as_view();
+    // Pixel (0, 0) spans [1.5, 2.5] x [-0.5, 0.5]: left 2 sub-samples are inside |z| < 2 (black), right 2 escape (white).
+    let cartesian_space = CartesianSpace::new(size, Rect::new(Point::new(1.5, -0.5), Size::new(1.0, 1.0)));
+    let mut config = RenderConfig::new(1);
+    config.fractal = Fractal::Julia { julia: Julia { c: Point::new(0.0, 0.0) } };
+    config.max_iterations = 1;
+    config.palette = Arc::new(Palette::new(&[ColorStep { color: Rgb::WHITE, steps: 1 }]));
+
+    let control = TaskControl::new(4, false);
+    let ctx = TaskContext { config: &config, cartesian_space, control: &control };
+    let sampler = PassSampler::new(ctx, &view, RenderPass { step: 1, samples: 2 });
+    let row = sampler.prepare_row(0);
+    assert_eq!(sampler.sample_row_pixel(Point::new(0, 0), row), Ok(true));
+
+    // (2 * 255 + 2) >> 2 == 128 rather than truncating 510 >> 2 == 127.
+    assert_eq!(image.pixels().collect::<Vec<_>>(), vec![Rgb::new(128, 128, 128).to_u32()]);
   }
 }

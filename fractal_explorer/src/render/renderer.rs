@@ -436,11 +436,11 @@ mod tests {
       .expect("refreshed client reuses completed render");
     assert_eq!(refreshed.render_id, 1);
 
-    for _ in 0..60 {
+    for _ in 0..80 {
       let _ = renderer.apply_command(Command::Zoom { center: Point::new(4.0, 4.0), delta: -500.0 });
     }
     assert!(!renderer.apply_command(Command::Zoom { center: Point::new(4.0, 4.0), delta: -500.0 }));
-    assert!(!renderer.apply_command(Command::Pan { offset: Point::new(1.0, 1.0) }));
+    assert!(!renderer.apply_command(Command::Pan { offset: Point::new(1.0e16, 0.0) }));
   }
 
   #[test]

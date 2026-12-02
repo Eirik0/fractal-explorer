@@ -31,4 +31,28 @@ mod tests {
     assert_eq!(julia_fractal.escape_time(Point::new(0.1, 0.2), 1_000), julia.escape_time(Point::new(0.1, 0.2), 1_000));
     assert_eq!(julia_fractal.escape_time(Point::new(3.0, 0.0), 1_000), 0);
   }
+
+  #[test]
+  fn test_mandelbrot_matches_julia_from_z0_zero() {
+    let points = [
+      Point::new(0.0, 0.0),
+      Point::new(-1.0, 0.0),
+      Point::new(-1.754_877_666_246_692_7, 0.0),
+      Point::new(2.5, 0.0),
+      Point::new(2.0, 0.0),
+      Point::new(0.5, 0.5),
+      Point::new(-0.75, 0.1),
+      Point::new(0.28, 0.008),
+      Point::new(-2.0, 0.0),
+    ];
+    for c in points {
+      let julia_at_c = Fractal::Julia { julia: julia::Julia { c } };
+      for max_iterations in [0, 1, 2, 10, 256] {
+        assert_eq!(
+          Fractal::Mandelbrot.escape_time(c, max_iterations),
+          julia_at_c.escape_time(Point::new(0.0, 0.0), max_iterations)
+        );
+      }
+    }
+  }
 }
