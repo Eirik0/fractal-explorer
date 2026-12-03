@@ -1,4 +1,4 @@
-"""Verify AGENTS.md LF line endings and hard byte-size cap."""
+"""Verify AGENTS.md LF line endings and byte-size budget."""
 
 import sys
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_AGENTS_MD_PATH = REPO_ROOT / "AGENTS.md"
-AGENTS_MD_HARD_LIMIT_BYTES = 22_000
+AGENTS_MD_BYTE_BUDGET = 15_000
 
 
 def check_agents_md(path: Path = DEFAULT_AGENTS_MD_PATH) -> str | None:
@@ -16,8 +16,8 @@ def check_agents_md(path: Path = DEFAULT_AGENTS_MD_PATH) -> str | None:
   raw = path.read_bytes()
   if b"\r" in raw:
     return "AGENTS.md contains CRLF line endings; must use LF"
-  if len(raw) >= AGENTS_MD_HARD_LIMIT_BYTES:
-    return f"AGENTS.md is {len(raw)} bytes (must be < {AGENTS_MD_HARD_LIMIT_BYTES})"
+  if len(raw) >= AGENTS_MD_BYTE_BUDGET:
+    return f"AGENTS.md is {len(raw)} bytes (must be < {AGENTS_MD_BYTE_BUDGET})"
   return None
 
 
@@ -27,7 +27,7 @@ def main() -> None:
   if error is not None:
     sys.exit(error)
   size = DEFAULT_AGENTS_MD_PATH.stat().st_size
-  sys.stdout.write(f"AGENTS.md ok ({size} / {AGENTS_MD_HARD_LIMIT_BYTES} bytes, LF).\n")
+  sys.stdout.write(f"AGENTS.md ok ({size} / {AGENTS_MD_BYTE_BUDGET} bytes, LF).\n")
 
 
 if __name__ == "__main__":

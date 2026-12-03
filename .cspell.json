@@ -96,6 +96,10 @@
       /* cSpell:enable */
     },
     {
+      "filename": "tools/ci/test_ci.py",
+      "dictionaries": ["makefile"]
+    },
+    {
       "filename": "tools/linters/oxlint/*.ts",
       /* cSpell:disable */
       "words": ["quasis"]

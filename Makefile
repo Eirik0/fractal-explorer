@@ -90,8 +90,24 @@ TOMBI := $(VENV_BIN_DIR)/tombi$(EXE_EXT)
 TOMBI_FORMAT := $(TOMBI) format
 TOMBI_LINT := $(TOMBI) lint
 
-VERBOSE_FLAG := --verbose
-STYLELINT_VERBOSE_FLAG := --formatter verbose
+VERBOSE_MODE :=
+ifeq ($(VERBOSE),1)
+	VERBOSE_MODE := 1
+endif
+ifeq ($(CI),true)
+	VERBOSE_MODE := 1
+endif
+
+CSPELL_OUTPUT_FLAG := --no-progress
+VERBOSE_FLAG :=
+STYLELINT_VERBOSE_FLAG :=
+UNITTEST_VERBOSE_FLAG :=
+ifeq ($(VERBOSE_MODE),1)
+	CSPELL_OUTPUT_FLAG := --verbose
+	VERBOSE_FLAG := --verbose
+	STYLELINT_VERBOSE_FLAG := --formatter verbose
+	UNITTEST_VERBOSE_FLAG := -v
+endif
 
 # --- Rules ---
 
@@ -125,7 +141,7 @@ help:
 	@echo "  build-server-dev       - Build debug Rust server binary"
 	@echo ""
 	@echo "Checks & Linting:"
-	@echo "  check                  - Run all checks (CI sync, spelling, format, types, lint, tests, embed)"
+	@echo "  check                  - Run all checks (pass VERBOSE=1 for verbose output)"
 	@echo "  check-embed            - Build production UI, run bundle smoke test, and verify Rust embed-assets"
 	@echo "  fix                    - Regenerate ci.yaml and auto-fix formatting and linting issues"
 
@@ -257,7 +273,7 @@ fix-lint: fix-lint-css fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-ru
 # Spelling
 
 check-spelling: $(NODE_DEPENDENCIES_SENTINEL)
-	$(CSPELL) "**" $(VERBOSE_FLAG)
+	$(CSPELL) "**" $(CSPELL_OUTPUT_FLAG)
 
 # Formatting
 
@@ -339,10 +355,10 @@ check-tests-linters: $(NODE_DEPENDENCIES_SENTINEL)
 	$(NODE) --test "$(LINTERS_ROOT_DIR)/**/*.test.ts"
 
 check-tests-python:
-	$(SYSTEM_PYTHON) -m unittest discover -s tools/ci -t . -p "test_*.py" -v
-	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -t . -p "test_*.py" -v
-	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/git-workflow/scripts -p "test_*.py" -v
-	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
+	$(SYSTEM_PYTHON) -m unittest discover -s tools/ci -t . -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
+	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -t . -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
+	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/git-workflow/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
+	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
 
 check-tests-rust:
 	$(CARGO_TEST)

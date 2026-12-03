@@ -42,6 +42,5 @@
     "pretty": true,
     // Completeness
     "skipLibCheck": true
-  },
-  "exclude": ["**/__pycache__", "**/.venv", "**/node_modules", "**/target"]
+  }
 }

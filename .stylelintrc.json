@@ -3,5 +3,5 @@
   "rules": {
     "comment-empty-line-before": null
   },
-  "ignoreFiles": ["**/.venv/**/*", "**/__pycache__/**/*", "**/node_modules/**/*", "**/target/**/*"]
+  "ignoreFiles": ["**/target/**/*"]
 }

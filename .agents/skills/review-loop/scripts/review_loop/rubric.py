@@ -3,73 +3,77 @@
 import dataclasses
 import re
 from collections.abc import Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from review_loop.git_diff import SKILL_DIR, DiffBundle
 
 
 @dataclasses.dataclass(frozen=True)
 class _PathRule:
-  prefixes: tuple[str, ...] = ()
-  exact: frozenset[str] = frozenset()
-  exclude_prefixes: tuple[str, ...] = ()
+  patterns: tuple[str, ...] = ()
+  exclude_patterns: tuple[str, ...] = ()
 
   def matches(self, norm_path: str) -> bool:
-    if self.exclude_prefixes and norm_path.startswith(self.exclude_prefixes):
+    posix = PurePosixPath(norm_path)
+    if self.exclude_patterns and any(posix.full_match(pat) for pat in self.exclude_patterns):
       return False
-    return norm_path.startswith(self.prefixes) or norm_path in self.exact
+    return any(posix.full_match(pat) for pat in self.patterns)
 
 
 UNIVERSAL_LENS_IDS = ("simplification-architecture", "idioms-tests-docs")
 SPECIALIST_RULES: dict[str, _PathRule] = {
   "systems-concurrency-math": _PathRule(
-    prefixes=(
-      "fractal_explorer/src/",
-      "fractal-explorer-ui/src/worker/",
-      "tools/launcher/",
-    ),
-    exact=frozenset(
-      {
-        "fractal-explorer-ui/src/api.ts",
-        "fractal-explorer-ui/src/viewport.ts",
-      }
+    patterns=(
+      "fractal_explorer/src/**",
+      "fractal-explorer-ui/src/worker/**",
+      "fractal-explorer-ui/src/**/api.ts",
+      "fractal-explorer-ui/src/**/*.api.ts",
+      "fractal-explorer-ui/src/**/viewport.ts",
+      "tools/launcher/**",
     ),
   ),
   "ui-layout-css-a11y": _PathRule(
-    prefixes=("fractal-explorer-ui/src/",),
-    exact=frozenset({"fractal-explorer-ui/index.html", "fractal-explorer-ui/vite.config.ts"}),
-    exclude_prefixes=("fractal-explorer-ui/src/worker/",),
+    patterns=(
+      "fractal-explorer-ui/src/**",
+      "fractal-explorer-ui/**/*.html",
+      "fractal-explorer-ui/**/vite.config.ts",
+    ),
+    exclude_patterns=("fractal-explorer-ui/src/worker/**",),
   ),
   "ci-build-tooling": _PathRule(
-    prefixes=(".github/", "tools/ci/"),
-    exact=frozenset(
-      {
-        ".clippy.toml",
-        ".editorconfig",
-        ".gitattributes",
-        ".oxfmtrc.json",
-        ".ruff.toml",
-        ".rumdl.toml",
-        ".rustfmt.toml",
-        ".stylelintrc.json",
-        ".tombi.toml",
-        "Cargo.toml",
-        "Makefile",
-        "fractal-explorer-ui/package.json",
-        "fractal-explorer-ui/tsconfig.json",
-        "fractal-explorer-ui/tsconfig.node.json",
-        "fractal-explorer-ui/vite.config.ts",
-        "fractal_explorer/Cargo.toml",
-        "package.json",
-        "pyrightconfig.json",
-        "requirements-dev.txt",
-        "tsconfig.base.json",
-      }
+    patterns=(
+      ".github/**",
+      "tools/ci/**",
+      ".vscode/**",
+      "Makefile",
+      "**/Cargo.toml",
+      "**/package.json",
+      "**/tsconfig*.json",
+      "**/pyrightconfig.json",
+      "**/vite.config.ts",
+      "requirements*.txt",
+      "deny.toml",
+      ".clippy.toml",
+      ".editorconfig",
+      ".gitattributes",
+      ".gitignore",
+      ".oxfmtrc.json",
+      ".ruff.toml",
+      ".rumdl.toml",
+      ".rustfmt.toml",
+      ".stylelintrc.json",
+      ".tombi.toml",
     ),
   ),
   "linters-agentic-meta": _PathRule(
-    prefixes=("tools/linters/", ".agents/"),
-    exact=frozenset({".htmlvalidate.json", ".htmlvalidateignore", ".oxlintrc.json", "AGENTS.md"}),
+    patterns=(
+      "tools/linters/**",
+      ".agents/**",
+      ".htmlvalidate.json",
+      ".htmlvalidateignore",
+      ".oxlintrc.json",
+      "AGENTS.md",
+    ),
   ),
 }
 SPECIALIST_LENS_IDS = tuple(SPECIALIST_RULES)

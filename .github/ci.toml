@@ -257,6 +257,7 @@ toolchains = ["python"]
 needs = ["check-format-toml"]
 paths = [
   "**/*.toml",
+  ".gitignore",
   ".tombi.toml",
   "@python",
 ]
@@ -324,6 +325,8 @@ paths = [
   "**/*.py",
   ".agents/skills/review-loop/references/checklist.md",
   ".gitattributes",
+  ".gitignore",
+  ".htmlvalidateignore",
   "AGENTS.md",
   "Makefile",
 ]

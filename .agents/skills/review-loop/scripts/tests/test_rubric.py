@@ -93,6 +93,18 @@ class TestRubric(unittest.TestCase):
       select_active_lens_ids(["README.md", ".cspell.json"]),
       ["simplification-architecture", "idioms-tests-docs"],
     )
+    self.assertEqual(
+      select_active_lens_ids(["fractal_explorer/Cargo.toml", "deny.toml", ".gitignore", ".vscode/extensions.json"]),
+      ["simplification-architecture", "idioms-tests-docs", "ci-build-tooling"],
+    )
+    self.assertEqual(
+      select_active_lens_ids(["fractal-explorer-ui/src/wire.api.ts"]),
+      ["simplification-architecture", "idioms-tests-docs", "systems-concurrency-math", "ui-layout-css-a11y"],
+    )
+    self.assertEqual(
+      select_active_lens_ids(["fractal-explorer-ui/src/settings/panel.dom.ts"]),
+      ["simplification-architecture", "idioms-tests-docs", "ui-layout-css-a11y"],
+    )
 
   def test_live_checklist_slicing_preserves_lens_isolation(self) -> None:
     full_stack = ["fractal_explorer/src/render/frame.rs", "fractal-explorer-ui/src/style.css"]
