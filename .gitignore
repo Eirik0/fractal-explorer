@@ -16,3 +16,6 @@ target/
 # Linting and formatting artifacts
 .ruff_cache
 .rumdl_cache
+
+# Local Cargo tools
+.cargo-tools/

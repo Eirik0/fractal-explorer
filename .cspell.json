@@ -72,9 +72,9 @@
       /* cSpell:enable */
     },
     {
-      "filename": ".github/**/*.yaml",
+      "filename": ".github/**/*.{toml,yaml}",
       /* cSpell:disable */
-      "words": ["dtolnay", "swatinem"]
+      "words": ["dtolnay", "swatinem", "taiki"]
       /* cSpell:enable */
     },
     {

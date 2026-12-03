@@ -42,14 +42,27 @@ class BlockScalar:
 
 
 @dataclasses.dataclass(frozen=True)
+class CommentedScalar:
+  """A YAML scalar followed by an inline trailing comment."""
+
+  value: str
+  comment: str
+
+
+@dataclasses.dataclass(frozen=True)
 class FlowMap:
   """A single-line inline YAML flow mapping (`{ k: v }`)."""
 
   items: dict[str, str]
 
 
+CHECKOUT_ACTION = CommentedScalar(
+  value="actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+  comment="v7.0.1",
+)
+
 type YamlItem = str | FlowMap | dict[str, YamlValue]
-type YamlValue = str | BlockScalar | list[YamlItem] | dict[str, YamlValue]
+type YamlValue = bool | str | BlockScalar | CommentedScalar | list[YamlItem] | dict[str, YamlValue]
 
 
 def _format_scalar(value: str, *, in_flow: bool = False) -> str:
@@ -69,8 +82,12 @@ def _dump_mapping(mapping: dict[str, YamlValue], indent: int) -> list[str]:
   lines: list[str] = []
   for key, val in mapping.items():
     prefix = f"{pad}{key}:"
-    if isinstance(val, str):
+    if isinstance(val, bool):
+      lines.append(f"{prefix} {'true' if val else 'false'}")
+    elif isinstance(val, str):
       lines.append(f"{prefix} {_format_scalar(val)}")
+    elif isinstance(val, CommentedScalar):
+      lines.append(f"{prefix} {_format_scalar(val.value)} # {val.comment}")
     elif isinstance(val, BlockScalar):
       lines.append(f"{prefix} |")
       child_pad = " " * (indent + 2)
@@ -131,11 +148,15 @@ def _build_job_dict(job: JobSpec, matrix_os: tuple[MatrixOs, ...]) -> dict[str, 
     include_items: list[YamlItem] = [FlowMap({"name": entry.name, "os": entry.os}) for entry in matrix_os]
     spec["strategy"] = {"matrix": {"include": include_items}}
   steps: list[YamlItem] = [
-    {"name": "🛒 Checkout repo", "uses": "actions/checkout@v7"},
+    {
+      "name": "🛒 Checkout repo",
+      "uses": CHECKOUT_ACTION,
+      "with": {"persist-credentials": False},
+    },
     *(
       {
         "name": tc.name,
-        "uses": tc.uses,
+        "uses": CommentedScalar(tc.uses, tc.comment) if tc.comment is not None else tc.uses,
         **({"with": dict[str, YamlValue](tc.with_args)} if tc.with_args else {}),
       }
       for tc in job.toolchains
@@ -161,8 +182,10 @@ def render_workflow(
   gate_needs_items: list[YamlItem] = [job.id for job in config.jobs]
   gate_needs_block = "\n".join(dump_yaml(gate_needs_items, indent=6))
 
+  checkout_ref = f"{_format_scalar(CHECKOUT_ACTION.value)} # {CHECKOUT_ACTION.comment}"
   rendered = (
     template.replace("__CI_NAME__", _format_scalar(config.name))
+    .replace("__CI_CHECKOUT_ACTION__", checkout_ref)
     .replace("# __CI_ENV__", env_block)
     .replace("    # __CI_OUTPUTS__", outputs_block)
     .replace("  # __CI_JOBS__", jobs_block)

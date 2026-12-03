@@ -21,7 +21,7 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
 
 ## Prerequisites
 
-- **Rust:** Stable toolchain plus `nightly` `rustfmt` (`rustup toolchain install nightly --component rustfmt`)
+- **Rust:** Stable toolchain plus pinned nightly `rustfmt` (`rustup toolchain install nightly-2026-12-03 --component rustfmt`)
 - **Node.js (>= 22.18 / 26 LTS) & npm:** For Vite UI bundling and native TypeScript frontend/HTML/CSS/spelling linters
 - **Python 3.15+:** For process launchers and Python/TOML/Markdown tooling (`.venv` is created automatically by `make`)
 - **GNU Make:** Entry point for building, running, formatting, and verification
@@ -52,18 +52,18 @@ make run-server-dev
 
 ## Make Targets
 
-| Target                      | Description                                                                               |
-| :-------------------------- | :---------------------------------------------------------------------------------------- |
-| `make run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser             |
-| `make run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser                   |
-| `make build-server-release` | Compile the production UI bundle and release Rust server binary                           |
-| `make build-server-dev`     | Compile the debug Rust server binary                                                      |
-| `make install`              | Install Node.js (`npm install`) and Python (`.venv`) dev dependencies                     |
-| `make check`                | Run all CI sync, spelling, formatting, type, lint, test, and `embed-assets` gates         |
-| `make check-embed`          | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets` |
-| `make fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown           |
-| `make clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                      |
-| `make clean-all`            | Run `make clean` and remove `.venv` and `node_modules`                                    |
+| Target                      | Description                                                                                       |
+| :-------------------------- | :------------------------------------------------------------------------------------------------ |
+| `make run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser                     |
+| `make run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser                           |
+| `make build-server-release` | Compile the production UI bundle and release Rust server binary                                   |
+| `make build-server-dev`     | Compile the debug Rust server binary                                                              |
+| `make install`              | Install locked Node.js (`npm ci`), Python (`.venv`), and Cargo (`.cargo-tools`) dev tools         |
+| `make check`                | Run all CI sync, spelling, format, type, lint, `cargo-deny`, test, and embed checks (`VERBOSE=1`) |
+| `make check-embed`          | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`         |
+| `make fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown                   |
+| `make clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                              |
+| `make clean-all`            | Run `make clean` and remove `.venv`, `node_modules`, and `.cargo-tools`                           |
 
 ## Repository Layout
 

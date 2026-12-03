@@ -18,6 +18,8 @@ COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
 
 MAKEFILE_VAR_RE = re.compile(r"\$\(([A-Za-z0-9_]+)\)")
 MAKE_COND_RE = re.compile(r"^(ifeq|ifneq)\s*\(([^,]*),(.*)\)$")
+NIGHTLY_PIN_RE = re.compile(r"^nightly-\d{4}-\d{2}-\d{2}$")
+CARGO_LOCKED_CMD_RE = re.compile(r"^(?:cargo\s+(?:build|clippy|fetch|install|test)|cargo-deny(?:\s+--\S+)*\s+check)\b")
 
 
 def _expand_makefile_vars(expr: str, variables: dict[str, str], *, default_empty: bool = False) -> str:
@@ -30,7 +32,7 @@ def _expand_makefile_vars(expr: str, variables: dict[str, str], *, default_empty
     if updated == expanded:
       break
     expanded = updated
-  return expanded.lstrip("/").strip()
+  return expanded.strip()
 
 
 def _eval_make_cond(expr: str, variables: dict[str, str]) -> bool:
@@ -128,7 +130,7 @@ NODE_VERSION = "26"
 
 [toolchains.node]
 name = "Setup Node"
-uses = "./.github/actions/setup-node"
+uses = "$/.github/actions/setup-node"
 
 [path_groups]
 node = ["package.json"]
@@ -155,9 +157,11 @@ class TestCiPackage(unittest.TestCase):
       makefile_text,
       env={"CI": "true"},
     )
-    # Normalize CI runner PATH binaries (python, venv tools without .venv/bin prefix).
+    # Normalize CI runner PATH binaries (python, venv tools, cargo-deny).
     ci_normalized = {
-      target: tuple(cmd.replace("python3 ", "python ").replace(".venv/bin/", "") for cmd in cmds)
+      target: tuple(
+        cmd.replace("python3 ", "python ").replace(".venv/bin/", "").replace(".cargo-tools/bin/", "") for cmd in cmds
+      )
       for target, cmds in ci_recipes.items()
     }
     for job in live_cfg.jobs:
@@ -168,6 +172,7 @@ class TestCiPackage(unittest.TestCase):
     local_recipes = _parse_makefile_recipes(makefile_text)
     self.assertEqual(local_recipes["check-spelling"], ('npx cspell "**" --no-progress',))
     self.assertEqual(local_recipes["check-lint-css"], ('npx stylelint "**/*.css" --ignore-path .gitignore',))
+    self.assertEqual(local_recipes["check-deny"], (".cargo-tools/bin/cargo-deny --locked --offline check",))
     self.assertFalse(any(cmd.endswith(" -v") for cmd in local_recipes["check-tests-python"]))
 
     verbose_recipes = _parse_makefile_recipes(makefile_text, env={"VERBOSE": "1"})
@@ -181,11 +186,39 @@ class TestCiPackage(unittest.TestCase):
     windows_recipes = _parse_makefile_recipes(makefile_text, env={"OS": "Windows_NT"})
     self.assertEqual(windows_recipes["check-ci"], ("python -m tools.ci.generator --check",))
     self.assertTrue(windows_recipes["check-lint-python"][0].startswith(".venv/Scripts/ruff.exe "))
+    self.assertEqual(windows_recipes["$(NODE_DEPENDENCIES_SENTINEL)"][0], "npm install --package-lock=false")
 
   def test_htmlvalidateignore_matches_gitignore(self) -> None:
     gitignore = _non_comment_ignore_lines(config.REPO_ROOT / ".gitignore")
     htmlvalidateignore = _non_comment_ignore_lines(config.REPO_ROOT / ".htmlvalidateignore")
     self.assertEqual(htmlvalidateignore, gitignore)
+
+  def test_nightly_toolchain_pin_and_locked_commands(self) -> None:
+    live_cfg = config.load_config()
+    ci_nightly = live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"]
+    self.assertRegex(ci_nightly, NIGHTLY_PIN_RE)
+
+    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    self.assertIn(f"RUST_NIGHTLY_TOOLCHAIN := {ci_nightly}\n", makefile_text)
+    self.assertIn("NPM_INSTALL := npm ci\n", makefile_text)
+
+    vscode_raw = (config.REPO_ROOT / ".vscode" / "settings.json").read_text(encoding="utf-8")
+    vscode_no_comments = "\n".join(line for line in vscode_raw.splitlines() if not line.lstrip().startswith("//"))
+    vscode_settings: dict[str, object] = json.loads(vscode_no_comments)
+    self.assertEqual(vscode_settings["rust-analyzer.rustfmt.extraArgs"], [f"+{ci_nightly}"])
+
+    ci_recipes = _parse_makefile_recipes(makefile_text, env={"CI": "true"})
+    self.assertEqual(ci_recipes["$(NODE_DEPENDENCIES_SENTINEL)"][0], "npm ci")
+    for target, cmds in ci_recipes.items():
+      for cmd in cmds:
+        norm = cmd.replace(".cargo-tools/bin/", "")
+        if CARGO_LOCKED_CMD_RE.match(norm):
+          self.assertIn("--locked", norm, f"Missing --locked in Makefile target '{target}': {cmd}")
+
+    for job in live_cfg.jobs:
+      for cmd in job.run:
+        if CARGO_LOCKED_CMD_RE.match(cmd):
+          self.assertIn("--locked", cmd, f"Missing --locked in CI job '{job.id}': {cmd}")
 
   def test_config_rejects_cycles_unknown_deps_unused_items_and_missing_paths(self) -> None:
     with tempfile.TemporaryDirectory() as tmp:
@@ -258,7 +291,7 @@ run = ["echo a"]
         + """
 [toolchains.broken]
 name = "Broken"
-uses = "./.github/actions/missing-action"
+uses = "$/.github/actions/missing-action"
 
 [[jobs]]
 id = "a"
@@ -271,6 +304,26 @@ run = ["echo a"]
       )
       with self.assertRaisesRegex(ValueError, "missing-action"):
         config.load_config(missing_action_cfg, root)
+
+      legacy_local_cfg = _write_minimal_repo(
+        root,
+        MINIMAL_TOML_HEADER
+        + """
+[toolchains.legacy]
+name = "Legacy"
+uses = "./.github/actions/setup-node"
+
+[[jobs]]
+id = "a"
+emoji = "🅰️"
+toolchains = ["node", "legacy"]
+paths = ["@node"]
+step_name = "Run A"
+run = ["echo a"]
+""",
+      )
+      with self.assertRaisesRegex(ValueError, "self-repository syntax"):
+        config.load_config(legacy_local_cfg, root)
 
       missing_file_cfg = _write_minimal_repo(
         root,
@@ -340,10 +393,14 @@ run = ["echo a"]
     dumped = generator.dump_yaml(
       {
         "colon": "Check lint: oxlint",
+        "persist": False,
+        "uses": generator.CommentedScalar("actions/checkout@" + "a" * 40, "v7.0.1"),
         "items": [generator.FlowMap({"label": "a, b", "os": "ubuntu-latest"})],
       }
     )
     self.assertIn('colon: "Check lint: oxlint"', dumped)
+    self.assertIn("persist: false", dumped)
+    self.assertIn(f"uses: actions/checkout@{'a' * 40} # v7.0.1", dumped)
     self.assertIn('  - { label: "a, b", os: ubuntu-latest }', dumped)
 
   def test_change_detection_modes(self) -> None:
@@ -361,8 +418,12 @@ run = ["echo a"]
       {"check-spelling", "check-format-rust", "check-lint-rust", "check-tests-rust", "build-release"},
     )
     summary = detect.render_detection_summary(rust_only_plan)
-    self.assertIn("**5 / 19**", summary)
+    self.assertIn("**5 / 21**", summary)
     self.assertIn("`fractal_explorer/src/main.rs`", summary)
+
+    lock_plan = detect.evaluate_changes(live_cfg, "pull_request", ("Cargo.lock",))
+    lock_scheduled = {item.job.id for item in lock_plan.decisions if item.run}
+    self.assertIn("check-deny", lock_scheduled)
 
     with patch.object(detect.subprocess, "check_output", return_value="old/a.ts\0new/a.ts\0") as mock_git:
       diff_paths = detect.collect_pr_changed_files(config.REPO_ROOT, "main")

@@ -5,3 +5,4 @@ node_modules/
 target/
 .ruff_cache
 .rumdl_cache
+.cargo-tools/

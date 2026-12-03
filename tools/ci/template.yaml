@@ -8,6 +8,9 @@ on:
     types: [opened, reopened, synchronize]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -22,11 +25,12 @@ jobs:
     # __CI_OUTPUTS__
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: __CI_CHECKOUT_ACTION__
         with:
           fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           install-deps: "false"
@@ -50,9 +54,11 @@ jobs:
     if: always()
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: __CI_CHECKOUT_ACTION__
+        with:
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           install-deps: "false"

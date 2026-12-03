@@ -3,7 +3,7 @@ description: Set up a Rust toolchain and optional Cargo build cache
 
 inputs:
   toolchain:
-    description: Rust toolchain channel (stable or nightly)
+    description: Rust toolchain channel or pinned date (e.g. stable or nightly-YYYY-MM-DD)
     required: false
     default: "stable"
   components:
@@ -18,16 +18,11 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: 🦀 Set up Rust stable
-      if: inputs.toolchain == 'stable'
-      uses: dtolnay/rust-toolchain@stable
+    - name: 🦀 Set up Rust
+      uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
       with:
-        components: ${{ inputs.components }}
-    - name: 🦀 Set up Rust nightly
-      if: inputs.toolchain == 'nightly'
-      uses: dtolnay/rust-toolchain@nightly
-      with:
+        toolchain: ${{ inputs.toolchain }}
         components: ${{ inputs.components }}
     - name: 🗄️ Cache Cargo artifacts
       if: inputs.cache == 'true'
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
