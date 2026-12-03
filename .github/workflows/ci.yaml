@@ -207,9 +207,10 @@ jobs:
         uses: ./.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: ✨ Check lint (oxlint)
+      - name: ✨ Check lint (oxlint & knip)
         run: |
           npx oxlint .
+          npx knip
 
   check-lint-markdown:
     name: 👩‍💼 check-lint-markdown / 🐧 ubuntu

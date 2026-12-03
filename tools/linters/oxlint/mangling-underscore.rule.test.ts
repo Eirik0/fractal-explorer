@@ -53,6 +53,18 @@ testOxlintRule("project/mangling-underscore", manglingUnderscoreRule, {
         export type WireUnion = { readonly kind: string } | RenderSettings;
       `,
     },
+    {
+      name: "allows explicitly typed or satisfies-checked object literals and underscore-suffixed local objects",
+      code: `
+        const message: WirePayload = { type: "reset" };
+        const checked = { type: "reset" } satisfies WirePayload;
+        const internal = { count_: 1, ready_: true, nested_: { bg_: "#000" }, "/ws": "ws://localhost" };
+        worker.postMessage(message);
+        worker.postMessage({ type: "reset" } satisfies WirePayload);
+        JSON.stringify(checked);
+        structuredClone(message);
+      `,
+    },
   ],
   invalid: [
     {
@@ -94,6 +106,26 @@ testOxlintRule("project/mangling-underscore", manglingUnderscoreRule, {
         { message: /Runtime declarations are forbidden in API contract files/u },
         { message: /Runtime declarations are forbidden in API contract files/u },
         { message: /Runtime declarations are forbidden in API contract files/u },
+      ],
+    },
+    {
+      name: "rejects unmangled properties on untyped object-literal variables and inline objects in FFI/storage sinks",
+      code: `
+        const localState = { count: 1, ready_: true, theme_: { bg: "#000" } };
+        worker.postMessage({ type: "reset" });
+        worker?.postMessage({ type: "reset" });
+        JSON.stringify({ x_: 1 });
+        globalThis.JSON.stringify({ y: 2 });
+        structuredClone({ z: 3 });
+      `,
+      errors: [
+        { message: /Property 'count' on untyped object literal must end with a trailing underscore/u },
+        { message: /Property 'bg' on untyped object literal must end with a trailing underscore/u },
+        { message: /Inline object literal passed to 'postMessage' bypasses \*api\.ts contract checks/u },
+        { message: /Inline object literal passed to 'postMessage' bypasses \*api\.ts contract checks/u },
+        { message: /Inline object literal passed to 'JSON\.stringify' bypasses \*api\.ts contract checks/u },
+        { message: /Inline object literal passed to 'JSON\.stringify' bypasses \*api\.ts contract checks/u },
+        { message: /Inline object literal passed to 'structuredClone' bypasses \*api\.ts contract checks/u },
       ],
     },
   ],

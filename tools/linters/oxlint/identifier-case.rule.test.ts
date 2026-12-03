@@ -53,6 +53,26 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
         const proxy = { "/ws": "ws://127.0.0.1:3000", changeOrigin: true };
       `,
     },
+    {
+      name: "allows ESTree and TypeScript AST-visitor map keys returned from create() when allowEstreeVisitors is enabled",
+      options: [{ allowEstreeVisitors: true }],
+      code: `
+        const rule = {
+          create(_context: unknown) {
+            const visit = (): void => {};
+            return {
+              Program(): void {},
+              CallExpression: visit,
+              TSInterfaceDeclaration: visit,
+              JSXElement: visit,
+            };
+          },
+        };
+        const arrowRule = {
+          create: () => ({ TSEnumDeclaration(): void {} }),
+        };
+      `,
+    },
   ],
   invalid: [
     {
@@ -114,6 +134,21 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
       errors: [
         { message: /Member 'drop_console' must use strictCamelCase/u },
         { message: /Member 'CallExpression' must use strictCamelCase/u },
+      ],
+    },
+    {
+      name: "rejects PascalCase keys inside create() when allowEstreeVisitors is disabled (default)",
+      code: "const factory = { create() { return { CallExpression(): void {} }; } };",
+      errors: [{ message: /Member 'CallExpression' must use strictCamelCase/u }],
+    },
+    {
+      name: "still rejects non-ESTree snake_case and acronym keys inside create() visitor maps",
+      options: [{ allowEstreeVisitors: true }],
+      code: "const rule = { create() { return { bad_key(): void {}, HTTPClient(): void {}, TSBadACRONYM(): void {} }; } };",
+      errors: [
+        { message: /Member 'bad_key' must use strictCamelCase/u },
+        { message: /Member 'HTTPClient' must use strictCamelCase/u },
+        { message: /Member 'TSBadACRONYM' must use strictCamelCase/u },
       ],
     },
   ],

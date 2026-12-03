@@ -7,6 +7,8 @@
     "stylelint.vscode-stylelint",
     // css, html, json, md, typescript, yaml
     "oxc.oxc-vscode",
+    // typescript
+    "webpro.vscode-knip",
     // html
     "html-validate.vscode-html-validate",
     // markdown
@@ -23,6 +25,7 @@
     // toml
     "tombi-toml.tombi",
     // yaml
-    "github.vscode-github-actions"
+    "github.vscode-github-actions",
+    "zizmor.zizmor-vscode"
   ]
 }

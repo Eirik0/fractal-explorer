@@ -101,7 +101,7 @@
     "typescript/switch-exhaustiveness-check": [
       "error",
       {
-        "considerDefaultExhaustiveForUnions": true
+        "considerDefaultExhaustiveForUnions": false
       }
     ],
     "unicorn/filename-case": [
@@ -129,6 +129,7 @@
       "files": ["**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
       "jsPlugins": ["./tools/linters/oxlint/index.ts"],
       "rules": {
+        "project/identifier-case": "error",
         "project/no-js-files": "error",
         "project/no-ts-enum": "error"
       }
@@ -141,26 +142,25 @@
           "error",
           {
             "property": "createElement",
-            "message": "Use DOM builders in settings/ui.utils.ts instead of calling createElement directly."
+            "message": "Use DOM builders in settings/ui.utils.ts or *.dom.ts instead of calling createElement directly."
           },
           {
             "property": "createElementNS",
-            "message": "Use DOM builders in settings/ui.utils.ts instead of calling createElementNS directly."
+            "message": "Use DOM builders in settings/ui.utils.ts or *.dom.ts instead of calling createElementNS directly."
           },
           {
             "property": "innerHTML",
-            "message": "Raw HTML string assignment is forbidden; construct DOM nodes via settings/ui.utils.ts."
+            "message": "Raw HTML string assignment is forbidden; construct DOM nodes via settings/ui.utils.ts or *.dom.ts."
           },
           {
             "property": "outerHTML",
-            "message": "Raw HTML string assignment is forbidden; construct DOM nodes via settings/ui.utils.ts."
+            "message": "Raw HTML string assignment is forbidden; construct DOM nodes via settings/ui.utils.ts or *.dom.ts."
           },
           {
             "property": "insertAdjacentHTML",
-            "message": "Raw HTML string insertion is forbidden; construct DOM nodes via settings/ui.utils.ts."
+            "message": "Raw HTML string insertion is forbidden; construct DOM nodes via settings/ui.utils.ts or *.dom.ts."
           }
         ],
-        "project/identifier-case": "error",
         "project/mangling-underscore": ["error", "require"],
         "project/no-side-effect-assert": "error"
       }
@@ -172,7 +172,7 @@
       }
     },
     {
-      "files": ["fractal-explorer-ui/src/settings/ui.utils.ts"],
+      "files": ["fractal-explorer-ui/src/settings/ui.utils.ts", "fractal-explorer-ui/src/**/*.dom.ts"],
       "rules": {
         "eslint/no-restricted-properties": [
           "error",
@@ -230,6 +230,13 @@
       "files": ["tools/linters/**/*.ts"],
       "env": {
         "node": true
+      }
+    },
+    {
+      "files": ["tools/linters/oxlint/**/*.ts"],
+      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
+      "rules": {
+        "project/identifier-case": ["error", { "allowEstreeVisitors": true }]
       }
     }
   ]

@@ -195,13 +195,21 @@ paths = [
   "**/*.mts",
   "**/*.ts",
   "**/*.tsx",
+  ".cspell.json",
   ".gitignore",
+  ".htmlvalidate.json",
+  ".oxfmtrc.json",
   ".oxlintrc.json",
+  ".stylelintrc.json",
+  "fractal-explorer-ui/index.html",
   "@node",
   "@ts-configs",
 ]
-step_name = "✨ Check lint (oxlint)"
-run = ["npx oxlint ."]
+step_name = "✨ Check lint (oxlint & knip)"
+run = [
+  "npx oxlint .",
+  "npx knip",
+]
 
 [[jobs]]
 id = "check-lint-markdown"

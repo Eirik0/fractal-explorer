@@ -75,6 +75,7 @@ CARGO_TEST := $(CARGO) test
 
 CSPELL := $(NPX) cspell
 HTML_VALIDATE := $(NPX) html-validate
+KNIP := $(NPX) knip
 OXFMT := $(NPX) oxfmt
 OXLINT := $(NPX) oxlint
 STYLELINT := $(NPX) stylelint
@@ -323,6 +324,7 @@ check-lint-html: $(NODE_DEPENDENCIES_SENTINEL)
 
 check-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 	$(OXLINT) .
+	$(KNIP)
 
 fix-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 	$(OXLINT) . --fix

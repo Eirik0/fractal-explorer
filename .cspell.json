@@ -92,7 +92,7 @@
     {
       "filename": ".vscode/*.json",
       /* cSpell:disable */
-      "words": ["charliermarsh", "detachhead", "dustypomerleau", "rvben"]
+      "words": ["charliermarsh", "detachhead", "dustypomerleau", "rvben", "webpro"]
       /* cSpell:enable */
     },
     {
@@ -119,6 +119,7 @@
     "eirik",
     "htmlvalidate",
     "htmlvalidateignore",
+    "knip",
     "mariani",
     "oxfmt",
     "oxfmtrc",
@@ -134,7 +135,8 @@
     "supersampling",
     "tombi",
     "tsgolint",
-    "venv"
+    "venv",
+    "zizmor"
   ],
   /* cSpell:enable */
   /* cSpell:disable */
