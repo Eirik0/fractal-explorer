@@ -25,8 +25,8 @@ impl ScanlineWork {
       + passes.iter_after(self.pass_index).map(|(_, p)| p.samples_remaining(Point::new(0, 0), size)).sum::<u64>()
   }
 
-  pub fn run(self, ctx: TaskContext<'_>) -> StepOutcome<Self> {
-    let passes = ctx.config.passes;
+  pub fn run(self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
+    let passes = ctx.passes();
     for (pass_index, pass) in passes.iter_from(self.pass_index) {
       let sampler = PassSampler::new(ctx, &self.image, pass);
       let start = if pass_index == self.pass_index { self.start } else { Point::new(0, 0) };

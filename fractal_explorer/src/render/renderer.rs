@@ -41,15 +41,6 @@ impl ViewportState {
     Self { image: Arc::new(SafeImage::new(size)), cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS) }
   }
 
-  fn set_size(&mut self, size: Size<u32>) -> bool {
-    if self.image.size() == size {
-      return false;
-    }
-    self.image = Arc::new(SafeImage::new(size));
-    self.cartesian_space.set_image_size(size);
-    true
-  }
-
   fn update_space(&mut self, mutate: impl FnOnce(&mut CartesianSpace)) -> bool {
     let before = self.cartesian_space;
     mutate(&mut self.cartesian_space);
@@ -207,24 +198,44 @@ impl Renderer {
   }
 
   fn handle_command(&mut self, command: Command) -> ControlFlow<()> {
+    if let Command::SetSize { size } = command {
+      if self.has_valid_render && self.viewport.as_ref().is_some_and(|vp| vp.image.size() == size) {
+        return ControlFlow::Continue(());
+      }
+      return self.drain_and_finish(Some(size), true);
+    }
     let changed = self.apply_command(command);
     if !changed && (self.has_valid_render || self.viewport.is_none()) {
       return ControlFlow::Continue(());
     }
-    self.drain_and_finish(true)
+    self.drain_and_finish(None, true)
   }
 
   fn handle_pause(&mut self) -> ControlFlow<()> {
     if self.active_tasks.is_empty() {
       return ControlFlow::Continue(());
     }
-    self.drain_and_finish(false)
+    self.drain_and_finish(None, false)
   }
 
-  fn drain_and_finish(&mut self, mut should_render: bool) -> ControlFlow<()> {
+  fn drain_and_finish(&mut self, initial_size: Option<Size<u32>>, mut should_render: bool) -> ControlFlow<()> {
+    let mut pending_space_size = initial_size;
+    let mut final_size = initial_size;
     for message in self.cancel_and_drain_workers() {
       match message {
+        Message::Render { command: Command::SetSize { size } } => {
+          pending_space_size = Some(size);
+          final_size = Some(size);
+          should_render = true;
+        }
+        Message::Render { command: Command::SyncConfig } => {
+          let _ = self.apply_command(Command::SyncConfig);
+          should_render = true;
+        }
         Message::Render { command } => {
+          if let Some(size) = pending_space_size.take() {
+            self.sync_viewport_space_size(size);
+          }
           let _ = self.apply_command(command);
           should_render = true;
         }
@@ -232,6 +243,15 @@ impl Renderer {
         Message::Shutdown => return ControlFlow::Break(()),
         Message::WorkerAvailable { .. } => unreachable!("wait_for_workers does not return WorkerAvailable messages"),
       }
+    }
+    if let Some(size) = pending_space_size {
+      self.sync_viewport_space_size(size);
+    }
+    if let Some(size) = final_size
+      && let Some(viewport) = &mut self.viewport
+      && viewport.image.size() != size
+    {
+      viewport.image = Arc::new(SafeImage::new(size));
     }
 
     if !should_render {
@@ -241,6 +261,14 @@ impl Renderer {
       self.render();
     }
     ControlFlow::Continue(())
+  }
+
+  fn sync_viewport_space_size(&mut self, size: Size<u32>) {
+    if let Some(viewport) = &mut self.viewport {
+      viewport.cartesian_space.set_image_size(size);
+    } else {
+      self.viewport = Some(ViewportState::new(size));
+    }
   }
 
   fn cancel_and_drain_workers(&mut self) -> Vec<Message> {
@@ -254,14 +282,7 @@ impl Renderer {
 
   fn apply_command(&mut self, command: Command) -> bool {
     match command {
-      Command::SetSize { size } => {
-        if let Some(viewport) = &mut self.viewport {
-          viewport.set_size(size)
-        } else {
-          self.viewport = Some(ViewportState::new(size));
-          true
-        }
-      }
+      Command::SetSize { .. } => unreachable!("SetSize is coalesced in handle_command and drain_and_finish"),
       Command::Pan { offset } => self.update_viewport_space(|space| space.translate(Point::new(-offset.x, -offset.y))),
       Command::Zoom { center, delta } => self.update_viewport_space(|space| space.zoom(center, -delta * ZOOM_SENSITIVITY)),
       Command::ResetView => self.update_viewport_space(|space| space.set_bounds(INITIAL_BOUNDS)),
@@ -341,7 +362,7 @@ mod tests {
     let shared_config = Arc::new(Mutex::new(config));
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
     let mut renderer = Renderer::new(shared_config, frame_state, &sender, receiver);
-    let _ = renderer.apply_command(Command::SetSize { size: Size::new(16, 16) });
+    renderer.viewport = Some(ViewportState::new(Size::new(16, 16)));
     renderer
   }
 
@@ -472,10 +493,45 @@ mod tests {
   }
 
   #[test]
+  fn test_drain_and_finish_coalesces_intermediate_set_size_bursts() {
+    let (sender, receiver) = mpsc::channel();
+    let shared_config = Arc::new(Mutex::new(RenderConfig::new(2)));
+    let frame_state = Arc::new(Mutex::new(FrameState::new()));
+    let mut renderer = Renderer::new(shared_config, frame_state, &sender, receiver);
+    renderer.viewport = Some(ViewportState::new(Size::new(16, 16)));
+    let pre_pan_size = Size::new(20, 12);
+    let final_size = Size::new(24, 18);
+    let mut last_idle = None;
+
+    // Queue intermediate resize bursts around an interleaved Pan to verify both coalescing and pre-Pan size flush.
+    sender.send(Message::Render { command: Command::SetSize { size: Size::new(1_000, 10) } }).expect("send intermediate #1");
+    sender.send(Message::Render { command: Command::SyncConfig }).expect("send interleaved config");
+    sender.send(Message::Render { command: Command::SetSize { size: pre_pan_size } }).expect("send pre-pan size");
+    sender.send(Message::Render { command: Command::Pan { offset: Point::new(4.0, -2.0) } }).expect("send interleaved pan");
+    sender.send(Message::Render { command: Command::SetSize { size: Size::new(10, 1_000) } }).expect("send intermediate #2");
+    sender.send(Message::Render { command: Command::SetSize { size: final_size } }).expect("send final size");
+
+    assert!(renderer.handle_command(Command::SetSize { size: Size::new(500, 500) }).is_continue());
+    let viewport = renderer.viewport.as_ref().expect("viewport initialized");
+    assert_eq!(viewport.image.size(), final_size);
+
+    let mut expected_space = CartesianSpace::new(Size::new(16, 16), INITIAL_BOUNDS);
+    expected_space.set_image_size(pre_pan_size);
+    expected_space.translate(Point::new(-4.0, 2.0));
+    expected_space.set_image_size(final_size);
+    assert_eq!(viewport.cartesian_space, expected_space);
+
+    let snapshot =
+      renderer.frame_state.lock().expect("lock frame state").snapshot(final_size, &mut last_idle).expect("snapshot");
+    assert_eq!(snapshot.render_id, 1);
+    assert!(renderer.handle_pause().is_continue());
+  }
+
+  #[test]
   fn test_cropped_split_and_completion_cover_viewport_exactly_once() {
     let mut renderer = test_renderer(2, 2);
     let size = Size::new(10, 10);
-    let _ = renderer.apply_command(Command::SetSize { size });
+    renderer.viewport = Some(ViewportState::new(size));
     let image = Arc::clone(&renderer.viewport.as_ref().expect("viewport").image);
 
     let worker_id = renderer.available_workers.pop().expect("worker 0");

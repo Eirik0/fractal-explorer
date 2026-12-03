@@ -94,13 +94,13 @@ impl Task for RenderTask {
   type Output = RenderResult;
 
   fn run(self) -> Self::Output {
-    let ctx = TaskContext { config: &self.config, cartesian_space: self.cartesian_space, control: &self.control };
+    let ctx = TaskContext::new(&self.config, self.cartesian_space, &self.control);
     match self.work {
-      RenderWork::FloodFill { work } => RenderResult::from_outcome(work.run(ctx), |w| RenderWork::FloodFill { work: w }),
+      RenderWork::FloodFill { work } => RenderResult::from_outcome(work.run(&ctx), |w| RenderWork::FloodFill { work: w }),
       RenderWork::MarianiSilver { work } => {
-        RenderResult::from_outcome(work.run(ctx), |w| RenderWork::MarianiSilver { work: w })
+        RenderResult::from_outcome(work.run(&ctx), |w| RenderWork::MarianiSilver { work: w })
       }
-      RenderWork::Scanline { work } => RenderResult::from_outcome(work.run(ctx), |w| RenderWork::Scanline { work: w }),
+      RenderWork::Scanline { work } => RenderResult::from_outcome(work.run(&ctx), |w| RenderWork::Scanline { work: w }),
     }
   }
 }
@@ -206,9 +206,9 @@ mod tests {
 
       let final_image = Arc::new(SafeImage::new(size));
       let seed_control = TaskControl::new(u64::MAX, true);
-      let seed_ctx = TaskContext { config: &config, cartesian_space, control: &seed_control };
+      let seed_ctx = TaskContext::new(&config, cartesian_space, &seed_control);
       let final_work =
-        FloodFillWork::new_seeded_for_test(final_image.as_view(), order, config.passes.last_pass(), seed_ctx, 45);
+        FloodFillWork::new_seeded_for_test(final_image.as_view(), order, config.passes.last_pass(), &seed_ctx, 45);
       run_with_forced_splits(&config, cartesian_space, RenderWork::FloodFill { work: final_work });
       assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
     }
@@ -233,8 +233,8 @@ mod tests {
 
     let final_image = Arc::new(SafeImage::new(size));
     let seed_control = TaskControl::new(u64::MAX, true);
-    let seed_ctx = TaskContext { config: &config, cartesian_space, control: &seed_control };
-    let final_work = MarianiSilverWork::new_seeded_for_test(final_image.as_view(), config.passes.last_pass(), seed_ctx, 3);
+    let seed_ctx = TaskContext::new(&config, cartesian_space, &seed_control);
+    let final_work = MarianiSilverWork::new_seeded_for_test(final_image.as_view(), config.passes.last_pass(), &seed_ctx, 3);
     run_with_forced_splits(&config, cartesian_space, RenderWork::MarianiSilver { work: final_work });
     assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
   }
