@@ -36,7 +36,8 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
 4. **Rust DTO & tests (`fractal_explorer/src/server/api.rs`):**
    - Add the matching struct-style variant (`#[serde(rename = "...")]`, plus `rename_all = "camelCase"` for multi-word fields)
      to `ClientMessage` or `ServerMessage`, convert via `From`/`TryFrom` (enforcing untrusted WebSocket input bounds once at
-     the `server/api.rs` boundary), and **add or update `serde_json` unit tests** in `server/api.rs`.
+     the `server/api.rs` boundary), and **update the shared `client-messages.golden.json` fixture, `src/api.test.ts`, and
+     `server/api.rs` unit tests** in lockstep.
 5. **Backend routing (`fractal_explorer/src/main.rs` & `src/render/`):**
    - Route in `handle_client_message` -> `RenderHandle` -> `Command` (coalesced while draining cancelled workers). Keep `serde`
      and wire DTOs strictly inside `server/` and `main.rs`, and do **not** duplicate UI clamping or settings deduplication
@@ -59,16 +60,20 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
 ## Adding a New Fractal Type
 
 1. **Scalar kernel (`fractal_explorer/src/fractals/`):**
-   - Create `fractals/<name>.rs` (never `mod.rs`) with a flat, branch-light, division-free `escape_time` loop using
-     `CycleDetector` (a `Copy` struct with private fields + `const fn new(...)` when maintaining invariants, or a free function
-     for zero-parameter fractals).
-   - Declare private `mod <name>;` in `fractals.rs` and add a struct-style variant to `Fractal` in `fractals/fractal.rs`.
+   - Create `fractals/<name>.rs` (never `mod.rs`) with a flat, branch-light, division-free recurrence using `CycleDetector` (a
+     `Copy` struct with private fields + `const fn new(...)` when maintaining invariants, or a free function for zero-parameter
+     fractals). Poll `should_interrupt: impl FnMut() -> bool` outside a nested `INTERRUPT_POLL_INTERVAL` (`4_096`-step) inner
+     chunk loop, returning `Option<u32>` (`None` on interrupt) so `fractals/` stays free of `render`/`atomic` dependencies and
+     the hot inner loop stays branch-light and register-resident.
+   - Declare private `mod <name>;` in `fractals.rs` and add a struct-style variant to `Fractal` in `fractals/fractal.rs`
+     (wiring `Fractal::escape_time`).
    - Preserve interior-skipping soundness: only bivariate polynomials in `(z, c)` with `deg_z >= 2` and infinity bailout may
      use `FloodFill` / `MarianiSilver` boundary-trace skipping; meromorphic, non-analytic, or transcendental maps must force
      `Scanline`.
 2. **Bidirectional wire mapping (`fractal_explorer/src/server/api.rs`):**
    - Add the `#[serde(rename = "...")]` variant to `FractalDescriptor`, map **both** `impl From<FractalDescriptor> for Fractal`
-     and `impl From<Fractal> for FractalDescriptor`, and add round-trip unit tests in `server/api.rs`.
+     and `impl From<Fractal> for FractalDescriptor`, and update `client-messages.golden.json`, `src/api.test.ts`, and
+     `server/api.rs` round-trip unit tests.
 3. **Frontend types & controls (`fractal-explorer-ui/src/`):**
    - Export the string discriminant in `fractal.types.ts`, widen `FractalType`, and add the variant to `FractalDescriptor` in
      `api.ts`.

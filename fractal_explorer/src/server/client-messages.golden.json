@@ -1,0 +1,11 @@
+[
+  { "type": "0", "width": 1920, "height": 1080 },
+  { "type": "1", "dx": 12.5, "dy": -4.25 },
+  { "type": "2", "x": 400.5, "y": 300.25, "delta": -120.5 },
+  { "type": "3", "fractal": "1" },
+  { "type": "3", "fractal": "0", "cx": -0.8, "cy": 0.156 },
+  { "type": "4", "maxIterations": 50000, "strategy": "2", "passMask": 1045 },
+  { "type": "5", "palette": [{ "r": 0, "g": 128, "b": 255, "steps": 256 }] },
+  { "type": "6", "threadCount": 16 },
+  { "type": "7" }
+]

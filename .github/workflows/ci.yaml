@@ -457,7 +457,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: ⚗️ Run UI unit tests
         run: |
-          node --test "fractal-explorer-ui/**/*.test.ts"
+          node --test "fractal-explorer-ui/src/**/*.test.ts"
 
   build-release:
     name: 📦 build-release / 🐧 ubuntu
@@ -490,6 +490,7 @@ jobs:
       - name: 🏗️ Build production UI and embedded release server
         run: |
           npx vite build fractal-explorer-ui
+          node --test fractal-explorer-ui/bundle.smoke.test.ts
           cargo clippy --all-targets --features embed-assets -- -D warnings
           cargo test --features embed-assets
           cargo build --release --features embed-assets

@@ -356,7 +356,8 @@ toolchains = ["node"]
 needs = ["check-types-ts"]
 os_matrix = true
 paths = [
-  "fractal-explorer-ui/**/*.ts",
+  "fractal-explorer-ui/src/**/*.ts",
+  "fractal_explorer/src/server/client-messages.golden.json",
   ".gitattributes",
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
@@ -364,7 +365,7 @@ paths = [
   "@node",
 ]
 step_name = "⚗️ Run UI unit tests"
-run = ['node --test "fractal-explorer-ui/**/*.test.ts"']
+run = ['node --test "fractal-explorer-ui/src/**/*.test.ts"']
 
 [[jobs]]
 id = "build-release"
@@ -389,6 +390,7 @@ paths = [
 step_name = "🏗️ Build production UI and embedded release server"
 run = [
   "npx vite build fractal-explorer-ui",
+  "node --test fractal-explorer-ui/bundle.smoke.test.ts",
   "cargo clippy --all-targets --features embed-assets -- -D warnings",
   "cargo test --features embed-assets",
   "cargo build --release --features embed-assets",

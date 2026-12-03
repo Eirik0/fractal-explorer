@@ -262,7 +262,7 @@ impl FloodFillWork {
     image: SafeImageView,
     order: FloodFillOrder,
     pass_index: usize,
-    ctx: TaskContext<'_>,
+    ctx: &TaskContext<'_>,
     steps: usize,
   ) -> Self {
     let size = image.bounds().size;
@@ -285,10 +285,10 @@ impl FloodFillWork {
     count_grid_remaining_samples(self.image.bounds().size, self.pass_index, passes, self.state.as_deref())
   }
 
-  pub fn run(mut self, ctx: TaskContext<'_>) -> StepOutcome<Self> {
+  pub fn run(mut self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
     let size = self.image.bounds().size;
     let order = self.order;
-    let passes = ctx.config.passes;
+    let passes = ctx.passes();
 
     for (pass_index, pass) in passes.iter_from(self.pass_index) {
       let grid_size = pass.grid_size(size);
