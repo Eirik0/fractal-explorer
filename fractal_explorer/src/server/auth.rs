@@ -1,12 +1,17 @@
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use axum::http::header::{self, HeaderName};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 
+pub(super) const HEALTH_TOKEN_HEADER_NAME: &str = "x-fractal-health-token";
+
 const TOKEN_BYTES: usize = 32;
+const MAX_PENDING_LAUNCH_TOKENS: usize = 8;
+const HEALTH_TOKEN_HEADER: HeaderName = HeaderName::from_static(HEALTH_TOKEN_HEADER_NAME);
 #[cfg(debug_assertions)]
 const DEV_TOKEN_ENV: &str = "FRACTAL_EXPLORER_DEV_TOKEN";
 #[cfg(debug_assertions)]
@@ -33,9 +38,9 @@ pub struct ServerAuth {
   expected_host: String,
   expected_origin: String,
   cookie_name: String,
-  launch_token: String,
   session_token: String,
-  launch_available: AtomicBool,
+  health_token: String,
+  pending_launch_tokens: Mutex<VecDeque<String>>,
   #[cfg(debug_assertions)]
   dev_token: Option<String>,
 }
@@ -56,16 +61,39 @@ impl ServerAuth {
       expected_host: format!("127.0.0.1:{port}"),
       expected_origin: format!("http://127.0.0.1:{port}"),
       cookie_name: format!("fractal_token_{port}"),
-      launch_token: generate_token(),
       session_token: generate_token(),
-      launch_available: AtomicBool::new(true),
+      health_token: generate_token(),
+      pending_launch_tokens: Mutex::new(VecDeque::with_capacity(MAX_PENDING_LAUNCH_TOKENS)),
       #[cfg(debug_assertions)]
       dev_token,
     }
   }
 
-  pub fn launch_url(&self) -> String {
-    format!("{}/launch?token={}", self.expected_origin, self.launch_token)
+  pub fn health_token(&self) -> &str {
+    &self.health_token
+  }
+
+  pub fn mint_launch_url(&self) -> String {
+    let token = generate_token();
+    let mut tokens = self.pending_launch_tokens.lock().expect("failed to lock launch tokens");
+    if tokens.len() >= MAX_PENDING_LAUNCH_TOKENS {
+      let _ = tokens.pop_front();
+    }
+    tokens.push_back(token.clone());
+    drop(tokens);
+    format!("{}/launch?token={token}", self.expected_origin)
+  }
+
+  pub fn is_authorized_health(&self, headers: &HeaderMap) -> bool {
+    if !self.is_valid_host(headers) || headers.get(header::ORIGIN).is_some() {
+      return false;
+    }
+    single_header_str(headers, &HEALTH_TOKEN_HEADER)
+      .is_some_and(|provided| constant_time_eq(provided.as_bytes(), self.health_token.as_bytes()))
+  }
+
+  pub fn forbidden_health_response() -> Response {
+    forbidden_response("Forbidden")
   }
 
   pub fn handle_launch(&self, headers: &HeaderMap, uri: &Uri) -> Response {
@@ -75,10 +103,7 @@ impl ServerAuth {
     let Some(token) = extract_single_query_param(uri.query(), "token") else {
       return forbidden_response("Forbidden");
     };
-    if !constant_time_eq(token.as_bytes(), self.launch_token.as_bytes()) {
-      return forbidden_response("Forbidden");
-    }
-    if !self.launch_available.swap(false, Ordering::Relaxed) {
+    if !self.consume_launch_token(token) {
       return forbidden_response("Forbidden");
     }
 
@@ -93,6 +118,21 @@ impl ServerAuth {
       ],
     )
       .into_response()
+  }
+
+  fn consume_launch_token(&self, provided: &str) -> bool {
+    let mut tokens = self.pending_launch_tokens.lock().expect("failed to lock launch tokens");
+    let mut matched_index = None;
+    for (index, candidate) in tokens.iter().enumerate() {
+      if constant_time_eq(provided.as_bytes(), candidate.as_bytes()) {
+        matched_index = Some(index);
+      }
+    }
+    let Some(index) = matched_index else {
+      return false;
+    };
+    let _ = tokens.remove(index);
+    true
   }
 
   pub fn is_authorized_http(&self, headers: &HeaderMap) -> bool {
@@ -166,6 +206,10 @@ impl ServerAuth {
   pub fn session_cookie_header(&self) -> String {
     format!("{}={}", self.cookie_name, self.session_token)
   }
+}
+
+pub(super) fn is_valid_token(value: &str) -> bool {
+  value.len() == TOKEN_BYTES * 2 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn generate_token() -> String {
@@ -259,8 +303,8 @@ mod tests {
   fn test_generate_token_is_256_bit_lowercase_hex_and_distinct() {
     let first = generate_token();
     let second = generate_token();
-    assert_eq!(first.len(), 64);
-    assert!(first.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+    assert!(is_valid_token(&first));
+    assert!(is_valid_token(&second));
     assert_ne!(first, second);
   }
 
@@ -277,22 +321,23 @@ mod tests {
     let auth = ServerAuth::new_for_test(3000);
     let host_headers = headers_with(&[("host", "127.0.0.1:3000")]);
     let bad_host_headers = headers_with(&[("host", "evil.example:3000")]);
-    let launch_uri: Uri =
-      auth.launch_url().strip_prefix("http://127.0.0.1:3000").expect("origin prefix").parse().expect("uri");
+    let launch_url = auth.mint_launch_url();
+    let launch_token = launch_url.strip_prefix("http://127.0.0.1:3000/launch?token=").expect("launch prefix").to_owned();
+    let launch_path: Uri = launch_url.strip_prefix("http://127.0.0.1:3000").expect("origin prefix").parse().expect("uri");
 
-    // Wrong host, missing/duplicate token param, or wrong token must fail without consuming launch_available.
-    assert_eq!(auth.handle_launch(&bad_host_headers, &launch_uri).status(), StatusCode::FORBIDDEN);
+    // Wrong host, missing/duplicate token param, or wrong token must fail without consuming pending launch token.
+    assert_eq!(auth.handle_launch(&bad_host_headers, &launch_path).status(), StatusCode::FORBIDDEN);
     for invalid_uri in [
       "/launch".to_owned(),
       "/launch?foo=bar".to_owned(),
       "/launch?token=wrong".to_owned(),
-      format!("/launch?token={0}&token={0}", auth.launch_token),
+      format!("/launch?token={launch_token}&token={launch_token}"),
     ] {
       let uri: Uri = invalid_uri.parse().expect("valid uri");
       assert_eq!(auth.handle_launch(&host_headers, &uri).status(), StatusCode::FORBIDDEN);
     }
 
-    let valid_with_extra: Uri = format!("/launch?foo=1&token={}", auth.launch_token).parse().expect("valid uri");
+    let valid_with_extra: Uri = format!("/launch?foo=1&token={launch_token}").parse().expect("valid uri");
     let response = auth.handle_launch(&host_headers, &valid_with_extra);
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()), Some("/"));
@@ -300,11 +345,46 @@ mod tests {
     let set_cookie = response.headers().get(header::SET_COOKIE).and_then(|v| v.to_str().ok()).expect("Set-Cookie header");
     assert_eq!(set_cookie, format!("{}; HttpOnly; SameSite=Strict; Path=/", auth.session_cookie_header()));
 
-    assert_eq!(auth.handle_launch(&host_headers, &launch_uri).status(), StatusCode::FORBIDDEN);
-    assert_ne!(auth.launch_token, auth.session_token);
+    assert_eq!(auth.handle_launch(&host_headers, &launch_path).status(), StatusCode::FORBIDDEN);
+    assert_ne!(launch_token, auth.session_token);
     let launch_as_cookie =
-      headers_with(&[("host", "127.0.0.1:3000"), ("cookie", &format!("fractal_token_3000={}", auth.launch_token))]);
+      headers_with(&[("host", "127.0.0.1:3000"), ("cookie", &format!("fractal_token_3000={launch_token}"))]);
     assert!(!auth.is_authorized_http(&launch_as_cookie));
+
+    // Minting more than MAX_PENDING_LAUNCH_TOKENS evicts the oldest unused token.
+    let first_evicted_url = auth.mint_launch_url();
+    let mut latest_url = String::new();
+    for _ in 0..MAX_PENDING_LAUNCH_TOKENS {
+      latest_url = auth.mint_launch_url();
+    }
+    let evicted_path: Uri =
+      first_evicted_url.strip_prefix("http://127.0.0.1:3000").expect("origin prefix").parse().expect("uri");
+    let latest_path: Uri = latest_url.strip_prefix("http://127.0.0.1:3000").expect("origin prefix").parse().expect("uri");
+    assert_eq!(auth.handle_launch(&host_headers, &evicted_path).status(), StatusCode::FORBIDDEN);
+    assert_eq!(auth.handle_launch(&host_headers, &latest_path).status(), StatusCode::SEE_OTHER);
+  }
+
+  #[test]
+  fn test_health_token_validation_enforces_host_token_and_absent_origin() {
+    let auth = ServerAuth::new_for_test(3000);
+    let health_token = auth.health_token();
+    assert_ne!(health_token, auth.session_token);
+
+    assert!(
+      auth.is_authorized_health(&headers_with(&[("host", "127.0.0.1:3000"), (HEALTH_TOKEN_HEADER_NAME, health_token),]))
+    );
+    assert!(!auth.is_authorized_health(&headers_with(&[("host", "127.0.0.1:3000")])));
+    assert!(
+      !auth.is_authorized_health(&headers_with(&[("host", "127.0.0.1:3000"), (HEALTH_TOKEN_HEADER_NAME, "wrong-token"),]))
+    );
+    assert!(
+      !auth.is_authorized_health(&headers_with(&[("host", "evil.example:3000"), (HEALTH_TOKEN_HEADER_NAME, health_token),]))
+    );
+    assert!(!auth.is_authorized_health(&headers_with(&[
+      ("host", "127.0.0.1:3000"),
+      ("origin", "http://127.0.0.1:3000"),
+      (HEALTH_TOKEN_HEADER_NAME, health_token),
+    ])));
   }
 
   #[tokio::test]

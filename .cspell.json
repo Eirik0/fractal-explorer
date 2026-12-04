@@ -50,7 +50,7 @@
       "languageId": "rust",
       "dictionaries": ["rust", "rust-crates"],
       /* cSpell:disable */
-      "words": ["deque", "nosniff"]
+      "words": ["deque", "localappdata", "nosniff", "rundll", "userprofile", "wslview"]
       /* cSpell:enable */
     },
     {
