@@ -72,9 +72,9 @@
       /* cSpell:enable */
     },
     {
-      "filename": ".github/**/*.yaml",
+      "filename": ".github/**/*.{toml,yaml}",
       /* cSpell:disable */
-      "words": ["dtolnay", "swatinem"]
+      "words": ["dtolnay", "swatinem", "taiki"]
       /* cSpell:enable */
     },
     {
@@ -92,8 +92,12 @@
     {
       "filename": ".vscode/*.json",
       /* cSpell:disable */
-      "words": ["charliermarsh", "detachhead", "dustypomerleau", "rvben"]
+      "words": ["charliermarsh", "detachhead", "dustypomerleau", "rvben", "webpro"]
       /* cSpell:enable */
+    },
+    {
+      "filename": "tools/ci/test_ci.py",
+      "dictionaries": ["makefile"]
     },
     {
       "filename": "tools/linters/oxlint/*.ts",
@@ -115,6 +119,7 @@
     "eirik",
     "htmlvalidate",
     "htmlvalidateignore",
+    "knip",
     "mariani",
     "oxfmt",
     "oxfmtrc",
@@ -130,7 +135,8 @@
     "supersampling",
     "tombi",
     "tsgolint",
-    "venv"
+    "venv",
+    "zizmor"
   ],
   /* cSpell:enable */
   /* cSpell:disable */

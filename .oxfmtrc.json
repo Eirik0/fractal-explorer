@@ -17,20 +17,5 @@
       }
     }
   ],
-  "ignorePatterns": [
-    "*",
-    "!*.css",
-    "!*.html",
-    "!*.json",
-    "!*.jsonc",
-    "!*.md",
-    "!*.ts",
-    "!*.yaml",
-    "!*/",
-    ".venv/",
-    "__pycache__/",
-    "target/",
-    "node_modules/",
-    "package-lock.json"
-  ]
+  "ignorePatterns": ["*", "!*.css", "!*.html", "!*.json", "!*.jsonc", "!*.md", "!*.ts", "!*.yaml", "!*/", "package-lock.json"]
 }

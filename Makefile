@@ -59,7 +59,10 @@ TOUCH := $(SYSTEM_PYTHON) -c "import pathlib, sys; \
 
 ## Node.js - npm
 
-NPM_INSTALL := npm install
+NPM_INSTALL := npm ci
+ifeq ($(OS),Windows_NT)
+	NPM_INSTALL := npm install --package-lock=false
+endif
 NODE := node
 NPX := npx
 TSC := $(NPX) tsc
@@ -68,18 +71,24 @@ VITE := $(NPX) vite
 ## Rust
 
 CARGO := cargo
-CARGO_BUILD := $(CARGO) build
-CARGO_TEST := $(CARGO) test
+CARGO_BUILD := $(CARGO) build --locked
+CARGO_TEST := $(CARGO) test --locked
+CARGO_TOOLS_DIR := .cargo-tools
+CARGO_DENY_VERSION := 0.22.2
+CARGO_DENY := $(CARGO_TOOLS_DIR)/bin/cargo-deny$(EXE_EXT)
+CARGO_DENY_SENTINEL := $(CARGO_TOOLS_DIR)/.make.cargo-deny-$(CARGO_DENY_VERSION)-installed
+RUST_NIGHTLY_TOOLCHAIN := nightly-2026-12-03
 
 ## Linting and Formatting
 
 CSPELL := $(NPX) cspell
 HTML_VALIDATE := $(NPX) html-validate
+KNIP := $(NPX) knip
 OXFMT := $(NPX) oxfmt
 OXLINT := $(NPX) oxlint
 STYLELINT := $(NPX) stylelint
-CLIPPY := $(CARGO) clippy
-RUST_FORMAT := $(CARGO) +nightly fmt
+CLIPPY := $(CARGO) clippy --locked
+RUST_FORMAT := $(CARGO) +$(RUST_NIGHTLY_TOOLCHAIN) fmt
 BASEDPYRIGHT := $(VENV_BIN_DIR)/basedpyright$(EXE_EXT)
 RUFF := $(VENV_BIN_DIR)/ruff$(EXE_EXT)
 RUFF_FORMAT := $(RUFF) format
@@ -89,9 +98,31 @@ RUMDL_CHECK := $(RUMDL) check
 TOMBI := $(VENV_BIN_DIR)/tombi$(EXE_EXT)
 TOMBI_FORMAT := $(TOMBI) format
 TOMBI_LINT := $(TOMBI) lint
+ZIZMOR := $(VENV_BIN_DIR)/zizmor$(EXE_EXT)
 
-VERBOSE_FLAG := --verbose
-STYLELINT_VERBOSE_FLAG := --formatter verbose
+CARGO_DENY_FLAGS := --locked --offline
+ifeq ($(CI),true)
+	CARGO_DENY_FLAGS := --locked
+endif
+
+VERBOSE_MODE :=
+ifeq ($(VERBOSE),1)
+	VERBOSE_MODE := 1
+endif
+ifeq ($(CI),true)
+	VERBOSE_MODE := 1
+endif
+
+CSPELL_OUTPUT_FLAG := --no-progress
+VERBOSE_FLAG :=
+STYLELINT_VERBOSE_FLAG :=
+UNITTEST_VERBOSE_FLAG :=
+ifeq ($(VERBOSE_MODE),1)
+	CSPELL_OUTPUT_FLAG := --verbose
+	VERBOSE_FLAG := --verbose
+	STYLELINT_VERBOSE_FLAG := --formatter verbose
+	UNITTEST_VERBOSE_FLAG := -v
+endif
 
 # --- Rules ---
 
@@ -114,9 +145,9 @@ help:
 	@echo "  Shell: $(SHELL)"
 	@echo ""
 	@echo "General:"
-	@echo "  install                - Install locked Node.js and Python dev dependencies"
+	@echo "  install                - Install locked Node.js, Python, and Cargo dev tools"
 	@echo "  clean                  - Remove Rust, UI, and TypeScript build artifacts"
-	@echo "  clean-all              - Remove build artifacts and dependencies (node_modules, .venv)"
+	@echo "  clean-all              - Remove build artifacts and dependencies (node_modules, .venv, .cargo-tools)"
 	@echo ""
 	@echo "Server (Rust & UI):"
 	@echo "  run-server-release     - Build embedded release binary and launch in browser"
@@ -125,16 +156,17 @@ help:
 	@echo "  build-server-dev       - Build debug Rust server binary"
 	@echo ""
 	@echo "Checks & Linting:"
-	@echo "  check                  - Run all checks (CI sync, spelling, format, types, lint, tests, embed)"
+	@echo "  check                  - Run all checks (pass VERBOSE=1 for verbose output)"
 	@echo "  check-embed            - Build production UI, run bundle smoke test, and verify Rust embed-assets"
 	@echo "  fix                    - Regenerate ci.yaml and auto-fix formatting and linting issues"
 
-install: $(NODE_DEPENDENCIES_SENTINEL) $(VENV_REQUIREMENTS_SENTINEL)
+install: $(NODE_DEPENDENCIES_SENTINEL) $(VENV_REQUIREMENTS_SENTINEL) $(CARGO_DENY_SENTINEL)
 
 clean-all: clean
 	$(RM) $(VENV_DIR)
 	$(RM) $(NODE_MODULES_DIR)
 	$(RM) $(UI_ROOT_DIR)/node_modules
+	$(RM) $(CARGO_TOOLS_DIR)
 
 clean:
 	$(CARGO) clean
@@ -185,11 +217,20 @@ $(VENV_PIP_SENTINEL): $(VENV_PYTHON)
 $(VENV_PYTHON):
 	$(SYSTEM_PYTHON) -m venv $(VENV_DIR)
 
+### Cargo tools
+
+$(CARGO_DENY_SENTINEL):
+	$(CARGO) install --locked --root $(CARGO_TOOLS_DIR) --version $(CARGO_DENY_VERSION) cargo-deny
+	$(CARGO_DENY) fetch db
+	$(CARGO) fetch --locked
+	$(TOUCH) $(CARGO_DENY_SENTINEL)
+
 ## Checks and Fixes
 
 .PHONY: \
 	check \
 	check-ci \
+	check-deny \
 	check-embed \
 	check-spelling \
 	check-format \
@@ -222,15 +263,19 @@ $(VENV_PYTHON):
 	check-lint-rust \
 	fix-lint-rust \
 	check-lint-toml \
+	check-lint-workflows \
 	check-tests-linters \
 	check-tests-python \
 	check-tests-rust \
 	check-tests-ui \
 
-check: check-ci check-spelling check-format check-types check-lint check-tests check-embed
+check: check-ci check-spelling check-format check-types check-lint check-tests check-embed check-deny
 
 check-ci:
 	$(SYSTEM_PYTHON) -m tools.ci.generator --check
+
+check-deny: $(CARGO_DENY_SENTINEL)
+	$(CARGO_DENY) $(CARGO_DENY_FLAGS) check
 
 check-embed: build-ui
 	$(NODE) --test $(UI_ROOT_DIR)/bundle.smoke.test.ts
@@ -241,7 +286,7 @@ check-format: check-format-oxfmt check-format-python check-format-rust check-for
 
 check-types: check-types-python check-types-ts
 
-check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml
+check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml check-lint-workflows
 
 check-tests: check-tests-linters check-tests-python check-tests-rust check-tests-ui
 
@@ -257,7 +302,7 @@ fix-lint: fix-lint-css fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-ru
 # Spelling
 
 check-spelling: $(NODE_DEPENDENCIES_SENTINEL)
-	$(CSPELL) "**" $(VERBOSE_FLAG)
+	$(CSPELL) "**" $(CSPELL_OUTPUT_FLAG)
 
 # Formatting
 
@@ -307,6 +352,7 @@ check-lint-html: $(NODE_DEPENDENCIES_SENTINEL)
 
 check-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 	$(OXLINT) .
+	$(KNIP)
 
 fix-lint-ts: $(NODE_DEPENDENCIES_SENTINEL)
 	$(OXLINT) . --fix
@@ -333,16 +379,19 @@ fix-lint-rust:
 check-lint-toml: $(VENV_REQUIREMENTS_SENTINEL)
 	$(TOMBI_LINT) --error-on-warnings $(VERBOSE_FLAG)
 
+check-lint-workflows: $(VENV_REQUIREMENTS_SENTINEL)
+	$(ZIZMOR) --offline .github
+
 # Tests
 
 check-tests-linters: $(NODE_DEPENDENCIES_SENTINEL)
 	$(NODE) --test "$(LINTERS_ROOT_DIR)/**/*.test.ts"
 
 check-tests-python:
-	$(SYSTEM_PYTHON) -m unittest discover -s tools/ci -t . -p "test_*.py" -v
-	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -t . -p "test_*.py" -v
-	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/git-workflow/scripts -p "test_*.py" -v
-	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
+	$(SYSTEM_PYTHON) -m unittest discover -s tools/ci -t . -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
+	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -t . -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
+	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/git-workflow/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
+	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
 
 check-tests-rust:
 	$(CARGO_TEST)

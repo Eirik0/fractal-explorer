@@ -54,8 +54,8 @@ four non-negotiable engineering laws:
   depend upward or import `server`, `axum`, or `serde`.
 - **UI & Web Worker separation (`.agents/skills/ui-architecture-and-ux/`):**
   - `index.html` defines only static shell landmarks; `style.css` owns layout, `:focus-visible`, and `:root` `--color-*` vars.
-  - `settings/ui.utils.ts` owns **all** `document.createElement` calls (`eslint/no-restricted-properties`); raw HTML sinks
-    (`innerHTML`, `outerHTML`, `insertAdjacentHTML`) are banned.
+  - `settings/ui.utils.ts` and component-scoped `*.dom.ts` modules own **all** `document.createElement` calls
+    (`eslint/no-restricted-properties`); raw HTML sinks (`innerHTML`, `outerHTML`, `insertAdjacentHTML`) are banned.
   - `src/worker/` (`client.worker.ts`, `frame.decoder.ts`, `overlay.renderer.ts`) owns the `WebSocket`, frame decoding, and
     `OffscreenCanvas` rendering (`document` and `window` globals banned).
   - `src/api.ts` and `src/*.types.ts` own pure contracts (`src/api.ts` has **zero** runtime executable code); `viewport.ts`,
@@ -110,9 +110,9 @@ Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExi
   explicit user choices in `approved_decisions`, verify `reachability` against the Core Engineering Axiom, and ask
   `needs_decision` items via `ask_question`.
 - **Context-window budget & progressive skills:** Offload multi-file audits to `research` subagents or `run_workflow`. Keep
-  `AGENTS.md` strictly LF (`\n`, zero `\r`) below `15,000` bytes (`< 22,000` hard cap), pushing domain procedures into
-  `.agents/skills/` (`git-workflow`, `review-loop`, `wire-protocol-and-fractals`, `ui-architecture-and-ux`,
-  `ci-and-build-tooling`, `custom-linter-rules`).
+  `AGENTS.md` strictly LF (`\n`, zero `\r`) below the `15,000`-byte hard cap, pushing domain procedures into `.agents/skills/`
+  (`git-workflow`, `review-loop`, `wire-protocol-and-fractals`, `ui-architecture-and-ux`, `ci-and-build-tooling`,
+  `custom-linter-rules`).
 
 ---
 
@@ -122,13 +122,14 @@ Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExi
   scoping genuine technical terms under `languageSettings` inside `/* cSpell:disable */ ... /* cSpell:enable */`. Comments must
   explain only non-obvious math or invariants—never restate signatures, narrate obvious code/tests, add `# Panics` on obvious
   `assert!`, or reference prior behavior.
-- **Rust (`fractal_explorer/`, `Cargo.toml`):** Rust 2024 (`cargo +nightly fmt`). **Never create `mod.rs` files**—place
-  `foo.rs` alongside `foo/bar.rs` with private `mod` declarations and minimal `pub use` facades. Use `let`-chains,
-  **struct-style enum variants (`Variant { field: Type }`)**, `const fn` on pure constructors/getters, `test_`-prefixed
-  `#[test]` functions, and alphabetical `#[derive(Clone, Copy, Debug, Eq, PartialEq)]`. Enforce `unsafe_code = "forbid"` plus
-  `clippy::{all, pedantic, nursery, cargo}` under `-D warnings`. Widen numbers via `From` (`f64::from(x)`—never `as`); reserve
-  `as` strictly for bounded narrowing paired with `#[expect(clippy::cast_possible_truncation, reason = "...")]` (`#[allow]` is
-  denied). Never call `.unwrap()`, `dbg!`, `todo!`, or `unimplemented!`—use `.expect("lowercase invariant")` and `let _ = ...`.
+- **Rust (`fractal_explorer/`, `Cargo.toml`):** Rust 2024 (`Makefile` pinned `RUST_NIGHTLY_TOOLCHAIN` `rustfmt`). **Never
+  create `mod.rs` files**—place `foo.rs` alongside `foo/bar.rs` with private `mod` declarations and minimal `pub use` facades.
+  Use `let`-chains, **struct-style enum variants (`Variant { field: Type }`)**, `const fn` on pure constructors/getters,
+  `test_`-prefixed `#[test]` functions, and alphabetical `#[derive(Clone, Copy, Debug, Eq, PartialEq)]`. Enforce
+  `unsafe_code = "forbid"` plus `clippy::{all, pedantic, nursery, cargo}` under `-D warnings`. Widen numbers via `From`
+  (`f64::from(x)`—never `as`); reserve `as` strictly for bounded narrowing paired with
+  `#[expect(clippy::cast_possible_truncation, reason = "...")]` (`#[allow]` is denied). Never call `.unwrap()`, `dbg!`,
+  `todo!`, or `unimplemented!`—use `.expect("lowercase invariant")` and `let _ = ...`.
 - **TypeScript, HTML, & CSS (`fractal-explorer-ui/`, `tools/linters/`):**
   - **Terser `_*` mangling & `src/api.ts` (CRITICAL RELEASE INVARIANT):** `vite.config.ts` mangles every property ending in `_`
     (`regex: /_$/`), enforced by `project/mangling-underscore`. Wire/Worker/storage/FFI contracts **must** live in `*api.ts`

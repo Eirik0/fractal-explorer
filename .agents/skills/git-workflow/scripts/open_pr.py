@@ -1,4 +1,4 @@
-"""Create a GitHub pull request via gh CLI or emit a repo-agnostic pre-filled compare URL."""
+"""Create a GitHub pull request via gh CLI or emit a short compare URL."""
 
 import argparse
 import dataclasses
@@ -15,7 +15,6 @@ from urllib.parse import quote, urlencode, urlsplit
 DEFAULT_REMOTE = "origin"
 FALLBACK_BASE_BRANCHES = ("main", "master")
 EXPECTED_REPO_PARTS = 2
-MAX_COMPARE_URL_LENGTH = 7_500
 WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
 SCP_REMOTE_RE = re.compile(r"^(?:[^@:/\s]+@)?([^:/\s]+):(.+)$")
 SAFE_GIT_NAME_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
@@ -147,19 +146,14 @@ def resolve_pr_context(
   return PrContext(repo_ref=repo_ref, base=base, head=head)
 
 
-def build_compare_url(repo_ref: RepoRef, base: str, head: str, title: str, body: str) -> tuple[str, bool]:
-  """Build a pre-filled GitHub compare URL, omitting body if URL length would risk HTTP 414."""
+def build_compare_url(repo_ref: RepoRef, base: str, head: str, title: str) -> str:
+  """Build a short GitHub compare URL pre-filling only expand and title."""
   endpoint = (
     f"https://{repo_ref.host}/{quote(repo_ref.owner, safe='')}/{quote(repo_ref.repo, safe='')}"
     f"/compare/{quote(base, safe='/')}...{quote(head, safe='/')}"
   )
-  full_query = urlencode({"expand": "1", "title": title, "body": body}, quote_via=quote)
-  full_url = f"{endpoint}?{full_query}"
-  if len(full_url) <= MAX_COMPARE_URL_LENGTH:
-    return full_url, True
-
-  short_query = urlencode({"expand": "1", "title": title}, quote_via=quote)
-  return f"{endpoint}?{short_query}", False
+  query = urlencode({"expand": "1", "title": title}, quote_via=quote)
+  return f"{endpoint}?{query}"
 
 
 def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -176,9 +170,13 @@ def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
 def _try_gh_cli(context: PrContext, title: str, body_file: Path, stderr: TextIO) -> str | None:
   gh_bin = shutil.which("gh")
   if gh_bin is None:
+    stderr.write("gh CLI not found; falling back to compare URL (paste PR body manually).\n")
     return None
 
   if _run_gh(gh_bin, "auth", "status", "--hostname", context.repo_ref.host).returncode != 0:
+    stderr.write(
+      f"gh CLI not authenticated for {context.repo_ref.host}; falling back to compare URL (paste PR body manually).\n"
+    )
     return None
 
   base_args = ("--base", context.base) if context.base is not None else ()
@@ -220,7 +218,7 @@ def _try_gh_cli(context: PrContext, title: str, body_file: Path, stderr: TextIO)
     return created.stdout.strip()
 
   detail = created.stderr.strip() or "unknown gh error"
-  stderr.write(f"gh pr create failed ({detail}); falling back to pre-filled compare URL.\n")
+  stderr.write(f"gh pr create failed ({detail}); falling back to compare URL (paste PR body manually).\n")
   return None
 
 
@@ -251,7 +249,7 @@ def run_open_pr(
   if not cleaned_title:
     msg = "Pull request --title must not be empty"
     raise ValueError(msg)
-  body = _read_body_file(body_file)
+  _read_body_file(body_file)
 
   effective_root = repo_root if repo_root is not None else Path.cwd()
   context = resolve_pr_context(effective_root, base_override=base_override)
@@ -264,12 +262,7 @@ def run_open_pr(
     msg = "Unable to determine remote default branch; run 'git remote set-head origin --auto' or pass '--base <branch>'"
     raise ValueError(msg)
 
-  url, body_included = build_compare_url(context.repo_ref, context.base, context.head, cleaned_title, body)
-  if not body_included:
-    err_stream.write(
-      f"Note: Encoded PR description exceeded {MAX_COMPARE_URL_LENGTH} characters; "
-      f"omitted 'body' query parameter from compare URL (paste from '{body_file}').\n"
-    )
+  url = build_compare_url(context.repo_ref, context.base, context.head, cleaned_title)
   out_stream.write(f"{url}\n")
   return 0
 

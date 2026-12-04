@@ -22,6 +22,43 @@ import {
   isUpperCase,
 } from "./ast.utils.ts";
 
+interface IdentifierCaseOptions {
+  readonly allowEstreeVisitors?: boolean;
+}
+
+type IdentifierCaseContext = RuleContext<readonly [IdentifierCaseOptions?]>;
+
+const ESTREE_PREFIX_PATTERN = /^(?:TS|JSX)/u;
+const CREATE_FUNCTION_TYPES = new Set(["FunctionExpression", "ArrowFunctionExpression"]);
+const CREATE_OWNER_TYPES = new Set(["Property", "MethodDefinition"]);
+
+function unwrapVisitorOwner(objectNode: AstNode): AstNode | undefined {
+  const parent = objectNode.parent;
+  if (!parent) return undefined;
+  if (parent.type !== "ReturnStatement") return parent;
+  const block = parent.parent;
+  return block?.type === "BlockStatement" ? block.parent : undefined;
+}
+
+function isReturnedByCreateMethod(objectNode: AstNode): boolean {
+  const owner = unwrapVisitorOwner(objectNode);
+  if (!owner || !CREATE_FUNCTION_TYPES.has(owner.type)) return false;
+  const enclosing = owner.parent;
+  if (!enclosing || !CREATE_OWNER_TYPES.has(enclosing.type)) return false;
+  const key = getMemberKey(enclosing);
+  return key?.name === "create";
+}
+
+function isEstreeVisitorKey(node: AstNode, rawName: string): boolean {
+  const parent = node.parent;
+  return (
+    node.type === "Property"
+    && parent?.type === "ObjectExpression"
+    && isStrictPascalCase(rawName.replace(ESTREE_PREFIX_PATTERN, ""))
+    && isReturnedByCreateMethod(parent)
+  );
+}
+
 function checkTypeLike(context: RuleContext, node: NamedDeclarationNode): void {
   if (!node.id) return;
   if (!isStrictPascalCase(node.id.name)) {
@@ -79,10 +116,14 @@ function checkNamedFunction(context: RuleContext, node: FunctionLikeNode): void 
   checkParameters(context, node.params);
 }
 
-function checkMember(context: RuleContext, node: AstNode): void {
+function shouldSkipMember(node: AstNode, memberLike: MemberLikeNode): boolean {
+  if (node.type === "MethodDefinition" && memberLike.kind === "constructor") return true;
+  return node.type === "Property" && node.parent?.type !== "ObjectExpression";
+}
+
+function checkMember(context: IdentifierCaseContext, node: AstNode, allowEstreeVisitors: boolean): void {
   const memberLike = node as MemberLikeNode;
-  if (node.type === "MethodDefinition" && memberLike.kind === "constructor") return;
-  if (node.type === "Property" && node.parent?.type !== "ObjectExpression") return;
+  if (shouldSkipMember(node, memberLike)) return;
 
   const member = getMemberKey(node);
   if (!member) return;
@@ -95,6 +136,7 @@ function checkMember(context: RuleContext, node: AstNode): void {
     });
     return;
   }
+  if (allowEstreeVisitors && isEstreeVisitorKey(node, rawName)) return;
 
   const stripped = rawName.endsWith("_") ? rawName.slice(0, -1) : rawName;
   if (!isStrictCamelCase(stripped)) {
@@ -150,20 +192,31 @@ function checkVariableDeclarator(context: RuleContext, node: VariableDeclaratorN
   }
 }
 
-export const identifierCaseRule: OxlintRule = {
+export const identifierCaseRule: OxlintRule<readonly [IdentifierCaseOptions?]> = {
   meta: {
     type: "suggestion",
     docs: {
       description: "Enforce repository identifier casing conventions across declarations, parameters, and members.",
     },
-    schema: [],
+    schema: [
+      {
+        type: "object",
+        properties: {
+          allowEstreeVisitors: {
+            type: "boolean",
+          },
+        },
+        additionalProperties: false,
+      },
+    ],
   },
   create(context) {
+    const allowEstreeVisitors = context.options[0]?.allowEstreeVisitors === true;
     const visitType = (node: NamedDeclarationNode): void => checkTypeLike(context, node);
     const visitImport = (node: ImportBindingNode): void => checkImportLocal(context, node);
     const visitFunction = (node: FunctionLikeNode): void => checkParameters(context, node.params);
     const visitNamedFunction = (node: FunctionLikeNode): void => checkNamedFunction(context, node);
-    const visitMember = (node: AstNode): void => checkMember(context, node);
+    const visitMember = (node: AstNode): void => checkMember(context, node, allowEstreeVisitors);
 
     return {
       AccessorProperty: visitMember,
@@ -191,7 +244,7 @@ export const identifierCaseRule: OxlintRule = {
       TSFunctionType: visitFunction,
       TSInterfaceDeclaration: visitType,
       TSMethodSignature: (node: FunctionLikeNode): void => {
-        checkMember(context, node);
+        checkMember(context, node, allowEstreeVisitors);
         checkParameters(context, node.params);
       },
       TSParameterProperty: visitMember,

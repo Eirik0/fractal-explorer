@@ -79,27 +79,18 @@ class TestOpenPr(unittest.TestCase):
       with self.subTest(invalid=invalid), self.assertRaises(ValueError):
         open_pr.parse_remote_url(invalid)
 
-  def test_build_compare_url_encodes_slashes_unicode_and_guards_414_limit(self) -> None:
+  def test_build_compare_url_encodes_slashes_unicode_and_omits_body(self) -> None:
     ref = open_pr.RepoRef("github.com", "ExampleOrg", "fractal-explorer")
-    url, included = open_pr.build_compare_url(
+    url = open_pr.build_compare_url(
       ref,
       "release/1.0",
       "feat/zoom#2",
       "Fix zoom — precision",
-      "## Summary\n- Verified `f64` bounds.",
     )
-    self.assertTrue(included)
     self.assertTrue(url.startswith("https://github.com/ExampleOrg/fractal-explorer/compare/release/1.0...feat/zoom%232?"))
     self.assertIn("expand=1", url)
     self.assertIn("title=Fix%20zoom%20%E2%80%94%20precision", url)
-    self.assertIn("body=%23%23%20Summary", url)
-
-    oversized_body = "## Summary\n" + ("- Detailed verification line with `backticks` — and UTF-8.\n" * 200)
-    short_url, short_included = open_pr.build_compare_url(ref, "main", "feat/big", "Big PR", oversized_body)
-    self.assertFalse(short_included)
-    self.assertLessEqual(len(short_url), open_pr.MAX_COMPARE_URL_LENGTH)
-    self.assertIn("title=Big%20PR", short_url)
-    self.assertNotIn("body=", short_url)
+    self.assertNotIn("body=", url)
 
   def test_resolve_pr_context_rejects_main_detached_local_only_and_flag_injection(self) -> None:
     with _isolated_git_setup() as (work, bare):
@@ -144,7 +135,7 @@ class TestOpenPr(unittest.TestCase):
       with patch.object(open_pr.shutil, "which", return_value=None), self.assertRaisesRegex(ValueError, "--base"):
         open_pr.run_open_pr("Title", body_file, repo_root=work_dev)
 
-  def test_run_open_pr_url_fallback_oversized_body_and_utf_16_rejection(self) -> None:
+  def test_run_open_pr_url_fallback_and_utf_16_rejection(self) -> None:
     with _isolated_git_setup() as (work, bare):
       _git(work, "switch", "-c", "feat/pr-helper")
       (work / "README.md").write_text("# Updated\n", encoding="utf-8")
@@ -161,16 +152,12 @@ class TestOpenPr(unittest.TestCase):
       with patch.object(open_pr.shutil, "which", return_value=None):
         rc = open_pr.run_open_pr("Add PR helper", body_file, repo_root=work, streams=(out, err))
       self.assertEqual(rc, 0)
-      self.assertEqual(err.getvalue(), "")
-      self.assertIn("https://github.com/ExampleOrg/widget/compare/main...feat/pr-helper?", out.getvalue())
-
-      body_file.write_text("## Summary\n" + ("- Long line — `code`\n" * 400), encoding="utf-8")
-      out_long = io.StringIO()
-      err_long = io.StringIO()
-      with patch.object(open_pr.shutil, "which", return_value=None):
-        self.assertEqual(open_pr.run_open_pr("Add PR helper", body_file, repo_root=work, streams=(out_long, err_long)), 0)
-      self.assertIn("omitted 'body' query parameter", err_long.getvalue())
-      self.assertNotIn("body=", out_long.getvalue())
+      self.assertIn("gh CLI not found", err.getvalue())
+      self.assertEqual(
+        out.getvalue().strip(),
+        "https://github.com/ExampleOrg/widget/compare/main...feat/pr-helper?expand=1&title=Add%20PR%20helper",
+      )
+      self.assertNotIn("body=", out.getvalue())
 
       bad_encoding_file = work.parent / "bad_encoding.md"
       bad_encoding_file.write_bytes("## Summary\n".encode("utf-16"))
@@ -231,12 +218,17 @@ class TestOpenPr(unittest.TestCase):
 
       unauthenticated = subprocess.CompletedProcess(["gh", "auth", "status"], 1, "", "not logged in")
       out_unauth = io.StringIO()
+      err_unauth = io.StringIO()
       with (
         patch.object(open_pr.shutil, "which", return_value="/usr/bin/gh"),
         patch.object(open_pr, "_run_gh", return_value=unauthenticated),
       ):
-        self.assertEqual(open_pr.run_open_pr("GH Fallback", body_file, repo_root=work, streams=(out_unauth, io.StringIO())), 0)
-      self.assertIn("https://github.com/ExampleOrg/widget/compare/main...feat/gh-fallback?", out_unauth.getvalue())
+        self.assertEqual(open_pr.run_open_pr("GH Fallback", body_file, repo_root=work, streams=(out_unauth, err_unauth)), 0)
+      self.assertIn("gh CLI not authenticated for github.com", err_unauth.getvalue())
+      self.assertIn(
+        "https://github.com/ExampleOrg/widget/compare/main...feat/gh-fallback?expand=1&title=", out_unauth.getvalue()
+      )
+      self.assertNotIn("body=", out_unauth.getvalue())
 
       def fake_create_fail_gh(_gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
         if args[:2] == ("pr", "create"):
@@ -250,8 +242,9 @@ class TestOpenPr(unittest.TestCase):
         patch.object(open_pr, "_run_gh", side_effect=fake_create_fail_gh),
       ):
         self.assertEqual(open_pr.run_open_pr("GH Fallback", body_file, repo_root=work, streams=(out_fb, err_fb)), 0)
-      self.assertIn("falling back to pre-filled compare URL", err_fb.getvalue())
-      self.assertIn("https://github.com/ExampleOrg/widget/compare/main...feat/gh-fallback?", out_fb.getvalue())
+      self.assertIn("falling back to compare URL", err_fb.getvalue())
+      self.assertIn("https://github.com/ExampleOrg/widget/compare/main...feat/gh-fallback?expand=1&title=", out_fb.getvalue())
+      self.assertNotIn("body=", out_fb.getvalue())
 
   def test_cli_main_uses_cwd_and_returns_nonzero_on_invalid_arguments(self) -> None:
     with tempfile.TemporaryDirectory() as tmp:

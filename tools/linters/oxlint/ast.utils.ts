@@ -3,6 +3,7 @@ import {
   type AssignmentPatternNode,
   type AstNode,
   type BinaryExpressionNode,
+  type ChainExpressionNode,
   type IdentifierNode,
   type LiteralNode,
   type MemberExpressionNode,
@@ -46,6 +47,10 @@ export function isTypeParameterPascalCase(name: string): boolean {
 
 export function isUpperCase(name: string): boolean {
   return UPPER_CASE_PATTERN.test(name);
+}
+
+export function unwrapChain(node: AstNode): AstNode {
+  return node.type === "ChainExpression" ? (node as ChainExpressionNode).expression : node;
 }
 
 function getParameterPropertyKey(node: ParameterPropertyNode): MemberKey | undefined {

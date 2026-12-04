@@ -11,6 +11,9 @@ on:
     types: [opened, reopened, synchronize]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -19,6 +22,7 @@ env:
   CARGO_TERM_COLOR: always
   NODE_VERSION: "26"
   PYTHON_VERSION: "3.15"
+  RUST_NIGHTLY_TOOLCHAIN: nightly-2026-12-03
 
 jobs:
   # Determine which jobs need to run and verify ci.yaml matches ci.toml
@@ -38,6 +42,8 @@ jobs:
       check-lint-python: ${{ steps.detect.outputs.check-lint-python }}
       check-lint-rust: ${{ steps.detect.outputs.check-lint-rust }}
       check-lint-toml: ${{ steps.detect.outputs.check-lint-toml }}
+      check-lint-workflows: ${{ steps.detect.outputs.check-lint-workflows }}
+      check-deny: ${{ steps.detect.outputs.check-deny }}
       check-types-python: ${{ steps.detect.outputs.check-types-python }}
       check-types-ts: ${{ steps.detect.outputs.check-types-ts }}
       check-tests-linters: ${{ steps.detect.outputs.check-tests-linters }}
@@ -47,11 +53,12 @@ jobs:
       build-release: ${{ steps.detect.outputs.build-release }}
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           install-deps: "false"
@@ -70,9 +77,11 @@ jobs:
     if: needs.determine-which-jobs.outputs.check-spelling == 'true'
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐸 Set up Node.js
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: 📖 Check spelling (cspell)
@@ -86,9 +95,11 @@ jobs:
     if: needs.determine-which-jobs.outputs.check-format-oxfmt == 'true'
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐸 Set up Node.js
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: 🧹 Check format (oxfmt)
@@ -102,9 +113,11 @@ jobs:
     if: needs.determine-which-jobs.outputs.check-format-python == 'true'
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: 🧹 Check format (ruff)
@@ -118,16 +131,18 @@ jobs:
     if: needs.determine-which-jobs.outputs.check-format-rust == 'true'
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
-      - name: 🦀 Set up Rust nightly rustfmt
-        uses: ./.github/actions/setup-rust
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          toolchain: nightly
+          persist-credentials: false
+      - name: 🦀 Set up Rust nightly rustfmt
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
           components: rustfmt
           cache: "false"
       - name: 🧹 Check format (rustfmt)
         run: |
-          cargo +nightly fmt -- --check --verbose
+          cargo +nightly-2026-12-03 fmt -- --check --verbose
 
   check-format-toml:
     name: 📐 check-format-toml / 🐧 ubuntu
@@ -136,9 +151,11 @@ jobs:
     if: needs.determine-which-jobs.outputs.check-format-toml == 'true'
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: 🧹 Check format (tombi)
@@ -158,9 +175,11 @@ jobs:
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐸 Set up Node.js
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: ✨ Check lint (stylelint)
@@ -180,9 +199,11 @@ jobs:
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐸 Set up Node.js
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: ✨ Check lint (html-validate)
@@ -202,14 +223,17 @@ jobs:
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐸 Set up Node.js
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: ✨ Check lint (oxlint)
+      - name: ✨ Check lint (oxlint & knip)
         run: |
           npx oxlint .
+          npx knip
 
   check-lint-markdown:
     name: 👩‍💼 check-lint-markdown / 🐧 ubuntu
@@ -224,9 +248,11 @@ jobs:
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: ✨ Check lint (rumdl & AGENTS.md budget)
@@ -247,9 +273,11 @@ jobs:
       (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true')
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: ✨ Check lint (ruff)
@@ -269,14 +297,16 @@ jobs:
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🦀 Set up Rust stable clippy
-        uses: ./.github/actions/setup-rust
+        uses: $/.github/actions/setup-rust
         with:
           components: clippy
       - name: ✨ Check lint (clippy)
         run: |
-          cargo clippy --all-targets -- -D warnings
+          cargo clippy --locked --all-targets -- -D warnings
 
   check-lint-toml:
     name: 👷 check-lint-toml / 🐧 ubuntu
@@ -291,14 +321,68 @@ jobs:
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: ✨ Check lint (tombi)
         run: |
           tombi lint --error-on-warnings --verbose
+
+  check-lint-workflows:
+    name: 🔒 check-lint-workflows / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-lint-workflows == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐍 Set up Python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: 🔒 Check lint (zizmor)
+        run: |
+          zizmor --offline .github
+
+  check-deny:
+    name: 🛡️ check-deny / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    needs:
+      - determine-which-jobs
+      - check-format-toml
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-deny == 'true' &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+        with:
+          cache: "false"
+      - name: 🛡️ Set up cargo-deny
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-deny@0.22.2
+      - name: 🛡️ Check Rust dependencies (cargo-deny)
+        run: |
+          cargo-deny --locked check
 
   check-types-python:
     name: ⌨️ check-types-python / 🐧 ubuntu
@@ -313,9 +397,11 @@ jobs:
       (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true')
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: 🗿 Check types (basedpyright)
@@ -336,9 +422,11 @@ jobs:
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true')
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐸 Set up Node.js
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: 🗿 Check types (tsc)
@@ -364,9 +452,11 @@ jobs:
           - { name: 🍏 macos, os: macos-latest }
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐸 Set up Node.js
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: ⚗️ Run custom linter unit tests
@@ -392,9 +482,11 @@ jobs:
           - { name: 🍏 macos, os: macos-latest }
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           install-deps: "false"
@@ -424,12 +516,14 @@ jobs:
           - { name: 🍏 macos, os: macos-latest }
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🦀 Set up Rust stable
-        uses: ./.github/actions/setup-rust
+        uses: $/.github/actions/setup-rust
       - name: ⚗️ Run Rust unit tests
         run: |
-          cargo test
+          cargo test --locked
 
   check-tests-ui:
     name: 🧪 check-tests-ui / ${{ matrix.name }}
@@ -450,9 +544,11 @@ jobs:
           - { name: 🍏 macos, os: macos-latest }
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐸 Set up Node.js
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: ⚗️ Run UI unit tests
@@ -478,22 +574,24 @@ jobs:
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐸 Set up Node.js
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: 🦀 Set up Rust stable clippy
-        uses: ./.github/actions/setup-rust
+        uses: $/.github/actions/setup-rust
         with:
           components: clippy
       - name: 🏗️ Build production UI and embedded release server
         run: |
           npx vite build fractal-explorer-ui
           node --test fractal-explorer-ui/bundle.smoke.test.ts
-          cargo clippy --all-targets --features embed-assets -- -D warnings
-          cargo test --features embed-assets
-          cargo build --release --features embed-assets
+          cargo clippy --locked --all-targets --features embed-assets -- -D warnings
+          cargo test --locked --features embed-assets
+          cargo build --locked --release --features embed-assets
 
   # Single required status gate and workflow scorecard
   ci-gate:
@@ -513,6 +611,8 @@ jobs:
       - check-lint-python
       - check-lint-rust
       - check-lint-toml
+      - check-lint-workflows
+      - check-deny
       - check-types-python
       - check-types-ts
       - check-tests-linters
@@ -523,9 +623,11 @@ jobs:
     if: always()
     steps:
       - name: 🛒 Checkout repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           install-deps: "false"

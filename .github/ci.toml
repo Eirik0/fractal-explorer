@@ -14,35 +14,47 @@ always_trigger_paths = [
 CARGO_TERM_COLOR = "always"
 NODE_VERSION = "26"
 PYTHON_VERSION = "3.15"
+RUST_NIGHTLY_TOOLCHAIN = "nightly-2026-12-03"
 
 [toolchains.node]
 name = "🐸 Set up Node.js"
-uses = "./.github/actions/setup-node"
+uses = "$/.github/actions/setup-node"
 with = { node-version = "${{ env.NODE_VERSION }}" }
 
 [toolchains.python]
 name = "🐍 Set up Python"
-uses = "./.github/actions/setup-python"
+uses = "$/.github/actions/setup-python"
 with = { python-version = "${{ env.PYTHON_VERSION }}" }
 
 [toolchains.python-base]
 name = "🐍 Set up Python"
-uses = "./.github/actions/setup-python"
+uses = "$/.github/actions/setup-python"
 with = { python-version = "${{ env.PYTHON_VERSION }}", install-deps = "false" }
 
 [toolchains.rust-fmt]
 name = "🦀 Set up Rust nightly rustfmt"
-uses = "./.github/actions/setup-rust"
-with = { toolchain = "nightly", components = "rustfmt", cache = "false" }
+uses = "$/.github/actions/setup-rust"
+with = { toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}", components = "rustfmt", cache = "false" }
 
 [toolchains.rust-clippy]
 name = "🦀 Set up Rust stable clippy"
-uses = "./.github/actions/setup-rust"
+uses = "$/.github/actions/setup-rust"
 with = { components = "clippy" }
 
 [toolchains.rust]
 name = "🦀 Set up Rust stable"
-uses = "./.github/actions/setup-rust"
+uses = "$/.github/actions/setup-rust"
+
+[toolchains.rust-base]
+name = "🦀 Set up Rust stable"
+uses = "$/.github/actions/setup-rust"
+with = { cache = "false" }
+
+[toolchains.cargo-deny]
+name = "🛡️ Set up cargo-deny"
+uses = "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a"
+comment = "v2.90.12"
+with = { tool = "cargo-deny@0.22.2" }
 
 [path_groups]
 node = [
@@ -133,7 +145,7 @@ paths = [
   "@rust",
 ]
 step_name = "🧹 Check format (rustfmt)"
-run = ["cargo +nightly fmt -- --check --verbose"]
+run = ["cargo +nightly-2026-12-03 fmt -- --check --verbose"]
 
 [[jobs]]
 id = "check-format-toml"
@@ -195,13 +207,21 @@ paths = [
   "**/*.mts",
   "**/*.ts",
   "**/*.tsx",
+  ".cspell.json",
   ".gitignore",
+  ".htmlvalidate.json",
+  ".oxfmtrc.json",
   ".oxlintrc.json",
+  ".stylelintrc.json",
+  "fractal-explorer-ui/index.html",
   "@node",
   "@ts-configs",
 ]
-step_name = "✨ Check lint (oxlint)"
-run = ["npx oxlint ."]
+step_name = "✨ Check lint (oxlint & knip)"
+run = [
+  "npx oxlint .",
+  "npx knip",
+]
 
 [[jobs]]
 id = "check-lint-markdown"
@@ -248,7 +268,7 @@ paths = [
   "@rust",
 ]
 step_name = "✨ Check lint (clippy)"
-run = ["cargo clippy --all-targets -- -D warnings"]
+run = ["cargo clippy --locked --all-targets -- -D warnings"]
 
 [[jobs]]
 id = "check-lint-toml"
@@ -257,11 +277,37 @@ toolchains = ["python"]
 needs = ["check-format-toml"]
 paths = [
   "**/*.toml",
+  ".gitignore",
   ".tombi.toml",
   "@python",
 ]
 step_name = "✨ Check lint (tombi)"
 run = ["tombi lint --error-on-warnings --verbose"]
+
+[[jobs]]
+id = "check-lint-workflows"
+emoji = "🔒"
+toolchains = ["python"]
+needs = ["check-format-oxfmt"]
+paths = [
+  ".github/actions/**",
+  ".github/workflows/**",
+  "@python",
+]
+step_name = "🔒 Check lint (zizmor)"
+run = ["zizmor --offline .github"]
+
+[[jobs]]
+id = "check-deny"
+emoji = "🛡️"
+toolchains = ["rust-base", "cargo-deny"]
+needs = ["check-format-toml"]
+paths = [
+  "deny.toml",
+  "@rust",
+]
+step_name = "🛡️ Check Rust dependencies (cargo-deny)"
+run = ["cargo-deny --locked check"]
 
 # --- Static Type Checking ---
 
@@ -324,6 +370,9 @@ paths = [
   "**/*.py",
   ".agents/skills/review-loop/references/checklist.md",
   ".gitattributes",
+  ".gitignore",
+  ".htmlvalidateignore",
+  ".vscode/settings.json",
   "AGENTS.md",
   "Makefile",
 ]
@@ -347,7 +396,7 @@ paths = [
   "@rust",
 ]
 step_name = "⚗️ Run Rust unit tests"
-run = ["cargo test"]
+run = ["cargo test --locked"]
 
 [[jobs]]
 id = "check-tests-ui"
@@ -391,7 +440,7 @@ step_name = "🏗️ Build production UI and embedded release server"
 run = [
   "npx vite build fractal-explorer-ui",
   "node --test fractal-explorer-ui/bundle.smoke.test.ts",
-  "cargo clippy --all-targets --features embed-assets -- -D warnings",
-  "cargo test --features embed-assets",
-  "cargo build --release --features embed-assets",
+  "cargo clippy --locked --all-targets --features embed-assets -- -D warnings",
+  "cargo test --locked --features embed-assets",
+  "cargo build --locked --release --features embed-assets",
 ]

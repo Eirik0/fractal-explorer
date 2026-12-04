@@ -36,10 +36,10 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 
 ## Module Boundaries & Controller Patterns
 
-- **`settings/ui.utils.ts` purity:** `ui.utils.ts` owns **all** `document.createElement` calls
-  (`eslint/no-restricted-properties`) and **only** reusable DOM form-control builders. Never place domain helpers (e.g.,
-  `rgbToHex`/`hexToRgb` belong in `color.settings.ts`) or tab/controller state (belongs in `controller.ts`) inside
-  `ui.utils.ts`.
+- **DOM builder purity (`settings/ui.utils.ts` & `*.dom.ts`):** `settings/ui.utils.ts` and component-scoped `*.dom.ts` modules
+  own **all** `document.createElement` / `createElementNS` calls (`eslint/no-restricted-properties`), containing **only**
+  reusable or component-scoped DOM builders. Never place domain helpers (e.g., `rgbToHex`/`hexToRgb` belong in
+  `color.settings.ts`) or tab/controller state (belongs in `controller.ts`) inside `ui.utils.ts` or `*.dom.ts`.
 - **Single-instance `mount*` / `initialize*` functions:** Prefer plain functions (`mountGeneralSettings`,
   `mountFractalSettings`, `mountRenderSettings`, `mountOverlaySettings`, `initializeMouseController`,
   `initializeKeyboardController`). Use a private class wrapped in `mount*` only when managing real mutable instance state

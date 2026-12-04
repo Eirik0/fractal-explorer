@@ -23,6 +23,7 @@ class ToolchainSpec:
   name: str
   uses: str
   with_args: dict[str, str]
+  comment: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -91,12 +92,17 @@ def _parse_toolchain_defs(
   for key, entry in raw_toolchains.items():
     uses = str(entry["uses"])
     if uses.startswith("./"):
-      action_file = repo_root / uses.removeprefix("./") / "action.yaml"
+      msg = f"Toolchain '{key}' action '{uses}' must use GitHub's '$/' self-repository syntax instead of './'"
+      raise ValueError(msg)
+    if uses.startswith("$/"):
+      action_file = repo_root / uses.removeprefix("$/") / "action.yaml"
       if not action_file.is_file():
         msg = f"Toolchain '{key}' action '{uses}' does not exist at {action_file}"
         raise ValueError(msg)
     raw_with = cast("dict[str, str]", entry.get("with", {}))
-    defs[key] = ToolchainSpec(name=str(entry["name"]), uses=uses, with_args=dict(raw_with))
+    raw_comment = entry.get("comment")
+    comment = str(raw_comment) if raw_comment is not None else None
+    defs[key] = ToolchainSpec(name=str(entry["name"]), uses=uses, with_args=dict(raw_with), comment=comment)
   return defs
 
 

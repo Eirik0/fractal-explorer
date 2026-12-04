@@ -1,7 +1,6 @@
 import {
   type AstNode,
   type CallExpressionNode,
-  type ChainExpressionNode,
   type IdentifierNode,
   type ImportDeclarationNode,
   type ImportNamespaceSpecifierNode,
@@ -10,6 +9,7 @@ import {
   type OxlintRule,
   type UnaryExpressionNode,
 } from "./ast.types.ts";
+import { unwrapChain } from "./ast.utils.ts";
 
 const ASSERT_MODULE_PATTERN = /(?:^|\/)assert\.ts$/u;
 
@@ -57,10 +57,6 @@ function findSideEffectInSubtree(root: AstNode): AstNode | undefined {
   }
 
   return undefined;
-}
-
-function unwrapChain(node: AstNode): AstNode {
-  return node.type === "ChainExpression" ? (node as ChainExpressionNode).expression : node;
 }
 
 function isAssertCall(calleeNode: AstNode, assertNames: ReadonlySet<string>, assertNamespaces: ReadonlySet<string>): boolean {

@@ -2,19 +2,19 @@ import * as Fractal from "./fractal.types.ts";
 import * as Message from "./message.types.ts";
 import * as Strategy from "./strategy.types.ts";
 
-export interface Resize {
+interface Resize {
   readonly type: typeof Message.RESIZE;
   readonly width: number;
   readonly height: number;
 }
 
-export interface Pan {
+interface Pan {
   readonly type: typeof Message.PAN;
   readonly dx: number;
   readonly dy: number;
 }
 
-export interface Zoom {
+interface Zoom {
   readonly type: typeof Message.ZOOM;
   readonly x: number;
   readonly y: number;
@@ -25,11 +25,11 @@ export type FractalDescriptor =
   | { readonly fractal: typeof Fractal.JULIA; readonly cx: number; readonly cy: number }
   | { readonly fractal: typeof Fractal.MANDELBROT };
 
-export type FractalSettings = {
+type FractalSettings = {
   readonly type: typeof Message.FRACTAL_SETTINGS;
 } & FractalDescriptor;
 
-export interface RenderSettings {
+interface RenderSettings {
   readonly type: typeof Message.RENDER_SETTINGS;
   readonly maxIterations: number;
   readonly strategy: Strategy.RenderStrategyType;
@@ -43,17 +43,17 @@ export interface ColorStep {
   readonly steps: number;
 }
 
-export interface ColorSettings {
+interface ColorSettings {
   readonly type: typeof Message.COLOR_SETTINGS;
   readonly palette: readonly ColorStep[];
 }
 
-export interface ThreadSettings {
+interface ThreadSettings {
   readonly type: typeof Message.THREAD_SETTINGS;
   readonly threadCount: number;
 }
 
-export interface ResetView {
+interface ResetView {
   readonly type: typeof Message.RESET_VIEW;
 }
 
@@ -64,7 +64,7 @@ export interface IndicatorSettings {
   readonly completionIndicator: boolean;
 }
 
-export interface OverlayResize {
+interface OverlayResize {
   readonly type: typeof Message.OVERLAY_RESIZE;
   readonly width: number;
   readonly height: number;
@@ -81,7 +81,7 @@ export type ClientMessage =
   | ThreadSettings
   | ResetView;
 
-export interface Init {
+interface Init {
   readonly type: typeof Message.INIT;
   readonly fractalCanvas: OffscreenCanvas;
   readonly overlayCanvas: OffscreenCanvas;
@@ -90,7 +90,7 @@ export interface Init {
 
 export type WorkerMessage = Init | IndicatorSettings | OverlayResize | ClientMessage;
 
-export interface ThreadConfig {
+interface ThreadConfig {
   readonly maxThreads: number;
   readonly threadCount: number;
 }

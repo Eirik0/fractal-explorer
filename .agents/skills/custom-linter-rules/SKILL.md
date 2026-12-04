@@ -12,10 +12,12 @@ resolution, `noEmit: true`, `erasableSyntaxOnly: true`) and execute directly as 
 
 - Always include `.ts` extensions on relative imports and stick strictly to erasable TypeScript syntax (no `enum`, `namespace`,
   or constructor parameter properties).
-- `.oxlintrc.json` enables `project/no-js-files` and `project/no-ts-enum` repo-wide while scoping UI-specific AST rules
-  (`project/identifier-case`, `project/mangling-underscore`, `project/no-side-effect-assert`) to `fractal-explorer-ui/**/*`
-  (and `**/*.config.*` where applicable) so `tools/linters/` never self-hosts UI mangling rules.
-  `fractal-explorer-ui/src/worker/**/*.ts` uses built-in `eslint/no-restricted-globals` to ban `document` and `window`.
+- `.oxlintrc.json` enables `project/identifier-case`, `project/no-js-files`, and `project/no-ts-enum` repo-wide (enabling
+  `allowEstreeVisitors: true` strictly for `tools/linters/oxlint/**/*.ts` so ESTree AST-visitor map keys inside `create(...)`
+  are exempted only in custom oxlint rules) while scoping UI-specific AST rules (`project/mangling-underscore`,
+  `project/no-side-effect-assert`) to `fractal-explorer-ui/**/*` (and `**/*.config.*` where applicable) so `tools/linters/`
+  never self-hosts UI mangling rules. `fractal-explorer-ui/src/worker/**/*.ts` uses built-in `eslint/no-restricted-globals` to
+  ban `document` and `window`.
 
 ## Adding or Updating an `oxlint` Rule (`project/<rule-name>`)
 

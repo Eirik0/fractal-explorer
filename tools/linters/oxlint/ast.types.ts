@@ -6,6 +6,12 @@ export interface AstNode {
 export interface IdentifierNode extends AstNode {
   readonly type: "Identifier";
   readonly name: string;
+  readonly typeAnnotation?: AstNode | undefined;
+}
+
+export interface ObjectExpressionNode extends AstNode {
+  readonly type: "ObjectExpression";
+  readonly properties: readonly AstNode[];
 }
 
 export interface PrivateIdentifierNode extends AstNode {
