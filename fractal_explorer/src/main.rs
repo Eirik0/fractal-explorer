@@ -18,14 +18,23 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 
 use self::cartesian_space::Size;
 use self::render::{FrameSnapshot, RenderConfig, RenderHandle};
-use self::server::{ClientCommand, MAX_IMAGE_PIXELS, ServerMessage, encode_frame, parse_client_command, static_handler};
+use self::server::{
+  ClientCommand,
+  MAX_IMAGE_PIXELS,
+  ServerAuth,
+  ServerMessage,
+  encode_frame,
+  parse_client_command,
+  static_handler,
+};
 
 const DEFAULT_MAX_THREADS: usize = 8;
 const MAX_THREADS_CAP: usize = 128;
@@ -54,16 +63,18 @@ struct ActiveSession {
 #[derive(Debug)]
 struct AppState {
   session: Mutex<ActiveSession>,
+  auth: ServerAuth,
 }
 
 impl AppState {
-  fn new(max_threads: usize) -> Self {
+  fn new(max_threads: usize, auth: ServerAuth) -> Self {
     Self {
       session: Mutex::new(ActiveSession {
         active_client_id: 0,
         expected_size: None,
         renderer: RenderHandle::new(max_threads),
       }),
+      auth,
     }
   }
 
@@ -128,24 +139,44 @@ impl ActiveSession {
 }
 
 fn build_router(app_state: Arc<AppState>) -> Router {
-  Router::new().route("/ws/stream_fractal", get(ws_handler)).fallback(static_handler).with_state(app_state)
+  Router::new()
+    .route("/launch", get(launch_handler))
+    .route("/ws/stream_fractal", get(ws_handler))
+    .fallback(authenticated_static_handler)
+    .with_state(app_state)
 }
 
 #[tokio::main]
 async fn main() {
   let max_threads = thread::available_parallelism().map_or(DEFAULT_MAX_THREADS, |n| n.get().min(MAX_THREADS_CAP));
-  let app_state = Arc::new(AppState::new(max_threads));
-  let app = build_router(app_state);
-
   let addr = "127.0.0.1:3000";
   let listener = tokio::net::TcpListener::bind(addr).await.expect("failed to bind TCP listener");
+  let local_addr = listener.local_addr().expect("failed to read local listener address");
+  let auth = ServerAuth::new(local_addr.port());
+  let launch_url = auth.launch_url();
+  let app_state = Arc::new(AppState::new(max_threads, auth));
+  let app = build_router(app_state);
 
-  println!("Listening on http://{addr}");
+  println!("Listening on {launch_url}");
 
   axum::serve(listener, app).await.expect("failed to serve server");
 }
 
-async fn ws_handler(ws_upgrade: WebSocketUpgrade, State(app_state): State<Arc<AppState>>) -> impl IntoResponse {
+async fn launch_handler(headers: HeaderMap, uri: Uri, State(app_state): State<Arc<AppState>>) -> Response {
+  app_state.auth.handle_launch(&headers, &uri)
+}
+
+async fn authenticated_static_handler(headers: HeaderMap, uri: Uri, State(app_state): State<Arc<AppState>>) -> Response {
+  if !app_state.auth.is_authorized_http(&headers) {
+    return ServerAuth::unauthorized_http_response();
+  }
+  static_handler(uri).await.into_response()
+}
+
+async fn ws_handler(headers: HeaderMap, State(app_state): State<Arc<AppState>>, ws_upgrade: WebSocketUpgrade) -> Response {
+  if !app_state.auth.is_authorized_ws(&headers) {
+    return StatusCode::FORBIDDEN.into_response();
+  }
   println!("Connecting to /ws/stream_fractal ...");
 
   ws_upgrade
@@ -230,27 +261,27 @@ mod tests {
   use super::*;
   use crate::render::{PassMask, RenderStrategy};
 
-  async fn spawn_test_server(app_state: Arc<AppState>) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+  async fn spawn_test_server_with_auth(
+    max_threads: usize,
+    build_auth: impl FnOnce(u16) -> ServerAuth,
+  ) -> (SocketAddr, Arc<AppState>, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ephemeral test listener");
     let addr = listener.local_addr().expect("read local addr");
-    let router = build_router(app_state);
+    let app_state = Arc::new(AppState::new(max_threads, build_auth(addr.port())));
+    let router = build_router(Arc::clone(&app_state));
     let task = tokio::spawn(async move {
       let _ = axum::serve(listener, router).await;
     });
-    (addr, task)
+    (addr, app_state, task)
   }
 
-  async fn connect_ws(addr: SocketAddr) -> TcpStream {
+  async fn spawn_test_server(max_threads: usize) -> (SocketAddr, Arc<AppState>, tokio::task::JoinHandle<()>) {
+    spawn_test_server_with_auth(max_threads, ServerAuth::new_for_test).await
+  }
+
+  async fn send_http_request(addr: SocketAddr, request: &str) -> (TcpStream, String) {
     let mut stream = TcpStream::connect(addr).await.expect("connect to test server");
-    let request = format!(
-      "GET /ws/stream_fractal HTTP/1.1\r\n\
-       Host: {addr}\r\n\
-       Upgrade: websocket\r\n\
-       Connection: Upgrade\r\n\
-       Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
-       Sec-WebSocket-Version: 13\r\n\r\n"
-    );
-    stream.write_all(request.as_bytes()).await.expect("write ws upgrade request");
+    stream.write_all(request.as_bytes()).await.expect("write http request");
 
     let mut headers = Vec::new();
     let mut byte = [0u8; 1];
@@ -258,7 +289,23 @@ mod tests {
       assert_eq!(stream.read(&mut byte).await.expect("read response header"), 1);
       headers.push(byte[0]);
     }
-    let header_str = std::str::from_utf8(&headers).expect("utf-8 upgrade headers");
+    let header_str = String::from_utf8(headers).expect("utf-8 response headers");
+    (stream, header_str)
+  }
+
+  async fn connect_ws(addr: SocketAddr, auth: &ServerAuth) -> TcpStream {
+    let cookie = auth.session_cookie_header();
+    let request = format!(
+      "GET /ws/stream_fractal HTTP/1.1\r\n\
+       Host: {addr}\r\n\
+       Origin: http://{addr}\r\n\
+       Cookie: {cookie}\r\n\
+       Upgrade: websocket\r\n\
+       Connection: Upgrade\r\n\
+       Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+       Sec-WebSocket-Version: 13\r\n\r\n"
+    );
+    let (stream, header_str) = send_http_request(addr, &request).await;
     assert!(header_str.starts_with("HTTP/1.1 101"), "expected 101 upgrade, got: {header_str}");
     stream
   }
@@ -310,7 +357,7 @@ mod tests {
 
   #[test]
   fn test_client_command_updates_client_size_and_session_handoff_preserves_new_client() {
-    let app_state = AppState::new(2);
+    let app_state = AppState::new(2, ServerAuth::new_for_test(3000));
     let (stale_client_id, _) = app_state.connect_client();
     assert!(app_state.handle_command_if_active(stale_client_id, ClientCommand::Resize { size: Size::new(8, 8) }));
 
@@ -360,9 +407,8 @@ mod tests {
 
   #[tokio::test]
   async fn test_ws_ignores_out_of_range_messages_without_panicking() {
-    let app_state = Arc::new(AppState::new(2));
-    let (addr, server_task) = spawn_test_server(Arc::clone(&app_state)).await;
-    let mut stream = connect_ws(addr).await;
+    let (addr, app_state, server_task) = spawn_test_server(2).await;
+    let mut stream = connect_ws(addr, &app_state.auth).await;
 
     let (opcode, init_payload) = read_server_ws_frame(&mut stream).await.expect("initial init frame");
     assert_eq!(opcode, 1);
@@ -394,10 +440,9 @@ mod tests {
 
   #[tokio::test]
   async fn test_ws_rejects_oversized_frame_and_fragmented_message() {
-    let app_state = Arc::new(AppState::new(2));
-    let (addr, server_task) = spawn_test_server(Arc::clone(&app_state)).await;
+    let (addr, app_state, server_task) = spawn_test_server(2).await;
 
-    let mut stream_frame = connect_ws(addr).await;
+    let mut stream_frame = connect_ws(addr, &app_state.auth).await;
     let _ = read_server_ws_frame(&mut stream_frame).await.expect("init frame");
     let oversized_frame = encode_masked_client_frame(true, 1, &vec![b'a'; MAX_WS_FRAME_SIZE + 1]);
     let _ = stream_frame.write_all(&oversized_frame).await;
@@ -409,7 +454,7 @@ mod tests {
     assert!(closed_frame, "expected server to close connection on oversized frame");
 
     // Two fragmented frames each <= MAX_WS_FRAME_SIZE whose combined payload exceeds MAX_WS_MESSAGE_SIZE.
-    let mut stream_msg = connect_ws(addr).await;
+    let mut stream_msg = connect_ws(addr, &app_state.auth).await;
     let _ = read_server_ws_frame(&mut stream_msg).await.expect("init frame");
     let half = MAX_WS_MESSAGE_SIZE / 2 + 1;
     let frag1 = encode_masked_client_frame(false, 1, &vec![b'a'; half]);
@@ -422,6 +467,72 @@ mod tests {
     .await
     .expect("oversized fragmented message close timeout");
     assert!(closed_msg, "expected server to close connection on oversized fragmented message");
+
+    server_task.abort();
+  }
+
+  #[tokio::test]
+  async fn test_http_launch_and_ws_upgrade_auth_end_to_end() {
+    let (addr, app_state, server_task) = spawn_test_server_with_auth(2, |port| {
+      let auth = ServerAuth::new_for_test(port);
+      #[cfg(debug_assertions)]
+      let auth = auth.with_dev_token("dev-proxy-secret".to_owned());
+      auth
+    })
+    .await;
+
+    let (_, root_unauth) = send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    assert!(root_unauth.starts_with("HTTP/1.1 403"));
+
+    let launch_path = app_state.auth.launch_url().strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
+    let (_, launch_resp) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    assert!(launch_resp.starts_with("HTTP/1.1 303"));
+    assert!(launch_resp.contains("location: /"));
+    let cookie = app_state.auth.session_cookie_header();
+    assert!(launch_resp.contains(&format!("set-cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/")));
+
+    let (_, replay_resp) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    assert!(replay_resp.starts_with("HTTP/1.1 403"));
+
+    let (_, root_auth) = send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n")).await;
+    #[cfg(feature = "embed-assets")]
+    assert!(root_auth.starts_with("HTTP/1.1 200"));
+    #[cfg(not(feature = "embed-assets"))]
+    assert!(root_auth.starts_with("HTTP/1.1 404"));
+
+    for bad_ws in [
+      format!(
+        "GET /ws/stream_fractal HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\
+         Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+      ),
+      format!(
+        "GET /ws/stream_fractal HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://evil.example\r\nCookie: {cookie}\r\n\
+         Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+      ),
+      format!(
+        "GET /ws/stream_fractal HTTP/1.1\r\nHost: evil.example:{}\r\nOrigin: http://{addr}\r\nCookie: {cookie}\r\n\
+         Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        addr.port()
+      ),
+      format!(
+        "GET /ws/stream_fractal HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\n\
+         Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+      ),
+    ] {
+      let (_, resp) = send_http_request(addr, &bad_ws).await;
+      assert!(resp.starts_with("HTTP/1.1 403"), "expected 403 for invalid WS upgrade, got: {resp}");
+    }
+
+    #[cfg(debug_assertions)]
+    {
+      let dev_ws = format!(
+        "GET /ws/stream_fractal HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://127.0.0.1:5173\r\n\
+         x-fractal-dev-token: dev-proxy-secret\r\n\
+         Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+      );
+      let (_, resp) = send_http_request(addr, &dev_ws).await;
+      assert!(resp.starts_with("HTTP/1.1 101"), "expected 101 for valid dev proxy WS, got: {resp}");
+    }
 
     server_task.abort();
   }
