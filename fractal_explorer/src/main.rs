@@ -15,12 +15,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use axum::{Router, middleware};
 use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 
@@ -31,6 +31,7 @@ use self::server::{
   MAX_IMAGE_PIXELS,
   ServerAuth,
   ServerMessage,
+  apply_security_headers,
   encode_frame,
   parse_client_command,
   static_handler,
@@ -143,6 +144,7 @@ fn build_router(app_state: Arc<AppState>) -> Router {
     .route("/launch", get(launch_handler))
     .route("/ws/stream_fractal", get(ws_handler))
     .fallback(authenticated_static_handler)
+    .layer(middleware::map_response(apply_security_headers))
     .with_state(app_state)
 }
 
@@ -533,6 +535,43 @@ mod tests {
       let (_, resp) = send_http_request(addr, &dev_ws).await;
       assert!(resp.starts_with("HTTP/1.1 101"), "expected 101 for valid dev proxy WS, got: {resp}");
     }
+
+    server_task.abort();
+  }
+
+  #[tokio::test]
+  async fn test_http_responses_include_strict_security_headers() {
+    let (addr, app_state, server_task) = spawn_test_server(2).await;
+    let cookie = app_state.auth.session_cookie_header();
+    let launch_path = app_state.auth.launch_url().strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
+
+    let assert_strict_headers = |headers: &str| {
+      assert!(
+        headers.contains(
+          "content-security-policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'\r\n"
+        ),
+        "missing strict CSP header in: {headers}"
+      );
+      assert!(headers.contains("x-content-type-options: nosniff\r\n"), "missing nosniff header in: {headers}");
+      assert!(headers.contains("referrer-policy: no-referrer\r\n"), "missing referrer-policy header in: {headers}");
+    };
+
+    let (_, unauth_headers) = send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    assert!(unauth_headers.starts_with("HTTP/1.1 403"));
+    assert_strict_headers(&unauth_headers);
+
+    let (_, launch_headers) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    assert!(launch_headers.starts_with("HTTP/1.1 303"));
+    assert_strict_headers(&launch_headers);
+
+    let (_, root_headers) =
+      send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n")).await;
+    assert_strict_headers(&root_headers);
+
+    let (_, missing_headers) =
+      send_http_request(addr, &format!("GET /missing.js HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n")).await;
+    assert!(missing_headers.starts_with("HTTP/1.1 404"));
+    assert_strict_headers(&missing_headers);
 
     server_task.abort();
   }

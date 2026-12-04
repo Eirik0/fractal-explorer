@@ -33,6 +33,7 @@
         "mandelbar",
         "miri",
         "multibrot",
+        "nosniff",
         "pauldelbrot",
         "raphson",
         "reprojection",
@@ -49,7 +50,7 @@
       "languageId": "rust",
       "dictionaries": ["rust", "rust-crates"],
       /* cSpell:disable */
-      "words": ["deque"]
+      "words": ["deque", "nosniff"]
       /* cSpell:enable */
     },
     {

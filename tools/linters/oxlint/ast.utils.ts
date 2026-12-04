@@ -69,19 +69,23 @@ function getParameterPropertyKey(node: ParameterPropertyNode): MemberKey | undef
   return undefined;
 }
 
-function extractStaticStringKey(keyNode: AstNode): MemberKey | undefined {
-  if (keyNode.type === "Literal") {
-    const literal = keyNode as LiteralNode;
-    if (typeof literal.value === "string" && UNQUOTED_IDENTIFIER_PATTERN.test(literal.value)) {
-      return { keyNode: literal, name: literal.value };
-    }
+export function getStaticString(node: AstNode | undefined): string | undefined {
+  if (!node) return undefined;
+  if (node.type === "Literal") {
+    const literal = node as LiteralNode;
+    return typeof literal.value === "string" ? literal.value : undefined;
   }
-  if (keyNode.type === "TemplateLiteral") {
-    const template = keyNode as TemplateLiteralNode;
-    const cooked = template.quasis[0]?.value.cooked;
-    if (template.expressions.length === 0 && cooked !== undefined && UNQUOTED_IDENTIFIER_PATTERN.test(cooked)) {
-      return { keyNode: template, name: cooked };
-    }
+  if (node.type === "TemplateLiteral") {
+    const template = node as TemplateLiteralNode;
+    return template.expressions.length === 0 ? template.quasis[0]?.value.cooked : undefined;
+  }
+  return undefined;
+}
+
+function extractStaticStringKey(keyNode: AstNode): MemberKey | undefined {
+  const value = getStaticString(keyNode);
+  if (value !== undefined && UNQUOTED_IDENTIFIER_PATTERN.test(value)) {
+    return { keyNode, name: value };
   }
   return undefined;
 }

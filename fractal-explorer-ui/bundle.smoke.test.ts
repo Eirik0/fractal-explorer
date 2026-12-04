@@ -332,6 +332,8 @@ void describe("Terser production bundle smoke tests", () => {
   void it("preserves mobile viewport metadata, mobile input font-size rule, and strips assert calls", () => {
     const indexHtml = readFileSync(new URL("index.html", DIST_DIR_URL), "utf8");
     assert.match(indexHtml, /interactive-widget=resizes-visual/);
+    assert.equal(/<style\b/i.test(indexHtml), false);
+    assert.equal(/\sstyle\s*=/i.test(indexHtml), false);
 
     const cssText = readFileSync(findBuiltAssetUrl("index-", ".css"), "utf8");
     assert.match(cssText, /100dvh/);

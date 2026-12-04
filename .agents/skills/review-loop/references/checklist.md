@@ -49,14 +49,16 @@ finding so cross-lens findings fuse deterministically.
 4. **Delete newly obsolete code & synthetic tests:** Whenever a listener, state owner, config, or helper changes, inspect
    sibling files and tests for dead guards, unused traits, orphaned interfaces, unused `.cspell.json` entries, or synthetic
    unreachable-state tests.
-5. **Single-boundary validation vs. fail-fast internals:** Verify untrusted external inputs (HTTP/WebSocket boundaries, URLs,
-   imported files) are validated once at the entry boundary without duplicating UI clamping inside domain hot paths, and flag
-   speculative `.is_finite()` checks after `serde_json` or silent `return undefined` checks masking internal lockstep bugs
-   instead of failing fast with `assert(...)`.
+5. **Single-boundary validation, localhost security, & fail-fast internals:** Verify untrusted external inputs (HTTP/WebSocket
+   payloads via `server/api.rs` `ClientCommand` `TryFrom` + `PassMask::try_new`, `WebSocketUpgrade` `256 KiB` frame/message and
+   bounded write-buffer caps, `server/auth.rs` `Host`/`Origin`/cookie/constant-time checks with `#[cfg(debug_assertions)]`-only
+   dev proxy, strict CSP/`nosniff`/`Referrer-Policy` headers, URLs, imported files) are validated once at the entry boundary
+   without duplicating UI clamping inside domain hot paths, and flag speculative `.is_finite()` checks after `serde_json` or
+   silent `return undefined` checks masking internal lockstep bugs instead of failing fast with `assert(...)`.
 6. **Strict unidirectional layering:** Verify core Rust modules (`fractals`, `render`) never reference `server`, `axum`, or
    `serde`; foundational modules (`cartesian_space`, `palette`, `safe_image`, `thread_worker`) never depend upward;
-   `ui.utils.ts` owns all `createElement` calls; `style.css` owns layout; `src/worker/` stays free of `document`/`window` and
-   DOM controllers; and `src/api.ts` preserves `readonly` unmangled purity.
+   `ui.utils.ts` and component-scoped `*.dom.ts` modules own all `createElement` calls; `style.css` owns layout; `src/worker/`
+   stays free of `document`/`window` and DOM controllers; and `src/api.ts` preserves `readonly` unmangled purity.
 7. **Adversarial over-engineering & wheel-reinvention skepticism:** Challenge custom hooks, custom scanners, redundant config
    layers, extra CLI flags, or speculative abstractions whenever a simpler native mechanism (GitHub branch protection, `rustc`,
    built-in `oxlint`/`clippy`/`ruff` rules, or standard-library primitives) already satisfies `user_goal`. Report these as
@@ -113,9 +115,10 @@ finding so cross-lens findings fuse deterministically.
    `.setting-control` / `.settings-group` with clear `3:1` intra- vs. inter-setting spacing rhythm and no ad-hoc borders,
    uneven grids, or CSS placed in unrelated stylesheet sections.
 2. **Client-vs-server ownership & UI module boundaries:** Verify the 5-tab split (`General`, `Fractal`, `Render`, `Overlay`,
-   `Colors`) keeps client-only settings out of server renders/wire protocol, `ui.utils.ts` contains strictly reusable DOM form
+   `Colors`) keeps client-only settings out of server renders/wire protocol, `ui.utils.ts` and `*.dom.ts` contain strictly DOM
    builders, single-instance controllers use plain `mount*` / `initialize*` functions (classes only when holding real mutable
-   instance state), and `src/worker/` stays free of DOM globals.
+   instance state), `src/worker/` stays free of DOM globals, and dynamic styles use CSP-safe CSSOM `.style` mutations rather
+   than `setAttribute("style", ...)` (`style-src 'self'`).
 3. **Terser `_*` mangling & `src/api.ts` purity:** Verify every wire/worker payload interface lives in `src/api.ts` with
    `readonly` unmangled fields and zero runtime statements, internal UI properties/methods end in `_`, and `assert(...)`
    arguments have zero side effects.

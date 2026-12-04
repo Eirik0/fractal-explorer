@@ -48,10 +48,10 @@ four non-negotiable engineering laws:
 
 ### 3. Strict Unidirectional Layering
 
-- **Rust wire/HTTP boundary vs. domain core:** Quarantine `axum`, `serde`, wire tags, asset serving, and binary frame packing
-  in `server/` (`api.rs`, `assets.rs`, `frame_encoder.rs`) and `main.rs`, converting DTOs via `From`/`TryFrom`. Domain
-  (`fractals`, `render`) and foundational (`cartesian_space`, `palette`, `safe_image`, `thread_worker`) modules **never**
-  depend upward or import `server`, `axum`, or `serde`.
+- **Rust wire/HTTP boundary vs. domain core:** Quarantine `axum`, `serde`, wire tags, asset serving, localhost auth/CSP
+  headers, and binary frame packing in `server/` (`api.rs`, `assets.rs`, `auth.rs`, `frame_encoder.rs`) and `main.rs`,
+  converting DTOs via `From`/`TryFrom`. Domain (`fractals`, `render`) and foundational (`cartesian_space`, `palette`,
+  `safe_image`, `thread_worker`) modules **never** depend upward or import `server`, `axum`, or `serde`.
 - **UI & Web Worker separation (`.agents/skills/ui-architecture-and-ux/`):**
   - `index.html` defines only static shell landmarks; `style.css` owns layout, `:focus-visible`, and `:root` `--color-*` vars.
   - `settings/ui.utils.ts` and component-scoped `*.dom.ts` modules own **all** `document.createElement` calls
@@ -72,9 +72,10 @@ four non-negotiable engineering laws:
   with `assert!(...)` / `.expect("lowercase reason")` / `unreachable!("reason")` in Rust and `assert(condition, "message")` in
   TS:
   - Normalize, clamp, and deduplicate user events **once** at the UI source (`Viewport`, `mouse.controller.ts`,
-    `keyboard.controller.ts`, `ui.utils.ts`), and validate untrusted external inputs (HTTP/WebSocket boundaries, URLs, imported
-    files) **once** via fallible boundary parsing before constructing domain types—never duplicating UI clamping inside domain
-    hot paths.
+    `keyboard.controller.ts`, `ui.utils.ts`), and validate untrusted external inputs (HTTP/WebSocket boundaries via
+    `server/api.rs` `TryFrom` + `PassMask::try_new`, `WebSocketUpgrade` size bounds, `server/auth.rs` `Host`/`Origin`/cookie
+    checks, URLs, imported files) **once** via fallible boundary parsing before constructing domain types—never duplicating UI
+    clamping inside domain hot paths.
   - Deduplicate on the server only reachable cross-reconnect or precision-floor no-ops (`SetSize`, `Pan`, `Zoom`, `ResetView`).
   - Guard reachable OS, browser, hardware, or `f64`-precision states (`0`-pixel minimized windows in `Viewport`, `thread_count`
     vs. `max_threads`, empty-`Palette` white fallback, fast wheel `deltaY`, and per-pixel `f64` precision/underflow
@@ -144,8 +145,9 @@ Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExi
     before `postMessage`, zero `console.*`, and `project/identifier-case` (`kebab-case` files, `strictCamelCase` vars/fns,
     `PascalCase` types without uppercase acronyms, `UPPER_CASE` top-level primitive `const`s).
   - **HTML & CSS (`.htmlvalidate.json`, `.stylelintrc.json`):** `kebab-case` IDs/classes, explicit `type="button"`,
-    `aria-label` on icon-only controls, `<main>` landmark, `strict-html/no-inline-script`, `strict-html/attr-sorted`, and
-    `stylelint-config-recess-order` (touching `.style` in TS only for dynamic user colors/gradients or `:root` `--color-*`).
+    `aria-label` on icon-only controls, `<main>` landmark, `strict-html/no-inline-script`, `strict-html/attr-sorted`,
+    `project/no-inline-style-attribute`, and `stylelint-config-recess-order` (CSSOM `.style` in TS only for dynamic user
+    colors/gradients or `:root` `--color-*`, preserving strict `style-src 'self'` CSP).
 - **Python, TOML, & Markdown:** Python 3.15+ standard-library-only (`.ruff.toml`, `basedpyright` `strict`, docstrings `D`, full
   types `ANN`, `logging`/`sys.stdout.write` over `print()`, `pathlib` over `os.path`); schema-validated TOML (`tombi`); single
   `#` heading (`MD041`) and explicit code-fence language tags (`MD040`) in Markdown (`.rumdl.toml`).

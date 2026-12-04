@@ -14,6 +14,19 @@ const DEV_PROXY_ORIGIN: &str = "http://127.0.0.1:5173";
 #[cfg(debug_assertions)]
 const DEV_TOKEN_HEADER: HeaderName = HeaderName::from_static("x-fractal-dev-token");
 const UNAUTHORIZED_HINT: &str = "Unauthorized. Open the launch URL printed in the terminal.";
+const CONTENT_SECURITY_POLICY: &str =
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'";
+
+pub async fn apply_security_headers(mut response: Response) -> Response {
+  if response.status() == StatusCode::SWITCHING_PROTOCOLS {
+    return response;
+  }
+  let headers = response.headers_mut();
+  let _ = headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CONTENT_SECURITY_POLICY));
+  let _ = headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+  let _ = headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+  response
+}
 
 #[derive(Debug)]
 pub struct ServerAuth {
@@ -227,6 +240,19 @@ mod tests {
       let _ = headers.append(header_name, header_value);
     }
     headers
+  }
+
+  #[tokio::test]
+  async fn test_apply_security_headers_sets_strict_headers_on_http_and_skips_101() {
+    let ok = apply_security_headers(StatusCode::OK.into_response()).await;
+    assert_eq!(ok.headers().get(header::CONTENT_SECURITY_POLICY).and_then(|v| v.to_str().ok()), Some(CONTENT_SECURITY_POLICY));
+    assert_eq!(ok.headers().get(header::X_CONTENT_TYPE_OPTIONS).and_then(|v| v.to_str().ok()), Some("nosniff"));
+    assert_eq!(ok.headers().get(header::REFERRER_POLICY).and_then(|v| v.to_str().ok()), Some("no-referrer"));
+
+    let upgrade = apply_security_headers(StatusCode::SWITCHING_PROTOCOLS.into_response()).await;
+    assert!(upgrade.headers().get(header::CONTENT_SECURITY_POLICY).is_none());
+    assert!(upgrade.headers().get(header::X_CONTENT_TYPE_OPTIONS).is_none());
+    assert!(upgrade.headers().get(header::REFERRER_POLICY).is_none());
   }
 
   #[test]
