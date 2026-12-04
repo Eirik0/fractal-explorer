@@ -116,5 +116,6 @@ After `make fix`, `make check`, and `review-loop` (when triggered) pass, seal ve
 
      Pass `--base <branch>` when targeting a non-default base branch. `open_pr.py` verifies `HEAD` matches `origin/<branch>`,
      derives `<host>/<owner>/<repo>` and `<base>` dynamically from Git metadata, creates the PR via `gh` when authenticated (or
-     reports any existing same-repository open PR idempotently), and otherwise outputs a URL-encoded compare link guarded
-     against HTTP `414` URI length limits.
+     reports any existing same-repository open PR idempotently), and otherwise emits a short `?expand=1&title=...` compare URL
+     (never encoding `body=` into the query string). Whenever `open_pr.py` falls back to a compare URL, present the clickable
+     short URL, PR title, and the full Markdown PR description in a fenced code block in chat for easy copy-paste.
