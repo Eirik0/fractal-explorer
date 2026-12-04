@@ -4,7 +4,10 @@ use super::pass::PassMask;
 use crate::fractals::Fractal;
 use crate::palette::Palette;
 
+pub const MAX_ITERATIONS: u32 = 1_000_000;
 const DEFAULT_MAX_ITERATIONS: u32 = 100_000;
+
+const _: () = assert!(DEFAULT_MAX_ITERATIONS >= 1 && DEFAULT_MAX_ITERATIONS <= MAX_ITERATIONS);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RenderStrategy {
@@ -50,7 +53,8 @@ impl RenderConfig {
   }
 
   pub fn set_thread_count(&mut self, thread_count: usize) {
-    self.thread_count = thread_count.clamp(1, self.max_threads);
+    assert!(thread_count >= 1, "thread count must be at least 1");
+    self.thread_count = thread_count.min(self.max_threads);
   }
 }
 
@@ -79,11 +83,8 @@ mod tests {
   }
 
   #[test]
-  fn test_render_config_set_thread_count_clamps_to_bounds() {
+  fn test_render_config_set_thread_count_clamps_to_max_threads() {
     let mut config = RenderConfig::new(8);
-    config.set_thread_count(0);
-    assert_eq!(config.thread_count(), 1);
-
     config.set_thread_count(4);
     assert_eq!(config.thread_count(), 4);
 

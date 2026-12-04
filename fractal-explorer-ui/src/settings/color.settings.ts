@@ -4,7 +4,8 @@ import * as Message from "../message.types.ts";
 import { createButton, createColorSettingRow, createDiv, createLogSliderSetting, createSwatchButton } from "./ui.utils.ts";
 
 const MIN_COLOR_STEPS = 1;
-const MAX_COLOR_STEPS = 1000;
+const MAX_COLOR_STEPS = 4_096;
+const MAX_PALETTE_STOPS = 256;
 const MIN_RANDOM_STEPS = 8;
 const MAX_RANDOM_STEPS = 64;
 
@@ -109,6 +110,7 @@ class ColorSettings {
   private readonly worker_: Worker;
   private readonly previewBar_: HTMLDivElement;
   private readonly swatchesContainer_: HTMLDivElement;
+  private readonly addButton_: HTMLButtonElement;
   private readonly removeButton_: HTMLButtonElement;
   private readonly colorEditor_: HTMLFieldSetElement;
   private readonly colorEditorControls_: HTMLDivElement;
@@ -128,7 +130,8 @@ class ColorSettings {
     this.previewBar_ = createDiv("palette-preview");
     this.swatchesContainer_ = createDiv("color-swatches");
 
-    const addButton = createButton("Add Color", () => {
+    this.addButton_ = createButton("Add Color", () => {
+      assert(this.stops_.length < MAX_PALETTE_STOPS, "Add Color button must be disabled at MAX_PALETTE_STOPS");
       const stop = this.insertStopAfterSelected_(randomColor(), randomInt(MIN_RANDOM_STEPS, MAX_RANDOM_STEPS));
       this.selectStop_(stop);
       this.handlePaletteChange_();
@@ -137,7 +140,7 @@ class ColorSettings {
       assert(this.selectedStop_, "Remove Color button must be disabled when no color stop is selected");
       this.removeStop_(this.selectedStop_);
     });
-    const actionsRow = createDiv("palette-actions", addButton, this.removeButton_);
+    const actionsRow = createDiv("palette-actions", this.addButton_, this.removeButton_);
 
     paletteOverview.append(this.previewBar_, this.swatchesContainer_, actionsRow);
 
@@ -175,6 +178,7 @@ class ColorSettings {
 
   private selectStop_(stop: ColorStop | undefined): void {
     this.selectedStop_ = stop;
+    this.addButton_.disabled = this.stops_.length >= MAX_PALETTE_STOPS;
     this.removeButton_.disabled = !stop;
     for (const candidate of this.stops_) {
       candidate.setActive_(candidate === stop);

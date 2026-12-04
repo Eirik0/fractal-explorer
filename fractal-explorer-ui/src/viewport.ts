@@ -1,15 +1,31 @@
 import { type WorkerMessage } from "./api.ts";
 import * as Message from "./message.types.ts";
 
+const MAX_FRACTAL_DIMENSION = 16_384;
+const MAX_FRACTAL_PIXELS = 33_554_432;
+
+function clampFractalDimensions(rawWidth: number, rawHeight: number): [number, number] {
+  if (rawWidth <= MAX_FRACTAL_DIMENSION && rawHeight <= MAX_FRACTAL_DIMENSION && rawWidth * rawHeight <= MAX_FRACTAL_PIXELS) {
+    return [rawWidth, rawHeight];
+  }
+  const dimFactor = Math.min(1, MAX_FRACTAL_DIMENSION / rawWidth, MAX_FRACTAL_DIMENSION / rawHeight);
+  const areaFactor = Math.min(1, Math.sqrt(MAX_FRACTAL_PIXELS / (rawWidth * rawHeight)));
+  const factor = Math.min(dimFactor, areaFactor);
+  return [
+    Math.max(1, Math.min(MAX_FRACTAL_DIMENSION, Math.floor(rawWidth * factor))),
+    Math.max(1, Math.min(MAX_FRACTAL_DIMENSION, Math.floor(rawHeight * factor))),
+  ];
+}
+
 export function getDevicePixelRatio(): number {
   return globalThis.devicePixelRatio > 0 ? globalThis.devicePixelRatio : 1;
 }
 
 export function getInitialCanvasSize(pixelRatio: number): [number, number] {
-  return [
+  return clampFractalDimensions(
     Math.max(1, Math.round(globalThis.innerWidth * pixelRatio)),
     Math.max(1, Math.round(globalThis.innerHeight * pixelRatio)),
-  ];
+  );
 }
 
 export function computeViewportSizes(
@@ -17,21 +33,24 @@ export function computeViewportSizes(
   innerHeight: number,
   pixelRatio: number,
   highDpi: boolean,
-): [number, number, number, number] | undefined {
-  const scale = highDpi ? pixelRatio : 1;
-  const width = Math.round(innerWidth * scale);
-  const height = Math.round(innerHeight * scale);
+): [number, number, number, number, number] | undefined {
+  const requestedScale = highDpi ? pixelRatio : 1;
+  const rawWidth = Math.round(innerWidth * requestedScale);
+  const rawHeight = Math.round(innerHeight * requestedScale);
   const overlayWidth = Math.round(innerWidth * pixelRatio);
   const overlayHeight = Math.round(innerHeight * pixelRatio);
-  if (width <= 0 || height <= 0 || overlayWidth <= 0 || overlayHeight <= 0) {
+  if (rawWidth <= 0 || rawHeight <= 0 || overlayWidth <= 0 || overlayHeight <= 0) {
     return undefined;
   }
-  return [width, height, overlayWidth, overlayHeight];
+  const [width, height] = clampFractalDimensions(rawWidth, rawHeight);
+  const effectiveScale = width === rawWidth && height === rawHeight ? requestedScale : width / innerWidth;
+  return [width, height, overlayWidth, overlayHeight, effectiveScale];
 }
 
 export class Viewport {
   private readonly worker_: Worker;
   private highDpi_ = true;
+  private scale_ = 1;
   private lastWidth_ = 0;
   private lastHeight_ = 0;
   private lastOverlayWidth_ = 0;
@@ -50,7 +69,7 @@ export class Viewport {
   }
 
   public getScale_(): number {
-    return this.highDpi_ ? getDevicePixelRatio() : 1;
+    return this.scale_;
   }
 
   public setHighDpi_(enabled: boolean): void {
@@ -68,7 +87,8 @@ export class Viewport {
     const pixelRatio = getDevicePixelRatio();
     const sizes = computeViewportSizes(globalThis.innerWidth, globalThis.innerHeight, pixelRatio, this.highDpi_);
     if (!sizes) return;
-    const [width, height, overlayWidth, overlayHeight] = sizes;
+    const [width, height, overlayWidth, overlayHeight, effectiveScale] = sizes;
+    this.scale_ = effectiveScale;
 
     if (
       overlayWidth !== this.lastOverlayWidth_
