@@ -53,8 +53,13 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 - **Controls & keyboard hygiene:** Set explicit `type="button"` on non-submit buttons, `aria-label` on icon-only and swatch
   buttons, theme-reactive `:focus-visible` outlines via `var(--color-fg)`, and ignore canvas keyboard shortcuts whenever an
   `INPUT`, `SELECT`, or `TEXTAREA` element is focused.
-- **Minimal `.style` mutations:** Only touch `.style` in TypeScript for dynamic user colors/gradients or `:root` custom
-  properties (`--color-*`); keep all layout and visibility (`.hidden`) in `style.css`.
+- **Strict CSP & minimal CSSOM `.style` mutations:** The server enforces
+  `Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'`,
+  `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`. Inline `<style>`, HTML `style="..."` attributes, and
+  `setAttribute("style", ...)` / `setAttributeNS(..., "style", ...)` are forbidden (`strict-html/no-inline-script`,
+  `html-validate`, `project/no-inline-style-attribute`); only use CSP-safe CSSOM `.style` mutations (`style.setProperty`,
+  `style.backgroundColor`, `style.background`) for dynamic user colors/gradients or `:root` `--color-*` variables, keeping all
+  layout and visibility (`.hidden`) in `style.css`.
 - **Terser `_*` mangling & `assert`:** Keep wire/worker interfaces in `src/api.ts` (`readonly`, zero trailing `_`, zero runtime
   statements), end all other UI properties/methods in `_`, construct `const message: WorkerMessage = ...` before `postMessage`,
   and never put side effects inside `assert(...)`.

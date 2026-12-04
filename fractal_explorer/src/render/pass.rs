@@ -42,9 +42,16 @@ impl PassMask {
   /// Default passes: `1/4096` through `64x` (`256x`, `1024x`, and `4096x` are opt-in).
   pub const DEFAULT: Self = Self { bits: (1 << DEFAULT_PASS_COUNT) - 1 };
 
+  pub const fn try_new(bits: u16) -> Option<Self> {
+    if bits == 0 || (bits & !ALL_PASS_BITS) != 0 {
+      return None;
+    }
+    Some(Self { bits })
+  }
+
+  #[cfg(test)]
   pub const fn new(bits: u16) -> Self {
-    assert!(bits != 0 && (bits & !ALL_PASS_BITS) == 0, "pass mask must select at least one valid pass");
-    Self { bits }
+    Self::try_new(bits).expect("pass mask must select at least one valid pass")
   }
 
   pub const fn bits(self) -> u16 {
@@ -195,14 +202,11 @@ mod tests {
   }
 
   #[test]
-  #[should_panic(expected = "pass mask must select at least one valid pass")]
-  fn test_pass_mask_rejects_empty() {
-    let _ = PassMask::new(0);
-  }
-
-  #[test]
-  #[should_panic(expected = "pass mask must select at least one valid pass")]
-  fn test_pass_mask_rejects_out_of_range_bits() {
-    let _ = PassMask::new(1 << NUM_PASSES);
+  fn test_pass_mask_try_new_bounds() {
+    assert_eq!(PassMask::try_new(0), None);
+    assert_eq!(PassMask::try_new(1 << NUM_PASSES), None);
+    assert_eq!(PassMask::try_new(ALL_PASS_BITS | (1 << NUM_PASSES)), None);
+    assert_eq!(PassMask::try_new(1), Some(PassMask::new(1)));
+    assert_eq!(PassMask::try_new(ALL_PASS_BITS), Some(PassMask::new(ALL_PASS_BITS)));
   }
 }

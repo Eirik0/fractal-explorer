@@ -1,4 +1,8 @@
+import process from "node:process";
+
 import { defineConfig } from "vite";
+
+const devToken = process.env["FRACTAL_EXPLORER_DEV_TOKEN"];
 
 export default defineConfig({
   base: "./",
@@ -46,6 +50,7 @@ export default defineConfig({
         target: "ws://127.0.0.1:3000",
         ws: true,
         changeOrigin: true,
+        ...(devToken ? { headers: { "x-fractal-dev-token": devToken } } : {}),
       },
     },
   },

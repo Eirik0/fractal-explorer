@@ -33,6 +33,7 @@
         "mandelbar",
         "miri",
         "multibrot",
+        "nosniff",
         "pauldelbrot",
         "raphson",
         "reprojection",
@@ -49,12 +50,12 @@
       "languageId": "rust",
       "dictionaries": ["rust", "rust-crates"],
       /* cSpell:disable */
-      "words": ["deque"]
+      "words": ["deque", "nosniff"]
       /* cSpell:enable */
     },
     {
       "languageId": "toml",
-      "dictionaries": ["npm", "python", "rust", "typescript"],
+      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript"],
       /* cSpell:disable */
       "words": ["codegen", "docstrings", "ipynb"]
       /* cSpell:enable */

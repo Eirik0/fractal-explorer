@@ -5,7 +5,7 @@ mod pass;
 mod renderer;
 mod task;
 
-pub use config::{RenderConfig, RenderStrategy};
+pub use config::{MAX_ITERATIONS, RenderConfig, RenderStrategy};
 pub use frame::FrameSnapshot;
 #[cfg(test)]
 pub use frame::SplitLine;

@@ -1,12 +1,15 @@
 """Shared logic for the fractal_explorer and vite processes."""
 
+import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, TypedDict
 
 
 STOP_TIMEOUT_SECONDS = 5
+DEV_AUTH_ENV_VAR = "FRACTAL_EXPLORER_DEV_TOKEN"
 
 
 class _ProcessConfig(TypedDict):
@@ -24,11 +27,17 @@ PROCESS_CONFIG: _ProcessConfig = {
 }
 
 
-def _start_fractal_explorer(profile: Literal["debug", "release"]) -> subprocess.Popen[str]:
+def _env_with_dev_token(dev_token: str | None) -> dict[str, str] | None:
+  if dev_token is None:
+    return None
+  return {**os.environ, DEV_AUTH_ENV_VAR: dev_token}
+
+
+def _start_fractal_explorer(profile: Literal["debug", "release"], dev_token: str | None = None) -> subprocess.Popen[str]:
   """Start the compiled fractal_explorer binary for the given Cargo profile."""
   binary_name = "fractal_explorer.exe" if sys.platform == "win32" else "fractal_explorer"
   binary_path = Path("target") / profile / binary_name
-  return subprocess.Popen([str(binary_path)], **PROCESS_CONFIG)  # noqa: S603
+  return subprocess.Popen([str(binary_path)], env=_env_with_dev_token(dev_token), **PROCESS_CONFIG)  # noqa: S603
 
 
 def start_fractal_explorer_release() -> subprocess.Popen[str]:
@@ -36,12 +45,12 @@ def start_fractal_explorer_release() -> subprocess.Popen[str]:
   return _start_fractal_explorer("release")
 
 
-def start_fractal_explorer_dev() -> subprocess.Popen[str]:
-  """Start debug/fractal_explorer."""
-  return _start_fractal_explorer("debug")
+def start_fractal_explorer_dev(dev_token: str) -> subprocess.Popen[str]:
+  """Start debug/fractal_explorer with the shared dev proxy token."""
+  return _start_fractal_explorer("debug", dev_token=dev_token)
 
 
-def start_vite_server() -> subprocess.Popen[str]:
+def start_vite_server(dev_token: str) -> subprocess.Popen[str]:
   """Start vite directly via node on 127.0.0.1:5173 without port fallback."""
   return subprocess.Popen(
     [  # noqa: S607
@@ -54,17 +63,20 @@ def start_vite_server() -> subprocess.Popen[str]:
       "5173",
       "--strictPort",
     ],
+    env=_env_with_dev_token(dev_token),
     **PROCESS_CONFIG,
   )
 
 
-def stream_output(name: str, process: subprocess.Popen[str]) -> None:
+def stream_output(name: str, process: subprocess.Popen[str], on_line: Callable[[str], None] | None = None) -> None:
   """Stream output from the process to stdout with the process name as a prefix."""
   stdout = process.stdout
   if stdout is None:
     return
   try:
     for line in stdout:
+      if on_line is not None:
+        on_line(line)
       sys.stdout.write(f"{name}: {line}")
       sys.stdout.flush()
   finally:

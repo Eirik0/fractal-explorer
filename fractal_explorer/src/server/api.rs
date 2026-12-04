@@ -1,9 +1,91 @@
+use std::error::Error;
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
-use crate::cartesian_space::Point;
+use crate::cartesian_space::{Point, Size};
 use crate::fractals::{self, Fractal};
 use crate::palette::{self, Palette, Rgb};
-use crate::render::{RenderConfig, RenderStrategy};
+use crate::render::{MAX_ITERATIONS, PassMask, RenderConfig, RenderStrategy};
+
+const MAX_IMAGE_DIMENSION: u32 = 16_384;
+pub const MAX_IMAGE_PIXELS: u64 = 33_554_432;
+const MAX_PALETTE_STOPS: usize = 256;
+const MAX_COLOR_STEPS: u32 = 4_096;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WireValidationError {
+  InvalidSize { width: u32, height: u32 },
+  PixelAreaExceeded { width: u32, height: u32, area: u64 },
+  InvalidMaxIterations { max_iterations: u32 },
+  InvalidPassMask { pass_mask: u16 },
+  TooManyPaletteStops { count: usize },
+  InvalidColorStepCount { steps: u32 },
+  InvalidThreadCount { thread_count: usize },
+}
+
+impl fmt::Display for WireValidationError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::InvalidSize { width, height } => {
+        write!(f, "image size {width}x{height} outside 1..={MAX_IMAGE_DIMENSION}")
+      }
+      Self::PixelAreaExceeded { width, height, area } => {
+        write!(f, "image size {width}x{height} ({area} px) exceeds {MAX_IMAGE_PIXELS} px cap")
+      }
+      Self::InvalidMaxIterations { max_iterations } => {
+        write!(f, "maxIterations {max_iterations} outside 1..={MAX_ITERATIONS}")
+      }
+      Self::InvalidPassMask { pass_mask } => write!(f, "invalid passMask {pass_mask:#x}"),
+      Self::TooManyPaletteStops { count } => write!(f, "palette length {count} exceeds {MAX_PALETTE_STOPS}"),
+      Self::InvalidColorStepCount { steps } => write!(f, "color step count {steps} outside 1..={MAX_COLOR_STEPS}"),
+      Self::InvalidThreadCount { thread_count } => write!(f, "threadCount {thread_count} must be >= 1"),
+    }
+  }
+}
+
+impl Error for WireValidationError {}
+
+#[derive(Debug)]
+pub enum ClientMessageError {
+  Json { source: serde_json::Error },
+  Validation { source: WireValidationError },
+}
+
+impl fmt::Display for ClientMessageError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Json { source } => write!(f, "invalid JSON payload: {source}"),
+      Self::Validation { source } => write!(f, "out-of-range message: {source}"),
+    }
+  }
+}
+
+impl Error for ClientMessageError {
+  fn source(&self) -> Option<&(dyn Error + 'static)> {
+    match self {
+      Self::Json { source } => Some(source),
+      Self::Validation { source } => Some(source),
+    }
+  }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClientCommand {
+  Resize { size: Size<u32> },
+  Pan { offset: Point<f64> },
+  Zoom { center: Point<f64>, delta: f64 },
+  FractalSettings { fractal: Fractal },
+  RenderSettings { max_iterations: u32, strategy: RenderStrategy, passes: PassMask },
+  ColorSettings { palette: Palette },
+  ThreadSettings { thread_count: usize },
+  ResetView,
+}
+
+pub fn parse_client_command(raw: &str) -> Result<ClientCommand, ClientMessageError> {
+  let message: ClientMessage = serde_json::from_str(raw).map_err(|source| ClientMessageError::Json { source })?;
+  ClientCommand::try_from(message).map_err(|source| ClientMessageError::Validation { source })
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "fractal")]
@@ -74,9 +156,14 @@ pub struct ColorStep {
   pub steps: u32,
 }
 
-impl From<ColorStep> for palette::ColorStep {
-  fn from(value: ColorStep) -> Self {
-    Self { color: Rgb::new(value.r, value.g, value.b), steps: value.steps }
+impl TryFrom<ColorStep> for palette::ColorStep {
+  type Error = WireValidationError;
+
+  fn try_from(value: ColorStep) -> Result<Self, Self::Error> {
+    if !(1..=MAX_COLOR_STEPS).contains(&value.steps) {
+      return Err(WireValidationError::InvalidColorStepCount { steps: value.steps });
+    }
+    Ok(Self { color: Rgb::new(value.r, value.g, value.b), steps: value.steps })
   }
 }
 
@@ -86,17 +173,22 @@ impl From<palette::ColorStep> for ColorStep {
   }
 }
 
-impl From<Vec<ColorStep>> for Palette {
-  fn from(value: Vec<ColorStep>) -> Self {
-    let steps: Vec<palette::ColorStep> = value.into_iter().map(Into::into).collect();
-    Self::new(&steps)
+impl TryFrom<Vec<ColorStep>> for Palette {
+  type Error = WireValidationError;
+
+  fn try_from(value: Vec<ColorStep>) -> Result<Self, Self::Error> {
+    if value.len() > MAX_PALETTE_STOPS {
+      return Err(WireValidationError::TooManyPaletteStops { count: value.len() });
+    }
+    let steps = value.into_iter().map(palette::ColorStep::try_from).collect::<Result<Vec<_>, _>>()?;
+    Ok(Self::new(&steps))
   }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[cfg_attr(test, derive(Serialize))]
 #[serde(tag = "type")]
-pub enum ClientMessage {
+enum ClientMessage {
   #[serde(rename = "0")]
   Resize { width: u32, height: u32 },
   #[serde(rename = "1")]
@@ -116,6 +208,46 @@ pub enum ClientMessage {
   ThreadSettings { thread_count: usize },
   #[serde(rename = "7")]
   ResetView,
+}
+
+impl TryFrom<ClientMessage> for ClientCommand {
+  type Error = WireValidationError;
+
+  fn try_from(message: ClientMessage) -> Result<Self, Self::Error> {
+    match message {
+      ClientMessage::Resize { width, height } => {
+        if !(1..=MAX_IMAGE_DIMENSION).contains(&width) || !(1..=MAX_IMAGE_DIMENSION).contains(&height) {
+          return Err(WireValidationError::InvalidSize { width, height });
+        }
+        let size = Size::new(width, height);
+        let area = size.area();
+        if area > MAX_IMAGE_PIXELS {
+          return Err(WireValidationError::PixelAreaExceeded { width, height, area });
+        }
+        Ok(Self::Resize { size })
+      }
+      ClientMessage::Pan { dx, dy } => Ok(Self::Pan { offset: Point::new(dx, dy) }),
+      ClientMessage::Zoom { x, y, delta } => Ok(Self::Zoom { center: Point::new(x, y), delta }),
+      ClientMessage::FractalSettings { fractal } => Ok(Self::FractalSettings { fractal: fractal.into() }),
+      ClientMessage::RenderSettings { max_iterations, strategy, pass_mask } => {
+        if !(1..=MAX_ITERATIONS).contains(&max_iterations) {
+          return Err(WireValidationError::InvalidMaxIterations { max_iterations });
+        }
+        let Some(passes) = PassMask::try_new(pass_mask) else {
+          return Err(WireValidationError::InvalidPassMask { pass_mask });
+        };
+        Ok(Self::RenderSettings { max_iterations, strategy: strategy.into(), passes })
+      }
+      ClientMessage::ColorSettings { palette } => Ok(Self::ColorSettings { palette: Palette::try_from(palette)? }),
+      ClientMessage::ThreadSettings { thread_count } => {
+        if thread_count == 0 {
+          return Err(WireValidationError::InvalidThreadCount { thread_count });
+        }
+        Ok(Self::ThreadSettings { thread_count })
+      }
+      ClientMessage::ResetView => Ok(Self::ResetView),
+    }
+  }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -184,6 +316,9 @@ mod tests {
     let re_serialized: Vec<serde_json::Value> =
       decoded.iter().map(|message| serde_json::to_value(message).expect("serialize client message")).collect();
     assert_eq!(re_serialized, expected_values);
+    for message in decoded {
+      assert!(ClientCommand::try_from(message).is_ok());
+    }
 
     // JavaScript omits trailing `.0` for integer-valued floats; verify serde coerces integer JSON numbers into f64.
     let integer_float: ClientMessage =
@@ -210,7 +345,8 @@ mod tests {
     let mut config = RenderConfig::new(8);
     config.set_thread_count(4);
     config.max_iterations = 25_000;
-    config.palette = std::sync::Arc::new(Palette::from(vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }]));
+    config.palette =
+      std::sync::Arc::new(Palette::try_from(vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }]).expect("valid palette"));
 
     let init = ServerMessage::from(config);
     let serialized = serde_json::to_string(&init).expect("valid server init json");
@@ -218,5 +354,139 @@ mod tests {
       serialized,
       r#"{"type":"0","threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","passMask":511,"palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
     );
+  }
+
+  #[test]
+  fn test_resize_validation_bounds() {
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::Resize { width: 1, height: 1 }),
+      Ok(ClientCommand::Resize { size: Size::new(1, 1) })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::Resize { width: 7_680, height: 4_320 }),
+      Ok(ClientCommand::Resize { size: Size::new(7_680, 4_320) })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::Resize { width: MAX_IMAGE_DIMENSION, height: 2_048 }),
+      Ok(ClientCommand::Resize { size: Size::new(MAX_IMAGE_DIMENSION, 2_048) })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::Resize { width: 0, height: 100 }),
+      Err(WireValidationError::InvalidSize { width: 0, height: 100 })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::Resize { width: 100, height: 0 }),
+      Err(WireValidationError::InvalidSize { width: 100, height: 0 })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::Resize { width: MAX_IMAGE_DIMENSION + 1, height: 1 }),
+      Err(WireValidationError::InvalidSize { width: MAX_IMAGE_DIMENSION + 1, height: 1 })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::Resize { width: 1, height: MAX_IMAGE_DIMENSION + 1 }),
+      Err(WireValidationError::InvalidSize { width: 1, height: MAX_IMAGE_DIMENSION + 1 })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::Resize { width: MAX_IMAGE_DIMENSION, height: 2_049 }),
+      Err(WireValidationError::PixelAreaExceeded {
+        width: MAX_IMAGE_DIMENSION,
+        height: 2_049,
+        area: u64::from(MAX_IMAGE_DIMENSION) * 2_049,
+      })
+    );
+  }
+
+  #[test]
+  fn test_render_color_and_thread_validation_bounds() {
+    assert!(
+      ClientCommand::try_from(ClientMessage::RenderSettings {
+        max_iterations: 1,
+        strategy: RenderStrategyDescriptor::Scanline,
+        pass_mask: 1,
+      })
+      .is_ok()
+    );
+    assert!(
+      ClientCommand::try_from(ClientMessage::RenderSettings {
+        max_iterations: MAX_ITERATIONS,
+        strategy: RenderStrategyDescriptor::MarianiSilver,
+        pass_mask: 0x0FFF,
+      })
+      .is_ok()
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::RenderSettings {
+        max_iterations: 0,
+        strategy: RenderStrategyDescriptor::Scanline,
+        pass_mask: 1,
+      }),
+      Err(WireValidationError::InvalidMaxIterations { max_iterations: 0 })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::RenderSettings {
+        max_iterations: MAX_ITERATIONS + 1,
+        strategy: RenderStrategyDescriptor::Scanline,
+        pass_mask: 1,
+      }),
+      Err(WireValidationError::InvalidMaxIterations { max_iterations: MAX_ITERATIONS + 1 })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::RenderSettings {
+        max_iterations: 100,
+        strategy: RenderStrategyDescriptor::Scanline,
+        pass_mask: 0,
+      }),
+      Err(WireValidationError::InvalidPassMask { pass_mask: 0 })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::RenderSettings {
+        max_iterations: 100,
+        strategy: RenderStrategyDescriptor::Scanline,
+        pass_mask: 0x1000,
+      }),
+      Err(WireValidationError::InvalidPassMask { pass_mask: 0x1000 })
+    );
+
+    assert!(ClientCommand::try_from(ClientMessage::ColorSettings { palette: Vec::new() }).is_ok());
+    let max_palette = vec![ColorStep { r: 1, g: 2, b: 3, steps: MAX_COLOR_STEPS }; MAX_PALETTE_STOPS];
+    assert!(ClientCommand::try_from(ClientMessage::ColorSettings { palette: max_palette }).is_ok());
+    let oversized_palette = vec![ColorStep { r: 1, g: 2, b: 3, steps: 1 }; MAX_PALETTE_STOPS + 1];
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::ColorSettings { palette: oversized_palette }),
+      Err(WireValidationError::TooManyPaletteStops { count: MAX_PALETTE_STOPS + 1 })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::ColorSettings { palette: vec![ColorStep { r: 0, g: 0, b: 0, steps: 0 }] }),
+      Err(WireValidationError::InvalidColorStepCount { steps: 0 })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::ColorSettings {
+        palette: vec![ColorStep { r: 0, g: 0, b: 0, steps: MAX_COLOR_STEPS + 1 }],
+      }),
+      Err(WireValidationError::InvalidColorStepCount { steps: MAX_COLOR_STEPS + 1 })
+    );
+
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::ThreadSettings { thread_count: 1 }),
+      Ok(ClientCommand::ThreadSettings { thread_count: 1 })
+    );
+    assert_eq!(
+      ClientCommand::try_from(ClientMessage::ThreadSettings { thread_count: 0 }),
+      Err(WireValidationError::InvalidThreadCount { thread_count: 0 })
+    );
+  }
+
+  #[test]
+  fn test_parse_client_command_rejects_malformed_json_and_out_of_range_payloads() {
+    assert!(matches!(parse_client_command("{not json"), Err(ClientMessageError::Json { .. })));
+    assert!(matches!(
+      parse_client_command(r#"{"type":"0","width":0,"height":10}"#),
+      Err(ClientMessageError::Validation { source: WireValidationError::InvalidSize { width: 0, height: 10 } })
+    ));
+    assert!(matches!(
+      parse_client_command(r#"{"type":"4","maxIterations":100,"strategy":"0","passMask":0}"#),
+      Err(ClientMessageError::Validation { source: WireValidationError::InvalidPassMask { pass_mask: 0 } })
+    ));
+    assert!(parse_client_command(r#"{"type":"7"}"#).is_ok());
   }
 }

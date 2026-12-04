@@ -162,6 +162,7 @@
           }
         ],
         "project/mangling-underscore": ["error", "require"],
+        "project/no-inline-style-attribute": "error",
         "project/no-side-effect-assert": "error"
       }
     },

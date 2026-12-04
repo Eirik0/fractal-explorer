@@ -33,15 +33,22 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
      `ui.utils.ts`).
    - Handle the variant in `FractalClient.handleWorkerMessage_` (`src/worker/client.worker.ts`; exhaustive `switch` required)
      and construct payloads with `const message: WorkerMessage = { ... };` before `postMessage`.
-4. **Rust DTO & tests (`fractal_explorer/src/server/api.rs`):**
+4. **Rust DTO, fallible validation, & tests (`fractal_explorer/src/server/api.rs`):**
    - Add the matching struct-style variant (`#[serde(rename = "...")]`, plus `rename_all = "camelCase"` for multi-word fields)
-     to `ClientMessage` or `ServerMessage`, convert via `From`/`TryFrom` (enforcing untrusted WebSocket input bounds once at
-     the `server/api.rs` boundary), and **update the shared `client-messages.golden.json` fixture, `src/api.test.ts`, and
-     `server/api.rs` unit tests** in lockstep.
-5. **Backend routing (`fractal_explorer/src/main.rs` & `src/render/`):**
-   - Route in `handle_client_message` -> `RenderHandle` -> `Command` (coalesced while draining cancelled workers). Keep `serde`
-     and wire DTOs strictly inside `server/` and `main.rs`, and do **not** duplicate UI clamping or settings deduplication
-     inside domain modules (`render/`, `fractals/`, `palette.rs`).
+     to private `ClientMessage` or `pub enum ServerMessage`, map `ClientMessage` into validated `ClientCommand` via
+     `TryFrom<ClientMessage>` / `parse_client_command` (enforcing untrusted WebSocket input bounds once at the `server/api.rs`
+     boundary: `1 <= width, height <= 16_384` with `<= 33_554_432` px area, `1 <= max_iterations <= MAX_ITERATIONS`,
+     `PassMask::try_new`, `palette.len() <= 256` with `1 <= steps <= 4_096`, `thread_count >= 1`), and **update the shared
+     `client-messages.golden.json` fixture, `src/api.test.ts`, and `server/api.rs` unit tests** in lockstep.
+5. **Backend routing & transport bounds (`fractal_explorer/src/main.rs`, `src/server/auth.rs`, & `src/render/`):**
+   - Route validated `ClientCommand` in `ActiveSession::handle_client_command` -> `RenderHandle` -> `Command` (coalesced while
+     draining cancelled workers), keeping `serde` and wire DTOs strictly inside `server/` and `main.rs` without duplicating UI
+     clamping or settings deduplication inside domain modules (`render/`, `fractals/`, `palette.rs`).
+   - Preserve `WebSocketUpgrade` DoS limits (`256 KiB` `max_frame_size` and `max_message_size`, bounded write buffers) and
+     `ServerAuth` (`server/auth.rs`): 256-bit `getrandom` launch/session tokens, one-time `GET /launch?token=<hex>` -> `303` to
+     `/` setting port-scoped `fractal_token_<port>` (`HttpOnly; SameSite=Strict; Path=/`), strict `Host == 127.0.0.1:<port>`
+     and `Origin == http://127.0.0.1:<port>` validation (with `#[cfg(debug_assertions)]`-only Vite dev-proxy
+     `Origin == http://127.0.0.1:5173` + `x-fractal-dev-token`), and strict HTTP security headers via `apply_security_headers`.
 
 ## Modifying the Binary Frame Stream (`server/frame_encoder.rs` <-> `worker/frame.decoder.ts`)
 
