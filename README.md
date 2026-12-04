@@ -5,7 +5,7 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
 ## Overview
 
 `fractal_explorer` renders escape-time fractals across a bounded worker pool and streams progressive RGBA frames over a local
-`WebSocket` (`127.0.0.1:3000`) to an `OffscreenCanvas` inside a Web Worker:
+`WebSocket` (`127.0.0.1:3000`, falling back to a free loopback port when occupied) to an `OffscreenCanvas` inside a Web Worker:
 
 - **Configurable 12-pass progressive refinement:** Supports `64x64`, `16x16`, `8x8`, `4x4`, and `2x2` subsampling
   (`1/4096`–`1/4`) plus `1x1` through `64x64` supersampling (`1x`–`4096x`), defaulting to `1/4096`–`64x` with opt-in `256x`,
@@ -29,12 +29,47 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
 ## Quick Start
 
 ```sh
-# Build the embedded production binary and open http://127.0.0.1:3000 in your browser
+# Build the standalone embedded binary and launch it directly in your default browser
 make run-server-release
 
 # Run the debug Rust backend alongside the Vite dev server with HMR (http://127.0.0.1:5173)
 make run-server-dev
 ```
+
+## Standalone Binary & CLI Options
+
+Prebuilt releases (and binaries built via `make build-server-release`) embed the production UI and run without Node.js or
+Python:
+
+```sh
+# Launch on 127.0.0.1:3000 (or an automatic free loopback port), open the default browser,
+# reuse an already-running instance via single-instance handoff, and exit >= 20 s after the last tab closes
+./fractal_explorer
+
+# Bind strictly to a specific loopback port (skips single-instance handoff)
+./fractal_explorer --port 8080
+
+# Stay running without opening a browser or exiting on idle (useful for headless or supervised runs)
+./fractal_explorer --no-open
+
+# Print stamped release version or CLI usage
+./fractal_explorer --version
+./fractal_explorer --help
+```
+
+### Desktop OS Security Prompts
+
+Prebuilt release binaries are currently unsigned, so your operating system may prompt on first launch:
+
+- **macOS 15+ (Sequoia and later):** After attempting to open `fractal_explorer` the first time, open **System Settings ->
+  Privacy & Security** and click **Open Anyway**, or remove the download quarantine attribute in Terminal:
+
+  ```sh
+  xattr -dr com.apple.quarantine /path/to/fractal_explorer
+  ```
+
+- **Windows (Microsoft Defender SmartScreen):** When SmartScreen displays _"Windows protected your PC"_, click **More info**
+  and then **Run anyway**.
 
 ## Controls
 
@@ -73,7 +108,7 @@ make run-server-dev
   `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and tabbed settings UI).
 - `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`), PR change detector, and
   terminal gate evaluator.
-- `tools/launcher/` — Standard-library Python supervisors for `dev` and `release` server lifecycle management.
+- `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management (`fractal_explorer` + Vite).
 - `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.
 - [`ROADMAP.md`](ROADMAP.md) — Sequenced 10-phase engineering and product roadmap across live numerical/bundler fixes,
   localhost security, workspace crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming, `Oklab`/3D shading, BLA

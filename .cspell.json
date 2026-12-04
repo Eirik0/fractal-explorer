@@ -38,7 +38,8 @@
         "raphson",
         "reprojection",
         "veltkamp",
-        "wgpu"
+        "wgpu",
+        "xattr"
       ]
       /* cSpell:enable */
     },
