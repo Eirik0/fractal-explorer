@@ -370,11 +370,14 @@ paths = [
   "**/*.py",
   ".agents/skills/review-loop/references/checklist.md",
   ".gitattributes",
+  ".github/workflows/release.yaml",
   ".gitignore",
   ".htmlvalidateignore",
   ".vscode/settings.json",
   "AGENTS.md",
+  "Cargo.toml",
   "Makefile",
+  "fractal-explorer-ui/package.json",
 ]
 step_name = "⚗️ Run Python unit tests"
 run = [
@@ -426,6 +429,7 @@ needs = [
   "check-types-ts",
   "check-lint-rust",
 ]
+os_matrix = true
 paths = [
   "fractal_explorer/**",
   "fractal-explorer-ui/**",

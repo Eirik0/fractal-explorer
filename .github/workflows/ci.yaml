@@ -18,6 +18,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+defaults:
+  run:
+    shell: bash
+
 env:
   CARGO_TERM_COLOR: always
   NODE_VERSION: "26"
@@ -556,8 +560,8 @@ jobs:
           node --test "fractal-explorer-ui/src/**/*.test.ts"
 
   build-release:
-    name: 📦 build-release / 🐧 ubuntu
-    runs-on: ubuntu-latest
+    name: 📦 build-release / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     needs:
       - determine-which-jobs
       - check-lint-css
@@ -572,6 +576,12 @@ jobs:
       (needs.check-lint-html.result == 'success' || needs.determine-which-jobs.outputs.check-lint-html != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+    strategy:
+      matrix:
+        include:
+          - { name: 🐧 ubuntu, os: ubuntu-latest }
+          - { name: 🖼️ windows, os: windows-latest }
+          - { name: 🍏 macos, os: macos-latest }
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

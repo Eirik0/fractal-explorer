@@ -106,8 +106,8 @@ Prebuilt release binaries are currently unsigned, so your operating system may p
   `Palette`, `SafeImage`, `ThreadWorker`, and progressive `Renderer`).
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary `decodeFrame`, `OverlayRenderer`,
   `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and tabbed settings UI).
-- `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`), PR change detector, and
-  terminal gate evaluator.
+- `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`), PR change detector,
+  terminal gate evaluator, and multi-OS release planner/packager (`tools/ci/release.py`).
 - `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management (`fractal_explorer` + Vite).
 - `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.
 - [`ROADMAP.md`](ROADMAP.md) — Sequenced 10-phase engineering and product roadmap across live numerical/bundler fixes,
