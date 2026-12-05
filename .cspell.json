@@ -99,7 +99,10 @@
     },
     {
       "filename": "tools/ci/test_ci.py",
-      "dictionaries": ["makefile"],
+      "dictionaries": ["makefile"]
+    },
+    {
+      "filename": "tools/ci/test_release.py",
       /* cSpell:disable */
       "words": ["nosystem"]
       /* cSpell:enable */
