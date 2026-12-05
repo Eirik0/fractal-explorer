@@ -1,4 +1,4 @@
-"""Unit tests for multi-OS release version planning, packaging, checksums, and workflow invariants."""
+"""Unit tests for multi-OS release version planning, release notes, packaging, checksums, and workflow invariants."""
 
 import hashlib
 import io
@@ -41,7 +41,11 @@ def _run_test_git(repo: Path, *args: str) -> str:
 
 def _write_release_manifests(repo: Path, cargo_version: str, ui_version: str | None = None) -> None:
   (repo / "Cargo.toml").write_text(
-    f'[workspace]\nmembers = []\n\n[workspace.package]\nversion = "{cargo_version}"\n',
+    "[workspace]\n"
+    "members = []\n\n"
+    "[workspace.package]\n"
+    f'version = "{cargo_version}"\n'
+    'repository = "https://github.com/Eirik0/fractal-explorer"\n',
     encoding="utf-8",
   )
   ui_dir = repo / "fractal-explorer-ui"
@@ -66,13 +70,15 @@ class TestRelease(unittest.TestCase):
     self.assertIn("cancel-in-progress: false", workflow_text)
     self.assertIn("defaults:\n  run:\n    shell: bash\n", workflow_text)
     self.assertIn("if: github.ref == 'refs/heads/main'", workflow_text)
-    self.assertIn("fetch-depth: 0", workflow_text)
-    self.assertIn("fetch-tags: true", workflow_text)
+    self.assertEqual(workflow_text.count("fetch-depth: 0"), 2)
+    self.assertEqual(workflow_text.count("fetch-tags: true"), 2)
     self.assertIn("FRACTAL_EXPLORER_VERSION:", workflow_text)
     self.assertIn("cargo test --locked --features embed-assets", workflow_text)
     self.assertIn("cargo build --locked --release --features embed-assets", workflow_text)
     self.assertIn(f'NODE_VERSION: "{live_cfg.env["NODE_VERSION"]}"', workflow_text)
     self.assertIn(f'PYTHON_VERSION: "{live_cfg.env["PYTHON_VERSION"]}"', workflow_text)
+    self.assertIn("--notes-file release-notes.md", workflow_text)
+    self.assertNotIn("--generate-notes", workflow_text)
     self.assertNotIn("git push", workflow_text)
 
     for line in workflow_text.splitlines():
@@ -207,7 +213,7 @@ class TestRelease(unittest.TestCase):
       expected_zip_sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
       self.assertEqual(lines, [f"{expected_tar_sha}  {tar_path.name}", f"{expected_zip_sha}  {zip_path.name}"])
 
-  def test_release_verify_binary_version_and_cli_entrypoints(self) -> None:
+  def test_release_verify_binary_version_and_plan_cli(self) -> None:
     ok_proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="fractal_explorer 0.1.151\n", stderr="")
     bad_out = subprocess.CompletedProcess(args=[], returncode=0, stdout="fractal_explorer 0.1.0\n", stderr="")
     bad_code = subprocess.CompletedProcess(args=[], returncode=2, stdout="", stderr="failed")
@@ -250,8 +256,33 @@ class TestRelease(unittest.TestCase):
       self.assertIn("version=0.1.151\n", output_text)
       self.assertIn("tag=v0.1.151\n", output_text)
       self.assertIn(f"target_sha={'a' * 40}\n", output_text)
+      self.assertIn("previous_tag=v0.1.150\n", output_text)
       self.assertIn("Releasing `v0.1.151`", sum_file.read_text(encoding="utf-8"))
 
+      init_out = root / "init_output.txt"
+      init_sum = root / "init_summary.md"
+      init_plan = release.ReleasePlan(
+        should_release=True,
+        version="0.1.1",
+        tag="v0.1.1",
+        target_sha="b" * 40,
+        previous_tag=None,
+        commits_since_last=1,
+      )
+      init_env = {"GITHUB_OUTPUT": str(init_out), "GITHUB_STEP_SUMMARY": str(init_sum)}
+      with (
+        patch.dict(os.environ, init_env, clear=False),
+        patch.object(release, "compute_release_plan", return_value=init_plan),
+        patch.object(release.sys, "argv", ["release.py", "plan"]),
+        patch("sys.stdout", io.StringIO()),
+      ):
+        release.main()
+      self.assertIn("previous_tag=\n", init_out.read_text(encoding="utf-8"))
+      self.assertIn("- **Previous Tag:** `none`\n", init_sum.read_text(encoding="utf-8"))
+
+  def test_release_package_checksums_and_notes_cli(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
       (root / "LICENSE").write_text("MIT\n", encoding="utf-8")
       (root / "README.md").write_text("# Docs\n", encoding="utf-8")
       rel_dir = root / "target" / "release"
@@ -280,8 +311,115 @@ class TestRelease(unittest.TestCase):
         release.main()
       self.assertTrue((dist_dir / "SHA256SUMS.txt").is_file())
 
+      notes_file = root / "release-notes.md"
+      with (
+        patch.object(release, "render_release_notes", return_value="## What's Changed\n\n- Test\n") as notes_mock,
+        patch.object(release.sys, "argv", ["release.py", "notes", "v0.1.152", "v0.1.151", str(notes_file)]),
+        patch("sys.stdout", io.StringIO()),
+      ):
+        release.main()
+      notes_mock.assert_called_once_with(tag="v0.1.152", previous_tag="v0.1.151")
+      self.assertEqual(notes_file.read_bytes(), b"## What's Changed\n\n- Test\n")
+
+      with (
+        patch.object(release, "render_release_notes", return_value="## What's Changed\n\n- Init\n") as init_notes_mock,
+        patch.object(release.sys, "argv", ["release.py", "notes", "v0.1.1", "", str(notes_file)]),
+        patch("sys.stdout", io.StringIO()),
+      ):
+        release.main()
+      init_notes_mock.assert_called_once_with(tag="v0.1.1", previous_tag=None)
+
       with (
         patch.object(release.sys, "argv", ["release.py", "invalid"]),
         self.assertRaises(SystemExit),
       ):
         release.main()
+
+  def test_render_release_notes_formats_prs_commits_and_changelog_without_handles(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      repo = Path(tmp)
+      _run_test_git(repo, "init", "-b", "main")
+      _run_test_git(repo, "config", "user.name", "Test")
+      _run_test_git(repo, "config", "user.email", "test@example.com")
+
+      _write_release_manifests(repo, "0.1.0")
+      _commit_all(repo, "Initial commit")
+      _run_test_git(repo, "tag", "v0.1.1")
+
+      # Multi-commit PR merge renders PR title with indented atomic commit sub-bullets.
+      _run_test_git(repo, "switch", "-c", "pr-branch")
+      (repo / "a1.txt").write_text("a1\n", encoding="utf-8")
+      _commit_all(repo, "First atomic commit")
+      (repo / "a2.txt").write_text("a2\n", encoding="utf-8")
+      _commit_all(repo, "Second atomic commit")
+      _run_test_git(repo, "switch", "main")
+      _run_test_git(
+        repo,
+        "merge",
+        "--no-ff",
+        "--no-gpg-sign",
+        "pr-branch",
+        "-m",
+        "Merge pull request #7 from Eirik0/pr-branch\n\nClean PR title  \n\nExtra body paragraph ignored",
+      )
+
+      # Single-commit PR whose commit subject matches PR title omits redundant sub-bullet.
+      _run_test_git(repo, "switch", "-c", "single-pr")
+      (repo / "s.txt").write_text("s\n", encoding="utf-8")
+      _commit_all(repo, "Single commit PR")
+      _run_test_git(repo, "switch", "main")
+      _run_test_git(
+        repo,
+        "merge",
+        "--no-ff",
+        "--no-gpg-sign",
+        "single-pr",
+        "-m",
+        "Merge pull request #8 from Eirik0/single-pr\n\nSingle commit PR",
+      )
+
+      # Empty-body PR merge falls back to merge subject and still lists its differing commit.
+      _run_test_git(repo, "switch", "-c", "empty-body-pr")
+      (repo / "c.txt").write_text("c\n", encoding="utf-8")
+      _commit_all(repo, "Standalone branch commit")
+      _run_test_git(repo, "switch", "main")
+      _run_test_git(
+        repo,
+        "merge",
+        "--no-ff",
+        "--no-gpg-sign",
+        "empty-body-pr",
+        "-m",
+        "Merge pull request #9 from Eirik0/empty-body-pr",
+      )
+      (repo / "b.txt").write_text("b\n", encoding="utf-8")
+      _commit_all(repo, "Direct follow-up fix")
+
+      ci_repo_url = "https://git.example.test/fork/fractal-explorer"
+      ci_env = {
+        **_isolated_git_env(),
+        "GITHUB_SERVER_URL": "https://git.example.test/",
+        "GITHUB_REPOSITORY": "/fork/fractal-explorer/",
+      }
+      with patch.dict(os.environ, ci_env, clear=True):
+        incremental = release.render_release_notes(tag="v0.1.5", previous_tag="v0.1.1", repo_root=repo)
+        self.assertEqual(
+          incremental,
+          "## What's Changed\n\n"
+          f"- Clean PR title ([#7]({ci_repo_url}/pull/7))\n"
+          "  - First atomic commit\n"
+          "  - Second atomic commit\n"
+          f"- Single commit PR ([#8]({ci_repo_url}/pull/8))\n"
+          f"- Merge pull request #9 from Eirik0/empty-body-pr ([#9]({ci_repo_url}/pull/9))\n"
+          "  - Standalone branch commit\n"
+          "- Direct follow-up fix\n\n"
+          f"**Full Changelog**: {ci_repo_url}/compare/v0.1.1...v0.1.5\n",
+        )
+
+      # Without GitHub Actions env vars, _read_repository_url falls back to Cargo.toml.
+      cargo_repo_url = "https://github.com/Eirik0/fractal-explorer"
+      local_env = {k: v for k, v in _isolated_git_env().items() if k not in {"GITHUB_SERVER_URL", "GITHUB_REPOSITORY"}}
+      with patch.dict(os.environ, local_env, clear=True):
+        initial = release.render_release_notes(tag="v0.1.5", previous_tag=None, repo_root=repo)
+        self.assertIn("- Initial commit\n", initial)
+        self.assertIn(f"**Full Changelog**: {cargo_repo_url}/commits/v0.1.5\n", initial)

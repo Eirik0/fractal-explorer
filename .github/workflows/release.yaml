@@ -32,6 +32,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       target_sha: ${{ steps.plan.outputs.target_sha }}
+      previous_tag: ${{ steps.plan.outputs.previous_tag }}
     steps:
       - name: 🛒 Checkout full history and tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,10 +109,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: 🛒 Checkout target commit
+      - name: 🛒 Checkout target commit with history and tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.target_sha }}
+          fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
       - name: 🐍 Set up Python
         uses: $/.github/actions/setup-python
@@ -126,6 +129,11 @@ jobs:
           path: dist
       - name: 🔐 Generate SHA-256 checksums
         run: python -m tools.ci.release checksums dist
+      - name: 📝 Generate release notes
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          PREVIOUS_TAG: ${{ needs.plan.outputs.previous_tag }}
+        run: python -m tools.ci.release notes "$RELEASE_TAG" "$PREVIOUS_TAG" release-notes.md
       - name: 🚀 Create GitHub Release and tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -135,4 +143,4 @@ jobs:
           gh release create "$RELEASE_TAG" dist/* \
             --target "$TARGET_SHA" \
             --title "Fractal Explorer $RELEASE_TAG" \
-            --generate-notes
+            --notes-file release-notes.md
