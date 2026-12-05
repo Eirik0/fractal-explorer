@@ -182,7 +182,7 @@ clean:
 	build-ui \
 
 run-server-release: build-server-release
-	$(SYSTEM_PYTHON) -m tools.launcher.release
+	target/release/fractal_explorer$(EXE_EXT)
 
 run-server-dev: build-server-dev $(NODE_DEPENDENCIES_SENTINEL)
 	$(SYSTEM_PYTHON) -m tools.launcher.dev

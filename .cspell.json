@@ -38,7 +38,8 @@
         "raphson",
         "reprojection",
         "veltkamp",
-        "wgpu"
+        "wgpu",
+        "xattr"
       ]
       /* cSpell:enable */
     },
@@ -50,7 +51,7 @@
       "languageId": "rust",
       "dictionaries": ["rust", "rust-crates"],
       /* cSpell:disable */
-      "words": ["deque", "nosniff"]
+      "words": ["deque", "localappdata", "nosniff", "rundll", "userprofile", "wslview"]
       /* cSpell:enable */
     },
     {
@@ -98,7 +99,10 @@
     },
     {
       "filename": "tools/ci/test_ci.py",
-      "dictionaries": ["makefile"]
+      "dictionaries": ["makefile"],
+      /* cSpell:disable */
+      "words": ["nosystem"]
+      /* cSpell:enable */
     },
     {
       "filename": "tools/linters/oxlint/*.ts",

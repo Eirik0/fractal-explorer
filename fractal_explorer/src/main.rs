@@ -11,13 +11,14 @@ mod safe_image;
 mod server;
 mod thread_worker;
 
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Router, middleware};
@@ -27,12 +28,23 @@ use futures::stream::{SplitSink, SplitStream, StreamExt};
 use self::cartesian_space::Size;
 use self::render::{FrameSnapshot, RenderConfig, RenderHandle};
 use self::server::{
+  CliAction,
   ClientCommand,
+  HELP_TEXT,
+  HealthResponse,
+  IDLE_POLL_INTERVAL,
+  IdleTracker,
+  InstanceAcquisition,
   MAX_IMAGE_PIXELS,
   ServerAuth,
+  ServerCliOptions,
   ServerMessage,
+  VERSION,
+  acquire_instance,
   apply_security_headers,
   encode_frame,
+  open_browser,
+  parse_args,
   parse_client_command,
   static_handler,
 };
@@ -65,10 +77,11 @@ struct ActiveSession {
 struct AppState {
   session: Mutex<ActiveSession>,
   auth: ServerAuth,
+  idle: Option<Mutex<IdleTracker>>,
 }
 
 impl AppState {
-  fn new(max_threads: usize, auth: ServerAuth) -> Self {
+  fn new(max_threads: usize, auth: ServerAuth, idle_exit_enabled: bool) -> Self {
     Self {
       session: Mutex::new(ActiveSession {
         active_client_id: 0,
@@ -76,10 +89,14 @@ impl AppState {
         renderer: RenderHandle::new(max_threads),
       }),
       auth,
+      idle: idle_exit_enabled.then(|| Mutex::new(IdleTracker::new(Instant::now(), SystemTime::now()))),
     }
   }
 
   fn connect_client(&self) -> (u64, RenderConfig) {
+    if let Some(idle) = &self.idle {
+      idle.lock().expect("failed to lock idle tracker").on_connect(Instant::now(), SystemTime::now());
+    }
     let mut session = self.session.lock().expect("failed to lock active session");
     session.active_client_id += 1;
     session.expected_size = None;
@@ -111,11 +128,41 @@ impl AppState {
     snapshot.map_or(FramePoll::Pending, |snapshot| FramePoll::Ready { snapshot })
   }
 
-  fn pause_if_active(&self, client_id: u64) {
-    let session = self.session.lock().expect("failed to lock active session");
-    if session.active_client_id == client_id {
-      session.renderer.pause();
+  fn disconnect_client(&self, client_id: u64) {
+    {
+      let session = self.session.lock().expect("failed to lock active session");
+      if session.active_client_id == client_id {
+        session.renderer.pause();
+      }
     }
+    if let Some(idle) = &self.idle {
+      idle.lock().expect("failed to lock idle tracker").on_disconnect(Instant::now(), SystemTime::now());
+    }
+  }
+
+  fn try_touch_activity(&self) -> bool {
+    let Some(idle) = &self.idle else {
+      return true;
+    };
+    idle.lock().expect("failed to lock idle tracker").try_touch_activity(Instant::now(), SystemTime::now())
+  }
+
+  fn poll_idle_shutdown(&self) -> bool {
+    let Some(idle) = &self.idle else {
+      return false;
+    };
+    idle.lock().expect("failed to lock idle tracker").poll_tick(Instant::now(), SystemTime::now())
+  }
+}
+
+struct ConnectionGuard<'a> {
+  app_state: &'a AppState,
+  client_id: u64,
+}
+
+impl Drop for ConnectionGuard<'_> {
+  fn drop(&mut self) {
+    self.app_state.disconnect_client(self.client_id);
   }
 }
 
@@ -141,6 +188,7 @@ impl ActiveSession {
 
 fn build_router(app_state: Arc<AppState>) -> Router {
   Router::new()
+    .route("/api/health", get(health_handler))
     .route("/launch", get(launch_handler))
     .route("/ws/stream_fractal", get(ws_handler))
     .fallback(authenticated_static_handler)
@@ -148,29 +196,120 @@ fn build_router(app_state: Arc<AppState>) -> Router {
     .with_state(app_state)
 }
 
-#[tokio::main]
-async fn main() {
+fn main() -> ExitCode {
+  let options = match parse_args(std::env::args_os().skip(1)) {
+    Ok(CliAction::PrintHelp) => {
+      println!("{HELP_TEXT}");
+      return ExitCode::SUCCESS;
+    }
+    Ok(CliAction::PrintVersion) => {
+      println!("fractal_explorer {VERSION}");
+      return ExitCode::SUCCESS;
+    }
+    Ok(CliAction::Run { options }) => options,
+    Err(err) => {
+      eprintln!("Error: {err}");
+      return ExitCode::from(2);
+    }
+  };
+
+  let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("failed to build Tokio runtime");
+  runtime.block_on(run_server(options))
+}
+
+async fn run_server(options: ServerCliOptions) -> ExitCode {
+  let acquisition = match acquire_instance(options).await {
+    Ok(acquisition) => acquisition,
+    Err(err) => {
+      eprintln!("Error: failed to bind TCP listener: {err}");
+      return ExitCode::FAILURE;
+    }
+  };
+
+  let (guard, listener, auth) = match acquisition {
+    InstanceAcquisition::ReuseExisting { launch_url } => {
+      if !open_browser(&launch_url) {
+        println!("Existing instance is running. Open {launch_url}");
+      }
+      return ExitCode::SUCCESS;
+    }
+    InstanceAcquisition::Primary { guard, listener, auth } => (guard, listener, auth),
+  };
+
   let max_threads = thread::available_parallelism().map_or(DEFAULT_MAX_THREADS, |n| n.get().min(MAX_THREADS_CAP));
-  let addr = "127.0.0.1:3000";
-  let listener = tokio::net::TcpListener::bind(addr).await.expect("failed to bind TCP listener");
-  let local_addr = listener.local_addr().expect("failed to read local listener address");
-  let auth = ServerAuth::new(local_addr.port());
-  let launch_url = auth.launch_url();
-  let app_state = Arc::new(AppState::new(max_threads, auth));
-  let app = build_router(app_state);
+  let app_state = Arc::new(AppState::new(max_threads, *auth, options.uses_idle_exit()));
+  let launch_url = app_state.auth.mint_launch_url();
+  let app = build_router(Arc::clone(&app_state));
 
   println!("Listening on {launch_url}");
+  if !options.no_open && !open_browser(&launch_url) {
+    eprintln!("Could not open browser automatically. Open {launch_url}");
+  }
 
-  axum::serve(listener, app).await.expect("failed to serve server");
+  let serve_result = if options.uses_idle_exit() {
+    axum::serve(listener, app).with_graceful_shutdown(wait_for_idle_shutdown(app_state)).await
+  } else {
+    axum::serve(listener, app).await
+  };
+  drop(guard);
+
+  if let Err(err) = serve_result {
+    eprintln!("Error: server exited unexpectedly: {err}");
+    return ExitCode::FAILURE;
+  }
+  ExitCode::SUCCESS
+}
+
+async fn wait_for_idle_shutdown(app_state: Arc<AppState>) {
+  let mut interval = tokio::time::interval(IDLE_POLL_INTERVAL);
+  interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+  loop {
+    let _ = interval.tick().await;
+    if app_state.poll_idle_shutdown() {
+      println!("No active browser clients; shutting down.");
+      return;
+    }
+  }
+}
+
+fn service_unavailable_response() -> Response {
+  (StatusCode::SERVICE_UNAVAILABLE, [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))]).into_response()
+}
+
+async fn health_handler(headers: HeaderMap, State(app_state): State<Arc<AppState>>) -> Response {
+  if !app_state.auth.is_authorized_health(&headers) {
+    return ServerAuth::forbidden_health_response();
+  }
+  if !app_state.try_touch_activity() {
+    return service_unavailable_response();
+  }
+  let body = serde_json::to_string(&HealthResponse { launch_url: app_state.auth.mint_launch_url() })
+    .expect("failed to serialize health response");
+  (
+    StatusCode::OK,
+    [
+      (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
+      (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+    ],
+    body,
+  )
+    .into_response()
 }
 
 async fn launch_handler(headers: HeaderMap, uri: Uri, State(app_state): State<Arc<AppState>>) -> Response {
-  app_state.auth.handle_launch(&headers, &uri)
+  let response = app_state.auth.handle_launch(&headers, &uri);
+  if response.status() == StatusCode::SEE_OTHER {
+    let _ = app_state.try_touch_activity();
+  }
+  response
 }
 
 async fn authenticated_static_handler(headers: HeaderMap, uri: Uri, State(app_state): State<Arc<AppState>>) -> Response {
   if !app_state.auth.is_authorized_http(&headers) {
     return ServerAuth::unauthorized_http_response();
+  }
+  if !app_state.try_touch_activity() {
+    return service_unavailable_response();
   }
   static_handler(uri).await.into_response()
 }
@@ -178,6 +317,9 @@ async fn authenticated_static_handler(headers: HeaderMap, uri: Uri, State(app_st
 async fn ws_handler(headers: HeaderMap, State(app_state): State<Arc<AppState>>, ws_upgrade: WebSocketUpgrade) -> Response {
   if !app_state.auth.is_authorized_ws(&headers) {
     return StatusCode::FORBIDDEN.into_response();
+  }
+  if !app_state.try_touch_activity() {
+    return service_unavailable_response();
   }
   println!("Connecting to /ws/stream_fractal ...");
 
@@ -194,6 +336,7 @@ async fn ws_handler(headers: HeaderMap, State(app_state): State<Arc<AppState>>, 
 
 async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
   let (client_id, config) = app_state.connect_client();
+  let _guard = ConnectionGuard { app_state, client_id };
   let (mut sender, receiver) = socket.split();
 
   let init_message = ServerMessage::from(config);
@@ -206,8 +349,6 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
       () = send_frames(sender, app_state, client_id) => {},
     }
   }
-
-  app_state.pause_if_active(client_id);
 }
 
 async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_state: &AppState, client_id: u64) {
@@ -269,7 +410,7 @@ mod tests {
   ) -> (SocketAddr, Arc<AppState>, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ephemeral test listener");
     let addr = listener.local_addr().expect("read local addr");
-    let app_state = Arc::new(AppState::new(max_threads, build_auth(addr.port())));
+    let app_state = Arc::new(AppState::new(max_threads, build_auth(addr.port()), false));
     let router = build_router(Arc::clone(&app_state));
     let task = tokio::spawn(async move {
       let _ = axum::serve(listener, router).await;
@@ -359,7 +500,7 @@ mod tests {
 
   #[test]
   fn test_client_command_updates_client_size_and_session_handoff_preserves_new_client() {
-    let app_state = AppState::new(2, ServerAuth::new_for_test(3000));
+    let app_state = AppState::new(2, ServerAuth::new_for_test(3000), false);
     let (stale_client_id, _) = app_state.connect_client();
     assert!(app_state.handle_command_if_active(stale_client_id, ClientCommand::Resize { size: Size::new(8, 8) }));
 
@@ -387,7 +528,7 @@ mod tests {
       ClientCommand::RenderSettings { max_iterations: 9_999, strategy: RenderStrategy::Scanline, passes: PassMask::DEFAULT },
     ));
     assert!(matches!(app_state.snapshot_frame_if_active(stale_client_id, &mut stale_last_idle), FramePoll::Stale));
-    app_state.pause_if_active(stale_client_id);
+    app_state.disconnect_client(stale_client_id);
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut last_idle = None;
@@ -486,7 +627,8 @@ mod tests {
     let (_, root_unauth) = send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(root_unauth.starts_with("HTTP/1.1 403"));
 
-    let launch_path = app_state.auth.launch_url().strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
+    let launch_path =
+      app_state.auth.mint_launch_url().strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
     let (_, launch_resp) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(launch_resp.starts_with("HTTP/1.1 303"));
     assert!(launch_resp.contains("location: /"));
@@ -543,7 +685,8 @@ mod tests {
   async fn test_http_responses_include_strict_security_headers() {
     let (addr, app_state, server_task) = spawn_test_server(2).await;
     let cookie = app_state.auth.session_cookie_header();
-    let launch_path = app_state.auth.launch_url().strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
+    let launch_path =
+      app_state.auth.mint_launch_url().strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
 
     let assert_strict_headers = |headers: &str| {
       assert!(
@@ -572,6 +715,104 @@ mod tests {
       send_http_request(addr, &format!("GET /missing.js HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n")).await;
     assert!(missing_headers.starts_with("HTTP/1.1 404"));
     assert_strict_headers(&missing_headers);
+
+    server_task.abort();
+  }
+
+  #[tokio::test]
+  async fn test_health_endpoint_authenticates_and_mints_usable_launch_url() {
+    let (addr, app_state, server_task) = spawn_test_server(2).await;
+    let health_token = app_state.auth.health_token().to_owned();
+
+    let (_, unauth) = send_http_request(addr, &format!("GET /api/health HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    assert!(unauth.starts_with("HTTP/1.1 403"));
+
+    let (_, with_origin) = send_http_request(
+      addr,
+      &format!(
+        "GET /api/health HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\nx-fractal-health-token: {health_token}\r\n\r\n"
+      ),
+    )
+    .await;
+    assert!(with_origin.starts_with("HTTP/1.1 403"));
+
+    let (mut stream, ok_headers) = send_http_request(
+      addr,
+      &format!(
+        "GET /api/health HTTP/1.1\r\nHost: {addr}\r\nx-fractal-health-token: {health_token}\r\nConnection: close\r\n\r\n"
+      ),
+    )
+    .await;
+    assert!(ok_headers.starts_with("HTTP/1.1 200"));
+    assert!(ok_headers.contains("cache-control: no-store\r\n"));
+    let mut body = Vec::new();
+    let _ = stream.read_to_end(&mut body).await.expect("read health body");
+    let health: HealthResponse = serde_json::from_slice(&body).expect("parse health response");
+
+    let launch_path = health.launch_url.strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
+    let (_, launch_resp) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    assert!(launch_resp.starts_with("HTTP/1.1 303"));
+    let (_, replay_resp) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    assert!(replay_resp.starts_with("HTTP/1.1 403"));
+
+    server_task.abort();
+  }
+
+  #[tokio::test]
+  async fn test_health_endpoint_returns_service_unavailable_once_idle_shutdown_commits() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ephemeral test listener");
+    let addr = listener.local_addr().expect("read local addr");
+    let app_state = Arc::new(AppState::new(2, ServerAuth::new_for_test(addr.port()), true));
+    let health_token = app_state.auth.health_token().to_owned();
+    let router = build_router(Arc::clone(&app_state));
+    let server_task = tokio::spawn(async move {
+      let _ = axum::serve(listener, router).await;
+    });
+
+    {
+      let idle_mutex = app_state.idle.as_ref().expect("idle tracker enabled");
+      let mut tracker = idle_mutex.lock().expect("lock idle tracker");
+      let mut mono = Instant::now();
+      let mut wall = SystemTime::now();
+      tracker.on_connect(mono, wall);
+      tracker.on_disconnect(mono, wall);
+      let mut triggered = false;
+      for _ in 0..25 {
+        mono += IDLE_POLL_INTERVAL;
+        wall += IDLE_POLL_INTERVAL;
+        if tracker.poll_tick(mono, wall) {
+          triggered = true;
+          break;
+        }
+      }
+      assert!(triggered);
+    }
+
+    let (_, resp) = send_http_request(
+      addr,
+      &format!(
+        "GET /api/health HTTP/1.1\r\nHost: {addr}\r\nx-fractal-health-token: {health_token}\r\nConnection: close\r\n\r\n"
+      ),
+    )
+    .await;
+    assert!(resp.starts_with("HTTP/1.1 503"), "expected 503 during idle shutdown, got: {resp}");
+    assert!(resp.contains("cache-control: no-store\r\n"));
+
+    let cookie = app_state.auth.session_cookie_header();
+    let (_, static_resp) =
+      send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"))
+        .await;
+    assert!(static_resp.starts_with("HTTP/1.1 503"), "expected 503 on static load during idle shutdown, got: {static_resp}");
+
+    let (_, ws_resp) = send_http_request(
+      addr,
+      &format!(
+        "GET /ws/stream_fractal HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\nCookie: {cookie}\r\n\
+         Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+      ),
+    )
+    .await;
+    assert!(ws_resp.starts_with("HTTP/1.1 503"), "expected 503 on WS upgrade during idle shutdown, got: {ws_resp}");
 
     server_task.abort();
   }

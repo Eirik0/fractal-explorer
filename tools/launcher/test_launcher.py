@@ -53,13 +53,102 @@ class TestLauncher(unittest.TestCase):
     cast("MagicMock", hung).terminate.assert_called_once()
     cast("MagicMock", hung).kill.assert_called_once()
 
+  def test_launcher_rejects_already_occupied_foreign_port_before_spawning(self) -> None:
+    started: list[str] = []
+    opened: list[str] = []
+
+    def fake_start() -> subprocess.Popen[str]:
+      started.append("spawned")
+      return _make_fake_process([0])
+
+    srv = Server("rust", "http://127.0.0.1:3000", fake_start, ready_marker="Listening on http://127.0.0.1:3000/")
+    launcher = Launcher("http://127.0.0.1:5173/", [srv], open_browser=lambda url: opened.append(url) is None)
+
+    with (
+      patch.object(ansi_enabler, "enable_on_win32"),
+      patch.object(server_launcher.socket, "create_connection", return_value=io.BytesIO()),
+      self.assertLogs(server_launcher.__name__, level="ERROR") as logs,
+    ):
+      code = launcher.start_servers_and_launch_browser()
+
+    self.assertEqual(code, 1)
+    self.assertEqual(started, [])
+    self.assertEqual(opened, [])
+    self.assertTrue(any("already in use by another process" in msg for msg in logs.output))
+
+  def test_launcher_ignores_foreign_port_listener_until_child_emits_ready_marker(self) -> None:
+    # Pre-flight sees port free, then a foreign process grabs the port while our child is still starting up (poll -> None)
+    # and never emits its ready marker before exiting with code 1.
+    proc = _make_fake_process([None, None, 1, 1], ["Error: address in use\n"])
+    opened: list[str] = []
+    srv = Server(
+      "rust",
+      "http://127.0.0.1:3000",
+      lambda: proc,
+      ready_marker="Listening on http://127.0.0.1:3000/",
+    )
+    launcher = Launcher("http://127.0.0.1:5173/", [srv], open_browser=lambda url: opened.append(url) is None)
+
+    with (
+      patch.object(ansi_enabler, "enable_on_win32"),
+      patch.object(server_launcher.time, "sleep"),
+      patch.object(
+        server_launcher.socket,
+        "create_connection",
+        side_effect=[OSError("free"), io.BytesIO(), io.BytesIO()],
+      ) as connect_mock,
+      patch("sys.stdout", io.StringIO()),
+    ):
+      code = launcher.start_servers_and_launch_browser()
+
+    self.assertEqual(code, 1)
+    self.assertEqual(opened, [])
+    self.assertEqual(connect_mock.call_count, 1)
+
+  def test_launcher_strips_ansi_for_ready_marker_and_normalizes_sigint_exit(self) -> None:
+    proc = MagicMock(spec=subprocess.Popen)
+    opened: list[str] = []
+    proc.poll.side_effect = lambda: -signal.SIGINT if opened else None
+    proc.stdout = io.StringIO("  Local:   http://127.0.0.1:\x1b[1m5173\x1b[22m/\n")
+    srv = Server(
+      "vite",
+      "http://127.0.0.1:5173/",
+      lambda: cast("subprocess.Popen[str]", proc),
+      ready_marker="http://127.0.0.1:5173/",
+    )
+    launcher = Launcher("http://127.0.0.1:5173/", [srv], open_browser=lambda url: opened.append(url) is None)
+
+    with (
+      patch.object(ansi_enabler, "enable_on_win32"),
+      patch.object(server_launcher.socket, "create_connection", side_effect=[OSError("free"), io.BytesIO()]),
+      patch("sys.stdout", io.StringIO()),
+    ):
+      code = launcher.start_servers_and_launch_browser()
+
+    self.assertEqual(code, 0)
+    self.assertEqual(opened, ["http://127.0.0.1:5173/"])
+
   def test_launcher_handles_premature_zero_exit_and_readiness_timeout(self) -> None:
-    zero_srv = Server("rust", "http://127.0.0.1:3000", lambda: _make_fake_process([0, 0]))
+    zero_srv = Server(
+      "rust",
+      "http://127.0.0.1:3000",
+      lambda: _make_fake_process([0, 0]),
+      ready_marker="Listening on http://127.0.0.1:3000/",
+    )
     zero_launcher = Launcher("http://127.0.0.1:3000", [zero_srv], open_browser=lambda _url: True)
-    with patch.object(ansi_enabler, "enable_on_win32"), patch("sys.stdout", io.StringIO()):
+    with (
+      patch.object(ansi_enabler, "enable_on_win32"),
+      patch.object(server_launcher.socket, "create_connection", side_effect=OSError("free")),
+      patch("sys.stdout", io.StringIO()),
+    ):
       self.assertEqual(zero_launcher.start_servers_and_launch_browser(), 1)
 
-    slow_srv = Server("rust", "http://127.0.0.1:3000", lambda: _make_fake_process([None, None, 0]))
+    slow_srv = Server(
+      "rust",
+      "http://127.0.0.1:3000",
+      lambda: _make_fake_process([None, None, 0], ["booting...\n"]),
+      ready_marker="Listening on http://127.0.0.1:3000/",
+    )
     slow_launcher = Launcher("http://127.0.0.1:3000", [slow_srv], open_browser=lambda _url: True)
     with (
       patch.object(ansi_enabler, "enable_on_win32"),
@@ -67,33 +156,28 @@ class TestLauncher(unittest.TestCase):
       patch.object(server_launcher.time, "sleep"),
       patch.object(server_launcher.socket, "create_connection", side_effect=OSError("refused")),
       patch("sys.stdout", io.StringIO()),
+      self.assertLogs(server_launcher.__name__, level="ERROR") as logs,
     ):
       self.assertEqual(slow_launcher.start_servers_and_launch_browser(), 1)
-
-  def test_launcher_normalizes_console_sigint_child_exit_and_cleans_up(self) -> None:
-    proc = _make_fake_process([None, -signal.SIGINT, -signal.SIGINT], ["booted\n"])
-    opened: list[str] = []
-    srv = Server("rust", "http://127.0.0.1:3000", lambda: proc)
-    launcher = Launcher("http://127.0.0.1:3000", [srv], open_browser=lambda url: opened.append(url) is None)
-
-    with (
-      patch.object(ansi_enabler, "enable_on_win32"),
-      patch.object(server_launcher.socket, "create_connection", return_value=io.BytesIO()),
-      patch("sys.stdout", io.StringIO()),
-    ):
-      code = launcher.start_servers_and_launch_browser()
-
-    self.assertEqual(code, 0)
-    self.assertEqual(opened, ["http://127.0.0.1:3000"])
+    self.assertTrue(any("Timed out waiting for servers to become ready" in msg for msg in logs.output))
 
   def test_launcher_skips_browser_on_startup_failure(self) -> None:
     proc = _make_fake_process([3, 3], ["panic: bind failed\n"])
     opened: list[str] = []
-    srv = Server("rust", "http://127.0.0.1:3000", lambda: proc)
+    srv = Server(
+      "rust",
+      "http://127.0.0.1:3000",
+      lambda: proc,
+      ready_marker="Listening on http://127.0.0.1:3000/",
+    )
     launcher = Launcher("http://127.0.0.1:3000", [srv], open_browser=lambda url: opened.append(url) is None)
     captured = io.StringIO()
 
-    with patch.object(ansi_enabler, "enable_on_win32"), patch("sys.stdout", captured):
+    with (
+      patch.object(ansi_enabler, "enable_on_win32"),
+      patch.object(server_launcher.socket, "create_connection", side_effect=OSError("free")),
+      patch("sys.stdout", captured),
+    ):
       code = launcher.start_servers_and_launch_browser()
 
     self.assertEqual(code, 3)
@@ -122,67 +206,14 @@ class TestLauncher(unittest.TestCase):
 
     fake_kernel32.SetConsoleMode.assert_called_once_with(99, 1 | ansi_enabler.ENABLE_VIRTUAL_TERMINAL_PROCESSING)
 
-  def test_launcher_captures_launch_url_and_redacts_token_query(self) -> None:
-    launch_url = "http://127.0.0.1:3000/launch?token=abcdef0123456789"
-    opened: list[str] = []
-    proc = MagicMock(spec=subprocess.Popen)
-    proc.poll.side_effect = lambda: -signal.SIGINT if opened else None
-    proc.stdout = io.StringIO(f"Listening on {launch_url}\n")
-    srv = Server("rust", "http://127.0.0.1:3000", lambda: cast("subprocess.Popen[str]", proc))
-    launcher = Launcher(
-      "http://127.0.0.1:3000",
-      [srv],
-      open_browser=lambda url: opened.append(url) is None,
-      launch_url_prefix="http://127.0.0.1:3000/launch?token=",
-    )
-
-    with (
-      patch.object(ansi_enabler, "enable_on_win32"),
-      patch.object(server_launcher.socket, "create_connection", return_value=io.BytesIO()),
-      patch("sys.stdout", io.StringIO()),
-      self.assertLogs(server_launcher.__name__, level="INFO") as logs,
-    ):
-      code = launcher.start_servers_and_launch_browser()
-
-    self.assertEqual(code, 0)
-    self.assertEqual(opened, [launch_url])
-    self.assertTrue(any("http://127.0.0.1:3000/launch?<redacted>" in msg for msg in logs.output))
-    self.assertFalse(any("abcdef0123456789" in msg for msg in logs.output))
-
-  def test_launcher_times_out_when_launch_url_is_never_printed(self) -> None:
-    proc = _make_fake_process([None, None, 0], ["booting without launch url\n"])
-    opened: list[str] = []
-    srv = Server("rust", "http://127.0.0.1:3000", lambda: proc)
-    launcher = Launcher(
-      "http://127.0.0.1:3000",
-      [srv],
-      open_browser=lambda url: opened.append(url) is None,
-      launch_url_prefix="http://127.0.0.1:3000/launch?token=",
-    )
-
-    with (
-      patch.object(ansi_enabler, "enable_on_win32"),
-      patch.object(server_launcher.time, "monotonic", side_effect=[0.0, 1.0, 20.0]),
-      patch.object(server_launcher.time, "sleep"),
-      patch.object(server_launcher.socket, "create_connection", return_value=io.BytesIO()),
-      patch("sys.stdout", io.StringIO()),
-      self.assertLogs(server_launcher.__name__, level="ERROR") as logs,
-    ):
-      code = launcher.start_servers_and_launch_browser()
-
-    self.assertEqual(code, 1)
-    self.assertEqual(opened, [])
-    self.assertTrue(any("Timed out waiting for server launch URL." in msg for msg in logs.output))
-
-  def test_processes_pass_dev_token_only_to_dev_and_vite_processes(self) -> None:
+  def test_processes_start_dev_with_port_no_open_and_shared_dev_token(self) -> None:
     with patch.object(processes.subprocess, "Popen") as popen_mock:
       processes.start_fractal_explorer_dev("secret-dev-token")
+      dev_cmd = popen_mock.call_args.args[0]
       dev_env = popen_mock.call_args.kwargs["env"]
+      self.assertEqual(dev_cmd[1:], ["--port", "3000", "--no-open"])
       self.assertEqual(dev_env[processes.DEV_AUTH_ENV_VAR], "secret-dev-token")
 
       processes.start_vite_server("secret-dev-token")
       vite_env = popen_mock.call_args.kwargs["env"]
       self.assertEqual(vite_env[processes.DEV_AUTH_ENV_VAR], "secret-dev-token")
-
-      processes.start_fractal_explorer_release()
-      self.assertIsNone(popen_mock.call_args.kwargs["env"])

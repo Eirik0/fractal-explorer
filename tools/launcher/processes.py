@@ -1,4 +1,4 @@
-"""Shared logic for the fractal_explorer and vite processes."""
+"""Shared logic for the fractal_explorer and vite dev processes."""
 
 import os
 import subprocess
@@ -27,27 +27,19 @@ PROCESS_CONFIG: _ProcessConfig = {
 }
 
 
-def _env_with_dev_token(dev_token: str | None) -> dict[str, str] | None:
-  if dev_token is None:
-    return None
+def _env_with_dev_token(dev_token: str) -> dict[str, str]:
   return {**os.environ, DEV_AUTH_ENV_VAR: dev_token}
 
 
-def _start_fractal_explorer(profile: Literal["debug", "release"], dev_token: str | None = None) -> subprocess.Popen[str]:
-  """Start the compiled fractal_explorer binary for the given Cargo profile."""
-  binary_name = "fractal_explorer.exe" if sys.platform == "win32" else "fractal_explorer"
-  binary_path = Path("target") / profile / binary_name
-  return subprocess.Popen([str(binary_path)], env=_env_with_dev_token(dev_token), **PROCESS_CONFIG)  # noqa: S603
-
-
-def start_fractal_explorer_release() -> subprocess.Popen[str]:
-  """Start release/fractal_explorer."""
-  return _start_fractal_explorer("release")
-
-
 def start_fractal_explorer_dev(dev_token: str) -> subprocess.Popen[str]:
-  """Start debug/fractal_explorer with the shared dev proxy token."""
-  return _start_fractal_explorer("debug", dev_token=dev_token)
+  """Start debug/fractal_explorer bound to 127.0.0.1:3000 with --no-open and the dev proxy token."""
+  binary_name = "fractal_explorer.exe" if sys.platform == "win32" else "fractal_explorer"
+  binary_path = Path("target") / "debug" / binary_name
+  return subprocess.Popen(  # noqa: S603
+    [str(binary_path), "--port", "3000", "--no-open"],
+    env=_env_with_dev_token(dev_token),
+    **PROCESS_CONFIG,
+  )
 
 
 def start_vite_server(dev_token: str) -> subprocess.Popen[str]:
