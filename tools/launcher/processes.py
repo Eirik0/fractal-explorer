@@ -4,7 +4,6 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
-from pathlib import Path
 from typing import Literal, TypedDict
 
 
@@ -33,11 +32,16 @@ def _env_with_dev_token(dev_token: str) -> dict[str, str]:
 
 def start_fractal_explorer_dev(dev_token: str) -> subprocess.Popen[str]:
   """Start debug/fractal_explorer bound to 127.0.0.1:3000 with --no-open and the dev proxy token."""
-  binary_name = "fractal_explorer.exe" if sys.platform == "win32" else "fractal_explorer"
-  binary_path = Path("target") / "debug" / binary_name
-  return subprocess.Popen(  # noqa: S603
-    [str(binary_path), "--port", "3000", "--no-open"],
-    env=_env_with_dev_token(dev_token),
+  env = _env_with_dev_token(dev_token)
+  if sys.platform == "win32":
+    return subprocess.Popen(
+      ["./target/debug/fractal_explorer.exe", "--port", "3000", "--no-open"],
+      env=env,
+      **PROCESS_CONFIG,
+    )
+  return subprocess.Popen(
+    ["./target/debug/fractal_explorer", "--port", "3000", "--no-open"],
+    env=env,
     **PROCESS_CONFIG,
   )
 
