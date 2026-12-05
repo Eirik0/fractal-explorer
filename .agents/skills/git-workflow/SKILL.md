@@ -89,6 +89,8 @@ After `make fix`, `make check`, and `review-loop` (when triggered) pass, seal ve
 - **Explicit per-turn push gate:** Run `git push` or `open_pr.py` **only** when the user explicitly asks to push in that turn.
 - **Updating an already-open PR (when asked to push):** Run `git push` (or `git push --force-with-lease` when commits were
   amended or rebased per user preference)—never open a duplicate PR.
+- **PR titles:** Write concise, user-facing release-note headlines describing the change itself (keep roadmap or plan labels in
+  the branch slug or PR body).
 - **PR description structure:** Write a high-signal Markdown description (avoiding file-by-file narration of `git diff` or
   empty `make fix` boilerplate):
   - `## Summary`: 1–4 bullets stating **why** the change exists (problem/goal), key architectural or invariant choices, and any

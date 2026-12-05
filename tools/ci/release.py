@@ -1,4 +1,4 @@
-"""Release version planning, binary packaging, and SHA-256 checksum helpers."""
+"""Release version planning, release notes generation, binary packaging, and SHA-256 checksum helpers."""
 
 import dataclasses
 import hashlib
@@ -18,6 +18,8 @@ from tools.ci.config import REPO_ROOT
 
 MANIFEST_VERSION_RE = re.compile(r"^(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$")
 RELEASE_TAG_RE = re.compile(r"^v(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$")
+MERGE_PR_RE = re.compile(r"^Merge pull request #(?P<number>\d+) from ")
+MERGE_MIN_PARENTS = 2
 SHA256_CHUNK_SIZE = 65_536
 
 
@@ -153,6 +155,89 @@ def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
   )
 
 
+def _read_repository_url(repo_root: Path) -> str:
+  server_url = os.environ.get("GITHUB_SERVER_URL")
+  repository = os.environ.get("GITHUB_REPOSITORY")
+  if server_url and repository:
+    return f"{server_url.rstrip('/')}/{repository.strip('/')}"
+  cargo_data = tomllib.loads((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
+  workspace = cast("dict[str, object]", cargo_data["workspace"])
+  package = cast("dict[str, object]", workspace["package"])
+  return str(package["repository"]).rstrip("/")
+
+
+def _list_pr_commit_subjects(repo_root: Path, first_parent: str, second_parent: str) -> list[str]:
+  raw = _git_output(repo_root, "log", "--no-merges", "--reverse", "--format=%s", f"{first_parent}..{second_parent}")
+  return [line.strip() for line in raw.splitlines() if line.strip()]
+
+
+def _format_commit_lines(
+  *,
+  parents: list[str],
+  subject: str,
+  body: str,
+  repo_url: str,
+  repo_root: Path,
+) -> list[str]:
+  merge_match = MERGE_PR_RE.match(subject)
+  if merge_match is None:
+    return [f"- {subject}"]
+
+  pr_number = merge_match["number"]
+  body_title = next((line.strip() for line in body.splitlines() if line.strip()), "")
+  title = body_title or subject
+  lines = [f"- {title} ([#{pr_number}]({repo_url}/pull/{pr_number}))"]
+  if len(parents) >= MERGE_MIN_PARENTS:
+    pr_commits = _list_pr_commit_subjects(repo_root, parents[0], parents[1])
+    if len(pr_commits) > 1 or (len(pr_commits) == 1 and pr_commits[0] != title):
+      lines.extend(f"  - {commit_subject}" for commit_subject in pr_commits)
+  return lines
+
+
+def render_release_notes(
+  *,
+  tag: str,
+  previous_tag: str | None,
+  repo_root: Path = REPO_ROOT,
+) -> str:
+  """Render concise Markdown release notes from first-parent Git history and PR commits."""
+  resolved_repo_url = _read_repository_url(repo_root)
+  rev_range = f"{previous_tag}..HEAD" if previous_tag else "HEAD"
+  result = _run_git(repo_root, "log", "--first-parent", "--reverse", "--format=%P%x1f%s%x1f%b%x1e", rev_range)
+  if result.returncode != 0:
+    msg = f"git log failed: {result.stderr.strip()}"
+    raise RuntimeError(msg)
+
+  bullets: list[str] = []
+  for record in result.stdout.split("\x1e"):
+    cleaned_record = record.strip("\r\n")
+    if not cleaned_record:
+      continue
+    raw_parents, sep, rest = cleaned_record.partition("\x1f")
+    if not sep:
+      continue
+    subject, _, body = rest.partition("\x1f")
+    cleaned_subject = subject.strip()
+    if cleaned_subject:
+      bullets.extend(
+        _format_commit_lines(
+          parents=raw_parents.split(),
+          subject=cleaned_subject,
+          body=body,
+          repo_url=resolved_repo_url,
+          repo_root=repo_root,
+        )
+      )
+
+  changelog_url = (
+    f"{resolved_repo_url}/compare/{previous_tag}...{tag}" if previous_tag else f"{resolved_repo_url}/commits/{tag}"
+  )
+  lines = ["## What's Changed", ""]
+  lines.extend(bullets or ["- Maintenance release"])
+  lines.extend(["", f"**Full Changelog**: {changelog_url}", ""])
+  return "\n".join(lines)
+
+
 def verify_binary_version(binary_path: Path, expected_version: str) -> None:
   """Verify that the compiled binary reports the exact stamped release version."""
   result = subprocess.run(  # noqa: S603
@@ -231,6 +316,7 @@ def _write_github_outputs(plan: ReleasePlan) -> None:
       handle.write(f"version={plan.version}\n")
       handle.write(f"tag={plan.tag}\n")
       handle.write(f"target_sha={plan.target_sha}\n")
+      handle.write(f"previous_tag={plan.previous_tag or ''}\n")
 
   summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
   if summary_file:
@@ -247,7 +333,7 @@ def _write_github_outputs(plan: ReleasePlan) -> None:
 
 
 def main() -> None:
-  """CLI entrypoint for release planning, packaging, and checksum generation."""
+  """CLI entrypoint for release planning, release notes, packaging, and checksum generation."""
   match sys.argv[1:]:
     case ["plan"]:
       plan = compute_release_plan()
@@ -267,8 +353,16 @@ def main() -> None:
     case ["checksums", dist_dir]:
       checksum_path = write_sha256_checksums(Path(dist_dir))
       sys.stdout.write(f"Wrote {checksum_path}\n")
+    case ["notes", tag, previous_tag, out_file]:
+      notes = render_release_notes(tag=tag, previous_tag=previous_tag or None)
+      out_path = Path(out_file)
+      out_path.write_text(notes, encoding="utf-8", newline="\n")
+      sys.stdout.write(f"Wrote {out_path}\n")
     case _:
-      sys.exit("Usage: python -m tools.ci.release <plan | package <version> <target> <out_dir> | checksums <dist_dir>>")
+      sys.exit(
+        "Usage: python -m tools.ci.release "
+        "<plan | package <version> <target> <out_dir> | checksums <dist_dir> | notes <tag> <prev_tag> <out_file>>"
+      )
 
 
 if __name__ == "__main__":

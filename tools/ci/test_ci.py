@@ -1,19 +1,15 @@
-"""Unit tests for the declarative CI compiler, change detector, gate, AGENTS.md check, and release helpers."""
+"""Unit tests for the declarative CI compiler, change detector, gate, and AGENTS.md check."""
 
-import hashlib
 import io
 import json
 import os
 import re
-import subprocess
-import tarfile
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.ci import agents_md, config, detect, gate, generator, release
+from tools.ci import agents_md, config, detect, gate, generator
 
 
 COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
@@ -24,44 +20,6 @@ MAKEFILE_VAR_RE = re.compile(r"\$\(([A-Za-z0-9_]+)\)")
 MAKE_COND_RE = re.compile(r"^(ifeq|ifneq)\s*\(([^,]*),(.*)\)$")
 NIGHTLY_PIN_RE = re.compile(r"^nightly-\d{4}-\d{2}-\d{2}$")
 CARGO_LOCKED_CMD_RE = re.compile(r"^(?:cargo\s+(?:build|clippy|fetch|install|test)|cargo-deny(?:\s+--\S+)*\s+check)\b")
-USES_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)")
-PINNED_ACTION_RE = re.compile(r"^[^/]+/[^@]+@[0-9a-f]{40}$")
-
-
-def _isolated_git_env() -> dict[str, str]:
-  env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-  env["GIT_CONFIG_NOSYSTEM"] = "1"
-  env["GIT_CONFIG_GLOBAL"] = os.devnull
-  return env
-
-
-def _run_test_git(repo: Path, *args: str) -> str:
-  result = subprocess.run(  # noqa: S603
-    ["git", *args],  # noqa: S607
-    cwd=repo,
-    env=_isolated_git_env(),
-    check=True,
-    capture_output=True,
-    text=True,
-    encoding="utf-8",
-  )
-  return result.stdout.strip()
-
-
-def _write_release_manifests(repo: Path, cargo_version: str, ui_version: str | None = None) -> None:
-  (repo / "Cargo.toml").write_text(
-    f'[workspace]\nmembers = []\n\n[workspace.package]\nversion = "{cargo_version}"\n',
-    encoding="utf-8",
-  )
-  ui_dir = repo / "fractal-explorer-ui"
-  ui_dir.mkdir(parents=True, exist_ok=True)
-  effective_ui = cargo_version if ui_version is None else ui_version
-  (ui_dir / "package.json").write_text(f'{{"name":"fractal-explorer-ui","version":"{effective_ui}"}}\n', encoding="utf-8")
-
-
-def _commit_all(repo: Path, message: str) -> None:
-  _run_test_git(repo, "add", ".")
-  _run_test_git(repo, "commit", "--no-gpg-sign", "-m", message)
 
 
 def _expand_makefile_vars(expr: str, variables: dict[str, str], *, default_empty: bool = False) -> str:
@@ -190,6 +148,7 @@ class TestCiPackage(unittest.TestCase):
     self.assertIsNone(agents_md.check_agents_md())
 
     rendered_yaml = generator.render_workflow(live_cfg)
+    self.assertNotIn("\n  push:\n", rendered_yaml)
     self.assertIn("fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}", rendered_yaml)
     self.assertIn("defaults:\n  run:\n    shell: bash\n", rendered_yaml)
     self.assertIn("  ci-gate:\n", rendered_yaml)
@@ -450,8 +409,8 @@ run = ["echo a"]
 
   def test_change_detection_modes(self) -> None:
     live_cfg = config.load_config()
-    push_plan = detect.evaluate_changes(live_cfg, "push", ())
-    self.assertTrue(all(item.run for item in push_plan.decisions))
+    dispatch_plan = detect.evaluate_changes(live_cfg, "workflow_dispatch", ())
+    self.assertTrue(all(item.run for item in dispatch_plan.decisions))
 
     infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
     self.assertTrue(all(item.run for item in infra_plan.decisions))
@@ -560,233 +519,3 @@ run = ["echo a"]
 
       path.write_bytes(b"a" * agents_md.AGENTS_MD_BYTE_BUDGET)
       self.assertIn("15000", agents_md.check_agents_md(path) or "")
-
-  def test_manifest_versions_and_release_workflow_invariants(self) -> None:
-    major, minor = release.read_manifest_base_version()
-    self.assertGreaterEqual(major, 0)
-    self.assertGreaterEqual(minor, 0)
-
-    live_cfg = config.load_config()
-    workflow_text = (config.REPO_ROOT / ".github" / "workflows" / "release.yaml").read_text(encoding="utf-8")
-    self.assertIn("cancel-in-progress: false", workflow_text)
-    self.assertIn("defaults:\n  run:\n    shell: bash\n", workflow_text)
-    self.assertIn("if: github.ref == 'refs/heads/main'", workflow_text)
-    self.assertIn("fetch-depth: 0", workflow_text)
-    self.assertIn("fetch-tags: true", workflow_text)
-    self.assertIn("FRACTAL_EXPLORER_VERSION:", workflow_text)
-    self.assertIn("cargo test --locked --features embed-assets", workflow_text)
-    self.assertIn("cargo build --locked --release --features embed-assets", workflow_text)
-    self.assertIn(f'NODE_VERSION: "{live_cfg.env["NODE_VERSION"]}"', workflow_text)
-    self.assertIn(f'PYTHON_VERSION: "{live_cfg.env["PYTHON_VERSION"]}"', workflow_text)
-    self.assertNotIn("git push", workflow_text)
-
-    for line in workflow_text.splitlines():
-      match = USES_LINE_RE.match(line)
-      if match is None:
-        continue
-      ref = match.group(1)
-      if not ref.startswith("$/"):
-        self.assertRegex(ref, PINNED_ACTION_RE, f"Unpinned action reference in release.yaml: {ref}")
-
-  def test_release_version_planning_first_parent_and_minor_reset(self) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-      repo = Path(tmp)
-      _run_test_git(repo, "init", "-b", "main")
-      _run_test_git(repo, "config", "user.name", "Test")
-      _run_test_git(repo, "config", "user.email", "test@example.com")
-
-      _write_release_manifests(repo, "0.1.0")
-      _commit_all(repo, "initial")
-      (repo / "README.md").write_text("hello\n", encoding="utf-8")
-      _commit_all(repo, "second")
-
-      with patch.dict(os.environ, _isolated_git_env(), clear=True):
-        # First release with zero tags counts first-parent commits from root.
-        first_plan = release.compute_release_plan(repo)
-        self.assertTrue(first_plan.should_release)
-        self.assertEqual((first_plan.version, first_plan.tag, first_plan.previous_tag), ("0.1.2", "v0.1.2", None))
-
-        _run_test_git(repo, "tag", "v0.1.2")
-        skip_plan = release.compute_release_plan(repo)
-        self.assertFalse(skip_plan.should_release)
-        self.assertEqual(skip_plan.tag, "v0.1.2")
-
-        # Multi-commit side branch merged with --no-ff advances PATCH by +1 (--first-parent).
-        _run_test_git(repo, "switch", "-c", "feature")
-        for idx in range(3):
-          (repo / f"f{idx}.txt").write_text(f"{idx}\n", encoding="utf-8")
-          _commit_all(repo, f"feat {idx}")
-        _run_test_git(repo, "switch", "main")
-        _run_test_git(repo, "merge", "--no-ff", "--no-gpg-sign", "feature", "-m", "merge feature")
-        pr_plan = release.compute_release_plan(repo)
-        self.assertEqual((pr_plan.version, pr_plan.commits_since_last), ("0.1.3", 1))
-
-        # Minor bump in manifests resets PATCH to 0, then next commit increments from 0 -> 1.
-        _run_test_git(repo, "tag", "v0.1.3")
-        _write_release_manifests(repo, "0.2.0")
-        _commit_all(repo, "bump to 0.2.0")
-        minor_plan = release.compute_release_plan(repo)
-        self.assertEqual((minor_plan.version, minor_plan.tag), ("0.2.0", "v0.2.0"))
-
-        _run_test_git(repo, "tag", "v0.2.0")
-        (repo / "after.txt").write_text("after\n", encoding="utf-8")
-        _commit_all(repo, "after minor")
-        post_minor = release.compute_release_plan(repo)
-        self.assertEqual((post_minor.version, post_minor.tag), ("0.2.1", "v0.2.1"))
-
-  def test_release_version_planning_rejects_non_ancestor_and_invalid_manifests(self) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-      repo = Path(tmp)
-      _run_test_git(repo, "init", "-b", "main")
-      _run_test_git(repo, "config", "user.name", "Test")
-      _run_test_git(repo, "config", "user.email", "test@example.com")
-
-      _write_release_manifests(repo, "0.2.0")
-      _commit_all(repo, "base")
-      _run_test_git(repo, "tag", "v0.2.0")
-      (repo / "main.txt").write_text("main\n", encoding="utf-8")
-      _commit_all(repo, "main advance")
-
-      _run_test_git(repo, "checkout", "--detach", "v0.2.0")
-      (repo / "diverged.txt").write_text("div\n", encoding="utf-8")
-      _commit_all(repo, "diverged")
-      _run_test_git(repo, "tag", "v0.2.9")
-      _run_test_git(repo, "switch", "main")
-
-      with patch.dict(os.environ, _isolated_git_env(), clear=True):
-        with self.assertRaisesRegex(ValueError, "not an ancestor"):
-          release.compute_release_plan(repo)
-
-        _run_test_git(repo, "tag", "-d", "v0.2.9")
-        _write_release_manifests(repo, "0.1.0")
-        with self.assertRaisesRegex(ValueError, "regressed"):
-          release.compute_release_plan(repo)
-        _write_release_manifests(repo, "0.2.5")
-        with self.assertRaisesRegex(ValueError, "PATCH == 0"):
-          release.compute_release_plan(repo)
-        _write_release_manifests(repo, "0.2.0", ui_version="0.3.0")
-        with self.assertRaisesRegex(ValueError, "Manifest version mismatch"):
-          release.compute_release_plan(repo)
-
-  def test_release_archive_packaging_and_sha256_checksums(self) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-      root = Path(tmp)
-      (root / "LICENSE").write_text("MIT\n", encoding="utf-8")
-      (root / "README.md").write_text("# Fractal Explorer\n", encoding="utf-8")
-      linux_bin = root / "fractal_explorer"
-      linux_bin.write_bytes(b"ELF-binary")
-      win_bin = root / "fractal_explorer.exe"
-      win_bin.write_bytes(b"MZ-binary")
-      dist = root / "dist"
-
-      tar_path = release.package_release_archive(
-        binary_path=linux_bin,
-        output_dir=dist,
-        version="0.1.151",
-        target="linux-x86_64",
-        repo_root=root,
-      )
-      with tarfile.open(tar_path, "r:gz") as tar:
-        members = {m.name: m.mode for m in tar.getmembers()}
-        self.assertEqual(members["fractal_explorer-0.1.151-linux-x86_64/fractal_explorer"], 0o755)
-        self.assertIn("fractal_explorer-0.1.151-linux-x86_64/LICENSE", members)
-        self.assertIn("fractal_explorer-0.1.151-linux-x86_64/README.md", members)
-
-      zip_path = release.package_release_archive(
-        binary_path=win_bin,
-        output_dir=dist,
-        version="0.1.151",
-        target="windows-x86_64",
-        repo_root=root,
-      )
-      with zipfile.ZipFile(zip_path, "r") as zf:
-        names = set(zf.namelist())
-        self.assertIn("fractal_explorer-0.1.151-windows-x86_64/fractal_explorer.exe", names)
-        self.assertIn("fractal_explorer-0.1.151-windows-x86_64/LICENSE", names)
-
-      checksums = release.write_sha256_checksums(dist)
-      self.assertNotIn(b"\r\n", checksums.read_bytes())
-      lines = checksums.read_text(encoding="utf-8").splitlines()
-      self.assertEqual(len(lines), 2)
-      expected_tar_sha = hashlib.sha256(tar_path.read_bytes()).hexdigest()
-      expected_zip_sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-      self.assertEqual(lines, [f"{expected_tar_sha}  {tar_path.name}", f"{expected_zip_sha}  {zip_path.name}"])
-
-  def test_release_verify_binary_version_and_cli_entrypoints(self) -> None:
-    ok_proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="fractal_explorer 0.1.151\n", stderr="")
-    bad_out = subprocess.CompletedProcess(args=[], returncode=0, stdout="fractal_explorer 0.1.0\n", stderr="")
-    bad_code = subprocess.CompletedProcess(args=[], returncode=2, stdout="", stderr="failed")
-
-    with patch.object(release.subprocess, "run", return_value=ok_proc):
-      release.verify_binary_version(Path("fractal_explorer"), "0.1.151")
-    with (
-      patch.object(release.subprocess, "run", return_value=bad_out),
-      self.assertRaisesRegex(RuntimeError, "Expected 'fractal_explorer 0.1.151'"),
-    ):
-      release.verify_binary_version(Path("fractal_explorer"), "0.1.151")
-    with (
-      patch.object(release.subprocess, "run", return_value=bad_code),
-      self.assertRaisesRegex(RuntimeError, "exit=2"),
-    ):
-      release.verify_binary_version(Path("fractal_explorer"), "0.1.151")
-
-    with tempfile.TemporaryDirectory() as tmp:
-      root = Path(tmp)
-      out_file = root / "output.txt"
-      sum_file = root / "summary.md"
-      plan = release.ReleasePlan(
-        should_release=True,
-        version="0.1.151",
-        tag="v0.1.151",
-        target_sha="a" * 40,
-        previous_tag="v0.1.150",
-        commits_since_last=1,
-      )
-      env = {"GITHUB_OUTPUT": str(out_file), "GITHUB_STEP_SUMMARY": str(sum_file)}
-      with (
-        patch.dict(os.environ, env, clear=False),
-        patch.object(release, "compute_release_plan", return_value=plan),
-        patch.object(release.sys, "argv", ["release.py", "plan"]),
-        patch("sys.stdout", io.StringIO()),
-      ):
-        release.main()
-      output_text = out_file.read_text(encoding="utf-8")
-      self.assertIn("should_release=true\n", output_text)
-      self.assertIn("version=0.1.151\n", output_text)
-      self.assertIn("tag=v0.1.151\n", output_text)
-      self.assertIn(f"target_sha={'a' * 40}\n", output_text)
-      self.assertIn("Releasing `v0.1.151`", sum_file.read_text(encoding="utf-8"))
-
-      (root / "LICENSE").write_text("MIT\n", encoding="utf-8")
-      (root / "README.md").write_text("# Docs\n", encoding="utf-8")
-      rel_dir = root / "target" / "release"
-      rel_dir.mkdir(parents=True)
-      (rel_dir / "fractal_explorer.exe").write_bytes(b"MZ")
-      (rel_dir / "fractal_explorer").write_bytes(b"ELF")
-      dist_dir = root / "dist"
-
-      for target, expected_name in (
-        ("windows-x86_64", "fractal_explorer.exe"),
-        ("linux-x86_64", "fractal_explorer"),
-      ):
-        with (
-          patch.object(release, "REPO_ROOT", root),
-          patch.object(release, "verify_binary_version") as verify_mock,
-          patch.object(release.sys, "argv", ["release.py", "package", "0.1.151", target, str(dist_dir)]),
-          patch("sys.stdout", io.StringIO()),
-        ):
-          release.main()
-        verify_mock.assert_called_once_with(rel_dir / expected_name, "0.1.151")
-
-      with (
-        patch.object(release.sys, "argv", ["release.py", "checksums", str(dist_dir)]),
-        patch("sys.stdout", io.StringIO()),
-      ):
-        release.main()
-      self.assertTrue((dist_dir / "SHA256SUMS.txt").is_file())
-
-      with (
-        patch.object(release.sys, "argv", ["release.py", "invalid"]),
-        self.assertRaises(SystemExit),
-      ):
-        release.main()

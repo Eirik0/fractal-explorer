@@ -48,10 +48,11 @@ fn non_empty_env(name: &str) -> Option<OsString> {
 
 #[cfg(any(test, target_os = "windows"))]
 fn windows_browser_commands(url: &str, system_root: Option<&OsStr>) -> Vec<BrowserCommand> {
-  let program = system_root.map_or_else(
-    || OsString::from("rundll32.exe"),
-    |root| PathBuf::from(root).join("System32").join("rundll32.exe").into_os_string(),
-  );
+  // Require SystemRoot so CreateProcess never searches the working directory for an unqualified rundll32.exe.
+  let Some(root) = system_root else {
+    return Vec::new();
+  };
+  let program = PathBuf::from(root).join("System32").join("rundll32.exe").into_os_string();
   vec![BrowserCommand { program, args: vec![OsString::from("url.dll,FileProtocolHandler"), OsString::from(url)] }]
 }
 
@@ -128,6 +129,8 @@ mod tests {
   #[test]
   fn test_windows_browser_commands_uses_shell_free_rundll32_and_preserves_query_and_fragment() {
     let url = "http://127.0.0.1:3000/launch?token=abc&mode=1#view";
+    assert_eq!(windows_browser_commands(url, None), Vec::new());
+
     let commands = windows_browser_commands(url, Some(OsStr::new("C:\\Windows")));
     let expected_program = PathBuf::from("C:\\Windows").join("System32").join("rundll32.exe").into_os_string();
     assert_eq!(commands.len(), 1);
