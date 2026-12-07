@@ -188,10 +188,10 @@ run-server-dev: build-server-dev $(NODE_DEPENDENCIES_SENTINEL)
 	$(SYSTEM_PYTHON) -m tools.launcher.dev
 
 build-server-release: build-ui
-	$(CARGO_BUILD) --release --features embed-assets
+	$(CARGO_BUILD) -p fractal_server --release --features embed-assets
 
 build-server-dev:
-	$(CARGO_BUILD)
+	$(CARGO_BUILD) -p fractal_server
 
 build-ui: check-types-ts
 	$(VITE) build $(UI_ROOT_DIR)
@@ -279,8 +279,8 @@ check-deny: $(CARGO_DENY_SENTINEL)
 
 check-embed: build-ui
 	$(NODE) --test $(UI_ROOT_DIR)/bundle.smoke.test.ts
-	$(CLIPPY) --all-targets --features embed-assets -- -D warnings
-	$(CARGO_TEST) --features embed-assets
+	$(CLIPPY) -p fractal_server --all-targets --features embed-assets -- -D warnings
+	$(CARGO_TEST) -p fractal_server --features embed-assets
 
 check-format: check-format-oxfmt check-format-python check-format-rust check-format-toml
 
@@ -371,10 +371,10 @@ fix-lint-python: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUFF_CHECK) . --fix $(VERBOSE_FLAG)
 
 check-lint-rust:
-	$(CLIPPY) --all-targets -- -D warnings
+	$(CLIPPY) --workspace --all-targets -- -D warnings
 
 fix-lint-rust:
-	$(CLIPPY) --fix --all-targets --allow-dirty --allow-staged
+	$(CLIPPY) --fix --workspace --all-targets --allow-dirty --allow-staged
 
 check-lint-toml: $(VENV_REQUIREMENTS_SENTINEL)
 	$(TOMBI_LINT) --error-on-warnings $(VERBOSE_FLAG)
@@ -394,7 +394,7 @@ check-tests-python:
 	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
 
 check-tests-rust:
-	$(CARGO_TEST)
+	$(CARGO_TEST) --workspace
 
 check-tests-ui: $(NODE_DEPENDENCIES_SENTINEL)
 	$(NODE) --test "$(UI_ROOT_DIR)/src/**/*.test.ts"

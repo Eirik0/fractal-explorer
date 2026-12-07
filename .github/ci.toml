@@ -68,7 +68,7 @@ python = [
 rust = [
   "Cargo.lock",
   "Cargo.toml",
-  "fractal_explorer/Cargo.toml",
+  "crates/*/Cargo.toml",
 ]
 ts-configs = [
   "fractal-explorer-ui/tsconfig.json",
@@ -268,7 +268,7 @@ paths = [
   "@rust",
 ]
 step_name = "✨ Check lint (clippy)"
-run = ["cargo clippy --locked --all-targets -- -D warnings"]
+run = ["cargo clippy --locked --workspace --all-targets -- -D warnings"]
 
 [[jobs]]
 id = "check-lint-toml"
@@ -394,12 +394,12 @@ toolchains = ["rust"]
 needs = ["check-lint-rust"]
 os_matrix = true
 paths = [
-  "fractal_explorer/**",
+  "crates/**",
   ".gitattributes",
   "@rust",
 ]
 step_name = "⚗️ Run Rust unit tests"
-run = ["cargo test --locked"]
+run = ["cargo test --locked --workspace"]
 
 [[jobs]]
 id = "check-tests-ui"
@@ -409,7 +409,7 @@ needs = ["check-types-ts"]
 os_matrix = true
 paths = [
   "fractal-explorer-ui/src/**/*.ts",
-  "fractal_explorer/src/server/client-messages.golden.json",
+  "crates/fractal_state/src/client-messages.golden.json",
   ".gitattributes",
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
@@ -431,7 +431,7 @@ needs = [
 ]
 os_matrix = true
 paths = [
-  "fractal_explorer/**",
+  "crates/**",
   "fractal-explorer-ui/**",
   ".clippy.toml",
   "LICENSE",
@@ -444,7 +444,7 @@ step_name = "🏗️ Build production UI and embedded release server"
 run = [
   "npx vite build fractal-explorer-ui",
   "node --test fractal-explorer-ui/bundle.smoke.test.ts",
-  "cargo clippy --locked --all-targets --features embed-assets -- -D warnings",
-  "cargo test --locked --features embed-assets",
-  "cargo build --locked --release --features embed-assets",
+  "cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings",
+  "cargo test --locked -p fractal_server --features embed-assets",
+  "cargo build --locked -p fractal_server --release --features embed-assets",
 ]

@@ -415,7 +415,7 @@ run = ["echo a"]
     infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
     self.assertTrue(all(item.run for item in infra_plan.decisions))
 
-    rust_only_plan = detect.evaluate_changes(live_cfg, "pull_request", ("fractal_explorer/src/main.rs",))
+    rust_only_plan = detect.evaluate_changes(live_cfg, "pull_request", ("crates/fractal_server/src/main.rs",))
     scheduled = {item.job.id for item in rust_only_plan.decisions if item.run}
     self.assertEqual(
       scheduled,
@@ -423,7 +423,7 @@ run = ["echo a"]
     )
     summary = detect.render_detection_summary(rust_only_plan)
     self.assertIn("**5 / 21**", summary)
-    self.assertIn("`fractal_explorer/src/main.rs`", summary)
+    self.assertIn("`crates/fractal_server/src/main.rs`", summary)
 
     lock_plan = detect.evaluate_changes(live_cfg, "pull_request", ("Cargo.lock",))
     lock_scheduled = {item.job.id for item in lock_plan.decisions if item.run}

@@ -86,8 +86,8 @@ jobs:
         run: |
           npx vite build fractal-explorer-ui
           node --test fractal-explorer-ui/bundle.smoke.test.ts
-          cargo test --locked --features embed-assets
-          cargo build --locked --release --features embed-assets
+          cargo test --locked -p fractal_server --features embed-assets
+          cargo build --locked -p fractal_server --release --features embed-assets
       - name: 📦 Verify version and package archive
         env:
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}

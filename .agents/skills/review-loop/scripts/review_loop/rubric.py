@@ -24,7 +24,8 @@ UNIVERSAL_LENS_IDS = ("simplification-architecture", "idioms-tests-docs")
 SPECIALIST_RULES: dict[str, _PathRule] = {
   "systems-concurrency-math": _PathRule(
     patterns=(
-      "fractal_explorer/src/**",
+      "crates/*/src/**",
+      "crates/*/tests/**",
       "fractal-explorer-ui/src/worker/**",
       "fractal-explorer-ui/src/**/api.ts",
       "fractal-explorer-ui/src/**/*.api.ts",

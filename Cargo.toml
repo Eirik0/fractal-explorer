@@ -1,17 +1,30 @@
 [workspace]
 resolver = "3"
-members = ["fractal_explorer"]
-default-members = ["fractal_explorer"]
+members = [
+  "crates/fractal_core",
+  "crates/fractal_engine",
+  "crates/fractal_server",
+  "crates/fractal_state",
+]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "A multithreaded fractal explorer with a browser-based GUI"
-readme = "README.md"
 repository = "https://github.com/Eirik0/fractal-explorer"
 license = "MIT"
-keywords = ["explorer", "fractal", "mandelbrot"]
-categories = ["mathematics", "rendering", "visualization"]
+publish = false
+
+[workspace.dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
+fractal_core = { path = "crates/fractal_core" }
+fractal_engine = { path = "crates/fractal_engine" }
+fractal_state = { path = "crates/fractal_state" }
+futures = "0.3.34"
+getrandom = "0.3.4"
+rust-embed = "8.14.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "time"] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
@@ -20,11 +33,19 @@ nursery = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 
 allow_attributes = "warn"
+# Internal workspace crates set `publish = false` and are never published to crates.io.
+cargo_common_metadata = "allow"
 clone_on_ref_ptr = "warn"
 dbg_macro = "warn"
 empty_enum_variants_with_brackets = "warn"
 empty_structs_with_brackets = "warn"
+# Internal workspace library crates enforce preconditions via fail-fast `assert!`/`.expect()` without boilerplate `# Panics` docs.
+missing_panics_doc = "allow"
 mod_module_files = "warn"
+# `unused_results = "warn"` already requires callers to handle every non-unit return value across the workspace.
+must_use_candidate = "allow"
+# Portable `mul_add` without `#[target_feature]` calls software `libm::fma` on `wasm32` and baseline `x86-64-v1`; hardware FMA lives in `simd`.
+suboptimal_flops = "allow"
 todo = "warn"
 unimplemented = "warn"
 unwrap_used = "warn"

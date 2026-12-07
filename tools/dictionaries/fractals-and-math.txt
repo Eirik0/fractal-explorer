@@ -1,0 +1,15 @@
+bivariate
+jacobians
+karatsuba
+mandelbar
+mariani
+multibrot
+pauldelbrot
+quadtree
+raphson
+reprojection
+scanline
+subsampling
+supersample
+supersampling
+veltkamp

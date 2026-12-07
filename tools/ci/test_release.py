@@ -20,7 +20,9 @@ PINNED_ACTION_RE = re.compile(r"^[^/]+/[^@]+@[0-9a-f]{40}$")
 
 
 def _isolated_git_env() -> dict[str, str]:
-  env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+  env = {
+    k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in {"GITHUB_SERVER_URL", "GITHUB_REPOSITORY"}
+  }
   env["GIT_CONFIG_NOSYSTEM"] = "1"
   env["GIT_CONFIG_GLOBAL"] = os.devnull
   return env
@@ -64,6 +66,9 @@ class TestRelease(unittest.TestCase):
     major, minor = release.read_manifest_base_version()
     self.assertGreaterEqual(major, 0)
     self.assertGreaterEqual(minor, 0)
+    with patch.dict(os.environ, _isolated_git_env(), clear=True):
+      notes = release.render_release_notes(tag="v0.1.1", previous_tag="HEAD", repo_root=config.REPO_ROOT)
+      self.assertIn("https://github.com/Eirik0/fractal-explorer/compare/HEAD...v0.1.1", notes)
 
     live_cfg = config.load_config()
     workflow_text = (config.REPO_ROOT / ".github" / "workflows" / "release.yaml").read_text(encoding="utf-8")
@@ -73,8 +78,8 @@ class TestRelease(unittest.TestCase):
     self.assertEqual(workflow_text.count("fetch-depth: 0"), 2)
     self.assertEqual(workflow_text.count("fetch-tags: true"), 2)
     self.assertIn("FRACTAL_EXPLORER_VERSION:", workflow_text)
-    self.assertIn("cargo test --locked --features embed-assets", workflow_text)
-    self.assertIn("cargo build --locked --release --features embed-assets", workflow_text)
+    self.assertIn("cargo test --locked -p fractal_server --features embed-assets", workflow_text)
+    self.assertIn("cargo build --locked -p fractal_server --release --features embed-assets", workflow_text)
     self.assertIn(f'NODE_VERSION: "{live_cfg.env["NODE_VERSION"]}"', workflow_text)
     self.assertIn(f'PYTHON_VERSION: "{live_cfg.env["PYTHON_VERSION"]}"', workflow_text)
     self.assertIn("--notes-file release-notes.md", workflow_text)
@@ -418,8 +423,7 @@ class TestRelease(unittest.TestCase):
 
       # Without GitHub Actions env vars, _read_repository_url falls back to Cargo.toml.
       cargo_repo_url = "https://github.com/Eirik0/fractal-explorer"
-      local_env = {k: v for k, v in _isolated_git_env().items() if k not in {"GITHUB_SERVER_URL", "GITHUB_REPOSITORY"}}
-      with patch.dict(os.environ, local_env, clear=True):
+      with patch.dict(os.environ, _isolated_git_env(), clear=True):
         initial = release.render_release_notes(tag="v0.1.5", previous_tag=None, repo_root=repo)
         self.assertIn("- Initial commit\n", initial)
         self.assertIn(f"**Full Changelog**: {cargo_repo_url}/commits/v0.1.5\n", initial)

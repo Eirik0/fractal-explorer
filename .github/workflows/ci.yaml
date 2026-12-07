@@ -308,7 +308,7 @@ jobs:
           components: clippy
       - name: ✨ Check lint (clippy)
         run: |
-          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets -- -D warnings
 
   check-lint-toml:
     name: 👷 check-lint-toml / 🐧 ubuntu
@@ -525,7 +525,7 @@ jobs:
         uses: $/.github/actions/setup-rust
       - name: ⚗️ Run Rust unit tests
         run: |
-          cargo test --locked
+          cargo test --locked --workspace
 
   check-tests-ui:
     name: 🧪 check-tests-ui / ${{ matrix.name }}
@@ -597,9 +597,9 @@ jobs:
         run: |
           npx vite build fractal-explorer-ui
           node --test fractal-explorer-ui/bundle.smoke.test.ts
-          cargo clippy --locked --all-targets --features embed-assets -- -D warnings
-          cargo test --locked --features embed-assets
-          cargo build --locked --release --features embed-assets
+          cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
+          cargo test --locked -p fractal_server --features embed-assets
+          cargo build --locked -p fractal_server --release --features embed-assets
 
   # Single required status gate and workflow scorecard
   ci-gate:

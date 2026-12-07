@@ -25,7 +25,7 @@ class TestDeduplicate(unittest.TestCase):
           {
             "disposition": "auto_fix",
             "severity": "medium",
-            "file": "./fractal_explorer/src/render/renderer.rs:215",
+            "file": "./crates/fractal_server/src/render/renderer.rs:215",
             "line_start": 225,
             "line_end": 212,
             "symbol": "Renderer::apply_command",
@@ -41,7 +41,7 @@ class TestDeduplicate(unittest.TestCase):
           {
             "disposition": "needs_decision",
             "severity": "high",
-            "file": "fractal_explorer/src/render/renderer.rs",
+            "file": "crates/fractal_server/src/render/renderer.rs",
             "line_start": 214,
             "line_end": 228,
             "symbol": "apply_command",
@@ -81,7 +81,7 @@ class TestDeduplicate(unittest.TestCase):
           {
             "disposition": "auto_fix",
             "severity": "high",
-            "file": "fractal_explorer/src/main.rs",
+            "file": "crates/fractal_server/src/main.rs",
             "line_start": 95,
             "line_end": 108,
             "symbol": "stream_fractal",
@@ -98,7 +98,7 @@ class TestDeduplicate(unittest.TestCase):
           {
             "disposition": "auto_fix",
             "severity": "low",
-            "file": "fractal_explorer/src/main.rs",
+            "file": "crates/fractal_server/src/main.rs",
             "line_start": 94,
             "line_end": 96,
             "symbol": "stream_fractal",
