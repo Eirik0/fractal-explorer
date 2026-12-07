@@ -1,21 +1,15 @@
-use std::collections::HashMap;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, mpsc};
 
-use fractal_core::{CartesianSpace, Point, Rect, Size, TaskControl};
 use fractal_engine::render::{
   FrameState,
-  INITIAL_BOUNDS,
-  PASSES,
+  PendingBatch,
+  RenderCommand,
   RenderConfig,
+  RenderCoordinator,
   RenderResult,
   RenderTask,
-  RenderWork,
-  SplitLine,
-  ViewportState,
-  ZOOM_SENSITIVITY,
-  cropped_regions,
-  partition_viewport,
+  WorkerAssignment,
 };
 
 use crate::thread_worker::{CompletionHandler, Task, ThreadWorker};
@@ -28,50 +22,29 @@ impl Task for RenderTask {
   }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum Command {
-  SetSize { size: Size<u32> },
-  Pan { offset: Point<f64> },
-  Zoom { center: Point<f64>, delta: f64 },
-  ResetView,
-  SyncConfig,
-}
-
 #[derive(Debug)]
 pub enum Message {
-  Render { command: Command },
+  Render { command: RenderCommand },
   WorkerAvailable { worker_id: usize, result: RenderResult },
   Pause,
   Shutdown,
 }
 
 #[derive(Debug)]
-struct ActiveTask {
-  control: Arc<TaskControl>,
-  bounds: Rect<u32>,
-}
-
-#[derive(Debug)]
 pub struct Renderer {
-  config: RenderConfig,
-  shared_config: Arc<Mutex<RenderConfig>>,
-  viewport: Option<ViewportState>,
+  coordinator: RenderCoordinator,
   frame_state: Arc<Mutex<FrameState>>,
-  has_valid_render: bool,
   workers: Box<[ThreadWorker<RenderTask>]>,
   receiver: mpsc::Receiver<Message>,
-  available_workers: Vec<usize>,
-  active_tasks: HashMap<usize, ActiveTask>,
 }
 
 impl Renderer {
   pub fn new(
-    shared_config: Arc<Mutex<RenderConfig>>,
+    config: RenderConfig,
     frame_state: Arc<Mutex<FrameState>>,
     sender: &mpsc::Sender<Message>,
     receiver: mpsc::Receiver<Message>,
   ) -> Self {
-    let config = shared_config.lock().expect("failed to lock render config").clone();
     let max_threads = config.max_threads();
     let workers = (0..max_threads)
       .map(|id| {
@@ -80,19 +53,8 @@ impl Renderer {
       })
       .collect::<Vec<_>>()
       .into_boxed_slice();
-    let available_workers = (0..max_threads).collect();
 
-    Self {
-      config,
-      shared_config,
-      viewport: None,
-      frame_state,
-      has_valid_render: false,
-      workers,
-      receiver,
-      available_workers,
-      active_tasks: HashMap::new(),
-    }
+    Self { coordinator: RenderCoordinator::new(config), frame_state, workers, receiver }
   }
 
   pub fn run(&mut self) {
@@ -105,7 +67,8 @@ impl Renderer {
         }
         Message::Pause => self.handle_pause(),
         Message::Shutdown => {
-          let _ = self.cancel_and_drain_workers();
+          self.coordinator.cancel_active_workers();
+          let _ = self.wait_for_workers();
           ControlFlow::Break(())
         }
       };
@@ -115,177 +78,52 @@ impl Renderer {
     }
   }
 
-  fn active_controls(&self) -> impl Iterator<Item = Arc<TaskControl>> + '_ {
-    self.active_tasks.values().map(|task| Arc::clone(&task.control))
-  }
-
   fn handle_worker_result(&mut self, worker_id: usize, result: RenderResult) {
-    match result {
-      RenderResult::Split { split } => {
-        let previous_bounds = self.active_tasks.get(&worker_id).expect("split worker must be active").bounds;
-        let left_bounds = split.left_work.image().bounds();
-        self.start_worker(worker_id, split.left_work);
-        let (split_line, remaining_bounds) = match split.right_work {
-          Some(right_work) => {
-            assert!(self.active_tasks.len() < self.config.thread_count(), "split exceeded configured thread_count");
-            let right_bounds = right_work.image().bounds();
-            let (split_seam, combined_bounds) = SplitLine::between_and_union(left_bounds, right_bounds);
-            let other_worker_id = self.available_workers.pop().expect("no available worker for split right_work");
-            self.start_worker(other_worker_id, right_work);
-            (Some(split_seam), combined_bounds)
-          }
-          None => (None, left_bounds),
-        };
-
-        self.schedule_splits();
-        self.frame_state.lock().expect("failed to lock frame state").record_split(
-          self.active_controls(),
-          split_line,
-          cropped_regions(previous_bounds, remaining_bounds),
-        );
-      }
-      RenderResult::Complete => {
-        let completed_bounds = self.active_tasks.remove(&worker_id).expect("completed worker must be active").bounds;
-        self.available_workers.push(worker_id);
-        if !self.active_tasks.is_empty() {
-          self.schedule_splits();
-        }
-        self.frame_state.lock().expect("failed to lock frame state").complete_task(self.active_controls(), completed_bounds);
-      }
-      RenderResult::Cancelled => unreachable!("Cancelled results only occur in wait_for_workers"),
-      RenderResult::Yield { .. } => unreachable!("Yield results only occur with a YieldBudget"),
-    }
+    let assignments = {
+      let mut frame_state = self.frame_state.lock().expect("failed to lock frame state");
+      self.coordinator.complete_worker(worker_id, result, &mut frame_state)
+    };
+    self.dispatch_assignments(assignments);
   }
 
-  fn schedule_splits(&self) {
-    let min_split_samples = PASSES[self.config.passes.last_pass()].samples_per_pixel();
-    let mut splits_in_flight = self.active_tasks.values().filter(|task| task.control.is_splitting()).count();
-
-    while self.active_tasks.len() + splits_in_flight < self.config.thread_count() {
-      let Some(slowest_task) = self
-        .active_tasks
-        .values()
-        .filter(|task| task.control.can_split_above(min_split_samples))
-        .max_by_key(|task| task.control.samples_remaining())
-      else {
-        break;
-      };
-      // Recreating `TaskControl` in `start_worker` makes racing against natural task completion harmless.
-      slowest_task.control.request_split();
-      splits_in_flight += 1;
-    }
-  }
-
-  fn handle_command(&mut self, command: Command) -> ControlFlow<()> {
-    if let Command::SetSize { size } = command {
-      if self.has_valid_render && self.viewport.as_ref().is_some_and(|vp| vp.image().size() == size) {
-        return ControlFlow::Continue(());
-      }
-      return self.drain_and_finish(Some(size), true);
-    }
-    let changed = self.apply_command(command);
-    if !changed && (self.has_valid_render || self.viewport.is_none()) {
+  fn handle_command(&mut self, command: RenderCommand) -> ControlFlow<()> {
+    let Some(batch) = self.coordinator.begin_command(command) else {
       return ControlFlow::Continue(());
-    }
-    self.drain_and_finish(None, true)
+    };
+    self.drain_and_finish(batch)
   }
 
   fn handle_pause(&mut self) -> ControlFlow<()> {
-    if self.active_tasks.is_empty() {
+    let Some(batch) = self.coordinator.begin_pause() else {
       return ControlFlow::Continue(());
-    }
-    self.drain_and_finish(None, false)
+    };
+    self.drain_and_finish(batch)
   }
 
-  fn drain_and_finish(&mut self, initial_size: Option<Size<u32>>, mut should_render: bool) -> ControlFlow<()> {
-    let mut pending_space_size = initial_size;
-    let mut final_size = initial_size;
-    for message in self.cancel_and_drain_workers() {
+  fn drain_and_finish(&mut self, mut batch: PendingBatch) -> ControlFlow<()> {
+    for message in self.wait_for_workers() {
       match message {
-        Message::Render { command: Command::SetSize { size } } => {
-          pending_space_size = Some(size);
-          final_size = Some(size);
-          should_render = true;
-        }
-        Message::Render { command: Command::SyncConfig } => {
-          let _ = self.apply_command(Command::SyncConfig);
-          should_render = true;
-        }
-        Message::Render { command } => {
-          if let Some(size) = pending_space_size.take() {
-            self.sync_viewport_space_size(size);
-          }
-          let _ = self.apply_command(command);
-          should_render = true;
-        }
-        Message::Pause => should_render = false,
+        Message::Render { command } => self.coordinator.apply_queued_command(&mut batch, command),
+        Message::Pause => batch.pause(),
         Message::Shutdown => return ControlFlow::Break(()),
-        Message::WorkerAvailable { .. } => unreachable!("wait_for_workers does not return WorkerAvailable messages"),
+        Message::WorkerAvailable { .. } => unreachable!("wait_for_workers consumes all WorkerAvailable messages"),
       }
     }
-    if let Some(size) = pending_space_size {
-      self.sync_viewport_space_size(size);
-    }
-    if let Some(size) = final_size
-      && let Some(viewport) = &mut self.viewport
-    {
-      viewport.resize_image_if_needed(size);
-    }
-
-    if !should_render {
-      self.has_valid_render = false;
-      self.frame_state.lock().expect("failed to lock frame state").abort_render();
-    } else if self.viewport.is_some() {
-      self.render();
-    }
+    let assignments = {
+      let mut frame_state = self.frame_state.lock().expect("failed to lock frame state");
+      self.coordinator.finish_batch(batch, &mut frame_state)
+    };
+    self.dispatch_assignments(assignments);
     ControlFlow::Continue(())
   }
 
-  fn sync_viewport_space_size(&mut self, size: Size<u32>) {
-    if let Some(viewport) = &mut self.viewport {
-      viewport.set_space_size(size);
-    } else {
-      self.viewport = Some(ViewportState::new(size));
-    }
-  }
-
-  fn cancel_and_drain_workers(&mut self) -> Vec<Message> {
-    for task in self.active_tasks.values() {
-      task.control.request_cancel();
-    }
-    let messages = self.wait_for_workers();
-    self.active_tasks.clear();
-    messages
-  }
-
-  fn apply_command(&mut self, command: Command) -> bool {
-    match command {
-      Command::SetSize { .. } => unreachable!("SetSize is coalesced in handle_command and drain_and_finish"),
-      Command::Pan { offset } => self.update_viewport_space(|space| space.translate(Point::new(-offset.x, -offset.y))),
-      Command::Zoom { center, delta } => self.update_viewport_space(|space| space.zoom(center, -delta * ZOOM_SENSITIVITY)),
-      Command::ResetView => self.update_viewport_space(|space| space.set_bounds(INITIAL_BOUNDS)),
-      Command::SyncConfig => {
-        let latest = self.shared_config.lock().expect("failed to lock render config").clone();
-        if self.config == latest {
-          return false;
-        }
-        self.config = latest;
-        true
-      }
-    }
-  }
-
-  fn update_viewport_space(&mut self, mutate: impl FnOnce(&mut CartesianSpace)) -> bool {
-    self.viewport.as_mut().is_some_and(|viewport| viewport.update_space(mutate))
-  }
-
-  /// Blocks until all workers are available, collecting any other messages received in the meantime.
+  /// Blocks until all workers are available, collecting any non-worker messages received in the meantime.
   fn wait_for_workers(&mut self) -> Vec<Message> {
     let mut messages = Vec::new();
-    while self.available_workers.len() < self.config.max_threads() {
+    while !self.coordinator.is_all_workers_available() {
       let message = self.receiver.recv().expect("failed to receive message");
       match message {
-        Message::WorkerAvailable { worker_id, result: _ } => self.available_workers.push(worker_id),
+        Message::WorkerAvailable { worker_id, result: _ } => self.coordinator.reclaim_worker(worker_id),
         _ => messages.push(message),
       }
     }
@@ -293,28 +131,10 @@ impl Renderer {
     messages
   }
 
-  fn render(&mut self) {
-    let image = Arc::clone(self.viewport.as_ref().expect("render requires initialized viewport").image());
-    let (sub_images, initial_splits) = partition_viewport(&image, self.config.thread_count());
-
-    for sub_image in sub_images {
-      let worker_id = self.available_workers.pop().expect("no available worker");
-      self.start_worker(worker_id, RenderWork::new(sub_image, self.config.strategy, self.config.passes));
+  fn dispatch_assignments(&self, assignments: Vec<WorkerAssignment>) {
+    for assignment in assignments {
+      self.workers[assignment.worker_id].work_on(assignment.task).expect("failed to work on task");
     }
-
-    self.has_valid_render = true;
-    self.frame_state.lock().expect("failed to lock frame state").start_render(image, self.active_controls(), initial_splits);
-  }
-
-  fn start_worker(&mut self, worker_id: usize, work: RenderWork) {
-    let cartesian_space = self.viewport.as_ref().expect("worker task requires initialized viewport").cartesian_space();
-    let bounds = work.image().bounds();
-    let can_split = bounds.size.area() > 1;
-    let control = Arc::new(TaskControl::new(work.count_remaining_samples(self.config.passes), can_split));
-    let task = RenderTask { config: self.config.clone(), work, cartesian_space, control: Arc::clone(&control) };
-
-    self.workers[worker_id].work_on(task).expect("failed to work on task");
-    let _ = self.active_tasks.insert(worker_id, ActiveTask { control, bounds });
   }
 }
 
@@ -331,226 +151,28 @@ impl CompletionHandler<RenderTask> for WorkerCompletionHandler {
 
 #[cfg(test)]
 mod tests {
+  use fractal_core::{Point, Size};
+
   use super::*;
 
-  fn test_renderer(max_threads: usize, thread_count: usize) -> Renderer {
+  #[test]
+  fn test_renderer_drains_queued_channel_bursts_and_shuts_down_cleanly() {
     let (sender, receiver) = mpsc::channel();
-    let mut config = RenderConfig::new(max_threads);
-    config.set_thread_count(thread_count);
-    let shared_config = Arc::new(Mutex::new(config));
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
-    let mut renderer = Renderer::new(shared_config, frame_state, &sender, receiver);
-    renderer.viewport = Some(ViewportState::new(Size::new(16, 16)));
-    renderer
-  }
-
-  fn active_task(control: Arc<TaskControl>) -> ActiveTask {
-    ActiveTask { control, bounds: Rect::new(Point::new(0, 0), Size::new(16, 16)) }
-  }
-
-  #[test]
-  fn test_schedule_splits_skips_already_splitting_tasks_and_respects_thread_cap() {
-    let mut renderer = test_renderer(4, 4);
-
-    let control_0 = Arc::new(TaskControl::new(1_000, true));
-    let control_1 = Arc::new(TaskControl::new(500, true));
-    let _ = renderer.active_tasks.insert(0, active_task(Arc::clone(&control_0)));
-    let _ = renderer.active_tasks.insert(1, active_task(Arc::clone(&control_1)));
-
-    renderer.schedule_splits();
-    assert!(control_0.is_splitting());
-    assert!(control_1.is_splitting());
-
-    let control_2 = Arc::new(TaskControl::new(9_000, true));
-    let _ = renderer.active_tasks.insert(2, active_task(Arc::clone(&control_2)));
-    renderer.schedule_splits();
-    assert!(!control_2.is_splitting());
-  }
-
-  #[test]
-  fn test_schedule_splits_ignores_single_pixel_and_final_pixel_tasks() {
-    let mut renderer = test_renderer(4, 4);
-
-    let single_pixel = Arc::new(TaskControl::new(10_000, false));
-    let final_pixel = Arc::new(TaskControl::new(PASSES[renderer.config.passes.last_pass()].samples_per_pixel(), true));
-    let _ = renderer.active_tasks.insert(0, active_task(Arc::clone(&single_pixel)));
-    let _ = renderer.active_tasks.insert(1, active_task(Arc::clone(&final_pixel)));
-
-    renderer.schedule_splits();
-    assert!(!single_pixel.is_splitting());
-    assert!(!final_pixel.is_splitting());
-  }
-
-  #[test]
-  fn test_render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
-    let mut renderer = test_renderer(4, 4);
-    let size = Size::new(16, 16);
+    let mut renderer = Renderer::new(RenderConfig::new(2), Arc::clone(&frame_state), &sender, receiver);
+    let size = Size::new(8, 8);
     let mut last_idle = None;
 
-    renderer.render();
-    let active_snapshot =
-      renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("snapshot");
-    assert_eq!(active_snapshot.render_id, 1);
-    assert_eq!(active_snapshot.splits.len(), 3);
+    let mut updated_config = RenderConfig::new(2);
+    updated_config.max_iterations = 64;
+    sender.send(Message::Render { command: RenderCommand::SetConfig { config: updated_config } }).expect("send config");
+    sender.send(Message::Render { command: RenderCommand::Pan { offset: Point::new(2.0, 0.0) } }).expect("send pan");
 
-    assert!(renderer.handle_pause().is_continue());
-    assert!(renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).is_none());
+    assert!(renderer.handle_command(RenderCommand::SetSize { size }).is_continue());
+    assert_eq!(frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("snapshot").render_id, 1);
 
-    assert!(renderer.handle_command(Command::SetSize { size }).is_continue());
-    let restarted = renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("restarted");
-    assert_eq!(restarted.render_id, 2);
-    assert!(renderer.handle_pause().is_continue());
-  }
-
-  #[test]
-  fn test_idle_pause_and_reachable_noop_commands_preserve_render() {
-    let mut renderer = test_renderer(2, 2);
-    let size = Size::new(16, 16);
-    let mut last_idle = None;
-
-    assert!(renderer.handle_command(Command::SetSize { size }).is_continue());
-    assert!(renderer.handle_command(Command::ResetView).is_continue());
-    assert!(renderer.handle_command(Command::SetSize { size }).is_continue());
-    assert_eq!(
-      renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("snapshot").render_id,
-      1
-    );
-
-    let _ = renderer.cancel_and_drain_workers();
-    renderer.frame_state.lock().expect("lock frame state").complete_task([], Rect::new(Point::new(0, 0), size));
-    assert_eq!(
-      renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("idle snapshot").render_id,
-      1
-    );
-
-    assert!(renderer.handle_pause().is_continue());
-    assert!(renderer.handle_command(Command::SetSize { size }).is_continue());
-
-    let mut refreshed_client_last_idle = None;
-    let refreshed = renderer
-      .frame_state
-      .lock()
-      .expect("lock frame state")
-      .snapshot(size, &mut refreshed_client_last_idle)
-      .expect("refreshed client reuses completed render");
-    assert_eq!(refreshed.render_id, 1);
-
-    for _ in 0..80 {
-      let _ = renderer.apply_command(Command::Zoom { center: Point::new(4.0, 4.0), delta: -500.0 });
-    }
-    assert!(!renderer.apply_command(Command::Zoom { center: Point::new(4.0, 4.0), delta: -500.0 }));
-    assert!(!renderer.apply_command(Command::Pan { offset: Point::new(1.0e16, 0.0) }));
-  }
-
-  #[test]
-  fn test_sync_config_deduplication_and_idle_burst_coalescing() {
-    let (sender, receiver) = mpsc::channel();
-    let shared_config = Arc::new(Mutex::new(RenderConfig::new(2)));
-    let frame_state = Arc::new(Mutex::new(FrameState::new()));
-    let mut renderer = Renderer::new(Arc::clone(&shared_config), frame_state, &sender, receiver);
-    let size = Size::new(16, 16);
-    let mut last_idle = None;
-
-    shared_config.lock().expect("lock config").max_iterations = 250;
-    sender.send(Message::Render { command: Command::SyncConfig }).expect("send sync #2");
-    sender.send(Message::Render { command: Command::Pan { offset: Point::new(2.0, 0.0) } }).expect("send pan");
-
-    assert!(renderer.handle_command(Command::SetSize { size }).is_continue());
-    assert_eq!(renderer.config.max_iterations, 250);
-    assert_eq!(
-      renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("snapshot").render_id,
-      1
-    );
-
-    assert!(renderer.handle_command(Command::SyncConfig).is_continue());
-    assert_eq!(
-      renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("snapshot").render_id,
-      1
-    );
-    assert!(renderer.handle_pause().is_continue());
-  }
-
-  #[test]
-  fn test_drain_and_finish_coalesces_intermediate_set_size_bursts() {
-    let (sender, receiver) = mpsc::channel();
-    let shared_config = Arc::new(Mutex::new(RenderConfig::new(2)));
-    let frame_state = Arc::new(Mutex::new(FrameState::new()));
-    let mut renderer = Renderer::new(shared_config, frame_state, &sender, receiver);
-    renderer.viewport = Some(ViewportState::new(Size::new(16, 16)));
-    let pre_pan_size = Size::new(20, 12);
-    let final_size = Size::new(24, 18);
-    let mut last_idle = None;
-
-    // Queue intermediate resize bursts around an interleaved Pan to verify both coalescing and pre-Pan size flush.
-    sender.send(Message::Render { command: Command::SetSize { size: Size::new(1_000, 10) } }).expect("send intermediate #1");
-    sender.send(Message::Render { command: Command::SyncConfig }).expect("send interleaved config");
-    sender.send(Message::Render { command: Command::SetSize { size: pre_pan_size } }).expect("send pre-pan size");
-    sender.send(Message::Render { command: Command::Pan { offset: Point::new(4.0, -2.0) } }).expect("send interleaved pan");
-    sender.send(Message::Render { command: Command::SetSize { size: Size::new(10, 1_000) } }).expect("send intermediate #2");
-    sender.send(Message::Render { command: Command::SetSize { size: final_size } }).expect("send final size");
-
-    assert!(renderer.handle_command(Command::SetSize { size: Size::new(500, 500) }).is_continue());
-    let viewport = renderer.viewport.as_ref().expect("viewport initialized");
-    assert_eq!(viewport.image().size(), final_size);
-
-    let mut expected_space = CartesianSpace::new(Size::new(16, 16), INITIAL_BOUNDS);
-    expected_space.set_image_size(pre_pan_size);
-    expected_space.translate(Point::new(-4.0, 2.0));
-    expected_space.set_image_size(final_size);
-    assert_eq!(viewport.cartesian_space(), expected_space);
-
-    let snapshot =
-      renderer.frame_state.lock().expect("lock frame state").snapshot(final_size, &mut last_idle).expect("snapshot");
-    assert_eq!(snapshot.render_id, 1);
-    assert!(renderer.handle_pause().is_continue());
-  }
-
-  #[test]
-  fn test_cropped_split_and_completion_cover_viewport_exactly_once() {
-    let mut renderer = test_renderer(2, 2);
-    let size = Size::new(10, 10);
-    renderer.viewport = Some(ViewportState::new(size));
-    let image = Arc::clone(renderer.viewport.as_ref().expect("viewport").image());
-
-    let worker_id = renderer.available_workers.pop().expect("worker 0");
-    let control = Arc::new(TaskControl::new(100, true));
-    let full_bounds = Rect::new(Point::new(0, 0), size);
-    let _ = renderer.active_tasks.insert(worker_id, ActiveTask { control: Arc::clone(&control), bounds: full_bounds });
-    renderer.frame_state.lock().expect("lock frame state").start_render(Arc::clone(&image), [control], Vec::new());
-
-    let cropped = image.as_view().crop(Rect::new(Point::new(2, 4), Size::new(8, 6)));
-    let (left_view, right_view) = cropped.split_vertically();
-    let split = fractal_engine::render::SplitWork {
-      left_work: RenderWork::new(left_view, renderer.config.strategy, renderer.config.passes),
-      right_work: Some(RenderWork::new(right_view, renderer.config.strategy, renderer.config.passes)),
-    };
-    renderer.handle_worker_result(worker_id, RenderResult::Split { split: Box::new(split) });
-
-    let mut completed = Vec::new();
-    let mut last_idle = None;
-    let first_snapshot = renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle).expect("snap");
-    assert_eq!(first_snapshot.splits.len(), 1);
-    completed.extend(first_snapshot.completed);
-
-    while !renderer.active_tasks.is_empty() {
-      let Message::WorkerAvailable { worker_id: done_id, result } = renderer.receiver.recv().expect("worker message") else {
-        continue;
-      };
-      renderer.handle_worker_result(done_id, result);
-      let snapshot = renderer.frame_state.lock().expect("lock frame state").snapshot(size, &mut last_idle);
-      if let Some(snapshot) = snapshot {
-        completed.extend(snapshot.completed);
-      }
-    }
-
-    let mut coverage = vec![0_u8; usize::try_from(size.area()).expect("area fits")];
-    for rect in completed {
-      for y in rect.origin.y..(rect.origin.y + rect.size.height) {
-        for x in rect.origin.x..(rect.origin.x + rect.size.width) {
-          coverage[(y * size.width + x) as usize] += 1;
-        }
-      }
-    }
-    assert!(coverage.into_iter().all(|count| count == 1));
+    // Queue a Shutdown while workers are active so `drain_and_finish` exits cleanly.
+    sender.send(Message::Shutdown).expect("send shutdown");
+    assert!(renderer.handle_pause().is_break());
   }
 }

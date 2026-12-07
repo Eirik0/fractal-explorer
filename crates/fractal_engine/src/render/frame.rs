@@ -21,7 +21,7 @@ impl SplitLine {
     Self { start: second.origin, end: first_end }
   }
 
-  pub const fn between_and_union(first: Rect<u32>, second: Rect<u32>) -> (Self, Rect<u32>) {
+  pub(super) const fn between_and_union(first: Rect<u32>, second: Rect<u32>) -> (Self, Rect<u32>) {
     let seam = Self::between(first, second);
     let combined = Rect::new(
       first.origin,
@@ -43,7 +43,7 @@ impl SplitLine {
 }
 
 /// Decomposes `outer \ inner` into up to four disjoint non-empty rectangles (top, bottom, left, right).
-pub const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Option<Rect<u32>>; 4] {
+pub(super) const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Option<Rect<u32>>; 4] {
   let outer_right = outer.origin.x + outer.size.width;
   let outer_bottom = outer.origin.y + outer.size.height;
   let inner_right = inner.origin.x + inner.size.width;
@@ -105,39 +105,44 @@ impl FrameState {
     Self { image: None, render_id: 0, active_controls: Vec::new(), pending_splits: Vec::new(), pending_completed: Vec::new() }
   }
 
-  pub fn start_render<I>(&mut self, image: Arc<SafeImage>, controls: I, initial_splits: Vec<SplitLine>)
+  pub(super) fn start_render<I>(&mut self, image: Arc<SafeImage>, controls: I, initial_splits: Vec<SplitLine>)
   where
     I: IntoIterator<Item = Arc<TaskControl>>,
   {
     self.image = Some(image);
     self.render_id = self.render_id.wrapping_add(1);
-    self.active_controls.clear();
-    self.active_controls.extend(controls);
+    self.refresh_controls(controls);
     assert!(!self.active_controls.is_empty(), "render must start with at least one active task");
     self.pending_splits = initial_splits;
     self.pending_completed.clear();
   }
 
-  pub fn record_split<I>(&mut self, controls: I, split: Option<SplitLine>, cropped: [Option<Rect<u32>>; 4])
+  pub(super) fn refresh_controls<I>(&mut self, controls: I)
   where
     I: IntoIterator<Item = Arc<TaskControl>>,
   {
     self.active_controls.clear();
     self.active_controls.extend(controls);
+  }
+
+  pub(super) fn record_split<I>(&mut self, controls: I, split: Option<SplitLine>, cropped: [Option<Rect<u32>>; 4])
+  where
+    I: IntoIterator<Item = Arc<TaskControl>>,
+  {
+    self.refresh_controls(controls);
     self.pending_splits.extend(split);
     self.pending_completed.extend(cropped.into_iter().flatten());
   }
 
-  pub fn complete_task<I>(&mut self, controls: I, completed: Rect<u32>)
+  pub(super) fn complete_task<I>(&mut self, controls: I, completed: Rect<u32>)
   where
     I: IntoIterator<Item = Arc<TaskControl>>,
   {
-    self.active_controls.clear();
-    self.active_controls.extend(controls);
+    self.refresh_controls(controls);
     self.pending_completed.push(completed);
   }
 
-  pub fn abort_render(&mut self) {
+  pub(super) fn abort_render(&mut self) {
     self.image = None;
     self.active_controls.clear();
     self.pending_splits.clear();

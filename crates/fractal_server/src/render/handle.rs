@@ -3,14 +3,14 @@ use std::thread;
 
 use fractal_core::{Palette, Point, Size};
 use fractal_engine::fractals::Fractal;
-use fractal_engine::render::{FrameSnapshot, FrameState, PassMask, RenderConfig, RenderStrategy};
+use fractal_engine::render::{FrameSnapshot, FrameState, PassMask, RenderCommand, RenderConfig, RenderStrategy};
 
-use super::renderer::{Command, Message, Renderer};
+use super::renderer::{Message, Renderer};
 
 #[derive(Debug)]
 pub struct RenderHandle {
   frame_state: Arc<Mutex<FrameState>>,
-  config: Arc<Mutex<RenderConfig>>,
+  config: RenderConfig,
   sender: mpsc::Sender<Message>,
   join_handle: Option<thread::JoinHandle<()>>,
 }
@@ -19,16 +19,16 @@ impl RenderHandle {
   pub fn new(max_threads: usize) -> Self {
     let (sender, receiver) = mpsc::channel();
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
-    let config = Arc::new(Mutex::new(RenderConfig::new(max_threads)));
+    let config = RenderConfig::new(max_threads);
 
     let state_clone = Arc::clone(&frame_state);
-    let config_clone = Arc::clone(&config);
+    let initial_config = config.clone();
     let sender_clone = sender.clone();
 
     let join_handle = thread::Builder::new()
       .name("Renderer".to_owned())
       .spawn(move || {
-        let mut renderer = Renderer::new(config_clone, state_clone, &sender_clone, receiver);
+        let mut renderer = Renderer::new(initial_config, state_clone, &sender_clone, receiver);
         renderer.run();
       })
       .expect("failed to spawn Renderer thread");
@@ -37,7 +37,7 @@ impl RenderHandle {
   }
 
   pub fn config(&self) -> RenderConfig {
-    self.config.lock().expect("failed to lock render config").clone()
+    self.config.clone()
   }
 
   pub fn snapshot_frame(&self, expected_size: Size<u32>, last_idle_render_id: &mut Option<u32>) -> Option<FrameSnapshot> {
@@ -49,26 +49,26 @@ impl RenderHandle {
   }
 
   pub fn set_size(&self, size: Size<u32>) {
-    self.send_render_command(Command::SetSize { size });
+    self.send_render_command(RenderCommand::SetSize { size });
   }
 
   pub fn pan(&self, offset: Point<f64>) {
-    self.send_render_command(Command::Pan { offset });
+    self.send_render_command(RenderCommand::Pan { offset });
   }
 
   pub fn zoom(&self, center: Point<f64>, delta: f64) {
-    self.send_render_command(Command::Zoom { center, delta });
+    self.send_render_command(RenderCommand::Zoom { center, delta });
   }
 
   pub fn reset_view(&self) {
-    self.send_render_command(Command::ResetView);
+    self.send_render_command(RenderCommand::ResetView);
   }
 
-  pub fn set_fractal_settings(&self, fractal: Fractal) {
+  pub fn set_fractal_settings(&mut self, fractal: Fractal) {
     self.update_config(|config| config.fractal = fractal);
   }
 
-  pub fn set_render_settings(&self, max_iterations: u32, strategy: RenderStrategy, passes: PassMask) {
+  pub fn set_render_settings(&mut self, max_iterations: u32, strategy: RenderStrategy, passes: PassMask) {
     self.update_config(|config| {
       config.max_iterations = max_iterations;
       config.strategy = strategy;
@@ -76,21 +76,21 @@ impl RenderHandle {
     });
   }
 
-  pub fn set_color_settings(&self, palette: Palette) {
+  pub fn set_color_settings(&mut self, palette: Palette) {
     let palette = Arc::new(palette);
     self.update_config(|config| config.palette = palette);
   }
 
-  pub fn set_thread_count(&self, thread_count: usize) {
+  pub fn set_thread_count(&mut self, thread_count: usize) {
     self.update_config(|config| config.set_thread_count(thread_count));
   }
 
-  fn update_config(&self, mutate: impl FnOnce(&mut RenderConfig)) {
-    mutate(&mut self.config.lock().expect("failed to lock render config"));
-    self.send_render_command(Command::SyncConfig);
+  fn update_config(&mut self, mutate: impl FnOnce(&mut RenderConfig)) {
+    mutate(&mut self.config);
+    self.send_render_command(RenderCommand::SetConfig { config: self.config.clone() });
   }
 
-  fn send_render_command(&self, command: Command) {
+  fn send_render_command(&self, command: RenderCommand) {
     self.sender.send(Message::Render { command }).expect("failed to send render command");
   }
 }
@@ -118,7 +118,7 @@ mod tests {
       RenderStrategy::MarianiSilver,
       RenderStrategy::Scanline,
     ] {
-      let handle = RenderHandle::new(4);
+      let mut handle = RenderHandle::new(4);
       handle.set_thread_count(1);
       handle.set_render_settings(64, strategy, PassMask::DEFAULT);
       let target_size = Size::new(6, 4);

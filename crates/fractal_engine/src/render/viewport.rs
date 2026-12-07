@@ -4,46 +4,62 @@ use fractal_core::{CartesianSpace, Point, Rect, SafeImage, SafeImageView, Size};
 
 use super::frame::SplitLine;
 
-pub const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
-pub const ZOOM_SENSITIVITY: f64 = 0.001;
+pub(super) const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
+pub(super) const ZOOM_SENSITIVITY: f64 = 0.001;
 
 #[derive(Debug)]
-pub struct ViewportState {
-  image: Arc<SafeImage>,
+pub(super) struct ViewportState {
+  size: Size<u32>,
+  image: Option<Arc<SafeImage>>,
   cartesian_space: CartesianSpace,
 }
 
 impl ViewportState {
-  pub fn new(size: Size<u32>) -> Self {
-    Self { image: Arc::new(SafeImage::new(size)), cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS) }
+  pub(super) fn new_space_only(size: Size<u32>) -> Self {
+    Self { size, image: None, cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS) }
   }
 
-  pub const fn image(&self) -> &Arc<SafeImage> {
-    &self.image
+  #[cfg(test)]
+  pub(super) fn new_with_image(size: Size<u32>) -> Self {
+    Self { size, image: Some(Arc::new(SafeImage::new(size))), cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS) }
   }
 
-  pub const fn cartesian_space(&self) -> CartesianSpace {
+  pub(super) fn allocated_image_size(&self) -> Option<Size<u32>> {
+    self.image.as_ref().map(|image| image.size())
+  }
+
+  #[cfg(test)]
+  pub(super) const fn image(&self) -> Option<&Arc<SafeImage>> {
+    self.image.as_ref()
+  }
+
+  pub(super) const fn cartesian_space(&self) -> CartesianSpace {
     self.cartesian_space
   }
 
-  pub fn set_space_size(&mut self, size: Size<u32>) {
-    self.cartesian_space.set_image_size(size);
-  }
-
-  pub fn resize_image_if_needed(&mut self, size: Size<u32>) {
-    if self.image.size() != size {
-      self.image = Arc::new(SafeImage::new(size));
+  pub(super) fn set_space_size(&mut self, size: Size<u32>) {
+    if self.size != size {
+      self.size = size;
+      self.image = None;
+      self.cartesian_space.set_image_size(size);
     }
   }
 
-  pub fn update_space(&mut self, mutate: impl FnOnce(&mut CartesianSpace)) -> bool {
+  pub(super) fn ensure_image(&mut self) -> Arc<SafeImage> {
+    let size = self.size;
+    let image = self.image.get_or_insert_with(|| Arc::new(SafeImage::new(size)));
+    debug_assert_eq!(image.size(), size, "allocated SafeImage must match viewport size");
+    Arc::clone(image)
+  }
+
+  pub(super) fn update_space(&mut self, mutate: impl FnOnce(&mut CartesianSpace)) -> bool {
     let before = self.cartesian_space;
     mutate(&mut self.cartesian_space);
     self.cartesian_space != before
   }
 }
 
-pub fn partition_viewport(image: &Arc<SafeImage>, thread_count: usize) -> (Vec<SafeImageView>, Vec<SplitLine>) {
+pub(super) fn partition_viewport(image: &Arc<SafeImage>, thread_count: usize) -> (Vec<SafeImageView>, Vec<SplitLine>) {
   let mut sub_images = vec![image.as_view()];
   let mut initial_splits = Vec::with_capacity(thread_count.saturating_sub(1));
 

@@ -4,7 +4,7 @@ const NUM_PASSES: usize = 12;
 const ALL_PASS_BITS: u16 = (1 << NUM_PASSES) - 1;
 const DEFAULT_PASS_COUNT: usize = 9;
 
-pub const PASSES: [RenderPass; NUM_PASSES] = [
+pub(super) const PASSES: [RenderPass; NUM_PASSES] = [
   RenderPass { step: 64, samples: 1 },
   RenderPass { step: 16, samples: 1 },
   RenderPass { step: 8, samples: 1 },
@@ -30,7 +30,7 @@ const _: () = {
   }
 };
 
-/// Non-empty bitmask selecting which entries of [`PASSES`] are executed.
+/// Non-empty bitmask selecting which progressive render passes are executed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PassMask {
   bits: u16,
@@ -60,7 +60,7 @@ impl PassMask {
     self.bits.trailing_zeros() as usize
   }
 
-  pub const fn last_pass(self) -> usize {
+  pub(super) const fn last_pass(self) -> usize {
     (u16::BITS - 1 - self.bits.leading_zeros()) as usize
   }
 
@@ -100,9 +100,9 @@ impl Iterator for PassIter {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RenderPass {
-  pub step: u32,
-  pub samples: u32,
+pub(super) struct RenderPass {
+  pub(super) step: u32,
+  pub(super) samples: u32,
 }
 
 impl RenderPass {
@@ -121,7 +121,7 @@ impl RenderPass {
     (u64::from(first_row_pixels) + u64::from(rows - 1) * u64::from(full_row_pixels)) * self.samples_per_pixel()
   }
 
-  pub fn samples_per_pixel(self) -> u64 {
+  pub(super) fn samples_per_pixel(self) -> u64 {
     u64::from(self.samples) * u64::from(self.samples)
   }
 

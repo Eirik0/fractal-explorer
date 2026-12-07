@@ -71,8 +71,8 @@ pub struct RenderTask {
 
 #[derive(Debug)]
 pub struct SplitWork {
-  pub left_work: RenderWork,
-  pub right_work: Option<RenderWork>,
+  pub(super) left_work: RenderWork,
+  pub(super) right_work: Option<RenderWork>,
 }
 
 #[derive(Debug)]
