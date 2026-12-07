@@ -164,16 +164,40 @@ dependencies = [
 ]
 
 [[package]]
-name = "fractal_explorer"
-version = "0.1.0"
+name = "fractal_core"
+version = "0.2.0"
+
+[[package]]
+name = "fractal_engine"
+version = "0.2.0"
+dependencies = [
+ "fractal_core",
+]
+
+[[package]]
+name = "fractal_server"
+version = "0.2.0"
 dependencies = [
  "axum",
+ "fractal_core",
+ "fractal_engine",
+ "fractal_state",
  "futures",
  "getrandom",
  "rust-embed",
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "fractal_state"
+version = "0.2.0"
+dependencies = [
+ "fractal_core",
+ "fractal_engine",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -9,7 +9,7 @@ import * as Strategy from "./src/strategy.types.ts";
 
 const DIST_DIR_URL = new URL("../target/ui-dist/", import.meta.url);
 const ASSETS_DIR_URL = new URL("../target/ui-dist/assets/", import.meta.url);
-const GOLDEN_CLIENT_MESSAGES_URL = new URL("../fractal_explorer/src/server/client-messages.golden.json", import.meta.url);
+const GOLDEN_CLIENT_MESSAGES_URL = new URL("../crates/fractal_state/src/client-messages.golden.json", import.meta.url);
 
 type Listener = (event: unknown) => void;
 

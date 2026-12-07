@@ -2,14 +2,17 @@
 
 import hashlib
 import io
+import json
 import os
 import re
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 from tools.ci import config, release
@@ -20,7 +23,9 @@ PINNED_ACTION_RE = re.compile(r"^[^/]+/[^@]+@[0-9a-f]{40}$")
 
 
 def _isolated_git_env() -> dict[str, str]:
-  env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+  env = {
+    k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in {"GITHUB_SERVER_URL", "GITHUB_REPOSITORY"}
+  }
   env["GIT_CONFIG_NOSYSTEM"] = "1"
   env["GIT_CONFIG_GLOBAL"] = os.devnull
   return env
@@ -39,7 +44,7 @@ def _run_test_git(repo: Path, *args: str) -> str:
   return result.stdout.strip()
 
 
-def _write_release_manifests(repo: Path, cargo_version: str, ui_version: str | None = None) -> None:
+def _write_release_manifest(repo: Path, cargo_version: str) -> None:
   (repo / "Cargo.toml").write_text(
     "[workspace]\n"
     "members = []\n\n"
@@ -48,10 +53,6 @@ def _write_release_manifests(repo: Path, cargo_version: str, ui_version: str | N
     'repository = "https://github.com/Eirik0/fractal-explorer"\n',
     encoding="utf-8",
   )
-  ui_dir = repo / "fractal-explorer-ui"
-  ui_dir.mkdir(parents=True, exist_ok=True)
-  effective_ui = cargo_version if ui_version is None else ui_version
-  (ui_dir / "package.json").write_text(f'{{"name":"fractal-explorer-ui","version":"{effective_ui}"}}\n', encoding="utf-8")
 
 
 def _commit_all(repo: Path, message: str) -> None:
@@ -65,6 +66,27 @@ class TestRelease(unittest.TestCase):
     self.assertGreaterEqual(major, 0)
     self.assertGreaterEqual(minor, 0)
 
+    for crate_manifest in sorted((config.REPO_ROOT / "crates").glob("*/Cargo.toml")):
+      crate_data = tomllib.loads(crate_manifest.read_text(encoding="utf-8"))
+      pkg = cast("dict[str, object]", crate_data["package"])
+      self.assertEqual(
+        pkg.get("version"),
+        {"workspace": True},
+        f"{crate_manifest.relative_to(config.REPO_ROOT)} must inherit version.workspace = true",
+      )
+
+    for npm_manifest in (config.REPO_ROOT / "package.json", config.REPO_ROOT / "fractal-explorer-ui" / "package.json"):
+      npm_data = cast("dict[str, object]", json.loads(npm_manifest.read_text(encoding="utf-8")))
+      self.assertNotIn(
+        "version",
+        npm_data,
+        f"{npm_manifest.relative_to(config.REPO_ROOT)} must omit 'version' so root Cargo.toml stays the single version source",
+      )
+
+    with patch.dict(os.environ, _isolated_git_env(), clear=True):
+      notes = release.render_release_notes(tag="v0.1.1", previous_tag="HEAD", repo_root=config.REPO_ROOT)
+      self.assertIn("https://github.com/Eirik0/fractal-explorer/compare/HEAD...v0.1.1", notes)
+
     live_cfg = config.load_config()
     workflow_text = (config.REPO_ROOT / ".github" / "workflows" / "release.yaml").read_text(encoding="utf-8")
     self.assertIn("cancel-in-progress: false", workflow_text)
@@ -73,8 +95,8 @@ class TestRelease(unittest.TestCase):
     self.assertEqual(workflow_text.count("fetch-depth: 0"), 2)
     self.assertEqual(workflow_text.count("fetch-tags: true"), 2)
     self.assertIn("FRACTAL_EXPLORER_VERSION:", workflow_text)
-    self.assertIn("cargo test --locked --features embed-assets", workflow_text)
-    self.assertIn("cargo build --locked --release --features embed-assets", workflow_text)
+    self.assertIn("cargo test --locked -p fractal_server --features embed-assets", workflow_text)
+    self.assertIn("cargo build --locked -p fractal_server --release --features embed-assets", workflow_text)
     self.assertIn(f'NODE_VERSION: "{live_cfg.env["NODE_VERSION"]}"', workflow_text)
     self.assertIn(f'PYTHON_VERSION: "{live_cfg.env["PYTHON_VERSION"]}"', workflow_text)
     self.assertIn("--notes-file release-notes.md", workflow_text)
@@ -96,35 +118,40 @@ class TestRelease(unittest.TestCase):
       _run_test_git(repo, "config", "user.name", "Test")
       _run_test_git(repo, "config", "user.email", "test@example.com")
 
-      _write_release_manifests(repo, "0.1.0")
+      _write_release_manifest(repo, "0.1.0")
       _commit_all(repo, "initial")
       (repo / "README.md").write_text("hello\n", encoding="utf-8")
       _commit_all(repo, "second")
 
       with patch.dict(os.environ, _isolated_git_env(), clear=True):
-        # First release with zero tags counts first-parent commits from root.
+        # First release with zero tags starts at MAJOR.MINOR.0 regardless of commit count.
         first_plan = release.compute_release_plan(repo)
         self.assertTrue(first_plan.should_release)
-        self.assertEqual((first_plan.version, first_plan.tag, first_plan.previous_tag), ("0.1.2", "v0.1.2", None))
+        self.assertEqual(
+          (first_plan.version, first_plan.tag, first_plan.previous_tag, first_plan.commits_since_last),
+          ("0.1.0", "v0.1.0", None, 2),
+        )
 
-        _run_test_git(repo, "tag", "v0.1.2")
+        _run_test_git(repo, "tag", "v0.1.0")
         skip_plan = release.compute_release_plan(repo)
         self.assertFalse(skip_plan.should_release)
-        self.assertEqual(skip_plan.tag, "v0.1.2")
+        self.assertEqual(skip_plan.tag, "v0.1.0")
 
-        # Multi-commit side branch merged with --no-ff advances PATCH by +1 (--first-parent).
+        # Multiple first-parent commits or PR merges between releases still increment PATCH sequentially by +1.
         _run_test_git(repo, "switch", "-c", "feature")
         for idx in range(3):
           (repo / f"f{idx}.txt").write_text(f"{idx}\n", encoding="utf-8")
           _commit_all(repo, f"feat {idx}")
         _run_test_git(repo, "switch", "main")
         _run_test_git(repo, "merge", "--no-ff", "--no-gpg-sign", "feature", "-m", "merge feature")
+        (repo / "extra.txt").write_text("extra\n", encoding="utf-8")
+        _commit_all(repo, "direct commit")
         pr_plan = release.compute_release_plan(repo)
-        self.assertEqual((pr_plan.version, pr_plan.commits_since_last), ("0.1.3", 1))
+        self.assertEqual((pr_plan.version, pr_plan.commits_since_last), ("0.1.1", 2))
 
-        # Minor bump in manifests resets PATCH to 0, then next commit increments from 0 -> 1.
-        _run_test_git(repo, "tag", "v0.1.3")
-        _write_release_manifests(repo, "0.2.0")
+        # Minor bump in manifest resets PATCH to 0, then next release increments sequentially 0 -> 1.
+        _run_test_git(repo, "tag", "v0.1.1")
+        _write_release_manifest(repo, "0.2.0")
         _commit_all(repo, "bump to 0.2.0")
         minor_plan = release.compute_release_plan(repo)
         self.assertEqual((minor_plan.version, minor_plan.tag), ("0.2.0", "v0.2.0"))
@@ -142,7 +169,7 @@ class TestRelease(unittest.TestCase):
       _run_test_git(repo, "config", "user.name", "Test")
       _run_test_git(repo, "config", "user.email", "test@example.com")
 
-      _write_release_manifests(repo, "0.2.0")
+      _write_release_manifest(repo, "0.2.0")
       _commit_all(repo, "base")
       _run_test_git(repo, "tag", "v0.2.0")
       (repo / "main.txt").write_text("main\n", encoding="utf-8")
@@ -159,14 +186,14 @@ class TestRelease(unittest.TestCase):
           release.compute_release_plan(repo)
 
         _run_test_git(repo, "tag", "-d", "v0.2.9")
-        _write_release_manifests(repo, "0.1.0")
+        _write_release_manifest(repo, "0.1.0")
         with self.assertRaisesRegex(ValueError, "regressed"):
           release.compute_release_plan(repo)
-        _write_release_manifests(repo, "0.2.5")
+        _write_release_manifest(repo, "0.2.5")
         with self.assertRaisesRegex(ValueError, "PATCH == 0"):
           release.compute_release_plan(repo)
-        _write_release_manifests(repo, "0.2.0", ui_version="0.3.0")
-        with self.assertRaisesRegex(ValueError, "Manifest version mismatch"):
+        _write_release_manifest(repo, "v0.2.0")
+        with self.assertRaisesRegex(ValueError, "Invalid manifest version"):
           release.compute_release_plan(repo)
 
   def test_release_archive_packaging_and_sha256_checksums(self) -> None:
@@ -342,7 +369,7 @@ class TestRelease(unittest.TestCase):
       _run_test_git(repo, "config", "user.name", "Test")
       _run_test_git(repo, "config", "user.email", "test@example.com")
 
-      _write_release_manifests(repo, "0.1.0")
+      _write_release_manifest(repo, "0.1.0")
       _commit_all(repo, "Initial commit")
       _run_test_git(repo, "tag", "v0.1.1")
 
@@ -418,8 +445,7 @@ class TestRelease(unittest.TestCase):
 
       # Without GitHub Actions env vars, _read_repository_url falls back to Cargo.toml.
       cargo_repo_url = "https://github.com/Eirik0/fractal-explorer"
-      local_env = {k: v for k, v in _isolated_git_env().items() if k not in {"GITHUB_SERVER_URL", "GITHUB_REPOSITORY"}}
-      with patch.dict(os.environ, local_env, clear=True):
+      with patch.dict(os.environ, _isolated_git_env(), clear=True):
         initial = release.render_release_notes(tag="v0.1.5", previous_tag=None, repo_root=repo)
         self.assertIn("- Initial commit\n", initial)
         self.assertIn(f"**Full Changelog**: {cargo_repo_url}/commits/v0.1.5\n", initial)

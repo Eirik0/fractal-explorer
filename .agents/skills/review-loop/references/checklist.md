@@ -12,9 +12,9 @@ finding so cross-lens findings fuse deterministically.
     with minimal ceremony.
   - Before reporting any bug, race, or missing guard, trace and cite the **exact end-to-end trigger path** in `reachability`
     (from a real user/OS/browser/CI event through the real call chain). Never fuzz internal structs in isolation with
-    unreachable synthetic sequences (e.g., bypassing fallible `server/api.rs` boundary parsing to pass unchecked values
-    directly into domain constructors, speculative `.is_finite()` checks after `serde_json`, corrupted server-to-worker binary
-    frames, or duplicate settings already filtered by `ui.utils.ts`).
+    unreachable synthetic sequences (e.g., bypassing fallible `fractal_state/src/wire.rs` boundary parsing to pass unchecked
+    values directly into domain constructors, speculative `.is_finite()` checks after `serde_json`, corrupted server-to-worker
+    binary frames, or duplicate settings already filtered by `ui.utils.ts`).
   - When flagging dead/unreachable defensive code or duplicate cross-layer checks for **removal**, set `reachability` to
     explain why that state is unreachable (or already guarded upstream).
 - **`auto_fix`:** End-to-end reachable bugs/races, split-brain state, dead or obsolete code/tests, **unreachable defensive
@@ -47,16 +47,18 @@ finding so cross-lens findings fuse deterministically.
    for preconditions while preserving `if ... else` for post-branch invariants, value expressions, and symmetric splits. Flag
    clamping or deduplication duplicated across UI emitters and backend handlers.
 4. **Delete newly obsolete code & synthetic tests:** Whenever a listener, state owner, config, or helper changes, inspect
-   sibling files and tests for dead guards, unused traits, orphaned interfaces, unused `.cspell.json` entries, or synthetic
-   unreachable-state tests.
+   sibling files and tests for dead guards, unused traits, orphaned interfaces, unused `.cspell.json` /
+   `tools/dictionaries/*.txt` entries, or synthetic unreachable-state tests.
 5. **Single-boundary validation, localhost security, & fail-fast internals:** Verify untrusted external inputs (HTTP/WebSocket
-   payloads via `server/api.rs` `ClientCommand` `TryFrom` + `PassMask::try_new`, `WebSocketUpgrade` `256 KiB` frame/message and
-   bounded write-buffer caps, `server/auth.rs` `Host`/`Origin`/cookie/constant-time checks with `#[cfg(debug_assertions)]`-only
-   dev proxy, strict CSP/`nosniff`/`Referrer-Policy` headers, URLs, imported files) are validated once at the entry boundary
-   without duplicating UI clamping inside domain hot paths, and flag speculative `.is_finite()` checks after `serde_json` or
-   silent `return undefined` checks masking internal lockstep bugs instead of failing fast with `assert(...)`.
-6. **Strict unidirectional layering:** Verify core Rust modules (`fractals`, `render`) never reference `server`, `axum`, or
-   `serde`; foundational modules (`cartesian_space`, `palette`, `safe_image`, `thread_worker`) never depend upward;
+   payloads via `fractal_state/src/wire.rs` `ClientCommand` `TryFrom` + `PassMask::try_new`, `WebSocketUpgrade` `256 KiB`
+   frame/message and bounded write-buffer caps, `fractal_server/src/server/auth.rs` `Host`/`Origin`/cookie/constant-time checks
+   with `#[cfg(debug_assertions)]`-only dev proxy, strict CSP/`nosniff`/`Referrer-Policy` headers, URLs, imported files) are
+   validated once at the entry boundary without duplicating UI clamping inside domain hot paths, and flag speculative
+   `.is_finite()` checks after `serde_json` or silent `return undefined` checks masking internal lockstep bugs instead of
+   failing fast with `assert(...)`.
+6. **Strict unidirectional layering & `unsafe` isolation:** Verify Cargo workspace crates maintain strict unidirectional
+   layering (`fractal_core` <- `fractal_engine` <- `fractal_state` <- `fractal_server`) with `#![forbid(unsafe_code)]` on all
+   non-dispatch crates/modules and audited `#[expect(unsafe_code)]` confined strictly to `fractals/simd.rs` runtime dispatch;
    `ui.utils.ts` and component-scoped `*.dom.ts` modules own all `createElement` calls; `style.css` owns layout; `src/worker/`
    stays free of `document`/`window` and DOM controllers; and `src/api.ts` preserves `readonly` unmangled purity.
 7. **Adversarial over-engineering & wheel-reinvention skepticism:** Challenge custom hooks, custom scanners, redundant config
@@ -67,8 +69,8 @@ finding so cross-lens findings fuse deterministically.
 ## Lens [idioms-tests-docs] — Encapsulation, Idioms, Tests, & Documentation Integrity
 
 1. **Invariants by construction & minimal visibility:** Keep invariant-bearing fields private with `const fn` getters and
-   private-`mod` directory facades (`pub(super)` for internal helpers); mark TS class/interface members `private`/`readonly`
-   and unexport module-internal helpers; prefix module-internal Python helpers with `_`.
+   1-level domain `pub mod` exports (`pub(super)` / `pub(crate)` for internal helpers); mark TS class/interface members
+   `private`/`readonly` and unexport module-internal helpers; prefix module-internal Python helpers with `_`.
 2. **Language idioms & honest signatures:**
    - Rust: struct-style enum variants, `let`-chains, alphabetical `#[derive(...)]`, `From` widening, narrow
      `#[expect(..., reason = "...")]` (never `#[allow]`), `.expect("lowercase reason")`, `test_` prefixes, and zero `mod.rs`.
@@ -82,31 +84,35 @@ finding so cross-lens findings fuse deterministically.
    `completed`/`completed_`) and require exact mathematical/engineering terms.
 4. **Comment & documentation accuracy:** Flag every comment that restates a signature, narrates obvious code/test names, adds
    `# Panics` boilerplate to self-evident `assert!` preconditions, or references prior/historical behavior. Verify `README.md`,
-   `ROADMAP.md`, `Makefile` help text, `AGENTS.md`, and `.agents/skills/` stay accurate when controls, tabs, commands, or
-   module paths change.
+   `ROADMAP.md` (collapsing completed phases to 1 line, matching `[workspace.package].version` `0.N.0` to the active phase, and
+   parking unscheduled ideas in `BACKLOG.md`), `BACKLOG.md`, `Makefile` help text, `AGENTS.md`, `.agents/skills/`, and branch
+   commit messages (free of ephemeral phase/roadmap labels) stay accurate when controls, tabs, commands, or module paths
+   change.
 5. **Focused deterministic test coverage:** Verify new non-trivial branches, error paths, edge cases, and wire/config contracts
    have concise, deterministic unit tests—without adding synthetic tests for unreachable states or leaving dead assertions in
    updated test suites.
 
 ## Lens [systems-concurrency-math] — Systems, Concurrency, & Numerical Performance
 
-1. **Hot-path mechanical sympathy:** Check escape-time kernels, supersampling, pixel writes, frame encoding/decoding, and
-   worker scheduling for per-pixel/per-sample allocations, closures, locks, or divisions (`1.0 / x` or integer `/` instead of
-   cached reciprocals, hardware-FMA-gated `mul_add`, or power-of-two shifts).
+1. **Hot-path mechanical sympathy & SIMD parity:** Check escape-time kernels, runtime-dispatched AVX2+FMA / NEON SIMD +
+   scalar-FMA parity (`fractals/simd.rs` and `fractals/scalar.rs`), supersampling, `DirtyTileBatch` pixel writes, frame
+   encoding/decoding, and `RenderCoordinator` worker scheduling for per-pixel/per-sample allocations, closures, locks, or
+   divisions (`1.0 / x` or integer `/` instead of cached reciprocals, hardware-FMA-gated dispatch, or power-of-two shifts).
 2. **Lock-free primitives over heavy sync:** Question any new `Mutex`, channel, or crate feature flag (`tokio`/`axum`) where
    `Atomic*` (`Ordering::Relaxed` / `Acquire` / `Release`) or existing event loops suffice. Verify memory ordering pairs are
    consistent and minimal (no mixed `SeqCst` stores with `Relaxed` loads).
 3. **Single source of truth (no split-brain state):** Check whether runtime config or render state is shadowed across
-   `main.rs`, `RenderHandle`, `Renderer`, `FrameState`, `SafeImage`, `Viewport`, or `client.worker.ts` (e.g., stale
-   `ServerInit` on refresh/handoff or trailing commands causing redundant render restarts).
+   `main.rs`, `RenderHandle`, `Renderer`, `RenderCoordinator`, `FrameState`, `SafeImage`, `Viewport`, or `client.worker.ts`
+   (e.g., stale `ServerInit` on refresh/handoff or trailing commands causing redundant render restarts).
 4. **Cross-process & async lifecycle races:** Check multi-server startup/shutdown (`tools/launcher/`, `RenderHandle` `Drop`),
    WebSocket upgrade/close/reconnect transitions (cold connect, F5 refresh while idle, second-tab handoff, mid-render abort),
    and duplicate event filtering—**always inspect the UI emitter first and never duplicate UI deduplication on the server**.
-5. **Geometry, memory, binary frames, & work-splitting invariants:** Verify `RenderWork::split` (`area > 1`),
-   `RenderPass::samples_remaining` monotonicity, `SafeImageView` disjoint bounds, `server/frame_encoder.rs` <->
+5. **Geometry, memory, binary frames, & work-splitting invariants:** Verify `RenderWork::split` (`area > 1`), `YieldBudget` /
+   `StepOutcome::Yield` cooperative resume semantics, `RenderPass::samples_remaining` monotonicity, `SafeImageView` disjoint
+   bounds and `DirtyTileBatch` `Release`/`Acquire` flushing, `PackedCellGrid` 2-bit bit-packing, `server/frame_encoder.rs` <->
    `worker/frame.decoder.ts` header/word-stride/endianness lockstep, non-empty `.slice()` vs. `EMPTY_WORDS` telemetry
-   retention, `0`-pixel minimized window handling in `Viewport`, and `CartesianSpace` square-pixel, resize, translate, and
-   `f64` mantissa precision-floor math.
+   retention, `0`-pixel minimized window handling in `Viewport`, and `CartesianSpace` square-pixel, upward `+Im(c)`, resize,
+   translate, and `f64` mantissa precision-floor math.
 
 ## Lens [ui-layout-css-a11y] — UI Architecture, Layout Stability, CSS, & Accessibility
 

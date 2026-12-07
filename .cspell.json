@@ -1,7 +1,21 @@
 {
   "version": "0.2",
   "language": "en",
-  "dictionaries": ["software-terms", "filetypes"],
+  "dictionaryDefinitions": [
+    {
+      "name": "project-math",
+      "path": "./tools/dictionaries/fractals-and-math.txt"
+    },
+    {
+      "name": "project-rust-os",
+      "path": "./tools/dictionaries/rust-and-os.txt"
+    },
+    {
+      "name": "project-tooling",
+      "path": "./tools/dictionaries/tooling.txt"
+    }
+  ],
+  "dictionaries": ["software-terms", "filetypes", "project-math", "project-tooling"],
   // https://github.com/streetsidesoftware/cspell-dicts
   "languageSettings": [
     {
@@ -18,139 +32,38 @@
     },
     {
       "languageId": "makefile",
-      "dictionaries": ["makefile", "npm", "python", "typescript"]
+      "dictionaries": ["makefile", "npm", "python", "typescript", "project-rust-os"]
     },
     {
       "languageId": "markdown,plaintext",
-      "dictionaries": ["css", "fonts", "html", "npm", "python", "rust", "rust-crates", "typescript"],
-      /* cSpell:disable */
-      "words": [
-        "autosquash",
-        "bivariate",
-        "docstrings",
-        "jacobians",
-        "karatsuba",
-        "mandelbar",
-        "miri",
-        "multibrot",
-        "nosniff",
-        "pauldelbrot",
-        "raphson",
-        "reprojection",
-        "veltkamp",
-        "wgpu",
-        "xattr"
-      ]
-      /* cSpell:enable */
+      "dictionaries": ["css", "fonts", "html", "npm", "python", "rust", "rust-crates", "typescript", "project-rust-os"]
     },
     {
       "languageId": "python",
-      "dictionaries": ["npm", "python", "python-common", "rust", "rust-crates"]
+      "dictionaries": ["npm", "python", "python-common", "rust", "rust-crates", "project-rust-os"]
     },
     {
       "languageId": "rust",
-      "dictionaries": ["rust", "rust-crates"],
-      /* cSpell:disable */
-      "words": ["deque", "localappdata", "nosniff", "rundll", "userprofile", "wslview"]
-      /* cSpell:enable */
+      "dictionaries": ["rust", "rust-crates", "project-rust-os"]
     },
     {
       "languageId": "toml",
-      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript"],
-      /* cSpell:disable */
-      "words": ["codegen", "docstrings", "ipynb"]
-      /* cSpell:enable */
+      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript", "project-rust-os"]
     },
     {
       "languageId": "yaml,github-actions-workflow",
-      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript"]
+      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript", "project-rust-os"]
     }
   ],
   "overrides": [
     {
-      "filename": ".clippy.toml",
-      /* cSpell:disable */
-      "words": ["cpufeatures"]
-      /* cSpell:enable */
-    },
-    {
-      "filename": ".github/**/*.{toml,yaml}",
-      /* cSpell:disable */
-      "words": ["dtolnay", "swatinem", "taiki"]
-      /* cSpell:enable */
-    },
-    {
-      "filename": ".htmlvalidate.json",
-      /* cSpell:disable */
-      "words": ["crossorigin", "kebabcase"]
-      /* cSpell:enable */
-    },
-    {
-      "filename": ".oxlintrc.json",
-      /* cSpell:disable */
-      "words": ["classlist"]
-      /* cSpell:enable */
-    },
-    {
-      "filename": ".vscode/*.json",
-      /* cSpell:disable */
-      "words": ["charliermarsh", "detachhead", "dustypomerleau", "rvben", "webpro"]
-      /* cSpell:enable */
-    },
-    {
       "filename": "tools/ci/test_ci.py",
       "dictionaries": ["makefile"]
-    },
-    {
-      "filename": "tools/ci/test_release.py",
-      /* cSpell:disable */
-      "words": ["nosystem"]
-      /* cSpell:enable */
-    },
-    {
-      "filename": "tools/linters/oxlint/*.ts",
-      /* cSpell:disable */
-      "words": ["quasis"]
-      /* cSpell:enable */
-    },
-    {
-      "filename": "**/vite.config.ts",
-      /* cSpell:disable */
-      "words": ["lightningcss"]
-      /* cSpell:enable */
     }
   ],
-  /* cSpell:disable */
-  "words": [
-    "basedpyright",
-    "clippy",
-    "eirik",
-    "htmlvalidate",
-    "htmlvalidateignore",
-    "knip",
-    "mariani",
-    "oxfmt",
-    "oxfmtrc",
-    "oxlint",
-    "oxlintrc",
-    "pycache",
-    "pyrightconfig",
-    "quadtree",
-    "rumdl",
-    "scanline",
-    "subsampling",
-    "supersample",
-    "supersampling",
-    "tombi",
-    "tsgolint",
-    "venv",
-    "zizmor"
-  ],
-  /* cSpell:enable */
-  /* cSpell:disable */
+  // cSpell:ignore hte teh
   "flagWords": ["hte", "teh"],
-  /* cSpell:enable */
   "enableGlobDot": true,
-  "ignorePaths": [".git"],
+  "ignorePaths": [".git", "tools/dictionaries/**"],
   "useGitignore": true
 }

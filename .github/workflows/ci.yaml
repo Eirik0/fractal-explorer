@@ -51,6 +51,7 @@ jobs:
       check-tests-linters: ${{ steps.detect.outputs.check-tests-linters }}
       check-tests-python: ${{ steps.detect.outputs.check-tests-python }}
       check-tests-rust: ${{ steps.detect.outputs.check-tests-rust }}
+      check-deep: ${{ steps.detect.outputs.check-deep }}
       check-tests-ui: ${{ steps.detect.outputs.check-tests-ui }}
       build-release: ${{ steps.detect.outputs.build-release }}
     steps:
@@ -287,8 +288,8 @@ jobs:
           ruff check . --verbose
 
   check-lint-rust:
-    name: 🔎 check-lint-rust / 🐧 ubuntu
-    runs-on: ubuntu-latest
+    name: 🔎 check-lint-rust / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     needs:
       - determine-which-jobs
       - check-format-rust
@@ -297,6 +298,12 @@ jobs:
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
+    strategy:
+      matrix:
+        include:
+          - { name: 🐧 ubuntu, os: ubuntu-latest }
+          - { name: 🖼️ windows, os: windows-latest }
+          - { name: 🍏 macos, os: macos-latest }
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -306,9 +313,10 @@ jobs:
         uses: $/.github/actions/setup-rust
         with:
           components: clippy
-      - name: ✨ Check lint (clippy)
+      - name: ✨ Check lint (clippy & rustdoc)
         run: |
-          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+          cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
   check-lint-toml:
     name: 👷 check-lint-toml / 🐧 ubuntu
@@ -525,7 +533,37 @@ jobs:
         uses: $/.github/actions/setup-rust
       - name: ⚗️ Run Rust unit tests
         run: |
-          cargo test --locked
+          cargo test --locked --workspace
+
+  check-deep:
+    name: 🔬 check-deep / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    needs:
+      - determine-which-jobs
+      - check-lint-rust
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-deep == 'true' &&
+      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust nightly miri
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+          components: miri,rust-src
+          cache: "false"
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🔬 Run Miri atomic/SIMD checks and release deep oracles
+        run: |
+          cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
+          cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+          cargo test --locked --release -p fractal_engine --test deep_oracles --features deep-tests
 
   check-tests-ui:
     name: 🧪 check-tests-ui / ${{ matrix.name }}
@@ -597,9 +635,9 @@ jobs:
         run: |
           npx vite build fractal-explorer-ui
           node --test fractal-explorer-ui/bundle.smoke.test.ts
-          cargo clippy --locked --all-targets --features embed-assets -- -D warnings
-          cargo test --locked --features embed-assets
-          cargo build --locked --release --features embed-assets
+          cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
+          cargo test --locked -p fractal_server --features embed-assets
+          cargo build --locked -p fractal_server --release --features embed-assets
 
   # Single required status gate and workflow scorecard
   ci-gate:
@@ -626,6 +664,7 @@ jobs:
       - check-tests-linters
       - check-tests-python
       - check-tests-rust
+      - check-deep
       - check-tests-ui
       - build-release
     if: always()

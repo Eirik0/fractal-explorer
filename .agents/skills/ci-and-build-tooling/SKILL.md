@@ -36,8 +36,14 @@ tooling so local checks and cross-OS CI stay strictly synchronized.
 ## `Makefile` & CI Parity
 
 - **Exact naming & flag parity:** Keep `Makefile` target names, CLI flags, and `make help` descriptions aligned with
-  `.github/ci.toml` (`check-format-*`, `check-lint-*`, `check-types-*`, `check-tests-{linters,python,rust,ui}`, `check-embed` /
-  `build-release`). `tools/ci/test_ci.py` enforces exact CLI command/flag alignment.
+  `.github/ci.toml` (`check-format-*`, `check-lint-*` including `cargo doc --no-deps` under `-D warnings`, `check-types-*`,
+  `check-tests-{linters,python,rust,ui}`, `check-deep`, `check-embed` / `build-release` scoped to `-p fractal_server`).
+  `tools/ci/test_ci.py` enforces exact CLI command/flag alignment plus exhaustive workspace-crate (`crates/*`) and `tsconfig`
+  path coverage.
+- **Nightly Miri + stable toolchain ordering:** In `.github/ci.toml`, jobs combining Miri and stable Cargo commands
+  (`check-deep`) must declare `toolchains = ["rust-miri", "rust"]` (nightly first, stable second) so `stable` remains the
+  default toolchain for release oracle builds, and pass triple-scoped x86_64 target-feature flags so Apple Silicon / `aarch64`
+  hosts stay unaffected.
 - **Cross-platform commands:** Use the `Makefile` Python helpers (`$(RM)`, `$(TOUCH)`) rather than POSIX-only `rm -rf` or
   `touch`. When chaining commands in Windows PowerShell, use `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
 
@@ -56,4 +62,4 @@ tooling so local checks and cross-OS CI stay strictly synchronized.
 
 1. Fast iteration: `make check-ci`, `make check-lint-toml`, `make check-lint-python`, `make check-types-python`, and
    `make check-tests-python`.
-2. Final gate: `make fix` followed by `make check`.
+2. Final gate: `make fix` followed by `make check` (plus `make check-deep` when modifying Miri or release-oracle CI commands).

@@ -25,9 +25,11 @@ TRACKED_SAMPLE = [
   ".github/workflows/ci.yaml",
   ".agents/skills/review-loop/SKILL.md",
   CHECKLIST_REL_PATH,
-  "fractal_explorer/src/render.rs",
-  "fractal_explorer/src/render/renderer.rs",
-  "fractal_explorer/src/cartesian_space.rs",
+  "crates/fractal_core/src/cartesian_space.rs",
+  "crates/fractal_engine/src/render.rs",
+  "crates/fractal_engine/src/render/frame.rs",
+  "crates/fractal_server/src/render.rs",
+  "crates/fractal_server/src/render/renderer.rs",
   "fractal-explorer-ui/index.html",
   "fractal-explorer-ui/package.json",
   "fractal-explorer-ui/tsconfig.json",
@@ -62,7 +64,7 @@ class TestRubric(unittest.TestCase):
       ["simplification-architecture", "idioms-tests-docs", "ci-build-tooling"],
     )
     self.assertEqual(
-      select_active_lens_ids(["fractal_explorer\\src\\cartesian_space.rs"]),
+      select_active_lens_ids(["crates\\fractal_core\\src\\cartesian_space.rs"]),
       ["simplification-architecture", "idioms-tests-docs", "systems-concurrency-math"],
     )
     self.assertEqual(
@@ -78,7 +80,9 @@ class TestRubric(unittest.TestCase):
       ["simplification-architecture", "idioms-tests-docs", "linters-agentic-meta"],
     )
     self.assertEqual(
-      select_active_lens_ids(["fractal_explorer/src/render/frame.rs", "fractal-explorer-ui/src/settings/overlay.settings.ts"]),
+      select_active_lens_ids(
+        ["crates/fractal_engine/src/render/frame.rs", "fractal-explorer-ui/src/settings/overlay.settings.ts"]
+      ),
       ["simplification-architecture", "idioms-tests-docs", "systems-concurrency-math", "ui-layout-css-a11y"],
     )
     self.assertEqual(
@@ -94,7 +98,7 @@ class TestRubric(unittest.TestCase):
       ["simplification-architecture", "idioms-tests-docs"],
     )
     self.assertEqual(
-      select_active_lens_ids(["fractal_explorer/Cargo.toml", "deny.toml", ".gitignore", ".vscode/extensions.json"]),
+      select_active_lens_ids(["crates/fractal_server/Cargo.toml", "deny.toml", ".gitignore", ".vscode/extensions.json"]),
       ["simplification-architecture", "idioms-tests-docs", "ci-build-tooling"],
     )
     self.assertEqual(
@@ -107,7 +111,7 @@ class TestRubric(unittest.TestCase):
     )
 
   def test_live_checklist_slicing_preserves_lens_isolation(self) -> None:
-    full_stack = ["fractal_explorer/src/render/frame.rs", "fractal-explorer-ui/src/style.css"]
+    full_stack = ["crates/fractal_engine/src/render/frame.rs", "fractal-explorer-ui/src/style.css"]
     specs = load_lens_specs(full_stack)
     self.assertEqual(
       [spec.lens_id for spec in specs],
@@ -122,8 +126,8 @@ class TestRubric(unittest.TestCase):
 
   def test_scoped_neighborhood_includes_child_modules_and_excludes_touched_and_unrelated(self) -> None:
     bundle = DiffBundle(
-      changed_files=["fractal-explorer-ui/src/api.ts", "fractal_explorer/src/render.rs"],
-      file_labels=["fractal-explorer-ui/src/api.ts", "fractal_explorer/src/render.rs"],
+      changed_files=["fractal-explorer-ui/src/api.ts", "crates/fractal_server/src/render.rs"],
+      file_labels=["fractal-explorer-ui/src/api.ts", "crates/fractal_server/src/render.rs"],
       inline_diff="diff --git a/fractal-explorer-ui/src/api.ts b/fractal-explorer-ui/src/api.ts\n+export type X = 1;",
       omitted_files=[],
     )
@@ -150,7 +154,7 @@ class TestRubric(unittest.TestCase):
     self.assertNotIn(f"- {CHECKLIST_REL_PATH}", ui_prompt)
 
     sys_prompt = build_prompt(specs["systems-concurrency-math"], context)
-    self.assertIn("- fractal_explorer/src/render/renderer.rs", sys_prompt)
+    self.assertIn("- crates/fractal_server/src/render/renderer.rs", sys_prompt)
     self.assertIn("- fractal-explorer-ui/src/viewport.ts", sys_prompt)
     self.assertIn("- fractal-explorer-ui/src/worker/client.worker.ts", sys_prompt)
     self.assertNotIn("controller.ts", sys_prompt)

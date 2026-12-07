@@ -1,0 +1,19 @@
+[package]
+name = "fractal_engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+deep-tests = []
+
+[[test]]
+name = "deep_oracles"
+required-features = ["deep-tests"]
+
+[dependencies]
+fractal_core.workspace = true
+
+[lints]
+workspace = true

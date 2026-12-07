@@ -2,7 +2,6 @@
 
 import dataclasses
 import hashlib
-import json
 import os
 import re
 import subprocess
@@ -55,23 +54,11 @@ def _git_output(repo_root: Path, *args: str) -> str:
 
 
 def read_manifest_base_version(repo_root: Path = REPO_ROOT) -> tuple[int, int]:
-  """Read and validate synchronized MAJOR.MINOR.0 versions from Cargo.toml and UI package.json."""
+  """Read and validate the MAJOR.MINOR.0 workspace version from root Cargo.toml."""
   cargo_data = tomllib.loads((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
   workspace = cast("dict[str, object]", cargo_data["workspace"])
   package = cast("dict[str, object]", workspace["package"])
   cargo_version = str(package["version"])
-
-  ui_package = cast(
-    "dict[str, object]",
-    json.loads((repo_root / "fractal-explorer-ui" / "package.json").read_text(encoding="utf-8")),
-  )
-  ui_version = str(ui_package["version"])
-
-  if cargo_version != ui_version:
-    msg = (
-      f"Manifest version mismatch: Cargo.toml has '{cargo_version}' but fractal-explorer-ui/package.json has '{ui_version}'"
-    )
-    raise ValueError(msg)
 
   match = MANIFEST_VERSION_RE.match(cargo_version)
   if match is None:
@@ -103,14 +90,14 @@ def _count_first_parent_commits(repo_root: Path, rev_range: str) -> int:
 
 
 def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
-  """Compute the next MAJOR.MINOR.PATCH release version from manifests and first-parent Git history."""
+  """Compute the next sequential MAJOR.MINOR.PATCH release plan from root Cargo.toml and Git release tags."""
   major, minor = read_manifest_base_version(repo_root)
   head_sha = _git_output(repo_root, "rev-parse", "HEAD")
   latest = _find_latest_release_tag(repo_root)
 
   if latest is None:
     commits = _count_first_parent_commits(repo_root, "HEAD")
-    version = f"{major}.{minor}.{commits}"
+    version = f"{major}.{minor}.0"
     return ReleasePlan(
       should_release=True,
       version=version,
@@ -143,7 +130,7 @@ def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
     )
 
   commits_since_last = _count_first_parent_commits(repo_root, f"{last_tag}..HEAD")
-  next_patch = 0 if (major, minor) > (last_major, last_minor) else last_patch + commits_since_last
+  next_patch = 0 if (major, minor) > (last_major, last_minor) else last_patch + 1
   version = f"{major}.{minor}.{next_patch}"
   return ReleasePlan(
     should_release=True,
