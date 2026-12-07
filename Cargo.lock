@@ -165,18 +165,18 @@ dependencies = [
 
 [[package]]
 name = "fractal_core"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "fractal_engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fractal_core",
 ]
 
 [[package]]
 name = "fractal_server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "fractal_core",
@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "fractal_state"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fractal_core",
  "fractal_engine",

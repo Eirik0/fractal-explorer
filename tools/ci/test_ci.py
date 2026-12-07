@@ -278,6 +278,7 @@ class TestCiPackage(unittest.TestCase):
       for required in (
         "check-format-rust",
         "check-lint-rust",
+        "check-tests-python",
         "check-tests-rust",
         "check-deep",
         "check-deny",
@@ -292,6 +293,11 @@ class TestCiPackage(unittest.TestCase):
       src_jobs = {item.job.id for item in src_plan.decisions if item.run}
       for required in ("check-format-rust", "check-lint-rust", "check-tests-rust", "check-deep", "build-release"):
         self.assertIn(required, src_jobs, f"Workspace source '{src_candidate}' missing CI job '{required}'")
+
+    for npm_manifest in ("package.json", "fractal-explorer-ui/package.json"):
+      npm_plan = detect.evaluate_changes(live_cfg, "pull_request", (npm_manifest,))
+      npm_jobs = {item.job.id for item in npm_plan.decisions if item.run}
+      self.assertIn("check-tests-python", npm_jobs, f"npm manifest '{npm_manifest}' missing CI job 'check-tests-python'")
 
     makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     ci_recipes = _parse_makefile_recipes(makefile_text, env={"CI": "true"})

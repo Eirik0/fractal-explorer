@@ -385,7 +385,9 @@ paths = [
   "AGENTS.md",
   "Cargo.toml",
   "Makefile",
+  "crates/*/Cargo.toml",
   "fractal-explorer-ui/package.json",
+  "package.json",
 ]
 step_name = "⚗️ Run Python unit tests"
 run = [
