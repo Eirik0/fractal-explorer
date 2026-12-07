@@ -31,7 +31,6 @@ pub struct RenderConfig {
 }
 
 impl RenderConfig {
-  #[must_use]
   pub fn new(max_threads: usize) -> Self {
     let max_threads = max_threads.max(1);
     let thread_count = (max_threads * 3 / 4).max(1);
@@ -46,14 +45,10 @@ impl RenderConfig {
     }
   }
 
-  #[inline]
-  #[must_use]
   pub const fn max_threads(&self) -> usize {
     self.max_threads
   }
 
-  #[inline]
-  #[must_use]
   pub const fn thread_count(&self) -> usize {
     self.thread_count
   }

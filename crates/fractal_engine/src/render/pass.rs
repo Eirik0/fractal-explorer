@@ -40,7 +40,6 @@ impl PassMask {
   /// Default passes: `1/4096` through `64x` (`256x`, `1024x`, and `4096x` are opt-in).
   pub const DEFAULT: Self = Self { bits: (1 << DEFAULT_PASS_COUNT) - 1 };
 
-  #[must_use]
   pub const fn try_new(bits: u16) -> Option<Self> {
     if bits == 0 || (bits & !ALL_PASS_BITS) != 0 {
       return None;
@@ -49,46 +48,33 @@ impl PassMask {
   }
 
   #[cfg(test)]
-  #[must_use]
   pub const fn new(bits: u16) -> Self {
     Self::try_new(bits).expect("pass mask must select at least one valid pass")
   }
 
-  #[inline]
-  #[must_use]
   pub const fn bits(self) -> u16 {
     self.bits
   }
 
-  #[inline]
-  #[must_use]
   pub(super) const fn first_pass(self) -> usize {
     self.bits.trailing_zeros() as usize
   }
 
-  #[inline]
-  #[must_use]
   pub const fn last_pass(self) -> usize {
     (u16::BITS - 1 - self.bits.leading_zeros()) as usize
   }
 
-  #[inline]
-  #[must_use]
   pub(super) const fn next_pass(self, current: usize) -> Option<usize> {
     assert!(current < NUM_PASSES, "pass index out of bounds");
     let remaining = self.bits & !((1_u16 << (current + 1)) - 1);
     if remaining == 0 { None } else { Some(remaining.trailing_zeros() as usize) }
   }
 
-  #[inline]
-  #[must_use]
   pub(super) const fn iter_from(self, start: usize) -> PassIter {
     assert!(start < NUM_PASSES, "pass index out of bounds");
     PassIter { remaining: self.bits & !((1_u16 << start) - 1) }
   }
 
-  #[inline]
-  #[must_use]
   pub(super) const fn iter_after(self, current: usize) -> PassIter {
     assert!(current < NUM_PASSES, "pass index out of bounds");
     PassIter { remaining: self.bits & !((1_u16 << (current + 1)) - 1) }
@@ -120,13 +106,10 @@ pub struct RenderPass {
 }
 
 impl RenderPass {
-  #[inline]
-  #[must_use]
   pub(super) const fn grid_size(self, size: Size<u32>) -> Size<u32> {
     Size::new(size.width.div_ceil(self.step), size.height.div_ceil(self.step))
   }
 
-  #[must_use]
   pub(super) fn samples_remaining(self, start: Point<u32>, size: Size<u32>) -> u64 {
     if start.y >= size.height {
       return 0;
@@ -138,8 +121,6 @@ impl RenderPass {
     (u64::from(first_row_pixels) + u64::from(rows - 1) * u64::from(full_row_pixels)) * self.samples_per_pixel()
   }
 
-  #[inline]
-  #[must_use]
   pub fn samples_per_pixel(self) -> u64 {
     u64::from(self.samples) * u64::from(self.samples)
   }

@@ -4,9 +4,12 @@ import io
 import json
 import os
 import re
+import shlex
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 from tools.ci import agents_md, config, detect, gate, generator
@@ -19,7 +22,10 @@ COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
 MAKEFILE_VAR_RE = re.compile(r"\$\(([A-Za-z0-9_]+)\)")
 MAKE_COND_RE = re.compile(r"^(ifeq|ifneq)\s*\(([^,]*),(.*)\)$")
 NIGHTLY_PIN_RE = re.compile(r"^nightly-\d{4}-\d{2}-\d{2}$")
-CARGO_LOCKED_CMD_RE = re.compile(r"^(?:cargo\s+(?:build|clippy|fetch|install|test)|cargo-deny(?:\s+--\S+)*\s+check)\b")
+CARGO_LOCKED_CMD_RE = re.compile(
+  r"^(?:cargo\s+(?:\+\S+\s+)?(?:build|clippy|doc|fetch|install|miri\s+test|test)|cargo-deny(?:\s+--\S+)*\s+check)\b"
+)
+IGNORED_SCAN_DIRS = frozenset({".git", ".venv", "node_modules", "target"})
 
 
 def _expand_makefile_vars(expr: str, variables: dict[str, str], *, default_empty: bool = False) -> str:
@@ -73,7 +79,7 @@ def _parse_makefile_recipes(
   makefile_text: str,
   env: dict[str, str] | None = None,
 ) -> dict[str, tuple[str, ...]]:
-  joined = re.sub(r"\\\n[ \t]*", " ", makefile_text)
+  joined = re.sub(r"[ \t]*\\\n[ \t]*", " ", makefile_text)
   variables: dict[str, str] = dict(env or {})
   recipes: dict[str, list[str]] = {}
   cond_stack: list[tuple[bool, bool]] = []
@@ -107,6 +113,42 @@ def _non_comment_ignore_lines(path: Path) -> list[str]:
   return [
     line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip() and not line.strip().startswith("#")
   ]
+
+
+def _load_jsonc_object(path: Path) -> dict[str, object]:
+  raw = path.read_text(encoding="utf-8")
+  stripped = "\n".join(line for line in raw.splitlines() if not line.lstrip().startswith("//"))
+  return cast("dict[str, object]", json.loads(stripped))
+
+
+def _discover_repo_tsconfigs(repo_root: Path) -> list[str]:
+  found: list[str] = []
+  for current_root, dirnames, filenames in os.walk(repo_root):
+    dirnames[:] = sorted(name for name in dirnames if name not in IGNORED_SCAN_DIRS)
+    for filename in sorted(filenames):
+      if filename.startswith("tsconfig") and filename.endswith(".json"):
+        rel = (Path(current_root) / filename).relative_to(repo_root).as_posix()
+        found.append(rel)
+  return sorted(found)
+
+
+def _expand_tsconfig_references(repo_root: Path, seeds: list[str]) -> set[str]:
+  visited: set[str] = set()
+  stack = list(seeds)
+  while stack:
+    rel = stack.pop()
+    if rel in visited:
+      continue
+    visited.add(rel)
+    cfg_path = repo_root / rel
+    data = _load_jsonc_object(cfg_path)
+    raw_refs = cast("list[dict[str, str]]", data.get("references", []))
+    for ref in raw_refs:
+      target = (cfg_path.parent / ref["path"]).resolve()
+      if target.is_dir():
+        target /= "tsconfig.json"
+      stack.append(target.relative_to(repo_root).as_posix())
+  return visited
 
 
 def _write_minimal_repo(root: Path, ci_toml_body: str) -> Path:
@@ -206,9 +248,7 @@ class TestCiPackage(unittest.TestCase):
     self.assertIn(f"RUST_NIGHTLY_TOOLCHAIN := {ci_nightly}\n", makefile_text)
     self.assertIn("NPM_INSTALL := npm ci\n", makefile_text)
 
-    vscode_raw = (config.REPO_ROOT / ".vscode" / "settings.json").read_text(encoding="utf-8")
-    vscode_no_comments = "\n".join(line for line in vscode_raw.splitlines() if not line.lstrip().startswith("//"))
-    vscode_settings: dict[str, object] = json.loads(vscode_no_comments)
+    vscode_settings = _load_jsonc_object(config.REPO_ROOT / ".vscode" / "settings.json")
     self.assertEqual(vscode_settings["rust-analyzer.rustfmt.extraArgs"], [f"+{ci_nightly}"])
 
     ci_recipes = _parse_makefile_recipes(makefile_text, env={"CI": "true"})
@@ -223,6 +263,51 @@ class TestCiPackage(unittest.TestCase):
       for cmd in job.run:
         if CARGO_LOCKED_CMD_RE.match(cmd):
           self.assertIn("--locked", cmd, f"Missing --locked in CI job '{job.id}': {cmd}")
+
+  def test_ci_and_makefile_cover_all_workspace_crates_and_tsconfigs(self) -> None:
+    live_cfg = config.load_config()
+    cargo_raw = tomllib.loads((config.REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    workspace = cast("dict[str, object]", cargo_raw["workspace"])
+    members = cast("list[str]", workspace["members"])
+    self.assertTrue(members, "Cargo.toml must declare workspace members")
+
+    for member in members:
+      manifest_rel = f"{member}/Cargo.toml"
+      manifest_plan = detect.evaluate_changes(live_cfg, "pull_request", (manifest_rel,))
+      manifest_jobs = {item.job.id for item in manifest_plan.decisions if item.run}
+      for required in (
+        "check-format-rust",
+        "check-lint-rust",
+        "check-tests-rust",
+        "check-deep",
+        "check-deny",
+        "build-release",
+      ):
+        self.assertIn(required, manifest_jobs, f"Workspace manifest '{manifest_rel}' missing CI job '{required}'")
+
+      src_candidate = (
+        f"{member}/src/lib.rs" if (config.REPO_ROOT / member / "src" / "lib.rs").is_file() else f"{member}/src/main.rs"
+      )
+      src_plan = detect.evaluate_changes(live_cfg, "pull_request", (src_candidate,))
+      src_jobs = {item.job.id for item in src_plan.decisions if item.run}
+      for required in ("check-format-rust", "check-lint-rust", "check-tests-rust", "check-deep", "build-release"):
+        self.assertIn(required, src_jobs, f"Workspace source '{src_candidate}' missing CI job '{required}'")
+
+    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    ci_recipes = _parse_makefile_recipes(makefile_text, env={"CI": "true"})
+    tsc_tokens = shlex.split(ci_recipes["check-types-ts"][0])
+    tsc_seeds = [tok for tok in tsc_tokens if tok.endswith(".json")]
+    covered_tsconfigs = _expand_tsconfig_references(config.REPO_ROOT, tsc_seeds)
+
+    all_tsconfigs = _discover_repo_tsconfigs(config.REPO_ROOT)
+    self.assertTrue(all_tsconfigs, "Expected at least one tsconfig*.json in repository")
+    for rel_cfg in all_tsconfigs:
+      ts_plan = detect.evaluate_changes(live_cfg, "pull_request", (rel_cfg,))
+      ts_jobs = {item.job.id for item in ts_plan.decisions if item.run}
+      for required in ("check-types-ts", "check-lint-ts", "check-tests-python"):
+        self.assertIn(required, ts_jobs, f"TS config '{rel_cfg}' missing CI job '{required}'")
+      if rel_cfg != "tsconfig.base.json":
+        self.assertIn(rel_cfg, covered_tsconfigs, f"TS config '{rel_cfg}' is not built by Makefile check-types-ts")
 
   def test_config_rejects_cycles_unknown_deps_unused_items_and_missing_paths(self) -> None:
     with tempfile.TemporaryDirectory() as tmp:
@@ -419,10 +504,10 @@ run = ["echo a"]
     scheduled = {item.job.id for item in rust_only_plan.decisions if item.run}
     self.assertEqual(
       scheduled,
-      {"check-spelling", "check-format-rust", "check-lint-rust", "check-tests-rust", "build-release"},
+      {"check-spelling", "check-format-rust", "check-lint-rust", "check-tests-rust", "check-deep", "build-release"},
     )
     summary = detect.render_detection_summary(rust_only_plan)
-    self.assertIn("**5 / 21**", summary)
+    self.assertIn("**6 / 22**", summary)
     self.assertIn("`crates/fractal_server/src/main.rs`", summary)
 
     lock_plan = detect.evaluate_changes(live_cfg, "pull_request", ("Cargo.lock",))

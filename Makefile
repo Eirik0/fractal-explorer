@@ -72,12 +72,18 @@ VITE := $(NPX) vite
 
 CARGO := cargo
 CARGO_BUILD := $(CARGO) build --locked
+CARGO_DOC := $(CARGO) doc --locked
 CARGO_TEST := $(CARGO) test --locked
 CARGO_TOOLS_DIR := .cargo-tools
 CARGO_DENY_VERSION := 0.22.2
 CARGO_DENY := $(CARGO_TOOLS_DIR)/bin/cargo-deny$(EXE_EXT)
 CARGO_DENY_SENTINEL := $(CARGO_TOOLS_DIR)/.make.cargo-deny-$(CARGO_DENY_VERSION)-installed
 RUST_NIGHTLY_TOOLCHAIN := nightly-2026-12-03
+CARGO_MIRI_TEST := $(CARGO) +$(RUST_NIGHTLY_TOOLCHAIN) miri test --locked
+MIRI_X86_SIMD_CONFIG := \
+	--config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" \
+	--config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" \
+	--config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']"
 
 ## Linting and Formatting
 
@@ -157,6 +163,7 @@ help:
 	@echo ""
 	@echo "Checks & Linting:"
 	@echo "  check                  - Run all checks (pass VERBOSE=1 for verbose output)"
+	@echo "  check-deep             - Run Miri on atomic/SIMD modules and release numerical oracles"
 	@echo "  check-embed            - Build production UI, run bundle smoke test, and verify Rust embed-assets"
 	@echo "  fix                    - Regenerate ci.yaml and auto-fix formatting and linting issues"
 
@@ -230,6 +237,7 @@ $(CARGO_DENY_SENTINEL):
 .PHONY: \
 	check \
 	check-ci \
+	check-deep \
 	check-deny \
 	check-embed \
 	check-spelling \
@@ -273,6 +281,11 @@ check: check-ci check-spelling check-format check-types check-lint check-tests c
 
 check-ci:
 	$(SYSTEM_PYTHON) -m tools.ci.generator --check
+
+check-deep:
+	$(CARGO_MIRI_TEST) -p fractal_core -- safe_image:: task_control::
+	$(CARGO_MIRI_TEST) $(MIRI_X86_SIMD_CONFIG) -p fractal_engine -- fractals::simd::
+	$(CARGO_TEST) --release -p fractal_engine --test deep_oracles --features deep-tests
 
 check-deny: $(CARGO_DENY_SENTINEL)
 	$(CARGO_DENY) $(CARGO_DENY_FLAGS) check
@@ -371,10 +384,11 @@ fix-lint-python: $(VENV_REQUIREMENTS_SENTINEL)
 	$(RUFF_CHECK) . --fix $(VERBOSE_FLAG)
 
 check-lint-rust:
-	$(CLIPPY) --workspace --all-targets -- -D warnings
+	$(CLIPPY) --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+	$(CARGO_DOC) --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
 fix-lint-rust:
-	$(CLIPPY) --fix --workspace --all-targets --allow-dirty --allow-staged
+	$(CLIPPY) --fix --workspace --all-targets --features fractal_engine/deep-tests --allow-dirty --allow-staged
 
 check-lint-toml: $(VENV_REQUIREMENTS_SENTINEL)
 	$(TOMBI_LINT) --error-on-warnings $(VERBOSE_FLAG)

@@ -4,8 +4,9 @@ use fractal_core::{Interrupt, Point, Rect, SafeImageView, Size};
 use super::super::pass::PASSES;
 use super::super::pass::PassMask;
 use super::bit_grid::{CellState, PackedCellGrid};
+use super::context::{StepOutcome, TaskContext};
 use super::grid::{GridState, count_grid_remaining_samples, split_active_grid};
-use super::sampler::{PassSampler, StepOutcome, TaskContext};
+use super::sampler::PassSampler;
 
 #[derive(Debug)]
 struct MarianiSilverState {

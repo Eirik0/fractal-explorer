@@ -9,7 +9,6 @@ pub struct SplitLine {
 }
 
 impl SplitLine {
-  #[must_use]
   pub const fn between(first: Rect<u32>, second: Rect<u32>) -> Self {
     let first_end = Point::new(first.origin.x + first.size.width, first.origin.y + first.size.height);
 
@@ -22,7 +21,6 @@ impl SplitLine {
     Self { start: second.origin, end: first_end }
   }
 
-  #[must_use]
   pub const fn between_and_union(first: Rect<u32>, second: Rect<u32>) -> (Self, Rect<u32>) {
     let seam = Self::between(first, second);
     let combined = Rect::new(
@@ -35,21 +33,16 @@ impl SplitLine {
     (seam, combined)
   }
 
-  #[inline]
-  #[must_use]
   pub const fn start(self) -> Point<u32> {
     self.start
   }
 
-  #[inline]
-  #[must_use]
   pub const fn end(self) -> Point<u32> {
     self.end
   }
 }
 
 /// Decomposes `outer \ inner` into up to four disjoint non-empty rectangles (top, bottom, left, right).
-#[must_use]
 pub const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Option<Rect<u32>>; 4] {
   let outer_right = outer.origin.x + outer.size.width;
   let outer_bottom = outer.origin.y + outer.size.height;
@@ -108,7 +101,6 @@ pub struct FrameState {
 }
 
 impl FrameState {
-  #[must_use]
   pub const fn new() -> Self {
     Self { image: None, render_id: 0, active_controls: Vec::new(), pending_splits: Vec::new(), pending_completed: Vec::new() }
   }

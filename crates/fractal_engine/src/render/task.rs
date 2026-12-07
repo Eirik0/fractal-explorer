@@ -1,4 +1,5 @@
 mod bit_grid;
+mod context;
 mod flood_fill;
 mod grid;
 mod mariani_silver;
@@ -7,52 +8,55 @@ mod scanline;
 
 use std::sync::Arc;
 
+pub use context::YieldBudget;
+use context::{StepOutcome, TaskContext};
 use flood_fill::{FloodFillOrder, FloodFillWork};
 use fractal_core::{CartesianSpace, Point, SafeImageView, TaskControl};
 use mariani_silver::MarianiSilverWork;
-pub use sampler::YieldBudget;
-use sampler::{StepOutcome, TaskContext};
 use scanline::ScanlineWork;
 
 use super::config::{RenderConfig, RenderStrategy};
 use super::pass::PassMask;
 
 #[derive(Debug)]
-pub enum RenderWork {
+enum RenderWorkKind {
   FloodFill { work: FloodFillWork },
   MarianiSilver { work: MarianiSilverWork },
   Scanline { work: ScanlineWork },
 }
 
+#[derive(Debug)]
+pub struct RenderWork(RenderWorkKind);
+
 impl RenderWork {
   pub const fn new(image: SafeImageView, strategy: RenderStrategy, passes: PassMask) -> Self {
     let first_pass = passes.first_pass();
-    match strategy {
+    let kind = match strategy {
       RenderStrategy::FloodFillBreadthFirst => {
-        Self::FloodFill { work: FloodFillWork::new(image, FloodFillOrder::BreadthFirst, first_pass) }
+        RenderWorkKind::FloodFill { work: FloodFillWork::new(image, FloodFillOrder::BreadthFirst, first_pass) }
       }
       RenderStrategy::FloodFillDepthFirst => {
-        Self::FloodFill { work: FloodFillWork::new(image, FloodFillOrder::DepthFirst, first_pass) }
+        RenderWorkKind::FloodFill { work: FloodFillWork::new(image, FloodFillOrder::DepthFirst, first_pass) }
       }
-      RenderStrategy::MarianiSilver => Self::MarianiSilver { work: MarianiSilverWork::new(image, first_pass) },
-      RenderStrategy::Scanline => Self::Scanline { work: ScanlineWork::new(image, Point::new(0, 0), first_pass) },
-    }
+      RenderStrategy::MarianiSilver => RenderWorkKind::MarianiSilver { work: MarianiSilverWork::new(image, first_pass) },
+      RenderStrategy::Scanline => RenderWorkKind::Scanline { work: ScanlineWork::new(image, Point::new(0, 0), first_pass) },
+    };
+    Self(kind)
   }
 
-  #[inline]
   pub const fn image(&self) -> &SafeImageView {
-    match self {
-      Self::FloodFill { work } => work.image(),
-      Self::MarianiSilver { work } => work.image(),
-      Self::Scanline { work } => work.image(),
+    match &self.0 {
+      RenderWorkKind::FloodFill { work } => work.image(),
+      RenderWorkKind::MarianiSilver { work } => work.image(),
+      RenderWorkKind::Scanline { work } => work.image(),
     }
   }
 
   pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
-    match self {
-      Self::FloodFill { work } => work.count_remaining_samples(passes),
-      Self::MarianiSilver { work } => work.count_remaining_samples(passes),
-      Self::Scanline { work } => work.count_remaining_samples(passes),
+    match &self.0 {
+      RenderWorkKind::FloodFill { work } => work.count_remaining_samples(passes),
+      RenderWorkKind::MarianiSilver { work } => work.count_remaining_samples(passes),
+      RenderWorkKind::Scanline { work } => work.count_remaining_samples(passes),
     }
   }
 }
@@ -95,23 +99,27 @@ impl RenderResult {
 
 impl RenderTask {
   pub fn run(self) -> RenderResult {
-    let ctx = TaskContext::new(&self.config, self.cartesian_space, &self.control);
+    let ctx = TaskContext::new(&self.config, self.cartesian_space, &self.control, None);
     Self::execute(self.work, &ctx)
   }
 
   /// Executes this render task cooperatively, yielding back resumable work once `budget` expires.
   pub fn run_with_budget(self, budget: YieldBudget<'_>) -> RenderResult {
-    let ctx = TaskContext::with_yield_budget(&self.config, self.cartesian_space, &self.control, budget);
+    let ctx = TaskContext::new(&self.config, self.cartesian_space, &self.control, Some(budget));
     Self::execute(self.work, &ctx)
   }
 
   fn execute(work: RenderWork, ctx: &TaskContext<'_>) -> RenderResult {
-    match work {
-      RenderWork::FloodFill { work } => RenderResult::from_outcome(work.run(ctx), |w| RenderWork::FloodFill { work: w }),
-      RenderWork::MarianiSilver { work } => {
-        RenderResult::from_outcome(work.run(ctx), |w| RenderWork::MarianiSilver { work: w })
+    match work.0 {
+      RenderWorkKind::FloodFill { work } => {
+        RenderResult::from_outcome(work.run(ctx), |w| RenderWork(RenderWorkKind::FloodFill { work: w }))
       }
-      RenderWork::Scanline { work } => RenderResult::from_outcome(work.run(ctx), |w| RenderWork::Scanline { work: w }),
+      RenderWorkKind::MarianiSilver { work } => {
+        RenderResult::from_outcome(work.run(ctx), |w| RenderWork(RenderWorkKind::MarianiSilver { work: w }))
+      }
+      RenderWorkKind::Scanline { work } => {
+        RenderResult::from_outcome(work.run(ctx), |w| RenderWork(RenderWorkKind::Scanline { work: w }))
+      }
     }
   }
 }
@@ -212,16 +220,16 @@ mod tests {
       run_with_forced_splits(
         &config,
         cartesian_space,
-        RenderWork::FloodFill { work: FloodFillWork::new(coarse_image.as_view(), order, 1) },
+        RenderWork(RenderWorkKind::FloodFill { work: FloodFillWork::new(coarse_image.as_view(), order, 1) }),
       );
       assert_eq!(coarse_image.pixels().collect::<Vec<_>>(), expected);
 
       let final_image = Arc::new(SafeImage::new(size));
       let seed_control = TaskControl::new(u64::MAX, true);
-      let seed_ctx = TaskContext::new(&config, cartesian_space, &seed_control);
+      let seed_ctx = TaskContext::new(&config, cartesian_space, &seed_control, None);
       let final_work =
         FloodFillWork::new_seeded_for_test(final_image.as_view(), order, config.passes.last_pass(), &seed_ctx, 45);
-      run_with_forced_splits(&config, cartesian_space, RenderWork::FloodFill { work: final_work });
+      run_with_forced_splits(&config, cartesian_space, RenderWork(RenderWorkKind::FloodFill { work: final_work }));
       assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
     }
   }
@@ -239,15 +247,15 @@ mod tests {
     run_with_forced_splits(
       &config,
       cartesian_space,
-      RenderWork::MarianiSilver { work: MarianiSilverWork::new(coarse_image.as_view(), 1) },
+      RenderWork(RenderWorkKind::MarianiSilver { work: MarianiSilverWork::new(coarse_image.as_view(), 1) }),
     );
     assert_eq!(coarse_image.pixels().collect::<Vec<_>>(), expected);
 
     let final_image = Arc::new(SafeImage::new(size));
     let seed_control = TaskControl::new(u64::MAX, true);
-    let seed_ctx = TaskContext::new(&config, cartesian_space, &seed_control);
+    let seed_ctx = TaskContext::new(&config, cartesian_space, &seed_control, None);
     let final_work = MarianiSilverWork::new_seeded_for_test(final_image.as_view(), config.passes.last_pass(), &seed_ctx, 3);
-    run_with_forced_splits(&config, cartesian_space, RenderWork::MarianiSilver { work: final_work });
+    run_with_forced_splits(&config, cartesian_space, RenderWork(RenderWorkKind::MarianiSilver { work: final_work }));
     assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
   }
 
@@ -333,5 +341,82 @@ mod tests {
       assert!(yields > 0, "expected cooperative yields for {strategy:?}");
       assert_eq!(image.pixels().collect::<Vec<_>>(), expected);
     }
+  }
+
+  #[test]
+  fn test_cooperative_yield_makes_forward_progress_when_single_pixel_exceeds_slice() {
+    // Every pixel near z_0 = 0 for Julia c = 1/4 + 1e-8 exceeds INTERRUPT_POLL_INTERVAL without cycling.
+    let size = Size::new(6, 4);
+    let bounds = Rect::new(Point::new(-1.0e-6, -1.0e-6), Size::new(2.0e-6, 2.0e-6));
+    let mut config = RenderConfig::new(1);
+    config.fractal = Fractal::Julia { julia: Julia { c: Point::new(0.25 + 1.0e-8, 0.0) } };
+    config.max_iterations = 5_000;
+    config.passes = PassMask::new(1 << 5);
+    let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
+    let cartesian_space = CartesianSpace::new(size, bounds);
+    let expired_clock = || u64::MAX;
+
+    for strategy in [
+      RenderStrategy::Scanline,
+      RenderStrategy::FloodFillBreadthFirst,
+      RenderStrategy::FloodFillDepthFirst,
+      RenderStrategy::MarianiSilver,
+    ] {
+      let image = Arc::new(SafeImage::new(size));
+      let mut work = RenderWork::new(image.as_view(), strategy, config.passes);
+      let mut slices = 0_u32;
+
+      loop {
+        slices += 1;
+        assert!(slices <= 64, "cooperative yield stalled for {strategy:?}");
+        let control = Arc::new(TaskControl::new(work.count_remaining_samples(config.passes), false));
+        let task = RenderTask { config: config.clone(), work, cartesian_space, control: Arc::clone(&control) };
+        match task.run_with_budget(YieldBudget::new(0, &expired_clock)) {
+          RenderResult::Complete => {
+            assert_eq!(control.samples_remaining(), 0);
+            break;
+          }
+          RenderResult::Yield { work: remaining } => work = *remaining,
+          RenderResult::Split { .. } | RenderResult::Cancelled => panic!("unexpected non-yield interrupt"),
+        }
+      }
+
+      assert!(slices > 1, "expected multi-slice yielding for {strategy:?}");
+      assert_eq!(image.pixels().collect::<Vec<_>>(), expected);
+    }
+
+    // 64x supersampling (factor = 8) with max_iterations <= 4096 exercises mid-supersample sub_y yielding on pixel 1.
+    let ss_size = Size::new(4, 2);
+    let mut ss_config = RenderConfig::new(1);
+    ss_config.max_iterations = 64;
+    ss_config.passes = PassMask::new(1 << 8);
+    let ss_expected = render_complete_with_strategy(ss_size, bounds, &ss_config, RenderStrategy::Scanline);
+    let ss_space = CartesianSpace::new(ss_size, bounds);
+    let ss_image = Arc::new(SafeImage::new(ss_size));
+    let mut ss_work = RenderWork::new(ss_image.as_view(), RenderStrategy::Scanline, ss_config.passes);
+    let ss_ticks = Cell::new(0_u64);
+    let ss_clock = || {
+      let next = ss_ticks.get() + 1;
+      ss_ticks.set(next);
+      next
+    };
+    let mut ss_slices = 0_u32;
+    loop {
+      ss_slices += 1;
+      assert!(ss_slices <= 16, "supersample cooperative yield stalled");
+      let control = Arc::new(TaskControl::new(ss_work.count_remaining_samples(ss_config.passes), false));
+      // Pixel 0's record_samples observes tick 1 < 4; pixel 1's sub_y rows observe ticks 2, 3, 4 and yield at sub_y = 2.
+      let deadline = ss_ticks.get() + 4;
+      let task = RenderTask { config: ss_config.clone(), work: ss_work, cartesian_space: ss_space, control };
+      match task.run_with_budget(YieldBudget::new(deadline, &ss_clock)) {
+        RenderResult::Complete => break,
+        RenderResult::Yield { work: remaining } => ss_work = *remaining,
+        RenderResult::Split { .. } | RenderResult::Cancelled => panic!("unexpected non-yield interrupt"),
+      }
+    }
+    assert_eq!(ss_slices, 8);
+    // 7 slices yield mid-supersample on pixel 1 (4 ticks each = 28) + final pixel's record_samples (1 tick) = 29 ticks.
+    assert_eq!(ss_ticks.get(), 29);
+    assert_eq!(ss_image.pixels().collect::<Vec<_>>(), ss_expected);
   }
 }

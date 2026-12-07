@@ -21,8 +21,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Router, middleware};
 use fractal_core::Size;
-use fractal_engine::{FrameSnapshot, RenderConfig};
-use fractal_state::{ClientCommand, MAX_IMAGE_PIXELS, ServerMessage, parse_client_command};
+use fractal_engine::render::{FrameSnapshot, RenderConfig};
+use fractal_state::wire::{ClientCommand, MAX_IMAGE_PIXELS, ServerMessage, parse_client_command};
 use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 
@@ -394,7 +394,7 @@ mod tests {
   use std::net::SocketAddr;
   use std::time::Instant;
 
-  use fractal_engine::{PassMask, RenderStrategy};
+  use fractal_engine::render::{PassMask, RenderStrategy};
   use tokio::io::{AsyncReadExt, AsyncWriteExt};
   use tokio::net::{TcpListener, TcpStream};
 

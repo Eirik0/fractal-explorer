@@ -36,6 +36,11 @@ name = "🦀 Set up Rust nightly rustfmt"
 uses = "$/.github/actions/setup-rust"
 with = { toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}", components = "rustfmt", cache = "false" }
 
+[toolchains.rust-miri]
+name = "🦀 Set up Rust nightly miri"
+uses = "$/.github/actions/setup-rust"
+with = { toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}", components = "miri,rust-src", cache = "false" }
+
 [toolchains.rust-clippy]
 name = "🦀 Set up Rust stable clippy"
 uses = "$/.github/actions/setup-rust"
@@ -260,15 +265,17 @@ id = "check-lint-rust"
 emoji = "🔎"
 toolchains = ["rust-clippy"]
 needs = ["check-format-rust"]
+os_matrix = true
 paths = [
   "**/*.rs",
   ".clippy.toml",
-  "LICENSE",
-  "README.md",
   "@rust",
 ]
-step_name = "✨ Check lint (clippy)"
-run = ["cargo clippy --locked --workspace --all-targets -- -D warnings"]
+step_name = "✨ Check lint (clippy & rustdoc)"
+run = [
+  "cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings",
+  "cargo doc --locked --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
+]
 
 [[jobs]]
 id = "check-lint-toml"
@@ -368,6 +375,7 @@ needs = ["check-types-python"]
 os_matrix = true
 paths = [
   "**/*.py",
+  "**/tsconfig*.json",
   ".agents/skills/review-loop/references/checklist.md",
   ".gitattributes",
   ".github/workflows/release.yaml",
@@ -402,6 +410,23 @@ step_name = "⚗️ Run Rust unit tests"
 run = ["cargo test --locked --workspace"]
 
 [[jobs]]
+id = "check-deep"
+emoji = "🔬"
+toolchains = ["rust-miri", "rust"]
+needs = ["check-lint-rust"]
+paths = [
+  "crates/**",
+  ".gitattributes",
+  "@rust",
+]
+step_name = "🔬 Run Miri atomic/SIMD checks and release deep oracles"
+run = [
+  "cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::",
+  "cargo +nightly-2026-12-03 miri test --locked --config \"target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']\" --config \"target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']\" --config \"target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']\" -p fractal_engine -- fractals::simd::",
+  "cargo test --locked --release -p fractal_engine --test deep_oracles --features deep-tests",
+]
+
+[[jobs]]
 id = "check-tests-ui"
 emoji = "🧪"
 toolchains = ["node"]
@@ -434,8 +459,6 @@ paths = [
   "crates/**",
   "fractal-explorer-ui/**",
   ".clippy.toml",
-  "LICENSE",
-  "README.md",
   "tsconfig.base.json",
   "@node",
   "@rust",

@@ -2,7 +2,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 use fractal_core::{Palette, Point, Size};
-use fractal_engine::{Fractal, FrameSnapshot, FrameState, PassMask, RenderConfig, RenderStrategy};
+use fractal_engine::fractals::Fractal;
+use fractal_engine::render::{FrameSnapshot, FrameState, PassMask, RenderConfig, RenderStrategy};
 
 use super::renderer::{Command, Message, Renderer};
 

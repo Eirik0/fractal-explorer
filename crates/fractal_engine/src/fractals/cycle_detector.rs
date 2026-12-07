@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 /// Checks for cycles using a variation of Brent's cycle finding algorithm.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CycleDetector {

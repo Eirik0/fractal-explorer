@@ -2,7 +2,8 @@ use std::error::Error;
 use std::fmt;
 
 use fractal_core::{self, Palette, Point, Rgb, Size};
-use fractal_engine::{self, Fractal, MAX_ITERATIONS, PassMask, RenderConfig, RenderStrategy};
+use fractal_engine::fractals::{Fractal, Julia};
+use fractal_engine::render::{MAX_ITERATIONS, PassMask, RenderConfig, RenderStrategy};
 use serde::{Deserialize, Serialize};
 
 const MAX_IMAGE_DIMENSION: u32 = 16_384;
@@ -89,7 +90,7 @@ pub fn parse_client_command(raw: &str) -> Result<ClientCommand, ClientMessageErr
   ClientCommand::try_from(message).map_err(|source| ClientMessageError::Validation { source })
 }
 
-pub const fn validate_render_settings(max_iterations: u32, pass_mask: u16) -> Result<PassMask, WireValidationError> {
+const fn validate_render_settings(max_iterations: u32, pass_mask: u16) -> Result<PassMask, WireValidationError> {
   if max_iterations < 1 || max_iterations > MAX_ITERATIONS {
     return Err(WireValidationError::InvalidMaxIterations { max_iterations });
   }
@@ -111,7 +112,7 @@ pub enum FractalDescriptor {
 impl From<FractalDescriptor> for Fractal {
   fn from(value: FractalDescriptor) -> Self {
     match value {
-      FractalDescriptor::Julia { cx, cy } => Self::Julia { julia: fractal_engine::Julia { c: Point::new(cx, cy) } },
+      FractalDescriptor::Julia { cx, cy } => Self::Julia { julia: Julia { c: Point::new(cx, cy) } },
       FractalDescriptor::Mandelbrot => Self::Mandelbrot,
     }
   }
@@ -185,7 +186,7 @@ impl From<fractal_core::ColorStep> for ColorStep {
   }
 }
 
-pub fn validate_palette(value: &[ColorStep]) -> Result<Palette, WireValidationError> {
+fn validate_palette(value: &[ColorStep]) -> Result<Palette, WireValidationError> {
   if value.len() > MAX_PALETTE_STOPS {
     return Err(WireValidationError::TooManyPaletteStops { count: value.len() });
   }

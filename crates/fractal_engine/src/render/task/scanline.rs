@@ -1,7 +1,8 @@
 use fractal_core::{Interrupt, Point, SafeImageView};
 
 use super::super::pass::{PASSES, PassMask};
-use super::sampler::{PassSampler, StepOutcome, TaskContext};
+use super::context::{StepOutcome, TaskContext};
+use super::sampler::PassSampler;
 
 #[derive(Debug)]
 pub struct ScanlineWork {
@@ -30,7 +31,7 @@ impl ScanlineWork {
     for (pass_index, pass) in passes.iter_from(self.pass_index) {
       let sampler = PassSampler::new(ctx, &self.image, pass);
       let start = if pass_index == self.pass_index { self.start } else { Point::new(0, 0) };
-      let pass_result = self.run_pass(&sampler, pass.step, start);
+      let pass_result = self.run_pass(&sampler, pass.step, pass.samples == 1, start);
       drop(sampler);
       if let Err((interrupt, current_pixel)) = pass_result {
         return match interrupt {
@@ -47,18 +48,36 @@ impl ScanlineWork {
     StepOutcome::Complete
   }
 
-  fn run_pass(&self, sampler: &PassSampler<'_>, step: u32, start: Point<u32>) -> Result<(), (Interrupt, Point<u32>)> {
+  fn run_pass(
+    &self,
+    sampler: &PassSampler<'_>,
+    step: u32,
+    single_sample: bool,
+    start: Point<u32>,
+  ) -> Result<(), (Interrupt, Point<u32>)> {
     let size = self.image.bounds().size;
     let step_usize = step as usize;
+    let batch_limit = size.width.saturating_sub(step.saturating_mul(3));
+    let batch_stride = step.saturating_mul(4);
 
     for y in (start.y..size.height).step_by(step_usize) {
       let row = sampler.prepare_row(y);
-      let start_x = if y == start.y { start.x } else { 0 };
-      for x in (start_x..size.width).step_by(step_usize) {
+      let mut x = if y == start.y { start.x } else { 0 };
+      if single_sample {
+        while x < batch_limit {
+          let view_pixel = Point::new(x, y);
+          if let Err(interrupt) = sampler.sample_row_4(view_pixel, row) {
+            return Err((interrupt, view_pixel));
+          }
+          x += batch_stride;
+        }
+      }
+      while x < size.width {
         let view_pixel = Point::new(x, y);
         if let Err(interrupt) = sampler.sample_row_pixel(view_pixel, row) {
           return Err((interrupt, view_pixel));
         }
+        x += step;
       }
     }
 

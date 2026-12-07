@@ -3,7 +3,7 @@ use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, mpsc};
 
 use fractal_core::{CartesianSpace, Point, Rect, Size, TaskControl};
-use fractal_engine::{
+use fractal_engine::render::{
   FrameState,
   INITIAL_BOUNDS,
   PASSES,
@@ -520,7 +520,7 @@ mod tests {
 
     let cropped = image.as_view().crop(Rect::new(Point::new(2, 4), Size::new(8, 6)));
     let (left_view, right_view) = cropped.split_vertically();
-    let split = fractal_engine::SplitWork {
+    let split = fractal_engine::render::SplitWork {
       left_work: RenderWork::new(left_view, renderer.config.strategy, renderer.config.passes),
       right_work: Some(RenderWork::new(right_view, renderer.config.strategy, renderer.config.passes)),
     };

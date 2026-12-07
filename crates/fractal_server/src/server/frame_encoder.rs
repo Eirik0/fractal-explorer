@@ -1,4 +1,4 @@
-use fractal_engine::FrameSnapshot;
+use fractal_engine::render::FrameSnapshot;
 
 const FRAME_HEADER_WORDS: usize = 6;
 const CURSOR_WORDS: usize = 2;
@@ -64,7 +64,7 @@ mod tests {
   use std::sync::Arc;
 
   use fractal_core::{Point, Rect, Rgb, SafeImage, Size};
-  use fractal_engine::SplitLine;
+  use fractal_engine::render::SplitLine;
 
   use super::*;
 
