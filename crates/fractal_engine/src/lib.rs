@@ -20,6 +20,7 @@ pub use render::{
   SplitLine,
   SplitWork,
   ViewportState,
+  YieldBudget,
   ZOOM_SENSITIVITY,
   cropped_regions,
   partition_viewport,

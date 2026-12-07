@@ -1,17 +1,44 @@
 use std::cell::Cell;
+use std::fmt;
 
-use fractal_core::{CartesianSpace, Interrupt, Palette, Point, Rect, Rgb, SafeImageView, Size, TaskControl};
+use fractal_core::{CartesianSpace, DirtyTileBatch, Interrupt, Palette, Point, Rect, Rgb, SafeImageView, Size, TaskControl};
 
 use super::super::config::RenderConfig;
 use super::super::pass::{PassMask, RenderPass};
 
 const SAMPLES_FLUSH_STRIDE: u32 = 64;
 
+/// Cooperative time-slice deadline backed by a host-injected monotonic microsecond clock.
+#[derive(Clone, Copy)]
+pub struct YieldBudget<'a> {
+  now_us: &'a dyn Fn() -> u64,
+  deadline_us: u64,
+}
+
+impl<'a> YieldBudget<'a> {
+  #[must_use]
+  pub const fn new(deadline_us: u64, now_us: &'a dyn Fn() -> u64) -> Self {
+    Self { now_us, deadline_us }
+  }
+
+  #[inline]
+  fn is_expired(&self) -> bool {
+    (self.now_us)() >= self.deadline_us
+  }
+}
+
+impl fmt::Debug for YieldBudget<'_> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("YieldBudget").field("deadline_us", &self.deadline_us).finish_non_exhaustive()
+  }
+}
+
 #[derive(Debug)]
 pub enum StepOutcome<W> {
   Cancelled,
   Complete,
   Split { left: W, right: Option<W> },
+  Yield { work: W },
 }
 
 #[derive(Debug)]
@@ -25,15 +52,20 @@ impl SampleCounter {
     Self { remaining: Cell::new(remaining), pixels_since_flush: Cell::new(0) }
   }
 
-  fn record(&self, control: &TaskControl, samples: u64) {
+  fn record(&self, control: &TaskControl, yield_budget: Option<YieldBudget<'_>>, samples: u64) -> bool {
     let remaining = self.remaining.get().saturating_sub(samples);
     self.remaining.set(remaining);
     let since_flush = self.pixels_since_flush.get() + 1;
     if since_flush >= SAMPLES_FLUSH_STRIDE || samples >= u64::from(SAMPLES_FLUSH_STRIDE) {
       control.set_samples_remaining(remaining);
       self.pixels_since_flush.set(0);
+      if yield_budget.is_some_and(|budget| budget.is_expired()) {
+        control.request_yield();
+      }
+      true
     } else {
       self.pixels_since_flush.set(since_flush);
+      false
     }
   }
 
@@ -48,12 +80,28 @@ pub struct TaskContext<'a> {
   config: &'a RenderConfig,
   cartesian_space: CartesianSpace,
   control: &'a TaskControl,
+  yield_budget: Option<YieldBudget<'a>>,
   samples: SampleCounter,
 }
 
 impl<'a> TaskContext<'a> {
   pub fn new(config: &'a RenderConfig, cartesian_space: CartesianSpace, control: &'a TaskControl) -> Self {
-    Self { config, cartesian_space, control, samples: SampleCounter::new(control.samples_remaining()) }
+    Self { config, cartesian_space, control, yield_budget: None, samples: SampleCounter::new(control.samples_remaining()) }
+  }
+
+  pub fn with_yield_budget(
+    config: &'a RenderConfig,
+    cartesian_space: CartesianSpace,
+    control: &'a TaskControl,
+    yield_budget: YieldBudget<'a>,
+  ) -> Self {
+    Self {
+      config,
+      cartesian_space,
+      control,
+      yield_budget: Some(yield_budget),
+      samples: SampleCounter::new(control.samples_remaining()),
+    }
   }
 
   pub const fn passes(&self) -> PassMask {
@@ -74,13 +122,15 @@ pub struct RowContext {
   indicator_y: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct PassSampler<'a> {
   config: &'a RenderConfig,
   cartesian_space: CartesianSpace,
   control: &'a TaskControl,
+  yield_budget: Option<YieldBudget<'a>>,
   samples: &'a SampleCounter,
   image: &'a SafeImageView,
+  dirty_batch: DirtyTileBatch<'a>,
   bounds: Rect<u32>,
   pass: RenderPass,
   half_step: f64,
@@ -98,15 +148,17 @@ impl<'a> PassSampler<'a> {
       config: ctx.config,
       cartesian_space: ctx.cartesian_space,
       control: ctx.control,
+      yield_budget: ctx.yield_budget,
       samples: &ctx.samples,
       image,
+      dirty_batch: image.dirty_batch(),
       bounds: image.bounds(),
       pass,
       half_step: f64::from(pass.step) * 0.5,
       samples_per_pixel: pass.samples_per_pixel(),
       sample_shift: pass.samples.trailing_zeros() * 2,
       sub_step,
-      sub_start_offset: sub_step.mul_add(0.5, -0.5),
+      sub_start_offset: sub_step * 0.5 - 0.5,
     }
   }
 
@@ -130,8 +182,10 @@ impl<'a> PassSampler<'a> {
       self.supersample(Point::new(render_x, row.render_y))?
     };
 
-    self.pass.draw_pixel(self.image, view_pixel, color);
-    self.samples.record(self.control, self.samples_per_pixel);
+    self.pass.draw_pixel(self.image, view_pixel, color, &self.dirty_batch);
+    if self.samples.record(self.control, self.yield_budget, self.samples_per_pixel) {
+      self.dirty_batch.flush();
+    }
     Ok(escaped)
   }
 
@@ -146,6 +200,7 @@ impl<'a> PassSampler<'a> {
       self.image,
       Point::new(grid_point.x * self.pass.step, grid_point.y * self.pass.step),
       Palette::INTERIOR_COLOR,
+      &self.dirty_batch,
     );
   }
 
@@ -157,13 +212,14 @@ impl<'a> PassSampler<'a> {
         Size::new(inner_grid_rect.size.width * step, inner_grid_rect.size.height * step),
       ),
       Palette::INTERIOR_COLOR,
+      &self.dirty_batch,
     );
     self.record_skipped_cells(inner_grid_rect.size.area());
   }
 
   pub fn record_skipped_cells(&self, skipped_cells: u64) {
-    if skipped_cells > 0 {
-      self.samples.record(self.control, skipped_cells * self.samples_per_pixel);
+    if skipped_cells > 0 && self.samples.record(self.control, self.yield_budget, skipped_cells * self.samples_per_pixel) {
+      self.dirty_batch.flush();
     }
   }
 
@@ -171,7 +227,16 @@ impl<'a> PassSampler<'a> {
     self
       .config
       .fractal
-      .escape_time(point, self.config.max_iterations, || self.control.is_interrupted())
+      .escape_time(point, self.config.max_iterations, || {
+        if self.control.is_interrupted() {
+          return true;
+        }
+        if self.yield_budget.is_some_and(|budget| budget.is_expired()) {
+          self.control.request_yield();
+          return true;
+        }
+        false
+      })
       .ok_or_else(|| self.control.check_interrupt().expect_err("interrupted escape_time must have interrupt flag set"))
   }
 
@@ -221,7 +286,7 @@ mod tests {
   use crate::fractals::{Fractal, Julia};
 
   #[test]
-  fn test_pass_sampler_escape_time_propagates_split_and_cancel_interrupts() {
+  fn test_pass_sampler_escape_time_propagates_split_cancel_and_yield_interrupts() {
     let size = Size::new(1, 1);
     let image = Arc::new(SafeImage::new(size));
     let view = image.as_view();
@@ -241,6 +306,13 @@ mod tests {
     let cancel_ctx = TaskContext::new(&config, cartesian_space, &cancel_control);
     let cancel_sampler = PassSampler::new(&cancel_ctx, &view, RenderPass { step: 1, samples: 1 });
     assert_eq!(cancel_sampler.escape_time(cusp), Err(Interrupt::Cancel));
+
+    let yield_control = TaskControl::new(1, true);
+    let expired_clock = || 10_000_u64;
+    let yield_ctx =
+      TaskContext::with_yield_budget(&config, cartesian_space, &yield_control, YieldBudget::new(10_000, &expired_clock));
+    let yield_sampler = PassSampler::new(&yield_ctx, &view, RenderPass { step: 1, samples: 1 });
+    assert_eq!(yield_sampler.escape_time(cusp), Err(Interrupt::Yield));
   }
 
   #[test]
@@ -273,15 +345,15 @@ mod tests {
     let control = TaskControl::new(200, true);
     let counter = SampleCounter::new(200);
     for _ in 0..(SAMPLES_FLUSH_STRIDE - 1) {
-      counter.record(&control, 1);
+      assert!(!counter.record(&control, None, 1));
     }
     assert_eq!(control.samples_remaining(), 200);
 
-    counter.record(&control, 1);
+    assert!(counter.record(&control, None, 1));
     let after_stride = 200 - u64::from(SAMPLES_FLUSH_STRIDE);
     assert_eq!(control.samples_remaining(), after_stride);
 
-    counter.record(&control, u64::from(SAMPLES_FLUSH_STRIDE));
+    assert!(counter.record(&control, None, u64::from(SAMPLES_FLUSH_STRIDE)));
     assert_eq!(control.samples_remaining(), after_stride - u64::from(SAMPLES_FLUSH_STRIDE));
 
     let config = RenderConfig::new(1);

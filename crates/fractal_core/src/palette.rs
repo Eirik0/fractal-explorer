@@ -17,13 +17,11 @@ impl Rgb {
   pub const BLACK: Self = Self::new(0, 0, 0);
   pub const WHITE: Self = Self::new(255, 255, 255);
 
-  #[must_use]
   pub const fn new(r: u8, g: u8, b: u8) -> Self {
     Self { r, g, b }
   }
 
   #[inline]
-  #[must_use]
   pub const fn to_u32(self) -> u32 {
     u32::from_le_bytes([self.r, self.g, self.b, 255])
   }
@@ -66,7 +64,6 @@ impl Palette {
   pub const INTERIOR_COLOR: Rgb = Rgb::BLACK;
 
   /// Falls back to a single white color when `color_steps` is empty.
-  #[must_use]
   pub fn new(color_steps: &[ColorStep]) -> Self {
     let steps: Box<[ColorStep]> = color_steps.into();
     let total_steps = color_steps
@@ -88,13 +85,11 @@ impl Palette {
     Self { colors, steps }
   }
 
-  #[must_use]
   pub const fn steps(&self) -> &[ColorStep] {
     &self.steps
   }
 
   #[inline]
-  #[must_use]
   pub fn get_color(&self, i: u32, max_iterations: u32) -> Rgb {
     if i == max_iterations { Self::INTERIOR_COLOR } else { self.colors[(i as usize) % self.colors.len()] }
   }

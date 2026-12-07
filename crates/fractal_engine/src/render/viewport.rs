@@ -14,19 +14,14 @@ pub struct ViewportState {
 }
 
 impl ViewportState {
-  #[must_use]
   pub fn new(size: Size<u32>) -> Self {
     Self { image: Arc::new(SafeImage::new(size)), cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS) }
   }
 
-  #[inline]
-  #[must_use]
   pub const fn image(&self) -> &Arc<SafeImage> {
     &self.image
   }
 
-  #[inline]
-  #[must_use]
   pub const fn cartesian_space(&self) -> CartesianSpace {
     self.cartesian_space
   }
@@ -35,10 +30,9 @@ impl ViewportState {
     self.cartesian_space.set_image_size(size);
   }
 
-  pub fn realloc_image_if_needed(&mut self) {
-    let target_size = self.cartesian_space.image_size();
-    if self.image.size() != target_size {
-      self.image = Arc::new(SafeImage::new(target_size));
+  pub fn resize_image_if_needed(&mut self, size: Size<u32>) {
+    if self.image.size() != size {
+      self.image = Arc::new(SafeImage::new(size));
     }
   }
 
@@ -49,7 +43,6 @@ impl ViewportState {
   }
 }
 
-#[must_use]
 pub fn partition_viewport(image: &Arc<SafeImage>, thread_count: usize) -> (Vec<SafeImageView>, Vec<SplitLine>) {
   let mut sub_images = vec![image.as_view()];
   let mut initial_splits = Vec::with_capacity(thread_count.saturating_sub(1));

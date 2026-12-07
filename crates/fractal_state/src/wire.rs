@@ -89,6 +89,16 @@ pub fn parse_client_command(raw: &str) -> Result<ClientCommand, ClientMessageErr
   ClientCommand::try_from(message).map_err(|source| ClientMessageError::Validation { source })
 }
 
+pub const fn validate_render_settings(max_iterations: u32, pass_mask: u16) -> Result<PassMask, WireValidationError> {
+  if max_iterations < 1 || max_iterations > MAX_ITERATIONS {
+    return Err(WireValidationError::InvalidMaxIterations { max_iterations });
+  }
+  let Some(passes) = PassMask::try_new(pass_mask) else {
+    return Err(WireValidationError::InvalidPassMask { pass_mask });
+  };
+  Ok(passes)
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "fractal")]
 pub enum FractalDescriptor {
@@ -175,7 +185,7 @@ impl From<fractal_core::ColorStep> for ColorStep {
   }
 }
 
-fn validate_palette(value: &[ColorStep]) -> Result<Palette, WireValidationError> {
+pub fn validate_palette(value: &[ColorStep]) -> Result<Palette, WireValidationError> {
   if value.len() > MAX_PALETTE_STOPS {
     return Err(WireValidationError::TooManyPaletteStops { count: value.len() });
   }
@@ -228,12 +238,7 @@ impl TryFrom<ClientMessage> for ClientCommand {
       ClientMessage::Zoom { x, y, delta } => Ok(Self::Zoom { center: Point::new(x, y), delta }),
       ClientMessage::FractalSettings { fractal } => Ok(Self::FractalSettings { fractal: fractal.into() }),
       ClientMessage::RenderSettings { max_iterations, strategy, pass_mask } => {
-        if !(1..=MAX_ITERATIONS).contains(&max_iterations) {
-          return Err(WireValidationError::InvalidMaxIterations { max_iterations });
-        }
-        let Some(passes) = PassMask::try_new(pass_mask) else {
-          return Err(WireValidationError::InvalidPassMask { pass_mask });
-        };
+        let passes = validate_render_settings(max_iterations, pass_mask)?;
         Ok(Self::RenderSettings { max_iterations, strategy: strategy.into(), passes })
       }
       ClientMessage::ColorSettings { palette } => Ok(Self::ColorSettings { palette: validate_palette(&palette)? }),

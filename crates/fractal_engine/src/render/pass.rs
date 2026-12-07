@@ -1,4 +1,4 @@
-use fractal_core::{Point, Rect, Rgb, SafeImageView, Size};
+use fractal_core::{DirtyTileBatch, Point, Rect, Rgb, SafeImageView, Size};
 
 const NUM_PASSES: usize = 12;
 const ALL_PASS_BITS: u16 = (1 << NUM_PASSES) - 1;
@@ -62,7 +62,7 @@ impl PassMask {
 
   #[inline]
   #[must_use]
-  pub const fn first_pass(self) -> usize {
+  pub(super) const fn first_pass(self) -> usize {
     self.bits.trailing_zeros() as usize
   }
 
@@ -74,7 +74,7 @@ impl PassMask {
 
   #[inline]
   #[must_use]
-  pub const fn next_pass(self, current: usize) -> Option<usize> {
+  pub(super) const fn next_pass(self, current: usize) -> Option<usize> {
     assert!(current < NUM_PASSES, "pass index out of bounds");
     let remaining = self.bits & !((1_u16 << (current + 1)) - 1);
     if remaining == 0 { None } else { Some(remaining.trailing_zeros() as usize) }
@@ -82,21 +82,21 @@ impl PassMask {
 
   #[inline]
   #[must_use]
-  pub const fn iter_from(self, start: usize) -> PassIter {
+  pub(super) const fn iter_from(self, start: usize) -> PassIter {
     assert!(start < NUM_PASSES, "pass index out of bounds");
     PassIter { remaining: self.bits & !((1_u16 << start) - 1) }
   }
 
   #[inline]
   #[must_use]
-  pub const fn iter_after(self, current: usize) -> PassIter {
+  pub(super) const fn iter_after(self, current: usize) -> PassIter {
     assert!(current < NUM_PASSES, "pass index out of bounds");
     PassIter { remaining: self.bits & !((1_u16 << (current + 1)) - 1) }
   }
 }
 
 #[derive(Clone, Debug)]
-pub struct PassIter {
+pub(super) struct PassIter {
   remaining: u16,
 }
 
@@ -122,12 +122,12 @@ pub struct RenderPass {
 impl RenderPass {
   #[inline]
   #[must_use]
-  pub const fn grid_size(self, size: Size<u32>) -> Size<u32> {
+  pub(super) const fn grid_size(self, size: Size<u32>) -> Size<u32> {
     Size::new(size.width.div_ceil(self.step), size.height.div_ceil(self.step))
   }
 
   #[must_use]
-  pub fn samples_remaining(self, start: Point<u32>, size: Size<u32>) -> u64 {
+  pub(super) fn samples_remaining(self, start: Point<u32>, size: Size<u32>) -> u64 {
     if start.y >= size.height {
       return 0;
     }
@@ -145,11 +145,11 @@ impl RenderPass {
   }
 
   #[inline]
-  pub fn draw_pixel(self, image: &SafeImageView, view_pixel: Point<u32>, color: Rgb) {
+  pub(super) fn draw_pixel(self, image: &SafeImageView, view_pixel: Point<u32>, color: Rgb, dirty_batch: &DirtyTileBatch<'_>) {
     if self.step > 1 {
-      image.fill_rect(Rect::new(view_pixel, Size::new(self.step, self.step)), color);
+      image.fill_rect(Rect::new(view_pixel, Size::new(self.step, self.step)), color, dirty_batch);
     } else {
-      image.set_pixel(view_pixel, color);
+      image.set_pixel(view_pixel, color, dirty_batch);
     }
   }
 }

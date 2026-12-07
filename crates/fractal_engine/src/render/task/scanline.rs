@@ -30,13 +30,16 @@ impl ScanlineWork {
     for (pass_index, pass) in passes.iter_from(self.pass_index) {
       let sampler = PassSampler::new(ctx, &self.image, pass);
       let start = if pass_index == self.pass_index { self.start } else { Point::new(0, 0) };
-      if let Err((interrupt, current_pixel)) = self.run_pass(&sampler, pass.step, start) {
+      let pass_result = self.run_pass(&sampler, pass.step, start);
+      drop(sampler);
+      if let Err((interrupt, current_pixel)) = pass_result {
         return match interrupt {
           Interrupt::Cancel => StepOutcome::Cancelled,
           Interrupt::Split => {
             let (left, right) = Self::new(self.image, current_pixel, pass_index).split(passes);
             StepOutcome::Split { left, right }
           }
+          Interrupt::Yield => StepOutcome::Yield { work: Self::new(self.image, current_pixel, pass_index) },
         };
       }
     }

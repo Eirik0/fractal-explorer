@@ -153,6 +153,7 @@ impl Renderer {
         self.frame_state.lock().expect("failed to lock frame state").complete_task(self.active_controls(), completed_bounds);
       }
       RenderResult::Cancelled => unreachable!("Cancelled results only occur in wait_for_workers"),
+      RenderResult::Yield { .. } => unreachable!("Yield results only occur with a YieldBudget"),
     }
   }
 
@@ -198,10 +199,12 @@ impl Renderer {
 
   fn drain_and_finish(&mut self, initial_size: Option<Size<u32>>, mut should_render: bool) -> ControlFlow<()> {
     let mut pending_space_size = initial_size;
+    let mut final_size = initial_size;
     for message in self.cancel_and_drain_workers() {
       match message {
         Message::Render { command: Command::SetSize { size } } => {
           pending_space_size = Some(size);
+          final_size = Some(size);
           should_render = true;
         }
         Message::Render { command: Command::SyncConfig } => {
@@ -223,8 +226,10 @@ impl Renderer {
     if let Some(size) = pending_space_size {
       self.sync_viewport_space_size(size);
     }
-    if let Some(viewport) = &mut self.viewport {
-      viewport.realloc_image_if_needed();
+    if let Some(size) = final_size
+      && let Some(viewport) = &mut self.viewport
+    {
+      viewport.resize_image_if_needed(size);
     }
 
     if !should_render {

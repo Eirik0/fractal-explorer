@@ -3,35 +3,19 @@ use fractal_core::{Interrupt, Point, Rect, SafeImageView, Size};
 #[cfg(test)]
 use super::super::pass::PASSES;
 use super::super::pass::PassMask;
-use super::grid::{GridState, count_grid_remaining_samples, slice_grid, split_active_grid};
+use super::bit_grid::{CellState, PackedCellGrid};
+use super::grid::{GridState, count_grid_remaining_samples, split_active_grid};
 use super::sampler::{PassSampler, StepOutcome, TaskContext};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum MarianiCell {
-  Escaped,
-  Trapped,
-  Unvisited,
-}
 
 #[derive(Debug)]
 struct MarianiSilverState {
-  grid_size: Size<u32>,
-  cells: Vec<MarianiCell>,
+  cells: PackedCellGrid,
   rectangles: Vec<Rect<u32>>,
 }
 
 impl MarianiSilverState {
   fn new(grid_size: Size<u32>) -> Self {
-    let cell_count = usize::try_from(grid_size.area()).expect("grid area fits in usize");
-    Self {
-      grid_size,
-      cells: vec![MarianiCell::Unvisited; cell_count],
-      rectangles: vec![Rect::new(Point::new(0, 0), grid_size)],
-    }
-  }
-
-  const fn cell_index(&self, cell: Point<u32>) -> usize {
-    (cell.y as usize) * (self.grid_size.width as usize) + (cell.x as usize)
+    Self { cells: PackedCellGrid::new(grid_size), rectangles: vec![Rect::new(Point::new(0, 0), grid_size)] }
   }
 
   fn process_rect(&mut self, sampler: &PassSampler<'_>, rect: Rect<u32>) -> Result<(), Interrupt> {
@@ -87,13 +71,8 @@ impl MarianiSilverState {
 
   fn fill_trapped_interior(&mut self, sampler: &PassSampler<'_>, rect: Rect<u32>) {
     let Rect { origin: Point { x, y }, size: Size { width, height } } = rect;
-    let stride = self.grid_size.width as usize;
-    let inner_start = x as usize + 1;
-    let inner_end = (x + width - 1) as usize;
-
     for cy in (y + 1)..(y + height - 1) {
-      let row_offset = (cy as usize) * stride;
-      self.cells[row_offset + inner_start..row_offset + inner_end].fill(MarianiCell::Trapped);
+      self.cells.fill_row_range(cy, x + 1, x + width - 1, CellState::Trapped);
     }
 
     sampler.fill_trapped_interior(Rect::new(Point::new(x + 1, y + 1), Size::new(width - 2, height - 2)));
@@ -113,27 +92,27 @@ impl MarianiSilverState {
   }
 
   fn inspect_cell(&mut self, sampler: &PassSampler<'_>, cell: Point<u32>) -> Result<bool, Interrupt> {
-    let idx = self.cell_index(cell);
-    match self.cells[idx] {
-      MarianiCell::Escaped => Ok(true),
-      MarianiCell::Trapped => Ok(false),
-      MarianiCell::Unvisited => {
+    let idx = self.cells.index(cell.x, cell.y);
+    match self.cells.get(idx) {
+      CellState::Escaped => Ok(true),
+      CellState::Trapped => Ok(false),
+      CellState::Unvisited => {
         let escaped = sampler.evaluate_grid_cell(cell)?;
-        self.cells[idx] = if escaped { MarianiCell::Escaped } else { MarianiCell::Trapped };
+        self.cells.set(idx, if escaped { CellState::Escaped } else { CellState::Trapped });
         Ok(escaped)
       }
+      CellState::Enqueued => unreachable!("mariani-silver never marks cells enqueued"),
     }
   }
 }
 
 impl GridState for MarianiSilverState {
   fn grid_size(&self) -> Size<u32> {
-    self.grid_size
+    self.cells.size()
   }
 
   fn pending_cells(&self) -> u64 {
-    let pending = self.cells.iter().filter(|&&cell| cell == MarianiCell::Unvisited).count();
-    u64::try_from(pending).expect("cell count fits in u64")
+    self.cells.count_pending()
   }
 
   fn active_bounds(&self) -> Rect<u32> {
@@ -153,7 +132,7 @@ impl GridState for MarianiSilverState {
 
   fn slice(&self, sub_rect: Rect<u32>) -> Self {
     let Rect { origin: Point { x: ox, y: oy }, size } = sub_rect;
-    let cells = slice_grid(&self.cells, self.grid_size.width, sub_rect);
+    let cells = self.cells.slice(sub_rect);
 
     let sub_end_x = ox + size.width;
     let sub_end_y = oy + size.height;
@@ -170,7 +149,7 @@ impl GridState for MarianiSilverState {
       })
       .collect();
 
-    Self { grid_size: size, cells, rectangles }
+    Self { cells, rectangles }
   }
 }
 
@@ -196,6 +175,7 @@ impl MarianiSilverWork {
       let rect = state.rectangles.pop().expect("non-empty rectangles");
       state.process_rect(&sampler, rect).expect("no interrupt");
     }
+    drop(sampler);
     Self { image, pass_index, state: Some(Box::new(state)) }
   }
 
@@ -221,9 +201,15 @@ impl MarianiSilverWork {
           Ok(()) => {}
           Err(Interrupt::Cancel) => return StepOutcome::Cancelled,
           Err(Interrupt::Split) => {
+            drop(sampler);
             state.rectangles.push(rect);
             let (left, right) = Self::split_active(self.image, pass_index, passes, state);
             return StepOutcome::Split { left, right };
+          }
+          Err(Interrupt::Yield) => {
+            drop(sampler);
+            state.rectangles.push(rect);
+            return StepOutcome::Yield { work: Self { image: self.image, pass_index, state: Some(Box::new(state)) } };
           }
         }
       }

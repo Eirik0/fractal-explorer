@@ -7,5 +7,5 @@ mod task_control;
 
 pub use cartesian_space::{CartesianSpace, Point, Rect, Size};
 pub use palette::{ColorStep, Palette, Rgb};
-pub use safe_image::{SafeImage, SafeImageView};
+pub use safe_image::{DIRTY_TILE_SIZE, DirtyTileBatch, SafeImage, SafeImageView};
 pub use task_control::{Interrupt, TaskControl};

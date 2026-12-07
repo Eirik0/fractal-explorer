@@ -26,20 +26,6 @@ pub fn count_grid_remaining_samples<S: GridState>(
   current_samples + later_samples
 }
 
-pub fn slice_grid<T: Copy>(cells: &[T], parent_width: u32, sub_rect: Rect<u32>) -> Vec<T> {
-  let Rect { origin: Point { x: ox, y: oy }, size } = sub_rect;
-  let cell_count = usize::try_from(size.area()).expect("sub-grid area fits in usize");
-  let mut sliced = Vec::with_capacity(cell_count);
-  let parent_stride = parent_width as usize;
-  let sub_width = size.width as usize;
-
-  for row in oy..(oy + size.height) {
-    let row_start = (row as usize) * parent_stride + (ox as usize);
-    sliced.extend_from_slice(&cells[row_start..row_start + sub_width]);
-  }
-  sliced
-}
-
 struct GridPartition {
   first_image: SafeImageView,
   second_image: SafeImageView,

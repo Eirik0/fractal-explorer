@@ -1,3 +1,4 @@
+mod bit_grid;
 mod flood_fill;
 mod grid;
 mod mariani_silver;
@@ -9,6 +10,7 @@ use std::sync::Arc;
 use flood_fill::{FloodFillOrder, FloodFillWork};
 use fractal_core::{CartesianSpace, Point, SafeImageView, TaskControl};
 use mariani_silver::MarianiSilverWork;
+pub use sampler::YieldBudget;
 use sampler::{StepOutcome, TaskContext};
 use scanline::ScanlineWork;
 
@@ -23,7 +25,6 @@ pub enum RenderWork {
 }
 
 impl RenderWork {
-  #[must_use]
   pub const fn new(image: SafeImageView, strategy: RenderStrategy, passes: PassMask) -> Self {
     let first_pass = passes.first_pass();
     match strategy {
@@ -39,7 +40,6 @@ impl RenderWork {
   }
 
   #[inline]
-  #[must_use]
   pub const fn image(&self) -> &SafeImageView {
     match self {
       Self::FloodFill { work } => work.image(),
@@ -48,7 +48,6 @@ impl RenderWork {
     }
   }
 
-  #[must_use]
   pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     match self {
       Self::FloodFill { work } => work.count_remaining_samples(passes),
@@ -73,10 +72,12 @@ pub struct SplitWork {
 }
 
 #[derive(Debug)]
+#[must_use]
 pub enum RenderResult {
   Cancelled,
   Complete,
   Split { split: Box<SplitWork> },
+  Yield { work: Box<RenderWork> },
 }
 
 impl RenderResult {
@@ -87,26 +88,37 @@ impl RenderResult {
       StepOutcome::Split { left, right } => {
         Self::Split { split: Box::new(SplitWork { left_work: wrap(left), right_work: right.map(wrap) }) }
       }
+      StepOutcome::Yield { work } => Self::Yield { work: Box::new(wrap(work)) },
     }
   }
 }
 
 impl RenderTask {
-  #[must_use]
   pub fn run(self) -> RenderResult {
     let ctx = TaskContext::new(&self.config, self.cartesian_space, &self.control);
-    match self.work {
-      RenderWork::FloodFill { work } => RenderResult::from_outcome(work.run(&ctx), |w| RenderWork::FloodFill { work: w }),
+    Self::execute(self.work, &ctx)
+  }
+
+  /// Executes this render task cooperatively, yielding back resumable work once `budget` expires.
+  pub fn run_with_budget(self, budget: YieldBudget<'_>) -> RenderResult {
+    let ctx = TaskContext::with_yield_budget(&self.config, self.cartesian_space, &self.control, budget);
+    Self::execute(self.work, &ctx)
+  }
+
+  fn execute(work: RenderWork, ctx: &TaskContext<'_>) -> RenderResult {
+    match work {
+      RenderWork::FloodFill { work } => RenderResult::from_outcome(work.run(ctx), |w| RenderWork::FloodFill { work: w }),
       RenderWork::MarianiSilver { work } => {
-        RenderResult::from_outcome(work.run(&ctx), |w| RenderWork::MarianiSilver { work: w })
+        RenderResult::from_outcome(work.run(ctx), |w| RenderWork::MarianiSilver { work: w })
       }
-      RenderWork::Scanline { work } => RenderResult::from_outcome(work.run(&ctx), |w| RenderWork::Scanline { work: w }),
+      RenderWork::Scanline { work } => RenderResult::from_outcome(work.run(ctx), |w| RenderWork::Scanline { work: w }),
     }
   }
 }
 
 #[cfg(test)]
 mod tests {
+  use std::cell::Cell;
   use std::collections::VecDeque;
 
   use fractal_core::{ColorStep, Palette, Rect, Rgb, SafeImage, Size};
@@ -153,6 +165,7 @@ mod tests {
           }
         }
         RenderResult::Cancelled => panic!("unexpected cancel"),
+        RenderResult::Yield { .. } => panic!("unexpected yield"),
       }
     }
   }
@@ -271,5 +284,54 @@ mod tests {
     let ultra_pixels = render_complete_with_strategy(Size::new(2, 2), bounds, &ultra_config, RenderStrategy::Scanline);
     assert_eq!(ultra_pixels.len(), 4);
     assert!(ultra_pixels.iter().all(|&pixel| pixel != 0));
+  }
+
+  #[test]
+  fn test_cooperative_yield_resumes_all_strategies_to_exact_pixels() {
+    let size = Size::new(20, 14);
+    let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
+    let mut config = RenderConfig::new(1);
+    config.max_iterations = 48;
+    config.passes = PassMask::new((1 << 4) | (1 << 5) | (1 << 6));
+    let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
+    let cartesian_space = CartesianSpace::new(size, bounds);
+
+    for strategy in [
+      RenderStrategy::Scanline,
+      RenderStrategy::FloodFillBreadthFirst,
+      RenderStrategy::FloodFillDepthFirst,
+      RenderStrategy::MarianiSilver,
+    ] {
+      let image = Arc::new(SafeImage::new(size));
+      let mut work = RenderWork::new(image.as_view(), strategy, config.passes);
+      let mut yields = 0_u32;
+      let ticks = Cell::new(0_u64);
+      let clock = || {
+        let next = ticks.get() + 1;
+        ticks.set(next);
+        next
+      };
+
+      loop {
+        let control = Arc::new(TaskControl::new(work.count_remaining_samples(config.passes), false));
+        let deadline = ticks.get() + 1;
+        let task = RenderTask { config: config.clone(), work, cartesian_space, control: Arc::clone(&control) };
+        match task.run_with_budget(YieldBudget::new(deadline, &clock)) {
+          RenderResult::Complete => {
+            assert_eq!(control.samples_remaining(), 0);
+            break;
+          }
+          RenderResult::Yield { work: remaining } => {
+            yields += 1;
+            work = *remaining;
+          }
+          RenderResult::Split { .. } => panic!("unexpected split during cooperative yield"),
+          RenderResult::Cancelled => panic!("unexpected cancel during cooperative yield"),
+        }
+      }
+
+      assert!(yields > 0, "expected cooperative yields for {strategy:?}");
+      assert_eq!(image.pixels().collect::<Vec<_>>(), expected);
+    }
   }
 }

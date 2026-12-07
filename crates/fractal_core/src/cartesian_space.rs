@@ -10,7 +10,6 @@ pub struct Point<T> {
 }
 
 impl<T> Point<T> {
-  #[must_use]
   pub const fn new(x: T, y: T) -> Self {
     Self { x, y }
   }
@@ -23,7 +22,6 @@ pub struct Size<T> {
 }
 
 impl<T> Size<T> {
-  #[must_use]
   pub const fn new(width: T, height: T) -> Self {
     Self { width, height }
   }
@@ -31,7 +29,6 @@ impl<T> Size<T> {
 
 impl Size<u32> {
   #[inline]
-  #[must_use]
   pub fn area(self) -> u64 {
     u64::from(self.width) * u64::from(self.height)
   }
@@ -44,15 +41,14 @@ pub struct Rect<T> {
 }
 
 impl<T> Rect<T> {
-  #[must_use]
   pub const fn new(origin: Point<T>, size: Size<T>) -> Self {
     Self { origin, size }
   }
 }
 
-/// Manages the affine transformation from pixel coordinates to a bounded area within a continuous Cartesian domain (ℝ²).
+/// Manages the affine transformation from pixel coordinates (`+y` downward) to the mathematical complex plane (`+Im` upward).
 ///
-/// Preserves square pixels across aspect ratios.
+/// Stores `origin` at the top-left corner `(left_re, top_im)` and preserves square pixels across aspect ratios.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CartesianSpace {
   image_size: Size<u32>,
@@ -62,28 +58,19 @@ pub struct CartesianSpace {
 
 impl CartesianSpace {
   /// Creates a new `CartesianSpace`, expanding `bounds` to match the aspect ratio of `image_size`.
-  #[must_use]
   pub fn new(image_size: Size<u32>, bounds: Rect<f64>) -> Self {
     assert!(image_size.width > 0 && image_size.height > 0, "image dimensions must be non-zero");
     Self::from_bounds(image_size, bounds)
   }
 
   #[inline]
-  #[must_use]
-  pub const fn image_size(&self) -> Size<u32> {
-    self.image_size
-  }
-
-  #[inline]
-  #[must_use]
   pub const fn transform_x(&self, image_x: f64) -> f64 {
     image_x * self.scale_inv + self.origin.x
   }
 
   #[inline]
-  #[must_use]
   pub const fn transform_y(&self, image_y: f64) -> f64 {
-    image_y * self.scale_inv + self.origin.y
+    self.origin.y - image_y * self.scale_inv
   }
 
   /// Resets the Cartesian viewport to `bounds`, expanding to match the current image aspect ratio.
@@ -114,10 +101,10 @@ impl CartesianSpace {
     let max_center = center.x.abs().max(center.y.abs());
     let max_dim = f64::from(image_size.width.max(image_size.height));
     let min_scale =
-      ((max_center * MIN_PIXEL_RELATIVE_STEP) / max_dim.mul_add(-MIN_PIXEL_RELATIVE_STEP, 1.0)).max(f64::MIN_POSITIVE);
+      ((max_center * MIN_PIXEL_RELATIVE_STEP) / (1.0 - max_dim * MIN_PIXEL_RELATIVE_STEP)).max(f64::MIN_POSITIVE);
     let max_scale = ((f64::MAX - max_center) * 0.5) / max_dim;
     let (fallback_center, clamped_scale) = if max_scale < min_scale {
-      let max_allowed = f64::mul_add(max_dim, -min_scale, f64::MAX);
+      let max_allowed = f64::MAX - max_dim * min_scale;
       (Point::new(center.x.clamp(-max_allowed, max_allowed), center.y.clamp(-max_allowed, max_allowed)), min_scale)
     } else if target_scale < min_scale {
       (center, min_scale)
@@ -150,7 +137,7 @@ impl CartesianSpace {
     let scale_delta = self.scale_inv - scale_inv;
     let candidate = Self {
       image_size: self.image_size,
-      origin: Point::new(center.x.mul_add(scale_delta, self.origin.x), center.y.mul_add(scale_delta, self.origin.y)),
+      origin: Point::new(self.origin.x + center.x * scale_delta, self.origin.y - center.y * scale_delta),
       scale_inv,
     };
     if candidate.is_valid() {
@@ -163,7 +150,7 @@ impl CartesianSpace {
       bounds.size.width.is_finite() && bounds.size.height.is_finite() && bounds.size.width > 0.0 && bounds.size.height > 0.0,
       "cartesian bounds dimensions must be finite and positive"
     );
-    let center = Point::new(bounds.size.width.mul_add(0.5, bounds.origin.x), bounds.size.height.mul_add(0.5, bounds.origin.y));
+    let center = Point::new(bounds.origin.x + bounds.size.width * 0.5, bounds.origin.y + bounds.size.height * 0.5);
     let scale_inv = (bounds.size.width / f64::from(image_size.width)).max(bounds.size.height / f64::from(image_size.height));
     let space = Self::from_center_and_scale(image_size, center, scale_inv);
     assert!(space.is_valid(), "cartesian bounds must maintain valid f64 precision");
@@ -174,8 +161,8 @@ impl CartesianSpace {
     Self {
       image_size,
       origin: Point::new(
-        (-0.5 * f64::from(image_size.width)).mul_add(scale_inv, center.x),
-        (-0.5 * f64::from(image_size.height)).mul_add(scale_inv, center.y),
+        center.x - 0.5 * f64::from(image_size.width) * scale_inv,
+        center.y + 0.5 * f64::from(image_size.height) * scale_inv,
       ),
       scale_inv,
     }
@@ -192,7 +179,7 @@ impl CartesianSpace {
     }
     let max_coord = self.origin.x.abs().max(end_x.abs()).max(self.origin.y.abs()).max(end_y.abs());
     let min_scale = (max_coord * MIN_PIXEL_RELATIVE_STEP).max(f64::MIN_POSITIVE);
-    self.scale_inv >= min_scale && self.origin.x < end_x && self.origin.y < end_y
+    self.scale_inv >= min_scale && self.origin.x < end_x && self.origin.y > end_y
   }
 }
 
@@ -310,6 +297,28 @@ mod tests {
   }
 
   #[test]
+  fn test_upward_imaginary_axis_and_zoom_anchor_invariance() {
+    let initial_bounds = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
+    let mut space = CartesianSpace::new(Size::new(800, 600), initial_bounds);
+    assert!((space.transform_y(0.0) - 2.0).abs() < 1e-12);
+    assert!((space.transform_y(300.0)).abs() < 1e-12);
+    assert!((space.transform_y(600.0) + 2.0).abs() < 1e-12);
+    assert!(space.transform_y(0.0) > space.transform_y(600.0));
+
+    let anchor = Point::new(250.0, 175.0);
+    let anchor_re = space.transform_x(anchor.x);
+    let anchor_im = space.transform_y(anchor.y);
+
+    space.zoom(anchor, 0.4);
+    assert!((space.transform_x(anchor.x) - anchor_re).abs() < 1e-12);
+    assert!((space.transform_y(anchor.y) - anchor_im).abs() < 1e-12);
+
+    space.zoom(anchor, -0.3);
+    assert!((space.transform_x(anchor.x) - anchor_re).abs() < 1e-12);
+    assert!((space.transform_y(anchor.y) - anchor_im).abs() < 1e-12);
+  }
+
+  #[test]
   fn test_translate_and_set_bounds_round_trip() {
     let initial_bounds = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
     let initial = CartesianSpace::new(Size::new(800, 600), initial_bounds);
@@ -317,7 +326,8 @@ mod tests {
 
     moved.translate(Point::new(100.0, -50.0));
     assert!(moved.transform_x(0.0) > initial.transform_x(0.0));
-    assert!(moved.transform_y(0.0) < initial.transform_y(0.0));
+    assert!(moved.transform_y(0.0) > initial.transform_y(0.0));
+    assert!((moved.transform_y(50.0) - initial.transform_y(0.0)).abs() < 1e-12);
 
     moved.set_bounds(initial_bounds);
     assert_eq!(moved, initial);
@@ -331,11 +341,12 @@ mod tests {
     let initial_right = space.transform_x(800.0);
     let initial_top = space.transform_y(0.0);
     let initial_bottom = space.transform_y(600.0);
-    let initial_area = (initial_right - initial_left) * (initial_bottom - initial_top);
+    assert!(initial_top > initial_bottom);
+    let initial_area = (initial_right - initial_left) * (initial_top - initial_bottom);
 
     space.set_image_size(Size::new(300, 900));
     let portrait_area =
-      (space.transform_x(300.0) - space.transform_x(0.0)) * (space.transform_y(900.0) - space.transform_y(0.0));
+      (space.transform_x(300.0) - space.transform_x(0.0)) * (space.transform_y(0.0) - space.transform_y(900.0));
     assert!((portrait_area - initial_area).abs() < 1e-12);
     assert!(space.transform_x(150.0).abs() < 1e-12);
     assert!(space.transform_y(450.0).abs() < 1e-12);

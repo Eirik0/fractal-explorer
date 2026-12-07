@@ -72,8 +72,9 @@ mod tests {
   fn test_encode_frame_header_and_pixels() {
     let image = Arc::new(SafeImage::new(Size::new(2, 1)));
     let view = image.as_view();
-    view.set_pixel(Point::new(0, 0), Rgb::new(10, 20, 30));
-    view.set_pixel(Point::new(1, 0), Rgb::new(40, 50, 60));
+    let batch = view.dirty_batch();
+    view.set_pixel(Point::new(0, 0), Rgb::new(10, 20, 30), &batch);
+    view.set_pixel(Point::new(1, 0), Rgb::new(40, 50, 60), &batch);
 
     let split = SplitLine::between(Rect::new(Point::new(0, 0), Size::new(1, 1)), Rect::new(Point::new(1, 0), Size::new(1, 1)));
     let completed_rect = Rect::new(Point::new(0, 0), Size::new(1, 1));
