@@ -38,14 +38,19 @@ commits synced cleanly against upstream `origin/main`.
   new topic with local-only commits, if the working tree has uncommitted edits, or if `git fetch` / `--ff-only` fails, stop and
   ask the user first.
 
-- **Version & push boundaries:** Never bump manifest `version` fields manually; release builds stamp `X.Y.Z` without
-  version-bump commits on `main`. **Never run `git push` or open a PR unless explicitly asked in the current turn**—prior
-  pushes, upstream tracking, or an already-open PR never grant standing permission to push subsequent commits.
+- **Version & push boundaries:** Root `Cargo.toml` `[workspace.package].version` tracks the active `ROADMAP.md` phase
+  (`"0.N.0"`): bump it to `"0.N.0"` (refreshing `Cargo.lock`) on the **first PR of `Phase N`**, and leave it unchanged across
+  subsequent PRs within that phase so CI stamps `v0.N.0`, `v0.N.1`, `v0.N.2`, … sequentially (never bump `PATCH` manually or
+  add `"version"` to npm `package.json` files). **Never run `git push` or open a PR unless explicitly asked in the current
+  turn**—prior pushes, upstream tracking, or an already-open PR never grant standing permission to push subsequent commits.
 
 ## 2. Decompose Multi-Step Work Along Valid Atomic Seams
 
-Every commit in a branch must independently pass `make fix` and `make check`. Under `-D warnings`, never commit uncalled
-`dead_code` scaffolding or half-wired Rust/TS protocol changes.
+Every commit in a branch must independently pass `make fix` and `make check` across the entire Cargo workspace (`crates/**`)
+and frontend (plus `make check-deep` before committing changes touching atomics, `unsafe` SIMD/FFI dispatch, or numerical
+kernels). Write self-contained commit subjects and bodies explaining what changed and why in standalone technical terms for
+`git log` and `git blame`—never reference ephemeral roadmap phases (`Phase 1`, `Phase 2a`), checklist step IDs, or temporary
+planning artifacts. Under `-D warnings`, never commit uncalled `dead_code` scaffolding or half-wired Rust/TS protocol changes.
 
 Split multi-step projects strictly along three valid seams:
 
@@ -95,8 +100,8 @@ After `make fix`, `make check`, and `review-loop` (when triggered) pass, seal ve
   empty `make fix` boilerplate):
   - `## Summary`: 1–4 bullets stating **why** the change exists (problem/goal), key architectural or invariant choices, and any
     deliberate trade-offs.
-  - `## Verification`: Concrete evidence (`make check`, specific new/updated unit or regression tests, `make check-embed` /
-    release builds, or manual UI verification when relevant).
+  - `## Verification`: Concrete evidence (`make check`, `make check-deep`, specific new/updated unit or regression tests,
+    `make check-embed` / release builds, or manual UI verification when relevant).
   - On **single-commit** branches, include this body in the commit message (`<subject>\n\n<body>`) so GitHub's native compare
     page also populates title and description automatically without URL length limits.
 - **Opening a new PR (OS- and repo-agnostic):**

@@ -24,39 +24,43 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
      `OverlayResize`): add to `WorkerMessage` **only** (omit Steps 4–5).
    - **Client-to-server messages** (forwarded over WebSocket): add to `ClientMessage` (included in `WorkerMessage`).
    - **Server-to-client messages & handshake (`ServerMessage` / `ServerInit`):** add to `ServerMessage` in both `src/api.ts`
-     and `fractal_explorer/src/server/api.rs` (`#[serde(tag = "type")]`), routing persistently in `src/worker/client.worker.ts`
-     and `src/main.ts`. Whenever adding a server-owned setting, update `RenderConfig` (`render/config.rs`),
-     `impl From<RenderConfig> for ServerMessage`, `ServerInit`, `settings/controller.ts`, and the matching
-     `settings/*.settings.ts` mount function.
+     and `crates/fractal_state/src/wire.rs` (`#[serde(tag = "type")]`), routing persistently in `src/worker/client.worker.ts`
+     and `src/main.ts`. Whenever adding a server-owned setting, update `RenderConfig`
+     (`crates/fractal_engine/src/render/config.rs`), `impl From<RenderConfig> for ServerMessage`, `ServerInit`,
+     `settings/controller.ts`, and the matching `settings/*.settings.ts` mount function.
 3. **Worker & UI dispatch (`fractal-explorer-ui/src/`):**
    - Normalize, clamp, and deduplicate user inputs **once** at the UI source (`Viewport`, `mouse.controller.ts`,
      `ui.utils.ts`).
    - Handle the variant in `FractalClient.handleWorkerMessage_` (`src/worker/client.worker.ts`; exhaustive `switch` required)
      and construct payloads with `const message: WorkerMessage = { ... };` before `postMessage`.
-4. **Rust DTO, fallible validation, & tests (`fractal_explorer/src/server/api.rs`):**
+4. **Rust DTO, fallible validation, & tests (`crates/fractal_state/src/wire.rs`):**
    - Add the matching struct-style variant (`#[serde(rename = "...")]`, plus `rename_all = "camelCase"` for multi-word fields)
      to private `ClientMessage` or `pub enum ServerMessage`, map `ClientMessage` into validated `ClientCommand` via
-     `TryFrom<ClientMessage>` / `parse_client_command` (enforcing untrusted WebSocket input bounds once at the `server/api.rs`
-     boundary: `1 <= width, height <= 16_384` with `<= 33_554_432` px area, `1 <= max_iterations <= MAX_ITERATIONS`,
-     `PassMask::try_new`, `palette.len() <= 256` with `1 <= steps <= 4_096`, `thread_count >= 1`), and **update the shared
-     `client-messages.golden.json` fixture, `src/api.test.ts`, and `server/api.rs` unit tests** in lockstep.
-5. **Backend routing & transport bounds (`fractal_explorer/src/main.rs`, `src/server/auth.rs`, & `src/render/`):**
-   - Route validated `ClientCommand` in `ActiveSession::handle_client_command` -> `RenderHandle` -> `Command` (coalesced while
-     draining cancelled workers), keeping `serde` and wire DTOs strictly inside `server/` and `main.rs` without duplicating UI
-     clamping or settings deduplication inside domain modules (`render/`, `fractals/`, `palette.rs`).
+     `TryFrom<ClientMessage>` / `parse_client_command` (enforcing untrusted WebSocket input bounds once at the
+     `fractal_state/src/wire.rs` boundary: `1 <= width, height <= 16_384` with `<= 33_554_432` px area,
+     `1 <= max_iterations <= MAX_ITERATIONS`, `PassMask::try_new`, `palette.len() <= 256` with `1 <= steps <= 4_096`,
+     `thread_count >= 1`), and **update `crates/fractal_state/src/client-messages.golden.json`, `src/api.test.ts`, and
+     `crates/fractal_state/src/wire.rs` unit tests** in lockstep.
+5. **Backend routing & transport bounds (`crates/fractal_server/src/{main.rs,server/auth.rs,render/}` &
+   `crates/fractal_engine/src/render/coordinator.rs`):**
+   - Route validated `ClientCommand` in `ActiveSession::handle_client_command` -> `RenderHandle` -> `RenderCommand` ->
+     `RenderCoordinator` (coalesced in `PendingBatch` while `Renderer` drains cancelled workers), keeping `serde` and wire DTOs
+     in `fractal_state`, scheduling/coalescing in `fractal_engine`, and HTTP/WS glue in `fractal_server` without duplicating UI
+     clamping or settings deduplication inside `fractal_engine` or `fractal_core`.
    - Preserve `WebSocketUpgrade` DoS limits (`256 KiB` `max_frame_size` and `max_message_size`, bounded write buffers) and
-     `ServerAuth` (`server/auth.rs`): 256-bit `getrandom` launch/session tokens, one-time `GET /launch?token=<hex>` -> `303` to
-     `/` setting port-scoped `fractal_token_<port>` (`HttpOnly; SameSite=Strict; Path=/`), strict `Host == 127.0.0.1:<port>`
-     and `Origin == http://127.0.0.1:<port>` validation (with `#[cfg(debug_assertions)]`-only Vite dev-proxy
-     `Origin == http://127.0.0.1:5173` + `x-fractal-dev-token`), and strict HTTP security headers via `apply_security_headers`.
+     `ServerAuth` (`crates/fractal_server/src/server/auth.rs`): 256-bit `getrandom` launch/session tokens, one-time
+     `GET /launch?token=<hex>` -> `303` to `/` setting port-scoped `fractal_token_<port>`
+     (`HttpOnly; SameSite=Strict; Path=/`), strict `Host == 127.0.0.1:<port>` and `Origin == http://127.0.0.1:<port>`
+     validation (with `#[cfg(debug_assertions)]`-only Vite dev-proxy `Origin == http://127.0.0.1:5173` +
+     `x-fractal-dev-token`), and strict HTTP security headers via `apply_security_headers`.
 
 ## Modifying the Binary Frame Stream (`server/frame_encoder.rs` <-> `worker/frame.decoder.ts`)
 
-1. **Server packing (`fractal_explorer/src/server/frame_encoder.rs` & `src/render/frame.rs`):**
+1. **Server packing (`crates/fractal_server/src/server/frame_encoder.rs` & `crates/fractal_engine/src/render/frame.rs`):**
    - Pack little-endian `u32` words
      (`[render_id, width, height, cursor_count, split_count, completed_count, ...cursors, ...splits, ...completed, ...pixels]`)
      converting lengths via `u32::try_from(...).expect(...)` and reading pixels via `SafeImage::pixels()`.
-   - Update unit tests in `server/frame_encoder.rs`.
+   - Update unit tests in `crates/fractal_server/src/server/frame_encoder.rs`.
 2. **Client unpacking (`fractal-explorer-ui/src/worker/frame.decoder.ts` & `frame.decoder.test.ts`):**
    - Update `FRAME_HEADER_WORDS` / word stride constants and fail-fast `assert(...)` layout invariants in `decodeFrame`
      (`cursors_`, `splits_`, and `completed_` reuse `EMPTY_WORDS` when count is `0` and copy via `.slice(...)` when non-empty;
@@ -66,21 +70,22 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
 
 ## Adding a New Fractal Type
 
-1. **Scalar kernel (`fractal_explorer/src/fractals/`):**
-   - Create `fractals/<name>.rs` (never `mod.rs`) with a flat, branch-light, division-free recurrence using `CycleDetector` (a
-     `Copy` struct with private fields + `const fn new(...)` when maintaining invariants, or a free function for zero-parameter
-     fractals). Poll `should_interrupt: impl FnMut() -> bool` outside a nested `INTERRUPT_POLL_INTERVAL` (`4_096`-step) inner
-     chunk loop, returning `Option<u32>` (`None` on interrupt) so `fractals/` stays free of `render`/`atomic` dependencies and
-     the hot inner loop stays branch-light and register-resident.
-   - Declare private `mod <name>;` in `fractals.rs` and add a struct-style variant to `Fractal` in `fractals/fractal.rs`
-     (wiring `Fractal::escape_time`).
+1. **Scalar & SIMD kernels (`crates/fractal_engine/src/fractals.rs` & `fractals/`):**
+   - Implement `#![forbid(unsafe_code)]` scalar + scalar-FMA recurrences in `fractals/scalar.rs` (or `fractals/<name>.rs`,
+     never `mod.rs`) with a flat, branch-light, division-free inner loop using `CycleDetector`. Poll
+     `should_interrupt: impl FnMut() -> bool` outside a nested `INTERRUPT_POLL_INTERVAL` (`4_096`-step) inner chunk loop,
+     returning `Option<u32>` (`None` on interrupt) so `fractals/` stays free of `render`/`atomic` dependencies and the hot
+     inner loop stays register-resident.
+   - Add a struct-style variant to `Fractal` in `fractals.rs` and wire `KernelDispatch::{eval_1, eval_4}` in `fractals/simd.rs`
+     (`simd/{avx2_fma,neon}.rs`, keeping `#![forbid(unsafe_code)]` and `// cSpell:words` headers on intrinsic submodules and
+     audited `#[expect(unsafe_code)]` dispatch solely in `simd.rs`).
    - Preserve interior-skipping soundness: only bivariate polynomials in `(z, c)` with `deg_z >= 2` and infinity bailout may
      use `FloodFill` / `MarianiSilver` boundary-trace skipping; meromorphic, non-analytic, or transcendental maps must force
      `Scanline`.
-2. **Bidirectional wire mapping (`fractal_explorer/src/server/api.rs`):**
+2. **Bidirectional wire mapping (`crates/fractal_state/src/wire.rs`):**
    - Add the `#[serde(rename = "...")]` variant to `FractalDescriptor`, map **both** `impl From<FractalDescriptor> for Fractal`
-     and `impl From<Fractal> for FractalDescriptor`, and update `client-messages.golden.json`, `src/api.test.ts`, and
-     `server/api.rs` round-trip unit tests.
+     and `impl From<Fractal> for FractalDescriptor`, and update `crates/fractal_state/src/client-messages.golden.json`,
+     `src/api.test.ts`, and `crates/fractal_state/src/wire.rs` round-trip unit tests.
 3. **Frontend types & controls (`fractal-explorer-ui/src/`):**
    - Export the string discriminant in `fractal.types.ts`, widen `FractalType`, and add the variant to `FractalDescriptor` in
      `api.ts`.
@@ -88,5 +93,6 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
 
 ## Verification
 
-1. Run `make fix` then `make check` (runs Rust + UI + linter + Python unit tests, Vite Terser `_*` mangling, and
-   `clippy`/`cargo test --features embed-assets`).
+1. Run `make fix` then `make check` (runs Rust workspace + UI + linter + Python unit tests, `cargo doc --no-deps`, Vite Terser
+   `_*` mangling, and `-p fractal_server` `embed-assets`), plus `make check-deep` when modifying fractal kernels, SIMD
+   dispatch, or atomic/memory primitives.

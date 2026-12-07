@@ -21,7 +21,8 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
 
 ## Prerequisites
 
-- **Rust:** Stable toolchain plus pinned nightly `rustfmt` (`rustup toolchain install nightly-2026-12-03 --component rustfmt`)
+- **Rust:** Stable toolchain plus pinned nightly `rustfmt` (`rustup toolchain install nightly-2026-12-03 --component rustfmt`;
+  add `--component miri,rust-src` for `make check-deep`)
 - **Node.js (>= 22.18 / 26 LTS) & npm:** For Vite UI bundling and native TypeScript frontend/HTML/CSS/spelling linters
 - **Python 3.15+:** For process launchers and Python/TOML/Markdown tooling (`.venv` is created automatically by `make`)
 - **GNU Make:** Entry point for building, running, formatting, and verification
@@ -95,6 +96,7 @@ Prebuilt release binaries are currently unsigned, so your operating system may p
 | `make build-server-dev`     | Compile the debug Rust server binary                                                              |
 | `make install`              | Install locked Node.js (`npm ci`), Python (`.venv`), and Cargo (`.cargo-tools`) dev tools         |
 | `make check`                | Run all CI sync, spelling, format, type, lint, `cargo-deny`, test, and embed checks (`VERBOSE=1`) |
+| `make check-deep`           | Run Miri on atomic/SIMD modules and release-mode high-iteration numerical oracles                 |
 | `make check-embed`          | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`         |
 | `make fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown                   |
 | `make clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                              |
@@ -102,14 +104,26 @@ Prebuilt release binaries are currently unsigned, so your operating system may p
 
 ## Repository Layout
 
-- `fractal_explorer/` — Rust backend (`axum` HTTP/WebSocket server, binary `frame_encoder`, `CartesianSpace`, `fractals`,
-  `Palette`, `SafeImage`, `ThreadWorker`, and progressive `Renderer`).
+- `crates/` — Four-crate Rust workspace:
+  - `fractal_core/` — Zero-dependency core primitives (`CartesianSpace`, `Palette`, `SafeImage` with atomic `64x64` dirty-tile
+    bitmasks and `DirtyTileBatch`, and `TaskControl`).
+  - `fractal_engine/` — Pure escape-time kernels (`fractals`: `Mandelbrot`, `Julia`, unified scalar/scalar-FMA +
+    runtime-dispatched AVX2+FMA / NEON SIMD) and runtime-agnostic progressive rendering (`render`: `RenderCoordinator`
+    work-stealing & command coalescing, `PackedCellGrid`, `RenderTask`, `YieldBudget`).
+  - `fractal_state/` — `serde` + `serde_json` wire DTOs (`wire`: `ClientCommand`, `ServerMessage`) and fallible input
+    validation.
+  - `fractal_server/` — Native `fractal_explorer` binary (`axum` HTTP/WebSocket server, localhost auth/CSP, `ThreadWorker`
+    pool, `RenderHandle`, binary `frame_encoder`, and embedded production UI).
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary `decodeFrame`, `OverlayRenderer`,
   `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and tabbed settings UI).
 - `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`), PR change detector,
   terminal gate evaluator, and multi-OS release planner/packager (`tools/ci/release.py`).
+- `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`, `rust-and-os.txt`, `tooling.txt`)
+  referenced by `.cspell.json`.
 - `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management (`fractal_explorer` + Vite).
 - `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.
-- [`ROADMAP.md`](ROADMAP.md) — Sequenced 10-phase engineering and product roadmap across live numerical/bundler fixes,
-  localhost security, workspace crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming, `Oklab`/3D shading, BLA
-  deep-zoom perturbation, Forward-Mode AD formula compilation, and co-located WebGPU acceleration.
+- [`ROADMAP.md`](ROADMAP.md) — Sequenced 10-phase engineering and product roadmap across workspace crates, `wasm32` GitHub
+  Pages, dirty-tile + frame-ack streaming, `Oklab`/3D shading, BLA deep-zoom perturbation, Forward-Mode AD formula compilation,
+  and co-located WebGPU acceleration.
+- [`BACKLOG.md`](BACKLOG.md) — Unscheduled feature ideas, UX explorations, and agentic workflow concepts parked outside the
+  active milestone sequence.

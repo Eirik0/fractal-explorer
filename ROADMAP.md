@@ -1,77 +1,17 @@
 # Roadmap
 
 Planned engineering upgrades and product milestones for `fractal-explorer`, ordered in **recommended implementation sequence**
-so each phase establishes the foundation needed by downstream work with minimal rework. Every phase upholds the repository's
-core principles: mechanical sympathy on hot paths, zero unnecessary dependencies, strict unidirectional layering, and always-on
-deterministic verification.
+so each phase establishes the foundation needed by downstream work with minimal rework. Each active `Phase N` corresponds to
+the `0.N.x` release series (bumping `[workspace.package].version` in `Cargo.toml` to `"0.N.0"` on the first PR of `Phase N`,
+with CI stamping `v0.N.0`, `v0.N.1`, … sequentially). Every phase upholds the repository's core principles: mechanical sympathy
+on hot paths, zero unnecessary dependencies, strict unidirectional layering, and always-on deterministic verification.
+Unscheduled feature ideas, exploratory roadmaps, and workflow concepts live in [BACKLOG.md](BACKLOG.md).
 
 ---
 
-## Phase 1 — Live Bug Fixes, Build Hygiene, Localhost Security, & Automated Releases
+## Completed Phases
 
-Eliminate live numerical, concurrency, bundler, and localhost-security hazards first, then lock down workspace hygiene,
-standalone desktop usability, and serialized multi-OS binary releases before splitting crates.
-
-- [x] **Critical live numerical, concurrency, & production-bundler fixes:**
-  - Fix `CartesianSpace` precision invariants: enforce a **per-pixel** mantissa ULP floor
-    (`scale_inv >= K * max(|origin|, |end|) * f64::EPSILON`) **and** `scale_inv >= f64::MIN_POSITIVE` (eliminating both
-    `(0, 0)` deep-zoom resize bricking where `min_scale == 0.0` and ~11 octaves of macro-block/anchor-pinning artifacts), guard
-    extreme zoom-out overflow to `+Infinity`/`NaN`, and replace non-reversible linear wheel zoom (`1.0 - factor`) with
-    homomorphic exponential scaling (`(-clamped_factor).exp()`).
-  - Align `mandelbrot::escape_time` (`z_0 = 0`) with `julia::escape_time` so escape counts match across native kernels, smooth
-    coloring, perturbation, and custom formulas; round power-of-two supersample channel shifts
-    (`(sum + (1 << (shift - 1))) >> shift`); coalesce intermediate `SetSize` bursts during `Renderer::drain_and_finish`;
-    replace per-pixel atomic RMW `fetch_sub` on single-writer `TaskControl::samples_remaining` with a worker-local counter and
-    periodic `Ordering::Relaxed` `store`; remove redundant software-`fma` `mul_add` calls on exact dyadic subsample grids
-    (configuring `clippy::suboptimal_flops` cleanly); poll `interrupt_flag` every ~`4,096` inner-loop iterations on
-    high-iteration renders; and close the `is_active_client` stale-session race in `main.rs`.
-  - Remove production-only Terser hazards in `vite.config.ts` (`booleans_as_integers: true`, which serializes `bool`s as
-    `1`/`0` and breaks `serde_json`, plus `unsafe_math: true`), add an explicit runtime guard alongside `assert(!initialized)`
-    in `main.ts`, prevent Android Chrome virtual-keyboard canvas resizes (`interactive-widget=resizes-visual` and `>= 16px`
-    mobile input font size to stop iOS auto-zoom), and add a Terser production-bundle smoke test plus
-    `ClientMessage <-> serde_json` golden round-trip tests in `make check`.
-- [x] **Workspace ignores, linter self-coverage, & supply-chain/CI hardening:**
-  - Rely on native `.gitignore` traversal and narrow `include` roots across CLI tools while retaining `package-lock.json` in
-    `.oxfmtrc.json` and `target/` in `.stylelintrc.json`, paired with a `.gitignore` <-> `.htmlvalidateignore` parity check.
-  - Exempt ESTree AST-visitor map keys in `tools/linters/oxlint/identifier-case.rule.ts` so `project/identifier-case` applies
-    across `tools/linters/**/*.ts`, extend `project/mangling-underscore` to guard untyped object-literal FFI/storage hazards,
-    flip `.oxlintrc.json` `considerDefaultExhaustiveForUnions` to `false` so bare `default:` branches cannot mask new union
-    variants, add `knip` dead-export/unused-dependency checks (recommending the official `knip` and `zizmor` VS Code extensions
-    in `.vscode/extensions.json` alongside `github.vscode-github-actions`), and allow component-scoped DOM builder modules
-    (`*.dom.ts` alongside `ui.utils.ts` in cohesive subdirectories within the `4..9` file cap).
-  - Default local `make` invocations to concise output (`make check VERBOSE=1` opt-in locally; verbose in GitHub Actions via
-    `CI=true`), updating `tools/ci/test_ci.py` to evaluate Make conditionals, `review_loop/rubric.py` to match workspace globs,
-    and `tools/ci/agents_md.py` to enforce the `15,000`-byte `AGENTS.md` budget.
-  - Pin GitHub Actions to 40-char commit SHAs with explicit `permissions: { contents: read }`, lint workflows and composite
-    actions via `zizmor` (`--offline` in `.venv`) paired with structural workflow invariants in `tools/ci/test_ci.py`, gate
-    Rust security advisories, `MIT`-compatible licenses, and banned crates via `cargo-deny` in both local `make check`
-    (bootstrapped into gitignored `.cargo-tools/` by `make install` with offline-safe local checks) and CI, add `--locked`
-    across Cargo `Makefile`/CI commands (`npm ci` in `Makefile`), and pin a shared `nightly-YYYY-MM-DD` for `rustfmt` (reused
-    by Phase 2 `Miri` and Phase 3 `-Z build-std`).
-- [x] **Localhost security & fallible wire validation (cross-site WebSocket hijacking, DNS rebinding, & DoS protection):**
-  - Generate a 256-bit launch capability token via `getrandom` (already in `Cargo.lock`), bootstrap it via a one-time `/launch`
-    redirect setting a port-scoped `HttpOnly; SameSite=Strict` cookie or `<meta>` tag (never leaving `?token=` in the visible
-    URL bar where `#...` share links copy it), and validate **both** `Host == 127.0.0.1:<port>` and
-    `Origin == http://127.0.0.1:<port>` plus token on WebSocket upgrade (gating Vite's dev proxy via
-    `Origin == http://127.0.0.1:5173` and an env-passed dev token, disabled in release).
-  - Set **both** `.max_frame_size(256 KiB)` and `.max_message_size(256 KiB)` (plus bounded write buffers) on
-    `WebSocketUpgrade`, enforce fallible `TryFrom` wire bounds (`1 <= width, height <= 16_384` with max pixel area,
-    `1 <= ColorStep.steps <= 4_096` with `palette.len() <= 256`, `PassMask::try_new`, `1 <= max_iterations <= MAX_ITER`), and
-    serve strict `Content-Security-Policy`
-    (`default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'`, forbidding
-    `setAttribute("style")`), MIME-sniffing protection headers, and `Referrer-Policy: no-referrer`—syncing `AGENTS.md`,
-    `ui-architecture-and-ux/SKILL.md` (`*.dom.ts`), and `review-loop/references/checklist.md` in lockstep.
-- [x] **Standalone release binary UX, launcher race fix, & serialized multi-OS releases:**
-  - Fix `server_launcher.py`'s foreign-port readiness race; auto-select a free loopback port (`:3000` falling back to `:0`),
-    coordinate single-instance reuse via std `File::try_lock()` in the local user-data / `$XDG_RUNTIME_DIR` directory plus an
-    authenticated `/api/health` handshake (avoiding stale PID reuse), open the default browser safely without shell `&`/`#`
-    mangling (gating `DISPLAY`/`WAYLAND_DISPLAY` and `Stdio::null()` on Linux/WSL), support `--port` / `--no-open` /
-    `--version` (disabling idle-exit under `--no-open` dev supervision, with a wall-clock-aware `>= 20 s` disconnect grace
-    window), and document macOS 15+ (`System Settings -> Privacy & Security -> Open Anyway` and quarantine removal) plus
-    Windows SmartScreen.
-  - Run `embed-assets` checks across Linux, Windows, and macOS in CI; serialize release workflows (`cancel-in-progress: false`,
-    `fetch-depth: 0` with `--tags` and ancestor checks on `<last-release-tag>..HEAD`); and stamp `MAJOR.MINOR.PATCH` (`X.Y.Z`)
-    via `option_env!` with `--locked` and zero bot commits on `main`.
+- [x] **Phase 1 — Live Bug Fixes, Build Hygiene, Localhost Security, & Automated Releases**
 
 ---
 
@@ -80,28 +20,33 @@ standalone desktop usability, and serialized multi-OS binary releases before spl
 Enforce unidirectional layering natively via Cargo workspace crates and composite `tsc -b` project references while
 establishing standard complex-plane orientation, hardware SIMD/FMA rules, unidirectional UI state, and two-tier verification.
 
-- [ ] **Initial 4-crate Cargo workspace under `crates/**` (growing organically to 7–8 crates):**
+- [x] **Initial 4-crate Cargo workspace under `crates/**` (growing organically to 7–8 crates):**
   1. `fractal_core` (`cartesian_space`—**flipping screen $+y$ so `+Im(c)` points upward** to standard mathematical complex
-     orientation before coordinates are persisted; `palette`; `safe_image` with a `1 KiB` `64x64`-tile atomic dirty bitmask;
-     compact 2-bit-per-cell / `u32`-index `FloodFill` structures; shared atomic `TaskControl`) — zero external dependencies and
-     zero OS-thread or wall-clock calls.
-  2. `fractal_engine` (`fractals`, `render`, cooperative `StepOutcome::Yield` time-slice hook for single-threaded hosts, and
-     upcoming shading, strip rendering, and history logic) — depends **only** on `fractal_core` (plus `fractal_math` and
-     `fractal_formula` in Phases 8–9; zero `serde`, `serde_json`, `axum`, `tokio`, `rust_embed`, host PNG codecs,
-     `std::thread::spawn`, or `Instant::now()`, taking injected monotonic timestamps).
-  3. `fractal_state` — pure `serde` + `serde_json` schema (`schemaVersion`), codec, and fallible `TryFrom` untrusted
-     input-validation adapter crate depending on `fractal_core` and `fractal_engine` (zero `tokio` or `axum`), shared DRY
-     across `fractal_server` and `fractal_wasm`.
-  4. `fractal_server` (`main.rs`, native `thread_worker`, OS-thread `RenderHandle`, OS user-dir storage, streamed PNG exports,
-     and `server/{api,assets,frame_encoder}.rs`) — first-class native 64-bit compute, HTTP/WebSocket, and high-RAM/CLI host.
-- [ ] **Scoped `unsafe_code`, `x86_64` AVX2/FMA + `aarch64` NEON dispatch, & two-tier verification gates:**
+     orientation before coordinates are persisted; `palette`; `safe_image` with a `1 KiB` `64x64`-tile atomic dirty bitmask and
+     `DirtyTileBatch`; shared atomic `TaskControl`) — flat vocabulary exports, zero external dependencies, and zero OS-thread
+     or wall-clock calls.
+  2. `fractal_engine` (1-level `pub mod {fractals, render}`: unified scalar/SIMD `fractals`, compact 2-bit-per-cell /
+     `u32`-index `PackedCellGrid`, runtime-agnostic `RenderCoordinator` work-stealing and resize/pan/zoom burst-coalescing
+     scheduler, cooperative `YieldBudget` time-slice hook for single-threaded hosts, and upcoming shading, strip rendering, and
+     history logic) — depends **only** on `fractal_core` (plus `fractal_math` and `fractal_formula` in Phases 8–9; zero
+     `serde`, `serde_json`, `axum`, `tokio`, `rust_embed`, host PNG codecs, `std::thread::spawn`, or `Instant::now()`, taking
+     injected monotonic timestamps).
+  3. `fractal_state` (1-level `pub mod wire` — pure `serde` + `serde_json` wire DTOs and fallible `TryFrom` untrusted
+     input-validation adapter crate depending on `fractal_core` and `fractal_engine`, zero `tokio` or `axum`), shared DRY
+     across `fractal_server` and `fractal_wasm` (adding `pub mod schema` in Phase 6 alongside persistence and share links).
+  4. `fractal_server` (`main.rs`, native `thread_worker`, OS-thread `RenderHandle` + thin `Renderer` host loop, OS user-dir
+     storage, streamed PNG exports, and `server/{assets,auth,frame_encoder,instance}.rs`) — first-class native 64-bit compute,
+     HTTP/WebSocket, and high-RAM/CLI host.
+- [x] **Scoped `unsafe_code`, `x86_64` AVX2/FMA + `aarch64` NEON dispatch, & two-tier verification gates:**
   - Set workspace `unsafe_code = "deny"` (with `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block` warnings) while
-    keeping `#![forbid(unsafe_code)]` on domain crates, isolating `< 150` LoC of audited `#[expect(unsafe_code)]` strictly
-    inside `fractal_wasm` FFI/TLS glue and isolated `x86_64` AVX2+FMA (`f64x4`) and `aarch64` NEON (`float64x2_t`)
-    runtime-dispatch modules (using Rust 2024 safe target-feature value intrinsics with per-lane Brent cycle detection).
-  - Allow `clippy::suboptimal_flops` where plain `*`/`+` avoids software `libm::fma` calls on baseline `x86-64-v1` and `wasm32`
-    (removing redundant `mul_add` from exact dyadic grid math in `sampler.rs` and `CartesianSpace` so coordinates stay
-    consistent across targets).
+    keeping `#![forbid(unsafe_code)]` on non-dispatch modules, centralize `[workspace.dependencies]`, move project spelling
+    vocabulary into scoped `tools/dictionaries/*.txt` files (+ file-local `// cSpell:words` SIMD intrinsic headers), and
+    isolate `< 150` LoC of audited `#[expect(unsafe_code)]` strictly inside `fractal_wasm` FFI/TLS glue and `KernelDispatch`
+    (`x86_64` AVX2+FMA `f64x4` and `aarch64` NEON `float64x2_t` runtime dispatch paired with macro-unified scalar/scalar-FMA
+    recurrences in `fractals/scalar.rs`).
+  - Allow `clippy::suboptimal_flops` (where plain `*`/`+` avoids software `libm::fma` calls on baseline `x86-64-v1` and
+    `wasm32`), `clippy::cargo_common_metadata` (`publish = false`), and `clippy::must_use_candidate` (`unused_results = "warn"`
+    already enforced workspace-wide) in `[workspace.lints.clippy]`.
   - Preserve full release LTO (`lto = true`, single code-generation unit), mark cross-crate hot-path helpers `#[inline]`, scope
     `check-embed` to `-p fractal_server`, check workspace intra-doc links (`cargo doc --no-deps` under `-D warnings`), add an
     exhaustive `test_ci.py` crate/tsconfig path-coverage check, and establish a **two-tier deterministic test harness**:
@@ -140,13 +85,14 @@ keeping `fractal_server`'s WebSocket transport lean via atomic dirty-tile bitmas
     `fractal_server`, `vite.config.ts`, and a root-scope `./sw.js` compiled from `sw.ts` (`ServiceWorkerGlobalScope`, network
     pass-through, guarding `request.cache === "only-if-cached" && request.mode !== "same-origin"` for DevTools and
     `Shift+Reload` loops).
-  - Drive the blocking `Coordinator Worker` via a shared-memory command ring and `Atomics.notify` (never starving JS
-    `onmessage`), initialize raw Wasm worker `__stack_pointer` and `__wasm_init_tls` _before_ calling any Rust `extern "C"`
-    entrypoint (using static `.js` worker assets for `worker-src 'self'` CSP and never calling `worker.terminate()`), refresh
-    `Uint32Array(memory.buffer)` views after `memory.grow`, negotiate `WebAssembly.Memory`
-    (`2 GiB -> 1 GiB -> 512 MiB -> 256 MiB`) paired with a **dynamic Wasm memory governor** (capping default backing-store
-    pixels/DPR and dropping old buffers _before_ allocating replacements on `Resize` so `256 MiB` iOS Safari never OOM-aborts),
-    and publish serialized GitHub Pages releases (handling initial zero-tag deployments).
+  - Drive the blocking `Coordinator Worker` (reusing `fractal_engine::render::RenderCoordinator` for identical work stealing
+    and burst coalescing) via a shared-memory command ring and `Atomics.notify` (never starving JS `onmessage`), initialize raw
+    Wasm worker `__stack_pointer` and `__wasm_init_tls` _before_ calling any Rust `extern "C"` entrypoint (using static `.js`
+    worker assets for `worker-src 'self'` CSP and never calling `worker.terminate()`), refresh `Uint32Array(memory.buffer)`
+    views after `memory.grow`, negotiate `WebAssembly.Memory` (`2 GiB -> 1 GiB -> 512 MiB -> 256 MiB`) paired with a **dynamic
+    Wasm memory governor** (capping default backing-store pixels/DPR and dropping old buffers _before_ allocating replacements
+    on `Resize` so `256 MiB` iOS Safari never OOM-aborts), and publish serialized GitHub Pages releases (handling initial
+    zero-tag deployments).
 - [ ] **Shared binary frame golden vector + `64x64` dirty-tile bitmask & frame-ack streaming (`fractal_server` <->
       `src/server/`):**
   - Commit a shared deterministic binary frame fixture verified by `server/frame_encoder.rs` and `frame.decoder.ts` in
@@ -242,13 +188,15 @@ quantization, derivative overflow, `0/0` normal spikes, muddy gradient midpoints
 Persist sessions and user creations safely, share lossless PNGs and exact GitHub Pages links across platforms, and stream
 multi-gigapixel exports without RAM blowups or premature server shutdowns.
 
-- [ ] **Crash-safe persistence & isolated user files:**
-  - Persist versioned (`schemaVersion`) JSON state with string/hex-ready coordinate fields, storing volatile `session.json`
-    separately from user `bookmarks.json` and `palettes.json` in OS user directories (`%APPDATA%`, `$XDG_CONFIG_HOME` /
-    `$XDG_DATA_HOME`, `~/Library/Application Support`) via debounced temp-write + `sync_all` + Windows-AV-retry `rename`, a
-    **startup-only** dirty-boot sentinel (armed only across boot restore and initial coarse pass so `Ctrl+C` never wipes
-    sessions), `--reset-session`, and namespaced `IndexedDB`/`localStorage` (`fractal-explorer:v1:*`, also boot-sentinel
-    guarded) plus JSON export/import on web (`#...` URL hash takes precedence on fresh tab open).
+- [ ] **Crash-safe persistence, `fractal_state::schema`, & isolated user files:**
+  - Add `crates/fractal_state/src/schema.rs` (`pub mod schema`, `SCHEMA_VERSION`, `StateSnapshot` covering viewport pose +
+    render/palette state, `encode_state_json`, `decode_state_json`) and persist versioned (`schemaVersion`) JSON state with
+    string/hex-ready coordinate fields, storing volatile `session.json` separately from user `bookmarks.json` and
+    `palettes.json` in OS user directories (`%APPDATA%`, `$XDG_CONFIG_HOME` / `$XDG_DATA_HOME`,
+    `~/Library/Application Support`) via debounced temp-write + `sync_all` + Windows-AV-retry `rename`, a **startup-only**
+    dirty-boot sentinel (armed only across boot restore and initial coarse pass so `Ctrl+C` never wipes sessions),
+    `--reset-session`, and namespaced `IndexedDB`/`localStorage` (`fractal-explorer:v1:*`, also boot-sentinel guarded) plus
+    JSON export/import on web (`#...` URL hash takes precedence on fresh tab open).
 - [ ] **Chunk-filtered PNG metadata, on-demand `#...` share URLs, & inflation/resource bounds:**
   - Walk PNG `(len, type)` chunk headers on the client to extract **only** the `<= 64 KiB` fractal metadata chunk (skipping
     multi-MB `iCCP`/`eXIf` pre-image-data chunks), generate canonical GitHub Pages `#...` share links **on demand** in a
@@ -362,7 +310,7 @@ Consolidate 100% of GPU work at the end—accelerating built-in fractals, deep-z
     (eliminating `48`-bit `df64` vs. `53`-bit `f64` seams and PCIe/WebSocket read-backs; on `src/server/`, `fractal_server`
     computes fast native 64-bit `BigFloat` `ReferenceOrbit` and BLA windows and streams those compact `~4 MiB` tables to
     browser WebGPU), while placing opt-in native `wgpu` in `[workspace] exclude` `fractal_gpu` strictly for headless CLI,
-    multi-gigapixel exports, zoom video rendering, and `make check-deep` shader parity CI tests.
+    multi-gigapixel exports, and `make check-deep` shader parity CI tests.
   - Present via a persistent 8-bit RGBA `GPUTexture` and UV-reprojection blit shader (sharing Phase 4's `ack_seq` `3x3` affine
     matrix for 120–240 Hz gestures and 32-bit integer **2D storage textures** for 120 FPS `1x` re-shading, exempt from
     `128 MiB` storage-buffer caps), swapping dedicated 2D / WebGPU `<canvas>` elements inside `<div id="viewport-stage">` for
@@ -380,31 +328,3 @@ Consolidate 100% of GPU work at the end—accelerating built-in fractals, deep-z
     WebGPU shader language-server extension in `.vscode/extensions.json`) and extending
     `.agents/skills/formula-and-gpu/SKILL.md`, `review_loop/rubric.py` (`fractal_gpu/` and shader routing), and `checklist.md`
     with `< 128 MiB` slicing, TDR pacing, and `df64` barrier invariants.
-
----
-
-## Stretch Goals
-
-- [ ] **Extreme deep zoom past `10^-20,000` (overflow-safe 64-bit NTT `BigFloat`):**
-  - Extend `fractal_math::BigFloat` with pure-integer 64-bit Number-Theoretic Transform (NTT) multiplication ($p = 2^{64} -
-    2^{32} + 1$ over 16-bit split words up to $N = 65,536$, or 3-prime CRT)—pairing directly with Phase 8's pinned-Window-0 and
-    checkpoint orbits, BLA skip tables, and hex/base64url share payloads to scale past `10^-20,000`–`10^-100,000`.
-- [ ] **Meromorphic rational AST deep-zoom perturbation:**
-  - Extend `fractal_formula` with cancellation-free rational quotient cross-differences ($P(z, c) / Q(z, c)$), pole/zero chart
-    switching, and critical-point reference anchors _(omitting invalid directional bailouts on essential singularities of
-    `exp`/`sin`/`cos`)_.
-- [ ] **Seam-free annular fractal zoom video generation:**
-  - Render outer-75% annular over-sampled (`>= 4x` per axis) `(iter, frac, log_de, normal)` keyframes (**paged/streamed to disk
-    on native 64-bit `fractal_server` / `fractal_gpu` and capped to `<= 1080p` on `wasm32` to stay within `4 GiB`**),
-    **evaluate DE/3D shading per sub-pixel at each video frame's `scale_inv(t)` before linear-RGB downsampling**, and export
-    PNG sequences or pipe raw frames to `PATH`-resolved `.exe` `ffmpeg` (**never searching `CWD` on Windows**, sanitizing
-    non-`-` output paths, and draining `stderr` concurrently with strict zero-WS-arg security).
-
----
-
-## Side Quests
-
-- [ ] **Revisit work-stealing split & section-completion overlay design:**
-  - Re-evaluate how `FrameState` (`render/frame.rs`), `server/frame_encoder.rs`, and `OverlayRenderer`
-    (`worker/overlay.renderer.ts`) track, stream, and visualize active worker regions, split seams, cropped strips, and
-    completed tiles—exploring cleaner telemetry representations or alternative visual treatments alongside progressive passes.
