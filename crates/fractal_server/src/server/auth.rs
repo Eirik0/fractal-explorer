@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::hint::black_box;
 use std::sync::Mutex;
 
@@ -33,7 +33,6 @@ pub async fn apply_security_headers(mut response: Response) -> Response {
   response
 }
 
-#[derive(Debug)]
 pub struct ServerAuth {
   expected_host: String,
   expected_origin: String,
@@ -43,6 +42,25 @@ pub struct ServerAuth {
   pending_launch_tokens: Mutex<VecDeque<String>>,
   #[cfg(debug_assertions)]
   dev_token: Option<String>,
+}
+
+impl fmt::Debug for ServerAuth {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let pending_count = self.pending_launch_tokens.lock().map(|queue| queue.len());
+    let mut debug = f.debug_struct("ServerAuth");
+    let _ = debug
+      .field("expected_host", &self.expected_host)
+      .field("expected_origin", &self.expected_origin)
+      .field("cookie_name", &self.cookie_name)
+      .field("session_token", &"<redacted>")
+      .field("health_token", &"<redacted>")
+      .field("pending_launch_token_count", &pending_count);
+    #[cfg(debug_assertions)]
+    {
+      let _ = debug.field("dev_token", &self.dev_token.as_ref().map(|_| "<redacted>"));
+    }
+    debug.finish()
+  }
 }
 
 impl ServerAuth {
@@ -484,5 +502,22 @@ mod tests {
       ("origin", "http://evil.example"),
       ("x-fractal-dev-token", "dev-secret-token"),
     ])));
+  }
+
+  #[test]
+  fn test_server_auth_debug_redacts_all_tokens() {
+    let auth = ServerAuth::new_for_test(3000);
+    #[cfg(debug_assertions)]
+    let auth = auth.with_dev_token("super-secret-dev-token".to_owned());
+    let launch_url = auth.mint_launch_url();
+    let (_, launch_token) = launch_url.split_once("token=").expect("launch url contains token");
+
+    let formatted = format!("{auth:?}");
+    assert!(formatted.contains("<redacted>"));
+    assert!(!formatted.contains(&auth.session_token));
+    assert!(!formatted.contains(&auth.health_token));
+    assert!(!formatted.contains(launch_token));
+    #[cfg(debug_assertions)]
+    assert!(!formatted.contains("super-secret-dev-token"));
   }
 }

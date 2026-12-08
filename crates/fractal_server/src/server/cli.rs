@@ -1,4 +1,6 @@
+use std::error::Error;
 use std::ffi::OsStr;
+use std::fmt;
 
 pub const VERSION: &str = match option_env!("FRACTAL_EXPLORER_VERSION") {
   Some(version) if !version.is_empty() => version,
@@ -13,6 +15,31 @@ Options:
       --no-open      Do not open a browser, skip single-instance handoff, and disable idle exit
   -V, --version      Print version information and exit
   -h, --help         Print this help message and exit";
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CliError {
+  NonUtf8Argument,
+  MissingPortValue,
+  NonUtf8PortValue,
+  DuplicatePort,
+  InvalidPort { value: String },
+  UnrecognizedArgument { arg: String },
+}
+
+impl fmt::Display for CliError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::NonUtf8Argument => write!(f, "invalid non-UTF-8 command-line argument"),
+      Self::MissingPortValue => write!(f, "missing value for '--port' (expected a TCP port in 0..=65535)"),
+      Self::NonUtf8PortValue => write!(f, "invalid non-UTF-8 value for '--port'"),
+      Self::DuplicatePort => write!(f, "'--port' may only be specified once"),
+      Self::InvalidPort { value } => write!(f, "invalid port '{value}' (expected an integer in 0..=65535)"),
+      Self::UnrecognizedArgument { arg } => write!(f, "unrecognized argument '{arg}' (run with '--help' for usage)"),
+    }
+  }
+}
+
+impl Error for CliError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ServerCliOptions {
@@ -37,7 +64,7 @@ pub enum CliAction {
   Run { options: ServerCliOptions },
 }
 
-pub fn parse_args<I, S>(args: I) -> Result<CliAction, String>
+pub fn parse_args<I, S>(args: I) -> Result<CliAction, CliError>
 where
   I: IntoIterator<Item = S>,
   S: AsRef<OsStr>,
@@ -48,7 +75,7 @@ where
 
   while let Some(raw_arg) = iter.next() {
     let Some(arg) = raw_arg.as_ref().to_str() else {
-      return Err("invalid non-UTF-8 command-line argument".to_owned());
+      return Err(CliError::NonUtf8Argument);
     };
     match arg {
       "-h" | "--help" => return Ok(CliAction::PrintHelp),
@@ -56,28 +83,28 @@ where
       "--no-open" => no_open = true,
       "--port" => {
         let Some(value_raw) = iter.next() else {
-          return Err("missing value for '--port' (expected a TCP port in 0..=65535)".to_owned());
+          return Err(CliError::MissingPortValue);
         };
         let Some(value) = value_raw.as_ref().to_str() else {
-          return Err("invalid non-UTF-8 value for '--port'".to_owned());
+          return Err(CliError::NonUtf8PortValue);
         };
         port = Some(parse_port_value(value, port)?);
       }
       _ if let Some(value) = arg.strip_prefix("--port=") => {
         port = Some(parse_port_value(value, port)?);
       }
-      _ => return Err(format!("unrecognized argument '{arg}' (run with '--help' for usage)")),
+      _ => return Err(CliError::UnrecognizedArgument { arg: arg.to_owned() }),
     }
   }
 
   Ok(CliAction::Run { options: ServerCliOptions { port, no_open } })
 }
 
-fn parse_port_value(value: &str, existing: Option<u16>) -> Result<u16, String> {
+fn parse_port_value(value: &str, existing: Option<u16>) -> Result<u16, CliError> {
   if existing.is_some() {
-    return Err("'--port' may only be specified once".to_owned());
+    return Err(CliError::DuplicatePort);
   }
-  value.parse::<u16>().map_err(|_| format!("invalid port '{value}' (expected an integer in 0..=65535)"))
+  value.parse::<u16>().map_err(|_| CliError::InvalidPort { value: value.to_owned() })
 }
 
 #[cfg(test)]
@@ -130,10 +157,10 @@ mod tests {
 
   #[test]
   fn test_parse_args_rejects_invalid_and_duplicate_inputs() {
-    assert!(parse_args(["--port"]).is_err());
-    assert!(parse_args(["--port", "abc"]).is_err());
-    assert!(parse_args(["--port", "70000"]).is_err());
-    assert!(parse_args(["--port=3000", "--port=3001"]).is_err());
-    assert!(parse_args(["--unknown"]).is_err());
+    assert_eq!(parse_args(["--port"]), Err(CliError::MissingPortValue));
+    assert_eq!(parse_args(["--port", "abc"]), Err(CliError::InvalidPort { value: "abc".to_owned() }));
+    assert_eq!(parse_args(["--port", "70000"]), Err(CliError::InvalidPort { value: "70000".to_owned() }));
+    assert_eq!(parse_args(["--port=3000", "--port=3001"]), Err(CliError::DuplicatePort));
+    assert_eq!(parse_args(["--unknown"]), Err(CliError::UnrecognizedArgument { arg: "--unknown".to_owned() }));
   }
 }

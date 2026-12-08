@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -25,17 +26,29 @@ const MAX_HEALTH_RESPONSE_BYTES: usize = 8 * 1024;
 const METADATA_IO_RETRIES: usize = 5;
 const METADATA_IO_RETRY_DELAY: Duration = Duration::from_millis(10);
 
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthResponse {
   pub launch_url: String,
 }
 
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+impl fmt::Debug for HealthResponse {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("HealthResponse").field("launch_url", &"<redacted>").finish()
+  }
+}
+
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct InstanceMetadata {
   port: u16,
   health_token: String,
+}
+
+impl fmt::Debug for InstanceMetadata {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("InstanceMetadata").field("port", &self.port).field("health_token", &"<redacted>").finish()
+  }
 }
 
 #[derive(Debug)]
@@ -51,10 +64,20 @@ impl Drop for InstanceLockGuard {
   }
 }
 
-#[derive(Debug)]
 pub enum InstanceAcquisition {
   Primary { guard: Option<InstanceLockGuard>, listener: TcpListener, auth: Box<ServerAuth> },
   ReuseExisting { launch_url: String },
+}
+
+impl fmt::Debug for InstanceAcquisition {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Primary { guard, listener, auth } => {
+        f.debug_struct("Primary").field("guard", guard).field("listener", listener).field("auth", auth).finish()
+      }
+      Self::ReuseExisting { .. } => f.debug_struct("ReuseExisting").field("launch_url", &"<redacted>").finish(),
+    }
+  }
 }
 
 pub async fn acquire_instance(options: ServerCliOptions) -> io::Result<InstanceAcquisition> {
@@ -425,5 +448,24 @@ mod tests {
     assert!(parse_health_response(evil.as_bytes(), 4242).is_none());
     let short_token = "HTTP/1.1 200 OK\r\n\r\n{\"launchUrl\":\"http://127.0.0.1:4242/launch?token=deadbeef\"}";
     assert!(parse_health_response(short_token.as_bytes(), 4242).is_none());
+  }
+
+  #[test]
+  fn test_health_response_and_instance_metadata_debug_redact_secrets() {
+    let response = HealthResponse { launch_url: "http://127.0.0.1:3000/launch?token=secret-launch-token".to_owned() };
+    let metadata = InstanceMetadata { port: 3000, health_token: "secret-health-token".to_owned() };
+    let reuse =
+      InstanceAcquisition::ReuseExisting { launch_url: "http://127.0.0.1:3000/launch?token=secret-reuse-token".to_owned() };
+
+    let response_debug = format!("{response:?}");
+    let metadata_debug = format!("{metadata:?}");
+    let reuse_debug = format!("{reuse:?}");
+    assert!(response_debug.contains("<redacted>"));
+    assert!(!response_debug.contains("secret-launch-token"));
+    assert!(metadata_debug.contains("3000"));
+    assert!(metadata_debug.contains("<redacted>"));
+    assert!(!metadata_debug.contains("secret-health-token"));
+    assert!(reuse_debug.contains("<redacted>"));
+    assert!(!reuse_debug.contains("secret-reuse-token"));
   }
 }
