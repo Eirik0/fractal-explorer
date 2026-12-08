@@ -83,7 +83,8 @@ class FractalClient {
     assert(fractalContext, "Failed to get fractal Offscreen 2D context");
     const overlay = new OverlayRenderer(overlayCanvas, pixelRatio);
 
-    const webSocket = new WebSocket(`ws://${globalThis.location.host}/ws/stream_fractal`);
+    const wsScheme = globalThis.location.protocol === "https:" ? "wss" : "ws";
+    const webSocket = new WebSocket(`${wsScheme}://${globalThis.location.host}/ws/stream_fractal`);
     webSocket.binaryType = "arraybuffer";
     webSocket.addEventListener("message", this.handleSocketMessage_);
     webSocket.addEventListener("close", this.handleSocketClose_);

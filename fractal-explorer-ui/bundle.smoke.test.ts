@@ -339,6 +339,8 @@ void describe("Terser production bundle smoke tests", () => {
     assert.match(cssText, /100dvh/);
     assert.match(cssText, /pointer:\s*coarse/);
     assert.match(cssText, /font-size:\s*16px/);
+    assert.match(cssText, /color-scheme:\s*dark/);
+    assert.equal(cssText.includes("!important"), false);
 
     const mainJs = readFileSync(findBuiltAssetUrl("index-", ".js"), "utf8");
     const workerJs = readFileSync(findBuiltAssetUrl("client.worker-", ".js"), "utf8");
@@ -356,7 +358,7 @@ void describe("Terser production bundle smoke tests", () => {
     await withPatchedGlobals(
       [
         ["WebSocket", FakeWebSocket],
-        ["location", { host: "127.0.0.1:3000" }],
+        ["location", { protocol: "http:", host: "127.0.0.1:3000" }],
         [
           "addEventListener",
           (type: string, listener: Listener): void => {
