@@ -51,6 +51,13 @@ export interface BinaryExpressionNode extends AstNode {
   readonly right: AstNode;
 }
 
+export interface AssignmentExpressionNode extends AstNode {
+  readonly type: "AssignmentExpression";
+  readonly operator: string;
+  readonly left: AstNode;
+  readonly right: AstNode;
+}
+
 export interface MemberExpressionNode extends AstNode {
   readonly type: "MemberExpression";
   readonly object: AstNode;
@@ -89,11 +96,6 @@ export interface PropertyPatternNode extends AstNode {
 export interface ObjectPatternNode extends AstNode {
   readonly type: "ObjectPattern";
   readonly properties: readonly AstNode[];
-}
-
-export interface ParameterPropertyNode extends AstNode {
-  readonly type: "TSParameterProperty";
-  readonly parameter: AstNode;
 }
 
 export interface MemberLikeNode extends AstNode {

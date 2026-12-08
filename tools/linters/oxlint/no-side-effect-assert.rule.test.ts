@@ -4,10 +4,20 @@ import { testOxlintRule } from "./test.utils.ts";
 testOxlintRule("project/no-side-effect-assert", noSideEffectAssertRule, {
   valid: [
     {
-      name: "allows pure identifiers, member reads, comparisons, and template literals inside assert",
+      name: "allows pure identifiers, pure built-in static predicates, comparisons, and template literals inside assert",
       code: `
         const canvas = document.querySelector("#canvas");
         assert(canvas && items.length > 0, \`Missing canvas for \${viewId}\`);
+        assert(Number.isFinite(scale) && Number.isSafeInteger(count) && Array.isArray(items) && Object.is(a, b));
+      `,
+    },
+    {
+      name: "ignores node:assert/strict and non-assert.ts imports",
+      code: `
+        import assert from "node:assert/strict";
+        import { assert as externalAssert } from "some-test-lib";
+        assert(computeValue());
+        externalAssert(computeValue());
       `,
     },
     {
@@ -32,6 +42,11 @@ testOxlintRule("project/no-side-effect-assert", noSideEffectAssertRule, {
     {
       name: "rejects function calls in the message argument of assert",
       code: "assert(isReady, formatErrorMessage());",
+      errors: [{ message: /Side-effecting expressions are forbidden inside assert/u }],
+    },
+    {
+      name: "rejects side-effecting calls nested inside pure built-in static predicates",
+      code: "assert(Number.isFinite(computeNextValue()));",
       errors: [{ message: /Side-effecting expressions are forbidden inside assert/u }],
     },
     {

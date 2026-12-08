@@ -4,7 +4,9 @@
   "extends": ["html-validate:recommended", "html-validate:document", "html-validate:prettier"],
   "plugins": ["./tools/linters/html-validate/index.ts"],
   "rules": {
+    "attr-quotes": ["error", { "style": "double", "unquoted": false }],
     "class-pattern": ["error", { "pattern": "kebabcase" }],
+    "doctype-style": ["error", { "style": "lowercase" }],
     "id-pattern": ["error", { "pattern": "kebabcase" }],
     "input-missing-label": "error",
     "require-sri": ["error", { "target": "crossorigin" }],

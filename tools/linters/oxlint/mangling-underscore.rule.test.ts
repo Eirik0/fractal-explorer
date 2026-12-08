@@ -4,12 +4,11 @@ import { testOxlintRule } from "./test.utils.ts";
 testOxlintRule("project/mangling-underscore", manglingUnderscoreRule, {
   valid: [
     {
-      name: "allows underscore-suffixed class fields, methods, accessors, and parameter properties",
+      name: "allows underscore-suffixed class fields, methods, and accessors",
       code: `
         class Renderer {
           private state_ = 0;
           public handleEvent_ = () => {};
-          constructor(private readonly worker_: Worker, private count_ = 1) {}
           public get value_(): number { return this.state_; }
           public update_(): void {}
         }
@@ -68,11 +67,10 @@ testOxlintRule("project/mangling-underscore", manglingUnderscoreRule, {
   ],
   invalid: [
     {
-      name: "rejects class property, method, and parameter property without trailing underscore in require mode",
-      code: "class Panel { private count = 0; constructor(private readonly worker: Worker) {} private refresh(): void {} }",
+      name: "rejects class property and method without trailing underscore in require mode",
+      code: "class Panel { private count = 0; private refresh(): void {} }",
       errors: [
         { message: /Member 'count' must end with a trailing underscore/u },
-        { message: /Member 'worker' must end with a trailing underscore/u },
         { message: /Member 'refresh' must end with a trailing underscore/u },
       ],
     },

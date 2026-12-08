@@ -2,6 +2,7 @@ import {
   type AstNode,
   type CallExpressionNode,
   type IdentifierNode,
+  type ImportBindingNode,
   type ImportDeclarationNode,
   type ImportNamespaceSpecifierNode,
   type ImportSpecifierNode,
@@ -13,17 +14,36 @@ import { unwrapChain } from "./ast.utils.ts";
 
 const ASSERT_MODULE_PATTERN = /(?:^|\/)assert\.ts$/u;
 
+const PURE_STATIC_PREDICATES = new Set([
+  "Array.isArray",
+  "Number.isFinite",
+  "Number.isInteger",
+  "Number.isNaN",
+  "Number.isSafeInteger",
+  "Object.is",
+]);
+
 const SIDE_EFFECT_NODE_TYPES = new Set([
   "AssignmentExpression",
   "AwaitExpression",
-  "CallExpression",
   "NewExpression",
   "TaggedTemplateExpression",
   "UpdateExpression",
   "YieldExpression",
 ]);
 
+function isPureStaticPredicateCall(node: CallExpressionNode): boolean {
+  const callee = unwrapChain(node.callee);
+  if (callee.type !== "MemberExpression") return false;
+  const member = callee as MemberExpressionNode;
+  if (member.computed || member.object.type !== "Identifier" || member.property.type !== "Identifier") return false;
+  return PURE_STATIC_PREDICATES.has(`${(member.object as IdentifierNode).name}.${(member.property as IdentifierNode).name}`);
+}
+
 function isSideEffectNode(node: AstNode): boolean {
+  if (node.type === "CallExpression") {
+    return !isPureStaticPredicateCall(node as CallExpressionNode);
+  }
   if (SIDE_EFFECT_NODE_TYPES.has(node.type)) return true;
   return node.type === "UnaryExpression" && (node as UnaryExpressionNode).operator === "delete";
 }
@@ -78,6 +98,27 @@ function isAssertCall(calleeNode: AstNode, assertNames: ReadonlySet<string>, ass
   return false;
 }
 
+function trackImportDeclaration(node: ImportDeclarationNode, assertNames: Set<string>, assertNamespaces: Set<string>): void {
+  if (typeof node.source.value !== "string") return;
+  const isProjectAssertModule = ASSERT_MODULE_PATTERN.test(node.source.value);
+
+  for (const specifier of node.specifiers) {
+    if (!isProjectAssertModule) {
+      assertNames.delete((specifier as ImportBindingNode).local.name);
+      continue;
+    }
+    if (specifier.type === "ImportNamespaceSpecifier") {
+      assertNamespaces.add((specifier as ImportNamespaceSpecifierNode).local.name);
+    } else if (specifier.type === "ImportSpecifier") {
+      const named = specifier as ImportSpecifierNode;
+      const importedName = named.imported.type === "Identifier" ? named.imported.name : String(named.imported.value);
+      if (importedName === "assert") {
+        assertNames.add(named.local.name);
+      }
+    }
+  }
+}
+
 export const noSideEffectAssertRule: OxlintRule = {
   meta: {
     type: "problem",
@@ -93,18 +134,7 @@ export const noSideEffectAssertRule: OxlintRule = {
 
     return {
       ImportDeclaration(node: ImportDeclarationNode): void {
-        if (typeof node.source.value !== "string" || !ASSERT_MODULE_PATTERN.test(node.source.value)) return;
-        for (const specifier of node.specifiers) {
-          if (specifier.type === "ImportNamespaceSpecifier") {
-            assertNamespaces.add((specifier as ImportNamespaceSpecifierNode).local.name);
-          }
-        }
-      },
-      ImportSpecifier(node: ImportSpecifierNode): void {
-        const importedName = node.imported.type === "Identifier" ? node.imported.name : String(node.imported.value);
-        if (importedName === "assert") {
-          assertNames.add(node.local.name);
-        }
+        trackImportDeclaration(node, assertNames, assertNamespaces);
       },
       CallExpression(node: CallExpressionNode): void {
         if (!isAssertCall(node.callee, assertNames, assertNamespaces)) return;

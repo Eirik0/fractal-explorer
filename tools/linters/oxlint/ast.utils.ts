@@ -9,7 +9,6 @@ import {
   type MemberExpressionNode,
   type MemberLikeNode,
   type ObjectPatternNode,
-  type ParameterPropertyNode,
   type PrivateIdentifierNode,
   type PropertyPatternNode,
   type RestElementNode,
@@ -23,7 +22,11 @@ import {
 const UNQUOTED_IDENTIFIER_PATTERN = /^[$A-Z_a-z][\w$]*$/u;
 const STRICT_CAMEL_CASE_PATTERN = /^[a-z][a-zA-Z0-9]*$/u;
 const CONSECUTIVE_UPPERCASE_PATTERN = /[A-Z]{2}/u;
+const DIMENSION_TOKEN_PATTERN = /(?<=[a-z])[234]D(?=[A-Z][a-z]|$)/gu;
+const AXIS_PASCAL_PREFIX_PATTERN = /^[XYZ][A-Z][a-z0-9]/u;
 const PASCAL_CASE_PATTERN = /^[A-Z][a-zA-Z0-9]*$/u;
+const SINGLE_LETTER_TYPE_PARAM_PATTERN = /^[A-Z]$/u;
+const T_PREFIXED_TYPE_PARAM_PATTERN = /^T[A-Z]/u;
 const UPPER_CASE_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/u;
 const PRIMITIVE_UNARY_OPERATORS = new Set(["-", "+", "!", "~"]);
 
@@ -32,16 +35,24 @@ export interface MemberKey {
   readonly name: string;
 }
 
+function normalizeDimensionTokens(name: string): string {
+  return name.replace(DIMENSION_TOKEN_PATTERN, match => match.toLowerCase());
+}
+
 export function isStrictCamelCase(name: string): boolean {
-  return STRICT_CAMEL_CASE_PATTERN.test(name) && !CONSECUTIVE_UPPERCASE_PATTERN.test(name);
+  const normalized = normalizeDimensionTokens(name);
+  return STRICT_CAMEL_CASE_PATTERN.test(normalized) && !CONSECUTIVE_UPPERCASE_PATTERN.test(normalized);
 }
 
 export function isStrictPascalCase(name: string): boolean {
-  return PASCAL_CASE_PATTERN.test(name) && !CONSECUTIVE_UPPERCASE_PATTERN.test(name);
+  const normalized = normalizeDimensionTokens(name);
+  const candidate = AXIS_PASCAL_PREFIX_PATTERN.test(normalized) ? normalized.slice(1) : normalized;
+  return PASCAL_CASE_PATTERN.test(candidate) && !CONSECUTIVE_UPPERCASE_PATTERN.test(candidate);
 }
 
 export function isTypeParameterPascalCase(name: string): boolean {
-  const remainder = name.startsWith("T") && name.length > 1 ? name.slice(1) : name;
+  if (SINGLE_LETTER_TYPE_PARAM_PATTERN.test(name)) return true;
+  const remainder = T_PREFIXED_TYPE_PARAM_PATTERN.test(name) ? name.slice(1) : name;
   return isStrictPascalCase(remainder);
 }
 
@@ -51,22 +62,6 @@ export function isUpperCase(name: string): boolean {
 
 export function unwrapChain(node: AstNode): AstNode {
   return node.type === "ChainExpression" ? (node as ChainExpressionNode).expression : node;
-}
-
-function getParameterPropertyKey(node: ParameterPropertyNode): MemberKey | undefined {
-  const parameter = node.parameter;
-  if (parameter.type === "Identifier") {
-    const identifier = parameter as IdentifierNode;
-    return { keyNode: identifier, name: identifier.name };
-  }
-  if (parameter.type === "AssignmentPattern") {
-    const assignment = parameter as AssignmentPatternNode;
-    if (assignment.left.type === "Identifier") {
-      const identifier = assignment.left as IdentifierNode;
-      return { keyNode: identifier, name: identifier.name };
-    }
-  }
-  return undefined;
 }
 
 export function getStaticString(node: AstNode | undefined): string | undefined {
@@ -91,10 +86,6 @@ function extractStaticStringKey(keyNode: AstNode): MemberKey | undefined {
 }
 
 export function getMemberKey(node: AstNode): MemberKey | undefined {
-  if (node.type === "TSParameterProperty") {
-    return getParameterPropertyKey(node as ParameterPropertyNode);
-  }
-
   const member = node as MemberLikeNode;
   if (!member.key) return undefined;
   if (member.computed) {

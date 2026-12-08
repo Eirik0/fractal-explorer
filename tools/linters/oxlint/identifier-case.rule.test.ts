@@ -4,12 +4,19 @@ import { testOxlintRule } from "./test.utils.ts";
 testOxlintRule("project/identifier-case", identifierCaseRule, {
   valid: [
     {
-      name: "allows strict PascalCase classes, interfaces, type aliases, and T-prefixed type parameters",
+      name: "allows strict PascalCase classes, interfaces, type aliases, axis/2D tokens, and single-word or T-prefixed type parameters",
       code: `
-        interface PaletteEntry<TValue> {
+        interface PaletteEntry<TValue, Type, Target, K> {
           value_: TValue;
+          kind_: Type;
+          target_: Target;
+          key_: K;
         }
         type ColorTuple = [number, number, number];
+        class XAxis {}
+        class YAxis {}
+        class Canvas2DContext {}
+        function create2DContext(): void {}
         class FractalController<TItem> {}
       `,
     },
@@ -28,17 +35,26 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
       `,
     },
     {
-      name: "allows strictCamelCase functions, catch bindings, variables, and parameters with optional leading underscore",
+      name: "allows strictCamelCase functions, bare '_' discards, catch bindings, variables, and parameters with optional leading underscore",
       code: `
+        const ignoreFirst = (_: number): number => 0;
         function computeDelta(mouseX: number, _unusedEvent: Event): number {
-          const nextRow1 = mouseX + 1;
-          const [_skipped, secondValue] = [1, 2];
+          const nextRow1 = mouseX + 1 + ignoreFirst(0);
+          const [_, secondValue] = [1, 2];
           try {
             return nextRow1 + secondValue;
           } catch (_ignoredError) {
             return 0;
           }
         }
+      `,
+    },
+    {
+      name: "allows strictCamelCase members, private identifiers, quoted external object keys, and allowObjectPropertyKeys",
+      options: [{ allowObjectPropertyKeys: true }],
+      code: `
+        const terserCompress = { drop_console: true, pure_funcs: ["assert"] };
+        void terserCompress;
       `,
     },
     {
@@ -50,7 +66,7 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
             void this.#bgColor_;
           }
         }
-        const proxy = { "/ws": "ws://127.0.0.1:3000", changeOrigin: true };
+        const proxy = { "/ws": "ws://127.0.0.1:3000", "content_type": "application/json", changeOrigin: true };
       `,
     },
     {
@@ -77,12 +93,15 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
   invalid: [
     {
       name: "rejects non-PascalCase or acronym-heavy class, interface, and type parameter names",
-      code: "class fractal_client {} interface badInterface {} class ASTNode<HTMLItem> {}",
+      code: "class fractal_client {} interface badInterface {} class ASTNode<HTMLItem, TBadURL> {} class XMLParser {} class UIElement {}",
       errors: [
         { message: /Type or class 'fractal_client' must use strict PascalCase/u },
         { message: /Type or class 'badInterface' must use strict PascalCase/u },
         { message: /Type or class 'ASTNode' must use strict PascalCase/u },
         { message: /Type parameter 'HTMLItem' must use strict PascalCase/u },
+        { message: /Type parameter 'TBadURL' must use strict PascalCase/u },
+        { message: /Type or class 'XMLParser' must use strict PascalCase/u },
+        { message: /Type or class 'UIElement' must use strict PascalCase/u },
       ],
     },
     {
