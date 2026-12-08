@@ -62,7 +62,7 @@ CHECKOUT_ACTION = CommentedScalar(
 )
 
 type YamlItem = str | FlowMap | dict[str, YamlValue]
-type YamlValue = bool | str | BlockScalar | CommentedScalar | list[YamlItem] | dict[str, YamlValue]
+type YamlValue = bool | int | str | BlockScalar | CommentedScalar | list[YamlItem] | dict[str, YamlValue]
 
 
 def _format_scalar(value: str, *, in_flow: bool = False) -> str:
@@ -84,6 +84,8 @@ def _dump_mapping(mapping: dict[str, YamlValue], indent: int) -> list[str]:
     prefix = f"{pad}{key}:"
     if isinstance(val, bool):
       lines.append(f"{prefix} {'true' if val else 'false'}")
+    elif isinstance(val, int):
+      lines.append(f"{prefix} {val}")
     elif isinstance(val, str):
       lines.append(f"{prefix} {_format_scalar(val)}")
     elif isinstance(val, CommentedScalar):
@@ -141,6 +143,7 @@ def _build_job_dict(job: JobSpec, matrix_os: tuple[MatrixOs, ...]) -> dict[str, 
   spec: dict[str, YamlValue] = {
     "name": f"{job.emoji} {job.id} / {runner_label}",
     "runs-on": runs_on,
+    "timeout-minutes": job.timeout_minutes,
     "needs": needs,
     "if": if_expr,
   }

@@ -16,6 +16,7 @@ LINTERS_ROOT_DIR := tools/linters
 
 NODE_MODULES_DIR := node_modules
 NODE_MANIFEST_FILES := \
+	.npmrc \
 	$(UI_ROOT_DIR)/package.json \
 	package-lock.json \
 	package.json \

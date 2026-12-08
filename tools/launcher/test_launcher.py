@@ -5,6 +5,7 @@ import io
 import signal
 import subprocess
 import unittest
+from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock, patch
 
@@ -211,9 +212,12 @@ class TestLauncher(unittest.TestCase):
       processes.start_fractal_explorer_dev("secret-dev-token")
       dev_cmd = popen_mock.call_args.args[0]
       dev_env = popen_mock.call_args.kwargs["env"]
+      self.assertEqual(Path(dev_cmd[0]).parent, processes.REPO_ROOT / "target" / "debug")
       self.assertEqual(dev_cmd[1:], ["--port", "3000", "--no-open"])
       self.assertEqual(dev_env[processes.DEV_AUTH_ENV_VAR], "secret-dev-token")
+      self.assertEqual(popen_mock.call_args.kwargs["cwd"], processes.REPO_ROOT)
 
       processes.start_vite_server("secret-dev-token")
       vite_env = popen_mock.call_args.kwargs["env"]
       self.assertEqual(vite_env[processes.DEV_AUTH_ENV_VAR], "secret-dev-token")
+      self.assertEqual(popen_mock.call_args.kwargs["cwd"], processes.REPO_ROOT)

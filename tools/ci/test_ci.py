@@ -25,6 +25,9 @@ NIGHTLY_PIN_RE = re.compile(r"^nightly-\d{4}-\d{2}-\d{2}$")
 CARGO_LOCKED_CMD_RE = re.compile(
   r"^(?:cargo\s+(?:\+\S+\s+)?(?:build|clippy|doc|fetch|install|miri\s+test|test)|cargo-deny(?:\s+--\S+)*\s+check)\b"
 )
+JSONC_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\r\n]*')
+USES_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)")
+PINNED_ACTION_RE = re.compile(r"^[^/]+/[^@]+@[0-9a-f]{40}$")
 IGNORED_SCAN_DIRS = frozenset({".git", ".venv", "node_modules", "target"})
 
 
@@ -115,10 +118,12 @@ def _non_comment_ignore_lines(path: Path) -> list[str]:
   ]
 
 
+def _strip_jsonc_comments(raw: str) -> str:
+  return JSONC_TOKEN_RE.sub(lambda match: match.group(0) if match.group(0).startswith('"') else "", raw)
+
+
 def _load_jsonc_object(path: Path) -> dict[str, object]:
-  raw = path.read_text(encoding="utf-8")
-  stripped = "\n".join(line for line in raw.splitlines() if not line.lstrip().startswith("//"))
-  return cast("dict[str, object]", json.loads(stripped))
+  return cast("dict[str, object]", json.loads(_strip_jsonc_comments(path.read_text(encoding="utf-8"))))
 
 
 def _discover_repo_tsconfigs(repo_root: Path) -> list[str]:
@@ -610,3 +615,53 @@ run = ["echo a"]
 
       path.write_bytes(b"a" * agents_md.AGENTS_MD_BYTE_BUDGET)
       self.assertIn("15000", agents_md.check_agents_md(path) or "")
+
+  def test_action_sha_pinning_timeouts_and_jsonc_inline_comments(self) -> None:
+    live_cfg = config.load_config()
+    rendered_yaml = generator.render_workflow(live_cfg)
+    self.assertEqual(rendered_yaml.count("timeout-minutes:"), len(live_cfg.jobs) + 2)
+    self.assertRegex(generator.CHECKOUT_ACTION.value, PINNED_ACTION_RE)
+
+    for job in live_cfg.jobs:
+      self.assertGreaterEqual(job.timeout_minutes, 1)
+      for tc in job.toolchains:
+        if not tc.uses.startswith("$/"):
+          self.assertRegex(tc.uses, PINNED_ACTION_RE, f"Unpinned action in ci.toml: {tc.uses}")
+
+    for action_yaml in sorted((config.REPO_ROOT / ".github" / "actions").glob("*/action.yaml")):
+      for line in action_yaml.read_text(encoding="utf-8").splitlines():
+        match = USES_LINE_RE.match(line)
+        if match is not None and not match.group(1).startswith("$/"):
+          self.assertRegex(match.group(1), PINNED_ACTION_RE, f"Unpinned action in {action_yaml}: {match.group(1)}")
+
+    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    deny_tc = next(
+      tc for job in live_cfg.jobs for tc in job.toolchains if tc.with_args.get("tool", "").startswith("cargo-deny@")
+    )
+    deny_version = deny_tc.with_args["tool"].removeprefix("cargo-deny@")
+    self.assertIn(f"CARGO_DENY_VERSION := {deny_version}\n", makefile_text)
+
+    parsed_jsonc = json.loads(
+      _strip_jsonc_comments(
+        '{\n  // header: https://example.com\n  "url": "https://example.com//path", // trailing comment\n  "n": 1\n}'
+      )
+    )
+    self.assertEqual(parsed_jsonc, {"url": "https://example.com//path", "n": 1})
+
+    with tempfile.TemporaryDirectory() as tmp:
+      bad_timeout_cfg = _write_minimal_repo(
+        Path(tmp),
+        MINIMAL_TOML_HEADER
+        + """
+[[jobs]]
+id = "a"
+emoji = "🅰️"
+toolchains = ["node"]
+timeout_minutes = 0
+paths = ["@node"]
+step_name = "Run A"
+run = ["echo a"]
+""",
+      )
+      with self.assertRaisesRegex(ValueError, "timeout_minutes must be a positive integer"):
+        config.load_config(bad_timeout_cfg, Path(tmp))

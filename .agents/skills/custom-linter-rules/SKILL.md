@@ -8,7 +8,7 @@ description: >-
 # Custom Linter Rules
 
 Custom project rules live in `tools/linters/` as zero-build strict TypeScript (`tools/linters/tsconfig.json`, `NodeNext` module
-resolution, `noEmit: true`, `erasableSyntaxOnly: true`) and execute directly as `.ts` files on Node `>=22.18` / `26 LTS`.
+resolution, `noEmit: true`, `erasableSyntaxOnly: true`) and execute directly as `.ts` files on Node `>=26` (`26 LTS`).
 
 - Always include `.ts` extensions on relative imports and stick strictly to erasable TypeScript syntax (no `enum`, `namespace`,
   or constructor parameter properties).

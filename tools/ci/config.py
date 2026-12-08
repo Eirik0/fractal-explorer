@@ -10,6 +10,7 @@ from typing import cast
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = REPO_ROOT / ".github" / "ci.toml"
+DEFAULT_JOB_TIMEOUT_MINUTES = 15
 
 WILDCARD_CHARS = frozenset({"*", "?"})
 UNSUPPORTED_GLOB_CHARS = frozenset({"[", "]", "{", "}"})
@@ -46,6 +47,7 @@ class JobSpec:
   paths: tuple[str, ...]
   step_name: str
   run: tuple[str, ...]
+  timeout_minutes: int = DEFAULT_JOB_TIMEOUT_MINUTES
 
 
 @dataclasses.dataclass(frozen=True)
@@ -157,6 +159,10 @@ def _parse_job(raw_job: dict[str, object], ctx: _ParseContext) -> JobSpec:
   if not raw_run or not raw_paths:
     msg = f"Job '{job_id}' must declare non-empty 'paths' and 'run'"
     raise ValueError(msg)
+  raw_timeout = raw_job.get("timeout_minutes", DEFAULT_JOB_TIMEOUT_MINUTES)
+  if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, int) or raw_timeout < 1:
+    msg = f"Job '{job_id}' timeout_minutes must be a positive integer (got {raw_timeout!r})"
+    raise ValueError(msg)
   return JobSpec(
     id=job_id,
     emoji=str(raw_job["emoji"]),
@@ -166,6 +172,7 @@ def _parse_job(raw_job: dict[str, object], ctx: _ParseContext) -> JobSpec:
     paths=_expand_job_paths(raw_paths, ctx),
     step_name=str(raw_job["step_name"]),
     run=tuple(raw_run),
+    timeout_minutes=raw_timeout,
   )
 
 

@@ -94,6 +94,7 @@ class TestRelease(unittest.TestCase):
     self.assertIn("if: github.ref == 'refs/heads/main'", workflow_text)
     self.assertEqual(workflow_text.count("fetch-depth: 0"), 2)
     self.assertEqual(workflow_text.count("fetch-tags: true"), 2)
+    self.assertEqual(workflow_text.count("timeout-minutes:"), 3)
     self.assertIn("FRACTAL_EXPLORER_VERSION:", workflow_text)
     self.assertIn("cargo test --locked -p fractal_server --features embed-assets", workflow_text)
     self.assertIn("cargo build --locked -p fractal_server --release --features embed-assets", workflow_text)

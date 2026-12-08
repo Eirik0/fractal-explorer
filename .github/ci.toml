@@ -63,6 +63,7 @@ with = { tool = "cargo-deny@0.22.2" }
 
 [path_groups]
 node = [
+  ".npmrc",
   "fractal-explorer-ui/package.json",
   "package-lock.json",
   "package.json",
@@ -416,6 +417,7 @@ id = "check-deep"
 emoji = "🔬"
 toolchains = ["rust-miri", "rust"]
 needs = ["check-lint-rust"]
+timeout_minutes = 30
 paths = [
   "crates/**",
   ".gitattributes",
@@ -457,6 +459,7 @@ needs = [
   "check-lint-rust",
 ]
 os_matrix = true
+timeout_minutes = 30
 paths = [
   "crates/**",
   "fractal-explorer-ui/**",
