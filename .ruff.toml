@@ -85,6 +85,7 @@ max-statements = 45
 combine-as-imports = true
 lines-after-imports = 2
 known-first-party = [
+  "git_guard",
   "open_pr",
   "review_loop",
   "tools",

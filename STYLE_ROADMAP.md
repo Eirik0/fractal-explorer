@@ -462,10 +462,12 @@ cross-OS PE/ELF/Mach-O/Wasm symbol inspection; subprocess-free on `check` and `e
      `#[serde(flatten)]`, `#[serde(untagged)]`, unrecognized `#[serde]` attributes, multi-word (`_`) fields lacking camelCase
      mapping, `64`-bit/`usize` integer DTO fields, `const` values `> 2^53 - 1`, and `Option<T>` fields missing
      `skip_serializing_if`.
-5. **`metrics.rs` (`just metrics`) — Non-Blocking Co-Change, Locality, Stem, Surface, `#[expect]`, & Bundle Telemetry:**
+5. **`metrics.rs` (`just metrics`) & `digest` — Non-Blocking Telemetry & Unified `S0` AST Surface Extraction:**
    - Reports cross-language Git co-change pairs lacking static imports, commit locality, directory stem counts, module
      public-vs-private surface ratios, active `#[expect]` / `allowed_suppression_paths` inventory, and minified UI `.js`/`.css`
-     bundle byte sizes.
+     bundle byte sizes, and exposes unified `S0` AST surface, import, constant, governance, and Markdown digest extraction
+     (`syn`, `oxc_parser`, `pulldown-cmark`, `toml`, and `tools/ci/` Python `ast` + `tokenize`) consumed directly by
+     `review-loop`.
 
 ---
 
@@ -528,8 +530,11 @@ with live enforced changes on disk.
     `repo_lint.toml` and `--format=agent-jsonl`).
   - Wire `just check-s0` and `just metrics`, dual-lockfile `cargo-deny` (syncing `S1` `deny.toml` `[bans].skip` with
     `.clippy.toml` `allowed-duplicate-crates`), and PR `check-thresholds` (`fetch_depth = 0`) in `.github/ci.toml`; retire
-    `tools/ci/agents_md.py` (unifying `review_loop/static_checks.py`) and `project/no-js-files`; surface
-    `S0`/governance/`#[expect]`/`.cargo/mutants.toml` deltas in `review-loop`; and sync skills.
+    `tools/ci/agents_md.py` (unifying `review_loop/static_checks.py`) and `project/no-js-files`; consolidate `review-loop`
+    Stage-0 structural/governance digest extraction (including Python `ast` + `tokenize`) into `S0` (`tools/repo-lint` +
+    `tools/ci/`) and retire the remaining extant source, Markdown, config, and diff-parsing regexes across `tools/**` and
+    `.agents/skills/**` in favor of `S0` AST parsers (`syn`, `oxc_parser`, `pulldown-cmark`, `toml`, `just --dump`, and Python
+    `ast` + `tokenize`) and deterministic token predicates; and sync skills.
 
 ### Milestone SG-3 — TypeScript/Contracts Overhaul PR (`SG-3a`) & Rust/Oracles/Mutants Overhaul PR (`SG-3b`)
 

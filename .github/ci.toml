@@ -377,6 +377,7 @@ os_matrix = true
 paths = [
   "**/*.py",
   "**/tsconfig*.json",
+  ".agents/hooks.json",
   ".agents/skills/review-loop/references/checklist.md",
   ".gitattributes",
   ".github/workflows/**",

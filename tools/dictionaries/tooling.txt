@@ -11,6 +11,7 @@ docstrings
 dtolnay
 dustypomerleau
 eirik
+gitdir
 htmlvalidate
 htmlvalidateignore
 ipynb

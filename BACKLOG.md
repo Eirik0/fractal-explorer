@@ -35,18 +35,6 @@ active milestone phases stay focused. Promote items into an active roadmap only 
 
 ## Agentic Workflow & Tooling Ideas
 
-- **Two-layer `review-loop` (retrospective anti-pattern memory + macro architecture critic):**
-  - **Past-conversation retrospective:** Audit prior conversation transcripts where human feedback caught architectural drift
-    after `review-loop` passed, distilling recurring anti-patterns (e.g., `CartesianSpace` pixel-size coupling, parallel scalar
-    recurrences, premature Phase `N+2` scaffolding) into permanent zero-token-cost rules in `AGENTS.md` or domain skills.
-  - **Opt-in / end-of-phase Layer 2 ("Zero-Base Architecture & Trajectory Critic"):** Add a checklist-free zoomed-out review
-    mode for milestone or crate-boundary branches that inspects only module trees, public API surfaces, `AGENTS.md`'s 4 laws,
-    and the next `ROADMAP.md` phase—returning `<= 3–5` high-leverage Socratic simplification/boundary questions
-    (`needs_decision`) without duplicating Layer 1's line-level checklist checks.
 - **Iterative Roadmap Loop (on-demand planning workflow):**
   - Explore a multi-lens roadmap authoring and critique workflow (dependency ordering, scope cuts, hot-path/numerical
     soundness, and cross-phase rework prevention) if future multi-phase technical roadmaps warrant dedicated automation.
-- **Targeted `PreToolUse` safety hooks (`.agents/hooks.json`):**
-  - Evaluate a minimal standard-library Python `PreToolUse` guardrail on `run_command` (`"force_ask"` before `git push` or
-    `gh pr create`, `"deny"` on `git commit` while on `main`), deliberately avoiding `PostToolUse` formatter/linter hooks or
-    `PreInvocation` reminders that add per-step latency and duplicate `make fix` / `make check`.
