@@ -46,9 +46,10 @@ impl<T> Rect<T> {
   }
 }
 
-/// Manages the affine transformation from pixel coordinates (`+y` downward) to the mathematical complex plane (`+Im` upward).
+/// Maps pixel coordinates (`+y` downward) to the mathematical complex plane (`+Im` upward).
 ///
-/// Stores `origin` at the top-left corner `(left_re, top_im)` and preserves square pixels across aspect ratios.
+/// Stores `origin` at the top-left corner `(left_re, top_im)` and keeps target pixel dimensions private solely to
+/// preserve square-pixel aspect-ratio invariants (`SafeImage` is the sole public authority on framebuffer dimensions).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CartesianSpace {
   image_size: Size<u32>,

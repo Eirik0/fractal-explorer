@@ -112,6 +112,21 @@ class TestRelease(unittest.TestCase):
       if not ref.startswith("$/"):
         self.assertRegex(ref, PINNED_ACTION_RE, f"Unpinned action reference in release.yaml: {ref}")
 
+  def test_workflows_partition_main_push_native_release_builds(self) -> None:
+    workflows_dir = config.REPO_ROOT / ".github" / "workflows"
+    main_push_native_release_workflows: list[str] = []
+    for wf_path in sorted(workflows_dir.glob("*.yaml")):
+      wf_text = wf_path.read_text(encoding="utf-8")
+      triggers_on_push = bool(re.search(r"(?m)^  push:\s*$", wf_text))
+      builds_native_server_release = "cargo build" in wf_text and "fractal_server" in wf_text and "--release" in wf_text
+      if triggers_on_push and builds_native_server_release:
+        main_push_native_release_workflows.append(wf_path.name)
+    self.assertEqual(
+      main_push_native_release_workflows,
+      ["release.yaml"],
+      "At most one workflow (release.yaml) may run native fractal_server --release LTO builds on push to main",
+    )
+
   def test_release_version_planning_first_parent_and_minor_reset(self) -> None:
     with tempfile.TemporaryDirectory() as tmp:
       repo = Path(tmp)

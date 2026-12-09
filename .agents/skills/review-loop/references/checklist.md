@@ -24,10 +24,11 @@ finding so cross-lens findings fuse deterministically.
   `*_test.ts` and `test.utils.ts`, plus active `.ruff.toml` `S603`/`S607` `# noqa` until rule updates land) or silent
   test-assertion weakening, redundant struct fields or genuine Separation-of-Concerns entanglement (mixing pure domain math
   into DOM/HTTP/OS glue or trapping authoritative state in write-only closures), `Result<T, String>` in `S1` APIs, over-exposed
-  `pub`/`public`/`export` visibility (where narrowing does not break callers or unit tests), new intra-crate/module dependency
-  cycles, comment bloat (operational narration, `# Panics` on obvious `assert!`, ASCII banners, commented-out code blocks,
-  naked `TODO`s), missing bulleted `// SAFETY:` precondition proofs, and missing `const fn`, `#[expect(..., reason = "...")]`,
-  or alphabetical `#[derive]`.
+  `pub`/`public`/`export` visibility (never widening Rust items to `pub`/`pub(crate)` solely for `#[cfg(test)]` child modules,
+  while preserving TypeScript `export` on live pure helpers directly tested by `*.test.ts` / `*_test.ts`), new
+  intra-crate/module dependency cycles, comment bloat (operational narration, `# Panics` on obvious `assert!`, ASCII banners,
+  commented-out code blocks, naked `TODO`s), missing bulleted `// SAFETY:` precondition proofs, and missing `const fn`,
+  `#[expect(..., reason = "...")]`, or alphabetical `#[derive]`.
 - **`needs_decision`:** User-visible UX behavior changes, wire-protocol or `ServerMessage` contract changes, **over-engineered
   `S1` runtime abstractions or custom glue duplicating native single-language compiler/linter/platform features**, or
   architectural trade-offs where neither option is strictly dominant. Always populate `recommendation` and 1–2 concrete
@@ -66,28 +67,33 @@ finding so cross-lens findings fuse deterministically.
    - Require control-plane, lifecycle, CI/tooling, and UI setup functions to operate at one abstraction level (state mutations
      on the owning type; routers delegating to named helpers).
    - Flag grab-bag modules (`utils`/`common`/`helpers`/`shared` hubs) that accumulate unrelated responsibilities regardless of
-     LOC, and evaluate splitting files exceeding `350` prod LOC (`500` presumptive) **only** when `0` invariant-bearing private
-     fields are widened (`<= 12` logical stems on general module directories while allowing `0`-file parent folders and
-     exempting horizontal peer-family/plugin directories, zero artificial pass-through folder sharding, and zero intra-package
+     LOC, split multi-concern test suites exceeding `~500` LOC along production-module boundaries (`<= 12` logical stems never
+     excuses multi-module test grab-bags, while cohesive single-module table/property suites stay together), and evaluate
+     splitting files exceeding `350` prod LOC (`500` presumptive) **only** when `0` invariant-bearing private fields are
+     widened (`<= 12` logical stems on general module directories while allowing `0`-file parent folders and exempting
+     horizontal peer-family/plugin directories, zero artificial pass-through folder sharding, and zero intra-package
      barrels)—preserving legitimate domain/actor facade methods (`RenderHandle`, `mount*Settings`, partial-application AST
      visitors) and pure helpers exported for `*.test.ts` / `*_test.ts`.
 3. **Control-flow clarity & single-boundary ownership:** Verify early-return/`continue`/`break`/`let ... else` guard clauses
    for preconditions while preserving `if ... else` for post-branch invariants, value expressions, and symmetric splits. Flag
    clamping or deduplication duplicated across UI emitters and backend handlers.
-4. **Delete newly obsolete code & synthetic tests:** Whenever a listener, state owner, config, or helper changes, inspect
-   sibling files and tests for dead guards, unused traits, orphaned interfaces, unused `.cspell.json` /
-   `tools/dictionaries/*.txt` entries, or synthetic unreachable-state tests.
-5. **Single-boundary validation, bounded resources, localhost security, & fail-fast internals:** Verify untrusted external
-   inputs (HTTP/WebSocket payloads via `fractal_state/src/wire.rs` `ClientCommand` `TryFrom` + `PassMask::try_new`,
+4. **Delete newly obsolete code, zero-production-caller exports, & synthetic tests:** Whenever a listener, state owner, config,
+   or helper changes, inspect sibling files and tests for dead guards, unused traits, orphaned interfaces,
+   modules/types/methods with zero reachable production call chain or speculative `Phase N+2+` scaffolding (even when exercised
+   by unit tests), unused `.cspell.json` / `tools/dictionaries/*.txt` entries, or synthetic unreachable-state tests.
+5. **Single-boundary validation, bounded resources, localhost/subprocess security, & fail-fast internals:** Verify untrusted
+   external inputs (HTTP/WebSocket payloads via `fractal_state/src/wire.rs` `ClientCommand` `TryFrom` + `PassMask::try_new`,
    `WebSocketUpgrade` `256 KiB` frame/message and bounded write-buffer caps, `fractal_server/src/server/auth.rs`
    `Host`/`Origin`/cookie/constant-time checks with `#[cfg(debug_assertions)]`-only dev proxy, strict
    CSP/`nosniff`/`Referrer-Policy` headers, allowlisted `http:`/`https:`/`blob:` URL schemes before dynamic sinks, imported
    files) are validated once at the entry boundary using checked/overflow-safe arithmetic and total (non-panicking) decoders
-   without duplicating UI clamping inside domain hot paths; verify every loop, queue, and retry has an explicit upper bound;
-   require custom `"<redacted>"` `fmt::Debug` on capability/token types and never log launch tokens; and flag speculative
-   `.is_finite()` checks after `serde_json`, hand-duplicated cross-language protocol/frame magic constants where a shared
-   source exists, or silent `return undefined` checks masking internal lockstep bugs instead of failing fast with split
-   single-condition `assert(...)` (pairing producer/consumer codec assertions).
+   without duplicating UI clamping inside domain hot paths; require explicit `%SystemRoot%\System32\...` full paths for Windows
+   system-binary spawns (never falling back to unqualified executable names subject to Win32 `CreateProcessW` `CWD` search);
+   verify every loop, queue, and retry has an explicit upper bound; require custom `"<redacted>"` `fmt::Debug` on
+   capability/token types and never log launch tokens; and flag speculative `.is_finite()` checks after `serde_json`,
+   hand-duplicated cross-language protocol/frame magic constants where a shared source exists, or silent `return undefined`
+   checks masking internal lockstep bugs instead of failing fast with split single-condition `assert(...)` (pairing
+   producer/consumer codec assertions).
 6. **Acyclic strata (`S0 -> S1 -> S2`), triangular DSMs, & `unsafe`/FFI isolation:** Verify zero dependency cycles across
    strata, Cargo workspace crates (`fractal_core` <- `fractal_engine` <- `fractal_state` <- `fractal_server`), `tsc -b`
    packages, and TS modules (`import/no-cycle`) with no new intra-crate Rust `mod` cycles; zero `S1` imports from `S0`/`S2`
@@ -105,23 +111,24 @@ finding so cross-lens findings fuse deterministically.
 
 1. **Invariants by construction, exhaustiveness, & minimal visibility:** Keep invariant-bearing fields private with `const fn`
    getters and 1-level domain `pub mod` exports (`pub(crate)`/`pub(super)` for internal helpers; keep `fractal_server`
-   `[[bin]]`-only without exposing internal session/auth test helpers publicly); avoid wildcard `_ =>`, bare `default:`, silent
-   `..` destructuring wildcards on fully bound internal structs, or `#[non_exhaustive]` on internal `S1` enums and
-   discriminated unions; model recoverable `S1` errors as structured enums implementing `Display` + `Error`
-   (`Clone, Eq, PartialEq` on pure validation/CLI enums; `Debug` + `Error::source()` chaining on `serde_json`/`io::Error`
-   wrappers—never `Result<T, String>`); prefix module-internal Python helpers/types with `_` while reserving leading `_`
-   strictly for unused bindings in Rust and TypeScript (never `_helper()` on used private functions); and on newly authored
-   definitions, prefer invariant-bearing domain types (`NonZeroU32`, `PassMask`, `Duration`, `Size`, `Point`) and natural
-   English qualifiers (`cssWidth` vs. `backingWidth`, or units on ambiguous raw constants like `IDLE_TIMEOUT_MS`) where bare
-   numbers could be confused (without demanding Hungarian `_px`/`_rad`/`_ulp` suffix tables or TS `number & { brand }`
-   wrappers), prefer drop-safe lifecycle field order (`Config -> Handles -> Mutable State -> Caches`, never disturbing
-   explicit/implicit `Drop` order or `#[repr(C)]`/SIMD layouts; all TS class `PropertyDefinition`s above `constructor()` in
-   `readonly`-first order with `readonly` data and optional `#private` `readonly` `rAF` callbacks before mutable data), and
-   keep `pub`/`export` functions & methods above private ones (`pub` > `pub(crate)`/`pub(super)` > `private` across both free
-   functions and `impl` methods in Rust) with same-visibility-tier, same-receiver per-block `caller` above `callee`
-   (co-locating `struct + impl` groups and respecting `macro_rules!`, companion views, callback value references, bottom
-   `#[cfg(test)]` Rust `impl` helpers, function-boundary-stopped JS/TS TDZ, Python import/definition-time helpers, and bottom
-   `if __name__ == "__main__":`) without demanding wholesale reordering of untouched pre-SG-3 modules.
+   `[[bin]]`-only without exposing internal session/auth test helpers publicly, and prefer `Cell<T>` over contagious
+   `&mut self` ripple for thread-local counters/state); avoid wildcard `_ =>`, bare `default:`, silent `..` destructuring
+   wildcards on fully bound internal structs, or `#[non_exhaustive]` on internal `S1` enums and discriminated unions; model
+   recoverable `S1` errors as structured enums implementing `Display` + `Error` (`Clone, Eq, PartialEq` on pure validation/CLI
+   enums; `Debug` + `Error::source()` chaining on `serde_json`/`io::Error` wrappers—never `Result<T, String>`); prefix
+   module-internal Python helpers/types with `_` while reserving leading `_` strictly for unused bindings in Rust and
+   TypeScript (never `_helper()` on used private functions); and on newly authored definitions, prefer invariant-bearing domain
+   types (`NonZeroU32`, `PassMask`, `Duration`, `Size`, `Point`) and natural English qualifiers (`cssWidth` vs. `backingWidth`,
+   or units on ambiguous raw constants like `IDLE_TIMEOUT_MS`) where bare numbers could be confused (without demanding
+   Hungarian `_px`/`_rad`/`_ulp` suffix tables or TS `number & { brand }` wrappers), prefer drop-safe lifecycle field order
+   (`Config -> Handles -> Mutable State -> Caches`, never disturbing explicit/implicit `Drop` order or `#[repr(C)]`/SIMD
+   layouts; all TS class `PropertyDefinition`s above `constructor()` in `readonly`-first order with `readonly` data and
+   optional `#private` `readonly` `rAF` callbacks before mutable data), and keep `pub`/`export` functions & methods above
+   private ones (`pub` > `pub(crate)`/`pub(super)` > `private` across both free functions and `impl` methods in Rust) with
+   same-visibility-tier, same-receiver per-block `caller` above `callee` (co-locating `struct + impl` groups and respecting
+   `macro_rules!`, companion views, callback value references, bottom `#[cfg(test)]` Rust `impl` helpers,
+   function-boundary-stopped JS/TS TDZ, Python import/definition-time helpers, and bottom `if __name__ == "__main__":`) without
+   demanding wholesale reordering of untouched pre-SG-3 modules.
 2. **Language idioms & honest signatures:**
    - Rust: struct-style enum variants, `let`-chains, alphabetical `#[derive(...)]`, `C-CONV` prefixes (`as_*`/`to_*`/`into_*`,
      no `get_`), static `Send + Sync` witnesses on shared core types, `#[must_use]` on RAII guards (**flag** immediate-drop
@@ -134,9 +141,11 @@ finding so cross-lens findings fuse deterministically.
    - Python: Python 3.15+ (`basedpyright` `strict`), explicit `ctypes` `Protocol` signatures for Win32 APIs, `pathlib.Path`
      over `os.path`, deterministic stream closing/flushing, `stdout` data vs. `stderr` diagnostics on structured CLIs,
      `sys.exit` in CLI entrypoints, and zero `print()`.
-3. **Cross-boundary symmetry & domain naming precision:** Verify symmetric concepts share matching names across Rust and
-   TypeScript (`encode_frame`/`decodeFrame`, `max_iterations`/`maxIterations`, `pass_mask`/`passMask`, `render_id`/`renderId_`,
-   `cursors`/`cursors_`, `splits`/`splits_`, `completed`/`completed_`) and use exact mathematical and systems terminology.
+3. **Cross-boundary symmetry, numeric bound parity, & domain naming precision:** Verify symmetric concepts share matching names
+   and bidirectional numeric bound parity (`UI == server` limits across `wire.rs`, `render/config.rs`, `*api.ts`, and
+   `settings/*.ts`) across Rust and TypeScript (`encode_frame`/`decodeFrame`, `max_iterations`/`maxIterations`,
+   `pass_mask`/`passMask`, `render_id`/`renderId_`, `cursors`/`cursors_`, `splits`/`splits_`, `completed`/`completed_`) and use
+   exact mathematical and systems terminology.
 4. **Six-Rung comment & documentation integrity:** Flag operational narration restating code/signatures, `# Panics` prose on
    self-evident `assert!` calls, historical changelog comments, ASCII divider banners, commented-out code blocks, and untracked
    `TODO`s, while preserving concise module doc headers on crate roots and non-obvious modules (never demanding filler headers
@@ -153,8 +162,9 @@ finding so cross-lens findings fuse deterministically.
    and exact non-lossy float literals. Verify non-trivial logic, concurrent state machines, error boundaries, and wire/state
    contracts have hermetic, fast (`< 2.0 s`), deterministic tests (strict `0`-socket/`0`-sleep purity and sandboxed
    `HOME`/`APPDATA`/`XDG`/`GIT` env in library crates; ephemeral `127.0.0.1:0` loopback and `temp_dir` allowed in host-binary
-   `fractal_server` tests, plus algebraic, stateful transition-trace, and non-panicking parser totality invariants where
-   applicable) with zero new naked suppressions, weakened assertions, or synthetic unreachable-state tests.
+   `fractal_server` tests, cross-leaf equivalence tests placed in the owning parent module rather than importing sibling leaf
+   modules sideways, plus algebraic, stateful transition-trace, and non-panicking parser totality invariants where applicable)
+   with zero new naked suppressions, weakened assertions, or synthetic unreachable-state tests.
 
 ## Lens [systems-concurrency-math] — Systems, Concurrency, & Numerical Performance
 
@@ -216,8 +226,9 @@ finding so cross-lens findings fuse deterministically.
 ## Lens [linters-agentic-meta] — Custom Linters & Agentic Setup
 
 1. **Custom `oxlint` AST invariants:** Verify recursive AST walks skip circular `parent`/`loc`/`range` pointers, handle
-   `PrivateIdentifier`, `ChainExpression`, namespace calls, and `TSTypeLiteral`/`TSInterfaceBody`, and keep `"jsPlugins"`
-   present in every `.oxlintrc.json` override referencing any `project/*` rule.
+   `PrivateIdentifier`, `ChainExpression`, namespace calls, and `TSTypeLiteral`/`TSInterfaceBody`, scope AST rule exemptions
+   (such as `allowEstreeVisitors`) via `.oxlintrc.json` path `overrides` rather than unconditional heuristics active on
+   `fractal-explorer-ui/`, and keep `"jsPlugins"` present in every `.oxlintrc.json` override referencing any `project/*` rule.
 2. **Custom `html-validate` invariants:** Verify deterministic ASCII comparisons (`<` / `>` instead of `localeCompare`),
    prefixed `strict-html/*` registration, and paired valid/invalid unit tests.
 3. **Agentic setup, specimen isolation, & anti-reward-hacking:** Verify `AGENTS.md` stays LF-only below `15,000` bytes without

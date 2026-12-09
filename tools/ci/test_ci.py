@@ -112,6 +112,20 @@ def _parse_makefile_recipes(
   return {target: tuple(_expand_makefile_vars(cmd, variables) for cmd in cmds) for target, cmds in recipes.items()}
 
 
+def _parse_makefile_prerequisites(makefile_text: str) -> dict[str, tuple[str, ...]]:
+  joined = re.sub(r"[ \t]*\\\n[ \t]*", " ", makefile_text)
+  prereqs: dict[str, tuple[str, ...]] = {}
+  for raw_line in joined.splitlines():
+    stripped = raw_line.strip()
+    if not stripped or stripped.startswith(("#", ".")) or raw_line.startswith("\t") or ":=" in stripped:
+      continue
+    if ":" in stripped:
+      target_name, rhs = stripped.split(":", 1)
+      normal_rhs = rhs.split("|", 1)[0]
+      prereqs[target_name.strip()] = tuple(tok for tok in normal_rhs.split() if tok)
+  return prereqs
+
+
 def _non_comment_ignore_lines(path: Path) -> list[str]:
   return [
     line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip() and not line.strip().startswith("#")
@@ -154,6 +168,30 @@ def _expand_tsconfig_references(repo_root: Path, seeds: list[str]) -> set[str]:
         target /= "tsconfig.json"
       stack.append(target.relative_to(repo_root).as_posix())
   return visited
+
+
+def _extract_discover_roots(commands: tuple[str, ...]) -> list[Path]:
+  roots: list[Path] = []
+  for cmd in commands:
+    tokens = shlex.split(cmd)
+    roots.extend(Path(tokens[idx + 1]) for idx, tok in enumerate(tokens[:-1]) if tok == "-s")
+  return roots
+
+
+def _collect_hook_python_scripts(node: object) -> list[str]:
+  if isinstance(node, dict):
+    mapping = cast("dict[str, object]", node)
+    cmd = mapping.get("command")
+    scripts = [tok for tok in shlex.split(cmd) if tok.endswith(".py")] if isinstance(cmd, str) else []
+    for val in mapping.values():
+      scripts.extend(_collect_hook_python_scripts(val))
+    return scripts
+  if isinstance(node, list):
+    out: list[str] = []
+    for item in cast("list[object]", node):
+      out.extend(_collect_hook_python_scripts(item))
+    return out
+  return []
 
 
 def _write_minimal_repo(root: Path, ci_toml_body: str) -> Path:
@@ -665,3 +703,37 @@ run = ["echo a"]
       )
       with self.assertRaisesRegex(ValueError, "timeout_minutes must be a positive integer"):
         config.load_config(bad_timeout_cfg, Path(tmp))
+
+  def test_makefile_check_orders_offline_deny_after_embed_and_tests(self) -> None:
+    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    prereqs = _parse_makefile_prerequisites(makefile_text)
+    check_prereqs = prereqs["check"]
+    self.assertIn("check-tests", check_prereqs)
+    self.assertIn("check-embed", check_prereqs)
+    self.assertIn("check-deny", check_prereqs)
+    self.assertLess(check_prereqs.index("check-tests"), check_prereqs.index("check-deny"))
+    self.assertLess(check_prereqs.index("check-embed"), check_prereqs.index("check-deny"))
+
+  def test_python_test_suites_and_hooks_json_scripts_are_wired(self) -> None:
+    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    ci_recipes = _parse_makefile_recipes(makefile_text, env={"CI": "true"})
+    discover_roots = _extract_discover_roots(ci_recipes["check-tests-python"])
+    self.assertTrue(discover_roots, "Expected unittest discover -s roots in check-tests-python")
+
+    for scan_dir in ("tools", ".agents"):
+      for test_file in sorted((config.REPO_ROOT / scan_dir).rglob("test_*.py")):
+        rel_test = test_file.relative_to(config.REPO_ROOT)
+        self.assertTrue(
+          any(rel_test.is_relative_to(root) for root in discover_roots),
+          f"Python test '{rel_test.as_posix()}' is not covered by Makefile/.github/ci.toml check-tests-python",
+        )
+
+    hooks_path = config.REPO_ROOT / ".agents" / "hooks.json"
+    if hooks_path.is_file():
+      py_scripts = _collect_hook_python_scripts(json.loads(hooks_path.read_text(encoding="utf-8")))
+      self.assertTrue(py_scripts, "Expected at least one Python hook script in .agents/hooks.json")
+      for rel_script in py_scripts:
+        self.assertTrue(
+          (hooks_path.parent / rel_script).is_file(),
+          f"Missing hook script target '.agents/{rel_script}' referenced in .agents/hooks.json",
+        )

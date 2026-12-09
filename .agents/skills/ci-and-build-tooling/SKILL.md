@@ -44,8 +44,11 @@ tooling so local checks and cross-OS CI stay strictly synchronized.
   (`check-deep`) must declare `toolchains = ["rust-miri", "rust"]` (nightly first, stable second) so `stable` remains the
   default toolchain for release oracle builds, and pass triple-scoped x86_64 target-feature flags so Apple Silicon / `aarch64`
   hosts stay unaffected.
-- **Cross-platform commands:** Use the `Makefile` Python helpers (`$(RM)`, `$(TOUCH)`) rather than POSIX-only `rm -rf` or
-  `touch`. When chaining commands in Windows PowerShell, use `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
+- **Cross-platform commands & Windows live-IDE locks:** Use the `Makefile` Python helpers (`$(RM)`, `$(TOUCH)`) rather than
+  POSIX-only `rm -rf` or `touch`, and keep `NPM_INSTALL := npm install --package-lock=false` on `Windows_NT` so local runs
+  never hit `npm ci` file-lock permission crashes when VS Code (`oxc-vscode`) holds memory-mapped `.node` addons open (never
+  silently retry past host/IDE lock or rebase errors—surface them immediately). When chaining commands in Windows PowerShell,
+  use `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
 
 ## Cross-OS Python 3.15+ Tooling & Test Hygiene
 

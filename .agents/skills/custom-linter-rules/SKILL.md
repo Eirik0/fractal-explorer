@@ -59,4 +59,5 @@ resolution, `noEmit: true`, `erasableSyntaxOnly: true`) and execute directly as 
 ## Verification
 
 1. Fast iteration: `make check-tests-linters`, `make check-types-ts`, `make check-lint-ts`, and `make check-lint-html`.
-2. Final gate: `make fix` followed by `make check`.
+2. Final gate: `make fix` followed by `make check`. Whenever custom `oxlint` `.rule.ts` plugins and `.oxlintrc.json` change
+   together, remind the user to run `Oxc: Restart Language Server` in the editor so cached `jsPlugins` workers reload cleanly.
