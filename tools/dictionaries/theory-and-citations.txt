@@ -1,0 +1,5 @@
+goodhart
+ousterhout
+parnas
+tarjan
+tarski

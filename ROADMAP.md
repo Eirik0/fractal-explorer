@@ -20,6 +20,8 @@ Unscheduled feature ideas, exploratory roadmaps, and workflow concepts live in [
 Enforce unidirectional layering natively via Cargo workspace crates and composite `tsc -b` project references while
 establishing standard complex-plane orientation, hardware SIMD/FMA rules, unidirectional UI state, and two-tier verification.
 
+### Phase 2a — Cargo Workspace, Hardware SIMD Dispatch, & Two-Tier Verification
+
 - [x] **Initial 4-crate Cargo workspace under `crates/**` (growing organically to 7–8 crates):**
   1. `fractal_core` (`cartesian_space`—**flipping screen $+y$ so `+Im(c)` points upward** to standard mathematical complex
      orientation before coordinates are persisted; `palette`; `safe_image` with a `1 KiB` `64x64`-tile atomic dirty bitmask and
@@ -53,20 +55,46 @@ establishing standard complex-plane orientation, hardware SIMD/FMA rules, unidir
     **`make check`** (`< 2.0 s` debug `cargo test`, unit/contract/bundle smoke) plus **`make check-deep`** (`cargo miri test`
     on `unsafe` FFI/SIMD/atomic modules plus `--release` deep-zoom numerical oracles, parser fuzz corpora, and headless `wgpu`
     shader parity).
+
+### Phase 2b — Style Overhaul, Composite `tsc -b` UI Packages, & `AppStateSnapshot`
+
+- [ ] **Style guide, domain proofs, `S0` `repo-lint`, & codebase overhaul ([`STYLE_ROADMAP.md`](STYLE_ROADMAP.md)):**
+  - Execute Milestones SG-1 through SG-3 (exact `X.Y.Z`-pinned `rust-toolchain.toml` with `wasm32-unknown-unknown` + 4-OS
+    prebuilt `mise.toml`/`mise.lock` + `.gitattributes` binary & `linguist-generated` contract rules + fast `cmd.exe`
+    binary-only `justfile` (`just >= 1.57.0`, `.venv`-safe `sys._base_executable` `clean-all`) + `uv.lock` + `knip.json` +
+    static `[env]`-isolated `cargo-nextest`, standalone `100`-col formatting PR (`SG-2a`, `.tombi.toml` `v1.0.0` +
+    `.rumdl.toml` `tables = false`) recorded in `.git-blame-ignore-revs` ahead of authoring 5 plain-English `100`-col /
+    `2`-space `docs/style/` guides + `docs/proofs/math_01_ieee754_and_kernels.md` (`SG-2b`), excluded `#![forbid(unsafe_code)]`
+    `tools/repo-lint`, `repo_lint.toml`, and standard-library Python 3.15 `ast` check sharing `--format=agent-jsonl` and
+    enforcing function-boundary-stopped TDZ-aware 3-tier Public-First & same-visibility-tier, same-receiver Call-DAG Stepdown,
+    co-located `*_test` siblings without inline `@covered-by` pragmas, `<= 12` general directory stem bounds with peer-family
+    exemptions, `100`-col doc fences & `doc-ref:` anchors, PR threshold-relaxation CI checks, and non-blocking `just metrics`
+    co-change & bundle-size telemetry, symmetric `S0` `syn`-driven `protocol_api.ts` & `worker/frame_api.ts` contract
+    generation (`SG-3a`, keeping `ClientMessage` private in `wire.rs` and moving frame word-stride `pub const`s into
+    `fractal_state::wire`) with `u32`/`NonZeroU32` thread counts + shared golden JSON + integer-tagged `0..3`
+    `src/worker/worker_api.ts` envelope & `src/worker/worker_transport.ts`, ES2022 `#private` with all `PropertyDefinition`s
+    above `constructor()`, `project/class-encapsulation`, all 12 type-aware `typescript/no-unsafe-*` rules, and `WebWorker`
+    `lib` isolation, universal `snake_case` + `*_test.{rs,ts,py}` siblings preserving `fractal_server` `[[bin]]` encapsulation
+    (`SG-3b`), compile-time `.clippy.toml` `HashMap` ban + `[profile.release] panic = "abort"` + `[profile.release-symbols]`
+    native PE/ELF/Mach-O & `wasm32` `repo-lint check-symbols` zero-`libm::fma` checks, acyclic `fractals/{model,simd/lanes}`,
+    `must_use_candidate` + `let_underscore_*` lint hardening, `proptest >= 1.9` / `fast-check` / `Hypothesis` stateful trace &
+    parser-totality suites + dedicated diff-scoped `just check-mutants`, and retiring standalone `STYLE_ROADMAP.md` on
+    completion—deferring the 5 `settings/*.ts` `mount*Settings` container-parameter refactors, closure-state replacement, and
+    `core-{protocol,dom,worker}` package moves to the next Phase 2b milestone) immediately ahead of splitting composite UI
+    packages.
 - [ ] **Composite `tsc -b` multilayer UI & unidirectional `AppStateSnapshot` reconciliation:**
   - Route `"composite": true` and `"emitDeclarationOnly": true` `.d.ts` and `.tsbuildinfo` outputs cleanly to `target/`
-    (resolving `TS6310` and `TS5096` under `allowImportingTsExtensions`), enforce strict `ESNext` (`core-common`), `DOM`
+    (resolving `TS6310` and `TS5096` under `allowImportingTsExtensions`), enforce strict `ESNext` (`core-protocol`), `DOM`
     (`core-dom`), and `WebWorker` (`core-worker`) `lib` isolation (keeping `OffscreenCanvas` transfer types out of pure
-    `core-common`), and build `src/server/` and `src/web/` from dedicated Vite roots.
-  - Export Wasm FFI entrypoints with `#[unsafe(export_name = "strictCamelCase")]` typed in `*.api.ts` so Terser `/_$/` mangling
-    and `project/identifier-case` stay aligned, and replace one-shot closure-owned `mount*Settings` state with a single
-    idempotent **`AppStateSnapshot` + `sync_(state)`** store ready for Undo/Redo, Reconnect, Presets, and `#...` share links.
-- [ ] **Agentic governance & `review-loop` path-routing sync (`.agents/`):**
-  - Update `review_loop/rubric.py` (`SPECIALIST_RULES` and `test_rubric.py`) for `crates/**` and `core-{common,dom,worker}` +
-    `{server,web}` so `systems-concurrency-math` and `ui-layout-css-a11y` never lose specialist path coverage, and sync
-    `AGENTS.md` (`unsafe_code = "deny"` SIMD/FFI isolation), `git-workflow/SKILL.md` (multi-crate workspace +
-    `make check-deep`), `wire-protocol-and-fractals/SKILL.md` (`fractal_state` DTOs), and `ui-architecture-and-ux/SKILL.md`
-    (`AppStateSnapshot`).
+    `core-protocol`), and build `src/server/` and `src/web/` from dedicated Vite roots.
+  - Export Wasm FFI entrypoints with `#[unsafe(export_name = "strictCamelCase")]` typed in `*_api.ts` alongside deterministic
+    `S0` `wire.rs -> protocol_api.ts` contract generation so ES2022 `#private` encapsulation and `project/identifier-case` stay
+    aligned, and replace one-shot closure-owned `mount*Settings` state with a single idempotent **`AppStateSnapshot` +
+    `sync(state)`** store ready for Undo/Redo, Reconnect, Presets, and `#...` share links.
+- [ ] **Composite UI `review-loop` path-routing & skill sync (`.agents/`):**
+  - Update `review_loop/rubric.py` (`SPECIALIST_RULES` and `rubric_test.py`) for `core-{protocol,dom,worker}` + `{server,web}`
+    so `systems-concurrency-math` and `ui-layout-css-a11y` cover every split UI package, and sync
+    `ui-architecture-and-ux/SKILL.md` (`AppStateSnapshot` + `core-{protocol,dom,worker}`).
 
 ---
 
@@ -95,15 +123,17 @@ keeping `fractal_server`'s WebSocket transport lean via atomic dirty-tile bitmas
     zero-tag deployments).
 - [ ] **Shared binary frame golden vector + `64x64` dirty-tile bitmask & frame-ack streaming (`fractal_server` <->
       `src/server/`):**
-  - Commit a shared deterministic binary frame fixture verified by `server/frame_encoder.rs` and `frame.decoder.ts` in
-    `make check`, and embed `(acknowledged_seq, pass_index, viewport_pose)` in the frame header to anchor Phase 4 reprojection.
+  - Commit a shared deterministic binary frame fixture verified by `server/frame_encoder.rs` and `frame_decoder.ts` in
+    `just check`, and embed `(acknowledged_seq, pass_index, viewport_pose)` in the frame header to anchor Phase 4 reprojection.
   - Stream **only modified `64x64` pixel tiles** tracked by `SafeImage`'s `1 KiB` atomic dirty bitmask (**skipping RLE and
     per-connection `prev_pixels` shadow-buffer bloat**), replace blind `33 ms` polling with **client `rAF` frame-ack
     back-pressure** (`<= 1–2` frames in flight, scaling up to 120 Hz on fast coarse passes while auto-throttling 4K/8K
     transfers cleanly), and union dirty rectangles across `rAF` ticks before `putImageData`.
-- [ ] **Zero-dependency Rust release benchmark (`examples/bench_render.rs`) & dual-host skill sync:**
-  - Time canonical exterior, boundary, and interior scenes with `std::time::Instant` outside `make check` to track `ms`,
-    `Mpx/s`, `ns/iter`, and dirty-tile encode throughput.
+- [ ] **Zero-dependency Rust release benchmark (`examples/bench_render.rs`), automated symbol checks, & dual-host skill sync:**
+  - Time canonical exterior, boundary, and interior scenes with `std::time::Instant` outside `just check` to track `ms`,
+    `Mpx/s`, `ns/iter`, and dirty-tile encode throughput, extending automated unstripped release-symbol checks
+    (`CARGO_PROFILE_RELEASE_STRIP=none`) across baseline non-FMA `x86_64` and unstripped `wasm32-unknown-unknown` `.wasm`
+    function symbols to confirm zero software `libm::fma` linkage.
   - Update `wire-protocol-and-fractals/SKILL.md` and `checklist.md` so every new fractal or setting wires across **both**
     `fractal_server` (dirty-tile/frame-ack WS) and `fractal_wasm` (shared-memory command ring, `__stack_pointer` /
     `__wasm_init_tls` init order, zero `worker.terminate()`, `StepOutcome::Yield`, and `256 MiB` memory governing).
@@ -127,12 +157,12 @@ top/bottom HUD chrome, AA accessibility, and `u64` cost-aware work stealing acro
     `1/4096` blocks _under_ sharp `1x` reprojection bitmaps during active drags to eliminate rubber-banding and
     resolution-shock flicker.
   - Coalesce pointer/wheel/slider inputs per `rAF`, separate touchpad-pinch (`ctrlKey` wheel) vs. mouse-wheel sensitivity, and
-    add two-finger pinch+pan+rotate, keyboard pan/zoom (`Arrows`, `+`/`-`, single-pointer non-drag alternatives, and fixed
-    `TEXTAREA`/`Home`/`range` focus scoping), double-click zoom, `Shift+Drag` marquee zoom, an isolated-preview
-    **Mandelbrot-to-Julia picker** (supporting tap/reticle selection on touchscreens plus string coordinate inputs), a curated
-    **Preset Gallery** and `?` shortcut cheat-sheet, and **viewport rotation ($\theta$)**—keeping $\theta = 0$ on the
-    row-hoisted `cy` fast path and evaluating $\theta \neq 0$ from global pixel origins via CPU `(cos_theta, sin_theta)` and
-    plain `*`/`+` for tile-split bit-exactness without software `libm::fma`.
+    add two-finger pinch+pan+rotate, keyboard pan/zoom (`Arrows`, `+`/`-`, single-pointer non-drag alternatives, and `range`
+    slider focus scoping), double-click zoom, `Shift+Drag` marquee zoom, an isolated-preview **Mandelbrot-to-Julia picker**
+    (supporting tap/reticle selection on touchscreens plus string coordinate inputs), a curated **Preset Gallery** and `?`
+    shortcut cheat-sheet, and **viewport rotation ($\theta$)**—keeping $\theta = 0$ on the row-hoisted `cy` fast path and
+    evaluating $\theta \neq 0$ from global pixel origins via CPU `(cos_theta, sin_theta)` and plain `*`/`+` for tile-split
+    bit-exactness without software `libm::fma`.
 - [ ] **Scalable top HUD bar, bottom status bar, `Ctrl+Z` Undo/Redo, & AA accessibility / mobile polish:**
   - Split chrome into a compact **top-left HUD action bar** (`Settings`, `Presets`, `Undo`/`Redo` on coalesced settle
     checkpoints—decoupled from browser `history.pushState`—`Reset`, `Julia Pick`, `Nucleus Find`, `Share`, `Save`, collapsing
@@ -140,17 +170,17 @@ top/bottom HUD chrome, AA accessibility, and `u64` cost-aware work stealing acro
     toast feedback, and optional collapsible coordinate/magnification readout), respecting `100dvh` and
     `env(safe-area-inset-*)`.
   - Implement full WAI-ARIA `tablist`/`tab`/`tabpanel` roving `tabindex`, `aria-expanded` and `Escape` focus return,
-    `<fieldset>` group labels, `aria-pressed` swatches, milestone-only `aria-live` announcements, `prefers-reduced-motion` and
-    photosensitive flash-rate caps on overlays/palette cycling, `>= 4.5:1` default panel contrast (`>= 75%` default opacity
-    with a safe floor and adaptive borders), scroll-isolated `.tab-content` (removing `resize: both` inline style lock-in),
-    `>= 24–44px` coarse-pointer hit targets, and a ~45%-height mobile peek-sheet that leaves the fractal visible while
-    adjusting controls.
+    `<fieldset>` group labels, `aria-pressed` swatches, milestone-only `aria-live` announcements, `--z-*` stacking-context
+    tokens (`isolation: isolate`), `prefers-reduced-motion` and photosensitive flash-rate caps on overlays/palette cycling,
+    `prefers-reduced-transparency` and `forced-colors: active` opaque/bordered panel fallbacks, `>= 4.5:1` default panel
+    contrast (`>= 75%` default opacity with a safe floor and adaptive borders), scroll-isolated `.tab-content` (removing
+    `resize: both` inline style lock-in), `>= 24–44px` coarse-pointer hit targets, and a ~45%-height mobile peek-sheet that
+    leaves the fractal visible while adjusting controls.
 - [ ] **Palette ergonomics, `1x` interior mask reuse, & `u64` summed-area cost-aware work stealing:**
-  - Anchor `Add`/`Remove` actions above swatches, add gradient-bar stop selection/reordering and cyclic phase offset/animation,
-    reuse `1x` interior masks to skip interior allocation/traversal on `4x`–`4096x`, and guide `Renderer` work stealing and ETA
-    with a **`u64` summed-area table** (`128 x 64 = 64 KiB`, immune to `u32` overflow past `262k` iterations) tracking actual
-    executed loop steps (excluding 0-step cardioid/bulb shortcuts) plus parent-to-child exponentially weighted moving-average
-    rate inheritance.
+  - Add gradient-bar stop selection/reordering and cyclic phase offset/animation, reuse `1x` interior masks to skip interior
+    allocation/traversal on `4x`–`4096x`, and guide `Renderer` work stealing and ETA with a **`u64` summed-area table**
+    (`128 x 64 = 64 KiB`, immune to `u32` overflow past `262k` iterations) tracking actual executed loop steps (excluding
+    0-step cardioid/bulb shortcuts) plus parent-to-child exponentially weighted moving-average rate inheritance.
 
 ---
 
@@ -176,7 +206,7 @@ quantization, derivative overflow, `0/0` normal spikes, muddy gradient midpoints
     $\delta_{n-1} \ge 1$ pre-image-bulb `NaN` rings and $\delta_n == 0$ mantissa underflow.
   - Guard disconnected Julia $z'_n == 0$ (`0/0`) in DE and 3D normals, scale running derivatives via `FloatExp` so $|z'_n|^2$
     never overflows at $10^{-12}..10^{-305}+$, clamp `Oklab -> linear sRGB` channels to `0.0..=1.0` before gamma encoding
-    (matching CSS `linear-gradient(in oklab ...)` in `color.settings.ts`), and average sub-samples via half-bit rounded 12-bit
+    (matching CSS `linear-gradient(in oklab ...)` in `settings/color.ts`), and average sub-samples via half-bit rounded 12-bit
     (`4 KB` L1-resident) round-trip-exact `sRGB <-> linear` LUTs (`forall s: lin12_to_srgb8[srgb8_to_lin12[s]] == s`)—syncing
     `ui-architecture-and-ux/SKILL.md` and `checklist.md` with `#viewport-stage`, top HUD / bottom status chrome, the 5-tab
     `Shading` layout, and Worker-local `1x` re-shading.
@@ -203,11 +233,11 @@ multi-gigapixel exports without RAM blowups or premature server shutdowns.
     `Share` dialog using compact **hex/base64url binary mantissa + exponent** (`O(L)` exact `0-ULP` round-trip without
     `history.replaceState` rate-limit errors, prompting embedded-PNG sharing above ~`2 KB`), and enforce strict
     post-decompression (`<= 64 KiB`), string-length, exponent, and degree bounds in `fractal_state` (backed by hostile-input
-    fuzz corpora in `make check-deep`).
+    fuzz corpora in `just check-deep`).
 - [ ] **Direct-to-disk server PNG exports & decoupled Save-Only Mode:**
   - Keep `fractal_engine` producing pure raw RGB pixel strips (`3 B/px`), using the small `#![forbid(unsafe_code)]` pure-Rust
     `png` crate in native host crates (`fractal_server` and Phase 10 CLI `fractal_gpu`, verified by exact Rust PNG round-trip
-    decode tests in `make check`) and native browser `CompressionStream("deflate")` / `OffscreenCanvas.convertToBlob` on
+    decode tests in `just check`) and native browser `CompressionStream("deflate")` / `OffscreenCanvas.convertToBlob` on
     `fractal_wasm`.
   - On `fractal_server`, stream Save-Only exports **directly to disk** inside a dedicated export directory (`--output-dir` CLI
     override, accepting only sanitized `[A-Za-z0-9_-]` filename stems over WebSocket via `.png.part` + `sync_all` + atomic
@@ -248,7 +278,7 @@ Approximation (BLA), critical-point dynamic rebasing, and memory-bounded checkpo
       (truncated schoolbook + Karatsuba with `deg_c`-scaled and `>= 2` truncation guard limbs, **50-line fixed-guard-digit
       decimal conversion** for text inputs, and exact hex/base64url mantissa serialization, covering past `10^-3,000`) plus
       `FloatExp` / `FloatExpComplex` (upgrading `CartesianSpace::scale_inv` and `Julia.c` past $10^{-324}$ while keeping
-      `make check` `< 2.0 s`).
+      `just check` `< 2.0 s`).
 - [ ] **Pinned Window `0` + checkpoint `ReferenceOrbit`s, close-approach side-table, & nucleus finding:**
   - Store `262,144`-step `(f64, f64)` orbit windows (`4 MiB`) **paired with a sparse `Vec<(u32, FloatExpComplex)>` side-table**
     for close approaches ($|X_n| < 10^{-300}$ or $|Y_n| < 10^{-300}$ so $Z_n$ never flushes to `0.0` at `10^-500+`).
@@ -266,9 +296,9 @@ Approximation (BLA), critical-point dynamic rebasing, and memory-bounded checkpo
     Julia sets** ($Z^{\text{crit}}_0 = 0$, since $Z^{\text{view}}_0 = z_{\text{center}} \neq 0$), reserve secondary Pauldelbrot
     glitch orbits strictly for unresolved/multi-critical cases (forcing `Scanline` whenever multi-reference passes run),
     enforce bidirectional `FloatExp <-> f64` promotion/demotion around `10^-140` without per-pixel delta `CycleDetector` false
-    positives, and verify with pre-periodic and sub-`10^-308` close-approach `BigFloat` oracles in `make check` (sparse probes)
-    and `make check-deep` (`128x128` grids)—capturing deep-zoom/BLA/rebasing invariants in a dedicated progressive
-    `.agents/skills/deep-zoom-perturbation/SKILL.md` skill and `checklist.md` so `AGENTS.md` stays `< 15,000` bytes.
+    positives, and verify with pre-periodic and sub-`10^-308` close-approach `BigFloat` oracles in `just check` (sparse probes)
+    and `just check-deep` (`128x128` grids)—capturing deep-zoom/BLA/rebasing invariants in a dedicated progressive
+    `.agents/skills/deep-zoom-perturbation/SKILL.md` skill and `checklist.md` so `AGENTS.md` stays `< 9,500` bytes.
 
 ---
 
@@ -310,7 +340,7 @@ Consolidate 100% of GPU work at the end—accelerating built-in fractals, deep-z
     (eliminating `48`-bit `df64` vs. `53`-bit `f64` seams and PCIe/WebSocket read-backs; on `src/server/`, `fractal_server`
     computes fast native 64-bit `BigFloat` `ReferenceOrbit` and BLA windows and streams those compact `~4 MiB` tables to
     browser WebGPU), while placing opt-in native `wgpu` in `[workspace] exclude` `fractal_gpu` strictly for headless CLI,
-    multi-gigapixel exports, and `make check-deep` shader parity CI tests.
+    multi-gigapixel exports, and `just check-deep` shader parity CI tests.
   - Present via a persistent 8-bit RGBA `GPUTexture` and UV-reprojection blit shader (sharing Phase 4's `ack_seq` `3x3` affine
     matrix for 120–240 Hz gestures and 32-bit integer **2D storage textures** for 120 FPS `1x` re-shading, exempt from
     `128 MiB` storage-buffer caps), swapping dedicated 2D / WebGPU `<canvas>` elements inside `<div id="viewport-stage">` for
@@ -323,7 +353,7 @@ Consolidate 100% of GPU work at the end—accelerating built-in fractals, deep-z
     `InstCombine` cannot fold splits back to `f32`), promote **perturbation deltas $\delta_n$, small $Z_n$, BLA coefficients,
     and derivatives** to `FloatExp32` / `FloatExpDf64` past `~10^-30` (overcoming `f32`'s `10^-38` exponent floor), and add the
     **`SSA DAG` WebGPU compute-shader emitter** (`let t_k = ...;` bindings, sanitized `t0..tN` identifiers) to
-    `fractal_formula`—validating all static and emitted shaders on CPU inside `fractal_gpu` (`make check-deep`, zero extra
+    `fractal_formula`—validating all static and emitted shaders on CPU inside `fractal_gpu` (`just check-deep`, zero extra
     crates in the default `Cargo.lock`) via `naga`'s front-end parser and validator (no GPU required, plus recommending the
     WebGPU shader language-server extension in `.vscode/extensions.json`) and extending
     `.agents/skills/formula-and-gpu/SKILL.md`, `review_loop/rubric.py` (`fractal_gpu/` and shader routing), and `checklist.md`

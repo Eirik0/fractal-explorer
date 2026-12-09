@@ -11,6 +11,10 @@
       "path": "./tools/dictionaries/rust-and-os.txt"
     },
     {
+      "name": "project-theory",
+      "path": "./tools/dictionaries/theory-and-citations.txt"
+    },
+    {
       "name": "project-tooling",
       "path": "./tools/dictionaries/tooling.txt"
     }
@@ -36,7 +40,18 @@
     },
     {
       "languageId": "markdown,plaintext",
-      "dictionaries": ["css", "fonts", "html", "npm", "python", "rust", "rust-crates", "typescript", "project-rust-os"]
+      "dictionaries": [
+        "css",
+        "fonts",
+        "html",
+        "npm",
+        "python",
+        "rust",
+        "rust-crates",
+        "typescript",
+        "project-rust-os",
+        "project-theory"
+      ]
     },
     {
       "languageId": "python",

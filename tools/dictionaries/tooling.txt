@@ -1,8 +1,10 @@
+addopts
 autosquash
 basedpyright
 charliermarsh
 classlist
 clippy
+conftest
 crossorigin
 detachhead
 docstrings
@@ -15,6 +17,8 @@ ipynb
 kebabcase
 knip
 lightningcss
+nextest
+norecursedirs
 oxfmt
 oxfmtrc
 oxlint
@@ -26,8 +30,10 @@ rumdl
 rvben
 swatinem
 taiki
+testpaths
 tombi
 tsgolint
+txtar
 venv
 webpro
 zizmor

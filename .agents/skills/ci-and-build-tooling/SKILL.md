@@ -58,6 +58,16 @@ tooling so local checks and cross-OS CI stay strictly synchronized.
 - **Win32 launcher (`tools/launcher/`):** Declare explicit `ctypes` argument and return type signatures for Win32 handles and
   close/flush subprocess streams deterministically.
 
+## Clean-Checkout & Windows Build Gotchas
+
+- **`RustEmbed` clean-checkout prerequisite (`target/ui-dist`):** Running raw `cargo clippy --all-features` or
+  `--features embed-assets` on a fresh or `clean` tree before Vite builds the frontend fails because `RustEmbed` requires
+  `target/ui-dist` at compile time. Run `make build-ui` (or `make check-embed` / `make check`) so `target/ui-dist` exists
+  first.
+- **Locked `fractal_explorer.exe` on Windows (`LNK1104` / `os error 5`):** A running `fractal_explorer` server holds an OS file
+  lock on `target/{debug,release}/fractal_explorer.exe` on Windows, blocking `cargo test --workspace` or binary rebuilds. Stop
+  the background server process first, or run `make check-embed` / crate-scoped checks while diagnosing.
+
 ## Verification
 
 1. Fast iteration: `make check-ci`, `make check-lint-toml`, `make check-lint-python`, `make check-types-python`, and
