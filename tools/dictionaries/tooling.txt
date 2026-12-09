@@ -19,6 +19,7 @@ knip
 lightningcss
 nextest
 norecursedirs
+numstat
 oxfmt
 oxfmtrc
 oxlint

@@ -110,6 +110,12 @@ class _IndexedFinding:
   raw: Mapping[str, object]
 
 
+def normalize_repo_path(raw_file: str, repo_root: Path = DEFAULT_REPO_ROOT) -> str:
+  """Normalize an arbitrary file path (with optional :line[:col] suffix) to a repo-relative POSIX path."""
+  root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
+  return _normalize_file_key(raw_file, root_prefix)
+
+
 def _normalize_file_key(raw_file: str, root_prefix: str) -> str:
   cleaned = LINE_SUFFIX_RE.sub("", raw_file.strip().replace("\\", "/"))
   if cleaned.lower().startswith(root_prefix.lower()):
