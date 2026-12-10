@@ -25,6 +25,9 @@ NIGHTLY_PIN_RE = re.compile(r"^nightly-\d{4}-\d{2}-\d{2}$")
 CARGO_LOCKED_CMD_RE = re.compile(
   r"^(?:cargo\s+(?:\+\S+\s+)?(?:build|clippy|doc|fetch|install|miri\s+test|test)|cargo-deny(?:\s+--\S+)*\s+check)\b"
 )
+JSONC_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\r\n]*')
+USES_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)")
+PINNED_ACTION_RE = re.compile(r"^[^/]+/[^@]+@[0-9a-f]{40}$")
 IGNORED_SCAN_DIRS = frozenset({".git", ".venv", "node_modules", "target"})
 
 
@@ -109,16 +112,32 @@ def _parse_makefile_recipes(
   return {target: tuple(_expand_makefile_vars(cmd, variables) for cmd in cmds) for target, cmds in recipes.items()}
 
 
+def _parse_makefile_prerequisites(makefile_text: str) -> dict[str, tuple[str, ...]]:
+  joined = re.sub(r"[ \t]*\\\n[ \t]*", " ", makefile_text)
+  prereqs: dict[str, tuple[str, ...]] = {}
+  for raw_line in joined.splitlines():
+    stripped = raw_line.strip()
+    if not stripped or stripped.startswith(("#", ".")) or raw_line.startswith("\t") or ":=" in stripped:
+      continue
+    if ":" in stripped:
+      target_name, rhs = stripped.split(":", 1)
+      normal_rhs = rhs.split("|", 1)[0]
+      prereqs[target_name.strip()] = tuple(tok for tok in normal_rhs.split() if tok)
+  return prereqs
+
+
 def _non_comment_ignore_lines(path: Path) -> list[str]:
   return [
     line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip() and not line.strip().startswith("#")
   ]
 
 
+def _strip_jsonc_comments(raw: str) -> str:
+  return JSONC_TOKEN_RE.sub(lambda match: match.group(0) if match.group(0).startswith('"') else "", raw)
+
+
 def _load_jsonc_object(path: Path) -> dict[str, object]:
-  raw = path.read_text(encoding="utf-8")
-  stripped = "\n".join(line for line in raw.splitlines() if not line.lstrip().startswith("//"))
-  return cast("dict[str, object]", json.loads(stripped))
+  return cast("dict[str, object]", json.loads(_strip_jsonc_comments(path.read_text(encoding="utf-8"))))
 
 
 def _discover_repo_tsconfigs(repo_root: Path) -> list[str]:
@@ -149,6 +168,30 @@ def _expand_tsconfig_references(repo_root: Path, seeds: list[str]) -> set[str]:
         target /= "tsconfig.json"
       stack.append(target.relative_to(repo_root).as_posix())
   return visited
+
+
+def _extract_discover_roots(commands: tuple[str, ...]) -> list[Path]:
+  roots: list[Path] = []
+  for cmd in commands:
+    tokens = shlex.split(cmd)
+    roots.extend(Path(tokens[idx + 1]) for idx, tok in enumerate(tokens[:-1]) if tok == "-s")
+  return roots
+
+
+def _collect_hook_python_scripts(node: object) -> list[str]:
+  if isinstance(node, dict):
+    mapping = cast("dict[str, object]", node)
+    cmd = mapping.get("command")
+    scripts = [tok for tok in shlex.split(cmd) if tok.endswith(".py")] if isinstance(cmd, str) else []
+    for val in mapping.values():
+      scripts.extend(_collect_hook_python_scripts(val))
+    return scripts
+  if isinstance(node, list):
+    out: list[str] = []
+    for item in cast("list[object]", node):
+      out.extend(_collect_hook_python_scripts(item))
+    return out
+  return []
 
 
 def _write_minimal_repo(root: Path, ci_toml_body: str) -> Path:
@@ -610,3 +653,87 @@ run = ["echo a"]
 
       path.write_bytes(b"a" * agents_md.AGENTS_MD_BYTE_BUDGET)
       self.assertIn("15000", agents_md.check_agents_md(path) or "")
+
+  def test_action_sha_pinning_timeouts_and_jsonc_inline_comments(self) -> None:
+    live_cfg = config.load_config()
+    rendered_yaml = generator.render_workflow(live_cfg)
+    self.assertEqual(rendered_yaml.count("timeout-minutes:"), len(live_cfg.jobs) + 2)
+    self.assertRegex(generator.CHECKOUT_ACTION.value, PINNED_ACTION_RE)
+
+    for job in live_cfg.jobs:
+      self.assertGreaterEqual(job.timeout_minutes, 1)
+      for tc in job.toolchains:
+        if not tc.uses.startswith("$/"):
+          self.assertRegex(tc.uses, PINNED_ACTION_RE, f"Unpinned action in ci.toml: {tc.uses}")
+
+    for action_yaml in sorted((config.REPO_ROOT / ".github" / "actions").glob("*/action.yaml")):
+      for line in action_yaml.read_text(encoding="utf-8").splitlines():
+        match = USES_LINE_RE.match(line)
+        if match is not None and not match.group(1).startswith("$/"):
+          self.assertRegex(match.group(1), PINNED_ACTION_RE, f"Unpinned action in {action_yaml}: {match.group(1)}")
+
+    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    deny_tc = next(
+      tc for job in live_cfg.jobs for tc in job.toolchains if tc.with_args.get("tool", "").startswith("cargo-deny@")
+    )
+    deny_version = deny_tc.with_args["tool"].removeprefix("cargo-deny@")
+    self.assertIn(f"CARGO_DENY_VERSION := {deny_version}\n", makefile_text)
+
+    parsed_jsonc = json.loads(
+      _strip_jsonc_comments(
+        '{\n  // header: https://example.com\n  "url": "https://example.com//path", // trailing comment\n  "n": 1\n}'
+      )
+    )
+    self.assertEqual(parsed_jsonc, {"url": "https://example.com//path", "n": 1})
+
+    with tempfile.TemporaryDirectory() as tmp:
+      bad_timeout_cfg = _write_minimal_repo(
+        Path(tmp),
+        MINIMAL_TOML_HEADER
+        + """
+[[jobs]]
+id = "a"
+emoji = "🅰️"
+toolchains = ["node"]
+timeout_minutes = 0
+paths = ["@node"]
+step_name = "Run A"
+run = ["echo a"]
+""",
+      )
+      with self.assertRaisesRegex(ValueError, "timeout_minutes must be a positive integer"):
+        config.load_config(bad_timeout_cfg, Path(tmp))
+
+  def test_makefile_check_orders_offline_deny_after_embed_and_tests(self) -> None:
+    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    prereqs = _parse_makefile_prerequisites(makefile_text)
+    check_prereqs = prereqs["check"]
+    self.assertIn("check-tests", check_prereqs)
+    self.assertIn("check-embed", check_prereqs)
+    self.assertIn("check-deny", check_prereqs)
+    self.assertLess(check_prereqs.index("check-tests"), check_prereqs.index("check-deny"))
+    self.assertLess(check_prereqs.index("check-embed"), check_prereqs.index("check-deny"))
+
+  def test_python_test_suites_and_hooks_json_scripts_are_wired(self) -> None:
+    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    ci_recipes = _parse_makefile_recipes(makefile_text, env={"CI": "true"})
+    discover_roots = _extract_discover_roots(ci_recipes["check-tests-python"])
+    self.assertTrue(discover_roots, "Expected unittest discover -s roots in check-tests-python")
+
+    for scan_dir in ("tools", ".agents"):
+      for test_file in sorted((config.REPO_ROOT / scan_dir).rglob("test_*.py")):
+        rel_test = test_file.relative_to(config.REPO_ROOT)
+        self.assertTrue(
+          any(rel_test.is_relative_to(root) for root in discover_roots),
+          f"Python test '{rel_test.as_posix()}' is not covered by Makefile/.github/ci.toml check-tests-python",
+        )
+
+    hooks_path = config.REPO_ROOT / ".agents" / "hooks.json"
+    if hooks_path.is_file():
+      py_scripts = _collect_hook_python_scripts(json.loads(hooks_path.read_text(encoding="utf-8")))
+      self.assertTrue(py_scripts, "Expected at least one Python hook script in .agents/hooks.json")
+      for rel_script in py_scripts:
+        self.assertTrue(
+          (hooks_path.parent / rel_script).is_file(),
+          f"Missing hook script target '.agents/{rel_script}' referenced in .agents/hooks.json",
+        )

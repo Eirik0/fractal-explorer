@@ -24,6 +24,7 @@ jobs:
   determine-which-jobs:
     name: 🔮 determine-which-jobs / 🐧 ubuntu
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # __CI_OUTPUTS__
     steps:
       - name: 🛒 Checkout repo
@@ -50,6 +51,7 @@ jobs:
   ci-gate:
     name: 🏁 ci-gate / 🐧 ubuntu
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs:
       - determine-which-jobs
       # __CI_GATE_NEEDS__

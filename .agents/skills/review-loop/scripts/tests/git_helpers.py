@@ -22,8 +22,10 @@ def git_commit_all(repo: Path, message: str) -> None:
 
 @contextlib.contextmanager
 def temp_git_repo() -> Generator[Path]:
-  """Yield a temporary Git repository on branch main with inherited GIT_* variables stripped."""
+  """Yield a temporary Git repository on branch main isolated from host Git config and env."""
   clean_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+  clean_env["GIT_CONFIG_NOSYSTEM"] = "1"
+  clean_env["GIT_CONFIG_GLOBAL"] = os.devnull
   with patch.dict(os.environ, clean_env, clear=True), tempfile.TemporaryDirectory() as tmp:
     repo = Path(tmp)
     subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)  # noqa: S603, S607

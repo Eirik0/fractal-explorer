@@ -9,11 +9,11 @@ export class RequireMainRule extends Rule {
 
   public override setup(): void {
     this.on("dom:ready", event => {
-      const mainElements = event.document.querySelectorAll("main");
-      if (mainElements.length === 0) {
+      const visibleMainElements = event.document.querySelectorAll("main").filter(element => !element.hasAttribute("hidden"));
+      if (visibleMainElements.length === 0) {
         this.report({
           node: event.document.root,
-          message: "Document must contain a <main> element.",
+          message: "Document must contain a visible <main> element.",
         });
       }
     });

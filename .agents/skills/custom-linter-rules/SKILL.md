@@ -8,16 +8,16 @@ description: >-
 # Custom Linter Rules
 
 Custom project rules live in `tools/linters/` as zero-build strict TypeScript (`tools/linters/tsconfig.json`, `NodeNext` module
-resolution, `noEmit: true`, `erasableSyntaxOnly: true`) and execute directly as `.ts` files on Node `>=22.18` / `26 LTS`.
+resolution, `noEmit: true`, `erasableSyntaxOnly: true`) and execute directly as `.ts` files on Node `>=26` (`26 LTS`).
 
 - Always include `.ts` extensions on relative imports and stick strictly to erasable TypeScript syntax (no `enum`, `namespace`,
   or constructor parameter properties).
-- `.oxlintrc.json` enables `project/identifier-case`, `project/no-js-files`, and `project/no-ts-enum` repo-wide (enabling
-  `allowEstreeVisitors: true` strictly for `tools/linters/oxlint/**/*.ts` so ESTree AST-visitor map keys inside `create(...)`
-  are exempted only in custom oxlint rules) while scoping UI-specific AST rules (`project/mangling-underscore`,
-  `project/no-inline-style-attribute`, `project/no-side-effect-assert`) to `fractal-explorer-ui/**/*` (and `**/*.config.*`
-  where applicable) so `tools/linters/` never self-hosts UI mangling rules. `fractal-explorer-ui/src/worker/**/*.ts` uses
-  built-in `eslint/no-restricted-globals` to ban `document` and `window`.
+- `.oxlintrc.json` enables `project/identifier-case` and `project/no-js-files` repo-wide (enabling `allowEstreeVisitors: true`
+  strictly for `tools/linters/oxlint/**/*.ts` so ESTree AST-visitor map keys inside `create(...)` are exempted only in custom
+  oxlint rules, and `allowObjectPropertyKeys: true` for `**/*.config.*` third-party tool configs) while scoping UI-specific AST
+  rules (`project/mangling-underscore`, `project/no-inline-style-attribute`, `project/no-side-effect-assert`) to
+  `fractal-explorer-ui/**/*` (and `**/*.config.*` where applicable) so `tools/linters/` never self-hosts UI mangling rules.
+  `fractal-explorer-ui/src/worker/**/*.ts` uses built-in `eslint/no-restricted-globals` to ban `document` and `window`.
 
 ## Adding or Updating an `oxlint` Rule (`project/<rule-name>`)
 
@@ -59,4 +59,5 @@ resolution, `noEmit: true`, `erasableSyntaxOnly: true`) and execute directly as 
 ## Verification
 
 1. Fast iteration: `make check-tests-linters`, `make check-types-ts`, `make check-lint-ts`, and `make check-lint-html`.
-2. Final gate: `make fix` followed by `make check`.
+2. Final gate: `make fix` followed by `make check`. Whenever custom `oxlint` `.rule.ts` plugins and `.oxlintrc.json` change
+   together, remind the user to run `Oxc: Restart Language Server` in the editor so cached `jsPlugins` workers reload cleanly.

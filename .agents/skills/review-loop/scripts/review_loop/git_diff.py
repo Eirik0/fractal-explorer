@@ -16,17 +16,20 @@ BINARY_PROBE_BYTES = 8_192
 
 LOCKFILE_NAMES = frozenset({"Cargo.lock", "package-lock.json"})
 SAFE_BASE_REF_RE = re.compile(r"^[A-Za-z0-9_.~^/@{}-]+$")
-DIFF_FILE_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
-DIFF_HEADER_PATH_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
+_DIFF_FILE_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
+_DIFF_HEADER_PATH_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
 
 
 @dataclasses.dataclass(frozen=True)
 class ResolvedBase:
-  """Resolved git diff target, worktree-target flag, and branch commit summary."""
+  """Resolved git diff target, worktree-target flag, endpoint revisions, and branch commit summary."""
 
   diff_target: str
   targets_worktree: bool
   commit_subjects: tuple[str, ...] = ()
+  commit_range: str = ""
+  base_rev: str = ""
+  target_rev: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -39,6 +42,11 @@ class DiffBundle:
   omitted_files: list[str]
   targets_worktree: bool = True
   commit_subjects: tuple[str, ...] = ()
+  diff_target: str = ""
+  commit_range: str = ""
+  base_rev: str = ""
+  target_rev: str = ""
+  file_chunks: tuple[tuple[str, str], ...] = ()
 
 
 def run_git(repo_root: Path, *git_args: str) -> str:
@@ -51,7 +59,33 @@ def run_git(repo_root: Path, *git_args: str) -> str:
   )
 
 
-def _verify_commit(repo_root: Path, rev: str, base: str) -> None:
+def read_target_blob(bundle: DiffBundle, repo_root: Path, rel_path: str) -> bytes | None:
+  """Read target file bytes from the live worktree or committed target_rev on range reviews."""
+  if bundle.targets_worktree:
+    full = repo_root / rel_path
+    return full.read_bytes() if full.is_file() else None
+  if not bundle.target_rev:
+    return None
+  return _read_git_blob(repo_root, bundle.target_rev, rel_path)
+
+
+def read_base_blob(bundle: DiffBundle, repo_root: Path, rel_path: str) -> bytes | None:
+  """Read base file bytes from bundle.base_rev."""
+  if not bundle.base_rev:
+    return None
+  return _read_git_blob(repo_root, bundle.base_rev, rel_path)
+
+
+def _read_git_blob(repo_root: Path, rev: str, rel_path: str) -> bytes | None:
+  res = subprocess.run(  # noqa: S603
+    ["git", "-C", str(repo_root), "show", f"{rev}:{rel_path}"],  # noqa: S607
+    check=False,
+    capture_output=True,
+  )
+  return res.stdout if res.returncode == 0 else None
+
+
+def _verify_commit(repo_root: Path, rev: str, base: str) -> str:
   result = subprocess.run(  # noqa: S603
     ["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],  # noqa: S607
     check=False,
@@ -61,11 +95,26 @@ def _verify_commit(repo_root: Path, rev: str, base: str) -> None:
   if result.returncode != 0:
     msg = f"Unknown git commit revision '{rev}' in base '{base}'"
     raise ValueError(msg)
+  return result.stdout.strip()
 
 
 def _commit_subjects(repo_root: Path, rev_range: str) -> tuple[str, ...]:
   raw_log = run_git(repo_root, "log", "--reverse", "--format=%h %s", rev_range)
   return tuple(line for line in raw_log.splitlines() if line)
+
+
+def has_commits_ahead_of_default(repo_root: Path) -> bool:
+  """Return whether HEAD has at least one local commit ahead of origin/main or main."""
+  for upstream in ("origin/main", "main"):
+    probe = subprocess.run(  # noqa: S603
+      ["git", "-C", str(repo_root), "rev-list", "--count", f"{upstream}..HEAD"],  # noqa: S607
+      check=False,
+      capture_output=True,
+      text=True,
+    )
+    if probe.returncode == 0 and probe.stdout.strip().isdigit():
+      return int(probe.stdout.strip()) > 0
+  return False
 
 
 def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
@@ -82,10 +131,13 @@ def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
     _verify_commit(repo_root, upstream, base)
     _verify_commit(repo_root, "HEAD", base)
     merge_base = run_git(repo_root, "merge-base", upstream, "HEAD").strip()
+    commit_range = f"{merge_base}..HEAD"
     return ResolvedBase(
       diff_target=merge_base,
       targets_worktree=True,
-      commit_subjects=_commit_subjects(repo_root, f"{merge_base}..HEAD"),
+      commit_subjects=_commit_subjects(repo_root, commit_range),
+      commit_range=commit_range,
+      base_rev=merge_base,
     )
 
   if ".." in base:
@@ -94,16 +146,21 @@ def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
     if not left or not right or ".." in left or ".." in right:
       msg = f"Invalid git base revision '{base}'"
       raise ValueError(msg)
-    _verify_commit(repo_root, left, base)
-    _verify_commit(repo_root, right, base)
+    left_sha = _verify_commit(repo_root, left, base)
+    right_sha = _verify_commit(repo_root, right, base)
+    eff_base = run_git(repo_root, "merge-base", left_sha, right_sha).strip() if sep == "..." else left_sha
+    commit_range = f"{eff_base}..{right_sha}"
     return ResolvedBase(
       diff_target=base,
       targets_worktree=False,
-      commit_subjects=_commit_subjects(repo_root, f"{left}..{right}"),
+      commit_subjects=_commit_subjects(repo_root, commit_range),
+      commit_range=commit_range,
+      base_rev=eff_base,
+      target_rev=right_sha,
     )
 
-  _verify_commit(repo_root, base, base)
-  return ResolvedBase(diff_target=base, targets_worktree=True)
+  base_sha = _verify_commit(repo_root, base, base)
+  return ResolvedBase(diff_target=base, targets_worktree=True, base_rev=base_sha)
 
 
 def _parse_name_status_nul(repo_root: Path, base: str) -> tuple[list[str], list[str]]:
@@ -177,15 +234,29 @@ def _extract_chunk_path(chunk: str, known_paths: Sequence[str]) -> str:
   for candidate in known_paths:
     if first_line.endswith(f" b/{candidate}"):
       return candidate
-  match = DIFF_HEADER_PATH_RE.match(chunk)
+  match = _DIFF_HEADER_PATH_RE.match(chunk)
   return match.group(2) if match else ""
+
+
+def is_test_path(rel_path: str) -> bool:
+  """Return whether rel_path is a test or test-support module across supported naming conventions."""
+  norm = rel_path.replace("\\", "/")
+  wrapped = f"/{norm}"
+  return (
+    ".test." in norm
+    or "/test_" in wrapped
+    or "/tests/" in wrapped
+    or norm.endswith(("_tests.rs", "_test.rs", "_test.ts", "_test.py"))
+    or "test_support." in norm
+    or "test.utils." in norm
+  )
 
 
 def _diff_sort_key(item: tuple[str, str]) -> tuple[int, str]:
   rel_path = item[0]
   if rel_path.endswith((".md", ".yaml", ".yml", ".toml", ".json")):
     return (2, rel_path)
-  if ".test." in rel_path or "/test_" in f"/{rel_path}" or rel_path.endswith("_tests.rs"):
+  if is_test_path(rel_path):
     return (1, rel_path)
   return (0, rel_path)
 
@@ -229,7 +300,7 @@ def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundl
 
   per_file_chunks: list[tuple[str, str]] = []
   omitted_files: list[str] = []
-  for raw_chunk in DIFF_FILE_SPLIT_RE.split(raw_diff):
+  for raw_chunk in _DIFF_FILE_SPLIT_RE.split(raw_diff):
     chunk = raw_chunk.strip()
     if not chunk:
       continue
@@ -240,9 +311,10 @@ def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundl
   if resolved.targets_worktree:
     _collect_untracked(repo_root, changed_files, file_labels, per_file_chunks, omitted_files)
 
+  sorted_chunks = sorted(per_file_chunks, key=_diff_sort_key)
   inline_parts: list[str] = []
   used_chars = 0
-  for rel_path, chunk in sorted(per_file_chunks, key=_diff_sort_key):
+  for rel_path, chunk in sorted_chunks:
     addition = len(chunk) + 2
     if used_chars + addition <= MAX_INLINE_DIFF_CHARS:
       inline_parts.append(chunk)
@@ -257,4 +329,9 @@ def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundl
     omitted_files=omitted_files,
     targets_worktree=resolved.targets_worktree,
     commit_subjects=resolved.commit_subjects,
+    diff_target=resolved.diff_target,
+    commit_range=resolved.commit_range,
+    base_rev=resolved.base_rev,
+    target_rev=resolved.target_rev,
+    file_chunks=tuple(sorted_chunks),
   )

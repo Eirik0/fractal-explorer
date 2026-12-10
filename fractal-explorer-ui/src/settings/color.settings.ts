@@ -142,7 +142,7 @@ class ColorSettings {
     });
     const actionsRow = createDiv("palette-actions", this.addButton_, this.removeButton_);
 
-    paletteOverview.append(this.previewBar_, this.swatchesContainer_, actionsRow);
+    paletteOverview.append(this.previewBar_, actionsRow, this.swatchesContainer_);
 
     for (const step of initialPalette) {
       this.appendStop_(rgbToHex(step.r, step.g, step.b), step.steps);

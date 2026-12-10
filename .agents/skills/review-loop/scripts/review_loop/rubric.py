@@ -2,7 +2,7 @@
 
 import dataclasses
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from review_loop.git_diff import SKILL_DIR, DiffBundle
@@ -108,6 +108,8 @@ class ReviewContext:
   user_goal: str
   prior_fixes: str
   approved_decisions: str = ""
+  omitted_summaries: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
+  pass2_delta_markdown: str = ""
 
 
 def wrap_code_fence(text: str, info: str = "diff") -> str:
@@ -209,7 +211,9 @@ def _scoped_neighborhood(spec: LensSpec, context: ReviewContext) -> list[str]:
 def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, str]:
   omitted_section = ""
   if context.diff_bundle.omitted_files:
-    omitted_list = "\n".join(f"- {path}" for path in context.diff_bundle.omitted_files)
+    omitted_list = "\n".join(
+      f"- {context.omitted_summaries.get(_normalize_path(path), path)}" for path in context.diff_bundle.omitted_files
+    )
     omitted_section = f"\n## Files Omitted from Inline Diff (MUST inspect relevant files via `read_file`)\n{omitted_list}\n"
 
   goal_section = ""
@@ -241,12 +245,14 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
     )
     return omitted_section, intent_section, "", posture
 
+  delta_suffix = f"\n{context.pass2_delta_markdown}\n" if context.pass2_delta_markdown else ""
   prior_fixes_section = (
     "\n## Round 2 Convergence & Anti-Bloat Verification (`prior_fixes`)\n"
     "Verify that Round 1's changes resolved real issues cleanly without introducing regressions, dead leftovers, or "
     'speculative defensive ceremony. Focus strictly on the fixes and their immediate callers; return `{"findings": []}` '
     "unless a genuinely reachable defect or Law 2 bloat exists.\n\n"
     f"{context.prior_fixes}\n"
+    f"{delta_suffix}"
   )
   posture = (
     "Operate in Round 2 convergence mode: reject any speculative guards or duplication added in Round 1, "

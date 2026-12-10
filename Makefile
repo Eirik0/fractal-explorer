@@ -16,6 +16,7 @@ LINTERS_ROOT_DIR := tools/linters
 
 NODE_MODULES_DIR := node_modules
 NODE_MANIFEST_FILES := \
+	.npmrc \
 	$(UI_ROOT_DIR)/package.json \
 	package-lock.json \
 	package.json \
@@ -406,6 +407,7 @@ check-tests-python:
 	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -t . -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
 	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/git-workflow/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
 	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
+	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/socratic-qa/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
 
 check-tests-rust:
 	$(CARGO_TEST) --workspace

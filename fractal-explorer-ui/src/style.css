@@ -1,4 +1,6 @@
 :root {
+  color-scheme: dark;
+
   --color-bg-base: rgb(30 30 30);
   --color-bg-opacity: 40%;
   --color-bg: color-mix(in srgb, var(--color-bg-base) var(--color-bg-opacity), transparent);
@@ -58,9 +60,10 @@ body {
   padding: 0;
   font-size: 1.5rem;
   line-height: 1;
+  backdrop-filter: blur(2px);
 }
 
-#settings-pane {
+:where(#settings-pane) {
   position: absolute;
   top: 70px;
   left: 10px;
@@ -99,10 +102,6 @@ body {
   font-size: 0.85rem;
   color: color-mix(in srgb, var(--color-fg) 85%, transparent);
   white-space: nowrap;
-}
-
-.hidden {
-  display: none !important;
 }
 
 .settings-group,
@@ -171,7 +170,6 @@ body {
 .ui-interactive:not([type="range"], [type="checkbox"]) {
   padding: 4px 8px;
   border-radius: 4px;
-  backdrop-filter: blur(2px);
 }
 
 .ui-interactive:hover:not(:disabled) {
@@ -363,6 +361,24 @@ input[type="range"].ui-interactive::-moz-range-thumb:hover {
 
 .checkbox-grid-option:has(input:disabled) {
   cursor: default;
+}
+
+/* Visibility Utility (placed after component display rules so zero !important is required) */
+.hidden {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ui-transition: none;
+  }
+
+  .color-swatch,
+  .color-swatch:focus-visible,
+  .color-swatch.active:focus-visible {
+    transform: none;
+    transition: none;
+  }
 }
 
 /* Mobile Viewport Hygiene (prevent iOS Safari input auto-zoom) */

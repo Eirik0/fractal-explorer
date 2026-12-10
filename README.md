@@ -23,7 +23,7 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
 
 - **Rust:** Stable toolchain plus pinned nightly `rustfmt` (`rustup toolchain install nightly-2026-12-03 --component rustfmt`;
   add `--component miri,rust-src` for `make check-deep`)
-- **Node.js (>= 22.18 / 26 LTS) & npm:** For Vite UI bundling and native TypeScript frontend/HTML/CSS/spelling linters
+- **Node.js (>= 26 LTS) & npm:** For Vite UI bundling and native TypeScript frontend/HTML/CSS/spelling linters
 - **Python 3.15+:** For process launchers and Python/TOML/Markdown tooling (`.venv` is created automatically by `make`)
 - **GNU Make:** Entry point for building, running, formatting, and verification
 
@@ -118,12 +118,15 @@ Prebuilt release binaries are currently unsigned, so your operating system may p
   `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and tabbed settings UI).
 - `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`), PR change detector,
   terminal gate evaluator, and multi-OS release planner/packager (`tools/ci/release.py`).
-- `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`, `rust-and-os.txt`, `tooling.txt`)
-  referenced by `.cspell.json`.
+- `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`, `rust-and-os.txt`,
+  `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
 - `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management (`fractal_explorer` + Vite).
 - `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.
 - [`ROADMAP.md`](ROADMAP.md) — Sequenced 10-phase engineering and product roadmap across workspace crates, `wasm32` GitHub
   Pages, dirty-tile + frame-ack streaming, `Oklab`/3D shading, BLA deep-zoom perturbation, Forward-Mode AD formula compilation,
   and co-located WebGPU acceleration.
+- [`STYLE_ROADMAP.md`](STYLE_ROADMAP.md) — Practical 5-guide style corpus (`docs/style/`), domain mathematical and concurrency
+  proofs (`docs/proofs/`), isolated Stratum `S0` static verifier (`tools/repo-lint/` + `repo_lint.toml`), polyglot toolchain
+  (`mise.toml` + `mise.lock` + `justfile` + `uv.lock`), and 3-milestone codebase overhaul plan.
 - [`BACKLOG.md`](BACKLOG.md) — Unscheduled feature ideas, UX explorations, and agentic workflow concepts parked outside the
   active milestone sequence.

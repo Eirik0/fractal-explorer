@@ -1,5 +1,5 @@
 {
   "extends": "../pyrightconfig.json",
   "include": ["skills"],
-  "extraPaths": ["skills/git-workflow/scripts", "skills/review-loop/scripts"]
+  "extraPaths": ["skills/git-workflow/scripts", "skills/review-loop/scripts", "skills/socratic-qa/scripts"]
 }

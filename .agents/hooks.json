@@ -1,0 +1,30 @@
+{
+  "git-hygiene-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -S skills/git-workflow/scripts/git_guard.py || python3 -S skills/git-workflow/scripts/git_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "ask-question-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -S skills/socratic-qa/scripts/ask_guard.py || python3 -S skills/socratic-qa/scripts/ask_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -35,9 +35,9 @@ impl Rgb {
     let current_r = f64::from(current.r);
     let current_g = f64::from(current.g);
     let current_b = f64::from(current.b);
-    let r = percent.mul_add(f64::from(next.r) - current_r, current_r);
-    let g = percent.mul_add(f64::from(next.g) - current_g, current_g);
-    let b = percent.mul_add(f64::from(next.b) - current_b, current_b);
+    let r = percent * (f64::from(next.r) - current_r) + current_r;
+    let g = percent * (f64::from(next.g) - current_g) + current_g;
+    let b = percent * (f64::from(next.b) - current_b) + current_b;
     Self::new(r.round() as u8, g.round() as u8, b.round() as u8)
   }
 }

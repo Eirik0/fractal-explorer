@@ -147,7 +147,6 @@ export const manglingUnderscoreRule: OxlintRule<readonly [ManglingMode?]> = {
       TSAbstractMethodDefinition: visitMember,
       TSAbstractPropertyDefinition: visitMember,
       TSMethodSignature: visitMember,
-      TSParameterProperty: visitMember,
       TSPropertySignature: visitMember,
       VariableDeclaration: visitRuntime,
       VariableDeclarator: (node: VariableDeclaratorNode): void => checkUntypedObjectVariable(context, mode, node),

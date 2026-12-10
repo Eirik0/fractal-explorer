@@ -110,6 +110,12 @@ class _IndexedFinding:
   raw: Mapping[str, object]
 
 
+def normalize_repo_path(raw_file: str, repo_root: Path = DEFAULT_REPO_ROOT) -> str:
+  """Normalize an arbitrary file path (with optional :line[:col] suffix) to a repo-relative POSIX path."""
+  root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
+  return _normalize_file_key(raw_file, root_prefix)
+
+
 def _normalize_file_key(raw_file: str, root_prefix: str) -> str:
   cleaned = LINE_SUFFIX_RE.sub("", raw_file.strip().replace("\\", "/"))
   if cleaned.lower().startswith(root_prefix.lower()):
@@ -179,10 +185,7 @@ def _representative_priority(item: _IndexedFinding) -> tuple[int, int, int, int]
 
 def _fuse_cluster(cluster: list[_IndexedFinding]) -> dict[str, object]:
   best = max(cluster, key=_representative_priority)
-  reviewers: list[str] = []
-  for member in sorted(cluster, key=lambda item: item.lens_index):
-    if member.reviewer not in reviewers:
-      reviewers.append(member.reviewer)
+  reviewers = list(dict.fromkeys(m.reviewer for m in sorted(cluster, key=lambda item: item.lens_index)))
 
   best_severity = min((str(m.raw.get("severity", "low")) for m in cluster), key=lambda s: SEVERITY_RANK.get(s, 3))
   disposition = "needs_decision" if any(m.raw.get("disposition") == "needs_decision" for m in cluster) else "auto_fix"

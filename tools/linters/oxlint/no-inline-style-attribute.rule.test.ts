@@ -40,5 +40,16 @@ testOxlintRule("project/no-inline-style-attribute", noInlineStyleAttributeRule, 
         { message: /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u },
       ],
     },
+    {
+      name: "rejects direct and computed style.cssText assignments",
+      code: `
+        element.style.cssText = "color: red";
+        element.style["cssText"] = "opacity: 0.5";
+      `,
+      errors: [
+        { message: /Assigning raw inline CSS via 'style\.cssText' is forbidden/u },
+        { message: /Assigning raw inline CSS via 'style\.cssText' is forbidden/u },
+      ],
+    },
   ],
 });

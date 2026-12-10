@@ -6,6 +6,10 @@ allowed-duplicate-crates = [
   "syn",
 ]
 cognitive-complexity-threshold = 15
+disallowed-methods = [
+  { path = "f32::mul_add", reason = "emits software libm::fma without #[target_feature]; use plain * and + or hardware FMA kernels" },
+  { path = "f64::mul_add", reason = "emits software libm::fma without #[target_feature]; use plain * and + or hardware FMA kernels" },
+]
 too-many-arguments-threshold = 5
 too-many-lines-threshold = 80
 type-complexity-threshold = 150

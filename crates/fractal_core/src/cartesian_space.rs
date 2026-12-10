@@ -46,9 +46,10 @@ impl<T> Rect<T> {
   }
 }
 
-/// Manages the affine transformation from pixel coordinates (`+y` downward) to the mathematical complex plane (`+Im` upward).
+/// Maps pixel coordinates (`+y` downward) to the mathematical complex plane (`+Im` upward).
 ///
-/// Stores `origin` at the top-left corner `(left_re, top_im)` and preserves square pixels across aspect ratios.
+/// Stores `origin` at the top-left corner `(left_re, top_im)` and keeps target pixel dimensions private solely to
+/// preserve square-pixel aspect-ratio invariants (`SafeImage` is the sole public authority on framebuffer dimensions).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CartesianSpace {
   image_size: Size<u32>,
@@ -286,11 +287,8 @@ mod tests {
 
     // Near f64::MAX where `max_scale < min_scale` on growth, resize clamps center inward instead of overflowing.
     let near_max_scale = (f64::MAX * MIN_PIXEL_RELATIVE_STEP) * 2.0;
-    let mut near_max = CartesianSpace::from_center_and_scale(
-      Size::new(8, 8),
-      Point::new(8.0f64.mul_add(-near_max_scale, f64::MAX), 0.0),
-      near_max_scale,
-    );
+    let mut near_max =
+      CartesianSpace::from_center_and_scale(Size::new(8, 8), Point::new(f64::MAX - 8.0 * near_max_scale, 0.0), near_max_scale);
     assert!(near_max.is_valid());
     near_max.set_image_size(Size::new(3_840, 2_160));
     assert!(near_max.is_valid());
@@ -361,8 +359,7 @@ mod tests {
   #[test]
   fn test_translate_across_exponent_boundary_preserves_precision_and_zoom_out() {
     let scale_inv = 0.25 * MIN_PIXEL_RELATIVE_STEP;
-    let mut space =
-      CartesianSpace { image_size: Size::new(3, 3), origin: Point::new(3.0_f64.mul_add(-scale_inv, 0.25), 0.0), scale_inv };
+    let mut space = CartesianSpace { image_size: Size::new(3, 3), origin: Point::new(0.25 - 3.0 * scale_inv, 0.0), scale_inv };
     assert!(space.is_valid());
 
     let before_pan = space;

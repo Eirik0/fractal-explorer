@@ -24,6 +24,7 @@ import {
 
 interface IdentifierCaseOptions {
   readonly allowEstreeVisitors?: boolean;
+  readonly allowObjectPropertyKeys?: boolean;
 }
 
 type IdentifierCaseContext = RuleContext<readonly [IdentifierCaseOptions?]>;
@@ -92,9 +93,9 @@ function checkImportLocal(context: RuleContext, node: ImportBindingNode): void {
 
 function checkParameters(context: RuleContext, params: readonly AstNode[]): void {
   for (const param of params) {
-    if (param.type === "TSParameterProperty") continue;
     for (const identifier of collectPatternIdentifiers(param)) {
       const rawName = identifier.name;
+      if (rawName === "_") continue;
       const stripped = rawName.startsWith("_") ? rawName.slice(1) : rawName;
       if (!isStrictCamelCase(stripped)) {
         context.report({
@@ -116,14 +117,25 @@ function checkNamedFunction(context: RuleContext, node: FunctionLikeNode): void 
   checkParameters(context, node.params);
 }
 
-function shouldSkipMember(node: AstNode, memberLike: MemberLikeNode): boolean {
-  if (node.type === "MethodDefinition" && memberLike.kind === "constructor") return true;
-  return node.type === "Property" && node.parent?.type !== "ObjectExpression";
+function isSkippedObjectProperty(
+  node: AstNode,
+  memberLike: MemberLikeNode,
+  options: IdentifierCaseOptions | undefined,
+): boolean {
+  if (node.type !== "Property") return false;
+  if (node.parent?.type !== "ObjectExpression") return true;
+  if (options?.allowObjectPropertyKeys === true) return true;
+  return !memberLike.computed && memberLike.key?.type === "Literal";
 }
 
-function checkMember(context: IdentifierCaseContext, node: AstNode, allowEstreeVisitors: boolean): void {
+function shouldSkipMember(node: AstNode, memberLike: MemberLikeNode, options: IdentifierCaseOptions | undefined): boolean {
+  if (node.type === "MethodDefinition" && memberLike.kind === "constructor") return true;
+  return isSkippedObjectProperty(node, memberLike, options);
+}
+
+function checkMember(context: IdentifierCaseContext, node: AstNode, options: IdentifierCaseOptions | undefined): void {
   const memberLike = node as MemberLikeNode;
-  if (shouldSkipMember(node, memberLike)) return;
+  if (shouldSkipMember(node, memberLike, options)) return;
 
   const member = getMemberKey(node);
   if (!member) return;
@@ -136,7 +148,7 @@ function checkMember(context: IdentifierCaseContext, node: AstNode, allowEstreeV
     });
     return;
   }
-  if (allowEstreeVisitors && isEstreeVisitorKey(node, rawName)) return;
+  if (options?.allowEstreeVisitors === true && isEstreeVisitorKey(node, rawName)) return;
 
   const stripped = rawName.endsWith("_") ? rawName.slice(0, -1) : rawName;
   if (!isStrictCamelCase(stripped)) {
@@ -154,6 +166,7 @@ function checkDeclaratorIdentifier(
   primitiveConst: boolean,
 ): void {
   const rawName = identifier.name;
+  if (rawName === "_") return;
   const stripped = rawName.startsWith("_") ? rawName.slice(1) : rawName;
 
   if (primitiveConst) {
@@ -205,18 +218,21 @@ export const identifierCaseRule: OxlintRule<readonly [IdentifierCaseOptions?]> =
           allowEstreeVisitors: {
             type: "boolean",
           },
+          allowObjectPropertyKeys: {
+            type: "boolean",
+          },
         },
         additionalProperties: false,
       },
     ],
   },
   create(context) {
-    const allowEstreeVisitors = context.options[0]?.allowEstreeVisitors === true;
+    const options = context.options[0];
     const visitType = (node: NamedDeclarationNode): void => checkTypeLike(context, node);
     const visitImport = (node: ImportBindingNode): void => checkImportLocal(context, node);
     const visitFunction = (node: FunctionLikeNode): void => checkParameters(context, node.params);
     const visitNamedFunction = (node: FunctionLikeNode): void => checkNamedFunction(context, node);
-    const visitMember = (node: AstNode): void => checkMember(context, node, allowEstreeVisitors);
+    const visitMember = (node: AstNode): void => checkMember(context, node, options);
 
     return {
       AccessorProperty: visitMember,
@@ -244,10 +260,9 @@ export const identifierCaseRule: OxlintRule<readonly [IdentifierCaseOptions?]> =
       TSFunctionType: visitFunction,
       TSInterfaceDeclaration: visitType,
       TSMethodSignature: (node: FunctionLikeNode): void => {
-        checkMember(context, node, allowEstreeVisitors);
+        checkMember(context, node, options);
         checkParameters(context, node.params);
       },
-      TSParameterProperty: visitMember,
       TSPropertySignature: visitMember,
       TSTypeAliasDeclaration: visitType,
       TSTypeParameter: (node: TypeParameterNode): void => checkTypeParameter(context, node),

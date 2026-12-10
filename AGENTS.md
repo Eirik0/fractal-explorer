@@ -1,161 +1,110 @@
 # AGENTS.md
 
-## Engineering Philosophy & Non-Negotiable Principles
+Act as a **Principal Systems, Numerical, & Verification Architect** building a zero-bloat compute engine and self-verifying
+polyglot monorepo.
 
-Act as a **Systems-Minded Numerical Graphics Engineer**. Every architectural, algorithmic, and stylistic choice is governed by
-four non-negotiable engineering laws:
+## 1. Performance & Mechanical Sympathy (`S1` Hot Data Plane)
 
-### 1. Performance & Mechanical Sympathy Are Paramount
+- **Separate control plane from hot paths:** Escape-time kernels, supersampling, pixel writes, binary frame codecs, and
+  `RenderCoordinator` scheduling are hot paths—allocate, lock, divide (`1.0 / x`), and parse JSON once per command, pass, or
+  row, **never** per pixel or sample.
+- **Keep inner loops register-pure and division-free:** Hold `(x, y, x_sq, y_sq)` in registers, reuse `x_sq`/`y_sq` across
+  `NaN`-safe `<` bailouts (`while x_sq + y_sq < 4.0` or `if !(norm_sq < bailout_sq) { break; }`), compute `2xy` as `xy + xy`,
+  hoist row-invariant `cy`, shift power-of-two supersample sums, and index `Arc<Palette>` in `O(1)`.
+- **Quarantine hardware FMA:** Dispatch AVX2+FMA / NEON SIMD and scalar-FMA (`fractals/simd.rs`, `fractals/scalar.rs`) strictly
+  inside `#[target_feature]` on FMA-capable CPUs; use plain `*` and `+` everywhere else (never unguarded `.mul_add(...)`, which
+  emits software `libm::fma` calls on baseline `x86_64` and `wasm32`).
+- **Preserve lock-free concurrency:** Partition `SafeImage` into disjoint `SafeImageView` regions (`TaskControl` `Relaxed`,
+  `DirtyTileBatch` `Release`/`Acquire`, bounded-`1` `ThreadWorker` channels) and coalesce bursts in `RenderCoordinator`.
+- **Keep frame delivery zero-overhead:** Pack pixels via `u32::from_le_bytes([r, g, b, 255])`, reuse `EMPTY_WORDS`, draw on
+  `OffscreenCanvas` with `rAF` coalescing, and preserve `vite.config.ts` `pure_funcs: ["assert"]`.
 
-- **Separate control plane from hot paths:** Escape-time loops, supersampling, pixel writes, frame encoding/decoding, and
-  worker scheduling are hot paths. Perform allocations (`Vec`, `Arc`, `HashMap`, `String`), mutex locks, divisions (`1.0 / x`),
-  and JSON parsing once per command, pass, or row—**never** per pixel or sample.
-- **Keep inner loops scalar, branch-light, and division-free:** Hold iteration state in registers (`x`, `y`, `x_sq`, `y_sq`);
-  reuse `x_sq` and `y_sq` across bailout (`x_sq + y_sq < 4.0`) and updates (`x_sq - y_sq + c.x`); compute `2xy` as `xy + xy`;
-  hoist row-invariant `cy`; pre-compute `scale_inv`; average power-of-two supersample sums via bit-shifts; and color iterations
-  via `O(1)` slice indexing into `Arc<Palette>`. Use runtime-dispatched hardware AVX2+FMA / NEON SIMD + scalar-FMA kernels
-  (`fractals/simd.rs` and `fractals/scalar.rs`) on FMA-capable CPUs and plain `*`/`+` on baseline CPUs without hardware FMA
-  (never calling portable `mul_add` outside `#[target_feature]`, which invokes software `libm::fma`).
-- **Preserve lock-free concurrency and work stealing:** Partition pixel buffers spatially via disjoint `SafeImageView` regions,
-  encapsulate `TaskControl` atomics (`Ordering::Relaxed`), keep `ThreadWorker` channels bounded to capacity `1`, steal work by
-  splitting the active worker (`can_split_above`) with the largest `samples_remaining`, and coalesce burst commands while
-  draining cancelled workers.
-- **Maintain zero-overhead client delivery:** Pack pixels as `u32::from_le_bytes([r, g, b, 255])` matching `ImageData`
-  `Uint32Array` byte order, reuse `EMPTY_WORDS` when cursor/split counts are zero, render on `OffscreenCanvas` inside
-  `src/worker/client.worker.ts` with `requestAnimationFrame` coalescing, and preserve Terser `_*` mangling and `pure_funcs`
-  stripping.
+## 2. Stratification (`S0 -> S1 -> S2`), Separation of Concerns, & Deep Modules
 
-### 2. Relentless Simplification, SLAP, & Zero Dependency Bloat
+- **Stratum `S0` (`tools/linters/`, `tools/ci/`, root configs):** Deterministic static verifiers and declarative CI compiler
+  (`tools/launcher/` sits alongside as a local dev HMR supervisor).
+- **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core` zero deps;
+  `fractal_engine` free of I/O, `serde`, `tokio`, and wall clocks; `fractal-explorer-ui` zero runtime npm deps; zero `S0`/`S2`
+  imports). Never add `S1` dependencies unless explicitly asked.
+- **Stratum `S2` (`.agents/skills/*`, `bundle.smoke.test.ts`):** Procedural playbooks, adversarial review workflows, and
+  production bundle smoke tests (keep negative linter specimens strictly inside inline string literals).
+- **Law 1 — Functional Core, Imperative Shell:** Keep state machines, coordinate/color math, and wire validation pure and
+  clock/I/O-injected; keep OS thread, socket, filesystem, and DOM shells thin.
+- **Law 2 — Control vs. Hot Data Plane:** Register/cache locality and lock-free `Release`/`Acquire` co-ownership always
+  override micro-SoC inside hot loops—never split hot SIMD or supersampling loops for line-count cosmetics.
+- **Law 3 — Single State Owner & Explicit Injection:** Pass containers, state slices, and callbacks explicitly—never trap
+  authoritative state in write-only DOM closures or mix domain math into DOM/HTTP/OS glue.
+- **Acyclic deep modules:** Maintain `0` cycles across strata, Cargo crates, `tsc -b` configs, and TS modules (adding zero new
+  intra-crate Rust `mod` cycles); keep narrow `pub(crate)`/`pub(super)`/`private` visibility; preserve Rust `Drop` field order
+  (`Renderer` declaring `workers` before `receiver`, `InstanceLockGuard`); avoid `utils`/`common`/`helpers`/`shared` grab-bag
+  hubs; and delete obsolete code.
 
-- **Zero new dependencies by default:** Do **not** add Cargo crates, npm packages, or Python libraries unless explicitly asked.
-  The UI has **zero** runtime dependencies, Python uses only the standard library, and Rust uses explicit `tokio`/`axum`
-  features (`clippy::cargo` denies duplicate crate versions unless allowlisted in `.clippy.toml`).
-- **Solve concrete problems, never hypothetical ones:** Avoid speculative traits, registries, event buses, or framework
-  abstractions. Flatten control flow with early-return/`continue`/`break`/`let ... else` guards for preconditions and no-ops
-  (keeping `if ... else` for post-branch invariants, value expressions, and symmetric splits), place state mutations as methods
-  on the owning struct, shrink state surfaces, and delete dead code outright.
-- **Native-first minimalism:** Before proposing any custom hook, scanner, codec, or abstraction, verify whether a native
-  platform, browser, compiler, or linter mechanism (GitHub branch protection, `rustc`, `oxlint`, `clippy`, `ruff`,
-  `make check`, Web APIs) already solves the goal with zero custom glue.
-- **Two-tier Composed Method (SLAP) vs. flat hot kernels:** Decompose control-plane orchestrators, constructors, and DOM/wire
-  handlers to a single level of abstraction within `.clippy.toml` (`<= 80` lines, cognitive complexity `<= 15`, `<= 5` args,
-  type complexity `<= 150`), `.oxlintrc.json` (`<= 65` lines, modified complexity `<= 10`, depth `<= 3`, `<= 5` params), and
-  `.ruff.toml` (`<= 45` statements, complexity `<= 10`, `<= 5` args/returns). **Never** split inner per-pixel or supersample
-  hot loops into non-inlined helpers that spill FP registers or slow debug builds.
-- **Module granularity & cohesion:** Target `4..9` cohesive files per directory at depth `<= 3` (never create UI `index.ts`
-  barrels). Keep modules single-responsibility even below `350` LoC, and split larger files (`350–500` LoC) only along cohesive
-  boundaries that widen **zero** private fields.
+## 3. Domain Layering (`fractal-explorer`)
 
-### 3. Strict Unidirectional Layering
+- **Rust workspace (`crates/`):** `fractal_core` (`CartesianSpace`, `Palette`, `SafeImage`, `DirtyTileBatch`, `TaskControl`) <-
+  `fractal_engine` (`pub mod {fractals, render}`) <- `fractal_state` (`pub mod wire`: `serde` DTOs + fallible `TryFrom`, zero
+  `tokio`/`axum`) <- `fractal_server` (`[[bin]]`-only `axum` host, `server/*`, `ThreadWorker`, `RenderHandle`, `Renderer`).
+- **Frontend (`fractal-explorer-ui/`):** DOM builders (`settings/ui.utils.ts`, `*.dom.ts`) own `document.createElement` (raw
+  HTML sinks and inline `style` attributes are banned under strict CSP); `src/worker/` owns `WebSocket`, `decodeFrame`, and
+  `OffscreenCanvas` (zero `document`/`window` globals); `*api.ts` and `*.types.ts` mirror `fractal_state` (see
+  `.agents/skills/wire-protocol-and-fractals/SKILL.md` and `.agents/skills/ui-architecture-and-ux/SKILL.md`).
 
-- **Rust workspace crate layering (`crates/`):** Enforce unidirectional layering natively across Cargo workspace crates:
-  `fractal_core` (zero deps, flat root exports: `CartesianSpace`, `Palette`, `SafeImage`, `DirtyTileBatch`, `TaskControl`) <-
-  `fractal_engine` (`pub mod {fractals, render}`: kernels, `PackedCellGrid`, `RenderTask`, `YieldBudget`, and runtime-agnostic
-  `RenderCoordinator`; depends only on `fractal_core`) <- `fractal_state` (`pub mod wire`: `serde`/`serde_json` DTOs and
-  fallible `TryFrom` in `wire.rs`, zero `tokio`/`axum`) <- `fractal_server` (`axum` HTTP/WebSocket,
-  `server/{assets,auth,frame_encoder,instance}.rs`, `ThreadWorker`, `RenderHandle`, thin `Renderer`, `main.rs`).
-- **UI & Web Worker separation (`.agents/skills/ui-architecture-and-ux/`):**
-  - `index.html` defines only static shell landmarks; `style.css` owns layout, `:focus-visible`, and `:root` `--color-*` vars.
-  - `settings/ui.utils.ts` and component-scoped `*.dom.ts` modules own **all** `document.createElement` calls
-    (`eslint/no-restricted-properties`); raw HTML sinks (`innerHTML`, `outerHTML`, `insertAdjacentHTML`) are banned.
-  - `src/worker/` (`client.worker.ts`, `frame.decoder.ts`, `overlay.renderer.ts`) owns the `WebSocket`, frame decoding, and
-    `OffscreenCanvas` rendering (`document` and `window` globals banned).
-  - `src/api.ts` and `src/*.types.ts` own pure contracts (`src/api.ts` has **zero** runtime executable code); `viewport.ts`,
-    `mouse.controller.ts`, `keyboard.controller.ts`, `settings/controller.ts`, and `settings/*.settings.ts` own main-thread UI
-    state and `WorkerMessage` dispatch.
+## 4. Invariants by Construction, Determinism, & Anti-Reward-Hacking
 
-### 4. Invariants by Construction & Reachability-Driven Enforcement
+- **Core Engineering Axiom:** Write zero production code or synthetic tests for unreachable states; handle every reachable
+  external state once at a single entry boundary.
+- **Single-boundary validation:** Validate untrusted inputs once (`wire.rs` `TryFrom` + `PassMask::try_new`, `WebSocketUpgrade`
+  caps, `server/auth.rs`, allowlisted `http:`/`https:`/`blob:` URLs, files) using checked arithmetic and non-panicking
+  decoders.
+- **Structured errors & secret hygiene:** Model `S1` errors as zero-dep enums (`Display` + `Error`, never `Result<T, String>`),
+  redact token-bearing types (`"<redacted>"`) in `fmt::Debug` without logging auth tokens, and bound every loop, queue, and
+  retry.
+- **Fail-fast internal invariants:** Guard reachable OS/browser/`f64` edge states (`0`-px windows, `thread_count`, empty
+  `Palette`, wheel `deltaY`, `f64::total_cmp`, `f64` ULP/`MIN_POSITIVE`) and assert internal contracts via split/paired
+  `assert!`, `.expect("lowercase reason")`, and pure `assert(cond, "msg")`—never redundant `.is_finite()` after `serde_json` or
+  silent `return undefined`.
+- **Deterministic outputs & two-tier tests:** Use `BTreeMap` or sorted `Vec` for deterministic iteration; separate `0-ULP`
+  algebraic / hardware-FMA parity from `1–2 ULP` host-`libm` transcendental ops; and keep `make check` hermetic (`< 2.0 s`,
+  zero `#[ignore]`), backed by `make check-deep` (Miri + `--release` `deep-tests`).
+- **Zero naked suppressions:** Ban `#[allow]`, `oxlint-disable`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `as any`,
+  production `as unknown as T`, `# noqa`, `# type: ignore`, `# pyright: ignore`, and weakened assertions—use
+  `#[expect(..., reason = "...")]` (exempting `*.test.ts`/`test.utils.ts` test fakes and active `.ruff.toml` `S603`/`S607`
+  rules). Halt via `ask_question` on spec conflicts.
 
-- **Core Engineering Axiom:** If a situation **cannot** occur in real execution, do **not** write production code or synthetic
-  tests to anticipate or tolerate it. If a situation **can** occur in real execution, handle it cleanly once at a single
-  boundary.
-- **Validate untrusted boundaries once; fail fast internally:** Keep struct fields private when maintaining invariants
-  (`CartesianSpace`, `Palette`, `SafeImage`, `PassMask`, `TaskControl`), expressing internal and wire-lockstep preconditions
-  with `assert!(...)` / `.expect("lowercase reason")` / `unreachable!("reason")` in Rust and `assert(condition, "message")` in
-  TS:
-  - Normalize, clamp, and deduplicate user events **once** at the UI source (`Viewport`, `mouse.controller.ts`,
-    `keyboard.controller.ts`, `ui.utils.ts`), and validate untrusted external inputs (HTTP/WebSocket boundaries via
-    `fractal_state/src/wire.rs` `TryFrom` + `PassMask::try_new`, `WebSocketUpgrade` size bounds, `server/auth.rs`
-    `Host`/`Origin`/cookie checks, URLs, imported files) **once** via fallible boundary parsing before constructing domain
-    types—never duplicating UI clamping inside domain hot paths.
-  - Deduplicate on the server only reachable cross-reconnect or precision-floor no-ops (`SetSize`, `Pan`, `Zoom`, `ResetView`).
-  - Guard reachable OS, browser, hardware, or `f64`-precision states (`0`-pixel minimized windows in `Viewport`, `thread_count`
-    vs. `max_threads`, empty-`Palette` white fallback, fast wheel `deltaY`, and per-pixel `f64` precision/underflow
-    bounds)—never speculative `.is_finite()` checks after `serde_json` or silent `return undefined` masking internal lockstep
-    bugs.
-- **Two-tier deterministic verification & unweakened gates:** Keep `100%` of fast tests deterministic and always-on in
-  `make check` (`< 2.0 s` debug `cargo test`, zero `#[ignore]`), backed by `make check-deep` (Miri atomic/SIMD checks plus
-  `--release` `deep-tests` numerical oracles). Never relax linter/compiler configs, add broad suppressions, or pad
-  `.cspell.json` with abbreviations.
+## 5. Workflow, Branching, & Review Gate
 
----
+- **Shell & Socratic `ask_question` alignment (`.agents/skills/socratic-qa/SKILL.md`):** In Windows PowerShell 5.1, chain
+  commands via `; if ($LastExitCode -eq 0) { ... }` (never `&&`). Auto-execute `S0..S2`-dominated choices and always pause
+  locally after `make check`; on genuine UX/scope/contract/cadence trade-offs, interrogate via multi-persona Socratic
+  skepticism (deletion/fatal-flaw, general solution vs. patch, provable vs. taste, edge cases, horizon split), print a concise
+  reflection with **symmetric Pros & Cons for every approach** (zero LoC trivia or fake Markdown option menus), and immediately
+  invoke **1 atomic `ask_question` call** (`(Recommended)` first, `is_multi_select: false`).
+- **Git & atomic commits (`.agents/skills/git-workflow/SKILL.md`):** Sync `origin/main` (`--ff-only`) and branch before editing
+  (never commit on `main`; ask on dirty trees). Make atomic `make fix` + `make check`-green commits (`<= 72`-char imperative
+  subjects, "why"-focused bodies free of phase labels; `make check-deep` on atomics/`unsafe`/SIMD/math; sync `.github/ci.toml`
+  per `.agents/skills/ci-and-build-tooling/SKILL.md`).
+- **Versioning & push gate:** Bump `[workspace.package].version` to `"0.N.0"` only on the first PR of `Phase N` (never
+  `PATCH`), and **never `git push` or open a PR unless explicitly asked in the current turn**.
+- **Adversarial review & roadmaps (`.agents/skills/review-loop/SKILL.md`):** Run `review-loop` after `make check` on
+  single-commit changes touching concurrency, math, wire-protocol, CI/tooling, custom-linter, or `>= 4` source files (`<= 2`
+  rounds); offload multi-file audits to `research` subagents or `run_workflow`; track plans in `ROADMAP.md`,
+  `STYLE_ROADMAP.md`, and `BACKLOG.md`; and keep `AGENTS.md` LF-only `< 15,000` bytes.
 
-## Alignment, Branching, Review Gate, & Workflow
+## 6. Six-Rung Comments & Counter-Priors
 
-Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExitCode -eq 0) { ... }`, never `&&`):
-
-- **Upfront design alignment:** Whenever a request involves genuine UX, layout, architecture, or multi-option trade-offs—or
-  asks for thoughts/options—briefly summarize the trade-offs and proactively invoke `ask_question` with `(Recommended)` first
-  instead of waiting to be prompted.
-- **Branching & atomic commits (`.agents/skills/git-workflow/`):** Never commit on `main`. Check `git status -sb`, sync `main`
-  (`--ff-only` from `origin/main`), and branch fresh before editing; ask first on dirty trees or unmerged branches. Split work
-  into local `make check`-green atomic commits (`--amend` / `--fixup` + `--autosquash`) with self-contained commit messages
-  (never cite ephemeral phase, step, or roadmap labels). Bump `[workspace.package].version` in `Cargo.toml` to `"0.N.0"` on the
-  first PR of `ROADMAP.md` `Phase N` (never bump `PATCH` manually), and **never `git push` or open PRs unless explicitly asked
-  in that turn** (always pause locally first).
-- **Checks & builds (`.agents/skills/ci-and-build-tooling/`):** Run `make fix`, then `make check` before every commit (plus
-  `make check-deep` when touching atomics, `unsafe`, or SIMD/numerical kernels; keep `.github/ci.toml` `paths` synced). Use
-  `make build-server-dev` / `make build-server-release` (`make check-embed` if `fractal_explorer.exe` is locked); never expect
-  `make run-server-*` to exit synchronously.
-- **Dynamic review gate (`.agents/skills/review-loop/`):** Required after `make check` on single-commit changes touching
-  concurrency, numerical/math, wire-protocol, CI/tooling, custom-linter, or `>= 4` source-code files (`<= 2` rounds, skipping
-  Round 2 on clean or test/doc/help-only fixes; ask if borderline). On multi-commit tasks (`>= 2` commits), align upfront via
-  `ask_question` (`(Recommended)` first) between set-and-forget holistic-only (`origin/main...`), tiered per-step + holistic
-  (`"flash"`/`"inherit"`), per-commit interactive control, or `make check`-only. Pass only product intent in `user_goal` and
-  explicit user choices in `approved_decisions`, verify `reachability` against the Core Engineering Axiom, and ask
-  `needs_decision` items via `ask_question`.
-- **Context-window budget, roadmaps, & progressive skills:** Offload multi-file audits to `research` subagents or
-  `run_workflow`. Collapse completed `ROADMAP.md` phases to a 1-line entry under `## Completed Phases`, delete standalone
-  roadmaps once complete, and park unscheduled ideas in `BACKLOG.md`. Keep `AGENTS.md` strictly LF (`\n`, zero `\r`) below the
-  `15,000`-byte hard cap, pushing domain procedures into `.agents/skills/` (`git-workflow`, `review-loop`,
-  `wire-protocol-and-fractals`, `ui-architecture-and-ux`, `ci-and-build-tooling`, `custom-linter-rules`).
-
----
-
-## Strict Coding & Style Standards
-
-- **Formatting, spelling, & comments:** Maximum **127 characters** per line (`make fix`). Use complete words in
-  `tools/dictionaries/*.txt` (wired via `.cspell.json` `dictionaryDefinitions`) and file-local `// cSpell:words` headers on
-  SIMD intrinsic modules. Comments must explain only non-obvious math or invariants—never restate signatures, narrate obvious
-  code/tests, add `# Panics` on obvious `assert!`, or reference prior behavior.
-- **Rust (`crates/`, `Cargo.toml`):** Rust 2024 (`Makefile` pinned `RUST_NIGHTLY_TOOLCHAIN` `rustfmt`). **Never create `mod.rs`
-  files**—place `foo.rs` alongside `foo/bar.rs`, keeping foundational vocabulary crates flat (`fractal_core`) and exposing
-  1-level semantic domain modules (`pub mod {fractals, render}`, `pub mod wire`) on multi-domain crates without root re-export
-  soup. Use `let`-chains, **struct-style enum variants (`Variant { field: Type }`)**, `const fn` on pure constructors/getters,
-  `test_`-prefixed `#[test]` functions, and alphabetical `#[derive(Clone, Copy, Debug, Eq, PartialEq)]`. Centralize versions in
-  `[workspace.dependencies]`, enforce workspace `unsafe_code = "deny"` (`#![forbid(unsafe_code)]` on non-dispatch modules,
-  isolating audited `#[expect(unsafe_code)]` solely to runtime SIMD dispatch in `fractals/simd.rs`) plus
-  `clippy::{all, pedantic, nursery, cargo}` and `cargo doc --no-deps` under `-D warnings`. Widen numbers via `From`
-  (`f64::from(x)`—never `as`); reserve `as` strictly for bounded narrowing paired with
-  `#[expect(clippy::cast_possible_truncation, reason = "...")]` (`#[allow]` is denied). Never call `.unwrap()`, `dbg!`,
-  `todo!`, or `unimplemented!`—use `.expect("lowercase invariant")` and `let _ = ...`.
-- **TypeScript, HTML, & CSS (`fractal-explorer-ui/`, `tools/linters/`):**
-  - **Terser `_*` mangling & `src/api.ts` (CRITICAL RELEASE INVARIANT):** `vite.config.ts` mangles every property ending in `_`
-    (`regex: /_$/`), enforced by `project/mangling-underscore`. Wire/Worker/storage/FFI contracts **must** live in `*api.ts`
-    with `readonly` unmangled fields and **zero** runtime statements; everywhere else in UI production code, class/type members
-    **must** end in `_` (`worker_`, `state_`, `sendColorSettings_()`), returning tuples from internal helpers with zero
-    `static` members.
-  - **Modules, types, & `assert`:** Only `.ts` files (`project/no-js-files`), explicit `.ts` relative imports, inline `type`
-    specifiers, and `erasableSyntaxOnly` (`project/no-ts-enum`—use string constants in `*.types.ts`). **Never put side effects
-    inside `assert(...)`** (`project/no-side-effect-assert`, stripped by Terser `pure_funcs`). Use `node:assert/strict` and
-    `void describe(...)` / `void it(...)` in `*.test.ts`, explicit `public`/`private` + `readonly`, explicit return types,
-    exhaustive `switch`es, `undefined` over `null`, bracket access on index signatures, `const message: WorkerMessage = ...`
-    before `postMessage`, zero `console.*`, and `project/identifier-case` (`kebab-case` files, `strictCamelCase` vars/fns,
-    `PascalCase` types without uppercase acronyms, `UPPER_CASE` top-level primitive `const`s).
-  - **HTML & CSS (`.htmlvalidate.json`, `.stylelintrc.json`):** `kebab-case` IDs/classes, explicit `type="button"`,
-    `aria-label` on icon-only controls, `<main>` landmark, `strict-html/no-inline-script`, `strict-html/attr-sorted`,
-    `project/no-inline-style-attribute`, and `stylelint-config-recess-order` (CSSOM `.style` in TS only for dynamic user
-    colors/gradients or `:root` `--color-*`, preserving strict `style-src 'self'` CSP).
-- **Python, TOML, & Markdown:** Python 3.15+ standard-library-only (`.ruff.toml`, `basedpyright` `strict`, docstrings `D`, full
-  types `ANN`, `logging`/`sys.stdout.write` over `print()`, `pathlib` over `os.path`); schema-validated TOML (`tombi`); single
-  `#` heading (`MD041`) and explicit code-fence language tags (`MD040`) in Markdown (`.rumdl.toml`).
+- **Six-Rung comments:** Prefer invariant types -> `assert!` -> cohesive modules -> concise doc headers on crate roots and
+  non-obvious modules -> `1–3` line math/memory-ordering notes -> bulleted `// SAFETY:` proofs (maintaining
+  `tools/dictionaries/*.txt` and `// cSpell:words` on SIMD files, and banning narration, `# Panics` on obvious `assert!`,
+  history, ASCII banners, commented-out code, and untracked `TODO`s).
+- **Rust counter-priors (`crates/`):** Rust 2024 (`RUST_NIGHTLY_TOOLCHAIN` `rustfmt`), zero `mod.rs` (`crate::`/`self::`/
+  `super::` imports, 1-level `pub mod`s), struct enum variants, `const fn` (`as_*`/`to_*`/`into_*`, no `get_`),
+  `#![forbid(unsafe_code)]` outside `fractals/simd.rs` (`#[expect(unsafe_code)]` + bulleted `// SAFETY:`, zero panics across
+  `extern "C"`), `From` widening, `#[must_use]` guards, and zero `.unwrap()`/`dbg!`/`todo!`/`unimplemented!`.
+- **TypeScript counter-priors (`fractal-explorer-ui/`, `tools/linters/`):** Terser `mangle.properties` `/_$/` requires trailing
+  `_` on UI class/type/untyped-object members while `*api.ts` stays unmangled `readonly` with zero runtime code; bind
+  `const message: WorkerMessage = ...` before `postMessage`; use `.ts` imports, `erasableSyntaxOnly`, word-cased `PascalCase`
+  (no uppercase acronyms), `undefined` over `null`, and pure `assert(...)` arguments (see
+  `.agents/skills/custom-linter-rules/SKILL.md`).
+- **Python counter-priors (`tools/`, `.agents/`):** Standard-library Python 3.15+ under `.ruff.toml` and `basedpyright`
+  `strict` (`_` private helpers, `pathlib.Path`, `logging`/`sys.stdout.write` over `print()`, and `stdout` data vs. `stderr`
+  diagnostics).

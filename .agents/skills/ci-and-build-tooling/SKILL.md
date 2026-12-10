@@ -44,8 +44,11 @@ tooling so local checks and cross-OS CI stay strictly synchronized.
   (`check-deep`) must declare `toolchains = ["rust-miri", "rust"]` (nightly first, stable second) so `stable` remains the
   default toolchain for release oracle builds, and pass triple-scoped x86_64 target-feature flags so Apple Silicon / `aarch64`
   hosts stay unaffected.
-- **Cross-platform commands:** Use the `Makefile` Python helpers (`$(RM)`, `$(TOUCH)`) rather than POSIX-only `rm -rf` or
-  `touch`. When chaining commands in Windows PowerShell, use `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
+- **Cross-platform commands & Windows live-IDE locks:** Use the `Makefile` Python helpers (`$(RM)`, `$(TOUCH)`) rather than
+  POSIX-only `rm -rf` or `touch`, and keep `NPM_INSTALL := npm install --package-lock=false` on `Windows_NT` so local runs
+  never hit `npm ci` file-lock permission crashes when VS Code (`oxc-vscode`) holds memory-mapped `.node` addons open (never
+  silently retry past host/IDE lock or rebase errors—surface them immediately). When chaining commands in Windows PowerShell,
+  use `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
 
 ## Cross-OS Python 3.15+ Tooling & Test Hygiene
 
@@ -57,6 +60,16 @@ tooling so local checks and cross-OS CI stay strictly synchronized.
   settings never break tests.
 - **Win32 launcher (`tools/launcher/`):** Declare explicit `ctypes` argument and return type signatures for Win32 handles and
   close/flush subprocess streams deterministically.
+
+## Clean-Checkout & Windows Build Gotchas
+
+- **`RustEmbed` clean-checkout prerequisite (`target/ui-dist`):** Running raw `cargo clippy --all-features` or
+  `--features embed-assets` on a fresh or `clean` tree before Vite builds the frontend fails because `RustEmbed` requires
+  `target/ui-dist` at compile time. Run `make build-ui` (or `make check-embed` / `make check`) so `target/ui-dist` exists
+  first.
+- **Locked `fractal_explorer.exe` on Windows (`LNK1104` / `os error 5`):** A running `fractal_explorer` server holds an OS file
+  lock on `target/{debug,release}/fractal_explorer.exe` on Windows, blocking `cargo test --workspace` or binary rebuilds. Stop
+  the background server process first, or run `make check-embed` / crate-scoped checks while diagnosing.
 
 ## Verification
 

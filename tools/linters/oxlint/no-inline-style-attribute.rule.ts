@@ -1,4 +1,5 @@
 import {
+  type AssignmentExpressionNode,
   type AstNode,
   type CallExpressionNode,
   type IdentifierNode,
@@ -7,14 +8,28 @@ import {
 } from "./ast.types.ts";
 import { getStaticString, unwrapChain } from "./ast.utils.ts";
 
-function getCalleeMethodName(calleeNode: AstNode): string | undefined {
-  const callee = unwrapChain(calleeNode);
-  if (callee.type !== "MemberExpression") return undefined;
-  const member = callee as MemberExpressionNode;
+function getMemberPropertyName(member: MemberExpressionNode): string | undefined {
   if (member.computed) {
     return getStaticString(member.property);
   }
   return member.property.type === "Identifier" ? (member.property as IdentifierNode).name : undefined;
+}
+
+function getCalleeMethodName(calleeNode: AstNode): string | undefined {
+  const callee = unwrapChain(calleeNode);
+  if (callee.type !== "MemberExpression") return undefined;
+  return getMemberPropertyName(callee as MemberExpressionNode);
+}
+
+function isStyleCssTextTarget(leftNode: AstNode): boolean {
+  const left = unwrapChain(leftNode);
+  if (left.type !== "MemberExpression") return false;
+  const outer = left as MemberExpressionNode;
+  if (getMemberPropertyName(outer) !== "cssText") return false;
+
+  const styleTarget = unwrapChain(outer.object);
+  if (styleTarget.type !== "MemberExpression") return false;
+  return getMemberPropertyName(styleTarget as MemberExpressionNode) === "style";
 }
 
 export const noInlineStyleAttributeRule: OxlintRule = {
@@ -22,12 +37,21 @@ export const noInlineStyleAttributeRule: OxlintRule = {
     type: "problem",
     docs: {
       description:
-        "Forbid setAttribute('style', ...) and setAttributeNS(..., 'style', ...) because strict CSP style-src 'self' blocks inline style attributes.",
+        "Forbid setAttribute('style', ...), setAttributeNS(..., 'style', ...), and style.cssText assignments under strict CSP style-src 'self'.",
     },
     schema: [],
   },
   create(context) {
     return {
+      AssignmentExpression(node: AssignmentExpressionNode): void {
+        if (isStyleCssTextTarget(node.left)) {
+          context.report({
+            node,
+            message:
+              "Assigning raw inline CSS via 'style.cssText' is forbidden under strict CSP (style-src 'self'); assign individual CSSOM element.style properties or CSS classes instead.",
+          });
+        }
+      },
       CallExpression(node: CallExpressionNode): void {
         const methodName = getCalleeMethodName(node.callee);
         let attributeArgument: AstNode | undefined = undefined;

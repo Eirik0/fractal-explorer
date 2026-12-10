@@ -13,9 +13,14 @@ macro_rules! plain_mul_add {
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 macro_rules! fma_mul_add {
-  ($a:expr, $b:expr, $c:expr) => {
-    ($a).mul_add($b, $c)
-  };
+  ($a:expr, $b:expr, $c:expr) => {{
+    #[expect(
+      clippy::disallowed_methods,
+      reason = "fma_mul_add is invoked solely inside #[target_feature] hardware-FMA kernels"
+    )]
+    let out = ($a).mul_add($b, $c);
+    out
+  }};
 }
 
 macro_rules! define_scalar_kernels {

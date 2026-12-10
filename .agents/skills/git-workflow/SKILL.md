@@ -1,9 +1,10 @@
 ---
 name: git-workflow
 description: >-
-  Upstream origin/main branch sync, branch-per-PR creation, atomic make-check-green commit decomposition, pivot discipline,
-  local --fixup/--autosquash commit hygiene, and repo-agnostic PR creation with pre-filled descriptions. Use before starting
-  code edits, when splitting multi-step work into commits, when folding review fixes, or when pushing and opening a PR.
+  Upstream origin/main branch sync, branch-per-PR creation, upfront 5-point seam and roadmap check, atomic make-check-green
+  commit decomposition, PreToolUse git-hygiene guardrails, local --fixup/--autosquash commit hygiene, review_map handoff
+  briefing, and repo-agnostic PR creation. Use before starting code edits, when splitting multi-step work into commits, when
+  folding review fixes, or when pushing and opening a PR.
 ---
 
 # Git Branching, Atomic Commits, & Pull Request Workflow
@@ -13,8 +14,9 @@ commits synced cleanly against upstream `origin/main`.
 
 ## 1. Sync `main` & Branch Before Editing Code
 
-- Never commit directly on `main` (GitHub branch protection blocks direct pushes, and `review-loop` static checks flag `main`
-  only when `review-loop` runs—always verify active branch explicitly, including on small commits that skip `review-loop`).
+- Never commit directly on `main` (GitHub branch protection blocks direct pushes, `.agents/hooks.json` runs
+  `.agents/skills/git-workflow/scripts/git_guard.py` to hard-block `git commit` on symbolic `main` and dirty `git switch -c` /
+  `git checkout -b`, and `review-loop` static checks verify active branch hygiene).
 
 - Before editing files, inspect local and remote state (run commands sequentially and stop on any non-zero exit):
 
@@ -60,6 +62,24 @@ Split multi-step projects strictly along three valid seams:
 3. **Minimal end-to-end vertical slice first:** Wire contract + backend + minimal UI/worker handling + tests in one commit,
    layering secondary capabilities or UX polish in follow-up commits.
 
+### Upfront 5-Point Seam & Trajectory Gate (Multi-Commit / Cross-Boundary Work)
+
+Before asking upfront `ask_question` choices (following `.agents/skills/socratic-qa/SKILL.md`—`1` atomic question per call
+enforced by `ask_guard.py`, settling design forks `1..N-1` before `Review Cadence` `N/N`) or editing code on multi-commit or
+cross-boundary work, verify these five checks:
+
+1. **Single-stack PR size cap:** Propose splitting into stacked PRs whenever a plan spans `>= 30–35` touched files or mixes
+   bulk codebase sweeps with new runtime logic.
+2. **Pure move / rename Commit 1:** Isolate `>= 5` file moves or renames into a dedicated `0`-behavior-delta Commit 1
+   (`make check`-green) before mutating moved modules.
+3. **Two-phase roadmap & workflow check:** Read both the active `Phase N` and the next `Phase N+1` of `ROADMAP.md` (keeping
+   runtime-agnostic orchestration out of host crates needed by `Phase N+1`) and inspect all `.github/workflows/*.yaml` triggers
+   when modifying CI or release pipelines.
+4. **Preview external CLI generators:** Inspect or dry-run external generators (`gh release create --generate-notes`,
+   templates, bundlers) before layering custom wrappers around them.
+5. **Monotonic decision ledger:** Record explicit user `ask_question` choices as
+   `"Chosen: X (Rejected: Y — do not re-propose Y)"` for `review-loop` `approved_decisions`.
+
 ### Interactive Pivot Discipline
 
 - Iterate freely in the working tree while refining a **single** concern (avoid committing rejected UX experiments).
@@ -84,10 +104,13 @@ After `make fix`, `make check`, and `review-loop` (when triggered) pass, seal ve
 
     Re-run `make check` after rebasing to verify the final tree (and verify rewritten commits when fixes span code
     dependencies).
-
 - **Branch with already-pushed commits / an open PR:** Keep edits local (never auto-push). When incorporating feedback, ask
   whether the user prefers **folding into the owning commit(s)** (pushed later via `git push --force-with-lease` once asked to
   push) or **appending a separate follow-up commit**.
+- **Human `review_map` handoff briefing:** When stopping locally after `review-loop`, present a concise architectural handoff
+  summary from `"review_map"` (`reading_order`, `commit_seam_ledger`, `parity_and_governance`, `architectural_notes`)—and on
+  large branches (`>= 15` touched files or `>= 3` commits), write a standalone `pr_<slug>_diff_walkthrough.md` artifact in
+  `<appDataDir>/brain/<conversation-id>/`.
 
 ## 4. Pushing & Opening Pull Requests
 
