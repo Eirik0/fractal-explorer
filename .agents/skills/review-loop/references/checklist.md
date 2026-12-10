@@ -232,5 +232,6 @@ finding so cross-lens findings fuse deterministically.
 2. **Custom `html-validate` invariants:** Verify deterministic ASCII comparisons (`<` / `>` instead of `localeCompare`),
    prefixed `strict-html/*` registration, and paired valid/invalid unit tests.
 3. **Agentic setup, specimen isolation, & anti-reward-hacking:** Verify `AGENTS.md` stays LF-only below `15,000` bytes without
-   duplicating progressive skills, `.agents/skills/` paths/commands/triggers stay accurate with no dead links, negative linter
-   specimens stay inside inline strings or `.txtar` archives, and zero new naked suppressions enter the repository.
+   duplicating progressive skills, `.agents/skills/` and `.agents/hooks.json` paths/commands/test targets stay synchronized
+   with `Makefile` and `.github/ci.toml` with no dead links, negative linter specimens stay inside inline strings or `.txtar`
+   archives, and zero new naked suppressions enter the repository.

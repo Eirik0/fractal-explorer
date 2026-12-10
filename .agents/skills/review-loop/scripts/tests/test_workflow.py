@@ -153,7 +153,71 @@ class TestWorkflow(unittest.TestCase):
         {"base": "HEAD", "model": "flash", "user_goal": "Step check"},
       )
       self.assertFalse(step_report["macro_active"])
+      self.assertFalse(step_report["arbiter_ran"])
       self.assertNotIn(MACRO_LENS_ID, cast("list[str]", step_report["active_lenses"]))
+
+      def step_decision_responder(role: str, _prompt: str) -> Mapping[str, object]:
+        if "simplification-architecture" in role:
+          return {
+            "findings": [
+              {
+                "disposition": "needs_decision",
+                "severity": "medium",
+                "file": "crates/fractal_core/src/space.rs",
+                "line_start": 1,
+                "line_end": 2,
+                "symbol": "transform",
+                "title": "Choose transform ownership",
+                "reachability": "Viewport update",
+                "why": "API trade-off",
+                "recommendation": "Keep transform on Space.",
+              }
+            ]
+          }
+        if role == ARBITER_ROLE_TITLE:
+          return {
+            "vetoed_ids": [],
+            "promoted_auto_fixes": [],
+            "decisions": [
+              {
+                "source_ids": ["D1"],
+                "depends_on": [],
+                "severity": "medium",
+                "file": "crates/fractal_core/src/space.rs",
+                "title": "Choose transform ownership",
+                "question": "Where should viewport transform state live?",
+                "invariant_or_reachability": "Viewport update",
+                "why": "API trade-off",
+                "specimen": "pub fn transform() {}",
+                "tradeoffs": "Space pros: pure math; cons: extra arg. Coordinator pros: fewer args; cons: mixes state.",
+                "recommendation": "(Recommended) Keep transform on Space.",
+                "alternatives": ["Move transform into coordinator"],
+                "promote_to": "none",
+              }
+            ],
+            "architectural_notes": ["Preserved pure Space ownership on step pass."],
+          }
+        return {"findings": []}
+
+      step_dec_report, step_dec_calls = _run_mock_review(
+        repo,
+        {"base": "HEAD", "model": "flash", "macro_model": "pro", "user_goal": "Step check with decision"},
+        responder=step_decision_responder,
+      )
+      self.assertFalse(step_dec_report["macro_active"])
+      self.assertTrue(step_dec_report["arbiter_ran"])
+      self.assertEqual(step_dec_calls[-1][0], ARBITER_ROLE_TITLE)
+      step_decs = cast("list[dict[str, object]]", step_dec_report["needs_decision"])
+      self.assertEqual(step_decs[0]["question"], "Where should viewport transform state live?")
+
+      r2_clean_report, _ = _run_mock_review(
+        repo,
+        {"base": "HEAD", "prior_fixes": "Resolved transform ownership.", "user_goal": "Pass 2 convergence"},
+        trajectory_steps=[{"output": json.dumps(step_dec_report)}],
+      )
+      self.assertFalse(r2_clean_report["arbiter_ran"])
+      r2_map = cast("dict[str, object]", r2_clean_report["review_map"])
+      self.assertEqual(r2_map["architectural_notes"], ["Preserved pure Space ownership on step pass."])
 
       def conflict_responder(role: str, _prompt: str) -> Mapping[str, object]:
         if "simplification-architecture" in role:
@@ -189,14 +253,19 @@ class TestWorkflow(unittest.TestCase):
         if role == ARBITER_ROLE_TITLE:
           return {
             "vetoed_ids": ["A1"],
+            "promoted_auto_fixes": [],
             "decisions": [
               {
                 "source_ids": ["M1"],
+                "depends_on": [],
                 "severity": "high",
                 "file": "crates/fractal_core/src/space.rs",
                 "title": "Preserve SafeImage size authority",
+                "question": "How should resize pass framebuffer dimensions without exposing Space::image_size?",
                 "invariant_or_reachability": "Law 3 single state owner",
                 "why": "Avoids coupling Space to framebuffer dimensions.",
+                "specimen": "pub fn resize(&mut self, size: Size<NonZeroU32>)",
+                "tradeoffs": "Explicit size arg (+4 LoC): preserves single owner; downside: extra call-site parameter.",
                 "recommendation": "Pass size explicitly into resize.",
                 "alternatives": ["Track target size in coordinator"],
                 "promote_to": "struct_or_skill_invariant",

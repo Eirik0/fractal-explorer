@@ -64,7 +64,9 @@ Split multi-step projects strictly along three valid seams:
 
 ### Upfront 5-Point Seam & Trajectory Gate (Multi-Commit / Cross-Boundary Work)
 
-Before asking upfront `ask_question` choices or editing code on multi-commit or cross-boundary work, verify these five checks:
+Before asking upfront `ask_question` choices (following `.agents/skills/socratic-qa/SKILL.md`—`1` atomic question per call
+enforced by `ask_guard.py`, settling design forks `1..N-1` before `Review Cadence` `N/N`) or editing code on multi-commit or
+cross-boundary work, verify these five checks:
 
 1. **Single-stack PR size cap:** Propose splitting into stacked PRs whenever a plan spans `>= 30–35` touched files or mixes
    bulk codebase sweeps with new runtime logic.

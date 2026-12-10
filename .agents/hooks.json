@@ -12,5 +12,19 @@
         ]
       }
     ]
+  },
+  "ask-question-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -S skills/socratic-qa/scripts/ask_guard.py || python3 -S skills/socratic-qa/scripts/ask_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }

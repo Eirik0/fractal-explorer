@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
 
-from review_loop.deduplicate import SEVERITY_RANK, normalize_repo_path
+from review_loop.deduplicate import normalize_repo_path
 from review_loop.digest import StructuralDigest
 from review_loop.git_diff import DEFAULT_REPO_ROOT, DiffBundle
 
@@ -23,6 +23,20 @@ MIN_MULTI_COMMITS = 2
 MIN_STRUCTURAL_SOURCE_FILES = 4
 MAX_MACRO_CHALLENGES = 4
 MAX_ARBITER_DECISIONS = 3
+MIN_DECISION_ALTERNATIVES = 1
+MAX_DECISION_ALTERNATIVES = 3
+MIN_QUESTION_CHARS = 12
+MAX_QUESTION_CHARS = 300
+MIN_OPTION_CHARS = 3
+MAX_OPTION_CHARS = 360
+RECOMMENDED_CANONICAL = "(Recommended) "
+RECOMMENDED_TAG_LOWER = "(recommended"
+TRIVIAL_BINARY_ANSWERS = frozenset({"yes", "no"})
+PAIRED_BUNDLING_REPLACEMENTS: tuple[tuple[str, str, str, str], ...] = (
+  ("part 1", "part 2", "first", "second"),
+  ("(1)", "(2)", "first", "second"),
+  ("(a)", "(b)", "first", "second"),
+)
 
 STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "**/Cargo.toml",
@@ -56,6 +70,20 @@ STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "**/api.ts",
 )
 
+_STR_FIELD: dict[str, object] = {"type": "string"}
+_STR_LIST_FIELD: dict[str, object] = {"type": "array", "items": _STR_FIELD}
+_SEVERITY_FIELD: dict[str, object] = {"type": "string", "enum": ["high", "medium", "low"]}
+_QUESTION_FIELD: dict[str, object] = {
+  "type": "string",
+  "minLength": MIN_QUESTION_CHARS,
+  "maxLength": MAX_QUESTION_CHARS,
+}
+_OPTION_FIELD: dict[str, object] = {
+  "type": "string",
+  "minLength": MIN_OPTION_CHARS,
+  "maxLength": MAX_OPTION_CHARS,
+}
+
 MACRO_SCHEMA: dict[str, object] = {
   "type": "object",
   "properties": {
@@ -65,21 +93,14 @@ MACRO_SCHEMA: dict[str, object] = {
       "items": {
         "type": "object",
         "properties": {
-          "severity": {"type": "string", "enum": ["high", "medium", "low"]},
-          "scope": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-          "title": {"type": "string"},
-          "invariant_or_phase_collision": {"type": "string"},
-          "recommendation": {"type": "string"},
-          "alternatives": {"type": "array", "items": {"type": "string"}},
+          "severity": _SEVERITY_FIELD,
+          "scope": {"type": "array", "items": _STR_FIELD, "minItems": 1},
+          "title": _STR_FIELD,
+          "invariant_or_phase_collision": _STR_FIELD,
+          "recommendation": _STR_FIELD,
+          "alternatives": _STR_LIST_FIELD,
         },
-        "required": [
-          "severity",
-          "scope",
-          "title",
-          "invariant_or_phase_collision",
-          "recommendation",
-          "alternatives",
-        ],
+        "required": ["severity", "scope", "title", "invariant_or_phase_collision", "recommendation", "alternatives"],
       },
     },
   },
@@ -89,41 +110,62 @@ MACRO_SCHEMA: dict[str, object] = {
 ARBITER_SCHEMA: dict[str, object] = {
   "type": "object",
   "properties": {
-    "vetoed_ids": {"type": "array", "items": {"type": "string"}},
+    "vetoed_ids": _STR_LIST_FIELD,
+    "promoted_auto_fixes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {"source_id": _STR_FIELD, "file": _STR_FIELD, "fix": _STR_FIELD},
+        "required": ["source_id", "file", "fix"],
+      },
+    },
     "decisions": {
       "type": "array",
       "maxItems": MAX_ARBITER_DECISIONS,
       "items": {
         "type": "object",
         "properties": {
-          "source_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-          "severity": {"type": "string", "enum": ["high", "medium", "low"]},
-          "file": {"type": "string"},
-          "related_files": {"type": "array", "items": {"type": "string"}},
-          "symbol": {"type": "string"},
-          "title": {"type": "string"},
-          "invariant_or_reachability": {"type": "string"},
-          "why": {"type": "string"},
-          "recommendation": {"type": "string"},
-          "alternatives": {"type": "array", "items": {"type": "string"}},
+          "source_ids": {"type": "array", "items": _STR_FIELD, "minItems": 1},
+          "depends_on": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+          "severity": _SEVERITY_FIELD,
+          "file": _STR_FIELD,
+          "related_files": _STR_LIST_FIELD,
+          "symbol": _STR_FIELD,
+          "title": _STR_FIELD,
+          "question": _QUESTION_FIELD,
+          "invariant_or_reachability": _STR_FIELD,
+          "why": _STR_FIELD,
+          "specimen": _STR_FIELD,
+          "tradeoffs": _STR_FIELD,
+          "recommendation": _OPTION_FIELD,
+          "alternatives": {
+            "type": "array",
+            "items": _OPTION_FIELD,
+            "minItems": MIN_DECISION_ALTERNATIVES,
+            "maxItems": MAX_DECISION_ALTERNATIVES,
+          },
           "promote_to": {"type": "string", "enum": list(PROMOTE_TARGETS)},
         },
         "required": [
           "source_ids",
+          "depends_on",
           "severity",
           "file",
           "title",
+          "question",
           "invariant_or_reachability",
           "why",
+          "specimen",
+          "tradeoffs",
           "recommendation",
           "alternatives",
           "promote_to",
         ],
       },
     },
-    "architectural_notes": {"type": "array", "items": {"type": "string"}},
+    "architectural_notes": _STR_LIST_FIELD,
   },
-  "required": ["vetoed_ids", "decisions", "architectural_notes"],
+  "required": ["vetoed_ids", "promoted_auto_fixes", "decisions", "architectural_notes"],
 }
 
 
@@ -197,6 +239,15 @@ def should_run_macro_critic(
   )
 
 
+def should_run_arbiter(
+  stage1: Stage1Candidates,
+  *,
+  macro_active: bool,
+) -> bool:
+  """Determine whether Stage 2 should arbitrate findings and build Socratic Decision Brief packets."""
+  return (macro_active and stage1.has_any()) or bool(stage1.needs_decision)
+
+
 def build_macro_prompt(
   digest: StructuralDigest,
   *,
@@ -255,19 +306,28 @@ def build_arbiter_prompt(
   candidates_json = json.dumps(list(candidates.values()), indent=2)
   return (
     f"You are the **{ARBITER_ROLE_TITLE}** for `fractal-explorer`.\n"
-    "Never call `run_command`. Keep `read_file` calls <= 2 (only to break a direct cross-tier conflict). "
-    "You MUST ground every decision strictly in `source_ids` from Stage-1 Candidates below - never invent new IDs.\n\n"
+    "Never call `run_command`. Keep `read_file` calls <= 6 (to break cross-tier conflicts and quote exact 2-6 line "
+    "`specimen` blocks for surviving `decisions`). "
+    "You MUST ground every item strictly in `source_ids` / `source_id` from Stage-1 Candidates below - never invent IDs.\n\n"
     "## Arbitration Precedence & 4-Gate Monotonic Materiality Floor\n"
     "`S3 Approved Decisions > S0 Compiler/Tests > Hot-Path Register Residency (AGENTS.md §1 & Law 2) > "
     "Single-Authority Minimalism (Law 3), Functional Core (Law 1), & Phase N+1 Trajectory > Tactical Local DRY/SLAP`.\n"
-    "1. **Veto Cross-Tier Regressions (`vetoed_ids`):** Veto any `A*` tactical `auto_fix` that leaks lower-stratum authority "
-    "upward (e.g. adding `CartesianSpace::image_size()`), splits register-resident hot loops, adds lifetime sprawl, defends "
-    "zero-production-caller exports, lacks end-to-end reachability, or polishes a file slated for macro deletion/move.\n"
-    "2. **Enforce 4-Gate Materiality Floor & Cap `decisions <= 3`:** Keep a `D*`/`M*` decision ONLY if it delivers (A) net "
-    "concept/code/attribute deletion, (B) domain-authority or hot-path preservation, (C) `Phase N+1` unblocking or bilateral "
-    "contract/CI/security parity, or (D) commit-seam separation. Veto horizontal renames, pre-1.0 compatibility ceremony, and "
-    "any item re-litigating Approved Decisions. Cluster multi-file symptoms of one root cause (`<= 3` decisions total), "
-    "prefixing `recommendation` with `(Recommended) ` and tagging `promote_to`.\n"
+    "1. **Veto Regressions & Promote Dominated Fixes (`vetoed_ids`, `promoted_auto_fixes`):** Unmentioned `A*` items survive "
+    "automatically in `auto_fix`. Veto any `A*` that leaks lower-stratum authority upward (`CartesianSpace::image_size()`), "
+    "splits register-resident hot loops, adds lifetime sprawl, defends zero-prod-caller exports, lacks reachability, or "
+    "polishes a file slated for macro deletion. Reclassify any `D*`/`M*` item strictly dominated by `S0..S2` laws (`<= 60` "
+    "LoC, zero UX/scope/wire/dependency ambiguity) into `promoted_auto_fixes` (`0` user modals).\n"
+    "2. **Enforce 4-Gate Materiality Floor & Causal Atomic Brief Packets (`decisions <= 3`):** Keep a `D*`/`M*` decision ONLY "
+    "when genuine Pareto trade-offs remain on (A) concept/code deletion, (B) domain authority or hot-path design, (C) `Phase "
+    "N+1` / bilateral contract / CI parity, or (D) commit-seam structure. Order `decisions` causally (`root -> child`, "
+    "setting 1-based `depends_on` indices or `[]` for roots) and NEVER bundle orthogonal mechanisms or `Part 1 + Part 2` into "
+    "one decision. For each decision, emit: single-line atomic `question` (`<= 260` chars, `1` `?`), `2-6` line `specimen` "
+    "(code slice, target signature, or file-tree seam), symmetric `tradeoffs` (substantive pros AND cons for EVERY option: "
+    "architectural cleanliness, correctness, maintainability, UX, and runtime/CI impact, never trivial 10-40 LoC counts, "
+    "plus multi-lens Socratic critique—radical deletion/fatal-flaw, general solution vs local patch, provable vs taste, "
+    "edge-case red-team, horizon split—flipping `recommendation` whenever a cleaner/more general design wins), single-line "
+    "`(Recommended) `-prefixed `recommendation` (`<= 220` chars), `1..3` single-line `alternatives` (`<= 220` chars), and "
+    "`promote_to`.\n"
     "3. **Synthesize `architectural_notes`:** Provide 1-3 concise bullets summarizing accepted design trade-offs or explicit "
     "`ROADMAP.md` deferrals for the human PR diff walkthrough.\n"
     f"{goal_block}"
@@ -294,10 +354,10 @@ def apply_arbitration(
     else set()
   )
 
-  decision_entries: list[tuple[list[str], dict[str, object]]] = []
+  decision_entries: list[tuple[int, list[str], dict[str, object]]] = []
   raw_decisions = arbiter_result.get("decisions")
   if isinstance(raw_decisions, Sequence) and not isinstance(raw_decisions, str):
-    for item in cast("Sequence[object]", raw_decisions):
+    for raw_idx, item in enumerate(cast("Sequence[object]", raw_decisions), start=1):
       if not isinstance(item, Mapping):
         continue
       dec_map = cast("Mapping[str, object]", item)
@@ -313,26 +373,43 @@ def apply_arbitration(
       )
       if not valid_sources:
         continue
-      decision_entries.append((valid_sources, _normalize_decision(dec_map, valid_sources, candidates, repo_root)))
+      normalized = _normalize_decision(dec_map, valid_sources, candidates, repo_root)
+      if normalized is not None:
+        decision_entries.append((raw_idx, valid_sources, normalized))
 
-  decision_entries.sort(key=lambda pair: _decision_sort_key(pair[1]))
   kept_entries = decision_entries[:MAX_ARBITER_DECISIONS]
-  absorbed_ids: set[str] = {sid for sources, _ in kept_entries for sid in sources}
-  capped_decisions = [dec for _, dec in kept_entries]
+  raw_to_kept_pos = {raw_idx: pos for pos, (raw_idx, _, _) in enumerate(kept_entries, start=1)}
+  absorbed_ids: set[str] = {sid for _, sources, _ in kept_entries for sid in sources}
+  capped_decisions: list[dict[str, object]] = []
+  for pos, (_, _, dec) in enumerate(kept_entries, start=1):
+    raw_deps = dec.pop("_raw_depends_on", ())
+    capped_decisions.append({**dec, "depends_on": _remap_depends_on(raw_deps, raw_to_kept_pos, pos)})
 
   surviving_auto = [
     dict(item) for idx, item in enumerate(stage1.auto_fix, 1) if f"A{idx}" not in vetoed_set and f"A{idx}" not in absorbed_ids
   ]
+  promoted_auto = _extract_promoted_auto_fixes(
+    arbiter_result.get("promoted_auto_fixes"),
+    candidates,
+    excluded_ids=vetoed_set | absorbed_ids,
+    repo_root=repo_root,
+  )
 
+  raw_prior_notes = base_review_map.get("architectural_notes")
+  prior_notes = (
+    [str(n).strip() for n in cast("Sequence[object]", raw_prior_notes) if str(n).strip()]
+    if isinstance(raw_prior_notes, Sequence) and not isinstance(raw_prior_notes, (str, bytes))
+    else []
+  )
   raw_notes = arbiter_result.get("architectural_notes")
   notes = (
     [str(n).strip() for n in cast("Sequence[object]", raw_notes) if str(n).strip()]
-    if isinstance(raw_notes, Sequence) and not isinstance(raw_notes, str)
+    if isinstance(raw_notes, Sequence) and not isinstance(raw_notes, (str, bytes))
     else []
   )
-  enriched_map = {**base_review_map, "architectural_notes": notes}
+  enriched_map = {**base_review_map, "architectural_notes": list(dict.fromkeys([*prior_notes, *notes]))}
   return ArbitrationOutcome(
-    auto_fix=surviving_auto,
+    auto_fix=[*surviving_auto, *promoted_auto],
     needs_decision=capped_decisions,
     review_map=enriched_map,
     vetoed_count=len(vetoed_set),
@@ -356,10 +433,14 @@ def _normalize_decision(
   valid_sources: Sequence[str],
   candidates: Mapping[str, Mapping[str, object]],
   repo_root: Path,
-) -> dict[str, object]:
-  rec = str(raw_dec.get("recommendation", "")).strip()
-  if rec and not rec.startswith("(Recommended)"):
-    rec = f"(Recommended) {rec}"
+) -> dict[str, object] | None:
+  rec, rec_body = _canonicalize_recommendation(str(raw_dec.get("recommendation", "")))
+  if not rec:
+    return None
+  alts = _sanitize_alternatives(raw_dec.get("alternatives"), rec_body, valid_sources, candidates)
+  if not alts:
+    return None
+
   file_key = normalize_repo_path(str(raw_dec.get("file", "")), repo_root)
   raw_related = raw_dec.get("related_files")
   related = (
@@ -367,12 +448,197 @@ def _normalize_decision(
     if isinstance(raw_related, Sequence) and not isinstance(raw_related, str)
     else []
   )
-  raw_alts = raw_dec.get("alternatives")
-  alts = (
-    [str(a).strip() for a in cast("Sequence[object]", raw_alts) if str(a).strip()]
-    if isinstance(raw_alts, Sequence) and not isinstance(raw_alts, str)
-    else []
-  )
+  reviewers = _collect_reviewers(valid_sources, candidates)
+  line_start, line_end, inherited_symbol = _inherit_tactical_location(file_key, valid_sources, candidates, repo_root)
+  symbol = str(raw_dec.get("symbol", "")).strip() or inherited_symbol
+  title = " ".join(str(raw_dec.get("title", "")).split())
+  question = _sanitize_question(str(raw_dec.get("question", "")), title, file_key)
+  promote = str(raw_dec.get("promote_to", "none"))
+  return {
+    "_raw_depends_on": raw_dec.get("depends_on"),
+    "disposition": "needs_decision",
+    "severity": str(raw_dec.get("severity", "medium")),
+    "file": file_key,
+    "related_files": list(dict.fromkeys(p for p in related if p and p != file_key)),
+    "line_start": line_start,
+    "line_end": line_end,
+    "symbol": symbol,
+    "title": title,
+    "question": question,
+    "reachability": str(raw_dec.get("invariant_or_reachability", "")).strip(),
+    "why": str(raw_dec.get("why", "")).strip(),
+    "specimen": str(raw_dec.get("specimen", "")).strip(),
+    "tradeoffs": str(raw_dec.get("tradeoffs", "")).strip(),
+    "recommendation": rec,
+    "alternatives": alts,
+    "promote_to": promote if promote in PROMOTE_TARGETS else "none",
+    "reviewers": reviewers,
+  }
+
+
+def _canonicalize_recommendation(raw_rec: str) -> tuple[str, str]:
+  body = _strip_leading_recommended_tag(" ".join(raw_rec.split()))
+  max_body = MAX_OPTION_CHARS - len(RECOMMENDED_CANONICAL)
+  body = body[:max_body].rstrip()
+  folded = body.lower()
+  if len(body) < MIN_OPTION_CHARS or folded == "other" or folded.startswith(("other:", "other (")):
+    return "", ""
+  return f"{RECOMMENDED_CANONICAL}{body}", folded
+
+
+def _sanitize_alternatives(
+  raw_alts: object,
+  rec_body_folded: str,
+  valid_sources: Sequence[str],
+  candidates: Mapping[str, Mapping[str, object]],
+) -> list[str]:
+  pool: list[object] = []
+  if isinstance(raw_alts, Sequence) and not isinstance(raw_alts, (str, bytes)):
+    pool.extend(cast("Sequence[object]", raw_alts))
+  for sid in valid_sources:
+    source_alts = candidates[sid].get("alternatives")
+    if isinstance(source_alts, Sequence) and not isinstance(source_alts, (str, bytes)):
+      pool.extend(cast("Sequence[object]", source_alts))
+
+  seen_folded: set[str] = {rec_body_folded}
+  cleaned: list[str] = []
+  for item in pool:
+    text = _strip_leading_recommended_tag(" ".join(str(item).split()))[:MAX_OPTION_CHARS].rstrip()
+    folded = text.lower()
+    if (
+      len(text) < MIN_OPTION_CHARS
+      or RECOMMENDED_TAG_LOWER in folded
+      or folded == "other"
+      or folded.startswith(("other:", "other ("))
+      or folded in seen_folded
+    ):
+      continue
+    if rec_body_folded in TRIVIAL_BINARY_ANSWERS and folded in TRIVIAL_BINARY_ANSWERS:
+      continue
+    seen_folded.add(folded)
+    cleaned.append(text)
+    if len(cleaned) >= MAX_DECISION_ALTERNATIVES:
+      break
+  return cleaned
+
+
+def _strip_leading_recommended_tag(text: str) -> str:
+  trimmed = text.strip()
+  lower = trimmed.lower()
+  if lower.startswith(RECOMMENDED_TAG_LOWER):
+    close_idx = trimmed.find(")")
+    if close_idx > 0:
+      return trimmed[close_idx + 1 :].lstrip(" :-—")
+  if lower.startswith("recommended:"):
+    return trimmed[len("recommended:") :].strip()
+  return trimmed
+
+
+def _sanitize_question(raw_question: str, title: str, file_key: str) -> str:
+  base = " ".join(raw_question.split()) or (title if title.endswith("?") else f"{title}?")
+  if len(base) < MIN_QUESTION_CHARS:
+    base = f"Which approach should {file_key or 'this module'} use: {base}"
+  for left, right, rep_left, rep_right in PAIRED_BUNDLING_REPLACEMENTS:
+    while left in base.lower() and right in base.lower():
+      base = _replace_case_insensitive(_replace_case_insensitive(base, left, rep_left), right, rep_right)
+  if len(base) > MAX_QUESTION_CHARS:
+    base = f"{base[: MAX_QUESTION_CHARS - 1].rstrip(' ?;,.')}?"
+  return _collapse_extra_interrogatives(base)
+
+
+def _replace_case_insensitive(text: str, needle_lower: str, replacement: str) -> str:
+  idx = text.lower().find(needle_lower)
+  if idx < 0:
+    return text
+  return f"{text[:idx]}{replacement}{text[idx + len(needle_lower) :]}"
+
+
+def _collapse_extra_interrogatives(text: str) -> str:
+  chars = list(text)
+  seen_q = False
+  idx = 0
+  length = len(chars)
+  while idx < length:
+    if text[idx] == "`":
+      tick_end = idx
+      while tick_end < length and text[tick_end] == "`":
+        tick_end += 1
+      fence = text[idx:tick_end]
+      close_idx = text.find(fence, tick_end)
+      idx = tick_end if close_idx < 0 else close_idx + len(fence)
+      continue
+    if chars[idx] == "?":
+      prev_ch = chars[idx - 1] if idx > 0 else ""
+      next_ch = chars[idx + 1] if idx + 1 < length else ""
+      if prev_ch != "?" and (not next_ch or next_ch.isspace() or next_ch in {")", "]", '"', "'"}):
+        if seen_q:
+          chars[idx] = "." if idx == length - 1 else ";"
+        else:
+          seen_q = True
+    idx += 1
+  return "".join(chars)
+
+
+def _extract_promoted_auto_fixes(
+  raw_promoted: object,
+  candidates: Mapping[str, Mapping[str, object]],
+  *,
+  excluded_ids: set[str],
+  repo_root: Path,
+) -> list[dict[str, object]]:
+  if not isinstance(raw_promoted, Sequence) or isinstance(raw_promoted, str):
+    return []
+  promoted: list[dict[str, object]] = []
+  seen_sources: set[str] = set()
+  for entry in cast("Sequence[object]", raw_promoted):
+    if not isinstance(entry, Mapping):
+      continue
+    item = cast("Mapping[str, object]", entry)
+    sid = str(item.get("source_id", "")).strip()
+    fix = str(item.get("fix", "")).strip()
+    if not sid or not fix or sid in seen_sources or sid in excluded_ids or not sid.startswith(("D", "M")):
+      continue
+    src = candidates.get(sid)
+    if src is None:
+      continue
+    seen_sources.add(sid)
+    raw_file = str(item.get("file", "")).strip() or _candidate_primary_file(src)
+    file_key = normalize_repo_path(raw_file, repo_root)
+    line_start, line_end, symbol = _inherit_tactical_location(file_key, (sid,), candidates, repo_root)
+    reach = str(src.get("reachability") or src.get("invariant_or_phase_collision") or "").strip()
+    why = str(src.get("why") or src.get("invariant_or_phase_collision") or "").strip()
+    promoted.append(
+      {
+        "disposition": "auto_fix",
+        "severity": str(src.get("severity", "medium")),
+        "file": file_key,
+        "line_start": line_start,
+        "line_end": line_end,
+        "symbol": symbol,
+        "title": str(src.get("title", "")).strip(),
+        "reachability": reach,
+        "why": why,
+        "recommendation": fix,
+        "reviewers": _collect_reviewers((sid,), candidates),
+      }
+    )
+  return promoted
+
+
+def _candidate_primary_file(candidate: Mapping[str, object]) -> str:
+  direct = str(candidate.get("file", "")).strip()
+  if direct:
+    return direct
+  scope = candidate.get("scope")
+  if isinstance(scope, Sequence) and not isinstance(scope, str) and scope:
+    return str(cast("Sequence[object]", scope)[0]).strip()
+  return ""
+
+
+def _collect_reviewers(
+  valid_sources: Sequence[str],
+  candidates: Mapping[str, Mapping[str, object]],
+) -> list[str]:
   reviewers: list[str] = [ARBITER_ROLE_TITLE]
   for sid in valid_sources:
     src_revs = candidates[sid].get("reviewers")
@@ -382,26 +648,19 @@ def _normalize_decision(
           reviewers.append(str(rev))
     elif sid.startswith("M") and MACRO_ROLE_TITLE not in reviewers:
       reviewers.append(MACRO_ROLE_TITLE)
+  return reviewers
 
-  line_start, line_end, inherited_symbol = _inherit_tactical_location(file_key, valid_sources, candidates, repo_root)
-  symbol = str(raw_dec.get("symbol", "")).strip() or inherited_symbol
-  promote = str(raw_dec.get("promote_to", "none"))
-  return {
-    "disposition": "needs_decision",
-    "severity": str(raw_dec.get("severity", "medium")),
-    "file": file_key,
-    "related_files": list(dict.fromkeys(p for p in related if p and p != file_key)),
-    "line_start": line_start,
-    "line_end": line_end,
-    "symbol": symbol,
-    "title": str(raw_dec.get("title", "")).strip(),
-    "reachability": str(raw_dec.get("invariant_or_reachability", "")).strip(),
-    "why": str(raw_dec.get("why", "")).strip(),
-    "recommendation": rec,
-    "alternatives": alts,
-    "promote_to": promote if promote in PROMOTE_TARGETS else "none",
-    "reviewers": reviewers,
-  }
+
+def _remap_depends_on(raw_depends: object, raw_to_kept_pos: Mapping[int, int], decision_pos: int) -> list[int]:
+  if not isinstance(raw_depends, Sequence) or isinstance(raw_depends, (str, bytes)):
+    return []
+  deps: list[int] = []
+  for val in cast("Sequence[object]", raw_depends):
+    if isinstance(val, int) and not isinstance(val, bool):
+      mapped = raw_to_kept_pos.get(val)
+      if mapped is not None and 1 <= mapped < decision_pos and mapped not in deps:
+        deps.append(mapped)
+  return deps
 
 
 def _inherit_tactical_location(
@@ -417,11 +676,3 @@ def _inherit_tactical_location(
   start = max(1, int(cast("int", chosen.get("line_start", 1))))
   end = max(start, int(cast("int", chosen.get("line_end", start))))
   return start, end, str(chosen.get("symbol", "")).strip()
-
-
-def _decision_sort_key(entry: Mapping[str, object]) -> tuple[int, str, str]:
-  return (
-    SEVERITY_RANK.get(str(entry.get("severity", "low")), 3),
-    str(entry.get("file", "")),
-    str(entry.get("title", "")),
-  )

@@ -407,6 +407,7 @@ check-tests-python:
 	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -t . -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
 	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/git-workflow/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
 	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
+	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/socratic-qa/scripts -p "test_*.py" $(UNITTEST_VERBOSE_FLAG)
 
 check-tests-rust:
 	$(CARGO_TEST) --workspace

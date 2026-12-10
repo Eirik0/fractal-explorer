@@ -19,6 +19,7 @@ from review_loop.arbiter import (
   build_macro_prompt,
   index_stage1_candidates,
   resolve_review_scope,
+  should_run_arbiter,
   should_run_macro_critic,
 )
 from review_loop.deduplicate import FINDING_SCHEMA, aggregate_findings
@@ -111,8 +112,9 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
   arbiter_ran = False
   vetoed_count = 0
   review_map = digest.review_map
-  if macro_active and stage1.has_any():
+  if should_run_arbiter(stage1, macro_active=macro_active):
     arbiter_ran = True
+    arbiter_model = args.model if scope == "step" else args.macro_model
     arb_prompt = build_arbiter_prompt(
       index_stage1_candidates(stage1),
       digest,
@@ -120,7 +122,7 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
       approved_decisions=args.approved_decisions,
     )
     arb_raw = await agent(
-      arb_prompt, schema=ARBITER_SCHEMA, role=ARBITER_ROLE_TITLE, type_name="research", model=args.macro_model
+      arb_prompt, schema=ARBITER_SCHEMA, role=ARBITER_ROLE_TITLE, type_name="research", model=arbiter_model
     )
     outcome = apply_arbitration(stage1, arb_raw, base_review_map=digest.review_map, repo_root=repo_root)
     auto_fix, needs_decision, review_map, vetoed_count = (
@@ -135,6 +137,13 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
     f"Review complete: status={status}, lenses={active_lens_ids}, arbiter={arbiter_ran}, "
     f"vetoed={vetoed_count}, auto_fix={len(auto_fix)}, needs_decision={len(needs_decision)}"
   )
+  raw_map_notes = review_map.get("architectural_notes")
+  persisted_notes = (
+    tuple(str(n).strip() for n in cast("Sequence[object]", raw_map_notes) if str(n).strip())
+    if isinstance(raw_map_notes, Sequence) and not isinstance(raw_map_notes, (str, bytes))
+    else ()
+  )
+  snapshot_out = dataclasses.replace(digest.snapshot, architectural_notes=persisted_notes)
   _write_report(
     {
       "status": status,
@@ -148,7 +157,7 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
       "auto_fix": auto_fix,
       "needs_decision": needs_decision,
       "review_map": review_map,
-      "digest_snapshot": digest.snapshot.to_dict(),
+      "digest_snapshot": snapshot_out.to_dict(),
     }
   )
 

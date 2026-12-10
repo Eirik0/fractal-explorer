@@ -73,8 +73,12 @@ polyglot monorepo.
 
 ## 5. Workflow, Branching, & Review Gate
 
-- **Shell & upfront alignment:** In Windows PowerShell 5.1, chain commands via `; if ($LastExitCode -eq 0) { ... }` (never
-  `&&`). Use `ask_question` with `(Recommended)` first on UX/architectural trade-offs and `>= 2`-commit review cadence.
+- **Shell & Socratic `ask_question` alignment (`.agents/skills/socratic-qa/SKILL.md`):** In Windows PowerShell 5.1, chain
+  commands via `; if ($LastExitCode -eq 0) { ... }` (never `&&`). Auto-execute `S0..S2`-dominated choices and always pause
+  locally after `make check`; on genuine UX/scope/contract/cadence trade-offs, interrogate via multi-persona Socratic
+  skepticism (deletion/fatal-flaw, general solution vs. patch, provable vs. taste, edge cases, horizon split), print a concise
+  reflection with **symmetric Pros & Cons for every approach** (zero LoC trivia or fake Markdown option menus), and immediately
+  invoke **1 atomic `ask_question` call** (`(Recommended)` first, `is_multi_select: false`).
 - **Git & atomic commits (`.agents/skills/git-workflow/SKILL.md`):** Sync `origin/main` (`--ff-only`) and branch before editing
   (never commit on `main`; ask on dirty trees). Make atomic `make fix` + `make check`-green commits (`<= 72`-char imperative
   subjects, "why"-focused bodies free of phase labels; `make check-deep` on atomics/`unsafe`/SIMD/math; sync `.github/ci.toml`

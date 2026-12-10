@@ -19,13 +19,16 @@ This skill runs isolated, read-only `research` reviewers in parallel via `run_wo
    `idioms-tests-docs`) plus **only the path-matched domain specialists** (`systems-concurrency-math`, `ui-layout-css-a11y`,
    `ci-build-tooling`, `linters-agentic-meta`) **in parallel** with an auto-triggered, checklist-free **`Macro Critic`**
    (`macro-architecture-trajectory`) on holistic and structural reviews (`~0 s` marginal macro wall-clock latency).
-3. **Stage 2 (`arbiter.py`, `0 ms` bypass when Stage 1 has `0` findings):** Whenever `macro-architecture-trajectory` ran and
-   Stage 1 emitted candidate findings, runs a single `Chief-Architect Arbiter` (`research`) enforcing `S3 Approved Decisions` >
-   `S0` > `Hot-Path Sympathy` (`AGENTS.md` §1 & Law 2) > `Single-Authority Minimalism` (Law 3) & `Phase N+1 Trajectory` >
-   `Local DRY/SLAP` to veto cross-tier regressions, cluster cross-file root causes, cap `needs_decision <= 3` under a 4-Gate
-   Materiality Floor, and enrich `review_map`.
+3. **Stage 2 (`arbiter.py`, `0 ms` bypass when Stage 1 has `0` findings):** Whenever `macro-architecture-trajectory` ran (with
+   Stage 1 findings) or any review pass emitted `needs_decision` items (using `model` on `"step"` and `macro_model` on
+   `"holistic"`), runs a single `Chief-Architect Arbiter` (`research`) enforcing `S3 Approved Decisions` > `S0` >
+   `Hot-Path Sympathy` (`AGENTS.md` §1 & Law 2) > `Single-Authority Minimalism` (Law 3) & `Phase N+1 Trajectory` >
+   `Local DRY/SLAP` to veto cross-tier regressions, reclassify `S0..S2`-dominated `D*`/`M*` items into `promoted_auto_fixes`,
+   order `needs_decision <= 3` causally under a 4-Gate Materiality Floor with schema-validated Decision Brief packets
+   (`question`, `specimen`, symmetric `tradeoffs`, `depends_on`), and enrich `review_map`.
 
-Pair with `.agents/skills/git-workflow/SKILL.md` for pre-code seam alignment, branching, fixup sealing, and local PR handoff.
+Pair with `.agents/skills/git-workflow/SKILL.md` and `.agents/skills/socratic-qa/SKILL.md` for pre-code seam alignment,
+1-at-a-time decision stepping, branching, fixup sealing, and local PR handoff.
 
 ## Review Trigger
 
@@ -52,10 +55,12 @@ Invoke `run_workflow` only after `make fix` and `make check` pass:
     - `"origin/main..."` (or `"<upstream>..."`): diffs `merge-base(<upstream>, HEAD)` vs. live working tree + untracked files
       and injects `## Branch Commit Chain` when `>= 2` commits exist (used for whole-branch holistic convergence reviews).
     - `"<A>..<B>"` / `"<A>...<B>"`: explicit committed range (e.g., `"<sha>~1..<sha>"` when reviewing individual commits).
-  - `"scope"` _(optional)_: `"holistic"` or `"step"`. Auto-defaults to `"step"` (suppressing the Macro Critic) when
-    `prior_fixes` is empty and `base == "HEAD"` with `model in {"flash", "flash_lite"}` or `HEAD` already ahead of
-    `origin/main`, and `"holistic"` otherwise. Pass `"scope": "step"` explicitly only when running an `"inherit"`/`"pro"` step
-    check on uncommitted Commit 1 of a multi-commit plan.
+  - `"scope"` _(optional)_: `"holistic"` or `"step"`. Auto-defaults to `"step"` (suppressing the Macro Critic while still
+    arbitrating any tactical `needs_decision` items on `model`) when `prior_fixes` is empty and `base == "HEAD"` with
+    `model in {"flash", "flash_lite"}` or `HEAD` already ahead of `origin/main`, and `"holistic"` otherwise. Pass
+    `"scope": "holistic"` explicitly when running a holistic tip-commit review with `base="HEAD"` on a branch that already has
+    commits ahead of `origin/main`, and pass `"scope": "step"` explicitly only when running an `"inherit"`/`"pro"` step check
+    on uncommitted Commit 1 of a multi-commit plan.
   - `"user_goal"`: 1–2 sentences stating **strictly** the user's desired product/UX outcome (never list or defend your own
     chosen implementation mechanics, hooks, scripts, or abstractions—reviewers challenge over-engineering as `needs_decision`).
   - `"approved_decisions"` _(optional)_: string or list of concise bullets recording **only** architectural/scope choices the
@@ -70,15 +75,18 @@ Invoke `run_workflow` only after `make fix` and `make check` pass:
     from `trajectory()` when omitted) so Stage 0 flags any newly introduced `pub`/`export` signature, suppression, or import.
   - `"model"` _(optional)_: `"inherit"` (default), `"flash_lite"`, `"flash"`, or `"pro"` for tactical lenses.
   - `"macro_model"` _(optional)_: `"inherit"` (default), `"flash_lite"`, `"flash"`, or `"pro"` for the Macro Critic and
-    conditional Stage-2 Arbiter.
+    `"holistic"` Stage-2 Arbiter (`"step"` Stage-2 arbitration uses `"model"`).
 
 ### Triage & Handoff Rules
 
 - **Core Engineering Axiom check:** Verify every `auto_fix` item's `reachability` trace (`file`, `line_start..line_end`,
   `symbol`, `reviewers`) before applying it—discard findings that guard unreachable states or duplicate upstream UI checks.
-- **Single consolidated `ask_question` batch:** Apply valid independent `auto_fix` items first, then ask genuine
-  `needs_decision` trade-offs (`<= 3` when arbitrated) in **one** `ask_question` call with `(Recommended) ...` first followed
-  by `alternatives`, appending answers monotonically to `approved_decisions`.
+- **Sequential Socratic reflection handoff (`.agents/skills/socratic-qa/SKILL.md`):** Apply valid independent `auto_fix` items
+  first, then step surviving `needs_decision` items (`<= 3`) **one atomic `ask_question` call at a time** in causal order
+  (pruning moot dependent children), printing a concise prose reflection with symmetric Pros & Cons for every approach (using
+  `specimen` and `tradeoffs`, with zero fake Markdown option menus) before invoking `ask_question` with `(Recommended) ...`
+  first followed by `alternatives`, appending answers monotonically to `approved_decisions`, and noting any reusable
+  `promote_to != "none"` invariant as a `1–2` line **Compounding Candidate** at the final local diff pause.
 - **Trivial-fix Round 2 skip:** Skip Round 2 whenever Round 1 only touched tests, comments, `#[derive]` lists, visibility
   modifiers, docs, help text, or localized CSS tweaks.
 - **Human `review_map` handoff briefing:** When stopping locally, use the final report's `"review_map"` (`reading_order`,

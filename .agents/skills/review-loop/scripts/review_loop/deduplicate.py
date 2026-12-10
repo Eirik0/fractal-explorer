@@ -185,10 +185,7 @@ def _representative_priority(item: _IndexedFinding) -> tuple[int, int, int, int]
 
 def _fuse_cluster(cluster: list[_IndexedFinding]) -> dict[str, object]:
   best = max(cluster, key=_representative_priority)
-  reviewers: list[str] = []
-  for member in sorted(cluster, key=lambda item: item.lens_index):
-    if member.reviewer not in reviewers:
-      reviewers.append(member.reviewer)
+  reviewers = list(dict.fromkeys(m.reviewer for m in sorted(cluster, key=lambda item: item.lens_index)))
 
   best_severity = min((str(m.raw.get("severity", "low")) for m in cluster), key=lambda s: SEVERITY_RANK.get(s, 3))
   disposition = "needs_decision" if any(m.raw.get("disposition") == "needs_decision" for m in cluster) else "auto_fix"

@@ -397,6 +397,7 @@ run = [
   'python -m unittest discover -s tools/launcher -t . -p "test_*.py" -v',
   'python -m unittest discover -s .agents/skills/git-workflow/scripts -p "test_*.py" -v',
   'python -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v',
+  'python -m unittest discover -s .agents/skills/socratic-qa/scripts -p "test_*.py" -v',
 ]
 
 [[jobs]]

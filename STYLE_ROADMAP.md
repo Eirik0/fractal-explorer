@@ -46,7 +46,8 @@ flowchart LR
     production `as unknown as`, `# noqa`, `# type: ignore`, `# pyright: ignore`), exempting test-fake casts in TypeScript test
     and test-support files and a tiny declarative `allowed_suppression_paths` list in `repo_lint.toml` covering only
     `src/worker/worker_transport.ts` (zero-cost single-step `unknown -> ServerMessage` / `WorkerMessage` boundary narrowing)
-    and the two stratum-local Python JSON/TOML boundary decoders (`tools/ci/` and `review_loop/`).
+    and the declarative Python JSON/TOML boundary decoders (`tools/ci/`, `review_loop/`, and standalone `python -S` hook
+    scripts under `.agents/skills/{git-workflow,socratic-qa}/scripts/`).
   - Run **`repo-lint check-thresholds --base <ref>`** on pull-request CI (with full Git history `fetch_depth = 0`) to reject
     any PR touching `S1` files that also relaxes net numeric complexity, line-count, print-width, stem-count, or byte-budget
     ceilings across linter, formatter, or `repo_lint.toml` configurations relative to `origin/main` (without forcing artificial
@@ -267,7 +268,7 @@ domain-responsibility boundaries audited by `review-loop`, and non-blocking evol
     inside `src/worker/worker_transport.ts` under all 12 type-aware `typescript/no-unsafe-*` rules—including
     `typescript/no-unsafe-type-assertion` with zero dead runtime JS schema-validator bloat—fail-fast
     `if (!(event.data instanceof ArrayBuffer)) { throw new TypeError(...); }` checks on binary WebSocket frames,
-    `options.find(...)` `<select>` membership checks, and the 2 stratum-local Python JSON/TOML boundary decoders) using
+    `options.find(...)` `<select>` membership checks, and the declarative Python JSON/TOML boundary decoders) using
     overflow-safe checked arithmetic and non-panicking total parsers.
   - Type `tools/linters/oxlint/` with local closed ESTree discriminated unions (using narrow helper sub-unions or a
     `tools/linters/oxlint/**` `switch-exhaustiveness-check` override plus zero-`null` `!value || typeof value !== "object"` and
@@ -409,10 +410,10 @@ docs/
     single-run `basedpyright` `"pythonPlatform": "All"` + `reportAny` across 100% of production and `*_test.py` files with
     explicit `executionEnvironments` roots, and `[tool.pytest.ini_options]` setting explicit `testpaths` including
     `.agents/skills/...`, `norecursedirs` omitting blanket `.*`, `addopts = ["--import-mode=importlib"]`, `pythonpath` roots,
-    `0`-line `tools/__init__.py`, and removing `.agents/skills/git-workflow/scripts/__init__.py`) and `uv.lock` (`ruff`,
-    `rumdl`, `tombi`, `zizmor`, `basedpyright`, `pytest`, `Hypothesis`), updating `.ruff.toml` to ignore `D100..D107` (keeping
-    `D2*`/`D3*`/`D4*` style checks active when docstrings exist, matching Six-Rung Rung 4) and `S603`/`S607` globally plus
-    `PLR2004`/`S101` on `["**/*_test.py", "**/conftest.py", "**/*test_support.py"]` with zero `# noqa`.
+    `0`-line `tools/__init__.py`, and removing `.agents/skills/{git-workflow,socratic-qa}/scripts/__init__.py`) and `uv.lock`
+    (`ruff`, `rumdl`, `tombi`, `zizmor`, `basedpyright`, `pytest`, `Hypothesis`), updating `.ruff.toml` to ignore `D100..D107`
+    (keeping `D2*`/`D3*`/`D4*` style checks active when docstrings exist, matching Six-Rung Rung 4) and `S603`/`S607` globally
+    plus `PLR2004`/`S101` on `["**/*_test.py", "**/conftest.py", "**/*test_support.py"]` with zero `# noqa`.
 
 ### 3.2 `S0` Static Verifier Modules (`tools/repo-lint/` + `repo_lint.toml` + `tools/ci/` Python `ast`)
 
@@ -448,7 +449,7 @@ cross-OS PE/ELF/Mach-O/Wasm symbol inspection; subprocess-free on `check` and `e
      tests, duplicate `#[path]` test-support mounts, non-hermetic network/sleep imports in library tests outside
      `host_packages`, ASCII divider banners, untracked `TODO`/`FIXME` comments, homogeneous positional return tuples on
      internal TypeScript helpers (inspecting `TSTupleType` recursively inside union/readonly return types), and naked non-Rust
-     suppressions outside `.txtar`/string specimens, TS test fakes, `src/worker/worker_transport.ts`, and the 2 declarative
+     suppressions outside `.txtar`/string specimens, TS test fakes, `src/worker/worker_transport.ts`, and the declarative
      Python boundary decoders; implements **`repo-lint check-thresholds --base <ref>`** and cross-OS / cross-arch
      **`repo-lint check-symbols`** (inspecting Windows PE `.idata` `imports()`, ELF/Mach-O `dynamic_symbols()`/`.symtab`, and
      unstripped `wasm32-unknown-unknown` `fractal_engine` symbols for exact C/libm/`compiler_builtins` `fma`/`fmaf` names
@@ -495,11 +496,12 @@ with live enforced changes on disk.
   - Replace `requirements-dev.txt` and dual `pyrightconfig.json` files with `pyproject.toml` (`[tool.pytest.ini_options]`
     configuring explicit `testpaths` including `.agents/skills/...`, `norecursedirs` without `.*`,
     `addopts = ["--import-mode=importlib"]`, `pythonpath` roots, `0`-line `tools/__init__.py`, and removing
-    `.agents/skills/git-workflow/scripts/__init__.py`) + `uv.lock`; update `.ruff.toml` to ignore `D100..D107` (keeping
-    `D2*`/`D3*`/`D4*` active) and `S603`/`S607` globally plus `PLR2004`/`S101` on `*_test.py` / `conftest.py` /
-    `*test_support.py` (retiring all 18 `# noqa`); route all 10 JSON/TOML decode sites through 2 stratum-local boundary helpers
-    (`tools/ci/` and `review_loop/`) and type Win32 `ctypes` `Protocol` callables (zero `ctypes.POINTER`), typed
-    `argparse.Namespace` subclasses, and `pytest.MonkeyPatch` + `Protocol` fakes so `reportAny` passes across 100% of
+    `.agents/skills/{git-workflow,socratic-qa}/scripts/__init__.py`) + `uv.lock`; update `.ruff.toml` to ignore `D100..D107`
+    (keeping `D2*`/`D3*`/`D4*` active) and `S603`/`S607` globally plus `PLR2004`/`S101` on `*_test.py` / `conftest.py` /
+    `*test_support.py` (retiring all `# noqa` comments); route JSON/TOML decode sites through the declarative boundary decoders
+    (`tools/ci/`, `review_loop/`, and standalone `python -S` hook scripts under
+    `.agents/skills/{git-workflow,socratic-qa}/scripts/`) and type Win32 `ctypes` `Protocol` callables (zero `ctypes.POINTER`),
+    typed `argparse.Namespace` subclasses, and `pytest.MonkeyPatch` + `Protocol` fakes so `reportAny` passes across 100% of
     production and `*_test.py` files; implement real `NO_COLOR`/TTY checks and `0`/`1`/`2` CLI exit codes; split Python suites
     into per-module co-located `pytest` `<stem>_test.py` siblings (syncing `.cspell.json` and `review_loop/git_diff.py`
     lockfile/test sorting + `review_loop/rubric.py` tool paths); add `.config/nextest.toml` (`2 s` slow-timeout + static
@@ -523,11 +525,11 @@ with live enforced changes on disk.
     routing in `review_loop/rubric.py`.
   - Add `[workspace] exclude = ["tools/repo-lint"]`, configure CI `rust-cache` for `tools/repo-lint/target/` plus
     `.vscode/settings.json` `linkedProjects` and `CLIPPY_CONF_DIR`, author `repo_lint.toml` (declarative contract files/types/
-    consts, peer-family roots, shell-entrypoint and `S2` smoke exemptions, `src/worker/worker_transport.ts`, and the 2 Python
-    decoder paths), and build `tools/repo-lint` (`topology.rs`, `outline.rs`, `hygiene.rs` + `check-thresholds`, `symbols.rs`
-    `check-symbols`, `contracts.rs` `emit-contracts`, `metrics.rs`, `--format=agent-jsonl`, `.txtar` specimens, and temporary
-    `baseline.json` solely for pre-SG-3 items) alongside `tools/ci/`'s standard-library Python `ast` outline check (sharing
-    `repo_lint.toml` and `--format=agent-jsonl`).
+    consts, peer-family roots, shell-entrypoint and `S2` smoke exemptions, `src/worker/worker_transport.ts`, and the
+    declarative Python decoder paths), and build `tools/repo-lint` (`topology.rs`, `outline.rs`, `hygiene.rs` +
+    `check-thresholds`, `symbols.rs` `check-symbols`, `contracts.rs` `emit-contracts`, `metrics.rs`, `--format=agent-jsonl`,
+    `.txtar` specimens, and temporary `baseline.json` solely for pre-SG-3 items) alongside `tools/ci/`'s standard-library
+    Python `ast` outline check (sharing `repo_lint.toml` and `--format=agent-jsonl`).
   - Wire `just check-s0` and `just metrics`, dual-lockfile `cargo-deny` (syncing `S1` `deny.toml` `[bans].skip` with
     `.clippy.toml` `allowed-duplicate-crates`), and PR `check-thresholds` (`fetch_depth = 0`) in `.github/ci.toml`; retire
     `tools/ci/agents_md.py` (unifying `review_loop/static_checks.py`) and `project/no-js-files`; consolidate `review-loop`
