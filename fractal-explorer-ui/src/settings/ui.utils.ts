@@ -115,7 +115,11 @@ export function createSelectSetting<T extends string>(
   return createControl(label, select);
 }
 
-function createInput(type: "number" | "range", bounds: readonly [number, number, number], value: number): HTMLInputElement {
+function createInput(
+  type: "number" | "range",
+  bounds: readonly [number, number, number],
+  value: number,
+): HTMLInputElement {
   const [min, max, step] = bounds;
   const input = document.createElement("input");
   input.classList.add("ui-interactive");
@@ -172,7 +176,10 @@ function bindNumberAndSlider(config: SliderBindingConfig): HTMLDivElement {
   config.valueInput_.id = allocateControlId();
   config.slider_.ariaLabel = config.labelText_;
 
-  return createControl(createRow(createLabel(config.labelText_, config.valueInput_.id), config.valueInput_), config.slider_);
+  return createControl(
+    createRow(createLabel(config.labelText_, config.valueInput_.id), config.valueInput_),
+    config.slider_,
+  );
 }
 
 export function createSliderSetting(
@@ -183,7 +190,8 @@ export function createSliderSetting(
 ): HTMLDivElement {
   const [min, max, step] = bounds;
   const isIntegerStep = Number.isInteger(step);
-  const normalize = (raw: number): number => clampNumber(isIntegerStep ? Math.round(raw) : raw, min, max);
+  const normalize = (raw: number): number =>
+    clampNumber(isIntegerStep ? Math.round(raw) : raw, min, max);
   const initialValue = normalize(value);
 
   const valueInput = createInput("number", bounds, initialValue);
@@ -229,7 +237,11 @@ export function createLogSliderSetting(
   });
 }
 
-export function createColorSettingRow(labelText: string, value: string, onChange: (value: string) => void): HTMLDivElement {
+export function createColorSettingRow(
+  labelText: string,
+  value: string,
+  onChange: (value: string) => void,
+): HTMLDivElement {
   const input = document.createElement("input");
   input.classList.add("ui-interactive");
   input.id = allocateControlId();

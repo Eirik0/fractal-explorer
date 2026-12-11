@@ -20,7 +20,9 @@ def _check_protected_branch(repo_root: Path) -> dict[str, str] | None:
     "severity": "high",
     "file": ".git/HEAD",
     "title": f"Active branch is protected branch '{branch}'",
-    "recommendation": "Sync 'main' with 'origin/main' (--ff-only) and switch to a feature branch before reviewing.",
+    "recommendation": (
+      "Sync 'main' with 'origin/main' (--ff-only) and switch to a feature branch before reviewing."
+    ),
   }
 
 
@@ -29,7 +31,7 @@ def check_static_invariants(
   *,
   check_branch: bool = True,
 ) -> list[dict[str, str]]:
-  """Check active git branch, AGENTS.md LF line endings, and byte budgets before launching reviewers."""
+  """Check active git branch, AGENTS.md LF line endings, and byte budgets before review."""
   issues: list[dict[str, str]] = []
   if check_branch:
     branch_issue = _check_protected_branch(repo_root)
@@ -47,7 +49,9 @@ def check_static_invariants(
         "severity": "high",
         "file": "AGENTS.md",
         "title": "AGENTS.md contains CRLF (\\r) line endings",
-        "recommendation": "Convert AGENTS.md strictly to LF line endings so Windows and Linux byte counts match.",
+        "recommendation": (
+          "Convert AGENTS.md strictly to LF line endings so Windows and Linux byte counts match."
+        ),
       }
     )
 
@@ -58,7 +62,10 @@ def check_static_invariants(
         "severity": "high",
         "file": "AGENTS.md",
         "title": f"AGENTS.md is {size} bytes (>= {RULE_HARD_LIMIT_BYTES}-byte hard cap)",
-        "recommendation": f"Compress AGENTS.md below {RULE_SOFT_LIMIT_BYTES} bytes to avoid Antigravity rule truncation.",
+        "recommendation": (
+          f"Compress AGENTS.md below {RULE_SOFT_LIMIT_BYTES} bytes to avoid Antigravity rule "
+          "truncation."
+        ),
       }
     )
   elif size >= RULE_SOFT_LIMIT_BYTES:
@@ -67,7 +74,10 @@ def check_static_invariants(
         "severity": "medium",
         "file": "AGENTS.md",
         "title": f"AGENTS.md is {size} bytes (>= {RULE_SOFT_LIMIT_BYTES}-byte soft budget)",
-        "recommendation": f"Move procedural playbooks into .agents/skills/ to keep AGENTS.md < {RULE_SOFT_LIMIT_BYTES} bytes.",
+        "recommendation": (
+          "Move procedural playbooks into .agents/skills/ to keep AGENTS.md < "
+          f"{RULE_SOFT_LIMIT_BYTES} bytes."
+        ),
       }
     )
   return issues

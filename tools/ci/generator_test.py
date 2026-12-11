@@ -42,7 +42,9 @@ def test_render_workflow_invariants_fetch_depth_and_cli_exit_codes(tmp_path: Pat
   (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
   (tmp_path / ".github" / "workflows").mkdir(parents=True)
   (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
-  (tmp_path / ".github" / "actions" / "setup-node" / "action.yaml").write_text("name: node\n", encoding="utf-8")
+  (tmp_path / ".github" / "actions" / "setup-node" / "action.yaml").write_text(
+    "name: node\n", encoding="utf-8"
+  )
   wf_path = tmp_path / ".github" / "workflows" / "ci.yaml"
   cfg_path = tmp_path / ".github" / "ci.toml"
   cfg_path.write_text(
@@ -61,13 +63,17 @@ run = ["npx knip"]
     encoding="utf-8",
   )
 
-  assert "does not exist" in (generator.check_or_write_workflow(True, cfg_path, wf_path, tmp_path) or "")
+  assert "does not exist" in (
+    generator.check_or_write_workflow(True, cfg_path, wf_path, tmp_path) or ""
+  )
   assert generator.check_or_write_workflow(False, cfg_path, wf_path, tmp_path) is None
   assert generator.check_or_write_workflow(True, cfg_path, wf_path, tmp_path) is None
 
   wf_text = wf_path.read_text(encoding="utf-8")
   assert '    env:\n      CUSTOM_FLAG: "1"\n' in wf_text
-  assert "        with:\n          fetch-depth: 0\n          persist-credentials: false\n" in wf_text
+  assert (
+    "        with:\n          fetch-depth: 0\n          persist-credentials: false\n" in wf_text
+  )
 
   assert generator.run_cli(["--invalid"], err_stream=io.StringIO()) == 2
   assert generator.run_cli(["--check"], out_stream=io.StringIO()) == 0

@@ -27,7 +27,8 @@ pub async fn apply_security_headers(mut response: Response) -> Response {
     return response;
   }
   let headers = response.headers_mut();
-  let _ = headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CONTENT_SECURITY_POLICY));
+  let _ = headers
+    .insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CONTENT_SECURITY_POLICY));
   let _ = headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
   let _ = headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
   response
@@ -125,8 +126,10 @@ impl ServerAuth {
       return forbidden_response("Forbidden");
     }
 
-    let cookie = format!("{}={}; HttpOnly; SameSite=Strict; Path=/", self.cookie_name, self.session_token);
-    let cookie_value = HeaderValue::from_str(&cookie).expect("hex token produces valid Set-Cookie header");
+    let cookie =
+      format!("{}={}; HttpOnly; SameSite=Strict; Path=/", self.cookie_name, self.session_token);
+    let cookie_value =
+      HeaderValue::from_str(&cookie).expect("hex token produces valid Set-Cookie header");
     (
       StatusCode::SEE_OTHER,
       [
@@ -188,7 +191,8 @@ impl ServerAuth {
   fn has_valid_session_cookie(&self, headers: &HeaderMap) -> bool {
     let target_name = self.cookie_name.as_bytes();
     let target_value = self.session_token.as_bytes();
-    // Parse raw bytes so unrelated non-ASCII sibling-port cookies on 127.0.0.1 do not reject the whole Cookie header.
+    // Parse raw bytes so unrelated non-ASCII sibling-port cookies on 127.0.0.1 do not reject the
+    // whole Cookie header.
     for raw_header in headers.get_all(header::COOKIE) {
       for pair in raw_header.as_bytes().split(|&byte| byte == b';') {
         let trimmed = pair.trim_ascii();
@@ -227,7 +231,8 @@ impl ServerAuth {
 }
 
 pub(super) fn is_valid_token(value: &str) -> bool {
-  value.len() == TOKEN_BYTES * 2 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+  value.len() == TOKEN_BYTES * 2
+    && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn generate_token() -> String {
@@ -307,9 +312,18 @@ mod tests {
   #[tokio::test]
   async fn test_apply_security_headers_sets_strict_headers_on_http_and_skips_101() {
     let ok = apply_security_headers(StatusCode::OK.into_response()).await;
-    assert_eq!(ok.headers().get(header::CONTENT_SECURITY_POLICY).and_then(|v| v.to_str().ok()), Some(CONTENT_SECURITY_POLICY));
-    assert_eq!(ok.headers().get(header::X_CONTENT_TYPE_OPTIONS).and_then(|v| v.to_str().ok()), Some("nosniff"));
-    assert_eq!(ok.headers().get(header::REFERRER_POLICY).and_then(|v| v.to_str().ok()), Some("no-referrer"));
+    assert_eq!(
+      ok.headers().get(header::CONTENT_SECURITY_POLICY).and_then(|v| v.to_str().ok()),
+      Some(CONTENT_SECURITY_POLICY)
+    );
+    assert_eq!(
+      ok.headers().get(header::X_CONTENT_TYPE_OPTIONS).and_then(|v| v.to_str().ok()),
+      Some("nosniff")
+    );
+    assert_eq!(
+      ok.headers().get(header::REFERRER_POLICY).and_then(|v| v.to_str().ok()),
+      Some("no-referrer")
+    );
 
     let upgrade = apply_security_headers(StatusCode::SWITCHING_PROTOCOLS.into_response()).await;
     assert!(upgrade.headers().get(header::CONTENT_SECURITY_POLICY).is_none());
@@ -340,10 +354,18 @@ mod tests {
     let host_headers = headers_with(&[("host", "127.0.0.1:3000")]);
     let bad_host_headers = headers_with(&[("host", "evil.example:3000")]);
     let launch_url = auth.mint_launch_url();
-    let launch_token = launch_url.strip_prefix("http://127.0.0.1:3000/launch?token=").expect("launch prefix").to_owned();
-    let launch_path: Uri = launch_url.strip_prefix("http://127.0.0.1:3000").expect("origin prefix").parse().expect("uri");
+    let launch_token = launch_url
+      .strip_prefix("http://127.0.0.1:3000/launch?token=")
+      .expect("launch prefix")
+      .to_owned();
+    let launch_path: Uri = launch_url
+      .strip_prefix("http://127.0.0.1:3000")
+      .expect("origin prefix")
+      .parse()
+      .expect("uri");
 
-    // Wrong host, missing/duplicate token param, or wrong token must fail without consuming pending launch token.
+    // Wrong host, missing/duplicate token param, or wrong token must fail without consuming pending
+    // launch token.
     assert_eq!(auth.handle_launch(&bad_host_headers, &launch_path).status(), StatusCode::FORBIDDEN);
     for invalid_uri in [
       "/launch".to_owned(),
@@ -355,18 +377,31 @@ mod tests {
       assert_eq!(auth.handle_launch(&host_headers, &uri).status(), StatusCode::FORBIDDEN);
     }
 
-    let valid_with_extra: Uri = format!("/launch?foo=1&token={launch_token}").parse().expect("valid uri");
+    let valid_with_extra: Uri =
+      format!("/launch?foo=1&token={launch_token}").parse().expect("valid uri");
     let response = auth.handle_launch(&host_headers, &valid_with_extra);
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()), Some("/"));
-    assert_eq!(response.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("no-store"));
-    let set_cookie = response.headers().get(header::SET_COOKIE).and_then(|v| v.to_str().ok()).expect("Set-Cookie header");
-    assert_eq!(set_cookie, format!("{}; HttpOnly; SameSite=Strict; Path=/", auth.session_cookie_header()));
+    assert_eq!(
+      response.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+      Some("no-store")
+    );
+    let set_cookie = response
+      .headers()
+      .get(header::SET_COOKIE)
+      .and_then(|v| v.to_str().ok())
+      .expect("Set-Cookie header");
+    assert_eq!(
+      set_cookie,
+      format!("{}; HttpOnly; SameSite=Strict; Path=/", auth.session_cookie_header())
+    );
 
     assert_eq!(auth.handle_launch(&host_headers, &launch_path).status(), StatusCode::FORBIDDEN);
     assert_ne!(launch_token, auth.session_token);
-    let launch_as_cookie =
-      headers_with(&[("host", "127.0.0.1:3000"), ("cookie", &format!("fractal_token_3000={launch_token}"))]);
+    let launch_as_cookie = headers_with(&[
+      ("host", "127.0.0.1:3000"),
+      ("cookie", &format!("fractal_token_3000={launch_token}")),
+    ]);
     assert!(!auth.is_authorized_http(&launch_as_cookie));
 
     // Minting more than MAX_PENDING_LAUNCH_TOKENS evicts the oldest unused token.
@@ -375,9 +410,16 @@ mod tests {
     for _ in 0..MAX_PENDING_LAUNCH_TOKENS {
       latest_url = auth.mint_launch_url();
     }
-    let evicted_path: Uri =
-      first_evicted_url.strip_prefix("http://127.0.0.1:3000").expect("origin prefix").parse().expect("uri");
-    let latest_path: Uri = latest_url.strip_prefix("http://127.0.0.1:3000").expect("origin prefix").parse().expect("uri");
+    let evicted_path: Uri = first_evicted_url
+      .strip_prefix("http://127.0.0.1:3000")
+      .expect("origin prefix")
+      .parse()
+      .expect("uri");
+    let latest_path: Uri = latest_url
+      .strip_prefix("http://127.0.0.1:3000")
+      .expect("origin prefix")
+      .parse()
+      .expect("uri");
     assert_eq!(auth.handle_launch(&host_headers, &evicted_path).status(), StatusCode::FORBIDDEN);
     assert_eq!(auth.handle_launch(&host_headers, &latest_path).status(), StatusCode::SEE_OTHER);
   }
@@ -388,16 +430,19 @@ mod tests {
     let health_token = auth.health_token();
     assert_ne!(health_token, auth.session_token);
 
-    assert!(
-      auth.is_authorized_health(&headers_with(&[("host", "127.0.0.1:3000"), (HEALTH_TOKEN_HEADER_NAME, health_token),]))
-    );
+    assert!(auth.is_authorized_health(&headers_with(&[
+      ("host", "127.0.0.1:3000"),
+      (HEALTH_TOKEN_HEADER_NAME, health_token),
+    ])));
     assert!(!auth.is_authorized_health(&headers_with(&[("host", "127.0.0.1:3000")])));
-    assert!(
-      !auth.is_authorized_health(&headers_with(&[("host", "127.0.0.1:3000"), (HEALTH_TOKEN_HEADER_NAME, "wrong-token"),]))
-    );
-    assert!(
-      !auth.is_authorized_health(&headers_with(&[("host", "evil.example:3000"), (HEALTH_TOKEN_HEADER_NAME, health_token),]))
-    );
+    assert!(!auth.is_authorized_health(&headers_with(&[
+      ("host", "127.0.0.1:3000"),
+      (HEALTH_TOKEN_HEADER_NAME, "wrong-token"),
+    ])));
+    assert!(!auth.is_authorized_health(&headers_with(&[
+      ("host", "evil.example:3000"),
+      (HEALTH_TOKEN_HEADER_NAME, health_token),
+    ])));
     assert!(!auth.is_authorized_health(&headers_with(&[
       ("host", "127.0.0.1:3000"),
       ("origin", "http://127.0.0.1:3000"),
@@ -409,8 +454,14 @@ mod tests {
   async fn test_unauthorized_http_response_returns_forbidden_hint_and_no_store() {
     let response = ServerAuth::unauthorized_http_response();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert_eq!(response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()), Some("text/plain; charset=utf-8"));
-    assert_eq!(response.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("no-store"));
+    assert_eq!(
+      response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+      Some("text/plain; charset=utf-8")
+    );
+    assert_eq!(
+      response.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+      Some("no-store")
+    );
     let body = to_bytes(response.into_body(), 1024).await.expect("read unauthorized body");
     assert_eq!(body.as_ref(), UNAUTHORIZED_HINT.as_bytes());
   }
@@ -420,14 +471,18 @@ mod tests {
     let auth = ServerAuth::new_for_test(3000);
     let cookie = auth.session_cookie_header();
 
-    let valid_http = headers_with(&[("host", "127.0.0.1:3000"), ("cookie", &format!("other=1; {cookie}"))]);
+    let valid_http =
+      headers_with(&[("host", "127.0.0.1:3000"), ("cookie", &format!("other=1; {cookie}"))]);
     assert!(auth.is_authorized_http(&valid_http));
 
     // Unrelated non-ASCII sibling-port cookie on 127.0.0.1 must not break session cookie parsing.
     let mut non_ascii_headers = headers_with(&[("host", "127.0.0.1:3000")]);
     let mut cookie_bytes = b"sibling=\xC3\xA9; ".to_vec();
     cookie_bytes.extend_from_slice(cookie.as_bytes());
-    let _ = non_ascii_headers.append(header::COOKIE, HeaderValue::from_bytes(&cookie_bytes).expect("valid obs-text cookie"));
+    let _ = non_ascii_headers.append(
+      header::COOKIE,
+      HeaderValue::from_bytes(&cookie_bytes).expect("valid obs-text cookie"),
+    );
     assert!(auth.is_authorized_http(&non_ascii_headers));
 
     assert!(!auth.is_authorized_http(&headers_with(&[
@@ -435,17 +490,25 @@ mod tests {
       ("cookie", &format!("fractal_token_3001={}", auth.session_token)),
     ])));
     assert!(!auth.is_authorized_http(&headers_with(&[("host", "127.0.0.1:3000")])));
-    assert!(!auth.is_authorized_http(&headers_with(&[("host", "localhost:3000"), ("cookie", &cookie)])));
+    assert!(
+      !auth.is_authorized_http(&headers_with(&[("host", "localhost:3000"), ("cookie", &cookie)]))
+    );
     assert!(!auth.is_authorized_http(&headers_with(&[
       ("host", "127.0.0.1:3000"),
       ("host", "127.0.0.1:3000"),
       ("cookie", &cookie),
     ])));
 
-    let valid_ws = headers_with(&[("host", "127.0.0.1:3000"), ("origin", "http://127.0.0.1:3000"), ("cookie", &cookie)]);
+    let valid_ws = headers_with(&[
+      ("host", "127.0.0.1:3000"),
+      ("origin", "http://127.0.0.1:3000"),
+      ("cookie", &cookie),
+    ]);
     assert!(auth.is_authorized_ws(&valid_ws));
 
-    assert!(!auth.is_authorized_ws(&headers_with(&[("host", "127.0.0.1:3000"), ("cookie", &cookie)])));
+    assert!(
+      !auth.is_authorized_ws(&headers_with(&[("host", "127.0.0.1:3000"), ("cookie", &cookie)]))
+    );
     assert!(!auth.is_authorized_ws(&headers_with(&[
       ("host", "127.0.0.1:3000"),
       ("origin", "http://evil.example"),
@@ -461,7 +524,10 @@ mod tests {
       ("origin", "http://127.0.0.1:3000"),
       ("cookie", &cookie),
     ])));
-    assert!(!auth.is_authorized_ws(&headers_with(&[("host", "127.0.0.1:3000"), ("origin", "http://127.0.0.1:3000")])));
+    assert!(!auth.is_authorized_ws(&headers_with(&[
+      ("host", "127.0.0.1:3000"),
+      ("origin", "http://127.0.0.1:3000")
+    ])));
     assert!(!auth.is_authorized_ws(&headers_with(&[
       ("host", "127.0.0.1:3000"),
       ("origin", "http://127.0.0.1:3000"),
@@ -486,7 +552,10 @@ mod tests {
       ("origin", DEV_PROXY_ORIGIN),
       ("x-fractal-dev-token", "dev-secret-token"),
     ])));
-    assert!(!auth.is_authorized_ws(&headers_with(&[("host", "127.0.0.1:3000"), ("origin", DEV_PROXY_ORIGIN)])));
+    assert!(!auth.is_authorized_ws(&headers_with(&[
+      ("host", "127.0.0.1:3000"),
+      ("origin", DEV_PROXY_ORIGIN)
+    ])));
     assert!(!auth.is_authorized_ws(&headers_with(&[
       ("host", "127.0.0.1:3000"),
       ("origin", DEV_PROXY_ORIGIN),

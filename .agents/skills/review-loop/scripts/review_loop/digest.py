@@ -1,4 +1,4 @@
-"""Stage 0 zero-truncation structural and governance digest, deterministic review map, and stateless snapshot diffing."""
+"""Stage 0 structural and governance digest, deterministic review map, and snapshot diffing."""
 
 import dataclasses
 from collections.abc import Mapping, Sequence
@@ -16,7 +16,13 @@ from review_loop.digest_scanners import (
   scan_file_chunks,
   sig_delta_sort_key,
 )
-from review_loop.git_diff import BINARY_PROBE_BYTES, DEFAULT_REPO_ROOT, DiffBundle, read_target_blob, run_git
+from review_loop.git_diff import (
+  BINARY_PROBE_BYTES,
+  DEFAULT_REPO_ROOT,
+  DiffBundle,
+  read_target_blob,
+  run_git,
+)
 
 
 LARGE_FILE_LOC_THRESHOLD = 350
@@ -118,7 +124,7 @@ def build_structural_digest(
   prior_snapshot: Mapping[str, object] | None = None,
   incremental_head: bool = False,
 ) -> StructuralDigest:
-  """Build the zero-truncation Stage-0 StructuralDigest, deterministic review_map, and Pass-2 delta."""
+  """Build the zero-truncation Stage-0 StructuralDigest, review_map, and Pass-2 delta."""
   file_deltas = _collect_file_deltas(bundle, repo_root)
   commit_seams = _collect_commit_seams(bundle, repo_root)
   changed_norm = [fd.path for fd in file_deltas]
@@ -138,7 +144,8 @@ def build_structural_digest(
   omitted_set = {_normalize(p) for p in bundle.omitted_files}
   omitted_summaries = {
     fd.path: (
-      f"{fd.path} [{fd.role}, +{fd.added_lines}/-{fd.deleted_lines}, {fd.before_loc} -> {fd.after_loc} LoC"
+      f"{fd.path} [{fd.role}, +{fd.added_lines}/-{fd.deleted_lines}, "
+      f"{fd.before_loc} -> {fd.after_loc} LoC"
       f"{', >350 LoC' if fd.after_loc > LARGE_FILE_LOC_THRESHOLD else ''}]"
     )
     for fd in file_deltas
@@ -154,7 +161,11 @@ def build_structural_digest(
     cross_module_imports=imports,
     architectural_notes=prior_notes,
   )
-  pass2_md = compute_pass2_delta(snapshot, parsed_prior, incremental_head=incremental_head) if parsed_prior is not None else ""
+  pass2_md = (
+    compute_pass2_delta(snapshot, parsed_prior, incremental_head=incremental_head)
+    if parsed_prior is not None
+    else ""
+  )
   review_map = _build_review_map(parts, architectural_notes=prior_notes)
   markdown = _render_digest_markdown(parts)
 
@@ -181,14 +192,20 @@ def compute_pass2_delta(
   *,
   incremental_head: bool = False,
 ) -> str:
-  """Format newly introduced public signatures, suppressions, or cross-module imports since Pass 1."""
+  """Format newly added public signatures, suppressions, or cross-module imports since Pass 1."""
   same_base = not current.base_rev or not prior.base_rev or current.base_rev == prior.base_rev
   if same_base:
-    new_sigs = sorted(set(current.pub_signatures) - set(prior.pub_signatures), key=sig_delta_sort_key)
-    new_imps = sorted(set(current.cross_module_imports) - set(prior.cross_module_imports), key=import_sort_key)
+    new_sigs = sorted(
+      set(current.pub_signatures) - set(prior.pub_signatures), key=sig_delta_sort_key
+    )
+    new_imps = sorted(
+      set(current.cross_module_imports) - set(prior.cross_module_imports), key=import_sort_key
+    )
     all_keys = sorted(set(current.suppressions) | set(prior.suppressions))
     inc_sup = {
-      key: delta for key in all_keys if (delta := current.suppressions.get(key, 0) - prior.suppressions.get(key, 0)) > 0
+      key: delta
+      for key in all_keys
+      if (delta := current.suppressions.get(key, 0) - prior.suppressions.get(key, 0)) > 0
     }
   elif incremental_head:
     new_sigs = sorted(set(current.pub_signatures), key=sig_delta_sort_key)
@@ -203,9 +220,14 @@ def compute_pass2_delta(
   imp_lines = _format_capped_bullets(new_imps, prefix="New cross-module import: ")
   lines = [
     "## Pass 1 -> Pass 2 Structural & Governance Delta (Verify Zero Regression)",
-    "Audit every item added during Pass-1 fix application against `AGENTS.md` single-authority and zero-bloat laws:",
+    (
+      "Audit every item added during Pass-1 fix application against `AGENTS.md` single-authority "
+      "and zero-bloat laws:"
+    ),
     *sig_lines,
-    *(f"- Increased governance token `{key}`: `+{delta}`" for key, delta in sorted(inc_sup.items())),
+    *(
+      f"- Increased governance token `{key}`: `+{delta}`" for key, delta in sorted(inc_sup.items())
+    ),
     *imp_lines,
   ]
   return "\n".join(lines)
@@ -240,7 +262,9 @@ def _collect_file_deltas(bundle: DiffBundle, repo_root: Path) -> tuple[FileDelta
       added, deleted = after_loc, 0
     else:
       added, deleted = 0, 0
-    before_loc = 0 if label.endswith(("(added)", "(untracked)")) else max(0, after_loc - added + deleted)
+    before_loc = (
+      0 if label.endswith(("(added)", "(untracked)")) else max(0, after_loc - added + deleted)
+    )
     deltas.append(
       FileDelta(
         path=norm,
@@ -290,7 +314,15 @@ def _count_file_lines(bundle: DiffBundle, repo_root: Path, rel_path: str) -> int
 def _collect_commit_seams(bundle: DiffBundle, repo_root: Path) -> tuple[CommitSeamRow, ...]:
   if not bundle.commit_range:
     return ()
-  raw = run_git(repo_root, "log", "--reverse", "--format=COMMIT:%h %s", "--numstat", "-M25%", bundle.commit_range)
+  raw = run_git(
+    repo_root,
+    "log",
+    "--reverse",
+    "--format=COMMIT:%h %s",
+    "--numstat",
+    "-M25%",
+    bundle.commit_range,
+  )
   rows: list[CommitSeamRow] = []
   cur_label = ""
   renamed = 0
@@ -329,13 +361,19 @@ def _extract_snapshot_strings(raw_val: object, *, strip_empty: bool = False) -> 
   return tuple(item for item in items if not strip_empty or item)
 
 
-def _build_review_map(parts: _DigestParts, *, architectural_notes: Sequence[str] = ()) -> dict[str, object]:
+def _build_review_map(
+  parts: _DigestParts, *, architectural_notes: Sequence[str] = ()
+) -> dict[str, object]:
   reading_order = [
-    f"{fd.path} ({fd.role}, +{fd.added_lines}/-{fd.deleted_lines}, {fd.before_loc}->{fd.after_loc} LoC)"
+    (
+      f"{fd.path} ({fd.role}, +{fd.added_lines}/-{fd.deleted_lines}, "
+      f"{fd.before_loc}->{fd.after_loc} LoC)"
+    )
     for fd in sorted(parts.file_deltas, key=_reading_order_rank)
   ]
   seam_ledger = [
-    f"{row.label}: renames={row.renamed_files}, edits={row.modified_files}, +{row.added_lines}/-{row.deleted_lines}"
+    f"{row.label}: renames={row.renamed_files}, edits={row.modified_files}, "
+    f"+{row.added_lines}/-{row.deleted_lines}"
     + (" [MIXED_MOVE_AND_EDIT]" if row.mixed_move_and_edit else " [clean seam]")
     for row in parts.commit_seams
   ]
@@ -360,26 +398,36 @@ def _reading_order_rank(fd: FileDelta) -> tuple[int, str]:
 def _render_digest_markdown(parts: _DigestParts) -> str:
   sections: list[str] = ["## Full-Branch Structural & Governance Digest (100% File Coverage)"]
   file_lines = [
-    f"- `{fd.label}` [{fd.role}]: `+{fd.added_lines}/-{fd.deleted_lines}` (`{fd.before_loc} -> {fd.after_loc}` LoC)"
+    f"- `{fd.label}` [{fd.role}]: `+{fd.added_lines}/-{fd.deleted_lines}` "
+    f"(`{fd.before_loc} -> {fd.after_loc}` LoC)"
     + (" **[>350 LoC]**" if fd.after_loc > LARGE_FILE_LOC_THRESHOLD else "")
     for fd in parts.file_deltas
   ]
   sections.append(f"### Touched File Topology ({len(parts.file_deltas)})\n" + "\n".join(file_lines))
   if parts.commit_seams:
     seam_lines = [
-      f"- `{r.label}`: renames={r.renamed_files}, modified={r.modified_files}, `+{r.added_lines}/-{r.deleted_lines}`"
+      f"- `{r.label}`: renames={r.renamed_files}, modified={r.modified_files}, "
+      f"`+{r.added_lines}/-{r.deleted_lines}`"
       + (" **[IMPURE MOVE+EDIT SEAM]**" if r.mixed_move_and_edit else "")
       for r in parts.commit_seams
     ]
     sections.append("### Commit-Seam Purity Matrix\n" + "\n".join(seam_lines))
   if parts.pub_sigs:
-    sections.append("### Public / Exported Signature Deltas\n" + "\n".join(_format_capped_bullets(parts.pub_sigs)))
+    sections.append(
+      "### Public / Exported Signature Deltas\n" + "\n".join(_format_capped_bullets(parts.pub_sigs))
+    )
   if parts.imports:
-    sections.append("### Added Cross-Module Import Edges\n" + "\n".join(_format_capped_bullets(parts.imports)))
+    sections.append(
+      "### Added Cross-Module Import Edges\n" + "\n".join(_format_capped_bullets(parts.imports))
+    )
   if parts.constants:
-    sections.append("### Peer Boundary Constants\n" + "\n".join(_format_capped_bullets(parts.constants)))
+    sections.append(
+      "### Peer Boundary Constants\n" + "\n".join(_format_capped_bullets(parts.constants))
+    )
   if parts.workflows:
-    sections.append("### Aggregate GitHub Workflow Triggers\n" + "\n".join(f"- `{w}`" for w in parts.workflows))
+    sections.append(
+      "### Aggregate GitHub Workflow Triggers\n" + "\n".join(f"- `{w}`" for w in parts.workflows)
+    )
   if parts.governance:
     gov_lines = [f"- `{k}`: `{v:+d}`" for k, v in parts.governance.items()]
     sections.append("### Non-Blocking Governance & Attribute Delta\n" + "\n".join(gov_lines))

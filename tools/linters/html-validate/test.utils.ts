@@ -23,7 +23,11 @@ export function expectValidHtml(validator: HtmlValidate, markup: string): void {
   );
 }
 
-export function expectInvalidHtml(validator: HtmlValidate, markup: string, expectedMessagePattern: RegExp): void {
+export function expectInvalidHtml(
+  validator: HtmlValidate,
+  markup: string,
+  expectedMessagePattern: RegExp,
+): void {
   const report = validator.validateStringSync(markup);
   assert.equal(report.valid, false, `Expected invalid HTML for: ${markup}`);
   const messages = report.results.flatMap(result => result.messages.map(m => m.message));

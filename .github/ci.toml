@@ -28,17 +28,28 @@ with = { node-version = "${{ env.NODE_VERSION }}" }
 [toolchains.python]
 name = "🐍 Set up Python"
 uses = "$/.github/actions/setup-python"
-with = { python-version = "${{ env.PYTHON_VERSION }}", uv-version = "${{ env.UV_VERSION }}" }
+
+[toolchains.python.with]
+python-version = "${{ env.PYTHON_VERSION }}"
+uv-version = "${{ env.UV_VERSION }}"
 
 [toolchains.rust-fmt]
 name = "🦀 Set up Rust nightly rustfmt"
 uses = "$/.github/actions/setup-rust"
-with = { toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}", components = "rustfmt", cache = "false" }
+
+[toolchains.rust-fmt.with]
+toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}"
+components = "rustfmt"
+cache = "false"
 
 [toolchains.rust-miri]
 name = "🦀 Set up Rust nightly miri"
 uses = "$/.github/actions/setup-rust"
-with = { toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}", components = "miri,rust-src", cache = "false" }
+
+[toolchains.rust-miri.with]
+toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}"
+components = "miri,rust-src"
+cache = "false"
 
 [toolchains.rust-clippy]
 name = "🦀 Set up Rust stable clippy"

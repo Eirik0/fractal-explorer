@@ -1,7 +1,7 @@
 //! A concurrent fractal explorer backend server.
 //!
-//! This application renders fractals using a custom thread pool and streams the frames to a web client via `WebSockets`. It
-//! supports interactive panning and zooming.
+//! This application renders fractals using a custom thread pool and streams the frames to a web
+//! client via `WebSockets`. It supports interactive panning and zooming.
 
 #![forbid(unsafe_code)]
 
@@ -85,13 +85,17 @@ impl AppState {
         renderer: RenderHandle::new(max_threads),
       }),
       auth,
-      idle: idle_exit_enabled.then(|| Mutex::new(IdleTracker::new(Instant::now(), SystemTime::now()))),
+      idle: idle_exit_enabled
+        .then(|| Mutex::new(IdleTracker::new(Instant::now(), SystemTime::now()))),
     }
   }
 
   fn connect_client(&self) -> (u64, RenderConfig) {
     if let Some(idle) = &self.idle {
-      idle.lock().expect("failed to lock idle tracker").on_connect(Instant::now(), SystemTime::now());
+      idle
+        .lock()
+        .expect("failed to lock idle tracker")
+        .on_connect(Instant::now(), SystemTime::now());
     }
     let mut session = self.session.lock().expect("failed to lock active session");
     session.active_client_id += 1;
@@ -111,7 +115,11 @@ impl AppState {
     true
   }
 
-  fn snapshot_frame_if_active(&self, client_id: u64, last_idle_render_id: &mut Option<u32>) -> FramePoll {
+  fn snapshot_frame_if_active(
+    &self,
+    client_id: u64,
+    last_idle_render_id: &mut Option<u32>,
+  ) -> FramePoll {
     let session = self.session.lock().expect("failed to lock active session");
     if session.active_client_id != client_id {
       return FramePoll::Stale;
@@ -132,7 +140,10 @@ impl AppState {
       }
     }
     if let Some(idle) = &self.idle {
-      idle.lock().expect("failed to lock idle tracker").on_disconnect(Instant::now(), SystemTime::now());
+      idle
+        .lock()
+        .expect("failed to lock idle tracker")
+        .on_disconnect(Instant::now(), SystemTime::now());
     }
   }
 
@@ -140,7 +151,10 @@ impl AppState {
     let Some(idle) = &self.idle else {
       return true;
     };
-    idle.lock().expect("failed to lock idle tracker").try_touch_activity(Instant::now(), SystemTime::now())
+    idle
+      .lock()
+      .expect("failed to lock idle tracker")
+      .try_touch_activity(Instant::now(), SystemTime::now())
   }
 
   fn poll_idle_shutdown(&self) -> bool {
@@ -177,7 +191,9 @@ impl ActiveSession {
         self.renderer.set_render_settings(max_iterations, strategy, passes);
       }
       ClientCommand::ColorSettings { palette } => self.renderer.set_color_settings(palette),
-      ClientCommand::ThreadSettings { thread_count } => self.renderer.set_thread_count(thread_count),
+      ClientCommand::ThreadSettings { thread_count } => {
+        self.renderer.set_thread_count(thread_count);
+      }
     }
   }
 }
@@ -209,7 +225,10 @@ fn main() -> ExitCode {
     }
   };
 
-  let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("failed to build Tokio runtime");
+  let runtime = tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+    .expect("failed to build Tokio runtime");
   runtime.block_on(run_server(options))
 }
 
@@ -232,7 +251,8 @@ async fn run_server(options: ServerCliOptions) -> ExitCode {
     InstanceAcquisition::Primary { guard, listener, auth } => (guard, listener, auth),
   };
 
-  let max_threads = thread::available_parallelism().map_or(DEFAULT_MAX_THREADS, |n| n.get().min(MAX_THREADS_CAP));
+  let max_threads =
+    thread::available_parallelism().map_or(DEFAULT_MAX_THREADS, |n| n.get().min(MAX_THREADS_CAP));
   let app_state = Arc::new(AppState::new(max_threads, *auth, options.uses_idle_exit()));
   let launch_url = app_state.auth.mint_launch_url();
   let app = build_router(Arc::clone(&app_state));
@@ -269,7 +289,8 @@ async fn wait_for_idle_shutdown(app_state: Arc<AppState>) {
 }
 
 fn service_unavailable_response() -> Response {
-  (StatusCode::SERVICE_UNAVAILABLE, [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))]).into_response()
+  (StatusCode::SERVICE_UNAVAILABLE, [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))])
+    .into_response()
 }
 
 async fn health_handler(headers: HeaderMap, State(app_state): State<Arc<AppState>>) -> Response {
@@ -279,8 +300,9 @@ async fn health_handler(headers: HeaderMap, State(app_state): State<Arc<AppState
   if !app_state.try_touch_activity() {
     return service_unavailable_response();
   }
-  let body = serde_json::to_string(&HealthResponse { launch_url: app_state.auth.mint_launch_url() })
-    .expect("failed to serialize health response");
+  let body =
+    serde_json::to_string(&HealthResponse { launch_url: app_state.auth.mint_launch_url() })
+      .expect("failed to serialize health response");
   (
     StatusCode::OK,
     [
@@ -292,7 +314,11 @@ async fn health_handler(headers: HeaderMap, State(app_state): State<Arc<AppState
     .into_response()
 }
 
-async fn launch_handler(headers: HeaderMap, uri: Uri, State(app_state): State<Arc<AppState>>) -> Response {
+async fn launch_handler(
+  headers: HeaderMap,
+  uri: Uri,
+  State(app_state): State<Arc<AppState>>,
+) -> Response {
   let response = app_state.auth.handle_launch(&headers, &uri);
   if response.status() == StatusCode::SEE_OTHER {
     let _ = app_state.try_touch_activity();
@@ -300,7 +326,11 @@ async fn launch_handler(headers: HeaderMap, uri: Uri, State(app_state): State<Ar
   response
 }
 
-async fn authenticated_static_handler(headers: HeaderMap, uri: Uri, State(app_state): State<Arc<AppState>>) -> Response {
+async fn authenticated_static_handler(
+  headers: HeaderMap,
+  uri: Uri,
+  State(app_state): State<Arc<AppState>>,
+) -> Response {
   if !app_state.auth.is_authorized_http(&headers) {
     return ServerAuth::unauthorized_http_response();
   }
@@ -310,7 +340,11 @@ async fn authenticated_static_handler(headers: HeaderMap, uri: Uri, State(app_st
   static_handler(uri).await.into_response()
 }
 
-async fn ws_handler(headers: HeaderMap, State(app_state): State<Arc<AppState>>, ws_upgrade: WebSocketUpgrade) -> Response {
+async fn ws_handler(
+  headers: HeaderMap,
+  State(app_state): State<Arc<AppState>>,
+  ws_upgrade: WebSocketUpgrade,
+) -> Response {
   if !app_state.auth.is_authorized_ws(&headers) {
     return StatusCode::FORBIDDEN.into_response();
   }
@@ -336,7 +370,8 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
   let (mut sender, receiver) = socket.split();
 
   let init_message = ServerMessage::from(config);
-  let init_json = serde_json::to_string(&init_message).expect("failed to serialize server init message");
+  let init_json =
+    serde_json::to_string(&init_message).expect("failed to serialize server init message");
   if let Err(e) = sender.send(Message::Text(init_json.into())).await {
     eprintln!("Error sending init message: {e}");
   } else {
@@ -347,7 +382,11 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
   }
 }
 
-async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_state: &AppState, client_id: u64) {
+async fn handle_incoming_messages(
+  mut receiver: SplitStream<WebSocket>,
+  app_state: &AppState,
+  client_id: u64,
+) {
   while let Some(message) = receiver.next().await {
     match message {
       Ok(Message::Text(text)) => match parse_client_command(&text) {
@@ -368,7 +407,11 @@ async fn handle_incoming_messages(mut receiver: SplitStream<WebSocket>, app_stat
   }
 }
 
-async fn send_frames(mut sender: SplitSink<WebSocket, Message>, app_state: &AppState, client_id: u64) {
+async fn send_frames(
+  mut sender: SplitSink<WebSocket, Message>,
+  app_state: &AppState,
+  client_id: u64,
+) {
   let mut interval = tokio::time::interval(FRAME_INTERVAL);
   interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   let mut last_idle_render_id = None;
@@ -414,7 +457,9 @@ mod tests {
     (addr, app_state, task)
   }
 
-  async fn spawn_test_server(max_threads: usize) -> (SocketAddr, Arc<AppState>, tokio::task::JoinHandle<()>) {
+  async fn spawn_test_server(
+    max_threads: usize,
+  ) -> (SocketAddr, Arc<AppState>, tokio::task::JoinHandle<()>) {
     spawn_test_server_with_auth(max_threads, ServerAuth::new_for_test).await
   }
 
@@ -498,16 +543,33 @@ mod tests {
   fn test_client_command_updates_client_size_and_session_handoff_preserves_new_client() {
     let app_state = AppState::new(2, ServerAuth::new_for_test(3000), false);
     let (stale_client_id, _) = app_state.connect_client();
-    assert!(app_state.handle_command_if_active(stale_client_id, ClientCommand::Resize { size: Size::new(8, 8) }));
+    assert!(
+      app_state
+        .handle_command_if_active(stale_client_id, ClientCommand::Resize { size: Size::new(8, 8) })
+    );
 
     // Connecting a newer client resets expected_size to None and marks the previous client stale.
     let (active_client_id, _) = app_state.connect_client();
     let mut stale_last_idle = None;
-    assert!(matches!(app_state.snapshot_frame_if_active(stale_client_id, &mut stale_last_idle), FramePoll::Stale));
-    assert!(matches!(app_state.snapshot_frame_if_active(active_client_id, &mut stale_last_idle), FramePoll::Pending));
+    assert!(matches!(
+      app_state.snapshot_frame_if_active(stale_client_id, &mut stale_last_idle),
+      FramePoll::Stale
+    ));
+    assert!(matches!(
+      app_state.snapshot_frame_if_active(active_client_id, &mut stale_last_idle),
+      FramePoll::Pending
+    ));
 
-    assert!(app_state.handle_command_if_active(active_client_id, ClientCommand::Resize { size: Size::new(4, 4) }));
-    assert!(app_state.handle_command_if_active(active_client_id, ClientCommand::ThreadSettings { thread_count: 1 }));
+    assert!(
+      app_state.handle_command_if_active(
+        active_client_id,
+        ClientCommand::Resize { size: Size::new(4, 4) }
+      )
+    );
+    assert!(app_state.handle_command_if_active(
+      active_client_id,
+      ClientCommand::ThreadSettings { thread_count: 1 }
+    ));
     assert!(app_state.handle_command_if_active(
       active_client_id,
       ClientCommand::RenderSettings {
@@ -516,22 +578,35 @@ mod tests {
         passes: PassMask::DEFAULT,
       },
     ));
-    assert_eq!(app_state.session.lock().expect("lock active session").expected_size, Some(Size::new(4, 4)));
+    assert_eq!(
+      app_state.session.lock().expect("lock active session").expected_size,
+      Some(Size::new(4, 4))
+    );
 
-    // Stale client commands, frame polls, and disconnect pauses must not affect the newer active session.
+    // Stale client commands, frame polls, and disconnect pauses must not affect the newer active
+    // session.
     assert!(!app_state.handle_command_if_active(
       stale_client_id,
-      ClientCommand::RenderSettings { max_iterations: 9_999, strategy: RenderStrategy::Scanline, passes: PassMask::DEFAULT },
+      ClientCommand::RenderSettings {
+        max_iterations: 9_999,
+        strategy: RenderStrategy::Scanline,
+        passes: PassMask::DEFAULT
+      },
     ));
-    assert!(matches!(app_state.snapshot_frame_if_active(stale_client_id, &mut stale_last_idle), FramePoll::Stale));
+    assert!(matches!(
+      app_state.snapshot_frame_if_active(stale_client_id, &mut stale_last_idle),
+      FramePoll::Stale
+    ));
     app_state.disconnect_client(stale_client_id);
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut last_idle = None;
     let mut completed = false;
     while Instant::now() < deadline {
-      if matches!(app_state.snapshot_frame_if_active(active_client_id, &mut last_idle), FramePoll::Ready { .. })
-        && last_idle.is_some()
+      if matches!(
+        app_state.snapshot_frame_if_active(active_client_id, &mut last_idle),
+        FramePoll::Ready { .. }
+      ) && last_idle.is_some()
       {
         completed = true;
         break;
@@ -549,7 +624,8 @@ mod tests {
     let (addr, app_state, server_task) = spawn_test_server(2).await;
     let mut stream = connect_ws(addr, &app_state.auth).await;
 
-    let (opcode, init_payload) = read_server_ws_frame(&mut stream).await.expect("initial init frame");
+    let (opcode, init_payload) =
+      read_server_ws_frame(&mut stream).await.expect("initial init frame");
     assert_eq!(opcode, 1);
     assert!(init_payload.starts_with(br#"{"type":"0""#));
 
@@ -567,12 +643,16 @@ mod tests {
 
     let valid_resize = encode_masked_client_frame(true, 1, br#"{"type":"0","width":4,"height":4}"#);
     stream.write_all(&valid_resize).await.expect("write valid resize frame");
-    let (frame_opcode, _) = tokio::time::timeout(Duration::from_secs(3), read_server_ws_frame(&mut stream))
-      .await
-      .expect("frame timeout")
-      .expect("frame");
+    let (frame_opcode, _) =
+      tokio::time::timeout(Duration::from_secs(3), read_server_ws_frame(&mut stream))
+        .await
+        .expect("frame timeout")
+        .expect("frame");
     assert_eq!(frame_opcode, 2);
-    assert_eq!(app_state.session.lock().expect("lock session").expected_size, Some(Size::new(4, 4)));
+    assert_eq!(
+      app_state.session.lock().expect("lock session").expected_size,
+      Some(Size::new(4, 4))
+    );
 
     server_task.abort();
   }
@@ -592,7 +672,8 @@ mod tests {
     .expect("oversized frame close timeout");
     assert!(closed_frame, "expected server to close connection on oversized frame");
 
-    // Two fragmented frames each <= MAX_WS_FRAME_SIZE whose combined payload exceeds MAX_WS_MESSAGE_SIZE.
+    // Two fragmented frames each <= MAX_WS_FRAME_SIZE whose combined payload exceeds
+    // MAX_WS_MESSAGE_SIZE.
     let mut stream_msg = connect_ws(addr, &app_state.auth).await;
     let _ = read_server_ws_frame(&mut stream_msg).await.expect("init frame");
     let half = MAX_WS_MESSAGE_SIZE / 2 + 1;
@@ -620,21 +701,34 @@ mod tests {
     })
     .await;
 
-    let (_, root_unauth) = send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    let (_, root_unauth) =
+      send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(root_unauth.starts_with("HTTP/1.1 403"));
 
-    let launch_path =
-      app_state.auth.mint_launch_url().strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
-    let (_, launch_resp) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    let launch_path = app_state
+      .auth
+      .mint_launch_url()
+      .strip_prefix(&format!("http://{addr}"))
+      .expect("origin prefix")
+      .to_owned();
+    let (_, launch_resp) =
+      send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(launch_resp.starts_with("HTTP/1.1 303"));
     assert!(launch_resp.contains("location: /"));
     let cookie = app_state.auth.session_cookie_header();
-    assert!(launch_resp.contains(&format!("set-cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/")));
+    assert!(
+      launch_resp.contains(&format!("set-cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/"))
+    );
 
-    let (_, replay_resp) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    let (_, replay_resp) =
+      send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(replay_resp.starts_with("HTTP/1.1 403"));
 
-    let (_, root_auth) = send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n")).await;
+    let (_, root_auth) = send_http_request(
+      addr,
+      &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n"),
+    )
+    .await;
     #[cfg(feature = "embed-assets")]
     assert!(root_auth.starts_with("HTTP/1.1 200"));
     #[cfg(not(feature = "embed-assets"))]
@@ -681,8 +775,12 @@ mod tests {
   async fn test_http_responses_include_strict_security_headers() {
     let (addr, app_state, server_task) = spawn_test_server(2).await;
     let cookie = app_state.auth.session_cookie_header();
-    let launch_path =
-      app_state.auth.mint_launch_url().strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
+    let launch_path = app_state
+      .auth
+      .mint_launch_url()
+      .strip_prefix(&format!("http://{addr}"))
+      .expect("origin prefix")
+      .to_owned();
 
     let assert_strict_headers = |headers: &str| {
       assert!(
@@ -691,24 +789,38 @@ mod tests {
         ),
         "missing strict CSP header in: {headers}"
       );
-      assert!(headers.contains("x-content-type-options: nosniff\r\n"), "missing nosniff header in: {headers}");
-      assert!(headers.contains("referrer-policy: no-referrer\r\n"), "missing referrer-policy header in: {headers}");
+      assert!(
+        headers.contains("x-content-type-options: nosniff\r\n"),
+        "missing nosniff header in: {headers}"
+      );
+      assert!(
+        headers.contains("referrer-policy: no-referrer\r\n"),
+        "missing referrer-policy header in: {headers}"
+      );
     };
 
-    let (_, unauth_headers) = send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    let (_, unauth_headers) =
+      send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(unauth_headers.starts_with("HTTP/1.1 403"));
     assert_strict_headers(&unauth_headers);
 
-    let (_, launch_headers) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    let (_, launch_headers) =
+      send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(launch_headers.starts_with("HTTP/1.1 303"));
     assert_strict_headers(&launch_headers);
 
-    let (_, root_headers) =
-      send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n")).await;
+    let (_, root_headers) = send_http_request(
+      addr,
+      &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n"),
+    )
+    .await;
     assert_strict_headers(&root_headers);
 
-    let (_, missing_headers) =
-      send_http_request(addr, &format!("GET /missing.js HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n")).await;
+    let (_, missing_headers) = send_http_request(
+      addr,
+      &format!("GET /missing.js HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n"),
+    )
+    .await;
     assert!(missing_headers.starts_with("HTTP/1.1 404"));
     assert_strict_headers(&missing_headers);
 
@@ -720,7 +832,8 @@ mod tests {
     let (addr, app_state, server_task) = spawn_test_server(2).await;
     let health_token = app_state.auth.health_token().to_owned();
 
-    let (_, unauth) = send_http_request(addr, &format!("GET /api/health HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    let (_, unauth) =
+      send_http_request(addr, &format!("GET /api/health HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(unauth.starts_with("HTTP/1.1 403"));
 
     let (_, with_origin) = send_http_request(
@@ -745,10 +858,13 @@ mod tests {
     let _ = stream.read_to_end(&mut body).await.expect("read health body");
     let health: HealthResponse = serde_json::from_slice(&body).expect("parse health response");
 
-    let launch_path = health.launch_url.strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
-    let (_, launch_resp) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    let launch_path =
+      health.launch_url.strip_prefix(&format!("http://{addr}")).expect("origin prefix").to_owned();
+    let (_, launch_resp) =
+      send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(launch_resp.starts_with("HTTP/1.1 303"));
-    let (_, replay_resp) = send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
+    let (_, replay_resp) =
+      send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(replay_resp.starts_with("HTTP/1.1 403"));
 
     server_task.abort();
@@ -795,10 +911,15 @@ mod tests {
     assert!(resp.contains("cache-control: no-store\r\n"));
 
     let cookie = app_state.auth.session_cookie_header();
-    let (_, static_resp) =
-      send_http_request(addr, &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"))
-        .await;
-    assert!(static_resp.starts_with("HTTP/1.1 503"), "expected 503 on static load during idle shutdown, got: {static_resp}");
+    let (_, static_resp) = send_http_request(
+      addr,
+      &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(
+      static_resp.starts_with("HTTP/1.1 503"),
+      "expected 503 on static load during idle shutdown, got: {static_resp}"
+    );
 
     let (_, ws_resp) = send_http_request(
       addr,
@@ -808,7 +929,10 @@ mod tests {
       ),
     )
     .await;
-    assert!(ws_resp.starts_with("HTTP/1.1 503"), "expected 503 on WS upgrade during idle shutdown, got: {ws_resp}");
+    assert!(
+      ws_resp.starts_with("HTTP/1.1 503"),
+      "expected 503 on WS upgrade during idle shutdown, got: {ws_resp}"
+    );
 
     server_task.abort();
   }

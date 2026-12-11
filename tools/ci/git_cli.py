@@ -39,9 +39,13 @@ def run_git(
   *args: str,
   strip_repo_env: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-  """Run a git subcommand rooted at repo_root using a leaf-symlink-preserving absolute PATH binary."""
+  """Run a git subcommand at repo_root using a leaf-symlink-preserving absolute PATH binary."""
   git_exe = resolve_executable("git")
-  run_env = {key: val for key, val in os.environ.items() if key not in GIT_REPO_ENV_VARS} if strip_repo_env else None
+  run_env = (
+    {key: val for key, val in os.environ.items() if key not in GIT_REPO_ENV_VARS}
+    if strip_repo_env
+    else None
+  )
   return subprocess.run(
     [git_exe, "-C", str(repo_root), "-c", "core.quotePath=false", *args],
     env=run_env,
@@ -53,7 +57,7 @@ def run_git(
 
 
 def resolve_executable(name: str, *, env: Mapping[str, str] | None = None) -> str:
-  """Resolve a bare executable basename strictly from absolute PATH entries without dereferencing shims."""
+  """Resolve a bare executable basename from absolute PATH entries without dereferencing shims."""
   if not name or name in {".", ".."} or Path(name).name != name:
     msg = f"Executable lookup requires a bare basename, got '{name}'"
     raise ValueError(msg)

@@ -21,7 +21,12 @@ pub enum Fractal {
 #[forbid(unsafe_code)]
 impl Fractal {
   #[inline]
-  pub fn escape_time(&self, p: Point<f64>, max_iterations: u32, should_interrupt: impl FnMut() -> bool) -> Option<u32> {
+  pub fn escape_time(
+    &self,
+    p: Point<f64>,
+    max_iterations: u32,
+    should_interrupt: impl FnMut() -> bool,
+  ) -> Option<u32> {
     KernelDispatch::detect().eval_1(*self, p, max_iterations, should_interrupt)
   }
 }
@@ -32,7 +37,9 @@ mod tests {
   use super::*;
 
   fn escape_time_uninterrupted(fractal: Fractal, p: Point<f64>, max_iterations: u32) -> u32 {
-    fractal.escape_time(p, max_iterations, || false).expect("uninterrupted escape_time must complete")
+    fractal
+      .escape_time(p, max_iterations, || false)
+      .expect("uninterrupted escape_time must complete")
   }
 
   #[test]
@@ -82,7 +89,10 @@ mod tests {
     // Parabolic cusp `0.25 + 1e-10` stays inside |z| < 2 past 20,000 iterations without cycling.
     let cusp = Point::new(0.25 + 1.0e-10, 0.0);
     let max_iterations = 20_000;
-    let cases = [(Fractal::Mandelbrot, cusp), (Fractal::Julia { julia: Julia { c: cusp } }, Point::new(0.0, 0.0))];
+    let cases = [
+      (Fractal::Mandelbrot, cusp),
+      (Fractal::Julia { julia: Julia { c: cusp } }, Point::new(0.0, 0.0)),
+    ];
 
     for (fractal, point) in cases {
       let mut polls = 0_u32;

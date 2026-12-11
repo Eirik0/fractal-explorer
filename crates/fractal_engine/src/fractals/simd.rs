@@ -20,8 +20,9 @@ enum KernelKind {
 
 /// Runtime-selected escape-time kernel implementation.
 ///
-/// Resolved once per render task so inner loops incur zero per-pixel feature detection while preserving bit-exact parity
-/// between SIMD batches and single-pixel kernels (`Scanline`, `FloodFill`, and `MarianiSilver`).
+/// Resolved once per render task so inner loops incur zero per-pixel feature detection while
+/// preserving bit-exact parity between SIMD batches and single-pixel kernels (`Scanline`,
+/// `FloodFill`, and `MarianiSilver`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct KernelDispatch(KernelKind);
 
@@ -67,13 +68,19 @@ impl KernelDispatch {
   }
 
   #[inline]
-  fn mandelbrot_1(self, c: Point<f64>, max_iterations: u32, should_interrupt: impl FnMut() -> bool) -> Option<u32> {
+  fn mandelbrot_1(
+    self,
+    c: Point<f64>,
+    max_iterations: u32,
+    should_interrupt: impl FnMut() -> bool,
+  ) -> Option<u32> {
     match self.0 {
       KernelKind::Scalar => scalar::mandelbrot_plain(c, max_iterations, should_interrupt),
       #[cfg(target_arch = "x86_64")]
       KernelKind::Avx2Fma => {
         #[expect(unsafe_code, reason = "runtime CPUID check verified AVX2 and FMA support")]
-        // SAFETY: `KernelKind::Avx2Fma` is private and constructed only after verifying `avx2` and `fma` via `detect()`.
+        // SAFETY: `KernelKind::Avx2Fma` is private and constructed only after verifying `avx2` and
+        // `fma` via `detect()`.
         unsafe {
           scalar::mandelbrot_fma(c, max_iterations, should_interrupt)
         }
@@ -81,7 +88,8 @@ impl KernelDispatch {
       #[cfg(target_arch = "aarch64")]
       KernelKind::Neon => {
         #[expect(unsafe_code, reason = "runtime AArch64 feature check verified NEON support")]
-        // SAFETY: `KernelKind::Neon` is private and constructed only after verifying `neon` via `detect()`.
+        // SAFETY: `KernelKind::Neon` is private and constructed only after verifying `neon` via
+        // `detect()`.
         unsafe {
           scalar::mandelbrot_fma(c, max_iterations, should_interrupt)
         }
@@ -107,7 +115,8 @@ impl KernelDispatch {
       #[cfg(target_arch = "x86_64")]
       KernelKind::Avx2Fma => {
         #[expect(unsafe_code, reason = "runtime CPUID check verified AVX2 and FMA support")]
-        // SAFETY: `KernelKind::Avx2Fma` is private and constructed only after verifying `avx2` and `fma` via `detect()`.
+        // SAFETY: `KernelKind::Avx2Fma` is private and constructed only after verifying `avx2` and
+        // `fma` via `detect()`.
         unsafe {
           avx2_fma::mandelbrot_4(points, max_iterations, should_interrupt)
         }
@@ -115,7 +124,8 @@ impl KernelDispatch {
       #[cfg(target_arch = "aarch64")]
       KernelKind::Neon => {
         #[expect(unsafe_code, reason = "runtime AArch64 feature check verified NEON support")]
-        // SAFETY: `KernelKind::Neon` is private and constructed only after verifying `neon` via `detect()`.
+        // SAFETY: `KernelKind::Neon` is private and constructed only after verifying `neon` via
+        // `detect()`.
         unsafe {
           neon::mandelbrot_4(points, max_iterations, should_interrupt)
         }
@@ -136,7 +146,8 @@ impl KernelDispatch {
       #[cfg(target_arch = "x86_64")]
       KernelKind::Avx2Fma => {
         #[expect(unsafe_code, reason = "runtime CPUID check verified AVX2 and FMA support")]
-        // SAFETY: `KernelKind::Avx2Fma` is private and constructed only after verifying `avx2` and `fma` via `detect()`.
+        // SAFETY: `KernelKind::Avx2Fma` is private and constructed only after verifying `avx2` and
+        // `fma` via `detect()`.
         unsafe {
           scalar::julia_fma(julia_params, z, max_iterations, should_interrupt)
         }
@@ -144,7 +155,8 @@ impl KernelDispatch {
       #[cfg(target_arch = "aarch64")]
       KernelKind::Neon => {
         #[expect(unsafe_code, reason = "runtime AArch64 feature check verified NEON support")]
-        // SAFETY: `KernelKind::Neon` is private and constructed only after verifying `neon` via `detect()`.
+        // SAFETY: `KernelKind::Neon` is private and constructed only after verifying `neon` via
+        // `detect()`.
         unsafe {
           scalar::julia_fma(julia_params, z, max_iterations, should_interrupt)
         }
@@ -171,7 +183,8 @@ impl KernelDispatch {
       #[cfg(target_arch = "x86_64")]
       KernelKind::Avx2Fma => {
         #[expect(unsafe_code, reason = "runtime CPUID check verified AVX2 and FMA support")]
-        // SAFETY: `KernelKind::Avx2Fma` is private and constructed only after verifying `avx2` and `fma` via `detect()`.
+        // SAFETY: `KernelKind::Avx2Fma` is private and constructed only after verifying `avx2` and
+        // `fma` via `detect()`.
         unsafe {
           avx2_fma::julia_4(julia_params, points, max_iterations, should_interrupt)
         }
@@ -179,7 +192,8 @@ impl KernelDispatch {
       #[cfg(target_arch = "aarch64")]
       KernelKind::Neon => {
         #[expect(unsafe_code, reason = "runtime AArch64 feature check verified NEON support")]
-        // SAFETY: `KernelKind::Neon` is private and constructed only after verifying `neon` via `detect()`.
+        // SAFETY: `KernelKind::Neon` is private and constructed only after verifying `neon` via
+        // `detect()`.
         unsafe {
           neon::julia_4(julia_params, points, max_iterations, should_interrupt)
         }
@@ -223,12 +237,21 @@ mod tests {
     for dispatch in [KernelDispatch(KernelKind::Scalar), KernelDispatch::detect()] {
       for max_iterations in [0, 1, 2, 16, 256, 5_000] {
         for &batch in points.as_chunks::<4>().0 {
-          let expected_mandelbrot =
-            batch.map(|p| dispatch.eval_1(Fractal::Mandelbrot, p, max_iterations, || false).expect("complete"));
-          assert_eq!(dispatch.eval_4(Fractal::Mandelbrot, batch, max_iterations, || false), Some(expected_mandelbrot));
+          let expected_mandelbrot = batch.map(|p| {
+            dispatch.eval_1(Fractal::Mandelbrot, p, max_iterations, || false).expect("complete")
+          });
+          assert_eq!(
+            dispatch.eval_4(Fractal::Mandelbrot, batch, max_iterations, || false),
+            Some(expected_mandelbrot)
+          );
 
-          let expected_julia = batch.map(|p| dispatch.eval_1(julia_fractal, p, max_iterations, || false).expect("complete"));
-          assert_eq!(dispatch.eval_4(julia_fractal, batch, max_iterations, || false), Some(expected_julia));
+          let expected_julia = batch.map(|p| {
+            dispatch.eval_1(julia_fractal, p, max_iterations, || false).expect("complete")
+          });
+          assert_eq!(
+            dispatch.eval_4(julia_fractal, batch, max_iterations, || false),
+            Some(expected_julia)
+          );
         }
       }
     }
@@ -236,12 +259,21 @@ mod tests {
 
   #[test]
   fn test_simd_mandelbrot_4_matches_julia_at_origin() {
-    let batch = [Point::new(0.0, 0.0), Point::new(2.5, 0.0), Point::new(0.5, 0.5), Point::new(-0.75, 0.1)];
+    let batch =
+      [Point::new(0.0, 0.0), Point::new(2.5, 0.0), Point::new(0.5, 0.5), Point::new(-0.75, 0.1)];
     for dispatch in [KernelDispatch(KernelKind::Scalar), KernelDispatch::detect()] {
       for max_iterations in [0, 1, 2, 10, 256] {
-        let mandelbrot = dispatch.eval_4(Fractal::Mandelbrot, batch, max_iterations, || false).expect("complete");
+        let mandelbrot =
+          dispatch.eval_4(Fractal::Mandelbrot, batch, max_iterations, || false).expect("complete");
         let julia_origin = batch.map(|c| {
-          dispatch.eval_1(Fractal::Julia { julia: Julia { c } }, Point::new(0.0, 0.0), max_iterations, || false).expect("done")
+          dispatch
+            .eval_1(
+              Fractal::Julia { julia: Julia { c } },
+              Point::new(0.0, 0.0),
+              max_iterations,
+              || false,
+            )
+            .expect("done")
         });
         assert_eq!(mandelbrot, julia_origin);
       }
@@ -253,14 +285,16 @@ mod tests {
     let cusp = Point::new(0.25 + 1.0e-10, 0.0);
     let mandelbrot_batch = [Point::new(2.5, 0.0), cusp, Point::new(0.0, 0.0), Point::new(0.5, 0.5)];
     let julia_fractal = Fractal::Julia { julia: Julia { c: cusp } };
-    let julia_batch = [Point::new(3.0, 0.0), Point::new(0.0, 0.0), Point::new(0.5, 0.5), Point::new(2.0, 0.0)];
+    let julia_batch =
+      [Point::new(3.0, 0.0), Point::new(0.0, 0.0), Point::new(0.5, 0.5), Point::new(2.0, 0.0)];
 
     for dispatch in [KernelDispatch(KernelKind::Scalar), KernelDispatch::detect()] {
       let mut mandelbrot_polls = 0_u32;
-      let mandelbrot_aborted = dispatch.eval_4(Fractal::Mandelbrot, mandelbrot_batch, 20_000, || {
-        mandelbrot_polls += 1;
-        mandelbrot_polls == 2
-      });
+      let mandelbrot_aborted =
+        dispatch.eval_4(Fractal::Mandelbrot, mandelbrot_batch, 20_000, || {
+          mandelbrot_polls += 1;
+          mandelbrot_polls == 2
+        });
       assert_eq!(mandelbrot_aborted, None);
       assert_eq!(mandelbrot_polls, 2);
 

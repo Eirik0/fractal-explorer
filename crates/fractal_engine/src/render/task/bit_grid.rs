@@ -1,7 +1,8 @@
 use fractal_core::{Point, Rect, Size};
 
 const CELLS_PER_WORD: usize = 32;
-// Bit 1 of each 2-bit cell is `1` for evaluated states (`Escaped`, `Trapped`) and `0` for pending states.
+// Bit 1 of each 2-bit cell is `1` for evaluated states (`Escaped`, `Trapped`) and `0` for pending
+// states.
 const EVALUATED_HIGH_BITS: u64 = 0xAAAA_AAAA_AAAA_AAAA;
 const REPEAT_2BIT_MULTIPLIER: u64 = 0x5555_5555_5555_5555;
 
@@ -99,7 +100,8 @@ impl PackedCellGrid {
 
   /// Counts cells currently in `Unvisited` or `Enqueued` state using word-wide bitmasks.
   pub(super) fn count_pending(&self) -> u64 {
-    let evaluated: u64 = self.words.iter().map(|&word| u64::from((word & EVALUATED_HIGH_BITS).count_ones())).sum();
+    let evaluated: u64 =
+      self.words.iter().map(|&word| u64::from((word & EVALUATED_HIGH_BITS).count_ones())).sum();
     u64::try_from(self.len).expect("grid length fits in u64") - evaluated
   }
 
@@ -143,7 +145,10 @@ impl PackedCellGrid {
         while pending_high_bits != 0 {
           let bit = pending_high_bits.trailing_zeros() as usize;
           pending_high_bits &= pending_high_bits - 1;
-          #[expect(clippy::cast_possible_truncation, reason = "grid area is validated to fit in u32")]
+          #[expect(
+            clippy::cast_possible_truncation,
+            reason = "grid area is validated to fit in u32"
+          )]
           let idx = (base + (bit >> 1)) as u32;
           let gx = idx % width;
           min_x = min_x.min(gx);
@@ -152,14 +157,16 @@ impl PackedCellGrid {
       }
     }
 
-    found.then(|| Rect::new(Point::new(min_x, min_y), Size::new(max_x - min_x + 1, max_y - min_y + 1)))
+    found
+      .then(|| Rect::new(Point::new(min_x, min_y), Size::new(max_x - min_x + 1, max_y - min_y + 1)))
   }
 
   #[must_use]
   pub(super) fn slice(&self, sub_rect: Rect<u32>) -> Self {
     let Rect { origin: Point { x: ox, y: oy }, size } = sub_rect;
     assert!(
-      ox.saturating_add(size.width) <= self.size.width && oy.saturating_add(size.height) <= self.size.height,
+      ox.saturating_add(size.width) <= self.size.width
+        && oy.saturating_add(size.height) <= self.size.height,
       "sub-grid rect must lie within parent grid bounds"
     );
     let mut sliced = Self::new(size);
@@ -185,7 +192,8 @@ mod tests {
     assert_eq!(grid.count_pending(), 210);
     assert_eq!(grid.words.len(), 7);
 
-    let states = [CellState::Unvisited, CellState::Enqueued, CellState::Escaped, CellState::Trapped];
+    let states =
+      [CellState::Unvisited, CellState::Enqueued, CellState::Escaped, CellState::Trapped];
     for idx in 0..210 {
       grid.set(idx, states[idx % states.len()]);
     }
@@ -195,7 +203,8 @@ mod tests {
     // 210 = 52 * 4 + 2, so indices 0,1 mod 4 give 53 * 2 = 106 pending cells.
     assert_eq!(grid.count_pending(), 106);
 
-    // Row 1 indices 72..138 span an unaligned prefix (72..96), full 32-cell word (96..128), and suffix (128..138).
+    // Row 1 indices 72..138 span an unaligned prefix (72..96), full 32-cell word (96..128), and
+    // suffix (128..138).
     grid.fill_row_range(1, 2, 68, CellState::Trapped);
     for x in 2..68 {
       assert_eq!(grid.get(grid.index(x, 1)), CellState::Trapped);
@@ -231,7 +240,8 @@ mod tests {
     assert_eq!(sub.get(sub.index(1, 1)), CellState::Escaped);
     assert_eq!(sub.count_pending(), 2);
 
-    // Multi-row cells within word 0 with inverted x ordering: (10, 0) at idx 10 and (1, 1) at idx 12.
+    // Multi-row cells within word 0 with inverted x ordering: (10, 0) at idx 10 and (1, 1) at idx
+    // 12.
     grid.set(p1, CellState::Escaped);
     grid.set(p2, CellState::Escaped);
     let top_right = grid.index(10, 0);
@@ -240,7 +250,8 @@ mod tests {
     grid.set(next_row_left, CellState::Enqueued);
     assert_eq!(grid.active_bounds(), Some(Rect::new(Point::new(1, 0), Size::new(10, 2))));
 
-    // Pending cell in the partial trailing word (77 cells => word 2 holds valid indices 64..77, padding 77..96).
+    // Pending cell in the partial trailing word (77 cells => word 2 holds valid indices 64..77,
+    // padding 77..96).
     grid.set(top_right, CellState::Escaped);
     grid.set(next_row_left, CellState::Escaped);
     let trailing = grid.index(9, 6);

@@ -50,10 +50,20 @@ struct SampleCounter {
 
 impl SampleCounter {
   const fn new(remaining: u64) -> Self {
-    Self { remaining: Cell::new(remaining), pixels_since_flush: Cell::new(0), made_progress: Cell::new(false) }
+    Self {
+      remaining: Cell::new(remaining),
+      pixels_since_flush: Cell::new(0),
+      made_progress: Cell::new(false),
+    }
   }
 
-  fn record(&self, control: &TaskControl, yield_budget: Option<YieldBudget<'_>>, pixels: u32, samples: u64) -> bool {
+  fn record(
+    &self,
+    control: &TaskControl,
+    yield_budget: Option<YieldBudget<'_>>,
+    pixels: u32,
+    samples: u64,
+  ) -> bool {
     self.made_progress.set(true);
     let remaining = self.remaining.get().saturating_sub(samples);
     self.remaining.set(remaining);
@@ -133,8 +143,11 @@ impl<'a> TaskContext<'a> {
     if self.control.is_interrupted() {
       return true;
     }
-    // Require >= 1 completed unit of work per slice so a slow pixel never stalls a cooperative budget.
-    if self.samples.made_progress.get() && self.yield_budget.is_some_and(|budget| budget.is_expired()) {
+    // Require >= 1 completed unit of work per slice so a slow pixel never stalls a cooperative
+    // budget.
+    if self.samples.made_progress.get()
+      && self.yield_budget.is_some_and(|budget| budget.is_expired())
+    {
       self.control.request_yield();
       return true;
     }
@@ -159,7 +172,8 @@ mod tests {
   use crate::render::task::sampler::PassSampler;
 
   #[test]
-  fn test_sample_counter_batches_relaxed_stores_flushes_large_batches_and_flushes_on_context_drop() {
+  fn test_sample_counter_batches_relaxed_stores_flushes_large_batches_and_flushes_on_context_drop()
+  {
     let control = TaskControl::new(200, true);
     let counter = SampleCounter::new(200);
     for _ in 0..(SAMPLES_FLUSH_STRIDE - 1) {
@@ -178,7 +192,8 @@ mod tests {
     let size = Size::new(1, 1);
     let image = Arc::new(SafeImage::new(size));
     let view = image.as_view();
-    let cartesian_space = CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+    let cartesian_space =
+      CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
     let drop_control = TaskControl::new(10, false);
     {
       let ctx = TaskContext::new(&config, cartesian_space, &drop_control, None);

@@ -62,15 +62,22 @@ def test_manifest_versions_and_release_workflow_invariants() -> None:
     pkg = cast("dict[str, object]", crate_data["package"])
     assert pkg.get("version") == {"workspace": True}
 
-  for npm_manifest in (config.REPO_ROOT / "package.json", config.REPO_ROOT / "fractal-explorer-ui" / "package.json"):
+  for npm_manifest in (
+    config.REPO_ROOT / "package.json",
+    config.REPO_ROOT / "fractal-explorer-ui" / "package.json",
+  ):
     npm_data = decoders.load_json_object(npm_manifest.read_text(encoding="utf-8"))
     assert "version" not in npm_data
 
-  notes = release.render_release_notes(tag="v0.1.1", previous_tag="HEAD", repo_root=config.REPO_ROOT)
+  notes = release.render_release_notes(
+    tag="v0.1.1", previous_tag="HEAD", repo_root=config.REPO_ROOT
+  )
   assert "https://github.com/Eirik0/fractal-explorer/compare/HEAD...v0.1.1" in notes
 
   live_cfg = config.load_config()
-  workflow_text = (config.REPO_ROOT / ".github" / "workflows" / "release.yaml").read_text(encoding="utf-8")
+  workflow_text = (config.REPO_ROOT / ".github" / "workflows" / "release.yaml").read_text(
+    encoding="utf-8"
+  )
   assert "cancel-in-progress: false" in workflow_text
   assert "defaults:\n  run:\n    shell: bash\n" in workflow_text
   assert "if: github.ref == 'refs/heads/main'" in workflow_text
@@ -114,7 +121,12 @@ def test_release_version_planning_first_parent_and_minor_reset(tmp_path: Path) -
 
   first_plan = release.compute_release_plan(tmp_path)
   assert first_plan.should_release
-  assert (first_plan.version, first_plan.tag, first_plan.previous_tag, first_plan.commits_since_last) == (
+  assert (
+    first_plan.version,
+    first_plan.tag,
+    first_plan.previous_tag,
+    first_plan.commits_since_last,
+  ) == (
     "0.1.0",
     "v0.1.0",
     None,
@@ -150,7 +162,9 @@ def test_release_version_planning_first_parent_and_minor_reset(tmp_path: Path) -
   assert (post_minor.version, post_minor.tag) == ("0.2.1", "v0.2.1")
 
 
-def test_release_version_planning_rejects_non_ancestor_and_invalid_manifests(tmp_path: Path) -> None:
+def test_release_version_planning_rejects_non_ancestor_and_invalid_manifests(
+  tmp_path: Path,
+) -> None:
   _init_repo(tmp_path)
   _write_release_manifest(tmp_path, "0.2.0")
   _commit_all(tmp_path, "base")
@@ -225,7 +239,9 @@ def test_release_verify_binary_version_and_cli_exit_codes(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-  current_proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="fractal_explorer 0.1.151\n", stderr="")
+  current_proc = subprocess.CompletedProcess(
+    args=[], returncode=0, stdout="fractal_explorer 0.1.151\n", stderr=""
+  )
 
   def fake_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
     return current_proc
@@ -233,7 +249,9 @@ def test_release_verify_binary_version_and_cli_exit_codes(
   monkeypatch.setattr(release.subprocess, "run", fake_run)
   release.verify_binary_version(Path("fractal_explorer"), "0.1.151")
 
-  current_proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="fractal_explorer 0.1.0\n", stderr="")
+  current_proc = subprocess.CompletedProcess(
+    args=[], returncode=0, stdout="fractal_explorer 0.1.0\n", stderr=""
+  )
   with pytest.raises(RuntimeError, match=r"Expected 'fractal_explorer 0\.1\.151'"):
     release.verify_binary_version(Path("fractal_explorer"), "0.1.151")
 
@@ -268,8 +286,16 @@ def test_release_verify_binary_version_and_cli_exit_codes(
   monkeypatch.setattr(release, "REPO_ROOT", tmp_path)
   monkeypatch.setattr(release, "verify_binary_version", record_verify)
 
-  assert release.run_cli(["package", "0.1.151", "windows-x86_64", str(dist_dir)], out_stream=io.StringIO()) == 0
-  assert release.run_cli(["package", "0.1.151", "linux-x86_64", str(dist_dir)], out_stream=io.StringIO()) == 0
+  assert (
+    release.run_cli(
+      ["package", "0.1.151", "windows-x86_64", str(dist_dir)], out_stream=io.StringIO()
+    )
+    == 0
+  )
+  assert (
+    release.run_cli(["package", "0.1.151", "linux-x86_64", str(dist_dir)], out_stream=io.StringIO())
+    == 0
+  )
   assert verified == [
     (rel_dir / "fractal_explorer.exe", "0.1.151"),
     (rel_dir / "fractal_explorer", "0.1.151"),
@@ -283,7 +309,10 @@ def test_release_verify_binary_version_and_cli_exit_codes(
     return f"# {tag} ({previous_tag})\n"
 
   monkeypatch.setattr(release, "render_release_notes", fake_notes)
-  assert release.run_cli(["notes", "v0.1.152", "v0.1.151", str(notes_file)], out_stream=io.StringIO()) == 0
+  assert (
+    release.run_cli(["notes", "v0.1.152", "v0.1.151", str(notes_file)], out_stream=io.StringIO())
+    == 0
+  )
   assert notes_file.read_bytes() == b"# v0.1.152 (v0.1.151)\n"
 
   assert release.run_cli(["invalid"], err_stream=io.StringIO()) == 2
@@ -312,7 +341,10 @@ def test_render_release_notes_formats_prs_commits_and_changelog(
     "--no-gpg-sign",
     "pr-branch",
     "-m",
-    "Merge pull request #7 from Eirik0/pr-branch\n\nClean PR title  \n\nExtra body paragraph ignored",
+    (
+      "Merge pull request #7 from Eirik0/pr-branch\n\nClean PR title  \n\n"
+      "Extra body paragraph ignored"
+    ),
   )
 
   _run_test_git(tmp_path, "switch", "-c", "single-pr")
@@ -348,7 +380,9 @@ def test_render_release_notes_formats_prs_commits_and_changelog(
   ci_repo_url = "https://git.example.test/fork/fractal-explorer"
   monkeypatch.setenv("GITHUB_SERVER_URL", "https://git.example.test/")
   monkeypatch.setenv("GITHUB_REPOSITORY", "/fork/fractal-explorer/")
-  incremental = release.render_release_notes(tag="v0.1.5", previous_tag="v0.1.1", repo_root=tmp_path)
+  incremental = release.render_release_notes(
+    tag="v0.1.5", previous_tag="v0.1.1", repo_root=tmp_path
+  )
   assert incremental == (
     "## What's Changed\n\n"
     f"- Clean PR title ([#7]({ci_repo_url}/pull/7))\n"
@@ -365,4 +399,6 @@ def test_render_release_notes_formats_prs_commits_and_changelog(
   monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
   initial = release.render_release_notes(tag="v0.1.5", previous_tag=None, repo_root=tmp_path)
   assert "- Initial commit\n" in initial
-  assert "**Full Changelog**: https://github.com/Eirik0/fractal-explorer/commits/v0.1.5\n" in initial
+  assert (
+    "**Full Changelog**: https://github.com/Eirik0/fractal-explorer/commits/v0.1.5\n" in initial
+  )

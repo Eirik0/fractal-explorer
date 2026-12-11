@@ -1,8 +1,9 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "printWidth": 127,
+  "printWidth": 100,
   "arrowParens": "avoid",
   "bracketSpacing": true,
+  "embeddedLanguageFormatting": "off",
   "experimentalOperatorPosition": "start",
   "proseWrap": "always",
   "semi": true,
@@ -17,5 +18,16 @@
       }
     }
   ],
-  "ignorePatterns": ["*", "!*.css", "!*.html", "!*.json", "!*.jsonc", "!*.md", "!*.ts", "!*.yaml", "!*/", "package-lock.json"]
+  "ignorePatterns": [
+    "*",
+    "!*.css",
+    "!*.html",
+    "!*.json",
+    "!*.jsonc",
+    "!*.md",
+    "!*.ts",
+    "!*.yaml",
+    "!*/",
+    "package-lock.json"
+  ]
 }

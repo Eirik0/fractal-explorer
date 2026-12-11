@@ -10,13 +10,16 @@ from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_
 
 def _seed_digest_repo(repo: Path) -> None:
   (repo / "ROADMAP.md").write_text(
-    "# Roadmap\n\n## Phase 2 — Workspace Split\n### Phase 2a — Done\n- [x] Done item\n  indented detail\n\n"
+    "# Roadmap\n\n## Phase 2 — Workspace Split\n### Phase 2a — Done\n"
+    "- [x] Done item\n  indented detail\n\n"
     "### Phase 2b — Active\n- [ ] Split UI\n\n## Phase 3 — Wasm PWA\n- [ ] Ship Wasm\n",
     encoding="utf-8",
   )
   wf_dir = repo / ".github" / "workflows"
   wf_dir.mkdir(parents=True)
-  (wf_dir / "ci.yaml").write_text("name: CI\non:\n  pull_request:\n  workflow_dispatch:\n", encoding="utf-8")
+  (wf_dir / "ci.yaml").write_text(
+    "name: CI\non:\n  pull_request:\n  workflow_dispatch:\n", encoding="utf-8"
+  )
   (wf_dir / "release.yaml").write_text(
     "name: Release\non:\n  push:\njobs:\n  b:\n    steps:\n      - run: cargo build --release\n",
     encoding="utf-8",
@@ -46,11 +49,18 @@ def _seed_digest_repo(repo: Path) -> None:
   git_commit_all(repo, "Move and mutate files in one impure commit")
 
   (wire_dir / "wire.rs").write_text(
-    "use fractal_core::Point;\npub const MAX_COLOR_STEPS: u32 = 4096;\npub fn parse(cb: impl FnMut() -> bool) {}\n",
+    "use fractal_core::Point;\npub const MAX_COLOR_STEPS: u32 = 4096;\n"
+    "pub fn parse(cb: impl FnMut() -> bool) {}\n",
     encoding="utf-8",
   )
-  big_test_body = "\n".join(["def test_case() -> None:\n  assert True"] * 120) + "\n#" + ("x" * MAX_INLINE_DIFF_CHARS)
-  (repo / "tools_ci_test.py").write_text(f"from tools import helper\n{big_test_body}\n", encoding="utf-8")
+  big_test_body = (
+    "\n".join(["def test_case() -> None:\n  assert True"] * 120)
+    + "\n#"
+    + ("x" * MAX_INLINE_DIFF_CHARS)
+  )
+  (repo / "tools_ci_test.py").write_text(
+    f"from tools import helper\n{big_test_body}\n", encoding="utf-8"
+  )
   (wf_dir / "ci.yaml").write_text("name: CI\non:\n  pull_request:\n", encoding="utf-8")
   git_commit_all(repo, "Update wire, workflows, and large test")
 
@@ -70,7 +80,9 @@ def test_digest_covers_omitted_files_seams_review_map_and_roadmap(tmp_path: Path
   assert any("[callback]" in sig for sig in digest.pub_signature_deltas)
   assert any("MAX_COLOR_STEPS = 4096" in c for c in digest.peer_constants)
   assert any("MAX_COLOR_STEPS = 1000" in c for c in digest.peer_constants)
-  assert any("release.yaml: on=[push] [runs --release build]" in w for w in digest.workflow_triggers)
+  assert any(
+    "release.yaml: on=[push] [runs --release build]" in w for w in digest.workflow_triggers
+  )
   assert digest.governance_delta.get("rust_expect") == 6
   assert "## Phase 2" in digest.roadmap_horizon
   assert "### Phase 2b" in digest.roadmap_horizon
@@ -121,20 +133,27 @@ def test_pass2_snapshot_delta_detects_new_public_signatures_and_suppressions() -
   assert "`rust_expect`: `+1`" in inc_md
 
 
-def test_committed_range_reads_target_revision_loc_instead_of_dirty_worktree(tmp_path: Path) -> None:
+def test_committed_range_reads_target_revision_loc_instead_of_dirty_worktree(
+  tmp_path: Path,
+) -> None:
   repo = init_git_repo(tmp_path)
   (repo / "mod.rs").write_text("pub fn a() {}\n", encoding="utf-8")
   git_commit_all(repo, "c1")
   (repo / "mod.rs").write_text("pub fn a() {}\npub fn b() {}\npub fn c() {}\n", encoding="utf-8")
   git_commit_all(repo, "c2")
-  (repo / "mod.rs").write_text("\n".join(f"pub fn f{i}() {{}}" for i in range(25)) + "\n", encoding="utf-8")
+  (repo / "mod.rs").write_text(
+    "\n".join(f"pub fn f{i}() {{}}" for i in range(25)) + "\n", encoding="utf-8"
+  )
   git_commit_all(repo, "c3")
 
   bundle = collect_changes("HEAD~2..HEAD~1", repo_root=repo)
   digest = build_structural_digest(
     bundle,
     repo_root=repo,
-    prior_snapshot={"base_rev": bundle.base_rev, "architectural_notes": ["Keep SafeImage size authority."]},
+    prior_snapshot={
+      "base_rev": bundle.base_rev,
+      "architectural_notes": ["Keep SafeImage size authority."],
+    },
   )
   assert digest.file_deltas[0].after_loc == 3
   assert digest.snapshot.architectural_notes == ("Keep SafeImage size authority.",)

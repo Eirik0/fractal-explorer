@@ -17,7 +17,9 @@ def test_python_ast_signatures_constants_and_boundary_decoder_suppressions(tmp_p
   git_commit_all(repo, "init")
 
   run_git_cmd(repo, "switch", "-c", "scan-python")
-  (repo / "AGENTS.md").write_text("Mention #[expect(foo)] and oxlint-disable in prose only.\n", encoding="utf-8")
+  (repo / "AGENTS.md").write_text(
+    "Mention #[expect(foo)] and oxlint-disable in prose only.\n", encoding="utf-8"
+  )
   dec_dir = repo / "tools" / "ci"
   dec_dir.mkdir(parents=True)
   (dec_dir / "decoders.py").write_text(
@@ -29,16 +31,20 @@ def test_python_ast_signatures_constants_and_boundary_decoder_suppressions(tmp_p
   (repo / "tool_api.py").write_text(
     '"""Docstring example with fake pragma: run()  # noqa: S603"""\n'
     "# Retire legacy noqa comments from prose without triggering suppression counts.\n"
-    'import pathlib\nfrom tools import core\nCHECKLIST_PATH: str = ".agents/skills/checklist.md"  # trailing comment\n'
+    "import pathlib\nfrom tools import core\n"
+    'CHECKLIST_PATH: str = ".agents/skills/checklist.md"  # trailing comment\n'
     "MIN_RETRY_OFFSET = -5\n"
     'FAKE_TOKEN = "#[expect(not_rust)"\n'
-    "class PublicModel:\n  def build(\n    self,\n    count: int,\n  ) -> str:\n    return str(count)\n"
+    "class PublicModel:\n  def build(\n    self,\n    count: int,\n"
+    "  ) -> str:\n    return str(count)\n"
     "class _PrivateHelper:\n  def hidden(self) -> None:\n    return None\n"
     "def run_check(\n  target: str,\n) -> bool:\n  return bool(target)  # noqa: S603\n"
     "def suppressed() -> int:\n  return 1  # type: ignore[return-value]\n",
     encoding="utf-8",
   )
-  (repo / "helper_test_support.py").write_text("def make_repo() -> None:\n  return None\n", encoding="utf-8")
+  (repo / "helper_test_support.py").write_text(
+    "def make_repo() -> None:\n  return None\n", encoding="utf-8"
+  )
   git_commit_all(repo, "Add python specimens")
 
   bundle = collect_changes("main...", repo_root=repo)

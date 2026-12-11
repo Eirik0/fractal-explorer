@@ -45,14 +45,21 @@ impl<'a> PassSampler<'a> {
   pub(super) fn prepare_row(&self, view_y: u32) -> RowContext {
     let render_y = f64::from(self.bounds.origin.y + view_y) + self.half_step;
     let cy = self.ctx.cartesian_space().transform_y(render_y);
-    let indicator_y = self.bounds.origin.y + view_y + (self.bounds.size.height - view_y).min(self.pass.step) / 2;
+    let indicator_y =
+      self.bounds.origin.y + view_y + (self.bounds.size.height - view_y).min(self.pass.step) / 2;
     RowContext { render_y, cy, indicator_y }
   }
 
-  pub(super) fn sample_row_pixel(&self, view_pixel: Point<u32>, row: RowContext) -> Result<bool, Interrupt> {
+  pub(super) fn sample_row_pixel(
+    &self,
+    view_pixel: Point<u32>,
+    row: RowContext,
+  ) -> Result<bool, Interrupt> {
     self.ctx.control().check_interrupt()?;
 
-    let indicator_x = self.bounds.origin.x + view_pixel.x + (self.bounds.size.width - view_pixel.x).min(self.pass.step) / 2;
+    let indicator_x = self.bounds.origin.x
+      + view_pixel.x
+      + (self.bounds.size.width - view_pixel.x).min(self.pass.step) / 2;
     self.ctx.control().set_current_pixel(Point::new(indicator_x, row.indicator_y));
 
     let render_x = f64::from(self.bounds.origin.x + view_pixel.x) + self.half_step;
@@ -69,13 +76,19 @@ impl<'a> PassSampler<'a> {
     Ok(escaped)
   }
 
-  /// Evaluates 4 consecutive pixels along a single-sample (`samples == 1`) scanline row via the active SIMD batch kernel.
-  pub(super) fn sample_row_4(&self, view_pixel: Point<u32>, row: RowContext) -> Result<(), Interrupt> {
+  /// Evaluates 4 consecutive pixels along a single-sample (`samples == 1`) scanline row via the
+  /// active SIMD batch kernel.
+  pub(super) fn sample_row_4(
+    &self,
+    view_pixel: Point<u32>,
+    row: RowContext,
+  ) -> Result<(), Interrupt> {
     debug_assert_eq!(self.pass.samples, 1, "sample_row_4 only handles single-sample passes");
     self.ctx.control().check_interrupt()?;
 
     let step = self.pass.step;
-    let indicator_x = self.bounds.origin.x + view_pixel.x + (self.bounds.size.width - view_pixel.x).min(step) / 2;
+    let indicator_x =
+      self.bounds.origin.x + view_pixel.x + (self.bounds.size.width - view_pixel.x).min(step) / 2;
     self.ctx.control().set_current_pixel(Point::new(indicator_x, row.indicator_y));
 
     let space = self.ctx.cartesian_space();
@@ -141,8 +154,16 @@ impl<'a> PassSampler<'a> {
     self
       .ctx
       .dispatch()
-      .eval_1(config.fractal, point, config.max_iterations, || self.ctx.check_or_trigger_interrupt())
-      .ok_or_else(|| self.ctx.control().check_interrupt().expect_err("interrupted escape_time must have interrupt flag set"))
+      .eval_1(config.fractal, point, config.max_iterations, || {
+        self.ctx.check_or_trigger_interrupt()
+      })
+      .ok_or_else(|| {
+        self
+          .ctx
+          .control()
+          .check_interrupt()
+          .expect_err("interrupted escape_time must have interrupt flag set")
+      })
   }
 
   fn escape_time_4(&self, points: [Point<f64>; 4]) -> Result<[u32; 4], Interrupt> {
@@ -150,8 +171,16 @@ impl<'a> PassSampler<'a> {
     self
       .ctx
       .dispatch()
-      .eval_4(config.fractal, points, config.max_iterations, || self.ctx.check_or_trigger_interrupt())
-      .ok_or_else(|| self.ctx.control().check_interrupt().expect_err("interrupted escape_time_4 must have interrupt flag set"))
+      .eval_4(config.fractal, points, config.max_iterations, || {
+        self.ctx.check_or_trigger_interrupt()
+      })
+      .ok_or_else(|| {
+        self
+          .ctx
+          .control()
+          .check_interrupt()
+          .expect_err("interrupted escape_time_4 must have interrupt flag set")
+      })
   }
 
   fn sample_single(&self, render_x: f64, cy: f64) -> Result<(Rgb, bool), Interrupt> {
@@ -184,7 +213,8 @@ impl<'a> PassSampler<'a> {
   fn supersample(&self, render_point: Point<f64>) -> Result<(Rgb, bool), Interrupt> {
     let space = self.ctx.cartesian_space();
     let factor = self.pass.samples;
-    let (start_x, start_y) = (render_point.x + self.sub_start_offset, render_point.y + self.sub_start_offset);
+    let (start_x, start_y) =
+      (render_point.x + self.sub_start_offset, render_point.y + self.sub_start_offset);
     let mut sums = (0u32, 0u32, 0u32);
     let mut any_escaped = false;
 
@@ -201,7 +231,13 @@ impl<'a> PassSampler<'a> {
     } else {
       for sub_y in 0..factor {
         if factor >= 8 && self.ctx.check_or_trigger_interrupt() {
-          return Err(self.ctx.control().check_interrupt().expect_err("interrupted supersample must have interrupt flag set"));
+          return Err(
+            self
+              .ctx
+              .control()
+              .check_interrupt()
+              .expect_err("interrupted supersample must have interrupt flag set"),
+          );
         }
         let cy = space.transform_y(f64::from(sub_y) * self.sub_step + start_y);
         for sub_x in (0..factor).step_by(4) {
@@ -220,7 +256,11 @@ impl<'a> PassSampler<'a> {
     let shift = self.sample_shift;
     let half = 1_u32 << (shift - 1);
     Ok((
-      Rgb::new(((sums.0 + half) >> shift) as u8, ((sums.1 + half) >> shift) as u8, ((sums.2 + half) >> shift) as u8),
+      Rgb::new(
+        ((sums.0 + half) >> shift) as u8,
+        ((sums.1 + half) >> shift) as u8,
+        ((sums.2 + half) >> shift) as u8,
+      ),
       any_escaped,
     ))
   }
@@ -242,7 +282,8 @@ mod tests {
     let size = Size::new(1, 1);
     let image = Arc::new(SafeImage::new(size));
     let view = image.as_view();
-    let cartesian_space = CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+    let cartesian_space =
+      CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
     let mut config = RenderConfig::new(1);
     config.max_iterations = 5_000;
     let cusp = Point::new(0.25 + 1.0e-10, 0.0);
@@ -261,7 +302,12 @@ mod tests {
 
     let yield_control = TaskControl::new(2, true);
     let expired_clock = || 10_000_u64;
-    let yield_ctx = TaskContext::new(&config, cartesian_space, &yield_control, Some(YieldBudget::new(10_000, &expired_clock)));
+    let yield_ctx = TaskContext::new(
+      &config,
+      cartesian_space,
+      &yield_control,
+      Some(YieldBudget::new(10_000, &expired_clock)),
+    );
     let yield_sampler = PassSampler::new(&yield_ctx, &view, RenderPass { step: 1, samples: 1 });
     // Before any progress is recorded, an expired budget must not stall pixel 0.
     assert_eq!(yield_sampler.escape_time(cusp), Ok(5_000));
@@ -275,8 +321,10 @@ mod tests {
     let size = Size::new(1, 1);
     let image = Arc::new(SafeImage::new(size));
     let view = image.as_view();
-    // Pixel (0, 0) spans [1.5, 2.5] x [-0.5, 0.5]: left 2 sub-samples are inside |z| < 2 (black), right 2 escape (white).
-    let cartesian_space = CartesianSpace::new(size, Rect::new(Point::new(1.5, -0.5), Size::new(1.0, 1.0)));
+    // Pixel (0, 0) spans [1.5, 2.5] x [-0.5, 0.5]: left 2 sub-samples are inside |z| < 2 (black),
+    // right 2 escape (white).
+    let cartesian_space =
+      CartesianSpace::new(size, Rect::new(Point::new(1.5, -0.5), Size::new(1.0, 1.0)));
     let mut config = RenderConfig::new(1);
     config.fractal = Fractal::Julia { julia: Julia { c: Point::new(0.0, 0.0) } };
     config.max_iterations = 1;

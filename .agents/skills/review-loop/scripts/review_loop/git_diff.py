@@ -24,7 +24,7 @@ _DIFF_HEADER_PATH_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
 
 @dataclasses.dataclass(frozen=True)
 class ResolvedBase:
-  """Resolved git diff target, worktree-target flag, endpoint revisions, and branch commit summary."""
+  """Resolved git diff target, worktree-target flag, endpoint revisions, and commit summary."""
 
   diff_target: str
   targets_worktree: bool
@@ -114,7 +114,15 @@ def _read_git_blob(repo_root: Path, rev: str, rel_path: str) -> bytes | None:
 
 def _verify_commit(repo_root: Path, rev: str, base: str) -> str:
   result = subprocess.run(
-    [_resolve_git_executable(), "-C", str(repo_root), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
+    [
+      _resolve_git_executable(),
+      "-C",
+      str(repo_root),
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      f"{rev}^{{commit}}",
+    ],
     check=False,
     capture_output=True,
     text=True,
@@ -176,7 +184,9 @@ def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
       raise ValueError(msg)
     left_sha = _verify_commit(repo_root, left, base)
     right_sha = _verify_commit(repo_root, right, base)
-    eff_base = run_git(repo_root, "merge-base", left_sha, right_sha).strip() if sep == "..." else left_sha
+    eff_base = (
+      run_git(repo_root, "merge-base", left_sha, right_sha).strip() if sep == "..." else left_sha
+    )
     commit_range = f"{eff_base}..{right_sha}"
     return ResolvedBase(
       diff_target=base,
@@ -241,7 +251,10 @@ def _format_untracked_chunk(repo_root: Path, rel_path: str) -> tuple[str, bool]:
 
   size = path.stat().st_size
   if size > MAX_UNTRACKED_FILE_BYTES:
-    note = f"diff --git a/{rel_path} b/{rel_path}\nnew file ({size} bytes > {MAX_UNTRACKED_FILE_BYTES}; inspect via read_file)"
+    note = (
+      f"diff --git a/{rel_path} b/{rel_path}\n"
+      f"new file ({size} bytes > {MAX_UNTRACKED_FILE_BYTES}; inspect via read_file)"
+    )
     return note, True
 
   raw = path.read_bytes()
@@ -253,7 +266,10 @@ def _format_untracked_chunk(repo_root: Path, rel_path: str) -> tuple[str, bool]:
     return f"diff --git a/{rel_path} b/{rel_path}\nnew empty file", False
 
   numbered = "\n".join(f"+{line}" for line in lines)
-  header = f"diff --git a/{rel_path} b/{rel_path}\nnew file\n--- /dev/null\n+++ b/{rel_path}\n@@ -0,0 +1,{len(lines)} @@\n"
+  header = (
+    f"diff --git a/{rel_path} b/{rel_path}\nnew file\n"
+    f"--- /dev/null\n+++ b/{rel_path}\n@@ -0,0 +1,{len(lines)} @@\n"
+  )
   return f"{header}{numbered}", False
 
 
@@ -267,7 +283,7 @@ def _extract_chunk_path(chunk: str, known_paths: Sequence[str]) -> str:
 
 
 def is_test_path(rel_path: str) -> bool:
-  """Return whether rel_path is a test or test-support module across supported naming conventions."""
+  """Return whether rel_path is a test or test-support module across supported conventions."""
   norm = rel_path.replace("\\", "/")
   wrapped = f"/{norm}"
   return (

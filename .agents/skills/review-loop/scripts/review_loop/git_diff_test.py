@@ -12,7 +12,9 @@ def test_collect_changes_handles_renames_spaces_lockfiles_and_untracked(tmp_path
   repo = init_git_repo(tmp_path)
   run_git_cmd(repo, "config", "diff.mnemonicPrefix", "true")
 
-  original = "pub fn alpha() -> u32 {\n  let x = 10;\n  let y = 20;\n  let z = 30;\n  x + y + z\n}\n"
+  original = (
+    "pub fn alpha() -> u32 {\n  let x = 10;\n  let y = 20;\n  let z = 30;\n  x + y + z\n}\n"
+  )
   updated = "pub fn alpha() -> u32 {\n  let x = 10;\n  let y = 20;\n  let z = 31;\n  x + y + z\n}\n"
   (repo / "old name.rs").write_bytes(original.encode("utf-8"))
   (repo / "name.rs").write_text("pub fn root_name() {}\n", encoding="utf-8")
@@ -45,7 +47,9 @@ def test_collect_changes_handles_renames_spaces_lockfiles_and_untracked(tmp_path
   assert any("renamed from old name.rs" in label for label in bundle.file_labels)
 
 
-def test_merge_base_worktree_mode_isolates_upstream_bumps_and_includes_dirty_fixes(tmp_path: Path) -> None:
+def test_merge_base_worktree_mode_isolates_upstream_bumps_and_includes_dirty_fixes(
+  tmp_path: Path,
+) -> None:
   repo = init_git_repo(tmp_path)
   (repo / "Cargo.toml").write_text('[package]\nversion = "0.1.0"\n', encoding="utf-8")
   (repo / "lib.rs").write_text("pub fn v0() {}\n", encoding="utf-8")
@@ -86,11 +90,22 @@ def test_merge_base_worktree_mode_isolates_upstream_bumps_and_includes_dirty_fix
   assert tip_commit.changed_files == ["step2.rs"]
 
 
-def test_resolve_base_rejects_flag_injection_degenerate_ranges_and_unknown_revs(tmp_path: Path) -> None:
+def test_resolve_base_rejects_flag_injection_degenerate_ranges_and_unknown_revs(
+  tmp_path: Path,
+) -> None:
   repo = init_git_repo(tmp_path)
   (repo / "seed.txt").write_text("ok\n", encoding="utf-8")
   git_commit_all(repo, "seed")
 
-  for invalid in ("", "--output=evil", "HEAD~99", "..", "...", "..HEAD", "HEAD..", "HEAD..HEAD..HEAD"):
+  for invalid in (
+    "",
+    "--output=evil",
+    "HEAD~99",
+    "..",
+    "...",
+    "..HEAD",
+    "HEAD..",
+    "HEAD..HEAD..HEAD",
+  ):
     with pytest.raises(ValueError):
       resolve_base(repo, invalid)

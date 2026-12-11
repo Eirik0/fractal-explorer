@@ -9,7 +9,10 @@ import * as Strategy from "./src/strategy.types.ts";
 
 const DIST_DIR_URL = new URL("../target/ui-dist/", import.meta.url);
 const ASSETS_DIR_URL = new URL("../target/ui-dist/assets/", import.meta.url);
-const GOLDEN_CLIENT_MESSAGES_URL = new URL("../crates/fractal_state/src/client-messages.golden.json", import.meta.url);
+const GOLDEN_CLIENT_MESSAGES_URL = new URL(
+  "../crates/fractal_state/src/client-messages.golden.json",
+  import.meta.url,
+);
 
 type Listener = (event: unknown) => void;
 
@@ -180,7 +183,11 @@ class FakeWorker {
   public readonly postedMessages: WorkerMessage[] = [];
   private readonly listeners = new Map<string, WorkerListenerEntry[]>();
 
-  public addEventListener(type: string, listener: Listener, options?: { readonly once?: boolean }): void {
+  public addEventListener(
+    type: string,
+    listener: Listener,
+    options?: { readonly once?: boolean },
+  ): void {
     const list = this.listeners.get(type) ?? [];
     list.push({ listener, once: options?.once === true });
     this.listeners.set(type, list);
@@ -238,7 +245,9 @@ class FakeWebSocket {
 Object.defineProperty(FakeWebSocket, "OPEN", { value: WEB_SOCKET_OPEN });
 
 function findBuiltAssetUrl(prefix: string, extension: string): URL {
-  const matches = readdirSync(ASSETS_DIR_URL).filter(name => name.startsWith(prefix) && name.endsWith(extension));
+  const matches = readdirSync(ASSETS_DIR_URL).filter(
+    name => name.startsWith(prefix) && name.endsWith(extension),
+  );
   assert.equal(
     matches.length,
     1,
@@ -309,7 +318,10 @@ function buildMinimalDom(): {
   return { documentRoot, byId };
 }
 
-function withPatchedGlobals<T>(overrides: readonly (readonly [string, unknown])[], run: () => Promise<T>): Promise<T> {
+function withPatchedGlobals<T>(
+  overrides: readonly (readonly [string, unknown])[],
+  run: () => Promise<T>,
+): Promise<T> {
   const target = globalThis as Record<string, unknown>;
   const saved = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of overrides) {
@@ -449,8 +461,10 @@ void describe("Terser production bundle smoke tests", () => {
     const workers: FakeWorker[] = [];
     const fakeDocument = {
       createElement: (tag: string): FakeElement => new FakeElement(tag),
-      querySelector: (selector: string): FakeElement | undefined => documentRoot.querySelector(selector),
-      querySelectorAll: (selector: string): FakeElement[] => documentRoot.querySelectorAll(selector),
+      querySelector: (selector: string): FakeElement | undefined =>
+        documentRoot.querySelector(selector),
+      querySelectorAll: (selector: string): FakeElement[] =>
+        documentRoot.querySelectorAll(selector),
     };
 
     class CapturingWorker extends FakeWorker {

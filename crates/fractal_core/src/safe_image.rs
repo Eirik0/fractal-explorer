@@ -13,7 +13,8 @@ const _: () = {
   assert!((1_u32 << DIRTY_TILE_SHIFT) == DIRTY_TILE_SIZE);
 };
 
-/// A lock-free image buffer backed by `AtomicU32` pixels and a `64x64`-tile atomic dirty bitmask (`<= 1 KiB` up to 8K).
+/// A lock-free image buffer backed by `AtomicU32` pixels and a `64x64`-tile atomic dirty bitmask
+/// (`<= 1 KiB` up to 8K).
 #[derive(Debug)]
 pub struct SafeImage {
   buffer: Box<[AtomicU32]>,
@@ -30,9 +31,11 @@ impl SafeImage {
     let buffer = (0..buffer_size).map(|_| AtomicU32::new(0)).collect::<Vec<_>>().into_boxed_slice();
     let tiles_x = size.width.div_ceil(DIRTY_TILE_SIZE);
     let tiles_y = size.height.div_ceil(DIRTY_TILE_SIZE);
-    let tile_count = usize::try_from(u64::from(tiles_x) * u64::from(tiles_y)).expect("tile count fits in usize");
+    let tile_count =
+      usize::try_from(u64::from(tiles_x) * u64::from(tiles_y)).expect("tile count fits in usize");
     let dirty_words = tile_count.div_ceil(u64::BITS as usize);
-    let dirty_tiles = (0..dirty_words).map(|_| AtomicU64::new(0)).collect::<Vec<_>>().into_boxed_slice();
+    let dirty_tiles =
+      (0..dirty_words).map(|_| AtomicU64::new(0)).collect::<Vec<_>>().into_boxed_slice();
     Self { buffer, dirty_tiles, size, tiles_x, tiles_y }
   }
 
@@ -58,12 +61,15 @@ impl SafeImage {
     self.dirty_tiles.len() * size_of::<AtomicU64>()
   }
 
-  /// Marks every valid `64x64` tile dirty (e.g., to trigger a full refresh for a newly connected client).
+  /// Marks every valid `64x64` tile dirty (e.g., to trigger a full refresh for a newly connected
+  /// client).
   pub fn mark_all_dirty(&self) {
-    let tile_count = usize::try_from(u64::from(self.tiles_x) * u64::from(self.tiles_y)).expect("tile count fits in usize");
+    let tile_count = usize::try_from(u64::from(self.tiles_x) * u64::from(self.tiles_y))
+      .expect("tile count fits in usize");
     let full_words = tile_count / (u64::BITS as usize);
     let remainder = tile_count % (u64::BITS as usize);
-    // Use atomic RMW `fetch_or` rather than `store` so concurrent worker release sequences are preserved.
+    // Use atomic RMW `fetch_or` rather than `store` so concurrent worker release sequences are
+    // preserved.
     for word in &self.dirty_tiles[..full_words] {
       let _ = word.fetch_or(u64::MAX, Ordering::Release);
     }
@@ -72,7 +78,8 @@ impl SafeImage {
     }
   }
 
-  /// Atomically drains every dirty `64x64` tile and invokes `visit` with its clipped pixel rectangle.
+  /// Atomically drains every dirty `64x64` tile and invokes `visit` with its clipped pixel
+  /// rectangle.
   pub fn drain_dirty_tiles(&self, mut visit: impl FnMut(Rect<u32>)) {
     let tiles_x = self.tiles_x;
     for (word_idx, word) in self.dirty_tiles.iter().enumerate() {
@@ -84,7 +91,10 @@ impl SafeImage {
       while bits != 0 {
         let bit = bits.trailing_zeros() as usize;
         bits &= bits - 1;
-        #[expect(clippy::cast_possible_truncation, reason = "tile index fits in u32 for valid image dimensions")]
+        #[expect(
+          clippy::cast_possible_truncation,
+          reason = "tile index fits in u32 for valid image dimensions"
+        )]
         let tile_index = (base + bit) as u32;
         let tx = tile_index % tiles_x;
         let ty = tile_index / tiles_x;
@@ -99,7 +109,12 @@ impl SafeImage {
 
   pub fn as_view(self: &Arc<Self>) -> SafeImageView {
     let bounds = Rect::new(Point::new(0, 0), self.size);
-    SafeImageView { image: Arc::clone(self), start_offset: 0, stride: self.size.width as usize, bounds }
+    SafeImageView {
+      image: Arc::clone(self),
+      start_offset: 0,
+      stride: self.size.width as usize,
+      bounds,
+    }
   }
 
   #[inline]
@@ -109,9 +124,11 @@ impl SafeImage {
   }
 }
 
-/// Zero-allocation per-worker accumulator that coalesces `64x64` dirty-tile bits into one `Release` RMW per batch.
+/// Zero-allocation per-worker accumulator that coalesces `64x64` dirty-tile bits into one `Release`
+/// RMW per batch.
 ///
-/// Automatically flushes any remaining dirty bits on drop so early returns (`Cancel`, `Split`, `Yield`) never drop updates.
+/// Automatically flushes any remaining dirty bits on drop so early returns (`Cancel`, `Split`,
+/// `Yield`) never drop updates.
 #[derive(Debug)]
 pub struct DirtyTileBatch<'a> {
   image: &'a SafeImage,
@@ -134,7 +151,8 @@ impl<'a> DirtyTileBatch<'a> {
       return;
     }
     if current_mask != 0 {
-      let _ = self.image.dirty_tiles[self.word_index.get()].fetch_or(current_mask, Ordering::Release);
+      let _ =
+        self.image.dirty_tiles[self.word_index.get()].fetch_or(current_mask, Ordering::Release);
     }
     self.word_index.set(word_idx);
     self.mask.set(bit);
@@ -162,7 +180,8 @@ impl<'a> DirtyTileBatch<'a> {
   pub fn flush(&self) {
     let current_mask = self.mask.replace(0);
     if current_mask != 0 {
-      let _ = self.image.dirty_tiles[self.word_index.get()].fetch_or(current_mask, Ordering::Release);
+      let _ =
+        self.image.dirty_tiles[self.word_index.get()].fetch_or(current_mask, Ordering::Release);
     }
   }
 }
@@ -175,7 +194,8 @@ impl Drop for DirtyTileBatch<'_> {
 
 /// A view into a rectangular sub-region of a `SafeImage`.
 ///
-/// Designed to be split into strictly disjoint sub-views so multiple worker threads can write in parallel without locks.
+/// Designed to be split into strictly disjoint sub-views so multiple worker threads can write in
+/// parallel without locks.
 #[derive(Clone, Debug)]
 pub struct SafeImageView {
   image: Arc<SafeImage>,
@@ -194,20 +214,31 @@ impl SafeImageView {
     DirtyTileBatch::new(&self.image)
   }
 
-  /// Writes a single pixel and records its `64x64` tile into `batch` without executing a per-pixel atomic RMW.
+  /// Writes a single pixel and records its `64x64` tile into `batch` without executing a per-pixel
+  /// atomic RMW.
   #[inline]
   pub fn set_pixel(&self, point: Point<u32>, color: Rgb, batch: &DirtyTileBatch<'_>) {
-    debug_assert!(ptr::eq(Arc::as_ptr(&self.image), batch.image), "dirty batch must belong to the same SafeImage");
-    debug_assert!(point.x < self.bounds.size.width && point.y < self.bounds.size.height, "pixel out of view bounds");
+    debug_assert!(
+      ptr::eq(Arc::as_ptr(&self.image), batch.image),
+      "dirty batch must belong to the same SafeImage"
+    );
+    debug_assert!(
+      point.x < self.bounds.size.width && point.y < self.bounds.size.height,
+      "pixel out of view bounds"
+    );
     let index = self.start_offset + (point.y as usize) * self.stride + (point.x as usize);
     self.image.buffer[index].store(color.to_u32(), Ordering::Relaxed);
     batch.record_pixel(self.bounds.origin.x + point.x, self.bounds.origin.y + point.y);
   }
 
-  /// Fills a clipped rectangular region (in view-local coordinates) and records its `64x64` tiles into `batch`.
+  /// Fills a clipped rectangular region (in view-local coordinates) and records its `64x64` tiles
+  /// into `batch`.
   #[inline]
   pub fn fill_rect(&self, rect: Rect<u32>, color: Rgb, batch: &DirtyTileBatch<'_>) {
-    debug_assert!(ptr::eq(Arc::as_ptr(&self.image), batch.image), "dirty batch must belong to the same SafeImage");
+    debug_assert!(
+      ptr::eq(Arc::as_ptr(&self.image), batch.image),
+      "dirty batch must belong to the same SafeImage"
+    );
     let Rect { origin: Point { x, y }, size: Size { width, height } } = rect;
 
     let clipped_width = width.min(self.bounds.size.width.saturating_sub(x));
@@ -293,7 +324,8 @@ impl SafeImageView {
 
   fn into_sub_image(self, rect: Rect<u32>) -> Self {
     let offset = (rect.origin.y as usize) * self.stride + (rect.origin.x as usize);
-    let origin = Point::new(self.bounds.origin.x + rect.origin.x, self.bounds.origin.y + rect.origin.y);
+    let origin =
+      Point::new(self.bounds.origin.x + rect.origin.x, self.bounds.origin.y + rect.origin.y);
     Self {
       image: self.image,
       start_offset: self.start_offset + offset,
@@ -430,8 +462,11 @@ mod tests {
         let image = Arc::new(SafeImage::new(size));
         let mut views = vec![image.as_view()];
         while views.len() < target_tiles {
-          let (index, _) =
-            views.iter().enumerate().max_by_key(|(_, view)| view.bounds().size.area()).expect("non-empty views");
+          let (index, _) = views
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, view)| view.bounds().size.area())
+            .expect("non-empty views");
           if views[index].bounds().size.area() <= 1 {
             break;
           }
@@ -446,7 +481,8 @@ mod tests {
 
         for (tile_index, view) in views.iter().enumerate() {
           let batch = view.dirty_batch();
-          let marker = Rgb::new(u8::try_from(tile_index + 1).expect("tile marker fits in u8"), 0, 0);
+          let marker =
+            Rgb::new(u8::try_from(tile_index + 1).expect("tile marker fits in u8"), 0, 0);
           for y in 0..view.bounds().size.height {
             for x in 0..view.bounds().size.width {
               let global_index = view.start_offset + (y as usize) * view.stride + (x as usize);
@@ -529,7 +565,8 @@ mod tests {
 
     {
       let batch = view.dirty_batch();
-      // Tile (0, 0) and tile (1, 0) both live in dirty word 0; buffered locally until word switch or flush.
+      // Tile (0, 0) and tile (1, 0) both live in dirty word 0; buffered locally until word switch
+      // or flush.
       view.set_pixel(Point::new(1, 0), RED, &batch);
       view.set_pixel(Point::new(70, 0), GREEN, &batch);
 
@@ -537,10 +574,17 @@ mod tests {
       image.drain_dirty_tiles(|tile| drained.push(tile));
       assert_eq!(drained, []);
 
-      // Tile (64, 0) lives in dirty word 1, flushing word 0 immediately while buffering word 1 until drop.
+      // Tile (64, 0) lives in dirty word 1, flushing word 0 immediately while buffering word 1
+      // until drop.
       view.set_pixel(Point::new(4_159, 0), BLUE, &batch);
       image.drain_dirty_tiles(|tile| drained.push(tile));
-      assert_eq!(drained, vec![Rect::new(Point::new(0, 0), Size::new(64, 1)), Rect::new(Point::new(64, 0), Size::new(64, 1))]);
+      assert_eq!(
+        drained,
+        vec![
+          Rect::new(Point::new(0, 0), Size::new(64, 1)),
+          Rect::new(Point::new(64, 0), Size::new(64, 1))
+        ]
+      );
     }
 
     let mut after_drop = Vec::new();
@@ -558,7 +602,10 @@ mod tests {
     image.drain_dirty_tiles(|tile| after_rect_drop.push(tile));
     assert_eq!(
       after_rect_drop,
-      vec![Rect::new(Point::new(0, 0), Size::new(64, 1)), Rect::new(Point::new(64, 0), Size::new(64, 1))]
+      vec![
+        Rect::new(Point::new(0, 0), Size::new(64, 1)),
+        Rect::new(Point::new(64, 0), Size::new(64, 1))
+      ]
     );
   }
 
@@ -569,7 +616,9 @@ mod tests {
     let (left, right) = image.as_view().split_vertically();
     let left_width = left.bounds().size.width;
     let expected_pixels: Vec<u32> = (0..size.height)
-      .flat_map(|_| (0..size.width).map(move |x| if x < left_width { RED.to_u32() } else { BLUE.to_u32() }))
+      .flat_map(|_| {
+        (0..size.width).map(move |x| if x < left_width { RED.to_u32() } else { BLUE.to_u32() })
+      })
       .collect();
 
     let writer_a = std::thread::spawn(move || {
@@ -584,7 +633,11 @@ mod tests {
     let writer_b = std::thread::spawn(move || {
       let batch = right.dirty_batch();
       for y in (0..right.bounds().size.height).step_by(2) {
-        right.fill_rect(Rect::new(Point::new(0, y), Size::new(right.bounds().size.width, 2)), BLUE, &batch);
+        right.fill_rect(
+          Rect::new(Point::new(0, y), Size::new(right.bounds().size.width, 2)),
+          BLUE,
+          &batch,
+        );
       }
     });
     let refresh_image = Arc::clone(&image);

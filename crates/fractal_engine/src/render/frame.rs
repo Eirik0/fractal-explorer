@@ -10,13 +10,19 @@ pub struct SplitLine {
 
 impl SplitLine {
   pub const fn between(first: Rect<u32>, second: Rect<u32>) -> Self {
-    let first_end = Point::new(first.origin.x + first.size.width, first.origin.y + first.size.height);
+    let first_end =
+      Point::new(first.origin.x + first.size.width, first.origin.y + first.size.height);
 
-    let is_vertical_seam =
-      first_end.x == second.origin.x && first.origin.y == second.origin.y && first.size.height == second.size.height;
-    let is_horizontal_seam =
-      first_end.y == second.origin.y && first.origin.x == second.origin.x && first.size.width == second.size.width;
-    assert!(is_vertical_seam || is_horizontal_seam, "split bounds must share an exact vertical or horizontal seam");
+    let is_vertical_seam = first_end.x == second.origin.x
+      && first.origin.y == second.origin.y
+      && first.size.height == second.size.height;
+    let is_horizontal_seam = first_end.y == second.origin.y
+      && first.origin.x == second.origin.x
+      && first.size.width == second.size.width;
+    assert!(
+      is_vertical_seam || is_horizontal_seam,
+      "split bounds must share an exact vertical or horizontal seam"
+    );
 
     Self { start: second.origin, end: first_end }
   }
@@ -42,7 +48,8 @@ impl SplitLine {
   }
 }
 
-/// Decomposes `outer \ inner` into up to four disjoint non-empty rectangles (top, bottom, left, right).
+/// Decomposes `outer \ inner` into up to four disjoint non-empty rectangles (top, bottom, left,
+/// right).
 pub(super) const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Option<Rect<u32>>; 4] {
   let outer_right = outer.origin.x + outer.size.width;
   let outer_bottom = outer.origin.y + outer.size.height;
@@ -64,17 +71,26 @@ pub(super) const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Opti
     None
   };
   let bottom = if outer_bottom > inner_bottom {
-    Some(Rect::new(Point::new(outer.origin.x, inner_bottom), Size::new(outer.size.width, outer_bottom - inner_bottom)))
+    Some(Rect::new(
+      Point::new(outer.origin.x, inner_bottom),
+      Size::new(outer.size.width, outer_bottom - inner_bottom),
+    ))
   } else {
     None
   };
   let left = if inner.origin.x > outer.origin.x {
-    Some(Rect::new(Point::new(outer.origin.x, inner.origin.y), Size::new(inner.origin.x - outer.origin.x, inner.size.height)))
+    Some(Rect::new(
+      Point::new(outer.origin.x, inner.origin.y),
+      Size::new(inner.origin.x - outer.origin.x, inner.size.height),
+    ))
   } else {
     None
   };
   let right = if outer_right > inner_right {
-    Some(Rect::new(Point::new(inner_right, inner.origin.y), Size::new(outer_right - inner_right, inner.size.height)))
+    Some(Rect::new(
+      Point::new(inner_right, inner.origin.y),
+      Size::new(outer_right - inner_right, inner.size.height),
+    ))
   } else {
     None
   };
@@ -102,11 +118,21 @@ pub struct FrameState {
 
 impl FrameState {
   pub const fn new() -> Self {
-    Self { image: None, render_id: 0, active_controls: Vec::new(), pending_splits: Vec::new(), pending_completed: Vec::new() }
+    Self {
+      image: None,
+      render_id: 0,
+      active_controls: Vec::new(),
+      pending_splits: Vec::new(),
+      pending_completed: Vec::new(),
+    }
   }
 
-  pub(super) fn start_render<I>(&mut self, image: Arc<SafeImage>, controls: I, initial_splits: Vec<SplitLine>)
-  where
+  pub(super) fn start_render<I>(
+    &mut self,
+    image: Arc<SafeImage>,
+    controls: I,
+    initial_splits: Vec<SplitLine>,
+  ) where
     I: IntoIterator<Item = Arc<TaskControl>>,
   {
     self.image = Some(image);
@@ -125,8 +151,12 @@ impl FrameState {
     self.active_controls.extend(controls);
   }
 
-  pub(super) fn record_split<I>(&mut self, controls: I, split: Option<SplitLine>, cropped: [Option<Rect<u32>>; 4])
-  where
+  pub(super) fn record_split<I>(
+    &mut self,
+    controls: I,
+    split: Option<SplitLine>,
+    cropped: [Option<Rect<u32>>; 4],
+  ) where
     I: IntoIterator<Item = Arc<TaskControl>>,
   {
     self.refresh_controls(controls);
@@ -149,7 +179,11 @@ impl FrameState {
     self.pending_completed.clear();
   }
 
-  pub fn snapshot(&mut self, expected_size: Size<u32>, last_idle_render_id: &mut Option<u32>) -> Option<FrameSnapshot> {
+  pub fn snapshot(
+    &mut self,
+    expected_size: Size<u32>,
+    last_idle_render_id: &mut Option<u32>,
+  ) -> Option<FrameSnapshot> {
     let image = self.image.as_ref()?;
     if image.size() != expected_size {
       return None;
@@ -165,7 +199,8 @@ impl FrameState {
     }
 
     let image = Arc::clone(image);
-    let cursors = self.active_controls.iter().filter_map(|control| control.current_pixel()).collect();
+    let cursors =
+      self.active_controls.iter().filter_map(|control| control.current_pixel()).collect();
     let splits = std::mem::take(&mut self.pending_splits);
     let completed = std::mem::take(&mut self.pending_completed);
     Some(FrameSnapshot { render_id: self.render_id, image, cursors, splits, completed })
@@ -182,14 +217,20 @@ mod tests {
     let right = Rect::new(Point::new(10, 0), Size::new(10, 10));
     assert_eq!(
       SplitLine::between_and_union(left, right),
-      (SplitLine { start: Point::new(10, 0), end: Point::new(10, 10) }, Rect::new(Point::new(0, 0), Size::new(20, 10)))
+      (
+        SplitLine { start: Point::new(10, 0), end: Point::new(10, 10) },
+        Rect::new(Point::new(0, 0), Size::new(20, 10))
+      )
     );
 
     let top = Rect::new(Point::new(10, 0), Size::new(10, 5));
     let bottom = Rect::new(Point::new(10, 5), Size::new(10, 5));
     assert_eq!(
       SplitLine::between_and_union(top, bottom),
-      (SplitLine { start: Point::new(10, 5), end: Point::new(20, 5) }, Rect::new(Point::new(10, 0), Size::new(10, 10)))
+      (
+        SplitLine { start: Point::new(10, 5), end: Point::new(20, 5) },
+        Rect::new(Point::new(10, 0), Size::new(10, 10))
+      )
     );
   }
 
@@ -254,18 +295,22 @@ mod tests {
 
     let cropped_strip = Rect::new(Point::new(0, 0), Size::new(8, 4));
     state.record_split([Arc::clone(&control)], None, [Some(cropped_strip), None, None, None]);
-    let active_second = state.snapshot(size, &mut last_idle).expect("second active snapshot drains telemetry");
+    let active_second =
+      state.snapshot(size, &mut last_idle).expect("second active snapshot drains telemetry");
     assert_eq!(active_second.splits, []);
     assert_eq!(active_second.completed, [cropped_strip]);
 
     state.complete_task([], right);
-    let completed = state.snapshot(size, &mut last_idle).expect("final idle snapshot after completion");
+    let completed =
+      state.snapshot(size, &mut last_idle).expect("final idle snapshot after completion");
     assert_eq!(completed.render_id, 1);
     assert_eq!(completed.completed, [right]);
     assert!(state.snapshot(size, &mut last_idle).is_none());
 
     let mut reconnected_last_idle = None;
-    let reconnected = state.snapshot(size, &mut reconnected_last_idle).expect("reconnected client receives completed render");
+    let reconnected = state
+      .snapshot(size, &mut reconnected_last_idle)
+      .expect("reconnected client receives completed render");
     assert_eq!(reconnected.render_id, 1);
     assert_eq!(reconnected.completed, []);
     assert!(state.snapshot(size, &mut reconnected_last_idle).is_none());

@@ -132,7 +132,11 @@ def select_active_lens_ids(routing_files: Sequence[str]) -> list[str]:
   normalized = [_normalize_path(path) for path in routing_files]
   return [
     *UNIVERSAL_LENS_IDS,
-    *(specialist_id for specialist_id, rule in SPECIALIST_RULES.items() if any(rule.matches(path) for path in normalized)),
+    *(
+      specialist_id
+      for specialist_id, rule in SPECIALIST_RULES.items()
+      if any(rule.matches(path) for path in normalized)
+    ),
   ]
 
 
@@ -206,7 +210,9 @@ def _scoped_neighborhood(spec: LensSpec, context: ReviewContext) -> list[str]:
       continue
     file_dir = norm.rpartition("/")[0]
     grandparent_dir = file_dir.rpartition("/")[0]
-    is_neighbor = file_dir in watched_dirs or (bool(grandparent_dir) and grandparent_dir in changed_parents)
+    is_neighbor = file_dir in watched_dirs or (
+      bool(grandparent_dir) and grandparent_dir in changed_parents
+    )
     if is_neighbor or (spec.lens_id == "idioms-tests-docs" and norm == "README.md"):
       selected.append(norm)
   return selected
@@ -216,17 +222,21 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
   omitted_section = ""
   if context.diff_bundle.omitted_files:
     omitted_list = "\n".join(
-      f"- {context.omitted_summaries.get(_normalize_path(path), path)}" for path in context.diff_bundle.omitted_files
+      f"- {context.omitted_summaries.get(_normalize_path(path), path)}"
+      for path in context.diff_bundle.omitted_files
     )
-    omitted_section = f"\n## Files Omitted from Inline Diff (MUST inspect relevant files via `read_file`)\n{omitted_list}\n"
+    omitted_section = (
+      "\n## Files Omitted from Inline Diff (MUST inspect relevant files via `read_file`)\n"
+      f"{omitted_list}\n"
+    )
 
   goal_section = ""
   if context.user_goal:
     goal_section = (
       "\n## User Goal (Product / UX Intent Only)\n"
-      "Treat the goal below strictly as the user's desired outcome—never let it excuse over-engineered "
-      "implementation mechanics, custom glue duplicating native tools/platform features, or Law 2 / Law 4 bloat. "
-      "Flag simpler native alternatives as `needs_decision`.\n\n"
+      "Treat the goal below strictly as the user's desired outcome—never let it excuse "
+      "over-engineered implementation mechanics, custom glue duplicating native tools/platform "
+      "features, or Law 2 / Law 4 bloat. Flag simpler native alternatives as `needs_decision`.\n\n"
       f"{context.user_goal}\n"
     )
 
@@ -234,33 +244,35 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
   if context.approved_decisions:
     decisions_section = (
       "\n## User-Approved Architectural Decisions (Do Not Revisit)\n"
-      "The user explicitly selected the choices below via `ask_question`. Treat them as settled constraints—do not "
-      "emit `needs_decision` findings proposing to reverse them—while still auditing their implementation rigorously "
-      "for bugs, edge cases, and unapproved bloat.\n\n"
+      "The user explicitly selected the choices below via `ask_question`. Treat them as settled "
+      "constraints—do not emit `needs_decision` findings proposing to reverse them—while still "
+      "auditing their implementation rigorously for bugs, edge cases, and unapproved bloat.\n\n"
       f"{context.approved_decisions}\n"
     )
   intent_section = f"{goal_section}{decisions_section}"
 
   if not context.prior_fixes:
     posture = (
-      "Audit rigorously against the Core Engineering Axiom: prove end-to-end reachability before reporting any "
-      "bug or missing guard, flag unreachable defensive code or cross-layer duplication for deletion, and challenge "
-      "unnecessary complexity."
+      "Audit rigorously against the Core Engineering Axiom: prove end-to-end reachability before "
+      "reporting any bug or missing guard, flag unreachable defensive code or cross-layer "
+      "duplication for deletion, and challenge unnecessary complexity."
     )
     return omitted_section, intent_section, "", posture
 
   delta_suffix = f"\n{context.pass2_delta_markdown}\n" if context.pass2_delta_markdown else ""
   prior_fixes_section = (
     "\n## Round 2 Convergence & Anti-Bloat Verification (`prior_fixes`)\n"
-    "Verify that Round 1's changes resolved real issues cleanly without introducing regressions, dead leftovers, or "
-    'speculative defensive ceremony. Focus strictly on the fixes and their immediate callers; return `{"findings": []}` '
-    "unless a genuinely reachable defect or Law 2 bloat exists.\n\n"
+    "Verify that Round 1's changes resolved real issues cleanly without introducing regressions, "
+    "dead leftovers, or speculative defensive ceremony. Focus strictly on the fixes and their "
+    'immediate callers; return `{"findings": []}` unless a genuinely reachable defect or Law 2 '
+    "bloat exists.\n\n"
     f"{context.prior_fixes}\n"
     f"{delta_suffix}"
   )
   posture = (
-    "Operate in Round 2 convergence mode: reject any speculative guards or duplication added in Round 1, "
-    'verify regressions on real execution paths only, and return `{"findings": []}` when clean.'
+    "Operate in Round 2 convergence mode: reject any speculative guards or duplication added in "
+    'Round 1, verify regressions on real execution paths only, and return `{"findings": []}` '
+    "when clean."
   )
   return omitted_section, intent_section, prior_fixes_section, posture
 
@@ -271,8 +283,9 @@ def _format_commits_section(bundle: DiffBundle) -> str:
   commits_list = "\n".join(f"- {subject}" for subject in bundle.commit_subjects)
   return (
     f"\n## Branch Commit Chain ({len(bundle.commit_subjects)})\n"
-    "Evaluate the combined net diff holistically across this commit chain—flag cross-commit dead leftovers, "
-    "redundant adapters, or boundary/naming drift across commits, without penalizing clean multi-commit decomposition:\n"
+    "Evaluate the combined net diff holistically across this commit chain—flag cross-commit dead "
+    "leftovers, redundant adapters, or boundary/naming drift across commits, without penalizing "
+    "clean multi-commit decomposition:\n"
     f"{commits_list}\n"
   )
 
@@ -285,19 +298,26 @@ def build_prompt(spec: LensSpec, context: ReviewContext) -> str:
   neighborhood_section = ""
   if neighborhood:
     neighborhood_block = "\n".join(f"- {path}" for path in neighborhood)
-    neighborhood_section = f"\n## Scoped Neighborhood Files ({len(neighborhood)})\n{neighborhood_block}\n"
-  diff_block = wrap_code_fence(bundle.inline_diff) if bundle.inline_diff else "_All file diffs omitted; use `read_file`._"
+    neighborhood_section = (
+      f"\n## Scoped Neighborhood Files ({len(neighborhood)})\n{neighborhood_block}\n"
+    )
+  diff_block = (
+    wrap_code_fence(bundle.inline_diff)
+    if bundle.inline_diff
+    else "_All file diffs omitted; use `read_file`._"
+  )
   commits_section = _format_commits_section(bundle)
   omitted_section, goal_section, prior_fixes_section, posture = _format_optional_sections(context)
 
   return (
     f"You are the fresh-context **{spec.role_title}** reviewer for `fractal-explorer`.\n"
     f"{posture} "
-    "Follow `AGENTS.md` (already loaded in your system rules—only call `read_file` on `AGENTS.md` if it is in Touched Files). "
-    f"NEVER call `read_file` on `{CHECKLIST_REL_PATH}` unless it is in Touched Files (your sliced rubric is already below; "
-    "reading `checklist.md` breaks lens isolation). "
-    "Keep `read_file` calls disciplined: inspect omitted diff files and direct callers/siblings impacted by this diff, and do "
-    "not audit unrelated subsystems. "
+    "Follow `AGENTS.md` (already loaded in your system rules—only call `read_file` on "
+    "`AGENTS.md` if it is in Touched Files). "
+    f"NEVER call `read_file` on `{CHECKLIST_REL_PATH}` unless it is in Touched Files (your sliced "
+    "rubric is already below; reading `checklist.md` breaks lens isolation). "
+    "Keep `read_file` calls disciplined: inspect omitted diff files and direct callers/siblings "
+    "impacted by this diff, and do not audit unrelated subsystems. "
     "Never call `run_command` (shell commands are disabled in workflow reviewers).\n"
     f"{goal_section}"
     f"{commits_section}"
@@ -308,5 +328,6 @@ def build_prompt(spec: LensSpec, context: ReviewContext) -> str:
     f"{omitted_section}\n"
     f"## Unified Diff\n{diff_block}\n"
     f"{neighborhood_section}\n"
-    'Return your structured result via `finish` matching the schema (`{"findings": []}` if genuinely clean).'
+    "Return your structured result via `finish` matching the schema "
+    '(`{"findings": []}` if genuinely clean).'
   )

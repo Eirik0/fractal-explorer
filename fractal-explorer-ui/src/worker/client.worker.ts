@@ -34,7 +34,11 @@ class FractalClient {
       }
       case Message.INDICATOR_SETTINGS: {
         assert(this.state_, "INDICATOR_SETTINGS called before initialization");
-        this.state_.overlay_.setIndicators_(message.renderIndicator, message.splitIndicator, message.completionIndicator);
+        this.state_.overlay_.setIndicators_(
+          message.renderIndicator,
+          message.splitIndicator,
+          message.completionIndicator,
+        );
         this.scheduleFrame_();
         break;
       }
@@ -64,7 +68,11 @@ class FractalClient {
     }
     assert(this.state_, "handleSocketMessage_ called before initialization");
     const frame = decodeFrame(event.data as ArrayBuffer);
-    if (frame.width_ !== this.state_.fractalCanvas_.width || frame.height_ !== this.state_.fractalCanvas_.height) return;
+    if (
+      frame.width_ !== this.state_.fractalCanvas_.width
+      || frame.height_ !== this.state_.fractalCanvas_.height
+    )
+      return;
 
     this.state_.buffer_.set(frame.pixels_);
     this.fractalDirty_ = true;
@@ -78,7 +86,11 @@ class FractalClient {
     this.scheduleFrame_();
   };
 
-  private init_(fractalCanvas: OffscreenCanvas, overlayCanvas: OffscreenCanvas, pixelRatio: number): void {
+  private init_(
+    fractalCanvas: OffscreenCanvas,
+    overlayCanvas: OffscreenCanvas,
+    pixelRatio: number,
+  ): void {
     const fractalContext = fractalCanvas.getContext("2d");
     assert(fractalContext, "Failed to get fractal Offscreen 2D context");
     const overlay = new OverlayRenderer(overlayCanvas, pixelRatio);
@@ -129,7 +141,8 @@ class FractalClient {
 
   private updateFractalSize_(width: number, height: number): void {
     assert(this.state_, "updateFractalSize_ called before initialization");
-    if (this.state_.fractalCanvas_.width === width && this.state_.fractalCanvas_.height === height) return;
+    if (this.state_.fractalCanvas_.width === width && this.state_.fractalCanvas_.height === height)
+      return;
     this.state_.fractalCanvas_.width = width;
     this.state_.fractalCanvas_.height = height;
     this.state_.imageData_ = this.state_.fractalContext_.createImageData(width, height);

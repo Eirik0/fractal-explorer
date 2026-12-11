@@ -1,4 +1,4 @@
-"""Tests for end-to-end async run_review orchestration, dual-mode Macro/Arbiter stages, and Pass-2 delta checks."""
+"""Tests for async run_review orchestration, dual-mode Macro/Arbiter stages, and Pass-2 deltas."""
 
 import asyncio
 import io
@@ -81,14 +81,20 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
 
   run_git_cmd(repo, "switch", "-c", "update-ci-and-ui")
   (repo / "Cargo.lock").write_text("v2\n", encoding="utf-8")
-  lock_report, lock_calls = _run_mock_review(repo, {"base": "HEAD", "user_goal": "Lockfile update"}, monkeypatch)
+  lock_report, lock_calls = _run_mock_review(
+    repo, {"base": "HEAD", "user_goal": "Lockfile update"}, monkeypatch
+  )
   assert lock_report["status"] == "clean"
   assert lock_report["active_lenses"] == []
   assert lock_calls == []
 
-  (repo / "justfile").write_text("check:\n  cargo nextest run --locked --workspace\n", encoding="utf-8")
+  (repo / "justfile").write_text(
+    "check:\n  cargo nextest run --locked --workspace\n", encoding="utf-8"
+  )
   git_commit_all(repo, "Update justfile")
-  single_report, single_calls = _run_mock_review(repo, {"base": "main...", "user_goal": "Single commit check"}, monkeypatch)
+  single_report, single_calls = _run_mock_review(
+    repo, {"base": "main...", "user_goal": "Single commit check"}, monkeypatch
+  )
   assert single_report["active_lenses"] == [
     "simplification-architecture",
     "idioms-tests-docs",
@@ -119,17 +125,23 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
 
   core_dir = repo / "crates" / "fractal_core" / "src"
   core_dir.mkdir(parents=True)
-  (core_dir / "cartesian_space.rs").write_text("pub fn image_size() -> u32 { 1 }\n", encoding="utf-8")
+  (core_dir / "cartesian_space.rs").write_text(
+    "pub fn image_size() -> u32 { 1 }\n", encoding="utf-8"
+  )
   r2_report, r2_calls = _run_mock_review(
     repo,
     {
       "base": "main...",
       "user_goal": "CI and UI update",
       "prior_fixes": "Adjusted CSS margin.",
-      "focus_files": "fractal-explorer-ui/src/style.css, crates/fractal_core/src/cartesian_space.rs",
+      "focus_files": (
+        "fractal-explorer-ui/src/style.css, crates/fractal_core/src/cartesian_space.rs"
+      ),
     },
     monkeypatch,
-    trajectory_steps=[{"output": f"Logs:\n- Base=HEAD@{{1}}\nOutput:\n{json.dumps(report)}\nFooter: done"}],
+    trajectory_steps=[
+      {"output": f"Logs:\n- Base=HEAD@{{1}}\nOutput:\n{json.dumps(report)}\nFooter: done"}
+    ],
   )
   assert r2_report["macro_active"] is False
   assert len(r2_calls) == 4
@@ -152,7 +164,9 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
   run_git_cmd(repo, "switch", "-c", "feature-step")
   (core_dir / "space.rs").write_text("pub struct Space;\npub fn transform() {}\n", encoding="utf-8")
 
-  step_report, _ = _run_mock_review(repo, {"base": "HEAD", "model": "flash", "user_goal": "Step check"}, monkeypatch)
+  step_report, _ = _run_mock_review(
+    repo, {"base": "HEAD", "model": "flash", "user_goal": "Step check"}, monkeypatch
+  )
   assert step_report["macro_active"] is False
   assert step_report["arbiter_ran"] is False
   assert MACRO_LENS_ID not in cast("list[str]", step_report["active_lenses"])
@@ -190,7 +204,10 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
             "invariant_or_reachability": "Viewport update",
             "why": "API trade-off",
             "specimen": "pub fn transform() {}",
-            "tradeoffs": "Space pros: pure math; cons: extra arg. Coordinator pros: fewer args; cons: mixes state.",
+            "tradeoffs": (
+              "Space pros: pure math; cons: extra arg. "
+              "Coordinator pros: fewer args; cons: mixes state."
+            ),
             "recommendation": "(Recommended) Keep transform on Space.",
             "alternatives": ["Move transform into coordinator"],
             "promote_to": "none",
@@ -202,7 +219,12 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
 
   step_dec_report, step_dec_calls = _run_mock_review(
     repo,
-    {"base": "HEAD", "model": "flash", "macro_model": "pro", "user_goal": "Step check with decision"},
+    {
+      "base": "HEAD",
+      "model": "flash",
+      "macro_model": "pro",
+      "user_goal": "Step check with decision",
+    },
     monkeypatch,
     responder=step_decision_responder,
   )
@@ -214,7 +236,11 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
 
   r2_clean_report, _ = _run_mock_review(
     repo,
-    {"base": "HEAD", "prior_fixes": "Resolved transform ownership.", "user_goal": "Pass 2 convergence"},
+    {
+      "base": "HEAD",
+      "prior_fixes": "Resolved transform ownership.",
+      "user_goal": "Pass 2 convergence",
+    },
     monkeypatch,
     trajectory_steps=[{"output": json.dumps(step_dec_report)}],
   )

@@ -10,7 +10,8 @@ use super::context::{StepOutcome, TaskContext};
 use super::grid::{GridState, count_grid_remaining_samples, split_active_grid};
 use super::sampler::PassSampler;
 
-const CLOCKWISE_OFFSETS: [(i32, i32); 8] = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)];
+const CLOCKWISE_OFFSETS: [(i32, i32); 8] =
+  [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FloodFillOrder {
@@ -28,8 +29,11 @@ struct FloodFillState {
 impl FloodFillState {
   fn new(grid_size: Size<u32>, order: FloodFillOrder) -> Self {
     let perimeter_capacity = (grid_size.width as usize + grid_size.height as usize) * 2;
-    let mut state =
-      Self { order, cells: PackedCellGrid::new(grid_size), frontier: VecDeque::with_capacity(perimeter_capacity) };
+    let mut state = Self {
+      order,
+      cells: PackedCellGrid::new(grid_size),
+      frontier: VecDeque::with_capacity(perimeter_capacity),
+    };
     state.enqueue_perimeter();
     state
   }
@@ -214,7 +218,8 @@ impl GridState for FloodFillState {
       .filter_map(|idx| {
         let px = idx % parent_width;
         let py = idx / parent_width;
-        (px >= ox && px < end_x && py >= oy && py < end_y).then(|| (py - oy) * sub_width + (px - ox))
+        (px >= ox && px < end_x && py >= oy && py < end_y)
+          .then(|| (py - oy) * sub_width + (px - ox))
       })
       .collect();
 
@@ -264,7 +269,12 @@ impl FloodFillWork {
   }
 
   pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
-    count_grid_remaining_samples(self.image.bounds().size, self.pass_index, passes, self.state.as_deref())
+    count_grid_remaining_samples(
+      self.image.bounds().size,
+      self.pass_index,
+      passes,
+      self.state.as_deref(),
+    )
   }
 
   pub fn run(mut self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
@@ -274,7 +284,8 @@ impl FloodFillWork {
 
     for (pass_index, pass) in passes.iter_from(self.pass_index) {
       let grid_size = pass.grid_size(size);
-      let mut state = self.state.take().map_or_else(|| FloodFillState::new(grid_size, order), |boxed| *boxed);
+      let mut state =
+        self.state.take().map_or_else(|| FloodFillState::new(grid_size, order), |boxed| *boxed);
       let sampler = PassSampler::new(ctx, &self.image, pass);
 
       while let Some(idx) = state.pop_next() {
@@ -291,7 +302,9 @@ impl FloodFillWork {
           Err(Interrupt::Yield) => {
             drop(sampler);
             state.restore_interrupted(idx);
-            return StepOutcome::Yield { work: Self { image: self.image, order, pass_index, state: Some(Box::new(state)) } };
+            return StepOutcome::Yield {
+              work: Self { image: self.image, order, pass_index, state: Some(Box::new(state)) },
+            };
           }
         }
       }
@@ -312,7 +325,12 @@ impl FloodFillWork {
     let ((first_image, first_state), second) = split_active_grid(image, pass_index, passes, state);
     (
       Self { image: first_image, order, pass_index, state: first_state },
-      second.map(|(second_image, second_state)| Self { image: second_image, order, pass_index, state: second_state }),
+      second.map(|(second_image, second_state)| Self {
+        image: second_image,
+        order,
+        pass_index,
+        state: second_state,
+      }),
     )
   }
 }
@@ -342,7 +360,8 @@ mod tests {
       dfs_state.mark_evaluated(idx, cell, is_escaped(cell));
     }
 
-    // Breadth-first starts clockwise at (0, 0) -> (1, 0), whereas depth-first pops (7, 6) from the right edge first.
+    // Breadth-first starts clockwise at (0, 0) -> (1, 0), whereas depth-first pops (7, 6) from the
+    // right edge first.
     assert_eq!(&bfs_visited[..3], &[Point::new(0, 0), Point::new(1, 0), Point::new(2, 0)]);
     assert_eq!(dfs_visited[0], Point::new(7, 6));
     assert_ne!(bfs_visited, dfs_visited);

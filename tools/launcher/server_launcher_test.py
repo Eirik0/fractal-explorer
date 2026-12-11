@@ -17,7 +17,9 @@ class _FakeProcess:
   stdout: io.StringIO
   _poll_fn: Callable[[], int | None]
 
-  def __init__(self, poll_values: list[int | None] | Callable[[], int | None], lines: list[str] | None = None) -> None:
+  def __init__(
+    self, poll_values: list[int | None] | Callable[[], int | None], lines: list[str] | None = None
+  ) -> None:
     self.stdout = io.StringIO("".join(lines or []))
     if callable(poll_values):
       self._poll_fn = poll_values
@@ -75,8 +77,12 @@ def test_launcher_rejects_occupied_foreign_port_before_spawning(
     started.append("spawned")
     return _make_proc([0])
 
-  srv = Server("rust", "http://127.0.0.1:3000", fake_start, ready_marker="Listening on http://127.0.0.1:3000/")
-  launcher = Launcher("http://127.0.0.1:5173/", [srv], open_browser=lambda url: (opened.append(url), True)[1])
+  srv = Server(
+    "rust", "http://127.0.0.1:3000", fake_start, ready_marker="Listening on http://127.0.0.1:3000/"
+  )
+  launcher = Launcher(
+    "http://127.0.0.1:5173/", [srv], open_browser=lambda url: (opened.append(url), True)[1]
+  )
 
   monkeypatch.setattr(ansi_enabler, "enable_on_win32", _no_win32_ansi)
   monkeypatch.setattr(server_launcher.socket, "create_connection", _open_conn)
@@ -90,11 +96,20 @@ def test_launcher_rejects_occupied_foreign_port_before_spawning(
   assert "already in use by another process" in caplog.text
 
 
-def test_launcher_ignores_foreign_listener_until_child_emits_ready_marker(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_launcher_ignores_foreign_listener_until_child_emits_ready_marker(
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
   proc = _make_proc([None, None, 1, 1], ["Error: address in use\n"])
   opened: list[str] = []
-  srv = Server("rust", "http://127.0.0.1:3000", lambda: proc, ready_marker="Listening on http://127.0.0.1:3000/")
-  launcher = Launcher("http://127.0.0.1:5173/", [srv], open_browser=lambda url: (opened.append(url), True)[1])
+  srv = Server(
+    "rust",
+    "http://127.0.0.1:3000",
+    lambda: proc,
+    ready_marker="Listening on http://127.0.0.1:3000/",
+  )
+  launcher = Launcher(
+    "http://127.0.0.1:5173/", [srv], open_browser=lambda url: (opened.append(url), True)[1]
+  )
 
   connect_calls = 0
 
@@ -116,14 +131,20 @@ def test_launcher_ignores_foreign_listener_until_child_emits_ready_marker(monkey
   assert connect_calls == 1
 
 
-def test_launcher_strips_ansi_for_ready_marker_and_normalizes_sigint_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_launcher_strips_ansi_for_ready_marker_and_normalizes_sigint_exit(
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
   opened: list[str] = []
   proc = _make_proc(
     lambda: -signal.SIGINT if opened else None,
     ["  Local:   http://127.0.0.1:\x1b[1m5173\x1b[22m/\n"],
   )
-  srv = Server("vite", "http://127.0.0.1:5173/", lambda: proc, ready_marker="http://127.0.0.1:5173/")
-  launcher = Launcher("http://127.0.0.1:5173/", [srv], open_browser=lambda url: (opened.append(url), True)[1])
+  srv = Server(
+    "vite", "http://127.0.0.1:5173/", lambda: proc, ready_marker="http://127.0.0.1:5173/"
+  )
+  launcher = Launcher(
+    "http://127.0.0.1:5173/", [srv], open_browser=lambda url: (opened.append(url), True)[1]
+  )
 
   attempts = 0
 
@@ -155,19 +176,46 @@ def test_launcher_handles_premature_exit_timeout_and_startup_failure(
   monkeypatch.setattr(server_launcher.socket, "create_connection", always_refused)
   monkeypatch.setattr(server_launcher.time, "sleep", _no_sleep)
 
-  zero_srv = Server("rust", "http://127.0.0.1:3000", lambda: _make_proc([0, 0]), ready_marker="ready")
+  zero_srv = Server(
+    "rust", "http://127.0.0.1:3000", lambda: _make_proc([0, 0]), ready_marker="ready"
+  )
   monkeypatch.setattr(server_launcher.processes.sys, "stdout", io.StringIO())
-  assert Launcher("http://127.0.0.1:3000", [zero_srv], open_browser=lambda _u: True).start_servers_and_launch_browser() == 1
+  assert (
+    Launcher(
+      "http://127.0.0.1:3000", [zero_srv], open_browser=lambda _u: True
+    ).start_servers_and_launch_browser()
+    == 1
+  )
 
   captured = io.StringIO()
   monkeypatch.setattr(server_launcher.processes.sys, "stdout", captured)
-  crash_srv = Server("rust", "http://127.0.0.1:3000", lambda: _make_proc([3, 3], ["panic: bind failed\n"]), ready_marker="ok")
-  assert Launcher("http://127.0.0.1:3000", [crash_srv], open_browser=lambda _u: True).start_servers_and_launch_browser() == 3
+  crash_srv = Server(
+    "rust",
+    "http://127.0.0.1:3000",
+    lambda: _make_proc([3, 3], ["panic: bind failed\n"]),
+    ready_marker="ok",
+  )
+  assert (
+    Launcher(
+      "http://127.0.0.1:3000", [crash_srv], open_browser=lambda _u: True
+    ).start_servers_and_launch_browser()
+    == 3
+  )
   assert "panic: bind failed" in captured.getvalue()
 
   ticks = iter([0.0, 1.0, 20.0])
   monkeypatch.setattr(server_launcher.time, "monotonic", lambda: next(ticks))
-  slow_srv = Server("rust", "http://127.0.0.1:3000", lambda: _make_proc([None, None, 0], ["booting...\n"]), ready_marker="ok")
+  slow_srv = Server(
+    "rust",
+    "http://127.0.0.1:3000",
+    lambda: _make_proc([None, None, 0], ["booting...\n"]),
+    ready_marker="ok",
+  )
   with caplog.at_level(logging.ERROR, logger=server_launcher.__name__):
-    assert Launcher("http://127.0.0.1:3000", [slow_srv], open_browser=lambda _u: True).start_servers_and_launch_browser() == 1
+    assert (
+      Launcher(
+        "http://127.0.0.1:3000", [slow_srv], open_browser=lambda _u: True
+      ).start_servers_and_launch_browser()
+      == 1
+    )
   assert "Timed out waiting for servers to become ready" in caplog.text

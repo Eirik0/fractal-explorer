@@ -23,7 +23,10 @@ impl ScanlineWork {
   pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     let size = self.image.bounds().size;
     PASSES[self.pass_index].samples_remaining(self.start, size)
-      + passes.iter_after(self.pass_index).map(|(_, p)| p.samples_remaining(Point::new(0, 0), size)).sum::<u64>()
+      + passes
+        .iter_after(self.pass_index)
+        .map(|(_, p)| p.samples_remaining(Point::new(0, 0), size))
+        .sum::<u64>()
   }
 
   pub fn run(self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
@@ -40,7 +43,9 @@ impl ScanlineWork {
             let (left, right) = Self::new(self.image, current_pixel, pass_index).split(passes);
             StepOutcome::Split { left, right }
           }
-          Interrupt::Yield => StepOutcome::Yield { work: Self::new(self.image, current_pixel, pass_index) },
+          Interrupt::Yield => {
+            StepOutcome::Yield { work: Self::new(self.image, current_pixel, pass_index) }
+          }
         };
       }
     }
@@ -100,8 +105,11 @@ impl ScanlineWork {
       return (self, None);
     }
 
-    let (left, right) =
-      if self.image.is_landscape() { self.split_vertically(passes) } else { self.split_horizontally(passes) };
+    let (left, right) = if self.image.is_landscape() {
+      self.split_vertically(passes)
+    } else {
+      self.split_horizontally(passes)
+    };
     (left, Some(right))
   }
 
@@ -113,13 +121,17 @@ impl ScanlineWork {
     let height = left.bounds().size.height;
 
     if x < width {
-      (Self::new(left, Point::new(x, y), pass_index), Self::new(right, Point::new(0, y), pass_index))
+      (
+        Self::new(left, Point::new(x, y), pass_index),
+        Self::new(right, Point::new(0, y), pass_index),
+      )
     } else {
       let next_y = y.saturating_add(step);
       let left_work = if next_y < height {
         Self::new(left, Point::new(0, next_y), pass_index)
       } else {
-        let next_pass = passes.next_pass(pass_index).expect("final pass trims completed prefix before splitting");
+        let next_pass =
+          passes.next_pass(pass_index).expect("final pass trims completed prefix before splitting");
         Self::new(left, Point::new(0, 0), next_pass)
       };
       (left_work, Self::new(right, Point::new(x - width, y), pass_index))
@@ -132,10 +144,17 @@ impl ScanlineWork {
     let height = top.bounds().size.height;
 
     if y < height {
-      (Self::new(top, Point::new(x, y), pass_index), Self::new(bottom, Point::new(0, 0), pass_index))
+      (
+        Self::new(top, Point::new(x, y), pass_index),
+        Self::new(bottom, Point::new(0, 0), pass_index),
+      )
     } else {
-      let next_pass = passes.next_pass(pass_index).expect("final pass trims completed prefix before splitting");
-      (Self::new(top, Point::new(0, 0), next_pass), Self::new(bottom, Point::new(x, y - height), pass_index))
+      let next_pass =
+        passes.next_pass(pass_index).expect("final pass trims completed prefix before splitting");
+      (
+        Self::new(top, Point::new(0, 0), next_pass),
+        Self::new(bottom, Point::new(x, y - height), pass_index),
+      )
     }
   }
 }
@@ -239,11 +258,22 @@ mod tests {
     let (top, bottom) = work.split(PassMask::DEFAULT);
     let bottom = bottom.expect("expected split");
 
-    check_work(&top, Rect::new(Point::new(0, 10), Size::new(5, 10)), Point::new(0, 0), DEFAULT_FINAL_PASS);
-    check_work(&bottom, Rect::new(Point::new(5, 10), Size::new(5, 10)), Point::new(0, 0), DEFAULT_FINAL_PASS);
+    check_work(
+      &top,
+      Rect::new(Point::new(0, 10), Size::new(5, 10)),
+      Point::new(0, 0),
+      DEFAULT_FINAL_PASS,
+    );
+    check_work(
+      &bottom,
+      Rect::new(Point::new(5, 10), Size::new(5, 10)),
+      Point::new(0, 0),
+      DEFAULT_FINAL_PASS,
+    );
     assert_eq!(
       samples_remaining,
-      top.count_remaining_samples(PassMask::DEFAULT) + bottom.count_remaining_samples(PassMask::DEFAULT)
+      top.count_remaining_samples(PassMask::DEFAULT)
+        + bottom.count_remaining_samples(PassMask::DEFAULT)
     );
   }
 
@@ -256,11 +286,22 @@ mod tests {
     let (left, right) = work.split(PassMask::DEFAULT);
     let right = right.expect("expected split");
 
-    check_work(&left, Rect::new(Point::new(0, 1), Size::new(10, 9)), Point::new(1, 0), DEFAULT_FINAL_PASS);
-    check_work(&right, Rect::new(Point::new(10, 1), Size::new(10, 9)), Point::new(0, 0), DEFAULT_FINAL_PASS);
+    check_work(
+      &left,
+      Rect::new(Point::new(0, 1), Size::new(10, 9)),
+      Point::new(1, 0),
+      DEFAULT_FINAL_PASS,
+    );
+    check_work(
+      &right,
+      Rect::new(Point::new(10, 1), Size::new(10, 9)),
+      Point::new(0, 0),
+      DEFAULT_FINAL_PASS,
+    );
     assert_eq!(
       samples_remaining,
-      left.count_remaining_samples(PassMask::DEFAULT) + right.count_remaining_samples(PassMask::DEFAULT)
+      left.count_remaining_samples(PassMask::DEFAULT)
+        + right.count_remaining_samples(PassMask::DEFAULT)
     );
   }
 
@@ -273,11 +314,22 @@ mod tests {
     let (left, right) = work.split(PassMask::DEFAULT);
     let right = right.expect("expected split");
 
-    check_work(&left, Rect::new(Point::new(8, 9), Size::new(1, 1)), Point::new(0, 0), DEFAULT_FINAL_PASS);
-    check_work(&right, Rect::new(Point::new(9, 9), Size::new(1, 1)), Point::new(0, 0), DEFAULT_FINAL_PASS);
+    check_work(
+      &left,
+      Rect::new(Point::new(8, 9), Size::new(1, 1)),
+      Point::new(0, 0),
+      DEFAULT_FINAL_PASS,
+    );
+    check_work(
+      &right,
+      Rect::new(Point::new(9, 9), Size::new(1, 1)),
+      Point::new(0, 0),
+      DEFAULT_FINAL_PASS,
+    );
     assert_eq!(
       samples_remaining,
-      left.count_remaining_samples(PassMask::DEFAULT) + right.count_remaining_samples(PassMask::DEFAULT)
+      left.count_remaining_samples(PassMask::DEFAULT)
+        + right.count_remaining_samples(PassMask::DEFAULT)
     );
   }
 
@@ -292,11 +344,15 @@ mod tests {
     let right = right.expect("expected split");
     check_work(&left, Rect::new(Point::new(12, 0), Size::new(4, 4)), Point::new(0, 0), 3);
     check_work(&right, Rect::new(Point::new(16, 0), Size::new(4, 4)), Point::new(0, 0), 3);
-    assert_eq!(samples_remaining, left.count_remaining_samples(coarse_only) + right.count_remaining_samples(coarse_only));
+    assert_eq!(
+      samples_remaining,
+      left.count_remaining_samples(coarse_only) + right.count_remaining_samples(coarse_only)
+    );
 
     let sparse = PassMask::new((1 << 5) | (1 << 11));
     let sparse_image = Arc::new(SafeImage::new(Size::new(10, 20)));
-    let (top, bottom) = ScanlineWork::new(sparse_image.as_view(), Point::new(0, 10), 5).split(sparse);
+    let (top, bottom) =
+      ScanlineWork::new(sparse_image.as_view(), Point::new(0, 10), 5).split(sparse);
     let bottom = bottom.expect("expected split");
     check_work(&top, Rect::new(Point::new(0, 0), Size::new(10, 10)), Point::new(0, 0), 11);
     check_work(&bottom, Rect::new(Point::new(0, 10), Size::new(10, 10)), Point::new(0, 0), 5);
@@ -326,7 +382,9 @@ mod tests {
 
     // The number of samples can increase slightly after a split due to division rounding.
     assert!(
-      left.count_remaining_samples(PassMask::DEFAULT) + right.count_remaining_samples(PassMask::DEFAULT) >= initial_samples
+      left.count_remaining_samples(PassMask::DEFAULT)
+        + right.count_remaining_samples(PassMask::DEFAULT)
+        >= initial_samples
     );
   }
 }

@@ -39,13 +39,16 @@ clone_on_ref_ptr = "warn"
 dbg_macro = "warn"
 empty_enum_variants_with_brackets = "warn"
 empty_structs_with_brackets = "warn"
-# Internal workspace library crates enforce preconditions via fail-fast `assert!`/`.expect()` without boilerplate `# Panics` docs.
+# Internal workspace library crates enforce preconditions via fail-fast `assert!`/`.expect()`
+# without boilerplate `# Panics` docs.
 missing_panics_doc = "allow"
 mod_module_files = "warn"
 multiple_unsafe_ops_per_block = "warn"
-# `unused_results = "warn"` already requires callers to handle every non-unit return value across the workspace.
+# `unused_results = "warn"` already requires callers to handle every non-unit return value across
+# the workspace.
 must_use_candidate = "allow"
-# Portable `mul_add` without `#[target_feature]` calls software `libm::fma` on `wasm32` and baseline `x86-64-v1`; hardware FMA lives in `simd`.
+# Portable `mul_add` without `#[target_feature]` calls software `libm::fma` on `wasm32` and baseline
+# `x86-64-v1`; hardware FMA lives in `simd`.
 suboptimal_flops = "allow"
 todo = "warn"
 undocumented_unsafe_blocks = "warn"

@@ -27,12 +27,13 @@ where
   {
     let (task_sender, task_receiver) = mpsc::sync_channel::<T>(1);
 
-    let join_handle = thread::Builder::new().name(format!("ThreadWorker {id}")).spawn(move || {
-      while let Ok(task) = task_receiver.recv() {
-        let result = task.run();
-        completion_handler.on_complete(id, result);
-      }
-    })?;
+    let join_handle =
+      thread::Builder::new().name(format!("ThreadWorker {id}")).spawn(move || {
+        while let Ok(task) = task_receiver.recv() {
+          let result = task.run();
+          completion_handler.on_complete(id, result);
+        }
+      })?;
 
     Ok(Self { task_sender: Some(task_sender), join_handle: Some(join_handle) })
   }
@@ -121,7 +122,8 @@ mod tests {
   fn test_thread_worker_joins_cleanly_on_drop() {
     let dropped = Arc::new(AtomicBool::new(false));
     let worker =
-      ThreadWorker::<MultiplyTask>::spawn(3, DropTrackerHandler { dropped: Arc::clone(&dropped) }).expect("spawn worker");
+      ThreadWorker::<MultiplyTask>::spawn(3, DropTrackerHandler { dropped: Arc::clone(&dropped) })
+        .expect("spawn worker");
     worker.work_on(MultiplyTask { value: 5 }).expect("submit task");
     drop(worker);
     assert!(dropped.load(Ordering::SeqCst));
@@ -142,10 +144,16 @@ mod tests {
     let queued_started = Arc::new(Barrier::new(2));
     let queued_release = Arc::new(Barrier::new(2));
     worker
-      .work_on(BlockingTask { started: Arc::clone(&queued_started), release: Arc::clone(&queued_release) })
+      .work_on(BlockingTask {
+        started: Arc::clone(&queued_started),
+        release: Arc::clone(&queued_release),
+      })
       .expect("submit single queued task");
 
-    let overflow = worker.work_on(BlockingTask { started: Arc::new(Barrier::new(1)), release: Arc::new(Barrier::new(1)) });
+    let overflow = worker.work_on(BlockingTask {
+      started: Arc::new(Barrier::new(1)),
+      release: Arc::new(Barrier::new(1)),
+    });
     assert!(matches!(overflow, Err(mpsc::TrySendError::Full(_))));
 
     let _ = release.wait();

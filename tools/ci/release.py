@@ -1,4 +1,4 @@
-"""Release version planning, release notes generation, binary packaging, and SHA-256 checksum helpers."""
+"""Release version planning, release notes, binary packaging, and SHA-256 checksum helpers."""
 
 import dataclasses
 import hashlib
@@ -85,7 +85,7 @@ def _count_first_parent_commits(repo_root: Path, rev_range: str) -> int:
 
 
 def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
-  """Compute the next sequential MAJOR.MINOR.PATCH release plan from root Cargo.toml and Git release tags."""
+  """Compute the next MAJOR.MINOR.PATCH release plan from root Cargo.toml and Git release tags."""
   major, minor = read_manifest_base_version(repo_root)
   head_sha = _git_output(repo_root, "rev-parse", "HEAD")
   latest = _find_latest_release_tag(repo_root)
@@ -103,9 +103,14 @@ def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
     )
 
   last_tag, (last_major, last_minor, last_patch) = latest
-  ancestor_check = _run_git(repo_root, "merge-base", "--is-ancestor", f"{last_tag}^{{commit}}", "HEAD")
+  ancestor_check = _run_git(
+    repo_root, "merge-base", "--is-ancestor", f"{last_tag}^{{commit}}", "HEAD"
+  )
   if ancestor_check.returncode != 0:
-    msg = f"Latest release tag '{last_tag}' is not an ancestor of HEAD ({head_sha[:12]}); refusing out-of-order release"
+    msg = (
+      f"Latest release tag '{last_tag}' is not an ancestor of HEAD ({head_sha[:12]}); "
+      "refusing out-of-order release"
+    )
     raise ValueError(msg)
 
   if (major, minor) < (last_major, last_minor):
@@ -149,7 +154,9 @@ def _read_repository_url(repo_root: Path) -> str:
 
 
 def _list_pr_commit_subjects(repo_root: Path, first_parent: str, second_parent: str) -> list[str]:
-  raw = _git_output(repo_root, "log", "--no-merges", "--reverse", "--format=%s", f"{first_parent}..{second_parent}")
+  raw = _git_output(
+    repo_root, "log", "--no-merges", "--reverse", "--format=%s", f"{first_parent}..{second_parent}"
+  )
   return [line.strip() for line in raw.splitlines() if line.strip()]
 
 
@@ -185,7 +192,9 @@ def render_release_notes(
   """Render concise Markdown release notes from first-parent Git history and PR commits."""
   resolved_repo_url = _read_repository_url(repo_root)
   rev_range = f"{previous_tag}..HEAD" if previous_tag else "HEAD"
-  result = _run_git(repo_root, "log", "--first-parent", "--reverse", "--format=%P%x1f%s%x1f%b%x1e", rev_range)
+  result = _run_git(
+    repo_root, "log", "--first-parent", "--reverse", "--format=%P%x1f%s%x1f%b%x1e", rev_range
+  )
   if result.returncode != 0:
     msg = f"git log failed: {result.stderr.strip()}"
     raise RuntimeError(msg)
@@ -212,7 +221,9 @@ def render_release_notes(
       )
 
   changelog_url = (
-    f"{resolved_repo_url}/compare/{previous_tag}...{tag}" if previous_tag else f"{resolved_repo_url}/commits/{tag}"
+    f"{resolved_repo_url}/compare/{previous_tag}...{tag}"
+    if previous_tag
+    else f"{resolved_repo_url}/commits/{tag}"
   )
   lines = ["## What's Changed", ""]
   lines.extend(bullets or ["- Maintenance release"])
@@ -232,7 +243,10 @@ def verify_binary_version(binary_path: Path, expected_version: str) -> None:
   expected_output = f"fractal_explorer {expected_version}"
   actual_output = result.stdout.strip()
   if result.returncode != 0 or actual_output != expected_output:
-    msg = f"Expected '{expected_output}' from {binary_path} --version, got exit={result.returncode} stdout='{actual_output}'"
+    msg = (
+      f"Expected '{expected_output}' from {binary_path} --version, "
+      f"got exit={result.returncode} stdout='{actual_output}'"
+    )
     raise RuntimeError(msg)
 
 
@@ -273,7 +287,9 @@ def package_release_archive(
 def write_sha256_checksums(dist_dir: Path) -> Path:
   """Generate sorted SHA256SUMS.txt covering all release archives in dist_dir."""
   checksum_path = dist_dir / "SHA256SUMS.txt"
-  archives = sorted(path for path in dist_dir.iterdir() if path.is_file() and path.name != checksum_path.name)
+  archives = sorted(
+    path for path in dist_dir.iterdir() if path.is_file() and path.name != checksum_path.name
+  )
   if not archives:
     msg = f"No release archives found in {dist_dir}"
     raise ValueError(msg)
@@ -302,7 +318,11 @@ def _write_github_outputs(plan: ReleasePlan) -> None:
 
   summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
   if summary_file:
-    status = f"Releasing `{plan.tag}`" if plan.should_release else f"Skipping (`HEAD` already tagged as `{plan.tag}`)"
+    status = (
+      f"Releasing `{plan.tag}`"
+      if plan.should_release
+      else f"Skipping (`HEAD` already tagged as `{plan.tag}`)"
+    )
     summary = (
       "## Release Plan\n\n"
       f"- **Status:** {status}\n"
@@ -316,7 +336,8 @@ def _write_github_outputs(plan: ReleasePlan) -> None:
 
 USAGE = (
   "Usage: python -m tools.ci.release "
-  "<plan | package <version> <target> <out_dir> | checksums <dist_dir> | notes <tag> <prev_tag> <out_file>>"
+  "<plan | package <version> <target> <out_dir> | checksums <dist_dir> | "
+  "notes <tag> <prev_tag> <out_file>>"
 )
 
 
@@ -326,7 +347,7 @@ def run_cli(
   out_stream: TextIO | None = None,
   err_stream: TextIO | None = None,
 ) -> int:
-  """Execute release CLI subcommand and return 0 on success, 1 on runtime error, or 2 on usage error."""
+  """Run release CLI subcommand; return 0 on success, 1 on runtime error, or 2 on usage error."""
   stdout = sys.stdout if out_stream is None else out_stream
   stderr = sys.stderr if err_stream is None else err_stream
   raw_args = list(sys.argv[1:] if argv is None else argv)

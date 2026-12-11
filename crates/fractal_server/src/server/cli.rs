@@ -30,11 +30,17 @@ impl fmt::Display for CliError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::NonUtf8Argument => write!(f, "invalid non-UTF-8 command-line argument"),
-      Self::MissingPortValue => write!(f, "missing value for '--port' (expected a TCP port in 0..=65535)"),
+      Self::MissingPortValue => {
+        write!(f, "missing value for '--port' (expected a TCP port in 0..=65535)")
+      }
       Self::NonUtf8PortValue => write!(f, "invalid non-UTF-8 value for '--port'"),
       Self::DuplicatePort => write!(f, "'--port' may only be specified once"),
-      Self::InvalidPort { value } => write!(f, "invalid port '{value}' (expected an integer in 0..=65535)"),
-      Self::UnrecognizedArgument { arg } => write!(f, "unrecognized argument '{arg}' (run with '--help' for usage)"),
+      Self::InvalidPort { value } => {
+        write!(f, "invalid port '{value}' (expected an integer in 0..=65535)")
+      }
+      Self::UnrecognizedArgument { arg } => {
+        write!(f, "unrecognized argument '{arg}' (run with '--help' for usage)")
+      }
     }
   }
 }
@@ -158,9 +164,18 @@ mod tests {
   #[test]
   fn test_parse_args_rejects_invalid_and_duplicate_inputs() {
     assert_eq!(parse_args(["--port"]), Err(CliError::MissingPortValue));
-    assert_eq!(parse_args(["--port", "abc"]), Err(CliError::InvalidPort { value: "abc".to_owned() }));
-    assert_eq!(parse_args(["--port", "70000"]), Err(CliError::InvalidPort { value: "70000".to_owned() }));
+    assert_eq!(
+      parse_args(["--port", "abc"]),
+      Err(CliError::InvalidPort { value: "abc".to_owned() })
+    );
+    assert_eq!(
+      parse_args(["--port", "70000"]),
+      Err(CliError::InvalidPort { value: "70000".to_owned() })
+    );
     assert_eq!(parse_args(["--port=3000", "--port=3001"]), Err(CliError::DuplicatePort));
-    assert_eq!(parse_args(["--unknown"]), Err(CliError::UnrecognizedArgument { arg: "--unknown".to_owned() }));
+    assert_eq!(
+      parse_args(["--unknown"]),
+      Err(CliError::UnrecognizedArgument { arg: "--unknown".to_owned() })
+    );
   }
 }

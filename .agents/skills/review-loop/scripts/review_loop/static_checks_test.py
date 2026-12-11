@@ -3,7 +3,11 @@
 from pathlib import Path
 
 from review_loop.git_test_support import init_git_repo, run_git_cmd
-from review_loop.static_checks import RULE_HARD_LIMIT_BYTES, RULE_SOFT_LIMIT_BYTES, check_static_invariants
+from review_loop.static_checks import (
+  RULE_HARD_LIMIT_BYTES,
+  RULE_SOFT_LIMIT_BYTES,
+  check_static_invariants,
+)
 
 
 def test_detects_crlf_and_byte_budget_thresholds_on_agents_md(tmp_path: Path) -> None:

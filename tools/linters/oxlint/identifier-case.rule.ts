@@ -128,12 +128,20 @@ function isSkippedObjectProperty(
   return !memberLike.computed && memberLike.key?.type === "Literal";
 }
 
-function shouldSkipMember(node: AstNode, memberLike: MemberLikeNode, options: IdentifierCaseOptions | undefined): boolean {
+function shouldSkipMember(
+  node: AstNode,
+  memberLike: MemberLikeNode,
+  options: IdentifierCaseOptions | undefined,
+): boolean {
   if (node.type === "MethodDefinition" && memberLike.kind === "constructor") return true;
   return isSkippedObjectProperty(node, memberLike, options);
 }
 
-function checkMember(context: IdentifierCaseContext, node: AstNode, options: IdentifierCaseOptions | undefined): void {
+function checkMember(
+  context: IdentifierCaseContext,
+  node: AstNode,
+  options: IdentifierCaseOptions | undefined,
+): void {
   const memberLike = node as MemberLikeNode;
   if (shouldSkipMember(node, memberLike, options)) return;
 
@@ -199,7 +207,8 @@ function checkDeclaratorIdentifier(
 
 function checkVariableDeclarator(context: RuleContext, node: VariableDeclaratorNode): void {
   const topLevelConst = isTopLevelConst(node);
-  const primitiveConst = topLevelConst && node.id.type === "Identifier" && isPrimitiveLiteralInitializer(node.init);
+  const primitiveConst =
+    topLevelConst && node.id.type === "Identifier" && isPrimitiveLiteralInitializer(node.init);
   for (const identifier of collectPatternIdentifiers(node.id)) {
     checkDeclaratorIdentifier(context, identifier, topLevelConst, primitiveConst);
   }
@@ -209,7 +218,8 @@ export const identifierCaseRule: OxlintRule<readonly [IdentifierCaseOptions?]> =
   meta: {
     type: "suggestion",
     docs: {
-      description: "Enforce repository identifier casing conventions across declarations, parameters, and members.",
+      description:
+        "Enforce repository identifier casing conventions across declarations, parameters, and members.",
     },
     schema: [
       {
@@ -266,7 +276,8 @@ export const identifierCaseRule: OxlintRule<readonly [IdentifierCaseOptions?]> =
       TSPropertySignature: visitMember,
       TSTypeAliasDeclaration: visitType,
       TSTypeParameter: (node: TypeParameterNode): void => checkTypeParameter(context, node),
-      VariableDeclarator: (node: VariableDeclaratorNode): void => checkVariableDeclarator(context, node),
+      VariableDeclarator: (node: VariableDeclaratorNode): void =>
+        checkVariableDeclarator(context, node),
     };
   },
 };

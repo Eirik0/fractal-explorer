@@ -26,7 +26,9 @@ def _decode_decision(raw_json: str) -> dict[str, str]:
 def test_allows_clean_atomic_single_question_and_code_or_operator_question_marks() -> None:
   valid_questions: tuple[dict[str, object], ...] = (
     {
-      "question": "Which Stage-2 ARBITER_SCHEMA contract should arbiter.py enforce for needs_decision items?",
+      "question": (
+        "Which Stage-2 ARBITER_SCHEMA contract should arbiter.py enforce for needs_decision items?"
+      ),
       "options": [
         "(Recommended) Schema-enforced flat Brief Packet in arbiter.py (read_file <= 6)",
         "Leaner Stage-2 schema in arbiter.py (read_file <= 2) with main-agent slicing",
@@ -34,9 +36,15 @@ def test_allows_clean_atomic_single_question_and_code_or_operator_question_marks
       "is_multi_select": False,
     },
     {
-      "question": "How should `Result<T, E>?` and `?expand=1` fallback URLs handle optional `foo?: number` fields?",
+      "question": (
+        "How should `Result<T, E>?` and `?expand=1` fallback URLs handle optional `foo?: number` "
+        "fields?"
+      ),
       "options": [
-        "(Recommended \u2014 Lean & zero-noise) Parse options strictly with paren-aware prefix matching",
+        (
+          "(Recommended \u2014 Lean & zero-noise) Parse options strictly with paren-aware prefix "
+          "matching"
+        ),
         "Keep legacy fallback (not recommended)",
         "inherit",
         "flash",
@@ -81,15 +89,22 @@ def test_denies_compound_interrogatives_bundled_parts_and_option_violations() ->
   invalid_cases: tuple[tuple[dict[str, object], str], ...] = (
     (
       {
-        "question": "Where should TypeScript static rules live? And should static factory methods be allowed?",
+        "question": (
+          "Where should TypeScript static rules live? And should static factory methods be allowed?"
+        ),
         "options": ["(Recommended) Move to class-encapsulation", "Keep in identifier-case"],
       },
       "multiple '?'",
     ),
     (
       {
-        "question": "How should we handle (1) commit squashing and (2) stratum terminology in docs?",
-        "options": ["(Recommended) Squash commits and simplify headings", "Keep commits and headings"],
+        "question": (
+          "How should we handle (1) commit squashing and (2) stratum terminology in docs?"
+        ),
+        "options": [
+          "(Recommended) Squash commits and simplify headings",
+          "Keep commits and headings",
+        ],
       },
       "'(1)' / '(2)'",
     ),
@@ -149,10 +164,14 @@ def test_denies_compound_interrogatives_bundled_parts_and_option_violations() ->
     assert expected_substr in res.reason
 
 
-def test_run_hook_is_exception_total_utf8_safe_and_wired_in_hooks_json(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_hook_is_exception_total_utf8_safe_and_wired_in_hooks_json(
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
   non_ask_out = io.StringIO()
   rc_other = ask_guard.run_hook(
-    io.StringIO(json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}})),
+    io.StringIO(
+      json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}})
+    ),
     non_ask_out,
   )
   assert rc_other == 0
@@ -178,7 +197,9 @@ def test_run_hook_is_exception_total_utf8_safe_and_wired_in_hooks_json(monkeypat
   }
 
   hooks_path = REPO_ROOT / ".agents" / "hooks.json"
-  hooks_raw = cast("dict[str, object]", ask_guard.decode_json_value(hooks_path.read_text(encoding="utf-8")))
+  hooks_raw = cast(
+    "dict[str, object]", ask_guard.decode_json_value(hooks_path.read_text(encoding="utf-8"))
+  )
   guard_cfg = cast("dict[str, object]", hooks_raw["ask-question-guard"])
   pre_list = cast("list[dict[str, object]]", guard_cfg["PreToolUse"])
   assert pre_list[0]["matcher"] == "ask_question"

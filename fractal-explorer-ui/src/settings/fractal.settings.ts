@@ -15,7 +15,11 @@ const FRACTAL_OPTIONS: [Fractal.FractalType, string][] = [
   [Fractal.JULIA, LABEL_JULIA],
 ];
 
-function buildFractalDescriptor(fractal: Fractal.FractalType, cx: number, cy: number): FractalDescriptor {
+function buildFractalDescriptor(
+  fractal: Fractal.FractalType,
+  cx: number,
+  cy: number,
+): FractalDescriptor {
   let descriptor: FractalDescriptor;
   switch (fractal) {
     case Fractal.MANDELBROT: {

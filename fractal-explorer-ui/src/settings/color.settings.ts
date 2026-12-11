@@ -1,7 +1,13 @@
 import { type ColorStep, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Message from "../message.types.ts";
-import { createButton, createColorSettingRow, createDiv, createLogSliderSetting, createSwatchButton } from "./ui.utils.ts";
+import {
+  createButton,
+  createColorSettingRow,
+  createDiv,
+  createLogSliderSetting,
+  createSwatchButton,
+} from "./ui.utils.ts";
 
 const MIN_COLOR_STEPS = 1;
 const MAX_COLOR_STEPS = 4_096;
@@ -123,7 +129,10 @@ class ColorSettings {
     const colorEditor = document.querySelector<HTMLFieldSetElement>("#color-editor");
     const colorEditorControls = document.querySelector<HTMLDivElement>("#color-editor-controls");
 
-    assert(paletteOverview && colorEditor && colorEditorControls, "Required color settings elements not found in the DOM");
+    assert(
+      paletteOverview && colorEditor && colorEditorControls,
+      "Required color settings elements not found in the DOM",
+    );
 
     this.colorEditor_ = colorEditor;
     this.colorEditorControls_ = colorEditorControls;
@@ -131,13 +140,22 @@ class ColorSettings {
     this.swatchesContainer_ = createDiv("color-swatches");
 
     this.addButton_ = createButton("Add Color", () => {
-      assert(this.stops_.length < MAX_PALETTE_STOPS, "Add Color button must be disabled at MAX_PALETTE_STOPS");
-      const stop = this.insertStopAfterSelected_(randomColor(), randomInt(MIN_RANDOM_STEPS, MAX_RANDOM_STEPS));
+      assert(
+        this.stops_.length < MAX_PALETTE_STOPS,
+        "Add Color button must be disabled at MAX_PALETTE_STOPS",
+      );
+      const stop = this.insertStopAfterSelected_(
+        randomColor(),
+        randomInt(MIN_RANDOM_STEPS, MAX_RANDOM_STEPS),
+      );
       this.selectStop_(stop);
       this.handlePaletteChange_();
     });
     this.removeButton_ = createButton("Remove Color", () => {
-      assert(this.selectedStop_, "Remove Color button must be disabled when no color stop is selected");
+      assert(
+        this.selectedStop_,
+        "Remove Color button must be disabled when no color stop is selected",
+      );
       this.removeStop_(this.selectedStop_);
     });
     const actionsRow = createDiv("palette-actions", this.addButton_, this.removeButton_);
@@ -209,10 +227,16 @@ class ColorSettings {
       this.handlePaletteChange_();
     });
 
-    const stepsSetting = createLogSliderSetting("Steps:", MIN_COLOR_STEPS, MAX_COLOR_STEPS, stop.getSteps_(), value => {
-      stop.setSteps_(value);
-      this.handlePaletteChange_();
-    });
+    const stepsSetting = createLogSliderSetting(
+      "Steps:",
+      MIN_COLOR_STEPS,
+      MAX_COLOR_STEPS,
+      stop.getSteps_(),
+      value => {
+        stop.setSteps_(value);
+        this.handlePaletteChange_();
+      },
+    );
 
     this.colorEditorControls_.append(colorRow, stepsSetting);
   }

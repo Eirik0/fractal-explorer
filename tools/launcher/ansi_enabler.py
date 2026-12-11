@@ -61,7 +61,7 @@ def enable_on_win32(
   env: Mapping[str, str] | None = None,
   kernel32: Kernel32 | None = None,
 ) -> bool:
-  """Enable Win32 console virtual-terminal output when running on an interactive Windows TTY without NO_COLOR."""
+  """Enable Win32 console virtual-terminal output on an interactive Windows TTY without NO_COLOR."""
   if sys.platform != "win32" or not should_enable_color(stream=stream, env=env):
     return False
 

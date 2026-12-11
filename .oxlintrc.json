@@ -172,7 +172,10 @@
       }
     },
     {
-      "files": ["fractal-explorer-ui/src/settings/ui.utils.ts", "fractal-explorer-ui/src/**/*.dom.ts"],
+      "files": [
+        "fractal-explorer-ui/src/settings/ui.utils.ts",
+        "fractal-explorer-ui/src/**/*.dom.ts"
+      ],
       "rules": {
         "eslint/no-restricted-properties": [
           "error",

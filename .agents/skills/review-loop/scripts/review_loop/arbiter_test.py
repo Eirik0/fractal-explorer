@@ -1,4 +1,4 @@
-"""Tests for Stage-1 Macro Critic triggers and Stage-2 Chief-Architect Arbiter conflict resolution."""
+"""Tests for Stage-1 Macro Critic triggers and Stage-2 Chief-Architect Arbiter arbitration."""
 
 import importlib.util
 import sys
@@ -77,14 +77,34 @@ def _load_ask_guard_module() -> _AskGuardModule:
 
 
 def test_scope_resolution_and_macro_trigger_predicates() -> None:
-  assert resolve_review_scope("", base_ref="HEAD", model="inherit", prior_fixes="", has_branch_commits=False) == "holistic"
-  assert resolve_review_scope("", base_ref="HEAD", model="flash", prior_fixes="", has_branch_commits=False) == "step"
-  assert resolve_review_scope("", base_ref="HEAD", model="inherit", prior_fixes="", has_branch_commits=True) == "step"
   assert (
-    resolve_review_scope("", base_ref="origin/main...", model="inherit", prior_fixes="", has_branch_commits=True) == "holistic"
+    resolve_review_scope(
+      "", base_ref="HEAD", model="inherit", prior_fixes="", has_branch_commits=False
+    )
+    == "holistic"
+  )
+  assert (
+    resolve_review_scope(
+      "", base_ref="HEAD", model="flash", prior_fixes="", has_branch_commits=False
+    )
+    == "step"
+  )
+  assert (
+    resolve_review_scope(
+      "", base_ref="HEAD", model="inherit", prior_fixes="", has_branch_commits=True
+    )
+    == "step"
+  )
+  assert (
+    resolve_review_scope(
+      "", base_ref="origin/main...", model="inherit", prior_fixes="", has_branch_commits=True
+    )
+    == "holistic"
   )
   with pytest.raises(ValueError):
-    resolve_review_scope("invalid", base_ref="HEAD", model="inherit", prior_fixes="", has_branch_commits=False)
+    resolve_review_scope(
+      "invalid", base_ref="HEAD", model="inherit", prior_fixes="", has_branch_commits=False
+    )
 
   small_bundle = DiffBundle(
     changed_files=["crates/fractal_core/src/f0.rs"],
@@ -92,19 +112,31 @@ def test_scope_resolution_and_macro_trigger_predicates() -> None:
     inline_diff="x",
     omitted_files=[],
   )
-  assert not should_run_macro_critic(small_bundle, _sample_digest(source_count=1), scope="holistic", prior_fixes="")
+  assert not should_run_macro_critic(
+    small_bundle, _sample_digest(source_count=1), scope="holistic", prior_fixes=""
+  )
   assert should_run_macro_critic(
     small_bundle,
-    _sample_digest(source_count=1, pub_sigs=("+ crates/fractal_core/src/f0.rs :: pub fn image_size(&self)",)),
+    _sample_digest(
+      source_count=1, pub_sigs=("+ crates/fractal_core/src/f0.rs :: pub fn image_size(&self)",)
+    ),
     scope="holistic",
     prior_fixes="",
   )
-  assert should_run_macro_critic(small_bundle, _sample_digest(source_count=4), scope="holistic", prior_fixes="")
-  assert not should_run_macro_critic(small_bundle, _sample_digest(source_count=4), scope="holistic", prior_fixes="Fixed R1")
-  assert not should_run_macro_critic(small_bundle, _sample_digest(source_count=4), scope="step", prior_fixes="")
+  assert should_run_macro_critic(
+    small_bundle, _sample_digest(source_count=4), scope="holistic", prior_fixes=""
+  )
+  assert not should_run_macro_critic(
+    small_bundle, _sample_digest(source_count=4), scope="holistic", prior_fixes="Fixed R1"
+  )
+  assert not should_run_macro_critic(
+    small_bundle, _sample_digest(source_count=4), scope="step", prior_fixes=""
+  )
 
   vite_digest = StructuralDigest(
-    file_deltas=(FileDelta("fractal-explorer-ui/vite.config.ts", "vite.config.ts", "prod", 2, 1, 30, 31),),
+    file_deltas=(
+      FileDelta("fractal-explorer-ui/vite.config.ts", "vite.config.ts", "prod", 2, 1, 30, 31),
+    ),
     omitted_summaries={},
     commit_seams=(),
     pub_signature_deltas=(),
@@ -196,7 +228,10 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
     macro_challenges=[
       {
         "severity": "high",
-        "scope": ["crates/fractal_server/src/render/renderer.rs", "crates/fractal_engine/src/render.rs"],
+        "scope": [
+          "crates/fractal_server/src/render/renderer.rs",
+          "crates/fractal_engine/src/render.rs",
+        ],
         "title": "Work-stealing scheduler stranded in fractal_server ahead of Phase 3 Wasm",
         "invariant_or_phase_collision": "Blocks Phase 3 fractal_wasm reuse",
         "recommendation": "Extract RenderCoordinator into fractal_engine",
@@ -204,7 +239,9 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
       }
     ],
   )
-  arb_prompt = build_arbiter_prompt(index_stage1_candidates(stage1), digest, user_goal="Split crates", approved_decisions="")
+  arb_prompt = build_arbiter_prompt(
+    index_stage1_candidates(stage1), digest, user_goal="Split crates", approved_decisions=""
+  )
   assert '"A1"' in arb_prompt
   assert '"M1"' in arb_prompt
 
@@ -234,7 +271,9 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
         "invariant_or_reachability": "WS boundary",
         "why": "Single boundary validation.",
         "specimen": "WebSocketUpgrade::max_frame_size(64 * 1024)",
-        "tradeoffs": "64 KiB (+2 LoC): blocks oversized frames; sacrifice: rejects >64 KiB JSON payloads.",
+        "tradeoffs": (
+          "64 KiB (+2 LoC): blocks oversized frames; sacrifice: rejects >64 KiB JSON payloads."
+        ),
         "recommendation": "Cap WS frame size.",
         "alternatives": ["Keep default", "Cap at 256 KiB", "Cap at 1 MiB", "Extra 4th trimmed"],
         "promote_to": "S0_test_or_lint",
@@ -249,7 +288,9 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
         "question": "Where should the runtime-agnostic RenderCoordinator state machine live?",
         "invariant_or_reachability": "Phase 3 fractal_wasm requires shared work-stealing scheduler",
         "why": "Leaving work-stealing in fractal_server forces Wasm duplication.",
-        "specimen": "crates/fractal_engine/src/render/coordinator.rs :: pub struct RenderCoordinator",
+        "specimen": (
+          "crates/fractal_engine/src/render/coordinator.rs :: pub struct RenderCoordinator"
+        ),
         "tradeoffs": "Extract now (+140 LoC move): unblocks Phase 3 Wasm; sacrifice: larger diff.",
         "recommendation": "Extract RenderCoordinator into fractal_engine.",
         "alternatives": ["Defer extraction until Phase 3"],
@@ -317,7 +358,9 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
   assert dec["promote_to"] == "struct_or_skill_invariant"
   assert outcome.needs_decision[2]["depends_on"] == [1, 2]
   assert outcome.needs_decision[2]["question"] == "Third decision kept?"
-  assert outcome.review_map["architectural_notes"] == ["SafeImage remains sole pixel-dimension authority."]
+  assert outcome.review_map["architectural_notes"] == [
+    "SafeImage remains sole pixel-dimension authority."
+  ]
 
 
 def test_dropped_prefix_remaps_depends_on_and_satisfies_bilateral_ask_guard_contract() -> None:
@@ -381,9 +424,8 @@ def test_dropped_prefix_remaps_depends_on_and_satisfies_bilateral_ask_guard_cont
         "file": "crates/fractal_core/src/a.rs",
         "title": "Root alpha design",
         "question": (
-          "How should (1) alpha and (2) layout work, or keep (1) and (2) with ``foo? bar`` and `unclosed? "
-          + ("detail " * 40)
-          + "and `Result<T, E>?`?"
+          "How should (1) alpha and (2) layout work, or keep (1) and (2) with ``foo? bar`` and "
+          "`unclosed? " + ("detail " * 40) + "and `Result<T, E>?`?"
         ),
         "invariant_or_reachability": "Alpha",
         "why": "Root",

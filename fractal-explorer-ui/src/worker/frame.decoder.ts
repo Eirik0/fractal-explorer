@@ -24,7 +24,10 @@ function sliceWords(words: Uint32Array, start: number, end: number): Uint32Array
 }
 
 export function decodeFrame(data: ArrayBuffer): DecodedFrame {
-  assert(data.byteLength % Uint32Array.BYTES_PER_ELEMENT === 0, "Frame buffer must be 4-byte aligned");
+  assert(
+    data.byteLength % Uint32Array.BYTES_PER_ELEMENT === 0,
+    "Frame buffer must be 4-byte aligned",
+  );
   const words = new Uint32Array(data);
   const [renderId, width, height, cursorCount, splitCount, completedCount] = words;
   assert(

@@ -21,7 +21,11 @@ impl ViewportState {
 
   #[cfg(test)]
   pub(super) fn new_with_image(size: Size<u32>) -> Self {
-    Self { size, image: Some(Arc::new(SafeImage::new(size))), cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS) }
+    Self {
+      size,
+      image: Some(Arc::new(SafeImage::new(size))),
+      cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS),
+    }
   }
 
   pub(super) fn allocated_image_size(&self) -> Option<Size<u32>> {
@@ -59,13 +63,19 @@ impl ViewportState {
   }
 }
 
-pub(super) fn partition_viewport(image: &Arc<SafeImage>, thread_count: usize) -> (Vec<SafeImageView>, Vec<SplitLine>) {
+pub(super) fn partition_viewport(
+  image: &Arc<SafeImage>,
+  thread_count: usize,
+) -> (Vec<SafeImageView>, Vec<SplitLine>) {
   let mut sub_images = vec![image.as_view()];
   let mut initial_splits = Vec::with_capacity(thread_count.saturating_sub(1));
 
   while sub_images.len() < thread_count {
-    let (index, _) =
-      sub_images.iter().enumerate().max_by_key(|(_, img)| img.bounds().size.area()).expect("images vector is empty");
+    let (index, _) = sub_images
+      .iter()
+      .enumerate()
+      .max_by_key(|(_, img)| img.bounds().size.area())
+      .expect("images vector is empty");
     if sub_images[index].bounds().size.area() <= 1 {
       break;
     }

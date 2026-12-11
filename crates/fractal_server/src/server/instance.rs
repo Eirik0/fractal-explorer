@@ -47,7 +47,10 @@ struct InstanceMetadata {
 
 impl fmt::Debug for InstanceMetadata {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.debug_struct("InstanceMetadata").field("port", &self.port).field("health_token", &"<redacted>").finish()
+    f.debug_struct("InstanceMetadata")
+      .field("port", &self.port)
+      .field("health_token", &"<redacted>")
+      .finish()
   }
 }
 
@@ -72,10 +75,15 @@ pub enum InstanceAcquisition {
 impl fmt::Debug for InstanceAcquisition {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      Self::Primary { guard, listener, auth } => {
-        f.debug_struct("Primary").field("guard", guard).field("listener", listener).field("auth", auth).finish()
+      Self::Primary { guard, listener, auth } => f
+        .debug_struct("Primary")
+        .field("guard", guard)
+        .field("listener", listener)
+        .field("auth", auth)
+        .finish(),
+      Self::ReuseExisting { .. } => {
+        f.debug_struct("ReuseExisting").field("launch_url", &"<redacted>").finish()
       }
-      Self::ReuseExisting { .. } => f.debug_struct("ReuseExisting").field("launch_url", &"<redacted>").finish(),
     }
   }
 }
@@ -84,7 +92,11 @@ pub async fn acquire_instance(options: ServerCliOptions) -> io::Result<InstanceA
   if !options.uses_single_instance() {
     let listener = bind_loopback_listener(options.port).await?;
     let port = listener.local_addr()?.port();
-    return Ok(InstanceAcquisition::Primary { guard: None, listener, auth: Box::new(ServerAuth::new(port)) });
+    return Ok(InstanceAcquisition::Primary {
+      guard: None,
+      listener,
+      auth: Box::new(ServerAuth::new(port)),
+    });
   }
 
   let dir = default_instance_dir();
@@ -101,7 +113,9 @@ async fn bind_loopback_listener(explicit_port: Option<u16>) -> io::Result<TcpLis
 async fn bind_preferred_or_ephemeral(preferred_port: u16) -> io::Result<TcpListener> {
   match TcpListener::bind(loopback_addr(preferred_port)).await {
     Ok(listener) => Ok(listener),
-    Err(err) if matches!(err.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied) => {
+    Err(err)
+      if matches!(err.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied) =>
+    {
       TcpListener::bind(loopback_addr(0)).await
     }
     Err(err) => Err(err),
@@ -112,7 +126,10 @@ const fn loopback_addr(port: u16) -> SocketAddr {
   SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
 }
 
-async fn acquire_instance_in_dir(dir: &Path, preferred_port: u16) -> io::Result<InstanceAcquisition> {
+async fn acquire_instance_in_dir(
+  dir: &Path,
+  preferred_port: u16,
+) -> io::Result<InstanceAcquisition> {
   let lock_file = match open_lock_file(dir) {
     Ok(file) => file,
     Err(err) => {
@@ -140,7 +157,9 @@ async fn acquire_instance_in_dir(dir: &Path, preferred_port: u16) -> io::Result<
     }
   }
 
-  eprintln!("Warning: existing instance lock did not respond to health check; starting a new instance.");
+  eprintln!(
+    "Warning: existing instance lock did not respond to health check; starting a new instance."
+  );
   bind_unlocked_primary(preferred_port).await
 }
 
@@ -252,7 +271,9 @@ fn write_metadata_atomic(metadata_path: &Path, metadata: &InstanceMetadata) -> i
   for attempt in 0..METADATA_IO_RETRIES {
     match fs::rename(&temp_path, metadata_path) {
       Ok(()) => return Ok(()),
-      Err(err) if attempt + 1 < METADATA_IO_RETRIES && err.kind() == io::ErrorKind::PermissionDenied => {
+      Err(err)
+        if attempt + 1 < METADATA_IO_RETRIES && err.kind() == io::ErrorKind::PermissionDenied =>
+      {
         std::thread::sleep(METADATA_IO_RETRY_DELAY);
       }
       Err(err) => {
@@ -268,7 +289,9 @@ fn read_metadata(metadata_path: &Path) -> Option<InstanceMetadata> {
   for attempt in 0..METADATA_IO_RETRIES {
     match fs::read(metadata_path) {
       Ok(bytes) => return serde_json::from_slice(&bytes).ok(),
-      Err(err) if attempt + 1 < METADATA_IO_RETRIES && err.kind() == io::ErrorKind::PermissionDenied => {
+      Err(err)
+        if attempt + 1 < METADATA_IO_RETRIES && err.kind() == io::ErrorKind::PermissionDenied =>
+      {
         std::thread::sleep(METADATA_IO_RETRY_DELAY);
       }
       Err(_) => return None,
@@ -293,7 +316,8 @@ async fn probe_existing_instance(port: u16, health_token: &str) -> Option<String
     let mut stream = TcpStream::connect(addr).await.ok()?;
     stream.write_all(request.as_bytes()).await.ok()?;
     let mut response = Vec::with_capacity(512);
-    let read_limit = u64::try_from(MAX_HEALTH_RESPONSE_BYTES + 1).expect("health response limit fits in u64");
+    let read_limit =
+      u64::try_from(MAX_HEALTH_RESPONSE_BYTES + 1).expect("health response limit fits in u64");
     let mut limited = stream.take(read_limit);
     let _ = limited.read_to_end(&mut response).await.ok()?;
     Some(response)
@@ -348,7 +372,8 @@ mod tests {
   impl TempDirGuard {
     fn new(label: &str) -> Self {
       let id = TEST_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-      let path = std::env::temp_dir().join(format!("fractal-explorer-test-{label}-{}-{id}", std::process::id()));
+      let path = std::env::temp_dir()
+        .join(format!("fractal-explorer-test-{label}-{}-{id}", std::process::id()));
       fs::create_dir_all(&path).expect("create test temp dir");
       Self { path }
     }
@@ -391,7 +416,8 @@ mod tests {
           if !state.is_authorized_health(&headers) {
             return StatusCode::FORBIDDEN.into_response();
           }
-          let body = serde_json::to_string(&HealthResponse { launch_url: state.mint_launch_url() }).expect("serialize health");
+          let body = serde_json::to_string(&HealthResponse { launch_url: state.mint_launch_url() })
+            .expect("serialize health");
           (StatusCode::OK, body).into_response()
         }),
       )
@@ -420,14 +446,17 @@ mod tests {
   async fn test_stale_metadata_without_lock_is_overwritten_by_new_primary() {
     let temp_dir = TempDirGuard::new("stale");
     let stale_metadata = InstanceMetadata { port: 65_530, health_token: "deadbeef".to_owned() };
-    write_metadata_atomic(&temp_dir.path.join(METADATA_FILE_NAME), &stale_metadata).expect("write stale metadata");
+    write_metadata_atomic(&temp_dir.path.join(METADATA_FILE_NAME), &stale_metadata)
+      .expect("write stale metadata");
 
-    let acquired = acquire_instance_in_dir(&temp_dir.path, 0).await.expect("acquire over stale metadata");
+    let acquired =
+      acquire_instance_in_dir(&temp_dir.path, 0).await.expect("acquire over stale metadata");
     let InstanceAcquisition::Primary { guard, listener, auth } = acquired else {
       panic!("expected stale unlocked metadata to be replaced by primary");
     };
     let fresh_port = listener.local_addr().expect("read local addr").port();
-    let saved = read_metadata(&temp_dir.path.join(METADATA_FILE_NAME)).expect("read fresh metadata");
+    let saved =
+      read_metadata(&temp_dir.path.join(METADATA_FILE_NAME)).expect("read fresh metadata");
     assert_eq!(saved.port, fresh_port);
     assert_eq!(saved.health_token, auth.health_token());
     drop(guard);
@@ -437,25 +466,34 @@ mod tests {
   fn test_parse_health_response_validates_status_prefix_and_token_format() {
     let token = "a".repeat(64);
     let valid_url = format!("http://127.0.0.1:4242/launch?token={token}");
-    let ok = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{{\"launchUrl\":\"{valid_url}\"}}");
+    let ok = format!(
+      "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{{\"launchUrl\":\"{valid_url}\"}}"
+    );
     assert_eq!(parse_health_response(ok.as_bytes(), 4242), Some(valid_url));
 
     // Wrong port, wrong status, non-hex token, or evil URL must be rejected.
     assert!(parse_health_response(ok.as_bytes(), 3000).is_none());
-    let forbidden = "HTTP/1.1 403 Forbidden\r\n\r\n{\"launchUrl\":\"http://127.0.0.1:4242/launch?token=aaa\"}";
+    let forbidden =
+      "HTTP/1.1 403 Forbidden\r\n\r\n{\"launchUrl\":\"http://127.0.0.1:4242/launch?token=aaa\"}";
     assert!(parse_health_response(forbidden.as_bytes(), 4242).is_none());
-    let evil = format!("HTTP/1.1 200 OK\r\n\r\n{{\"launchUrl\":\"https://evil.example/launch?token={token}\"}}");
+    let evil = format!(
+      "HTTP/1.1 200 OK\r\n\r\n{{\"launchUrl\":\"https://evil.example/launch?token={token}\"}}"
+    );
     assert!(parse_health_response(evil.as_bytes(), 4242).is_none());
-    let short_token = "HTTP/1.1 200 OK\r\n\r\n{\"launchUrl\":\"http://127.0.0.1:4242/launch?token=deadbeef\"}";
+    let short_token =
+      "HTTP/1.1 200 OK\r\n\r\n{\"launchUrl\":\"http://127.0.0.1:4242/launch?token=deadbeef\"}";
     assert!(parse_health_response(short_token.as_bytes(), 4242).is_none());
   }
 
   #[test]
   fn test_health_response_and_instance_metadata_debug_redact_secrets() {
-    let response = HealthResponse { launch_url: "http://127.0.0.1:3000/launch?token=secret-launch-token".to_owned() };
+    let response = HealthResponse {
+      launch_url: "http://127.0.0.1:3000/launch?token=secret-launch-token".to_owned(),
+    };
     let metadata = InstanceMetadata { port: 3000, health_token: "secret-health-token".to_owned() };
-    let reuse =
-      InstanceAcquisition::ReuseExisting { launch_url: "http://127.0.0.1:3000/launch?token=secret-reuse-token".to_owned() };
+    let reuse = InstanceAcquisition::ReuseExisting {
+      launch_url: "http://127.0.0.1:3000/launch?token=secret-reuse-token".to_owned(),
+    };
 
     let response_debug = format!("{response:?}");
     let metadata_debug = format!("{metadata:?}");
