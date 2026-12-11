@@ -47,10 +47,10 @@ class TestGitGuard(unittest.TestCase):
     with tempfile.TemporaryDirectory() as tmp:
       cwd = Path(tmp)
       for cmd in (
-        "make check",
-        "cargo test --workspace",
-        "ruff check .agents/skills/git-workflow/scripts/open_pr.py",
-        "python -m unittest discover -s .agents/skills/git-workflow/scripts -p 'test_*.py'",
+        "just check",
+        "cargo nextest run --locked --workspace",
+        "uv run --locked ruff check .agents/skills/git-workflow/scripts/open_pr.py",
+        "uv run --locked pytest",
         "gh pr view 42",
         "gh pr checks",
         "gh pr list --state open",

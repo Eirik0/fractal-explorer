@@ -35,10 +35,6 @@
       "dictionaries": ["css", "html", "node", "npm", "typescript"]
     },
     {
-      "languageId": "makefile",
-      "dictionaries": ["makefile", "npm", "python", "typescript", "project-rust-os"]
-    },
-    {
       "languageId": "markdown,plaintext",
       "dictionaries": [
         "css",
@@ -72,13 +68,13 @@
   ],
   "overrides": [
     {
-      "filename": "tools/ci/test_ci.py",
-      "dictionaries": ["makefile"]
+      "filename": "justfile",
+      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript", "project-rust-os"]
     }
   ],
   // cSpell:ignore hte teh
   "flagWords": ["hte", "teh"],
   "enableGlobDot": true,
-  "ignorePaths": [".git", "tools/dictionaries/**"],
+  "ignorePaths": [".git", "mise.lock", "tools/dictionaries/**", "uv.lock"],
   "useGitignore": true
 }

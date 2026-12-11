@@ -1,129 +1,94 @@
-"""Unit tests for the declarative CI compiler, change detector, gate, and AGENTS.md check."""
+"""Unit tests for the declarative CI compiler, change detector, gate, cleanup helper, and 4-way parity."""
 
 import io
 import json
 import os
 import re
 import shlex
+import subprocess
 import tempfile
 import tomllib
 import unittest
+import venv
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tools.ci import agents_md, config, detect, gate, generator
+from tools.ci import agents_md, clean, config, detect, gate, generator
 
 
 COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
   "build-release": ("build-ui", "check-embed", "build-server-release"),
 }
+ALLOWED_JUST_BINARIES = frozenset({"cargo", "cargo-deny", "just", "node", "npm", "npx", "uv"})
+FORBIDDEN_SHELL_SNIPPETS = ("&&", "||", ";", "|", ">", "<", "$(", "`", "target/release/", "target\\release\\")
+REQUIRED_MISE_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "windows-x64")
+MIN_JUST_VERSION = (1, 57, 0)
 
-MAKEFILE_VAR_RE = re.compile(r"\$\(([A-Za-z0-9_]+)\)")
-MAKE_COND_RE = re.compile(r"^(ifeq|ifneq)\s*\(([^,]*),(.*)\)$")
+EXACT_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+EXACT_PY_DEP_RE = re.compile(r"^[a-z0-9-]+==\d+\.\d+\.\d+$")
 NIGHTLY_PIN_RE = re.compile(r"^nightly-\d{4}-\d{2}-\d{2}$")
 CARGO_LOCKED_CMD_RE = re.compile(
-  r"^(?:cargo\s+(?:\+\S+\s+)?(?:build|clippy|doc|fetch|install|miri\s+test|test)|cargo-deny(?:\s+--\S+)*\s+check)\b"
+  r"^(?:cargo\s+(?:\+\S+\s+)?(?:build|clippy|doc|fetch|install|miri\s+test|nextest\s+run|run|test)|cargo-deny(?:\s+--\S+)*\s+check)\b"
 )
 JSONC_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\r\n]*')
 USES_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)")
 PINNED_ACTION_RE = re.compile(r"^[^/]+/[^@]+@[0-9a-f]{40}$")
-IGNORED_SCAN_DIRS = frozenset({".git", ".venv", "node_modules", "target"})
+IGNORED_SCAN_DIRS = frozenset({".git", ".hypothesis", ".pytest_cache", ".venv", "node_modules", "target"})
 
 
-def _expand_makefile_vars(expr: str, variables: dict[str, str], *, default_empty: bool = False) -> str:
-  expanded = expr
-  while True:
-    updated = MAKEFILE_VAR_RE.sub(
-      lambda m: variables.get(m.group(1), "" if default_empty else m.group(0)),
-      expanded,
-    )
-    if updated == expanded:
+def _dump_justfile(justfile_path: Path) -> dict[str, object]:
+  raw = subprocess.check_output(  # noqa: S603
+    ["just", "--justfile", str(justfile_path), "--dump", "--dump-format", "json"],  # noqa: S607
+    text=True,
+    encoding="utf-8",
+  )
+  return cast("dict[str, object]", json.loads(raw))
+
+
+def _extract_just_recipes(
+  dump: dict[str, object],
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]], dict[str, dict[str, str]]]:
+  raw_recipes = cast("dict[str, dict[str, object]]", dump["recipes"])
+  commands: dict[str, tuple[str, ...]] = {}
+  deps: dict[str, tuple[str, ...]] = {}
+  envs: dict[str, dict[str, str]] = {}
+  for name, entry in raw_recipes.items():
+    body = cast("list[list[object]]", entry["body"])
+    lines: list[str] = []
+    for line_parts in body:
+      rendered = "".join(str(part) for part in line_parts).strip()
+      if rendered:
+        lines.append(rendered)
+    commands[name] = tuple(lines)
+    raw_deps = cast("list[dict[str, object]]", entry["dependencies"])
+    deps[name] = tuple(str(dep["recipe"]) for dep in raw_deps)
+    raw_attrs = cast("list[object]", entry["attributes"])
+    recipe_env: dict[str, str] = {}
+    for attr in raw_attrs:
+      if isinstance(attr, dict) and "env" in attr:
+        pair = cast("list[str]", cast("dict[str, object]", attr)["env"])
+        recipe_env[pair[0]] = pair[1]
+    envs[name] = recipe_env
+  return commands, deps, envs
+
+
+def _extract_top_level_yaml_env(workflow_path: Path) -> dict[str, str]:
+  env_map: dict[str, str] = {}
+  in_env = False
+  for line in workflow_path.read_text(encoding="utf-8").splitlines():
+    if line == "env:":
+      in_env = True
+      continue
+    if not in_env:
+      continue
+    if not line.strip() or line.lstrip().startswith("#"):
+      continue
+    if not line.startswith("  "):
       break
-    expanded = updated
-  return expanded.strip()
-
-
-def _eval_make_cond(expr: str, variables: dict[str, str]) -> bool:
-  match = MAKE_COND_RE.match(expr)
-  if match is None:
-    msg = f"Unsupported Makefile conditional: {expr}"
-    raise ValueError(msg)
-  directive, lhs_raw, rhs_raw = match.groups()
-  lhs = _expand_makefile_vars(lhs_raw.strip(), variables, default_empty=True)
-  rhs = _expand_makefile_vars(rhs_raw.strip(), variables, default_empty=True)
-  return lhs == rhs if directive == "ifeq" else lhs != rhs
-
-
-def _step_make_cond_stack(
-  stripped: str,
-  variables: dict[str, str],
-  stack: list[tuple[bool, bool]],
-) -> bool:
-  if stripped.startswith(("ifeq", "ifneq")):
-    parent_active = all(active for active, _ in stack)
-    matched = parent_active and _eval_make_cond(stripped, variables)
-    stack.append((matched, matched))
-    return True
-  if stripped == "else" or stripped.startswith("else "):
-    _, already_matched = stack.pop()
-    parent_active = all(active for active, _ in stack)
-    rest = stripped[4:].strip()
-    matched = parent_active and not already_matched and (not rest or _eval_make_cond(rest, variables))
-    stack.append((matched, already_matched or matched))
-    return True
-  if stripped == "endif":
-    stack.pop()
-    return True
-  return False
-
-
-def _parse_makefile_recipes(
-  makefile_text: str,
-  env: dict[str, str] | None = None,
-) -> dict[str, tuple[str, ...]]:
-  joined = re.sub(r"[ \t]*\\\n[ \t]*", " ", makefile_text)
-  variables: dict[str, str] = dict(env or {})
-  recipes: dict[str, list[str]] = {}
-  cond_stack: list[tuple[bool, bool]] = []
-  current_target: str | None = None
-
-  for raw_line in joined.splitlines():
-    stripped = raw_line.strip()
-    if not stripped or stripped.startswith("#"):
-      continue
-    if _step_make_cond_stack(stripped, variables, cond_stack):
-      current_target = None
-      continue
-    if not all(active for active, _ in cond_stack):
-      continue
-    if raw_line.startswith("\t") and current_target is not None:
-      recipes[current_target].append(stripped)
-      continue
-    current_target = None
-    if ":=" in stripped:
-      key, val = stripped.split(":=", 1)
-      variables[key.strip()] = val.strip()
-    elif ":" in stripped and not stripped.startswith("."):
-      target_name = stripped.split(":", 1)[0].strip()
-      recipes[target_name] = []
-      current_target = target_name
-
-  return {target: tuple(_expand_makefile_vars(cmd, variables) for cmd in cmds) for target, cmds in recipes.items()}
-
-
-def _parse_makefile_prerequisites(makefile_text: str) -> dict[str, tuple[str, ...]]:
-  joined = re.sub(r"[ \t]*\\\n[ \t]*", " ", makefile_text)
-  prereqs: dict[str, tuple[str, ...]] = {}
-  for raw_line in joined.splitlines():
-    stripped = raw_line.strip()
-    if not stripped or stripped.startswith(("#", ".")) or raw_line.startswith("\t") or ":=" in stripped:
-      continue
-    if ":" in stripped:
-      target_name, rhs = stripped.split(":", 1)
-      normal_rhs = rhs.split("|", 1)[0]
-      prereqs[target_name.strip()] = tuple(tok for tok in normal_rhs.split() if tok)
-  return prereqs
+    key, _, raw_val = line.strip().partition(":")
+    env_map[key.strip()] = raw_val.strip().strip('"')
+  return env_map
 
 
 def _non_comment_ignore_lines(path: Path) -> list[str]:
@@ -170,14 +135,6 @@ def _expand_tsconfig_references(repo_root: Path, seeds: list[str]) -> set[str]:
   return visited
 
 
-def _extract_discover_roots(commands: tuple[str, ...]) -> list[Path]:
-  roots: list[Path] = []
-  for cmd in commands:
-    tokens = shlex.split(cmd)
-    roots.extend(Path(tokens[idx + 1]) for idx, tok in enumerate(tokens[:-1]) if tok == "-s")
-  return roots
-
-
 def _collect_hook_python_scripts(node: object) -> list[str]:
   if isinstance(node, dict):
     mapping = cast("dict[str, object]", node)
@@ -206,12 +163,27 @@ def _write_minimal_repo(root: Path, ci_toml_body: str) -> Path:
   return cfg_path
 
 
+def _parse_semver(version: str) -> tuple[int, int, int]:
+  major, minor, patch = version.split(".")
+  return int(major), int(minor), int(patch)
+
+
+def _index_mise_lock(lock_path: Path) -> dict[str, dict[str, object]]:
+  raw_lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+  raw_tools = cast("dict[str, list[dict[str, object]]]", raw_lock["tools"])
+  by_backend: dict[str, dict[str, object]] = {}
+  for entries in raw_tools.values():
+    for entry in entries:
+      by_backend[str(entry["backend"])] = entry
+  return by_backend
+
+
 MINIMAL_TOML_HEADER = """
 name = "Test CI"
 always_trigger_paths = [".github/ci.toml", ".github/workflows/ci.yaml"]
 
 [env]
-NODE_VERSION = "26"
+NODE_VERSION = "26.13.1"
 
 [toolchains.node]
 name = "Setup Node"
@@ -227,10 +199,12 @@ os = "ubuntu-latest"
 
 
 class TestCiPackage(unittest.TestCase):
-  def test_live_ci_config_workflow_sync_and_makefile_command_parity(self) -> None:
+  def test_live_ci_config_workflow_sync_and_justfile_command_parity(self) -> None:
     live_cfg = config.load_config()
     self.assertIsNone(generator.check_or_write_workflow(check_only=True))
     self.assertIsNone(agents_md.check_agents_md())
+    self.assertFalse((config.REPO_ROOT / "Makefile").exists())
+    self.assertFalse((config.REPO_ROOT / "requirements-dev.txt").exists())
 
     rendered_yaml = generator.render_workflow(live_cfg)
     self.assertNotIn("\n  push:\n", rendered_yaml)
@@ -241,41 +215,94 @@ class TestCiPackage(unittest.TestCase):
     build_release_job = next(job for job in live_cfg.jobs if job.id == "build-release")
     self.assertTrue(build_release_job.os_matrix)
 
-    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    ci_recipes = _parse_makefile_recipes(
-      makefile_text,
-      env={"CI": "true"},
-    )
-    # Normalize CI runner PATH binaries (python, venv tools, cargo-deny).
+    justfile_path = config.REPO_ROOT / "justfile"
+    justfile_text = justfile_path.read_text(encoding="utf-8")
+    self.assertIn('[windows]\nset shell := ["cmd.exe", "/d", "/c"]\n', justfile_text)
+    self.assertNotIn("install-node", justfile_text)
+
+    dump = _dump_justfile(justfile_path)
+    if os.name == "nt":
+      settings = cast("dict[str, object]", dump["settings"])
+      self.assertEqual(settings["shell"], {"command": "cmd.exe", "arguments": ["/d", "/c"]})
+
+    recipes, _, recipe_envs = _extract_just_recipes(dump)
+    for recipe_name, cmds in recipes.items():
+      for cmd in cmds:
+        first_tok = cmd.split(" ", 1)[0]
+        self.assertIn(first_tok, ALLOWED_JUST_BINARIES, f"Non-binary command in justfile '{recipe_name}': {cmd}")
+        for bad in FORBIDDEN_SHELL_SNIPPETS:
+          self.assertNotIn(bad, cmd, f"Forbidden shell construct '{bad}' in justfile '{recipe_name}': {cmd}")
+        self.assertNotIn("'*", cmd, f"Single-quoted glob in justfile '{recipe_name}': {cmd}")
+
     ci_normalized = {
-      target: tuple(
-        cmd.replace("python3 ", "python ").replace(".venv/bin/", "").replace(".cargo-tools/bin/", "") for cmd in cmds
-      )
-      for target, cmds in ci_recipes.items()
+      name: (tuple(cmd.replace(" --offline ", " ") for cmd in cmds) if name == "check-deny" else cmds)
+      for name, cmds in recipes.items()
     }
     for job in live_cfg.jobs:
       targets = COMPOSITE_JOB_TARGETS.get(job.id, (job.id,))
       expected_run = tuple(cmd for target in targets for cmd in ci_normalized[target])
-      self.assertEqual(job.run, expected_run, f"Makefile command drift for CI job '{job.id}'")
+      self.assertEqual(job.run, expected_run, f"justfile command drift for CI job '{job.id}'")
+      merged_env = {k: v for target in targets for k, v in recipe_envs[target].items()}
+      self.assertEqual(job.env, merged_env, f"justfile [env(...)] drift for CI job '{job.id}'")
 
-    local_recipes = _parse_makefile_recipes(makefile_text)
-    self.assertEqual(local_recipes["check-spelling"], ('npx cspell "**" --no-progress',))
-    self.assertEqual(local_recipes["check-lint-css"], ('npx stylelint "**/*.css" --ignore-path .gitignore',))
-    self.assertEqual(local_recipes["check-deny"], (".cargo-tools/bin/cargo-deny --locked --offline check",))
-    self.assertFalse(any(cmd.endswith(" -v") for cmd in local_recipes["check-tests-python"]))
+  def test_four_way_exact_semver_toolchain_and_lockfile_parity(self) -> None:
+    live_cfg = config.load_config()
+    rust_tc = tomllib.loads((config.REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))
+    tc_table = cast("dict[str, object]", rust_tc["toolchain"])
+    rust_channel = str(tc_table["channel"])
+    self.assertRegex(rust_channel, EXACT_SEMVER_RE)
+    self.assertIn("wasm32-unknown-unknown", cast("list[str]", tc_table["targets"]))
 
-    verbose_recipes = _parse_makefile_recipes(makefile_text, env={"VERBOSE": "1"})
-    self.assertEqual(verbose_recipes["check-spelling"], ('npx cspell "**" --verbose',))
-    self.assertEqual(
-      verbose_recipes["check-lint-css"],
-      ('npx stylelint "**/*.css" --ignore-path .gitignore --formatter verbose',),
+    setup_rust_text = (config.REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yaml").read_text(encoding="utf-8")
+    expected_toolchain_input = (
+      "  toolchain:\n"
+      "    description: Rust toolchain channel or pinned date (empty inherits rust-toolchain.toml)\n"
+      "    required: false\n"
+      '    default: ""\n'
     )
-    self.assertTrue(all(cmd.endswith(" -v") for cmd in verbose_recipes["check-tests-python"]))
+    self.assertIn(expected_toolchain_input, setup_rust_text)
 
-    windows_recipes = _parse_makefile_recipes(makefile_text, env={"OS": "Windows_NT"})
-    self.assertEqual(windows_recipes["check-ci"], ("python -m tools.ci.generator --check",))
-    self.assertTrue(windows_recipes["check-lint-python"][0].startswith(".venv/Scripts/ruff.exe "))
-    self.assertEqual(windows_recipes["$(NODE_DEPENDENCIES_SENTINEL)"][0], "npm install --package-lock=false")
+    mise_cfg = tomllib.loads((config.REPO_ROOT / "mise.toml").read_text(encoding="utf-8"))
+    mise_settings = cast("dict[str, object]", mise_cfg["settings"])
+    self.assertIs(mise_settings["lockfile"], True)
+    self.assertEqual(tuple(sorted(cast("list[str]", mise_settings["lockfile_platforms"]))), REQUIRED_MISE_PLATFORMS)
+    self.assertIs(cast("dict[str, object]", mise_settings["python"])["compile"], False)
+
+    mise_tools = cast("dict[str, str]", mise_cfg["tools"])
+    for tool_id, version in mise_tools.items():
+      self.assertRegex(version, EXACT_SEMVER_RE, f"Non-exact semver for '{tool_id}' in mise.toml: {version}")
+    self.assertGreaterEqual(_parse_semver(mise_tools["aqua:casey/just"]), MIN_JUST_VERSION)
+
+    lock_by_backend = _index_mise_lock(config.REPO_ROOT / "mise.lock")
+    self.assertEqual(set(lock_by_backend), set(mise_tools))
+    for backend, expected_ver in mise_tools.items():
+      locked_entry = lock_by_backend[backend]
+      self.assertEqual(locked_entry["version"], expected_ver)
+      for platform in REQUIRED_MISE_PLATFORMS:
+        plat_table = cast("dict[str, str]", locked_entry[f"platforms.{platform}"])
+        self.assertTrue(plat_table["checksum"].startswith("sha256:"))
+        self.assertTrue(plat_table["url"].startswith("https://"))
+
+    release_env = _extract_top_level_yaml_env(config.REPO_ROOT / ".github" / "workflows" / "release.yaml")
+    self.assertEqual(live_cfg.env["NODE_VERSION"], mise_tools["core:node"])
+    self.assertEqual(release_env["NODE_VERSION"], mise_tools["core:node"])
+    self.assertEqual(live_cfg.env["PYTHON_VERSION"], mise_tools["core:python"])
+    self.assertEqual(release_env["PYTHON_VERSION"], mise_tools["core:python"])
+    self.assertEqual(live_cfg.env["UV_VERSION"], mise_tools["aqua:astral-sh/uv"])
+
+    installed_tools = {
+      tc.with_args["tool"].split("@", 1)[0]: tc.with_args["tool"].split("@", 1)[1]
+      for job in live_cfg.jobs
+      for tc in job.toolchains
+      if "@" in tc.with_args.get("tool", "")
+    }
+    self.assertEqual(installed_tools["cargo-deny"], mise_tools["aqua:EmbarkStudios/cargo-deny"])
+    self.assertEqual(installed_tools["cargo-nextest"], mise_tools["aqua:nextest-rs/nextest/cargo-nextest"])
+
+    pyproject = tomllib.loads((config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    dev_deps = cast("list[str]", cast("dict[str, object]", pyproject["dependency-groups"])["dev"])
+    for dep in dev_deps:
+      self.assertRegex(dep, EXACT_PY_DEP_RE, f"Unpinned Python dev dependency in pyproject.toml: {dep}")
 
   def test_htmlvalidateignore_matches_gitignore(self) -> None:
     gitignore = _non_comment_ignore_lines(config.REPO_ROOT / ".gitignore")
@@ -287,27 +314,22 @@ class TestCiPackage(unittest.TestCase):
     ci_nightly = live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"]
     self.assertRegex(ci_nightly, NIGHTLY_PIN_RE)
 
-    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    self.assertIn(f"RUST_NIGHTLY_TOOLCHAIN := {ci_nightly}\n", makefile_text)
-    self.assertIn("NPM_INSTALL := npm ci\n", makefile_text)
-
     vscode_settings = _load_jsonc_object(config.REPO_ROOT / ".vscode" / "settings.json")
     self.assertEqual(vscode_settings["rust-analyzer.rustfmt.extraArgs"], [f"+{ci_nightly}"])
 
-    ci_recipes = _parse_makefile_recipes(makefile_text, env={"CI": "true"})
-    self.assertEqual(ci_recipes["$(NODE_DEPENDENCIES_SENTINEL)"][0], "npm ci")
-    for target, cmds in ci_recipes.items():
+    recipes, _, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
+    self.assertTrue(recipes["check-format-rust"][0].startswith(f"cargo +{ci_nightly} fmt "))
+    for target, cmds in recipes.items():
       for cmd in cmds:
-        norm = cmd.replace(".cargo-tools/bin/", "")
-        if CARGO_LOCKED_CMD_RE.match(norm):
-          self.assertIn("--locked", norm, f"Missing --locked in Makefile target '{target}': {cmd}")
+        if CARGO_LOCKED_CMD_RE.match(cmd):
+          self.assertIn("--locked", cmd, f"Missing --locked in justfile recipe '{target}': {cmd}")
 
     for job in live_cfg.jobs:
       for cmd in job.run:
         if CARGO_LOCKED_CMD_RE.match(cmd):
           self.assertIn("--locked", cmd, f"Missing --locked in CI job '{job.id}': {cmd}")
 
-  def test_ci_and_makefile_cover_all_workspace_crates_and_tsconfigs(self) -> None:
+  def test_ci_and_justfile_cover_all_workspace_crates_and_tsconfigs(self) -> None:
     live_cfg = config.load_config()
     cargo_raw = tomllib.loads((config.REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))
     workspace = cast("dict[str, object]", cargo_raw["workspace"])
@@ -342,9 +364,8 @@ class TestCiPackage(unittest.TestCase):
       npm_jobs = {item.job.id for item in npm_plan.decisions if item.run}
       self.assertIn("check-tests-python", npm_jobs, f"npm manifest '{npm_manifest}' missing CI job 'check-tests-python'")
 
-    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    ci_recipes = _parse_makefile_recipes(makefile_text, env={"CI": "true"})
-    tsc_tokens = shlex.split(ci_recipes["check-types-ts"][0])
+    recipes, _, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
+    tsc_tokens = shlex.split(recipes["check-types-ts"][0])
     tsc_seeds = [tok for tok in tsc_tokens if tok.endswith(".json")]
     covered_tsconfigs = _expand_tsconfig_references(config.REPO_ROOT, tsc_seeds)
 
@@ -356,15 +377,14 @@ class TestCiPackage(unittest.TestCase):
       for required in ("check-types-ts", "check-lint-ts", "check-tests-python"):
         self.assertIn(required, ts_jobs, f"TS config '{rel_cfg}' missing CI job '{required}'")
       if rel_cfg != "tsconfig.base.json":
-        self.assertIn(rel_cfg, covered_tsconfigs, f"TS config '{rel_cfg}' is not built by Makefile check-types-ts")
+        self.assertIn(rel_cfg, covered_tsconfigs, f"TS config '{rel_cfg}' is not built by justfile check-types-ts")
 
   def test_config_rejects_cycles_unknown_deps_unused_items_and_missing_paths(self) -> None:
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)
-      cycle_cfg = _write_minimal_repo(
-        root,
-        MINIMAL_TOML_HEADER
-        + """
+      cases: tuple[tuple[str, str], ...] = (
+        (
+          """
 [[jobs]]
 id = "a"
 emoji = "🅰️"
@@ -383,14 +403,10 @@ paths = ["src/**"]
 step_name = "Run B"
 run = ["echo b"]
 """,
-      )
-      with self.assertRaisesRegex(ValueError, "Cycle detected"):
-        config.load_config(cycle_cfg, root)
-
-      unused_group_cfg = _write_minimal_repo(
-        root,
-        MINIMAL_TOML_HEADER
-        + """
+          "Cycle detected",
+        ),
+        (
+          """
 [[jobs]]
 id = "a"
 emoji = "🅰️"
@@ -399,14 +415,10 @@ paths = ["src/**"]
 step_name = "Run A"
 run = ["echo a"]
 """,
-      )
-      with self.assertRaisesRegex(ValueError, "Unused path_groups"):
-        config.load_config(unused_group_cfg, root)
-
-      unused_tc_cfg = _write_minimal_repo(
-        root,
-        MINIMAL_TOML_HEADER
-        + """
+          "Unused path_groups",
+        ),
+        (
+          """
 [toolchains.extra]
 name = "Unused"
 uses = "actions/checkout@v7"
@@ -419,14 +431,10 @@ paths = ["@node"]
 step_name = "Run A"
 run = ["echo a"]
 """,
-      )
-      with self.assertRaisesRegex(ValueError, "Unused toolchains"):
-        config.load_config(unused_tc_cfg, root)
-
-      missing_action_cfg = _write_minimal_repo(
-        root,
-        MINIMAL_TOML_HEADER
-        + """
+          "Unused toolchains",
+        ),
+        (
+          """
 [toolchains.broken]
 name = "Broken"
 uses = "$/.github/actions/missing-action"
@@ -439,14 +447,10 @@ paths = ["@node"]
 step_name = "Run A"
 run = ["echo a"]
 """,
-      )
-      with self.assertRaisesRegex(ValueError, "missing-action"):
-        config.load_config(missing_action_cfg, root)
-
-      legacy_local_cfg = _write_minimal_repo(
-        root,
-        MINIMAL_TOML_HEADER
-        + """
+          "missing-action",
+        ),
+        (
+          """
 [toolchains.legacy]
 name = "Legacy"
 uses = "./.github/actions/setup-node"
@@ -459,14 +463,10 @@ paths = ["@node"]
 step_name = "Run A"
 run = ["echo a"]
 """,
-      )
-      with self.assertRaisesRegex(ValueError, "self-repository syntax"):
-        config.load_config(legacy_local_cfg, root)
-
-      missing_file_cfg = _write_minimal_repo(
-        root,
-        MINIMAL_TOML_HEADER
-        + """
+          "self-repository syntax",
+        ),
+        (
+          """
 [[jobs]]
 id = "a"
 emoji = "🅰️"
@@ -475,14 +475,10 @@ paths = ["@node", "does-not-exist.json"]
 step_name = "Run A"
 run = ["echo a"]
 """,
-      )
-      with self.assertRaisesRegex(ValueError, "does not exist"):
-        config.load_config(missing_file_cfg, root)
-
-      unknown_dep_cfg = _write_minimal_repo(
-        root,
-        MINIMAL_TOML_HEADER
-        + """
+          "does not exist",
+        ),
+        (
+          """
 [[jobs]]
 id = "a"
 emoji = "🅰️"
@@ -492,14 +488,10 @@ paths = ["@node"]
 step_name = "Run A"
 run = ["echo a"]
 """,
-      )
-      with self.assertRaisesRegex(ValueError, "depends on unknown job"):
-        config.load_config(unknown_dep_cfg, root)
-
-      unsupported_glob_cfg = _write_minimal_repo(
-        root,
-        MINIMAL_TOML_HEADER
-        + """
+          "depends on unknown job",
+        ),
+        (
+          """
 [[jobs]]
 id = "a"
 emoji = "🅰️"
@@ -508,14 +500,10 @@ paths = ["@node", "src/*.{ts,js}"]
 step_name = "Run A"
 run = ["echo a"]
 """,
-      )
-      with self.assertRaisesRegex(ValueError, "Unsupported glob syntax"):
-        config.load_config(unsupported_glob_cfg, root)
-
-      non_canonical_cfg = _write_minimal_repo(
-        root,
-        MINIMAL_TOML_HEADER
-        + """
+          "Unsupported glob syntax",
+        ),
+        (
+          """
 [[jobs]]
 id = "a"
 emoji = "🅰️"
@@ -524,9 +512,72 @@ paths = ["./package.json"]
 step_name = "Run A"
 run = ["echo a"]
 """,
+          "Non-canonical CI path",
+        ),
       )
-      with self.assertRaisesRegex(ValueError, "Non-canonical CI path"):
-        config.load_config(non_canonical_cfg, root)
+      for body, expected_err in cases:
+        cfg_file = _write_minimal_repo(root, MINIMAL_TOML_HEADER + body)
+        with self.assertRaisesRegex(ValueError, expected_err):
+          config.load_config(cfg_file, root)
+
+  def test_job_fetch_depth_and_env_validation_and_rendering(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      valid_cfg_path = _write_minimal_repo(
+        root,
+        MINIMAL_TOML_HEADER
+        + """
+[[jobs]]
+id = "check-thresholds"
+emoji = "📏"
+toolchains = ["node"]
+fetch_depth = 0
+env = { CUSTOM_FLAG = "1" }
+paths = ["@node"]
+step_name = "Check thresholds"
+run = ["npx knip"]
+""",
+      )
+      loaded = config.load_config(valid_cfg_path, root)
+      self.assertEqual(loaded.jobs[0].fetch_depth, 0)
+      self.assertEqual(loaded.jobs[0].env, {"CUSTOM_FLAG": "1"})
+      rendered = generator.render_workflow(loaded)
+      self.assertIn('    env:\n      CUSTOM_FLAG: "1"\n', rendered)
+      self.assertIn("        with:\n          fetch-depth: 0\n          persist-credentials: false\n", rendered)
+
+      bad_fetch = _write_minimal_repo(
+        root,
+        MINIMAL_TOML_HEADER
+        + """
+[[jobs]]
+id = "a"
+emoji = "🅰️"
+toolchains = ["node"]
+fetch_depth = -1
+paths = ["@node"]
+step_name = "Run A"
+run = ["echo a"]
+""",
+      )
+      with self.assertRaisesRegex(ValueError, "fetch_depth must be a non-negative integer"):
+        config.load_config(bad_fetch, root)
+
+      bad_env = _write_minimal_repo(
+        root,
+        MINIMAL_TOML_HEADER
+        + """
+[[jobs]]
+id = "a"
+emoji = "🅰️"
+toolchains = ["node"]
+env = { BAD = 1 }
+paths = ["@node"]
+step_name = "Run A"
+run = ["echo a"]
+""",
+      )
+      with self.assertRaisesRegex(ValueError, "env entries must map non-empty strings"):
+        config.load_config(bad_env, root)
 
     dumped = generator.dump_yaml(
       {
@@ -672,13 +723,6 @@ run = ["echo a"]
         if match is not None and not match.group(1).startswith("$/"):
           self.assertRegex(match.group(1), PINNED_ACTION_RE, f"Unpinned action in {action_yaml}: {match.group(1)}")
 
-    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    deny_tc = next(
-      tc for job in live_cfg.jobs for tc in job.toolchains if tc.with_args.get("tool", "").startswith("cargo-deny@")
-    )
-    deny_version = deny_tc.with_args["tool"].removeprefix("cargo-deny@")
-    self.assertIn(f"CARGO_DENY_VERSION := {deny_version}\n", makefile_text)
-
     parsed_jsonc = json.loads(
       _strip_jsonc_comments(
         '{\n  // header: https://example.com\n  "url": "https://example.com//path", // trailing comment\n  "n": 1\n}'
@@ -704,29 +748,32 @@ run = ["echo a"]
       with self.assertRaisesRegex(ValueError, "timeout_minutes must be a positive integer"):
         config.load_config(bad_timeout_cfg, Path(tmp))
 
-  def test_makefile_check_orders_offline_deny_after_embed_and_tests(self) -> None:
-    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    prereqs = _parse_makefile_prerequisites(makefile_text)
-    check_prereqs = prereqs["check"]
-    self.assertIn("check-tests", check_prereqs)
-    self.assertIn("check-embed", check_prereqs)
-    self.assertIn("check-deny", check_prereqs)
-    self.assertLess(check_prereqs.index("check-tests"), check_prereqs.index("check-deny"))
-    self.assertLess(check_prereqs.index("check-embed"), check_prereqs.index("check-deny"))
+  def test_justfile_check_orders_offline_deny_after_embed_and_tests(self) -> None:
+    _, deps, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
+    check_deps = deps["check"]
+    self.assertIn("check-tests", check_deps)
+    self.assertIn("check-embed", check_deps)
+    self.assertIn("check-deny", check_deps)
+    self.assertLess(check_deps.index("check-tests"), check_deps.index("check-deny"))
+    self.assertLess(check_deps.index("check-embed"), check_deps.index("check-deny"))
 
   def test_python_test_suites_and_hooks_json_scripts_are_wired(self) -> None:
-    makefile_text = (config.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    ci_recipes = _parse_makefile_recipes(makefile_text, env={"CI": "true"})
-    discover_roots = _extract_discover_roots(ci_recipes["check-tests-python"])
-    self.assertTrue(discover_roots, "Expected unittest discover -s roots in check-tests-python")
+    recipes, _, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
+    self.assertEqual(recipes["check-tests-python"], ("uv run --locked pytest",))
+
+    pyproject = tomllib.loads((config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    pytest_opts = cast("dict[str, object]", cast("dict[str, object]", pyproject["tool"])["pytest"])["ini_options"]
+    testpaths = [Path(entry) for entry in cast("list[str]", cast("dict[str, object]", pytest_opts)["testpaths"])]
+    self.assertTrue(testpaths)
 
     for scan_dir in ("tools", ".agents"):
-      for test_file in sorted((config.REPO_ROOT / scan_dir).rglob("test_*.py")):
-        rel_test = test_file.relative_to(config.REPO_ROOT)
-        self.assertTrue(
-          any(rel_test.is_relative_to(root) for root in discover_roots),
-          f"Python test '{rel_test.as_posix()}' is not covered by Makefile/.github/ci.toml check-tests-python",
-        )
+      for pattern in ("test_*.py", "*_test.py"):
+        for test_file in sorted((config.REPO_ROOT / scan_dir).rglob(pattern)):
+          rel_test = test_file.relative_to(config.REPO_ROOT)
+          self.assertTrue(
+            any(rel_test.is_relative_to(root) for root in testpaths),
+            f"Python test '{rel_test.as_posix()}' is not covered by pyproject.toml testpaths",
+          )
 
     hooks_path = config.REPO_ROOT / ".agents" / "hooks.json"
     if hooks_path.is_file():
@@ -737,3 +784,34 @@ run = ["echo a"]
           (hooks_path.parent / rel_script).is_file(),
           f"Missing hook script target '.agents/{rel_script}' referenced in .agents/hooks.json",
         )
+
+  def test_clean_helper_preserves_repo_lint_target_and_self_deletes_active_venv(self) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      tsbuild = root / "fractal-explorer-ui" / "tsconfig.tsbuildinfo"
+      tsbuild.parent.mkdir(parents=True)
+      tsbuild.write_text("{}", encoding="utf-8")
+      repo_lint_bin = root / "tools" / "repo-lint" / "target" / "release" / "repo-lint"
+      repo_lint_bin.parent.mkdir(parents=True)
+      repo_lint_bin.write_text("bin", encoding="utf-8")
+
+      self.assertEqual(clean.run_cli([]), 2)
+      self.assertEqual(clean.run_cli(["build", "--repo-root", str(root)]), 0)
+      self.assertFalse(tsbuild.exists())
+      self.assertTrue(repo_lint_bin.exists())
+
+      venv_dir = root / ".venv"
+      venv.EnvBuilder(with_pip=False).create(venv_dir)
+      venv_py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+      env = dict(os.environ, PYTHONPATH=str(config.REPO_ROOT))
+      res = subprocess.run(  # noqa: S603
+        [str(venv_py), "-m", "tools.ci.clean", "all", "--repo-root", str(root)],
+        cwd=config.REPO_ROOT,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+      )
+      self.assertEqual(res.returncode, 0, res.stderr)
+      self.assertFalse(venv_dir.exists())
+      self.assertFalse(repo_lint_bin.exists())

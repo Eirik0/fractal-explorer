@@ -32,7 +32,9 @@ READING_ORDER_PREFIXES: tuple[tuple[str, int], ...] = (
   (".github/", 6),
   (".agents/", 6),
 )
-ROOT_BUILD_FILES = frozenset({"Makefile", "Cargo.toml", "package.json", "deny.toml"})
+ROOT_BUILD_FILES = frozenset(
+  {"Cargo.toml", "deny.toml", "justfile", "knip.json", "mise.toml", "package.json", "pyproject.toml", "rust-toolchain.toml"}
+)
 SOURCE_EXTENSIONS = (".rs", ".ts", ".py", ".css", ".html", ".wgsl")
 ORIGIN_MARKERS = (" (renamed from ", " (copied from ")
 _TOKENIZE_ERRORS = (tokenize.TokenError, IndentationError)
@@ -127,7 +129,9 @@ def collect_peer_constants(bundle: DiffBundle, changed_norm: Sequence[str], repo
 
 def collect_workflow_triggers(changed_norm: Sequence[str], repo_root: Path) -> tuple[str, ...]:
   """Summarize aggregate .github/workflows/*.yaml event triggers and release builds when CI/build files change."""
-  if not any(p.startswith((".github/", "tools/ci/")) or p == "Makefile" for p in changed_norm):
+  if not any(
+    p.startswith((".github/", "tools/ci/")) or p in {"justfile", "mise.toml", "rust-toolchain.toml"} for p in changed_norm
+  ):
     return ()
   wf_dir = repo_root / ".github" / "workflows"
   if not wf_dir.is_dir():

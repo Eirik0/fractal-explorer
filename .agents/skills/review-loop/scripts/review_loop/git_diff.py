@@ -14,7 +14,7 @@ MAX_INLINE_DIFF_CHARS = 65_000
 MAX_UNTRACKED_FILE_BYTES = 100_000
 BINARY_PROBE_BYTES = 8_192
 
-LOCKFILE_NAMES = frozenset({"Cargo.lock", "package-lock.json"})
+LOCKFILE_NAMES = frozenset({"Cargo.lock", "mise.lock", "package-lock.json", "uv.lock"})
 SAFE_BASE_REF_RE = re.compile(r"^[A-Za-z0-9_.~^/@{}-]+$")
 _DIFF_FILE_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
 _DIFF_HEADER_PATH_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
@@ -246,7 +246,7 @@ def is_test_path(rel_path: str) -> bool:
     ".test." in norm
     or "/test_" in wrapped
     or "/tests/" in wrapped
-    or norm.endswith(("_tests.rs", "_test.rs", "_test.ts", "_test.py"))
+    or norm.endswith(("_tests.rs", "_test.rs", "_test.ts", "_test.py", "conftest.py"))
     or "test_support." in norm
     or "test.utils." in norm
   )

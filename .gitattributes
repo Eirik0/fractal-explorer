@@ -1,5 +1,18 @@
 # Use lf for line endings
 * text=auto eol=lf
 
+# Binary assets
+*.gz binary
+*.ico binary
+*.jpeg binary
+*.jpg binary
+*.pdf binary
+*.png binary
+*.wasm binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.zip binary
+
 # Collapse generated files in pull request diffs
 .github/workflows/ci.yaml linguist-generated=true

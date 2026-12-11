@@ -81,8 +81,8 @@ class TestWorkflow(unittest.TestCase):
       self.assertEqual(lock_report["active_lenses"], [])
       self.assertEqual(lock_calls, [])
 
-      (repo / "Makefile").write_text("check:\n\t@echo ok\n", encoding="utf-8")
-      git_commit_all(repo, "Update Makefile")
+      (repo / "justfile").write_text("check:\n  cargo test --locked --workspace\n", encoding="utf-8")
+      git_commit_all(repo, "Update justfile")
       single_report, single_calls = _run_mock_review(repo, {"base": "main...", "user_goal": "Single commit check"})
       self.assertEqual(
         single_report["active_lenses"],
@@ -101,7 +101,7 @@ class TestWorkflow(unittest.TestCase):
         {
           "base": "main...",
           "user_goal": "CI and UI update",
-          "approved_decisions": ["Use CSS custom properties", "Keep Makefile target names"],
+          "approved_decisions": ["Use CSS custom properties", "Keep justfile recipe names"],
           "focus_files": ["fractal-explorer-ui/src/style.css"],
         },
       )

@@ -21,7 +21,7 @@ DEFAULT_TEMPLATE_PATH = REPO_ROOT / "tools" / "ci" / "template.yaml"
 
 HEADER = (
   "# GENERATED FROM .github/ci.toml AND tools/ci/template.yaml - DO NOT EDIT MANUALLY.\n"
-  "# Run `make fix` to regenerate and `make check-ci` to verify.\n\n"
+  "# Run `just fix` to regenerate and `just check-ci` to verify.\n\n"
 )
 YAML_SCALAR_HAZARD_RE = re.compile(
   r"^(?:true|false|null|yes|no|on|off|~|[+-]?\d+(?:\.\d+)?)$"
@@ -147,14 +147,22 @@ def _build_job_dict(job: JobSpec, matrix_os: tuple[MatrixOs, ...]) -> dict[str, 
     "needs": needs,
     "if": if_expr,
   }
+  if job.env:
+    spec["env"] = dict[str, YamlValue](job.env)
   if job.os_matrix:
     include_items: list[YamlItem] = [FlowMap({"name": entry.name, "os": entry.os}) for entry in matrix_os]
     spec["strategy"] = {"matrix": {"include": include_items}}
+
+  checkout_with: dict[str, YamlValue] = {}
+  if job.fetch_depth is not None:
+    checkout_with["fetch-depth"] = job.fetch_depth
+  checkout_with["persist-credentials"] = False
+
   steps: list[YamlItem] = [
     {
       "name": "🛒 Checkout repo",
       "uses": CHECKOUT_ACTION,
-      "with": {"persist-credentials": False},
+      "with": checkout_with,
     },
     *(
       {
@@ -208,10 +216,10 @@ def check_or_write_workflow(
   expected = render_workflow(config).encode("utf-8")
   if check_only:
     if not workflow_path.is_file():
-      return f"{workflow_path} does not exist; run `make fix` to generate it."
+      return f"{workflow_path} does not exist; run `just fix` to generate it."
     actual = workflow_path.read_bytes()
     if actual != expected:
-      return f"{workflow_path} is out of date with {config_path}; run `make fix` to regenerate it."
+      return f"{workflow_path} is out of date with {config_path}; run `just fix` to regenerate it."
     return None
 
   workflow_path.write_bytes(expected)
@@ -222,11 +230,13 @@ def main() -> None:
   """CLI entrypoint to generate or verify .github/workflows/ci.yaml."""
   args = sys.argv[1:]
   if args not in ([], ["--check"]):
-    sys.exit("Usage: python -m tools.ci.generator [--check]")
+    sys.stderr.write("Usage: python -m tools.ci.generator [--check]\n")
+    sys.exit(2)
   check_only = args == ["--check"]
   error = check_or_write_workflow(check_only=check_only)
   if error is not None:
-    sys.exit(error)
+    sys.stderr.write(f"{error}\n")
+    sys.exit(1)
   action = "verified" if check_only else "generated"
   sys.stdout.write(f"CI workflow {action}: {DEFAULT_WORKFLOW_PATH.relative_to(REPO_ROOT).as_posix()}\n")
 

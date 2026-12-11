@@ -18,7 +18,7 @@ from review_loop.rubric import (
 
 TRACKED_SAMPLE = [
   "AGENTS.md",
-  "Makefile",
+  "justfile",
   "README.md",
   ".cspell.json",
   ".github/ci.toml",
@@ -56,7 +56,7 @@ class TestRubric(unittest.TestCase):
         [
           ".github/ci.toml",
           "tools/ci/generator.py",
-          "Makefile",
+          "justfile",
           "fractal-explorer-ui/package.json",
           "fractal-explorer-ui/tsconfig.json",
         ]
@@ -179,7 +179,7 @@ class TestRubric(unittest.TestCase):
       bad = Path(tmp) / "checklist.md"
       bad.write_text("# Rubric\n\n## Lens [unknown-lens] — Bad\n1. Nope\n", encoding="utf-8")
       with self.assertRaises(ValueError):
-        load_lens_specs(["Makefile"], checklist_path=bad)
+        load_lens_specs(["justfile"], checklist_path=bad)
 
   def test_wrap_code_fence_expands_past_embedded_backticks(self) -> None:
     fenced = wrap_code_fence("code with ```` four backticks", "markdown")
