@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -318,10 +320,23 @@ def _repo_state_for(state: _SimState, target_cwd: Path) -> tuple[Path | None, _R
   return repo_root, existing
 
 
+def _resolve_git_executable() -> str | None:
+  for entry in os.environ.get("PATH", "").split(os.pathsep):
+    cleaned = entry.strip('"') if os.name == "nt" else entry
+    if cleaned and Path(cleaned).is_absolute():
+      found = shutil.which(str(Path(cleaned) / "git"))
+      if found is not None:
+        return found
+  return None
+
+
 def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
   try:
+    git_exe = _resolve_git_executable()
+    if git_exe is None:
+      return None
     res = subprocess.run(
-      ["git", "--no-optional-locks", "-C", str(repo_dir), "status", "--porcelain", "--untracked-files=no"],
+      [git_exe, "--no-optional-locks", "-C", str(repo_dir), "status", "--porcelain", "--untracked-files=no"],
       check=False,
       capture_output=True,
       text=True,
@@ -329,7 +344,7 @@ def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
       errors="replace",
       timeout=GIT_STATUS_TIMEOUT_SECONDS,
     )
-  except _SUBPROCESS_ERRORS:
+  except (*_SUBPROCESS_ERRORS, ValueError):
     return None
   if res.returncode != 0:
     return None

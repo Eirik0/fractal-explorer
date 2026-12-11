@@ -1,9 +1,8 @@
 """Deterministic pre-review static checks for protected branches and AGENTS.md budgets."""
 
-import subprocess
 from pathlib import Path
 
-from review_loop.git_diff import DEFAULT_REPO_ROOT
+from review_loop.git_diff import DEFAULT_REPO_ROOT, read_symbolic_branch_name
 
 
 RULE_SOFT_LIMIT_BYTES = 15_000
@@ -14,14 +13,8 @@ PROTECTED_BRANCH = "main"
 def _check_protected_branch(repo_root: Path) -> dict[str, str] | None:
   if not (repo_root / ".git").exists():
     return None
-  result = subprocess.run(
-    ["git", "-C", str(repo_root), "symbolic-ref", "--quiet", "--short", "HEAD"],
-    check=False,
-    capture_output=True,
-    text=True,
-  )
-  branch = result.stdout.strip()
-  if result.returncode != 0 or branch != PROTECTED_BRANCH:
+  branch = read_symbolic_branch_name(repo_root)
+  if branch != PROTECTED_BRANCH:
     return None
   return {
     "severity": "high",

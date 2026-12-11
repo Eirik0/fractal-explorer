@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO, cast
 
+from tools.ci import git_cli
 from tools.ci.config import REPO_ROOT
 from tools.ci.decoders import load_toml_object
 
@@ -21,16 +22,6 @@ RELEASE_TAG_RE = re.compile(r"^v(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$"
 MERGE_PR_RE = re.compile(r"^Merge pull request #(?P<number>\d+) from ")
 MERGE_MIN_PARENTS = 2
 SHA256_CHUNK_SIZE = 65_536
-GIT_REPO_ENV_VARS = frozenset(
-  {
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_WORK_TREE",
-  }
-)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -46,16 +37,7 @@ class ReleasePlan:
 
 
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-  clean_env = {k: v for k, v in os.environ.items() if k not in GIT_REPO_ENV_VARS}
-  return subprocess.run(
-    ["git", *args],
-    cwd=repo_root,
-    env=clean_env,
-    check=False,
-    capture_output=True,
-    text=True,
-    encoding="utf-8",
-  )
+  return git_cli.run_git(repo_root, *args, strip_repo_env=True)
 
 
 def _git_output(repo_root: Path, *args: str) -> str:

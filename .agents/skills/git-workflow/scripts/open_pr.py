@@ -2,6 +2,7 @@
 
 import argparse
 import dataclasses
+import os
 import re
 import shutil
 import subprocess
@@ -51,9 +52,30 @@ def _validate_git_name(value: str, label: str) -> str:
   return cleaned
 
 
+def try_resolve_executable(name: str) -> str | None:
+  """Resolve a bare executable basename strictly from absolute PATH entries without dereferencing shims."""
+  if not name or name in {".", ".."} or Path(name).name != name:
+    return None
+  for entry in os.environ.get("PATH", "").split(os.pathsep):
+    cleaned = entry.strip('"') if os.name == "nt" else entry
+    if cleaned and Path(cleaned).is_absolute():
+      found = shutil.which(str(Path(cleaned) / name))
+      if found is not None:
+        return found
+  return None
+
+
+def _resolve_required_executable(name: str) -> str:
+  resolved = try_resolve_executable(name)
+  if resolved is None:
+    msg = f"Required executable '{name}' was not found in absolute PATH directories"
+    raise FileNotFoundError(msg)
+  return resolved
+
+
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
   return subprocess.run(
-    ["git", "-C", str(repo_root), "-c", "core.quotePath=false", *args],
+    [_resolve_required_executable("git"), "-C", str(repo_root), "-c", "core.quotePath=false", *args],
     check=False,
     capture_output=True,
     text=True,
@@ -168,7 +190,7 @@ def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _try_gh_cli(context: PrContext, title: str, body_file: Path, stderr: TextIO) -> str | None:
-  gh_bin = shutil.which("gh")
+  gh_bin = try_resolve_executable("gh")
   if gh_bin is None:
     stderr.write("gh CLI not found; falling back to compare URL (paste PR body manually).\n")
     return None
@@ -286,7 +308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
   args = _build_parser().parse_args(argv, namespace=_OpenPrArgs())
   try:
     return run_open_pr(args.title, args.body_file, base_override=args.base)
-  except ValueError as exc:
+  except (OSError, ValueError) as exc:
     sys.stderr.write(f"Error: {exc}\n")
     return 1
 

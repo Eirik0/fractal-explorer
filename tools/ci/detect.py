@@ -3,12 +3,12 @@
 import dataclasses
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import TextIO
 
+from tools.ci import git_cli
 from tools.ci.config import DEFAULT_CONFIG_PATH, REPO_ROOT, CiConfig, JobSpec, load_config
 
 
@@ -108,21 +108,13 @@ def collect_pr_changed_files(repo_root: Path, base_ref: str) -> tuple[str, ...]:
   if not base_ref or base_ref.startswith("-") or not SAFE_REF_RE.match(base_ref):
     msg = f"Invalid GITHUB_BASE_REF '{base_ref}'"
     raise ValueError(msg)
-  raw = subprocess.check_output(
-    [
-      "git",
-      "-C",
-      str(repo_root),
-      "-c",
-      "core.quotePath=false",
-      "diff",
-      "--name-only",
-      "--no-renames",
-      "-z",
-      f"origin/{base_ref}...HEAD",
-    ],
-    text=True,
-    encoding="utf-8",
+  raw = git_cli.git_check_output(
+    repo_root,
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    f"origin/{base_ref}...HEAD",
   )
   paths = sorted({entry for entry in raw.split("\0") if entry})
   return tuple(paths)
@@ -161,7 +153,7 @@ def run_cli(
     if github_summary:
       with Path(github_summary).open("a", encoding="utf-8") as handle:
         handle.write(summary_md)
-  except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as err:
+  except (OSError, RuntimeError, ValueError) as err:
     stderr.write(f"CI change detection failed: {err}\n")
     return 1
 

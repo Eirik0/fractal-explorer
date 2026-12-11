@@ -1,11 +1,12 @@
 """Unit tests for tools.ci.detect."""
 
 import io
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from tools.ci import config, detect
+from tools.ci import config, detect, git_cli
 
 
 def test_change_detection_modes_and_git_diff_invocation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -35,12 +36,13 @@ def test_change_detection_modes_and_git_diff_invocation(monkeypatch: pytest.Monk
 
   recorded_cmds: list[list[str]] = []
 
-  def fake_check_output(cmd: list[str], **_kwargs: object) -> str:
+  def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
     recorded_cmds.append(cmd)
-    return "old/a.ts\0new/a.ts\0"
+    return subprocess.CompletedProcess(cmd, 0, "old/a.ts\0new/a.ts\0", "")
 
-  monkeypatch.setattr(detect.subprocess, "check_output", fake_check_output)
+  monkeypatch.setattr(git_cli.subprocess, "run", fake_run)
   assert detect.collect_pr_changed_files(config.REPO_ROOT, "main") == ("new/a.ts", "old/a.ts")
+  assert Path(recorded_cmds[0][0]).is_absolute()
   assert "--no-renames" in recorded_cmds[0]
 
   with pytest.raises(ValueError, match="Invalid GITHUB_BASE_REF"):

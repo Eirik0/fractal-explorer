@@ -123,8 +123,9 @@ Prebuilt release binaries are currently unsigned, so your operating system may p
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary `decodeFrame`, `OverlayRenderer`,
   `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and tabbed settings UI).
 - `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`), PR change detector,
-  terminal gate evaluator, `.venv`-safe cross-OS cleanup helper (`clean.py`), declarative JSON/TOML boundary decoders
-  (`decoders.py`), multi-OS release planner/packager (`release.py`), and co-located `pytest`/`Hypothesis` `*_test.py` suites.
+  terminal gate evaluator, `.venv`-safe cross-OS cleanup helper (`clean.py`), `CWD`-safe Git subprocess boundary
+  (`git_cli.py`), declarative JSON/TOML boundary decoders (`decoders.py`), multi-OS release planner/packager (`release.py`),
+  and co-located `pytest`/`Hypothesis` `*_test.py` suites.
 - `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`, `rust-and-os.txt`,
   `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
 - `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management (`fractal_explorer` + Vite).

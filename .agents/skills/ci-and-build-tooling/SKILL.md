@@ -58,11 +58,13 @@ or Python tooling so local checks and cross-OS CI stay strictly synchronized.
 
 ## Cross-OS Python 3.15+ Tooling & `pytest` Hygiene
 
-- **Single-run `"All"` `basedpyright` (`reportAny = "error"`) & zero `# noqa`:** Configure `ruff` in `.ruff.toml` (ignoring
-  `D100..D107`, `S603`, `S607` globally and `PLR2004`, `S101` on `*_test.py` / `conftest.py` / `*test_support.py`, with zero
-  inline `# noqa` comments) and run a single root `uv run --locked basedpyright` (`pythonPlatform = "All"`, `strict`,
-  `reportAny = "error"`). Confine `# pyright: ignore[reportAny]` strictly to the 4 declarative JSON/TOML boundary decoders
-  (`tools/ci/decoders.py`, `review_loop/decoders.py`, `git_guard.py`, `ask_guard.py`).
+- **Single-run `"All"` `basedpyright` (`reportAny = "error"`), Imperative-Shell `S603`/`S607` quarantine, & zero `# noqa`:**
+  Configure `ruff` in `.ruff.toml` (ignoring `D100..D107` globally, keeping `S607` globally active across production code via
+  `CWD`-excluding `PATH` executable resolution, scoping `S603` `per-file-ignores` strictly to the 7 Imperative-Shell subprocess
+  boundary modules, and allowing `PLR2004`/`S101`/`S603`/`S607` on `*_test.py` / `*test_support.py` and `PLR2004`/`S101` on
+  `conftest.py`, with zero inline `# noqa` comments) and run a single root `uv run --locked basedpyright`
+  (`pythonPlatform = "All"`, `strict`, `reportAny = "error"`). Confine `# pyright: ignore[reportAny]` strictly to the 4
+  declarative JSON/TOML boundary decoders (`tools/ci/decoders.py`, `review_loop/decoders.py`, `git_guard.py`, `ask_guard.py`).
 - **Win32 `ctypes` `Protocol`s, `NO_COLOR`, & `0`/`1`/`2` exit codes:** Type Win32 console FFI via `typing.Protocol` callables
   (zero `ctypes.POINTER`), honor `NO_COLOR` and `isatty()`, use `pathlib.Path` over `os.path` and `logging`/`sys.stdout.write`
   over `print()`, and return `0` (ok), `1` (check/runtime failure), or `2` (CLI usage error).

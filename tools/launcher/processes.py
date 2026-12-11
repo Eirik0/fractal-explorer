@@ -1,6 +1,7 @@
 """Shared logic for the fractal_explorer and vite dev processes."""
 
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -45,11 +46,22 @@ def start_fractal_explorer_dev(dev_token: str) -> subprocess.Popen[str]:
   )
 
 
+def _resolve_executable(name: str) -> str:
+  for entry in os.environ.get("PATH", "").split(os.pathsep):
+    cleaned = entry.strip('"') if os.name == "nt" else entry
+    if cleaned and Path(cleaned).is_absolute():
+      found = shutil.which(str(Path(cleaned) / name))
+      if found is not None:
+        return found
+  msg = f"Required executable '{name}' was not found in absolute PATH directories"
+  raise FileNotFoundError(msg)
+
+
 def start_vite_server(dev_token: str) -> subprocess.Popen[str]:
   """Start vite directly via node on 127.0.0.1:5173 without port fallback."""
   return subprocess.Popen(
     [
-      "node",
+      _resolve_executable("node"),
       "./node_modules/vite/bin/vite.js",
       "./fractal-explorer-ui",
       "--host",

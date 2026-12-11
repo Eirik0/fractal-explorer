@@ -35,8 +35,6 @@ ignore = [
   "D107",  # undocumented-public-init
   "D203",  # incorrect-blank-line-before-class (conflicts with "D211": blank-line-before-class)
   "D213",  # multi-line-summary-second-line (conflicts with "D212": multi-line-summary-first-line)
-  "S603",  # subprocess-without-shell-equals-true
-  "S607",  # start-process-with-partial-path
 ]
 select = [
   # /* cSpell:disable */
@@ -86,13 +84,38 @@ max-returns = 5
 max-statements = 45
 
 [lint.per-file-ignores]
+".agents/skills/git-workflow/scripts/git_guard.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell git status boundary)
+]
+".agents/skills/git-workflow/scripts/open_pr.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell git/gh CLI boundary)
+]
+".agents/skills/review-loop/scripts/review_loop/git_diff.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell git diff boundary)
+]
+"tools/ci/clean.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell Windows .venv re-exec boundary)
+]
+"tools/ci/git_cli.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell tools.ci git boundary)
+]
+"tools/ci/release.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell release binary --version probe)
+]
+"tools/launcher/processes.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell dev server process boundary)
+]
 "**/*_test.py" = [
   "PLR2004",  # magic-value-comparison
   "S101",  # assert
+  "S603",  # subprocess-without-shell-equals-true
+  "S607",  # start-process-with-partial-path
 ]
 "**/*test_support.py" = [
   "PLR2004",  # magic-value-comparison
   "S101",  # assert
+  "S603",  # subprocess-without-shell-equals-true
+  "S607",  # start-process-with-partial-path
 ]
 "**/conftest.py" = [
   "PLR2004",  # magic-value-comparison

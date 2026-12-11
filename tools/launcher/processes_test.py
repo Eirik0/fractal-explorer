@@ -99,6 +99,7 @@ def test_processes_start_dev_with_port_no_open_and_shared_dev_token(monkeypatch:
   assert dev_cwd == processes.REPO_ROOT
 
   _ = processes.start_vite_server("secret-dev-token")
-  _vite_cmd, vite_env, vite_cwd = recorded[1]
+  vite_cmd, vite_env, vite_cwd = recorded[1]
+  assert Path(vite_cmd[0]).is_absolute()
   assert vite_env[processes.DEV_AUTH_ENV_VAR] == "secret-dev-token"
   assert vite_cwd == processes.REPO_ROOT
