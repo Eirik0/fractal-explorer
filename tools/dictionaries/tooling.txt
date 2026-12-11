@@ -1,6 +1,7 @@
 addopts
 autosquash
 basedpyright
+caplog
 charliermarsh
 classlist
 clippy
@@ -22,6 +23,7 @@ kebabcase
 knip
 lightningcss
 lockfile
+lockfiles
 mise
 namepath
 nextest

@@ -43,7 +43,6 @@ STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "**/package.json",
   "**/tsconfig*.json",
   "**/vite.config.ts",
-  "**/pyrightconfig.json",
   "justfile",
   "knip.json",
   "mise.toml",

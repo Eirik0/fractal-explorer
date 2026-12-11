@@ -58,6 +58,11 @@ class GuardDecision:
     return {"decision": self.decision}
 
 
+def decode_json_value(raw: str) -> object:
+  """Decode JSON text at the standalone hook boundary without leaking Any."""
+  return cast("object", json.loads(raw))  # pyright: ignore[reportAny]
+
+
 def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) -> int:
   """Read Antigravity PreToolUse JSON from stdin and write an exception-total GuardDecision JSON to stdout."""
   writer = out_stream if out_stream is not None else sys.stdout
@@ -66,7 +71,7 @@ def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) 
   try:
     raw = _read_raw_stdin(in_stream).strip()
     if raw:
-      parsed = json.loads(raw)
+      parsed = decode_json_value(raw)
       if isinstance(parsed, Mapping):
         extracted = _extract_payload_inputs(cast("Mapping[str, object]", parsed))
         if extracted is not None:
@@ -114,19 +119,15 @@ def read_symbolic_branch(start_dir: Path) -> tuple[Path | None, str | None]:
   """Locate enclosing Git repository root and active symbolic branch without spawning git."""
   resolved = _safe_resolve(start_dir)
   for candidate in (resolved, *resolved.parents):
-    try:
-      dot_git = candidate / ".git"
-      exists = dot_git.exists()
-    except OSError:
-      continue
-    if not exists:
+    dot_git = candidate / ".git"
+    if not _safe_exists(dot_git):
       continue
     git_dir = _resolve_git_dir(candidate, dot_git)
     branch: str | None = None
     if git_dir is not None:
       try:
         head_text = (git_dir / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
-      except OSError:
+      except OSError, ValueError:
         head_text = ""
       if head_text.startswith("ref: refs/heads/"):
         branch = head_text.removeprefix("ref: refs/heads/")
@@ -319,8 +320,8 @@ def _repo_state_for(state: _SimState, target_cwd: Path) -> tuple[Path | None, _R
 
 def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
   try:
-    res = subprocess.run(  # noqa: S603
-      ["git", "--no-optional-locks", "-C", str(repo_dir), "status", "--porcelain", "--untracked-files=no"],  # noqa: S607
+    res = subprocess.run(
+      ["git", "--no-optional-locks", "-C", str(repo_dir), "status", "--porcelain", "--untracked-files=no"],
       check=False,
       capture_output=True,
       text=True,
@@ -525,7 +526,7 @@ def _resolve_git_dir(candidate: Path, dot_git: Path) -> Path | None:
     if not dot_git.is_file():
       return None
     pointer = dot_git.read_text(encoding="utf-8", errors="replace").strip()
-  except OSError:
+  except OSError, ValueError:
     return None
   if not pointer.startswith("gitdir:"):
     return None
@@ -535,14 +536,14 @@ def _resolve_git_dir(candidate: Path, dot_git: Path) -> Path | None:
 def _safe_resolve(path: Path) -> Path:
   try:
     return path.resolve()
-  except OSError:
+  except OSError, ValueError:
     return path
 
 
 def _safe_exists(path: Path) -> bool:
   try:
     return path.exists()
-  except OSError:
+  except OSError, ValueError:
     return False
 
 

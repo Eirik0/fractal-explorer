@@ -134,7 +134,6 @@ fix-format-toml:
 # Typecheck Python tooling and agent scripts
 check-types-python:
   uv run --locked basedpyright
-  uv run --locked basedpyright -p .agents
 
 # Typecheck TypeScript composite projects
 check-types-ts:

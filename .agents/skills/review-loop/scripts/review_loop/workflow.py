@@ -22,6 +22,7 @@ from review_loop.arbiter import (
   should_run_arbiter,
   should_run_macro_critic,
 )
+from review_loop.decoders import load_json_value, raw_decode_json_value
 from review_loop.deduplicate import FINDING_SCHEMA, aggregate_findings
 from review_loop.digest import StructuralDigest, build_structural_digest
 from review_loop.git_diff import DEFAULT_REPO_ROOT, DiffBundle, collect_changes, has_commits_ahead_of_default, run_git
@@ -237,7 +238,7 @@ def _read_mapping_arg(raw_args: object, key: str) -> Mapping[str, object] | None
     return None
   value = cast("Mapping[str, object]", raw_args).get(key)
   if isinstance(value, str) and value.strip():
-    parsed = json.loads(value)
+    parsed = load_json_value(value)
     return cast("Mapping[str, object]", parsed) if isinstance(parsed, Mapping) else None
   return cast("Mapping[str, object]", value) if isinstance(value, Mapping) else None
 
@@ -275,14 +276,13 @@ async def _recover_prior_digest(
 def _extract_snapshot_from_output(raw_output: str) -> Mapping[str, object] | None:
   if '"digest_snapshot"' not in raw_output:
     return None
-  decoder = json.JSONDecoder()
   search_pos = 0
   while True:
     brace_idx = raw_output.find("{", search_pos)
     if brace_idx < 0:
       return None
     try:
-      payload, _ = decoder.raw_decode(raw_output, brace_idx)
+      payload, _ = raw_decode_json_value(raw_output, brace_idx)
     except json.JSONDecodeError:
       search_pos = brace_idx + 1
       continue

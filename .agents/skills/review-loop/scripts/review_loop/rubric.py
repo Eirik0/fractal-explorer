@@ -56,7 +56,6 @@ SPECIALIST_RULES: dict[str, _PathRule] = {
       "**/Cargo.toml",
       "**/package.json",
       "**/tsconfig*.json",
-      "**/pyrightconfig.json",
       "**/vite.config.ts",
       "deny.toml",
       ".clippy.toml",

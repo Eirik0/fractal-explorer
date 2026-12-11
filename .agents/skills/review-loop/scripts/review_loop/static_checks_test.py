@@ -1,44 +1,38 @@
 """Tests for pre-review protected-branch and AGENTS.md invariant checks."""
 
-import tempfile
-import unittest
 from pathlib import Path
 
-from review_loop.git_test_support import run_git_cmd, temp_git_repo
+from review_loop.git_test_support import init_git_repo, run_git_cmd
 from review_loop.static_checks import RULE_HARD_LIMIT_BYTES, RULE_SOFT_LIMIT_BYTES, check_static_invariants
 
 
-class TestStaticChecks(unittest.TestCase):
-  def test_detects_crlf_and_byte_budget_thresholds_on_agents_md(self) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-      repo = Path(tmp)
-      self.assertEqual(check_static_invariants(repo_root=repo), [])
+def test_detects_crlf_and_byte_budget_thresholds_on_agents_md(tmp_path: Path) -> None:
+  assert check_static_invariants(repo_root=tmp_path) == []
 
-      (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
-      self.assertEqual(check_static_invariants(repo_root=repo), [])
+  (tmp_path / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
+  assert check_static_invariants(repo_root=tmp_path) == []
 
-      (repo / "AGENTS.md").write_bytes(b"line1\r\nline2\r\n")
-      crlf_issues = check_static_invariants(repo_root=repo)
-      self.assertEqual(len(crlf_issues), 1)
-      self.assertIn("CRLF", crlf_issues[0]["title"])
+  (tmp_path / "AGENTS.md").write_bytes(b"line1\r\nline2\r\n")
+  crlf_issues = check_static_invariants(repo_root=tmp_path)
+  assert len(crlf_issues) == 1
+  assert "CRLF" in crlf_issues[0]["title"]
 
-      (repo / "AGENTS.md").write_bytes(b"a" * RULE_SOFT_LIMIT_BYTES)
-      soft_issues = check_static_invariants(repo_root=repo)
-      self.assertEqual(soft_issues[0]["severity"], "medium")
+  (tmp_path / "AGENTS.md").write_bytes(b"a" * RULE_SOFT_LIMIT_BYTES)
+  assert check_static_invariants(repo_root=tmp_path)[0]["severity"] == "medium"
 
-      (repo / "AGENTS.md").write_bytes(b"a" * RULE_HARD_LIMIT_BYTES)
-      hard_issues = check_static_invariants(repo_root=repo)
-      self.assertEqual(hard_issues[0]["severity"], "high")
+  (tmp_path / "AGENTS.md").write_bytes(b"a" * RULE_HARD_LIMIT_BYTES)
+  assert check_static_invariants(repo_root=tmp_path)[0]["severity"] == "high"
 
-  def test_rejects_protected_main_branch_until_feature_branch_created(self) -> None:
-    with temp_git_repo() as repo:
-      (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
 
-      on_main = check_static_invariants(repo_root=repo)
-      self.assertEqual(len(on_main), 1)
-      self.assertEqual(on_main[0]["severity"], "high")
-      self.assertEqual(on_main[0]["file"], ".git/HEAD")
-      self.assertEqual(check_static_invariants(repo_root=repo, check_branch=False), [])
+def test_rejects_protected_main_branch_until_feature_branch_created(tmp_path: Path) -> None:
+  repo = init_git_repo(tmp_path)
+  (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
 
-      run_git_cmd(repo, "switch", "-c", "add-widget")
-      self.assertEqual(check_static_invariants(repo_root=repo), [])
+  on_main = check_static_invariants(repo_root=repo)
+  assert len(on_main) == 1
+  assert on_main[0]["severity"] == "high"
+  assert on_main[0]["file"] == ".git/HEAD"
+  assert check_static_invariants(repo_root=repo, check_branch=False) == []
+
+  run_git_cmd(repo, "switch", "-c", "add-widget")
+  assert check_static_invariants(repo_root=repo) == []

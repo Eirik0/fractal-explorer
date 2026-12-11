@@ -51,8 +51,8 @@ class DiffBundle:
 
 def run_git(repo_root: Path, *git_args: str) -> str:
   """Execute a read-only git command rooted at repo_root."""
-  return subprocess.check_output(  # noqa: S603
-    ["git", "-C", str(repo_root), "-c", "core.quotePath=false", *git_args],  # noqa: S607
+  return subprocess.check_output(
+    ["git", "-C", str(repo_root), "-c", "core.quotePath=false", *git_args],
     text=True,
     encoding="utf-8",
     errors="replace",
@@ -77,8 +77,8 @@ def read_base_blob(bundle: DiffBundle, repo_root: Path, rel_path: str) -> bytes 
 
 
 def _read_git_blob(repo_root: Path, rev: str, rel_path: str) -> bytes | None:
-  res = subprocess.run(  # noqa: S603
-    ["git", "-C", str(repo_root), "show", f"{rev}:{rel_path}"],  # noqa: S607
+  res = subprocess.run(
+    ["git", "-C", str(repo_root), "show", f"{rev}:{rel_path}"],
     check=False,
     capture_output=True,
   )
@@ -86,8 +86,8 @@ def _read_git_blob(repo_root: Path, rev: str, rel_path: str) -> bytes | None:
 
 
 def _verify_commit(repo_root: Path, rev: str, base: str) -> str:
-  result = subprocess.run(  # noqa: S603
-    ["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],  # noqa: S607
+  result = subprocess.run(
+    ["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
     check=False,
     capture_output=True,
     text=True,
@@ -106,8 +106,8 @@ def _commit_subjects(repo_root: Path, rev_range: str) -> tuple[str, ...]:
 def has_commits_ahead_of_default(repo_root: Path) -> bool:
   """Return whether HEAD has at least one local commit ahead of origin/main or main."""
   for upstream in ("origin/main", "main"):
-    probe = subprocess.run(  # noqa: S603
-      ["git", "-C", str(repo_root), "rev-list", "--count", f"{upstream}..HEAD"],  # noqa: S607
+    probe = subprocess.run(
+      ["git", "-C", str(repo_root), "rev-list", "--count", f"{upstream}..HEAD"],
       check=False,
       capture_output=True,
       text=True,

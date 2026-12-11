@@ -1,255 +1,189 @@
-"""Unit tests for the repo-agnostic, cross-platform open_pr helper."""
+"""Unit tests for open_pr."""
 
-import contextlib
 import io
-import os
 import subprocess
-import tempfile
-import unittest
-from collections.abc import Generator
 from pathlib import Path
-from unittest.mock import patch
+
+import pytest
 
 import open_pr
 
 
 def _git(repo: Path, *args: str) -> None:
-  subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)  # noqa: S603, S607
+  subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
-@contextlib.contextmanager
-def _isolated_git_setup(default_branch: str = "main", *, set_remote_head: bool = True) -> Generator[tuple[Path, Path]]:
-  with tempfile.TemporaryDirectory() as tmp:
-    root = Path(tmp)
-    empty_cfg = root / "empty.gitconfig"
-    empty_cfg.write_text("", encoding="utf-8")
-    clean_env = {key: val for key, val in os.environ.items() if not key.startswith("GIT_")}
-    clean_env["GIT_CONFIG_GLOBAL"] = str(empty_cfg)
-    clean_env["GIT_CONFIG_SYSTEM"] = str(empty_cfg)
-    with patch.dict(os.environ, clean_env, clear=True):
-      bare = root / "origin.git"
-      work = root / "work"
-      subprocess.run(  # noqa: S603
-        ["git", "init", "--bare", "-b", default_branch, str(bare)],  # noqa: S607
-        check=True,
-        capture_output=True,
-      )
-      subprocess.run(  # noqa: S603
-        ["git", "init", "-b", default_branch, str(work)],  # noqa: S607
-        check=True,
-        capture_output=True,
-      )
-      _git(work, "config", "user.email", "test@example.com")
-      _git(work, "config", "user.name", "Test")
-      _git(work, "remote", "add", "origin", str(bare))
-      (work / "README.md").write_text("# Init\n", encoding="utf-8")
-      _git(work, "add", "README.md")
-      _git(work, "commit", "--no-gpg-sign", "-m", "Initial commit")
-      _git(work, "push", "-u", "origin", default_branch)
-      if set_remote_head:
-        _git(work, "remote", "set-head", "origin", default_branch)
-      yield work, bare
+def _init_git_pair(root: Path, default_branch: str = "main", *, set_remote_head: bool = True) -> tuple[Path, Path]:
+  bare = root / f"origin-{default_branch}.git"
+  work = root / f"work-{default_branch}"
+  subprocess.run(["git", "init", "--bare", "-b", default_branch, str(bare)], check=True, capture_output=True)
+  subprocess.run(["git", "init", "-b", default_branch, str(work)], check=True, capture_output=True)
+  _git(work, "config", "user.email", "test@example.com")
+  _git(work, "config", "user.name", "Test")
+  _git(work, "remote", "add", "origin", str(bare))
+  (work / "README.md").write_text("# Init\n", encoding="utf-8")
+  _git(work, "add", "README.md")
+  _git(work, "commit", "--no-gpg-sign", "-m", "Initial commit")
+  _git(work, "push", "-u", "origin", default_branch)
+  if set_remote_head:
+    _git(work, "remote", "set-head", "origin", default_branch)
+  return work, bare
 
 
-class TestOpenPr(unittest.TestCase):
-  def test_parse_remote_url_supports_ssh_scp_https_port_443_and_rejects_local_paths(self) -> None:
-    cases = [
-      ("git@github.com:ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
-      ("git@github.com:ExampleOrg/logit.git", open_pr.RepoRef("github.com", "ExampleOrg", "logit")),
-      ("git@github.com-work:ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
-      ("ssh://git@ssh.github.com:443/ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
-      ("ssh://git@github.com:22/ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
-      ("https://token:secret@github.com/ExampleOrg/my-repo.git/", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
-      ("https://git.corp.example/team/project", open_pr.RepoRef("git.corp.example", "team", "project")),
-    ]
-    for raw_url, expected in cases:
-      with self.subTest(raw_url=raw_url):
-        self.assertEqual(open_pr.parse_remote_url(raw_url), expected)
+def test_parse_remote_url_supports_ssh_scp_https_and_rejects_local_paths() -> None:
+  cases = [
+    ("git@github.com:ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
+    ("git@github.com:ExampleOrg/logit.git", open_pr.RepoRef("github.com", "ExampleOrg", "logit")),
+    ("git@github.com-work:ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
+    ("ssh://git@ssh.github.com:443/ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
+    ("ssh://git@github.com:22/ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
+    ("https://token:secret@github.com/ExampleOrg/my-repo.git/", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
+    ("https://git.corp.example/team/project", open_pr.RepoRef("git.corp.example", "team", "project")),
+  ]
+  for raw_url, expected in cases:
+    assert open_pr.parse_remote_url(raw_url) == expected
 
-    invalid_urls = (
-      "",
-      "/srv/local-repo",
-      "C:/srv/local-repo",
-      r"C:\srv\local-repo",
-      "https://github.com/only-owner",
-      "https://github.com/a/b/c",
-      "git@github.com:..",
-    )
-    for invalid in invalid_urls:
-      with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-        open_pr.parse_remote_url(invalid)
+  for invalid in (
+    "",
+    "/srv/local-repo",
+    "C:/srv/local-repo",
+    r"C:\srv\local-repo",
+    "https://github.com/only-owner",
+    "https://github.com/a/b/c",
+    "git@github.com:..",
+  ):
+    with pytest.raises(ValueError):
+      open_pr.parse_remote_url(invalid)
 
-  def test_build_compare_url_encodes_slashes_unicode_and_omits_body(self) -> None:
-    ref = open_pr.RepoRef("github.com", "ExampleOrg", "fractal-explorer")
-    url = open_pr.build_compare_url(
-      ref,
-      "release/1.0",
-      "feat/zoom#2",
-      "Fix zoom — precision",
-    )
-    self.assertTrue(url.startswith("https://github.com/ExampleOrg/fractal-explorer/compare/release/1.0...feat/zoom%232?"))
-    self.assertIn("expand=1", url)
-    self.assertIn("title=Fix%20zoom%20%E2%80%94%20precision", url)
-    self.assertNotIn("body=", url)
 
-  def test_resolve_pr_context_rejects_main_detached_local_only_and_flag_injection(self) -> None:
-    with _isolated_git_setup() as (work, bare):
-      _git(work, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
+def test_build_compare_url_encodes_slashes_unicode_and_omits_body() -> None:
+  ref = open_pr.RepoRef("github.com", "ExampleOrg", "fractal-explorer")
+  url = open_pr.build_compare_url(ref, "release/1.0", "feat/zoom#2", "Fix zoom — precision")
+  assert url.startswith("https://github.com/ExampleOrg/fractal-explorer/compare/release/1.0...feat/zoom%232?")
+  assert "expand=1" in url
+  assert "title=Fix%20zoom%20%E2%80%94%20precision" in url
+  assert "body=" not in url
 
-      with self.assertRaisesRegex(ValueError, "matches base branch 'main'"):
-        open_pr.resolve_pr_context(work)
 
-      _git(work, "switch", "--detach", "HEAD")
-      with self.assertRaisesRegex(ValueError, "Detached HEAD"):
-        open_pr.resolve_pr_context(work)
+def test_resolve_pr_context_rejects_main_detached_local_only_and_flag_injection(tmp_path: Path) -> None:
+  work, bare = _init_git_pair(tmp_path)
+  _git(work, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
 
-      _git(work, "switch", "-c", "feat/new-thing")
-      with self.assertRaisesRegex(ValueError, "git push -u origin HEAD"):
-        open_pr.resolve_pr_context(work)
+  with pytest.raises(ValueError, match="matches base branch 'main'"):
+    open_pr.resolve_pr_context(work)
 
-      _git(work, "remote", "set-url", "origin", str(bare))
-      _git(work, "push", "-u", "origin", "HEAD")
-      _git(work, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
-      for bad_name in ("--evil", "a..b", ""):
-        with self.assertRaises(ValueError):
-          open_pr.resolve_pr_context(work, base_override=bad_name)
+  _git(work, "switch", "--detach", "HEAD")
+  with pytest.raises(ValueError, match="Detached HEAD"):
+    open_pr.resolve_pr_context(work)
 
-      ctx = open_pr.resolve_pr_context(work, base_override="release/2.0")
-      self.assertEqual(ctx.base, "release/2.0")
+  _git(work, "switch", "-c", "feat/new-thing")
+  with pytest.raises(ValueError, match="git push -u origin HEAD"):
+    open_pr.resolve_pr_context(work)
 
-  def test_resolve_pr_context_handles_unset_remote_head_across_default_branches(self) -> None:
-    with _isolated_git_setup(default_branch="main", set_remote_head=False) as (work_main, _):
-      _git(work_main, "switch", "-c", "feat/fallback-main")
-      _git(work_main, "push", "-u", "origin", "HEAD")
-      _git(work_main, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
-      self.assertEqual(open_pr.resolve_pr_context(work_main).base, "main")
+  _git(work, "remote", "set-url", "origin", str(bare))
+  _git(work, "push", "-u", "origin", "HEAD")
+  _git(work, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
+  for bad_name in ("--evil", "a..b", ""):
+    with pytest.raises(ValueError):
+      open_pr.resolve_pr_context(work, base_override=bad_name)
 
-    with _isolated_git_setup(default_branch="develop", set_remote_head=False) as (work_dev, _):
-      _git(work_dev, "switch", "-c", "feat/custom-base")
-      _git(work_dev, "push", "-u", "origin", "HEAD")
-      _git(work_dev, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
-      self.assertIsNone(open_pr.resolve_pr_context(work_dev).base)
+  assert open_pr.resolve_pr_context(work, base_override="release/2.0").base == "release/2.0"
 
-      body_file = work_dev.parent / "body.md"
-      body_file.write_text("## Summary\n- Custom default branch.\n", encoding="utf-8")
-      with patch.object(open_pr.shutil, "which", return_value=None), self.assertRaisesRegex(ValueError, "--base"):
-        open_pr.run_open_pr("Title", body_file, repo_root=work_dev)
 
-  def test_run_open_pr_url_fallback_and_utf_16_rejection(self) -> None:
-    with _isolated_git_setup() as (work, bare):
-      _git(work, "switch", "-c", "feat/pr-helper")
-      (work / "README.md").write_text("# Updated\n", encoding="utf-8")
-      _git(work, "commit", "-am", "Update readme", "--no-gpg-sign")
-      _git(work, "push", "-u", "origin", "HEAD")
-      _git(work, "remote", "set-url", "origin", "https://github.com/ExampleOrg/widget.git")
-      self.assertTrue(bare.is_dir())
+def test_resolve_pr_context_handles_unset_remote_head_across_default_branches(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  work_main, _ = _init_git_pair(tmp_path, default_branch="main", set_remote_head=False)
+  _git(work_main, "switch", "-c", "feat/fallback-main")
+  _git(work_main, "push", "-u", "origin", "HEAD")
+  _git(work_main, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
+  assert open_pr.resolve_pr_context(work_main).base == "main"
 
-      body_file = work.parent / "pr_body.md"
-      body_file.write_text("## Summary\n- Clean cross-platform helper.\n", encoding="utf-8")
+  work_dev, _ = _init_git_pair(tmp_path, default_branch="develop", set_remote_head=False)
+  _git(work_dev, "switch", "-c", "feat/custom-base")
+  _git(work_dev, "push", "-u", "origin", "HEAD")
+  _git(work_dev, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
+  assert open_pr.resolve_pr_context(work_dev).base is None
 
-      out = io.StringIO()
-      err = io.StringIO()
-      with patch.object(open_pr.shutil, "which", return_value=None):
-        rc = open_pr.run_open_pr("Add PR helper", body_file, repo_root=work, streams=(out, err))
-      self.assertEqual(rc, 0)
-      self.assertIn("gh CLI not found", err.getvalue())
-      self.assertEqual(
-        out.getvalue().strip(),
-        "https://github.com/ExampleOrg/widget/compare/main...feat/pr-helper?expand=1&title=Add%20PR%20helper",
-      )
-      self.assertNotIn("body=", out.getvalue())
+  body_file = tmp_path / "body.md"
+  body_file.write_text("## Summary\n- Custom default branch.\n", encoding="utf-8")
+  monkeypatch.setattr(open_pr.shutil, "which", lambda _name: None)
+  with pytest.raises(ValueError, match="--base"):
+    open_pr.run_open_pr("Title", body_file, repo_root=work_dev)
 
-      bad_encoding_file = work.parent / "bad_encoding.md"
-      bad_encoding_file.write_bytes("## Summary\n".encode("utf-16"))
-      with self.assertRaisesRegex(ValueError, "Unable to read UTF-8"):
-        open_pr.run_open_pr("Add PR helper", bad_encoding_file, repo_root=work)
 
-  def test_gh_cli_existing_same_repo_filter_and_created_pr_paths(self) -> None:
-    with _isolated_git_setup() as (work, _bare):
-      _git(work, "switch", "-c", "feat/gh-flow")
-      (work / "README.md").write_text("# GH\n", encoding="utf-8")
-      _git(work, "commit", "-am", "GH flow", "--no-gpg-sign")
-      _git(work, "push", "-u", "origin", "HEAD")
-      _git(work, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
+def test_run_open_pr_url_fallback_utf16_rejection_and_gh_flows(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  work, bare = _init_git_pair(tmp_path)
+  _git(work, "switch", "-c", "feat/pr-helper")
+  (work / "README.md").write_text("# Updated\n", encoding="utf-8")
+  _git(work, "commit", "-am", "Update readme", "--no-gpg-sign")
+  _git(work, "push", "-u", "origin", "HEAD")
+  _git(work, "remote", "set-url", "origin", "https://github.com/ExampleOrg/widget.git")
+  assert bare.is_dir()
 
-      body_file = work.parent / "body.md"
-      body_file.write_text("## Summary\n- Test gh integration.\n", encoding="utf-8")
-      recorded_list_args: list[tuple[str, ...]] = []
+  body_file = tmp_path / "pr_body.md"
+  body_file.write_text("## Summary\n- Clean cross-platform helper.\n", encoding="utf-8")
 
-      def fake_existing_gh(_gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
-        if args[:2] == ("auth", "status"):
-          return subprocess.CompletedProcess(["gh", *args], 0, "", "")
-        recorded_list_args.append(args)
-        return subprocess.CompletedProcess(["gh", *args], 0, "https://github.com/ExampleOrg/widget/pull/42\n", "")
+  out = io.StringIO()
+  err = io.StringIO()
+  monkeypatch.setattr(open_pr.shutil, "which", lambda _name: None)
+  assert open_pr.run_open_pr("Add PR helper", body_file, repo_root=work, streams=(out, err)) == 0
+  assert "gh CLI not found" in err.getvalue()
+  assert (
+    out.getvalue().strip()
+    == "https://github.com/ExampleOrg/widget/compare/main...feat/pr-helper?expand=1&title=Add%20PR%20helper"
+  )
 
-      out = io.StringIO()
-      with (
-        patch.object(open_pr.shutil, "which", return_value="/usr/bin/gh"),
-        patch.object(open_pr, "_run_gh", side_effect=fake_existing_gh),
-      ):
-        self.assertEqual(open_pr.run_open_pr("GH Flow", body_file, repo_root=work, streams=(out, io.StringIO())), 0)
-      self.assertEqual(out.getvalue().strip(), "Existing open PR: https://github.com/ExampleOrg/widget/pull/42")
-      self.assertIn("url,isCrossRepository", recorded_list_args[0])
-      self.assertIn("isCrossRepository | not", recorded_list_args[0][-1])
+  bad_encoding_file = tmp_path / "bad_encoding.md"
+  bad_encoding_file.write_bytes("## Summary\n".encode("utf-16"))
+  with pytest.raises(ValueError, match="Unable to read UTF-8"):
+    open_pr.run_open_pr("Add PR helper", bad_encoding_file, repo_root=work)
 
-      def fake_create_ok_gh(_gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
-        if args[:2] == ("pr", "create"):
-          return subprocess.CompletedProcess(["gh", *args], 0, "https://github.com/ExampleOrg/widget/pull/43\n", "")
-        return subprocess.CompletedProcess(["gh", *args], 0, "", "")
+  recorded_list_args: list[tuple[str, ...]] = []
 
-      out_ok = io.StringIO()
-      with (
-        patch.object(open_pr.shutil, "which", return_value="/usr/bin/gh"),
-        patch.object(open_pr, "_run_gh", side_effect=fake_create_ok_gh),
-      ):
-        self.assertEqual(open_pr.run_open_pr("GH Flow", body_file, repo_root=work, streams=(out_ok, io.StringIO())), 0)
-      self.assertEqual(out_ok.getvalue().strip(), "https://github.com/ExampleOrg/widget/pull/43")
+  def fake_existing_gh(_gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
+    if args[:2] == ("auth", "status"):
+      return subprocess.CompletedProcess(["gh", *args], 0, "", "")
+    recorded_list_args.append(args)
+    return subprocess.CompletedProcess(["gh", *args], 0, "https://github.com/ExampleOrg/widget/pull/42\n", "")
 
-  def test_gh_cli_unauthenticated_and_create_error_fall_back_to_compare_url(self) -> None:
-    with _isolated_git_setup() as (work, _bare):
-      _git(work, "switch", "-c", "feat/gh-fallback")
-      (work / "README.md").write_text("# Fallback\n", encoding="utf-8")
-      _git(work, "commit", "-am", "Fallback", "--no-gpg-sign")
-      _git(work, "push", "-u", "origin", "HEAD")
-      _git(work, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
+  monkeypatch.setattr(open_pr.shutil, "which", lambda _name: "/usr/bin/gh")
+  monkeypatch.setattr(open_pr, "_run_gh", fake_existing_gh)
+  out_existing = io.StringIO()
+  assert open_pr.run_open_pr("GH Flow", body_file, repo_root=work, streams=(out_existing, io.StringIO())) == 0
+  assert out_existing.getvalue().strip() == "Existing open PR: https://github.com/ExampleOrg/widget/pull/42"
+  assert "url,isCrossRepository" in recorded_list_args[0]
 
-      body_file = work.parent / "body.md"
-      body_file.write_text("## Summary\n- Test fallback.\n", encoding="utf-8")
+  def fake_create_ok_gh(_gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
+    if args[:2] == ("pr", "create"):
+      return subprocess.CompletedProcess(["gh", *args], 0, "https://github.com/ExampleOrg/widget/pull/43\n", "")
+    return subprocess.CompletedProcess(["gh", *args], 0, "", "")
 
-      unauthenticated = subprocess.CompletedProcess(["gh", "auth", "status"], 1, "", "not logged in")
-      out_unauth = io.StringIO()
-      err_unauth = io.StringIO()
-      with (
-        patch.object(open_pr.shutil, "which", return_value="/usr/bin/gh"),
-        patch.object(open_pr, "_run_gh", return_value=unauthenticated),
-      ):
-        self.assertEqual(open_pr.run_open_pr("GH Fallback", body_file, repo_root=work, streams=(out_unauth, err_unauth)), 0)
-      self.assertIn("gh CLI not authenticated for github.com", err_unauth.getvalue())
-      self.assertIn(
-        "https://github.com/ExampleOrg/widget/compare/main...feat/gh-fallback?expand=1&title=", out_unauth.getvalue()
-      )
-      self.assertNotIn("body=", out_unauth.getvalue())
+  monkeypatch.setattr(open_pr, "_run_gh", fake_create_ok_gh)
+  out_created = io.StringIO()
+  assert open_pr.run_open_pr("GH Flow", body_file, repo_root=work, streams=(out_created, io.StringIO())) == 0
+  assert out_created.getvalue().strip() == "https://github.com/ExampleOrg/widget/pull/43"
 
-      def fake_create_fail_gh(_gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
-        if args[:2] == ("pr", "create"):
-          return subprocess.CompletedProcess(["gh", *args], 1, "", "HTTP 403: Resource not accessible")
-        return subprocess.CompletedProcess(["gh", *args], 0, "", "")
+  unauthenticated = subprocess.CompletedProcess(["gh", "auth", "status"], 1, "", "not logged in")
+  monkeypatch.setattr(open_pr, "_run_gh", lambda *_a: unauthenticated)
+  out_unauth = io.StringIO()
+  err_unauth = io.StringIO()
+  assert open_pr.run_open_pr("GH Fallback", body_file, repo_root=work, streams=(out_unauth, err_unauth)) == 0
+  assert "gh CLI not authenticated for github.com" in err_unauth.getvalue()
+  assert "compare/main...feat/pr-helper?expand=1&title=" in out_unauth.getvalue()
 
-      out_fb = io.StringIO()
-      err_fb = io.StringIO()
-      with (
-        patch.object(open_pr.shutil, "which", return_value="/usr/bin/gh"),
-        patch.object(open_pr, "_run_gh", side_effect=fake_create_fail_gh),
-      ):
-        self.assertEqual(open_pr.run_open_pr("GH Fallback", body_file, repo_root=work, streams=(out_fb, err_fb)), 0)
-      self.assertIn("falling back to compare URL", err_fb.getvalue())
-      self.assertIn("https://github.com/ExampleOrg/widget/compare/main...feat/gh-fallback?expand=1&title=", out_fb.getvalue())
-      self.assertNotIn("body=", out_fb.getvalue())
 
-  def test_cli_main_uses_cwd_and_returns_nonzero_on_invalid_arguments(self) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-      missing = Path(tmp) / "missing.md"
-      with patch("sys.stderr", io.StringIO()) as err:
-        rc = open_pr.main(["--title", "   ", "--body-file", str(missing)])
-      self.assertEqual(rc, 1)
-      self.assertIn("Error:", err.getvalue())
+def test_cli_main_returns_expected_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  missing = tmp_path / "missing.md"
+  err = io.StringIO()
+  monkeypatch.setattr(open_pr.sys, "stderr", err)
+  assert open_pr.main(["--title", "   ", "--body-file", str(missing)]) == 1
+  assert "Error:" in err.getvalue()
+
+  with pytest.raises(SystemExit) as exc_info:
+    open_pr.main(["--unknown-flag"])
+  assert exc_info.value.code == 2

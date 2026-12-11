@@ -441,7 +441,6 @@ jobs:
       - name: 🗿 Check types (basedpyright)
         run: |
           uv run --locked basedpyright
-          uv run --locked basedpyright -p .agents
 
   check-types-ts:
     name: 🔷 check-types-ts / 🐧 ubuntu

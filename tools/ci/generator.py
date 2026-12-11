@@ -4,7 +4,9 @@ import dataclasses
 import json
 import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TextIO
 
 from tools.ci.config import (
   DEFAULT_CONFIG_PATH,
@@ -226,19 +228,36 @@ def check_or_write_workflow(
   return None
 
 
+def run_cli(
+  argv: Sequence[str] | None = None,
+  *,
+  out_stream: TextIO | None = None,
+  err_stream: TextIO | None = None,
+) -> int:
+  """Execute workflow generation/verification and return 0 on success, 1 on drift/error, or 2 on usage error."""
+  stdout = sys.stdout if out_stream is None else out_stream
+  stderr = sys.stderr if err_stream is None else err_stream
+  args = list(sys.argv[1:] if argv is None else argv)
+  if args not in ([], ["--check"]):
+    stderr.write("Usage: python -m tools.ci.generator [--check]\n")
+    return 2
+  check_only = args == ["--check"]
+  try:
+    error = check_or_write_workflow(check_only=check_only)
+  except (OSError, ValueError) as err:
+    stderr.write(f"{err}\n")
+    return 1
+  if error is not None:
+    stderr.write(f"{error}\n")
+    return 1
+  action = "verified" if check_only else "generated"
+  stdout.write(f"CI workflow {action}: {DEFAULT_WORKFLOW_PATH.relative_to(REPO_ROOT).as_posix()}\n")
+  return 0
+
+
 def main() -> None:
   """CLI entrypoint to generate or verify .github/workflows/ci.yaml."""
-  args = sys.argv[1:]
-  if args not in ([], ["--check"]):
-    sys.stderr.write("Usage: python -m tools.ci.generator [--check]\n")
-    sys.exit(2)
-  check_only = args == ["--check"]
-  error = check_or_write_workflow(check_only=check_only)
-  if error is not None:
-    sys.stderr.write(f"{error}\n")
-    sys.exit(1)
-  action = "verified" if check_only else "generated"
-  sys.stdout.write(f"CI workflow {action}: {DEFAULT_WORKFLOW_PATH.relative_to(REPO_ROOT).as_posix()}\n")
+  sys.exit(run_cli())
 
 
 if __name__ == "__main__":

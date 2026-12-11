@@ -52,8 +52,8 @@ def _validate_git_name(value: str, label: str) -> str:
 
 
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-  return subprocess.run(  # noqa: S603
-    ["git", "-C", str(repo_root), "-c", "core.quotePath=false", *args],  # noqa: S607
+  return subprocess.run(
+    ["git", "-C", str(repo_root), "-c", "core.quotePath=false", *args],
     check=False,
     capture_output=True,
     text=True,
@@ -157,7 +157,7 @@ def build_compare_url(repo_ref: RepoRef, base: str, head: str, title: str) -> st
 
 
 def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
-  return subprocess.run(  # noqa: S603
+  return subprocess.run(
     [gh_bin, *args],
     check=False,
     capture_output=True,
@@ -267,17 +267,23 @@ def run_open_pr(
   return 0
 
 
+class _OpenPrArgs(argparse.Namespace):
+  title: str = ""
+  body_file: Path = Path()
+  base: str | None = None
+
+
 def _build_parser() -> argparse.ArgumentParser:
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument("--title", required=True, help="Concise pull request title.")
-  parser.add_argument("--body-file", required=True, type=Path, help="UTF-8 Markdown file containing the PR description.")
-  parser.add_argument("--base", default=None, help="Optional target base branch (defaults to remote HEAD).")
+  _ = parser.add_argument("--title", required=True, help="Concise pull request title.")
+  _ = parser.add_argument("--body-file", required=True, type=Path, help="UTF-8 Markdown file containing the PR description.")
+  _ = parser.add_argument("--base", default=None, help="Optional target base branch (defaults to remote HEAD).")
   return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
   """CLI entrypoint for opening or linking a GitHub pull request."""
-  args = _build_parser().parse_args(argv)
+  args = _build_parser().parse_args(argv, namespace=_OpenPrArgs())
   try:
     return run_open_pr(args.title, args.body_file, base_override=args.base)
   except ValueError as exc:

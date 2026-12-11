@@ -3,9 +3,10 @@
 import dataclasses
 import graphlib
 import re
-import tomllib
 from pathlib import Path
 from typing import cast
+
+from tools.ci.decoders import load_toml_object
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -222,12 +223,14 @@ def _validate_dag(jobs: tuple[JobSpec, ...]) -> None:
     raise ValueError(msg) from err
 
 
-def load_config(
-  config_path: Path = DEFAULT_CONFIG_PATH,
+def parse_config(
+  raw_toml: str,
+  *,
+  config_name: str = "ci.toml",
   repo_root: Path = REPO_ROOT,
 ) -> CiConfig:
-  """Load and statically validate .github/ci.toml against repository paths and DAG rules."""
-  raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
+  """Parse and statically validate CI TOML text against repository paths and DAG rules."""
+  raw = load_toml_object(raw_toml)
   raw_toolchains = cast("dict[str, dict[str, object]]", raw["toolchains"])
   raw_groups = cast("dict[str, list[str]]", raw.get("path_groups", {}))
   ctx = _ParseContext(
@@ -247,12 +250,12 @@ def load_config(
 
   unused_toolchains = sorted(set(ctx.toolchains) - ctx.used_toolchains)
   if unused_toolchains:
-    msg = f"Unused toolchains in {config_path.name}: {', '.join(unused_toolchains)}"
+    msg = f"Unused toolchains in {config_name}: {', '.join(unused_toolchains)}"
     raise ValueError(msg)
 
   unused_groups = sorted(set(ctx.path_groups) - ctx.used_groups)
   if unused_groups:
-    msg = f"Unused path_groups in {config_path.name}: {', '.join(unused_groups)}"
+    msg = f"Unused path_groups in {config_name}: {', '.join(unused_groups)}"
     raise ValueError(msg)
 
   _validate_dag(jobs)
@@ -267,3 +270,11 @@ def load_config(
     matrix_os=matrix_os,
     jobs=jobs,
   )
+
+
+def load_config(
+  config_path: Path = DEFAULT_CONFIG_PATH,
+  repo_root: Path = REPO_ROOT,
+) -> CiConfig:
+  """Load and statically validate .github/ci.toml against repository paths and DAG rules."""
+  return parse_config(config_path.read_text(encoding="utf-8"), config_name=config_path.name, repo_root=repo_root)

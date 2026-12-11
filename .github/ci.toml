@@ -335,14 +335,10 @@ toolchains = ["python"]
 needs = ["check-lint-python"]
 paths = [
   "**/*.py",
-  "**/pyrightconfig.json",
   "@python",
 ]
 step_name = "🗿 Check types (basedpyright)"
-run = [
-  "uv run --locked basedpyright",
-  "uv run --locked basedpyright -p .agents",
-]
+run = ["uv run --locked basedpyright"]
 
 [[jobs]]
 id = "check-types-ts"

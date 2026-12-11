@@ -45,6 +45,11 @@ class GuardDecision:
     return {"decision": self.decision}
 
 
+def decode_json_value(raw: str) -> object:
+  """Decode JSON text at the standalone hook boundary without leaking Any."""
+  return cast("object", json.loads(raw))  # pyright: ignore[reportAny]
+
+
 def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) -> int:
   """Read Antigravity PreToolUse JSON from stdin and write an exception-total GuardDecision JSON to stdout."""
   writer = out_stream if out_stream is not None else sys.stdout
@@ -52,7 +57,7 @@ def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) 
   try:
     raw = _read_raw_stdin(in_stream).strip()
     if raw:
-      parsed = json.loads(raw)
+      parsed = decode_json_value(raw)
       if isinstance(parsed, Mapping):
         questions = _extract_ask_questions(cast("Mapping[str, object]", parsed))
         if questions is not None:
@@ -108,12 +113,12 @@ def _extract_ask_questions(payload: Mapping[str, object]) -> Sequence[object] | 
     return None
   args_obj = tool_map.get("args")
   if isinstance(args_obj, str):
-    args_obj = json.loads(args_obj)
+    args_obj = decode_json_value(args_obj)
   if not isinstance(args_obj, Mapping):
     return None
   raw_questions = cast("Mapping[str, object]", args_obj).get("questions")
   if isinstance(raw_questions, str):
-    raw_questions = json.loads(raw_questions)
+    raw_questions = decode_json_value(raw_questions)
   if not isinstance(raw_questions, Sequence) or isinstance(raw_questions, (str, bytes)):
     return None
   return cast("Sequence[object]", raw_questions)

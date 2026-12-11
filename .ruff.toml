@@ -25,8 +25,18 @@ quote-style = "double"
 
 [lint]
 ignore = [
+  "D100",  # undocumented-public-module (Six-Rung Rung 4: doc headers only on non-obvious modules)
+  "D101",  # undocumented-public-class
+  "D102",  # undocumented-public-method
+  "D103",  # undocumented-public-function
+  "D104",  # undocumented-public-package
+  "D105",  # undocumented-magic-method
+  "D106",  # undocumented-public-nested-class
+  "D107",  # undocumented-public-init
   "D203",  # incorrect-blank-line-before-class (conflicts with "D211": blank-line-before-class)
   "D213",  # multi-line-summary-second-line (conflicts with "D212": multi-line-summary-first-line)
+  "S603",  # subprocess-without-shell-equals-true
+  "S607",  # start-process-with-partial-path
 ]
 select = [
   # /* cSpell:disable */
@@ -77,14 +87,16 @@ max-statements = 45
 
 [lint.per-file-ignores]
 "**/*_test.py" = [
-  "D101",  # undocumented-public-class
-  "D102",  # undocumented-public-method
   "PLR2004",  # magic-value-comparison
+  "S101",  # assert
 ]
-"**/test_*.py" = [
-  "D101",  # undocumented-public-class
-  "D102",  # undocumented-public-method
+"**/*test_support.py" = [
   "PLR2004",  # magic-value-comparison
+  "S101",  # assert
+]
+"**/conftest.py" = [
+  "PLR2004",  # magic-value-comparison
+  "S101",  # assert
 ]
 
 [lint.isort]

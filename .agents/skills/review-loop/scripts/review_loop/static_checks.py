@@ -14,8 +14,8 @@ PROTECTED_BRANCH = "main"
 def _check_protected_branch(repo_root: Path) -> dict[str, str] | None:
   if not (repo_root / ".git").exists():
     return None
-  result = subprocess.run(  # noqa: S603
-    ["git", "-C", str(repo_root), "symbolic-ref", "--quiet", "--short", "HEAD"],  # noqa: S607
+  result = subprocess.run(
+    ["git", "-C", str(repo_root), "symbolic-ref", "--quiet", "--short", "HEAD"],
     check=False,
     capture_output=True,
     text=True,

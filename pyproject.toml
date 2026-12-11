@@ -15,6 +15,25 @@ dev = [
   "zizmor==1.33.1",
 ]
 
+[tool.basedpyright]
+executionEnvironments = [
+  { root = ".agents/skills/git-workflow/scripts" },
+  { root = ".agents/skills/review-loop/scripts" },
+  { root = ".agents/skills/socratic-qa/scripts" },
+  { root = "." },
+]
+include = [
+  ".agents/skills/git-workflow/scripts",
+  ".agents/skills/review-loop/scripts",
+  ".agents/skills/socratic-qa/scripts",
+  "conftest.py",
+  "tools",
+]
+pythonPlatform = "All"
+pythonVersion = "3.15"
+reportAny = "error"
+typeCheckingMode = "strict"
+
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib"]
 norecursedirs = [
@@ -30,7 +49,7 @@ norecursedirs = [
   "node_modules",
   "target",
 ]
-python_files = ["*_test.py", "test_*.py"]
+python_files = ["*_test.py"]
 pythonpath = [
   ".",
   ".agents/skills/git-workflow/scripts",
