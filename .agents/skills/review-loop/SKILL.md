@@ -3,7 +3,7 @@ name: review-loop
 description: >-
   Runs dynamic path-routed parallel adversarial code review via run_workflow using a Stage-0 zero-truncation structural digest,
   2 universal lenses + up to 4 domain specialists, an auto-triggered parallel Zero-Base Macro/Trajectory Critic, and a
-  conditional Stage-2 Chief-Architect Arbiter. Use after make check on risky single-commit changes, or with upfront
+  conditional Stage-2 Chief-Architect Arbiter. Use after just check on risky single-commit changes, or with upfront
   user-selected cadence/model options across multi-commit plans and commit chains.
 ---
 
@@ -32,18 +32,18 @@ Pair with `.agents/skills/git-workflow/SKILL.md` and `.agents/skills/socratic-qa
 
 ## Review Trigger
 
-- **Single-commit risky changes:** Run after `make fix` and `make check` on changes touching concurrency, numerical/math,
+- **Single-commit risky changes:** Run after `just fix` and `just check` on changes touching concurrency, numerical/math,
   wire-protocol, CI/tooling, custom-linter, public/exported contracts, or `>= 4` source-code files, and whenever the user
   explicitly asks for a review (ask via `ask_question` first when a multi-file change is purely mechanical and already proven
-  by `make check`).
-- **Localized / low-risk edits:** Skip LLM review on localized `<= 3`-file edits and pure docs/config commits once `make fix`
-  and `make check` pass cleanly.
+  by `just check`).
+- **Localized / low-risk edits:** Skip LLM review on localized `<= 3`-file edits and pure docs/config commits once `just fix`
+  and `just check` pass cleanly.
 - **Multi-commit plans & commit chains (`>= 2` commits):** Align upfront with the user via `ask_question` (see **Dynamic Review
   Cadence** below) so they can either set-and-forget for the whole run or decide per commit.
 
 ## Workflow Invocation & Triage
 
-Invoke `run_workflow` only after `make fix` and `make check` pass:
+Invoke `run_workflow` only after `just fix` and `just check` pass:
 
 - `Script`:
   `"import sys; sys.path.insert(0, '.agents/skills/review-loop/scripts'); import review_loop; await review_loop.run_review(globals())"`
@@ -98,34 +98,34 @@ Invoke `run_workflow` only after `make fix` and `make check` pass:
 
 ### Single-Commit Branch (`1` Commit Total — Max 2 Rounds)
 
-1. Implement the change and pass `make fix` and `make check`. If below the Review Trigger, `git commit` locally and stop.
+1. Implement the change and pass `just fix` and `just check`. If below the Review Trigger, `git commit` locally and stop.
 2. Run **Round 1** (`base="HEAD"`). If `clean`, `git commit` locally, present the concise `review_map` summary, and stop.
-3. Apply valid fixes / `ask_question` answers and pass `make fix` and `make check`. Run **Round 2** (`base="HEAD"`,
+3. Apply valid fixes / `ask_question` answers and pass `just fix` and `just check`. Run **Round 2** (`base="HEAD"`,
    `prior_fixes`, `focus_files`) only when Round 1 modified non-trivial logic, concurrency, wire contracts, CI, or module
-   boundaries; re-run `make fix` and `make check`, then seal with `git commit` locally.
+   boundaries; re-run `just fix` and `just check`, then seal with `git commit` locally.
 
 ### Multi-Commit Plans & Commit Chains (`>= 2` Commits — User-Controlled Cadence)
 
 During upfront alignment on a multi-commit task (or before reviewing an existing commit chain), include **one** `ask_question`
 with a risk-matched `(Recommended)` default so the user chooses between whole-run automation and per-commit control:
 
-1. **End-of-branch holistic only (`base="origin/main..."`, max `2` rounds):** Fast set-and-forget default when `make check`
+1. **End-of-branch holistic only (`base="origin/main..."`, max `2` rounds):** Fast set-and-forget default when `just check`
    guards intermediate commit seams; run Holistic Round 1 (co-scheduling Tactical Lenses + Macro Critic + conditional Arbiter)
    once all planned commits are committed locally, fold any valid fixes into owning commits per
    `.agents/skills/git-workflow/SKILL.md`, and run Round 2 (`prior_fixes`, `focus_files`) only on non-trivial fixes.
 2. **Tiered set-and-forget (`"flash"` per triggered step + `"inherit"` holistic at end, or `"inherit"` throughout):** Best for
    high-risk concurrency, numerical/math, wire-protocol, or `unsafe` chains (`1` tactical round max per step with
    `"scope": "step"`, then holistic dual-mode convergence).
-3. **Decide per commit:** Pause after `make check` on each commit (or walk `<sha>~1..<sha>` across an existing chain) and ask
+3. **Decide per commit:** Pause after `just check` on each commit (or walk `<sha>~1..<sha>` across an existing chain) and ask
    whether to run deep (`"inherit"`/`"pro"`), fast (`"flash"`), or skip review for that individual commit.
-4. **Skip LLM review (`make check` only):** For docs, config, or mechanical refactors.
+4. **Skip LLM review (`just check` only):** For docs, config, or mechanical refactors.
 
 Always stop locally after sealing commit(s)—never run `git push` unless explicitly requested in the current turn.
 
 ## Package Structure & Progressive References
 
-- Implementation lives under `.agents/skills/review-loop/scripts/review_loop/` (`git_diff.py`, `static_checks.py`,
-  `digest_scanners.py`, `digest.py`, `rubric.py`, `deduplicate.py`, `arbiter.py`, `workflow.py`) with `unittest` suites under
-  `scripts/tests/` (`make check-tests-python`).
+- Implementation lives under `.agents/skills/review-loop/scripts/review_loop/` (`decoders.py`, `git_diff.py`,
+  `static_checks.py`, `digest_scanners.py`, `digest.py`, `rubric.py`, `deduplicate.py`, `arbiter.py`, `workflow.py`) with
+  co-located `pytest` `*_test.py` suites and `git_test_support.py` (`just check-tests-python`).
 - Tactical prompts slice [checklist.md](./references/checklist.md) automatically—do **not** read `checklist.md` into the main
   conversation unless editing the review rubric itself.

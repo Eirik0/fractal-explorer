@@ -64,28 +64,30 @@ polyglot monorepo.
   `assert!`, `.expect("lowercase reason")`, and pure `assert(cond, "msg")`—never redundant `.is_finite()` after `serde_json` or
   silent `return undefined`.
 - **Deterministic outputs & two-tier tests:** Use `BTreeMap` or sorted `Vec` for deterministic iteration; separate `0-ULP`
-  algebraic / hardware-FMA parity from `1–2 ULP` host-`libm` transcendental ops; and keep `make check` hermetic (`< 2.0 s`,
-  zero `#[ignore]`), backed by `make check-deep` (Miri + `--release` `deep-tests`).
+  algebraic / hardware-FMA parity from `1–2 ULP` host-`libm` transcendental ops; and keep `just check` (and inner-loop
+  `just check-fast`) hermetic (`< 2.0 s` per-test `cargo-nextest` timeout, zero `#[ignore]`), backed by `just check-deep`
+  (Miri + `--release` `deep-tests`).
 - **Zero naked suppressions:** Ban `#[allow]`, `oxlint-disable`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `as any`,
   production `as unknown as T`, `# noqa`, `# type: ignore`, `# pyright: ignore`, and weakened assertions—use
-  `#[expect(..., reason = "...")]` (exempting `*.test.ts`/`test.utils.ts` test fakes and active `.ruff.toml` `S603`/`S607`
-  rules). Halt via `ask_question` on spec conflicts.
+  `#[expect(..., reason = "...")]` (exempting `*.test.ts`/`test.utils.ts` test fakes and `# pyright: ignore[reportAny]` inside
+  the 4 declarative Python JSON/TOML boundary decoders). Halt via `ask_question` on spec conflicts.
 
 ## 5. Workflow, Branching, & Review Gate
 
 - **Shell & Socratic `ask_question` alignment (`.agents/skills/socratic-qa/SKILL.md`):** In Windows PowerShell 5.1, chain
   commands via `; if ($LastExitCode -eq 0) { ... }` (never `&&`). Auto-execute `S0..S2`-dominated choices and always pause
-  locally after `make check`; on genuine UX/scope/contract/cadence trade-offs, interrogate via multi-persona Socratic
-  skepticism (deletion/fatal-flaw, general solution vs. patch, provable vs. taste, edge cases, horizon split), print a concise
-  reflection with **symmetric Pros & Cons for every approach** (zero LoC trivia or fake Markdown option menus), and immediately
-  invoke **1 atomic `ask_question` call** (`(Recommended)` first, `is_multi_select: false`).
+  locally after `just check`; on genuine UX/scope/contract/cadence trade-offs, interrogate via multi-persona Socratic
+  skepticism (deletion/fatal-flaw, general solution vs. patch, provable vs. taste, edge cases, horizon split), emit the concise
+  top-level chat reflection with **symmetric Pros & Cons for every approach** (zero LoC trivia or fake Markdown option menus),
+  and trigger **1 atomic `ask_question` call** (`(Recommended)` first, `is_multi_select: false`; use the `schedule` wakeup +
+  zero-text `ask_question` bridge on models where prose and tool calls do not co-occur).
 - **Git & atomic commits (`.agents/skills/git-workflow/SKILL.md`):** Sync `origin/main` (`--ff-only`) and branch before editing
-  (never commit on `main`; ask on dirty trees). Make atomic `make fix` + `make check`-green commits (`<= 72`-char imperative
-  subjects, "why"-focused bodies free of phase labels; `make check-deep` on atomics/`unsafe`/SIMD/math; sync `.github/ci.toml`
+  (never commit on `main`; ask on dirty trees). Make atomic `just fix` + `just check`-green commits (`<= 72`-char imperative
+  subjects, "why"-focused bodies free of phase labels; `just check-deep` on atomics/`unsafe`/SIMD/math; sync `.github/ci.toml`
   per `.agents/skills/ci-and-build-tooling/SKILL.md`).
 - **Versioning & push gate:** Bump `[workspace.package].version` to `"0.N.0"` only on the first PR of `Phase N` (never
   `PATCH`), and **never `git push` or open a PR unless explicitly asked in the current turn**.
-- **Adversarial review & roadmaps (`.agents/skills/review-loop/SKILL.md`):** Run `review-loop` after `make check` on
+- **Adversarial review & roadmaps (`.agents/skills/review-loop/SKILL.md`):** Run `review-loop` after `just check` on
   single-commit changes touching concurrency, math, wire-protocol, CI/tooling, custom-linter, or `>= 4` source files (`<= 2`
   rounds); offload multi-file audits to `research` subagents or `run_workflow`; track plans in `ROADMAP.md`,
   `STYLE_ROADMAP.md`, and `BACKLOG.md`; and keep `AGENTS.md` LF-only `< 15,000` bytes.
@@ -105,6 +107,9 @@ polyglot monorepo.
   `const message: WorkerMessage = ...` before `postMessage`; use `.ts` imports, `erasableSyntaxOnly`, word-cased `PascalCase`
   (no uppercase acronyms), `undefined` over `null`, and pure `assert(...)` arguments (see
   `.agents/skills/custom-linter-rules/SKILL.md`).
-- **Python counter-priors (`tools/`, `.agents/`):** Standard-library Python 3.15+ under `.ruff.toml` and `basedpyright`
-  `strict` (`_` private helpers, `pathlib.Path`, `logging`/`sys.stdout.write` over `print()`, and `stdout` data vs. `stderr`
-  diagnostics).
+- **Python counter-priors (`tools/`, `.agents/`):** Standard-library Python 3.15+ (`pyproject.toml` + `uv.lock` via
+  `uv run --locked`) under `.ruff.toml` (zero `# noqa`) and single-run `basedpyright` (`pythonPlatform = "All"`, `strict`,
+  `reportAny = "error"`) with declarative JSON/TOML boundary decoders, `Protocol`-typed Win32 `ctypes` (zero `ctypes.POINTER`),
+  co-located `pytest`/`Hypothesis` `*_test.py` siblings (`conftest.py` `GIT_*` isolation), `NO_COLOR`/TTY detection,
+  `0`/`1`/`2` CLI exit codes, `_` private helpers, `pathlib.Path`, `logging`/`sys.stdout.write` over `print()`, and `stdout`
+  data vs. `stderr` diagnostics.

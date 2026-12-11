@@ -1,7 +1,7 @@
 ---
 name: git-workflow
 description: >-
-  Upstream origin/main branch sync, branch-per-PR creation, upfront 5-point seam and roadmap check, atomic make-check-green
+  Upstream origin/main branch sync, branch-per-PR creation, upfront 5-point seam and roadmap check, atomic just-check-green
   commit decomposition, PreToolUse git-hygiene guardrails, local --fixup/--autosquash commit hygiene, review_map handoff
   briefing, and repo-agnostic PR creation. Use before starting code edits, when splitting multi-step work into commits, when
   folding review fixes, or when pushing and opening a PR.
@@ -9,7 +9,7 @@ description: >-
 
 # Git Branching, Atomic Commits, & Pull Request Workflow
 
-This skill defines OS- and repository-agnostic Git hygiene so every PR is an easy-to-review chain of small, `make check`-green
+This skill defines OS- and repository-agnostic Git hygiene so every PR is an easy-to-review chain of small, `just check`-green
 commits synced cleanly against upstream `origin/main`.
 
 ## 1. Sync `main` & Branch Before Editing Code
@@ -48,8 +48,8 @@ commits synced cleanly against upstream `origin/main`.
 
 ## 2. Decompose Multi-Step Work Along Valid Atomic Seams
 
-Every commit in a branch must independently pass `make fix` and `make check` across the entire Cargo workspace (`crates/**`)
-and frontend (plus `make check-deep` before committing changes touching atomics, `unsafe` SIMD/FFI dispatch, or numerical
+Every commit in a branch must independently pass `just fix` and `just check` across the entire Cargo workspace (`crates/**`)
+and frontend (plus `just check-deep` before committing changes touching atomics, `unsafe` SIMD/FFI dispatch, or numerical
 kernels). Write self-contained commit subjects and bodies explaining what changed and why in standalone technical terms for
 `git log` and `git blame`—never reference ephemeral roadmap phases (`Phase 1`, `Phase 2a`), checklist step IDs, or temporary
 planning artifacts. Under `-D warnings`, never commit uncalled `dead_code` scaffolding or half-wired Rust/TS protocol changes.
@@ -71,7 +71,7 @@ cross-boundary work, verify these five checks:
 1. **Single-stack PR size cap:** Propose splitting into stacked PRs whenever a plan spans `>= 30–35` touched files or mixes
    bulk codebase sweeps with new runtime logic.
 2. **Pure move / rename Commit 1:** Isolate `>= 5` file moves or renames into a dedicated `0`-behavior-delta Commit 1
-   (`make check`-green) before mutating moved modules.
+   (`just check`-green) before mutating moved modules.
 3. **Two-phase roadmap & workflow check:** Read both the active `Phase N` and the next `Phase N+1` of `ROADMAP.md` (keeping
    runtime-agnostic orchestration out of host crates needed by `Phase N+1`) and inspect all `.github/workflows/*.yaml` triggers
    when modifying CI or release pipelines.
@@ -87,12 +87,12 @@ cross-boundary work, verify these five checks:
 
 ## 3. Folding Review & User Feedback Into Commits
 
-After `make fix`, `make check`, and `review-loop` (when triggered) pass, seal verified changes into local atomic commits and
+After `just fix`, `just check`, and `review-loop` (when triggered) pass, seal verified changes into local atomic commits and
 **stop locally** (never auto-pushing) so the user can inspect the commit chain and give feedback first.
 
 - **Local-only commits:**
-  - **Tip-commit files only:** Run `git commit --amend` (`--no-edit` unless updating the message) after `make fix` and
-    `make check`.
+  - **Tip-commit files only:** Run `git commit --amend` (`--no-edit` unless updating the message) after `just fix` and
+    `just check`.
 
   - **Earlier commit(s):** Stage fixes per owning commit and fold them in via Git's portable `-c` flag (works identically
     across Windows, macOS, and Linux without mutating shell environment variables):
@@ -102,7 +102,7 @@ After `make fix`, `make check`, and `review-loop` (when triggered) pass, seal ve
     git -c sequence.editor=true rebase -i --autosquash origin/main
     ```
 
-    Re-run `make check` after rebasing to verify the final tree (and verify rewritten commits when fixes span code
+    Re-run `just check` after rebasing to verify the final tree (and verify rewritten commits when fixes span code
     dependencies).
 - **Branch with already-pushed commits / an open PR:** Keep edits local (never auto-push). When incorporating feedback, ask
   whether the user prefers **folding into the owning commit(s)** (pushed later via `git push --force-with-lease` once asked to
@@ -120,11 +120,11 @@ After `make fix`, `make check`, and `review-loop` (when triggered) pass, seal ve
 - **PR titles:** Write concise, user-facing release-note headlines describing the change itself (keep roadmap or plan labels in
   the branch slug or PR body).
 - **PR description structure:** Write a high-signal Markdown description (avoiding file-by-file narration of `git diff` or
-  empty `make fix` boilerplate):
+  empty `just fix` boilerplate):
   - `## Summary`: 1–4 bullets stating **why** the change exists (problem/goal), key architectural or invariant choices, and any
     deliberate trade-offs.
-  - `## Verification`: Concrete evidence (`make check`, `make check-deep`, specific new/updated unit or regression tests,
-    `make check-embed` / release builds, or manual UI verification when relevant).
+  - `## Verification`: Concrete evidence (`just check`, `just check-deep`, specific new/updated unit or regression tests,
+    `just check-embed` / release builds, or manual UI verification when relevant).
   - On **single-commit** branches, include this body in the commit message (`<subject>\n\n<body>`) so GitHub's native compare
     page also populates title and description automatically without URL length limits.
 - **Opening a new PR (OS- and repo-agnostic):**
@@ -137,11 +137,10 @@ After `make fix`, `make check`, and `review-loop` (when triggered) pass, seal ve
   2. Write the Markdown description to a temporary UTF-8 file outside the repository (e.g., `<scratch>/pr_body.md` via
      `write_file`) so backticks, quotes, and Unicode never pass through shell pipes or OS-specific quoting.
 
-  3. Run `.agents/skills/git-workflow/scripts/open_pr.py` using the active Python interpreter (`.venv` Python, `python3` on
-     POSIX, or `python` on Windows):
+  3. Run `.agents/skills/git-workflow/scripts/open_pr.py` via `uv run --locked`:
 
      ```sh
-     python .agents/skills/git-workflow/scripts/open_pr.py --title "<concise title>" --body-file "<path/to/pr_body.md>"
+     uv run --locked python .agents/skills/git-workflow/scripts/open_pr.py --title "<concise title>" --body-file "<path/to/pr_body.md>"
      ```
 
      Pass `--base <branch>` when targeting a non-default base branch. `open_pr.py` verifies `HEAD` matches `origin/<branch>`,

@@ -25,7 +25,7 @@ lightningcss
 lockfile
 lockfiles
 mise
-namepath
+nefrob
 nextest
 norecursedirs
 numstat
@@ -42,7 +42,6 @@ pytest
 pythonpath
 quasis
 reexec
-reshim
 rumdl
 rvben
 swatinem
@@ -52,9 +51,7 @@ tombi
 tsbuildinfo
 tsgolint
 txtar
-unexports
 venv
-venvlauncher
 webp
 webpro
 winget

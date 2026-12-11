@@ -66,6 +66,6 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 
 ## Verification
 
-1. Fast iteration: `make check-lint-css`, `make check-lint-html`, `make check-lint-ts`, `make check-types-ts`, and
-   `make check-tests-ui`.
-2. Final gate: `make fix` followed by `make check` (verifies production Vite + Terser mangling and `embed-assets`).
+1. Fast iteration: `just check-lint-css`, `just check-lint-html`, `just check-lint-ts`, `just check-types-ts`, and
+   `just check-tests-ui`.
+2. Final gate: `just fix` followed by `just check` (verifies production Vite + Terser mangling and `embed-assets`).

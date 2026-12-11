@@ -93,6 +93,6 @@ Rust `serde` tags, `u32` frame words, TypeScript types, and Terser `_*` property
 
 ## Verification
 
-1. Run `make fix` then `make check` (runs Rust workspace + UI + linter + Python unit tests, `cargo doc --no-deps`, Vite Terser
-   `_*` mangling, and `-p fractal_server` `embed-assets`), plus `make check-deep` when modifying fractal kernels, SIMD
+1. Run `just fix` then `just check` (runs Rust workspace + UI + linter + Python unit tests, `cargo doc --no-deps`, Vite Terser
+   `_*` mangling, and `-p fractal_server` `embed-assets`), plus `just check-deep` when modifying fractal kernels, SIMD
    dispatch, or atomic/memory primitives.

@@ -480,7 +480,7 @@ with live enforced changes on disk.
 
 ### Milestone SG-1 — Polyglot Toolchain, Fast `justfile`, `uv.lock`, `knip.json`, & `cargo-nextest`
 
-- [ ] **Provision exact-pinned toolchains (`rust-toolchain.toml`, `mise.toml` + 4-OS `mise.lock`), `knip.json`, & `justfile`:**
+- [x] **Provision exact-pinned toolchains (`rust-toolchain.toml`, `mise.toml` + 4-OS `mise.lock`), `knip.json`, & `justfile`:**
   - Pin exact `X.Y.Z` Rust semver + `wasm32-unknown-unknown` in `rust-toolchain.toml` (updating `.github/actions/setup-rust`
     `toolchain` `default: ""` so `ci.yaml` and `release.yaml` inherit it automatically), add exact-pinned 4-OS prebuilt
     `mise.toml` + `mise.lock` (`node`, `python`, `uv`, `just >= 1.57.0`, `cargo-deny`, `cargo-nextest`, synced identically
@@ -491,7 +491,7 @@ with live enforced changes on disk.
     `cmd.exe /d /c` on Windows, `cargo run` for `run-server-release`, `uv run --locked`, a `tools/ci/` cleanup helper
     re-executing via `sys._base_executable` on Windows when invoked inside `.venv`, `fetch_depth` support in `JobSpec` /
     `tools/ci/generator.py`, and `just --dump` + exact `X.Y.Z` 4-way parity checks in `tools/ci/`).
-- [ ] **Migrate Python to `uv.lock` + `"All"` `basedpyright` (`reportAny`) + `pytest`/`Hypothesis`, implement `NO_COLOR`, &
+- [x] **Migrate Python to `uv.lock` + `"All"` `basedpyright` (`reportAny`) + `pytest`/`Hypothesis`, implement `NO_COLOR`, &
       wire `cargo-nextest`:**
   - Replace `requirements-dev.txt` and dual `pyrightconfig.json` files with `pyproject.toml` (`[tool.pytest.ini_options]`
     configuring explicit `testpaths` including `.agents/skills/...`, `norecursedirs` without `.*`,

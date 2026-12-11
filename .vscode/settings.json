@@ -1,7 +1,6 @@
 {
   // general
   "editor.formatOnSave": true,
-  "makefile.configureOnOpen": false,
   // css
   "[css]": {
     "editor.codeActionsOnSave": {
