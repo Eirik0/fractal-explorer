@@ -89,7 +89,11 @@ def test_processes_start_dev_with_port_no_open_and_shared_dev_token(monkeypatch:
     recorded.append((cmd, env, cwd))
     return _as_popen(_FakePopen([0]))
 
+  def fake_resolve(name: str) -> str:
+    return str(processes.REPO_ROOT / "bin" / name)
+
   monkeypatch.setattr(processes.subprocess, "Popen", fake_popen)
+  monkeypatch.setattr(processes, "_resolve_executable", fake_resolve)
 
   _ = processes.start_fractal_explorer_dev("secret-dev-token")
   dev_cmd, dev_env, dev_cwd = recorded[0]

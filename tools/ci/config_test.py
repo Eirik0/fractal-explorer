@@ -362,6 +362,7 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   }
   assert installed_tools["cargo-deny"] == mise_tools["aqua:EmbarkStudios/cargo-deny"]
   assert installed_tools["cargo-nextest"] == mise_tools["aqua:nextest-rs/nextest/cargo-nextest"]
+  assert installed_tools["just"] == mise_tools["aqua:casey/just"]
 
   pyproject = decoders.load_toml_object((config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
   dev_deps = cast("list[str]", cast("dict[str, object]", pyproject["dependency-groups"])["dev"])

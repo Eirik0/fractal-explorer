@@ -66,6 +66,12 @@ uses = "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a"
 comment = "v2.90.12"
 with = { tool = "cargo-nextest@0.9.152" }
 
+[toolchains.just]
+name = "⚡ Set up just"
+uses = "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a"
+comment = "v2.90.12"
+with = { tool = "just@1.59.0" }
+
 [path_groups]
 node = [
   ".npmrc",
@@ -376,7 +382,7 @@ run = ['node --test "tools/linters/**/*.test.ts"']
 [[jobs]]
 id = "check-tests-python"
 emoji = "🐍"
-toolchains = ["python"]
+toolchains = ["python", "just"]
 needs = ["check-types-python"]
 os_matrix = true
 paths = [
