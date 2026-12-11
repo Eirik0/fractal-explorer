@@ -1,13 +1,17 @@
 """Evaluate final CI job statuses and render the terminal gate scorecard."""
 
 import dataclasses
-import json
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import TextIO, cast
 
 from tools.ci.config import DEFAULT_CONFIG_PATH, REPO_ROOT, CiConfig, JobSpec, load_config
+from tools.ci.decoders import load_json_object
+
+
+USAGE = "Usage: python -m tools.ci.gate"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -90,24 +94,45 @@ def render_gate_summary(report: GateReport) -> str:
   return "\n".join(lines)
 
 
-def main() -> None:
-  """CLI entrypoint executed by the terminal ci-gate job."""
+def run_cli(
+  argv: Sequence[str] | None = None,
+  *,
+  out_stream: TextIO | None = None,
+  err_stream: TextIO | None = None,
+) -> int:
+  """Evaluate NEEDS_JSON and return 0 when all checks pass, 1 on failure, or 2 on usage error."""
+  stdout = sys.stdout if out_stream is None else out_stream
+  stderr = sys.stderr if err_stream is None else err_stream
+  raw_args = sys.argv[1:] if argv is None else argv
+  if raw_args:
+    stderr.write(f"{USAGE}\n")
+    return 2
+
   raw_needs = os.environ.get("NEEDS_JSON", "")
   if not raw_needs:
-    sys.exit("NEEDS_JSON environment variable is required")
-  needs_context = cast("dict[str, object]", json.loads(raw_needs))
-  config = load_config(DEFAULT_CONFIG_PATH, REPO_ROOT)
-  report = evaluate_gate(config, needs_context)
-  summary_md = render_gate_summary(report)
+    stderr.write("NEEDS_JSON environment variable is required\n")
+    return 1
 
-  github_summary = os.environ.get("GITHUB_STEP_SUMMARY")
-  if github_summary:
-    with Path(github_summary).open("a", encoding="utf-8") as handle:
-      handle.write(summary_md)
+  try:
+    needs_context = load_json_object(raw_needs)
+    config = load_config(DEFAULT_CONFIG_PATH, REPO_ROOT)
+    report = evaluate_gate(config, needs_context)
+    summary_md = render_gate_summary(report)
+    github_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if github_summary:
+      with Path(github_summary).open("a", encoding="utf-8") as handle:
+        handle.write(summary_md)
+  except (OSError, TypeError, ValueError) as err:
+    stderr.write(f"CI gate evaluation failed: {err}\n")
+    return 1
 
-  sys.stdout.write(summary_md)
-  if not report.passed:
-    sys.exit(1)
+  stdout.write(summary_md)
+  return 0 if report.passed else 1
+
+
+def main() -> None:
+  """CLI entrypoint executed by the terminal ci-gate job."""
+  sys.exit(run_cli())
 
 
 if __name__ == "__main__":

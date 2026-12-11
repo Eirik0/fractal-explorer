@@ -412,8 +412,10 @@ docs/
     `.agents/skills/...`, `norecursedirs` omitting blanket `.*`, `addopts = ["--import-mode=importlib"]`, `pythonpath` roots,
     `0`-line `tools/__init__.py`, and removing `.agents/skills/{git-workflow,socratic-qa}/scripts/__init__.py`) and `uv.lock`
     (`ruff`, `rumdl`, `tombi`, `zizmor`, `basedpyright`, `pytest`, `Hypothesis`), updating `.ruff.toml` to ignore `D100..D107`
-    (keeping `D2*`/`D3*`/`D4*` style checks active when docstrings exist, matching Six-Rung Rung 4) and `S603`/`S607` globally
-    plus `PLR2004`/`S101` on `["**/*_test.py", "**/conftest.py", "**/*test_support.py"]` with zero `# noqa`.
+    (keeping `D2*`/`D3*`/`D4*` style checks active when docstrings exist, matching Six-Rung Rung 4), keep `S607` globally
+    enforced across production code via `CWD`-excluding `PATH` executable resolution (`0` production `S607` ignores), scope
+    `S603` `per-file-ignores` strictly to the 7 Imperative-Shell subprocess boundary modules, and allow `PLR2004`/`S101`/
+    `S603`/`S607` on `["**/*_test.py", "**/*test_support.py"]` (`PLR2004`/`S101` on `"**/conftest.py"`) with zero `# noqa`.
 
 ### 3.2 `S0` Static Verifier Modules (`tools/repo-lint/` + `repo_lint.toml` + `tools/ci/` Python `ast`)
 
@@ -480,7 +482,7 @@ with live enforced changes on disk.
 
 ### Milestone SG-1 — Polyglot Toolchain, Fast `justfile`, `uv.lock`, `knip.json`, & `cargo-nextest`
 
-- [ ] **Provision exact-pinned toolchains (`rust-toolchain.toml`, `mise.toml` + 4-OS `mise.lock`), `knip.json`, & `justfile`:**
+- [x] **Provision exact-pinned toolchains (`rust-toolchain.toml`, `mise.toml` + 4-OS `mise.lock`), `knip.json`, & `justfile`:**
   - Pin exact `X.Y.Z` Rust semver + `wasm32-unknown-unknown` in `rust-toolchain.toml` (updating `.github/actions/setup-rust`
     `toolchain` `default: ""` so `ci.yaml` and `release.yaml` inherit it automatically), add exact-pinned 4-OS prebuilt
     `mise.toml` + `mise.lock` (`node`, `python`, `uv`, `just >= 1.57.0`, `cargo-deny`, `cargo-nextest`, synced identically
@@ -491,14 +493,16 @@ with live enforced changes on disk.
     `cmd.exe /d /c` on Windows, `cargo run` for `run-server-release`, `uv run --locked`, a `tools/ci/` cleanup helper
     re-executing via `sys._base_executable` on Windows when invoked inside `.venv`, `fetch_depth` support in `JobSpec` /
     `tools/ci/generator.py`, and `just --dump` + exact `X.Y.Z` 4-way parity checks in `tools/ci/`).
-- [ ] **Migrate Python to `uv.lock` + `"All"` `basedpyright` (`reportAny`) + `pytest`/`Hypothesis`, implement `NO_COLOR`, &
+- [x] **Migrate Python to `uv.lock` + `"All"` `basedpyright` (`reportAny`) + `pytest`/`Hypothesis`, implement `NO_COLOR`, &
       wire `cargo-nextest`:**
   - Replace `requirements-dev.txt` and dual `pyrightconfig.json` files with `pyproject.toml` (`[tool.pytest.ini_options]`
     configuring explicit `testpaths` including `.agents/skills/...`, `norecursedirs` without `.*`,
     `addopts = ["--import-mode=importlib"]`, `pythonpath` roots, `0`-line `tools/__init__.py`, and removing
     `.agents/skills/{git-workflow,socratic-qa}/scripts/__init__.py`) + `uv.lock`; update `.ruff.toml` to ignore `D100..D107`
-    (keeping `D2*`/`D3*`/`D4*` active) and `S603`/`S607` globally plus `PLR2004`/`S101` on `*_test.py` / `conftest.py` /
-    `*test_support.py` (retiring all `# noqa` comments); route JSON/TOML decode sites through the declarative boundary decoders
+    (keeping `D2*`/`D3*`/`D4*` active), keep `S607` globally enforced across production code via `CWD`-excluding `PATH`
+    executable resolution (`0` production `S607` ignores), scope `S603` `per-file-ignores` strictly to the 7 Imperative-Shell
+    subprocess boundary modules, and allow `PLR2004`/`S101` (+ `S603`/`S607`) on `*_test.py` / `*test_support.py` /
+    `conftest.py` (retiring all `# noqa` comments); route JSON/TOML decode sites through the declarative boundary decoders
     (`tools/ci/`, `review_loop/`, and standalone `python -S` hook scripts under
     `.agents/skills/{git-workflow,socratic-qa}/scripts/`) and type Win32 `ctypes` `Protocol` callables (zero `ctypes.POINTER`),
     typed `argparse.Namespace` subclasses, and `pytest.MonkeyPatch` + `Protocol` fakes so `reportAny` passes across 100% of
@@ -536,7 +540,10 @@ with live enforced changes on disk.
     Stage-0 structural/governance digest extraction (including Python `ast` + `tokenize`) into `S0` (`tools/repo-lint` +
     `tools/ci/`) and retire the remaining extant source, Markdown, config, and diff-parsing regexes across `tools/**` and
     `.agents/skills/**` in favor of `S0` AST parsers (`syn`, `oxc_parser`, `pulldown-cmark`, `toml`, `just --dump`, and Python
-    `ast` + `tokenize`) and deterministic token predicates; and sync skills.
+    `ast` + `tokenize`) and deterministic token predicates; author `.agents/skills/dependency-upkeep/SKILL.md` (codifying
+    on-demand `>= 7`-day release-age cooldown bumps, 4-way `mise.toml`/`ci.toml`/`release.yaml` semver sync,
+    `channel-rust-nightly.toml` 4-OS `rustfmt` + `miri` verification, and `S0` tooling vs. `S1` runtime crate PR separation);
+    and sync existing skills.
 
 ### Milestone SG-3 — TypeScript/Contracts Overhaul PR (`SG-3a`) & Rust/Oracles/Mutants Overhaul PR (`SG-3b`)
 

@@ -1,12 +1,16 @@
 name: 🐍 Setup Python
-description: Set up Python and optionally install locked dev dependencies
+description: Set up Python and optionally install locked dev dependencies via uv
 
 inputs:
   python-version:
-    description: Python version to install
+    description: Exact Python version to install
     required: true
+  uv-version:
+    description: Exact uv version to install when install-deps is true
+    required: false
+    default: ""
   install-deps:
-    description: Whether to cache pip and install requirements-dev.txt
+    description: Whether to set up uv, cache uv packages, and sync uv.lock
     required: false
     default: "true"
 
@@ -17,9 +21,14 @@ runs:
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: ${{ inputs.python-version }}
-        cache: ${{ inputs.install-deps == 'true' && 'pip' || '' }}
-        cache-dependency-path: ${{ inputs.install-deps == 'true' && 'requirements-dev.txt' || '' }}
+    - name: 📦 Set up uv
+      if: inputs.install-deps == 'true'
+      uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      with:
+        version: ${{ inputs.uv-version }}
+        enable-cache: "true"
+        cache-dependency-glob: "uv.lock"
     - name: 🛠️ Install dependencies (Python)
       if: inputs.install-deps == 'true'
       shell: bash
-      run: pip install -r requirements-dev.txt
+      run: uv sync --locked

@@ -1,0 +1,68 @@
+[project]
+name = "fractal-explorer-tools"
+version = "0.0.0"
+requires-python = ">=3.15"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "basedpyright==1.40.2",
+  "hypothesis==6.170.43",
+  "pytest==9.2.0",
+  "ruff==0.17.6",
+  "rumdl==0.3.8",
+  "tombi==1.11.3",
+  "zizmor==1.33.1",
+]
+
+[tool.basedpyright]
+executionEnvironments = [
+  { root = ".agents/skills/git-workflow/scripts" },
+  { root = ".agents/skills/review-loop/scripts" },
+  { root = ".agents/skills/socratic-qa/scripts" },
+  { root = "." },
+]
+include = [
+  ".agents/skills/git-workflow/scripts",
+  ".agents/skills/review-loop/scripts",
+  ".agents/skills/socratic-qa/scripts",
+  "conftest.py",
+  "tools",
+]
+pythonPlatform = "All"
+pythonVersion = "3.15"
+reportAny = "error"
+typeCheckingMode = "strict"
+
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib"]
+norecursedirs = [
+  ".git",
+  ".hypothesis",
+  ".pytest_cache",
+  ".ruff_cache",
+  ".rumdl_cache",
+  ".venv",
+  "__pycache__",
+  "crates",
+  "fractal-explorer-ui",
+  "node_modules",
+  "target",
+]
+python_files = ["*_test.py"]
+pythonpath = [
+  ".",
+  ".agents/skills/git-workflow/scripts",
+  ".agents/skills/review-loop/scripts",
+  ".agents/skills/socratic-qa/scripts",
+]
+testpaths = [
+  ".agents/skills/git-workflow/scripts",
+  ".agents/skills/review-loop/scripts",
+  ".agents/skills/socratic-qa/scripts",
+  "tools/ci",
+  "tools/launcher",
+]
+
+[tool.uv]
+package = false

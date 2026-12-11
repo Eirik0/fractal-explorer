@@ -19,7 +19,7 @@ sharp multi-angle critical context, real pros and cons for every option, and an 
   `Functional Core / Single Owner` (Laws 1 & 3) & `Phase N+1 Trajectory` > `Local DRY` with zero UX, scope, wire/public
   contract, or dependency trade-off. In multi-item lists, apply uncontested fixes automatically and ask only the genuine
   trade-off.
-- **Pause locally after `make check` (`0` dialogs):** Never pop _"Ready to commit / proceed to Phase N+1?"_ confirmation
+- **Pause locally after `just check` (`0` dialogs):** Never pop _"Ready to commit / proceed to Phase N+1?"_ confirmation
   dialogs—always pause locally for diff inspection.
 - **Step dependent sub-items one at a time (`.agents/hooks.json` -> `ask_guard.py`):** Ask strictly `1` specific, single-axis
   question per `ask_question` call (`2..4` single-line options, `(Recommended)` on `options[0]` only,
@@ -51,7 +51,7 @@ critical lenses actually have teeth on the problem**—and **flip `(Recommended)
 
 ## 3. Adaptive Pre-Dialog Reflection & Reliable Dialog Trigger
 
-Immediately above every `ask_question` call in the **same response**, print a concise, adaptive Socratic reflection (`~8–16`
+Before every `ask_question` dialog, present a concise, adaptive Socratic reflection in **top-level chat Markdown** (`~8–16`
 lines on design/architecture; `~4–6` lines on simple operational forks):
 
 1. **Targeted Socratic Critique & Context:** Frame the concrete seam/problem (including a short `2–5` line code or layout
@@ -60,11 +60,14 @@ lines on design/architecture; `~4–6` lines on simple operational forks):
 2. **Symmetric Pros & Cons for Every Approach:** Name each candidate approach by its architectural concept and state real,
    substantive **Pros** and **Cons** for **every** approach (never omit downsides on secondary options, and never list trivial
    line-count differences as cons).
-3. **Reliable `ask_question` Emission (Zero Fake Markdown Radio Menus):** Never format the prose as a duplicate
-   `- **Option A (Recommended):** ... / - **Option B:** ...` multiple-choice menu or end with conversational turn-closers
-   (`"Reply ..."`, `"Let me know..."`), which trick decoding into ending the turn (`NO_TOOL_CALL`) without popping the dialog.
-   End with a direct tool-invocation cue (`"Opening the decision dialog now:"`) and **invoke `ask_question` immediately in the
-   same turn**.
+3. **Reliable `ask_question` Emission (Zero Fake Markdown Radio Menus & `schedule` Wakeup Bridge):** Never format the prose as
+   a duplicate `- **Option A (Recommended):** ... / - **Option B:** ...` multiple-choice menu or end with conversational
+   turn-closers (`"Reply ..."`, `"Let me know..."`), and never bury the reflection inside an artifact file where tool-call
+   accordions collapse it. On models where emitting visible chat prose terminates decoding before `tool_calls` (such as Gemini
+   4 Carbon), first arm a one-shot `schedule(DurationSeconds=2, Prompt="Invoke ask_question now with zero chat text.")` with
+   zero prose, then emit the top-level Markdown reflection ending with `"Opening the decision dialog now..."`, and on the
+   automatic `2 s` timer wakeup invoke `ask_question` immediately with **zero accompanying chat text** and concise single-line
+   options.
 
 ## 4. Monotonic Ledger & Downward-Stratum Compounding
 

@@ -38,7 +38,7 @@ resolution, `noEmit: true`, `erasableSyntaxOnly: true`) and execute directly as 
      include `"jsPlugins": ["./tools/linters/oxlint/index.ts"]` (`oxlint` requires plugin registration in each override block
      referencing the plugin's namespace).
    - If the rule targets new file extensions, keep `.github/ci.toml` (`check-lint-ts`, `check-tests-linters` `paths`) aligned
-     and regenerate `.github/workflows/ci.yaml` via `make fix`.
+     and regenerate `.github/workflows/ci.yaml` via `just fix`.
 3. **Unit tests (`tools/linters/oxlint/<rule-name>.rule.test.ts`):**
    - Test both `valid` and `invalid` cases (including rule options and Windows/POSIX file-path boundaries) using
      `testOxlintRule` from `./test.utils.ts` (`RuleTester` from `oxlint/plugins-dev`).
@@ -58,6 +58,6 @@ resolution, `noEmit: true`, `erasableSyntaxOnly: true`) and execute directly as 
 
 ## Verification
 
-1. Fast iteration: `make check-tests-linters`, `make check-types-ts`, `make check-lint-ts`, and `make check-lint-html`.
-2. Final gate: `make fix` followed by `make check`. Whenever custom `oxlint` `.rule.ts` plugins and `.oxlintrc.json` change
+1. Fast iteration: `just check-tests-linters`, `just check-types-ts`, `just check-lint-ts`, and `just check-lint-html`.
+2. Final gate: `just fix` followed by `just check`. Whenever custom `oxlint` `.rule.ts` plugins and `.oxlintrc.json` change
    together, remind the user to run `Oxc: Restart Language Server` in the editor so cached `jsPlugins` workers reload cleanly.

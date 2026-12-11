@@ -2,6 +2,7 @@
 
 import argparse
 import dataclasses
+import os
 import re
 import shutil
 import subprocess
@@ -51,9 +52,30 @@ def _validate_git_name(value: str, label: str) -> str:
   return cleaned
 
 
+def try_resolve_executable(name: str) -> str | None:
+  """Resolve a bare executable basename strictly from absolute PATH entries without dereferencing shims."""
+  if not name or name in {".", ".."} or Path(name).name != name:
+    return None
+  for entry in os.environ.get("PATH", "").split(os.pathsep):
+    cleaned = entry.strip('"') if os.name == "nt" else entry
+    if cleaned and Path(cleaned).is_absolute():
+      found = shutil.which(str(Path(cleaned) / name))
+      if found is not None:
+        return found
+  return None
+
+
+def _resolve_required_executable(name: str) -> str:
+  resolved = try_resolve_executable(name)
+  if resolved is None:
+    msg = f"Required executable '{name}' was not found in absolute PATH directories"
+    raise FileNotFoundError(msg)
+  return resolved
+
+
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-  return subprocess.run(  # noqa: S603
-    ["git", "-C", str(repo_root), "-c", "core.quotePath=false", *args],  # noqa: S607
+  return subprocess.run(
+    [_resolve_required_executable("git"), "-C", str(repo_root), "-c", "core.quotePath=false", *args],
     check=False,
     capture_output=True,
     text=True,
@@ -157,7 +179,7 @@ def build_compare_url(repo_ref: RepoRef, base: str, head: str, title: str) -> st
 
 
 def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
-  return subprocess.run(  # noqa: S603
+  return subprocess.run(
     [gh_bin, *args],
     check=False,
     capture_output=True,
@@ -168,7 +190,7 @@ def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _try_gh_cli(context: PrContext, title: str, body_file: Path, stderr: TextIO) -> str | None:
-  gh_bin = shutil.which("gh")
+  gh_bin = try_resolve_executable("gh")
   if gh_bin is None:
     stderr.write("gh CLI not found; falling back to compare URL (paste PR body manually).\n")
     return None
@@ -267,20 +289,26 @@ def run_open_pr(
   return 0
 
 
+class _OpenPrArgs(argparse.Namespace):
+  title: str = ""
+  body_file: Path = Path()
+  base: str | None = None
+
+
 def _build_parser() -> argparse.ArgumentParser:
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument("--title", required=True, help="Concise pull request title.")
-  parser.add_argument("--body-file", required=True, type=Path, help="UTF-8 Markdown file containing the PR description.")
-  parser.add_argument("--base", default=None, help="Optional target base branch (defaults to remote HEAD).")
+  _ = parser.add_argument("--title", required=True, help="Concise pull request title.")
+  _ = parser.add_argument("--body-file", required=True, type=Path, help="UTF-8 Markdown file containing the PR description.")
+  _ = parser.add_argument("--base", default=None, help="Optional target base branch (defaults to remote HEAD).")
   return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
   """CLI entrypoint for opening or linking a GitHub pull request."""
-  args = _build_parser().parse_args(argv)
+  args = _build_parser().parse_args(argv, namespace=_OpenPrArgs())
   try:
     return run_open_pr(args.title, args.body_file, base_override=args.base)
-  except ValueError as exc:
+  except (OSError, ValueError) as exc:
     sys.stderr.write(f"Error: {exc}\n")
     return 1
 

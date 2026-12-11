@@ -3,9 +3,9 @@ description: Set up a Rust toolchain and optional Cargo build cache
 
 inputs:
   toolchain:
-    description: Rust toolchain channel or pinned date (e.g. stable or nightly-YYYY-MM-DD)
+    description: Rust toolchain channel or pinned date (empty inherits rust-toolchain.toml)
     required: false
-    default: "stable"
+    default: ""
   components:
     description: Optional rustup components (e.g. clippy or rustfmt)
     required: false
@@ -18,11 +18,84 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: 🔍 Resolve Rust toolchain
+      id: resolve
+      shell: bash
+      env:
+        INPUT_TOOLCHAIN: ${{ inputs.toolchain }}
+        INPUT_COMPONENTS: ${{ inputs.components }}
+      run: |
+        set -u
+        toolchain="$INPUT_TOOLCHAIN"
+        components="$INPUT_COMPONENTS"
+        targets=""
+        if [[ -z "$toolchain" ]]; then
+          if [[ ! -f rust-toolchain.toml ]]; then
+            echo "::error::rust-toolchain.toml not found and inputs.toolchain is empty" >&2
+            exit 1
+          fi
+          toml_components=""
+          section=""
+          buffer=""
+          while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
+            line="${raw_line%%#*}"
+            line="${line//$'\r'/}"
+            if [[ -n "$section" ]]; then
+              buffer="$buffer $line"
+              if [[ "$line" == *"]"* ]]; then
+                inner="${buffer#*\[}"
+                inner="${inner%%\]*}"
+                inner="${inner//\"/}"
+                inner="${inner//[[:space:]]/}"
+                inner="${inner%,}"
+                if [[ "$section" == "components" ]]; then
+                  toml_components="$inner"
+                else
+                  targets="$inner"
+                fi
+                section=""
+                buffer=""
+              fi
+            elif [[ "$line" =~ ^[[:space:]]*channel[[:space:]]*=[[:space:]]*\"([^\"]+)\" ]]; then
+              toolchain="${BASH_REMATCH[1]}"
+            elif [[ "$line" =~ ^[[:space:]]*(components|targets)[[:space:]]*= ]]; then
+              section="${BASH_REMATCH[1]}"
+              buffer="$line"
+              if [[ "$line" == *"]"* ]]; then
+                inner="${buffer#*\[}"
+                inner="${inner%%\]*}"
+                inner="${inner//\"/}"
+                inner="${inner//[[:space:]]/}"
+                inner="${inner%,}"
+                if [[ "$section" == "components" ]]; then
+                  toml_components="$inner"
+                else
+                  targets="$inner"
+                fi
+                section=""
+                buffer=""
+              fi
+            fi
+          done < rust-toolchain.toml
+          if [[ -z "$toolchain" ]]; then
+            echo "::error::Failed to resolve toolchain.channel from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          if [[ -n "$toml_components" ]]; then
+            components="${components:+$components,}$toml_components"
+          fi
+        fi
+        {
+          echo "toolchain=$toolchain"
+          echo "components=$components"
+          echo "targets=$targets"
+        } >> "$GITHUB_OUTPUT"
     - name: 🦀 Set up Rust
       uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
       with:
-        toolchain: ${{ inputs.toolchain }}
-        components: ${{ inputs.components }}
+        toolchain: ${{ steps.resolve.outputs.toolchain }}
+        components: ${{ steps.resolve.outputs.components }}
+        targets: ${{ steps.resolve.outputs.targets }}
     - name: 🗄️ Cache Cargo artifacts
       if: inputs.cache == 'true'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

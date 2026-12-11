@@ -1,0 +1,109 @@
+"""Unit tests for tools.launcher.processes."""
+
+import io
+import subprocess
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from tools.launcher import processes
+
+
+class _FakePopen:
+  stdout: io.StringIO | None
+  terminated: int
+  killed: int
+  waited: list[float | None]
+  _poll_values: list[int | None]
+  _timeout_once: bool
+
+  def __init__(
+    self,
+    poll_values: list[int | None],
+    output: str = "",
+    *,
+    timeout_once: bool = False,
+  ) -> None:
+    self.stdout = io.StringIO(output)
+    self.terminated = 0
+    self.killed = 0
+    self.waited = []
+    self._poll_values = list(poll_values)
+    self._timeout_once = timeout_once
+
+  def poll(self) -> int | None:
+    return self._poll_values.pop(0) if len(self._poll_values) > 1 else self._poll_values[0]
+
+  def terminate(self) -> None:
+    self.terminated += 1
+
+  def kill(self) -> None:
+    self.killed += 1
+
+  def wait(self, timeout: float | None = None) -> int:
+    self.waited.append(timeout)
+    if self._timeout_once:
+      self._timeout_once = False
+      raise subprocess.TimeoutExpired(cmd="srv", timeout=timeout or 5)
+    return 0
+
+
+def _as_popen(fake: _FakePopen) -> subprocess.Popen[str]:
+  return cast("subprocess.Popen[str]", cast("object", fake))
+
+
+def test_stream_output_prefixes_lines_and_closes_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
+  fake = _FakePopen([0], "ready\nlistening\n")
+  captured = io.StringIO()
+  seen: list[str] = []
+  monkeypatch.setattr(processes.sys, "stdout", captured)
+
+  processes.stream_output("backend", _as_popen(fake), seen.append)
+
+  assert fake.stdout is not None and fake.stdout.closed
+  assert seen == ["ready\n", "listening\n"]
+  assert captured.getvalue() == "backend: ready\nbackend: listening\n"
+
+
+def test_stop_process_graceful_and_timeout_kill() -> None:
+  already_done = _FakePopen([0])
+  processes.stop_process(_as_popen(already_done))
+  assert already_done.terminated == 0
+
+  graceful = _FakePopen([None])
+  processes.stop_process(_as_popen(graceful))
+  assert graceful.terminated == 1
+  assert graceful.killed == 0
+
+  hung = _FakePopen([None], timeout_once=True)
+  processes.stop_process(_as_popen(hung))
+  assert hung.terminated == 1
+  assert hung.killed == 1
+
+
+def test_processes_start_dev_with_port_no_open_and_shared_dev_token(monkeypatch: pytest.MonkeyPatch) -> None:
+  recorded: list[tuple[list[str], dict[str, str], Path]] = []
+
+  def fake_popen(cmd: list[str], *, env: dict[str, str], cwd: Path, **_kw: object) -> subprocess.Popen[str]:
+    recorded.append((cmd, env, cwd))
+    return _as_popen(_FakePopen([0]))
+
+  def fake_resolve(name: str) -> str:
+    return str(processes.REPO_ROOT / "bin" / name)
+
+  monkeypatch.setattr(processes.subprocess, "Popen", fake_popen)
+  monkeypatch.setattr(processes, "_resolve_executable", fake_resolve)
+
+  _ = processes.start_fractal_explorer_dev("secret-dev-token")
+  dev_cmd, dev_env, dev_cwd = recorded[0]
+  assert Path(dev_cmd[0]).parent == processes.REPO_ROOT / "target" / "debug"
+  assert dev_cmd[1:] == ["--port", "3000", "--no-open"]
+  assert dev_env[processes.DEV_AUTH_ENV_VAR] == "secret-dev-token"
+  assert dev_cwd == processes.REPO_ROOT
+
+  _ = processes.start_vite_server("secret-dev-token")
+  vite_cmd, vite_env, vite_cwd = recorded[1]
+  assert Path(vite_cmd[0]).is_absolute()
+  assert vite_env[processes.DEV_AUTH_ENV_VAR] == "secret-dev-token"
+  assert vite_cwd == processes.REPO_ROOT

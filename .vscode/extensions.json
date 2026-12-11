@@ -11,10 +11,10 @@
     "webpro.vscode-knip",
     // html
     "html-validate.vscode-html-validate",
+    // just
+    "nefrob.vscode-just-syntax",
     // markdown
     "rvben.rumdl",
-    // makefile
-    "ms-vscode.makefile-tools",
     // python
     "charliermarsh.ruff",
     "ms-python.python",

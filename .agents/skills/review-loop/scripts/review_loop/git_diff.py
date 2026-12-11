@@ -1,7 +1,9 @@
 """Git diff collection, status parsing, and inline prompt budget packing."""
 
 import dataclasses
+import os
 import re
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -14,7 +16,7 @@ MAX_INLINE_DIFF_CHARS = 65_000
 MAX_UNTRACKED_FILE_BYTES = 100_000
 BINARY_PROBE_BYTES = 8_192
 
-LOCKFILE_NAMES = frozenset({"Cargo.lock", "package-lock.json"})
+LOCKFILE_NAMES = frozenset({"Cargo.lock", "mise.lock", "package-lock.json", "uv.lock"})
 SAFE_BASE_REF_RE = re.compile(r"^[A-Za-z0-9_.~^/@{}-]+$")
 _DIFF_FILE_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
 _DIFF_HEADER_PATH_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
@@ -49,10 +51,35 @@ class DiffBundle:
   file_chunks: tuple[tuple[str, str], ...] = ()
 
 
+def _resolve_git_executable() -> str:
+  for entry in os.environ.get("PATH", "").split(os.pathsep):
+    cleaned = entry.strip('"') if os.name == "nt" else entry
+    if cleaned and Path(cleaned).is_absolute():
+      found = shutil.which(str(Path(cleaned) / "git"))
+      if found is not None:
+        return found
+  msg = "Required executable 'git' was not found in absolute PATH directories"
+  raise FileNotFoundError(msg)
+
+
+def read_symbolic_branch_name(repo_root: Path) -> str | None:
+  """Return the active symbolic branch short name for repo_root, or None on detached HEAD."""
+  result = subprocess.run(
+    [_resolve_git_executable(), "-C", str(repo_root), "symbolic-ref", "--quiet", "--short", "HEAD"],
+    check=False,
+    capture_output=True,
+    text=True,
+    encoding="utf-8",
+    errors="replace",
+  )
+  branch = result.stdout.strip()
+  return branch if result.returncode == 0 and branch else None
+
+
 def run_git(repo_root: Path, *git_args: str) -> str:
   """Execute a read-only git command rooted at repo_root."""
-  return subprocess.check_output(  # noqa: S603
-    ["git", "-C", str(repo_root), "-c", "core.quotePath=false", *git_args],  # noqa: S607
+  return subprocess.check_output(
+    [_resolve_git_executable(), "-C", str(repo_root), "-c", "core.quotePath=false", *git_args],
     text=True,
     encoding="utf-8",
     errors="replace",
@@ -77,8 +104,8 @@ def read_base_blob(bundle: DiffBundle, repo_root: Path, rel_path: str) -> bytes 
 
 
 def _read_git_blob(repo_root: Path, rev: str, rel_path: str) -> bytes | None:
-  res = subprocess.run(  # noqa: S603
-    ["git", "-C", str(repo_root), "show", f"{rev}:{rel_path}"],  # noqa: S607
+  res = subprocess.run(
+    [_resolve_git_executable(), "-C", str(repo_root), "show", f"{rev}:{rel_path}"],
     check=False,
     capture_output=True,
   )
@@ -86,8 +113,8 @@ def _read_git_blob(repo_root: Path, rev: str, rel_path: str) -> bytes | None:
 
 
 def _verify_commit(repo_root: Path, rev: str, base: str) -> str:
-  result = subprocess.run(  # noqa: S603
-    ["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],  # noqa: S607
+  result = subprocess.run(
+    [_resolve_git_executable(), "-C", str(repo_root), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
     check=False,
     capture_output=True,
     text=True,
@@ -105,9 +132,10 @@ def _commit_subjects(repo_root: Path, rev_range: str) -> tuple[str, ...]:
 
 def has_commits_ahead_of_default(repo_root: Path) -> bool:
   """Return whether HEAD has at least one local commit ahead of origin/main or main."""
+  git_exe = _resolve_git_executable()
   for upstream in ("origin/main", "main"):
-    probe = subprocess.run(  # noqa: S603
-      ["git", "-C", str(repo_root), "rev-list", "--count", f"{upstream}..HEAD"],  # noqa: S607
+    probe = subprocess.run(
+      [git_exe, "-C", str(repo_root), "rev-list", "--count", f"{upstream}..HEAD"],
       check=False,
       capture_output=True,
       text=True,
@@ -246,7 +274,7 @@ def is_test_path(rel_path: str) -> bool:
     ".test." in norm
     or "/test_" in wrapped
     or "/tests/" in wrapped
-    or norm.endswith(("_tests.rs", "_test.rs", "_test.ts", "_test.py"))
+    or norm.endswith(("_tests.rs", "_test.rs", "_test.ts", "_test.py", "conftest.py"))
     or "test_support." in norm
     or "test.utils." in norm
   )

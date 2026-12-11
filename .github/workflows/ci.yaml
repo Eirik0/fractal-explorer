@@ -1,5 +1,5 @@
 # GENERATED FROM .github/ci.toml AND tools/ci/template.yaml - DO NOT EDIT MANUALLY.
-# Run `make fix` to regenerate and `make check-ci` to verify.
+# Run `just fix` to regenerate and `just check-ci` to verify.
 
 name: 🌀 CI
 
@@ -22,9 +22,10 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: always
-  NODE_VERSION: "26"
-  PYTHON_VERSION: "3.15"
+  NODE_VERSION: 26.13.1
+  PYTHON_VERSION: 3.15.3
   RUST_NIGHTLY_TOOLCHAIN: nightly-2026-12-03
+  UV_VERSION: 0.13.13
 
 jobs:
   # Determine which jobs need to run and verify ci.yaml matches ci.toml
@@ -91,7 +92,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: 📖 Check spelling (cspell)
         run: |
-          npx cspell "**" --verbose
+          npx cspell "**" --no-progress
 
   check-format-oxfmt:
     name: 🧚 check-format-oxfmt / 🐧 ubuntu
@@ -127,9 +128,10 @@ jobs:
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
       - name: 🧹 Check format (ruff)
         run: |
-          ruff format . --check --verbose
+          uv run --locked ruff format . --check
 
   check-format-rust:
     name: 🦀 check-format-rust / 🐧 ubuntu
@@ -150,7 +152,7 @@ jobs:
           cache: "false"
       - name: 🧹 Check format (rustfmt)
         run: |
-          cargo +nightly-2026-12-03 fmt -- --check --verbose
+          cargo +nightly-2026-12-03 fmt -- --check
 
   check-format-toml:
     name: 📐 check-format-toml / 🐧 ubuntu
@@ -167,9 +169,10 @@ jobs:
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
       - name: 🧹 Check format (tombi)
         run: |
-          tombi format --check --verbose
+          uv run --locked tombi format --check
 
   check-lint-css:
     name: 👨‍🎨 check-lint-css / 🐧 ubuntu
@@ -194,7 +197,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: ✨ Check lint (stylelint)
         run: |
-          npx stylelint "**/*.css" --ignore-path .gitignore --formatter verbose
+          npx stylelint "**/*.css" --ignore-path .gitignore
 
   check-lint-html:
     name: 🌐 check-lint-html / 🐧 ubuntu
@@ -268,10 +271,11 @@ jobs:
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
       - name: ✨ Check lint (rumdl & AGENTS.md budget)
         run: |
-          rumdl check . --deny-config-warnings --verbose
-          python -m tools.ci.agents_md
+          uv run --locked rumdl check . --deny-config-warnings
+          uv run --locked python -m tools.ci.agents_md
 
   check-lint-python:
     name: 🤵 check-lint-python / 🐧 ubuntu
@@ -294,9 +298,10 @@ jobs:
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
       - name: ✨ Check lint (ruff)
         run: |
-          ruff check . --verbose
+          uv run --locked ruff check .
 
   check-lint-rust:
     name: 🔎 check-lint-rust / ${{ matrix.name }}
@@ -351,9 +356,10 @@ jobs:
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
       - name: ✨ Check lint (tombi)
         run: |
-          tombi lint --error-on-warnings --verbose
+          uv run --locked tombi lint --error-on-warnings
 
   check-lint-workflows:
     name: 🔒 check-lint-workflows / 🐧 ubuntu
@@ -376,9 +382,10 @@ jobs:
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
       - name: 🔒 Check lint (zizmor)
         run: |
-          zizmor --offline .github
+          uv run --locked zizmor --offline .github
 
   check-deny:
     name: 🛡️ check-deny / 🐧 ubuntu
@@ -404,7 +411,7 @@ jobs:
       - name: 🛡️ Set up cargo-deny
         uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
-          tool: cargo-deny@0.22.2
+          tool: cargo-deny@0.22.3
       - name: 🛡️ Check Rust dependencies (cargo-deny)
         run: |
           cargo-deny --locked check
@@ -430,10 +437,10 @@ jobs:
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
       - name: 🗿 Check types (basedpyright)
         run: |
-          basedpyright --verbose
-          basedpyright -p .agents --verbose
+          uv run --locked basedpyright
 
   check-types-ts:
     name: 🔷 check-types-ts / 🐧 ubuntu
@@ -458,7 +465,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: 🗿 Check types (tsc)
         run: |
-          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json --verbose
+          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json
 
   check-tests-linters:
     name: 🧪 check-tests-linters / ${{ matrix.name }}
@@ -518,14 +525,14 @@ jobs:
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          install-deps: "false"
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚡ Set up just
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: just@1.59.0
       - name: ⚗️ Run Python unit tests
         run: |
-          python -m unittest discover -s tools/ci -t . -p "test_*.py" -v
-          python -m unittest discover -s tools/launcher -t . -p "test_*.py" -v
-          python -m unittest discover -s .agents/skills/git-workflow/scripts -p "test_*.py" -v
-          python -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
-          python -m unittest discover -s .agents/skills/socratic-qa/scripts -p "test_*.py" -v
+          uv run --locked pytest
 
   check-tests-rust:
     name: 🦀 check-tests-rust / ${{ matrix.name }}
@@ -552,9 +559,14 @@ jobs:
           persist-credentials: false
       - name: 🦀 Set up Rust stable
         uses: $/.github/actions/setup-rust
-      - name: ⚗️ Run Rust unit tests
+      - name: 🧪 Set up cargo-nextest
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: ⚗️ Run Rust unit and doc tests
         run: |
-          cargo test --locked --workspace
+          cargo nextest run --locked --workspace
+          cargo test --doc --locked
 
   check-deep:
     name: 🔬 check-deep / 🐧 ubuntu

@@ -1,5 +1,5 @@
 # Declarative specification for .github/workflows/ci.yaml.
-# Edit this file and run `make fix` to regenerate the workflow.
+# Edit this file and run `just fix` to regenerate the workflow.
 
 name = "🌀 CI"
 
@@ -7,14 +7,18 @@ always_trigger_paths = [
   ".github/actions/**",
   ".github/ci.toml",
   ".github/workflows/ci.yaml",
+  "justfile",
+  "mise.lock",
+  "mise.toml",
   "tools/ci/**",
 ]
 
 [env]
 CARGO_TERM_COLOR = "always"
-NODE_VERSION = "26"
-PYTHON_VERSION = "3.15"
+NODE_VERSION = "26.13.1"
+PYTHON_VERSION = "3.15.3"
 RUST_NIGHTLY_TOOLCHAIN = "nightly-2026-12-03"
+UV_VERSION = "0.13.13"
 
 [toolchains.node]
 name = "🐸 Set up Node.js"
@@ -24,12 +28,7 @@ with = { node-version = "${{ env.NODE_VERSION }}" }
 [toolchains.python]
 name = "🐍 Set up Python"
 uses = "$/.github/actions/setup-python"
-with = { python-version = "${{ env.PYTHON_VERSION }}" }
-
-[toolchains.python-base]
-name = "🐍 Set up Python"
-uses = "$/.github/actions/setup-python"
-with = { python-version = "${{ env.PYTHON_VERSION }}", install-deps = "false" }
+with = { python-version = "${{ env.PYTHON_VERSION }}", uv-version = "${{ env.UV_VERSION }}" }
 
 [toolchains.rust-fmt]
 name = "🦀 Set up Rust nightly rustfmt"
@@ -59,7 +58,19 @@ with = { cache = "false" }
 name = "🛡️ Set up cargo-deny"
 uses = "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a"
 comment = "v2.90.12"
-with = { tool = "cargo-deny@0.22.2" }
+with = { tool = "cargo-deny@0.22.3" }
+
+[toolchains.cargo-nextest]
+name = "🧪 Set up cargo-nextest"
+uses = "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a"
+comment = "v2.90.12"
+with = { tool = "cargo-nextest@0.9.152" }
+
+[toolchains.just]
+name = "⚡ Set up just"
+uses = "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a"
+comment = "v2.90.12"
+with = { tool = "just@1.59.0" }
 
 [path_groups]
 node = [
@@ -69,12 +80,15 @@ node = [
   "package.json",
 ]
 python = [
-  "requirements-dev.txt",
+  "pyproject.toml",
+  "uv.lock",
 ]
 rust = [
+  ".cargo/config.toml",
   "Cargo.lock",
   "Cargo.toml",
   "crates/*/Cargo.toml",
+  "rust-toolchain.toml",
 ]
 ts-configs = [
   "fractal-explorer-ui/tsconfig.json",
@@ -103,7 +117,7 @@ emoji = "📖"
 toolchains = ["node"]
 paths = ["**/*"]
 step_name = "📖 Check spelling (cspell)"
-run = ['npx cspell "**" --verbose']
+run = ['npx cspell "**" --no-progress']
 
 [[jobs]]
 id = "check-format-oxfmt"
@@ -138,7 +152,7 @@ paths = [
   "@python",
 ]
 step_name = "🧹 Check format (ruff)"
-run = ["ruff format . --check --verbose"]
+run = ["uv run --locked ruff format . --check"]
 
 [[jobs]]
 id = "check-format-rust"
@@ -151,7 +165,7 @@ paths = [
   "@rust",
 ]
 step_name = "🧹 Check format (rustfmt)"
-run = ["cargo +nightly-2026-12-03 fmt -- --check --verbose"]
+run = ["cargo +nightly-2026-12-03 fmt -- --check"]
 
 [[jobs]]
 id = "check-format-toml"
@@ -165,7 +179,7 @@ paths = [
   "@python",
 ]
 step_name = "🧹 Check format (tombi)"
-run = ["tombi format --check --verbose"]
+run = ["uv run --locked tombi format --check"]
 
 # --- Linting ---
 
@@ -181,7 +195,7 @@ paths = [
   "@node",
 ]
 step_name = "✨ Check lint (stylelint)"
-run = ['npx stylelint "**/*.css" --ignore-path .gitignore --formatter verbose']
+run = ['npx stylelint "**/*.css" --ignore-path .gitignore']
 
 [[jobs]]
 id = "check-lint-html"
@@ -220,6 +234,7 @@ paths = [
   ".oxlintrc.json",
   ".stylelintrc.json",
   "fractal-explorer-ui/index.html",
+  "knip.json",
   "@node",
   "@ts-configs",
 ]
@@ -243,8 +258,8 @@ paths = [
 ]
 step_name = "✨ Check lint (rumdl & AGENTS.md budget)"
 run = [
-  "rumdl check . --deny-config-warnings --verbose",
-  "python -m tools.ci.agents_md",
+  "uv run --locked rumdl check . --deny-config-warnings",
+  "uv run --locked python -m tools.ci.agents_md",
 ]
 
 [[jobs]]
@@ -259,7 +274,7 @@ paths = [
   "@python",
 ]
 step_name = "✨ Check lint (ruff)"
-run = ["ruff check . --verbose"]
+run = ["uv run --locked ruff check ."]
 
 [[jobs]]
 id = "check-lint-rust"
@@ -290,7 +305,7 @@ paths = [
   "@python",
 ]
 step_name = "✨ Check lint (tombi)"
-run = ["tombi lint --error-on-warnings --verbose"]
+run = ["uv run --locked tombi lint --error-on-warnings"]
 
 [[jobs]]
 id = "check-lint-workflows"
@@ -303,7 +318,7 @@ paths = [
   "@python",
 ]
 step_name = "🔒 Check lint (zizmor)"
-run = ["zizmor --offline .github"]
+run = ["uv run --locked zizmor --offline .github"]
 
 [[jobs]]
 id = "check-deny"
@@ -326,14 +341,10 @@ toolchains = ["python"]
 needs = ["check-lint-python"]
 paths = [
   "**/*.py",
-  "**/pyrightconfig.json",
   "@python",
 ]
 step_name = "🗿 Check types (basedpyright)"
-run = [
-  "basedpyright --verbose",
-  "basedpyright -p .agents --verbose",
-]
+run = ["uv run --locked basedpyright"]
 
 [[jobs]]
 id = "check-types-ts"
@@ -347,7 +358,7 @@ paths = [
 ]
 step_name = "🗿 Check types (tsc)"
 run = [
-  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json --verbose",
+  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json",
 ]
 
 # --- Cross-OS Unit Tests & Embedded Release Build ---
@@ -371,7 +382,7 @@ run = ['node --test "tools/linters/**/*.test.ts"']
 [[jobs]]
 id = "check-tests-python"
 emoji = "🐍"
-toolchains = ["python-base"]
+toolchains = ["python", "just"]
 needs = ["check-types-python"]
 os_matrix = true
 paths = [
@@ -379,40 +390,41 @@ paths = [
   "**/tsconfig*.json",
   ".agents/hooks.json",
   ".agents/skills/review-loop/references/checklist.md",
+  ".config/nextest.toml",
   ".gitattributes",
   ".github/workflows/**",
   ".gitignore",
   ".htmlvalidateignore",
   ".vscode/settings.json",
   "AGENTS.md",
-  "Cargo.toml",
-  "Makefile",
-  "crates/*/Cargo.toml",
   "fractal-explorer-ui/package.json",
+  "justfile",
+  "mise.lock",
+  "mise.toml",
   "package.json",
+  "@python",
+  "@rust",
 ]
 step_name = "⚗️ Run Python unit tests"
-run = [
-  'python -m unittest discover -s tools/ci -t . -p "test_*.py" -v',
-  'python -m unittest discover -s tools/launcher -t . -p "test_*.py" -v',
-  'python -m unittest discover -s .agents/skills/git-workflow/scripts -p "test_*.py" -v',
-  'python -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v',
-  'python -m unittest discover -s .agents/skills/socratic-qa/scripts -p "test_*.py" -v',
-]
+run = ["uv run --locked pytest"]
 
 [[jobs]]
 id = "check-tests-rust"
 emoji = "🦀"
-toolchains = ["rust"]
+toolchains = ["rust", "cargo-nextest"]
 needs = ["check-lint-rust"]
 os_matrix = true
 paths = [
   "crates/**",
+  ".config/nextest.toml",
   ".gitattributes",
   "@rust",
 ]
-step_name = "⚗️ Run Rust unit tests"
-run = ["cargo test --locked --workspace"]
+step_name = "⚗️ Run Rust unit and doc tests"
+run = [
+  "cargo nextest run --locked --workspace",
+  "cargo test --doc --locked",
+]
 
 [[jobs]]
 id = "check-deep"

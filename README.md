@@ -21,25 +21,30 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
 
 ## Prerequisites
 
-- **Rust:** Stable toolchain plus pinned nightly `rustfmt` (`rustup toolchain install nightly-2026-12-03 --component rustfmt`;
-  add `--component miri,rust-src` for `make check-deep`)
-- **Node.js (>= 26 LTS) & npm:** For Vite UI bundling and native TypeScript frontend/HTML/CSS/spelling linters
-- **Python 3.15+:** For process launchers and Python/TOML/Markdown tooling (`.venv` is created automatically by `make`)
-- **GNU Make:** Entry point for building, running, formatting, and verification
+- **Polyglot toolchain via [`mise`](https://mise.jdx.dev/) (recommended):** `mise trust` and `mise install --locked` install
+  exact-pinned `node` (`26.13.1`), `python` (`3.15.3`), `uv` (`0.13.13`), `just` (`1.59.0`, `>= 1.57.0`), `cargo-deny`
+  (`0.22.3`), and `cargo-nextest` (`0.9.152`) from `mise.toml` and `mise.lock` across Linux (`x64`/`arm64`), macOS (`arm64`),
+  and Windows (`x64`), followed by `just install` to sync locked npm, `.venv` (`uv.lock`), `cargo-deny`, and Cargo crates:
+  - **Windows `PATH` note (`winget install jdx.mise`):** Append `%LOCALAPPDATA%\mise\shims` to your Windows User `PATH` so
+    non-interactive IDE tasks and agent shells resolve `mise`-managed tools directly alongside interactive PowerShell
+    `mise activate pwsh`.
+- **Rust (`rustup`):** Exact-pinned `1.100.1` (`clippy` + `wasm32-unknown-unknown`, auto-selected from `rust-toolchain.toml`)
+  plus pinned nightly `rustfmt` (`rustup toolchain install nightly-2026-12-03 --component rustfmt`; add
+  `--component miri,rust-src` for `just check-deep`).
 
 ## Quick Start
 
 ```sh
 # Build the standalone embedded binary and launch it directly in your default browser
-make run-server-release
+just run-server-release
 
 # Run the debug Rust backend alongside the Vite dev server with HMR (http://127.0.0.1:5173)
-make run-server-dev
+just run-server-dev
 ```
 
 ## Standalone Binary & CLI Options
 
-Prebuilt releases (and binaries built via `make build-server-release`) embed the production UI and run without Node.js or
+Prebuilt releases (and binaries built via `just build-server-release`) embed the production UI and run without Node.js or
 Python:
 
 ```sh
@@ -86,21 +91,22 @@ Prebuilt release binaries are currently unsigned, so your operating system may p
   - **Overlay:** Render, work-stealing split, and section completion indicator toggles.
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
 
-## Make Targets
+## Just Recipes
 
-| Target                      | Description                                                                                       |
-| :-------------------------- | :------------------------------------------------------------------------------------------------ |
-| `make run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser                     |
-| `make run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser                           |
-| `make build-server-release` | Compile the production UI bundle and release Rust server binary                                   |
-| `make build-server-dev`     | Compile the debug Rust server binary                                                              |
-| `make install`              | Install locked Node.js (`npm ci`), Python (`.venv`), and Cargo (`.cargo-tools`) dev tools         |
-| `make check`                | Run all CI sync, spelling, format, type, lint, `cargo-deny`, test, and embed checks (`VERBOSE=1`) |
-| `make check-deep`           | Run Miri on atomic/SIMD modules and release-mode high-iteration numerical oracles                 |
-| `make check-embed`          | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`         |
-| `make fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown                   |
-| `make clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                              |
-| `make clean-all`            | Run `make clean` and remove `.venv`, `node_modules`, and `.cargo-tools`                           |
+| Recipe                      | Description                                                                                            |
+| :-------------------------- | :----------------------------------------------------------------------------------------------------- |
+| `just run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser                          |
+| `just run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser                                |
+| `just build-server-release` | Compile the production UI bundle and release Rust server binary                                        |
+| `just build-server-dev`     | Compile the debug Rust server binary                                                                   |
+| `just install`              | Install locked Node.js, Python (`.venv` via `uv sync --locked`), `cargo-deny` DB, and Cargo crate deps |
+| `just check-fast`           | Run fast inner-loop CI sync, format, type, and unit test checks (`cargo-nextest`, `pytest`, `node`)    |
+| `just check`                | Run full CI sync, spelling, format, type, lint, `knip`, `cargo-deny`, unit/doc test, and embed checks  |
+| `just check-deep`           | Run Miri on atomic/SIMD modules and release-mode high-iteration numerical oracles                      |
+| `just check-embed`          | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`              |
+| `just fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown                        |
+| `just clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                                   |
+| `just clean-all`            | Run `just clean` and remove `.venv` and `node_modules` via `.venv`-safe `tools/ci/clean.py`            |
 
 ## Repository Layout
 
@@ -117,7 +123,9 @@ Prebuilt release binaries are currently unsigned, so your operating system may p
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary `decodeFrame`, `OverlayRenderer`,
   `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and tabbed settings UI).
 - `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`), PR change detector,
-  terminal gate evaluator, and multi-OS release planner/packager (`tools/ci/release.py`).
+  terminal gate evaluator, `.venv`-safe cross-OS cleanup helper (`clean.py`), `CWD`-safe Git subprocess boundary
+  (`git_cli.py`), declarative JSON/TOML boundary decoders (`decoders.py`), multi-OS release planner/packager (`release.py`),
+  and co-located `pytest`/`Hypothesis` `*_test.py` suites.
 - `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`, `rust-and-os.txt`,
   `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
 - `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management (`fractal_explorer` + Vite).

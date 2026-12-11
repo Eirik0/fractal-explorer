@@ -1,0 +1,219 @@
+"""Unit and property tests for ask_guard."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import cast
+
+import pytest
+from hypothesis import given, strategies as st
+
+import ask_guard
+
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+def _decode_decision(raw_json: str) -> dict[str, str]:
+  return cast("dict[str, str]", ask_guard.decode_json_value(raw_json))
+
+
+def test_allows_clean_atomic_single_question_and_code_or_operator_question_marks() -> None:
+  valid_questions: tuple[dict[str, object], ...] = (
+    {
+      "question": "Which Stage-2 ARBITER_SCHEMA contract should arbiter.py enforce for needs_decision items?",
+      "options": [
+        "(Recommended) Schema-enforced flat Brief Packet in arbiter.py (read_file <= 6)",
+        "Leaner Stage-2 schema in arbiter.py (read_file <= 2) with main-agent slicing",
+      ],
+      "is_multi_select": False,
+    },
+    {
+      "question": "How should `Result<T, E>?` and `?expand=1` fallback URLs handle optional `foo?: number` fields?",
+      "options": [
+        "(Recommended \u2014 Lean & zero-noise) Parse options strictly with paren-aware prefix matching",
+        "Keep legacy fallback (not recommended)",
+        "inherit",
+        "flash",
+      ],
+    },
+    {
+      "question": "How should polymorphic option objects from host wrappers be handled?",
+      "options": [
+        {"id": "a", "text": "(Recommended) Parse both string options and text/label mappings"},
+        {"id": "b", "label": "Support string options only"},
+      ],
+    },
+  )
+  for q_item in valid_questions:
+    decision = ask_guard.evaluate_questions([q_item])
+    assert decision.decision == "allow", decision.reason
+
+
+def test_denies_multi_question_batches_and_multi_select_modals() -> None:
+  q1: dict[str, object] = {
+    "question": "How should we branch at the tip of style-guide-roadmap?",
+    "options": ["(Recommended) Append commits directly", "Create a stacked child branch"],
+  }
+  q2: dict[str, object] = {
+    "question": "Which review cadence should we run across the commits?",
+    "options": ["(Recommended) Holistic end-of-branch review", "Step review per commit"],
+  }
+  batched = ask_guard.evaluate_questions([q1, q2])
+  assert batched.decision == "deny"
+  assert "RETRY REQUIRED via ask_question" in batched.reason
+  assert "received 2 questions" in batched.reason
+
+  assert ask_guard.evaluate_questions([]).decision == "deny"
+
+  for flag_key in ("is_multi_select", "isMultiSelect", "multiSelect", "allowMultiple"):
+    multi = ask_guard.evaluate_questions([{**q1, flag_key: True}])
+    assert multi.decision == "deny"
+    assert "Multi-select" in multi.reason
+
+
+def test_denies_compound_interrogatives_bundled_parts_and_option_violations() -> None:
+  invalid_cases: tuple[tuple[dict[str, object], str], ...] = (
+    (
+      {
+        "question": "Where should TypeScript static rules live? And should static factory methods be allowed?",
+        "options": ["(Recommended) Move to class-encapsulation", "Keep in identifier-case"],
+      },
+      "multiple '?'",
+    ),
+    (
+      {
+        "question": "How should we handle (1) commit squashing and (2) stratum terminology in docs?",
+        "options": ["(Recommended) Squash commits and simplify headings", "Keep commits and headings"],
+      },
+      "'(1)' / '(2)'",
+    ),
+    (
+      {
+        "question": "Which parser should Stage 0 use for Python files?",
+        "options": ["Use stdlib ast.parse on blobs", "Use single-pass diff regexes"],
+      },
+      "Prefix options[0] with '(Recommended) '",
+    ),
+    (
+      {
+        "question": "Which parser should Stage 0 use for Python files?",
+        "options": ["(Recommended) Use stdlib ast.parse", "(Recommended) Use diff regexes"],
+      },
+      "Only options[0]",
+    ),
+    (
+      {
+        "question": "Which parser should Stage 0 use for Python files?",
+        "options": ["(Recommended) Use stdlib ast.parse", "Other (specify in chat)"],
+      },
+      "Omit manual 'Other'",
+    ),
+    (
+      {
+        "question": "Should we push this branch to origin right now?",
+        "options": ["(Recommended) Yes", "No"],
+      },
+      "Yes/No",
+    ),
+    (
+      {
+        "question": "Which parser should Stage 0 use for Python files?",
+        "options": ["(Recommended) Use stdlib ast.parse", "Use stdlib ast.parse"],
+      },
+      "distinct",
+    ),
+    (
+      {
+        "question": "Multi-line\nquestion header?",
+        "options": ["(Recommended) Option A", "Option B"],
+      },
+      "single-line",
+    ),
+    (
+      {
+        "question": "Which parser should Stage 0 use for Python files?",
+        "options": ["(Recommended) " + ("x" * 370), "Option B"],
+      },
+      "<= 360 chars",
+    ),
+  )
+  for item, expected_substr in invalid_cases:
+    res = ask_guard.evaluate_questions([item])
+    assert res.decision == "deny"
+    assert expected_substr in res.reason
+
+
+def test_run_hook_is_exception_total_utf8_safe_and_wired_in_hooks_json(monkeypatch: pytest.MonkeyPatch) -> None:
+  non_ask_out = io.StringIO()
+  rc_other = ask_guard.run_hook(
+    io.StringIO(json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}})),
+    non_ask_out,
+  )
+  assert rc_other == 0
+  assert _decode_decision(non_ask_out.getvalue())["decision"] == "allow"
+
+  bad_payload = {
+    "hookEventName": "PreToolUse",
+    "toolCall": {
+      "name": "ask_question",
+      "args": {
+        "questions": [
+          {
+            "question": "Decision 1 (\u2014 \u0394LoC \u00b15 \U0001f980): First?",
+            "options": ["(Recommended) Alpha", "Beta"],
+          },
+          {
+            "question": "Decision 2: Second?",
+            "options": ["(Recommended) Gamma", "Delta"],
+          },
+        ]
+      },
+    },
+  }
+
+  hooks_path = REPO_ROOT / ".agents" / "hooks.json"
+  hooks_raw = cast("dict[str, object]", ask_guard.decode_json_value(hooks_path.read_text(encoding="utf-8")))
+  guard_cfg = cast("dict[str, object]", hooks_raw["ask-question-guard"])
+  pre_list = cast("list[dict[str, object]]", guard_cfg["PreToolUse"])
+  assert pre_list[0]["matcher"] == "ask_question"
+  hook_entries = cast("list[dict[str, object]]", pre_list[0]["hooks"])
+  command = str(hook_entries[0]["command"])
+
+  shell_cmd = ["cmd", "/c", command] if os.name == "nt" else ["sh", "-c", command]
+  proc = subprocess.run(
+    shell_cmd,
+    cwd=str(hooks_path.parent),
+    env={**os.environ, "PYTHONUTF8": "0"},
+    input=json.dumps(bad_payload, ensure_ascii=False).encode("utf-8"),
+    capture_output=True,
+    check=False,
+  )
+  assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+  parsed_out = _decode_decision(proc.stdout.decode("ascii"))
+  assert parsed_out["decision"] == "deny"
+  assert "received 2 questions" in parsed_out["reason"]
+
+  def raise_runtime_error(_q: Sequence[object]) -> ask_guard.GuardDecision:
+    msg = "unexpected schema fault"
+    raise RuntimeError(msg)
+
+  monkeypatch.setattr(ask_guard, "evaluate_questions", raise_runtime_error)
+  err_out = io.StringIO()
+  assert ask_guard.run_hook(io.StringIO(json.dumps(bad_payload)), err_out) == 0
+  assert _decode_decision(err_out.getvalue())["decision"] == "allow"
+
+
+@given(question=st.text(max_size=320), opt_a=st.text(max_size=120), opt_b=st.text(max_size=120))
+def test_evaluate_questions_is_exception_total_over_arbitrary_question_and_option_strings(
+  question: str,
+  opt_a: str,
+  opt_b: str,
+) -> None:
+  verdict = ask_guard.evaluate_questions([{"question": question, "options": [opt_a, opt_b]}])
+  assert verdict.decision in {"allow", "deny"}

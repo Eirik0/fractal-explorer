@@ -3,15 +3,18 @@
 import dataclasses
 import os
 import re
-import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
+from typing import TextIO
 
+from tools.ci import git_cli
 from tools.ci.config import DEFAULT_CONFIG_PATH, REPO_ROOT, CiConfig, JobSpec, load_config
 
 
 SAFE_REF_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 MAX_TRIGGER_PREVIEW = 2
+USAGE = "Usage: python -m tools.ci.detect"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -105,48 +108,62 @@ def collect_pr_changed_files(repo_root: Path, base_ref: str) -> tuple[str, ...]:
   if not base_ref or base_ref.startswith("-") or not SAFE_REF_RE.match(base_ref):
     msg = f"Invalid GITHUB_BASE_REF '{base_ref}'"
     raise ValueError(msg)
-  raw = subprocess.check_output(  # noqa: S603
-    [  # noqa: S607
-      "git",
-      "-C",
-      str(repo_root),
-      "-c",
-      "core.quotePath=false",
-      "diff",
-      "--name-only",
-      "--no-renames",
-      "-z",
-      f"origin/{base_ref}...HEAD",
-    ],
-    text=True,
-    encoding="utf-8",
+  raw = git_cli.git_check_output(
+    repo_root,
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    f"origin/{base_ref}...HEAD",
   )
   paths = sorted({entry for entry in raw.split("\0") if entry})
   return tuple(paths)
 
 
+def run_cli(
+  argv: Sequence[str] | None = None,
+  *,
+  out_stream: TextIO | None = None,
+  err_stream: TextIO | None = None,
+) -> int:
+  """Execute CI change detection and return 0 on success, 1 on runtime error, or 2 on usage error."""
+  stdout = sys.stdout if out_stream is None else out_stream
+  stderr = sys.stderr if err_stream is None else err_stream
+  raw_args = sys.argv[1:] if argv is None else argv
+  if raw_args:
+    stderr.write(f"{USAGE}\n")
+    return 2
+
+  try:
+    config = load_config(DEFAULT_CONFIG_PATH, REPO_ROOT)
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "local")
+    changed_files = (
+      collect_pr_changed_files(REPO_ROOT, os.environ.get("GITHUB_BASE_REF", "main")) if event_name == "pull_request" else ()
+    )
+    plan = evaluate_changes(config, event_name, changed_files)
+
+    output_lines = "".join(f"{item.job.id}={'true' if item.run else 'false'}\n" for item in plan.decisions)
+    github_output = os.environ.get("GITHUB_OUTPUT")
+    if github_output:
+      with Path(github_output).open("a", encoding="utf-8") as handle:
+        handle.write(output_lines)
+
+    summary_md = render_detection_summary(plan)
+    github_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if github_summary:
+      with Path(github_summary).open("a", encoding="utf-8") as handle:
+        handle.write(summary_md)
+  except (OSError, RuntimeError, ValueError) as err:
+    stderr.write(f"CI change detection failed: {err}\n")
+    return 1
+
+  stdout.write(output_lines)
+  return 0
+
+
 def main() -> None:
   """CLI entrypoint executed by the determine-which-jobs CI step."""
-  config = load_config(DEFAULT_CONFIG_PATH, REPO_ROOT)
-  event_name = os.environ.get("GITHUB_EVENT_NAME", "local")
-  changed_files = (
-    collect_pr_changed_files(REPO_ROOT, os.environ.get("GITHUB_BASE_REF", "main")) if event_name == "pull_request" else ()
-  )
-  plan = evaluate_changes(config, event_name, changed_files)
-
-  output_lines = "".join(f"{item.job.id}={'true' if item.run else 'false'}\n" for item in plan.decisions)
-  github_output = os.environ.get("GITHUB_OUTPUT")
-  if github_output:
-    with Path(github_output).open("a", encoding="utf-8") as handle:
-      handle.write(output_lines)
-
-  summary_md = render_detection_summary(plan)
-  github_summary = os.environ.get("GITHUB_STEP_SUMMARY")
-  if github_summary:
-    with Path(github_summary).open("a", encoding="utf-8") as handle:
-      handle.write(summary_md)
-
-  sys.stdout.write(output_lines)
+  sys.exit(run_cli())
 
 
 if __name__ == "__main__":

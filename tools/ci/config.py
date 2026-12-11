@@ -3,9 +3,10 @@
 import dataclasses
 import graphlib
 import re
-import tomllib
 from pathlib import Path
 from typing import cast
+
+from tools.ci.decoders import load_toml_object
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -48,6 +49,8 @@ class JobSpec:
   step_name: str
   run: tuple[str, ...]
   timeout_minutes: int = DEFAULT_JOB_TIMEOUT_MINUTES
+  fetch_depth: int | None = None
+  env: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -152,6 +155,25 @@ def _resolve_job_toolchains(job_id: str, names: list[str], ctx: _ParseContext) -
   return tuple(resolved)
 
 
+def _parse_optional_fetch_depth(job_id: str, raw_fetch_depth: object) -> int | None:
+  if raw_fetch_depth is None:
+    return None
+  if isinstance(raw_fetch_depth, bool) or not isinstance(raw_fetch_depth, int) or raw_fetch_depth < 0:
+    msg = f"Job '{job_id}' fetch_depth must be a non-negative integer (got {raw_fetch_depth!r})"
+    raise ValueError(msg)
+  return raw_fetch_depth
+
+
+def _parse_job_env(job_id: str, raw_env: object) -> dict[str, str]:
+  if raw_env is None:
+    return {}
+  entries = cast("dict[object, object]", raw_env) if isinstance(raw_env, dict) else None
+  if entries is None or any(not isinstance(k, str) or not k or not isinstance(v, str) for k, v in entries.items()):
+    msg = f"Job '{job_id}' env entries must map non-empty strings to strings (got {raw_env!r})"
+    raise ValueError(msg)
+  return {cast("str", k): cast("str", v) for k, v in entries.items()}
+
+
 def _parse_job(raw_job: dict[str, object], ctx: _ParseContext) -> JobSpec:
   job_id = str(raw_job["id"])
   raw_run = cast("list[str]", raw_job["run"])
@@ -173,6 +195,8 @@ def _parse_job(raw_job: dict[str, object], ctx: _ParseContext) -> JobSpec:
     step_name=str(raw_job["step_name"]),
     run=tuple(raw_run),
     timeout_minutes=raw_timeout,
+    fetch_depth=_parse_optional_fetch_depth(job_id, raw_job.get("fetch_depth")),
+    env=_parse_job_env(job_id, raw_job.get("env")),
   )
 
 
@@ -199,12 +223,14 @@ def _validate_dag(jobs: tuple[JobSpec, ...]) -> None:
     raise ValueError(msg) from err
 
 
-def load_config(
-  config_path: Path = DEFAULT_CONFIG_PATH,
+def parse_config(
+  raw_toml: str,
+  *,
+  config_name: str = "ci.toml",
   repo_root: Path = REPO_ROOT,
 ) -> CiConfig:
-  """Load and statically validate .github/ci.toml against repository paths and DAG rules."""
-  raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
+  """Parse and statically validate CI TOML text against repository paths and DAG rules."""
+  raw = load_toml_object(raw_toml)
   raw_toolchains = cast("dict[str, dict[str, object]]", raw["toolchains"])
   raw_groups = cast("dict[str, list[str]]", raw.get("path_groups", {}))
   ctx = _ParseContext(
@@ -224,12 +250,12 @@ def load_config(
 
   unused_toolchains = sorted(set(ctx.toolchains) - ctx.used_toolchains)
   if unused_toolchains:
-    msg = f"Unused toolchains in {config_path.name}: {', '.join(unused_toolchains)}"
+    msg = f"Unused toolchains in {config_name}: {', '.join(unused_toolchains)}"
     raise ValueError(msg)
 
   unused_groups = sorted(set(ctx.path_groups) - ctx.used_groups)
   if unused_groups:
-    msg = f"Unused path_groups in {config_path.name}: {', '.join(unused_groups)}"
+    msg = f"Unused path_groups in {config_name}: {', '.join(unused_groups)}"
     raise ValueError(msg)
 
   _validate_dag(jobs)
@@ -244,3 +270,11 @@ def load_config(
     matrix_os=matrix_os,
     jobs=jobs,
   )
+
+
+def load_config(
+  config_path: Path = DEFAULT_CONFIG_PATH,
+  repo_root: Path = REPO_ROOT,
+) -> CiConfig:
+  """Load and statically validate .github/ci.toml against repository paths and DAG rules."""
+  return parse_config(config_path.read_text(encoding="utf-8"), config_name=config_path.name, repo_root=repo_root)

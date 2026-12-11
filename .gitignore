@@ -13,9 +13,8 @@ node_modules/
 # Rust build output
 target/
 
-# Linting and formatting artifacts
+# Testing, linting, and formatting artifacts
+.hypothesis/
+.pytest_cache/
 .ruff_cache
 .rumdl_cache
-
-# Local Cargo tools
-.cargo-tools/

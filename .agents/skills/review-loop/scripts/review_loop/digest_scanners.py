@@ -19,7 +19,14 @@ MAX_SIG_LEN = 110
 MAX_SIG_RETURN_LEN = 40
 MIN_CONST_NAME_LEN = 3
 MIN_ROADMAP_PHASES = 2
-EXEMPT_SUBPROCESS_NOQA_CODES = frozenset({"S603", "S607"})
+ALLOWED_BOUNDARY_DECODER_PATHS = frozenset(
+  {
+    ".agents/skills/git-workflow/scripts/git_guard.py",
+    ".agents/skills/review-loop/scripts/review_loop/decoders.py",
+    ".agents/skills/socratic-qa/scripts/ask_guard.py",
+    "tools/ci/decoders.py",
+  }
+)
 
 READING_ORDER_PREFIXES: tuple[tuple[str, int], ...] = (
   ("crates/fractal_core/", 0),
@@ -32,7 +39,9 @@ READING_ORDER_PREFIXES: tuple[tuple[str, int], ...] = (
   (".github/", 6),
   (".agents/", 6),
 )
-ROOT_BUILD_FILES = frozenset({"Makefile", "Cargo.toml", "package.json", "deny.toml"})
+ROOT_BUILD_FILES = frozenset(
+  {"Cargo.toml", "deny.toml", "justfile", "knip.json", "mise.toml", "package.json", "pyproject.toml", "rust-toolchain.toml"}
+)
 SOURCE_EXTENSIONS = (".rs", ".ts", ".py", ".css", ".html", ".wgsl")
 ORIGIN_MARKERS = (" (renamed from ", " (copied from ")
 _TOKENIZE_ERRORS = (tokenize.TokenError, IndentationError)
@@ -127,7 +136,9 @@ def collect_peer_constants(bundle: DiffBundle, changed_norm: Sequence[str], repo
 
 def collect_workflow_triggers(changed_norm: Sequence[str], repo_root: Path) -> tuple[str, ...]:
   """Summarize aggregate .github/workflows/*.yaml event triggers and release builds when CI/build files change."""
-  if not any(p.startswith((".github/", "tools/ci/")) or p == "Makefile" for p in changed_norm):
+  if not any(
+    p.startswith((".github/", "tools/ci/")) or p in {"justfile", "mise.toml", "rust-toolchain.toml"} for p in changed_norm
+  ):
     return ()
   wf_dir = repo_root / ".github" / "workflows"
   if not wf_dir.is_dir():
@@ -244,11 +255,12 @@ def _scan_python_file(
       return [], [], [], {}
     target_text = target_bytes.decode("utf-8", errors="replace")
 
-  base_sub_noqa, base_other_sup = _count_python_suppressions(base_text)
-  target_sub_noqa, target_other_sup = _count_python_suppressions(target_text)
+  allow_boundary = path in ALLOWED_BOUNDARY_DECODER_PATHS
+  base_boundary_sup, base_other_sup = _count_python_suppressions(base_text, allow_report_any=allow_boundary)
+  target_boundary_sup, target_other_sup = _count_python_suppressions(target_text, allow_report_any=allow_boundary)
   py_gov: dict[str, int] = {}
-  if role == "prod" and target_sub_noqa != base_sub_noqa:
-    py_gov["python_noqa_subprocess"] = target_sub_noqa - base_sub_noqa
+  if role == "prod" and target_boundary_sup != base_boundary_sup:
+    py_gov["python_boundary_decoders"] = target_boundary_sup - base_boundary_sup
   if target_other_sup != base_other_sup:
     py_gov["python_suppressions"] = target_other_sup - base_other_sup
 
@@ -269,45 +281,67 @@ def _scan_python_file(
   return sig_deltas, added_sigs, added_imps, py_gov
 
 
-def _count_python_suppressions(source: str) -> tuple[int, int]:
+def _count_python_suppressions(source: str, *, allow_report_any: bool = False) -> tuple[int, int]:
   lowered = source.lower()
   if "noqa" not in lowered and "ignore" not in lowered:
     return 0, 0
-  sub_noqa = 0
+  boundary_sup = 0
   other_sup = 0
   try:
     for tok in tokenize.generate_tokens(io.StringIO(source).readline):
       if tok.type == tokenize.COMMENT:
-        is_sub, is_other = _classify_python_comment_suppression(tok.string)
-        sub_noqa += int(is_sub)
+        is_boundary, is_other = _classify_python_comment_suppression(tok.string, allow_report_any=allow_report_any)
+        boundary_sup += int(is_boundary)
         other_sup += int(is_other)
   except _TOKENIZE_ERRORS:
-    return sub_noqa, other_sup
-  return sub_noqa, other_sup
+    return boundary_sup, other_sup
+  return boundary_sup, other_sup
 
 
-def _classify_python_comment_suppression(comment_text: str) -> tuple[bool, bool]:
+def _classify_python_comment_suppression(
+  comment_text: str,
+  *,
+  allow_report_any: bool = False,
+) -> tuple[bool, bool]:
   lower = " ".join(comment_text.lower().split())
-  has_type_ignore = _has_hash_prefixed_directive(lower, "type: ignore") or _has_hash_prefixed_directive(
-    lower, "pyright: ignore"
-  )
-  after_noqa = _find_noqa_directive_tail(lower)
-  if after_noqa is None:
-    return False, has_type_ignore
-  if not after_noqa.startswith(":"):
-    return False, True
+  has_type_ignore = _has_hash_prefixed_directive(lower, "type: ignore")
+  has_pyright_ignore = _has_hash_prefixed_directive(lower, "pyright: ignore")
+  has_noqa = _find_noqa_directive_tail(lower) is not None
+  if (
+    allow_report_any
+    and has_pyright_ignore
+    and not has_type_ignore
+    and not has_noqa
+    and _has_only_report_any_pyright_ignores(comment_text)
+  ):
+    return True, False
+  return False, has_type_ignore or has_pyright_ignore or has_noqa
 
-  has_sub = False
-  has_other = has_type_ignore
-  for raw_item in after_noqa[1:].replace(",", " ").split():
-    code = raw_item.strip().upper()
-    if not code or not code[0].isalnum():
-      break
-    if code in EXEMPT_SUBPROCESS_NOQA_CODES:
-      has_sub = True
-    else:
-      has_other = True
-  return has_sub, has_other or not has_sub
+
+def _has_only_report_any_pyright_ignores(comment_text: str) -> bool:
+  normalized = " ".join(comment_text.split())
+  lower = normalized.lower()
+  search_start = 0
+  found = False
+  while True:
+    idx = lower.find("pyright: ignore", search_start)
+    if idx < 0:
+      return found
+    if normalized[:idx].rstrip().endswith("#"):
+      found = True
+      tail = normalized[idx + len("pyright: ignore") :].lstrip()
+      if not tail.startswith("["):
+        return False
+      close_idx = tail.find("]")
+      if close_idx < 0:
+        return False
+      codes = [code.strip() for code in tail[1:close_idx].split(",") if code.strip()]
+      if codes != ["reportAny"]:
+        return False
+      after_bracket = tail[close_idx + 1 :].lstrip()
+      if after_bracket and not after_bracket.startswith("#"):
+        return False
+    search_start = idx + len("pyright: ignore")
 
 
 def _has_hash_prefixed_directive(lower_comment: str, directive: str) -> bool:

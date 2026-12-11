@@ -7,12 +7,14 @@ import re
 import subprocess
 import sys
 import tarfile
-import tomllib
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import TextIO, cast
 
+from tools.ci import git_cli
 from tools.ci.config import REPO_ROOT
+from tools.ci.decoders import load_toml_object
 
 
 MANIFEST_VERSION_RE = re.compile(r"^(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$")
@@ -20,16 +22,6 @@ RELEASE_TAG_RE = re.compile(r"^v(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$"
 MERGE_PR_RE = re.compile(r"^Merge pull request #(?P<number>\d+) from ")
 MERGE_MIN_PARENTS = 2
 SHA256_CHUNK_SIZE = 65_536
-GIT_REPO_ENV_VARS = frozenset(
-  {
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_WORK_TREE",
-  }
-)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -45,16 +37,7 @@ class ReleasePlan:
 
 
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-  clean_env = {k: v for k, v in os.environ.items() if k not in GIT_REPO_ENV_VARS}
-  return subprocess.run(  # noqa: S603
-    ["git", *args],  # noqa: S607
-    cwd=repo_root,
-    env=clean_env,
-    check=False,
-    capture_output=True,
-    text=True,
-    encoding="utf-8",
-  )
+  return git_cli.run_git(repo_root, *args, strip_repo_env=True)
 
 
 def _git_output(repo_root: Path, *args: str) -> str:
@@ -67,7 +50,7 @@ def _git_output(repo_root: Path, *args: str) -> str:
 
 def read_manifest_base_version(repo_root: Path = REPO_ROOT) -> tuple[int, int]:
   """Read and validate the MAJOR.MINOR.0 workspace version from root Cargo.toml."""
-  cargo_data = tomllib.loads((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
+  cargo_data = load_toml_object((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
   workspace = cast("dict[str, object]", cargo_data["workspace"])
   package = cast("dict[str, object]", workspace["package"])
   cargo_version = str(package["version"])
@@ -159,7 +142,7 @@ def _read_repository_url(repo_root: Path) -> str:
   repository = os.environ.get("GITHUB_REPOSITORY")
   if server_url and repository:
     return f"{server_url.rstrip('/')}/{repository.strip('/')}"
-  cargo_data = tomllib.loads((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
+  cargo_data = load_toml_object((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
   workspace = cast("dict[str, object]", cargo_data["workspace"])
   package = cast("dict[str, object]", workspace["package"])
   return str(package["repository"]).rstrip("/")
@@ -239,7 +222,7 @@ def render_release_notes(
 
 def verify_binary_version(binary_path: Path, expected_version: str) -> None:
   """Verify that the compiled binary reports the exact stamped release version."""
-  result = subprocess.run(  # noqa: S603
+  result = subprocess.run(
     [str(binary_path), "--version"],
     check=False,
     capture_output=True,
@@ -331,37 +314,59 @@ def _write_github_outputs(plan: ReleasePlan) -> None:
       handle.write(summary)
 
 
+USAGE = (
+  "Usage: python -m tools.ci.release "
+  "<plan | package <version> <target> <out_dir> | checksums <dist_dir> | notes <tag> <prev_tag> <out_file>>"
+)
+
+
+def run_cli(
+  argv: Sequence[str] | None = None,
+  *,
+  out_stream: TextIO | None = None,
+  err_stream: TextIO | None = None,
+) -> int:
+  """Execute release CLI subcommand and return 0 on success, 1 on runtime error, or 2 on usage error."""
+  stdout = sys.stdout if out_stream is None else out_stream
+  stderr = sys.stderr if err_stream is None else err_stream
+  raw_args = list(sys.argv[1:] if argv is None else argv)
+  try:
+    match raw_args:
+      case ["plan"]:
+        plan = compute_release_plan()
+        _write_github_outputs(plan)
+        stdout.write(f"{plan.tag} (should_release={plan.should_release})\n")
+      case ["package", version, target, out_dir]:
+        binary_name = "fractal_explorer.exe" if target.startswith("windows") else "fractal_explorer"
+        binary_path = REPO_ROOT / "target" / "release" / binary_name
+        verify_binary_version(binary_path, version)
+        archive = package_release_archive(
+          binary_path=binary_path,
+          output_dir=Path(out_dir),
+          version=version,
+          target=target,
+        )
+        stdout.write(f"Packaged {archive}\n")
+      case ["checksums", dist_dir]:
+        checksum_path = write_sha256_checksums(Path(dist_dir))
+        stdout.write(f"Wrote {checksum_path}\n")
+      case ["notes", tag, previous_tag, out_file]:
+        notes = render_release_notes(tag=tag, previous_tag=previous_tag or None)
+        out_path = Path(out_file)
+        out_path.write_text(notes, encoding="utf-8", newline="\n")
+        stdout.write(f"Wrote {out_path}\n")
+      case _:
+        stderr.write(f"{USAGE}\n")
+        return 2
+  except (OSError, RuntimeError, ValueError) as err:
+    stderr.write(f"release command failed: {err}\n")
+    return 1
+  return 0
+
+
 def main() -> None:
   """CLI entrypoint for release planning, release notes, packaging, and checksum generation."""
-  match sys.argv[1:]:
-    case ["plan"]:
-      plan = compute_release_plan()
-      _write_github_outputs(plan)
-      sys.stdout.write(f"{plan.tag} (should_release={plan.should_release})\n")
-    case ["package", version, target, out_dir]:
-      binary_name = "fractal_explorer.exe" if target.startswith("windows") else "fractal_explorer"
-      binary_path = REPO_ROOT / "target" / "release" / binary_name
-      verify_binary_version(binary_path, version)
-      archive = package_release_archive(
-        binary_path=binary_path,
-        output_dir=Path(out_dir),
-        version=version,
-        target=target,
-      )
-      sys.stdout.write(f"Packaged {archive}\n")
-    case ["checksums", dist_dir]:
-      checksum_path = write_sha256_checksums(Path(dist_dir))
-      sys.stdout.write(f"Wrote {checksum_path}\n")
-    case ["notes", tag, previous_tag, out_file]:
-      notes = render_release_notes(tag=tag, previous_tag=previous_tag or None)
-      out_path = Path(out_file)
-      out_path.write_text(notes, encoding="utf-8", newline="\n")
-      sys.stdout.write(f"Wrote {out_path}\n")
-    case _:
-      sys.exit(
-        "Usage: python -m tools.ci.release "
-        "<plan | package <version> <target> <out_dir> | checksums <dist_dir> | notes <tag> <prev_tag> <out_file>>"
-      )
+  sys.exit(run_cli())
 
 
 if __name__ == "__main__":

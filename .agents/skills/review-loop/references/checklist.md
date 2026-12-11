@@ -21,9 +21,10 @@ finding so cross-lens findings fuse deterministically.
   guards or duplicate cross-layer clamping/deduplication (delete them)**, silent `undefined`/no-op returns masking internal
   invariants where `assert!` belongs, new naked lint/type suppressions (`#[allow]`, `oxlint-disable`, `@ts-ignore`, production
   `as unknown as T`, `# noqa`, `# type: ignore`, `# pyright: ignore`—exempting minimal test-fake casts in `*.test.ts` /
-  `*_test.ts` and `test.utils.ts`, plus active `.ruff.toml` `S603`/`S607` `# noqa` until rule updates land) or silent
-  test-assertion weakening, redundant struct fields or genuine Separation-of-Concerns entanglement (mixing pure domain math
-  into DOM/HTTP/OS glue or trapping authoritative state in write-only closures), `Result<T, String>` in `S1` APIs, over-exposed
+  `*_test.ts` and `test.utils.ts`, plus `# pyright: ignore[reportAny]` inside the 4 declarative Python JSON/TOML boundary
+  decoders `tools/ci/decoders.py`, `review_loop/decoders.py`, `git_guard.py`, and `ask_guard.py`) or silent test-assertion
+  weakening, redundant struct fields or genuine Separation-of-Concerns entanglement (mixing pure domain math into DOM/HTTP/OS
+  glue or trapping authoritative state in write-only closures), `Result<T, String>` in `S1` APIs, over-exposed
   `pub`/`public`/`export` visibility (never widening Rust items to `pub`/`pub(crate)` solely for `#[cfg(test)]` child modules,
   while preserving TypeScript `export` on live pure helpers directly tested by `*.test.ts` / `*_test.ts`), new
   intra-crate/module dependency cycles, comment bloat (operational narration, `# Panics` on obvious `assert!`, ASCII banners,
@@ -138,9 +139,11 @@ finding so cross-lens findings fuse deterministically.
      `public`/`private` + `: void` / return types, word-cased `PascalCase` without uppercase acronyms, direct returns from
      exhaustive `switch` branches, `AbortController` (`{ signal }`) teardown on re-mountable/reconnecting listeners, and
      `const message: WorkerMessage = ...` before `postMessage`.
-   - Python: Python 3.15+ (`basedpyright` `strict`), explicit `ctypes` `Protocol` signatures for Win32 APIs, `pathlib.Path`
-     over `os.path`, deterministic stream closing/flushing, `stdout` data vs. `stderr` diagnostics on structured CLIs,
-     `sys.exit` in CLI entrypoints, and zero `print()`.
+   - Python: Python 3.15+ (`pyproject.toml` + `uv.lock`, single-run `basedpyright` `pythonPlatform = "All"`, `strict`, and
+     `reportAny = "error"`), declarative JSON/TOML boundary decoders, explicit `ctypes` `Protocol` signatures for Win32 APIs
+     (zero `ctypes.POINTER`), co-located `pytest`/`Hypothesis` `*_test.py` siblings, `NO_COLOR`/TTY detection, `0`/`1`/`2` CLI
+     exit codes, `pathlib.Path` over `os.path`, deterministic stream closing/flushing, `stdout` data vs. `stderr` diagnostics
+     on structured CLIs, `sys.exit` in CLI entrypoints, and zero `print()` or `# noqa`.
 3. **Cross-boundary symmetry, numeric bound parity, & domain naming precision:** Verify symmetric concepts share matching names
    and bidirectional numeric bound parity (`UI == server` limits across `wire.rs`, `render/config.rs`, `*api.ts`, and
    `settings/*.ts`) across Rust and TypeScript (`encode_frame`/`decodeFrame`, `max_iterations`/`maxIterations`,
@@ -217,8 +220,9 @@ finding so cross-lens findings fuse deterministically.
    gates, non-empty `cache-dependency-path` when `cache` evaluates to `""`, `git diff` rename handling (`--no-renames` in path
    detection), and unquoted YAML plain-scalar hazards in generated workflows.
 2. **Declarative CI & task-runner parity:** Verify `.github/ci.toml`, `tools/ci/generator.py`, `tools/ci/detect.py`,
-   `.github/workflows/ci.yaml`, and the root task runner (`Makefile`) stay aligned on job/target names, CLI flags, glob
-   validation, and dynamic runtime `paths` coverage (including any new file extensions or test suites).
+   `.github/workflows/ci.yaml`, `mise.toml`, `rust-toolchain.toml`, `pyproject.toml`, and the root task runner (`justfile`)
+   stay aligned on exact `X.Y.Z` tool versions, job/recipe names, CLI flags (`just --dump`), glob validation, and dynamic
+   runtime `paths` coverage (including any new file extensions or test suites).
 3. **Cross-OS portability & subprocess test hygiene:** Verify Windows/Linux/macOS path handling (`pathlib.Path` / canonical
    POSIX globs), LF vs. CRLF handling, cross-platform `basedpyright` (`"pythonPlatform": "All"`), and full host isolation in
    temporary Git test repos (`--no-gpg-sign`, stripped inherited `GIT_*` env vars, `git diff --output=` over PowerShell `>`).
@@ -233,5 +237,5 @@ finding so cross-lens findings fuse deterministically.
    prefixed `strict-html/*` registration, and paired valid/invalid unit tests.
 3. **Agentic setup, specimen isolation, & anti-reward-hacking:** Verify `AGENTS.md` stays LF-only below `15,000` bytes without
    duplicating progressive skills, `.agents/skills/` and `.agents/hooks.json` paths/commands/test targets stay synchronized
-   with `Makefile` and `.github/ci.toml` with no dead links, negative linter specimens stay inside inline strings or `.txtar`
+   with `justfile` and `.github/ci.toml` with no dead links, negative linter specimens stay inside inline strings or `.txtar`
    archives, and zero new naked suppressions enter the repository.
