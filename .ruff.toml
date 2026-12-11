@@ -76,6 +76,11 @@ max-returns = 5
 max-statements = 45
 
 [lint.per-file-ignores]
+"**/*_test.py" = [
+  "D101",  # undocumented-public-class
+  "D102",  # undocumented-public-method
+  "PLR2004",  # magic-value-comparison
+]
 "**/test_*.py" = [
   "D101",  # undocumented-public-class
   "D102",  # undocumented-public-method

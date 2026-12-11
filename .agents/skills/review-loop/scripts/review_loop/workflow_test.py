@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 from review_loop import run_review
 from review_loop.arbiter import ARBITER_ROLE_TITLE, MACRO_LENS_ID, MACRO_ROLE_TITLE
+from review_loop.git_test_support import git_commit_all, run_git_cmd, temp_git_repo
 from review_loop.workflow import ReviewTask
-from tests.git_helpers import git_commit_all, run_git_cmd, temp_git_repo
 
 
 type _ResponderFn = Callable[[str, str], Mapping[str, object]]

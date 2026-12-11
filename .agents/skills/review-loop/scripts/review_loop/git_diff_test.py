@@ -3,7 +3,7 @@
 import unittest
 
 from review_loop.git_diff import MAX_INLINE_DIFF_CHARS, collect_changes, resolve_base
-from tests.git_helpers import git_commit_all, run_git_cmd, temp_git_repo
+from review_loop.git_test_support import git_commit_all, run_git_cmd, temp_git_repo
 
 
 class TestGitDiff(unittest.TestCase):

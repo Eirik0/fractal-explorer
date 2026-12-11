@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from review_loop.git_test_support import run_git_cmd, temp_git_repo
 from review_loop.static_checks import RULE_HARD_LIMIT_BYTES, RULE_SOFT_LIMIT_BYTES, check_static_invariants
-from tests.git_helpers import run_git_cmd, temp_git_repo
 
 
 class TestStaticChecks(unittest.TestCase):
