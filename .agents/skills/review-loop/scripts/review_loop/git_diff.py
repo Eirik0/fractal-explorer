@@ -2,11 +2,11 @@
 
 import dataclasses
 import os
-import re
-import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+
+from tools.ci.git_cli import resolve_executable
 
 
 SKILL_DIR = Path(__file__).resolve().parents[2]
@@ -15,11 +15,12 @@ DEFAULT_REPO_ROOT = SKILL_DIR.parents[2]
 MAX_INLINE_DIFF_CHARS = 65_000
 MAX_UNTRACKED_FILE_BYTES = 100_000
 BINARY_PROBE_BYTES = 8_192
+REPO_LINT_DIGEST_TIMEOUT_SECONDS = 60
 
 LOCKFILE_NAMES = frozenset({"Cargo.lock", "mise.lock", "package-lock.json", "uv.lock"})
-SAFE_BASE_REF_RE = re.compile(r"^[A-Za-z0-9_.~^/@{}-]+$")
-_DIFF_FILE_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
-_DIFF_HEADER_PATH_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
+SAFE_BASE_REF_SYMBOLS = frozenset("_.~^/@{}-")
+DIFF_GIT_HEADER_PREFIX = "diff --git "
+DIFF_SRC_HEADER_PREFIX = "diff --git a/"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -52,14 +53,47 @@ class DiffBundle:
 
 
 def _resolve_git_executable() -> str:
-  for entry in os.environ.get("PATH", "").split(os.pathsep):
-    cleaned = entry.strip('"') if os.name == "nt" else entry
-    if cleaned and Path(cleaned).is_absolute():
-      found = shutil.which(str(Path(cleaned) / "git"))
-      if found is not None:
-        return found
-  msg = "Required executable 'git' was not found in absolute PATH directories"
-  raise FileNotFoundError(msg)
+  return resolve_executable("git")
+
+
+def _resolve_repo_lint_command() -> list[str]:
+  lint_dir = DEFAULT_REPO_ROOT / "tools" / "repo_lint"
+  exe_name = "repo_lint.exe" if os.name == "nt" else "repo_lint"
+  raw_target_dir = os.environ.get("CARGO_TARGET_DIR", "").strip()
+  target_root = Path(raw_target_dir) if raw_target_dir else lint_dir / "target"
+  if not target_root.is_absolute():
+    target_root = DEFAULT_REPO_ROOT / target_root
+  compiled = target_root / "debug" / exe_name
+  if compiled.is_file():
+    bin_mtime = compiled.stat().st_mtime
+    sources = [lint_dir / "Cargo.toml", lint_dir / "Cargo.lock", *(lint_dir / "src").rglob("*.rs")]
+    newest_src = max((p.stat().st_mtime for p in sources if p.is_file()), default=0.0)
+    if bin_mtime >= newest_src:
+      return [str(compiled), "digest"]
+  return [
+    resolve_executable("cargo"),
+    "run",
+    "--quiet",
+    "--locked",
+    "--manifest-path",
+    str(lint_dir / "Cargo.toml"),
+    "--",
+    "digest",
+  ]
+
+
+def run_repo_lint_digest(request_json: str) -> str:
+  """Execute Stratum S0 tools/repo_lint digest extraction via stdin with a bounded timeout."""
+  completed = subprocess.run(
+    _resolve_repo_lint_command(),
+    input=request_json,
+    check=True,
+    capture_output=True,
+    text=True,
+    encoding="utf-8",
+    timeout=REPO_LINT_DIGEST_TIMEOUT_SECONDS,
+  )
+  return completed.stdout
 
 
 def read_symbolic_branch_name(repo_root: Path) -> str | None:
@@ -153,9 +187,15 @@ def has_commits_ahead_of_default(repo_root: Path) -> bool:
   return False
 
 
+def _is_safe_base_ref(value: str) -> bool:
+  return bool(value) and all(
+    ch.isascii() and (ch.isalnum() or ch in SAFE_BASE_REF_SYMBOLS) for ch in value
+  )
+
+
 def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
   """Validate base and resolve its effective git diff target and commit chain."""
-  if not base or base.startswith("-") or not SAFE_BASE_REF_RE.match(base):
+  if not base or base.startswith("-") or not _is_safe_base_ref(base):
     msg = f"Invalid git base revision '{base}'"
     raise ValueError(msg)
 
@@ -273,13 +313,30 @@ def _format_untracked_chunk(repo_root: Path, rel_path: str) -> tuple[str, bool]:
   return f"{header}{numbered}", False
 
 
+def _split_diff_chunks(raw_diff: str) -> list[str]:
+  chunks: list[str] = []
+  current: list[str] = []
+  for line in raw_diff.splitlines():
+    if line.startswith(DIFF_GIT_HEADER_PREFIX) and current:
+      chunks.append("\n".join(current))
+      current = [line]
+    else:
+      current.append(line)
+  if current:
+    chunks.append("\n".join(current))
+  return chunks
+
+
 def _extract_chunk_path(chunk: str, known_paths: Sequence[str]) -> str:
   first_line = chunk.partition("\n")[0]
   for candidate in known_paths:
     if first_line.endswith(f" b/{candidate}"):
       return candidate
-  match = _DIFF_HEADER_PATH_RE.match(chunk)
-  return match.group(2) if match else ""
+  if first_line.startswith(DIFF_SRC_HEADER_PREFIX):
+    _, sep, rhs = first_line.removeprefix(DIFF_SRC_HEADER_PREFIX).partition(" b/")
+    if sep:
+      return rhs
+  return ""
 
 
 def is_test_path(rel_path: str) -> bool:
@@ -344,7 +401,7 @@ def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundl
 
   per_file_chunks: list[tuple[str, str]] = []
   omitted_files: list[str] = []
-  for raw_chunk in _DIFF_FILE_SPLIT_RE.split(raw_diff):
+  for raw_chunk in _split_diff_chunks(raw_diff):
     chunk = raw_chunk.strip()
     if not chunk:
       continue

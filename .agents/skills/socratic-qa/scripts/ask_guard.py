@@ -1,7 +1,5 @@
 """Cross-platform zero-regex PreToolUse guardrail for Antigravity ask_question."""
 
-from __future__ import annotations
-
 import contextlib
 import dataclasses
 import json
@@ -149,11 +147,26 @@ def _check_question_atomicity(prose: str) -> str | None:
     return "Ask 1 atomic question per call (found multiple '?' questions outside code spans)."
   lowered = prose.lower()
   for left, right in PAIRED_BUNDLING_MARKERS:
-    if left in lowered and right in lowered:
+    if _contains_bundling_marker(lowered, left) and _contains_bundling_marker(lowered, right):
       return (
         f"Unbundle multi-part '{left}' / '{right}' clauses into sequential 1-at-a-time decisions."
       )
   return None
+
+
+def _contains_bundling_marker(lowered: str, marker: str) -> bool:
+  needs_word_boundary = marker[0].isalnum() and marker[-1].isalnum()
+  start = 0
+  while (pos := lowered.find(marker, start)) >= 0:
+    if not needs_word_boundary:
+      return True
+    before_ok = pos == 0 or not lowered[pos - 1].isalnum()
+    end = pos + len(marker)
+    after_ok = end == len(lowered) or not lowered[end].isalnum()
+    if before_ok and after_ok:
+      return True
+    start = pos + 1
+  return False
 
 
 def _validate_options(raw_options: object) -> str | None:
@@ -234,8 +247,8 @@ def _check_option_prefixes_and_bounds(options: Sequence[str]) -> str | None:
     )
 
   for idx, opt in enumerate(options[1:], start=2):
-    if RECOMMENDED_TAG_LOWER in opt.lower():
-      return f"Only options[0] may carry '(Recommended)' (found on option {idx})."
+    if opt.lstrip().lower().startswith(RECOMMENDED_TAG_LOWER):
+      return f"Only options[0] may carry a leading '(Recommended)' prefix (found on option {idx})."
     if len(opt) < MIN_OPTION_CHARS or len(opt) > MAX_OPTION_CHARS:
       return (
         f"Keep option {idx} between {MIN_OPTION_CHARS} and {MAX_OPTION_CHARS} chars "
@@ -295,9 +308,9 @@ def _deny(violation: str) -> GuardDecision:
   return GuardDecision(
     "deny",
     "RETRY REQUIRED via ask_question (never print a fake Markdown option menu in plain chat text): "
-    f"{violation} Follow .agents/skills/socratic-qa/SKILL.md: explain symmetric pros/cons "
-    "naturally in prose if not "
-    "already printed in this turn, then immediately re-call ask_question with 1 specific question.",
+    f"{violation} Follow .agents/skills/socratic-qa/SKILL.md: present concise trade-off context "
+    "in prose if not already printed in this turn, then immediately re-call ask_question with 1 "
+    "specific question.",
   )
 
 

@@ -1,2 +1,5 @@
 # Format js and ts to use semicolons
 3572417f77866d6a50418c949afc4c7dd655915f
+
+# Enforce uniform 100-column print width across formatters and docs
+fd7283dfabb45aebd443c93b17400c0ea5e8c804

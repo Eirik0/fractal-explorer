@@ -17,7 +17,7 @@ def test_clean_preserves_repo_lint_target_and_unlinks_symlinks_safely(tmp_path: 
   tsbuild = repo_dir / "fractal-explorer-ui" / "tsconfig.tsbuildinfo"
   tsbuild.parent.mkdir(parents=True)
   tsbuild.write_text("{}", encoding="utf-8")
-  repo_lint_bin = repo_dir / "tools" / "repo-lint" / "target" / "release" / "repo-lint"
+  repo_lint_bin = repo_dir / "tools" / "repo_lint" / "target" / "release" / "repo_lint"
   repo_lint_bin.parent.mkdir(parents=True)
   repo_lint_bin.write_text("bin", encoding="utf-8")
 
@@ -47,7 +47,7 @@ def test_clean_preserves_repo_lint_target_and_unlinks_symlinks_safely(tmp_path: 
 
 def test_clean_all_self_deletes_active_venv_and_sweeps_stubs(tmp_path: Path) -> None:
   repo_dir = tmp_path / "repo"
-  repo_lint_bin = repo_dir / "tools" / "repo-lint" / "target" / "release" / "repo-lint"
+  repo_lint_bin = repo_dir / "tools" / "repo_lint" / "target" / "release" / "repo_lint"
   repo_lint_bin.parent.mkdir(parents=True)
   repo_lint_bin.write_text("bin", encoding="utf-8")
 

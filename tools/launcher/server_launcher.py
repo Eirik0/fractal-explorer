@@ -2,7 +2,6 @@
 
 import dataclasses
 import logging
-import re
 import signal
 import socket
 import subprocess
@@ -21,7 +20,7 @@ POLL_INTERVAL_SECONDS = 0.05
 OUTPUT_JOIN_TIMEOUT_SECONDS = 1.0
 HTTPS_DEFAULT_PORT = 443
 HTTP_DEFAULT_PORT = 80
-ANSI_SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
+ANSI_CSI_PREFIX = "\x1b["
 WINDOWS_CTRL_C_EXIT_CODE = 0xC000013A
 WINDOWS_CTRL_C_SIGNED_EXIT_CODE = -1073741510
 POSIX_SIGINT_SHELL_EXIT_CODE = 128 + signal.SIGINT
@@ -45,6 +44,25 @@ class Server:
   ready_marker: str
 
 
+def _strip_ansi_sgr(line: str) -> str:
+  if ANSI_CSI_PREFIX not in line:
+    return line
+  out: list[str] = []
+  idx = 0
+  length = len(line)
+  while idx < length:
+    if line.startswith(ANSI_CSI_PREFIX, idx):
+      end = idx + len(ANSI_CSI_PREFIX)
+      while end < length and ((line[end].isascii() and line[end].isdigit()) or line[end] == ";"):
+        end += 1
+      if end < length and line[end] == "m":
+        idx = end + 1
+        continue
+    out.append(line[idx])
+    idx += 1
+  return "".join(out)
+
+
 class _ReadyMarkerWatcher:
   def __init__(self, marker: str) -> None:
     self._marker = marker
@@ -53,7 +71,7 @@ class _ReadyMarkerWatcher:
   def on_line(self, line: str) -> None:
     if self._ready.is_set():
       return
-    if self._marker in ANSI_SGR_RE.sub("", line):
+    if self._marker in _strip_ansi_sgr(line):
       self._ready.set()
 
   def is_pending(self) -> bool:

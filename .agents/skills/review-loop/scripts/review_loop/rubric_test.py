@@ -107,6 +107,28 @@ def test_dynamic_routing_activates_only_matching_domain_specialists() -> None:
     "systems-concurrency-math",
     "ui-layout-css-a11y",
   ]
+  assert select_active_lens_ids(["docs/proofs/math_01_ieee754_and_kernels.md"]) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "systems-concurrency-math",
+  ]
+  assert select_active_lens_ids(["docs/style/01_architecture_and_strata.md"]) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "linters-agentic-meta",
+  ]
+  assert select_active_lens_ids(["docs/style/04_typescript_html_css.md"]) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "ui-layout-css-a11y",
+    "linters-agentic-meta",
+  ]
+  assert select_active_lens_ids(["tools/repo_lint/src/main.rs", "repo_lint.toml"]) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "ci-build-tooling",
+    "linters-agentic-meta",
+  ]
   assert select_active_lens_ids(["README.md", ".cspell.json"]) == [
     "simplification-architecture",
     "idioms-tests-docs",

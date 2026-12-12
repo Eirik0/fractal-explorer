@@ -1,5 +1,5 @@
 goodhart
 ousterhout
 parnas
-tarjan
+sterbenz
 tarski

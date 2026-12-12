@@ -126,11 +126,10 @@
   },
   "overrides": [
     {
-      "files": ["**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
+      "files": ["**/*.ts"],
       "jsPlugins": ["./tools/linters/oxlint/index.ts"],
       "rules": {
-        "project/identifier-case": "error",
-        "project/no-js-files": "error"
+        "project/identifier-case": "error"
       }
     },
     {

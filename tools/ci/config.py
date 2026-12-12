@@ -2,7 +2,6 @@
 
 import dataclasses
 import graphlib
-import re
 from pathlib import Path
 from typing import cast
 
@@ -15,7 +14,6 @@ DEFAULT_JOB_TIMEOUT_MINUTES = 15
 
 WILDCARD_CHARS = frozenset({"*", "?"})
 UNSUPPORTED_GLOB_CHARS = frozenset({"[", "]", "{", "}"})
-NON_CANONICAL_PATH_RE = re.compile(r"^$|^(?:\./|/)|/$|\\|//")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -64,8 +62,18 @@ class CiConfig:
   jobs: tuple[JobSpec, ...]
 
 
+def _is_non_canonical_path(pattern: str) -> bool:
+  return (
+    not pattern
+    or pattern.startswith(("./", "/"))
+    or pattern.endswith("/")
+    or "\\" in pattern
+    or "//" in pattern
+  )
+
+
 def _validate_pattern_exists(pattern: str, repo_root: Path) -> None:
-  if NON_CANONICAL_PATH_RE.search(pattern):
+  if _is_non_canonical_path(pattern):
     msg = (
       f"Non-canonical CI path '{pattern}'; must be a repo-relative POSIX path without "
       "'./', '//', or trailing '/'"

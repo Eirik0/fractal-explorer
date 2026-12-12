@@ -2,7 +2,6 @@
 
 import dataclasses
 import json
-import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -25,14 +24,8 @@ HEADER = (
   "# GENERATED FROM .github/ci.toml AND tools/ci/template.yaml - DO NOT EDIT MANUALLY.\n"
   "# Run `just fix` to regenerate and `just check-ci` to verify.\n\n"
 )
-YAML_SCALAR_HAZARD_RE = re.compile(
-  r"^(?:true|false|null|yes|no|on|off|~|[+-]?\d+(?:\.\d+)?)$"
-  r"|^\s|\s$|[\r\n]"
-  r"|^[,[\]{}#&*!|>'\"%@`]"
-  r"|^(?:[-?:] )"
-  r"|: |:$|[ \t]#",
-  re.IGNORECASE,
-)
+YAML_RESERVED_LITERALS = frozenset({"true", "false", "null", "yes", "no", "on", "off", "~"})
+YAML_LEADING_INDICATORS = frozenset(",[]{}#&*!|>'\"%@`")
 FLOW_SCALAR_HAZARDS = frozenset(",[]{}")
 
 
@@ -69,9 +62,43 @@ type YamlValue = (
 )
 
 
+def _is_numeric_literal(value: str) -> bool:
+  body = value[1:] if value.startswith(("+", "-")) else value
+  if not body:
+    return False
+  if body.isascii() and body.isdigit():
+    return True
+  left, dot, right = body.partition(".")
+  return (
+    bool(dot and left and right)
+    and left.isascii()
+    and left.isdigit()
+    and right.isascii()
+    and right.isdigit()
+  )
+
+
+def _is_yaml_scalar_hazard(value: str) -> bool:
+  return (
+    not value
+    or value.lower() in YAML_RESERVED_LITERALS
+    or _is_numeric_literal(value)
+    or value[0].isspace()
+    or value[-1].isspace()
+    or "\r" in value
+    or "\n" in value
+    or value[0] in YAML_LEADING_INDICATORS
+    or value.startswith(("- ", "? ", ": "))
+    or ": " in value
+    or value.endswith(":")
+    or " #" in value
+    or "\t#" in value
+  )
+
+
 def _format_scalar(value: str, *, in_flow: bool = False) -> str:
   is_flow_hazard = in_flow and any(ch in value for ch in FLOW_SCALAR_HAZARDS)
-  if not value or is_flow_hazard or YAML_SCALAR_HAZARD_RE.search(value):
+  if is_flow_hazard or _is_yaml_scalar_hazard(value):
     return json.dumps(value)
   return value
 

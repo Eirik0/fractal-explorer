@@ -1,10 +1,10 @@
 # Style Guide, Domain Proofs, & Static Verification Roadmap
 
 Authoritative architectural specification, domain mathematical and concurrency proof corpus,
-isolated Stratum `S0` static verifiers (`tools/repo-lint` + standard-library Python 3.15 `ast`),
-polyglot toolchain upgrade, and 3-milestone codebase overhaul—executed immediately following Phase
-2a (`crates/` Cargo workspace, AVX2/NEON SIMD dispatch, `RenderCoordinator`, and two-tier
-`check-deep`) and ahead of Phase 2b (`tsc -b` composite `core-{protocol,dom,worker}` UI packages and
+isolated Stratum `S0` static verifiers (`tools/repo_lint` + `tools/py_repo_lint`), polyglot
+toolchain upgrade, and 3-milestone codebase overhaul—executed immediately following Phase 2a
+(`crates/` Cargo workspace, AVX2/NEON SIMD dispatch, `RenderCoordinator`, and two-tier `check-deep`)
+and ahead of Phase 2b (`tsc -b` composite `core-{protocol,dom,worker}` UI packages and
 `AppStateSnapshot`).
 
 ---
@@ -22,7 +22,7 @@ hierarchy configured declaratively in a root **`repo_lint.toml`**:
 
 ```mermaid
 flowchart LR
-  S0["S0: Verification Kernel (tools/repo-lint, tools/linters, tools/ci, root configs)"]
+  S0["S0: Verification Kernel (tools/repo_lint, tools/py_repo_lint, tools/linters, tools/ci)"]
   S1["S1: Shipping Runtime & Types (crates/*, fractal-explorer-ui)"]
   S2["S2: Governance, Review, & Smoke (AGENTS.md, docs/*, .agents/*, bundle_smoke_test.ts)"]
   S3["Architect Oracle (ask_question & SPEC_CONFLICT)"]
@@ -36,12 +36,12 @@ flowchart LR
   packages**, whereas execution rings (`Hot Data Plane`, `Pure Functional Core`, and
   `Imperative Host Shell`) partition crates, modules, and functions _within_ `S1`.
 - **Verification Precedence & Acyclic Import Isolation:** `S0` compiles and self-tests first
-  (`just check-s0`), then gates `S0 U S1 U S2` during `repo-lint check`, `emit-contracts`, and
-  `tools/ci/` Python `ast` verification; `S2` audits semantic Separation of Concerns, duplication,
-  and `S0`/governance diffs; `S3` resolves architectural trade-offs. Compile and runtime imports
-  obey an acyclic matrix: **`S0` imports only `S0`** (reading `S1` and `S2` solely as inert source
-  text and ASTs), **`S1` imports only `S1`** (zero imports from `S0` or `S2`), and **`S2` may invoke
-  `S0` and `S1`**, while neither `S0` nor `S1` ever imports `S2`.
+  (`just check-s0`), then gates `S0 U S1 U S2` during `repo_lint check`, `emit-contracts`, and
+  `tools/py_repo_lint` Python `ast` verification; `S2` audits semantic Separation of Concerns,
+  duplication, and `S0`/governance diffs; `S3` resolves architectural trade-offs. Compile and
+  runtime imports obey an acyclic matrix: **`S0` imports only `S0`** (reading `S1` and `S2` solely
+  as inert source text and ASTs), **`S1` imports only `S1`** (zero imports from `S0` or `S2`), and
+  **`S2` may invoke `S0` and `S1`**, while neither `S0` nor `S1` ever imports `S2`.
 - **Zero-Ceremony Suppression Ban & PR Threshold Protection:**
   - Delegate Rust lint exceptions **100% natively to `rustc` and Clippy** via
     `#[expect(..., reason = "...")]` (banning `#[allow]` and reason-less `#[expect]`).
@@ -53,22 +53,24 @@ flowchart LR
     `WorkerMessage` boundary narrowing) and the declarative Python JSON/TOML boundary decoders
     (`tools/ci/`, `review_loop/`, and standalone `python -S` hook scripts under
     `.agents/skills/{git-workflow,socratic-qa}/scripts/`).
-  - Run **`repo-lint check-thresholds --base <ref>`** on pull-request CI (with full Git history
+  - Run **`repo_lint check-thresholds --base <ref>`** on pull-request CI (with full Git history
     `fetch_depth = 0`) to reject any PR touching `S1` files that also relaxes net numeric
-    complexity, line-count, print-width, stem-count, or byte-budget ceilings across linter,
-    formatter, or `repo_lint.toml` configurations relative to `origin/main` (without forcing
-    artificial per-commit `S0`/`S1` splitting).
+    complexity, line-count, print-width, stem-count, byte-budget ceilings, or
+    `repo_lint_baseline.json` waivers across linter, formatter, or `repo_lint.toml` configurations
+    relative to `origin/main` (without forcing artificial per-commit `S0`/`S1` splitting).
 - **Stratum `S0` (Deterministic Verifiers & Contract Generator):**
-  - `tools/repo-lint/`: `#![forbid(unsafe_code)]` Rust binary **excluded from root
+  - `tools/repo_lint/`: `#![forbid(unsafe_code)]` Rust binary **excluded from root
     `[workspace] members`** with its own `Cargo.toml`, `Cargo.lock`, CI `rust-cache` workspace
     entry, and `S0` `deny.toml` (`100%` `crates.io` crates—`syn`, `oxc_parser`, `pulldown-cmark`,
     `toml`, and cross-OS release symbol inspection—so AST parser crates never enter `S1`'s lockfile
     or `multiple-versions = "deny"` policy), parameterized declaratively by `repo_lint.toml`.
-  - Flat `tools/` siblings: `tools/linters/` (in-process TypeScript `oxlint` and `html-validate`
-    plugins, using `plugin.ts` entrypoints so zero `index.ts` files exist repo-wide) and `tools/ci/`
-    (declarative `.github/ci.toml` workflow compiler, change detector, gate evaluator, release
-    packager, and standard-library Python 3.15 `ast` outline/suppression verifier), sitting
-    alongside the non-kernel local HMR supervisor `tools/launcher/`.
+  - Flat `tools/` siblings: `tools/py_repo_lint/` (standard-library Python 3.15 `ast`
+    outline/suppression verifier `check.py` and `review-loop` Python AST digest extractor
+    `digest.py`), `tools/linters/` (in-process TypeScript `oxlint` and `html-validate` plugins,
+    using `plugin.ts` entrypoints so zero `index.ts` files exist repo-wide), and `tools/ci/`
+    (declarative `.github/ci.toml` workflow compiler, change detector, gate evaluator, `.venv`-safe
+    cleanup helper, and release packager), sitting alongside the non-kernel local HMR supervisor
+    `tools/launcher/`.
 - **Stratum `S1` (Zero-Bloat Shipping Libraries, Kernels, & Host Runtimes):**
   `crates/{fractal_core, fractal_engine, fractal_state, fractal_server}` (plus planned
   `fractal_wasm`, `fractal_math`, `fractal_formula`, and opt-in `fractal_gpu`) and
@@ -147,9 +149,9 @@ evolutionary telemetry:
 
 - **Universal `snake_case` Code Filenames & Co-Located Test Gate:**
   - Standard source files across Rust, TypeScript, and Python share one `snake_case` stem convention
-    (carving out standard tool entrypoints like Python `__init__.py`, `*.config.ts`, `*.d.ts`,
-    `*.golden.json`, and Phase 10 `.wgsl` shaders), while package/tool folders, CLI flags, lint rule
-    IDs, and HTML/CSS tokens stay `kebab-case`. Drop folder-redundant suffixes
+    (carving out standard tool entrypoints like Python `__init__.py`, `__main__.py`, `*.config.ts`,
+    `*.d.ts`, `*.golden.json`, and Phase 10 `.wgsl` shaders), while package/tool folders, CLI flags,
+    lint rule IDs, and HTML/CSS tokens stay `kebab-case`. Drop folder-redundant suffixes
     (`settings/color.settings.ts` -> `settings/color.ts`, `oxlint/identifier-case.rule.ts` ->
     `oxlint/identifier_case.ts`), reserving suffixes for **capability boundaries** (`*_api.ts`,
     `*_dom.ts`, `*_test.*`, `*test_support.*`) and **ungrouped role files** (`mouse_controller.ts`,
@@ -168,7 +170,7 @@ evolutionary telemetry:
     scattering fragile `@covered-by` path comments across source files ahead of Phase 2b package
     moves. Every `<stem>_test.*` must match an existing `<stem>.*`, exempting declarative `S2` smoke
     suites (`bundle_smoke_test.ts`) in `repo_lint.toml`.
-  - **Rust (`crates/**`, `tools/repo-lint/**`):** Production `.rs` files contain zero inline
+  - **Rust (`crates/**`, `tools/repo_lint/**`):** Production `.rs` files contain zero inline
     `#[cfg(test)] mod tests { ... }` bodies, mounting sibling unit tests via
     `#[cfg(test)] #[path = "<stem>_test.rs"] mod tests;` at the bottom of the file. `#[test]`
     functions use `<subject>_<behavior>` proposition names without a redundant `test_` prefix.
@@ -190,7 +192,7 @@ evolutionary telemetry:
     behind `#[cfg(feature = "deep-tests")]` so Tier-1 debug runs stay `< 2.0 s`) and run
     `cargo test --doc --locked` in `just check`.
 - **Four-Command Verification Cadence & Stable Static Test Isolation:**
-  - **Inner Loop (`just check-fast`):** Runs `repo-lint check`, Python `ast` outline checks, fast
+  - **Inner Loop (`just check-fast`):** Runs `repo_lint check`, Python `ast` outline checks, fast
     type checks, and `cargo nextest run` / `node --test` / `pytest` unit tests (skipping doc tests,
     Vite bundling, and `embed-assets`).
   - **Tier 1 (`just check`, `< 2.0 s` per-test timeout):** Runs full linters, contract freshness,
@@ -203,7 +205,7 @@ evolutionary telemetry:
     shell setup-scripts and global `USERPROFILE`/`LOCALAPPDATA` mutation.
   - **Tier 2 (`just check-deep`, `< 45 s` Miri, Cross-Arch Zero-`libm::fma` Symbol Gate, & Release
     Oracles):** Runs nightly `cargo miri test` on atomic and `+avx2,+fma` SIMD modules,
-    `repo-lint check-symbols` over dedicated `[profile.release-symbols]` (`inherits = "release"`,
+    `repo_lint check-symbols` over dedicated `[profile.release-symbols]` (`inherits = "release"`,
     `strip = "none"`, avoiding `target/release/` cache thrashing) across **both** the native host
     release binary (PE `.idata` imports + ELF/Mach-O dynamic/local symbols) **and** an unstripped
     `wasm32-unknown-unknown` release build of `fractal_engine` (proving `0` software `libm` /
@@ -310,7 +312,7 @@ evolutionary telemetry:
     under `-D warnings`) -> **(5)** `1–3` line math/memory-ordering notes with verified `doc-ref:`
     links into `docs/proofs/` -> **(6)** bulleted precondition-by-precondition `// SAFETY:` proofs
     on every `unsafe` block with zero panics across `extern "C"`.
-  - `repo-lint` verifies via `pulldown-cmark` that fenced code blocks inside `docs/**` stay within
+  - `repo_lint` verifies via `pulldown-cmark` that fenced code blocks inside `docs/**` stay within
     `100` columns.
   - Ban operational narration restating code, `# Panics` prose on obvious `assert!` calls,
     historical changelog comments, ASCII divider banners, commented-out code, and untracked `TODO`s.
@@ -349,7 +351,7 @@ evolutionary telemetry:
 - **Compile-Time Determinism Guards, Cross-Arch Release-Symbol FMA Verification, & Symmetric `S0`
   Wire/Worker Contracts:**
   - Ban `HashMap`/`HashSet` at compile time via `.clippy.toml` alongside the existing `mul_add` ban,
-    backing Tier 2 with `repo-lint check-symbols` across `[profile.release-symbols]` native host
+    backing Tier 2 with `repo_lint check-symbols` across `[profile.release-symbols]` native host
     binaries and unstripped `wasm32-unknown-unknown` `fractal_engine` builds. Separate `0-ULP`
     IEEE-754 algebraic / hardware-FMA parity from `1–2 ULP` host-`libm` transcendental tolerances,
     and document both valid `NaN`-safe loop polarities (`while norm_sq < bailout_sq` for
@@ -361,7 +363,7 @@ evolutionary telemetry:
     `pub const`s `FRAME_HEADER_WORDS`, `CURSOR_WORDS`, `SPLIT_WORDS`, and `COMPLETED_WORDS` out of
     `[[bin]]` `server/frame_encoder.rs` into `fractal_state::wire` so `unreachable_pub` stays clean
     while keeping `enum ClientMessage` private in `wire.rs`—plus
-    `fractal_engine/src/render/config.rs`) via `repo-lint emit-contracts`:
+    `fractal_engine/src/render/config.rs`) via `repo_lint emit-contracts`:
     - Narrow wire thread counts from `usize` to `u32` DTOs validated into `NonZeroU32` domain
       commands (storing `NonZeroU32` in `RenderConfig`), and nest
       `ClientMessage::FractalSettings { fractal: FractalDescriptor }` symmetrically with
@@ -393,14 +395,15 @@ concurrency theorems:
 
 ```text
 docs/
-├── style/                              # 5 plain-English guides with inline rationales
-│   ├── 01_architecture_and_strata.md   # S0->S1->S2 strata, Import Matrix, 3 SoC laws, Core Axiom
-│   ├── 02_testing_and_verification.md  # *_test siblings, host_packages, ULP/trace/mutants
-│   ├── 03_rust.md                      # Rust 2024, 100-col/2-space, Stepdown, errors, SIMD/SAFETY
-│   ├── 04_typescript_html_css.md       # TS 7, #private, *_api.ts, Worker/DOM, CSS/ARIA/motion
-│   └── 05_python_and_tooling.md        # uv.lock, basedpyright All, pytest, NO_COLOR, justfile/CI
-└── proofs/                             # Deductive domain & concurrency proofs (doc-ref anchors)
-    └── math_01_ieee754_and_kernels.md  # ULP floor, exp zoom, FMA, open-mapping, Release/Acquire
+├── style/                                 # 5 plain-English guides with inline rationales
+│   ├── 01_architecture_and_strata.md      # S0->S1->S2 strata, Import Matrix, 3 SoC laws
+│   ├── 02_testing_and_verification.md     # *_test siblings, host_packages, ULP/trace/mutants
+│   ├── 03_rust.md                         # Rust 2024, 100-col/2-space, Stepdown, SIMD/SAFETY
+│   ├── 04_typescript_html_css.md          # TS 7, #private, *_api.ts, Worker/DOM, CSS/ARIA
+│   └── 05_python_and_tooling.md           # uv.lock, basedpyright All, pytest, NO_COLOR, CI
+└── proofs/                                # Deductive domain & concurrency proofs (doc-ref)
+    ├── math_01_ieee754_and_kernels.md     # ULP floor, exp zoom, FMA, open-mapping skipping
+    └── concurrency_01_atomics_and_tiles.md # SafeImage Release/Acquire & YieldBudget progress
 ```
 
 - **Plain-English Guides (`docs/style/01..05_*.md`):** State rules clearly with 1–2 sentence inline
@@ -411,13 +414,13 @@ docs/
   access, ARIA state synchronization with visual classes, `prefers-reduced-motion` /
   `prefers-reduced-transparency` / `forced-colors`, keyboard focus scoping, and CLI exit codes `0`
   ok / `1` failure / `2` usage error with real `NO_COLOR` & TTY detection).
-- **Deductive Domain Proofs (`docs/proofs/math_01_ieee754_and_kernels.md`):** Documents per-pixel
-  IEEE-754 mantissa ULP floors and `MIN_POSITIVE` bounds, `NaN`-safe bailout comparisons,
-  exponential zoom reversibility, exact dyadic non-FMA subsample offsets vs. AVX2+FMA / NEON
-  scalar-FMA parity, host-`libm` transcendental ULP budgets, holomorphic open-mapping preconditions
-  for `FloodFill` / `MarianiSilver`, `SafeImage` / `DirtyTileBatch` `Release`/`Acquire`
-  happens-before ordering, and `YieldBudget` progress guarantees _(extended by `math_02..04.md` in
-  Phases 5–10)_.
+- **Deductive Domain & Concurrency Proofs (`docs/proofs/`):** `math_01_ieee754_and_kernels.md`
+  documents per-pixel IEEE-754 mantissa ULP floors and `MIN_POSITIVE` bounds, `NaN`-safe bailout
+  comparisons, exponential zoom reversibility, exact dyadic non-FMA subsample offsets vs. AVX2+FMA /
+  NEON scalar-FMA parity, host-`libm` transcendental ULP budgets, and holomorphic open-mapping
+  preconditions for `FloodFill` / `MarianiSilver`, while `concurrency_01_atomics_and_tiles.md`
+  proves `SafeImage` / `DirtyTileBatch` `Release`/`Acquire` happens-before ordering and
+  `YieldBudget` monotonic progress guarantees _(extended by `math_02..04.md` in Phases 5–10)_.
 - **Scannable, Single-Source Root `AGENTS.md` (`~6.5–8.0 KB`):** Short, 1-invariant-per-bullet
   architectural laws, hot-path rules, workflow gates, and counter-priors linking directly to
   `docs/style/01..05_*.md` and `.agents/skills/*`—omitting micro-syntax rules already enforced by
@@ -461,9 +464,9 @@ docs/
     `just --dump --dump-format json`, `uv run --locked` for Python checks, and a `tools/ci/` cleanup
     helper that re-executes via `sys._base_executable` whenever invoked from an active `.venv` on
     Windows so `clean-all` never hits `[WinError 5]` executable self-locks), exposing
-    `just install`, `just clean` (preserving `tools/repo-lint/target/`), `just clean-all`,
-    `just check-fast`, `just check-s0`, `just check`, `just check-deep`, `just check-mutants`,
-    `just check-embed`, `just fix`, `just metrics`, `just run-server-dev`, and
+    `just install`, `just clean` (preserving `tools/repo_lint/target/`), `just clean-all`,
+    `just check-fast`, `just check-s0`, `just check-thresholds`, `just check`, `just check-deep`,
+    `just check-mutants`, `just check-embed`, `just fix`, `just metrics`, `just run-server-dev`, and
     `just run-server-release`.
 - **Rust (`Cargo.toml`, `.clippy.toml`, `deny.toml`, `.config/nextest.toml`,
   `.cargo/mutants.toml`):**
@@ -478,7 +481,7 @@ docs/
     `.clippy.toml` (`[[disallowed-types]]` / `[[disallowed-methods]]` TOML 1.0 tables); and run
     dual-lockfile `cargo-deny` (`multiple-versions = "deny"` on `S1` with `[bans].skip` synced to
     `.clippy.toml` `allowed-duplicate-crates`; `multiple-versions = "allow"` on `S0`
-    `tools/repo-lint`).
+    `tools/repo_lint`).
 - **TypeScript, HTML, & CSS (`tsconfig*.json`, `.oxlintrc.json`, `.stylelintrc.json`,
   `knip.json`):**
   - Keep `erasableSyntaxOnly: true` and enable `declaration: true` + `isolatedDeclarations: true`
@@ -513,15 +516,16 @@ docs/
     `S603`/`S607` on `["**/*_test.py", "**/*test_support.py"]` (`PLR2004`/`S101` on
     `"**/conftest.py"`) with zero `# noqa`.
 
-### 3.2 `S0` Static Verifier Modules (`tools/repo-lint/` + `repo_lint.toml` + `tools/ci/` Python `ast`)
+### 3.2 `S0` Static Verifier Modules (`tools/repo_lint/` + `repo_lint.toml` + `tools/py_repo_lint/`)
 
 Standalone `#![forbid(unsafe_code)]` Rust binary (`100%` `crates.io` deps: `syn`, `oxc_parser`,
 `toml`, `pulldown-cmark`, and cross-OS PE/ELF/Mach-O/Wasm symbol inspection; subprocess-free on
 `check` and `emit-contracts`, invoking `git` in `check-thresholds` and `metrics`; structured
 `--format=agent-jsonl` on `stdout` and `NO_COLOR`/TTY-aware diagnostics on `stderr`), paired with
-Python 3.15's standard-library `ast` in `tools/ci/` (sharing `repo_lint.toml` and emitting the
-identical `--format=agent-jsonl` `stdout` / `NO_COLOR`-aware `stderr` schema) for Python
-outline/suppression AST verification:
+Python 3.15's standard-library `ast` in `tools/py_repo_lint/` (sharing `repo_lint.toml` +
+`repo_lint_baseline.json` and emitting the identical `--format=agent-jsonl` `stdout` /
+`NO_COLOR`-aware `stderr` schema) for Python outline/suppression AST verification and `review-loop`
+Stage-0 Python signature/constant extraction:
 
 1. **`topology.rs` — Strata, Acyclic Module Graphs, Co-Located Test Gate, Stem Bounds, & Toolchain
    Parity:**
@@ -538,8 +542,8 @@ outline/suppression AST verification:
      `X.Y.Z` 4-way toolchain/lint config parity (`mise.toml`, `rust-toolchain.toml`,
      `.github/ci.toml`, `release.yaml`), `AGENTS.md` byte ceiling, and valid Markdown links across
      `AGENTS.md`, `docs/**`, and `.agents/skills/**`.
-2. **`outline.rs` (+ `tools/ci/` Python `ast`) — TDZ-Aware Public-First + Same-Tier Call-DAG
-   Stepdown, Fence Widths, & Anchors:**
+2. **`outline.rs` (`outline/{rust,ts}.rs` & `tools/py_repo_lint/check.py`) — TDZ-Aware Public-First,
+   Same-Tier Call-DAG Stepdown, Fence Widths, & Anchors:**
    - Enforces top module/import bands (requiring `crate::`/`self::`/`super::` on intra-crate Rust
      `use` paths), alphabetical `#[derive(...)]`, module-load / TDZ-aware Public-First (**3-tier
      `pub > pub(crate)/pub(super) > private` across both free functions and `impl` methods** in
@@ -549,8 +553,8 @@ outline/suppression AST verification:
      keeping `#[cfg(test)]` methods and tail test/`__main__` blocks at the bottom), `<= 100`-column
      fenced code blocks in `docs/**`, verified `doc-ref:` anchors into `docs/proofs/`, and
      AST-verified `[Symbol]` references whenever module headers exist.
-3. **`hygiene.rs` & `symbols.rs` — Test-Block, Hermetic-Test, Zero-Suppression, Threshold, &
-   Cross-Arch Zero-`libm::fma` Gates:**
+3. **`hygiene.rs`, `thresholds.rs`, & `symbols.rs` — Test-Block, Hermetic-Test, Zero-Suppression,
+   Threshold, & Cross-Arch Zero-`libm::fma` Gates:**
    - Bans inline `#[cfg(test)] mod tests { ... }` bodies in production `.rs` files, redundant
      `fn test_*` prefixes on Rust tests, duplicate `#[path]` test-support mounts, non-hermetic
      network/sleep imports in library tests outside `host_packages`, ASCII divider banners,
@@ -558,11 +562,11 @@ outline/suppression AST verification:
      helpers (inspecting `TSTupleType` recursively inside union/readonly return types), and naked
      non-Rust suppressions outside `.txtar`/string specimens, TS test fakes,
      `src/worker/worker_transport.ts`, and the declarative Python boundary decoders; implements
-     **`repo-lint check-thresholds --base <ref>`** and cross-OS / cross-arch
-     **`repo-lint check-symbols`** (inspecting Windows PE `.idata` `imports()`, ELF/Mach-O
-     `dynamic_symbols()`/`.symtab`, and unstripped `wasm32-unknown-unknown` `fractal_engine` symbols
-     for exact C/libm/`compiler_builtins` `fma`/`fmaf` names without false positives on internal
-     `*fma*` kernel identifiers).
+     **`repo_lint check-thresholds --base <ref>`** (`thresholds.rs`) and cross-OS / cross-arch
+     **`repo_lint check-symbols`** (`symbols.rs`, inspecting Windows PE `.idata` `imports()`,
+     ELF/Mach-O `dynamic_symbols()`/`.symtab`, and unstripped `wasm32-unknown-unknown`
+     `fractal_engine` symbols for exact C/libm/`compiler_builtins` `fma`/`fmaf` names without false
+     positives on internal `*fma*` kernel identifiers).
 4. **`contracts.rs` (`emit-contracts`) — Declarative `syn` Rust `#[serde]` + `pub const` ->
    TypeScript `*_api.ts`:**
    - Emits deterministic LF-only deep-`readonly` exported `*_api.ts` contracts
@@ -580,8 +584,8 @@ outline/suppression AST verification:
      stem counts, module public-vs-private surface ratios, active `#[expect]` /
      `allowed_suppression_paths` inventory, and minified UI `.js`/`.css` bundle byte sizes, and
      exposes unified `S0` AST surface, import, constant, governance, and Markdown digest extraction
-     (`syn`, `oxc_parser`, `pulldown-cmark`, `toml`, and `tools/ci/` Python `ast` + `tokenize`)
-     consumed directly by `review-loop`.
+     (`syn`, `oxc_parser`, `pulldown-cmark`, `toml`, and `tools/py_repo_lint/` Python `ast` +
+     `tokenize`) consumed directly by `review-loop`.
 
 ---
 
@@ -633,45 +637,76 @@ and `.agents/skills/*` strictly in lockstep with live enforced changes on disk.
     `%LOCALAPPDATA%\mise\shims` `PATH` bootstrap), `AGENTS.md`, `checklist.md`, and
     `.agents/skills/*`.
 
-### Milestone SG-2 — Standalone `100`-Col PR (`SG-2a`), `docs/{style,proofs}`, & `tools/repo-lint` (`SG-2b`)
+### Milestone SG-2 — Standalone `100`-Col PR (`SG-2a`), `docs/{style,proofs}`, & `tools/repo_lint` (`SG-2b`..`SG-2d`)
 
-- [ ] **`SG-2a` — Land standalone `100`-column formatting PR immediately ahead of `docs/` &
-      `tools/repo-lint`:**
+- [x] **`SG-2a` — Land standalone `100`-column formatting PR immediately ahead of `docs/` &
+      `tools/repo_lint`:**
   - Pre-split any oversized test functions and expand `> 100`-column TOML inline tables
     (`.clippy.toml` `[[disallowed-methods]]`, `.github/ci.toml` `[toolchains.*.with]`), update
     `.editorconfig`, `.rustfmt.toml` (`max_width` and `comment_width`), `.oxfmtrc.json`
     (`"printWidth": 100`, `"embeddedLanguageFormatting": "off"`), `.ruff.toml`, `.tombi.toml`
     (`toml-version = "v1.0.0"`, `line-width = 100`), and `.rumdl.toml` (`[MD013] line-length = 100`,
-    `tables = false`) to `100` columns (`2` spaces everywhere), land as a standalone single-commit
-    PR so its squash-merged SHA on `main` is pure formatting, and record that SHA in
-    `.git-blame-ignore-revs`—preventing `oxfmt`/`rustfmt` double-rewrapping across `SG-2b`.
-- [ ] **`SG-2b` — Author `docs/style/01..05_*.md` & `docs/proofs/math_01`, and implement
-      `tools/repo-lint` & Python `ast`:**
+    `tables = false`) to `100` columns (`2` spaces everywhere), land as a standalone formatting PR
+    so its formatting commit SHA on `main` (`fd7283dfabb45aebd443c93b17400c0ea5e8c804`) is pure
+    formatting, and record that SHA in `.git-blame-ignore-revs`—preventing `oxfmt`/`rustfmt`
+    double-rewrapping across `SG-2b`.
+- [x] **`SG-2b` — Author `docs/style/01..05_*.md` & `docs/proofs/{math_01,concurrency_01}`, and
+      implement `tools/repo_lint` & `tools/py_repo_lint`:**
   - Write the 5 plain-English `100`-column / `2`-space style guides (`01_architecture_and_strata.md`
-    through `05_python_and_tooling.md`) alongside `docs/proofs/math_01_ieee754_and_kernels.md`
-    directly at `100` columns, and wire path routing in `review_loop/rubric.py`.
-  - Add `[workspace] exclude = ["tools/repo-lint"]`, configure CI `rust-cache` for
-    `tools/repo-lint/target/` plus `.vscode/settings.json` `linkedProjects` and `CLIPPY_CONF_DIR`,
-    author `repo_lint.toml` (declarative contract files/types/ consts, peer-family roots,
+    through `05_python_and_tooling.md`) alongside `docs/proofs/math_01_ieee754_and_kernels.md` and
+    `docs/proofs/concurrency_01_atomics_and_tiles.md` directly at `100` columns, and wire path
+    routing in `review_loop/rubric.py`.
+  - Add `[workspace] exclude = ["tools/repo_lint"]`, configure CI `rust-cache` for
+    `tools/repo_lint/target/` plus `.vscode/settings.json` `linkedProjects` and `CLIPPY_CONF_DIR`,
+    author `repo_lint.toml` (declarative contract files/types/consts, peer-family roots,
     shell-entrypoint and `S2` smoke exemptions, `src/worker/worker_transport.ts`, and the
-    declarative Python decoder paths), and build `tools/repo-lint` (`topology.rs`, `outline.rs`,
-    `hygiene.rs` + `check-thresholds`, `symbols.rs` `check-symbols`, `contracts.rs`
-    `emit-contracts`, `metrics.rs`, `--format=agent-jsonl`, `.txtar` specimens, and temporary
-    `baseline.json` solely for pre-SG-3 items) alongside `tools/ci/`'s standard-library Python `ast`
-    outline check (sharing `repo_lint.toml` and `--format=agent-jsonl`).
+    declarative Python decoder paths), and build `tools/repo_lint` (`topology.rs`, `outline.rs` +
+    `outline/{rust,ts}.rs`, `hygiene.rs`, `thresholds.rs` `check-thresholds`, `symbols.rs`
+    `check-symbols`, `contracts.rs` `emit-contracts`, `metrics.rs`, `digest.rs`,
+    `--format=agent-jsonl`, `.txtar` specimens, and temporary `repo_lint_baseline.json` solely for
+    pre-SG-3 items) alongside `tools/py_repo_lint` (`check.py` + `digest.py`, sharing
+    `repo_lint.toml` and `--format=agent-jsonl`).
   - Wire `just check-s0` and `just metrics`, dual-lockfile `cargo-deny` (syncing `S1` `deny.toml`
     `[bans].skip` with `.clippy.toml` `allowed-duplicate-crates`), and PR `check-thresholds`
     (`fetch_depth = 0`) in `.github/ci.toml`; retire `tools/ci/agents_md.py` (unifying
     `review_loop/static_checks.py`) and `project/no-js-files`; consolidate `review-loop` Stage-0
     structural/governance digest extraction (including Python `ast` + `tokenize`) into `S0`
-    (`tools/repo-lint` + `tools/ci/`) and retire the remaining extant source, Markdown, config, and
-    diff-parsing regexes across `tools/**` and `.agents/skills/**` in favor of `S0` AST parsers
-    (`syn`, `oxc_parser`, `pulldown-cmark`, `toml`, `just --dump`, and Python `ast` + `tokenize`)
-    and deterministic token predicates; author `.agents/skills/dependency-upkeep/SKILL.md`
-    (codifying on-demand `>= 7`-day release-age cooldown bumps, 4-way
-    `mise.toml`/`ci.toml`/`release.yaml` semver sync, `channel-rust-nightly.toml` 4-OS `rustfmt` +
-    `miri` verification, and `S0` tooling vs. `S1` runtime crate PR separation); and sync existing
-    skills.
+    (`tools/repo_lint` + `tools/py_repo_lint`) and retire the remaining extant source, Markdown,
+    config, and diff-parsing regexes across `tools/**` and `.agents/skills/**` in favor of `S0` AST
+    parsers (`syn`, `oxc_parser`, `pulldown-cmark`, `toml`, `just --dump`, and Python `ast` +
+    `tokenize`) and deterministic token predicates; author
+    `.agents/skills/dependency-upkeep/SKILL.md` (codifying on-demand `>= 7`-day release-age cooldown
+    bumps, 4-way `mise.toml`/`ci.toml`/`release.yaml` semver sync, `channel-rust-nightly.toml` 4-OS
+    `rustfmt` + `miri` verification, and `S0` tooling vs. `S1` runtime crate PR separation); and
+    sync existing skills.
+- [ ] **`SG-2c` — Redesign `S2 <-> S3` Socratic alignment protocol (`socratic-qa` &
+      `ask_guard.py`):**
+  - Replace single-mode radio-modal compression in `.agents/skills/socratic-qa/SKILL.md` with a
+    two-phase epistemic protocol that avoids Goodhart's-Law optimization for compact dialog metrics
+    and ensures `S0`, `S1`, and `S2` converge on `S3` architectural understanding rather than
+    pressuring `S3` into narrow tactical frames:
+    1. **Open Socratic Framing & Assumption Audit (plain-text dialogue, zero premature modals):**
+       Separate verified `S0` empirical ground truth (exact dependency counts, build edges,
+       OS/Wasm/CI mechanics) from `S3` architectural value trade-offs; challenge the underlying
+       design assumption causing friction; and present full, symmetric pros and cons across
+       genuinely distinct candidates (including general in-house subsystems and out-of-frame
+       alternatives) whenever the abstraction layer or option space is open.
+    2. **Single-Axis Decision Commitment (`ask_question` + `ask_guard.py`):** Invoke `ask_question`
+       only after the problem frame and option space converge; always include explicit pros, cons,
+       and what `(Recommended)` sacrifices whenever `>= 2` trade-off dimensions exist; and enforce 1
+       pure unbundled axis per dialog (hardening `ask_guard.py` against multi-action riders).
+- [ ] **`SG-2d` — Generalize repo-agnostic `S0` Declarative Target-DAG, Stage-0 `S0` barrier, &
+      portable monorepo kernel:**
+  - Replace flat language-sweep CI `paths = [...]` globs in `.github/ci.toml` and `cargo run`
+    invocations inside `pytest` with an in-house, zero-dependency `S0` declarative target and tool
+    dependency graph (`stratum`, `deps`, `tool_deps`, automatic reverse-dependency change detection,
+    a strict Stage-0 `S0` self-verification barrier, and `REPO_LINT_BIN` prebuilt binary artifact
+    handoff).
+  - Deduplicate shared Call-DAG Stepdown graph condensation inside `tools/repo_lint/src/outline.rs`,
+    move all remaining project-specific path prefixes and target metadata into declarative root
+    `.toml` configuration, and enforce an `S0` portability rule banning hardcoded `fractal*` project
+    identifiers inside `tools/**` and `.agents/skills/**` engine source files so the verification
+    and workflow kernel drops cleanly into sibling repositories.
 
 ### Milestone SG-3 — TypeScript/Contracts Overhaul PR (`SG-3a`) & Rust/Oracles/Mutants Overhaul PR (`SG-3b`)
 
@@ -708,7 +743,7 @@ and `.agents/skills/*` strictly in lockstep with live enforced changes on disk.
       Tier-2 & `check-mutants` gates, & retire `STYLE_ROADMAP.md`:**
   - Enable `.clippy.toml` `[[disallowed-types]]` `HashMap`/`HashSet` bans, Tier-1 pure-crate
     `wasm32-unknown-unknown` library Clippy checks, `[profile.release] panic = "abort"`,
-    `[profile.release-symbols]`, and Tier-2 `repo-lint check-symbols` (native PE `.idata` / ELF /
+    `[profile.release-symbols]`, and Tier-2 `repo_lint check-symbols` (native PE `.idata` / ELF /
     Mach-O + unstripped `wasm32-unknown-unknown` `fractal_engine`); break all 4 `fractals`
     intra-crate `mod` cycles cleanly (`fractals/model.rs` owning `Fractal`, `Julia`, and
     `INTERRUPT_POLL_INTERVAL`, imported directly from `super::model` / `crate::fractals::model`,
@@ -726,8 +761,9 @@ and `.agents/skills/*` strictly in lockstep with live enforced changes on disk.
     `render/task/mariani_silver.rs`, and `server/session.rs`, stripping `test_` prefixes, and
     consolidating `tests/it/main.rs` with `#[cfg(feature = "deep-tests")]` submodule gating after
     removing `[[test]] name = "deep_oracles"` from `fractal_engine/Cargo.toml`); delete
-    `baseline.json`; add `proptest >= 1.9` (`default-features = false, features = ["std"]`) /
-    `fast-check` / `Hypothesis` stateful trace, parser-totality, and metamorphic suites plus
-    dedicated `just check-mutants` (`.cargo/mutants.toml` with `gitignore = true` and PR CI
-    `fetch_depth = 0`); update `AGENTS.md`, `checklist.md`, `.agents/skills/*`, `ROADMAP.md`, and
-    `README.md`; and delete standalone `STYLE_ROADMAP.md`.
+    `repo_lint_baseline.json`; add `proptest >= 1.9`
+    (`default-features = false, features = ["std"]`) / `fast-check` / `Hypothesis` stateful trace,
+    parser-totality, and metamorphic suites plus dedicated `just check-mutants`
+    (`.cargo/mutants.toml` with `gitignore = true` and PR CI `fetch_depth = 0`); update `AGENTS.md`,
+    `checklist.md`, `.agents/skills/*`, `ROADMAP.md`, and `README.md`; and delete standalone
+    `STYLE_ROADMAP.md`.

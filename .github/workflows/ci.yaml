@@ -39,6 +39,8 @@ jobs:
       check-format-python: ${{ steps.detect.outputs.check-format-python }}
       check-format-rust: ${{ steps.detect.outputs.check-format-rust }}
       check-format-toml: ${{ steps.detect.outputs.check-format-toml }}
+      check-s0: ${{ steps.detect.outputs.check-s0 }}
+      check-thresholds: ${{ steps.detect.outputs.check-thresholds }}
       check-lint-css: ${{ steps.detect.outputs.check-lint-css }}
       check-lint-html: ${{ steps.detect.outputs.check-lint-html }}
       check-lint-ts: ${{ steps.detect.outputs.check-lint-ts }}
@@ -153,6 +155,7 @@ jobs:
       - name: 🧹 Check format (rustfmt)
         run: |
           cargo +nightly-2026-12-03 fmt -- --check
+          cargo +nightly-2026-12-03 fmt --manifest-path tools/repo_lint/Cargo.toml -- --check
 
   check-format-toml:
     name: 📐 check-format-toml / 🐧 ubuntu
@@ -173,6 +176,71 @@ jobs:
       - name: 🧹 Check format (tombi)
         run: |
           uv run --locked tombi format --check
+
+  check-s0:
+    name: 🏛️ check-s0 / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-s0 == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
+    env:
+      CLIPPY_CONF_DIR: .
+    strategy:
+      matrix:
+        include:
+          - { name: 🐧 ubuntu, os: ubuntu-latest }
+          - { name: 🖼️ windows, os: windows-latest }
+          - { name: 🍏 macos, os: macos-latest }
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable clippy
+        uses: $/.github/actions/setup-rust
+        with:
+          components: clippy
+      - name: 🧪 Set up cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: 🏛️ Verify Stratum S0 (repo_lint)
+        run: |
+          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+          cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
+
+  check-thresholds:
+    name: 📏 check-thresholds / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-s0
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-thresholds == 'true' &&
+      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 📏 Check S1 threshold ceilings (repo_lint)
+        run: |
+          cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check-thresholds
 
   check-lint-css:
     name: 👨‍🎨 check-lint-css / 🐧 ubuntu
@@ -272,10 +340,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
-      - name: ✨ Check lint (rumdl & AGENTS.md budget)
+      - name: ✨ Check lint (rumdl)
         run: |
           uv run --locked rumdl check . --deny-config-warnings
-          uv run --locked python -m tools.ci.agents_md
 
   check-lint-python:
     name: 🤵 check-lint-python / 🐧 ubuntu
@@ -299,9 +366,10 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
-      - name: ✨ Check lint (ruff)
+      - name: ✨ Check lint (ruff & S0 Python AST)
         run: |
           uv run --locked ruff check .
+          uv run --locked python -m tools.py_repo_lint
 
   check-lint-rust:
     name: 🔎 check-lint-rust / ${{ matrix.name }}
@@ -315,6 +383,8 @@ jobs:
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
+    env:
+      CLIPPY_CONF_DIR: .
     strategy:
       matrix:
         include:
@@ -333,7 +403,9 @@ jobs:
       - name: ✨ Check lint (clippy & rustdoc)
         run: |
           cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
           cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
 
   check-lint-toml:
     name: 👷 check-lint-toml / 🐧 ubuntu
@@ -415,6 +487,7 @@ jobs:
       - name: 🛡️ Check Rust dependencies (cargo-deny)
         run: |
           cargo-deny --locked check
+          cargo-deny --manifest-path tools/repo_lint/Cargo.toml --locked check
 
   check-types-python:
     name: ⌨️ check-types-python / 🐧 ubuntu
@@ -504,11 +577,13 @@ jobs:
     timeout-minutes: 15
     needs:
       - determine-which-jobs
+      - check-s0
       - check-types-python
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-tests-python == 'true' &&
+      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
       (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
     strategy:
       matrix:
@@ -530,6 +605,8 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: just@1.59.0
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
       - name: ⚗️ Run Python unit tests
         run: |
           uv run --locked pytest
@@ -566,7 +643,7 @@ jobs:
       - name: ⚗️ Run Rust unit and doc tests
         run: |
           cargo nextest run --locked --workspace
-          cargo test --doc --locked
+          cargo test --doc --locked --workspace
 
   check-deep:
     name: 🔬 check-deep / 🐧 ubuntu
@@ -687,6 +764,8 @@ jobs:
       - check-format-python
       - check-format-rust
       - check-format-toml
+      - check-s0
+      - check-thresholds
       - check-lint-css
       - check-lint-html
       - check-lint-ts

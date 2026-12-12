@@ -4,8 +4,8 @@ description: >-
   Runs dynamic path-routed parallel adversarial code review via run_workflow using a Stage-0
   zero-truncation structural digest, 2 universal lenses + up to 4 domain specialists, an
   auto-triggered parallel Zero-Base Macro/Trajectory Critic, and a conditional Stage-2
-  Chief-Architect Arbiter. Use after just check on risky single-commit changes, or with upfront
-  user-selected cadence/model options across multi-commit plans and commit chains.
+  Chief-Architect Arbiter. Use after just check on risky single-commit changes and end-of-branch
+  holistic reviews across multi-commit branches.
 ---
 
 # Adversarial Dual-Mode Review Loop
@@ -13,11 +13,14 @@ description: >-
 This skill runs isolated, read-only `research` reviewers in parallel via `run_workflow` inside a
 single three-stage pipeline:
 
-1. **Stage 0 (`digest.py`):** Builds a 100%-coverage, non-truncated `Structural & Governance Digest`
-   (prod/test/config LoC deltas, per-commit rename-vs-edit purity, `pub`/`export` signature deltas,
-   `[prod]`/`[test]` import edges, peer boundary constants, aggregate `.github/workflows/*.yaml`
-   triggers, active/next `ROADMAP.md` phases, non-blocking `governance_delta`, deterministic 4-part
-   `review_map`, and a compact `digest_snapshot` for stateless Pass-2 delta checks).
+1. **Stage 0 (`digest.py` + `S0` `tools/repo_lint digest` & `tools/py_repo_lint`):** Builds a
+   100%-coverage, non-truncated `Structural & Governance Digest` via compiler-grade `S0` AST parsers
+   (`syn`, `oxc_parser`, `pulldown-cmark`, `toml`, `serde_json`, and Python 3.15 `ast` + `tokenize`,
+   with zero regexes): prod/test/config LoC deltas, per-commit rename-vs-edit purity, `pub`/`export`
+   signature deltas, `[prod]`/`[test]` import edges, peer boundary constants, aggregate
+   `.github/workflows/*.yaml` triggers, active/next `ROADMAP.md` and `STYLE_ROADMAP.md` milestones,
+   non-blocking `governance_delta`, deterministic 4-part `review_map`, and a compact
+   `digest_snapshot` for stateless Pass-2 delta checks.
 2. **Stage 1 (`rubric.py` + `arbiter.py`):** Runs **2 universal tactical lenses**
    (`simplification-architecture` and `idioms-tests-docs`) plus **only the path-matched domain
    specialists** (`systems-concurrency-math`, `ui-layout-css-a11y`, `ci-build-tooling`,
@@ -32,7 +35,7 @@ single three-stage pipeline:
    `Phase N+1 Trajectory` > `Local DRY/SLAP` to veto cross-tier regressions, reclassify
    `S0..S2`-dominated `D*`/`M*` items into `promoted_auto_fixes`, order `needs_decision <= 3`
    causally under a 4-Gate Materiality Floor with schema-validated Decision Brief packets
-   (`question`, `specimen`, symmetric `tradeoffs`, `depends_on`), and enrich `review_map`.
+   (`question`, `specimen`, proportional `tradeoffs`, `depends_on`), and enrich `review_map`.
 
 Pair with `.agents/skills/git-workflow/SKILL.md` and `.agents/skills/socratic-qa/SKILL.md` for
 pre-code seam alignment, 1-at-a-time decision stepping, branching, fixup sealing, and local PR
@@ -47,9 +50,11 @@ handoff.
   `just check`).
 - **Localized / low-risk edits:** Skip LLM review on localized `<= 3`-file edits and pure
   docs/config commits once `just fix` and `just check` pass cleanly.
-- **Multi-commit plans & commit chains (`>= 2` commits):** Align upfront with the user via
-  `ask_question` (see **Dynamic Review Cadence** below) so they can either set-and-forget for the
-  whole run or decide per commit.
+- **Multi-commit plans & commit chains (`>= 2` commits):** Default automatically to an
+  **end-of-branch holistic review** (`base="origin/main..."`, max `2` rounds) once all planned
+  commits are sealed locally under `just check` (ask an upfront cadence `ask_question` only when
+  skipping LLM review on a purely mechanical sweep or adding intermediate `"step"` reviews on a
+  high-risk concurrency/`unsafe`/numerical chain is genuinely ambiguous).
 
 ## Workflow Invocation & Triage
 
@@ -60,7 +65,9 @@ Invoke `run_workflow` only after `just fix` and `just check` pass:
   ```python
   import sys
 
-  sys.path.insert(0, ".agents/skills/review-loop/scripts")
+  for p in (".", ".agents/skills/review-loop/scripts"):
+    if p not in sys.path:
+      sys.path.insert(0, p)
   import review_loop
 
   await review_loop.run_review(globals())
@@ -108,21 +115,21 @@ Invoke `run_workflow` only after `just fix` and `just check` pass:
 - **Core Engineering Axiom check:** Verify every `auto_fix` item's `reachability` trace (`file`,
   `line_start..line_end`, `symbol`, `reviewers`) before applying it—discard findings that guard
   unreachable states or duplicate upstream UI checks.
-- **Sequential Socratic reflection handoff (`.agents/skills/socratic-qa/SKILL.md`):** Apply valid
+- **Sequential Socratic trade-off handoff (`.agents/skills/socratic-qa/SKILL.md`):** Apply valid
   independent `auto_fix` items first, then step surviving `needs_decision` items (`<= 3`) **one
-  atomic `ask_question` call at a time** in causal order (pruning moot dependent children), printing
-  a concise prose reflection with symmetric Pros & Cons for every approach (using `specimen` and
-  `tradeoffs`, with zero fake Markdown option menus) before invoking `ask_question` with
-  `(Recommended) ...` first followed by `alternatives`, appending answers monotonically to
-  `approved_decisions`, and noting any reusable `promote_to != "none"` invariant as a `1–2` line
-  **Compounding Candidate** at the final local diff pause.
+  atomic `ask_question` call at a time** in causal order (pruning moot dependent children),
+  presenting proportional natural-prose trade-offs in top-level chat (using `specimen` and
+  `tradeoffs` to show what the recommendation sacrifices without per-option `Pros`/`Cons` matrices
+  or fake Markdown option menus) before invoking `ask_question` with `(Recommended) ...` first
+  followed by `alternatives`, appending answers monotonically to `approved_decisions`, and noting
+  any reusable `promote_to != "none"` invariant as a `1–2` line **Compounding Candidate** at the
+  final local diff pause.
 - **Trivial-fix Round 2 skip:** Skip Round 2 whenever Round 1 only touched tests, comments,
   `#[derive]` lists, visibility modifiers, docs, help text, or localized CSS tweaks.
 - **Human `review_map` handoff briefing:** When stopping locally, use the final report's
   `"review_map"` (`reading_order`, `commit_seam_ledger`, `parity_and_governance`,
-  `architectural_notes`) to present a concise architectural handoff summary—and on large branches
-  (`>= 15` touched files or `>= 3` commits), write a standalone `pr_<slug>_diff_walkthrough.md`
-  artifact in `<appDataDir>/brain/<conversation-id>/`.
+  `architectural_notes`) to present a concise architectural handoff summary in chat; write a
+  standalone `pr_<slug>_diff_walkthrough.md` artifact only when explicitly requested by the user.
 
 ## Dynamic Review Cadence & Execution
 
@@ -137,25 +144,22 @@ Invoke `run_workflow` only after `just fix` and `just check` pass:
    concurrency, wire contracts, CI, or module boundaries; re-run `just fix` and `just check`, then
    seal with `git commit` locally.
 
-### Multi-Commit Plans & Commit Chains (`>= 2` Commits — User-Controlled Cadence)
+### Multi-Commit Plans & Commit Chains (`>= 2` Commits)
 
-During upfront alignment on a multi-commit task (or before reviewing an existing commit chain),
-include **one** `ask_question` with a risk-matched `(Recommended)` default so the user chooses
-between whole-run automation and per-commit control:
+Default to **end-of-branch holistic convergence** (`base="origin/main..."`, max `2` rounds) without
+an upfront cadence modal, using the alternate modes below when requested by the user or warranted by
+risk:
 
-1. **End-of-branch holistic only (`base="origin/main..."`, max `2` rounds):** Fast set-and-forget
-   default when `just check` guards intermediate commit seams; run Holistic Round 1 (co-scheduling
-   Tactical Lenses + Macro Critic + conditional Arbiter) once all planned commits are committed
-   locally, fold any valid fixes into owning commits per `.agents/skills/git-workflow/SKILL.md`, and
-   run Round 2 (`prior_fixes`, `focus_files`) only on non-trivial fixes.
-2. **Tiered set-and-forget (`"flash"` per triggered step + `"inherit"` holistic at end, or
-   `"inherit"` throughout):** Best for high-risk concurrency, numerical/math, wire-protocol, or
-   `unsafe` chains (`1` tactical round max per step with `"scope": "step"`, then holistic dual-mode
-   convergence).
-3. **Decide per commit:** Pause after `just check` on each commit (or walk `<sha>~1..<sha>` across
-   an existing chain) and ask whether to run deep (`"inherit"`/`"pro"`), fast (`"flash"`), or skip
-   review for that individual commit.
-4. **Skip LLM review (`just check` only):** For docs, config, or mechanical refactors.
+1. **End-of-branch holistic (default, `base="origin/main..."`, max `2` rounds):** Seal each atomic
+   commit locally under `just fix` and `just check`, run Holistic Round 1 (co-scheduling Tactical
+   Lenses + Macro Critic + conditional Arbiter) across the full branch, fold any valid fixes into
+   their owning commits per `.agents/skills/git-workflow/SKILL.md`, and run Round 2 (`prior_fixes`,
+   `focus_files`) only on non-trivial fixes.
+2. **Tiered step + holistic (`"flash"` per triggered step + `"inherit"` holistic at end):** Optional
+   for high-risk concurrency, numerical/math, wire-protocol, or `unsafe` chains (`1` tactical round
+   max per step with `"scope": "step"`, then holistic dual-mode convergence).
+3. **Per-commit or skip (`just check` only):** Walk `<sha>~1..<sha>` when explicitly requested, or
+   skip LLM review on pure docs, config, or formatter sweeps.
 
 Always stop locally after sealing commit(s)—never run `git push` unless explicitly requested in the
 current turn.

@@ -366,13 +366,13 @@ def build_arbiter_prompt(
     "setting 1-based `depends_on` indices or `[]` for roots) and NEVER bundle orthogonal "
     "mechanisms or `Part 1 + Part 2` into one decision. For each decision, emit: single-line "
     "atomic `question` (`<= 260` chars, `1` `?`), `2-6` line `specimen` (code slice, target "
-    "signature, or file-tree seam), symmetric `tradeoffs` (substantive pros AND cons for EVERY "
-    "option: architectural cleanliness, correctness, maintainability, UX, and runtime/CI "
-    "impact, never trivial 10-40 LoC counts, plus multi-lens Socratic critique—radical "
-    "deletion/fatal-flaw, general solution vs local patch, provable vs taste, edge-case "
-    "red-team, horizon split—flipping `recommendation` whenever a cleaner/more general design "
-    "wins), single-line `(Recommended) `-prefixed `recommendation` (`<= 220` chars), `1..3` "
-    "single-line `alternatives` (`<= 220` chars), and `promote_to`.\n"
+    "signature, or file-tree seam), proportional `tradeoffs` (concise honest prose stating why the "
+    "recommendation wins, what it sacrifices, and when each alternative is preferable—never "
+    "repetitive per-option Pros/Cons templates or trivial 10-40 LoC counts, backed by multi-lens "
+    "Socratic critique: radical deletion/fatal-flaw, general solution vs local patch, provable vs "
+    "taste, edge-case red-team, horizon split—flipping `recommendation` whenever a cleaner/more "
+    "general design wins), single-line `(Recommended) `-prefixed `recommendation` (`<= 220` "
+    "chars), `1..3` single-line `alternatives` (`<= 220` chars), and `promote_to`.\n"
     "3. **Synthesize `architectural_notes`:** Provide 1-3 concise bullets summarizing accepted "
     "design trade-offs or explicit `ROADMAP.md` deferrals for the human PR diff walkthrough.\n"
     f"{goal_block}"
@@ -565,9 +565,8 @@ def _sanitize_alternatives(
     folded = text.lower()
     if (
       len(text) < MIN_OPTION_CHARS
-      or RECOMMENDED_TAG_LOWER in folded
       or folded == "other"
-      or folded.startswith(("other:", "other ("))
+      or folded.startswith((RECOMMENDED_TAG_LOWER, "other:", "other ("))
       or folded in seen_folded
     ):
       continue
@@ -597,7 +596,10 @@ def _sanitize_question(raw_question: str, title: str, file_key: str) -> str:
   if len(base) < MIN_QUESTION_CHARS:
     base = f"Which approach should {file_key or 'this module'} use: {base}"
   for left, right, rep_left, rep_right in PAIRED_BUNDLING_REPLACEMENTS:
-    while left in base.lower() and right in base.lower():
+    while (
+      _find_bundling_marker(base.lower(), left) >= 0
+      and _find_bundling_marker(base.lower(), right) >= 0
+    ):
       base = _replace_case_insensitive(
         _replace_case_insensitive(base, left, rep_left), right, rep_right
       )
@@ -606,8 +608,23 @@ def _sanitize_question(raw_question: str, title: str, file_key: str) -> str:
   return _collapse_extra_interrogatives(base)
 
 
+def _find_bundling_marker(lowered: str, marker: str) -> int:
+  needs_word_boundary = marker[0].isalnum() and marker[-1].isalnum()
+  start = 0
+  while (pos := lowered.find(marker, start)) >= 0:
+    if not needs_word_boundary:
+      return pos
+    before_ok = pos == 0 or not lowered[pos - 1].isalnum()
+    end = pos + len(marker)
+    after_ok = end == len(lowered) or not lowered[end].isalnum()
+    if before_ok and after_ok:
+      return pos
+    start = pos + 1
+  return -1
+
+
 def _replace_case_insensitive(text: str, needle_lower: str, replacement: str) -> str:
-  idx = text.lower().find(needle_lower)
+  idx = _find_bundling_marker(text.lower(), needle_lower)
   if idx < 0:
     return text
   return f"{text[:idx]}{replacement}{text[idx + len(needle_lower) :]}"

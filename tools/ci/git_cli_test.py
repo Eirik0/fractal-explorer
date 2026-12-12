@@ -29,7 +29,7 @@ def test_resolve_executable_ignores_cwd_preserves_leaf_symlinks_and_handles_quot
 
   monkeypatch.chdir(cwd_dir)
   safe_entry = f'"{safe_bin}"' if os.name == "nt" else str(safe_bin)
-  crafted_path = os.pathsep.join(["", ".", "rel_bin", safe_entry])
+  crafted_path = os.pathsep.join(["", ".", str(cwd_dir), "rel_bin", safe_entry])
   resolved = git_cli.resolve_executable("probe_tool", env={"PATH": crafted_path})
   assert Path(resolved) == safe_bin / exe_name
 

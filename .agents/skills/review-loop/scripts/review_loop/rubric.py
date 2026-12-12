@@ -1,7 +1,6 @@
 """Dynamic path-routed rubric slicing, scoped neighborhoods, and reviewer prompt construction."""
 
 import dataclasses
-import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
@@ -26,6 +25,8 @@ SPECIALIST_RULES: dict[str, _PathRule] = {
     patterns=(
       "crates/*/src/**",
       "crates/*/tests/**",
+      "docs/proofs/**",
+      "docs/style/03_rust.md",
       "fractal-explorer-ui/src/worker/**",
       "fractal-explorer-ui/src/**/api.ts",
       "fractal-explorer-ui/src/**/*.api.ts",
@@ -35,6 +36,7 @@ SPECIALIST_RULES: dict[str, _PathRule] = {
   ),
   "ui-layout-css-a11y": _PathRule(
     patterns=(
+      "docs/style/04_typescript_html_css.md",
       "fractal-explorer-ui/src/**",
       "fractal-explorer-ui/**/*.html",
       "fractal-explorer-ui/**/vite.config.ts",
@@ -46,18 +48,23 @@ SPECIALIST_RULES: dict[str, _PathRule] = {
       ".cargo/**",
       ".config/**",
       ".github/**",
+      "docs/style/05_python_and_tooling.md",
       "tools/ci/**",
+      "tools/py_repo_lint/**",
+      "tools/repo_lint/**",
       ".vscode/**",
       "justfile",
       "knip.json",
       "mise.toml",
       "pyproject.toml",
+      "repo_lint.toml",
+      "repo_lint_baseline.json",
       "rust-toolchain.toml",
       "**/Cargo.toml",
+      "**/deny.toml",
       "**/package.json",
       "**/tsconfig*.json",
       "**/vite.config.ts",
-      "deny.toml",
       ".clippy.toml",
       ".editorconfig",
       ".gitattributes",
@@ -72,12 +79,17 @@ SPECIALIST_RULES: dict[str, _PathRule] = {
   ),
   "linters-agentic-meta": _PathRule(
     patterns=(
+      "docs/style/**",
       "tools/linters/**",
+      "tools/py_repo_lint/**",
+      "tools/repo_lint/**",
       ".agents/**",
       ".htmlvalidate.json",
       ".htmlvalidateignore",
       ".oxlintrc.json",
       "AGENTS.md",
+      "repo_lint.toml",
+      "repo_lint_baseline.json",
     ),
   ),
 }
@@ -86,9 +98,7 @@ ALL_LENS_IDS = (*UNIVERSAL_LENS_IDS, *SPECIALIST_LENS_IDS)
 
 MIN_COMMIT_CHAIN_DISPLAY = 2
 MIN_FENCE_LENGTH = 3
-BACKTICK_RUN_RE = re.compile(r"`+")
-LENS_SPLIT_RE = re.compile(r"\n(?=## Lens \[)")
-LENS_HEADER_RE = re.compile(r"^## Lens \[([a-z0-9-]+)\]\s+—\s+(.+)$")
+LENS_HEADING_PREFIX = "## Lens ["
 
 CHECKLIST_REL_PATH = ".agents/skills/review-loop/references/checklist.md"
 
@@ -116,10 +126,21 @@ class ReviewContext:
   pass2_delta_markdown: str = ""
 
 
+def _longest_backtick_run(text: str) -> int:
+  longest = 0
+  current = 0
+  for ch in text:
+    if ch == "`":
+      current += 1
+      longest = max(longest, current)
+    else:
+      current = 0
+  return longest
+
+
 def wrap_code_fence(text: str, info: str = "diff") -> str:
   """Wrap text in a Markdown code fence longer than any embedded backtick run."""
-  longest = max((len(match.group(0)) for match in BACKTICK_RUN_RE.finditer(text)), default=0)
-  fence = "`" * max(MIN_FENCE_LENGTH, longest + 1)
+  fence = "`" * max(MIN_FENCE_LENGTH, _longest_backtick_run(text) + 1)
   return f"{fence}{info}\n{text}\n{fence}"
 
 
@@ -140,24 +161,53 @@ def select_active_lens_ids(routing_files: Sequence[str]) -> list[str]:
   ]
 
 
+def _split_checklist_sections(raw_rubric: str) -> list[str]:
+  sections: list[str] = []
+  current: list[str] = []
+  for line in raw_rubric.splitlines():
+    if line.startswith(LENS_HEADING_PREFIX):
+      sections.append("\n".join(current))
+      current = [line]
+    else:
+      current.append(line)
+  sections.append("\n".join(current))
+  return sections
+
+
+def _parse_lens_header(first_line: str) -> tuple[str, str] | None:
+  if not first_line.startswith(LENS_HEADING_PREFIX):
+    return None
+  lens_id, bracket, rest = first_line.removeprefix(LENS_HEADING_PREFIX).partition("]")
+  valid_id = bool(bracket and lens_id) and all(
+    ch.isascii() and (ch.islower() or ch.isdigit() or ch == "-") for ch in lens_id
+  )
+  if not valid_id or not rest[:1].isspace():
+    return None
+  after_space = rest.lstrip()
+  if not after_space.startswith("—") or not after_space[1:2].isspace():
+    return None
+  title = after_space.removeprefix("—").strip()
+  return (lens_id, title) if title else None
+
+
 def _parse_checklist(checklist_path: Path) -> tuple[str, dict[str, tuple[str, str]]]:
   raw_rubric = checklist_path.read_text(encoding="utf-8").strip()
-  sections = LENS_SPLIT_RE.split(raw_rubric)
+  sections = _split_checklist_sections(raw_rubric)
   shared_contract = sections[0].strip()
   lenses: dict[str, tuple[str, str]] = {}
 
   for raw_section in sections[1:]:
     body = raw_section.strip()
     first_line = body.splitlines()[0].strip()
-    match = LENS_HEADER_RE.match(first_line)
-    if match is None or match.group(1) not in ALL_LENS_IDS:
+    parsed = _parse_lens_header(first_line)
+    if parsed is None or parsed[0] not in ALL_LENS_IDS:
       msg = f"Unregistered or malformed lens heading in checklist.md: '{first_line}'"
       raise ValueError(msg)
-    lens_id = match.group(1)
+    lens_id, lens_title = parsed
     if lens_id in lenses:
       msg = f"Duplicate lens heading '{lens_id}' in checklist.md"
       raise ValueError(msg)
-    lenses[lens_id] = (match.group(2).strip(), body)
+    lenses[lens_id] = (lens_title, body)
 
   missing = [lens_id for lens_id in ALL_LENS_IDS if lens_id not in lenses]
   if missing:

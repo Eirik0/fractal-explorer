@@ -1,0 +1,95 @@
+# Python 3.15+, `justfile`, Declarative CI, & Toolchain Hygiene
+
+This guide covers standard-library Python 3.15+ scripts, `basedpyright` and `ruff` discipline, CLI
+exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci.toml` parity across
+`tools/` and `.agents/`.
+
+## 1. Python 3.15+, `uv.lock`, & Zero-`Any` Static Typing
+
+- **Locked Environment & Standalone Hooks:**
+  - Pin Python `>= 3.15` and dev-only verification tools (`ruff`, `rumdl`, `tombi`, `zizmor`,
+    `basedpyright`, `pytest`, `hypothesis`) in `pyproject.toml` + `uv.lock`, invoking project
+    commands via `uv run --locked ...`. Zero Python packages ship in `S1` runtime artifacts.
+  - Invoke latency-sensitive PreToolUse guardrail hooks (`git_guard.py`, `ask_guard.py`) via
+    `uv run --no-project --python 3.15 python -S` so site-packages discovery is skipped while the
+    pinned Python 3.15 interpreter stays deterministic across platforms.
+- **Single-Run `"All"` `basedpyright` (`reportAny = "error"`):**
+  - Run one root `uv run --locked basedpyright` configured with `"pythonPlatform": "All"`,
+    `typeCheckingMode = "strict"`, and `reportAny = "error"` across 100% of production and
+    `*_test.py` files.
+  - Confine `# pyright: ignore[reportAny]` strictly to the 4 declarative JSON/TOML boundary decoder
+    files (`tools/ci/decoders.py`, `review_loop/decoders.py`, `git_guard.py`, `ask_guard.py`),
+    narrowing untrusted `json.loads` / `tomllib.loads` payloads immediately into frozen
+    `@dataclass(frozen=True)` structures.
+  - Subclass `argparse.Namespace` with explicit typed attributes for CLI arguments, type Win32
+    console `ctypes` bindings via `typing.Protocol` callables (zero `ctypes.POINTER`), and use
+    `Protocol` fakes + `pytest.MonkeyPatch` in tests instead of `unittest.mock.MagicMock`.
+
+## 2. `ruff` Rules, Subprocess Quarantine, & Python Stepdown
+
+- **`100`-Column / `2`-Space `.ruff.toml` & Zero `# noqa`:**
+  - Format and lint with `ruff` at `indent-width = 2` and `line-length = 100`, with **zero** inline
+    `# noqa` comments anywhere in the repository.
+  - Ignore mandatory docstring presence rules (`D100..D107`) to match Six-Rung Rung 4 (no
+    boilerplate docstrings on self-explanatory helpers), while keeping `D2*`, `D3*`, and `D4*`
+    active so written docstrings stay clean and imperative.
+- **Imperative-Shell `S603` / `S607` Subprocess Hygiene:**
+  - Keep `S607` (`start-process-with-partial-path`) enforced across 100% of production Python code
+    by resolving external executables (`git`, `gh`, `just`, `cargo`) explicitly against `PATH`
+    entries while excluding the current working directory (`Path.cwd()`), preventing Trojan binary
+    hijacking on Windows and POSIX alike.
+  - Scope `S603` `per-file-ignores` strictly to the 7 thin Imperative-Shell subprocess boundary
+    modules (`clean.py`, `git_cli.py`, `release.py`, `processes.py`, `git_guard.py`, `open_pr.py`,
+    and `git_diff.py`), always passing argument lists with `shell=False` and explicit
+    `encoding="utf-8"`.
+- **Module-Load-Aware Public-First & Call-DAG Stepdown (`tools/py_repo_lint`):**
+  - Keep imports at the top, place public functions and classes (`no` leading `_`) above
+    `_`-prefixed module-private helpers (except private constants, base classes, decorators, or
+    default-argument helpers evaluated at module definition time, stopping walks at nested `def` /
+    `lambda` bodies), order callers above same-tier callees, and keep `if __name__ == "__main__":`
+    strictly last (`uv run --locked python -m tools.py_repo_lint`).
+  - Replace source, Markdown, config, and diff-parsing regexes (`re.compile`) with `S0` AST parsers
+    (`ast`, `tokenize`, `tomllib`, `just --dump`, `tools/repo_lint`, `tools/py_repo_lint`) and
+    deterministic token/prefix predicates.
+
+## 3. CLI Streams, `NO_COLOR`, Exit Codes, & `pytest` Isolation
+
+- **`stdout` Data vs. `stderr` Diagnostics & Exit Codes:**
+  - Emit structured machine output (`--format=agent-jsonl` or JSON digests) exclusively to
+    `sys.stdout.write`, and route human diagnostics/warnings to `sys.stderr.write` or `logging`
+    (never `print()`, enforced by `T20`). Use `pathlib.Path` rather than `os.path`.
+  - Honor `NO_COLOR` (`os.environ.get("NO_COLOR", "") != ""` disables ANSI escapes regardless of TTY
+    state) alongside `stream.isatty()` checks before emitting ANSI color sequences.
+  - Return standard CLI exit codes: `0` (clean / success), `1` (verification failure or runtime
+    error), and `2` (invalid CLI flags or usage error).
+- **Hermetic `pytest` + `Hypothesis` Suites:**
+  - Configure `[tool.pytest.ini_options]` with `--import-mode=importlib`, explicit `testpaths`
+    covering `tools` and `.agents/skills/*/scripts`, a `0`-byte `tools/__init__.py`, and no
+    `__init__.py` inside standalone `.agents/skills/*/scripts/` directories.
+  - Strip inherited `GIT_*` environment variables in root `conftest.py` and pass `--no-gpg-sign`
+    plus local repo `-c user.name=... -c user.email=...` on temporary test commits so tests never
+    read host GPG agents or global Git hooks.
+
+## 4. Binary-Only `justfile`, Declarative CI, & 4-Way Toolchain Parity
+
+- **Cross-OS Binary-Only `justfile` (`cmd.exe /d /c` on Windows):**
+  - Set `[windows] set shell := ["cmd.exe", "/d", "/c"]` (`just >= 1.57.0`) for `~3–5 ms` recipe
+    startup, and restrict every recipe body line to a single unquoted allowlisted binary (`cargo`,
+    `cargo-deny`, `just`, `node`, `npm`, `npx`, `uv`) with double-quoted glob/config arguments—zero
+    shell operators (`&&`, `||`, `;`, `|`, `>`), single-quoted globs, `python -c` one-liners, or
+    forward-slash `target/release/...` paths.
+  - Route `just clean` and `just clean-all` through
+    `uv run --no-project --python 3.15 python -m tools.ci.clean ...` (preserving
+    `tools/repo_lint/target/` on `just clean` while cleaning `.venv` safely via
+    `sys._base_executable` parking on `clean-all` without Windows `[WinError 5]` self-locks).
+- **Declarative `.github/ci.toml` -> `ci.yaml` & Exact `X.Y.Z` Parity:**
+  - Edit `.github/ci.toml` and `tools/ci/template.yaml` (never `.github/workflows/ci.yaml` by hand)
+    and regenerate via `just fix`. Keep 1:1 recipe command and `[env(...)]` parity verified via
+    `just --dump --dump-format json`, evaluate job `paths` dynamically at CI runtime via
+    `tools/ci/detect.py` (`--no-renames`), keep `if: always()` on terminal `ci-gate`, and put truthy
+    non-zero values first in GitHub Actions `&&`/`||` ternaries (`0` is falsy in Actions
+    expressions).
+  - Keep exact `X.Y.Z` tool versions synchronized across `mise.toml` + 4-OS `mise.lock`,
+    `rust-toolchain.toml` (with `.github/actions/setup-rust` defaulting `toolchain` to `""`),
+    `.github/ci.toml`, and `.github/workflows/release.yaml` (see
+    `.agents/skills/dependency-upkeep/SKILL.md`).

@@ -1,7 +1,5 @@
 """Cross-platform PreToolUse git-hygiene guardrail for Antigravity run_command."""
 
-from __future__ import annotations
-
 import contextlib
 import dataclasses
 import json
@@ -24,6 +22,7 @@ CHECKOUT_CREATE_FLAGS = frozenset({"-b", "-B"})
 DISCARD_FLAGS = frozenset({"-f", "--force", "--discard-changes"})
 DETACH_FLAGS = frozenset({"-d", "--detach"})
 HELP_FLAGS = frozenset({"-h", "--help"})
+PUSH_DRY_RUN_FLAGS = frozenset({"-n", "--dry-run"})
 STASH_CLEAN_ACTIONS = frozenset({"push", "save"})
 CD_COMMANDS = frozenset({"cd", "chdir", "set-location", "sl", "push-location"})
 PUSH_LOCATION_COMMANDS = frozenset({"push-location"})
@@ -33,9 +32,15 @@ SHELL_PREFIX_KEYWORDS = frozenset(
 )
 
 GH_ARG_FLAGS = frozenset({"-R", "--repo", "--hostname"})
+GH_SAFE_FLAGS = frozenset({"-h", "--help", "--version"})
 GH_READONLY_VERBS: dict[str, frozenset[str]] = {
+  "auth": frozenset({"status"}),
+  "issue": frozenset({"view", "list", "status"}),
   "pr": frozenset({"view", "list", "status", "checks", "diff"}),
   "release": frozenset({"view", "list", "download", "verify", "verify-asset"}),
+  "repo": frozenset({"view", "list"}),
+  "run": frozenset({"view", "list"}),
+  "workflow": frozenset({"view", "list"}),
 }
 PYTHON_ARG_FLAGS = frozenset({"-W", "-X"})
 UV_ARG_FLAGS = frozenset({"-p", "--python", "--directory", "--project", "--with", "--package"})
@@ -45,7 +50,9 @@ MIN_ATTACHED_C_FLAG_LEN = 3
 MIN_GH_POSITIONALS = 2
 MIN_PS_VAR_LEN = 2
 SHORT_FLAG_LEN = 2
+_PATH_IO_ERRORS = (OSError, ValueError)
 _SUBPROCESS_ERRORS = (OSError, subprocess.SubprocessError)
+_GIT_STATUS_ERRORS = (*_SUBPROCESS_ERRORS, ValueError)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -132,7 +139,7 @@ def read_symbolic_branch(start_dir: Path) -> tuple[Path | None, str | None]:
     if git_dir is not None:
       try:
         head_text = (git_dir / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
-      except OSError, ValueError:
+      except _PATH_IO_ERRORS:
         head_text = ""
       if head_text.startswith("ref: refs/heads/"):
         branch = head_text.removeprefix("ref: refs/heads/")
@@ -249,7 +256,7 @@ def _evaluate_git_statement(state: _SimState, args: Sequence[str]) -> GuardDecis
       repo_state.tree_stashed = True
   elif subcommand in {"switch", "checkout"}:
     decision = _handle_branch_transition(state, cmd_cwd, subcommand, sub_args)
-  elif subcommand == "push":
+  elif subcommand == "push" and not any(tok in PUSH_DRY_RUN_FLAGS for tok in sub_args):
     state.force_ask_reasons.append(
       "git push mutates remote repository state and requires explicit per-turn user approval."
     )
@@ -332,12 +339,20 @@ def _repo_state_for(state: _SimState, target_cwd: Path) -> tuple[Path | None, _R
 
 
 def _resolve_git_executable() -> str | None:
+  try:
+    cwd: Path | None = _safe_resolve(Path.cwd())
+  except _PATH_IO_ERRORS:
+    cwd = None
   for entry in os.environ.get("PATH", "").split(os.pathsep):
     cleaned = entry.strip('"') if os.name == "nt" else entry
-    if cleaned and Path(cleaned).is_absolute():
-      found = shutil.which(str(Path(cleaned) / "git"))
-      if found is not None:
-        return found
+    if not cleaned:
+      continue
+    dir_path = Path(cleaned)
+    if not dir_path.is_absolute() or (cwd is not None and _safe_resolve(dir_path) == cwd):
+      continue
+    found = shutil.which(str(dir_path / "git"))
+    if found is not None:
+      return found
   return None
 
 
@@ -363,7 +378,7 @@ def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
       errors="replace",
       timeout=GIT_STATUS_TIMEOUT_SECONDS,
     )
-  except (*_SUBPROCESS_ERRORS, ValueError):
+  except _GIT_STATUS_ERRORS:
     return None
   if res.returncode != 0:
     return None
@@ -371,7 +386,7 @@ def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
 
 
 def _evaluate_gh_statement(state: _SimState, args: Sequence[str]) -> None:
-  if any(tok in HELP_FLAGS for tok in args):
+  if any(tok in GH_SAFE_FLAGS for tok in args):
     return
   positionals: list[str] = []
   idx = 0
@@ -384,14 +399,15 @@ def _evaluate_gh_statement(state: _SimState, args: Sequence[str]) -> None:
     else:
       positionals.append(tok.lower())
       idx += 1
-  if not positionals or positionals[0] not in GH_READONLY_VERBS:
+  if not positionals:
     return
   noun = positionals[0]
   verb = positionals[1] if len(positionals) >= MIN_GH_POSITIONALS else ""
-  if not verb or verb not in GH_READONLY_VERBS[noun]:
+  allowed_verbs = GH_READONLY_VERBS.get(noun)
+  if allowed_verbs is None or not verb or verb not in allowed_verbs:
     label = f"gh {noun} {verb}".strip()
     state.force_ask_reasons.append(
-      f"{label} mutates remote GitHub {noun} state and requires explicit per-turn user approval."
+      f"{label} may mutate remote GitHub state and requires explicit per-turn user approval."
     )
 
 
@@ -573,7 +589,7 @@ def _resolve_git_dir(candidate: Path, dot_git: Path) -> Path | None:
     if not dot_git.is_file():
       return None
     pointer = dot_git.read_text(encoding="utf-8", errors="replace").strip()
-  except OSError, ValueError:
+  except _PATH_IO_ERRORS:
     return None
   if not pointer.startswith("gitdir:"):
     return None
@@ -583,14 +599,14 @@ def _resolve_git_dir(candidate: Path, dot_git: Path) -> Path | None:
 def _safe_resolve(path: Path) -> Path:
   try:
     return path.resolve()
-  except OSError, ValueError:
+  except _PATH_IO_ERRORS:
     return path
 
 
 def _safe_exists(path: Path) -> bool:
   try:
     return path.exists()
-  except OSError, ValueError:
+  except _PATH_IO_ERRORS:
     return False
 
 

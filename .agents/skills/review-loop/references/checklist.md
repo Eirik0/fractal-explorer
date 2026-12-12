@@ -116,7 +116,7 @@ deterministically.
 6. **Acyclic strata (`S0 -> S1 -> S2`), triangular DSMs, & `unsafe`/FFI isolation:** Verify zero
    dependency cycles across strata, Cargo workspace crates (`fractal_core` <- `fractal_engine` <-
    `fractal_state` <- `fractal_server`), `tsc -b` packages, and TS modules (`import/no-cycle`) with
-   no new intra-crate Rust `mod` cycles; zero `S1` imports from `S0`/`S2` (and `tools/repo-lint`
+   no new intra-crate Rust `mod` cycles; zero `S1` imports from `S0`/`S2` (and `tools/repo_lint`
    excluded from root `[workspace] members`); `#![forbid(unsafe_code)]` on all non-dispatch
    crates/modules with audited `#[expect(unsafe_code)]` and bulleted `// SAFETY:` proofs confined
    strictly to `fractals/simd.rs` runtime dispatch (and planned Wasm FFI, with zero panics unwinding
@@ -148,11 +148,9 @@ deterministically.
    (without demanding Hungarian `_px`/`_rad`/`_ulp` suffix tables or TS `number & { brand }`
    wrappers), prefer drop-safe lifecycle field order
    (`Config -> Handles -> Mutable State -> Caches`, never disturbing explicit/implicit `Drop` order
-   or `#[repr(C)]`/SIMD layouts; all TS class `PropertyDefinition`s above `constructor()` in
-   `readonly`-first order with `readonly` data and optional `#private` `readonly` `rAF` callbacks
-   before mutable data), and keep `pub`/`export` functions & methods above private ones (`pub` >
-   `pub(crate)`/`pub(super)` > `private` across both free functions and `impl` methods in Rust) with
-   same-visibility-tier, same-receiver per-block `caller` above `callee` (co-locating
+   or `#[repr(C)]`/SIMD layouts), and keep `pub`/`export` functions & methods above private ones
+   (`pub` > `pub(crate)`/`pub(super)` > `private` across both free functions and `impl` methods in
+   Rust) with same-visibility-tier, same-receiver per-block `caller` above `callee` (co-locating
    `struct + impl` groups and respecting `macro_rules!`, companion views, callback value references,
    bottom `#[cfg(test)]` Rust `impl` helpers, function-boundary-stopped JS/TS TDZ, Python
    import/definition-time helpers, and bottom `if __name__ == "__main__":`) without demanding
@@ -166,8 +164,8 @@ deterministically.
      zero `mod.rs`.
    - TypeScript: explicit `.ts` relative imports, pure `assert(...)` arguments, `undefined` over
      `null`, explicit `public`/`private` + `: void` / return types, word-cased `PascalCase` without
-     uppercase acronyms, direct returns from exhaustive `switch` branches, `AbortController`
-     (`{ signal }`) teardown on re-mountable/reconnecting listeners, and
+     uppercase acronyms, direct returns from exhaustive `switch` branches, clean listener teardown
+     on re-mountable/reconnecting components (no leaked duplicate handlers), and
      `const message: WorkerMessage = ...` before `postMessage`.
    - Python: Python 3.15+ (`pyproject.toml` + `uv.lock`, single-run `basedpyright`
      `pythonPlatform = "All"`, `strict`, and `reportAny = "error"`), declarative JSON/TOML boundary
@@ -258,10 +256,8 @@ deterministically.
 4. **Accessibility, stacking tokens, interaction polish, & HiDPI:** Verify theme-reactive
    `:focus-visible` outlines, `aria-label` on icon-only and color-swatch buttons, `type="button"` on
    non-submit buttons, keyboard shortcut guards when inputs/selects are focused, logarithmic vs.
-   linear slider feel, `var(--color-*)` theme contrast, `--z-*` stacking-context tokens
-   (`isolation: isolate`), `prefers-reduced-motion` / `prefers-reduced-transparency` /
-   `forced-colors` fallbacks on new translucent/animated chrome, and HiDPI / CSS-pixel coordinate
-   accuracy.
+   linear slider feel, `var(--color-*)` theme contrast, `prefers-reduced-motion` fallbacks on
+   animated chrome, and HiDPI / CSS-pixel coordinate accuracy.
 
 ## Lens [ci-build-tooling] — CI, Build, & Python Tooling
 
@@ -292,7 +288,9 @@ deterministically.
 2. **Custom `html-validate` invariants:** Verify deterministic ASCII comparisons (`<` / `>` instead
    of `localeCompare`), prefixed `strict-html/*` registration, and paired valid/invalid unit tests.
 3. **Agentic setup, specimen isolation, & anti-reward-hacking:** Verify `AGENTS.md` stays LF-only
-   below `15,000` bytes without duplicating progressive skills, `.agents/skills/` and
-   `.agents/hooks.json` paths/commands/test targets stay synchronized with `justfile` and
-   `.github/ci.toml` with no dead links, negative linter specimens stay inside inline strings or
-   `.txtar` archives, and zero new naked suppressions enter the repository.
+   below `15,000` bytes (`repo_lint.toml` `[general]`) without duplicating progressive skills or
+   `docs/style/01..05_*.md`, `.agents/skills/` and `.agents/hooks.json` paths/commands/test targets
+   stay synchronized with `justfile`, `.github/ci.toml`, and `repo_lint.toml` with no dead links or
+   broken `doc-ref:` proof anchors, negative linter specimens stay inside inline strings or `.txtar`
+   archives, `repo_lint_baseline.json` waivers only shrink (never grow on `S1` changes), and zero
+   new naked suppressions enter the repository.

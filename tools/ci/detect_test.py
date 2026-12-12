@@ -1,12 +1,20 @@
-"""Unit tests for tools.ci.detect."""
+"""Unit tests for tools.ci.detect and PR change-routing coverage."""
 
 import io
+import os
+import shlex
 import subprocess
 from pathlib import Path
+from typing import cast
 
 import pytest
 
-from tools.ci import config, detect, git_cli
+from tools.ci import config, decoders, detect, git_cli
+
+
+IGNORED_SCAN_DIRS = frozenset(
+  {".git", ".hypothesis", ".pytest_cache", ".venv", "node_modules", "target"}
+)
 
 
 def test_change_detection_modes_and_git_diff_invocation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -24,13 +32,15 @@ def test_change_detection_modes_and_git_diff_invocation(monkeypatch: pytest.Monk
   assert scheduled == {
     "check-spelling",
     "check-format-rust",
+    "check-s0",
+    "check-thresholds",
     "check-lint-rust",
     "check-tests-rust",
     "check-deep",
     "build-release",
   }
   summary = detect.render_detection_summary(rust_only_plan)
-  assert "**6 / 22**" in summary
+  assert "**8 / 24**" in summary
   assert "`crates/fractal_server/src/main.rs`" in summary
 
   lock_plan = detect.evaluate_changes(live_cfg, "pull_request", ("Cargo.lock",))
@@ -71,3 +81,177 @@ def test_detect_cli_outputs_and_exit_codes(tmp_path: Path, monkeypatch: pytest.M
   fail_err = io.StringIO()
   assert detect.run_cli([], err_stream=fail_err) == 1
   assert "Invalid GITHUB_BASE_REF" in fail_err.getvalue()
+
+
+def _discover_repo_tsconfigs(repo_root: Path) -> list[str]:
+  found: list[str] = []
+  for current_root, dirnames, filenames in os.walk(repo_root):
+    dirnames[:] = sorted(name for name in dirnames if name not in IGNORED_SCAN_DIRS)
+    found.extend(
+      (Path(current_root) / filename).relative_to(repo_root).as_posix()
+      for filename in sorted(filenames)
+      if filename.startswith("tsconfig") and filename.endswith(".json")
+    )
+  return sorted(found)
+
+
+def _expand_tsconfig_references(repo_root: Path, seeds: list[str]) -> set[str]:
+  visited: set[str] = set()
+  stack = list(seeds)
+  while stack:
+    rel = stack.pop()
+    if rel in visited:
+      continue
+    visited.add(rel)
+    cfg_path = repo_root / rel
+    data = decoders.load_jsonc_object(cfg_path.read_text(encoding="utf-8"))
+    for ref in cast("list[dict[str, str]]", data.get("references", [])):
+      target = (cfg_path.parent / ref["path"]).resolve()
+      if target.is_dir():
+        target /= "tsconfig.json"
+      stack.append(target.relative_to(repo_root).as_posix())
+  return visited
+
+
+def _collect_hook_python_scripts(node: object) -> list[str]:
+  if isinstance(node, dict):
+    mapping = cast("dict[str, object]", node)
+    cmd = mapping.get("command")
+    scripts = (
+      [tok for tok in shlex.split(cmd) if tok.endswith(".py")] if isinstance(cmd, str) else []
+    )
+    for val in mapping.values():
+      scripts.extend(_collect_hook_python_scripts(val))
+    return scripts
+  if isinstance(node, list):
+    out: list[str] = []
+    for item in cast("list[object]", node):
+      out.extend(_collect_hook_python_scripts(item))
+    return out
+  return []
+
+
+def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() -> None:
+  live_cfg = config.load_config()
+  cargo_raw = decoders.load_toml_object(
+    (config.REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+  )
+  workspace_table = cast("dict[str, object]", cargo_raw["workspace"])
+  assert workspace_table.get("exclude") == ["tools/repo_lint"]
+  members = cast("list[str]", workspace_table["members"])
+  assert members
+
+  s0_jobs = {
+    item.job.id
+    for item in detect.evaluate_changes(
+      live_cfg, "pull_request", ("tools/repo_lint/Cargo.toml",)
+    ).decisions
+    if item.run
+  }
+  assert {
+    "check-format-rust",
+    "check-s0",
+    "check-thresholds",
+    "check-lint-rust",
+    "check-tests-python",
+    "check-deny",
+  } <= s0_jobs
+
+  for member in members:
+    manifest_jobs = {
+      item.job.id
+      for item in detect.evaluate_changes(
+        live_cfg, "pull_request", (f"{member}/Cargo.toml",)
+      ).decisions
+      if item.run
+    }
+    assert {
+      "check-format-rust",
+      "check-lint-rust",
+      "check-tests-python",
+      "check-tests-rust",
+      "check-deep",
+      "check-deny",
+      "build-release",
+    } <= manifest_jobs
+
+    src_rel = (
+      f"{member}/src/lib.rs"
+      if (config.REPO_ROOT / member / "src" / "lib.rs").is_file()
+      else f"{member}/src/main.rs"
+    )
+    src_jobs = {
+      item.job.id
+      for item in detect.evaluate_changes(live_cfg, "pull_request", (src_rel,)).decisions
+      if item.run
+    }
+    assert {
+      "check-format-rust",
+      "check-lint-rust",
+      "check-tests-rust",
+      "check-deep",
+      "build-release",
+    } <= src_jobs
+
+  raw_just = subprocess.check_output(
+    ["just", "--justfile", str(config.REPO_ROOT / "justfile"), "--dump", "--dump-format", "json"],
+    text=True,
+    encoding="utf-8",
+  )
+  just_recipes = cast(
+    "dict[str, dict[str, object]]", decoders.load_json_object(raw_just)["recipes"]
+  )
+  ts_body = cast("list[list[object]]", just_recipes["check-types-ts"]["body"])[0]
+  tsc_seeds = [
+    tok for tok in shlex.split("".join(str(p) for p in ts_body)) if tok.endswith(".json")
+  ]
+  covered_tsconfigs = _expand_tsconfig_references(config.REPO_ROOT, tsc_seeds)
+  for rel_cfg in _discover_repo_tsconfigs(config.REPO_ROOT):
+    ts_jobs = {
+      item.job.id
+      for item in detect.evaluate_changes(live_cfg, "pull_request", (rel_cfg,)).decisions
+      if item.run
+    }
+    assert {"check-types-ts", "check-lint-ts", "check-tests-python"} <= ts_jobs
+    if rel_cfg != "tsconfig.base.json":
+      assert rel_cfg in covered_tsconfigs
+
+  pyproject = decoders.load_toml_object(
+    (config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+  )
+  pytest_opts = cast("dict[str, object]", cast("dict[str, object]", pyproject["tool"])["pytest"])[
+    "ini_options"
+  ]
+  testpaths = [
+    Path(entry) for entry in cast("list[str]", cast("dict[str, object]", pytest_opts)["testpaths"])
+  ]
+  for scan_dir in ("tools", ".agents"):
+    assert not list((config.REPO_ROOT / scan_dir).rglob("test_*.py"))
+    for test_file in sorted((config.REPO_ROOT / scan_dir).rglob("*_test.py")):
+      rel_test = test_file.relative_to(config.REPO_ROOT)
+      assert any(rel_test.is_relative_to(root) for root in testpaths)
+
+  hooks_path = config.REPO_ROOT / ".agents" / "hooks.json"
+  py_scripts = _collect_hook_python_scripts(
+    decoders.load_json_object(hooks_path.read_text(encoding="utf-8"))
+  )
+  assert py_scripts
+  for rel_script in py_scripts:
+    assert (hooks_path.parent / rel_script).is_file()
+
+
+def test_hooks_json_and_ruff_toml_enforce_uniform_py315_target() -> None:
+  live_cfg = config.load_config()
+  for trigger_file in (".agents/hooks.json", ".ruff.toml"):
+    scheduled = {
+      item.job.id
+      for item in detect.evaluate_changes(live_cfg, "pull_request", (trigger_file,)).decisions
+      if item.run
+    }
+    assert "check-tests-python" in scheduled
+
+  ruff_cfg = decoders.load_toml_object(
+    (config.REPO_ROOT / ".ruff.toml").read_text(encoding="utf-8")
+  )
+  assert ruff_cfg.get("target-version") == "py315"
+  assert "per-file-target-version" not in ruff_cfg

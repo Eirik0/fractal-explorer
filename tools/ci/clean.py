@@ -25,7 +25,7 @@ CLEAN_ALL_REL_PATHS = (
   ".venv",
   "fractal-explorer-ui/node_modules",
   "node_modules",
-  "tools/repo-lint/target",
+  "tools/repo_lint/target",
 )
 USAGE = "Usage: python -m tools.ci.clean <build | all> [--repo-root <path>]"
 VENV_STUB_PREFIX = "fe-venv-stub-"
@@ -73,7 +73,7 @@ def clean_all_artifacts(repo_root: Path = REPO_ROOT) -> list[Path]:
 
 
 def clean_build_artifacts(repo_root: Path = REPO_ROOT) -> list[Path]:
-  """Remove incremental *.tsbuildinfo files while preserving tools/repo-lint/target."""
+  """Remove incremental *.tsbuildinfo files while preserving tools/repo_lint/target."""
   removed: list[Path] = []
   for current_root, dirnames, filenames in os.walk(repo_root):
     dirnames[:] = sorted(name for name in dirnames if name not in SKIP_TSBUILDINFO_DIRS)

@@ -75,18 +75,18 @@ Split multi-step projects strictly along three valid seams:
 
 ### Upfront 5-Point Seam & Trajectory Gate (Multi-Commit / Cross-Boundary Work)
 
-Before asking upfront `ask_question` choices (following `.agents/skills/socratic-qa/SKILL.md`—`1`
-atomic question per call enforced by `ask_guard.py`, settling design forks `1..N-1` before
-`Review Cadence` `N/N`) or editing code on multi-commit or cross-boundary work, verify these five
-checks:
+Before asking upfront `ask_question` design choices (following
+`.agents/skills/socratic-qa/SKILL.md`—`1` atomic question per call enforced by `ask_guard.py`) or
+editing code on multi-commit or cross-boundary work, verify these five checks:
 
 1. **Single-stack PR size cap:** Propose splitting into stacked PRs whenever a plan spans `>= 30–35`
    touched files or mixes bulk codebase sweeps with new runtime logic.
 2. **Pure move / rename Commit 1:** Isolate `>= 5` file moves or renames into a dedicated
    `0`-behavior-delta Commit 1 (`just check`-green) before mutating moved modules.
 3. **Two-phase roadmap & workflow check:** Read both the active `Phase N` and the next `Phase N+1`
-   of `ROADMAP.md` (keeping runtime-agnostic orchestration out of host crates needed by `Phase N+1`)
-   and inspect all `.github/workflows/*.yaml` triggers when modifying CI or release pipelines.
+   of `ROADMAP.md` (plus active milestones in `STYLE_ROADMAP.md` while present, keeping
+   runtime-agnostic orchestration out of host crates needed by `Phase N+1`) and inspect all
+   `.github/workflows/*.yaml` triggers when modifying CI or release pipelines.
 4. **Preview external CLI generators:** Inspect or dry-run external generators
    (`gh release create --generate-notes`, templates, bundlers) before layering custom wrappers
    around them.
@@ -126,10 +126,9 @@ chain and give feedback first.
   later via `git push --force-with-lease` once asked to push) or **appending a separate follow-up
   commit**.
 - **Human `review_map` handoff briefing:** When stopping locally after `review-loop`, present a
-  concise architectural handoff summary from `"review_map"` (`reading_order`, `commit_seam_ledger`,
-  `parity_and_governance`, `architectural_notes`)—and on large branches (`>= 15` touched files or
-  `>= 3` commits), write a standalone `pr_<slug>_diff_walkthrough.md` artifact in
-  `<appDataDir>/brain/<conversation-id>/`.
+  concise architectural handoff summary in chat from `"review_map"` (`reading_order`,
+  `commit_seam_ledger`, `parity_and_governance`, `architectural_notes`); write a standalone
+  `pr_<slug>_diff_walkthrough.md` artifact only when explicitly requested by the user.
 
 ## 4. Pushing & Opening Pull Requests
 
@@ -138,18 +137,18 @@ chain and give feedback first.
 - **Updating an already-open PR (when asked to push):** Run `git push` (or
   `git push --force-with-lease` when commits were amended or rebased per user preference)—never open
   a duplicate PR.
-- **PR titles:** Write concise, user-facing release-note headlines describing the change itself
-  (keep roadmap or plan labels in the branch slug or PR body).
-- **PR description structure:** Write a high-signal Markdown description (avoiding file-by-file
-  narration of `git diff` or empty `just fix` boilerplate):
+- **Merge-commit model & PR titles:** Pull requests merge into `main` via **GitHub Merge Commits**
+  (preserving atomic per-commit history for `tools/ci/release.py` `[#PR]` release notes and
+  `.git-blame-ignore-revs`). Write concise, user-facing release-note PR titles describing the change
+  itself (keep roadmap or plan labels in the branch slug or PR body).
+- **PR description structure:** Write a high-signal Markdown description for the PR body (avoiding
+  file-by-file narration of `git diff`, and keeping `## Summary` / `## Verification` Markdown
+  headings in the PR description rather than inside Git commit bodies):
   - `## Summary`: 1–4 bullets stating **why** the change exists (problem/goal), key architectural or
     invariant choices, and any deliberate trade-offs.
   - `## Verification`: Concrete evidence (`just check`, `just check-deep`, specific new/updated unit
     or regression tests, `just check-embed` / release builds, or manual UI verification when
     relevant).
-  - On **single-commit** branches, include this body in the commit message (`<subject>\n\n<body>`)
-    so GitHub's native compare page also populates title and description automatically without URL
-    length limits.
 - **Opening a new PR (OS- and repo-agnostic):**
   1. Push the branch with upstream tracking first:
 

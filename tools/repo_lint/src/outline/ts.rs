@@ -1,0 +1,468 @@
+//! TypeScript function-boundary-stopped TDZ Public-First and same-tier Call-DAG Stepdown checks.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{
+  Class,
+  ClassElement,
+  Declaration,
+  Expression,
+  Function,
+  MethodDefinition,
+  MethodDefinitionKind,
+  ModuleDeclaration,
+  PropertyKey,
+  Statement,
+  TSAccessibility,
+};
+use oxc_ast_visit::{Visit, walk};
+use oxc_parser::Parser;
+use oxc_span::SourceType;
+
+use crate::config::{Diagnostic, line_number_at_offset};
+use crate::tarjan::condense_sccs;
+
+pub(super) fn check_ts_outline(rel: &str, source: &str, diags: &mut Vec<Diagnostic>) {
+  let allocator = Allocator::default();
+  let Ok(source_type) = SourceType::from_path(rel) else {
+    return;
+  };
+  let parsed = Parser::new(&allocator, source, source_type).parse();
+  check_ts_import_band(rel, source, &parsed.program.body, diags);
+  check_ts_module_stepdown(rel, source, &parsed.program.body, diags);
+  for stmt in &parsed.program.body {
+    if let Some(cls) = extract_class_from_stmt(stmt) {
+      check_ts_class_stepdown(rel, source, cls, diags);
+    }
+  }
+}
+
+struct TopLevelDef<'a, 'b> {
+  name: String,
+  is_public: bool,
+  line: usize,
+  func: Option<&'b Function<'a>>,
+}
+
+struct DefOrderEntry {
+  stmt_idx: usize,
+  name: String,
+  is_public: bool,
+  line: usize,
+}
+
+struct TsFnItem<'a, 'b> {
+  name: String,
+  is_public: bool,
+  line: usize,
+  func: &'b Function<'a>,
+}
+
+fn check_ts_import_band(
+  rel: &str,
+  source: &str,
+  stmts: &[Statement<'_>],
+  diags: &mut Vec<Diagnostic>,
+) {
+  let mut seen_non_import = false;
+  for stmt in stmts {
+    if let Some(ModuleDeclaration::ImportDeclaration(imp)) = stmt.as_module_declaration() {
+      if seen_non_import {
+        let line = line_number_at_offset(source, usize::try_from(imp.span.start).unwrap_or(0));
+        diags.push(Diagnostic::error(
+          rel,
+          line,
+          "ts-import-band",
+          "Import declarations must stay in the top module import band.",
+        ));
+      }
+    } else {
+      seen_non_import = true;
+    }
+  }
+}
+
+fn check_ts_module_stepdown(
+  rel: &str,
+  source: &str,
+  stmts: &[Statement<'_>],
+  diags: &mut Vec<Diagnostic>,
+) {
+  let mut defs: Vec<DefOrderEntry> = Vec::new();
+  let mut fn_items: Vec<TsFnItem<'_, '_>> = Vec::new();
+  let mut private_fn_map: BTreeMap<String, &Function<'_>> = BTreeMap::new();
+
+  for (idx, stmt) in stmts.iter().enumerate() {
+    for top in classify_top_level_defs(source, stmt) {
+      defs.push(DefOrderEntry {
+        stmt_idx: idx,
+        name: top.name.clone(),
+        is_public: top.is_public,
+        line: top.line,
+      });
+      if let Some(func) = top.func {
+        if !top.is_public {
+          private_fn_map.insert(top.name.clone(), func);
+        }
+        fn_items.push(TsFnItem { name: top.name, is_public: top.is_public, line: top.line, func });
+      }
+    }
+  }
+  if defs.is_empty() {
+    return;
+  }
+
+  let candidate_names: BTreeSet<String> = defs.iter().map(|d| d.name.clone()).collect();
+  let load_exempt = compute_tdz_exempt_privates(stmts, &defs, &candidate_names, &private_fn_map);
+  let mut first_call_time_priv: Option<(String, usize)> = None;
+  for def in &defs {
+    if !def.is_public {
+      if !load_exempt.contains(&def.name) && first_call_time_priv.is_none() {
+        first_call_time_priv = Some((def.name.clone(), def.line));
+      }
+    } else if let Some((priv_name, priv_line)) = &first_call_time_priv {
+      diags.push(Diagnostic::error(
+        rel,
+        def.line,
+        "ts-public-first",
+        format!(
+          "Exported item '{}' appears after call-time private helper '{priv_name}' (line {priv_line}).",
+          def.name
+        ),
+      ));
+    }
+  }
+
+  check_ts_fn_tiers(rel, &fn_items, false, diags);
+}
+
+fn compute_tdz_exempt_privates<'a>(
+  stmts: &[Statement<'a>],
+  defs: &[DefOrderEntry],
+  candidates: &BTreeSet<String>,
+  private_fns: &BTreeMap<String, &Function<'a>>,
+) -> BTreeSet<String> {
+  let Some(last_pub_idx) = defs.iter().filter(|d| d.is_public).map(|d| d.stmt_idx).max() else {
+    return BTreeSet::new();
+  };
+
+  let mut tdz = TdzCollector { candidates, refs: BTreeSet::new(), calls: BTreeSet::new() };
+  for (idx, stmt) in stmts.iter().enumerate() {
+    let is_callable_or_class = is_function_or_class_stmt(stmt);
+    if idx <= last_pub_idx || !is_callable_or_class {
+      collect_stmt_tdz(stmt, &mut tdz);
+    }
+  }
+
+  let mut exempt = tdz.refs;
+  let mut worklist: Vec<String> =
+    tdz.calls.into_iter().filter(|name| private_fns.contains_key(name)).collect();
+  let priv_names: BTreeSet<String> = private_fns.keys().cloned().collect();
+  while let Some(cur) = worklist.pop() {
+    exempt.insert(cur.clone());
+    if let Some(func) = private_fns.get(&cur) {
+      for callee in collect_ts_body_refs(func, &priv_names, false) {
+        if exempt.insert(callee.clone()) {
+          worklist.push(callee);
+        }
+      }
+    }
+  }
+  exempt
+}
+
+fn is_function_or_class_stmt(stmt: &Statement<'_>) -> bool {
+  let decl = if let Some(ModuleDeclaration::ExportDeclaration(exp)) = stmt.as_module_declaration() {
+    Some(&exp.declaration)
+  } else {
+    stmt.as_declaration()
+  };
+  matches!(decl, Some(Declaration::FunctionDeclaration(_) | Declaration::ClassDeclaration(_)))
+}
+
+fn classify_top_level_defs<'a, 'b>(
+  source: &str,
+  stmt: &'b Statement<'a>,
+) -> Vec<TopLevelDef<'a, 'b>> {
+  if let Some(mod_decl) = stmt.as_module_declaration() {
+    return match mod_decl {
+      ModuleDeclaration::ExportDeclaration(exp) => {
+        extract_decl_infos(source, &exp.declaration, true)
+      }
+      ModuleDeclaration::ExportDefaultDeclaration(def_exp) => {
+        let line = line_number_at_offset(source, usize::try_from(def_exp.span.start).unwrap_or(0));
+        let func = match &def_exp.declaration {
+          oxc_ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(f) => Some(f.as_ref()),
+          _ => None,
+        };
+        vec![TopLevelDef { name: "default".to_owned(), is_public: true, line, func }]
+      }
+      _ => Vec::new(),
+    };
+  }
+  if let Some(decl) = stmt.as_declaration() {
+    return extract_decl_infos(source, decl, false);
+  }
+  Vec::new()
+}
+
+fn extract_decl_infos<'a, 'b>(
+  source: &str,
+  decl: &'b Declaration<'a>,
+  is_exported: bool,
+) -> Vec<TopLevelDef<'a, 'b>> {
+  match decl {
+    Declaration::FunctionDeclaration(func) => func
+      .id
+      .as_ref()
+      .map(|id| {
+        let line = line_number_at_offset(source, usize::try_from(func.span.start).unwrap_or(0));
+        TopLevelDef { name: id.name.to_string(), is_public: is_exported, line, func: Some(func) }
+      })
+      .into_iter()
+      .collect(),
+    Declaration::ClassDeclaration(cls) => cls
+      .id
+      .as_ref()
+      .map(|id| {
+        let line = line_number_at_offset(source, usize::try_from(cls.span.start).unwrap_or(0));
+        TopLevelDef { name: id.name.to_string(), is_public: is_exported, line, func: None }
+      })
+      .into_iter()
+      .collect(),
+    Declaration::VariableDeclaration(var_decl) if is_exported => {
+      let line = line_number_at_offset(source, usize::try_from(var_decl.span.start).unwrap_or(0));
+      var_decl
+        .declarations
+        .iter()
+        .filter_map(|d| d.id.get_binding_identifier())
+        .map(|id| TopLevelDef { name: id.name.to_string(), is_public: true, line, func: None })
+        .collect()
+    }
+    _ => Vec::new(),
+  }
+}
+
+fn collect_stmt_tdz(stmt: &Statement<'_>, collector: &mut TdzCollector<'_>) {
+  if let Some(ModuleDeclaration::ExportDeclaration(exp)) = stmt.as_module_declaration() {
+    collect_decl_tdz(&exp.declaration, collector);
+  } else if let Some(decl) = stmt.as_declaration() {
+    collect_decl_tdz(decl, collector);
+  } else {
+    collector.visit_statement(stmt);
+  }
+}
+
+fn collect_decl_tdz(decl: &Declaration<'_>, collector: &mut TdzCollector<'_>) {
+  match decl {
+    Declaration::FunctionDeclaration(_)
+    | Declaration::TSInterfaceDeclaration(_)
+    | Declaration::TSTypeAliasDeclaration(_) => {}
+    Declaration::ClassDeclaration(cls) => {
+      for dec in &cls.decorators {
+        collector.visit_decorator(dec);
+      }
+      if let Some(heritage) = &cls.heritage {
+        collector.visit_class_heritage(heritage);
+      }
+    }
+    Declaration::VariableDeclaration(var_decl) => {
+      collector.visit_variable_declaration(var_decl);
+    }
+    _ => collector.visit_declaration(decl),
+  }
+}
+
+struct TdzCollector<'a> {
+  candidates: &'a BTreeSet<String>,
+  refs: BTreeSet<String>,
+  calls: BTreeSet<String>,
+}
+
+impl<'a> Visit<'a> for TdzCollector<'_> {
+  fn visit_function(&mut self, _it: &Function<'a>, _flags: oxc_syntax::scope::ScopeFlags) {}
+
+  fn visit_arrow_function_expression(&mut self, _it: &oxc_ast::ast::ArrowFunctionExpression<'a>) {}
+
+  fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
+    let name = it.name.as_str();
+    if self.candidates.contains(name) {
+      self.refs.insert(name.to_owned());
+    }
+  }
+
+  fn visit_call_expression(&mut self, it: &oxc_ast::ast::CallExpression<'a>) {
+    if let Expression::Identifier(id) = &it.callee
+      && self.candidates.contains(id.name.as_str())
+    {
+      self.calls.insert(id.name.to_string());
+    }
+    walk::walk_call_expression(self, it);
+  }
+}
+
+fn extract_class_from_stmt<'a, 'b>(stmt: &'b Statement<'a>) -> Option<&'b Class<'a>> {
+  if let Some(ModuleDeclaration::ExportDeclaration(exp)) = stmt.as_module_declaration()
+    && let Declaration::ClassDeclaration(cls) = &exp.declaration
+  {
+    return Some(cls);
+  }
+  if let Some(Declaration::ClassDeclaration(cls)) = stmt.as_declaration() {
+    return Some(cls);
+  }
+  None
+}
+
+fn check_ts_class_stepdown(rel: &str, source: &str, cls: &Class<'_>, diags: &mut Vec<Diagnostic>) {
+  let cls_name = cls.id.as_ref().map_or_else(|| "<anonymous>".to_owned(), |id| id.name.to_string());
+  let mut methods: Vec<TsFnItem<'_, '_>> = Vec::new();
+  let mut first_private: Option<(String, usize)> = None;
+
+  for elem in &cls.body.body {
+    if let ClassElement::MethodDefinition(method) = elem {
+      if method.kind == MethodDefinitionKind::Constructor {
+        continue;
+      }
+      let Some((name, is_public)) = classify_method_key_and_vis(method) else {
+        continue;
+      };
+      let line = line_number_at_offset(source, usize::try_from(method.span.start).unwrap_or(0));
+      if !is_public {
+        if first_private.is_none() {
+          first_private = Some((name.clone(), line));
+        }
+      } else if let Some((priv_name, priv_line)) = &first_private {
+        diags.push(Diagnostic::error(
+          rel,
+          line,
+          "ts-public-first",
+          format!(
+            "Public method '{cls_name}.{name}' appears after private method '{priv_name}' (line {priv_line})."
+          ),
+        ));
+      }
+      methods.push(TsFnItem { name, is_public, line, func: &method.value });
+    }
+  }
+  check_ts_fn_tiers(rel, &methods, true, diags);
+}
+
+fn classify_method_key_and_vis(method: &MethodDefinition<'_>) -> Option<(String, bool)> {
+  match &method.key {
+    PropertyKey::PrivateIdentifier(priv_id) => Some((format!("#{}", priv_id.name), false)),
+    PropertyKey::StaticIdentifier(id) => {
+      let is_priv =
+        matches!(method.accessibility, Some(TSAccessibility::Private | TSAccessibility::Protected));
+      Some((id.name.to_string(), !is_priv))
+    }
+    _ => None,
+  }
+}
+
+fn check_ts_fn_tiers(
+  rel: &str,
+  items: &[TsFnItem<'_, '_>],
+  same_receiver_only: bool,
+  diags: &mut Vec<Diagnostic>,
+) {
+  for tier_pub in [true, false] {
+    let group: Vec<&TsFnItem<'_, '_>> = items.iter().filter(|i| i.is_public == tier_pub).collect();
+    if group.len() < 2 {
+      continue;
+    }
+    check_ts_single_tier(rel, &group, same_receiver_only, diags);
+  }
+}
+
+fn check_ts_single_tier(
+  rel: &str,
+  group: &[&TsFnItem<'_, '_>],
+  same_receiver_only: bool,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let index_by_name: BTreeMap<String, usize> =
+    group.iter().enumerate().map(|(idx, item)| (item.name.clone(), idx)).collect();
+  let tier_names: BTreeSet<String> = index_by_name.keys().cloned().collect();
+  let mut edges = vec![BTreeSet::new(); group.len()];
+  for (caller_idx, item) in group.iter().enumerate() {
+    for callee in collect_ts_body_refs(item.func, &tier_names, same_receiver_only) {
+      if let Some(&callee_idx) = index_by_name.get(&callee)
+        && callee_idx != caller_idx
+      {
+        edges[caller_idx].insert(callee_idx);
+      }
+    }
+  }
+
+  let sccs = condense_sccs(group.len(), &edges);
+  for (from_idx, targets) in edges.iter().enumerate() {
+    for &to_idx in targets {
+      if sccs[from_idx] != sccs[to_idx] && from_idx > to_idx {
+        let source_fn = group[from_idx];
+        let target_fn = group[to_idx];
+        diags.push(Diagnostic::error(
+          rel,
+          source_fn.line,
+          "ts-call-stepdown",
+          format!(
+            "Caller '{}' (line {}) must precede same-tier helper '{}' (line {}).",
+            source_fn.name, source_fn.line, target_fn.name, target_fn.line
+          ),
+        ));
+      }
+    }
+  }
+}
+
+fn collect_ts_body_refs(
+  func: &Function<'_>,
+  tier_names: &BTreeSet<String>,
+  same_receiver_only: bool,
+) -> BTreeSet<String> {
+  let mut visitor = TsRefCollector { tier_names, same_receiver_only, found: BTreeSet::new() };
+  if let Some(body) = &func.body {
+    visitor.visit_function_body(body);
+  }
+  visitor.found
+}
+
+struct TsRefCollector<'a> {
+  tier_names: &'a BTreeSet<String>,
+  same_receiver_only: bool,
+  found: BTreeSet<String>,
+}
+
+impl<'a> Visit<'a> for TsRefCollector<'_> {
+  fn visit_class(&mut self, _it: &Class<'a>) {}
+
+  fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
+    if !self.same_receiver_only && self.tier_names.contains(it.name.as_str()) {
+      self.found.insert(it.name.to_string());
+    }
+  }
+
+  fn visit_static_member_expression(&mut self, it: &oxc_ast::ast::StaticMemberExpression<'a>) {
+    if self.same_receiver_only && matches!(it.object, Expression::ThisExpression(_)) {
+      let name = it.property.name.as_str();
+      if self.tier_names.contains(name) {
+        self.found.insert(name.to_owned());
+      }
+    }
+    walk::walk_static_member_expression(self, it);
+  }
+
+  fn visit_private_field_expression(&mut self, it: &oxc_ast::ast::PrivateFieldExpression<'a>) {
+    if self.same_receiver_only && matches!(it.object, Expression::ThisExpression(_)) {
+      let key = format!("#{}", it.field.name);
+      if self.tier_names.contains(&key) {
+        self.found.insert(key);
+      }
+    }
+    walk::walk_private_field_expression(self, it);
+  }
+}
+
+#[cfg(test)]
+#[path = "ts_test.rs"]
+mod tests;

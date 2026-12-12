@@ -441,7 +441,7 @@ def test_dropped_prefix_remaps_depends_on_and_satisfies_bilateral_ask_guard_cont
         "severity": "high",
         "file": "crates/fractal_core/src/b.rs",
         "title": "Child beta",
-        "question": "short?",
+        "question": "How should part 10 of the parser handle part 2 headers?",
         "invariant_or_reachability": "Beta",
         "why": "Child of raw index 2 (remapped to output 1)",
         "specimen": "pub fn beta(slice: &[u32])",
@@ -457,6 +457,9 @@ def test_dropped_prefix_remaps_depends_on_and_satisfies_bilateral_ask_guard_cont
   assert len(outcome.needs_decision) == 2
   assert outcome.needs_decision[0]["depends_on"] == []
   assert outcome.needs_decision[1]["depends_on"] == [1]
+  assert outcome.needs_decision[1]["question"] == (
+    "How should part 10 of the parser handle part 2 headers?"
+  )
 
   for dec in outcome.needs_decision:
     payload = [

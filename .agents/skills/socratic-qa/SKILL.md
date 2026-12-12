@@ -1,8 +1,8 @@
 ---
 name: socratic-qa
 description: >-
-  Adaptive multi-persona Socratic self-interrogation, concise pre-dialog reflections with symmetric
-  pros/cons, 1-subitem-at-a-time causal ask_question stepping, fresh-context read-only research
+  Adaptive multi-persona Socratic self-interrogation, proportional natural-prose pre-dialog
+  trade-offs, 1-subitem-at-a-time causal ask_question stepping, fresh-context read-only research
   pre-flights, and PreToolUse ask_guard.py enforcement. Use before calling ask_question on
   architectural, UX, scope, review-loop needs_decision, or workflow choices.
 ---
@@ -10,9 +10,9 @@ description: >-
 # Adaptive Socratic Self-Interrogation & Atomic `ask_question` Workflow
 
 This skill governs how architectural, UX, scope, and workflow questions are challenged and presented
-so the user always gets sharp multi-angle critical context, real pros and cons for every option, and
-an already-falsified recommendation **before** the `ask_question` dialog opens—and can decide one
-specific sub-item at a time on the first pass.
+so the user always gets sharp multi-angle critical context, honest trade-offs scaled to the stakes,
+and an already-falsified recommendation **before** the `ask_question` dialog opens—and can decide
+one specific sub-item at a time on the first pass.
 
 ## 1. Fewer, Highly Specific Questions (`1` Sub-Item per Dialog)
 
@@ -58,27 +58,29 @@ problem**—and **flip `(Recommended)`** whenever an alternative wins:
 5. **Readability, UX, & Anti-Ceremony:** _Which design leaves the codebase and workflow easiest to
    read, use, and maintain without Rube-Goldberg paperwork?_
 
-## 3. Adaptive Pre-Dialog Reflection & Reliable Dialog Trigger
+## 3. Proportional Pre-Dialog Trade-Offs & Reliable Dialog Trigger
 
-Before every `ask_question` dialog, present a concise, adaptive Socratic reflection in **top-level
-chat Markdown** (`~8–16` lines on design/architecture; `~4–6` lines on simple operational forks):
+Before every `ask_question` dialog, present concise, natural trade-off context in **top-level chat
+Markdown** scaled to the decision's complexity:
 
-1. **Targeted Socratic Critique & Context:** Frame the concrete seam/problem (including a short
-   `2–5` line code or layout snippet only when seeing code clarifies the fork) through the 2–3
-   critical lenses above that genuinely challenge it, distinguishing provable mechanical facts from
-   scope or ergonomic taste.
-2. **Symmetric Pros & Cons for Every Approach:** Name each candidate approach by its architectural
-   concept and state real, substantive **Pros** and **Cons** for **every** approach (never omit
-   downsides on secondary options, and never list trivial line-count differences as cons).
-3. **Reliable `ask_question` Emission (Zero Fake Markdown Radio Menus & `schedule` Wakeup Bridge):**
+1. **Scale Format to the Stakes (No Boilerplate `Pros`/`Cons` Matrices):**
+   - **Operational, seam, or workflow forks:** Write `2–4` plain sentences framing the core tension,
+     distinguishing provable mechanical facts from preference, and stating honestly what the
+     recommended path sacrifices vs. when the alternative(s) win—without repeating mirror-image
+     `Pros` and `Cons` sub-bullets across every option.
+   - **Multi-axis architectural or UX design forks:** Include a short `2–5` line code/layout
+     specimen when seeing concrete syntax clarifies the fork, and use whichever structure reads
+     cleanest (natural prose, concise bullets, or a compact comparison table) to surface substantive
+     upsides and sacrifices without trivial `10–40` LoC line-count filler.
+2. **Reliable `ask_question` Emission (Zero Fake Markdown Radio Menus & `schedule` Wakeup Bridge):**
    Never format the prose as a duplicate `- **Option A (Recommended):** ... / - **Option B:** ...`
    multiple-choice menu or end with conversational turn-closers (`"Reply ..."`, `"Let me know..."`),
-   and never bury the reflection inside an artifact file where tool-call accordions collapse it. On
+   and never bury the context inside an artifact file where tool-call accordions collapse it. On
    models where emitting visible chat prose terminates decoding before `tool_calls` (such as Gemini
    4 Carbon), first arm a one-shot
-   `schedule(DurationSeconds=2, Prompt="Invoke ask_question now with zero chat text.")` with zero
-   prose, then emit the top-level Markdown reflection ending with
-   `"Opening the decision dialog now..."`, and on the automatic `2 s` timer wakeup invoke
+   `schedule(DurationSeconds=3, Prompt="Invoke ask_question now with zero chat text.")` with zero
+   prose, then emit the top-level Markdown context ending with
+   `"Opening the decision dialog now..."`, and on the automatic `3 s` timer wakeup invoke
    `ask_question` immediately with **zero accompanying chat text** and concise single-line options.
 
 ## 4. Monotonic Ledger & Downward-Stratum Compounding

@@ -1,12 +1,35 @@
-"""Unit and property tests for tools.ci.generator."""
+"""Unit and property tests for tools.ci.generator and justfile-to-CI command parity."""
 
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
+from typing import cast
 
 from hypothesis import given, strategies as st
 
-from tools.ci import config, generator
+from tools.ci import config, decoders, generator
+
+
+COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
+  "build-release": ("build-ui", "check-embed", "build-server-release"),
+}
+ALLOWED_JUST_BINARIES = frozenset({"cargo", "cargo-deny", "just", "node", "npm", "npx", "uv"})
+FORBIDDEN_SHELL_SNIPPETS = (
+  "&&",
+  "||",
+  ";",
+  "|",
+  ">",
+  "<",
+  "$(",
+  "`",
+  "target/release/",
+  "target\\release\\",
+)
+LOCKED_CARGO_SUBCOMMANDS = frozenset({"build", "clippy", "doc", "fetch", "install", "run", "test"})
+LOCKED_CARGO_COMPOUND_SUBCOMMANDS = frozenset({("miri", "test"), ("nextest", "run")})
 
 
 MINIMAL_TOML_HEADER = """
@@ -106,3 +129,139 @@ def test_format_scalar_quotes_yaml_plain_scalar_hazards(hazard: str) -> None:
   assert formatted.startswith('"')
   assert formatted.endswith('"')
   assert json.loads(formatted) == hazard
+
+
+def _dump_justfile(justfile_path: Path) -> dict[str, object]:
+  raw = subprocess.check_output(
+    ["just", "--justfile", str(justfile_path), "--dump", "--dump-format", "json"],
+    text=True,
+    encoding="utf-8",
+  )
+  return decoders.load_json_object(raw)
+
+
+def _extract_just_recipes(
+  dump: dict[str, object],
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]], dict[str, dict[str, str]]]:
+  raw_recipes = cast("dict[str, dict[str, object]]", dump["recipes"])
+  commands: dict[str, tuple[str, ...]] = {}
+  deps: dict[str, tuple[str, ...]] = {}
+  envs: dict[str, dict[str, str]] = {}
+  for name, entry in raw_recipes.items():
+    body = cast("list[list[object]]", entry["body"])
+    lines = [rendered for parts in body if (rendered := "".join(str(p) for p in parts).strip())]
+    commands[name] = tuple(lines)
+    raw_deps = cast("list[dict[str, object]]", entry["dependencies"])
+    deps[name] = tuple(str(dep["recipe"]) for dep in raw_deps)
+    raw_attrs = cast("list[object]", entry["attributes"])
+    recipe_env: dict[str, str] = {}
+    for attr in raw_attrs:
+      if isinstance(attr, dict) and "env" in attr:
+        pair = cast("list[str]", cast("dict[str, object]", attr)["env"])
+        recipe_env[pair[0]] = pair[1]
+    envs[name] = recipe_env
+  return commands, deps, envs
+
+
+def _non_comment_ignore_lines(path: Path) -> list[str]:
+  return [
+    line.strip()
+    for line in path.read_text(encoding="utf-8").splitlines()
+    if line.strip() and not line.strip().startswith("#")
+  ]
+
+
+def _is_nightly_pin(pin: str) -> bool:
+  if not pin.startswith("nightly-"):
+    return False
+  parts = pin.removeprefix("nightly-").split("-")
+  return [len(part) for part in parts] == [4, 2, 2] and all(
+    part.isascii() and part.isdigit() for part in parts
+  )
+
+
+def _is_cargo_locked_target_cmd(cmd: str) -> bool:
+  tokens = cmd.split()
+  if not tokens:
+    return False
+  if tokens[0] == "cargo-deny":
+    return "check" in tokens[1:]
+  if tokens[0] != "cargo":
+    return False
+  rest = tokens[2:] if len(tokens) > 1 and tokens[1].startswith("+") else tokens[1:]
+  return bool(rest) and (
+    rest[0] in LOCKED_CARGO_SUBCOMMANDS or tuple(rest[:2]) in LOCKED_CARGO_COMPOUND_SUBCOMMANDS
+  )
+
+
+def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
+  live_cfg = config.load_config()
+  assert generator.check_or_write_workflow(check_only=True) is None
+  assert not (config.REPO_ROOT / "Makefile").exists()
+  assert not (config.REPO_ROOT / "requirements-dev.txt").exists()
+  assert not (config.REPO_ROOT / "pyrightconfig.json").exists()
+  assert not (config.REPO_ROOT / ".agents" / "pyrightconfig.json").exists()
+
+  justfile_path = config.REPO_ROOT / "justfile"
+  justfile_text = justfile_path.read_text(encoding="utf-8")
+  assert '[windows]\nset shell := ["cmd.exe", "/d", "/c"]\n' in justfile_text
+  assert "install-node" not in justfile_text
+
+  dump = _dump_justfile(justfile_path)
+  if os.name == "nt":
+    settings = cast("dict[str, object]", dump["settings"])
+    assert settings["shell"] == {"command": "cmd.exe", "arguments": ["/d", "/c"]}
+
+  recipes, deps, recipe_envs = _extract_just_recipes(dump)
+  assert recipes["install"][0] == "npm ci"
+  assert deps["fix"] == ("fix-ci", "fix-lint", "fix-format")
+  check_deps = deps["check"]
+  assert check_deps.index("check-tests") < check_deps.index("check-deny")
+  assert check_deps.index("check-embed") < check_deps.index("check-deny")
+
+  for recipe_name, cmds in recipes.items():
+    for cmd in cmds:
+      assert cmd.split(" ", 1)[0] in ALLOWED_JUST_BINARIES, (
+        f"Non-binary command in '{recipe_name}': {cmd}"
+      )
+      for bad in FORBIDDEN_SHELL_SNIPPETS:
+        assert bad not in cmd, f"Forbidden shell construct '{bad}' in '{recipe_name}': {cmd}"
+      assert "'*" not in cmd, f"Single-quoted glob in '{recipe_name}': {cmd}"
+
+  ci_normalized = {
+    name: (tuple(cmd.replace(" --offline ", " ") for cmd in cmds) if name == "check-deny" else cmds)
+    for name, cmds in recipes.items()
+  }
+  for job in live_cfg.jobs:
+    targets = COMPOSITE_JOB_TARGETS.get(job.id, (job.id,))
+    expected_run = tuple(cmd for target in targets for cmd in ci_normalized[target])
+    assert job.run == expected_run, f"justfile command drift for CI job '{job.id}'"
+    merged_env = {k: v for target in targets for k, v in recipe_envs[target].items()}
+    assert job.env == merged_env, f"justfile [env(...)] drift for CI job '{job.id}'"
+
+
+def test_ignore_sync_and_nightly_pin_and_locked_flags() -> None:
+  assert _non_comment_ignore_lines(
+    config.REPO_ROOT / ".htmlvalidateignore"
+  ) == _non_comment_ignore_lines(config.REPO_ROOT / ".gitignore")
+
+  live_cfg = config.load_config()
+  ci_nightly = live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"]
+  assert _is_nightly_pin(ci_nightly)
+
+  vscode_settings = decoders.load_jsonc_object(
+    (config.REPO_ROOT / ".vscode" / "settings.json").read_text(encoding="utf-8")
+  )
+  assert vscode_settings["rust-analyzer.rustfmt.extraArgs"] == [f"+{ci_nightly}"]
+
+  recipes, _, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
+  assert recipes["check-format-rust"][0].startswith(f"cargo +{ci_nightly} fmt ")
+  locked_recipe_cmds = [
+    cmd for cmds in recipes.values() for cmd in cmds if _is_cargo_locked_target_cmd(cmd)
+  ]
+  assert all("--locked" in cmd for cmd in locked_recipe_cmds)
+
+  locked_ci_cmds = [
+    cmd for job in live_cfg.jobs for cmd in job.run if _is_cargo_locked_target_cmd(cmd)
+  ]
+  assert all("--locked" in cmd for cmd in locked_ci_cmds)

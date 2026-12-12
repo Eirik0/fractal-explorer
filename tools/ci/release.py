@@ -3,7 +3,6 @@
 import dataclasses
 import hashlib
 import os
-import re
 import subprocess
 import sys
 import tarfile
@@ -17,9 +16,8 @@ from tools.ci.config import REPO_ROOT
 from tools.ci.decoders import load_toml_object
 
 
-MANIFEST_VERSION_RE = re.compile(r"^(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$")
-RELEASE_TAG_RE = re.compile(r"^v(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$")
-MERGE_PR_RE = re.compile(r"^Merge pull request #(?P<number>\d+) from ")
+EXPECTED_SEMVER_PARTS = 3
+MERGE_PR_PREFIX = "Merge pull request #"
 MERGE_MIN_PARENTS = 2
 SHA256_CHUNK_SIZE = 65_536
 
@@ -48,6 +46,15 @@ def _git_output(repo_root: Path, *args: str) -> str:
   return result.stdout.strip()
 
 
+def _parse_exact_semver(raw: str) -> tuple[int, int, int] | None:
+  parts = raw.split(".")
+  if len(parts) != EXPECTED_SEMVER_PARTS or not all(
+    part.isascii() and part.isdigit() for part in parts
+  ):
+    return None
+  return int(parts[0]), int(parts[1]), int(parts[2])
+
+
 def read_manifest_base_version(repo_root: Path = REPO_ROOT) -> tuple[int, int]:
   """Read and validate the MAJOR.MINOR.0 workspace version from root Cargo.toml."""
   cargo_data = load_toml_object((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
@@ -55,11 +62,11 @@ def read_manifest_base_version(repo_root: Path = REPO_ROOT) -> tuple[int, int]:
   package = cast("dict[str, object]", workspace["package"])
   cargo_version = str(package["version"])
 
-  match = MANIFEST_VERSION_RE.match(cargo_version)
-  if match is None:
+  parsed = _parse_exact_semver(cargo_version)
+  if parsed is None:
     msg = f"Invalid manifest version '{cargo_version}'; expected MAJOR.MINOR.0"
     raise ValueError(msg)
-  major, minor, patch = int(match["major"]), int(match["minor"]), int(match["patch"])
+  major, minor, patch = parsed
   if patch != 0:
     msg = f"Manifest version '{cargo_version}' must keep PATCH == 0 (CI stamps PATCH automatically)"
     raise ValueError(msg)
@@ -71,9 +78,10 @@ def _find_latest_release_tag(repo_root: Path) -> tuple[str, tuple[int, int, int]
   parsed: list[tuple[tuple[int, int, int], str]] = []
   for line in raw_tags.splitlines():
     tag = line.strip()
-    match = RELEASE_TAG_RE.match(tag)
-    if match is not None:
-      parsed.append(((int(match["major"]), int(match["minor"]), int(match["patch"])), tag))
+    if tag.startswith("v"):
+      ver = _parse_exact_semver(tag[1:])
+      if ver is not None:
+        parsed.append((ver, tag))
   if not parsed:
     return None
   version_tuple, latest_tag = max(parsed, key=lambda item: item[0])
@@ -160,6 +168,13 @@ def _list_pr_commit_subjects(repo_root: Path, first_parent: str, second_parent: 
   return [line.strip() for line in raw.splitlines() if line.strip()]
 
 
+def _extract_merge_pr_number(subject: str) -> str | None:
+  if not subject.startswith(MERGE_PR_PREFIX):
+    return None
+  number, sep, _ = subject.removeprefix(MERGE_PR_PREFIX).partition(" from ")
+  return number if sep and number.isascii() and number.isdigit() else None
+
+
 def _format_commit_lines(
   *,
   parents: list[str],
@@ -168,11 +183,9 @@ def _format_commit_lines(
   repo_url: str,
   repo_root: Path,
 ) -> list[str]:
-  merge_match = MERGE_PR_RE.match(subject)
-  if merge_match is None:
+  pr_number = _extract_merge_pr_number(subject)
+  if pr_number is None:
     return [f"- {subject}"]
-
-  pr_number = merge_match["number"]
   body_title = next((line.strip() for line in body.splitlines() if line.strip()), "")
   title = body_title or subject
   lines = [f"- {title} ([#{pr_number}]({repo_url}/pull/{pr_number}))"]
