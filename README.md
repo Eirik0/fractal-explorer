@@ -32,13 +32,17 @@ occupied) to an `OffscreenCanvas` inside a Web Worker:
   (`0.9.152`) from `mise.toml` and `mise.lock` across Linux (`x64`/`arm64`), macOS (`arm64`), and
   Windows (`x64`), followed by `just install` to sync locked npm, `.venv` (`uv.lock`), `cargo-deny`,
   and Cargo crates:
-  - **Windows `PATH` note (`winget install jdx.mise`):** Append `%LOCALAPPDATA%\mise\shims` to your
-    Windows User `PATH` so non-interactive IDE tasks and agent shells resolve `mise`-managed tools
-    directly alongside interactive PowerShell `mise activate pwsh`.
+  - **Windows `PATH` note (`winget install jdx.mise`):** Prepend `%LOCALAPPDATA%\mise\shims` (and
+    the WinGet `mise` binary folder) **above** `%LOCALAPPDATA%\Microsoft\WindowsApps` in your
+    Windows User `PATH` so non-interactive IDE tasks, `PreToolUse` hooks, and agent shells resolve
+    `mise`-managed tools directly alongside interactive PowerShell `mise activate pwsh`.
 - **Rust (`rustup`):** Exact-pinned `1.100.1` (`clippy` + `wasm32-unknown-unknown`, auto-selected
   from `rust-toolchain.toml`) plus pinned nightly `rustfmt`
   (`rustup toolchain install nightly-2026-12-03 --component rustfmt`; add
   `--component miri,rust-src` for `just check-deep`).
+- **Git blame setup (optional):** Run `git config blame.ignoreRevsFile .git-blame-ignore-revs` so
+  local `git blame` and editor blame annotations skip repository-wide formatting sweeps (matching
+  GitHub's web UI).
 
 ## Quick Start
 

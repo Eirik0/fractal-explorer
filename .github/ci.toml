@@ -434,7 +434,7 @@ paths = [
 step_name = "⚗️ Run Rust unit and doc tests"
 run = [
   "cargo nextest run --locked --workspace",
-  "cargo test --doc --locked",
+  "cargo test --doc --locked --workspace",
 ]
 
 [[jobs]]

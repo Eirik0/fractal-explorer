@@ -44,7 +44,7 @@ build-server-dev:
 build-ui: check-types-ts
   npx vite build fractal-explorer-ui
 
-# Run fast inner-loop checks and unit tests (skipping rustdoc, Vite bundle, and embed-assets)
+# Run fast inner-loop CI sync, format, type, and unit-test checks (skipping linters, rustdoc, Vite, and embed-assets)
 check-fast: check-ci check-format check-types check-tests-linters check-tests-python check-tests-rust-unit check-tests-ui
 
 # Run full Tier-1 static verification, unit + doc tests, embedded UI check, and dependency audit
@@ -103,8 +103,8 @@ check-spelling:
 check-format-oxfmt:
   npx oxfmt . --check
 
-# Format files with oxfmt after regenerating ci.yaml
-fix-format-oxfmt: fix-ci
+# Format files with oxfmt
+fix-format-oxfmt:
   npx oxfmt . --write
 
 # Check Python formatting with ruff
@@ -210,7 +210,7 @@ check-tests-rust-unit:
 # Run Rust unit and doc tests
 check-tests-rust:
   cargo nextest run --locked --workspace
-  cargo test --doc --locked
+  cargo test --doc --locked --workspace
 
 # Run frontend UI unit tests
 check-tests-ui:

@@ -62,9 +62,9 @@ unidirectional UI state, and two-tier verification.
     `[workspace.lints.clippy]`.
   - Preserve full release LTO (`lto = true`, single code-generation unit), mark cross-crate hot-path
     helpers `#[inline]`, scope `check-embed` to `-p fractal_server`, check workspace intra-doc links
-    (`cargo doc --no-deps` under `-D warnings`), add an exhaustive `test_ci.py` crate/tsconfig
-    path-coverage check, and establish a **two-tier deterministic test harness**: **`make check`**
-    (`< 2.0 s` debug `cargo test`, unit/contract/bundle smoke) plus **`make check-deep`**
+    (`cargo doc --no-deps` under `-D warnings`), add an exhaustive `config_test.py` crate/tsconfig
+    path-coverage check, and establish a **two-tier deterministic test harness**: **`just check`**
+    (`< 2.0 s` debug `cargo nextest`, unit/contract/bundle smoke) plus **`just check-deep`**
     (`cargo miri test` on `unsafe` FFI/SIMD/atomic modules plus `--release` deep-zoom numerical
     oracles, parser fuzz corpora, and headless `wgpu` shader parity).
 
@@ -370,7 +370,7 @@ checkpoint orbit windows.
     close-approach `BigFloat` oracles in `just check` (sparse probes) and `just check-deep`
     (`128x128` grids)—capturing deep-zoom/BLA/rebasing invariants in a dedicated progressive
     `.agents/skills/deep-zoom-perturbation/SKILL.md` skill and `checklist.md` so `AGENTS.md` stays
-    `< 9,500` bytes.
+    `< 15,000` bytes.
 
 ---
 

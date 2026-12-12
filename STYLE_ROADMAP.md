@@ -635,16 +635,17 @@ and `.agents/skills/*` strictly in lockstep with live enforced changes on disk.
 
 ### Milestone SG-2 — Standalone `100`-Col PR (`SG-2a`), `docs/{style,proofs}`, & `tools/repo-lint` (`SG-2b`)
 
-- [ ] **`SG-2a` — Land standalone `100`-column formatting PR immediately ahead of `docs/` &
+- [x] **`SG-2a` — Land standalone `100`-column formatting PR immediately ahead of `docs/` &
       `tools/repo-lint`:**
   - Pre-split any oversized test functions and expand `> 100`-column TOML inline tables
     (`.clippy.toml` `[[disallowed-methods]]`, `.github/ci.toml` `[toolchains.*.with]`), update
     `.editorconfig`, `.rustfmt.toml` (`max_width` and `comment_width`), `.oxfmtrc.json`
     (`"printWidth": 100`, `"embeddedLanguageFormatting": "off"`), `.ruff.toml`, `.tombi.toml`
     (`toml-version = "v1.0.0"`, `line-width = 100`), and `.rumdl.toml` (`[MD013] line-length = 100`,
-    `tables = false`) to `100` columns (`2` spaces everywhere), land as a standalone single-commit
-    PR so its squash-merged SHA on `main` is pure formatting, and record that SHA in
-    `.git-blame-ignore-revs`—preventing `oxfmt`/`rustfmt` double-rewrapping across `SG-2b`.
+    `tables = false`) to `100` columns (`2` spaces everywhere), land as a standalone formatting PR
+    so its formatting commit SHA on `main` (`fd7283dfabb45aebd443c93b17400c0ea5e8c804`) is pure
+    formatting, and record that SHA in `.git-blame-ignore-revs`—preventing `oxfmt`/`rustfmt`
+    double-rewrapping across `SG-2b`.
 - [ ] **`SG-2b` — Author `docs/style/01..05_*.md` & `docs/proofs/math_01`, and implement
       `tools/repo-lint` & Python `ast`:**
   - Write the 5 plain-English `100`-column / `2`-space style guides (`01_architecture_and_strata.md`
