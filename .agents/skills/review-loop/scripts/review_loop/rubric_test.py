@@ -123,6 +123,12 @@ def test_dynamic_routing_activates_only_matching_domain_specialists() -> None:
     "ui-layout-css-a11y",
     "linters-agentic-meta",
   ]
+  assert select_active_lens_ids(["tools/repo_lint/src/main.rs", "repo_lint.toml"]) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "ci-build-tooling",
+    "linters-agentic-meta",
+  ]
   assert select_active_lens_ids(["README.md", ".cspell.json"]) == [
     "simplification-architecture",
     "idioms-tests-docs",

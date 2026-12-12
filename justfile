@@ -14,8 +14,9 @@ install:
   uv sync --locked
   cargo-deny fetch db
   cargo fetch --locked
+  cargo fetch --locked --manifest-path tools/repo_lint/Cargo.toml
 
-# Remove Rust, UI, and TypeScript build artifacts (preserving tools/repo-lint/target/)
+# Remove Rust, UI, and TypeScript build artifacts (preserving tools/repo_lint/target/)
 clean:
   cargo clean
   uv run --no-project --python 3.15 python -m tools.ci.clean build
@@ -44,11 +45,26 @@ build-server-dev:
 build-ui: check-types-ts
   npx vite build fractal-explorer-ui
 
-# Run fast inner-loop CI sync, format, type, and unit-test checks (skipping linters, rustdoc, Vite, and embed-assets)
-check-fast: check-ci check-format check-types check-tests-linters check-tests-python check-tests-rust-unit check-tests-ui
+# Run fast inner-loop S0, format, Python AST, type, and unit-test checks (skipping rustdoc, Vite, and embed-assets)
+check-fast: check-ci check-s0 check-format check-lint-python check-types check-tests-linters check-tests-python check-tests-rust-unit check-tests-ui
 
 # Run full Tier-1 static verification, unit + doc tests, embedded UI check, and dependency audit
-check: check-ci check-spelling check-format check-types check-lint check-tests check-embed check-deny
+check: check-ci check-spelling check-format check-s0 check-types check-lint check-tests check-embed check-deny
+
+# Compile, lint, self-test, and execute Stratum S0 repository verifier
+[env("CLIPPY_CONF_DIR", ".")]
+check-s0:
+  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
+  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
+
+# Reject threshold or baseline relaxations on changes touching Stratum S1
+check-thresholds:
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check-thresholds
+
+# Report non-blocking Git co-change, stem-count, surface-ratio, waiver, and UI bundle telemetry
+metrics:
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- metrics
 
 # Verify generated .github/workflows/ci.yaml matches .github/ci.toml
 check-ci:
@@ -60,9 +76,10 @@ check-deep:
   cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
   cargo test --locked --release -p fractal_engine --test deep_oracles --features deep-tests
 
-# Audit Rust dependency graph and advisories offline
+# Audit S1 and S0 Rust dependency graphs and advisories offline
 check-deny:
   cargo-deny --locked --offline check
+  cargo-deny --manifest-path tools/repo_lint/Cargo.toml --locked --offline check
 
 # Build production UI, run bundle smoke test, and verify Rust embed-assets
 check-embed: build-ui
@@ -115,13 +132,15 @@ check-format-python:
 fix-format-python:
   uv run --locked ruff format .
 
-# Check Rust formatting with nightly rustfmt
+# Check Rust formatting across S1 workspace and S0 repo_lint with nightly rustfmt
 check-format-rust:
   cargo +nightly-2026-12-03 fmt -- --check
+  cargo +nightly-2026-12-03 fmt --manifest-path tools/repo_lint/Cargo.toml -- --check
 
-# Format Rust files with nightly rustfmt
+# Format Rust files across S1 workspace and S0 repo_lint with nightly rustfmt
 fix-format-rust:
   cargo +nightly-2026-12-03 fmt
+  cargo +nightly-2026-12-03 fmt --manifest-path tools/repo_lint/Cargo.toml
 
 # Check TOML formatting with tombi
 check-format-toml:
@@ -160,31 +179,36 @@ check-lint-ts:
 fix-lint-ts:
   npx oxlint . --fix
 
-# Lint Markdown documents and verify AGENTS.md budget
+# Lint Markdown documents with rumdl
 check-lint-markdown:
   uv run --locked rumdl check . --deny-config-warnings
-  uv run --locked python -m tools.ci.agents_md
 
 # Auto-fix Markdown lint issues
 fix-lint-markdown:
   uv run --locked rumdl check . --fix --deny-config-warnings
 
-# Lint Python files with ruff
+# Lint Python files with ruff and S0 Python AST outline verifier
 check-lint-python:
   uv run --locked ruff check .
+  uv run --locked python -m tools.py_repo_lint
 
 # Auto-fix Python lint issues
 fix-lint-python:
   uv run --locked ruff check . --fix
 
-# Lint Rust workspace with clippy and verify rustdoc links
+# Lint all Rust packages with clippy and verify rustdoc links
+[env("CLIPPY_CONF_DIR", ".")]
 check-lint-rust:
   cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
   cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+  cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
 
 # Auto-fix Rust clippy lints
+[env("CLIPPY_CONF_DIR", ".")]
 fix-lint-rust:
   cargo clippy --locked --fix --workspace --all-targets --features fractal_engine/deep-tests --allow-dirty --allow-staged
+  cargo clippy --locked --fix --manifest-path tools/repo_lint/Cargo.toml --all-targets --allow-dirty --allow-staged
 
 # Lint TOML files with tombi
 check-lint-toml:

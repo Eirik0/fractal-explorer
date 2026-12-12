@@ -1,0 +1,318 @@
+//! Co-located `<stem>_test` sibling, single integration-test root, and `tsconfig` exclusion gates.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{ClassElement, Declaration, Expression, ModuleDeclaration, Statement};
+use oxc_parser::Parser as OxcParser;
+use oxc_span::SourceType;
+use syn::{ImplItem, Item};
+
+use crate::config::{
+  Diagnostic,
+  LintError,
+  RepoLintConfig,
+  glob_matches,
+  has_cfg_test_attrs,
+  has_ext,
+  item_is_cfg_test,
+  read_utf8,
+  strip_jsonc_comments,
+};
+use crate::hygiene::is_test_like_path;
+
+const PROD_UI_TSCONFIGS: &[&str] =
+  &["fractal-explorer-ui/tsconfig.json", "fractal-explorer-ui/tsconfig.worker.json"];
+
+pub(super) fn check_colocated_tests_and_it_roots(
+  repo_root: &Path,
+  cfg: &RepoLintConfig,
+  files: &[String],
+  file_set: &BTreeSet<&str>,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  for rel in files {
+    if rel.starts_with("crates/") && rel.contains("/tests/") && has_ext(rel, "rs") {
+      let after_tests = rel.split_once("/tests/").map_or("", |(_, tail)| tail);
+      if after_tests != "it/main.rs" && !after_tests.starts_with("it/") {
+        diags.push(Diagnostic::error(
+          rel,
+          1,
+          "single-it-root",
+          "Integration tests under `crates/*/tests/` must consolidate into `tests/it/main.rs`.",
+        ));
+      }
+      continue;
+    }
+
+    if is_unit_test_sibling_path(rel) {
+      if !cfg.topology.s2_smoke_tests.contains(rel)
+        && let Some(expected_prod) = expected_prod_path_for_test(rel)
+        && !file_set.contains(expected_prod.as_str())
+      {
+        diags.push(Diagnostic::error(
+          rel,
+          1,
+          "orphan-test",
+          format!("Test file '{rel}' has no matching source module '{expected_prod}'."),
+        ));
+      }
+      continue;
+    }
+
+    if is_test_like_path(rel) || cfg.topology.shell_entrypoints.contains(rel) {
+      continue;
+    }
+    if is_executable_prod_file(repo_root, rel)? && !has_covering_test(rel, file_set) {
+      diags.push(Diagnostic::error(
+        rel,
+        1,
+        "colocated-test",
+        format!("Executable module '{rel}' requires a co-located `<stem>_test` sibling."),
+      ));
+    }
+  }
+  Ok(())
+}
+
+pub(super) fn check_prod_tsconfig_test_exclusions(
+  repo_root: &Path,
+  file_set: &BTreeSet<&str>,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  for &rel in PROD_UI_TSCONFIGS {
+    if file_set.contains(rel) {
+      check_single_prod_tsconfig(repo_root, rel, file_set, diags)?;
+    }
+  }
+  Ok(())
+}
+
+fn is_unit_test_sibling_path(rel: &str) -> bool {
+  (rel.ends_with("_test.rs")
+    || rel.ends_with("_test.ts")
+    || rel.ends_with("_test.py")
+    || rel.ends_with(".test.ts"))
+    && !rel.contains("/tests/")
+}
+
+fn expected_prod_path_for_test(rel: &str) -> Option<String> {
+  for (suffix, ext) in
+    [("_test.rs", ".rs"), ("_test.ts", ".ts"), (".test.ts", ".ts"), ("_test.py", ".py")]
+  {
+    if let Some(stem) = rel.strip_suffix(suffix) {
+      return Some(format!("{stem}{ext}"));
+    }
+  }
+  None
+}
+
+fn has_covering_test(rel: &str, file_set: &BTreeSet<&str>) -> bool {
+  let Some((stem_path, ext)) = rel.rsplit_once('.') else {
+    return true;
+  };
+  let direct = format!("{stem_path}_test.{ext}");
+  if file_set.contains(direct.as_str()) {
+    return true;
+  }
+  if let Some((parent_dir, _)) = stem_path.rsplit_once('/') {
+    let parent_test = format!("{parent_dir}_test.{ext}");
+    if file_set.contains(parent_test.as_str()) {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_executable_prod_file(repo_root: &Path, rel: &str) -> Result<bool, LintError> {
+  if rel.ends_with(".config.ts")
+    || rel.ends_with(".d.ts")
+    || rel.ends_with("__init__.py")
+    || rel.ends_with("__main__.py")
+    || has_ext(rel, "py")
+  {
+    return Ok(false);
+  }
+  if has_ext(rel, "rs") {
+    let content = read_utf8(&repo_root.join(rel))?;
+    return Ok(rust_file_has_executable_code(&content));
+  }
+  if has_ext(rel, "ts") {
+    let content = read_utf8(&repo_root.join(rel))?;
+    return Ok(ts_file_has_executable_code(rel, &content));
+  }
+  Ok(false)
+}
+
+fn rust_file_has_executable_code(source: &str) -> bool {
+  let Ok(parsed) = syn::parse_file(source) else {
+    return false;
+  };
+  for item in &parsed.items {
+    if item_is_cfg_test(item) {
+      continue;
+    }
+    match item {
+      Item::Fn(_) | Item::Macro(_) => return true,
+      Item::Impl(imp)
+        if imp
+          .items
+          .iter()
+          .any(|ii| matches!(ii, ImplItem::Fn(m) if !has_cfg_test_attrs(&m.attrs))) =>
+      {
+        return true;
+      }
+      _ => {}
+    }
+  }
+  false
+}
+
+fn ts_file_has_executable_code(rel: &str, source: &str) -> bool {
+  let allocator = Allocator::default();
+  let Ok(source_type) = SourceType::from_path(rel) else {
+    return false;
+  };
+  let parsed = OxcParser::new(&allocator, source, source_type).parse();
+  parsed.program.body.iter().any(ts_stmt_is_executable)
+}
+
+fn ts_stmt_is_executable(stmt: &Statement<'_>) -> bool {
+  if let Some(mod_decl) = stmt.as_module_declaration() {
+    return match mod_decl {
+      ModuleDeclaration::ExportDeclaration(exp) => ts_decl_is_executable(&exp.declaration),
+      ModuleDeclaration::ExportDefaultDeclaration(_) => true,
+      _ => false,
+    };
+  }
+  if let Some(decl) = stmt.as_declaration() {
+    return ts_decl_is_executable(decl);
+  }
+  !matches!(stmt, Statement::EmptyStatement(_))
+}
+
+fn ts_decl_is_executable(decl: &Declaration<'_>) -> bool {
+  match decl {
+    Declaration::FunctionDeclaration(f) => f.body.is_some(),
+    Declaration::ClassDeclaration(c) => c
+      .body
+      .body
+      .iter()
+      .any(|el| matches!(el, ClassElement::MethodDefinition(m) if m.value.body.is_some())),
+    Declaration::VariableDeclaration(v) => v.declarations.iter().any(|d| {
+      d.init.as_ref().is_some_and(|init| {
+        matches!(
+          init,
+          Expression::ArrowFunctionExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ObjectExpression(_)
+            | Expression::CallExpression(_)
+            | Expression::NewExpression(_)
+        )
+      })
+    }),
+    _ => false,
+  }
+}
+
+fn check_single_prod_tsconfig(
+  repo_root: &Path,
+  rel: &str,
+  file_set: &BTreeSet<&str>,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let cleaned = strip_jsonc_comments(&read_utf8(&repo_root.join(rel))?);
+  let val: serde_json::Value = serde_json::from_str(&cleaned)
+    .map_err(|err| LintError::Parse { path: rel.to_owned(), message: err.to_string() })?;
+  let raw_includes = extract_json_string_array(&val, "include");
+  let includes: Vec<&str> = if raw_includes.is_empty() { vec!["**/*"] } else { raw_includes };
+  let excludes = extract_json_string_array(&val, "exclude");
+
+  if excludes.is_empty() {
+    diags.push(Diagnostic::error(
+      rel,
+      1,
+      "prod-test-exclusion",
+      format!("`{rel}` must declare a non-empty `exclude` array covering UI test files."),
+    ));
+    return Ok(());
+  }
+
+  let included_tests = collect_included_ui_tests(file_set, &includes);
+  let targets = if included_tests.is_empty() {
+    synthesize_tsconfig_test_probes(&includes)
+  } else {
+    included_tests
+  };
+
+  if let Some(leaked) =
+    targets.iter().find(|candidate| !matches_any_tsconfig_glob(&excludes, candidate))
+  {
+    diags.push(Diagnostic::error(
+      rel,
+      1,
+      "prod-test-exclusion",
+      format!("`{rel}` `exclude` does not exclude UI test module '{leaked}'."),
+    ));
+  }
+  Ok(())
+}
+
+fn extract_json_string_array<'a>(val: &'a serde_json::Value, key: &str) -> Vec<&'a str> {
+  val
+    .get(key)
+    .and_then(serde_json::Value::as_array)
+    .map_or_else(Vec::new, |arr| arr.iter().filter_map(serde_json::Value::as_str).collect())
+}
+
+fn collect_included_ui_tests(file_set: &BTreeSet<&str>, includes: &[&str]) -> Vec<String> {
+  let mut out = Vec::new();
+  for &path in file_set {
+    if let Some(local_rel) = path.strip_prefix("fractal-explorer-ui/")
+      && has_ext(path, "ts")
+      && is_test_like_path(path)
+      && matches_any_tsconfig_glob(includes, local_rel)
+    {
+      out.push(local_rel.to_owned());
+    }
+  }
+  out
+}
+
+fn synthesize_tsconfig_test_probes(includes: &[&str]) -> Vec<String> {
+  let mut probes = BTreeSet::new();
+  for &inc in includes {
+    let base = include_base_dir(inc);
+    let prefix = if base.is_empty() { "src".to_owned() } else { base };
+    for suffix in ["probe_test.ts", "probe.test.ts", "probe_test_support.ts"] {
+      let candidate = format!("{prefix}/{suffix}");
+      if matches_any_tsconfig_glob(includes, &candidate) {
+        probes.insert(candidate);
+      }
+    }
+  }
+  probes.into_iter().collect()
+}
+
+fn include_base_dir(pattern: &str) -> String {
+  let trimmed = pattern.trim_start_matches("./").trim_matches('/');
+  let fixed: Vec<&str> =
+    trimmed.split('/').take_while(|seg| !seg.contains('*') && !seg.contains('?')).collect();
+  fixed.join("/")
+}
+
+fn matches_any_tsconfig_glob(patterns: &[&str], local_rel: &str) -> bool {
+  patterns.iter().any(|pat| matches_tsconfig_glob(pat, local_rel))
+}
+
+fn matches_tsconfig_glob(pattern: &str, local_rel: &str) -> bool {
+  let clean = pattern.trim_start_matches("./").trim_end_matches('/');
+  if glob_matches(clean, local_rel) {
+    return true;
+  }
+  if !clean.contains('*') && !clean.contains('?') {
+    return glob_matches(&format!("{clean}/**"), local_rel);
+  }
+  false
+}

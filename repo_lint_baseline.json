@@ -1,0 +1,340 @@
+{
+  "entries": {
+    ".agents/skills/git-workflow/scripts/git_guard.py": ["py-call-stepdown"],
+    ".agents/skills/git-workflow/scripts/open_pr.py": ["py-call-stepdown", "py-public-first"],
+    ".agents/skills/review-loop/scripts/review_loop/arbiter.py": ["py-call-stepdown"],
+    ".agents/skills/review-loop/scripts/review_loop/deduplicate.py": [
+      "py-call-stepdown",
+      "py-public-first"
+    ],
+    ".agents/skills/review-loop/scripts/review_loop/git_diff.py": [
+      "py-call-stepdown",
+      "py-public-first"
+    ],
+    ".agents/skills/review-loop/scripts/review_loop/rubric.py": [
+      "py-call-stepdown",
+      "py-public-first"
+    ],
+    ".agents/skills/review-loop/scripts/review_loop/static_checks.py": ["py-public-first"],
+    ".agents/skills/socratic-qa/scripts/ask_guard.py": ["py-call-stepdown"],
+    "crates/fractal_core/src/cartesian_space.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_core/src/lib.rs": ["rust-use-prefix"],
+    "crates/fractal_core/src/palette.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_core/src/safe_image.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-public-first",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_core/src/task_control.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/fractals.rs": [
+      "colocated-test",
+      "rust-mod-cycle",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix",
+      "rust-use-prefix"
+    ],
+    "crates/fractal_engine/src/fractals/cycle_detector.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/fractals/scalar.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/fractals/simd.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/fractals/simd/avx2_fma.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-public-first"
+    ],
+    "crates/fractal_engine/src/fractals/simd/neon.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-public-first"
+    ],
+    "crates/fractal_engine/src/render.rs": ["rust-use-prefix"],
+    "crates/fractal_engine/src/render/config.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/render/coordinator.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-public-first",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/render/frame.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-public-first",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/render/pass.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-public-first",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/render/task.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix",
+      "rust-use-prefix"
+    ],
+    "crates/fractal_engine/src/render/task/bit_grid.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/render/task/context.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/render/task/flood_fill.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-public-first",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/render/task/grid.rs": ["colocated-test"],
+    "crates/fractal_engine/src/render/task/mariani_silver.rs": [
+      "colocated-test",
+      "rust-public-first"
+    ],
+    "crates/fractal_engine/src/render/task/sampler.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/render/task/scanline.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_engine/src/render/viewport.rs": ["colocated-test", "rust-public-first"],
+    "crates/fractal_engine/tests/deep_oracles.rs": ["rust-test-name-prefix", "single-it-root"],
+    "crates/fractal_server/src/main.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_server/src/render.rs": ["rust-use-prefix"],
+    "crates/fractal_server/src/render/handle.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_server/src/render/renderer.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_server/src/server.rs": ["rust-use-prefix"],
+    "crates/fractal_server/src/server/assets.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_server/src/server/auth.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-public-first",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_server/src/server/browser.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-public-first",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_server/src/server/cli.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_server/src/server/frame_encoder.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_server/src/server/idle.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_server/src/server/instance.rs": [
+      "colocated-test",
+      "rust-call-stepdown",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_server/src/thread_worker.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "crates/fractal_state/src/wire.rs": [
+      "colocated-test",
+      "rust-no-inline-tests",
+      "rust-test-name-prefix"
+    ],
+    "fractal-explorer-ui/bundle.smoke.test.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/api.test.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/assert.ts": ["colocated-test"],
+    "fractal-explorer-ui/src/fractal.types.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/keyboard.controller.test.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/keyboard.controller.ts": [
+      "colocated-test",
+      "filename-snake-case",
+      "ts-call-stepdown"
+    ],
+    "fractal-explorer-ui/src/message.types.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/mouse.controller.test.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/mouse.controller.ts": [
+      "colocated-test",
+      "filename-snake-case",
+      "ts-call-stepdown"
+    ],
+    "fractal-explorer-ui/src/settings/color.settings.test.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/settings/color.settings.ts": [
+      "colocated-test",
+      "filename-snake-case",
+      "ts-call-stepdown",
+      "ts-no-homogeneous-tuple",
+      "ts-public-first"
+    ],
+    "fractal-explorer-ui/src/settings/controller.ts": ["ts-public-first"],
+    "fractal-explorer-ui/src/settings/fractal.settings.ts": [
+      "filename-snake-case",
+      "ts-public-first"
+    ],
+    "fractal-explorer-ui/src/settings/general.settings.ts": [
+      "filename-snake-case",
+      "ts-public-first"
+    ],
+    "fractal-explorer-ui/src/settings/overlay.settings.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/settings/render.settings.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/settings/ui.utils.test.ts": ["banned-hub-stem", "filename-snake-case"],
+    "fractal-explorer-ui/src/settings/ui.utils.ts": [
+      "banned-hub-stem",
+      "colocated-test",
+      "filename-snake-case",
+      "ts-call-stepdown",
+      "ts-public-first"
+    ],
+    "fractal-explorer-ui/src/strategy.types.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/viewport.test.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/viewport.ts": [
+      "colocated-test",
+      "ts-no-homogeneous-tuple",
+      "ts-public-first"
+    ],
+    "fractal-explorer-ui/src/worker/client.worker.ts": ["filename-snake-case", "ts-call-stepdown"],
+    "fractal-explorer-ui/src/worker/frame.decoder.test.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/worker/frame.decoder.ts": [
+      "colocated-test",
+      "filename-snake-case",
+      "ts-public-first"
+    ],
+    "fractal-explorer-ui/src/worker/overlay.renderer.test.ts": ["filename-snake-case"],
+    "fractal-explorer-ui/src/worker/overlay.renderer.ts": [
+      "colocated-test",
+      "filename-snake-case",
+      "ts-public-first"
+    ],
+    "tools/ci/config.py": ["py-call-stepdown", "py-public-first"],
+    "tools/ci/detect.py": ["py-call-stepdown", "py-public-first"],
+    "tools/ci/gate.py": ["py-call-stepdown", "py-public-first"],
+    "tools/ci/generator.py": ["py-call-stepdown", "py-public-first"],
+    "tools/ci/release.py": ["py-call-stepdown", "py-public-first"],
+    "tools/launcher/ansi_enabler.py": ["py-call-stepdown"],
+    "tools/launcher/dev.py": ["py-call-stepdown"],
+    "tools/launcher/processes.py": ["py-public-first"],
+    "tools/launcher/server_launcher.py": ["py-call-stepdown", "py-public-first"],
+    "tools/linters/html-validate/attr-sorted.rule.test.ts": ["filename-snake-case"],
+    "tools/linters/html-validate/attr-sorted.rule.ts": [
+      "colocated-test",
+      "filename-snake-case",
+      "ts-public-first"
+    ],
+    "tools/linters/html-validate/index.ts": ["banned-barrel", "colocated-test"],
+    "tools/linters/html-validate/no-inline-script.rule.test.ts": ["filename-snake-case"],
+    "tools/linters/html-validate/no-inline-script.rule.ts": [
+      "colocated-test",
+      "filename-snake-case"
+    ],
+    "tools/linters/html-validate/require-main.rule.test.ts": ["filename-snake-case"],
+    "tools/linters/html-validate/require-main.rule.ts": ["colocated-test", "filename-snake-case"],
+    "tools/linters/html-validate/test.utils.ts": ["banned-hub-stem", "filename-snake-case"],
+    "tools/linters/oxlint/ast.types.ts": ["filename-snake-case"],
+    "tools/linters/oxlint/ast.utils.ts": [
+      "banned-hub-stem",
+      "colocated-test",
+      "filename-snake-case",
+      "ts-call-stepdown",
+      "ts-public-first"
+    ],
+    "tools/linters/oxlint/identifier-case.rule.test.ts": ["filename-snake-case"],
+    "tools/linters/oxlint/identifier-case.rule.ts": [
+      "colocated-test",
+      "filename-snake-case",
+      "ts-call-stepdown",
+      "ts-public-first"
+    ],
+    "tools/linters/oxlint/index.ts": ["banned-barrel", "colocated-test"],
+    "tools/linters/oxlint/mangling-underscore.rule.test.ts": ["filename-snake-case"],
+    "tools/linters/oxlint/mangling-underscore.rule.ts": [
+      "colocated-test",
+      "filename-snake-case",
+      "ts-call-stepdown",
+      "ts-public-first"
+    ],
+    "tools/linters/oxlint/no-inline-style-attribute.rule.test.ts": ["filename-snake-case"],
+    "tools/linters/oxlint/no-inline-style-attribute.rule.ts": [
+      "colocated-test",
+      "filename-snake-case",
+      "ts-call-stepdown",
+      "ts-public-first"
+    ],
+    "tools/linters/oxlint/no-side-effect-assert.rule.test.ts": ["filename-snake-case"],
+    "tools/linters/oxlint/no-side-effect-assert.rule.ts": [
+      "colocated-test",
+      "filename-snake-case",
+      "ts-call-stepdown",
+      "ts-public-first"
+    ],
+    "tools/linters/oxlint/test.utils.ts": ["banned-hub-stem", "filename-snake-case"]
+  }
+}

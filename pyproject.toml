@@ -47,6 +47,7 @@ norecursedirs = [
   "crates",
   "fractal-explorer-ui",
   "node_modules",
+  "repo_lint",
   "target",
 ]
 python_files = ["*_test.py"]
@@ -62,6 +63,7 @@ testpaths = [
   ".agents/skills/socratic-qa/scripts",
   "tools/ci",
   "tools/launcher",
+  "tools/py_repo_lint",
 ]
 
 [tool.uv]

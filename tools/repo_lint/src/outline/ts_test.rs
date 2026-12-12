@@ -1,0 +1,101 @@
+use std::collections::BTreeSet;
+
+use super::check_ts_outline;
+
+#[test]
+fn accepts_tdz_eager_helpers_visitor_objects_and_hash_private_stepdown() {
+  let valid = r#"
+import { type Foo } from "./foo.ts";
+
+interface LocalSpec {
+  readonly label: Foo;
+}
+
+function buildDefaultTable(): number {
+  return 42;
+}
+
+const EAGER_TABLE = buildDefaultTable();
+
+export const customRule = {
+  create(): Record<string, () => number> {
+    return {
+      Program(): number {
+        return callTimeHelper() + EAGER_TABLE;
+      },
+    };
+  },
+};
+
+export class Controller {
+  readonly #label: LocalSpec;
+
+  constructor(spec: LocalSpec) {
+    this.#label = spec;
+  }
+
+  public start(): number {
+    return this.#stepOne();
+  }
+
+  #stepOne(): number {
+    return this.#stepTwo() + String(this.#label.label).length;
+  }
+
+  #stepTwo(): number {
+    return callTimeHelper();
+  }
+}
+
+function callTimeHelper(): number {
+  return leafHelper();
+}
+
+function leafHelper(): number {
+  return 1;
+}
+"#;
+  let mut diags = Vec::new();
+  check_ts_outline("src/controller.ts", valid, &mut diags);
+  assert!(diags.is_empty(), "unexpected TS outline diagnostics: {diags:?}");
+}
+
+#[test]
+fn flags_late_imports_call_time_helper_above_export_and_inverted_stepdown() {
+  let bad = r#"
+function earlyHelper(): number {
+  return 1;
+}
+
+import { type Late } from "./late.ts";
+
+export function secondExport(x: Late): number {
+  return Number(Boolean(x)) + earlyHelper();
+}
+
+export function firstExport(x: Late): number {
+  return secondExport(x);
+}
+"#;
+  let mut diags = Vec::new();
+  check_ts_outline("src/bad.ts", bad, &mut diags);
+  let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
+  assert!(rules.contains("ts-import-band"));
+  assert!(rules.contains("ts-public-first"));
+  assert!(rules.contains("ts-call-stepdown"));
+
+  let bad_export_const_only = r"
+function earlyVisitorHelper(): number {
+  return 1;
+}
+
+export const standaloneRule = {
+  create(): Record<string, () => number> {
+    return { Program: () => earlyVisitorHelper() };
+  },
+};
+";
+  let mut const_diags = Vec::new();
+  check_ts_outline("src/rule.ts", bad_export_const_only, &mut const_diags);
+  assert!(const_diags.iter().any(|d| d.rule == "ts-public-first"));
+}

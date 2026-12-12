@@ -61,6 +61,7 @@ def resolve_executable(name: str, *, env: Mapping[str, str] | None = None) -> st
   if not name or name in {".", ".."} or Path(name).name != name:
     msg = f"Executable lookup requires a bare basename, got '{name}'"
     raise ValueError(msg)
+  cwd = Path.cwd().resolve()
   source_env = os.environ if env is None else env
   raw_path = source_env.get("PATH", "")
   for entry in raw_path.split(os.pathsep):
@@ -68,7 +69,7 @@ def resolve_executable(name: str, *, env: Mapping[str, str] | None = None) -> st
     if not cleaned:
       continue
     dir_path = Path(cleaned)
-    if not dir_path.is_absolute():
+    if not dir_path.is_absolute() or dir_path.resolve() == cwd:
       continue
     found = shutil.which(str(dir_path / name))
     if found is not None:

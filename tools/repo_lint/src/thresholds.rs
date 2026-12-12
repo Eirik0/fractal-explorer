@@ -1,0 +1,246 @@
+//! Anti-ratchet PR gate rejecting `S0` ceiling relaxations or new waivers when `S1` changes.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use crate::config::{
+  Diagnostic,
+  LintError,
+  RepoLintConfig,
+  Stratum,
+  ThresholdSpec,
+  classify_stratum,
+  normalize_rel_path,
+  parse_baseline_waiver_set,
+  read_utf8,
+  run_git_stdout,
+  strip_jsonc_comments,
+};
+
+pub(crate) fn check_thresholds(
+  repo_root: &Path,
+  cfg: &RepoLintConfig,
+  base_override: Option<&str>,
+) -> Result<Vec<Diagnostic>, LintError> {
+  let base_ref = resolve_threshold_base_ref(base_override)?;
+  let diff_range = format!("{base_ref}...HEAD");
+  let committed =
+    run_git_stdout(repo_root, &["diff", "--name-only", "--no-renames", "-z", &diff_range])?;
+  let worktree = run_git_stdout(repo_root, &["diff", "--name-only", "--no-renames", "-z", "HEAD"])?;
+  let untracked = run_git_stdout(repo_root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+  let changed: BTreeSet<String> = committed
+    .split('\0')
+    .chain(worktree.split('\0'))
+    .chain(untracked.split('\0'))
+    .filter(|seg| !seg.is_empty())
+    .map(normalize_rel_path)
+    .collect();
+
+  let touches_s1 =
+    changed.iter().any(|path| classify_stratum(&cfg.strata, path) == Some(Stratum::S1));
+  if !touches_s1 {
+    return Ok(Vec::new());
+  }
+
+  let mut diags = Vec::new();
+  for spec in &cfg.thresholds {
+    compare_threshold_spec(repo_root, &base_ref, spec, &mut diags)?;
+  }
+  compare_baseline_and_suppressions(repo_root, &base_ref, cfg, &mut diags)?;
+  Ok(diags)
+}
+
+fn resolve_threshold_base_ref(base_override: Option<&str>) -> Result<String, LintError> {
+  if let Some(explicit) = base_override {
+    validate_git_ref(explicit)?;
+    return Ok(explicit.to_owned());
+  }
+  if let Ok(gh_base) = std::env::var("GITHUB_BASE_REF") {
+    let trimmed = gh_base.trim();
+    if !trimmed.is_empty() {
+      validate_git_ref(trimmed)?;
+      return Ok(format!("origin/{trimmed}"));
+    }
+  }
+  Ok("origin/main".to_owned())
+}
+
+fn validate_git_ref(value: &str) -> Result<(), LintError> {
+  let valid = !value.is_empty()
+    && !value.starts_with('-')
+    && value
+      .chars()
+      .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '/' | '-' | '~' | '^'));
+  if !valid {
+    return Err(LintError::Config { message: format!("invalid git base reference '{value}'") });
+  }
+  Ok(())
+}
+
+fn compare_threshold_spec(
+  repo_root: &Path,
+  base_ref: &str,
+  spec: &ThresholdSpec,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let Ok(base_raw) = run_git_stdout(repo_root, &["show", &format!("{base_ref}:{}", spec.file)])
+  else {
+    return Ok(());
+  };
+  let cur_path = repo_root.join(&spec.file);
+  if !cur_path.is_file() {
+    diags.push(Diagnostic::error(
+      spec.file.clone(),
+      1,
+      "threshold-relaxation",
+      format!("PR touches Stratum S1 and deletes threshold config '{}'.", spec.file),
+    ));
+    return Ok(());
+  }
+  let cur_raw = read_utf8(&cur_path)?;
+  let base_json = parse_config_as_json(&spec.file, &spec.format, &base_raw)?;
+  let cur_json = parse_config_as_json(&spec.file, &spec.format, &cur_raw)?;
+
+  for key in &spec.keys {
+    let Some(base_num) = lookup_dotted_number(&base_json, key) else {
+      continue;
+    };
+    if is_threshold_rule_disabled(&cur_json, key) {
+      diags.push(Diagnostic::error(
+        spec.file.clone(),
+        1,
+        "threshold-relaxation",
+        format!(
+          "PR touches Stratum S1 and disables threshold rule for '{}' key '{}'.",
+          spec.file, key
+        ),
+      ));
+      continue;
+    }
+    match lookup_dotted_number(&cur_json, key) {
+      None => {
+        diags.push(Diagnostic::error(
+          spec.file.clone(),
+          1,
+          "threshold-relaxation",
+          format!(
+            "PR touches Stratum S1 and removes threshold '{}' key '{}' (was {base_num}).",
+            spec.file, key
+          ),
+        ));
+      }
+      Some(cur_num) if cur_num > base_num => {
+        diags.push(Diagnostic::error(
+          spec.file.clone(),
+          1,
+          "threshold-relaxation",
+          format!(
+            "PR touches Stratum S1 and relaxes '{}' key '{}' from {base_num} to {cur_num}.",
+            spec.file, key
+          ),
+        ));
+      }
+      Some(_) => {}
+    }
+  }
+  Ok(())
+}
+
+fn parse_config_as_json(
+  file: &str,
+  format: &str,
+  raw: &str,
+) -> Result<serde_json::Value, LintError> {
+  if format == "toml" {
+    let val: toml::Value = toml::from_str(raw)
+      .map_err(|err| LintError::Parse { path: file.to_owned(), message: err.to_string() })?;
+    serde_json::to_value(val)
+      .map_err(|err| LintError::Parse { path: file.to_owned(), message: err.to_string() })
+  } else {
+    let cleaned = strip_jsonc_comments(raw);
+    serde_json::from_str(&cleaned)
+      .map_err(|err| LintError::Parse { path: file.to_owned(), message: err.to_string() })
+  }
+}
+
+fn is_threshold_rule_disabled(cur_json: &serde_json::Value, key: &str) -> bool {
+  let Some((rule_prefix, _)) = key.split_once(".1.") else {
+    return false;
+  };
+  let direct = lookup_dotted_value(cur_json, rule_prefix);
+  let elem_zero = lookup_dotted_value(cur_json, &format!("{rule_prefix}.0"));
+  direct.is_some_and(is_off_severity_value) || elem_zero.is_some_and(is_off_severity_value)
+}
+
+fn is_off_severity_value(val: &serde_json::Value) -> bool {
+  val.as_str().is_some_and(|s| s.eq_ignore_ascii_case("off")) || val.as_u64() == Some(0)
+}
+
+fn lookup_dotted_number(root: &serde_json::Value, dotted: &str) -> Option<f64> {
+  lookup_dotted_value(root, dotted).and_then(serde_json::Value::as_f64)
+}
+
+fn lookup_dotted_value<'a>(
+  root: &'a serde_json::Value,
+  dotted: &str,
+) -> Option<&'a serde_json::Value> {
+  let mut cur = root;
+  for seg in dotted.split('.') {
+    if let Ok(idx) = seg.parse::<usize>() {
+      cur = cur.as_array()?.get(idx)?;
+    } else {
+      cur = cur.as_object()?.get(seg)?;
+    }
+  }
+  Some(cur)
+}
+
+fn compare_baseline_and_suppressions(
+  repo_root: &Path,
+  base_ref: &str,
+  cfg: &RepoLintConfig,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let waiver_file = &cfg.general.baseline_path;
+  let cur_waiver_path = repo_root.join(waiver_file);
+  let old_base_raw =
+    run_git_stdout(repo_root, &["show", &format!("{base_ref}:{waiver_file}")]).ok();
+  let old_cfg_raw =
+    run_git_stdout(repo_root, &["show", &format!("{base_ref}:repo_lint.toml")]).ok();
+
+  if cur_waiver_path.is_file() && (old_base_raw.is_some() || old_cfg_raw.is_some()) {
+    let old_waivers = match &old_base_raw {
+      Some(raw) => parse_baseline_waiver_set(raw)?,
+      None => BTreeSet::new(),
+    };
+    let new_waivers = parse_baseline_waiver_set(&read_utf8(&cur_waiver_path)?)?;
+    for (file, rule) in new_waivers.difference(&old_waivers) {
+      diags.push(Diagnostic::error(
+        waiver_file.clone(),
+        1,
+        "threshold-relaxation",
+        format!("PR touches Stratum S1 and adds {waiver_file} waiver '{file}' -> '{rule}'."),
+      ));
+    }
+  }
+
+  if let Some(raw) = &old_cfg_raw
+    && let Ok(old_cfg) = toml::from_str::<RepoLintConfig>(raw)
+  {
+    for added in
+      cfg.topology.allowed_suppression_paths.difference(&old_cfg.topology.allowed_suppression_paths)
+    {
+      diags.push(Diagnostic::error(
+        "repo_lint.toml",
+        1,
+        "threshold-relaxation",
+        format!("PR touches Stratum S1 and adds allowed_suppression_paths entry '{added}'."),
+      ));
+    }
+  }
+  Ok(())
+}
+
+#[cfg(test)]
+#[path = "thresholds_test.rs"]
+mod tests;

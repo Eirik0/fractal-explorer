@@ -1,0 +1,205 @@
+# Declarative verification strata, dependency bounds, thresholds, and S0 contract generation specs.
+
+[general]
+agents_md_hard_max_bytes = 22000
+agents_md_path = "AGENTS.md"
+agents_md_soft_max_bytes = 15000
+banned_barrel_filenames = ["index.ts"]
+banned_extensions = [".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".tsx"]
+banned_hub_stems = ["common", "helpers", "shared", "utils"]
+baseline_path = "repo_lint_baseline.json"
+max_directory_stems = 12
+max_doc_fence_columns = 100
+
+[strata]
+s0 = [
+  ".*",
+  ".cargo/**",
+  ".config/**",
+  ".github/**",
+  ".vscode/**",
+  "Cargo.lock",
+  "Cargo.toml",
+  "LICENSE",
+  "conftest.py",
+  "deny.toml",
+  "justfile",
+  "knip.json",
+  "mise.lock",
+  "mise.toml",
+  "package-lock.json",
+  "package.json",
+  "pyproject.toml",
+  "repo_lint.toml",
+  "repo_lint_baseline.json",
+  "rust-toolchain.toml",
+  "tools/**",
+  "tsconfig.base.json",
+  "uv.lock",
+]
+s1 = [
+  "crates/**",
+  "fractal-explorer-ui/**",
+]
+s2 = [
+  ".agents/**",
+  "AGENTS.md",
+  "BACKLOG.md",
+  "README.md",
+  "ROADMAP.md",
+  "STYLE_ROADMAP.md",
+  "docs/**",
+  "fractal-explorer-ui/bundle.smoke.test.ts",
+  "fractal-explorer-ui/bundle_smoke_test.ts",
+]
+
+[topology]
+allowed_suppression_paths = [
+  ".agents/skills/git-workflow/scripts/git_guard.py",
+  ".agents/skills/review-loop/scripts/review_loop/decoders.py",
+  ".agents/skills/socratic-qa/scripts/ask_guard.py",
+  "fractal-explorer-ui/src/worker/worker_transport.ts",
+  "tools/ci/decoders.py",
+]
+host_packages = ["crates/fractal_server"]
+peer_family_dirs = [
+  "crates/fractal_engine/src/fractals",
+  "tools/linters/html-validate",
+  "tools/linters/oxlint",
+]
+s2_smoke_tests = [
+  "fractal-explorer-ui/bundle.smoke.test.ts",
+  "fractal-explorer-ui/bundle_smoke_test.ts",
+]
+shell_entrypoints = [
+  "fractal-explorer-ui/src/main.ts",
+  "fractal-explorer-ui/src/settings/controller.ts",
+  "fractal-explorer-ui/src/settings/fractal.settings.ts",
+  "fractal-explorer-ui/src/settings/fractal.ts",
+  "fractal-explorer-ui/src/settings/general.settings.ts",
+  "fractal-explorer-ui/src/settings/general.ts",
+  "fractal-explorer-ui/src/settings/overlay.settings.ts",
+  "fractal-explorer-ui/src/settings/overlay.ts",
+  "fractal-explorer-ui/src/settings/render.settings.ts",
+  "fractal-explorer-ui/src/settings/render.ts",
+  "fractal-explorer-ui/src/worker/client.ts",
+  "fractal-explorer-ui/src/worker/client.worker.ts",
+  "tools/launcher/dev.py",
+]
+
+[topology.s1_crate_allowed_deps]
+fractal_core = []
+fractal_engine = ["fractal_core"]
+fractal_server = [
+  "axum",
+  "fractal_core",
+  "fractal_engine",
+  "fractal_state",
+  "futures",
+  "getrandom",
+  "rust-embed",
+  "serde",
+  "serde_json",
+  "tokio",
+]
+fractal_state = [
+  "fractal_core",
+  "fractal_engine",
+  "serde",
+  "serde_json",
+]
+
+[[thresholds]]
+file = ".clippy.toml"
+format = "toml"
+keys = [
+  "cognitive-complexity-threshold",
+  "too-many-arguments-threshold",
+  "too-many-lines-threshold",
+  "type-complexity-threshold",
+]
+
+[[thresholds]]
+file = ".rustfmt.toml"
+format = "toml"
+keys = [
+  "comment_width",
+  "max_width",
+]
+
+[[thresholds]]
+file = ".oxfmtrc.json"
+format = "json"
+keys = ["printWidth"]
+
+[[thresholds]]
+file = ".oxlintrc.json"
+format = "json"
+keys = [
+  "rules.eslint/complexity.1.max",
+  "rules.eslint/max-depth.1.max",
+  "rules.eslint/max-lines-per-function.1.max",
+  "rules.eslint/max-params.1.max",
+]
+
+[[thresholds]]
+file = ".ruff.toml"
+format = "toml"
+keys = [
+  "line-length",
+  "lint.mccabe.max-complexity",
+  "lint.pylint.max-args",
+  "lint.pylint.max-branches",
+  "lint.pylint.max-nested-blocks",
+  "lint.pylint.max-returns",
+  "lint.pylint.max-statements",
+]
+
+[[thresholds]]
+file = ".rumdl.toml"
+format = "toml"
+keys = ["MD013.line-length"]
+
+[[thresholds]]
+file = ".tombi.toml"
+format = "toml"
+keys = ["format.rules.line-width"]
+
+[[thresholds]]
+file = "repo_lint.toml"
+format = "toml"
+keys = [
+  "general.agents_md_hard_max_bytes",
+  "general.agents_md_soft_max_bytes",
+  "general.max_directory_stems",
+  "general.max_doc_fence_columns",
+]
+
+[[contracts]]
+constants = [
+  "MAX_COLOR_STEPS",
+  "MAX_IMAGE_DIMENSION",
+  "MAX_IMAGE_PIXELS",
+  "MAX_ITERATIONS",
+  "MAX_PALETTE_STOPS",
+]
+output = "fractal-explorer-ui/src/protocol_api.ts"
+sources = [
+  "crates/fractal_state/src/wire.rs",
+  "crates/fractal_engine/src/render/config.rs",
+]
+types = [
+  "ClientMessage",
+  "ServerMessage",
+]
+
+[[contracts]]
+constants = [
+  "COMPLETED_WORDS",
+  "CURSOR_WORDS",
+  "FRAME_HEADER_WORDS",
+  "SPLIT_WORDS",
+]
+output = "fractal-explorer-ui/src/worker/frame_api.ts"
+sources = ["crates/fractal_state/src/wire.rs"]
+types = []

@@ -13,3 +13,11 @@ def test_json_and_toml_decoders_narrow_types_and_reject_non_objects() -> None:
 
   parsed_toml = decoders.load_toml_object('[section]\nkey = "val"\n')
   assert parsed_toml == {"section": {"key": "val"}}
+
+  parsed_jsonc = decoders.load_jsonc_object(
+    "{\n  /* multi-line\n     block comment */\n"
+    "  // header: https://example.com\n"
+    '  "url": "https://example.com//path — /* literal */", // trailing comment\n'
+    '  "n": 1\n}'
+  )
+  assert parsed_jsonc == {"url": "https://example.com//path — /* literal */", "n": 1}

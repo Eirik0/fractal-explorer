@@ -15,10 +15,30 @@ allow = [
 confidence-threshold = 0.8
 
 [bans]
-multiple-versions = "allow"
+multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
 deny = []
+
+[[bans.skip]]
+crate = "block-buffer@0.10.4"
+reason = "transitive duplicate pulled by axum WebSocket sha1 alongside block-buffer 0.12"
+
+[[bans.skip]]
+crate = "cpufeatures@0.2.17"
+reason = "transitive duplicate pulled by axum WebSocket sha1 alongside cpufeatures 0.3"
+
+[[bans.skip]]
+crate = "crypto-common@0.1.7"
+reason = "transitive duplicate pulled by digest 0.10 alongside crypto-common 0.2"
+
+[[bans.skip]]
+crate = "digest@0.10.7"
+reason = "transitive duplicate pulled by axum WebSocket sha1 alongside digest 0.11"
+
+[[bans.skip]]
+crate = "syn@2.0.119"
+reason = "transitive duplicate across upstream proc-macro crates alongside syn 3"
 
 [sources]
 unknown-registry = "deny"
