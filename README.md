@@ -1,35 +1,43 @@
 # Fractal Explorer
 
-A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering server and a zero-dependency TypeScript web UI.
+A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering server and a
+zero-dependency TypeScript web UI.
 
 ## Overview
 
-`fractal_explorer` renders escape-time fractals across a bounded worker pool and streams progressive RGBA frames over a local
-`WebSocket` (`127.0.0.1:3000`, falling back to a free loopback port when occupied) to an `OffscreenCanvas` inside a Web Worker:
+`fractal_explorer` renders escape-time fractals across a bounded worker pool and streams progressive
+RGBA frames over a local `WebSocket` (`127.0.0.1:3000`, falling back to a free loopback port when
+occupied) to an `OffscreenCanvas` inside a Web Worker:
 
-- **Configurable 12-pass progressive refinement:** Supports `64x64`, `16x16`, `8x8`, `4x4`, and `2x2` subsampling
-  (`1/4096`–`1/4`) plus `1x1` through `64x64` supersampling (`1x`–`4096x`), defaulting to `1/4096`–`64x` with opt-in `256x`,
-  `1024x`, and `4096x`.
-- **Lock-free parallel rendering & work stealing:** Partitions `SafeImage` (`Box<[AtomicU32]>`) into disjoint rectangular views
-  and dynamically splits the active worker with the most remaining samples.
-- **Fast interior detection & skipping:** Combines analytical Mandelbrot cardioid/period-2 bulb checks and Brent's cycle
-  detection with selectable render strategies (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`,
-  `Mariani-Silver (Quadtree)`, and `Scanline`).
-- **Responsive browser frontend:** Uses Pointer Events with pointer capture for panning, cursor-centered wheel zooming,
-  optional native HiDPI (`devicePixelRatio`) rendering, and live settings for fractal parameters, thread count, iterations, UI
-  theme, and cyclic RGB color palettes.
+- **Configurable 12-pass progressive refinement:** Supports `64x64`, `16x16`, `8x8`, `4x4`, and
+  `2x2` subsampling (`1/4096`–`1/4`) plus `1x1` through `64x64` supersampling (`1x`–`4096x`),
+  defaulting to `1/4096`–`64x` with opt-in `256x`, `1024x`, and `4096x`.
+- **Lock-free parallel rendering & work stealing:** Partitions `SafeImage` (`Box<[AtomicU32]>`) into
+  disjoint rectangular views and dynamically splits the active worker with the most remaining
+  samples.
+- **Fast interior detection & skipping:** Combines analytical Mandelbrot cardioid/period-2 bulb
+  checks and Brent's cycle detection with selectable render strategies
+  (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, and
+  `Scanline`).
+- **Responsive browser frontend:** Uses Pointer Events with pointer capture for panning,
+  cursor-centered wheel zooming, optional native HiDPI (`devicePixelRatio`) rendering, and live
+  settings for fractal parameters, thread count, iterations, UI theme, and cyclic RGB color
+  palettes.
 
 ## Prerequisites
 
-- **Polyglot toolchain via [`mise`](https://mise.jdx.dev/) (recommended):** `mise trust` and `mise install --locked` install
-  exact-pinned `node` (`26.13.1`), `python` (`3.15.3`), `uv` (`0.13.13`), `just` (`1.59.0`, `>= 1.57.0`), `cargo-deny`
-  (`0.22.3`), and `cargo-nextest` (`0.9.152`) from `mise.toml` and `mise.lock` across Linux (`x64`/`arm64`), macOS (`arm64`),
-  and Windows (`x64`), followed by `just install` to sync locked npm, `.venv` (`uv.lock`), `cargo-deny`, and Cargo crates:
-  - **Windows `PATH` note (`winget install jdx.mise`):** Append `%LOCALAPPDATA%\mise\shims` to your Windows User `PATH` so
-    non-interactive IDE tasks and agent shells resolve `mise`-managed tools directly alongside interactive PowerShell
-    `mise activate pwsh`.
-- **Rust (`rustup`):** Exact-pinned `1.100.1` (`clippy` + `wasm32-unknown-unknown`, auto-selected from `rust-toolchain.toml`)
-  plus pinned nightly `rustfmt` (`rustup toolchain install nightly-2026-12-03 --component rustfmt`; add
+- **Polyglot toolchain via [`mise`](https://mise.jdx.dev/) (recommended):** `mise trust` and
+  `mise install --locked` install exact-pinned `node` (`26.13.1`), `python` (`3.15.3`), `uv`
+  (`0.13.13`), `just` (`1.59.0`, `>= 1.57.0`), `cargo-deny` (`0.22.3`), and `cargo-nextest`
+  (`0.9.152`) from `mise.toml` and `mise.lock` across Linux (`x64`/`arm64`), macOS (`arm64`), and
+  Windows (`x64`), followed by `just install` to sync locked npm, `.venv` (`uv.lock`), `cargo-deny`,
+  and Cargo crates:
+  - **Windows `PATH` note (`winget install jdx.mise`):** Append `%LOCALAPPDATA%\mise\shims` to your
+    Windows User `PATH` so non-interactive IDE tasks and agent shells resolve `mise`-managed tools
+    directly alongside interactive PowerShell `mise activate pwsh`.
+- **Rust (`rustup`):** Exact-pinned `1.100.1` (`clippy` + `wasm32-unknown-unknown`, auto-selected
+  from `rust-toolchain.toml`) plus pinned nightly `rustfmt`
+  (`rustup toolchain install nightly-2026-12-03 --component rustfmt`; add
   `--component miri,rust-src` for `just check-deep`).
 
 ## Quick Start
@@ -44,12 +52,12 @@ just run-server-dev
 
 ## Standalone Binary & CLI Options
 
-Prebuilt releases (and binaries built via `just build-server-release`) embed the production UI and run without Node.js or
-Python:
+Prebuilt releases (and binaries built via `just build-server-release`) embed the production UI and
+run without Node.js or Python:
 
 ```sh
-# Launch on 127.0.0.1:3000 (or an automatic free loopback port), open the default browser,
-# reuse an already-running instance via single-instance handoff, and exit >= 20 s after the last tab closes
+# Launch on 127.0.0.1:3000 (or an automatic free loopback port), open the default browser, reuse an
+# already-running instance via single-instance handoff, and exit >= 20 s after the last tab closes
 ./fractal_explorer
 
 # Bind strictly to a specific loopback port (skips single-instance handoff)
@@ -65,17 +73,19 @@ Python:
 
 ### Desktop OS Security Prompts
 
-Prebuilt release binaries are currently unsigned, so your operating system may prompt on first launch:
+Prebuilt release binaries are currently unsigned, so your operating system may prompt on first
+launch:
 
-- **macOS 15+ (Sequoia and later):** After attempting to open `fractal_explorer` the first time, open **System Settings ->
-  Privacy & Security** and click **Open Anyway**, or remove the download quarantine attribute in Terminal:
+- **macOS 15+ (Sequoia and later):** After attempting to open `fractal_explorer` the first time,
+  open **System Settings -> Privacy & Security** and click **Open Anyway**, or remove the download
+  quarantine attribute in Terminal:
 
   ```sh
   xattr -dr com.apple.quarantine /path/to/fractal_explorer
   ```
 
-- **Windows (Microsoft Defender SmartScreen):** When SmartScreen displays _"Windows protected your PC"_, click **More info**
-  and then **Run anyway**.
+- **Windows (Microsoft Defender SmartScreen):** When SmartScreen displays _"Windows protected your
+  PC"_, click **More info** and then **Run anyway**.
 
 ## Controls
 
@@ -83,11 +93,12 @@ Prebuilt release binaries are currently unsigned, so your operating system may p
 - **Zoom:** Scroll wheel over the canvas (zooms centered on the pointer).
 - **Reset View (`↺`, `R`, or `Home`):** Recenter and reset the viewport to its default bounds.
 - **Settings (`⚙`):**
-  - **General:** Panel theme (opacity, background/text colors) and display (native HiDPI pixel toggle).
+  - **General:** Panel theme (opacity, background/text colors) and display (native HiDPI pixel
+    toggle).
   - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`).
-  - **Render:** Strategy (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, or
-    `Scanline`), maximum iterations (`1` to `1,000,000`), per-pass sampling toggles (`1/4096` through `4096x`), and active
-    worker thread count.
+  - **Render:** Strategy (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`,
+    `Mariani-Silver (Quadtree)`, or `Scanline`), maximum iterations (`1` to `1,000,000`), per-pass
+    sampling toggles (`1/4096` through `4096x`), and active worker thread count.
   - **Overlay:** Render, work-stealing split, and section completion indicator toggles.
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
 
@@ -111,30 +122,37 @@ Prebuilt release binaries are currently unsigned, so your operating system may p
 ## Repository Layout
 
 - `crates/` — Four-crate Rust workspace:
-  - `fractal_core/` — Zero-dependency core primitives (`CartesianSpace`, `Palette`, `SafeImage` with atomic `64x64` dirty-tile
-    bitmasks and `DirtyTileBatch`, and `TaskControl`).
-  - `fractal_engine/` — Pure escape-time kernels (`fractals`: `Mandelbrot`, `Julia`, unified scalar/scalar-FMA +
-    runtime-dispatched AVX2+FMA / NEON SIMD) and runtime-agnostic progressive rendering (`render`: `RenderCoordinator`
-    work-stealing & command coalescing, `PackedCellGrid`, `RenderTask`, `YieldBudget`).
-  - `fractal_state/` — `serde` + `serde_json` wire DTOs (`wire`: `ClientCommand`, `ServerMessage`) and fallible input
-    validation.
-  - `fractal_server/` — Native `fractal_explorer` binary (`axum` HTTP/WebSocket server, localhost auth/CSP, `ThreadWorker`
-    pool, `RenderHandle`, binary `frame_encoder`, and embedded production UI).
-- `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary `decodeFrame`, `OverlayRenderer`,
-  `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and tabbed settings UI).
-- `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`), PR change detector,
-  terminal gate evaluator, `.venv`-safe cross-OS cleanup helper (`clean.py`), `CWD`-safe Git subprocess boundary
-  (`git_cli.py`), declarative JSON/TOML boundary decoders (`decoders.py`), multi-OS release planner/packager (`release.py`),
-  and co-located `pytest`/`Hypothesis` `*_test.py` suites.
-- `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`, `rust-and-os.txt`,
-  `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
-- `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management (`fractal_explorer` + Vite).
-- `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and unit tests.
-- [`ROADMAP.md`](ROADMAP.md) — Sequenced 10-phase engineering and product roadmap across workspace crates, `wasm32` GitHub
-  Pages, dirty-tile + frame-ack streaming, `Oklab`/3D shading, BLA deep-zoom perturbation, Forward-Mode AD formula compilation,
-  and co-located WebGPU acceleration.
-- [`STYLE_ROADMAP.md`](STYLE_ROADMAP.md) — Practical 5-guide style corpus (`docs/style/`), domain mathematical and concurrency
-  proofs (`docs/proofs/`), isolated Stratum `S0` static verifier (`tools/repo-lint/` + `repo_lint.toml`), polyglot toolchain
-  (`mise.toml` + `mise.lock` + `justfile` + `uv.lock`), and 3-milestone codebase overhaul plan.
-- [`BACKLOG.md`](BACKLOG.md) — Unscheduled feature ideas, UX explorations, and agentic workflow concepts parked outside the
-  active milestone sequence.
+  - `fractal_core/` — Zero-dependency core primitives (`CartesianSpace`, `Palette`, `SafeImage` with
+    atomic `64x64` dirty-tile bitmasks and `DirtyTileBatch`, and `TaskControl`).
+  - `fractal_engine/` — Pure escape-time kernels (`fractals`: `Mandelbrot`, `Julia`, unified
+    scalar/scalar-FMA + runtime-dispatched AVX2+FMA / NEON SIMD) and runtime-agnostic progressive
+    rendering (`render`: `RenderCoordinator` work-stealing & command coalescing, `PackedCellGrid`,
+    `RenderTask`, `YieldBudget`).
+  - `fractal_state/` — `serde` + `serde_json` wire DTOs (`wire`: `ClientCommand`, `ServerMessage`)
+    and fallible input validation.
+  - `fractal_server/` — Native `fractal_explorer` binary (`axum` HTTP/WebSocket server, localhost
+    auth/CSP, `ThreadWorker` pool, `RenderHandle`, binary `frame_encoder`, and embedded production
+    UI).
+- `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary
+  `decodeFrame`, `OverlayRenderer`, `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and
+  tabbed settings UI).
+- `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`),
+  PR change detector, terminal gate evaluator, `.venv`-safe cross-OS cleanup helper (`clean.py`),
+  `CWD`-safe Git subprocess boundary (`git_cli.py`), declarative JSON/TOML boundary decoders
+  (`decoders.py`), multi-OS release planner/packager (`release.py`), and co-located
+  `pytest`/`Hypothesis` `*_test.py` suites.
+- `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`,
+  `rust-and-os.txt`, `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
+- `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management
+  (`fractal_explorer` + Vite).
+- `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and
+  unit tests.
+- [`ROADMAP.md`](ROADMAP.md) — Sequenced 10-phase engineering and product roadmap across workspace
+  crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming, `Oklab`/3D shading, BLA deep-zoom
+  perturbation, Forward-Mode AD formula compilation, and co-located WebGPU acceleration.
+- [`STYLE_ROADMAP.md`](STYLE_ROADMAP.md) — Practical 5-guide style corpus (`docs/style/`), domain
+  mathematical and concurrency proofs (`docs/proofs/`), isolated Stratum `S0` static verifier
+  (`tools/repo-lint/` + `repo_lint.toml`), polyglot toolchain (`mise.toml` + `mise.lock` +
+  `justfile` + `uv.lock`), and 3-milestone codebase overhaul plan.
+- [`BACKLOG.md`](BACKLOG.md) — Unscheduled feature ideas, UX explorations, and agentic workflow
+  concepts parked outside the active milestone sequence.

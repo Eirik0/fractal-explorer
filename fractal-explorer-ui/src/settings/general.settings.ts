@@ -1,6 +1,10 @@
 import { assert } from "../assert.ts";
 import { type Viewport } from "../viewport.ts";
-import { createCheckboxSettingRow, createColorSettingRow, createSliderSetting } from "./ui.utils.ts";
+import {
+  createCheckboxSettingRow,
+  createColorSettingRow,
+  createSliderSetting,
+} from "./ui.utils.ts";
 
 const DEFAULT_OPACITY = 40;
 const DEFAULT_BG_COLOR = "#1e1e1e";
@@ -26,7 +30,10 @@ export function mountGeneralSettings(viewport: Viewport): void {
   const panelThemeSettings = document.querySelector<HTMLFieldSetElement>("#panel-theme-settings");
   const displaySettings = document.querySelector<HTMLFieldSetElement>("#display-settings");
 
-  assert(panelThemeSettings && displaySettings, "Required general settings elements not found in the DOM");
+  assert(
+    panelThemeSettings && displaySettings,
+    "Required general settings elements not found in the DOM",
+  );
 
   mountPanelThemeSettings(panelThemeSettings);
   displaySettings.append(

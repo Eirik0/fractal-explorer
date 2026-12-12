@@ -111,7 +111,8 @@ mod tests {
   }
 
   fn julia_uninterrupted(julia: Julia, z: Point<f64>, max_iterations: u32) -> u32 {
-    julia_plain(julia, z, max_iterations, || false).expect("uninterrupted escape_time must complete")
+    julia_plain(julia, z, max_iterations, || false)
+      .expect("uninterrupted escape_time must complete")
   }
 
   #[test]

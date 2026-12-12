@@ -69,7 +69,11 @@ pub(super) fn julia_4(
 
 #[inline]
 #[target_feature(enable = "neon")]
-fn mandelbrot_2(points: [Point<f64>; 2], max_iterations: u32, should_interrupt: impl FnMut() -> bool) -> Option<[u32; 2]> {
+fn mandelbrot_2(
+  points: [Point<f64>; 2],
+  max_iterations: u32,
+  should_interrupt: impl FnMut() -> bool,
+) -> Option<[u32; 2]> {
   if max_iterations == 0 {
     return Some([0; 2]);
   }
@@ -88,7 +92,11 @@ fn mandelbrot_2(points: [Point<f64>; 2], max_iterations: u32, should_interrupt: 
   if active == 0 {
     return Some([max_iterations; 2]);
   }
-  iterate_neon_2(NeonInit { cx, cy, x: cx, y: cy, start_iter: 1, active }, max_iterations, should_interrupt)
+  iterate_neon_2(
+    NeonInit { cx, cy, x: cx, y: cy, start_iter: 1, active },
+    max_iterations,
+    should_interrupt,
+  )
 }
 
 #[inline]
@@ -103,12 +111,20 @@ fn julia_2(
   let cy = vdupq_n_f64(julia.c.y);
   let x = pack_pair(points[0].x, points[1].x);
   let y = pack_pair(points[0].y, points[1].y);
-  iterate_neon_2(NeonInit { cx, cy, x, y, start_iter: 0, active: 0b11 }, max_iterations, should_interrupt)
+  iterate_neon_2(
+    NeonInit { cx, cy, x, y, start_iter: 0, active: 0b11 },
+    max_iterations,
+    should_interrupt,
+  )
 }
 
 #[inline]
 #[target_feature(enable = "neon")]
-fn iterate_neon_2(init: NeonInit, max_iterations: u32, mut should_interrupt: impl FnMut() -> bool) -> Option<[u32; 2]> {
+fn iterate_neon_2(
+  init: NeonInit,
+  max_iterations: u32,
+  mut should_interrupt: impl FnMut() -> bool,
+) -> Option<[u32; 2]> {
   let mut results = [max_iterations; 2];
   let four = vdupq_n_f64(4.0);
   let (mut x, mut y) = (init.x, init.y);

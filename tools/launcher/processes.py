@@ -75,7 +75,9 @@ def start_vite_server(dev_token: str) -> subprocess.Popen[str]:
   )
 
 
-def stream_output(name: str, process: subprocess.Popen[str], on_line: Callable[[str], None] | None = None) -> None:
+def stream_output(
+  name: str, process: subprocess.Popen[str], on_line: Callable[[str], None] | None = None
+) -> None:
   """Stream output from the process to stdout with the process name as a prefix."""
   raw_stdout: object = process.stdout
   if raw_stdout is None:

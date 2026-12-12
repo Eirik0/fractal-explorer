@@ -13,10 +13,14 @@ def _git(repo: Path, *args: str) -> None:
   subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
-def _init_git_pair(root: Path, default_branch: str = "main", *, set_remote_head: bool = True) -> tuple[Path, Path]:
+def _init_git_pair(
+  root: Path, default_branch: str = "main", *, set_remote_head: bool = True
+) -> tuple[Path, Path]:
   bare = root / f"origin-{default_branch}.git"
   work = root / f"work-{default_branch}"
-  subprocess.run(["git", "init", "--bare", "-b", default_branch, str(bare)], check=True, capture_output=True)
+  subprocess.run(
+    ["git", "init", "--bare", "-b", default_branch, str(bare)], check=True, capture_output=True
+  )
   subprocess.run(["git", "init", "-b", default_branch, str(work)], check=True, capture_output=True)
   _git(work, "config", "user.email", "test@example.com")
   _git(work, "config", "user.name", "Test")
@@ -32,13 +36,31 @@ def _init_git_pair(root: Path, default_branch: str = "main", *, set_remote_head:
 
 def test_parse_remote_url_supports_ssh_scp_https_and_rejects_local_paths() -> None:
   cases = [
-    ("git@github.com:ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
+    (
+      "git@github.com:ExampleOrg/my-repo.git",
+      open_pr.RepoRef("github.com", "ExampleOrg", "my-repo"),
+    ),
     ("git@github.com:ExampleOrg/logit.git", open_pr.RepoRef("github.com", "ExampleOrg", "logit")),
-    ("git@github.com-work:ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
-    ("ssh://git@ssh.github.com:443/ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
-    ("ssh://git@github.com:22/ExampleOrg/my-repo.git", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
-    ("https://token:secret@github.com/ExampleOrg/my-repo.git/", open_pr.RepoRef("github.com", "ExampleOrg", "my-repo")),
-    ("https://git.corp.example/team/project", open_pr.RepoRef("git.corp.example", "team", "project")),
+    (
+      "git@github.com-work:ExampleOrg/my-repo.git",
+      open_pr.RepoRef("github.com", "ExampleOrg", "my-repo"),
+    ),
+    (
+      "ssh://git@ssh.github.com:443/ExampleOrg/my-repo.git",
+      open_pr.RepoRef("github.com", "ExampleOrg", "my-repo"),
+    ),
+    (
+      "ssh://git@github.com:22/ExampleOrg/my-repo.git",
+      open_pr.RepoRef("github.com", "ExampleOrg", "my-repo"),
+    ),
+    (
+      "https://token:secret@github.com/ExampleOrg/my-repo.git/",
+      open_pr.RepoRef("github.com", "ExampleOrg", "my-repo"),
+    ),
+    (
+      "https://git.corp.example/team/project",
+      open_pr.RepoRef("git.corp.example", "team", "project"),
+    ),
   ]
   for raw_url, expected in cases:
     assert open_pr.parse_remote_url(raw_url) == expected
@@ -59,13 +81,17 @@ def test_parse_remote_url_supports_ssh_scp_https_and_rejects_local_paths() -> No
 def test_build_compare_url_encodes_slashes_unicode_and_omits_body() -> None:
   ref = open_pr.RepoRef("github.com", "ExampleOrg", "fractal-explorer")
   url = open_pr.build_compare_url(ref, "release/1.0", "feat/zoom#2", "Fix zoom — precision")
-  assert url.startswith("https://github.com/ExampleOrg/fractal-explorer/compare/release/1.0...feat/zoom%232?")
+  assert url.startswith(
+    "https://github.com/ExampleOrg/fractal-explorer/compare/release/1.0...feat/zoom%232?"
+  )
   assert "expand=1" in url
   assert "title=Fix%20zoom%20%E2%80%94%20precision" in url
   assert "body=" not in url
 
 
-def test_resolve_pr_context_rejects_main_detached_local_only_and_flag_injection(tmp_path: Path) -> None:
+def test_resolve_pr_context_rejects_main_detached_local_only_and_flag_injection(
+  tmp_path: Path,
+) -> None:
   work, bare = _init_git_pair(tmp_path)
   _git(work, "remote", "set-url", "origin", "git@github.com:ExampleOrg/widget.git")
 
@@ -162,35 +188,53 @@ def test_run_open_pr_url_fallback_utf16_rejection_and_gh_flows(
     if args[:2] == ("auth", "status"):
       return subprocess.CompletedProcess(["gh", *args], 0, "", "")
     recorded_list_args.append(args)
-    return subprocess.CompletedProcess(["gh", *args], 0, "https://github.com/ExampleOrg/widget/pull/42\n", "")
+    return subprocess.CompletedProcess(
+      ["gh", *args], 0, "https://github.com/ExampleOrg/widget/pull/42\n", ""
+    )
 
   monkeypatch.setattr(open_pr, "try_resolve_executable", fake_usr_bin_gh)
   monkeypatch.setattr(open_pr, "_run_gh", fake_existing_gh)
   out_existing = io.StringIO()
-  assert open_pr.run_open_pr("GH Flow", body_file, repo_root=work, streams=(out_existing, io.StringIO())) == 0
-  assert out_existing.getvalue().strip() == "Existing open PR: https://github.com/ExampleOrg/widget/pull/42"
+  assert (
+    open_pr.run_open_pr("GH Flow", body_file, repo_root=work, streams=(out_existing, io.StringIO()))
+    == 0
+  )
+  assert (
+    out_existing.getvalue().strip()
+    == "Existing open PR: https://github.com/ExampleOrg/widget/pull/42"
+  )
   assert "url,isCrossRepository" in recorded_list_args[0]
 
   def fake_create_ok_gh(_gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
     if args[:2] == ("pr", "create"):
-      return subprocess.CompletedProcess(["gh", *args], 0, "https://github.com/ExampleOrg/widget/pull/43\n", "")
+      return subprocess.CompletedProcess(
+        ["gh", *args], 0, "https://github.com/ExampleOrg/widget/pull/43\n", ""
+      )
     return subprocess.CompletedProcess(["gh", *args], 0, "", "")
 
   monkeypatch.setattr(open_pr, "_run_gh", fake_create_ok_gh)
   out_created = io.StringIO()
-  assert open_pr.run_open_pr("GH Flow", body_file, repo_root=work, streams=(out_created, io.StringIO())) == 0
+  assert (
+    open_pr.run_open_pr("GH Flow", body_file, repo_root=work, streams=(out_created, io.StringIO()))
+    == 0
+  )
   assert out_created.getvalue().strip() == "https://github.com/ExampleOrg/widget/pull/43"
 
   unauthenticated = subprocess.CompletedProcess(["gh", "auth", "status"], 1, "", "not logged in")
   monkeypatch.setattr(open_pr, "_run_gh", lambda *_a: unauthenticated)
   out_unauth = io.StringIO()
   err_unauth = io.StringIO()
-  assert open_pr.run_open_pr("GH Fallback", body_file, repo_root=work, streams=(out_unauth, err_unauth)) == 0
+  assert (
+    open_pr.run_open_pr("GH Fallback", body_file, repo_root=work, streams=(out_unauth, err_unauth))
+    == 0
+  )
   assert "gh CLI not authenticated for github.com" in err_unauth.getvalue()
   assert "compare/main...feat/pr-helper?expand=1&title=" in out_unauth.getvalue()
 
 
-def test_cli_main_returns_expected_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_main_returns_expected_exit_codes(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
   missing = tmp_path / "missing.md"
   err = io.StringIO()
   monkeypatch.setattr(open_pr.sys, "stderr", err)

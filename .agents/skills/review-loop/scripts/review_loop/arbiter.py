@@ -103,7 +103,14 @@ MACRO_SCHEMA: dict[str, object] = {
           "recommendation": _STR_FIELD,
           "alternatives": _STR_LIST_FIELD,
         },
-        "required": ["severity", "scope", "title", "invariant_or_phase_collision", "recommendation", "alternatives"],
+        "required": [
+          "severity",
+          "scope",
+          "title",
+          "invariant_or_phase_collision",
+          "recommendation",
+          "alternatives",
+        ],
       },
     },
   },
@@ -187,7 +194,7 @@ class Stage1Candidates:
 
 @dataclasses.dataclass(frozen=True)
 class ArbitrationOutcome:
-  """Filtered tactical auto_fix list, <= 3 consolidated needs_decision items, and enriched review_map."""
+  """Filtered tactical auto_fix list, <= 3 consolidated needs_decision items, and review_map."""
 
   auto_fix: list[dict[str, object]]
   needs_decision: list[dict[str, object]]
@@ -203,7 +210,7 @@ def resolve_review_scope(
   prior_fixes: str,
   has_branch_commits: bool,
 ) -> str:
-  """Resolve 'holistic' vs 'step' review scope without conflating single-commit HEAD reviews with step checks."""
+  """Resolve 'holistic' vs 'step' scope without conflating single-commit HEAD reviews with steps."""
   if raw_scope:
     if raw_scope not in VALID_SCOPES:
       msg = f"Invalid scope '{raw_scope}'; expected one of {sorted(VALID_SCOPES)}"
@@ -226,12 +233,15 @@ def should_run_macro_critic(
     return False
   source_count = sum(1 for fd in digest.file_deltas if fd.role in {"prod", "test"})
   has_topology_mutation = any(
-    fd.label.endswith(("(added)", "(deleted)", "(untracked)")) or "(renamed from " in fd.label or "(copied from " in fd.label
+    fd.label.endswith(("(added)", "(deleted)", "(untracked)"))
+    or "(renamed from " in fd.label
+    or "(copied from " in fd.label
     for fd in digest.file_deltas
     if fd.role in {"prod", "test"}
   )
   touches_structural_path = any(
-    any(PurePosixPath(fd.path).full_match(pat) for pat in STRUCTURAL_TRIGGER_PATTERNS) for fd in digest.file_deltas
+    any(PurePosixPath(fd.path).full_match(pat) for pat in STRUCTURAL_TRIGGER_PATTERNS)
+    for fd in digest.file_deltas
   )
   return (
     len(bundle.commit_subjects) >= MIN_MULTI_COMMITS
@@ -247,7 +257,7 @@ def should_run_arbiter(
   *,
   macro_active: bool,
 ) -> bool:
-  """Determine whether Stage 2 should arbitrate findings and build Socratic Decision Brief packets."""
+  """Determine whether Stage 2 should arbitrate findings and build Decision Brief packets."""
   return (macro_active and stage1.has_any()) or bool(stage1.needs_decision)
 
 
@@ -260,39 +270,59 @@ def build_macro_prompt(
   """Build the checklist-free, zero-raw-diff Stage-1 Macro Critic prompt."""
   goal_block = f"\n## User Goal (Product / UX Outcome Only)\n{user_goal}\n" if user_goal else ""
   decisions_block = (
-    f"\n## User-Approved Architectural Decisions (Monotonic Ledger - Do Not Revisit)\n{approved_decisions}\n"
+    "\n## User-Approved Architectural Decisions (Monotonic Ledger - Do Not Revisit)\n"
+    f"{approved_decisions}\n"
     if approved_decisions
     else ""
   )
   return (
     f"You are the fresh-context **{MACRO_ROLE_TITLE}** reviewer for `fractal-explorer`.\n"
-    "Operate as a root-cause, zero-base architectural and trajectory critic - NOT a line-by-line style/checklist linter "
+    "Operate as a root-cause, zero-base architectural and trajectory critic - NOT a "
+    "line-by-line style/checklist linter "
     "(tactical lenses already check line-level bugs, formatting, and idioms).\n"
-    "Follow `AGENTS.md` (already loaded in your system rules; never call `read_file` on `AGENTS.md` or `checklist.md`). "
-    "Never call `run_command` (shell execution is disabled). Keep `read_file` calls <= 6 on high-signal structural seams.\n\n"
+    "Follow `AGENTS.md` (already loaded in your system rules; never call `read_file` on "
+    "`AGENTS.md` or `checklist.md`). "
+    "Never call `run_command` (shell execution is disabled). Keep `read_file` calls <= 6 on "
+    "high-signal structural seams.\n\n"
     "## Precedence Order & Subtractive Scope Bounds\n"
-    "`S3 Explicit User Decisions > S0 Compiler/Tests > Hot-Path Mechanical Sympathy & Register Residency "
-    "(AGENTS.md §1 & Law 2: Control vs. Hot Data Plane) > Single-Authority Minimalism (Law 3), Functional Core (Law 1), & "
+    "`S3 Explicit User Decisions > S0 Compiler/Tests > Hot-Path Mechanical Sympathy & "
+    "Register Residency "
+    "(AGENTS.md §1 & Law 2: Control vs. Hot Data Plane) > Single-Authority Minimalism (Law 3), "
+    "Functional Core (Law 1), & "
     "ROADMAP Phase N+1..10 Fitness > Local DRY / SLAP / Textbook OOP`.\n"
-    "- Never propose additive unprompted product features or speculative pre-1.0 backward-compatibility contortions.\n"
-    '- Return `{"challenges": []}` when the branch skeleton is clean; emit at most `4` high-leverage challenges.\n'
+    "- Never propose additive unprompted product features or speculative pre-1.0 "
+    "backward-compatibility contortions.\n"
+    '- Return `{"challenges": []}` when the branch skeleton is clean; emit at most `4` '
+    "high-leverage challenges.\n"
     f"{goal_block}"
     f"{decisions_block}\n"
     "## Five Counterfactual Evaluation Axes\n"
-    "1. **Domain Authority, Directionality, & Signature Ergonomics:** Verify single state ownership (`Law 3`, e.g. "
-    "`SafeImage` owns pixel dimensions, never `CartesianSpace`), avoid contagious `&mut self` / `<'a>` ripple where `!Sync` "
-    "`Cell<T>` or value types suffice, and preserve flat register-resident inner loops (`AGENTS.md §1 & Law 2`).\n"
-    "2. **`ROADMAP.md` `Phase N+1` Trajectory & Zero-Prod-Caller Pruning:** Flag runtime-agnostic orchestration stranded in a "
-    "host crate needed by `Phase N+1`, or `Phase N+2+` scaffolding / exports whose only callers are unit tests.\n"
-    "3. **Representation Minimalism & Deletion Test:** Challenge custom scripts, hooks, string-built templates, stateless "
-    "wrapper classes, or 10+ per-site lint attributes where a declarative template, root config, macro, or native tool "
+    "1. **Domain Authority, Directionality, & Signature Ergonomics:** Verify single state "
+    "ownership (`Law 3`, e.g. "
+    "`SafeImage` owns pixel dimensions, never `CartesianSpace`), avoid contagious `&mut self` "
+    "/ `<'a>` ripple where `!Sync` "
+    "`Cell<T>` or value types suffice, and preserve flat register-resident inner loops "
+    "(`AGENTS.md §1 & Law 2`).\n"
+    "2. **`ROADMAP.md` `Phase N+1` Trajectory & Zero-Prod-Caller Pruning:** Flag "
+    "runtime-agnostic orchestration stranded in a "
+    "host crate needed by `Phase N+1`, or `Phase N+2+` scaffolding / exports whose only "
+    "callers are unit tests.\n"
+    "3. **Representation Minimalism & Deletion Test:** Challenge custom scripts, hooks, "
+    "string-built templates, stateless "
+    "wrapper classes, or 10+ per-site lint attributes where a declarative template, root "
+    "config, macro, or native tool "
     "works.\n"
-    "4. **Bilateral Contract Symmetry, Policy Blast Radius, & Aggregate CI Matrix:** Check `UI == Server` constant limits, "
-    "config-scoped linter exemptions, and cross-workflow `.github/workflows/*.yaml` build duplication.\n"
-    "5. **Multi-Crate Ergonomics, Anti-Metric-Gaming, & Commit-Seam Atomicity:** Flag flat `pub use` export soup, artificial "
-    "directory sharding or multi-concern test monoliths (`>500` LoC), and commits mixing bulk moves with feature edits.\n\n"
+    "4. **Bilateral Contract Symmetry, Policy Blast Radius, & Aggregate CI Matrix:** Check "
+    "`UI == Server` constant limits, "
+    "config-scoped linter exemptions, and cross-workflow `.github/workflows/*.yaml` build "
+    "duplication.\n"
+    "5. **Multi-Crate Ergonomics, Anti-Metric-Gaming, & Commit-Seam Atomicity:** Flag flat "
+    "`pub use` export soup, artificial "
+    "directory sharding or multi-concern test monoliths (`>500` LoC), and commits mixing bulk "
+    "moves with feature edits.\n\n"
     f"{digest.markdown}\n\n"
-    'Return your structured result via `finish` matching the schema (`{"challenges": []}` if structurally clean).'
+    "Return your structured result via `finish` matching the schema "
+    '(`{"challenges": []}` if structurally clean).'
   )
 
 
@@ -305,34 +335,46 @@ def build_arbiter_prompt(
 ) -> str:
   """Build the Stage-2 Chief-Architect Arbiter prompt over compact Stage-1 candidate JSON."""
   goal_block = f"\n## User Goal\n{user_goal}\n" if user_goal else ""
-  decisions_block = f"\n## Approved Decisions (Do Not Re-Litigate)\n{approved_decisions}\n" if approved_decisions else ""
+  decisions_block = (
+    f"\n## Approved Decisions (Do Not Re-Litigate)\n{approved_decisions}\n"
+    if approved_decisions
+    else ""
+  )
   candidates_json = json.dumps(list(candidates.values()), indent=2)
   return (
     f"You are the **{ARBITER_ROLE_TITLE}** for `fractal-explorer`.\n"
-    "Never call `run_command`. Keep `read_file` calls <= 6 (to break cross-tier conflicts and quote exact 2-6 line "
-    "`specimen` blocks for surviving `decisions`). "
-    "You MUST ground every item strictly in `source_ids` / `source_id` from Stage-1 Candidates below - never invent IDs.\n\n"
+    "Never call `run_command`. Keep `read_file` calls <= 6 (to break cross-tier conflicts and "
+    "quote exact 2-6 line `specimen` blocks for surviving `decisions`). "
+    "You MUST ground every item strictly in `source_ids` / `source_id` from Stage-1 Candidates "
+    "below - never invent IDs.\n\n"
     "## Arbitration Precedence & 4-Gate Monotonic Materiality Floor\n"
-    "`S3 Approved Decisions > S0 Compiler/Tests > Hot-Path Register Residency (AGENTS.md §1 & Law 2) > "
-    "Single-Authority Minimalism (Law 3), Functional Core (Law 1), & Phase N+1 Trajectory > Tactical Local DRY/SLAP`.\n"
-    "1. **Veto Regressions & Promote Dominated Fixes (`vetoed_ids`, `promoted_auto_fixes`):** Unmentioned `A*` items survive "
-    "automatically in `auto_fix`. Veto any `A*` that leaks lower-stratum authority upward (`CartesianSpace::image_size()`), "
-    "splits register-resident hot loops, adds lifetime sprawl, defends zero-prod-caller exports, lacks reachability, or "
-    "polishes a file slated for macro deletion. Reclassify any `D*`/`M*` item strictly dominated by `S0..S2` laws (`<= 60` "
-    "LoC, zero UX/scope/wire/dependency ambiguity) into `promoted_auto_fixes` (`0` user modals).\n"
-    "2. **Enforce 4-Gate Materiality Floor & Causal Atomic Brief Packets (`decisions <= 3`):** Keep a `D*`/`M*` decision ONLY "
-    "when genuine Pareto trade-offs remain on (A) concept/code deletion, (B) domain authority or hot-path design, (C) `Phase "
-    "N+1` / bilateral contract / CI parity, or (D) commit-seam structure. Order `decisions` causally (`root -> child`, "
-    "setting 1-based `depends_on` indices or `[]` for roots) and NEVER bundle orthogonal mechanisms or `Part 1 + Part 2` into "
-    "one decision. For each decision, emit: single-line atomic `question` (`<= 260` chars, `1` `?`), `2-6` line `specimen` "
-    "(code slice, target signature, or file-tree seam), symmetric `tradeoffs` (substantive pros AND cons for EVERY option: "
-    "architectural cleanliness, correctness, maintainability, UX, and runtime/CI impact, never trivial 10-40 LoC counts, "
-    "plus multi-lens Socratic critique—radical deletion/fatal-flaw, general solution vs local patch, provable vs taste, "
-    "edge-case red-team, horizon split—flipping `recommendation` whenever a cleaner/more general design wins), single-line "
-    "`(Recommended) `-prefixed `recommendation` (`<= 220` chars), `1..3` single-line `alternatives` (`<= 220` chars), and "
-    "`promote_to`.\n"
-    "3. **Synthesize `architectural_notes`:** Provide 1-3 concise bullets summarizing accepted design trade-offs or explicit "
-    "`ROADMAP.md` deferrals for the human PR diff walkthrough.\n"
+    "`S3 Approved Decisions > S0 Compiler/Tests > Hot-Path Register Residency "
+    "(AGENTS.md §1 & Law 2) > "
+    "Single-Authority Minimalism (Law 3), Functional Core (Law 1), & Phase N+1 Trajectory > "
+    "Tactical Local DRY/SLAP`.\n"
+    "1. **Veto Regressions & Promote Dominated Fixes (`vetoed_ids`, `promoted_auto_fixes`):** "
+    "Unmentioned `A*` items survive automatically in `auto_fix`. Veto any `A*` that leaks "
+    "lower-stratum authority upward (`CartesianSpace::image_size()`), splits register-resident "
+    "hot loops, adds lifetime sprawl, defends zero-prod-caller exports, lacks reachability, or "
+    "polishes a file slated for macro deletion. Reclassify any `D*`/`M*` item strictly "
+    "dominated by `S0..S2` laws (`<= 60` LoC, zero UX/scope/wire/dependency ambiguity) into "
+    "`promoted_auto_fixes` (`0` user modals).\n"
+    "2. **Enforce 4-Gate Materiality Floor & Causal Atomic Brief Packets (`decisions <= 3`):** "
+    "Keep a `D*`/`M*` decision ONLY when genuine Pareto trade-offs remain on (A) concept/code "
+    "deletion, (B) domain authority or hot-path design, (C) `Phase N+1` / bilateral contract / "
+    "CI parity, or (D) commit-seam structure. Order `decisions` causally (`root -> child`, "
+    "setting 1-based `depends_on` indices or `[]` for roots) and NEVER bundle orthogonal "
+    "mechanisms or `Part 1 + Part 2` into one decision. For each decision, emit: single-line "
+    "atomic `question` (`<= 260` chars, `1` `?`), `2-6` line `specimen` (code slice, target "
+    "signature, or file-tree seam), symmetric `tradeoffs` (substantive pros AND cons for EVERY "
+    "option: architectural cleanliness, correctness, maintainability, UX, and runtime/CI "
+    "impact, never trivial 10-40 LoC counts, plus multi-lens Socratic critique—radical "
+    "deletion/fatal-flaw, general solution vs local patch, provable vs taste, edge-case "
+    "red-team, horizon split—flipping `recommendation` whenever a cleaner/more general design "
+    "wins), single-line `(Recommended) `-prefixed `recommendation` (`<= 220` chars), `1..3` "
+    "single-line `alternatives` (`<= 220` chars), and `promote_to`.\n"
+    "3. **Synthesize `architectural_notes`:** Provide 1-3 concise bullets summarizing accepted "
+    "design trade-offs or explicit `ROADMAP.md` deferrals for the human PR diff walkthrough.\n"
     f"{goal_block}"
     f"{decisions_block}\n"
     f"## Stage-1 Candidates ({len(candidates)})\n```json\n{candidates_json}\n```\n\n"
@@ -348,7 +390,7 @@ def apply_arbitration(
   base_review_map: Mapping[str, object],
   repo_root: Path = DEFAULT_REPO_ROOT,
 ) -> ArbitrationOutcome:
-  """Deterministically project Arbiter output over valid Stage-1 candidate IDs and enrich review_map."""
+  """Project Arbiter output over valid Stage-1 candidate IDs and enrich review_map."""
   candidates = index_stage1_candidates(stage1)
   raw_vetoed = arbiter_result.get("vetoed_ids")
   vetoed_set: set[str] = (
@@ -386,10 +428,14 @@ def apply_arbitration(
   capped_decisions: list[dict[str, object]] = []
   for pos, (_, _, dec) in enumerate(kept_entries, start=1):
     raw_deps = dec.pop("_raw_depends_on", ())
-    capped_decisions.append({**dec, "depends_on": _remap_depends_on(raw_deps, raw_to_kept_pos, pos)})
+    capped_decisions.append(
+      {**dec, "depends_on": _remap_depends_on(raw_deps, raw_to_kept_pos, pos)}
+    )
 
   surviving_auto = [
-    dict(item) for idx, item in enumerate(stage1.auto_fix, 1) if f"A{idx}" not in vetoed_set and f"A{idx}" not in absorbed_ids
+    dict(item)
+    for idx, item in enumerate(stage1.auto_fix, 1)
+    if f"A{idx}" not in vetoed_set and f"A{idx}" not in absorbed_ids
   ]
   promoted_auto = _extract_promoted_auto_fixes(
     arbiter_result.get("promoted_auto_fixes"),
@@ -410,7 +456,10 @@ def apply_arbitration(
     if isinstance(raw_notes, Sequence) and not isinstance(raw_notes, (str, bytes))
     else []
   )
-  enriched_map = {**base_review_map, "architectural_notes": list(dict.fromkeys([*prior_notes, *notes]))}
+  enriched_map = {
+    **base_review_map,
+    "architectural_notes": list(dict.fromkeys([*prior_notes, *notes])),
+  }
   return ArbitrationOutcome(
     auto_fix=[*surviving_auto, *promoted_auto],
     needs_decision=capped_decisions,
@@ -447,12 +496,18 @@ def _normalize_decision(
   file_key = normalize_repo_path(str(raw_dec.get("file", "")), repo_root)
   raw_related = raw_dec.get("related_files")
   related = (
-    [normalize_repo_path(str(p), repo_root) for p in cast("Sequence[object]", raw_related) if str(p).strip()]
+    [
+      normalize_repo_path(str(p), repo_root)
+      for p in cast("Sequence[object]", raw_related)
+      if str(p).strip()
+    ]
     if isinstance(raw_related, Sequence) and not isinstance(raw_related, str)
     else []
   )
   reviewers = _collect_reviewers(valid_sources, candidates)
-  line_start, line_end, inherited_symbol = _inherit_tactical_location(file_key, valid_sources, candidates, repo_root)
+  line_start, line_end, inherited_symbol = _inherit_tactical_location(
+    file_key, valid_sources, candidates, repo_root
+  )
   symbol = str(raw_dec.get("symbol", "")).strip() or inherited_symbol
   title = " ".join(str(raw_dec.get("title", "")).split())
   question = _sanitize_question(str(raw_dec.get("question", "")), title, file_key)
@@ -543,7 +598,9 @@ def _sanitize_question(raw_question: str, title: str, file_key: str) -> str:
     base = f"Which approach should {file_key or 'this module'} use: {base}"
   for left, right, rep_left, rep_right in PAIRED_BUNDLING_REPLACEMENTS:
     while left in base.lower() and right in base.lower():
-      base = _replace_case_insensitive(_replace_case_insensitive(base, left, rep_left), right, rep_right)
+      base = _replace_case_insensitive(
+        _replace_case_insensitive(base, left, rep_left), right, rep_right
+      )
   if len(base) > MAX_QUESTION_CHARS:
     base = f"{base[: MAX_QUESTION_CHARS - 1].rstrip(' ?;,.')}?"
   return _collapse_extra_interrogatives(base)
@@ -599,7 +656,13 @@ def _extract_promoted_auto_fixes(
     item = cast("Mapping[str, object]", entry)
     sid = str(item.get("source_id", "")).strip()
     fix = str(item.get("fix", "")).strip()
-    if not sid or not fix or sid in seen_sources or sid in excluded_ids or not sid.startswith(("D", "M")):
+    if (
+      not sid
+      or not fix
+      or sid in seen_sources
+      or sid in excluded_ids
+      or not sid.startswith(("D", "M"))
+    ):
       continue
     src = candidates.get(sid)
     if src is None:
@@ -607,7 +670,9 @@ def _extract_promoted_auto_fixes(
     seen_sources.add(sid)
     raw_file = str(item.get("file", "")).strip() or _candidate_primary_file(src)
     file_key = normalize_repo_path(raw_file, repo_root)
-    line_start, line_end, symbol = _inherit_tactical_location(file_key, (sid,), candidates, repo_root)
+    line_start, line_end, symbol = _inherit_tactical_location(
+      file_key, (sid,), candidates, repo_root
+    )
     reach = str(src.get("reachability") or src.get("invariant_or_phase_collision") or "").strip()
     why = str(src.get("why") or src.get("invariant_or_phase_collision") or "").strip()
     promoted.append(
@@ -654,7 +719,9 @@ def _collect_reviewers(
   return reviewers
 
 
-def _remap_depends_on(raw_depends: object, raw_to_kept_pos: Mapping[int, int], decision_pos: int) -> list[int]:
+def _remap_depends_on(
+  raw_depends: object, raw_to_kept_pos: Mapping[int, int], decision_pos: int
+) -> list[int]:
   if not isinstance(raw_depends, Sequence) or isinstance(raw_depends, (str, bytes)):
     return []
   deps: list[int] = []
@@ -673,7 +740,10 @@ def _inherit_tactical_location(
   repo_root: Path,
 ) -> tuple[int, int, str]:
   tactical = [candidates[sid] for sid in valid_sources if sid.startswith(("A", "D"))]
-  chosen = next((c for c in tactical if normalize_repo_path(str(c.get("file", "")), repo_root) == file_key), None)
+  chosen = next(
+    (c for c in tactical if normalize_repo_path(str(c.get("file", "")), repo_root) == file_key),
+    None,
+  )
   if chosen is None:
     return 1, 1, ""
   start = max(1, int(cast("int", chosen.get("line_start", 1))))

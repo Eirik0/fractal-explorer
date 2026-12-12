@@ -111,7 +111,7 @@ class _IndexedFinding:
 
 
 def normalize_repo_path(raw_file: str, repo_root: Path = DEFAULT_REPO_ROOT) -> str:
-  """Normalize an arbitrary file path (with optional :line[:col] suffix) to a repo-relative POSIX path."""
+  """Normalize a file path (with optional :line[:col] suffix) to a repo-relative POSIX path."""
   root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
   return _normalize_file_key(raw_file, root_prefix)
 
@@ -125,7 +125,11 @@ def _normalize_file_key(raw_file: str, root_prefix: str) -> str:
 
 def _tokenize(text: str) -> frozenset[str]:
   expanded = CAMEL_SPLIT_RE.sub(r"\1 \2", text).lower()
-  return frozenset(tok for tok in WORD_RE.findall(expanded) if len(tok) >= MIN_TOKEN_LENGTH and tok not in STOP_WORDS)
+  return frozenset(
+    tok
+    for tok in WORD_RE.findall(expanded)
+    if len(tok) >= MIN_TOKEN_LENGTH and tok not in STOP_WORDS
+  )
 
 
 def _index_finding(
@@ -185,10 +189,18 @@ def _representative_priority(item: _IndexedFinding) -> tuple[int, int, int, int]
 
 def _fuse_cluster(cluster: list[_IndexedFinding]) -> dict[str, object]:
   best = max(cluster, key=_representative_priority)
-  reviewers = list(dict.fromkeys(m.reviewer for m in sorted(cluster, key=lambda item: item.lens_index)))
+  reviewers = list(
+    dict.fromkeys(m.reviewer for m in sorted(cluster, key=lambda item: item.lens_index))
+  )
 
-  best_severity = min((str(m.raw.get("severity", "low")) for m in cluster), key=lambda s: SEVERITY_RANK.get(s, 3))
-  disposition = "needs_decision" if any(m.raw.get("disposition") == "needs_decision" for m in cluster) else "auto_fix"
+  best_severity = min(
+    (str(m.raw.get("severity", "low")) for m in cluster), key=lambda s: SEVERITY_RANK.get(s, 3)
+  )
+  disposition = (
+    "needs_decision"
+    if any(m.raw.get("disposition") == "needs_decision" for m in cluster)
+    else "auto_fix"
+  )
 
   alternatives: list[str] = []
   for member in cluster:
@@ -202,7 +214,9 @@ def _fuse_cluster(cluster: list[_IndexedFinding]) -> dict[str, object]:
   min_start = min(m.line_start for m in cluster)
   max_end = max(m.line_end for m in cluster)
   span_gap = max(0, max(m.line_start for m in cluster) - min(m.line_end for m in cluster))
-  line_start, line_end = (min_start, max_end) if span_gap <= MAX_HULL_MERGE_GAP else (best.line_start, best.line_end)
+  line_start, line_end = (
+    (min_start, max_end) if span_gap <= MAX_HULL_MERGE_GAP else (best.line_start, best.line_end)
+  )
 
   fused: dict[str, object] = {
     **best.raw,
@@ -249,7 +263,9 @@ def aggregate_findings(
         cast("Mapping[str, object]", raw_item),
         root_prefix,
       )
-      matched_cluster = next((c for c in clusters if any(_are_duplicates(member, indexed) for member in c)), None)
+      matched_cluster = next(
+        (c for c in clusters if any(_are_duplicates(member, indexed) for member in c)), None
+      )
       if matched_cluster is None:
         clusters.append([indexed])
       else:

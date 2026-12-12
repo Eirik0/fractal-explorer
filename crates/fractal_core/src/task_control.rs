@@ -69,7 +69,9 @@ impl TaskControl {
   }
 
   pub fn can_split_above(&self, min_samples: u64) -> bool {
-    self.can_split && self.interrupt_flag.load(Ordering::Relaxed) == INTERRUPT_NONE && self.samples_remaining() > min_samples
+    self.can_split
+      && self.interrupt_flag.load(Ordering::Relaxed) == INTERRUPT_NONE
+      && self.samples_remaining() > min_samples
   }
 
   pub fn request_split(&self) {
@@ -83,7 +85,12 @@ impl TaskControl {
   /// Requests a cooperative time-slice yield without overriding a pending split or cancel.
   #[inline]
   pub fn request_yield(&self) {
-    let _ = self.interrupt_flag.compare_exchange(INTERRUPT_NONE, INTERRUPT_YIELD, Ordering::Relaxed, Ordering::Relaxed);
+    let _ = self.interrupt_flag.compare_exchange(
+      INTERRUPT_NONE,
+      INTERRUPT_YIELD,
+      Ordering::Relaxed,
+      Ordering::Relaxed,
+    );
   }
 
   #[inline]

@@ -118,7 +118,8 @@ impl RenderPass {
     let full_row_pixels = size.width.div_ceil(self.step);
     let first_row_pixels = size.width.saturating_sub(start.x).div_ceil(self.step);
 
-    (u64::from(first_row_pixels) + u64::from(rows - 1) * u64::from(full_row_pixels)) * self.samples_per_pixel()
+    (u64::from(first_row_pixels) + u64::from(rows - 1) * u64::from(full_row_pixels))
+      * self.samples_per_pixel()
   }
 
   pub(super) fn samples_per_pixel(self) -> u64 {
@@ -126,7 +127,13 @@ impl RenderPass {
   }
 
   #[inline]
-  pub(super) fn draw_pixel(self, image: &SafeImageView, view_pixel: Point<u32>, color: Rgb, dirty_batch: &DirtyTileBatch<'_>) {
+  pub(super) fn draw_pixel(
+    self,
+    image: &SafeImageView,
+    view_pixel: Point<u32>,
+    color: Rgb,
+    dirty_batch: &DirtyTileBatch<'_>,
+  ) {
     if self.step > 1 {
       image.fill_rect(Rect::new(view_pixel, Size::new(self.step, self.step)), color, dirty_batch);
     } else {
@@ -141,11 +148,27 @@ mod tests {
 
   #[test]
   fn test_samples_remaining() {
-    assert_eq!(RenderPass { step: 10, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)), 100);
-    assert_eq!(RenderPass { step: 3, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(10, 10)), 16);
-    assert_eq!(RenderPass { step: 1, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)), 10_000);
-    assert_eq!(RenderPass { step: 1, samples: 2 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)), 40_000);
-    assert_eq!(RenderPass { step: 1, samples: 64 }.samples_remaining(Point::new(0, 0), Size::new(3840, 2160)), 33_973_862_400);
+    assert_eq!(
+      RenderPass { step: 10, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)),
+      100
+    );
+    assert_eq!(
+      RenderPass { step: 3, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(10, 10)),
+      16
+    );
+    assert_eq!(
+      RenderPass { step: 1, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)),
+      10_000
+    );
+    assert_eq!(
+      RenderPass { step: 1, samples: 2 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)),
+      40_000
+    );
+    assert_eq!(
+      RenderPass { step: 1, samples: 64 }
+        .samples_remaining(Point::new(0, 0), Size::new(3840, 2160)),
+      33_973_862_400
+    );
   }
 
   #[test]
@@ -174,7 +197,10 @@ mod tests {
               visited_pixels += 1;
             }
           }
-          assert_eq!(pass.samples_remaining(start, size), visited_pixels * pass.samples_per_pixel());
+          assert_eq!(
+            pass.samples_remaining(start, size),
+            visited_pixels * pass.samples_per_pixel()
+          );
         }
       }
     }

@@ -1,3 +1,5 @@
+toml-version = "v1.0.0"
+
 [files]
 include = ["**/*.toml"]
 
@@ -5,4 +7,4 @@ include = ["**/*.toml"]
 indent-style = "space"
 indent-width = 2
 line-ending = "lf"
-line-width = 127
+line-width = 100

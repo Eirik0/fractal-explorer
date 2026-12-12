@@ -28,7 +28,9 @@ STASH_CLEAN_ACTIONS = frozenset({"push", "save"})
 CD_COMMANDS = frozenset({"cd", "chdir", "set-location", "sl", "push-location"})
 PUSH_LOCATION_COMMANDS = frozenset({"push-location"})
 POP_LOCATION_COMMANDS = frozenset({"pop-location"})
-SHELL_PREFIX_KEYWORDS = frozenset({"if", "then", "else", "elif", "while", "until", "do", "!", "env", "command", "exec"})
+SHELL_PREFIX_KEYWORDS = frozenset(
+  {"if", "then", "else", "elif", "while", "until", "do", "!", "env", "command", "exec"}
+)
 
 GH_ARG_FLAGS = frozenset({"-R", "--repo", "--hostname"})
 GH_READONLY_VERBS: dict[str, frozenset[str]] = {
@@ -66,7 +68,7 @@ def decode_json_value(raw: str) -> object:
 
 
 def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) -> int:
-  """Read Antigravity PreToolUse JSON from stdin and write an exception-total GuardDecision JSON to stdout."""
+  """Read PreToolUse JSON from stdin and write an exception-total GuardDecision JSON to stdout."""
   writer = out_stream if out_stream is not None else sys.stdout
   raw = ""
   decision = GuardDecision("allow")
@@ -86,7 +88,8 @@ def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) 
     if any(keyword in lowered_raw for keyword in FAST_ALLOW_KEYWORDS):
       decision = GuardDecision(
         "force_ask",
-        "git_guard encountered an unexpected OS or path error while inspecting a git/gh command; confirm before running.",
+        "git_guard encountered an unexpected OS or path error while inspecting a git/gh command; "
+        "confirm before running.",
       )
 
   serialized = f"{json.dumps(decision.to_dict(), ensure_ascii=True)}\n"
@@ -220,7 +223,9 @@ def _step_statement(state: _SimState, exe: str, rest: Sequence[str]) -> GuardDec
   if exe == "gh":
     _evaluate_gh_statement(state, rest)
   elif _invokes_open_pr_script(exe, rest):
-    state.force_ask_reasons.append("open_pr.py opens a pull request and requires explicit per-turn user approval.")
+    state.force_ask_reasons.append(
+      "open_pr.py opens a pull request and requires explicit per-turn user approval."
+    )
   return None
 
 
@@ -235,7 +240,8 @@ def _evaluate_git_statement(state: _SimState, args: Sequence[str]) -> GuardDecis
     if repo_state is not None and repo_state.branch == PROTECTED_BRANCH:
       decision = GuardDecision(
         "deny",
-        f"Direct git commit on protected branch '{PROTECTED_BRANCH}' is blocked; switch to a feature branch first.",
+        f"Direct git commit on protected branch '{PROTECTED_BRANCH}' is blocked; "
+        "switch to a feature branch first.",
       )
   elif subcommand == "stash":
     action = _first_positional(sub_args) or "push"
@@ -244,7 +250,9 @@ def _evaluate_git_statement(state: _SimState, args: Sequence[str]) -> GuardDecis
   elif subcommand in {"switch", "checkout"}:
     decision = _handle_branch_transition(state, cmd_cwd, subcommand, sub_args)
   elif subcommand == "push":
-    state.force_ask_reasons.append("git push mutates remote repository state and requires explicit per-turn user approval.")
+    state.force_ask_reasons.append(
+      "git push mutates remote repository state and requires explicit per-turn user approval."
+    )
   return decision
 
 
@@ -285,11 +293,14 @@ def _handle_branch_transition(
     if repo_root is not None and not discard and not stashed:
       dirty = _has_dirty_tracked_files(repo_root)
       if dirty is None:
-        state.force_ask_reasons.append("Unable to verify working-tree cleanliness via git status; confirm branch creation.")
+        state.force_ask_reasons.append(
+          "Unable to verify working-tree cleanliness via git status; confirm branch creation."
+        )
       elif dirty:
         return GuardDecision(
           "deny",
-          "Tracked files have uncommitted changes; commit, stash, or use git worktree before creating a new branch.",
+          "Tracked files have uncommitted changes; commit, stash, or use git worktree before "
+          "creating a new branch.",
         )
     if repo_state is not None:
       repo_state.branch = created_branch
@@ -336,7 +347,15 @@ def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
     if git_exe is None:
       return None
     res = subprocess.run(
-      [git_exe, "--no-optional-locks", "-C", str(repo_dir), "status", "--porcelain", "--untracked-files=no"],
+      [
+        git_exe,
+        "--no-optional-locks",
+        "-C",
+        str(repo_dir),
+        "status",
+        "--porcelain",
+        "--untracked-files=no",
+      ],
       check=False,
       capture_output=True,
       text=True,
@@ -371,7 +390,9 @@ def _evaluate_gh_statement(state: _SimState, args: Sequence[str]) -> None:
   verb = positionals[1] if len(positionals) >= MIN_GH_POSITIONALS else ""
   if not verb or verb not in GH_READONLY_VERBS[noun]:
     label = f"gh {noun} {verb}".strip()
-    state.force_ask_reasons.append(f"{label} mutates remote GitHub {noun} state and requires explicit per-turn user approval.")
+    state.force_ask_reasons.append(
+      f"{label} mutates remote GitHub {noun} state and requires explicit per-turn user approval."
+    )
 
 
 def _invokes_open_pr_script(exe: str, args: Sequence[str]) -> bool:
@@ -379,7 +400,9 @@ def _invokes_open_pr_script(exe: str, args: Sequence[str]) -> bool:
     return True
   if exe == "uv":
     run_start = _find_uv_run_start(args)
-    return run_start is not None and _scan_python_args_for_open_pr(args, run_start, allow_uv_flags=True)
+    return run_start is not None and _scan_python_args_for_open_pr(
+      args, run_start, allow_uv_flags=True
+    )
   if exe.startswith("python") or exe == "py":
     return _scan_python_args_for_open_pr(args, 0)
   return False
@@ -398,7 +421,9 @@ def _find_uv_run_start(args: Sequence[str]) -> int | None:
   return None
 
 
-def _scan_python_args_for_open_pr(args: Sequence[str], start_idx: int, *, allow_uv_flags: bool = False) -> bool:
+def _scan_python_args_for_open_pr(
+  args: Sequence[str], start_idx: int, *, allow_uv_flags: bool = False
+) -> bool:
   idx = start_idx
   can_consume_python = allow_uv_flags
   while idx < len(args):
@@ -413,7 +438,9 @@ def _scan_python_args_for_open_pr(args: Sequence[str], start_idx: int, *, allow_
       idx += 2
     elif tok.startswith("-"):
       idx += 1
-    elif can_consume_python and (_exe_basename(tok).startswith("python") or _exe_basename(tok) == "py"):
+    elif can_consume_python and (
+      _exe_basename(tok).startswith("python") or _exe_basename(tok) == "py"
+    ):
       can_consume_python = False
       idx += 1
     else:
@@ -520,7 +547,12 @@ def _find_flag_arg(args: Sequence[str], flags: frozenset[str]) -> str | None:
     for flag in flags:
       if flag.startswith("--") and tok.startswith(f"{flag}="):
         return tok.partition("=")[2]
-      if len(flag) == SHORT_FLAG_LEN and not flag.startswith("--") and len(tok) > SHORT_FLAG_LEN and tok.startswith(flag):
+      if (
+        len(flag) == SHORT_FLAG_LEN
+        and not flag.startswith("--")
+        and len(tok) > SHORT_FLAG_LEN
+        and tok.startswith(flag)
+      ):
         return tok[SHORT_FLAG_LEN:]
   return None
 

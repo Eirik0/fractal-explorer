@@ -51,7 +51,7 @@ def decode_json_value(raw: str) -> object:
 
 
 def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) -> int:
-  """Read Antigravity PreToolUse JSON from stdin and write an exception-total GuardDecision JSON to stdout."""
+  """Read PreToolUse JSON from stdin and write an exception-total GuardDecision JSON to stdout."""
   writer = out_stream if out_stream is not None else sys.stdout
   decision = GuardDecision("allow")
   try:
@@ -86,10 +86,13 @@ def evaluate_questions(questions: Sequence[object]) -> GuardDecision:
   item = cast("Mapping[str, object]", raw_item)
   if any(bool(item.get(key)) for key in MULTI_SELECT_KEYS):
     return _deny(
-      "Multi-select checkboxes are disabled; auto-apply uncontested items and ask contested trade-offs 1 at a time."
+      "Multi-select checkboxes are disabled; auto-apply uncontested items and ask contested "
+      "trade-offs 1 at a time."
     )
 
-  violation = _validate_question_text(item.get("question")) or _validate_options(item.get("options"))
+  violation = _validate_question_text(item.get("question")) or _validate_options(
+    item.get("options")
+  )
   if violation is not None:
     return _deny(violation)
   return GuardDecision("allow")
@@ -128,10 +131,16 @@ def _validate_question_text(raw_question: object) -> str | None:
   if not isinstance(raw_question, str):
     return "Question text must be a non-empty string."
   if "\n" in raw_question or "\r" in raw_question:
-    return "Keep question text single-line; place multi-line code snippets in the prose explanation above ask_question."
+    return (
+      "Keep question text single-line; place multi-line code snippets in the prose explanation "
+      "above ask_question."
+    )
   trimmed = raw_question.strip()
   if len(trimmed) < MIN_QUESTION_CHARS or len(trimmed) > MAX_QUESTION_CHARS:
-    return f"Keep question text between {MIN_QUESTION_CHARS} and {MAX_QUESTION_CHARS} chars (got {len(trimmed)})."
+    return (
+      f"Keep question text between {MIN_QUESTION_CHARS} and {MAX_QUESTION_CHARS} chars "
+      f"(got {len(trimmed)})."
+    )
   return _check_question_atomicity(_strip_backtick_spans(trimmed))
 
 
@@ -141,7 +150,9 @@ def _check_question_atomicity(prose: str) -> str | None:
   lowered = prose.lower()
   for left, right in PAIRED_BUNDLING_MARKERS:
     if left in lowered and right in lowered:
-      return f"Unbundle multi-part '{left}' / '{right}' clauses into sequential 1-at-a-time decisions."
+      return (
+        f"Unbundle multi-part '{left}' / '{right}' clauses into sequential 1-at-a-time decisions."
+      )
   return None
 
 
@@ -155,7 +166,9 @@ def _validate_options(raw_options: object) -> str | None:
   extracted, parse_err = _extract_option_list(items)
   if parse_err is not None:
     return parse_err
-  return _check_option_uniqueness_and_non_triviality(extracted) or _check_option_prefixes_and_bounds(extracted)
+  return _check_option_uniqueness_and_non_triviality(
+    extracted
+  ) or _check_option_prefixes_and_bounds(extracted)
 
 
 def _extract_option_list(items: Sequence[object]) -> tuple[list[str], str | None]:
@@ -165,7 +178,13 @@ def _extract_option_list(items: Sequence[object]) -> tuple[list[str], str | None
     if label is None:
       return [], "Every option must be a non-empty string."
     if "\n" in label or "\r" in label:
-      return [], "Keep option labels single-line; move code examples into the prose explanation above ask_question."
+      return (
+        [],
+        (
+          "Keep option labels single-line; move code examples into the prose explanation above "
+          "ask_question."
+        ),
+      )
     extracted.append(label.strip())
   return extracted, None
 
@@ -195,22 +214,33 @@ def _check_option_uniqueness_and_non_triviality(options: Sequence[str]) -> str |
   if len(set(normalized_bodies)) != len(normalized_bodies):
     return "Every option must be distinct."
   if len(normalized_bodies) == MIN_OPTIONS and set(normalized_bodies) <= TRIVIAL_BINARY_ANSWERS:
-    return "Do not use ask_question for bare Yes/No confirmations; ask trivial yes/no questions in plain text."
+    return (
+      "Do not use ask_question for bare Yes/No confirmations; ask trivial yes/no questions in "
+      "plain text."
+    )
   return None
 
 
 def _check_option_prefixes_and_bounds(options: Sequence[str]) -> str | None:
   first_body = _split_recommended_body(options[0])
   if first_body is None:
-    return f"Prefix options[0] with '{RECOMMENDED_CANONICAL}' after multi-lens Socratic falsification."
+    return (
+      f"Prefix options[0] with '{RECOMMENDED_CANONICAL}' after multi-lens Socratic falsification."
+    )
   if len(first_body) < MIN_OPTION_CHARS or len(options[0]) > MAX_OPTION_CHARS:
-    return f"Keep options[0] <= {MAX_OPTION_CHARS} chars with a >= {MIN_OPTION_CHARS}-char body (got {len(options[0])})."
+    return (
+      f"Keep options[0] <= {MAX_OPTION_CHARS} chars with a >= {MIN_OPTION_CHARS}-char body "
+      f"(got {len(options[0])})."
+    )
 
   for idx, opt in enumerate(options[1:], start=2):
     if RECOMMENDED_TAG_LOWER in opt.lower():
       return f"Only options[0] may carry '(Recommended)' (found on option {idx})."
     if len(opt) < MIN_OPTION_CHARS or len(opt) > MAX_OPTION_CHARS:
-      return f"Keep option {idx} between {MIN_OPTION_CHARS} and {MAX_OPTION_CHARS} chars (got {len(opt)})."
+      return (
+        f"Keep option {idx} between {MIN_OPTION_CHARS} and {MAX_OPTION_CHARS} chars "
+        f"(got {len(opt)})."
+      )
   return None
 
 
@@ -265,7 +295,8 @@ def _deny(violation: str) -> GuardDecision:
   return GuardDecision(
     "deny",
     "RETRY REQUIRED via ask_question (never print a fake Markdown option menu in plain chat text): "
-    f"{violation} Follow .agents/skills/socratic-qa/SKILL.md: explain symmetric pros/cons naturally in prose if not "
+    f"{violation} Follow .agents/skills/socratic-qa/SKILL.md: explain symmetric pros/cons "
+    "naturally in prose if not "
     "already printed in this turn, then immediately re-call ask_question with 1 specific question.",
   )
 

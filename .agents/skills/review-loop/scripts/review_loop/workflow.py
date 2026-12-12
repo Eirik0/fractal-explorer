@@ -25,7 +25,13 @@ from review_loop.arbiter import (
 from review_loop.decoders import load_json_value, raw_decode_json_value
 from review_loop.deduplicate import FINDING_SCHEMA, aggregate_findings
 from review_loop.digest import StructuralDigest, build_structural_digest
-from review_loop.git_diff import DEFAULT_REPO_ROOT, DiffBundle, collect_changes, has_commits_ahead_of_default, run_git
+from review_loop.git_diff import (
+  DEFAULT_REPO_ROOT,
+  DiffBundle,
+  collect_changes,
+  has_commits_ahead_of_default,
+  run_git,
+)
 from review_loop.rubric import LensSpec, ReviewContext, build_prompt, load_lens_specs
 from review_loop.static_checks import check_static_invariants
 
@@ -66,13 +72,17 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
 
   phase("Collect Diff, Structural Digest, & Static Checks")
   diff_bundle = collect_changes(args.base_ref, repo_root=repo_root)
-  static_issues = check_static_invariants(repo_root=repo_root, check_branch=diff_bundle.targets_worktree)
+  static_issues = check_static_invariants(
+    repo_root=repo_root, check_branch=diff_bundle.targets_worktree
+  )
   if not diff_bundle.inline_diff and not diff_bundle.omitted_files:
     _write_empty_report(diff_bundle, static_issues)
     return
 
   incremental_head = bool(args.prior_fixes) and args.base_ref == "HEAD"
-  prior_snap = await _recover_prior_digest(runtime, args, diff_bundle.base_rev, incremental_head=incremental_head)
+  prior_snap = await _recover_prior_digest(
+    runtime, args, diff_bundle.base_rev, incremental_head=incremental_head
+  )
   digest = build_structural_digest(
     diff_bundle,
     repo_root=repo_root,
@@ -86,10 +96,14 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
     prior_fixes=args.prior_fixes,
     has_branch_commits=has_commits_ahead_of_default(repo_root),
   )
-  macro_active = should_run_macro_critic(diff_bundle, digest, scope=scope, prior_fixes=args.prior_fixes)
+  macro_active = should_run_macro_critic(
+    diff_bundle, digest, scope=scope, prior_fixes=args.prior_fixes
+  )
   log(
-    f"Base={args.base_ref}, scope={scope}, model={args.model}, macro={macro_active}({args.macro_model}), "
-    f"touched_files={len(diff_bundle.changed_files)}, omitted_files={len(diff_bundle.omitted_files)}, "
+    f"Base={args.base_ref}, scope={scope}, model={args.model}, "
+    f"macro={macro_active}({args.macro_model}), "
+    f"touched_files={len(diff_bundle.changed_files)}, "
+    f"omitted_files={len(diff_bundle.omitted_files)}, "
     f"commits={len(diff_bundle.commit_subjects)}, static_issues={len(static_issues)}"
   )
 
@@ -101,14 +115,20 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
   phase("Parallel Fresh-Context Reviews")
   results = await parallel(
     tasks,
-    lambda task: agent(task.prompt, schema=task.schema, role=task.role_title, type_name="research", model=task.model),
+    lambda task: agent(
+      task.prompt, schema=task.schema, role=task.role_title, type_name="research", model=task.model
+    ),
   )
 
   phase("Aggregate & Arbitrate Findings")
   tactical_results = results[: len(tactical_specs)]
-  auto_fix, needs_decision = aggregate_findings(tactical_specs, tactical_results, repo_root=repo_root)
+  auto_fix, needs_decision = aggregate_findings(
+    tactical_specs, tactical_results, repo_root=repo_root
+  )
   macro_challenges = _extract_macro_challenges(results[-1]) if macro_active else []
-  stage1 = Stage1Candidates(auto_fix=auto_fix, needs_decision=needs_decision, macro_challenges=macro_challenges)
+  stage1 = Stage1Candidates(
+    auto_fix=auto_fix, needs_decision=needs_decision, macro_challenges=macro_challenges
+  )
 
   arbiter_ran = False
   vetoed_count = 0
@@ -123,9 +143,15 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
       approved_decisions=args.approved_decisions,
     )
     arb_raw = await agent(
-      arb_prompt, schema=ARBITER_SCHEMA, role=ARBITER_ROLE_TITLE, type_name="research", model=arbiter_model
+      arb_prompt,
+      schema=ARBITER_SCHEMA,
+      role=ARBITER_ROLE_TITLE,
+      type_name="research",
+      model=arbiter_model,
     )
-    outcome = apply_arbitration(stage1, arb_raw, base_review_map=digest.review_map, repo_root=repo_root)
+    outcome = apply_arbitration(
+      stage1, arb_raw, base_review_map=digest.review_map, repo_root=repo_root
+    )
     auto_fix, needs_decision, review_map, vetoed_count = (
       outcome.auto_fix,
       outcome.needs_decision,
@@ -310,7 +336,9 @@ def _build_stage1_tasks(
     omitted_summaries=digest.omitted_summaries,
     pass2_delta_markdown=digest.pass2_delta_markdown,
   )
-  routing_files = args.focus_files if (args.prior_fixes and args.focus_files) else diff_bundle.changed_files
+  routing_files = (
+    args.focus_files if (args.prior_fixes and args.focus_files) else diff_bundle.changed_files
+  )
   lenses = load_lens_specs(routing_files)
   tasks = [
     ReviewTask(
@@ -327,7 +355,9 @@ def _build_stage1_tasks(
       ReviewTask(
         task_id=MACRO_LENS_ID,
         role_title=MACRO_ROLE_TITLE,
-        prompt=build_macro_prompt(digest, user_goal=args.user_goal, approved_decisions=args.approved_decisions),
+        prompt=build_macro_prompt(
+          digest, user_goal=args.user_goal, approved_decisions=args.approved_decisions
+        ),
         schema=MACRO_SCHEMA,
         model=args.macro_model,
       )
@@ -339,7 +369,11 @@ def _extract_macro_challenges(raw_result: Mapping[str, object]) -> list[Mapping[
   raw_list = raw_result.get("challenges")
   if not isinstance(raw_list, list):
     return []
-  return [cast("Mapping[str, object]", item) for item in cast("list[object]", raw_list) if isinstance(item, Mapping)]
+  return [
+    cast("Mapping[str, object]", item)
+    for item in cast("list[object]", raw_list)
+    if isinstance(item, Mapping)
+  ]
 
 
 def _write_empty_report(diff_bundle: DiffBundle, static_issues: list[dict[str, str]]) -> None:

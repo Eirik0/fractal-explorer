@@ -29,12 +29,19 @@ function initializeTabs(container: HTMLElement): void {
   }
 }
 
-export function initializeSettingsController(worker: Worker, viewport: Viewport, init: ServerInit): void {
+export function initializeSettingsController(
+  worker: Worker,
+  viewport: Viewport,
+  init: ServerInit,
+): void {
   const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button");
   const resetViewButton = document.querySelector<HTMLButtonElement>("#reset-view-button");
   const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
 
-  assert(settingsButton && resetViewButton && settingsPane, "Required settings elements not found in the DOM");
+  assert(
+    settingsButton && resetViewButton && settingsPane,
+    "Required settings elements not found in the DOM",
+  );
 
   settingsButton.addEventListener("click", () => {
     settingsPane.classList.toggle("hidden");

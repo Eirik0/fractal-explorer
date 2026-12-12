@@ -1,5 +1,11 @@
 import { assert } from "../assert.ts";
-import { COMPLETED_WORDS, CURSOR_WORDS, EMPTY_WORDS, type FrameTelemetry, SPLIT_WORDS } from "./frame.decoder.ts";
+import {
+  COMPLETED_WORDS,
+  CURSOR_WORDS,
+  EMPTY_WORDS,
+  type FrameTelemetry,
+  SPLIT_WORDS,
+} from "./frame.decoder.ts";
 
 const FADE_DURATION_MS = 550;
 const FULL_CIRCLE_RADIANS = Math.PI * 2;
@@ -80,7 +86,11 @@ export class OverlayRenderer {
     this.pixelRatio_ = pixelRatio;
   }
 
-  public setIndicators_(renderIndicator: boolean, splitIndicator: boolean, completionIndicator: boolean): void {
+  public setIndicators_(
+    renderIndicator: boolean,
+    splitIndicator: boolean,
+    completionIndicator: boolean,
+  ): void {
     this.renderIndicator_ = renderIndicator;
     this.splitIndicator_ = splitIndicator;
     this.completionIndicator_ = completionIndicator;
@@ -174,7 +184,12 @@ export class OverlayRenderer {
     }
   }
 
-  private fillCompletionBatch_(coords: Uint32Array, scaleX: number, scaleY: number, fade: number): void {
+  private fillCompletionBatch_(
+    coords: Uint32Array,
+    scaleX: number,
+    scaleY: number,
+    fade: number,
+  ): void {
     this.context_.beginPath();
     for (let i = 0; i < coords.length; i += COMPLETED_WORDS) {
       const x = coords[i];
@@ -192,7 +207,12 @@ export class OverlayRenderer {
     this.context_.fill();
   }
 
-  private strokeCompletionBatch_(coords: Uint32Array, scaleX: number, scaleY: number, fade: number): void {
+  private strokeCompletionBatch_(
+    coords: Uint32Array,
+    scaleX: number,
+    scaleY: number,
+    fade: number,
+  ): void {
     const haloWidth = COMPLETION_HALO_WIDTH_PX * this.pixelRatio_;
     this.context_.beginPath();
     for (let i = 0; i < coords.length; i += COMPLETED_WORDS) {
@@ -228,7 +248,10 @@ export class OverlayRenderer {
     for (let i = 0; i < this.cursors_.length; i += CURSOR_WORDS) {
       const cursorX = this.cursors_[i];
       const cursorY = this.cursors_[i + 1];
-      assert(cursorX !== undefined && cursorY !== undefined, "Cursor buffer must contain X/Y pairs");
+      assert(
+        cursorX !== undefined && cursorY !== undefined,
+        "Cursor buffer must contain X/Y pairs",
+      );
       const centerX = (cursorX + 0.5) * scaleX;
       const centerY = (cursorY + 0.5) * scaleY;
       this.context_.moveTo(centerX + radius, centerY);
@@ -242,7 +265,12 @@ export class OverlayRenderer {
     this.context_.stroke();
   }
 
-  private strokeSplitPass_(now: number, scaleX: number, scaleY: number, passStyle: SplitPassStyle): void {
+  private strokeSplitPass_(
+    now: number,
+    scaleX: number,
+    scaleY: number,
+    passStyle: SplitPassStyle,
+  ): void {
     this.context_.strokeStyle = passStyle.style_;
     this.context_.lineWidth = passStyle.widthPx_ * this.pixelRatio_;
     for (const batch of this.splitBatches_) {

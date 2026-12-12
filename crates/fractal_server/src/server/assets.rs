@@ -94,6 +94,9 @@ mod tests {
   async fn test_static_handler_root_with_embed_serves_index_html() {
     let response = static_handler(Uri::from_static("/")).await.into_response();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()), Some("text/html"));
+    assert_eq!(
+      response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+      Some("text/html")
+    );
   }
 }

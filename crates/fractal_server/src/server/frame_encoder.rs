@@ -6,12 +6,14 @@ const SPLIT_WORDS: usize = 4;
 const COMPLETED_WORDS: usize = 4;
 
 /// Encodes a `FrameSnapshot` into a little-endian `u32` word stream:
-/// `[render_id, width, height, cursor_count, split_count, completed_count, cursors..., splits..., completed..., pixels...]`.
+/// `[render_id, width, height, cursor_count, split_count, completed_count, cursors..., splits...,
+/// completed..., pixels...]`.
 pub fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
   let size = snapshot.image.size();
   let cursor_count = u32::try_from(snapshot.cursors.len()).expect("cursor count fits in u32");
   let split_count = u32::try_from(snapshot.splits.len()).expect("split count fits in u32");
-  let completed_count = u32::try_from(snapshot.completed.len()).expect("completed count fits in u32");
+  let completed_count =
+    u32::try_from(snapshot.completed.len()).expect("completed count fits in u32");
   let total_words = FRAME_HEADER_WORDS
     + snapshot.cursors.len() * CURSOR_WORDS
     + snapshot.splits.len() * SPLIT_WORDS
@@ -76,7 +78,10 @@ mod tests {
     view.set_pixel(Point::new(0, 0), Rgb::new(10, 20, 30), &batch);
     view.set_pixel(Point::new(1, 0), Rgb::new(40, 50, 60), &batch);
 
-    let split = SplitLine::between(Rect::new(Point::new(0, 0), Size::new(1, 1)), Rect::new(Point::new(1, 0), Size::new(1, 1)));
+    let split = SplitLine::between(
+      Rect::new(Point::new(0, 0), Size::new(1, 1)),
+      Rect::new(Point::new(1, 0), Size::new(1, 1)),
+    );
     let completed_rect = Rect::new(Point::new(0, 0), Size::new(1, 1));
     let snapshot = FrameSnapshot {
       render_id: 7,
@@ -93,7 +98,26 @@ mod tests {
 
     assert_eq!(
       words,
-      [7, 2, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, Rgb::new(10, 20, 30).to_u32(), Rgb::new(40, 50, 60).to_u32()]
+      [
+        7,
+        2,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        1,
+        0,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        Rgb::new(10, 20, 30).to_u32(),
+        Rgb::new(40, 50, 60).to_u32()
+      ]
     );
   }
 }

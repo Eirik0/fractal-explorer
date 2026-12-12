@@ -140,7 +140,10 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
     {
       name: "rejects static class properties and methods",
       code: "class Swatch { public static readonly MAX_COUNT_ = 10; public static reset_(): void {} }",
-      errors: [{ message: /Static member 'MAX_COUNT_' is forbidden/u }, { message: /Static member 'reset_' is forbidden/u }],
+      errors: [
+        { message: /Static member 'MAX_COUNT_' is forbidden/u },
+        { message: /Static member 'reset_' is forbidden/u },
+      ],
     },
     {
       name: "rejects non-strictCamelCase private identifiers",

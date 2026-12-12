@@ -64,7 +64,9 @@ CHECKOUT_ACTION = CommentedScalar(
 )
 
 type YamlItem = str | FlowMap | dict[str, YamlValue]
-type YamlValue = bool | int | str | BlockScalar | CommentedScalar | list[YamlItem] | dict[str, YamlValue]
+type YamlValue = (
+  bool | int | str | BlockScalar | CommentedScalar | list[YamlItem] | dict[str, YamlValue]
+)
 
 
 def _format_scalar(value: str, *, in_flow: bool = False) -> str:
@@ -132,7 +134,10 @@ def _build_needs_and_if(job: JobSpec) -> tuple[YamlValue, YamlValue]:
     "always()",
     "!cancelled()",
     f"needs.determine-which-jobs.outputs.{job.id} == 'true'",
-    *(f"(needs.{dep}.result == 'success' || needs.determine-which-jobs.outputs.{dep} != 'true')" for dep in job.needs),
+    *(
+      f"(needs.{dep}.result == 'success' || needs.determine-which-jobs.outputs.{dep} != 'true')"
+      for dep in job.needs
+    ),
   ]
   return needs, BlockScalar(" &&\n".join(conditions))
 
@@ -152,7 +157,9 @@ def _build_job_dict(job: JobSpec, matrix_os: tuple[MatrixOs, ...]) -> dict[str, 
   if job.env:
     spec["env"] = dict[str, YamlValue](job.env)
   if job.os_matrix:
-    include_items: list[YamlItem] = [FlowMap({"name": entry.name, "os": entry.os}) for entry in matrix_os]
+    include_items: list[YamlItem] = [
+      FlowMap({"name": entry.name, "os": entry.os}) for entry in matrix_os
+    ]
     spec["strategy"] = {"matrix": {"include": include_items}}
 
   checkout_with: dict[str, YamlValue] = {}
@@ -187,10 +194,13 @@ def render_workflow(
   """Render .github/workflows/ci.yaml by filling template.yaml with serialized job dicts."""
   template = template_path.read_text(encoding="utf-8")
   env_block = "\n".join(dump_yaml({"env": dict[str, YamlValue](config.env)}, indent=0))
-  outputs_map: dict[str, YamlValue] = {job.id: f"${{{{ steps.detect.outputs.{job.id} }}}}" for job in config.jobs}
+  outputs_map: dict[str, YamlValue] = {
+    job.id: f"${{{{ steps.detect.outputs.{job.id} }}}}" for job in config.jobs
+  }
   outputs_block = "\n".join(dump_yaml({"outputs": outputs_map}, indent=4))
   jobs_block = "\n\n".join(
-    "\n".join(dump_yaml({job.id: _build_job_dict(job, config.matrix_os)}, indent=2)) for job in config.jobs
+    "\n".join(dump_yaml({job.id: _build_job_dict(job, config.matrix_os)}, indent=2))
+    for job in config.jobs
   )
   gate_needs_items: list[YamlItem] = [job.id for job in config.jobs]
   gate_needs_block = "\n".join(dump_yaml(gate_needs_items, indent=6))
@@ -234,7 +244,7 @@ def run_cli(
   out_stream: TextIO | None = None,
   err_stream: TextIO | None = None,
 ) -> int:
-  """Execute workflow generation/verification and return 0 on success, 1 on drift/error, or 2 on usage error."""
+  """Generate or verify CI workflow YAML; return 0 on success, 1 on drift/error, or 2 on usage."""
   stdout = sys.stdout if out_stream is None else out_stream
   stderr = sys.stderr if err_stream is None else err_stream
   args = list(sys.argv[1:] if argv is None else argv)

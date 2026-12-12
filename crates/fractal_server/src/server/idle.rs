@@ -4,7 +4,8 @@ pub const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 const INITIAL_STARTUP_GRACE_PERIOD: Duration = Duration::from_secs(60);
 const DISCONNECT_GRACE_PERIOD: Duration = Duration::from_secs(20);
-// Any single poll interval observing more than 5x the expected tick period indicates an OS sleep/suspend jump.
+// Any single poll interval observing more than 5x the expected tick period indicates an OS
+// sleep/suspend jump.
 const SUSPEND_JUMP_THRESHOLD: Duration = Duration::from_secs(5);
 const MAX_TICK_CREDIT: Duration = Duration::from_secs(2);
 
@@ -74,7 +75,8 @@ impl IdleTracker {
       return false;
     }
 
-    let suspended = mono_delta > SUSPEND_JUMP_THRESHOLD || wall_delta.is_some_and(|delta| delta > SUSPEND_JUMP_THRESHOLD);
+    let suspended = mono_delta > SUSPEND_JUMP_THRESHOLD
+      || wall_delta.is_some_and(|delta| delta > SUSPEND_JUMP_THRESHOLD);
     if suspended {
       // After OS sleep/hibernate, grant a fresh grace window so waking browser tabs can reconnect.
       self.elapsed_awake = Duration::ZERO;
@@ -183,7 +185,8 @@ mod tests {
       assert!(!tracker.poll_tick(mono, wall));
     }
 
-    // Simulate OS suspend where wall clock jumps forward by 2 hours while monotonic advances only 1s.
+    // Simulate OS suspend where wall clock jumps forward by 2 hours while monotonic advances only
+    // 1s.
     mono += IDLE_POLL_INTERVAL;
     wall += Duration::from_secs(7_200);
     assert!(!tracker.poll_tick(mono, wall));

@@ -14,7 +14,10 @@ impl CycleDetector {
     Self { interval: 1, countdown: 1, tortoise_x, tortoise_y }
   }
 
-  #[expect(clippy::float_cmp, reason = "exact IEEE-754 bit equality avoids false cycle positives near attractors")]
+  #[expect(
+    clippy::float_cmp,
+    reason = "exact IEEE-754 bit equality avoids false cycle positives near attractors"
+  )]
   pub fn check(&mut self, hare_x: f64, hare_y: f64) -> bool {
     if hare_x == self.tortoise_x && hare_y == self.tortoise_y {
       return true;

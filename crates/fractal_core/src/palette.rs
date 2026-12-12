@@ -91,7 +91,11 @@ impl Palette {
 
   #[inline]
   pub fn get_color(&self, i: u32, max_iterations: u32) -> Rgb {
-    if i == max_iterations { Self::INTERIOR_COLOR } else { self.colors[(i as usize) % self.colors.len()] }
+    if i == max_iterations {
+      Self::INTERIOR_COLOR
+    } else {
+      self.colors[(i as usize) % self.colors.len()]
+    }
   }
 }
 
@@ -126,8 +130,10 @@ mod tests {
 
   #[test]
   fn test_palette_interpolation_and_wrapping() {
-    let palette =
-      Palette::new(&[ColorStep { color: Rgb::new(0, 0, 0), steps: 2 }, ColorStep { color: Rgb::new(200, 100, 0), steps: 2 }]);
+    let palette = Palette::new(&[
+      ColorStep { color: Rgb::new(0, 0, 0), steps: 2 },
+      ColorStep { color: Rgb::new(200, 100, 0), steps: 2 },
+    ]);
 
     assert_eq!(palette.get_color(0, 10), Rgb::new(0, 0, 0));
     assert_eq!(palette.get_color(1, 10), Rgb::new(100, 50, 0));

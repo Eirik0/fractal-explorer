@@ -7,7 +7,10 @@ import * as Fractal from "./fractal.types.ts";
 import * as Message from "./message.types.ts";
 import * as Strategy from "./strategy.types.ts";
 
-const GOLDEN_CLIENT_MESSAGES_URL = new URL("../../crates/fractal_state/src/client-messages.golden.json", import.meta.url);
+const GOLDEN_CLIENT_MESSAGES_URL = new URL(
+  "../../crates/fractal_state/src/client-messages.golden.json",
+  import.meta.url,
+);
 
 void describe("ClientMessage golden wire contract", () => {
   void it("round-trips every TypeScript ClientMessage variant against the shared Rust JSON golden fixture", () => {

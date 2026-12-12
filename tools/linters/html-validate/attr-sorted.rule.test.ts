@@ -19,8 +19,16 @@ void describe("strict-html/attr-sorted", () => {
   });
 
   void it("rejects priority attributes in wrong relative order", () => {
-    expectInvalidHtml(validator, '<button type="button" class="tab-button">General</button>', /expected 'class, type'/u);
-    expectInvalidHtml(validator, '<link href="./src/style.css" rel="stylesheet" />', /expected 'rel, href'/u);
+    expectInvalidHtml(
+      validator,
+      '<button type="button" class="tab-button">General</button>',
+      /expected 'class, type'/u,
+    );
+    expectInvalidHtml(
+      validator,
+      '<link href="./src/style.css" rel="stylesheet" />',
+      /expected 'rel, href'/u,
+    );
   });
 
   void it("rejects non-priority attributes placed before priority attributes or out of alphabetical order", () => {

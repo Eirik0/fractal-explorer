@@ -90,12 +90,16 @@ def _check_ports_available(servers: list[Server], logger: logging.Logger) -> int
   for server in servers:
     host, port = parse_host_port(server.url)
     if _is_port_accepting(host, port):
-      logger.error("Port %s:%d required by [%s] is already in use by another process.", host, port, server.name)
+      logger.error(
+        "Port %s:%d required by [%s] is already in use by another process.", host, port, server.name
+      )
       return 1
   return None
 
 
-def _check_premature_exit(running_servers: list[_RunningServer], logger: logging.Logger) -> int | None:
+def _check_premature_exit(
+  running_servers: list[_RunningServer], logger: logging.Logger
+) -> int | None:
   for entry in running_servers:
     exit_code = entry.process.poll()
     if exit_code is not None:
@@ -154,7 +158,9 @@ def _start_running_server(server: Server, logger: logging.Logger) -> _RunningSer
     daemon=True,
   )
   output_thread.start()
-  return _RunningServer(server=server, process=process, output_thread=output_thread, ready_watcher=ready_watcher)
+  return _RunningServer(
+    server=server, process=process, output_thread=output_thread, ready_watcher=ready_watcher
+  )
 
 
 def _shutdown_servers(running_servers: list[_RunningServer]) -> None:
@@ -187,7 +193,7 @@ class Launcher:
     self.open_browser = open_browser
 
   def start_servers_and_launch_browser(self) -> int:
-    """Verify ports are free, launch servers, wait for readiness, open the browser, and supervise lifecycle."""
+    """Check ports, launch servers, wait for readiness, open the browser, and supervise."""
     logger = logging.getLogger(__name__)
     ansi_enabler.enable_on_win32()
 

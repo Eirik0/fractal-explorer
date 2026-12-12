@@ -5,10 +5,18 @@ const MAX_FRACTAL_DIMENSION = 16_384;
 const MAX_FRACTAL_PIXELS = 33_554_432;
 
 function clampFractalDimensions(rawWidth: number, rawHeight: number): [number, number] {
-  if (rawWidth <= MAX_FRACTAL_DIMENSION && rawHeight <= MAX_FRACTAL_DIMENSION && rawWidth * rawHeight <= MAX_FRACTAL_PIXELS) {
+  if (
+    rawWidth <= MAX_FRACTAL_DIMENSION
+    && rawHeight <= MAX_FRACTAL_DIMENSION
+    && rawWidth * rawHeight <= MAX_FRACTAL_PIXELS
+  ) {
     return [rawWidth, rawHeight];
   }
-  const dimFactor = Math.min(1, MAX_FRACTAL_DIMENSION / rawWidth, MAX_FRACTAL_DIMENSION / rawHeight);
+  const dimFactor = Math.min(
+    1,
+    MAX_FRACTAL_DIMENSION / rawWidth,
+    MAX_FRACTAL_DIMENSION / rawHeight,
+  );
   const areaFactor = Math.min(1, Math.sqrt(MAX_FRACTAL_PIXELS / (rawWidth * rawHeight)));
   const factor = Math.min(dimFactor, areaFactor);
   return [
@@ -43,7 +51,8 @@ export function computeViewportSizes(
     return undefined;
   }
   const [width, height] = clampFractalDimensions(rawWidth, rawHeight);
-  const effectiveScale = width === rawWidth && height === rawHeight ? requestedScale : width / innerWidth;
+  const effectiveScale =
+    width === rawWidth && height === rawHeight ? requestedScale : width / innerWidth;
   return [width, height, overlayWidth, overlayHeight, effectiveScale];
 }
 
@@ -85,7 +94,12 @@ export class Viewport {
 
   private readonly sendResize_ = (): void => {
     const pixelRatio = getDevicePixelRatio();
-    const sizes = computeViewportSizes(globalThis.innerWidth, globalThis.innerHeight, pixelRatio, this.highDpi_);
+    const sizes = computeViewportSizes(
+      globalThis.innerWidth,
+      globalThis.innerHeight,
+      pixelRatio,
+      this.highDpi_,
+    );
     if (!sizes) return;
     const [width, height, overlayWidth, overlayHeight, effectiveScale] = sizes;
     this.scale_ = effectiveScale;
@@ -120,7 +134,9 @@ export class Viewport {
   };
 
   private watchDevicePixelRatio_(): void {
-    const mediaQuery = globalThis.matchMedia(`(resolution: ${getDevicePixelRatio().toString()}dppx)`);
+    const mediaQuery = globalThis.matchMedia(
+      `(resolution: ${getDevicePixelRatio().toString()}dppx)`,
+    );
     mediaQuery.addEventListener("change", this.handleDpiChange_, { once: true });
   }
 }

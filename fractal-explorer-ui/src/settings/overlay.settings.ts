@@ -21,20 +21,32 @@ export function mountOverlaySettings(worker: Worker): void {
     worker.postMessage(message);
   };
 
-  const renderIndicatorRow = createCheckboxSettingRow("Render Indicator:", renderIndicator, checked => {
-    renderIndicator = checked;
-    sendIndicatorSettings();
-  });
+  const renderIndicatorRow = createCheckboxSettingRow(
+    "Render Indicator:",
+    renderIndicator,
+    checked => {
+      renderIndicator = checked;
+      sendIndicatorSettings();
+    },
+  );
 
-  const splitIndicatorRow = createCheckboxSettingRow("Split Indicator:", splitIndicator, checked => {
-    splitIndicator = checked;
-    sendIndicatorSettings();
-  });
+  const splitIndicatorRow = createCheckboxSettingRow(
+    "Split Indicator:",
+    splitIndicator,
+    checked => {
+      splitIndicator = checked;
+      sendIndicatorSettings();
+    },
+  );
 
-  const completionIndicatorRow = createCheckboxSettingRow("Completion Indicator:", completionIndicator, checked => {
-    completionIndicator = checked;
-    sendIndicatorSettings();
-  });
+  const completionIndicatorRow = createCheckboxSettingRow(
+    "Completion Indicator:",
+    completionIndicator,
+    checked => {
+      completionIndicator = checked;
+      sendIndicatorSettings();
+    },
+  );
 
   overlaySettings.append(renderIndicatorRow, splitIndicatorRow, completionIndicatorRow);
 }

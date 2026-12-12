@@ -9,8 +9,15 @@ from review_loop.rubric import LensSpec
 
 
 LENSES = [
-  LensSpec("systems-concurrency-math", "Lens [systems-concurrency-math]: Systems", "Focus 1", "Rubric 1"),
-  LensSpec("simplification-architecture", "Lens [simplification-architecture]: Simplification", "Focus 2", "Rubric 2"),
+  LensSpec(
+    "systems-concurrency-math", "Lens [systems-concurrency-math]: Systems", "Focus 1", "Rubric 1"
+  ),
+  LensSpec(
+    "simplification-architecture",
+    "Lens [simplification-architecture]: Simplification",
+    "Focus 2",
+    "Rubric 2",
+  ),
   LensSpec("idioms-tests-docs", "Lens [idioms-tests-docs]: Idioms", "Focus 3", "Rubric 3"),
 ]
 

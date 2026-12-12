@@ -64,17 +64,53 @@ def test_blocks_commits_on_symbolic_main_across_cd_and_dash_c_transitions(tmp_pa
   escaped_backslash = r'echo "C:\temp\\"; git commit -m "after trailing escaped backslash"'
   assert git_guard.evaluate_command(escaped_backslash, repo).decision == "deny"
 
-  assert git_guard.evaluate_command('git switch -c feat/first; cd crates/core; git commit -m "ok"', repo).decision == "allow"
-  assert git_guard.evaluate_command('git switch -c feat/second; git -C crates/core commit -m "ok"', repo).decision == "allow"
+  assert (
+    git_guard.evaluate_command(
+      'git switch -c feat/first; cd crates/core; git commit -m "ok"', repo
+    ).decision
+    == "allow"
+  )
+  assert (
+    git_guard.evaluate_command(
+      'git switch -c feat/second; git -C crates/core commit -m "ok"', repo
+    ).decision
+    == "allow"
+  )
 
   _git(repo, "switch", "-c", "feat/same-sha-as-main")
-  assert git_guard.evaluate_command('git commit -m "first commit on new branch"', repo).decision == "allow"
-  assert git_guard.evaluate_command('git switch main; cd crates/core; git commit -m "on main"', repo).decision == "deny"
-  assert git_guard.evaluate_command('git -C ../.. switch main; git commit -m "parent main"', sub).decision == "deny"
+  assert (
+    git_guard.evaluate_command('git commit -m "first commit on new branch"', repo).decision
+    == "allow"
+  )
+  assert (
+    git_guard.evaluate_command(
+      'git switch main; cd crates/core; git commit -m "on main"', repo
+    ).decision
+    == "deny"
+  )
+  assert (
+    git_guard.evaluate_command(
+      'git -C ../.. switch main; git commit -m "parent main"', sub
+    ).decision
+    == "deny"
+  )
   _git(repo, "switch", "main")
-  assert git_guard.evaluate_command('git -C../.. commit -m "attached -C flag on main"', sub).decision == "deny"
-  assert git_guard.evaluate_command('if true; then git commit -m "posix then on main"; fi', repo).decision == "deny"
-  assert git_guard.evaluate_command('$sha = git commit -m "powershell var capture on main"', repo).decision == "deny"
+  assert (
+    git_guard.evaluate_command('git -C../.. commit -m "attached -C flag on main"', sub).decision
+    == "deny"
+  )
+  assert (
+    git_guard.evaluate_command(
+      'if true; then git commit -m "posix then on main"; fi', repo
+    ).decision
+    == "deny"
+  )
+  assert (
+    git_guard.evaluate_command(
+      '$sha = git commit -m "powershell var capture on main"', repo
+    ).decision
+    == "deny"
+  )
 
 
 def test_blocks_dirty_branch_creation_while_allowing_stash_untracked_and_worktree(
@@ -94,7 +130,10 @@ def test_blocks_dirty_branch_creation_while_allowing_stash_untracked_and_worktre
 
   stashed = "git stash; if ($LastExitCode -eq 0) { git switch -c feat/clean-after-stash }"
   assert git_guard.evaluate_command(stashed, repo).decision == "allow"
-  assert git_guard.evaluate_command("git switch -c feat/discard --discard-changes", repo).decision == "allow"
+  assert (
+    git_guard.evaluate_command("git switch -c feat/discard --discard-changes", repo).decision
+    == "allow"
+  )
 
   wt_dir = repo.parent / "wt-next"
   _git(repo, "worktree", "add", "-b", "feat/wt", str(wt_dir))
@@ -106,7 +145,9 @@ def test_blocks_dirty_branch_creation_while_allowing_stash_untracked_and_worktre
   assert git_guard.evaluate_command("git switch -c feat/status-err", repo).decision == "force_ask"
 
 
-def test_parentheses_escaped_backslashes_and_mutating_gh_verbs_trigger_force_ask(tmp_path: Path) -> None:
+def test_parentheses_escaped_backslashes_and_mutating_gh_verbs_trigger_force_ask(
+  tmp_path: Path,
+) -> None:
   repo = _init_repo(tmp_path)
   _git(repo, "switch", "-c", "feat/quotes")
   quoted_commit = 'git commit -m "Gate (git push); $(gh pr create) && open_pr.py { braces }"'
@@ -128,13 +169,22 @@ def test_parentheses_escaped_backslashes_and_mutating_gh_verbs_trigger_force_ask
     r'python -c "print(\"\\\")"; git push origin HEAD',
     'python .agents/skills/git-workflow/scripts/open_pr.py --title "T" --body-file body.md',
     "uv run python -m open_pr --title T --body-file b.md",
-    "uv run --locked python .agents/skills/git-workflow/scripts/open_pr.py --title T --body-file b.md",
-    "uv --directory . run --python 3.15 .agents/skills/git-workflow/scripts/open_pr.py --title T --body-file b.md",
+    (
+      "uv run --locked python .agents/skills/git-workflow/scripts/open_pr.py "
+      "--title T --body-file b.md"
+    ),
+    (
+      "uv --directory . run --python 3.15 .agents/skills/git-workflow/scripts/open_pr.py "
+      "--title T --body-file b.md"
+    ),
   ):
     assert git_guard.evaluate_command(gated, repo).decision == "force_ask"
 
   _git(repo, "switch", "main")
-  assert git_guard.evaluate_command('git commit -m "on main"; git push origin main', repo).decision == "deny"
+  assert (
+    git_guard.evaluate_command('git commit -m "on main"; git push origin main', repo).decision
+    == "deny"
+  )
 
 
 def test_run_hook_is_exception_total_after_stdin_and_live_hooks_json_executes_cleanly(
@@ -155,7 +205,9 @@ def test_run_hook_is_exception_total_after_stdin_and_live_hooks_json_executes_cl
   assert _decode_decision(out.getvalue())["decision"] == "deny"
 
   hooks_path = REPO_ROOT / ".agents" / "hooks.json"
-  hooks_raw = cast("dict[str, object]", git_guard.decode_json_value(hooks_path.read_text(encoding="utf-8")))
+  hooks_raw = cast(
+    "dict[str, object]", git_guard.decode_json_value(hooks_path.read_text(encoding="utf-8"))
+  )
   guard_cfg = cast("dict[str, object]", hooks_raw["git-hygiene-guard"])
   pre_list = cast("list[dict[str, object]]", guard_cfg["PreToolUse"])
   hook_entries = cast("list[dict[str, object]]", pre_list[0]["hooks"])
@@ -219,7 +271,9 @@ _ARBITRARY_COMMAND_STRATEGY = st.one_of(
 
 
 @given(raw_cmd=_ARBITRARY_COMMAND_STRATEGY)
-def test_command_parser_and_evaluator_are_exception_total_on_arbitrary_strings(raw_cmd: str) -> None:
+def test_command_parser_and_evaluator_are_exception_total_on_arbitrary_strings(
+  raw_cmd: str,
+) -> None:
   probe_cwd = Path(tempfile.gettempdir()) / "fe-non-repo-totality-probe"
   for candidate in (raw_cmd, "git -C \x00 status", "cd \x00; git commit -m nul"):
     verdict = git_guard.evaluate_command(candidate, probe_cwd)

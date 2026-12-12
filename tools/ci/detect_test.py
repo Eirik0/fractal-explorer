@@ -17,7 +17,9 @@ def test_change_detection_modes_and_git_diff_invocation(monkeypatch: pytest.Monk
   infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
   assert all(item.run for item in infra_plan.decisions)
 
-  rust_only_plan = detect.evaluate_changes(live_cfg, "pull_request", ("crates/fractal_server/src/main.rs",))
+  rust_only_plan = detect.evaluate_changes(
+    live_cfg, "pull_request", ("crates/fractal_server/src/main.rs",)
+  )
   scheduled = {item.job.id for item in rust_only_plan.decisions if item.run}
   assert scheduled == {
     "check-spelling",

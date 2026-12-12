@@ -409,7 +409,7 @@ jobs:
         with:
           cache: "false"
       - name: 🛡️ Set up cargo-deny
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-deny@0.22.3
       - name: 🛡️ Check Rust dependencies (cargo-deny)
@@ -527,7 +527,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
       - name: ⚡ Set up just
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: just@1.59.0
       - name: ⚗️ Run Python unit tests
@@ -560,7 +560,7 @@ jobs:
       - name: 🦀 Set up Rust stable
         uses: $/.github/actions/setup-rust
       - name: 🧪 Set up cargo-nextest
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
       - name: ⚗️ Run Rust unit and doc tests

@@ -54,7 +54,9 @@ def test_clean_all_self_deletes_active_venv_and_sweeps_stubs(tmp_path: Path) -> 
   venv_dir = repo_dir / ".venv"
   venv.EnvBuilder(symlinks=os.name != "nt", with_pip=False).create(venv_dir)
   site_packages = (
-    venv_dir / "Lib" / "site-packages" if os.name == "nt" else next((venv_dir / "lib").glob("python*/site-packages"))
+    venv_dir / "Lib" / "site-packages"
+    if os.name == "nt"
+    else next((venv_dir / "lib").glob("python*/site-packages"))
   )
   (site_packages / "repo_root.pth").write_text(f"{config.REPO_ROOT}\n", encoding="utf-8")
 

@@ -12,7 +12,9 @@ function getMemberPropertyName(member: MemberExpressionNode): string | undefined
   if (member.computed) {
     return getStaticString(member.property);
   }
-  return member.property.type === "Identifier" ? (member.property as IdentifierNode).name : undefined;
+  return member.property.type === "Identifier"
+    ? (member.property as IdentifierNode).name
+    : undefined;
 }
 
 function getCalleeMethodName(calleeNode: AstNode): string | undefined {

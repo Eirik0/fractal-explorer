@@ -1,4 +1,4 @@
-"""Multi-language AST/diff signature, import, governance, constant, workflow, and roadmap scanners for Stage-0 digests."""
+"""Multi-language signature, import, governance, constant, workflow, and roadmap scanners."""
 
 import ast
 import io
@@ -40,13 +40,22 @@ READING_ORDER_PREFIXES: tuple[tuple[str, int], ...] = (
   (".agents/", 6),
 )
 ROOT_BUILD_FILES = frozenset(
-  {"Cargo.toml", "deny.toml", "justfile", "knip.json", "mise.toml", "package.json", "pyproject.toml", "rust-toolchain.toml"}
+  {
+    "Cargo.toml",
+    "deny.toml",
+    "justfile",
+    "knip.json",
+    "mise.toml",
+    "package.json",
+    "pyproject.toml",
+    "rust-toolchain.toml",
+  }
 )
 SOURCE_EXTENSIONS = (".rs", ".ts", ".py", ".css", ".html", ".wgsl")
 ORIGIN_MARKERS = (" (renamed from ", " (copied from ")
 _TOKENIZE_ERRORS = (tokenize.TokenError, IndentationError)
 
-# Temporary pre-SG-2b Rust/TypeScript line-diff regexes (retired in SG-2b by tools/repo-lint syn + oxc_parser).
+# Temporary pre-SG-2b Rust/TS diff regexes (retired in SG-2b by tools/repo-lint syn + oxc_parser).
 NON_PY_PUB_SIG_RE = re.compile(
   r"^\s*(?:"
   r"pub(?:\((?:crate|super)\))?\s+(?:const\s+|async\s+|unsafe\s+)*(?:fn|struct|enum|trait|type|mod|use)\s+[^;{]+"
@@ -77,7 +86,7 @@ def scan_file_chunks(
   file_entries: Sequence[tuple[str, str, str]],
   repo_root: Path,
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], dict[str, int]]:
-  """Extract public signature deltas, added signatures, cross-module imports, and scoped governance counts."""
+  """Extract public signature deltas, added signatures, imports, and scoped governance counts."""
   sig_deltas: list[str] = []
   added_sigs: list[str] = []
   imports: list[str] = []
@@ -96,7 +105,9 @@ def scan_file_chunks(
     norm_path = _normalize_path(raw_path)
     if not norm_path or not chunk or norm_path.endswith(".py"):
       continue
-    c_sigs, c_added, c_imps = _scan_non_python_chunk(norm_path, classify_file_role(norm_path), chunk, gov_counts)
+    c_sigs, c_added, c_imps = _scan_non_python_chunk(
+      norm_path, classify_file_role(norm_path), chunk, gov_counts
+    )
     sig_deltas.extend(c_sigs)
     added_sigs.extend(c_added)
     imports.extend(c_imps)
@@ -108,21 +119,31 @@ def scan_file_chunks(
   return sorted_sigs, sorted_added, sorted_imports, non_zero_gov
 
 
-def collect_peer_constants(bundle: DiffBundle, changed_norm: Sequence[str], repo_root: Path) -> tuple[str, ...]:
-  """Collect peer numeric/string boundary constants with balanced Rust/UI S1 quotas and diff-touched priority."""
+def collect_peer_constants(
+  bundle: DiffBundle, changed_norm: Sequence[str], repo_root: Path
+) -> tuple[str, ...]:
+  """Collect peer boundary constants with balanced Rust/UI S1 quotas and diff-touched priority."""
   touched_text = "\n".join(chunk for _, chunk in bundle.file_chunks)
   rust_items: list[tuple[int, str]] = []
   ui_items: list[tuple[int, str]] = []
   other_items: list[tuple[int, str]] = []
 
-  for rel in sorted(_expand_peer_scan_paths(changed_norm, repo_root), key=lambda p: (path_stratum_rank(p), p)):
+  for rel in sorted(
+    _expand_peer_scan_paths(changed_norm, repo_root), key=lambda p: (path_stratum_rank(p), p)
+  ):
     raw = read_target_blob(bundle, repo_root, rel)
     if raw is None:
       continue
     text = raw.decode("utf-8", errors="replace")
-    pairs = _extract_python_ast_constants(rel, text) if rel.endswith(".py") else _extract_non_python_constants(rel, text)
+    pairs = (
+      _extract_python_ast_constants(rel, text)
+      if rel.endswith(".py")
+      else _extract_non_python_constants(rel, text)
+    )
     target_bucket = (
-      rust_items if rel.startswith("crates/") else (ui_items if rel.startswith("fractal-explorer-ui/") else other_items)
+      rust_items
+      if rel.startswith("crates/")
+      else (ui_items if rel.startswith("fractal-explorer-ui/") else other_items)
     )
     for const_name, rendered_entry in pairs:
       priority = 0 if const_name in touched_text else 1
@@ -135,9 +156,10 @@ def collect_peer_constants(bundle: DiffBundle, changed_norm: Sequence[str], repo
 
 
 def collect_workflow_triggers(changed_norm: Sequence[str], repo_root: Path) -> tuple[str, ...]:
-  """Summarize aggregate .github/workflows/*.yaml event triggers and release builds when CI/build files change."""
+  """Summarize .github/workflows/*.yaml event triggers and release builds when CI files change."""
   if not any(
-    p.startswith((".github/", "tools/ci/")) or p in {"justfile", "mise.toml", "rust-toolchain.toml"} for p in changed_norm
+    p.startswith((".github/", "tools/ci/")) or p in {"justfile", "mise.toml", "rust-toolchain.toml"}
+    for p in changed_norm
   ):
     return ()
   wf_dir = repo_root / ".github" / "workflows"
@@ -156,7 +178,9 @@ def collect_workflow_triggers(changed_norm: Sequence[str], repo_root: Path) -> t
       )
       if key in stripped_lines
     ]
-    release_tag = " [runs --release build]" if ("--release" in text and "cargo build" in text) else ""
+    release_tag = (
+      " [runs --release build]" if ("--release" in text and "cargo build" in text) else ""
+    )
     summaries.append(f"{wf.name}: on=[{', '.join(events)}]{release_tag}")
   return tuple(summaries)
 
@@ -166,7 +190,9 @@ def extract_roadmap_horizon(repo_root: Path) -> str:
   roadmap = repo_root / "ROADMAP.md"
   if not roadmap.is_file():
     return ""
-  sections = _split_markdown_headings(roadmap.read_text(encoding="utf-8", errors="replace"), "## Phase ")
+  sections = _split_markdown_headings(
+    roadmap.read_text(encoding="utf-8", errors="replace"), "## Phase "
+  )
   active_phases = [sec for sec in sections if sec.startswith("## Phase ") and "- [ ]" in sec]
   if not active_phases:
     return ""
@@ -175,7 +201,9 @@ def extract_roadmap_horizon(repo_root: Path) -> str:
     filtered = _filter_active_phase_lines(sec)
     capped = filtered[:MAX_ROADMAP_PHASE_LINES]
     if len(filtered) > MAX_ROADMAP_PHASE_LINES:
-      capped.append(f"  - ... (+{len(filtered) - MAX_ROADMAP_PHASE_LINES} more active lines in phase)")
+      capped.append(
+        f"  - ... (+{len(filtered) - MAX_ROADMAP_PHASE_LINES} more active lines in phase)"
+      )
     block = _close_unbalanced_markdown("\n".join(capped))
     if block:
       excerpts.append(block)
@@ -200,7 +228,7 @@ def sig_delta_sort_key(entry: str) -> tuple[int, str, int, str]:
 
 
 def import_sort_key(edge: str) -> tuple[int, int, str]:
-  """Order [prod] intra-repo imports (0) ahead of [test] intra-repo imports (1) ahead of stdlib imports (2)."""
+  """Order [prod] intra-repo imports (0) before [test] intra-repo (1) and stdlib imports (2)."""
   header, _, stmt = edge.partition(" -> ")
   rel_path = header.partition("] ")[2].strip() if "] " in header else header
   clean_stmt = stmt.strip()
@@ -225,7 +253,9 @@ def path_stratum_rank(norm_path: str) -> int:
   return next((idx for prefix, idx in READING_ORDER_PREFIXES if norm_path.startswith(prefix)), 7)
 
 
-def _interleave_constant_quotas(rust_sorted: list[str], ui_sorted: list[str], other_sorted: list[str]) -> list[str]:
+def _interleave_constant_quotas(
+  rust_sorted: list[str], ui_sorted: list[str], other_sorted: list[str]
+) -> list[str]:
   if rust_sorted and ui_sorted:
     rust_quota = min(len(rust_sorted), max(HALF_DIGEST_ITEMS, MAX_DIGEST_ITEMS - len(ui_sorted)))
     ui_quota = min(len(ui_sorted), MAX_DIGEST_ITEMS - rust_quota)
@@ -256,8 +286,12 @@ def _scan_python_file(
     target_text = target_bytes.decode("utf-8", errors="replace")
 
   allow_boundary = path in ALLOWED_BOUNDARY_DECODER_PATHS
-  base_boundary_sup, base_other_sup = _count_python_suppressions(base_text, allow_report_any=allow_boundary)
-  target_boundary_sup, target_other_sup = _count_python_suppressions(target_text, allow_report_any=allow_boundary)
+  base_boundary_sup, base_other_sup = _count_python_suppressions(
+    base_text, allow_report_any=allow_boundary
+  )
+  target_boundary_sup, target_other_sup = _count_python_suppressions(
+    target_text, allow_report_any=allow_boundary
+  )
   py_gov: dict[str, int] = {}
   if role == "prod" and target_boundary_sup != base_boundary_sup:
     py_gov["python_boundary_decoders"] = target_boundary_sup - base_boundary_sup
@@ -290,7 +324,9 @@ def _count_python_suppressions(source: str, *, allow_report_any: bool = False) -
   try:
     for tok in tokenize.generate_tokens(io.StringIO(source).readline):
       if tok.type == tokenize.COMMENT:
-        is_boundary, is_other = _classify_python_comment_suppression(tok.string, allow_report_any=allow_report_any)
+        is_boundary, is_other = _classify_python_comment_suppression(
+          tok.string, allow_report_any=allow_report_any
+        )
         boundary_sup += int(is_boundary)
         other_sup += int(is_other)
   except _TOKENIZE_ERRORS:
@@ -382,7 +418,9 @@ def _extract_python_ast_sigs(tree: ast.Module) -> set[str]:
       bases = f"({', '.join(ast.unparse(b) for b in node.bases)})" if node.bases else ""
       sigs.add(_annotate_signature(f"class {node.name}{bases}"))
       for child in node.body:
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and not child.name.startswith("_"):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and not child.name.startswith(
+          "_"
+        ):
           sigs.add(_format_py_function_sig(child, owner=f"{node.name}."))
   return sigs
 
@@ -419,7 +457,11 @@ def _extract_python_ast_constants(rel_path: str, source: str) -> list[tuple[str,
 
 
 def _unpack_constant_binding(node: ast.stmt) -> tuple[str, ast.expr | None]:
-  if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+  if (
+    isinstance(node, ast.Assign)
+    and len(node.targets) == 1
+    and isinstance(node.targets[0], ast.Name)
+  ):
     return node.targets[0].id, node.value
   if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
     return node.target.id, node.value
@@ -439,7 +481,11 @@ def _is_upper_constant_name(name: str) -> bool:
 def _is_scalar_constant_expr(expr: ast.expr) -> bool:
   if isinstance(expr, ast.Constant):
     return isinstance(expr.value, (int, float, str)) and not isinstance(expr.value, bool)
-  if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.USub) and isinstance(expr.operand, ast.Constant):
+  if (
+    isinstance(expr, ast.UnaryOp)
+    and isinstance(expr.op, ast.USub)
+    and isinstance(expr.operand, ast.Constant)
+  ):
     return isinstance(expr.operand.value, (int, float)) and not isinstance(expr.operand.value, bool)
   return False
 
@@ -463,7 +509,9 @@ def _scan_non_python_chunk(
   scan_sigs = role == "prod" and not norm_path.endswith((".css", ".html"))
 
   for raw_line in chunk.splitlines():
-    if raw_line.startswith(("+++", "---", "@@", "diff --git")) or not raw_line.startswith(("+", "-")):
+    if raw_line.startswith(("+++", "---", "@@", "diff --git")) or not raw_line.startswith(
+      ("+", "-")
+    ):
       continue
     sign = 1 if raw_line.startswith("+") else -1
     body = raw_line[1:]
@@ -472,7 +520,11 @@ def _scan_non_python_chunk(
       sig_deltas.append(f"{'+' if sign > 0 else '-'} {norm_path} :: {formatted}")
       if sign > 0:
         added_sigs.append(f"{norm_path} :: {formatted}")
-    if sign > 0 and role in {"prod", "test"} and (imp_match := NON_PY_IMPORT_EDGE_RE.match(body)) is not None:
+    if (
+      sign > 0
+      and role in {"prod", "test"}
+      and (imp_match := NON_PY_IMPORT_EDGE_RE.match(body)) is not None
+    ):
       imports.append(f"[{role}] {norm_path} -> {' '.join(imp_match.group(0).split())[:100]}")
     if scan_gov:
       _update_non_python_governance(norm_path, body, sign, gov_counts)
@@ -504,7 +556,9 @@ def _elide_signature_middle(compact: str) -> str:
   return f"{compact[: MAX_SIG_LEN - 3]}..."
 
 
-def _update_non_python_governance(norm_path: str, body: str, sign: int, gov_counts: dict[str, int]) -> None:
+def _update_non_python_governance(
+  norm_path: str, body: str, sign: int, gov_counts: dict[str, int]
+) -> None:
   if norm_path.endswith(".rs"):
     stripped = _strip_line_comment(body, "//")
     for key, token in RUST_GOVERNANCE_TOKENS:
@@ -514,7 +568,9 @@ def _update_non_python_governance(norm_path: str, body: str, sign: int, gov_coun
     gov_counts["oxlint_overrides"] = gov_counts.get("oxlint_overrides", 0) + sign
   elif norm_path.endswith("mutants.toml") and "exclude_" in _strip_line_comment(body, "#"):
     gov_counts["mutants_exclusions"] = gov_counts.get("mutants_exclusions", 0) + sign
-  elif (norm_path == ".cspell.json" or norm_path.startswith("tools/dictionaries/")) and body.strip():
+  elif (
+    norm_path == ".cspell.json" or norm_path.startswith("tools/dictionaries/")
+  ) and body.strip():
     gov_counts["dictionary_entries"] = gov_counts.get("dictionary_entries", 0) + sign
 
 
@@ -531,9 +587,17 @@ def _extract_non_python_constants(rel_path: str, text: str) -> list[tuple[str, s
 
 
 def _expand_peer_scan_paths(changed_norm: Sequence[str], repo_root: Path) -> set[str]:
-  scan_paths = {p for p in changed_norm if p.endswith((".rs", ".ts", ".py")) and not is_test_path(p)}
+  scan_paths = {
+    p for p in changed_norm if p.endswith((".rs", ".ts", ".py")) and not is_test_path(p)
+  }
   touches_boundary = any(
-    p.startswith(("crates/fractal_state/", "crates/fractal_engine/src/render/", "fractal-explorer-ui/src/settings/"))
+    p.startswith(
+      (
+        "crates/fractal_state/",
+        "crates/fractal_engine/src/render/",
+        "fractal-explorer-ui/src/settings/",
+      )
+    )
     or p.endswith("api.ts")
     for p in changed_norm
   )
@@ -566,7 +630,11 @@ def _filter_active_phase_lines(phase_sec: str) -> list[str]:
       if stripped.startswith(("- [x] ", "- [X] ")):
         skip_continuation = True
         continue
-      if skip_continuation and raw_line.startswith("  ") and not stripped.startswith(("- ", "## ", "### ")):
+      if (
+        skip_continuation
+        and raw_line.startswith("  ")
+        and not stripped.startswith(("- ", "## ", "### "))
+      ):
         continue
       skip_continuation = False
       kept.append(raw_line)

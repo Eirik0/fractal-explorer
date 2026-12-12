@@ -80,12 +80,17 @@ def render_gate_summary(report: GateReport) -> str:
   lines = [
     f"## 🏁 CI Gate — {headline}",
     "",
-    f"**Summary:** `{passed_count}` passed · `{skipped_count}` skipped · `{failed_count}` failed/blocked",
+    (
+      f"**Summary:** `{passed_count}` passed · `{skipped_count}` skipped · "
+      f"`{failed_count}` failed/blocked"
+    ),
     "",
     "| Job | Scheduled | Result |",
     "| :--- | :--- | :--- |",
   ]
-  det_badge = "✅ Passed" if report.determine_result == "success" else f"❌ `{report.determine_result}`"
+  det_badge = (
+    "✅ Passed" if report.determine_result == "success" else f"❌ `{report.determine_result}`"
+  )
   lines.append(f"| 🔮 `determine-which-jobs` | Yes | {det_badge} |")
   for row in report.rows:
     sched_text = "—" if report.determine_result != "success" else ("Yes" if row.scheduled else "No")

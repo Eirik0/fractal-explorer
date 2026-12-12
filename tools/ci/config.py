@@ -66,7 +66,10 @@ class CiConfig:
 
 def _validate_pattern_exists(pattern: str, repo_root: Path) -> None:
   if NON_CANONICAL_PATH_RE.search(pattern):
-    msg = f"Non-canonical CI path '{pattern}'; must be a repo-relative POSIX path without './', '//', or trailing '/'"
+    msg = (
+      f"Non-canonical CI path '{pattern}'; must be a repo-relative POSIX path without "
+      "'./', '//', or trailing '/'"
+    )
     raise ValueError(msg)
   if any(ch in pattern for ch in UNSUPPORTED_GLOB_CHARS):
     msg = f"Unsupported glob syntax in CI path '{pattern}'; only '*', '**', and '?' are supported"
@@ -97,7 +100,10 @@ def _parse_toolchain_defs(
   for key, entry in raw_toolchains.items():
     uses = str(entry["uses"])
     if uses.startswith("./"):
-      msg = f"Toolchain '{key}' action '{uses}' must use GitHub's '$/' self-repository syntax instead of './'"
+      msg = (
+        f"Toolchain '{key}' action '{uses}' must use GitHub's '$/' self-repository syntax "
+        "instead of './'"
+      )
       raise ValueError(msg)
     if uses.startswith("$/"):
       action_file = repo_root / uses.removeprefix("$/") / "action.yaml"
@@ -107,7 +113,9 @@ def _parse_toolchain_defs(
     raw_with = cast("dict[str, str]", entry.get("with", {}))
     raw_comment = entry.get("comment")
     comment = str(raw_comment) if raw_comment is not None else None
-    defs[key] = ToolchainSpec(name=str(entry["name"]), uses=uses, with_args=dict(raw_with), comment=comment)
+    defs[key] = ToolchainSpec(
+      name=str(entry["name"]), uses=uses, with_args=dict(raw_with), comment=comment
+    )
   return defs
 
 
@@ -141,7 +149,9 @@ def _expand_job_paths(raw_paths: list[str], ctx: _ParseContext) -> tuple[str, ..
   return tuple(expanded)
 
 
-def _resolve_job_toolchains(job_id: str, names: list[str], ctx: _ParseContext) -> tuple[ToolchainSpec, ...]:
+def _resolve_job_toolchains(
+  job_id: str, names: list[str], ctx: _ParseContext
+) -> tuple[ToolchainSpec, ...]:
   if not names:
     msg = f"Job '{job_id}' must declare at least one toolchain"
     raise ValueError(msg)
@@ -158,7 +168,9 @@ def _resolve_job_toolchains(job_id: str, names: list[str], ctx: _ParseContext) -
 def _parse_optional_fetch_depth(job_id: str, raw_fetch_depth: object) -> int | None:
   if raw_fetch_depth is None:
     return None
-  if isinstance(raw_fetch_depth, bool) or not isinstance(raw_fetch_depth, int) or raw_fetch_depth < 0:
+  if (
+    isinstance(raw_fetch_depth, bool) or not isinstance(raw_fetch_depth, int) or raw_fetch_depth < 0
+  ):
     msg = f"Job '{job_id}' fetch_depth must be a non-negative integer (got {raw_fetch_depth!r})"
     raise ValueError(msg)
   return raw_fetch_depth
@@ -168,7 +180,9 @@ def _parse_job_env(job_id: str, raw_env: object) -> dict[str, str]:
   if raw_env is None:
     return {}
   entries = cast("dict[object, object]", raw_env) if isinstance(raw_env, dict) else None
-  if entries is None or any(not isinstance(k, str) or not k or not isinstance(v, str) for k, v in entries.items()):
+  if entries is None or any(
+    not isinstance(k, str) or not k or not isinstance(v, str) for k, v in entries.items()
+  ):
     msg = f"Job '{job_id}' env entries must map non-empty strings to strings (got {raw_env!r})"
     raise ValueError(msg)
   return {cast("str", k): cast("str", v) for k, v in entries.items()}
@@ -277,4 +291,6 @@ def load_config(
   repo_root: Path = REPO_ROOT,
 ) -> CiConfig:
   """Load and statically validate .github/ci.toml against repository paths and DAG rules."""
-  return parse_config(config_path.read_text(encoding="utf-8"), config_name=config_path.name, repo_root=repo_root)
+  return parse_config(
+    config_path.read_text(encoding="utf-8"), config_name=config_path.name, repo_root=repo_root
+  )

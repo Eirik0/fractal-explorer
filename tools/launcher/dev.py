@@ -17,7 +17,7 @@ USAGE = "Usage: python -m tools.launcher.dev"
 
 
 def run_cli(argv: Sequence[str] | None = None) -> int:
-  """Launch supervised dev servers and return 0 on clean exit, 1 on server failure, or 2 on usage error."""
+  """Launch supervised dev servers; return 0 on clean exit, 1 on server failure, or 2 on usage."""
   raw_args = sys.argv[1:] if argv is None else argv
   if raw_args:
     sys.stderr.write(f"{USAGE}\n")

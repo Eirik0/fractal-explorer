@@ -2,8 +2,8 @@
 
 # Use two spaces for indentation.
 indent-width = 2
-# The GitHub editor is 127 chars wide.
-line-length = 127
+# Enforce a uniform 100-column print width across the repository.
+line-length = 100
 
 extend-exclude = [
   "*.ipynb",

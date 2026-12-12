@@ -63,7 +63,11 @@ pub(super) fn mandelbrot_4(
   if active == 0 {
     return Some([max_iterations; 4]);
   }
-  iterate_avx2_4(Avx2Init { cx, cy, x: cx, y: cy, start_iter: 1, active }, max_iterations, should_interrupt)
+  iterate_avx2_4(
+    Avx2Init { cx, cy, x: cx, y: cy, start_iter: 1, active },
+    max_iterations,
+    should_interrupt,
+  )
 }
 
 #[target_feature(enable = "avx2,fma")]
@@ -77,18 +81,27 @@ pub(super) fn julia_4(
   let cy = _mm256_set1_pd(julia.c.y);
   let x = _mm256_set_pd(points[3].x, points[2].x, points[1].x, points[0].x);
   let y = _mm256_set_pd(points[3].y, points[2].y, points[1].y, points[0].y);
-  iterate_avx2_4(Avx2Init { cx, cy, x, y, start_iter: 0, active: 0b1111 }, max_iterations, should_interrupt)
+  iterate_avx2_4(
+    Avx2Init { cx, cy, x, y, start_iter: 0, active: 0b1111 },
+    max_iterations,
+    should_interrupt,
+  )
 }
 
 #[inline]
 #[target_feature(enable = "avx2,fma")]
-fn iterate_avx2_4(init: Avx2Init, max_iterations: u32, mut should_interrupt: impl FnMut() -> bool) -> Option<[u32; 4]> {
+fn iterate_avx2_4(
+  init: Avx2Init,
+  max_iterations: u32,
+  mut should_interrupt: impl FnMut() -> bool,
+) -> Option<[u32; 4]> {
   let mut results = [max_iterations; 4];
   let four = _mm256_set1_pd(4.0);
   let (mut x, mut y) = (init.x, init.y);
   let (mut x_sq, mut y_sq) = (_mm256_mul_pd(x, x), _mm256_mul_pd(y, y));
   let mut iterations = init.start_iter;
-  let initial_inside = movemask(_mm256_cmp_pd::<_CMP_LT_OQ>(_mm256_add_pd(x_sq, y_sq), four)) & init.active;
+  let initial_inside =
+    movemask(_mm256_cmp_pd::<_CMP_LT_OQ>(_mm256_add_pd(x_sq, y_sq), four)) & init.active;
   record_lanes(&mut results, init.active & !initial_inside, iterations);
   let mut active = initial_inside;
 

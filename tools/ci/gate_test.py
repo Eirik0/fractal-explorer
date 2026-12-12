@@ -11,11 +11,16 @@ from tools.ci import config, gate
 
 def test_gate_evaluates_success_skips_and_non_leaf_or_upstream_failures() -> None:
   live_cfg = config.load_config()
-  outputs = {job.id: ("true" if job.id == "check-format-oxfmt" else "false") for job in live_cfg.jobs}
+  outputs = {
+    job.id: ("true" if job.id == "check-format-oxfmt" else "false") for job in live_cfg.jobs
+  }
 
   passing_needs: dict[str, object] = {
     "determine-which-jobs": {"result": "success", "outputs": outputs},
-    **{job.id: {"result": "success" if job.id == "check-format-oxfmt" else "skipped"} for job in live_cfg.jobs},
+    **{
+      job.id: {"result": "success" if job.id == "check-format-oxfmt" else "skipped"}
+      for job in live_cfg.jobs
+    },
   }
   pass_report = gate.evaluate_gate(live_cfg, passing_needs)
   assert pass_report.passed
@@ -23,7 +28,10 @@ def test_gate_evaluates_success_skips_and_non_leaf_or_upstream_failures() -> Non
 
   non_leaf_fail_needs: dict[str, object] = {
     "determine-which-jobs": {"result": "success", "outputs": outputs},
-    **{job.id: {"result": "failure" if job.id == "check-format-oxfmt" else "skipped"} for job in live_cfg.jobs},
+    **{
+      job.id: {"result": "failure" if job.id == "check-format-oxfmt" else "skipped"}
+      for job in live_cfg.jobs
+    },
   }
   fail_report = gate.evaluate_gate(live_cfg, non_leaf_fail_needs)
   assert not fail_report.passed
@@ -39,13 +47,18 @@ def test_gate_evaluates_success_skips_and_non_leaf_or_upstream_failures() -> Non
   lint_row = next(row for row in blocked_report.rows if row.job.id == "check-lint-ts")
   assert "Blocked" in lint_row.badge
 
-  cancelled_needs: dict[str, object] = {**passing_needs, "check-format-oxfmt": {"result": "cancelled"}}
+  cancelled_needs: dict[str, object] = {
+    **passing_needs,
+    "check-format-oxfmt": {"result": "cancelled"},
+  }
   cancelled_report = gate.evaluate_gate(live_cfg, cancelled_needs)
   assert not cancelled_report.passed
   oxfmt_row = next(row for row in cancelled_report.rows if row.job.id == "check-format-oxfmt")
   assert "Cancelled" in oxfmt_row.badge
 
-  det_fail_report = gate.evaluate_gate(live_cfg, {"determine-which-jobs": {"result": "failure", "outputs": {}}})
+  det_fail_report = gate.evaluate_gate(
+    live_cfg, {"determine-which-jobs": {"result": "failure", "outputs": {}}}
+  )
   assert not det_fail_report.passed
   assert "| — | 🚫 Blocked" in gate.render_gate_summary(det_fail_report)
 
@@ -66,7 +79,10 @@ def test_gate_cli_writes_summary_and_returns_expected_exit_codes(
   live_cfg = config.load_config()
   gate_sum = tmp_path / "gate_summary.md"
   needs_payload = {
-    "determine-which-jobs": {"result": "success", "outputs": {job.id: "false" for job in live_cfg.jobs}},
+    "determine-which-jobs": {
+      "result": "success",
+      "outputs": {job.id: "false" for job in live_cfg.jobs},
+    },
     **{job.id: {"result": "skipped"} for job in live_cfg.jobs},
   }
   monkeypatch.setenv("NEEDS_JSON", json.dumps(needs_payload))

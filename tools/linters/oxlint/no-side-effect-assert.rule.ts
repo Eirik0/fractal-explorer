@@ -36,8 +36,15 @@ function isPureStaticPredicateCall(node: CallExpressionNode): boolean {
   const callee = unwrapChain(node.callee);
   if (callee.type !== "MemberExpression") return false;
   const member = callee as MemberExpressionNode;
-  if (member.computed || member.object.type !== "Identifier" || member.property.type !== "Identifier") return false;
-  return PURE_STATIC_PREDICATES.has(`${(member.object as IdentifierNode).name}.${(member.property as IdentifierNode).name}`);
+  if (
+    member.computed
+    || member.object.type !== "Identifier"
+    || member.property.type !== "Identifier"
+  )
+    return false;
+  return PURE_STATIC_PREDICATES.has(
+    `${(member.object as IdentifierNode).name}.${(member.property as IdentifierNode).name}`,
+  );
 }
 
 function isSideEffectNode(node: AstNode): boolean {
@@ -49,7 +56,9 @@ function isSideEffectNode(node: AstNode): boolean {
 }
 
 function isAstRecord(value: unknown): value is AstNode {
-  return Boolean(value) && typeof value === "object" && "type" in (value as Record<string, unknown>);
+  return (
+    Boolean(value) && typeof value === "object" && "type" in (value as Record<string, unknown>)
+  );
 }
 
 function scanChildValue(value: unknown): AstNode | undefined {
@@ -79,7 +88,11 @@ function findSideEffectInSubtree(root: AstNode): AstNode | undefined {
   return undefined;
 }
 
-function isAssertCall(calleeNode: AstNode, assertNames: ReadonlySet<string>, assertNamespaces: ReadonlySet<string>): boolean {
+function isAssertCall(
+  calleeNode: AstNode,
+  assertNames: ReadonlySet<string>,
+  assertNamespaces: ReadonlySet<string>,
+): boolean {
   const callee = unwrapChain(calleeNode);
   if (callee.type === "Identifier") {
     return assertNames.has((callee as IdentifierNode).name);
@@ -98,7 +111,11 @@ function isAssertCall(calleeNode: AstNode, assertNames: ReadonlySet<string>, ass
   return false;
 }
 
-function trackImportDeclaration(node: ImportDeclarationNode, assertNames: Set<string>, assertNamespaces: Set<string>): void {
+function trackImportDeclaration(
+  node: ImportDeclarationNode,
+  assertNames: Set<string>,
+  assertNamespaces: Set<string>,
+): void {
   if (typeof node.source.value !== "string") return;
   const isProjectAssertModule = ASSERT_MODULE_PATTERN.test(node.source.value);
 
@@ -111,7 +128,8 @@ function trackImportDeclaration(node: ImportDeclarationNode, assertNames: Set<st
       assertNamespaces.add((specifier as ImportNamespaceSpecifierNode).local.name);
     } else if (specifier.type === "ImportSpecifier") {
       const named = specifier as ImportSpecifierNode;
-      const importedName = named.imported.type === "Identifier" ? named.imported.name : String(named.imported.value);
+      const importedName =
+        named.imported.type === "Identifier" ? named.imported.name : String(named.imported.value);
       if (importedName === "assert") {
         assertNames.add(named.local.name);
       }

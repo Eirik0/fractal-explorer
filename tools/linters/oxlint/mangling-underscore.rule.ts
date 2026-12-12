@@ -24,7 +24,11 @@ function isJsonReceiver(node: AstNode): boolean {
   }
   if (target.type !== "MemberExpression") return false;
   const member = target as MemberExpressionNode;
-  return !member.computed && member.property.type === "Identifier" && (member.property as IdentifierNode).name === "JSON";
+  return (
+    !member.computed
+    && member.property.type === "Identifier"
+    && (member.property as IdentifierNode).name === "JSON"
+  );
 }
 
 function getUntypedFfiCalleeName(calleeNode: AstNode): string | undefined {
@@ -42,7 +46,11 @@ function getUntypedFfiCalleeName(calleeNode: AstNode): string | undefined {
   return propName === "stringify" && isJsonReceiver(member.object) ? "JSON.stringify" : undefined;
 }
 
-function checkUntypedFfiCall(context: ManglingContext, mode: ManglingMode, node: CallExpressionNode): void {
+function checkUntypedFfiCall(
+  context: ManglingContext,
+  mode: ManglingMode,
+  node: CallExpressionNode,
+): void {
   if (mode !== "require") return;
   const calleeName = getUntypedFfiCalleeName(node.callee);
   if (!calleeName) return;
@@ -54,7 +62,10 @@ function checkUntypedFfiCall(context: ManglingContext, mode: ManglingMode, node:
   });
 }
 
-function checkUntypedObjectExpression(context: ManglingContext, objectNode: ObjectExpressionNode): void {
+function checkUntypedObjectExpression(
+  context: ManglingContext,
+  objectNode: ObjectExpressionNode,
+): void {
   for (const property of objectNode.properties) {
     if (property.type !== "Property") continue;
     const member = getMemberKey(property);
@@ -71,7 +82,11 @@ function checkUntypedObjectExpression(context: ManglingContext, objectNode: Obje
   }
 }
 
-function checkUntypedObjectVariable(context: ManglingContext, mode: ManglingMode, node: VariableDeclaratorNode): void {
+function checkUntypedObjectVariable(
+  context: ManglingContext,
+  mode: ManglingMode,
+  node: VariableDeclaratorNode,
+): void {
   if (mode !== "require" || node.init?.type !== "ObjectExpression") return;
   if (node.id.type === "Identifier" && Boolean((node.id as IdentifierNode).typeAnnotation)) return;
   checkUntypedObjectExpression(context, node.init as ObjectExpressionNode);
@@ -112,7 +127,8 @@ function rejectRuntimeInApi(context: ManglingContext, mode: ManglingMode, node: 
   if (mode !== "forbid") return;
   context.report({
     node,
-    message: "Runtime declarations are forbidden in API contract files; move runtime code outside *api.ts.",
+    message:
+      "Runtime declarations are forbidden in API contract files; move runtime code outside *api.ts.",
   });
 }
 
@@ -149,7 +165,8 @@ export const manglingUnderscoreRule: OxlintRule<readonly [ManglingMode?]> = {
       TSMethodSignature: visitMember,
       TSPropertySignature: visitMember,
       VariableDeclaration: visitRuntime,
-      VariableDeclarator: (node: VariableDeclaratorNode): void => checkUntypedObjectVariable(context, mode, node),
+      VariableDeclarator: (node: VariableDeclaratorNode): void =>
+        checkUntypedObjectVariable(context, mode, node),
     };
   },
 };

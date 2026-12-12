@@ -1,13 +1,13 @@
 edition = "2024"
 style_edition = "2024"
 
-max_width = 127
+max_width = 100
 tab_spaces = 2
 
 # Unstable
 unstable_features = true
 
-comment_width = 127
+comment_width = 100
 group_imports = "StdExternalCrate"
 imports_granularity = "Module"
 imports_layout = "HorizontalVertical"

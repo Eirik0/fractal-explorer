@@ -1,4 +1,4 @@
-"""Unit and property tests for tools.ci.config, justfile parity, and 4-way toolchain semver locks."""
+"""Unit and property tests for tools.ci.config, justfile parity, and 4-way toolchain semver pins."""
 
 import os
 import re
@@ -18,7 +18,18 @@ COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
   "build-release": ("build-ui", "check-embed", "build-server-release"),
 }
 ALLOWED_JUST_BINARIES = frozenset({"cargo", "cargo-deny", "just", "node", "npm", "npx", "uv"})
-FORBIDDEN_SHELL_SNIPPETS = ("&&", "||", ";", "|", ">", "<", "$(", "`", "target/release/", "target\\release\\")
+FORBIDDEN_SHELL_SNIPPETS = (
+  "&&",
+  "||",
+  ";",
+  "|",
+  ">",
+  "<",
+  "$(",
+  "`",
+  "target/release/",
+  "target\\release\\",
+)
 REQUIRED_MISE_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "windows-x64")
 MIN_JUST_VERSION = (1, 57, 0)
 
@@ -31,7 +42,9 @@ CARGO_LOCKED_CMD_RE = re.compile(
 JSONC_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\r\n]*')
 USES_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)")
 PINNED_ACTION_RE = re.compile(r"^[^/]+/[^@]+@[0-9a-f]{40}$")
-IGNORED_SCAN_DIRS = frozenset({".git", ".hypothesis", ".pytest_cache", ".venv", "node_modules", "target"})
+IGNORED_SCAN_DIRS = frozenset(
+  {".git", ".hypothesis", ".pytest_cache", ".venv", "node_modules", "target"}
+)
 
 MINIMAL_TOML_HEADER = """
 name = "Test CI"
@@ -103,12 +116,16 @@ def _extract_top_level_yaml_env(workflow_path: Path) -> dict[str, str]:
 
 def _non_comment_ignore_lines(path: Path) -> list[str]:
   return [
-    line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip() and not line.strip().startswith("#")
+    line.strip()
+    for line in path.read_text(encoding="utf-8").splitlines()
+    if line.strip() and not line.strip().startswith("#")
   ]
 
 
 def _strip_jsonc_comments(raw: str) -> str:
-  return JSONC_TOKEN_RE.sub(lambda match: match.group(0) if match.group(0).startswith('"') else "", raw)
+  return JSONC_TOKEN_RE.sub(
+    lambda match: match.group(0) if match.group(0).startswith('"') else "", raw
+  )
 
 
 def _load_jsonc_object(path: Path) -> dict[str, object]:
@@ -149,7 +166,9 @@ def _collect_hook_python_scripts(node: object) -> list[str]:
   if isinstance(node, dict):
     mapping = cast("dict[str, object]", node)
     cmd = mapping.get("command")
-    scripts = [tok for tok in shlex.split(cmd) if tok.endswith(".py")] if isinstance(cmd, str) else []
+    scripts = (
+      [tok for tok in shlex.split(cmd) if tok.endswith(".py")] if isinstance(cmd, str) else []
+    )
     for val in mapping.values():
       scripts.extend(_collect_hook_python_scripts(val))
     return scripts
@@ -166,7 +185,9 @@ def _write_minimal_repo(root: Path, ci_toml_body: str) -> Path:
   (root / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
   (root / "src").mkdir(parents=True, exist_ok=True)
   (root / "package.json").write_text("{}\n", encoding="utf-8")
-  (root / ".github" / "actions" / "setup-node" / "action.yaml").write_text("name: node\n", encoding="utf-8")
+  (root / ".github" / "actions" / "setup-node" / "action.yaml").write_text(
+    "name: node\n", encoding="utf-8"
+  )
   (root / ".github" / "workflows" / "ci.yaml").write_text("", encoding="utf-8")
   cfg_path = root / ".github" / "ci.toml"
   cfg_path.write_text(ci_toml_body, encoding="utf-8")
@@ -212,7 +233,9 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
 
   for recipe_name, cmds in recipes.items():
     for cmd in cmds:
-      assert cmd.split(" ", 1)[0] in ALLOWED_JUST_BINARIES, f"Non-binary command in '{recipe_name}': {cmd}"
+      assert cmd.split(" ", 1)[0] in ALLOWED_JUST_BINARIES, (
+        f"Non-binary command in '{recipe_name}': {cmd}"
+      )
       for bad in FORBIDDEN_SHELL_SNIPPETS:
         assert bad not in cmd, f"Forbidden shell construct '{bad}' in '{recipe_name}': {cmd}"
       assert "'*" not in cmd, f"Single-quoted glob in '{recipe_name}': {cmd}"
@@ -259,13 +282,19 @@ def _extract_setup_rust_resolve_script(action_text: str) -> str:
   return "\n".join(lines) + "\n"
 
 
-def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(tmp_path: Path) -> None:
+def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
+  tmp_path: Path,
+) -> None:
   bash_bin = _find_bash_binary()
   assert bash_bin is not None
-  action_text = (config.REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yaml").read_text(encoding="utf-8")
+  action_text = (config.REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yaml").read_text(
+    encoding="utf-8"
+  )
   script = _extract_setup_rust_resolve_script(action_text)
 
-  rust_tc = decoders.load_toml_object((config.REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))
+  rust_tc = decoders.load_toml_object(
+    (config.REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+  )
   tc_table = cast("dict[str, object]", rust_tc["toolchain"])
   expected_channel = str(tc_table["channel"])
 
@@ -273,7 +302,12 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(tmp
   res_live = subprocess.run(
     [bash_bin, "-c", script],
     cwd=config.REPO_ROOT,
-    env={**os.environ, "INPUT_TOOLCHAIN": "", "INPUT_COMPONENTS": "rustfmt", "GITHUB_OUTPUT": str(live_out)},
+    env={
+      **os.environ,
+      "INPUT_TOOLCHAIN": "",
+      "INPUT_COMPONENTS": "rustfmt",
+      "GITHUB_OUTPUT": str(live_out),
+    },
     check=False,
     capture_output=True,
     text=True,
@@ -296,7 +330,12 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(tmp
   res_multi = subprocess.run(
     [bash_bin, "-c", script],
     cwd=multi_dir,
-    env={**os.environ, "INPUT_TOOLCHAIN": "", "INPUT_COMPONENTS": "", "GITHUB_OUTPUT": str(multi_out)},
+    env={
+      **os.environ,
+      "INPUT_TOOLCHAIN": "",
+      "INPUT_COMPONENTS": "",
+      "GITHUB_OUTPUT": str(multi_out),
+    },
     check=False,
     capture_output=True,
     text=True,
@@ -311,12 +350,16 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(tmp
 
 def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   live_cfg = config.load_config()
-  rust_tc = decoders.load_toml_object((config.REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))
+  rust_tc = decoders.load_toml_object(
+    (config.REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+  )
   tc_table = cast("dict[str, object]", rust_tc["toolchain"])
   assert EXACT_SEMVER_RE.match(str(tc_table["channel"])) is not None
   assert "wasm32-unknown-unknown" in cast("list[str]", tc_table["targets"])
 
-  setup_rust_text = (config.REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yaml").read_text(encoding="utf-8")
+  setup_rust_text = (
+    config.REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yaml"
+  ).read_text(encoding="utf-8")
   expected_toolchain_input = (
     "  toolchain:\n"
     "    description: Rust toolchain channel or pinned date (empty inherits rust-toolchain.toml)\n"
@@ -331,12 +374,16 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   mise_cfg = decoders.load_toml_object((config.REPO_ROOT / "mise.toml").read_text(encoding="utf-8"))
   mise_settings = cast("dict[str, object]", mise_cfg["settings"])
   assert mise_settings["lockfile"] is True
-  assert tuple(sorted(cast("list[str]", mise_settings["lockfile_platforms"]))) == REQUIRED_MISE_PLATFORMS
+  assert (
+    tuple(sorted(cast("list[str]", mise_settings["lockfile_platforms"]))) == REQUIRED_MISE_PLATFORMS
+  )
   assert cast("dict[str, object]", mise_settings["python"])["compile"] is False
 
   mise_tools = cast("dict[str, str]", mise_cfg["tools"])
   for tool_id, version in mise_tools.items():
-    assert EXACT_SEMVER_RE.match(version) is not None, f"Non-exact semver for '{tool_id}': {version}"
+    assert EXACT_SEMVER_RE.match(version) is not None, (
+      f"Non-exact semver for '{tool_id}': {version}"
+    )
   assert _parse_semver(mise_tools["aqua:casey/just"]) >= MIN_JUST_VERSION
 
   lock_by_backend = _index_mise_lock(config.REPO_ROOT / "mise.lock")
@@ -349,9 +396,13 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
       assert plat_table["checksum"].startswith("sha256:")
       assert plat_table["url"].startswith("https://")
 
-  release_env = _extract_top_level_yaml_env(config.REPO_ROOT / ".github" / "workflows" / "release.yaml")
+  release_env = _extract_top_level_yaml_env(
+    config.REPO_ROOT / ".github" / "workflows" / "release.yaml"
+  )
   assert live_cfg.env["NODE_VERSION"] == mise_tools["core:node"] == release_env["NODE_VERSION"]
-  assert live_cfg.env["PYTHON_VERSION"] == mise_tools["core:python"] == release_env["PYTHON_VERSION"]
+  assert (
+    live_cfg.env["PYTHON_VERSION"] == mise_tools["core:python"] == release_env["PYTHON_VERSION"]
+  )
   assert live_cfg.env["UV_VERSION"] == mise_tools["aqua:astral-sh/uv"]
 
   installed_tools = {
@@ -364,16 +415,18 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   assert installed_tools["cargo-nextest"] == mise_tools["aqua:nextest-rs/nextest/cargo-nextest"]
   assert installed_tools["just"] == mise_tools["aqua:casey/just"]
 
-  pyproject = decoders.load_toml_object((config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+  pyproject = decoders.load_toml_object(
+    (config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+  )
   dev_deps = cast("list[str]", cast("dict[str, object]", pyproject["dependency-groups"])["dev"])
   for dep in dev_deps:
     assert EXACT_PY_DEP_RE.match(dep) is not None
 
 
 def test_ignore_sync_and_nightly_pin_and_locked_flags() -> None:
-  assert _non_comment_ignore_lines(config.REPO_ROOT / ".htmlvalidateignore") == _non_comment_ignore_lines(
-    config.REPO_ROOT / ".gitignore"
-  )
+  assert _non_comment_ignore_lines(
+    config.REPO_ROOT / ".htmlvalidateignore"
+  ) == _non_comment_ignore_lines(config.REPO_ROOT / ".gitignore")
 
   live_cfg = config.load_config()
   ci_nightly = live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"]
@@ -384,10 +437,14 @@ def test_ignore_sync_and_nightly_pin_and_locked_flags() -> None:
 
   recipes, _, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
   assert recipes["check-format-rust"][0].startswith(f"cargo +{ci_nightly} fmt ")
-  locked_recipe_cmds = [cmd for cmds in recipes.values() for cmd in cmds if CARGO_LOCKED_CMD_RE.match(cmd)]
+  locked_recipe_cmds = [
+    cmd for cmds in recipes.values() for cmd in cmds if CARGO_LOCKED_CMD_RE.match(cmd)
+  ]
   assert all("--locked" in cmd for cmd in locked_recipe_cmds)
 
-  locked_ci_cmds = [cmd for job in live_cfg.jobs for cmd in job.run if CARGO_LOCKED_CMD_RE.match(cmd)]
+  locked_ci_cmds = [
+    cmd for job in live_cfg.jobs for cmd in job.run if CARGO_LOCKED_CMD_RE.match(cmd)
+  ]
   assert all("--locked" in cmd for cmd in locked_ci_cmds)
 
 
@@ -407,7 +464,8 @@ def test_action_sha_pinning_timeouts_and_jsonc_stripping() -> None:
 
   parsed_jsonc = decoders.load_json_object(
     _strip_jsonc_comments(
-      '{\n  // header: https://example.com\n  "url": "https://example.com//path", // trailing comment\n  "n": 1\n}'
+      "{\n  // header: https://example.com\n"
+      '  "url": "https://example.com//path", // trailing comment\n  "n": 1\n}'
     )
   )
   assert parsed_jsonc == {"url": "https://example.com//path", "n": 1}
@@ -415,14 +473,18 @@ def test_action_sha_pinning_timeouts_and_jsonc_stripping() -> None:
 
 def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() -> None:
   live_cfg = config.load_config()
-  cargo_raw = decoders.load_toml_object((config.REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+  cargo_raw = decoders.load_toml_object(
+    (config.REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+  )
   members = cast("list[str]", cast("dict[str, object]", cargo_raw["workspace"])["members"])
   assert members
 
   for member in members:
     manifest_jobs = {
       item.job.id
-      for item in detect.evaluate_changes(live_cfg, "pull_request", (f"{member}/Cargo.toml",)).decisions
+      for item in detect.evaluate_changes(
+        live_cfg, "pull_request", (f"{member}/Cargo.toml",)
+      ).decisions
       if item.run
     }
     for required in (
@@ -436,24 +498,48 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     ):
       assert required in manifest_jobs
 
-    src_rel = f"{member}/src/lib.rs" if (config.REPO_ROOT / member / "src" / "lib.rs").is_file() else f"{member}/src/main.rs"
-    src_jobs = {item.job.id for item in detect.evaluate_changes(live_cfg, "pull_request", (src_rel,)).decisions if item.run}
-    for required in ("check-format-rust", "check-lint-rust", "check-tests-rust", "check-deep", "build-release"):
+    src_rel = (
+      f"{member}/src/lib.rs"
+      if (config.REPO_ROOT / member / "src" / "lib.rs").is_file()
+      else f"{member}/src/main.rs"
+    )
+    src_jobs = {
+      item.job.id
+      for item in detect.evaluate_changes(live_cfg, "pull_request", (src_rel,)).decisions
+      if item.run
+    }
+    for required in (
+      "check-format-rust",
+      "check-lint-rust",
+      "check-tests-rust",
+      "check-deep",
+      "build-release",
+    ):
       assert required in src_jobs
 
   recipes, _, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
   tsc_seeds = [tok for tok in shlex.split(recipes["check-types-ts"][0]) if tok.endswith(".json")]
   covered_tsconfigs = _expand_tsconfig_references(config.REPO_ROOT, tsc_seeds)
   for rel_cfg in _discover_repo_tsconfigs(config.REPO_ROOT):
-    ts_jobs = {item.job.id for item in detect.evaluate_changes(live_cfg, "pull_request", (rel_cfg,)).decisions if item.run}
+    ts_jobs = {
+      item.job.id
+      for item in detect.evaluate_changes(live_cfg, "pull_request", (rel_cfg,)).decisions
+      if item.run
+    }
     for required in ("check-types-ts", "check-lint-ts", "check-tests-python"):
       assert required in ts_jobs
     if rel_cfg != "tsconfig.base.json":
       assert rel_cfg in covered_tsconfigs
 
-  pyproject = decoders.load_toml_object((config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-  pytest_opts = cast("dict[str, object]", cast("dict[str, object]", pyproject["tool"])["pytest"])["ini_options"]
-  testpaths = [Path(entry) for entry in cast("list[str]", cast("dict[str, object]", pytest_opts)["testpaths"])]
+  pyproject = decoders.load_toml_object(
+    (config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+  )
+  pytest_opts = cast("dict[str, object]", cast("dict[str, object]", pyproject["tool"])["pytest"])[
+    "ini_options"
+  ]
+  testpaths = [
+    Path(entry) for entry in cast("list[str]", cast("dict[str, object]", pytest_opts)["testpaths"])
+  ]
   for scan_dir in ("tools", ".agents"):
     assert not list((config.REPO_ROOT / scan_dir).rglob("test_*.py"))
     for test_file in sorted((config.REPO_ROOT / scan_dir).rglob("*_test.py")):
@@ -461,14 +547,18 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
       assert any(rel_test.is_relative_to(root) for root in testpaths)
 
   hooks_path = config.REPO_ROOT / ".agents" / "hooks.json"
-  py_scripts = _collect_hook_python_scripts(decoders.load_json_object(hooks_path.read_text(encoding="utf-8")))
+  py_scripts = _collect_hook_python_scripts(
+    decoders.load_json_object(hooks_path.read_text(encoding="utf-8"))
+  )
   assert py_scripts
   for rel_script in py_scripts:
     assert (hooks_path.parent / rel_script).is_file()
 
 
 def test_config_rejects_invalid_dags_paths_timeouts_fetch_depth_and_env(tmp_path: Path) -> None:
-  base_job = '[[jobs]]\nid = "a"\nemoji = "🅰️"\ntoolchains = ["node"]\nstep_name = "A"\nrun = ["echo a"]\n'
+  base_job = (
+    '[[jobs]]\nid = "a"\nemoji = "🅰️"\ntoolchains = ["node"]\nstep_name = "A"\nrun = ["echo a"]\n'
+  )
   cycle_toml = "\n".join(
     [
       f'{base_job}needs = ["b"]',
@@ -514,14 +604,29 @@ def test_config_rejects_invalid_dags_paths_timeouts_fetch_depth_and_env(tmp_path
   cases: tuple[tuple[str, str], ...] = (
     (cycle_toml, "Cycle detected"),
     (f'{base_job}paths = ["src/**"]\n', "Unused path_groups"),
-    (f'[toolchains.extra]\nname = "U"\nuses = "actions/checkout@v7"\n{base_job}paths = ["@node"]\n', "Unused toolchains"),
+    (
+      (
+        '[toolchains.extra]\nname = "U"\nuses = "actions/checkout@v7"\n'
+        f'{base_job}paths = ["@node"]\n'
+      ),
+      "Unused toolchains",
+    ),
     (broken_toml, "missing-action"),
     (legacy_toml, "self-repository syntax"),
     (f'{base_job}paths = ["@node", "missing.json"]\n', "does not exist"),
     (f'{base_job}needs = ["missing"]\npaths = ["@node"]\n', "depends on unknown job"),
-    (f'{base_job}timeout_minutes = 0\npaths = ["@node"]\n', "timeout_minutes must be a positive integer"),
-    (f'{base_job}fetch_depth = -1\npaths = ["@node"]\n', "fetch_depth must be a non-negative integer"),
-    (f'{base_job}env = {{ BAD = 1 }}\npaths = ["@node"]\n', "env entries must map non-empty strings"),
+    (
+      f'{base_job}timeout_minutes = 0\npaths = ["@node"]\n',
+      "timeout_minutes must be a positive integer",
+    ),
+    (
+      f'{base_job}fetch_depth = -1\npaths = ["@node"]\n',
+      "fetch_depth must be a non-negative integer",
+    ),
+    (
+      f'{base_job}env = {{ BAD = 1 }}\npaths = ["@node"]\n',
+      "env entries must map non-empty strings",
+    ),
   )
   for body, expected_err in cases:
     cfg_file = _write_minimal_repo(tmp_path, MINIMAL_TOML_HEADER + body)

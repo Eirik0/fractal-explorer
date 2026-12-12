@@ -78,7 +78,9 @@ class _FakeKernel32:
     self.SetConsoleMode = self.set_mode_fn
 
 
-def test_ansi_enabler_respects_platform_no_color_tty_and_sets_vt_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ansi_enabler_respects_platform_no_color_tty_and_sets_vt_flag(
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
   tty = cast("TextIO", _FakeTty())
   pipe = cast("TextIO", io.StringIO())
   fake_k32 = _FakeKernel32()

@@ -59,7 +59,9 @@ def evaluate_changes(
   if infra_matches:
     preview = _format_file_list(infra_matches)
     reason = f"CI infrastructure changed ({preview}); running all jobs."
-    decisions = tuple(JobDecision(job=job, run=True, matched_files=infra_matches) for job in config.jobs)
+    decisions = tuple(
+      JobDecision(job=job, run=True, matched_files=infra_matches) for job in config.jobs
+    )
     return DetectionPlan(reason, changed_files, decisions)
 
   decisions = tuple(
@@ -84,11 +86,15 @@ def render_detection_summary(plan: DetectionPlan) -> str:
   total_count = len(plan.decisions)
   lines = ["## 🔮 CI Change Detection", ""]
   if plan.unconditional_reason is not None:
-    lines.append(f"**Mode:** {plan.unconditional_reason} (**{scheduled_count} / {total_count}** jobs scheduled)")
+    lines.append(
+      f"**Mode:** {plan.unconditional_reason} "
+      f"(**{scheduled_count} / {total_count}** jobs scheduled)"
+    )
   else:
     file_count = len(plan.changed_files)
     lines.append(
-      f"**Pull Request Diff:** `{file_count}` changed file(s) · **{scheduled_count} / {total_count}** jobs scheduled"
+      f"**Pull Request Diff:** `{file_count}` changed file(s) · "
+      f"**{scheduled_count} / {total_count}** jobs scheduled"
     )
   lines.extend(["", "| Job | Decision | Matched Trigger |", "| :--- | :--- | :--- |"])
   for item in plan.decisions:
@@ -126,7 +132,7 @@ def run_cli(
   out_stream: TextIO | None = None,
   err_stream: TextIO | None = None,
 ) -> int:
-  """Execute CI change detection and return 0 on success, 1 on runtime error, or 2 on usage error."""
+  """Run CI change detection; return 0 on success, 1 on runtime error, or 2 on usage error."""
   stdout = sys.stdout if out_stream is None else out_stream
   stderr = sys.stderr if err_stream is None else err_stream
   raw_args = sys.argv[1:] if argv is None else argv
@@ -138,11 +144,15 @@ def run_cli(
     config = load_config(DEFAULT_CONFIG_PATH, REPO_ROOT)
     event_name = os.environ.get("GITHUB_EVENT_NAME", "local")
     changed_files = (
-      collect_pr_changed_files(REPO_ROOT, os.environ.get("GITHUB_BASE_REF", "main")) if event_name == "pull_request" else ()
+      collect_pr_changed_files(REPO_ROOT, os.environ.get("GITHUB_BASE_REF", "main"))
+      if event_name == "pull_request"
+      else ()
     )
     plan = evaluate_changes(config, event_name, changed_files)
 
-    output_lines = "".join(f"{item.job.id}={'true' if item.run else 'false'}\n" for item in plan.decisions)
+    output_lines = "".join(
+      f"{item.job.id}={'true' if item.run else 'false'}\n" for item in plan.decisions
+    )
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
       with Path(github_output).open("a", encoding="utf-8") as handle:

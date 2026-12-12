@@ -112,10 +112,14 @@ def _reexec_outside_active_windows_venv(repo_root: Path, raw_args: list[str]) ->
     _sweep_stale_venv_stubs(park_dir)
     parked = park_dir / f"{VENV_STUB_PREFIX}{uuid.uuid4().hex}-{current_exe.name}"
     current_exe.replace(parked)
-  child_args = list(raw_args) if "--repo-root" in raw_args else [*raw_args, "--repo-root", str(repo_root)]
+  child_args = (
+    list(raw_args) if "--repo-root" in raw_args else [*raw_args, "--repo-root", str(repo_root)]
+  )
   env = dict(os.environ)
   existing_py_path = env.get("PYTHONPATH", "")
-  env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_py_path}" if existing_py_path else str(REPO_ROOT)
+  env["PYTHONPATH"] = (
+    f"{REPO_ROOT}{os.pathsep}{existing_py_path}" if existing_py_path else str(REPO_ROOT)
+  )
   result = subprocess.run(
     [str(base_exe), "-S", "-m", "tools.ci.clean", *child_args],
     cwd=REPO_ROOT,
@@ -157,7 +161,9 @@ def _remove_path(target: Path) -> None:
     shutil.rmtree(target, onexc=_handle_remove_readonly)
 
 
-def _handle_remove_readonly(func: Callable[[str], object], path_str: str, exc: BaseException) -> None:
+def _handle_remove_readonly(
+  func: Callable[[str], object], path_str: str, exc: BaseException
+) -> None:
   if isinstance(exc, PermissionError):
     path = Path(path_str)
     if not path.is_symlink() and path.exists() and not path.is_dir():

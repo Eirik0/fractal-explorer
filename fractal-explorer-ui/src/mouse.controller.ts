@@ -20,7 +20,11 @@ export function normalizeWheelDelta(deltaY: number, deltaMode: number, pageHeigh
   }
 }
 
-export function initializeMouseController(worker: Worker, canvas: HTMLCanvasElement, viewport: Viewport): void {
+export function initializeMouseController(
+  worker: Worker,
+  canvas: HTMLCanvasElement,
+  viewport: Viewport,
+): void {
   let activePointerId: number | undefined = undefined;
   let pointerX = 0;
   let pointerY = 0;

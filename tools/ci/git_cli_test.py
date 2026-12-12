@@ -59,7 +59,9 @@ def test_run_git_strips_repo_env_and_git_check_output_translates_failures(
   repo.mkdir()
   other.mkdir()
   subprocess.run(["git", "init", "-b", "main", str(repo)], check=True, capture_output=True)
-  subprocess.run(["git", "init", "--bare", "-b", "other", str(other)], check=True, capture_output=True)
+  subprocess.run(
+    ["git", "init", "--bare", "-b", "other", str(other)], check=True, capture_output=True
+  )
 
   monkeypatch.setenv("GIT_DIR", str(other))
   res = git_cli.run_git(repo, "symbolic-ref", "--short", "HEAD", strip_repo_env=True)
@@ -70,4 +72,6 @@ def test_run_git_strips_repo_env_and_git_check_output_translates_failures(
   assert out.strip() == "main"
 
   with pytest.raises(RuntimeError, match="failed with exit code"):
-    git_cli.git_check_output(repo, "rev-parse", "--verify", "refs/heads/nonexistent", strip_repo_env=True)
+    git_cli.git_check_output(
+      repo, "rev-parse", "--verify", "refs/heads/nonexistent", strip_repo_env=True
+    )

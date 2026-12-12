@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-visual" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, interactive-widget=resizes-visual"
+    />
     <title>Fractal Explorer</title>
     <link rel="stylesheet" href="./src/style.css" />
     <script src="./src/main.ts" type="module"></script>
@@ -12,7 +15,15 @@
       <canvas id="fractal-canvas"></canvas>
       <canvas id="overlay-canvas" aria-hidden="true"></canvas>
       <div id="canvas-controls">
-        <button class="ui-interactive" id="settings-button" type="button" title="Settings" aria-label="Settings">⚙</button>
+        <button
+          class="ui-interactive"
+          id="settings-button"
+          type="button"
+          title="Settings"
+          aria-label="Settings"
+        >
+          ⚙
+        </button>
         <button
           class="ui-interactive"
           id="reset-view-button"
@@ -25,11 +36,25 @@
       </div>
       <div class="ui-panel hidden" id="settings-pane">
         <div class="tabs-header">
-          <button class="tab-button ui-interactive" type="button" data-tab-target="#general-tab">General</button>
-          <button class="tab-button ui-interactive active" type="button" data-tab-target="#fractal-tab">Fractal</button>
-          <button class="tab-button ui-interactive" type="button" data-tab-target="#render-tab">Render</button>
-          <button class="tab-button ui-interactive" type="button" data-tab-target="#overlay-tab">Overlay</button>
-          <button class="tab-button ui-interactive" type="button" data-tab-target="#colors-tab">Colors</button>
+          <button class="tab-button ui-interactive" type="button" data-tab-target="#general-tab">
+            General
+          </button>
+          <button
+            class="tab-button ui-interactive active"
+            type="button"
+            data-tab-target="#fractal-tab"
+          >
+            Fractal
+          </button>
+          <button class="tab-button ui-interactive" type="button" data-tab-target="#render-tab">
+            Render
+          </button>
+          <button class="tab-button ui-interactive" type="button" data-tab-target="#overlay-tab">
+            Overlay
+          </button>
+          <button class="tab-button ui-interactive" type="button" data-tab-target="#colors-tab">
+            Colors
+          </button>
         </div>
         <div class="tab-content hidden" id="general-tab">
           <fieldset class="settings-group" id="panel-theme-settings">

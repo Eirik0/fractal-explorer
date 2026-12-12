@@ -41,7 +41,9 @@ function normalizeDimensionTokens(name: string): string {
 
 export function isStrictCamelCase(name: string): boolean {
   const normalized = normalizeDimensionTokens(name);
-  return STRICT_CAMEL_CASE_PATTERN.test(normalized) && !CONSECUTIVE_UPPERCASE_PATTERN.test(normalized);
+  return (
+    STRICT_CAMEL_CASE_PATTERN.test(normalized) && !CONSECUTIVE_UPPERCASE_PATTERN.test(normalized)
+  );
 }
 
 export function isStrictPascalCase(name: string): boolean {
@@ -103,7 +105,10 @@ export function getMemberKey(node: AstNode): MemberKey | undefined {
   return extractStaticStringKey(member.key);
 }
 
-export function collectPatternIdentifiers(pattern: AstNode | undefined, result: IdentifierNode[] = []): IdentifierNode[] {
+export function collectPatternIdentifiers(
+  pattern: AstNode | undefined,
+  result: IdentifierNode[] = [],
+): IdentifierNode[] {
   if (!pattern) return result;
 
   switch (pattern.type) {
@@ -156,18 +161,28 @@ export function isPrimitiveLiteralInitializer(init: AstNode | undefined): boolea
   switch (init.type) {
     case "Literal": {
       const valueType = typeof (init as LiteralNode).value;
-      return valueType === "string" || valueType === "number" || valueType === "boolean" || valueType === "bigint";
+      return (
+        valueType === "string"
+        || valueType === "number"
+        || valueType === "boolean"
+        || valueType === "bigint"
+      );
     }
     case "TemplateLiteral": {
       return (init as TemplateLiteralNode).expressions.length === 0;
     }
     case "UnaryExpression": {
       const unary = init as UnaryExpressionNode;
-      return PRIMITIVE_UNARY_OPERATORS.has(unary.operator) && isPrimitiveLiteralInitializer(unary.argument);
+      return (
+        PRIMITIVE_UNARY_OPERATORS.has(unary.operator)
+        && isPrimitiveLiteralInitializer(unary.argument)
+      );
     }
     case "BinaryExpression": {
       const binary = init as BinaryExpressionNode;
-      return isPrimitiveLiteralInitializer(binary.left) && isPrimitiveLiteralInitializer(binary.right);
+      return (
+        isPrimitiveLiteralInitializer(binary.left) && isPrimitiveLiteralInitializer(binary.right)
+      );
     }
     case "MemberExpression": {
       return isMathConstantMember(init as MemberExpressionNode);
@@ -183,7 +198,10 @@ export function isPrimitiveLiteralInitializer(init: AstNode | undefined): boolea
 
 export function isTopLevelConst(declaratorNode: VariableDeclaratorNode): boolean {
   const declaration = declaratorNode.parent;
-  if (declaration?.type !== "VariableDeclaration" || (declaration as VariableDeclarationNode).kind !== "const") {
+  if (
+    declaration?.type !== "VariableDeclaration"
+    || (declaration as VariableDeclarationNode).kind !== "const"
+  ) {
     return false;
   }
   const container = declaration.parent;

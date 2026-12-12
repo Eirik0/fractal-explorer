@@ -48,8 +48,9 @@ impl<T> Rect<T> {
 
 /// Maps pixel coordinates (`+y` downward) to the mathematical complex plane (`+Im` upward).
 ///
-/// Stores `origin` at the top-left corner `(left_re, top_im)` and keeps target pixel dimensions private solely to
-/// preserve square-pixel aspect-ratio invariants (`SafeImage` is the sole public authority on framebuffer dimensions).
+/// Stores `origin` at the top-left corner `(left_re, top_im)` and keeps target pixel dimensions
+/// private solely to preserve square-pixel aspect-ratio invariants (`SafeImage` is the sole public
+/// authority on framebuffer dimensions).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CartesianSpace {
   image_size: Size<u32>,
@@ -79,7 +80,8 @@ impl CartesianSpace {
     *self = Self::from_bounds(self.image_size, bounds);
   }
 
-  /// Updates the target image dimensions while preserving the Cartesian viewport center, area, and square pixels.
+  /// Updates the target image dimensions while preserving the Cartesian viewport center, area, and
+  /// square pixels.
   pub fn set_image_size(&mut self, image_size: Size<u32>) {
     assert!(image_size.width > 0 && image_size.height > 0, "image dimensions must be non-zero");
     if self.image_size == image_size {
@@ -101,12 +103,19 @@ impl CartesianSpace {
 
     let max_center = center.x.abs().max(center.y.abs());
     let max_dim = f64::from(image_size.width.max(image_size.height));
-    let min_scale =
-      ((max_center * MIN_PIXEL_RELATIVE_STEP) / (1.0 - max_dim * MIN_PIXEL_RELATIVE_STEP)).max(f64::MIN_POSITIVE);
+    let min_scale = ((max_center * MIN_PIXEL_RELATIVE_STEP)
+      / (1.0 - max_dim * MIN_PIXEL_RELATIVE_STEP))
+      .max(f64::MIN_POSITIVE);
     let max_scale = ((f64::MAX - max_center) * 0.5) / max_dim;
     let (fallback_center, clamped_scale) = if max_scale < min_scale {
       let max_allowed = f64::MAX - max_dim * min_scale;
-      (Point::new(center.x.clamp(-max_allowed, max_allowed), center.y.clamp(-max_allowed, max_allowed)), min_scale)
+      (
+        Point::new(
+          center.x.clamp(-max_allowed, max_allowed),
+          center.y.clamp(-max_allowed, max_allowed),
+        ),
+        min_scale,
+      )
     } else if target_scale < min_scale {
       (center, min_scale)
     } else {
@@ -130,15 +139,19 @@ impl CartesianSpace {
 
   /// Zooms centered on a specific pixel coordinate.
   ///
-  /// Uses exponential scaling (`new_scale = old_scale * (-zoom_factor).exp()`), clamping `zoom_factor` to
-  /// `[-0.5, 0.5]` per step, and stopping cleanly at the `f64` per-pixel precision floor or finite overflow ceiling.
+  /// Uses exponential scaling (`new_scale = old_scale * (-zoom_factor).exp()`), clamping
+  /// `zoom_factor` to `[-0.5, 0.5]` per step, and stopping cleanly at the `f64` per-pixel precision
+  /// floor or finite overflow ceiling.
   pub fn zoom(&mut self, center: Point<f64>, zoom_factor: f64) {
     let clamped_factor = zoom_factor.clamp(MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
     let scale_inv = self.scale_inv * (-clamped_factor).exp();
     let scale_delta = self.scale_inv - scale_inv;
     let candidate = Self {
       image_size: self.image_size,
-      origin: Point::new(self.origin.x + center.x * scale_delta, self.origin.y - center.y * scale_delta),
+      origin: Point::new(
+        self.origin.x + center.x * scale_delta,
+        self.origin.y - center.y * scale_delta,
+      ),
       scale_inv,
     };
     if candidate.is_valid() {
@@ -148,11 +161,18 @@ impl CartesianSpace {
 
   fn from_bounds(image_size: Size<u32>, bounds: Rect<f64>) -> Self {
     assert!(
-      bounds.size.width.is_finite() && bounds.size.height.is_finite() && bounds.size.width > 0.0 && bounds.size.height > 0.0,
+      bounds.size.width.is_finite()
+        && bounds.size.height.is_finite()
+        && bounds.size.width > 0.0
+        && bounds.size.height > 0.0,
       "cartesian bounds dimensions must be finite and positive"
     );
-    let center = Point::new(bounds.origin.x + bounds.size.width * 0.5, bounds.origin.y + bounds.size.height * 0.5);
-    let scale_inv = (bounds.size.width / f64::from(image_size.width)).max(bounds.size.height / f64::from(image_size.height));
+    let center = Point::new(
+      bounds.origin.x + bounds.size.width * 0.5,
+      bounds.origin.y + bounds.size.height * 0.5,
+    );
+    let scale_inv = (bounds.size.width / f64::from(image_size.width))
+      .max(bounds.size.height / f64::from(image_size.height));
     let space = Self::from_center_and_scale(image_size, center, scale_inv);
     assert!(space.is_valid(), "cartesian bounds must maintain valid f64 precision");
     space
@@ -175,7 +195,11 @@ impl CartesianSpace {
     }
     let end_x = self.transform_x(f64::from(self.image_size.width));
     let end_y = self.transform_y(f64::from(self.image_size.height));
-    if !self.origin.x.is_finite() || !self.origin.y.is_finite() || !end_x.is_finite() || !end_y.is_finite() {
+    if !self.origin.x.is_finite()
+      || !self.origin.y.is_finite()
+      || !end_x.is_finite()
+      || !end_y.is_finite()
+    {
       return false;
     }
     let max_coord = self.origin.x.abs().max(end_x.abs()).max(self.origin.y.abs()).max(end_y.abs());
@@ -197,12 +221,18 @@ mod tests {
   #[test]
   #[should_panic(expected = "image dimensions must be non-zero")]
   fn test_zero_image_size_panics_at_construction() {
-    let _ = CartesianSpace::new(Size::new(0, 600), Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+    let _ = CartesianSpace::new(
+      Size::new(0, 600),
+      Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)),
+    );
   }
 
   #[test]
   fn test_extreme_zoom_clamps_without_inverting() {
-    let mut space = CartesianSpace::new(Size::new(800, 600), Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+    let mut space = CartesianSpace::new(
+      Size::new(800, 600),
+      Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)),
+    );
 
     space.zoom(Point::new(400.0, 300.0), 1.0);
     assert!(space.is_valid());
@@ -216,7 +246,10 @@ mod tests {
 
   #[test]
   fn test_zoom_is_exponential_and_reversible() {
-    let initial = CartesianSpace::new(Size::new(800, 600), Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+    let initial = CartesianSpace::new(
+      Size::new(800, 600),
+      Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)),
+    );
     let mut space = initial;
     let anchor = Point::new(250.0, 175.0);
 
@@ -235,7 +268,10 @@ mod tests {
 
   #[test]
   fn test_deep_zoom_per_pixel_ulp_floor_resize_and_zoom_out_recovery() {
-    let mut space = CartesianSpace::new(Size::new(1_920, 1_080), Rect::new(Point::new(-0.85, 0.0), Size::new(0.2, 0.2)));
+    let mut space = CartesianSpace::new(
+      Size::new(1_920, 1_080),
+      Rect::new(Point::new(-0.85, 0.0), Size::new(0.2, 0.2)),
+    );
 
     for _ in 0..80 {
       space.zoom(Point::new(960.0, 540.0), 0.5);
@@ -262,7 +298,10 @@ mod tests {
 
   #[test]
   fn test_origin_deep_zoom_and_extreme_zoom_out_preserve_valid_bounds() {
-    let mut origin_space = CartesianSpace::new(Size::new(800, 600), Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+    let mut origin_space = CartesianSpace::new(
+      Size::new(800, 600),
+      Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)),
+    );
     for _ in 0..1_600 {
       origin_space.zoom(Point::new(400.0, 300.0), 0.5);
     }
@@ -273,7 +312,10 @@ mod tests {
     assert!(origin_space.is_valid());
     assert!(origin_space.scale_inv >= f64::MIN_POSITIVE);
 
-    let mut zoom_out = CartesianSpace::new(Size::new(800, 600), Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+    let mut zoom_out = CartesianSpace::new(
+      Size::new(800, 600),
+      Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)),
+    );
     for _ in 0..1_600 {
       zoom_out.zoom(Point::new(400.0, 300.0), -0.5);
     }
@@ -285,10 +327,14 @@ mod tests {
     zoom_out.set_image_size(Size::new(64, 64));
     assert!(zoom_out.is_valid());
 
-    // Near f64::MAX where `max_scale < min_scale` on growth, resize clamps center inward instead of overflowing.
+    // Near f64::MAX where `max_scale < min_scale` on growth, resize clamps center inward instead of
+    // overflowing.
     let near_max_scale = (f64::MAX * MIN_PIXEL_RELATIVE_STEP) * 2.0;
-    let mut near_max =
-      CartesianSpace::from_center_and_scale(Size::new(8, 8), Point::new(f64::MAX - 8.0 * near_max_scale, 0.0), near_max_scale);
+    let mut near_max = CartesianSpace::from_center_and_scale(
+      Size::new(8, 8),
+      Point::new(f64::MAX - 8.0 * near_max_scale, 0.0),
+      near_max_scale,
+    );
     assert!(near_max.is_valid());
     near_max.set_image_size(Size::new(3_840, 2_160));
     assert!(near_max.is_valid());
@@ -343,8 +389,8 @@ mod tests {
     let initial_area = (initial_right - initial_left) * (initial_top - initial_bottom);
 
     space.set_image_size(Size::new(300, 900));
-    let portrait_area =
-      (space.transform_x(300.0) - space.transform_x(0.0)) * (space.transform_y(0.0) - space.transform_y(900.0));
+    let portrait_area = (space.transform_x(300.0) - space.transform_x(0.0))
+      * (space.transform_y(0.0) - space.transform_y(900.0));
     assert!((portrait_area - initial_area).abs() < 1e-12);
     assert!(space.transform_x(150.0).abs() < 1e-12);
     assert!(space.transform_y(450.0).abs() < 1e-12);
@@ -359,7 +405,11 @@ mod tests {
   #[test]
   fn test_translate_across_exponent_boundary_preserves_precision_and_zoom_out() {
     let scale_inv = 0.25 * MIN_PIXEL_RELATIVE_STEP;
-    let mut space = CartesianSpace { image_size: Size::new(3, 3), origin: Point::new(0.25 - 3.0 * scale_inv, 0.0), scale_inv };
+    let mut space = CartesianSpace {
+      image_size: Size::new(3, 3),
+      origin: Point::new(0.25 - 3.0 * scale_inv, 0.0),
+      scale_inv,
+    };
     assert!(space.is_valid());
 
     let before_pan = space;

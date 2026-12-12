@@ -3,7 +3,14 @@ use std::thread;
 
 use fractal_core::{Palette, Point, Size};
 use fractal_engine::fractals::Fractal;
-use fractal_engine::render::{FrameSnapshot, FrameState, PassMask, RenderCommand, RenderConfig, RenderStrategy};
+use fractal_engine::render::{
+  FrameSnapshot,
+  FrameState,
+  PassMask,
+  RenderCommand,
+  RenderConfig,
+  RenderStrategy,
+};
 
 use super::renderer::{Message, Renderer};
 
@@ -40,8 +47,16 @@ impl RenderHandle {
     self.config.clone()
   }
 
-  pub fn snapshot_frame(&self, expected_size: Size<u32>, last_idle_render_id: &mut Option<u32>) -> Option<FrameSnapshot> {
-    self.frame_state.lock().expect("failed to lock frame state").snapshot(expected_size, last_idle_render_id)
+  pub fn snapshot_frame(
+    &self,
+    expected_size: Size<u32>,
+    last_idle_render_id: &mut Option<u32>,
+  ) -> Option<FrameSnapshot> {
+    self
+      .frame_state
+      .lock()
+      .expect("failed to lock frame state")
+      .snapshot(expected_size, last_idle_render_id)
   }
 
   pub fn pause(&self) {
@@ -68,7 +83,12 @@ impl RenderHandle {
     self.update_config(|config| config.fractal = fractal);
   }
 
-  pub fn set_render_settings(&mut self, max_iterations: u32, strategy: RenderStrategy, passes: PassMask) {
+  pub fn set_render_settings(
+    &mut self,
+    max_iterations: u32,
+    strategy: RenderStrategy,
+    passes: PassMask,
+  ) {
     self.update_config(|config| {
       config.max_iterations = max_iterations;
       config.strategy = strategy;

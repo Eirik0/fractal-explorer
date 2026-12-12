@@ -117,13 +117,31 @@ testOxlintRule("project/mangling-underscore", manglingUnderscoreRule, {
         structuredClone({ z: 3 });
       `,
       errors: [
-        { message: /Property 'count' on untyped object literal must end with a trailing underscore/u },
+        {
+          message:
+            /Property 'count' on untyped object literal must end with a trailing underscore/u,
+        },
         { message: /Property 'bg' on untyped object literal must end with a trailing underscore/u },
-        { message: /Inline object literal passed to 'postMessage' bypasses \*api\.ts contract checks/u },
-        { message: /Inline object literal passed to 'postMessage' bypasses \*api\.ts contract checks/u },
-        { message: /Inline object literal passed to 'JSON\.stringify' bypasses \*api\.ts contract checks/u },
-        { message: /Inline object literal passed to 'JSON\.stringify' bypasses \*api\.ts contract checks/u },
-        { message: /Inline object literal passed to 'structuredClone' bypasses \*api\.ts contract checks/u },
+        {
+          message:
+            /Inline object literal passed to 'postMessage' bypasses \*api\.ts contract checks/u,
+        },
+        {
+          message:
+            /Inline object literal passed to 'postMessage' bypasses \*api\.ts contract checks/u,
+        },
+        {
+          message:
+            /Inline object literal passed to 'JSON\.stringify' bypasses \*api\.ts contract checks/u,
+        },
+        {
+          message:
+            /Inline object literal passed to 'JSON\.stringify' bypasses \*api\.ts contract checks/u,
+        },
+        {
+          message:
+            /Inline object literal passed to 'structuredClone' bypasses \*api\.ts contract checks/u,
+        },
       ],
     },
   ],

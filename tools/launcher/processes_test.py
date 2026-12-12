@@ -82,10 +82,14 @@ def test_stop_process_graceful_and_timeout_kill() -> None:
   assert hung.killed == 1
 
 
-def test_processes_start_dev_with_port_no_open_and_shared_dev_token(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_processes_start_dev_with_port_no_open_and_shared_dev_token(
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
   recorded: list[tuple[list[str], dict[str, str], Path]] = []
 
-  def fake_popen(cmd: list[str], *, env: dict[str, str], cwd: Path, **_kw: object) -> subprocess.Popen[str]:
+  def fake_popen(
+    cmd: list[str], *, env: dict[str, str], cwd: Path, **_kw: object
+  ) -> subprocess.Popen[str]:
     recorded.append((cmd, env, cwd))
     return _as_popen(_FakePopen([0]))
 

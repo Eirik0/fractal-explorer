@@ -46,13 +46,21 @@ TRACKED_SAMPLE = [
 
 
 def test_dynamic_routing_activates_only_matching_domain_specialists() -> None:
-  assert select_active_lens_ids(["fractal-explorer-ui/src/style.css", ".cspell.json", "README.md"]) == [
+  assert select_active_lens_ids(
+    ["fractal-explorer-ui/src/style.css", ".cspell.json", "README.md"]
+  ) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "ui-layout-css-a11y",
   ]
   assert select_active_lens_ids(
-    [".github/ci.toml", "tools/ci/generator.py", "justfile", "pyproject.toml", "fractal-explorer-ui/tsconfig.json"]
+    [
+      ".github/ci.toml",
+      "tools/ci/generator.py",
+      "justfile",
+      "pyproject.toml",
+      "fractal-explorer-ui/tsconfig.json",
+    ]
   ) == ["simplification-architecture", "idioms-tests-docs", "ci-build-tooling"]
   assert select_active_lens_ids(["crates\\fractal_core\\src\\cartesian_space.rs"]) == [
     "simplification-architecture",
@@ -69,14 +77,24 @@ def test_dynamic_routing_activates_only_matching_domain_specialists() -> None:
     "idioms-tests-docs",
     "systems-concurrency-math",
   ]
-  assert select_active_lens_ids(["tools/linters/oxlint/index.ts", ".agents/skills/review-loop/SKILL.md"]) == [
+  assert select_active_lens_ids(
+    ["tools/linters/oxlint/index.ts", ".agents/skills/review-loop/SKILL.md"]
+  ) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "linters-agentic-meta",
   ]
   assert select_active_lens_ids(
-    ["crates/fractal_engine/src/render/frame.rs", "fractal-explorer-ui/src/settings/overlay.settings.ts"]
-  ) == ["simplification-architecture", "idioms-tests-docs", "systems-concurrency-math", "ui-layout-css-a11y"]
+    [
+      "crates/fractal_engine/src/render/frame.rs",
+      "fractal-explorer-ui/src/settings/overlay.settings.ts",
+    ]
+  ) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "systems-concurrency-math",
+    "ui-layout-css-a11y",
+  ]
   assert select_active_lens_ids(["fractal-explorer-ui/src/viewport.ts"]) == [
     "simplification-architecture",
     "idioms-tests-docs",
@@ -89,11 +107,16 @@ def test_dynamic_routing_activates_only_matching_domain_specialists() -> None:
     "systems-concurrency-math",
     "ui-layout-css-a11y",
   ]
-  assert select_active_lens_ids(["README.md", ".cspell.json"]) == ["simplification-architecture", "idioms-tests-docs"]
+  assert select_active_lens_ids(["README.md", ".cspell.json"]) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+  ]
 
 
 def test_live_checklist_slicing_and_scoped_neighborhood() -> None:
-  specs_list = load_lens_specs(["crates/fractal_engine/src/render/frame.rs", "fractal-explorer-ui/src/style.css"])
+  specs_list = load_lens_specs(
+    ["crates/fractal_engine/src/render/frame.rs", "fractal-explorer-ui/src/style.css"]
+  )
   assert [spec.lens_id for spec in specs_list] == [
     "simplification-architecture",
     "idioms-tests-docs",
@@ -110,7 +133,10 @@ def test_live_checklist_slicing_and_scoped_neighborhood() -> None:
   bundle = DiffBundle(
     changed_files=["fractal-explorer-ui/src/api.ts", "crates/fractal_server/src/render.rs"],
     file_labels=["fractal-explorer-ui/src/api.ts", "crates/fractal_server/src/render.rs"],
-    inline_diff="diff --git a/fractal-explorer-ui/src/api.ts b/fractal-explorer-ui/src/api.ts\n+export type X = 1;",
+    inline_diff=(
+      "diff --git a/fractal-explorer-ui/src/api.ts b/fractal-explorer-ui/src/api.ts\n"
+      "+export type X = 1;"
+    ),
     omitted_files=[],
   )
   context = ReviewContext(
@@ -128,7 +154,9 @@ def test_live_checklist_slicing_and_scoped_neighborhood() -> None:
   assert f"NEVER call `read_file` on `{CHECKLIST_REL_PATH}`" in ui_prompt
   assert "- fractal-explorer-ui/src/settings/controller.ts" in ui_prompt
   assert "- fractal-explorer-ui/src/main.ts" in ui_prompt
-  assert "- fractal-explorer-ui/src/api.ts\n" not in ui_prompt.split("## Scoped Neighborhood Files")[1]
+  assert (
+    "- fractal-explorer-ui/src/api.ts\n" not in ui_prompt.split("## Scoped Neighborhood Files")[1]
+  )
   assert "generator.py" not in ui_prompt
   assert "client.worker.ts" not in ui_prompt
 

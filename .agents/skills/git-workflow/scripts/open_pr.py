@@ -46,14 +46,16 @@ class PrContext:
 
 def _validate_git_name(value: str, label: str) -> str:
   cleaned = value.strip()
-  if not cleaned or cleaned.startswith("-") or ".." in cleaned or not SAFE_GIT_NAME_RE.match(cleaned):
+  if (
+    not cleaned or cleaned.startswith("-") or ".." in cleaned or not SAFE_GIT_NAME_RE.match(cleaned)
+  ):
     msg = f"Invalid git {label}: '{value}'"
     raise ValueError(msg)
   return cleaned
 
 
 def try_resolve_executable(name: str) -> str | None:
-  """Resolve a bare executable basename strictly from absolute PATH entries without dereferencing shims."""
+  """Resolve a bare executable basename from absolute PATH entries without dereferencing shims."""
   if not name or name in {".", ".."} or Path(name).name != name:
     return None
   for entry in os.environ.get("PATH", "").split(os.pathsep):
@@ -75,7 +77,14 @@ def _resolve_required_executable(name: str) -> str:
 
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
   return subprocess.run(
-    [_resolve_required_executable("git"), "-C", str(repo_root), "-c", "core.quotePath=false", *args],
+    [
+      _resolve_required_executable("git"),
+      "-C",
+      str(repo_root),
+      "-c",
+      "core.quotePath=false",
+      *args,
+    ],
     check=False,
     capture_output=True,
     text=True,
@@ -127,7 +136,12 @@ def _detect_remote_base(repo_root: Path, remote: str) -> str | None:
     return sym_ref.removeprefix(prefix)
 
   for candidate in FALLBACK_BASE_BRANCHES:
-    if _run_git(repo_root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{candidate}").returncode == 0:
+    if (
+      _run_git(
+        repo_root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{candidate}"
+      ).returncode
+      == 0
+    ):
       return candidate
   return None
 
@@ -159,10 +173,15 @@ def resolve_pr_context(
     raise ValueError(msg)
 
   local_sha = _run_git(repo_root, "rev-parse", "--verify", "HEAD").stdout.strip()
-  remote_ref = _run_git(repo_root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{DEFAULT_REMOTE}/{head}")
+  remote_ref = _run_git(
+    repo_root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{DEFAULT_REMOTE}/{head}"
+  )
   remote_sha = remote_ref.stdout.strip()
   if remote_ref.returncode != 0 or remote_sha != local_sha:
-    msg = f"Branch '{head}' is not synced with '{DEFAULT_REMOTE}/{head}'; run 'git push -u {DEFAULT_REMOTE} HEAD' first"
+    msg = (
+      f"Branch '{head}' is not synced with '{DEFAULT_REMOTE}/{head}'; "
+      f"run 'git push -u {DEFAULT_REMOTE} HEAD' first"
+    )
     raise ValueError(msg)
 
   return PrContext(repo_ref=repo_ref, base=base, head=head)
@@ -197,7 +216,8 @@ def _try_gh_cli(context: PrContext, title: str, body_file: Path, stderr: TextIO)
 
   if _run_gh(gh_bin, "auth", "status", "--hostname", context.repo_ref.host).returncode != 0:
     stderr.write(
-      f"gh CLI not authenticated for {context.repo_ref.host}; falling back to compare URL (paste PR body manually).\n"
+      f"gh CLI not authenticated for {context.repo_ref.host}; "
+      "falling back to compare URL (paste PR body manually).\n"
     )
     return None
 
@@ -240,7 +260,9 @@ def _try_gh_cli(context: PrContext, title: str, body_file: Path, stderr: TextIO)
     return created.stdout.strip()
 
   detail = created.stderr.strip() or "unknown gh error"
-  stderr.write(f"gh pr create failed ({detail}); falling back to compare URL (paste PR body manually).\n")
+  stderr.write(
+    f"gh pr create failed ({detail}); falling back to compare URL (paste PR body manually).\n"
+  )
   return None
 
 
@@ -281,7 +303,10 @@ def run_open_pr(
     return 0
 
   if context.base is None:
-    msg = "Unable to determine remote default branch; run 'git remote set-head origin --auto' or pass '--base <branch>'"
+    msg = (
+      "Unable to determine remote default branch; "
+      "run 'git remote set-head origin --auto' or pass '--base <branch>'"
+    )
     raise ValueError(msg)
 
   url = build_compare_url(context.repo_ref, context.base, context.head, cleaned_title)
@@ -298,8 +323,15 @@ class _OpenPrArgs(argparse.Namespace):
 def _build_parser() -> argparse.ArgumentParser:
   parser = argparse.ArgumentParser(description=__doc__)
   _ = parser.add_argument("--title", required=True, help="Concise pull request title.")
-  _ = parser.add_argument("--body-file", required=True, type=Path, help="UTF-8 Markdown file containing the PR description.")
-  _ = parser.add_argument("--base", default=None, help="Optional target base branch (defaults to remote HEAD).")
+  _ = parser.add_argument(
+    "--body-file",
+    required=True,
+    type=Path,
+    help="UTF-8 Markdown file containing the PR description.",
+  )
+  _ = parser.add_argument(
+    "--base", default=None, help="Optional target base branch (defaults to remote HEAD)."
+  )
   return parser
 
 

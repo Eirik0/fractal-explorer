@@ -15,7 +15,9 @@ const CANONICAL_ATTRIBUTES = [
   "role",
 ] as const;
 
-const CANONICAL_ORDER_MAP = new Map<string, number>(CANONICAL_ATTRIBUTES.map((attribute, index) => [attribute, index]));
+const CANONICAL_ORDER_MAP = new Map<string, number>(
+  CANONICAL_ATTRIBUTES.map((attribute, index) => [attribute, index]),
+);
 
 function compareAttributes(left: string, right: string): number {
   const leftRank = CANONICAL_ORDER_MAP.get(left);
@@ -32,7 +34,8 @@ function compareAttributes(left: string, right: string): number {
 export class AttrSortedRule extends Rule {
   public override documentation(): RuleDocumentation {
     return {
-      description: "Attributes must follow canonical priority order followed alphabetically by remaining attributes.",
+      description:
+        "Attributes must follow canonical priority order followed alphabetically by remaining attributes.",
     };
   }
 

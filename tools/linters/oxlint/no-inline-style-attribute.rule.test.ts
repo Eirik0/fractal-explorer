@@ -22,9 +22,18 @@ testOxlintRule("project/no-inline-style-attribute", noInlineStyleAttributeRule, 
         element.setAttribute(\`style\`, "display: none");
       `,
       errors: [
-        { message: /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u },
-        { message: /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u },
-        { message: /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u },
+        {
+          message:
+            /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u,
+        },
+        {
+          message:
+            /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u,
+        },
+        {
+          message:
+            /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u,
+        },
       ],
     },
     {
@@ -35,9 +44,18 @@ testOxlintRule("project/no-inline-style-attribute", noInlineStyleAttributeRule, 
         element.setAttributeNS(undefined, "style", "color: green");
       `,
       errors: [
-        { message: /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u },
-        { message: /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u },
-        { message: /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u },
+        {
+          message:
+            /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u,
+        },
+        {
+          message:
+            /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u,
+        },
+        {
+          message:
+            /Setting the inline 'style' attribute via setAttribute\/setAttributeNS is blocked by strict CSP/u,
+        },
       ],
     },
     {

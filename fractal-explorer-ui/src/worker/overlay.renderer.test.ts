@@ -43,7 +43,9 @@ class FakeContext2D {
   }
 
   public rect(x: number, y: number, width: number, height: number): void {
-    this.currentPathOps.push(`R(${x.toString()},${y.toString()},${width.toString()},${height.toString()})`);
+    this.currentPathOps.push(
+      `R(${x.toString()},${y.toString()},${width.toString()},${height.toString()})`,
+    );
   }
 
   public arc(x: number, y: number, radius: number): void {
@@ -115,7 +117,15 @@ void describe("OverlayRenderer", () => {
     const splitCore = context.strokes.at(3);
     const cursorHalo = context.strokes.at(4);
     const cursorRing = context.strokes.at(5);
-    assert.ok(completionFill && completionHalo && completionBorder && splitHalo && splitCore && cursorHalo && cursorRing);
+    assert.ok(
+      completionFill
+        && completionHalo
+        && completionBorder
+        && splitHalo
+        && splitCore
+        && cursorHalo
+        && cursorRing,
+    );
 
     assert.equal(completionFill.fillStyle, "rgb(255 255 255)");
     assert.equal(completionFill.globalAlpha, 0.22);

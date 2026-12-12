@@ -6,7 +6,8 @@ export const noJavaScriptFilesRule: OxlintRule = {
   meta: {
     type: "problem",
     docs: {
-      description: "Forbid JavaScript, JSX/TSX, and .mts/.cts files so all code in the repository uses .ts.",
+      description:
+        "Forbid JavaScript, JSX/TSX, and .mts/.cts files so all code in the repository uses .ts.",
     },
     schema: [],
   },
