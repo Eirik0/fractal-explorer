@@ -1,7 +1,6 @@
 """Spatial/symbol overlap and shared defect-token deduplication across reviewer lenses."""
 
 import dataclasses
-import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -53,10 +52,7 @@ MAX_CLOSE_SPAN_GAP = 3
 MAX_NARROW_SPAN_LINES = 40
 MAX_HULL_MERGE_GAP = 5
 MIN_TOKEN_LENGTH = 2
-
-CAMEL_SPLIT_RE = re.compile(r"([a-z0-9])([A-Z])")
-LINE_SUFFIX_RE = re.compile(r":\d+(?::\d+)?$")
-WORD_RE = re.compile(r"[a-z0-9]+")
+MAX_TRAILING_LOC_SEGMENTS = 2
 
 STOP_WORDS = frozenset(
   {
@@ -116,20 +112,47 @@ def normalize_repo_path(raw_file: str, repo_root: Path = DEFAULT_REPO_ROOT) -> s
   return _normalize_file_key(raw_file, root_prefix)
 
 
+def _strip_line_col_suffix(value: str) -> str:
+  result = value
+  for _ in range(MAX_TRAILING_LOC_SEGMENTS):
+    head, sep, tail = result.rpartition(":")
+    if sep and head and tail.isascii() and tail.isdigit():
+      result = head
+    else:
+      break
+  return result
+
+
 def _normalize_file_key(raw_file: str, root_prefix: str) -> str:
-  cleaned = LINE_SUFFIX_RE.sub("", raw_file.strip().replace("\\", "/"))
+  cleaned = _strip_line_col_suffix(raw_file.strip().replace("\\", "/"))
   if cleaned.lower().startswith(root_prefix.lower()):
     cleaned = cleaned[len(root_prefix) :]
   return cleaned.removeprefix("./").lstrip("/")
 
 
+def _emit_token(buf: list[str], tokens: set[str]) -> None:
+  if len(buf) >= MIN_TOKEN_LENGTH:
+    word = "".join(buf)
+    if word not in STOP_WORDS:
+      tokens.add(word)
+  buf.clear()
+
+
 def _tokenize(text: str) -> frozenset[str]:
-  expanded = CAMEL_SPLIT_RE.sub(r"\1 \2", text).lower()
-  return frozenset(
-    tok
-    for tok in WORD_RE.findall(expanded)
-    if len(tok) >= MIN_TOKEN_LENGTH and tok not in STOP_WORDS
-  )
+  tokens: set[str] = set()
+  buf: list[str] = []
+  prev = ""
+  for ch in text:
+    if not (ch.isascii() and ch.isalnum()):
+      _emit_token(buf, tokens)
+      prev = ""
+      continue
+    if prev and (prev.islower() or prev.isdigit()) and ch.isupper():
+      _emit_token(buf, tokens)
+    buf.append(ch.lower())
+    prev = ch
+  _emit_token(buf, tokens)
+  return frozenset(tokens)
 
 
 def _index_finding(

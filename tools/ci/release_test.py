@@ -2,7 +2,6 @@
 
 import hashlib
 import io
-import re
 import subprocess
 import tarfile
 import zipfile
@@ -14,8 +13,28 @@ import pytest
 from tools.ci import config, decoders, release
 
 
-USES_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)")
-PINNED_ACTION_RE = re.compile(r"^[^/]+/[^@]+@[0-9a-f]{40}$")
+SHA1_HEX_LENGTH = 40
+HEX_LOWER_CHARS = frozenset("0123456789abcdef")
+
+
+def _extract_uses_target(line: str) -> str | None:
+  stripped = line.lstrip()
+  if stripped.startswith("-"):
+    stripped = stripped[1:].lstrip()
+  if not stripped.startswith("uses:"):
+    return None
+  rest = stripped.removeprefix("uses:").split("#", 1)[0].strip()
+  return rest.split()[0] if rest else None
+
+
+def _is_pinned_action(target: str) -> bool:
+  ref, at, sha = target.partition("@")
+  owner, slash, action = ref.partition("/")
+  return (
+    bool(at and slash and owner and action and "@" not in action)
+    and len(sha) == SHA1_HEX_LENGTH
+    and all(ch in HEX_LOWER_CHARS for ch in sha)
+  )
 
 
 def _run_test_git(repo: Path, *args: str) -> str:
@@ -94,9 +113,9 @@ def test_manifest_versions_and_release_workflow_invariants() -> None:
   assert "git push" not in workflow_text
 
   for line in workflow_text.splitlines():
-    match = USES_LINE_RE.match(line)
-    if match is not None and not match.group(1).startswith("$/"):
-      assert PINNED_ACTION_RE.match(match.group(1)) is not None
+    uses_target = _extract_uses_target(line)
+    if uses_target is not None and not uses_target.startswith("$/"):
+      assert _is_pinned_action(uses_target)
 
 
 def test_workflows_partition_main_push_native_release_builds() -> None:
@@ -104,7 +123,8 @@ def test_workflows_partition_main_push_native_release_builds() -> None:
   main_push_native_release_workflows = [
     wf_path.name
     for wf_path in sorted(workflows_dir.glob("*.yaml"))
-    if re.search(r"(?m)^  push:\s*$", wf_text := wf_path.read_text(encoding="utf-8"))
+    for wf_text in (wf_path.read_text(encoding="utf-8"),)
+    if any(ln.rstrip() == "  push:" for ln in wf_text.splitlines())
     and "cargo build" in wf_text
     and "fractal_server" in wf_text
     and "--release" in wf_text

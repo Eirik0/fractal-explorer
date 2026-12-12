@@ -1,7 +1,6 @@
 """Unit and property tests for tools.ci.config, justfile parity, and 4-way toolchain semver pins."""
 
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -32,16 +31,10 @@ FORBIDDEN_SHELL_SNIPPETS = (
 )
 REQUIRED_MISE_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "windows-x64")
 MIN_JUST_VERSION = (1, 57, 0)
-
-EXACT_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
-EXACT_PY_DEP_RE = re.compile(r"^[a-z0-9-]+==\d+\.\d+\.\d+$")
-NIGHTLY_PIN_RE = re.compile(r"^nightly-\d{4}-\d{2}-\d{2}$")
-CARGO_LOCKED_CMD_RE = re.compile(
-  r"^(?:cargo\s+(?:\+\S+\s+)?(?:build|clippy|doc|fetch|install|miri\s+test|nextest\s+run|run|test)|cargo-deny(?:\s+--\S+)*\s+check)\b"
-)
-JSONC_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\r\n]*')
-USES_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)")
-PINNED_ACTION_RE = re.compile(r"^[^/]+/[^@]+@[0-9a-f]{40}$")
+SHA1_HEX_LENGTH = 40
+HEX_LOWER_CHARS = frozenset("0123456789abcdef")
+LOCKED_CARGO_SUBCOMMANDS = frozenset({"build", "clippy", "doc", "fetch", "install", "run", "test"})
+LOCKED_CARGO_COMPOUND_SUBCOMMANDS = frozenset({("miri", "test"), ("nextest", "run")})
 IGNORED_SCAN_DIRS = frozenset(
   {".git", ".hypothesis", ".pytest_cache", ".venv", "node_modules", "target"}
 )
@@ -122,10 +115,90 @@ def _non_comment_ignore_lines(path: Path) -> list[str]:
   ]
 
 
-def _strip_jsonc_comments(raw: str) -> str:
-  return JSONC_TOKEN_RE.sub(
-    lambda match: match.group(0) if match.group(0).startswith('"') else "", raw
+def _is_exact_semver(version: str) -> bool:
+  parts = version.split(".")
+  return len(parts) == 3 and all(part.isascii() and part.isdigit() for part in parts)
+
+
+def _is_exact_py_dep(spec: str) -> bool:
+  name, sep, version = spec.partition("==")
+  valid_name = bool(name) and all(
+    ch.isascii() and (ch.islower() or ch.isdigit() or ch == "-") for ch in name
   )
+  return bool(sep) and valid_name and _is_exact_semver(version)
+
+
+def _is_nightly_pin(pin: str) -> bool:
+  if not pin.startswith("nightly-"):
+    return False
+  parts = pin.removeprefix("nightly-").split("-")
+  return [len(part) for part in parts] == [4, 2, 2] and all(
+    part.isascii() and part.isdigit() for part in parts
+  )
+
+
+def _is_cargo_locked_target_cmd(cmd: str) -> bool:
+  tokens = cmd.split()
+  if not tokens:
+    return False
+  if tokens[0] == "cargo-deny":
+    return "check" in tokens[1:]
+  if tokens[0] != "cargo":
+    return False
+  rest = tokens[2:] if len(tokens) > 1 and tokens[1].startswith("+") else tokens[1:]
+  return bool(rest) and (
+    rest[0] in LOCKED_CARGO_SUBCOMMANDS or tuple(rest[:2]) in LOCKED_CARGO_COMPOUND_SUBCOMMANDS
+  )
+
+
+def _extract_uses_target(line: str) -> str | None:
+  stripped = line.lstrip()
+  if stripped.startswith("-"):
+    stripped = stripped[1:].lstrip()
+  if not stripped.startswith("uses:"):
+    return None
+  rest = stripped.removeprefix("uses:").split("#", 1)[0].strip()
+  return rest.split()[0] if rest else None
+
+
+def _is_pinned_action(target: str) -> bool:
+  ref, at, sha = target.partition("@")
+  owner, slash, action = ref.partition("/")
+  return (
+    bool(at and slash and owner and action and "@" not in action)
+    and len(sha) == SHA1_HEX_LENGTH
+    and all(ch in HEX_LOWER_CHARS for ch in sha)
+  )
+
+
+def _consume_json_string(raw: str, start: int) -> tuple[str, int]:
+  idx = start + 1
+  length = len(raw)
+  while idx < length:
+    if raw[idx] == "\\":
+      idx += 2
+      continue
+    if raw[idx] == '"':
+      return raw[start : idx + 1], idx + 1
+    idx += 1
+  return raw[start:], length
+
+
+def _strip_jsonc_comments(raw: str) -> str:
+  out: list[str] = []
+  idx = 0
+  length = len(raw)
+  while idx < length:
+    if raw[idx] == '"':
+      literal, idx = _consume_json_string(raw, idx)
+      out.append(literal)
+    elif raw.startswith("//", idx):
+      stops = [pos for pos in (raw.find("\n", idx + 2), raw.find("\r", idx + 2)) if pos != -1]
+      idx = min(stops) if stops else length
+    else:
+      out.append(raw[idx])
+      idx += 1
+  return "".join(out)
 
 
 def _load_jsonc_object(path: Path) -> dict[str, object]:
@@ -354,7 +427,7 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
     (config.REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
   )
   tc_table = cast("dict[str, object]", rust_tc["toolchain"])
-  assert EXACT_SEMVER_RE.match(str(tc_table["channel"])) is not None
+  assert _is_exact_semver(str(tc_table["channel"]))
   assert "wasm32-unknown-unknown" in cast("list[str]", tc_table["targets"])
 
   setup_rust_text = (
@@ -381,9 +454,7 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
 
   mise_tools = cast("dict[str, str]", mise_cfg["tools"])
   for tool_id, version in mise_tools.items():
-    assert EXACT_SEMVER_RE.match(version) is not None, (
-      f"Non-exact semver for '{tool_id}': {version}"
-    )
+    assert _is_exact_semver(version), f"Non-exact semver for '{tool_id}': {version}"
   assert _parse_semver(mise_tools["aqua:casey/just"]) >= MIN_JUST_VERSION
 
   lock_by_backend = _index_mise_lock(config.REPO_ROOT / "mise.lock")
@@ -420,7 +491,7 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   )
   dev_deps = cast("list[str]", cast("dict[str, object]", pyproject["dependency-groups"])["dev"])
   for dep in dev_deps:
-    assert EXACT_PY_DEP_RE.match(dep) is not None
+    assert _is_exact_py_dep(dep)
 
 
 def test_ignore_sync_and_nightly_pin_and_locked_flags() -> None:
@@ -430,7 +501,7 @@ def test_ignore_sync_and_nightly_pin_and_locked_flags() -> None:
 
   live_cfg = config.load_config()
   ci_nightly = live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"]
-  assert NIGHTLY_PIN_RE.match(ci_nightly) is not None
+  assert _is_nightly_pin(ci_nightly)
 
   vscode_settings = _load_jsonc_object(config.REPO_ROOT / ".vscode" / "settings.json")
   assert vscode_settings["rust-analyzer.rustfmt.extraArgs"] == [f"+{ci_nightly}"]
@@ -438,12 +509,12 @@ def test_ignore_sync_and_nightly_pin_and_locked_flags() -> None:
   recipes, _, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
   assert recipes["check-format-rust"][0].startswith(f"cargo +{ci_nightly} fmt ")
   locked_recipe_cmds = [
-    cmd for cmds in recipes.values() for cmd in cmds if CARGO_LOCKED_CMD_RE.match(cmd)
+    cmd for cmds in recipes.values() for cmd in cmds if _is_cargo_locked_target_cmd(cmd)
   ]
   assert all("--locked" in cmd for cmd in locked_recipe_cmds)
 
   locked_ci_cmds = [
-    cmd for job in live_cfg.jobs for cmd in job.run if CARGO_LOCKED_CMD_RE.match(cmd)
+    cmd for job in live_cfg.jobs for cmd in job.run if _is_cargo_locked_target_cmd(cmd)
   ]
   assert all("--locked" in cmd for cmd in locked_ci_cmds)
 
@@ -454,13 +525,13 @@ def test_action_sha_pinning_timeouts_and_jsonc_stripping() -> None:
     assert job.timeout_minutes >= 1
     for tc in job.toolchains:
       if not tc.uses.startswith("$/"):
-        assert PINNED_ACTION_RE.match(tc.uses) is not None
+        assert _is_pinned_action(tc.uses)
 
   for action_yaml in sorted((config.REPO_ROOT / ".github" / "actions").glob("*/action.yaml")):
     for line in action_yaml.read_text(encoding="utf-8").splitlines():
-      match = USES_LINE_RE.match(line)
-      if match is not None and not match.group(1).startswith("$/"):
-        assert PINNED_ACTION_RE.match(match.group(1)) is not None
+      uses_target = _extract_uses_target(line)
+      if uses_target is not None and not uses_target.startswith("$/"):
+        assert _is_pinned_action(uses_target)
 
   parsed_jsonc = decoders.load_json_object(
     _strip_jsonc_comments(

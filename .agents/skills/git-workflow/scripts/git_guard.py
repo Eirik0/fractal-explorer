@@ -339,12 +339,20 @@ def _repo_state_for(state: _SimState, target_cwd: Path) -> tuple[Path | None, _R
 
 
 def _resolve_git_executable() -> str | None:
+  try:
+    cwd: Path | None = _safe_resolve(Path.cwd())
+  except _PATH_IO_ERRORS:
+    cwd = None
   for entry in os.environ.get("PATH", "").split(os.pathsep):
     cleaned = entry.strip('"') if os.name == "nt" else entry
-    if cleaned and Path(cleaned).is_absolute():
-      found = shutil.which(str(Path(cleaned) / "git"))
-      if found is not None:
-        return found
+    if not cleaned:
+      continue
+    dir_path = Path(cleaned)
+    if not dir_path.is_absolute() or (cwd is not None and _safe_resolve(dir_path) == cwd):
+      continue
+    found = shutil.which(str(dir_path / "git"))
+    if found is not None:
+      return found
   return None
 
 

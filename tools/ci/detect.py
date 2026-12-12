@@ -2,7 +2,6 @@
 
 import dataclasses
 import os
-import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
@@ -12,7 +11,6 @@ from tools.ci import git_cli
 from tools.ci.config import DEFAULT_CONFIG_PATH, REPO_ROOT, CiConfig, JobSpec, load_config
 
 
-SAFE_REF_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 MAX_TRIGGER_PREVIEW = 2
 USAGE = "Usage: python -m tools.ci.detect"
 
@@ -109,9 +107,13 @@ def render_detection_summary(plan: DetectionPlan) -> str:
   return "\n".join(lines)
 
 
+def _is_safe_ref(value: str) -> bool:
+  return bool(value) and all(ch.isascii() and (ch.isalnum() or ch in "_./-") for ch in value)
+
+
 def collect_pr_changed_files(repo_root: Path, base_ref: str) -> tuple[str, ...]:
   """Return sorted POSIX paths changed between origin/<base_ref> and HEAD."""
-  if not base_ref or base_ref.startswith("-") or not SAFE_REF_RE.match(base_ref):
+  if not base_ref or base_ref.startswith("-") or not _is_safe_ref(base_ref):
     msg = f"Invalid GITHUB_BASE_REF '{base_ref}'"
     raise ValueError(msg)
   raw = git_cli.git_check_output(

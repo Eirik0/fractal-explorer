@@ -2,7 +2,6 @@
 
 import dataclasses
 import os
-import re
 import shutil
 import subprocess
 from collections.abc import Sequence
@@ -17,9 +16,9 @@ MAX_UNTRACKED_FILE_BYTES = 100_000
 BINARY_PROBE_BYTES = 8_192
 
 LOCKFILE_NAMES = frozenset({"Cargo.lock", "mise.lock", "package-lock.json", "uv.lock"})
-SAFE_BASE_REF_RE = re.compile(r"^[A-Za-z0-9_.~^/@{}-]+$")
-_DIFF_FILE_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
-_DIFF_HEADER_PATH_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
+SAFE_BASE_REF_SYMBOLS = frozenset("_.~^/@{}-")
+DIFF_GIT_HEADER_PREFIX = "diff --git "
+DIFF_SRC_HEADER_PREFIX = "diff --git a/"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -153,9 +152,15 @@ def has_commits_ahead_of_default(repo_root: Path) -> bool:
   return False
 
 
+def _is_safe_base_ref(value: str) -> bool:
+  return bool(value) and all(
+    ch.isascii() and (ch.isalnum() or ch in SAFE_BASE_REF_SYMBOLS) for ch in value
+  )
+
+
 def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
   """Validate base and resolve its effective git diff target and commit chain."""
-  if not base or base.startswith("-") or not SAFE_BASE_REF_RE.match(base):
+  if not base or base.startswith("-") or not _is_safe_base_ref(base):
     msg = f"Invalid git base revision '{base}'"
     raise ValueError(msg)
 
@@ -273,13 +278,30 @@ def _format_untracked_chunk(repo_root: Path, rel_path: str) -> tuple[str, bool]:
   return f"{header}{numbered}", False
 
 
+def _split_diff_chunks(raw_diff: str) -> list[str]:
+  chunks: list[str] = []
+  current: list[str] = []
+  for line in raw_diff.splitlines():
+    if line.startswith(DIFF_GIT_HEADER_PREFIX) and current:
+      chunks.append("\n".join(current))
+      current = [line]
+    else:
+      current.append(line)
+  if current:
+    chunks.append("\n".join(current))
+  return chunks
+
+
 def _extract_chunk_path(chunk: str, known_paths: Sequence[str]) -> str:
   first_line = chunk.partition("\n")[0]
   for candidate in known_paths:
     if first_line.endswith(f" b/{candidate}"):
       return candidate
-  match = _DIFF_HEADER_PATH_RE.match(chunk)
-  return match.group(2) if match else ""
+  if first_line.startswith(DIFF_SRC_HEADER_PREFIX):
+    _, sep, rhs = first_line.removeprefix(DIFF_SRC_HEADER_PREFIX).partition(" b/")
+    if sep:
+      return rhs
+  return ""
 
 
 def is_test_path(rel_path: str) -> bool:
@@ -344,7 +366,7 @@ def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundl
 
   per_file_chunks: list[tuple[str, str]] = []
   omitted_files: list[str] = []
-  for raw_chunk in _DIFF_FILE_SPLIT_RE.split(raw_diff):
+  for raw_chunk in _split_diff_chunks(raw_diff):
     chunk = raw_chunk.strip()
     if not chunk:
       continue

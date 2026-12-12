@@ -3,7 +3,6 @@
 import argparse
 import dataclasses
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -16,9 +15,7 @@ from urllib.parse import quote, urlencode, urlsplit
 DEFAULT_REMOTE = "origin"
 FALLBACK_BASE_BRANCHES = ("main", "master")
 EXPECTED_REPO_PARTS = 2
-WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
-SCP_REMOTE_RE = re.compile(r"^(?:[^@:/\s]+@)?([^:/\s]+):(.+)$")
-SAFE_GIT_NAME_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
+WINDOWS_DRIVE_MIN_LEN = 3
 
 
 @dataclasses.dataclass(frozen=True)
@@ -44,11 +41,40 @@ class PrContext:
   head: str
 
 
+def _is_safe_git_name(value: str) -> bool:
+  return bool(value) and all(ch.isascii() and (ch.isalnum() or ch in "_./-") for ch in value)
+
+
+def _has_windows_drive_prefix(value: str) -> bool:
+  return (
+    len(value) >= WINDOWS_DRIVE_MIN_LEN
+    and value[0].isascii()
+    and value[0].isalpha()
+    and value[1] == ":"
+    and value[2] in ("/", "\\")
+  )
+
+
+def _parse_scp_remote(value: str) -> tuple[str, str] | None:
+  left, sep, raw_path = value.partition(":")
+  if (
+    not sep
+    or not left
+    or not raw_path
+    or "/" in left
+    or any(ch.isspace() for ch in left)
+    or any(ch in "\r\n" for ch in raw_path)
+  ):
+    return None
+  if "@" not in left:
+    return left, raw_path
+  user, _, host = left.partition("@")
+  return (host, raw_path) if user and host and "@" not in host else None
+
+
 def _validate_git_name(value: str, label: str) -> str:
   cleaned = value.strip()
-  if (
-    not cleaned or cleaned.startswith("-") or ".." in cleaned or not SAFE_GIT_NAME_RE.match(cleaned)
-  ):
+  if not cleaned or cleaned.startswith("-") or ".." in cleaned or not _is_safe_git_name(cleaned):
     msg = f"Invalid git {label}: '{value}'"
     raise ValueError(msg)
   return cleaned
@@ -58,10 +84,21 @@ def try_resolve_executable(name: str) -> str | None:
   """Resolve a bare executable basename from absolute PATH entries without dereferencing shims."""
   if not name or name in {".", ".."} or Path(name).name != name:
     return None
+  try:
+    cwd: Path | None = Path.cwd().resolve()
+  except OSError:
+    cwd = None
   for entry in os.environ.get("PATH", "").split(os.pathsep):
     cleaned = entry.strip('"') if os.name == "nt" else entry
-    if cleaned and Path(cleaned).is_absolute():
-      found = shutil.which(str(Path(cleaned) / name))
+    if not cleaned:
+      continue
+    dir_path = Path(cleaned)
+    try:
+      is_cwd = cwd is not None and dir_path.resolve() == cwd
+    except OSError:
+      is_cwd = False
+    if dir_path.is_absolute() and not is_cwd:
+      found = shutil.which(str(dir_path / name))
       if found is not None:
         return found
   return None
@@ -101,14 +138,14 @@ def parse_remote_url(remote_url: str) -> RepoRef:
     host = parsed.hostname or ""
     raw_path = parsed.path
   else:
-    if "\\" in trimmed or WINDOWS_DRIVE_RE.match(trimmed):
+    if "\\" in trimmed or _has_windows_drive_prefix(trimmed):
       msg = f"Local filesystem path is not a GitHub remote URL: '{remote_url}'"
       raise ValueError(msg)
-    match = SCP_REMOTE_RE.match(trimmed)
-    if match is None:
+    scp_parsed = _parse_scp_remote(trimmed)
+    if scp_parsed is None:
       msg = f"Unsupported Git remote URL format: '{remote_url}'"
       raise ValueError(msg)
-    host, raw_path = match.group(1), match.group(2)
+    host, raw_path = scp_parsed
 
   normalized_host = host.lower()
   if normalized_host == "ssh.github.com" or normalized_host.startswith("github.com-"):
