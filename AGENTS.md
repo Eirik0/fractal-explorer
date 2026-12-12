@@ -94,23 +94,22 @@ engine and self-verifying polyglot monorepo.
 - **Shell & Socratic `ask_question` alignment (`.agents/skills/socratic-qa/SKILL.md`):** In Windows
   PowerShell 5.1, chain commands via `; if ($LastExitCode -eq 0) { ... }` (never `&&`). Auto-execute
   `S0..S2`-dominated choices and always pause locally after `just check`; on genuine
-  UX/scope/contract/cadence trade-offs, interrogate via multi-persona Socratic skepticism
+  UX/scope/contract trade-offs, interrogate via multi-persona Socratic skepticism
   (deletion/fatal-flaw, general solution vs. patch, provable vs. taste, edge cases, horizon split),
-  emit the concise top-level chat reflection with **symmetric Pros & Cons for every approach** (zero
-  LoC trivia or fake Markdown option menus), and trigger **1 atomic `ask_question` call**
-  (`(Recommended)` first, `is_multi_select: false`; use the `schedule` wakeup + zero-text
-  `ask_question` bridge on models where prose and tool calls do not co-occur).
+  present proportional natural-prose trade-offs in top-level chat (stating what the recommendation
+  sacrifices, with zero LoC trivia or fake Markdown option menus), and trigger **1 atomic
+  `ask_question` call** (`(Recommended)` first, `is_multi_select: false`).
 - **Git & atomic commits (`.agents/skills/git-workflow/SKILL.md`):** Sync `origin/main`
   (`--ff-only`) and branch before editing (never commit on `main`; ask on dirty trees). Make atomic
   `just fix` + `just check`-green commits (`<= 72`-char imperative subjects, "why"-focused bodies
-  free of phase labels; `just check-deep` on atomics/`unsafe`/SIMD/math; sync `.github/ci.toml` per
-  `.agents/skills/ci-and-build-tooling/SKILL.md`).
+  free of phase labels or PR Markdown headings; `just check-deep` on atomics/`unsafe`/SIMD/math;
+  sync `.github/ci.toml` per `.agents/skills/ci-and-build-tooling/SKILL.md`).
 - **Versioning & push gate:** Bump `[workspace.package].version` to `"0.N.0"` only on the first PR
   of `Phase N` (never `PATCH`), and **never `git push` or open a PR unless explicitly asked in the
   current turn**.
 - **Adversarial review & roadmaps (`.agents/skills/review-loop/SKILL.md`):** Run `review-loop` after
-  `just check` on single-commit changes touching concurrency, math, wire-protocol, CI/tooling,
-  custom-linter, or `>= 4` source files (`<= 2` rounds); offload multi-file audits to `research`
+  `just check` on risky single-commit changes (and end-of-branch holistic `origin/main...` by
+  default on multi-commit branches, `<= 2` rounds); offload multi-file audits to `research`
   subagents or `run_workflow`; track plans in `ROADMAP.md`, `STYLE_ROADMAP.md`, and `BACKLOG.md`;
   and keep `AGENTS.md` LF-only `< 15,000` bytes.
 

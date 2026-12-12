@@ -148,11 +148,9 @@ deterministically.
    (without demanding Hungarian `_px`/`_rad`/`_ulp` suffix tables or TS `number & { brand }`
    wrappers), prefer drop-safe lifecycle field order
    (`Config -> Handles -> Mutable State -> Caches`, never disturbing explicit/implicit `Drop` order
-   or `#[repr(C)]`/SIMD layouts; all TS class `PropertyDefinition`s above `constructor()` in
-   `readonly`-first order with `readonly` data and optional `#private` `readonly` `rAF` callbacks
-   before mutable data), and keep `pub`/`export` functions & methods above private ones (`pub` >
-   `pub(crate)`/`pub(super)` > `private` across both free functions and `impl` methods in Rust) with
-   same-visibility-tier, same-receiver per-block `caller` above `callee` (co-locating
+   or `#[repr(C)]`/SIMD layouts), and keep `pub`/`export` functions & methods above private ones
+   (`pub` > `pub(crate)`/`pub(super)` > `private` across both free functions and `impl` methods in
+   Rust) with same-visibility-tier, same-receiver per-block `caller` above `callee` (co-locating
    `struct + impl` groups and respecting `macro_rules!`, companion views, callback value references,
    bottom `#[cfg(test)]` Rust `impl` helpers, function-boundary-stopped JS/TS TDZ, Python
    import/definition-time helpers, and bottom `if __name__ == "__main__":`) without demanding
@@ -166,8 +164,8 @@ deterministically.
      zero `mod.rs`.
    - TypeScript: explicit `.ts` relative imports, pure `assert(...)` arguments, `undefined` over
      `null`, explicit `public`/`private` + `: void` / return types, word-cased `PascalCase` without
-     uppercase acronyms, direct returns from exhaustive `switch` branches, `AbortController`
-     (`{ signal }`) teardown on re-mountable/reconnecting listeners, and
+     uppercase acronyms, direct returns from exhaustive `switch` branches, clean listener teardown
+     on re-mountable/reconnecting components (no leaked duplicate handlers), and
      `const message: WorkerMessage = ...` before `postMessage`.
    - Python: Python 3.15+ (`pyproject.toml` + `uv.lock`, single-run `basedpyright`
      `pythonPlatform = "All"`, `strict`, and `reportAny = "error"`), declarative JSON/TOML boundary
@@ -258,10 +256,8 @@ deterministically.
 4. **Accessibility, stacking tokens, interaction polish, & HiDPI:** Verify theme-reactive
    `:focus-visible` outlines, `aria-label` on icon-only and color-swatch buttons, `type="button"` on
    non-submit buttons, keyboard shortcut guards when inputs/selects are focused, logarithmic vs.
-   linear slider feel, `var(--color-*)` theme contrast, `--z-*` stacking-context tokens
-   (`isolation: isolate`), `prefers-reduced-motion` / `prefers-reduced-transparency` /
-   `forced-colors` fallbacks on new translucent/animated chrome, and HiDPI / CSS-pixel coordinate
-   accuracy.
+   linear slider feel, `var(--color-*)` theme contrast, `prefers-reduced-motion` fallbacks on
+   animated chrome, and HiDPI / CSS-pixel coordinate accuracy.
 
 ## Lens [ci-build-tooling] — CI, Build, & Python Tooling
 

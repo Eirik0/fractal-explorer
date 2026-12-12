@@ -15,6 +15,12 @@ def _seed_digest_repo(repo: Path) -> None:
     "### Phase 2b — Active\n- [ ] Split UI\n\n## Phase 3 — Wasm PWA\n- [ ] Ship Wasm\n",
     encoding="utf-8",
   )
+  (repo / "STYLE_ROADMAP.md").write_text(
+    "# Style Roadmap\n\n### Milestone SG-1 — Done\n- [x] Toolchains\n\n"
+    "### Milestone SG-2 — Repo Lint\n- [x] SG-2a 100-col\n"
+    "  - Expanded TOML inline tables\n- [ ] SG-2b docs and repo-lint\n",
+    encoding="utf-8",
+  )
   wf_dir = repo / ".github" / "workflows"
   wf_dir.mkdir(parents=True)
   (wf_dir / "ci.yaml").write_text(
@@ -84,6 +90,10 @@ def test_digest_covers_omitted_files_seams_review_map_and_roadmap(tmp_path: Path
     "release.yaml: on=[push] [runs --release build]" in w for w in digest.workflow_triggers
   )
   assert digest.governance_delta.get("rust_expect") == 6
+  assert "### Milestone SG-2" in digest.roadmap_horizon
+  assert "SG-2b docs and repo-lint" in digest.roadmap_horizon
+  assert "Expanded TOML inline tables" not in digest.roadmap_horizon
+  assert "Milestone SG-1" not in digest.roadmap_horizon
   assert "## Phase 2" in digest.roadmap_horizon
   assert "### Phase 2b" in digest.roadmap_horizon
   assert "Phase 2a" not in digest.roadmap_horizon

@@ -71,6 +71,10 @@ synchronized.
   `git diff --name-only` in `tools/ci/detect.py`, and ensure `tools/ci/generator.py` quotes
   plain-scalar hazards (`true`/`false`/`null`, numeric literals, colons, leading special characters)
   in both block values and flow mappings.
+- **SHA-pinned `taiki-e/install-action` on Windows runners:** Pin third-party Actions to full
+  40-char commit SHAs with `comment = "vX.Y.Z"`, keeping `taiki-e/install-action` `>= v2.90.19` so
+  Windows `.zip` tools (`just`, `cargo-deny`) fall back to `7z` on `windows-2025` images lacking
+  `unzip.exe` on `PATH`.
 
 ## Cross-OS Python 3.15+ Tooling & `pytest` Hygiene
 

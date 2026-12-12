@@ -186,27 +186,29 @@ def collect_workflow_triggers(changed_norm: Sequence[str], repo_root: Path) -> t
 
 
 def extract_roadmap_horizon(repo_root: Path) -> str:
-  """Extract active '- [ ]' milestones for the current and next ROADMAP.md phases."""
-  roadmap = repo_root / "ROADMAP.md"
-  if not roadmap.is_file():
-    return ""
-  sections = _split_markdown_headings(
-    roadmap.read_text(encoding="utf-8", errors="replace"), "## Phase "
-  )
-  active_phases = [sec for sec in sections if sec.startswith("## Phase ") and "- [ ]" in sec]
-  if not active_phases:
-    return ""
+  """Extract active '- [ ]' milestones across STYLE_ROADMAP.md (when present) and ROADMAP.md."""
   excerpts: list[str] = []
-  for sec in active_phases[:MIN_ROADMAP_PHASES]:
-    filtered = _filter_active_phase_lines(sec)
-    capped = filtered[:MAX_ROADMAP_PHASE_LINES]
-    if len(filtered) > MAX_ROADMAP_PHASE_LINES:
-      capped.append(
-        f"  - ... (+{len(filtered) - MAX_ROADMAP_PHASE_LINES} more active lines in phase)"
-      )
-    block = _close_unbalanced_markdown("\n".join(capped))
-    if block:
-      excerpts.append(block)
+  for filename, prefix in (
+    ("STYLE_ROADMAP.md", "### Milestone "),
+    ("ROADMAP.md", "## Phase "),
+  ):
+    doc_path = repo_root / filename
+    if not doc_path.is_file():
+      continue
+    sections = _split_markdown_headings(
+      doc_path.read_text(encoding="utf-8", errors="replace"), prefix
+    )
+    active_sections = [sec for sec in sections if sec.startswith(prefix) and "- [ ]" in sec]
+    for sec in active_sections[:MIN_ROADMAP_PHASES]:
+      filtered = _filter_active_phase_lines(sec)
+      capped = filtered[:MAX_ROADMAP_PHASE_LINES]
+      if len(filtered) > MAX_ROADMAP_PHASE_LINES:
+        capped.append(
+          f"  - ... (+{len(filtered) - MAX_ROADMAP_PHASE_LINES} more active lines in section)"
+        )
+      block = _close_unbalanced_markdown("\n".join(capped))
+      if block:
+        excerpts.append(block)
   return "\n\n".join(excerpts)
 
 
@@ -621,22 +623,22 @@ def _filter_active_phase_lines(phase_sec: str) -> list[str]:
   for sub_idx, sub in enumerate(subsections):
     if sub_idx > 0 and "- [ ]" not in sub:
       continue
-    skip_continuation = False
+    skip_indent: int | None = None
     for raw_line in sub.splitlines():
       stripped = raw_line.lstrip()
       if not stripped:
-        skip_continuation = False
         continue
+      indent = len(raw_line) - len(stripped)
       if stripped.startswith(("- [x] ", "- [X] ")):
-        skip_continuation = True
+        skip_indent = indent if skip_indent is None else min(skip_indent, indent)
         continue
       if (
-        skip_continuation
-        and raw_line.startswith("  ")
-        and not stripped.startswith(("- ", "## ", "### "))
+        skip_indent is not None
+        and indent > skip_indent
+        and not stripped.startswith(("- [ ] ", "## ", "### "))
       ):
         continue
-      skip_continuation = False
+      skip_indent = None
       kept.append(raw_line)
   return kept
 
