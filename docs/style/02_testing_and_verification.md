@@ -1,0 +1,110 @@
+# Testing, Co-Located Siblings, & Four-Command Verification
+
+This guide defines how unit, property, integration, release-oracle, and mutation tests are named,
+isolated, and executed across Rust, TypeScript, and Python.
+
+> [!NOTE]
+> Co-located `*_test.{ts,rs}` extraction across `fractal-explorer-ui/` (`SG-3a`) and `crates/`
+> (`SG-3b`), `tests/it/main.rs` consolidation, `wasm32` / `check-symbols`, and `check-mutants` roll
+> out as `repo_lint_baseline.json` drains to `0` (see [`STYLE_ROADMAP.md`](../../STYLE_ROADMAP.md)).
+
+## 1. Code–Specimen Separation & Co-Located `*_test` Gate
+
+- **Code–Specimen Separation Law:** Executable tests live in formatted, linted `*_test.{rs,ts,py}`
+  siblings (with shared test helpers in `*test_support.{rs,ts,py}`). Malformed or negative linter
+  specimens live strictly inside inline string literals or inert `.txtar` archives—never as loose
+  source files visible to compilers or formatters.
+  - _Why:_ Loose broken source files require fragile ignore globs across every formatter, type
+    checker, and IDE language server.
+- **Universal `snake_case` Stems & Declarative Test Presence:**
+  - Standard source files across Rust, TypeScript, and Python use `snake_case` stems (carving out
+    tool entrypoints such as `__init__.py`, `__main__.py`, `*.config.ts`, `*.d.ts`, `*.golden.json`,
+    and `.wgsl` shaders). Drop folder-redundant suffixes (`settings/color.ts`,
+    `oxlint/identifier_case.ts`), reserving suffixes for capability boundaries (`*_api.ts`,
+    `*_dom.ts`, `*_test.*`, `*test_support.*`) and ungrouped role modules (`mouse_controller.ts`,
+    `overlay_renderer.ts`).
+  - Every production `.rs`, `.ts`, or `.py` file declaring at least one executable function, method,
+    or kernel-generating macro (excluding trait signatures, pure re-export facades, and `0`-function
+    type/constant contracts) must have a co-located `<stem>_test.*` sibling, an owning parent-module
+    test suite (such as `simd_test.rs` covering `simd/{avx2_fma,neon}.rs`), or a declarative
+    `shell_entrypoints` listing in `repo_lint.toml`.
+  - Every `<stem>_test.*` must match an existing `<stem>.*`, exempting declarative `S2` smoke suites
+    (`s2_smoke_tests` in `repo_lint.toml`). Never scatter `@covered-by` path pragmas in production
+    source comments.
+
+## 2. Per-Language Test Conventions
+
+- **Rust (`crates/**`, `tools/repo_lint/**`):**
+  - Production `.rs` files contain **zero** inline `#[cfg(test)] mod tests { ... }` bodies; mount
+    the co-located sibling as the final item of the file:
+
+    ```rust
+    #[cfg(test)]
+    #[path = "cartesian_space_test.rs"]
+    mod tests;
+    ```
+
+  - Name `#[test]` functions as `<subject>_<behavior>` propositions without a redundant `test_`
+    prefix (for example, `fn zoom_preserves_anchor_within_two_ulps()`).
+
+  - Never mount a shared `*test_support.rs` file twice via duplicate `#[path]` attributes across
+    modules; expose crate-internal test helpers through a single `#[cfg(test)] mod test_support;`
+    root.
+- **TypeScript (`fractal-explorer-ui/`, `tools/linters/`):**
+  - Execute co-located `<stem>_test.ts` siblings natively on Node 26 (`node --test`) using
+    `void describe(...)` and `void it(...)`, paired with bounded `fast-check` property suites.
+  - Exclude `*_test.ts` and `*test_support.ts` from production `tsconfig` compilation, Vite bundles,
+    and `RustEmbed` assets.
+- **Python (`tools/`, `.agents/skills/*/scripts/`):**
+  - Execute co-located `<stem>_test.py` siblings via `uv run --locked pytest`
+    (`--import-mode=importlib`), using `def test_*` functions, `_`-prefixed helpers, `Protocol`
+    fakes and `pytest.MonkeyPatch` (passing `basedpyright` `reportAny = "error"` with zero
+    `# noqa`), `tmp_path`, and `Hypothesis` `@given` properties (never combining function-scoped
+    fixtures like `tmp_path` with `@given`).
+
+## 3. Host Encapsulation, Hermeticity, & Numerical Tolerances
+
+- **Preserving `[[bin]]` Host Encapsulation & `host_packages`:**
+  - `fractal_server` remains `[[bin]]`-only (`src/main.rs` + `*_test.rs`) so `AppState` stays
+    private and `RustEmbed` compiles once.
+  - Library crates enforce strict `0`-socket, `0`-sleep hermeticity (`std::net`, `tokio::net`,
+    `thread::sleep`, and `tokio::time::sleep` are banned in library tests). Only packages listed
+    under `host_packages` in `repo_lint.toml` (`crates/fractal_server`) may bind ephemeral
+    `127.0.0.1:0` loopback sockets, using explicit injected temp directories and bounded
+    deadline-polled waits (`< 2.0 s`).
+  - Consolidate black-box library integration and release-oracle suites into a single binary root
+    per crate (`crates/<crate>/tests/it/main.rs`), gating heavy release-only numerical sweeps behind
+    `#[cfg(feature = "deep-tests")]` so debug runs compile one test binary and finish well under
+    `2.0 s`.
+- **Two-Regime Floating-Point Parity:**
+  - **`0-ULP` exactness:** Required for dyadic subsample offsets, `CartesianSpace` power-of-two
+    identities, integer shift-rounded supersampling, and intra-host scalar- vs. SIMD-lane parity
+    (`eval_1` vs. `eval_4` / `eval_2` under matching FMA dispatch).
+  - **`1–2 ULP` host-`libm` tolerances:** Reserved strictly for transcendental operations
+    (`f64::exp` in exponential zoom, `ln`/`atan2`/`cos`/`sin` in smooth coloring, shading, and
+    viewport rotation) whose rounding varies by 1 ULP across platform math libraries.
+
+## 4. Four-Command Verification Cadence & Static Isolation
+
+1. **Inner Loop (`just check-fast`):** Runs `just check-s0` (`tools/repo_lint` self-checks and
+   `repo_lint check`), Python `ast` outline checks (`python -m tools.py_repo_lint`), fast type
+   checks, and unit tests (`cargo nextest run`, `node --test`, `pytest`), skipping doc tests, Vite
+   bundling, and `embed-assets`.
+2. **Tier 1 (`just check`, `< 2.0 s` per-test timeout):** Runs full formatters, linters, dual
+   `cargo-deny`, contract freshness, pure-crate `wasm32-unknown-unknown` library checks (omitting
+   `--all-targets` because test harnesses spawn OS threads), unit + `--doc` tests, and production UI
+   bundle + `check-embed` checks.
+   - _Static environment isolation:_ `.cargo/config.toml` and `.config/nextest.toml` set static
+     hermetic `[env]` (`GIT_CONFIG_GLOBAL = ""`, `GIT_CONFIG_NOSYSTEM = "1"`,
+     `PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"`, `2 s` slow-timeout), and Python `conftest.py`
+     strips `GIT_*` environment variables and uses `--no-gpg-sign` on temporary Git commits—never
+     mutating global `USERPROFILE` or `LOCALAPPDATA`.
+3. **Tier 2 (`just check-deep`, `< 45 s`):** Runs nightly `cargo miri test` over atomic and
+   `+avx2,+fma` SIMD modules, `repo_lint check-symbols` across `[profile.release-symbols]` native
+   host binaries (PE `.idata`, ELF, Mach-O) and unstripped `wasm32-unknown-unknown` `fractal_engine`
+   artifacts to prove `0` software `libm::fma`/`fmaf` linkage, and `--release --features deep-tests`
+   numerical, metamorphic, stateful-trace, and parser-totality oracles. Run locally before
+   committing changes to `crates/`.
+4. **Diff-Scoped Mutation Gate (`just check-mutants`):** Runs `cargo mutants` over the branch diff
+   against `origin/main` (`fetch_depth = 0`, `.cargo/mutants.toml` setting `gitignore = true` and
+   excluding only mathematically equivalent fast-path or work-stealing heuristics).

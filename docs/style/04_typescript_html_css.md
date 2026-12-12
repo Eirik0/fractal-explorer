@@ -1,0 +1,134 @@
+# TypeScript 7, `#private` Classes, Strict CSP DOM, & CSS/Accessibility
+
+This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout, `S0`-generated
+`*_api.ts` contracts, Worker/DOM capability isolation, and accessible CSS styling across
+`fractal-explorer-ui/` and `tools/linters/`.
+
+> [!NOTE]
+> Until Milestone `SG-3a` migrates `fractal-explorer-ui/` and `tools/linters/` from legacy Terser
+> `/_$/` property mangling to ES2022 `#private`, `repo_lint emit-contracts` `*_api.ts`,
+> `worker_transport.ts`, and all 12 `typescript/no-unsafe-*` rules, follow
+> [`AGENTS.md`](../../AGENTS.md) for transitional `_`-suffixed UI properties and
+> `repo_lint_baseline.json` waivers.
+
+## 1. Compiler Discipline, Naming, & Return Shapes
+
+- **TypeScript 7 & Zero Non-Erasable Syntax:** Compile with `tsc -b` under
+  `erasableSyntaxOnly: true`, `declaration: true`, and `isolatedDeclarations: true`
+  (`noEmit: true`), formatted at `100` columns / `2` spaces via `oxfmt`
+  (`"embeddedLanguageFormatting": "off"`). Include explicit `.ts` extensions on relative imports and
+  ban `enum`, `namespace`, and constructor parameter properties.
+- **Casing, `undefined` Over `null`, & Named Return Records:**
+  - Use `snake_case` file stems (`unicorn/filename-case`), `strictCamelCase` functions, variables,
+    parameters, and properties, word-cased `PascalCase` types (`Rgb`, `WebGpu`, `Canvas2D`), and
+    `UPPER_CASE` primitive constants. Prefix unused parameters with `_` (or bare `_`).
+  - Prefer `undefined` over `null` (`unicorn/no-null`); wrap unavoidable DOM/Web API `null` returns
+    immediately with `?? undefined`.
+  - Return named `readonly` objects
+    (`{ readonly r: number; readonly g: number; readonly b: number }`) instead of homogeneous
+    positional tuples (`[number, number, number]`), so callers cannot transpose channels or
+    coordinate axes silently.
+- **Pure Production Assertions:** Keep every argument inside `assert(condition, "message")` free of
+  side effects (`project/no-side-effect-assert`), because `vite.config.ts` configures Terser
+  `pure_funcs: ["assert"]` to strip assertion calls completely from production bundles.
+
+## 2. ES2022 `#private` Classes, Static Rules, & Stepdown
+
+- **ES2022 `#private` Encapsulation (`project/class-encapsulation`):**
+  - Use native `#private` fields and methods for all class-internal state and helpers (never
+    TypeScript `private` keywords or trailing `_*` mangling suffixes). `#private` enforces genuine
+    runtime slot encapsulation and minifies safely under `ecma: 2022` without fragile property
+    regexes.
+
+  - **All `PropertyDefinition`s above `constructor()` in `readonly`-first order:** Declare every
+    public and `#private` field at the top of the class body before `constructor()`, placing all
+    `readonly` data fields (and any `#private` `readonly` hot-path `rAF` arrow callback such as
+    `readonly #renderFrame = (): void => { ... }`) ahead of mutable data fields. That visual order
+    matches JavaScript's `InitializeInstanceElements` execution order and keeps lifecycle state
+    scannable at a glance:
+
+    ```ts
+    export class OverlayRenderer {
+      readonly #ctx: OffscreenCanvasRenderingContext2D;
+      readonly #drawTick = (): void => {
+        this.#paintFrame();
+      };
+      #pendingFrameId: number | undefined;
+
+      constructor(ctx: OffscreenCanvasRenderingContext2D) {
+        this.#ctx = ctx;
+      }
+
+      public schedule(): void {
+        this.#pendingFrameId ??= requestAnimationFrame(this.#drawTick);
+      }
+
+      #paintFrame(): void {
+        this.#pendingFrameId = undefined;
+        this.#ctx.clearRect(0, 0, 64, 64);
+      }
+    }
+    ```
+
+- **Ban `static` State & Prefer Module Functions:**
+  - Ban `static` fields, `static {}` initialization blocks, and static-only classes
+    (`typescript/no-extraneous-class` + `project/class-encapsulation`).
+  - Prefer `export type { Foo }` paired with plain exported module functions over `static` methods.
+    Reserve `static` methods on stateful classes strictly for named factories paired with a
+    `private constructor()` or helpers requiring direct `#private` brand/slot access.
+
+- **Function-Boundary-Stopped TDZ Public-First & Call-DAG Stepdown:**
+  - Place `export` items before module-private functions, except private constants or base classes
+    evaluated eagerly at module load (stopping Temporal Dead Zone walks at nested function, method,
+    and arrow boundaries so exported visitor/rule methods keep call-time helpers below). Within each
+    visibility tier, place callers above their same-tier, same-receiver helpers (`this.#*`,
+    `this.*`).
+
+## 3. Symmetric `*_api.ts` Contracts, Boundary Narrowing, & Worker Isolation
+
+- **Pure `*_api.ts` Contract Files (`project/pure-api-contract`):**
+  - Emit `src/protocol_api.ts` and `src/worker/frame_api.ts` deterministically from Rust `#[serde]`
+    DTOs and library `pub const` bounds via `repo_lint emit-contracts` (marked
+    `linguist-generated=true`).
+  - Keep `*_api.ts` files `100%` runtime-side-effect-free: allow only `import type` statements (or
+    inline `import { type Foo }` specifiers), deep-`readonly` exported interfaces and type aliases,
+    and exported primitive-literal `UPPER_CASE` constants.
+  - Tag main-to-worker messages in `src/worker/worker_api.ts` with compact integer discriminants
+    (`0..3`: `WORKER_INIT`, `WORKER_OVERLAY_RESIZE`, `WORKER_INDICATOR_SETTINGS`, and
+    `WORKER_CLIENT_MESSAGE` wrapping `{ readonly payload: ClientMessage }`) and bind typed
+    `const message: WorkerMessage = ...` payloads (or call `postClientMessage`) before
+    `postMessage`.
+- **12-Rule `no-unsafe-*` & Single-Point Transport Narrowing:**
+  - Enable all 12 type-aware `typescript/no-unsafe-*` rules across UI and linter packages. Isolate
+    zero-cost `unknown -> ServerMessage` / `WorkerMessage` JSON and `MessageEvent<unknown>` boundary
+    narrowing strictly inside `src/worker/worker_transport.ts` (avoiding redundant JS
+    schema-validator bundle weight on Rust-emitted payloads).
+  - Fail fast on binary WebSocket messages
+    (`if (!(event.data instanceof ArrayBuffer)) { throw new TypeError("expected binary frame"); }`)
+    and verify `<select>` values via `options.find(...)` membership checks instead of unchecked `as`
+    casts.
+  - Isolate `src/worker/` under `tsconfig.worker.json` (`"lib": ["WebWorker", "ESNext"]`) and
+    `no-restricted-globals` (`document`, `window`) so Worker code never touches DOM types.
+
+## 4. Strict CSP DOM Builders, CSS Tokens, & Accessibility
+
+- **Confined `*_dom.ts` Builders & `AbortController` Teardown:**
+  - Confine `document.createElement` and `document.createElementNS` strictly to `*_dom.ts` builder
+    modules. Raw HTML string sinks (`innerHTML`, `outerHTML`, `insertAdjacentHTML`), inline HTML
+    `<script>` / `on*` attributes, and inline `style` attributes or `element.style.cssText` writes
+    are banned under strict `script-src 'self'; style-src 'self'` CSP (`setProperty("--token", v)`
+    is reserved strictly for dynamic CSS custom-property coordinates or gradients).
+  - Register DOM, window, and Worker event listeners with `{ signal: this.#abort.signal }` and
+    expose deterministic `dispose()` teardown via `AbortController`.
+- **CSS Custom Properties, ARIA Sync, & User-Preference Media Queries:**
+  - Centralize colors, spacing, radii, transitions, and named `--z-*` stacking tiers
+    (`isolation: isolate`) on `:root` in `style.css` without `!important` overrides.
+  - Synchronize ARIA attributes (`aria-expanded`, `aria-selected`, `aria-pressed`, `hidden`, roving
+    `tabindex` on `tablist`/`tab`/`tabpanel`, and `Escape` focus return) in the exact same code path
+    that toggles visual CSS classes, and scope global keyboard pan/zoom shortcuts so focused
+    `<input>`, `<select>`, and `<button>` controls retain native keyboard behavior.
+  - Honor `@media (prefers-reduced-motion: reduce)` (disabling decorative transitions and capping
+    flash rates), `@media (prefers-reduced-transparency: reduce)` (overriding
+    `--color-bg: var(--color-bg-base)` and `backdrop-filter: none` directly through CSS tokens
+    without `!important`), and `@media (forced-colors: active)` (preserving visible `CanvasText` /
+    `ButtonBorder` outlines on floating panels, swatches, and active tabs).

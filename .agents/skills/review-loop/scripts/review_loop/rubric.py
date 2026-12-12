@@ -26,6 +26,8 @@ SPECIALIST_RULES: dict[str, _PathRule] = {
     patterns=(
       "crates/*/src/**",
       "crates/*/tests/**",
+      "docs/proofs/**",
+      "docs/style/03_rust.md",
       "fractal-explorer-ui/src/worker/**",
       "fractal-explorer-ui/src/**/api.ts",
       "fractal-explorer-ui/src/**/*.api.ts",
@@ -35,6 +37,7 @@ SPECIALIST_RULES: dict[str, _PathRule] = {
   ),
   "ui-layout-css-a11y": _PathRule(
     patterns=(
+      "docs/style/04_typescript_html_css.md",
       "fractal-explorer-ui/src/**",
       "fractal-explorer-ui/**/*.html",
       "fractal-explorer-ui/**/vite.config.ts",
@@ -46,6 +49,7 @@ SPECIALIST_RULES: dict[str, _PathRule] = {
       ".cargo/**",
       ".config/**",
       ".github/**",
+      "docs/style/05_python_and_tooling.md",
       "tools/ci/**",
       ".vscode/**",
       "justfile",
@@ -72,6 +76,7 @@ SPECIALIST_RULES: dict[str, _PathRule] = {
   ),
   "linters-agentic-meta": _PathRule(
     patterns=(
+      "docs/style/**",
       "tools/linters/**",
       ".agents/**",
       ".htmlvalidate.json",
