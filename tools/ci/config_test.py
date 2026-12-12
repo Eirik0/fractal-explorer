@@ -555,6 +555,23 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     assert (hooks_path.parent / rel_script).is_file()
 
 
+def test_hooks_json_and_ruff_toml_enforce_uniform_py315_target() -> None:
+  live_cfg = config.load_config()
+  for trigger_file in (".agents/hooks.json", ".ruff.toml"):
+    scheduled = {
+      item.job.id
+      for item in detect.evaluate_changes(live_cfg, "pull_request", (trigger_file,)).decisions
+      if item.run
+    }
+    assert "check-tests-python" in scheduled
+
+  ruff_cfg = decoders.load_toml_object(
+    (config.REPO_ROOT / ".ruff.toml").read_text(encoding="utf-8")
+  )
+  assert ruff_cfg.get("target-version") == "py315"
+  assert "per-file-target-version" not in ruff_cfg
+
+
 def test_config_rejects_invalid_dags_paths_timeouts_fetch_depth_and_env(tmp_path: Path) -> None:
   base_job = (
     '[[jobs]]\nid = "a"\nemoji = "🅰️"\ntoolchains = ["node"]\nstep_name = "A"\nrun = ["echo a"]\n'

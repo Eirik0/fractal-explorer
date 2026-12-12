@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -S skills/git-workflow/scripts/git_guard.py || python3 -S skills/git-workflow/scripts/git_guard.py",
+            "command": "uv run --no-project --python 3.15 python -S skills/git-workflow/scripts/git_guard.py",
             "timeout": 10
           }
         ]
@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -S skills/socratic-qa/scripts/ask_guard.py || python3 -S skills/socratic-qa/scripts/ask_guard.py",
+            "command": "uv run --no-project --python 3.15 python -S skills/socratic-qa/scripts/ask_guard.py",
             "timeout": 10
           }
         ]

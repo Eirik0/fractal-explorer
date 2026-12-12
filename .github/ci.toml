@@ -406,6 +406,7 @@ paths = [
   ".github/workflows/**",
   ".gitignore",
   ".htmlvalidateignore",
+  ".ruff.toml",
   ".vscode/settings.json",
   "AGENTS.md",
   "fractal-explorer-ui/package.json",

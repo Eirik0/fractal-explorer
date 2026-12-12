@@ -54,7 +54,14 @@ def test_allows_clean_atomic_single_question_and_code_or_operator_question_marks
       "question": "How should polymorphic option objects from host wrappers be handled?",
       "options": [
         {"id": "a", "text": "(Recommended) Parse both string options and text/label mappings"},
-        {"id": "b", "label": "Support string options only"},
+        {"id": "b", "label": "Support string options only (recommended only for minimal mocks)"},
+      ],
+    },
+    {
+      "question": "How should part 10 of the parser handle part 2 headers?",
+      "options": [
+        "(Recommended) Parse part 10 and part 2 headers uniformly",
+        "State why (Recommended) wins in 1-2 plain sentences",
       ],
     },
   )
@@ -107,6 +114,16 @@ def test_denies_compound_interrogatives_bundled_parts_and_option_violations() ->
         ],
       },
       "'(1)' / '(2)'",
+    ),
+    (
+      {
+        "question": ("In part 10, how should Part 1 headers and Part 2 trailers be framed?"),
+        "options": [
+          "(Recommended) Parse headers and trailers in one pass",
+          "Parse trailers lazily",
+        ],
+      },
+      "'part 1' / 'part 2'",
     ),
     (
       {

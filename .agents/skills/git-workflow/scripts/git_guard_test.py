@@ -47,6 +47,11 @@ def test_fast_path_allows_non_git_commands_and_readonly_gh_queries(tmp_path: Pat
     "gh pr list --state open",
     "gh release view v0.2.0",
     "gh release list",
+    "gh auth status",
+    "gh run list",
+    "gh --version",
+    "git push --dry-run origin HEAD",
+    "git push -n origin HEAD",
   ):
     assert git_guard.evaluate_command(cmd, tmp_path).decision == "allow"
 
@@ -166,6 +171,9 @@ def test_parentheses_escaped_backslashes_and_mutating_gh_verbs_trigger_force_ask
     "AGY_ACCOUNT=work gh release create v0.2.0",
     "gh release delete v0.2.0 --yes",
     "gh release upload v0.2.0 dist.zip",
+    "gh api -X POST repos/Eirik0/fractal-explorer/pulls",
+    "gh workflow run ci.yaml",
+    "gh repo create demo --public",
     r'python -c "print(\"\\\")"; git push origin HEAD',
     'python .agents/skills/git-workflow/scripts/open_pr.py --title "T" --body-file body.md',
     "uv run python -m open_pr --title T --body-file b.md",
@@ -233,6 +241,25 @@ def test_run_hook_is_exception_total_after_stdin_and_live_hooks_json_executes_cl
   err_out = io.StringIO()
   assert git_guard.run_hook(io.StringIO(json.dumps(payload)), err_out) == 0
   assert _decode_decision(err_out.getvalue())["decision"] == "force_ask"
+
+
+def test_hooks_json_commands_invoke_pinned_python_3_15_via_uv_without_shell_chaining() -> None:
+  hooks_path = REPO_ROOT / ".agents" / "hooks.json"
+  hooks_raw = cast(
+    "dict[str, object]", git_guard.decode_json_value(hooks_path.read_text(encoding="utf-8"))
+  )
+  commands: list[str] = []
+  for guard_obj in hooks_raw.values():
+    guard_map = cast("dict[str, object]", guard_obj)
+    for event_list in guard_map.values():
+      for matcher_entry in cast("list[dict[str, object]]", event_list):
+        hooks = cast("list[dict[str, object]]", matcher_entry["hooks"])
+        commands.extend(str(hook["command"]) for hook in hooks)
+  assert len(commands) >= 2
+  for cmd in commands:
+    assert cmd.startswith("uv run --no-project --python 3.15 python -S ")
+    assert "||" not in cmd
+    assert "&&" not in cmd
 
 
 _COMMAND_TOKENS = st.sampled_from(
