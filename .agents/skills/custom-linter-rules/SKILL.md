@@ -13,11 +13,12 @@ Custom project rules live in `tools/linters/` as zero-build strict TypeScript
 
 - Always include `.ts` extensions on relative imports and stick strictly to erasable TypeScript
   syntax (no `enum`, `namespace`, or constructor parameter properties).
-- `.oxlintrc.json` enables `project/identifier-case` and `project/no-js-files` repo-wide (enabling
-  `allowEstreeVisitors: true` strictly for `tools/linters/oxlint/**/*.ts` so ESTree AST-visitor map
-  keys inside `create(...)` are exempted only in custom oxlint rules, and
-  `allowObjectPropertyKeys: true` for `**/*.config.*` third-party tool configs) while scoping
-  UI-specific AST rules (`project/mangling-underscore`, `project/no-inline-style-attribute`,
+- `.oxlintrc.json` enables `project/identifier-case` repo-wide (enabling `allowEstreeVisitors: true`
+  strictly for `tools/linters/oxlint/**/*.ts` so ESTree AST-visitor map keys inside `create(...)`
+  are exempted only in custom oxlint rules, and `allowObjectPropertyKeys: true` for `**/*.config.*`
+  third-party tool configs; `tools/repo_lint` enforces the repo-wide
+  `.js`/`.mjs`/`.cjs`/`.jsx`/`.tsx` extension ban via `repo_lint.toml`) while scoping UI-specific
+  AST rules (`project/mangling-underscore`, `project/no-inline-style-attribute`,
   `project/no-side-effect-assert`) to `fractal-explorer-ui/**/*` (and `**/*.config.*` where
   applicable) so `tools/linters/` never self-hosts UI mangling rules.
   `fractal-explorer-ui/src/worker/**/*.ts` uses built-in `eslint/no-restricted-globals` to ban

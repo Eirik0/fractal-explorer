@@ -13,12 +13,14 @@ description: >-
 This skill runs isolated, read-only `research` reviewers in parallel via `run_workflow` inside a
 single three-stage pipeline:
 
-1. **Stage 0 (`digest.py`):** Builds a 100%-coverage, non-truncated `Structural & Governance Digest`
-   (prod/test/config LoC deltas, per-commit rename-vs-edit purity, `pub`/`export` signature deltas,
-   `[prod]`/`[test]` import edges, peer boundary constants, aggregate `.github/workflows/*.yaml`
-   triggers, active/next `ROADMAP.md` and `STYLE_ROADMAP.md` milestones, non-blocking
-   `governance_delta`, deterministic 4-part `review_map`, and a compact `digest_snapshot` for
-   stateless Pass-2 delta checks).
+1. **Stage 0 (`digest.py` + `S0` `tools/repo_lint digest` & `tools/py_repo_lint`):** Builds a
+   100%-coverage, non-truncated `Structural & Governance Digest` via compiler-grade `S0` AST parsers
+   (`syn`, `oxc_parser`, `pulldown-cmark`, `toml`, `serde_json`, and Python 3.15 `ast` + `tokenize`,
+   with zero regexes): prod/test/config LoC deltas, per-commit rename-vs-edit purity, `pub`/`export`
+   signature deltas, `[prod]`/`[test]` import edges, peer boundary constants, aggregate
+   `.github/workflows/*.yaml` triggers, active/next `ROADMAP.md` and `STYLE_ROADMAP.md` milestones,
+   non-blocking `governance_delta`, deterministic 4-part `review_map`, and a compact
+   `digest_snapshot` for stateless Pass-2 delta checks.
 2. **Stage 1 (`rubric.py` + `arbiter.py`):** Runs **2 universal tactical lenses**
    (`simplification-architecture` and `idioms-tests-docs`) plus **only the path-matched domain
    specialists** (`systems-concurrency-math`, `ui-layout-css-a11y`, `ci-build-tooling`,
@@ -63,7 +65,9 @@ Invoke `run_workflow` only after `just fix` and `just check` pass:
   ```python
   import sys
 
-  sys.path.insert(0, ".agents/skills/review-loop/scripts")
+  for p in (".", ".agents/skills/review-loop/scripts"):
+    if p not in sys.path:
+      sys.path.insert(0, p)
   import review_loop
 
   await review_loop.run_review(globals())

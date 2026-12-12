@@ -2,10 +2,11 @@
 
 import dataclasses
 import os
-import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+
+from tools.ci.git_cli import resolve_executable
 
 
 SKILL_DIR = Path(__file__).resolve().parents[2]
@@ -14,6 +15,7 @@ DEFAULT_REPO_ROOT = SKILL_DIR.parents[2]
 MAX_INLINE_DIFF_CHARS = 65_000
 MAX_UNTRACKED_FILE_BYTES = 100_000
 BINARY_PROBE_BYTES = 8_192
+REPO_LINT_DIGEST_TIMEOUT_SECONDS = 60
 
 LOCKFILE_NAMES = frozenset({"Cargo.lock", "mise.lock", "package-lock.json", "uv.lock"})
 SAFE_BASE_REF_SYMBOLS = frozenset("_.~^/@{}-")
@@ -51,14 +53,47 @@ class DiffBundle:
 
 
 def _resolve_git_executable() -> str:
-  for entry in os.environ.get("PATH", "").split(os.pathsep):
-    cleaned = entry.strip('"') if os.name == "nt" else entry
-    if cleaned and Path(cleaned).is_absolute():
-      found = shutil.which(str(Path(cleaned) / "git"))
-      if found is not None:
-        return found
-  msg = "Required executable 'git' was not found in absolute PATH directories"
-  raise FileNotFoundError(msg)
+  return resolve_executable("git")
+
+
+def _resolve_repo_lint_command() -> list[str]:
+  lint_dir = DEFAULT_REPO_ROOT / "tools" / "repo_lint"
+  exe_name = "repo_lint.exe" if os.name == "nt" else "repo_lint"
+  raw_target_dir = os.environ.get("CARGO_TARGET_DIR", "").strip()
+  target_root = Path(raw_target_dir) if raw_target_dir else lint_dir / "target"
+  if not target_root.is_absolute():
+    target_root = DEFAULT_REPO_ROOT / target_root
+  compiled = target_root / "debug" / exe_name
+  if compiled.is_file():
+    bin_mtime = compiled.stat().st_mtime
+    sources = [lint_dir / "Cargo.toml", lint_dir / "Cargo.lock", *(lint_dir / "src").rglob("*.rs")]
+    newest_src = max((p.stat().st_mtime for p in sources if p.is_file()), default=0.0)
+    if bin_mtime >= newest_src:
+      return [str(compiled), "digest"]
+  return [
+    resolve_executable("cargo"),
+    "run",
+    "--quiet",
+    "--locked",
+    "--manifest-path",
+    str(lint_dir / "Cargo.toml"),
+    "--",
+    "digest",
+  ]
+
+
+def run_repo_lint_digest(request_json: str) -> str:
+  """Execute Stratum S0 tools/repo_lint digest extraction via stdin with a bounded timeout."""
+  completed = subprocess.run(
+    _resolve_repo_lint_command(),
+    input=request_json,
+    check=True,
+    capture_output=True,
+    text=True,
+    encoding="utf-8",
+    timeout=REPO_LINT_DIGEST_TIMEOUT_SECONDS,
+  )
+  return completed.stdout
 
 
 def read_symbolic_branch_name(repo_root: Path) -> str | None:

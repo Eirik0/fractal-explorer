@@ -70,38 +70,39 @@ unidirectional UI state, and two-tier verification.
 
 ### Phase 2b — Style Overhaul, Composite `tsc -b` UI Packages, & `AppStateSnapshot`
 
-- [ ] **Style guide, domain proofs, `S0` `repo-lint`, & codebase overhaul
+- [ ] **Style guide, domain proofs, `S0` `repo_lint`, & codebase overhaul
       ([`STYLE_ROADMAP.md`](STYLE_ROADMAP.md)):**
-  - Execute Milestones SG-1 through SG-3 (exact `X.Y.Z`-pinned `rust-toolchain.toml` with
-    `wasm32-unknown-unknown` + 4-OS prebuilt `mise.toml`/`mise.lock` + `.gitattributes` binary &
-    `linguist-generated` contract rules + fast `cmd.exe` binary-only `justfile` (`just >= 1.57.0`,
+  - **Toolchains & formatting (`SG-1`, `SG-2a`):** Exact `X.Y.Z`-pinned `rust-toolchain.toml`
+    (`wasm32-unknown-unknown`) + 4-OS prebuilt `mise.toml`/`mise.lock` + `.gitattributes` binary and
+    `linguist-generated` rules + fast `cmd.exe` binary-only `justfile` (`just >= 1.57.0`,
     `.venv`-safe `sys._base_executable` `clean-all`) + `uv.lock` + `knip.json` + static
-    `[env]`-isolated `cargo-nextest`, standalone `100`-col formatting PR (`SG-2a`, `.tombi.toml`
-    `v1.0.0` + `.rumdl.toml` `tables = false`) recorded in `.git-blame-ignore-revs` ahead of
-    authoring 5 plain-English `100`-col / `2`-space `docs/style/` guides +
-    `docs/proofs/math_01_ieee754_and_kernels.md` (`SG-2b`), excluded `#![forbid(unsafe_code)]`
-    `tools/repo-lint`, `repo_lint.toml`, and standard-library Python 3.15 `ast` check sharing
-    `--format=agent-jsonl` and enforcing function-boundary-stopped TDZ-aware 3-tier Public-First &
-    same-visibility-tier, same-receiver Call-DAG Stepdown, co-located `*_test` siblings without
-    inline `@covered-by` pragmas, `<= 12` general directory stem bounds with peer-family exemptions,
-    `100`-col doc fences & `doc-ref:` anchors, PR threshold-relaxation CI checks, and non-blocking
-    `just metrics` co-change & bundle-size telemetry, symmetric `S0` `syn`-driven `protocol_api.ts`
-    & `worker/frame_api.ts` contract generation (`SG-3a`, keeping `ClientMessage` private in
-    `wire.rs` and moving frame word-stride `pub const`s into `fractal_state::wire`) with
-    `u32`/`NonZeroU32` thread counts + shared golden JSON + integer-tagged `0..3`
-    `src/worker/worker_api.ts` envelope & `src/worker/worker_transport.ts`, ES2022 `#private` with
-    all `PropertyDefinition`s above `constructor()`, `project/class-encapsulation`, all 12
-    type-aware `typescript/no-unsafe-*` rules, and `WebWorker` `lib` isolation, universal
-    `snake_case` + `*_test.{rs,ts,py}` siblings preserving `fractal_server` `[[bin]]` encapsulation
-    (`SG-3b`), compile-time `.clippy.toml` `HashMap` ban + `[profile.release] panic = "abort"` +
-    `[profile.release-symbols]` native PE/ELF/Mach-O & `wasm32` `repo-lint check-symbols`
-    zero-`libm::fma` checks, acyclic `fractals/{model,simd/lanes}`, `must_use_candidate` +
-    `let_underscore_*` lint hardening, `proptest >= 1.9` / `fast-check` / `Hypothesis` stateful
-    trace & parser-totality suites + dedicated diff-scoped `just check-mutants`, and retiring
-    standalone `STYLE_ROADMAP.md` on completion—deferring the 5 `settings/*.ts` `mount*Settings`
+    `[env]`-isolated `cargo-nextest`, followed by the standalone `100`-column formatting sweep
+    (`.tombi.toml` `v1.0.0`, `.rumdl.toml` `tables = false`) recorded in `.git-blame-ignore-revs`.
+  - **Style corpus, domain proofs, & Stratum `S0` verifiers (`SG-2b`..`SG-2d`):** Five `100`-col /
+    `2`-space `docs/style/` guides,
+    `docs/proofs/{math_01_ieee754_and_kernels,concurrency_01_atomics_and_tiles}.md`, isolated
+    `#![forbid(unsafe_code)]` `tools/repo_lint` + `tools/py_repo_lint` (`repo_lint.toml` +
+    transitional `repo_lint_baseline.json`, `--format=agent-jsonl`, function-boundary-stopped TDZ
+    3-tier Public-First & Call-DAG Stepdown, co-located `*_test` siblings, `<= 12` general directory
+    stems, `100`-col doc fences & `doc-ref:` anchors, PR `check-thresholds`, and `just metrics`),
+    two-phase `S2 <-> S3` Socratic alignment (`SG-2c`), and repo-agnostic `S0` Declarative
+    Target-DAG + Stage-0 `S0` CI barrier (`SG-2d`).
+  - **Frontend `#private` & symmetric `*_api.ts` contracts (`SG-3a`):** `syn`-driven
+    `repo_lint emit-contracts` (`protocol_api.ts`, `worker/frame_api.ts`; private `ClientMessage` in
+    `wire.rs` + shared golden JSON + `u32`/`NonZeroU32` thread counts), integer-tagged `0..3`
+    `src/worker/worker_api.ts` + `worker_transport.ts`, ES2022 `#private` (`PropertyDefinition`s
+    above `constructor()`, `project/class-encapsulation`), all 12 type-aware
+    `typescript/no-unsafe-*` rules, and `WebWorker` `lib` isolation.
+  - **Rust `*_test.rs` siblings, zero-`libm::fma` symbol gate, & baseline deletion (`SG-3b`):**
+    Universal `snake_case` + `*_test.{rs,ts,py}` siblings preserving `fractal_server` `[[bin]]`
+    encapsulation, `.clippy.toml` `HashMap` ban, `[profile.release] panic = "abort"` +
+    `[profile.release-symbols]` native PE/ELF/Mach-O & `wasm32` `repo_lint check-symbols`, acyclic
+    `fractals/{model,simd/lanes}`, `must_use_candidate` + `let_underscore_*` hardening,
+    `proptest >= 1.9` / `fast-check` / `Hypothesis` stateful trace & parser-totality suites,
+    diff-scoped `just check-mutants`, and deleting `repo_lint_baseline.json` + standalone
+    `STYLE_ROADMAP.md` ahead of composite UI package splitting (deferring the 5 `mount*Settings`
     container-parameter refactors, closure-state replacement, and `core-{protocol,dom,worker}`
-    package moves to the next Phase 2b milestone) immediately ahead of splitting composite UI
-    packages.
+    package moves to the next Phase 2b milestone).
 - [ ] **Composite `tsc -b` multilayer UI & unidirectional `AppStateSnapshot` reconciliation:**
   - Route `"composite": true` and `"emitDeclarationOnly": true` `.d.ts` and `.tsbuildinfo` outputs
     cleanly to `target/` (resolving `TS6310` and `TS5096` under `allowImportingTsExtensions`),

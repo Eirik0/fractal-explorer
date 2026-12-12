@@ -8,12 +8,10 @@ from typing import Self, cast
 from review_loop.digest_scanners import (
   MAX_DIGEST_ITEMS,
   classify_file_role,
-  collect_peer_constants,
   collect_workflow_triggers,
-  extract_roadmap_horizon,
+  extract_s0_digest_bundle,
   import_sort_key,
   path_stratum_rank,
-  scan_file_chunks,
   sig_delta_sort_key,
 )
 from review_loop.git_diff import (
@@ -129,16 +127,16 @@ def build_structural_digest(
   commit_seams = _collect_commit_seams(bundle, repo_root)
   changed_norm = [fd.path for fd in file_deltas]
   entries = [(fd.path, fd.label, fd.role) for fd in file_deltas]
-  pub_sigs, added_sigs, imports, governance = scan_file_chunks(bundle, entries, repo_root)
+  s0_scan = extract_s0_digest_bundle(bundle, entries, changed_norm, repo_root)
   parts = _DigestParts(
     file_deltas=file_deltas,
     commit_seams=commit_seams,
-    pub_sigs=pub_sigs,
-    imports=imports,
-    constants=collect_peer_constants(bundle, changed_norm, repo_root),
+    pub_sigs=s0_scan.pub_signatures,
+    imports=s0_scan.imports,
+    constants=s0_scan.constants,
     workflows=collect_workflow_triggers(changed_norm, repo_root),
-    governance=governance,
-    roadmap=extract_roadmap_horizon(repo_root),
+    governance=s0_scan.governance,
+    roadmap=s0_scan.roadmap,
   )
 
   omitted_set = {_normalize(p) for p in bundle.omitted_files}
@@ -156,9 +154,9 @@ def build_structural_digest(
   prior_notes = parsed_prior.architectural_notes if parsed_prior is not None else ()
   snapshot = DigestSnapshot(
     base_rev=bundle.base_rev,
-    pub_signatures=added_sigs,
-    suppressions=governance,
-    cross_module_imports=imports,
+    pub_signatures=s0_scan.added_signatures,
+    suppressions=s0_scan.governance,
+    cross_module_imports=s0_scan.imports,
     architectural_notes=prior_notes,
   )
   pass2_md = (
@@ -173,12 +171,12 @@ def build_structural_digest(
     file_deltas=file_deltas,
     omitted_summaries=omitted_summaries,
     commit_seams=commit_seams,
-    pub_signature_deltas=pub_sigs,
-    import_edges=imports,
+    pub_signature_deltas=s0_scan.pub_signatures,
+    import_edges=s0_scan.imports,
     peer_constants=parts.constants,
     workflow_triggers=parts.workflows,
     roadmap_horizon=parts.roadmap,
-    governance_delta=governance,
+    governance_delta=s0_scan.governance,
     snapshot=snapshot,
     pass2_delta_markdown=pass2_md,
     review_map=review_map,

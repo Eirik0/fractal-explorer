@@ -40,6 +40,21 @@ roadmap only when ready to schedule implementation.
 
 ## Agentic Workflow & Tooling Ideas
 
+- **Standalone drop-in polyglot monorepo framework extraction:**
+  - Once `SG-2c` (two-phase `S2 <-> S3` Socratic alignment), `SG-2d` (repo-agnostic `S0` Declarative
+    Target-DAG, Stage-0 `S0` barrier, and zero-project-literal portability), and `SG-3` are
+    battle-tested across `fractal-explorer`, package the zero-dependency `S0` static verification /
+    CI target-graph engine (`tools/repo_lint`, `tools/py_repo_lint`, `tools/ci`, `tools/linters`),
+    `S2` agentic skills/hooks/`review-loop`, and root linter configurations as a drop-in baseline
+    monorepo template (or standalone framework repository) for complex sibling projects (such as
+    board-game engine and game-template rewrites) requiring only a project-local declarative `.toml`
+    manifest.
+- **Zero-dependency `repo_lint lsp` server & internal VS Code `.vsix` diagnostics extension:**
+  - Add a ~120-line `Content-Length` JSON-RPC 2.0 `stdio` `lsp` subcommand to `tools/repo_lint`
+    (reusing `serde_json` + in-memory `syn` / `oxc_parser` / `pulldown-cmark` checks and optional
+    `tools.py_repo_lint` checks on open/save) paired with a zero-npm-dependency ~80-line VS Code
+    client packaged locally via Python `zipfile` into `.vsix`, surfacing live IDE squiggles for
+    `repo_lint` and `py_repo_lint` rules alongside `oxc.oxc-vscode` (`project/*`).
 - **Iterative Roadmap Loop (on-demand planning workflow):**
   - Explore a multi-lens roadmap authoring and critique workflow (dependency ordering, scope cuts,
     hot-path/numerical soundness, and cross-phase rework prevention) if future multi-phase technical

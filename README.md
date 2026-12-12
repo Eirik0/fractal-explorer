@@ -27,19 +27,19 @@ occupied) to an `OffscreenCanvas` inside a Web Worker:
 ## Prerequisites
 
 - **Polyglot toolchain via [`mise`](https://mise.jdx.dev/) (recommended):** `mise trust` and
-  `mise install --locked` install exact-pinned `node` (`26.13.1`), `python` (`3.15.3`), `uv`
-  (`0.13.13`), `just` (`1.59.0`, `>= 1.57.0`), `cargo-deny` (`0.22.3`), and `cargo-nextest`
-  (`0.9.152`) from `mise.toml` and `mise.lock` across Linux (`x64`/`arm64`), macOS (`arm64`), and
-  Windows (`x64`), followed by `just install` to sync locked npm, `.venv` (`uv.lock`), `cargo-deny`,
-  and Cargo crates:
+  `mise install --locked` install the exact `X.Y.Z`-pinned `node`, `python` (`3.15+`), `uv`, `just`
+  (`>= 1.57.0`), `cargo-deny`, and `cargo-nextest` versions declared in [`mise.toml`](mise.toml) and
+  [`mise.lock`](mise.lock) across Linux (`x64`/`arm64`), macOS (`arm64`), and Windows (`x64`),
+  followed by `just install` to sync locked npm, `.venv` (`uv.lock`), `cargo-deny`, and Cargo
+  crates:
   - **Windows `PATH` note (`winget install jdx.mise`):** Prepend `%LOCALAPPDATA%\mise\shims` (and
     the WinGet `mise` binary folder) **above** `%LOCALAPPDATA%\Microsoft\WindowsApps` in your
     Windows User `PATH` so non-interactive IDE tasks, `PreToolUse` hooks, and agent shells resolve
     `mise`-managed tools directly alongside interactive PowerShell `mise activate pwsh`.
-- **Rust (`rustup`):** Exact-pinned `1.100.1` (`clippy` + `wasm32-unknown-unknown`, auto-selected
-  from `rust-toolchain.toml`) plus pinned nightly `rustfmt`
-  (`rustup toolchain install nightly-2026-12-03 --component rustfmt`; add
-  `--component miri,rust-src` for `just check-deep`).
+- **Rust (`rustup`):** Exact-pinned stable Rust (`clippy` + `wasm32-unknown-unknown`, auto-selected
+  from [`rust-toolchain.toml`](rust-toolchain.toml)) plus the pinned nightly `rustfmt` toolchain
+  declared in [`.github/ci.toml`](.github/ci.toml) (`RUST_NIGHTLY_TOOLCHAIN`; install with
+  `--component rustfmt`, and add `--component miri,rust-src` for `just check-deep`).
 - **Git blame setup (optional):** Run `git config blame.ignoreRevsFile .git-blame-ignore-revs` so
   local `git blame` and editor blame annotations skip repository-wide formatting sweeps (matching
   GitHub's web UI).
@@ -108,20 +108,23 @@ launch:
 
 ## Just Recipes
 
-| Recipe                      | Description                                                                                            |
-| :-------------------------- | :----------------------------------------------------------------------------------------------------- |
-| `just run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser                          |
-| `just run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser                                |
-| `just build-server-release` | Compile the production UI bundle and release Rust server binary                                        |
-| `just build-server-dev`     | Compile the debug Rust server binary                                                                   |
-| `just install`              | Install locked Node.js, Python (`.venv` via `uv sync --locked`), `cargo-deny` DB, and Cargo crate deps |
-| `just check-fast`           | Run fast inner-loop CI sync, format, type, and unit test checks (`cargo-nextest`, `pytest`, `node`)    |
-| `just check`                | Run full CI sync, spelling, format, type, lint, `knip`, `cargo-deny`, unit/doc test, and embed checks  |
-| `just check-deep`           | Run Miri on atomic/SIMD modules and release-mode high-iteration numerical oracles                      |
-| `just check-embed`          | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`              |
-| `just fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown                        |
-| `just clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                                   |
-| `just clean-all`            | Run `just clean` and remove `.venv` and `node_modules` via `.venv`-safe `tools/ci/clean.py`            |
+| Recipe                      | Description                                                                                                     |
+| :-------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| `just run-server-release`   | Build the UI + release Rust binary with embedded assets and launch in browser                                   |
+| `just run-server-dev`       | Build the debug Rust binary, start Vite with HMR, and launch in browser                                         |
+| `just build-server-release` | Compile the production UI bundle and release Rust server binary                                                 |
+| `just build-server-dev`     | Compile the debug Rust server binary                                                                            |
+| `just install`              | Install locked Node.js, Python (`.venv` via `uv sync --locked`), `cargo-deny` DB, and Cargo crate deps          |
+| `just check-fast`           | Run fast inner-loop CI sync, `check-s0`, format, type, and unit test checks (`cargo-nextest`, `pytest`, `node`) |
+| `just check`                | Run full CI sync, spelling, format, `check-s0`, type, lint, `knip`, dual `cargo-deny`, test, and embed checks   |
+| `just check-s0`             | Compile, `clippy`-lint, unit-test, and execute the isolated Stratum `S0` `tools/repo_lint` verifier             |
+| `just check-thresholds`     | Reject lint-ceiling or `repo_lint_baseline.json` waiver relaxations on changes touching Stratum `S1`            |
+| `just metrics`              | Report non-blocking Git co-change, directory stem-count, public/private surface, waiver, and bundle telemetry   |
+| `just check-deep`           | Run Miri on atomic/SIMD modules and release-mode high-iteration numerical oracles                               |
+| `just check-embed`          | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`                       |
+| `just fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown                                 |
+| `just clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                                            |
+| `just clean-all`            | Run `just clean` and remove `.venv` and `node_modules` via `.venv`-safe `tools/ci/clean.py`                     |
 
 ## Repository Layout
 
@@ -137,6 +140,10 @@ launch:
   - `fractal_server/` — Native `fractal_explorer` binary (`axum` HTTP/WebSocket server, localhost
     auth/CSP, `ThreadWorker` pool, `RenderHandle`, binary `frame_encoder`, and embedded production
     UI).
+- `docs/` — Plain-English polyglot style guides (`docs/style/01_architecture_and_strata.md` through
+  `05_python_and_tooling.md`) and deductive IEEE-754, escape-time kernel, and lock-free concurrency
+  proofs (`docs/proofs/math_01_ieee754_and_kernels.md`,
+  `docs/proofs/concurrency_01_atomics_and_tiles.md`).
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary
   `decodeFrame`, `OverlayRenderer`, `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and
   tabbed settings UI).
@@ -151,12 +158,19 @@ launch:
   (`fractal_explorer` + Vite).
 - `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and
   unit tests.
+- `tools/py_repo_lint/` — Isolated Stratum `S0` Python 3.15 `ast` outline, stratum-isolation,
+  suppression, and co-located test verifier (`check.py`) plus `review-loop` Stage-0 Python signature
+  and constant digest extractor (`digest.py`).
+- `tools/repo_lint/` — Isolated Stratum `S0` Rust static verifier (`repo_lint.toml` +
+  `repo_lint_baseline.json`) enforcing strata isolation, acyclic Rust `mod` graphs, Stepdown
+  outlines, comment/test/suppression hygiene, PR anti-ratchet thresholds, symbol tables, DTO
+  contracts, `review-loop` AST digests, and evolutionary repository metrics.
 - [`ROADMAP.md`](ROADMAP.md) — Sequenced 10-phase engineering and product roadmap across workspace
   crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming, `Oklab`/3D shading, BLA deep-zoom
   perturbation, Forward-Mode AD formula compilation, and co-located WebGPU acceleration.
 - [`STYLE_ROADMAP.md`](STYLE_ROADMAP.md) — Practical 5-guide style corpus (`docs/style/`), domain
-  mathematical and concurrency proofs (`docs/proofs/`), isolated Stratum `S0` static verifier
-  (`tools/repo-lint/` + `repo_lint.toml`), polyglot toolchain (`mise.toml` + `mise.lock` +
-  `justfile` + `uv.lock`), and 3-milestone codebase overhaul plan.
+  mathematical and concurrency proofs (`docs/proofs/`), isolated Stratum `S0` static verifiers
+  (`tools/repo_lint/` + `tools/py_repo_lint/` + `repo_lint.toml`), polyglot toolchain (`mise.toml` +
+  `mise.lock` + `justfile` + `uv.lock`), and active milestone overhaul plan.
 - [`BACKLOG.md`](BACKLOG.md) — Unscheduled feature ideas, UX explorations, and agentic workflow
   concepts parked outside the active milestone sequence.

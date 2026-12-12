@@ -116,7 +116,7 @@ deterministically.
 6. **Acyclic strata (`S0 -> S1 -> S2`), triangular DSMs, & `unsafe`/FFI isolation:** Verify zero
    dependency cycles across strata, Cargo workspace crates (`fractal_core` <- `fractal_engine` <-
    `fractal_state` <- `fractal_server`), `tsc -b` packages, and TS modules (`import/no-cycle`) with
-   no new intra-crate Rust `mod` cycles; zero `S1` imports from `S0`/`S2` (and `tools/repo-lint`
+   no new intra-crate Rust `mod` cycles; zero `S1` imports from `S0`/`S2` (and `tools/repo_lint`
    excluded from root `[workspace] members`); `#![forbid(unsafe_code)]` on all non-dispatch
    crates/modules with audited `#[expect(unsafe_code)]` and bulleted `// SAFETY:` proofs confined
    strictly to `fractals/simd.rs` runtime dispatch (and planned Wasm FFI, with zero panics unwinding
@@ -288,7 +288,9 @@ deterministically.
 2. **Custom `html-validate` invariants:** Verify deterministic ASCII comparisons (`<` / `>` instead
    of `localeCompare`), prefixed `strict-html/*` registration, and paired valid/invalid unit tests.
 3. **Agentic setup, specimen isolation, & anti-reward-hacking:** Verify `AGENTS.md` stays LF-only
-   below `15,000` bytes without duplicating progressive skills, `.agents/skills/` and
-   `.agents/hooks.json` paths/commands/test targets stay synchronized with `justfile` and
-   `.github/ci.toml` with no dead links, negative linter specimens stay inside inline strings or
-   `.txtar` archives, and zero new naked suppressions enter the repository.
+   below `15,000` bytes (`repo_lint.toml` `[general]`) without duplicating progressive skills or
+   `docs/style/01..05_*.md`, `.agents/skills/` and `.agents/hooks.json` paths/commands/test targets
+   stay synchronized with `justfile`, `.github/ci.toml`, and `repo_lint.toml` with no dead links or
+   broken `doc-ref:` proof anchors, negative linter specimens stay inside inline strings or `.txtar`
+   archives, `repo_lint_baseline.json` waivers only shrink (never grow on `S1` changes), and zero
+   new naked suppressions enter the repository.

@@ -648,18 +648,18 @@ fn find_heading_section_ranges(
   heading_prefix: &str,
 ) -> Vec<(usize, usize)> {
   let mut starts: Vec<(usize, bool)> = Vec::new();
-  let mut cur_start: Option<usize> = None;
+  let mut cur_start: Option<(usize, u8)> = None;
   let mut cur_text = String::new();
 
   for (event, range) in MdParser::new_ext(markdown, Options::ENABLE_TASKLISTS).into_offset_iter() {
     match event {
-      Event::Start(Tag::Heading { level, .. }) if heading_level_num(level) == target_level => {
-        cur_start = Some(range.start);
+      Event::Start(Tag::Heading { level, .. }) if heading_level_num(level) <= target_level => {
+        cur_start = Some((range.start, heading_level_num(level)));
         cur_text.clear();
       }
-      Event::End(TagEnd::Heading(level)) if heading_level_num(level) == target_level => {
-        if let Some(s) = cur_start.take() {
-          starts.push((s, cur_text.trim().starts_with(heading_prefix)));
+      Event::End(TagEnd::Heading(level)) if heading_level_num(level) <= target_level => {
+        if let Some((s, lvl)) = cur_start.take() {
+          starts.push((s, lvl == target_level && cur_text.trim().starts_with(heading_prefix)));
         }
       }
       Event::Text(t) | Event::Code(t) if cur_start.is_some() => cur_text.push_str(&t),
