@@ -112,8 +112,8 @@ cross-OS CI stay strictly synchronized and drop-in portable.
 
 Follow [`docs/style/05_python_and_tooling.md`](../../../docs/style/05_python_and_tooling.md) for
 Python 3.15+ rules: single-run `"All"` `basedpyright` (`reportAny = "error"`, `# pyright: ignore`
-confined to the 4 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
-`S607` ignores, `S603` confined to the 7 subprocess boundary modules, zero `# noqa` or regexes),
+confined to the 5 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
+`S607` ignores, `S603` confined to the 8 subprocess boundary modules, zero `# noqa` or regexes),
 `python -m tools.py_repo_lint` AST Stepdown/suppression checks (sharing `repo_lint.toml`,
 `project.toml`, and `repo_lint_baseline.json`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic
 `pytest` `*_test.py` siblings (`conftest.py` stripping `GIT_*` env vars).

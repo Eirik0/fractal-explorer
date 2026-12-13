@@ -17,10 +17,10 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
   - Run one root `uv run --locked basedpyright` configured with `"pythonPlatform": "All"`,
     `typeCheckingMode = "strict"`, and `reportAny = "error"` across 100% of production and
     `*_test.py` files.
-  - Confine `# pyright: ignore[reportAny]` strictly to the 4 declarative JSON/TOML boundary decoder
-    files (`tools/ci/decoders.py`, `review_loop/decoders.py`, `git_guard.py`, `ask_guard.py`),
-    narrowing untrusted `json.loads` / `tomllib.loads` payloads immediately into frozen
-    `@dataclass(frozen=True)` structures.
+  - Confine `# pyright: ignore[reportAny]` strictly to the 5 declarative JSON/TOML boundary decoder
+    files (`tools/ci/decoders.py`, `review_loop/decoders.py`, `host_bridge.py`, `git_guard.py`,
+    `ask_guard.py`), narrowing untrusted `json.loads` / `tomllib.loads` payloads immediately into
+    frozen `@dataclass(frozen=True)` structures.
   - Subclass `argparse.Namespace` with explicit typed attributes for CLI arguments, type Win32
     console `ctypes` bindings via `typing.Protocol` callables (zero `ctypes.POINTER`), and use
     `Protocol` fakes + `pytest.MonkeyPatch` in tests instead of `unittest.mock.MagicMock`.
@@ -38,10 +38,10 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     by resolving external executables (`git`, `gh`, `just`, `cargo`) explicitly against `PATH`
     entries while excluding the current working directory (`Path.cwd()`), preventing Trojan binary
     hijacking on Windows and POSIX alike.
-  - Scope `S603` `per-file-ignores` strictly to the 7 thin Imperative-Shell subprocess boundary
+  - Scope `S603` `per-file-ignores` strictly to the 8 thin Imperative-Shell subprocess boundary
     modules (`clean.py`, `git_cli.py`, `release.py`, `processes.py`, `git_guard.py`, `open_pr.py`,
-    and `git_diff.py`), always passing argument lists with `shell=False` and explicit
-    `encoding="utf-8"`.
+    `git_diff.py`, and `host_bridge.py`), always passing argument lists with `shell=False` and
+    explicit `encoding="utf-8"`.
 - **Module-Load-Aware Public-First & Call-DAG Stepdown (`tools/py_repo_lint`):**
   - Keep imports at the top, place public functions and classes (`no` leading `_`) above
     `_`-prefixed module-private helpers (except private constants, base classes, decorators, or

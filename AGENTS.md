@@ -77,18 +77,19 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 - **Zero naked suppressions & anti-ratchet:** Ban naked suppressions, production `as unknown as T`,
   weakened assertions, and `S1` ceiling/`repo_lint_baseline.json` relaxations
   (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes and
-  `# pyright: ignore[reportAny]` in the 4 boundary decoders). Halt and align via
+  `# pyright: ignore[reportAny]` in the 5 boundary decoders). Halt and align via
   [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) on spec conflicts.
 
 ## 5. Workflow, Branching, & Review Gate
 
 - **Shell & `S2 <-> S3` alignment ([`socratic-qa`](.agents/skills/socratic-qa/SKILL.md)):** Chain
   PowerShell 5.1 commands via `; if ($LastExitCode -eq 0) { ... }` (never `&&`). Verify `S0` facts
-  on disk first, auto-execute strictly `S0..S2`-dominated mechanical fixes (listing `100%` of
-  auto-applied changes in a 1-line-per-item ledger), and pause locally after `just check`; on open
-  assumptions, `SPEC_CONFLICT`s, or UX/scope/contract/architectural trade-offs, follow
-  [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) (plain-text open framing when frames are
-  open, then per-dialog mechanics + symmetric pros/cons right above each 1-axis `ask_question`).
+  on disk first, auto-execute strictly `S0..S2`-dominated mechanical fixes (reporting a 1-sentence
+  aggregate summary and calling out only non-obvious behavioral/contract fixes), and pause locally
+  after `just check`; on architectural, UX, scope, or contract trade-offs, follow
+  [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) (print `S0`-grounded framing, mechanics, and
+  symmetric pros/cons right above each 1-axis `ask_question` and auto-open the dialog, pausing
+  modal-free only on `SPEC_CONFLICT`s or open user questions).
 - **Git, CI, & upkeep ([`git-workflow`](.agents/skills/git-workflow/SKILL.md),
   [`ci-and-build-tooling`](.agents/skills/ci-and-build-tooling/SKILL.md),
   [`dependency-upkeep`](.agents/skills/dependency-upkeep/SKILL.md)):** Sync `origin/main`

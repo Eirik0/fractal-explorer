@@ -90,6 +90,9 @@ max-statements = 45
 ".agents/skills/git-workflow/scripts/open_pr.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell git/gh CLI boundary)
 ]
+".agents/skills/review-loop/scripts/host_bridge.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell uv run Python 3.15 bridge)
+]
 ".agents/skills/review-loop/scripts/review_loop/git_diff.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell git diff boundary)
 ]
@@ -128,7 +131,9 @@ lines-after-imports = 2
 known-first-party = [
   "ask_guard",
   "git_guard",
+  "host_bridge",
   "open_pr",
   "review_loop",
+  "single_axis",
   "tools",
 ]

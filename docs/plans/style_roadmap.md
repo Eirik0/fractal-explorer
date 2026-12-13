@@ -519,7 +519,7 @@ docs/
     `D100..D107` (keeping `D2*`/`D3*`/`D4*` style checks active when docstrings exist, matching
     Six-Rung Rung 4), keep `S607` globally enforced across production code via `CWD`-excluding
     `PATH` executable resolution (`0` production `S607` ignores), scope `S603` `per-file-ignores`
-    strictly to the 7 Imperative-Shell subprocess boundary modules, and allow `PLR2004`/`S101`/
+    strictly to the 8 Imperative-Shell subprocess boundary modules, and allow `PLR2004`/`S101`/
     `S603`/`S607` on `["**/*_test.py", "**/*test_support.py"]` (`PLR2004`/`S101` on
     `"**/conftest.py"`) with zero `# noqa`.
 
@@ -688,30 +688,34 @@ on disk.
     bumps, 4-way `mise.toml`/`ci.toml`/`release.yaml` semver sync, `channel-rust-nightly.toml` 4-OS
     `rustfmt` + `miri` verification, and `S0` tooling vs. `S1` runtime crate PR separation); and
     sync existing skills.
-- [x] **`SG-2c` — Redesign `S2 <-> S3` Socratic alignment protocol (`socratic-qa`, `ask_guard.py`, &
-      `review-loop`):**
+- [x] **`SG-2c` — Redesign `S2 <-> S3` Socratic alignment protocol (`socratic-qa`, `single_axis.py`,
+      `ask_guard.py`, & `review-loop`):**
   - Replace single-mode radio-modal compression across `.agents/skills/socratic-qa/SKILL.md`,
     narrow-waist callers (`AGENTS.md` §5, `git-workflow/SKILL.md`, `review-loop/SKILL.md`), and
-    `review_loop/arbiter.py` with a modular two-phase epistemic protocol + isolated Antigravity Host
-    Adapter so `S0`, `S1`, and `S2` converge on `S3` architectural understanding without Goodhart
-    brevity proxies:
-    1. **Open Framing & Assumption Audit (plain-text dialogue, zero premature modals):** Separate
-       verified `S0` empirical ground truth from `S3` architectural value trade-offs; list `100%` of
-       auto-applied `S0..S2`-dominated mechanical fixes in a 1-line-per-item ledger; route
-       mid-implementation `SPEC_CONFLICT`s and open `arbiter.py` `"open_frame"` items into plain
-       text under an explicit `S0` grounding/stopping rule; and present symmetric upsides and
+    `review_loop/arbiter.py` with an `S0`-grounded single-axis alignment protocol + isolated
+    Antigravity Host Adapter so `S0`, `S1`, and `S2` converge on `S3` architectural understanding
+    without Goodhart brevity proxies or noisy round-trip ceremony:
+    1. **Concise `Phase 0` Summary & Focused `SPEC_CONFLICT` Halts:** Separate verified `S0`
+       empirical ground truth from `S3` architectural value trade-offs; summarize auto-applied
+       `S0..S2`-dominated mechanical fixes in `1` concise aggregate sentence (calling out only
+       non-obvious behavioral/contract changes); pause modal-free strictly on unresolvable
+       `SPEC_CONFLICT`s or open exploratory user questions; and present symmetric upsides and
        downsides across distinct candidates (distinguishing `S1` zero-bloat runtime from `S0`/`S2`
        reusable in-house subsystems).
-    2. **Decision Briefing & Single-Axis Commitment (`ask_question`, `ask_guard.py`, &
-       `arbiter.py`):** Print each dialog's focused mechanics, symmetric pros/cons, and
-       `(Recommended)` sacrifice directly above that `ask_question` call; enforce pure decidable
-       single-axis structural bounds in `ask_guard.py`; normalize `ARBITER_SCHEMA` to unified
-       `options[{label, mechanics, pros, cons}]` records decoupled from `socratic-qa`; and retire
-       `"py-call-stepdown"` baseline waivers on `ask_guard.py` and `arbiter.py`.
+    2. **Auto-Opened Decision Briefings & Shared `single_axis.py` Enforcement (`ask_question`,
+       `single_axis.py`, `ask_guard.py`, & `arbiter.py`):** Print each dialog's focused mechanics,
+       symmetric pros/cons, and `(Recommended)` sacrifice directly above that `ask_question` call
+       and auto-open Decision 1's dialog immediately; centralize pure decidable single-axis
+       structural bounds in `.agents/skills/socratic-qa/scripts/single_axis.py` (shared directly by
+       `ask_guard.py` and `review_loop/arbiter.py`); normalize `ARBITER_SCHEMA` to unified
+       `options[{label, mechanics, pros, cons}]` records; isolate `review-loop` execution behind
+       `host_bridge.py` (`uv run --locked` Python `3.15+`); and retire `"py-call-stepdown"` baseline
+       waivers on `ask_guard.py` and `arbiter.py`.
 - [x] **`SG-2d` — Generalize repo-agnostic `S0` Declarative Target-DAG, Stage-0 `S0` barrier, &
       portable monorepo kernel:**
-  - Split root `project.toml` (`[project]`, `[strata]`, `[topology]`, `[[targets]]` Target-DAG,
-    `[[contracts]]`, `[launcher]`, `[release]`, `[review]`) from a `100%`-portable zero-project-path
+  - Split root `project.toml` (`[project]`, `[strata]`, `[topology]`, `100%` tracked-file
+    `[[targets]]` Target-DAG with `target-dag-unowned` + `workspace-config`, `[[contracts]]`,
+    `[launcher]`, `[release]`, `[review]`) from a `100%`-portable zero-project-path
     `repo_lint.toml`, and replace flat language-sweep CI globs and `cargo run` invocations inside
     `pytest` with reverse-dependency Target-DAG change detection, static per-OS unrolled CI lanes
     (`<id>`, `<id>-windows`, `<id>-macos`) behind Stage-0 `S0` self-verification barriers, and

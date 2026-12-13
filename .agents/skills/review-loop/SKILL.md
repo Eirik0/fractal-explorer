@@ -68,13 +68,16 @@ Invoke `run_workflow` only after `just fix` and `just check` pass:
   ```python
   import sys
 
-  for p in (".", ".agents/skills/review-loop/scripts"):
-    if p not in sys.path:
-      sys.path.insert(0, p)
-  import review_loop
+  if ".agents/skills/review-loop/scripts" not in sys.path:
+    sys.path.insert(0, ".agents/skills/review-loop/scripts")
+  import host_bridge
 
-  await review_loop.run_review(globals())
+  await host_bridge.run_review_via_uv(globals())
   ```
+
+  _(Runs a thin standard-library orchestration shim in `run_workflow`'s host Python while executing
+  `100%` of `review_loop` and `tools` Stage-0/1/2 Python under locked `uv run --locked` Python
+  `3.15+`.)_
 
 - `Description`: `"Run fresh-context adversarial review"`
 
@@ -120,16 +123,16 @@ Invoke `run_workflow` only after `just fix` and `just check` pass:
 - **Core Engineering Axiom check:** Verify every `auto_fix` item's `reachability` trace (`file`,
   `line_start..line_end`, `symbol`, `reviewers`) before applying it—discard findings that guard
   unreachable states or duplicate upstream UI checks.
-- **Two-phase `S2 <-> S3` decision handoff (`.agents/skills/socratic-qa/SKILL.md`):** Apply valid
-  independent `auto_fix` items first, then hand off surviving `needs_decision` items (`<= 3`,
-  alongside a complete 1-line-per-item ledger of applied `auto_fix` changes) in causal `depends_on`
-  order through `.agents/skills/socratic-qa/SKILL.md`—routing `"open_frame"` items into Phase 1
-  plain-text alignment and `"single_axis_commit"` items into Phase 2 single-axis `ask_question`
-  stepping (printing each dialog's focused briefing from `specimen`, `option_tradeoffs`, and
-  `recommendation_sacrifice` directly above that dialog, and pruning moot dependent
-  children)—appending settled answers monotonically to `approved_decisions` and noting any reusable
-  `promote_to != "none"` or override invariant as a `1–2` line **Compounding Candidate** at the
-  final local diff pause.
+- **`S2 <-> S3` decision handoff (`.agents/skills/socratic-qa/SKILL.md`):** Apply valid independent
+  `auto_fix` items first (reporting a concise `1`-sentence aggregate count/scope summary and calling
+  out individual items only when they alter non-obvious runtime, CI, or contract behavior), then
+  hand off surviving `needs_decision` items (`<= 3`) in causal `depends_on` order through
+  `.agents/skills/socratic-qa/SKILL.md`—printing each dialog's focused briefing from `specimen`,
+  `option_tradeoffs`, and `recommendation_sacrifice` directly above that dialog, decomposing any
+  multi-axis `"open_frame"` item into sequential 1-axis steps, **auto-opening Decision 1's
+  `ask_question` dialog immediately**, and pruning moot dependent children—appending settled answers
+  monotonically to `approved_decisions` and noting any reusable `promote_to != "none"` or override
+  invariant as a `1–2` line **Compounding Candidate** at the final local diff pause.
 - **Trivial-fix Round 2 skip:** Skip Round 2 whenever Round 1 only touched tests, comments,
   `#[derive]` lists, visibility modifiers, docs, help text, or localized CSS tweaks.
 - **Human `review_map` handoff briefing:** When stopping locally, use the final report's
@@ -172,10 +175,13 @@ current turn.
 
 ## Package Structure & Progressive References
 
-- Implementation lives under `.agents/skills/review-loop/scripts/review_loop/` (`decoders.py`,
-  `git_diff.py`, `static_checks.py`, `digest_scanners.py`, `digest.py`, `rubric.py`,
-  `deduplicate.py`, `single_axis.py`, `arbiter.py`, `workflow.py`) with co-located `pytest`
-  `*_test.py` suites and `git_test_support.py` (`just check-tests-python`).
+- Implementation lives under `.agents/skills/review-loop/scripts/host_bridge.py` (`uv run --locked`
+  Python `3.15+` subprocess bridge for `run_workflow`) and
+  `.agents/skills/review-loop/scripts/review_loop/` (`decoders.py`, `git_diff.py`,
+  `static_checks.py`, `digest_scanners.py`, `digest.py`, `rubric.py`, `deduplicate.py`,
+  `arbiter.py`, `workflow.py`, importing the shared single-axis validator from
+  `.agents/skills/socratic-qa/scripts/single_axis.py`) with co-located `pytest` `*_test.py` suites
+  and `git_test_support.py` (`just check-tests-python`).
 - Tactical prompts slice [checklist.md](./references/checklist.md) (and any optional declarative
   `[review].overlay_path` configured in `project.toml`) automatically—do **not** read `checklist.md`
   or the project review overlay into the main conversation unless editing the review rubric itself.

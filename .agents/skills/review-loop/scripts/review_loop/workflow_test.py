@@ -1,78 +1,126 @@
-"""Tests for async run_review orchestration, dual-mode Macro/Arbiter stages, and Pass-2 deltas."""
+"""Tests for workflow Stage-0/1/2 orchestration, JSON CLI subcommands, and Pass-2 deltas."""
 
-import asyncio
 import io
 import json
-import sys
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
-import pytest
-
-from review_loop import run_review
+from review_loop import workflow
 from review_loop.arbiter import ARBITER_ROLE_TITLE, MACRO_LENS_ID, MACRO_ROLE_TITLE
 from review_loop.decoders import load_json_value
 from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
-from review_loop.workflow import ReviewTask
 
 
 type _ResponderFn = Callable[[str, str], Mapping[str, object]]
 
 
-def _default_responder(_role: str, prompt: str) -> Mapping[str, object]:
-  if MACRO_ROLE_TITLE in prompt:
-    return {"challenges": []}
-  return {"findings": []}
-
-
-def _run_mock_review(
-  repo: Path,
-  args: Mapping[str, object],
-  monkeypatch: pytest.MonkeyPatch,
-  *,
-  responder: _ResponderFn = _default_responder,
-  trajectory_steps: Sequence[Mapping[str, object]] = (),
-) -> tuple[dict[str, object], list[tuple[str, str]]]:
-  spawned: list[tuple[str, str]] = []
-
-  async def fake_agent(prompt: str, **kwargs: object) -> Mapping[str, object]:
-    role = str(kwargs.get("role", ""))
-    spawned.append((role, prompt))
-    return responder(role, prompt)
-
-  async def fake_parallel(
-    items: Sequence[ReviewTask],
-    fn: Callable[[ReviewTask], Awaitable[Mapping[str, object]]],
-  ) -> list[Mapping[str, object]]:
-    return [await fn(item) for item in items]
-
-  async def fake_trajectory(**_kwargs: object) -> Sequence[Mapping[str, object]]:
-    return trajectory_steps
-
-  def fake_log(*_parts: object) -> None:
-    return
-
-  def fake_phase(_name: str) -> None:
-    return
-
-  runtime: dict[str, object] = {
-    "args": args,
-    "log": fake_log,
-    "phase": fake_phase,
-    "agent": fake_agent,
-    "parallel": fake_parallel,
-    "trajectory": fake_trajectory,
-  }
-  stdout = io.StringIO()
-  monkeypatch.setattr(sys, "stdout", stdout)
-  asyncio.run(run_review(runtime, repo_root=repo))
-  return cast("dict[str, object]", load_json_value(stdout.getvalue())), spawned
-
-
-def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_snapshot(
+def test_workflow_cli_rejects_bad_usage_and_drives_prepare_aggregate_arbitrate(
   tmp_path: Path,
-  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  err = io.StringIO()
+  assert workflow.run_cli(["--bad"], err_stream=err) == 2
+  assert "Usage:" in err.getvalue()
+
+  missing_root_err = io.StringIO()
+  assert workflow.run_cli(["prepare", "--root"], err_stream=missing_root_err) == 2
+
+  bad_json_err = io.StringIO()
+  assert (
+    workflow.run_cli(
+      ["prepare"],
+      in_stream=io.StringIO("[1, 2]"),
+      out_stream=io.StringIO(),
+      err_stream=bad_json_err,
+    )
+    == 2
+  )
+  assert "JSON object" in bad_json_err.getvalue()
+
+  repo = init_git_repo(tmp_path)
+  (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
+  core_dir = repo / "crates" / "app_core" / "src"
+  core_dir.mkdir(parents=True)
+  (core_dir / "space.rs").write_text("pub struct Space;\n", encoding="utf-8")
+  git_commit_all(repo, "init")
+  run_git_cmd(repo, "switch", "-c", "cli-subcommands")
+  (core_dir / "space.rs").write_text("pub struct Space;\npub fn step() {}\n", encoding="utf-8")
+
+  prep_out = io.StringIO()
+  assert (
+    workflow.run_cli(
+      ["prepare", "--root", str(repo)],
+      in_stream=io.StringIO(json.dumps({"args": {"base": "HEAD", "model": "flash"}})),
+      out_stream=prep_out,
+    )
+    == 0
+  )
+  prep = cast("dict[str, object]", load_json_value(prep_out.getvalue()))
+  assert prep["done"] is False
+  tasks = cast("list[Mapping[str, object]]", prep["tasks"])
+
+  stage1_results: list[Mapping[str, object]] = [
+    {
+      "findings": [
+        {
+          "disposition": "needs_decision",
+          "severity": "medium",
+          "file": "crates/app_core/src/space.rs",
+          "line_start": 1,
+          "line_end": 2,
+          "symbol": "step",
+          "title": "Step signature",
+          "reachability": "step()",
+          "why": "API trade-off",
+          "recommendation": "Keep step pure.",
+        }
+      ]
+    }
+    if "simplification-architecture" in str(task["role_title"])
+    else {"findings": []}
+    for task in tasks
+  ]
+  agg_out = io.StringIO()
+  assert (
+    workflow.run_cli(
+      ["aggregate", "--root", str(repo)],
+      in_stream=io.StringIO(json.dumps({"state": prep["state"], "stage1_results": stage1_results})),
+      out_stream=agg_out,
+    )
+    == 0
+  )
+  agg = cast("dict[str, object]", load_json_value(agg_out.getvalue()))
+  assert agg["done"] is False
+
+  arb_out = io.StringIO()
+  assert (
+    workflow.run_cli(
+      ["arbitrate", "--root", str(repo)],
+      in_stream=io.StringIO(
+        json.dumps(
+          {
+            "arbiter_state": agg["arbiter_state"],
+            "arbiter_result": {
+              "vetoed_ids": ["D1"],
+              "promoted_auto_fixes": [],
+              "decisions": [],
+              "architectural_notes": ["CLI arbitration clean."],
+            },
+          }
+        )
+      ),
+      out_stream=arb_out,
+    )
+    == 0
+  )
+  final = cast("dict[str, object]", load_json_value(arb_out.getvalue()))
+  report = cast("dict[str, object]", final["report"])
+  assert report["status"] == "clean"
+  assert report["vetoed_count"] == 1
+
+
+def test_prepare_aggregate_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_snapshot(
+  tmp_path: Path,
 ) -> None:
   repo = init_git_repo(tmp_path)
   (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
@@ -81,9 +129,7 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
 
   run_git_cmd(repo, "switch", "-c", "update-ci-and-ui")
   (repo / "Cargo.lock").write_text("v2\n", encoding="utf-8")
-  lock_report, lock_calls = _run_mock_review(
-    repo, {"base": "HEAD", "user_goal": "Lockfile update"}, monkeypatch
-  )
+  lock_report, lock_calls = _run_mock_review(repo, {"base": "HEAD", "user_goal": "Lockfile update"})
   assert lock_report["status"] == "clean"
   assert lock_report["active_lenses"] == []
   assert lock_calls == []
@@ -93,7 +139,7 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
   )
   git_commit_all(repo, "Update justfile")
   single_report, single_calls = _run_mock_review(
-    repo, {"base": "main...", "user_goal": "Single commit check"}, monkeypatch
+    repo, {"base": "main...", "user_goal": "Single commit check"}
   )
   assert single_report["active_lenses"] == [
     "simplification-architecture",
@@ -117,7 +163,6 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
       "approved_decisions": ["Use CSS custom properties", "Keep justfile recipe names"],
       "focus_files": ["web-ui/src/style.css"],
     },
-    monkeypatch,
   )
   assert report["status"] == "clean"
   assert len(branch_calls) == 5
@@ -136,7 +181,6 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
       "prior_fixes": "Adjusted CSS margin.",
       "focus_files": "web-ui/src/style.css, crates/app_core/src/cartesian_space.rs",
     },
-    monkeypatch,
     trajectory_steps=[
       {"output": f"Logs:\n- Base=HEAD@{{1}}\nOutput:\n{json.dumps(report)}\nFooter: done"}
     ],
@@ -150,7 +194,6 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
 
 def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step_scope(
   tmp_path: Path,
-  monkeypatch: pytest.MonkeyPatch,
 ) -> None:
   repo = init_git_repo(tmp_path)
   (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
@@ -163,7 +206,7 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
   (core_dir / "space.rs").write_text("pub struct Space;\npub fn transform() {}\n", encoding="utf-8")
 
   step_report, _ = _run_mock_review(
-    repo, {"base": "HEAD", "model": "flash", "user_goal": "Step check"}, monkeypatch
+    repo, {"base": "HEAD", "model": "flash", "user_goal": "Step check"}
   )
   assert step_report["macro_active"] is False
   assert step_report["arbiter_ran"] is False
@@ -233,7 +276,6 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
       "macro_model": "pro",
       "user_goal": "Step check with decision",
     },
-    monkeypatch,
     responder=step_decision_responder,
   )
   assert step_dec_report["macro_active"] is False
@@ -249,9 +291,56 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
       "prior_fixes": "Resolved transform ownership.",
       "user_goal": "Pass 2 convergence",
     },
-    monkeypatch,
     trajectory_steps=[{"output": json.dumps(step_dec_report)}],
   )
   assert r2_clean_report["arbiter_ran"] is False
   r2_map = cast("dict[str, object]", r2_clean_report["review_map"])
   assert r2_map["architectural_notes"] == ["Preserved pure Space ownership on step pass."]
+
+
+def _run_mock_review(
+  repo: Path,
+  args: Mapping[str, object],
+  *,
+  responder: _ResponderFn | None = None,
+  trajectory_steps: Sequence[Mapping[str, object]] = (),
+) -> tuple[dict[str, object], list[tuple[str, str]]]:
+  active_responder = _default_responder if responder is None else responder
+  spawned: list[tuple[str, str]] = []
+  prep = workflow.prepare_stage1(args, trajectory_steps, repo_root=repo)
+  if bool(prep.get("done")):
+    return cast("dict[str, object]", prep["report"]), spawned
+
+  raw_tasks = cast("Sequence[Mapping[str, object]]", prep["tasks"])
+  results: list[Mapping[str, object]] = []
+  for task in raw_tasks:
+    role = str(task["role_title"])
+    prompt = str(task["prompt"])
+    spawned.append((role, prompt))
+    results.append(active_responder(role, prompt))
+
+  agg = workflow.aggregate_stage1(
+    cast("Mapping[str, object]", prep["state"]),
+    results,
+    repo_root=repo,
+  )
+  if bool(agg.get("done")):
+    final = agg
+  else:
+    arb_task = cast("Mapping[str, object]", agg["arbiter_task"])
+    arb_role = str(arb_task["role_title"])
+    arb_prompt = str(arb_task["prompt"])
+    spawned.append((arb_role, arb_prompt))
+    arb_res = active_responder(arb_role, arb_prompt)
+    final = workflow.finalize_arbitration(
+      cast("Mapping[str, object]", agg["arbiter_state"]),
+      arb_res,
+      repo_root=repo,
+    )
+  return cast("dict[str, object]", final["report"]), spawned
+
+
+def _default_responder(_role: str, prompt: str) -> Mapping[str, object]:
+  if MACRO_ROLE_TITLE in prompt:
+    return {"challenges": []}
+  return {"findings": []}
