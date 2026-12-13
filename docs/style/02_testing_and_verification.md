@@ -6,7 +6,8 @@ isolated, and executed across Rust, TypeScript, and Python.
 > [!NOTE]
 > Co-located `*_test.{ts,rs}` extraction across `fractal-explorer-ui/` (`SG-3a`) and `crates/`
 > (`SG-3b`), `tests/it/main.rs` consolidation, `wasm32` / `check-symbols`, and `check-mutants` roll
-> out as `repo_lint_baseline.json` drains to `0` (see [`STYLE_ROADMAP.md`](../../STYLE_ROADMAP.md)).
+> out as `repo_lint_baseline.json` drains to `0` (see
+> [`style_roadmap.md`](../plans/style_roadmap.md)).
 
 ## 1. Code–Specimen Separation & Co-Located `*_test` Gate
 

@@ -79,9 +79,9 @@ flowchart LR
   and validation with zero `tokio`/`axum` or embedded TypeScript codegen; `fractal-explorer-ui` zero
   runtime npm deps; zero Python in shipping artifacts; `panic = "abort"` in release builds).
 - **Stratum `S2` (Governance Steering, Adversarial Review, Telemetry, & Smoke Suites):**
-  `AGENTS.md`, `docs/{style,proofs}/*`, `.agents/skills/*` (`review-loop` surfacing `S0`/governance
-  diffs, new `#[expect]` attributes, mutation-test exclusions, and test removals), non-blocking
-  `just metrics`, and `bundle_smoke_test.ts`.
+  `AGENTS.md`, `docs/{plans,style,proofs}/*`, `.agents/skills/*` (`review-loop` surfacing
+  `S0`/governance diffs, new `#[expect]` attributes, mutation-test exclusions, and test removals),
+  non-blocking `just metrics`, and `bundle_smoke_test.ts`.
 - **Code–Specimen Separation Law:** Executable tests live in formatted, linted `*_test.{rs,ts,py}`
   siblings (with shared helpers in `*test_support.{rs,ts,py}`). Malformed or negative linter
   specimens live strictly inside inline string literals or inert `.txtar` archives—never as loose
@@ -395,6 +395,10 @@ concurrency theorems:
 
 ```text
 docs/
+├── plans/                                 # Project roadmaps & unscheduled idea backlog
+│   ├── roadmap.md                         # Sequenced 10-phase product & architecture roadmap
+│   ├── style_roadmap.md                   # Active style, proof, & S0 verification migration
+│   └── backlog.md                         # Unscheduled feature, UX, & agentic workflow ideas
 ├── style/                                 # 5 plain-English guides with inline rationales
 │   ├── 01_architecture_and_strata.md      # S0->S1->S2 strata, Import Matrix, 3 SoC laws
 │   ├── 02_testing_and_verification.md     # *_test siblings, host_packages, ULP/trace/mutants
@@ -744,7 +748,7 @@ and `.agents/skills/*` strictly in lockstep with live enforced changes on disk.
     modules into Stepdown and Six-Rung comment compliance.
 - [ ] **`SG-3b` — Harden Rust crates (`HashMap` ban, `wasm32`, `panic = "abort"`, cross-arch
       `check-symbols`, `must_use`, acyclic `fractals`, Stepdown), extract `*_test.rs` siblings, add
-      Tier-2 & `check-mutants` gates, & retire `STYLE_ROADMAP.md`:**
+      Tier-2 & `check-mutants` gates, & retire `docs/plans/style_roadmap.md`:**
   - Enable `.clippy.toml` `[[disallowed-types]]` `HashMap`/`HashSet` bans, Tier-1 pure-crate
     `wasm32-unknown-unknown` library Clippy checks, `[profile.release] panic = "abort"`,
     `[profile.release-symbols]`, and Tier-2 `repo_lint check-symbols` (native PE `.idata` / ELF /
@@ -769,5 +773,5 @@ and `.agents/skills/*` strictly in lockstep with live enforced changes on disk.
     (`default-features = false, features = ["std"]`) / `fast-check` / `Hypothesis` stateful trace,
     parser-totality, and metamorphic suites plus dedicated `just check-mutants`
     (`.cargo/mutants.toml` with `gitignore = true` and PR CI `fetch_depth = 0`); update `AGENTS.md`,
-    `checklist.md`, `.agents/skills/*`, `ROADMAP.md`, and `README.md`; and delete standalone
-    `STYLE_ROADMAP.md`.
+    `checklist.md`, `.agents/skills/*`, `docs/plans/roadmap.md`, and `README.md`; and delete
+    standalone `docs/plans/style_roadmap.md`.

@@ -44,10 +44,7 @@ s1 = [
 s2 = [
   ".agents/**",
   "AGENTS.md",
-  "BACKLOG.md",
   "README.md",
-  "ROADMAP.md",
-  "STYLE_ROADMAP.md",
   "docs/**",
   "fractal-explorer-ui/bundle.smoke.test.ts",
   "fractal-explorer-ui/bundle_smoke_test.ts",

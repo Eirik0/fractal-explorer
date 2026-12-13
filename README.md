@@ -165,12 +165,14 @@ launch:
   `repo_lint_baseline.json`) enforcing strata isolation, acyclic Rust `mod` graphs, Stepdown
   outlines, comment/test/suppression hygiene, PR anti-ratchet thresholds, symbol tables, DTO
   contracts, `review-loop` AST digests, and evolutionary repository metrics.
-- [`ROADMAP.md`](ROADMAP.md) — Sequenced 10-phase engineering and product roadmap across workspace
-  crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming, `Oklab`/3D shading, BLA deep-zoom
-  perturbation, Forward-Mode AD formula compilation, and co-located WebGPU acceleration.
-- [`STYLE_ROADMAP.md`](STYLE_ROADMAP.md) — Practical 5-guide style corpus (`docs/style/`), domain
-  mathematical and concurrency proofs (`docs/proofs/`), isolated Stratum `S0` static verifiers
-  (`tools/repo_lint/` + `tools/py_repo_lint/` + `repo_lint.toml`), polyglot toolchain (`mise.toml` +
-  `mise.lock` + `justfile` + `uv.lock`), and active milestone overhaul plan.
-- [`BACKLOG.md`](BACKLOG.md) — Unscheduled feature ideas, UX explorations, and agentic workflow
-  concepts parked outside the active milestone sequence.
+- [`docs/plans/roadmap.md`](docs/plans/roadmap.md) — Sequenced 10-phase engineering and product
+  roadmap across workspace crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming,
+  `Oklab`/3D shading, BLA deep-zoom perturbation, Forward-Mode AD formula compilation, and
+  co-located WebGPU acceleration.
+- [`docs/plans/style_roadmap.md`](docs/plans/style_roadmap.md) — Practical 5-guide style corpus
+  (`docs/style/`), domain mathematical and concurrency proofs (`docs/proofs/`), isolated Stratum
+  `S0` static verifiers (`tools/repo_lint/` + `tools/py_repo_lint/` + `repo_lint.toml`), polyglot
+  toolchain (`mise.toml` + `mise.lock` + `justfile` + `uv.lock`), and active milestone overhaul
+  plan.
+- [`docs/plans/backlog.md`](docs/plans/backlog.md) — Unscheduled feature ideas, UX explorations, and
+  agentic workflow concepts parked outside the active milestone sequence.

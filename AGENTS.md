@@ -96,8 +96,9 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   `git push` or open a PR unless explicitly asked in the current turn**.
 - **Adversarial review ([`review-loop`](.agents/skills/review-loop/SKILL.md)):** Run `review-loop`
   after `just check` on risky single-commit changes and end-of-branch holistic `origin/main...`
-  (`<= 2` rounds) on multi-commit branches; track plans in `ROADMAP.md`, `STYLE_ROADMAP.md`, and
-  `BACKLOG.md`; and keep `AGENTS.md` LF-only `< 15,000` bytes.
+  (`<= 2` rounds) on multi-commit branches; track plans in [`roadmap.md`](docs/plans/roadmap.md),
+  [`style_roadmap.md`](docs/plans/style_roadmap.md), and [`backlog.md`](docs/plans/backlog.md); and
+  keep `AGENTS.md` LF-only `< 15,000` bytes.
 
 ## 6. Six-Rung Comments & Language Counter-Priors
 

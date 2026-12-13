@@ -48,15 +48,14 @@ deterministically.
   `{"findings": []}`.
 - **Phased Roadmap & Live-Config Alignment:** `AGENTS.md` and `.agents/skills/*` track the
   **currently enforced** toolchain and language configs on disk, updating phase-by-phase as
-  scheduled migrations (`STYLE_ROADMAP.md` / `ROADMAP.md`) land. When reviewing roadmap or
-  style/proof specifications (`STYLE_ROADMAP.md`, `ROADMAP.md`, `docs/{style,proofs}/**`), evaluate
-  target laws and specimens on their architectural/mathematical soundness and internal
-  consistency—never flag planned designs (or untouched skills scheduled for later phases) for
-  diverging from active pre-migration bindings. When reviewing code or skill commits, key
-  syntax/tooling mechanics strictly to the live config on disk (never demanding premature
-  `#private`, `snake_case` renames, `*_test.*` extractions, or `just` invocations ahead of their
-  migration commit, and flagging any `S1` commit that bundles `S0` threshold or rule-severity
-  relaxations).
+  scheduled migrations (`docs/plans/style_roadmap.md` / `docs/plans/roadmap.md`) land. When
+  reviewing roadmap or style/proof specifications (`docs/{plans,style,proofs}/**`), evaluate target
+  laws and specimens on their architectural/mathematical soundness and internal consistency—never
+  flag planned designs (or untouched skills scheduled for later phases) for diverging from active
+  pre-migration bindings. When reviewing code or skill commits, key syntax/tooling mechanics
+  strictly to the live config on disk (never demanding premature `#private`, `snake_case` renames,
+  `*_test.*` extractions, or `just` invocations ahead of their migration commit, and flagging any
+  `S1` commit that bundles `S0` threshold or rule-severity relaxations).
 
 ## Lens [simplification-architecture] — Separation of Concerns, Deep Modules, & Stratum Isolation
 
@@ -187,12 +186,12 @@ deterministically.
    module doc headers on crate roots and non-obvious modules (never demanding filler headers on
    self-explanatory files, and keeping `[Symbol]` and `doc-ref:` references accurate when written),
    bulleted `// SAFETY:` proofs, and concise (`1–3` line) numerical/memory-ordering notes. Verify
-   `README.md`, `ROADMAP.md` (collapsing completed phases to 1 line, matching
+   `README.md`, `docs/plans/roadmap.md` (collapsing completed phases to 1 line, matching
    `[workspace.package].version` `0.N.0` to the active phase, and parking unscheduled ideas in
-   `BACKLOG.md`), `BACKLOG.md`, task-runner help, `AGENTS.md`, `.agents/skills/`, and branch commit
-   messages (`<= 72`-char imperative subjects and "why"-focused bodies free of ephemeral
-   phase/roadmap labels) stay accurate when controls, tabs, commands, or module paths change on
-   disk.
+   `docs/plans/backlog.md`), `docs/plans/backlog.md`, task-runner help, `AGENTS.md`,
+   `.agents/skills/`, and branch commit messages (`<= 72`-char imperative subjects and "why"-focused
+   bodies free of ephemeral phase/roadmap labels) stay accurate when controls, tabs, commands, or
+   module paths change on disk.
 5. **Determinism, hermetic `< 2.0 s` tests, & universal oracles:** Flag non-deterministic
    `HashMap`/`HashSet` iteration order reaching serialized JSON, codegen, diagnostics, or IDs
    (require `BTreeMap`/`BTreeSet` or sorted `Vec`), and separate `0-ULP` IEEE-754 algebraic /

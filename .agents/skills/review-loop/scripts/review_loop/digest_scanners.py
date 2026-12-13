@@ -60,8 +60,8 @@ ROOT_BUILD_FILES = frozenset(
 SOURCE_EXTENSIONS = (".rs", ".ts", ".py", ".css", ".html", ".wgsl")
 ORIGIN_MARKERS = (" (renamed from ", " (copied from ")
 ROADMAP_SPECS: tuple[tuple[str, int, str], ...] = (
-  ("STYLE_ROADMAP.md", 3, "Milestone "),
-  ("ROADMAP.md", 2, "Phase "),
+  ("docs/plans/style_roadmap.md", 3, "Milestone "),
+  ("docs/plans/roadmap.md", 2, "Phase "),
 )
 
 

@@ -1,7 +1,7 @@
 # Backlog & Exploratory Ideas
 
 Unscheduled feature ideas, exploratory enhancements, and agentic workflow concepts parked outside
-[ROADMAP.md](ROADMAP.md) so active milestone phases stay focused. Promote items into an active
+[`roadmap.md`](roadmap.md) so active milestone phases stay focused. Promote items into an active
 roadmap only when ready to schedule implementation.
 
 ---
@@ -49,6 +49,25 @@ roadmap only when ready to schedule implementation.
     monorepo template (or standalone framework repository) for complex sibling projects (such as
     board-game engine and game-template rewrites) requiring only a project-local declarative `.toml`
     manifest.
+- **Multi-agent host adapter (`Antigravity`, `Claude Code`, & multi-host CLI agents):**
+  - Decouple the four `S2` Antigravity host seams so the verification and alignment workflow runs
+    natively across Claude Code and CLI coding agents from a single `.agents/` source of truth:
+    1. **Workspace discovery shims:** Add a 1-line `@AGENTS.md` pointer in `CLAUDE.md` and a
+       declarative host-config bridge exposing `.agents/skills/*` to `.claude/` without duplicating
+       `SKILL.md` files.
+    2. **Dual-protocol `PreToolUse` hook boundary:** Extend `git_guard.py` and `ask_guard.py` to
+       auto-detect Antigravity (`"toolCall"` -> `{"decision", "reason"}`) vs. Claude Code
+       (`"tool_name"` / `"tool_input"` on `"Bash"` and `"AskUserQuestion"` ->
+       `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision", ...}}`) over
+       their shared `evaluate_command()` and `evaluate_questions()` cores.
+    3. **Host-neutral skill & shell guidance:** Scope Windows PowerShell 5.1 command-chaining notes
+       and Gemini `schedule` wakeup micro-steps strictly to their host environments while mapping
+       Claude Code's `AskUserQuestion` (same-turn prose + dialog), `Agent` (`Explore`), and POSIX
+       `bash` shells.
+    4. **CLI `review-loop` subagent driver:** Add a `python -m review_loop` CLI (`prepare` /
+       `finalize` plus optional parallel `claude -p --json-schema` or CLI `--output-schema` fan-out)
+       reusing Stage-0 `repo_lint digest`, Stage-1 rubric slicing, and Stage-2 arbitration outside
+       Antigravity's `run_workflow` sandbox.
 - **Zero-dependency `repo_lint lsp` server & internal VS Code `.vsix` diagnostics extension:**
   - Add a ~120-line `Content-Length` JSON-RPC 2.0 `stdio` `lsp` subcommand to `tools/repo_lint`
     (reusing `serde_json` + in-memory `syn` / `oxc_parser` / `pulldown-cmark` checks and optional

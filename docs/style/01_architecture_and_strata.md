@@ -7,7 +7,7 @@ boundaries, and structural reading order across Rust, TypeScript, and Python.
 > `docs/style/01..05_*.md` specify the target architecture enforced by `tools/repo_lint` and
 > `tools/py_repo_lint`. Pre-`SG-3` files migrating across Milestones `SG-3a` and `SG-3b` are tracked
 > in `repo_lint_baseline.json` (see [`AGENTS.md`](../../AGENTS.md) and
-> [`STYLE_ROADMAP.md`](../../STYLE_ROADMAP.md) for transitional rules).
+> [`style_roadmap.md`](../plans/style_roadmap.md) for transitional rules).
 
 ## 1. Verification Stratification (`S0 -> S1 -> S2 -> Architect`)
 

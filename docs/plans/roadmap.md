@@ -7,7 +7,7 @@ minimal rework. Each active `Phase N` corresponds to the `0.N.x` release series 
 stamping `v0.N.0`, `v0.N.1`, … sequentially). Every phase upholds the repository's core principles:
 mechanical sympathy on hot paths, zero unnecessary dependencies, strict unidirectional layering, and
 always-on deterministic verification. Unscheduled feature ideas, exploratory roadmaps, and workflow
-concepts live in [BACKLOG.md](BACKLOG.md).
+concepts live in [`backlog.md`](backlog.md).
 
 ---
 
@@ -71,7 +71,7 @@ unidirectional UI state, and two-tier verification.
 ### Phase 2b — Style Overhaul, Composite `tsc -b` UI Packages, & `AppStateSnapshot`
 
 - [ ] **Style guide, domain proofs, `S0` `repo_lint`, & codebase overhaul
-      ([`STYLE_ROADMAP.md`](STYLE_ROADMAP.md)):**
+      ([`style_roadmap.md`](style_roadmap.md)):**
   - **Toolchains & formatting (`SG-1`, `SG-2a`):** Exact `X.Y.Z`-pinned `rust-toolchain.toml`
     (`wasm32-unknown-unknown`) + 4-OS prebuilt `mise.toml`/`mise.lock` + `.gitattributes` binary and
     `linguist-generated` rules + fast `cmd.exe` binary-only `justfile` (`just >= 1.57.0`,
@@ -100,9 +100,9 @@ unidirectional UI state, and two-tier verification.
     `fractals/{model,simd/lanes}`, `must_use_candidate` + `let_underscore_*` hardening,
     `proptest >= 1.9` / `fast-check` / `Hypothesis` stateful trace & parser-totality suites,
     diff-scoped `just check-mutants`, and deleting `repo_lint_baseline.json` + standalone
-    `STYLE_ROADMAP.md` ahead of composite UI package splitting (deferring the 5 `mount*Settings`
-    container-parameter refactors, closure-state replacement, and `core-{protocol,dom,worker}`
-    package moves to the next Phase 2b milestone).
+    `docs/plans/style_roadmap.md` ahead of composite UI package splitting (deferring the 5
+    `mount*Settings` container-parameter refactors, closure-state replacement, and
+    `core-{protocol,dom,worker}` package moves to the next Phase 2b milestone).
 - [ ] **Composite `tsc -b` multilayer UI & unidirectional `AppStateSnapshot` reconciliation:**
   - Route `"composite": true` and `"emitDeclarationOnly": true` `.d.ts` and `.tsbuildinfo` outputs
     cleanly to `target/` (resolving `TS6310` and `TS5096` under `allowImportingTsExtensions`),

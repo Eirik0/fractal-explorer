@@ -430,7 +430,7 @@ def _render_digest_markdown(parts: _DigestParts) -> str:
     gov_lines = [f"- `{k}`: `{v:+d}`" for k, v in parts.governance.items()]
     sections.append("### Non-Blocking Governance & Attribute Delta\n" + "\n".join(gov_lines))
   if parts.roadmap:
-    sections.append(f"### Active & Next `ROADMAP.md` Trajectory Horizon\n{parts.roadmap}")
+    sections.append(f"### Active & Next Roadmap Trajectory Horizon\n{parts.roadmap}")
   return "\n\n".join(sections)
 
 

@@ -46,12 +46,12 @@ small, `just check`-green commits synced cleanly against upstream `origin/main`.
   uncommitted edits, or if `git fetch` / `--ff-only` fails, stop and ask the user first.
 
 - **Version & push boundaries:** Root `Cargo.toml` `[workspace.package].version` tracks the active
-  `ROADMAP.md` phase (`"0.N.0"`): bump it to `"0.N.0"` (refreshing `Cargo.lock`) on the **first PR
-  of `Phase N`**, and leave it unchanged across subsequent PRs within that phase so CI stamps
-  `v0.N.0`, `v0.N.1`, `v0.N.2`, … sequentially (never bump `PATCH` manually or add `"version"` to
-  npm `package.json` files). **Never run `git push` or open a PR unless explicitly asked in the
-  current turn**—prior pushes, upstream tracking, or an already-open PR never grant standing
-  permission to push subsequent commits.
+  `docs/plans/roadmap.md` phase (`"0.N.0"`): bump it to `"0.N.0"` (refreshing `Cargo.lock`) on the
+  **first PR of `Phase N`**, and leave it unchanged across subsequent PRs within that phase so CI
+  stamps `v0.N.0`, `v0.N.1`, `v0.N.2`, … sequentially (never bump `PATCH` manually or add
+  `"version"` to npm `package.json` files). **Never run `git push` or open a PR unless explicitly
+  asked in the current turn**—prior pushes, upstream tracking, or an already-open PR never grant
+  standing permission to push subsequent commits.
 
 ## 2. Decompose Multi-Step Work Along Valid Atomic Seams
 
@@ -83,9 +83,9 @@ editing code on multi-commit or cross-boundary work, verify these five checks:
 2. **Pure move / rename Commit 1:** Isolate `>= 5` file moves or renames into a dedicated
    `0`-behavior-delta Commit 1 (`just check`-green) before mutating moved modules.
 3. **Two-phase roadmap & workflow check:** Read both the active `Phase N` and the next `Phase N+1`
-   of `ROADMAP.md` (plus active milestones in `STYLE_ROADMAP.md` while present, keeping
-   runtime-agnostic orchestration out of host crates needed by `Phase N+1`) and inspect all
-   `.github/workflows/*.yaml` triggers when modifying CI or release pipelines.
+   of `docs/plans/roadmap.md` (plus active milestones in `docs/plans/style_roadmap.md` while
+   present, keeping runtime-agnostic orchestration out of host crates needed by `Phase N+1`) and
+   inspect all `.github/workflows/*.yaml` triggers when modifying CI or release pipelines.
 4. **Preview external CLI generators:** Inspect or dry-run external generators
    (`gh release create --generate-notes`, templates, bundlers) before layering custom wrappers
    around them.

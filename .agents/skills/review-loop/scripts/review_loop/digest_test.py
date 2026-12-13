@@ -9,13 +9,15 @@ from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_
 
 
 def _seed_digest_repo(repo: Path) -> None:
-  (repo / "ROADMAP.md").write_text(
+  plans_dir = repo / "docs" / "plans"
+  plans_dir.mkdir(parents=True)
+  (plans_dir / "roadmap.md").write_text(
     "# Roadmap\n\n## Phase 2 — Workspace Split\n### Phase 2a — Done\n"
     "- [x] Done item\n  indented detail\n\n"
     "### Phase 2b — Active\n- [ ] Split UI\n\n## Phase 3 — Wasm PWA\n- [ ] Ship Wasm\n",
     encoding="utf-8",
   )
-  (repo / "STYLE_ROADMAP.md").write_text(
+  (plans_dir / "style_roadmap.md").write_text(
     "# Style Roadmap\n\n### Milestone SG-1 — Done\n- [x] Toolchains\n\n"
     "### Milestone SG-2 — Repo Lint\n- [x] SG-2a 100-col\n"
     "  - Expanded TOML inline tables\n- [ ] SG-2b docs and repo-lint\n",
