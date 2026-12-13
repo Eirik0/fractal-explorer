@@ -1,4 +1,4 @@
-import { getMemberKey, unwrapChain } from "./ast_queries.ts";
+import { getMemberKey, isPrimitiveLiteralInitializer, unwrapChain } from "./ast_queries.ts";
 import {
   type AstNode,
   type CallExpressionNode,
@@ -9,6 +9,7 @@ import {
   type OxlintRule,
   type PropertyPatternNode,
   type RuleContext,
+  type VariableDeclarationNode,
   type VariableDeclaratorNode,
 } from "./ast_types.ts";
 
@@ -123,8 +124,21 @@ function checkMember(context: ManglingContext, mode: ManglingMode, node: AstNode
   }
 }
 
+function isExportedPrimitiveConst(node: AstNode): boolean {
+  if (node.type !== "VariableDeclaration" || node.parent?.type !== "ExportNamedDeclaration") {
+    return false;
+  }
+  const decl = node as VariableDeclarationNode & {
+    readonly declarations?: readonly VariableDeclaratorNode[];
+  };
+  if (decl.kind !== "const" || !decl.declarations || decl.declarations.length === 0) {
+    return false;
+  }
+  return decl.declarations.every(item => isPrimitiveLiteralInitializer(item.init));
+}
+
 function rejectRuntimeInApi(context: ManglingContext, mode: ManglingMode, node: AstNode): void {
-  if (mode !== "forbid") return;
+  if (mode !== "forbid" || isExportedPrimitiveConst(node)) return;
   context.report({
     node,
     message:

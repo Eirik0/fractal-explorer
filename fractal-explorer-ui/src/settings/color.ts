@@ -1,6 +1,11 @@
-import { type ColorStep, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
-import * as Message from "../message_types.ts";
+import {
+  CLIENT_COLOR_SETTINGS,
+  type ColorStep,
+  MAX_COLOR_STEPS,
+  MAX_PALETTE_STOPS,
+} from "../protocol_api.ts";
+import { postClientMessage } from "../worker/worker_transport.ts";
 import {
   createButton,
   createColorSettingRow,
@@ -10,8 +15,6 @@ import {
 } from "./ui_utils.ts";
 
 const MIN_COLOR_STEPS = 1;
-const MAX_COLOR_STEPS = 4_096;
-const MAX_PALETTE_STOPS = 256;
 const MIN_RANDOM_STEPS = 8;
 const MAX_RANDOM_STEPS = 64;
 
@@ -252,12 +255,10 @@ class ColorSettings {
   }
 
   private sendColorSettings_(): void {
-    const message: WorkerMessage = {
-      type: Message.COLOR_SETTINGS,
+    postClientMessage(this.worker_, {
+      type: CLIENT_COLOR_SETTINGS,
       palette: this.stops_.map(stop => stop.toColorStep_()),
-    };
-
-    this.worker_.postMessage(message);
+    });
   }
 }
 

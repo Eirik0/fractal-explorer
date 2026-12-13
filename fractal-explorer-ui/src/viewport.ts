@@ -1,27 +1,21 @@
-import { type WorkerMessage } from "./api.ts";
-import * as Message from "./message_types.ts";
-
-const MAX_FRACTAL_DIMENSION = 16_384;
-const MAX_FRACTAL_PIXELS = 33_554_432;
+import { CLIENT_RESIZE, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from "./protocol_api.ts";
+import { WORKER_OVERLAY_RESIZE, type WorkerMessage } from "./worker/worker_api.ts";
+import { postClientMessage } from "./worker/worker_transport.ts";
 
 function clampFractalDimensions(rawWidth: number, rawHeight: number): [number, number] {
   if (
-    rawWidth <= MAX_FRACTAL_DIMENSION
-    && rawHeight <= MAX_FRACTAL_DIMENSION
-    && rawWidth * rawHeight <= MAX_FRACTAL_PIXELS
+    rawWidth <= MAX_IMAGE_DIMENSION
+    && rawHeight <= MAX_IMAGE_DIMENSION
+    && rawWidth * rawHeight <= MAX_IMAGE_PIXELS
   ) {
     return [rawWidth, rawHeight];
   }
-  const dimFactor = Math.min(
-    1,
-    MAX_FRACTAL_DIMENSION / rawWidth,
-    MAX_FRACTAL_DIMENSION / rawHeight,
-  );
-  const areaFactor = Math.min(1, Math.sqrt(MAX_FRACTAL_PIXELS / (rawWidth * rawHeight)));
+  const dimFactor = Math.min(1, MAX_IMAGE_DIMENSION / rawWidth, MAX_IMAGE_DIMENSION / rawHeight);
+  const areaFactor = Math.min(1, Math.sqrt(MAX_IMAGE_PIXELS / (rawWidth * rawHeight)));
   const factor = Math.min(dimFactor, areaFactor);
   return [
-    Math.max(1, Math.min(MAX_FRACTAL_DIMENSION, Math.floor(rawWidth * factor))),
-    Math.max(1, Math.min(MAX_FRACTAL_DIMENSION, Math.floor(rawHeight * factor))),
+    Math.max(1, Math.min(MAX_IMAGE_DIMENSION, Math.floor(rawWidth * factor))),
+    Math.max(1, Math.min(MAX_IMAGE_DIMENSION, Math.floor(rawHeight * factor))),
   ];
 }
 
@@ -113,7 +107,7 @@ export class Viewport {
       this.lastOverlayHeight_ = overlayHeight;
       this.lastPixelRatio_ = pixelRatio;
       const overlayMessage: WorkerMessage = {
-        type: Message.OVERLAY_RESIZE,
+        type: WORKER_OVERLAY_RESIZE,
         width: overlayWidth,
         height: overlayHeight,
         pixelRatio,
@@ -124,12 +118,11 @@ export class Viewport {
     if (width !== this.lastWidth_ || height !== this.lastHeight_) {
       this.lastWidth_ = width;
       this.lastHeight_ = height;
-      const resizeMessage: WorkerMessage = {
-        type: Message.RESIZE,
+      postClientMessage(this.worker_, {
+        type: CLIENT_RESIZE,
         width,
         height,
-      };
-      this.worker_.postMessage(resizeMessage);
+      });
     }
   };
 

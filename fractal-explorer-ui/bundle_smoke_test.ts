@@ -2,10 +2,22 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { type IndicatorSettings, type ServerInit, type WorkerMessage } from "./src/api.ts";
-import * as Fractal from "./src/fractal_types.ts";
-import * as Message from "./src/message_types.ts";
-import * as Strategy from "./src/strategy_types.ts";
+import {
+  CLIENT_RESET_VIEW,
+  CLIENT_RESIZE,
+  FRACTAL_MANDELBROT,
+  RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
+  SERVER_INIT,
+  type ServerInit,
+} from "./src/protocol_api.ts";
+import {
+  WORKER_CLIENT_MESSAGE,
+  WORKER_INDICATOR_SETTINGS,
+  WORKER_INIT,
+  WORKER_OVERLAY_RESIZE,
+  type WorkerIndicatorSettings,
+  type WorkerMessage,
+} from "./src/worker/worker_api.ts";
 
 const DIST_DIR_URL = new URL("../target/ui-dist/", import.meta.url);
 const ASSETS_DIR_URL = new URL("../target/ui-dist/assets/", import.meta.url);
@@ -260,11 +272,11 @@ function findBuiltAssetUrl(prefix: string, extension: string): URL {
 
 function createSampleServerInit(): ServerInit {
   return {
-    type: Message.SERVER_INIT,
+    type: SERVER_INIT,
     threads: { maxThreads: 8, threadCount: 4 },
-    fractal: { fractal: Fractal.MANDELBROT },
+    fractal: { fractal: FRACTAL_MANDELBROT },
     maxIterations: 25_000,
-    strategy: Strategy.FLOOD_FILL_BREADTH_FIRST,
+    strategy: RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
     passMask: 511,
     palette: [{ r: 0, g: 7, b: 100, steps: 32 }],
   };
@@ -403,7 +415,7 @@ void describe("Terser production bundle smoke tests", () => {
         const overlayCanvas = new FakeOffscreenCanvas(1, 1);
         dispatchWorker({
           data: {
-            type: Message.INIT,
+            type: WORKER_INIT,
             fractalCanvas,
             overlayCanvas,
             pixelRatio: 1,
@@ -421,7 +433,7 @@ void describe("Terser production bundle smoke tests", () => {
         assert.deepEqual(postedToMain, [sampleInit]);
 
         for (const payload of goldenRaw) {
-          dispatchWorker({ data: payload });
+          dispatchWorker({ data: { type: WORKER_CLIENT_MESSAGE, payload } });
         }
         assert.deepEqual(
           socket.sentPayloads.map(raw => JSON.parse(raw) as unknown),
@@ -429,11 +441,22 @@ void describe("Terser production bundle smoke tests", () => {
         );
 
         dispatchWorker({
-          data: { type: Message.RESIZE, width: 1, height: 1 },
+          data: {
+            type: WORKER_CLIENT_MESSAGE,
+            payload: { type: CLIENT_RESIZE, width: 1, height: 1 },
+          },
         });
         dispatchWorker({
           data: {
-            type: Message.INDICATOR_SETTINGS,
+            type: WORKER_OVERLAY_RESIZE,
+            width: 1,
+            height: 1,
+            pixelRatio: 1,
+          },
+        });
+        dispatchWorker({
+          data: {
+            type: WORKER_INDICATOR_SETTINGS,
             renderIndicator: true,
             splitIndicator: false,
             completionIndicator: true,
@@ -504,7 +527,7 @@ void describe("Terser production bundle smoke tests", () => {
         const worker = workers[0];
         assert.ok(worker);
         assert.equal(worker.postedMessages.length, 1);
-        assert.equal(worker.postedMessages[0]?.type, Message.INIT);
+        assert.equal(worker.postedMessages[0]?.type, WORKER_INIT);
 
         const sampleInit = createSampleServerInit();
         worker.emitMessage(sampleInit);
@@ -531,7 +554,7 @@ void describe("Terser production bundle smoke tests", () => {
         firstCheckbox.dispatch("change");
 
         const indicatorMessage = worker.postedMessages.find(
-          (msg): msg is IndicatorSettings => msg.type === Message.INDICATOR_SETTINGS,
+          (msg): msg is WorkerIndicatorSettings => msg.type === WORKER_INDICATOR_SETTINGS,
         );
         assert.ok(indicatorMessage);
         assert.equal(typeof indicatorMessage.renderIndicator, "boolean");
@@ -542,7 +565,10 @@ void describe("Terser production bundle smoke tests", () => {
         assert.equal(indicatorMessage.completionIndicator, true);
 
         resetButton.dispatch("click");
-        assert.deepEqual(worker.postedMessages.at(-1), { type: Message.RESET_VIEW });
+        assert.deepEqual(worker.postedMessages.at(-1), {
+          type: WORKER_CLIENT_MESSAGE,
+          payload: { type: CLIENT_RESET_VIEW },
+        });
       },
     );
   });

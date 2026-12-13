@@ -45,6 +45,7 @@ testOxlintRule("project/mangling-underscore", manglingUnderscoreRule, {
       name: "allows readonly unmangled type contracts in forbid mode (*api.ts)",
       options: ["forbid"],
       code: `
+        export const WIRE_VERSION = 1;
         export interface RenderSettings {
           readonly type: string;
           readonly maxIterations: number;
@@ -93,7 +94,7 @@ testOxlintRule("project/mangling-underscore", manglingUnderscoreRule, {
           mutableCount: number;
           readonly ["badKey_"]: string;
         }
-        export const WIRE_VERSION = 1;
+        export const WIRE_RUNTIME = new Map();
         export class WireHelper {}
         export function buildWire(): void {}
       `,

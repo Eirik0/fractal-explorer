@@ -1,8 +1,14 @@
-import { type ClientMessage, type ServerMessage, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
-import * as Message from "../message_types.ts";
+import { CLIENT_RESIZE, type ClientMessage } from "../protocol_api.ts";
 import { decodeFrame } from "./frame_decoder.ts";
 import { OverlayRenderer } from "./overlay_renderer.ts";
+import {
+  WORKER_CLIENT_MESSAGE,
+  WORKER_INDICATOR_SETTINGS,
+  WORKER_INIT,
+  WORKER_OVERLAY_RESIZE,
+} from "./worker_api.ts";
+import { parseServerMessage, readWorkerMessage } from "./worker_transport.ts";
 
 interface ClientState {
   readonly webSocket_: WebSocket;
@@ -18,21 +24,21 @@ class FractalClient {
   private frameRequested_ = false;
   private fractalDirty_ = false;
 
-  public readonly handleWorkerMessage_ = (event: MessageEvent): void => {
-    const message = event.data as WorkerMessage;
+  public readonly handleWorkerMessage_ = (event: MessageEvent<unknown>): void => {
+    const message = readWorkerMessage(event);
     switch (message.type) {
-      case Message.INIT: {
+      case WORKER_INIT: {
         this.init_(message.fractalCanvas, message.overlayCanvas, message.pixelRatio);
         break;
       }
-      case Message.OVERLAY_RESIZE: {
+      case WORKER_OVERLAY_RESIZE: {
         assert(this.state_, "OVERLAY_RESIZE called before initialization");
         if (this.state_.overlay_.resize_(message.width, message.height, message.pixelRatio)) {
           this.scheduleFrame_();
         }
         break;
       }
-      case Message.INDICATOR_SETTINGS: {
+      case WORKER_INDICATOR_SETTINGS: {
         assert(this.state_, "INDICATOR_SETTINGS called before initialization");
         this.state_.overlay_.setIndicators_(
           message.renderIndicator,
@@ -42,28 +48,20 @@ class FractalClient {
         this.scheduleFrame_();
         break;
       }
-      case Message.RESIZE: {
-        this.updateFractalSize_(message.width, message.height);
-        this.sendClientMessage_(message);
-        break;
-      }
-      case Message.PAN:
-      case Message.ZOOM:
-      case Message.FRACTAL_SETTINGS:
-      case Message.RENDER_SETTINGS:
-      case Message.COLOR_SETTINGS:
-      case Message.THREAD_SETTINGS:
-      case Message.RESET_VIEW: {
-        this.sendClientMessage_(message);
+      case WORKER_CLIENT_MESSAGE: {
+        const { payload } = message;
+        if (payload.type === CLIENT_RESIZE) {
+          this.updateFractalSize_(payload.width, payload.height);
+        }
+        this.sendClientMessage_(payload);
         break;
       }
     }
   };
 
-  private readonly handleSocketMessage_ = (event: MessageEvent): void => {
+  private readonly handleSocketMessage_ = (event: MessageEvent<unknown>): void => {
     if (typeof event.data === "string") {
-      const message = JSON.parse(event.data) as ServerMessage;
-      globalThis.postMessage(message);
+      globalThis.postMessage(parseServerMessage(event.data));
       return;
     }
     assert(this.state_, "handleSocketMessage_ called before initialization");

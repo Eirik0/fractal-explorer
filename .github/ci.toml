@@ -550,6 +550,7 @@ filter_globs = [
 ]
 paths = [
   "crates/fractal_state/src/client-messages.golden.json",
+  "crates/fractal_state/src/server-messages.golden.json",
   ".gitattributes",
   "tsconfig.base.json",
   "@node",

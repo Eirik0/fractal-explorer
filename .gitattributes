@@ -16,3 +16,5 @@
 
 # Collapse generated files in pull request diffs
 .github/workflows/ci.yaml linguist-generated=true
+fractal-explorer-ui/src/protocol_api.ts linguist-generated=true
+fractal-explorer-ui/src/worker/frame_api.ts linguist-generated=true

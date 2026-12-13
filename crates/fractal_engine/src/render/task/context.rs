@@ -163,6 +163,7 @@ impl Drop for TaskContext<'_> {
 
 #[cfg(test)]
 mod tests {
+  use std::num::NonZeroU32;
   use std::sync::Arc;
 
   use fractal_core::{Point, Rect, SafeImage, Size};
@@ -188,7 +189,7 @@ mod tests {
     assert!(counter.record(&control, None, 1, u64::from(SAMPLES_FLUSH_STRIDE)));
     assert_eq!(control.samples_remaining(), after_stride - u64::from(SAMPLES_FLUSH_STRIDE));
 
-    let config = RenderConfig::new(1);
+    let config = RenderConfig::new(NonZeroU32::MIN);
     let size = Size::new(1, 1);
     let image = Arc::new(SafeImage::new(size));
     let view = image.as_view();

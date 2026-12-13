@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use fractal_core::Palette;
@@ -26,14 +27,14 @@ pub struct RenderConfig {
   pub strategy: RenderStrategy,
   pub passes: PassMask,
   pub palette: Arc<Palette>,
-  max_threads: usize,
-  thread_count: usize,
+  max_threads: NonZeroU32,
+  thread_count: NonZeroU32,
 }
 
 impl RenderConfig {
-  pub fn new(max_threads: usize) -> Self {
-    let max_threads = max_threads.max(1);
-    let thread_count = (max_threads * 3 / 4).max(1);
+  pub fn new(max_threads: NonZeroU32) -> Self {
+    let default_threads = (max_threads.get() * 3 / 4).max(1);
+    let thread_count = NonZeroU32::new(default_threads).expect("clamped default threads >= 1");
     Self {
       fractal: Fractal::Mandelbrot,
       max_iterations: DEFAULT_MAX_ITERATIONS,
@@ -45,16 +46,15 @@ impl RenderConfig {
     }
   }
 
-  pub const fn max_threads(&self) -> usize {
+  pub const fn max_threads(&self) -> NonZeroU32 {
     self.max_threads
   }
 
-  pub const fn thread_count(&self) -> usize {
+  pub const fn thread_count(&self) -> NonZeroU32 {
     self.thread_count
   }
 
-  pub fn set_thread_count(&mut self, thread_count: usize) {
-    assert!(thread_count >= 1, "thread count must be at least 1");
+  pub fn set_thread_count(&mut self, thread_count: NonZeroU32) {
     self.thread_count = thread_count.min(self.max_threads);
   }
 }
@@ -63,19 +63,19 @@ impl RenderConfig {
 mod tests {
   use super::*;
 
+  fn nz(value: u32) -> NonZeroU32 {
+    NonZeroU32::new(value).expect("non-zero thread count")
+  }
+
   #[test]
-  fn test_render_config_defaults_and_zero_max_threads_clamp() {
-    let zero_config = RenderConfig::new(0);
-    assert_eq!(zero_config.max_threads(), 1);
-    assert_eq!(zero_config.thread_count(), 1);
+  fn test_render_config_defaults_from_nonzero_max_threads() {
+    let single_config = RenderConfig::new(nz(1));
+    assert_eq!(single_config.max_threads(), nz(1));
+    assert_eq!(single_config.thread_count(), nz(1));
 
-    let single_config = RenderConfig::new(1);
-    assert_eq!(single_config.max_threads(), 1);
-    assert_eq!(single_config.thread_count(), 1);
-
-    let eight_config = RenderConfig::new(8);
-    assert_eq!(eight_config.max_threads(), 8);
-    assert_eq!(eight_config.thread_count(), 6);
+    let eight_config = RenderConfig::new(nz(8));
+    assert_eq!(eight_config.max_threads(), nz(8));
+    assert_eq!(eight_config.thread_count(), nz(6));
     assert_eq!(eight_config.max_iterations, DEFAULT_MAX_ITERATIONS);
     assert_eq!(eight_config.strategy, RenderStrategy::FloodFillBreadthFirst);
     assert_eq!(eight_config.passes, PassMask::DEFAULT);
@@ -85,11 +85,11 @@ mod tests {
 
   #[test]
   fn test_render_config_set_thread_count_clamps_to_max_threads() {
-    let mut config = RenderConfig::new(8);
-    config.set_thread_count(4);
-    assert_eq!(config.thread_count(), 4);
+    let mut config = RenderConfig::new(nz(8));
+    config.set_thread_count(nz(4));
+    assert_eq!(config.thread_count(), nz(4));
 
-    config.set_thread_count(64);
-    assert_eq!(config.thread_count(), 8);
+    config.set_thread_count(nz(64));
+    assert_eq!(config.thread_count(), nz(8));
   }
 }

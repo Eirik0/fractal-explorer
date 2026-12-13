@@ -1,10 +1,10 @@
-import { type ServerMessage, type WorkerMessage } from "./api.ts";
 import { assert } from "./assert.ts";
 import { initializeKeyboardController } from "./keyboard_controller.ts";
-import * as Message from "./message_types.ts";
 import { initializeMouseController } from "./mouse_controller.ts";
 import { initializeSettingsController } from "./settings/controller.ts";
 import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "./viewport.ts";
+import { WORKER_INIT, type WorkerMessage } from "./worker/worker_api.ts";
+import { readServerMessage } from "./worker/worker_transport.ts";
 
 const fractalCanvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
 const overlayCanvas = document.querySelector<HTMLCanvasElement>("#overlay-canvas");
@@ -24,8 +24,8 @@ const worker = new Worker(new URL("worker/client.ts", import.meta.url), { type: 
 
 worker.addEventListener(
   "message",
-  (event: MessageEvent) => {
-    const message = event.data as ServerMessage;
+  (event: MessageEvent<unknown>) => {
+    const message = readServerMessage(event);
     const viewport = new Viewport(worker);
     initializeMouseController(worker, fractalCanvas, viewport);
     initializeKeyboardController(worker);
@@ -35,7 +35,7 @@ worker.addEventListener(
 );
 
 const initMessage: WorkerMessage = {
-  type: Message.INIT,
+  type: WORKER_INIT,
   fractalCanvas: offscreenFractal,
   overlayCanvas: offscreenOverlay,
   pixelRatio: initialPixelRatio,

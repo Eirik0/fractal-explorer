@@ -1,6 +1,5 @@
-import { type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
-import * as Message from "../message_types.ts";
+import { WORKER_INDICATOR_SETTINGS, type WorkerMessage } from "../worker/worker_api.ts";
 import { createCheckboxSettingRow } from "./ui_utils.ts";
 
 export function mountOverlaySettings(worker: Worker): void {
@@ -13,7 +12,7 @@ export function mountOverlaySettings(worker: Worker): void {
 
   const sendIndicatorSettings = (): void => {
     const message: WorkerMessage = {
-      type: Message.INDICATOR_SETTINGS,
+      type: WORKER_INDICATOR_SETTINGS,
       renderIndicator,
       splitIndicator,
       completionIndicator,

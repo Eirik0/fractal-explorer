@@ -1,9 +1,6 @@
 import { assert } from "../assert.ts";
+import { COMPLETED_WORDS, CURSOR_WORDS, FRAME_HEADER_WORDS, SPLIT_WORDS } from "./frame_api.ts";
 
-const FRAME_HEADER_WORDS = 6;
-export const CURSOR_WORDS = 2;
-export const SPLIT_WORDS = 4;
-export const COMPLETED_WORDS = 4;
 export const EMPTY_WORDS = new Uint32Array(0);
 
 export interface FrameTelemetry {

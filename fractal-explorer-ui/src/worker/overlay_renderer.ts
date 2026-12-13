@@ -1,11 +1,6 @@
 import { assert } from "../assert.ts";
-import {
-  COMPLETED_WORDS,
-  CURSOR_WORDS,
-  EMPTY_WORDS,
-  type FrameTelemetry,
-  SPLIT_WORDS,
-} from "./frame_decoder.ts";
+import { COMPLETED_WORDS, CURSOR_WORDS, SPLIT_WORDS } from "./frame_api.ts";
+import { EMPTY_WORDS, type FrameTelemetry } from "./frame_decoder.ts";
 
 const FADE_DURATION_MS = 550;
 const FULL_CIRCLE_RADIANS = Math.PI * 2;

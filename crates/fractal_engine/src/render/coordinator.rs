@@ -68,7 +68,7 @@ pub struct RenderCoordinator {
 
 impl RenderCoordinator {
   pub fn new(config: RenderConfig) -> Self {
-    let max_threads = config.max_threads();
+    let max_threads = usize::try_from(config.max_threads().get()).expect("u32 fits in usize");
     let available_workers = (0..max_threads).collect();
     let active_tasks = (0..max_threads).map(|_| None).collect::<Vec<_>>().into_boxed_slice();
     Self { config, viewport: None, has_valid_render: false, available_workers, active_tasks }
@@ -184,10 +184,9 @@ impl RenderCoordinator {
 
         let (split_line, remaining_bounds) = match split.right_work {
           Some(right_work) => {
-            assert!(
-              self.active_count() < self.config.thread_count(),
-              "split exceeded configured thread_count"
-            );
+            let target_threads =
+              usize::try_from(self.config.thread_count().get()).expect("u32 fits in usize");
+            assert!(self.active_count() < target_threads, "split exceeded configured thread_count");
             let right_bounds = right_work.image().bounds();
             let (split_seam, combined_bounds) =
               SplitLine::between_and_union(left_bounds, right_bounds);
@@ -232,7 +231,9 @@ impl RenderCoordinator {
     let mut splits_in_flight =
       self.active_tasks.iter().flatten().filter(|task| task.control.is_splitting()).count();
 
-    while self.active_count() + splits_in_flight < self.config.thread_count() {
+    let target_threads =
+      usize::try_from(self.config.thread_count().get()).expect("u32 fits in usize");
+    while self.active_count() + splits_in_flight < target_threads {
       let Some(slowest_task) = self
         .active_tasks
         .iter()
@@ -342,13 +343,18 @@ impl RenderCoordinator {
 #[cfg(test)]
 mod tests {
   use std::collections::VecDeque;
+  use std::num::NonZeroU32;
 
   use super::*;
   use crate::render::task::SplitWork;
 
-  fn test_coordinator(max_threads: usize, thread_count: usize) -> RenderCoordinator {
-    let mut config = RenderConfig::new(max_threads);
-    config.set_thread_count(thread_count);
+  fn nz(value: u32) -> NonZeroU32 {
+    NonZeroU32::new(value).expect("non-zero thread count")
+  }
+
+  fn test_coordinator(max_threads: u32, thread_count: u32) -> RenderCoordinator {
+    let mut config = RenderConfig::new(nz(max_threads));
+    config.set_thread_count(nz(thread_count));
     let mut coordinator = RenderCoordinator::new(config);
     coordinator.viewport = Some(ViewportState::new_with_image(Size::new(16, 16)));
     coordinator
@@ -505,7 +511,7 @@ mod tests {
 
   #[test]
   fn test_cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
-    let mut base_config = RenderConfig::new(2);
+    let mut base_config = RenderConfig::new(nz(2));
     let mut coordinator = RenderCoordinator::new(base_config.clone());
     let mut frame_state = FrameState::new();
     let pre_pan_size = Size::new(20, 12);

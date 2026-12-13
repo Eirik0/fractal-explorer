@@ -194,7 +194,7 @@
       }
     },
     {
-      "files": ["fractal-explorer-ui/**/api.ts", "fractal-explorer-ui/**/*.api.ts"],
+      "files": ["fractal-explorer-ui/**/*_api.ts"],
       "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "rules": {
         "project/mangling-underscore": ["error", "forbid"]

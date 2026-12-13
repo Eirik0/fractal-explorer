@@ -132,11 +132,16 @@ impl RenderTask {
 mod tests {
   use std::cell::Cell;
   use std::collections::VecDeque;
+  use std::num::NonZeroU32;
 
   use fractal_core::{ColorStep, Palette, Rect, Rgb, SafeImage, Size};
 
   use super::*;
   use crate::fractals::{Fractal, Julia};
+
+  fn nz(value: u32) -> NonZeroU32 {
+    NonZeroU32::new(value).expect("non-zero")
+  }
 
   fn render_complete_with_strategy(
     size: Size<u32>,
@@ -192,7 +197,7 @@ mod tests {
 
   #[test]
   fn test_flood_fill_and_mariani_silver_match_scanline_across_fractals_and_black_palette() {
-    let mut config = RenderConfig::new(1);
+    let mut config = RenderConfig::new(NonZeroU32::MIN);
     config.max_iterations = 64;
     config.palette = Arc::new(Palette::new(&[
       ColorStep { color: Rgb::BLACK, steps: 4 },
@@ -230,7 +235,7 @@ mod tests {
 
   #[test]
   fn test_flood_fill_mid_pass_splits_preserve_exact_pixels() {
-    let mut config = RenderConfig::new(4);
+    let mut config = RenderConfig::new(nz(4));
     config.max_iterations = 48;
     let size = Size::new(20, 14);
     let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
@@ -269,7 +274,7 @@ mod tests {
 
   #[test]
   fn test_mariani_silver_mid_pass_splits_and_final_pass_crop_preserve_exact_pixels() {
-    let mut config = RenderConfig::new(4);
+    let mut config = RenderConfig::new(nz(4));
     config.max_iterations = 48;
     let size = Size::new(20, 14);
     let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
@@ -313,7 +318,7 @@ mod tests {
       (Size::new(12, 10), PassMask::new((1 << 2) | (1 << 6))),
     ] {
       let cartesian_space = CartesianSpace::new(size, bounds);
-      let mut config = RenderConfig::new(4);
+      let mut config = RenderConfig::new(nz(4));
       config.max_iterations = 32;
       config.passes = passes;
       let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
@@ -334,7 +339,7 @@ mod tests {
       }
     }
 
-    let mut ultra_config = RenderConfig::new(1);
+    let mut ultra_config = RenderConfig::new(NonZeroU32::MIN);
     ultra_config.max_iterations = 16;
     ultra_config.passes = PassMask::new(1 << 11);
     let ultra_pixels = render_complete_with_strategy(
@@ -351,7 +356,7 @@ mod tests {
   fn test_cooperative_yield_resumes_all_strategies_to_exact_pixels() {
     let size = Size::new(20, 14);
     let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
-    let mut config = RenderConfig::new(1);
+    let mut config = RenderConfig::new(NonZeroU32::MIN);
     config.max_iterations = 48;
     config.passes = PassMask::new((1 << 4) | (1 << 5) | (1 << 6));
     let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
@@ -408,7 +413,7 @@ mod tests {
     // cycling.
     let size = Size::new(6, 4);
     let bounds = Rect::new(Point::new(-1.0e-6, -1.0e-6), Size::new(2.0e-6, 2.0e-6));
-    let mut config = RenderConfig::new(1);
+    let mut config = RenderConfig::new(NonZeroU32::MIN);
     config.fractal = Fractal::Julia { julia: Julia { c: Point::new(0.25 + 1.0e-8, 0.0) } };
     config.max_iterations = 5_000;
     config.passes = PassMask::new(1 << 5);
@@ -456,7 +461,7 @@ mod tests {
     // 64x supersampling (factor = 8) with max_iterations <= 4096 exercises mid-supersample sub_y
     // yielding on pixel 1.
     let ss_size = Size::new(4, 2);
-    let mut ss_config = RenderConfig::new(1);
+    let mut ss_config = RenderConfig::new(NonZeroU32::MIN);
     ss_config.max_iterations = 64;
     ss_config.passes = PassMask::new(1 << 8);
     let ss_expected =

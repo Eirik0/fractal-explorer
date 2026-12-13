@@ -1,7 +1,7 @@
-import { type ServerInit, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
-import * as Message from "../message_types.ts";
+import { CLIENT_RESET_VIEW, type ServerInit } from "../protocol_api.ts";
 import { type Viewport } from "../viewport.ts";
+import { postClientMessage } from "../worker/worker_transport.ts";
 import { mountColorSettings } from "./color.ts";
 import { mountFractalSettings } from "./fractal.ts";
 import { mountGeneralSettings } from "./general.ts";
@@ -48,8 +48,7 @@ export function initializeSettingsController(
   });
 
   resetViewButton.addEventListener("click", () => {
-    const message: WorkerMessage = { type: Message.RESET_VIEW };
-    worker.postMessage(message);
+    postClientMessage(worker, { type: CLIENT_RESET_VIEW });
   });
 
   initializeTabs(settingsPane);

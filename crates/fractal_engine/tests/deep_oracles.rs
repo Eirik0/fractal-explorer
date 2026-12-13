@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use fractal_core::{CartesianSpace, Point, Rect, SafeImage, Size, TaskControl};
@@ -37,7 +38,7 @@ fn render_complete(
 #[test]
 fn test_deep_release_oracle_high_iteration_strategies_match_bit_exact() {
   let size = Size::new(64, 64);
-  let mut config = RenderConfig::new(1);
+  let mut config = RenderConfig::new(NonZeroU32::MIN);
   config.max_iterations = 25_000;
   // Verify 1x (4-wide SIMD scanline vs scalar-FMA flood-fill/mariani-silver) and 4x supersampling
   // separately.

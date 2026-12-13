@@ -100,8 +100,12 @@ check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown che
 # Run all unit and doc test suites
 check-tests: check-tests-linters check-tests-python check-tests-rust check-tests-ui
 
-# Regenerate ci.yaml and auto-fix lint and formatting issues
-fix: fix-ci fix-lint fix-format
+# Regenerate contracts, ci.yaml, and auto-fix lint and formatting issues
+fix: fix-contracts fix-ci fix-lint fix-format
+
+# Regenerate TypeScript *_api.ts contracts from Rust DTOs and constants
+fix-contracts:
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- emit-contracts
 
 # Regenerate .github/workflows/ci.yaml from .github/ci.toml
 fix-ci:

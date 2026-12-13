@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use fractal_core::{CartesianSpace, Point, Rect, SafeImage, SafeImageView, Size};
@@ -65,12 +66,13 @@ impl ViewportState {
 
 pub(super) fn partition_viewport(
   image: &Arc<SafeImage>,
-  thread_count: usize,
+  thread_count: NonZeroU32,
 ) -> (Vec<SafeImageView>, Vec<SplitLine>) {
+  let target_threads = usize::try_from(thread_count.get()).expect("u32 fits in usize");
   let mut sub_images = vec![image.as_view()];
-  let mut initial_splits = Vec::with_capacity(thread_count.saturating_sub(1));
+  let mut initial_splits = Vec::with_capacity(target_threads.saturating_sub(1));
 
-  while sub_images.len() < thread_count {
+  while sub_images.len() < target_threads {
     let (index, _) = sub_images
       .iter()
       .enumerate()

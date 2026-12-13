@@ -131,6 +131,7 @@ fn run_full_check(repo_root: &Path) -> Result<Vec<Diagnostic>, LintError> {
   raw_diags.extend(topology::check_topology(repo_root, &cfg, &files)?);
   raw_diags.extend(outline::check_outline(repo_root, &cfg, &files)?);
   raw_diags.extend(hygiene::check_hygiene(repo_root, &cfg, &files)?);
+  raw_diags.extend(contracts::emit_contracts(repo_root, &cfg, true)?);
 
   Ok(filter_and_check_baseline(raw_diags, &baseline, &cfg.general.baseline_path))
 }

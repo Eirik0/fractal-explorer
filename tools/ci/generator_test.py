@@ -230,7 +230,7 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
 
   recipes, deps, recipe_envs = _extract_just_recipes(dump)
   assert recipes["install"][0] == "npm ci"
-  assert deps["fix"] == ("fix-ci", "fix-lint", "fix-format")
+  assert deps["fix"] == ("fix-contracts", "fix-ci", "fix-lint", "fix-format")
   check_deps = deps["check"]
   assert check_deps.index("check-tests") < check_deps.index("check-deny")
   assert check_deps.index("check-embed") < check_deps.index("check-deny")

@@ -1,6 +1,6 @@
-import { type WorkerMessage } from "./api.ts";
-import * as Message from "./message_types.ts";
+import { CLIENT_PAN, CLIENT_ZOOM } from "./protocol_api.ts";
 import { type Viewport } from "./viewport.ts";
+import { postClientMessage } from "./worker/worker_transport.ts";
 
 const DOM_DELTA_LINE = 1;
 const DOM_DELTA_PAGE = 2;
@@ -50,8 +50,7 @@ export function initializeMouseController(
     pointerX = event.clientX;
     pointerY = event.clientY;
     if (dx === 0 && dy === 0) return;
-    const panMessage: WorkerMessage = { type: Message.PAN, dx, dy };
-    worker.postMessage(panMessage);
+    postClientMessage(worker, { type: CLIENT_PAN, dx, dy });
   });
 
   canvas.addEventListener("pointerup", handlePointerEnd);
@@ -65,13 +64,12 @@ export function initializeMouseController(
       const delta = normalizeWheelDelta(event.deltaY, event.deltaMode, globalThis.innerHeight);
       if (delta === 0) return;
       const scale = viewport.getScale_();
-      const zoomMessage: WorkerMessage = {
-        type: Message.ZOOM,
+      postClientMessage(worker, {
+        type: CLIENT_ZOOM,
         x: event.clientX * scale,
         y: event.clientY * scale,
         delta,
-      };
-      worker.postMessage(zoomMessage);
+      });
     },
     { passive: false },
   );

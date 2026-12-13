@@ -1,5 +1,5 @@
-import { type WorkerMessage } from "./api.ts";
-import * as Message from "./message_types.ts";
+import { CLIENT_RESET_VIEW } from "./protocol_api.ts";
+import { postClientMessage } from "./worker/worker_transport.ts";
 
 export interface ShortcutEventInfo {
   readonly key_: string;
@@ -33,7 +33,6 @@ export function initializeKeyboardController(worker: Worker): void {
     });
     if (!isShortcut) return;
     event.preventDefault();
-    const message: WorkerMessage = { type: Message.RESET_VIEW };
-    worker.postMessage(message);
+    postClientMessage(worker, { type: CLIENT_RESET_VIEW });
   });
 }

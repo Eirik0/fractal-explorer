@@ -1,7 +1,16 @@
-import { type ServerInit, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
-import * as Message from "../message_types.ts";
-import * as Strategy from "../strategy_types.ts";
+import {
+  CLIENT_RENDER_SETTINGS,
+  CLIENT_THREAD_SETTINGS,
+  MAX_ITERATIONS,
+  RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
+  RENDER_STRATEGY_FLOOD_FILL_DEPTH_FIRST,
+  RENDER_STRATEGY_MARIANI_SILVER,
+  RENDER_STRATEGY_SCANLINE,
+  type RenderStrategyDescriptor,
+  type ServerInit,
+} from "../protocol_api.ts";
+import { postClientMessage } from "../worker/worker_transport.ts";
 import {
   createCheckboxMaskSetting,
   createLogSliderSetting,
@@ -14,13 +23,12 @@ const LABEL_FLOOD_FILL_DEPTH_FIRST = "Flood Fill (Depth-First)";
 const LABEL_MARIANI_SILVER = "Mariani-Silver (Quadtree)";
 const LABEL_SCANLINE = "Scanline";
 const MIN_ITERATIONS = 1;
-const MAX_ITERATIONS = 1_000_000;
 
-const STRATEGY_OPTIONS: [Strategy.RenderStrategyType, string][] = [
-  [Strategy.FLOOD_FILL_BREADTH_FIRST, LABEL_FLOOD_FILL_BREADTH_FIRST],
-  [Strategy.FLOOD_FILL_DEPTH_FIRST, LABEL_FLOOD_FILL_DEPTH_FIRST],
-  [Strategy.MARIANI_SILVER, LABEL_MARIANI_SILVER],
-  [Strategy.SCANLINE, LABEL_SCANLINE],
+const STRATEGY_OPTIONS: [RenderStrategyDescriptor, string][] = [
+  [RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST, LABEL_FLOOD_FILL_BREADTH_FIRST],
+  [RENDER_STRATEGY_FLOOD_FILL_DEPTH_FIRST, LABEL_FLOOD_FILL_DEPTH_FIRST],
+  [RENDER_STRATEGY_MARIANI_SILVER, LABEL_MARIANI_SILVER],
+  [RENDER_STRATEGY_SCANLINE, LABEL_SCANLINE],
 ];
 
 const PASS_OPTIONS: readonly (readonly [number, string])[] = [
@@ -47,13 +55,12 @@ export function mountRenderSettings(worker: Worker, init: ServerInit): void {
   let passMask = init.passMask;
 
   const sendRenderSettings = (): void => {
-    const message: WorkerMessage = {
-      type: Message.RENDER_SETTINGS,
+    postClientMessage(worker, {
+      type: CLIENT_RENDER_SETTINGS,
       maxIterations,
       strategy,
       passMask,
-    };
-    worker.postMessage(message);
+    });
   };
 
   const strategySetting = createSelectSetting(
@@ -89,11 +96,10 @@ export function mountRenderSettings(worker: Worker, init: ServerInit): void {
     [1, init.threads.maxThreads, 1],
     init.threads.threadCount,
     threadCount => {
-      const message: WorkerMessage = {
-        type: Message.THREAD_SETTINGS,
+      postClientMessage(worker, {
+        type: CLIENT_THREAD_SETTINGS,
         threadCount,
-      };
-      worker.postMessage(message);
+      });
     },
   );
 
