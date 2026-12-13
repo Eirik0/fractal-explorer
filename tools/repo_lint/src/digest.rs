@@ -164,6 +164,13 @@ struct RustSurface {
   gov: BTreeMap<String, i64>,
 }
 
+#[derive(Default)]
+struct TsSurface {
+  sigs: BTreeSet<String>,
+  imports: BTreeSet<String>,
+  gov: BTreeMap<String, i64>,
+}
+
 fn process_file_pair(
   norm: &str,
   pair: &FilePairInput,
@@ -187,14 +194,17 @@ fn process_file_pair(
       merge_gov_delta(&mut acc.gov_totals, &base.gov, &target.gov);
     }
   } else if has_ext(norm, "ts") {
-    let (b_sigs, b_imps) = analyze_ts_surface(norm, &pair.base_text, include_sigs);
-    let (t_sigs, t_imps) = analyze_ts_surface(norm, &pair.target_text, include_sigs);
+    let base = analyze_ts_surface(norm, &pair.base_text, include_sigs);
+    let target = analyze_ts_surface(norm, &pair.target_text, include_sigs);
     record_set_deltas(
       (norm, &pair.role, include_imps),
-      (&b_sigs, &t_sigs),
-      (&b_imps, &t_imps),
+      (&base.sigs, &target.sigs),
+      (&base.imports, &target.imports),
       acc,
     );
+    if include_gov {
+      merge_gov_delta(&mut acc.gov_totals, &base.gov, &target.gov);
+    }
   } else if include_gov {
     update_config_governance(norm, &pair.base_text, &pair.target_text, &mut acc.gov_totals);
   }
@@ -410,17 +420,13 @@ impl<'ast> Visit<'ast> for RustGovCounter {
   }
 }
 
-fn analyze_ts_surface(
-  rel: &str,
-  source: &str,
-  include_sigs: bool,
-) -> (BTreeSet<String>, BTreeSet<String>) {
+fn analyze_ts_surface(rel: &str, source: &str, include_sigs: bool) -> TsSurface {
   if source.trim().is_empty() {
-    return (BTreeSet::new(), BTreeSet::new());
+    return TsSurface::default();
   }
   let allocator = Allocator::default();
   let Ok(source_type) = SourceType::from_path(rel) else {
-    return (BTreeSet::new(), BTreeSet::new());
+    return TsSurface::default();
   };
   let parsed = OxcParser::new(&allocator, source, source_type).parse();
   let mut sigs = BTreeSet::new();
@@ -443,7 +449,26 @@ fn analyze_ts_surface(
       }
     }
   }
-  (sigs, imports)
+
+  let boundary_suppressions = parsed
+    .program
+    .comments
+    .iter()
+    .filter(|comment| {
+      comment.is_line()
+        && crate::hygiene::is_allowed_ts_boundary_suppression(slice_span(
+          source,
+          comment.span.start,
+          comment.span.end,
+        ))
+    })
+    .count();
+  let mut gov = BTreeMap::new();
+  gov.insert(
+    "ts_boundary_suppressions".to_owned(),
+    i64::try_from(boundary_suppressions).unwrap_or(0),
+  );
+  TsSurface { sigs, imports, gov }
 }
 
 fn format_ts_export_decl(source: &str, exp_start: u32, decl: &Declaration<'_>) -> Option<String> {

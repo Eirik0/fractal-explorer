@@ -1,7 +1,7 @@
 //! Imperative-Shell filesystem readers, recursive repository discovery, and bounded Git I/O.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -110,17 +110,27 @@ pub(crate) fn read_utf8(path: &Path) -> Result<String, LintError> {
 }
 
 pub(crate) fn run_git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, LintError> {
+  let stdout_bytes = run_git_raw(repo_root, args, None)?;
+  Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
+}
+
+pub(crate) fn run_git_raw(
+  repo_root: &Path,
+  args: &[&str],
+  stdin_data: Option<&[u8]>,
+) -> Result<Vec<u8>, LintError> {
   let git_bin = resolve_git_binary()?;
   let mut cmd = Command::new(git_bin);
   for var in GIT_REPO_ENV_VARS {
     cmd.env_remove(var);
   }
+  let stdin_cfg = if stdin_data.is_some() { Stdio::piped() } else { Stdio::null() };
   let mut child = cmd
     .arg("-C")
     .arg(repo_root)
     .args(["-c", "core.quotePath=false"])
     .args(args)
-    .stdin(Stdio::null())
+    .stdin(stdin_cfg)
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .spawn()
@@ -128,11 +138,14 @@ pub(crate) fn run_git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, 
       message: format!("failed to spawn git {}: {err}", args.join(" ")),
     })?;
 
+  let stdin_pipe = child.stdin.take();
   let stdout_pipe = child.stdout.take();
   let stderr_pipe = child.stderr.take();
   let (status, stdout_bytes, stderr_bytes) = thread::scope(|scope| {
+    let in_handle = scope.spawn(|| write_child_pipe(stdin_pipe, stdin_data));
     let out_handle = scope.spawn(|| read_child_pipe(stdout_pipe));
     let err_handle = scope.spawn(|| read_child_pipe(stderr_pipe));
+    drop(in_handle.join());
     let wait_res = wait_child_bounded(&mut child, GIT_COMMAND_TIMEOUT, args);
     let out_bytes = out_handle.join().unwrap_or_default();
     let err_bytes = err_handle.join().unwrap_or_default();
@@ -145,7 +158,7 @@ pub(crate) fn run_git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, 
       message: format!("git {} failed: {}", args.join(" "), stderr.trim()),
     });
   }
-  Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
+  Ok(stdout_bytes)
 }
 
 fn resolve_git_binary() -> Result<PathBuf, LintError> {
@@ -156,12 +169,12 @@ fn resolve_git_binary() -> Result<PathBuf, LintError> {
   })?;
   let candidates: &[&str] = if cfg!(windows) { &["git.exe", "git.cmd", "git"] } else { &["git"] };
   for dir in std::env::split_paths(&path_var) {
-    if !dir.is_absolute() || is_same_directory(&dir, cwd.as_deref(), cwd_canon.as_deref()) {
+    if !dir.is_absolute() {
       continue;
     }
     for name in candidates {
       let full = dir.join(name);
-      if full.is_file() {
+      if full.is_file() && !is_same_directory(&dir, cwd.as_deref(), cwd_canon.as_deref()) {
         return Ok(full);
       }
     }
@@ -209,6 +222,12 @@ fn walk_dir_recursive(root: &Path, current: &Path, out: &mut Vec<String>) -> Res
     }
   }
   Ok(())
+}
+
+fn write_child_pipe<W: Write>(pipe: Option<W>, data: Option<&[u8]>) {
+  if let (Some(mut writer), Some(bytes)) = (pipe, data) {
+    drop(writer.write_all(bytes));
+  }
 }
 
 fn read_child_pipe<R: Read>(pipe: Option<R>) -> Vec<u8> {

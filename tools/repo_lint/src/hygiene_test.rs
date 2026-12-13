@@ -31,6 +31,7 @@ mod tests {
 }
 -- web-ui/src/helper.ts --
 // @ts-nocheck
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- unauthorized path
 export function pairCoords(raw: unknown): readonly [number, number] {
   const arrowPair = (): [string, string] => ["a", "b"];
   void arrowPair;
@@ -38,8 +39,12 @@ export function pairCoords(raw: unknown): readonly [number, number] {
 }
 -- web-ui/src/worker/worker_transport.ts --
 // oxlint-disable
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion, typescript/no-explicit-any -- multi
+/* oxlint-disable-next-line typescript/no-unsafe-type-assertion -- block comment */
 export function decodeTransport(raw: unknown): number {
-  return (raw as unknown as number);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- boundary narrowing
+  return raw as number;
 }
 -- crates/lib_a/src/broken.rs --
 pub fn unclosed( {
@@ -73,8 +78,8 @@ export const missingValue = ;
   );
   assert_eq!(
     diags.iter().filter(|d| d.rule == "no-suppression").count(),
-    3,
-    "expected @ts-nocheck, helper cast, and worker_transport oxlint-disable to fire: {diags:?}"
+    7,
+    "expected @ts-nocheck, unauthorized helper directive, helper cast, and 4 malformed worker_transport directives to fire while valid boundary directive passes: {diags:?}"
   );
   assert!(
     diags.iter().filter(|d| d.rule == "rust-hermetic-test").count() >= 3,
