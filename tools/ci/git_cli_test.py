@@ -28,8 +28,17 @@ def test_resolve_executable_ignores_cwd_preserves_leaf_symlinks_and_handles_quot
     target.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
 
   monkeypatch.chdir(cwd_dir)
+  bad_dir = tmp_path / "unready_volume"
+  orig_resolve = Path.resolve
+
+  def guarded_resolve(self: Path, strict: bool = False) -> Path:
+    if self == bad_dir:
+      raise OSError
+    return orig_resolve(self, strict=strict)
+
+  monkeypatch.setattr(Path, "resolve", guarded_resolve)
   safe_entry = f'"{safe_bin}"' if os.name == "nt" else str(safe_bin)
-  crafted_path = os.pathsep.join(["", ".", str(cwd_dir), "rel_bin", safe_entry])
+  crafted_path = os.pathsep.join(["", ".", str(cwd_dir), str(bad_dir), "rel_bin", safe_entry])
   resolved = git_cli.resolve_executable("probe_tool", env={"PATH": crafted_path})
   assert Path(resolved) == safe_bin / exe_name
 
@@ -64,14 +73,12 @@ def test_run_git_strips_repo_env_and_git_check_output_translates_failures(
   )
 
   monkeypatch.setenv("GIT_DIR", str(other))
-  res = git_cli.run_git(repo, "symbolic-ref", "--short", "HEAD", strip_repo_env=True)
+  res = git_cli.run_git(repo, "symbolic-ref", "--short", "HEAD")
   assert res.returncode == 0
   assert res.stdout.strip() == "main"
 
-  out = git_cli.git_check_output(repo, "symbolic-ref", "--short", "HEAD", strip_repo_env=True)
+  out = git_cli.git_check_output(repo, "symbolic-ref", "--short", "HEAD")
   assert out.strip() == "main"
 
   with pytest.raises(RuntimeError, match="failed with exit code"):
-    git_cli.git_check_output(
-      repo, "rev-parse", "--verify", "refs/heads/nonexistent", strip_repo_env=True
-    )
+    git_cli.git_check_output(repo, "rev-parse", "--verify", "refs/heads/nonexistent")

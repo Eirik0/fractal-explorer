@@ -1,4 +1,4 @@
-"""Cross-platform zero-regex PreToolUse guardrail for Antigravity ask_question."""
+"""Cross-platform PreToolUse guardrail for Antigravity ask_question."""
 
 import contextlib
 import dataclasses

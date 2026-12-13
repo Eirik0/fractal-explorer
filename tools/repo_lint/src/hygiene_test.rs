@@ -34,6 +34,10 @@ export function pairCoords(raw: unknown): readonly [number, number] {
 export function decodeTransport(raw: unknown): number {
   return (raw as unknown as number);
 }
+-- crates/lib_a/src/broken.rs --
+pub fn unclosed( {
+-- web-ui/src/broken.ts --
+export const missingValue = ;
 "#;
   let files_map = parse_txtar(archive);
   let temp = make_temp_dir("hygiene_specimens");
@@ -53,6 +57,8 @@ export function decodeTransport(raw: unknown): number {
   assert!(rules.contains("rust-hermetic-test"));
   assert!(rules.contains("no-suppression"));
   assert!(rules.contains("ts-no-homogeneous-tuple"));
+  assert!(rules.contains("rust-syntax-error"));
+  assert!(rules.contains("ts-syntax-error"));
   assert_eq!(
     diags.iter().filter(|d| d.rule == "ts-no-homogeneous-tuple").count(),
     2,

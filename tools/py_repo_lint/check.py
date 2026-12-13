@@ -5,6 +5,7 @@ import dataclasses
 import io
 import json
 import os
+import re
 import sys
 import tokenize
 from collections.abc import Mapping, Sequence
@@ -21,6 +22,12 @@ MIN_BANNER_REPEAT = 5
 MIN_DAG_ITEMS = 2
 BANNER_CHARS = frozenset("=-*~_")
 PYRIGHT_MODE_DIRECTIVES = frozenset({"basic", "off", "standard", "strict"})
+_NOQA_RE = re.compile(r"(?<!\S)# ?(?:(?:ruff|flake8) ?: ?)?noqa(?=$|:| #)", re.IGNORECASE)
+_PYRIGHT_HEADER_RE = re.compile(r"(?<!\S)# ?pyright ?: ?([^#]+)", re.IGNORECASE)
+_PYRIGHT_IGNORE_SEGMENT_RE = re.compile(r"(?<!\S)(# ?pyright ?: ?ignore\b[^#]*)", re.IGNORECASE)
+_PYRIGHT_REPORT_ANY_ONLY_RE = re.compile(r"^# pyright: ignore\s*\[\s*reportAny\s*\]$")
+_TYPE_IGNORE_RE = re.compile(r"(?<!\S)# ?type ?: ?ignore\b", re.IGNORECASE)
+_UNTRACKED_TODO_RE = re.compile(r"(?<![0-9A-Za-z])(?:TODO|FIXME)(?=$|[: (])")
 IGNORED_DIRS = frozenset(
   {
     ".git",
@@ -524,15 +531,7 @@ def _is_ascii_banner_comment(comment: str) -> bool:
 
 def _has_untracked_todo(comment: str) -> bool:
   body = comment.lstrip("#").strip()
-  for marker in ("TODO", "FIXME"):
-    idx = body.find(marker)
-    if idx >= 0:
-      before_ok = idx == 0 or not (body[idx - 1].isascii() and body[idx - 1].isalnum())
-      after_pos = idx + len(marker)
-      after_ok = after_pos == len(body) or body[after_pos] in {":", " ", "("}
-      if before_ok and after_ok:
-        return True
-  return False
+  return _UNTRACKED_TODO_RE.search(body) is not None
 
 
 def _check_module_outline(norm_path: str, tree: ast.Module) -> list[Diagnostic]:
@@ -939,100 +938,35 @@ def _classify_comment_suppression(
   *,
   allow_report_any: bool,
 ) -> tuple[bool, bool]:
-  lower = " ".join(comment_text.lower().split())
-  has_type_ignore = _has_colon_directive(lower, "type", "ignore")
-  has_pyright_ignore = _has_colon_directive(lower, "pyright", "ignore")
-  has_pyright_file = _has_pyright_file_directive(lower)
-  has_noqa = _find_noqa_directive_tail(lower) is not None
+  normalized = " ".join(comment_text.split())
+  has_type_ignore = _TYPE_IGNORE_RE.search(normalized) is not None
+  has_noqa = _NOQA_RE.search(normalized) is not None
+  has_pyright_file = _has_pyright_file_directive(normalized)
+  pyright_ignores = [
+    match.group(1).strip() for match in _PYRIGHT_IGNORE_SEGMENT_RE.finditer(normalized)
+  ]
+  has_pyright_ignore = bool(pyright_ignores)
   if (
     allow_report_any
     and has_pyright_ignore
     and not has_pyright_file
     and not has_type_ignore
     and not has_noqa
-    and _has_only_report_any_pyright_ignores(comment_text)
+    and all(_PYRIGHT_REPORT_ANY_ONLY_RE.match(seg) is not None for seg in pyright_ignores)
   ):
     return True, False
   return False, has_type_ignore or has_pyright_ignore or has_pyright_file or has_noqa
 
 
-def _has_pyright_file_directive(lower_comment: str) -> bool:
-  search_start = 0
-  while True:
-    idx = lower_comment.find("pyright:", search_start)
-    if idx < 0:
-      return False
-    if lower_comment[:idx].rstrip().endswith("#"):
-      tail = lower_comment[idx + len("pyright:") :].strip()
-      for raw_tok in tail.split("#", 1)[0].split(","):
-        token = raw_tok.strip()
-        if token in PYRIGHT_MODE_DIRECTIVES or (
-          "=" in token and token.partition("=")[0].strip().startswith("report")
-        ):
-          return True
-    search_start = idx + len("pyright:")
-
-
-def _find_noqa_directive_tail(lower_comment: str) -> str | None:
-  search_start = 0
-  while True:
-    idx = lower_comment.find("noqa", search_start)
-    if idx < 0:
-      return None
-    prefix = lower_comment[:idx].rstrip()
-    after = lower_comment[idx + len("noqa") :]
-    valid_prefix = prefix.endswith("#") or any(
-      prefix.endswith(tag) and prefix[: -len(tag)].rstrip().endswith("#")
-      for tag in ("ruff:", "flake8:")
-    )
-    if valid_prefix and (not after or after.startswith((":", " #"))):
-      return after
-    search_start = idx + len("noqa")
-
-
-def _has_only_report_any_pyright_ignores(comment_text: str) -> bool:
-  normalized = " ".join(comment_text.split())
-  lower = normalized.lower()
-  if _has_exact_hash_directive(lower, "pyright:ignore"):
-    return False
-  search_start = 0
-  found = False
-  while True:
-    idx = lower.find("pyright: ignore", search_start)
-    if idx < 0:
-      return found
-    if normalized[:idx].rstrip().endswith("#"):
-      found = True
-      tail = normalized[idx + len("pyright: ignore") :].lstrip()
-      if not _is_report_any_bracket_tail(tail):
-        return False
-    search_start = idx + len("pyright: ignore")
-
-
-def _is_report_any_bracket_tail(tail: str) -> bool:
-  close_idx = tail.find("]")
-  if not tail.startswith("[") or close_idx < 0:
-    return False
-  codes = [code.strip() for code in tail[1:close_idx].split(",") if code.strip()]
-  after_bracket = tail[close_idx + 1 :].lstrip()
-  return codes == ["reportAny"] and (not after_bracket or after_bracket.startswith("#"))
-
-
-def _has_colon_directive(lower_comment: str, tool: str, verb: str) -> bool:
-  return _has_exact_hash_directive(lower_comment, f"{tool}: {verb}") or _has_exact_hash_directive(
-    lower_comment, f"{tool}:{verb}"
-  )
-
-
-def _has_exact_hash_directive(lower_comment: str, candidate: str) -> bool:
-  search_start = 0
-  while True:
-    idx = lower_comment.find(candidate, search_start)
-    if idx < 0:
-      return False
-    if lower_comment[:idx].rstrip().endswith("#"):
-      return True
-    search_start = idx + len(candidate)
+def _has_pyright_file_directive(normalized_comment: str) -> bool:
+  for match in _PYRIGHT_HEADER_RE.finditer(normalized_comment):
+    for raw_tok in match.group(1).lower().split(","):
+      token = raw_tok.strip()
+      if token in PYRIGHT_MODE_DIRECTIVES or (
+        "=" in token and token.partition("=")[0].strip().startswith("report")
+      ):
+        return True
+  return False
 
 
 def _is_test_like_path(norm_path: str) -> bool:

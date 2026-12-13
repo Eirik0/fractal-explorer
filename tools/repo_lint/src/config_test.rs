@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 
 use super::{
   Diagnostic,
@@ -7,6 +8,7 @@ use super::{
   classify_stratum,
   filter_and_check_baseline,
   glob_matches,
+  is_same_directory,
   line_number_at_offset,
   parse_txtar,
   strip_jsonc_comments,
@@ -61,4 +63,20 @@ fn jsonc_stripper_and_offset_line_numbers_preserve_utf8_strings_and_strip_block_
   assert!(!stripped.contains("header"));
   assert!(!stripped.contains("block comment"));
   assert_eq!(line_number_at_offset("a\nb\nc", 3), 2);
+}
+
+#[test]
+fn canonical_directory_comparison_catches_dot_and_separator_aliases() {
+  let base = std::env::temp_dir().join(format!("repo_lint_cwd_canon_{}", std::process::id()));
+  let other = std::env::temp_dir().join(format!("repo_lint_other_canon_{}", std::process::id()));
+  fs::create_dir_all(&base).expect("create base");
+  fs::create_dir_all(&other).expect("create other");
+
+  let canon = fs::canonicalize(&base).expect("canonicalize base");
+  let dot_alias = base.join(".");
+  assert!(is_same_directory(&dot_alias, Some(&base), Some(&canon)));
+  assert!(!is_same_directory(&other, Some(&base), Some(&canon)));
+
+  drop(fs::remove_dir_all(&base));
+  drop(fs::remove_dir_all(&other));
 }

@@ -25,9 +25,14 @@ pub(crate) fn check_thresholds(
 ) -> Result<Vec<Diagnostic>, LintError> {
   let base_ref = resolve_threshold_base_ref(base_override)?;
   let diff_range = format!("{base_ref}...HEAD");
-  let committed =
-    run_git_stdout(repo_root, &["diff", "--name-only", "--no-renames", "-z", &diff_range])?;
-  let worktree = run_git_stdout(repo_root, &["diff", "--name-only", "--no-renames", "-z", "HEAD"])?;
+  let committed = run_git_stdout(
+    repo_root,
+    &["diff", "--name-only", "--no-renames", "-z", "--end-of-options", &diff_range],
+  )?;
+  let worktree = run_git_stdout(
+    repo_root,
+    &["diff", "--name-only", "--no-renames", "-z", "--end-of-options", "HEAD"],
+  )?;
   let untracked = run_git_stdout(repo_root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
   let changed: BTreeSet<String> = committed
     .split('\0')
@@ -84,7 +89,8 @@ fn compare_threshold_spec(
   spec: &ThresholdSpec,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let Ok(base_raw) = run_git_stdout(repo_root, &["show", &format!("{base_ref}:{}", spec.file)])
+  let Ok(base_raw) =
+    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:{}", spec.file)])
   else {
     return Ok(());
   };
@@ -205,12 +211,15 @@ fn compare_baseline_and_suppressions(
   let waiver_file = &cfg.general.baseline_path;
   let cur_waiver_path = repo_root.join(waiver_file);
   let old_base_raw =
-    run_git_stdout(repo_root, &["show", &format!("{base_ref}:{waiver_file}")]).ok();
+    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:{waiver_file}")])
+      .ok();
   let old_cfg_raw =
-    run_git_stdout(repo_root, &["show", &format!("{base_ref}:repo_lint.toml")]).ok();
+    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:repo_lint.toml")])
+      .ok();
   let project_rel = normalize_rel_path(&cfg.general.project_manifest_path);
   let old_proj_raw =
-    run_git_stdout(repo_root, &["show", &format!("{base_ref}:{project_rel}")]).ok();
+    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:{project_rel}")])
+      .ok();
 
   if cur_waiver_path.is_file()
     && (old_base_raw.is_some() || old_cfg_raw.is_some() || old_proj_raw.is_some())

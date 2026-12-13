@@ -137,7 +137,7 @@ def test_launcher_strips_ansi_for_ready_marker_and_normalizes_sigint_exit(
   opened: list[str] = []
   proc = _make_proc(
     lambda: -signal.SIGINT if opened else None,
-    ["  Local:   http://127.0.0.1:\x1b[1m5173\x1b[22m/\n"],
+    ["\x1b[2K\x1b[1G  Local:   http://127.0.0.1:\x1b[1m5173\x1b[22m/\x1b[?25h\n"],
   )
   srv = Server(
     "vite", "http://127.0.0.1:5173/", lambda: proc, ready_marker="http://127.0.0.1:5173/"

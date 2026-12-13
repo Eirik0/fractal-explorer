@@ -95,6 +95,7 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
   assert detect.collect_pr_changed_files(config.REPO_ROOT, "main") == ("new/a.ts", "old/a.ts")
   assert Path(recorded_cmds[0][0]).is_absolute()
   assert "--no-renames" in recorded_cmds[0]
+  assert "--end-of-options" in recorded_cmds[0]
 
   with pytest.raises(ValueError, match="Invalid GITHUB_BASE_REF"):
     detect.collect_pr_changed_files(config.REPO_ROOT, "--evil-flag")

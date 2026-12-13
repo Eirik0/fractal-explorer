@@ -16,6 +16,7 @@ from tools.ci.config import REPO_ROOT
 from tools.ci.decoders import load_toml_object
 
 
+BINARY_VERSION_TIMEOUT_SECONDS = 15.0
 EXPECTED_SEMVER_PARTS = 3
 MERGE_PR_PREFIX = "Merge pull request #"
 MERGE_MIN_PARENTS = 2
@@ -110,7 +111,7 @@ def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
 
   last_tag, (last_major, last_minor, last_patch) = latest
   ancestor_check = _run_git(
-    repo_root, "merge-base", "--is-ancestor", f"{last_tag}^{{commit}}", "HEAD"
+    repo_root, "merge-base", "--is-ancestor", "--end-of-options", f"{last_tag}^{{commit}}", "HEAD"
   )
   if ancestor_check.returncode != 0:
     msg = (
@@ -123,7 +124,9 @@ def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
     msg = f"Manifest base version {major}.{minor} regressed below latest release tag '{last_tag}'"
     raise ValueError(msg)
 
-  last_tag_sha = _git_output(repo_root, "rev-parse", f"{last_tag}^{{commit}}")
+  last_tag_sha = _git_output(
+    repo_root, "rev-parse", "--verify", "--end-of-options", f"{last_tag}^{{commit}}"
+  )
   if last_tag_sha == head_sha:
     version = f"{last_major}.{last_minor}.{last_patch}"
     return ReleasePlan(
@@ -176,7 +179,13 @@ def render_release_notes(
   resolved_repo_url = _read_repository_url(repo_root)
   rev_range = f"{previous_tag}..HEAD" if previous_tag else "HEAD"
   result = _run_git(
-    repo_root, "log", "--first-parent", "--reverse", "--format=%P%x1f%s%x1f%b%x1e", rev_range
+    repo_root,
+    "log",
+    "--first-parent",
+    "--reverse",
+    "--format=%P%x1f%s%x1f%b%x1e",
+    "--end-of-options",
+    rev_range,
   )
   if result.returncode != 0:
     msg = f"git log failed: {result.stderr.strip()}"
@@ -227,6 +236,7 @@ def verify_binary_version(
     capture_output=True,
     text=True,
     encoding="utf-8",
+    timeout=BINARY_VERSION_TIMEOUT_SECONDS,
   )
   resolved_name = binary_name or binary_path.stem
   expected_output = f"{resolved_name} {expected_version}"
@@ -357,7 +367,9 @@ def _find_latest_release_tag(repo_root: Path) -> tuple[str, tuple[int, int, int]
 
 
 def _count_first_parent_commits(repo_root: Path, rev_range: str) -> int:
-  return int(_git_output(repo_root, "rev-list", "--first-parent", "--count", rev_range))
+  return int(
+    _git_output(repo_root, "rev-list", "--first-parent", "--count", "--end-of-options", rev_range)
+  )
 
 
 def _parse_exact_semver(raw: str) -> tuple[int, int, int] | None:
@@ -410,7 +422,13 @@ def _extract_merge_pr_number(subject: str) -> str | None:
 
 def _list_pr_commit_subjects(repo_root: Path, first_parent: str, second_parent: str) -> list[str]:
   raw = _git_output(
-    repo_root, "log", "--no-merges", "--reverse", "--format=%s", f"{first_parent}..{second_parent}"
+    repo_root,
+    "log",
+    "--no-merges",
+    "--reverse",
+    "--format=%s",
+    "--end-of-options",
+    f"{first_parent}..{second_parent}",
   )
   return [line.strip() for line in raw.splitlines() if line.strip()]
 
@@ -424,7 +442,7 @@ def _git_output(repo_root: Path, *args: str) -> str:
 
 
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-  return git_cli.run_git(repo_root, *args, strip_repo_env=True)
+  return git_cli.run_git(repo_root, *args)
 
 
 if __name__ == "__main__":

@@ -307,12 +307,12 @@ fn validate_markdown_link_dest(
     && has_ext(&target_rel, "md")
     && target_full.is_file()
   {
-    let slugs = if let Some(cached) = slug_cache.get(&target_rel) {
-      cached
-    } else {
-      let md = read_utf8(&target_full)?;
-      slug_cache.insert(target_rel.clone(), gfm_heading_slugs(&md));
-      slug_cache.get(&target_rel).expect("just inserted")
+    let slugs = match slug_cache.entry(target_rel.clone()) {
+      std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+      std::collections::btree_map::Entry::Vacant(entry) => {
+        let md = read_utf8(&target_full)?;
+        entry.insert(gfm_heading_slugs(&md))
+      }
     };
     if !slugs.contains(anchor) {
       diags.push(Diagnostic::error(

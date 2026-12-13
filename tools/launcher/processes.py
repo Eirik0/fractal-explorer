@@ -33,6 +33,8 @@ class _ProcessConfig(TypedDict):
   stdout: int
   stderr: int
   text: Literal[True]
+  encoding: str
+  errors: str
   bufsize: int
 
 
@@ -41,6 +43,8 @@ PROCESS_CONFIG: _ProcessConfig = {
   "stdout": subprocess.PIPE,
   "stderr": subprocess.STDOUT,
   "text": True,
+  "encoding": "utf-8",
+  "errors": "replace",
   "bufsize": 1,
 }
 

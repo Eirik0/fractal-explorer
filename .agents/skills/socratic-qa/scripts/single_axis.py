@@ -1,10 +1,10 @@
-"""Shared zero-regex single-axis ask_question modal validator for socratic-qa and review-loop."""
+"""Shared single-axis ask_question modal validator for socratic-qa and review-loop."""
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import cast
 
 
-RECOMMENDED_HEAD = "(Recommended"
 RECOMMENDED_CANONICAL = "(Recommended) "
 RECOMMENDED_TAG_LOWER = "(recommended"
 
@@ -29,7 +29,21 @@ PAIRED_BUNDLING_MARKERS: tuple[tuple[str, str], ...] = (
   ("[1]", "[2]"),
 )
 CARTESIAN_DELIMITERS: tuple[str, ...] = (" + ", " / ", " \u2014 ", " - ", " | ")
-MARKER_BOUNDARY_PUNCTUATION = frozenset({":", ";", ","})
+_CANONICAL_RECOMMENDED_PREFIX_RE = re.compile(r"^\(Recommended(?:\)| [^\n()]*\)) ")
+_INTERROGATIVE_RE = re.compile(r"(?<!\?)\?(?=$|\s|[)\]'\"])")
+_LEADING_RECOMMENDED_TAG_RE = re.compile(
+  r"^(?:\(\s*recommended[^()]*\)\s*[:\-\u2014]*\s*|recommended:\s*)",
+  re.IGNORECASE,
+)
+_MARKER_REGEXES: dict[str, re.Pattern[str]] = {
+  marker: (
+    re.compile(rf"(?<![0-9a-z]){re.escape(marker)}(?![0-9a-z])")
+    if marker[0].isalnum() and marker[-1].isalnum()
+    else re.compile(rf"(?:^|[\s:;,]){re.escape(marker)}(?:$|[\s:;,])")
+  )
+  for pair in PAIRED_BUNDLING_MARKERS
+  for marker in pair
+}
 
 
 def is_single_axis_modal_ready(question: str, options: Sequence[str]) -> bool:
@@ -76,18 +90,8 @@ def validate_options(raw_options: object) -> str | None:
 def strip_leading_recommended_tag(text: str) -> str:
   """Strip any leading '(Recommended...)' or 'Recommended:' prefix from a candidate option label."""
   current = text.strip()
-  while current:
-    lower = current.lower()
-    if lower.startswith(RECOMMENDED_TAG_LOWER):
-      close_idx = current.find(")")
-      open_idx = current.find("(", 1)
-      if close_idx > 0 and (open_idx < 0 or close_idx < open_idx):
-        current = current[close_idx + 1 :].lstrip(" :-\u2014")
-        continue
-    if lower.startswith("recommended:"):
-      current = current[len("recommended:") :].strip()
-      continue
-    break
+  while match := _LEADING_RECOMMENDED_TAG_RE.match(current):
+    current = current[match.end() :].strip()
   return current
 
 
@@ -196,44 +200,18 @@ def _check_option_single_axis_purity(options: Sequence[str]) -> str | None:
 
 
 def _split_recommended_body(option: str) -> str | None:
-  if not option.startswith(RECOMMENDED_HEAD):
-    return None
-  if len(option) > len(RECOMMENDED_HEAD) and option[len(RECOMMENDED_HEAD)] not in {")", " "}:
-    return None
-  close_idx = option.find(") ")
-  if close_idx < len(RECOMMENDED_HEAD):
-    return None
-  return option[close_idx + 2 :].strip()
+  match = _CANONICAL_RECOMMENDED_PREFIX_RE.match(option)
+  return option[match.end() :].strip() if match is not None else None
 
 
 def _find_paired_bundling_violation(prose_without_code: str) -> str | None:
   lowered = prose_without_code.lower()
   for left, right in PAIRED_BUNDLING_MARKERS:
-    if _contains_bundling_marker(lowered, left) and _contains_bundling_marker(lowered, right):
+    if _MARKER_REGEXES[left].search(lowered) and _MARKER_REGEXES[right].search(lowered):
       return (
         f"Unbundle multi-part '{left}' / '{right}' items into sequential 1-axis ask_question calls."
       )
   return None
-
-
-def _contains_bundling_marker(lowered: str, marker: str) -> bool:
-  is_word_marker = marker[0].isalnum() and marker[-1].isalnum()
-  start = 0
-  while (pos := lowered.find(marker, start)) >= 0:
-    end = pos + len(marker)
-    if is_word_marker:
-      before_ok = pos == 0 or not lowered[pos - 1].isalnum()
-      after_ok = end == len(lowered) or not lowered[end].isalnum()
-    else:
-      prev_ch = lowered[pos - 1] if pos > 0 else ""
-      before_ok = pos == 0 or prev_ch.isspace() or prev_ch in MARKER_BOUNDARY_PUNCTUATION
-      after_ok = (
-        end == len(lowered) or lowered[end].isspace() or lowered[end] in MARKER_BOUNDARY_PUNCTUATION
-      )
-    if before_ok and after_ok:
-      return True
-    start = pos + 1
-  return False
 
 
 def _check_top_level_semicolon(raw_text: str, *, subject: str) -> str | None:
@@ -314,13 +292,4 @@ def _advance_past_backtick_span(text: str, idx: int, out: list[str]) -> int:
 
 
 def _count_interrogatives(prose: str) -> int:
-  count = 0
-  length = len(prose)
-  for idx, ch in enumerate(prose):
-    if ch != "?":
-      continue
-    prev_ch = prose[idx - 1] if idx > 0 else ""
-    next_ch = prose[idx + 1] if idx + 1 < length else ""
-    if prev_ch != "?" and (not next_ch or next_ch.isspace() or next_ch in {")", "]", '"', "'"}):
-      count += 1
-  return count
+  return len(_INTERROGATIVE_RE.findall(prose))

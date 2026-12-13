@@ -2,14 +2,19 @@
 //! and `.txtar`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::{fmt, fs};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+use std::{fmt, fs, thread};
 
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_CONFIG_NAME: &str = "repo_lint.toml";
 const DEFAULT_PROJECT_MANIFEST: &str = "project.toml";
+const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+const GIT_POLL_INITIAL: Duration = Duration::from_micros(200);
+const GIT_POLL_MAX: Duration = Duration::from_millis(10);
 const PY_RULE_PREFIX: &str = "py-";
 const IGNORED_WALK_DIRS: &[&str] = &[
   ".git",
@@ -401,27 +406,48 @@ pub(crate) fn run_git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, 
   for var in GIT_REPO_ENV_VARS {
     cmd.env_remove(var);
   }
-  let output =
-    cmd.arg("-C").arg(repo_root).args(["-c", "core.quotePath=false"]).args(args).output().map_err(
-      |err| LintError::Git { message: format!("failed to spawn git {}: {err}", args.join(" ")) },
-    )?;
-  if !output.status.success() {
-    let stderr = String::from_utf8_lossy(&output.stderr);
+  let mut child = cmd
+    .arg("-C")
+    .arg(repo_root)
+    .args(["-c", "core.quotePath=false"])
+    .args(args)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .map_err(|err| LintError::Git {
+      message: format!("failed to spawn git {}: {err}", args.join(" ")),
+    })?;
+
+  let stdout_pipe = child.stdout.take();
+  let stderr_pipe = child.stderr.take();
+  let (status, stdout_bytes, stderr_bytes) = thread::scope(|scope| {
+    let out_handle = scope.spawn(|| read_child_pipe(stdout_pipe));
+    let err_handle = scope.spawn(|| read_child_pipe(stderr_pipe));
+    let wait_res = wait_child_bounded(&mut child, GIT_COMMAND_TIMEOUT, args);
+    let out_bytes = out_handle.join().unwrap_or_default();
+    let err_bytes = err_handle.join().unwrap_or_default();
+    wait_res.map(|exit_status| (exit_status, out_bytes, err_bytes))
+  })?;
+
+  if !status.success() {
+    let stderr = String::from_utf8_lossy(&stderr_bytes);
     return Err(LintError::Git {
       message: format!("git {} failed: {}", args.join(" "), stderr.trim()),
     });
   }
-  Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+  Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
 }
 
 pub(crate) fn resolve_git_binary() -> Result<PathBuf, LintError> {
   let cwd = std::env::current_dir().ok();
+  let cwd_canon = cwd.as_deref().and_then(|cur| fs::canonicalize(cur).ok());
   let path_var = std::env::var_os("PATH").ok_or_else(|| LintError::Git {
     message: "PATH environment variable is unset; cannot locate git".to_owned(),
   })?;
   let candidates: &[&str] = if cfg!(windows) { &["git.exe", "git.cmd", "git"] } else { &["git"] };
   for dir in std::env::split_paths(&path_var) {
-    if !dir.is_absolute() || cwd.as_ref().is_some_and(|cur| cur == &dir) {
+    if !dir.is_absolute() || is_same_directory(&dir, cwd.as_deref(), cwd_canon.as_deref()) {
       continue;
     }
     for name in candidates {
@@ -816,6 +842,48 @@ const fn segment_wildcard_match(pat: &str, text: &str) -> bool {
     p_idx += 1;
   }
   p_idx == p_bytes.len()
+}
+
+fn read_child_pipe<R: Read>(pipe: Option<R>) -> Vec<u8> {
+  let mut buf = Vec::new();
+  if let Some(mut reader) = pipe {
+    drop(reader.read_to_end(&mut buf));
+  }
+  buf
+}
+
+fn wait_child_bounded(
+  child: &mut Child,
+  timeout: Duration,
+  args: &[&str],
+) -> Result<ExitStatus, LintError> {
+  let deadline = Instant::now() + timeout;
+  let mut poll = GIT_POLL_INITIAL;
+  loop {
+    let polled = child.try_wait().map_err(|err| LintError::Git {
+      message: format!("failed polling git {}: {err}", args.join(" ")),
+    })?;
+    if let Some(status) = polled {
+      return Ok(status);
+    }
+    let now = Instant::now();
+    if now >= deadline {
+      drop(child.kill());
+      drop(child.wait());
+      return Err(LintError::Git {
+        message: format!("git {} timed out after {}s", args.join(" "), timeout.as_secs()),
+      });
+    }
+    thread::sleep(poll.min(deadline.saturating_duration_since(now)));
+    poll = poll.saturating_mul(2).min(GIT_POLL_MAX);
+  }
+}
+
+fn is_same_directory(candidate: &Path, cwd: Option<&Path>, cwd_canon: Option<&Path>) -> bool {
+  if cwd.is_some_and(|cur| cur == candidate) {
+    return true;
+  }
+  cwd_canon.is_some_and(|cur_canon| fs::canonicalize(candidate).ok().as_deref() == Some(cur_canon))
 }
 
 #[cfg(test)]

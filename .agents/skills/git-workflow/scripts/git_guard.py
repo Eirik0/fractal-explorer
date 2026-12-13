@@ -14,7 +14,17 @@ from typing import TextIO, cast
 
 PROTECTED_BRANCH = "main"
 FAST_ALLOW_KEYWORDS = ("git", "gh", "open_pr")
-STATEMENT_SEPARATORS = frozenset({";", "\n", "\r", "|", "&", "{", "}", "(", ")"})
+STATEMENT_SEPARATORS = frozenset({";", "\n", "\r", "|", "&", "(", ")"})
+GIT_REPO_ENV_VARS = frozenset(
+  {
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_WORK_TREE",
+  }
+)
 
 GIT_ARG_FLAGS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"})
 SWITCH_CREATE_FLAGS = frozenset({"-c", "--create", "-C", "--force-create"})
@@ -91,7 +101,7 @@ def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) 
   except json.JSONDecodeError:
     decision = GuardDecision("allow")
   except Exception:
-    lowered_raw = raw.lower()
+    lowered_raw = _strip_shell_escapes(raw.lower())
     if any(keyword in lowered_raw for keyword in FAST_ALLOW_KEYWORDS):
       decision = GuardDecision(
         "force_ask",
@@ -108,7 +118,7 @@ def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) 
 
 def evaluate_command(command_line: str, cwd: Path) -> GuardDecision:
   """Evaluate a shell command string against local branch and remote mutation guardrails."""
-  lowered = command_line.lower()
+  lowered = _strip_shell_escapes(command_line.lower())
   if not any(keyword in lowered for keyword in FAST_ALLOW_KEYWORDS):
     return GuardDecision("allow")
 
@@ -167,6 +177,7 @@ class _Lexer:
   stmt: list[str] = dataclasses.field(default_factory=list[str])
   buf: list[str] = dataclasses.field(default_factory=list[str])
   started: bool = False
+  token_brace_depth: int = 0
 
   def flush_statement(self) -> None:
     self.flush_token()
@@ -179,6 +190,7 @@ class _Lexer:
       self.stmt.append("".join(self.buf))
       self.buf.clear()
       self.started = False
+    self.token_brace_depth = 0
 
 
 def _read_raw_stdin(in_stream: TextIO | None) -> str:
@@ -361,6 +373,15 @@ def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
     git_exe = _resolve_git_executable()
     if git_exe is None:
       return None
+    run_env = (
+      {
+        key: val
+        for key, val in os.environ.items()
+        if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and val == "")
+      }
+      if (os.environ.keys() & GIT_REPO_ENV_VARS)
+      else None
+    )
     res = subprocess.run(
       [
         git_exe,
@@ -371,6 +392,7 @@ def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
         "--porcelain",
         "--untracked-files=no",
       ],
+      env=run_env,
       check=False,
       capture_output=True,
       text=True,
@@ -464,6 +486,10 @@ def _scan_python_args_for_open_pr(
   return False
 
 
+def _strip_shell_escapes(text: str) -> str:
+  return text.replace("`", "").replace("^", "")
+
+
 def _parse_command_statements(command_line: str) -> list[list[str]]:
   lex = _Lexer()
   quote: str | None = None
@@ -472,27 +498,61 @@ def _parse_command_statements(command_line: str) -> list[list[str]]:
   while idx < len(command_line):
     if quote is not None:
       idx, quote = _consume_quoted_char(command_line, idx, quote, lex.buf)
-      continue
-    ch = command_line[idx]
-    if ch == "#" and not lex.started:
-      idx = _skip_comment_line(command_line, idx)
-    elif ch in {"'", '"'}:
-      quote = ch
-      lex.started = True
-      idx += 1
-    elif ch in STATEMENT_SEPARATORS:
-      lex.flush_statement()
-      idx += 1
-    elif ch.isspace():
-      lex.flush_token()
-      idx += 1
     else:
-      lex.started = True
-      lex.buf.append(ch)
-      idx += 1
+      idx, quote = _consume_unquoted_char(command_line, idx, lex)
 
   lex.flush_statement()
   return lex.statements
+
+
+def _consume_unquoted_char(text: str, idx: int, lex: _Lexer) -> tuple[int, str | None]:
+  ch = text[idx]
+  if ch == "#" and not lex.started:
+    return _skip_comment_line(text, idx), None
+  if ch in {"'", '"'}:
+    lex.started = True
+    return idx + 1, ch
+  if ch == "`":
+    return _consume_unquoted_backtick(text, idx, lex), None
+  if ch in {"{", "}"}:
+    _consume_brace_char(ch, lex)
+  elif ch in STATEMENT_SEPARATORS:
+    lex.flush_statement()
+  elif ch.isspace():
+    lex.flush_token()
+  else:
+    lex.started = True
+    lex.buf.append(ch)
+  return idx + 1, None
+
+
+def _consume_brace_char(ch: str, lex: _Lexer) -> None:
+  in_arg_brace = bool(lex.stmt) and (
+    lex.token_brace_depth > 0 or (bool(lex.buf) and lex.buf[-1] in {"@", "^", "/"})
+  )
+  if ch == "{" and in_arg_brace:
+    lex.token_brace_depth += 1
+    lex.buf.append(ch)
+  elif ch == "}" and lex.token_brace_depth > 0:
+    lex.token_brace_depth -= 1
+    lex.buf.append(ch)
+  else:
+    lex.flush_statement()
+
+
+def _consume_unquoted_backtick(text: str, idx: int, lex: _Lexer) -> int:
+  next_ch = text[idx + 1] if idx + 1 < len(text) else ""
+  if not next_ch:
+    return idx + 1
+  if next_ch == "\r" and idx + 2 < len(text) and text[idx + 2] == "\n":
+    lex.flush_token()
+    return idx + 3
+  if next_ch in {"\n", "\r"}:
+    lex.flush_token()
+    return idx + 2
+  lex.started = True
+  lex.buf.append(next_ch)
+  return idx + 2
 
 
 def _consume_quoted_char(text: str, idx: int, quote: str, buf: list[str]) -> tuple[int, str | None]:

@@ -52,8 +52,14 @@ def test_fast_path_allows_non_git_commands_and_readonly_gh_queries(tmp_path: Pat
     "gh --version",
     "git push --dry-run origin HEAD",
     "git push -n origin HEAD",
+    "git show HEAD@{1}",
+    "git rev-parse v0.2.0^{commit}",
+    "git log origin/main@{upstream}..HEAD",
   ):
     assert git_guard.evaluate_command(cmd, tmp_path).decision == "allow"
+  assert git_guard._parse_command_statements("git show HEAD@{1} v0.2.0^{commit}") == [
+    ["git", "show", "HEAD@{1}", "v0.2.0^{commit}"]
+  ]
 
 
 def test_blocks_commits_on_symbolic_main_across_cd_and_dash_c_transitions(tmp_path: Path) -> None:
@@ -116,6 +122,23 @@ def test_blocks_commits_on_symbolic_main_across_cd_and_dash_c_transitions(tmp_pa
     ).decision
     == "deny"
   )
+  assert (
+    git_guard.evaluate_command('g`it commit -m "backtick escape on main"', repo).decision == "deny"
+  )
+  assert (
+    git_guard.evaluate_command("git `\r\ncommit -m 'crlf continuation on main'", repo).decision
+    == "deny"
+  )
+  assert (
+    git_guard.evaluate_command('try{git commit -m "attached try on main"}catch{}', repo).decision
+    == "deny"
+  )
+  assert (
+    git_guard.evaluate_command(
+      'if ($true) {} else{git commit -m "attached else on main"}', repo
+    ).decision
+    == "deny"
+  )
 
 
 def test_blocks_dirty_branch_creation_while_allowing_stash_untracked_and_worktree(
@@ -160,6 +183,10 @@ def test_parentheses_escaped_backslashes_and_mutating_gh_verbs_trigger_force_ask
 
   for gated in (
     "git push -u origin HEAD",
+    "g`it push -u origin HEAD",
+    "git `\r\npush origin HEAD",
+    "1 | ForEach-Object -Process:{git push origin HEAD}",
+    "{git push origin HEAD}",
     "(git push origin HEAD)",
     '$url = (gh pr create --title "Ship feature")',
     '$url = gh pr create --title "Unparenthesized capture"',

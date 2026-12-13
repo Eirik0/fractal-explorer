@@ -83,6 +83,7 @@ def collect_pr_changed_files(repo_root: Path, base_ref: str) -> tuple[str, ...]:
     "--name-only",
     "--no-renames",
     "-z",
+    "--end-of-options",
     f"origin/{base_ref}...HEAD",
   )
   paths = sorted({entry for entry in raw.split("\0") if entry})

@@ -123,8 +123,17 @@ fn check_rust_hygiene(
   for (line, text) in scan_rust_comments(content) {
     check_comment_text(rel, line, &text, diags);
   }
-  let Ok(parsed) = syn::parse_file(content) else {
-    return;
+  let parsed = match syn::parse_file(content) {
+    Ok(file) => file,
+    Err(err) => {
+      diags.push(Diagnostic::error(
+        rel,
+        err.span().start().line.max(1),
+        "rust-syntax-error",
+        format!("Rust syntax error: {err}"),
+      ));
+      return;
+    }
   };
   let is_test_file = is_test_like_path(rel);
   let is_host_pkg =
@@ -245,6 +254,18 @@ fn check_ts_hygiene(rel: &str, content: &str, cfg: &RepoLintConfig, diags: &mut 
     return;
   };
   let parsed = Parser::new(&allocator, content, source_type).parse();
+  if let Some(first_err) = parsed.diagnostics.first() {
+    let err_line = first_err.labels.as_ref().first().map_or(1, |label| {
+      line_number_at_offset(content, usize::try_from(label.offset()).unwrap_or(0))
+    });
+    diags.push(Diagnostic::error(
+      rel,
+      err_line,
+      "ts-syntax-error",
+      format!("TypeScript syntax error: {first_err}"),
+    ));
+    return;
+  }
   let is_test = is_test_like_path(rel);
   let allow_suppression = is_test || cfg.topology.allowed_suppression_paths.contains(rel);
 

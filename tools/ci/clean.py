@@ -29,6 +29,7 @@ CLEAN_ALL_STATIC_REL_PATHS = (
 )
 USAGE = "Usage: python -m tools.ci.clean <build | all> [--repo-root <path>]"
 VENV_STUB_PREFIX = "venv-clean-stub-"
+CLEAN_REEXEC_TIMEOUT_SECONDS = 120.0
 _REPO_ROOT_ARG_TOKENS = 2
 
 
@@ -143,6 +144,7 @@ def _reexec_outside_active_windows_venv(repo_root: Path, raw_args: list[str]) ->
     cwd=REPO_ROOT,
     env=env,
     check=False,
+    timeout=CLEAN_REEXEC_TIMEOUT_SECONDS,
   )
   return result.returncode
 
