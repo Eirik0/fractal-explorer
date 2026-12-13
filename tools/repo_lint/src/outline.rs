@@ -1,6 +1,7 @@
 //! Code-fence width, `doc-ref:` proof anchor, Rust Stepdown, and TypeScript TDZ Stepdown gates.
 
 mod rust;
+mod stepdown;
 mod ts;
 
 use std::collections::{BTreeMap, BTreeSet};
