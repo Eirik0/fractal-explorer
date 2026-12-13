@@ -1,8 +1,15 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 
 use super::check_hygiene;
-use crate::config::{GeneralConfig, RepoLintConfig, StrataConfig, TopologyConfig, parse_txtar};
+use crate::config::{
+  GeneralConfig,
+  RepoLintConfig,
+  Stratum,
+  TargetSpec,
+  TopologyConfig,
+  parse_txtar,
+};
 
 #[test]
 fn flags_inline_tests_test_prefixes_non_hermetic_imports_tuples_and_suppressions() {
@@ -22,18 +29,22 @@ mod tests {
     let _ = time::sleep;
   }
 }
--- fractal-explorer-ui/src/helper.ts --
+-- web-ui/src/helper.ts --
 // @ts-nocheck
 export function pairCoords(raw: unknown): readonly [number, number] {
   const arrowPair = (): [string, string] => ["a", "b"];
   void arrowPair;
   return (raw as unknown as [number, number]);
 }
--- fractal-explorer-ui/src/worker/worker_transport.ts --
+-- web-ui/src/worker/worker_transport.ts --
 // oxlint-disable
 export function decodeTransport(raw: unknown): number {
   return (raw as unknown as number);
 }
+-- crates/lib_a/src/broken.rs --
+pub fn unclosed( {
+-- web-ui/src/broken.ts --
+export const missingValue = ;
 "#;
   let files_map = parse_txtar(archive);
   let temp = make_temp_dir("hygiene_specimens");
@@ -53,6 +64,8 @@ export function decodeTransport(raw: unknown): number {
   assert!(rules.contains("rust-hermetic-test"));
   assert!(rules.contains("no-suppression"));
   assert!(rules.contains("ts-no-homogeneous-tuple"));
+  assert!(rules.contains("rust-syntax-error"));
+  assert!(rules.contains("ts-syntax-error"));
   assert_eq!(
     diags.iter().filter(|d| d.rule == "ts-no-homogeneous-tuple").count(),
     2,
@@ -82,24 +95,36 @@ fn sample_config() -> RepoLintConfig {
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
+      project_manifest_path: "project.toml".to_owned(),
     },
-    strata: StrataConfig {
-      s0: vec![".clippy.toml".to_owned(), "repo_lint.toml".to_owned()],
-      s1: vec!["crates/**".to_owned(), "fractal-explorer-ui/**".to_owned()],
-      s2: vec!["docs/**".to_owned()],
-    },
+    targets: vec![
+      TargetSpec {
+        id: "s0".to_owned(),
+        paths: vec![".clippy.toml".to_owned(), "repo_lint.toml".to_owned()],
+        stratum: Stratum::S0,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        id: "s1".to_owned(),
+        paths: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
+        stratum: Stratum::S1,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        id: "s2".to_owned(),
+        paths: vec!["docs/**".to_owned()],
+        stratum: Stratum::S2,
+        ..TargetSpec::default()
+      },
+    ],
     topology: TopologyConfig {
       allowed_suppression_paths: BTreeSet::from([
-        "fractal-explorer-ui/src/worker/worker_transport.ts".to_owned(),
+        "web-ui/src/worker/worker_transport.ts".to_owned()
       ]),
-      host_packages: BTreeSet::from(["crates/fractal_server".to_owned()]),
-      peer_family_dirs: BTreeSet::new(),
-      s1_crate_allowed_deps: BTreeMap::new(),
-      s2_smoke_tests: BTreeSet::new(),
-      shell_entrypoints: BTreeSet::new(),
+      host_packages: BTreeSet::from(["crates/app_server".to_owned()]),
+      ..TopologyConfig::default()
     },
-    thresholds: Vec::new(),
-    contracts: Vec::new(),
+    ..RepoLintConfig::default()
   }
 }
 

@@ -21,7 +21,8 @@ use syn::{
   Visibility,
 };
 
-use crate::config::{ContractSpec, Diagnostic, LintError, RepoLintConfig, read_utf8};
+use crate::config::{ContractSpec, Diagnostic, LintError, RepoLintConfig};
+use crate::repo_io::read_utf8;
 
 const MAX_SAFE_JS_INTEGER: u128 = 9_007_199_254_740_991;
 const OXFMT_PRINT_WIDTH: usize = 100;
@@ -44,7 +45,11 @@ pub(crate) fn emit_contracts(
     let rendered = generate_contract_ts(spec, &sources)?;
     let out_path = repo_root.join(&spec.output);
     if check_only {
-      let actual = fs::read_to_string(&out_path).unwrap_or_default();
+      let actual = match fs::read_to_string(&out_path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(source) => return Err(LintError::Io { path: out_path, source }),
+      };
       if actual != rendered {
         diags.push(Diagnostic::error(
           spec.output.clone(),

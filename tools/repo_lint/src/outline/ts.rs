@@ -20,8 +20,8 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 
+use super::stepdown::{StepdownNode, check_tiered_call_dag_stepdown};
 use crate::config::{Diagnostic, line_number_at_offset};
-use crate::tarjan::condense_sccs;
 
 pub(super) fn check_ts_outline(rel: &str, source: &str, diags: &mut Vec<Diagnostic>) {
   let allocator = Allocator::default();
@@ -158,7 +158,7 @@ fn compute_tdz_exempt_privates<'a>(
   let mut exempt = tdz.refs;
   let mut worklist: Vec<String> =
     tdz.calls.into_iter().filter(|name| private_fns.contains_key(name)).collect();
-  let priv_names: BTreeSet<String> = private_fns.keys().cloned().collect();
+  let priv_names: BTreeSet<&str> = private_fns.keys().map(String::as_str).collect();
   while let Some(cur) = worklist.pop() {
     exempt.insert(cur.clone());
     if let Some(func) = private_fns.get(&cur) {
@@ -366,58 +366,27 @@ fn check_ts_fn_tiers(
   same_receiver_only: bool,
   diags: &mut Vec<Diagnostic>,
 ) {
-  for tier_pub in [true, false] {
-    let group: Vec<&TsFnItem<'_, '_>> = items.iter().filter(|i| i.is_public == tier_pub).collect();
-    if group.len() < 2 {
-      continue;
-    }
-    check_ts_single_tier(rel, &group, same_receiver_only, diags);
-  }
-}
-
-fn check_ts_single_tier(
-  rel: &str,
-  group: &[&TsFnItem<'_, '_>],
-  same_receiver_only: bool,
-  diags: &mut Vec<Diagnostic>,
-) {
-  let index_by_name: BTreeMap<String, usize> =
-    group.iter().enumerate().map(|(idx, item)| (item.name.clone(), idx)).collect();
-  let tier_names: BTreeSet<String> = index_by_name.keys().cloned().collect();
-  let mut edges = vec![BTreeSet::new(); group.len()];
-  for (caller_idx, item) in group.iter().enumerate() {
-    for callee in collect_ts_body_refs(item.func, &tier_names, same_receiver_only) {
-      if let Some(&callee_idx) = index_by_name.get(&callee)
-        && callee_idx != caller_idx
-      {
-        edges[caller_idx].insert(callee_idx);
-      }
-    }
-  }
-
-  let sccs = condense_sccs(group.len(), &edges);
-  for (from_idx, targets) in edges.iter().enumerate() {
-    for &to_idx in targets {
-      if sccs[from_idx] != sccs[to_idx] && from_idx > to_idx {
-        let source_fn = group[from_idx];
-        let target_fn = group[to_idx];
-        diags.push(Diagnostic::error(
-          rel,
-          source_fn.line,
-          "ts-call-stepdown",
-          format!(
-            "Caller '{}' (line {}) must precede same-tier helper '{}' (line {}).",
-            source_fn.name, source_fn.line, target_fn.name, target_fn.line
-          ),
-        ));
-      }
-    }
-  }
+  let nodes: Vec<StepdownNode<'_, u8, &Function<'_>>> = items
+    .iter()
+    .map(|item| StepdownNode {
+      name: item.name.as_str(),
+      tier: u8::from(!item.is_public),
+      line: item.line,
+      body: item.func,
+    })
+    .collect();
+  check_tiered_call_dag_stepdown(
+    rel,
+    "ts-call-stepdown",
+    &nodes,
+    |func, tier_names| collect_ts_body_refs(func, tier_names, same_receiver_only),
+    diags,
+  );
 }
 
 fn collect_ts_body_refs(
   func: &Function<'_>,
-  tier_names: &BTreeSet<String>,
+  tier_names: &BTreeSet<&str>,
   same_receiver_only: bool,
 ) -> BTreeSet<String> {
   let mut visitor = TsRefCollector { tier_names, same_receiver_only, found: BTreeSet::new() };
@@ -428,7 +397,7 @@ fn collect_ts_body_refs(
 }
 
 struct TsRefCollector<'a> {
-  tier_names: &'a BTreeSet<String>,
+  tier_names: &'a BTreeSet<&'a str>,
   same_receiver_only: bool,
   found: BTreeSet<String>,
 }
@@ -455,7 +424,7 @@ impl<'a> Visit<'a> for TsRefCollector<'_> {
   fn visit_private_field_expression(&mut self, it: &oxc_ast::ast::PrivateFieldExpression<'a>) {
     if self.same_receiver_only && matches!(it.object, Expression::ThisExpression(_)) {
       let key = format!("#{}", it.field.name);
-      if self.tier_names.contains(&key) {
+      if self.tier_names.contains(key.as_str()) {
         self.found.insert(key);
       }
     }

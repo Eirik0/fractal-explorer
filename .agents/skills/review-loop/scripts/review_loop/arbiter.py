@@ -6,9 +6,21 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
 
+from review_loop.decoders import load_project_review_config
 from review_loop.deduplicate import normalize_repo_path
 from review_loop.digest import StructuralDigest
 from review_loop.git_diff import DEFAULT_REPO_ROOT, DiffBundle
+from single_axis import (
+  MAX_DECISION_OPTIONS,
+  MAX_OPTION_LABEL_CHARS,
+  MAX_QUESTION_CHARS,
+  MIN_DECISION_OPTIONS,
+  MIN_OPTION_CHARS,
+  MIN_QUESTION_CHARS,
+  RECOMMENDED_CANONICAL,
+  is_single_axis_modal_ready,
+  strip_leading_recommended_tag,
+)
 
 
 MACRO_LENS_ID = "macro-architecture-trajectory"
@@ -18,25 +30,12 @@ ARBITER_ROLE_TITLE = "Chief-Architect Arbiter: Cross-Tier Precedence & Materiali
 VALID_SCOPES = frozenset({"holistic", "step"})
 FAST_STEP_MODELS = frozenset({"flash", "flash_lite"})
 PROMOTE_TARGETS = ("none", "S0_test_or_lint", "struct_or_skill_invariant")
+RESOLUTION_MODES = ("single_axis_commit", "open_frame")
 
 MIN_MULTI_COMMITS = 2
 MIN_STRUCTURAL_SOURCE_FILES = 4
 MAX_MACRO_CHALLENGES = 4
 MAX_ARBITER_DECISIONS = 3
-MIN_DECISION_ALTERNATIVES = 1
-MAX_DECISION_ALTERNATIVES = 3
-MIN_QUESTION_CHARS = 12
-MAX_QUESTION_CHARS = 300
-MIN_OPTION_CHARS = 3
-MAX_OPTION_CHARS = 360
-RECOMMENDED_CANONICAL = "(Recommended) "
-RECOMMENDED_TAG_LOWER = "(recommended"
-TRIVIAL_BINARY_ANSWERS = frozenset({"yes", "no"})
-PAIRED_BUNDLING_REPLACEMENTS: tuple[tuple[str, str, str, str], ...] = (
-  ("part 1", "part 2", "first", "second"),
-  ("(1)", "(2)", "first", "second"),
-  ("(a)", "(b)", "first", "second"),
-)
 
 STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "**/Cargo.toml",
@@ -46,7 +45,9 @@ STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "justfile",
   "knip.json",
   "mise.toml",
+  "project.toml",
   "pyproject.toml",
+  "repo_lint.toml",
   "rust-toolchain.toml",
   "deny.toml",
   ".cargo/**",
@@ -65,15 +66,16 @@ STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   ".github/**",
   ".agents/**",
   "AGENTS.md",
-  "*ROADMAP.md",
+  "docs/plans/**",
+  "**/*roadmap.md",
   "tools/ci/**",
   "tools/linters/**",
-  "crates/fractal_state/**",
   "**/*api.ts",
   "**/api.ts",
 )
 
 _STR_FIELD: dict[str, object] = {"type": "string"}
+_NON_EMPTY_STR_FIELD: dict[str, object] = {"type": "string", "minLength": MIN_OPTION_CHARS}
 _STR_LIST_FIELD: dict[str, object] = {"type": "array", "items": _STR_FIELD}
 _SEVERITY_FIELD: dict[str, object] = {"type": "string", "enum": ["high", "medium", "low"]}
 _QUESTION_FIELD: dict[str, object] = {
@@ -81,10 +83,20 @@ _QUESTION_FIELD: dict[str, object] = {
   "minLength": MIN_QUESTION_CHARS,
   "maxLength": MAX_QUESTION_CHARS,
 }
-_OPTION_FIELD: dict[str, object] = {
+_OPTION_LABEL_FIELD: dict[str, object] = {
   "type": "string",
   "minLength": MIN_OPTION_CHARS,
-  "maxLength": MAX_OPTION_CHARS,
+  "maxLength": MAX_OPTION_LABEL_CHARS,
+}
+_DECISION_OPTION_FIELD: dict[str, object] = {
+  "type": "object",
+  "properties": {
+    "label": _OPTION_LABEL_FIELD,
+    "mechanics": _NON_EMPTY_STR_FIELD,
+    "pros": _NON_EMPTY_STR_FIELD,
+    "cons": _NON_EMPTY_STR_FIELD,
+  },
+  "required": ["label", "mechanics", "pros", "cons"],
 }
 
 MACRO_SCHEMA: dict[str, object] = {
@@ -137,6 +149,7 @@ ARBITER_SCHEMA: dict[str, object] = {
         "properties": {
           "source_ids": {"type": "array", "items": _STR_FIELD, "minItems": 1},
           "depends_on": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+          "resolution_mode": {"type": "string", "enum": list(RESOLUTION_MODES)},
           "severity": _SEVERITY_FIELD,
           "file": _STR_FIELD,
           "related_files": _STR_LIST_FIELD,
@@ -146,19 +159,19 @@ ARBITER_SCHEMA: dict[str, object] = {
           "invariant_or_reachability": _STR_FIELD,
           "why": _STR_FIELD,
           "specimen": _STR_FIELD,
-          "tradeoffs": _STR_FIELD,
-          "recommendation": _OPTION_FIELD,
-          "alternatives": {
+          "options": {
             "type": "array",
-            "items": _OPTION_FIELD,
-            "minItems": MIN_DECISION_ALTERNATIVES,
-            "maxItems": MAX_DECISION_ALTERNATIVES,
+            "items": _DECISION_OPTION_FIELD,
+            "minItems": MIN_DECISION_OPTIONS,
+            "maxItems": MAX_DECISION_OPTIONS,
           },
+          "recommendation_sacrifice": _NON_EMPTY_STR_FIELD,
           "promote_to": {"type": "string", "enum": list(PROMOTE_TARGETS)},
         },
         "required": [
           "source_ids",
           "depends_on",
+          "resolution_mode",
           "severity",
           "file",
           "title",
@@ -166,9 +179,8 @@ ARBITER_SCHEMA: dict[str, object] = {
           "invariant_or_reachability",
           "why",
           "specimen",
-          "tradeoffs",
-          "recommendation",
-          "alternatives",
+          "options",
+          "recommendation_sacrifice",
           "promote_to",
         ],
       },
@@ -202,6 +214,15 @@ class ArbitrationOutcome:
   vetoed_count: int
 
 
+@dataclasses.dataclass(frozen=True)
+class ArbiterDigestView:
+  """Serialized Stage-0 digest and Round-2 delta/focus metadata for Stage-2 arbitration."""
+
+  markdown: str
+  pass2_delta_markdown: str = ""
+  round2_focus_files: tuple[str, ...] = ()
+
+
 def resolve_review_scope(
   raw_scope: str,
   *,
@@ -227,10 +248,13 @@ def should_run_macro_critic(
   *,
   scope: str,
   prior_fixes: str,
+  repo_root: Path = DEFAULT_REPO_ROOT,
 ) -> bool:
   """Determine whether Stage 1 should co-schedule the checklist-free Macro Critic in parallel."""
-  if prior_fixes or scope != "holistic":
+  if scope != "holistic":
     return False
+  if prior_fixes:
+    return digest.pass2_macro_trigger
   source_count = sum(1 for fd in digest.file_deltas if fd.role in {"prod", "test"})
   has_topology_mutation = any(
     fd.label.endswith(("(added)", "(deleted)", "(untracked)"))
@@ -239,8 +263,12 @@ def should_run_macro_critic(
     for fd in digest.file_deltas
     if fd.role in {"prod", "test"}
   )
+  trigger_patterns = (
+    *STRUCTURAL_TRIGGER_PATTERNS,
+    *load_project_review_config(repo_root).structural_triggers,
+  )
   touches_structural_path = any(
-    any(PurePosixPath(fd.path).full_match(pat) for pat in STRUCTURAL_TRIGGER_PATTERNS)
+    any(PurePosixPath(fd.path).full_match(pat) for pat in trigger_patterns)
     for fd in digest.file_deltas
   )
   return (
@@ -266,6 +294,8 @@ def build_macro_prompt(
   *,
   user_goal: str,
   approved_decisions: str,
+  prior_fixes: str = "",
+  round2_focus_files: Sequence[str] = (),
 ) -> str:
   """Build the checklist-free, zero-raw-diff Stage-1 Macro Critic prompt."""
   goal_block = f"\n## User Goal (Product / UX Outcome Only)\n{user_goal}\n" if user_goal else ""
@@ -275,8 +305,11 @@ def build_macro_prompt(
     if approved_decisions
     else ""
   )
+  round2_block = _format_round2_convergence_block(
+    prior_fixes, digest.pass2_delta_markdown, round2_focus_files
+  )
   return (
-    f"You are the fresh-context **{MACRO_ROLE_TITLE}** reviewer for `fractal-explorer`.\n"
+    f"You are the fresh-context **{MACRO_ROLE_TITLE}** reviewer for this repository.\n"
     "Operate as a root-cause, zero-base architectural and trajectory critic - NOT a "
     "line-by-line style/checklist linter "
     "(tactical lenses already check line-level bugs, formatting, and idioms).\n"
@@ -285,41 +318,40 @@ def build_macro_prompt(
     "Never call `run_command` (shell execution is disabled). Keep `read_file` calls <= 6 on "
     "high-signal structural seams.\n\n"
     "## Precedence Order & Subtractive Scope Bounds\n"
-    "`S3 Explicit User Decisions > S0 Compiler/Tests > Hot-Path Mechanical Sympathy & "
+    "`S3 Explicit User Decisions > S0 Static Verifiers/Tests > Hot-Path Mechanical Sympathy & "
     "Register Residency "
     "(AGENTS.md §1 & Law 2: Control vs. Hot Data Plane) > Single-Authority Minimalism (Law 3), "
     "Functional Core (Law 1), & "
-    "ROADMAP Phase N+1..10 Fitness > Local DRY / SLAP / Textbook OOP`.\n"
+    "Roadmap Phase N+1+ Fitness > Local DRY / SLAP / Textbook OOP`.\n"
     "- Never propose additive unprompted product features or speculative pre-1.0 "
     "backward-compatibility contortions.\n"
+    "- Keep every challenge strictly unbundled on 1 primary architectural seam—never bundle "
+    "unrelated CI, lint, or refactor riders into one challenge.\n"
     '- Return `{"challenges": []}` when the branch skeleton is clean; emit at most `4` '
     "high-leverage challenges.\n"
     f"{goal_block}"
-    f"{decisions_block}\n"
+    f"{decisions_block}"
+    f"{round2_block}\n"
     "## Five Counterfactual Evaluation Axes\n"
     "1. **Domain Authority, Directionality, & Signature Ergonomics:** Verify single state "
-    "ownership (`Law 3`, e.g. "
-    "`SafeImage` owns pixel dimensions, never `CartesianSpace`), avoid contagious `&mut self` "
-    "/ `<'a>` ripple where `!Sync` "
+    "ownership (`Law 3`: keep authoritative state in one owner rather than leaking upward into "
+    "pure math/geometry types), avoid contagious `&mut self` / `<'a>` ripple where `!Sync` "
     "`Cell<T>` or value types suffice, and preserve flat register-resident inner loops "
     "(`AGENTS.md §1 & Law 2`).\n"
-    "2. **`ROADMAP.md` `Phase N+1` Trajectory & Zero-Prod-Caller Pruning:** Flag "
-    "runtime-agnostic orchestration stranded in a "
-    "host crate needed by `Phase N+1`, or `Phase N+2+` scaffolding / exports whose only "
-    "callers are unit tests.\n"
-    "3. **Representation Minimalism & Deletion Test:** Challenge custom scripts, hooks, "
-    "string-built templates, stateless "
-    "wrapper classes, or 10+ per-site lint attributes where a declarative template, root "
-    "config, macro, or native tool "
-    "works.\n"
+    "2. **Roadmap `Phase N+1+` Trajectory & Zero-Prod-Caller Pruning:** Flag runtime-agnostic "
+    "orchestration stranded in a host package needed by upcoming phases, or speculative "
+    "scaffolding / exports whose only callers are unit tests.\n"
+    "3. **Stratified Minimalism (`S1` Zero-Bloat vs. `S0`/`S2` Reusable In-House Engines):** "
+    "In `S1` shipping runtime, challenge speculative wrappers or abstractions where flat data "
+    "or native language features suffice. In `S0`/`S2` verification, CI, and agentic tooling, "
+    "challenge fragile path-glob soup, regex patches, or external bloat whenever a clean, "
+    "zero-dependency, repo-agnostic declarative subsystem solves the root problem generally.\n"
     "4. **Bilateral Contract Symmetry, Policy Blast Radius, & Aggregate CI Matrix:** Check "
-    "`UI == Server` constant limits, "
-    "config-scoped linter exemptions, and cross-workflow `.github/workflows/*.yaml` build "
-    "duplication.\n"
-    "5. **Multi-Crate Ergonomics, Anti-Metric-Gaming, & Commit-Seam Atomicity:** Flag flat "
-    "`pub use` export soup, artificial "
-    "directory sharding or multi-concern test monoliths (`>500` LoC), and commits mixing bulk "
-    "moves with feature edits.\n\n"
+    "cross-boundary constant/schema parity, repo-wide linter symmetry across strata, and "
+    "cross-workflow `.github/workflows/*.yaml` build duplication.\n"
+    "5. **Multi-Package Ergonomics, Anti-Metric-Gaming, & Commit-Seam Atomicity:** Flag flat "
+    "`pub use` export soup, artificial directory sharding or multi-concern test monoliths "
+    "(`>500` LoC), and commits mixing bulk moves with feature edits.\n\n"
     f"{digest.markdown}\n\n"
     "Return your structured result via `finish` matching the schema "
     '(`{"challenges": []}` if structurally clean).'
@@ -328,10 +360,11 @@ def build_macro_prompt(
 
 def build_arbiter_prompt(
   candidates: Mapping[str, Mapping[str, object]],
-  digest: StructuralDigest,
+  digest: StructuralDigest | ArbiterDigestView | str,
   *,
   user_goal: str,
   approved_decisions: str,
+  prior_fixes: str = "",
 ) -> str:
   """Build the Stage-2 Chief-Architect Arbiter prompt over compact Stage-1 candidate JSON."""
   goal_block = f"\n## User Goal\n{user_goal}\n" if user_goal else ""
@@ -340,45 +373,55 @@ def build_arbiter_prompt(
     if approved_decisions
     else ""
   )
+  digest_markdown = digest if isinstance(digest, str) else digest.markdown
+  pass2_md = "" if isinstance(digest, str) else digest.pass2_delta_markdown
+  focus_files = digest.round2_focus_files if isinstance(digest, ArbiterDigestView) else ()
+  round2_block = _format_round2_convergence_block(prior_fixes, pass2_md, focus_files)
   candidates_json = json.dumps(list(candidates.values()), indent=2)
   return (
-    f"You are the **{ARBITER_ROLE_TITLE}** for `fractal-explorer`.\n"
+    f"You are the **{ARBITER_ROLE_TITLE}** for this repository.\n"
     "Never call `run_command`. Keep `read_file` calls <= 6 (to break cross-tier conflicts and "
     "quote exact 2-6 line `specimen` blocks for surviving `decisions`). "
     "You MUST ground every item strictly in `source_ids` / `source_id` from Stage-1 Candidates "
     "below - never invent IDs.\n\n"
     "## Arbitration Precedence & 4-Gate Monotonic Materiality Floor\n"
-    "`S3 Approved Decisions > S0 Compiler/Tests > Hot-Path Register Residency "
+    "`S3 Approved Decisions > S0 Static Verifiers/Tests > Hot-Path Register Residency "
     "(AGENTS.md §1 & Law 2) > "
-    "Single-Authority Minimalism (Law 3), Functional Core (Law 1), & Phase N+1 Trajectory > "
+    "Single-Authority Minimalism (Law 3), Functional Core (Law 1), & Phase N+1+ Trajectory > "
     "Tactical Local DRY/SLAP`.\n"
     "1. **Veto Regressions & Promote Dominated Fixes (`vetoed_ids`, `promoted_auto_fixes`):** "
     "Unmentioned `A*` items survive automatically in `auto_fix`. Veto any `A*` that leaks "
-    "lower-stratum authority upward (`CartesianSpace::image_size()`), splits register-resident "
-    "hot loops, adds lifetime sprawl, defends zero-prod-caller exports, lacks reachability, or "
-    "polishes a file slated for macro deletion. Reclassify any `D*`/`M*` item strictly "
-    "dominated by `S0..S2` laws (`<= 60` LoC, zero UX/scope/wire/dependency ambiguity) into "
+    "lower-stratum authority upward into pure core types, splits register-resident hot loops, "
+    "adds lifetime sprawl, defends zero-prod-caller exports, lacks reachability, or polishes a "
+    "file slated for deletion. Reclassify any `D*`/`M*` item strictly dominated by `S0..S2` "
+    "laws (`<= 60` LoC, zero UX/scope/wire/config-carve-out/subsystem ambiguity) into "
     "`promoted_auto_fixes` (`0` user modals).\n"
-    "2. **Enforce 4-Gate Materiality Floor & Causal Atomic Brief Packets (`decisions <= 3`):** "
-    "Keep a `D*`/`M*` decision ONLY when genuine Pareto trade-offs remain on (A) concept/code "
-    "deletion, (B) domain authority or hot-path design, (C) `Phase N+1` / bilateral contract / "
-    "CI parity, or (D) commit-seam structure. Order `decisions` causally (`root -> child`, "
-    "setting 1-based `depends_on` indices or `[]` for roots) and NEVER bundle orthogonal "
-    "mechanisms or `Part 1 + Part 2` into one decision. For each decision, emit: single-line "
-    "atomic `question` (`<= 260` chars, `1` `?`), `2-6` line `specimen` (code slice, target "
-    "signature, or file-tree seam), proportional `tradeoffs` (concise honest prose stating why the "
-    "recommendation wins, what it sacrifices, and when each alternative is preferable—never "
-    "repetitive per-option Pros/Cons templates or trivial 10-40 LoC counts, backed by multi-lens "
-    "Socratic critique: radical deletion/fatal-flaw, general solution vs local patch, provable vs "
-    "taste, edge-case red-team, horizon split—flipping `recommendation` whenever a cleaner/more "
-    "general design wins), single-line `(Recommended) `-prefixed `recommendation` (`<= 220` "
-    "chars), `1..3` single-line `alternatives` (`<= 220` chars), and `promote_to`.\n"
+    "2. **Enforce 4-Gate Materiality Floor, Mode Routing, & Unified `options` Brief Packets "
+    "(`decisions <= 3`):** Keep a `D*`/`M*` decision ONLY when genuine Pareto trade-offs remain "
+    "on (A) concept/code deletion or `S0`/`S2` in-house subsystem generality vs. tactical patch "
+    "(keeping `S1` zero-bloat while favoring clean zero-dep declarative `S0`/`S2` engines over "
+    "brittle globs/patches), (B) domain authority or hot-path design, (C) `Phase N+1+` / "
+    "bilateral contract / CI parity, or (D) commit-seam structure.\n"
+    "   - Order `decisions` causally (`root -> child`, 1-based `depends_on` or `[]` for roots) "
+    "and NEVER bundle orthogonal axes, `;`-chained clauses, `2x2` matrices, or `Part 1 + Part 2` "
+    "into one decision—split distinct axes into separate `decisions` entries.\n"
+    "   - Set `resolution_mode` to `'open_frame'` whenever multiple coupled axes or open "
+    "abstraction boundaries require decomposing into sequential 1-axis steps before invoking "
+    "`ask_question`, and `'single_axis_commit'` when the frame is already closed onto 1 pure "
+    "axis ready for a verbatim single-choice dialog (`question <= 260` chars with `1` `?`).\n"
+    "   - Populate `options` (`2..4` entries, where `options[0]` is your recommended choice and "
+    "`options[1:]` are the distinct alternatives): give each entry a concise single-line `label` "
+    "(`<= 220` chars, without `'Other'`), concrete operational `mechanics`, substantive `pros`, "
+    "and substantive `cons` (evaluating steady-state simplicity rather than one-time diff size, "
+    "and placing whichever candidate wins at `options[0]`), plus non-empty "
+    "`recommendation_sacrifice`, `2-6` line `specimen`, and `promote_to`.\n"
     "3. **Synthesize `architectural_notes`:** Provide 1-3 concise bullets summarizing accepted "
-    "design trade-offs or explicit `ROADMAP.md` deferrals for the human PR diff walkthrough.\n"
+    "design trade-offs or explicit roadmap deferrals for the human PR diff walkthrough.\n"
     f"{goal_block}"
-    f"{decisions_block}\n"
+    f"{decisions_block}"
+    f"{round2_block}\n"
     f"## Stage-1 Candidates ({len(candidates)})\n```json\n{candidates_json}\n```\n\n"
-    f"{digest.markdown}\n\n"
+    f"{digest_markdown}\n\n"
     "Return your structured arbitration result via `finish`."
   )
 
@@ -399,29 +442,9 @@ def apply_arbitration(
     else set()
   )
 
-  decision_entries: list[tuple[int, list[str], dict[str, object]]] = []
-  raw_decisions = arbiter_result.get("decisions")
-  if isinstance(raw_decisions, Sequence) and not isinstance(raw_decisions, str):
-    for raw_idx, item in enumerate(cast("Sequence[object]", raw_decisions), start=1):
-      if not isinstance(item, Mapping):
-        continue
-      dec_map = cast("Mapping[str, object]", item)
-      raw_sources = dec_map.get("source_ids")
-      valid_sources = (
-        [
-          str(s).strip()
-          for s in cast("Sequence[object]", raw_sources)
-          if str(s).strip() in candidates and str(s).strip() not in vetoed_set
-        ]
-        if isinstance(raw_sources, Sequence) and not isinstance(raw_sources, str)
-        else []
-      )
-      if not valid_sources:
-        continue
-      normalized = _normalize_decision(dec_map, valid_sources, candidates, repo_root)
-      if normalized is not None:
-        decision_entries.append((raw_idx, valid_sources, normalized))
-
+  decision_entries = _collect_valid_decisions(
+    arbiter_result.get("decisions"), candidates, vetoed_set, repo_root
+  )
   kept_entries = decision_entries[:MAX_ARBITER_DECISIONS]
   raw_to_kept_pos = {raw_idx: pos for pos, (raw_idx, _, _) in enumerate(kept_entries, start=1)}
   absorbed_ids: set[str] = {sid for _, sources, _ in kept_entries for sid in sources}
@@ -444,22 +467,9 @@ def apply_arbitration(
     repo_root=repo_root,
   )
 
-  raw_prior_notes = base_review_map.get("architectural_notes")
-  prior_notes = (
-    [str(n).strip() for n in cast("Sequence[object]", raw_prior_notes) if str(n).strip()]
-    if isinstance(raw_prior_notes, Sequence) and not isinstance(raw_prior_notes, (str, bytes))
-    else []
+  enriched_map = _merge_architectural_notes(
+    base_review_map, arbiter_result.get("architectural_notes")
   )
-  raw_notes = arbiter_result.get("architectural_notes")
-  notes = (
-    [str(n).strip() for n in cast("Sequence[object]", raw_notes) if str(n).strip()]
-    if isinstance(raw_notes, Sequence) and not isinstance(raw_notes, (str, bytes))
-    else []
-  )
-  enriched_map = {
-    **base_review_map,
-    "architectural_notes": list(dict.fromkeys([*prior_notes, *notes])),
-  }
   return ArbitrationOutcome(
     auto_fix=[*surviving_auto, *promoted_auto],
     needs_decision=capped_decisions,
@@ -480,44 +490,109 @@ def index_stage1_candidates(stage1: Stage1Candidates) -> dict[str, dict[str, obj
   return indexed
 
 
+@dataclasses.dataclass(frozen=True)
+class _ParsedOption:
+  body: str
+  folded: str
+  mechanics: str
+  pros: str
+  cons: str
+
+  def has_complete_tradeoffs(self) -> bool:
+    return (
+      len(self.mechanics) >= MIN_OPTION_CHARS
+      and len(self.pros) >= MIN_OPTION_CHARS
+      and len(self.cons) >= MIN_OPTION_CHARS
+    )
+
+
+def _collect_valid_decisions(
+  raw_decisions: object,
+  candidates: Mapping[str, Mapping[str, object]],
+  vetoed_set: set[str],
+  repo_root: Path,
+) -> list[tuple[int, list[str], dict[str, object]]]:
+  if not isinstance(raw_decisions, Sequence) or isinstance(raw_decisions, str):
+    return []
+  decision_entries: list[tuple[int, list[str], dict[str, object]]] = []
+  for raw_idx, item in enumerate(cast("Sequence[object]", raw_decisions), start=1):
+    if not isinstance(item, Mapping):
+      continue
+    dec_map = cast("Mapping[str, object]", item)
+    raw_sources = dec_map.get("source_ids")
+    valid_sources = (
+      [
+        str(s).strip()
+        for s in cast("Sequence[object]", raw_sources)
+        if str(s).strip() in candidates and str(s).strip() not in vetoed_set
+      ]
+      if isinstance(raw_sources, Sequence) and not isinstance(raw_sources, str)
+      else []
+    )
+    if not valid_sources:
+      continue
+    normalized = _normalize_decision(dec_map, valid_sources, candidates, repo_root)
+    if normalized is not None:
+      decision_entries.append((raw_idx, valid_sources, normalized))
+  return decision_entries
+
+
 def _normalize_decision(
   raw_dec: Mapping[str, object],
   valid_sources: Sequence[str],
   candidates: Mapping[str, Mapping[str, object]],
   repo_root: Path,
 ) -> dict[str, object] | None:
-  rec, rec_body = _canonicalize_recommendation(str(raw_dec.get("recommendation", "")))
-  if not rec:
+  parsed_opts = _parse_decision_options(raw_dec.get("options"))
+  if not parsed_opts:
     return None
-  alts = _sanitize_alternatives(raw_dec.get("alternatives"), rec_body, valid_sources, candidates)
+  rec = f"{RECOMMENDED_CANONICAL}{parsed_opts[0].body}"
+  alts, used_fallback = _resolve_alternatives(parsed_opts, valid_sources, candidates)
   if not alts:
     return None
 
   file_key = normalize_repo_path(str(raw_dec.get("file", "")), repo_root)
-  raw_related = raw_dec.get("related_files")
-  related = (
-    [
-      normalize_repo_path(str(p), repo_root)
-      for p in cast("Sequence[object]", raw_related)
-      if str(p).strip()
-    ]
-    if isinstance(raw_related, Sequence) and not isinstance(raw_related, str)
-    else []
-  )
+  related = _normalize_related_files(raw_dec.get("related_files"), file_key, repo_root)
   reviewers = _collect_reviewers(valid_sources, candidates)
   line_start, line_end, inherited_symbol = _inherit_tactical_location(
     file_key, valid_sources, candidates, repo_root
   )
   symbol = str(raw_dec.get("symbol", "")).strip() or inherited_symbol
   title = " ".join(str(raw_dec.get("title", "")).split())
-  question = _sanitize_question(str(raw_dec.get("question", "")), title, file_key)
+  question = _clean_question(str(raw_dec.get("question", "")), title, file_key)
+  sacrifice = " ".join(str(raw_dec.get("recommendation_sacrifice", "")).split())
+  tradeoffs_complete = not used_fallback and all(
+    opt.has_complete_tradeoffs() for opt in parsed_opts
+  )
+  option_tradeoffs = [
+    {
+      "option": rec if idx == 0 else opt.body,
+      "mechanics": opt.mechanics,
+      "pros": opt.pros,
+      "cons": opt.cons,
+    }
+    for idx, opt in enumerate(parsed_opts)
+    if opt.has_complete_tradeoffs()
+  ]
+  raw_mode = str(raw_dec.get("resolution_mode", "single_axis_commit")).strip()
+  resolution_mode = (
+    "single_axis_commit"
+    if (
+      raw_mode == "single_axis_commit"
+      and tradeoffs_complete
+      and len(sacrifice) >= MIN_OPTION_CHARS
+      and is_single_axis_modal_ready(question, [rec, *alts])
+    )
+    else "open_frame"
+  )
   promote = str(raw_dec.get("promote_to", "none"))
   return {
     "_raw_depends_on": raw_dec.get("depends_on"),
     "disposition": "needs_decision",
+    "resolution_mode": resolution_mode,
     "severity": str(raw_dec.get("severity", "medium")),
     "file": file_key,
-    "related_files": list(dict.fromkeys(p for p in related if p and p != file_key)),
+    "related_files": related,
     "line_start": line_start,
     "line_end": line_end,
     "symbol": symbol,
@@ -526,7 +601,8 @@ def _normalize_decision(
     "reachability": str(raw_dec.get("invariant_or_reachability", "")).strip(),
     "why": str(raw_dec.get("why", "")).strip(),
     "specimen": str(raw_dec.get("specimen", "")).strip(),
-    "tradeoffs": str(raw_dec.get("tradeoffs", "")).strip(),
+    "option_tradeoffs": option_tradeoffs,
+    "recommendation_sacrifice": sacrifice,
     "recommendation": rec,
     "alternatives": alts,
     "promote_to": promote if promote in PROMOTE_TARGETS else "none",
@@ -534,126 +610,88 @@ def _normalize_decision(
   }
 
 
-def _canonicalize_recommendation(raw_rec: str) -> tuple[str, str]:
-  body = _strip_leading_recommended_tag(" ".join(raw_rec.split()))
-  max_body = MAX_OPTION_CHARS - len(RECOMMENDED_CANONICAL)
-  body = body[:max_body].rstrip()
-  folded = body.lower()
-  if len(body) < MIN_OPTION_CHARS or folded == "other" or folded.startswith(("other:", "other (")):
-    return "", ""
-  return f"{RECOMMENDED_CANONICAL}{body}", folded
-
-
-def _sanitize_alternatives(
-  raw_alts: object,
-  rec_body_folded: str,
-  valid_sources: Sequence[str],
-  candidates: Mapping[str, Mapping[str, object]],
-) -> list[str]:
-  pool: list[object] = []
-  if isinstance(raw_alts, Sequence) and not isinstance(raw_alts, (str, bytes)):
-    pool.extend(cast("Sequence[object]", raw_alts))
-  for sid in valid_sources:
-    source_alts = candidates[sid].get("alternatives")
-    if isinstance(source_alts, Sequence) and not isinstance(source_alts, (str, bytes)):
-      pool.extend(cast("Sequence[object]", source_alts))
-
-  seen_folded: set[str] = {rec_body_folded}
-  cleaned: list[str] = []
-  for item in pool:
-    text = _strip_leading_recommended_tag(" ".join(str(item).split()))[:MAX_OPTION_CHARS].rstrip()
-    folded = text.lower()
+def _parse_decision_options(raw_options: object) -> list[_ParsedOption]:
+  if not isinstance(raw_options, Sequence) or isinstance(raw_options, (str, bytes)):
+    return []
+  parsed: list[_ParsedOption] = []
+  seen_folded: set[str] = set()
+  for entry in cast("Sequence[object]", raw_options):
+    if not isinstance(entry, Mapping):
+      continue
+    item = cast("Mapping[str, object]", entry)
+    body = strip_leading_recommended_tag(" ".join(str(item.get("label", "")).split()))
+    folded = body.lower()
     if (
-      len(text) < MIN_OPTION_CHARS
+      len(body) < MIN_OPTION_CHARS
       or folded == "other"
-      or folded.startswith((RECOMMENDED_TAG_LOWER, "other:", "other ("))
+      or folded.startswith(("other:", "other ("))
       or folded in seen_folded
     ):
       continue
-    if rec_body_folded in TRIVIAL_BINARY_ANSWERS and folded in TRIVIAL_BINARY_ANSWERS:
-      continue
     seen_folded.add(folded)
-    cleaned.append(text)
-    if len(cleaned) >= MAX_DECISION_ALTERNATIVES:
+    parsed.append(
+      _ParsedOption(
+        body=body,
+        folded=folded,
+        mechanics=" ".join(str(item.get("mechanics", "")).split()),
+        pros=" ".join(str(item.get("pros", "")).split()),
+        cons=" ".join(str(item.get("cons", "")).split()),
+      )
+    )
+    if len(parsed) >= MAX_DECISION_OPTIONS:
       break
-  return cleaned
+  return parsed
 
 
-def _strip_leading_recommended_tag(text: str) -> str:
-  trimmed = text.strip()
-  lower = trimmed.lower()
-  if lower.startswith(RECOMMENDED_TAG_LOWER):
-    close_idx = trimmed.find(")")
-    if close_idx > 0:
-      return trimmed[close_idx + 1 :].lstrip(" :-—")
-  if lower.startswith("recommended:"):
-    return trimmed[len("recommended:") :].strip()
-  return trimmed
+def _resolve_alternatives(
+  parsed_opts: Sequence[_ParsedOption],
+  valid_sources: Sequence[str],
+  candidates: Mapping[str, Mapping[str, object]],
+) -> tuple[list[str], bool]:
+  primary = [opt.body for opt in parsed_opts[1:]]
+  if primary:
+    return primary, False
+
+  seen_folded: set[str] = {parsed_opts[0].folded}
+  fallback: list[str] = []
+  for sid in valid_sources:
+    source_alts = candidates[sid].get("alternatives")
+    if not isinstance(source_alts, Sequence) or isinstance(source_alts, (str, bytes)):
+      continue
+    for item in cast("Sequence[object]", source_alts):
+      body = strip_leading_recommended_tag(" ".join(str(item).split()))
+      folded = body.lower()
+      if (
+        len(body) < MIN_OPTION_CHARS
+        or folded == "other"
+        or folded.startswith(("other:", "other ("))
+        or folded in seen_folded
+      ):
+        continue
+      seen_folded.add(folded)
+      fallback.append(body)
+      if len(fallback) >= MAX_DECISION_OPTIONS - 1:
+        return fallback, True
+  return fallback, True
 
 
-def _sanitize_question(raw_question: str, title: str, file_key: str) -> str:
+def _normalize_related_files(raw_related: object, file_key: str, repo_root: Path) -> list[str]:
+  if not isinstance(raw_related, Sequence) or isinstance(raw_related, str):
+    return []
+  normalized = [
+    normalize_repo_path(str(p), repo_root)
+    for p in cast("Sequence[object]", raw_related)
+    if str(p).strip()
+  ]
+  return list(dict.fromkeys(p for p in normalized if p and p != file_key))
+
+
+def _clean_question(raw_question: str, title: str, file_key: str) -> str:
   base = " ".join(raw_question.split()) or (title if title.endswith("?") else f"{title}?")
   if len(base) < MIN_QUESTION_CHARS:
-    base = f"Which approach should {file_key or 'this module'} use: {base}"
-  for left, right, rep_left, rep_right in PAIRED_BUNDLING_REPLACEMENTS:
-    while (
-      _find_bundling_marker(base.lower(), left) >= 0
-      and _find_bundling_marker(base.lower(), right) >= 0
-    ):
-      base = _replace_case_insensitive(
-        _replace_case_insensitive(base, left, rep_left), right, rep_right
-      )
-  if len(base) > MAX_QUESTION_CHARS:
-    base = f"{base[: MAX_QUESTION_CHARS - 1].rstrip(' ?;,.')}?"
-  return _collapse_extra_interrogatives(base)
-
-
-def _find_bundling_marker(lowered: str, marker: str) -> int:
-  needs_word_boundary = marker[0].isalnum() and marker[-1].isalnum()
-  start = 0
-  while (pos := lowered.find(marker, start)) >= 0:
-    if not needs_word_boundary:
-      return pos
-    before_ok = pos == 0 or not lowered[pos - 1].isalnum()
-    end = pos + len(marker)
-    after_ok = end == len(lowered) or not lowered[end].isalnum()
-    if before_ok and after_ok:
-      return pos
-    start = pos + 1
-  return -1
-
-
-def _replace_case_insensitive(text: str, needle_lower: str, replacement: str) -> str:
-  idx = _find_bundling_marker(text.lower(), needle_lower)
-  if idx < 0:
-    return text
-  return f"{text[:idx]}{replacement}{text[idx + len(needle_lower) :]}"
-
-
-def _collapse_extra_interrogatives(text: str) -> str:
-  chars = list(text)
-  seen_q = False
-  idx = 0
-  length = len(chars)
-  while idx < length:
-    if text[idx] == "`":
-      tick_end = idx
-      while tick_end < length and text[tick_end] == "`":
-        tick_end += 1
-      fence = text[idx:tick_end]
-      close_idx = text.find(fence, tick_end)
-      idx = tick_end if close_idx < 0 else close_idx + len(fence)
-      continue
-    if chars[idx] == "?":
-      prev_ch = chars[idx - 1] if idx > 0 else ""
-      next_ch = chars[idx + 1] if idx + 1 < length else ""
-      if prev_ch != "?" and (not next_ch or next_ch.isspace() or next_ch in {")", "]", '"', "'"}):
-        if seen_q:
-          chars[idx] = "." if idx == length - 1 else ";"
-        else:
-          seen_q = True
-    idx += 1
-  return "".join(chars)
+    clean_file = " ".join(file_key.split())
+    return f"Which approach should {clean_file or 'this module'} use: {base}"
+  return base
 
 
 def _extract_promoted_auto_fixes(
@@ -750,6 +788,27 @@ def _remap_depends_on(
   return deps
 
 
+def _merge_architectural_notes(
+  base_review_map: Mapping[str, object],
+  raw_arbiter_notes: object,
+) -> dict[str, object]:
+  raw_prior_notes = base_review_map.get("architectural_notes")
+  prior_notes = (
+    [str(n).strip() for n in cast("Sequence[object]", raw_prior_notes) if str(n).strip()]
+    if isinstance(raw_prior_notes, Sequence) and not isinstance(raw_prior_notes, (str, bytes))
+    else []
+  )
+  notes = (
+    [str(n).strip() for n in cast("Sequence[object]", raw_arbiter_notes) if str(n).strip()]
+    if isinstance(raw_arbiter_notes, Sequence) and not isinstance(raw_arbiter_notes, (str, bytes))
+    else []
+  )
+  return {
+    **base_review_map,
+    "architectural_notes": list(dict.fromkeys([*prior_notes, *notes])),
+  }
+
+
 def _inherit_tactical_location(
   file_key: str,
   valid_sources: Sequence[str],
@@ -766,3 +825,29 @@ def _inherit_tactical_location(
   start = max(1, int(cast("int", chosen.get("line_start", 1))))
   end = max(start, int(cast("int", chosen.get("line_end", start))))
   return start, end, str(chosen.get("symbol", "")).strip()
+
+
+def _format_round2_convergence_block(
+  prior_fixes: str,
+  pass2_delta_markdown: str,
+  round2_focus_files: Sequence[str] = (),
+) -> str:
+  cleaned_fixes = prior_fixes.strip()
+  cleaned_delta = pass2_delta_markdown.strip()
+  cleaned_focus = [path.strip() for path in round2_focus_files if path.strip()]
+  if not cleaned_fixes and not cleaned_delta and not cleaned_focus:
+    return ""
+  parts = ["\n## Round 2 Convergence Context (`prior_fixes`)"]
+  if cleaned_fixes:
+    parts.append(
+      "Evaluate strictly in Round 2 convergence mode: reject nitpick churn or flip-flopping "
+      "outside Round 1's fix surface while still flagging real reachable defects, Law 2 bloat, "
+      "or structural regressions introduced by the Round 1 fixes:\n\n"
+      f"{cleaned_fixes}"
+    )
+  if cleaned_focus:
+    focus_items = "\n".join(f"- `{path}`" for path in cleaned_focus)
+    parts.append(f"### Expanded Round 2 Focus & 1-Hop Dependents\n{focus_items}")
+  if cleaned_delta:
+    parts.append(cleaned_delta)
+  return "\n\n".join(parts) + "\n"

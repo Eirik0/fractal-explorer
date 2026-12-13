@@ -1,4 +1,4 @@
-# Declarative verification strata, dependency bounds, thresholds, and S0 contract generation specs.
+# Declarative repo-agnostic S0 framework verification policy and anti-ratchet threshold ceilings.
 
 [general]
 agents_md_hard_max_bytes = 22000
@@ -10,104 +10,31 @@ banned_hub_stems = ["common", "helpers", "shared", "utils"]
 baseline_path = "repo_lint_baseline.json"
 max_directory_stems = 12
 max_doc_fence_columns = 100
+project_manifest_path = "project.toml"
 
-[strata]
-s0 = [
-  ".*",
-  ".cargo/**",
-  ".config/**",
-  ".github/**",
-  ".vscode/**",
-  "Cargo.lock",
-  "Cargo.toml",
-  "LICENSE",
-  "conftest.py",
-  "deny.toml",
-  "justfile",
-  "knip.json",
-  "mise.lock",
-  "mise.toml",
-  "package-lock.json",
-  "package.json",
-  "pyproject.toml",
-  "repo_lint.toml",
-  "repo_lint_baseline.json",
-  "rust-toolchain.toml",
-  "tools/**",
-  "tsconfig.base.json",
-  "uv.lock",
-]
-s1 = [
-  "crates/**",
-  "fractal-explorer-ui/**",
-]
-s2 = [
-  ".agents/**",
-  "AGENTS.md",
-  "BACKLOG.md",
-  "README.md",
-  "ROADMAP.md",
-  "STYLE_ROADMAP.md",
-  "docs/**",
-  "fractal-explorer-ui/bundle.smoke.test.ts",
-  "fractal-explorer-ui/bundle_smoke_test.ts",
-]
-
-[topology]
+[framework_topology]
 allowed_suppression_paths = [
   ".agents/skills/git-workflow/scripts/git_guard.py",
+  ".agents/skills/review-loop/scripts/host_bridge.py",
   ".agents/skills/review-loop/scripts/review_loop/decoders.py",
   ".agents/skills/socratic-qa/scripts/ask_guard.py",
-  "fractal-explorer-ui/src/worker/worker_transport.ts",
   "tools/ci/decoders.py",
 ]
-host_packages = ["crates/fractal_server"]
+checked_dir_roots = [
+  ".agents/skills",
+  "docs",
+  "tools",
+]
 peer_family_dirs = [
-  "crates/fractal_engine/src/fractals",
   "tools/linters/html-validate",
   "tools/linters/oxlint",
 ]
-s2_smoke_tests = [
-  "fractal-explorer-ui/bundle.smoke.test.ts",
-  "fractal-explorer-ui/bundle_smoke_test.ts",
+portable_roots = [
+  ".agents/skills/**",
+  "repo_lint.toml",
+  "tools/**",
 ]
-shell_entrypoints = [
-  "fractal-explorer-ui/src/main.ts",
-  "fractal-explorer-ui/src/settings/controller.ts",
-  "fractal-explorer-ui/src/settings/fractal.settings.ts",
-  "fractal-explorer-ui/src/settings/fractal.ts",
-  "fractal-explorer-ui/src/settings/general.settings.ts",
-  "fractal-explorer-ui/src/settings/general.ts",
-  "fractal-explorer-ui/src/settings/overlay.settings.ts",
-  "fractal-explorer-ui/src/settings/overlay.ts",
-  "fractal-explorer-ui/src/settings/render.settings.ts",
-  "fractal-explorer-ui/src/settings/render.ts",
-  "fractal-explorer-ui/src/worker/client.ts",
-  "fractal-explorer-ui/src/worker/client.worker.ts",
-  "tools/launcher/dev.py",
-]
-
-[topology.s1_crate_allowed_deps]
-fractal_core = []
-fractal_engine = ["fractal_core"]
-fractal_server = [
-  "axum",
-  "fractal_core",
-  "fractal_engine",
-  "fractal_state",
-  "futures",
-  "getrandom",
-  "rust-embed",
-  "serde",
-  "serde_json",
-  "tokio",
-]
-fractal_state = [
-  "fractal_core",
-  "fractal_engine",
-  "serde",
-  "serde_json",
-]
+shell_entrypoints = ["tools/launcher/dev.py"]
 
 [[thresholds]]
 file = ".clippy.toml"
@@ -174,32 +101,3 @@ keys = [
   "general.max_directory_stems",
   "general.max_doc_fence_columns",
 ]
-
-[[contracts]]
-constants = [
-  "MAX_COLOR_STEPS",
-  "MAX_IMAGE_DIMENSION",
-  "MAX_IMAGE_PIXELS",
-  "MAX_ITERATIONS",
-  "MAX_PALETTE_STOPS",
-]
-output = "fractal-explorer-ui/src/protocol_api.ts"
-sources = [
-  "crates/fractal_state/src/wire.rs",
-  "crates/fractal_engine/src/render/config.rs",
-]
-types = [
-  "ClientMessage",
-  "ServerMessage",
-]
-
-[[contracts]]
-constants = [
-  "COMPLETED_WORDS",
-  "CURSOR_WORDS",
-  "FRAME_HEADER_WORDS",
-  "SPLIT_WORDS",
-]
-output = "fractal-explorer-ui/src/worker/frame_api.ts"
-sources = ["crates/fractal_state/src/wire.rs"]
-types = []

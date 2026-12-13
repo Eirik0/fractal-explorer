@@ -1,10 +1,11 @@
-"""Unit tests for tools.ci.detect and PR change-routing coverage."""
+"""Unit tests for tools.ci.detect, Target-DAG reverse dependencies, and PR change routing."""
 
+import dataclasses
 import io
 import os
 import shlex
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import cast
 
 import pytest
@@ -15,21 +16,8 @@ from tools.ci import config, decoders, detect, git_cli
 IGNORED_SCAN_DIRS = frozenset(
   {".git", ".hypothesis", ".pytest_cache", ".venv", "node_modules", "target"}
 )
-
-
-def test_change_detection_modes_and_git_diff_invocation(monkeypatch: pytest.MonkeyPatch) -> None:
-  live_cfg = config.load_config()
-  dispatch_plan = detect.evaluate_changes(live_cfg, "workflow_dispatch", ())
-  assert all(item.run for item in dispatch_plan.decisions)
-
-  infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
-  assert all(item.run for item in infra_plan.decisions)
-
-  rust_only_plan = detect.evaluate_changes(
-    live_cfg, "pull_request", ("crates/fractal_server/src/main.rs",)
-  )
-  scheduled = {item.job.id for item in rust_only_plan.decisions if item.run}
-  assert scheduled == {
+EXPECTED_S1_RUST_JOBS = frozenset(
+  {
     "check-spelling",
     "check-format-rust",
     "check-s0",
@@ -39,9 +27,61 @@ def test_change_detection_modes_and_git_diff_invocation(monkeypatch: pytest.Monk
     "check-deep",
     "build-release",
   }
-  summary = detect.render_detection_summary(rust_only_plan)
-  assert "**8 / 24**" in summary
-  assert "`crates/fractal_server/src/main.rs`" in summary
+)
+
+
+def _discover_host_and_foundation_rust_sources() -> tuple[str, str]:
+  proj_doc = decoders.load_toml_object(
+    (config.REPO_ROOT / "project.toml").read_text(encoding="utf-8")
+  )
+  host_pkgs = cast("list[str]", cast("dict[str, object]", proj_doc["topology"])["host_packages"])
+  host_main = f"{host_pkgs[0]}/src/main.rs"
+
+  raw_targets = cast("list[dict[str, object]]", proj_doc["targets"])
+  foundation_manifest = next(
+    str(entry["cargo_manifest"])
+    for entry in raw_targets
+    if entry.get("stratum") == "s1"
+    and "cargo_manifest" in entry
+    and not cast("list[str]", entry.get("deps", []))
+  )
+  foundation_dir = Path(foundation_manifest).parent.as_posix()
+  return host_main, f"{foundation_dir}/src/lib.rs"
+
+
+def test_change_detection_modes_target_dag_propagation_and_git_diff(
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  live_cfg = config.load_config()
+  dispatch_plan = detect.evaluate_changes(live_cfg, "workflow_dispatch", ())
+  assert all(item.run for item in dispatch_plan.decisions)
+
+  infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
+  assert all(item.run for item in infra_plan.decisions)
+
+  host_main, foundation_lib = _discover_host_and_foundation_rust_sources()
+  for rust_path in (host_main, foundation_lib):
+    rust_plan = detect.evaluate_changes(live_cfg, "pull_request", (rust_path,))
+    scheduled = {item.job.id for item in rust_plan.decisions if item.run}
+    assert scheduled == EXPECTED_S1_RUST_JOBS
+    summary = detect.render_detection_summary(rust_plan)
+    assert "**8 / 24**" in summary
+    assert f"`{rust_path}`" in summary
+
+  linter_plan = detect.evaluate_changes(
+    live_cfg,
+    "pull_request",
+    ("tools/linters/html-validate/attr-sorted.rule.ts",),
+  )
+  linter_jobs = {item.job.id for item in linter_plan.decisions if item.run}
+  assert {
+    "check-tests-linters",
+    "check-lint-html",
+    "check-lint-ts",
+    "check-types-ts",
+  } <= linter_jobs
+  assert "check-lint-css" not in linter_jobs
+  assert "build-release" not in linter_jobs
 
   lock_plan = detect.evaluate_changes(live_cfg, "pull_request", ("Cargo.lock",))
   assert "check-deny" in {item.job.id for item in lock_plan.decisions if item.run}
@@ -56,9 +96,69 @@ def test_change_detection_modes_and_git_diff_invocation(monkeypatch: pytest.Monk
   assert detect.collect_pr_changed_files(config.REPO_ROOT, "main") == ("new/a.ts", "old/a.ts")
   assert Path(recorded_cmds[0][0]).is_absolute()
   assert "--no-renames" in recorded_cmds[0]
+  assert "--end-of-options" in recorded_cmds[0]
 
   with pytest.raises(ValueError, match="Invalid GITHUB_BASE_REF"):
     detect.collect_pr_changed_files(config.REPO_ROOT, "--evil-flag")
+
+
+def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
+  live_cfg = config.load_config()
+  ui_target = live_cfg.targets["ui"]
+  ui_prefix = ui_target.paths[0].split("*", 1)[0]
+  ui_main = f"{ui_prefix}src/main.ts"
+  ui_plan = detect.evaluate_changes(live_cfg, "pull_request", (ui_main,))
+  ui_jobs = {item.job.id for item in ui_plan.decisions if item.run}
+  assert "build-release" in ui_jobs
+  assert "check-tests-ui" in ui_jobs
+  assert "check-lint-rust" not in ui_jobs
+  assert "check-tests-rust" not in ui_jobs
+  assert "check-deep" not in ui_jobs
+
+  smoke_target = live_cfg.targets["ui-smoke"]
+  smoke_file = f"{ui_prefix}bundle.smoke.test.ts"
+  assert smoke_target.stratum == "s2"
+  smoke_plan = detect.evaluate_changes(live_cfg, "pull_request", (smoke_file,))
+  smoke_jobs = {item.job.id for item in smoke_plan.decisions if item.run}
+  assert "build-release" in smoke_jobs
+  assert "check-tests-ui" not in smoke_jobs
+  assert "check-tests-rust" not in smoke_jobs
+
+  unowned_plan = detect.evaluate_changes(live_cfg, "pull_request", ("SECURITY.md",))
+  assert unowned_plan.unconditional_reason is not None
+  assert "Unowned paths" in unowned_plan.unconditional_reason
+  assert all(item.run and item.matched_files == ("SECURITY.md",) for item in unowned_plan.decisions)
+
+  filtered_job = config.JobSpec(
+    id="check-downstream-ts",
+    emoji="🟦",
+    toolchains=(),
+    needs=(),
+    os_matrix=False,
+    paths=(),
+    step_name="Check TS",
+    run=("echo ok",),
+    targets=("downstream",),
+    filter_globs=("**/*.ts",),
+  )
+  synthetic_cfg = dataclasses.replace(
+    live_cfg,
+    targets={
+      "upstream": config.TargetNode(id="upstream", stratum="s1", paths=("packages/up/**",)),
+      "downstream": config.TargetNode(
+        id="downstream",
+        stratum="s1",
+        paths=("packages/down/**",),
+        deps=("upstream",),
+      ),
+    },
+    jobs=(filtered_job,),
+  )
+  up_ts_plan = detect.evaluate_changes(synthetic_cfg, "pull_request", ("packages/up/index.ts",))
+  assert up_ts_plan.decisions[0].run is True
+  assert up_ts_plan.decisions[0].matched_files == ("packages/up/index.ts",)
+  up_css_plan = detect.evaluate_changes(synthetic_cfg, "pull_request", ("packages/up/style.css",))
+  assert up_css_plan.decisions[0].run is False
 
 
 def test_detect_cli_outputs_and_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -152,10 +252,12 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     "check-format-rust",
     "check-s0",
     "check-thresholds",
-    "check-lint-rust",
     "check-tests-python",
     "check-deny",
   } <= s0_jobs
+  assert "check-lint-rust" not in s0_jobs
+  assert "check-deep" not in s0_jobs
+  assert "build-release" not in s0_jobs
 
   for member in members:
     manifest_jobs = {
@@ -255,3 +357,26 @@ def test_hooks_json_and_ruff_toml_enforce_uniform_py315_target() -> None:
   )
   assert ruff_cfg.get("target-version") == "py315"
   assert "per-file-target-version" not in ruff_cfg
+
+
+def test_targets_cover_every_tracked_file_and_ci_paths_avoid_shadowing_wildcards() -> None:
+  live_cfg = config.load_config()
+  raw_tracked = git_cli.run_git(config.REPO_ROOT, "ls-files", "-z").stdout
+  tracked_files = [entry for entry in raw_tracked.split("\0") if entry]
+  assert tracked_files
+  unowned = [
+    rel
+    for rel in tracked_files
+    if not any(
+      any(PurePosixPath(rel).full_match(pat) for pat in node.paths)
+      and not any(PurePosixPath(rel).full_match(ex) for ex in node.exclude_paths)
+      for node in live_cfg.targets.values()
+    )
+  ]
+  assert unowned == [], f"Tracked files missing from project.toml [[targets]]: {unowned}"
+
+  for job in live_cfg.jobs:
+    shadow_globs = [pat for pat in job.paths if pat.startswith("**/")]
+    assert shadow_globs == [], (
+      f"Job '{job.id}' uses global wildcard paths {shadow_globs} instead of targets + filter_globs"
+    )

@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 
+GIT_COMMAND_TIMEOUT_SECONDS = 30.0
 GIT_REPO_ENV_VARS = frozenset(
   {
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -22,10 +23,11 @@ GIT_REPO_ENV_VARS = frozenset(
 def git_check_output(
   repo_root: Path,
   *args: str,
-  strip_repo_env: bool = False,
+  strip_repo_env: bool = True,
+  timeout: float = GIT_COMMAND_TIMEOUT_SECONDS,
 ) -> str:
   """Execute a checked read-only git command rooted at repo_root and return UTF-8 stdout."""
-  result = run_git(repo_root, *args, strip_repo_env=strip_repo_env)
+  result = run_git(repo_root, *args, strip_repo_env=strip_repo_env, timeout=timeout)
   if result.returncode != 0:
     detail = result.stderr.strip()
     suffix = f": {detail}" if detail else ""
@@ -37,13 +39,18 @@ def git_check_output(
 def run_git(
   repo_root: Path,
   *args: str,
-  strip_repo_env: bool = False,
+  strip_repo_env: bool = True,
+  timeout: float = GIT_COMMAND_TIMEOUT_SECONDS,
 ) -> subprocess.CompletedProcess[str]:
   """Run a git subcommand at repo_root using a leaf-symlink-preserving absolute PATH binary."""
   git_exe = resolve_executable("git")
   run_env = (
-    {key: val for key, val in os.environ.items() if key not in GIT_REPO_ENV_VARS}
-    if strip_repo_env
+    {
+      key: val
+      for key, val in os.environ.items()
+      if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and val == "")
+    }
+    if (strip_repo_env and (os.environ.keys() & GIT_REPO_ENV_VARS))
     else None
   )
   return subprocess.run(
@@ -53,6 +60,8 @@ def run_git(
     capture_output=True,
     text=True,
     encoding="utf-8",
+    errors="replace",
+    timeout=timeout,
   )
 
 
@@ -61,7 +70,7 @@ def resolve_executable(name: str, *, env: Mapping[str, str] | None = None) -> st
   if not name or name in {".", ".."} or Path(name).name != name:
     msg = f"Executable lookup requires a bare basename, got '{name}'"
     raise ValueError(msg)
-  cwd = Path.cwd().resolve()
+  cwd = _try_resolve_path(Path.cwd())
   source_env = os.environ if env is None else env
   raw_path = source_env.get("PATH", "")
   for entry in raw_path.split(os.pathsep):
@@ -69,10 +78,20 @@ def resolve_executable(name: str, *, env: Mapping[str, str] | None = None) -> st
     if not cleaned:
       continue
     dir_path = Path(cleaned)
-    if not dir_path.is_absolute() or dir_path.resolve() == cwd:
+    if not dir_path.is_absolute():
+      continue
+    resolved_dir = _try_resolve_path(dir_path)
+    if resolved_dir is None or (cwd is not None and resolved_dir == cwd):
       continue
     found = shutil.which(str(dir_path / name))
     if found is not None:
       return found
   msg = f"Required executable '{name}' was not found in absolute PATH directories"
   raise FileNotFoundError(msg)
+
+
+def _try_resolve_path(path: Path) -> Path | None:
+  try:
+    return path.resolve()
+  except OSError, RuntimeError:
+    return None

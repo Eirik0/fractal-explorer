@@ -17,10 +17,10 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
   - Run one root `uv run --locked basedpyright` configured with `"pythonPlatform": "All"`,
     `typeCheckingMode = "strict"`, and `reportAny = "error"` across 100% of production and
     `*_test.py` files.
-  - Confine `# pyright: ignore[reportAny]` strictly to the 4 declarative JSON/TOML boundary decoder
-    files (`tools/ci/decoders.py`, `review_loop/decoders.py`, `git_guard.py`, `ask_guard.py`),
-    narrowing untrusted `json.loads` / `tomllib.loads` payloads immediately into frozen
-    `@dataclass(frozen=True)` structures.
+  - Confine `# pyright: ignore[reportAny]` strictly to the 5 declarative JSON/TOML boundary decoder
+    files (`tools/ci/decoders.py`, `review_loop/decoders.py`, `host_bridge.py`, `git_guard.py`,
+    `ask_guard.py`), narrowing untrusted `json.loads` / `tomllib.loads` payloads immediately into
+    frozen `@dataclass(frozen=True)` structures.
   - Subclass `argparse.Namespace` with explicit typed attributes for CLI arguments, type Win32
     console `ctypes` bindings via `typing.Protocol` callables (zero `ctypes.POINTER`), and use
     `Protocol` fakes + `pytest.MonkeyPatch` in tests instead of `unittest.mock.MagicMock`.
@@ -38,19 +38,21 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     by resolving external executables (`git`, `gh`, `just`, `cargo`) explicitly against `PATH`
     entries while excluding the current working directory (`Path.cwd()`), preventing Trojan binary
     hijacking on Windows and POSIX alike.
-  - Scope `S603` `per-file-ignores` strictly to the 7 thin Imperative-Shell subprocess boundary
+  - Scope `S603` `per-file-ignores` strictly to the 8 thin Imperative-Shell subprocess boundary
     modules (`clean.py`, `git_cli.py`, `release.py`, `processes.py`, `git_guard.py`, `open_pr.py`,
-    and `git_diff.py`), always passing argument lists with `shell=False` and explicit
-    `encoding="utf-8"`.
+    `git_diff.py`, and `host_bridge.py`), always passing argument lists with `shell=False`, explicit
+    `encoding="utf-8"`, bounded `timeout=` values, stripped `GIT_*` repo environment variables, and
+    `--end-of-options` before dynamic Git revision arguments.
 - **Module-Load-Aware Public-First & Call-DAG Stepdown (`tools/py_repo_lint`):**
   - Keep imports at the top, place public functions and classes (`no` leading `_`) above
     `_`-prefixed module-private helpers (except private constants, base classes, decorators, or
     default-argument helpers evaluated at module definition time, stopping walks at nested `def` /
     `lambda` bodies), order callers above same-tier callees, and keep `if __name__ == "__main__":`
     strictly last (`uv run --locked python -m tools.py_repo_lint`).
-  - Replace source, Markdown, config, and diff-parsing regexes (`re.compile`) with `S0` AST parsers
-    (`ast`, `tokenize`, `tomllib`, `just --dump`, `tools/repo_lint`, `tools/py_repo_lint`) and
-    deterministic token/prefix predicates.
+  - Ban regexes on structured grammars (source code, Markdown, TOML/JSON/YAML, `justfile`, and
+    diffs—use `S0` AST/format parsers `ast`, `tokenize`, `tomllib`, `just --dump`,
+    `tools/repo_lint`, and `tools/py_repo_lint`), permitting anchored linear-time standard-library
+    `re` patterns strictly on pre-tokenized leaf strings in `S0`/`S2`.
 
 ## 3. CLI Streams, `NO_COLOR`, Exit Codes, & `pytest` Isolation
 
@@ -82,13 +84,15 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     `uv run --no-project --python 3.15 python -m tools.ci.clean ...` (preserving
     `tools/repo_lint/target/` on `just clean` while cleaning `.venv` safely via
     `sys._base_executable` parking on `clean-all` without Windows `[WinError 5]` self-locks).
-- **Declarative `.github/ci.toml` -> `ci.yaml` & Exact `X.Y.Z` Parity:**
-  - Edit `.github/ci.toml` and `tools/ci/template.yaml` (never `.github/workflows/ci.yaml` by hand)
-    and regenerate via `just fix`. Keep 1:1 recipe command and `[env(...)]` parity verified via
-    `just --dump --dump-format json`, evaluate job `paths` dynamically at CI runtime via
-    `tools/ci/detect.py` (`--no-renames`), keep `if: always()` on terminal `ci-gate`, and put truthy
-    non-zero values first in GitHub Actions `&&`/`||` ternaries (`0` is falsy in Actions
-    expressions).
+- **Declarative `project.toml` + `.github/ci.toml` -> `ci.yaml` & Exact `X.Y.Z` Parity:**
+  - Edit `project.toml`, `.github/ci.toml`, and `tools/ci/template.yaml` (never
+    `.github/workflows/ci.yaml` by hand) and regenerate via `just fix`. Keep 1:1 recipe command and
+    `[env(...)]` parity verified via `just --dump --dump-format json`, unroll cross-OS jobs into
+    static per-OS legs (`<id>`, `<id>-windows`, `<id>-macos`) behind Stage-0 `S0` barriers with
+    `setup-repo-lint` / `REPO_LINT_BIN` binary handoff, evaluate Target-DAG reverse dependencies
+    dynamically at CI runtime via `tools/ci/detect.py` (`--no-renames`), keep `if: always()` on
+    terminal `ci-gate`, and put truthy non-zero values first in GitHub Actions `&&`/`||` ternaries
+    (`0` is falsy in Actions expressions).
   - Keep exact `X.Y.Z` tool versions synchronized across `mise.toml` + 4-OS `mise.lock`,
     `rust-toolchain.toml` (with `.github/actions/setup-rust` defaulting `toolchain` to `""`),
     `.github/ci.toml`, and `.github/workflows/release.yaml` (see

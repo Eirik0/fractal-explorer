@@ -86,6 +86,7 @@ def test_processes_start_dev_with_port_no_open_and_shared_dev_token(
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
   recorded: list[tuple[list[str], dict[str, str], Path]] = []
+  cfg = processes.load_launcher_config()
 
   def fake_popen(
     cmd: list[str], *, env: dict[str, str], cwd: Path, **_kw: object
@@ -97,17 +98,20 @@ def test_processes_start_dev_with_port_no_open_and_shared_dev_token(
     return str(processes.REPO_ROOT / "bin" / name)
 
   monkeypatch.setattr(processes.subprocess, "Popen", fake_popen)
-  monkeypatch.setattr(processes, "_resolve_executable", fake_resolve)
+  monkeypatch.setattr(processes, "resolve_executable", fake_resolve)
 
-  _ = processes.start_fractal_explorer_dev("secret-dev-token")
+  _ = processes.start_backend_dev("secret-dev-token")
   dev_cmd, dev_env, dev_cwd = recorded[0]
   assert Path(dev_cmd[0]).parent == processes.REPO_ROOT / "target" / "debug"
-  assert dev_cmd[1:] == ["--port", "3000", "--no-open"]
-  assert dev_env[processes.DEV_AUTH_ENV_VAR] == "secret-dev-token"
+  assert Path(dev_cmd[0]).stem == cfg.backend_bin
+  assert dev_cmd[1:] == ["--port", str(cfg.backend_port), "--no-open"]
+  assert dev_env[cfg.dev_auth_env] == "secret-dev-token"
   assert dev_cwd == processes.REPO_ROOT
 
   _ = processes.start_vite_server("secret-dev-token")
   vite_cmd, vite_env, vite_cwd = recorded[1]
   assert Path(vite_cmd[0]).is_absolute()
-  assert vite_env[processes.DEV_AUTH_ENV_VAR] == "secret-dev-token"
+  assert f"./{cfg.frontend_dir}" in vite_cmd
+  assert str(cfg.frontend_port) in vite_cmd
+  assert vite_env[cfg.dev_auth_env] == "secret-dev-token"
   assert vite_cwd == processes.REPO_ROOT

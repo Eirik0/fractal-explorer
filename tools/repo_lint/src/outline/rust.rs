@@ -1,6 +1,6 @@
 //! Rust 3-tier Public-First, same-receiver Call-DAG Stepdown, `use` prefix, and `#[derive]` checks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use syn::spanned::Spanned;
 use syn::visit::Visit;
@@ -20,8 +20,9 @@ use syn::{
   Visibility,
 };
 
-use crate::config::{Diagnostic, has_cfg_test_attrs};
-use crate::tarjan::condense_sccs;
+use super::stepdown::{StepdownNode, check_tiered_call_dag_stepdown};
+use crate::config::Diagnostic;
+use crate::hygiene::has_cfg_test_attrs;
 
 const RUST_PRELUDE_AND_PRIMITIVES: &[&str] = &[
   "AsMut",
@@ -314,67 +315,49 @@ fn check_stepdown_by_tier(
   same_receiver_only: bool,
   diags: &mut Vec<Diagnostic>,
 ) {
-  for tier in [VisTier::Public, VisTier::CrateRestricted, VisTier::Private] {
-    let group: Vec<&FnEntry<'_>> = entries.iter().filter(|e| e.tier == tier).collect();
-    if group.len() < 2 {
-      continue;
-    }
-    check_single_tier_dag(rel, &group, same_receiver_only, diags);
-  }
+  let nodes: Vec<StepdownNode<'_, VisTier, &syn::Block>> = entries
+    .iter()
+    .map(|entry| StepdownNode {
+      name: entry.name.as_str(),
+      tier: entry.tier,
+      line: entry.line,
+      body: entry.block,
+    })
+    .collect();
+  check_tiered_call_dag_stepdown(
+    rel,
+    "rust-call-stepdown",
+    &nodes,
+    |block, tier_names| collect_rust_callees(block, tier_names, same_receiver_only),
+    diags,
+  );
 }
 
-fn check_single_tier_dag(
-  rel: &str,
-  group: &[&FnEntry<'_>],
+fn collect_rust_callees(
+  block: &syn::Block,
+  tier_names: &BTreeSet<&str>,
   same_receiver_only: bool,
-  diags: &mut Vec<Diagnostic>,
-) {
-  let index_by_name: BTreeMap<&str, usize> =
-    group.iter().enumerate().map(|(idx, e)| (e.name.as_str(), idx)).collect();
-  let mut edges = vec![BTreeSet::new(); group.len()];
-  for (caller_idx, entry) in group.iter().enumerate() {
-    let mut visitor =
-      CallCollector { index_by_name: &index_by_name, same_receiver_only, callees: BTreeSet::new() };
-    visitor.visit_block(entry.block);
-    visitor.callees.remove(&caller_idx);
-    edges[caller_idx] = visitor.callees;
-  }
-
-  let sccs = condense_sccs(group.len(), &edges);
-  for (from_idx, targets) in edges.iter().enumerate() {
-    for &to_idx in targets {
-      if sccs[from_idx] != sccs[to_idx] && from_idx > to_idx {
-        let source_fn = group[from_idx];
-        let target_fn = group[to_idx];
-        diags.push(Diagnostic::error(
-          rel,
-          source_fn.line,
-          "rust-call-stepdown",
-          format!(
-            "Caller '{}' (line {}) must precede same-tier helper '{}' (line {}).",
-            source_fn.name, source_fn.line, target_fn.name, target_fn.line
-          ),
-        ));
-      }
-    }
-  }
+) -> BTreeSet<String> {
+  let mut visitor = CallCollector { tier_names, same_receiver_only, callees: BTreeSet::new() };
+  visitor.visit_block(block);
+  visitor.callees
 }
 
 struct CallCollector<'a> {
-  index_by_name: &'a BTreeMap<&'a str, usize>,
+  tier_names: &'a BTreeSet<&'a str>,
   same_receiver_only: bool,
-  callees: BTreeSet<usize>,
+  callees: BTreeSet<String>,
 }
 
 impl<'ast> Visit<'ast> for CallCollector<'_> {
   fn visit_item(&mut self, _node: &'ast Item) {}
 
   fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
-    if self.same_receiver_only
-      && is_self_expr(&node.receiver)
-      && let Some(&idx) = self.index_by_name.get(node.method.to_string().as_str())
-    {
-      self.callees.insert(idx);
+    if self.same_receiver_only && is_self_expr(&node.receiver) {
+      let method_name = node.method.to_string();
+      if self.tier_names.contains(method_name.as_str()) {
+        self.callees.insert(method_name);
+      }
     }
     syn::visit::visit_expr_method_call(self, node);
   }
@@ -406,9 +389,9 @@ impl CallCollector<'_> {
       None
     };
     if let Some(name) = candidate
-      && let Some(&idx) = self.index_by_name.get(name)
+      && self.tier_names.contains(name)
     {
-      self.callees.insert(idx);
+      self.callees.insert(name.to_owned());
     }
   }
 }

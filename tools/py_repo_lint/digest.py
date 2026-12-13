@@ -4,7 +4,7 @@ import ast
 import dataclasses
 from pathlib import PurePosixPath
 
-from tools.py_repo_lint.check import count_python_suppressions
+from tools.py_repo_lint.hygiene import count_python_suppressions
 
 
 MAX_CONST_VALUE_LEN = 72

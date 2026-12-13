@@ -13,17 +13,16 @@ use crate::config::{
   Diagnostic,
   LintError,
   RepoLintConfig,
+  Stratum,
+  classify_stratum,
   glob_matches,
-  has_cfg_test_attrs,
   has_ext,
-  item_is_cfg_test,
-  read_utf8,
+  is_standalone_test_path,
+  normalize_rel_path,
   strip_jsonc_comments,
 };
-use crate::hygiene::is_test_like_path;
-
-const PROD_UI_TSCONFIGS: &[&str] =
-  &["fractal-explorer-ui/tsconfig.json", "fractal-explorer-ui/tsconfig.worker.json"];
+use crate::hygiene::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
+use crate::repo_io::read_utf8;
 
 pub(super) fn check_colocated_tests_and_it_roots(
   repo_root: &Path,
@@ -33,21 +32,24 @@ pub(super) fn check_colocated_tests_and_it_roots(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for rel in files {
-    if rel.starts_with("crates/") && rel.contains("/tests/") && has_ext(rel, "rs") {
+    if classify_stratum(&cfg.targets, rel) == Some(Stratum::S1)
+      && rel.contains("/tests/")
+      && has_ext(rel, "rs")
+    {
       let after_tests = rel.split_once("/tests/").map_or("", |(_, tail)| tail);
       if after_tests != "it/main.rs" && !after_tests.starts_with("it/") {
         diags.push(Diagnostic::error(
           rel,
           1,
           "single-it-root",
-          "Integration tests under `crates/*/tests/` must consolidate into `tests/it/main.rs`.",
+          "S1 Rust integration tests under `*/tests/` must consolidate into `tests/it/main.rs`.",
         ));
       }
       continue;
     }
 
     if is_unit_test_sibling_path(rel) {
-      if !cfg.topology.s2_smoke_tests.contains(rel)
+      if !is_standalone_test_path(&cfg.targets, rel)
         && let Some(expected_prod) = expected_prod_path_for_test(rel)
         && !file_set.contains(expected_prod.as_str())
       {
@@ -78,11 +80,12 @@ pub(super) fn check_colocated_tests_and_it_roots(
 
 pub(super) fn check_prod_tsconfig_test_exclusions(
   repo_root: &Path,
+  cfg: &RepoLintConfig,
   file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  for &rel in PROD_UI_TSCONFIGS {
-    if file_set.contains(rel) {
+  for rel in &cfg.topology.production_tsconfigs {
+    if file_set.contains(rel.as_str()) {
       check_single_prod_tsconfig(repo_root, rel, file_set, diags)?;
     }
   }
@@ -239,7 +242,8 @@ fn check_single_prod_tsconfig(
     return Ok(());
   }
 
-  let included_tests = collect_included_ui_tests(file_set, &includes);
+  let owner_prefix = tsconfig_owner_prefix(rel);
+  let included_tests = collect_included_ui_tests(file_set, &owner_prefix, &includes);
   let targets = if included_tests.is_empty() {
     synthesize_tsconfig_test_probes(&includes)
   } else {
@@ -266,10 +270,23 @@ fn extract_json_string_array<'a>(val: &'a serde_json::Value, key: &str) -> Vec<&
     .map_or_else(Vec::new, |arr| arr.iter().filter_map(serde_json::Value::as_str).collect())
 }
 
-fn collect_included_ui_tests(file_set: &BTreeSet<&str>, includes: &[&str]) -> Vec<String> {
+fn tsconfig_owner_prefix(tsconfig_rel: &str) -> String {
+  Path::new(tsconfig_rel).parent().map_or_else(String::new, |parent| {
+    let norm = normalize_rel_path(&parent.to_string_lossy());
+    if norm.is_empty() { String::new() } else { format!("{norm}/") }
+  })
+}
+
+fn collect_included_ui_tests(
+  file_set: &BTreeSet<&str>,
+  owner_prefix: &str,
+  includes: &[&str],
+) -> Vec<String> {
   let mut out = Vec::new();
   for &path in file_set {
-    if let Some(local_rel) = path.strip_prefix("fractal-explorer-ui/")
+    let maybe_local =
+      if owner_prefix.is_empty() { Some(path) } else { path.strip_prefix(owner_prefix) };
+    if let Some(local_rel) = maybe_local
       && has_ext(path, "ts")
       && is_test_like_path(path)
       && matches_any_tsconfig_glob(includes, local_rel)

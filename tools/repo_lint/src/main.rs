@@ -8,6 +8,7 @@ mod digest;
 mod hygiene;
 mod metrics;
 mod outline;
+mod repo_io;
 mod symbols;
 mod tarjan;
 mod thresholds;
@@ -17,12 +18,10 @@ use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use self::config::{
-  Diagnostic,
-  LintError,
-  OutputFormat,
+use self::config::{Diagnostic, LintError, OutputFormat, filter_and_check_baseline};
+use self::repo_io::{
   discover_repo_files,
-  filter_and_check_baseline,
+  discover_workspace_crate_names,
   load_config,
   load_non_py_baseline,
   read_utf8,
@@ -35,7 +34,7 @@ Usage:
   repo_lint check-symbols [--root <dir>] [--format=human|agent-jsonl] <artifact>...
   repo_lint emit-contracts [--root <dir>] [--check] [--format=human|agent-jsonl]
   repo_lint metrics [--root <dir>]
-  repo_lint digest [--request-file <path>]";
+  repo_lint digest [--root <dir>] [--request-file <path>]";
 
 fn main() -> ExitCode {
   let args: Vec<String> = std::env::args().skip(1).collect();
@@ -112,7 +111,8 @@ fn execute_command(cli: &ParsedCli, stdout: &mut dyn Write) -> Result<Vec<Diagno
         Some(path) => read_utf8(path)?,
         None => read_stdin_utf8()?,
       };
-      let out_json = digest::run_digest_json(&req_json)?;
+      let workspace_crates = discover_workspace_crate_names(&cli.root);
+      let out_json = digest::run_digest_json(&req_json, &workspace_crates)?;
       stdout
         .write_all(out_json.as_bytes())
         .and_then(|()| stdout.write_all(b"\n"))

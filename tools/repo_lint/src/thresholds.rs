@@ -10,12 +10,12 @@ use crate::config::{
   Stratum,
   ThresholdSpec,
   classify_stratum,
+  extract_allowed_suppression_paths,
   normalize_rel_path,
   parse_baseline_waiver_set,
-  read_utf8,
-  run_git_stdout,
   strip_jsonc_comments,
 };
+use crate::repo_io::{read_utf8, run_git_stdout};
 
 pub(crate) fn check_thresholds(
   repo_root: &Path,
@@ -24,9 +24,14 @@ pub(crate) fn check_thresholds(
 ) -> Result<Vec<Diagnostic>, LintError> {
   let base_ref = resolve_threshold_base_ref(base_override)?;
   let diff_range = format!("{base_ref}...HEAD");
-  let committed =
-    run_git_stdout(repo_root, &["diff", "--name-only", "--no-renames", "-z", &diff_range])?;
-  let worktree = run_git_stdout(repo_root, &["diff", "--name-only", "--no-renames", "-z", "HEAD"])?;
+  let committed = run_git_stdout(
+    repo_root,
+    &["diff", "--name-only", "--no-renames", "-z", "--end-of-options", &diff_range],
+  )?;
+  let worktree = run_git_stdout(
+    repo_root,
+    &["diff", "--name-only", "--no-renames", "-z", "--end-of-options", "HEAD"],
+  )?;
   let untracked = run_git_stdout(repo_root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
   let changed: BTreeSet<String> = committed
     .split('\0')
@@ -37,7 +42,7 @@ pub(crate) fn check_thresholds(
     .collect();
 
   let touches_s1 =
-    changed.iter().any(|path| classify_stratum(&cfg.strata, path) == Some(Stratum::S1));
+    changed.iter().any(|path| classify_stratum(&cfg.targets, path) == Some(Stratum::S1));
   if !touches_s1 {
     return Ok(Vec::new());
   }
@@ -83,7 +88,8 @@ fn compare_threshold_spec(
   spec: &ThresholdSpec,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let Ok(base_raw) = run_git_stdout(repo_root, &["show", &format!("{base_ref}:{}", spec.file)])
+  let Ok(base_raw) =
+    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:{}", spec.file)])
   else {
     return Ok(());
   };
@@ -204,11 +210,19 @@ fn compare_baseline_and_suppressions(
   let waiver_file = &cfg.general.baseline_path;
   let cur_waiver_path = repo_root.join(waiver_file);
   let old_base_raw =
-    run_git_stdout(repo_root, &["show", &format!("{base_ref}:{waiver_file}")]).ok();
+    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:{waiver_file}")])
+      .ok();
   let old_cfg_raw =
-    run_git_stdout(repo_root, &["show", &format!("{base_ref}:repo_lint.toml")]).ok();
+    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:repo_lint.toml")])
+      .ok();
+  let project_rel = normalize_rel_path(&cfg.general.project_manifest_path);
+  let old_proj_raw =
+    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:{project_rel}")])
+      .ok();
 
-  if cur_waiver_path.is_file() && (old_base_raw.is_some() || old_cfg_raw.is_some()) {
+  if cur_waiver_path.is_file()
+    && (old_base_raw.is_some() || old_cfg_raw.is_some() || old_proj_raw.is_some())
+  {
     let old_waivers = match &old_base_raw {
       Some(raw) => parse_baseline_waiver_set(raw)?,
       None => BTreeSet::new(),
@@ -224,14 +238,21 @@ fn compare_baseline_and_suppressions(
     }
   }
 
-  if let Some(raw) = &old_cfg_raw
-    && let Ok(old_cfg) = toml::from_str::<RepoLintConfig>(raw)
-  {
-    for added in
-      cfg.topology.allowed_suppression_paths.difference(&old_cfg.topology.allowed_suppression_paths)
-    {
+  if old_cfg_raw.is_some() || old_proj_raw.is_some() {
+    let mut old_suppressions = BTreeSet::new();
+    if let Some(raw) = &old_cfg_raw {
+      old_suppressions.extend(extract_allowed_suppression_paths(raw));
+    }
+    if let Some(raw) = &old_proj_raw {
+      old_suppressions.extend(extract_allowed_suppression_paths(raw));
+    }
+    let cur_proj_suppressions = read_utf8(&repo_root.join(&project_rel))
+      .map_or_default(|raw| extract_allowed_suppression_paths(&raw));
+    for added in cfg.topology.allowed_suppression_paths.difference(&old_suppressions) {
+      let attr_file =
+        if cur_proj_suppressions.contains(added) { project_rel.as_str() } else { "repo_lint.toml" };
       diags.push(Diagnostic::error(
-        "repo_lint.toml",
+        attr_file,
         1,
         "threshold-relaxation",
         format!("PR touches Stratum S1 and adds allowed_suppression_paths entry '{added}'."),

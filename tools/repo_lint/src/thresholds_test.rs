@@ -1,18 +1,17 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::check_thresholds;
 use crate::config::{
-  GIT_REPO_ENV_VARS,
   GeneralConfig,
   RepoLintConfig,
-  StrataConfig,
+  Stratum,
+  TargetSpec,
   ThresholdSpec,
   TopologyConfig,
-  resolve_git_binary,
 };
+use crate::repo_io::run_git_stdout;
 
 #[test]
 fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swaps() {
@@ -32,11 +31,17 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
     "{\"entries\": {\"crates/core/src/lib.rs\": [\"rust-public-first\"]}}\n",
   )
   .expect("1-for-1 waiver swap");
+  fs::write(
+    temp.join("project.toml"),
+    "[topology]\nallowed_suppression_paths = [\"web-ui/src/cast.ts\"]\n",
+  )
+  .expect("add project suppression path");
   git(&temp, &["add", "."]);
   git(&temp, &["commit", "--no-gpg-sign", "-m", "attempt anti-ratchet bypasses"]);
 
   let mut cfg = sample_config();
-  cfg.topology.allowed_suppression_paths = BTreeSet::from(["crates/core/src/lib.rs".to_owned()]);
+  cfg.topology.allowed_suppression_paths =
+    BTreeSet::from(["crates/core/src/lib.rs".to_owned(), "web-ui/src/cast.ts".to_owned()]);
   let diags = check_thresholds(&temp, &cfg, Some("main")).expect("threshold check");
   let files: BTreeSet<&str> = diags.iter().map(|d| d.file.as_str()).collect();
 
@@ -47,7 +52,8 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
     files.contains("repo_lint_baseline.json"),
     "expected 1-for-1 waiver swap rejection: {diags:?}"
   );
-  assert!(files.contains("repo_lint.toml"), "expected suppression path addition: {diags:?}");
+  assert!(files.contains("repo_lint.toml"), "expected repo_lint.toml suppression path: {diags:?}");
+  assert!(files.contains("project.toml"), "expected project.toml suppression path: {diags:?}");
   drop(fs::remove_dir_all(&temp));
 }
 
@@ -120,16 +126,10 @@ baseline_path = "repo_lint_baseline.json"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 
-[strata]
-s0 = [".clippy.toml", ".oxlintrc.json", "repo_lint_baseline.json", "repo_lint.toml", "tools/**"]
-s1 = ["crates/**"]
-s2 = ["docs/**"]
-
 [topology]
 allowed_suppression_paths = ["tools/ci/decoders.py"]
 host_packages = []
 peer_family_dirs = []
-s2_smoke_tests = []
 shell_entrypoints = []
 
 [topology.s1_crate_allowed_deps]
@@ -148,25 +148,38 @@ fn sample_config() -> RepoLintConfig {
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
+      project_manifest_path: "project.toml".to_owned(),
     },
-    strata: StrataConfig {
-      s0: vec![
-        ".clippy.toml".to_owned(),
-        ".oxlintrc.json".to_owned(),
-        "repo_lint_baseline.json".to_owned(),
-        "repo_lint.toml".to_owned(),
-        "tools/**".to_owned(),
-      ],
-      s1: vec!["crates/**".to_owned(), "fractal-explorer-ui/**".to_owned()],
-      s2: vec!["docs/**".to_owned()],
-    },
+    targets: vec![
+      TargetSpec {
+        id: "s0".to_owned(),
+        paths: vec![
+          ".clippy.toml".to_owned(),
+          ".oxlintrc.json".to_owned(),
+          "project.toml".to_owned(),
+          "repo_lint_baseline.json".to_owned(),
+          "repo_lint.toml".to_owned(),
+          "tools/**".to_owned(),
+        ],
+        stratum: Stratum::S0,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        id: "s1".to_owned(),
+        paths: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
+        stratum: Stratum::S1,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        id: "s2".to_owned(),
+        paths: vec!["docs/**".to_owned()],
+        stratum: Stratum::S2,
+        ..TargetSpec::default()
+      },
+    ],
     topology: TopologyConfig {
       allowed_suppression_paths: BTreeSet::from(["tools/ci/decoders.py".to_owned()]),
-      host_packages: BTreeSet::new(),
-      peer_family_dirs: BTreeSet::new(),
-      s1_crate_allowed_deps: BTreeMap::new(),
-      s2_smoke_tests: BTreeSet::new(),
-      shell_entrypoints: BTreeSet::new(),
+      ..TopologyConfig::default()
     },
     thresholds: vec![
       ThresholdSpec {
@@ -180,7 +193,7 @@ fn sample_config() -> RepoLintConfig {
         keys: vec!["rules.eslint/complexity.1.max".to_owned()],
       },
     ],
-    contracts: Vec::new(),
+    ..RepoLintConfig::default()
   }
 }
 
@@ -196,12 +209,5 @@ fn make_temp_dir(label: &str) -> PathBuf {
 }
 
 fn git(repo: &Path, args: &[&str]) {
-  let bin = resolve_git_binary().expect("git binary");
-  let mut cmd = Command::new(bin);
-  for var in GIT_REPO_ENV_VARS {
-    cmd.env_remove(var);
-  }
-  cmd.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "");
-  let status = cmd.arg("-C").arg(repo).args(args).status().expect("run git");
-  assert!(status.success());
+  drop(run_git_stdout(repo, args).expect("run git"));
 }

@@ -1,0 +1,258 @@
+//! Imperative-Shell filesystem readers, recursive repository discovery, and bounded Git I/O.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+use std::{fs, thread};
+
+use crate::config::{
+  DEFAULT_CONFIG_NAME,
+  LintError,
+  RepoLintConfig,
+  normalize_rel_path,
+  parse_config,
+  parse_non_py_baseline,
+  parse_project_manifest_rel,
+};
+
+const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+const GIT_POLL_INITIAL: Duration = Duration::from_micros(200);
+const GIT_POLL_MAX: Duration = Duration::from_millis(10);
+const IGNORED_WALK_DIRS: &[&str] = &[
+  ".git",
+  ".hypothesis",
+  ".pytest_cache",
+  ".ruff_cache",
+  ".rumdl_cache",
+  ".venv",
+  "__pycache__",
+  "node_modules",
+  "target",
+];
+
+const GIT_REPO_ENV_VARS: &[&str] = &[
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_WORK_TREE",
+];
+
+pub(crate) fn load_config(repo_root: &Path) -> Result<RepoLintConfig, LintError> {
+  let policy_raw = read_utf8(&repo_root.join(DEFAULT_CONFIG_NAME))?;
+  let project_rel = parse_project_manifest_rel(&policy_raw);
+  let project_path = repo_root.join(&project_rel);
+  if project_path.is_file() {
+    let project_raw = read_utf8(&project_path)?;
+    parse_config(&policy_raw, Some((&project_rel, &project_raw)))
+  } else {
+    parse_config(&policy_raw, None)
+  }
+}
+
+pub(crate) fn load_non_py_baseline(
+  repo_root: &Path,
+  baseline_rel: &str,
+) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
+  let path = repo_root.join(baseline_rel);
+  if !path.is_file() {
+    return Ok(BTreeMap::new());
+  }
+  let raw = read_utf8(&path)?;
+  parse_non_py_baseline(&raw, baseline_rel)
+}
+
+pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<String>, LintError> {
+  if repo_root.join(".git").exists()
+    && let Ok(git_files) = discover_via_git(repo_root)
+  {
+    return Ok(git_files);
+  }
+  let mut files = Vec::new();
+  walk_dir_recursive(repo_root, repo_root, &mut files)?;
+  files.sort();
+  Ok(files)
+}
+
+#[must_use]
+pub(crate) fn discover_workspace_crate_names(repo_root: &Path) -> BTreeSet<String> {
+  let Ok(raw_root) = read_utf8(&repo_root.join("Cargo.toml")) else {
+    return BTreeSet::new();
+  };
+  let Ok(parsed_root) = toml::from_str::<toml::Value>(&raw_root) else {
+    return BTreeSet::new();
+  };
+  let Some(members) =
+    parsed_root.get("workspace").and_then(|ws| ws.get("members")).and_then(toml::Value::as_array)
+  else {
+    return BTreeSet::new();
+  };
+
+  let mut names = BTreeSet::new();
+  for member in members.iter().filter_map(toml::Value::as_str) {
+    let manifest = repo_root.join(normalize_rel_path(member)).join("Cargo.toml");
+    if let Ok(raw_pkg) = read_utf8(&manifest)
+      && let Ok(parsed_pkg) = toml::from_str::<toml::Value>(&raw_pkg)
+      && let Some(pkg_name) =
+        parsed_pkg.get("package").and_then(|pkg| pkg.get("name")).and_then(toml::Value::as_str)
+    {
+      names.insert(pkg_name.replace('-', "_"));
+    }
+  }
+  names
+}
+
+pub(crate) fn read_utf8(path: &Path) -> Result<String, LintError> {
+  fs::read_to_string(path).map_err(|source| LintError::Io { path: path.to_path_buf(), source })
+}
+
+pub(crate) fn run_git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, LintError> {
+  let git_bin = resolve_git_binary()?;
+  let mut cmd = Command::new(git_bin);
+  for var in GIT_REPO_ENV_VARS {
+    cmd.env_remove(var);
+  }
+  let mut child = cmd
+    .arg("-C")
+    .arg(repo_root)
+    .args(["-c", "core.quotePath=false"])
+    .args(args)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .map_err(|err| LintError::Git {
+      message: format!("failed to spawn git {}: {err}", args.join(" ")),
+    })?;
+
+  let stdout_pipe = child.stdout.take();
+  let stderr_pipe = child.stderr.take();
+  let (status, stdout_bytes, stderr_bytes) = thread::scope(|scope| {
+    let out_handle = scope.spawn(|| read_child_pipe(stdout_pipe));
+    let err_handle = scope.spawn(|| read_child_pipe(stderr_pipe));
+    let wait_res = wait_child_bounded(&mut child, GIT_COMMAND_TIMEOUT, args);
+    let out_bytes = out_handle.join().unwrap_or_default();
+    let err_bytes = err_handle.join().unwrap_or_default();
+    wait_res.map(|exit_status| (exit_status, out_bytes, err_bytes))
+  })?;
+
+  if !status.success() {
+    let stderr = String::from_utf8_lossy(&stderr_bytes);
+    return Err(LintError::Git {
+      message: format!("git {} failed: {}", args.join(" "), stderr.trim()),
+    });
+  }
+  Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
+}
+
+fn resolve_git_binary() -> Result<PathBuf, LintError> {
+  let cwd = std::env::current_dir().ok();
+  let cwd_canon = cwd.as_deref().and_then(|cur| fs::canonicalize(cur).ok());
+  let path_var = std::env::var_os("PATH").ok_or_else(|| LintError::Git {
+    message: "PATH environment variable is unset; cannot locate git".to_owned(),
+  })?;
+  let candidates: &[&str] = if cfg!(windows) { &["git.exe", "git.cmd", "git"] } else { &["git"] };
+  for dir in std::env::split_paths(&path_var) {
+    if !dir.is_absolute() || is_same_directory(&dir, cwd.as_deref(), cwd_canon.as_deref()) {
+      continue;
+    }
+    for name in candidates {
+      let full = dir.join(name);
+      if full.is_file() {
+        return Ok(full);
+      }
+    }
+  }
+  Err(LintError::Git {
+    message: "git executable not found in absolute PATH directories".to_owned(),
+  })
+}
+
+fn discover_via_git(repo_root: &Path) -> Result<Vec<String>, LintError> {
+  let raw =
+    run_git_stdout(repo_root, &["ls-files", "--cached", "--others", "--exclude-standard", "-z"])?;
+  let mut paths: Vec<String> = raw
+    .split('\0')
+    .filter(|entry| !entry.is_empty())
+    .map(normalize_rel_path)
+    .filter(|rel| repo_root.join(rel).is_file())
+    .collect();
+  paths.sort();
+  paths.dedup();
+  Ok(paths)
+}
+
+fn walk_dir_recursive(root: &Path, current: &Path, out: &mut Vec<String>) -> Result<(), LintError> {
+  let entries = fs::read_dir(current)
+    .map_err(|source| LintError::Io { path: current.to_path_buf(), source })?;
+  let mut children: Vec<PathBuf> = Vec::new();
+  for entry in entries {
+    let entry = entry.map_err(|source| LintError::Io { path: current.to_path_buf(), source })?;
+    children.push(entry.path());
+  }
+  children.sort();
+  for path in children {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+      continue;
+    };
+    if path.is_dir() {
+      if !IGNORED_WALK_DIRS.contains(&name) {
+        walk_dir_recursive(root, &path, out)?;
+      }
+    } else if path.is_file()
+      && let Ok(rel) = path.strip_prefix(root)
+    {
+      out.push(normalize_rel_path(&rel.to_string_lossy()));
+    }
+  }
+  Ok(())
+}
+
+fn read_child_pipe<R: Read>(pipe: Option<R>) -> Vec<u8> {
+  let mut buf = Vec::new();
+  if let Some(mut reader) = pipe {
+    drop(reader.read_to_end(&mut buf));
+  }
+  buf
+}
+
+fn wait_child_bounded(
+  child: &mut Child,
+  timeout: Duration,
+  args: &[&str],
+) -> Result<ExitStatus, LintError> {
+  let deadline = Instant::now() + timeout;
+  let mut poll = GIT_POLL_INITIAL;
+  loop {
+    let polled = child.try_wait().map_err(|err| LintError::Git {
+      message: format!("failed polling git {}: {err}", args.join(" ")),
+    })?;
+    if let Some(status) = polled {
+      return Ok(status);
+    }
+    let now = Instant::now();
+    if now >= deadline {
+      drop(child.kill());
+      drop(child.wait());
+      return Err(LintError::Git {
+        message: format!("git {} timed out after {}s", args.join(" "), timeout.as_secs()),
+      });
+    }
+    thread::sleep(poll.min(deadline.saturating_duration_since(now)));
+    poll = poll.saturating_mul(2).min(GIT_POLL_MAX);
+  }
+}
+
+fn is_same_directory(candidate: &Path, cwd: Option<&Path>, cwd_canon: Option<&Path>) -> bool {
+  if cwd.is_some_and(|cur| cur == candidate) {
+    return true;
+  }
+  cwd_canon.is_some_and(|cur_canon| fs::canonicalize(candidate).ok().as_deref() == Some(cur_canon))
+}
+
+#[cfg(test)]
+#[path = "repo_io_test.rs"]
+mod tests;

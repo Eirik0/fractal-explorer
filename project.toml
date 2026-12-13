@@ -1,0 +1,272 @@
+# Declarative project layout, verification strata, S0 Target-DAG, contracts, launcher, release,
+# and review routing for fractal-explorer.
+
+[project]
+banned_project_identifiers = ["fractal"]
+name = "fractal-explorer"
+portable_exempt_paths = [
+  ".agents/skills/ui-architecture-and-ux/**",
+  ".agents/skills/wire-protocol-and-fractals/**",
+  "tools/dictionaries/**",
+]
+ui_bundle_dir = "target/ui-dist"
+
+[topology]
+allowed_suppression_paths = ["fractal-explorer-ui/src/worker/worker_transport.ts"]
+checked_dir_roots = [
+  "crates",
+  "fractal-explorer-ui/src",
+]
+host_packages = ["crates/fractal_server"]
+peer_family_dirs = ["crates/fractal_engine/src/fractals"]
+production_tsconfigs = [
+  "fractal-explorer-ui/tsconfig.json",
+  "fractal-explorer-ui/tsconfig.worker.json",
+]
+shell_entrypoints = [
+  "fractal-explorer-ui/src/main.ts",
+  "fractal-explorer-ui/src/settings/controller.ts",
+  "fractal-explorer-ui/src/settings/fractal.settings.ts",
+  "fractal-explorer-ui/src/settings/fractal.ts",
+  "fractal-explorer-ui/src/settings/general.settings.ts",
+  "fractal-explorer-ui/src/settings/general.ts",
+  "fractal-explorer-ui/src/settings/overlay.settings.ts",
+  "fractal-explorer-ui/src/settings/overlay.ts",
+  "fractal-explorer-ui/src/settings/render.settings.ts",
+  "fractal-explorer-ui/src/settings/render.ts",
+  "fractal-explorer-ui/src/worker/client.ts",
+  "fractal-explorer-ui/src/worker/client.worker.ts",
+]
+zero_dep_npm_packages = ["fractal-explorer-ui/package.json"]
+
+[topology.s1_crate_allowed_deps]
+fractal_core = []
+fractal_engine = []
+fractal_server = [
+  "axum",
+  "futures",
+  "getrandom",
+  "rust-embed",
+  "serde",
+  "serde_json",
+  "tokio",
+]
+fractal_state = [
+  "serde",
+  "serde_json",
+]
+
+[[targets]]
+deps = []
+id = "workspace-config"
+paths = [
+  ".*",
+  ".cargo/**",
+  ".config/**",
+  ".github/**",
+  ".vscode/**",
+  "Cargo.lock",
+  "Cargo.toml",
+  "LICENSE",
+  "conftest.py",
+  "deny.toml",
+  "justfile",
+  "knip.json",
+  "mise.lock",
+  "mise.toml",
+  "package-lock.json",
+  "package.json",
+  "project.toml",
+  "pyproject.toml",
+  "rust-toolchain.toml",
+  "tools/__init__.py",
+  "tools/dictionaries/**",
+  "tsconfig.base.json",
+  "uv.lock",
+]
+stratum = "s0"
+
+[[targets]]
+deps = []
+id = "ci-tools"
+paths = ["tools/ci/**"]
+stratum = "s0"
+
+[[targets]]
+deps = ["ci-tools"]
+id = "py-repo-lint"
+paths = ["tools/py_repo_lint/**"]
+stratum = "s0"
+
+[[targets]]
+cargo_manifest = "tools/repo_lint/Cargo.toml"
+cargo_package = "repo_lint"
+deps = []
+id = "repo-lint"
+paths = [
+  "repo_lint.toml",
+  "repo_lint_baseline.json",
+  "tools/repo_lint/**",
+]
+stratum = "s0"
+
+[[targets]]
+deps = []
+id = "custom-linters"
+paths = ["tools/linters/**"]
+stratum = "s0"
+
+[[targets]]
+deps = ["ci-tools"]
+id = "dev-launcher"
+paths = ["tools/launcher/**"]
+stratum = "s0"
+
+[[targets]]
+cargo_manifest = "crates/fractal_core/Cargo.toml"
+cargo_package = "fractal_core"
+deps = []
+id = "fractal-core"
+paths = ["crates/fractal_core/**"]
+stratum = "s1"
+
+[[targets]]
+cargo_manifest = "crates/fractal_engine/Cargo.toml"
+cargo_package = "fractal_engine"
+deps = ["fractal-core"]
+id = "fractal-engine"
+paths = ["crates/fractal_engine/**"]
+stratum = "s1"
+
+[[targets]]
+cargo_manifest = "crates/fractal_state/Cargo.toml"
+cargo_package = "fractal_state"
+deps = ["fractal-core", "fractal-engine"]
+id = "fractal-state"
+paths = ["crates/fractal_state/**"]
+stratum = "s1"
+
+[[targets]]
+artifact_deps = ["ui"]
+cargo_manifest = "crates/fractal_server/Cargo.toml"
+cargo_package = "fractal_server"
+deps = ["fractal-core", "fractal-engine", "fractal-state"]
+id = "fractal-server"
+paths = ["crates/fractal_server/**"]
+stratum = "s1"
+
+[[targets]]
+deps = []
+exclude_paths = ["fractal-explorer-ui/bundle*test.ts"]
+id = "ui"
+paths = ["fractal-explorer-ui/**"]
+stratum = "s1"
+
+[[targets]]
+deps = ["ui"]
+id = "ui-smoke"
+paths = ["fractal-explorer-ui/bundle*test.ts"]
+standalone_tests = true
+stratum = "s2"
+
+[[targets]]
+deps = ["ci-tools", "py-repo-lint", "repo-lint"]
+id = "governance"
+paths = [
+  ".agents/**",
+  "AGENTS.md",
+  "README.md",
+  "docs/**",
+]
+stratum = "s2"
+
+[launcher]
+backend_bin = "fractal_explorer"
+backend_port = 3000
+dev_auth_env = "FRACTAL_EXPLORER_DEV_TOKEN"
+frontend_dir = "fractal-explorer-ui"
+frontend_port = 5173
+ready_marker_prefix = "Listening on"
+
+[release]
+archive_prefix = "fractal_explorer"
+binary_name = "fractal_explorer"
+
+[review]
+constant_buckets = ["crates/", "fractal-explorer-ui/"]
+overlay_path = ".agents/review_overlay.md"
+peer_constant_dirs = [
+  "crates/fractal_engine/src/render/",
+  "crates/fractal_state/",
+  "fractal-explorer-ui/src/settings/",
+]
+reading_sub_paths = ["fractal-explorer-ui/src/worker/"]
+structural_triggers = [
+  "crates/fractal_state/**",
+  "project.toml",
+  "repo_lint.toml",
+]
+
+[[review.roadmaps]]
+heading_level = 3
+heading_prefix = "Milestone "
+path = "docs/plans/style_roadmap.md"
+
+[[review.roadmaps]]
+heading_level = 2
+heading_prefix = "Phase "
+path = "docs/plans/roadmap.md"
+
+[[review.specialists]]
+id = "systems-concurrency-math"
+patterns = [
+  "crates/*/src/**",
+  "crates/*/tests/**",
+  "docs/proofs/**",
+  "docs/style/03_rust.md",
+  "fractal-explorer-ui/src/**/*.api.ts",
+  "fractal-explorer-ui/src/**/*_api.ts",
+  "fractal-explorer-ui/src/**/api.ts",
+  "fractal-explorer-ui/src/**/viewport.ts",
+  "fractal-explorer-ui/src/worker/**",
+  "tools/launcher/**",
+]
+
+[[review.specialists]]
+exclude_patterns = ["fractal-explorer-ui/src/worker/**"]
+id = "ui-layout-css-a11y"
+patterns = [
+  "docs/style/04_typescript_html_css.md",
+  "fractal-explorer-ui/**/*.html",
+  "fractal-explorer-ui/**/vite.config.ts",
+  "fractal-explorer-ui/src/**",
+]
+
+[[contracts]]
+constants = [
+  "MAX_COLOR_STEPS",
+  "MAX_IMAGE_DIMENSION",
+  "MAX_IMAGE_PIXELS",
+  "MAX_ITERATIONS",
+  "MAX_PALETTE_STOPS",
+]
+output = "fractal-explorer-ui/src/protocol_api.ts"
+sources = [
+  "crates/fractal_state/src/wire.rs",
+  "crates/fractal_engine/src/render/config.rs",
+]
+types = [
+  "ClientMessage",
+  "ServerMessage",
+]
+
+[[contracts]]
+constants = [
+  "COMPLETED_WORDS",
+  "CURSOR_WORDS",
+  "FRAME_HEADER_WORDS",
+  "SPLIT_WORDS",
+]
+output = "fractal-explorer-ui/src/worker/frame_api.ts"
+sources = ["crates/fractal_state/src/wire.rs"]
+types = []

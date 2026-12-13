@@ -1,0 +1,50 @@
+# Project Review Rubric Overlay (`fractal-explorer`)
+
+Declarative domain-specific checks merged into `review-loop` tactical lenses via
+`[review].overlay_path` in `project.toml`.
+
+## simplification-architecture
+
+- **Domain companion views & RFC-1857 drop order:** Preserve `RenderConfig`, `FrameSnapshot`,
+  `TaskContext`, `TaskControl`, `SafeImage` / `SafeImageView` / `DirtyTileBatch` borrow-splitting
+  views, `Option<Product>` `ViewportState`, `RenderHandle` / `mount*Settings` facades, and
+  destruction order across `InstanceLockGuard`, `ThreadWorker`, and `Renderer` (`workers` declared
+  before `receiver`).
+- **Entry boundaries & crate DAG:** Enforce `fractal_core` <- `fractal_engine` <- `fractal_state` <-
+  `fractal_server`, single-boundary wire parsing in `crates/fractal_state/src/wire.rs`
+  (`ClientCommand` `TryFrom` + `PassMask::try_new`), `256 KiB` `WebSocketUpgrade` caps,
+  `crates/fractal_server/src/server/auth.rs` `Host`/`Origin`/cookie validation, and audited
+  `#[expect(unsafe_code)]` confined strictly to `crates/fractal_engine/src/fractals/simd.rs`.
+
+## idioms-tests-docs
+
+- **Host encapsulation & cross-boundary naming:** Keep `fractal_server` `[[bin]]`-only (confining
+  ephemeral `127.0.0.1:0` loopback and temp-dir tests to `crates/fractal_server`) and verify
+  Rust/TypeScript wire and frame parity (`encode_frame`/`decodeFrame`,
+  `max_iterations`/`maxIterations`, `pass_mask`/`passMask`, `render_id`/`renderId_`,
+  `cursors`/`cursors_`, `splits`/`splits_`, `completed`/`completed_`) across `wire.rs`,
+  `render/config.rs`, `*api.ts`, and `fractal-explorer-ui/src/settings/*.ts`.
+
+## systems-concurrency-math
+
+- **Escape-time & progressive-render hot paths:** Audit `fractals/simd.rs`, `fractals/scalar.rs`,
+  `supersample`, border-trace loops, `DirtyTileBatch` pixel writes, `PackedCellGrid` 2-bit packing,
+  `RenderWork::split` (`area > 1`), `YieldBudget` / `StepOutcome::Yield`,
+  `RenderPass::samples_remaining`, `server/frame_encoder.rs` <-> `worker/frame.decoder.ts` word
+  strides and `EMPTY_WORDS` reuse, single state ownership across `main.rs` / `RenderHandle` /
+  `Renderer` / `RenderCoordinator` / `FrameState` / `SafeImage` / `Viewport` / `client.worker.ts`,
+  and `CartesianSpace` square-pixel, upward `+Im(c)`, resize, translate, and `f64` ULP-floor math.
+
+## ui-layout-css-a11y
+
+- **5-tab fractal settings drawer:** Keep the `General`, `Fractal`, `Render`, `Overlay`, and
+  `Colors` tabs layout-stable when adding/removing palette stops or switching Mandelbrot/Julia
+  parameters, keeping client-only theme/overlay toggles out of `fractal_state` wire messages and
+  isolating `fractal-explorer-ui/src/worker/` from DOM globals.
+
+## linters-agentic-meta
+
+- **UI vs. linter scoping:** Keep `.oxlintrc.json` UI overrides (`project/mangling-underscore`,
+  `project/no-inline-style-attribute`, `project/no-side-effect-assert`) scoped to
+  `fractal-explorer-ui/**/*` and `allowEstreeVisitors` scoped strictly to
+  `tools/linters/oxlint/**/*.ts`.

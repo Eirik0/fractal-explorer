@@ -29,14 +29,16 @@ engine and self-verifying polyglot monorepo.
 See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 
 - **Stratum `S0` (`tools/repo_lint/`, `tools/py_repo_lint/`, `tools/linters/`, `tools/ci/`):**
-  Isolated static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`,
-  `python -m tools.py_repo_lint`, `repo_lint.toml`) and declarative CI compiler (`tools/launcher/`
-  supervises local dev HMR).
+  Drop-in portable static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`,
+  `python -m tools.py_repo_lint`, `repo_lint.toml`) and Target-DAG CI compiler (`project.toml` +
+  `.github/ci.toml`, static per-OS lanes, `REPO_LINT_BIN`, and `tools/launcher/` dev HMR).
 - **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core`
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.
-- **Stratum `S2` (`.agents/skills/*`, `bundle.smoke.test.ts`):** Playbooks, `S0`-backed review
-  workflows, and bundle smoke tests (negative specimens inside inline strings or `.txtar` only).
+- **Stratum `S2` (`.agents/skills/*`, `.agents/review_overlay.md`, `bundle.smoke.test.ts`):**
+  Portable playbooks (`project-portability` bans `fractal*` across `tools/**`, `repo_lint.toml`, and
+  portable skills), `S0`-backed review workflows, and bundle smoke tests (negative specimens inside
+  inline strings or `.txtar` only).
 - **Three SoC Laws:** (1) _Functional Core, Imperative Shell_ (pure clock/I/O-injected math and wire
   validation; thin OS/socket/DOM shells); (2) _Control vs. Hot Data Plane_ (never split hot SIMD or
   supersampling loops for line-count cosmetics); (3) _Single State Owner & Explicit Injection_
@@ -75,16 +77,19 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 - **Zero naked suppressions & anti-ratchet:** Ban naked suppressions, production `as unknown as T`,
   weakened assertions, and `S1` ceiling/`repo_lint_baseline.json` relaxations
   (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes and
-  `# pyright: ignore[reportAny]` in the 4 boundary decoders). Halt via `ask_question` on spec
-  conflicts.
+  `# pyright: ignore[reportAny]` in the 5 boundary decoders). Halt and align via
+  [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) on spec conflicts.
 
 ## 5. Workflow, Branching, & Review Gate
 
-- **Shell & Socratic `ask_question` ([`socratic-qa`](.agents/skills/socratic-qa/SKILL.md)):** Chain
-  PowerShell 5.1 commands via `; if ($LastExitCode -eq 0) { ... }` (never `&&`). Auto-execute
-  `S0..S2`-dominated choices and pause locally after `just check`; on genuine UX/scope/contract
-  trade-offs, state proportional prose trade-offs in chat (including what the recommendation
-  sacrifices) and invoke **1 atomic `ask_question` call** (`(Recommended)` first).
+- **Shell & `S2 <-> S3` alignment ([`socratic-qa`](.agents/skills/socratic-qa/SKILL.md)):** Chain
+  PowerShell 5.1 commands via `; if ($LastExitCode -eq 0) { ... }` (never `&&`). Verify `S0` facts
+  on disk first, auto-execute strictly `S0..S2`-dominated mechanical fixes (reporting a 1-sentence
+  aggregate summary and calling out only non-obvious behavioral/contract fixes), and pause locally
+  after `just check`; on architectural, UX, scope, or contract trade-offs, follow
+  [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) (print `S0`-grounded framing, mechanics, and
+  symmetric pros/cons right above each 1-axis `ask_question` and auto-open the dialog, pausing
+  modal-free only on `SPEC_CONFLICT`s or open user questions).
 - **Git, CI, & upkeep ([`git-workflow`](.agents/skills/git-workflow/SKILL.md),
   [`ci-and-build-tooling`](.agents/skills/ci-and-build-tooling/SKILL.md),
   [`dependency-upkeep`](.agents/skills/dependency-upkeep/SKILL.md)):** Sync `origin/main`
@@ -94,8 +99,9 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   `git push` or open a PR unless explicitly asked in the current turn**.
 - **Adversarial review ([`review-loop`](.agents/skills/review-loop/SKILL.md)):** Run `review-loop`
   after `just check` on risky single-commit changes and end-of-branch holistic `origin/main...`
-  (`<= 2` rounds) on multi-commit branches; track plans in `ROADMAP.md`, `STYLE_ROADMAP.md`, and
-  `BACKLOG.md`; and keep `AGENTS.md` LF-only `< 15,000` bytes.
+  (`<= 2` rounds) on multi-commit branches; track plans in [`roadmap.md`](docs/plans/roadmap.md),
+  [`style_roadmap.md`](docs/plans/style_roadmap.md), and [`backlog.md`](docs/plans/backlog.md); and
+  keep `AGENTS.md` LF-only `< 15,000` bytes.
 
 ## 6. Six-Rung Comments & Language Counter-Priors
 
@@ -104,7 +110,7 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 - **Rust ([`03_rust.md`](docs/style/03_rust.md)):** Rust 2024, zero `mod.rs` (`crate::`/`self::`/
   `super::` imports), Public-First + Stepdown, struct enum variants, `const fn`,
   `#![forbid(unsafe_code)]` outside `fractals/simd.rs` (`#[expect(unsafe_code)]` + `// SAFETY:`,
-  zero panics across `extern "C"`), `#[must_use]`, and zero `.unwrap()`/`dbg!`/`todo!`.
+  zero panics across `extern "C"`), `#[must_use]`, and zero production `.unwrap()`/`dbg!`/`todo!`.
 - **TypeScript ([`04_typescript_html_css.md`](docs/style/04_typescript_html_css.md),
   [`custom-linter-rules`](.agents/skills/custom-linter-rules/SKILL.md)):** Terser
   `mangle.properties` `/_$/` requires trailing `_` on UI class/type/untyped-object members while
@@ -113,4 +119,4 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 - **Python ([`05_python_and_tooling.md`](docs/style/05_python_and_tooling.md)):** Standard-library
   Python 3.15+ (`uv run --locked`) under `.ruff.toml`, `tools/py_repo_lint`, and `basedpyright`
   (`"All"`, `strict`, `reportAny = "error"`), with `Protocol` Win32 `ctypes`, `*_test.py` suites,
-  `NO_COLOR`, `0`/`1`/`2` exit codes, `_` private helpers, and zero `print()` or regexes.
+  `NO_COLOR`, `0`/`1`/`2` exit codes, `_` private helpers, and zero `print()` or grammar regexes.

@@ -1,1 +1,1 @@
-"""Modules for launching fractal_explorer."""
+"""Supervised local development server launcher and process lifecycle helpers."""

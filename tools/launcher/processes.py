@@ -1,17 +1,31 @@
-"""Shared logic for the fractal_explorer and vite dev processes."""
+"""Shared process lifecycle helpers for supervised backend and Vite HMR dev servers."""
 
+import dataclasses
 import os
-import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import IO, Literal, TypedDict, cast
+
+from tools.ci.decoders import load_toml_object
+from tools.ci.git_cli import resolve_executable
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STOP_TIMEOUT_SECONDS = 5
-DEV_AUTH_ENV_VAR = "FRACTAL_EXPLORER_DEV_TOKEN"
+
+
+@dataclasses.dataclass(frozen=True)
+class LauncherConfig:
+  """Declarative local development server settings loaded from project.toml [launcher]."""
+
+  backend_bin: str
+  backend_port: int
+  dev_auth_env: str
+  frontend_dir: str
+  frontend_port: int
+  ready_marker_prefix: str
 
 
 class _ProcessConfig(TypedDict):
@@ -19,6 +33,8 @@ class _ProcessConfig(TypedDict):
   stdout: int
   stderr: int
   text: Literal[True]
+  encoding: str
+  errors: str
   bufsize: int
 
 
@@ -27,56 +43,72 @@ PROCESS_CONFIG: _ProcessConfig = {
   "stdout": subprocess.PIPE,
   "stderr": subprocess.STDOUT,
   "text": True,
+  "encoding": "utf-8",
+  "errors": "replace",
   "bufsize": 1,
 }
 
 
-def _env_with_dev_token(dev_token: str) -> dict[str, str]:
-  return {**os.environ, DEV_AUTH_ENV_VAR: dev_token}
-
-
-def start_fractal_explorer_dev(dev_token: str) -> subprocess.Popen[str]:
-  """Start debug/fractal_explorer bound to 127.0.0.1:3000 with --no-open and the dev proxy token."""
-  binary_name = "fractal_explorer.exe" if sys.platform == "win32" else "fractal_explorer"
+def start_backend_dev(
+  dev_token: str,
+  config: LauncherConfig | None = None,
+) -> subprocess.Popen[str]:
+  """Start the debug backend binary on 127.0.0.1:<backend_port> with --no-open and dev token."""
+  cfg = load_launcher_config() if config is None else config
+  binary_name = f"{cfg.backend_bin}.exe" if sys.platform == "win32" else cfg.backend_bin
   binary_path = str(REPO_ROOT / "target" / "debug" / binary_name)
   return subprocess.Popen(
-    [binary_path, "--port", "3000", "--no-open"],
-    env=_env_with_dev_token(dev_token),
+    [binary_path, "--port", str(cfg.backend_port), "--no-open"],
+    env=_env_with_dev_token(cfg.dev_auth_env, dev_token),
     **PROCESS_CONFIG,
   )
 
 
-def _resolve_executable(name: str) -> str:
-  for entry in os.environ.get("PATH", "").split(os.pathsep):
-    cleaned = entry.strip('"') if os.name == "nt" else entry
-    if cleaned and Path(cleaned).is_absolute():
-      found = shutil.which(str(Path(cleaned) / name))
-      if found is not None:
-        return found
-  msg = f"Required executable '{name}' was not found in absolute PATH directories"
-  raise FileNotFoundError(msg)
-
-
-def start_vite_server(dev_token: str) -> subprocess.Popen[str]:
-  """Start vite directly via node on 127.0.0.1:5173 without port fallback."""
+def start_vite_server(
+  dev_token: str,
+  config: LauncherConfig | None = None,
+) -> subprocess.Popen[str]:
+  """Start Vite directly via node on 127.0.0.1:<frontend_port> without port fallback."""
+  cfg = load_launcher_config() if config is None else config
   return subprocess.Popen(
     [
-      _resolve_executable("node"),
+      resolve_executable("node"),
       "./node_modules/vite/bin/vite.js",
-      "./fractal-explorer-ui",
+      f"./{cfg.frontend_dir}",
       "--host",
       "127.0.0.1",
       "--port",
-      "5173",
+      str(cfg.frontend_port),
       "--strictPort",
     ],
-    env=_env_with_dev_token(dev_token),
+    env=_env_with_dev_token(cfg.dev_auth_env, dev_token),
     **PROCESS_CONFIG,
+  )
+
+
+def load_launcher_config(repo_root: Path = REPO_ROOT) -> LauncherConfig:
+  """Read and validate [launcher] settings from project.toml."""
+  manifest_path = repo_root / "project.toml"
+  doc = load_toml_object(manifest_path.read_text(encoding="utf-8"))
+  raw_launcher = doc.get("launcher")
+  if not isinstance(raw_launcher, Mapping):
+    msg = f"Missing [launcher] table in {manifest_path}"
+    raise TypeError(msg)
+  table = cast("Mapping[str, object]", raw_launcher)
+  return LauncherConfig(
+    backend_bin=str(table["backend_bin"]),
+    backend_port=int(cast("int", table["backend_port"])),
+    dev_auth_env=str(table["dev_auth_env"]),
+    frontend_dir=str(table["frontend_dir"]).strip("/"),
+    frontend_port=int(cast("int", table["frontend_port"])),
+    ready_marker_prefix=str(table.get("ready_marker_prefix", "Listening on")),
   )
 
 
 def stream_output(
-  name: str, process: subprocess.Popen[str], on_line: Callable[[str], None] | None = None
+  name: str,
+  process: subprocess.Popen[str],
+  on_line: Callable[[str], None] | None = None,
 ) -> None:
   """Stream output from the process to stdout with the process name as a prefix."""
   raw_stdout: object = process.stdout
@@ -103,3 +135,7 @@ def stop_process(process: subprocess.Popen[str]) -> None:
   except subprocess.TimeoutExpired:
     process.kill()
     process.wait()
+
+
+def _env_with_dev_token(env_var: str, dev_token: str) -> dict[str, str]:
+  return {**os.environ, env_var: dev_token}

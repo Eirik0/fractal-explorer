@@ -1,4 +1,4 @@
-"""Evaluate changed files against .github/ci.toml and emit GitHub Actions outputs and summaries."""
+"""Evaluate changed files against project.toml Target-DAG and .github/ci.toml."""
 
 import dataclasses
 import os
@@ -8,7 +8,14 @@ from pathlib import Path, PurePosixPath
 from typing import TextIO
 
 from tools.ci import git_cli
-from tools.ci.config import DEFAULT_CONFIG_PATH, REPO_ROOT, CiConfig, JobSpec, load_config
+from tools.ci.config import (
+  DEFAULT_CONFIG_PATH,
+  REPO_ROOT,
+  CiConfig,
+  JobSpec,
+  TargetNode,
+  load_config,
+)
 
 
 MAX_TRIGGER_PREVIEW = 2
@@ -17,7 +24,7 @@ USAGE = "Usage: python -m tools.ci.detect"
 
 @dataclasses.dataclass(frozen=True)
 class JobDecision:
-  """Scheduling decision and matched file triggers for a single CI job."""
+  """Scheduling decision and matched file triggers for a single logical CI job."""
 
   job: JobSpec
   run: bool
@@ -33,13 +40,54 @@ class DetectionPlan:
   decisions: tuple[JobDecision, ...]
 
 
-def _match_files(patterns: tuple[str, ...], changed_files: tuple[str, ...]) -> tuple[str, ...]:
-  matched: list[str] = []
-  for path in changed_files:
-    posix = PurePosixPath(path)
-    if any(posix.full_match(pat) for pat in patterns):
-      matched.append(path)
-  return tuple(matched)
+def main() -> None:
+  """CLI entrypoint executed by determine-which-jobs in GitHub Actions."""
+  sys.exit(run_cli())
+
+
+def run_cli(
+  argv: Sequence[str] | None = None,
+  *,
+  out_stream: TextIO | None = None,
+  err_stream: TextIO | None = None,
+) -> int:
+  """Evaluate PR changes, write GitHub outputs and summary, and return 0/1/2 exit code."""
+  stdout = sys.stdout if out_stream is None else out_stream
+  stderr = sys.stderr if err_stream is None else err_stream
+  raw_args = sys.argv[1:] if argv is None else argv
+  if raw_args:
+    stderr.write(f"{USAGE}\n")
+    return 2
+
+  event_name = os.environ.get("GITHUB_EVENT_NAME", "workflow_dispatch")
+  base_ref = os.environ.get("GITHUB_BASE_REF", "main")
+  try:
+    config = load_config(DEFAULT_CONFIG_PATH, REPO_ROOT)
+    changed = collect_pr_changed_files(REPO_ROOT, base_ref) if event_name == "pull_request" else ()
+    plan = evaluate_changes(config, event_name, changed)
+    _write_github_outputs_and_summary(plan, stdout)
+  except (OSError, RuntimeError, ValueError) as err:
+    stderr.write(f"CI change detection failed: {err}\n")
+    return 1
+  return 0
+
+
+def collect_pr_changed_files(repo_root: Path, base_ref: str) -> tuple[str, ...]:
+  """Return sorted POSIX paths changed between origin/<base_ref> and HEAD."""
+  if not base_ref or base_ref.startswith("-") or not _is_safe_ref(base_ref):
+    msg = f"Invalid GITHUB_BASE_REF '{base_ref}'"
+    raise ValueError(msg)
+  raw = git_cli.git_check_output(
+    repo_root,
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    "--end-of-options",
+    f"origin/{base_ref}...HEAD",
+  )
+  paths = sorted({entry for entry in raw.split("\0") if entry})
+  return tuple(paths)
 
 
 def evaluate_changes(
@@ -47,7 +95,7 @@ def evaluate_changes(
   event_name: str,
   changed_files: tuple[str, ...],
 ) -> DetectionPlan:
-  """Determine which CI jobs must run for a GitHub event and set of changed paths."""
+  """Determine which CI jobs must run using Target-DAG reverse dependencies and producer closure."""
   if event_name != "pull_request":
     reason = f"Event is `{event_name}`; running all jobs unconditionally."
     decisions = tuple(JobDecision(job=job, run=True, matched_files=()) for job in config.jobs)
@@ -62,20 +110,25 @@ def evaluate_changes(
     )
     return DetectionPlan(reason, changed_files, decisions)
 
+  target_state = _compute_target_dirty_state(config.targets, changed_files)
+  owned = {path for files in target_state.direct_files.values() for path in files}
+  unowned = tuple(path for path in changed_files if path not in owned)
+  if unowned:
+    preview = _format_file_list(unowned)
+    reason = f"Unowned paths outside `[[targets]]` ({preview}); running all jobs."
+    decisions = tuple(JobDecision(job=job, run=True, matched_files=unowned) for job in config.jobs)
+    return DetectionPlan(reason, changed_files, decisions)
+
+  matched_by_job = {
+    job.id: _evaluate_job_triggers(job, target_state, changed_files) for job in config.jobs
+  }
+  _apply_producer_closure(config.jobs, matched_by_job)
+
   decisions = tuple(
-    JobDecision(job=job, run=bool(matches), matched_files=matches)
+    JobDecision(job=job, run=bool(matched_by_job[job.id]), matched_files=matched_by_job[job.id])
     for job in config.jobs
-    for matches in (_match_files(job.paths, changed_files),)
   )
   return DetectionPlan(None, changed_files, decisions)
-
-
-def _format_file_list(files: tuple[str, ...]) -> str:
-  if not files:
-    return "—"
-  shown = ", ".join(f"`{path}`" for path in files[:MAX_TRIGGER_PREVIEW])
-  extra = len(files) - MAX_TRIGGER_PREVIEW
-  return f"{shown} (+{extra} more)" if extra > 0 else shown
 
 
 def render_detection_summary(plan: DetectionPlan) -> str:
@@ -107,75 +160,149 @@ def render_detection_summary(plan: DetectionPlan) -> str:
   return "\n".join(lines)
 
 
+@dataclasses.dataclass(frozen=True)
+class _TargetDirtyState:
+  direct_files: dict[str, tuple[str, ...]]
+  transitive_dep_files: dict[str, tuple[str, ...]]
+  transitive_artifact_files: dict[str, tuple[str, ...]]
+
+
+def _compute_target_dirty_state(
+  targets: dict[str, TargetNode],
+  changed_files: tuple[str, ...],
+) -> _TargetDirtyState:
+  direct = {tid: _match_target_files(node, changed_files) for tid, node in targets.items()}
+  transitive: dict[str, tuple[str, ...]] = {}
+  transitive_art: dict[str, tuple[str, ...]] = {}
+  for tid in targets:
+    dep_anc = _collect_target_dep_ancestors(tid, targets, include_artifacts=False)
+    transitive[tid] = _merge_unique_files(direct[tid], *(direct[anc] for anc in sorted(dep_anc)))
+    art_anc = _collect_target_dep_ancestors(tid, targets, include_artifacts=True)
+    transitive_art[tid] = _merge_unique_files(
+      direct[tid], *(direct[anc] for anc in sorted(art_anc))
+    )
+  return _TargetDirtyState(
+    direct_files=direct,
+    transitive_dep_files=transitive,
+    transitive_artifact_files=transitive_art,
+  )
+
+
+def _match_target_files(node: TargetNode, changed_files: tuple[str, ...]) -> tuple[str, ...]:
+  matched = _match_files(node.paths, changed_files)
+  if not node.exclude_paths or not matched:
+    return matched
+  excluded = set(_match_files(node.exclude_paths, matched))
+  return tuple(path for path in matched if path not in excluded)
+
+
+def _collect_target_dep_ancestors(
+  start_id: str,
+  targets: dict[str, TargetNode],
+  *,
+  include_artifacts: bool = False,
+) -> set[str]:
+  visited: set[str] = set()
+  start = targets[start_id]
+  stack = [*start.deps, *(start.artifact_deps if include_artifacts else ())]
+  while stack:
+    cur = stack.pop()
+    if cur not in visited and cur in targets:
+      visited.add(cur)
+      cur_node = targets[cur]
+      stack.extend(cur_node.deps)
+      if include_artifacts:
+        stack.extend(cur_node.artifact_deps)
+  return visited
+
+
+def _evaluate_job_triggers(
+  job: JobSpec,
+  state: _TargetDirtyState,
+  changed_files: tuple[str, ...],
+) -> tuple[str, ...]:
+  chunks: list[tuple[str, ...]] = [_match_files(job.paths, changed_files)]
+  dep_map = (
+    state.transitive_artifact_files if job.include_artifact_deps else state.transitive_dep_files
+  )
+  for tid in job.targets:
+    target_files = dep_map.get(tid, ())
+    if job.filter_globs:
+      chunks.append(_match_files(job.filter_globs, target_files))
+    else:
+      chunks.append(target_files)
+  chunks.extend(state.transitive_dep_files.get(tool_id, ()) for tool_id in job.tool_deps)
+  return _merge_unique_files(*chunks)
+
+
+def _apply_producer_closure(
+  jobs: tuple[JobSpec, ...],
+  matched_by_job: dict[str, tuple[str, ...]],
+) -> None:
+  producers = {job.produces_tool: job.id for job in jobs if job.produces_tool is not None}
+  changed = True
+  while changed:
+    changed = False
+    for job in jobs:
+      triggers = matched_by_job[job.id]
+      if not triggers:
+        continue
+      for tool_id in job.tool_deps:
+        producer_id = producers.get(tool_id)
+        if producer_id is not None and not matched_by_job[producer_id]:
+          matched_by_job[producer_id] = triggers
+          changed = True
+
+
+def _merge_unique_files(*groups: tuple[str, ...]) -> tuple[str, ...]:
+  seen: set[str] = set()
+  ordered: list[str] = []
+  for group in groups:
+    for item in group:
+      if item not in seen:
+        seen.add(item)
+        ordered.append(item)
+  return tuple(ordered)
+
+
+def _match_files(patterns: tuple[str, ...], changed_files: tuple[str, ...]) -> tuple[str, ...]:
+  if not patterns:
+    return ()
+  matched: list[str] = []
+  for path in changed_files:
+    posix = PurePosixPath(path)
+    if any(posix.full_match(pat) for pat in patterns):
+      matched.append(path)
+  return tuple(matched)
+
+
+def _format_file_list(files: tuple[str, ...]) -> str:
+  if not files:
+    return "—"
+  shown = ", ".join(f"`{path}`" for path in files[:MAX_TRIGGER_PREVIEW])
+  extra = len(files) - MAX_TRIGGER_PREVIEW
+  return f"{shown} (+{extra} more)" if extra > 0 else shown
+
+
 def _is_safe_ref(value: str) -> bool:
   return bool(value) and all(ch.isascii() and (ch.isalnum() or ch in "_./-") for ch in value)
 
 
-def collect_pr_changed_files(repo_root: Path, base_ref: str) -> tuple[str, ...]:
-  """Return sorted POSIX paths changed between origin/<base_ref> and HEAD."""
-  if not base_ref or base_ref.startswith("-") or not _is_safe_ref(base_ref):
-    msg = f"Invalid GITHUB_BASE_REF '{base_ref}'"
-    raise ValueError(msg)
-  raw = git_cli.git_check_output(
-    repo_root,
-    "diff",
-    "--name-only",
-    "--no-renames",
-    "-z",
-    f"origin/{base_ref}...HEAD",
+def _write_github_outputs_and_summary(plan: DetectionPlan, stdout: TextIO) -> None:
+  output_lines = "".join(
+    f"{item.job.id}={'true' if item.run else 'false'}\n" for item in plan.decisions
   )
-  paths = sorted({entry for entry in raw.split("\0") if entry})
-  return tuple(paths)
+  github_output = os.environ.get("GITHUB_OUTPUT")
+  if github_output:
+    with Path(github_output).open("a", encoding="utf-8") as handle:
+      handle.write(output_lines)
 
-
-def run_cli(
-  argv: Sequence[str] | None = None,
-  *,
-  out_stream: TextIO | None = None,
-  err_stream: TextIO | None = None,
-) -> int:
-  """Run CI change detection; return 0 on success, 1 on runtime error, or 2 on usage error."""
-  stdout = sys.stdout if out_stream is None else out_stream
-  stderr = sys.stderr if err_stream is None else err_stream
-  raw_args = sys.argv[1:] if argv is None else argv
-  if raw_args:
-    stderr.write(f"{USAGE}\n")
-    return 2
-
-  try:
-    config = load_config(DEFAULT_CONFIG_PATH, REPO_ROOT)
-    event_name = os.environ.get("GITHUB_EVENT_NAME", "local")
-    changed_files = (
-      collect_pr_changed_files(REPO_ROOT, os.environ.get("GITHUB_BASE_REF", "main"))
-      if event_name == "pull_request"
-      else ()
-    )
-    plan = evaluate_changes(config, event_name, changed_files)
-
-    output_lines = "".join(
-      f"{item.job.id}={'true' if item.run else 'false'}\n" for item in plan.decisions
-    )
-    github_output = os.environ.get("GITHUB_OUTPUT")
-    if github_output:
-      with Path(github_output).open("a", encoding="utf-8") as handle:
-        handle.write(output_lines)
-
-    summary_md = render_detection_summary(plan)
-    github_summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if github_summary:
-      with Path(github_summary).open("a", encoding="utf-8") as handle:
-        handle.write(summary_md)
-  except (OSError, RuntimeError, ValueError) as err:
-    stderr.write(f"CI change detection failed: {err}\n")
-    return 1
-
-  stdout.write(output_lines)
-  return 0
-
-
-def main() -> None:
-  """CLI entrypoint executed by the determine-which-jobs CI step."""
-  sys.exit(run_cli())
+  summary_md = render_detection_summary(plan)
+  github_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+  if github_summary:
+    with Path(github_summary).open("a", encoding="utf-8") as handle:
+      handle.write(summary_md)
+  stdout.write(summary_md)
 
 
 if __name__ == "__main__":

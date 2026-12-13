@@ -6,7 +6,8 @@ isolated, and executed across Rust, TypeScript, and Python.
 > [!NOTE]
 > Co-located `*_test.{ts,rs}` extraction across `fractal-explorer-ui/` (`SG-3a`) and `crates/`
 > (`SG-3b`), `tests/it/main.rs` consolidation, `wasm32` / `check-symbols`, and `check-mutants` roll
-> out as `repo_lint_baseline.json` drains to `0` (see [`STYLE_ROADMAP.md`](../../STYLE_ROADMAP.md)).
+> out as `repo_lint_baseline.json` drains to `0` (see
+> [`style_roadmap.md`](../plans/style_roadmap.md)).
 
 ## 1. Code–Specimen Separation & Co-Located `*_test` Gate
 
@@ -27,10 +28,10 @@ isolated, and executed across Rust, TypeScript, and Python.
     or kernel-generating macro (excluding trait signatures, pure re-export facades, and `0`-function
     type/constant contracts) must have a co-located `<stem>_test.*` sibling, an owning parent-module
     test suite (such as `simd_test.rs` covering `simd/{avx2_fma,neon}.rs`), or a declarative
-    `shell_entrypoints` listing in `repo_lint.toml`.
+    `shell_entrypoints` listing in `repo_lint.toml` / `project.toml`.
   - Every `<stem>_test.*` must match an existing `<stem>.*`, exempting declarative `S2` smoke suites
-    (`s2_smoke_tests` in `repo_lint.toml`). Never scatter `@covered-by` path pragmas in production
-    source comments.
+    (`standalone_tests = true` on `[[targets]]` in `project.toml`). Never scatter `@covered-by` path
+    pragmas in production source comments.
 
 ## 2. Per-Language Test Conventions
 
@@ -50,6 +51,11 @@ isolated, and executed across Rust, TypeScript, and Python.
   - Never mount a shared `*test_support.rs` file twice via duplicate `#[path]` attributes across
     modules; expose crate-internal test helpers through a single `#[cfg(test)] mod test_support;`
     root.
+
+  - `.clippy.toml` enables `allow-unwrap-in-tests = true` (while keeping `unwrap_used` denied across
+    all `S0` and `S1` production targets): use `.unwrap()` or `?` for routine test setup rather than
+    inventing 1-word filler `.expect("ok")` strings, reserving `.expect("...")` in tests for loops
+    or multi-step assertions where extra context clarifies failures.
 - **TypeScript (`fractal-explorer-ui/`, `tools/linters/`):**
   - Execute co-located `<stem>_test.ts` siblings natively on Node 26 (`node --test`) using
     `void describe(...)` and `void it(...)`, paired with bounded `fast-check` property suites.
@@ -69,7 +75,7 @@ isolated, and executed across Rust, TypeScript, and Python.
     private and `RustEmbed` compiles once.
   - Library crates enforce strict `0`-socket, `0`-sleep hermeticity (`std::net`, `tokio::net`,
     `thread::sleep`, and `tokio::time::sleep` are banned in library tests). Only packages listed
-    under `host_packages` in `repo_lint.toml` (`crates/fractal_server`) may bind ephemeral
+    under `host_packages` in `project.toml` (`crates/fractal_server`) may bind ephemeral
     `127.0.0.1:0` loopback sockets, using explicit injected temp directories and bounded
     deadline-polled waits (`< 2.0 s`).
   - Consolidate black-box library integration and release-oracle suites into a single binary root

@@ -15,14 +15,12 @@ use crate::config::{
   LintError,
   RepoLintConfig,
   collect_directory_stems,
-  discover_repo_files,
   has_ext,
   normalize_rel_path,
   parse_baseline_waiver_set,
-  read_utf8,
-  run_git_stdout,
 };
 use crate::hygiene::is_test_like_path;
+use crate::repo_io::{discover_repo_files, read_utf8, run_git_stdout};
 use crate::topology::collect_static_import_pairs;
 
 const MIN_CO_CHANGE_COMMITS: usize = 3;
@@ -42,7 +40,8 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<Stri
   let surface = compute_surface_ratios(repo_root, &files)?;
   let rust_expects = count_rust_expect_attrs(repo_root, &files)?;
   let baseline_total = read_baseline_count(repo_root, &cfg.general.baseline_path)?;
-  let bundle_lines = collect_ui_bundle_sizes(repo_root);
+  let bundle_dir = cfg.project.ui_bundle_dir.as_deref();
+  let bundle_lines = collect_ui_bundle_sizes(repo_root, bundle_dir);
 
   let mut lines = vec![
     "=== Repository Architectural & Bundle Telemetry ===".to_owned(),
@@ -83,7 +82,11 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<Stri
   ));
   lines.push(format!("  repo_lint_baseline.json:     {baseline_total}"));
 
-  lines.push("\n[5] Production UI Bundle Byte Sizes (target/ui-dist):".to_owned());
+  let bundle_header = match bundle_dir {
+    Some(dir) if !dir.is_empty() => format!("\n[5] Production UI Bundle Byte Sizes ({dir}):"),
+    _ => "\n[5] Production UI Bundle Byte Sizes:".to_owned(),
+  };
+  lines.push(bundle_header);
   for line in bundle_lines {
     lines.push(format!("  {line}"));
   }
@@ -305,18 +308,19 @@ fn read_baseline_count(repo_root: &Path, baseline_rel: &str) -> Result<usize, Li
   parse_baseline_waiver_set(&read_utf8(&path)?).map(|set| set.len())
 }
 
-fn collect_ui_bundle_sizes(repo_root: &Path) -> Vec<String> {
-  let dist = repo_root.join("target/ui-dist");
+fn collect_ui_bundle_sizes(repo_root: &Path, bundle_dir: Option<&str>) -> Vec<String> {
+  let Some(dir_rel) = bundle_dir.filter(|dir| !dir.is_empty()) else {
+    return vec!["(ui_bundle_dir not configured)".to_owned()];
+  };
+  let dist = repo_root.join(dir_rel);
   if !dist.is_dir() {
-    return vec![
-      "(target/ui-dist not built; run `just build-ui` to measure bundle sizes)".to_owned(),
-    ];
+    return vec![format!("({dir_rel} not built; build UI bundle to measure asset sizes)")];
   }
   let mut entries = Vec::new();
   collect_bundle_files_rec(&dist, &dist, &mut entries);
   entries.sort();
   if entries.is_empty() {
-    vec!["(no .js or .css assets found in target/ui-dist)".to_owned()]
+    vec![format!("(no .js or .css assets found in {dir_rel})")]
   } else {
     entries
   }

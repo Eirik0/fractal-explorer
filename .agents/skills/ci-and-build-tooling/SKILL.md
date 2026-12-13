@@ -1,29 +1,51 @@
 ---
 name: ci-and-build-tooling
 description: >-
-  Use when modifying .github/ci.toml, GitHub Actions workflows/composite actions, tools/ci/,
-  tools/py_repo_lint/, tools/repo_lint/, tools/launcher/, justfile, mise.toml, rust-toolchain.toml,
-  pyproject.toml, or root build/lint tool configurations.
+  Use when modifying project.toml, repo_lint.toml, .github/ci.toml, GitHub Actions
+  workflows/composite actions, tools/ci/, tools/py_repo_lint/, tools/repo_lint/, tools/launcher/,
+  justfile, mise.toml, rust-toolchain.toml, pyproject.toml, or root build/lint tool configurations.
 ---
 
-# Declarative CI, `justfile`, Toolchains, & Python Tooling
+# Declarative Target-DAG CI, `justfile`, Toolchains, & Python Tooling
 
-Follow these invariants whenever editing GitHub Actions workflows, declarative CI scripts,
-`justfile` recipes, toolchain pins, or Python tooling so local checks and cross-OS CI stay strictly
-synchronized.
+Follow these invariants whenever editing root `.toml` manifests, GitHub Actions workflows,
+declarative CI scripts, `justfile` recipes, toolchain pins, or Python tooling so local checks and
+cross-OS CI stay strictly synchronized and drop-in portable.
 
-## Declarative CI Architecture (`.github/ci.toml` -> `ci.yaml`)
+## Declarative Target-DAG & Per-OS CI Architecture (`project.toml` + `.github/ci.toml` -> `ci.yaml`)
 
-- **Single source of truth:** Edit `.github/ci.toml` and `tools/ci/template.yaml`—never hand-edit
-  `.github/workflows/ci.yaml`. Run `just fix` (`just fix-ci` + `oxfmt`) to regenerate `ci.yaml`;
-  `just check-ci` and CI fail immediately on drift.
-- **Dynamic runtime `paths`:** Job `paths` in `.github/ci.toml` are evaluated at CI runtime by
-  `tools/ci/detect.py` (`determine-which-jobs`), **not** compiled into `ci.yaml`. Editing only
-  `paths` in `ci.toml` legitimately produces zero diff in `ci.yaml` while still being validated by
-  `tools/ci/config.py` and `tools/ci/config_test.py`.
-- **Single required branch-protection gate:** `tools/ci/gate.py` (`ci-gate`) aggregates all matrix
-  and path-filtered jobs into one required status check and renders the `$GITHUB_STEP_SUMMARY`
-  Markdown table.
+- **Manifest split (`project.toml` vs. `repo_lint.toml` vs. `.github/ci.toml`):**
+  - `project.toml` owns project-specific layout, `[topology]` (with external-only
+    `[topology.s1_crate_allowed_deps]`), the single-authority `[[targets]]` Target-DAG (`id`,
+    `stratum`, `paths`, optional `exclude_paths`, `deps`, `artifact_deps`, `standalone_tests`,
+    `cargo_manifest`, `cargo_package`, enforcing `100%` tracked-file ownership, stratum
+    classification, and Cargo/Python dependency sync), `[[contracts]]`, `[launcher]`, `[release]`,
+    `[review]`, and `[project].banned_project_identifiers`.
+  - `repo_lint.toml` owns `100%`-portable framework lint policy (`[general]`,
+    `[framework_topology]`, `[[thresholds]]`) with zero project-specific identifiers (`repo_lint`
+    enforces `project-portability` across `tools/**`, `repo_lint.toml`, and portable
+    `.agents/skills/*`).
+  - Edit `.github/ci.toml` and `tools/ci/template.yaml`—never hand-edit `.github/workflows/ci.yaml`.
+    Run `just fix` (`just fix-ci` + `oxfmt`) to regenerate `ci.yaml`; `just check-ci` and CI fail
+    immediately on drift.
+- **Target-DAG change detection, Stage-0 `S0` barriers, & static per-OS unrolling:**
+  - `tools/ci/detect.py` (`determine-which-jobs`) evaluates changed PR files at runtime against
+    `project.toml` `[[targets]]` (`deps` reverse-dependency propagation on target jobs,
+    `filter_globs` on syntax-only linters, `job.tool_deps` propagation when `S0` verifiers change,
+    and backward `produces_tool` closure).
+  - `tools/ci/generator.py` unrolls `os_matrix = true` jobs into independent static per-OS YAML legs
+    (`<id>`, `<id>-windows`, `<id>-macos`—zero `strategy.matrix` blocks) so every OS leg has a
+    static GitHub check name and per-OS `needs` swimlane (`check-s0` gating `check-thresholds`,
+    `check-lint-rust`, and `check-tests-python`; `check-tests-linters` gating
+    `check-lint-{html,ts}`).
+  - `check-s0` (`produces_tool = "repo-lint"`) uploads the compiled per-OS `repo_lint` binary, and
+    downstream `tool_deps = ["repo-lint"]` jobs (`check-thresholds` with `0` toolchains;
+    `check-tests-python` with `0` Rust toolchain) download it via
+    `$/.github/actions/setup-repo-lint` with static `REPO_LINT_BIN` job `env:` wiring (`git_diff.py`
+    fails fast when `REPO_LINT_BIN` is set and missing, reuses warm `tools/repo_lint/target/debug/`
+    locally, and auto-builds once when unset and missing/stale).
+- **Single required branch-protection gate:** `tools/ci/gate.py` (`ci-gate`) aggregates all unrolled
+  per-OS legs into one required status check and renders the `$GITHUB_STEP_SUMMARY` scorecard.
 
 ## 4-Way Exact Version Parity & Binary-Only `justfile`
 
@@ -37,14 +59,12 @@ synchronized.
   `[windows] set shell := ["cmd.exe", "/d", "/c"]` (`just >= 1.57.0`) and restrict every recipe
   command line to an unquoted binary name with double-quoted glob/config arguments (zero shell
   operators or `python -c` one-liners). Keep `justfile` recipe names, `[env(...)]` attributes, and
-  CLI flags aligned with `.github/ci.toml` (`check-s0` setting `CLIPPY_CONF_DIR="."`,
-  `check-thresholds` with `fetch_depth = 0`, `check-format-*` formatting both root workspace and
-  `tools/repo_lint/Cargo.toml`, `check-lint-*` including `npx knip`, `tools.py_repo_lint`, and
-  `cargo doc --no-deps` under `-D warnings`, `check-types-*`, `check-tests-{linters,python,rust,ui}`
-  via `cargo nextest run` + `cargo test --doc --locked`, `check-deep`, `check-embed` scoped to
-  `-p fractal_server`, dual-lockfile `check-deny`, and local telemetry `just metrics`), verified
-  structurally via `just --dump --dump-format json` in `tools/ci/generator_test.py` and
-  `tools/ci/detect_test.py`.
+  CLI flags aligned with `.github/ci.toml` (`check-s0` running `repo_lint` clippy, rustdoc, nextest,
+  and `check` under `CLIPPY_CONF_DIR="."`, `check-thresholds` with `fetch_depth = 0`,
+  `check-format-*`, `check-lint-*` scoping `check-lint-rust` strictly to `--workspace` `S1` crates,
+  `check-types-*`, `check-tests-{linters,python,rust,ui}`, `check-deep`, `check-embed` scoped to the
+  host server crate, dual-lockfile `check-deny`, and local telemetry `just metrics`), verified via
+  `just --dump --dump-format json` in `tools/ci/generator_test.py` and `tools/ci/detect_test.py`.
 - **Isolated Stratum `S0` `tools/repo_lint` & dual-lockfile `cargo-deny`:** Keep `tools/repo_lint`
   in root `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and
   `tools/repo_lint/deny.toml` (`multiple-versions = "allow"`), cached separately via
@@ -54,13 +74,14 @@ synchronized.
   `[[bans.skip]]` synchronized 1:1 with `.clippy.toml` `allowed-duplicate-crates` (enforced by
   `repo_lint` and `.agents/skills/dependency-upkeep/SKILL.md`).
 - **`.venv`-safe Windows cleanup & PowerShell chaining:** Route `clean` / `clean-all` through
-  `uv run --no-project --python 3.15 python -m tools.ci.clean ...` (which parks
-  `.venv\Scripts\python.exe` on the same volume, sweeps exited stubs, and re-executes
-  `sys._base_executable` if ever launched from inside `.venv`), and keep `just install` enforcing
-  frozen lockfiles across all platforms (`npm ci`, `uv sync --locked`, `cargo-deny fetch db`,
-  `cargo fetch --locked`, and `cargo fetch --locked --manifest-path tools/repo_lint/Cargo.toml`)
-  with `just fix` ordering `fix-ci -> fix-lint -> fix-format`. When chaining commands in Windows
-  PowerShell 5.1, use `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
+  `uv run --no-project --python 3.15 python -m tools.ci.clean ...` (which discovers workspace
+  `node_modules` from root `package.json`, parks `.venv\Scripts\python.exe` on the same volume,
+  sweeps exited stubs, and re-executes `sys._base_executable` if ever launched from inside `.venv`),
+  and keep `just install` enforcing frozen lockfiles across all platforms (`npm ci`,
+  `uv sync --locked`, `cargo-deny fetch db`, `cargo fetch --locked`, and
+  `cargo fetch --locked --manifest-path tools/repo_lint/Cargo.toml`) with `just fix` ordering
+  `fix-ci -> fix-lint -> fix-format`. When chaining commands in Windows PowerShell 5.1, use
+  `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
 - **Nightly Miri + pinned Rust ordering & test isolation:** Jobs combining Miri and pinned Cargo
   commands (`check-deep`) must declare `toolchains = ["rust-miri", "rust"]` (nightly first,
   `rust-toolchain.toml` second) and pass triple-scoped `x86_64` target-feature flags so `aarch64`
@@ -69,19 +90,20 @@ synchronized.
   and `[profile.default]` `slow-timeout = { period = "2s", terminate-after = 1 }` in
   `.config/nextest.toml`.
 
-## GitHub Actions Expression & YAML Hazards
+## GitHub Actions Expression, `zizmor`, & YAML Hazards
 
 - **Falsy `0` in `&&`/`||` ternaries:** GitHub Actions treats `0` as falsy, so `cond && 0 || 1`
   always evaluates to `1`. Put the non-zero truthy value first (e.g.,
   `github.event_name != 'pull_request' && 1 || 0` for `fetch-depth`, or explicit integer
   `fetch_depth` on `JobSpec`).
-- **Cancelled gate runs:** Terminal gate jobs must use `if: always()`—never
-  `if: always() && !cancelled()`, which lets cancelled PR runs conclude as `skipped` and pass branch
-  protection.
+- **Cancelled gate runs & zero `$GITHUB_ENV` writes:** Terminal gate jobs must use `if: always()`
+  (never `if: always() && !cancelled()`), and composite actions under `.github/actions/` must pass
+  inputs via `env:` variables without writing to `$GITHUB_ENV` or `$GITHUB_PATH` (`zizmor --offline`
+  enforces both `template-injection` and `github-env`).
 - **Rename-safe path detection & YAML plain-scalar quoting:** Keep `--no-renames` on
   `git diff --name-only` in `tools/ci/detect.py`, and ensure `tools/ci/generator.py` quotes
   plain-scalar hazards (`true`/`false`/`null`, numeric literals, colons, leading special characters)
-  in both block values and flow mappings.
+  across block mappings and sequences.
 - **SHA-pinned `taiki-e/install-action` on Windows runners:** Pin third-party Actions to full
   40-char commit SHAs with `comment = "vX.Y.Z"`, keeping `taiki-e/install-action` `>= v2.90.19` so
   Windows `.zip` tools (`just`, `cargo-deny`) fall back to `7z` on `windows-2025` images lacking
@@ -91,25 +113,26 @@ synchronized.
 
 Follow [`docs/style/05_python_and_tooling.md`](../../../docs/style/05_python_and_tooling.md) for
 Python 3.15+ rules: single-run `"All"` `basedpyright` (`reportAny = "error"`, `# pyright: ignore`
-confined to the 4 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
-`S607` ignores, `S603` confined to the 7 subprocess boundary modules, zero `# noqa` or regexes),
-`python -m tools.py_repo_lint` AST Stepdown/suppression checks (sharing `repo_lint.toml` and
-`repo_lint_baseline.json`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic `pytest` `*_test.py`
-siblings (`conftest.py` stripping `GIT_*` env vars).
+confined to the 5 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
+`S607` ignores, `S603` confined to the 8 subprocess boundary modules with bounded timeouts and
+`--end-of-options` on dynamic Git revisions, zero `# noqa` or structured-grammar regexes),
+`python -m tools.py_repo_lint` AST Stepdown/suppression checks (sharing `repo_lint.toml`,
+`project.toml`, and `repo_lint_baseline.json`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic
+`pytest` `*_test.py` siblings (`conftest.py` stripping `GIT_*` env vars).
 
 ## Clean-Checkout & Windows Build Gotchas
 
-- **`RustEmbed` clean-checkout prerequisite (`target/ui-dist`):** Running raw
+- **`RustEmbed` clean-checkout prerequisite (`[project].ui_bundle_dir`):** Running raw
   `cargo clippy --all-features` or `--features embed-assets` before Vite builds the frontend fails
   because `RustEmbed` requires `target/ui-dist` at compile time. Run `just build-ui` (or
   `just check-embed` / `just check`) first.
-- **Locked `fractal_explorer.exe` on Windows (`LNK1104` / `os error 5`):** A running
-  `fractal_explorer` server locks `target/{debug,release}/fractal_explorer.exe` on Windows; stop it
-  before running workspace binary rebuilds.
+- **Locked backend `.exe` on Windows (`LNK1104` / `os error 5`):** A running local server binary
+  locks `target/{debug,release}/<backend_bin>.exe` on Windows; stop it before running workspace
+  binary rebuilds.
 
 ## Verification
 
-1. Fast iteration: `just check-fast` (or `just check-ci`, `just check-lint-toml`,
+1. Fast iteration: `just check-fast` (or `just check-ci`, `just check-s0`, `just check-lint-toml`,
    `just check-lint-python`, `just check-types-python`, and `just check-tests-python`).
 2. Final gate: `just fix` followed by `just check` (plus `just check-deep` when modifying Miri or
    release-oracle CI commands).

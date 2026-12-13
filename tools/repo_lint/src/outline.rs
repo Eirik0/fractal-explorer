@@ -1,6 +1,7 @@
 //! Code-fence width, `doc-ref:` proof anchor, Rust Stepdown, and TypeScript TDZ Stepdown gates.
 
 mod rust;
+mod stepdown;
 mod ts;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,9 +15,9 @@ use crate::config::{
   RepoLintConfig,
   line_number_at_offset,
   normalize_rel_path,
-  read_utf8,
 };
 use crate::hygiene::{is_test_like_path, scan_rust_comments};
+use crate::repo_io::read_utf8;
 
 const DOC_REF_MARKER: &str = "doc-ref:";
 

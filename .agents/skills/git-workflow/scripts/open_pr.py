@@ -13,8 +13,20 @@ from urllib.parse import quote, urlencode, urlsplit
 
 
 DEFAULT_REMOTE = "origin"
-FALLBACK_BASE_BRANCHES = ("main", "master")
 EXPECTED_REPO_PARTS = 2
+FALLBACK_BASE_BRANCHES = ("main", "master")
+GH_TIMEOUT_SECONDS = 60.0
+GIT_REPO_ENV_VARS = frozenset(
+  {
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_WORK_TREE",
+  }
+)
+GIT_TIMEOUT_SECONDS = 30.0
 WINDOWS_DRIVE_MIN_LEN = 3
 
 
@@ -113,6 +125,15 @@ def _resolve_required_executable(name: str) -> str:
 
 
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+  run_env = (
+    {
+      key: val
+      for key, val in os.environ.items()
+      if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and val == "")
+    }
+    if (os.environ.keys() & GIT_REPO_ENV_VARS)
+    else None
+  )
   return subprocess.run(
     [
       _resolve_required_executable("git"),
@@ -122,11 +143,13 @@ def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
       "core.quotePath=false",
       *args,
     ],
+    env=run_env,
     check=False,
     capture_output=True,
     text=True,
     encoding="utf-8",
     errors="replace",
+    timeout=GIT_TIMEOUT_SECONDS,
   )
 
 
@@ -166,16 +189,28 @@ def parse_remote_url(remote_url: str) -> RepoRef:
 
 
 def _detect_remote_base(repo_root: Path, remote: str) -> str | None:
-  sym_res = _run_git(repo_root, "symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD")
+  sym_res = _run_git(
+    repo_root,
+    "symbolic-ref",
+    "--quiet",
+    "--short",
+    "--end-of-options",
+    f"refs/remotes/{remote}/HEAD",
+  )
   sym_ref = sym_res.stdout.strip()
   prefix = f"{remote}/"
   if sym_res.returncode == 0 and sym_ref.startswith(prefix):
-    return sym_ref.removeprefix(prefix)
+    return _validate_git_name(sym_ref.removeprefix(prefix), "remote default branch")
 
   for candidate in FALLBACK_BASE_BRANCHES:
     if (
       _run_git(
-        repo_root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{candidate}"
+        repo_root,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        f"refs/remotes/{remote}/{candidate}",
       ).returncode
       == 0
     ):
@@ -194,11 +229,12 @@ def resolve_pr_context(
     raise ValueError(msg)
   repo_ref = parse_remote_url(remote_res.stdout)
 
-  head_res = _run_git(repo_root, "symbolic-ref", "--quiet", "--short", "HEAD")
-  head = head_res.stdout.strip()
-  if head_res.returncode != 0 or not head:
+  head_res = _run_git(repo_root, "symbolic-ref", "--quiet", "--short", "--end-of-options", "HEAD")
+  raw_head = head_res.stdout.strip()
+  if head_res.returncode != 0 or not raw_head:
     msg = "Detached HEAD; switch to a feature branch before opening a pull request"
     raise ValueError(msg)
+  head = _validate_git_name(raw_head, "HEAD branch")
 
   base = (
     _validate_git_name(base_override, "base branch")
@@ -209,9 +245,16 @@ def resolve_pr_context(
     msg = f"Current branch '{head}' matches base branch '{base}'; switch to a feature branch first"
     raise ValueError(msg)
 
-  local_sha = _run_git(repo_root, "rev-parse", "--verify", "HEAD").stdout.strip()
+  local_sha = _run_git(
+    repo_root, "rev-parse", "--verify", "--end-of-options", "HEAD"
+  ).stdout.strip()
   remote_ref = _run_git(
-    repo_root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{DEFAULT_REMOTE}/{head}"
+    repo_root,
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "--end-of-options",
+    f"refs/remotes/{DEFAULT_REMOTE}/{head}",
   )
   remote_sha = remote_ref.stdout.strip()
   if remote_ref.returncode != 0 or remote_sha != local_sha:
@@ -242,6 +285,7 @@ def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
     text=True,
     encoding="utf-8",
     errors="replace",
+    timeout=GH_TIMEOUT_SECONDS,
   )
 
 

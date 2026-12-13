@@ -1,6 +1,4 @@
-"""Unit and property tests for ask_guard."""
-
-from __future__ import annotations
+"""Unit, structural boundary, and property tests for ask_guard."""
 
 import io
 import json
@@ -23,15 +21,15 @@ def _decode_decision(raw_json: str) -> dict[str, str]:
   return cast("dict[str, str]", ask_guard.decode_json_value(raw_json))
 
 
-def test_allows_clean_atomic_single_question_and_code_or_operator_question_marks() -> None:
+def test_allows_clean_atomic_single_question_and_technical_syntax_edge_cases() -> None:
   valid_questions: tuple[dict[str, object], ...] = (
     {
       "question": (
         "Which Stage-2 ARBITER_SCHEMA contract should arbiter.py enforce for needs_decision items?"
       ),
       "options": [
-        "(Recommended) Schema-enforced flat Brief Packet in arbiter.py (read_file <= 6)",
-        "Leaner Stage-2 schema in arbiter.py (read_file <= 2) with main-agent slicing",
+        "(Recommended) Unified options schema in arbiter.py (read_file <= 6; zero duplicate keys)",
+        "Flat Stage-2 schema in arbiter.py (read_file <= 2; main-agent trade-off slicing)",
       ],
       "is_multi_select": False,
     },
@@ -41,10 +39,7 @@ def test_allows_clean_atomic_single_question_and_code_or_operator_question_marks
         "fields?"
       ),
       "options": [
-        (
-          "(Recommended \u2014 Lean & zero-noise) Parse options strictly with paren-aware prefix "
-          "matching"
-        ),
+        "(Recommended \u2014 Lean & zero-noise) Parse options strictly with paren-aware matching",
         "Keep legacy fallback (not recommended)",
         "inherit",
         "flash",
@@ -58,10 +53,24 @@ def test_allows_clean_atomic_single_question_and_code_or_operator_question_marks
       ],
     },
     {
-      "question": "How should part 10 of the parser handle part 2 headers?",
+      "question": (
+        "Should O(1) vs O(2) lookups, f(a) vs g(b) calls, or arr[1] vs arr[2] slices tolerate "
+        "1.0 to 2.0 ULP drift in part 10 and part 2?"
+      ),
       "options": [
-        "(Recommended) Parse part 10 and part 2 headers uniformly",
-        "State why (Recommended) wins in 1-2 plain sentences",
+        "(Recommended) Inspect Windows PE, Linux ELF, and macOS Mach-O binaries at 1.0 ULP",
+        "Inspect unstripped Wasm, Linux ELF, and macOS Mach-O binaries at 2.0 ULP",
+        "State why (Recommended) wins without triggering leading-tag checks",
+      ],
+    },
+    {
+      "question": (
+        "How should (Phase 1) open framing and (Phase 2) commitment separate (Axis A) from "
+        "(Axis B)?"
+      ),
+      "options": [
+        "(Recommended) Route open frames to Phase 1. Keep single-axis modals in Phase 2.",
+        "Validate ((0, 1) and (1, 2)) bounds inside map_point(x, a) and map_offset(y, b)",
       ],
     },
   )
@@ -81,7 +90,7 @@ def test_denies_multi_question_batches_and_multi_select_modals() -> None:
   }
   batched = ask_guard.evaluate_questions([q1, q2])
   assert batched.decision == "deny"
-  assert "RETRY REQUIRED via ask_question" in batched.reason
+  assert "RETRY REQUIRED" in batched.reason
   assert "received 2 questions" in batched.reason
 
   assert ask_guard.evaluate_questions([]).decision == "deny"
@@ -92,7 +101,7 @@ def test_denies_multi_question_batches_and_multi_select_modals() -> None:
     assert "Multi-select" in multi.reason
 
 
-def test_denies_compound_interrogatives_bundled_parts_and_option_violations() -> None:
+def test_denies_compound_interrogatives_paired_markers_semicolons_and_matrices() -> None:
   invalid_cases: tuple[tuple[dict[str, object], str], ...] = (
     (
       {
@@ -105,9 +114,7 @@ def test_denies_compound_interrogatives_bundled_parts_and_option_violations() ->
     ),
     (
       {
-        "question": (
-          "How should we handle (1) commit squashing and (2) stratum terminology in docs?"
-        ),
+        "question": "How should we handle (1) commit squashing and (2) stratum terminology?",
         "options": [
           "(Recommended) Squash commits and simplify headings",
           "Keep commits and headings",
@@ -117,7 +124,7 @@ def test_denies_compound_interrogatives_bundled_parts_and_option_violations() ->
     ),
     (
       {
-        "question": ("In part 10, how should Part 1 headers and Part 2 trailers be framed?"),
+        "question": "In part 10, how should Part 1 headers and Part 2 trailers be framed?",
         "options": [
           "(Recommended) Parse headers and trailers in one pass",
           "Parse trailers lazily",
@@ -125,6 +132,57 @@ def test_denies_compound_interrogatives_bundled_parts_and_option_violations() ->
       },
       "'part 1' / 'part 2'",
     ),
+    (
+      {
+        "question": "Which layout should the skill adopt?",
+        "options": [
+          "(Recommended) [1] Inline protocol and [2] inline adapter",
+          "Separate protocol from adapter",
+        ],
+      },
+      "'[1]' / '[2]'",
+    ),
+    (
+      {
+        "question": "How should baseline entries be cleaned up?",
+        "options": [
+          "(Recommended) Fix stepdown; delete baseline; bump version",
+          "Keep baseline as-is",
+        ],
+      },
+      "semicolon-chained clauses in option 1",
+    ),
+    (
+      {
+        "question": "Which option should we choose?",
+        "options": [
+          "(Recommended) Adopt strict schema \u2014 or should we defer?",
+          "Keep flat schema",
+        ],
+      },
+      "Option 1 contains an embedded '?'",
+    ),
+    (
+      {
+        "question": "How should upfront review cadence and diff walkthrough artifacts work?",
+        "options": [
+          "(Recommended) Default holistic review + on-demand walkthrough artifact",
+          "Default holistic review + automatic walkthrough artifact",
+          "Upfront cadence modal + on-demand walkthrough artifact",
+          "Upfront cadence modal + automatic walkthrough artifact",
+        ],
+      },
+      "2x2 Cartesian option matrices",
+    ),
+  )
+  for item, expected_substr in invalid_cases:
+    res = ask_guard.evaluate_questions([item])
+    assert res.decision == "deny"
+    assert expected_substr in res.reason
+
+
+def test_denies_option_prefix_uniqueness_triviality_and_length_violations() -> None:
+  invalid_cases: tuple[tuple[dict[str, object], str], ...] = (
     (
       {
         "question": "Which parser should Stage 0 use for Python files?",
@@ -170,9 +228,16 @@ def test_denies_compound_interrogatives_bundled_parts_and_option_violations() ->
     (
       {
         "question": "Which parser should Stage 0 use for Python files?",
-        "options": ["(Recommended) " + ("x" * 370), "Option B"],
+        "options": ["(Recommended) " + ("x" * 235), "Option B"],
       },
-      "<= 360 chars",
+      "<= 240 chars",
+    ),
+    (
+      {
+        "question": "Q" * 265 + "?",
+        "options": ["(Recommended) Option A", "Option B"],
+      },
+      "between 12 and 260 chars",
     ),
   )
   for item, expected_substr in invalid_cases:
@@ -247,7 +312,7 @@ def test_run_hook_is_exception_total_utf8_safe_and_wired_in_hooks_json(
   assert _decode_decision(err_out.getvalue())["decision"] == "allow"
 
 
-@given(question=st.text(max_size=320), opt_a=st.text(max_size=120), opt_b=st.text(max_size=120))
+@given(question=st.text(max_size=280), opt_a=st.text(max_size=140), opt_b=st.text(max_size=140))
 def test_evaluate_questions_is_exception_total_over_arbitrary_question_and_option_strings(
   question: str,
   opt_a: str,

@@ -1,4 +1,4 @@
-"""Unit and property tests for tools.ci.config, setup-rust, and 4-way toolchain semver pins."""
+"""Unit and property tests for tools.ci.config, Target-DAG rules, and 4-way toolchain pins."""
 
 import os
 import shutil
@@ -367,11 +367,162 @@ def test_config_rejects_invalid_dags_paths_timeouts_fetch_depth_and_env(tmp_path
       f'{base_job}env = {{ BAD = 1 }}\npaths = ["@node"]\n',
       "env entries must map non-empty strings",
     ),
+    (
+      f'{base_job}targets = ["unknown"]\npaths = ["@node"]\n',
+      "references unknown target",
+    ),
+    (
+      f'{base_job}tool_deps = ["repo-lint"]\npaths = ["@node"]\n',
+      "without depending on its producer job",
+    ),
   )
   for body, expected_err in cases:
     cfg_file = _write_minimal_repo(tmp_path, MINIMAL_TOML_HEADER + body)
     with pytest.raises(ValueError, match=expected_err):
       config.load_config(cfg_file, tmp_path)
+
+
+def test_target_dag_validation_and_zero_toolchain_prebuilt_handoff(tmp_path: Path) -> None:
+  _write_minimal_repo(tmp_path, MINIMAL_TOML_HEADER)
+  project_toml = """
+[[targets]]
+id = "repo-lint"
+stratum = "s0"
+paths = ["package.json"]
+
+[[targets]]
+id = "app"
+stratum = "s1"
+paths = ["src/**"]
+"""
+  valid_ci = (
+    MINIMAL_TOML_HEADER
+    + """
+[[jobs]]
+id = "check-s0"
+emoji = "🏛️"
+toolchains = ["node"]
+produces_tool = "repo-lint"
+targets = ["repo-lint"]
+paths = ["@node"]
+step_name = "S0"
+run = ["echo s0"]
+
+[[jobs]]
+id = "check-thresholds"
+emoji = "📏"
+toolchains = []
+tool_deps = ["repo-lint"]
+needs = ["check-s0"]
+targets = ["app"]
+step_name = "Thresholds"
+run = ["repo_lint check-thresholds"]
+"""
+  )
+  parsed = config.parse_config(valid_ci, repo_root=tmp_path, project_toml=project_toml)
+  assert len(parsed.jobs) == 2
+  assert parsed.jobs[1].toolchains == ()
+
+  cycle_project = """
+[[targets]]
+id = "a"
+stratum = "s0"
+paths = ["package.json"]
+deps = ["b"]
+
+[[targets]]
+id = "b"
+stratum = "s0"
+paths = ["src/**"]
+deps = ["a"]
+"""
+  with pytest.raises(ValueError, match=r"Cycle detected in project\.toml Target-DAG"):
+    config.parse_config(valid_ci, repo_root=tmp_path, project_toml=cycle_project)
+
+  bad_stratum_edge = """
+[[targets]]
+id = "tool"
+stratum = "s0"
+paths = ["package.json"]
+
+[[targets]]
+id = "runtime"
+stratum = "s1"
+paths = ["src/**"]
+deps = ["tool"]
+"""
+  with pytest.raises(ValueError, match="Stratum 's1' target 'runtime' cannot depend on"):
+    config.parse_config(valid_ci, repo_root=tmp_path, project_toml=bad_stratum_edge)
+
+  art_cycle_project = """
+[[targets]]
+id = "a"
+stratum = "s1"
+paths = ["package.json"]
+artifact_deps = ["b"]
+
+[[targets]]
+id = "b"
+stratum = "s1"
+paths = ["src/**"]
+deps = ["a"]
+"""
+  with pytest.raises(ValueError, match=r"Cycle detected in project\.toml Target-DAG"):
+    config.parse_config(valid_ci, repo_root=tmp_path, project_toml=art_cycle_project)
+
+  no_producer_ci = (
+    MINIMAL_TOML_HEADER
+    + """
+[[jobs]]
+id = "lint"
+emoji = "✨"
+toolchains = ["node"]
+paths = ["@node"]
+step_name = "Lint"
+run = ["echo lint"]
+
+[[jobs]]
+id = "bad"
+emoji = "📏"
+toolchains = []
+tool_deps = ["repo-lint"]
+targets = ["app"]
+step_name = "Bad"
+run = ["echo bad"]
+"""
+  )
+  with pytest.raises(ValueError, match="empty toolchains without a prebuilt tool_deps producer"):
+    config.parse_config(no_producer_ci, repo_root=tmp_path, project_toml=project_toml)
+
+  unsupported_tool_ci = valid_ci.replace(
+    'produces_tool = "repo-lint"', 'produces_tool = "other-bin"'
+  )
+  with pytest.raises(ValueError, match="unsupported produces_tool 'other-bin'"):
+    config.parse_config(unsupported_tool_ci, repo_root=tmp_path, project_toml=project_toml)
+
+  dup_producer_ci = (
+    valid_ci
+    + """
+[[jobs]]
+id = "check-s0-dup"
+emoji = "🏛️"
+toolchains = ["node"]
+produces_tool = "repo-lint"
+targets = ["repo-lint"]
+step_name = "Dup"
+run = ["echo dup"]
+"""
+  )
+  with pytest.raises(ValueError, match="Duplicate produces_tool 'repo-lint'"):
+    config.parse_config(dup_producer_ci, repo_root=tmp_path, project_toml=project_toml)
+
+  matrix_mismatch_ci = valid_ci.replace(
+    'id = "check-thresholds"\n', 'id = "check-thresholds"\nos_matrix = true\n'
+  )
+  with pytest.raises(
+    ValueError, match="os_matrix job 'check-thresholds' depends on non-os_matrix produces_tool job"
+  ):
+    config.parse_config(matrix_mismatch_ci, repo_root=tmp_path, project_toml=project_toml)
 
 
 @given(

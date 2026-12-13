@@ -79,10 +79,10 @@ def test_parse_remote_url_supports_ssh_scp_https_and_rejects_local_paths() -> No
 
 
 def test_build_compare_url_encodes_slashes_unicode_and_omits_body() -> None:
-  ref = open_pr.RepoRef("github.com", "ExampleOrg", "fractal-explorer")
+  ref = open_pr.RepoRef("github.com", "ExampleOrg", "demo-explorer")
   url = open_pr.build_compare_url(ref, "release/1.0", "feat/zoom#2", "Fix zoom — precision")
   assert url.startswith(
-    "https://github.com/ExampleOrg/fractal-explorer/compare/release/1.0...feat/zoom%232?"
+    "https://github.com/ExampleOrg/demo-explorer/compare/release/1.0...feat/zoom%232?"
   )
   assert "expand=1" in url
   assert "title=Fix%20zoom%20%E2%80%94%20precision" in url

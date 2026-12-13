@@ -7,7 +7,7 @@ boundaries, and structural reading order across Rust, TypeScript, and Python.
 > `docs/style/01..05_*.md` specify the target architecture enforced by `tools/repo_lint` and
 > `tools/py_repo_lint`. Pre-`SG-3` files migrating across Milestones `SG-3a` and `SG-3b` are tracked
 > in `repo_lint_baseline.json` (see [`AGENTS.md`](../../AGENTS.md) and
-> [`STYLE_ROADMAP.md`](../../STYLE_ROADMAP.md) for transitional rules).
+> [`style_roadmap.md`](../plans/style_roadmap.md) for transitional rules).
 
 ## 1. Verification Stratification (`S0 -> S1 -> S2 -> Architect`)
 
@@ -17,7 +17,8 @@ _(analogous to Tarski's object-language vs. metalanguage separation)_. Without t
 shipping artifacts accrue tooling bloat and code agents can weaken a check in the same layer they
 are editing.
 
-Repository files and packages partition declaratively in root `repo_lint.toml`:
+Repository files, packages, and Target-DAG nodes partition declaratively in root `project.toml`,
+paired with `100%`-portable framework lint policy in `repo_lint.toml`:
 
 ```mermaid
 flowchart LR
@@ -64,12 +65,12 @@ flowchart LR
     `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, production `as unknown as`, `# noqa`,
     `# ruff: noqa`, `# type: ignore`, `# pyright: ignore`, and `# pyright:` mode/rule directives),
     exempting only TypeScript test fakes (`*_test.ts`, `*test_support.ts`) and
-    `allowed_suppression_paths` in `repo_lint.toml` (`src/worker/worker_transport.ts` plus the 4
-    declarative Python JSON/TOML boundary decoders).
+    `allowed_suppression_paths` in `repo_lint.toml` and `project.toml`
+    (`src/worker/worker_transport.ts` plus the 5 declarative Python JSON/TOML boundary decoders).
 - **PR Threshold Protection (`repo_lint check-thresholds`):** Pull-request CI compares linter,
-  formatter, `repo_lint.toml`, and `repo_lint_baseline.json` ceilings against the base branch
-  (`fetch_depth = 0`) and rejects any PR touching `S1` files that relaxes numeric complexity,
-  line-count, print-width, stem-count, or byte-budget limits.
+  formatter, `repo_lint.toml`, `project.toml`, and `repo_lint_baseline.json` ceilings against the
+  base branch (`fetch_depth = 0`) and rejects any PR touching `S1` files that relaxes numeric
+  complexity, line-count, print-width, stem-count, or byte-budget limits.
 
 ## 3. Separation of Concerns: Three Laws & Axis A / B Boundaries
 

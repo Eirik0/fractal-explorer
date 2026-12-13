@@ -1,29 +1,20 @@
-//! Declarative `repo_lint.toml` / `repo_lint_baseline.json` loader, diagnostics, globbing, and
-//! `.txtar`.
+//! Declarative `repo_lint.toml` policy + `project.toml` Target-DAG loader, diagnostics, globbing,
+//! and `.txtar`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::{fmt, fs};
 
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_CONFIG_NAME: &str = "repo_lint.toml";
+pub(crate) const DEFAULT_CONFIG_NAME: &str = "repo_lint.toml";
+const DEFAULT_PROJECT_MANIFEST: &str = "project.toml";
 const PY_RULE_PREFIX: &str = "py-";
-const IGNORED_WALK_DIRS: &[&str] = &[
-  ".git",
-  ".hypothesis",
-  ".pytest_cache",
-  ".ruff_cache",
-  ".rumdl_cache",
-  ".venv",
-  "__pycache__",
-  "node_modules",
-  "target",
-];
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Stratum {
+  #[default]
   S0,
   S1,
   S2,
@@ -82,45 +73,83 @@ impl Diagnostic {
   }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct RepoLintConfig {
   pub(crate) general: GeneralConfig,
-  pub(crate) strata: StrataConfig,
+  pub(crate) project: ProjectIdentityConfig,
+  pub(crate) portable_roots: Vec<String>,
   pub(crate) topology: TopologyConfig,
-  #[serde(default)]
+  pub(crate) targets: Vec<TargetSpec>,
   pub(crate) thresholds: Vec<ThresholdSpec>,
-  #[serde(default)]
   pub(crate) contracts: Vec<ContractSpec>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct GeneralConfig {
   pub(crate) agents_md_hard_max_bytes: usize,
   pub(crate) agents_md_path: String,
   pub(crate) agents_md_soft_max_bytes: usize,
+  #[serde(default)]
   pub(crate) banned_barrel_filenames: Vec<String>,
+  #[serde(default)]
   pub(crate) banned_extensions: Vec<String>,
+  #[serde(default)]
   pub(crate) banned_hub_stems: Vec<String>,
   pub(crate) baseline_path: String,
   pub(crate) max_directory_stems: usize,
   pub(crate) max_doc_fence_columns: usize,
+  #[serde(default = "default_project_manifest_path")]
+  pub(crate) project_manifest_path: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-pub(crate) struct StrataConfig {
-  pub(crate) s0: Vec<String>,
-  pub(crate) s1: Vec<String>,
-  pub(crate) s2: Vec<String>,
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct ProjectIdentityConfig {
+  #[serde(default)]
+  pub(crate) banned_project_identifiers: Vec<String>,
+  #[serde(default)]
+  pub(crate) portable_exempt_paths: Vec<String>,
+  #[serde(default)]
+  pub(crate) ui_bundle_dir: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct TopologyConfig {
+  #[serde(default)]
   pub(crate) allowed_suppression_paths: BTreeSet<String>,
+  #[serde(default)]
+  pub(crate) checked_dir_roots: BTreeSet<String>,
+  #[serde(default)]
   pub(crate) host_packages: BTreeSet<String>,
+  #[serde(default)]
   pub(crate) peer_family_dirs: BTreeSet<String>,
+  #[serde(default)]
+  pub(crate) production_tsconfigs: Vec<String>,
+  #[serde(default)]
   pub(crate) s1_crate_allowed_deps: BTreeMap<String, BTreeSet<String>>,
-  pub(crate) s2_smoke_tests: BTreeSet<String>,
+  #[serde(default)]
   pub(crate) shell_entrypoints: BTreeSet<String>,
+  #[serde(default)]
+  pub(crate) zero_dep_npm_packages: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct TargetSpec {
+  #[serde(default)]
+  pub(crate) artifact_deps: Vec<String>,
+  #[serde(default)]
+  pub(crate) cargo_manifest: Option<String>,
+  #[serde(default)]
+  pub(crate) cargo_package: Option<String>,
+  #[serde(default)]
+  pub(crate) deps: Vec<String>,
+  #[serde(default)]
+  pub(crate) exclude_paths: Vec<String>,
+  pub(crate) id: String,
+  #[serde(default)]
+  pub(crate) paths: Vec<String>,
+  #[serde(default)]
+  pub(crate) standalone_tests: bool,
+  pub(crate) stratum: Stratum,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -140,31 +169,104 @@ pub(crate) struct ContractSpec {
 
 pub(crate) type WaiverSet = BTreeSet<(String, String)>;
 
+#[derive(Clone, Debug, Default, Deserialize)]
+struct FrameworkTopologyManifest {
+  #[serde(default)]
+  allowed_suppression_paths: BTreeSet<String>,
+  #[serde(default)]
+  checked_dir_roots: BTreeSet<String>,
+  #[serde(default)]
+  peer_family_dirs: BTreeSet<String>,
+  #[serde(default)]
+  portable_roots: Vec<String>,
+  #[serde(default)]
+  shell_entrypoints: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct PolicyManifest {
+  general: GeneralConfig,
+  #[serde(default)]
+  framework_topology: FrameworkTopologyManifest,
+  #[serde(default)]
+  thresholds: Vec<ThresholdSpec>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct ProjectManifest {
+  #[serde(default)]
+  project: ProjectIdentityConfig,
+  #[serde(default)]
+  topology: TopologyConfig,
+  #[serde(default)]
+  targets: Vec<TargetSpec>,
+  #[serde(default)]
+  contracts: Vec<ContractSpec>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct BaselineDocument {
   #[serde(default)]
   entries: BTreeMap<String, BTreeSet<String>>,
 }
 
-pub(crate) fn load_config(repo_root: &Path) -> Result<RepoLintConfig, LintError> {
-  let path = repo_root.join(DEFAULT_CONFIG_NAME);
-  let raw = read_utf8(&path)?;
-  toml::from_str(&raw).map_err(|err| LintError::Parse {
+pub(crate) fn parse_config(
+  policy_raw: &str,
+  project_raw: Option<(&str, &str)>,
+) -> Result<RepoLintConfig, LintError> {
+  let policy: PolicyManifest = toml::from_str(policy_raw).map_err(|err| LintError::Parse {
     path: DEFAULT_CONFIG_NAME.to_owned(),
     message: err.to_string(),
-  })
+  })?;
+  let project = match project_raw {
+    Some((project_rel, raw)) => Some(toml::from_str::<ProjectManifest>(raw).map_err(|err| {
+      LintError::Parse { path: project_rel.to_owned(), message: err.to_string() }
+    })?),
+    None => None,
+  };
+  Ok(merge_manifests(policy, project))
 }
 
-pub(crate) fn load_non_py_baseline(
-  repo_root: &Path,
+#[must_use]
+pub(crate) fn parse_project_manifest_rel(policy_raw: &str) -> String {
+  let rel = toml::from_str::<toml::Value>(policy_raw)
+    .ok()
+    .and_then(|val| {
+      val
+        .get("general")
+        .and_then(|general| general.get("project_manifest_path"))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+    })
+    .unwrap_or_else(default_project_manifest_path);
+  normalize_rel_path(&rel)
+}
+
+#[must_use]
+pub(crate) fn extract_allowed_suppression_paths(raw_toml: &str) -> BTreeSet<String> {
+  let Ok(parsed) = toml::from_str::<toml::Value>(raw_toml) else {
+    return BTreeSet::new();
+  };
+  let mut out = BTreeSet::new();
+  for section in ["framework_topology", "topology"] {
+    if let Some(arr) = parsed
+      .get(section)
+      .and_then(|sec| sec.get("allowed_suppression_paths"))
+      .and_then(toml::Value::as_array)
+    {
+      for item in arr.iter().filter_map(toml::Value::as_str) {
+        out.insert(normalize_rel_path(item));
+      }
+    }
+  }
+  out
+}
+
+pub(crate) fn parse_non_py_baseline(
+  raw: &str,
   baseline_rel: &str,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
-  let path = repo_root.join(baseline_rel);
-  if !path.is_file() {
-    return Ok(BTreeMap::new());
-  }
-  let raw = read_utf8(&path)?;
-  let doc: BaselineDocument = serde_json::from_str(&raw)
+  let doc: BaselineDocument = serde_json::from_str(raw)
     .map_err(|err| LintError::Parse { path: baseline_rel.to_owned(), message: err.to_string() })?;
   let mut filtered = BTreeMap::new();
   for (file, rules) in doc.entries {
@@ -224,88 +326,25 @@ pub(crate) fn filter_and_check_baseline(
   active
 }
 
-pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<String>, LintError> {
-  if repo_root.join(".git").exists()
-    && let Ok(git_files) = discover_via_git(repo_root)
-  {
-    return Ok(git_files);
-  }
-  let mut files = Vec::new();
-  walk_dir_recursive(repo_root, repo_root, &mut files)?;
-  files.sort();
-  Ok(files)
-}
-
-pub(crate) fn read_utf8(path: &Path) -> Result<String, LintError> {
-  fs::read_to_string(path).map_err(|source| LintError::Io { path: path.to_path_buf(), source })
-}
-
-pub(crate) const GIT_REPO_ENV_VARS: &[&str] = &[
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-  "GIT_DIR",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_WORK_TREE",
-];
-
-const GENERAL_STEM_DIR_PREFIXES: &[&str] =
-  &[".agents/skills/", "crates/", "docs/", "fractal-explorer-ui/src", "tools/"];
-
-pub(crate) fn run_git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, LintError> {
-  let git_bin = resolve_git_binary()?;
-  let mut cmd = Command::new(git_bin);
-  for var in GIT_REPO_ENV_VARS {
-    cmd.env_remove(var);
-  }
-  let output =
-    cmd.arg("-C").arg(repo_root).args(["-c", "core.quotePath=false"]).args(args).output().map_err(
-      |err| LintError::Git { message: format!("failed to spawn git {}: {err}", args.join(" ")) },
-    )?;
-  if !output.status.success() {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    return Err(LintError::Git {
-      message: format!("git {} failed: {}", args.join(" "), stderr.trim()),
-    });
-  }
-  Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-pub(crate) fn resolve_git_binary() -> Result<PathBuf, LintError> {
-  let cwd = std::env::current_dir().ok();
-  let path_var = std::env::var_os("PATH").ok_or_else(|| LintError::Git {
-    message: "PATH environment variable is unset; cannot locate git".to_owned(),
-  })?;
-  let candidates: &[&str] = if cfg!(windows) { &["git.exe", "git.cmd", "git"] } else { &["git"] };
-  for dir in std::env::split_paths(&path_var) {
-    if !dir.is_absolute() || cwd.as_ref().is_some_and(|cur| cur == &dir) {
-      continue;
-    }
-    for name in candidates {
-      let full = dir.join(name);
-      if full.is_file() {
-        return Ok(full);
-      }
-    }
-  }
-  Err(LintError::Git {
-    message: "git executable not found in absolute PATH directories".to_owned(),
+#[must_use]
+pub(crate) fn classify_stratum(targets: &[TargetSpec], rel_path: &str) -> Option<Stratum> {
+  let norm = normalize_rel_path(rel_path);
+  [Stratum::S2, Stratum::S0, Stratum::S1].into_iter().find(|&stratum| {
+    targets.iter().any(|target| target.stratum == stratum && target_matches_path(target, &norm))
   })
 }
 
 #[must_use]
-pub(crate) fn classify_stratum(strata: &StrataConfig, rel_path: &str) -> Option<Stratum> {
+pub(crate) fn is_standalone_test_path(targets: &[TargetSpec], rel_path: &str) -> bool {
   let norm = normalize_rel_path(rel_path);
-  if strata.s2.iter().any(|pat| glob_matches(pat, &norm)) {
-    return Some(Stratum::S2);
-  }
-  if strata.s0.iter().any(|pat| glob_matches(pat, &norm)) {
-    return Some(Stratum::S0);
-  }
-  if strata.s1.iter().any(|pat| glob_matches(pat, &norm)) {
-    return Some(Stratum::S1);
-  }
-  None
+  targets.iter().any(|target| target.standalone_tests && target_matches_path(target, &norm))
+}
+
+#[must_use]
+pub(crate) fn target_matches_path(target: &TargetSpec, rel_path: &str) -> bool {
+  let norm = normalize_rel_path(rel_path);
+  target.paths.iter().any(|pat| glob_matches(pat, &norm))
+    && !target.exclude_paths.iter().any(|pat| glob_matches(pat, &norm))
 }
 
 #[must_use]
@@ -348,48 +387,6 @@ pub(crate) fn resolve_posix_join(parent_dir: &str, rel_target: &str) -> String {
     }
   }
   stack.join("/")
-}
-
-#[must_use]
-pub(crate) fn item_is_cfg_test(item: &syn::Item) -> bool {
-  match item {
-    syn::Item::Const(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Enum(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Fn(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Impl(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Mod(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Static(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Struct(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Trait(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Type(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Use(i) => has_cfg_test_attrs(&i.attrs),
-    _ => false,
-  }
-}
-
-#[must_use]
-pub(crate) fn has_cfg_test_attrs(attrs: &[syn::Attribute]) -> bool {
-  attrs.iter().any(|attr| {
-    attr.path().is_ident("cfg")
-      && attr
-        .meta
-        .require_list()
-        .is_ok_and(|list| list.tokens.to_string().replace(' ', "") == "test")
-  })
-}
-
-pub(crate) fn insert_undirected_pair(
-  pairs: &mut BTreeSet<(String, String)>,
-  left: &str,
-  right: &str,
-) {
-  if left != right {
-    if left < right {
-      pairs.insert((left.to_owned(), right.to_owned()));
-    } else {
-      pairs.insert((right.to_owned(), left.to_owned()));
-    }
-  }
 }
 
 #[must_use]
@@ -483,10 +480,100 @@ pub(crate) fn parse_txtar(archive: &str) -> BTreeMap<String, String> {
   files
 }
 
+fn default_project_manifest_path() -> String {
+  DEFAULT_PROJECT_MANIFEST.to_owned()
+}
+
+fn merge_manifests(policy: PolicyManifest, project: Option<ProjectManifest>) -> RepoLintConfig {
+  let proj = project.unwrap_or_default();
+  let mut topology = normalize_topology(proj.topology);
+  extend_norm_set(
+    &mut topology.allowed_suppression_paths,
+    policy.framework_topology.allowed_suppression_paths,
+  );
+  extend_trimmed_roots(
+    &mut topology.checked_dir_roots,
+    policy.framework_topology.checked_dir_roots,
+  );
+  extend_trimmed_roots(&mut topology.peer_family_dirs, policy.framework_topology.peer_family_dirs);
+  extend_norm_set(&mut topology.shell_entrypoints, policy.framework_topology.shell_entrypoints);
+
+  RepoLintConfig {
+    general: policy.general,
+    project: proj.project,
+    portable_roots: policy
+      .framework_topology
+      .portable_roots
+      .into_iter()
+      .map(|p| normalize_rel_path(&p))
+      .collect(),
+    topology,
+    targets: proj.targets,
+    thresholds: policy.thresholds,
+    contracts: proj.contracts,
+  }
+}
+
+fn normalize_topology(raw: TopologyConfig) -> TopologyConfig {
+  let mut allowed_suppression_paths = BTreeSet::new();
+  extend_norm_set(&mut allowed_suppression_paths, raw.allowed_suppression_paths);
+
+  let mut checked_dir_roots = BTreeSet::new();
+  extend_trimmed_roots(&mut checked_dir_roots, raw.checked_dir_roots);
+
+  let mut host_packages = BTreeSet::new();
+  extend_trimmed_roots(&mut host_packages, raw.host_packages);
+
+  let mut peer_family_dirs = BTreeSet::new();
+  extend_trimmed_roots(&mut peer_family_dirs, raw.peer_family_dirs);
+
+  let mut shell_entrypoints = BTreeSet::new();
+  extend_norm_set(&mut shell_entrypoints, raw.shell_entrypoints);
+
+  TopologyConfig {
+    allowed_suppression_paths,
+    checked_dir_roots,
+    host_packages,
+    peer_family_dirs,
+    production_tsconfigs: raw
+      .production_tsconfigs
+      .into_iter()
+      .map(|p| normalize_rel_path(&p))
+      .collect(),
+    s1_crate_allowed_deps: raw.s1_crate_allowed_deps,
+    shell_entrypoints,
+    zero_dep_npm_packages: raw
+      .zero_dep_npm_packages
+      .into_iter()
+      .map(|p| normalize_rel_path(&p))
+      .collect(),
+  }
+}
+
+fn extend_norm_set(dest: &mut BTreeSet<String>, items: impl IntoIterator<Item = String>) {
+  for item in items {
+    dest.insert(normalize_rel_path(&item));
+  }
+}
+
+fn extend_trimmed_roots(dest: &mut BTreeSet<String>, items: impl IntoIterator<Item = String>) {
+  for item in items {
+    let norm = normalize_rel_path(&item);
+    let trimmed = norm.trim_end_matches('/').to_owned();
+    if !trimmed.is_empty() {
+      dest.insert(trimmed);
+    }
+  }
+}
+
 fn is_general_stem_dir(dir: &str, cfg: &RepoLintConfig) -> bool {
   !dir.is_empty()
     && !cfg.topology.peer_family_dirs.contains(dir)
-    && GENERAL_STEM_DIR_PREFIXES.iter().any(|prefix| dir.starts_with(prefix))
+    && cfg
+      .topology
+      .checked_dir_roots
+      .iter()
+      .any(|root| dir == root || dir.starts_with(&format!("{root}/")))
 }
 
 fn logical_stem_for_filename(file_name: &str) -> String {
@@ -497,46 +584,6 @@ fn logical_stem_for_filename(file_name: &str) -> String {
       Path::new(file_name).file_stem().and_then(|s| s.to_str()).unwrap_or(file_name)
     });
   base.to_owned()
-}
-
-fn discover_via_git(repo_root: &Path) -> Result<Vec<String>, LintError> {
-  let raw =
-    run_git_stdout(repo_root, &["ls-files", "--cached", "--others", "--exclude-standard", "-z"])?;
-  let mut paths: Vec<String> = raw
-    .split('\0')
-    .filter(|entry| !entry.is_empty())
-    .map(normalize_rel_path)
-    .filter(|rel| repo_root.join(rel).is_file())
-    .collect();
-  paths.sort();
-  paths.dedup();
-  Ok(paths)
-}
-
-fn walk_dir_recursive(root: &Path, current: &Path, out: &mut Vec<String>) -> Result<(), LintError> {
-  let entries = fs::read_dir(current)
-    .map_err(|source| LintError::Io { path: current.to_path_buf(), source })?;
-  let mut children: Vec<PathBuf> = Vec::new();
-  for entry in entries {
-    let entry = entry.map_err(|source| LintError::Io { path: current.to_path_buf(), source })?;
-    children.push(entry.path());
-  }
-  children.sort();
-  for path in children {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-      continue;
-    };
-    if path.is_dir() {
-      if !IGNORED_WALK_DIRS.contains(&name) {
-        walk_dir_recursive(root, &path, out)?;
-      }
-    } else if path.is_file()
-      && let Ok(rel) = path.strip_prefix(root)
-    {
-      out.push(normalize_rel_path(&rel.to_string_lossy()));
-    }
-  }
-  Ok(())
 }
 
 fn match_segments(pat: &[&str], path: &[&str]) -> bool {

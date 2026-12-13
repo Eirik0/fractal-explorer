@@ -2,30 +2,53 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
   Diagnostic,
-  StrataConfig,
   Stratum,
+  TargetSpec,
   classify_stratum,
   filter_and_check_baseline,
   glob_matches,
+  is_standalone_test_path,
   line_number_at_offset,
   parse_txtar,
   strip_jsonc_comments,
 };
 
 #[test]
-fn glob_and_stratum_classification_prioritize_s2_smoke_overrides() {
-  let strata = StrataConfig {
-    s0: vec!["tools/repo_lint/**".to_owned(), ".*".to_owned()],
-    s1: vec!["crates/**".to_owned(), "fractal-explorer-ui/**".to_owned()],
-    s2: vec!["docs/**".to_owned(), "fractal-explorer-ui/bundle.smoke.test.ts".to_owned()],
-  };
-  assert!(glob_matches("crates/*/src/**/*.rs", "crates/fractal_core/src/lib.rs"));
-  assert_eq!(
-    classify_stratum(&strata, "fractal-explorer-ui/bundle.smoke.test.ts"),
-    Some(Stratum::S2)
-  );
-  assert_eq!(classify_stratum(&strata, "fractal-explorer-ui/src/main.ts"), Some(Stratum::S1));
-  assert_eq!(classify_stratum(&strata, ".oxlintrc.json"), Some(Stratum::S0));
+fn glob_and_target_derived_stratum_classification_respect_exclusions_and_standalone_tests() {
+  let targets = vec![
+    TargetSpec {
+      id: "tools".to_owned(),
+      paths: vec!["tools/repo_lint/**".to_owned(), ".*".to_owned()],
+      stratum: Stratum::S0,
+      ..TargetSpec::default()
+    },
+    TargetSpec {
+      exclude_paths: vec!["web-ui/bundle*test.ts".to_owned()],
+      id: "ui".to_owned(),
+      paths: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
+      stratum: Stratum::S1,
+      ..TargetSpec::default()
+    },
+    TargetSpec {
+      id: "ui-smoke".to_owned(),
+      paths: vec!["web-ui/bundle*test.ts".to_owned()],
+      standalone_tests: true,
+      stratum: Stratum::S2,
+      ..TargetSpec::default()
+    },
+    TargetSpec {
+      id: "docs".to_owned(),
+      paths: vec!["docs/**".to_owned()],
+      stratum: Stratum::S2,
+      ..TargetSpec::default()
+    },
+  ];
+  assert!(glob_matches("crates/*/src/**/*.rs", "crates/app_core/src/lib.rs"));
+  assert_eq!(classify_stratum(&targets, "web-ui/bundle.smoke.test.ts"), Some(Stratum::S2));
+  assert!(is_standalone_test_path(&targets, "web-ui/bundle.smoke.test.ts"));
+  assert!(!is_standalone_test_path(&targets, "web-ui/src/main.ts"));
+  assert_eq!(classify_stratum(&targets, "web-ui/src/main.ts"), Some(Stratum::S1));
+  assert_eq!(classify_stratum(&targets, ".oxlintrc.json"), Some(Stratum::S0));
 }
 
 #[test]

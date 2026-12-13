@@ -1,4 +1,4 @@
-"""Unit and property tests for tools.ci.generator and justfile-to-CI command parity."""
+"""Unit and property tests for tools.ci.generator, per-OS unrolling, and justfile parity."""
 
 import io
 import json
@@ -30,7 +30,8 @@ FORBIDDEN_SHELL_SNIPPETS = (
 )
 LOCKED_CARGO_SUBCOMMANDS = frozenset({"build", "clippy", "doc", "fetch", "install", "run", "test"})
 LOCKED_CARGO_COMPOUND_SUBCOMMANDS = frozenset({("miri", "test"), ("nextest", "run")})
-
+REPO_LINT_CARGO_RUN_PREFIX = "cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- "
+REPO_LINT_PREBUILT_CMD_PREFIX = "./tools/repo_lint/target/debug/repo_lint "
 
 MINIMAL_TOML_HEADER = """
 name = "Test CI"
@@ -52,15 +53,22 @@ os = "ubuntu-latest"
 """
 
 
-def test_render_workflow_invariants_fetch_depth_and_cli_exit_codes(tmp_path: Path) -> None:
+def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path) -> None:
   live_cfg = config.load_config()
+  legs = config.expand_job_legs(live_cfg)
   rendered_yaml = generator.render_workflow(live_cfg)
   assert "\n  push:\n" not in rendered_yaml
+  assert "\n    strategy:\n" not in rendered_yaml
   assert "fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}" in rendered_yaml
   assert "defaults:\n  run:\n    shell: bash\n" in rendered_yaml
   assert "  ci-gate:\n" in rendered_yaml
   assert "\n    if: always()\n    steps:\n      - name: 🛒 Checkout repo\n" in rendered_yaml
-  assert rendered_yaml.count("timeout-minutes:") == len(live_cfg.jobs) + 2
+  assert "uses: $/.github/actions/setup-repo-lint\n" in rendered_yaml
+  assert "REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint.exe\n" in rendered_yaml
+  assert "name: repo-lint-windows-latest\n" in rendered_yaml
+  assert "\n  check-s0-windows:\n" in rendered_yaml
+  assert "\n  check-s0-macos:\n" in rendered_yaml
+  assert rendered_yaml.count("timeout-minutes:") == len(legs) + 2
 
   (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
   (tmp_path / ".github" / "workflows").mkdir(parents=True)
@@ -106,13 +114,14 @@ run = ["npx knip"]
       "colon": "Check lint: oxlint",
       "persist": False,
       "uses": generator.CommentedScalar("actions/checkout@" + ("a" * 40), "v7.0.1"),
-      "items": [generator.FlowMap({"label": "a, b", "os": "ubuntu-latest"})],
+      "items": ["check-s0", {"name": "Run"}],
     }
   )
   assert 'colon: "Check lint: oxlint"' in dumped
   assert "persist: false" in dumped
   assert f"uses: actions/checkout@{'a' * 40} # v7.0.1" in dumped
-  assert '  - { label: "a, b", os: ubuntu-latest }' in dumped
+  assert "  - check-s0" in dumped
+  assert "  - name: Run" in dumped
 
 
 @given(
@@ -161,6 +170,13 @@ def _extract_just_recipes(
         recipe_env[pair[0]] = pair[1]
     envs[name] = recipe_env
   return commands, deps, envs
+
+
+def _normalize_just_cmd_for_ci(recipe_name: str, cmd: str, job: config.JobSpec) -> str:
+  normalized = cmd.replace(" --offline ", " ") if recipe_name == "check-deny" else cmd
+  if "repo-lint" in job.tool_deps and normalized.startswith(REPO_LINT_CARGO_RUN_PREFIX):
+    return f"{REPO_LINT_PREBUILT_CMD_PREFIX}{normalized.removeprefix(REPO_LINT_CARGO_RUN_PREFIX)}"
+  return normalized
 
 
 def _non_comment_ignore_lines(path: Path) -> list[str]:
@@ -228,13 +244,11 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
         assert bad not in cmd, f"Forbidden shell construct '{bad}' in '{recipe_name}': {cmd}"
       assert "'*" not in cmd, f"Single-quoted glob in '{recipe_name}': {cmd}"
 
-  ci_normalized = {
-    name: (tuple(cmd.replace(" --offline ", " ") for cmd in cmds) if name == "check-deny" else cmds)
-    for name, cmds in recipes.items()
-  }
   for job in live_cfg.jobs:
     targets = COMPOSITE_JOB_TARGETS.get(job.id, (job.id,))
-    expected_run = tuple(cmd for target in targets for cmd in ci_normalized[target])
+    expected_run = tuple(
+      _normalize_just_cmd_for_ci(target, cmd, job) for target in targets for cmd in recipes[target]
+    )
     assert job.run == expected_run, f"justfile command drift for CI job '{job.id}'"
     merged_env = {k: v for target in targets for k, v in recipe_envs[target].items()}
     assert job.env == merged_env, f"justfile [env(...)] drift for CI job '{job.id}'"
