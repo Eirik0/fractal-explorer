@@ -197,6 +197,7 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
           {
             "source_ids": ["D1"],
             "depends_on": [],
+            "resolution_mode": "single_axis_commit",
             "severity": "medium",
             "file": "crates/fractal_core/src/space.rs",
             "title": "Choose transform ownership",
@@ -204,12 +205,21 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
             "invariant_or_reachability": "Viewport update",
             "why": "API trade-off",
             "specimen": "pub fn transform() {}",
-            "tradeoffs": (
-              "Space pros: pure math; cons: extra arg. "
-              "Coordinator pros: fewer args; cons: mixes state."
-            ),
-            "recommendation": "(Recommended) Keep transform on Space.",
-            "alternatives": ["Move transform into coordinator"],
+            "options": [
+              {
+                "label": "(Recommended) Keep transform on Space.",
+                "mechanics": "Pure method on Space value struct.",
+                "pros": "Keeps coordinate math pure and directly testable.",
+                "cons": "Passes viewport dimensions explicitly at call sites.",
+              },
+              {
+                "label": "Move transform into coordinator",
+                "mechanics": "Method on stateful RenderCoordinator.",
+                "pros": "Reads cached viewport fields directly.",
+                "cons": "Couples pure geometry math to scheduling state.",
+              },
+            ],
+            "recommendation_sacrifice": "Requires passing viewport dimensions at call sites.",
             "promote_to": "none",
           }
         ],

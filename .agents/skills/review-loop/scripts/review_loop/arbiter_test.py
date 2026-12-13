@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Protocol, cast
 
 import pytest
+from hypothesis import given, strategies as st
 
+from review_loop import arbiter
 from review_loop.arbiter import (
   Stage1Candidates,
   apply_arbitration,
@@ -31,6 +33,22 @@ class _GuardVerdict(Protocol):
 
 
 class _AskGuardModule(Protocol):
+  CARTESIAN_DELIMITERS: tuple[str, ...]
+  MARKER_BOUNDARY_PUNCTUATION: frozenset[str]
+  MAX_OPTION_CHARS: int
+  MAX_OPTIONS: int
+  MAX_QUESTION_CHARS: int
+  MAX_QUESTION_INTERROGATIVES: int
+  MIN_CARTESIAN_AXES: int
+  MIN_CARTESIAN_OPTIONS: int
+  MIN_OPTION_CHARS: int
+  MIN_OPTIONS: int
+  MIN_QUESTION_CHARS: int
+  PAIRED_BUNDLING_MARKERS: tuple[tuple[str, str], ...]
+  RECOMMENDED_CANONICAL: str
+  RECOMMENDED_TAG_LOWER: str
+  TRIVIAL_BINARY_ANSWERS: frozenset[str]
+
   def evaluate_questions(self, questions: Sequence[object]) -> _GuardVerdict: ...
 
 
@@ -65,6 +83,9 @@ def _sample_digest(*, source_count: int = 1, pub_sigs: tuple[str, ...] = ()) -> 
 
 
 def _load_ask_guard_module() -> _AskGuardModule:
+  cached = sys.modules.get("_bilateral_ask_guard")
+  if cached is not None:
+    return cast("_AskGuardModule", cast("object", cached))
   guard_path = Path(__file__).resolve().parents[3] / "socratic-qa" / "scripts" / "ask_guard.py"
   spec = importlib.util.spec_from_file_location("_bilateral_ask_guard", guard_path)
   if spec is None or spec.loader is None:
@@ -74,6 +95,41 @@ def _load_ask_guard_module() -> _AskGuardModule:
   sys.modules[spec.name] = mod
   spec.loader.exec_module(mod)
   return cast("_AskGuardModule", cast("object", mod))
+
+
+def _sample_options(*labels: str) -> list[dict[str, str]]:
+  return [
+    {
+      "label": label,
+      "mechanics": f"Apply {label} directly at the boundary.",
+      "pros": "Preserves single-owner invariants cleanly.",
+      "cons": "Adds explicit wiring at the call site.",
+    }
+    for label in labels
+  ]
+
+
+def test_bilateral_schema_bounds_stay_synchronized_between_ask_guard_and_arbiter() -> None:
+  ask_guard = _load_ask_guard_module()
+  assert arbiter.MIN_QUESTION_CHARS == ask_guard.MIN_QUESTION_CHARS
+  assert arbiter.MAX_QUESTION_CHARS == ask_guard.MAX_QUESTION_CHARS
+  assert arbiter.MIN_OPTION_CHARS == ask_guard.MIN_OPTION_CHARS
+  assert arbiter.MAX_OPTION_CHARS == ask_guard.MAX_OPTION_CHARS
+  assert (
+    ask_guard.MAX_OPTION_CHARS - len(ask_guard.RECOMMENDED_CANONICAL)
+    == arbiter.MAX_OPTION_LABEL_CHARS
+  )
+  assert arbiter.MIN_DECISION_OPTIONS == ask_guard.MIN_OPTIONS
+  assert arbiter.MAX_DECISION_OPTIONS == ask_guard.MAX_OPTIONS
+  assert arbiter.MAX_QUESTION_INTERROGATIVES == ask_guard.MAX_QUESTION_INTERROGATIVES
+  assert arbiter.MIN_CARTESIAN_OPTIONS == ask_guard.MIN_CARTESIAN_OPTIONS
+  assert arbiter.MIN_CARTESIAN_AXES == ask_guard.MIN_CARTESIAN_AXES
+  assert arbiter.RECOMMENDED_CANONICAL == ask_guard.RECOMMENDED_CANONICAL
+  assert arbiter.RECOMMENDED_TAG_LOWER == ask_guard.RECOMMENDED_TAG_LOWER
+  assert arbiter.TRIVIAL_BINARY_ANSWERS == ask_guard.TRIVIAL_BINARY_ANSWERS
+  assert arbiter.PAIRED_BUNDLING_MARKERS == ask_guard.PAIRED_BUNDLING_MARKERS
+  assert arbiter.CARTESIAN_DELIMITERS == ask_guard.CARTESIAN_DELIMITERS
+  assert arbiter.MARKER_BOUNDARY_PUNCTUATION == ask_guard.MARKER_BOUNDARY_PUNCTUATION
 
 
 def test_scope_resolution_and_macro_trigger_predicates() -> None:
@@ -160,13 +216,14 @@ def test_scope_resolution_and_macro_trigger_predicates() -> None:
   assert should_run_arbiter(dec_only, macro_active=True)
 
 
-def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_decisions() -> None:
+def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_decisions() -> None:
   digest = _sample_digest(source_count=2)
   macro_prompt = build_macro_prompt(
-    digest, user_goal="Coalesce resize bursts", approved_decisions="- Keep SafeImage authority"
+    digest, user_goal="Coalesce resize bursts", approved_decisions="- Keep single dimension owner"
   )
   assert "Never call `run_command`" in macro_prompt
   assert "checklist.md\n" not in macro_prompt
+  assert "fractal-explorer" not in macro_prompt
 
   stage1 = Stage1Candidates(
     auto_fix=[
@@ -234,8 +291,8 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
         ],
         "title": "Work-stealing scheduler stranded in fractal_server ahead of Phase 3 Wasm",
         "invariant_or_phase_collision": "Blocks Phase 3 fractal_wasm reuse",
-        "recommendation": "Extract RenderCoordinator into fractal_engine",
-        "alternatives": ["Duplicate scheduler in fractal_wasm"],
+        "recommendation": "Duplicate scheduler in fractal_wasm",
+        "alternatives": ["Extract RenderCoordinator into shared engine crate"],
       }
     ],
   )
@@ -244,6 +301,7 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
   )
   assert '"A1"' in arb_prompt
   assert '"M1"' in arb_prompt
+  assert "fractal-explorer" not in arb_prompt
 
   arbiter_output: dict[str, object] = {
     "vetoed_ids": ["A1", "INVENTED_99"],
@@ -263,6 +321,7 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
       {
         "source_ids": ["D1"],
         "depends_on": [0, 1, 2, 9],
+        "resolution_mode": "single_axis_commit",
         "severity": "medium",
         "file": "crates/fractal_server/src/main.rs:42",
         "related_files": ["crates/fractal_server/src/main.rs:48"],
@@ -271,16 +330,20 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
         "invariant_or_reachability": "WS boundary",
         "why": "Single boundary validation.",
         "specimen": "WebSocketUpgrade::max_frame_size(64 * 1024)",
-        "tradeoffs": (
-          "64 KiB (+2 LoC): blocks oversized frames; sacrifice: rejects >64 KiB JSON payloads."
+        "options": _sample_options(
+          "(Recommended) Recommended: Cap WS frame size.",
+          "Keep default",
+          "Cap at 256 KiB",
+          "Cap at 1 MiB",
+          "Extra 5th trimmed",
         ),
-        "recommendation": "Cap WS frame size.",
-        "alternatives": ["Keep default", "Cap at 256 KiB", "Cap at 1 MiB", "Extra 4th trimmed"],
+        "recommendation_sacrifice": "Rejects legitimate JSON messages above 64 KiB.",
         "promote_to": "S0_test_or_lint",
       },
       {
         "source_ids": ["M1", "D1"],
         "depends_on": [1],
+        "resolution_mode": "single_axis_commit",
         "severity": "high",
         "file": "crates/fractal_server/src/render/renderer.rs",
         "related_files": ["crates/fractal_engine/src/render.rs"],
@@ -291,49 +354,60 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
         "specimen": (
           "crates/fractal_engine/src/render/coordinator.rs :: pub struct RenderCoordinator"
         ),
-        "tradeoffs": "Extract now (+140 LoC move): unblocks Phase 3 Wasm; sacrifice: larger diff.",
-        "recommendation": "Extract RenderCoordinator into fractal_engine.",
-        "alternatives": ["Defer extraction until Phase 3"],
+        "options": _sample_options(
+          "Extract RenderCoordinator into fractal_engine.",
+          "Defer extraction until Phase 3",
+        ),
+        "recommendation_sacrifice": "Moves scheduler module across crates in this PR.",
         "promote_to": "struct_or_skill_invariant",
       },
       {
         "source_ids": ["M1"],
         "depends_on": [1, 2],
+        "resolution_mode": "open_frame",
         "severity": "low",
         "file": "crates/fractal_core/src/a.rs",
         "title": "Third decision kept",
+        "question": "",
         "invariant_or_reachability": "Core",
         "why": "Valid",
         "specimen": "pub struct Tile;",
-        "tradeoffs": "Lean (+5 LoC); sacrifice: explicit wiring.",
-        "recommendation": "Do third.",
-        "alternatives": ["Skip third"],
+        "options": _sample_options("Do third.", "Skip third"),
+        "recommendation_sacrifice": "Requires upfront schema alignment.",
         "promote_to": "none",
       },
       {
         "source_ids": ["A2"],
+        "depends_on": [],
+        "resolution_mode": "single_axis_commit",
         "severity": "low",
         "file": "crates/fractal_engine/src/render/coordinator.rs",
         "title": "Fourth low-severity decision truncated past cap",
+        "question": "Should fourth decision run?",
         "invariant_or_reachability": "Drain",
         "why": "Truncated",
-        "recommendation": "Should not drop A2 from auto_fix.",
-        "alternatives": [],
+        "specimen": "fn drain()",
+        "options": _sample_options("Should not drop A2 from auto_fix.", "Keep A2"),
+        "recommendation_sacrifice": "None",
         "promote_to": "none",
       },
       {
         "source_ids": ["HALLUCINATED_ID"],
+        "depends_on": [],
+        "resolution_mode": "single_axis_commit",
         "severity": "high",
         "file": "fake.rs",
         "title": "Hallucinated finding must be dropped",
+        "question": "Should hallucinated finding run?",
         "invariant_or_reachability": "None",
         "why": "Ungrounded",
-        "recommendation": "Ignore",
-        "alternatives": [],
+        "specimen": "",
+        "options": _sample_options("Ignore", "Keep"),
+        "recommendation_sacrifice": "None",
         "promote_to": "none",
       },
     ],
-    "architectural_notes": ["SafeImage remains sole pixel-dimension authority."],
+    "architectural_notes": ["Single owner remains sole pixel-dimension authority."],
   }
 
   outcome = apply_arbitration(stage1, arbiter_output, base_review_map=digest.review_map)
@@ -344,26 +418,38 @@ def test_arbiter_vetoes_local_dry_regressions_rejects_ungrounded_ids_and_caps_de
   assert outcome.auto_fix[1]["line_start"] == 12
   assert outcome.auto_fix[1]["symbol"] == "redact_debug"
   assert len(outcome.needs_decision) == 3
+
   d_ws = outcome.needs_decision[0]
   assert d_ws["depends_on"] == []
+  assert d_ws["resolution_mode"] == "single_axis_commit"
+  assert d_ws["recommendation"] == "(Recommended) Cap WS frame size."
   assert d_ws["line_start"] == 42
   assert d_ws["line_end"] == 48
   assert d_ws["symbol"] == "serve_app"
   assert d_ws["related_files"] == []
   assert len(cast("list[str]", d_ws["alternatives"])) == 3
+  tradeoffs_out = cast("list[dict[str, str]]", d_ws["option_tradeoffs"])
+  assert len(tradeoffs_out) == 4
+  assert tradeoffs_out[0]["option"] == "(Recommended) Cap WS frame size."
+  assert d_ws["recommendation_sacrifice"] == "Rejects legitimate JSON messages above 64 KiB."
+
   dec = outcome.needs_decision[1]
   assert dec["depends_on"] == [1]
+  assert dec["resolution_mode"] == "single_axis_commit"
   assert str(dec["recommendation"]).startswith("(Recommended) ")
+  assert dec["alternatives"] == ["Defer extraction until Phase 3"]
   assert dec["related_files"] == ["crates/fractal_engine/src/render.rs"]
   assert dec["promote_to"] == "struct_or_skill_invariant"
+
   assert outcome.needs_decision[2]["depends_on"] == [1, 2]
+  assert outcome.needs_decision[2]["resolution_mode"] == "open_frame"
   assert outcome.needs_decision[2]["question"] == "Third decision kept?"
   assert outcome.review_map["architectural_notes"] == [
-    "SafeImage remains sole pixel-dimension authority."
+    "Single owner remains sole pixel-dimension authority."
   ]
 
 
-def test_dropped_prefix_remaps_depends_on_and_satisfies_bilateral_ask_guard_contract() -> None:
+def test_bundled_or_incomplete_decisions_downgrade_to_open_frame() -> None:
   ask_guard = _load_ask_guard_module()
   digest = _sample_digest(source_count=2)
   stage1 = Stage1Candidates(
@@ -395,6 +481,19 @@ def test_dropped_prefix_remaps_depends_on_and_satisfies_bilateral_ask_guard_cont
         "recommendation": "Use beta slice",
         "alternatives": ["Keep beta vec"],
       },
+      {
+        "disposition": "needs_decision",
+        "severity": "medium",
+        "file": "crates/fractal_core/src/c.rs",
+        "line_start": 1,
+        "line_end": 3,
+        "symbol": "gamma",
+        "title": "Incomplete trade-off matrix",
+        "reachability": "Gamma call",
+        "why": "Missing downside on alternative",
+        "recommendation": "Use gamma enum",
+        "alternatives": ["Use gamma flags"],
+      },
     ],
     macro_challenges=[],
   )
@@ -405,6 +504,7 @@ def test_dropped_prefix_remaps_depends_on_and_satisfies_bilateral_ask_guard_cont
       {
         "source_ids": ["UNGROUNDED_RAW_1"],
         "depends_on": [],
+        "resolution_mode": "single_axis_commit",
         "severity": "high",
         "file": "crates/fractal_core/src/dropped.rs",
         "title": "Dropped raw index 1",
@@ -412,62 +512,340 @@ def test_dropped_prefix_remaps_depends_on_and_satisfies_bilateral_ask_guard_cont
         "invariant_or_reachability": "None",
         "why": "Dropped",
         "specimen": "fn dropped()",
-        "tradeoffs": "None",
-        "recommendation": "Drop",
-        "alternatives": ["Keep"],
+        "options": _sample_options("Drop", "Keep"),
+        "recommendation_sacrifice": "None",
         "promote_to": "none",
       },
       {
         "source_ids": ["D1"],
         "depends_on": [1],
+        "resolution_mode": "single_axis_commit",
         "severity": "medium",
         "file": "crates/fractal_core/src/a.rs",
         "title": "Root alpha design",
         "question": (
-          "How should (1) alpha and (2) layout work, or keep (1) and (2) with ``foo? bar`` and "
-          "`unclosed? " + ("detail " * 40) + "and `Result<T, E>?`?"
+          "How should (1) alpha and (2) layout work? And should we migrate beta right now?"
         ),
         "invariant_or_reachability": "Alpha",
-        "why": "Root",
+        "why": "Bundled question + Stage-1 fallback must downgrade to open_frame",
         "specimen": "pub struct Alpha;",
-        "tradeoffs": "Struct (+4 LoC); downside: extra type.",
-        "recommendation": "(Recommended: fast) Use alpha struct\nwith newline",
-        "alternatives": ["(Recommended) Use alpha struct with newline", "Other: ask user"],
+        "options": [
+          {
+            "label": "(Recommended: fast) Use alpha struct\nwith newline",
+            "mechanics": "Struct wrapper.",
+            "pros": "Type-safe.",
+            "cons": "Extra import.",
+          },
+          {
+            "label": "(Recommended) Use alpha struct with newline",
+            "mechanics": "Duplicate.",
+            "pros": "Same.",
+            "cons": "Same.",
+          },
+          {
+            "label": "Other: ask user",
+            "mechanics": "Manual other.",
+            "pros": "None.",
+            "cons": "Invalid.",
+          },
+        ],
+        "recommendation_sacrifice": "Introduces an explicit wrapper struct.",
         "promote_to": "none",
       },
       {
         "source_ids": ["D2"],
         "depends_on": [2],
+        "resolution_mode": "single_axis_commit",
         "severity": "high",
         "file": "crates/fractal_core/src/b.rs",
         "title": "Child beta",
-        "question": "How should part 10 of the parser handle part 2 headers?",
+        "question": (
+          "How should (Phase 1) framing and (Phase 2) part 10 headers separate (Axis A) from "
+          "(Axis B)?"
+        ),
         "invariant_or_reachability": "Beta",
         "why": "Child of raw index 2 (remapped to output 1)",
         "specimen": "pub fn beta(slice: &[u32])",
-        "tradeoffs": "Slice (+2 LoC); downside: lifetime parameter.",
-        "recommendation": "Use beta slice",
-        "alternatives": ["Keep beta vec (not recommended)"],
+        "options": _sample_options("Use beta slice", "Keep beta vec"),
+        "recommendation_sacrifice": "Borrows caller slice lifetime.",
+        "promote_to": "none",
+      },
+      {
+        "source_ids": ["D3"],
+        "depends_on": [],
+        "resolution_mode": "single_axis_commit",
+        "severity": "medium",
+        "file": "crates/fractal_core/src/c.rs",
+        "title": "Incomplete trade-off matrix",
+        "question": "Which representation should gamma use?",
+        "invariant_or_reachability": "Gamma",
+        "why": "Missing cons on alternative must downgrade to open_frame",
+        "specimen": "pub enum Gamma {}",
+        "options": [
+          {
+            "label": "Use gamma enum",
+            "mechanics": "Closed Rust enum.",
+            "pros": "Exhaustive match.",
+            "cons": "Requires match arm per variant.",
+          },
+          {
+            "label": "Use gamma flags",
+            "mechanics": "Bitflags wrapper.",
+            "pros": "Compact bitmask.",
+            "cons": "",
+          },
+        ],
+        "recommendation_sacrifice": "Requires match arm per variant.",
         "promote_to": "none",
       },
     ],
     "architectural_notes": [],
   }
   outcome = apply_arbitration(stage1, adversarial_arbiter, base_review_map=digest.review_map)
-  assert len(outcome.needs_decision) == 2
-  assert outcome.needs_decision[0]["depends_on"] == []
-  assert outcome.needs_decision[1]["depends_on"] == [1]
-  assert outcome.needs_decision[1]["question"] == (
-    "How should part 10 of the parser handle part 2 headers?"
-  )
+  assert len(outcome.needs_decision) == 3
 
-  for dec in outcome.needs_decision:
-    payload = [
+  bundled_root = outcome.needs_decision[0]
+  assert bundled_root["depends_on"] == []
+  assert bundled_root["resolution_mode"] == "open_frame"
+  assert "(1)" in str(bundled_root["question"])
+  assert bundled_root["alternatives"] == ["Fallback stage1 alternative"]
+  raw_bundled_verdict = ask_guard.evaluate_questions(
+    [
       {
-        "question": dec["question"],
-        "options": [dec["recommendation"], *cast("list[str]", dec["alternatives"])],
+        "question": bundled_root["question"],
+        "options": [
+          bundled_root["recommendation"],
+          *cast("list[str]", bundled_root["alternatives"]),
+        ],
         "is_multi_select": False,
       }
     ]
-    verdict = ask_guard.evaluate_questions(payload)
-    assert verdict.decision == "allow", f"Bilateral parity failed: {verdict.reason}"
+  )
+  assert raw_bundled_verdict.decision == "deny"
+
+  clean_child = outcome.needs_decision[1]
+  assert clean_child["depends_on"] == [1]
+  assert clean_child["resolution_mode"] == "single_axis_commit"
+  clean_verdict = ask_guard.evaluate_questions(
+    [
+      {
+        "question": clean_child["question"],
+        "options": [clean_child["recommendation"], *cast("list[str]", clean_child["alternatives"])],
+        "is_multi_select": False,
+      }
+    ]
+  )
+  assert clean_verdict.decision == "allow", f"Bilateral parity failed: {clean_verdict.reason}"
+
+  incomplete_tradeoff = outcome.needs_decision[2]
+  assert incomplete_tradeoff["resolution_mode"] == "open_frame"
+
+
+_ADVERSARIAL_FRAGMENTS: tuple[str, ...] = (
+  "(Recommended) ",
+  "(recommended \u2014 ",
+  "(Recommended: fast) ",
+  "part 1",
+  "part 2",
+  "(1)",
+  "(2)",
+  "(a)",
+  "(b)",
+  "[1]",
+  "[2]",
+  " ; ",
+  "?",
+  "\n",
+  "Yes",
+  "No",
+  "Other",
+  "Other: custom",
+  "`a; b?`",
+  "(a; b)",
+  "[a; b]",
+  "Alpha + Fast",
+  "Alpha + Safe",
+  "Beta + Fast",
+  "Beta + Safe",
+)
+_STRUCTURED_TEXT: st.SearchStrategy[str] = st.builds(
+  "".join,
+  st.lists(
+    st.one_of(st.sampled_from(_ADVERSARIAL_FRAGMENTS), st.text(max_size=60)),
+    min_size=1,
+    max_size=4,
+  ),
+)
+
+
+def test_unclosed_recommended_tags_multiline_files_and_label_bounds_keep_parity() -> None:
+  ask_guard = _load_ask_guard_module()
+  stage1 = Stage1Candidates(
+    auto_fix=[],
+    needs_decision=[
+      {
+        "disposition": "needs_decision",
+        "severity": "medium",
+        "file": "crates/fractal_core/src/a.rs",
+        "line_start": 1,
+        "line_end": 2,
+        "symbol": "f",
+        "title": "Edge parity",
+        "reachability": "Reachable",
+        "why": "Parity",
+        "recommendation": "Use arena",
+        "alternatives": ["Keep flat vector"],
+      }
+    ],
+    macro_challenges=[],
+  )
+  exact_max_label = "x" * arbiter.MAX_OPTION_LABEL_CHARS
+  over_max_label = "y" * (arbiter.MAX_OPTION_LABEL_CHARS + 1)
+  payload: dict[str, object] = {
+    "vetoed_ids": [],
+    "promoted_auto_fixes": [],
+    "decisions": [
+      {
+        "source_ids": ["D1"],
+        "depends_on": [],
+        "resolution_mode": "single_axis_commit",
+        "severity": "medium",
+        "file": "crates/fractal_core/src/a.rs",
+        "title": "Unclosed alternative tag",
+        "question": "Which approach should this module use?",
+        "invariant_or_reachability": "Reachable",
+        "why": "Unclosed (Recommended prefix on alternative",
+        "specimen": "fn f() {}",
+        "options": _sample_options(
+          "Use arena allocator",
+          "(Recommended \u2014 keep flat vector (fast path)",
+        ),
+        "recommendation_sacrifice": "Extra indirection.",
+        "promote_to": "none",
+      },
+      {
+        "source_ids": ["D1"],
+        "depends_on": [],
+        "resolution_mode": "single_axis_commit",
+        "severity": "medium",
+        "file": "crates/fractal_core/\nsrc/a.rs",
+        "title": "Short fallback question with exact 226-char label",
+        "question": "   Why?      ",
+        "invariant_or_reachability": "Reachable",
+        "why": "Multi-line file key + exact schema max label",
+        "specimen": "fn f() {}",
+        "options": _sample_options(exact_max_label, "Keep flat vector"),
+        "recommendation_sacrifice": "Long option label.",
+        "promote_to": "none",
+      },
+      {
+        "source_ids": ["D1"],
+        "depends_on": [],
+        "resolution_mode": "single_axis_commit",
+        "severity": "medium",
+        "file": "crates/fractal_core/src/a.rs",
+        "title": "227-char unprefixed label exceeds post-prefix 240-char cap",
+        "question": "Which approach should this module use?",
+        "invariant_or_reachability": "Reachable",
+        "why": "227 + 14 == 241 > 240",
+        "specimen": "fn f() {}",
+        "options": _sample_options(over_max_label, "Keep flat vector"),
+        "recommendation_sacrifice": "Too long after prefix.",
+        "promote_to": "none",
+      },
+    ],
+    "architectural_notes": [],
+  }
+  outcome = apply_arbitration(stage1, payload, base_review_map={})
+  assert len(outcome.needs_decision) == 3
+
+  unclosed_alt = outcome.needs_decision[0]
+  assert unclosed_alt["alternatives"] == ["(Recommended \u2014 keep flat vector (fast path)"]
+  assert unclosed_alt["resolution_mode"] == "open_frame"
+
+  exact_bound = outcome.needs_decision[1]
+  assert "\n" not in str(exact_bound["question"])
+  assert len(str(exact_bound["recommendation"])) == ask_guard.MAX_OPTION_CHARS
+  assert exact_bound["resolution_mode"] == "single_axis_commit"
+  verdict = ask_guard.evaluate_questions(
+    [
+      {
+        "question": exact_bound["question"],
+        "options": [exact_bound["recommendation"], *cast("list[str]", exact_bound["alternatives"])],
+        "is_multi_select": False,
+      }
+    ]
+  )
+  assert verdict.decision == "allow", verdict.reason
+
+  over_bound = outcome.needs_decision[2]
+  assert over_bound["resolution_mode"] == "open_frame"
+
+
+@given(
+  question=_STRUCTURED_TEXT,
+  file_path=st.sampled_from(
+    ("crates/fractal_core/src/a.rs", "crates/fractal_core/\nsrc/a.rs", "   ")
+  ),
+  option_labels=st.lists(_STRUCTURED_TEXT, min_size=1, max_size=5),
+)
+def test_every_single_axis_commit_decision_satisfies_ask_guard_oracle(
+  question: str,
+  file_path: str,
+  option_labels: list[str],
+) -> None:
+  ask_guard = _load_ask_guard_module()
+  stage1 = Stage1Candidates(
+    auto_fix=[],
+    needs_decision=[
+      {
+        "disposition": "needs_decision",
+        "severity": "medium",
+        "file": "crates/fractal_core/src/a.rs",
+        "line_start": 1,
+        "line_end": 2,
+        "symbol": "f",
+        "title": "Property check",
+        "reachability": "Reachable",
+        "why": "Oracle",
+        "recommendation": "Default alpha option",
+        "alternatives": ["Default beta option"],
+      }
+    ],
+    macro_challenges=[],
+  )
+  arbiter_payload: dict[str, object] = {
+    "vetoed_ids": [],
+    "promoted_auto_fixes": [],
+    "decisions": [
+      {
+        "source_ids": ["D1"],
+        "depends_on": [],
+        "resolution_mode": "single_axis_commit",
+        "severity": "medium",
+        "file": file_path,
+        "title": "Property check",
+        "question": question,
+        "invariant_or_reachability": "Reachable",
+        "why": "Oracle",
+        "specimen": "fn f() {}",
+        "options": _sample_options(*option_labels),
+        "recommendation_sacrifice": "Explicit trade-off sacrifice.",
+        "promote_to": "none",
+      }
+    ],
+    "architectural_notes": [],
+  }
+  outcome = apply_arbitration(stage1, arbiter_payload, base_review_map={})
+  for dec in outcome.needs_decision:
+    if dec["resolution_mode"] == "single_axis_commit":
+      verdict = ask_guard.evaluate_questions(
+        [
+          {
+            "question": dec["question"],
+            "options": [dec["recommendation"], *cast("list[str]", dec["alternatives"])],
+            "is_multi_select": False,
+          }
+        ]
+      )
+      assert verdict.decision == "allow", verdict.reason

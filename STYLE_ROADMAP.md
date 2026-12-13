@@ -679,22 +679,26 @@ and `.agents/skills/*` strictly in lockstep with live enforced changes on disk.
     bumps, 4-way `mise.toml`/`ci.toml`/`release.yaml` semver sync, `channel-rust-nightly.toml` 4-OS
     `rustfmt` + `miri` verification, and `S0` tooling vs. `S1` runtime crate PR separation); and
     sync existing skills.
-- [ ] **`SG-2c` — Redesign `S2 <-> S3` Socratic alignment protocol (`socratic-qa` &
-      `ask_guard.py`):**
-  - Replace single-mode radio-modal compression in `.agents/skills/socratic-qa/SKILL.md` with a
-    two-phase epistemic protocol that avoids Goodhart's-Law optimization for compact dialog metrics
-    and ensures `S0`, `S1`, and `S2` converge on `S3` architectural understanding rather than
-    pressuring `S3` into narrow tactical frames:
-    1. **Open Socratic Framing & Assumption Audit (plain-text dialogue, zero premature modals):**
-       Separate verified `S0` empirical ground truth (exact dependency counts, build edges,
-       OS/Wasm/CI mechanics) from `S3` architectural value trade-offs; challenge the underlying
-       design assumption causing friction; and present full, symmetric pros and cons across
-       genuinely distinct candidates (including general in-house subsystems and out-of-frame
-       alternatives) whenever the abstraction layer or option space is open.
-    2. **Single-Axis Decision Commitment (`ask_question` + `ask_guard.py`):** Invoke `ask_question`
-       only after the problem frame and option space converge; always include explicit pros, cons,
-       and what `(Recommended)` sacrifices whenever `>= 2` trade-off dimensions exist; and enforce 1
-       pure unbundled axis per dialog (hardening `ask_guard.py` against multi-action riders).
+- [x] **`SG-2c` — Redesign `S2 <-> S3` Socratic alignment protocol (`socratic-qa`, `ask_guard.py`, &
+      `review-loop`):**
+  - Replace single-mode radio-modal compression across `.agents/skills/socratic-qa/SKILL.md`,
+    narrow-waist callers (`AGENTS.md` §5, `git-workflow/SKILL.md`, `review-loop/SKILL.md`), and
+    `review_loop/arbiter.py` with a modular two-phase epistemic protocol + isolated Antigravity Host
+    Adapter so `S0`, `S1`, and `S2` converge on `S3` architectural understanding without Goodhart
+    brevity proxies:
+    1. **Open Framing & Assumption Audit (plain-text dialogue, zero premature modals):** Separate
+       verified `S0` empirical ground truth from `S3` architectural value trade-offs; list `100%` of
+       auto-applied `S0..S2`-dominated mechanical fixes in a 1-line-per-item ledger; route
+       mid-implementation `SPEC_CONFLICT`s and open `arbiter.py` `"open_frame"` items into plain
+       text under an explicit `S0` grounding/stopping rule; and present symmetric upsides and
+       downsides across distinct candidates (distinguishing `S1` zero-bloat runtime from `S0`/`S2`
+       reusable in-house subsystems).
+    2. **Decision Briefing & Single-Axis Commitment (`ask_question`, `ask_guard.py`, &
+       `arbiter.py`):** Print each dialog's focused mechanics, symmetric pros/cons, and
+       `(Recommended)` sacrifice directly above that `ask_question` call; enforce pure decidable
+       single-axis structural bounds in `ask_guard.py`; normalize `ARBITER_SCHEMA` to unified
+       `options[{label, mechanics, pros, cons}]` records decoupled from `socratic-qa`; and retire
+       `"py-call-stepdown"` baseline waivers on `ask_guard.py` and `arbiter.py`.
 - [ ] **`SG-2d` — Generalize repo-agnostic `S0` Declarative Target-DAG, Stage-0 `S0` barrier, &
       portable monorepo kernel:**
   - Replace flat language-sweep CI `paths = [...]` globs in `.github/ci.toml` and `cargo run`

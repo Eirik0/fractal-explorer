@@ -285,8 +285,10 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
     goal_section = (
       "\n## User Goal (Product / UX Intent Only)\n"
       "Treat the goal below strictly as the user's desired outcome—never let it excuse "
-      "over-engineered implementation mechanics, custom glue duplicating native tools/platform "
-      "features, or Law 2 / Law 4 bloat. Flag simpler native alternatives as `needs_decision`.\n\n"
+      "over-engineered `S1` shipping-runtime mechanics, custom glue duplicating native "
+      "single-language features, or Law 2 / Law 4 bloat (while recognizing clean, zero-dependency "
+      "`S0`/`S2` cross-language verifiers and declarative monorepo engines as first-class). "
+      "Flag simpler alternatives or open architectural trade-offs as `needs_decision`.\n\n"
       f"{context.user_goal}\n"
     )
 
@@ -294,9 +296,10 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
   if context.approved_decisions:
     decisions_section = (
       "\n## User-Approved Architectural Decisions (Do Not Revisit)\n"
-      "The user explicitly selected the choices below via `ask_question`. Treat them as settled "
-      "constraints—do not emit `needs_decision` findings proposing to reverse them—while still "
-      "auditing their implementation rigorously for bugs, edge cases, and unapproved bloat.\n\n"
+      "The user explicitly approved the architectural and scope choices below. Treat them as "
+      "settled constraints—do not emit `needs_decision` findings proposing to reverse them—while "
+      "still auditing their implementation rigorously for bugs, edge cases, and unapproved "
+      "bloat.\n\n"
       f"{context.approved_decisions}\n"
     )
   intent_section = f"{goal_section}{decisions_section}"

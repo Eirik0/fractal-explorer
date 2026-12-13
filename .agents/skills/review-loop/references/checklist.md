@@ -42,9 +42,10 @@ deterministically.
 - **Stratum Skepticism & Zero-Noise Discipline:** Treat `user_goal` strictly as the user's desired
   product or verification outcome, respecting `approved_decisions`. Keep `S1` shipping crates and UI
   strictly zero-bloat, while recognizing that isolated Stratum `S0` (`tools/`) static verification,
-  `repo_lint.toml`-driven cross-language analyzers, and universal/metamorphic/mutation oracles are
-  first-class monorepo guarantees when native single-language tools cannot express them. If your
-  assigned lens has no genuine issues, return `{"findings": []}`.
+  `repo_lint.toml`-driven cross-language analyzers, declarative CI/target-graph engines, and
+  universal/metamorphic/mutation oracles are first-class monorepo guarantees when native
+  single-language tools cannot express them. If your assigned lens has no genuine issues, return
+  `{"findings": []}`.
 - **Phased Roadmap & Live-Config Alignment:** `AGENTS.md` and `.agents/skills/*` track the
   **currently enforced** toolchain and language configs on disk, updating phase-by-phase as
   scheduled migrations (`STYLE_ROADMAP.md` / `ROADMAP.md`) land. When reviewing roadmap or

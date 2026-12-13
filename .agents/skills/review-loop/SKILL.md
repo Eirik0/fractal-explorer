@@ -35,11 +35,14 @@ single three-stage pipeline:
    `Phase N+1 Trajectory` > `Local DRY/SLAP` to veto cross-tier regressions, reclassify
    `S0..S2`-dominated `D*`/`M*` items into `promoted_auto_fixes`, order `needs_decision <= 3`
    causally under a 4-Gate Materiality Floor with schema-validated Decision Brief packets
-   (`question`, `specimen`, proportional `tradeoffs`, `depends_on`), and enrich `review_map`.
+   (`resolution_mode` `'open_frame' | 'single_axis_commit'`, `question`, `specimen`, unified
+   `options` projecting 1-to-1 `option_tradeoffs` with `mechanics`/`pros`/`cons`,
+   `recommendation_sacrifice`, `depends_on`, and automatic downgrade of bundled items to
+   `'open_frame'`), and enrich `review_map`.
 
 Pair with `.agents/skills/git-workflow/SKILL.md` and `.agents/skills/socratic-qa/SKILL.md` for
-pre-code seam alignment, 1-at-a-time decision stepping, branching, fixup sealing, and local PR
-handoff.
+pre-code seam alignment, two-phase `S2 <-> S3` decision resolution, branching, fixup sealing, and
+local PR handoff.
 
 ## Review Trigger
 
@@ -95,9 +98,11 @@ Invoke `run_workflow` only after `just fix` and `just check` pass:
     list or defend your own chosen implementation mechanics, hooks, scripts, or
     abstractions—reviewers challenge over-engineering as `needs_decision`).
   - `"approved_decisions"` _(optional)_: string or list of concise bullets recording **only**
-    architectural/scope choices the user explicitly selected via `ask_question`, recording both
-    chosen and rejected options (`"Chosen: X (Rejected: Y — do not re-propose Y)"`) so reviewers
-    never flip-flop across passes (never list unapproved agent choices here).
+    architectural/scope choices the user explicitly settled via
+    `.agents/skills/socratic-qa/SKILL.md` (in Phase 1 plain-text dialogue or Phase 2
+    `ask_question`), recording both chosen and rejected options
+    (`"Chosen: X (Rejected: Y — do not re-propose Y)"`) so reviewers never flip-flop across passes
+    (never list unapproved agent choices here).
   - `"prior_fixes"` _(Round 2 only)_: 1–3 sentences summarizing Round 1 fixes applied so Round 2
     verifies convergence without ratcheting complexity or re-running open-ended Socratic ideation.
   - `"focus_files"` _(Round 2 optional)_: list of repo-relative file paths edited by Round 1 fixes
@@ -115,14 +120,15 @@ Invoke `run_workflow` only after `just fix` and `just check` pass:
 - **Core Engineering Axiom check:** Verify every `auto_fix` item's `reachability` trace (`file`,
   `line_start..line_end`, `symbol`, `reviewers`) before applying it—discard findings that guard
   unreachable states or duplicate upstream UI checks.
-- **Sequential Socratic trade-off handoff (`.agents/skills/socratic-qa/SKILL.md`):** Apply valid
-  independent `auto_fix` items first, then step surviving `needs_decision` items (`<= 3`) **one
-  atomic `ask_question` call at a time** in causal order (pruning moot dependent children),
-  presenting proportional natural-prose trade-offs in top-level chat (using `specimen` and
-  `tradeoffs` to show what the recommendation sacrifices without per-option `Pros`/`Cons` matrices
-  or fake Markdown option menus) before invoking `ask_question` with `(Recommended) ...` first
-  followed by `alternatives`, appending answers monotonically to `approved_decisions`, and noting
-  any reusable `promote_to != "none"` invariant as a `1–2` line **Compounding Candidate** at the
+- **Two-phase `S2 <-> S3` decision handoff (`.agents/skills/socratic-qa/SKILL.md`):** Apply valid
+  independent `auto_fix` items first, then hand off surviving `needs_decision` items (`<= 3`,
+  alongside a complete 1-line-per-item ledger of applied `auto_fix` changes) in causal `depends_on`
+  order through `.agents/skills/socratic-qa/SKILL.md`—routing `"open_frame"` items into Phase 1
+  plain-text alignment and `"single_axis_commit"` items into Phase 2 single-axis `ask_question`
+  stepping (printing each dialog's focused briefing from `specimen`, `option_tradeoffs`, and
+  `recommendation_sacrifice` directly above that dialog, and pruning moot dependent
+  children)—appending settled answers monotonically to `approved_decisions` and noting any reusable
+  `promote_to != "none"` or override invariant as a `1–2` line **Compounding Candidate** at the
   final local diff pause.
 - **Trivial-fix Round 2 skip:** Skip Round 2 whenever Round 1 only touched tests, comments,
   `#[derive]` lists, visibility modifiers, docs, help text, or localized CSS tweaks.

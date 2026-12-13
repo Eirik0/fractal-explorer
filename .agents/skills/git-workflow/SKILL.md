@@ -75,8 +75,7 @@ Split multi-step projects strictly along three valid seams:
 
 ### Upfront 5-Point Seam & Trajectory Gate (Multi-Commit / Cross-Boundary Work)
 
-Before asking upfront `ask_question` design choices (following
-`.agents/skills/socratic-qa/SKILL.md`—`1` atomic question per call enforced by `ask_guard.py`) or
+Before aligning on upfront design choices (following `.agents/skills/socratic-qa/SKILL.md`) or
 editing code on multi-commit or cross-boundary work, verify these five checks:
 
 1. **Single-stack PR size cap:** Propose splitting into stacked PRs whenever a plan spans `>= 30–35`
@@ -90,7 +89,8 @@ editing code on multi-commit or cross-boundary work, verify these five checks:
 4. **Preview external CLI generators:** Inspect or dry-run external generators
    (`gh release create --generate-notes`, templates, bundlers) before layering custom wrappers
    around them.
-5. **Monotonic decision ledger:** Record explicit user `ask_question` choices as
+5. **Monotonic decision ledger:** Record explicit user alignment choices (settled in Phase 1
+   dialogue or Phase 2 `ask_question` per `.agents/skills/socratic-qa/SKILL.md`) as
    `"Chosen: X (Rejected: Y — do not re-propose Y)"` for `review-loop` `approved_decisions`.
 
 ### Interactive Pivot Discipline
