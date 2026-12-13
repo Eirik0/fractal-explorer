@@ -29,14 +29,16 @@ engine and self-verifying polyglot monorepo.
 See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 
 - **Stratum `S0` (`tools/repo_lint/`, `tools/py_repo_lint/`, `tools/linters/`, `tools/ci/`):**
-  Isolated static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`,
-  `python -m tools.py_repo_lint`, `repo_lint.toml`) and declarative CI compiler (`tools/launcher/`
-  supervises local dev HMR).
+  Drop-in portable static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`,
+  `python -m tools.py_repo_lint`, `repo_lint.toml`) and Target-DAG CI compiler (`project.toml` +
+  `.github/ci.toml`, static per-OS lanes, `REPO_LINT_BIN`, and `tools/launcher/` dev HMR).
 - **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core`
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.
-- **Stratum `S2` (`.agents/skills/*`, `bundle.smoke.test.ts`):** Playbooks, `S0`-backed review
-  workflows, and bundle smoke tests (negative specimens inside inline strings or `.txtar` only).
+- **Stratum `S2` (`.agents/skills/*`, `.agents/review_overlay.md`, `bundle.smoke.test.ts`):**
+  Portable playbooks (`project-portability` bans `fractal*` across `tools/**`, `repo_lint.toml`, and
+  portable skills), `S0`-backed review workflows, and bundle smoke tests (negative specimens inside
+  inline strings or `.txtar` only).
 - **Three SoC Laws:** (1) _Functional Core, Imperative Shell_ (pure clock/I/O-injected math and wire
   validation; thin OS/socket/DOM shells); (2) _Control vs. Hot Data Plane_ (never split hot SIMD or
   supersampling loops for line-count cosmetics); (3) _Single State Owner & Explicit Injection_

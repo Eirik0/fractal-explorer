@@ -18,7 +18,10 @@ dev = [
 [tool.basedpyright]
 executionEnvironments = [
   { root = ".agents/skills/git-workflow/scripts" },
-  { root = ".agents/skills/review-loop/scripts", extraPaths = ["."] },
+  { root = ".agents/skills/review-loop/scripts", extraPaths = [
+    ".",
+    ".agents/skills/socratic-qa/scripts"
+  ] },
   { root = ".agents/skills/socratic-qa/scripts" },
   { root = "." },
 ]

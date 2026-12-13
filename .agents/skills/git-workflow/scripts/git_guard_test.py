@@ -171,7 +171,7 @@ def test_parentheses_escaped_backslashes_and_mutating_gh_verbs_trigger_force_ask
     "AGY_ACCOUNT=work gh release create v0.2.0",
     "gh release delete v0.2.0 --yes",
     "gh release upload v0.2.0 dist.zip",
-    "gh api -X POST repos/Eirik0/fractal-explorer/pulls",
+    "gh api -X POST repos/ExampleOrg/demo-repo/pulls",
     "gh workflow run ci.yaml",
     "gh repo create demo --public",
     r'python -c "print(\"\\\")"; git push origin HEAD',

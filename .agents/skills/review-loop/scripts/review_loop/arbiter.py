@@ -6,9 +6,21 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
 
+from review_loop.decoders import load_project_review_config
 from review_loop.deduplicate import normalize_repo_path
 from review_loop.digest import StructuralDigest
 from review_loop.git_diff import DEFAULT_REPO_ROOT, DiffBundle
+from single_axis import (
+  MAX_DECISION_OPTIONS,
+  MAX_OPTION_LABEL_CHARS,
+  MAX_QUESTION_CHARS,
+  MIN_DECISION_OPTIONS,
+  MIN_OPTION_CHARS,
+  MIN_QUESTION_CHARS,
+  RECOMMENDED_CANONICAL,
+  is_single_axis_modal_ready,
+  strip_leading_recommended_tag,
+)
 
 
 MACRO_LENS_ID = "macro-architecture-trajectory"
@@ -24,28 +36,6 @@ MIN_MULTI_COMMITS = 2
 MIN_STRUCTURAL_SOURCE_FILES = 4
 MAX_MACRO_CHALLENGES = 4
 MAX_ARBITER_DECISIONS = 3
-MIN_DECISION_OPTIONS = 2
-MAX_DECISION_OPTIONS = 4
-MIN_CARTESIAN_OPTIONS = 4
-MIN_CARTESIAN_AXES = 2
-MIN_QUESTION_CHARS = 12
-MAX_QUESTION_CHARS = 260
-MIN_OPTION_CHARS = 3
-MAX_OPTION_CHARS = 240
-MAX_QUESTION_INTERROGATIVES = 1
-
-RECOMMENDED_CANONICAL = "(Recommended) "
-RECOMMENDED_TAG_LOWER = "(recommended"
-MAX_OPTION_LABEL_CHARS = MAX_OPTION_CHARS - len(RECOMMENDED_CANONICAL)
-TRIVIAL_BINARY_ANSWERS = frozenset({"yes", "no"})
-PAIRED_BUNDLING_MARKERS: tuple[tuple[str, str], ...] = (
-  ("part 1", "part 2"),
-  ("(1)", "(2)"),
-  ("(a)", "(b)"),
-  ("[1]", "[2]"),
-)
-CARTESIAN_DELIMITERS: tuple[str, ...] = (" + ", " / ", " \u2014 ", " - ", " | ")
-MARKER_BOUNDARY_PUNCTUATION = frozenset({":", ";", ","})
 
 STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "**/Cargo.toml",
@@ -55,7 +45,9 @@ STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "justfile",
   "knip.json",
   "mise.toml",
+  "project.toml",
   "pyproject.toml",
+  "repo_lint.toml",
   "rust-toolchain.toml",
   "deny.toml",
   ".cargo/**",
@@ -78,7 +70,6 @@ STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "**/*roadmap.md",
   "tools/ci/**",
   "tools/linters/**",
-  "crates/fractal_state/**",
   "**/*api.ts",
   "**/api.ts",
 )
@@ -248,6 +239,7 @@ def should_run_macro_critic(
   *,
   scope: str,
   prior_fixes: str,
+  repo_root: Path = DEFAULT_REPO_ROOT,
 ) -> bool:
   """Determine whether Stage 1 should co-schedule the checklist-free Macro Critic in parallel."""
   if prior_fixes or scope != "holistic":
@@ -260,8 +252,12 @@ def should_run_macro_critic(
     for fd in digest.file_deltas
     if fd.role in {"prod", "test"}
   )
+  trigger_patterns = (
+    *STRUCTURAL_TRIGGER_PATTERNS,
+    *load_project_review_config(repo_root).structural_triggers,
+  )
   touches_structural_path = any(
-    any(PurePosixPath(fd.path).full_match(pat) for pat in STRUCTURAL_TRIGGER_PATTERNS)
+    any(PurePosixPath(fd.path).full_match(pat) for pat in trigger_patterns)
     for fd in digest.file_deltas
   )
   return (
@@ -347,7 +343,7 @@ def build_macro_prompt(
 
 def build_arbiter_prompt(
   candidates: Mapping[str, Mapping[str, object]],
-  digest: StructuralDigest,
+  digest: StructuralDigest | str,
   *,
   user_goal: str,
   approved_decisions: str,
@@ -359,6 +355,7 @@ def build_arbiter_prompt(
     if approved_decisions
     else ""
   )
+  digest_markdown = digest if isinstance(digest, str) else digest.markdown
   candidates_json = json.dumps(list(candidates.values()), indent=2)
   return (
     f"You are the **{ARBITER_ROLE_TITLE}** for this repository.\n"
@@ -387,10 +384,10 @@ def build_arbiter_prompt(
     "   - Order `decisions` causally (`root -> child`, 1-based `depends_on` or `[]` for roots) "
     "and NEVER bundle orthogonal axes, `;`-chained clauses, `2x2` matrices, or `Part 1 + Part 2` "
     "into one decision—split distinct axes into separate `decisions` entries.\n"
-    "   - Set `resolution_mode` to `'open_frame'` whenever the abstraction layer, subsystem "
-    "ontology, or underlying architectural assumption is open (requiring Phase 1 plain-text "
-    "dialogue), and `'single_axis_commit'` when the frame is closed onto 1 pure axis ready for "
-    "a direct single-choice dialog (`question <= 260` chars with `1` `?`).\n"
+    "   - Set `resolution_mode` to `'open_frame'` whenever multiple coupled axes or open "
+    "abstraction boundaries require decomposing into sequential 1-axis steps before invoking "
+    "`ask_question`, and `'single_axis_commit'` when the frame is already closed onto 1 pure "
+    "axis ready for a verbatim single-choice dialog (`question <= 260` chars with `1` `?`).\n"
     "   - Populate `options` (`2..4` entries, where `options[0]` is your recommended choice and "
     "`options[1:]` are the distinct alternatives): give each entry a concise single-line `label` "
     "(`<= 220` chars, without `'Other'`), concrete operational `mechanics`, substantive `pros`, "
@@ -402,7 +399,7 @@ def build_arbiter_prompt(
     f"{goal_block}"
     f"{decisions_block}\n"
     f"## Stage-1 Candidates ({len(candidates)})\n```json\n{candidates_json}\n```\n\n"
-    f"{digest.markdown}\n\n"
+    f"{digest_markdown}\n\n"
     "Return your structured arbitration result via `finish`."
   )
 
@@ -562,7 +559,7 @@ def _normalize_decision(
       raw_mode == "single_axis_commit"
       and tradeoffs_complete
       and len(sacrifice) >= MIN_OPTION_CHARS
-      and _is_single_axis_modal_ready(question, [rec, *alts])
+      and is_single_axis_modal_ready(question, [rec, *alts])
     )
     else "open_frame"
   )
@@ -600,7 +597,7 @@ def _parse_decision_options(raw_options: object) -> list[_ParsedOption]:
     if not isinstance(entry, Mapping):
       continue
     item = cast("Mapping[str, object]", entry)
-    body = _strip_leading_recommended_tag(" ".join(str(item.get("label", "")).split()))
+    body = strip_leading_recommended_tag(" ".join(str(item.get("label", "")).split()))
     folded = body.lower()
     if (
       len(body) < MIN_OPTION_CHARS
@@ -640,7 +637,7 @@ def _resolve_alternatives(
     if not isinstance(source_alts, Sequence) or isinstance(source_alts, (str, bytes)):
       continue
     for item in cast("Sequence[object]", source_alts):
-      body = _strip_leading_recommended_tag(" ".join(str(item).split()))
+      body = strip_leading_recommended_tag(" ".join(str(item).split()))
       folded = body.lower()
       if (
         len(body) < MIN_OPTION_CHARS
@@ -654,23 +651,6 @@ def _resolve_alternatives(
       if len(fallback) >= MAX_DECISION_OPTIONS - 1:
         return fallback, True
   return fallback, True
-
-
-def _strip_leading_recommended_tag(text: str) -> str:
-  current = text.strip()
-  while current:
-    lower = current.lower()
-    if lower.startswith(RECOMMENDED_TAG_LOWER):
-      close_idx = current.find(")")
-      open_idx = current.find("(", 1)
-      if close_idx > 0 and (open_idx < 0 or close_idx < open_idx):
-        current = current[close_idx + 1 :].lstrip(" :-\u2014")
-        continue
-    if lower.startswith("recommended:"):
-      current = current[len("recommended:") :].strip()
-      continue
-    break
-  return current
 
 
 def _normalize_related_files(raw_related: object, file_key: str, repo_root: Path) -> list[str]:
@@ -690,178 +670,6 @@ def _clean_question(raw_question: str, title: str, file_key: str) -> str:
     clean_file = " ".join(file_key.split())
     return f"Which approach should {clean_file or 'this module'} use: {base}"
   return base
-
-
-def _is_single_axis_modal_ready(question: str, options: Sequence[str]) -> bool:
-  trimmed = question.strip()
-  if (
-    "\n" in question
-    or "\r" in question
-    or len(trimmed) < MIN_QUESTION_CHARS
-    or len(trimmed) > MAX_QUESTION_CHARS
-  ):
-    return False
-  q_no_code = _strip_backtick_spans(trimmed)
-  if (
-    _count_interrogatives(q_no_code) > MAX_QUESTION_INTERROGATIVES
-    or _has_paired_markers(q_no_code)
-    or ";" in _strip_code_and_groups(trimmed)
-  ):
-    return False
-  return _are_options_single_axis_ready(options)
-
-
-def _are_options_single_axis_ready(options: Sequence[str]) -> bool:
-  if len(options) < MIN_DECISION_OPTIONS or len(options) > MAX_DECISION_OPTIONS:
-    return False
-  bodies: list[str] = []
-  folded_bodies: list[str] = []
-  for idx, opt in enumerate(options):
-    body = _validated_single_axis_option_body(opt, idx=idx)
-    folded = " ".join(body.lower().split()) if body is not None else ""
-    if body is None or folded in folded_bodies:
-      return False
-    bodies.append(body)
-    folded_bodies.append(folded)
-
-  if len(folded_bodies) == MIN_DECISION_OPTIONS and set(folded_bodies) <= TRIVIAL_BINARY_ANSWERS:
-    return False
-  top_opts = [_strip_code_and_groups(body) for body in bodies]
-  return not _has_cartesian_matrix(top_opts)
-
-
-def _validated_single_axis_option_body(opt: str, *, idx: int) -> str | None:
-  has_bad_prefix = (
-    not opt.startswith(RECOMMENDED_CANONICAL)
-    if idx == 0
-    else opt.lstrip().lower().startswith(RECOMMENDED_TAG_LOWER)
-  )
-  if (
-    has_bad_prefix
-    or "\n" in opt
-    or "\r" in opt
-    or len(opt) < MIN_OPTION_CHARS
-    or len(opt) > MAX_OPTION_CHARS
-  ):
-    return None
-  body = opt.removeprefix(RECOMMENDED_CANONICAL).strip() if idx == 0 else opt.strip()
-  folded = " ".join(body.lower().split())
-  if len(body) < MIN_OPTION_CHARS or folded == "other" or folded.startswith(("other:", "other (")):
-    return None
-  no_code = _strip_backtick_spans(body)
-  if (
-    _count_interrogatives(no_code) > 0
-    or _has_paired_markers(no_code)
-    or ";" in _strip_code_and_groups(body)
-  ):
-    return None
-  return body
-
-
-def _has_paired_markers(prose_without_code: str) -> bool:
-  lowered = prose_without_code.lower()
-  return any(
-    _contains_marker(lowered, left) and _contains_marker(lowered, right)
-    for left, right in PAIRED_BUNDLING_MARKERS
-  )
-
-
-def _contains_marker(lowered: str, marker: str) -> bool:
-  is_word_marker = marker[0].isalnum() and marker[-1].isalnum()
-  start = 0
-  while (pos := lowered.find(marker, start)) >= 0:
-    end = pos + len(marker)
-    if is_word_marker:
-      before_ok = pos == 0 or not lowered[pos - 1].isalnum()
-      after_ok = end == len(lowered) or not lowered[end].isalnum()
-    else:
-      prev_ch = lowered[pos - 1] if pos > 0 else ""
-      before_ok = pos == 0 or prev_ch.isspace() or prev_ch in MARKER_BOUNDARY_PUNCTUATION
-      after_ok = (
-        end == len(lowered) or lowered[end].isspace() or lowered[end] in MARKER_BOUNDARY_PUNCTUATION
-      )
-    if before_ok and after_ok:
-      return True
-    start = pos + 1
-  return False
-
-
-def _has_cartesian_matrix(top_opts: Sequence[str]) -> bool:
-  if len(top_opts) < MIN_CARTESIAN_OPTIONS:
-    return False
-  for delim in CARTESIAN_DELIMITERS:
-    if not all(delim in opt for opt in top_opts):
-      continue
-    parts = [opt.split(delim, 1) for opt in top_opts]
-    heads = {part[0].strip().lower() for part in parts if part[0].strip()}
-    tails = {part[1].strip().lower() for part in parts if part[1].strip()}
-    if MIN_CARTESIAN_AXES <= len(heads) < len(top_opts) and MIN_CARTESIAN_AXES <= len(tails) < len(
-      top_opts
-    ):
-      return True
-  return False
-
-
-def _strip_code_and_groups(text: str) -> str:
-  out: list[str] = []
-  idx = 0
-  length = len(text)
-  group_depth = 0
-  while idx < length:
-    ch = text[idx]
-    if ch == "`":
-      idx = _advance_past_backtick_span(text, idx, out)
-      continue
-    if ch in {"(", "["}:
-      group_depth += 1
-      out.append(" ")
-    elif ch in {")", "]"} and group_depth > 0:
-      group_depth -= 1
-      out.append(" ")
-    else:
-      out.append(" " if group_depth > 0 else ch)
-    idx += 1
-  return " ".join("".join(out).split())
-
-
-def _strip_backtick_spans(text: str) -> str:
-  out: list[str] = []
-  idx = 0
-  length = len(text)
-  while idx < length:
-    if text[idx] != "`":
-      out.append(text[idx])
-      idx += 1
-    else:
-      idx = _advance_past_backtick_span(text, idx, out)
-  return "".join(out)
-
-
-def _advance_past_backtick_span(text: str, idx: int, out: list[str]) -> int:
-  length = len(text)
-  tick_end = idx
-  while tick_end < length and text[tick_end] == "`":
-    tick_end += 1
-  fence = text[idx:tick_end]
-  close_idx = text.find(fence, tick_end)
-  if close_idx < 0:
-    out.append(fence)
-    return tick_end
-  out.append(" ")
-  return close_idx + len(fence)
-
-
-def _count_interrogatives(prose: str) -> int:
-  count = 0
-  length = len(prose)
-  for idx, ch in enumerate(prose):
-    if ch != "?":
-      continue
-    prev_ch = prose[idx - 1] if idx > 0 else ""
-    next_ch = prose[idx + 1] if idx + 1 < length else ""
-    if prev_ch != "?" and (not next_ch or next_ch.isspace() or next_ch in {")", "]", '"', "'"}):
-      count += 1
-  return count
 
 
 def _extract_promoted_auto_fixes(

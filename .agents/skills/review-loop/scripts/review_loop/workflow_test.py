@@ -105,7 +105,7 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
   assert single_report["arbiter_ran"] is False
   assert "## Branch Commit Chain" not in single_calls[0][1]
 
-  ui_dir = repo / "fractal-explorer-ui" / "src"
+  ui_dir = repo / "web-ui" / "src"
   ui_dir.mkdir(parents=True)
   (ui_dir / "style.css").write_text("body { margin: 0; }\n", encoding="utf-8")
   git_commit_all(repo, "Add UI style")
@@ -115,7 +115,7 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
       "base": "main...",
       "user_goal": "CI and UI update",
       "approved_decisions": ["Use CSS custom properties", "Keep justfile recipe names"],
-      "focus_files": ["fractal-explorer-ui/src/style.css"],
+      "focus_files": ["web-ui/src/style.css"],
     },
     monkeypatch,
   )
@@ -123,7 +123,7 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
   assert len(branch_calls) == 5
   assert "## Branch Commit Chain (2)" in branch_calls[0][1]
 
-  core_dir = repo / "crates" / "fractal_core" / "src"
+  core_dir = repo / "crates" / "app_core" / "src"
   core_dir.mkdir(parents=True)
   (core_dir / "cartesian_space.rs").write_text(
     "pub fn image_size() -> u32 { 1 }\n", encoding="utf-8"
@@ -134,9 +134,7 @@ def test_run_review_routes_dual_mode_bypasses_clean_arbiter_and_recovers_pass2_s
       "base": "main...",
       "user_goal": "CI and UI update",
       "prior_fixes": "Adjusted CSS margin.",
-      "focus_files": (
-        "fractal-explorer-ui/src/style.css, crates/fractal_core/src/cartesian_space.rs"
-      ),
+      "focus_files": "web-ui/src/style.css, crates/app_core/src/cartesian_space.rs",
     },
     monkeypatch,
     trajectory_steps=[
@@ -156,7 +154,7 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
 ) -> None:
   repo = init_git_repo(tmp_path)
   (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
-  core_dir = repo / "crates" / "fractal_core" / "src"
+  core_dir = repo / "crates" / "app_core" / "src"
   core_dir.mkdir(parents=True)
   (core_dir / "space.rs").write_text("pub struct Space;\n", encoding="utf-8")
   git_commit_all(repo, "init")
@@ -178,7 +176,7 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
           {
             "disposition": "needs_decision",
             "severity": "medium",
-            "file": "crates/fractal_core/src/space.rs",
+            "file": "crates/app_core/src/space.rs",
             "line_start": 1,
             "line_end": 2,
             "symbol": "transform",
@@ -199,7 +197,7 @@ def test_stage2_arbiter_executes_when_stage1_has_findings_and_suppresses_on_step
             "depends_on": [],
             "resolution_mode": "single_axis_commit",
             "severity": "medium",
-            "file": "crates/fractal_core/src/space.rs",
+            "file": "crates/app_core/src/space.rs",
             "title": "Choose transform ownership",
             "question": "Where should viewport transform state live?",
             "invariant_or_reachability": "Viewport update",

@@ -57,7 +57,7 @@ def run_repo_lint_digest(request_json: str, *, repo_root: Path = DEFAULT_REPO_RO
   """Execute Stratum S0 repo_lint digest extraction via stdin with a bounded timeout."""
   binary = resolve_repo_lint_binary(repo_root)
   completed = subprocess.run(
-    [str(binary), "digest"],
+    [str(binary), "--root", str(repo_root), "digest"],
     input=request_json,
     check=True,
     capture_output=True,
@@ -70,22 +70,19 @@ def run_repo_lint_digest(request_json: str, *, repo_root: Path = DEFAULT_REPO_RO
 
 def resolve_repo_lint_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
   """Resolve prebuilt REPO_LINT_BIN (fail-fast) or reuse/build warm local debug repo_lint."""
+  effective_root = (
+    repo_root if (repo_root / "tools" / "repo_lint" / "Cargo.toml").is_file() else DEFAULT_REPO_ROOT
+  )
   raw_override = os.environ.get("REPO_LINT_BIN", "").strip()
   if raw_override:
-    override_path = Path(raw_override)
-    if not override_path.is_absolute():
-      override_path = repo_root / override_path
-    if not override_path.is_file():
-      msg = f"REPO_LINT_BIN points to missing executable: {override_path}"
-      raise FileNotFoundError(msg)
-    return override_path
+    return _resolve_override_binary(raw_override, repo_root, effective_root)
 
-  lint_dir = repo_root / "tools" / "repo_lint"
+  lint_dir = effective_root / "tools" / "repo_lint"
   exe_name = "repo_lint.exe" if os.name == "nt" else "repo_lint"
   raw_target_dir = os.environ.get("CARGO_TARGET_DIR", "").strip()
   target_root = Path(raw_target_dir) if raw_target_dir else lint_dir / "target"
   if not target_root.is_absolute():
-    target_root = repo_root / target_root
+    target_root = effective_root / target_root
   compiled = target_root / "debug" / exe_name
 
   sources = [lint_dir / "Cargo.toml", lint_dir / "Cargo.lock", *(lint_dir / "src").rglob("*.rs")]
@@ -102,6 +99,7 @@ def resolve_repo_lint_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
       "--manifest-path",
       str(lint_dir / "Cargo.toml"),
     ],
+    cwd=effective_root,
     check=True,
     capture_output=True,
     text=True,
@@ -285,6 +283,20 @@ def is_test_path(rel_path: str) -> bool:
     or "test_support." in norm
     or "test.utils." in norm
   )
+
+
+def _resolve_override_binary(raw_override: str, repo_root: Path, effective_root: Path) -> Path:
+  override_path = Path(raw_override)
+  if override_path.is_absolute():
+    if override_path.is_file():
+      return override_path
+  else:
+    for base_dir in (repo_root, effective_root, Path.cwd()):
+      candidate = base_dir / override_path
+      if candidate.is_file():
+        return candidate
+  msg = f"REPO_LINT_BIN points to missing executable: {override_path}"
+  raise FileNotFoundError(msg)
 
 
 def _parse_name_status_nul(repo_root: Path, base: str) -> tuple[list[str], list[str]]:

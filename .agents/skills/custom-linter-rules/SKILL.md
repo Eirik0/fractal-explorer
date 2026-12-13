@@ -19,10 +19,9 @@ Custom project rules live in `tools/linters/` as zero-build strict TypeScript
   third-party tool configs; `tools/repo_lint` enforces the repo-wide
   `.js`/`.mjs`/`.cjs`/`.jsx`/`.tsx` extension ban via `repo_lint.toml`) while scoping UI-specific
   AST rules (`project/mangling-underscore`, `project/no-inline-style-attribute`,
-  `project/no-side-effect-assert`) to `fractal-explorer-ui/**/*` (and `**/*.config.*` where
-  applicable) so `tools/linters/` never self-hosts UI mangling rules.
-  `fractal-explorer-ui/src/worker/**/*.ts` uses built-in `eslint/no-restricted-globals` to ban
-  `document` and `window`.
+  `project/no-side-effect-assert`) to the frontend UI workspace directory (and `**/*.config.*` where
+  applicable) so `tools/linters/` never self-hosts UI mangling rules. Frontend `src/worker/**/*.ts`
+  files use built-in `eslint/no-restricted-globals` to ban `document` and `window`.
 
 ## Adding or Updating an `oxlint` Rule (`project/<rule-name>`)
 
@@ -45,8 +44,7 @@ Custom project rules live in `tools/linters/` as zero-build strict TypeScript
      (`oxlint` requires plugin registration in each override block referencing the plugin's
      namespace).
    - If the rule targets new file extensions, keep `.github/ci.toml` (`check-lint-ts`,
-     `check-tests-linters` `paths`) aligned and regenerate `.github/workflows/ci.yaml` via
-     `just fix`.
+     `check-tests-linters`) aligned and regenerate `.github/workflows/ci.yaml` via `just fix`.
 3. **Unit tests (`tools/linters/oxlint/<rule-name>.rule.test.ts`):**
    - Test both `valid` and `invalid` cases (including rule options and Windows/POSIX file-path
      boundaries) using `testOxlintRule` from `./test.utils.ts` (`RuleTester` from

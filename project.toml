@@ -5,7 +5,8 @@
 banned_project_identifiers = ["fractal"]
 name = "fractal-explorer"
 portable_exempt_paths = [
-  ".agents/skills/**",
+  ".agents/skills/ui-architecture-and-ux/**",
+  ".agents/skills/wire-protocol-and-fractals/**",
   "tools/dictionaries/**",
 ]
 ui_bundle_dir = "target/ui-dist"
@@ -264,6 +265,7 @@ patterns = [
   "docs/proofs/**",
   "docs/style/03_rust.md",
   "fractal-explorer-ui/src/**/*.api.ts",
+  "fractal-explorer-ui/src/**/*_api.ts",
   "fractal-explorer-ui/src/**/api.ts",
   "fractal-explorer-ui/src/**/viewport.ts",
   "fractal-explorer-ui/src/worker/**",

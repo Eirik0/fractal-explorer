@@ -97,7 +97,11 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
     has_branch_commits=has_commits_ahead_of_default(repo_root),
   )
   macro_active = should_run_macro_critic(
-    diff_bundle, digest, scope=scope, prior_fixes=args.prior_fixes
+    diff_bundle,
+    digest,
+    scope=scope,
+    prior_fixes=args.prior_fixes,
+    repo_root=repo_root,
   )
   log(
     f"Base={args.base_ref}, scope={scope}, model={args.model}, "
@@ -107,9 +111,8 @@ async def run_review(runtime: Mapping[str, object], repo_root: Path = DEFAULT_RE
     f"commits={len(diff_bundle.commit_subjects)}, static_issues={len(static_issues)}"
   )
 
-  tracked_files = [line for line in run_git(repo_root, "ls-files", "-z").split("\0") if line]
   tasks, tactical_specs, active_lens_ids = _build_stage1_tasks(
-    args, diff_bundle, digest, tracked_files, macro_active=macro_active
+    args, diff_bundle, digest, repo_root=repo_root, macro_active=macro_active
   )
 
   phase("Parallel Fresh-Context Reviews")
@@ -323,10 +326,11 @@ def _build_stage1_tasks(
   args: _ParsedArgs,
   diff_bundle: DiffBundle,
   digest: StructuralDigest,
-  tracked_files: list[str],
   *,
+  repo_root: Path,
   macro_active: bool,
 ) -> tuple[list[ReviewTask], list[LensSpec], list[str]]:
+  tracked_files = [line for line in run_git(repo_root, "ls-files", "-z").split("\0") if line]
   context = ReviewContext(
     diff_bundle=diff_bundle,
     tracked_files=tracked_files,
@@ -339,12 +343,12 @@ def _build_stage1_tasks(
   routing_files = (
     args.focus_files if (args.prior_fixes and args.focus_files) else diff_bundle.changed_files
   )
-  lenses = load_lens_specs(routing_files)
+  lenses = load_lens_specs(routing_files, repo_root=repo_root)
   tasks = [
     ReviewTask(
       task_id=spec.lens_id,
       role_title=spec.role_title,
-      prompt=build_prompt(spec, context),
+      prompt=build_prompt(spec, context, repo_root=repo_root),
       schema=FINDING_SCHEMA,
       model=args.model,
     )

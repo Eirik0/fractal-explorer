@@ -1,4 +1,4 @@
-"""Parallel fresh-context adversarial code review workflow package for fractal-explorer."""
+"""Parallel fresh-context adversarial code review workflow package for this repository."""
 
 from review_loop.workflow import run_review
 

@@ -82,13 +82,15 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     `uv run --no-project --python 3.15 python -m tools.ci.clean ...` (preserving
     `tools/repo_lint/target/` on `just clean` while cleaning `.venv` safely via
     `sys._base_executable` parking on `clean-all` without Windows `[WinError 5]` self-locks).
-- **Declarative `.github/ci.toml` -> `ci.yaml` & Exact `X.Y.Z` Parity:**
-  - Edit `.github/ci.toml` and `tools/ci/template.yaml` (never `.github/workflows/ci.yaml` by hand)
-    and regenerate via `just fix`. Keep 1:1 recipe command and `[env(...)]` parity verified via
-    `just --dump --dump-format json`, evaluate job `paths` dynamically at CI runtime via
-    `tools/ci/detect.py` (`--no-renames`), keep `if: always()` on terminal `ci-gate`, and put truthy
-    non-zero values first in GitHub Actions `&&`/`||` ternaries (`0` is falsy in Actions
-    expressions).
+- **Declarative `project.toml` + `.github/ci.toml` -> `ci.yaml` & Exact `X.Y.Z` Parity:**
+  - Edit `project.toml`, `.github/ci.toml`, and `tools/ci/template.yaml` (never
+    `.github/workflows/ci.yaml` by hand) and regenerate via `just fix`. Keep 1:1 recipe command and
+    `[env(...)]` parity verified via `just --dump --dump-format json`, unroll cross-OS jobs into
+    static per-OS legs (`<id>`, `<id>-windows`, `<id>-macos`) behind Stage-0 `S0` barriers with
+    `setup-repo-lint` / `REPO_LINT_BIN` binary handoff, evaluate Target-DAG reverse dependencies
+    dynamically at CI runtime via `tools/ci/detect.py` (`--no-renames`), keep `if: always()` on
+    terminal `ci-gate`, and put truthy non-zero values first in GitHub Actions `&&`/`||` ternaries
+    (`0` is falsy in Actions expressions).
   - Keep exact `X.Y.Z` tool versions synchronized across `mise.toml` + 4-OS `mise.lock`,
     `rust-toolchain.toml` (with `.github/actions/setup-rust` defaulting `toolchain` to `""`),
     `.github/ci.toml`, and `.github/workflows/release.yaml` (see

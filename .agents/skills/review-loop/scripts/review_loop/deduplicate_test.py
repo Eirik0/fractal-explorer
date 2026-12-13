@@ -29,7 +29,7 @@ def test_merges_paraphrased_cross_lens_duplicates_and_escalates_coherently() -> 
         {
           "disposition": "auto_fix",
           "severity": "medium",
-          "file": "./crates/fractal_server/src/render/renderer.rs:215",
+          "file": "./crates/app_server/src/render/renderer.rs:215",
           "line_start": 225,
           "line_end": 212,
           "symbol": "Renderer::apply_command",
@@ -45,7 +45,7 @@ def test_merges_paraphrased_cross_lens_duplicates_and_escalates_coherently() -> 
         {
           "disposition": "needs_decision",
           "severity": "high",
-          "file": "crates/fractal_server/src/render/renderer.rs",
+          "file": "crates/app_server/src/render/renderer.rs",
           "line_start": 214,
           "line_end": 228,
           "symbol": "apply_command",
@@ -83,10 +83,10 @@ def test_preserves_distinct_defects_co_located_in_same_function() -> None:
         {
           "disposition": "auto_fix",
           "severity": "high",
-          "file": "crates/fractal_server/src/main.rs",
+          "file": "crates/app_server/src/main.rs",
           "line_start": 95,
           "line_end": 108,
-          "symbol": "stream_fractal",
+          "symbol": "stream_frames",
           "title": "Session handoff race pauses newly connected client",
           "reachability": "Opening a second browser tab while first tab closes",
           "why": "Unconditional pause cancels the active client's render.",
@@ -100,10 +100,10 @@ def test_preserves_distinct_defects_co_located_in_same_function() -> None:
         {
           "disposition": "auto_fix",
           "severity": "low",
-          "file": "crates/fractal_server/src/main.rs",
+          "file": "crates/app_server/src/main.rs",
           "line_start": 94,
           "line_end": 96,
-          "symbol": "stream_fractal",
+          "symbol": "stream_frames",
           "title": "Doc comment restates function signature verbatim",
           "reachability": "Static code readability",
           "why": "Violates comment hygiene rule in AGENTS.md.",

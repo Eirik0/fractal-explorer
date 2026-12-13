@@ -2,14 +2,6 @@
   "entries": {
     ".agents/skills/git-workflow/scripts/git_guard.py": ["py-call-stepdown"],
     ".agents/skills/git-workflow/scripts/open_pr.py": ["py-call-stepdown", "py-public-first"],
-    ".agents/skills/review-loop/scripts/review_loop/deduplicate.py": [
-      "py-call-stepdown",
-      "py-public-first"
-    ],
-    ".agents/skills/review-loop/scripts/review_loop/rubric.py": [
-      "py-call-stepdown",
-      "py-public-first"
-    ],
     "crates/fractal_core/src/cartesian_space.rs": [
       "colocated-test",
       "rust-call-stepdown",

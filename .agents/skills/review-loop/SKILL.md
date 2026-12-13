@@ -174,7 +174,8 @@ current turn.
 
 - Implementation lives under `.agents/skills/review-loop/scripts/review_loop/` (`decoders.py`,
   `git_diff.py`, `static_checks.py`, `digest_scanners.py`, `digest.py`, `rubric.py`,
-  `deduplicate.py`, `arbiter.py`, `workflow.py`) with co-located `pytest` `*_test.py` suites and
-  `git_test_support.py` (`just check-tests-python`).
-- Tactical prompts slice [checklist.md](./references/checklist.md) automatically—do **not** read
-  `checklist.md` into the main conversation unless editing the review rubric itself.
+  `deduplicate.py`, `single_axis.py`, `arbiter.py`, `workflow.py`) with co-located `pytest`
+  `*_test.py` suites and `git_test_support.py` (`just check-tests-python`).
+- Tactical prompts slice [checklist.md](./references/checklist.md) (and any optional declarative
+  `[review].overlay_path` configured in `project.toml`) automatically—do **not** read `checklist.md`
+  or the project review overlay into the main conversation unless editing the review rubric itself.

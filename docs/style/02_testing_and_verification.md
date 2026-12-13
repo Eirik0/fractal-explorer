@@ -28,9 +28,9 @@ isolated, and executed across Rust, TypeScript, and Python.
     or kernel-generating macro (excluding trait signatures, pure re-export facades, and `0`-function
     type/constant contracts) must have a co-located `<stem>_test.*` sibling, an owning parent-module
     test suite (such as `simd_test.rs` covering `simd/{avx2_fma,neon}.rs`), or a declarative
-    `shell_entrypoints` listing in `repo_lint.toml`.
+    `shell_entrypoints` listing in `repo_lint.toml` / `project.toml`.
   - Every `<stem>_test.*` must match an existing `<stem>.*`, exempting declarative `S2` smoke suites
-    (`s2_smoke_tests` in `repo_lint.toml`). Never scatter `@covered-by` path pragmas in production
+    (`s2_smoke_tests` in `project.toml`). Never scatter `@covered-by` path pragmas in production
     source comments.
 
 ## 2. Per-Language Test Conventions
@@ -70,7 +70,7 @@ isolated, and executed across Rust, TypeScript, and Python.
     private and `RustEmbed` compiles once.
   - Library crates enforce strict `0`-socket, `0`-sleep hermeticity (`std::net`, `tokio::net`,
     `thread::sleep`, and `tokio::time::sleep` are banned in library tests). Only packages listed
-    under `host_packages` in `repo_lint.toml` (`crates/fractal_server`) may bind ephemeral
+    under `host_packages` in `project.toml` (`crates/fractal_server`) may bind ephemeral
     `127.0.0.1:0` loopback sockets, using explicit injected temp directories and bounded
     deadline-polled waits (`< 2.0 s`).
   - Consolidate black-box library integration and release-oracle suites into a single binary root

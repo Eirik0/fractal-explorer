@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Self, cast
 
+from review_loop.decoders import ProjectReviewConfig, load_project_review_config
 from review_loop.digest_scanners import (
   MAX_DIGEST_ITEMS,
   classify_file_role,
@@ -164,7 +165,8 @@ def build_structural_digest(
     if parsed_prior is not None
     else ""
   )
-  review_map = _build_review_map(parts, architectural_notes=prior_notes)
+  proj_cfg = load_project_review_config(repo_root)
+  review_map = _build_review_map(parts, proj_cfg, architectural_notes=prior_notes)
   markdown = _render_digest_markdown(parts)
 
   return StructuralDigest(
@@ -360,14 +362,17 @@ def _extract_snapshot_strings(raw_val: object, *, strip_empty: bool = False) -> 
 
 
 def _build_review_map(
-  parts: _DigestParts, *, architectural_notes: Sequence[str] = ()
+  parts: _DigestParts,
+  proj_cfg: ProjectReviewConfig,
+  *,
+  architectural_notes: Sequence[str] = (),
 ) -> dict[str, object]:
   reading_order = [
     (
       f"{fd.path} ({fd.role}, +{fd.added_lines}/-{fd.deleted_lines}, "
       f"{fd.before_loc}->{fd.after_loc} LoC)"
     )
-    for fd in sorted(parts.file_deltas, key=_reading_order_rank)
+    for fd in sorted(parts.file_deltas, key=lambda fd: _reading_order_rank(fd, proj_cfg))
   ]
   seam_ledger = [
     f"{row.label}: renames={row.renamed_files}, edits={row.modified_files}, "
@@ -387,10 +392,10 @@ def _build_review_map(
   }
 
 
-def _reading_order_rank(fd: FileDelta) -> tuple[int, str]:
+def _reading_order_rank(fd: FileDelta, proj_cfg: ProjectReviewConfig) -> tuple[int, str]:
   if fd.role == "test":
-    return (8, fd.path)
-  return (path_stratum_rank(fd.path), fd.path)
+    return (proj_cfg.tooling_rank + 2, fd.path)
+  return (path_stratum_rank(fd.path, proj_cfg), fd.path)
 
 
 def _render_digest_markdown(parts: _DigestParts) -> str:

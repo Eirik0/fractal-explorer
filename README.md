@@ -147,10 +147,14 @@ launch:
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary
   `decodeFrame`, `OverlayRenderer`, `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and
   tabbed settings UI).
-- `tools/ci/` — Declarative CI workflow compiler (`.github/ci.toml` -> `.github/workflows/ci.yaml`),
-  PR change detector, terminal gate evaluator, `.venv`-safe cross-OS cleanup helper (`clean.py`),
-  `CWD`-safe Git subprocess boundary (`git_cli.py`), declarative JSON/TOML boundary decoders
-  (`decoders.py`), multi-OS release planner/packager (`release.py`), and co-located
+- `project.toml` & `repo_lint.toml` — Declarative project manifest (`[strata]`, `[topology]`,
+  `[[targets]]` Target-DAG, `[[contracts]]`, `[launcher]`, `[release]`, `[review]`) paired with
+  `100%`-portable Stratum `S0` framework lint policy and `S1` complexity thresholds.
+- `tools/ci/` — Declarative Target-DAG CI compiler (`project.toml` + `.github/ci.toml` -> static
+  per-OS `.github/workflows/ci.yaml` with `setup-repo-lint` / `REPO_LINT_BIN` binary handoff), PR
+  reverse-dependency change detector, terminal gate evaluator, `.venv`-safe cross-OS cleanup helper
+  (`clean.py`), `CWD`-safe Git subprocess boundary (`git_cli.py`), declarative JSON/TOML boundary
+  decoders (`decoders.py`), multi-OS release planner/packager (`release.py`), and co-located
   `pytest`/`Hypothesis` `*_test.py` suites.
 - `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`,
   `rust-and-os.txt`, `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
@@ -161,18 +165,18 @@ launch:
 - `tools/py_repo_lint/` — Isolated Stratum `S0` Python 3.15 `ast` outline, stratum-isolation,
   suppression, and co-located test verifier (`check.py`) plus `review-loop` Stage-0 Python signature
   and constant digest extractor (`digest.py`).
-- `tools/repo_lint/` — Isolated Stratum `S0` Rust static verifier (`repo_lint.toml` +
-  `repo_lint_baseline.json`) enforcing strata isolation, acyclic Rust `mod` graphs, Stepdown
-  outlines, comment/test/suppression hygiene, PR anti-ratchet thresholds, symbol tables, DTO
-  contracts, `review-loop` AST digests, and evolutionary repository metrics.
+- `tools/repo_lint/` — Isolated Stratum `S0` Rust static verifier (`project.toml` +
+  `repo_lint.toml` + `repo_lint_baseline.json`) enforcing strata isolation, acyclic Rust `mod`
+  graphs, Stepdown outlines, comment/test/suppression hygiene, PR anti-ratchet thresholds, symbol
+  tables, DTO contracts, `review-loop` AST digests, and evolutionary repository metrics.
 - [`docs/plans/roadmap.md`](docs/plans/roadmap.md) — Sequenced 10-phase engineering and product
   roadmap across workspace crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming,
   `Oklab`/3D shading, BLA deep-zoom perturbation, Forward-Mode AD formula compilation, and
   co-located WebGPU acceleration.
 - [`docs/plans/style_roadmap.md`](docs/plans/style_roadmap.md) — Practical 5-guide style corpus
   (`docs/style/`), domain mathematical and concurrency proofs (`docs/proofs/`), isolated Stratum
-  `S0` static verifiers (`tools/repo_lint/` + `tools/py_repo_lint/` + `repo_lint.toml`), polyglot
-  toolchain (`mise.toml` + `mise.lock` + `justfile` + `uv.lock`), and active milestone overhaul
-  plan.
+  `S0` static verifiers (`tools/repo_lint/` + `tools/py_repo_lint/` + `project.toml` +
+  `repo_lint.toml`), polyglot toolchain (`mise.toml` + `mise.lock` + `justfile` + `uv.lock`), and
+  active milestone overhaul plan.
 - [`docs/plans/backlog.md`](docs/plans/backlog.md) — Unscheduled feature ideas, UX explorations, and
   agentic workflow concepts parked outside the active milestone sequence.

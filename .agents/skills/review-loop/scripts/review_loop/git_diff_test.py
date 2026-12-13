@@ -119,7 +119,7 @@ def test_resolve_base_rejects_flag_injection_degenerate_ranges_and_unknown_revs(
       resolve_base(repo, invalid)
 
 
-def test_resolve_repo_lint_binary_handoff_fail_fast_warm_reuse_and_auto_build(
+def test_resolve_repo_lint_binary_handoff_and_relative_override(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -128,10 +128,40 @@ def test_resolve_repo_lint_binary_handoff_fail_fast_warm_reuse_and_auto_build(
   monkeypatch.setenv("REPO_LINT_BIN", str(prebuilt))
   assert resolve_repo_lint_binary(tmp_path) == prebuilt
 
+  host_root = tmp_path / "host_checkout"
+  rel_bin_subpath = Path("tools") / "repo_lint" / "target" / "debug" / "repo_lint_stub"
+  host_bin = host_root / rel_bin_subpath
+  host_bin.parent.mkdir(parents=True, exist_ok=True)
+  host_bin.write_bytes(b"ci-prebuilt")
+  isolated_repo = tmp_path / "isolated_target_repo"
+  isolated_repo.mkdir()
+  monkeypatch.setattr(git_diff, "DEFAULT_REPO_ROOT", host_root)
+  monkeypatch.setenv("REPO_LINT_BIN", rel_bin_subpath.as_posix())
+  assert resolve_repo_lint_binary(isolated_repo) == host_bin
+
+  digest_calls: list[list[str]] = []
+
+  def fake_digest(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    digest_calls.append(cmd)
+    return subprocess.CompletedProcess(cmd, 0, '{"ok":true}', "")
+
+  monkeypatch.setattr(git_diff.subprocess, "run", fake_digest)
+  assert git_diff.run_repo_lint_digest("{}", repo_root=isolated_repo) == '{"ok":true}'
+  assert digest_calls == [[str(host_bin), "--root", str(isolated_repo), "digest"]]
+
+  monkeypatch.setenv("REPO_LINT_BIN", "tools/repo_lint/target/debug/missing_stub")
+  with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
+    resolve_repo_lint_binary(isolated_repo)
+
   monkeypatch.setenv("REPO_LINT_BIN", str(tmp_path / "missing-repo-lint"))
   with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
     resolve_repo_lint_binary(tmp_path)
 
+
+def test_resolve_repo_lint_binary_warm_reuse_and_auto_build(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
   monkeypatch.delenv("REPO_LINT_BIN", raising=False)
   monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
   lint_dir = tmp_path / "tools" / "repo_lint"
@@ -142,10 +172,10 @@ def test_resolve_repo_lint_binary_handoff_fail_fast_warm_reuse_and_auto_build(
 
   exe_name = "repo_lint.exe" if os.name == "nt" else "repo_lint"
   compiled = lint_dir / "target" / "debug" / exe_name
-  cargo_calls: list[list[str]] = []
+  cargo_calls: list[tuple[list[str], object]] = []
 
-  def fake_build(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-    cargo_calls.append(cmd)
+  def fake_build(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    cargo_calls.append((cmd, kwargs.get("cwd")))
     compiled.parent.mkdir(parents=True, exist_ok=True)
     compiled.write_bytes(b"built")
     now_ns = max(src_file.stat().st_mtime_ns, (lint_dir / "Cargo.toml").stat().st_mtime_ns) + 1_000
@@ -157,7 +187,8 @@ def test_resolve_repo_lint_binary_handoff_fail_fast_warm_reuse_and_auto_build(
 
   assert resolve_repo_lint_binary(tmp_path) == compiled
   assert len(cargo_calls) == 1
-  assert cargo_calls[0][:4] == ["/usr/bin/cargo", "build", "--quiet", "--locked"]
+  assert cargo_calls[0][0][:4] == ["/usr/bin/cargo", "build", "--quiet", "--locked"]
+  assert cargo_calls[0][1] == tmp_path
 
   assert resolve_repo_lint_binary(tmp_path) == compiled
   assert len(cargo_calls) == 1

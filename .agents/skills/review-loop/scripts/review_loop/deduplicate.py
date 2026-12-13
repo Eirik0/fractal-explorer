@@ -93,6 +93,56 @@ STOP_WORDS = frozenset(
 )
 
 
+def aggregate_findings(
+  lenses: Sequence[LensSpec],
+  results: Sequence[Mapping[str, object]],
+  repo_root: Path = DEFAULT_REPO_ROOT,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+  """Cluster and fuse duplicate findings across isolated reviewer lenses."""
+  root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
+  clusters: list[list[_IndexedFinding]] = []
+
+  for lens_idx, (lens_spec, res) in enumerate(zip(lenses, results, strict=True)):
+    raw_findings = res.get("findings")
+    if not isinstance(raw_findings, list):
+      continue
+    for raw_item in cast("list[object]", raw_findings):
+      if not isinstance(raw_item, Mapping):
+        continue
+      indexed = _index_finding(
+        lens_idx,
+        lens_spec.role_title,
+        cast("Mapping[str, object]", raw_item),
+        root_prefix,
+      )
+      matched_cluster = next(
+        (c for c in clusters if any(_are_duplicates(member, indexed) for member in c)), None
+      )
+      if matched_cluster is None:
+        clusters.append([indexed])
+      else:
+        matched_cluster.append(indexed)
+
+  auto_fix: list[dict[str, object]] = []
+  needs_decision: list[dict[str, object]] = []
+  for cluster in clusters:
+    fused = _fuse_cluster(cluster)
+    if fused.get("disposition") == "needs_decision":
+      needs_decision.append(fused)
+    else:
+      auto_fix.append(fused)
+
+  auto_fix.sort(key=_finding_sort_key)
+  needs_decision.sort(key=_finding_sort_key)
+  return auto_fix, needs_decision
+
+
+def normalize_repo_path(raw_file: str, repo_root: Path = DEFAULT_REPO_ROOT) -> str:
+  """Normalize a file path (with optional :line[:col] suffix) to a repo-relative POSIX path."""
+  root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
+  return _normalize_file_key(raw_file, root_prefix)
+
+
 @dataclasses.dataclass(frozen=True)
 class _IndexedFinding:
   lens_index: int
@@ -104,55 +154,6 @@ class _IndexedFinding:
   norm_title: str
   defect_tokens: frozenset[str]
   raw: Mapping[str, object]
-
-
-def normalize_repo_path(raw_file: str, repo_root: Path = DEFAULT_REPO_ROOT) -> str:
-  """Normalize a file path (with optional :line[:col] suffix) to a repo-relative POSIX path."""
-  root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
-  return _normalize_file_key(raw_file, root_prefix)
-
-
-def _strip_line_col_suffix(value: str) -> str:
-  result = value
-  for _ in range(MAX_TRAILING_LOC_SEGMENTS):
-    head, sep, tail = result.rpartition(":")
-    if sep and head and tail.isascii() and tail.isdigit():
-      result = head
-    else:
-      break
-  return result
-
-
-def _normalize_file_key(raw_file: str, root_prefix: str) -> str:
-  cleaned = _strip_line_col_suffix(raw_file.strip().replace("\\", "/"))
-  if cleaned.lower().startswith(root_prefix.lower()):
-    cleaned = cleaned[len(root_prefix) :]
-  return cleaned.removeprefix("./").lstrip("/")
-
-
-def _emit_token(buf: list[str], tokens: set[str]) -> None:
-  if len(buf) >= MIN_TOKEN_LENGTH:
-    word = "".join(buf)
-    if word not in STOP_WORDS:
-      tokens.add(word)
-  buf.clear()
-
-
-def _tokenize(text: str) -> frozenset[str]:
-  tokens: set[str] = set()
-  buf: list[str] = []
-  prev = ""
-  for ch in text:
-    if not (ch.isascii() and ch.isalnum()):
-      _emit_token(buf, tokens)
-      prev = ""
-      continue
-    if prev and (prev.islower() or prev.isdigit()) and ch.isupper():
-      _emit_token(buf, tokens)
-    buf.append(ch.lower())
-    prev = ch
-  _emit_token(buf, tokens)
-  return frozenset(tokens)
 
 
 def _index_finding(
@@ -189,6 +190,49 @@ def _index_finding(
   )
 
 
+def _normalize_file_key(raw_file: str, root_prefix: str) -> str:
+  cleaned = _strip_line_col_suffix(raw_file.strip().replace("\\", "/"))
+  if cleaned.lower().startswith(root_prefix.lower()):
+    cleaned = cleaned[len(root_prefix) :]
+  return cleaned.removeprefix("./").lstrip("/")
+
+
+def _strip_line_col_suffix(value: str) -> str:
+  result = value
+  for _ in range(MAX_TRAILING_LOC_SEGMENTS):
+    head, sep, tail = result.rpartition(":")
+    if sep and head and tail.isascii() and tail.isdigit():
+      result = head
+    else:
+      break
+  return result
+
+
+def _tokenize(text: str) -> frozenset[str]:
+  tokens: set[str] = set()
+  buf: list[str] = []
+  prev = ""
+  for ch in text:
+    if not (ch.isascii() and ch.isalnum()):
+      _emit_token(buf, tokens)
+      prev = ""
+      continue
+    if prev and (prev.islower() or prev.isdigit()) and ch.isupper():
+      _emit_token(buf, tokens)
+    buf.append(ch.lower())
+    prev = ch
+  _emit_token(buf, tokens)
+  return frozenset(tokens)
+
+
+def _emit_token(buf: list[str], tokens: set[str]) -> None:
+  if len(buf) >= MIN_TOKEN_LENGTH:
+    word = "".join(buf)
+    if word not in STOP_WORDS:
+      tokens.add(word)
+  buf.clear()
+
+
 def _are_duplicates(left: _IndexedFinding, right: _IndexedFinding) -> bool:
   if left.file_key != right.file_key:
     return False
@@ -201,13 +245,6 @@ def _are_duplicates(left: _IndexedFinding, right: _IndexedFinding) -> bool:
   same_symbol = bool(left.norm_symbol) and left.norm_symbol == right.norm_symbol
 
   return (spans_close or same_symbol) and bool(left.defect_tokens & right.defect_tokens)
-
-
-def _representative_priority(item: _IndexedFinding) -> tuple[int, int, int, int]:
-  is_decision = 1 if item.raw.get("disposition") == "needs_decision" else 0
-  sev_score = -SEVERITY_RANK.get(str(item.raw.get("severity", "low")), 3)
-  detail_len = len(str(item.raw.get("reachability", ""))) + len(str(item.raw.get("why", "")))
-  return (is_decision, sev_score, detail_len, -item.lens_index)
 
 
 def _fuse_cluster(cluster: list[_IndexedFinding]) -> dict[str, object]:
@@ -255,6 +292,13 @@ def _fuse_cluster(cluster: list[_IndexedFinding]) -> dict[str, object]:
   return fused
 
 
+def _representative_priority(item: _IndexedFinding) -> tuple[int, int, int, int]:
+  is_decision = 1 if item.raw.get("disposition") == "needs_decision" else 0
+  sev_score = -SEVERITY_RANK.get(str(item.raw.get("severity", "low")), 3)
+  detail_len = len(str(item.raw.get("reachability", ""))) + len(str(item.raw.get("why", "")))
+  return (is_decision, sev_score, detail_len, -item.lens_index)
+
+
 def _finding_sort_key(entry: Mapping[str, object]) -> tuple[int, str, int, str]:
   return (
     SEVERITY_RANK.get(str(entry.get("severity", "low")), 3),
@@ -262,47 +306,3 @@ def _finding_sort_key(entry: Mapping[str, object]) -> tuple[int, str, int, str]:
     int(cast("int", entry.get("line_start", 1))),
     str(entry.get("title", "")),
   )
-
-
-def aggregate_findings(
-  lenses: Sequence[LensSpec],
-  results: Sequence[Mapping[str, object]],
-  repo_root: Path = DEFAULT_REPO_ROOT,
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-  """Cluster and fuse duplicate findings across isolated reviewer lenses."""
-  root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
-  clusters: list[list[_IndexedFinding]] = []
-
-  for lens_idx, (lens_spec, res) in enumerate(zip(lenses, results, strict=True)):
-    raw_findings = res.get("findings")
-    if not isinstance(raw_findings, list):
-      continue
-    for raw_item in cast("list[object]", raw_findings):
-      if not isinstance(raw_item, Mapping):
-        continue
-      indexed = _index_finding(
-        lens_idx,
-        lens_spec.role_title,
-        cast("Mapping[str, object]", raw_item),
-        root_prefix,
-      )
-      matched_cluster = next(
-        (c for c in clusters if any(_are_duplicates(member, indexed) for member in c)), None
-      )
-      if matched_cluster is None:
-        clusters.append([indexed])
-      else:
-        matched_cluster.append(indexed)
-
-  auto_fix: list[dict[str, object]] = []
-  needs_decision: list[dict[str, object]] = []
-  for cluster in clusters:
-    fused = _fuse_cluster(cluster)
-    if fused.get("disposition") == "needs_decision":
-      needs_decision.append(fused)
-    else:
-      auto_fix.append(fused)
-
-  auto_fix.sort(key=_finding_sort_key)
-  needs_decision.sort(key=_finding_sort_key)
-  return auto_fix, needs_decision

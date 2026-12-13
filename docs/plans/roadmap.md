@@ -115,7 +115,7 @@ unidirectional UI state, and two-tier verification.
     closure-owned `mount*Settings` state with a single idempotent **`AppStateSnapshot` +
     `sync(state)`** store ready for Undo/Redo, Reconnect, Presets, and `#...` share links.
 - [ ] **Composite UI `review-loop` path-routing & skill sync (`.agents/`):**
-  - Update `review_loop/rubric.py` (`SPECIALIST_RULES` and `rubric_test.py`) for
+  - Update `project.toml` (`[[review.specialists]]` and `rubric_test.py`) for
     `core-{protocol,dom,worker}` + `{server,web}` so `systems-concurrency-math` and
     `ui-layout-css-a11y` cover every split UI package, and sync `ui-architecture-and-ux/SKILL.md`
     (`AppStateSnapshot` + `core-{protocol,dom,worker}`).
@@ -167,10 +167,10 @@ bitmasks and client frame-ack back-pressure.
     automated unstripped release-symbol checks (`CARGO_PROFILE_RELEASE_STRIP=none`) across baseline
     non-FMA `x86_64` and unstripped `wasm32-unknown-unknown` `.wasm` function symbols to confirm
     zero software `libm::fma` linkage.
-  - Update `wire-protocol-and-fractals/SKILL.md` and `checklist.md` so every new fractal or setting
-    wires across **both** `fractal_server` (dirty-tile/frame-ack WS) and `fractal_wasm`
-    (shared-memory command ring, `__stack_pointer` / `__wasm_init_tls` init order, zero
-    `worker.terminate()`, `StepOutcome::Yield`, and `256 MiB` memory governing).
+  - Update `wire-protocol-and-fractals/SKILL.md` and `.agents/review_overlay.md` so every new
+    fractal or setting wires across **both** `fractal_server` (dirty-tile/frame-ack WS) and
+    `fractal_wasm` (shared-memory command ring, `__stack_pointer` / `__wasm_init_tls` init order,
+    zero `worker.terminate()`, `StepOutcome::Yield`, and `256 MiB` memory governing).
 
 ---
 
@@ -261,8 +261,8 @@ midpoints, and 1-LSB LUT drift.
     `settings/color.ts`), and average sub-samples via half-bit rounded 12-bit (`4 KB` L1-resident)
     round-trip-exact `sRGB <-> linear` LUTs
     (`forall s: lin12_to_srgb8[srgb8_to_lin12[s]] == s`)—syncing `ui-architecture-and-ux/SKILL.md`
-    and `checklist.md` with `#viewport-stage`, top HUD / bottom status chrome, the 5-tab `Shading`
-    layout, and Worker-local `1x` re-shading.
+    and `.agents/review_overlay.md` with `#viewport-stage`, top HUD / bottom status chrome, the
+    5-tab `Shading` layout, and Worker-local `1x` re-shading.
 
 ---
 
@@ -370,8 +370,9 @@ checkpoint orbit windows.
     per-pixel delta `CycleDetector` false positives, and verify with pre-periodic and sub-`10^-308`
     close-approach `BigFloat` oracles in `just check` (sparse probes) and `just check-deep`
     (`128x128` grids)—capturing deep-zoom/BLA/rebasing invariants in a dedicated progressive
-    `.agents/skills/deep-zoom-perturbation/SKILL.md` skill and `checklist.md` so `AGENTS.md` stays
-    `< 15,000` bytes.
+    `.agents/skills/deep-zoom-perturbation/SKILL.md` skill (registered under
+    `[project].portable_exempt_paths` in `project.toml`) and `.agents/review_overlay.md` so
+    `AGENTS.md` stays `< 15,000` bytes.
 
 ---
 
@@ -404,8 +405,8 @@ Phase 10), paired with a wide Formula Drawer.
     (sharing identical binary-power lowering and hardware-FMA gating between `eval_ast` and
     `BytecodeVM` for `0-ULP` scalar parity, with `4,096`-step interrupt polling and narrow
     `#[expect(clippy::cognitive_complexity)]` strictly on the hot dispatch loop)—documenting parser,
-    AD, soundness, and VM parity rules in `.agents/skills/formula-and-gpu/SKILL.md` and
-    `checklist.md`.
+    AD, soundness, and VM parity rules in `.agents/skills/formula-and-gpu/SKILL.md` (registered
+    under `[project].portable_exempt_paths` in `project.toml`) and `.agents/review_overlay.md`.
 
 ---
 
@@ -443,6 +444,6 @@ re-shading, and `fractal_formula` SSA DAGs via browser WebGPU without WebSocket 
     inside `fractal_gpu` (`just check-deep`, zero extra crates in the default `Cargo.lock`) via
     `naga`'s front-end parser and validator (no GPU required, plus recommending the WebGPU shader
     language-server extension in `.vscode/extensions.json`) and extending
-    `.agents/skills/formula-and-gpu/SKILL.md`, `review_loop/rubric.py` (`fractal_gpu/` and shader
-    routing), and `checklist.md` with `< 128 MiB` slicing, TDR pacing, and `df64` barrier
-    invariants.
+    `.agents/skills/formula-and-gpu/SKILL.md`, `project.toml` (`[[review.specialists]]`
+    `fractal_gpu/` and shader routing), and `.agents/review_overlay.md` with `< 128 MiB` slicing,
+    TDR pacing, and `df64` barrier invariants.

@@ -1,4 +1,4 @@
-"""Tests for dynamic path-routed lens selection, scoped neighborhoods, and prompt construction."""
+"""Tests for dynamic path-routed lens selection, overlays, neighborhoods, and prompts."""
 
 from pathlib import Path
 
@@ -23,31 +23,65 @@ TRACKED_SAMPLE = [
   ".cspell.json",
   ".github/ci.toml",
   ".github/workflows/ci.yaml",
+  ".agents/review_overlay.md",
   ".agents/skills/review-loop/SKILL.md",
   CHECKLIST_REL_PATH,
-  "crates/fractal_core/src/cartesian_space.rs",
-  "crates/fractal_engine/src/render.rs",
-  "crates/fractal_engine/src/render/frame.rs",
-  "crates/fractal_server/src/render.rs",
-  "crates/fractal_server/src/render/renderer.rs",
-  "fractal-explorer-ui/index.html",
-  "fractal-explorer-ui/package.json",
-  "fractal-explorer-ui/tsconfig.json",
-  "fractal-explorer-ui/src/api.ts",
-  "fractal-explorer-ui/src/main.ts",
-  "fractal-explorer-ui/src/viewport.ts",
-  "fractal-explorer-ui/src/settings/controller.ts",
-  "fractal-explorer-ui/src/settings/render.settings.ts",
-  "fractal-explorer-ui/src/worker/client.worker.ts",
+  "crates/app_core/src/cartesian_space.rs",
+  "crates/app_engine/src/render.rs",
+  "crates/app_engine/src/render/frame.rs",
+  "crates/app_server/src/render.rs",
+  "crates/app_server/src/render/renderer.rs",
+  "web-ui/index.html",
+  "web-ui/package.json",
+  "web-ui/tsconfig.json",
+  "web-ui/src/api.ts",
+  "web-ui/src/main.ts",
+  "web-ui/src/viewport.ts",
+  "web-ui/src/settings/controller.ts",
+  "web-ui/src/settings/render.settings.ts",
+  "web-ui/src/worker/client.worker.ts",
   "tools/ci/generator.py",
   "tools/launcher/dev.py",
   "tools/linters/oxlint/index.ts",
 ]
 
 
-def test_dynamic_routing_activates_only_matching_domain_specialists() -> None:
+def _write_demo_project_config(repo_root: Path) -> None:
+  (repo_root / ".agents").mkdir(parents=True, exist_ok=True)
+  (repo_root / ".agents" / "review_overlay.md").write_text(
+    "# Demo Overlay\n\n## systems-concurrency-math\n\n- Audit lock-free ring buffer parity.\n",
+    encoding="utf-8",
+  )
+  (repo_root / "project.toml").write_text(
+    '[project]\nname = "demo-app"\n\n'
+    "[review]\n"
+    'overlay_path = ".agents/review_overlay.md"\n\n'
+    '[[review.specialists]]\nid = "systems-concurrency-math"\n'
+    "patterns = [\n"
+    '  "crates/*/src/**",\n'
+    '  "docs/proofs/**",\n'
+    '  "web-ui/src/**/api.ts",\n'
+    '  "web-ui/src/**/viewport.ts",\n'
+    '  "web-ui/src/worker/**",\n'
+    '  "tools/launcher/**",\n'
+    "]\n\n"
+    '[[review.specialists]]\nid = "ui-layout-css-a11y"\n'
+    'exclude_patterns = ["web-ui/src/worker/**"]\n'
+    "patterns = [\n"
+    '  "docs/style/04_typescript_html_css.md",\n'
+    '  "web-ui/**/*.html",\n'
+    '  "web-ui/**/vite.config.ts",\n'
+    '  "web-ui/src/**",\n'
+    "]\n",
+    encoding="utf-8",
+  )
+
+
+def test_dynamic_routing_activates_only_matching_domain_specialists(tmp_path: Path) -> None:
+  _write_demo_project_config(tmp_path)
   assert select_active_lens_ids(
-    ["fractal-explorer-ui/src/style.css", ".cspell.json", "README.md"]
+    ["web-ui/src/style.css", ".cspell.json", "README.md"],
+    repo_root=tmp_path,
   ) == [
     "simplification-architecture",
     "idioms-tests-docs",
@@ -59,85 +93,108 @@ def test_dynamic_routing_activates_only_matching_domain_specialists() -> None:
       "tools/ci/generator.py",
       "justfile",
       "pyproject.toml",
-      "fractal-explorer-ui/tsconfig.json",
-    ]
+      "web-ui/tsconfig.json",
+    ],
+    repo_root=tmp_path,
   ) == ["simplification-architecture", "idioms-tests-docs", "ci-build-tooling"]
-  assert select_active_lens_ids(["crates\\fractal_core\\src\\cartesian_space.rs"]) == [
-    "simplification-architecture",
-    "idioms-tests-docs",
-    "systems-concurrency-math",
-  ]
-  assert select_active_lens_ids(["fractal-explorer-ui/src/worker/client.worker.ts"]) == [
-    "simplification-architecture",
-    "idioms-tests-docs",
-    "systems-concurrency-math",
-  ]
-  assert select_active_lens_ids(["tools/launcher/dev.py"]) == [
+  assert select_active_lens_ids(
+    ["crates\\app_core\\src\\cartesian_space.rs"],
+    repo_root=tmp_path,
+  ) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "systems-concurrency-math",
   ]
   assert select_active_lens_ids(
-    ["tools/linters/oxlint/index.ts", ".agents/skills/review-loop/SKILL.md"]
+    ["web-ui/src/worker/client.worker.ts"],
+    repo_root=tmp_path,
+  ) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "systems-concurrency-math",
+  ]
+  assert select_active_lens_ids(["tools/launcher/dev.py"], repo_root=tmp_path) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "systems-concurrency-math",
+  ]
+  assert select_active_lens_ids(
+    ["tools/linters/oxlint/index.ts", ".agents/skills/review-loop/SKILL.md"],
+    repo_root=tmp_path,
   ) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "linters-agentic-meta",
   ]
   assert select_active_lens_ids(
-    [
-      "crates/fractal_engine/src/render/frame.rs",
-      "fractal-explorer-ui/src/settings/overlay.settings.ts",
-    ]
+    ["crates/app_engine/src/render/frame.rs", "web-ui/src/settings/overlay.settings.ts"],
+    repo_root=tmp_path,
   ) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "systems-concurrency-math",
     "ui-layout-css-a11y",
   ]
-  assert select_active_lens_ids(["fractal-explorer-ui/src/viewport.ts"]) == [
+  assert select_active_lens_ids(["web-ui/src/viewport.ts"], repo_root=tmp_path) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "systems-concurrency-math",
     "ui-layout-css-a11y",
   ]
-  assert select_active_lens_ids(["fractal-explorer-ui/src/api.ts"]) == [
+  assert select_active_lens_ids(["web-ui/src/api.ts"], repo_root=tmp_path) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "systems-concurrency-math",
     "ui-layout-css-a11y",
   ]
-  assert select_active_lens_ids(["docs/proofs/math_01_ieee754_and_kernels.md"]) == [
+  assert select_active_lens_ids(
+    ["docs/proofs/math_01_ieee754_and_kernels.md"],
+    repo_root=tmp_path,
+  ) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "systems-concurrency-math",
   ]
-  assert select_active_lens_ids(["docs/style/01_architecture_and_strata.md"]) == [
+  assert select_active_lens_ids(
+    ["docs/style/01_architecture_and_strata.md"],
+    repo_root=tmp_path,
+  ) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "linters-agentic-meta",
   ]
-  assert select_active_lens_ids(["docs/style/04_typescript_html_css.md"]) == [
+  assert select_active_lens_ids(
+    ["docs/style/04_typescript_html_css.md"],
+    repo_root=tmp_path,
+  ) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "ui-layout-css-a11y",
     "linters-agentic-meta",
   ]
-  assert select_active_lens_ids(["tools/repo_lint/src/main.rs", "repo_lint.toml"]) == [
+  assert select_active_lens_ids(
+    ["tools/repo_lint/src/main.rs", "project.toml", "repo_lint.toml"],
+    repo_root=tmp_path,
+  ) == [
     "simplification-architecture",
     "idioms-tests-docs",
     "ci-build-tooling",
     "linters-agentic-meta",
   ]
-  assert select_active_lens_ids(["README.md", ".cspell.json"]) == [
+  assert select_active_lens_ids(["README.md", ".cspell.json"], repo_root=tmp_path) == [
     "simplification-architecture",
     "idioms-tests-docs",
   ]
 
 
-def test_live_checklist_slicing_and_scoped_neighborhood() -> None:
+def test_live_checklist_slicing_overlay_merge_and_scoped_neighborhood(tmp_path: Path) -> None:
+  live_all = load_lens_specs(["justfile", "docs/proofs/math_01_ieee754_and_kernels.md"])
+  assert any("Project-Specific Domain Checks" in spec.rubric_markdown for spec in live_all)
+
+  _write_demo_project_config(tmp_path)
   specs_list = load_lens_specs(
-    ["crates/fractal_engine/src/render/frame.rs", "fractal-explorer-ui/src/style.css"]
+    ["crates/app_engine/src/render/frame.rs", "web-ui/src/style.css"],
+    repo_root=tmp_path,
   )
   assert [spec.lens_id for spec in specs_list] == [
     "simplification-architecture",
@@ -153,12 +210,9 @@ def test_live_checklist_slicing_and_scoped_neighborhood() -> None:
         assert f"## Lens [{other_id}]" not in spec.rubric_markdown
 
   bundle = DiffBundle(
-    changed_files=["fractal-explorer-ui/src/api.ts", "crates/fractal_server/src/render.rs"],
-    file_labels=["fractal-explorer-ui/src/api.ts", "crates/fractal_server/src/render.rs"],
-    inline_diff=(
-      "diff --git a/fractal-explorer-ui/src/api.ts b/fractal-explorer-ui/src/api.ts\n"
-      "+export type X = 1;"
-    ),
+    changed_files=["web-ui/src/api.ts", "crates/app_server/src/render.rs"],
+    file_labels=["web-ui/src/api.ts", "crates/app_server/src/render.rs"],
+    inline_diff="diff --git a/web-ui/src/api.ts b/web-ui/src/api.ts\n+export type X = 1;",
     omitted_files=[],
   )
   context = ReviewContext(
@@ -168,35 +222,41 @@ def test_live_checklist_slicing_and_scoped_neighborhood() -> None:
     prior_fixes="",
     approved_decisions="- Keep explicit api.ts boundary types.",
   )
-  specs = {spec.lens_id: spec for spec in load_lens_specs(bundle.changed_files)}
+  specs = {spec.lens_id: spec for spec in load_lens_specs(bundle.changed_files, repo_root=tmp_path)}
 
-  ui_prompt = build_prompt(specs["ui-layout-css-a11y"], context)
+  ui_prompt = build_prompt(specs["ui-layout-css-a11y"], context, repo_root=tmp_path)
+  assert "reviewer for `demo-app`." in ui_prompt
   assert "## User Goal (Product / UX Intent Only)" in ui_prompt
   assert "- Keep explicit api.ts boundary types." in ui_prompt
   assert f"NEVER call `read_file` on `{CHECKLIST_REL_PATH}`" in ui_prompt
-  assert "- fractal-explorer-ui/src/settings/controller.ts" in ui_prompt
-  assert "- fractal-explorer-ui/src/main.ts" in ui_prompt
-  assert (
-    "- fractal-explorer-ui/src/api.ts\n" not in ui_prompt.split("## Scoped Neighborhood Files")[1]
-  )
+  assert ".agents/review_overlay.md" not in ui_prompt.split("## Scoped Neighborhood Files")[1]
+  assert "- web-ui/src/settings/controller.ts" in ui_prompt
+  assert "- web-ui/src/main.ts" in ui_prompt
+  assert "- web-ui/src/api.ts\n" not in ui_prompt.split("## Scoped Neighborhood Files")[1]
   assert "generator.py" not in ui_prompt
   assert "client.worker.ts" not in ui_prompt
 
-  sys_prompt = build_prompt(specs["systems-concurrency-math"], context)
-  assert "- crates/fractal_server/src/render/renderer.rs" in sys_prompt
-  assert "- fractal-explorer-ui/src/viewport.ts" in sys_prompt
-  assert "- fractal-explorer-ui/src/worker/client.worker.ts" in sys_prompt
+  sys_prompt = build_prompt(specs["systems-concurrency-math"], context, repo_root=tmp_path)
+  assert "Audit lock-free ring buffer parity." in sys_prompt
+  assert "- crates/app_server/src/render/renderer.rs" in sys_prompt
+  assert "- web-ui/src/viewport.ts" in sys_prompt
+  assert "- web-ui/src/worker/client.worker.ts" in sys_prompt
   assert "controller.ts" not in sys_prompt
 
-  docs_prompt = build_prompt(specs["idioms-tests-docs"], context)
+  docs_prompt = build_prompt(specs["idioms-tests-docs"], context, repo_root=tmp_path)
   assert "- README.md" in docs_prompt
 
 
-def test_malformed_checklist_and_fence_expansion(tmp_path: Path) -> None:
+def test_malformed_checklist_overlay_and_fence_expansion(tmp_path: Path) -> None:
   bad = tmp_path / "checklist.md"
   bad.write_text("# Rubric\n\n## Lens [unknown-lens] — Bad\n1. Nope\n", encoding="utf-8")
   with pytest.raises(ValueError):
-    load_lens_specs(["justfile"], checklist_path=bad)
+    load_lens_specs(["justfile"], checklist_path=bad, repo_root=tmp_path)
+
+  bad_overlay = tmp_path / "bad_overlay.md"
+  bad_overlay.write_text("## invalid-lens-id\n- Bad\n", encoding="utf-8")
+  with pytest.raises(ValueError, match="Unknown lens section"):
+    load_lens_specs(["justfile"], repo_root=tmp_path, overlay_path=bad_overlay)
 
   fenced = wrap_code_fence("code with ```` four backticks", "markdown")
   assert fenced.startswith("`````markdown\n")

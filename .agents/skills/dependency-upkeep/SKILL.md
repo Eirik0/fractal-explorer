@@ -26,12 +26,13 @@ on-demand upkeep sweeps governed by strict supply-chain cooldowns and stratum se
   1. **Stratum `S0` Tooling & Verifier PRs:** `mise.toml` + `mise.lock`, `rust-toolchain.toml`,
      `RUST_NIGHTLY_TOOLCHAIN`, `.github/ci.toml` / `.github/workflows/*.yaml` Action SHAs,
      `pyproject.toml` + `uv.lock`, `tools/repo_lint/Cargo.toml` + `tools/repo_lint/Cargo.lock`, and
-     dev-only root `package.json` + `package-lock.json` (keeping `fractal-explorer-ui/package.json`
-     at `0` dependencies).
+     dev-only root `package.json` + `package-lock.json` (keeping every `zero_dep_npm_packages`
+     frontend `package.json` in `project.toml` at `0` dependencies).
   2. **Stratum `S1` Shipping Runtime PRs:** Root `Cargo.toml` (`[workspace.dependencies]`) + root
-     `Cargo.lock`, keeping `fractal_core` at `0` dependencies, `fractal_engine` free of I/O,
-     `serde`, and `tokio`, `fractal_state` free of `tokio`/`axum`, and `fractal-explorer-ui` at `0`
-     runtime `"dependencies"`.
+     `Cargo.lock`, preserving the per-crate dependency allowlists declared under
+     `[topology.s1_crate_allowed_deps]` and `[topology].zero_dep_npm_packages` in `project.toml`
+     (zero dependencies on pure foundation crates, zero I/O/`serde`/`tokio` on pure compute crates,
+     zero `tokio`/`axum` on pure DTO crates, and zero runtime npm `"dependencies"` on UI packages).
 
 ## 2. Exact `X.Y.Z` 4-Way Toolchain Synchronization
 
