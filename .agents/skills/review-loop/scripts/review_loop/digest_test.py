@@ -187,3 +187,24 @@ def test_committed_range_reads_target_revision_loc_instead_of_dirty_worktree(
   assert digest.review_map["architectural_notes"] == ["Keep SafeImage size authority."]
   round_tripped = DigestSnapshot.from_mapping(digest.snapshot.to_dict())
   assert round_tripped.architectural_notes == ("Keep SafeImage size authority.",)
+
+
+def test_file_fingerprints_detect_in_place_same_loc_round1_edits(tmp_path: Path) -> None:
+  repo = init_git_repo(tmp_path)
+  (repo / "lib.rs").write_text("pub const LIMIT: u32 = 1;\n", encoding="utf-8")
+  git_commit_all(repo, "init")
+  run_git_cmd(repo, "switch", "-c", "in-place-fix")
+  (repo / "lib.rs").write_text("pub const LIMIT: u32 = 4;\n", encoding="utf-8")
+  git_commit_all(repo, "r1")
+
+  pass1 = build_structural_digest(collect_changes("main...", repo_root=repo), repo_root=repo)
+  (repo / "lib.rs").write_text("pub const LIMIT: u32 = 8;\n", encoding="utf-8")
+  pass2 = build_structural_digest(
+    collect_changes("main...", repo_root=repo),
+    repo_root=repo,
+    prior_snapshot=pass1.snapshot.to_dict(),
+  )
+  assert pass1.file_deltas[0].added_lines == pass2.file_deltas[0].added_lines == 1
+  assert pass1.file_deltas[0].after_loc == pass2.file_deltas[0].after_loc == 1
+  assert pass2.pass2_changed_files == ("lib.rs",)
+  assert pass2.pass2_macro_trigger is False

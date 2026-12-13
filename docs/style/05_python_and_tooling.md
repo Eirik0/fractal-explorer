@@ -40,17 +40,19 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     hijacking on Windows and POSIX alike.
   - Scope `S603` `per-file-ignores` strictly to the 8 thin Imperative-Shell subprocess boundary
     modules (`clean.py`, `git_cli.py`, `release.py`, `processes.py`, `git_guard.py`, `open_pr.py`,
-    `git_diff.py`, and `host_bridge.py`), always passing argument lists with `shell=False` and
-    explicit `encoding="utf-8"`.
+    `git_diff.py`, and `host_bridge.py`), always passing argument lists with `shell=False`, explicit
+    `encoding="utf-8"`, bounded `timeout=` values, stripped `GIT_*` repo environment variables, and
+    `--end-of-options` before dynamic Git revision arguments.
 - **Module-Load-Aware Public-First & Call-DAG Stepdown (`tools/py_repo_lint`):**
   - Keep imports at the top, place public functions and classes (`no` leading `_`) above
     `_`-prefixed module-private helpers (except private constants, base classes, decorators, or
     default-argument helpers evaluated at module definition time, stopping walks at nested `def` /
     `lambda` bodies), order callers above same-tier callees, and keep `if __name__ == "__main__":`
     strictly last (`uv run --locked python -m tools.py_repo_lint`).
-  - Replace source, Markdown, config, and diff-parsing regexes (`re.compile`) with `S0` AST parsers
-    (`ast`, `tokenize`, `tomllib`, `just --dump`, `tools/repo_lint`, `tools/py_repo_lint`) and
-    deterministic token/prefix predicates.
+  - Ban regexes on structured grammars (source code, Markdown, TOML/JSON/YAML, `justfile`, and
+    diffs—use `S0` AST/format parsers `ast`, `tokenize`, `tomllib`, `just --dump`,
+    `tools/repo_lint`, and `tools/py_repo_lint`), permitting anchored linear-time standard-library
+    `re` patterns strictly on pre-tokenized leaf strings in `S0`/`S2`.
 
 ## 3. CLI Streams, `NO_COLOR`, Exit Codes, & `pytest` Isolation
 

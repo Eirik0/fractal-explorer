@@ -47,6 +47,7 @@ class ReviewContext:
   approved_decisions: str = ""
   omitted_summaries: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
   pass2_delta_markdown: str = ""
+  round2_focus_files: tuple[str, ...] = ()
 
 
 def load_lens_specs(
@@ -434,6 +435,14 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
     )
     return omitted_section, intent_section, "", posture
 
+  focus_suffix = ""
+  if context.round2_focus_files:
+    focus_items = "\n".join(f"- `{path}`" for path in context.round2_focus_files)
+    focus_suffix = (
+      "\n### Expanded Round 2 Focus & 1-Hop Dependents "
+      "(Inspect Untouched Callers/Contracts via `read_file`)\n"
+      f"{focus_items}\n"
+    )
   delta_suffix = f"\n{context.pass2_delta_markdown}\n" if context.pass2_delta_markdown else ""
   prior_fixes_section = (
     "\n## Round 2 Convergence & Anti-Bloat Verification (`prior_fixes`)\n"
@@ -442,6 +451,7 @@ def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, st
     'immediate callers; return `{"findings": []}` unless a genuinely reachable defect or Law 2 '
     "bloat exists.\n\n"
     f"{context.prior_fixes}\n"
+    f"{focus_suffix}"
     f"{delta_suffix}"
   )
   posture = (

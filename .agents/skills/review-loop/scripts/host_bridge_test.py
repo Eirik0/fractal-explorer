@@ -3,6 +3,7 @@
 import asyncio
 import io
 import os
+import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
@@ -23,8 +24,10 @@ def test_host_bridge_gating_short_circuits_empty_diff_and_handles_trajectory_edg
   trajectory_calls = 0
   captured_payloads: list[Mapping[str, object]] = []
 
-  async def fake_trajectory(**_kwargs: object) -> Sequence[Mapping[str, object]]:
+  async def fake_trajectory(**kwargs: object) -> Sequence[Mapping[str, object]]:
     nonlocal trajectory_calls
+    if kwargs.get("tools") == ["ask_question"]:
+      return ()
     trajectory_calls += 1
     return ({"output": '{"digest_snapshot": {}}'}, {"output": 123})
 
@@ -70,6 +73,48 @@ def test_host_bridge_gating_short_circuits_empty_diff_and_handles_trajectory_edg
   assert captured_payloads[0]["trajectory_steps"] == []
   assert captured_payloads[1]["trajectory_steps"] == []
   assert captured_payloads[2]["trajectory_steps"] == [{"output": '{"digest_snapshot": {}}'}]
+
+  async def fake_ask_trajectory(**kwargs: object) -> Sequence[Mapping[str, object]]:
+    assert kwargs.get("tools") == ["ask_question"]
+    return (
+      {
+        "args": {"questions": [{"question": "Enable allow-unwrap-in-tests?"}]},
+        "output": "Duration: 5s\nA1: (Recommended) Enable in .clippy.toml",
+      },
+      {"args": "malformed", "output": None},
+    )
+
+  stdout_ask = io.StringIO()
+  monkeypatch.setattr(sys, "stdout", stdout_ask)
+  asyncio.run(
+    host_bridge.run_review_via_uv(
+      {
+        "args": {},
+        "log": lambda *_parts: None,
+        "phase": lambda _name: None,
+        "agent": fail_agent,
+        "parallel": fail_parallel,
+        "trajectory": fake_ask_trajectory,
+      },
+      repo_root=tmp_path,
+    )
+  )
+  assert captured_payloads[-1]["ask_steps"] == [
+    {
+      "question": "Enable allow-unwrap-in-tests?",
+      "output": "Duration: 5s\nA1: (Recommended) Enable in .clippy.toml",
+    }
+  ]
+
+  monkeypatch.undo()
+  monkeypatch.setattr(host_bridge, "resolve_uv_executable", lambda: "/usr/bin/uv")
+  monkeypatch.setattr(
+    host_bridge.subprocess,
+    "run",
+    lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, "", "ValueError: Unknown git base"),
+  )
+  with pytest.raises(RuntimeError, match="Unknown git base"):
+    host_bridge._invoke_workflow_cli("prepare", {}, tmp_path)
 
 
 def test_resolve_uv_executable_skips_cwd_handles_oserror_and_quoted_windows_path(

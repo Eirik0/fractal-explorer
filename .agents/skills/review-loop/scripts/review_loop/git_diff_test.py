@@ -153,6 +153,18 @@ def test_resolve_repo_lint_binary_handoff_and_relative_override(
   with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
     resolve_repo_lint_binary(isolated_repo)
 
+  untrusted_cwd = tmp_path / "untrusted_cwd"
+  untrusted_cwd.mkdir()
+  (untrusted_cwd / "rogue_bin").write_bytes(b"rogue")
+  monkeypatch.chdir(untrusted_cwd)
+  monkeypatch.setenv("REPO_LINT_BIN", "rogue_bin")
+  with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
+    resolve_repo_lint_binary(isolated_repo)
+
+  monkeypatch.setenv("REPO_LINT_BIN", "../untrusted_cwd/rogue_bin")
+  with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
+    resolve_repo_lint_binary(isolated_repo)
+
   monkeypatch.setenv("REPO_LINT_BIN", str(tmp_path / "missing-repo-lint"))
   with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
     resolve_repo_lint_binary(tmp_path)
@@ -192,3 +204,18 @@ def test_resolve_repo_lint_binary_warm_reuse_and_auto_build(
 
   assert resolve_repo_lint_binary(tmp_path) == compiled
   assert len(cargo_calls) == 1
+
+  test_rs = lint_dir / "src" / "main_test.rs"
+  test_rs.write_text("#[test]\nfn smoke() {}\n", encoding="utf-8")
+  newer_ns = compiled.stat().st_mtime_ns + 10_000_000
+  os.utime(test_rs, ns=(newer_ns, newer_ns))
+  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert len(cargo_calls) == 1
+
+  monkeypatch.setattr(
+    git_diff.subprocess,
+    "run",
+    lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, "", "digest parse failure"),
+  )
+  with pytest.raises(RuntimeError, match="digest parse failure"):
+    git_diff.run_repo_lint_digest("{}", repo_root=tmp_path)

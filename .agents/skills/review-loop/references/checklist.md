@@ -103,13 +103,14 @@ deterministically.
    dynamic sinks, imported files) are validated once at the entry boundary using
    checked/overflow-safe arithmetic and total (non-panicking) decoders without duplicating UI
    clamping inside domain hot paths; require explicit `%SystemRoot%\System32\...` full paths for
-   Windows system-binary spawns (never falling back to unqualified executable names subject to Win32
-   `CreateProcessW` `CWD` search); verify every loop, queue, and retry has an explicit upper bound;
-   require custom `"<redacted>"` `fmt::Debug` on capability/token types and never log launch tokens;
-   and flag speculative `.is_finite()` checks after `serde_json`, hand-duplicated cross-language
-   protocol/frame magic constants where a shared source exists, or silent `return undefined` checks
-   masking internal lockstep bugs instead of failing fast with split single-condition `assert(...)`
-   (pairing producer/consumer codec assertions).
+   Windows system-binary spawns and canonicalized `CWD`-excluding `PATH` resolution with bounded
+   timeouts and `--end-of-options` on dynamic Git revisions (never falling back to unqualified
+   executable names subject to Win32 `CreateProcessW` `CWD` search); verify every loop, queue, and
+   retry has an explicit upper bound; require custom `"<redacted>"` `fmt::Debug` on capability/token
+   types and never log launch tokens; and flag speculative `.is_finite()` checks after `serde_json`,
+   hand-duplicated cross-language protocol/frame magic constants where a shared source exists, or
+   silent `return undefined` checks masking internal lockstep bugs instead of failing fast with
+   split single-condition `assert(...)` (pairing producer/consumer codec assertions).
 6. **Acyclic strata (`S0 -> S1 -> S2`), triangular DSMs, & `unsafe`/FFI isolation:** Verify zero
    dependency cycles across strata, Target-DAG nodes (`project.toml`), Cargo workspace crates,
    `tsc -b` packages, and TS modules (`import/no-cycle`) with no new intra-crate Rust `mod` cycles;
@@ -156,8 +157,8 @@ deterministically.
      prefixes (`as_*`/`to_*`/`into_*`, no `get_`), static `Send + Sync` witnesses on shared core
      types, `#[must_use]` on RAII guards (**flag** immediate-drop `let _ = guard;`!), `From`
      widening, narrow `#[expect(..., reason = "...")]` (never `#[allow]`),
-     `.expect("lowercase reason")`, `crate::`/`self::`/`super::` intra-crate import prefixes, and
-     zero `mod.rs`.
+     `.expect("lowercase reason")` in production (`allow-unwrap-in-tests = true` permits `.unwrap()`
+     in test targets), `crate::`/`self::`/`super::` intra-crate import prefixes, and zero `mod.rs`.
    - TypeScript: explicit `.ts` relative imports, pure `assert(...)` arguments, `undefined` over
      `null`, explicit `public`/`private` + `: void` / return types, word-cased `PascalCase` without
      uppercase acronyms, direct returns from exhaustive `switch` branches, clean listener teardown
@@ -169,7 +170,8 @@ deterministically.
      co-located `pytest`/`Hypothesis` `*_test.py` siblings, `NO_COLOR`/TTY detection, `0`/`1`/`2`
      CLI exit codes, `pathlib.Path` over `os.path`, deterministic stream closing/flushing, `stdout`
      data vs. `stderr` diagnostics on structured CLIs, `sys.exit` in CLI entrypoints, and zero
-     `print()` or `# noqa`.
+     `print()`, `# noqa`, or structured-grammar regexes (anchored linear-time standard-library `re`
+     allowed strictly on pre-tokenized leaf strings in `S0`/`S2`).
 3. **Cross-boundary symmetry, numeric bound parity, & domain naming precision:** Verify symmetric
    concepts share matching names and bidirectional numeric bound parity (`UI == server` limits
    across Rust DTOs, domain configs, `*api.ts`, and UI settings modules) and use exact mathematical

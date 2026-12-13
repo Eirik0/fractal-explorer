@@ -51,6 +51,11 @@ isolated, and executed across Rust, TypeScript, and Python.
   - Never mount a shared `*test_support.rs` file twice via duplicate `#[path]` attributes across
     modules; expose crate-internal test helpers through a single `#[cfg(test)] mod test_support;`
     root.
+
+  - `.clippy.toml` enables `allow-unwrap-in-tests = true` (while keeping `unwrap_used` denied across
+    all `S0` and `S1` production targets): use `.unwrap()` or `?` for routine test setup rather than
+    inventing 1-word filler `.expect("ok")` strings, reserving `.expect("...")` in tests for loops
+    or multi-step assertions where extra context clarifies failures.
 - **TypeScript (`fractal-explorer-ui/`, `tools/linters/`):**
   - Execute co-located `<stem>_test.ts` siblings natively on Node 26 (`node --test`) using
     `void describe(...)` and `void it(...)`, paired with bounded `fast-check` property suites.

@@ -214,6 +214,15 @@ class ArbitrationOutcome:
   vetoed_count: int
 
 
+@dataclasses.dataclass(frozen=True)
+class ArbiterDigestView:
+  """Serialized Stage-0 digest and Round-2 delta/focus metadata for Stage-2 arbitration."""
+
+  markdown: str
+  pass2_delta_markdown: str = ""
+  round2_focus_files: tuple[str, ...] = ()
+
+
 def resolve_review_scope(
   raw_scope: str,
   *,
@@ -242,8 +251,10 @@ def should_run_macro_critic(
   repo_root: Path = DEFAULT_REPO_ROOT,
 ) -> bool:
   """Determine whether Stage 1 should co-schedule the checklist-free Macro Critic in parallel."""
-  if prior_fixes or scope != "holistic":
+  if scope != "holistic":
     return False
+  if prior_fixes:
+    return digest.pass2_macro_trigger
   source_count = sum(1 for fd in digest.file_deltas if fd.role in {"prod", "test"})
   has_topology_mutation = any(
     fd.label.endswith(("(added)", "(deleted)", "(untracked)"))
@@ -283,6 +294,8 @@ def build_macro_prompt(
   *,
   user_goal: str,
   approved_decisions: str,
+  prior_fixes: str = "",
+  round2_focus_files: Sequence[str] = (),
 ) -> str:
   """Build the checklist-free, zero-raw-diff Stage-1 Macro Critic prompt."""
   goal_block = f"\n## User Goal (Product / UX Outcome Only)\n{user_goal}\n" if user_goal else ""
@@ -291,6 +304,9 @@ def build_macro_prompt(
     f"{approved_decisions}\n"
     if approved_decisions
     else ""
+  )
+  round2_block = _format_round2_convergence_block(
+    prior_fixes, digest.pass2_delta_markdown, round2_focus_files
   )
   return (
     f"You are the fresh-context **{MACRO_ROLE_TITLE}** reviewer for this repository.\n"
@@ -314,7 +330,8 @@ def build_macro_prompt(
     '- Return `{"challenges": []}` when the branch skeleton is clean; emit at most `4` '
     "high-leverage challenges.\n"
     f"{goal_block}"
-    f"{decisions_block}\n"
+    f"{decisions_block}"
+    f"{round2_block}\n"
     "## Five Counterfactual Evaluation Axes\n"
     "1. **Domain Authority, Directionality, & Signature Ergonomics:** Verify single state "
     "ownership (`Law 3`: keep authoritative state in one owner rather than leaking upward into "
@@ -343,10 +360,11 @@ def build_macro_prompt(
 
 def build_arbiter_prompt(
   candidates: Mapping[str, Mapping[str, object]],
-  digest: StructuralDigest | str,
+  digest: StructuralDigest | ArbiterDigestView | str,
   *,
   user_goal: str,
   approved_decisions: str,
+  prior_fixes: str = "",
 ) -> str:
   """Build the Stage-2 Chief-Architect Arbiter prompt over compact Stage-1 candidate JSON."""
   goal_block = f"\n## User Goal\n{user_goal}\n" if user_goal else ""
@@ -356,6 +374,9 @@ def build_arbiter_prompt(
     else ""
   )
   digest_markdown = digest if isinstance(digest, str) else digest.markdown
+  pass2_md = "" if isinstance(digest, str) else digest.pass2_delta_markdown
+  focus_files = digest.round2_focus_files if isinstance(digest, ArbiterDigestView) else ()
+  round2_block = _format_round2_convergence_block(prior_fixes, pass2_md, focus_files)
   candidates_json = json.dumps(list(candidates.values()), indent=2)
   return (
     f"You are the **{ARBITER_ROLE_TITLE}** for this repository.\n"
@@ -397,7 +418,8 @@ def build_arbiter_prompt(
     "3. **Synthesize `architectural_notes`:** Provide 1-3 concise bullets summarizing accepted "
     "design trade-offs or explicit roadmap deferrals for the human PR diff walkthrough.\n"
     f"{goal_block}"
-    f"{decisions_block}\n"
+    f"{decisions_block}"
+    f"{round2_block}\n"
     f"## Stage-1 Candidates ({len(candidates)})\n```json\n{candidates_json}\n```\n\n"
     f"{digest_markdown}\n\n"
     "Return your structured arbitration result via `finish`."
@@ -803,3 +825,29 @@ def _inherit_tactical_location(
   start = max(1, int(cast("int", chosen.get("line_start", 1))))
   end = max(start, int(cast("int", chosen.get("line_end", start))))
   return start, end, str(chosen.get("symbol", "")).strip()
+
+
+def _format_round2_convergence_block(
+  prior_fixes: str,
+  pass2_delta_markdown: str,
+  round2_focus_files: Sequence[str] = (),
+) -> str:
+  cleaned_fixes = prior_fixes.strip()
+  cleaned_delta = pass2_delta_markdown.strip()
+  cleaned_focus = [path.strip() for path in round2_focus_files if path.strip()]
+  if not cleaned_fixes and not cleaned_delta and not cleaned_focus:
+    return ""
+  parts = ["\n## Round 2 Convergence Context (`prior_fixes`)"]
+  if cleaned_fixes:
+    parts.append(
+      "Evaluate strictly in Round 2 convergence mode: reject nitpick churn or flip-flopping "
+      "outside Round 1's fix surface while still flagging real reachable defects, Law 2 bloat, "
+      "or structural regressions introduced by the Round 1 fixes:\n\n"
+      f"{cleaned_fixes}"
+    )
+  if cleaned_focus:
+    focus_items = "\n".join(f"- `{path}`" for path in cleaned_focus)
+    parts.append(f"### Expanded Round 2 Focus & 1-Hop Dependents\n{focus_items}")
+  if cleaned_delta:
+    parts.append(cleaned_delta)
+  return "\n\n".join(parts) + "\n"

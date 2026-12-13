@@ -1,6 +1,7 @@
 """Stage 0 structural and governance digest, deterministic review map, and snapshot diffing."""
 
 import dataclasses
+import hashlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Self, cast
@@ -64,6 +65,7 @@ class DigestSnapshot:
   suppressions: dict[str, int] = dataclasses.field(default_factory=dict[str, int])
   cross_module_imports: tuple[str, ...] = ()
   architectural_notes: tuple[str, ...] = ()
+  file_fingerprints: dict[str, str] = dataclasses.field(default_factory=dict[str, str])
 
   def to_dict(self) -> dict[str, object]:
     """Serialize snapshot into plain JSON-compatible primitives."""
@@ -73,6 +75,7 @@ class DigestSnapshot:
       "suppressions": dict(self.suppressions),
       "cross_module_imports": list(self.cross_module_imports),
       "architectural_notes": list(self.architectural_notes),
+      "file_fingerprints": dict(self.file_fingerprints),
     }
 
   @classmethod
@@ -88,12 +91,19 @@ class DigestSnapshot:
       if isinstance(raw_sup, Mapping)
       else {}
     )
+    raw_fps = raw.get("file_fingerprints")
+    fps = (
+      {str(k): str(v) for k, v in cast("Mapping[str, object]", raw_fps).items()}
+      if isinstance(raw_fps, Mapping)
+      else {}
+    )
     return cls(
       base_rev=raw_base,
       pub_signatures=sigs,
       suppressions=sup,
       cross_module_imports=imps,
       architectural_notes=notes,
+      file_fingerprints=fps,
     )
 
 
@@ -114,6 +124,8 @@ class StructuralDigest:
   pass2_delta_markdown: str
   review_map: dict[str, object]
   markdown: str
+  pass2_changed_files: tuple[str, ...] = ()
+  pass2_macro_trigger: bool = False
 
 
 def build_structural_digest(
@@ -124,7 +136,7 @@ def build_structural_digest(
   incremental_head: bool = False,
 ) -> StructuralDigest:
   """Build the zero-truncation Stage-0 StructuralDigest, review_map, and Pass-2 delta."""
-  file_deltas = _collect_file_deltas(bundle, repo_root)
+  file_deltas, content_hashes = _collect_file_deltas(bundle, repo_root)
   commit_seams = _collect_commit_seams(bundle, repo_root)
   changed_norm = [fd.path for fd in file_deltas]
   entries = [(fd.path, fd.label, fd.role) for fd in file_deltas]
@@ -153,17 +165,19 @@ def build_structural_digest(
 
   parsed_prior = DigestSnapshot.from_mapping(prior_snapshot) if prior_snapshot is not None else None
   prior_notes = parsed_prior.architectural_notes if parsed_prior is not None else ()
+  fingerprints = {fd.path: f"{fd.role}|{fd.label}|{content_hashes[fd.path]}" for fd in file_deltas}
   snapshot = DigestSnapshot(
     base_rev=bundle.base_rev,
     pub_signatures=s0_scan.added_signatures,
     suppressions=s0_scan.governance,
     cross_module_imports=s0_scan.imports,
     architectural_notes=prior_notes,
+    file_fingerprints=fingerprints,
   )
-  pass2_md = (
-    compute_pass2_delta(snapshot, parsed_prior, incremental_head=incremental_head)
+  pass2_md, pass2_changed, pass2_macro = (
+    _analyze_pass2_delta(snapshot, parsed_prior, incremental_head=incremental_head)
     if parsed_prior is not None
-    else ""
+    else ("", (), False)
   )
   proj_cfg = load_project_review_config(repo_root)
   review_map = _build_review_map(parts, proj_cfg, architectural_notes=prior_notes)
@@ -183,6 +197,8 @@ def build_structural_digest(
     pass2_delta_markdown=pass2_md,
     review_map=review_map,
     markdown=markdown,
+    pass2_changed_files=pass2_changed,
+    pass2_macro_trigger=pass2_macro,
   )
 
 
@@ -193,6 +209,27 @@ def compute_pass2_delta(
   incremental_head: bool = False,
 ) -> str:
   """Format newly added public signatures, suppressions, or cross-module imports since Pass 1."""
+  return _analyze_pass2_delta(current, prior, incremental_head=incremental_head)[0]
+
+
+@dataclasses.dataclass(frozen=True)
+class _DigestParts:
+  file_deltas: tuple[FileDelta, ...]
+  commit_seams: tuple[CommitSeamRow, ...]
+  pub_sigs: tuple[str, ...]
+  imports: tuple[str, ...]
+  constants: tuple[str, ...]
+  workflows: tuple[str, ...]
+  governance: dict[str, int]
+  roadmap: str
+
+
+def _analyze_pass2_delta(
+  current: DigestSnapshot,
+  prior: DigestSnapshot,
+  *,
+  incremental_head: bool = False,
+) -> tuple[str, tuple[str, ...], bool]:
   same_base = not current.base_rev or not prior.base_rev or current.base_rev == prior.base_rev
   if same_base:
     new_sigs = sorted(
@@ -207,13 +244,86 @@ def compute_pass2_delta(
       for key in all_keys
       if (delta := current.suppressions.get(key, 0) - prior.suppressions.get(key, 0)) > 0
     }
+    changed_paths, topology_changed = _diff_snapshot_fingerprints(
+      current.file_fingerprints, prior.file_fingerprints
+    )
   elif incremental_head:
     new_sigs = sorted(set(current.pub_signatures), key=sig_delta_sort_key)
     new_imps = sorted(set(current.cross_module_imports), key=import_sort_key)
     inc_sup = {key: val for key, val in sorted(current.suppressions.items()) if val > 0}
+    changed_paths = set(current.file_fingerprints)
+    topology_changed = any(
+      _is_source_topology_fingerprint(fp) for fp in current.file_fingerprints.values()
+    )
   else:
-    return ""
+    return "", (), False
 
+  changed_paths.update(_extract_paths_from_sigs_and_imports(new_sigs, new_imps))
+  macro_trigger = bool(new_sigs or inc_sup or topology_changed)
+  markdown = _render_pass2_delta_markdown(new_sigs, new_imps, inc_sup)
+  return markdown, tuple(sorted(changed_paths)), macro_trigger
+
+
+def _diff_snapshot_fingerprints(
+  current_fps: Mapping[str, str],
+  prior_fps: Mapping[str, str],
+) -> tuple[set[str], bool]:
+  if not prior_fps:
+    return set(), False
+  changed: set[str] = set()
+  topology_changed = False
+  for path in set(current_fps) | set(prior_fps):
+    cur_fp = current_fps.get(path)
+    old_fp = prior_fps.get(path)
+    if cur_fp == old_fp:
+      continue
+    changed.add(path)
+    cur_role, cur_label = _split_fp_role_and_label(cur_fp)
+    old_role, old_label = _split_fp_role_and_label(old_fp)
+    if (cur_role in {"prod", "test"} or old_role in {"prod", "test"}) and cur_label != old_label:
+      topology_changed = True
+  return changed, topology_changed
+
+
+def _is_source_topology_fingerprint(fp: str) -> bool:
+  role, label = _split_fp_role_and_label(fp)
+  return role in {"prod", "test"} and (
+    label.endswith(("(added)", "(deleted)", "(untracked)"))
+    or "(renamed from " in label
+    or "(copied from " in label
+  )
+
+
+def _split_fp_role_and_label(fp: str | None) -> tuple[str, str]:
+  if not fp:
+    return "", ""
+  role, sep, rest = fp.partition("|")
+  return (role, rest.partition("|")[0]) if sep else ("", "")
+
+
+def _extract_paths_from_sigs_and_imports(
+  new_sigs: Sequence[str],
+  new_imps: Sequence[str],
+) -> set[str]:
+  paths: set[str] = set()
+  for sig in new_sigs:
+    body = sig[2:] if sig.startswith(("+ ", "- ")) else sig
+    rel = _normalize(body.partition(" :: ")[0])
+    if rel:
+      paths.add(rel)
+  for imp in new_imps:
+    lhs = imp.partition(" -> ")[0]
+    rel = _normalize(lhs.split("] ", 1)[-1] if "] " in lhs else lhs)
+    if rel:
+      paths.add(rel)
+  return paths
+
+
+def _render_pass2_delta_markdown(
+  new_sigs: Sequence[str],
+  new_imps: Sequence[str],
+  inc_sup: Mapping[str, int],
+) -> str:
   if not new_sigs and not new_imps and not inc_sup:
     return ""
   sig_lines = _format_capped_bullets(new_sigs, prefix="New public/exported signature: ")
@@ -233,29 +343,24 @@ def compute_pass2_delta(
   return "\n".join(lines)
 
 
-@dataclasses.dataclass(frozen=True)
-class _DigestParts:
-  file_deltas: tuple[FileDelta, ...]
-  commit_seams: tuple[CommitSeamRow, ...]
-  pub_sigs: tuple[str, ...]
-  imports: tuple[str, ...]
-  constants: tuple[str, ...]
-  workflows: tuple[str, ...]
-  governance: dict[str, int]
-  roadmap: str
-
-
-def _collect_file_deltas(bundle: DiffBundle, repo_root: Path) -> tuple[FileDelta, ...]:
+def _collect_file_deltas(
+  bundle: DiffBundle,
+  repo_root: Path,
+) -> tuple[tuple[FileDelta, ...], dict[str, str]]:
   numstat: dict[str, tuple[int, int]] = {}
   if bundle.diff_target:
     raw = run_git(repo_root, "diff", "-M", "--numstat", "-z", bundle.diff_target)
     numstat = _parse_numstat_nul(raw)
 
   deltas: list[FileDelta] = []
+  content_hashes: dict[str, str] = {}
   for raw_path, label in zip(bundle.changed_files, bundle.file_labels, strict=False):
     norm = _normalize(raw_path)
     role = classify_file_role(norm)
-    after_loc = 0 if label.endswith("(deleted)") else _count_file_lines(bundle, repo_root, norm)
+    after_loc, content_hash = (
+      (0, "deleted") if label.endswith("(deleted)") else _stat_target_file(bundle, repo_root, norm)
+    )
+    content_hashes[norm] = content_hash
     if norm in numstat:
       added, deleted = numstat[norm]
     elif label.endswith("(untracked)"):
@@ -276,7 +381,7 @@ def _collect_file_deltas(bundle: DiffBundle, repo_root: Path) -> tuple[FileDelta
         after_loc=after_loc,
       )
     )
-  return tuple(deltas)
+  return tuple(deltas), content_hashes
 
 
 def _parse_numstat_nul(raw_numstat: str) -> dict[str, tuple[int, int]]:
@@ -304,11 +409,14 @@ def _parse_numstat_nul(raw_numstat: str) -> dict[str, tuple[int, int]]:
   return stats
 
 
-def _count_file_lines(bundle: DiffBundle, repo_root: Path, rel_path: str) -> int:
+def _stat_target_file(bundle: DiffBundle, repo_root: Path, rel_path: str) -> tuple[int, str]:
   raw = read_target_blob(bundle, repo_root, rel_path)
-  if raw is None or b"\x00" in raw[:BINARY_PROBE_BYTES]:
-    return 0
-  return len(raw.decode("utf-8", errors="replace").splitlines())
+  if raw is None:
+    return 0, "deleted"
+  content_hash = hashlib.blake2s(raw, digest_size=8).hexdigest()
+  if b"\x00" in raw[:BINARY_PROBE_BYTES]:
+    return 0, content_hash
+  return len(raw.decode("utf-8", errors="replace").splitlines()), content_hash
 
 
 def _collect_commit_seams(bundle: DiffBundle, repo_root: Path) -> tuple[CommitSeamRow, ...]:

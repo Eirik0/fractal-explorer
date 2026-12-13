@@ -130,6 +130,43 @@ def test_scope_resolution_and_macro_trigger_predicates(tmp_path: Path) -> None:
     prior_fixes="Fixed R1",
     repo_root=tmp_path,
   )
+  escalated_r2_digest = dataclasses.replace(
+    _sample_digest(source_count=4),
+    pass2_delta_markdown="## Pass 1 -> Pass 2 Structural & Governance Delta\n- New export",
+    pass2_macro_trigger=True,
+  )
+  assert should_run_macro_critic(
+    small_bundle,
+    escalated_r2_digest,
+    scope="holistic",
+    prior_fixes="Refactored module surface in R1",
+    repo_root=tmp_path,
+  )
+  assert not should_run_macro_critic(
+    small_bundle,
+    escalated_r2_digest,
+    scope="step",
+    prior_fixes="Refactored module surface in R1",
+    repo_root=tmp_path,
+  )
+  arb_r2_prompt = build_arbiter_prompt(
+    {},
+    escalated_r2_digest,
+    user_goal="Verify Round 2 context",
+    approved_decisions="- Chosen: Keep pure core",
+    prior_fixes="Extracted helper module.",
+  )
+  assert "Round 2 Convergence Context" in arb_r2_prompt
+  assert "Extracted helper module." in arb_r2_prompt
+  assert "Pass 1 -> Pass 2 Structural & Governance Delta" in arb_r2_prompt
+  macro_r2_prompt = build_macro_prompt(
+    escalated_r2_digest,
+    user_goal="Verify Round 2 macro",
+    approved_decisions="- Chosen: Keep pure core",
+    prior_fixes="Extracted helper module.",
+  )
+  assert "Round 2 Convergence Context" in macro_r2_prompt
+  assert "Pass 1 -> Pass 2 Structural & Governance Delta" in macro_r2_prompt
   assert not should_run_macro_critic(
     small_bundle,
     _sample_digest(source_count=4),

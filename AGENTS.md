@@ -110,7 +110,7 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 - **Rust ([`03_rust.md`](docs/style/03_rust.md)):** Rust 2024, zero `mod.rs` (`crate::`/`self::`/
   `super::` imports), Public-First + Stepdown, struct enum variants, `const fn`,
   `#![forbid(unsafe_code)]` outside `fractals/simd.rs` (`#[expect(unsafe_code)]` + `// SAFETY:`,
-  zero panics across `extern "C"`), `#[must_use]`, and zero `.unwrap()`/`dbg!`/`todo!`.
+  zero panics across `extern "C"`), `#[must_use]`, and zero production `.unwrap()`/`dbg!`/`todo!`.
 - **TypeScript ([`04_typescript_html_css.md`](docs/style/04_typescript_html_css.md),
   [`custom-linter-rules`](.agents/skills/custom-linter-rules/SKILL.md)):** Terser
   `mangle.properties` `/_$/` requires trailing `_` on UI class/type/untyped-object members while
@@ -119,4 +119,4 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 - **Python ([`05_python_and_tooling.md`](docs/style/05_python_and_tooling.md)):** Standard-library
   Python 3.15+ (`uv run --locked`) under `.ruff.toml`, `tools/py_repo_lint`, and `basedpyright`
   (`"All"`, `strict`, `reportAny = "error"`), with `Protocol` Win32 `ctypes`, `*_test.py` suites,
-  `NO_COLOR`, `0`/`1`/`2` exit codes, `_` private helpers, and zero `print()` or regexes.
+  `NO_COLOR`, `0`/`1`/`2` exit codes, `_` private helpers, and zero `print()` or grammar regexes.

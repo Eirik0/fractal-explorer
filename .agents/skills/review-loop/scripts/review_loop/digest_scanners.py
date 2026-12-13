@@ -34,6 +34,7 @@ HALF_DIGEST_ITEMS = MAX_DIGEST_ITEMS // 2
 ALLOWED_BOUNDARY_DECODER_PATHS = frozenset(
   {
     ".agents/skills/git-workflow/scripts/git_guard.py",
+    ".agents/skills/review-loop/scripts/host_bridge.py",
     ".agents/skills/review-loop/scripts/review_loop/decoders.py",
     ".agents/skills/socratic-qa/scripts/ask_guard.py",
     "tools/ci/decoders.py",
@@ -126,16 +127,7 @@ def collect_workflow_triggers(changed_norm: Sequence[str], repo_root: Path) -> t
   summaries: list[str] = []
   for wf in sorted(wf_dir.glob("*.yaml")):
     text = wf.read_text(encoding="utf-8", errors="replace")
-    stripped_lines = {ln.rstrip() for ln in text.splitlines()}
-    events = [
-      ev
-      for key, ev in (
-        ("  pull_request:", "pull_request"),
-        ("  push:", "push"),
-        ("  workflow_dispatch:", "workflow_dispatch"),
-      )
-      if key in stripped_lines
-    ]
+    events = _extract_workflow_events(text)
     release_tag = (
       " [runs --release build]" if ("--release" in text and "cargo build" in text) else ""
     )
@@ -471,3 +463,40 @@ def _interleave_constant_quotas(
     tail = [*primary_sorted[primary_quota:], *secondary_sorted[secondary_quota:], *other_sorted]
     return [*head, *tail]
   return [*primary_sorted, *secondary_sorted, *other_sorted]
+
+
+def _extract_workflow_events(yaml_text: str) -> list[str]:
+  tracked = ("pull_request", "push", "workflow_dispatch")
+  found: set[str] = set()
+  in_on_block = False
+  child_indent: int | None = None
+  for raw_line in yaml_text.splitlines():
+    code = raw_line.split("#", 1)[0].rstrip()
+    stripped = code.lstrip()
+    if not stripped:
+      continue
+    indent = len(code) - len(stripped)
+    if indent == 0:
+      in_on_block = False
+      child_indent = None
+      key, sep, tail = stripped.partition(":")
+      if sep and key.strip().strip("\"'") == "on":
+        inline = tail.strip()
+        if inline:
+          found.update(_parse_inline_workflow_events(inline, tracked))
+        else:
+          in_on_block = True
+    elif in_on_block:
+      if child_indent is None:
+        child_indent = indent
+      if indent == child_indent:
+        ev_key = stripped.removeprefix("-").strip().partition(":")[0].strip().strip("\"'")
+        if ev_key in tracked:
+          found.add(ev_key)
+  return [ev for ev in tracked if ev in found]
+
+
+def _parse_inline_workflow_events(inline_tail: str, tracked: Sequence[str]) -> list[str]:
+  inner = inline_tail.strip().removeprefix("[").removesuffix("]")
+  tokens = {part.strip().strip("\"'") for part in inner.split(",") if part.strip()}
+  return [ev for ev in tracked if ev in tokens]

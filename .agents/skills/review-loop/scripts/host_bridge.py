@@ -12,6 +12,7 @@ from typing import cast
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 DEFAULT_REPO_ROOT = SCRIPTS_DIR.parents[3]
+ASK_TRAJECTORY_LIMIT = 20
 TRAJECTORY_HISTORY_LIMIT = 5
 WORKFLOW_STEP_TIMEOUT_SECONDS = 180
 
@@ -40,11 +41,14 @@ async def run_review_via_uv(
 
   phase("Collect Diff, Structural Digest, & Static Checks")
   trajectory_steps = await _collect_raw_trajectory(runtime)
-  prep = _invoke_workflow_cli(
-    "prepare",
-    {"args": runtime.get("args"), "trajectory_steps": trajectory_steps},
-    repo_root,
-  )
+  ask_steps = await _collect_ask_trajectory(runtime)
+  prep_payload: dict[str, object] = {
+    "args": runtime.get("args"),
+    "trajectory_steps": trajectory_steps,
+  }
+  if ask_steps:
+    prep_payload["ask_steps"] = ask_steps
+  prep = _invoke_workflow_cli("prepare", prep_payload, repo_root)
   if bool(prep.get("done")):
     _emit_report(cast("Mapping[str, object]", prep["report"]))
     return
@@ -120,6 +124,39 @@ def _has_explicit_prior_digest(raw_digest: object) -> bool:
   return isinstance(raw_digest, str) and bool(raw_digest.strip())
 
 
+async def _collect_ask_trajectory(runtime: Mapping[str, object]) -> list[dict[str, object]]:
+  trajectory_obj = runtime.get("trajectory")
+  if not callable(trajectory_obj):
+    return []
+  trajectory_fn = cast("_TrajectoryFn", trajectory_obj)
+  steps = await trajectory_fn(tools=["ask_question"], last=ASK_TRAJECTORY_LIMIT)
+  extracted: list[dict[str, object]] = []
+  for step in steps:
+    if not isinstance(step, Mapping):
+      continue
+    entry = _sanitize_ask_step(step)
+    if entry is not None:
+      extracted.append(entry)
+  return extracted
+
+
+def _sanitize_ask_step(step: Mapping[str, object]) -> dict[str, object] | None:
+  output = step.get("output")
+  raw_args = step.get("args")
+  if not isinstance(output, str) or not isinstance(raw_args, Mapping):
+    return None
+  raw_questions = cast("Mapping[str, object]", raw_args).get("questions")
+  if not isinstance(raw_questions, Sequence) or isinstance(raw_questions, (str, bytes)):
+    return None
+  questions = cast("Sequence[object]", raw_questions)
+  if not questions or not isinstance(questions[0], Mapping):
+    return None
+  q_text = str(cast("Mapping[str, object]", questions[0]).get("question", "")).strip()
+  if not q_text:
+    return None
+  return {"question": q_text, "output": output}
+
+
 async def _run_stage2_arbiter(
   agent: _AgentFn,
   agg: Mapping[str, object],
@@ -162,12 +199,18 @@ def _invoke_workflow_cli(
     input=json.dumps(payload),
     cwd=DEFAULT_REPO_ROOT,
     env=_build_python315_env(),
-    check=True,
+    check=False,
     capture_output=True,
     text=True,
     encoding="utf-8",
+    errors="replace",
     timeout=WORKFLOW_STEP_TIMEOUT_SECONDS,
   )
+  if completed.returncode != 0:
+    detail = completed.stderr.strip() or completed.stdout.strip()
+    suffix = f": {detail}" if detail else ""
+    msg = f"review_loop.workflow {subcommand} failed with exit code {completed.returncode}{suffix}"
+    raise RuntimeError(msg)
   parsed = _decode_json_value(completed.stdout)
   if not isinstance(parsed, Mapping):
     msg = f"Expected JSON object from review_loop.workflow {subcommand}"

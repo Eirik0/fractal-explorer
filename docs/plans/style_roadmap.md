@@ -748,16 +748,18 @@ on disk.
     `isolatedDeclarations` + all 12 `typescript/no-unsafe-*` rules +
     `typescript/no-extraneous-class` + `unicorn/filename-case` `"snakeCase"` +
     `project/pure-api-contract` + `project/class-encapsulation` (exempting `private constructor()`
-    and moving `static` checks out of `project/identifier-case`), type `tools/linters/oxlint/` with
-    closed ESTree unions and rename `index.ts` -> `plugin.ts`, split `settings/ui.utils.ts` into
-    `control_math.ts` + `controls_dom.ts` and `ast.utils.ts` into `ast_queries.ts` (adding
-    `assert_test.ts`, `worker_transport_test.ts`, `controls_dom_test.ts`, and `ast_queries_test.ts`
-    while deferring the 5 `mount*Settings` container-parameter refactors to Phase 2b's
-    `AppStateSnapshot`), wire `AbortController` + fail-fast `instanceof ArrayBuffer` +
-    `options.find` `<select>` checks + `--z-*` / `prefers-reduced-transparency` (`--color-bg`) /
-    `forced-colors` CSS rules, rename TS files to `snake_case` + `*_test.ts` (syncing
-    `release.yaml`, `tsconfig*.json`, `project.toml`, and `.agents/review_overlay.md` `*_api.ts`),
-    and bring TS & Python modules into Stepdown and Six-Rung comment compliance.
+    and moving `static` checks out of `project/identifier-case`) + `project/safe-url-sink`
+    (enforcing allowlisted `http:`/`https:`/`blob:` URL validation before `.href`/`.src`/
+    `window.open`/`location` sinks), type `tools/linters/oxlint/` with closed ESTree unions and
+    rename `index.ts` -> `plugin.ts`, split `settings/ui.utils.ts` into `control_math.ts` +
+    `controls_dom.ts` and `ast.utils.ts` into `ast_queries.ts` (adding `assert_test.ts`,
+    `worker_transport_test.ts`, `controls_dom_test.ts`, and `ast_queries_test.ts` while deferring
+    the 5 `mount*Settings` container-parameter refactors to Phase 2b's `AppStateSnapshot`), wire
+    `AbortController` + fail-fast `instanceof ArrayBuffer` + `options.find` `<select>` checks +
+    `--z-*` / `prefers-reduced-transparency` (`--color-bg`) / `forced-colors` CSS rules, rename TS
+    files to `snake_case` + `*_test.ts` (syncing `release.yaml`, `tsconfig*.json`, `project.toml`,
+    and `.agents/review_overlay.md` `*_api.ts`), and bring TS & Python modules into Stepdown and
+    Six-Rung comment compliance.
 - [ ] **`SG-3b` — Harden Rust crates (`HashMap` ban, `wasm32`, `panic = "abort"`, cross-arch
       `check-symbols`, `must_use`, acyclic `fractals`, Stepdown), extract `*_test.rs` siblings, add
       Tier-2 & `check-mutants` gates, & retire `docs/plans/style_roadmap.md`:**
@@ -768,7 +770,8 @@ on disk.
     intra-crate `mod` cycles cleanly (`fractals/model.rs` owning `Fractal`, `Julia`, and
     `INTERRUPT_POLL_INTERVAL`, imported directly from `super::model` / `crate::fractals::model`,
     plus `fractals/simd/lanes.rs` for `record_lanes`); rename `Palette::get_color` ->
-    `Palette::color`; add `Send + Sync` (`DirtyTileBatch: Send`) witnesses, checked decoder
+    `Palette::color`; filter relative/`.` `PATH` entries in Linux/WSL `server/browser.rs`
+    `open_browser`; add `Send + Sync` (`DirtyTileBatch: Send`) witnesses, checked decoder
     arithmetic, acyclic `server/session.rs` (+ `session_test.rs`) extraction, and `#[must_use]` on
     RAII guards alongside `must_use_candidate` + `let_underscore_{must_use,drop}` +
     `unreachable_pub` (`redundant_pub_crate = "allow"`) + `wildcard_enum_match_arm` + `exit` +
@@ -778,9 +781,10 @@ on disk.
     `//!` headers, `doc-ref:` proof links, and bulleted `// SAFETY:` proofs; extract
     `<stem>_test.rs` siblings (preserving `#![forbid(unsafe_code)]` on `fractals_test.rs` and
     `simd_test.rs`, covering `render/viewport.rs`, `render/task/grid.rs`,
-    `render/task/mariani_silver.rs`, and `server/session.rs`, stripping `test_` prefixes, and
-    consolidating `tests/it/main.rs` with `#[cfg(feature = "deep-tests")]` submodule gating after
-    removing `[[test]] name = "deep_oracles"` from `fractal_engine/Cargo.toml`); delete
+    `render/task/mariani_silver.rs`, and `server/session.rs`, stripping `test_` prefixes and 1-word
+    filler `.expect()` test ceremony under `allow-unwrap-in-tests = true`, and consolidating
+    `tests/it/main.rs` with `#[cfg(feature = "deep-tests")]` submodule gating after removing
+    `[[test]] name = "deep_oracles"` from `fractal_engine/Cargo.toml`); delete
     `repo_lint_baseline.json`; add `proptest >= 1.9`
     (`default-features = false, features = ["std"]`) / `fast-check` / `Hypothesis` stateful trace,
     parser-totality, and metamorphic suites plus dedicated `just check-mutants`

@@ -78,3 +78,19 @@ roadmap only when ready to schedule implementation.
   - Explore a multi-lens roadmap authoring and critique workflow (dependency ordering, scope cuts,
     hot-path/numerical soundness, and cross-phase rework prevention) if future multi-phase technical
     roadmaps warrant dedicated automation.
+- **Streamlined & OS-contained agent approval architecture (`just check` & `run_workflow`):**
+  - Design an OS-hardened, low-friction approval workflow for local verification and `review-loop`
+    runs without introducing false-security file-diff hooks or machine-local `~/.gemini/config/`
+    drift:
+    1. **OS containment over string allowlists:** `just check` executes four mutable workspace code
+       surfaces (`justfile`/`.cargo/config.toml`, `tools/repo_lint` host binary + Rust unit/doc
+       tests, Python `tools/**` + `pytest`, and Vite/Oxlint/html-validate plugins + `node --test`),
+       including newly edited `*_test.*` bodies on every coding turn—so true `"Always Allow"` safety
+       requires OS-level containment (such as Antigravity's Windows 11 24H2+ AppContainer Terminal
+       Sandbox `proceed-in-sandbox` with offline network policy) rather than restrictive-only
+       workspace `PreToolUse` hooks.
+    2. **First-class `run_workflow` entrypoint scoping:** Evaluate replacing the inline 6-line
+       `host_bridge.run_review_via_uv(globals())` `Script` snippet with a declarative
+       `workflow.json` and linter-isolated `ScriptPath` entrypoint once Antigravity supports
+       per-workflow permission grants without requiring top-level `await` inside
+       `basedpyright`/`pytest`-checked package modules.

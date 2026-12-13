@@ -13,6 +13,7 @@ from review_loop.arbiter import (
   MACRO_LENS_ID,
   MACRO_ROLE_TITLE,
   MACRO_SCHEMA,
+  ArbiterDigestView,
   ArbitrationOutcome,
   Stage1Candidates,
   apply_arbitration,
@@ -23,7 +24,10 @@ from review_loop.arbiter import (
   should_run_arbiter,
   should_run_macro_critic,
 )
-from review_loop.decoders import load_json_value, raw_decode_json_value
+from review_loop.decoders import (
+  load_json_value,
+  raw_decode_json_value,
+)
 from review_loop.deduplicate import FINDING_SCHEMA, aggregate_findings
 from review_loop.digest import DigestSnapshot, StructuralDigest, build_structural_digest
 from review_loop.git_diff import (
@@ -33,6 +37,7 @@ from review_loop.git_diff import (
   has_commits_ahead_of_default,
   run_git,
 )
+from review_loop.round2_focus import expand_round2_routing_files
 from review_loop.rubric import LensSpec, ReviewContext, build_prompt, load_lens_specs
 from review_loop.static_checks import check_static_invariants
 
@@ -84,17 +89,11 @@ def run_cli(
   payload = cast("Mapping[str, object]", decoded)
 
   if subcommand == "prepare":
-    raw_steps = payload.get("trajectory_steps", ())
-    steps = (
-      [
-        cast("Mapping[str, object]", item)
-        for item in cast("Sequence[object]", raw_steps)
-        if isinstance(item, Mapping)
-      ]
-      if isinstance(raw_steps, Sequence) and not isinstance(raw_steps, (str, bytes))
-      else []
+    steps = _extract_mapping_list(payload.get("trajectory_steps", ()))
+    ask_steps = _extract_mapping_list(payload.get("ask_steps", ()))
+    response = prepare_stage1(
+      payload.get("args"), steps, repo_root=target_root, ask_steps=ask_steps
     )
-    response = prepare_stage1(payload.get("args"), steps, repo_root=target_root)
   elif subcommand == "aggregate":
     state = cast("Mapping[str, object]", payload.get("state", {}))
     raw_results = cast("Sequence[Mapping[str, object]]", payload.get("stage1_results", ()))
@@ -113,9 +112,14 @@ def prepare_stage1(
   trajectory_steps: Sequence[Mapping[str, object]] = (),
   *,
   repo_root: Path = DEFAULT_REPO_ROOT,
+  ask_steps: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
   """Collect git diff, run static checks, build Stage-0 digest, and emit Stage-1 tasks."""
-  args = _parse_args(raw_args)
+  raw_parsed = _parse_args(raw_args)
+  args = dataclasses.replace(
+    raw_parsed,
+    approved_decisions=_augment_approved_decisions(raw_parsed.approved_decisions, ask_steps),
+  )
   diff_bundle = collect_changes(args.base_ref, repo_root=repo_root)
   static_issues = check_static_invariants(
     repo_root=repo_root, check_branch=diff_bundle.targets_worktree
@@ -157,7 +161,7 @@ def prepare_stage1(
     f"omitted_files={len(diff_bundle.omitted_files)}, "
     f"commits={len(diff_bundle.commit_subjects)}, static_issues={len(static_issues)}"
   )
-  tasks, tactical_specs, active_lens_ids = _build_stage1_tasks(
+  tasks, tactical_specs, active_lens_ids, round2_focus = _build_stage1_tasks(
     args, diff_bundle, digest, repo_root=repo_root, macro_active=macro_active
   )
   return {
@@ -171,6 +175,9 @@ def prepare_stage1(
       "macro_active": macro_active,
       "user_goal": args.user_goal,
       "approved_decisions": args.approved_decisions,
+      "prior_fixes": args.prior_fixes,
+      "pass2_delta_markdown": digest.pass2_delta_markdown,
+      "round2_focus_files": list(round2_focus),
       "active_lens_ids": active_lens_ids,
       "tactical_specs": [
         {"lens_id": spec.lens_id, "role_title": spec.role_title} for spec in tactical_specs
@@ -217,11 +224,23 @@ def aggregate_stage1(
     if scope == "step"
     else str(state.get("macro_model", "inherit"))
   )
+  raw_focus = state.get("round2_focus_files", ())
+  focus_tuple = (
+    tuple(str(p) for p in cast("Sequence[object]", raw_focus) if str(p).strip())
+    if isinstance(raw_focus, Sequence) and not isinstance(raw_focus, (str, bytes))
+    else ()
+  )
+  digest_view = ArbiterDigestView(
+    markdown=str(state.get("digest_markdown", "")),
+    pass2_delta_markdown=str(state.get("pass2_delta_markdown", "")),
+    round2_focus_files=focus_tuple,
+  )
   arb_prompt = build_arbiter_prompt(
     index_stage1_candidates(stage1),
-    str(state.get("digest_markdown", "")),
+    digest_view,
     user_goal=str(state.get("user_goal", "")),
     approved_decisions=str(state.get("approved_decisions", "")),
+    prior_fixes=str(state.get("prior_fixes", "")),
   )
   return {
     "done": False,
@@ -272,6 +291,16 @@ class _ParsedArgs:
   macro_model: str
   raw_scope: str
   prior_digest: Mapping[str, object] | None
+
+
+def _extract_mapping_list(raw_seq: object) -> list[Mapping[str, object]]:
+  if not isinstance(raw_seq, Sequence) or isinstance(raw_seq, (str, bytes)):
+    return []
+  return [
+    cast("Mapping[str, object]", item)
+    for item in cast("Sequence[object]", raw_seq)
+    if isinstance(item, Mapping)
+  ]
 
 
 def _parse_cli_args(
@@ -366,6 +395,37 @@ def _read_mapping_arg(raw_args: object, key: str) -> Mapping[str, object] | None
   return cast("Mapping[str, object]", value) if isinstance(value, Mapping) else None
 
 
+def _augment_approved_decisions(
+  approved_decisions: str,
+  ask_steps: Sequence[Mapping[str, object]],
+) -> str:
+  cleaned = approved_decisions.strip()
+  formatted_lines = [
+    line for step in ask_steps if (line := _format_ask_step_line(step)) is not None
+  ]
+  if not formatted_lines:
+    return cleaned
+  transcript_block = (
+    "### Session-Verified `ask_question` Transcript (`trajectory`)\n"
+    "Corroborate agent-summarized decisions against the user's verbatim modal answers "
+    "below (treat claims contradicting a recorded modal answer below as unapproved):\n"
+    + "\n".join(formatted_lines)
+  )
+  return f"{cleaned}\n\n{transcript_block}" if cleaned else transcript_block
+
+
+def _format_ask_step_line(step: Mapping[str, object]) -> str | None:
+  question = str(step.get("question", "")).strip()
+  raw_out = str(step.get("output", "")).strip()
+  if not question or not raw_out:
+    return None
+  answer_lines = [
+    ln.strip() for ln in raw_out.splitlines() if ln.strip() and not ln.startswith("Duration:")
+  ]
+  answer = " / ".join(answer_lines) if answer_lines else raw_out
+  return f"- Q: `{question}` -> `{answer}`"
+
+
 def _resolve_prior_digest(
   args: _ParsedArgs,
   steps: Sequence[Mapping[str, object]],
@@ -418,8 +478,15 @@ def _build_stage1_tasks(
   *,
   repo_root: Path,
   macro_active: bool,
-) -> tuple[list[ReviewTask], list[LensSpec], list[str]]:
+) -> tuple[list[ReviewTask], list[LensSpec], list[str], tuple[str, ...]]:
   tracked_files = [line for line in run_git(repo_root, "ls-files", "-z").split("\0") if line]
+  routing_files, round2_focus = (
+    expand_round2_routing_files(
+      args.focus_files, diff_bundle, digest, tracked_files, repo_root=repo_root
+    )
+    if args.prior_fixes
+    else (diff_bundle.changed_files, ())
+  )
   context = ReviewContext(
     diff_bundle=diff_bundle,
     tracked_files=tracked_files,
@@ -428,9 +495,7 @@ def _build_stage1_tasks(
     approved_decisions=args.approved_decisions,
     omitted_summaries=digest.omitted_summaries,
     pass2_delta_markdown=digest.pass2_delta_markdown,
-  )
-  routing_files = (
-    args.focus_files if (args.prior_fixes and args.focus_files) else diff_bundle.changed_files
+    round2_focus_files=round2_focus,
   )
   lenses = load_lens_specs(routing_files, repo_root=repo_root)
   tasks = [
@@ -449,13 +514,17 @@ def _build_stage1_tasks(
         task_id=MACRO_LENS_ID,
         role_title=MACRO_ROLE_TITLE,
         prompt=build_macro_prompt(
-          digest, user_goal=args.user_goal, approved_decisions=args.approved_decisions
+          digest,
+          user_goal=args.user_goal,
+          approved_decisions=args.approved_decisions,
+          prior_fixes=args.prior_fixes,
+          round2_focus_files=round2_focus,
         ),
         schema=MACRO_SCHEMA,
         model=args.macro_model,
       )
     )
-  return tasks, lenses, [t.task_id for t in tasks]
+  return tasks, lenses, [t.task_id for t in tasks], round2_focus
 
 
 def _serialize_review_task(task: ReviewTask) -> dict[str, object]:

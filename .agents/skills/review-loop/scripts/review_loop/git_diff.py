@@ -6,7 +6,13 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from tools.ci.git_cli import resolve_executable
+from tools.ci.git_cli import (
+  GIT_COMMAND_TIMEOUT_SECONDS,
+  GIT_REPO_ENV_VARS,
+  git_check_output,
+  resolve_executable,
+  run_git as run_git_process,
+)
 
 
 SKILL_DIR = Path(__file__).resolve().parents[2]
@@ -59,12 +65,18 @@ def run_repo_lint_digest(request_json: str, *, repo_root: Path = DEFAULT_REPO_RO
   completed = subprocess.run(
     [str(binary), "--root", str(repo_root), "digest"],
     input=request_json,
-    check=True,
+    check=False,
     capture_output=True,
     text=True,
     encoding="utf-8",
+    errors="replace",
     timeout=REPO_LINT_DIGEST_TIMEOUT_SECONDS,
   )
+  if completed.returncode != 0:
+    detail = completed.stderr.strip() or completed.stdout.strip()
+    suffix = f": {detail}" if detail else ""
+    msg = f"repo_lint digest failed with exit code {completed.returncode}{suffix}"
+    raise RuntimeError(msg)
   return completed.stdout
 
 
@@ -85,12 +97,17 @@ def resolve_repo_lint_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
     target_root = effective_root / target_root
   compiled = target_root / "debug" / exe_name
 
-  sources = [lint_dir / "Cargo.toml", lint_dir / "Cargo.lock", *(lint_dir / "src").rglob("*.rs")]
+  rs_sources = (
+    p
+    for p in (lint_dir / "src").rglob("*.rs")
+    if not is_test_path(p.relative_to(lint_dir).as_posix())
+  )
+  sources = [lint_dir / "Cargo.toml", lint_dir / "Cargo.lock", *rs_sources]
   newest_src = max((p.stat().st_mtime for p in sources if p.is_file()), default=0.0)
   if compiled.is_file() and compiled.stat().st_mtime >= newest_src:
     return compiled
 
-  subprocess.run(
+  build = subprocess.run(
     [
       resolve_executable("cargo"),
       "build",
@@ -100,12 +117,18 @@ def resolve_repo_lint_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
       str(lint_dir / "Cargo.toml"),
     ],
     cwd=effective_root,
-    check=True,
+    check=False,
     capture_output=True,
     text=True,
     encoding="utf-8",
+    errors="replace",
     timeout=REPO_LINT_BUILD_TIMEOUT_SECONDS,
   )
+  if build.returncode != 0:
+    detail = build.stderr.strip() or build.stdout.strip()
+    suffix = f": {detail}" if detail else ""
+    msg = f"cargo build for repo_lint failed with exit code {build.returncode}{suffix}"
+    raise RuntimeError(msg)
   if not compiled.is_file():
     msg = f"cargo build completed without producing {compiled}"
     raise FileNotFoundError(msg)
@@ -125,6 +148,7 @@ def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundl
     "--src-prefix=a/",
     "--dst-prefix=b/",
     "--unified=3",
+    "--end-of-options",
     resolved.diff_target,
   )
 
@@ -180,7 +204,7 @@ def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
       raise ValueError(msg)
     _verify_commit(repo_root, upstream, base)
     _verify_commit(repo_root, "HEAD", base)
-    merge_base = run_git(repo_root, "merge-base", upstream, "HEAD").strip()
+    merge_base = run_git(repo_root, "merge-base", "--end-of-options", upstream, "HEAD").strip()
     commit_range = f"{merge_base}..HEAD"
     return ResolvedBase(
       diff_target=merge_base,
@@ -199,7 +223,9 @@ def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
     left_sha = _verify_commit(repo_root, left, base)
     right_sha = _verify_commit(repo_root, right, base)
     eff_base = (
-      run_git(repo_root, "merge-base", left_sha, right_sha).strip() if sep == "..." else left_sha
+      run_git(repo_root, "merge-base", "--end-of-options", left_sha, right_sha).strip()
+      if sep == "..."
+      else left_sha
     )
     commit_range = f"{eff_base}..{right_sha}"
     return ResolvedBase(
@@ -234,13 +260,13 @@ def read_base_blob(bundle: DiffBundle, repo_root: Path, rel_path: str) -> bytes 
 
 def read_symbolic_branch_name(repo_root: Path) -> str | None:
   """Return the active symbolic branch short name for repo_root, or None on detached HEAD."""
-  result = subprocess.run(
-    [_resolve_git_executable(), "-C", str(repo_root), "symbolic-ref", "--quiet", "--short", "HEAD"],
-    check=False,
-    capture_output=True,
-    text=True,
-    encoding="utf-8",
-    errors="replace",
+  result = run_git_process(
+    repo_root,
+    "symbolic-ref",
+    "--quiet",
+    "--short",
+    "--end-of-options",
+    "HEAD",
   )
   branch = result.stdout.strip()
   return branch if result.returncode == 0 and branch else None
@@ -248,13 +274,13 @@ def read_symbolic_branch_name(repo_root: Path) -> str | None:
 
 def has_commits_ahead_of_default(repo_root: Path) -> bool:
   """Return whether HEAD has at least one local commit ahead of origin/main or main."""
-  git_exe = _resolve_git_executable()
   for upstream in ("origin/main", "main"):
-    probe = subprocess.run(
-      [git_exe, "-C", str(repo_root), "rev-list", "--count", f"{upstream}..HEAD"],
-      check=False,
-      capture_output=True,
-      text=True,
+    probe = run_git_process(
+      repo_root,
+      "rev-list",
+      "--count",
+      "--end-of-options",
+      f"{upstream}..HEAD",
     )
     if probe.returncode == 0 and probe.stdout.strip().isdigit():
       return int(probe.stdout.strip()) > 0
@@ -262,13 +288,8 @@ def has_commits_ahead_of_default(repo_root: Path) -> bool:
 
 
 def run_git(repo_root: Path, *git_args: str) -> str:
-  """Execute a read-only git command rooted at repo_root."""
-  return subprocess.check_output(
-    [_resolve_git_executable(), "-C", str(repo_root), "-c", "core.quotePath=false", *git_args],
-    text=True,
-    encoding="utf-8",
-    errors="replace",
-  )
+  """Execute a checked read-only git command rooted at repo_root."""
+  return git_check_output(repo_root, *git_args)
 
 
 def is_test_path(rel_path: str) -> bool:
@@ -290,8 +311,8 @@ def _resolve_override_binary(raw_override: str, repo_root: Path, effective_root:
   if override_path.is_absolute():
     if override_path.is_file():
       return override_path
-  else:
-    for base_dir in (repo_root, effective_root, Path.cwd()):
+  elif ".." not in override_path.parts:
+    for base_dir in (repo_root, effective_root):
       candidate = base_dir / override_path
       if candidate.is_file():
         return candidate
@@ -300,7 +321,9 @@ def _resolve_override_binary(raw_override: str, repo_root: Path, effective_root:
 
 
 def _parse_name_status_nul(repo_root: Path, base: str) -> tuple[list[str], list[str]]:
-  tokens = run_git(repo_root, "diff", "-M", "--name-status", "-z", base).split("\0")
+  tokens = run_git(repo_root, "diff", "-M", "--name-status", "-z", "--end-of-options", base).split(
+    "\0"
+  )
   changed_files: list[str] = []
   file_labels: list[str] = []
   index = 0
@@ -434,24 +457,18 @@ def _is_safe_base_ref(value: str) -> bool:
 
 
 def _commit_subjects(repo_root: Path, rev_range: str) -> tuple[str, ...]:
-  raw_log = run_git(repo_root, "log", "--reverse", "--format=%h %s", rev_range)
+  raw_log = run_git(repo_root, "log", "--reverse", "--format=%h %s", "--end-of-options", rev_range)
   return tuple(line for line in raw_log.splitlines() if line)
 
 
 def _verify_commit(repo_root: Path, rev: str, base: str) -> str:
-  result = subprocess.run(
-    [
-      _resolve_git_executable(),
-      "-C",
-      str(repo_root),
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      f"{rev}^{{commit}}",
-    ],
-    check=False,
-    capture_output=True,
-    text=True,
+  result = run_git_process(
+    repo_root,
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "--end-of-options",
+    f"{rev}^{{commit}}",
   )
   if result.returncode != 0:
     msg = f"Unknown git commit revision '{rev}' in base '{base}'"
@@ -461,12 +478,27 @@ def _verify_commit(repo_root: Path, rev: str, base: str) -> str:
 
 def _read_git_blob(repo_root: Path, rev: str, rel_path: str) -> bytes | None:
   res = subprocess.run(
-    [_resolve_git_executable(), "-C", str(repo_root), "show", f"{rev}:{rel_path}"],
+    [
+      resolve_executable("git"),
+      "-C",
+      str(repo_root),
+      "show",
+      "--end-of-options",
+      f"{rev}:{rel_path}",
+    ],
+    env=_clean_git_env(),
     check=False,
     capture_output=True,
+    timeout=GIT_COMMAND_TIMEOUT_SECONDS,
   )
   return res.stdout if res.returncode == 0 else None
 
 
-def _resolve_git_executable() -> str:
-  return resolve_executable("git")
+def _clean_git_env() -> dict[str, str] | None:
+  if not (os.environ.keys() & GIT_REPO_ENV_VARS):
+    return None
+  return {
+    key: val
+    for key, val in os.environ.items()
+    if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and val == "")
+  }
