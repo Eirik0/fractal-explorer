@@ -14,9 +14,13 @@ from tools.ci import clean, config
 
 def test_clean_preserves_repo_lint_target_and_unlinks_symlinks_safely(tmp_path: Path) -> None:
   repo_dir = tmp_path / "repo"
-  tsbuild = repo_dir / "fractal-explorer-ui" / "tsconfig.tsbuildinfo"
+  tsbuild = repo_dir / "web-ui" / "tsconfig.tsbuildinfo"
   tsbuild.parent.mkdir(parents=True)
   tsbuild.write_text("{}", encoding="utf-8")
+  (repo_dir / "package.json").write_text('{"workspaces": ["web-ui"]}\n', encoding="utf-8")
+  ws_mod = repo_dir / "web-ui" / "node_modules" / "pkg" / "index.js"
+  ws_mod.parent.mkdir(parents=True)
+  ws_mod.write_text("export {};\n", encoding="utf-8")
   repo_lint_bin = repo_dir / "tools" / "repo_lint" / "target" / "release" / "repo_lint"
   repo_lint_bin.parent.mkdir(parents=True)
   repo_lint_bin.write_text("bin", encoding="utf-8")
@@ -28,6 +32,7 @@ def test_clean_preserves_repo_lint_target_and_unlinks_symlinks_safely(tmp_path: 
   assert clean.run_cli(["build", "--bad-flag"], err_stream=io.StringIO()) == 2
   assert clean.run_cli(["build", "--repo-root", str(repo_dir)], err_stream=io.StringIO()) == 0
   assert not tsbuild.exists()
+  assert ws_mod.exists()
   assert repo_lint_bin.exists()
 
   external_target = tmp_path / "external_cache_file"
@@ -40,6 +45,7 @@ def test_clean_preserves_repo_lint_target_and_unlinks_symlinks_safely(tmp_path: 
     return
 
   assert clean.run_cli(["all", "--repo-root", str(repo_dir)], err_stream=io.StringIO()) == 0
+  assert not (repo_dir / "web-ui" / "node_modules").exists()
   assert not (repo_dir / "node_modules").is_symlink()
   assert not (repo_dir / ".ruff_cache").is_symlink()
   assert bool(external_target.stat().st_mode & stat.S_IRUSR)

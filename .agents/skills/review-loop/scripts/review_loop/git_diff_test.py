@@ -1,10 +1,18 @@
-"""Tests for git diff collection, NUL status parsing, and inline budget packing."""
+"""Tests for git diff collection, NUL status parsing, REPO_LINT_BIN handoff, and budget packing."""
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from review_loop.git_diff import MAX_INLINE_DIFF_CHARS, collect_changes, resolve_base
+from review_loop import git_diff
+from review_loop.git_diff import (
+  MAX_INLINE_DIFF_CHARS,
+  collect_changes,
+  resolve_base,
+  resolve_repo_lint_binary,
+)
 from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
 
 
@@ -109,3 +117,47 @@ def test_resolve_base_rejects_flag_injection_degenerate_ranges_and_unknown_revs(
   ):
     with pytest.raises(ValueError):
       resolve_base(repo, invalid)
+
+
+def test_resolve_repo_lint_binary_handoff_fail_fast_warm_reuse_and_auto_build(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  prebuilt = tmp_path / "prebuilt-bin"
+  prebuilt.write_bytes(b"binary")
+  monkeypatch.setenv("REPO_LINT_BIN", str(prebuilt))
+  assert resolve_repo_lint_binary(tmp_path) == prebuilt
+
+  monkeypatch.setenv("REPO_LINT_BIN", str(tmp_path / "missing-repo-lint"))
+  with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
+    resolve_repo_lint_binary(tmp_path)
+
+  monkeypatch.delenv("REPO_LINT_BIN", raising=False)
+  monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
+  lint_dir = tmp_path / "tools" / "repo_lint"
+  (lint_dir / "src").mkdir(parents=True)
+  src_file = lint_dir / "src" / "main.rs"
+  src_file.write_text("fn main() {}\n", encoding="utf-8")
+  (lint_dir / "Cargo.toml").write_text('[package]\nname = "repo_lint"\n', encoding="utf-8")
+
+  exe_name = "repo_lint.exe" if os.name == "nt" else "repo_lint"
+  compiled = lint_dir / "target" / "debug" / exe_name
+  cargo_calls: list[list[str]] = []
+
+  def fake_build(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    cargo_calls.append(cmd)
+    compiled.parent.mkdir(parents=True, exist_ok=True)
+    compiled.write_bytes(b"built")
+    now_ns = max(src_file.stat().st_mtime_ns, (lint_dir / "Cargo.toml").stat().st_mtime_ns) + 1_000
+    os.utime(compiled, ns=(now_ns, now_ns))
+    return subprocess.CompletedProcess(cmd, 0, "", "")
+
+  monkeypatch.setattr(git_diff, "resolve_executable", lambda name: f"/usr/bin/{name}")
+  monkeypatch.setattr(git_diff.subprocess, "run", fake_build)
+
+  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert len(cargo_calls) == 1
+  assert cargo_calls[0][:4] == ["/usr/bin/cargo", "build", "--quiet", "--locked"]
+
+  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert len(cargo_calls) == 1

@@ -94,6 +94,7 @@ fn check_target_dag(
     validate_target_paths(manifest_rel, target, files, file_set, diags);
     validate_target_edges(&graph_idx, target, &mut edges, diags);
   }
+  validate_total_target_file_coverage(manifest_rel, &cfg.targets, files, diags);
 
   for cycle in find_cycles(&node_ids, &edges) {
     diags.push(Diagnostic::error(
@@ -191,36 +192,24 @@ fn validate_target_edges(
       ));
     }
   }
+}
 
-  for tool_id in &target.tool_deps {
-    let Some(&tool_idx) = graph.id_to_idx.get(tool_id.as_str()) else {
+fn validate_total_target_file_coverage(
+  manifest_rel: &str,
+  targets: &[TargetSpec],
+  files: &[String],
+  diags: &mut Vec<Diagnostic>,
+) {
+  for rel in files {
+    let is_owned =
+      targets.iter().any(|target| target.paths.iter().any(|pat| glob_matches(pat, rel)));
+    if !is_owned {
       diags.push(Diagnostic::error(
-        manifest_rel,
+        rel.clone(),
         1,
-        "target-dag-ref",
-        format!("Target '{}' references unknown `tool_deps` target '{tool_id}'.", target.id),
-      ));
-      continue;
-    };
-    if tool_id == &target.id {
-      diags.push(Diagnostic::error(
-        manifest_rel,
-        1,
-        "target-dag-cycle",
-        format!("Target '{}' cannot list itself in `tool_deps`.", target.id),
-      ));
-      continue;
-    }
-    out_set.insert(tool_id.clone());
-    let tool_stratum = graph.all_targets[tool_idx].stratum;
-    if tool_stratum != Stratum::S0 {
-      diags.push(Diagnostic::error(
-        manifest_rel,
-        1,
-        "target-dag-stratum",
+        "target-dag-unowned",
         format!(
-          "Target '{}' `tool_deps` entry '{tool_id}' must belong to Stratum S0 (found {:?}).",
-          target.id, tool_stratum
+          "File '{rel}' does not match any `[[targets]]` entry in `{manifest_rel}`; every tracked file must belong to at least one target."
         ),
       ));
     }

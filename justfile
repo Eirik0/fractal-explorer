@@ -45,16 +45,17 @@ build-server-dev:
 build-ui: check-types-ts
   npx vite build fractal-explorer-ui
 
-# Run fast inner-loop S0, format, Python AST, type, and unit-test checks (skipping rustdoc, Vite, and embed-assets)
+# Run fast inner-loop S0, format, Python AST, type, and unit-test checks (skipping S1 rustdoc, Vite, and embed-assets)
 check-fast: check-ci check-s0 check-format check-lint-python check-types check-tests-linters check-tests-python check-tests-rust-unit check-tests-ui
 
 # Run full Tier-1 static verification, unit + doc tests, embedded UI check, and dependency audit
 check: check-ci check-spelling check-format check-s0 check-types check-lint check-tests check-embed check-deny
 
-# Compile, lint, self-test, and execute Stratum S0 repository verifier
+# Compile, lint, doc-check, self-test, and execute Stratum S0 repository verifier
 [env("CLIPPY_CONF_DIR", ".")]
 check-s0:
   cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
+  cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
   cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
   cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
 
@@ -196,13 +197,11 @@ check-lint-python:
 fix-lint-python:
   uv run --locked ruff check . --fix
 
-# Lint all Rust packages with clippy and verify rustdoc links
+# Lint Stratum S1 workspace crates with clippy and verify rustdoc links
 [env("CLIPPY_CONF_DIR", ".")]
 check-lint-rust:
   cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
-  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
   cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-  cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
 
 # Auto-fix Rust clippy lints
 [env("CLIPPY_CONF_DIR", ".")]

@@ -1,10 +1,10 @@
-"""Unit tests for tools.ci.detect and PR change-routing coverage."""
+"""Unit tests for tools.ci.detect, Target-DAG reverse dependencies, and PR change routing."""
 
 import io
 import os
 import shlex
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import cast
 
 import pytest
@@ -15,21 +15,8 @@ from tools.ci import config, decoders, detect, git_cli
 IGNORED_SCAN_DIRS = frozenset(
   {".git", ".hypothesis", ".pytest_cache", ".venv", "node_modules", "target"}
 )
-
-
-def test_change_detection_modes_and_git_diff_invocation(monkeypatch: pytest.MonkeyPatch) -> None:
-  live_cfg = config.load_config()
-  dispatch_plan = detect.evaluate_changes(live_cfg, "workflow_dispatch", ())
-  assert all(item.run for item in dispatch_plan.decisions)
-
-  infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
-  assert all(item.run for item in infra_plan.decisions)
-
-  rust_only_plan = detect.evaluate_changes(
-    live_cfg, "pull_request", ("crates/fractal_server/src/main.rs",)
-  )
-  scheduled = {item.job.id for item in rust_only_plan.decisions if item.run}
-  assert scheduled == {
+EXPECTED_S1_RUST_JOBS = frozenset(
+  {
     "check-spelling",
     "check-format-rust",
     "check-s0",
@@ -39,9 +26,61 @@ def test_change_detection_modes_and_git_diff_invocation(monkeypatch: pytest.Monk
     "check-deep",
     "build-release",
   }
-  summary = detect.render_detection_summary(rust_only_plan)
-  assert "**8 / 24**" in summary
-  assert "`crates/fractal_server/src/main.rs`" in summary
+)
+
+
+def _discover_host_and_foundation_rust_sources() -> tuple[str, str]:
+  proj_doc = decoders.load_toml_object(
+    (config.REPO_ROOT / "project.toml").read_text(encoding="utf-8")
+  )
+  host_pkgs = cast("list[str]", cast("dict[str, object]", proj_doc["topology"])["host_packages"])
+  host_main = f"{host_pkgs[0]}/src/main.rs"
+
+  raw_targets = cast("list[dict[str, object]]", proj_doc["targets"])
+  foundation_manifest = next(
+    str(entry["cargo_manifest"])
+    for entry in raw_targets
+    if entry.get("stratum") == "s1"
+    and "cargo_manifest" in entry
+    and not cast("list[str]", entry.get("deps", []))
+  )
+  foundation_dir = Path(foundation_manifest).parent.as_posix()
+  return host_main, f"{foundation_dir}/src/lib.rs"
+
+
+def test_change_detection_modes_target_dag_propagation_and_git_diff(
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  live_cfg = config.load_config()
+  dispatch_plan = detect.evaluate_changes(live_cfg, "workflow_dispatch", ())
+  assert all(item.run for item in dispatch_plan.decisions)
+
+  infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
+  assert all(item.run for item in infra_plan.decisions)
+
+  host_main, foundation_lib = _discover_host_and_foundation_rust_sources()
+  for rust_path in (host_main, foundation_lib):
+    rust_plan = detect.evaluate_changes(live_cfg, "pull_request", (rust_path,))
+    scheduled = {item.job.id for item in rust_plan.decisions if item.run}
+    assert scheduled == EXPECTED_S1_RUST_JOBS
+    summary = detect.render_detection_summary(rust_plan)
+    assert "**8 / 24**" in summary
+    assert f"`{rust_path}`" in summary
+
+  linter_plan = detect.evaluate_changes(
+    live_cfg,
+    "pull_request",
+    ("tools/linters/html-validate/attr-sorted.rule.ts",),
+  )
+  linter_jobs = {item.job.id for item in linter_plan.decisions if item.run}
+  assert {
+    "check-tests-linters",
+    "check-lint-html",
+    "check-lint-ts",
+    "check-types-ts",
+  } <= linter_jobs
+  assert "check-lint-css" not in linter_jobs
+  assert "build-release" not in linter_jobs
 
   lock_plan = detect.evaluate_changes(live_cfg, "pull_request", ("Cargo.lock",))
   assert "check-deny" in {item.job.id for item in lock_plan.decisions if item.run}
@@ -152,10 +191,12 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     "check-format-rust",
     "check-s0",
     "check-thresholds",
-    "check-lint-rust",
     "check-tests-python",
     "check-deny",
   } <= s0_jobs
+  assert "check-lint-rust" not in s0_jobs
+  assert "check-deep" not in s0_jobs
+  assert "build-release" not in s0_jobs
 
   for member in members:
     manifest_jobs = {
@@ -255,3 +296,26 @@ def test_hooks_json_and_ruff_toml_enforce_uniform_py315_target() -> None:
   )
   assert ruff_cfg.get("target-version") == "py315"
   assert "per-file-target-version" not in ruff_cfg
+
+
+def test_targets_cover_every_tracked_file_and_ci_paths_avoid_shadowing_wildcards() -> None:
+  live_cfg = config.load_config()
+  all_target_patterns = tuple(pat for node in live_cfg.targets.values() for pat in node.paths)
+  raw_tracked = git_cli.run_git(config.REPO_ROOT, "ls-files", "-z").stdout
+  tracked_files = [entry for entry in raw_tracked.split("\0") if entry]
+  assert tracked_files
+  unowned = [
+    rel
+    for rel in tracked_files
+    if not any(PurePosixPath(rel).full_match(pat) for pat in all_target_patterns)
+  ]
+  assert unowned == [], f"Tracked files missing from project.toml [[targets]]: {unowned}"
+
+  ci_doc = decoders.load_toml_object(config.DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+  for job_entry in cast("list[dict[str, object]]", ci_doc["jobs"]):
+    raw_paths = cast("list[str]", job_entry.get("paths", []))
+    shadow_globs = [pat for pat in raw_paths if pat.startswith("**/")]
+    assert shadow_globs == [], (
+      f"Job '{job_entry['id']}' uses global wildcard paths {shadow_globs} instead of "
+      "targets + filter_globs"
+    )

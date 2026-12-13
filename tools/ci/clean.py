@@ -10,25 +10,25 @@ import tempfile
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TextIO
+from typing import TextIO, cast
 
 from tools.ci.config import REPO_ROOT
+from tools.ci.decoders import load_json_object
 
 
 SKIP_TSBUILDINFO_DIRS = frozenset({".git", ".venv", "node_modules", "target"})
-CLEAN_ALL_REL_PATHS = (
+CLEAN_ALL_STATIC_REL_PATHS = (
   ".cargo-tools",
   ".hypothesis",
   ".pytest_cache",
   ".ruff_cache",
   ".rumdl_cache",
   ".venv",
-  "fractal-explorer-ui/node_modules",
   "node_modules",
   "tools/repo_lint/target",
 )
 USAGE = "Usage: python -m tools.ci.clean <build | all> [--repo-root <path>]"
-VENV_STUB_PREFIX = "fe-venv-stub-"
+VENV_STUB_PREFIX = "venv-clean-stub-"
 _REPO_ROOT_ARG_TOKENS = 2
 
 
@@ -64,7 +64,8 @@ def run_cli(argv: Sequence[str] | None = None, *, err_stream: TextIO | None = No
 def clean_all_artifacts(repo_root: Path = REPO_ROOT) -> list[Path]:
   """Remove incremental build artifacts, tool caches, and local dependency directories."""
   removed = clean_build_artifacts(repo_root)
-  for rel in CLEAN_ALL_REL_PATHS:
+  rel_paths = (*_discover_workspace_node_modules(repo_root), *CLEAN_ALL_STATIC_REL_PATHS)
+  for rel in rel_paths:
     target = repo_root / rel
     if target.exists() or target.is_symlink():
       _remove_path(target)
@@ -83,6 +84,23 @@ def clean_build_artifacts(repo_root: Path = REPO_ROOT) -> list[Path]:
         _remove_path(candidate)
         removed.append(candidate)
   return removed
+
+
+def _discover_workspace_node_modules(repo_root: Path) -> tuple[str, ...]:
+  pkg_path = repo_root / "package.json"
+  if not pkg_path.is_file():
+    return ()
+  pkg_data = load_json_object(pkg_path.read_text(encoding="utf-8"))
+  raw_workspaces = pkg_data.get("workspaces")
+  if not isinstance(raw_workspaces, Sequence) or isinstance(raw_workspaces, (str, bytes)):
+    return ()
+  entries: list[str] = []
+  for item in cast("Sequence[object]", raw_workspaces):
+    if isinstance(item, str):
+      cleaned = item.strip().strip("/")
+      if cleaned and ".." not in cleaned.split("/"):
+        entries.append(f"{cleaned}/node_modules")
+  return tuple(sorted(set(entries)))
 
 
 def _parse_args(argv: Sequence[str]) -> tuple[str, Path] | None:

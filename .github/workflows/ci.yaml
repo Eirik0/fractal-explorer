@@ -41,6 +41,7 @@ jobs:
       check-format-toml: ${{ steps.detect.outputs.check-format-toml }}
       check-s0: ${{ steps.detect.outputs.check-s0 }}
       check-thresholds: ${{ steps.detect.outputs.check-thresholds }}
+      check-tests-linters: ${{ steps.detect.outputs.check-tests-linters }}
       check-lint-css: ${{ steps.detect.outputs.check-lint-css }}
       check-lint-html: ${{ steps.detect.outputs.check-lint-html }}
       check-lint-ts: ${{ steps.detect.outputs.check-lint-ts }}
@@ -52,7 +53,6 @@ jobs:
       check-deny: ${{ steps.detect.outputs.check-deny }}
       check-types-python: ${{ steps.detect.outputs.check-types-python }}
       check-types-ts: ${{ steps.detect.outputs.check-types-ts }}
-      check-tests-linters: ${{ steps.detect.outputs.check-tests-linters }}
       check-tests-python: ${{ steps.detect.outputs.check-tests-python }}
       check-tests-rust: ${{ steps.detect.outputs.check-tests-rust }}
       check-deep: ${{ steps.detect.outputs.check-deep }}
@@ -178,8 +178,8 @@ jobs:
           uv run --locked tombi format --check
 
   check-s0:
-    name: 🏛️ check-s0 / ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: 🏛️ check-s0 / 🐧 ubuntu
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     needs:
       - determine-which-jobs
@@ -193,12 +193,6 @@ jobs:
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
     env:
       CLIPPY_CONF_DIR: .
-    strategy:
-      matrix:
-        include:
-          - { name: 🐧 ubuntu, os: ubuntu-latest }
-          - { name: 🖼️ windows, os: windows-latest }
-          - { name: 🍏 macos, os: macos-latest }
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -215,8 +209,102 @@ jobs:
       - name: 🏛️ Verify Stratum S0 (repo_lint)
         run: |
           cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
           cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
           cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
+      - name: ⬆️ Upload prebuilt repo_lint binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repo-lint-ubuntu-latest
+          path: tools/repo_lint/target/debug/repo_lint
+          if-no-files-found: error
+          retention-days: 1
+
+  check-s0-windows:
+    name: 🏛️ check-s0 / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-s0 == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
+    env:
+      CLIPPY_CONF_DIR: .
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable clippy
+        uses: $/.github/actions/setup-rust
+        with:
+          components: clippy
+      - name: 🧪 Set up cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: 🏛️ Verify Stratum S0 (repo_lint)
+        run: |
+          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+          cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
+      - name: ⬆️ Upload prebuilt repo_lint binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repo-lint-windows-latest
+          path: tools/repo_lint/target/debug/repo_lint.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  check-s0-macos:
+    name: 🏛️ check-s0 / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-s0 == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
+    env:
+      CLIPPY_CONF_DIR: .
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable clippy
+        uses: $/.github/actions/setup-rust
+        with:
+          components: clippy
+      - name: 🧪 Set up cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: 🏛️ Verify Stratum S0 (repo_lint)
+        run: |
+          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+          cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
+      - name: ⬆️ Upload prebuilt repo_lint binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repo-lint-macos-latest
+          path: tools/repo_lint/target/debug/repo_lint
+          if-no-files-found: error
+          retention-days: 1
 
   check-thresholds:
     name: 📏 check-thresholds / 🐧 ubuntu
@@ -224,23 +312,106 @@ jobs:
     timeout-minutes: 15
     needs:
       - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
       - check-s0
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-thresholds == 'true' &&
-      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true')
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0.result == 'success'
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: 🦀 Set up Rust stable
-        uses: $/.github/actions/setup-rust
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-ubuntu-latest
       - name: 📏 Check S1 threshold ceilings (repo_lint)
         run: |
-          cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check-thresholds
+          ./tools/repo_lint/target/debug/repo_lint check-thresholds
+
+  check-tests-linters:
+    name: 🧪 check-tests-linters / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-linters == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: ⚗️ Run custom linter unit tests
+        run: |
+          node --test "tools/linters/**/*.test.ts"
+
+  check-tests-linters-windows:
+    name: 🧪 check-tests-linters / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-linters == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: ⚗️ Run custom linter unit tests
+        run: |
+          node --test "tools/linters/**/*.test.ts"
+
+  check-tests-linters-macos:
+    name: 🧪 check-tests-linters / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-linters == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: ⚗️ Run custom linter unit tests
+        run: |
+          node --test "tools/linters/**/*.test.ts"
 
   check-lint-css:
     name: 👨‍🎨 check-lint-css / 🐧 ubuntu
@@ -274,11 +445,13 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-oxfmt
+      - check-tests-linters
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-html == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-tests-linters.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true')
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -299,11 +472,13 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-oxfmt
+      - check-tests-linters
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-ts == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-tests-linters.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true')
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -372,25 +547,23 @@ jobs:
           uv run --locked python -m tools.py_repo_lint
 
   check-lint-rust:
-    name: 🔎 check-lint-rust / ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: 🔎 check-lint-rust / 🐧 ubuntu
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     needs:
       - determine-which-jobs
       - check-format-rust
+      - check-format-toml
+      - check-s0
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true')
     env:
       CLIPPY_CONF_DIR: .
-    strategy:
-      matrix:
-        include:
-          - { name: 🐧 ubuntu, os: ubuntu-latest }
-          - { name: 🖼️ windows, os: windows-latest }
-          - { name: 🍏 macos, os: macos-latest }
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -403,9 +576,71 @@ jobs:
       - name: ✨ Check lint (clippy & rustdoc)
         run: |
           cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
-          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
           cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
+
+  check-lint-rust-windows:
+    name: 🔎 check-lint-rust / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0-windows
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true')
+    env:
+      CLIPPY_CONF_DIR: .
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable clippy
+        uses: $/.github/actions/setup-rust
+        with:
+          components: clippy
+      - name: ✨ Check lint (clippy & rustdoc)
+        run: |
+          cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+          cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+
+  check-lint-rust-macos:
+    name: 🔎 check-lint-rust / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0-macos
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true')
+    env:
+      CLIPPY_CONF_DIR: .
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable clippy
+        uses: $/.github/actions/setup-rust
+        with:
+          components: clippy
+      - name: ✨ Check lint (clippy & rustdoc)
+        run: |
+          cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+          cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
   check-lint-toml:
     name: 👷 check-lint-toml / 🐧 ubuntu
@@ -495,11 +730,13 @@ jobs:
     timeout-minutes: 15
     needs:
       - determine-which-jobs
+      - check-format-python
       - check-lint-python
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-types-python == 'true' &&
+      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
       (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true')
     steps:
       - name: 🛒 Checkout repo
@@ -521,11 +758,15 @@ jobs:
     timeout-minutes: 15
     needs:
       - determine-which-jobs
+      - check-format-oxfmt
+      - check-tests-linters
       - check-lint-ts
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-types-ts == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-tests-linters.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true')
     steps:
       - name: 🛒 Checkout repo
@@ -540,62 +781,39 @@ jobs:
         run: |
           npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json
 
-  check-tests-linters:
-    name: 🧪 check-tests-linters / ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-types-ts
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-linters == 'true' &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
-    strategy:
-      matrix:
-        include:
-          - { name: 🐧 ubuntu, os: ubuntu-latest }
-          - { name: 🖼️ windows, os: windows-latest }
-          - { name: 🍏 macos, os: macos-latest }
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ⚗️ Run custom linter unit tests
-        run: |
-          node --test "tools/linters/**/*.test.ts"
-
   check-tests-python:
-    name: 🐍 check-tests-python / ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: 🐍 check-tests-python / 🐧 ubuntu
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     needs:
       - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
       - check-s0
+      - check-format-python
+      - check-lint-python
       - check-types-python
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-tests-python == 'true' &&
-      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0.result == 'success' &&
+      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
+      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
       (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
-    strategy:
-      matrix:
-        include:
-          - { name: 🐧 ubuntu, os: ubuntu-latest }
-          - { name: 🖼️ windows, os: windows-latest }
-          - { name: 🍏 macos, os: macos-latest }
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-ubuntu-latest
       - name: 🐍 Set up Python
         uses: $/.github/actions/setup-python
         with:
@@ -605,30 +823,188 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: just@1.59.0
-      - name: 🦀 Set up Rust stable
-        uses: $/.github/actions/setup-rust
+      - name: ⚗️ Run Python unit tests
+        run: |
+          uv run --locked pytest
+
+  check-tests-python-windows:
+    name: 🐍 check-tests-python / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0-windows
+      - check-format-python
+      - check-lint-python
+      - check-types-python
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-python == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0-windows.result == 'success' &&
+      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
+      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
+      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint.exe
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-windows-latest
+      - name: 🐍 Set up Python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚡ Set up just
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: just@1.59.0
+      - name: ⚗️ Run Python unit tests
+        run: |
+          uv run --locked pytest
+
+  check-tests-python-macos:
+    name: 🐍 check-tests-python / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0-macos
+      - check-format-python
+      - check-lint-python
+      - check-types-python
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-python == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0-macos.result == 'success' &&
+      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
+      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
+      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-macos-latest
+      - name: 🐍 Set up Python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚡ Set up just
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: just@1.59.0
       - name: ⚗️ Run Python unit tests
         run: |
           uv run --locked pytest
 
   check-tests-rust:
-    name: 🦀 check-tests-rust / ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: 🦀 check-tests-rust / 🐧 ubuntu
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     needs:
       - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0
       - check-lint-rust
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
-    strategy:
-      matrix:
-        include:
-          - { name: 🐧 ubuntu, os: ubuntu-latest }
-          - { name: 🖼️ windows, os: windows-latest }
-          - { name: 🍏 macos, os: macos-latest }
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🧪 Set up cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: ⚗️ Run Rust unit and doc tests
+        run: |
+          cargo nextest run --locked --workspace
+          cargo test --doc --locked --workspace
+
+  check-tests-rust-windows:
+    name: 🦀 check-tests-rust / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0-windows
+      - check-lint-rust-windows
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🧪 Set up cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: ⚗️ Run Rust unit and doc tests
+        run: |
+          cargo nextest run --locked --workspace
+          cargo test --doc --locked --workspace
+
+  check-tests-rust-macos:
+    name: 🦀 check-tests-rust / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0-macos
+      - check-lint-rust-macos
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -651,11 +1027,17 @@ jobs:
     timeout-minutes: 30
     needs:
       - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0
       - check-lint-rust
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-deep == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     steps:
       - name: 🛒 Checkout repo
@@ -677,23 +1059,85 @@ jobs:
           cargo test --locked --release -p fractal_engine --test deep_oracles --features deep-tests
 
   check-tests-ui:
-    name: 🧪 check-tests-ui / ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: 🧪 check-tests-ui / 🐧 ubuntu
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     needs:
       - determine-which-jobs
+      - check-format-oxfmt
+      - check-tests-linters
+      - check-lint-ts
       - check-types-ts
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-tests-linters.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
-    strategy:
-      matrix:
-        include:
-          - { name: 🐧 ubuntu, os: ubuntu-latest }
-          - { name: 🖼️ windows, os: windows-latest }
-          - { name: 🍏 macos, os: macos-latest }
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: ⚗️ Run UI unit tests
+        run: |
+          node --test "fractal-explorer-ui/src/**/*.test.ts"
+
+  check-tests-ui-windows:
+    name: 🧪 check-tests-ui / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+      - check-tests-linters-windows
+      - check-lint-ts
+      - check-types-ts
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-tests-linters-windows.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: ⚗️ Run UI unit tests
+        run: |
+          node --test "fractal-explorer-ui/src/**/*.test.ts"
+
+  check-tests-ui-macos:
+    name: 🧪 check-tests-ui / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+      - check-tests-linters-macos
+      - check-lint-ts
+      - check-types-ts
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-tests-linters-macos.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -708,29 +1152,137 @@ jobs:
           node --test "fractal-explorer-ui/src/**/*.test.ts"
 
   build-release:
-    name: 📦 build-release / ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: 📦 build-release / 🐧 ubuntu
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     needs:
       - determine-which-jobs
+      - check-format-oxfmt
       - check-lint-css
+      - check-tests-linters
       - check-lint-html
+      - check-lint-ts
       - check-types-ts
+      - check-format-rust
+      - check-format-toml
+      - check-s0
       - check-lint-rust
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.build-release == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-lint-css.result == 'success' || needs.determine-which-jobs.outputs.check-lint-css != 'true') &&
+      (needs.check-tests-linters.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
       (needs.check-lint-html.result == 'success' || needs.determine-which-jobs.outputs.check-lint-html != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
-    strategy:
-      matrix:
-        include:
-          - { name: 🐧 ubuntu, os: ubuntu-latest }
-          - { name: 🖼️ windows, os: windows-latest }
-          - { name: 🍏 macos, os: macos-latest }
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🦀 Set up Rust stable clippy
+        uses: $/.github/actions/setup-rust
+        with:
+          components: clippy
+      - name: 🏗️ Build production UI and embedded release server
+        run: |
+          npx vite build fractal-explorer-ui
+          node --test fractal-explorer-ui/bundle.smoke.test.ts
+          cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
+          cargo test --locked -p fractal_server --features embed-assets
+          cargo build --locked -p fractal_server --release --features embed-assets
+
+  build-release-windows:
+    name: 📦 build-release / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+      - check-lint-css
+      - check-tests-linters-windows
+      - check-lint-html
+      - check-lint-ts
+      - check-types-ts
+      - check-format-rust
+      - check-format-toml
+      - check-s0-windows
+      - check-lint-rust-windows
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.build-release == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-lint-css.result == 'success' || needs.determine-which-jobs.outputs.check-lint-css != 'true') &&
+      (needs.check-tests-linters-windows.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
+      (needs.check-lint-html.result == 'success' || needs.determine-which-jobs.outputs.check-lint-html != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🦀 Set up Rust stable clippy
+        uses: $/.github/actions/setup-rust
+        with:
+          components: clippy
+      - name: 🏗️ Build production UI and embedded release server
+        run: |
+          npx vite build fractal-explorer-ui
+          node --test fractal-explorer-ui/bundle.smoke.test.ts
+          cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
+          cargo test --locked -p fractal_server --features embed-assets
+          cargo build --locked -p fractal_server --release --features embed-assets
+
+  build-release-macos:
+    name: 📦 build-release / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 30
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+      - check-lint-css
+      - check-tests-linters-macos
+      - check-lint-html
+      - check-lint-ts
+      - check-types-ts
+      - check-format-rust
+      - check-format-toml
+      - check-s0-macos
+      - check-lint-rust-macos
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.build-release == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-lint-css.result == 'success' || needs.determine-which-jobs.outputs.check-lint-css != 'true') &&
+      (needs.check-tests-linters-macos.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
+      (needs.check-lint-html.result == 'success' || needs.determine-which-jobs.outputs.check-lint-html != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -765,24 +1317,38 @@ jobs:
       - check-format-rust
       - check-format-toml
       - check-s0
+      - check-s0-windows
+      - check-s0-macos
       - check-thresholds
+      - check-tests-linters
+      - check-tests-linters-windows
+      - check-tests-linters-macos
       - check-lint-css
       - check-lint-html
       - check-lint-ts
       - check-lint-markdown
       - check-lint-python
       - check-lint-rust
+      - check-lint-rust-windows
+      - check-lint-rust-macos
       - check-lint-toml
       - check-lint-workflows
       - check-deny
       - check-types-python
       - check-types-ts
-      - check-tests-linters
       - check-tests-python
+      - check-tests-python-windows
+      - check-tests-python-macos
       - check-tests-rust
+      - check-tests-rust-windows
+      - check-tests-rust-macos
       - check-deep
       - check-tests-ui
+      - check-tests-ui-windows
+      - check-tests-ui-macos
       - build-release
+      - build-release-windows
+      - build-release-macos
     if: always()
     steps:
       - name: 🛒 Checkout repo

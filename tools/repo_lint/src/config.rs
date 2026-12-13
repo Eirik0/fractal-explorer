@@ -168,8 +168,6 @@ pub(crate) struct TargetSpec {
   #[serde(default)]
   pub(crate) paths: Vec<String>,
   pub(crate) stratum: Stratum,
-  #[serde(default)]
-  pub(crate) tool_deps: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

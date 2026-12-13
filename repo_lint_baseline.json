@@ -6,10 +6,6 @@
       "py-call-stepdown",
       "py-public-first"
     ],
-    ".agents/skills/review-loop/scripts/review_loop/git_diff.py": [
-      "py-call-stepdown",
-      "py-public-first"
-    ],
     ".agents/skills/review-loop/scripts/review_loop/rubric.py": [
       "py-call-stepdown",
       "py-public-first"
@@ -271,14 +267,7 @@
       "filename-snake-case",
       "ts-public-first"
     ],
-    "tools/ci/config.py": ["py-call-stepdown", "py-public-first"],
-    "tools/ci/detect.py": ["py-call-stepdown", "py-public-first"],
-    "tools/ci/gate.py": ["py-call-stepdown", "py-public-first"],
-    "tools/ci/generator.py": ["py-call-stepdown", "py-public-first"],
-    "tools/ci/release.py": ["py-call-stepdown", "py-public-first"],
     "tools/launcher/ansi_enabler.py": ["py-call-stepdown"],
-    "tools/launcher/dev.py": ["py-call-stepdown"],
-    "tools/launcher/processes.py": ["py-public-first"],
     "tools/launcher/server_launcher.py": ["py-call-stepdown", "py-public-first"],
     "tools/linters/html-validate/attr-sorted.rule.test.ts": ["filename-snake-case"],
     "tools/linters/html-validate/attr-sorted.rule.ts": [

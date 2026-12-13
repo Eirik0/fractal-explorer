@@ -6,9 +6,7 @@ banned_project_identifiers = ["fractal"]
 name = "fractal-explorer"
 portable_exempt_paths = [
   ".agents/skills/**",
-  "tools/ci/**",
   "tools/dictionaries/**",
-  "tools/launcher/**",
 ]
 ui_bundle_dir = "target/ui-dist"
 
@@ -108,17 +106,45 @@ fractal_state = [
 
 [[targets]]
 deps = []
+id = "workspace-config"
+paths = [
+  ".*",
+  ".cargo/**",
+  ".config/**",
+  ".github/**",
+  ".vscode/**",
+  "Cargo.lock",
+  "Cargo.toml",
+  "LICENSE",
+  "conftest.py",
+  "deny.toml",
+  "justfile",
+  "knip.json",
+  "mise.lock",
+  "mise.toml",
+  "package-lock.json",
+  "package.json",
+  "project.toml",
+  "pyproject.toml",
+  "rust-toolchain.toml",
+  "tools/__init__.py",
+  "tools/dictionaries/**",
+  "tsconfig.base.json",
+  "uv.lock",
+]
+stratum = "s0"
+
+[[targets]]
+deps = []
 id = "ci-tools"
 paths = ["tools/ci/**"]
 stratum = "s0"
-tool_deps = []
 
 [[targets]]
 deps = ["ci-tools"]
 id = "py-repo-lint"
 paths = ["tools/py_repo_lint/**"]
 stratum = "s0"
-tool_deps = []
 
 [[targets]]
 cargo_manifest = "tools/repo_lint/Cargo.toml"
@@ -131,21 +157,18 @@ paths = [
   "tools/repo_lint/**",
 ]
 stratum = "s0"
-tool_deps = []
 
 [[targets]]
 deps = []
 id = "custom-linters"
 paths = ["tools/linters/**"]
 stratum = "s0"
-tool_deps = ["repo-lint"]
 
 [[targets]]
-deps = []
+deps = ["ci-tools"]
 id = "dev-launcher"
 paths = ["tools/launcher/**"]
 stratum = "s0"
-tool_deps = ["py-repo-lint"]
 
 [[targets]]
 cargo_manifest = "crates/fractal_core/Cargo.toml"
@@ -154,7 +177,6 @@ deps = []
 id = "fractal-core"
 paths = ["crates/fractal_core/**"]
 stratum = "s1"
-tool_deps = ["repo-lint"]
 
 [[targets]]
 cargo_manifest = "crates/fractal_engine/Cargo.toml"
@@ -163,7 +185,6 @@ deps = ["fractal-core"]
 id = "fractal-engine"
 paths = ["crates/fractal_engine/**"]
 stratum = "s1"
-tool_deps = ["repo-lint"]
 
 [[targets]]
 cargo_manifest = "crates/fractal_state/Cargo.toml"
@@ -172,7 +193,6 @@ deps = ["fractal-core", "fractal-engine"]
 id = "fractal-state"
 paths = ["crates/fractal_state/**"]
 stratum = "s1"
-tool_deps = ["repo-lint"]
 
 [[targets]]
 cargo_manifest = "crates/fractal_server/Cargo.toml"
@@ -181,14 +201,12 @@ deps = ["fractal-core", "fractal-engine", "fractal-state"]
 id = "fractal-server"
 paths = ["crates/fractal_server/**"]
 stratum = "s1"
-tool_deps = ["repo-lint"]
 
 [[targets]]
 deps = []
 id = "ui"
 paths = ["fractal-explorer-ui/**"]
 stratum = "s1"
-tool_deps = ["custom-linters", "repo-lint"]
 
 [[targets]]
 deps = []
@@ -200,7 +218,6 @@ paths = [
   "docs/**",
 ]
 stratum = "s2"
-tool_deps = ["py-repo-lint", "repo-lint"]
 
 [launcher]
 backend_bin = "fractal_explorer"

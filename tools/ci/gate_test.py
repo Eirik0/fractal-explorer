@@ -1,4 +1,4 @@
-"""Unit tests for tools.ci.gate."""
+"""Unit tests for tools.ci.gate across per-OS unrolled CI job legs."""
 
 import io
 import json
@@ -9,52 +9,61 @@ import pytest
 from tools.ci import config, gate
 
 
-def test_gate_evaluates_success_skips_and_non_leaf_or_upstream_failures() -> None:
+def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() -> None:
   live_cfg = config.load_config()
+  legs = config.expand_job_legs(live_cfg)
   outputs = {
-    job.id: ("true" if job.id == "check-format-oxfmt" else "false") for job in live_cfg.jobs
+    job.id: ("true" if job.id in {"check-format-rust", "check-s0"} else "false")
+    for job in live_cfg.jobs
   }
 
   passing_needs: dict[str, object] = {
     "determine-which-jobs": {"result": "success", "outputs": outputs},
     **{
-      job.id: {"result": "success" if job.id == "check-format-oxfmt" else "skipped"}
-      for job in live_cfg.jobs
+      leg.yaml_id: {
+        "result": "success" if leg.job.id in {"check-format-rust", "check-s0"} else "skipped"
+      }
+      for leg in legs
     },
   }
   pass_report = gate.evaluate_gate(live_cfg, passing_needs)
   assert pass_report.passed
+  assert len(pass_report.rows) == len(legs)
   assert "✅ All Checks Passed" in gate.render_gate_summary(pass_report)
 
-  non_leaf_fail_needs: dict[str, object] = {
-    "determine-which-jobs": {"result": "success", "outputs": outputs},
-    **{
-      job.id: {"result": "failure" if job.id == "check-format-oxfmt" else "skipped"}
-      for job in live_cfg.jobs
-    },
+  win_leg_fail_needs: dict[str, object] = {
+    **passing_needs,
+    "check-s0-windows": {"result": "failure"},
   }
-  fail_report = gate.evaluate_gate(live_cfg, non_leaf_fail_needs)
-  assert not fail_report.passed
-  assert "❌ CI Gate Failed" in gate.render_gate_summary(fail_report)
+  win_fail_report = gate.evaluate_gate(live_cfg, win_leg_fail_needs)
+  assert not win_fail_report.passed
+  assert "❌ CI Gate Failed" in gate.render_gate_summary(win_fail_report)
+  ubuntu_row = next(row for row in win_fail_report.rows if row.yaml_id == "check-s0")
+  win_row = next(row for row in win_fail_report.rows if row.yaml_id == "check-s0-windows")
+  assert ubuntu_row.passed
+  assert not win_row.passed
+  assert "Failed" in win_row.badge
 
-  blocked_outputs = {**outputs, "check-lint-ts": "true"}
+  blocked_outputs = {**outputs, "check-thresholds": "true"}
   blocked_needs: dict[str, object] = {
-    **non_leaf_fail_needs,
+    **passing_needs,
     "determine-which-jobs": {"result": "success", "outputs": blocked_outputs},
+    "check-s0": {"result": "failure"},
+    "check-thresholds": {"result": "skipped"},
   }
   blocked_report = gate.evaluate_gate(live_cfg, blocked_needs)
   assert not blocked_report.passed
-  lint_row = next(row for row in blocked_report.rows if row.job.id == "check-lint-ts")
-  assert "Blocked" in lint_row.badge
+  thresh_row = next(row for row in blocked_report.rows if row.yaml_id == "check-thresholds")
+  assert "Blocked" in thresh_row.badge
 
   cancelled_needs: dict[str, object] = {
     **passing_needs,
-    "check-format-oxfmt": {"result": "cancelled"},
+    "check-format-rust": {"result": "cancelled"},
   }
   cancelled_report = gate.evaluate_gate(live_cfg, cancelled_needs)
   assert not cancelled_report.passed
-  oxfmt_row = next(row for row in cancelled_report.rows if row.job.id == "check-format-oxfmt")
-  assert "Cancelled" in oxfmt_row.badge
+  rustfmt_row = next(row for row in cancelled_report.rows if row.yaml_id == "check-format-rust")
+  assert "Cancelled" in rustfmt_row.badge
 
   det_fail_report = gate.evaluate_gate(
     live_cfg, {"determine-which-jobs": {"result": "failure", "outputs": {}}}
@@ -77,13 +86,14 @@ def test_gate_cli_writes_summary_and_returns_expected_exit_codes(
   assert "NEEDS_JSON" in missing_err.getvalue()
 
   live_cfg = config.load_config()
+  legs = config.expand_job_legs(live_cfg)
   gate_sum = tmp_path / "gate_summary.md"
   needs_payload = {
     "determine-which-jobs": {
       "result": "success",
       "outputs": {job.id: "false" for job in live_cfg.jobs},
     },
-    **{job.id: {"result": "skipped"} for job in live_cfg.jobs},
+    **{leg.yaml_id: {"result": "skipped"} for leg in legs},
   }
   monkeypatch.setenv("NEEDS_JSON", json.dumps(needs_payload))
   monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(gate_sum))

@@ -68,7 +68,6 @@ demo_widget_allowed_in_exempt_dictionary
         id: "tool-a".to_owned(),
         paths: vec!["tools/**".to_owned()],
         stratum: Stratum::S0,
-        tool_deps: Vec::new(),
       },
       TargetSpec {
         cargo_manifest: None,
@@ -77,16 +76,14 @@ demo_widget_allowed_in_exempt_dictionary
         id: "tool-b".to_owned(),
         paths: vec!["tools/**".to_owned()],
         stratum: Stratum::S0,
-        tool_deps: Vec::new(),
       },
       TargetSpec {
         cargo_manifest: Some("crates/app_core/Cargo.toml".to_owned()),
         cargo_package: Some("app_core".to_owned()),
-        deps: Vec::new(),
+        deps: vec!["tool-a".to_owned()],
         id: "app-core".to_owned(),
         paths: vec!["crates/app_core/**".to_owned()],
         stratum: Stratum::S1,
-        tool_deps: vec!["app-engine".to_owned()],
       },
       TargetSpec {
         cargo_manifest: Some("crates/app_engine/Cargo.toml".to_owned()),
@@ -95,7 +92,6 @@ demo_widget_allowed_in_exempt_dictionary
         id: "app-engine".to_owned(),
         paths: vec!["crates/app_engine/**".to_owned()],
         stratum: Stratum::S1,
-        tool_deps: Vec::new(),
       },
     ],
     ..RepoLintConfig::default()
@@ -108,7 +104,17 @@ demo_widget_allowed_in_exempt_dictionary
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
 
   assert!(rules.contains("target-dag-cycle"), "expected cycle in tool-a <-> tool-b: {diags:?}");
-  assert!(rules.contains("target-dag-stratum"), "expected S1 tool_deps non-S0 error: {diags:?}");
+  assert!(rules.contains("target-dag-stratum"), "expected S1 -> S0 deps stratum error: {diags:?}");
+  assert!(rules.contains("target-dag-unowned"), "expected unowned root Cargo.toml hit: {diags:?}");
+  assert_eq!(
+    diags
+      .iter()
+      .filter(|d| d.rule == "target-dag-unowned")
+      .map(|d| d.file.as_str())
+      .collect::<Vec<_>>(),
+    vec!["Cargo.toml"],
+    "expected only Cargo.toml to be unowned: {diags:?}"
+  );
   assert!(
     rules.contains("target-dag-cargo-sync"),
     "expected missing app-engine -> app-core deps edge: {diags:?}"
