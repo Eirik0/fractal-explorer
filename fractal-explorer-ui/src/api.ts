@@ -1,6 +1,6 @@
-import * as Fractal from "./fractal.types.ts";
-import * as Message from "./message.types.ts";
-import * as Strategy from "./strategy.types.ts";
+import * as Fractal from "./fractal_types.ts";
+import * as Message from "./message_types.ts";
+import * as Strategy from "./strategy_types.ts";
 
 interface Resize {
   readonly type: typeof Message.RESIZE;

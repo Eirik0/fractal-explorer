@@ -1,5 +1,5 @@
 import { type WorkerMessage } from "./api.ts";
-import * as Message from "./message.types.ts";
+import * as Message from "./message_types.ts";
 
 const MAX_FRACTAL_DIMENSION = 16_384;
 const MAX_FRACTAL_PIXELS = 33_554_432;

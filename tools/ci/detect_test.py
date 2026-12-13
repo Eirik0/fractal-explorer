@@ -71,7 +71,7 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
   linter_plan = detect.evaluate_changes(
     live_cfg,
     "pull_request",
-    ("tools/linters/html-validate/attr-sorted.rule.ts",),
+    ("tools/linters/html-validate/attr_sorted.ts",),
   )
   linter_jobs = {item.job.id for item in linter_plan.decisions if item.run}
   assert {
@@ -116,7 +116,7 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   assert "check-deep" not in ui_jobs
 
   smoke_target = live_cfg.targets["ui-smoke"]
-  smoke_file = f"{ui_prefix}bundle.smoke.test.ts"
+  smoke_file = f"{ui_prefix}bundle_smoke_test.ts"
   assert smoke_target.stratum == "s2"
   smoke_plan = detect.evaluate_changes(live_cfg, "pull_request", (smoke_file,))
   smoke_jobs = {item.job.id for item in smoke_plan.decisions if item.run}

@@ -107,7 +107,7 @@
     "unicorn/filename-case": [
       "error",
       {
-        "case": "kebabCase"
+        "case": "snakeCase"
       }
     ],
     "unicorn/no-array-for-each": "error",
@@ -127,14 +127,14 @@
   "overrides": [
     {
       "files": ["**/*.ts"],
-      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
+      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "rules": {
         "project/identifier-case": "error"
       }
     },
     {
       "files": ["fractal-explorer-ui/**/*", "**/*.config.*"],
-      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
+      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "rules": {
         "eslint/no-restricted-properties": [
           "error",
@@ -172,8 +172,8 @@
     },
     {
       "files": [
-        "fractal-explorer-ui/src/settings/ui.utils.ts",
-        "fractal-explorer-ui/src/**/*.dom.ts"
+        "fractal-explorer-ui/src/settings/ui_utils.ts",
+        "fractal-explorer-ui/src/**/*_dom.ts"
       ],
       "rules": {
         "eslint/no-restricted-properties": [
@@ -195,31 +195,32 @@
     },
     {
       "files": ["fractal-explorer-ui/**/api.ts", "fractal-explorer-ui/**/*.api.ts"],
-      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
+      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "rules": {
         "project/mangling-underscore": ["error", "forbid"]
       }
     },
     {
       "files": ["**/*.config.*"],
-      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
+      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "env": {
         "node": true
       },
       "rules": {
         "project/identifier-case": ["error", { "allowObjectPropertyKeys": true }],
-        "project/mangling-underscore": "off"
+        "project/mangling-underscore": "off",
+        "unicorn/filename-case": "off"
       }
     },
     {
-      "files": ["**/*.test.ts"],
+      "files": ["**/*_test.ts"],
       "rules": {
         "eslint/max-lines-per-function": "off"
       }
     },
     {
-      "files": ["fractal-explorer-ui/**/*.test.ts"],
-      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
+      "files": ["fractal-explorer-ui/**/*_test.ts"],
+      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "env": {
         "node": true
       },
@@ -237,7 +238,7 @@
     },
     {
       "files": ["tools/linters/oxlint/**/*.ts"],
-      "jsPlugins": ["./tools/linters/oxlint/index.ts"],
+      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "rules": {
         "project/identifier-case": ["error", { "allowEstreeVisitors": true }]
       }

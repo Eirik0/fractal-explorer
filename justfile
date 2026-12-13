@@ -84,7 +84,7 @@ check-deny:
 
 # Build production UI, run bundle smoke test, and verify Rust embed-assets
 check-embed: build-ui
-  node --test fractal-explorer-ui/bundle.smoke.test.ts
+  node --test fractal-explorer-ui/bundle_smoke_test.ts
   cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
   cargo test --locked -p fractal_server --features embed-assets
 
@@ -219,7 +219,7 @@ check-lint-workflows:
 
 # Run custom linter unit tests
 check-tests-linters:
-  node --test "tools/linters/**/*.test.ts"
+  node --test "tools/linters/**/*_test.ts"
 
 # Run Python unit tests with pytest
 check-tests-python:
@@ -237,4 +237,4 @@ check-tests-rust:
 
 # Run frontend UI unit tests
 check-tests-ui:
-  node --test "fractal-explorer-ui/src/**/*.test.ts"
+  node --test "fractal-explorer-ui/src/**/*_test.ts"

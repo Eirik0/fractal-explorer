@@ -1,8 +1,8 @@
 import { type ServerMessage, type WorkerMessage } from "./api.ts";
 import { assert } from "./assert.ts";
-import { initializeKeyboardController } from "./keyboard.controller.ts";
-import * as Message from "./message.types.ts";
-import { initializeMouseController } from "./mouse.controller.ts";
+import { initializeKeyboardController } from "./keyboard_controller.ts";
+import * as Message from "./message_types.ts";
+import { initializeMouseController } from "./mouse_controller.ts";
 import { initializeSettingsController } from "./settings/controller.ts";
 import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "./viewport.ts";
 
@@ -20,7 +20,7 @@ overlayCanvas.height = initialHeight;
 const offscreenFractal = fractalCanvas.transferControlToOffscreen();
 const offscreenOverlay = overlayCanvas.transferControlToOffscreen();
 
-const worker = new Worker(new URL("worker/client.worker.ts", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("worker/client.ts", import.meta.url), { type: "module" });
 
 worker.addEventListener(
   "message",

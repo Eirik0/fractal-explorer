@@ -1,12 +1,12 @@
 import { type ServerInit, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
-import * as Message from "../message.types.ts";
+import * as Message from "../message_types.ts";
 import { type Viewport } from "../viewport.ts";
-import { mountColorSettings } from "./color.settings.ts";
-import { mountFractalSettings } from "./fractal.settings.ts";
-import { mountGeneralSettings } from "./general.settings.ts";
-import { mountOverlaySettings } from "./overlay.settings.ts";
-import { mountRenderSettings } from "./render.settings.ts";
+import { mountColorSettings } from "./color.ts";
+import { mountFractalSettings } from "./fractal.ts";
+import { mountGeneralSettings } from "./general.ts";
+import { mountOverlaySettings } from "./overlay.ts";
+import { mountRenderSettings } from "./render.ts";
 
 function initializeTabs(container: HTMLElement): void {
   const tabButtons = container.querySelectorAll<HTMLButtonElement>(".tab-button");
