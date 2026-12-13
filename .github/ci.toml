@@ -104,7 +104,6 @@ rust = [
   "rust-toolchain.toml",
 ]
 ts-configs = [
-  "**/tsconfig*.json",
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
   "tools/linters/tsconfig.json",
@@ -570,7 +569,8 @@ needs = [
 ]
 os_matrix = true
 timeout_minutes = 30
-targets = ["fractal-server", "ui"]
+include_artifact_deps = true
+targets = ["fractal-server", "ui-smoke"]
 paths = [
   ".clippy.toml",
   "tsconfig.base.json",

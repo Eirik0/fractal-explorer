@@ -1,36 +1,20 @@
-//! Declarative `repo_lint.toml` policy + `project.toml` topology loader, diagnostics, globbing,
+//! Declarative `repo_lint.toml` policy + `project.toml` Target-DAG loader, diagnostics, globbing,
 //! and `.txtar`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
-use std::{fmt, fs, thread};
 
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_CONFIG_NAME: &str = "repo_lint.toml";
+pub(crate) const DEFAULT_CONFIG_NAME: &str = "repo_lint.toml";
 const DEFAULT_PROJECT_MANIFEST: &str = "project.toml";
-const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
-const GIT_POLL_INITIAL: Duration = Duration::from_micros(200);
-const GIT_POLL_MAX: Duration = Duration::from_millis(10);
 const PY_RULE_PREFIX: &str = "py-";
-const IGNORED_WALK_DIRS: &[&str] = &[
-  ".git",
-  ".hypothesis",
-  ".pytest_cache",
-  ".ruff_cache",
-  ".rumdl_cache",
-  ".venv",
-  "__pycache__",
-  "node_modules",
-  "target",
-];
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Stratum {
+  #[default]
   S0,
   S1,
   S2,
@@ -94,7 +78,6 @@ pub(crate) struct RepoLintConfig {
   pub(crate) general: GeneralConfig,
   pub(crate) project: ProjectIdentityConfig,
   pub(crate) portable_roots: Vec<String>,
-  pub(crate) strata: StrataConfig,
   pub(crate) topology: TopologyConfig,
   pub(crate) targets: Vec<TargetSpec>,
   pub(crate) thresholds: Vec<ThresholdSpec>,
@@ -130,16 +113,6 @@ pub(crate) struct ProjectIdentityConfig {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-pub(crate) struct StrataConfig {
-  #[serde(default)]
-  pub(crate) s0: Vec<String>,
-  #[serde(default)]
-  pub(crate) s1: Vec<String>,
-  #[serde(default)]
-  pub(crate) s2: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct TopologyConfig {
   #[serde(default)]
   pub(crate) allowed_suppression_paths: BTreeSet<String>,
@@ -154,24 +127,28 @@ pub(crate) struct TopologyConfig {
   #[serde(default)]
   pub(crate) s1_crate_allowed_deps: BTreeMap<String, BTreeSet<String>>,
   #[serde(default)]
-  pub(crate) s2_smoke_tests: BTreeSet<String>,
-  #[serde(default)]
   pub(crate) shell_entrypoints: BTreeSet<String>,
   #[serde(default)]
   pub(crate) zero_dep_npm_packages: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct TargetSpec {
+  #[serde(default)]
+  pub(crate) artifact_deps: Vec<String>,
   #[serde(default)]
   pub(crate) cargo_manifest: Option<String>,
   #[serde(default)]
   pub(crate) cargo_package: Option<String>,
   #[serde(default)]
   pub(crate) deps: Vec<String>,
+  #[serde(default)]
+  pub(crate) exclude_paths: Vec<String>,
   pub(crate) id: String,
   #[serde(default)]
   pub(crate) paths: Vec<String>,
+  #[serde(default)]
+  pub(crate) standalone_tests: bool,
   pub(crate) stratum: Stratum,
 }
 
@@ -220,8 +197,6 @@ struct ProjectManifest {
   #[serde(default)]
   project: ProjectIdentityConfig,
   #[serde(default)]
-  strata: StrataConfig,
-  #[serde(default)]
   topology: TopologyConfig,
   #[serde(default)]
   targets: Vec<TargetSpec>,
@@ -235,36 +210,36 @@ struct BaselineDocument {
   entries: BTreeMap<String, BTreeSet<String>>,
 }
 
-pub(crate) const GIT_REPO_ENV_VARS: &[&str] = &[
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-  "GIT_DIR",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_WORK_TREE",
-];
-
-pub(crate) fn load_config(repo_root: &Path) -> Result<RepoLintConfig, LintError> {
-  let policy_path = repo_root.join(DEFAULT_CONFIG_NAME);
-  let policy_raw = read_utf8(&policy_path)?;
-  let policy: PolicyManifest = toml::from_str(&policy_raw).map_err(|err| LintError::Parse {
+pub(crate) fn parse_config(
+  policy_raw: &str,
+  project_raw: Option<(&str, &str)>,
+) -> Result<RepoLintConfig, LintError> {
+  let policy: PolicyManifest = toml::from_str(policy_raw).map_err(|err| LintError::Parse {
     path: DEFAULT_CONFIG_NAME.to_owned(),
     message: err.to_string(),
   })?;
-
-  let project_rel = normalize_rel_path(&policy.general.project_manifest_path);
-  let project_path = repo_root.join(&project_rel);
-  let project = if project_path.is_file() {
-    let project_raw = read_utf8(&project_path)?;
-    Some(
-      toml::from_str::<ProjectManifest>(&project_raw)
-        .map_err(|err| LintError::Parse { path: project_rel, message: err.to_string() })?,
-    )
-  } else {
-    None
+  let project = match project_raw {
+    Some((project_rel, raw)) => Some(toml::from_str::<ProjectManifest>(raw).map_err(|err| {
+      LintError::Parse { path: project_rel.to_owned(), message: err.to_string() }
+    })?),
+    None => None,
   };
-
   Ok(merge_manifests(policy, project))
+}
+
+#[must_use]
+pub(crate) fn parse_project_manifest_rel(policy_raw: &str) -> String {
+  let rel = toml::from_str::<toml::Value>(policy_raw)
+    .ok()
+    .and_then(|val| {
+      val
+        .get("general")
+        .and_then(|general| general.get("project_manifest_path"))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+    })
+    .unwrap_or_else(default_project_manifest_path);
+  normalize_rel_path(&rel)
 }
 
 #[must_use]
@@ -287,44 +262,11 @@ pub(crate) fn extract_allowed_suppression_paths(raw_toml: &str) -> BTreeSet<Stri
   out
 }
 
-#[must_use]
-pub(crate) fn discover_workspace_crate_names(repo_root: &Path) -> BTreeSet<String> {
-  let Ok(raw_root) = read_utf8(&repo_root.join("Cargo.toml")) else {
-    return BTreeSet::new();
-  };
-  let Ok(parsed_root) = toml::from_str::<toml::Value>(&raw_root) else {
-    return BTreeSet::new();
-  };
-  let Some(members) =
-    parsed_root.get("workspace").and_then(|ws| ws.get("members")).and_then(toml::Value::as_array)
-  else {
-    return BTreeSet::new();
-  };
-
-  let mut names = BTreeSet::new();
-  for member in members.iter().filter_map(toml::Value::as_str) {
-    let manifest = repo_root.join(normalize_rel_path(member)).join("Cargo.toml");
-    if let Ok(raw_pkg) = read_utf8(&manifest)
-      && let Ok(parsed_pkg) = toml::from_str::<toml::Value>(&raw_pkg)
-      && let Some(pkg_name) =
-        parsed_pkg.get("package").and_then(|pkg| pkg.get("name")).and_then(toml::Value::as_str)
-    {
-      names.insert(pkg_name.replace('-', "_"));
-    }
-  }
-  names
-}
-
-pub(crate) fn load_non_py_baseline(
-  repo_root: &Path,
+pub(crate) fn parse_non_py_baseline(
+  raw: &str,
   baseline_rel: &str,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
-  let path = repo_root.join(baseline_rel);
-  if !path.is_file() {
-    return Ok(BTreeMap::new());
-  }
-  let raw = read_utf8(&path)?;
-  let doc: BaselineDocument = serde_json::from_str(&raw)
+  let doc: BaselineDocument = serde_json::from_str(raw)
     .map_err(|err| LintError::Parse { path: baseline_rel.to_owned(), message: err.to_string() })?;
   let mut filtered = BTreeMap::new();
   for (file, rules) in doc.entries {
@@ -384,97 +326,25 @@ pub(crate) fn filter_and_check_baseline(
   active
 }
 
-pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<String>, LintError> {
-  if repo_root.join(".git").exists()
-    && let Ok(git_files) = discover_via_git(repo_root)
-  {
-    return Ok(git_files);
-  }
-  let mut files = Vec::new();
-  walk_dir_recursive(repo_root, repo_root, &mut files)?;
-  files.sort();
-  Ok(files)
-}
-
-pub(crate) fn read_utf8(path: &Path) -> Result<String, LintError> {
-  fs::read_to_string(path).map_err(|source| LintError::Io { path: path.to_path_buf(), source })
-}
-
-pub(crate) fn run_git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, LintError> {
-  let git_bin = resolve_git_binary()?;
-  let mut cmd = Command::new(git_bin);
-  for var in GIT_REPO_ENV_VARS {
-    cmd.env_remove(var);
-  }
-  let mut child = cmd
-    .arg("-C")
-    .arg(repo_root)
-    .args(["-c", "core.quotePath=false"])
-    .args(args)
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .map_err(|err| LintError::Git {
-      message: format!("failed to spawn git {}: {err}", args.join(" ")),
-    })?;
-
-  let stdout_pipe = child.stdout.take();
-  let stderr_pipe = child.stderr.take();
-  let (status, stdout_bytes, stderr_bytes) = thread::scope(|scope| {
-    let out_handle = scope.spawn(|| read_child_pipe(stdout_pipe));
-    let err_handle = scope.spawn(|| read_child_pipe(stderr_pipe));
-    let wait_res = wait_child_bounded(&mut child, GIT_COMMAND_TIMEOUT, args);
-    let out_bytes = out_handle.join().unwrap_or_default();
-    let err_bytes = err_handle.join().unwrap_or_default();
-    wait_res.map(|exit_status| (exit_status, out_bytes, err_bytes))
-  })?;
-
-  if !status.success() {
-    let stderr = String::from_utf8_lossy(&stderr_bytes);
-    return Err(LintError::Git {
-      message: format!("git {} failed: {}", args.join(" "), stderr.trim()),
-    });
-  }
-  Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
-}
-
-pub(crate) fn resolve_git_binary() -> Result<PathBuf, LintError> {
-  let cwd = std::env::current_dir().ok();
-  let cwd_canon = cwd.as_deref().and_then(|cur| fs::canonicalize(cur).ok());
-  let path_var = std::env::var_os("PATH").ok_or_else(|| LintError::Git {
-    message: "PATH environment variable is unset; cannot locate git".to_owned(),
-  })?;
-  let candidates: &[&str] = if cfg!(windows) { &["git.exe", "git.cmd", "git"] } else { &["git"] };
-  for dir in std::env::split_paths(&path_var) {
-    if !dir.is_absolute() || is_same_directory(&dir, cwd.as_deref(), cwd_canon.as_deref()) {
-      continue;
-    }
-    for name in candidates {
-      let full = dir.join(name);
-      if full.is_file() {
-        return Ok(full);
-      }
-    }
-  }
-  Err(LintError::Git {
-    message: "git executable not found in absolute PATH directories".to_owned(),
+#[must_use]
+pub(crate) fn classify_stratum(targets: &[TargetSpec], rel_path: &str) -> Option<Stratum> {
+  let norm = normalize_rel_path(rel_path);
+  [Stratum::S2, Stratum::S0, Stratum::S1].into_iter().find(|&stratum| {
+    targets.iter().any(|target| target.stratum == stratum && target_matches_path(target, &norm))
   })
 }
 
 #[must_use]
-pub(crate) fn classify_stratum(strata: &StrataConfig, rel_path: &str) -> Option<Stratum> {
+pub(crate) fn is_standalone_test_path(targets: &[TargetSpec], rel_path: &str) -> bool {
   let norm = normalize_rel_path(rel_path);
-  if strata.s2.iter().any(|pat| glob_matches(pat, &norm)) {
-    return Some(Stratum::S2);
-  }
-  if strata.s0.iter().any(|pat| glob_matches(pat, &norm)) {
-    return Some(Stratum::S0);
-  }
-  if strata.s1.iter().any(|pat| glob_matches(pat, &norm)) {
-    return Some(Stratum::S1);
-  }
-  None
+  targets.iter().any(|target| target.standalone_tests && target_matches_path(target, &norm))
+}
+
+#[must_use]
+pub(crate) fn target_matches_path(target: &TargetSpec, rel_path: &str) -> bool {
+  let norm = normalize_rel_path(rel_path);
+  target.paths.iter().any(|pat| glob_matches(pat, &norm))
+    && !target.exclude_paths.iter().any(|pat| glob_matches(pat, &norm))
 }
 
 #[must_use]
@@ -517,48 +387,6 @@ pub(crate) fn resolve_posix_join(parent_dir: &str, rel_target: &str) -> String {
     }
   }
   stack.join("/")
-}
-
-#[must_use]
-pub(crate) fn item_is_cfg_test(item: &syn::Item) -> bool {
-  match item {
-    syn::Item::Const(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Enum(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Fn(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Impl(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Mod(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Static(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Struct(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Trait(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Type(i) => has_cfg_test_attrs(&i.attrs),
-    syn::Item::Use(i) => has_cfg_test_attrs(&i.attrs),
-    _ => false,
-  }
-}
-
-#[must_use]
-pub(crate) fn has_cfg_test_attrs(attrs: &[syn::Attribute]) -> bool {
-  attrs.iter().any(|attr| {
-    attr.path().is_ident("cfg")
-      && attr
-        .meta
-        .require_list()
-        .is_ok_and(|list| list.tokens.to_string().replace(' ', "") == "test")
-  })
-}
-
-pub(crate) fn insert_undirected_pair(
-  pairs: &mut BTreeSet<(String, String)>,
-  left: &str,
-  right: &str,
-) {
-  if left != right {
-    if left < right {
-      pairs.insert((left.to_owned(), right.to_owned()));
-    } else {
-      pairs.insert((right.to_owned(), left.to_owned()));
-    }
-  }
 }
 
 #[must_use]
@@ -679,7 +507,6 @@ fn merge_manifests(policy: PolicyManifest, project: Option<ProjectManifest>) -> 
       .into_iter()
       .map(|p| normalize_rel_path(&p))
       .collect(),
-    strata: proj.strata,
     topology,
     targets: proj.targets,
     thresholds: policy.thresholds,
@@ -700,9 +527,6 @@ fn normalize_topology(raw: TopologyConfig) -> TopologyConfig {
   let mut peer_family_dirs = BTreeSet::new();
   extend_trimmed_roots(&mut peer_family_dirs, raw.peer_family_dirs);
 
-  let mut s2_smoke_tests = BTreeSet::new();
-  extend_norm_set(&mut s2_smoke_tests, raw.s2_smoke_tests);
-
   let mut shell_entrypoints = BTreeSet::new();
   extend_norm_set(&mut shell_entrypoints, raw.shell_entrypoints);
 
@@ -717,7 +541,6 @@ fn normalize_topology(raw: TopologyConfig) -> TopologyConfig {
       .map(|p| normalize_rel_path(&p))
       .collect(),
     s1_crate_allowed_deps: raw.s1_crate_allowed_deps,
-    s2_smoke_tests,
     shell_entrypoints,
     zero_dep_npm_packages: raw
       .zero_dep_npm_packages
@@ -763,46 +586,6 @@ fn logical_stem_for_filename(file_name: &str) -> String {
   base.to_owned()
 }
 
-fn discover_via_git(repo_root: &Path) -> Result<Vec<String>, LintError> {
-  let raw =
-    run_git_stdout(repo_root, &["ls-files", "--cached", "--others", "--exclude-standard", "-z"])?;
-  let mut paths: Vec<String> = raw
-    .split('\0')
-    .filter(|entry| !entry.is_empty())
-    .map(normalize_rel_path)
-    .filter(|rel| repo_root.join(rel).is_file())
-    .collect();
-  paths.sort();
-  paths.dedup();
-  Ok(paths)
-}
-
-fn walk_dir_recursive(root: &Path, current: &Path, out: &mut Vec<String>) -> Result<(), LintError> {
-  let entries = fs::read_dir(current)
-    .map_err(|source| LintError::Io { path: current.to_path_buf(), source })?;
-  let mut children: Vec<PathBuf> = Vec::new();
-  for entry in entries {
-    let entry = entry.map_err(|source| LintError::Io { path: current.to_path_buf(), source })?;
-    children.push(entry.path());
-  }
-  children.sort();
-  for path in children {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-      continue;
-    };
-    if path.is_dir() {
-      if !IGNORED_WALK_DIRS.contains(&name) {
-        walk_dir_recursive(root, &path, out)?;
-      }
-    } else if path.is_file()
-      && let Ok(rel) = path.strip_prefix(root)
-    {
-      out.push(normalize_rel_path(&rel.to_string_lossy()));
-    }
-  }
-  Ok(())
-}
-
 fn match_segments(pat: &[&str], path: &[&str]) -> bool {
   if pat.is_empty() {
     return path.is_empty();
@@ -842,48 +625,6 @@ const fn segment_wildcard_match(pat: &str, text: &str) -> bool {
     p_idx += 1;
   }
   p_idx == p_bytes.len()
-}
-
-fn read_child_pipe<R: Read>(pipe: Option<R>) -> Vec<u8> {
-  let mut buf = Vec::new();
-  if let Some(mut reader) = pipe {
-    drop(reader.read_to_end(&mut buf));
-  }
-  buf
-}
-
-fn wait_child_bounded(
-  child: &mut Child,
-  timeout: Duration,
-  args: &[&str],
-) -> Result<ExitStatus, LintError> {
-  let deadline = Instant::now() + timeout;
-  let mut poll = GIT_POLL_INITIAL;
-  loop {
-    let polled = child.try_wait().map_err(|err| LintError::Git {
-      message: format!("failed polling git {}: {err}", args.join(" ")),
-    })?;
-    if let Some(status) = polled {
-      return Ok(status);
-    }
-    let now = Instant::now();
-    if now >= deadline {
-      drop(child.kill());
-      drop(child.wait());
-      return Err(LintError::Git {
-        message: format!("git {} timed out after {}s", args.join(" "), timeout.as_secs()),
-      });
-    }
-    thread::sleep(poll.min(deadline.saturating_duration_since(now)));
-    poll = poll.saturating_mul(2).min(GIT_POLL_MAX);
-  }
-}
-
-fn is_same_directory(candidate: &Path, cwd: Option<&Path>, cwd_canon: Option<&Path>) -> bool {
-  if cwd.is_some_and(|cur| cur == candidate) {
-    return true;
-  }
-  cwd_canon.is_some_and(|cur_canon| fs::canonicalize(candidate).ok().as_deref() == Some(cur_canon))
 }
 
 #[cfg(test)]

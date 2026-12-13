@@ -111,6 +111,14 @@ def evaluate_changes(
     return DetectionPlan(reason, changed_files, decisions)
 
   target_state = _compute_target_dirty_state(config.targets, changed_files)
+  owned = {path for files in target_state.direct_files.values() for path in files}
+  unowned = tuple(path for path in changed_files if path not in owned)
+  if unowned:
+    preview = _format_file_list(unowned)
+    reason = f"Unowned paths outside `[[targets]]` ({preview}); running all jobs."
+    decisions = tuple(JobDecision(job=job, run=True, matched_files=unowned) for job in config.jobs)
+    return DetectionPlan(reason, changed_files, decisions)
+
   matched_by_job = {
     job.id: _evaluate_job_triggers(job, target_state, changed_files) for job in config.jobs
   }
@@ -156,31 +164,55 @@ def render_detection_summary(plan: DetectionPlan) -> str:
 class _TargetDirtyState:
   direct_files: dict[str, tuple[str, ...]]
   transitive_dep_files: dict[str, tuple[str, ...]]
+  transitive_artifact_files: dict[str, tuple[str, ...]]
 
 
 def _compute_target_dirty_state(
   targets: dict[str, TargetNode],
   changed_files: tuple[str, ...],
 ) -> _TargetDirtyState:
-  direct = {tid: _match_files(node.paths, changed_files) for tid, node in targets.items()}
+  direct = {tid: _match_target_files(node, changed_files) for tid, node in targets.items()}
   transitive: dict[str, tuple[str, ...]] = {}
+  transitive_art: dict[str, tuple[str, ...]] = {}
   for tid in targets:
-    dep_anc = _collect_target_dep_ancestors(tid, targets)
+    dep_anc = _collect_target_dep_ancestors(tid, targets, include_artifacts=False)
     transitive[tid] = _merge_unique_files(direct[tid], *(direct[anc] for anc in sorted(dep_anc)))
-  return _TargetDirtyState(direct_files=direct, transitive_dep_files=transitive)
+    art_anc = _collect_target_dep_ancestors(tid, targets, include_artifacts=True)
+    transitive_art[tid] = _merge_unique_files(
+      direct[tid], *(direct[anc] for anc in sorted(art_anc))
+    )
+  return _TargetDirtyState(
+    direct_files=direct,
+    transitive_dep_files=transitive,
+    transitive_artifact_files=transitive_art,
+  )
+
+
+def _match_target_files(node: TargetNode, changed_files: tuple[str, ...]) -> tuple[str, ...]:
+  matched = _match_files(node.paths, changed_files)
+  if not node.exclude_paths or not matched:
+    return matched
+  excluded = set(_match_files(node.exclude_paths, matched))
+  return tuple(path for path in matched if path not in excluded)
 
 
 def _collect_target_dep_ancestors(
   start_id: str,
   targets: dict[str, TargetNode],
+  *,
+  include_artifacts: bool = False,
 ) -> set[str]:
   visited: set[str] = set()
-  stack = list(targets[start_id].deps)
+  start = targets[start_id]
+  stack = [*start.deps, *(start.artifact_deps if include_artifacts else ())]
   while stack:
     cur = stack.pop()
     if cur not in visited and cur in targets:
       visited.add(cur)
-      stack.extend(targets[cur].deps)
+      cur_node = targets[cur]
+      stack.extend(cur_node.deps)
+      if include_artifacts:
+        stack.extend(cur_node.artifact_deps)
   return visited
 
 
@@ -190,11 +222,15 @@ def _evaluate_job_triggers(
   changed_files: tuple[str, ...],
 ) -> tuple[str, ...]:
   chunks: list[tuple[str, ...]] = [_match_files(job.paths, changed_files)]
+  dep_map = (
+    state.transitive_artifact_files if job.include_artifact_deps else state.transitive_dep_files
+  )
   for tid in job.targets:
+    target_files = dep_map.get(tid, ())
     if job.filter_globs:
-      chunks.append(_match_files(job.filter_globs, state.direct_files.get(tid, ())))
+      chunks.append(_match_files(job.filter_globs, target_files))
     else:
-      chunks.append(state.transitive_dep_files.get(tid, ()))
+      chunks.append(target_files)
   chunks.extend(state.transitive_dep_files.get(tool_id, ()) for tool_id in job.tool_deps)
   return _merge_unique_files(*chunks)
 

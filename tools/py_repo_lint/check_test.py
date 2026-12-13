@@ -50,6 +50,10 @@ def test_accepts_public_first_stepdown_tdz_defaults_and_mutual_recursion() -> No
     "tools/py_repo_lint/check_test.py",
     "tools/py_repo_lint/digest.py",
     "tools/py_repo_lint/digest_test.py",
+    "tools/py_repo_lint/hygiene.py",
+    "tools/py_repo_lint/hygiene_test.py",
+    "tools/py_repo_lint/outline.py",
+    "tools/py_repo_lint/outline_test.py",
   ):
     src = (py_repo_lint.REPO_ROOT / rel).read_text(encoding="utf-8")
     assert py_repo_lint.analyze_python_file(rel, src) == ()
@@ -147,9 +151,12 @@ def test_detects_file_wide_ruff_noqa_spaceless_ignores_pyright_modes_and_stratum
 ) -> None:
   for pragma in (
     "# ruff: noqa: S603\nx = 1\n",
+    "## noqa: S603\nx = 1\n",
     "# flake8: noqa\nx = 1\n",
     "x = 1  # type:ignore[assignment]\n",
+    "x = 1  ## type: ignore\n",
     "x = 1  # pyright:ignore[reportAny]\n",
+    "x = 1  ## pyright: ignore[reportUnknownVariableType]\n",
     "x = 1  # pyright: ignore[reportAny]  # pyright:ignore\n",
     "# pyright: reportAny=false\nx = 1\n",
     "# pyright: strictParameterNoneValue=false, reportAny=false\nx = 1\n",
@@ -165,7 +172,8 @@ def test_detects_file_wide_ruff_noqa_spaceless_ignores_pyright_modes_and_stratum
     encoding="utf-8",
   )
   (tmp_path / "project.toml").write_text(
-    '[strata]\ns0 = ["tools/**"]\ns2 = [".agents/**"]\n',
+    '[[targets]]\nid = "tools"\nstratum = "s0"\npaths = ["tools/**"]\n\n'
+    '[[targets]]\nid = "gov"\nstratum = "s2"\npaths = [".agents/**"]\n',
     encoding="utf-8",
   )
   (tmp_path / "tools" / "ci").mkdir(parents=True)

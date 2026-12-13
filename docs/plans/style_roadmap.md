@@ -713,8 +713,9 @@ on disk.
        waivers on `ask_guard.py` and `arbiter.py`.
 - [x] **`SG-2d` — Generalize repo-agnostic `S0` Declarative Target-DAG, Stage-0 `S0` barrier, &
       portable monorepo kernel:**
-  - Split root `project.toml` (`[project]`, `[strata]`, `[topology]`, `100%` tracked-file
-    `[[targets]]` Target-DAG with `target-dag-unowned` + `workspace-config`, `[[contracts]]`,
+  - Split root `project.toml` (`[project]`, `[topology]` with external-only `s1_crate_allowed_deps`,
+    single-authority `100%` tracked-file `[[targets]]` Target-DAG with `exclude_paths`,
+    `artifact_deps`, `target-dag-unowned`, and Cargo/Python edge verification, `[[contracts]]`,
     `[launcher]`, `[release]`, `[review]`) from a `100%`-portable zero-project-path
     `repo_lint.toml`, and replace flat language-sweep CI globs and `cargo run` invocations inside
     `pytest` with reverse-dependency Target-DAG change detection, static per-OS unrolled CI lanes

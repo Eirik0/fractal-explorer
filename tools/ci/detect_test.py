@@ -1,5 +1,6 @@
 """Unit tests for tools.ci.detect, Target-DAG reverse dependencies, and PR change routing."""
 
+import dataclasses
 import io
 import os
 import shlex
@@ -99,6 +100,65 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
 
   with pytest.raises(ValueError, match="Invalid GITHUB_BASE_REF"):
     detect.collect_pr_changed_files(config.REPO_ROOT, "--evil-flag")
+
+
+def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
+  live_cfg = config.load_config()
+  ui_target = live_cfg.targets["ui"]
+  ui_prefix = ui_target.paths[0].split("*", 1)[0]
+  ui_main = f"{ui_prefix}src/main.ts"
+  ui_plan = detect.evaluate_changes(live_cfg, "pull_request", (ui_main,))
+  ui_jobs = {item.job.id for item in ui_plan.decisions if item.run}
+  assert "build-release" in ui_jobs
+  assert "check-tests-ui" in ui_jobs
+  assert "check-lint-rust" not in ui_jobs
+  assert "check-tests-rust" not in ui_jobs
+  assert "check-deep" not in ui_jobs
+
+  smoke_target = live_cfg.targets["ui-smoke"]
+  smoke_file = f"{ui_prefix}bundle.smoke.test.ts"
+  assert smoke_target.stratum == "s2"
+  smoke_plan = detect.evaluate_changes(live_cfg, "pull_request", (smoke_file,))
+  smoke_jobs = {item.job.id for item in smoke_plan.decisions if item.run}
+  assert "build-release" in smoke_jobs
+  assert "check-tests-ui" not in smoke_jobs
+  assert "check-tests-rust" not in smoke_jobs
+
+  unowned_plan = detect.evaluate_changes(live_cfg, "pull_request", ("SECURITY.md",))
+  assert unowned_plan.unconditional_reason is not None
+  assert "Unowned paths" in unowned_plan.unconditional_reason
+  assert all(item.run and item.matched_files == ("SECURITY.md",) for item in unowned_plan.decisions)
+
+  filtered_job = config.JobSpec(
+    id="check-downstream-ts",
+    emoji="🟦",
+    toolchains=(),
+    needs=(),
+    os_matrix=False,
+    paths=(),
+    step_name="Check TS",
+    run=("echo ok",),
+    targets=("downstream",),
+    filter_globs=("**/*.ts",),
+  )
+  synthetic_cfg = dataclasses.replace(
+    live_cfg,
+    targets={
+      "upstream": config.TargetNode(id="upstream", stratum="s1", paths=("packages/up/**",)),
+      "downstream": config.TargetNode(
+        id="downstream",
+        stratum="s1",
+        paths=("packages/down/**",),
+        deps=("upstream",),
+      ),
+    },
+    jobs=(filtered_job,),
+  )
+  up_ts_plan = detect.evaluate_changes(synthetic_cfg, "pull_request", ("packages/up/index.ts",))
+  assert up_ts_plan.decisions[0].run is True
+  assert up_ts_plan.decisions[0].matched_files == ("packages/up/index.ts",)
+  up_css_plan = detect.evaluate_changes(synthetic_cfg, "pull_request", ("packages/up/style.css",))
+  assert up_css_plan.decisions[0].run is False
 
 
 def test_detect_cli_outputs_and_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -301,22 +361,22 @@ def test_hooks_json_and_ruff_toml_enforce_uniform_py315_target() -> None:
 
 def test_targets_cover_every_tracked_file_and_ci_paths_avoid_shadowing_wildcards() -> None:
   live_cfg = config.load_config()
-  all_target_patterns = tuple(pat for node in live_cfg.targets.values() for pat in node.paths)
   raw_tracked = git_cli.run_git(config.REPO_ROOT, "ls-files", "-z").stdout
   tracked_files = [entry for entry in raw_tracked.split("\0") if entry]
   assert tracked_files
   unowned = [
     rel
     for rel in tracked_files
-    if not any(PurePosixPath(rel).full_match(pat) for pat in all_target_patterns)
+    if not any(
+      any(PurePosixPath(rel).full_match(pat) for pat in node.paths)
+      and not any(PurePosixPath(rel).full_match(ex) for ex in node.exclude_paths)
+      for node in live_cfg.targets.values()
+    )
   ]
   assert unowned == [], f"Tracked files missing from project.toml [[targets]]: {unowned}"
 
-  ci_doc = decoders.load_toml_object(config.DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
-  for job_entry in cast("list[dict[str, object]]", ci_doc["jobs"]):
-    raw_paths = cast("list[str]", job_entry.get("paths", []))
-    shadow_globs = [pat for pat in raw_paths if pat.startswith("**/")]
+  for job in live_cfg.jobs:
+    shadow_globs = [pat for pat in job.paths if pat.startswith("**/")]
     assert shadow_globs == [], (
-      f"Job '{job_entry['id']}' uses global wildcard paths {shadow_globs} instead of "
-      "targets + filter_globs"
+      f"Job '{job.id}' uses global wildcard paths {shadow_globs} instead of targets + filter_globs"
     )

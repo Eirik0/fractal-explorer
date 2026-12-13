@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use super::{check_outline, gfm_heading_slugs};
-use crate::config::{GeneralConfig, RepoLintConfig, StrataConfig, parse_txtar};
+use crate::config::{GeneralConfig, RepoLintConfig, Stratum, TargetSpec, parse_txtar};
 
 #[test]
 fn verifies_doc_fence_widths_and_doc_ref_proof_anchors() {
@@ -46,11 +46,20 @@ pub fn valid() {}
       project_manifest_path: "project.toml".to_owned(),
       ..GeneralConfig::default()
     },
-    strata: StrataConfig {
-      s0: Vec::new(),
-      s1: vec!["crates/**".to_owned()],
-      s2: vec!["docs/**".to_owned()],
-    },
+    targets: vec![
+      TargetSpec {
+        id: "crates".to_owned(),
+        paths: vec!["crates/**".to_owned()],
+        stratum: Stratum::S1,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        id: "docs".to_owned(),
+        paths: vec!["docs/**".to_owned()],
+        stratum: Stratum::S2,
+        ..TargetSpec::default()
+      },
+    ],
     ..RepoLintConfig::default()
   };
 

@@ -11,46 +11,6 @@ portable_exempt_paths = [
 ]
 ui_bundle_dir = "target/ui-dist"
 
-[strata]
-s0 = [
-  ".*",
-  ".cargo/**",
-  ".config/**",
-  ".github/**",
-  ".vscode/**",
-  "Cargo.lock",
-  "Cargo.toml",
-  "LICENSE",
-  "conftest.py",
-  "deny.toml",
-  "justfile",
-  "knip.json",
-  "mise.lock",
-  "mise.toml",
-  "package-lock.json",
-  "package.json",
-  "project.toml",
-  "pyproject.toml",
-  "repo_lint.toml",
-  "repo_lint_baseline.json",
-  "rust-toolchain.toml",
-  "tools/**",
-  "tsconfig.base.json",
-  "uv.lock",
-]
-s1 = [
-  "crates/**",
-  "fractal-explorer-ui/**",
-]
-s2 = [
-  ".agents/**",
-  "AGENTS.md",
-  "README.md",
-  "docs/**",
-  "fractal-explorer-ui/bundle.smoke.test.ts",
-  "fractal-explorer-ui/bundle_smoke_test.ts",
-]
-
 [topology]
 allowed_suppression_paths = ["fractal-explorer-ui/src/worker/worker_transport.ts"]
 checked_dir_roots = [
@@ -62,10 +22,6 @@ peer_family_dirs = ["crates/fractal_engine/src/fractals"]
 production_tsconfigs = [
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.worker.json",
-]
-s2_smoke_tests = [
-  "fractal-explorer-ui/bundle.smoke.test.ts",
-  "fractal-explorer-ui/bundle_smoke_test.ts",
 ]
 shell_entrypoints = [
   "fractal-explorer-ui/src/main.ts",
@@ -85,12 +41,9 @@ zero_dep_npm_packages = ["fractal-explorer-ui/package.json"]
 
 [topology.s1_crate_allowed_deps]
 fractal_core = []
-fractal_engine = ["fractal_core"]
+fractal_engine = []
 fractal_server = [
   "axum",
-  "fractal_core",
-  "fractal_engine",
-  "fractal_state",
   "futures",
   "getrandom",
   "rust-embed",
@@ -99,8 +52,6 @@ fractal_server = [
   "tokio",
 ]
 fractal_state = [
-  "fractal_core",
-  "fractal_engine",
   "serde",
   "serde_json",
 ]
@@ -196,6 +147,7 @@ paths = ["crates/fractal_state/**"]
 stratum = "s1"
 
 [[targets]]
+artifact_deps = ["ui"]
 cargo_manifest = "crates/fractal_server/Cargo.toml"
 cargo_package = "fractal_server"
 deps = ["fractal-core", "fractal-engine", "fractal-state"]
@@ -205,12 +157,20 @@ stratum = "s1"
 
 [[targets]]
 deps = []
+exclude_paths = ["fractal-explorer-ui/bundle*test.ts"]
 id = "ui"
 paths = ["fractal-explorer-ui/**"]
 stratum = "s1"
 
 [[targets]]
-deps = []
+deps = ["ui"]
+id = "ui-smoke"
+paths = ["fractal-explorer-ui/bundle*test.ts"]
+standalone_tests = true
+stratum = "s2"
+
+[[targets]]
+deps = ["ci-tools", "py-repo-lint", "repo-lint"]
 id = "governance"
 paths = [
   ".agents/**",

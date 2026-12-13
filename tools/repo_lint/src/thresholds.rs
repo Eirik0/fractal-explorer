@@ -13,10 +13,9 @@ use crate::config::{
   extract_allowed_suppression_paths,
   normalize_rel_path,
   parse_baseline_waiver_set,
-  read_utf8,
-  run_git_stdout,
   strip_jsonc_comments,
 };
+use crate::repo_io::{read_utf8, run_git_stdout};
 
 pub(crate) fn check_thresholds(
   repo_root: &Path,
@@ -43,7 +42,7 @@ pub(crate) fn check_thresholds(
     .collect();
 
   let touches_s1 =
-    changed.iter().any(|path| classify_stratum(&cfg.strata, path) == Some(Stratum::S1));
+    changed.iter().any(|path| classify_stratum(&cfg.targets, path) == Some(Stratum::S1));
   if !touches_s1 {
     return Ok(Vec::new());
   }

@@ -146,7 +146,8 @@ def _derive_reading_order(
     rank += 1
 
   tooling_rank = rank
-  ranked.extend((("tools/", tooling_rank), (".github/", tooling_rank), (".agents/", tooling_rank)))
+  non_s1_prefixes = _collect_non_s1_prefixes(raw_targets) or ("tools/", ".github/", ".agents/")
+  ranked.extend((prefix, tooling_rank) for prefix in non_s1_prefixes)
   api_rank = first_non_cargo_rank if first_non_cargo_rank is not None else max(0, tooling_rank - 1)
   return tuple(ranked), tooling_rank, api_rank
 
@@ -184,6 +185,18 @@ def _topological_order_prefixes(
   return [entries[tid][0] for tid in ordered_ids if tid in entries]
 
 
+def _collect_non_s1_prefixes(raw_targets: object) -> tuple[str, ...]:
+  prefixes: list[str] = []
+  for entry in _iter_mappings(raw_targets):
+    if str(entry.get("stratum", "")).lower() not in {"s0", "s2"}:
+      continue
+    for pat in _read_str_tuple(entry.get("paths")):
+      prefix = _first_dir_prefix((pat,))
+      if prefix and prefix not in prefixes:
+        prefixes.append(prefix)
+  return tuple(prefixes)
+
+
 def _first_dir_prefix(patterns: tuple[str, ...]) -> str:
   for pat in patterns:
     parts: list[str] = []
@@ -209,9 +222,10 @@ def _collect_workspace_crates(doc: Mapping[str, object]) -> tuple[str, ...]:
       parent_name = PurePosixPath(manifest.replace("\\", "/")).parent.name
       if parent_name:
         crates.add(parent_name.replace("-", "_"))
-  topology = _as_mapping(doc.get("topology"))
-  allowed = _as_mapping(topology.get("s1_crate_allowed_deps"))
-  crates.update(str(k).strip().replace("-", "_") for k in allowed if str(k).strip())
+  if not crates:
+    topology = _as_mapping(doc.get("topology"))
+    allowed = _as_mapping(topology.get("s1_crate_allowed_deps"))
+    crates.update(str(k).strip().replace("-", "_") for k in allowed if str(k).strip())
   return tuple(sorted(crates))
 
 

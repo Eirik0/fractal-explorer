@@ -5,17 +5,10 @@ use std::path::Path;
 
 use syn::{Item, ItemMod, UseTree, Visibility};
 
-use crate::config::{
-  Diagnostic,
-  LintError,
-  has_cfg_test_attrs,
-  insert_undirected_pair,
-  item_is_cfg_test,
-  normalize_rel_path,
-  read_utf8,
-  resolve_posix_join,
-};
-use crate::tarjan::find_cycles;
+use crate::config::{Diagnostic, LintError, normalize_rel_path, resolve_posix_join};
+use crate::hygiene::{has_cfg_test_attrs, item_is_cfg_test};
+use crate::repo_io::read_utf8;
+use crate::tarjan::{find_cycles, insert_undirected_pair};
 
 pub(super) fn check_rust_intra_crate_mod_cycles(
   repo_root: &Path,

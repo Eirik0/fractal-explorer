@@ -24,12 +24,11 @@ use crate::config::{
   Diagnostic,
   LintError,
   RepoLintConfig,
-  has_cfg_test_attrs,
   line_number_at_offset,
   normalize_rel_path,
-  read_utf8,
   resolve_posix_join,
 };
+use crate::repo_io::read_utf8;
 
 const MIN_BANNER_REPEAT: usize = 5;
 const BANNER_CHARS: &[char] = &['=', '-', '*', '~', '_'];
@@ -111,6 +110,34 @@ pub(crate) fn is_test_like_path(rel: &str) -> bool {
     || rel.ends_with("_test.py")
     || rel.contains("test_support.")
     || rel.contains("test.utils.")
+}
+
+#[must_use]
+pub(crate) fn item_is_cfg_test(item: &Item) -> bool {
+  match item {
+    Item::Const(i) => has_cfg_test_attrs(&i.attrs),
+    Item::Enum(i) => has_cfg_test_attrs(&i.attrs),
+    Item::Fn(i) => has_cfg_test_attrs(&i.attrs),
+    Item::Impl(i) => has_cfg_test_attrs(&i.attrs),
+    Item::Mod(i) => has_cfg_test_attrs(&i.attrs),
+    Item::Static(i) => has_cfg_test_attrs(&i.attrs),
+    Item::Struct(i) => has_cfg_test_attrs(&i.attrs),
+    Item::Trait(i) => has_cfg_test_attrs(&i.attrs),
+    Item::Type(i) => has_cfg_test_attrs(&i.attrs),
+    Item::Use(i) => has_cfg_test_attrs(&i.attrs),
+    _ => false,
+  }
+}
+
+#[must_use]
+pub(crate) fn has_cfg_test_attrs(attrs: &[Attribute]) -> bool {
+  attrs.iter().any(|attr| {
+    attr.path().is_ident("cfg")
+      && attr
+        .meta
+        .require_list()
+        .is_ok_and(|list| list.tokens.to_string().replace(' ', "") == "test")
+  })
 }
 
 fn check_rust_hygiene(

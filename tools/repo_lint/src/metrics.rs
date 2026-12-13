@@ -15,14 +15,12 @@ use crate::config::{
   LintError,
   RepoLintConfig,
   collect_directory_stems,
-  discover_repo_files,
   has_ext,
   normalize_rel_path,
   parse_baseline_waiver_set,
-  read_utf8,
-  run_git_stdout,
 };
 use crate::hygiene::is_test_like_path;
+use crate::repo_io::{discover_repo_files, read_utf8, run_git_stdout};
 use crate::topology::collect_static_import_pairs;
 
 const MIN_CO_CHANGE_COMMITS: usize = 3;

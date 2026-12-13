@@ -13,10 +13,10 @@ use crate::config::{
   has_ext,
   line_number_at_offset,
   normalize_rel_path,
-  read_utf8,
   resolve_posix_join,
 };
 use crate::outline::gfm_heading_slugs;
+use crate::repo_io::read_utf8;
 
 pub(super) fn check_toolchain_and_duplicate_crate_parity(
   repo_root: &Path,

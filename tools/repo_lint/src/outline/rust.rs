@@ -21,7 +21,8 @@ use syn::{
 };
 
 use super::stepdown::{StepdownNode, check_tiered_call_dag_stepdown};
-use crate::config::{Diagnostic, has_cfg_test_attrs};
+use crate::config::Diagnostic;
+use crate::hygiene::has_cfg_test_attrs;
 
 const RUST_PRELUDE_AND_PRIMITIVES: &[&str] = &[
   "AsMut",

@@ -16,14 +16,13 @@ use crate::config::{
   Stratum,
   classify_stratum,
   glob_matches,
-  has_cfg_test_attrs,
   has_ext,
-  item_is_cfg_test,
+  is_standalone_test_path,
   normalize_rel_path,
-  read_utf8,
   strip_jsonc_comments,
 };
-use crate::hygiene::is_test_like_path;
+use crate::hygiene::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
+use crate::repo_io::read_utf8;
 
 pub(super) fn check_colocated_tests_and_it_roots(
   repo_root: &Path,
@@ -33,7 +32,7 @@ pub(super) fn check_colocated_tests_and_it_roots(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for rel in files {
-    if classify_stratum(&cfg.strata, rel) == Some(Stratum::S1)
+    if classify_stratum(&cfg.targets, rel) == Some(Stratum::S1)
       && rel.contains("/tests/")
       && has_ext(rel, "rs")
     {
@@ -50,7 +49,7 @@ pub(super) fn check_colocated_tests_and_it_roots(
     }
 
     if is_unit_test_sibling_path(rel) {
-      if !cfg.topology.s2_smoke_tests.contains(rel)
+      if !is_standalone_test_path(&cfg.targets, rel)
         && let Some(expected_prod) = expected_prod_path_for_test(rel)
         && !file_set.contains(expected_prod.as_str())
       {

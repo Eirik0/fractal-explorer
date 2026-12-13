@@ -147,7 +147,7 @@ launch:
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary
   `decodeFrame`, `OverlayRenderer`, `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and
   tabbed settings UI).
-- `project.toml` & `repo_lint.toml` — Declarative project manifest (`[strata]`, `[topology]`,
+- `project.toml` & `repo_lint.toml` — Declarative project manifest (`[topology]`, single-authority
   `[[targets]]` Target-DAG, `[[contracts]]`, `[launcher]`, `[release]`, `[review]`) paired with
   `100%`-portable Stratum `S0` framework lint policy and `S1` complexity thresholds.
 - `tools/ci/` — Declarative Target-DAG CI compiler (`project.toml` + `.github/ci.toml` -> static

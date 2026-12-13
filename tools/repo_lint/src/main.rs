@@ -8,6 +8,7 @@ mod digest;
 mod hygiene;
 mod metrics;
 mod outline;
+mod repo_io;
 mod symbols;
 mod tarjan;
 mod thresholds;
@@ -17,13 +18,10 @@ use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use self::config::{
-  Diagnostic,
-  LintError,
-  OutputFormat,
+use self::config::{Diagnostic, LintError, OutputFormat, filter_and_check_baseline};
+use self::repo_io::{
   discover_repo_files,
   discover_workspace_crate_names,
-  filter_and_check_baseline,
   load_config,
   load_non_py_baseline,
   read_utf8,

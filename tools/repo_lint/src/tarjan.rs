@@ -50,6 +50,20 @@ pub(crate) fn condense_sccs(node_count: usize, edges: &[BTreeSet<usize>]) -> Vec
   state.component_of
 }
 
+pub(crate) fn insert_undirected_pair(
+  pairs: &mut BTreeSet<(String, String)>,
+  left: &str,
+  right: &str,
+) {
+  if left != right {
+    if left < right {
+      pairs.insert((left.to_owned(), right.to_owned()));
+    } else {
+      pairs.insert((right.to_owned(), left.to_owned()));
+    }
+  }
+}
+
 struct TarjanState {
   next_index: usize,
   next_comp: usize,

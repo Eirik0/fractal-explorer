@@ -439,6 +439,37 @@ deps = ["a"]
   with pytest.raises(ValueError, match=r"Cycle detected in project\.toml Target-DAG"):
     config.parse_config(valid_ci, repo_root=tmp_path, project_toml=cycle_project)
 
+  bad_stratum_edge = """
+[[targets]]
+id = "tool"
+stratum = "s0"
+paths = ["package.json"]
+
+[[targets]]
+id = "runtime"
+stratum = "s1"
+paths = ["src/**"]
+deps = ["tool"]
+"""
+  with pytest.raises(ValueError, match="Stratum 's1' target 'runtime' cannot depend on"):
+    config.parse_config(valid_ci, repo_root=tmp_path, project_toml=bad_stratum_edge)
+
+  art_cycle_project = """
+[[targets]]
+id = "a"
+stratum = "s1"
+paths = ["package.json"]
+artifact_deps = ["b"]
+
+[[targets]]
+id = "b"
+stratum = "s1"
+paths = ["src/**"]
+deps = ["a"]
+"""
+  with pytest.raises(ValueError, match=r"Cycle detected in project\.toml Target-DAG"):
+    config.parse_config(valid_ci, repo_root=tmp_path, project_toml=art_cycle_project)
+
   no_producer_ci = (
     MINIMAL_TOML_HEADER
     + """

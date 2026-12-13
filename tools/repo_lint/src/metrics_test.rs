@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use super::run_metrics;
-use crate::config::{GeneralConfig, RepoLintConfig, StrataConfig, TopologyConfig};
+use crate::config::{GeneralConfig, RepoLintConfig, Stratum, TargetSpec, TopologyConfig};
 
 #[test]
 fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
@@ -26,7 +26,12 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
       project_manifest_path: "project.toml".to_owned(),
       ..GeneralConfig::default()
     },
-    strata: StrataConfig { s0: Vec::new(), s1: vec!["crates/**".to_owned()], s2: Vec::new() },
+    targets: vec![TargetSpec {
+      id: "crates".to_owned(),
+      paths: vec!["crates/**".to_owned()],
+      stratum: Stratum::S1,
+      ..TargetSpec::default()
+    }],
     topology: TopologyConfig {
       allowed_suppression_paths: BTreeSet::from(["tools/ci/decoders.py".to_owned()]),
       ..TopologyConfig::default()

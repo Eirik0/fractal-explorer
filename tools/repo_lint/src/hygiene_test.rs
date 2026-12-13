@@ -2,7 +2,14 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use super::check_hygiene;
-use crate::config::{GeneralConfig, RepoLintConfig, StrataConfig, TopologyConfig, parse_txtar};
+use crate::config::{
+  GeneralConfig,
+  RepoLintConfig,
+  Stratum,
+  TargetSpec,
+  TopologyConfig,
+  parse_txtar,
+};
 
 #[test]
 fn flags_inline_tests_test_prefixes_non_hermetic_imports_tuples_and_suppressions() {
@@ -90,11 +97,26 @@ fn sample_config() -> RepoLintConfig {
       max_doc_fence_columns: 100,
       project_manifest_path: "project.toml".to_owned(),
     },
-    strata: StrataConfig {
-      s0: vec![".clippy.toml".to_owned(), "repo_lint.toml".to_owned()],
-      s1: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
-      s2: vec!["docs/**".to_owned()],
-    },
+    targets: vec![
+      TargetSpec {
+        id: "s0".to_owned(),
+        paths: vec![".clippy.toml".to_owned(), "repo_lint.toml".to_owned()],
+        stratum: Stratum::S0,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        id: "s1".to_owned(),
+        paths: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
+        stratum: Stratum::S1,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        id: "s2".to_owned(),
+        paths: vec!["docs/**".to_owned()],
+        stratum: Stratum::S2,
+        ..TargetSpec::default()
+      },
+    ],
     topology: TopologyConfig {
       allowed_suppression_paths: BTreeSet::from([
         "web-ui/src/worker/worker_transport.ts".to_owned()

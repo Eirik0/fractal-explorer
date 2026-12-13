@@ -30,8 +30,8 @@ isolated, and executed across Rust, TypeScript, and Python.
     test suite (such as `simd_test.rs` covering `simd/{avx2_fma,neon}.rs`), or a declarative
     `shell_entrypoints` listing in `repo_lint.toml` / `project.toml`.
   - Every `<stem>_test.*` must match an existing `<stem>.*`, exempting declarative `S2` smoke suites
-    (`s2_smoke_tests` in `project.toml`). Never scatter `@covered-by` path pragmas in production
-    source comments.
+    (`standalone_tests = true` on `[[targets]]` in `project.toml`). Never scatter `@covered-by` path
+    pragmas in production source comments.
 
 ## 2. Per-Language Test Conventions
 

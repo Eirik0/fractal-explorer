@@ -1,18 +1,17 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::check_thresholds;
 use crate::config::{
-  GIT_REPO_ENV_VARS,
   GeneralConfig,
   RepoLintConfig,
-  StrataConfig,
+  Stratum,
+  TargetSpec,
   ThresholdSpec,
   TopologyConfig,
-  resolve_git_binary,
 };
+use crate::repo_io::run_git_stdout;
 
 #[test]
 fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swaps() {
@@ -127,16 +126,10 @@ baseline_path = "repo_lint_baseline.json"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 
-[strata]
-s0 = [".clippy.toml", ".oxlintrc.json", "repo_lint_baseline.json", "repo_lint.toml", "tools/**"]
-s1 = ["crates/**"]
-s2 = ["docs/**"]
-
 [topology]
 allowed_suppression_paths = ["tools/ci/decoders.py"]
 host_packages = []
 peer_family_dirs = []
-s2_smoke_tests = []
 shell_entrypoints = []
 
 [topology.s1_crate_allowed_deps]
@@ -157,18 +150,33 @@ fn sample_config() -> RepoLintConfig {
       max_doc_fence_columns: 100,
       project_manifest_path: "project.toml".to_owned(),
     },
-    strata: StrataConfig {
-      s0: vec![
-        ".clippy.toml".to_owned(),
-        ".oxlintrc.json".to_owned(),
-        "project.toml".to_owned(),
-        "repo_lint_baseline.json".to_owned(),
-        "repo_lint.toml".to_owned(),
-        "tools/**".to_owned(),
-      ],
-      s1: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
-      s2: vec!["docs/**".to_owned()],
-    },
+    targets: vec![
+      TargetSpec {
+        id: "s0".to_owned(),
+        paths: vec![
+          ".clippy.toml".to_owned(),
+          ".oxlintrc.json".to_owned(),
+          "project.toml".to_owned(),
+          "repo_lint_baseline.json".to_owned(),
+          "repo_lint.toml".to_owned(),
+          "tools/**".to_owned(),
+        ],
+        stratum: Stratum::S0,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        id: "s1".to_owned(),
+        paths: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
+        stratum: Stratum::S1,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        id: "s2".to_owned(),
+        paths: vec!["docs/**".to_owned()],
+        stratum: Stratum::S2,
+        ..TargetSpec::default()
+      },
+    ],
     topology: TopologyConfig {
       allowed_suppression_paths: BTreeSet::from(["tools/ci/decoders.py".to_owned()]),
       ..TopologyConfig::default()
@@ -201,12 +209,5 @@ fn make_temp_dir(label: &str) -> PathBuf {
 }
 
 fn git(repo: &Path, args: &[&str]) {
-  let bin = resolve_git_binary().expect("git binary");
-  let mut cmd = Command::new(bin);
-  for var in GIT_REPO_ENV_VARS {
-    cmd.env_remove(var);
-  }
-  cmd.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "");
-  let status = cmd.arg("-C").arg(repo).args(args).status().expect("run git");
-  assert!(status.success());
+  drop(run_git_stdout(repo, args).expect("run git"));
 }

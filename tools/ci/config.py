@@ -46,7 +46,9 @@ class TargetNode:
   id: str
   stratum: str
   paths: tuple[str, ...]
+  exclude_paths: tuple[str, ...] = ()
   deps: tuple[str, ...] = ()
+  artifact_deps: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -63,6 +65,7 @@ class JobSpec:
   run: tuple[str, ...]
   targets: tuple[str, ...] = ()
   filter_globs: tuple[str, ...] = ()
+  include_artifact_deps: bool = False
   tool_deps: tuple[str, ...] = ()
   produces_tool: str | None = None
   timeout_minutes: int = DEFAULT_JOB_TIMEOUT_MINUTES
@@ -200,23 +203,41 @@ def _parse_target_node(entry: Mapping[str, object], repo_root: Path) -> TargetNo
     raise ValueError(msg)
   for pat in raw_paths:
     _validate_pattern_exists(pat, repo_root)
+  exclude_paths = tuple(str(p) for p in cast("Sequence[object]", entry.get("exclude_paths", ())))
+  for exclude_pat in exclude_paths:
+    _validate_pattern_exists(exclude_pat, repo_root)
   deps = tuple(str(d) for d in cast("Sequence[object]", entry.get("deps", ())))
+  artifact_deps = tuple(str(d) for d in cast("Sequence[object]", entry.get("artifact_deps", ())))
   return TargetNode(
     id=target_id,
     stratum=stratum,
     paths=tuple(raw_paths),
+    exclude_paths=exclude_paths,
     deps=deps,
+    artifact_deps=artifact_deps,
   )
 
 
 def _validate_target_dag(nodes: dict[str, TargetNode]) -> None:
   graph: dict[str, set[str]] = {}
   for tid, node in nodes.items():
-    for dep in node.deps:
-      if dep not in nodes:
-        msg = f"Target '{tid}' depends on unknown target '{dep}'"
-        raise ValueError(msg)
-    graph[tid] = set(node.deps)
+    edges: set[str] = set()
+    for edge_kind, dep_ids in (("deps", node.deps), ("artifact_deps", node.artifact_deps)):
+      for dep in dep_ids:
+        if dep not in nodes:
+          msg = f"Target '{tid}' depends on unknown target '{dep}' via {edge_kind}"
+          raise ValueError(msg)
+        dep_stratum = nodes[dep].stratum
+        if (node.stratum == "s0" and dep_stratum != "s0") or (
+          node.stratum == "s1" and dep_stratum != "s1"
+        ):
+          msg = (
+            f"Stratum '{node.stratum}' target '{tid}' cannot depend on "
+            f"stratum '{dep_stratum}' target '{dep}' via {edge_kind}"
+          )
+          raise ValueError(msg)
+        edges.add(dep)
+    graph[tid] = edges
   try:
     tuple(graphlib.TopologicalSorter(graph).static_order())
   except graphlib.CycleError as err:
@@ -302,6 +323,7 @@ def _parse_job(raw_job: dict[str, object], ctx: _ParseContext) -> JobSpec:
     run=tuple(raw_run),
     targets=resolved_targets,
     filter_globs=tuple(raw_filters),
+    include_artifact_deps=bool(raw_job.get("include_artifact_deps", False)),
     tool_deps=tool_deps,
     produces_tool=produces_tool,
     timeout_minutes=raw_timeout,

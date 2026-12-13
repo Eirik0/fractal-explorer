@@ -21,7 +21,8 @@ use syn::{
   Visibility,
 };
 
-use crate::config::{ContractSpec, Diagnostic, LintError, RepoLintConfig, read_utf8};
+use crate::config::{ContractSpec, Diagnostic, LintError, RepoLintConfig};
+use crate::repo_io::read_utf8;
 
 const MAX_SAFE_JS_INTEGER: u128 = 9_007_199_254_740_991;
 const OXFMT_PRINT_WIDTH: usize = 100;

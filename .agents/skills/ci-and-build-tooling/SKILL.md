@@ -15,11 +15,12 @@ cross-OS CI stay strictly synchronized and drop-in portable.
 ## Declarative Target-DAG & Per-OS CI Architecture (`project.toml` + `.github/ci.toml` -> `ci.yaml`)
 
 - **Manifest split (`project.toml` vs. `repo_lint.toml` vs. `.github/ci.toml`):**
-  - `project.toml` owns project-specific layout, `[strata]`, `[topology]`, the `[[targets]]`
-    Target-DAG (`id`, `stratum`, `paths`, `deps`, optional `cargo_manifest` / `cargo_package`,
-    enforcing `100%` tracked-file ownership under `target-dag-unowned` with `workspace-config`
-    owning root configs/dotfiles), `[[contracts]]`, `[launcher]`, `[release]`, `[review]`, and
-    `[project].banned_project_identifiers`.
+  - `project.toml` owns project-specific layout, `[topology]` (with external-only
+    `[topology.s1_crate_allowed_deps]`), the single-authority `[[targets]]` Target-DAG (`id`,
+    `stratum`, `paths`, optional `exclude_paths`, `deps`, `artifact_deps`, `standalone_tests`,
+    `cargo_manifest`, `cargo_package`, enforcing `100%` tracked-file ownership, stratum
+    classification, and Cargo/Python dependency sync), `[[contracts]]`, `[launcher]`, `[release]`,
+    `[review]`, and `[project].banned_project_identifiers`.
   - `repo_lint.toml` owns `100%`-portable framework lint policy (`[general]`,
     `[framework_topology]`, `[[thresholds]]`) with zero project-specific identifiers (`repo_lint`
     enforces `project-portability` across `tools/**`, `repo_lint.toml`, and portable
