@@ -6,7 +6,7 @@ const validator = createRuleValidator("strict-html/attr-sorted");
 
 void describe("strict-html/attr-sorted", () => {
   void it("allows elements with zero or one attribute", () => {
-    expectValidHtml(validator, '<main><canvas id="fractal-canvas"></canvas></main>');
+    expectValidHtml(validator, '<main><canvas id="viewport-canvas"></canvas></main>');
   });
 
   void it("allows canonical priority attributes followed alphabetically by aria-* and data-* attributes", () => {

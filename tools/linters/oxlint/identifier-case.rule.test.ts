@@ -17,7 +17,7 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
         class YAxis {}
         class Canvas2DContext {}
         function create2DContext(): void {}
-        class FractalController<TItem> {}
+        class ViewportController<TItem> {}
       `,
     },
     {
@@ -93,9 +93,9 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
   invalid: [
     {
       name: "rejects non-PascalCase or acronym-heavy class, interface, and type parameter names",
-      code: "class fractal_client {} interface badInterface {} class ASTNode<HTMLItem, TBadURL> {} class XMLParser {} class UIElement {}",
+      code: "class render_client {} interface badInterface {} class ASTNode<HTMLItem, TBadURL> {} class XMLParser {} class UIElement {}",
       errors: [
-        { message: /Type or class 'fractal_client' must use strict PascalCase/u },
+        { message: /Type or class 'render_client' must use strict PascalCase/u },
         { message: /Type or class 'badInterface' must use strict PascalCase/u },
         { message: /Type or class 'ASTNode' must use strict PascalCase/u },
         { message: /Type parameter 'HTMLItem' must use strict PascalCase/u },

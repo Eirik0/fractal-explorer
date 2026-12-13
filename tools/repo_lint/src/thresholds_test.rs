@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,11 +32,17 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
     "{\"entries\": {\"crates/core/src/lib.rs\": [\"rust-public-first\"]}}\n",
   )
   .expect("1-for-1 waiver swap");
+  fs::write(
+    temp.join("project.toml"),
+    "[topology]\nallowed_suppression_paths = [\"web-ui/src/cast.ts\"]\n",
+  )
+  .expect("add project suppression path");
   git(&temp, &["add", "."]);
   git(&temp, &["commit", "--no-gpg-sign", "-m", "attempt anti-ratchet bypasses"]);
 
   let mut cfg = sample_config();
-  cfg.topology.allowed_suppression_paths = BTreeSet::from(["crates/core/src/lib.rs".to_owned()]);
+  cfg.topology.allowed_suppression_paths =
+    BTreeSet::from(["crates/core/src/lib.rs".to_owned(), "web-ui/src/cast.ts".to_owned()]);
   let diags = check_thresholds(&temp, &cfg, Some("main")).expect("threshold check");
   let files: BTreeSet<&str> = diags.iter().map(|d| d.file.as_str()).collect();
 
@@ -47,7 +53,8 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
     files.contains("repo_lint_baseline.json"),
     "expected 1-for-1 waiver swap rejection: {diags:?}"
   );
-  assert!(files.contains("repo_lint.toml"), "expected suppression path addition: {diags:?}");
+  assert!(files.contains("repo_lint.toml"), "expected repo_lint.toml suppression path: {diags:?}");
+  assert!(files.contains("project.toml"), "expected project.toml suppression path: {diags:?}");
   drop(fs::remove_dir_all(&temp));
 }
 
@@ -148,25 +155,23 @@ fn sample_config() -> RepoLintConfig {
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
+      project_manifest_path: "project.toml".to_owned(),
     },
     strata: StrataConfig {
       s0: vec![
         ".clippy.toml".to_owned(),
         ".oxlintrc.json".to_owned(),
+        "project.toml".to_owned(),
         "repo_lint_baseline.json".to_owned(),
         "repo_lint.toml".to_owned(),
         "tools/**".to_owned(),
       ],
-      s1: vec!["crates/**".to_owned(), "fractal-explorer-ui/**".to_owned()],
+      s1: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
       s2: vec!["docs/**".to_owned()],
     },
     topology: TopologyConfig {
       allowed_suppression_paths: BTreeSet::from(["tools/ci/decoders.py".to_owned()]),
-      host_packages: BTreeSet::new(),
-      peer_family_dirs: BTreeSet::new(),
-      s1_crate_allowed_deps: BTreeMap::new(),
-      s2_smoke_tests: BTreeSet::new(),
-      shell_entrypoints: BTreeSet::new(),
+      ..TopologyConfig::default()
     },
     thresholds: vec![
       ThresholdSpec {
@@ -180,7 +185,7 @@ fn sample_config() -> RepoLintConfig {
         keys: vec!["rules.eslint/complexity.1.max".to_owned()],
       },
     ],
-    contracts: Vec::new(),
+    ..RepoLintConfig::default()
   }
 }
 

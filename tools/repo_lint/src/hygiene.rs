@@ -1,6 +1,6 @@
 //! Test-block, hermetic-test, comment, tuple-return, and suppression hygiene gates.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use oxc_allocator::Allocator;
@@ -38,6 +38,11 @@ const TS_COMMENT_SUPPRESSIONS: &[&str] =
 
 type CrateMountMap = BTreeMap<String, BTreeMap<String, (String, usize)>>;
 
+struct RustHygieneContext<'a> {
+  cfg: &'a RepoLintConfig,
+  crate_roots: &'a BTreeSet<String>,
+}
+
 pub(crate) fn check_hygiene(
   repo_root: &Path,
   cfg: &RepoLintConfig,
@@ -45,11 +50,14 @@ pub(crate) fn check_hygiene(
 ) -> Result<Vec<Diagnostic>, LintError> {
   let mut diags = Vec::new();
   let mut mounted_paths_by_crate = CrateMountMap::new();
+  let crate_roots: BTreeSet<String> =
+    files.iter().filter_map(|rel| rel.strip_suffix("/Cargo.toml")).map(str::to_owned).collect();
+  let rust_ctx = RustHygieneContext { cfg, crate_roots: &crate_roots };
 
   for rel in files {
     if Path::new(rel).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("rs")) {
       let content = read_utf8(&repo_root.join(rel))?;
-      check_rust_hygiene(rel, &content, cfg, &mut mounted_paths_by_crate, &mut diags);
+      check_rust_hygiene(rel, &content, &rust_ctx, &mut mounted_paths_by_crate, &mut diags);
     } else if Path::new(rel).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ts")) {
       let content = read_utf8(&repo_root.join(rel))?;
       check_ts_hygiene(rel, &content, cfg, &mut diags);
@@ -108,7 +116,7 @@ pub(crate) fn is_test_like_path(rel: &str) -> bool {
 fn check_rust_hygiene(
   rel: &str,
   content: &str,
-  cfg: &RepoLintConfig,
+  ctx: &RustHygieneContext<'_>,
   mounted_paths_by_crate: &mut CrateMountMap,
   diags: &mut Vec<Diagnostic>,
 ) {
@@ -120,8 +128,8 @@ fn check_rust_hygiene(
   };
   let is_test_file = is_test_like_path(rel);
   let is_host_pkg =
-    cfg.topology.host_packages.iter().any(|pkg| rel.starts_with(&format!("{pkg}/")));
-  let crate_key = crate_root_prefix(rel);
+    ctx.cfg.topology.host_packages.iter().any(|pkg| rel.starts_with(&format!("{pkg}/")));
+  let crate_key = crate_root_prefix(rel, ctx.crate_roots);
 
   let mut visitor = RustHygieneVisitor {
     rel,
@@ -276,7 +284,7 @@ impl<'a> Visit<'a> for TsHygieneVisitor<'_> {
         self.rel,
         line,
         "no-suppression",
-        "Production `as unknown as T` cast is forbidden outside `worker_transport.ts` and tests.",
+        "Production `as unknown as T` cast is forbidden outside `allowed_suppression_paths` and tests.",
       ));
     }
     walk::walk_ts_as_expression(self, it);
@@ -386,7 +394,7 @@ fn check_comment_text(rel: &str, line: usize, comment: &str, diags: &mut Vec<Dia
           rel,
           line,
           "comment-hygiene",
-          format!("Untracked `{marker}` comment is forbidden; track items in ROADMAP/BACKLOG."),
+          format!("Untracked `{marker}` comment is forbidden; track items under `docs/plans/`."),
         ));
         break;
       }
@@ -475,13 +483,13 @@ fn extract_path_attr(attrs: &[Attribute]) -> Option<String> {
   None
 }
 
-fn crate_root_prefix(rel: &str) -> String {
-  let segments: Vec<&str> = rel.split('/').collect();
-  if segments.len() >= 2 && matches!(segments[0], "crates" | "tools") {
-    format!("{}/{}", segments[0], segments[1])
-  } else {
-    String::new()
-  }
+fn crate_root_prefix(rel: &str, crate_roots: &BTreeSet<String>) -> String {
+  crate_roots
+    .iter()
+    .filter(|dir| rel.starts_with(&format!("{dir}/")))
+    .max_by_key(|dir| dir.len())
+    .cloned()
+    .unwrap_or_default()
 }
 
 fn is_non_hermetic_rust_path(path: &syn::Path) -> bool {

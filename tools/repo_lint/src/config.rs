@@ -1,5 +1,5 @@
-//! Declarative `repo_lint.toml` / `repo_lint_baseline.json` loader, diagnostics, globbing, and
-//! `.txtar`.
+//! Declarative `repo_lint.toml` policy + `project.toml` topology loader, diagnostics, globbing,
+//! and `.txtar`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use std::{fmt, fs};
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_CONFIG_NAME: &str = "repo_lint.toml";
+const DEFAULT_PROJECT_MANIFEST: &str = "project.toml";
 const PY_RULE_PREFIX: &str = "py-";
 const IGNORED_WALK_DIRS: &[&str] = &[
   ".git",
@@ -22,7 +23,8 @@ const IGNORED_WALK_DIRS: &[&str] = &[
   "target",
 ];
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Stratum {
   S0,
   S1,
@@ -82,45 +84,92 @@ impl Diagnostic {
   }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct RepoLintConfig {
   pub(crate) general: GeneralConfig,
+  pub(crate) project: ProjectIdentityConfig,
+  pub(crate) portable_roots: Vec<String>,
   pub(crate) strata: StrataConfig,
   pub(crate) topology: TopologyConfig,
-  #[serde(default)]
+  pub(crate) targets: Vec<TargetSpec>,
   pub(crate) thresholds: Vec<ThresholdSpec>,
-  #[serde(default)]
   pub(crate) contracts: Vec<ContractSpec>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct GeneralConfig {
   pub(crate) agents_md_hard_max_bytes: usize,
   pub(crate) agents_md_path: String,
   pub(crate) agents_md_soft_max_bytes: usize,
+  #[serde(default)]
   pub(crate) banned_barrel_filenames: Vec<String>,
+  #[serde(default)]
   pub(crate) banned_extensions: Vec<String>,
+  #[serde(default)]
   pub(crate) banned_hub_stems: Vec<String>,
   pub(crate) baseline_path: String,
   pub(crate) max_directory_stems: usize,
   pub(crate) max_doc_fence_columns: usize,
+  #[serde(default = "default_project_manifest_path")]
+  pub(crate) project_manifest_path: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct ProjectIdentityConfig {
+  #[serde(default)]
+  pub(crate) banned_project_identifiers: Vec<String>,
+  #[serde(default)]
+  pub(crate) portable_exempt_paths: Vec<String>,
+  #[serde(default)]
+  pub(crate) ui_bundle_dir: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct StrataConfig {
+  #[serde(default)]
   pub(crate) s0: Vec<String>,
+  #[serde(default)]
   pub(crate) s1: Vec<String>,
+  #[serde(default)]
   pub(crate) s2: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct TopologyConfig {
+  #[serde(default)]
   pub(crate) allowed_suppression_paths: BTreeSet<String>,
+  #[serde(default)]
+  pub(crate) checked_dir_roots: BTreeSet<String>,
+  #[serde(default)]
   pub(crate) host_packages: BTreeSet<String>,
+  #[serde(default)]
   pub(crate) peer_family_dirs: BTreeSet<String>,
+  #[serde(default)]
+  pub(crate) production_tsconfigs: Vec<String>,
+  #[serde(default)]
   pub(crate) s1_crate_allowed_deps: BTreeMap<String, BTreeSet<String>>,
+  #[serde(default)]
   pub(crate) s2_smoke_tests: BTreeSet<String>,
+  #[serde(default)]
   pub(crate) shell_entrypoints: BTreeSet<String>,
+  #[serde(default)]
+  pub(crate) zero_dep_npm_packages: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct TargetSpec {
+  #[serde(default)]
+  pub(crate) cargo_manifest: Option<String>,
+  #[serde(default)]
+  pub(crate) cargo_package: Option<String>,
+  #[serde(default)]
+  pub(crate) deps: Vec<String>,
+  pub(crate) id: String,
+  #[serde(default)]
+  pub(crate) paths: Vec<String>,
+  pub(crate) stratum: Stratum,
+  #[serde(default)]
+  pub(crate) tool_deps: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -140,19 +189,127 @@ pub(crate) struct ContractSpec {
 
 pub(crate) type WaiverSet = BTreeSet<(String, String)>;
 
+#[derive(Clone, Debug, Default, Deserialize)]
+struct FrameworkTopologyManifest {
+  #[serde(default)]
+  allowed_suppression_paths: BTreeSet<String>,
+  #[serde(default)]
+  checked_dir_roots: BTreeSet<String>,
+  #[serde(default)]
+  peer_family_dirs: BTreeSet<String>,
+  #[serde(default)]
+  portable_roots: Vec<String>,
+  #[serde(default)]
+  shell_entrypoints: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct PolicyManifest {
+  general: GeneralConfig,
+  #[serde(default)]
+  framework_topology: FrameworkTopologyManifest,
+  #[serde(default)]
+  thresholds: Vec<ThresholdSpec>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct ProjectManifest {
+  #[serde(default)]
+  project: ProjectIdentityConfig,
+  #[serde(default)]
+  strata: StrataConfig,
+  #[serde(default)]
+  topology: TopologyConfig,
+  #[serde(default)]
+  targets: Vec<TargetSpec>,
+  #[serde(default)]
+  contracts: Vec<ContractSpec>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct BaselineDocument {
   #[serde(default)]
   entries: BTreeMap<String, BTreeSet<String>>,
 }
 
+pub(crate) const GIT_REPO_ENV_VARS: &[&str] = &[
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_WORK_TREE",
+];
+
 pub(crate) fn load_config(repo_root: &Path) -> Result<RepoLintConfig, LintError> {
-  let path = repo_root.join(DEFAULT_CONFIG_NAME);
-  let raw = read_utf8(&path)?;
-  toml::from_str(&raw).map_err(|err| LintError::Parse {
+  let policy_path = repo_root.join(DEFAULT_CONFIG_NAME);
+  let policy_raw = read_utf8(&policy_path)?;
+  let policy: PolicyManifest = toml::from_str(&policy_raw).map_err(|err| LintError::Parse {
     path: DEFAULT_CONFIG_NAME.to_owned(),
     message: err.to_string(),
-  })
+  })?;
+
+  let project_rel = normalize_rel_path(&policy.general.project_manifest_path);
+  let project_path = repo_root.join(&project_rel);
+  let project = if project_path.is_file() {
+    let project_raw = read_utf8(&project_path)?;
+    Some(
+      toml::from_str::<ProjectManifest>(&project_raw)
+        .map_err(|err| LintError::Parse { path: project_rel, message: err.to_string() })?,
+    )
+  } else {
+    None
+  };
+
+  Ok(merge_manifests(policy, project))
+}
+
+#[must_use]
+pub(crate) fn extract_allowed_suppression_paths(raw_toml: &str) -> BTreeSet<String> {
+  let Ok(parsed) = toml::from_str::<toml::Value>(raw_toml) else {
+    return BTreeSet::new();
+  };
+  let mut out = BTreeSet::new();
+  for section in ["framework_topology", "topology"] {
+    if let Some(arr) = parsed
+      .get(section)
+      .and_then(|sec| sec.get("allowed_suppression_paths"))
+      .and_then(toml::Value::as_array)
+    {
+      for item in arr.iter().filter_map(toml::Value::as_str) {
+        out.insert(normalize_rel_path(item));
+      }
+    }
+  }
+  out
+}
+
+#[must_use]
+pub(crate) fn discover_workspace_crate_names(repo_root: &Path) -> BTreeSet<String> {
+  let Ok(raw_root) = read_utf8(&repo_root.join("Cargo.toml")) else {
+    return BTreeSet::new();
+  };
+  let Ok(parsed_root) = toml::from_str::<toml::Value>(&raw_root) else {
+    return BTreeSet::new();
+  };
+  let Some(members) =
+    parsed_root.get("workspace").and_then(|ws| ws.get("members")).and_then(toml::Value::as_array)
+  else {
+    return BTreeSet::new();
+  };
+
+  let mut names = BTreeSet::new();
+  for member in members.iter().filter_map(toml::Value::as_str) {
+    let manifest = repo_root.join(normalize_rel_path(member)).join("Cargo.toml");
+    if let Ok(raw_pkg) = read_utf8(&manifest)
+      && let Ok(parsed_pkg) = toml::from_str::<toml::Value>(&raw_pkg)
+      && let Some(pkg_name) =
+        parsed_pkg.get("package").and_then(|pkg| pkg.get("name")).and_then(toml::Value::as_str)
+    {
+      names.insert(pkg_name.replace('-', "_"));
+    }
+  }
+  names
 }
 
 pub(crate) fn load_non_py_baseline(
@@ -239,18 +396,6 @@ pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<String>, LintE
 pub(crate) fn read_utf8(path: &Path) -> Result<String, LintError> {
   fs::read_to_string(path).map_err(|source| LintError::Io { path: path.to_path_buf(), source })
 }
-
-pub(crate) const GIT_REPO_ENV_VARS: &[&str] = &[
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-  "GIT_DIR",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_WORK_TREE",
-];
-
-const GENERAL_STEM_DIR_PREFIXES: &[&str] =
-  &[".agents/skills/", "crates/", "docs/", "fractal-explorer-ui/src", "tools/"];
 
 pub(crate) fn run_git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, LintError> {
   let git_bin = resolve_git_binary()?;
@@ -483,10 +628,105 @@ pub(crate) fn parse_txtar(archive: &str) -> BTreeMap<String, String> {
   files
 }
 
+fn default_project_manifest_path() -> String {
+  DEFAULT_PROJECT_MANIFEST.to_owned()
+}
+
+fn merge_manifests(policy: PolicyManifest, project: Option<ProjectManifest>) -> RepoLintConfig {
+  let proj = project.unwrap_or_default();
+  let mut topology = normalize_topology(proj.topology);
+  extend_norm_set(
+    &mut topology.allowed_suppression_paths,
+    policy.framework_topology.allowed_suppression_paths,
+  );
+  extend_trimmed_roots(
+    &mut topology.checked_dir_roots,
+    policy.framework_topology.checked_dir_roots,
+  );
+  extend_trimmed_roots(&mut topology.peer_family_dirs, policy.framework_topology.peer_family_dirs);
+  extend_norm_set(&mut topology.shell_entrypoints, policy.framework_topology.shell_entrypoints);
+
+  RepoLintConfig {
+    general: policy.general,
+    project: proj.project,
+    portable_roots: policy
+      .framework_topology
+      .portable_roots
+      .into_iter()
+      .map(|p| normalize_rel_path(&p))
+      .collect(),
+    strata: proj.strata,
+    topology,
+    targets: proj.targets,
+    thresholds: policy.thresholds,
+    contracts: proj.contracts,
+  }
+}
+
+fn normalize_topology(raw: TopologyConfig) -> TopologyConfig {
+  let mut allowed_suppression_paths = BTreeSet::new();
+  extend_norm_set(&mut allowed_suppression_paths, raw.allowed_suppression_paths);
+
+  let mut checked_dir_roots = BTreeSet::new();
+  extend_trimmed_roots(&mut checked_dir_roots, raw.checked_dir_roots);
+
+  let mut host_packages = BTreeSet::new();
+  extend_trimmed_roots(&mut host_packages, raw.host_packages);
+
+  let mut peer_family_dirs = BTreeSet::new();
+  extend_trimmed_roots(&mut peer_family_dirs, raw.peer_family_dirs);
+
+  let mut s2_smoke_tests = BTreeSet::new();
+  extend_norm_set(&mut s2_smoke_tests, raw.s2_smoke_tests);
+
+  let mut shell_entrypoints = BTreeSet::new();
+  extend_norm_set(&mut shell_entrypoints, raw.shell_entrypoints);
+
+  TopologyConfig {
+    allowed_suppression_paths,
+    checked_dir_roots,
+    host_packages,
+    peer_family_dirs,
+    production_tsconfigs: raw
+      .production_tsconfigs
+      .into_iter()
+      .map(|p| normalize_rel_path(&p))
+      .collect(),
+    s1_crate_allowed_deps: raw.s1_crate_allowed_deps,
+    s2_smoke_tests,
+    shell_entrypoints,
+    zero_dep_npm_packages: raw
+      .zero_dep_npm_packages
+      .into_iter()
+      .map(|p| normalize_rel_path(&p))
+      .collect(),
+  }
+}
+
+fn extend_norm_set(dest: &mut BTreeSet<String>, items: impl IntoIterator<Item = String>) {
+  for item in items {
+    dest.insert(normalize_rel_path(&item));
+  }
+}
+
+fn extend_trimmed_roots(dest: &mut BTreeSet<String>, items: impl IntoIterator<Item = String>) {
+  for item in items {
+    let norm = normalize_rel_path(&item);
+    let trimmed = norm.trim_end_matches('/').to_owned();
+    if !trimmed.is_empty() {
+      dest.insert(trimmed);
+    }
+  }
+}
+
 fn is_general_stem_dir(dir: &str, cfg: &RepoLintConfig) -> bool {
   !dir.is_empty()
     && !cfg.topology.peer_family_dirs.contains(dir)
-    && GENERAL_STEM_DIR_PREFIXES.iter().any(|prefix| dir.starts_with(prefix))
+    && cfg
+      .topology
+      .checked_dir_roots
+      .iter()
+      .any(|root| dir == root || dir.starts_with(&format!("{root}/")))
 }
 
 fn logical_stem_for_filename(file_name: &str) -> String {

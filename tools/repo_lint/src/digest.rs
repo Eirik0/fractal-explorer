@@ -47,6 +47,8 @@ struct DigestRequest {
   constant_files: Vec<ConstantFileInput>,
   #[serde(default)]
   roadmap_files: Vec<RoadmapFileInput>,
+  #[serde(default)]
+  workspace_crates: BTreeSet<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -89,11 +91,19 @@ struct ExtractedConstant {
   rendered: String,
 }
 
-pub(crate) fn run_digest_json(request_json: &str) -> Result<String, LintError> {
-  let req: DigestRequest = serde_json::from_str(request_json).map_err(|err| LintError::Parse {
-    path: "digest-request.json".to_owned(),
-    message: err.to_string(),
+pub(crate) fn run_digest_json(
+  request_json: &str,
+  repo_workspace_crates: &BTreeSet<String>,
+) -> Result<String, LintError> {
+  let mut req: DigestRequest = serde_json::from_str(request_json).map_err(|err| {
+    LintError::Parse { path: "digest-request.json".to_owned(), message: err.to_string() }
   })?;
+  req.workspace_crates = req
+    .workspace_crates
+    .into_iter()
+    .map(|name| name.replace('-', "_"))
+    .chain(repo_workspace_crates.iter().map(|name| name.replace('-', "_")))
+    .collect();
   let resp = evaluate_digest(&req);
   serde_json::to_string(&resp).map_err(|err| LintError::Parse {
     path: "digest-response.json".to_owned(),
@@ -106,7 +116,7 @@ fn evaluate_digest(req: &DigestRequest) -> DigestResponse {
 
   for pair in &req.file_pairs {
     let norm = normalize_rel_path(&pair.path);
-    process_file_pair(&norm, pair, &mut acc);
+    process_file_pair(&norm, pair, &req.workspace_crates, &mut acc);
   }
 
   acc.gov_totals.retain(|_, delta| *delta != 0);
@@ -154,14 +164,19 @@ struct RustSurface {
   gov: BTreeMap<String, i64>,
 }
 
-fn process_file_pair(norm: &str, pair: &FilePairInput, acc: &mut DigestAccumulator) {
+fn process_file_pair(
+  norm: &str,
+  pair: &FilePairInput,
+  workspace_crates: &BTreeSet<String>,
+  acc: &mut DigestAccumulator,
+) {
   let include_sigs = pair.role == "prod";
   let include_imps = matches!(pair.role.as_str(), "prod" | "test");
   let include_gov = matches!(pair.role.as_str(), "prod" | "config") && !has_ext(norm, "md");
 
   if has_ext(norm, "rs") {
-    let base = analyze_rust_surface(&pair.base_text, include_sigs);
-    let target = analyze_rust_surface(&pair.target_text, include_sigs);
+    let base = analyze_rust_surface(&pair.base_text, include_sigs, workspace_crates);
+    let target = analyze_rust_surface(&pair.target_text, include_sigs, workspace_crates);
     record_set_deltas(
       (norm, &pair.role, include_imps),
       (&base.sigs, &target.sigs),
@@ -220,7 +235,11 @@ fn merge_gov_delta(
   }
 }
 
-fn analyze_rust_surface(source: &str, include_sigs: bool) -> RustSurface {
+fn analyze_rust_surface(
+  source: &str,
+  include_sigs: bool,
+  workspace_crates: &BTreeSet<String>,
+) -> RustSurface {
   if source.trim().is_empty() {
     return RustSurface::default();
   }
@@ -234,7 +253,7 @@ fn analyze_rust_surface(source: &str, include_sigs: bool) -> RustSurface {
     if let Item::Use(item_use) = item {
       let rendered = collapse_ws(&item_use.to_token_stream().to_string());
       let trimmed = rendered.trim_end_matches(';').trim();
-      if is_relevant_rust_import(trimmed) {
+      if is_relevant_rust_import(trimmed, workspace_crates) {
         imports.insert(truncate_chars(trimmed, 100));
       }
     }
@@ -252,7 +271,7 @@ fn analyze_rust_surface(source: &str, include_sigs: bool) -> RustSurface {
   RustSurface { sigs, imports, gov }
 }
 
-fn is_relevant_rust_import(stmt: &str) -> bool {
+fn is_relevant_rust_import(stmt: &str, workspace_crates: &BTreeSet<String>) -> bool {
   let body = stmt
     .strip_prefix("pub(crate) ")
     .or_else(|| stmt.strip_prefix("pub(super) "))
@@ -261,10 +280,8 @@ fn is_relevant_rust_import(stmt: &str) -> bool {
   let Some(after_use) = body.strip_prefix("use ") else {
     return false;
   };
-  after_use.starts_with("crate")
-    || after_use.starts_with("super")
-    || after_use.starts_with("self")
-    || after_use.starts_with("fractal_")
+  let root_ident = after_use.split([':', ';', ' ', '{']).next().unwrap_or_default();
+  matches!(root_ident, "crate" | "super" | "self") || workspace_crates.contains(root_ident)
 }
 
 fn collect_rust_item_sigs(item: &Item, out: &mut BTreeSet<String>) {

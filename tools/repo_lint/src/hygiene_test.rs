@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 
 use super::check_hygiene;
@@ -22,14 +22,14 @@ mod tests {
     let _ = time::sleep;
   }
 }
--- fractal-explorer-ui/src/helper.ts --
+-- web-ui/src/helper.ts --
 // @ts-nocheck
 export function pairCoords(raw: unknown): readonly [number, number] {
   const arrowPair = (): [string, string] => ["a", "b"];
   void arrowPair;
   return (raw as unknown as [number, number]);
 }
--- fractal-explorer-ui/src/worker/worker_transport.ts --
+-- web-ui/src/worker/worker_transport.ts --
 // oxlint-disable
 export function decodeTransport(raw: unknown): number {
   return (raw as unknown as number);
@@ -82,24 +82,21 @@ fn sample_config() -> RepoLintConfig {
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
+      project_manifest_path: "project.toml".to_owned(),
     },
     strata: StrataConfig {
       s0: vec![".clippy.toml".to_owned(), "repo_lint.toml".to_owned()],
-      s1: vec!["crates/**".to_owned(), "fractal-explorer-ui/**".to_owned()],
+      s1: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
       s2: vec!["docs/**".to_owned()],
     },
     topology: TopologyConfig {
       allowed_suppression_paths: BTreeSet::from([
-        "fractal-explorer-ui/src/worker/worker_transport.ts".to_owned(),
+        "web-ui/src/worker/worker_transport.ts".to_owned()
       ]),
-      host_packages: BTreeSet::from(["crates/fractal_server".to_owned()]),
-      peer_family_dirs: BTreeSet::new(),
-      s1_crate_allowed_deps: BTreeMap::new(),
-      s2_smoke_tests: BTreeSet::new(),
-      shell_entrypoints: BTreeSet::new(),
+      host_packages: BTreeSet::from(["crates/app_server".to_owned()]),
+      ..TopologyConfig::default()
     },
-    thresholds: Vec::new(),
-    contracts: Vec::new(),
+    ..RepoLintConfig::default()
   }
 }
 

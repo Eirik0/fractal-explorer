@@ -10,6 +10,7 @@ use crate::config::{
   Stratum,
   ThresholdSpec,
   classify_stratum,
+  extract_allowed_suppression_paths,
   normalize_rel_path,
   parse_baseline_waiver_set,
   read_utf8,
@@ -207,8 +208,13 @@ fn compare_baseline_and_suppressions(
     run_git_stdout(repo_root, &["show", &format!("{base_ref}:{waiver_file}")]).ok();
   let old_cfg_raw =
     run_git_stdout(repo_root, &["show", &format!("{base_ref}:repo_lint.toml")]).ok();
+  let project_rel = normalize_rel_path(&cfg.general.project_manifest_path);
+  let old_proj_raw =
+    run_git_stdout(repo_root, &["show", &format!("{base_ref}:{project_rel}")]).ok();
 
-  if cur_waiver_path.is_file() && (old_base_raw.is_some() || old_cfg_raw.is_some()) {
+  if cur_waiver_path.is_file()
+    && (old_base_raw.is_some() || old_cfg_raw.is_some() || old_proj_raw.is_some())
+  {
     let old_waivers = match &old_base_raw {
       Some(raw) => parse_baseline_waiver_set(raw)?,
       None => BTreeSet::new(),
@@ -224,14 +230,21 @@ fn compare_baseline_and_suppressions(
     }
   }
 
-  if let Some(raw) = &old_cfg_raw
-    && let Ok(old_cfg) = toml::from_str::<RepoLintConfig>(raw)
-  {
-    for added in
-      cfg.topology.allowed_suppression_paths.difference(&old_cfg.topology.allowed_suppression_paths)
-    {
+  if old_cfg_raw.is_some() || old_proj_raw.is_some() {
+    let mut old_suppressions = BTreeSet::new();
+    if let Some(raw) = &old_cfg_raw {
+      old_suppressions.extend(extract_allowed_suppression_paths(raw));
+    }
+    if let Some(raw) = &old_proj_raw {
+      old_suppressions.extend(extract_allowed_suppression_paths(raw));
+    }
+    let cur_proj_suppressions = read_utf8(&repo_root.join(&project_rel))
+      .map_or_default(|raw| extract_allowed_suppression_paths(&raw));
+    for added in cfg.topology.allowed_suppression_paths.difference(&old_suppressions) {
+      let attr_file =
+        if cur_proj_suppressions.contains(added) { project_rel.as_str() } else { "repo_lint.toml" };
       diags.push(Diagnostic::error(
-        "repo_lint.toml",
+        attr_file,
         1,
         "threshold-relaxation",
         format!("PR touches Stratum S1 and adds allowed_suppression_paths entry '{added}'."),

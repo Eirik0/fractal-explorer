@@ -2,6 +2,7 @@
 
 mod doc_parity;
 mod rust_graph;
+mod target_dag;
 mod test_layout;
 
 use std::collections::BTreeSet;
@@ -13,6 +14,7 @@ use oxc_ast::ast::ModuleDeclaration;
 use oxc_parser::Parser as OxcParser;
 use oxc_span::SourceType;
 
+use self::target_dag::collect_cargo_dep_tables;
 use crate::config::{
   Diagnostic,
   LintError,
@@ -27,11 +29,6 @@ use crate::config::{
   resolve_posix_join,
 };
 
-const EMPTY_DIR_WATCH_ROOTS: &[&str] =
-  &[".agents/skills", "crates", "docs", "fractal-explorer-ui/src", "tools"];
-
-type CargoDepTable<'a> = (String, &'a toml::map::Map<String, toml::Value>);
-
 pub(crate) fn check_topology(
   repo_root: &Path,
   cfg: &RepoLintConfig,
@@ -45,8 +42,9 @@ pub(crate) fn check_topology(
   check_stratum_import_isolation(repo_root, cfg, files, &mut diags)?;
   rust_graph::check_rust_intra_crate_mod_cycles(repo_root, files, &mut diags)?;
   check_s1_dependency_bounds(repo_root, cfg, files, &mut diags)?;
+  target_dag::check_target_dag_and_portability(repo_root, cfg, files, &file_set, &mut diags)?;
   test_layout::check_colocated_tests_and_it_roots(repo_root, cfg, files, &file_set, &mut diags)?;
-  test_layout::check_prod_tsconfig_test_exclusions(repo_root, &file_set, &mut diags)?;
+  test_layout::check_prod_tsconfig_test_exclusions(repo_root, cfg, &file_set, &mut diags)?;
   doc_parity::check_toolchain_and_duplicate_crate_parity(repo_root, &file_set, &mut diags)?;
   doc_parity::check_agents_md_budget(repo_root, cfg, &mut diags)?;
   doc_parity::check_markdown_links(repo_root, files, &mut diags)?;
@@ -177,7 +175,7 @@ fn check_directory_stems_and_empty_dirs(
     }
   }
 
-  for watch in EMPTY_DIR_WATCH_ROOTS {
+  for watch in &cfg.topology.checked_dir_roots {
     let root_dir = repo_root.join(watch);
     if root_dir.is_dir() {
       find_empty_dirs(repo_root, &root_dir, diags)?;
@@ -240,7 +238,10 @@ fn check_stratum_import_isolation(
         rel,
         1,
         "unclassified-stratum",
-        format!("File '{rel}' does not match any [strata] s0/s1/s2 pattern in repo_lint.toml."),
+        format!(
+          "File '{rel}' does not match any `[strata]` s0/s1/s2 pattern in `{}`.",
+          cfg.general.project_manifest_path
+        ),
       ));
       continue;
     };
@@ -398,7 +399,10 @@ fn check_s1_dependency_bounds(
           }
         }
       }
-    } else if rel.starts_with("crates/") && rel.ends_with("/Cargo.toml") {
+    } else if rel != "Cargo.toml"
+      && rel.ends_with("/Cargo.toml")
+      && classify_stratum(&cfg.strata, rel) == Some(Stratum::S1)
+    {
       let raw = read_utf8(&repo_root.join(rel))?;
       let parsed: toml::Value = toml::from_str(&raw)
         .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
@@ -412,7 +416,10 @@ fn check_s1_dependency_bounds(
           rel,
           1,
           "s1-dependency-bound",
-          format!("Unregistered S1 crate '{pkg_name}'; declare allowed deps in repo_lint.toml."),
+          format!(
+            "Unregistered S1 crate '{pkg_name}'; declare allowed deps in `{}`.",
+            cfg.general.project_manifest_path
+          ),
         ));
         continue;
       };
@@ -430,49 +437,33 @@ fn check_s1_dependency_bounds(
       }
     }
   }
-
-  let ui_pkg_rel = "fractal-explorer-ui/package.json";
-  let ui_pkg_path = repo_root.join(ui_pkg_rel);
-  if ui_pkg_path.is_file() {
-    let raw = read_utf8(&ui_pkg_path)?;
-    let json: serde_json::Value = serde_json::from_str(&raw)
-      .map_err(|err| LintError::Parse { path: ui_pkg_rel.to_owned(), message: err.to_string() })?;
-    if let Some(deps) = json.get("dependencies").and_then(serde_json::Value::as_object)
-      && !deps.is_empty()
-    {
-      diags.push(Diagnostic::error(
-        ui_pkg_rel,
-        1,
-        "s1-dependency-bound",
-        "Frontend `fractal-explorer-ui/package.json` must have zero runtime `dependencies`.",
-      ));
-    }
-  }
-  Ok(())
+  check_s1_zero_dep_npm_packages(repo_root, cfg, diags)
 }
 
-fn collect_cargo_dep_tables(parsed: &toml::Value, include_dev: bool) -> Vec<CargoDepTable<'_>> {
-  let sections: &[&str] = if include_dev {
-    &["dependencies", "dev-dependencies", "build-dependencies"]
-  } else {
-    &["dependencies", "build-dependencies"]
-  };
-  let mut out = Vec::new();
-  for &sec in sections {
-    if let Some(table) = parsed.get(sec).and_then(toml::Value::as_table) {
-      out.push((sec.to_owned(), table));
-    }
-  }
-  if let Some(targets) = parsed.get("target").and_then(toml::Value::as_table) {
-    for (triple, target_val) in targets {
-      for &sec in sections {
-        if let Some(table) = target_val.get(sec).and_then(toml::Value::as_table) {
-          out.push((format!("target.{triple}.{sec}"), table));
-        }
+fn check_s1_zero_dep_npm_packages(
+  repo_root: &Path,
+  cfg: &RepoLintConfig,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  for pkg_rel in &cfg.topology.zero_dep_npm_packages {
+    let pkg_path = repo_root.join(pkg_rel);
+    if pkg_path.is_file() {
+      let raw = read_utf8(&pkg_path)?;
+      let json: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|err| LintError::Parse { path: pkg_rel.clone(), message: err.to_string() })?;
+      if let Some(deps) = json.get("dependencies").and_then(serde_json::Value::as_object)
+        && !deps.is_empty()
+      {
+        diags.push(Diagnostic::error(
+          pkg_rel.clone(),
+          1,
+          "s1-dependency-bound",
+          format!("Stratum S1 package `{pkg_rel}` must have zero runtime `dependencies`."),
+        ));
       }
     }
   }
-  out
+  Ok(())
 }
 
 fn extract_ts_import_specifiers(rel: &str, source: &str) -> Vec<String> {

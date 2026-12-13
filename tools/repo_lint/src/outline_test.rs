@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 
 use super::{check_outline, gfm_heading_slugs};
-use crate::config::{GeneralConfig, RepoLintConfig, StrataConfig, TopologyConfig, parse_txtar};
+use crate::config::{GeneralConfig, RepoLintConfig, StrataConfig, parse_txtar};
 
 #[test]
 fn verifies_doc_fence_widths_and_doc_ref_proof_anchors() {
@@ -40,28 +40,18 @@ pub fn valid() {}
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: "AGENTS.md".to_owned(),
       agents_md_soft_max_bytes: 15_000,
-      banned_barrel_filenames: Vec::new(),
-      banned_extensions: Vec::new(),
-      banned_hub_stems: Vec::new(),
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 80,
+      project_manifest_path: "project.toml".to_owned(),
+      ..GeneralConfig::default()
     },
     strata: StrataConfig {
       s0: Vec::new(),
       s1: vec!["crates/**".to_owned()],
       s2: vec!["docs/**".to_owned()],
     },
-    topology: TopologyConfig {
-      allowed_suppression_paths: BTreeSet::new(),
-      host_packages: BTreeSet::new(),
-      peer_family_dirs: BTreeSet::new(),
-      s1_crate_allowed_deps: BTreeMap::new(),
-      s2_smoke_tests: BTreeSet::new(),
-      shell_entrypoints: BTreeSet::new(),
-    },
-    thresholds: Vec::new(),
-    contracts: Vec::new(),
+    ..RepoLintConfig::default()
   };
 
   let paths: Vec<String> = files.keys().cloned().collect();

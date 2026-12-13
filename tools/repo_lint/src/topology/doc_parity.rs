@@ -261,9 +261,8 @@ fn verify_duplicate_crate_sync(
 }
 
 fn is_governed_markdown(rel: &str) -> bool {
-  rel == "AGENTS.md"
-    || (rel.starts_with("docs/") && has_ext(rel, "md"))
-    || (rel.starts_with(".agents/skills/") && has_ext(rel, "md"))
+  matches!(rel, "AGENTS.md" | "README.md")
+    || ((rel.starts_with("docs/") || rel.starts_with(".agents/")) && has_ext(rel, "md"))
 }
 
 fn validate_markdown_link_dest(

@@ -20,7 +20,7 @@ fn matches_exact_c_libm_and_compiler_builtins_fma_without_flagging_simd_kernels(
     "mandelbrot_fma",
     "iterate_fma",
     "avx2_fma",
-    "_ZN14fractal_engine8fractals4simd8avx2_fma12mandelbrot_417h1234E",
+    "_ZN14compute_engine7kernels4simd8avx2_fma12mandelbrot_417h1234E",
     "format",
     "fma_kernel_dispatch",
   ] {
@@ -65,7 +65,7 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
     rlib_archive.push(b'\n');
   }
   let rlib_hits =
-    inspect_artifact_bytes("lib_fractal_engine.rlib", &rlib_archive).expect("valid wasm rlib");
+    inspect_artifact_bytes("lib_compute_engine.rlib", &rlib_archive).expect("valid wasm rlib");
   assert_eq!(rlib_hits, vec!["env::fma".to_owned()]);
 
   // Stripped Wasm module with 1 defined function body (Code section) and no `name` section fails.

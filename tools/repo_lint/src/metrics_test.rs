@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 
 use super::run_metrics;
@@ -20,24 +20,18 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: "AGENTS.md".to_owned(),
       agents_md_soft_max_bytes: 15_000,
-      banned_barrel_filenames: Vec::new(),
-      banned_extensions: Vec::new(),
-      banned_hub_stems: Vec::new(),
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
+      project_manifest_path: "project.toml".to_owned(),
+      ..GeneralConfig::default()
     },
     strata: StrataConfig { s0: Vec::new(), s1: vec!["crates/**".to_owned()], s2: Vec::new() },
     topology: TopologyConfig {
       allowed_suppression_paths: BTreeSet::from(["tools/ci/decoders.py".to_owned()]),
-      host_packages: BTreeSet::new(),
-      peer_family_dirs: BTreeSet::new(),
-      s1_crate_allowed_deps: BTreeMap::new(),
-      s2_smoke_tests: BTreeSet::new(),
-      shell_entrypoints: BTreeSet::new(),
+      ..TopologyConfig::default()
     },
-    thresholds: Vec::new(),
-    contracts: Vec::new(),
+    ..RepoLintConfig::default()
   };
 
   let report = run_metrics(&temp, &cfg).expect("metrics");

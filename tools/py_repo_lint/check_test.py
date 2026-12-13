@@ -85,7 +85,7 @@ def test_allows_report_any_only_on_configured_decoder_paths_and_detects_stale_ba
 ) -> None:
   (tmp_path / "repo_lint.toml").write_text(
     '[general]\nbaseline_path = "repo_lint_baseline.json"\n\n'
-    '[topology]\nallowed_suppression_paths = ["tools/ci/decoders.py"]\n',
+    '[framework_topology]\nallowed_suppression_paths = ["tools/ci/decoders.py"]\n',
     encoding="utf-8",
   )
   (tmp_path / "tools" / "ci").mkdir(parents=True)
@@ -159,9 +159,13 @@ def test_detects_file_wide_ruff_noqa_spaceless_ignores_pyright_modes_and_stratum
     assert any(d.rule == "py-no-suppression" for d in diags), f"missed pragma: {pragma}"
 
   (tmp_path / "repo_lint.toml").write_text(
-    '[general]\nbaseline_path = "repo_lint_baseline.json"\n\n'
-    '[strata]\ns0 = ["tools/**"]\ns2 = [".agents/**"]\n\n'
-    '[topology]\nshell_entrypoints = ["tools/launcher/dev.py"]\n',
+    '[general]\nbaseline_path = "repo_lint_baseline.json"\n'
+    'project_manifest_path = "project.toml"\n\n'
+    '[framework_topology]\nshell_entrypoints = ["tools/launcher/dev.py"]\n',
+    encoding="utf-8",
+  )
+  (tmp_path / "project.toml").write_text(
+    '[strata]\ns0 = ["tools/**"]\ns2 = [".agents/**"]\n',
     encoding="utf-8",
   )
   (tmp_path / "tools" / "ci").mkdir(parents=True)

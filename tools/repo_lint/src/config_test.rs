@@ -16,15 +16,12 @@ use super::{
 fn glob_and_stratum_classification_prioritize_s2_smoke_overrides() {
   let strata = StrataConfig {
     s0: vec!["tools/repo_lint/**".to_owned(), ".*".to_owned()],
-    s1: vec!["crates/**".to_owned(), "fractal-explorer-ui/**".to_owned()],
-    s2: vec!["docs/**".to_owned(), "fractal-explorer-ui/bundle.smoke.test.ts".to_owned()],
+    s1: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
+    s2: vec!["docs/**".to_owned(), "web-ui/bundle.smoke.test.ts".to_owned()],
   };
-  assert!(glob_matches("crates/*/src/**/*.rs", "crates/fractal_core/src/lib.rs"));
-  assert_eq!(
-    classify_stratum(&strata, "fractal-explorer-ui/bundle.smoke.test.ts"),
-    Some(Stratum::S2)
-  );
-  assert_eq!(classify_stratum(&strata, "fractal-explorer-ui/src/main.ts"), Some(Stratum::S1));
+  assert!(glob_matches("crates/*/src/**/*.rs", "crates/app_core/src/lib.rs"));
+  assert_eq!(classify_stratum(&strata, "web-ui/bundle.smoke.test.ts"), Some(Stratum::S2));
+  assert_eq!(classify_stratum(&strata, "web-ui/src/main.ts"), Some(Stratum::S1));
   assert_eq!(classify_stratum(&strata, ".oxlintrc.json"), Some(Stratum::S0));
 }
 

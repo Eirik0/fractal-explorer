@@ -9,6 +9,10 @@ fn detects_mod_cycles_cross_stratum_imports_missing_tests_and_broken_links() {
   let archive = r#"
 -- AGENTS.md --
 See [missing](./docs/does_not_exist.md).
+-- README.md --
+See [missing-readme](./docs/readme_missing.md).
+-- .agents/review_overlay.md --
+See [missing-overlay](./overlay_missing.md).
 -- crates/core/Cargo.toml --
 [package]
 name = "core"
@@ -28,7 +32,7 @@ pub fn compute() -> u32 { 1 }
 use crate::alpha::Alpha;
 pub struct Beta;
 pub fn helper(_a: &Alpha) -> u32 { 2 }
--- fractal-explorer-ui/src/index.ts --
+-- web-ui/src/index.ts --
 import { tool } from "../../tools/linters/helper.ts";
 export const x = tool;
 -- tools/linters/helper.ts --
@@ -59,22 +63,20 @@ export const bad = 1;
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
+      project_manifest_path: "project.toml".to_owned(),
     },
     strata: StrataConfig {
       s0: vec!["tools/**".to_owned()],
-      s1: vec!["crates/**".to_owned(), "fractal-explorer-ui/**".to_owned()],
-      s2: vec!["AGENTS.md".to_owned(), "docs/**".to_owned()],
+      s1: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
+      s2: vec![
+        ".agents/**".to_owned(),
+        "AGENTS.md".to_owned(),
+        "README.md".to_owned(),
+        "docs/**".to_owned(),
+      ],
     },
-    topology: TopologyConfig {
-      allowed_suppression_paths: BTreeSet::new(),
-      host_packages: BTreeSet::new(),
-      peer_family_dirs: BTreeSet::new(),
-      s1_crate_allowed_deps: allowed_deps,
-      s2_smoke_tests: BTreeSet::new(),
-      shell_entrypoints: BTreeSet::new(),
-    },
-    thresholds: Vec::new(),
-    contracts: Vec::new(),
+    topology: TopologyConfig { s1_crate_allowed_deps: allowed_deps, ..TopologyConfig::default() },
+    ..RepoLintConfig::default()
   };
 
   let paths: Vec<String> = files.keys().cloned().collect();
@@ -88,6 +90,11 @@ export const bad = 1;
   assert!(rules.contains("s1-dependency-bound"));
   assert!(rules.contains("colocated-test"));
   assert!(rules.contains("markdown-links"));
+  let link_files: BTreeSet<&str> =
+    diags.iter().filter(|d| d.rule == "markdown-links").map(|d| d.file.as_str()).collect();
+  assert!(link_files.contains("AGENTS.md"));
+  assert!(link_files.contains("README.md"));
+  assert!(link_files.contains(".agents/review_overlay.md"));
   drop(fs::remove_dir_all(&temp));
 }
 
@@ -117,14 +124,14 @@ pub struct LeftItem;
 -- crates/facade/src/right.rs --
 use crate::LeftItem;
 pub struct RightItem(pub LeftItem);
--- fractal-explorer-ui/tsconfig.json --
+-- web-ui/tsconfig.json --
 {
   "include": ["src/**/*"],
   "exclude": ["src/**/*.test.ts"]
 }
--- fractal-explorer-ui/src/widget.ts --
+-- web-ui/src/widget.ts --
 export interface Widget { readonly id: number; }
--- fractal-explorer-ui/src/widget_test.ts --
+-- web-ui/src/widget_test.ts --
 export const check = 1;
 -- rust-toolchain.toml --
 [toolchain]
@@ -159,44 +166,7 @@ with = { tool = "just@1.59.0" }
     fs::write(full, body).expect("write");
   }
 
-  let mut allowed_deps = BTreeMap::new();
-  allowed_deps.insert("facade".to_owned(), BTreeSet::new());
-
-  let cfg = RepoLintConfig {
-    general: GeneralConfig {
-      agents_md_hard_max_bytes: 22_000,
-      agents_md_path: "AGENTS.md".to_owned(),
-      agents_md_soft_max_bytes: 15_000,
-      banned_barrel_filenames: vec!["index.ts".to_owned()],
-      banned_extensions: vec![".js".to_owned()],
-      banned_hub_stems: vec!["utils".to_owned()],
-      baseline_path: "repo_lint_baseline.json".to_owned(),
-      max_directory_stems: 12,
-      max_doc_fence_columns: 100,
-    },
-    strata: StrataConfig {
-      s0: vec![
-        ".github/**".to_owned(),
-        "Cargo.toml".to_owned(),
-        "mise.toml".to_owned(),
-        "rust-toolchain.toml".to_owned(),
-        "tools/**".to_owned(),
-      ],
-      s1: vec!["crates/**".to_owned(), "fractal-explorer-ui/**".to_owned()],
-      s2: vec!["AGENTS.md".to_owned(), "docs/**".to_owned()],
-    },
-    topology: TopologyConfig {
-      allowed_suppression_paths: BTreeSet::new(),
-      host_packages: BTreeSet::new(),
-      peer_family_dirs: BTreeSet::new(),
-      s1_crate_allowed_deps: allowed_deps,
-      s2_smoke_tests: BTreeSet::new(),
-      shell_entrypoints: BTreeSet::new(),
-    },
-    thresholds: Vec::new(),
-    contracts: Vec::new(),
-  };
-
+  let cfg = sample_ext_topology_config();
   let paths: Vec<String> = files.keys().cloned().collect();
   let diags = check_topology(&temp, &cfg, &paths).expect("topology");
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
@@ -208,4 +178,45 @@ with = { tool = "just@1.59.0" }
   assert!(rules.contains("toolchain-parity"), "missing semver parity: {diags:?}");
   assert!(!rules.contains("rust-mod-cycle"), "named pure facade falsely reported cycle: {diags:?}");
   drop(fs::remove_dir_all(&temp));
+}
+
+fn sample_ext_topology_config() -> RepoLintConfig {
+  let mut allowed_deps = BTreeMap::new();
+  allowed_deps.insert("facade".to_owned(), BTreeSet::new());
+  RepoLintConfig {
+    general: GeneralConfig {
+      agents_md_hard_max_bytes: 22_000,
+      agents_md_path: "AGENTS.md".to_owned(),
+      agents_md_soft_max_bytes: 15_000,
+      banned_barrel_filenames: vec!["index.ts".to_owned()],
+      banned_extensions: vec![".js".to_owned()],
+      banned_hub_stems: vec!["utils".to_owned()],
+      baseline_path: "repo_lint_baseline.json".to_owned(),
+      max_directory_stems: 12,
+      max_doc_fence_columns: 100,
+      project_manifest_path: "project.toml".to_owned(),
+    },
+    strata: StrataConfig {
+      s0: vec![
+        ".github/**".to_owned(),
+        "Cargo.toml".to_owned(),
+        "mise.toml".to_owned(),
+        "rust-toolchain.toml".to_owned(),
+        "tools/**".to_owned(),
+      ],
+      s1: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
+      s2: vec![
+        ".agents/**".to_owned(),
+        "AGENTS.md".to_owned(),
+        "README.md".to_owned(),
+        "docs/**".to_owned(),
+      ],
+    },
+    topology: TopologyConfig {
+      production_tsconfigs: vec!["web-ui/tsconfig.json".to_owned()],
+      s1_crate_allowed_deps: allowed_deps,
+      ..TopologyConfig::default()
+    },
+    ..RepoLintConfig::default()
+  }
 }

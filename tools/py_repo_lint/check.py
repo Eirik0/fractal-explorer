@@ -174,25 +174,25 @@ def load_py_lint_config(
   *,
   config_rel: str = DEFAULT_CONFIG_REL,
 ) -> PyLintConfig:
-  """Load Python S0 rules and py-* baseline waivers from repo_lint.toml and baseline JSON."""
+  """Load Python S0 rules and py-* baseline waivers from repo_lint.toml, project.toml, and JSON."""
   raw_cfg = load_toml_object((repo_root / config_rel).read_text(encoding="utf-8"))
   general = cast("Mapping[str, object]", raw_cfg.get("general", {}))
-  strata = cast("Mapping[str, object]", raw_cfg.get("strata", {}))
-  topology = cast("Mapping[str, object]", raw_cfg.get("topology", {}))
-  allowed = frozenset(
-    _normalize_rel_path(str(p))
-    for p in cast("Sequence[object]", topology.get("allowed_suppression_paths", ()))
+  project_rel = _normalize_rel_path(str(general.get("project_manifest_path", "project.toml")))
+  project_path = repo_root / project_rel
+  raw_proj = (
+    load_toml_object(project_path.read_text(encoding="utf-8"))
+    if project_path.is_file()
+    else cast("dict[str, object]", {})
   )
-  shells = frozenset(
-    _normalize_rel_path(str(p))
-    for p in cast("Sequence[object]", topology.get("shell_entrypoints", ()))
-  )
-  s0_globs = tuple(
-    _normalize_rel_path(str(p)) for p in cast("Sequence[object]", strata.get("s0", ()))
-  )
-  s2_globs = tuple(
-    _normalize_rel_path(str(p)) for p in cast("Sequence[object]", strata.get("s2", ()))
-  )
+
+  allowed = _collect_string_set(
+    raw_cfg, ("framework_topology",), "allowed_suppression_paths"
+  ) | _collect_string_set(raw_proj, ("topology",), "allowed_suppression_paths")
+  shells = _collect_string_set(
+    raw_cfg, ("framework_topology",), "shell_entrypoints"
+  ) | _collect_string_set(raw_proj, ("topology",), "shell_entrypoints")
+  s0_globs = _collect_strata_globs(raw_proj, "s0")
+  s2_globs = _collect_strata_globs(raw_proj, "s2")
   baseline_rel = str(general.get("baseline_path", "repo_lint_baseline.json"))
   baseline_path = repo_root / baseline_rel
   py_baseline = _load_py_baseline(baseline_path) if baseline_path.is_file() else {}
@@ -509,7 +509,7 @@ def _check_comments_and_suppressions(
           line=line_no,
           rule="py-comment-hygiene",
           severity="error",
-          message="Untracked TODO/FIXME comment is forbidden; track work in ROADMAP/BACKLOG.",
+          message="Untracked TODO/FIXME comment is forbidden; track work under docs/plans/.",
         )
       )
   return diags
@@ -1043,6 +1043,34 @@ def _is_test_like_path(norm_path: str) -> bool:
     or "/tests/" in wrapped
     or "test_support." in norm_path
   )
+
+
+def _collect_string_set(
+  doc: Mapping[str, object],
+  sections: tuple[str, ...],
+  key: str,
+) -> frozenset[str]:
+  items: list[str] = []
+  for sec_name in sections:
+    sec = doc.get(sec_name)
+    if isinstance(sec, Mapping):
+      raw_seq = cast("Mapping[str, object]", sec).get(key, ())
+      if isinstance(raw_seq, Sequence) and not isinstance(raw_seq, (str, bytes)):
+        items.extend(_normalize_rel_path(str(entry)) for entry in cast("Sequence[object]", raw_seq))
+  return frozenset(items)
+
+
+def _collect_strata_globs(
+  project_doc: Mapping[str, object],
+  stratum_key: str,
+) -> tuple[str, ...]:
+  strata = project_doc.get("strata")
+  if not isinstance(strata, Mapping):
+    return ()
+  raw_seq = cast("Mapping[str, object]", strata).get(stratum_key, ())
+  if not isinstance(raw_seq, Sequence) or isinstance(raw_seq, (str, bytes)):
+    return ()
+  return tuple(_normalize_rel_path(str(entry)) for entry in cast("Sequence[object]", raw_seq))
 
 
 def _normalize_rel_path(path: str) -> str:
