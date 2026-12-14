@@ -28,8 +28,8 @@ const METADATA_IO_RETRY_DELAY: Duration = Duration::from_millis(10);
 
 #[derive(Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HealthResponse {
-  pub launch_url: String,
+pub(crate) struct HealthResponse {
+  pub(crate) launch_url: String,
 }
 
 impl fmt::Debug for HealthResponse {
@@ -56,7 +56,7 @@ impl fmt::Debug for InstanceMetadata {
 
 #[derive(Debug)]
 #[must_use]
-pub struct InstanceLockGuard {
+pub(crate) struct InstanceLockGuard {
   _lock_file: File,
   metadata_path: PathBuf,
 }
@@ -64,11 +64,11 @@ pub struct InstanceLockGuard {
 impl Drop for InstanceLockGuard {
   fn drop(&mut self) {
     // Delete sibling metadata while _lock_file still holds the exclusive OS lock.
-    let _ = fs::remove_file(&self.metadata_path);
+    drop(fs::remove_file(&self.metadata_path));
   }
 }
 
-pub enum InstanceAcquisition {
+pub(crate) enum InstanceAcquisition {
   Primary { guard: Option<InstanceLockGuard>, listener: TcpListener, auth: Box<ServerAuth> },
   ReuseExisting { launch_url: String },
 }
@@ -89,7 +89,7 @@ impl fmt::Debug for InstanceAcquisition {
   }
 }
 
-pub async fn acquire_instance(options: ServerCliOptions) -> io::Result<InstanceAcquisition> {
+pub(crate) async fn acquire_instance(options: ServerCliOptions) -> io::Result<InstanceAcquisition> {
   if !options.uses_single_instance() {
     let listener = bind_loopback_listener(options.port).await?;
     let port = listener.local_addr()?.port();
@@ -109,22 +109,6 @@ async fn bind_loopback_listener(explicit_port: Option<u16>) -> io::Result<TcpLis
     Some(port) => TcpListener::bind(loopback_addr(port)).await,
     None => bind_preferred_or_ephemeral(DEFAULT_PORT).await,
   }
-}
-
-async fn bind_preferred_or_ephemeral(preferred_port: u16) -> io::Result<TcpListener> {
-  match TcpListener::bind(loopback_addr(preferred_port)).await {
-    Ok(listener) => Ok(listener),
-    Err(err)
-      if matches!(err.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied) =>
-    {
-      TcpListener::bind(loopback_addr(0)).await
-    }
-    Err(err) => Err(err),
-  }
-}
-
-const fn loopback_addr(port: u16) -> SocketAddr {
-  SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
 }
 
 async fn acquire_instance_in_dir(
@@ -186,9 +170,147 @@ async fn bind_unlocked_primary(preferred_port: u16) -> io::Result<InstanceAcquis
   Ok(InstanceAcquisition::Primary { guard: None, listener, auth: Box::new(ServerAuth::new(port)) })
 }
 
+async fn bind_preferred_or_ephemeral(preferred_port: u16) -> io::Result<TcpListener> {
+  match TcpListener::bind(loopback_addr(preferred_port)).await {
+    Ok(listener) => Ok(listener),
+    Err(err)
+      if matches!(err.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied) =>
+    {
+      TcpListener::bind(loopback_addr(0)).await
+    }
+    Err(err) => Err(err),
+  }
+}
+
+fn open_lock_file(dir: &Path) -> io::Result<File> {
+  ensure_private_dir(dir)?;
+  let mut options = OpenOptions::new();
+  options.read(true).write(true).create(true);
+  #[cfg(unix)]
+  {
+    options.mode(0o600);
+  }
+  options.open(dir.join(LOCK_FILE_NAME))
+}
+
+fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+  let mut builder = DirBuilder::new();
+  builder.recursive(true);
+  #[cfg(unix)]
+  {
+    builder.mode(0o700);
+  }
+  builder.create(dir)
+}
+
+fn write_metadata_atomic(metadata_path: &Path, metadata: &InstanceMetadata) -> io::Result<()> {
+  let payload = serde_json::to_vec(metadata).expect("failed to serialize instance metadata");
+  let temp_name = format!("{METADATA_FILE_NAME}.{}.tmp", std::process::id());
+  let temp_path = metadata_path.with_file_name(temp_name);
+
+  let mut options = OpenOptions::new();
+  options.write(true).create(true).truncate(true);
+  #[cfg(unix)]
+  {
+    options.mode(0o600);
+  }
+  let mut file = options.open(&temp_path)?;
+  if let Err(err) = file.write_all(&payload).and_then(|()| file.sync_all()) {
+    drop(file);
+    drop(fs::remove_file(&temp_path));
+    return Err(err);
+  }
+  drop(file);
+
+  for attempt in 0..METADATA_IO_RETRIES {
+    match fs::rename(&temp_path, metadata_path) {
+      Ok(()) => return Ok(()),
+      Err(err)
+        if attempt + 1 < METADATA_IO_RETRIES && err.kind() == io::ErrorKind::PermissionDenied =>
+      {
+        std::thread::sleep(METADATA_IO_RETRY_DELAY);
+      }
+      Err(err) => {
+        drop(fs::remove_file(&temp_path));
+        return Err(err);
+      }
+    }
+  }
+  unreachable!("metadata rename retry loop always returns on final attempt")
+}
+
 async fn try_handoff_existing(metadata_path: &Path) -> Option<String> {
   let metadata = read_metadata(metadata_path)?;
   probe_existing_instance(metadata.port, &metadata.health_token).await
+}
+
+fn read_metadata(metadata_path: &Path) -> Option<InstanceMetadata> {
+  for attempt in 0..METADATA_IO_RETRIES {
+    match fs::read(metadata_path) {
+      Ok(bytes) => return serde_json::from_slice(&bytes).ok(),
+      Err(err)
+        if attempt + 1 < METADATA_IO_RETRIES && err.kind() == io::ErrorKind::PermissionDenied =>
+      {
+        std::thread::sleep(METADATA_IO_RETRY_DELAY);
+      }
+      Err(_) => return None,
+    }
+  }
+  None
+}
+
+async fn probe_existing_instance(port: u16, health_token: &str) -> Option<String> {
+  if port == 0 || !is_valid_token(health_token) {
+    return None;
+  }
+  let addr = loopback_addr(port);
+  let request = format!(
+    "GET /api/health HTTP/1.1\r\n\
+     Host: {addr}\r\n\
+     {HEALTH_TOKEN_HEADER_NAME}: {health_token}\r\n\
+     Connection: close\r\n\r\n"
+  );
+
+  let raw_response = tokio::time::timeout(HEALTH_PROBE_TIMEOUT, async {
+    let mut stream = TcpStream::connect(addr).await.ok()?;
+    stream.write_all(request.as_bytes()).await.ok()?;
+    let mut response = Vec::with_capacity(512);
+    let read_limit =
+      u64::try_from(MAX_HEALTH_RESPONSE_BYTES + 1).expect("health response limit fits in u64");
+    let mut limited = stream.take(read_limit);
+    limited.read_to_end(&mut response).await.ok()?;
+    Some(response)
+  })
+  .await
+  .ok()??;
+
+  parse_health_response(&raw_response, port)
+}
+
+fn parse_health_response(raw_response: &[u8], expected_port: u16) -> Option<String> {
+  if raw_response.len() > MAX_HEALTH_RESPONSE_BYTES {
+    return None;
+  }
+  let split_pos = raw_response.windows(4).position(|window| window == b"\r\n\r\n")?;
+  let head = std::str::from_utf8(&raw_response[..split_pos]).ok()?;
+  let status_line = head.lines().next()?;
+  let mut status_parts = status_line.split_whitespace();
+  if status_parts.next()? != "HTTP/1.1" || status_parts.next()? != "200" {
+    return None;
+  }
+
+  let body = &raw_response[split_pos + 4..];
+  let parsed: HealthResponse = serde_json::from_slice(body).ok()?;
+  let expected_prefix = format!("http://127.0.0.1:{expected_port}/launch?token=");
+  let token = parsed.launch_url.strip_prefix(&expected_prefix)?;
+  if !is_valid_token(token) {
+    return None;
+  }
+  Some(parsed.launch_url)
+}
+
+const fn loopback_addr(port: u16) -> SocketAddr {
+  SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
 }
 
 fn default_instance_dir() -> PathBuf {
@@ -229,128 +351,6 @@ fn non_empty_env_path(name: &str) -> Option<PathBuf> {
   std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
-fn ensure_private_dir(dir: &Path) -> io::Result<()> {
-  let mut builder = DirBuilder::new();
-  let _ = builder.recursive(true);
-  #[cfg(unix)]
-  {
-    let _ = builder.mode(0o700);
-  }
-  builder.create(dir)
-}
-
-fn open_lock_file(dir: &Path) -> io::Result<File> {
-  ensure_private_dir(dir)?;
-  let mut options = OpenOptions::new();
-  let _ = options.read(true).write(true).create(true);
-  #[cfg(unix)]
-  {
-    let _ = options.mode(0o600);
-  }
-  options.open(dir.join(LOCK_FILE_NAME))
-}
-
-fn write_metadata_atomic(metadata_path: &Path, metadata: &InstanceMetadata) -> io::Result<()> {
-  let payload = serde_json::to_vec(metadata).expect("failed to serialize instance metadata");
-  let temp_name = format!("{METADATA_FILE_NAME}.{}.tmp", std::process::id());
-  let temp_path = metadata_path.with_file_name(temp_name);
-
-  let mut options = OpenOptions::new();
-  let _ = options.write(true).create(true).truncate(true);
-  #[cfg(unix)]
-  {
-    let _ = options.mode(0o600);
-  }
-  let mut file = options.open(&temp_path)?;
-  if let Err(err) = file.write_all(&payload).and_then(|()| file.sync_all()) {
-    drop(file);
-    let _ = fs::remove_file(&temp_path);
-    return Err(err);
-  }
-  drop(file);
-
-  for attempt in 0..METADATA_IO_RETRIES {
-    match fs::rename(&temp_path, metadata_path) {
-      Ok(()) => return Ok(()),
-      Err(err)
-        if attempt + 1 < METADATA_IO_RETRIES && err.kind() == io::ErrorKind::PermissionDenied =>
-      {
-        std::thread::sleep(METADATA_IO_RETRY_DELAY);
-      }
-      Err(err) => {
-        let _ = fs::remove_file(&temp_path);
-        return Err(err);
-      }
-    }
-  }
-  unreachable!("metadata rename retry loop always returns on final attempt")
-}
-
-fn read_metadata(metadata_path: &Path) -> Option<InstanceMetadata> {
-  for attempt in 0..METADATA_IO_RETRIES {
-    match fs::read(metadata_path) {
-      Ok(bytes) => return serde_json::from_slice(&bytes).ok(),
-      Err(err)
-        if attempt + 1 < METADATA_IO_RETRIES && err.kind() == io::ErrorKind::PermissionDenied =>
-      {
-        std::thread::sleep(METADATA_IO_RETRY_DELAY);
-      }
-      Err(_) => return None,
-    }
-  }
-  None
-}
-
-async fn probe_existing_instance(port: u16, health_token: &str) -> Option<String> {
-  if port == 0 || !is_valid_token(health_token) {
-    return None;
-  }
-  let addr = loopback_addr(port);
-  let request = format!(
-    "GET /api/health HTTP/1.1\r\n\
-     Host: {addr}\r\n\
-     {HEALTH_TOKEN_HEADER_NAME}: {health_token}\r\n\
-     Connection: close\r\n\r\n"
-  );
-
-  let raw_response = tokio::time::timeout(HEALTH_PROBE_TIMEOUT, async {
-    let mut stream = TcpStream::connect(addr).await.ok()?;
-    stream.write_all(request.as_bytes()).await.ok()?;
-    let mut response = Vec::with_capacity(512);
-    let read_limit =
-      u64::try_from(MAX_HEALTH_RESPONSE_BYTES + 1).expect("health response limit fits in u64");
-    let mut limited = stream.take(read_limit);
-    let _ = limited.read_to_end(&mut response).await.ok()?;
-    Some(response)
-  })
-  .await
-  .ok()??;
-
-  parse_health_response(&raw_response, port)
-}
-
-fn parse_health_response(raw_response: &[u8], expected_port: u16) -> Option<String> {
-  if raw_response.len() > MAX_HEALTH_RESPONSE_BYTES {
-    return None;
-  }
-  let split_pos = raw_response.windows(4).position(|window| window == b"\r\n\r\n")?;
-  let head = std::str::from_utf8(&raw_response[..split_pos]).ok()?;
-  let status_line = head.lines().next()?;
-  let mut status_parts = status_line.split_whitespace();
-  if status_parts.next()? != "HTTP/1.1" || status_parts.next()? != "200" {
-    return None;
-  }
-
-  let body = &raw_response[split_pos + 4..];
-  let parsed: HealthResponse = serde_json::from_slice(body).ok()?;
-  let expected_prefix = format!("http://127.0.0.1:{expected_port}/launch?token=");
-  let token = parsed.launch_url.strip_prefix(&expected_prefix)?;
-  if !is_valid_token(token) {
-    return None;
-  }
-  Some(parsed.launch_url)
-}
-
 #[cfg(test)]
 mod tests {
   use std::sync::Arc;
@@ -382,7 +382,7 @@ mod tests {
 
   impl Drop for TempDirGuard {
     fn drop(&mut self) {
-      let _ = fs::remove_dir_all(&self.path);
+      drop(fs::remove_dir_all(&self.path));
     }
   }
 
@@ -424,7 +424,7 @@ mod tests {
       )
       .with_state(Arc::clone(&auth));
     let server_task = tokio::spawn(async move {
-      let _ = axum::serve(listener, router).await;
+      drop(axum::serve(listener, router).await);
     });
 
     // Second instance targeting the same lock dir must hand off via authenticated /api/health.

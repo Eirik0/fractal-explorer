@@ -13,7 +13,7 @@ use super::idle::IdleTracker;
 use crate::render::RenderHandle;
 
 #[derive(Debug)]
-pub enum FramePoll {
+pub(crate) enum FramePoll {
   Pending,
   Ready { snapshot: FrameSnapshot },
   Stale,
@@ -49,7 +49,7 @@ impl ActiveSession {
 }
 
 #[derive(Debug)]
-pub struct AppState {
+pub(crate) struct AppState {
   auth: ServerAuth,
   session: Mutex<ActiveSession>,
   idle: Option<Mutex<IdleTracker>>,
@@ -177,7 +177,7 @@ impl AppState {
 
 #[derive(Debug)]
 #[must_use]
-pub struct ConnectionGuard<'a> {
+pub(crate) struct ConnectionGuard<'a> {
   app_state: &'a AppState,
   client_id: u64,
 }

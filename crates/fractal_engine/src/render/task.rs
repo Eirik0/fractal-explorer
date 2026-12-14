@@ -8,13 +8,13 @@ mod scanline;
 
 use std::sync::Arc;
 
-pub use context::YieldBudget;
-use context::{StepOutcome, TaskContext};
-use flood_fill::{FloodFillOrder, FloodFillWork};
 use fractal_core::{CartesianSpace, Point, SafeImageView, TaskControl};
-use mariani_silver::MarianiSilverWork;
-use scanline::ScanlineWork;
 
+pub use self::context::YieldBudget;
+use self::context::{StepOutcome, TaskContext};
+use self::flood_fill::{FloodFillOrder, FloodFillWork};
+use self::mariani_silver::MarianiSilverWork;
+use self::scanline::ScanlineWork;
 use super::config::{RenderConfig, RenderStrategy};
 use super::pass::PassMask;
 
@@ -29,6 +29,7 @@ enum RenderWorkKind {
 pub struct RenderWork(RenderWorkKind);
 
 impl RenderWork {
+  #[must_use]
   pub const fn new(image: SafeImageView, strategy: RenderStrategy, passes: PassMask) -> Self {
     let first_pass = passes.first_pass();
     let kind = match strategy {
@@ -48,6 +49,7 @@ impl RenderWork {
     Self(kind)
   }
 
+  #[must_use]
   pub const fn image(&self) -> &SafeImageView {
     match &self.0 {
       RenderWorkKind::FloodFill { work } => work.image(),
@@ -56,6 +58,7 @@ impl RenderWork {
     }
   }
 
+  #[must_use]
   pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     match &self.0 {
       RenderWorkKind::FloodFill { work } => work.count_remaining_samples(passes),

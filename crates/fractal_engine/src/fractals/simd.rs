@@ -24,10 +24,11 @@ enum KernelKind {
 /// Runtime-selected escape-time kernel implementation.
 ///
 /// Resolved once per render task so inner loops incur zero per-pixel feature detection while
-/// preserving bit-exact parity between SIMD batches and single-pixel kernels (`Scanline`,
-/// `FloodFill`, and `MarianiSilver`).
+/// preserving `0-ULP` parity between SIMD batches and single-pixel kernels (`Scanline`,
+/// `FloodFill`, and `MarianiSilver`)
+/// (`doc-ref: math_01_ieee754_and_kernels.md#hardware-fma-quarantine-and-cross-isa-bit-exactness`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct KernelDispatch(KernelKind);
+pub(crate) struct KernelDispatch(KernelKind);
 
 impl KernelDispatch {
   pub(crate) fn detect() -> Self {

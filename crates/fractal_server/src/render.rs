@@ -1,4 +1,4 @@
 mod handle;
 mod renderer;
 
-pub use handle::RenderHandle;
+pub(crate) use self::handle::RenderHandle;

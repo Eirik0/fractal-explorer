@@ -36,43 +36,13 @@ pub(super) struct PackedCellGrid {
 }
 
 impl PackedCellGrid {
-  pub(super) fn new(size: Size<u32>) -> Self {
-    assert!(size.width > 0 && size.height > 0, "grid dimensions must be non-zero");
-    let area = size.area();
-    assert!(u32::try_from(area).is_ok(), "grid area must fit in u32 cell indices");
-    let len = usize::try_from(area).expect("grid area fits in usize");
-    let words = vec![0_u64; len.div_ceil(CELLS_PER_WORD)].into_boxed_slice();
-    Self { size, len, words }
-  }
-
   pub(super) const fn size(&self) -> Size<u32> {
     self.size
   }
 
   #[inline]
-  pub(super) const fn index(&self, x: u32, y: u32) -> usize {
-    (y as usize) * (self.size.width as usize) + (x as usize)
-  }
-
-  #[inline]
   pub(super) const fn index_u32(&self, x: u32, y: u32) -> u32 {
     y * self.size.width + x
-  }
-
-  #[inline]
-  pub(super) fn get(&self, idx: usize) -> CellState {
-    debug_assert!(idx < self.len, "cell index out of bounds");
-    let shift = (idx & (CELLS_PER_WORD - 1)) << 1;
-    let bits = ((self.words[idx >> 5] >> shift) & 0b11) as u8;
-    CellState::from_bits(bits)
-  }
-
-  #[inline]
-  pub(super) fn set(&mut self, idx: usize, state: CellState) {
-    debug_assert!(idx < self.len, "cell index out of bounds");
-    let word = &mut self.words[idx >> 5];
-    let shift = (idx & (CELLS_PER_WORD - 1)) << 1;
-    *word = (*word & !(0b11_u64 << shift)) | (u64::from(state as u8) << shift);
   }
 
   /// Fills cells `[start_x, end_x)` on row `y` with `state`.
@@ -179,6 +149,36 @@ impl PackedCellGrid {
       }
     }
     sliced
+  }
+
+  pub(super) fn new(size: Size<u32>) -> Self {
+    assert!(size.width > 0 && size.height > 0, "grid dimensions must be non-zero");
+    let area = size.area();
+    assert!(u32::try_from(area).is_ok(), "grid area must fit in u32 cell indices");
+    let len = usize::try_from(area).expect("grid area fits in usize");
+    let words = vec![0_u64; len.div_ceil(CELLS_PER_WORD)].into_boxed_slice();
+    Self { size, len, words }
+  }
+
+  #[inline]
+  pub(super) const fn index(&self, x: u32, y: u32) -> usize {
+    (y as usize) * (self.size.width as usize) + (x as usize)
+  }
+
+  #[inline]
+  pub(super) fn get(&self, idx: usize) -> CellState {
+    debug_assert!(idx < self.len, "cell index out of bounds");
+    let shift = (idx & (CELLS_PER_WORD - 1)) << 1;
+    let bits = ((self.words[idx >> 5] >> shift) & 0b11) as u8;
+    CellState::from_bits(bits)
+  }
+
+  #[inline]
+  pub(super) fn set(&mut self, idx: usize, state: CellState) {
+    debug_assert!(idx < self.len, "cell index out of bounds");
+    let word = &mut self.words[idx >> 5];
+    let shift = (idx & (CELLS_PER_WORD - 1)) << 1;
+    *word = (*word & !(0b11_u64 << shift)) | (u64::from(state as u8) << shift);
   }
 }
 

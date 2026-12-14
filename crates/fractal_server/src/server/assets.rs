@@ -15,7 +15,7 @@ use rust_embed::RustEmbed;
 #[folder = "../../target/ui-dist/"]
 struct Assets;
 
-pub async fn static_handler(uri: Uri) -> impl IntoResponse {
+pub(crate) async fn static_handler(uri: Uri) -> impl IntoResponse {
   let path = uri.path().trim_start_matches('/');
   let path = if path.is_empty() { "index.html" } else { path };
 

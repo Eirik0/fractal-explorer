@@ -9,6 +9,7 @@ pub struct SplitLine {
 }
 
 impl SplitLine {
+  #[must_use]
   pub const fn between(first: Rect<u32>, second: Rect<u32>) -> Self {
     let first_end =
       Point::new(first.origin.x + first.size.width, first.origin.y + first.size.height);
@@ -27,6 +28,16 @@ impl SplitLine {
     Self { start: second.origin, end: first_end }
   }
 
+  #[must_use]
+  pub const fn start(self) -> Point<u32> {
+    self.start
+  }
+
+  #[must_use]
+  pub const fn end(self) -> Point<u32> {
+    self.end
+  }
+
   pub(super) const fn between_and_union(first: Rect<u32>, second: Rect<u32>) -> (Self, Rect<u32>) {
     let seam = Self::between(first, second);
     let combined = Rect::new(
@@ -38,13 +49,115 @@ impl SplitLine {
     );
     (seam, combined)
   }
+}
 
-  pub const fn start(self) -> Point<u32> {
-    self.start
+#[derive(Clone, Debug)]
+pub struct FrameSnapshot {
+  pub render_id: u32,
+  pub image: Arc<SafeImage>,
+  pub cursors: Vec<Point<u32>>,
+  pub splits: Vec<SplitLine>,
+  pub completed: Vec<Rect<u32>>,
+}
+
+#[derive(Debug, Default)]
+pub struct FrameState {
+  image: Option<Arc<SafeImage>>,
+  render_id: u32,
+  active_controls: Vec<Arc<TaskControl>>,
+  pending_splits: Vec<SplitLine>,
+  pending_completed: Vec<Rect<u32>>,
+}
+
+impl FrameState {
+  #[must_use]
+  pub const fn new() -> Self {
+    Self {
+      image: None,
+      render_id: 0,
+      active_controls: Vec::new(),
+      pending_splits: Vec::new(),
+      pending_completed: Vec::new(),
+    }
   }
 
-  pub const fn end(self) -> Point<u32> {
-    self.end
+  pub fn snapshot(
+    &mut self,
+    expected_size: Size<u32>,
+    last_idle_render_id: &mut Option<u32>,
+  ) -> Option<FrameSnapshot> {
+    let image = self.image.as_ref()?;
+    if image.size() != expected_size {
+      return None;
+    }
+
+    if self.active_controls.is_empty() {
+      if *last_idle_render_id == Some(self.render_id) {
+        return None;
+      }
+      *last_idle_render_id = Some(self.render_id);
+    } else {
+      *last_idle_render_id = None;
+    }
+
+    let image = Arc::clone(image);
+    let cursors =
+      self.active_controls.iter().filter_map(|control| control.current_pixel()).collect();
+    let splits = std::mem::take(&mut self.pending_splits);
+    let completed = std::mem::take(&mut self.pending_completed);
+    Some(FrameSnapshot { render_id: self.render_id, image, cursors, splits, completed })
+  }
+
+  pub(super) fn start_render<I>(
+    &mut self,
+    image: Arc<SafeImage>,
+    controls: I,
+    initial_splits: Vec<SplitLine>,
+  ) where
+    I: IntoIterator<Item = Arc<TaskControl>>,
+  {
+    self.image = Some(image);
+    self.render_id = self.render_id.wrapping_add(1);
+    self.refresh_controls(controls);
+    assert!(!self.active_controls.is_empty(), "render must start with at least one active task");
+    self.pending_splits = initial_splits;
+    self.pending_completed.clear();
+  }
+
+  pub(super) fn record_split<I>(
+    &mut self,
+    controls: I,
+    split: Option<SplitLine>,
+    cropped: [Option<Rect<u32>>; 4],
+  ) where
+    I: IntoIterator<Item = Arc<TaskControl>>,
+  {
+    self.refresh_controls(controls);
+    self.pending_splits.extend(split);
+    self.pending_completed.extend(cropped.into_iter().flatten());
+  }
+
+  pub(super) fn complete_task<I>(&mut self, controls: I, completed: Rect<u32>)
+  where
+    I: IntoIterator<Item = Arc<TaskControl>>,
+  {
+    self.refresh_controls(controls);
+    self.pending_completed.push(completed);
+  }
+
+  pub(super) fn refresh_controls<I>(&mut self, controls: I)
+  where
+    I: IntoIterator<Item = Arc<TaskControl>>,
+  {
+    self.active_controls.clear();
+    self.active_controls.extend(controls);
+  }
+
+  pub(super) fn abort_render(&mut self) {
+    self.image = None;
+    self.active_controls.clear();
+    self.pending_splits.clear();
+    self.pending_completed.clear();
   }
 }
 
@@ -98,114 +211,12 @@ pub(super) const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Opti
   [top, bottom, left, right]
 }
 
-#[derive(Clone, Debug)]
-pub struct FrameSnapshot {
-  pub render_id: u32,
-  pub image: Arc<SafeImage>,
-  pub cursors: Vec<Point<u32>>,
-  pub splits: Vec<SplitLine>,
-  pub completed: Vec<Rect<u32>>,
-}
-
-#[derive(Debug, Default)]
-pub struct FrameState {
-  image: Option<Arc<SafeImage>>,
-  render_id: u32,
-  active_controls: Vec<Arc<TaskControl>>,
-  pending_splits: Vec<SplitLine>,
-  pending_completed: Vec<Rect<u32>>,
-}
-
-impl FrameState {
-  pub const fn new() -> Self {
-    Self {
-      image: None,
-      render_id: 0,
-      active_controls: Vec::new(),
-      pending_splits: Vec::new(),
-      pending_completed: Vec::new(),
-    }
-  }
-
-  pub(super) fn start_render<I>(
-    &mut self,
-    image: Arc<SafeImage>,
-    controls: I,
-    initial_splits: Vec<SplitLine>,
-  ) where
-    I: IntoIterator<Item = Arc<TaskControl>>,
-  {
-    self.image = Some(image);
-    self.render_id = self.render_id.wrapping_add(1);
-    self.refresh_controls(controls);
-    assert!(!self.active_controls.is_empty(), "render must start with at least one active task");
-    self.pending_splits = initial_splits;
-    self.pending_completed.clear();
-  }
-
-  pub(super) fn refresh_controls<I>(&mut self, controls: I)
-  where
-    I: IntoIterator<Item = Arc<TaskControl>>,
-  {
-    self.active_controls.clear();
-    self.active_controls.extend(controls);
-  }
-
-  pub(super) fn record_split<I>(
-    &mut self,
-    controls: I,
-    split: Option<SplitLine>,
-    cropped: [Option<Rect<u32>>; 4],
-  ) where
-    I: IntoIterator<Item = Arc<TaskControl>>,
-  {
-    self.refresh_controls(controls);
-    self.pending_splits.extend(split);
-    self.pending_completed.extend(cropped.into_iter().flatten());
-  }
-
-  pub(super) fn complete_task<I>(&mut self, controls: I, completed: Rect<u32>)
-  where
-    I: IntoIterator<Item = Arc<TaskControl>>,
-  {
-    self.refresh_controls(controls);
-    self.pending_completed.push(completed);
-  }
-
-  pub(super) fn abort_render(&mut self) {
-    self.image = None;
-    self.active_controls.clear();
-    self.pending_splits.clear();
-    self.pending_completed.clear();
-  }
-
-  pub fn snapshot(
-    &mut self,
-    expected_size: Size<u32>,
-    last_idle_render_id: &mut Option<u32>,
-  ) -> Option<FrameSnapshot> {
-    let image = self.image.as_ref()?;
-    if image.size() != expected_size {
-      return None;
-    }
-
-    if self.active_controls.is_empty() {
-      if *last_idle_render_id == Some(self.render_id) {
-        return None;
-      }
-      *last_idle_render_id = Some(self.render_id);
-    } else {
-      *last_idle_render_id = None;
-    }
-
-    let image = Arc::clone(image);
-    let cursors =
-      self.active_controls.iter().filter_map(|control| control.current_pixel()).collect();
-    let splits = std::mem::take(&mut self.pending_splits);
-    let completed = std::mem::take(&mut self.pending_completed);
-    Some(FrameSnapshot { render_id: self.render_id, image, cursors, splits, completed })
-  }
-}
+const _: () = {
+  const fn assert_send_sync<T: Send + Sync>() {}
+  assert_send_sync::<SplitLine>();
+  assert_send_sync::<FrameSnapshot>();
+  assert_send_sync::<FrameState>();
+};
 
 #[cfg(test)]
 mod tests {
@@ -239,7 +250,7 @@ mod tests {
   fn test_split_line_between_rejects_reversed_bounds() {
     let left = Rect::new(Point::new(0, 0), Size::new(10, 10));
     let right = Rect::new(Point::new(10, 0), Size::new(10, 10));
-    let _ = SplitLine::between(right, left);
+    let _unused = SplitLine::between(right, left);
   }
 
   #[test]

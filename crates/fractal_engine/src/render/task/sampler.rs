@@ -25,6 +25,8 @@ pub(super) struct PassSampler<'a> {
 }
 
 impl<'a> PassSampler<'a> {
+  // Computes exact dyadic subsample steps and power-of-two shift rounding once per pass
+  // (doc-ref: math_01_ieee754_and_kernels.md#dyadic-subsample-exactness-and-shift-rounding).
   pub(super) fn new(ctx: &'a TaskContext<'a>, image: &'a SafeImageView, pass: RenderPass) -> Self {
     assert!(pass.samples.is_power_of_two(), "pass samples must be a power of two");
     let sub_step = 1.0 / f64::from(pass.samples);
@@ -40,6 +42,12 @@ impl<'a> PassSampler<'a> {
       sub_step,
       sub_start_offset: sub_step * 0.5 - 0.5,
     }
+  }
+
+  pub(super) fn evaluate_grid_cell(&self, grid_point: Point<u32>) -> Result<bool, Interrupt> {
+    let view_pixel = Point::new(grid_point.x * self.pass.step, grid_point.y * self.pass.step);
+    let row = self.prepare_row(view_pixel.y);
+    self.sample_row_pixel(view_pixel, row)
   }
 
   pub(super) fn prepare_row(&self, view_y: u32) -> RowContext {
@@ -115,12 +123,6 @@ impl<'a> PassSampler<'a> {
     Ok(())
   }
 
-  pub(super) fn evaluate_grid_cell(&self, grid_point: Point<u32>) -> Result<bool, Interrupt> {
-    let view_pixel = Point::new(grid_point.x * self.pass.step, grid_point.y * self.pass.step);
-    let row = self.prepare_row(view_pixel.y);
-    self.sample_row_pixel(view_pixel, row)
-  }
-
   pub(super) fn fill_trapped_cell(&self, grid_point: Point<u32>) {
     self.pass.draw_pixel(
       self.image,
@@ -149,64 +151,12 @@ impl<'a> PassSampler<'a> {
     }
   }
 
-  fn escape_time(&self, point: Point<f64>) -> Result<u32, Interrupt> {
-    let config = self.ctx.config();
-    self
-      .ctx
-      .dispatch()
-      .eval_1(config.fractal, point, config.max_iterations, || {
-        self.ctx.check_or_trigger_interrupt()
-      })
-      .ok_or_else(|| {
-        self
-          .ctx
-          .control()
-          .check_interrupt()
-          .expect_err("interrupted escape_time must have interrupt flag set")
-      })
-  }
-
-  fn escape_time_4(&self, points: [Point<f64>; 4]) -> Result<[u32; 4], Interrupt> {
-    let config = self.ctx.config();
-    self
-      .ctx
-      .dispatch()
-      .eval_4(config.fractal, points, config.max_iterations, || {
-        self.ctx.check_or_trigger_interrupt()
-      })
-      .ok_or_else(|| {
-        self
-          .ctx
-          .control()
-          .check_interrupt()
-          .expect_err("interrupted escape_time_4 must have interrupt flag set")
-      })
-  }
-
   fn sample_single(&self, render_x: f64, cy: f64) -> Result<(Rgb, bool), Interrupt> {
     let config = self.ctx.config();
     let point = Point::new(self.ctx.cartesian_space().transform_x(render_x), cy);
     let iterations = self.escape_time(point)?;
     let color = config.palette.color(iterations, config.max_iterations);
     Ok((color, iterations < config.max_iterations))
-  }
-
-  fn accumulate_batch(
-    &self,
-    points: [Point<f64>; 4],
-    sums: &mut (u32, u32, u32),
-    any_escaped: &mut bool,
-  ) -> Result<(), Interrupt> {
-    self.ctx.control().check_interrupt()?;
-    let config = self.ctx.config();
-    for iterations in self.escape_time_4(points)? {
-      *any_escaped |= iterations < config.max_iterations;
-      let color = config.palette.color(iterations, config.max_iterations);
-      sums.0 += u32::from(color.r);
-      sums.1 += u32::from(color.g);
-      sums.2 += u32::from(color.b);
-    }
-    Ok(())
   }
 
   #[expect(clippy::cast_possible_truncation, reason = "shifted channel sum is bounded to 0..=255")]
@@ -263,6 +213,58 @@ impl<'a> PassSampler<'a> {
       ),
       any_escaped,
     ))
+  }
+
+  fn accumulate_batch(
+    &self,
+    points: [Point<f64>; 4],
+    sums: &mut (u32, u32, u32),
+    any_escaped: &mut bool,
+  ) -> Result<(), Interrupt> {
+    self.ctx.control().check_interrupt()?;
+    let config = self.ctx.config();
+    for iterations in self.escape_time_4(points)? {
+      *any_escaped |= iterations < config.max_iterations;
+      let color = config.palette.color(iterations, config.max_iterations);
+      sums.0 += u32::from(color.r);
+      sums.1 += u32::from(color.g);
+      sums.2 += u32::from(color.b);
+    }
+    Ok(())
+  }
+
+  fn escape_time(&self, point: Point<f64>) -> Result<u32, Interrupt> {
+    let config = self.ctx.config();
+    self
+      .ctx
+      .dispatch()
+      .eval_1(config.fractal, point, config.max_iterations, || {
+        self.ctx.check_or_trigger_interrupt()
+      })
+      .ok_or_else(|| {
+        self
+          .ctx
+          .control()
+          .check_interrupt()
+          .expect_err("interrupted escape_time must have interrupt flag set")
+      })
+  }
+
+  fn escape_time_4(&self, points: [Point<f64>; 4]) -> Result<[u32; 4], Interrupt> {
+    let config = self.ctx.config();
+    self
+      .ctx
+      .dispatch()
+      .eval_4(config.fractal, points, config.max_iterations, || {
+        self.ctx.check_or_trigger_interrupt()
+      })
+      .ok_or_else(|| {
+        self
+          .ctx
+          .control()
+          .check_interrupt()
+          .expect_err("interrupted escape_time_4 must have interrupt flag set")
+      })
   }
 }
 

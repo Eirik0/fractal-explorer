@@ -2,16 +2,16 @@ use fractal_core::{Point, Rect, SafeImageView, Size};
 
 use super::super::pass::{PASSES, PassMask};
 
-pub type SplitGridHalf<S> = (SafeImageView, Option<Box<S>>);
+pub(super) type SplitGridHalf<S> = (SafeImageView, Option<Box<S>>);
 
-pub trait GridState: Sized {
+pub(super) trait GridState: Sized {
   fn grid_size(&self) -> Size<u32>;
   fn pending_cells(&self) -> u64;
   fn active_bounds(&self) -> Rect<u32>;
   fn slice(&self, sub_rect: Rect<u32>) -> Self;
 }
 
-pub fn count_grid_remaining_samples<S: GridState>(
+pub(super) fn count_grid_remaining_samples<S: GridState>(
   size: Size<u32>,
   pass_index: usize,
   passes: PassMask,
@@ -36,7 +36,7 @@ struct GridPartition {
   second_rect: Option<Rect<u32>>,
 }
 
-pub fn split_active_grid<S: GridState>(
+pub(super) fn split_active_grid<S: GridState>(
   mut image: SafeImageView,
   pass_index: usize,
   passes: PassMask,

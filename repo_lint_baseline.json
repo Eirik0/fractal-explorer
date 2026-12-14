@@ -2,11 +2,9 @@
   "entries": {
     "crates/fractal_core/src/cartesian_space.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
       "rust-test-name-prefix"
     ],
-    "crates/fractal_core/src/lib.rs": ["rust-use-prefix"],
     "crates/fractal_core/src/palette.rs": [
       "colocated-test",
       "rust-no-inline-tests",
@@ -14,14 +12,11 @@
     ],
     "crates/fractal_core/src/safe_image.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
-      "rust-public-first",
       "rust-test-name-prefix"
     ],
     "crates/fractal_core/src/task_control.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
       "rust-test-name-prefix"
     ],
@@ -33,7 +28,6 @@
       "rust-no-inline-tests",
       "rust-test-name-prefix"
     ],
-    "crates/fractal_engine/src/render.rs": ["rust-use-prefix"],
     "crates/fractal_engine/src/render/config.rs": [
       "colocated-test",
       "rust-no-inline-tests",
@@ -41,33 +35,26 @@
     ],
     "crates/fractal_engine/src/render/coordinator.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
-      "rust-public-first",
       "rust-test-name-prefix"
     ],
     "crates/fractal_engine/src/render/frame.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
-      "rust-public-first",
       "rust-test-name-prefix"
     ],
     "crates/fractal_engine/src/render/pass.rs": [
       "colocated-test",
       "rust-no-inline-tests",
-      "rust-public-first",
       "rust-test-name-prefix"
     ],
     "crates/fractal_engine/src/render/task.rs": [
       "colocated-test",
       "rust-no-inline-tests",
-      "rust-test-name-prefix",
-      "rust-use-prefix"
+      "rust-test-name-prefix"
     ],
     "crates/fractal_engine/src/render/task/bit_grid.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
       "rust-test-name-prefix"
     ],
@@ -78,37 +65,28 @@
     ],
     "crates/fractal_engine/src/render/task/flood_fill.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
-      "rust-public-first",
       "rust-test-name-prefix"
     ],
     "crates/fractal_engine/src/render/task/grid.rs": ["colocated-test"],
-    "crates/fractal_engine/src/render/task/mariani_silver.rs": [
-      "colocated-test",
-      "rust-public-first"
-    ],
+    "crates/fractal_engine/src/render/task/mariani_silver.rs": ["colocated-test"],
     "crates/fractal_engine/src/render/task/sampler.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
       "rust-test-name-prefix"
     ],
     "crates/fractal_engine/src/render/task/scanline.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
       "rust-test-name-prefix"
     ],
-    "crates/fractal_engine/src/render/viewport.rs": ["colocated-test", "rust-public-first"],
+    "crates/fractal_engine/src/render/viewport.rs": ["colocated-test"],
     "crates/fractal_engine/tests/deep_oracles.rs": ["rust-test-name-prefix", "single-it-root"],
     "crates/fractal_server/src/main.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
       "rust-test-name-prefix"
     ],
-    "crates/fractal_server/src/render.rs": ["rust-use-prefix"],
     "crates/fractal_server/src/render/handle.rs": [
       "colocated-test",
       "rust-no-inline-tests",
@@ -127,7 +105,6 @@
     "crates/fractal_server/src/server/auth.rs": [
       "colocated-test",
       "rust-no-inline-tests",
-      "rust-public-first",
       "rust-test-name-prefix"
     ],
     "crates/fractal_server/src/server/cli.rs": [
@@ -147,7 +124,6 @@
     ],
     "crates/fractal_server/src/server/instance.rs": [
       "colocated-test",
-      "rust-call-stepdown",
       "rust-no-inline-tests",
       "rust-test-name-prefix"
     ],

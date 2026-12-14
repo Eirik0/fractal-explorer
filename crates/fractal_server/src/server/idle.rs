@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant, SystemTime};
 
-pub const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(1);
+pub(crate) const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 const INITIAL_STARTUP_GRACE_PERIOD: Duration = Duration::from_secs(60);
 const DISCONNECT_GRACE_PERIOD: Duration = Duration::from_secs(20);
@@ -10,7 +10,7 @@ const SUSPEND_JUMP_THRESHOLD: Duration = Duration::from_secs(5);
 const MAX_TICK_CREDIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
-pub struct IdleTracker {
+pub(crate) struct IdleTracker {
   active_connections: usize,
   shutting_down: bool,
   grace_target: Duration,
@@ -20,7 +20,8 @@ pub struct IdleTracker {
 }
 
 impl IdleTracker {
-  pub const fn new(now_monotonic: Instant, now_wall: SystemTime) -> Self {
+  #[must_use]
+  pub(crate) const fn new(now_monotonic: Instant, now_wall: SystemTime) -> Self {
     Self {
       active_connections: 0,
       shutting_down: false,
@@ -31,14 +32,14 @@ impl IdleTracker {
     }
   }
 
-  pub const fn on_connect(&mut self, now_monotonic: Instant, now_wall: SystemTime) {
+  pub(crate) const fn on_connect(&mut self, now_monotonic: Instant, now_wall: SystemTime) {
     self.active_connections += 1;
     self.elapsed_awake = Duration::ZERO;
     self.last_monotonic = now_monotonic;
     self.last_wall = now_wall;
   }
 
-  pub fn on_disconnect(&mut self, now_monotonic: Instant, now_wall: SystemTime) {
+  pub(crate) fn on_disconnect(&mut self, now_monotonic: Instant, now_wall: SystemTime) {
     assert!(self.active_connections > 0, "disconnect without active connection");
     self.active_connections -= 1;
     self.last_monotonic = now_monotonic;
@@ -50,7 +51,11 @@ impl IdleTracker {
   }
 
   /// Resets idle elapsed time and returns `false` once idle shutdown has already been committed.
-  pub const fn try_touch_activity(&mut self, now_monotonic: Instant, now_wall: SystemTime) -> bool {
+  pub(crate) const fn try_touch_activity(
+    &mut self,
+    now_monotonic: Instant,
+    now_wall: SystemTime,
+  ) -> bool {
     if self.shutting_down {
       return false;
     }
@@ -61,7 +66,7 @@ impl IdleTracker {
   }
 
   /// Advances the idle clock and returns `true` when the server should shut down.
-  pub fn poll_tick(&mut self, now_monotonic: Instant, now_wall: SystemTime) -> bool {
+  pub(crate) fn poll_tick(&mut self, now_monotonic: Instant, now_wall: SystemTime) -> bool {
     let mono_delta = now_monotonic.saturating_duration_since(self.last_monotonic);
     let wall_delta = now_wall.duration_since(self.last_wall).ok();
     self.last_monotonic = now_monotonic;

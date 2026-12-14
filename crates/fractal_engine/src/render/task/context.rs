@@ -17,6 +17,7 @@ pub struct YieldBudget<'a> {
 }
 
 impl<'a> YieldBudget<'a> {
+  #[must_use]
   pub const fn new(deadline_us: u64, now_us: &'a dyn Fn() -> u64) -> Self {
     Self { now_us, deadline_us }
   }
@@ -144,7 +145,8 @@ impl<'a> TaskContext<'a> {
       return true;
     }
     // Require >= 1 completed unit of work per slice so a slow pixel never stalls a cooperative
-    // budget.
+    // budget
+    // (doc-ref: concurrency_01_atomics_and_tiles.md#cooperative-time-slice-monotonic-progress).
     if self.samples.made_progress.get()
       && self.yield_budget.is_some_and(|budget| budget.is_expired())
     {

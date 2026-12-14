@@ -32,6 +32,7 @@ pub struct RenderConfig {
 }
 
 impl RenderConfig {
+  #[must_use]
   pub fn new(max_threads: NonZeroU32) -> Self {
     let default_threads = (max_threads.get() * 3 / 4).max(1);
     let thread_count = NonZeroU32::new(default_threads).expect("clamped default threads >= 1");
@@ -46,10 +47,12 @@ impl RenderConfig {
     }
   }
 
+  #[must_use]
   pub const fn max_threads(&self) -> NonZeroU32 {
     self.max_threads
   }
 
+  #[must_use]
   pub const fn thread_count(&self) -> NonZeroU32 {
     self.thread_count
   }
@@ -58,6 +61,12 @@ impl RenderConfig {
     self.thread_count = thread_count.min(self.max_threads);
   }
 }
+
+const _: () = {
+  const fn assert_send_sync<T: Send + Sync>() {}
+  assert_send_sync::<RenderStrategy>();
+  assert_send_sync::<RenderConfig>();
+};
 
 #[cfg(test)]
 mod tests {

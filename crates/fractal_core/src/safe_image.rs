@@ -20,16 +20,19 @@ const _: () = {
 
 /// A lock-free image buffer backed by `AtomicU32` pixels and a `64x64`-tile atomic dirty bitmask
 /// (`<= 1 KiB` up to 8K).
+///
+/// See `doc-ref: concurrency_01_atomics_and_tiles.md#lock-free-tile-release-acquire-ordering`.
 #[derive(Debug)]
 pub struct SafeImage {
-  buffer: Box<[AtomicU32]>,
-  dirty_tiles: Box<[AtomicU64]>,
   size: Size<u32>,
   tiles_x: u32,
   tiles_y: u32,
+  buffer: Box<[AtomicU32]>,
+  dirty_tiles: Box<[AtomicU64]>,
 }
 
 impl SafeImage {
+  #[must_use]
   pub fn new(size: Size<u32>) -> Self {
     assert!(size.width > 0 && size.height > 0, "image dimensions must be non-zero");
     let buffer_size = usize::try_from(size.area()).expect("image area fits in usize");
@@ -41,9 +44,10 @@ impl SafeImage {
     let dirty_words = tile_count.div_ceil(u64::BITS as usize);
     let dirty_tiles =
       (0..dirty_words).map(|_| AtomicU64::new(0)).collect::<Vec<_>>().into_boxed_slice();
-    Self { buffer, dirty_tiles, size, tiles_x, tiles_y }
+    Self { size, tiles_x, tiles_y, buffer, dirty_tiles }
   }
 
+  #[must_use]
   pub const fn pixel_count(&self) -> usize {
     self.buffer.len()
   }
@@ -52,18 +56,9 @@ impl SafeImage {
     self.buffer.iter().map(|pixel| pixel.load(Ordering::Relaxed))
   }
 
+  #[must_use]
   pub const fn size(&self) -> Size<u32> {
     self.size
-  }
-
-  #[cfg(test)]
-  const fn tile_grid_size(&self) -> Size<u32> {
-    Size::new(self.tiles_x, self.tiles_y)
-  }
-
-  #[cfg(test)]
-  const fn dirty_bitmask_bytes(&self) -> usize {
-    self.dirty_tiles.len() * size_of::<AtomicU64>()
   }
 
   /// Marks every valid `64x64` tile dirty (e.g., to trigger a full refresh for a newly connected
@@ -76,10 +71,10 @@ impl SafeImage {
     // Use atomic RMW `fetch_or` rather than `store` so concurrent worker release sequences are
     // preserved.
     for word in &self.dirty_tiles[..full_words] {
-      let _ = word.fetch_or(u64::MAX, Ordering::Release);
+      word.fetch_or(u64::MAX, Ordering::Release);
     }
     if remainder > 0 {
-      let _ = self.dirty_tiles[full_words].fetch_or((1_u64 << remainder) - 1, Ordering::Release);
+      self.dirty_tiles[full_words].fetch_or((1_u64 << remainder) - 1, Ordering::Release);
     }
   }
 
@@ -112,6 +107,7 @@ impl SafeImage {
     }
   }
 
+  #[must_use]
   pub fn as_view(self: &Arc<Self>) -> SafeImageView {
     let bounds = Rect::new(Point::new(0, 0), self.size);
     SafeImageView {
@@ -126,6 +122,16 @@ impl SafeImage {
   const fn dirty_tile_bit(&self, tx: u32, ty: u32) -> (usize, u64) {
     let tile_index = (ty as usize) * (self.tiles_x as usize) + (tx as usize);
     (tile_index >> 6, 1_u64 << (tile_index & 63))
+  }
+
+  #[cfg(test)]
+  const fn tile_grid_size(&self) -> Size<u32> {
+    Size::new(self.tiles_x, self.tiles_y)
+  }
+
+  #[cfg(test)]
+  const fn dirty_bitmask_bytes(&self) -> usize {
+    self.dirty_tiles.len() * size_of::<AtomicU64>()
   }
 }
 
@@ -144,24 +150,16 @@ pub struct DirtyTileBatch<'a> {
 
 impl<'a> DirtyTileBatch<'a> {
   #[inline]
-  const fn new(image: &'a SafeImage) -> Self {
-    Self { image, word_index: Cell::new(0), mask: Cell::new(0) }
+  pub fn flush(&self) {
+    let current_mask = self.mask.replace(0);
+    if current_mask != 0 {
+      self.image.dirty_tiles[self.word_index.get()].fetch_or(current_mask, Ordering::Release);
+    }
   }
 
   #[inline]
-  fn record_tile(&self, tx: u32, ty: u32) {
-    let (word_idx, bit) = self.image.dirty_tile_bit(tx, ty);
-    let current_mask = self.mask.get();
-    if self.word_index.get() == word_idx {
-      self.mask.set(current_mask | bit);
-      return;
-    }
-    if current_mask != 0 {
-      let _ =
-        self.image.dirty_tiles[self.word_index.get()].fetch_or(current_mask, Ordering::Release);
-    }
-    self.word_index.set(word_idx);
-    self.mask.set(bit);
+  const fn new(image: &'a SafeImage) -> Self {
+    Self { image, word_index: Cell::new(0), mask: Cell::new(0) }
   }
 
   #[inline]
@@ -183,12 +181,18 @@ impl<'a> DirtyTileBatch<'a> {
   }
 
   #[inline]
-  pub fn flush(&self) {
-    let current_mask = self.mask.replace(0);
-    if current_mask != 0 {
-      let _ =
-        self.image.dirty_tiles[self.word_index.get()].fetch_or(current_mask, Ordering::Release);
+  fn record_tile(&self, tx: u32, ty: u32) {
+    let (word_idx, bit) = self.image.dirty_tile_bit(tx, ty);
+    let current_mask = self.mask.get();
+    if self.word_index.get() == word_idx {
+      self.mask.set(current_mask | bit);
+      return;
     }
+    if current_mask != 0 {
+      self.image.dirty_tiles[self.word_index.get()].fetch_or(current_mask, Ordering::Release);
+    }
+    self.word_index.set(word_idx);
+    self.mask.set(bit);
   }
 }
 
@@ -211,6 +215,7 @@ pub struct SafeImageView {
 }
 
 impl SafeImageView {
+  #[must_use]
   pub const fn bounds(&self) -> Rect<u32> {
     self.bounds
   }
@@ -268,13 +273,14 @@ impl SafeImageView {
     ));
   }
 
-  pub const fn is_landscape(&self) -> bool {
-    self.bounds.size.width >= self.bounds.size.height
-  }
-
   #[must_use]
   pub fn split_longest_axis(self) -> (Self, Self) {
     if self.is_landscape() { self.split_vertically() } else { self.split_horizontally() }
+  }
+
+  #[must_use]
+  pub const fn is_landscape(&self) -> bool {
+    self.bounds.size.width >= self.bounds.size.height
   }
 
   #[must_use]
@@ -360,7 +366,7 @@ mod tests {
   #[test]
   #[should_panic(expected = "image dimensions must be non-zero")]
   fn test_zero_dimension_panics() {
-    let _ = SafeImage::new(Size::new(0, 4));
+    drop(SafeImage::new(Size::new(0, 4)));
   }
 
   #[test]
@@ -457,7 +463,7 @@ mod tests {
   #[should_panic(expected = "crop rect must be non-empty and within view bounds")]
   fn test_crop_out_of_bounds_panics() {
     let image = Arc::new(SafeImage::new(Size::new(4, 4)));
-    let _ = image.as_view().crop(Rect::new(Point::new(2, 2), Size::new(3, 2)));
+    drop(image.as_view().crop(Rect::new(Point::new(2, 2), Size::new(3, 2))));
   }
 
   #[test]

@@ -6,7 +6,8 @@ use fractal_state::wire::{COMPLETED_WORDS, CURSOR_WORDS, FRAME_HEADER_WORDS, SPL
 /// Encodes a `FrameSnapshot` into a little-endian `u32` word stream:
 /// `[render_id, width, height, cursor_count, split_count, completed_count, cursors..., splits...,
 /// completed..., pixels...]`.
-pub fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
+#[must_use]
+pub(crate) fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
   let size = snapshot.image.size();
   let cursor_count = u32::try_from(snapshot.cursors.len()).expect("cursor count fits in u32");
   let split_count = u32::try_from(snapshot.splits.len()).expect("split count fits in u32");

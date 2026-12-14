@@ -33,6 +33,10 @@ pub struct PendingBatch {
 }
 
 impl PendingBatch {
+  pub const fn pause(&mut self) {
+    self.should_render = false;
+  }
+
   const fn from_size(size: Size<u32>) -> Self {
     Self { pending_space_size: Some(size), should_render: true }
   }
@@ -43,10 +47,6 @@ impl PendingBatch {
 
   const fn paused() -> Self {
     Self { pending_space_size: None, should_render: false }
-  }
-
-  pub const fn pause(&mut self) {
-    self.should_render = false;
   }
 }
 
@@ -67,19 +67,12 @@ pub struct RenderCoordinator {
 }
 
 impl RenderCoordinator {
+  #[must_use]
   pub fn new(config: RenderConfig) -> Self {
     let max_threads = usize::try_from(config.max_threads().get()).expect("u32 fits in usize");
     let available_workers = (0..max_threads).collect();
     let active_tasks = (0..max_threads).map(|_| None).collect::<Vec<_>>().into_boxed_slice();
     Self { config, viewport: None, has_valid_render: false, available_workers, active_tasks }
-  }
-
-  const fn active_count(&self) -> usize {
-    self.active_tasks.len() - self.available_workers.len()
-  }
-
-  pub const fn is_all_workers_available(&self) -> bool {
-    self.active_count() == 0
   }
 
   pub fn begin_command(&mut self, command: RenderCommand) -> Option<PendingBatch> {
@@ -116,7 +109,7 @@ impl RenderCoordinator {
   }
 
   pub fn reclaim_worker(&mut self, worker_id: usize) {
-    let _ = self.active_tasks[worker_id].take().expect("reclaimed worker must be active");
+    self.active_tasks[worker_id].take().expect("reclaimed worker must be active");
     self.available_workers.push(worker_id);
   }
 
@@ -127,14 +120,16 @@ impl RenderCoordinator {
         batch.should_render = true;
       }
       RenderCommand::SetConfig { config } => {
-        let _ = self.apply_non_size_command(RenderCommand::SetConfig { config });
+        self.apply_non_size_command(RenderCommand::SetConfig { config });
         batch.should_render = true;
       }
-      command => {
+      command @ (RenderCommand::Pan { .. }
+      | RenderCommand::Zoom { .. }
+      | RenderCommand::ResetView) => {
         if let Some(size) = batch.pending_space_size.take() {
           self.sync_viewport_space_size(size);
         }
-        let _ = self.apply_non_size_command(command);
+        self.apply_non_size_command(command);
         batch.should_render = true;
       }
     }
@@ -144,6 +139,7 @@ impl RenderCoordinator {
     clippy::needless_pass_by_value,
     reason = "consumes PendingBatch so each batch finishes at most once"
   )]
+  #[must_use]
   pub fn finish_batch(
     &mut self,
     batch: PendingBatch,
@@ -168,6 +164,7 @@ impl RenderCoordinator {
     self.start_render(frame_state)
   }
 
+  #[must_use]
   pub fn complete_worker(
     &mut self,
     worker_id: usize,
@@ -226,6 +223,11 @@ impl RenderCoordinator {
     }
   }
 
+  #[must_use]
+  pub const fn is_all_workers_available(&self) -> bool {
+    self.active_count() == 0
+  }
+
   fn schedule_splits(&self) {
     let min_split_samples = PASSES[self.config.passes.last_pass()].samples_per_pixel();
     let mut splits_in_flight =
@@ -248,10 +250,6 @@ impl RenderCoordinator {
       slowest_task.control.request_split();
       splits_in_flight += 1;
     }
-  }
-
-  fn active_controls(&self) -> impl Iterator<Item = Arc<TaskControl>> + '_ {
-    self.active_tasks.iter().flatten().map(|task| Arc::clone(&task.control))
   }
 
   fn sync_viewport_space_size(&mut self, size: Size<u32>) {
@@ -311,6 +309,10 @@ impl RenderCoordinator {
     assignments
   }
 
+  fn active_controls(&self) -> impl Iterator<Item = Arc<TaskControl>> + '_ {
+    self.active_tasks.iter().flatten().map(|task| Arc::clone(&task.control))
+  }
+
   fn assign_new_worker(&mut self, work: RenderWork) -> WorkerAssignment {
     let worker_id = self.available_workers.pop().expect("no available worker");
     assert!(self.active_tasks[worker_id].is_none(), "worker slot already active");
@@ -337,6 +339,10 @@ impl RenderCoordinator {
     };
     self.active_tasks[worker_id] = Some(ActiveTask { control, bounds });
     WorkerAssignment { worker_id, task }
+  }
+
+  const fn active_count(&self) -> usize {
+    self.active_tasks.len() - self.available_workers.len()
   }
 }
 

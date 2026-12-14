@@ -48,7 +48,7 @@ impl LinuxBrowserEnv {
 }
 
 /// Attempts to open the local launch URL in the user's default browser without invoking a shell.
-pub fn open_browser(url: &str) -> bool {
+pub(crate) fn open_browser(url: &str) -> bool {
   for command in current_platform_commands(url) {
     let spawned = Command::new(&command.program)
       .args(&command.args)
@@ -61,12 +61,12 @@ pub fn open_browser(url: &str) -> bool {
       {
         // Reap short-lived desktop launchers without blocking server startup if a launcher stays
         // resident.
-        let _ = std::thread::spawn(move || {
-          let _ = child.wait();
+        std::thread::spawn(move || {
+          drop(child.wait());
         });
       }
       #[cfg(not(unix))]
-      let _ = &mut child;
+      let _unused = &mut child;
       return true;
     }
   }

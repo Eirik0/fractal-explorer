@@ -1,18 +1,19 @@
 use std::sync::mpsc;
 use std::{io, thread};
 
-pub trait Task: Send + 'static {
+pub(crate) trait Task: Send + 'static {
   type Output: Send;
   fn run(self) -> Self::Output;
 }
 
-pub trait CompletionHandler<T: Task>: Send + 'static {
+pub(crate) trait CompletionHandler<T: Task>: Send + 'static {
   fn on_complete(&self, worker_id: usize, result: T::Output);
 }
 
 /// A worker thread with a capacity-1 task channel managed by a single orchestrator.
 #[derive(Debug)]
-pub struct ThreadWorker<T> {
+#[must_use]
+pub(crate) struct ThreadWorker<T> {
   task_sender: Option<mpsc::SyncSender<T>>,
   join_handle: Option<thread::JoinHandle<()>>,
 }
@@ -21,7 +22,7 @@ impl<T> ThreadWorker<T>
 where
   T: Task,
 {
-  pub fn spawn<C>(id: usize, completion_handler: C) -> io::Result<Self>
+  pub(crate) fn spawn<C>(id: usize, completion_handler: C) -> io::Result<Self>
   where
     C: CompletionHandler<T>,
   {
@@ -38,7 +39,7 @@ where
     Ok(Self { task_sender: Some(task_sender), join_handle: Some(join_handle) })
   }
 
-  pub fn work_on(&self, task: T) -> Result<(), mpsc::TrySendError<T>> {
+  pub(crate) fn work_on(&self, task: T) -> Result<(), mpsc::TrySendError<T>> {
     self.task_sender.as_ref().expect("worker channel open before drop").try_send(task)
   }
 }
@@ -47,7 +48,7 @@ impl<T> Drop for ThreadWorker<T> {
   fn drop(&mut self) {
     drop(self.task_sender.take());
     if let Some(join_handle) = self.join_handle.take() {
-      let _ = join_handle.join();
+      drop(join_handle.join());
     }
   }
 }
@@ -80,8 +81,8 @@ mod tests {
     type Output = ();
 
     fn run(self) -> Self::Output {
-      let _ = self.started.wait();
-      let _ = self.release.wait();
+      self.started.wait();
+      self.release.wait();
     }
   }
 
@@ -91,7 +92,7 @@ mod tests {
 
   impl<T: Task> CompletionHandler<T> for ChannelHandler<T::Output> {
     fn on_complete(&self, worker_id: usize, result: T::Output) {
-      let _ = self.sender.send((worker_id, result));
+      drop(self.sender.send((worker_id, result)));
     }
   }
 
@@ -139,7 +140,7 @@ mod tests {
     worker
       .work_on(BlockingTask { started: Arc::clone(&started), release: Arc::clone(&release) })
       .expect("submit running task");
-    let _ = started.wait();
+    started.wait();
 
     let queued_started = Arc::new(Barrier::new(2));
     let queued_release = Arc::new(Barrier::new(2));
@@ -156,11 +157,11 @@ mod tests {
     });
     assert!(matches!(overflow, Err(mpsc::TrySendError::Full(_))));
 
-    let _ = release.wait();
+    release.wait();
     assert_eq!(receiver.recv().expect("first task done"), (0, ()));
 
-    let _ = queued_started.wait();
-    let _ = queued_release.wait();
+    queued_started.wait();
+    queued_release.wait();
     assert_eq!(receiver.recv().expect("second task done"), (0, ()));
   }
 }

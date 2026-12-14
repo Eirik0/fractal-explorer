@@ -40,6 +40,7 @@ impl PassMask {
   /// Default passes: `1/4096` through `64x` (`256x`, `1024x`, and `4096x` are opt-in).
   pub const DEFAULT: Self = Self { bits: (1 << DEFAULT_PASS_COUNT) - 1 };
 
+  #[must_use]
   pub const fn try_new(bits: u16) -> Option<Self> {
     if bits == 0 || (bits & !ALL_PASS_BITS) != 0 {
       return None;
@@ -47,11 +48,7 @@ impl PassMask {
     Some(Self { bits })
   }
 
-  #[cfg(test)]
-  pub const fn new(bits: u16) -> Self {
-    Self::try_new(bits).expect("pass mask must select at least one valid pass")
-  }
-
+  #[must_use]
   pub const fn bits(self) -> u16 {
     self.bits
   }
@@ -78,6 +75,12 @@ impl PassMask {
   pub(super) const fn iter_after(self, current: usize) -> PassIter {
     assert!(current < NUM_PASSES, "pass index out of bounds");
     PassIter { remaining: self.bits & !((1_u16 << (current + 1)) - 1) }
+  }
+
+  #[cfg(test)]
+  #[must_use]
+  pub(super) const fn new(bits: u16) -> Self {
+    Self::try_new(bits).expect("pass mask must select at least one valid pass")
   }
 }
 

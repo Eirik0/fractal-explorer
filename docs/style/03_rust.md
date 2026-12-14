@@ -93,7 +93,7 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
 
   - **Both `NaN`-safe bailout polarities:** Always place `<` inside a positive ordered comparison so
     `NaN` evaluates to `false` and terminates immediately
-    (`doc-ref: math_01_ieee754_and_kernels.md#nan-safe-escape-time-bailout-polarities-and-cycle-detection`):
+    (`doc-ref: math_01_ieee754_and_kernels.md#nan-safe-bailout-polarities-and-cycle-detection`):
 
     ```rust
     // Continuation polarity (plain integer escape-time loop):

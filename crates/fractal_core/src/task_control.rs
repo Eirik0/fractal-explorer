@@ -17,23 +17,25 @@ pub enum Interrupt {
 
 #[derive(Debug)]
 pub struct TaskControl {
+  can_split: bool,
   interrupt_flag: AtomicU8,
   samples_remaining: AtomicU64,
-  can_split: bool,
   current_pixel: AtomicU64,
 }
 
 impl TaskControl {
+  #[must_use]
   pub const fn new(samples_remaining: u64, can_split: bool) -> Self {
     Self {
+      can_split,
       interrupt_flag: AtomicU8::new(INTERRUPT_NONE),
       samples_remaining: AtomicU64::new(samples_remaining),
-      can_split,
       current_pixel: AtomicU64::new(NO_PIXEL),
     }
   }
 
   #[inline]
+  #[must_use]
   pub fn is_interrupted(&self) -> bool {
     self.interrupt_flag.load(Ordering::Relaxed) != INTERRUPT_NONE
   }
@@ -54,7 +56,15 @@ impl TaskControl {
     }
   }
 
+  #[must_use]
+  pub fn can_split_above(&self, min_samples: u64) -> bool {
+    self.can_split
+      && self.interrupt_flag.load(Ordering::Relaxed) == INTERRUPT_NONE
+      && self.samples_remaining() > min_samples
+  }
+
   #[inline]
+  #[must_use]
   pub fn samples_remaining(&self) -> u64 {
     self.samples_remaining.load(Ordering::Relaxed)
   }
@@ -64,14 +74,9 @@ impl TaskControl {
     self.samples_remaining.store(remaining, Ordering::Relaxed);
   }
 
+  #[must_use]
   pub fn is_splitting(&self) -> bool {
     self.interrupt_flag.load(Ordering::Relaxed) == INTERRUPT_SPLIT
-  }
-
-  pub fn can_split_above(&self, min_samples: u64) -> bool {
-    self.can_split
-      && self.interrupt_flag.load(Ordering::Relaxed) == INTERRUPT_NONE
-      && self.samples_remaining() > min_samples
   }
 
   pub fn request_split(&self) {
@@ -83,9 +88,11 @@ impl TaskControl {
   }
 
   /// Requests a cooperative time-slice yield without overriding a pending split or cancel.
+  ///
+  /// See `doc-ref: concurrency_01_atomics_and_tiles.md#cooperative-time-slice-monotonic-progress`.
   #[inline]
   pub fn request_yield(&self) {
-    let _ = self.interrupt_flag.compare_exchange(
+    let _prev = self.interrupt_flag.compare_exchange(
       INTERRUPT_NONE,
       INTERRUPT_YIELD,
       Ordering::Relaxed,
@@ -100,6 +107,7 @@ impl TaskControl {
   }
 
   #[expect(clippy::cast_possible_truncation, reason = "low 32 bits store packed y coordinate")]
+  #[must_use]
   pub fn current_pixel(&self) -> Option<Point<u32>> {
     let packed = self.current_pixel.load(Ordering::Relaxed);
     if packed == NO_PIXEL { None } else { Some(Point::new((packed >> 32) as u32, packed as u32)) }

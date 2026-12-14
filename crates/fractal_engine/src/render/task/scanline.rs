@@ -5,22 +5,18 @@ use super::context::{StepOutcome, TaskContext};
 use super::sampler::PassSampler;
 
 #[derive(Debug)]
-pub struct ScanlineWork {
+pub(super) struct ScanlineWork {
   image: SafeImageView,
   start: Point<u32>,
   pass_index: usize,
 }
 
 impl ScanlineWork {
-  pub const fn new(image: SafeImageView, start: Point<u32>, pass_index: usize) -> Self {
-    Self { image, start, pass_index }
-  }
-
-  pub const fn image(&self) -> &SafeImageView {
+  pub(super) const fn image(&self) -> &SafeImageView {
     &self.image
   }
 
-  pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
+  pub(super) fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     let size = self.image.bounds().size;
     PASSES[self.pass_index].samples_remaining(self.start, size)
       + passes
@@ -29,7 +25,7 @@ impl ScanlineWork {
         .sum::<u64>()
   }
 
-  pub fn run(self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
+  pub(super) fn run(self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
     let passes = ctx.passes();
     for (pass_index, pass) in passes.iter_from(self.pass_index) {
       let sampler = PassSampler::new(ctx, &self.image, pass);
@@ -51,6 +47,10 @@ impl ScanlineWork {
     }
 
     StepOutcome::Complete
+  }
+
+  pub(super) const fn new(image: SafeImageView, start: Point<u32>, pass_index: usize) -> Self {
+    Self { image, start, pass_index }
   }
 
   fn run_pass(

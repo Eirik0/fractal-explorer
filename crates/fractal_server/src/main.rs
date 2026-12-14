@@ -54,16 +54,6 @@ const MAX_WS_WRITE_BUFFER_SIZE: usize = 136 * 1024 * 1024;
 
 const _: () = assert!((MAX_WS_WRITE_BUFFER_SIZE as u64) >= MAX_IMAGE_PIXELS * 4 + 4 * 1024 * 1024);
 
-fn build_router(app_state: Arc<AppState>) -> Router {
-  Router::new()
-    .route("/api/health", get(health_handler))
-    .route("/launch", get(launch_handler))
-    .route("/ws/stream_fractal", get(ws_handler))
-    .fallback(authenticated_static_handler)
-    .layer(middleware::map_response(apply_security_headers))
-    .with_state(app_state)
-}
-
 fn main() -> ExitCode {
   let options = match parse_args(std::env::args_os().skip(1)) {
     Ok(CliAction::PrintHelp) => {
@@ -134,21 +124,26 @@ async fn run_server(options: ServerCliOptions) -> ExitCode {
   ExitCode::SUCCESS
 }
 
+fn build_router(app_state: Arc<AppState>) -> Router {
+  Router::new()
+    .route("/api/health", get(health_handler))
+    .route("/launch", get(launch_handler))
+    .route("/ws/stream_fractal", get(ws_handler))
+    .fallback(authenticated_static_handler)
+    .layer(middleware::map_response(apply_security_headers))
+    .with_state(app_state)
+}
+
 async fn wait_for_idle_shutdown(app_state: Arc<AppState>) {
   let mut interval = tokio::time::interval(IDLE_POLL_INTERVAL);
   interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   loop {
-    let _ = interval.tick().await;
+    interval.tick().await;
     if app_state.poll_idle_shutdown() {
       println!("No active browser clients; shutting down.");
       return;
     }
   }
-}
-
-fn service_unavailable_response() -> Response {
-  (StatusCode::SERVICE_UNAVAILABLE, [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))])
-    .into_response()
 }
 
 async fn health_handler(headers: HeaderMap, State(app_state): State<Arc<AppState>>) -> Response {
@@ -179,7 +174,7 @@ async fn launch_handler(
 ) -> Response {
   let response = app_state.auth().handle_launch(&headers, &uri);
   if response.status() == StatusCode::SEE_OTHER {
-    let _ = app_state.try_touch_activity();
+    app_state.try_touch_activity();
   }
   response
 }
@@ -222,6 +217,11 @@ async fn ws_handler(
     })
 }
 
+fn service_unavailable_response() -> Response {
+  (StatusCode::SERVICE_UNAVAILABLE, [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))])
+    .into_response()
+}
+
 async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
   let (guard, config) = app_state.connect_client();
   let client_id = guard.client_id();
@@ -257,11 +257,11 @@ async fn handle_incoming_messages(
         Err(e) => eprintln!("Error parsing message: {e}"),
       },
       Ok(Message::Close(_)) => break,
+      Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_)) => {}
       Err(e) => {
         eprintln!("Error receiving message: {e}");
         break;
       }
-      _ => {}
     }
   }
 }
@@ -276,7 +276,7 @@ async fn send_frames(
   let mut last_idle_render_id = None;
 
   loop {
-    let _ = interval.tick().await;
+    interval.tick().await;
     let snapshot = match app_state.snapshot_frame_if_active(client_id, &mut last_idle_render_id) {
       FramePoll::Ready { snapshot } => snapshot,
       FramePoll::Pending => continue,
@@ -311,7 +311,7 @@ mod tests {
     let app_state = Arc::new(AppState::new(threads, build_auth(addr.port()), false));
     let router = build_router(Arc::clone(&app_state));
     let task = tokio::spawn(async move {
-      let _ = axum::serve(listener, router).await;
+      drop(axum::serve(listener, router).await);
     });
     (addr, app_state, task)
   }
@@ -383,18 +383,18 @@ mod tests {
     let payload_len = match header[1] & 0x7F {
       126 => {
         let mut ext = [0u8; 2];
-        let _ = stream.read_exact(&mut ext).await.ok()?;
+        stream.read_exact(&mut ext).await.ok()?;
         usize::from(u16::from_be_bytes(ext))
       }
       127 => {
         let mut ext = [0u8; 8];
-        let _ = stream.read_exact(&mut ext).await.ok()?;
+        stream.read_exact(&mut ext).await.ok()?;
         usize::try_from(u64::from_be_bytes(ext)).ok()?
       }
       len => usize::from(len),
     };
     let mut payload = vec![0u8; payload_len];
-    let _ = stream.read_exact(&mut payload).await.ok()?;
+    stream.read_exact(&mut payload).await.ok()?;
     Some((opcode, payload))
   }
 
@@ -438,9 +438,9 @@ mod tests {
     let (addr, app_state, server_task) = spawn_test_server(2).await;
 
     let mut stream_frame = connect_ws(addr, app_state.auth()).await;
-    let _ = read_server_ws_frame(&mut stream_frame).await.expect("init frame");
+    drop(read_server_ws_frame(&mut stream_frame).await.expect("init frame"));
     let oversized_frame = encode_masked_client_frame(true, 1, &vec![b'a'; MAX_WS_FRAME_SIZE + 1]);
-    let _ = stream_frame.write_all(&oversized_frame).await;
+    drop(stream_frame.write_all(&oversized_frame).await);
     let closed_frame = tokio::time::timeout(Duration::from_secs(3), async {
       matches!(read_server_ws_frame(&mut stream_frame).await, None | Some((8, _)))
     })
@@ -451,12 +451,12 @@ mod tests {
     // Two fragmented frames each <= MAX_WS_FRAME_SIZE whose combined payload exceeds
     // MAX_WS_MESSAGE_SIZE.
     let mut stream_msg = connect_ws(addr, app_state.auth()).await;
-    let _ = read_server_ws_frame(&mut stream_msg).await.expect("init frame");
+    drop(read_server_ws_frame(&mut stream_msg).await.expect("init frame"));
     let half = MAX_WS_MESSAGE_SIZE / 2 + 1;
     let frag1 = encode_masked_client_frame(false, 1, &vec![b'a'; half]);
     let frag2 = encode_masked_client_frame(true, 0, &vec![b'b'; half]);
     stream_msg.write_all(&frag1).await.expect("write first fragment");
-    let _ = stream_msg.write_all(&frag2).await;
+    drop(stream_msg.write_all(&frag2).await);
     let closed_msg = tokio::time::timeout(Duration::from_secs(3), async {
       matches!(read_server_ws_frame(&mut stream_msg).await, None | Some((8, _)))
     })
@@ -631,7 +631,7 @@ mod tests {
     assert!(ok_headers.starts_with("HTTP/1.1 200"));
     assert!(ok_headers.contains("cache-control: no-store\r\n"));
     let mut body = Vec::new();
-    let _ = stream.read_to_end(&mut body).await.expect("read health body");
+    stream.read_to_end(&mut body).await.expect("read health body");
     let health: HealthResponse = serde_json::from_slice(&body).expect("parse health response");
 
     let launch_path =
@@ -658,7 +658,7 @@ mod tests {
     let health_token = app_state.auth().health_token().to_owned();
     let router = build_router(Arc::clone(&app_state));
     let server_task = tokio::spawn(async move {
-      let _ = axum::serve(listener, router).await;
+      drop(axum::serve(listener, router).await);
     });
 
     app_state.force_idle_shutdown_for_test();

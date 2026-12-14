@@ -22,19 +22,19 @@ const UNAUTHORIZED_HINT: &str = "Unauthorized. Open the launch URL printed in th
 const CONTENT_SECURITY_POLICY: &str =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'";
 
-pub async fn apply_security_headers(mut response: Response) -> Response {
+pub(crate) async fn apply_security_headers(mut response: Response) -> Response {
   if response.status() == StatusCode::SWITCHING_PROTOCOLS {
     return response;
   }
   let headers = response.headers_mut();
-  let _ = headers
+  headers
     .insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CONTENT_SECURITY_POLICY));
-  let _ = headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-  let _ = headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+  headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+  headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
   response
 }
 
-pub struct ServerAuth {
+pub(crate) struct ServerAuth {
   expected_host: String,
   expected_origin: String,
   cookie_name: String,
@@ -49,7 +49,7 @@ impl fmt::Debug for ServerAuth {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     let pending_count = self.pending_launch_tokens.lock().map(|queue| queue.len());
     let mut debug = f.debug_struct("ServerAuth");
-    let _ = debug
+    debug
       .field("expected_host", &self.expected_host)
       .field("expected_origin", &self.expected_origin)
       .field("cookie_name", &self.cookie_name)
@@ -58,14 +58,15 @@ impl fmt::Debug for ServerAuth {
       .field("pending_launch_token_count", &pending_count);
     #[cfg(debug_assertions)]
     {
-      let _ = debug.field("dev_token", &self.dev_token.as_ref().map(|_| "<redacted>"));
+      debug.field("dev_token", &self.dev_token.as_ref().map(|_| "<redacted>"));
     }
     debug.finish()
   }
 }
 
 impl ServerAuth {
-  pub fn new(port: u16) -> Self {
+  #[must_use]
+  pub(crate) fn new(port: u16) -> Self {
     #[cfg(debug_assertions)]
     let dev_token = std::env::var(DEV_TOKEN_ENV).ok().filter(|value| !value.is_empty());
     Self::build(
@@ -75,35 +76,24 @@ impl ServerAuth {
     )
   }
 
-  fn build(port: u16, #[cfg(debug_assertions)] dev_token: Option<String>) -> Self {
-    Self {
-      expected_host: format!("127.0.0.1:{port}"),
-      expected_origin: format!("http://127.0.0.1:{port}"),
-      cookie_name: format!("fractal_token_{port}"),
-      session_token: generate_token(),
-      health_token: generate_token(),
-      pending_launch_tokens: Mutex::new(VecDeque::with_capacity(MAX_PENDING_LAUNCH_TOKENS)),
-      #[cfg(debug_assertions)]
-      dev_token,
-    }
-  }
-
-  pub fn health_token(&self) -> &str {
+  #[must_use]
+  pub(crate) fn health_token(&self) -> &str {
     &self.health_token
   }
 
-  pub fn mint_launch_url(&self) -> String {
+  pub(crate) fn mint_launch_url(&self) -> String {
     let token = generate_token();
     let mut tokens = self.pending_launch_tokens.lock().expect("failed to lock launch tokens");
     if tokens.len() >= MAX_PENDING_LAUNCH_TOKENS {
-      let _ = tokens.pop_front();
+      tokens.pop_front();
     }
     tokens.push_back(token.clone());
     drop(tokens);
     format!("{}/launch?token={token}", self.expected_origin)
   }
 
-  pub fn is_authorized_health(&self, headers: &HeaderMap) -> bool {
+  #[must_use]
+  pub(crate) fn is_authorized_health(&self, headers: &HeaderMap) -> bool {
     if !self.is_valid_host(headers) || headers.get(header::ORIGIN).is_some() {
       return false;
     }
@@ -111,11 +101,11 @@ impl ServerAuth {
       .is_some_and(|provided| constant_time_eq(provided.as_bytes(), self.health_token.as_bytes()))
   }
 
-  pub fn forbidden_health_response() -> Response {
+  pub(crate) fn forbidden_health_response() -> Response {
     forbidden_response("Forbidden")
   }
 
-  pub fn handle_launch(&self, headers: &HeaderMap, uri: &Uri) -> Response {
+  pub(crate) fn handle_launch(&self, headers: &HeaderMap, uri: &Uri) -> Response {
     if !self.is_valid_host(headers) {
       return forbidden_response("Forbidden");
     }
@@ -141,30 +131,17 @@ impl ServerAuth {
       .into_response()
   }
 
-  fn consume_launch_token(&self, provided: &str) -> bool {
-    let mut tokens = self.pending_launch_tokens.lock().expect("failed to lock launch tokens");
-    let mut matched_index = None;
-    for (index, candidate) in tokens.iter().enumerate() {
-      if constant_time_eq(provided.as_bytes(), candidate.as_bytes()) {
-        matched_index = Some(index);
-      }
-    }
-    let Some(index) = matched_index else {
-      return false;
-    };
-    let _ = tokens.remove(index);
-    true
-  }
-
-  pub fn is_authorized_http(&self, headers: &HeaderMap) -> bool {
+  #[must_use]
+  pub(crate) fn is_authorized_http(&self, headers: &HeaderMap) -> bool {
     self.is_valid_host(headers) && self.has_valid_session_cookie(headers)
   }
 
-  pub fn unauthorized_http_response() -> Response {
+  pub(crate) fn unauthorized_http_response() -> Response {
     forbidden_response(UNAUTHORIZED_HINT)
   }
 
-  pub fn is_authorized_ws(&self, headers: &HeaderMap) -> bool {
+  #[must_use]
+  pub(crate) fn is_authorized_ws(&self, headers: &HeaderMap) -> bool {
     if !self.is_valid_host(headers) {
       return false;
     }
@@ -182,6 +159,34 @@ impl ServerAuth {
       return constant_time_eq(provided.as_bytes(), expected_dev_token.as_bytes());
     }
     false
+  }
+
+  fn build(port: u16, #[cfg(debug_assertions)] dev_token: Option<String>) -> Self {
+    Self {
+      expected_host: format!("127.0.0.1:{port}"),
+      expected_origin: format!("http://127.0.0.1:{port}"),
+      cookie_name: format!("fractal_token_{port}"),
+      session_token: generate_token(),
+      health_token: generate_token(),
+      pending_launch_tokens: Mutex::new(VecDeque::with_capacity(MAX_PENDING_LAUNCH_TOKENS)),
+      #[cfg(debug_assertions)]
+      dev_token,
+    }
+  }
+
+  fn consume_launch_token(&self, provided: &str) -> bool {
+    let mut tokens = self.pending_launch_tokens.lock().expect("failed to lock launch tokens");
+    let mut matched_index = None;
+    for (index, candidate) in tokens.iter().enumerate() {
+      if constant_time_eq(provided.as_bytes(), candidate.as_bytes()) {
+        matched_index = Some(index);
+      }
+    }
+    let Some(index) = matched_index else {
+      return false;
+    };
+    tokens.remove(index);
+    true
   }
 
   fn is_valid_host(&self, headers: &HeaderMap) -> bool {
@@ -210,7 +215,8 @@ impl ServerAuth {
   }
 
   #[cfg(test)]
-  pub fn new_for_test(port: u16) -> Self {
+  #[must_use]
+  pub(crate) fn new_for_test(port: u16) -> Self {
     Self::build(
       port,
       #[cfg(debug_assertions)]
@@ -218,14 +224,17 @@ impl ServerAuth {
     )
   }
 
-  #[cfg(all(test, debug_assertions))]
-  pub fn with_dev_token(mut self, dev_token: String) -> Self {
+  #[cfg(test)]
+  #[cfg(debug_assertions)]
+  #[must_use]
+  pub(crate) fn with_dev_token(mut self, dev_token: String) -> Self {
     self.dev_token = Some(dev_token);
     self
   }
 
   #[cfg(test)]
-  pub fn session_cookie_header(&self) -> String {
+  #[must_use]
+  pub(crate) fn session_cookie_header(&self) -> String {
     format!("{}={}", self.cookie_name, self.session_token)
   }
 }
@@ -240,7 +249,7 @@ fn generate_token() -> String {
   getrandom::fill(&mut bytes).expect("OS random generator unavailable");
   let mut encoded = String::with_capacity(TOKEN_BYTES * 2);
   for byte in bytes {
-    let _ = write!(&mut encoded, "{byte:02x}");
+    write!(&mut encoded, "{byte:02x}").expect("write hex byte to String");
   }
   encoded
 }

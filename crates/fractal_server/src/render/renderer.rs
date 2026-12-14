@@ -23,7 +23,7 @@ impl Task for RenderTask {
 }
 
 #[derive(Debug)]
-pub enum Message {
+pub(super) enum Message {
   Render { command: RenderCommand },
   WorkerAvailable { worker_id: usize, result: RenderResult },
   Pause,
@@ -31,15 +31,16 @@ pub enum Message {
 }
 
 #[derive(Debug)]
-pub struct Renderer {
+pub(super) struct Renderer {
   coordinator: RenderCoordinator,
   frame_state: Arc<Mutex<FrameState>>,
+  // RFC-1857 drop order: join `workers` before dropping `receiver`.
   workers: Box<[ThreadWorker<RenderTask>]>,
   receiver: mpsc::Receiver<Message>,
 }
 
 impl Renderer {
-  pub fn new(
+  pub(super) fn new(
     config: RenderConfig,
     frame_state: Arc<Mutex<FrameState>>,
     sender: &mpsc::Sender<Message>,
@@ -57,7 +58,7 @@ impl Renderer {
     Self { coordinator: RenderCoordinator::new(config), frame_state, workers, receiver }
   }
 
-  pub fn run(&mut self) {
+  pub(super) fn run(&mut self) {
     while let Ok(message) = self.receiver.recv() {
       let flow = match message {
         Message::Render { command } => self.handle_command(command),
@@ -68,7 +69,7 @@ impl Renderer {
         Message::Pause => self.handle_pause(),
         Message::Shutdown => {
           self.coordinator.cancel_active_workers();
-          let _ = self.wait_for_workers();
+          drop(self.wait_for_workers());
           ControlFlow::Break(())
         }
       };
@@ -129,7 +130,7 @@ impl Renderer {
         Message::WorkerAvailable { worker_id, result: _ } => {
           self.coordinator.reclaim_worker(worker_id);
         }
-        _ => messages.push(message),
+        Message::Render { .. } | Message::Pause | Message::Shutdown => messages.push(message),
       }
     }
     messages.extend(self.receiver.try_iter());

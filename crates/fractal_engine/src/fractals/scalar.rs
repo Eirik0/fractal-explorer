@@ -23,8 +23,39 @@ macro_rules! fma_mul_add {
   }};
 }
 
+// NaN-safe `< 4.0` escape-time bailout with cardioid/period-2 bulb shortcuts and Brent cycle checks
+// (doc-ref: math_01_ieee754_and_kernels.md#nan-safe-bailout-polarities-and-cycle-detection).
 macro_rules! define_scalar_kernels {
   ($(#[$attr:meta])* $iterate_fn:ident, $mandelbrot_fn:ident, $julia_fn:ident, $mul_add:ident) => {
+    $(#[$attr])*
+    pub(super) fn $mandelbrot_fn(
+      c: Point<f64>,
+      max_iterations: u32,
+      should_interrupt: impl FnMut() -> bool,
+    ) -> Option<u32> {
+      let y_sq_init = c.y * c.y;
+      let x_shifted = c.x - 0.25;
+      let q = $mul_add!(x_shifted, x_shifted, y_sq_init);
+      let bulb_x = c.x + 1.0;
+      if q * (q + x_shifted) < 0.25 * y_sq_init || $mul_add!(bulb_x, bulb_x, y_sq_init) < 0.0625 {
+        return Some(max_iterations);
+      }
+      if max_iterations == 0 {
+        return Some(0);
+      }
+      $iterate_fn(c, c, 1, max_iterations, should_interrupt)
+    }
+
+    $(#[$attr])*
+    pub(super) fn $julia_fn(
+      julia: Julia,
+      z: Point<f64>,
+      max_iterations: u32,
+      should_interrupt: impl FnMut() -> bool,
+    ) -> Option<u32> {
+      $iterate_fn(julia.c, z, 0, max_iterations, should_interrupt)
+    }
+
     $(#[$attr])*
     #[inline]
     fn $iterate_fn(
@@ -57,35 +88,6 @@ macro_rules! define_scalar_kernels {
       }
 
       Some(iterations)
-    }
-
-    $(#[$attr])*
-    pub(super) fn $mandelbrot_fn(
-      c: Point<f64>,
-      max_iterations: u32,
-      should_interrupt: impl FnMut() -> bool,
-    ) -> Option<u32> {
-      let y_sq_init = c.y * c.y;
-      let x_shifted = c.x - 0.25;
-      let q = $mul_add!(x_shifted, x_shifted, y_sq_init);
-      let bulb_x = c.x + 1.0;
-      if q * (q + x_shifted) < 0.25 * y_sq_init || $mul_add!(bulb_x, bulb_x, y_sq_init) < 0.0625 {
-        return Some(max_iterations);
-      }
-      if max_iterations == 0 {
-        return Some(0);
-      }
-      $iterate_fn(c, c, 1, max_iterations, should_interrupt)
-    }
-
-    $(#[$attr])*
-    pub(super) fn $julia_fn(
-      julia: Julia,
-      z: Point<f64>,
-      max_iterations: u32,
-      should_interrupt: impl FnMut() -> bool,
-    ) -> Option<u32> {
-      $iterate_fn(julia.c, z, 0, max_iterations, should_interrupt)
     }
   };
 }
