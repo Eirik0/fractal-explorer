@@ -100,7 +100,6 @@ deps = []
 id = "repo-lint"
 paths = [
   "repo_lint.toml",
-  "repo_lint_baseline.json",
   "tools/repo_lint/**",
 ]
 stratum = "s0"

@@ -98,3 +98,7 @@ fn split_horizontally(image: SafeImageView, parent_size: Size<u32>, step: u32) -
   });
   GridPartition { first_image, second_image, first_rect, second_rect }
 }
+
+#[cfg(test)]
+#[path = "grid_test.rs"]
+mod tests;

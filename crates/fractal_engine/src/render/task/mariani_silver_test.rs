@@ -1,0 +1,133 @@
+use std::cell::Cell;
+use std::num::NonZeroU32;
+use std::sync::Arc;
+
+use fractal_core::{CartesianSpace, Rgb, SafeImage, TaskControl};
+
+use super::*;
+use crate::render::config::RenderConfig;
+use crate::render::task::context::YieldBudget;
+
+fn mariani_silver_complete(size: Size<u32>, bounds: Rect<f64>, config: &RenderConfig) -> Vec<u32> {
+  let image = Arc::new(SafeImage::new(size));
+  let space = CartesianSpace::new(size, bounds);
+  let work = MarianiSilverWork::new(image.as_view(), config.passes.first_pass());
+  let control = TaskControl::new(work.count_remaining_samples(config.passes), false);
+  let ctx = TaskContext::new(config, space, &control, None);
+  assert!(matches!(work.run(&ctx), StepOutcome::Complete));
+  drop(ctx);
+  assert_eq!(control.samples_remaining(), 0);
+  image.pixels().collect()
+}
+
+#[test]
+fn mariani_silver_fills_trapped_cardioid_interior_and_subdivides_escaping_boundaries() {
+  let size = Size::new(16, 16);
+  let cardioid_bounds = Rect::new(Point::new(-0.2, -0.2), Size::new(0.3, 0.3));
+  let space = CartesianSpace::new(size, cardioid_bounds);
+  let mut config = RenderConfig::new(NonZeroU32::MIN);
+  config.max_iterations = 64;
+  config.passes = PassMask::new(1 << 5);
+
+  let image = Arc::new(SafeImage::new(size));
+  let view = image.as_view();
+  let control = TaskControl::new(256, false);
+  {
+    let ctx = TaskContext::new(&config, space, &control, None);
+    let sampler = PassSampler::new(&ctx, &view, PASSES[5]);
+    let mut state = MarianiSilverState::new(size);
+    let root = state.rectangles.pop().unwrap();
+    state.process_rect(&sampler, root).unwrap();
+    // Entire 16x16 border is trapped, so zero child subdivisions are queued and all cells finish.
+    assert_eq!(state.rectangles, []);
+    assert_eq!(state.pending_cells(), 0);
+  }
+  assert_eq!(control.samples_remaining(), 0);
+  assert!(image.pixels().all(|px| px == Rgb::BLACK.to_u32()));
+
+  // Mixed boundary root rectangle subdivides into 4 child quadrants instead of filling interior.
+  let mixed_size = Size::new(18, 14);
+  let mixed_bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
+  let mixed_space = CartesianSpace::new(mixed_size, mixed_bounds);
+  let mixed_probe_img = Arc::new(SafeImage::new(mixed_size));
+  let mixed_probe_view = mixed_probe_img.as_view();
+  let mixed_probe_ctrl = TaskControl::new(u64::from(mixed_size.width * mixed_size.height), false);
+  {
+    let ctx = TaskContext::new(&config, mixed_space, &mixed_probe_ctrl, None);
+    let sampler = PassSampler::new(&ctx, &mixed_probe_view, PASSES[5]);
+    let mut state = MarianiSilverState::new(mixed_size);
+    let root = state.rectangles.pop().unwrap();
+    state.process_rect(&sampler, root).unwrap();
+    assert_eq!(state.rectangles.len(), 4);
+    assert!(state.pending_cells() > 0);
+  }
+
+  config.passes = PassMask::new((1 << 3) | (1 << 5));
+  let completed = mariani_silver_complete(mixed_size, mixed_bounds, &config);
+  assert!(completed.contains(&Rgb::BLACK.to_u32()));
+  assert!(completed.iter().any(|&px| px != 0 && px != Rgb::BLACK.to_u32()));
+}
+
+#[test]
+fn mariani_silver_handles_cancel_split_and_yield_resumption() {
+  let size = Size::new(16, 12);
+  let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
+  let space = CartesianSpace::new(size, bounds);
+  let mut config = RenderConfig::new(NonZeroU32::MIN);
+  config.max_iterations = 48;
+  config.passes = PassMask::new(1 << 5);
+  let expected = mariani_silver_complete(size, bounds, &config);
+
+  // Cancel aborts cleanly.
+  let cancel_img = Arc::new(SafeImage::new(size));
+  let cancel_ctrl = TaskControl::new(192, false);
+  cancel_ctrl.request_cancel();
+  let cancel_ctx = TaskContext::new(&config, space, &cancel_ctrl, None);
+  assert!(matches!(
+    MarianiSilverWork::new(cancel_img.as_view(), 5).run(&cancel_ctx),
+    StepOutcome::Cancelled
+  ));
+
+  // Split after seeding preserves the popped rectangle and completes both halves bit-exactly.
+  let split_img = Arc::new(SafeImage::new(size));
+  let seed_ctrl = TaskControl::new(u64::MAX, true);
+  let seed_ctx = TaskContext::new(&config, space, &seed_ctrl, None);
+  let seeded = MarianiSilverWork::new_seeded_for_test(split_img.as_view(), 5, &seed_ctx, 2);
+
+  let split_ctrl = TaskControl::new(seeded.count_remaining_samples(config.passes), true);
+  split_ctrl.request_split();
+  let split_ctx = TaskContext::new(&config, space, &split_ctrl, None);
+  let StepOutcome::Split { left, right } = seeded.run(&split_ctx) else {
+    panic!("expected split outcome");
+  };
+  let right = right.unwrap();
+  for part in [left, right] {
+    let part_ctrl = TaskControl::new(part.count_remaining_samples(config.passes), false);
+    let part_ctx = TaskContext::new(&config, space, &part_ctrl, None);
+    assert!(matches!(part.run(&part_ctx), StepOutcome::Complete));
+  }
+  assert_eq!(split_img.pixels().collect::<Vec<_>>(), expected);
+
+  // Yield saves remaining rectangles and resumes to exact completion.
+  let yield_img = Arc::new(SafeImage::new(size));
+  let mut work = MarianiSilverWork::new(yield_img.as_view(), 5);
+  let initial_remaining = work.count_remaining_samples(config.passes);
+  let ticks = Cell::new(0_u64);
+  let clock = || {
+    let next = ticks.get() + 1;
+    ticks.set(next);
+    next
+  };
+  let yield_ctrl = TaskControl::new(initial_remaining, false);
+  let yield_ctx = TaskContext::new(&config, space, &yield_ctrl, Some(YieldBudget::new(1, &clock)));
+  let StepOutcome::Yield { work: yielded } = work.run(&yield_ctx) else {
+    panic!("expected cooperative yield");
+  };
+  assert!(yielded.count_remaining_samples(config.passes) < initial_remaining);
+  work = yielded;
+
+  let finish_ctrl = TaskControl::new(work.count_remaining_samples(config.passes), false);
+  let finish_ctx = TaskContext::new(&config, space, &finish_ctrl, None);
+  assert!(matches!(work.run(&finish_ctx), StepOutcome::Complete));
+  assert_eq!(yield_img.pixels().collect::<Vec<_>>(), expected);
+}

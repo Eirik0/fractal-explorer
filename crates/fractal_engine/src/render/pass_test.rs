@@ -1,0 +1,87 @@
+use super::*;
+
+#[test]
+fn samples_remaining() {
+  assert_eq!(
+    RenderPass { step: 10, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)),
+    100
+  );
+  assert_eq!(
+    RenderPass { step: 3, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(10, 10)),
+    16
+  );
+  assert_eq!(
+    RenderPass { step: 1, samples: 1 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)),
+    10_000
+  );
+  assert_eq!(
+    RenderPass { step: 1, samples: 2 }.samples_remaining(Point::new(0, 0), Size::new(100, 100)),
+    40_000
+  );
+  assert_eq!(
+    RenderPass { step: 1, samples: 64 }.samples_remaining(Point::new(0, 0), Size::new(3840, 2160)),
+    33_973_862_400
+  );
+}
+
+#[test]
+fn samples_remaining_with_start_and_completed_bounds() {
+  let pass = RenderPass { step: 2, samples: 1 };
+  let size = Size::new(10, 10);
+  assert_eq!(pass.samples_remaining(Point::new(0, 0), size), 25);
+  assert_eq!(pass.samples_remaining(Point::new(0, 2), size), 20);
+  assert_eq!(pass.samples_remaining(Point::new(2, 0), size), 24);
+  assert_eq!(pass.samples_remaining(Point::new(1, 0), size), 25);
+  assert_eq!(pass.samples_remaining(Point::new(9, 8), size), 1);
+  assert_eq!(pass.samples_remaining(Point::new(8, 8), size), 1);
+  assert_eq!(pass.samples_remaining(Point::new(0, 10), size), 0);
+}
+
+#[test]
+fn all_passes_samples_remaining_matches_visited_loop_steps() {
+  for pass in PASSES {
+    let step = usize::try_from(pass.step).expect("step fits in usize");
+    for size in [Size::new(17, 13), Size::new(65, 3)] {
+      for start in [Point::new(0, 0), Point::new(4, 2), Point::new(16, 5)] {
+        let mut visited_pixels = 0_u64;
+        for y in (start.y..size.height).step_by(step) {
+          let start_x = if y == start.y { start.x } else { 0 };
+          for _ in (start_x..size.width).step_by(step) {
+            visited_pixels += 1;
+          }
+        }
+        assert_eq!(pass.samples_remaining(start, size), visited_pixels * pass.samples_per_pixel());
+      }
+    }
+  }
+}
+
+#[test]
+fn pass_mask_navigation_and_iteration() {
+  assert_eq!(PassMask::DEFAULT.first_pass(), 0);
+  assert_eq!(PassMask::DEFAULT.last_pass(), 8);
+  assert_eq!(PassMask::DEFAULT.bits(), 0b001_1111_1111);
+  assert_eq!(PASSES[PassMask::DEFAULT.last_pass()], RenderPass { step: 1, samples: 8 });
+
+  let sparse = PassMask::new((1 << 2) | (1 << 5) | (1 << 11));
+  assert_eq!(sparse.first_pass(), 2);
+  assert_eq!(sparse.last_pass(), 11);
+  assert_eq!(sparse.next_pass(2), Some(5));
+  assert_eq!(sparse.next_pass(5), Some(11));
+  assert_eq!(sparse.next_pass(11), None);
+  assert_eq!(sparse.iter_from(2).map(|(index, _)| index).collect::<Vec<_>>(), vec![2, 5, 11]);
+  assert_eq!(sparse.iter_after(2).map(|(index, _)| index).collect::<Vec<_>>(), vec![5, 11]);
+  assert_eq!(sparse.iter_after(11).count(), 0);
+  assert_eq!(PASSES[2], RenderPass { step: 8, samples: 1 });
+  assert_eq!(PASSES[10], RenderPass { step: 1, samples: 32 });
+  assert_eq!(PASSES[11], RenderPass { step: 1, samples: 64 });
+}
+
+#[test]
+fn pass_mask_try_new_bounds() {
+  assert_eq!(PassMask::try_new(0), None);
+  assert_eq!(PassMask::try_new(1 << NUM_PASSES), None);
+  assert_eq!(PassMask::try_new(ALL_PASS_BITS | (1 << NUM_PASSES)), None);
+  assert_eq!(PassMask::try_new(1), Some(PassMask::new(1)));
+  assert_eq!(PassMask::try_new(ALL_PASS_BITS), Some(PassMask::new(ALL_PASS_BITS)));
+}

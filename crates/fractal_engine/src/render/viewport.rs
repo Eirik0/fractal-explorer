@@ -89,3 +89,7 @@ pub(super) fn partition_viewport(
 
   (sub_images, initial_splits)
 }
+
+#[cfg(test)]
+#[path = "viewport_test.rs"]
+mod tests;

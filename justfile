@@ -75,7 +75,7 @@ check-ci:
 check-deep:
   cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
   cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-  cargo test --locked --release -p fractal_engine --test deep_oracles --features deep-tests
+  cargo test --locked --release -p fractal_engine --test it --features deep-tests
 
 # Audit S1 and S0 Rust dependency graphs and advisories offline
 check-deny:

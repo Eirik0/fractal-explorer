@@ -277,3 +277,7 @@ impl MarianiSilverWork {
     Self { image, pass_index, state: Some(Box::new(state)) }
   }
 }
+
+#[cfg(test)]
+#[path = "mariani_silver_test.rs"]
+mod tests;
