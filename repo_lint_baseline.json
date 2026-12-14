@@ -196,39 +196,15 @@
       "rust-test-name-prefix"
     ],
     "fractal-explorer-ui/src/assert.ts": ["colocated-test"],
-    "fractal-explorer-ui/src/keyboard_controller.ts": ["ts-call-stepdown"],
-    "fractal-explorer-ui/src/mouse_controller.ts": ["ts-call-stepdown"],
-    "fractal-explorer-ui/src/settings/color.ts": [
-      "ts-call-stepdown",
-      "ts-no-homogeneous-tuple",
-      "ts-public-first"
-    ],
-    "fractal-explorer-ui/src/settings/controller.ts": ["ts-public-first"],
-    "fractal-explorer-ui/src/settings/fractal.ts": ["ts-public-first"],
-    "fractal-explorer-ui/src/settings/general.ts": ["ts-public-first"],
+    "fractal-explorer-ui/src/settings/color.ts": ["ts-no-homogeneous-tuple"],
     "fractal-explorer-ui/src/settings/ui_utils.ts": [
       "banned-hub-stem",
       "ts-call-stepdown",
       "ts-public-first"
     ],
     "fractal-explorer-ui/src/settings/ui_utils_test.ts": ["banned-hub-stem"],
-    "fractal-explorer-ui/src/viewport.ts": ["ts-no-homogeneous-tuple", "ts-public-first"],
-    "fractal-explorer-ui/src/worker/client.ts": ["ts-call-stepdown"],
-    "fractal-explorer-ui/src/worker/frame_decoder.ts": ["ts-public-first"],
-    "fractal-explorer-ui/src/worker/overlay_renderer.ts": ["ts-public-first"],
+    "fractal-explorer-ui/src/viewport.ts": ["ts-no-homogeneous-tuple"],
     "tools/launcher/ansi_enabler.py": ["py-call-stepdown"],
-    "tools/launcher/server_launcher.py": ["py-call-stepdown", "py-public-first"],
-    "tools/linters/html-validate/attr_sorted.ts": ["ts-public-first"],
-    "tools/linters/html-validate/plugin.ts": ["colocated-test"],
-    "tools/linters/oxlint/ast_queries.ts": [
-      "colocated-test",
-      "ts-call-stepdown",
-      "ts-public-first"
-    ],
-    "tools/linters/oxlint/identifier_case.ts": ["ts-call-stepdown", "ts-public-first"],
-    "tools/linters/oxlint/mangling_underscore.ts": ["ts-call-stepdown", "ts-public-first"],
-    "tools/linters/oxlint/no_inline_style_attribute.ts": ["ts-call-stepdown", "ts-public-first"],
-    "tools/linters/oxlint/no_side_effect_assert.ts": ["ts-call-stepdown", "ts-public-first"],
-    "tools/linters/oxlint/plugin.ts": ["colocated-test"]
+    "tools/launcher/server_launcher.py": ["py-call-stepdown", "py-public-first"]
   }
 }

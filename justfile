@@ -161,7 +161,7 @@ check-types-python:
 
 # Typecheck TypeScript composite projects
 check-types-ts:
-  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json
+  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json
 
 # Lint CSS stylesheets with stylelint
 check-lint-css:

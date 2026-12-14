@@ -18,27 +18,8 @@ const MIN_COLOR_STEPS = 1;
 const MIN_RANDOM_STEPS = 8;
 const MAX_RANDOM_STEPS = 64;
 
-function channelToHex(channel: number): string {
-  return channel.toString(16).padStart(2, "0");
-}
-
-export function rgbToHex(r: number, g: number, b: number): string {
-  return `#${channelToHex(r)}${channelToHex(g)}${channelToHex(b)}`;
-}
-
-export function hexToRgb(hex: string): [number, number, number] {
-  const r = Number.parseInt(hex.slice(1, 3), 16);
-  const g = Number.parseInt(hex.slice(3, 5), 16);
-  const b = Number.parseInt(hex.slice(5, 7), 16);
-  return [r, g, b];
-}
-
-function randomInt(min: number, max: number): number {
-  return Math.floor(Math.random() * (max - min + 1)) + min;
-}
-
-function randomColor(): string {
-  return rgbToHex(randomInt(0, 255), randomInt(0, 255), randomInt(0, 255));
+export function mountColorSettings(worker: Worker, initialPalette: readonly ColorStep[]): void {
+  new ColorSettings(worker, initialPalette);
 }
 
 export function formatPaletteBackground(stops: readonly (readonly [string, number])[]): string {
@@ -66,68 +47,30 @@ export function formatPaletteBackground(stops: readonly (readonly [string, numbe
   return `linear-gradient(to right, ${gradientStops.join(", ")})`;
 }
 
-class ColorStop {
-  public readonly swatch_: HTMLButtonElement;
-  private color_: string;
-  private steps_: number;
+export function rgbToHex(r: number, g: number, b: number): string {
+  return `#${channelToHex(r)}${channelToHex(g)}${channelToHex(b)}`;
+}
 
-  constructor(color: string, steps: number, onSelect: (stop: ColorStop) => void) {
-    this.color_ = color;
-    this.steps_ = steps;
-    this.swatch_ = createSwatchButton(() => {
-      onSelect(this);
-    });
-    this.updateSwatch_();
-  }
-
-  public getColor_(): string {
-    return this.color_;
-  }
-
-  public setColor_(color: string): void {
-    this.color_ = color;
-    this.updateSwatch_();
-  }
-
-  public getSteps_(): number {
-    return this.steps_;
-  }
-
-  public setSteps_(steps: number): void {
-    this.steps_ = steps;
-    this.updateSwatch_();
-  }
-
-  public setActive_(active: boolean): void {
-    this.swatch_.classList.toggle("active", active);
-  }
-
-  public toColorStep_(): ColorStep {
-    const [r, g, b] = hexToRgb(this.color_);
-    return { r, g, b, steps: this.steps_ };
-  }
-
-  private updateSwatch_(): void {
-    const label = `${this.color_} (${this.steps_.toString()} steps)`;
-    this.swatch_.style.backgroundColor = this.color_;
-    this.swatch_.title = label;
-    this.swatch_.ariaLabel = label;
-  }
+export function hexToRgb(hex: string): [number, number, number] {
+  const r = Number.parseInt(hex.slice(1, 3), 16);
+  const g = Number.parseInt(hex.slice(3, 5), 16);
+  const b = Number.parseInt(hex.slice(5, 7), 16);
+  return [r, g, b];
 }
 
 class ColorSettings {
-  private readonly worker_: Worker;
-  private readonly previewBar_: HTMLDivElement;
-  private readonly swatchesContainer_: HTMLDivElement;
-  private readonly addButton_: HTMLButtonElement;
-  private readonly removeButton_: HTMLButtonElement;
-  private readonly colorEditor_: HTMLFieldSetElement;
-  private readonly colorEditorControls_: HTMLDivElement;
-  private readonly stops_: ColorStop[] = [];
-  private selectedStop_: ColorStop | undefined = undefined;
+  readonly #worker: Worker;
+  readonly #previewBar: HTMLDivElement;
+  readonly #swatchesContainer: HTMLDivElement;
+  readonly #addButton: HTMLButtonElement;
+  readonly #removeButton: HTMLButtonElement;
+  readonly #colorEditor: HTMLFieldSetElement;
+  readonly #colorEditorControls: HTMLDivElement;
+  readonly #stops: ColorStop[] = [];
+  #selectedStop: ColorStop | undefined = undefined;
 
   constructor(worker: Worker, initialPalette: readonly ColorStep[]) {
-    this.worker_ = worker;
+    this.#worker = worker;
     const paletteOverview = document.querySelector<HTMLFieldSetElement>("#palette-overview");
     const colorEditor = document.querySelector<HTMLFieldSetElement>("#color-editor");
     const colorEditorControls = document.querySelector<HTMLDivElement>("#color-editor-controls");
@@ -137,131 +80,188 @@ class ColorSettings {
       "Required color settings elements not found in the DOM",
     );
 
-    this.colorEditor_ = colorEditor;
-    this.colorEditorControls_ = colorEditorControls;
-    this.previewBar_ = createDiv("palette-preview");
-    this.swatchesContainer_ = createDiv("color-swatches");
+    this.#colorEditor = colorEditor;
+    this.#colorEditorControls = colorEditorControls;
+    this.#previewBar = createDiv("palette-preview");
+    this.#swatchesContainer = createDiv("color-swatches");
 
-    this.addButton_ = createButton("Add Color", () => {
+    this.#addButton = createButton("Add Color", () => {
       assert(
-        this.stops_.length < MAX_PALETTE_STOPS,
+        this.#stops.length < MAX_PALETTE_STOPS,
         "Add Color button must be disabled at MAX_PALETTE_STOPS",
       );
-      const stop = this.insertStopAfterSelected_(
+      const stop = this.#insertStopAfterSelected(
         randomColor(),
         randomInt(MIN_RANDOM_STEPS, MAX_RANDOM_STEPS),
       );
-      this.selectStop_(stop);
-      this.handlePaletteChange_();
+      this.#selectStop(stop);
+      this.#handlePaletteChange();
     });
-    this.removeButton_ = createButton("Remove Color", () => {
+    this.#removeButton = createButton("Remove Color", () => {
       assert(
-        this.selectedStop_,
+        this.#selectedStop,
         "Remove Color button must be disabled when no color stop is selected",
       );
-      this.removeStop_(this.selectedStop_);
+      this.#removeStop(this.#selectedStop);
     });
-    const actionsRow = createDiv("palette-actions", this.addButton_, this.removeButton_);
+    const actionsRow = createDiv("palette-actions", this.#addButton, this.#removeButton);
 
-    paletteOverview.append(this.previewBar_, actionsRow, this.swatchesContainer_);
+    paletteOverview.append(this.#previewBar, actionsRow, this.#swatchesContainer);
 
     for (const step of initialPalette) {
-      this.appendStop_(rgbToHex(step.r, step.g, step.b), step.steps);
+      this.#appendStop(rgbToHex(step.r, step.g, step.b), step.steps);
     }
-    this.selectStop_(this.stops_.at(-1));
-    this.updatePreview_();
+    this.#selectStop(this.#stops.at(-1));
+    this.#updatePreview();
   }
 
-  private newStop_(color: string, steps: number): ColorStop {
+  #insertStopAfterSelected(color: string, steps: number): ColorStop {
+    if (!this.#selectedStop) {
+      return this.#appendStop(color, steps);
+    }
+    const stop = this.#newStop(color, steps);
+    const selectedIndex = this.#stops.indexOf(this.#selectedStop);
+    assert(selectedIndex !== -1, "Selected color stop not found in palette");
+    this.#stops.splice(selectedIndex + 1, 0, stop);
+    this.#selectedStop.swatch.after(stop.swatch);
+    return stop;
+  }
+
+  #appendStop(color: string, steps: number): ColorStop {
+    const stop = this.#newStop(color, steps);
+    this.#stops.push(stop);
+    this.#swatchesContainer.append(stop.swatch);
+    return stop;
+  }
+
+  #newStop(color: string, steps: number): ColorStop {
     return new ColorStop(color, steps, selected => {
-      this.selectStop_(selected);
+      this.#selectStop(selected);
     });
   }
 
-  private appendStop_(color: string, steps: number): ColorStop {
-    const stop = this.newStop_(color, steps);
-    this.stops_.push(stop);
-    this.swatchesContainer_.append(stop.swatch_);
-    return stop;
-  }
-
-  private insertStopAfterSelected_(color: string, steps: number): ColorStop {
-    if (!this.selectedStop_) {
-      return this.appendStop_(color, steps);
-    }
-    const stop = this.newStop_(color, steps);
-    const selectedIndex = this.stops_.indexOf(this.selectedStop_);
-    assert(selectedIndex !== -1, "Selected color stop not found in palette");
-    this.stops_.splice(selectedIndex + 1, 0, stop);
-    this.selectedStop_.swatch_.after(stop.swatch_);
-    return stop;
-  }
-
-  private selectStop_(stop: ColorStop | undefined): void {
-    this.selectedStop_ = stop;
-    this.addButton_.disabled = this.stops_.length >= MAX_PALETTE_STOPS;
-    this.removeButton_.disabled = !stop;
-    for (const candidate of this.stops_) {
-      candidate.setActive_(candidate === stop);
-    }
-    stop?.swatch_.scrollIntoView({ block: "nearest" });
-    this.buildColorEditor_();
-  }
-
-  private removeStop_(stop: ColorStop): void {
-    const index = this.stops_.indexOf(stop);
+  #removeStop(stop: ColorStop): void {
+    const index = this.#stops.indexOf(stop);
     assert(index !== -1, "Selected color stop not found in palette");
-    this.stops_.splice(index, 1);
-    stop.swatch_.remove();
+    this.#stops.splice(index, 1);
+    stop.swatch.remove();
 
-    const nextStop = this.stops_[Math.min(index, this.stops_.length - 1)];
-    this.selectStop_(nextStop);
-    this.handlePaletteChange_();
+    const nextStop = this.#stops[Math.min(index, this.#stops.length - 1)];
+    this.#selectStop(nextStop);
+    this.#handlePaletteChange();
   }
 
-  private buildColorEditor_(): void {
-    this.colorEditorControls_.replaceChildren();
-    const stop = this.selectedStop_;
-    this.colorEditor_.classList.toggle("hidden", !stop);
+  #selectStop(stop: ColorStop | undefined): void {
+    this.#selectedStop = stop;
+    this.#addButton.disabled = this.#stops.length >= MAX_PALETTE_STOPS;
+    this.#removeButton.disabled = !stop;
+    for (const candidate of this.#stops) {
+      candidate.setActive(candidate === stop);
+    }
+    stop?.swatch.scrollIntoView({ block: "nearest" });
+    this.#buildColorEditor();
+  }
+
+  #buildColorEditor(): void {
+    this.#colorEditorControls.replaceChildren();
+    const stop = this.#selectedStop;
+    this.#colorEditor.classList.toggle("hidden", !stop);
     if (!stop) return;
 
-    const colorRow = createColorSettingRow("Color:", stop.getColor_(), value => {
-      stop.setColor_(value);
-      this.handlePaletteChange_();
+    const colorRow = createColorSettingRow("Color:", stop.getColor(), value => {
+      stop.setColor(value);
+      this.#handlePaletteChange();
     });
 
     const stepsSetting = createLogSliderSetting(
       "Steps:",
       MIN_COLOR_STEPS,
       MAX_COLOR_STEPS,
-      stop.getSteps_(),
+      stop.getSteps(),
       value => {
-        stop.setSteps_(value);
-        this.handlePaletteChange_();
+        stop.setSteps(value);
+        this.#handlePaletteChange();
       },
     );
 
-    this.colorEditorControls_.append(colorRow, stepsSetting);
+    this.#colorEditorControls.append(colorRow, stepsSetting);
   }
 
-  private handlePaletteChange_(): void {
-    this.updatePreview_();
-    this.sendColorSettings_();
+  #handlePaletteChange(): void {
+    this.#updatePreview();
+    this.#sendColorSettings();
   }
 
-  private updatePreview_(): void {
-    const stops = this.stops_.map((stop): [string, number] => [stop.getColor_(), stop.getSteps_()]);
-    this.previewBar_.style.background = formatPaletteBackground(stops);
+  #updatePreview(): void {
+    const stops = this.#stops.map((stop): [string, number] => [stop.getColor(), stop.getSteps()]);
+    this.#previewBar.style.background = formatPaletteBackground(stops);
   }
 
-  private sendColorSettings_(): void {
-    postClientMessage(this.worker_, {
+  #sendColorSettings(): void {
+    postClientMessage(this.#worker, {
       type: CLIENT_COLOR_SETTINGS,
-      palette: this.stops_.map(stop => stop.toColorStep_()),
+      palette: this.#stops.map(stop => stop.toColorStep()),
     });
   }
 }
 
-export function mountColorSettings(worker: Worker, initialPalette: readonly ColorStep[]): void {
-  new ColorSettings(worker, initialPalette);
+class ColorStop {
+  public readonly swatch: HTMLButtonElement;
+  #color: string;
+  #steps: number;
+
+  constructor(color: string, steps: number, onSelect: (stop: ColorStop) => void) {
+    this.#color = color;
+    this.#steps = steps;
+    this.swatch = createSwatchButton(() => {
+      onSelect(this);
+    });
+    this.#updateSwatch();
+  }
+
+  public getColor(): string {
+    return this.#color;
+  }
+
+  public setColor(color: string): void {
+    this.#color = color;
+    this.#updateSwatch();
+  }
+
+  public getSteps(): number {
+    return this.#steps;
+  }
+
+  public setSteps(steps: number): void {
+    this.#steps = steps;
+    this.#updateSwatch();
+  }
+
+  public setActive(active: boolean): void {
+    this.swatch.classList.toggle("active", active);
+  }
+
+  public toColorStep(): ColorStep {
+    const [r, g, b] = hexToRgb(this.#color);
+    return { r, g, b, steps: this.#steps };
+  }
+
+  #updateSwatch(): void {
+    const label = `${this.#color} (${this.#steps.toString()} steps)`;
+    this.swatch.style.backgroundColor = this.#color;
+    this.swatch.title = label;
+    this.swatch.ariaLabel = label;
+  }
+}
+
+function randomColor(): string {
+  return rgbToHex(randomInt(0, 255), randomInt(0, 255), randomInt(0, 255));
+}
+
+function randomInt(min: number, max: number): number {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function channelToHex(channel: number): string {
+  return channel.toString(16).padStart(2, "0");
 }

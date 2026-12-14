@@ -10,6 +10,23 @@ const DEFAULT_OPACITY = 40;
 const DEFAULT_BG_COLOR = "#1e1e1e";
 const DEFAULT_FG_COLOR = "#ffffff";
 
+export function mountGeneralSettings(viewport: Viewport): void {
+  const panelThemeSettings = document.querySelector<HTMLFieldSetElement>("#panel-theme-settings");
+  const displaySettings = document.querySelector<HTMLFieldSetElement>("#display-settings");
+
+  assert(
+    panelThemeSettings && displaySettings,
+    "Required general settings elements not found in the DOM",
+  );
+
+  mountPanelThemeSettings(panelThemeSettings);
+  displaySettings.append(
+    createCheckboxSettingRow("HiDPI (Native Pixels):", viewport.isHighDpi(), checked => {
+      viewport.setHighDpi(checked);
+    }),
+  );
+}
+
 function mountPanelThemeSettings(container: HTMLFieldSetElement): void {
   const opacitySetting = createSliderSetting("Opacity:", [0, 100, 1], DEFAULT_OPACITY, value => {
     document.documentElement.style.setProperty("--color-bg-opacity", `${value.toString()}%`);
@@ -24,21 +41,4 @@ function mountPanelThemeSettings(container: HTMLFieldSetElement): void {
   });
 
   container.append(opacitySetting, bgColorRow, fgColorRow);
-}
-
-export function mountGeneralSettings(viewport: Viewport): void {
-  const panelThemeSettings = document.querySelector<HTMLFieldSetElement>("#panel-theme-settings");
-  const displaySettings = document.querySelector<HTMLFieldSetElement>("#display-settings");
-
-  assert(
-    panelThemeSettings && displaySettings,
-    "Required general settings elements not found in the DOM",
-  );
-
-  mountPanelThemeSettings(panelThemeSettings);
-  displaySettings.append(
-    createCheckboxSettingRow("HiDPI (Native Pixels):", viewport.isHighDpi_(), checked => {
-      viewport.setHighDpi_(checked);
-    }),
-  );
 }

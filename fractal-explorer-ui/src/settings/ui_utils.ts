@@ -85,7 +85,9 @@ function createSelect<T extends string>(
   }
 
   select.addEventListener("change", () => {
-    onChange(select.value as T);
+    const match = options.find(([candidate]) => candidate === select.value);
+    assert(match !== undefined, "Selected option must exist in options");
+    onChange(match[0]);
   });
 
   return select;
@@ -132,53 +134,53 @@ function createInput(
 }
 
 interface SliderBindingConfig {
-  readonly labelText_: string;
-  readonly valueInput_: HTMLInputElement;
-  readonly slider_: HTMLInputElement;
-  readonly initialValue_: number;
-  readonly normalizeNumber_: (raw: number) => number;
-  readonly sliderToValue_: () => number;
-  readonly valueToSlider_: (value: number) => string;
-  readonly onChange_: (value: number) => void;
+  readonly labelText: string;
+  readonly valueInput: HTMLInputElement;
+  readonly slider: HTMLInputElement;
+  readonly initialValue: number;
+  readonly normalizeNumber: (raw: number) => number;
+  readonly sliderToValue: () => number;
+  readonly valueToSlider: (value: number) => string;
+  readonly onChange: (value: number) => void;
 }
 
 function bindNumberAndSlider(config: SliderBindingConfig): HTMLDivElement {
-  let currentValue = config.initialValue_;
+  let currentValue = config.initialValue;
 
   const emitIfChanged = (next: number): void => {
     if (next === currentValue) return;
     currentValue = next;
-    config.onChange_(next);
+    config.onChange(next);
   };
 
-  config.slider_.addEventListener("input", () => {
-    const next = config.sliderToValue_();
-    config.valueInput_.value = next.toString();
+  config.slider.addEventListener("input", () => {
+    const next = config.sliderToValue();
+    config.valueInput.value = next.toString();
     emitIfChanged(next);
   });
 
-  config.valueInput_.addEventListener("input", () => {
-    const parsed = config.valueInput_.valueAsNumber;
+  config.valueInput.addEventListener("input", () => {
+    const parsed = config.valueInput.valueAsNumber;
     if (Number.isNaN(parsed)) return;
-    const next = config.normalizeNumber_(parsed);
-    config.slider_.value = config.valueToSlider_(next);
+    const next = config.normalizeNumber(parsed);
+    config.slider.value = config.valueToSlider(next);
     emitIfChanged(next);
   });
 
-  config.valueInput_.addEventListener("change", () => {
-    const parsed = config.valueInput_.valueAsNumber;
-    const next = Number.isNaN(parsed) ? currentValue : config.normalizeNumber_(parsed);
-    config.valueInput_.value = next.toString();
-    config.slider_.value = config.valueToSlider_(next);
+  config.valueInput.addEventListener("change", () => {
+    const parsed = config.valueInput.valueAsNumber;
+    const next = Number.isNaN(parsed) ? currentValue : config.normalizeNumber(parsed);
+    config.valueInput.value = next.toString();
+    config.slider.value = config.valueToSlider(next);
     emitIfChanged(next);
   });
 
-  config.valueInput_.id = allocateControlId();
-  config.slider_.ariaLabel = config.labelText_;
+  config.valueInput.id = allocateControlId();
+  config.slider.ariaLabel = config.labelText;
 
   return createControl(
-    createRow(createLabel(config.labelText_, config.valueInput_.id), config.valueInput_),
-    config.slider_,
+    createRow(createLabel(config.labelText, config.valueInput.id), config.valueInput),
+    config.slider,
   );
 }
 
@@ -198,14 +200,14 @@ export function createSliderSetting(
   const slider = createInput("range", bounds, initialValue);
 
   return bindNumberAndSlider({
-    labelText_: labelText,
-    valueInput_: valueInput,
-    slider_: slider,
-    initialValue_: initialValue,
-    normalizeNumber_: normalize,
-    sliderToValue_: () => normalize(slider.valueAsNumber),
-    valueToSlider_: next => next.toString(),
-    onChange_: onChange,
+    labelText,
+    valueInput,
+    slider,
+    initialValue,
+    normalizeNumber: normalize,
+    sliderToValue: () => normalize(slider.valueAsNumber),
+    valueToSlider: next => next.toString(),
+    onChange,
   });
 }
 
@@ -226,14 +228,14 @@ export function createLogSliderSetting(
   const slider = createInput("range", [logMin, logMax, 0.01], Math.log10(initialValue));
 
   return bindNumberAndSlider({
-    labelText_: labelText,
-    valueInput_: valueInput,
-    slider_: slider,
-    initialValue_: initialValue,
-    normalizeNumber_: normalize,
-    sliderToValue_: () => quantizeLogSliderValue(slider.valueAsNumber, min, max),
-    valueToSlider_: next => Math.log10(next).toString(),
-    onChange_: onChange,
+    labelText,
+    valueInput,
+    slider,
+    initialValue,
+    normalizeNumber: normalize,
+    sliderToValue: () => quantizeLogSliderValue(slider.valueAsNumber, min, max),
+    valueToSlider: next => Math.log10(next).toString(),
+    onChange,
   });
 }
 

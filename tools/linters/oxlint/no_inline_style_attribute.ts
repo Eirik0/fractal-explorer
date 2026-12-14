@@ -3,36 +3,9 @@ import {
   type AssignmentExpressionNode,
   type AstNode,
   type CallExpressionNode,
-  type IdentifierNode,
   type MemberExpressionNode,
   type OxlintRule,
 } from "./ast_types.ts";
-
-function getMemberPropertyName(member: MemberExpressionNode): string | undefined {
-  if (member.computed) {
-    return getStaticString(member.property);
-  }
-  return member.property.type === "Identifier"
-    ? (member.property as IdentifierNode).name
-    : undefined;
-}
-
-function getCalleeMethodName(calleeNode: AstNode): string | undefined {
-  const callee = unwrapChain(calleeNode);
-  if (callee.type !== "MemberExpression") return undefined;
-  return getMemberPropertyName(callee as MemberExpressionNode);
-}
-
-function isStyleCssTextTarget(leftNode: AstNode): boolean {
-  const left = unwrapChain(leftNode);
-  if (left.type !== "MemberExpression") return false;
-  const outer = left as MemberExpressionNode;
-  if (getMemberPropertyName(outer) !== "cssText") return false;
-
-  const styleTarget = unwrapChain(outer.object);
-  if (styleTarget.type !== "MemberExpression") return false;
-  return getMemberPropertyName(styleTarget as MemberExpressionNode) === "style";
-}
 
 export const noInlineStyleAttributeRule: OxlintRule = {
   meta: {
@@ -76,3 +49,26 @@ export const noInlineStyleAttributeRule: OxlintRule = {
     };
   },
 };
+
+function isStyleCssTextTarget(leftNode: AstNode): boolean {
+  const left = unwrapChain(leftNode);
+  if (left.type !== "MemberExpression") return false;
+  if (getMemberPropertyName(left) !== "cssText") return false;
+
+  const styleTarget = unwrapChain(left.object);
+  if (styleTarget.type !== "MemberExpression") return false;
+  return getMemberPropertyName(styleTarget) === "style";
+}
+
+function getCalleeMethodName(calleeNode: AstNode): string | undefined {
+  const callee = unwrapChain(calleeNode);
+  if (callee.type !== "MemberExpression") return undefined;
+  return getMemberPropertyName(callee);
+}
+
+function getMemberPropertyName(member: MemberExpressionNode): string | undefined {
+  if (member.computed) {
+    return getStaticString(member.property);
+  }
+  return member.property.type === "Identifier" ? member.property.name : undefined;
+}

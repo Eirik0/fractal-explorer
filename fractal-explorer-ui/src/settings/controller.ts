@@ -8,27 +8,6 @@ import { mountGeneralSettings } from "./general.ts";
 import { mountOverlaySettings } from "./overlay.ts";
 import { mountRenderSettings } from "./render.ts";
 
-function initializeTabs(container: HTMLElement): void {
-  const tabButtons = container.querySelectorAll<HTMLButtonElement>(".tab-button");
-  const tabs: [HTMLButtonElement, HTMLElement][] = [...tabButtons].map(button => {
-    const tabSelector = button.dataset["tabTarget"];
-    assert(tabSelector, "Tab button must have a data-tab-target attribute");
-    const tabContent = container.querySelector<HTMLElement>(tabSelector);
-    assert(tabContent, `Content for tab ${tabSelector} not found`);
-    return [button, tabContent];
-  });
-
-  for (const [selectedButton] of tabs) {
-    selectedButton.addEventListener("click", () => {
-      for (const [button, content] of tabs) {
-        const active = button === selectedButton;
-        button.classList.toggle("active", active);
-        content.classList.toggle("hidden", !active);
-      }
-    });
-  }
-}
-
 export function initializeSettingsController(
   worker: Worker,
   viewport: Viewport,
@@ -58,4 +37,25 @@ export function initializeSettingsController(
   mountRenderSettings(worker, init);
   mountOverlaySettings(worker);
   mountColorSettings(worker, init.palette);
+}
+
+function initializeTabs(container: HTMLElement): void {
+  const tabButtons = container.querySelectorAll<HTMLButtonElement>(".tab-button");
+  const tabs: [HTMLButtonElement, HTMLElement][] = [...tabButtons].map(button => {
+    const tabSelector = button.dataset["tabTarget"];
+    assert(tabSelector, "Tab button must have a data-tab-target attribute");
+    const tabContent = container.querySelector<HTMLElement>(tabSelector);
+    assert(tabContent, `Content for tab ${tabSelector} not found`);
+    return [button, tabContent];
+  });
+
+  for (const [selectedButton] of tabs) {
+    selectedButton.addEventListener("click", () => {
+      for (const [button, content] of tabs) {
+        const active = button === selectedButton;
+        button.classList.toggle("active", active);
+        content.classList.toggle("hidden", !active);
+      }
+    });
+  }
 }

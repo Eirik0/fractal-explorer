@@ -21,21 +21,6 @@ const FRACTAL_OPTIONS: [FractalKind, string][] = [
   [FRACTAL_JULIA, LABEL_JULIA],
 ];
 
-function buildFractalDescriptor(fractal: FractalKind, cx: number, cy: number): FractalDescriptor {
-  let descriptor: FractalDescriptor;
-  switch (fractal) {
-    case FRACTAL_MANDELBROT: {
-      descriptor = { fractal: FRACTAL_MANDELBROT };
-      break;
-    }
-    case FRACTAL_JULIA: {
-      descriptor = { fractal: FRACTAL_JULIA, cx, cy };
-      break;
-    }
-  }
-  return descriptor;
-}
-
 export function mountFractalSettings(worker: Worker, initialFractal: FractalDescriptor): void {
   const fractalSettings = document.querySelector<HTMLFieldSetElement>("#fractal-settings");
 
@@ -82,4 +67,19 @@ export function mountFractalSettings(worker: Worker, initialFractal: FractalDesc
   });
   fractalSettings.append(selectRow, fractalParams);
   buildFractalParams();
+}
+
+function buildFractalDescriptor(fractal: FractalKind, cx: number, cy: number): FractalDescriptor {
+  let descriptor: FractalDescriptor;
+  switch (fractal) {
+    case FRACTAL_MANDELBROT: {
+      descriptor = { fractal: FRACTAL_MANDELBROT };
+      break;
+    }
+    case FRACTAL_JULIA: {
+      descriptor = { fractal: FRACTAL_JULIA, cx, cy };
+      break;
+    }
+  }
+  return descriptor;
 }

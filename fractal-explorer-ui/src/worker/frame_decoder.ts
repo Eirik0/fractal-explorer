@@ -1,23 +1,19 @@
 import { assert } from "../assert.ts";
 import { COMPLETED_WORDS, CURSOR_WORDS, FRAME_HEADER_WORDS, SPLIT_WORDS } from "./frame_api.ts";
 
-export const EMPTY_WORDS = new Uint32Array(0);
+export const EMPTY_WORDS: Uint32Array = new Uint32Array(0);
 
 export interface FrameTelemetry {
-  readonly renderId_: number;
-  readonly cursors_: Uint32Array;
-  readonly splits_: Uint32Array;
-  readonly completed_: Uint32Array;
+  readonly renderId: number;
+  readonly cursors: Uint32Array;
+  readonly splits: Uint32Array;
+  readonly completed: Uint32Array;
 }
 
 export interface DecodedFrame extends FrameTelemetry {
-  readonly width_: number;
-  readonly height_: number;
-  readonly pixels_: Uint32Array;
-}
-
-function sliceWords(words: Uint32Array, start: number, end: number): Uint32Array {
-  return start === end ? EMPTY_WORDS : words.slice(start, end);
+  readonly width: number;
+  readonly height: number;
+  readonly pixels: Uint32Array;
 }
 
 export function decodeFrame(data: ArrayBuffer): DecodedFrame {
@@ -46,12 +42,16 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
   );
 
   return {
-    renderId_: renderId,
-    width_: width,
-    height_: height,
-    cursors_: sliceWords(words, FRAME_HEADER_WORDS, splitOffset),
-    splits_: sliceWords(words, splitOffset, completedOffset),
-    completed_: sliceWords(words, completedOffset, pixelOffset),
-    pixels_: words.subarray(pixelOffset),
+    renderId,
+    width,
+    height,
+    cursors: sliceWords(words, FRAME_HEADER_WORDS, splitOffset),
+    splits: sliceWords(words, splitOffset, completedOffset),
+    completed: sliceWords(words, completedOffset, pixelOffset),
+    pixels: words.subarray(pixelOffset),
   };
+}
+
+function sliceWords(words: Uint32Array, start: number, end: number): Uint32Array {
+  return start === end ? EMPTY_WORDS : words.slice(start, end);
 }

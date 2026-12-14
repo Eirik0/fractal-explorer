@@ -7,12 +7,12 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
       name: "allows strict PascalCase classes, interfaces, type aliases, axis/2D tokens, and single-word or T-prefixed type parameters",
       code: `
         interface PaletteEntry<TValue, Type, Target, K> {
-          value_: TValue;
-          kind_: Type;
-          target_: Target;
-          key_: K;
+          readonly value: TValue;
+          readonly kind: Type;
+          readonly target: Target;
+          readonly key: K;
         }
-        type ColorTuple = [number, number, number];
+        type ColorRecord = { readonly r: number; readonly g: number; readonly b: number };
         class XAxis {}
         class YAxis {}
         class Canvas2DContext {}
@@ -50,7 +50,7 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
       `,
     },
     {
-      name: "allows strictCamelCase members, private identifiers, quoted external object keys, and allowObjectPropertyKeys",
+      name: "allows strictCamelCase members, #private identifiers, quoted external object keys, and allowObjectPropertyKeys",
       options: [{ allowObjectPropertyKeys: true }],
       code: `
         const terserCompress = { drop_console: true, pure_funcs: ["assert"] };
@@ -58,12 +58,13 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
       `,
     },
     {
-      name: "allows strictCamelCase members and private identifiers with trailing underscore",
+      name: "allows strictCamelCase public and #private class members and static factory methods",
       code: `
         class Swatch {
-          #bgColor_ = "#000000";
-          public updateSwatch_(): void {
-            void this.#bgColor_;
+          #bgColor = "#000000";
+          public static fromHex(): Swatch { return new Swatch(); }
+          public updateSwatch(): void {
+            void this.#bgColor;
           }
         }
         const proxy = { "/ws": "ws://127.0.0.1:3000", "content_type": "application/json", changeOrigin: true };
@@ -86,6 +87,14 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
         };
         const arrowRule = {
           create: () => ({ TSEnumDeclaration(): void {} }),
+        };
+        const branchedRule = {
+          create(flag: boolean) {
+            if (flag) {
+              return { CallExpression(): void {} };
+            }
+            return flag ? { Program(): void {} } : { TSPropertySignature(): void {} };
+          },
         };
       `,
     },
@@ -138,17 +147,13 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
       ],
     },
     {
-      name: "rejects static class properties and methods",
-      code: "class Swatch { public static readonly MAX_COUNT_ = 10; public static reset_(): void {} }",
+      name: "rejects trailing underscore suffixes and snake_case on public and #private members",
+      code: "class Swatch { #bad_name = 1; #legacy_ = 2; public reset_(): void {} }",
       errors: [
-        { message: /Static member 'MAX_COUNT_' is forbidden/u },
-        { message: /Static member 'reset_' is forbidden/u },
+        { message: /Member 'bad_name' must use strictCamelCase/u },
+        { message: /Member 'legacy_' must use strictCamelCase/u },
+        { message: /Member 'reset_' must use strictCamelCase/u },
       ],
-    },
-    {
-      name: "rejects non-strictCamelCase private identifiers",
-      code: "class Swatch { #bad_name_ = 1; }",
-      errors: [{ message: /Member 'bad_name_' must use strictCamelCase/u }],
     },
     {
       name: "rejects snake_case and PascalCase object literal properties",

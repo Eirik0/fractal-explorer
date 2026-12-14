@@ -2,23 +2,6 @@ import { CLIENT_RESIZE, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from "./protocol
 import { WORKER_OVERLAY_RESIZE, type WorkerMessage } from "./worker/worker_api.ts";
 import { postClientMessage } from "./worker/worker_transport.ts";
 
-function clampFractalDimensions(rawWidth: number, rawHeight: number): [number, number] {
-  if (
-    rawWidth <= MAX_IMAGE_DIMENSION
-    && rawHeight <= MAX_IMAGE_DIMENSION
-    && rawWidth * rawHeight <= MAX_IMAGE_PIXELS
-  ) {
-    return [rawWidth, rawHeight];
-  }
-  const dimFactor = Math.min(1, MAX_IMAGE_DIMENSION / rawWidth, MAX_IMAGE_DIMENSION / rawHeight);
-  const areaFactor = Math.min(1, Math.sqrt(MAX_IMAGE_PIXELS / (rawWidth * rawHeight)));
-  const factor = Math.min(dimFactor, areaFactor);
-  return [
-    Math.max(1, Math.min(MAX_IMAGE_DIMENSION, Math.floor(rawWidth * factor))),
-    Math.max(1, Math.min(MAX_IMAGE_DIMENSION, Math.floor(rawHeight * factor))),
-  ];
-}
-
 export function getDevicePixelRatio(): number {
   return globalThis.devicePixelRatio > 0 ? globalThis.devicePixelRatio : 1;
 }
@@ -51,85 +34,100 @@ export function computeViewportSizes(
 }
 
 export class Viewport {
-  private readonly worker_: Worker;
-  private highDpi_ = true;
-  private scale_ = 1;
-  private lastWidth_ = 0;
-  private lastHeight_ = 0;
-  private lastOverlayWidth_ = 0;
-  private lastOverlayHeight_ = 0;
-  private lastPixelRatio_ = 0;
-
-  constructor(worker: Worker) {
-    this.worker_ = worker;
-    this.sendResize_();
-    globalThis.addEventListener("resize", this.sendResize_);
-    this.watchDevicePixelRatio_();
-  }
-
-  public isHighDpi_(): boolean {
-    return this.highDpi_;
-  }
-
-  public getScale_(): number {
-    return this.scale_;
-  }
-
-  public setHighDpi_(enabled: boolean): void {
-    if (this.highDpi_ === enabled) return;
-    this.highDpi_ = enabled;
-    this.sendResize_();
-  }
-
-  private readonly handleDpiChange_ = (): void => {
-    this.watchDevicePixelRatio_();
-    this.sendResize_();
+  readonly #worker: Worker;
+  readonly #handleDpiChange = (): void => {
+    this.#watchDevicePixelRatio();
+    this.#sendResize();
   };
-
-  private readonly sendResize_ = (): void => {
+  readonly #sendResize = (): void => {
     const pixelRatio = getDevicePixelRatio();
     const sizes = computeViewportSizes(
       globalThis.innerWidth,
       globalThis.innerHeight,
       pixelRatio,
-      this.highDpi_,
+      this.#highDpi,
     );
     if (!sizes) return;
     const [width, height, overlayWidth, overlayHeight, effectiveScale] = sizes;
-    this.scale_ = effectiveScale;
+    this.#scale = effectiveScale;
 
     if (
-      overlayWidth !== this.lastOverlayWidth_
-      || overlayHeight !== this.lastOverlayHeight_
-      || pixelRatio !== this.lastPixelRatio_
+      overlayWidth !== this.#lastOverlayWidth
+      || overlayHeight !== this.#lastOverlayHeight
+      || pixelRatio !== this.#lastPixelRatio
     ) {
-      this.lastOverlayWidth_ = overlayWidth;
-      this.lastOverlayHeight_ = overlayHeight;
-      this.lastPixelRatio_ = pixelRatio;
+      this.#lastOverlayWidth = overlayWidth;
+      this.#lastOverlayHeight = overlayHeight;
+      this.#lastPixelRatio = pixelRatio;
       const overlayMessage: WorkerMessage = {
         type: WORKER_OVERLAY_RESIZE,
         width: overlayWidth,
         height: overlayHeight,
         pixelRatio,
       };
-      this.worker_.postMessage(overlayMessage);
+      this.#worker.postMessage(overlayMessage);
     }
 
-    if (width !== this.lastWidth_ || height !== this.lastHeight_) {
-      this.lastWidth_ = width;
-      this.lastHeight_ = height;
-      postClientMessage(this.worker_, {
+    if (width !== this.#lastWidth || height !== this.#lastHeight) {
+      this.#lastWidth = width;
+      this.#lastHeight = height;
+      postClientMessage(this.#worker, {
         type: CLIENT_RESIZE,
         width,
         height,
       });
     }
   };
+  #highDpi = true;
+  #scale = 1;
+  #lastWidth = 0;
+  #lastHeight = 0;
+  #lastOverlayWidth = 0;
+  #lastOverlayHeight = 0;
+  #lastPixelRatio = 0;
 
-  private watchDevicePixelRatio_(): void {
+  constructor(worker: Worker) {
+    this.#worker = worker;
+    this.#sendResize();
+    globalThis.addEventListener("resize", this.#sendResize);
+    this.#watchDevicePixelRatio();
+  }
+
+  public isHighDpi(): boolean {
+    return this.#highDpi;
+  }
+
+  public getScale(): number {
+    return this.#scale;
+  }
+
+  public setHighDpi(enabled: boolean): void {
+    if (this.#highDpi === enabled) return;
+    this.#highDpi = enabled;
+    this.#sendResize();
+  }
+
+  #watchDevicePixelRatio(): void {
     const mediaQuery = globalThis.matchMedia(
       `(resolution: ${getDevicePixelRatio().toString()}dppx)`,
     );
-    mediaQuery.addEventListener("change", this.handleDpiChange_, { once: true });
+    mediaQuery.addEventListener("change", this.#handleDpiChange, { once: true });
   }
+}
+
+function clampFractalDimensions(rawWidth: number, rawHeight: number): [number, number] {
+  if (
+    rawWidth <= MAX_IMAGE_DIMENSION
+    && rawHeight <= MAX_IMAGE_DIMENSION
+    && rawWidth * rawHeight <= MAX_IMAGE_PIXELS
+  ) {
+    return [rawWidth, rawHeight];
+  }
+  const dimFactor = Math.min(1, MAX_IMAGE_DIMENSION / rawWidth, MAX_IMAGE_DIMENSION / rawHeight);
+  const areaFactor = Math.min(1, Math.sqrt(MAX_IMAGE_PIXELS / (rawWidth * rawHeight)));
+  const factor = Math.min(dimFactor, areaFactor);
+  return [
+    Math.max(1, Math.min(MAX_IMAGE_DIMENSION, Math.floor(rawWidth * factor))),
+    Math.max(1, Math.min(MAX_IMAGE_DIMENSION, Math.floor(rawHeight * factor))),
+  ];
 }

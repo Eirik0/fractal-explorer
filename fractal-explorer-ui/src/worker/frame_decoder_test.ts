@@ -11,28 +11,28 @@ void describe("decodeFrame", () => {
 
     const decoded = decodeFrame(raw.buffer);
 
-    assert.equal(decoded.renderId_, 7);
-    assert.equal(decoded.width_, 2);
-    assert.equal(decoded.height_, 1);
-    assert.deepEqual([...decoded.cursors_], [1, 0]);
-    assert.deepEqual([...decoded.splits_], [1, 0, 1, 1]);
-    assert.deepEqual([...decoded.completed_], [0, 0, 1, 1]);
-    assert.deepEqual([...decoded.pixels_], [pixelA, pixelB]);
-    assert.notEqual(decoded.cursors_.buffer, raw.buffer);
-    assert.notEqual(decoded.splits_.buffer, raw.buffer);
-    assert.notEqual(decoded.completed_.buffer, raw.buffer);
-    assert.equal(decoded.pixels_.buffer, raw.buffer);
+    assert.equal(decoded.renderId, 7);
+    assert.equal(decoded.width, 2);
+    assert.equal(decoded.height, 1);
+    assert.deepEqual([...decoded.cursors], [1, 0]);
+    assert.deepEqual([...decoded.splits], [1, 0, 1, 1]);
+    assert.deepEqual([...decoded.completed], [0, 0, 1, 1]);
+    assert.deepEqual([...decoded.pixels], [pixelA, pixelB]);
+    assert.notEqual(decoded.cursors.buffer, raw.buffer);
+    assert.notEqual(decoded.splits.buffer, raw.buffer);
+    assert.notEqual(decoded.completed.buffer, raw.buffer);
+    assert.equal(decoded.pixels.buffer, raw.buffer);
   });
 
   void it("reuses EMPTY_WORDS for idle frames with zero cursors, splits, and completed regions", () => {
     const raw = new Uint32Array([12, 1, 1, 0, 0, 0, 0xff00_0000]);
     const decoded = decodeFrame(raw.buffer);
 
-    assert.equal(decoded.renderId_, 12);
-    assert.equal(decoded.cursors_, EMPTY_WORDS);
-    assert.equal(decoded.splits_, EMPTY_WORDS);
-    assert.equal(decoded.completed_, EMPTY_WORDS);
-    assert.deepEqual([...decoded.pixels_], [0xff00_0000]);
+    assert.equal(decoded.renderId, 12);
+    assert.equal(decoded.cursors, EMPTY_WORDS);
+    assert.equal(decoded.splits, EMPTY_WORDS);
+    assert.equal(decoded.completed, EMPTY_WORDS);
+    assert.deepEqual([...decoded.pixels], [0xff00_0000]);
   });
 
   void it("asserts wire-protocol frame layout invariants", () => {

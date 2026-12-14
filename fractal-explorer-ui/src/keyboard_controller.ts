@@ -2,20 +2,12 @@ import { CLIENT_RESET_VIEW } from "./protocol_api.ts";
 import { postClientMessage } from "./worker/worker_transport.ts";
 
 export interface ShortcutEventInfo {
-  readonly key_: string;
-  readonly hasModifier_: boolean;
-  readonly repeat_: boolean;
-  readonly targetTagName_: string | undefined;
-  readonly isContentEditable_?: boolean | undefined;
-  readonly isInsidePanel_?: boolean | undefined;
-}
-
-export function isResetViewShortcut(info: ShortcutEventInfo): boolean {
-  if (info.hasModifier_ || info.repeat_ || info.isContentEditable_) return false;
-  const tag = info.targetTagName_;
-  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return false;
-  if (info.key_ === "Home") return !info.isInsidePanel_ && tag !== "BUTTON";
-  return info.key_ === "r" || info.key_ === "R";
+  readonly key: string;
+  readonly hasModifier: boolean;
+  readonly repeat: boolean;
+  readonly targetTagName: string | undefined;
+  readonly isContentEditable?: boolean | undefined;
+  readonly isInsidePanel?: boolean | undefined;
 }
 
 export function initializeKeyboardController(worker: Worker): void {
@@ -24,15 +16,23 @@ export function initializeKeyboardController(worker: Worker): void {
     const isContentEditable = event.target instanceof HTMLElement && event.target.isContentEditable;
     const isInsidePanel = Boolean(target?.closest("#settings-pane"));
     const isShortcut = isResetViewShortcut({
-      key_: event.key,
-      hasModifier_: event.ctrlKey || event.metaKey || event.altKey,
-      repeat_: event.repeat,
-      targetTagName_: target?.tagName,
-      isContentEditable_: isContentEditable,
-      isInsidePanel_: isInsidePanel,
+      key: event.key,
+      hasModifier: event.ctrlKey || event.metaKey || event.altKey,
+      repeat: event.repeat,
+      targetTagName: target?.tagName,
+      isContentEditable,
+      isInsidePanel,
     });
     if (!isShortcut) return;
     event.preventDefault();
     postClientMessage(worker, { type: CLIENT_RESET_VIEW });
   });
+}
+
+export function isResetViewShortcut(info: ShortcutEventInfo): boolean {
+  if (info.hasModifier || info.repeat || info.isContentEditable) return false;
+  const tag = info.targetTagName;
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return false;
+  if (info.key === "Home") return !info.isInsidePanel && tag !== "BUTTON";
+  return info.key === "r" || info.key === "R";
 }

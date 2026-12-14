@@ -17,46 +17,46 @@ interface StrokeRecord {
 }
 
 class FakeContext2D {
+  public readonly clearCalls: [number, number, number, number][] = [];
+  public readonly fills: FillRecord[] = [];
+  public readonly strokes: StrokeRecord[] = [];
   public globalAlpha = 1;
   public fillStyle = "#000000";
   public strokeStyle = "#000000";
   public lineWidth = 1;
-  public readonly clearCalls: [number, number, number, number][] = [];
-  public readonly fills: FillRecord[] = [];
-  public readonly strokes: StrokeRecord[] = [];
-  private currentPathOps: string[] = [];
+  #currentPathOps: string[] = [];
 
   public clearRect(x: number, y: number, width: number, height: number): void {
     this.clearCalls.push([x, y, width, height]);
   }
 
   public beginPath(): void {
-    this.currentPathOps = [];
+    this.#currentPathOps = [];
   }
 
   public moveTo(x: number, y: number): void {
-    this.currentPathOps.push(`M(${x.toString()},${y.toString()})`);
+    this.#currentPathOps.push(`M(${x.toString()},${y.toString()})`);
   }
 
   public lineTo(x: number, y: number): void {
-    this.currentPathOps.push(`L(${x.toString()},${y.toString()})`);
+    this.#currentPathOps.push(`L(${x.toString()},${y.toString()})`);
   }
 
   public rect(x: number, y: number, width: number, height: number): void {
-    this.currentPathOps.push(
+    this.#currentPathOps.push(
       `R(${x.toString()},${y.toString()},${width.toString()},${height.toString()})`,
     );
   }
 
   public arc(x: number, y: number, radius: number): void {
-    this.currentPathOps.push(`A(${x.toString()},${y.toString()},${radius.toString()})`);
+    this.#currentPathOps.push(`A(${x.toString()},${y.toString()},${radius.toString()})`);
   }
 
   public fill(): void {
     this.fills.push({
       fillStyle: this.fillStyle,
       globalAlpha: this.globalAlpha,
-      ops: [...this.currentPathOps],
+      ops: [...this.#currentPathOps],
     });
   }
 
@@ -65,7 +65,7 @@ class FakeContext2D {
       strokeStyle: this.strokeStyle,
       lineWidth: this.lineWidth,
       globalAlpha: this.globalAlpha,
-      ops: [...this.currentPathOps],
+      ops: [...this.#currentPathOps],
     });
   }
 }
@@ -94,17 +94,17 @@ function createHarness(width = 200, height = 100, pixelRatio = 2): FakeOverlayHa
 void describe("OverlayRenderer", () => {
   void it("renders completions, split lines, and cursor rings in layered halo-before-core order with DPI scaling", () => {
     const { renderer, context } = createHarness(200, 100, 2);
-    renderer.updateTelemetry_(
+    renderer.updateTelemetry(
       {
-        renderId_: 1,
-        cursors_: new Uint32Array([10, 5]),
-        splits_: new Uint32Array([0, 0, 50, 25]),
-        completed_: new Uint32Array([0, 0, 50, 25, 99, 0, 1, 25]),
+        renderId: 1,
+        cursors: new Uint32Array([10, 5]),
+        splits: new Uint32Array([0, 0, 50, 25]),
+        completed: new Uint32Array([0, 0, 50, 25, 99, 0, 1, 25]),
       },
       1000,
     );
 
-    const keepAnimating = renderer.render_(1000, 100, 50);
+    const keepAnimating = renderer.render(1000, 100, 50);
     assert.equal(keepAnimating, true);
     assert.equal(context.clearCalls.length, 1);
     assert.equal(context.fills.length, 1);
@@ -158,17 +158,17 @@ void describe("OverlayRenderer", () => {
 
   void it("fades split and completion batches over 550ms and clears the overlay exactly once when empty", () => {
     const { renderer, context } = createHarness(100, 100, 1);
-    renderer.updateTelemetry_(
+    renderer.updateTelemetry(
       {
-        renderId_: 3,
-        cursors_: new Uint32Array(0),
-        splits_: new Uint32Array([0, 10, 100, 10]),
-        completed_: new Uint32Array([0, 0, 50, 50]),
+        renderId: 3,
+        cursors: new Uint32Array(0),
+        splits: new Uint32Array([0, 10, 100, 10]),
+        completed: new Uint32Array([0, 0, 50, 50]),
       },
       100,
     );
 
-    assert.equal(renderer.render_(375, 100, 100), true);
+    assert.equal(renderer.render(375, 100, 100), true);
     const midFillAlpha = context.fills.at(0)?.globalAlpha ?? 0;
     const midSplitAlpha = context.strokes.at(3)?.globalAlpha ?? 0;
     assert.ok(midFillAlpha > 0 && midFillAlpha < 0.22);
@@ -178,76 +178,76 @@ void describe("OverlayRenderer", () => {
     context.fills.length = 0;
     context.strokes.length = 0;
 
-    assert.equal(renderer.render_(650, 100, 100), false);
+    assert.equal(renderer.render(650, 100, 100), false);
     assert.equal(context.fills.length, 0);
     assert.equal(context.strokes.length, 0);
     assert.equal(context.clearCalls.length, 1);
 
-    assert.equal(renderer.render_(700, 100, 100), false);
+    assert.equal(renderer.render(700, 100, 100), false);
     assert.equal(context.clearCalls.length, 1);
   });
 
   void it("discards previous split and completion batches when renderId advances", () => {
     const { renderer, context } = createHarness(100, 100, 1);
-    renderer.updateTelemetry_(
+    renderer.updateTelemetry(
       {
-        renderId_: 1,
-        cursors_: new Uint32Array(0),
-        splits_: new Uint32Array([0, 0, 50, 50]),
-        completed_: new Uint32Array([0, 0, 50, 50]),
+        renderId: 1,
+        cursors: new Uint32Array(0),
+        splits: new Uint32Array([0, 0, 50, 50]),
+        completed: new Uint32Array([0, 0, 50, 50]),
       },
       100,
     );
-    renderer.updateTelemetry_(
+    renderer.updateTelemetry(
       {
-        renderId_: 2,
-        cursors_: new Uint32Array([4, 4]),
-        splits_: new Uint32Array(0),
-        completed_: new Uint32Array(0),
+        renderId: 2,
+        cursors: new Uint32Array([4, 4]),
+        splits: new Uint32Array(0),
+        completed: new Uint32Array(0),
       },
       120,
     );
 
-    assert.equal(renderer.render_(120, 100, 100), false);
+    assert.equal(renderer.render(120, 100, 100), false);
     assert.equal(context.fills.length, 0);
     assert.equal(context.strokes.length, 2);
   });
 
   void it("respects indicator toggles, resize dirty checks, and explicit clear", () => {
     const { renderer, context } = createHarness(100, 100, 1);
-    assert.equal(renderer.resize_(100, 100, 1), false);
-    assert.equal(renderer.resize_(100, 100, 2), true);
-    assert.equal(renderer.resize_(160, 90, 2), true);
+    assert.equal(renderer.resize(100, 100, 1), false);
+    assert.equal(renderer.resize(100, 100, 2), true);
+    assert.equal(renderer.resize(160, 90, 2), true);
 
-    renderer.updateTelemetry_(
+    renderer.updateTelemetry(
       {
-        renderId_: 5,
-        cursors_: new Uint32Array([1, 1]),
-        splits_: new Uint32Array([0, 0, 10, 10]),
-        completed_: new Uint32Array([0, 0, 20, 20]),
+        renderId: 5,
+        cursors: new Uint32Array([1, 1]),
+        splits: new Uint32Array([0, 0, 10, 10]),
+        completed: new Uint32Array([0, 0, 20, 20]),
       },
       50,
     );
-    assert.equal(renderer.render_(50, 80, 45), true);
+    assert.equal(renderer.render(50, 80, 45), true);
 
     context.fills.length = 0;
-    renderer.setIndicators_(true, false, true);
-    assert.equal(renderer.render_(55, 80, 45), true);
+    renderer.setIndicators(true, false, true);
+    assert.equal(renderer.render(55, 80, 45), true);
     assert.equal(context.fills.length, 1);
 
     context.clearCalls.length = 0;
-    renderer.setIndicators_(false, false, false);
-    assert.equal(renderer.render_(60, 80, 45), false);
+    renderer.setIndicators(false, false, false);
+    assert.equal(renderer.render(60, 80, 45), false);
     assert.equal(context.clearCalls.length, 1);
 
-    renderer.setIndicators_(true, true, true);
-    assert.equal(renderer.render_(65, 80, 45), true);
+    renderer.setIndicators(true, true, true);
+    assert.equal(renderer.render(65, 80, 45), true);
 
     context.clearCalls.length = 0;
-    renderer.clear_();
-    assert.equal(renderer.render_(70, 80, 45), false);
+    renderer.clear();
+    assert.equal(renderer.render(70, 80, 45), false);
     assert.equal(context.clearCalls.length, 1);
-    assert.equal(renderer.render_(80, 80, 45), false);
+    assert.equal(renderer.render(80, 80, 45), false);
     assert.equal(context.clearCalls.length, 1);
   });
 });

@@ -6,20 +6,6 @@ const DOM_DELTA_LINE = 1;
 const DOM_DELTA_PAGE = 2;
 const LINE_DELTA_PIXELS = 32;
 
-export function normalizeWheelDelta(deltaY: number, deltaMode: number, pageHeight: number): number {
-  switch (deltaMode) {
-    case DOM_DELTA_LINE: {
-      return deltaY * LINE_DELTA_PIXELS;
-    }
-    case DOM_DELTA_PAGE: {
-      return deltaY * pageHeight;
-    }
-    default: {
-      return deltaY;
-    }
-  }
-}
-
 export function initializeMouseController(
   worker: Worker,
   canvas: HTMLCanvasElement,
@@ -44,7 +30,7 @@ export function initializeMouseController(
 
   canvas.addEventListener("pointermove", (event: PointerEvent) => {
     if (event.pointerId !== activePointerId) return;
-    const scale = viewport.getScale_();
+    const scale = viewport.getScale();
     const dx = (event.clientX - pointerX) * scale;
     const dy = (event.clientY - pointerY) * scale;
     pointerX = event.clientX;
@@ -63,7 +49,7 @@ export function initializeMouseController(
       event.preventDefault();
       const delta = normalizeWheelDelta(event.deltaY, event.deltaMode, globalThis.innerHeight);
       if (delta === 0) return;
-      const scale = viewport.getScale_();
+      const scale = viewport.getScale();
       postClientMessage(worker, {
         type: CLIENT_ZOOM,
         x: event.clientX * scale,
@@ -73,4 +59,18 @@ export function initializeMouseController(
     },
     { passive: false },
   );
+}
+
+export function normalizeWheelDelta(deltaY: number, deltaMode: number, pageHeight: number): number {
+  switch (deltaMode) {
+    case DOM_DELTA_LINE: {
+      return deltaY * LINE_DELTA_PIXELS;
+    }
+    case DOM_DELTA_PAGE: {
+      return deltaY * pageHeight;
+    }
+    default: {
+      return deltaY;
+    }
+  }
 }

@@ -1,21 +1,8 @@
 import {
-  type ArrayPatternNode,
-  type AssignmentPatternNode,
   type AstNode,
-  type BinaryExpressionNode,
-  type ChainExpressionNode,
   type IdentifierNode,
-  type LiteralNode,
   type MemberExpressionNode,
   type MemberLikeNode,
-  type ObjectPatternNode,
-  type PrivateIdentifierNode,
-  type PropertyPatternNode,
-  type RestElementNode,
-  type TemplateLiteralNode,
-  type TypeAssertionExpressionNode,
-  type UnaryExpressionNode,
-  type VariableDeclarationNode,
   type VariableDeclaratorNode,
 } from "./ast_types.ts";
 
@@ -29,14 +16,11 @@ const SINGLE_LETTER_TYPE_PARAM_PATTERN = /^[A-Z]$/u;
 const T_PREFIXED_TYPE_PARAM_PATTERN = /^T[A-Z]/u;
 const UPPER_CASE_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/u;
 const PRIMITIVE_UNARY_OPERATORS = new Set(["-", "+", "!", "~"]);
+const PRIMITIVE_LITERAL_TYPES = new Set(["string", "number", "boolean", "bigint"]);
 
 export interface MemberKey {
   readonly keyNode: AstNode;
   readonly name: string;
-}
-
-function normalizeDimensionTokens(name: string): string {
-  return name.replace(DIMENSION_TOKEN_PATTERN, match => match.toLowerCase());
 }
 
 export function isStrictCamelCase(name: string): boolean {
@@ -46,16 +30,16 @@ export function isStrictCamelCase(name: string): boolean {
   );
 }
 
-export function isStrictPascalCase(name: string): boolean {
-  const normalized = normalizeDimensionTokens(name);
-  const candidate = AXIS_PASCAL_PREFIX_PATTERN.test(normalized) ? normalized.slice(1) : normalized;
-  return PASCAL_CASE_PATTERN.test(candidate) && !CONSECUTIVE_UPPERCASE_PATTERN.test(candidate);
-}
-
 export function isTypeParameterPascalCase(name: string): boolean {
   if (SINGLE_LETTER_TYPE_PARAM_PATTERN.test(name)) return true;
   const remainder = T_PREFIXED_TYPE_PARAM_PATTERN.test(name) ? name.slice(1) : name;
   return isStrictPascalCase(remainder);
+}
+
+export function isStrictPascalCase(name: string): boolean {
+  const normalized = normalizeDimensionTokens(name);
+  const candidate = AXIS_PASCAL_PREFIX_PATTERN.test(normalized) ? normalized.slice(1) : normalized;
+  return PASCAL_CASE_PATTERN.test(candidate) && !CONSECUTIVE_UPPERCASE_PATTERN.test(candidate);
 }
 
 export function isUpperCase(name: string): boolean {
@@ -63,20 +47,75 @@ export function isUpperCase(name: string): boolean {
 }
 
 export function unwrapChain(node: AstNode): AstNode {
-  return node.type === "ChainExpression" ? (node as ChainExpressionNode).expression : node;
+  return node.type === "ChainExpression" ? node.expression : node;
+}
+
+export function getMemberKey(member: MemberLikeNode): MemberKey | undefined {
+  if (member.computed === true) {
+    return extractStaticStringKey(member.key);
+  }
+  if (member.key.type === "Identifier" || member.key.type === "PrivateIdentifier") {
+    return { keyNode: member.key, name: member.key.name };
+  }
+  return extractStaticStringKey(member.key);
 }
 
 export function getStaticString(node: AstNode | undefined): string | undefined {
   if (!node) return undefined;
   if (node.type === "Literal") {
-    const literal = node as LiteralNode;
-    return typeof literal.value === "string" ? literal.value : undefined;
+    return typeof node.value === "string" ? node.value : undefined;
   }
   if (node.type === "TemplateLiteral") {
-    const template = node as TemplateLiteralNode;
-    return template.expressions.length === 0 ? template.quasis[0]?.value.cooked : undefined;
+    return node.expressions.length === 0 ? node.quasis[0]?.value.cooked : undefined;
   }
   return undefined;
+}
+
+export function collectPatternIdentifiers(
+  pattern: AstNode | undefined,
+  result: IdentifierNode[] = [],
+): IdentifierNode[] {
+  if (!pattern) return result;
+  if (pattern.type === "Identifier") {
+    result.push(pattern);
+    return result;
+  }
+  if (pattern.type === "AssignmentPattern") {
+    return collectPatternIdentifiers(pattern.left, result);
+  }
+  if (pattern.type === "RestElement") {
+    return collectPatternIdentifiers(pattern.argument, result);
+  }
+  collectCompositePatternIdentifiers(pattern, result);
+  return result;
+}
+
+export function isPrimitiveLiteralInitializer(init: AstNode | undefined): boolean {
+  if (!init) return false;
+  if (init.type === "Literal") {
+    return PRIMITIVE_LITERAL_TYPES.has(typeof init.value);
+  }
+  if (init.type === "TemplateLiteral") {
+    return init.expressions.length === 0;
+  }
+  if (init.type === "MemberExpression") {
+    return isMathConstantMember(init);
+  }
+  return isCompositePrimitiveInitializer(init);
+}
+
+export function isTopLevelConst(declaratorNode: VariableDeclaratorNode): boolean {
+  const declaration = declaratorNode.parent;
+  if (declaration?.type !== "VariableDeclaration" || declaration.kind !== "const") {
+    return false;
+  }
+  const container = declaration.parent;
+  if (container?.type === "Program") return true;
+  return container?.type === "ExportNamedDeclaration" && container.parent?.type === "Program";
+}
+
+function normalizeDimensionTokens(name: string): string {
+  return name.replace(DIMENSION_TOKEN_PATTERN, match => match.toLowerCase());
 }
 
 function extractStaticStringKey(keyNode: AstNode): MemberKey | undefined {
@@ -87,124 +126,52 @@ function extractStaticStringKey(keyNode: AstNode): MemberKey | undefined {
   return undefined;
 }
 
-export function getMemberKey(node: AstNode): MemberKey | undefined {
-  const member = node as MemberLikeNode;
-  if (!member.key) return undefined;
-  if (member.computed) {
-    return extractStaticStringKey(member.key);
+function collectCompositePatternIdentifiers(pattern: AstNode, result: IdentifierNode[]): void {
+  if (pattern.type === "ArrayPattern") {
+    for (const element of pattern.elements) {
+      if (element) collectPatternIdentifiers(element, result);
+    }
+    return;
   }
-
-  if (member.key.type === "Identifier") {
-    const identifier = member.key as IdentifierNode;
-    return { keyNode: identifier, name: identifier.name };
+  if (pattern.type === "ObjectPattern") {
+    collectObjectPatternProperties(pattern.properties, result);
   }
-  if (member.key.type === "PrivateIdentifier") {
-    const identifier = member.key as PrivateIdentifierNode;
-    return { keyNode: identifier, name: identifier.name };
-  }
-  return extractStaticStringKey(member.key);
 }
 
-export function collectPatternIdentifiers(
-  pattern: AstNode | undefined,
-  result: IdentifierNode[] = [],
-): IdentifierNode[] {
-  if (!pattern) return result;
-
-  switch (pattern.type) {
-    case "Identifier": {
-      result.push(pattern as IdentifierNode);
-      break;
-    }
-    case "AssignmentPattern": {
-      collectPatternIdentifiers((pattern as AssignmentPatternNode).left, result);
-      break;
-    }
-    case "ArrayPattern": {
-      for (const element of (pattern as ArrayPatternNode).elements) {
-        if (element) collectPatternIdentifiers(element, result);
-      }
-      break;
-    }
-    case "ObjectPattern": {
-      for (const property of (pattern as ObjectPatternNode).properties) {
-        if (property.type === "Property") {
-          collectPatternIdentifiers((property as PropertyPatternNode).value, result);
-        } else if (property.type === "RestElement") {
-          collectPatternIdentifiers((property as RestElementNode).argument, result);
-        }
-      }
-      break;
-    }
-    case "RestElement": {
-      collectPatternIdentifiers((pattern as RestElementNode).argument, result);
-      break;
+function collectObjectPatternProperties(
+  properties: readonly AstNode[],
+  result: IdentifierNode[],
+): void {
+  for (const property of properties) {
+    if (property.type === "Property") {
+      collectPatternIdentifiers(property.value, result);
+    } else if (property.type === "RestElement") {
+      collectPatternIdentifiers(property.argument, result);
     }
   }
+}
 
-  return result;
+function isCompositePrimitiveInitializer(init: AstNode): boolean {
+  if (init.type === "UnaryExpression") {
+    return (
+      PRIMITIVE_UNARY_OPERATORS.has(init.operator) && isPrimitiveLiteralInitializer(init.argument)
+    );
+  }
+  if (init.type === "BinaryExpression") {
+    return isPrimitiveLiteralInitializer(init.left) && isPrimitiveLiteralInitializer(init.right);
+  }
+  if (init.type === "TSAsExpression") {
+    return isPrimitiveLiteralInitializer(init.expression);
+  }
+  return false;
 }
 
 function isMathConstantMember(node: MemberExpressionNode): boolean {
   return (
     !node.computed
     && node.object.type === "Identifier"
-    && (node.object as IdentifierNode).name === "Math"
+    && node.object.name === "Math"
     && node.property.type === "Identifier"
-    && isUpperCase((node.property as IdentifierNode).name)
+    && isUpperCase(node.property.name)
   );
-}
-
-export function isPrimitiveLiteralInitializer(init: AstNode | undefined): boolean {
-  if (!init) return false;
-
-  switch (init.type) {
-    case "Literal": {
-      const valueType = typeof (init as LiteralNode).value;
-      return (
-        valueType === "string"
-        || valueType === "number"
-        || valueType === "boolean"
-        || valueType === "bigint"
-      );
-    }
-    case "TemplateLiteral": {
-      return (init as TemplateLiteralNode).expressions.length === 0;
-    }
-    case "UnaryExpression": {
-      const unary = init as UnaryExpressionNode;
-      return (
-        PRIMITIVE_UNARY_OPERATORS.has(unary.operator)
-        && isPrimitiveLiteralInitializer(unary.argument)
-      );
-    }
-    case "BinaryExpression": {
-      const binary = init as BinaryExpressionNode;
-      return (
-        isPrimitiveLiteralInitializer(binary.left) && isPrimitiveLiteralInitializer(binary.right)
-      );
-    }
-    case "MemberExpression": {
-      return isMathConstantMember(init as MemberExpressionNode);
-    }
-    case "TSAsExpression": {
-      return isPrimitiveLiteralInitializer((init as TypeAssertionExpressionNode).expression);
-    }
-    default: {
-      return false;
-    }
-  }
-}
-
-export function isTopLevelConst(declaratorNode: VariableDeclaratorNode): boolean {
-  const declaration = declaratorNode.parent;
-  if (
-    declaration?.type !== "VariableDeclaration"
-    || (declaration as VariableDeclarationNode).kind !== "const"
-  ) {
-    return false;
-  }
-  const container = declaration.parent;
-  if (container?.type === "Program") return true;
-  return container?.type === "ExportNamedDeclaration" && container.parent?.type === "Program";
 }

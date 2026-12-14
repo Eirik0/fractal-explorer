@@ -7,47 +7,47 @@ void describe("isResetViewShortcut", () => {
   void it("matches unmodified R anywhere outside text inputs and Home outside settings controls", () => {
     assert.equal(
       isResetViewShortcut({
-        key_: "r",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: undefined,
+        key: "r",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: undefined,
       }),
       true,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "R",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: "BODY",
+        key: "R",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "BODY",
       }),
       true,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "r",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: "BUTTON",
-        isInsidePanel_: true,
+        key: "r",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "BUTTON",
+        isInsidePanel: true,
       }),
       true,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "Home",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: "BODY",
+        key: "Home",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "BODY",
       }),
       true,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "Escape",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: "BODY",
+        key: "Escape",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "BODY",
       }),
       false,
     );
@@ -56,84 +56,84 @@ void describe("isResetViewShortcut", () => {
   void it("ignores modified, repeated, editable, TEXTAREA, and in-panel Home key events", () => {
     assert.equal(
       isResetViewShortcut({
-        key_: "r",
-        hasModifier_: true,
-        repeat_: false,
-        targetTagName_: "BODY",
+        key: "r",
+        hasModifier: true,
+        repeat: false,
+        targetTagName: "BODY",
       }),
       false,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "Home",
-        hasModifier_: true,
-        repeat_: false,
-        targetTagName_: "BODY",
+        key: "Home",
+        hasModifier: true,
+        repeat: false,
+        targetTagName: "BODY",
       }),
       false,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "r",
-        hasModifier_: false,
-        repeat_: true,
-        targetTagName_: "BODY",
+        key: "r",
+        hasModifier: false,
+        repeat: true,
+        targetTagName: "BODY",
       }),
       false,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "r",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: "INPUT",
+        key: "r",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "INPUT",
       }),
       false,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "Home",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: "SELECT",
+        key: "Home",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "SELECT",
       }),
       false,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "r",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: "TEXTAREA",
+        key: "r",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "TEXTAREA",
       }),
       false,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "r",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: "DIV",
-        isContentEditable_: true,
+        key: "r",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "DIV",
+        isContentEditable: true,
       }),
       false,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "Home",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: "DIV",
-        isInsidePanel_: true,
+        key: "Home",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "DIV",
+        isInsidePanel: true,
       }),
       false,
     );
     assert.equal(
       isResetViewShortcut({
-        key_: "Home",
-        hasModifier_: false,
-        repeat_: false,
-        targetTagName_: "BUTTON",
+        key: "Home",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "BUTTON",
       }),
       false,
     );

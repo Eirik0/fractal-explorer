@@ -19,18 +19,6 @@ const CANONICAL_ORDER_MAP = new Map<string, number>(
   CANONICAL_ATTRIBUTES.map((attribute, index) => [attribute, index]),
 );
 
-function compareAttributes(left: string, right: string): number {
-  const leftRank = CANONICAL_ORDER_MAP.get(left);
-  const rightRank = CANONICAL_ORDER_MAP.get(right);
-
-  if (leftRank !== undefined && rightRank !== undefined) {
-    return leftRank - rightRank;
-  }
-  if (leftRank !== undefined) return -1;
-  if (rightRank !== undefined) return 1;
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 export class AttrSortedRule extends Rule {
   public override documentation(): RuleDocumentation {
     return {
@@ -59,4 +47,16 @@ export class AttrSortedRule extends Rule {
       }
     });
   }
+}
+
+function compareAttributes(left: string, right: string): number {
+  const leftRank = CANONICAL_ORDER_MAP.get(left);
+  const rightRank = CANONICAL_ORDER_MAP.get(right);
+
+  if (leftRank !== undefined && rightRank !== undefined) {
+    return leftRank - rightRank;
+  }
+  if (leftRank !== undefined) return -1;
+  if (rightRank !== undefined) return 1;
+  return left < right ? -1 : left > right ? 1 : 0;
 }
