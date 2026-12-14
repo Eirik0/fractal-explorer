@@ -34,7 +34,7 @@ portable_roots = [
   "repo_lint.toml",
   "tools/**",
 ]
-shell_entrypoints = ["tools/launcher/dev.py"]
+shell_entrypoints = []
 
 [[thresholds]]
 file = ".clippy.toml"

@@ -148,8 +148,10 @@ bitmasks and client frame-ack back-pressure.
     `Uint32Array(memory.buffer)` views after `memory.grow`, negotiate `WebAssembly.Memory`
     (`2 GiB -> 1 GiB -> 512 MiB -> 256 MiB`) paired with a **dynamic Wasm memory governor** (capping
     default backing-store pixels/DPR and dropping old buffers _before_ allocating replacements on
-    `Resize` so `256 MiB` iOS Safari never OOM-aborts), and publish serialized GitHub Pages releases
-    (handling initial zero-tag deployments).
+    `Resize` so `256 MiB` iOS Safari never OOM-aborts), wire `build-page-release` /
+    `build-page-dev`, `run-page-release *args` (`alias page := run-page-release`), and
+    `run-page-dev *args` (`alias page-dev := run-page-dev`) in `justfile`, and publish serialized
+    GitHub Pages releases (handling initial zero-tag deployments).
 - [ ] **Shared binary frame golden vector + `64x64` dirty-tile bitmask & frame-ack streaming
       (`fractal_server` <-> `src/server/`):**
   - Commit a shared deterministic binary frame fixture verified by `server/frame_encoder.rs` and
