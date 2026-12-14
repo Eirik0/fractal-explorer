@@ -32,6 +32,7 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
         export const ENABLED = true;
         const INITIAL_STOPS = [1, 2, 3];
         const sendResize = (): void => {};
+        const formatValue = ((x: number): string => String(x)) satisfies (x: number) => string;
       `,
     },
     {
@@ -121,6 +122,19 @@ testOxlintRule("project/identifier-case", identifierCaseRule, {
         { message: /Top-level primitive constant 'maskBits' must use UPPER_CASE/u },
         { message: /Top-level primitive constant 'fullTurn' must use UPPER_CASE/u },
         { message: /Top-level primitive constant 'tag' must use UPPER_CASE/u },
+      ],
+    },
+    {
+      name: "rejects UPPER_CASE top-level arrow and function-expression constants (including type-wrapped initializers)",
+      code: `
+        const SEND_RESIZE = (): void => {};
+        export const HANDLE_TICK = (function (): void {}) as () => void;
+        const PARSE_ITEM = ((value: string): string => value) satisfies (value: string) => string;
+      `,
+      errors: [
+        { message: /Top-level function constant 'SEND_RESIZE' must use strictCamelCase/u },
+        { message: /Top-level function constant 'HANDLE_TICK' must use strictCamelCase/u },
+        { message: /Top-level function constant 'PARSE_ITEM' must use strictCamelCase/u },
       ],
     },
     {

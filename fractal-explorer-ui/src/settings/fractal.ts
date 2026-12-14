@@ -70,16 +70,12 @@ export function mountFractalSettings(worker: Worker, initialFractal: FractalDesc
 }
 
 function buildFractalDescriptor(fractal: FractalKind, cx: number, cy: number): FractalDescriptor {
-  let descriptor: FractalDescriptor;
   switch (fractal) {
     case FRACTAL_MANDELBROT: {
-      descriptor = { fractal: FRACTAL_MANDELBROT };
-      break;
+      return { fractal: FRACTAL_MANDELBROT };
     }
     case FRACTAL_JULIA: {
-      descriptor = { fractal: FRACTAL_JULIA, cx, cy };
-      break;
+      return { fractal: FRACTAL_JULIA, cx, cy };
     }
   }
-  return descriptor;
 }
