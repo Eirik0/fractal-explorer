@@ -6,6 +6,7 @@ use fractal_core::{CartesianSpace, Rgb, SafeImage, TaskControl};
 
 use super::*;
 use crate::render::config::RenderConfig;
+use crate::render::pass::PASSES;
 use crate::render::task::context::YieldBudget;
 
 fn mariani_silver_complete(size: Size<u32>, bounds: Rect<f64>, config: &RenderConfig) -> Vec<u32> {
@@ -27,7 +28,7 @@ fn mariani_silver_fills_trapped_cardioid_interior_and_subdivides_escaping_bounda
   let space = CartesianSpace::new(size, cardioid_bounds);
   let mut config = RenderConfig::new(NonZeroU32::MIN);
   config.max_iterations = 64;
-  config.passes = PassMask::new(1 << 5);
+  config.passes = PassMask::try_new(1 << 5).unwrap();
 
   let image = Arc::new(SafeImage::new(size));
   let view = image.as_view();
@@ -62,7 +63,7 @@ fn mariani_silver_fills_trapped_cardioid_interior_and_subdivides_escaping_bounda
     assert!(state.pending_cells() > 0);
   }
 
-  config.passes = PassMask::new((1 << 3) | (1 << 5));
+  config.passes = PassMask::try_new((1 << 3) | (1 << 5)).unwrap();
   let completed = mariani_silver_complete(mixed_size, mixed_bounds, &config);
   assert!(completed.contains(&Rgb::BLACK.to_u32()));
   assert!(completed.iter().any(|&px| px != 0 && px != Rgb::BLACK.to_u32()));
@@ -75,7 +76,7 @@ fn mariani_silver_handles_cancel_split_and_yield_resumption() {
   let space = CartesianSpace::new(size, bounds);
   let mut config = RenderConfig::new(NonZeroU32::MIN);
   config.max_iterations = 48;
-  config.passes = PassMask::new(1 << 5);
+  config.passes = PassMask::try_new(1 << 5).unwrap();
   let expected = mariani_silver_complete(size, bounds, &config);
 
   // Cancel aborts cleanly.
@@ -88,11 +89,22 @@ fn mariani_silver_handles_cancel_split_and_yield_resumption() {
     StepOutcome::Cancelled
   ));
 
-  // Split after seeding preserves the popped rectangle and completes both halves bit-exactly.
+  // Split after yielding mid-pass preserves remaining rectangles and completes both halves
+  // bit-exactly.
   let split_img = Arc::new(SafeImage::new(size));
-  let seed_ctrl = TaskControl::new(u64::MAX, true);
-  let seed_ctx = TaskContext::new(&config, space, &seed_ctrl, None);
-  let seeded = MarianiSilverWork::new_seeded_for_test(split_img.as_view(), 5, &seed_ctx, 2);
+  let seed_ticks = Cell::new(0_u64);
+  let seed_clock = || {
+    let next = seed_ticks.get() + 1;
+    seed_ticks.set(next);
+    next
+  };
+  let seed_work = MarianiSilverWork::new(split_img.as_view(), 5);
+  let seed_ctrl = TaskControl::new(seed_work.count_remaining_samples(config.passes), false);
+  let seed_ctx =
+    TaskContext::new(&config, space, &seed_ctrl, Some(YieldBudget::new(1, &seed_clock)));
+  let StepOutcome::Yield { work: seeded } = seed_work.run(&seed_ctx) else {
+    panic!("expected cooperative yield while seeding split state");
+  };
 
   let split_ctrl = TaskControl::new(seeded.count_remaining_samples(config.passes), true);
   split_ctrl.request_split();

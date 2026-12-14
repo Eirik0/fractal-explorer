@@ -48,20 +48,6 @@ impl ViewportState {
     mutate(&mut self.cartesian_space);
     self.cartesian_space != before
   }
-
-  #[cfg(test)]
-  pub(super) fn new_with_image(size: Size<u32>) -> Self {
-    Self {
-      size,
-      image: Some(Arc::new(SafeImage::new(size))),
-      cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS),
-    }
-  }
-
-  #[cfg(test)]
-  pub(super) const fn image(&self) -> Option<&Arc<SafeImage>> {
-    self.image.as_ref()
-  }
 }
 
 pub(super) fn partition_viewport(

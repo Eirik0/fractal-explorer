@@ -56,21 +56,26 @@ pub(crate) fn open_browser(url: &str) -> bool {
       .stdout(Stdio::null())
       .stderr(Stdio::null())
       .spawn();
-    if let Ok(mut child) = spawned {
-      #[cfg(unix)]
-      {
-        // Reap short-lived desktop launchers without blocking server startup if a launcher stays
-        // resident.
-        std::thread::spawn(move || {
-          drop(child.wait());
-        });
-      }
-      #[cfg(not(unix))]
-      let _unused = &mut child;
+    if let Ok(child) = spawned {
+      reap_spawned_child(child);
       return true;
     }
   }
   false
+}
+
+#[cfg(unix)]
+fn reap_spawned_child(mut child: std::process::Child) {
+  // Reap short-lived desktop launchers without blocking server startup if a launcher stays
+  // resident.
+  std::thread::spawn(move || {
+    drop(child.wait());
+  });
+}
+
+#[cfg(not(unix))]
+fn reap_spawned_child(child: std::process::Child) {
+  drop(child);
 }
 
 fn current_platform_commands(url: &str) -> Vec<BrowserCommand> {

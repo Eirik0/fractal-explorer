@@ -12,7 +12,9 @@ fn test_coordinator(max_threads: u32, thread_count: u32) -> RenderCoordinator {
   let mut config = RenderConfig::new(nz(max_threads));
   config.set_thread_count(nz(thread_count));
   let mut coordinator = RenderCoordinator::new(config);
-  coordinator.viewport = Some(ViewportState::new_with_image(Size::new(16, 16)));
+  let mut viewport = ViewportState::new_space_only(Size::new(16, 16));
+  drop(viewport.ensure_image());
+  coordinator.viewport = Some(viewport);
   coordinator
 }
 
@@ -234,8 +236,9 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
   let mut coordinator = test_coordinator(4, 4);
   coordinator.config.max_iterations = 16;
   let size = Size::new(10, 10);
-  coordinator.viewport = Some(ViewportState::new_with_image(size));
-  let image = Arc::clone(coordinator.viewport.as_ref().and_then(ViewportState::image).unwrap());
+  let mut viewport = ViewportState::new_space_only(size);
+  let image = viewport.ensure_image();
+  coordinator.viewport = Some(viewport);
   let mut frame_state = FrameState::new();
 
   let worker_id = coordinator.available_workers.pop().unwrap();

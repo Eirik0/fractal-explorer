@@ -69,7 +69,7 @@ impl Renderer {
         Message::Pause => self.handle_pause(),
         Message::Shutdown => {
           self.coordinator.cancel_active_workers();
-          drop(self.wait_for_workers());
+          self.wait_for_workers();
           ControlFlow::Break(())
         }
       };

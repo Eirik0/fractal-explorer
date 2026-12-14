@@ -9,7 +9,7 @@ fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
   let initial_size = Size::new(32, 24);
   let mut viewport = ViewportState::new_space_only(initial_size);
   assert_eq!(viewport.allocated_image_size(), None);
-  assert!(viewport.image().is_none());
+  assert!(viewport.image.is_none());
 
   let first_image = viewport.ensure_image();
   assert_eq!(first_image.size(), initial_size);
@@ -20,7 +20,7 @@ fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
 
   // Same-dimension resize leaves the allocated SafeImage untouched.
   viewport.set_space_size(initial_size);
-  assert!(Arc::ptr_eq(&first_image, viewport.image().unwrap()));
+  assert!(Arc::ptr_eq(&first_image, viewport.image.as_ref().unwrap()));
 
   // Changing dimensions drops the stale image while preserving the complex viewport center.
   let resized = Size::new(64, 48);

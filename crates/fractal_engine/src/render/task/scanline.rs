@@ -12,6 +12,10 @@ pub(super) struct ScanlineWork {
 }
 
 impl ScanlineWork {
+  pub(super) const fn new(image: SafeImageView, start: Point<u32>, pass_index: usize) -> Self {
+    Self { image, start, pass_index }
+  }
+
   pub(super) const fn image(&self) -> &SafeImageView {
     &self.image
   }
@@ -47,10 +51,6 @@ impl ScanlineWork {
     }
 
     StepOutcome::Complete
-  }
-
-  pub(super) const fn new(image: SafeImageView, start: Point<u32>, pass_index: usize) -> Self {
-    Self { image, start, pass_index }
   }
 
   fn run_pass(

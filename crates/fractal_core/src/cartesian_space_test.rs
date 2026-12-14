@@ -9,8 +9,10 @@ fn size_area_does_not_overflow_u32() {
 #[test]
 #[should_panic(expected = "image dimensions must be non-zero")]
 fn zero_image_size_panics_at_construction() {
-  let _unused =
-    CartesianSpace::new(Size::new(0, 600), Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+  std::hint::black_box(CartesianSpace::new(
+    Size::new(0, 600),
+    Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)),
+  ));
 }
 
 #[test]

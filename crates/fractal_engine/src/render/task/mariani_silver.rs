@@ -1,7 +1,5 @@
 use fractal_core::{Interrupt, Point, Rect, SafeImageView, Size};
 
-#[cfg(test)]
-use super::super::pass::PASSES;
 use super::super::pass::PassMask;
 use super::bit_grid::{CellState, PackedCellGrid};
 use super::context::{StepOutcome, TaskContext};
@@ -256,25 +254,6 @@ impl MarianiSilverWork {
         state: second_state,
       }),
     )
-  }
-
-  #[cfg(test)]
-  pub(super) fn new_seeded_for_test(
-    image: SafeImageView,
-    pass_index: usize,
-    ctx: &TaskContext<'_>,
-    steps: usize,
-  ) -> Self {
-    let size = image.bounds().size;
-    let pass = PASSES[pass_index];
-    let mut state = MarianiSilverState::new(pass.grid_size(size));
-    let sampler = PassSampler::new(ctx, &image, pass);
-    for _ in 0..steps {
-      let rect = state.rectangles.pop().expect("non-empty rectangles");
-      state.process_rect(&sampler, rect).expect("no interrupt");
-    }
-    drop(sampler);
-    Self { image, pass_index, state: Some(Box::new(state)) }
   }
 }
 

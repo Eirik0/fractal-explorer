@@ -44,7 +44,7 @@ fn client_command_updates_client_size_and_session_handoff_preserves_new_client()
       passes: PassMask::DEFAULT,
     },
   ));
-  assert_eq!(app_state.expected_size_for_test(), Some(Size::new(4, 4)));
+  assert_eq!(app_state.session.lock().unwrap().expected_size, Some(Size::new(4, 4)));
 
   // Stale client commands, frame polls, and ConnectionGuard drop must not disturb the active
   // session.

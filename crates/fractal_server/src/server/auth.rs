@@ -231,12 +231,6 @@ impl ServerAuth {
     self.dev_token = Some(dev_token);
     self
   }
-
-  #[cfg(test)]
-  #[must_use]
-  pub(crate) fn session_cookie_header(&self) -> String {
-    format!("{}={}", self.cookie_name, self.session_token)
-  }
 }
 
 pub(super) fn is_valid_token(value: &str) -> bool {

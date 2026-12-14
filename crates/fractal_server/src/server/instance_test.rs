@@ -42,7 +42,7 @@ async fn bind_preferred_falls_back_to_ephemeral_when_port_is_busy() {
   assert_ne!(fallback_port, 0);
 
   // Explicit --port must not silently fall back when occupied.
-  assert!(bind_loopback_listener(Some(busy_port)).await.is_err());
+  bind_loopback_listener(Some(busy_port)).await.unwrap_err();
 }
 
 #[tokio::test]

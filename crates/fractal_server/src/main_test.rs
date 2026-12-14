@@ -1,6 +1,5 @@
 use std::net::SocketAddr;
 
-use fractal_core::Size;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -41,8 +40,18 @@ async fn send_http_request(addr: SocketAddr, request: &str) -> (TcpStream, Strin
   (stream, header_str)
 }
 
+fn mint_session_cookie(addr: SocketAddr, auth: &ServerAuth) -> String {
+  let launch_url = auth.mint_launch_url();
+  let uri: Uri = launch_url.strip_prefix(&format!("http://{addr}")).unwrap().parse().unwrap();
+  let mut headers = HeaderMap::new();
+  headers.insert(header::HOST, HeaderValue::from_str(&addr.to_string()).unwrap());
+  let response = auth.handle_launch(&headers, &uri);
+  let set_cookie = response.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap();
+  set_cookie.split(';').next().unwrap().to_owned()
+}
+
 async fn connect_ws(addr: SocketAddr, auth: &ServerAuth) -> TcpStream {
-  let cookie = auth.session_cookie_header();
+  let cookie = mint_session_cookie(addr, auth);
   let request = format!(
     "GET /ws/stream_fractal HTTP/1.1\r\n\
      Host: {addr}\r\n\
@@ -126,13 +135,14 @@ async fn ws_ignores_out_of_range_messages_without_panicking() {
 
   let valid_resize = encode_masked_client_frame(true, 1, br#"{"type":"0","width":4,"height":4}"#);
   stream.write_all(&valid_resize).await.unwrap();
-  let (frame_opcode, _) =
+  let (frame_opcode, frame_payload) =
     tokio::time::timeout(Duration::from_secs(3), read_server_ws_frame(&mut stream))
       .await
       .unwrap()
       .unwrap();
   assert_eq!(frame_opcode, 2);
-  assert_eq!(app_state.expected_size_for_test(), Some(Size::new(4, 4)));
+  assert_eq!(u32::from_le_bytes(frame_payload[4..8].try_into().unwrap()), 4);
+  assert_eq!(u32::from_le_bytes(frame_payload[8..12].try_into().unwrap()), 4);
 
   server_task.abort();
 }
@@ -191,10 +201,15 @@ async fn http_launch_and_ws_upgrade_auth_end_to_end() {
     send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
   assert!(launch_resp.starts_with("HTTP/1.1 303"));
   assert!(launch_resp.contains("location: /"));
-  let cookie = app_state.auth().session_cookie_header();
+  let set_cookie_line = launch_resp
+    .lines()
+    .find_map(|line| line.strip_prefix("set-cookie: "))
+    .expect("missing set-cookie header on /launch");
   assert!(
-    launch_resp.contains(&format!("set-cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/"))
+    set_cookie_line.ends_with("; HttpOnly; SameSite=Strict; Path=/"),
+    "unexpected set-cookie flags: {set_cookie_line}"
   );
+  let cookie = set_cookie_line.split(';').next().unwrap().to_owned();
 
   let (_, replay_resp) =
     send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
@@ -248,7 +263,7 @@ async fn http_launch_and_ws_upgrade_auth_end_to_end() {
 #[tokio::test]
 async fn http_responses_include_strict_security_headers() {
   let (addr, app_state, server_task) = spawn_test_server(2).await;
-  let cookie = app_state.auth().session_cookie_header();
+  let cookie = mint_session_cookie(addr, app_state.auth());
   let launch_path =
     app_state.auth().mint_launch_url().strip_prefix(&format!("http://{addr}")).unwrap().to_owned();
 
@@ -364,7 +379,7 @@ async fn health_endpoint_returns_service_unavailable_once_idle_shutdown_commits(
   assert!(resp.starts_with("HTTP/1.1 503"), "expected 503 during idle shutdown, got: {resp}");
   assert!(resp.contains("cache-control: no-store\r\n"));
 
-  let cookie = app_state.auth().session_cookie_header();
+  let cookie = mint_session_cookie(addr, app_state.auth());
   let (_, static_resp) = send_http_request(
     addr,
     &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"),

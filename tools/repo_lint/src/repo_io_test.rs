@@ -51,7 +51,7 @@ fn discovers_non_git_workspace_files_crate_names_and_git_binary() {
     ]
   );
   assert_eq!(discover_workspace_crate_names(&temp), BTreeSet::from(["app_core".to_owned()]));
-  assert!(read_utf8(&temp.join("missing.rs")).is_err());
+  read_utf8(&temp.join("missing.rs")).unwrap_err();
   assert!(resolve_git_binary().expect("git binary").is_absolute());
 
   drop(fs::remove_dir_all(&temp));

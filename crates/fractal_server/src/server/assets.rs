@@ -1,3 +1,11 @@
+#![cfg_attr(
+  feature = "embed-assets",
+  expect(
+    clippy::same_name_method,
+    reason = "RustEmbed derive emits inherent get/iter alongside trait RustEmbed::get/iter"
+  )
+)]
+
 #[cfg(any(feature = "embed-assets", test))]
 use std::ffi::OsStr;
 #[cfg(any(feature = "embed-assets", test))]

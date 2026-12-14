@@ -172,7 +172,7 @@ fn split_horizontal_final_pass_two_pixels_remaining() {
 
 #[test]
 fn split_coarse_final_pass_and_sparse_pass_mask() {
-  let coarse_only = PassMask::new(1 << 3);
+  let coarse_only = PassMask::try_new(1 << 3).unwrap();
   let image = Arc::new(SafeImage::new(Size::new(20, 4)));
   let work = ScanlineWork::new(image.as_view(), Point::new(12, 0), 3);
   let samples_remaining = work.count_remaining_samples(coarse_only);
@@ -186,7 +186,7 @@ fn split_coarse_final_pass_and_sparse_pass_mask() {
     left.count_remaining_samples(coarse_only) + right.count_remaining_samples(coarse_only)
   );
 
-  let sparse = PassMask::new((1 << 5) | (1 << 11));
+  let sparse = PassMask::try_new((1 << 5) | (1 << 11)).unwrap();
   let sparse_image = Arc::new(SafeImage::new(Size::new(10, 20)));
   let (top, bottom) = ScanlineWork::new(sparse_image.as_view(), Point::new(0, 10), 5).split(sparse);
   let bottom = bottom.unwrap();

@@ -9,7 +9,7 @@ use oxc_ast::ast::{Declaration, ModuleDeclaration};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use syn::visit::Visit;
-use syn::{Attribute, Item, Visibility};
+use syn::{Attribute, ImplItem, Item, Visibility};
 
 use crate::config::{
   LintError,
@@ -19,7 +19,7 @@ use crate::config::{
   normalize_rel_path,
   parse_baseline_waiver_set,
 };
-use crate::hygiene::is_test_like_path;
+use crate::hygiene::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 use crate::repo_io::{discover_repo_files, read_utf8, run_git_stdout};
 use crate::topology::collect_static_import_pairs;
 
@@ -39,6 +39,7 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<Stri
   let top_stems = compute_top_directory_stems(&files, cfg);
   let surface = compute_surface_ratios(repo_root, &files)?;
   let rust_expects = count_rust_expect_attrs(repo_root, &files)?;
+  let rust_cfg_test_prod_fns = count_rust_cfg_test_prod_fns(repo_root, &files)?;
   let baseline_total = read_baseline_count(repo_root, &cfg.general.baseline_path)?;
   let bundle_dir = cfg.project.ui_bundle_dir.as_deref();
   let bundle_lines = collect_ui_bundle_sizes(repo_root, bundle_dir);
@@ -76,6 +77,7 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<Stri
 
   lines.push("\n[4] Active Suppression & Waiver Inventory:".to_owned());
   lines.push(format!("  Rust #[expect(...)]:         {rust_expects}"));
+  lines.push(format!("  Rust #[cfg(test)] prod fns:  {rust_cfg_test_prod_fns}"));
   lines.push(format!(
     "  allowed_suppression_paths:   {}",
     cfg.topology.allowed_suppression_paths.len()
@@ -225,6 +227,9 @@ fn compute_surface_ratios(repo_root: &Path, files: &[String]) -> Result<SurfaceT
 
 fn count_rust_surface(items: &[Item], totals: &mut SurfaceTotals) {
   for item in items {
+    if item_is_cfg_test(item) {
+      continue;
+    }
     let vis = match item {
       Item::Fn(i) => Some(&i.vis),
       Item::Struct(i) => Some(&i.vis),
@@ -298,6 +303,42 @@ impl<'ast> Visit<'ast> for ExpectCounter {
     }
     syn::visit::visit_attribute(self, attr);
   }
+}
+
+fn count_rust_cfg_test_prod_fns(repo_root: &Path, files: &[String]) -> Result<usize, LintError> {
+  let mut count = 0usize;
+  for rel in files {
+    if !is_test_like_path(rel) && has_ext(rel, "rs") {
+      let src = read_utf8(&repo_root.join(rel))?;
+      if let Ok(parsed) = syn::parse_file(&src) {
+        count += count_cfg_test_fns_in_items(&parsed.items);
+      }
+    }
+  }
+  Ok(count)
+}
+
+fn count_cfg_test_fns_in_items(items: &[Item]) -> usize {
+  let mut count = 0usize;
+  for item in items {
+    match item {
+      Item::Fn(item_fn) if has_cfg_test_attrs(&item_fn.attrs) => {
+        count += 1;
+      }
+      Item::Impl(item_impl) => {
+        let impl_is_test = has_cfg_test_attrs(&item_impl.attrs);
+        for impl_item in &item_impl.items {
+          if let ImplItem::Fn(method) = impl_item
+            && (impl_is_test || has_cfg_test_attrs(&method.attrs))
+          {
+            count += 1;
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  count
 }
 
 fn read_baseline_count(repo_root: &Path, baseline_rel: &str) -> Result<usize, LintError> {

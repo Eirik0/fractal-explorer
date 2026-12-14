@@ -150,11 +150,6 @@ impl AppState {
   }
 
   #[cfg(test)]
-  pub(crate) fn expected_size_for_test(&self) -> Option<Size<u32>> {
-    self.session.lock().expect("lock active session").expected_size
-  }
-
-  #[cfg(test)]
   pub(crate) fn force_idle_shutdown_for_test(&self) {
     let idle_mutex = self.idle.as_ref().expect("idle tracker enabled");
     let mut tracker = idle_mutex.lock().expect("lock idle tracker");

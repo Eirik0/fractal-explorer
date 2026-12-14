@@ -76,12 +76,6 @@ impl PassMask {
     assert!(current < NUM_PASSES, "pass index out of bounds");
     PassIter { remaining: self.bits & !((1_u16 << (current + 1)) - 1) }
   }
-
-  #[cfg(test)]
-  #[must_use]
-  pub(super) const fn new(bits: u16) -> Self {
-    Self::try_new(bits).expect("pass mask must select at least one valid pass")
-  }
 }
 
 #[derive(Clone, Debug)]

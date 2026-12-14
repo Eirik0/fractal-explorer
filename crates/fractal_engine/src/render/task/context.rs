@@ -89,6 +89,7 @@ impl SampleCounter {
 }
 
 #[derive(Debug)]
+#[must_use]
 pub(super) struct TaskContext<'a> {
   config: &'a RenderConfig,
   cartesian_space: CartesianSpace,

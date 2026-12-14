@@ -2,8 +2,6 @@ use std::collections::VecDeque;
 
 use fractal_core::{Interrupt, Point, Rect, SafeImageView, Size};
 
-#[cfg(test)]
-use super::super::pass::PASSES;
 use super::super::pass::PassMask;
 use super::bit_grid::{CellState, PackedCellGrid};
 use super::context::{StepOutcome, TaskContext};
@@ -313,28 +311,6 @@ impl FloodFillWork {
         state: second_state,
       }),
     )
-  }
-
-  #[cfg(test)]
-  pub(super) fn new_seeded_for_test(
-    image: SafeImageView,
-    order: FloodFillOrder,
-    pass_index: usize,
-    ctx: &TaskContext<'_>,
-    steps: usize,
-  ) -> Self {
-    let size = image.bounds().size;
-    let pass = PASSES[pass_index];
-    let mut state = FloodFillState::new(pass.grid_size(size), order);
-    let sampler = PassSampler::new(ctx, &image, pass);
-    for _ in 0..steps {
-      let idx = state.pop_next().expect("non-empty frontier");
-      let cell = state.coords(idx);
-      let escaped = sampler.evaluate_grid_cell(cell).expect("no interrupt");
-      state.mark_evaluated(idx, cell, escaped);
-    }
-    drop(sampler);
-    Self { image, order, pass_index, state: Some(Box::new(state)) }
   }
 }
 

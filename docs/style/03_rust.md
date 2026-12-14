@@ -18,15 +18,19 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
     unambiguous and sorted deterministically by `rustfmt`.
   - Sort `#[derive(...)]` trait lists alphabetically
     (`#[derive(Clone, Copy, Debug, Eq, PartialEq)]`).
-- **3-Tier Public-First & Same-Receiver Call-DAG Stepdown:**
-  - Order free functions, inherent `impl` methods, and `macro_rules!` kernel templates in 3
-    descending visibility tiers: `pub` > `pub(crate)`/`pub(super)` > private (exempting
-    `#[cfg(test)]` helper methods at the bottom of `impl` blocks and the tail
-    `#[cfg(test)] #[path = "<stem>_test.rs"] mod tests;` mount).
-  - Within each tier of a module or inherent `impl` block, place callers above their same-tier,
-    same-receiver helpers (`self.*`, `Self::*`), condensing mutual recursion via Tarjan SCCs.
-    Lower-tier helpers calling higher-tier `pub` constructors (`Self::new`) never conflict with
-    Public-First.
+- **3-Tier Public-First, Constructor-First `impl` Ordering, & Same-Receiver Call-DAG Stepdown:**
+  - Order free functions and inherent `impl` methods in 3 descending visibility tiers: `pub` >
+    `pub(crate)`/`pub(super)` > private (exempting `#[cfg(test)]` host seams at the bottom of `impl`
+    blocks and the tail `#[cfg(test)] #[path = "<stem>_test.rs"] mod tests;` mount). Pure non-host
+    `S1` Functional-Core library crates forbid `#[cfg(test)]` hooks in production `.rs` files
+    (`rust-no-library-test-hooks`).
+  - Within each visibility tier of an inherent `impl` block, place `self`-less constructors whose
+    return type mentions `Self` (`-> Self`, `Option<Self>`, `Result<Self, E>`, `(Self, ...)`) above
+    `self` methods (`rust-constructor-first`).
+  - Within each `(visibility, constructor/method)` sub-tier, place callers above their
+    same-sub-tier, same-receiver helpers (`self.*`, `Self::*`), condensing mutual recursion via
+    Tarjan SCCs. Methods calling upward into same-tier `Self::new` constructors or lower-tier
+    helpers calling higher-tier `pub` constructors never conflict with Stepdown.
 - **Drop-Safe Lifecycle Field Ordering:** Order `struct` fields as
   `Config -> Handles -> Mutable State -> Caches`, strictly preserving explicit-`Drop` guards
   (`InstanceLockGuard`, `ThreadWorker`, `RenderHandle`), implicit RFC-1857 drop-order dependencies
@@ -59,19 +63,20 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
     alongside `dbg!`, `todo!`, and `unimplemented!`; assert internal preconditions with split
     single-condition `assert!` or `.expect("lowercase invariant reason")`.
 - **Targeted `#[must_use]` & Explicit Discards:**
-  - Mark pure getters, constructors, and RAII guards (`InstanceLockGuard`, `DirtyTileBatch`,
-    `ConnectionGuard`) `#[must_use]`, backed by `clippy::must_use_candidate`,
-    `clippy::let_underscore_must_use`, and `let_underscore_drop` (avoiding noisy `let _ =` discards
-    on void-like builders or atomic stores).
+  - Mark pure getters, constructors, and every production `Drop` type (`InstanceLockGuard`,
+    `DirtyTileBatch`, `TaskContext`, `ConnectionGuard`, `RenderHandle`, `ThreadWorker`)
+    `#[must_use]` (`rust-drop-must-use`), backed by `clippy::must_use_candidate`,
+    `clippy::return_self_not_must_use`, `clippy::let_underscore_must_use`, and `let_underscore_drop`
+    (avoiding noisy `let _ =` discards on void-like builders or atomic stores).
 
-  - Use `drop(best_effort_result);` when intentionally discarding a cleanup `Result`, and bind
-    `let _unused = must_use_call();` inside `#[should_panic]` tests where `Copy` `#[must_use]`
+  - Use `drop(best_effort_result);` when intentionally discarding a cleanup `Result`, and wrap
+    `Copy` `#[must_use]` calls inside `std::hint::black_box(...)` in `#[should_panic]` tests where
     return values are evaluated solely to trigger a panic:
 
     ```rust
-    // Good: explicit intent without triggering let_underscore_must_use / let_underscore_drop
+    // Good: explicit intent without triggering let_underscore_must_use / dropping_copy_types
     drop(stream.shutdown());
-    let _unused = PassMask::try_new(0).expect("zero mask panics in test");
+    std::hint::black_box(CartesianSpace::new(Size::new(0, 10), bounds));
     ```
 
   - Set `[profile.release] panic = "abort"` (eliminating unwinding tables on hot loops) and
@@ -111,11 +116,11 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
     (`aarch64`), verified across native PE/ELF/Mach-O and unstripped `wasm32` release builds by
     `repo_lint check-symbols`
     (`doc-ref: math_01_ieee754_and_kernels.md#hardware-fma-quarantine-and-cross-isa-bit-exactness`).
-  - **SIMD helper vs. cross-boundary `#[target_feature]`:** Mark small intra-ISA vector helpers
-    `#[target_feature(enable = "...")]` + `#[inline]` so LLVM inlines them cleanly into matching
-    `#[target_feature]` callers, while **never** putting `#[inline(always)]` on a
-    `#[target_feature]` entrypoint called from baseline runtime-dispatch code (which either fails
-    compilation or risks leaking target instructions across the CPU-feature check).
+  - **SIMD helper vs. cross-boundary `#[target_feature]` (`rust-target-feature-inline`):** Mark
+    private intra-ISA vector helpers `#[target_feature(enable = "...")]` + `#[inline]` so LLVM
+    inlines them cleanly into matching `#[target_feature]` callers, while **never** putting
+    `#[inline]` or `#[inline(always)]` on a non-private `#[target_feature]` entrypoint called from
+    baseline runtime-dispatch code.
 - **`#![forbid(unsafe_code)]` & Bulleted `// SAFETY:` Proofs:**
   - Enforce `#![forbid(unsafe_code)]` on `tools/repo_lint` and every `S1` crate/module outside
     `fractals/simd.rs` (and `fractal_wasm` FFI glue), where narrow

@@ -11,7 +11,7 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
   fs::create_dir_all(temp.join("crates/demo/src")).expect("mkdir");
   fs::write(
     temp.join("crates/demo/src/lib.rs"),
-    "#[expect(dead_code, reason = \"demo\")]\nfn hidden() {}\npub fn api() {}\n",
+    "#[expect(dead_code, reason = \"demo\")]\nfn hidden() {}\npub fn api() {}\n#[cfg(test)]\nfn hook() {}\n",
   )
   .expect("write");
 
@@ -41,6 +41,7 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
 
   let report = run_metrics(&temp, &cfg).expect("metrics");
   assert!(report.contains("Rust #[expect(...)]:         1"));
+  assert!(report.contains("Rust #[cfg(test)] prod fns:  1"));
   assert!(report.contains("allowed_suppression_paths:   1"));
   assert!(report.contains("Rust:       1 pub/restricted vs. 1 private"));
   drop(fs::remove_dir_all(&temp));

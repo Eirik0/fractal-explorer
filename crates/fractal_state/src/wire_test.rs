@@ -35,7 +35,7 @@ fn golden_client_messages_round_trip() {
     .collect();
   assert_eq!(re_serialized, expected_values);
   for message in decoded {
-    assert!(ClientCommand::try_from(message).is_ok());
+    ClientCommand::try_from(message).unwrap();
   }
 
   // JavaScript omits trailing `.0` for integer-valued floats; verify serde coerces integer JSON
@@ -161,22 +161,18 @@ fn resize_validation_bounds() {
 
 #[test]
 fn render_color_and_thread_validation_bounds() {
-  assert!(
-    ClientCommand::try_from(ClientMessage::RenderSettings {
-      max_iterations: 1,
-      strategy: RenderStrategyDescriptor::Scanline,
-      pass_mask: 1,
-    })
-    .is_ok()
-  );
-  assert!(
-    ClientCommand::try_from(ClientMessage::RenderSettings {
-      max_iterations: MAX_ITERATIONS,
-      strategy: RenderStrategyDescriptor::MarianiSilver,
-      pass_mask: 0x0FFF,
-    })
-    .is_ok()
-  );
+  ClientCommand::try_from(ClientMessage::RenderSettings {
+    max_iterations: 1,
+    strategy: RenderStrategyDescriptor::Scanline,
+    pass_mask: 1,
+  })
+  .unwrap();
+  ClientCommand::try_from(ClientMessage::RenderSettings {
+    max_iterations: MAX_ITERATIONS,
+    strategy: RenderStrategyDescriptor::MarianiSilver,
+    pass_mask: 0x0FFF,
+  })
+  .unwrap();
   assert_eq!(
     ClientCommand::try_from(ClientMessage::RenderSettings {
       max_iterations: 0,
@@ -210,9 +206,9 @@ fn render_color_and_thread_validation_bounds() {
     Err(WireValidationError::InvalidPassMask { pass_mask: 0x1000 })
   );
 
-  assert!(ClientCommand::try_from(ClientMessage::ColorSettings { palette: Vec::new() }).is_ok());
+  ClientCommand::try_from(ClientMessage::ColorSettings { palette: Vec::new() }).unwrap();
   let max_palette = vec![ColorStep { r: 1, g: 2, b: 3, steps: MAX_COLOR_STEPS }; MAX_PALETTE_STOPS];
-  assert!(ClientCommand::try_from(ClientMessage::ColorSettings { palette: max_palette }).is_ok());
+  ClientCommand::try_from(ClientMessage::ColorSettings { palette: max_palette }).unwrap();
   let oversized_palette = vec![ColorStep { r: 1, g: 2, b: 3, steps: 1 }; MAX_PALETTE_STOPS + 1];
   assert_eq!(
     ClientCommand::try_from(ClientMessage::ColorSettings { palette: oversized_palette }),
@@ -256,5 +252,5 @@ fn parse_client_command_rejects_malformed_json_and_out_of_range_payloads() {
       source: WireValidationError::InvalidPassMask { pass_mask: 0 }
     })
   ));
-  assert!(parse_client_command(r#"{"type":"7"}"#).is_ok());
+  parse_client_command(r#"{"type":"7"}"#).unwrap();
 }

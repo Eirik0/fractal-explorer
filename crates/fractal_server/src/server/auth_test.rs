@@ -86,7 +86,7 @@ fn launch_bootstrap_sets_scoped_cookie_and_is_single_use() {
     response.headers().get(header::SET_COOKIE).and_then(|v| v.to_str().ok()).unwrap();
   assert_eq!(
     set_cookie,
-    format!("{}; HttpOnly; SameSite=Strict; Path=/", auth.session_cookie_header())
+    format!("{}={}; HttpOnly; SameSite=Strict; Path=/", auth.cookie_name, auth.session_token)
   );
 
   assert_eq!(auth.handle_launch(&host_headers, &launch_path).status(), StatusCode::FORBIDDEN);
@@ -155,7 +155,7 @@ async fn unauthorized_http_response_returns_forbidden_hint_and_no_store() {
 #[test]
 fn http_and_ws_host_origin_and_cookie_validation() {
   let auth = ServerAuth::new_for_test(3000);
-  let cookie = auth.session_cookie_header();
+  let cookie = format!("{}={}", auth.cookie_name, auth.session_token);
 
   let valid_http =
     headers_with(&[("host", "127.0.0.1:3000"), ("cookie", &format!("other=1; {cookie}"))]);

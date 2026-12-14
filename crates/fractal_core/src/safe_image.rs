@@ -123,16 +123,6 @@ impl SafeImage {
     let tile_index = (ty as usize) * (self.tiles_x as usize) + (tx as usize);
     (tile_index >> 6, 1_u64 << (tile_index & 63))
   }
-
-  #[cfg(test)]
-  const fn tile_grid_size(&self) -> Size<u32> {
-    Size::new(self.tiles_x, self.tiles_y)
-  }
-
-  #[cfg(test)]
-  const fn dirty_bitmask_bytes(&self) -> usize {
-    self.dirty_tiles.len() * size_of::<AtomicU64>()
-  }
 }
 
 /// Zero-allocation per-worker accumulator that coalesces `64x64` dirty-tile bits into one `Release`

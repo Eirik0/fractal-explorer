@@ -147,18 +147,21 @@ deterministically.
    (`Config -> Handles -> Mutable State -> Caches`, never disturbing explicit/implicit `Drop` order
    or `#[repr(C)]`/SIMD layouts), and keep `pub`/`export` functions & methods above private ones
    (`pub` > `pub(crate)`/`pub(super)` > `private` across both free functions and `impl` methods in
-   Rust) with same-visibility-tier, same-receiver per-block `caller` above `callee` (co-locating
-   `struct + impl` groups and respecting `macro_rules!`, companion views, callback value references,
-   bottom `#[cfg(test)]` Rust `impl` helpers, function-boundary-stopped JS/TS TDZ, Python
-   import/definition-time helpers, and bottom `if __name__ == "__main__":`) without demanding
-   wholesale reordering of untouched pre-SG-3 modules.
+   Rust, with `self`-less `Self`-returning constructors pinned at the top of each inherent
+   visibility tier above `self` methods) with same-sub-tier, same-receiver per-block `caller` above
+   `callee` (co-locating `struct + impl` groups and respecting `macro_rules!`, companion views,
+   callback value references, bottom `#[cfg(test)]` host `impl` seams, function-boundary-stopped
+   JS/TS TDZ, Python import/definition-time helpers, and bottom `if __name__ == "__main__":`).
 2. **Language idioms & honest signatures:**
    - Rust: struct-style enum variants, `let`-chains, alphabetical `#[derive(...)]`, `C-CONV`
      prefixes (`as_*`/`to_*`/`into_*`, no `get_`), static `Send + Sync` witnesses on shared core
-     types, `#[must_use]` on RAII guards (**flag** immediate-drop `let _ = guard;`!), `From`
-     widening, narrow `#[expect(..., reason = "...")]` (never `#[allow]`),
-     `.expect("lowercase reason")` in production (`allow-unwrap-in-tests = true` permits `.unwrap()`
-     in test targets), `crate::`/`self::`/`super::` intra-crate import prefixes, and zero `mod.rs`.
+     types, type-level `#[must_use]` on every `Drop` guard/handle (**flag** immediate-drop
+     `let _ = guard;`!), `#[inline]` on private `#[target_feature]` helpers and zero
+     `#[inline]`/`#[inline(always)]` on non-private `#[target_feature]` entrypoints, zero
+     `#[cfg(test)]` hooks inside non-host `S1` library modules, `From` widening, narrow
+     `#[expect(..., reason = "...")]` (never `#[allow]`), `.expect("lowercase reason")` in
+     production (`allow-unwrap-in-tests = true` permits `.unwrap()` in test targets),
+     `crate::`/`self::`/`super::` intra-crate import prefixes, and zero `mod.rs`.
    - TypeScript: explicit `.ts` relative imports, pure `assert(...)` arguments, `undefined` over
      `null`, explicit `public`/`private` + `: void` / return types, word-cased `PascalCase` without
      uppercase acronyms, direct returns from exhaustive `switch` branches, clean listener teardown

@@ -30,6 +30,14 @@ impl Widget {
     self.count + Helper::offset() + u32::try_from(BTreeSet::<u8>::new().len()).unwrap_or(0)
   }
 
+  pub(crate) fn internal_slice(&self) -> Self {
+    Self::build()
+  }
+
+  pub(crate) fn status_code() -> u32 {
+    200
+  }
+
   fn prepare(&mut self) {
     self.reset_to_default();
   }
@@ -126,4 +134,81 @@ fn helper_second() -> u32 {
   assert!(rules.contains("rust-import-band"));
   assert!(rules.contains("rust-public-first"));
   assert!(rules.contains("rust-call-stepdown"));
+}
+
+#[test]
+fn enforces_constructor_first_sub_tier_and_constructor_stepdown() {
+  let valid_ctor_above_caller = r"
+pub struct Grid(u32);
+
+impl Grid {
+  pub(crate) fn try_new(v: u32) -> Option<Self> {
+    (v > 0).then(|| Self::new(v))
+  }
+
+  pub(crate) fn new(v: u32) -> Self {
+    Self(v)
+  }
+
+  pub(crate) fn slice(&self) -> Self {
+    Self::new(self.0)
+  }
+}
+";
+  let bad_order = r"
+pub struct Grid(u32);
+
+impl Grid {
+  pub(crate) fn slice(&self) -> Self {
+    Self::new(self.0)
+  }
+
+  pub(crate) fn new(v: u32) -> Self {
+    Self(v)
+  }
+}
+";
+  let bad_ctor_stepdown = r"
+pub struct Grid(u32);
+
+impl Grid {
+  pub(crate) fn new(v: u32) -> Self {
+    Self(v)
+  }
+
+  pub(crate) fn wrapper(v: u32) -> Option<Self> {
+    Some(Self::new(v))
+  }
+}
+";
+
+  let mut diags_bad_order = Vec::new();
+  check_rust_outline(
+    "crates/demo/src/grid.rs",
+    &syn::parse_file(bad_order).expect("parse"),
+    None,
+    &mut diags_bad_order,
+  );
+  assert!(
+    diags_bad_order.iter().any(|d| d.rule == "rust-constructor-first"),
+    "{diags_bad_order:?}"
+  );
+
+  let mut diags_bad_step = Vec::new();
+  check_rust_outline(
+    "crates/demo/src/grid.rs",
+    &syn::parse_file(bad_ctor_stepdown).expect("parse"),
+    None,
+    &mut diags_bad_step,
+  );
+  assert!(diags_bad_step.iter().any(|d| d.rule == "rust-call-stepdown"), "{diags_bad_step:?}");
+
+  let mut diags_ok = Vec::new();
+  check_rust_outline(
+    "crates/demo/src/grid.rs",
+    &syn::parse_file(valid_ctor_above_caller).expect("parse"),
+    None,
+    &mut diags_ok,
+  );
+  assert!(diags_ok.is_empty(), "expected valid constructor-first layout: {diags_ok:?}");
 }

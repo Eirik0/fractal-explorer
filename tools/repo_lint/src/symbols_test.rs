@@ -133,5 +133,5 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
     0x00, 0x08, // custom section, payload len = 8
     0x07, b'l', b'i', b'n', b'k', b'i', b'n', b'g', // section name "linking", missing version
   ]);
-  assert!(inspect_artifact_bytes("malformed_linking.o", &malformed_linking).is_err());
+  inspect_artifact_bytes("malformed_linking.o", &malformed_linking).unwrap_err();
 }

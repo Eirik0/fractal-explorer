@@ -28,7 +28,7 @@ fn split_line_between_vertical_and_horizontal_bounds() {
 fn split_line_between_rejects_reversed_bounds() {
   let left = Rect::new(Point::new(0, 0), Size::new(10, 10));
   let right = Rect::new(Point::new(10, 0), Size::new(10, 10));
-  let _unused = SplitLine::between(right, left);
+  std::hint::black_box(SplitLine::between(right, left));
 }
 
 #[test]

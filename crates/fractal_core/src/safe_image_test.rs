@@ -157,8 +157,8 @@ fn recursive_partition_is_disjoint_and_exhaustive() {
 #[test]
 fn dirty_tile_bitmask_tracks_clipped_tiles_and_drains_cleanly() {
   let image = Arc::new(SafeImage::new(Size::new(130, 70)));
-  assert_eq!(image.tile_grid_size(), Size::new(3, 2));
-  assert_eq!(image.dirty_bitmask_bytes(), 8);
+  assert_eq!(Size::new(image.tiles_x, image.tiles_y), Size::new(3, 2));
+  assert_eq!(image.dirty_tiles.len() * size_of::<AtomicU64>(), 8);
 
   let mut drained = Vec::new();
   image.drain_dirty_tiles(|tile| drained.push(tile));
@@ -203,8 +203,8 @@ fn dirty_tile_bitmask_fits_in_one_kib_at_8k() {
 
   // Multi-word bitmask (> 64 tiles): 4160x1 -> 65x1 = 65 tiles -> 2 u64 words = 16 bytes.
   let image = Arc::new(SafeImage::new(Size::new(4_160, 1)));
-  assert_eq!(image.tile_grid_size(), Size::new(65, 1));
-  assert_eq!(image.dirty_bitmask_bytes(), 16);
+  assert_eq!(Size::new(image.tiles_x, image.tiles_y), Size::new(65, 1));
+  assert_eq!(image.dirty_tiles.len() * size_of::<AtomicU64>(), 16);
   let large_view = image.as_view();
   {
     let batch = large_view.dirty_batch();

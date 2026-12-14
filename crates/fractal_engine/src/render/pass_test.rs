@@ -63,7 +63,7 @@ fn pass_mask_navigation_and_iteration() {
   assert_eq!(PassMask::DEFAULT.bits(), 0b001_1111_1111);
   assert_eq!(PASSES[PassMask::DEFAULT.last_pass()], RenderPass { step: 1, samples: 8 });
 
-  let sparse = PassMask::new((1 << 2) | (1 << 5) | (1 << 11));
+  let sparse = PassMask::try_new((1 << 2) | (1 << 5) | (1 << 11)).unwrap();
   assert_eq!(sparse.first_pass(), 2);
   assert_eq!(sparse.last_pass(), 11);
   assert_eq!(sparse.next_pass(2), Some(5));
@@ -82,6 +82,6 @@ fn pass_mask_try_new_bounds() {
   assert_eq!(PassMask::try_new(0), None);
   assert_eq!(PassMask::try_new(1 << NUM_PASSES), None);
   assert_eq!(PassMask::try_new(ALL_PASS_BITS | (1 << NUM_PASSES)), None);
-  assert_eq!(PassMask::try_new(1), Some(PassMask::new(1)));
-  assert_eq!(PassMask::try_new(ALL_PASS_BITS), Some(PassMask::new(ALL_PASS_BITS)));
+  assert_eq!(PassMask::try_new(1).map(PassMask::bits), Some(1));
+  assert_eq!(PassMask::try_new(ALL_PASS_BITS).map(PassMask::bits), Some(ALL_PASS_BITS));
 }

@@ -36,6 +36,15 @@ pub(super) struct PackedCellGrid {
 }
 
 impl PackedCellGrid {
+  pub(super) fn new(size: Size<u32>) -> Self {
+    assert!(size.width > 0 && size.height > 0, "grid dimensions must be non-zero");
+    let area = size.area();
+    assert!(u32::try_from(area).is_ok(), "grid area must fit in u32 cell indices");
+    let len = usize::try_from(area).expect("grid area fits in usize");
+    let words = vec![0_u64; len.div_ceil(CELLS_PER_WORD)].into_boxed_slice();
+    Self { size, len, words }
+  }
+
   pub(super) const fn size(&self) -> Size<u32> {
     self.size
   }
@@ -149,15 +158,6 @@ impl PackedCellGrid {
       }
     }
     sliced
-  }
-
-  pub(super) fn new(size: Size<u32>) -> Self {
-    assert!(size.width > 0 && size.height > 0, "grid dimensions must be non-zero");
-    let area = size.area();
-    assert!(u32::try_from(area).is_ok(), "grid area must fit in u32 cell indices");
-    let len = usize::try_from(area).expect("grid area fits in usize");
-    let words = vec![0_u64; len.div_ceil(CELLS_PER_WORD)].into_boxed_slice();
-    Self { size, len, words }
   }
 
   #[inline]

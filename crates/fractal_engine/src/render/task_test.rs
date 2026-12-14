@@ -11,6 +11,10 @@ fn nz(value: u32) -> NonZeroU32 {
   NonZeroU32::new(value).unwrap()
 }
 
+fn mask(bits: u16) -> PassMask {
+  PassMask::try_new(bits).unwrap()
+}
+
 fn render_complete_with_strategy(
   size: Size<u32>,
   bounds: Rect<f64>,
@@ -122,20 +126,29 @@ fn flood_fill_mid_pass_splits_preserve_exact_pixels() {
     assert_eq!(coarse_image.pixels().collect::<Vec<_>>(), expected);
 
     let final_image = Arc::new(SafeImage::new(size));
-    let seed_control = TaskControl::new(u64::MAX, true);
-    let seed_ctx = TaskContext::new(&config, cartesian_space, &seed_control, None);
-    let final_work = FloodFillWork::new_seeded_for_test(
-      final_image.as_view(),
-      order,
-      config.passes.last_pass(),
-      &seed_ctx,
-      45,
-    );
-    run_with_forced_splits(
-      &config,
+    let ticks = Cell::new(0_u64);
+    let clock = || {
+      let next = ticks.get() + 1;
+      ticks.set(next);
+      next
+    };
+    let initial_final = RenderWork(RenderWorkKind::FloodFill {
+      work: FloodFillWork::new(final_image.as_view(), order, config.passes.last_pass()),
+    });
+    let seed_control =
+      Arc::new(TaskControl::new(initial_final.count_remaining_samples(config.passes), false));
+    let seed_task = RenderTask {
+      config: config.clone(),
+      work: initial_final,
       cartesian_space,
-      RenderWork(RenderWorkKind::FloodFill { work: final_work }),
-    );
+      control: seed_control,
+    };
+    let RenderResult::Yield { work: seeded_final } =
+      seed_task.run_with_budget(YieldBudget::new(45, &clock))
+    else {
+      panic!("expected mid-pass cooperative yield");
+    };
+    run_with_forced_splits(&config, cartesian_space, *seeded_final);
     assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
   }
 }
@@ -160,19 +173,29 @@ fn mariani_silver_mid_pass_splits_and_final_pass_crop_preserve_exact_pixels() {
   assert_eq!(coarse_image.pixels().collect::<Vec<_>>(), expected);
 
   let final_image = Arc::new(SafeImage::new(size));
-  let seed_control = TaskControl::new(u64::MAX, true);
-  let seed_ctx = TaskContext::new(&config, cartesian_space, &seed_control, None);
-  let final_work = MarianiSilverWork::new_seeded_for_test(
-    final_image.as_view(),
-    config.passes.last_pass(),
-    &seed_ctx,
-    3,
-  );
-  run_with_forced_splits(
-    &config,
+  let ticks = Cell::new(0_u64);
+  let clock = || {
+    let next = ticks.get() + 1;
+    ticks.set(next);
+    next
+  };
+  let initial_final = RenderWork(RenderWorkKind::MarianiSilver {
+    work: MarianiSilverWork::new(final_image.as_view(), config.passes.last_pass()),
+  });
+  let seed_control =
+    Arc::new(TaskControl::new(initial_final.count_remaining_samples(config.passes), false));
+  let seed_task = RenderTask {
+    config: config.clone(),
+    work: initial_final,
     cartesian_space,
-    RenderWork(RenderWorkKind::MarianiSilver { work: final_work }),
-  );
+    control: seed_control,
+  };
+  let RenderResult::Yield { work: seeded_final } =
+    seed_task.run_with_budget(YieldBudget::new(80, &clock))
+  else {
+    panic!("expected mid-pass cooperative yield");
+  };
+  run_with_forced_splits(&config, cartesian_space, *seeded_final);
   assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
 }
 
@@ -181,9 +204,9 @@ fn custom_pass_masks_and_4096x_pass_match_scanline_under_splits() {
   let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
 
   for (size, passes) in [
-    (Size::new(16, 16), PassMask::new(1 << 3)),
-    (Size::new(12, 10), PassMask::new(1 << 5)),
-    (Size::new(12, 10), PassMask::new((1 << 2) | (1 << 6))),
+    (Size::new(16, 16), mask(1 << 3)),
+    (Size::new(12, 10), mask(1 << 5)),
+    (Size::new(12, 10), mask((1 << 2) | (1 << 6))),
   ] {
     let cartesian_space = CartesianSpace::new(size, bounds);
     let mut config = RenderConfig::new(nz(4));
@@ -209,7 +232,7 @@ fn custom_pass_masks_and_4096x_pass_match_scanline_under_splits() {
 
   let mut ultra_config = RenderConfig::new(NonZeroU32::MIN);
   ultra_config.max_iterations = 16;
-  ultra_config.passes = PassMask::new(1 << 11);
+  ultra_config.passes = mask(1 << 11);
   let ultra_pixels =
     render_complete_with_strategy(Size::new(2, 2), bounds, &ultra_config, RenderStrategy::Scanline);
   assert_eq!(ultra_pixels.len(), 4);
@@ -222,7 +245,7 @@ fn cooperative_yield_resumes_all_strategies_to_exact_pixels() {
   let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
   let mut config = RenderConfig::new(NonZeroU32::MIN);
   config.max_iterations = 48;
-  config.passes = PassMask::new((1 << 4) | (1 << 5) | (1 << 6));
+  config.passes = mask((1 << 4) | (1 << 5) | (1 << 6));
   let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
   let cartesian_space = CartesianSpace::new(size, bounds);
 
@@ -275,7 +298,7 @@ fn cooperative_yield_makes_forward_progress_when_single_pixel_exceeds_slice() {
   let mut config = RenderConfig::new(NonZeroU32::MIN);
   config.fractal = Fractal::Julia { julia: Julia { c: Point::new(0.25 + 1.0e-8, 0.0) } };
   config.max_iterations = 5_000;
-  config.passes = PassMask::new(1 << 5);
+  config.passes = mask(1 << 5);
   let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
   let cartesian_space = CartesianSpace::new(size, bounds);
   let expired_clock = || u64::MAX;
@@ -317,7 +340,7 @@ fn cooperative_yield_makes_forward_progress_when_single_pixel_exceeds_slice() {
   let ss_size = Size::new(4, 2);
   let mut ss_config = RenderConfig::new(NonZeroU32::MIN);
   ss_config.max_iterations = 64;
-  ss_config.passes = PassMask::new(1 << 8);
+  ss_config.passes = mask(1 << 8);
   let ss_expected =
     render_complete_with_strategy(ss_size, bounds, &ss_config, RenderStrategy::Scanline);
   let ss_space = CartesianSpace::new(ss_size, bounds);
