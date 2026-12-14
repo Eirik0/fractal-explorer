@@ -140,7 +140,7 @@ fn linux_browser_commands_excludes_canonical_cwd_and_non_executable_files() {
   };
   assert_eq!(
     linux_browser_commands(url, &cwd_x11_env),
-    vec![BrowserCommand { program: xdg_open.into_os_string(), args: vec![OsString::from(url)] }]
+    vec![BrowserCommand { program: OsString::from(&xdg_open), args: vec![OsString::from(url)] }]
   );
 
   #[cfg(unix)]
