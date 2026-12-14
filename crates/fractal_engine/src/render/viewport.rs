@@ -20,22 +20,8 @@ impl ViewportState {
     Self { size, image: None, cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS) }
   }
 
-  #[cfg(test)]
-  pub(super) fn new_with_image(size: Size<u32>) -> Self {
-    Self {
-      size,
-      image: Some(Arc::new(SafeImage::new(size))),
-      cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS),
-    }
-  }
-
   pub(super) fn allocated_image_size(&self) -> Option<Size<u32>> {
     self.image.as_ref().map(|image| image.size())
-  }
-
-  #[cfg(test)]
-  pub(super) const fn image(&self) -> Option<&Arc<SafeImage>> {
-    self.image.as_ref()
   }
 
   pub(super) const fn cartesian_space(&self) -> CartesianSpace {
@@ -89,3 +75,7 @@ pub(super) fn partition_viewport(
 
   (sub_images, initial_splits)
 }
+
+#[cfg(test)]
+#[path = "viewport_test.rs"]
+mod tests;

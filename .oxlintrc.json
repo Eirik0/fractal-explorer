@@ -81,6 +81,7 @@
     "import/no-cycle": "error",
     "import/no-duplicates": "error",
     "import/no-self-import": "error",
+    "typescript/consistent-return": "off",
     "typescript/explicit-member-accessibility": [
       "error",
       {

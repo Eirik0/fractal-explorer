@@ -36,14 +36,14 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   - `tools/ci/generator.py` unrolls `os_matrix = true` jobs into independent static per-OS YAML legs
     (`<id>`, `<id>-windows`, `<id>-macos`—zero `strategy.matrix` blocks) so every OS leg has a
     static GitHub check name and per-OS `needs` swimlane (`check-s0` gating `check-thresholds`,
-    `check-lint-rust`, and `check-tests-python`; `check-tests-linters` gating
+    `check-lint-rust`, `check-tests-python`, and `check-deep`; `check-tests-linters` gating
     `check-lint-{html,ts}`).
   - `check-s0` (`produces_tool = "repo-lint"`) uploads the compiled per-OS `repo_lint` binary, and
     downstream `tool_deps = ["repo-lint"]` jobs (`check-thresholds` with `0` toolchains;
-    `check-tests-python` with `0` Rust toolchain) download it via
-    `$/.github/actions/setup-repo-lint` with static `REPO_LINT_BIN` job `env:` wiring (`git_diff.py`
-    fails fast when `REPO_LINT_BIN` is set and missing, reuses warm `tools/repo_lint/target/debug/`
-    locally, and auto-builds once when unset and missing/stale).
+    `check-tests-python` with `0` Rust toolchain; `check-deep` for cross-OS symbol verification)
+    download it via `$/.github/actions/setup-repo-lint` with static `REPO_LINT_BIN` job `env:`
+    wiring (`git_diff.py` fails fast when `REPO_LINT_BIN` is set and missing, reuses warm
+    `tools/repo_lint/target/debug/` locally, and auto-builds once when unset and missing/stale).
 - **Single required branch-protection gate:** `tools/ci/gate.py` (`ci-gate`) aggregates all unrolled
   per-OS legs into one required status check and renders the `$GITHUB_STEP_SUMMARY` scorecard.
 
@@ -116,9 +116,9 @@ Python 3.15+ rules: single-run `"All"` `basedpyright` (`reportAny = "error"`, `#
 confined to the 5 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
 `S607` ignores, `S603` confined to the 8 subprocess boundary modules with bounded timeouts and
 `--end-of-options` on dynamic Git revisions, zero `# noqa` or structured-grammar regexes),
-`python -m tools.py_repo_lint` AST Stepdown/suppression checks (sharing `repo_lint.toml`,
-`project.toml`, and `repo_lint_baseline.json`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic
-`pytest` `*_test.py` siblings (`conftest.py` stripping `GIT_*` env vars).
+`python -m tools.py_repo_lint` AST Stepdown/suppression checks (sharing `repo_lint.toml` and
+`project.toml`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic `pytest` `*_test.py` siblings
+(`conftest.py` stripping `GIT_*` env vars).
 
 ## Clean-Checkout & Windows Build Gotchas
 

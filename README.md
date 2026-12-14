@@ -118,9 +118,9 @@ launch:
 | `just check-fast`           | Run fast inner-loop CI sync, `check-s0`, format, type, and unit test checks (`cargo-nextest`, `pytest`, `node`) |
 | `just check`                | Run full CI sync, spelling, format, `check-s0`, type, lint, `knip`, dual `cargo-deny`, test, and embed checks   |
 | `just check-s0`             | Compile, `clippy`-lint, unit-test, and execute the isolated Stratum `S0` `tools/repo_lint` verifier             |
-| `just check-thresholds`     | Reject lint-ceiling or `repo_lint_baseline.json` waiver relaxations on changes touching Stratum `S1`            |
+| `just check-thresholds`     | Reject lint-ceiling relaxations or reintroduced baseline waivers on changes touching Stratum `S1`               |
 | `just metrics`              | Report non-blocking Git co-change, directory stem-count, public/private surface, waiver, and bundle telemetry   |
-| `just check-deep`           | Run Miri on atomic/SIMD modules and release-mode high-iteration numerical oracles                               |
+| `just check-deep`           | Run Miri on atomic/SIMD modules, release high-iteration numerical oracles, and `release-symbols` FMA audits     |
 | `just check-embed`          | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`                       |
 | `just fix`                  | Regenerate `*_api.ts` contracts, `ci.yaml`, and auto-format/fix code, configs, HTML, CSS, and Markdown          |
 | `just clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                                            |
@@ -166,9 +166,9 @@ launch:
   suppression, and co-located test verifier (`check.py`) plus `review-loop` Stage-0 Python signature
   and constant digest extractor (`digest.py`).
 - `tools/repo_lint/` — Isolated Stratum `S0` Rust static verifier (`project.toml` +
-  `repo_lint.toml` + `repo_lint_baseline.json`) enforcing strata isolation, acyclic Rust `mod`
-  graphs, Stepdown outlines, comment/test/suppression hygiene, PR anti-ratchet thresholds, symbol
-  tables, DTO contracts, `review-loop` AST digests, and evolutionary repository metrics.
+  `repo_lint.toml`) enforcing strata isolation, acyclic Rust `mod` graphs, Stepdown outlines,
+  comment/test/suppression hygiene, PR anti-ratchet thresholds, symbol tables, DTO contracts,
+  `review-loop` AST digests, and evolutionary repository metrics.
 - [`docs/plans/roadmap.md`](docs/plans/roadmap.md) — Sequenced 10-phase engineering and product
   roadmap across workspace crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming,
   `Oklab`/3D shading, BLA deep-zoom perturbation, Forward-Mode AD formula compilation, and

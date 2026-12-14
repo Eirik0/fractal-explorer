@@ -1,0 +1,33 @@
+use super::*;
+
+#[test]
+fn flood_fill_skips_enclosed_trapped_interior_and_preserves_distinct_orders() {
+  let grid_size = Size::new(8, 8);
+  let is_escaped = |p: Point<u32>| p.x == 0 || p.x == 7 || p.y == 0 || p.y == 7;
+
+  let mut bfs_state = FloodFillState::new(grid_size, FloodFillOrder::BreadthFirst);
+  let mut bfs_visited = Vec::new();
+  while let Some(idx) = bfs_state.pop_next() {
+    let cell = bfs_state.coords(idx);
+    bfs_visited.push(cell);
+    bfs_state.mark_evaluated(idx, cell, is_escaped(cell));
+  }
+
+  let mut dfs_state = FloodFillState::new(grid_size, FloodFillOrder::DepthFirst);
+  let mut dfs_visited = Vec::new();
+  while let Some(idx) = dfs_state.pop_next() {
+    let cell = dfs_state.coords(idx);
+    dfs_visited.push(cell);
+    dfs_state.mark_evaluated(idx, cell, is_escaped(cell));
+  }
+
+  // Breadth-first starts clockwise at (0, 0) -> (1, 0), whereas depth-first pops (7, 6) from the
+  // right edge first.
+  assert_eq!(&bfs_visited[..3], &[Point::new(0, 0), Point::new(1, 0), Point::new(2, 0)]);
+  assert_eq!(dfs_visited[0], Point::new(7, 6));
+  assert_ne!(bfs_visited, dfs_visited);
+  assert_eq!(bfs_visited.len(), 48);
+  assert_eq!(dfs_visited.len(), 48);
+  assert_eq!(bfs_state.pending_cells(), 16);
+  assert_eq!(dfs_state.pending_cells(), 16);
+}

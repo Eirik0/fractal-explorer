@@ -71,11 +71,14 @@ metrics:
 check-ci:
   uv run --locked python -m tools.ci.generator --check
 
-# Run Tier-2 Miri atomic/SIMD checks and release numerical deep oracles
+# Run Tier-2 Miri atomic/SIMD checks, release numerical deep oracles, and software-FMA symbol audits
 check-deep:
   cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
   cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-  cargo test --locked --release -p fractal_engine --test deep_oracles --features deep-tests
+  cargo test --locked --release -p fractal_engine --test it --features deep-tests
+  cargo build --locked --profile release-symbols -p fractal_server
+  cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
 
 # Audit S1 and S0 Rust dependency graphs and advisories offline
 check-deny:
@@ -205,6 +208,7 @@ fix-lint-python:
 [env("CLIPPY_CONF_DIR", ".")]
 check-lint-rust:
   cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+  cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -- -D warnings
   cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
 # Auto-fix Rust clippy lints

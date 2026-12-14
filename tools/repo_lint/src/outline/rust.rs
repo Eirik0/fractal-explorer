@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::{
-  Attribute,
   Expr,
   ExprCall,
   ExprMethodCall,
@@ -13,71 +12,20 @@ use syn::{
   ImplItem,
   ImplItemFn,
   Item,
-  ItemFn,
   ItemImpl,
   ItemMod,
+  ReturnType,
+  Type,
+  TypePath,
   UseTree,
   Visibility,
 };
 
+use super::rust_attrs::check_rust_item_attributes;
+use super::rust_docs::check_inner_doc_symbols;
 use super::stepdown::{StepdownNode, check_tiered_call_dag_stepdown};
 use crate::config::Diagnostic;
 use crate::hygiene::has_cfg_test_attrs;
-
-const RUST_PRELUDE_AND_PRIMITIVES: &[&str] = &[
-  "AsMut",
-  "AsRef",
-  "Box",
-  "Clone",
-  "Copy",
-  "Default",
-  "Drop",
-  "Eq",
-  "Err",
-  "Fn",
-  "FnMut",
-  "FnOnce",
-  "From",
-  "Into",
-  "IntoIterator",
-  "Iterator",
-  "None",
-  "Ok",
-  "Option",
-  "Ord",
-  "PartialEq",
-  "PartialOrd",
-  "Result",
-  "Self",
-  "Send",
-  "Sized",
-  "Some",
-  "String",
-  "Sync",
-  "TryFrom",
-  "TryInto",
-  "Vec",
-  "bool",
-  "char",
-  "crate",
-  "f32",
-  "f64",
-  "i8",
-  "i16",
-  "i32",
-  "i64",
-  "i128",
-  "isize",
-  "self",
-  "str",
-  "super",
-  "u8",
-  "u16",
-  "u32",
-  "u64",
-  "u128",
-  "usize",
-];
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum VisTier {
@@ -86,13 +34,19 @@ enum VisTier {
   Private = 2,
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum ImplSubTier {
+  Constructor = 0,
+  Regular = 1,
+}
+
 pub(super) fn check_rust_outline(
   rel: &str,
   parsed: &syn::File,
   external_crates: Option<&BTreeSet<String>>,
   diags: &mut Vec<Diagnostic>,
 ) {
-  check_derive_sorting_across_file(rel, parsed, diags);
+  check_rust_item_attributes(rel, parsed, diags);
   check_import_band_use_prefixes_and_tail_tests(rel, &parsed.items, external_crates, diags);
   check_free_functions(rel, &parsed.items, diags);
   for item in &parsed.items {
@@ -109,41 +63,9 @@ pub(super) fn check_rust_outline(
 struct FnEntry<'a> {
   name: String,
   tier: VisTier,
+  sub: ImplSubTier,
   line: usize,
   block: &'a syn::Block,
-}
-
-struct DeriveCheckVisitor<'a> {
-  rel: &'a str,
-  diags: &'a mut Vec<Diagnostic>,
-}
-
-impl<'ast> Visit<'ast> for DeriveCheckVisitor<'_> {
-  fn visit_attribute(&mut self, attr: &'ast Attribute) {
-    if attr.path().is_ident("derive")
-      && let Ok(paths) = attr
-        .parse_args_with(syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)
-    {
-      let names: Vec<String> = paths
-        .iter()
-        .map(|p| p.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>().join("::"))
-        .collect();
-      if names.windows(2).any(|pair| pair[0] > pair[1]) {
-        self.diags.push(Diagnostic::error(
-          self.rel,
-          attr.span().start().line,
-          "rust-derive-sorted",
-          format!("Unsorted `#[derive({})]`; sort traits alphabetically.", names.join(", ")),
-        ));
-      }
-    }
-    syn::visit::visit_attribute(self, attr);
-  }
-}
-
-fn check_derive_sorting_across_file(rel: &str, file: &syn::File, diags: &mut Vec<Diagnostic>) {
-  let mut visitor = DeriveCheckVisitor { rel, diags };
-  visitor.visit_file(file);
 }
 
 fn check_import_band_use_prefixes_and_tail_tests(
@@ -237,6 +159,7 @@ fn check_free_functions(rel: &str, items: &[Item], diags: &mut Vec<Diagnostic>) 
       entries.push(FnEntry {
         name: item_fn.sig.ident.to_string(),
         tier: classify_vis(&item_fn.vis),
+        sub: ImplSubTier::Regular,
         line: item_fn.sig.ident.span().start().line,
         block: &item_fn.block,
       });
@@ -247,6 +170,7 @@ fn check_free_functions(rel: &str, items: &[Item], diags: &mut Vec<Diagnostic>) 
 }
 
 fn check_inherent_impl(rel: &str, item_impl: &ItemImpl, diags: &mut Vec<Diagnostic>) {
+  let self_ident = extract_self_type_ident(&item_impl.self_ty);
   let mut entries = Vec::new();
   let mut seen_cfg_test_method: Option<(String, usize)> = None;
   for impl_item in &item_impl.items {
@@ -269,17 +193,25 @@ fn check_inherent_impl(rel: &str, item_impl: &ItemImpl, diags: &mut Vec<Diagnost
           ),
         ));
       }
-      entries.push(impl_method_entry(method));
+      entries.push(impl_method_entry(method, self_ident.as_deref()));
     }
   }
   check_tier_order(rel, "method", &entries, diags);
   check_stepdown_by_tier(rel, &entries, true, diags);
 }
 
-fn impl_method_entry(method: &ImplItemFn) -> FnEntry<'_> {
+fn impl_method_entry<'a>(method: &'a ImplItemFn, self_ident: Option<&str>) -> FnEntry<'a> {
+  let sub = if method.sig.receiver().is_none()
+    && return_type_mentions_self(&method.sig.output, self_ident)
+  {
+    ImplSubTier::Constructor
+  } else {
+    ImplSubTier::Regular
+  };
   FnEntry {
     name: method.sig.ident.to_string(),
     tier: classify_vis(&method.vis),
+    sub,
     line: method.sig.ident.span().start().line,
     block: &method.block,
   }
@@ -287,6 +219,7 @@ fn impl_method_entry(method: &ImplItemFn) -> FnEntry<'_> {
 
 fn check_tier_order(rel: &str, kind: &str, entries: &[FnEntry<'_>], diags: &mut Vec<Diagnostic>) {
   let mut max_tier = VisTier::Public;
+  let mut max_sub = ImplSubTier::Constructor;
   let mut max_origin = ("", 0usize);
   for entry in entries {
     if entry.tier < max_tier {
@@ -299,8 +232,19 @@ fn check_tier_order(rel: &str, kind: &str, entries: &[FnEntry<'_>], diags: &mut 
           entry.name, max_origin.0, max_origin.1
         ),
       ));
-    } else if entry.tier > max_tier || max_origin.1 == 0 {
+    } else if (entry.tier, entry.sub) < (max_tier, max_sub) {
+      diags.push(Diagnostic::error(
+        rel,
+        entry.line,
+        "rust-constructor-first",
+        format!(
+          "Associated constructor '{}' appears after same-tier method '{}' (line {}); place `Self`-returning constructors at the top of their visibility tier.",
+          entry.name, max_origin.0, max_origin.1
+        ),
+      ));
+    } else if (entry.tier, entry.sub) > (max_tier, max_sub) || max_origin.1 == 0 {
       max_tier = entry.tier;
+      max_sub = entry.sub;
       max_origin = (&entry.name, entry.line);
     }
   }
@@ -312,11 +256,11 @@ fn check_stepdown_by_tier(
   same_receiver_only: bool,
   diags: &mut Vec<Diagnostic>,
 ) {
-  let nodes: Vec<StepdownNode<'_, VisTier, &syn::Block>> = entries
+  let nodes: Vec<_> = entries
     .iter()
     .map(|entry| StepdownNode {
       name: entry.name.as_str(),
-      tier: entry.tier,
+      tier: (entry.tier, entry.sub),
       line: entry.line,
       body: entry.block,
     })
@@ -393,139 +337,6 @@ impl CallCollector<'_> {
   }
 }
 
-fn check_inner_doc_symbols(rel: &str, file: &syn::File, diags: &mut Vec<Diagnostic>) {
-  let doc_lines: Vec<(usize, String)> = file
-    .attrs
-    .iter()
-    .filter_map(|attr| {
-      if attr.path().is_ident("doc")
-        && let Ok(nv) = attr.meta.require_name_value()
-        && let Expr::Lit(expr_lit) = &nv.value
-        && let syn::Lit::Str(s) = &expr_lit.lit
-      {
-        Some((attr.span().start().line, s.value()))
-      } else {
-        None
-      }
-    })
-    .collect();
-  if doc_lines.is_empty() {
-    return;
-  }
-  let known = collect_declared_and_imported_symbols(&file.items);
-  for (line, doc) in doc_lines {
-    for sym in extract_intra_doc_brackets(&doc) {
-      let root = sym.split("::").next().unwrap_or(&sym);
-      if !root.is_empty() && !known.contains(root) {
-        diags.push(Diagnostic::error(
-          rel,
-          line,
-          "rust-doc-symbol",
-          format!("Module doc reference `[{sym}]` does not match any symbol in `{rel}`."),
-        ));
-      }
-    }
-  }
-}
-
-fn collect_declared_and_imported_symbols(items: &[Item]) -> BTreeSet<String> {
-  let mut names: BTreeSet<String> =
-    RUST_PRELUDE_AND_PRIMITIVES.iter().map(|&s| s.to_owned()).collect();
-  for item in items {
-    match item {
-      Item::Const(c) => {
-        names.insert(c.ident.to_string());
-      }
-      Item::Enum(e) => {
-        names.insert(e.ident.to_string());
-      }
-      Item::Fn(ItemFn { sig, .. }) => {
-        names.insert(sig.ident.to_string());
-      }
-      Item::Macro(m) => {
-        if let Some(ident) = &m.ident {
-          names.insert(ident.to_string());
-        }
-      }
-      Item::Mod(m) => {
-        names.insert(m.ident.to_string());
-      }
-      Item::Static(s) => {
-        names.insert(s.ident.to_string());
-      }
-      Item::Struct(s) => {
-        names.insert(s.ident.to_string());
-      }
-      Item::Trait(t) => {
-        names.insert(t.ident.to_string());
-      }
-      Item::Type(t) => {
-        names.insert(t.ident.to_string());
-      }
-      Item::Use(u) => collect_use_leaf_names(&u.tree, &mut names),
-      _ => {}
-    }
-  }
-  names
-}
-
-fn collect_use_leaf_names(tree: &UseTree, out: &mut BTreeSet<String>) {
-  match tree {
-    UseTree::Path(p) => collect_use_leaf_names(&p.tree, out),
-    UseTree::Name(n) => {
-      out.insert(n.ident.to_string());
-    }
-    UseTree::Rename(r) => {
-      out.insert(r.rename.to_string());
-    }
-    UseTree::Group(g) => {
-      for child in &g.items {
-        collect_use_leaf_names(child, out);
-      }
-    }
-    UseTree::Glob(_) => {}
-  }
-}
-
-fn extract_intra_doc_brackets(line: &str) -> Vec<String> {
-  let bytes = line.as_bytes();
-  let mut out = Vec::new();
-  let mut idx = 0;
-  let mut in_backticks = false;
-  while idx < bytes.len() {
-    if bytes[idx] == b'`' {
-      in_backticks = !in_backticks;
-      idx += 1;
-      continue;
-    }
-    if !in_backticks
-      && bytes[idx] == b'['
-      && (idx == 0 || bytes[idx - 1] != b'#')
-      && let Some(rel_end) = line[idx + 1..].find(']')
-    {
-      let close = idx + 1 + rel_end;
-      let next = bytes.get(close + 1).copied();
-      let raw_inner = line[idx + 1..close].trim().trim_matches('`');
-      if !matches!(next, Some(b'(' | b':' | b'[')) && is_plausible_rust_symbol(raw_inner) {
-        out.push(raw_inner.trim_end_matches("()").to_owned());
-      }
-      idx = close + 1;
-      continue;
-    }
-    idx += 1;
-  }
-  out
-}
-
-fn is_plausible_rust_symbol(raw: &str) -> bool {
-  let cleaned = raw.trim_end_matches("()");
-  !cleaned.is_empty()
-    && !matches!(cleaned, "x" | "X")
-    && !cleaned.starts_with('!')
-    && cleaned.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
-    && cleaned.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == ':')
-}
-
 fn classify_vis(vis: &Visibility) -> VisTier {
   match vis {
     Visibility::Public(_) => VisTier::Public,
@@ -537,6 +348,42 @@ fn classify_vis(vis: &Visibility) -> VisTier {
       }
     }
     Visibility::Inherited => VisTier::Private,
+  }
+}
+
+fn extract_self_type_ident(ty: &Type) -> Option<String> {
+  match ty {
+    Type::Path(tp) => tp.path.segments.last().map(|s| s.ident.to_string()),
+    _ => None,
+  }
+}
+
+fn return_type_mentions_self(output: &ReturnType, self_ident: Option<&str>) -> bool {
+  let ReturnType::Type(_, ty) = output else {
+    return false;
+  };
+  let mut visitor = SelfReturnVisitor { self_ident, found: false };
+  visitor.visit_type(ty);
+  visitor.found
+}
+
+struct SelfReturnVisitor<'a> {
+  self_ident: Option<&'a str>,
+  found: bool,
+}
+
+impl<'ast> Visit<'ast> for SelfReturnVisitor<'_> {
+  fn visit_type_path(&mut self, node: &'ast TypePath) {
+    if node
+      .path
+      .segments
+      .iter()
+      .any(|seg| seg.ident == "Self" || self.self_ident.is_some_and(|name| seg.ident == name))
+    {
+      self.found = true;
+      return;
+    }
+    syn::visit::visit_type_path(self, node);
   }
 }
 

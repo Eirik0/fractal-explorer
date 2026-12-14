@@ -2,8 +2,6 @@ use std::collections::VecDeque;
 
 use fractal_core::{Interrupt, Point, Rect, SafeImageView, Size};
 
-#[cfg(test)]
-use super::super::pass::PASSES;
 use super::super::pass::PassMask;
 use super::bit_grid::{CellState, PackedCellGrid};
 use super::context::{StepOutcome, TaskContext};
@@ -14,7 +12,7 @@ const CLOCKWISE_OFFSETS: [(i32, i32); 8] =
   [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FloodFillOrder {
+pub(super) enum FloodFillOrder {
   BreadthFirst,
   DepthFirst,
 }
@@ -38,23 +36,47 @@ impl FloodFillState {
     state
   }
 
-  #[inline]
-  fn enqueue_index(&mut self, idx: u32) {
-    if self.cells.get(idx as usize) == CellState::Unvisited {
-      self.cells.set(idx as usize, CellState::Enqueued);
-      self.frontier.push_back(idx);
+  fn pop_next(&mut self) -> Option<u32> {
+    match self.order {
+      FloodFillOrder::BreadthFirst => self.frontier.pop_front(),
+      FloodFillOrder::DepthFirst => self.frontier.pop_back(),
     }
   }
 
-  #[inline]
-  fn enqueue(&mut self, x: u32, y: u32) {
-    self.enqueue_index(self.cells.index_u32(x, y));
+  fn restore_interrupted(&mut self, idx: u32) {
+    match self.order {
+      FloodFillOrder::BreadthFirst => self.frontier.push_front(idx),
+      FloodFillOrder::DepthFirst => self.frontier.push_back(idx),
+    }
   }
 
-  #[inline]
-  const fn coords(&self, idx: u32) -> Point<u32> {
-    let width = self.cells.size().width;
-    Point::new(idx % width, idx / width)
+  fn mark_evaluated(&mut self, idx: u32, cell: Point<u32>, escaped: bool) {
+    self.cells.set(idx as usize, if escaped { CellState::Escaped } else { CellState::Trapped });
+
+    if !escaped {
+      return;
+    }
+
+    match self.order {
+      FloodFillOrder::BreadthFirst => self.enqueue_neighbors_clockwise(idx, cell),
+      FloodFillOrder::DepthFirst => self.enqueue_neighbors_row_major(idx, cell),
+    }
+  }
+
+  fn fill_unvisited_as_trapped(&self, sampler: &PassSampler<'_>) {
+    let Size { width, height } = self.cells.size();
+    let mut skipped_cells = 0_u64;
+    let mut idx = 0_usize;
+    for gy in 0..height {
+      for gx in 0..width {
+        if self.cells.get(idx) == CellState::Unvisited {
+          sampler.fill_trapped_cell(Point::new(gx, gy));
+          skipped_cells += 1;
+        }
+        idx += 1;
+      }
+    }
+    sampler.record_skipped_cells(skipped_cells);
   }
 
   fn enqueue_perimeter(&mut self) {
@@ -93,33 +115,6 @@ impl FloodFillState {
     for y in 1..height.saturating_sub(1) {
       self.enqueue(0, y);
       self.enqueue(width - 1, y);
-    }
-  }
-
-  fn pop_next(&mut self) -> Option<u32> {
-    match self.order {
-      FloodFillOrder::BreadthFirst => self.frontier.pop_front(),
-      FloodFillOrder::DepthFirst => self.frontier.pop_back(),
-    }
-  }
-
-  fn restore_interrupted(&mut self, idx: u32) {
-    match self.order {
-      FloodFillOrder::BreadthFirst => self.frontier.push_front(idx),
-      FloodFillOrder::DepthFirst => self.frontier.push_back(idx),
-    }
-  }
-
-  fn mark_evaluated(&mut self, idx: u32, cell: Point<u32>, escaped: bool) {
-    self.cells.set(idx as usize, if escaped { CellState::Escaped } else { CellState::Trapped });
-
-    if !escaped {
-      return;
-    }
-
-    match self.order {
-      FloodFillOrder::BreadthFirst => self.enqueue_neighbors_clockwise(idx, cell),
-      FloodFillOrder::DepthFirst => self.enqueue_neighbors_row_major(idx, cell),
     }
   }
 
@@ -173,20 +168,23 @@ impl FloodFillState {
     }
   }
 
-  fn fill_unvisited_as_trapped(&self, sampler: &PassSampler<'_>) {
-    let Size { width, height } = self.cells.size();
-    let mut skipped_cells = 0_u64;
-    let mut idx = 0_usize;
-    for gy in 0..height {
-      for gx in 0..width {
-        if self.cells.get(idx) == CellState::Unvisited {
-          sampler.fill_trapped_cell(Point::new(gx, gy));
-          skipped_cells += 1;
-        }
-        idx += 1;
-      }
+  #[inline]
+  fn enqueue(&mut self, x: u32, y: u32) {
+    self.enqueue_index(self.cells.index_u32(x, y));
+  }
+
+  #[inline]
+  fn enqueue_index(&mut self, idx: u32) {
+    if self.cells.get(idx as usize) == CellState::Unvisited {
+      self.cells.set(idx as usize, CellState::Enqueued);
+      self.frontier.push_back(idx);
     }
-    sampler.record_skipped_cells(skipped_cells);
+  }
+
+  #[inline]
+  const fn coords(&self, idx: u32) -> Point<u32> {
+    let width = self.cells.size().width;
+    Point::new(idx % width, idx / width)
   }
 }
 
@@ -229,8 +227,11 @@ impl GridState for FloodFillState {
   }
 }
 
+/// 8-connected exterior flood-fill strategy that skips enclosed holomorphic interior components.
+///
+/// See `doc-ref: math_01_ieee754_and_kernels.md#holomorphic-open-mapping-interior-skipping`.
 #[derive(Debug)]
-pub struct FloodFillWork {
+pub(super) struct FloodFillWork {
   image: SafeImageView,
   order: FloodFillOrder,
   pass_index: usize,
@@ -238,37 +239,15 @@ pub struct FloodFillWork {
 }
 
 impl FloodFillWork {
-  pub const fn new(image: SafeImageView, order: FloodFillOrder, pass_index: usize) -> Self {
+  pub(super) const fn new(image: SafeImageView, order: FloodFillOrder, pass_index: usize) -> Self {
     Self { image, order, pass_index, state: None }
   }
 
-  #[cfg(test)]
-  pub fn new_seeded_for_test(
-    image: SafeImageView,
-    order: FloodFillOrder,
-    pass_index: usize,
-    ctx: &TaskContext<'_>,
-    steps: usize,
-  ) -> Self {
-    let size = image.bounds().size;
-    let pass = PASSES[pass_index];
-    let mut state = FloodFillState::new(pass.grid_size(size), order);
-    let sampler = PassSampler::new(ctx, &image, pass);
-    for _ in 0..steps {
-      let idx = state.pop_next().expect("non-empty frontier");
-      let cell = state.coords(idx);
-      let escaped = sampler.evaluate_grid_cell(cell).expect("no interrupt");
-      state.mark_evaluated(idx, cell, escaped);
-    }
-    drop(sampler);
-    Self { image, order, pass_index, state: Some(Box::new(state)) }
-  }
-
-  pub const fn image(&self) -> &SafeImageView {
+  pub(super) const fn image(&self) -> &SafeImageView {
     &self.image
   }
 
-  pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
+  pub(super) fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     count_grid_remaining_samples(
       self.image.bounds().size,
       self.pass_index,
@@ -277,7 +256,7 @@ impl FloodFillWork {
     )
   }
 
-  pub fn run(mut self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
+  pub(super) fn run(mut self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
     let size = self.image.bounds().size;
     let order = self.order;
     let passes = ctx.passes();
@@ -336,38 +315,5 @@ impl FloodFillWork {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn test_flood_fill_skips_enclosed_trapped_interior_and_preserves_distinct_orders() {
-    let grid_size = Size::new(8, 8);
-    let is_escaped = |p: Point<u32>| p.x == 0 || p.x == 7 || p.y == 0 || p.y == 7;
-
-    let mut bfs_state = FloodFillState::new(grid_size, FloodFillOrder::BreadthFirst);
-    let mut bfs_visited = Vec::new();
-    while let Some(idx) = bfs_state.pop_next() {
-      let cell = bfs_state.coords(idx);
-      bfs_visited.push(cell);
-      bfs_state.mark_evaluated(idx, cell, is_escaped(cell));
-    }
-
-    let mut dfs_state = FloodFillState::new(grid_size, FloodFillOrder::DepthFirst);
-    let mut dfs_visited = Vec::new();
-    while let Some(idx) = dfs_state.pop_next() {
-      let cell = dfs_state.coords(idx);
-      dfs_visited.push(cell);
-      dfs_state.mark_evaluated(idx, cell, is_escaped(cell));
-    }
-
-    // Breadth-first starts clockwise at (0, 0) -> (1, 0), whereas depth-first pops (7, 6) from the
-    // right edge first.
-    assert_eq!(&bfs_visited[..3], &[Point::new(0, 0), Point::new(1, 0), Point::new(2, 0)]);
-    assert_eq!(dfs_visited[0], Point::new(7, 6));
-    assert_ne!(bfs_visited, dfs_visited);
-    assert_eq!(bfs_visited.len(), 48);
-    assert_eq!(dfs_visited.len(), 48);
-    assert_eq!(bfs_state.pending_cells(), 16);
-    assert_eq!(dfs_state.pending_cells(), 16);
-  }
-}
+#[path = "flood_fill_test.rs"]
+mod tests;

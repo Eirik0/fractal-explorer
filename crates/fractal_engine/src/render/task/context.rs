@@ -17,6 +17,7 @@ pub struct YieldBudget<'a> {
 }
 
 impl<'a> YieldBudget<'a> {
+  #[must_use]
   pub const fn new(deadline_us: u64, now_us: &'a dyn Fn() -> u64) -> Self {
     Self { now_us, deadline_us }
   }
@@ -88,6 +89,7 @@ impl SampleCounter {
 }
 
 #[derive(Debug)]
+#[must_use]
 pub(super) struct TaskContext<'a> {
   config: &'a RenderConfig,
   cartesian_space: CartesianSpace,
@@ -144,7 +146,8 @@ impl<'a> TaskContext<'a> {
       return true;
     }
     // Require >= 1 completed unit of work per slice so a slow pixel never stalls a cooperative
-    // budget.
+    // budget
+    // (doc-ref: concurrency_01_atomics_and_tiles.md#cooperative-time-slice-monotonic-progress).
     if self.samples.made_progress.get()
       && self.yield_budget.is_some_and(|budget| budget.is_expired())
     {
@@ -162,47 +165,5 @@ impl Drop for TaskContext<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-  use std::num::NonZeroU32;
-  use std::sync::Arc;
-
-  use fractal_core::{Point, Rect, SafeImage, Size};
-
-  use super::*;
-  use crate::render::pass::RenderPass;
-  use crate::render::task::sampler::PassSampler;
-
-  #[test]
-  fn test_sample_counter_batches_relaxed_stores_flushes_large_batches_and_flushes_on_context_drop()
-  {
-    let control = TaskControl::new(200, true);
-    let counter = SampleCounter::new(200);
-    for _ in 0..(SAMPLES_FLUSH_STRIDE - 1) {
-      assert!(!counter.record(&control, None, 1, 1));
-    }
-    assert_eq!(control.samples_remaining(), 200);
-
-    assert!(counter.record(&control, None, 1, 1));
-    let after_stride = 200 - u64::from(SAMPLES_FLUSH_STRIDE);
-    assert_eq!(control.samples_remaining(), after_stride);
-
-    assert!(counter.record(&control, None, 1, u64::from(SAMPLES_FLUSH_STRIDE)));
-    assert_eq!(control.samples_remaining(), after_stride - u64::from(SAMPLES_FLUSH_STRIDE));
-
-    let config = RenderConfig::new(NonZeroU32::MIN);
-    let size = Size::new(1, 1);
-    let image = Arc::new(SafeImage::new(size));
-    let view = image.as_view();
-    let cartesian_space =
-      CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
-    let drop_control = TaskControl::new(10, false);
-    {
-      let ctx = TaskContext::new(&config, cartesian_space, &drop_control, None);
-      let sampler = PassSampler::new(&ctx, &view, RenderPass { step: 1, samples: 1 });
-      let row = sampler.prepare_row(0);
-      assert!(sampler.sample_row_pixel(Point::new(0, 0), row).is_ok());
-      assert_eq!(drop_control.samples_remaining(), 10);
-    }
-    assert_eq!(drop_control.samples_remaining(), 9);
-  }
-}
+#[path = "context_test.rs"]
+mod tests;

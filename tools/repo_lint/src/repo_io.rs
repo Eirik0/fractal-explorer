@@ -1,9 +1,11 @@
 //! Imperative-Shell filesystem readers, recursive repository discovery, and bounded Git I/O.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -40,6 +42,14 @@ const GIT_REPO_ENV_VARS: &[&str] = &[
   "GIT_OBJECT_DIRECTORY",
   "GIT_WORK_TREE",
 ];
+
+static GIT_BINARY_CACHE: Mutex<Option<CachedGitBinary>> = Mutex::new(None);
+
+struct CachedGitBinary {
+  cwd: Option<PathBuf>,
+  git_bin: PathBuf,
+  path_var: OsString,
+}
 
 pub(crate) fn load_config(repo_root: &Path) -> Result<RepoLintConfig, LintError> {
   let policy_raw = read_utf8(&repo_root.join(DEFAULT_CONFIG_NAME))?;
@@ -138,15 +148,22 @@ pub(crate) fn run_git_raw(
       message: format!("failed to spawn git {}: {err}", args.join(" ")),
     })?;
 
+  let deadline = Instant::now() + GIT_COMMAND_TIMEOUT;
   let stdin_pipe = child.stdin.take();
   let stdout_pipe = child.stdout.take();
   let stderr_pipe = child.stderr.take();
   let (status, stdout_bytes, stderr_bytes) = thread::scope(|scope| {
-    let in_handle = scope.spawn(|| write_child_pipe(stdin_pipe, stdin_data));
-    let out_handle = scope.spawn(|| read_child_pipe(stdout_pipe));
-    let err_handle = scope.spawn(|| read_child_pipe(stderr_pipe));
-    drop(in_handle.join());
-    let wait_res = wait_child_bounded(&mut child, GIT_COMMAND_TIMEOUT, args);
+    let (eof_tx, eof_rx) = mpsc::sync_channel::<()>(2);
+    let eof_tx_out = eof_tx.clone();
+    let in_handle =
+      stdin_data.map(|bytes| scope.spawn(move || write_child_pipe(stdin_pipe, bytes)));
+    let out_handle = scope.spawn(move || read_child_pipe_signaling(stdout_pipe, &eof_tx_out));
+    let err_handle = scope.spawn(move || read_child_pipe_signaling(stderr_pipe, &eof_tx));
+    if let Some(handle) = in_handle {
+      drop(handle.join());
+    }
+    wait_for_pipes_eof(&eof_rx, deadline);
+    let wait_res = wait_child_until(&mut child, deadline, args);
     let out_bytes = out_handle.join().unwrap_or_default();
     let err_bytes = err_handle.join().unwrap_or_default();
     wait_res.map(|exit_status| (exit_status, out_bytes, err_bytes))
@@ -163,25 +180,54 @@ pub(crate) fn run_git_raw(
 
 fn resolve_git_binary() -> Result<PathBuf, LintError> {
   let cwd = std::env::current_dir().ok();
-  let cwd_canon = cwd.as_deref().and_then(|cur| fs::canonicalize(cur).ok());
   let path_var = std::env::var_os("PATH").ok_or_else(|| LintError::Git {
     message: "PATH environment variable is unset; cannot locate git".to_owned(),
   })?;
+  if let Ok(guard) = GIT_BINARY_CACHE.lock()
+    && let Some(cached) = guard.as_ref()
+    && cached.cwd == cwd
+    && cached.path_var == path_var
+  {
+    return Ok(cached.git_bin.clone());
+  }
+
+  let resolved = find_git_in_path(&path_var, cwd.as_deref())?;
+  if let Ok(mut guard) = GIT_BINARY_CACHE.lock() {
+    *guard = Some(CachedGitBinary { cwd, git_bin: resolved.clone(), path_var });
+  }
+  Ok(resolved)
+}
+
+fn find_git_in_path(path_var: &OsStr, cwd: Option<&Path>) -> Result<PathBuf, LintError> {
+  let cwd_canon = cwd.and_then(|cur| fs::canonicalize(cur).ok());
   let candidates: &[&str] = if cfg!(windows) { &["git.exe", "git.cmd", "git"] } else { &["git"] };
-  for dir in std::env::split_paths(&path_var) {
+  for dir in std::env::split_paths(path_var) {
     if !dir.is_absolute() {
       continue;
     }
     for name in candidates {
       let full = dir.join(name);
-      if full.is_file() && !is_same_directory(&dir, cwd.as_deref(), cwd_canon.as_deref()) {
-        return Ok(full);
+      if full.is_file() && !is_same_directory(&dir, cwd, cwd_canon.as_deref()) {
+        return Ok(if cfg!(windows) { unwrap_git_for_windows_shim(full) } else { full });
       }
     }
   }
   Err(LintError::Git {
     message: "git executable not found in absolute PATH directories".to_owned(),
   })
+}
+
+fn unwrap_git_for_windows_shim(resolved: PathBuf) -> PathBuf {
+  if let Some(cmd_dir) = resolved.parent()
+    && cmd_dir.file_name().is_some_and(|name| name.eq_ignore_ascii_case("cmd"))
+    && let Some(git_root) = cmd_dir.parent()
+  {
+    let direct = git_root.join("mingw64").join("bin").join("git.exe");
+    if direct.is_file() {
+      return direct;
+    }
+  }
+  resolved
 }
 
 fn discover_via_git(repo_root: &Path) -> Result<Vec<String>, LintError> {
@@ -224,26 +270,45 @@ fn walk_dir_recursive(root: &Path, current: &Path, out: &mut Vec<String>) -> Res
   Ok(())
 }
 
-fn write_child_pipe<W: Write>(pipe: Option<W>, data: Option<&[u8]>) {
-  if let (Some(mut writer), Some(bytes)) = (pipe, data) {
+fn write_child_pipe<W: Write>(pipe: Option<W>, bytes: &[u8]) {
+  if let Some(mut writer) = pipe {
     drop(writer.write_all(bytes));
   }
 }
 
-fn read_child_pipe<R: Read>(pipe: Option<R>) -> Vec<u8> {
+fn read_child_pipe_signaling<R: Read>(pipe: Option<R>, eof_tx: &mpsc::SyncSender<()>) -> Vec<u8> {
   let mut buf = Vec::new();
   if let Some(mut reader) = pipe {
     drop(reader.read_to_end(&mut buf));
   }
+  let _sent = eof_tx.send(());
   buf
 }
 
-fn wait_child_bounded(
+fn wait_for_pipes_eof(eof_rx: &mpsc::Receiver<()>, deadline: Instant) {
+  for _ in 0..2 {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() || eof_rx.recv_timeout(remaining).is_err() {
+      break;
+    }
+  }
+}
+
+fn wait_child_until(
   child: &mut Child,
-  timeout: Duration,
+  deadline: Instant,
   args: &[&str],
 ) -> Result<ExitStatus, LintError> {
-  let deadline = Instant::now() + timeout;
+  for _ in 0..8 {
+    let polled = child.try_wait().map_err(|err| LintError::Git {
+      message: format!("failed polling git {}: {err}", args.join(" ")),
+    })?;
+    if let Some(status) = polled {
+      return Ok(status);
+    }
+    thread::yield_now();
+  }
+
   let mut poll = GIT_POLL_INITIAL;
   loop {
     let polled = child.try_wait().map_err(|err| LintError::Git {
@@ -257,7 +322,11 @@ fn wait_child_bounded(
       drop(child.kill());
       drop(child.wait());
       return Err(LintError::Git {
-        message: format!("git {} timed out after {}s", args.join(" "), timeout.as_secs()),
+        message: format!(
+          "git {} timed out after {}s",
+          args.join(" "),
+          GIT_COMMAND_TIMEOUT.as_secs()
+        ),
       });
     }
     thread::sleep(poll.min(deadline.saturating_duration_since(now)));

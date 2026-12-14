@@ -2,12 +2,12 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::fmt;
 
-pub const VERSION: &str = match option_env!("FRACTAL_EXPLORER_VERSION") {
+pub(crate) const VERSION: &str = match option_env!("FRACTAL_EXPLORER_VERSION") {
   Some(version) if !version.is_empty() => version,
-  _ => env!("CARGO_PKG_VERSION"),
+  Some(_) | None => env!("CARGO_PKG_VERSION"),
 };
 
-pub const HELP_TEXT: &str = "\
+pub(crate) const HELP_TEXT: &str = "\
 Usage: fractal_explorer [OPTIONS]
 
 Options:
@@ -17,7 +17,7 @@ Options:
   -h, --help         Print this help message and exit";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CliError {
+pub(crate) enum CliError {
   NonUtf8Argument,
   MissingPortValue,
   NonUtf8PortValue,
@@ -48,29 +48,31 @@ impl fmt::Display for CliError {
 impl Error for CliError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ServerCliOptions {
-  pub port: Option<u16>,
-  pub no_open: bool,
+pub(crate) struct ServerCliOptions {
+  pub(crate) port: Option<u16>,
+  pub(crate) no_open: bool,
 }
 
 impl ServerCliOptions {
-  pub const fn uses_single_instance(self) -> bool {
+  #[must_use]
+  pub(crate) const fn uses_single_instance(self) -> bool {
     !self.no_open && self.port.is_none()
   }
 
-  pub const fn uses_idle_exit(self) -> bool {
+  #[must_use]
+  pub(crate) const fn uses_idle_exit(self) -> bool {
     !self.no_open
   }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CliAction {
+pub(crate) enum CliAction {
   PrintHelp,
   PrintVersion,
   Run { options: ServerCliOptions },
 }
 
-pub fn parse_args<I, S>(args: I) -> Result<CliAction, CliError>
+pub(crate) fn parse_args<I, S>(args: I) -> Result<CliAction, CliError>
 where
   I: IntoIterator<Item = S>,
   S: AsRef<OsStr>,
@@ -114,68 +116,5 @@ fn parse_port_value(value: &str, existing: Option<u16>) -> Result<u16, CliError>
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn test_version_is_non_empty_semver() {
-    let parts: Vec<&str> = VERSION.split('.').collect();
-    assert_eq!(parts.len(), 3, "expected MAJOR.MINOR.PATCH version, got {VERSION}");
-    for part in parts {
-      assert!(part.parse::<u32>().is_ok(), "non-numeric semver component in {VERSION}");
-    }
-  }
-
-  #[test]
-  fn test_parse_args_defaults_and_flags() {
-    assert_eq!(
-      parse_args(std::iter::empty::<&str>()),
-      Ok(CliAction::Run { options: ServerCliOptions { port: None, no_open: false } })
-    );
-    assert_eq!(
-      parse_args(["--port", "3000", "--no-open"]),
-      Ok(CliAction::Run { options: ServerCliOptions { port: Some(3000), no_open: true } })
-    );
-    assert_eq!(
-      parse_args(["--port=8080"]),
-      Ok(CliAction::Run { options: ServerCliOptions { port: Some(8080), no_open: false } })
-    );
-    assert_eq!(parse_args(["--version"]), Ok(CliAction::PrintVersion));
-    assert_eq!(parse_args(["-V"]), Ok(CliAction::PrintVersion));
-    assert_eq!(parse_args(["--help"]), Ok(CliAction::PrintHelp));
-    assert_eq!(parse_args(["-h"]), Ok(CliAction::PrintHelp));
-  }
-
-  #[test]
-  fn test_cli_option_mode_predicates() {
-    let default_opts = ServerCliOptions { port: None, no_open: false };
-    assert!(default_opts.uses_single_instance());
-    assert!(default_opts.uses_idle_exit());
-
-    let explicit_port = ServerCliOptions { port: Some(4000), no_open: false };
-    assert!(!explicit_port.uses_single_instance());
-    assert!(explicit_port.uses_idle_exit());
-
-    let dev_supervised = ServerCliOptions { port: Some(3000), no_open: true };
-    assert!(!dev_supervised.uses_single_instance());
-    assert!(!dev_supervised.uses_idle_exit());
-  }
-
-  #[test]
-  fn test_parse_args_rejects_invalid_and_duplicate_inputs() {
-    assert_eq!(parse_args(["--port"]), Err(CliError::MissingPortValue));
-    assert_eq!(
-      parse_args(["--port", "abc"]),
-      Err(CliError::InvalidPort { value: "abc".to_owned() })
-    );
-    assert_eq!(
-      parse_args(["--port", "70000"]),
-      Err(CliError::InvalidPort { value: "70000".to_owned() })
-    );
-    assert_eq!(parse_args(["--port=3000", "--port=3001"]), Err(CliError::DuplicatePort));
-    assert_eq!(
-      parse_args(["--unknown"]),
-      Err(CliError::UnrecognizedArgument { arg: "--unknown".to_owned() })
-    );
-  }
-}
+#[path = "cli_test.rs"]
+mod tests;

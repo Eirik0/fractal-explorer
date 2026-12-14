@@ -51,7 +51,7 @@ subnormal floats without collapsing adjacent pixel steps).
    (`f64::MIN_POSITIVE`) keeps the step $s$ and adjacent-pixel delta strictly in the normal binary64
    range, preventing subnormal step underflow. $\square$
 
-## Exponential Zoom Anchor Invariance and Reversibility
+## Exponential Zoom Anchor Invariance
 
 **Symbols:** `CartesianSpace::zoom` (`MIN_ZOOM_FACTOR = -0.5`, `MAX_ZOOM_FACTOR = 0.5`).
 
@@ -82,7 +82,7 @@ faithful ($\le 1$-ULP) host `libm::exp` ($\le 3$ ULPs under correctly rounded $\
    \operatorname{fl}(e^{z}))$ differs from $s$ by at most $\le 4$ ULPs on a faithful ($\le 1$-ULP)
    host `libm::exp` ($\le 3$ ULPs when `exp` is correctly rounded within $\le 0.5$ ULP). $\square$
 
-## NaN-Safe Escape-Time Bailout Polarities and Cycle Detection
+## NaN-Safe Bailout Polarities and Cycle Detection
 
 **Symbols:** `fractals::scalar`, `fractals::simd::{avx2_fma, neon}`, `fractals::cycle_detector` in
 `crates/fractal_engine/src/fractals/`.
@@ -113,7 +113,7 @@ periodic orbits in $O(\lambda + \mu)$ steps without `NaN` false positives.
    \frac{1}{4})^2 + c_y^2$, and the period-2 bulb $(c_x + 1)^2 + c_y^2 < \frac{1}{16}$ lies strictly
    inside $K$, safely short-circuiting to interior `max_iter`. $\square$
 
-## Dyadic Subsample Exactness and Shift-Rounded Supersampling
+## Dyadic Subsample Exactness and Shift Rounding
 
 **Symbols:** `PASSES` / `RenderPass` (`render/pass.rs`) and `PassSampler`
 (`render/task/sampler.rs`).
@@ -161,7 +161,7 @@ AVX2+FMA, `eval_2` on NEON) paths.
    multi-lane `eval_4` / `eval_2` execute identical IEEE-754 rounding operations on every host
    (`0-ULP` tile-boundary and remainder-lane parity). $\square$
 
-## Holomorphic Open-Mapping Preconditions for Interior Skipping
+## Holomorphic Open-Mapping Interior Skipping
 
 **Symbols:** `FloodFillWork` (`render/task/flood_fill.rs`) and `MarianiSilverWork`
 (`render/task/mariani_silver.rs`).

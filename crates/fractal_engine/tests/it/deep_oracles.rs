@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -36,16 +34,13 @@ fn render_complete(
 }
 
 #[test]
-fn test_deep_release_oracle_high_iteration_strategies_match_bit_exact() {
+fn deep_release_oracle_high_iteration_strategies_match_bit_exact() {
   let size = Size::new(64, 64);
   let mut config = RenderConfig::new(NonZeroU32::MIN);
   config.max_iterations = 25_000;
   // Verify 1x (4-wide SIMD scanline vs scalar-FMA flood-fill/mariani-silver) and 4x supersampling
   // separately.
-  let pass_masks = [
-    PassMask::try_new(1 << 5).expect("valid 1x pass mask"),
-    PassMask::try_new(1 << 6).expect("valid 4x pass mask"),
-  ];
+  let pass_masks = [PassMask::try_new(1 << 5).unwrap(), PassMask::try_new(1 << 6).unwrap()];
 
   let scenes = [
     // Seahorse valley boundary + interior bulbs.
@@ -76,7 +71,7 @@ fn test_deep_release_oracle_high_iteration_strategies_match_bit_exact() {
 }
 
 #[test]
-fn test_deep_release_oracle_known_mathematical_escape_and_period_points() {
+fn deep_release_oracle_known_mathematical_escape_and_period_points() {
   let max_iter = 50_000;
   let mandelbrot = Fractal::Mandelbrot;
   // Main cardioid, period-2 bulb, period-4 center, period-3 island, and pre-periodic point i.
@@ -95,8 +90,7 @@ fn test_deep_release_oracle_known_mathematical_escape_and_period_points() {
 
   // Parabolic cusp approaches 1/4 + eps slowly: pi / sqrt(eps) iterations (~314,159 for 1e-10;
   // ~3,142 for 1e-6).
-  let cusp =
-    mandelbrot.escape_time(Point::new(0.25 + 1.0e-6, 0.0), max_iter, || false).expect("complete");
+  let cusp = mandelbrot.escape_time(Point::new(0.25 + 1.0e-6, 0.0), max_iter, || false).unwrap();
   assert!((3_100..=3_200).contains(&cusp), "unexpected cusp escape count {cusp}");
 
   // Exact Julia origin alignment across 128x128 grid samples.

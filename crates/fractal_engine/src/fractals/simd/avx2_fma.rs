@@ -19,8 +19,8 @@ use std::arch::x86_64::{
 
 use fractal_core::Point;
 
-use super::record_lanes;
-use crate::fractals::{INTERRUPT_POLL_INTERVAL, Julia};
+use super::lanes::record_lanes;
+use crate::fractals::model::{INTERRUPT_POLL_INTERVAL, Julia};
 
 #[derive(Clone, Copy)]
 struct Avx2Init {
@@ -30,13 +30,6 @@ struct Avx2Init {
   y: __m256d,
   start_iter: u32,
   active: u32,
-}
-
-#[inline]
-#[target_feature(enable = "avx2,fma")]
-fn movemask(cmp: __m256d) -> u32 {
-  #[expect(clippy::cast_sign_loss, reason = "_mm256_movemask_pd sets only bits 0..=3")]
-  (_mm256_movemask_pd(cmp) as u32)
 }
 
 #[target_feature(enable = "avx2,fma")]
@@ -146,4 +139,11 @@ fn iterate_avx2_4(
   }
 
   Some(results)
+}
+
+#[inline]
+#[target_feature(enable = "avx2,fma")]
+fn movemask(cmp: __m256d) -> u32 {
+  #[expect(clippy::cast_sign_loss, reason = "_mm256_movemask_pd sets only bits 0..=3")]
+  (_mm256_movemask_pd(cmp) as u32)
 }

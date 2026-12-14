@@ -23,7 +23,7 @@ impl Task for RenderTask {
 }
 
 #[derive(Debug)]
-pub enum Message {
+pub(super) enum Message {
   Render { command: RenderCommand },
   WorkerAvailable { worker_id: usize, result: RenderResult },
   Pause,
@@ -31,15 +31,16 @@ pub enum Message {
 }
 
 #[derive(Debug)]
-pub struct Renderer {
+pub(super) struct Renderer {
   coordinator: RenderCoordinator,
   frame_state: Arc<Mutex<FrameState>>,
+  // RFC-1857 drop order: join `workers` before dropping `receiver`.
   workers: Box<[ThreadWorker<RenderTask>]>,
   receiver: mpsc::Receiver<Message>,
 }
 
 impl Renderer {
-  pub fn new(
+  pub(super) fn new(
     config: RenderConfig,
     frame_state: Arc<Mutex<FrameState>>,
     sender: &mpsc::Sender<Message>,
@@ -57,7 +58,7 @@ impl Renderer {
     Self { coordinator: RenderCoordinator::new(config), frame_state, workers, receiver }
   }
 
-  pub fn run(&mut self) {
+  pub(super) fn run(&mut self) {
     while let Ok(message) = self.receiver.recv() {
       let flow = match message {
         Message::Render { command } => self.handle_command(command),
@@ -68,7 +69,7 @@ impl Renderer {
         Message::Pause => self.handle_pause(),
         Message::Shutdown => {
           self.coordinator.cancel_active_workers();
-          let _ = self.wait_for_workers();
+          self.wait_for_workers();
           ControlFlow::Break(())
         }
       };
@@ -129,7 +130,7 @@ impl Renderer {
         Message::WorkerAvailable { worker_id, result: _ } => {
           self.coordinator.reclaim_worker(worker_id);
         }
-        _ => messages.push(message),
+        Message::Render { .. } | Message::Pause | Message::Shutdown => messages.push(message),
       }
     }
     messages.extend(self.receiver.try_iter());
@@ -158,45 +159,5 @@ impl CompletionHandler<RenderTask> for WorkerCompletionHandler {
 }
 
 #[cfg(test)]
-mod tests {
-  use std::num::NonZeroU32;
-
-  use fractal_core::{Point, Size};
-
-  use super::*;
-
-  #[test]
-  fn test_renderer_drains_queued_channel_bursts_and_shuts_down_cleanly() {
-    let two = NonZeroU32::new(2).expect("non-zero");
-    let (sender, receiver) = mpsc::channel();
-    let frame_state = Arc::new(Mutex::new(FrameState::new()));
-    let mut renderer =
-      Renderer::new(RenderConfig::new(two), Arc::clone(&frame_state), &sender, receiver);
-    let size = Size::new(8, 8);
-    let mut last_idle = None;
-
-    let mut updated_config = RenderConfig::new(two);
-    updated_config.max_iterations = 64;
-    sender
-      .send(Message::Render { command: RenderCommand::SetConfig { config: updated_config } })
-      .expect("send config");
-    sender
-      .send(Message::Render { command: RenderCommand::Pan { offset: Point::new(2.0, 0.0) } })
-      .expect("send pan");
-
-    assert!(renderer.handle_command(RenderCommand::SetSize { size }).is_continue());
-    assert_eq!(
-      frame_state
-        .lock()
-        .expect("lock frame state")
-        .snapshot(size, &mut last_idle)
-        .expect("snapshot")
-        .render_id,
-      1
-    );
-
-    // Queue a Shutdown while workers are active so `drain_and_finish` exits cleanly.
-    sender.send(Message::Shutdown).expect("send shutdown");
-    assert!(renderer.handle_pause().is_break());
-  }
-}
+#[path = "renderer_test.rs"]
+mod tests;

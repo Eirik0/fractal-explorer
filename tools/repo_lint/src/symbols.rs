@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use object::read::archive::ArchiveFile;
 use object::{Object, ObjectSymbol};
-use wasmparser::{KnownCustom, Name, Parser, Payload};
+use wasmparser::{KnownCustom, Linking, Name, Parser, Payload, SymbolInfo};
 
 use crate::config::{Diagnostic, LintError, normalize_rel_path};
 
@@ -23,7 +23,8 @@ pub(crate) fn check_symbols(
   }
   let mut diags = Vec::new();
   for artifact in artifact_paths {
-    let full = if artifact.is_absolute() { artifact.clone() } else { repo_root.join(artifact) };
+    let raw_full = if artifact.is_absolute() { artifact.clone() } else { repo_root.join(artifact) };
+    let full = resolve_artifact_path(raw_full);
     let bytes = fs::read(&full).map_err(|source| LintError::Io { path: full.clone(), source })?;
     let display = full.strip_prefix(repo_root).map_or_else(
       |_| full.to_string_lossy().into_owned(),
@@ -40,6 +41,16 @@ pub(crate) fn check_symbols(
     }
   }
   Ok(diags)
+}
+
+fn resolve_artifact_path(path: PathBuf) -> PathBuf {
+  if !path.is_file() && path.extension().is_none() {
+    let exe_candidate = path.with_extension("exe");
+    if exe_candidate.is_file() {
+      return exe_candidate;
+    }
+  }
+  path
 }
 
 fn inspect_artifact_bytes(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintError> {
@@ -116,16 +127,25 @@ fn inspect_wasm_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintEr
           }
         }
       }
-      Payload::CustomSection(reader) => {
-        if reader.name() == "linking" {
-          saw_symbol_metadata = true;
+      Payload::CustomSection(reader) => match reader.as_known() {
+        KnownCustom::Linking(linking_reader) => {
+          if collect_wasm_linking_symbols(label, &linking_reader, &mut hits)? {
+            saw_symbol_metadata = true;
+          }
         }
-        if let KnownCustom::Name(name_reader) = reader.as_known()
-          && collect_wasm_function_names(name_reader, &mut hits)
-        {
-          saw_symbol_metadata = true;
+        KnownCustom::Name(name_reader) => {
+          if collect_wasm_function_names(name_reader, &mut hits) {
+            saw_symbol_metadata = true;
+          }
         }
-      }
+        _ if reader.name() == "linking" => {
+          return Err(LintError::Parse {
+            path: label.to_owned(),
+            message: "malformed wasm `linking` custom section".to_owned(),
+          });
+        }
+        _ => {}
+      },
       _ => {}
     }
   }
@@ -136,6 +156,35 @@ fn inspect_wasm_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintEr
     });
   }
   Ok(hits)
+}
+
+fn collect_wasm_linking_symbols(
+  label: &str,
+  linking_reader: &wasmparser::LinkingSectionReader<'_>,
+  hits: &mut Vec<String>,
+) -> Result<bool, LintError> {
+  let mut saw_function_symbols = false;
+  for subsection_res in linking_reader.subsections() {
+    let subsection = subsection_res.map_err(|err| LintError::Parse {
+      path: label.to_owned(),
+      message: format!("invalid wasm linking subsection: {err}"),
+    })?;
+    if let Linking::SymbolTable(map) = subsection {
+      for sym_res in map {
+        let sym = sym_res.map_err(|err| LintError::Parse {
+          path: label.to_owned(),
+          message: format!("invalid wasm symbol table entry: {err}"),
+        })?;
+        if let SymbolInfo::Func { name: Some(name), .. } = sym {
+          saw_function_symbols = true;
+          if is_software_fma_symbol(name) {
+            hits.push(name.to_owned());
+          }
+        }
+      }
+    }
+  }
+  Ok(saw_function_symbols)
 }
 
 fn collect_wasm_function_names(

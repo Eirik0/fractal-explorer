@@ -17,9 +17,15 @@ Valid proof paragraph.
 ```rust
 let too_wide = "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
 ```
+-- AGENTS.md --
+Valid example `doc-ref: math_01_ieee754_and_kernels.md#...` and broken doc-ref: math_01_ieee754_and_kernels.md#stale-in-agents.
 -- crates/core/src/lib.rs --
-// doc-ref: math_01_ieee754_and_kernels.md#nan-safe-escape-time-bailout-polarities
+//! Meta mention `doc-ref:` in prose is allowed.
+// Sentence-ending punctuation works: See doc-ref: math_01_ieee754_and_kernels.md#nan-safe-escape-time-bailout-polarities.
 // doc-ref: math_01_ieee754_and_kernels.md#missing-theorem
+// Wildcard ellipsis in Rust is rejected: doc-ref: math_01_ieee754_and_kernels.md#...
+// Wrapped citation fails closed: doc-ref:
+// math_01_ieee754_and_kernels.md#nan-safe-escape-time-bailout-polarities
 pub fn valid() {}
 "#;
   let files = parse_txtar(archive);
@@ -68,6 +74,7 @@ pub fn valid() {}
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("md-fence-width"));
   assert!(rules.contains("doc-ref-anchor"));
-  assert_eq!(diags.len(), 2);
+  assert_eq!(diags.iter().filter(|d| d.rule == "doc-ref-anchor").count(), 4, "{diags:?}");
+  assert_eq!(diags.len(), 5, "{diags:?}");
   drop(fs::remove_dir_all(&temp));
 }

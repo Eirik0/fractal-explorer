@@ -88,6 +88,60 @@ export const missingValue = ;
   drop(fs::remove_dir_all(&temp));
 }
 
+#[test]
+fn flags_cfg_test_hooks_in_s1_library_crates_while_allowing_host_packages() {
+  let archive = r#"
+-- crates/lib_a/src/hooked.rs --
+pub struct Model(u32);
+impl Model {
+  #[cfg(test)]
+  pub fn seeded_for_test() -> Self {
+    Self(1)
+  }
+}
+#[cfg(test)]
+fn free_hook_for_test() -> u32 {
+  2
+}
+#[cfg(test)]
+#[path = "hooked_test.rs"]
+mod tests;
+-- crates/app_server/src/auth.rs --
+pub struct HostAuth;
+impl HostAuth {
+  #[cfg(test)]
+  pub(crate) fn new_for_test() -> Self {
+    Self
+  }
+}
+#[cfg(test)]
+#[path = "auth_test.rs"]
+mod tests;
+-- crates/app_server/src/auth_test.rs --
+use std::net::TcpListener;
+#[test]
+fn host_package_test_may_bind_loopback() {
+  drop(TcpListener::bind("127.0.0.1:0"));
+}
+"#;
+  let files_map = parse_txtar(archive);
+  let temp = make_temp_dir("hygiene_library_hooks");
+  for (rel, body) in &files_map {
+    let full = temp.join(rel);
+    fs::create_dir_all(full.parent().expect("parent")).expect("mkdir");
+    fs::write(full, body).expect("write");
+  }
+  let paths: Vec<String> = files_map.keys().cloned().collect();
+  let diags = check_hygiene(&temp, &sample_config(), &paths).expect("hygiene check");
+  assert_eq!(
+    diags.iter().filter(|d| d.rule == "rust-no-library-test-hooks").count(),
+    2,
+    "expected S1 library impl hook and free fn hook to fire while host_packages hook passes: {diags:?}"
+  );
+  assert_eq!(diags.len(), 2, "{diags:?}");
+  drop(fs::remove_dir_all(&temp));
+}
+
 fn sample_config() -> RepoLintConfig {
   RepoLintConfig {
     general: GeneralConfig {

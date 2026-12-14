@@ -1,4 +1,26 @@
-use super::{inspect_artifact_bytes, is_software_fma_symbol};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::{check_symbols, inspect_artifact_bytes, is_software_fma_symbol};
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn check_symbols_resolves_bare_binary_path_to_windows_exe_artifact() {
+  let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+  let dir = std::env::temp_dir().join(format!("repo-lint-sym-{}-{id}", std::process::id()));
+  fs::create_dir_all(&dir).unwrap();
+  let clean_wasm: &[u8] = &[
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x02, 0x10,
+    0x01, 0x03, b'e', b'n', b'v', 0x08, b'a', b'v', b'x', b'2', b'_', b'f', b'm', b'a', 0x00, 0x00,
+  ];
+  fs::write(dir.join("server_bin.exe"), clean_wasm).unwrap();
+
+  let diags = check_symbols(&dir, &[PathBuf::from("server_bin")]).unwrap();
+  drop(fs::remove_dir_all(&dir));
+  assert_eq!(diags, []);
+}
 
 #[test]
 fn matches_exact_c_libm_and_compiler_builtins_fma_without_flagging_simd_kernels() {
@@ -77,4 +99,39 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
   ];
   let err = inspect_artifact_bytes("stripped.wasm", stripped_wasm).expect_err("must reject strip");
   assert!(err.to_string().contains("stripped wasm binary"));
+
+  // Relocatable Wasm object with Code section and `linking` WASM_SYMBOL_TABLE defining `fma`
+  // (no ImportSection and no `name` section) must detect the software-FMA function symbol.
+  let mut linking_with_fma = stripped_wasm.to_vec();
+  linking_with_fma.extend_from_slice(&[
+    0x00, 0x13, // custom section, payload len = 19
+    0x07, b'l', b'i', b'n', b'k', b'i', b'n', b'g', // section name "linking"
+    0x02, // linking metadata version 2
+    0x08, 0x08, // WASM_SYMBOL_TABLE (8), payload len = 8
+    0x01, // 1 symbol entry
+    0x00, 0x00, 0x00, // SYMTAB_FUNCTION (0), flags = 0, index = 0
+    0x03, b'f', b'm', b'a', // function symbol name "fma"
+  ]);
+  let linking_hits =
+    inspect_artifact_bytes("linking_fma.o", &linking_with_fma).expect("valid linking symbol table");
+  assert_eq!(linking_hits, vec!["fma".to_owned()]);
+
+  // Empty `linking` section (0 function symbols) with Code bodies must fail closed.
+  let mut empty_linking = stripped_wasm.to_vec();
+  empty_linking.extend_from_slice(&[
+    0x00, 0x09, // custom section, payload len = 9
+    0x07, b'l', b'i', b'n', b'k', b'i', b'n', b'g', // section name "linking"
+    0x02, // linking metadata version 2, 0 subsections
+  ]);
+  let empty_err =
+    inspect_artifact_bytes("empty_linking.o", &empty_linking).expect_err("must reject empty table");
+  assert!(empty_err.to_string().contains("stripped wasm binary"));
+
+  // Malformed `linking` custom section (missing version / truncated subsection) must fail closed.
+  let mut malformed_linking = stripped_wasm.to_vec();
+  malformed_linking.extend_from_slice(&[
+    0x00, 0x08, // custom section, payload len = 8
+    0x07, b'l', b'i', b'n', b'k', b'i', b'n', b'g', // section name "linking", missing version
+  ]);
+  inspect_artifact_bytes("malformed_linking.o", &malformed_linking).unwrap_err();
 }

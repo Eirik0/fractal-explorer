@@ -1,0 +1,58 @@
+use super::*;
+
+fn nz(value: u32) -> NonZeroU32 {
+  NonZeroU32::new(value).unwrap()
+}
+
+#[test]
+fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
+  let initial_size = Size::new(32, 24);
+  let mut viewport = ViewportState::new_space_only(initial_size);
+  assert_eq!(viewport.allocated_image_size(), None);
+  assert!(viewport.image.is_none());
+
+  let first_image = viewport.ensure_image();
+  assert_eq!(first_image.size(), initial_size);
+  assert_eq!(viewport.allocated_image_size(), Some(initial_size));
+
+  let cached_image = viewport.ensure_image();
+  assert!(Arc::ptr_eq(&first_image, &cached_image));
+
+  // Same-dimension resize leaves the allocated SafeImage untouched.
+  viewport.set_space_size(initial_size);
+  assert!(Arc::ptr_eq(&first_image, viewport.image.as_ref().unwrap()));
+
+  // Changing dimensions drops the stale image while preserving the complex viewport center.
+  let resized = Size::new(64, 48);
+  viewport.set_space_size(resized);
+  assert_eq!(viewport.allocated_image_size(), None);
+  assert!(viewport.cartesian_space().transform_x(32.0).abs() < 1e-12);
+  assert!(viewport.cartesian_space().transform_y(24.0).abs() < 1e-12);
+
+  assert!(!viewport.update_space(|space| space.translate(Point::new(0.0, 0.0))));
+  assert!(viewport.update_space(|space| space.translate(Point::new(4.0, -2.0))));
+
+  let reallocated = viewport.ensure_image();
+  assert_eq!(reallocated.size(), resized);
+  assert!(!Arc::ptr_eq(&first_image, &reallocated));
+}
+
+#[test]
+fn partition_viewport_splits_largest_region_and_clamps_on_tiny_images() {
+  let image = Arc::new(SafeImage::new(Size::new(16, 8)));
+  let (views, splits) = partition_viewport(&image, nz(4));
+  assert_eq!(views.len(), 4);
+  assert_eq!(splits.len(), 3);
+  let total_area: u64 = views.iter().map(|view| view.bounds().size.area()).sum();
+  assert_eq!(total_area, 128);
+
+  let tiny = Arc::new(SafeImage::new(Size::new(2, 1)));
+  let (tiny_views, tiny_splits) = partition_viewport(&tiny, nz(8));
+  assert_eq!(tiny_views.len(), 2);
+  assert_eq!(tiny_splits, vec![SplitLine::between(tiny_views[0].bounds(), tiny_views[1].bounds())]);
+
+  let single = Arc::new(SafeImage::new(Size::new(1, 1)));
+  let (single_views, single_splits) = partition_viewport(&single, nz(4));
+  assert_eq!(single_views.len(), 1);
+  assert_eq!(single_splits, []);
+}

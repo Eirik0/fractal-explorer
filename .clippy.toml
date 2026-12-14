@@ -18,3 +18,11 @@ reason = "emits software libm::fma without #[target_feature]; use plain */+ or h
 [[disallowed-methods]]
 path = "f64::mul_add"
 reason = "emits software libm::fma without #[target_feature]; use plain */+ or hardware FMA kernels"
+
+[[disallowed-types]]
+path = "std::collections::HashMap"
+reason = "non-deterministic iteration order; use BTreeMap or sorted Vec"
+
+[[disallowed-types]]
+path = "std::collections::HashSet"
+reason = "non-deterministic iteration order; use BTreeSet or sorted Vec"

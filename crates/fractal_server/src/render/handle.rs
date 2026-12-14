@@ -16,15 +16,16 @@ use fractal_engine::render::{
 use super::renderer::{Message, Renderer};
 
 #[derive(Debug)]
-pub struct RenderHandle {
-  frame_state: Arc<Mutex<FrameState>>,
+#[must_use]
+pub(crate) struct RenderHandle {
   config: RenderConfig,
+  frame_state: Arc<Mutex<FrameState>>,
   sender: mpsc::Sender<Message>,
   join_handle: Option<thread::JoinHandle<()>>,
 }
 
 impl RenderHandle {
-  pub fn new(max_threads: NonZeroU32) -> Self {
+  pub(crate) fn new(max_threads: NonZeroU32) -> Self {
     let (sender, receiver) = mpsc::channel();
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
     let config = RenderConfig::new(max_threads);
@@ -41,14 +42,15 @@ impl RenderHandle {
       })
       .expect("failed to spawn Renderer thread");
 
-    Self { frame_state, config, sender, join_handle: Some(join_handle) }
+    Self { config, frame_state, sender, join_handle: Some(join_handle) }
   }
 
-  pub fn config(&self) -> RenderConfig {
+  #[must_use]
+  pub(crate) fn config(&self) -> RenderConfig {
     self.config.clone()
   }
 
-  pub fn snapshot_frame(
+  pub(crate) fn snapshot_frame(
     &self,
     expected_size: Size<u32>,
     last_idle_render_id: &mut Option<u32>,
@@ -60,31 +62,31 @@ impl RenderHandle {
       .snapshot(expected_size, last_idle_render_id)
   }
 
-  pub fn pause(&self) {
+  pub(crate) fn pause(&self) {
     self.sender.send(Message::Pause).expect("failed to send pause command");
   }
 
-  pub fn set_size(&self, size: Size<u32>) {
+  pub(crate) fn set_size(&self, size: Size<u32>) {
     self.send_render_command(RenderCommand::SetSize { size });
   }
 
-  pub fn pan(&self, offset: Point<f64>) {
+  pub(crate) fn pan(&self, offset: Point<f64>) {
     self.send_render_command(RenderCommand::Pan { offset });
   }
 
-  pub fn zoom(&self, center: Point<f64>, delta: f64) {
+  pub(crate) fn zoom(&self, center: Point<f64>, delta: f64) {
     self.send_render_command(RenderCommand::Zoom { center, delta });
   }
 
-  pub fn reset_view(&self) {
+  pub(crate) fn reset_view(&self) {
     self.send_render_command(RenderCommand::ResetView);
   }
 
-  pub fn set_fractal_settings(&mut self, fractal: Fractal) {
+  pub(crate) fn set_fractal_settings(&mut self, fractal: Fractal) {
     self.update_config(|config| config.fractal = fractal);
   }
 
-  pub fn set_render_settings(
+  pub(crate) fn set_render_settings(
     &mut self,
     max_iterations: u32,
     strategy: RenderStrategy,
@@ -97,12 +99,12 @@ impl RenderHandle {
     });
   }
 
-  pub fn set_color_settings(&mut self, palette: Palette) {
+  pub(crate) fn set_color_settings(&mut self, palette: Palette) {
     let palette = Arc::new(palette);
     self.update_config(|config| config.palette = palette);
   }
 
-  pub fn set_thread_count(&mut self, thread_count: NonZeroU32) {
+  pub(crate) fn set_thread_count(&mut self, thread_count: NonZeroU32) {
     self.update_config(|config| config.set_thread_count(thread_count));
   }
 
@@ -118,53 +120,13 @@ impl RenderHandle {
 
 impl Drop for RenderHandle {
   fn drop(&mut self) {
-    let _ = self.sender.send(Message::Shutdown);
+    drop(self.sender.send(Message::Shutdown));
     if let Some(join_handle) = self.join_handle.take() {
-      let _ = join_handle.join();
+      drop(join_handle.join());
     }
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use std::time::{Duration, Instant};
-
-  use super::*;
-
-  #[test]
-  fn test_render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
-    for strategy in [
-      RenderStrategy::FloodFillBreadthFirst,
-      RenderStrategy::FloodFillDepthFirst,
-      RenderStrategy::MarianiSilver,
-      RenderStrategy::Scanline,
-    ] {
-      let mut handle = RenderHandle::new(NonZeroU32::new(4).expect("non-zero"));
-      handle.set_thread_count(NonZeroU32::MIN);
-      handle.set_render_settings(64, strategy, PassMask::DEFAULT);
-      let target_size = Size::new(6, 4);
-      handle.set_size(target_size);
-      handle.set_thread_count(NonZeroU32::new(3).expect("non-zero"));
-
-      let deadline = Instant::now() + Duration::from_secs(5);
-      let mut last_idle = None;
-      let mut final_snapshot = None;
-
-      while Instant::now() < deadline {
-        if let Some(snapshot) = handle.snapshot_frame(target_size, &mut last_idle)
-          && snapshot.cursors.is_empty()
-          && last_idle.is_some()
-        {
-          final_snapshot = Some(snapshot);
-          break;
-        }
-        thread::sleep(Duration::from_millis(2));
-      }
-
-      let snapshot = final_snapshot.expect("render completed within timeout");
-      assert_eq!(snapshot.image.pixel_count(), 24);
-      assert!(snapshot.image.pixels().all(|pixel| pixel != 0));
-      assert!(handle.snapshot_frame(target_size, &mut last_idle).is_none());
-    }
-  }
-}
+#[path = "handle_test.rs"]
+mod tests;

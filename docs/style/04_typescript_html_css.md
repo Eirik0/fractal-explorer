@@ -12,9 +12,10 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
   (`"embeddedLanguageFormatting": "off"`). Include explicit `.ts` extensions on relative imports and
   ban `enum`, `namespace`, and constructor parameter properties.
 - **Casing, `undefined` Over `null`, & Named Return Records:**
-  - Use `snake_case` file stems (`unicorn/filename-case`), `strictCamelCase` functions, variables,
-    parameters, and properties, word-cased `PascalCase` types (`Rgb`, `WebGpu`, `Canvas2D`), and
-    `UPPER_CASE` primitive constants. Prefix unused parameters with `_` (or bare `_`).
+  - Use `snake_case` file stems (`unicorn/filename-case`), `strictCamelCase` functions (including
+    top-level function-valued `const` bindings), variables, parameters, and properties, word-cased
+    `PascalCase` types (`Rgb`, `WebGpu`, `Canvas2D`), and `UPPER_CASE` primitive constants. Prefix
+    unused parameters with `_` (or bare `_`).
   - Prefer `undefined` over `null` (`unicorn/no-null`); wrap unavoidable DOM/Web API `null` returns
     immediately with `?? undefined`.
   - Return named `readonly` objects

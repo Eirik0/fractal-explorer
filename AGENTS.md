@@ -74,12 +74,12 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   contracts via split `assert!` / pure `assert(cond, "msg")` (never silent `undefined`).
 - **Determinism & two-tier gates:** Use `BTreeMap` or sorted `Vec`; separate `0-ULP` algebraic /
   hardware-FMA parity from `1–2 ULP` host-`libm` transcendental ops; keep `just check` hermetic
-  (`< 2.0 s` `cargo-nextest` timeout), backed by `just check-deep` (Miri + `--release`
-  `deep-tests`).
+  (`< 2.0 s` `cargo-nextest` timeout + `wasm32` Clippy), backed by `just check-deep` (Miri +
+  `--release` `deep-tests` + `release-symbols` `check-symbols`).
 - **Zero naked suppressions & anti-ratchet:** Ban naked suppressions, production `as unknown as T`,
-  weakened assertions, and `S1` ceiling/`repo_lint_baseline.json` relaxations
-  (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes,
-  single-line `typescript/no-unsafe-type-assertion -- <reason>` in `worker_transport.ts`, and
+  weakened assertions, and `S1` ceiling or baseline-waiver relaxations (`just check-thresholds`);
+  use `#[expect(..., reason = "...")]` (exempting TS test fakes, single-line
+  `typescript/no-unsafe-type-assertion -- <reason>` in `worker_transport.ts`, and
   `# pyright: ignore[reportAny]` in the 5 Python boundary decoders). Halt and align via
   [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) on spec conflicts.
 

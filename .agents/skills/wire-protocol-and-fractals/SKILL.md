@@ -53,15 +53,15 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
      `NonZeroU32::new(thread_count)`), and **update
      `crates/fractal_state/src/client-messages.golden.json`,
      `crates/fractal_state/src/server-messages.golden.json`, `src/protocol_api_test.ts`, and
-     `crates/fractal_state/src/wire.rs` unit tests** in lockstep.
+     `crates/fractal_state/src/wire_test.rs` unit tests** in lockstep.
 4. **Backend routing & transport bounds
    (`crates/fractal_server/src/{main.rs,server/auth.rs,render/}` &
    `crates/fractal_engine/src/render/coordinator.rs`):**
-   - Route validated `ClientCommand` in `ActiveSession::handle_client_command` -> `RenderHandle` ->
-     `RenderCommand` -> `RenderCoordinator` (coalesced in `PendingBatch` while `Renderer` drains
-     cancelled workers), keeping `serde` and wire DTOs in `fractal_state`, scheduling/coalescing in
-     `fractal_engine` (`RenderConfig` storing `NonZeroU32` thread counts), and HTTP/WS glue in
-     `fractal_server`.
+   - Route validated `ClientCommand` in `ActiveSession::handle_client_command`
+     (`crates/fractal_server/src/server/session.rs`) -> `RenderHandle` -> `RenderCommand` ->
+     `RenderCoordinator` (coalesced in `PendingBatch` while `Renderer` drains cancelled workers),
+     keeping `serde` and wire DTOs in `fractal_state`, scheduling/coalescing in `fractal_engine`
+     (`RenderConfig` storing `NonZeroU32` thread counts), and HTTP/WS glue in `fractal_server`.
    - Preserve `WebSocketUpgrade` DoS limits (`256 KiB` `max_frame_size` and `max_message_size`,
      bounded write buffers) and `ServerAuth` (`crates/fractal_server/src/server/auth.rs`): 256-bit
      `getrandom` launch/session tokens, one-time `GET /launch?token=<hex>` -> `303` to `/` setting
@@ -81,7 +81,7 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
      `split_count`, `completed_count`, `...cursors`, `...splits`, `...completed`, `...pixels`),
      converting lengths via `u32::try_from(...).expect(...)` and reading pixels via
      `SafeImage::pixels()`.
-   - Update unit tests in `crates/fractal_server/src/server/frame_encoder.rs`.
+   - Update unit tests in `crates/fractal_server/src/server/frame_encoder_test.rs`.
 2. **Client unpacking (`fractal-explorer-ui/src/worker/frame_decoder.ts` &
    `frame_decoder_test.ts`):**
    - Import word-stride constants from `./frame_api.ts` and preserve fail-fast `assert(...)` layout
@@ -102,7 +102,7 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
      `INTERRUPT_POLL_INTERVAL` (`4_096`-step) inner chunk loop, returning `Option<u32>` (`None` on
      interrupt) so `fractals/` stays free of `render`/`atomic` dependencies and the hot inner loop
      stays register-resident.
-   - Add a struct-style variant to `Fractal` in `fractals.rs` and wire
+   - Add a struct-style variant to `Fractal` in `fractals/model.rs` and wire
      `KernelDispatch::{eval_1, eval_4}` in `fractals/simd.rs` (`simd/{avx2_fma,neon}.rs`, keeping
      `#![forbid(unsafe_code)]` and `// cSpell:words` headers on intrinsic submodules and audited
      `#[expect(unsafe_code)]` dispatch solely in `simd.rs`).
@@ -115,14 +115,14 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
      `just fix-contracts` to regenerate `FRACTAL_*` constants and `FractalDescriptor` in
      `src/protocol_api.ts`, and update `crates/fractal_state/src/client-messages.golden.json`,
      `crates/fractal_state/src/server-messages.golden.json`, `src/protocol_api_test.ts`, and
-     `crates/fractal_state/src/wire.rs` round-trip unit tests.
+     `crates/fractal_state/src/wire_test.rs` round-trip unit tests.
 3. **Frontend controls (`fractal-explorer-ui/src/settings/fractal.ts`):**
    - Import the generated `FRACTAL_*` discriminant from `../protocol_api.ts` and update
      `mountFractalSettings` and `buildFractalDescriptor` in `settings/fractal.ts`.
 
 ## Verification
 
-1. Run `just fix` then `just check` (verifies `repo_lint emit-contracts` parity, Rust workspace + UI
-   - linter + Python unit tests, `cargo doc --no-deps`, Vite `ecma: 2022` `#private` minification,
-     and `-p fractal_server` `embed-assets`), plus `just check-deep` when modifying fractal kernels,
-     SIMD dispatch, or atomic/memory primitives.
+1. Run `just fix` then `just check` (verifies `repo_lint emit-contracts` parity, Rust workspace, UI,
+   linter, and Python unit tests, `wasm32` Clippy, `cargo doc --no-deps`, Vite `ecma: 2022`
+   `#private` minification, and `-p fractal_server` `embed-assets`), plus `just check-deep` when
+   modifying fractal kernels, SIMD dispatch, or atomic/memory primitives.

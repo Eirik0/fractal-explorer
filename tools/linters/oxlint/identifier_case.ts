@@ -7,6 +7,7 @@ import {
   isTopLevelConst,
   isTypeParameterPascalCase,
   isUpperCase,
+  unwrapTypeExpressions,
 } from "./ast_queries.ts";
 import {
   type AstNode,
@@ -29,10 +30,11 @@ export interface IdentifierCaseOptions {
   readonly allowObjectPropertyKeys?: boolean;
 }
 
+type DeclaratorKind = "functionConst" | "primitiveConst" | "topLevelConst" | "variable";
 type IdentifierCaseContext = RuleContext<readonly [IdentifierCaseOptions?]>;
 
 const ESTREE_PREFIX_PATTERN = /^(?:TS|JSX)/u;
-const CREATE_FUNCTION_TYPES = new Set(["FunctionExpression", "ArrowFunctionExpression"]);
+const FUNCTION_EXPRESSION_TYPES = new Set(["FunctionExpression", "ArrowFunctionExpression"]);
 
 export const identifierCaseRule: OxlintRule<readonly [IdentifierCaseOptions?]> = {
   meta: {
@@ -218,7 +220,7 @@ function isEstreeVisitorKey(node: MemberLikeNode, rawName: string): boolean {
 
 function isReturnedByCreateMethod(objectNode: AstNode): boolean {
   const owner = unwrapVisitorOwner(objectNode);
-  if (!owner || !CREATE_FUNCTION_TYPES.has(owner.type)) return false;
+  if (!owner || !FUNCTION_EXPRESSION_TYPES.has(owner.type)) return false;
   const enclosing = owner.parent;
   if (!enclosing) return false;
   if (enclosing.type !== "Property" && enclosing.type !== "MethodDefinition") return false;
@@ -243,48 +245,63 @@ function unwrapVisitorOwner(objectNode: AstNode): AstNode | undefined {
 }
 
 function checkVariableDeclarator(context: RuleContext, node: VariableDeclaratorNode): void {
-  const topLevelConst = isTopLevelConst(node);
-  const primitiveConst =
-    topLevelConst && node.id.type === "Identifier" && isPrimitiveLiteralInitializer(node.init);
+  const kind = classifyDeclarator(node);
   for (const identifier of collectPatternIdentifiers(node.id)) {
-    checkDeclaratorIdentifier(context, identifier, topLevelConst, primitiveConst);
+    checkDeclaratorIdentifier(context, identifier, kind);
   }
+}
+
+function classifyDeclarator(node: VariableDeclaratorNode): DeclaratorKind {
+  if (!isTopLevelConst(node)) return "variable";
+  if (node.id.type === "Identifier" && isPrimitiveLiteralInitializer(node.init)) {
+    return "primitiveConst";
+  }
+  const unwrapped = unwrapTypeExpressions(node.init);
+  if (unwrapped && FUNCTION_EXPRESSION_TYPES.has(unwrapped.type)) {
+    return "functionConst";
+  }
+  return "topLevelConst";
 }
 
 function checkDeclaratorIdentifier(
   context: RuleContext,
   identifier: IdentifierNode,
-  topLevelConst: boolean,
-  primitiveConst: boolean,
+  kind: DeclaratorKind,
 ): void {
   const rawName = identifier.name;
   if (rawName === "_") return;
   const stripped = rawName.startsWith("_") ? rawName.slice(1) : rawName;
-
-  if (primitiveConst) {
-    if (!isUpperCase(stripped)) {
-      context.report({
-        node: identifier,
-        message: `Top-level primitive constant '${rawName}' must use UPPER_CASE.`,
-      });
-    }
-    return;
+  const message = declaratorViolationMessage(rawName, stripped, kind);
+  if (message !== undefined) {
+    context.report({ node: identifier, message });
   }
+}
 
-  if (topLevelConst) {
-    if (!isStrictCamelCase(stripped) && !isUpperCase(stripped)) {
-      context.report({
-        node: identifier,
-        message: `Top-level constant '${rawName}' must use strictCamelCase or UPPER_CASE.`,
-      });
+function declaratorViolationMessage(
+  rawName: string,
+  stripped: string,
+  kind: DeclaratorKind,
+): string | undefined {
+  switch (kind) {
+    case "primitiveConst": {
+      return isUpperCase(stripped)
+        ? undefined
+        : `Top-level primitive constant '${rawName}' must use UPPER_CASE.`;
     }
-    return;
-  }
-
-  if (!isStrictCamelCase(stripped)) {
-    context.report({
-      node: identifier,
-      message: `Variable '${rawName}' must use strictCamelCase (with an optional single leading '_').`,
-    });
+    case "functionConst": {
+      return isStrictCamelCase(stripped)
+        ? undefined
+        : `Top-level function constant '${rawName}' must use strictCamelCase.`;
+    }
+    case "topLevelConst": {
+      return isStrictCamelCase(stripped) || isUpperCase(stripped)
+        ? undefined
+        : `Top-level constant '${rawName}' must use strictCamelCase or UPPER_CASE.`;
+    }
+    case "variable": {
+      return isStrictCamelCase(stripped)
+        ? undefined
+        : `Variable '${rawName}' must use strictCamelCase (with an optional single leading '_').`;
+    }
   }
 }

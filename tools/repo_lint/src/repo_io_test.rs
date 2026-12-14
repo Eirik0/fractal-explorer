@@ -7,6 +7,7 @@ use super::{
   is_same_directory,
   read_utf8,
   resolve_git_binary,
+  unwrap_git_for_windows_shim,
 };
 
 #[test]
@@ -51,8 +52,17 @@ fn discovers_non_git_workspace_files_crate_names_and_git_binary() {
     ]
   );
   assert_eq!(discover_workspace_crate_names(&temp), BTreeSet::from(["app_core".to_owned()]));
-  assert!(read_utf8(&temp.join("missing.rs")).is_err());
+  read_utf8(&temp.join("missing.rs")).unwrap_err();
   assert!(resolve_git_binary().expect("git binary").is_absolute());
+
+  let shim = temp.join("Git").join("cmd").join("git.exe");
+  let direct = temp.join("Git").join("mingw64").join("bin").join("git.exe");
+  fs::create_dir_all(shim.parent().expect("shim dir")).expect("mkdir shim");
+  fs::write(&shim, b"shim").expect("write shim");
+  assert_eq!(unwrap_git_for_windows_shim(shim.clone()), shim);
+  fs::create_dir_all(direct.parent().expect("direct dir")).expect("mkdir direct");
+  fs::write(&direct, b"direct").expect("write direct");
+  assert_eq!(unwrap_git_for_windows_shim(shim), direct);
 
   drop(fs::remove_dir_all(&temp));
 }

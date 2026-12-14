@@ -5,7 +5,7 @@ invariants referenced via `doc-ref:` anchors across `fractal_core` and `fractal_
 [`math_01_ieee754_and_kernels.md`](./math_01_ieee754_and_kernels.md) for IEEE-754 viewport bounds
 and escape-time kernel proofs).
 
-## Lock-Free SafeImage and DirtyTileBatch Release-Acquire Ordering
+## Lock-Free Tile Release-Acquire Ordering
 
 **Symbols:** `SafeImage`, `SafeImageView`, `DirtyTileBatch` in
 `crates/fractal_core/src/safe_image.rs`.
@@ -42,7 +42,7 @@ up-to-date RGBA pixels across every drained tile without locks or data races.
    Therefore every pixel modification that set bit $b$ before the `swap(0)` is guaranteed visible to
    the reader's subsequent `Relaxed` pixel loads. $\square$
 
-## Cooperative YieldBudget Monotonic Progress and Interrupt Priority
+## Cooperative Time-Slice Monotonic Progress
 
 **Symbols:** `TaskControl` (`crates/fractal_core/src/task_control.rs`), `YieldBudget` and
 `SampleCounter` (`crates/fractal_engine/src/render/task/context.rs`).
@@ -54,10 +54,10 @@ when a single high-iteration pixel exceeds the slice budget—and never overwrit
 
 **Proof:**
 
-1. `SampleCounter` initializes `made_progress = false` at the start of each `execute_step` slice and
-   sets `made_progress = true` only via `SampleCounter::record(samples)` /
-   `TaskContext::record_samples(pixels, samples)` ($\text{samples} \ge 1$) after committing at least
-   one pixel/cell result.
+1. `SampleCounter` initializes `made_progress = false` when `RenderTask::run_with_budget` constructs
+   `TaskContext::new` at slice start and sets `made_progress = true` only via
+   `SampleCounter::record` (`TaskContext::record_samples(pixels, samples)`, $\text{samples} \ge 1$)
+   after committing at least one pixel/cell result.
 2. `check_or_trigger_interrupt` evaluates `budget.is_expired()` **only** when `made_progress.get()`
    is `true`. Hence at slice start (`made_progress == false`), an already-expired deadline cannot
    preempt the first pixel/cell evaluation; every `StepOutcome::Yield` decreases remaining task work

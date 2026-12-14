@@ -3,12 +3,6 @@
 This guide defines the repository's verification stratification, Separation of Concerns (SoC)
 boundaries, and structural reading order across Rust, TypeScript, and Python.
 
-> [!NOTE]
-> `docs/style/01..05_*.md` specify the target architecture enforced by `tools/repo_lint` and
-> `tools/py_repo_lint`. Pre-`SG-3` files migrating across Milestones `SG-3a` and `SG-3b` are tracked
-> in `repo_lint_baseline.json` (see [`AGENTS.md`](../../AGENTS.md) and
-> [`style_roadmap.md`](../plans/style_roadmap.md) for transitional rules).
-
 ## 1. Verification Stratification (`S0 -> S1 -> S2 -> Architect`)
 
 Self-verifying repositories that contain custom linters, contract generators, and agentic review
@@ -68,9 +62,10 @@ flowchart LR
     `allowed_suppression_paths` in `repo_lint.toml` and `project.toml`
     (`src/worker/worker_transport.ts` plus the 5 declarative Python JSON/TOML boundary decoders).
 - **PR Threshold Protection (`repo_lint check-thresholds`):** Pull-request CI compares linter,
-  formatter, `repo_lint.toml`, `project.toml`, and `repo_lint_baseline.json` ceilings against the
-  base branch (`fetch_depth = 0`) and rejects any PR touching `S1` files that relaxes numeric
-  complexity, line-count, print-width, stem-count, or byte-budget limits.
+  formatter, `repo_lint.toml`, and `project.toml` ceilings against the base branch
+  (`fetch_depth = 0`) and rejects any PR touching `S1` files that relaxes numeric complexity,
+  line-count, print-width, stem-count, or byte-budget limits or reintroduces a
+  `repo_lint_baseline.json` waiver file.
 
 ## 3. Separation of Concerns: Three Laws & Axis A / B Boundaries
 

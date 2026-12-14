@@ -1,7 +1,5 @@
 use fractal_core::{Interrupt, Point, Rect, SafeImageView, Size};
 
-#[cfg(test)]
-use super::super::pass::PASSES;
 use super::super::pass::PassMask;
 use super::bit_grid::{CellState, PackedCellGrid};
 use super::context::{StepOutcome, TaskContext};
@@ -43,7 +41,7 @@ impl MarianiSilverState {
     let Rect { origin: Point { x, y }, size: Size { width, height } } = rect;
     for cy in y..(y + height) {
       for cx in x..(x + width) {
-        let _ = self.inspect_cell(sampler, Point::new(cx, cy))?;
+        self.inspect_cell(sampler, Point::new(cx, cy))?;
       }
     }
     Ok(())
@@ -178,42 +176,27 @@ impl GridState for MarianiSilverState {
   }
 }
 
+/// Recursive border-tracing strategy that fills enclosed interior rectangles under holomorphic
+/// uniform interior coloring.
+///
+/// See `doc-ref: math_01_ieee754_and_kernels.md#holomorphic-open-mapping-interior-skipping`.
 #[derive(Debug)]
-pub struct MarianiSilverWork {
+pub(super) struct MarianiSilverWork {
   image: SafeImageView,
   pass_index: usize,
   state: Option<Box<MarianiSilverState>>,
 }
 
 impl MarianiSilverWork {
-  pub const fn new(image: SafeImageView, pass_index: usize) -> Self {
+  pub(super) const fn new(image: SafeImageView, pass_index: usize) -> Self {
     Self { image, pass_index, state: None }
   }
 
-  #[cfg(test)]
-  pub fn new_seeded_for_test(
-    image: SafeImageView,
-    pass_index: usize,
-    ctx: &TaskContext<'_>,
-    steps: usize,
-  ) -> Self {
-    let size = image.bounds().size;
-    let pass = PASSES[pass_index];
-    let mut state = MarianiSilverState::new(pass.grid_size(size));
-    let sampler = PassSampler::new(ctx, &image, pass);
-    for _ in 0..steps {
-      let rect = state.rectangles.pop().expect("non-empty rectangles");
-      state.process_rect(&sampler, rect).expect("no interrupt");
-    }
-    drop(sampler);
-    Self { image, pass_index, state: Some(Box::new(state)) }
-  }
-
-  pub const fn image(&self) -> &SafeImageView {
+  pub(super) const fn image(&self) -> &SafeImageView {
     &self.image
   }
 
-  pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
+  pub(super) fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     count_grid_remaining_samples(
       self.image.bounds().size,
       self.pass_index,
@@ -222,7 +205,7 @@ impl MarianiSilverWork {
     )
   }
 
-  pub fn run(mut self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
+  pub(super) fn run(mut self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
     let size = self.image.bounds().size;
     let passes = ctx.passes();
 
@@ -273,3 +256,7 @@ impl MarianiSilverWork {
     )
   }
 }
+
+#[cfg(test)]
+#[path = "mariani_silver_test.rs"]
+mod tests;
