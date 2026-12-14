@@ -290,6 +290,6 @@ deterministically.
    `docs/style/01..05_*.md`, `.agents/skills/`, `.agents/review_overlay.md`, and
    `.agents/hooks.json` paths/commands/test targets stay synchronized with `project.toml`,
    `justfile`, `.github/ci.toml`, and `repo_lint.toml` with no dead links or broken `doc-ref:` proof
-   anchors, negative linter specimens stay inside inline strings or `.txtar` archives,
-   `repo_lint_baseline.json` waivers only shrink (never grow on `S1` changes), and zero new naked
+   anchors, negative linter specimens stay inside inline strings or `.txtar` archives, no
+   `repo_lint_baseline.json` waivers are reintroduced on `S1` changes, and zero new naked
    suppressions enter the repository.

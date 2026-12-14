@@ -576,6 +576,7 @@ jobs:
       - name: ✨ Check lint (clippy & rustdoc)
         run: |
           cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -- -D warnings
           cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
   check-lint-rust-windows:
@@ -608,6 +609,7 @@ jobs:
       - name: ✨ Check lint (clippy & rustdoc)
         run: |
           cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -- -D warnings
           cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
   check-lint-rust-macos:
@@ -640,6 +642,7 @@ jobs:
       - name: ✨ Check lint (clippy & rustdoc)
         run: |
           cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -- -D warnings
           cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
   check-lint-toml:
@@ -1037,13 +1040,19 @@ jobs:
       needs.determine-which-jobs.outputs.check-deep == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      needs.check-s0.result == 'success' &&
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-ubuntu-latest
       - name: 🦀 Set up Rust nightly miri
         uses: $/.github/actions/setup-rust
         with:
@@ -1052,11 +1061,106 @@ jobs:
           cache: "false"
       - name: 🦀 Set up Rust stable
         uses: $/.github/actions/setup-rust
-      - name: 🔬 Run Miri atomic/SIMD checks and release deep oracles
+      - name: 🔬 Run Miri atomic/SIMD checks, release deep oracles, and symbol audits
         run: |
           cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
           cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
           cargo test --locked --release -p fractal_engine --test it --features deep-tests
+          cargo build --locked --profile release-symbols -p fractal_server
+          cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
+          ./tools/repo_lint/target/debug/repo_lint check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
+
+  check-deep-windows:
+    name: 🔬 check-deep / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0-windows
+      - check-lint-rust-windows
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-deep == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0-windows.result == 'success' &&
+      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint.exe
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-windows-latest
+      - name: 🦀 Set up Rust nightly miri
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+          components: miri,rust-src
+          cache: "false"
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🔬 Run Miri atomic/SIMD checks, release deep oracles, and symbol audits
+        run: |
+          cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
+          cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+          cargo test --locked --release -p fractal_engine --test it --features deep-tests
+          cargo build --locked --profile release-symbols -p fractal_server
+          cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
+          ./tools/repo_lint/target/debug/repo_lint check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
+
+  check-deep-macos:
+    name: 🔬 check-deep / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 30
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0-macos
+      - check-lint-rust-macos
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-deep == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0-macos.result == 'success' &&
+      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-macos-latest
+      - name: 🦀 Set up Rust nightly miri
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+          components: miri,rust-src
+          cache: "false"
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🔬 Run Miri atomic/SIMD checks, release deep oracles, and symbol audits
+        run: |
+          cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
+          cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+          cargo test --locked --release -p fractal_engine --test it --features deep-tests
+          cargo build --locked --profile release-symbols -p fractal_server
+          cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
+          ./tools/repo_lint/target/debug/repo_lint check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
 
   check-tests-ui:
     name: 🧪 check-tests-ui / 🐧 ubuntu
@@ -1343,6 +1447,8 @@ jobs:
       - check-tests-rust-windows
       - check-tests-rust-macos
       - check-deep
+      - check-deep-windows
+      - check-deep-macos
       - check-tests-ui
       - check-tests-ui-windows
       - check-tests-ui-macos

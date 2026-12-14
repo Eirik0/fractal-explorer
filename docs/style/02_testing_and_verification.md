@@ -4,9 +4,9 @@ This guide defines how unit, property, integration, release-oracle, and mutation
 isolated, and executed across Rust, TypeScript, and Python.
 
 > [!NOTE]
-> Co-located `*_test.{ts,rs}` extraction across `fractal-explorer-ui/` (`SG-3a`) and `crates/`
-> (`SG-3b`), `tests/it/main.rs` consolidation, `wasm32` / `check-symbols`, and `check-mutants` roll
-> out as `repo_lint_baseline.json` drains to `0` (see
+> Co-located `*_test.{ts,rs,py}` siblings, `tests/it/main.rs` consolidation, `wasm32` /
+> `check-symbols`, and zero-baseline `repo_lint` enforcement are live; `proptest` / `fast-check`
+> property suites and `just check-mutants` land in the remaining `SG-3b` PR (see
 > [`style_roadmap.md`](../plans/style_roadmap.md)).
 
 ## 1. Code–Specimen Separation & Co-Located `*_test` Gate

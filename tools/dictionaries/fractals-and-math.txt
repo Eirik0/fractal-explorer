@@ -5,6 +5,7 @@ holomorphicity
 infty
 jacobians
 karatsuba
+libfractal
 mandelbar
 mariani
 mathbb

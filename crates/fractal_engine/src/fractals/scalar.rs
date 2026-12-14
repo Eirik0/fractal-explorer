@@ -11,7 +11,7 @@ macro_rules! plain_mul_add {
   };
 }
 
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", not(miri))))]
 macro_rules! fma_mul_add {
   ($a:expr, $b:expr, $c:expr) => {{
     #[expect(
@@ -94,10 +94,10 @@ macro_rules! define_scalar_kernels {
 
 define_scalar_kernels!(iterate_plain, mandelbrot_plain, julia_plain, plain_mul_add);
 
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", not(miri))))]
 define_scalar_kernels!(
   #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
-  #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+  #[cfg_attr(all(target_arch = "aarch64", not(miri)), target_feature(enable = "neon"))]
   iterate_fma,
   mandelbrot_fma,
   julia_fma,

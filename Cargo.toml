@@ -76,4 +76,9 @@ unused_qualifications = "warn"
 [profile.release]
 strip = "symbols"
 lto = true
+panic = "abort"
 codegen-units = 1
+
+[profile.release-symbols]
+inherits = "release"
+strip = "none"

@@ -2,9 +2,9 @@
 
 #[cfg(target_arch = "x86_64")]
 mod avx2_fma;
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", not(miri))))]
 mod lanes;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 mod neon;
 
 use fractal_core::Point;
@@ -17,7 +17,7 @@ enum KernelKind {
   Scalar,
   #[cfg(target_arch = "x86_64")]
   Avx2Fma,
-  #[cfg(target_arch = "aarch64")]
+  #[cfg(all(target_arch = "aarch64", not(miri)))]
   Neon,
 }
 
@@ -31,12 +31,20 @@ enum KernelKind {
 pub(crate) struct KernelDispatch(KernelKind);
 
 impl KernelDispatch {
+  #[cfg_attr(
+    not(any(target_arch = "x86_64", all(target_arch = "aarch64", not(miri)))),
+    expect(
+      clippy::missing_const_for_fn,
+      reason = "x86_64 and non-Miri aarch64 perform runtime CPU feature detection"
+    )
+  )]
+  #[must_use]
   pub(crate) fn detect() -> Self {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
       return Self(KernelKind::Avx2Fma);
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(miri)))]
     if std::arch::is_aarch64_feature_detected!("neon") {
       return Self(KernelKind::Neon);
     }
@@ -91,7 +99,7 @@ impl KernelDispatch {
           scalar::mandelbrot_fma(c, max_iterations, should_interrupt)
         }
       }
-      #[cfg(target_arch = "aarch64")]
+      #[cfg(all(target_arch = "aarch64", not(miri)))]
       KernelKind::Neon => {
         #[expect(unsafe_code, reason = "runtime AArch64 feature check verified NEON support")]
         // SAFETY:
@@ -130,7 +138,7 @@ impl KernelDispatch {
           avx2_fma::mandelbrot_4(points, max_iterations, should_interrupt)
         }
       }
-      #[cfg(target_arch = "aarch64")]
+      #[cfg(all(target_arch = "aarch64", not(miri)))]
       KernelKind::Neon => {
         #[expect(unsafe_code, reason = "runtime AArch64 feature check verified NEON support")]
         // SAFETY:
@@ -164,7 +172,7 @@ impl KernelDispatch {
           scalar::julia_fma(julia_params, z, max_iterations, should_interrupt)
         }
       }
-      #[cfg(target_arch = "aarch64")]
+      #[cfg(all(target_arch = "aarch64", not(miri)))]
       KernelKind::Neon => {
         #[expect(unsafe_code, reason = "runtime AArch64 feature check verified NEON support")]
         // SAFETY:
@@ -204,7 +212,7 @@ impl KernelDispatch {
           avx2_fma::julia_4(julia_params, points, max_iterations, should_interrupt)
         }
       }
-      #[cfg(target_arch = "aarch64")]
+      #[cfg(all(target_arch = "aarch64", not(miri)))]
       KernelKind::Neon => {
         #[expect(unsafe_code, reason = "runtime AArch64 feature check verified NEON support")]
         // SAFETY:

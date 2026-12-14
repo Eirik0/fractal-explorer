@@ -249,14 +249,15 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     if item.run
   }
   assert {
+    "check-deep",
+    "check-deny",
     "check-format-rust",
     "check-s0",
-    "check-thresholds",
     "check-tests-python",
-    "check-deny",
+    "check-thresholds",
   } <= s0_jobs
   assert "check-lint-rust" not in s0_jobs
-  assert "check-deep" not in s0_jobs
+  assert "check-tests-rust" not in s0_jobs
   assert "build-release" not in s0_jobs
 
   for member in members:

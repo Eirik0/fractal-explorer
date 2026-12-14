@@ -4,11 +4,6 @@ This guide specifies Rust 2024 module structure, Public-First Stepdown, error an
 hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants across `crates/` and
 `tools/repo_lint/`.
 
-> [!NOTE]
-> `tools/repo_lint` already conforms to 100% of these rules; `crates/` drains its remaining
-> `repo_lint_baseline.json` waivers (`*_test.rs` extraction, `.clippy.toml` `HashMap`/`HashSet` ban,
-> `[profile.release] panic = "abort"`, and `[profile.release-symbols]`) in Milestone `SG-3b`.
-
 ## 1. Module Layout, Imports, & Formatting
 
 - **Formatting & Zero `mod.rs`:** Format all Rust crates with pinned nightly `rustfmt`
