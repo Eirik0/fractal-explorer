@@ -15,16 +15,17 @@ Custom project rules live in `tools/linters/` as zero-build strict TypeScript
 - Always include `.ts` extensions on relative imports, use `snake_case` file stems (`*_test.ts`,
   `test_support.ts`, `plugin.ts`), and stick strictly to erasable TypeScript syntax under all 12
   type-aware `typescript/no-unsafe-*` rules.
-- `.oxlintrc.json` enables `project/identifier-case` and `project/class-encapsulation` repo-wide
-  (enabling `allowEstreeVisitors: true` strictly for `tools/linters/oxlint/**/*.ts` so ESTree
-  AST-visitor map keys returned from `create(...)` are exempted only in custom oxlint rules, and
-  `allowObjectPropertyKeys: true` for `**/*.config.*` third-party tool configs; `tools/repo_lint`
-  enforces the repo-wide `.js`/`.mjs`/`.cjs`/`.jsx`/`.tsx` extension ban via `repo_lint.toml`) while
-  scoping UI-specific AST rules (`project/no-inline-style-attribute`,
-  `project/no-side-effect-assert`, `project/pure-api-contract`, `project/safe-url-sink`) to the
-  frontend UI workspace directory (`"contract"` mode on `**/*_api.ts`, `"consumer"` mode on other UI
-  modules). Frontend `src/worker/**/*.ts` files use built-in `eslint/no-restricted-globals` to ban
-  `document` and `window`.
+- `.oxlintrc.json` enables `project/identifier-case`, `project/class-encapsulation`, and
+  `project/declaration-spacing` repo-wide (enabling `allowEstreeVisitors: true` strictly for
+  `tools/linters/oxlint/**/*.ts` so ESTree AST-visitor map keys returned from `create(...)` are
+  exempted only in custom oxlint rules, and `allowObjectPropertyKeys: true` for `**/*.config.*`
+  third-party tool configs; `tools/repo_lint` enforces the repo-wide
+  `.js`/`.mjs`/`.cjs`/`.jsx`/`.tsx` extension ban via `repo_lint.toml`) while scoping UI-specific
+  AST rules (`project/no-inline-style-attribute`, `project/no-side-effect-assert`,
+  `project/pure-api-contract`, `project/safe-url-sink`) to the frontend UI workspace directory
+  (`"contract"` mode on `**/*_api.ts`, `"consumer"` mode on other UI modules). Frontend
+  `src/worker/**/*.ts` files use built-in `eslint/no-restricted-globals` to ban `document` and
+  `window`.
 
 ## Adding or Updating an `oxlint` Rule (`project/<rule-name>`)
 

@@ -21,6 +21,9 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
     (`{ readonly r: number; readonly g: number; readonly b: number }`) instead of homogeneous
     positional tuples (`[number, number, number]`), so callers cannot transpose channels or
     coordinate axes silently.
+- **Arrow-Function Bodies:** Omit braces on single-expression value returns
+  (`eslint/arrow-body-style: "as-needed"`) and wrap `void` side-effect callbacks in `{ ... }`
+  (`typescript/no-confusing-void-expression` + `typescript/strict-void-return`).
 - **Pure Production Assertions:** Keep every argument inside `assert(condition, "message")` free of
   side effects (`project/no-side-effect-assert`), because `vite.config.ts` configures Terser
   `pure_funcs: ["assert"]` to strip assertion calls completely from production bundles.
@@ -35,17 +38,20 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 
   - **All `PropertyDefinition`s above `constructor()` in `readonly`-first order:** Declare every
     public and `#private` field at the top of the class body before `constructor()`, placing all
-    `readonly` data fields (and any `#private` `readonly` hot-path `rAF` arrow callback such as
-    `readonly #renderFrame = (): void => { ... }`) ahead of mutable data fields. That visual order
+    `readonly` data fields (and any `#private` `readonly` 1-statement method-forwarder callback such
+    as `readonly #renderFrame = (): void => { this.#paintFrame(); };` — multi-statement arrow or
+    function-expression class fields are banned) ahead of mutable data fields. That visual order
     matches JavaScript's `InitializeInstanceElements` execution order and keeps lifecycle state
     scannable at a glance:
 
     ```ts
     export class OverlayRenderer {
       readonly #ctx: OffscreenCanvasRenderingContext2D;
+
       readonly #drawTick = (): void => {
         this.#paintFrame();
       };
+
       #pendingFrameId: number | undefined;
 
       constructor(ctx: OffscreenCanvasRenderingContext2D) {
@@ -70,12 +76,16 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
     Reserve `static` methods on stateful classes strictly for named factories paired with a
     `private constructor()` or helpers requiring direct `#private` brand/slot access.
 
-- **Function-Boundary-Stopped TDZ Public-First & Call-DAG Stepdown:**
-  - Place `export` items before module-private functions, except private constants or base classes
-    evaluated eagerly at module load (stopping Temporal Dead Zone walks at nested function, method,
-    and arrow boundaries so exported visitor/rule methods keep call-time helpers below). Within each
-    visibility tier, place callers above their same-tier, same-receiver helpers (`this.#*`,
-    `this.*`).
+- **Function-Boundary-Stopped TDZ Public-First, Call-DAG Stepdown, & `1`-Blank-Line Spacing:**
+  - Place `export` items before module-private functions and function-valued `const` lambdas, except
+    private constants or base classes evaluated eagerly at module load (stopping Temporal Dead Zone
+    walks at nested function, method, and arrow boundaries so exported visitor/rule methods keep
+    call-time helpers below). Within each visibility tier, place callers above their same-tier,
+    same-receiver helpers (`this.#*`, `this.*`).
+  - Separate functions, classes, methods, `constructor()`, multi-line type/interface/field
+    declarations, and function-valued `const` lambdas or class fields with exact `1` blank line
+    (`project/declaration-spacing` autofix + `oxfmt`), keeping consecutive 1-line constants, 1-line
+    `type` aliases, and 1-line data fields compactly grouped.
 
 ## 3. Symmetric `*_api.ts` Contracts, Boundary Narrowing, & Worker Isolation
 

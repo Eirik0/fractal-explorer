@@ -58,11 +58,17 @@ export const identifierCaseRule: OxlintRule<readonly [IdentifierCaseOptions?]> =
   },
   create(context) {
     const options = context.options[0];
-    const visitType = (node: NamedDeclarationNode): void => checkTypeLike(context, node);
-    const visitImport = (node: ImportBindingNode): void => checkImportLocal(context, node);
-    const visitFunction = (node: FunctionLikeNode): void => checkParameters(context, node.params);
-    const visitNamedFunction = (node: NamedFunctionNode): void => checkNamedFunction(context, node);
-    const visitMember = (node: MemberLikeNode): void => checkMember(context, node, options);
+    const visitType = bindVisitor(context, checkTypeLike);
+    const visitImport = bindVisitor(context, checkImportLocal);
+    const visitNamedFunction = bindVisitor(context, checkNamedFunction);
+
+    const visitFunction = (node: FunctionLikeNode): void => {
+      checkParameters(context, node.params);
+    };
+
+    const visitMember = (node: MemberLikeNode): void => {
+      checkMember(context, node, options);
+    };
 
     return {
       AccessorProperty: visitMember,
@@ -96,12 +102,20 @@ export const identifierCaseRule: OxlintRule<readonly [IdentifierCaseOptions?]> =
       },
       TSPropertySignature: visitMember,
       TSTypeAliasDeclaration: visitType,
-      TSTypeParameter: (node: TypeParameterNode): void => checkTypeParameter(context, node),
-      VariableDeclarator: (node: VariableDeclaratorNode): void =>
-        checkVariableDeclarator(context, node),
+      TSTypeParameter: bindVisitor(context, checkTypeParameter),
+      VariableDeclarator: bindVisitor(context, checkVariableDeclarator),
     };
   },
 };
+
+function bindVisitor<TNode>(
+  context: RuleContext,
+  check: (context: RuleContext, node: TNode) => void,
+): (node: TNode) => void {
+  return (node: TNode): void => {
+    check(context, node);
+  };
+}
 
 function checkTypeLike(context: RuleContext, node: NamedDeclarationNode): void {
   if (!node.id) return;

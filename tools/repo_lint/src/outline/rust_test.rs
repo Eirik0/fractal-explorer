@@ -77,8 +77,9 @@ fn odd(n: u32) -> u32 {
 mod tests;
 "#;
   let ext = BTreeSet::from(["std".to_owned()]);
+  let parsed = syn::parse_file(valid).expect("parse valid rust");
   let mut diags = Vec::new();
-  check_rust_outline("crates/demo/src/widget.rs", valid, Some(&ext), &mut diags);
+  check_rust_outline("crates/demo/src/widget.rs", &parsed, Some(&ext), &mut diags);
   assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
 }
 
@@ -114,8 +115,9 @@ fn helper_second() -> u32 {
   let mut bad_stepdown = String::from(bad);
   bad_stepdown.push_str("\nfn caller_below() -> u32 { helper_second() }\n");
   let ext = BTreeSet::from(["std".to_owned()]);
+  let parsed = syn::parse_file(&bad_stepdown).expect("parse bad rust");
   let mut diags = Vec::new();
-  check_rust_outline("crates/demo/src/bad.rs", &bad_stepdown, Some(&ext), &mut diags);
+  check_rust_outline("crates/demo/src/bad.rs", &parsed, Some(&ext), &mut diags);
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("rust-doc-symbol"));
   assert!(rules.contains("rust-use-prefix"));

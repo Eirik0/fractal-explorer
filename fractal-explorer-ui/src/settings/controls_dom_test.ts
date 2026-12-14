@@ -18,6 +18,7 @@ type Listener = () => void;
 
 class FakeControlElement {
   public readonly tagName: string;
+
   public readonly classList = {
     tokens: new Set<string>(),
     add: (...items: string[]): void => {
@@ -27,6 +28,7 @@ class FakeControlElement {
     },
     has: (item: string): boolean => this.classList.tokens.has(item),
   };
+
   public readonly children: (FakeControlElement | string)[] = [];
   readonly #listeners = new Map<string, Listener[]>();
   public id = "";

@@ -292,6 +292,7 @@ function buildMinimalDom(): {
 } {
   const documentRoot = new FakeElement("main");
   const byId = new Map<string, FakeElement>();
+
   const register = (tag: string, id: string): FakeElement => {
     const element = new FakeElement(tag);
     element.id = id;
@@ -383,8 +384,10 @@ void describe("Terser production bundle smoke tests", () => {
     assert.equal(mainJs.includes("#selectedStop"), false);
     assert.equal(mainJs.includes("#watchDevicePixelRatio"), false);
     assert.equal(workerJs.includes("#renderFrame"), false);
+    assert.equal(workerJs.includes("#handleWorkerMessage"), false);
     assert.equal(workerJs.includes("#splitBatches"), false);
     assert.equal(workerJs.includes("#completionBatches"), false);
+    assert.equal(workerJs.trimEnd().includes("\n"), false);
   });
 
   void it("executes the Terser-minified worker bundle cleanly and preserves unmangled ClientMessage JSON", async () => {

@@ -11,6 +11,17 @@ const config: UserConfig = defineConfig({
   },
   worker: {
     format: "es",
+    rolldownOptions: {
+      output: {
+        minify: {
+          compress: false,
+          mangle: false,
+          codegen: {
+            removeWhitespace: true,
+          },
+        },
+      },
+    },
   },
   build: {
     outDir: "../target/ui-dist",

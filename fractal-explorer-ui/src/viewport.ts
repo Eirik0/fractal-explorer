@@ -49,11 +49,63 @@ export function computeViewportSizes(
 export class Viewport {
   readonly #worker: Worker;
   readonly #abort = new AbortController();
-  readonly #handleDpiChange = (): void => {
-    this.#watchDevicePixelRatio();
+  #highDpi = true;
+  #scale = 1;
+  #lastWidth = 0;
+  #lastHeight = 0;
+  #lastOverlayWidth = 0;
+  #lastOverlayHeight = 0;
+  #lastPixelRatio = 0;
+
+  constructor(worker: Worker) {
+    this.#worker = worker;
     this.#sendResize();
-  };
-  readonly #sendResize = (): void => {
+    globalThis.addEventListener(
+      "resize",
+      () => {
+        this.#sendResize();
+      },
+      { signal: this.#abort.signal },
+    );
+    this.#watchDevicePixelRatio();
+  }
+
+  public isHighDpi(): boolean {
+    return this.#highDpi;
+  }
+
+  public getScale(): number {
+    return this.#scale;
+  }
+
+  public setHighDpi(enabled: boolean): void {
+    if (this.#highDpi === enabled) return;
+    this.#highDpi = enabled;
+    this.#sendResize();
+  }
+
+  public dispose(): void {
+    this.#abort.abort();
+  }
+
+  #watchDevicePixelRatio(): void {
+    const mediaQuery = globalThis.matchMedia(
+      `(resolution: ${getDevicePixelRatio().toString()}dppx)`,
+    );
+    mediaQuery.addEventListener(
+      "change",
+      () => {
+        this.#watchDevicePixelRatio();
+        this.#sendResize();
+      },
+      {
+        once: true,
+        signal: this.#abort.signal,
+      },
+    );
+  }
+
+  #sendResize(): void {
     const pixelRatio = getDevicePixelRatio();
     const sizes = computeViewportSizes(
       globalThis.innerWidth,
@@ -91,49 +143,6 @@ export class Viewport {
         height,
       });
     }
-  };
-  #highDpi = true;
-  #scale = 1;
-  #lastWidth = 0;
-  #lastHeight = 0;
-  #lastOverlayWidth = 0;
-  #lastOverlayHeight = 0;
-  #lastPixelRatio = 0;
-
-  constructor(worker: Worker) {
-    this.#worker = worker;
-    this.#sendResize();
-    globalThis.addEventListener("resize", this.#sendResize, { signal: this.#abort.signal });
-    this.#watchDevicePixelRatio();
-  }
-
-  public isHighDpi(): boolean {
-    return this.#highDpi;
-  }
-
-  public getScale(): number {
-    return this.#scale;
-  }
-
-  public setHighDpi(enabled: boolean): void {
-    if (this.#highDpi === enabled) return;
-    this.#highDpi = enabled;
-    this.#sendResize();
-  }
-
-  public dispose(): void {
-    this.#abort.abort();
-  }
-
-  #watchDevicePixelRatio(): void {
-    if (this.#abort.signal.aborted) return;
-    const mediaQuery = globalThis.matchMedia(
-      `(resolution: ${getDevicePixelRatio().toString()}dppx)`,
-    );
-    mediaQuery.addEventListener("change", this.#handleDpiChange, {
-      once: true,
-      signal: this.#abort.signal,
-    });
   }
 }
 

@@ -12,9 +12,11 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
 ## 1. Module Layout, Imports, & Formatting
 
 - **Formatting & Zero `mod.rs`:** Format all Rust crates with pinned nightly `rustfmt`
-  (`max_width = 100`, `comment_width = 100`, `tab_spaces = 2`). Use modern Rust 2024 `<name>.rs` +
-  `<name>/` module files (`0` `mod.rs` files) and keep crate roots to 1-level `pub mod` facades
-  (`pub mod {fractals, render}`).
+  (`max_width = 100`, `comment_width = 100`, `tab_spaces = 2`), paired with `repo_lint`
+  `rust-item-spacing` requiring `1` blank line between functions, `impl`/`trait` blocks, and type
+  definitions (allowing compact `use`, `mod`, `const`/`static`, single-line `type`, and body-free
+  trait-signature groups). Use modern Rust 2024 `<name>.rs` + `<name>/` module files (`0` `mod.rs`
+  files) and keep crate roots to 1-level `pub mod` facades (`pub mod {fractals, render}`).
 - **Explicit Intra-Crate `use` Prefixes & Alphabetical `#[derive]`:**
   - Prefix every intra-crate `use` path with `crate::`, `self::`, or `super::` (never bare child
     module names like `use child::Item;`), so external crate imports and internal module imports are

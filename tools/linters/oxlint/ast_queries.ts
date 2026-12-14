@@ -3,6 +3,9 @@ import {
   type IdentifierNode,
   type MemberExpressionNode,
   type MemberLikeNode,
+  type ParenthesizedExpressionNode,
+  type TypeAssertionExpressionNode,
+  type TypeSatisfactionExpressionNode,
   type VariableDeclaratorNode,
 } from "./ast_types.ts";
 
@@ -48,6 +51,14 @@ export function isUpperCase(name: string): boolean {
 
 export function unwrapChain(node: AstNode): AstNode {
   return node.type === "ChainExpression" ? node.expression : node;
+}
+
+export function unwrapTypeExpressions(node: AstNode | undefined): AstNode | undefined {
+  let cursor = node;
+  while (cursor && isTypeWrapperExpression(cursor)) {
+    cursor = cursor.expression;
+  }
+  return cursor;
 }
 
 export function getMemberKey(member: MemberLikeNode): MemberKey | undefined {
@@ -116,6 +127,19 @@ export function isTopLevelConst(declaratorNode: VariableDeclaratorNode): boolean
 
 function normalizeDimensionTokens(name: string): string {
   return name.replace(DIMENSION_TOKEN_PATTERN, match => match.toLowerCase());
+}
+
+function isTypeWrapperExpression(
+  node: AstNode,
+): node is
+  | ParenthesizedExpressionNode
+  | TypeAssertionExpressionNode
+  | TypeSatisfactionExpressionNode {
+  return (
+    node.type === "ParenthesizedExpression"
+    || node.type === "TSAsExpression"
+    || node.type === "TSSatisfiesExpression"
+  );
 }
 
 function extractStaticStringKey(keyNode: AstNode): MemberKey | undefined {

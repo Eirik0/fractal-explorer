@@ -8,6 +8,7 @@ void describe("oxlint project plugin manifest", () => {
     assert.equal(projectPlugin.meta.name, "project");
     assert.deepEqual(Object.keys(projectPlugin.rules).toSorted(), [
       "class-encapsulation",
+      "declaration-spacing",
       "identifier-case",
       "no-inline-style-attribute",
       "no-side-effect-assert",

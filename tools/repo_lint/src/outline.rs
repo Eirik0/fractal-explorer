@@ -1,6 +1,7 @@
-//! Code-fence width, `doc-ref:` proof anchor, Rust Stepdown, and TypeScript TDZ Stepdown gates.
+//! Code-fence width, `doc-ref:` proof anchor, Rust item-spacing & Stepdown, and TS Stepdown gates.
 
 mod rust;
+mod rust_spacing;
 mod stepdown;
 mod ts;
 
@@ -35,9 +36,12 @@ pub(crate) fn check_outline(
     if ext.eq_ignore_ascii_case("rs") {
       let content = read_utf8(&repo_root.join(rel))?;
       check_rust_doc_refs(rel, &content, &proof_anchors, &mut diags);
-      if !is_test_like_path(rel) {
-        let ext_crates = lookup_external_crates(rel, &crate_ext_deps);
-        rust::check_rust_outline(rel, &content, ext_crates, &mut diags);
+      if let Ok(parsed) = syn::parse_file(&content) {
+        rust_spacing::check_rust_item_spacing(rel, &content, &parsed, &mut diags);
+        if !is_test_like_path(rel) {
+          let ext_crates = lookup_external_crates(rel, &crate_ext_deps);
+          rust::check_rust_outline(rel, &parsed, ext_crates, &mut diags);
+        }
       }
     } else if ext.eq_ignore_ascii_case("ts") {
       let content = read_utf8(&repo_root.join(rel))?;

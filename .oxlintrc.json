@@ -16,6 +16,7 @@
     "reportUnusedDisableDirectives": "error"
   },
   "rules": {
+    "eslint/arrow-body-style": ["error", "as-needed"],
     "eslint/complexity": [
       "error",
       {
@@ -89,6 +90,7 @@
       }
     ],
     "typescript/explicit-module-boundary-types": "error",
+    "typescript/no-confusing-void-expression": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-extraneous-class": "error",
     "typescript/no-non-null-assertion": "error",
@@ -142,6 +144,7 @@
       "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "rules": {
         "project/class-encapsulation": "error",
+        "project/declaration-spacing": "error",
         "project/identifier-case": "error"
       }
     },

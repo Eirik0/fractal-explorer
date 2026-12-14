@@ -42,7 +42,7 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
      `postMessage`, enforced by `project/pure-api-contract` `"consumer"` mode). Keep zero-cost
      `MessageEvent<unknown>` and `JSON.parse` boundary narrowing isolated strictly inside
      `src/worker/worker_transport.ts`.
-   - Handle `WorkerMessage` variants exhaustively in `FractalClient.handleWorkerMessage`
+   - Handle `WorkerMessage` variants exhaustively in `FractalClient.#handleWorkerMessage`
      (`src/worker/client.ts`).
 3. **Rust DTO, fallible validation, & golden parity (`crates/fractal_state/src/wire.rs`):**
    - Map private `ClientMessage` into validated `ClientCommand` via `TryFrom<ClientMessage>` /

@@ -12,6 +12,7 @@ import {
   isTypeParameterPascalCase,
   isUpperCase,
   unwrapChain,
+  unwrapTypeExpressions,
 } from "./ast_queries.ts";
 import {
   type AstNode,
@@ -47,6 +48,16 @@ void describe("ast_queries", () => {
     const ident: IdentifierNode = { type: "Identifier", name: "renderFrame" };
     assert.equal(unwrapChain({ type: "ChainExpression", expression: ident }), ident);
     assert.equal(unwrapChain(ident), ident);
+    assert.equal(
+      unwrapTypeExpressions({
+        type: "ParenthesizedExpression",
+        expression: {
+          type: "TSSatisfiesExpression",
+          expression: { type: "TSAsExpression", expression: ident },
+        },
+      }),
+      ident,
+    );
 
     const strLit: LiteralNode = { type: "Literal", value: "href" };
     const numLit: LiteralNode = { type: "Literal", value: 42 };

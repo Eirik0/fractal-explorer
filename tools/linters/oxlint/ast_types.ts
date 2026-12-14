@@ -1,5 +1,22 @@
+export interface SourcePosition {
+  readonly line: number;
+  readonly column: number;
+}
+
+export interface SourceLocation {
+  readonly start: SourcePosition;
+  readonly end: SourcePosition;
+}
+
+export interface SourceComment {
+  readonly loc: SourceLocation;
+  readonly range: readonly [number, number];
+}
+
 interface AstNodeBase {
   readonly parent?: AstNode | undefined;
+  readonly loc?: SourceLocation | undefined;
+  readonly range?: readonly [number, number] | undefined;
 }
 
 export interface ProgramNode extends AstNodeBase {
@@ -10,6 +27,20 @@ export interface ProgramNode extends AstNodeBase {
 export interface BlockStatementNode extends AstNodeBase {
   readonly type: "BlockStatement";
   readonly body: readonly AstNode[];
+}
+
+export interface ExpressionStatementNode extends AstNodeBase {
+  readonly type: "ExpressionStatement";
+  readonly expression: AstNode;
+}
+
+export interface ThisExpressionNode extends AstNodeBase {
+  readonly type: "ThisExpression";
+}
+
+export interface ParenthesizedExpressionNode extends AstNodeBase {
+  readonly type: "ParenthesizedExpression";
+  readonly expression: AstNode;
 }
 
 export interface ReturnStatementNode extends AstNodeBase {
@@ -173,6 +204,7 @@ export interface ArrowFunctionExpressionNode extends AstNodeBase {
   readonly type: "ArrowFunctionExpression";
   readonly id?: IdentifierNode | undefined;
   readonly params: readonly AstNode[];
+  readonly body?: AstNode | undefined;
 }
 
 export interface ClassBodyNode extends AstNodeBase {
@@ -281,6 +313,11 @@ export interface ExportAllDeclarationNode extends AstNodeBase {
 
 export interface TypeAssertionExpressionNode extends AstNodeBase {
   readonly type: "TSAsExpression";
+  readonly expression: AstNode;
+}
+
+export interface TypeSatisfactionExpressionNode extends AstNodeBase {
+  readonly type: "TSSatisfiesExpression";
   readonly expression: AstNode;
 }
 
@@ -529,6 +566,7 @@ export type AstNode =
   | ExportDefaultDeclarationNode
   | ExportNamedDeclarationNode
   | ExportSpecifierNode
+  | ExpressionStatementNode
   | FunctionDeclarationNode
   | FunctionExpressionNode
   | IdentifierNode
@@ -543,6 +581,7 @@ export type AstNode =
   | NewExpressionNode
   | ObjectExpressionNode
   | ObjectPatternNode
+  | ParenthesizedExpressionNode
   | PrivateIdentifierNode
   | ProgramNode
   | PropertyDefinitionNode
@@ -554,6 +593,7 @@ export type AstNode =
   | TaggedTemplateExpressionNode
   | TemplateElementNode
   | TemplateLiteralNode
+  | ThisExpressionNode
   | TsAbstractAccessorPropertyNode
   | TsAbstractMethodDefinitionNode
   | TsAbstractPropertyDefinitionNode
@@ -581,20 +621,37 @@ export type AstNode =
   | TsUnionTypeNode
   | TypeAssertionExpressionNode
   | TypeParameterNode
+  | TypeSatisfactionExpressionNode
   | UnaryExpressionNode
   | UpdateExpressionNode
   | VariableDeclarationNode
   | VariableDeclaratorNode
   | YieldExpressionNode;
 
+export interface RuleFix {
+  readonly range: readonly [number, number];
+  readonly text: string;
+}
+
+export interface RuleFixer {
+  insertTextBeforeRange(range: readonly [number, number], text: string): RuleFix;
+}
+
+export interface SourceCode {
+  readonly lines: readonly string[];
+  getCommentsBefore(node: AstNode): readonly SourceComment[];
+}
+
 export interface RuleReportDescriptor {
   readonly node: AstNode;
   readonly message: string;
+  readonly fix?: ((fixer: RuleFixer) => RuleFix) | undefined;
 }
 
 export interface RuleContext<TOptions extends readonly unknown[] = readonly unknown[]> {
   readonly filename: string;
   readonly options: TOptions;
+  readonly sourceCode: SourceCode;
   report(descriptor: RuleReportDescriptor): void;
 }
 
@@ -603,6 +660,7 @@ export type RuleVisitors = Readonly<Record<string, ((node: never) => void) | und
 export interface OxlintRule<TOptions extends readonly unknown[] = readonly unknown[]> {
   readonly meta: {
     readonly type: "problem" | "suggestion" | "layout";
+    readonly fixable?: "code" | "whitespace" | undefined;
     readonly docs: {
       readonly description: string;
     };

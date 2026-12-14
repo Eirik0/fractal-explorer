@@ -118,5 +118,34 @@ testOxlintRule("project/class-encapsulation", classEncapsulationRule, {
         { message: /Class static \{\} initialization blocks are forbidden/u },
       ],
     },
+    {
+      name: "rejects multi-statement arrow-function fields and function-expression fields above constructor()",
+      code: `
+        class HeavyCallbacks {
+          readonly #multiLine = (): void => {
+            const step = 1;
+            this.#run(step);
+          };
+          readonly #fnExpr = function (): void {};
+
+          constructor() {
+            void this.#multiLine;
+            void this.#fnExpr;
+          }
+
+          #run(_step: number): void {}
+        }
+      `,
+      errors: [
+        {
+          message:
+            /Function-valued field 'multiLine' must be a single-statement forwarder to a class method/u,
+        },
+        {
+          message:
+            /Function-valued field 'fnExpr' must be a single-statement forwarder to a class method/u,
+        },
+      ],
+    },
   ],
 });

@@ -1,6 +1,7 @@
-import { getMemberKey } from "./ast_queries.ts";
+import { getMemberKey, unwrapChain, unwrapTypeExpressions } from "./ast_queries.ts";
 import {
   type AccessorPropertyNode,
+  type ArrowFunctionExpressionNode,
   type AstNode,
   type ClassBodyNode,
   type MethodDefinitionNode,
@@ -136,6 +137,8 @@ function checkClassField(
     return seenMutableField;
   }
 
+  checkFieldCallableInitializer(context, field.value, target, label);
+
   if (field.readonly === true) {
     if (seenMutableField) {
       context.report({
@@ -147,4 +150,47 @@ function checkClassField(
   }
 
   return true;
+}
+
+function checkFieldCallableInitializer(
+  context: RuleContext,
+  rawInit: AstNode | undefined,
+  target: AstNode,
+  label: string,
+): void {
+  const init = unwrapTypeExpressions(rawInit);
+  if (!init) return;
+  if (
+    init.type === "FunctionExpression"
+    || (init.type === "ArrowFunctionExpression" && !isSingleThisMethodForwarder(init))
+  ) {
+    context.report({
+      node: target,
+      message: `Function-valued field '${label}' must be a single-statement forwarder to a class method (e.g., '() => { this.#method(); }'); move implementation bodies into methods below constructor().`,
+    });
+  }
+}
+
+function isSingleThisMethodForwarder(arrow: ArrowFunctionExpressionNode): boolean {
+  const body = arrow.body;
+  if (!body) return false;
+  if (body.type !== "BlockStatement") {
+    return isThisMethodCall(body);
+  }
+  if (body.body.length !== 1) return false;
+  const sole = body.body[0];
+  if (sole?.type === "ExpressionStatement") {
+    return isThisMethodCall(sole.expression);
+  }
+  if (sole?.type === "ReturnStatement" && sole.argument) {
+    return isThisMethodCall(sole.argument);
+  }
+  return false;
+}
+
+function isThisMethodCall(expr: AstNode): boolean {
+  const target = unwrapChain(unwrapTypeExpressions(expr) ?? expr);
+  if (target.type !== "CallExpression") return false;
+  const callee = unwrapChain(target.callee);
+  return callee.type === "MemberExpression" && callee.object.type === "ThisExpression";
 }
