@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
@@ -23,7 +24,7 @@ pub struct RenderHandle {
 }
 
 impl RenderHandle {
-  pub fn new(max_threads: usize) -> Self {
+  pub fn new(max_threads: NonZeroU32) -> Self {
     let (sender, receiver) = mpsc::channel();
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
     let config = RenderConfig::new(max_threads);
@@ -101,7 +102,7 @@ impl RenderHandle {
     self.update_config(|config| config.palette = palette);
   }
 
-  pub fn set_thread_count(&mut self, thread_count: usize) {
+  pub fn set_thread_count(&mut self, thread_count: NonZeroU32) {
     self.update_config(|config| config.set_thread_count(thread_count));
   }
 
@@ -138,12 +139,12 @@ mod tests {
       RenderStrategy::MarianiSilver,
       RenderStrategy::Scanline,
     ] {
-      let mut handle = RenderHandle::new(4);
-      handle.set_thread_count(1);
+      let mut handle = RenderHandle::new(NonZeroU32::new(4).expect("non-zero"));
+      handle.set_thread_count(NonZeroU32::MIN);
       handle.set_render_settings(64, strategy, PassMask::DEFAULT);
       let target_size = Size::new(6, 4);
       handle.set_size(target_size);
-      handle.set_thread_count(3);
+      handle.set_thread_count(NonZeroU32::new(3).expect("non-zero"));
 
       let deadline = Instant::now() + Duration::from_secs(5);
       let mut last_idle = None;

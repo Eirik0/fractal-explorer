@@ -45,7 +45,7 @@ impl Renderer {
     sender: &mpsc::Sender<Message>,
     receiver: mpsc::Receiver<Message>,
   ) -> Self {
-    let max_threads = config.max_threads();
+    let max_threads = usize::try_from(config.max_threads().get()).expect("u32 fits in usize");
     let workers = (0..max_threads)
       .map(|id| {
         let completion_handler = WorkerCompletionHandler { sender: sender.clone() };
@@ -159,20 +159,23 @@ impl CompletionHandler<RenderTask> for WorkerCompletionHandler {
 
 #[cfg(test)]
 mod tests {
+  use std::num::NonZeroU32;
+
   use fractal_core::{Point, Size};
 
   use super::*;
 
   #[test]
   fn test_renderer_drains_queued_channel_bursts_and_shuts_down_cleanly() {
+    let two = NonZeroU32::new(2).expect("non-zero");
     let (sender, receiver) = mpsc::channel();
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
     let mut renderer =
-      Renderer::new(RenderConfig::new(2), Arc::clone(&frame_state), &sender, receiver);
+      Renderer::new(RenderConfig::new(two), Arc::clone(&frame_state), &sender, receiver);
     let size = Size::new(8, 8);
     let mut last_idle = None;
 
-    let mut updated_config = RenderConfig::new(2);
+    let mut updated_config = RenderConfig::new(two);
     updated_config.max_iterations = 64;
     sender
       .send(Message::Render { command: RenderCommand::SetConfig { config: updated_config } })

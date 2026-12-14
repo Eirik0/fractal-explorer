@@ -1,9 +1,5 @@
 use fractal_engine::render::FrameSnapshot;
-
-const FRAME_HEADER_WORDS: usize = 6;
-const CURSOR_WORDS: usize = 2;
-const SPLIT_WORDS: usize = 4;
-const COMPLETED_WORDS: usize = 4;
+use fractal_state::wire::{COMPLETED_WORDS, CURSOR_WORDS, FRAME_HEADER_WORDS, SPLIT_WORDS};
 
 /// Encodes a `FrameSnapshot` into a little-endian `u32` word stream:
 /// `[render_id, width, height, cursor_count, split_count, completed_count, cursors..., splits...,

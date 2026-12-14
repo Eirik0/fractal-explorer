@@ -98,4 +98,17 @@ export const standaloneRule = {
   let mut const_diags = Vec::new();
   check_ts_outline("src/rule.ts", bad_export_const_only, &mut const_diags);
   assert!(const_diags.iter().any(|d| d.rule == "ts-public-first"));
+
+  let bad_lambda_stepdown = r"
+const earlyLambdaHelper = (): number => 1;
+
+export const secondLambdaExport = (): number => earlyLambdaHelper();
+
+export const firstLambdaExport = (): number => secondLambdaExport();
+";
+  let mut lambda_diags = Vec::new();
+  check_ts_outline("src/lambdas.ts", bad_lambda_stepdown, &mut lambda_diags);
+  let lambda_rules: BTreeSet<&str> = lambda_diags.iter().map(|d| d.rule.as_str()).collect();
+  assert!(lambda_rules.contains("ts-public-first"));
+  assert!(lambda_rules.contains("ts-call-stepdown"));
 }

@@ -79,11 +79,6 @@ class GuardDecision:
     return {"decision": self.decision}
 
 
-def decode_json_value(raw: str) -> object:
-  """Decode JSON text at the standalone hook boundary without leaking Any."""
-  return cast("object", json.loads(raw))  # pyright: ignore[reportAny]
-
-
 def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) -> int:
   """Read PreToolUse JSON from stdin and write an exception-total GuardDecision JSON to stdout."""
   writer = out_stream if out_stream is not None else sys.stdout
@@ -114,6 +109,11 @@ def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) 
     writer.write(serialized)
     writer.flush()
   return 0
+
+
+def decode_json_value(raw: str) -> object:
+  """Decode JSON text at the standalone hook boundary without leaking Any."""
+  return cast("object", json.loads(raw))  # pyright: ignore[reportAny]
 
 
 def evaluate_command(command_line: str, cwd: Path) -> GuardDecision:
@@ -350,24 +350,6 @@ def _repo_state_for(state: _SimState, target_cwd: Path) -> tuple[Path | None, _R
   return repo_root, existing
 
 
-def _resolve_git_executable() -> str | None:
-  try:
-    cwd: Path | None = _safe_resolve(Path.cwd())
-  except _PATH_IO_ERRORS:
-    cwd = None
-  for entry in os.environ.get("PATH", "").split(os.pathsep):
-    cleaned = entry.strip('"') if os.name == "nt" else entry
-    if not cleaned:
-      continue
-    dir_path = Path(cleaned)
-    if not dir_path.is_absolute() or (cwd is not None and _safe_resolve(dir_path) == cwd):
-      continue
-    found = shutil.which(str(dir_path / "git"))
-    if found is not None:
-      return found
-  return None
-
-
 def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
   try:
     git_exe = _resolve_git_executable()
@@ -405,6 +387,24 @@ def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
   if res.returncode != 0:
     return None
   return bool(res.stdout.strip())
+
+
+def _resolve_git_executable() -> str | None:
+  try:
+    cwd: Path | None = _safe_resolve(Path.cwd())
+  except _PATH_IO_ERRORS:
+    cwd = None
+  for entry in os.environ.get("PATH", "").split(os.pathsep):
+    cleaned = entry.strip('"') if os.name == "nt" else entry
+    if not cleaned:
+      continue
+    dir_path = Path(cleaned)
+    if not dir_path.is_absolute() or (cwd is not None and _safe_resolve(dir_path) == cwd):
+      continue
+    found = shutil.which(str(dir_path / "git"))
+    if found is not None:
+      return found
+  return None
 
 
 def _evaluate_gh_statement(state: _SimState, args: Sequence[str]) -> None:

@@ -106,6 +106,7 @@ rust = [
 ts-configs = [
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
+  "fractal-explorer-ui/tsconfig.worker.json",
   "tools/linters/tsconfig.json",
   "tsconfig.base.json",
 ]
@@ -248,7 +249,7 @@ paths = [
   "@node",
 ]
 step_name = "⚗️ Run custom linter unit tests"
-run = ['node --test "tools/linters/**/*.test.ts"']
+run = ['node --test "tools/linters/**/*_test.ts"']
 
 # --- Language Linting & Dependency Audits ---
 
@@ -460,7 +461,7 @@ paths = [
 ]
 step_name = "🗿 Check types (tsc)"
 run = [
-  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json",
+  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json",
 ]
 
 # --- Cross-OS Unit Tests & Embedded Release Build ---
@@ -550,12 +551,13 @@ filter_globs = [
 ]
 paths = [
   "crates/fractal_state/src/client-messages.golden.json",
+  "crates/fractal_state/src/server-messages.golden.json",
   ".gitattributes",
   "tsconfig.base.json",
   "@node",
 ]
 step_name = "⚗️ Run UI unit tests"
-run = ['node --test "fractal-explorer-ui/src/**/*.test.ts"']
+run = ['node --test "fractal-explorer-ui/src/**/*_test.ts"']
 
 [[jobs]]
 id = "build-release"
@@ -580,7 +582,7 @@ paths = [
 step_name = "🏗️ Build production UI and embedded release server"
 run = [
   "npx vite build fractal-explorer-ui",
-  "node --test fractal-explorer-ui/bundle.smoke.test.ts",
+  "node --test fractal-explorer-ui/bundle_smoke_test.ts",
   "cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings",
   "cargo test --locked -p fractal_server --features embed-assets",
   "cargo build --locked -p fractal_server --release --features embed-assets",

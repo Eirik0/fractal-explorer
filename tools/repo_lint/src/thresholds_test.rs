@@ -37,7 +37,7 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
   )
   .expect("add project suppression path");
   git(&temp, &["add", "."]);
-  git(&temp, &["commit", "--no-gpg-sign", "-m", "attempt anti-ratchet bypasses"]);
+  git_commit(&temp, "attempt anti-ratchet bypasses");
 
   let mut cfg = sample_config();
   cfg.topology.allowed_suppression_paths =
@@ -61,13 +61,11 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
 fn detects_untracked_s1_edits_and_recreated_baseline_while_allowing_s0_only_changes() {
   let temp = make_temp_dir("thresholds_untracked");
   git(&temp, &["init", "-b", "main"]);
-  git(&temp, &["config", "user.name", "Test"]);
-  git(&temp, &["config", "user.email", "test@example.com"]);
 
   fs::write(temp.join(".clippy.toml"), "too-many-lines-threshold = 80\n").expect("write clippy");
   fs::write(temp.join("repo_lint.toml"), sample_repo_lint_toml()).expect("write repo_lint");
   git(&temp, &["add", "."]);
-  git(&temp, &["commit", "--no-gpg-sign", "-m", "base without baseline.json"]);
+  git_commit(&temp, "base without baseline.json");
 
   git(&temp, &["switch", "-c", "s0-tune"]);
   fs::write(temp.join(".clippy.toml"), "too-many-lines-threshold = 120\n").expect("relax in s0");
@@ -91,13 +89,83 @@ fn detects_untracked_s1_edits_and_recreated_baseline_while_allowing_s0_only_chan
   drop(fs::remove_dir_all(&temp));
 }
 
+#[test]
+fn preserves_existing_waivers_across_staged_git_mv_renames() {
+  let temp = make_temp_dir("thresholds_staged_git_mv");
+  init_base_repo(&temp);
+
+  git(&temp, &["switch", "-c", "rename-seam"]);
+  fs::create_dir_all(temp.join("web-ui/src")).expect("mkdir web-ui");
+  fs::write(temp.join("web-ui/src/app.ts"), "export const x = 1;\n").expect("touch s1");
+  git(&temp, &["mv", "tools/old.py", "tools/renamed_old.py"]);
+  fs::write(
+    temp.join("repo_lint_baseline.json"),
+    "{\"entries\": {\"tools/renamed_old.py\": [\"py-call-stepdown\"]}}\n",
+  )
+  .expect("carry waiver to renamed path");
+
+  let cfg = sample_config();
+  let staged_diags = check_thresholds(&temp, &cfg, Some("main")).expect("staged rename check");
+  assert!(staged_diags.is_empty(), "staged git mv waiver carry must pass: {staged_diags:?}");
+  drop(fs::remove_dir_all(&temp));
+}
+
+#[test]
+fn rejects_extra_waiver_rule_added_onto_renamed_path() {
+  let temp = make_temp_dir("thresholds_extra_rename_rule");
+  init_base_repo(&temp);
+
+  git(&temp, &["switch", "-c", "rename-seam"]);
+  fs::create_dir_all(temp.join("web-ui/src")).expect("mkdir web-ui");
+  fs::write(temp.join("web-ui/src/app.ts"), "export const x = 1;\n").expect("touch s1");
+  git(&temp, &["mv", "tools/old.py", "tools/renamed_old.py"]);
+  fs::write(
+    temp.join("repo_lint_baseline.json"),
+    "{\"entries\": {\"tools/renamed_old.py\": [\"py-call-stepdown\", \"py-public-first\"]}}\n",
+  )
+  .expect("sneak extra rule onto renamed path");
+
+  let cfg = sample_config();
+  let extra_rule_diags = check_thresholds(&temp, &cfg, Some("main")).expect("extra rule check");
+  assert_eq!(extra_rule_diags.len(), 1);
+  assert_eq!(extra_rule_diags[0].file, "repo_lint_baseline.json");
+  drop(fs::remove_dir_all(&temp));
+}
+
+#[test]
+fn preserves_existing_waivers_across_committed_git_mv_renames() {
+  let temp = make_temp_dir("thresholds_committed_git_mv");
+  init_base_repo(&temp);
+
+  git(&temp, &["switch", "-c", "rename-seam"]);
+  fs::create_dir_all(temp.join("web-ui/src")).expect("mkdir web-ui");
+  fs::write(temp.join("web-ui/src/app.ts"), "export const x = 1;\n").expect("touch s1");
+  git(&temp, &["mv", "tools/old.py", "tools/renamed_old.py"]);
+  fs::write(
+    temp.join("repo_lint_baseline.json"),
+    "{\"entries\": {\"tools/renamed_old.py\": [\"py-call-stepdown\"]}}\n",
+  )
+  .expect("carry waiver to renamed path");
+  git(&temp, &["add", "."]);
+  git_commit(&temp, "pure rename commit");
+
+  let cfg = sample_config();
+  let committed_diags =
+    check_thresholds(&temp, &cfg, Some("main")).expect("committed rename check");
+  assert!(
+    committed_diags.is_empty(),
+    "committed git mv waiver carry must pass: {committed_diags:?}"
+  );
+  drop(fs::remove_dir_all(&temp));
+}
+
 fn init_base_repo(temp: &Path) {
   git(temp, &["init", "-b", "main"]);
-  git(temp, &["config", "user.name", "Test"]);
-  git(temp, &["config", "user.email", "test@example.com"]);
 
   fs::create_dir_all(temp.join("crates/core/src")).expect("mkdir");
+  fs::create_dir_all(temp.join("tools")).expect("mkdir tools");
   fs::write(temp.join("crates/core/src/lib.rs"), "pub fn a() {}\n").expect("write s1");
+  fs::write(temp.join("tools/old.py"), "def helper() -> int:\n  return 1\n").expect("write old.py");
   fs::write(temp.join(".clippy.toml"), "too-many-lines-threshold = 80\n").expect("write clippy");
   fs::write(
     temp.join(".oxlintrc.json"),
@@ -111,7 +179,7 @@ fn init_base_repo(temp: &Path) {
   .expect("write baseline");
   fs::write(temp.join("repo_lint.toml"), sample_repo_lint_toml()).expect("write repo_lint");
   git(temp, &["add", "."]);
-  git(temp, &["commit", "--no-gpg-sign", "-m", "base"]);
+  git_commit(temp, "base");
 }
 
 fn sample_repo_lint_toml() -> &'static str {
@@ -206,6 +274,22 @@ fn make_temp_dir(label: &str) -> PathBuf {
   let dir = std::env::temp_dir().join(unique);
   fs::create_dir_all(&dir).expect("create temp dir");
   dir
+}
+
+fn git_commit(repo: &Path, message: &str) {
+  git(
+    repo,
+    &[
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--no-gpg-sign",
+      "-m",
+      message,
+    ],
+  );
 }
 
 fn git(repo: &Path, args: &[&str]) {

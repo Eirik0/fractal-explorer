@@ -53,169 +53,49 @@ class PrContext:
   head: str
 
 
-def _is_safe_git_name(value: str) -> bool:
-  return bool(value) and all(ch.isascii() and (ch.isalnum() or ch in "_./-") for ch in value)
-
-
-def _has_windows_drive_prefix(value: str) -> bool:
-  return (
-    len(value) >= WINDOWS_DRIVE_MIN_LEN
-    and value[0].isascii()
-    and value[0].isalpha()
-    and value[1] == ":"
-    and value[2] in ("/", "\\")
-  )
-
-
-def _parse_scp_remote(value: str) -> tuple[str, str] | None:
-  left, sep, raw_path = value.partition(":")
-  if (
-    not sep
-    or not left
-    or not raw_path
-    or "/" in left
-    or any(ch.isspace() for ch in left)
-    or any(ch in "\r\n" for ch in raw_path)
-  ):
-    return None
-  if "@" not in left:
-    return left, raw_path
-  user, _, host = left.partition("@")
-  return (host, raw_path) if user and host and "@" not in host else None
-
-
-def _validate_git_name(value: str, label: str) -> str:
-  cleaned = value.strip()
-  if not cleaned or cleaned.startswith("-") or ".." in cleaned or not _is_safe_git_name(cleaned):
-    msg = f"Invalid git {label}: '{value}'"
-    raise ValueError(msg)
-  return cleaned
-
-
-def try_resolve_executable(name: str) -> str | None:
-  """Resolve a bare executable basename from absolute PATH entries without dereferencing shims."""
-  if not name or name in {".", ".."} or Path(name).name != name:
-    return None
+def main(argv: Sequence[str] | None = None) -> int:
+  """CLI entrypoint for opening or linking a GitHub pull request."""
+  args = _build_parser().parse_args(argv, namespace=_OpenPrArgs())
   try:
-    cwd: Path | None = Path.cwd().resolve()
-  except OSError:
-    cwd = None
-  for entry in os.environ.get("PATH", "").split(os.pathsep):
-    cleaned = entry.strip('"') if os.name == "nt" else entry
-    if not cleaned:
-      continue
-    dir_path = Path(cleaned)
-    try:
-      is_cwd = cwd is not None and dir_path.resolve() == cwd
-    except OSError:
-      is_cwd = False
-    if dir_path.is_absolute() and not is_cwd:
-      found = shutil.which(str(dir_path / name))
-      if found is not None:
-        return found
-  return None
+    return run_open_pr(args.title, args.body_file, base_override=args.base)
+  except (OSError, ValueError) as exc:
+    sys.stderr.write(f"Error: {exc}\n")
+    return 1
 
 
-def _resolve_required_executable(name: str) -> str:
-  resolved = try_resolve_executable(name)
-  if resolved is None:
-    msg = f"Required executable '{name}' was not found in absolute PATH directories"
-    raise FileNotFoundError(msg)
-  return resolved
+def run_open_pr(
+  title: str,
+  body_file: Path,
+  *,
+  base_override: str | None = None,
+  repo_root: Path | None = None,
+  streams: tuple[TextIO, TextIO] | None = None,
+) -> int:
+  """Validate inputs, create a pull request via gh when available, or print a compare URL."""
+  out_stream, err_stream = streams if streams is not None else (sys.stdout, sys.stderr)
+  cleaned_title = title.strip()
+  if not cleaned_title:
+    msg = "Pull request --title must not be empty"
+    raise ValueError(msg)
+  _read_body_file(body_file)
 
+  effective_root = repo_root if repo_root is not None else Path.cwd()
+  context = resolve_pr_context(effective_root, base_override=base_override)
+  gh_result = _try_gh_cli(context, cleaned_title, body_file, err_stream)
+  if gh_result is not None:
+    out_stream.write(f"{gh_result}\n")
+    return 0
 
-def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-  run_env = (
-    {
-      key: val
-      for key, val in os.environ.items()
-      if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and val == "")
-    }
-    if (os.environ.keys() & GIT_REPO_ENV_VARS)
-    else None
-  )
-  return subprocess.run(
-    [
-      _resolve_required_executable("git"),
-      "-C",
-      str(repo_root),
-      "-c",
-      "core.quotePath=false",
-      *args,
-    ],
-    env=run_env,
-    check=False,
-    capture_output=True,
-    text=True,
-    encoding="utf-8",
-    errors="replace",
-    timeout=GIT_TIMEOUT_SECONDS,
-  )
-
-
-def parse_remote_url(remote_url: str) -> RepoRef:
-  """Extract host, owner, and repository name from an HTTPS, SSH, or SCP-style Git remote URL."""
-  trimmed = remote_url.strip()
-  if "://" in trimmed:
-    parsed = urlsplit(trimmed)
-    host = parsed.hostname or ""
-    raw_path = parsed.path
-  else:
-    if "\\" in trimmed or _has_windows_drive_prefix(trimmed):
-      msg = f"Local filesystem path is not a GitHub remote URL: '{remote_url}'"
-      raise ValueError(msg)
-    scp_parsed = _parse_scp_remote(trimmed)
-    if scp_parsed is None:
-      msg = f"Unsupported Git remote URL format: '{remote_url}'"
-      raise ValueError(msg)
-    host, raw_path = scp_parsed
-
-  normalized_host = host.lower()
-  if normalized_host == "ssh.github.com" or normalized_host.startswith("github.com-"):
-    normalized_host = "github.com"
-
-  cleaned_path = raw_path.strip("/").removesuffix(".git")
-  parts = cleaned_path.split("/")
-
-  if (
-    not normalized_host
-    or len(parts) != EXPECTED_REPO_PARTS
-    or any(not part or part in {".", ".."} or any(ch.isspace() for ch in part) for part in parts)
-  ):
-    msg = f"Expected '<host>/<owner>/<repo>' in Git remote URL: '{remote_url}'"
+  if context.base is None:
+    msg = (
+      "Unable to determine remote default branch; "
+      "run 'git remote set-head origin --auto' or pass '--base <branch>'"
+    )
     raise ValueError(msg)
 
-  return RepoRef(host=normalized_host, owner=parts[0], repo=parts[1])
-
-
-def _detect_remote_base(repo_root: Path, remote: str) -> str | None:
-  sym_res = _run_git(
-    repo_root,
-    "symbolic-ref",
-    "--quiet",
-    "--short",
-    "--end-of-options",
-    f"refs/remotes/{remote}/HEAD",
-  )
-  sym_ref = sym_res.stdout.strip()
-  prefix = f"{remote}/"
-  if sym_res.returncode == 0 and sym_ref.startswith(prefix):
-    return _validate_git_name(sym_ref.removeprefix(prefix), "remote default branch")
-
-  for candidate in FALLBACK_BASE_BRANCHES:
-    if (
-      _run_git(
-        repo_root,
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        "--end-of-options",
-        f"refs/remotes/{remote}/{candidate}",
-      ).returncode
-      == 0
-    ):
-      return candidate
-  return None
+  url = build_compare_url(context.repo_ref, context.base, context.head, cleaned_title)
+  out_stream.write(f"{url}\n")
+  return 0
 
 
 def resolve_pr_context(
@@ -267,6 +147,41 @@ def resolve_pr_context(
   return PrContext(repo_ref=repo_ref, base=base, head=head)
 
 
+def parse_remote_url(remote_url: str) -> RepoRef:
+  """Extract host, owner, and repository name from an HTTPS, SSH, or SCP-style Git remote URL."""
+  trimmed = remote_url.strip()
+  if "://" in trimmed:
+    parsed = urlsplit(trimmed)
+    host = parsed.hostname or ""
+    raw_path = parsed.path
+  else:
+    if "\\" in trimmed or _has_windows_drive_prefix(trimmed):
+      msg = f"Local filesystem path is not a GitHub remote URL: '{remote_url}'"
+      raise ValueError(msg)
+    scp_parsed = _parse_scp_remote(trimmed)
+    if scp_parsed is None:
+      msg = f"Unsupported Git remote URL format: '{remote_url}'"
+      raise ValueError(msg)
+    host, raw_path = scp_parsed
+
+  normalized_host = host.lower()
+  if normalized_host == "ssh.github.com" or normalized_host.startswith("github.com-"):
+    normalized_host = "github.com"
+
+  cleaned_path = raw_path.strip("/").removesuffix(".git")
+  parts = cleaned_path.split("/")
+
+  if (
+    not normalized_host
+    or len(parts) != EXPECTED_REPO_PARTS
+    or any(not part or part in {".", ".."} or any(ch.isspace() for ch in part) for part in parts)
+  ):
+    msg = f"Expected '<host>/<owner>/<repo>' in Git remote URL: '{remote_url}'"
+    raise ValueError(msg)
+
+  return RepoRef(host=normalized_host, owner=parts[0], repo=parts[1])
+
+
 def build_compare_url(repo_ref: RepoRef, base: str, head: str, title: str) -> str:
   """Build a short GitHub compare URL pre-filling only expand and title."""
   endpoint = (
@@ -277,16 +192,62 @@ def build_compare_url(repo_ref: RepoRef, base: str, head: str, title: str) -> st
   return f"{endpoint}?{query}"
 
 
-def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
-  return subprocess.run(
-    [gh_bin, *args],
-    check=False,
-    capture_output=True,
-    text=True,
-    encoding="utf-8",
-    errors="replace",
-    timeout=GH_TIMEOUT_SECONDS,
+def try_resolve_executable(name: str) -> str | None:
+  """Resolve a bare executable basename from absolute PATH entries without dereferencing shims."""
+  if not name or name in {".", ".."} or Path(name).name != name:
+    return None
+  try:
+    cwd: Path | None = Path.cwd().resolve()
+  except OSError:
+    cwd = None
+  for entry in os.environ.get("PATH", "").split(os.pathsep):
+    cleaned = entry.strip('"') if os.name == "nt" else entry
+    if not cleaned:
+      continue
+    dir_path = Path(cleaned)
+    try:
+      is_cwd = cwd is not None and dir_path.resolve() == cwd
+    except OSError:
+      is_cwd = False
+    if dir_path.is_absolute() and not is_cwd:
+      found = shutil.which(str(dir_path / name))
+      if found is not None:
+        return found
+  return None
+
+
+class _OpenPrArgs(argparse.Namespace):
+  title: str = ""
+  body_file: Path = Path()
+  base: str | None = None
+
+
+def _build_parser() -> argparse.ArgumentParser:
+  parser = argparse.ArgumentParser(description=__doc__)
+  _ = parser.add_argument("--title", required=True, help="Concise pull request title.")
+  _ = parser.add_argument(
+    "--body-file",
+    required=True,
+    type=Path,
+    help="UTF-8 Markdown file containing the PR description.",
   )
+  _ = parser.add_argument(
+    "--base", default=None, help="Optional target base branch (defaults to remote HEAD)."
+  )
+  return parser
+
+
+def _read_body_file(body_file: Path) -> str:
+  try:
+    raw = body_file.read_text(encoding="utf-8")
+  except (OSError, UnicodeDecodeError) as exc:
+    msg = f"Unable to read UTF-8 pull request --body-file '{body_file}': {exc}"
+    raise ValueError(msg) from exc
+  body = raw.strip()
+  if not body:
+    msg = f"Pull request --body-file is empty: '{body_file}'"
+    raise ValueError(msg)
+  return body
 
 
 def _try_gh_cli(context: PrContext, title: str, body_file: Path, stderr: TextIO) -> str | None:
@@ -347,83 +308,122 @@ def _try_gh_cli(context: PrContext, title: str, body_file: Path, stderr: TextIO)
   return None
 
 
-def _read_body_file(body_file: Path) -> str:
-  try:
-    raw = body_file.read_text(encoding="utf-8")
-  except (OSError, UnicodeDecodeError) as exc:
-    msg = f"Unable to read UTF-8 pull request --body-file '{body_file}': {exc}"
-    raise ValueError(msg) from exc
-  body = raw.strip()
-  if not body:
-    msg = f"Pull request --body-file is empty: '{body_file}'"
-    raise ValueError(msg)
-  return body
-
-
-def run_open_pr(
-  title: str,
-  body_file: Path,
-  *,
-  base_override: str | None = None,
-  repo_root: Path | None = None,
-  streams: tuple[TextIO, TextIO] | None = None,
-) -> int:
-  """Validate inputs, create a pull request via gh when available, or print a compare URL."""
-  out_stream, err_stream = streams if streams is not None else (sys.stdout, sys.stderr)
-  cleaned_title = title.strip()
-  if not cleaned_title:
-    msg = "Pull request --title must not be empty"
-    raise ValueError(msg)
-  _read_body_file(body_file)
-
-  effective_root = repo_root if repo_root is not None else Path.cwd()
-  context = resolve_pr_context(effective_root, base_override=base_override)
-  gh_result = _try_gh_cli(context, cleaned_title, body_file, err_stream)
-  if gh_result is not None:
-    out_stream.write(f"{gh_result}\n")
-    return 0
-
-  if context.base is None:
-    msg = (
-      "Unable to determine remote default branch; "
-      "run 'git remote set-head origin --auto' or pass '--base <branch>'"
-    )
-    raise ValueError(msg)
-
-  url = build_compare_url(context.repo_ref, context.base, context.head, cleaned_title)
-  out_stream.write(f"{url}\n")
-  return 0
-
-
-class _OpenPrArgs(argparse.Namespace):
-  title: str = ""
-  body_file: Path = Path()
-  base: str | None = None
-
-
-def _build_parser() -> argparse.ArgumentParser:
-  parser = argparse.ArgumentParser(description=__doc__)
-  _ = parser.add_argument("--title", required=True, help="Concise pull request title.")
-  _ = parser.add_argument(
-    "--body-file",
-    required=True,
-    type=Path,
-    help="UTF-8 Markdown file containing the PR description.",
+def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
+  return subprocess.run(
+    [gh_bin, *args],
+    check=False,
+    capture_output=True,
+    text=True,
+    encoding="utf-8",
+    errors="replace",
+    timeout=GH_TIMEOUT_SECONDS,
   )
-  _ = parser.add_argument(
-    "--base", default=None, help="Optional target base branch (defaults to remote HEAD)."
+
+
+def _detect_remote_base(repo_root: Path, remote: str) -> str | None:
+  sym_res = _run_git(
+    repo_root,
+    "symbolic-ref",
+    "--quiet",
+    "--short",
+    "--end-of-options",
+    f"refs/remotes/{remote}/HEAD",
   )
-  return parser
+  sym_ref = sym_res.stdout.strip()
+  prefix = f"{remote}/"
+  if sym_res.returncode == 0 and sym_ref.startswith(prefix):
+    return _validate_git_name(sym_ref.removeprefix(prefix), "remote default branch")
+
+  for candidate in FALLBACK_BASE_BRANCHES:
+    if (
+      _run_git(
+        repo_root,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        f"refs/remotes/{remote}/{candidate}",
+      ).returncode
+      == 0
+    ):
+      return candidate
+  return None
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-  """CLI entrypoint for opening or linking a GitHub pull request."""
-  args = _build_parser().parse_args(argv, namespace=_OpenPrArgs())
-  try:
-    return run_open_pr(args.title, args.body_file, base_override=args.base)
-  except (OSError, ValueError) as exc:
-    sys.stderr.write(f"Error: {exc}\n")
-    return 1
+def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+  run_env = (
+    {
+      key: val
+      for key, val in os.environ.items()
+      if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and val == "")
+    }
+    if (os.environ.keys() & GIT_REPO_ENV_VARS)
+    else None
+  )
+  return subprocess.run(
+    [
+      _resolve_required_executable("git"),
+      "-C",
+      str(repo_root),
+      "-c",
+      "core.quotePath=false",
+      *args,
+    ],
+    env=run_env,
+    check=False,
+    capture_output=True,
+    text=True,
+    encoding="utf-8",
+    errors="replace",
+    timeout=GIT_TIMEOUT_SECONDS,
+  )
+
+
+def _resolve_required_executable(name: str) -> str:
+  resolved = try_resolve_executable(name)
+  if resolved is None:
+    msg = f"Required executable '{name}' was not found in absolute PATH directories"
+    raise FileNotFoundError(msg)
+  return resolved
+
+
+def _validate_git_name(value: str, label: str) -> str:
+  cleaned = value.strip()
+  if not cleaned or cleaned.startswith("-") or ".." in cleaned or not _is_safe_git_name(cleaned):
+    msg = f"Invalid git {label}: '{value}'"
+    raise ValueError(msg)
+  return cleaned
+
+
+def _is_safe_git_name(value: str) -> bool:
+  return bool(value) and all(ch.isascii() and (ch.isalnum() or ch in "_./-") for ch in value)
+
+
+def _has_windows_drive_prefix(value: str) -> bool:
+  return (
+    len(value) >= WINDOWS_DRIVE_MIN_LEN
+    and value[0].isascii()
+    and value[0].isalpha()
+    and value[1] == ":"
+    and value[2] in ("/", "\\")
+  )
+
+
+def _parse_scp_remote(value: str) -> tuple[str, str] | None:
+  left, sep, raw_path = value.partition(":")
+  if (
+    not sep
+    or not left
+    or not raw_path
+    or "/" in left
+    or any(ch.isspace() for ch in left)
+    or any(ch in "\r\n" for ch in raw_path)
+  ):
+    return None
+  if "@" not in left:
+    return left, raw_path
+  user, _, host = left.partition("@")
+  return (host, raw_path) if user and host and "@" not in host else None
 
 
 if __name__ == "__main__":

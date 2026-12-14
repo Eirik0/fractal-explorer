@@ -22,8 +22,9 @@
     "moduleResolution": "bundler",
     "noUncheckedSideEffectImports": true,
     // Emit
-    "declaration": false,
+    "declaration": true,
     "declarationMap": false,
+    "isolatedDeclarations": true,
     "noEmit": true,
     // JavaScript Support
     "allowJs": false,

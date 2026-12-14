@@ -1,16 +1,27 @@
 import process from "node:process";
 
-import { defineConfig } from "vite";
+import { defineConfig, type UserConfig } from "vite";
 
 const devToken = process.env["FRACTAL_EXPLORER_DEV_TOKEN"];
 
-export default defineConfig({
+const config: UserConfig = defineConfig({
   base: "./",
   css: {
     transformer: "lightningcss",
   },
   worker: {
     format: "es",
+    rolldownOptions: {
+      output: {
+        minify: {
+          compress: false,
+          mangle: false,
+          codegen: {
+            removeWhitespace: true,
+          },
+        },
+      },
+    },
   },
   build: {
     outDir: "../target/ui-dist",
@@ -21,7 +32,7 @@ export default defineConfig({
     },
     minify: "terser",
     terserOptions: {
-      ecma: 2020,
+      ecma: 2022,
       module: true,
       toplevel: true,
       compress: {
@@ -34,11 +45,6 @@ export default defineConfig({
         pure_getters: true,
         // Because `assert` is `pure` and returns `void` it will be removed from production builds.
         pure_funcs: ["assert"],
-      },
-      mangle: {
-        properties: {
-          regex: /_$/,
-        },
       },
     },
   },
@@ -53,3 +59,5 @@ export default defineConfig({
     },
   },
 });
+
+export default config;

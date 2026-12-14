@@ -8,6 +8,8 @@
   --color-border: #555;
   --thumb-size: 14px;
   --ui-transition: background 0.2s ease;
+  --z-overlay: 1;
+  --z-chrome: 10;
 }
 
 /* Box-Sizing Reset */
@@ -22,6 +24,7 @@ body {
   margin: 0;
   overflow: hidden;
   background-color: black;
+  isolation: isolate;
 }
 
 #fractal-canvas,
@@ -39,6 +42,7 @@ body {
   position: absolute;
   top: 0;
   left: 0;
+  z-index: var(--z-overlay);
   pointer-events: none;
 }
 
@@ -46,7 +50,7 @@ body {
   position: absolute;
   top: 10px;
   left: 10px;
-  z-index: 10;
+  z-index: var(--z-chrome);
   display: flex;
   gap: 6px;
 }
@@ -134,7 +138,7 @@ body {
 
 /* Settings Panel Container */
 .ui-panel {
-  z-index: 10;
+  z-index: var(--z-chrome);
   backdrop-filter: blur(2px);
 }
 
@@ -378,6 +382,50 @@ input[type="range"].ui-interactive::-moz-range-thumb:hover {
   .color-swatch.active:focus-visible {
     transform: none;
     transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --color-bg: var(--color-bg-base);
+  }
+
+  #canvas-controls > button,
+  .ui-panel {
+    backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .palette-preview,
+  .color-swatch {
+    forced-color-adjust: none;
+  }
+
+  .ui-panel,
+  .ui-interactive,
+  .palette-preview,
+  .color-swatch {
+    border-color: ButtonBorder;
+  }
+
+  .tab-button.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .color-swatch:hover {
+    border-color: CanvasText;
+  }
+
+  .color-swatch.active {
+    outline-color: Highlight;
+    border-color: Highlight;
+  }
+
+  .ui-interactive:focus-visible,
+  .color-swatch:focus-visible {
+    outline-color: CanvasText;
   }
 }
 

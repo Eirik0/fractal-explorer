@@ -1,6 +1,6 @@
 //! Anti-ratchet PR gate rejecting `S0` ceiling relaxations or new waivers when `S1` changes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::config::{
@@ -15,7 +15,7 @@ use crate::config::{
   parse_baseline_waiver_set,
   strip_jsonc_comments,
 };
-use crate::repo_io::{read_utf8, run_git_stdout};
+use crate::repo_io::{read_utf8, run_git_raw, run_git_stdout};
 
 pub(crate) fn check_thresholds(
   repo_root: &Path,
@@ -47,11 +47,12 @@ pub(crate) fn check_thresholds(
     return Ok(Vec::new());
   }
 
+  let base_blobs = read_base_blobs(repo_root, &base_ref, cfg)?;
   let mut diags = Vec::new();
   for spec in &cfg.thresholds {
-    compare_threshold_spec(repo_root, &base_ref, spec, &mut diags)?;
+    compare_threshold_spec(repo_root, &base_blobs, spec, &mut diags)?;
   }
-  compare_baseline_and_suppressions(repo_root, &base_ref, cfg, &mut diags)?;
+  compare_baseline_and_suppressions(repo_root, &base_ref, &base_blobs, cfg, &mut diags)?;
   Ok(diags)
 }
 
@@ -82,15 +83,65 @@ fn validate_git_ref(value: &str) -> Result<(), LintError> {
   Ok(())
 }
 
-fn compare_threshold_spec(
+fn read_base_blobs(
   repo_root: &Path,
   base_ref: &str,
+  cfg: &RepoLintConfig,
+) -> Result<BTreeMap<String, String>, LintError> {
+  let mut paths: BTreeSet<String> = BTreeSet::from([
+    cfg.general.baseline_path.clone(),
+    "repo_lint.toml".to_owned(),
+    normalize_rel_path(&cfg.general.project_manifest_path),
+  ]);
+  for spec in &cfg.thresholds {
+    paths.insert(spec.file.clone());
+  }
+  let ordered: Vec<String> = paths.into_iter().filter(|p| !p.contains('\n')).collect();
+  let mut stdin_buf = String::new();
+  for rel in &ordered {
+    stdin_buf.push_str(base_ref);
+    stdin_buf.push(':');
+    stdin_buf.push_str(rel);
+    stdin_buf.push('\n');
+  }
+  let raw = run_git_raw(repo_root, &["cat-file", "--batch"], Some(stdin_buf.as_bytes()))?;
+  Ok(parse_cat_file_batch(&ordered, &raw))
+}
+
+fn parse_cat_file_batch(paths: &[String], raw: &[u8]) -> BTreeMap<String, String> {
+  let mut blobs = BTreeMap::new();
+  let mut pos = 0usize;
+  for rel in paths {
+    let Some(nl_offset) = raw[pos..].iter().position(|&b| b == b'\n') else {
+      break;
+    };
+    let header = String::from_utf8_lossy(&raw[pos..pos + nl_offset]);
+    pos += nl_offset + 1;
+    if header.trim_end().ends_with(" missing") {
+      continue;
+    }
+    let mut parts = header.split_whitespace();
+    let _oid = parts.next();
+    let kind = parts.next().unwrap_or_default();
+    let Some(size) = parts.next().and_then(|s| s.parse::<usize>().ok()) else {
+      break;
+    };
+    let end = (pos + size).min(raw.len());
+    if kind == "blob" {
+      blobs.insert(rel.clone(), String::from_utf8_lossy(&raw[pos..end]).into_owned());
+    }
+    pos = (end + 1).min(raw.len());
+  }
+  blobs
+}
+
+fn compare_threshold_spec(
+  repo_root: &Path,
+  base_blobs: &BTreeMap<String, String>,
   spec: &ThresholdSpec,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let Ok(base_raw) =
-    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:{}", spec.file)])
-  else {
+  let Some(base_raw) = base_blobs.get(&spec.file) else {
     return Ok(());
   };
   let cur_path = repo_root.join(&spec.file);
@@ -104,7 +155,7 @@ fn compare_threshold_spec(
     return Ok(());
   }
   let cur_raw = read_utf8(&cur_path)?;
-  let base_json = parse_config_as_json(&spec.file, &spec.format, &base_raw)?;
+  let base_json = parse_config_as_json(&spec.file, &spec.format, base_raw)?;
   let cur_json = parse_config_as_json(&spec.file, &spec.format, &cur_raw)?;
 
   for key in &spec.keys {
@@ -204,31 +255,38 @@ fn lookup_dotted_value<'a>(
 fn compare_baseline_and_suppressions(
   repo_root: &Path,
   base_ref: &str,
+  base_blobs: &BTreeMap<String, String>,
   cfg: &RepoLintConfig,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let waiver_file = &cfg.general.baseline_path;
   let cur_waiver_path = repo_root.join(waiver_file);
-  let old_base_raw =
-    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:{waiver_file}")])
-      .ok();
-  let old_cfg_raw =
-    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:repo_lint.toml")])
-      .ok();
+  let old_base_raw = base_blobs.get(waiver_file);
+  let old_cfg_raw = base_blobs.get("repo_lint.toml");
   let project_rel = normalize_rel_path(&cfg.general.project_manifest_path);
-  let old_proj_raw =
-    run_git_stdout(repo_root, &["show", "--end-of-options", &format!("{base_ref}:{project_rel}")])
-      .ok();
+  let old_proj_raw = base_blobs.get(&project_rel);
 
   if cur_waiver_path.is_file()
     && (old_base_raw.is_some() || old_cfg_raw.is_some() || old_proj_raw.is_some())
   {
-    let old_waivers = match &old_base_raw {
+    let old_waivers = match old_base_raw {
       Some(raw) => parse_baseline_waiver_set(raw)?,
       None => BTreeSet::new(),
     };
     let new_waivers = parse_baseline_waiver_set(&read_utf8(&cur_waiver_path)?)?;
-    for (file, rule) in new_waivers.difference(&old_waivers) {
+    let added_waivers: Vec<&(String, String)> = new_waivers.difference(&old_waivers).collect();
+    let renamed_new_to_old = if !added_waivers.is_empty() && !old_waivers.is_empty() {
+      collect_renamed_paths(repo_root, base_ref)?
+    } else {
+      BTreeMap::new()
+    };
+    for (file, rule) in added_waivers {
+      if let Some(old_file) = renamed_new_to_old.get(file)
+        && old_waivers.contains(&(old_file.clone(), rule.clone()))
+        && !new_waivers.contains(&(old_file.clone(), rule.clone()))
+      {
+        continue;
+      }
       diags.push(Diagnostic::error(
         waiver_file.clone(),
         1,
@@ -240,10 +298,10 @@ fn compare_baseline_and_suppressions(
 
   if old_cfg_raw.is_some() || old_proj_raw.is_some() {
     let mut old_suppressions = BTreeSet::new();
-    if let Some(raw) = &old_cfg_raw {
+    if let Some(raw) = old_cfg_raw {
       old_suppressions.extend(extract_allowed_suppression_paths(raw));
     }
-    if let Some(raw) = &old_proj_raw {
+    if let Some(raw) = old_proj_raw {
       old_suppressions.extend(extract_allowed_suppression_paths(raw));
     }
     let cur_proj_suppressions = read_utf8(&repo_root.join(&project_rel))
@@ -260,6 +318,47 @@ fn compare_baseline_and_suppressions(
     }
   }
   Ok(())
+}
+
+fn collect_renamed_paths(
+  repo_root: &Path,
+  base_ref: &str,
+) -> Result<BTreeMap<String, String>, LintError> {
+  let merge_base = run_git_stdout(repo_root, &["merge-base", "--end-of-options", base_ref, "HEAD"])
+    .map_or_else(
+      |_| base_ref.to_owned(),
+      |out| {
+        let trimmed = out.trim();
+        if trimmed.is_empty() { base_ref.to_owned() } else { trimmed.to_owned() }
+      },
+    );
+  let cached = run_git_stdout(
+    repo_root,
+    &[
+      "diff",
+      "--cached",
+      "--find-renames",
+      "--diff-filter=R",
+      "--name-status",
+      "-z",
+      "--end-of-options",
+      &merge_base,
+    ],
+  )?;
+  Ok(parse_rename_status_nul(&cached))
+}
+
+fn parse_rename_status_nul(raw: &str) -> BTreeMap<String, String> {
+  let mut map = BTreeMap::new();
+  let mut parts = raw.split('\0').filter(|seg| !seg.is_empty());
+  while let Some(status) = parts.next() {
+    if status.starts_with('R')
+      && let (Some(old_path), Some(new_path)) = (parts.next(), parts.next())
+    {
+      map.insert(normalize_rel_path(new_path), normalize_rel_path(old_path));
+    }
+  }
+  map
 }
 
 #[cfg(test)]

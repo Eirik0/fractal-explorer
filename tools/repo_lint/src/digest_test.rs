@@ -22,9 +22,13 @@ const FAKE: &str = \"#[expect(ignored_in_string_literal)]\";
         path: "web-ui/src/api.ts".to_owned(),
         role: "prod".to_owned(),
         base_text: String::new(),
-        target_text:
-          "import { type Foo } from \"./foo.ts\";\nexport function send(x: Foo): void {}\n"
-            .to_owned(),
+        target_text: "\
+import { type Foo } from \"./foo.ts\";
+export function send(x: Foo): void {}
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- narrow boundary
+export const decode = (v: unknown): Foo => v as Foo;
+"
+        .to_owned(),
       },
     ],
     constant_files: vec![
@@ -60,6 +64,7 @@ const FAKE: &str = \"#[expect(ignored_in_string_literal)]\";
 
   let resp = evaluate_digest(&req);
   assert_eq!(resp.governance_delta.get("rust_expect"), Some(&1));
+  assert_eq!(resp.governance_delta.get("ts_boundary_suppressions"), Some(&1));
   assert!(resp.signature_deltas.iter().any(|s| s.contains("[&mut self | lifetime | callback]")));
   assert!(resp.signature_deltas.iter().any(|s| s.contains("export function send")));
   assert!(resp.added_imports.iter().any(|i| i.contains("use app_core::Point")));

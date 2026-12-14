@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
+  ArrowFunctionExpression,
   Class,
   ClassElement,
   Declaration,
@@ -15,6 +16,7 @@ use oxc_ast::ast::{
   PropertyKey,
   Statement,
   TSAccessibility,
+  VariableDeclaration,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
@@ -38,11 +40,17 @@ pub(super) fn check_ts_outline(rel: &str, source: &str, diags: &mut Vec<Diagnost
   }
 }
 
+#[derive(Clone, Copy)]
+enum TsCallableBody<'a, 'b> {
+  Function(&'b Function<'a>),
+  Arrow(&'b ArrowFunctionExpression<'a>),
+}
+
 struct TopLevelDef<'a, 'b> {
   name: String,
   is_public: bool,
   line: usize,
-  func: Option<&'b Function<'a>>,
+  callable: Option<TsCallableBody<'a, 'b>>,
 }
 
 struct DefOrderEntry {
@@ -56,7 +64,7 @@ struct TsFnItem<'a, 'b> {
   name: String,
   is_public: bool,
   line: usize,
-  func: &'b Function<'a>,
+  callable: TsCallableBody<'a, 'b>,
 }
 
 fn check_ts_import_band(
@@ -91,7 +99,7 @@ fn check_ts_module_stepdown(
 ) {
   let mut defs: Vec<DefOrderEntry> = Vec::new();
   let mut fn_items: Vec<TsFnItem<'_, '_>> = Vec::new();
-  let mut private_fn_map: BTreeMap<String, &Function<'_>> = BTreeMap::new();
+  let mut private_fn_map: BTreeMap<String, TsCallableBody<'_, '_>> = BTreeMap::new();
 
   for (idx, stmt) in stmts.iter().enumerate() {
     for top in classify_top_level_defs(source, stmt) {
@@ -101,11 +109,16 @@ fn check_ts_module_stepdown(
         is_public: top.is_public,
         line: top.line,
       });
-      if let Some(func) = top.func {
+      if let Some(callable) = top.callable {
         if !top.is_public {
-          private_fn_map.insert(top.name.clone(), func);
+          private_fn_map.insert(top.name.clone(), callable);
         }
-        fn_items.push(TsFnItem { name: top.name, is_public: top.is_public, line: top.line, func });
+        fn_items.push(TsFnItem {
+          name: top.name,
+          is_public: top.is_public,
+          line: top.line,
+          callable,
+        });
       }
     }
   }
@@ -141,7 +154,7 @@ fn compute_tdz_exempt_privates<'a>(
   stmts: &[Statement<'a>],
   defs: &[DefOrderEntry],
   candidates: &BTreeSet<String>,
-  private_fns: &BTreeMap<String, &Function<'a>>,
+  private_fns: &BTreeMap<String, TsCallableBody<'a, '_>>,
 ) -> BTreeSet<String> {
   let Some(last_pub_idx) = defs.iter().filter(|d| d.is_public).map(|d| d.stmt_idx).max() else {
     return BTreeSet::new();
@@ -161,8 +174,8 @@ fn compute_tdz_exempt_privates<'a>(
   let priv_names: BTreeSet<&str> = private_fns.keys().map(String::as_str).collect();
   while let Some(cur) = worklist.pop() {
     exempt.insert(cur.clone());
-    if let Some(func) = private_fns.get(&cur) {
-      for callee in collect_ts_body_refs(func, &priv_names, false) {
+    if let Some(callable) = private_fns.get(&cur) {
+      for callee in collect_ts_body_refs(*callable, &priv_names, false) {
         if exempt.insert(callee.clone()) {
           worklist.push(callee);
         }
@@ -170,15 +183,6 @@ fn compute_tdz_exempt_privates<'a>(
     }
   }
   exempt
-}
-
-fn is_function_or_class_stmt(stmt: &Statement<'_>) -> bool {
-  let decl = if let Some(ModuleDeclaration::ExportDeclaration(exp)) = stmt.as_module_declaration() {
-    Some(&exp.declaration)
-  } else {
-    stmt.as_declaration()
-  };
-  matches!(decl, Some(Declaration::FunctionDeclaration(_) | Declaration::ClassDeclaration(_)))
 }
 
 fn classify_top_level_defs<'a, 'b>(
@@ -192,11 +196,13 @@ fn classify_top_level_defs<'a, 'b>(
       }
       ModuleDeclaration::ExportDefaultDeclaration(def_exp) => {
         let line = line_number_at_offset(source, usize::try_from(def_exp.span.start).unwrap_or(0));
-        let func = match &def_exp.declaration {
-          oxc_ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(f) => Some(f.as_ref()),
-          _ => None,
+        let callable = match &def_exp.declaration {
+          oxc_ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(f) => {
+            Some(TsCallableBody::Function(f.as_ref()))
+          }
+          _ => def_exp.declaration.as_expression().and_then(extract_callable_expr),
         };
-        vec![TopLevelDef { name: "default".to_owned(), is_public: true, line, func }]
+        vec![TopLevelDef { name: "default".to_owned(), is_public: true, line, callable }]
       }
       _ => Vec::new(),
     };
@@ -218,7 +224,12 @@ fn extract_decl_infos<'a, 'b>(
       .as_ref()
       .map(|id| {
         let line = line_number_at_offset(source, usize::try_from(func.span.start).unwrap_or(0));
-        TopLevelDef { name: id.name.to_string(), is_public: is_exported, line, func: Some(func) }
+        TopLevelDef {
+          name: id.name.to_string(),
+          is_public: is_exported,
+          line,
+          callable: Some(TsCallableBody::Function(func)),
+        }
       })
       .into_iter()
       .collect(),
@@ -227,20 +238,58 @@ fn extract_decl_infos<'a, 'b>(
       .as_ref()
       .map(|id| {
         let line = line_number_at_offset(source, usize::try_from(cls.span.start).unwrap_or(0));
-        TopLevelDef { name: id.name.to_string(), is_public: is_exported, line, func: None }
+        TopLevelDef { name: id.name.to_string(), is_public: is_exported, line, callable: None }
       })
       .into_iter()
       .collect(),
-    Declaration::VariableDeclaration(var_decl) if is_exported => {
+    Declaration::VariableDeclaration(var_decl) => {
       let line = line_number_at_offset(source, usize::try_from(var_decl.span.start).unwrap_or(0));
       var_decl
         .declarations
         .iter()
-        .filter_map(|d| d.id.get_binding_identifier())
-        .map(|id| TopLevelDef { name: id.name.to_string(), is_public: true, line, func: None })
+        .filter_map(|declarator| {
+          let id = declarator.id.get_binding_identifier()?;
+          let callable = declarator.init.as_ref().and_then(extract_callable_expr);
+          if !is_exported && callable.is_none() {
+            return None;
+          }
+          Some(TopLevelDef { name: id.name.to_string(), is_public: is_exported, line, callable })
+        })
         .collect()
     }
     _ => Vec::new(),
+  }
+}
+
+fn is_function_or_class_stmt(stmt: &Statement<'_>) -> bool {
+  let decl = if let Some(ModuleDeclaration::ExportDeclaration(exp)) = stmt.as_module_declaration() {
+    Some(&exp.declaration)
+  } else {
+    stmt.as_declaration()
+  };
+  match decl {
+    Some(Declaration::FunctionDeclaration(_) | Declaration::ClassDeclaration(_)) => true,
+    Some(Declaration::VariableDeclaration(var_decl)) => is_all_callable_variable_decl(var_decl),
+    _ => false,
+  }
+}
+
+fn is_all_callable_variable_decl(var_decl: &VariableDeclaration<'_>) -> bool {
+  !var_decl.declarations.is_empty()
+    && var_decl
+      .declarations
+      .iter()
+      .all(|d| d.init.as_ref().is_some_and(|e| extract_callable_expr(e).is_some()))
+}
+
+fn extract_callable_expr<'a, 'b>(expr: &'b Expression<'a>) -> Option<TsCallableBody<'a, 'b>> {
+  match expr {
+    Expression::ArrowFunctionExpression(arrow) => Some(TsCallableBody::Arrow(arrow)),
+    Expression::FunctionExpression(func) => Some(TsCallableBody::Function(func)),
+    Expression::ParenthesizedExpression(paren) => extract_callable_expr(&paren.expression),
+    Expression::TSAsExpression(ts_as) => extract_callable_expr(&ts_as.expression),
+    Expression::TSSatisfiesExpression(ts_sat) => extract_callable_expr(&ts_sat.expression),
+    _ => None,
   }
 }
 
@@ -283,7 +332,7 @@ struct TdzCollector<'a> {
 impl<'a> Visit<'a> for TdzCollector<'_> {
   fn visit_function(&mut self, _it: &Function<'a>, _flags: oxc_syntax::scope::ScopeFlags) {}
 
-  fn visit_arrow_function_expression(&mut self, _it: &oxc_ast::ast::ArrowFunctionExpression<'a>) {}
+  fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
 
   fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
     let name = it.name.as_str();
@@ -342,7 +391,12 @@ fn check_ts_class_stepdown(rel: &str, source: &str, cls: &Class<'_>, diags: &mut
           ),
         ));
       }
-      methods.push(TsFnItem { name, is_public, line, func: &method.value });
+      methods.push(TsFnItem {
+        name,
+        is_public,
+        line,
+        callable: TsCallableBody::Function(&method.value),
+      });
     }
   }
   check_ts_fn_tiers(rel, &methods, true, diags);
@@ -366,32 +420,39 @@ fn check_ts_fn_tiers(
   same_receiver_only: bool,
   diags: &mut Vec<Diagnostic>,
 ) {
-  let nodes: Vec<StepdownNode<'_, u8, &Function<'_>>> = items
+  let nodes: Vec<StepdownNode<'_, u8, TsCallableBody<'_, '_>>> = items
     .iter()
     .map(|item| StepdownNode {
       name: item.name.as_str(),
       tier: u8::from(!item.is_public),
       line: item.line,
-      body: item.func,
+      body: item.callable,
     })
     .collect();
   check_tiered_call_dag_stepdown(
     rel,
     "ts-call-stepdown",
     &nodes,
-    |func, tier_names| collect_ts_body_refs(func, tier_names, same_receiver_only),
+    |callable, tier_names| collect_ts_body_refs(callable, tier_names, same_receiver_only),
     diags,
   );
 }
 
 fn collect_ts_body_refs(
-  func: &Function<'_>,
+  callable: TsCallableBody<'_, '_>,
   tier_names: &BTreeSet<&str>,
   same_receiver_only: bool,
 ) -> BTreeSet<String> {
   let mut visitor = TsRefCollector { tier_names, same_receiver_only, found: BTreeSet::new() };
-  if let Some(body) = &func.body {
-    visitor.visit_function_body(body);
+  match callable {
+    TsCallableBody::Function(func) => {
+      if let Some(body) = &func.body {
+        visitor.visit_function_body(body);
+      }
+    }
+    TsCallableBody::Arrow(arrow) => {
+      visitor.visit_arrow_function_expression(arrow);
+    }
   }
   visitor.found
 }

@@ -84,7 +84,7 @@ check-deny:
 
 # Build production UI, run bundle smoke test, and verify Rust embed-assets
 check-embed: build-ui
-  node --test fractal-explorer-ui/bundle.smoke.test.ts
+  node --test fractal-explorer-ui/bundle_smoke_test.ts
   cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
   cargo test --locked -p fractal_server --features embed-assets
 
@@ -100,8 +100,12 @@ check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown che
 # Run all unit and doc test suites
 check-tests: check-tests-linters check-tests-python check-tests-rust check-tests-ui
 
-# Regenerate ci.yaml and auto-fix lint and formatting issues
-fix: fix-ci fix-lint fix-format
+# Regenerate contracts, ci.yaml, and auto-fix lint and formatting issues
+fix: fix-contracts fix-ci fix-lint fix-format
+
+# Regenerate TypeScript *_api.ts contracts from Rust DTOs and constants
+fix-contracts:
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- emit-contracts
 
 # Regenerate .github/workflows/ci.yaml from .github/ci.toml
 fix-ci:
@@ -157,7 +161,7 @@ check-types-python:
 
 # Typecheck TypeScript composite projects
 check-types-ts:
-  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json
+  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json
 
 # Lint CSS stylesheets with stylelint
 check-lint-css:
@@ -219,7 +223,7 @@ check-lint-workflows:
 
 # Run custom linter unit tests
 check-tests-linters:
-  node --test "tools/linters/**/*.test.ts"
+  node --test "tools/linters/**/*_test.ts"
 
 # Run Python unit tests with pytest
 check-tests-python:
@@ -237,4 +241,4 @@ check-tests-rust:
 
 # Run frontend UI unit tests
 check-tests-ui:
-  node --test "fractal-explorer-ui/src/**/*.test.ts"
+  node --test "fractal-explorer-ui/src/**/*_test.ts"

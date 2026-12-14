@@ -122,7 +122,7 @@ launch:
 | `just metrics`              | Report non-blocking Git co-change, directory stem-count, public/private surface, waiver, and bundle telemetry   |
 | `just check-deep`           | Run Miri on atomic/SIMD modules and release-mode high-iteration numerical oracles                               |
 | `just check-embed`          | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`                       |
-| `just fix`                  | Regenerate `ci.yaml` and auto-format/fix code, configs, HTML, CSS, and Markdown                                 |
+| `just fix`                  | Regenerate `*_api.ts` contracts, `ci.yaml`, and auto-format/fix code, configs, HTML, CSS, and Markdown          |
 | `just clean`                | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                                            |
 | `just clean-all`            | Run `just clean` and remove `.venv` and `node_modules` via `.venv`-safe `tools/ci/clean.py`                     |
 
@@ -145,7 +145,7 @@ launch:
   proofs (`docs/proofs/math_01_ieee754_and_kernels.md`,
   `docs/proofs/concurrency_01_atomics_and_tiles.md`).
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary
-  `decodeFrame`, `OverlayRenderer`, `Viewport`, `mouse.controller.ts`, `keyboard.controller.ts`, and
+  `decodeFrame`, `OverlayRenderer`, `Viewport`, `mouse_controller.ts`, `keyboard_controller.ts`, and
   tabbed settings UI).
 - `project.toml` & `repo_lint.toml` — Declarative project manifest (`[topology]`, single-authority
   `[[targets]]` Target-DAG, `[[contracts]]`, `[launcher]`, `[release]`, `[review]`) paired with

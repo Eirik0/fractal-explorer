@@ -268,6 +268,7 @@ impl<'a> PassSampler<'a> {
 
 #[cfg(test)]
 mod tests {
+  use std::num::NonZeroU32;
   use std::sync::Arc;
 
   use fractal_core::{CartesianSpace, ColorStep, SafeImage, TaskControl};
@@ -284,7 +285,7 @@ mod tests {
     let view = image.as_view();
     let cartesian_space =
       CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
-    let mut config = RenderConfig::new(1);
+    let mut config = RenderConfig::new(NonZeroU32::MIN);
     config.max_iterations = 5_000;
     let cusp = Point::new(0.25 + 1.0e-10, 0.0);
 
@@ -325,7 +326,7 @@ mod tests {
     // right 2 escape (white).
     let cartesian_space =
       CartesianSpace::new(size, Rect::new(Point::new(1.5, -0.5), Size::new(1.0, 1.0)));
-    let mut config = RenderConfig::new(1);
+    let mut config = RenderConfig::new(NonZeroU32::MIN);
     config.fractal = Fractal::Julia { julia: Julia { c: Point::new(0.0, 0.0) } };
     config.max_iterations = 1;
     config.palette = Arc::new(Palette::new(&[ColorStep { color: Rgb::WHITE, steps: 1 }]));

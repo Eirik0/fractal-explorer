@@ -88,14 +88,11 @@ enum VisTier {
 
 pub(super) fn check_rust_outline(
   rel: &str,
-  source: &str,
+  parsed: &syn::File,
   external_crates: Option<&BTreeSet<String>>,
   diags: &mut Vec<Diagnostic>,
 ) {
-  let Ok(parsed) = syn::parse_file(source) else {
-    return;
-  };
-  check_derive_sorting_across_file(rel, &parsed, diags);
+  check_derive_sorting_across_file(rel, parsed, diags);
   check_import_band_use_prefixes_and_tail_tests(rel, &parsed.items, external_crates, diags);
   check_free_functions(rel, &parsed.items, diags);
   for item in &parsed.items {
@@ -106,7 +103,7 @@ pub(super) fn check_rust_outline(
       check_inherent_impl(rel, item_impl, diags);
     }
   }
-  check_inner_doc_symbols(rel, &parsed, diags);
+  check_inner_doc_symbols(rel, parsed, diags);
 }
 
 struct FnEntry<'a> {

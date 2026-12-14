@@ -1,7 +1,7 @@
 {
   "extends": "../tsconfig.base.json",
   "include": ["src/**/*"],
-  "exclude": ["src/**/*.test.ts"],
+  "exclude": ["src/**/*_test.ts", "src/**/*.test.ts", "src/**/*test_support.ts"],
   "compilerOptions": {
     "rootDir": "./src",
     "lib": ["DOM", "DOM.Iterable", "ESNext"],

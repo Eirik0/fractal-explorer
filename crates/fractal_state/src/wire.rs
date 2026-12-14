@@ -1,15 +1,21 @@
 use std::error::Error;
 use std::fmt;
+use std::num::NonZeroU32;
 
 use fractal_core::{self, Palette, Point, Rgb, Size};
 use fractal_engine::fractals::{Fractal, Julia};
 use fractal_engine::render::{MAX_ITERATIONS, PassMask, RenderConfig, RenderStrategy};
 use serde::{Deserialize, Serialize};
 
-const MAX_IMAGE_DIMENSION: u32 = 16_384;
+pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
 pub const MAX_IMAGE_PIXELS: u64 = 33_554_432;
-const MAX_PALETTE_STOPS: usize = 256;
-const MAX_COLOR_STEPS: u32 = 4_096;
+pub const MAX_PALETTE_STOPS: usize = 256;
+pub const MAX_COLOR_STEPS: u32 = 4_096;
+
+pub const FRAME_HEADER_WORDS: usize = 6;
+pub const CURSOR_WORDS: usize = 2;
+pub const SPLIT_WORDS: usize = 4;
+pub const COMPLETED_WORDS: usize = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WireValidationError {
@@ -19,7 +25,7 @@ pub enum WireValidationError {
   InvalidPassMask { pass_mask: u16 },
   TooManyPaletteStops { count: usize },
   InvalidColorStepCount { steps: u32 },
-  InvalidThreadCount { thread_count: usize },
+  InvalidThreadCount { thread_count: u32 },
 }
 
 impl fmt::Display for WireValidationError {
@@ -82,7 +88,7 @@ pub enum ClientCommand {
   FractalSettings { fractal: Fractal },
   RenderSettings { max_iterations: u32, strategy: RenderStrategy, passes: PassMask },
   ColorSettings { palette: Palette },
-  ThreadSettings { thread_count: usize },
+  ThreadSettings { thread_count: NonZeroU32 },
   ResetView,
 }
 
@@ -217,16 +223,13 @@ enum ClientMessage {
   #[serde(rename = "2")]
   Zoom { x: f64, y: f64, delta: f64 },
   #[serde(rename = "3")]
-  FractalSettings {
-    #[serde(flatten)]
-    fractal: FractalDescriptor,
-  },
+  FractalSettings { fractal: FractalDescriptor },
   #[serde(rename = "4", rename_all = "camelCase")]
   RenderSettings { max_iterations: u32, strategy: RenderStrategyDescriptor, pass_mask: u16 },
   #[serde(rename = "5", rename_all = "camelCase")]
   ColorSettings { palette: Vec<ColorStep> },
   #[serde(rename = "6", rename_all = "camelCase")]
-  ThreadSettings { thread_count: usize },
+  ThreadSettings { thread_count: u32 },
   #[serde(rename = "7")]
   ResetView,
 }
@@ -262,9 +265,9 @@ impl TryFrom<ClientMessage> for ClientCommand {
         Ok(Self::ColorSettings { palette: validate_palette(&palette)? })
       }
       ClientMessage::ThreadSettings { thread_count } => {
-        if thread_count == 0 {
+        let Some(thread_count) = NonZeroU32::new(thread_count) else {
           return Err(WireValidationError::InvalidThreadCount { thread_count });
-        }
+        };
         Ok(Self::ThreadSettings { thread_count })
       }
       ClientMessage::ResetView => Ok(Self::ResetView),
@@ -273,13 +276,15 @@ impl TryFrom<ClientMessage> for ClientCommand {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadConfig {
-  pub max_threads: usize,
-  pub thread_count: usize,
+  pub max_threads: u32,
+  pub thread_count: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(tag = "type")]
 pub enum ServerMessage {
   #[serde(rename = "0", rename_all = "camelCase")]
@@ -297,8 +302,8 @@ impl From<RenderConfig> for ServerMessage {
   fn from(config: RenderConfig) -> Self {
     Self::Init {
       threads: ThreadConfig {
-        max_threads: config.max_threads(),
-        thread_count: config.thread_count(),
+        max_threads: config.max_threads().get(),
+        thread_count: config.thread_count().get(),
       },
       fractal: config.fractal.into(),
       max_iterations: config.max_iterations,
@@ -356,12 +361,49 @@ mod tests {
     // JavaScript omits trailing `.0` for integer-valued floats; verify serde coerces integer JSON
     // numbers into f64.
     let integer_float: ClientMessage =
-      serde_json::from_str(r#"{"type":"3","fractal":"0","cx":-1,"cy":0.25}"#)
+      serde_json::from_str(r#"{"type":"3","fractal":{"fractal":"0","cx":-1,"cy":0.25}}"#)
         .expect("valid integer-float julia json");
     assert_eq!(
       integer_float,
       ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { cx: -1.0, cy: 0.25 } }
     );
+  }
+
+  #[test]
+  fn test_golden_server_messages_round_trip() {
+    let raw = include_str!("server-messages.golden.json");
+    let expected_values: Vec<serde_json::Value> =
+      serde_json::from_str(raw).expect("valid server golden json array");
+    let decoded: Vec<ServerMessage> =
+      serde_json::from_str(raw).expect("all golden server messages deserialize");
+
+    assert_eq!(
+      decoded,
+      vec![
+        ServerMessage::Init {
+          threads: ThreadConfig { max_threads: 8, thread_count: 6 },
+          fractal: FractalDescriptor::Mandelbrot,
+          max_iterations: 100_000,
+          strategy: RenderStrategyDescriptor::FloodFillBreadthFirst,
+          pass_mask: 511,
+          palette: vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }],
+        },
+        ServerMessage::Init {
+          threads: ThreadConfig { max_threads: 4, thread_count: 2 },
+          fractal: FractalDescriptor::Julia { cx: -0.8, cy: 0.156 },
+          max_iterations: 25_000,
+          strategy: RenderStrategyDescriptor::Scanline,
+          pass_mask: 33,
+          palette: vec![ColorStep { r: 12, g: 34, b: 56, steps: 128 }],
+        },
+      ]
+    );
+
+    let re_serialized: Vec<serde_json::Value> = decoded
+      .iter()
+      .map(|message| serde_json::to_value(message).expect("serialize server message"))
+      .collect();
+    assert_eq!(re_serialized, expected_values);
   }
 
   #[test]
@@ -383,8 +425,8 @@ mod tests {
       assert_eq!(RenderStrategyDescriptor::from(RenderStrategy::from(strategy_dto)), strategy_dto);
     }
 
-    let mut config = RenderConfig::new(8);
-    config.set_thread_count(4);
+    let mut config = RenderConfig::new(NonZeroU32::new(8).expect("non-zero"));
+    config.set_thread_count(NonZeroU32::new(4).expect("non-zero"));
     config.max_iterations = 25_000;
     config.palette = std::sync::Arc::new(
       validate_palette(&[ColorStep { r: 0, g: 7, b: 100, steps: 32 }]).expect("valid palette"),
@@ -513,7 +555,7 @@ mod tests {
 
     assert_eq!(
       ClientCommand::try_from(ClientMessage::ThreadSettings { thread_count: 1 }),
-      Ok(ClientCommand::ThreadSettings { thread_count: 1 })
+      Ok(ClientCommand::ThreadSettings { thread_count: NonZeroU32::MIN })
     );
     assert_eq!(
       ClientCommand::try_from(ClientMessage::ThreadSettings { thread_count: 0 }),

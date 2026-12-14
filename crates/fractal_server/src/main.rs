@@ -9,6 +9,7 @@ mod render;
 mod server;
 mod thread_worker;
 
+use std::num::NonZeroU32;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -45,8 +46,8 @@ use self::server::{
   static_handler,
 };
 
-const DEFAULT_MAX_THREADS: usize = 8;
-const MAX_THREADS_CAP: usize = 128;
+const DEFAULT_MAX_THREADS: u32 = 8;
+const MAX_THREADS_CAP: u32 = 128;
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const MAX_WS_FRAME_SIZE: usize = 256 * 1024;
 const MAX_WS_MESSAGE_SIZE: usize = 256 * 1024;
@@ -77,7 +78,7 @@ struct AppState {
 }
 
 impl AppState {
-  fn new(max_threads: usize, auth: ServerAuth, idle_exit_enabled: bool) -> Self {
+  fn new(max_threads: NonZeroU32, auth: ServerAuth, idle_exit_enabled: bool) -> Self {
     Self {
       session: Mutex::new(ActiveSession {
         active_client_id: 0,
@@ -251,8 +252,10 @@ async fn run_server(options: ServerCliOptions) -> ExitCode {
     InstanceAcquisition::Primary { guard, listener, auth } => (guard, listener, auth),
   };
 
-  let max_threads =
-    thread::available_parallelism().map_or(DEFAULT_MAX_THREADS, |n| n.get().min(MAX_THREADS_CAP));
+  let raw_threads = thread::available_parallelism().map_or(DEFAULT_MAX_THREADS, |n| {
+    u32::try_from(n.get()).unwrap_or(MAX_THREADS_CAP).min(MAX_THREADS_CAP)
+  });
+  let max_threads = NonZeroU32::new(raw_threads).expect("clamped parallelism >= 1");
   let app_state = Arc::new(AppState::new(max_threads, *auth, options.uses_idle_exit()));
   let launch_url = app_state.auth.mint_launch_url();
   let app = build_router(Arc::clone(&app_state));
@@ -444,12 +447,13 @@ mod tests {
   use super::*;
 
   async fn spawn_test_server_with_auth(
-    max_threads: usize,
+    max_threads: u32,
     build_auth: impl FnOnce(u16) -> ServerAuth,
   ) -> (SocketAddr, Arc<AppState>, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ephemeral test listener");
     let addr = listener.local_addr().expect("read local addr");
-    let app_state = Arc::new(AppState::new(max_threads, build_auth(addr.port()), false));
+    let threads = NonZeroU32::new(max_threads).expect("non-zero");
+    let app_state = Arc::new(AppState::new(threads, build_auth(addr.port()), false));
     let router = build_router(Arc::clone(&app_state));
     let task = tokio::spawn(async move {
       let _ = axum::serve(listener, router).await;
@@ -458,7 +462,7 @@ mod tests {
   }
 
   async fn spawn_test_server(
-    max_threads: usize,
+    max_threads: u32,
   ) -> (SocketAddr, Arc<AppState>, tokio::task::JoinHandle<()>) {
     spawn_test_server_with_auth(max_threads, ServerAuth::new_for_test).await
   }
@@ -541,7 +545,8 @@ mod tests {
 
   #[test]
   fn test_client_command_updates_client_size_and_session_handoff_preserves_new_client() {
-    let app_state = AppState::new(2, ServerAuth::new_for_test(3000), false);
+    let app_state =
+      AppState::new(NonZeroU32::new(2).expect("non-zero"), ServerAuth::new_for_test(3000), false);
     let (stale_client_id, _) = app_state.connect_client();
     assert!(
       app_state
@@ -568,7 +573,7 @@ mod tests {
     );
     assert!(app_state.handle_command_if_active(
       active_client_id,
-      ClientCommand::ThreadSettings { thread_count: 1 }
+      ClientCommand::ThreadSettings { thread_count: NonZeroU32::MIN }
     ));
     assert!(app_state.handle_command_if_active(
       active_client_id,
@@ -616,7 +621,7 @@ mod tests {
     assert!(completed);
     let config = app_state.session.lock().expect("lock active session").renderer.config();
     assert_eq!(config.max_iterations, 64);
-    assert_eq!(config.thread_count(), 1);
+    assert_eq!(config.thread_count(), NonZeroU32::MIN);
   }
 
   #[tokio::test]
@@ -874,7 +879,11 @@ mod tests {
   async fn test_health_endpoint_returns_service_unavailable_once_idle_shutdown_commits() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ephemeral test listener");
     let addr = listener.local_addr().expect("read local addr");
-    let app_state = Arc::new(AppState::new(2, ServerAuth::new_for_test(addr.port()), true));
+    let app_state = Arc::new(AppState::new(
+      NonZeroU32::new(2).expect("non-zero"),
+      ServerAuth::new_for_test(addr.port()),
+      true,
+    ));
     let health_token = app_state.auth.health_token().to_owned();
     let router = build_router(Arc::clone(&app_state));
     let server_task = tokio::spawn(async move {

@@ -140,6 +140,26 @@ pub(crate) fn has_cfg_test_attrs(attrs: &[Attribute]) -> bool {
   })
 }
 
+#[must_use]
+pub(crate) fn is_allowed_ts_boundary_suppression(raw_comment: &str) -> bool {
+  let Some(body) = raw_comment.strip_prefix("//") else {
+    return false;
+  };
+  if body.contains('\n') || body.contains('\r') {
+    return false;
+  }
+  let Some(after_directive) = body.trim().strip_prefix("oxlint-disable-next-line") else {
+    return false;
+  };
+  if !after_directive.starts_with([' ', '\t']) {
+    return false;
+  }
+  let Some((rule_part, reason_part)) = after_directive.trim().split_once("--") else {
+    return false;
+  };
+  rule_part.trim() == "typescript/no-unsafe-type-assertion" && !reason_part.trim().is_empty()
+}
+
 fn check_rust_hygiene(
   rel: &str,
   content: &str,
@@ -294,7 +314,8 @@ fn check_ts_hygiene(rel: &str, content: &str, cfg: &RepoLintConfig, diags: &mut 
     return;
   }
   let is_test = is_test_like_path(rel);
-  let allow_suppression = is_test || cfg.topology.allowed_suppression_paths.contains(rel);
+  let is_allowed_boundary = cfg.topology.allowed_suppression_paths.contains(rel);
+  let allow_suppression = is_test || is_allowed_boundary;
 
   for comment in &parsed.program.comments {
     let start = usize::try_from(comment.span.start).unwrap_or(0);
@@ -302,7 +323,9 @@ fn check_ts_hygiene(rel: &str, content: &str, cfg: &RepoLintConfig, diags: &mut 
     let text = &content[start.min(end)..end];
     let line = line_number_at_offset(content, start);
     check_comment_text(rel, line, text, diags);
-    if TS_COMMENT_SUPPRESSIONS.iter().any(|tok| text.contains(tok)) {
+    if TS_COMMENT_SUPPRESSIONS.iter().any(|tok| text.contains(tok))
+      && !(is_allowed_boundary && comment.is_line() && is_allowed_ts_boundary_suppression(text))
+    {
       diags.push(Diagnostic::error(
         rel,
         line,

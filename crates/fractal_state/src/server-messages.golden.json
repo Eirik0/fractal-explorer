@@ -1,0 +1,20 @@
+[
+  {
+    "type": "0",
+    "threads": { "maxThreads": 8, "threadCount": 6 },
+    "fractal": { "fractal": "1" },
+    "maxIterations": 100000,
+    "strategy": "1",
+    "passMask": 511,
+    "palette": [{ "r": 0, "g": 7, "b": 100, "steps": 32 }]
+  },
+  {
+    "type": "0",
+    "threads": { "maxThreads": 4, "threadCount": 2 },
+    "fractal": { "fractal": "0", "cx": -0.8, "cy": 0.156 },
+    "maxIterations": 25000,
+    "strategy": "0",
+    "passMask": 33,
+    "palette": [{ "r": 12, "g": 34, "b": 56, "steps": 128 }]
+  }
+]
