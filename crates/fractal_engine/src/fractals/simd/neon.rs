@@ -19,8 +19,8 @@ use std::arch::aarch64::{
 
 use fractal_core::Point;
 
-use super::record_lanes;
-use crate::fractals::{INTERRUPT_POLL_INTERVAL, Julia};
+use super::lanes::record_lanes;
+use crate::fractals::model::{INTERRUPT_POLL_INTERVAL, Julia};
 
 #[derive(Clone, Copy)]
 struct NeonInit {
@@ -30,18 +30,6 @@ struct NeonInit {
   y: float64x2_t,
   start_iter: u32,
   active: u32,
-}
-
-#[inline]
-#[target_feature(enable = "neon")]
-fn lane_mask(cmp: uint64x2_t) -> u32 {
-  u32::from(vgetq_lane_u64::<0>(cmp) != 0) | (u32::from(vgetq_lane_u64::<1>(cmp) != 0) << 1)
-}
-
-#[inline]
-#[target_feature(enable = "neon")]
-fn pack_pair(lo: f64, hi: f64) -> float64x2_t {
-  vsetq_lane_f64::<1>(hi, vdupq_n_f64(lo))
 }
 
 #[target_feature(enable = "neon")]
@@ -175,4 +163,16 @@ fn iterate_neon_2(
   }
 
   Some(results)
+}
+
+#[inline]
+#[target_feature(enable = "neon")]
+fn lane_mask(cmp: uint64x2_t) -> u32 {
+  u32::from(vgetq_lane_u64::<0>(cmp) != 0) | (u32::from(vgetq_lane_u64::<1>(cmp) != 0) << 1)
+}
+
+#[inline]
+#[target_feature(enable = "neon")]
+fn pack_pair(lo: f64, hi: f64) -> float64x2_t {
+  vsetq_lane_f64::<1>(hi, vdupq_n_f64(lo))
 }

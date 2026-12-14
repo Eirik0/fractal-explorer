@@ -208,6 +208,14 @@ impl CartesianSpace {
   }
 }
 
+const _: () = {
+  const fn assert_send_sync<T: Send + Sync>() {}
+  assert_send_sync::<Point<f64>>();
+  assert_send_sync::<Size<u32>>();
+  assert_send_sync::<Rect<u32>>();
+  assert_send_sync::<CartesianSpace>();
+};
+
 #[cfg(test)]
 mod tests {
   use super::*;

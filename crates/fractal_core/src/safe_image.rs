@@ -9,8 +9,13 @@ use crate::palette::Rgb;
 pub const DIRTY_TILE_SIZE: u32 = 64;
 const DIRTY_TILE_SHIFT: u32 = 6;
 const _: () = {
+  const fn assert_send_sync<T: Send + Sync>() {}
+  const fn assert_send<T: Send>() {}
   assert!(usize::BITS >= u32::BITS);
   assert!((1_u32 << DIRTY_TILE_SHIFT) == DIRTY_TILE_SIZE);
+  assert_send_sync::<SafeImage>();
+  assert_send_sync::<SafeImageView>();
+  assert_send::<DirtyTileBatch<'_>>();
 };
 
 /// A lock-free image buffer backed by `AtomicU32` pixels and a `64x64`-tile atomic dirty bitmask
@@ -130,6 +135,7 @@ impl SafeImage {
 /// Automatically flushes any remaining dirty bits on drop so early returns (`Cancel`, `Split`,
 /// `Yield`) never drop updates.
 #[derive(Debug)]
+#[must_use]
 pub struct DirtyTileBatch<'a> {
   image: &'a SafeImage,
   word_index: Cell<usize>,
@@ -209,7 +215,6 @@ impl SafeImageView {
     self.bounds
   }
 
-  #[must_use]
   pub fn dirty_batch(&self) -> DirtyTileBatch<'_> {
     DirtyTileBatch::new(&self.image)
   }

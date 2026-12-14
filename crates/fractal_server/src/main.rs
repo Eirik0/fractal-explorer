@@ -11,9 +11,9 @@ mod thread_worker;
 
 use std::num::NonZeroU32;
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -21,19 +21,17 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Router, middleware};
-use fractal_core::Size;
-use fractal_engine::render::{FrameSnapshot, RenderConfig};
-use fractal_state::wire::{ClientCommand, MAX_IMAGE_PIXELS, ServerMessage, parse_client_command};
+use fractal_state::wire::{MAX_IMAGE_PIXELS, ServerMessage, parse_client_command};
 use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 
-use self::render::RenderHandle;
 use self::server::{
+  AppState,
   CliAction,
+  FramePoll,
   HELP_TEXT,
   HealthResponse,
   IDLE_POLL_INTERVAL,
-  IdleTracker,
   InstanceAcquisition,
   ServerAuth,
   ServerCliOptions,
@@ -55,149 +53,6 @@ const WS_WRITE_BUFFER_SIZE: usize = 128 * 1024;
 const MAX_WS_WRITE_BUFFER_SIZE: usize = 136 * 1024 * 1024;
 
 const _: () = assert!((MAX_WS_WRITE_BUFFER_SIZE as u64) >= MAX_IMAGE_PIXELS * 4 + 4 * 1024 * 1024);
-
-#[derive(Debug)]
-enum FramePoll {
-  Pending,
-  Ready { snapshot: FrameSnapshot },
-  Stale,
-}
-
-#[derive(Debug)]
-struct ActiveSession {
-  active_client_id: u64,
-  expected_size: Option<Size<u32>>,
-  renderer: RenderHandle,
-}
-
-#[derive(Debug)]
-struct AppState {
-  session: Mutex<ActiveSession>,
-  auth: ServerAuth,
-  idle: Option<Mutex<IdleTracker>>,
-}
-
-impl AppState {
-  fn new(max_threads: NonZeroU32, auth: ServerAuth, idle_exit_enabled: bool) -> Self {
-    Self {
-      session: Mutex::new(ActiveSession {
-        active_client_id: 0,
-        expected_size: None,
-        renderer: RenderHandle::new(max_threads),
-      }),
-      auth,
-      idle: idle_exit_enabled
-        .then(|| Mutex::new(IdleTracker::new(Instant::now(), SystemTime::now()))),
-    }
-  }
-
-  fn connect_client(&self) -> (u64, RenderConfig) {
-    if let Some(idle) = &self.idle {
-      idle
-        .lock()
-        .expect("failed to lock idle tracker")
-        .on_connect(Instant::now(), SystemTime::now());
-    }
-    let mut session = self.session.lock().expect("failed to lock active session");
-    session.active_client_id += 1;
-    session.expected_size = None;
-    let client_id = session.active_client_id;
-    let config = session.renderer.config();
-    drop(session);
-    (client_id, config)
-  }
-
-  fn handle_command_if_active(&self, client_id: u64, command: ClientCommand) -> bool {
-    let mut session = self.session.lock().expect("failed to lock active session");
-    if session.active_client_id != client_id {
-      return false;
-    }
-    session.handle_client_command(command);
-    true
-  }
-
-  fn snapshot_frame_if_active(
-    &self,
-    client_id: u64,
-    last_idle_render_id: &mut Option<u32>,
-  ) -> FramePoll {
-    let session = self.session.lock().expect("failed to lock active session");
-    if session.active_client_id != client_id {
-      return FramePoll::Stale;
-    }
-    let Some(expected_size) = session.expected_size else {
-      return FramePoll::Pending;
-    };
-    let snapshot = session.renderer.snapshot_frame(expected_size, last_idle_render_id);
-    drop(session);
-    snapshot.map_or(FramePoll::Pending, |snapshot| FramePoll::Ready { snapshot })
-  }
-
-  fn disconnect_client(&self, client_id: u64) {
-    {
-      let session = self.session.lock().expect("failed to lock active session");
-      if session.active_client_id == client_id {
-        session.renderer.pause();
-      }
-    }
-    if let Some(idle) = &self.idle {
-      idle
-        .lock()
-        .expect("failed to lock idle tracker")
-        .on_disconnect(Instant::now(), SystemTime::now());
-    }
-  }
-
-  fn try_touch_activity(&self) -> bool {
-    let Some(idle) = &self.idle else {
-      return true;
-    };
-    idle
-      .lock()
-      .expect("failed to lock idle tracker")
-      .try_touch_activity(Instant::now(), SystemTime::now())
-  }
-
-  fn poll_idle_shutdown(&self) -> bool {
-    let Some(idle) = &self.idle else {
-      return false;
-    };
-    idle.lock().expect("failed to lock idle tracker").poll_tick(Instant::now(), SystemTime::now())
-  }
-}
-
-struct ConnectionGuard<'a> {
-  app_state: &'a AppState,
-  client_id: u64,
-}
-
-impl Drop for ConnectionGuard<'_> {
-  fn drop(&mut self) {
-    self.app_state.disconnect_client(self.client_id);
-  }
-}
-
-impl ActiveSession {
-  fn handle_client_command(&mut self, command: ClientCommand) {
-    match command {
-      ClientCommand::Resize { size } => {
-        self.expected_size = Some(size);
-        self.renderer.set_size(size);
-      }
-      ClientCommand::Pan { offset } => self.renderer.pan(offset),
-      ClientCommand::Zoom { center, delta } => self.renderer.zoom(center, delta),
-      ClientCommand::ResetView => self.renderer.reset_view(),
-      ClientCommand::FractalSettings { fractal } => self.renderer.set_fractal_settings(fractal),
-      ClientCommand::RenderSettings { max_iterations, strategy, passes } => {
-        self.renderer.set_render_settings(max_iterations, strategy, passes);
-      }
-      ClientCommand::ColorSettings { palette } => self.renderer.set_color_settings(palette),
-      ClientCommand::ThreadSettings { thread_count } => {
-        self.renderer.set_thread_count(thread_count);
-      }
-    }
-  }
-}
 
 fn build_router(app_state: Arc<AppState>) -> Router {
   Router::new()
@@ -257,7 +112,7 @@ async fn run_server(options: ServerCliOptions) -> ExitCode {
   });
   let max_threads = NonZeroU32::new(raw_threads).expect("clamped parallelism >= 1");
   let app_state = Arc::new(AppState::new(max_threads, *auth, options.uses_idle_exit()));
-  let launch_url = app_state.auth.mint_launch_url();
+  let launch_url = app_state.auth().mint_launch_url();
   let app = build_router(Arc::clone(&app_state));
 
   println!("Listening on {launch_url}");
@@ -297,14 +152,14 @@ fn service_unavailable_response() -> Response {
 }
 
 async fn health_handler(headers: HeaderMap, State(app_state): State<Arc<AppState>>) -> Response {
-  if !app_state.auth.is_authorized_health(&headers) {
+  if !app_state.auth().is_authorized_health(&headers) {
     return ServerAuth::forbidden_health_response();
   }
   if !app_state.try_touch_activity() {
     return service_unavailable_response();
   }
   let body =
-    serde_json::to_string(&HealthResponse { launch_url: app_state.auth.mint_launch_url() })
+    serde_json::to_string(&HealthResponse { launch_url: app_state.auth().mint_launch_url() })
       .expect("failed to serialize health response");
   (
     StatusCode::OK,
@@ -322,7 +177,7 @@ async fn launch_handler(
   uri: Uri,
   State(app_state): State<Arc<AppState>>,
 ) -> Response {
-  let response = app_state.auth.handle_launch(&headers, &uri);
+  let response = app_state.auth().handle_launch(&headers, &uri);
   if response.status() == StatusCode::SEE_OTHER {
     let _ = app_state.try_touch_activity();
   }
@@ -334,7 +189,7 @@ async fn authenticated_static_handler(
   uri: Uri,
   State(app_state): State<Arc<AppState>>,
 ) -> Response {
-  if !app_state.auth.is_authorized_http(&headers) {
+  if !app_state.auth().is_authorized_http(&headers) {
     return ServerAuth::unauthorized_http_response();
   }
   if !app_state.try_touch_activity() {
@@ -348,7 +203,7 @@ async fn ws_handler(
   State(app_state): State<Arc<AppState>>,
   ws_upgrade: WebSocketUpgrade,
 ) -> Response {
-  if !app_state.auth.is_authorized_ws(&headers) {
+  if !app_state.auth().is_authorized_ws(&headers) {
     return StatusCode::FORBIDDEN.into_response();
   }
   if !app_state.try_touch_activity() {
@@ -368,8 +223,8 @@ async fn ws_handler(
 }
 
 async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
-  let (client_id, config) = app_state.connect_client();
-  let _guard = ConnectionGuard { app_state, client_id };
+  let (guard, config) = app_state.connect_client();
+  let client_id = guard.client_id();
   let (mut sender, receiver) = socket.split();
 
   let init_message = ServerMessage::from(config);
@@ -383,6 +238,7 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
       () = send_frames(sender, app_state, client_id) => {},
     }
   }
+  drop(guard);
 }
 
 async fn handle_incoming_messages(
@@ -438,9 +294,8 @@ async fn send_frames(
 #[cfg(test)]
 mod tests {
   use std::net::SocketAddr;
-  use std::time::Instant;
 
-  use fractal_engine::render::{PassMask, RenderStrategy};
+  use fractal_core::Size;
   use tokio::io::{AsyncReadExt, AsyncWriteExt};
   use tokio::net::{TcpListener, TcpStream};
 
@@ -543,91 +398,10 @@ mod tests {
     Some((opcode, payload))
   }
 
-  #[test]
-  fn test_client_command_updates_client_size_and_session_handoff_preserves_new_client() {
-    let app_state =
-      AppState::new(NonZeroU32::new(2).expect("non-zero"), ServerAuth::new_for_test(3000), false);
-    let (stale_client_id, _) = app_state.connect_client();
-    assert!(
-      app_state
-        .handle_command_if_active(stale_client_id, ClientCommand::Resize { size: Size::new(8, 8) })
-    );
-
-    // Connecting a newer client resets expected_size to None and marks the previous client stale.
-    let (active_client_id, _) = app_state.connect_client();
-    let mut stale_last_idle = None;
-    assert!(matches!(
-      app_state.snapshot_frame_if_active(stale_client_id, &mut stale_last_idle),
-      FramePoll::Stale
-    ));
-    assert!(matches!(
-      app_state.snapshot_frame_if_active(active_client_id, &mut stale_last_idle),
-      FramePoll::Pending
-    ));
-
-    assert!(
-      app_state.handle_command_if_active(
-        active_client_id,
-        ClientCommand::Resize { size: Size::new(4, 4) }
-      )
-    );
-    assert!(app_state.handle_command_if_active(
-      active_client_id,
-      ClientCommand::ThreadSettings { thread_count: NonZeroU32::MIN }
-    ));
-    assert!(app_state.handle_command_if_active(
-      active_client_id,
-      ClientCommand::RenderSettings {
-        max_iterations: 64,
-        strategy: RenderStrategy::FloodFillDepthFirst,
-        passes: PassMask::DEFAULT,
-      },
-    ));
-    assert_eq!(
-      app_state.session.lock().expect("lock active session").expected_size,
-      Some(Size::new(4, 4))
-    );
-
-    // Stale client commands, frame polls, and disconnect pauses must not affect the newer active
-    // session.
-    assert!(!app_state.handle_command_if_active(
-      stale_client_id,
-      ClientCommand::RenderSettings {
-        max_iterations: 9_999,
-        strategy: RenderStrategy::Scanline,
-        passes: PassMask::DEFAULT
-      },
-    ));
-    assert!(matches!(
-      app_state.snapshot_frame_if_active(stale_client_id, &mut stale_last_idle),
-      FramePoll::Stale
-    ));
-    app_state.disconnect_client(stale_client_id);
-
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut last_idle = None;
-    let mut completed = false;
-    while Instant::now() < deadline {
-      if matches!(
-        app_state.snapshot_frame_if_active(active_client_id, &mut last_idle),
-        FramePoll::Ready { .. }
-      ) && last_idle.is_some()
-      {
-        completed = true;
-        break;
-      }
-      thread::sleep(Duration::from_millis(2));
-    }
-    assert!(completed);
-    let config = app_state.session.lock().expect("lock active session").renderer.config();
-    assert_eq!(config.max_iterations, 64);
-    assert_eq!(config.thread_count(), NonZeroU32::MIN);
-  }
-
   #[tokio::test]
   async fn test_ws_ignores_out_of_range_messages_without_panicking() {
     let (addr, app_state, server_task) = spawn_test_server(2).await;
-    let mut stream = connect_ws(addr, &app_state.auth).await;
+    let mut stream = connect_ws(addr, app_state.auth()).await;
 
     let (opcode, init_payload) =
       read_server_ws_frame(&mut stream).await.expect("initial init frame");
@@ -654,10 +428,7 @@ mod tests {
         .expect("frame timeout")
         .expect("frame");
     assert_eq!(frame_opcode, 2);
-    assert_eq!(
-      app_state.session.lock().expect("lock session").expected_size,
-      Some(Size::new(4, 4))
-    );
+    assert_eq!(app_state.expected_size_for_test(), Some(Size::new(4, 4)));
 
     server_task.abort();
   }
@@ -666,7 +437,7 @@ mod tests {
   async fn test_ws_rejects_oversized_frame_and_fragmented_message() {
     let (addr, app_state, server_task) = spawn_test_server(2).await;
 
-    let mut stream_frame = connect_ws(addr, &app_state.auth).await;
+    let mut stream_frame = connect_ws(addr, app_state.auth()).await;
     let _ = read_server_ws_frame(&mut stream_frame).await.expect("init frame");
     let oversized_frame = encode_masked_client_frame(true, 1, &vec![b'a'; MAX_WS_FRAME_SIZE + 1]);
     let _ = stream_frame.write_all(&oversized_frame).await;
@@ -679,7 +450,7 @@ mod tests {
 
     // Two fragmented frames each <= MAX_WS_FRAME_SIZE whose combined payload exceeds
     // MAX_WS_MESSAGE_SIZE.
-    let mut stream_msg = connect_ws(addr, &app_state.auth).await;
+    let mut stream_msg = connect_ws(addr, app_state.auth()).await;
     let _ = read_server_ws_frame(&mut stream_msg).await.expect("init frame");
     let half = MAX_WS_MESSAGE_SIZE / 2 + 1;
     let frag1 = encode_masked_client_frame(false, 1, &vec![b'a'; half]);
@@ -711,7 +482,7 @@ mod tests {
     assert!(root_unauth.starts_with("HTTP/1.1 403"));
 
     let launch_path = app_state
-      .auth
+      .auth()
       .mint_launch_url()
       .strip_prefix(&format!("http://{addr}"))
       .expect("origin prefix")
@@ -720,7 +491,7 @@ mod tests {
       send_http_request(addr, &format!("GET {launch_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
     assert!(launch_resp.starts_with("HTTP/1.1 303"));
     assert!(launch_resp.contains("location: /"));
-    let cookie = app_state.auth.session_cookie_header();
+    let cookie = app_state.auth().session_cookie_header();
     assert!(
       launch_resp.contains(&format!("set-cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/"))
     );
@@ -779,9 +550,9 @@ mod tests {
   #[tokio::test]
   async fn test_http_responses_include_strict_security_headers() {
     let (addr, app_state, server_task) = spawn_test_server(2).await;
-    let cookie = app_state.auth.session_cookie_header();
+    let cookie = app_state.auth().session_cookie_header();
     let launch_path = app_state
-      .auth
+      .auth()
       .mint_launch_url()
       .strip_prefix(&format!("http://{addr}"))
       .expect("origin prefix")
@@ -835,7 +606,7 @@ mod tests {
   #[tokio::test]
   async fn test_health_endpoint_authenticates_and_mints_usable_launch_url() {
     let (addr, app_state, server_task) = spawn_test_server(2).await;
-    let health_token = app_state.auth.health_token().to_owned();
+    let health_token = app_state.auth().health_token().to_owned();
 
     let (_, unauth) =
       send_http_request(addr, &format!("GET /api/health HTTP/1.1\r\nHost: {addr}\r\n\r\n")).await;
@@ -884,30 +655,13 @@ mod tests {
       ServerAuth::new_for_test(addr.port()),
       true,
     ));
-    let health_token = app_state.auth.health_token().to_owned();
+    let health_token = app_state.auth().health_token().to_owned();
     let router = build_router(Arc::clone(&app_state));
     let server_task = tokio::spawn(async move {
       let _ = axum::serve(listener, router).await;
     });
 
-    {
-      let idle_mutex = app_state.idle.as_ref().expect("idle tracker enabled");
-      let mut tracker = idle_mutex.lock().expect("lock idle tracker");
-      let mut mono = Instant::now();
-      let mut wall = SystemTime::now();
-      tracker.on_connect(mono, wall);
-      tracker.on_disconnect(mono, wall);
-      let mut triggered = false;
-      for _ in 0..25 {
-        mono += IDLE_POLL_INTERVAL;
-        wall += IDLE_POLL_INTERVAL;
-        if tracker.poll_tick(mono, wall) {
-          triggered = true;
-          break;
-        }
-      }
-      assert!(triggered);
-    }
+    app_state.force_idle_shutdown_for_test();
 
     let (_, resp) = send_http_request(
       addr,
@@ -919,7 +673,7 @@ mod tests {
     assert!(resp.starts_with("HTTP/1.1 503"), "expected 503 during idle shutdown, got: {resp}");
     assert!(resp.contains("cache-control: no-store\r\n"));
 
-    let cookie = app_state.auth.session_cookie_header();
+    let cookie = app_state.auth().session_cookie_header();
     let (_, static_resp) = send_http_request(
       addr,
       &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"),

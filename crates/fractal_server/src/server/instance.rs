@@ -55,6 +55,7 @@ impl fmt::Debug for InstanceMetadata {
 }
 
 #[derive(Debug)]
+#[must_use]
 pub struct InstanceLockGuard {
   _lock_file: File,
   metadata_path: PathBuf,

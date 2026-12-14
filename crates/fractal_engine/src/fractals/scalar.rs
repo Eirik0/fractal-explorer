@@ -3,7 +3,7 @@
 use fractal_core::Point;
 
 use super::cycle_detector::CycleDetector;
-use super::{INTERRUPT_POLL_INTERVAL, Julia};
+use super::model::{INTERRUPT_POLL_INTERVAL, Julia};
 
 macro_rules! plain_mul_add {
   ($a:expr, $b:expr, $c:expr) => {

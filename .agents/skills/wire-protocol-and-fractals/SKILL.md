@@ -57,11 +57,11 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
 4. **Backend routing & transport bounds
    (`crates/fractal_server/src/{main.rs,server/auth.rs,render/}` &
    `crates/fractal_engine/src/render/coordinator.rs`):**
-   - Route validated `ClientCommand` in `ActiveSession::handle_client_command` -> `RenderHandle` ->
-     `RenderCommand` -> `RenderCoordinator` (coalesced in `PendingBatch` while `Renderer` drains
-     cancelled workers), keeping `serde` and wire DTOs in `fractal_state`, scheduling/coalescing in
-     `fractal_engine` (`RenderConfig` storing `NonZeroU32` thread counts), and HTTP/WS glue in
-     `fractal_server`.
+   - Route validated `ClientCommand` in `ActiveSession::handle_client_command`
+     (`crates/fractal_server/src/server/session.rs`) -> `RenderHandle` -> `RenderCommand` ->
+     `RenderCoordinator` (coalesced in `PendingBatch` while `Renderer` drains cancelled workers),
+     keeping `serde` and wire DTOs in `fractal_state`, scheduling/coalescing in `fractal_engine`
+     (`RenderConfig` storing `NonZeroU32` thread counts), and HTTP/WS glue in `fractal_server`.
    - Preserve `WebSocketUpgrade` DoS limits (`256 KiB` `max_frame_size` and `max_message_size`,
      bounded write buffers) and `ServerAuth` (`crates/fractal_server/src/server/auth.rs`): 256-bit
      `getrandom` launch/session tokens, one-time `GET /launch?token=<hex>` -> `303` to `/` setting
@@ -102,7 +102,7 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
      `INTERRUPT_POLL_INTERVAL` (`4_096`-step) inner chunk loop, returning `Option<u32>` (`None` on
      interrupt) so `fractals/` stays free of `render`/`atomic` dependencies and the hot inner loop
      stays register-resident.
-   - Add a struct-style variant to `Fractal` in `fractals.rs` and wire
+   - Add a struct-style variant to `Fractal` in `fractals/model.rs` and wire
      `KernelDispatch::{eval_1, eval_4}` in `fractals/simd.rs` (`simd/{avx2_fma,neon}.rs`, keeping
      `#![forbid(unsafe_code)]` and `// cSpell:words` headers on intrinsic submodules and audited
      `#[expect(unsafe_code)]` dispatch solely in `simd.rs`).

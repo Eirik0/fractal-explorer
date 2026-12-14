@@ -105,7 +105,7 @@ impl<'a> PassSampler<'a> {
     for (lane, iter_count) in iterations.into_iter().enumerate() {
       #[expect(clippy::cast_possible_truncation, reason = "lane index is bounded to 0..4")]
       let lane_x = view_pixel.x + (lane as u32) * step;
-      let color = config.palette.get_color(iter_count, config.max_iterations);
+      let color = config.palette.color(iter_count, config.max_iterations);
       self.pass.draw_pixel(self.image, Point::new(lane_x, view_pixel.y), color, &self.dirty_batch);
     }
 
@@ -187,7 +187,7 @@ impl<'a> PassSampler<'a> {
     let config = self.ctx.config();
     let point = Point::new(self.ctx.cartesian_space().transform_x(render_x), cy);
     let iterations = self.escape_time(point)?;
-    let color = config.palette.get_color(iterations, config.max_iterations);
+    let color = config.palette.color(iterations, config.max_iterations);
     Ok((color, iterations < config.max_iterations))
   }
 
@@ -201,7 +201,7 @@ impl<'a> PassSampler<'a> {
     let config = self.ctx.config();
     for iterations in self.escape_time_4(points)? {
       *any_escaped |= iterations < config.max_iterations;
-      let color = config.palette.get_color(iterations, config.max_iterations);
+      let color = config.palette.color(iterations, config.max_iterations);
       sums.0 += u32::from(color.r);
       sums.1 += u32::from(color.g);
       sums.2 += u32::from(color.b);

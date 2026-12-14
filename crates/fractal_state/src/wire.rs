@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), warn(clippy::arithmetic_side_effects))]
+
 use std::error::Error;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -313,6 +315,14 @@ impl From<RenderConfig> for ServerMessage {
     }
   }
 }
+
+const _: () = {
+  const fn assert_send_sync<T: Send + Sync>() {}
+  assert_send_sync::<WireValidationError>();
+  assert_send_sync::<ClientMessageError>();
+  assert_send_sync::<ClientCommand>();
+  assert_send_sync::<ServerMessage>();
+};
 
 #[cfg(test)]
 mod tests {

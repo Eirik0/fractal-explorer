@@ -106,6 +106,12 @@ impl TaskControl {
   }
 }
 
+const _: () = {
+  const fn assert_send_sync<T: Send + Sync>() {}
+  assert_send_sync::<Interrupt>();
+  assert_send_sync::<TaskControl>();
+};
+
 #[cfg(test)]
 mod tests {
   use super::*;

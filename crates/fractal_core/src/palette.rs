@@ -90,7 +90,7 @@ impl Palette {
   }
 
   #[inline]
-  pub fn get_color(&self, i: u32, max_iterations: u32) -> Rgb {
+  pub fn color(&self, i: u32, max_iterations: u32) -> Rgb {
     if i == max_iterations {
       Self::INTERIOR_COLOR
     } else {
@@ -98,6 +98,13 @@ impl Palette {
     }
   }
 }
+
+const _: () = {
+  const fn assert_send_sync<T: Send + Sync>() {}
+  assert_send_sync::<Rgb>();
+  assert_send_sync::<ColorStep>();
+  assert_send_sync::<Palette>();
+};
 
 #[cfg(test)]
 mod tests {
@@ -124,8 +131,8 @@ mod tests {
   fn test_empty_palette_falls_back_to_white() {
     let empty_palette = Palette::new(&[]);
     assert_eq!(empty_palette.steps(), []);
-    assert_eq!(empty_palette.get_color(0, 100), Rgb::new(255, 255, 255));
-    assert_eq!(empty_palette.get_color(100, 100), Rgb::new(0, 0, 0));
+    assert_eq!(empty_palette.color(0, 100), Rgb::new(255, 255, 255));
+    assert_eq!(empty_palette.color(100, 100), Rgb::new(0, 0, 0));
   }
 
   #[test]
@@ -135,12 +142,12 @@ mod tests {
       ColorStep { color: Rgb::new(200, 100, 0), steps: 2 },
     ]);
 
-    assert_eq!(palette.get_color(0, 10), Rgb::new(0, 0, 0));
-    assert_eq!(palette.get_color(1, 10), Rgb::new(100, 50, 0));
-    assert_eq!(palette.get_color(2, 10), Rgb::new(200, 100, 0));
-    assert_eq!(palette.get_color(3, 10), Rgb::new(100, 50, 0));
-    assert_eq!(palette.get_color(4, 10), Rgb::new(0, 0, 0));
-    assert_eq!(palette.get_color(10, 10), Rgb::new(0, 0, 0));
+    assert_eq!(palette.color(0, 10), Rgb::new(0, 0, 0));
+    assert_eq!(palette.color(1, 10), Rgb::new(100, 50, 0));
+    assert_eq!(palette.color(2, 10), Rgb::new(200, 100, 0));
+    assert_eq!(palette.color(3, 10), Rgb::new(100, 50, 0));
+    assert_eq!(palette.color(4, 10), Rgb::new(0, 0, 0));
+    assert_eq!(palette.color(10, 10), Rgb::new(0, 0, 0));
   }
 
   #[test]
@@ -148,6 +155,6 @@ mod tests {
     let palette = Palette::default();
     assert_eq!(palette.colors.len(), 256);
     assert_eq!(palette.steps().len(), 5);
-    assert_eq!(palette.get_color(0, 1_000), Rgb::new(0, 7, 100));
+    assert_eq!(palette.color(0, 1_000), Rgb::new(0, 7, 100));
   }
 }
