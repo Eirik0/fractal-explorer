@@ -16,7 +16,7 @@ import {
   createLogSliderSetting,
   createSelectSetting,
   createSliderSetting,
-} from "./ui_utils.ts";
+} from "./controls_dom.ts";
 
 const LABEL_FLOOD_FILL_BREADTH_FIRST = "Flood Fill (Breadth-First)";
 const LABEL_FLOOD_FILL_DEPTH_FIRST = "Flood Fill (Depth-First)";

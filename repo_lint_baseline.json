@@ -1,7 +1,5 @@
 {
   "entries": {
-    ".agents/skills/git-workflow/scripts/git_guard.py": ["py-call-stepdown"],
-    ".agents/skills/git-workflow/scripts/open_pr.py": ["py-call-stepdown", "py-public-first"],
     "crates/fractal_core/src/cartesian_space.rs": [
       "colocated-test",
       "rust-call-stepdown",
@@ -194,17 +192,6 @@
       "colocated-test",
       "rust-no-inline-tests",
       "rust-test-name-prefix"
-    ],
-    "fractal-explorer-ui/src/assert.ts": ["colocated-test"],
-    "fractal-explorer-ui/src/settings/color.ts": ["ts-no-homogeneous-tuple"],
-    "fractal-explorer-ui/src/settings/ui_utils.ts": [
-      "banned-hub-stem",
-      "ts-call-stepdown",
-      "ts-public-first"
-    ],
-    "fractal-explorer-ui/src/settings/ui_utils_test.ts": ["banned-hub-stem"],
-    "fractal-explorer-ui/src/viewport.ts": ["ts-no-homogeneous-tuple"],
-    "tools/launcher/ansi_enabler.py": ["py-call-stepdown"],
-    "tools/launcher/server_launcher.py": ["py-call-stepdown", "py-public-first"]
+    ]
   }
 }

@@ -243,6 +243,10 @@ class FakeWebSocket {
     this.#listeners.set(type, list);
   }
 
+  public close(): void {
+    // No-op in minimal WebSocket shim.
+  }
+
   public send(payload: string): void {
     this.sentPayloads.push(payload);
   }
@@ -364,6 +368,10 @@ void describe("Terser production bundle smoke tests", () => {
     assert.match(cssText, /pointer:\s*coarse/);
     assert.match(cssText, /font-size:\s*16px/);
     assert.match(cssText, /color-scheme:\s*dark/);
+    assert.match(cssText, /--z-chrome:\s*10/);
+    assert.match(cssText, /prefers-reduced-transparency:\s*reduce/);
+    assert.match(cssText, /forced-colors:\s*active/);
+    assert.match(cssText, /forced-color-adjust:\s*none/);
     assert.equal(cssText.includes("!important"), false);
 
     const mainJs = readFileSync(findBuiltAssetUrl("index-", ".js"), "utf8");

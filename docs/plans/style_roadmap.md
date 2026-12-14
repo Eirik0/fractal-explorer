@@ -731,7 +731,7 @@ on disk.
 
 ### Milestone SG-3 — TypeScript/Contracts Overhaul PR (`SG-3a`) & Rust/Oracles/Mutants Overhaul PR (`SG-3b`)
 
-- [ ] **`SG-3a` — Migrate TypeScript/CSS to `#private`, symmetric `emit-contracts`,
+- [x] **`SG-3a` — Migrate TypeScript/CSS to `#private`, symmetric `emit-contracts`,
       `worker/worker_api.ts`, 12-rule `no-unsafe-*`, `WebWorker` `lib`, & `snake_case` stems:**
   - Narrow wire thread counts to `u32` DTOs -> `NonZeroU32` domain commands (`RenderConfig` storing
     `NonZeroU32`), nest `ClientMessage::FractalSettings` symmetrically with `ServerMessage::Init`,

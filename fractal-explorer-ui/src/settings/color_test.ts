@@ -9,9 +9,9 @@ void describe("color.settings helpers", () => {
     assert.equal(rgbToHex(7, 15, 255), "#070fff");
     assert.equal(rgbToHex(255, 128, 64), "#ff8040");
 
-    assert.deepEqual(hexToRgb("#000000"), [0, 0, 0]);
-    assert.deepEqual(hexToRgb("#070fff"), [7, 15, 255]);
-    assert.deepEqual(hexToRgb("#FF8040"), [255, 128, 64]);
+    assert.deepEqual(hexToRgb("#000000"), { r: 0, g: 0, b: 0 });
+    assert.deepEqual(hexToRgb("#070fff"), { r: 7, g: 15, b: 255 });
+    assert.deepEqual(hexToRgb("#FF8040"), { r: 255, g: 128, b: 64 });
   });
 
   void it("falls back to white when empty and returns flat color for a single stop", () => {

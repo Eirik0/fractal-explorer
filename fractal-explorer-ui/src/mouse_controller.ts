@@ -10,7 +10,9 @@ export function initializeMouseController(
   worker: Worker,
   canvas: HTMLCanvasElement,
   viewport: Viewport,
-): void {
+): () => void {
+  const abort = new AbortController();
+  const { signal } = abort;
   let activePointerId: number | undefined = undefined;
   let pointerX = 0;
   let pointerY = 0;
@@ -20,28 +22,36 @@ export function initializeMouseController(
     activePointerId = undefined;
   };
 
-  canvas.addEventListener("pointerdown", (event: PointerEvent) => {
-    if (activePointerId !== undefined || event.button !== 0) return;
-    activePointerId = event.pointerId;
-    pointerX = event.clientX;
-    pointerY = event.clientY;
-    canvas.setPointerCapture(event.pointerId);
-  });
+  canvas.addEventListener(
+    "pointerdown",
+    (event: PointerEvent) => {
+      if (activePointerId !== undefined || event.button !== 0) return;
+      activePointerId = event.pointerId;
+      pointerX = event.clientX;
+      pointerY = event.clientY;
+      canvas.setPointerCapture(event.pointerId);
+    },
+    { signal },
+  );
 
-  canvas.addEventListener("pointermove", (event: PointerEvent) => {
-    if (event.pointerId !== activePointerId) return;
-    const scale = viewport.getScale();
-    const dx = (event.clientX - pointerX) * scale;
-    const dy = (event.clientY - pointerY) * scale;
-    pointerX = event.clientX;
-    pointerY = event.clientY;
-    if (dx === 0 && dy === 0) return;
-    postClientMessage(worker, { type: CLIENT_PAN, dx, dy });
-  });
+  canvas.addEventListener(
+    "pointermove",
+    (event: PointerEvent) => {
+      if (event.pointerId !== activePointerId) return;
+      const scale = viewport.getScale();
+      const dx = (event.clientX - pointerX) * scale;
+      const dy = (event.clientY - pointerY) * scale;
+      pointerX = event.clientX;
+      pointerY = event.clientY;
+      if (dx === 0 && dy === 0) return;
+      postClientMessage(worker, { type: CLIENT_PAN, dx, dy });
+    },
+    { signal },
+  );
 
-  canvas.addEventListener("pointerup", handlePointerEnd);
-  canvas.addEventListener("pointercancel", handlePointerEnd);
-  canvas.addEventListener("lostpointercapture", handlePointerEnd);
+  canvas.addEventListener("pointerup", handlePointerEnd, { signal });
+  canvas.addEventListener("pointercancel", handlePointerEnd, { signal });
+  canvas.addEventListener("lostpointercapture", handlePointerEnd, { signal });
 
   canvas.addEventListener(
     "wheel",
@@ -57,8 +67,12 @@ export function initializeMouseController(
         delta,
       });
     },
-    { passive: false },
+    { passive: false, signal },
   );
+
+  return (): void => {
+    abort.abort();
+  };
 }
 
 export function normalizeWheelDelta(deltaY: number, deltaMode: number, pageHeight: number): number {

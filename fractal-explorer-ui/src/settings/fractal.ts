@@ -6,7 +6,7 @@ import {
   type FractalDescriptor,
 } from "../protocol_api.ts";
 import { postClientMessage } from "../worker/worker_transport.ts";
-import { createDiv, createSelectRow, createSliderSetting } from "./ui_utils.ts";
+import { createDiv, createSelectRow, createSliderSetting } from "./controls_dom.ts";
 
 type FractalKind = FractalDescriptor["fractal"];
 

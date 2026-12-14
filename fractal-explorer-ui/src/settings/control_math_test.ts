@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isSingleBitMask, quantizeLogSliderValue, toggleBitMask } from "./ui_utils.ts";
+import {
+  clampNumber,
+  isSingleBitMask,
+  quantizeLogSliderValue,
+  toggleBitMask,
+} from "./control_math.ts";
 
-void describe("ui.utils helpers", () => {
+void describe("control_math helpers", () => {
+  void it("clamps numbers to closed [min, max] intervals", () => {
+    assert.equal(clampNumber(-5, 1, 10), 1);
+    assert.equal(clampNumber(6, 1, 10), 6);
+    assert.equal(clampNumber(42, 1, 10), 10);
+  });
+
   void it("quantizes logarithmic slider exponents to 2 significant digits within bounds", () => {
     assert.equal(quantizeLogSliderValue(0, 1, 1_000_000), 1);
     assert.equal(quantizeLogSliderValue(2.39794, 1, 1_000_000), 250);

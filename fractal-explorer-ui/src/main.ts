@@ -11,7 +11,7 @@ const overlayCanvas = document.querySelector<HTMLCanvasElement>("#overlay-canvas
 assert(fractalCanvas && overlayCanvas, "Required canvas elements not found");
 
 const initialPixelRatio = getDevicePixelRatio();
-const [initialWidth, initialHeight] = getInitialCanvasSize(initialPixelRatio);
+const { width: initialWidth, height: initialHeight } = getInitialCanvasSize(initialPixelRatio);
 fractalCanvas.width = initialWidth;
 fractalCanvas.height = initialHeight;
 overlayCanvas.width = initialWidth;

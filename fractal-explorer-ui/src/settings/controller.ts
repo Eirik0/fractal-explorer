@@ -12,7 +12,9 @@ export function initializeSettingsController(
   worker: Worker,
   viewport: Viewport,
   init: ServerInit,
-): void {
+): () => void {
+  const abort = new AbortController();
+  const { signal } = abort;
   const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button");
   const resetViewButton = document.querySelector<HTMLButtonElement>("#reset-view-button");
   const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
@@ -22,24 +24,36 @@ export function initializeSettingsController(
     "Required settings elements not found in the DOM",
   );
 
-  settingsButton.addEventListener("click", () => {
-    settingsPane.classList.toggle("hidden");
-  });
+  settingsButton.addEventListener(
+    "click",
+    () => {
+      settingsPane.classList.toggle("hidden");
+    },
+    { signal },
+  );
 
-  resetViewButton.addEventListener("click", () => {
-    postClientMessage(worker, { type: CLIENT_RESET_VIEW });
-  });
+  resetViewButton.addEventListener(
+    "click",
+    () => {
+      postClientMessage(worker, { type: CLIENT_RESET_VIEW });
+    },
+    { signal },
+  );
 
-  initializeTabs(settingsPane);
+  initializeTabs(settingsPane, signal);
 
   mountGeneralSettings(viewport);
   mountFractalSettings(worker, init.fractal);
   mountRenderSettings(worker, init);
   mountOverlaySettings(worker);
   mountColorSettings(worker, init.palette);
+
+  return (): void => {
+    abort.abort();
+  };
 }
 
-function initializeTabs(container: HTMLElement): void {
+function initializeTabs(container: HTMLElement, signal: AbortSignal): void {
   const tabButtons = container.querySelectorAll<HTMLButtonElement>(".tab-button");
   const tabs: [HTMLButtonElement, HTMLElement][] = [...tabButtons].map(button => {
     const tabSelector = button.dataset["tabTarget"];
@@ -50,12 +64,16 @@ function initializeTabs(container: HTMLElement): void {
   });
 
   for (const [selectedButton] of tabs) {
-    selectedButton.addEventListener("click", () => {
-      for (const [button, content] of tabs) {
-        const active = button === selectedButton;
-        button.classList.toggle("active", active);
-        content.classList.toggle("hidden", !active);
-      }
-    });
+    selectedButton.addEventListener(
+      "click",
+      () => {
+        for (const [button, content] of tabs) {
+          const active = button === selectedButton;
+          button.classList.toggle("active", active);
+          content.classList.toggle("hidden", !active);
+        }
+      },
+      { signal },
+    );
   }
 }

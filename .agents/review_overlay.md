@@ -21,18 +21,18 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
 - **Host encapsulation & cross-boundary naming:** Keep `fractal_server` `[[bin]]`-only (confining
   ephemeral `127.0.0.1:0` loopback and temp-dir tests to `crates/fractal_server`) and verify
   Rust/TypeScript wire and frame parity (`encode_frame`/`decodeFrame`,
-  `max_iterations`/`maxIterations`, `pass_mask`/`passMask`, `render_id`/`renderId_`,
-  `cursors`/`cursors_`, `splits`/`splits_`, `completed`/`completed_`) across `wire.rs`,
-  `render/config.rs`, `*api.ts`, and `fractal-explorer-ui/src/settings/*.ts`.
+  `max_iterations`/`maxIterations`, `pass_mask`/`passMask`, `render_id`/`renderId`, `cursors`,
+  `splits`, `completed`) across `wire.rs`, `render/config.rs`, `*_api.ts`, `worker_transport.ts`,
+  and `fractal-explorer-ui/src/settings/*.ts`.
 
 ## systems-concurrency-math
 
 - **Escape-time & progressive-render hot paths:** Audit `fractals/simd.rs`, `fractals/scalar.rs`,
   `supersample`, border-trace loops, `DirtyTileBatch` pixel writes, `PackedCellGrid` 2-bit packing,
   `RenderWork::split` (`area > 1`), `YieldBudget` / `StepOutcome::Yield`,
-  `RenderPass::samples_remaining`, `server/frame_encoder.rs` <-> `worker/frame.decoder.ts` word
+  `RenderPass::samples_remaining`, `server/frame_encoder.rs` <-> `worker/frame_decoder.ts` word
   strides and `EMPTY_WORDS` reuse, single state ownership across `main.rs` / `RenderHandle` /
-  `Renderer` / `RenderCoordinator` / `FrameState` / `SafeImage` / `Viewport` / `client.worker.ts`,
+  `Renderer` / `RenderCoordinator` / `FrameState` / `SafeImage` / `Viewport` / `worker/client.ts`,
   and `CartesianSpace` square-pixel, upward `+Im(c)`, resize, translate, and `f64` ULP-floor math.
 
 ## ui-layout-css-a11y
@@ -44,7 +44,7 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
 
 ## linters-agentic-meta
 
-- **UI vs. linter scoping:** Keep `.oxlintrc.json` UI overrides (`project/mangling-underscore`,
-  `project/no-inline-style-attribute`, `project/no-side-effect-assert`) scoped to
-  `fractal-explorer-ui/**/*` and `allowEstreeVisitors` scoped strictly to
-  `tools/linters/oxlint/**/*.ts`.
+- **UI vs. linter scoping:** Keep `.oxlintrc.json` UI overrides
+  (`project/no-inline-style-attribute`, `project/no-side-effect-assert`,
+  `project/pure-api-contract`, `project/safe-url-sink`) scoped to `fractal-explorer-ui/**/*` and
+  `allowEstreeVisitors` scoped strictly to `tools/linters/oxlint/**/*.ts`.

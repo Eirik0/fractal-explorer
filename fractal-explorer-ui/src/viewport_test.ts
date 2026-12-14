@@ -1,15 +1,28 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { computeViewportSizes } from "./viewport.ts";
+import { Viewport, computeViewportSizes } from "./viewport.ts";
+import { type WorkerMessage } from "./worker/worker_api.ts";
 
 void describe("computeViewportSizes", () => {
   void it("scales both fractal and overlay canvases by pixelRatio when HiDPI is enabled", () => {
-    assert.deepEqual(computeViewportSizes(1000, 500, 2, true), [2000, 1000, 2000, 1000, 2]);
+    assert.deepEqual(computeViewportSizes(1000, 500, 2, true), {
+      width: 2000,
+      height: 1000,
+      overlayWidth: 2000,
+      overlayHeight: 1000,
+      effectiveScale: 2,
+    });
   });
 
   void it("keeps overlay at native pixelRatio when fractal HiDPI rendering is disabled", () => {
-    assert.deepEqual(computeViewportSizes(1000, 500, 2, false), [1000, 500, 2000, 1000, 1]);
+    assert.deepEqual(computeViewportSizes(1000, 500, 2, false), {
+      width: 1000,
+      height: 500,
+      overlayWidth: 2000,
+      overlayHeight: 1000,
+      effectiveScale: 1,
+    });
   });
 
   void it("suppresses zero-pixel minimized window dimensions", () => {
@@ -20,16 +33,85 @@ void describe("computeViewportSizes", () => {
   void it("clamps oversized viewports proportionally to server dimension and 32 Mpx area limits", () => {
     const areaClamped = computeViewportSizes(11_520, 6_480, 1, false);
     assert.ok(areaClamped);
-    const [areaWidth, areaHeight, , , areaScale] = areaClamped;
-    assert.ok(areaWidth <= 16_384 && areaHeight <= 16_384);
-    assert.ok(areaWidth * areaHeight <= 33_554_432);
-    assert.equal(areaScale, areaWidth / 11_520);
+    assert.ok(areaClamped.width <= 16_384 && areaClamped.height <= 16_384);
+    assert.ok(areaClamped.width * areaClamped.height <= 33_554_432);
+    assert.equal(areaClamped.effectiveScale, areaClamped.width / 11_520);
 
     const dimClamped = computeViewportSizes(20_000, 100, 1, false);
     assert.ok(dimClamped);
-    const [dimWidth, dimHeight, , , dimScale] = dimClamped;
-    assert.equal(dimWidth, 16_384);
-    assert.ok(dimHeight >= 1 && dimWidth * dimHeight <= 33_554_432);
-    assert.equal(dimScale, dimWidth / 20_000);
+    assert.equal(dimClamped.width, 16_384);
+    assert.ok(dimClamped.height >= 1 && dimClamped.width * dimClamped.height <= 33_554_432);
+    assert.equal(dimClamped.effectiveScale, dimClamped.width / 20_000);
+  });
+
+  void it("aborts resize and matchMedia listeners deterministically on Viewport.dispose()", () => {
+    const target = globalThis as Record<string, unknown>;
+    const saved = new Map<string, PropertyDescriptor | undefined>();
+    const activeListeners = new Set<() => void>();
+    const posted: WorkerMessage[] = [];
+
+    const overrides: readonly (readonly [string, unknown])[] = [
+      ["devicePixelRatio", 2],
+      ["innerWidth", 800],
+      ["innerHeight", 600],
+      [
+        "addEventListener",
+        (_type: string, listener: () => void, options?: AddEventListenerOptions): void => {
+          activeListeners.add(listener);
+          options?.signal?.addEventListener("abort", () => {
+            activeListeners.delete(listener);
+          });
+        },
+      ],
+      [
+        "matchMedia",
+        (): {
+          readonly addEventListener: (
+            type: string,
+            listener: () => void,
+            options?: AddEventListenerOptions,
+          ) => void;
+        } => ({
+          addEventListener: (
+            _type: string,
+            listener: () => void,
+            options?: AddEventListenerOptions,
+          ): void => {
+            activeListeners.add(listener);
+            options?.signal?.addEventListener("abort", () => {
+              activeListeners.delete(listener);
+            });
+          },
+        }),
+      ],
+    ];
+
+    for (const [key, value] of overrides) {
+      saved.set(key, Object.getOwnPropertyDescriptor(target, key));
+      Object.defineProperty(target, key, { value, configurable: true, writable: true });
+    }
+
+    try {
+      const fakeWorker = {
+        postMessage: (msg: WorkerMessage): void => {
+          posted.push(msg);
+        },
+      } as unknown as Worker;
+
+      const viewport = new Viewport(fakeWorker);
+      assert.equal(posted.length, 2);
+      assert.equal(activeListeners.size, 2);
+
+      viewport.dispose();
+      assert.equal(activeListeners.size, 0);
+    } finally {
+      for (const [key, descriptor] of saved) {
+        if (descriptor) {
+          Object.defineProperty(target, key, descriptor);
+        } else {
+          Reflect.deleteProperty(target, key);
+        }
+      }
+    }
   });
 });

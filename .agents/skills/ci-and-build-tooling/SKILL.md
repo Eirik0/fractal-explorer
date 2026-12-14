@@ -80,8 +80,8 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   and keep `just install` enforcing frozen lockfiles across all platforms (`npm ci`,
   `uv sync --locked`, `cargo-deny fetch db`, `cargo fetch --locked`, and
   `cargo fetch --locked --manifest-path tools/repo_lint/Cargo.toml`) with `just fix` ordering
-  `fix-ci -> fix-lint -> fix-format`. When chaining commands in Windows PowerShell 5.1, use
-  `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
+  `fix-contracts -> fix-ci -> fix-lint -> fix-format`. When chaining commands in Windows PowerShell
+  5.1, use `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
 - **Nightly Miri + pinned Rust ordering & test isolation:** Jobs combining Miri and pinned Cargo
   commands (`check-deep`) must declare `toolchains = ["rust-miri", "rust"]` (nightly first,
   `rust-toolchain.toml` second) and pass triple-scoped `x86_64` target-feature flags so `aarch64`

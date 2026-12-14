@@ -35,7 +35,7 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 - **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core`
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.
-- **Stratum `S2` (`.agents/skills/*`, `.agents/review_overlay.md`, `bundle.smoke.test.ts`):**
+- **Stratum `S2` (`.agents/skills/*`, `.agents/review_overlay.md`, `bundle_smoke_test.ts`):**
   Portable playbooks (`project-portability` bans `fractal*` across `tools/**`, `repo_lint.toml`, and
   portable skills), `S0`-backed review workflows, and bundle smoke tests (negative specimens inside
   inline strings or `.txtar` only).
@@ -52,10 +52,12 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 - **Rust workspace (`crates/`):** `fractal_core` <- `fractal_engine` (`fractals`, `render`) <-
   `fractal_state` (`wire`: `serde` DTOs + `TryFrom`, zero `tokio`/`axum`) <- `fractal_server`
   (`[[bin]]`-only `axum` host, `server/*`, `ThreadWorker`, `RenderHandle`, `Renderer`).
-- **Frontend (`fractal-explorer-ui/`):** DOM builders (`settings/ui.utils.ts`, `*.dom.ts`) own
-  `document.createElement` (no raw HTML sinks or inline `style` attributes); `src/worker/` owns
-  `WebSocket`, `decodeFrame`, and `OffscreenCanvas` (zero DOM globals); `*api.ts` mirrors
-  `fractal_state`
+- **Frontend (`fractal-explorer-ui/`):** DOM builders (`settings/controls_dom.ts`, `*_dom.ts`) own
+  `document.createElement` (no raw HTML sinks, inline `style` attributes, or untrusted URL sinks);
+  `src/worker/` (`tsconfig.worker.json` `WebWorker` `lib`) owns `WebSocket`, `decodeFrame`, and
+  `OffscreenCanvas` (zero DOM globals); `repo_lint emit-contracts` emits `src/protocol_api.ts` +
+  `src/worker/frame_api.ts`, paired with integer-tagged (`0..3`) `src/worker/worker_api.ts` +
+  `src/worker/worker_transport.ts`
   ([`wire-protocol-and-fractals`](.agents/skills/wire-protocol-and-fractals/SKILL.md),
   [`ui-architecture-and-ux`](.agents/skills/ui-architecture-and-ux/SKILL.md)).
 
@@ -76,8 +78,9 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   `deep-tests`).
 - **Zero naked suppressions & anti-ratchet:** Ban naked suppressions, production `as unknown as T`,
   weakened assertions, and `S1` ceiling/`repo_lint_baseline.json` relaxations
-  (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes and
-  `# pyright: ignore[reportAny]` in the 5 boundary decoders). Halt and align via
+  (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes,
+  single-line `typescript/no-unsafe-type-assertion -- <reason>` in `worker_transport.ts`, and
+  `# pyright: ignore[reportAny]` in the 5 Python boundary decoders). Halt and align via
   [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) on spec conflicts.
 
 ## 5. Workflow, Branching, & Review Gate
@@ -112,10 +115,12 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   `#![forbid(unsafe_code)]` outside `fractals/simd.rs` (`#[expect(unsafe_code)]` + `// SAFETY:`,
   zero panics across `extern "C"`), `#[must_use]`, and zero production `.unwrap()`/`dbg!`/`todo!`.
 - **TypeScript ([`04_typescript_html_css.md`](docs/style/04_typescript_html_css.md),
-  [`custom-linter-rules`](.agents/skills/custom-linter-rules/SKILL.md)):** Terser
-  `mangle.properties` `/_$/` requires trailing `_` on UI class/type/untyped-object members while
-  `*api.ts` stays unmangled `readonly` with zero runtime code; bind `const message: WorkerMessage`
-  before `postMessage`; use `.ts` imports, `erasableSyntaxOnly`, and `undefined` over `null`.
+  [`custom-linter-rules`](.agents/skills/custom-linter-rules/SKILL.md)):** ES2022 `#private` slots
+  with all `PropertyDefinition`s above `constructor()` in `readonly`-first order (`ecma: 2022`, zero
+  TS `private`/static fields/homogeneous tuple returns), pure deep-`readonly` `*_api.ts` contracts,
+  `declaration` + `isolatedDeclarations`, all 12 `no-unsafe-*` rules (boundary narrowing isolated to
+  `worker_transport.ts`), `AbortController` teardown, `.ts` imports, `erasableSyntaxOnly`, and
+  `undefined` over `null`.
 - **Python ([`05_python_and_tooling.md`](docs/style/05_python_and_tooling.md)):** Standard-library
   Python 3.15+ (`uv run --locked`) under `.ruff.toml`, `tools/py_repo_lint`, and `basedpyright`
   (`"All"`, `strict`, `reportAny = "error"`), with `Protocol` Win32 `ctypes`, `*_test.py` suites,

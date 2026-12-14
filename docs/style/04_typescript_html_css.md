@@ -4,13 +4,6 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 `*_api.ts` contracts, Worker/DOM capability isolation, and accessible CSS styling across
 `fractal-explorer-ui/` and `tools/linters/`.
 
-> [!NOTE]
-> Until Milestone `SG-3a` migrates `fractal-explorer-ui/` and `tools/linters/` from legacy Terser
-> `/_$/` property mangling to ES2022 `#private`, `repo_lint emit-contracts` `*_api.ts`,
-> `worker_transport.ts`, and all 12 `typescript/no-unsafe-*` rules, follow
-> [`AGENTS.md`](../../AGENTS.md) for transitional `_`-suffixed UI properties and
-> `repo_lint_baseline.json` waivers.
-
 ## 1. Compiler Discipline, Naming, & Return Shapes
 
 - **TypeScript 7 & Zero Non-Erasable Syntax:** Compile with `tsc -b` under
@@ -115,9 +108,11 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 - **Confined `*_dom.ts` Builders & `AbortController` Teardown:**
   - Confine `document.createElement` and `document.createElementNS` strictly to `*_dom.ts` builder
     modules. Raw HTML string sinks (`innerHTML`, `outerHTML`, `insertAdjacentHTML`), inline HTML
-    `<script>` / `on*` attributes, and inline `style` attributes or `element.style.cssText` writes
-    are banned under strict `script-src 'self'; style-src 'self'` CSP (`setProperty("--token", v)`
-    is reserved strictly for dynamic CSS custom-property coordinates or gradients).
+    `<script>` / `on*` attributes, inline `style` attributes or `element.style.cssText` writes, and
+    untrusted dynamic URL sinks (`.href`, `.src`, `srcdoc`, `window.open`, `location`; enforced by
+    `project/safe-url-sink`) are banned under strict `script-src 'self'; style-src 'self'` CSP
+    (`setProperty("--token", v)` is reserved strictly for dynamic CSS custom-property coordinates or
+    gradients).
   - Register DOM, window, and Worker event listeners with `{ signal: this.#abort.signal }` and
     expose deterministic `dispose()` teardown via `AbortController`.
 - **CSS Custom Properties, ARIA Sync, & User-Preference Media Queries:**

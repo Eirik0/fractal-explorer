@@ -10,23 +10,32 @@ export interface ShortcutEventInfo {
   readonly isInsidePanel?: boolean | undefined;
 }
 
-export function initializeKeyboardController(worker: Worker): void {
-  globalThis.addEventListener("keydown", (event: KeyboardEvent) => {
-    const target = event.target instanceof Element ? event.target : undefined;
-    const isContentEditable = event.target instanceof HTMLElement && event.target.isContentEditable;
-    const isInsidePanel = Boolean(target?.closest("#settings-pane"));
-    const isShortcut = isResetViewShortcut({
-      key: event.key,
-      hasModifier: event.ctrlKey || event.metaKey || event.altKey,
-      repeat: event.repeat,
-      targetTagName: target?.tagName,
-      isContentEditable,
-      isInsidePanel,
-    });
-    if (!isShortcut) return;
-    event.preventDefault();
-    postClientMessage(worker, { type: CLIENT_RESET_VIEW });
-  });
+export function initializeKeyboardController(worker: Worker): () => void {
+  const abort = new AbortController();
+  globalThis.addEventListener(
+    "keydown",
+    (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : undefined;
+      const isContentEditable =
+        event.target instanceof HTMLElement && event.target.isContentEditable;
+      const isInsidePanel = Boolean(target?.closest("#settings-pane"));
+      const isShortcut = isResetViewShortcut({
+        key: event.key,
+        hasModifier: event.ctrlKey || event.metaKey || event.altKey,
+        repeat: event.repeat,
+        targetTagName: target?.tagName,
+        isContentEditable,
+        isInsidePanel,
+      });
+      if (!isShortcut) return;
+      event.preventDefault();
+      postClientMessage(worker, { type: CLIENT_RESET_VIEW });
+    },
+    { signal: abort.signal },
+  );
+  return (): void => {
+    abort.abort();
+  };
 }
 
 export function isResetViewShortcut(info: ShortcutEventInfo): boolean {

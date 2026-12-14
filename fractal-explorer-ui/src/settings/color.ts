@@ -12,11 +12,17 @@ import {
   createDiv,
   createLogSliderSetting,
   createSwatchButton,
-} from "./ui_utils.ts";
+} from "./controls_dom.ts";
 
 const MIN_COLOR_STEPS = 1;
 const MIN_RANDOM_STEPS = 8;
 const MAX_RANDOM_STEPS = 64;
+
+export interface RgbColor {
+  readonly r: number;
+  readonly g: number;
+  readonly b: number;
+}
 
 export function mountColorSettings(worker: Worker, initialPalette: readonly ColorStep[]): void {
   new ColorSettings(worker, initialPalette);
@@ -51,11 +57,11 @@ export function rgbToHex(r: number, g: number, b: number): string {
   return `#${channelToHex(r)}${channelToHex(g)}${channelToHex(b)}`;
 }
 
-export function hexToRgb(hex: string): [number, number, number] {
+export function hexToRgb(hex: string): RgbColor {
   const r = Number.parseInt(hex.slice(1, 3), 16);
   const g = Number.parseInt(hex.slice(3, 5), 16);
   const b = Number.parseInt(hex.slice(5, 7), 16);
-  return [r, g, b];
+  return { r, g, b };
 }
 
 class ColorSettings {
@@ -242,7 +248,7 @@ class ColorStop {
   }
 
   public toColorStep(): ColorStep {
-    const [r, g, b] = hexToRgb(this.#color);
+    const { r, g, b } = hexToRgb(this.#color);
     return { r, g, b, steps: this.#steps };
   }
 

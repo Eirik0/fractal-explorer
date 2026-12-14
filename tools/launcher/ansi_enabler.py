@@ -42,19 +42,6 @@ class _WinDllLoader(Protocol):
   kernel32: Kernel32
 
 
-def should_enable_color(
-  *,
-  stream: TextIO | None = None,
-  env: Mapping[str, str] | None = None,
-) -> bool:
-  """Return True only when NO_COLOR is unset/empty and the target output stream is a TTY."""
-  effective_env = os.environ if env is None else env
-  if effective_env.get("NO_COLOR", "") != "":
-    return False
-  target_stream = sys.stdout if stream is None else stream
-  return bool(target_stream.isatty())
-
-
 def enable_on_win32(
   *,
   stream: TextIO | None = None,
@@ -89,3 +76,16 @@ def enable_on_win32(
   if get_console_mode(handle, ctypes.byref(console_mode)):
     return bool(set_console_mode(handle, console_mode.value | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
   return False
+
+
+def should_enable_color(
+  *,
+  stream: TextIO | None = None,
+  env: Mapping[str, str] | None = None,
+) -> bool:
+  """Return True only when NO_COLOR is unset/empty and the target output stream is a TTY."""
+  effective_env = os.environ if env is None else env
+  if effective_env.get("NO_COLOR", "") != "":
+    return False
+  target_stream = sys.stdout if stream is None else stream
+  return bool(target_stream.isatty())

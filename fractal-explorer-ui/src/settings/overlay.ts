@@ -1,6 +1,6 @@
 import { assert } from "../assert.ts";
 import { WORKER_INDICATOR_SETTINGS, type WorkerMessage } from "../worker/worker_api.ts";
-import { createCheckboxSettingRow } from "./ui_utils.ts";
+import { createCheckboxSettingRow } from "./controls_dom.ts";
 
 export function mountOverlaySettings(worker: Worker): void {
   const overlaySettings = document.querySelector<HTMLFieldSetElement>("#overlay-settings");

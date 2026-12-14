@@ -100,10 +100,16 @@ class FractalClient {
     }
   };
   #state: ClientState | undefined = undefined;
+  #socketAbort: AbortController | undefined = undefined;
   #frameRequested = false;
   #fractalDirty = false;
 
   #init(fractalCanvas: OffscreenCanvas, overlayCanvas: OffscreenCanvas, pixelRatio: number): void {
+    this.#socketAbort?.abort();
+    this.#state?.webSocket.close();
+    const socketAbort = new AbortController();
+    this.#socketAbort = socketAbort;
+
     const fractalContext = fractalCanvas.getContext("2d");
     assert(fractalContext, "Failed to get fractal Offscreen 2D context");
     const overlay = new OverlayRenderer(overlayCanvas, pixelRatio);
@@ -111,8 +117,12 @@ class FractalClient {
     const wsScheme = globalThis.location.protocol === "https:" ? "wss" : "ws";
     const webSocket = new WebSocket(`${wsScheme}://${globalThis.location.host}/ws/stream_fractal`);
     webSocket.binaryType = "arraybuffer";
-    webSocket.addEventListener("message", this.#handleSocketMessage);
-    webSocket.addEventListener("close", this.#handleSocketClose);
+    webSocket.addEventListener("message", this.#handleSocketMessage, {
+      signal: socketAbort.signal,
+    });
+    webSocket.addEventListener("close", this.#handleSocketClose, {
+      signal: socketAbort.signal,
+    });
 
     const imageData = fractalContext.createImageData(fractalCanvas.width, fractalCanvas.height);
     const buffer = new Uint32Array(imageData.data.buffer);
