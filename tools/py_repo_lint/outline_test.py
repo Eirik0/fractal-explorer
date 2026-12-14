@@ -68,3 +68,48 @@ def test_outline_flags_module_and_class_public_first_and_stepdown_violations() -
   assert isinstance(cls_node, ast.ClassDef)
   cls_rules = [rule for _, rule, _ in check_class_outline(cls_node)]
   assert cls_rules == ["py-public-first", "py-call-stepdown"]
+
+
+def test_class_outline_enforces_py_constructor_first_and_classmethod_stepdown() -> None:
+  valid_cls = ast.parse(
+    "class Snapshot:\n"
+    "  def __new__(cls) -> 'Snapshot':\n"
+    "    return super().__new__(cls)\n\n"
+    "  def __init__(self) -> None:\n"
+    "    self.value = 1\n\n"
+    "  @classmethod\n"
+    "  def from_json(cls, raw: str) -> 'Snapshot':\n"
+    "    return cls.from_mapping({'v': raw})\n\n"
+    "  @classmethod\n"
+    "  def from_mapping(cls, data: dict[str, str]) -> 'Snapshot':\n"
+    "    _ = data\n"
+    "    return cls()\n\n"
+    "  def to_dict(self) -> dict[str, int]:\n"
+    "    return {'v': self._normalize()}\n\n"
+    "  def _normalize(self) -> int:\n"
+    "    return self.value\n"
+  ).body[0]
+  assert isinstance(valid_cls, ast.ClassDef)
+  assert check_class_outline(valid_cls) == ()
+
+  bad_cls = ast.parse(
+    "class BadSnapshot:\n"
+    "  def to_dict(self) -> dict[str, int]:\n"
+    "    return {}\n\n"
+    "  @classmethod\n"
+    "  def from_leaf(cls) -> 'BadSnapshot':\n"
+    "    return cls()\n\n"
+    "  @classmethod\n"
+    "  def from_root(cls) -> 'BadSnapshot':\n"
+    "    return cls.from_leaf()\n\n"
+    "  def __init__(self) -> None:\n"
+    "    self.x = 1\n"
+  ).body[0]
+  assert isinstance(bad_cls, ast.ClassDef)
+  bad_rules = [rule for _, rule, _ in check_class_outline(bad_cls)]
+  assert bad_rules == [
+    "py-constructor-first",
+    "py-constructor-first",
+    "py-constructor-first",
+    "py-call-stepdown",
+  ]

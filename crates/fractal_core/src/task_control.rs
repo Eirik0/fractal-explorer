@@ -34,8 +34,8 @@ impl TaskControl {
     }
   }
 
-  #[inline]
   #[must_use]
+  #[inline]
   pub fn is_interrupted(&self) -> bool {
     self.interrupt_flag.load(Ordering::Relaxed) != INTERRUPT_NONE
   }
@@ -63,8 +63,8 @@ impl TaskControl {
       && self.samples_remaining() > min_samples
   }
 
-  #[inline]
   #[must_use]
+  #[inline]
   pub fn samples_remaining(&self) -> u64 {
     self.samples_remaining.load(Ordering::Relaxed)
   }
@@ -106,8 +106,8 @@ impl TaskControl {
     self.current_pixel.store(packed, Ordering::Relaxed);
   }
 
-  #[expect(clippy::cast_possible_truncation, reason = "low 32 bits store packed y coordinate")]
   #[must_use]
+  #[expect(clippy::cast_possible_truncation, reason = "low 32 bits store packed y coordinate")]
   pub fn current_pixel(&self) -> Option<Point<u32>> {
     let packed = self.current_pixel.load(Ordering::Relaxed);
     if packed == NO_PIXEL { None } else { Some(Point::new((packed >> 32) as u32, packed as u32)) }

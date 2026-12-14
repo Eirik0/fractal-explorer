@@ -10,8 +10,8 @@ pub(crate) use self::simd::KernelDispatch;
 
 #[forbid(unsafe_code)]
 impl Fractal {
-  #[inline]
   #[must_use]
+  #[inline]
   pub fn escape_time(
     &self,
     p: Point<f64>,

@@ -47,14 +47,6 @@ keys = [
 ]
 
 [[thresholds]]
-file = ".rustfmt.toml"
-format = "toml"
-keys = [
-  "comment_width",
-  "max_width",
-]
-
-[[thresholds]]
 file = ".oxfmtrc.json"
 format = "json"
 keys = ["printWidth"]
@@ -86,6 +78,14 @@ keys = [
 file = ".rumdl.toml"
 format = "toml"
 keys = ["MD013.line-length"]
+
+[[thresholds]]
+file = ".rustfmt.toml"
+format = "toml"
+keys = [
+  "comment_width",
+  "max_width",
+]
 
 [[thresholds]]
 file = ".tombi.toml"

@@ -5,6 +5,16 @@ from collections.abc import Mapping, Sequence
 
 
 MIN_DAG_ITEMS = 2
+CLASS_TIER_INIT = 0
+CLASS_TIER_CLASSMETHOD = 1
+CLASS_TIER_PUBLIC = 2
+CLASS_TIER_PRIVATE = 3
+CLASS_METHOD_TIERS = (
+  CLASS_TIER_INIT,
+  CLASS_TIER_CLASSMETHOD,
+  CLASS_TIER_PUBLIC,
+  CLASS_TIER_PRIVATE,
+)
 
 
 def check_module_outline(tree: ast.Module) -> tuple[tuple[int, str, str], ...]:
@@ -41,34 +51,49 @@ def check_module_outline(tree: ast.Module) -> tuple[tuple[int, str, str], ...]:
 
 
 def check_class_outline(cls_node: ast.ClassDef) -> tuple[tuple[int, str, str], ...]:
-  """Verify Public-First method ordering and same-tier Call-DAG Stepdown inside a class body."""
-  methods: list[tuple[str, bool, ast.FunctionDef | ast.AsyncFunctionDef]] = []
+  """Verify constructor-first, Public-First, and same-tier Call-DAG Stepdown inside a class body."""
+  methods: list[tuple[str, int, ast.FunctionDef | ast.AsyncFunctionDef]] = []
   violations: list[tuple[int, str, str]] = []
-  first_private: tuple[str, int] | None = None
+  max_seen: tuple[int, int, str, int] | None = None
 
   for item in cls_node.body:
     if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
       continue
     is_dunder = item.name.startswith("__") and item.name.endswith("__")
     is_private = item.name.startswith("_") and not is_dunder
-    methods.append((item.name, is_private, item))
-    if is_private:
-      if first_private is None:
-        first_private = (item.name, item.lineno)
-    elif first_private is not None:
-      priv_name, priv_line = first_private
-      violations.append(
-        (
-          item.lineno,
-          "py-public-first",
+    tier, sub_rank = _classify_class_method_rank(item, is_private=is_private)
+    methods.append((item.name, tier, item))
+    if max_seen is not None and (tier, sub_rank) < (max_seen[0], max_seen[1]):
+      prev_tier, _, prev_name, prev_line = max_seen
+      if prev_tier == CLASS_TIER_PRIVATE and tier < CLASS_TIER_PRIVATE:
+        violations.append(
           (
-            f"Public method '{cls_node.name}.{item.name}' appears after private method "
-            f"'{priv_name}' (line {priv_line})."
-          ),
+            item.lineno,
+            "py-public-first",
+            (
+              f"Public method '{cls_node.name}.{item.name}' appears after private method "
+              f"'{prev_name}' (line {prev_line})."
+            ),
+          )
         )
-      )
+      else:
+        violations.append(
+          (
+            item.lineno,
+            "py-constructor-first",
+            (
+              f"Out-of-order method '{cls_node.name}.{item.name}' after '{prev_name}' "
+              f"(line {prev_line}); order `__new__`/`__init__` -> public `@classmethod` "
+              "factories -> public methods -> `_private` methods."
+            ),
+          )
+        )
+    elif max_seen is None or (tier, sub_rank) > (max_seen[0], max_seen[1]):
+      max_seen = (tier, sub_rank, item.name, item.lineno)
 
-  violations.extend(_check_function_tier_stepdown(methods, is_method=True))
+  violations.extend(
+    _check_function_tier_stepdown(methods, tiers=CLASS_METHOD_TIERS, is_method=True)
+  )
   return tuple(violations)
 
 
@@ -147,12 +172,28 @@ def _check_module_public_first_and_stepdown(
       )
 
   fn_defs = [
-    (name, is_private, stmt)
+    (name, int(is_private), stmt)
     for _, name, is_private, stmt in defs
     if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
   ]
-  violations.extend(_check_function_tier_stepdown(fn_defs, is_method=False))
+  violations.extend(_check_function_tier_stepdown(fn_defs, tiers=(0, 1), is_method=False))
   return violations
+
+
+def _classify_class_method_rank(
+  item: ast.FunctionDef | ast.AsyncFunctionDef,
+  *,
+  is_private: bool,
+) -> tuple[int, int]:
+  if is_private:
+    return CLASS_TIER_PRIVATE, 0
+  if item.name == "__new__":
+    return CLASS_TIER_INIT, 0
+  if item.name == "__init__":
+    return CLASS_TIER_INIT, 1
+  if any(_tail_attr_name(dec) == "classmethod" for dec in item.decorator_list):
+    return CLASS_TIER_CLASSMETHOD, 0
+  return CLASS_TIER_PUBLIC, 0
 
 
 def _is_colocated_type_class(cls_node: ast.ClassDef) -> bool:
@@ -282,13 +323,14 @@ def _walk_stopping_at_callables(
 
 
 def _check_function_tier_stepdown(
-  items: Sequence[tuple[str, bool, ast.FunctionDef | ast.AsyncFunctionDef]],
+  items: Sequence[tuple[str, int, ast.FunctionDef | ast.AsyncFunctionDef]],
   *,
+  tiers: Sequence[int],
   is_method: bool,
 ) -> list[tuple[int, str, str]]:
   violations: list[tuple[int, str, str]] = []
-  for tier_private in (False, True):
-    tier_items = [(name, node) for name, is_priv, node in items if is_priv == tier_private]
+  for tier_id in tiers:
+    tier_items = [(name, node) for name, item_tier, node in items if item_tier == tier_id]
     if len(tier_items) < MIN_DAG_ITEMS:
       continue
     violations.extend(_check_single_tier_dag(tier_items, is_method=is_method))

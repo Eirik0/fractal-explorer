@@ -67,17 +67,6 @@ class DigestSnapshot:
   architectural_notes: tuple[str, ...] = ()
   file_fingerprints: dict[str, str] = dataclasses.field(default_factory=dict[str, str])
 
-  def to_dict(self) -> dict[str, object]:
-    """Serialize snapshot into plain JSON-compatible primitives."""
-    return {
-      "base_rev": self.base_rev,
-      "pub_signatures": list(self.pub_signatures),
-      "suppressions": dict(self.suppressions),
-      "cross_module_imports": list(self.cross_module_imports),
-      "architectural_notes": list(self.architectural_notes),
-      "file_fingerprints": dict(self.file_fingerprints),
-    }
-
   @classmethod
   def from_mapping(cls, raw: Mapping[str, object]) -> Self:
     """Rehydrate a snapshot from Pass 1's JSON output or workflow Args."""
@@ -105,6 +94,17 @@ class DigestSnapshot:
       architectural_notes=notes,
       file_fingerprints=fps,
     )
+
+  def to_dict(self) -> dict[str, object]:
+    """Serialize snapshot into plain JSON-compatible primitives."""
+    return {
+      "base_rev": self.base_rev,
+      "pub_signatures": list(self.pub_signatures),
+      "suppressions": dict(self.suppressions),
+      "cross_module_imports": list(self.cross_module_imports),
+      "architectural_notes": list(self.architectural_notes),
+      "file_fingerprints": dict(self.file_fingerprints),
+    }
 
 
 @dataclasses.dataclass(frozen=True)

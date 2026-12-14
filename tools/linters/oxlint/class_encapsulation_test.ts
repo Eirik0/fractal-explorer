@@ -35,17 +35,17 @@ testOxlintRule("project/class-encapsulation", classEncapsulationRule, {
       `,
     },
     {
-      name: "allows private constructor() paired with a static factory method on a stateful class",
+      name: "allows private constructor() paired with a static factory method above constructor on a stateful class",
       code: `
         export class SessionToken {
           readonly #raw: string;
 
-          private constructor(raw: string) {
-            this.#raw = raw;
-          }
-
           public static mint(raw: string): SessionToken {
             return new SessionToken(raw);
+          }
+
+          private constructor(raw: string) {
+            this.#raw = raw;
           }
 
           public isMatch(candidate: string): boolean {
@@ -145,6 +145,58 @@ testOxlintRule("project/class-encapsulation", classEncapsulationRule, {
           message:
             /Function-valued field 'fnExpr' must be a single-statement forwarder to a class method/u,
         },
+      ],
+    },
+    {
+      name: "rejects public fields after #private fields within readonly/mutable bands and out-of-order static/constructor/public/#private methods",
+      code: `
+        class BandInversions {
+          readonly #privRo = 1;
+          public readonly pubRo = 2;
+          #privMut = 3;
+          public pubMut = 4;
+
+          public run(): number {
+            return this.#privRo + this.pubRo + this.#privMut + this.pubMut + this.#leaf();
+          }
+
+          constructor() {}
+
+          public static create(): BandInversions {
+            return new BandInversions();
+          }
+
+          #leaf(): number {
+            return 1;
+          }
+
+          public latePublic(): void {}
+        }
+      `,
+      errors: [
+        { message: /Public readonly field 'pubRo' must precede '#private' readonly fields/u },
+        { message: /Public mutable field 'pubMut' must precede '#private' mutable fields/u },
+        { message: /Method 'constructor' is out of order/u },
+        { message: /Method 'create' is out of order/u },
+        { message: /Method 'latePublic' is out of order/u },
+      ],
+    },
+    {
+      name: "classifies forbidden TypeScript private/protected fields as private without emitting contradictory public band-order diagnostics",
+      code: `
+        class PrivateAfterHashPrivate {
+          readonly #a = 1;
+          private readonly b = 2;
+          protected readonly c = 3;
+
+          public sum(): number {
+            return this.#a + this.b + this.c;
+          }
+        }
+      `,
+      errors: [
+        { message: /TypeScript 'private' modifier on 'b' is forbidden/u },
+        { message: /TypeScript 'protected' modifier on 'c' is forbidden/u },
       ],
     },
   ],

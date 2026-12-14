@@ -40,7 +40,9 @@ pub(crate) fn check_outline(
       check_rust_doc_refs(rel, &content, &proof_anchors, &mut diags);
       if let Ok(parsed) = syn::parse_file(&content) {
         rust_spacing::check_rust_item_spacing(rel, &content, &parsed, &mut diags);
-        if !is_test_like_path(rel) {
+        if is_test_like_path(rel) {
+          rust_attrs::check_rust_attr_order_and_derives(rel, &parsed, &mut diags);
+        } else {
           let ext_crates = lookup_external_crates(rel, &crate_ext_deps);
           rust::check_rust_outline(rel, &parsed, ext_crates, &mut diags);
         }

@@ -31,8 +31,8 @@ impl<T> Size<T> {
 }
 
 impl Size<u32> {
-  #[inline]
   #[must_use]
+  #[inline]
   pub fn area(self) -> u64 {
     u64::from(self.width) * u64::from(self.height)
   }
@@ -157,14 +157,14 @@ impl CartesianSpace {
     }
   }
 
-  #[inline]
   #[must_use]
+  #[inline]
   pub const fn transform_x(&self, image_x: f64) -> f64 {
     image_x * self.scale_inv + self.origin.x
   }
 
-  #[inline]
   #[must_use]
+  #[inline]
   pub const fn transform_y(&self, image_y: f64) -> f64 {
     self.origin.y - image_y * self.scale_inv
   }

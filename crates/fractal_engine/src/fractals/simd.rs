@@ -31,6 +31,7 @@ enum KernelKind {
 pub(crate) struct KernelDispatch(KernelKind);
 
 impl KernelDispatch {
+  #[must_use]
   #[cfg_attr(
     not(any(target_arch = "x86_64", all(target_arch = "aarch64", not(miri)))),
     expect(
@@ -38,7 +39,6 @@ impl KernelDispatch {
       reason = "x86_64 and non-Miri aarch64 perform runtime CPU feature detection"
     )
   )]
-  #[must_use]
   pub(crate) fn detect() -> Self {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {

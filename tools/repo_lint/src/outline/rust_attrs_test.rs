@@ -104,3 +104,58 @@ fn helper_missing_inline(x: f64) -> f64 {
     "{diags:?}"
   );
 }
+
+#[test]
+fn enforces_canonical_outer_attribute_order_and_cfg_attr_rank_inheritance() {
+  let valid = r#"
+/// Documented repr-C configuration record.
+#[cfg(unix)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+#[must_use]
+pub struct Packet {
+  pub len: u32,
+}
+
+impl Packet {
+  /// Returns packet byte length.
+  #[must_use]
+  #[inline]
+  #[cfg_attr(target_arch = "x86_64", expect(clippy::inline_always, reason = "ok"))]
+  pub const fn byte_len(self) -> u32 {
+    self.len
+  }
+}
+"#;
+  let valid_parsed = syn::parse_file(valid).expect("parse valid attrs");
+  let mut valid_diags = Vec::new();
+  check_rust_item_attributes("crates/demo/src/packet.rs", &valid_parsed, &mut valid_diags);
+  assert!(valid_diags.is_empty(), "unexpected attr-order diagnostics: {valid_diags:?}");
+
+  let bad = r#"
+#[must_use]
+#[derive(Clone, Debug)]
+#[repr(C)]
+/// Late doc comment after attributes.
+pub struct Inverted(pub u32);
+
+impl Inverted {
+  #[inline]
+  #[must_use]
+  pub const fn first(self) -> u32 {
+    self.0
+  }
+
+  #[cfg_attr(unix, expect(dead_code, reason = "demo"))]
+  #[must_use]
+  pub const fn second(self) -> u32 {
+    self.0
+  }
+}
+"#;
+  let bad_parsed = syn::parse_file(bad).expect("parse bad attrs");
+  let mut bad_diags = Vec::new();
+  check_rust_item_attributes("crates/demo/src/packet.rs", &bad_parsed, &mut bad_diags);
+  assert_eq!(bad_diags.iter().filter(|d| d.rule == "rust-attr-order").count(), 5, "{bad_diags:?}");
+}

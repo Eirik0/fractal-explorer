@@ -363,55 +363,120 @@ fn extract_class_from_stmt<'a, 'b>(stmt: &'b Statement<'a>) -> Option<&'b Class<
   None
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum ClassMethodTier {
+  Static = 0,
+  Constructor = 1,
+  Public = 2,
+  Private = 3,
+}
+
+struct TsClassMethod<'a, 'b> {
+  name: String,
+  tier: ClassMethodTier,
+  line: usize,
+  callable: TsCallableBody<'a, 'b>,
+}
+
 fn check_ts_class_stepdown(rel: &str, source: &str, cls: &Class<'_>, diags: &mut Vec<Diagnostic>) {
   let cls_name = cls.id.as_ref().map_or_else(|| "<anonymous>".to_owned(), |id| id.name.to_string());
-  let mut methods: Vec<TsFnItem<'_, '_>> = Vec::new();
-  let mut first_private: Option<(String, usize)> = None;
+  let mut methods: Vec<TsClassMethod<'_, '_>> = Vec::new();
+  let mut max_seen: Option<(ClassMethodTier, String, usize)> = None;
 
   for elem in &cls.body.body {
     if let ClassElement::MethodDefinition(method) = elem {
-      if method.kind == MethodDefinitionKind::Constructor {
-        continue;
-      }
-      let Some((name, is_public)) = classify_method_key_and_vis(method) else {
+      let Some((name, tier)) = classify_class_method(method) else {
         continue;
       };
       let line = line_number_at_offset(source, usize::try_from(method.span.start).unwrap_or(0));
-      if !is_public {
-        if first_private.is_none() {
-          first_private = Some((name.clone(), line));
-        }
-      } else if let Some((priv_name, priv_line)) = &first_private {
-        diags.push(Diagnostic::error(
-          rel,
-          line,
-          "ts-public-first",
-          format!(
-            "Public method '{cls_name}.{name}' appears after private method '{priv_name}' (line {priv_line})."
-          ),
-        ));
+      if let Some((prev_tier, prev_name, prev_line)) = &max_seen
+        && tier < *prev_tier
+      {
+        let (rule, msg) = if *prev_tier == ClassMethodTier::Private
+          && tier == ClassMethodTier::Public
+        {
+          (
+            "ts-public-first",
+            format!(
+              "Public method '{cls_name}.{name}' appears after private method '{prev_name}' (line {prev_line})."
+            ),
+          )
+        } else {
+          (
+            "ts-constructor-first",
+            format!(
+              "Out-of-order callable '{cls_name}.{name}' after '{prev_name}' (line {prev_line}); order class methods as `static` factories -> `constructor()` -> `public` methods -> `#private` methods."
+            ),
+          )
+        };
+        diags.push(Diagnostic::error(rel, line, rule, msg));
+      } else if max_seen.as_ref().is_none_or(|(prev_tier, _, _)| tier > *prev_tier) {
+        max_seen = Some((tier, name.clone(), line));
       }
-      methods.push(TsFnItem {
+      methods.push(TsClassMethod {
         name,
-        is_public,
+        tier,
         line,
         callable: TsCallableBody::Function(&method.value),
       });
     }
   }
-  check_ts_fn_tiers(rel, &methods, true, diags);
+  check_ts_class_method_dag(rel, &methods, diags);
 }
 
-fn classify_method_key_and_vis(method: &MethodDefinition<'_>) -> Option<(String, bool)> {
+fn classify_class_method(method: &MethodDefinition<'_>) -> Option<(String, ClassMethodTier)> {
+  if method.kind == MethodDefinitionKind::Constructor {
+    return Some(("constructor".to_owned(), ClassMethodTier::Constructor));
+  }
   match &method.key {
-    PropertyKey::PrivateIdentifier(priv_id) => Some((format!("#{}", priv_id.name), false)),
+    PropertyKey::PrivateIdentifier(priv_id) => {
+      Some((format!("#{}", priv_id.name), ClassMethodTier::Private))
+    }
     PropertyKey::StaticIdentifier(id) => {
       let is_priv =
         matches!(method.accessibility, Some(TSAccessibility::Private | TSAccessibility::Protected));
-      Some((id.name.to_string(), !is_priv))
+      let tier = if is_priv {
+        ClassMethodTier::Private
+      } else if method.r#static {
+        ClassMethodTier::Static
+      } else {
+        ClassMethodTier::Public
+      };
+      Some((id.name.to_string(), tier))
     }
     _ => None,
   }
+}
+
+fn check_ts_class_method_dag(
+  rel: &str,
+  methods: &[TsClassMethod<'_, '_>],
+  diags: &mut Vec<Diagnostic>,
+) {
+  let nodes: Vec<StepdownNode<'_, u8, TsCallableBody<'_, '_>>> = methods
+    .iter()
+    .map(|item| {
+      let dag_bucket = match item.tier {
+        ClassMethodTier::Static => 0,
+        ClassMethodTier::Public => 1,
+        // Include `constructor()` as a top-level caller into `#private` Call-DAG Stepdown.
+        ClassMethodTier::Constructor | ClassMethodTier::Private => 2,
+      };
+      StepdownNode {
+        name: item.name.as_str(),
+        tier: dag_bucket,
+        line: item.line,
+        body: item.callable,
+      }
+    })
+    .collect();
+  check_tiered_call_dag_stepdown(
+    rel,
+    "ts-call-stepdown",
+    &nodes,
+    |callable, tier_names| collect_ts_body_refs(callable, tier_names, true),
+    diags,
+  );
 }
 
 fn check_ts_fn_tiers(
