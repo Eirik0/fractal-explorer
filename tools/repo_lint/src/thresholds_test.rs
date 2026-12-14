@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use super::check_thresholds;
 use crate::config::{
@@ -60,17 +61,16 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
 #[test]
 fn detects_untracked_s1_edits_and_recreated_baseline_while_allowing_s0_only_changes() {
   let temp = make_temp_dir("thresholds_untracked");
-  git(&temp, &["init", "-b", "main"]);
+  git(&temp, &["init", "--template=", "-b", "main"]);
 
   fs::write(temp.join(".clippy.toml"), "too-many-lines-threshold = 80\n").expect("write clippy");
   fs::write(temp.join("repo_lint.toml"), sample_repo_lint_toml()).expect("write repo_lint");
   git(&temp, &["add", "."]);
   git_commit(&temp, "base without baseline.json");
 
-  git(&temp, &["switch", "-c", "s0-tune"]);
   fs::write(temp.join(".clippy.toml"), "too-many-lines-threshold = 120\n").expect("relax in s0");
   let cfg = sample_config();
-  let s0_only = check_thresholds(&temp, &cfg, Some("main")).expect("s0-only check");
+  let s0_only = check_thresholds(&temp, &cfg, Some("HEAD")).expect("s0-only check");
   assert!(s0_only.is_empty(), "S0-only branch may tune thresholds: {s0_only:?}");
 
   fs::create_dir_all(temp.join("crates/core/src")).expect("mkdir s1");
@@ -82,7 +82,7 @@ fn detects_untracked_s1_edits_and_recreated_baseline_while_allowing_s0_only_chan
   )
   .expect("recreate baseline");
 
-  let diags = check_thresholds(&temp, &cfg, Some("main")).expect("untracked s1 check");
+  let diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("untracked s1 check");
   let files: BTreeSet<&str> = diags.iter().map(|d| d.file.as_str()).collect();
   assert!(files.contains(".clippy.toml"));
   assert!(files.contains("repo_lint_baseline.json"));
@@ -94,7 +94,6 @@ fn preserves_existing_waivers_across_staged_git_mv_renames() {
   let temp = make_temp_dir("thresholds_staged_git_mv");
   init_base_repo(&temp);
 
-  git(&temp, &["switch", "-c", "rename-seam"]);
   fs::create_dir_all(temp.join("web-ui/src")).expect("mkdir web-ui");
   fs::write(temp.join("web-ui/src/app.ts"), "export const x = 1;\n").expect("touch s1");
   git(&temp, &["mv", "tools/old.py", "tools/renamed_old.py"]);
@@ -105,7 +104,7 @@ fn preserves_existing_waivers_across_staged_git_mv_renames() {
   .expect("carry waiver to renamed path");
 
   let cfg = sample_config();
-  let staged_diags = check_thresholds(&temp, &cfg, Some("main")).expect("staged rename check");
+  let staged_diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("staged rename check");
   assert!(staged_diags.is_empty(), "staged git mv waiver carry must pass: {staged_diags:?}");
   drop(fs::remove_dir_all(&temp));
 }
@@ -115,7 +114,6 @@ fn rejects_extra_waiver_rule_added_onto_renamed_path() {
   let temp = make_temp_dir("thresholds_extra_rename_rule");
   init_base_repo(&temp);
 
-  git(&temp, &["switch", "-c", "rename-seam"]);
   fs::create_dir_all(temp.join("web-ui/src")).expect("mkdir web-ui");
   fs::write(temp.join("web-ui/src/app.ts"), "export const x = 1;\n").expect("touch s1");
   git(&temp, &["mv", "tools/old.py", "tools/renamed_old.py"]);
@@ -126,7 +124,7 @@ fn rejects_extra_waiver_rule_added_onto_renamed_path() {
   .expect("sneak extra rule onto renamed path");
 
   let cfg = sample_config();
-  let extra_rule_diags = check_thresholds(&temp, &cfg, Some("main")).expect("extra rule check");
+  let extra_rule_diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("extra rule check");
   assert_eq!(extra_rule_diags.len(), 1);
   assert_eq!(extra_rule_diags[0].file, "repo_lint_baseline.json");
   drop(fs::remove_dir_all(&temp));
@@ -137,7 +135,6 @@ fn preserves_existing_waivers_across_committed_git_mv_renames() {
   let temp = make_temp_dir("thresholds_committed_git_mv");
   init_base_repo(&temp);
 
-  git(&temp, &["switch", "-c", "rename-seam"]);
   fs::create_dir_all(temp.join("web-ui/src")).expect("mkdir web-ui");
   fs::write(temp.join("web-ui/src/app.ts"), "export const x = 1;\n").expect("touch s1");
   git(&temp, &["mv", "tools/old.py", "tools/renamed_old.py"]);
@@ -151,7 +148,7 @@ fn preserves_existing_waivers_across_committed_git_mv_renames() {
 
   let cfg = sample_config();
   let committed_diags =
-    check_thresholds(&temp, &cfg, Some("main")).expect("committed rename check");
+    check_thresholds(&temp, &cfg, Some("HEAD~1")).expect("committed rename check");
   assert!(
     committed_diags.is_empty(),
     "committed git mv waiver carry must pass: {committed_diags:?}"
@@ -159,8 +156,33 @@ fn preserves_existing_waivers_across_committed_git_mv_renames() {
   drop(fs::remove_dir_all(&temp));
 }
 
+struct SnapshotFile {
+  bytes: Vec<u8>,
+  rel: PathBuf,
+}
+
+static BASE_REPO_SNAPSHOT: OnceLock<Vec<SnapshotFile>> = OnceLock::new();
+
 fn init_base_repo(temp: &Path) {
-  git(temp, &["init", "-b", "main"]);
+  let snapshot = BASE_REPO_SNAPSHOT.get_or_init(|| {
+    let seed = make_temp_dir("thresholds_base_seed");
+    populate_base_repo(&seed);
+    let mut files = Vec::new();
+    snapshot_dir_files(&seed, &seed, &mut files);
+    drop(fs::remove_dir_all(&seed));
+    files
+  });
+  for entry in snapshot {
+    let dest = temp.join(&entry.rel);
+    if let Some(parent) = dest.parent() {
+      fs::create_dir_all(parent).expect("create snapshot parent");
+    }
+    fs::write(dest, &entry.bytes).expect("write snapshot file");
+  }
+}
+
+fn populate_base_repo(temp: &Path) {
+  git(temp, &["init", "--template=", "-b", "main"]);
 
   fs::create_dir_all(temp.join("crates/core/src")).expect("mkdir");
   fs::create_dir_all(temp.join("tools")).expect("mkdir tools");
@@ -180,6 +202,20 @@ fn init_base_repo(temp: &Path) {
   fs::write(temp.join("repo_lint.toml"), sample_repo_lint_toml()).expect("write repo_lint");
   git(temp, &["add", "."]);
   git_commit(temp, "base");
+}
+
+fn snapshot_dir_files(root: &Path, current: &Path, out: &mut Vec<SnapshotFile>) {
+  for entry in fs::read_dir(current).expect("read seed dir") {
+    let entry = entry.expect("seed dir entry");
+    let path = entry.path();
+    if path.is_dir() {
+      snapshot_dir_files(root, &path, out);
+    } else if path.is_file() {
+      let rel = path.strip_prefix(root).expect("seed relative path").to_path_buf();
+      let bytes = fs::read(&path).expect("read seed file");
+      out.push(SnapshotFile { bytes, rel });
+    }
+  }
 }
 
 fn sample_repo_lint_toml() -> &'static str {
@@ -293,5 +329,8 @@ fn git_commit(repo: &Path, message: &str) {
 }
 
 fn git(repo: &Path, args: &[&str]) {
-  drop(run_git_stdout(repo, args).expect("run git"));
+  let mut full_args =
+    vec!["-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "-c", "gc.auto=0"];
+  full_args.extend_from_slice(args);
+  drop(run_git_stdout(repo, &full_args).expect("run git"));
 }
