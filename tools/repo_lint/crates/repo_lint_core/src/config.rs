@@ -509,7 +509,7 @@ pub(crate) fn glob_matches(pattern: &str, path: &str) -> bool {
 #[must_use]
 pub(crate) fn line_number_at_offset(source: &str, byte_offset: usize) -> usize {
   let clamped = byte_offset.min(source.len());
-  source[..clamped].matches('\n').count() + 1
+  source.as_bytes()[..clamped].split(|&b| b == b'\n').count()
 }
 
 #[must_use]

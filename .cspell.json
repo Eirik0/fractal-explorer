@@ -70,6 +70,10 @@
     {
       "filename": "justfile",
       "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript", "project-rust-os"]
+    },
+    {
+      "filename": "tools/repo_lint/**",
+      "dictionaries": ["css", "html", "typescript"]
     }
   ],
   // cSpell:ignore hte teh

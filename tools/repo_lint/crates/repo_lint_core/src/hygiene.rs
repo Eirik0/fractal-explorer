@@ -1,6 +1,7 @@
 //! Test-block, hermetic-test, comment, tuple-return, and suppression hygiene gates.
 
 mod comments;
+mod css;
 mod rust;
 mod ts;
 
@@ -9,6 +10,7 @@ use std::path::Path;
 
 pub use self::comments::is_test_like_path;
 pub(crate) use self::comments::scan_rust_comments;
+use self::css::{check_css_file, check_css_vfs};
 use self::rust::{CrateMountMap, RustHygieneContext, check_rust_hygiene};
 pub use self::rust::{has_cfg_test_attrs, item_is_cfg_test};
 use self::ts::check_ts_hygiene;
@@ -17,7 +19,7 @@ use crate::config::RepoLintConfig;
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
 use crate::vfs::RepoVfs;
 
-/// Run comment, Rust, and TypeScript hygiene checks across `vfs`.
+/// Run comment, CSS, Rust, and TypeScript hygiene checks across `vfs`.
 ///
 /// # Errors
 ///
@@ -32,6 +34,7 @@ pub fn check_hygiene(vfs: &RepoVfs, cfg: &RepoLintConfig) -> Result<Vec<Diagnost
   for rel in files {
     check_single_hygiene_file(vfs, rel, &rust_ctx, &mut mounted_paths_by_crate, &mut diags)?;
   }
+  check_css_vfs(vfs, &mut diags)?;
   Ok(diags)
 }
 
@@ -49,6 +52,7 @@ pub(crate) fn check_hygiene_file(
   let crate_roots = collect_crate_roots(vfs.files());
   let rust_ctx = RustHygieneContext { cfg, crate_roots: &crate_roots };
   check_single_hygiene_file(vfs, &norm, &rust_ctx, &mut mounted_paths_by_crate, &mut diags)?;
+  check_css_file(vfs, &norm, &mut diags)?;
   Ok(diags)
 }
 

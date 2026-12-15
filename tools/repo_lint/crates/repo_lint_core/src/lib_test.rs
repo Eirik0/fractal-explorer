@@ -85,3 +85,28 @@ keys = [\"k\"]
   let proof_diags = check_file(&vfs, &cfg, "docs/proofs/math_01_demo.md").unwrap();
   assert!(proof_diags.iter().any(|d| d.rule == "proof-symbol-parity"), "{proof_diags:?}");
 }
+
+#[test]
+fn check_file_and_check_vfs_emit_css_diagnostics_with_spans() {
+  let css_src = ".btn { color: var(--missing) !important; }\n";
+  let vfs = RepoVfs::from_utf8_memory([
+    ("repo_lint.toml", MINIMAL_POLICY),
+    ("ui/tokens.css", ":root { --accent: #fff; }\n"),
+    ("ui/app.css", css_src),
+  ]);
+  let cfg = load_config_from_vfs(&vfs).unwrap();
+
+  let file_diags = check_file(&vfs, &cfg, "ui/app.css").unwrap();
+  assert!(
+    file_diags.iter().any(|d| d.rule == "css-no-important" && d.span.is_some()),
+    "{file_diags:?}"
+  );
+  assert!(
+    file_diags.iter().any(|d| d.rule == "css-var-parity" && d.span.is_some()),
+    "{file_diags:?}"
+  );
+
+  let vfs_diags = check_vfs(&vfs).unwrap();
+  assert!(vfs_diags.iter().any(|d| d.file == "ui/app.css" && d.rule == "css-no-important"));
+  assert!(vfs_diags.iter().any(|d| d.file == "ui/app.css" && d.rule == "css-var-parity"));
+}
