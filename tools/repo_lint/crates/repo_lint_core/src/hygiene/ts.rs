@@ -1,4 +1,15 @@
-//! TypeScript suppression-comment, `as unknown as T`, tuple, bool-param, and nested-fn gates.
+//! TypeScript suppression-comment, `as unknown as T`, tuple, bool-param, nested-fn, and native
+//! `oxc_ast` rule gates.
+
+mod class_encapsulation;
+mod declaration_spacing;
+mod dom_and_url;
+mod identifier_case;
+mod no_side_effect_assert;
+mod pure_api_contract;
+mod queries;
+
+use std::path::Path;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -12,6 +23,7 @@ use oxc_ast::ast::{
   MethodDefinition,
   MethodDefinitionKind,
   ModuleDeclaration,
+  Program,
   PropertyDefinition,
   PropertyKey,
   Statement,
@@ -25,6 +37,7 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use oxc_syntax::scope::ScopeFlags;
 
+use self::queries::{property_key_name, unwrap_type_expr};
 use super::comments::{check_comment_text, is_test_like_path};
 use crate::config::{RepoLintConfig, line_number_at_offset};
 use crate::diagnostics::Diagnostic;
@@ -104,6 +117,39 @@ pub(super) fn check_ts_hygiene(
   let mut visitor =
     TsHygieneVisitor { rel, source: content, is_test, allow_suppression, fn_body_depth: 0, diags };
   visitor.visit_program(&parsed.program);
+  check_ts_ast_rules(rel, content, &parsed.program, is_test, diags);
+}
+
+fn check_ts_ast_rules(
+  rel: &str,
+  source: &str,
+  program: &Program<'_>,
+  is_test: bool,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let is_config = is_config_ts_path(rel);
+  let is_api_contract = rel.ends_with("_api.ts");
+
+  class_encapsulation::check(rel, source, program, diags);
+  declaration_spacing::check(rel, source, program, diags);
+  identifier_case::check(rel, source, program, is_config, diags);
+
+  if !is_config {
+    dom_and_url::check(rel, source, program, diags);
+  }
+  if !is_test {
+    no_side_effect_assert::check(rel, source, program, diags);
+  }
+  if !is_test && !is_config {
+    pure_api_contract::check(rel, source, program, is_api_contract, diags);
+  }
+}
+
+fn is_config_ts_path(rel: &str) -> bool {
+  Path::new(rel)
+    .file_name()
+    .and_then(|name| name.to_str())
+    .is_some_and(|name| name.contains(".config."))
 }
 
 struct TsHygieneVisitor<'a> {
@@ -307,12 +353,9 @@ fn check_exported_ts_bool_params(
 fn extract_ts_callable_params<'a, 'b>(
   expr: &'b Expression<'a>,
 ) -> Option<&'b FormalParameters<'a>> {
-  match expr {
+  match unwrap_type_expr(expr) {
     Expression::ArrowFunctionExpression(arrow) => Some(&arrow.params),
     Expression::FunctionExpression(func) => Some(&func.params),
-    Expression::ParenthesizedExpression(paren) => extract_ts_callable_params(&paren.expression),
-    Expression::TSAsExpression(ts_as) => extract_ts_callable_params(&ts_as.expression),
-    Expression::TSSatisfiesExpression(ts_sat) => extract_ts_callable_params(&ts_sat.expression),
     _ => None,
   }
 }
@@ -344,10 +387,7 @@ fn check_ts_bool_params(
 }
 
 fn extract_static_prop_name(key: &PropertyKey<'_>, fallback: &str) -> String {
-  key
-    .static_name()
-    .and_then(oxc_ast::StaticPropertyName::into_cow_str)
-    .map_or_else(|| fallback.to_owned(), std::borrow::Cow::into_owned)
+  property_key_name(key).map_or_else(|| fallback.to_owned(), |(name, _)| name)
 }
 
 fn is_ts_boolean_param(param: &FormalParameter<'_>) -> bool {

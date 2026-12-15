@@ -124,12 +124,6 @@ paths = ["tools/repo_lint/crates/repo_lint/**"]
 stratum = "s0"
 
 [[targets]]
-deps = []
-id = "custom-linters"
-paths = ["tools/linters/**"]
-stratum = "s0"
-
-[[targets]]
 deps = ["ci-tools"]
 id = "dev-launcher"
 paths = ["tools/launcher/**"]

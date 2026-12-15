@@ -1,0 +1,85 @@
+use oxc_allocator::Allocator;
+use oxc_parser::Parser;
+use oxc_span::SourceType;
+
+use super::check;
+use crate::diagnostics::Diagnostic;
+
+fn run_rule(src: &str) -> Vec<Diagnostic> {
+  let allocator = Allocator::default();
+  let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
+  assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
+  let mut diags = Vec::new();
+  check("src/demo.ts", src, &parsed.program, &mut diags);
+  diags
+}
+
+#[test]
+fn accepts_compact_groups_overloads_and_spaced_declarations() {
+  let src = "\
+import { a } from './a.ts';
+import { b } from './b.ts';
+
+const ONE = 1;
+const TWO = 2;
+type AliasA = string;
+type AliasB = number;
+
+export interface MultiLine {
+  readonly a: number;
+}
+
+export function overload(x: string): string;
+export function overload(x: number): number;
+export function overload(x: string | number): string | number {
+  const step = (v: number): number => v + 1;
+  const next = step(1);
+  return typeof x === 'number' ? next : x;
+}
+
+export class Box {
+  readonly #a = 1;
+  readonly #b = 2;
+
+  readonly #tick = (): void => {
+    this.#run();
+  };
+
+  constructor() {}
+
+  #run(): void {}
+}
+";
+  assert_eq!(run_rule(src).len(), 0);
+}
+
+#[test]
+fn flags_missing_blank_lines_across_program_block_and_class_scopes() {
+  let src = "\
+import { a } from './a.ts';
+export const fnA = (): number => 1;
+export function fnB(): number {
+  const x = 1;
+  const blockFn = (): number => {
+    return x;
+  };
+  return blockFn();
+}
+export class Widget {
+  #x = 1;
+  constructor() {}
+  public run(): void {}
+}
+";
+  let diags = run_rule(src);
+  assert!(diags.iter().all(|d| d.rule == "ts-declaration-spacing" && d.span.is_some()));
+  assert_eq!(diags.len(), 7, "got: {diags:?}");
+}
+
+#[test]
+fn handles_asi_terminated_statements_ending_in_multi_byte_utf8_without_panicking() {
+  let src = "const ratio = 'π'\nexport function compute(): string {\n  return ratio\n}\n";
+  let diags = run_rule(src);
+  assert_eq!(diags.len(), 1, "expected missing blank line before compute: {diags:?}");
+  assert_eq!(diags[0].rule, "ts-declaration-spacing");
+}

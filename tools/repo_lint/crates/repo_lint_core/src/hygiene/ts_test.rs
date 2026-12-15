@@ -14,6 +14,7 @@ fn validates_narrow_boundary_directive_and_flags_named_vs_positional_homogeneous
 export function namedTuple(): [x: number, y: number] {
   return [1, 2];
 }
+
 export function positionalTuple(): [number, number] {
   return [1, 2];
 }
@@ -47,6 +48,7 @@ export class Overlay {
 function modulePrivate(a: boolean, b: boolean): boolean {
   return a && b;
 }
+
 export const useFlags = (flags: Flags): boolean => modulePrivate(flags.render, flags.split);
 ";
   let mut valid_diags = Vec::new();
@@ -58,6 +60,7 @@ export function setModes(fast: boolean, strict: boolean): void {
   function nestedHelper(): number {
     return 1;
   }
+
   void nestedHelper();
   void fast;
   void strict;
@@ -65,6 +68,7 @@ export function setModes(fast: boolean, strict: boolean): void {
 
 export const toggleAll = (a: boolean, b = false): void => {
   const f = function innerNamed(): void {};
+
   f();
   void a;
   void b;
@@ -93,4 +97,29 @@ export class Controller {
   let mut test_diags = Vec::new();
   check_ts_hygiene("web-ui/src/bad_test.ts", invalid, &RepoLintConfig::default(), &mut test_diags);
   assert!(test_diags.is_empty(), "{test_diags:?}");
+}
+
+#[test]
+fn scopes_config_test_and_api_contract_ts_ast_rules_accurately() {
+  let cfg_src = "export default { drop_console: true, pure_funcs: ['assert'] };\n";
+  let mut cfg_diags = Vec::new();
+  check_ts_hygiene("ui/tool.config.ts", cfg_src, &RepoLintConfig::default(), &mut cfg_diags);
+  assert_eq!(cfg_diags.len(), 0, "{cfg_diags:?}");
+
+  let test_src = "\
+import assert from 'node:assert/strict';
+
+export function runCheck(): void {
+  assert(computeValue() === 1);
+  JSON.stringify({ ok: true });
+}
+";
+  let mut test_diags = Vec::new();
+  check_ts_hygiene("ui/src/demo_test.ts", test_src, &RepoLintConfig::default(), &mut test_diags);
+  assert_eq!(test_diags.len(), 0, "{test_diags:?}");
+
+  let bad_api = "export interface Payload {\n  count: number;\n}\n";
+  let mut api_diags = Vec::new();
+  check_ts_hygiene("ui/src/wire_api.ts", bad_api, &RepoLintConfig::default(), &mut api_diags);
+  assert!(api_diags.iter().any(|d| d.rule == "ts-pure-api-contract"), "{api_diags:?}");
 }

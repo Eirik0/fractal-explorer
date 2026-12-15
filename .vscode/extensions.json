@@ -3,14 +3,10 @@
     // general
     "editorconfig.editorconfig",
     "streetsidesoftware.code-spell-checker",
-    // css
-    "stylelint.vscode-stylelint",
     // css, html, json, md, typescript, yaml
     "oxc.oxc-vscode",
     // typescript
     "webpro.vscode-knip",
-    // html
-    "html-validate.vscode-html-validate",
     // just
     "nefrob.vscode-just-syntax",
     // markdown

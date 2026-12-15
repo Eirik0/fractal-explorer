@@ -77,23 +77,22 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
     assert scheduled == EXPECTED_S1_RUST_JOBS
     assert "check-mutants" not in scheduled
     summary = detect.render_detection_summary(rust_plan)
-    assert "**8 / 25**" in summary
+    assert "**8 / 22**" in summary
     assert f"`{rust_path}`" in summary
 
-  linter_plan = detect.evaluate_changes(
+  py_verifier_plan = detect.evaluate_changes(
     live_cfg,
     "pull_request",
-    ("tools/linters/html-validate/attr_sorted.ts",),
+    ("tools/py_repo_lint/check.py",),
   )
-  linter_jobs = {item.job.id for item in linter_plan.decisions if item.run}
+  py_verifier_jobs = {item.job.id for item in py_verifier_plan.decisions if item.run}
   assert {
-    "check-tests-linters",
-    "check-lint-html",
-    "check-lint-ts",
-    "check-types-ts",
-  } <= linter_jobs
-  assert "check-lint-css" not in linter_jobs
-  assert "build-release" not in linter_jobs
+    "check-lint-python",
+    "check-types-python",
+    "check-tests-python",
+  } <= py_verifier_jobs
+  assert "check-lint-ts" not in py_verifier_jobs
+  assert "build-release" not in py_verifier_jobs
 
   lock_plan = detect.evaluate_changes(live_cfg, "pull_request", ("Cargo.lock",))
   assert "check-deny" in {item.job.id for item in lock_plan.decisions if item.run}

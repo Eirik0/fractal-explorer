@@ -129,3 +129,23 @@ fn check_file_and_check_vfs_emit_html_diagnostics_with_spans() {
     vfs_diags.iter().any(|d| d.file == "ui/index.html" && d.rule == "html-tab-target-parity")
   );
 }
+
+#[test]
+fn check_file_and_check_vfs_emit_ts_ast_rule_diagnostics_with_spans() {
+  let ts_src = "export class Demo {\n  private secret = 1;\n  constructor() {}\n}\n";
+  let vfs = RepoVfs::from_utf8_memory([("repo_lint.toml", MINIMAL_POLICY), ("ui/demo.ts", ts_src)]);
+  let cfg = load_config_from_vfs(&vfs).unwrap();
+
+  let file_diags = check_file(&vfs, &cfg, "ui/demo.ts").unwrap();
+  assert!(
+    file_diags.iter().any(|d| d.rule == "ts-class-encapsulation" && d.span.is_some()),
+    "{file_diags:?}"
+  );
+  assert!(
+    file_diags.iter().any(|d| d.rule == "ts-declaration-spacing" && d.span.is_some()),
+    "{file_diags:?}"
+  );
+
+  let vfs_diags = check_vfs(&vfs).unwrap();
+  assert!(vfs_diags.iter().any(|d| d.file == "ui/demo.ts" && d.rule == "ts-class-encapsulation"));
+}

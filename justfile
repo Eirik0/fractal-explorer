@@ -49,7 +49,7 @@ build-ui: check-types-ts
   npx vite build fractal-explorer-ui
 
 # Run fast inner-loop S0, format, lint (oxlint, Python, workspace Clippy), type, and unit-test checks
-check-fast: check-ci check-s0-fast check-format check-lint-ts-fast check-lint-python check-lint-rust-fast check-types check-tests-linters check-tests-python check-tests-rust-unit check-tests-ui
+check-fast: check-ci check-s0-fast check-format check-lint-ts-fast check-lint-python check-lint-rust-fast check-types check-tests-python check-tests-rust-unit check-tests-ui
 
 # Run full Tier-1 static verification, unit + doc tests, embedded UI check, and dependency audit
 check: check-ci check-spelling check-format check-s0 check-types check-lint check-tests check-embed check-deny
@@ -112,11 +112,11 @@ check-format: check-format-oxfmt check-format-python check-format-rust check-for
 # Check static types across Python and TypeScript
 check-types: check-types-python check-types-ts
 
-# Run all linters across CSS, HTML, TypeScript, Markdown, Python, Rust, TOML, and workflows
-check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml check-lint-workflows
+# Run all linters across TypeScript, Markdown, Python, Rust, TOML, and workflows
+check-lint: check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml check-lint-workflows
 
 # Run all unit and doc test suites
-check-tests: check-tests-linters check-tests-python check-tests-rust check-tests-ui
+check-tests: check-tests-python check-tests-rust check-tests-ui
 
 # Regenerate contracts, ci.yaml, and auto-fix lint and formatting issues
 fix: fix-contracts fix-ci fix-lint fix-format
@@ -132,8 +132,8 @@ fix-ci:
 # Auto-format all languages
 fix-format: fix-format-oxfmt fix-format-python fix-format-rust fix-format-toml
 
-# Apply automatic lint fixes across CSS, TypeScript, Markdown, Python, and Rust
-fix-lint: fix-lint-css fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-rust
+# Apply automatic lint fixes across TypeScript, Markdown, Python, and Rust
+fix-lint: fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-rust
 
 # Check repository spelling
 check-spelling:
@@ -179,19 +179,7 @@ check-types-python:
 
 # Typecheck TypeScript composite projects
 check-types-ts:
-  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json
-
-# Lint CSS stylesheets with stylelint
-check-lint-css:
-  npx stylelint "**/*.css" --ignore-path .gitignore
-
-# Auto-fix CSS lint issues
-fix-lint-css:
-  npx stylelint "**/*.css" --fix --ignore-path .gitignore
-
-# Validate HTML templates
-check-lint-html:
-  npx html-validate . --max-warnings 0
+  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json
 
 # Lint TypeScript with oxlint (fast inner-loop helper)
 [private]
@@ -250,10 +238,6 @@ check-lint-toml:
 # Audit GitHub Actions workflows offline with zizmor
 check-lint-workflows:
   uv run --locked zizmor --offline .github
-
-# Run custom linter unit tests
-check-tests-linters:
-  node --test "tools/linters/**/*_test.ts"
 
 # Run Python unit tests with pytest
 check-tests-python:

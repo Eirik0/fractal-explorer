@@ -1,9 +1,0 @@
-.venv/
-__pycache__/
-*.tsbuildinfo
-node_modules/
-target/
-.hypothesis/
-.pytest_cache/
-.ruff_cache
-.rumdl_cache

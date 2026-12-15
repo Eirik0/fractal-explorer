@@ -37,8 +37,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   - `tools/ci/generator.py` unrolls `os_matrix = true` jobs into independent static per-OS YAML legs
     (`<id>`, `<id>-windows`, `<id>-macos`—zero `strategy.matrix` blocks) so every OS leg has a
     static GitHub check name and per-OS `needs` swimlane (`check-s0` gating `check-thresholds`,
-    `check-lint-rust`, `check-tests-python`, and `check-deep`; `check-tests-linters` gating
-    `check-lint-{html,ts}`).
+    `check-lint-rust`, `check-tests-python`, `check-deep`, and `build-release`).
   - `check-s0` (`produces_tool = "repo-lint"`) uploads the compiled per-OS `repo_lint` binary, and
     downstream `tool_deps = ["repo-lint"]` jobs (`check-thresholds` with `0` toolchains;
     `check-tests-python` with `0` Rust toolchain; `check-deep` for cross-OS symbol verification)
@@ -66,7 +65,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `check-s0-fast` / `check-lint-{ts,rust}-fast` helpers wired into `check-fast`, `check-s0` running
   `repo_lint` clippy, rustdoc, nextest, and `check` under `CLIPPY_CONF_DIR="."`, `check-thresholds`
   with `fetch_depth = 0`, `check-format-*`, `check-lint-*` scoping `check-lint-rust` strictly to
-  `--workspace` `S1` crates, `check-types-*`, `check-tests-{linters,python,rust,ui}`, `check-deep`,
+  `--workspace` `S1` crates, `check-types-*`, `check-tests-{python,rust,ui}`, `check-deep`,
   `check-mutants` (`dispatch_only = true` with zero dead trigger globs, selective
   `workflow_dispatch` `scope` + `base_ref` inputs, `fetch_depth = 0`, exact-semver-pinned
   `cargo-mutants` via SHA-pinned `taiki-e/install-action`, invoking `tools/tasks/mutants.py`),

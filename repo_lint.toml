@@ -26,10 +26,7 @@ checked_dir_roots = [
   "docs",
   "tools",
 ]
-peer_family_dirs = [
-  "tools/linters/html-validate",
-  "tools/linters/oxlint",
-]
+peer_family_dirs = []
 portable_roots = [
   ".agents/skills/**",
   "repo_lint.toml",

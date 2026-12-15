@@ -1,4 +1,4 @@
-//! Test-block, hermetic-test, comment, tuple-return, and suppression hygiene gates.
+//! Comment, CSS, strict-HTML, Rust, and TypeScript hygiene gates.
 
 mod comments;
 mod css;
@@ -21,7 +21,7 @@ use crate::config::RepoLintConfig;
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
 use crate::vfs::RepoVfs;
 
-/// Run comment, CSS, Rust, and TypeScript hygiene checks across `vfs`.
+/// Run comment, CSS, HTML, Rust, and TypeScript hygiene checks across `vfs`.
 ///
 /// # Errors
 ///
