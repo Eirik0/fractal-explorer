@@ -28,6 +28,11 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
   )
   .expect("disable oxlint rule");
   fs::write(
+    temp.join("repo_lint.toml"),
+    sample_repo_lint_toml().replace("max_file_lines = 800", "max_file_lines = 0"),
+  )
+  .expect("zero sentinel");
+  fs::write(
     temp.join("repo_lint_baseline.json"),
     "{\"entries\": {\"crates/core/src/lib.rs\": [\"rust-public-first\"]}}\n",
   )
@@ -53,7 +58,11 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
     files.contains("repo_lint_baseline.json"),
     "expected 1-for-1 waiver swap rejection: {diags:?}"
   );
-  assert!(files.contains("repo_lint.toml"), "expected repo_lint.toml suppression path: {diags:?}");
+  assert!(files.contains("repo_lint.toml"), "expected repo_lint.toml rejection: {diags:?}");
+  assert!(
+    diags.iter().any(|d| d.file == "repo_lint.toml" && d.message.contains("max_file_lines")),
+    "expected non-positive threshold rejection for max_file_lines = 0: {diags:?}"
+  );
   assert!(files.contains("project.toml"), "expected project.toml suppression path: {diags:?}");
   drop(fs::remove_dir_all(&temp));
 }
@@ -229,6 +238,8 @@ banned_hub_stems = ["utils"]
 baseline_path = "repo_lint_baseline.json"
 max_directory_stems = 12
 max_doc_fence_columns = 100
+max_file_bytes = 46080
+max_file_lines = 800
 
 [topology]
 allowed_suppression_paths = ["tools/ci/decoders.py"]
@@ -252,6 +263,8 @@ fn sample_config() -> RepoLintConfig {
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
+      max_file_bytes: None,
+      max_file_lines: None,
       project_manifest_path: "project.toml".to_owned(),
     },
     targets: vec![
@@ -295,6 +308,11 @@ fn sample_config() -> RepoLintConfig {
         file: ".oxlintrc.json".to_owned(),
         format: "json".to_owned(),
         keys: vec!["rules.eslint/complexity.1.max".to_owned()],
+      },
+      ThresholdSpec {
+        file: "repo_lint.toml".to_owned(),
+        format: "toml".to_owned(),
+        keys: vec!["general.max_file_lines".to_owned()],
       },
     ],
     ..RepoLintConfig::default()

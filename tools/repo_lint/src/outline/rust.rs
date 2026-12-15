@@ -80,12 +80,14 @@ fn check_import_band_use_prefixes_and_tail_tests(
   for (idx, item) in items.iter().enumerate() {
     match item {
       Item::Mod(item_mod) if is_cfg_test_mod(item_mod) => {
-        if idx != items.len() - 1 {
+        let has_non_test_after =
+          items[idx + 1..].iter().any(|later| !matches!(later, Item::Mod(m) if is_cfg_test_mod(m)));
+        if has_non_test_after {
           diags.push(Diagnostic::error(
             rel,
             item_mod.ident.span().start().line,
             "rust-tail-tests",
-            "`#[cfg(test)] mod tests;` must be the final item in the file.",
+            "`#[cfg(test)] mod` declarations must stay in a contiguous tail band at the end of the file.",
           ));
         }
       }

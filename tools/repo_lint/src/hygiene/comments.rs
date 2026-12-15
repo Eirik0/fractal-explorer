@@ -1,6 +1,6 @@
 //! Shared comment scanner, banner/`TODO` comment verifier, and test-path classifier.
 
-use crate::config::Diagnostic;
+use crate::config::{Diagnostic, has_test_suite_dir_segment};
 
 const MIN_BANNER_REPEAT: usize = 5;
 const BANNER_CHARS: &[char] = &['=', '-', '*', '~', '_'];
@@ -44,9 +44,11 @@ pub(crate) fn scan_rust_comments(source: &str) -> Vec<(usize, String)> {
 #[must_use]
 pub(crate) fn is_test_like_path(rel: &str) -> bool {
   let wrapped = format!("/{rel}");
+  let parent_dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
   rel.contains(".test.")
     || wrapped.contains("/tests/")
     || wrapped.ends_with("/conftest.py")
+    || has_test_suite_dir_segment(parent_dir)
     || rel.ends_with("_test.rs")
     || rel.ends_with("_test.ts")
     || rel.ends_with("_test.py")

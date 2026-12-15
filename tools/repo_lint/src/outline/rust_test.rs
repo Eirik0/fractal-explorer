@@ -269,3 +269,46 @@ pub mod alpha;
     "{diags_mods:?}"
   );
 }
+
+#[test]
+fn allows_contiguous_tail_cfg_test_mod_band_and_rejects_mid_file_test_mods() {
+  let valid_tail = r#"
+pub fn run() -> u32 {
+  1
+}
+
+#[cfg(test)]
+#[path = "engine_test/cases_a.rs"]
+mod cases_a_tests;
+
+#[cfg(test)]
+#[path = "engine_test/cases_b.rs"]
+mod cases_b_tests;
+"#;
+  let mut ok_diags = Vec::new();
+  check_rust_outline(
+    "crates/demo/src/engine.rs",
+    &syn::parse_file(valid_tail).expect("parse"),
+    None,
+    &mut ok_diags,
+  );
+  assert!(ok_diags.is_empty(), "contiguous tail #[cfg(test)] mods must pass: {ok_diags:?}");
+
+  let bad_mid = r#"
+#[cfg(test)]
+#[path = "engine_test/cases_a.rs"]
+mod cases_a_tests;
+
+pub fn run() -> u32 {
+  1
+}
+"#;
+  let mut bad_diags = Vec::new();
+  check_rust_outline(
+    "crates/demo/src/engine.rs",
+    &syn::parse_file(bad_mid).expect("parse"),
+    None,
+    &mut bad_diags,
+  );
+  assert!(bad_diags.iter().any(|d| d.rule == "rust-tail-tests"), "{bad_diags:?}");
+}

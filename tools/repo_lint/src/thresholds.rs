@@ -15,7 +15,7 @@ use crate::config::{
   parse_baseline_waiver_set,
   strip_jsonc_comments,
 };
-use crate::repo_io::{read_utf8, run_git_raw, run_git_stdout};
+use crate::repo_io::{read_git_blobs_at_rev, read_utf8, run_git_stdout, validate_git_ref};
 
 pub(crate) fn check_thresholds(
   repo_root: &Path,
@@ -71,18 +71,6 @@ fn resolve_threshold_base_ref(base_override: Option<&str>) -> Result<String, Lin
   Ok("origin/main".to_owned())
 }
 
-fn validate_git_ref(value: &str) -> Result<(), LintError> {
-  let valid = !value.is_empty()
-    && !value.starts_with('-')
-    && value
-      .chars()
-      .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '/' | '-' | '~' | '^'));
-  if !valid {
-    return Err(LintError::Config { message: format!("invalid git base reference '{value}'") });
-  }
-  Ok(())
-}
-
 fn read_base_blobs(
   repo_root: &Path,
   base_ref: &str,
@@ -96,43 +84,8 @@ fn read_base_blobs(
   for spec in &cfg.thresholds {
     paths.insert(spec.file.clone());
   }
-  let ordered: Vec<String> = paths.into_iter().filter(|p| !p.contains('\n')).collect();
-  let mut stdin_buf = String::new();
-  for rel in &ordered {
-    stdin_buf.push_str(base_ref);
-    stdin_buf.push(':');
-    stdin_buf.push_str(rel);
-    stdin_buf.push('\n');
-  }
-  let raw = run_git_raw(repo_root, &["cat-file", "--batch"], Some(stdin_buf.as_bytes()))?;
-  Ok(parse_cat_file_batch(&ordered, &raw))
-}
-
-fn parse_cat_file_batch(paths: &[String], raw: &[u8]) -> BTreeMap<String, String> {
-  let mut blobs = BTreeMap::new();
-  let mut pos = 0usize;
-  for rel in paths {
-    let Some(nl_offset) = raw[pos..].iter().position(|&b| b == b'\n') else {
-      break;
-    };
-    let header = String::from_utf8_lossy(&raw[pos..pos + nl_offset]);
-    pos += nl_offset + 1;
-    if header.trim_end().ends_with(" missing") {
-      continue;
-    }
-    let mut parts = header.split_whitespace();
-    let _oid = parts.next();
-    let kind = parts.next().unwrap_or_default();
-    let Some(size) = parts.next().and_then(|s| s.parse::<usize>().ok()) else {
-      break;
-    };
-    let end = (pos + size).min(raw.len());
-    if kind == "blob" {
-      blobs.insert(rel.clone(), String::from_utf8_lossy(&raw[pos..end]).into_owned());
-    }
-    pos = (end + 1).min(raw.len());
-  }
-  blobs
+  let ordered: Vec<String> = paths.into_iter().collect();
+  read_git_blobs_at_rev(repo_root, base_ref, &ordered)
 }
 
 fn compare_threshold_spec(
@@ -182,6 +135,17 @@ fn compare_threshold_spec(
           "threshold-relaxation",
           format!(
             "PR touches Stratum S1 and removes threshold '{}' key '{}' (was {base_num}).",
+            spec.file, key
+          ),
+        ));
+      }
+      Some(cur_num) if base_num > 0.0 && cur_num <= 0.0 => {
+        diags.push(Diagnostic::error(
+          spec.file.clone(),
+          1,
+          "threshold-relaxation",
+          format!(
+            "PR touches Stratum S1 and disables positive threshold '{}' key '{}' via non-positive value {cur_num} (was {base_num}).",
             spec.file, key
           ),
         ));

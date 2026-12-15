@@ -126,6 +126,7 @@ class StructuralDigest:
   markdown: str
   pass2_changed_files: tuple[str, ...] = ()
   pass2_macro_trigger: bool = False
+  s1_large_prod_modules: tuple[str, ...] = ()
 
 
 def build_structural_digest(
@@ -150,6 +151,7 @@ def build_structural_digest(
     workflows=collect_workflow_triggers(changed_norm, repo_root),
     governance=s0_scan.governance,
     roadmap=s0_scan.roadmap,
+    s1_large_prod=s0_scan.s1_large_prod_modules,
   )
 
   omitted_set = {_normalize(p) for p in bundle.omitted_files}
@@ -199,6 +201,7 @@ def build_structural_digest(
     markdown=markdown,
     pass2_changed_files=pass2_changed,
     pass2_macro_trigger=pass2_macro,
+    s1_large_prod_modules=s0_scan.s1_large_prod_modules,
   )
 
 
@@ -222,6 +225,7 @@ class _DigestParts:
   workflows: tuple[str, ...]
   governance: dict[str, int]
   roadmap: str
+  s1_large_prod: tuple[str, ...] = ()
 
 
 def _analyze_pass2_delta(
@@ -501,6 +505,7 @@ def _build_review_map(
       "peer_constants": _cap_plain_list(parts.constants),
       "workflow_triggers": list(parts.workflows),
       "governance_delta": dict(parts.governance),
+      "s1_large_prod_modules": list(parts.s1_large_prod),
     },
     "architectural_notes": list(architectural_notes),
   }
@@ -548,6 +553,11 @@ def _render_digest_markdown(parts: _DigestParts) -> str:
   if parts.governance:
     gov_lines = [f"- `{k}`: `{v:+d}`" for k, v in parts.governance.items()]
     sections.append("### Non-Blocking Governance & Attribute Delta\n" + "\n".join(gov_lines))
+  if parts.s1_large_prod:
+    sections.append(
+      f"### S1 Production Modules > 500 Lines ({len(parts.s1_large_prod)})\n"
+      + "\n".join(_format_capped_bullets(parts.s1_large_prod))
+    )
   if parts.roadmap:
     sections.append(f"### Active & Next Roadmap Trajectory Horizon\n{parts.roadmap}")
   return "\n\n".join(sections)

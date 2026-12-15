@@ -14,6 +14,8 @@ use syn::{Attribute, ImplItem, Item, Visibility};
 use crate::config::{
   LintError,
   RepoLintConfig,
+  Stratum,
+  classify_stratum,
   collect_directory_stems,
   has_ext,
   normalize_rel_path,
@@ -23,10 +25,12 @@ use crate::hygiene::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 use crate::repo_io::{discover_repo_files, read_utf8, run_git_stdout};
 use crate::topology::collect_static_import_pairs;
 
+pub(crate) const S1_PROD_RADAR_LINE_THRESHOLD: usize = 500;
 const MIN_CO_CHANGE_COMMITS: usize = 3;
 const MAX_CO_CHANGE_COMMIT_FILES: usize = 25;
 const TOP_REPORT_LIMIT: usize = 8;
 
+pub(crate) type LargeModuleRow = (usize, String);
 type CoChangeRow = (usize, String, String);
 
 pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<String, LintError> {
@@ -43,6 +47,7 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<Stri
   let baseline_total = read_baseline_count(repo_root, &cfg.general.baseline_path)?;
   let bundle_dir = cfg.project.ui_bundle_dir.as_deref();
   let bundle_lines = collect_ui_bundle_sizes(repo_root, bundle_dir);
+  let large_s1 = collect_s1_large_prod_modules(repo_root, cfg, &files)?;
 
   let mut lines = vec![
     "=== Repository Architectural & Bundle Telemetry ===".to_owned(),
@@ -92,8 +97,46 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<Stri
   for line in bundle_lines {
     lines.push(format!("  {line}"));
   }
+
+  lines.push(format!(
+    "\n[6] S1 Production Modules > {S1_PROD_RADAR_LINE_THRESHOLD} Lines (Non-Blocking Split Radar):"
+  ));
+  if large_s1.is_empty() {
+    lines.push(format!("  (none > {S1_PROD_RADAR_LINE_THRESHOLD} lines)"));
+  } else {
+    for (line_count, rel) in &large_s1 {
+      lines.push(format!("  {line_count:>4} lines  {rel}"));
+    }
+  }
   lines.push(String::new());
   Ok(lines.join("\n"))
+}
+
+pub(crate) fn collect_s1_large_prod_modules(
+  repo_root: &Path,
+  cfg: &RepoLintConfig,
+  files: &[String],
+) -> Result<Vec<LargeModuleRow>, LintError> {
+  let mut rows = Vec::new();
+  for rel in files {
+    if is_s1_radar_candidate(cfg, rel) {
+      let src = read_utf8(&repo_root.join(rel))?;
+      let line_count = src.lines().count();
+      if line_count > S1_PROD_RADAR_LINE_THRESHOLD {
+        rows.push((line_count, rel.clone()));
+      }
+    }
+  }
+  rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+  Ok(rows)
+}
+
+#[must_use]
+pub(crate) fn is_s1_radar_candidate(cfg: &RepoLintConfig, rel: &str) -> bool {
+  classify_stratum(&cfg.targets, rel) == Some(Stratum::S1)
+    && !is_test_like_path(rel)
+    && !cfg.contracts.iter().any(|c| c.output == rel)
+    && ["rs", "ts", "py", "css", "html", "wgsl"].iter().any(|ext| has_ext(rel, ext))
 }
 
 struct CoChangeSummary {

@@ -2,7 +2,14 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use super::run_metrics;
-use crate::config::{GeneralConfig, RepoLintConfig, Stratum, TargetSpec, TopologyConfig};
+use crate::config::{
+  ContractSpec,
+  GeneralConfig,
+  RepoLintConfig,
+  Stratum,
+  TargetSpec,
+  TopologyConfig,
+};
 
 #[test]
 fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
@@ -14,8 +21,18 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
     "#[expect(dead_code, reason = \"demo\")]\nfn hidden() {}\npub fn api() {}\n#[cfg(test)]\nfn hook() {}\n",
   )
   .expect("write");
+  fs::write(temp.join("crates/demo/src/giant.rs"), "pub const X: u32 = 1;\n".repeat(505))
+    .expect("write");
+  fs::write(temp.join("crates/demo/src/protocol_api.ts"), "export type X = 1;\n".repeat(520))
+    .expect("write");
 
   let cfg = RepoLintConfig {
+    contracts: vec![ContractSpec {
+      constants: Vec::new(),
+      output: "crates/demo/src/protocol_api.ts".to_owned(),
+      sources: Vec::new(),
+      types: Vec::new(),
+    }],
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: "AGENTS.md".to_owned(),
@@ -44,5 +61,7 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
   assert!(report.contains("Rust #[cfg(test)] prod fns:  1"));
   assert!(report.contains("allowed_suppression_paths:   1"));
   assert!(report.contains("Rust:       1 pub/restricted vs. 1 private"));
+  assert!(report.contains("505 lines  crates/demo/src/giant.rs"), "{report}");
+  assert!(!report.contains("protocol_api.ts"), "{report}");
   drop(fs::remove_dir_all(&temp));
 }

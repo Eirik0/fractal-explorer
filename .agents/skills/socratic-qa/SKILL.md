@@ -147,7 +147,7 @@ sequential 1-axis decisions):
 
 This adapter isolates Antigravity- and model-specific tool mechanics and exposes the single shared
 modal validator (`scripts/single_axis.py`) imported directly by both `scripts/ask_guard.py` (via
-`sys.path[0]` under `python -S`) and `review-loop` (`arbiter.py`):
+`sys.path[0]` under `python -S`) and `review-loop` (`arbiter/arbitrate.py`):
 
 - **Deterministic `PreToolUse` Enforcement (`.agents/hooks.json` -> `scripts/ask_guard.py` ->
   `scripts/single_axis.py`):** Every `ask_question` payload must satisfy pure decidable structural

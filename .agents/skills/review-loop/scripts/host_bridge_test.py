@@ -12,7 +12,8 @@ from typing import cast
 import pytest
 
 import host_bridge
-from review_loop.arbiter import ARBITER_ROLE_TITLE, MACRO_ROLE_TITLE
+from review_loop.arbiter.arbitrate import ARBITER_ROLE_TITLE
+from review_loop.arbiter.macro import MACRO_ROLE_TITLE
 from review_loop.decoders import load_json_value
 from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
 

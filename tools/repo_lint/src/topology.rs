@@ -40,6 +40,7 @@ pub(crate) fn check_topology(
   let file_set: BTreeSet<&str> = files.iter().map(String::as_str).collect();
 
   check_filenames_barrels_and_extensions(cfg, files, &mut diags);
+  check_file_budgets(repo_root, cfg, files, &mut diags)?;
   check_directory_stems_and_empty_dirs(repo_root, cfg, files, &mut diags)?;
   check_stratum_import_isolation(repo_root, cfg, files, &mut diags)?;
   rust_graph::check_rust_intra_crate_mod_cycles(repo_root, files, &mut diags)?;
@@ -154,6 +155,62 @@ fn strip_known_code_ext(file_name: &str) -> &str {
     .or_else(|| file_name.strip_suffix(".rs"))
     .or_else(|| file_name.strip_suffix(".py"))
     .unwrap_or(file_name)
+}
+
+fn check_file_budgets(
+  repo_root: &Path,
+  cfg: &RepoLintConfig,
+  files: &[String],
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let max_bytes = cfg.general.max_file_bytes;
+  let max_lines = cfg.general.max_file_lines;
+  if max_bytes.is_none() && max_lines.is_none() {
+    return Ok(());
+  }
+  for rel in files {
+    if is_file_budget_exempt(rel, cfg) {
+      continue;
+    }
+    let full = repo_root.join(rel);
+    let raw_bytes = fs::read(&full).map_err(|source| LintError::Io { path: full, source })?;
+    if let Some(limit) = max_bytes
+      && raw_bytes.len() > limit
+    {
+      diags.push(Diagnostic::error(
+        rel,
+        1,
+        "file-budget",
+        format!(
+          "File '{rel}' is {} bytes (> {limit}-byte `read_file` window ceiling); split along a cohesive domain seam.",
+          raw_bytes.len()
+        ),
+      ));
+    }
+    if let Some(limit) = max_lines
+      && let Ok(text) = std::str::from_utf8(&raw_bytes)
+    {
+      let line_count = text.lines().count();
+      if line_count > limit {
+        diags.push(Diagnostic::error(
+          rel,
+          1,
+          "file-budget",
+          format!(
+            "File '{rel}' has {line_count} lines (> {limit}-line `read_file` window ceiling); split along a cohesive domain seam."
+          ),
+        ));
+      }
+    }
+  }
+  Ok(())
+}
+
+fn is_file_budget_exempt(rel: &str, cfg: &RepoLintConfig) -> bool {
+  let file_name = Path::new(rel).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+  matches!(file_name, "Cargo.lock" | "package-lock.json" | "uv.lock" | "mise.lock")
+    || rel == ".github/workflows/ci.yaml"
+    || cfg.contracts.iter().any(|c| c.output == rel)
 }
 
 fn check_directory_stems_and_empty_dirs(

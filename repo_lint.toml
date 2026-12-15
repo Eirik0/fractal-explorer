@@ -10,6 +10,8 @@ banned_hub_stems = ["common", "helpers", "shared", "utils"]
 baseline_path = "repo_lint_baseline.json"
 max_directory_stems = 12
 max_doc_fence_columns = 100
+max_file_bytes = 46080
+max_file_lines = 800
 project_manifest_path = "project.toml"
 
 [framework_topology]
@@ -100,4 +102,6 @@ keys = [
   "general.agents_md_soft_max_bytes",
   "general.max_directory_stems",
   "general.max_doc_fence_columns",
+  "general.max_file_bytes",
+  "general.max_file_lines",
 ]
