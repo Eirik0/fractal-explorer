@@ -22,6 +22,9 @@ from tools.py_repo_lint.outline import (
 
 
 DEFAULT_CONFIG_REL = "repo_lint.toml"
+DEFAULT_AGENTS_MD_PATH = "AGENTS.md"
+DEFAULT_AGENTS_MD_SOFT_MAX_BYTES = 15_000
+DEFAULT_AGENTS_MD_HARD_MAX_BYTES = 22_000
 PY_RULE_PREFIX = "py-"
 IGNORED_DIRS = frozenset(
   {
@@ -72,13 +75,16 @@ class TargetPathRule:
 
 @dataclasses.dataclass(frozen=True)
 class PyLintConfig:
-  """Subset of repo_lint.toml and repo_lint_waivers.toml consumed by the Python S0 verifier."""
+  """Subset of repo_lint.toml and repo_lint_waivers.toml consumed by S0/S2 Python verifiers."""
 
   allowed_suppression_paths: frozenset[str]
   baseline_path: Path
   py_baseline: dict[str, frozenset[str]]
   targets: tuple[TargetPathRule, ...] = ()
   shell_entrypoints: frozenset[str] = frozenset()
+  agents_md_path: str = DEFAULT_AGENTS_MD_PATH
+  agents_md_soft_max_bytes: int = DEFAULT_AGENTS_MD_SOFT_MAX_BYTES
+  agents_md_hard_max_bytes: int = DEFAULT_AGENTS_MD_HARD_MAX_BYTES
 
 
 def main() -> None:
@@ -204,12 +210,20 @@ def load_py_lint_config(
   baseline_rel = str(general.get("baseline_path", "repo_lint_waivers.toml"))
   baseline_path = repo_root / baseline_rel
   py_baseline = _load_py_baseline(baseline_path) if baseline_path.is_file() else {}
+  agents_rel = str(general.get("agents_md_path", DEFAULT_AGENTS_MD_PATH))
+  soft_raw = general.get("agents_md_soft_max_bytes", DEFAULT_AGENTS_MD_SOFT_MAX_BYTES)
+  hard_raw = general.get("agents_md_hard_max_bytes", DEFAULT_AGENTS_MD_HARD_MAX_BYTES)
+  soft_max = soft_raw if isinstance(soft_raw, int) else DEFAULT_AGENTS_MD_SOFT_MAX_BYTES
+  hard_max = hard_raw if isinstance(hard_raw, int) else DEFAULT_AGENTS_MD_HARD_MAX_BYTES
   return PyLintConfig(
     allowed_suppression_paths=allowed,
     baseline_path=baseline_path,
     py_baseline=py_baseline,
     targets=targets,
     shell_entrypoints=shells,
+    agents_md_path=agents_rel,
+    agents_md_soft_max_bytes=soft_max,
+    agents_md_hard_max_bytes=hard_max,
   )
 
 

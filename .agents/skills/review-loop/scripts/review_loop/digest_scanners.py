@@ -31,15 +31,6 @@ from tools.py_repo_lint.digest import (
 
 MAX_DIGEST_ITEMS = 28
 HALF_DIGEST_ITEMS = MAX_DIGEST_ITEMS // 2
-ALLOWED_BOUNDARY_DECODER_PATHS = frozenset(
-  {
-    ".agents/skills/git-workflow/scripts/git_guard.py",
-    ".agents/skills/review-loop/scripts/host_bridge.py",
-    ".agents/skills/review-loop/scripts/review_loop/decoders.py",
-    ".agents/skills/socratic-qa/scripts/ask_guard.py",
-    "tools/ci/decoders.py",
-  }
-)
 ROOT_BUILD_FILES = frozenset(
   {
     "Cargo.toml",
@@ -209,7 +200,7 @@ def path_stratum_rank(
 def _load_allowed_suppression_paths(repo_root: Path) -> frozenset[str]:
   if (repo_root / "repo_lint.toml").is_file():
     return load_py_lint_config(repo_root).allowed_suppression_paths
-  return ALLOWED_BOUNDARY_DECODER_PATHS
+  return frozenset()
 
 
 def _scan_python_entries(

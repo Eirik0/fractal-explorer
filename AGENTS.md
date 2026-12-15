@@ -89,7 +89,7 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   weakened assertions, and `S1` ceiling or TOML waiver (`repo_lint_waivers.toml`) relaxations
   (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes,
   single-line `typescript/no-unsafe-type-assertion -- <reason>` in `worker_transport.ts`, and
-  `# pyright: ignore[reportAny]` in the 5 Python boundary decoders). Halt and align via
+  `# pyright: ignore[reportAny]` in the 4 Python boundary decoders). Halt and align via
   [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) on spec conflicts.
 
 ## 5. Workflow, Branching, & Review Gate

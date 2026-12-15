@@ -182,7 +182,7 @@ current turn.
 
 - Implementation lives under `.agents/skills/review-loop/scripts/host_bridge.py` (`uv run --locked`
   Python `3.15+` subprocess bridge for `run_workflow`) and
-  `.agents/skills/review-loop/scripts/review_loop/` (`decoders.py`, `git_diff.py`,
+  `.agents/skills/review-loop/scripts/review_loop/` (`decoders.py`, `schema.py`, `git_diff.py`,
   `static_checks.py`, `digest_scanners.py`, `digest.py`, `rubric.py`, `round2_focus.py`,
   `deduplicate.py`, `arbiter/{__init__,macro,arbitrate}.py`, `workflow.py`, importing the shared
   single-axis validator from `.agents/skills/socratic-qa/scripts/single_axis.py`) with co-located

@@ -5,31 +5,29 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
+from review_loop import schema
 from review_loop.git_diff import DEFAULT_REPO_ROOT
 from review_loop.rubric import LensSpec
 
 
-FINDING_SCHEMA: dict[str, object] = {
-  "type": "object",
-  "properties": {
-    "findings": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "disposition": {"type": "string", "enum": ["auto_fix", "needs_decision"]},
-          "severity": {"type": "string", "enum": ["high", "medium", "low"]},
-          "file": {"type": "string"},
-          "line_start": {"type": "integer", "minimum": 1},
-          "line_end": {"type": "integer", "minimum": 1},
-          "symbol": {"type": "string"},
-          "title": {"type": "string"},
-          "reachability": {"type": "string"},
-          "why": {"type": "string"},
-          "recommendation": {"type": "string"},
-          "alternatives": {"type": "array", "items": {"type": "string"}},
+FINDING_SCHEMA: dict[str, object] = schema.object_schema(
+  {
+    "findings": schema.array_field(
+      schema.object_schema(
+        {
+          "disposition": schema.enum_field(("auto_fix", "needs_decision")),
+          "severity": schema.SEVERITY_FIELD,
+          "file": schema.STR_FIELD,
+          "line_start": schema.POS_INT_FIELD,
+          "line_end": schema.POS_INT_FIELD,
+          "symbol": schema.STR_FIELD,
+          "title": schema.STR_FIELD,
+          "reachability": schema.STR_FIELD,
+          "why": schema.STR_FIELD,
+          "recommendation": schema.STR_FIELD,
+          "alternatives": schema.STR_LIST_FIELD,
         },
-        "required": [
+        (
           "disposition",
           "severity",
           "file",
@@ -40,12 +38,12 @@ FINDING_SCHEMA: dict[str, object] = {
           "reachability",
           "why",
           "recommendation",
-        ],
-      },
-    },
+        ),
+      )
+    ),
   },
-  "required": ["findings"],
-}
+  ("findings",),
+)
 
 SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 MAX_CLOSE_SPAN_GAP = 3

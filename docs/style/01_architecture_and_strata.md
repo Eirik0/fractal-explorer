@@ -60,7 +60,7 @@ flowchart LR
     `# ruff: noqa`, `# type: ignore`, `# pyright: ignore`, and `# pyright:` mode/rule directives),
     exempting only TypeScript test fakes (`*_test.ts`, `*test_support.ts`) and
     `allowed_suppression_paths` in `repo_lint.toml` and `project.toml`
-    (`src/worker/worker_transport.ts` plus the 5 declarative Python JSON/TOML boundary decoders).
+    (`src/worker/worker_transport.ts` plus the 4 declarative Python JSON/TOML boundary decoders).
 - **PR Threshold Protection (`repo_lint check-thresholds`):** Pull-request CI compares linter,
   formatter, `repo_lint.toml`, and `project.toml` ceilings against the base branch
   (`fetch_depth = 0`) and rejects any PR touching `S1` files that relaxes numeric complexity,

@@ -24,17 +24,17 @@ deterministically.
   silent `undefined`/no-op returns masking internal invariants where `assert!` belongs, new naked
   lint/type suppressions (`#[allow]`, `oxlint-disable`, `@ts-ignore`, production `as unknown as T`,
   `# noqa`, `# type: ignore`, `# pyright: ignore`—exempting minimal test-fake casts in `*.test.ts` /
-  `*_test.ts` and `test.utils.ts`, plus `# pyright: ignore[reportAny]` inside the 5 declarative
-  Python JSON/TOML boundary decoders `tools/ci/decoders.py`, `review_loop/decoders.py`,
-  `host_bridge.py`, `git_guard.py`, and `ask_guard.py`) or silent test-assertion weakening,
-  redundant struct fields or genuine Separation-of-Concerns entanglement (mixing pure domain math
-  into DOM/HTTP/OS glue or trapping authoritative state in write-only closures), `Result<T, String>`
-  in `S1` APIs, over-exposed `pub`/`public`/`export` visibility (never widening Rust items to
-  `pub`/`pub(crate)` solely for `#[cfg(test)]` child modules, while preserving TypeScript `export`
-  on live pure helpers directly tested by `*.test.ts` / `*_test.ts`), new intra-crate/module
-  dependency cycles, comment bloat (operational narration, `# Panics` on obvious `assert!`, ASCII
-  banners, commented-out code blocks, naked `TODO`s), missing bulleted `// SAFETY:` precondition
-  proofs, and missing `const fn`, `#[expect(..., reason = "...")]`, or alphabetical `#[derive]`.
+  `*_test.ts` and `test.utils.ts`, plus `# pyright: ignore[reportAny]` inside the 4 declarative
+  Python JSON/TOML boundary decoders `tools/ci/decoders.py`, `host_bridge.py`, `git_guard.py`, and
+  `ask_guard.py`) or silent test-assertion weakening, redundant struct fields or genuine
+  Separation-of-Concerns entanglement (mixing pure domain math into DOM/HTTP/OS glue or trapping
+  authoritative state in write-only closures), `Result<T, String>` in `S1` APIs, over-exposed
+  `pub`/`public`/`export` visibility (never widening Rust items to `pub`/`pub(crate)` solely for
+  `#[cfg(test)]` child modules, while preserving TypeScript `export` on live pure helpers directly
+  tested by `*.test.ts` / `*_test.ts`), new intra-crate/module dependency cycles, comment bloat
+  (operational narration, `# Panics` on obvious `assert!`, ASCII banners, commented-out code blocks,
+  naked `TODO`s), missing bulleted `// SAFETY:` precondition proofs, and missing `const fn`,
+  `#[expect(..., reason = "...")]`, or alphabetical `#[derive]`.
 - **`needs_decision`:** User-visible UX behavior changes, wire-protocol or DTO contract changes,
   **over-engineered `S1` runtime abstractions or custom glue duplicating native single-language
   compiler/linter/platform features**, or architectural trade-offs where neither option is strictly

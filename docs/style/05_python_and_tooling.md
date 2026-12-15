@@ -17,10 +17,10 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
   - Run one root `uv run --locked basedpyright` configured with `"pythonPlatform": "All"`,
     `typeCheckingMode = "strict"`, and `reportAny = "error"` across 100% of production and
     `*_test.py` files.
-  - Confine `# pyright: ignore[reportAny]` strictly to the 5 declarative JSON/TOML boundary decoder
-    files (`tools/ci/decoders.py`, `review_loop/decoders.py`, `host_bridge.py`, `git_guard.py`,
-    `ask_guard.py`), narrowing untrusted `json.loads` / `tomllib.loads` payloads immediately into
-    frozen `@dataclass(frozen=True)` structures.
+  - Confine `# pyright: ignore[reportAny]` strictly to the 4 declarative JSON/TOML boundary decoder
+    files (`tools/ci/decoders.py`, `host_bridge.py`, `git_guard.py`, `ask_guard.py`), narrowing
+    untrusted `json.loads` / `tomllib.loads` payloads immediately into frozen
+    `@dataclass(frozen=True)` structures.
   - Subclass `argparse.Namespace` with explicit typed attributes for CLI arguments, type Win32
     console `ctypes` bindings via `typing.Protocol` callables (zero `ctypes.POINTER`), and use
     `Protocol` fakes + `pytest.MonkeyPatch` in tests instead of `unittest.mock.MagicMock`.

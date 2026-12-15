@@ -2,11 +2,11 @@
 
 import dataclasses
 import graphlib
-import json
-import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
+
+from tools.ci import decoders as ci_decoders
 
 
 DEFAULT_READING_ORDER_PREFIXES: tuple[tuple[str, int], ...] = (
@@ -99,19 +99,18 @@ def load_project_review_config(repo_root: Path) -> ProjectReviewConfig:
 
 
 def load_toml_object(raw: str) -> dict[str, object]:
-  """Decode TOML text into a top-level string-keyed object without leaking Any."""
-  return cast("dict[str, object]", tomllib.loads(raw))  # pyright: ignore[reportAny]
+  """Decode TOML text via the single Stratum S0 boundary decoder."""
+  return ci_decoders.load_toml_object(raw)
 
 
 def load_json_value(raw: str) -> object:
-  """Decode JSON text into a top-level object without leaking Any."""
-  return cast("object", json.loads(raw))  # pyright: ignore[reportAny]
+  """Decode JSON text via the single Stratum S0 boundary decoder."""
+  return ci_decoders.load_json_value(raw)
 
 
 def raw_decode_json_value(raw: str, index: int = 0) -> tuple[object, int]:
-  """Decode one JSON value starting at index without leaking Any."""
-  value, end_idx = json.JSONDecoder().raw_decode(raw, index)  # pyright: ignore[reportAny]
-  return cast("object", value), end_idx
+  """Decode one JSON value starting at index via the single Stratum S0 boundary decoder."""
+  return ci_decoders.raw_decode_json_value(raw, index)
 
 
 def _derive_reading_order(
