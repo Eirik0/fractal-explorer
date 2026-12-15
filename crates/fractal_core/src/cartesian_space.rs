@@ -67,7 +67,8 @@ impl CartesianSpace {
   /// Creates a new `CartesianSpace`, expanding `bounds` to match the aspect ratio of `image_size`.
   #[must_use]
   pub fn new(image_size: Size<u32>, bounds: Rect<f64>) -> Self {
-    assert!(image_size.width > 0 && image_size.height > 0, "image dimensions must be non-zero");
+    assert!(image_size.width > 0, "image dimensions must be non-zero (width == 0)");
+    assert!(image_size.height > 0, "image dimensions must be non-zero (height == 0)");
     Self::from_bounds(image_size, bounds)
   }
 
@@ -79,7 +80,8 @@ impl CartesianSpace {
   /// Updates the target image dimensions while preserving the Cartesian viewport center, area, and
   /// square pixels.
   pub fn set_image_size(&mut self, image_size: Size<u32>) {
-    assert!(image_size.width > 0 && image_size.height > 0, "image dimensions must be non-zero");
+    assert!(image_size.width > 0, "image dimensions must be non-zero (width == 0)");
+    assert!(image_size.height > 0, "image dimensions must be non-zero (height == 0)");
     if self.image_size == image_size {
       return;
     }
@@ -170,13 +172,10 @@ impl CartesianSpace {
   }
 
   fn from_bounds(image_size: Size<u32>, bounds: Rect<f64>) -> Self {
-    assert!(
-      bounds.size.width.is_finite()
-        && bounds.size.height.is_finite()
-        && bounds.size.width > 0.0
-        && bounds.size.height > 0.0,
-      "cartesian bounds dimensions must be finite and positive"
-    );
+    assert!(bounds.size.width.is_finite(), "cartesian bounds width must be finite");
+    assert!(bounds.size.height.is_finite(), "cartesian bounds height must be finite");
+    assert!(bounds.size.width > 0.0, "cartesian bounds width must be positive");
+    assert!(bounds.size.height > 0.0, "cartesian bounds height must be positive");
     let center = Point::new(
       bounds.origin.x + bounds.size.width * 0.5,
       bounds.origin.y + bounds.size.height * 0.5,

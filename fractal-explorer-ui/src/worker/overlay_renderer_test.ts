@@ -231,16 +231,28 @@ void describe("OverlayRenderer", () => {
     assert.equal(renderer.render(50, 80, 45), true);
 
     context.fills.length = 0;
-    renderer.setIndicators(true, false, true);
+    renderer.setIndicators({
+      renderIndicator: true,
+      splitIndicator: false,
+      completionIndicator: true,
+    });
     assert.equal(renderer.render(55, 80, 45), true);
     assert.equal(context.fills.length, 1);
 
     context.clearCalls.length = 0;
-    renderer.setIndicators(false, false, false);
+    renderer.setIndicators({
+      renderIndicator: false,
+      splitIndicator: false,
+      completionIndicator: false,
+    });
     assert.equal(renderer.render(60, 80, 45), false);
     assert.equal(context.clearCalls.length, 1);
 
-    renderer.setIndicators(true, true, true);
+    renderer.setIndicators({
+      renderIndicator: true,
+      splitIndicator: true,
+      completionIndicator: true,
+    });
     assert.equal(renderer.render(65, 80, 45), true);
 
     context.clearCalls.length = 0;

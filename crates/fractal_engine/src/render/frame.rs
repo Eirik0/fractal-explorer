@@ -168,15 +168,12 @@ pub(super) const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Opti
   let outer_bottom = outer.origin.y + outer.size.height;
   let inner_right = inner.origin.x + inner.size.width;
   let inner_bottom = inner.origin.y + inner.size.height;
-  assert!(
-    inner.size.width > 0
-      && inner.size.height > 0
-      && inner.origin.x >= outer.origin.x
-      && inner.origin.y >= outer.origin.y
-      && inner_right <= outer_right
-      && inner_bottom <= outer_bottom,
-    "cropped sub-rect must be non-empty and within original bounds"
-  );
+  assert!(inner.size.width > 0, "cropped sub-rect width must be non-zero");
+  assert!(inner.size.height > 0, "cropped sub-rect height must be non-zero");
+  assert!(inner.origin.x >= outer.origin.x, "cropped sub-rect left edge must lie within outer");
+  assert!(inner.origin.y >= outer.origin.y, "cropped sub-rect top edge must lie within outer");
+  assert!(inner_right <= outer_right, "cropped sub-rect right edge must lie within outer");
+  assert!(inner_bottom <= outer_bottom, "cropped sub-rect bottom edge must lie within outer");
 
   let top = if inner.origin.y > outer.origin.y {
     Some(Rect::new(outer.origin, Size::new(outer.size.width, inner.origin.y - outer.origin.y)))

@@ -438,15 +438,9 @@ def _collect_commit_seams(bundle: DiffBundle, repo_root: Path) -> tuple[CommitSe
   added = 0
   deleted = 0
 
-  def _flush() -> None:
-    if not cur_label:
-      return
-    mixed = renamed >= MIN_BULK_RENAMES and (added + deleted) > MAX_PURE_MOVE_EDITED_LINES
-    rows.append(CommitSeamRow(cur_label, renamed, modified, added, deleted, mixed))
-
   for line in raw.splitlines():
     if line.startswith("COMMIT:"):
-      _flush()
+      _append_commit_seam_row(rows, cur_label, (renamed, modified, added, deleted))
       cur_label = line.removeprefix("COMMIT:").strip()
       renamed = modified = added = deleted = 0
       continue
@@ -458,8 +452,20 @@ def _collect_commit_seams(bundle: DiffBundle, repo_root: Path) -> tuple[CommitSe
         renamed += 1
       else:
         modified += 1
-  _flush()
+  _append_commit_seam_row(rows, cur_label, (renamed, modified, added, deleted))
   return tuple(rows)
+
+
+def _append_commit_seam_row(
+  rows: list[CommitSeamRow],
+  label: str,
+  counts: tuple[int, int, int, int],
+) -> None:
+  if not label:
+    return
+  renamed, modified, added, deleted = counts
+  mixed = renamed >= MIN_BULK_RENAMES and (added + deleted) > MAX_PURE_MOVE_EDITED_LINES
+  rows.append(CommitSeamRow(label, renamed, modified, added, deleted, mixed))
 
 
 def _extract_snapshot_strings(raw_val: object, *, strip_empty: bool = False) -> tuple[str, ...]:

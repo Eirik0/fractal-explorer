@@ -51,11 +51,7 @@ class FractalClient {
       }
       case WORKER_INDICATOR_SETTINGS: {
         assert(this.#state, "INDICATOR_SETTINGS called before initialization");
-        this.#state.overlay.setIndicators(
-          message.renderIndicator,
-          message.splitIndicator,
-          message.completionIndicator,
-        );
+        this.#state.overlay.setIndicators(message);
         this.#scheduleFrame();
         break;
       }

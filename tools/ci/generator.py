@@ -224,19 +224,24 @@ def _ordered_transitive_ancestors(
 ) -> list[JobSpec]:
   ordered: list[JobSpec] = []
   seen: set[str] = set()
-
-  def visit(dep_id: str) -> None:
-    if dep_id in seen:
-      return
-    dep_job = jobs_by_id[dep_id]
-    for parent_id in dep_job.needs:
-      visit(parent_id)
-    seen.add(dep_id)
-    ordered.append(dep_job)
-
   for direct_id in job.needs:
-    visit(direct_id)
+    _visit_transitive_ancestor(direct_id, jobs_by_id, seen, ordered)
   return ordered
+
+
+def _visit_transitive_ancestor(
+  dep_id: str,
+  jobs_by_id: dict[str, JobSpec],
+  seen: set[str],
+  ordered: list[JobSpec],
+) -> None:
+  if dep_id in seen:
+    return
+  dep_job = jobs_by_id[dep_id]
+  for parent_id in dep_job.needs:
+    _visit_transitive_ancestor(parent_id, jobs_by_id, seen, ordered)
+  seen.add(dep_id)
+  ordered.append(dep_job)
 
 
 def _resolve_leg_dep_yaml_id(dep_job: JobSpec, consumer_leg: ExpandedJobLeg) -> str:

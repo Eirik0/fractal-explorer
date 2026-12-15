@@ -20,6 +20,12 @@ const COMPLETION_BORDER_STYLE = "rgb(255 255 255)";
 const COMPLETION_BORDER_WIDTH_PX = 1;
 const COMPLETION_BORDER_MAX_ALPHA = 0.65;
 
+export interface OverlayIndicators {
+  readonly renderIndicator: boolean;
+  readonly splitIndicator: boolean;
+  readonly completionIndicator: boolean;
+}
+
 interface SplitPassStyle {
   readonly style: string;
   readonly widthPx: number;
@@ -64,14 +70,10 @@ export class OverlayRenderer {
     this.#pixelRatio = pixelRatio;
   }
 
-  public setIndicators(
-    renderIndicator: boolean,
-    splitIndicator: boolean,
-    completionIndicator: boolean,
-  ): void {
-    this.#renderIndicator = renderIndicator;
-    this.#splitIndicator = splitIndicator;
-    this.#completionIndicator = completionIndicator;
+  public setIndicators(indicators: OverlayIndicators): void {
+    this.#renderIndicator = indicators.renderIndicator;
+    this.#splitIndicator = indicators.splitIndicator;
+    this.#completionIndicator = indicators.completionIndicator;
   }
 
   public resize(width: number, height: number, pixelRatio: number): boolean {

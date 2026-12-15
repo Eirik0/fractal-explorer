@@ -1,10 +1,12 @@
 """Stratum S0 Python 3.15 AST Public-First, Call-DAG Stepdown, and executable-body verifier."""
 
 import ast
+import dataclasses
 from collections.abc import Mapping, Sequence
 
 
 MIN_DAG_ITEMS = 2
+AMBIGUOUS_BOOL_PARAM_MIN = 2
 CLASS_TIER_INIT = 0
 CLASS_TIER_CLASSMETHOD = 1
 CLASS_TIER_PUBLIC = 2
@@ -15,6 +17,18 @@ CLASS_METHOD_TIERS = (
   CLASS_TIER_PUBLIC,
   CLASS_TIER_PRIVATE,
 )
+
+
+@dataclasses.dataclass
+class _TarjanState:
+  edges: Mapping[str, set[str]]
+  indices: dict[str, int]
+  lowlink: dict[str, int]
+  stack: list[str]
+  on_stack: set[str]
+  component_of: dict[str, int]
+  index_counter: int = 0
+  comp_counter: int = 0
 
 
 def check_module_outline(tree: ast.Module) -> tuple[tuple[int, str, str], ...]:
@@ -95,6 +109,47 @@ def check_class_outline(cls_node: ast.ClassDef) -> tuple[tuple[int, str, str], .
     _check_function_tier_stepdown(methods, tiers=CLASS_METHOD_TIERS, is_method=True)
   )
   return tuple(violations)
+
+
+def check_signature_and_body_guards(tree: ast.Module) -> tuple[tuple[int, str, str], ...]:
+  """Verify public positional bool-parameter caps and flat named-def bodies across a module."""
+  violations: list[tuple[int, str, str]] = []
+  for stmt in tree.body:
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and not stmt.name.startswith("_"):
+      bool_count = _count_positional_bool_params(stmt, is_method=False)
+      if bool_count >= AMBIGUOUS_BOOL_PARAM_MIN:
+        violations.append(
+          (
+            stmt.lineno,
+            "no-ambiguous-bool-params",
+            (
+              f"Public function '{stmt.name}' has {bool_count} positional `bool` parameters; "
+              "use keyword-only `*` flags or an enum/dataclass."
+            ),
+          )
+        )
+    elif isinstance(stmt, ast.ClassDef) and not stmt.name.startswith("_"):
+      for item in stmt.body:
+        if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+          continue
+        is_dunder = item.name.startswith("__") and item.name.endswith("__")
+        if item.name.startswith("_") and not is_dunder:
+          continue
+        bool_count = _count_positional_bool_params(item, is_method=True)
+        if bool_count >= AMBIGUOUS_BOOL_PARAM_MIN:
+          violations.append(
+            (
+              item.lineno,
+              "no-ambiguous-bool-params",
+              (
+                f"Public method '{stmt.name}.{item.name}' has {bool_count} positional `bool` "
+                "parameters; use keyword-only `*` flags or an enum/dataclass."
+              ),
+            )
+          )
+
+  _walk_module_for_fn_bodies(tree, violations)
+  return tuple(sorted(violations, key=lambda row: (row[0], row[1], row[2])))
 
 
 def has_executable_python_ast(source: str) -> bool:
@@ -421,42 +476,101 @@ def _walk_same_tier_refs(
 
 
 def _tarjan_scc(nodes: set[str], edges: Mapping[str, set[str]]) -> dict[str, int]:
-  index_counter = 0
-  indices: dict[str, int] = {}
-  lowlink: dict[str, int] = {}
-  stack: list[str] = []
-  on_stack: set[str] = set()
-  component_of: dict[str, int] = {}
-  comp_counter = 0
-
-  def strongconnect(node: str) -> None:
-    nonlocal index_counter, comp_counter
-    indices[node] = index_counter
-    lowlink[node] = index_counter
-    index_counter += 1
-    stack.append(node)
-    on_stack.add(node)
-
-    for successor in sorted(edges.get(node, set())):
-      if successor not in indices:
-        strongconnect(successor)
-        lowlink[node] = min(lowlink[node], lowlink[successor])
-      elif successor in on_stack:
-        lowlink[node] = min(lowlink[node], indices[successor])
-
-    if lowlink[node] == indices[node]:
-      while True:
-        member = stack.pop()
-        on_stack.remove(member)
-        component_of[member] = comp_counter
-        if member == node:
-          break
-      comp_counter += 1
-
+  state = _TarjanState(
+    edges=edges,
+    indices={},
+    lowlink={},
+    stack=[],
+    on_stack=set(),
+    component_of={},
+  )
   for node in sorted(nodes):
-    if node not in indices:
-      strongconnect(node)
-  return component_of
+    if node not in state.indices:
+      _tarjan_strongconnect(node, state)
+  return state.component_of
+
+
+def _tarjan_strongconnect(node: str, state: _TarjanState) -> None:
+  state.indices[node] = state.index_counter
+  state.lowlink[node] = state.index_counter
+  state.index_counter += 1
+  state.stack.append(node)
+  state.on_stack.add(node)
+
+  for successor in sorted(state.edges.get(node, set())):
+    if successor not in state.indices:
+      _tarjan_strongconnect(successor, state)
+      state.lowlink[node] = min(state.lowlink[node], state.lowlink[successor])
+    elif successor in state.on_stack:
+      state.lowlink[node] = min(state.lowlink[node], state.indices[successor])
+
+  if state.lowlink[node] == state.indices[node]:
+    while True:
+      member = state.stack.pop()
+      state.on_stack.remove(member)
+      state.component_of[member] = state.comp_counter
+      if member == node:
+        break
+    state.comp_counter += 1
+
+
+def _count_positional_bool_params(
+  fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+  *,
+  is_method: bool,
+) -> int:
+  positional = [*fn_node.args.posonlyargs, *fn_node.args.args]
+  defaults_offset = len(positional) - len(fn_node.args.defaults)
+  count = 0
+  for idx, arg in enumerate(positional):
+    if is_method and idx == 0 and arg.arg in {"self", "cls"} and arg.annotation is None:
+      continue
+    default_expr = fn_node.args.defaults[idx - defaults_offset] if idx >= defaults_offset else None
+    if _is_bool_annotation(arg.annotation) or (
+      isinstance(default_expr, ast.Constant) and isinstance(default_expr.value, bool)
+    ):
+      count += 1
+  return count
+
+
+def _is_bool_annotation(ann: ast.expr | None) -> bool:
+  if isinstance(ann, ast.Name):
+    return ann.id == "bool"
+  return isinstance(ann, ast.Constant) and ann.value == "bool"
+
+
+def _walk_module_for_fn_bodies(
+  node: ast.AST,
+  violations: list[tuple[int, str, str]],
+) -> None:
+  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+    for stmt in node.body:
+      _walk_fn_body_for_nested_defs(stmt, violations)
+    return
+  for child in ast.iter_child_nodes(node):
+    _walk_module_for_fn_bodies(child, violations)
+
+
+def _walk_fn_body_for_nested_defs(
+  node: ast.AST,
+  violations: list[tuple[int, str, str]],
+) -> None:
+  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+    violations.append(
+      (
+        node.lineno,
+        "no-nested-named-fns",
+        (
+          f"Nested named `def {node.name}` inside a function or method body is forbidden; "
+          "lift to a module/class `_helper` or use a lambda."
+        ),
+      )
+    )
+    for stmt in node.body:
+      _walk_fn_body_for_nested_defs(stmt, violations)
+    return
+  for child in ast.iter_child_nodes(node):
+    _walk_fn_body_for_nested_defs(child, violations)
 
 
 def _is_protocol_class_def(cls_node: ast.ClassDef) -> bool:

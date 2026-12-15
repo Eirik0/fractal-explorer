@@ -15,6 +15,7 @@ from tools.py_repo_lint.hygiene import check_comments_and_suppressions
 from tools.py_repo_lint.outline import (
   check_class_outline,
   check_module_outline,
+  check_signature_and_body_guards,
   has_executable_python_ast,
 )
 
@@ -243,6 +244,7 @@ def analyze_python_file(
     diagnostics.extend(_check_s0_stratum_imports(norm_path, tree, forbidden_s2_roots))
   if not _is_test_like_path(norm_path):
     diagnostics.extend(_to_diagnostics(norm_path, check_module_outline(tree)))
+    diagnostics.extend(_to_diagnostics(norm_path, check_signature_and_body_guards(tree)))
     for node in tree.body:
       if isinstance(node, ast.ClassDef):
         diagnostics.extend(_to_diagnostics(norm_path, check_class_outline(node)))

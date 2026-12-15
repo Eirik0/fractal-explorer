@@ -5,6 +5,7 @@ import ast
 from tools.py_repo_lint.outline import (
   check_class_outline,
   check_module_outline,
+  check_signature_and_body_guards,
   has_executable_python_ast,
 )
 
@@ -112,4 +113,39 @@ def test_class_outline_enforces_py_constructor_first_and_classmethod_stepdown() 
     "py-constructor-first",
     "py-constructor-first",
     "py-call-stepdown",
+  ]
+
+
+def test_signature_and_body_guards_enforce_keyword_only_bools_and_flat_named_defs() -> None:
+  valid = ast.parse(
+    "def configure(name: str, *, fast: bool = False, strict: bool = True) -> bool:\n"
+    "  return _combine(fast, strict) and bool(name)\n\n"
+    "class Runner:\n"
+    "  def execute(self, force: bool, *, dry_run: bool = False) -> bool:\n"
+    "    return self._apply(force, dry_run)\n\n"
+    "  def _apply(self, a: bool, b: bool) -> bool:\n"
+    "    return a or b\n\n"
+    "def _combine(a: bool, b: bool) -> bool:\n"
+    "  predicate = lambda x: bool(x)\n"
+    "  return predicate(a and b)\n"
+  )
+  assert check_signature_and_body_guards(valid) == ()
+
+  invalid = ast.parse(
+    "def run_flags(fast: bool, strict: bool) -> int:\n"
+    "  def nested() -> int:\n"
+    "    return 1\n"
+    "  return nested() + int(fast) + int(strict)\n\n"
+    "class Service:\n"
+    "  def toggle(self, render: bool, split: bool = False) -> None:\n"
+    "    def inner() -> None:\n"
+    "      return None\n"
+    "    inner()\n"
+  )
+  rules = [rule for _, rule, _ in check_signature_and_body_guards(invalid)]
+  assert rules == [
+    "no-ambiguous-bool-params",
+    "no-nested-named-fns",
+    "no-ambiguous-bool-params",
+    "no-nested-named-fns",
   ]

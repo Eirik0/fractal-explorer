@@ -37,7 +37,8 @@ pub(super) struct PackedCellGrid {
 
 impl PackedCellGrid {
   pub(super) fn new(size: Size<u32>) -> Self {
-    assert!(size.width > 0 && size.height > 0, "grid dimensions must be non-zero");
+    assert!(size.width > 0, "grid width must be non-zero");
+    assert!(size.height > 0, "grid height must be non-zero");
     let area = size.area();
     assert!(u32::try_from(area).is_ok(), "grid area must fit in u32 cell indices");
     let len = usize::try_from(area).expect("grid area fits in usize");
@@ -144,9 +145,12 @@ impl PackedCellGrid {
   pub(super) fn slice(&self, sub_rect: Rect<u32>) -> Self {
     let Rect { origin: Point { x: ox, y: oy }, size } = sub_rect;
     assert!(
-      ox.saturating_add(size.width) <= self.size.width
-        && oy.saturating_add(size.height) <= self.size.height,
-      "sub-grid rect must lie within parent grid bounds"
+      ox.saturating_add(size.width) <= self.size.width,
+      "sub-grid rect x range must lie within parent grid bounds"
+    );
+    assert!(
+      oy.saturating_add(size.height) <= self.size.height,
+      "sub-grid rect y range must lie within parent grid bounds"
     );
     let mut sliced = Self::new(size);
     let mut dst_idx = 0_usize;

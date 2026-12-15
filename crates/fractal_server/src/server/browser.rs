@@ -80,9 +80,12 @@ fn reap_spawned_child(child: std::process::Child) {
 
 fn current_platform_commands(url: &str) -> Vec<BrowserCommand> {
   assert!(
-    url.starts_with("http://127.0.0.1:")
-      && !url.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace()),
-    "browser launch URL must be a validated loopback HTTP URL"
+    url.starts_with("http://127.0.0.1:"),
+    "browser launch URL must target loopback http://127.0.0.1"
+  );
+  assert!(
+    !url.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace()),
+    "browser launch URL must not contain ASCII control characters or whitespace"
   );
   #[cfg(target_os = "windows")]
   {
