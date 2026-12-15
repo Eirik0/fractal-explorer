@@ -1,0 +1,383 @@
+//! Unified `S0` AST surface, import, constant, governance, S1 radar, and Markdown digest extractor.
+
+mod constants;
+mod roadmap;
+mod surface;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use repo_lint_core::config::{
+  DEFAULT_CONFIG_NAME,
+  RepoLintConfig,
+  has_ext,
+  parse_config,
+  strip_jsonc_comments,
+};
+use repo_lint_core::diagnostics::{LintError, normalize_rel_path};
+use repo_lint_core::vfs::RepoVfs;
+use serde::{Deserialize, Serialize};
+
+use self::constants::{ExtractedConstant, extract_rust_constants, extract_ts_constants};
+use self::roadmap::extract_active_roadmap_sections;
+use self::surface::{analyze_rust_surface, analyze_ts_surface};
+use crate::metrics::{
+  S1_PROD_RADAR_LINE_THRESHOLD,
+  collect_s1_large_prod_modules,
+  is_s1_radar_candidate,
+};
+use crate::repo_io::{
+  discover_repo_files,
+  load_config,
+  read_git_blobs_at_rev,
+  read_utf8,
+  run_git_stdout,
+  validate_git_ref,
+};
+
+const MINIMAL_DIGEST_POLICY_TOML: &str = "\
+[general]
+agents_md_hard_max_bytes = 22000
+agents_md_path = \"AGENTS.md\"
+agents_md_soft_max_bytes = 15000
+baseline_path = \"repo_lint_waivers.toml\"
+max_directory_stems = 12
+max_doc_fence_columns = 100
+";
+
+#[derive(Debug, Default, Deserialize)]
+struct DigestRequest {
+  #[serde(default)]
+  file_pairs: Vec<FilePairInput>,
+  #[serde(default)]
+  constant_files: Vec<ConstantFileInput>,
+  #[serde(default)]
+  roadmap_files: Vec<RoadmapFileInput>,
+  #[serde(default)]
+  target_rev: String,
+  #[serde(default)]
+  workspace_crates: BTreeSet<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FilePairInput {
+  path: String,
+  role: String,
+  #[serde(default)]
+  base_text: String,
+  #[serde(default)]
+  target_text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ConstantFileInput {
+  path: String,
+  text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RoadmapFileInput {
+  heading_level: u8,
+  heading_prefix: String,
+  text: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct DigestResponse {
+  signature_deltas: Vec<String>,
+  added_signatures: Vec<String>,
+  added_imports: Vec<String>,
+  governance_delta: BTreeMap<String, i64>,
+  constants: Vec<ExtractedConstant>,
+  roadmap_horizon: String,
+  s1_large_prod_modules: Vec<String>,
+}
+
+pub(crate) fn run_digest_json(
+  repo_root: &Path,
+  request_json: &str,
+  repo_workspace_crates: &BTreeSet<String>,
+) -> Result<String, LintError> {
+  let mut req: DigestRequest = serde_json::from_str(request_json).map_err(|err| {
+    LintError::Parse { path: "digest-request.json".to_owned(), message: err.to_string() }
+  })?;
+  req.workspace_crates = req
+    .workspace_crates
+    .into_iter()
+    .map(|name| name.replace('-', "_"))
+    .chain(repo_workspace_crates.iter().map(|name| name.replace('-', "_")))
+    .collect();
+  let mut resp = evaluate_digest(&req);
+  resp.s1_large_prod_modules = collect_digest_s1_radar(repo_root, &req);
+  serde_json::to_string(&resp).map_err(|err| LintError::Parse {
+    path: "digest-response.json".to_owned(),
+    message: err.to_string(),
+  })
+}
+
+fn evaluate_digest(req: &DigestRequest) -> DigestResponse {
+  let mut acc = DigestAccumulator::default();
+
+  for pair in &req.file_pairs {
+    let norm = normalize_rel_path(&pair.path);
+    process_file_pair(&norm, pair, &req.workspace_crates, &mut acc);
+  }
+
+  acc.gov_totals.retain(|_, delta| *delta != 0);
+  let mut constants = Vec::new();
+  for cf in &req.constant_files {
+    let norm = normalize_rel_path(&cf.path);
+    if has_ext(&norm, "rs") {
+      constants.extend(extract_rust_constants(&norm, &cf.text));
+    } else if has_ext(&norm, "ts") {
+      constants.extend(extract_ts_constants(&norm, &cf.text));
+    }
+  }
+
+  let mut roadmap_blocks = Vec::new();
+  for rf in &req.roadmap_files {
+    roadmap_blocks.extend(extract_active_roadmap_sections(
+      &rf.text,
+      rf.heading_level,
+      &rf.heading_prefix,
+    ));
+  }
+
+  DigestResponse {
+    signature_deltas: acc.sig_deltas,
+    added_signatures: acc.added_sigs,
+    added_imports: acc.added_imports,
+    governance_delta: acc.gov_totals,
+    constants,
+    roadmap_horizon: roadmap_blocks.join("\n\n"),
+    s1_large_prod_modules: Vec::new(),
+  }
+}
+
+fn collect_digest_s1_radar(repo_root: &Path, req: &DigestRequest) -> Vec<String> {
+  let Some(cfg) = load_digest_repo_config(repo_root) else {
+    return Vec::new();
+  };
+  let mut line_counts: BTreeMap<String, usize> = BTreeMap::new();
+  if req.target_rev.is_empty() {
+    if let Ok(files) = discover_repo_files(repo_root) {
+      let radar_files: Vec<String> =
+        files.into_iter().filter(|rel| is_s1_radar_candidate(&cfg, rel)).collect();
+      if let Ok(vfs) = RepoVfs::from_disk_paths(repo_root, &radar_files, Vec::new())
+        && let Ok(on_disk) = collect_s1_large_prod_modules(&vfs, &cfg)
+      {
+        for (lines, rel) in on_disk {
+          line_counts.insert(rel, lines);
+        }
+      }
+    }
+    for pair in &req.file_pairs {
+      let norm = normalize_rel_path(&pair.path);
+      if is_s1_radar_candidate(&cfg, &norm) {
+        let lines = pair.target_text.lines().count();
+        if lines > S1_PROD_RADAR_LINE_THRESHOLD {
+          line_counts.insert(norm, lines);
+        } else {
+          line_counts.remove(&norm);
+        }
+      }
+    }
+  } else if let Some(rev_counts) = collect_s1_radar_at_git_rev(repo_root, &cfg, &req.target_rev) {
+    line_counts = rev_counts;
+  }
+  let mut rows: Vec<(usize, String)> =
+    line_counts.into_iter().map(|(rel, lines)| (lines, rel)).collect();
+  rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+  rows.into_iter().map(|(lines, rel)| format!("{rel} ({lines} lines)")).collect()
+}
+
+fn collect_s1_radar_at_git_rev(
+  repo_root: &Path,
+  cfg: &RepoLintConfig,
+  target_rev: &str,
+) -> Option<BTreeMap<String, usize>> {
+  validate_git_ref(target_rev).ok()?;
+  let raw_tree =
+    run_git_stdout(repo_root, &["ls-tree", "-r", "-z", "--name-only", target_rev]).ok()?;
+  let candidates: Vec<String> = raw_tree
+    .split('\0')
+    .filter(|entry| !entry.is_empty())
+    .map(normalize_rel_path)
+    .filter(|rel| is_s1_radar_candidate(cfg, rel))
+    .collect();
+  let blobs = read_git_blobs_at_rev(repo_root, target_rev, &candidates).ok()?;
+  let mut counts = BTreeMap::new();
+  for (rel, text) in blobs {
+    let lines = text.lines().count();
+    if lines > S1_PROD_RADAR_LINE_THRESHOLD {
+      counts.insert(rel, lines);
+    }
+  }
+  Some(counts)
+}
+
+fn load_digest_repo_config(repo_root: &Path) -> Option<RepoLintConfig> {
+  if repo_root.join(DEFAULT_CONFIG_NAME).is_file() {
+    return load_config(repo_root).ok();
+  }
+  let project_path = repo_root.join("project.toml");
+  if project_path.is_file()
+    && let Ok(project_raw) = read_utf8(&project_path)
+  {
+    return parse_config(MINIMAL_DIGEST_POLICY_TOML, Some(("project.toml", &project_raw))).ok();
+  }
+  None
+}
+
+#[derive(Default)]
+struct DigestAccumulator {
+  sig_deltas: Vec<String>,
+  added_sigs: Vec<String>,
+  added_imports: Vec<String>,
+  gov_totals: BTreeMap<String, i64>,
+}
+
+fn process_file_pair(
+  norm: &str,
+  pair: &FilePairInput,
+  workspace_crates: &BTreeSet<String>,
+  acc: &mut DigestAccumulator,
+) {
+  let include_sigs = pair.role == "prod";
+  let include_imps = matches!(pair.role.as_str(), "prod" | "test");
+  let include_gov = matches!(pair.role.as_str(), "prod" | "config") && !has_ext(norm, "md");
+
+  if has_ext(norm, "rs") {
+    let base = analyze_rust_surface(&pair.base_text, include_sigs, workspace_crates);
+    let target = analyze_rust_surface(&pair.target_text, include_sigs, workspace_crates);
+    record_set_deltas(
+      (norm, &pair.role, include_imps),
+      (&base.sigs, &target.sigs),
+      (&base.imports, &target.imports),
+      acc,
+    );
+    if include_gov {
+      merge_gov_delta(&mut acc.gov_totals, &base.gov, &target.gov);
+    }
+  } else if has_ext(norm, "ts") {
+    let base = analyze_ts_surface(norm, &pair.base_text, include_sigs);
+    let target = analyze_ts_surface(norm, &pair.target_text, include_sigs);
+    record_set_deltas(
+      (norm, &pair.role, include_imps),
+      (&base.sigs, &target.sigs),
+      (&base.imports, &target.imports),
+      acc,
+    );
+    if include_gov {
+      merge_gov_delta(&mut acc.gov_totals, &base.gov, &target.gov);
+    }
+  } else if include_gov {
+    update_config_governance(norm, &pair.base_text, &pair.target_text, &mut acc.gov_totals);
+  }
+}
+
+fn record_set_deltas(
+  meta: (&str, &str, bool),
+  sigs: (&BTreeSet<String>, &BTreeSet<String>),
+  imps: (&BTreeSet<String>, &BTreeSet<String>),
+  acc: &mut DigestAccumulator,
+) {
+  let (norm, role, include_imps) = meta;
+  for removed in sigs.0.difference(sigs.1) {
+    acc.sig_deltas.push(format!("- {norm} :: {removed}"));
+  }
+  for added in sigs.1.difference(sigs.0) {
+    acc.sig_deltas.push(format!("+ {norm} :: {added}"));
+    acc.added_sigs.push(format!("{norm} :: {added}"));
+  }
+  if include_imps {
+    for imp in imps.1.difference(imps.0) {
+      acc.added_imports.push(format!("[{role}] {norm} -> {imp}"));
+    }
+  }
+}
+
+fn merge_gov_delta(
+  totals: &mut BTreeMap<String, i64>,
+  base: &BTreeMap<String, i64>,
+  target: &BTreeMap<String, i64>,
+) {
+  let keys: BTreeSet<&String> = base.keys().chain(target.keys()).collect();
+  for key in keys {
+    let delta = target.get(key).copied().unwrap_or(0) - base.get(key).copied().unwrap_or(0);
+    if delta != 0 {
+      *totals.entry(key.clone()).or_insert(0) += delta;
+    }
+  }
+}
+
+fn update_config_governance(
+  norm: &str,
+  base_text: &str,
+  target_text: &str,
+  gov_totals: &mut BTreeMap<String, i64>,
+) {
+  if norm == ".oxlintrc.json" {
+    let delta =
+      count_oxlint_estree_overrides(target_text) - count_oxlint_estree_overrides(base_text);
+    if delta != 0 {
+      *gov_totals.entry("oxlint_overrides".to_owned()).or_insert(0) += delta;
+    }
+  } else if norm.ends_with("mutants.toml") {
+    let delta = count_mutants_exclusions(target_text) - count_mutants_exclusions(base_text);
+    if delta != 0 {
+      *gov_totals.entry("mutants_exclusions".to_owned()).or_insert(0) += delta;
+    }
+  } else if norm == ".cspell.json" || norm.starts_with("tools/dictionaries/") {
+    let delta = count_nonempty_lines(target_text) - count_nonempty_lines(base_text);
+    if delta != 0 {
+      *gov_totals.entry("dictionary_entries".to_owned()).or_insert(0) += delta;
+    }
+  }
+}
+
+fn count_oxlint_estree_overrides(raw: &str) -> i64 {
+  if raw.trim().is_empty() {
+    return 0;
+  }
+  let Ok(val) = serde_json::from_str::<serde_json::Value>(&strip_jsonc_comments(raw)) else {
+    return 0;
+  };
+  count_json_key(&val, "allowEstreeVisitors")
+}
+
+fn count_json_key(val: &serde_json::Value, target_key: &str) -> i64 {
+  match val {
+    serde_json::Value::Object(map) => {
+      let here = i64::from(map.contains_key(target_key));
+      here + map.values().map(|v| count_json_key(v, target_key)).sum::<i64>()
+    }
+    serde_json::Value::Array(arr) => arr.iter().map(|v| count_json_key(v, target_key)).sum(),
+    _ => 0,
+  }
+}
+
+fn count_mutants_exclusions(raw: &str) -> i64 {
+  if raw.trim().is_empty() {
+    return 0;
+  }
+  let Ok(val) = toml::from_str::<toml::Value>(raw) else {
+    return 0;
+  };
+  let Some(table) = val.as_table() else {
+    return 0;
+  };
+  table
+    .iter()
+    .filter(|(k, _)| k.starts_with("exclude_"))
+    .map(|(_, v)| v.as_array().map_or(1, |arr| i64::try_from(arr.len()).unwrap_or(0)))
+    .sum()
+}
+
+fn count_nonempty_lines(raw: &str) -> i64 {
+  i64::try_from(raw.lines().filter(|ln| !ln.trim().is_empty()).count()).unwrap_or(0)
+}
+
+#[cfg(test)]
+#[path = "digest_test.rs"]
+mod tests;

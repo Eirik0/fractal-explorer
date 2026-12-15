@@ -58,16 +58,16 @@ check: check-ci check-spelling check-format check-s0 check-types check-lint chec
 [env("CLIPPY_CONF_DIR", ".")]
 [private]
 check-s0-fast:
-  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
-  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
+  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
   cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
 
 # Compile, lint, doc-check, self-test, and execute Stratum S0 repository verifier
 [env("CLIPPY_CONF_DIR", ".")]
 check-s0:
-  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
-  cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
-  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
+  cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
   cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
 
 # Reject threshold or baseline relaxations on changes touching Stratum S1
@@ -241,7 +241,7 @@ check-lint-rust:
 [env("CLIPPY_CONF_DIR", ".")]
 fix-lint-rust:
   cargo clippy --locked --fix --workspace --all-targets --features fractal_engine/deep-tests --allow-dirty --allow-staged
-  cargo clippy --locked --fix --manifest-path tools/repo_lint/Cargo.toml --all-targets --allow-dirty --allow-staged
+  cargo clippy --locked --fix --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets --allow-dirty --allow-staged
 
 # Lint TOML files with tombi
 check-lint-toml:

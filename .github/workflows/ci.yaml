@@ -225,9 +225,9 @@ jobs:
           tool: cargo-nextest@0.9.152
       - name: 🏛️ Verify Stratum S0 (repo_lint)
         run: |
-          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
-          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
-          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
           cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
       - name: ⬆️ Upload prebuilt repo_lint binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -268,9 +268,9 @@ jobs:
           tool: cargo-nextest@0.9.152
       - name: 🏛️ Verify Stratum S0 (repo_lint)
         run: |
-          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
-          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
-          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
           cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
       - name: ⬆️ Upload prebuilt repo_lint binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -311,9 +311,9 @@ jobs:
           tool: cargo-nextest@0.9.152
       - name: 🏛️ Verify Stratum S0 (repo_lint)
         run: |
-          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
-          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
-          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
           cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
       - name: ⬆️ Upload prebuilt repo_lint binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

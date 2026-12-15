@@ -219,3 +219,52 @@ def test_resolve_repo_lint_binary_warm_reuse_and_auto_build(
   )
   with pytest.raises(RuntimeError, match="digest parse failure"):
     git_diff.run_repo_lint_digest("{}", repo_root=tmp_path)
+
+
+def test_resolve_repo_lint_binary_tracks_workspace_core_and_ignores_lsp(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  monkeypatch.delenv("REPO_LINT_BIN", raising=False)
+  monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
+  lint_dir = tmp_path / "tools" / "repo_lint"
+  bin_src = lint_dir / "crates" / "repo_lint" / "src" / "main.rs"
+  core_src = lint_dir / "crates" / "repo_lint_core" / "src" / "lib.rs"
+  lsp_src = lint_dir / "crates" / "repo_lint_lsp" / "src" / "lib.rs"
+  for path in (bin_src, core_src, lsp_src):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("pub fn ok() {}\n", encoding="utf-8")
+  (lint_dir / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+  (lint_dir / "crates" / "repo_lint" / "Cargo.toml").write_text(
+    '[package]\nname = "repo_lint"\n', encoding="utf-8"
+  )
+  core_manifest = lint_dir / "crates" / "repo_lint_core" / "Cargo.toml"
+  core_manifest.write_text('[package]\nname = "repo_lint_core"\n', encoding="utf-8")
+
+  exe_name = "repo_lint.exe" if os.name == "nt" else "repo_lint"
+  compiled = lint_dir / "target" / "debug" / exe_name
+  cargo_calls: list[list[str]] = []
+
+  def fake_build(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    cargo_calls.append(cmd)
+    compiled.parent.mkdir(parents=True, exist_ok=True)
+    compiled.write_bytes(b"built")
+    newest = max(p.stat().st_mtime_ns for p in (bin_src, core_src, core_manifest)) + 1_000_000
+    os.utime(compiled, ns=(newest, newest))
+    return subprocess.CompletedProcess(cmd, 0, "", "")
+
+  monkeypatch.setattr(git_diff, "resolve_executable", lambda name: f"/usr/bin/{name}")
+  monkeypatch.setattr(git_diff.subprocess, "run", fake_build)
+
+  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert len(cargo_calls) == 1
+  assert cargo_calls[0][-2:] == ["--bin", "repo_lint"]
+
+  future_ns = compiled.stat().st_mtime_ns + 10_000_000
+  os.utime(lsp_src, ns=(future_ns, future_ns))
+  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert len(cargo_calls) == 1
+
+  os.utime(core_src, ns=(future_ns + 10_000_000, future_ns + 10_000_000))
+  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert len(cargo_calls) == 2

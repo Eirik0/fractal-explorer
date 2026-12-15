@@ -94,14 +94,25 @@ paths = ["tools/py_repo_lint/**"]
 stratum = "s0"
 
 [[targets]]
-cargo_manifest = "tools/repo_lint/Cargo.toml"
-cargo_package = "repo_lint"
+cargo_manifest = "tools/repo_lint/crates/repo_lint_core/Cargo.toml"
+cargo_package = "repo_lint_core"
 deps = []
-id = "repo-lint"
+id = "repo-lint-core"
 paths = [
   "repo_lint.toml",
-  "tools/repo_lint/**",
+  "tools/repo_lint/Cargo.lock",
+  "tools/repo_lint/Cargo.toml",
+  "tools/repo_lint/crates/repo_lint_core/**",
+  "tools/repo_lint/deny.toml",
 ]
+stratum = "s0"
+
+[[targets]]
+cargo_manifest = "tools/repo_lint/crates/repo_lint/Cargo.toml"
+cargo_package = "repo_lint"
+deps = ["repo-lint-core"]
+id = "repo-lint"
+paths = ["tools/repo_lint/crates/repo_lint/**"]
 stratum = "s0"
 
 [[targets]]

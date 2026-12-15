@@ -97,12 +97,21 @@ def resolve_repo_lint_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
     target_root = effective_root / target_root
   compiled = target_root / "debug" / exe_name
 
-  rs_sources = (
+  crates_dir = lint_dir / "crates"
+  if (crates_dir / "repo_lint").is_dir():
+    source_roots = [
+      d for d in (crates_dir / "repo_lint", crates_dir / "repo_lint_core") if d.is_dir()
+    ]
+  else:
+    source_roots = [d for d in (crates_dir, lint_dir / "src") if d.is_dir()]
+  rs_sources = [
     p
-    for p in (lint_dir / "src").rglob("*.rs")
+    for root in source_roots
+    for p in root.rglob("*.rs")
     if not is_test_path(p.relative_to(lint_dir).as_posix())
-  )
-  sources = [lint_dir / "Cargo.toml", lint_dir / "Cargo.lock", *rs_sources]
+  ]
+  crate_manifests = [p for root in source_roots for p in root.rglob("Cargo.toml")]
+  sources = [lint_dir / "Cargo.toml", lint_dir / "Cargo.lock", *crate_manifests, *rs_sources]
   newest_src = max((p.stat().st_mtime for p in sources if p.is_file()), default=0.0)
   if compiled.is_file() and compiled.stat().st_mtime >= newest_src:
     return compiled
@@ -115,6 +124,8 @@ def resolve_repo_lint_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
       "--locked",
       "--manifest-path",
       str(lint_dir / "Cargo.toml"),
+      "--bin",
+      "repo_lint",
     ],
     cwd=effective_root,
     check=False,

@@ -1,11 +1,17 @@
-[package]
-name = "repo_lint"
+[workspace]
+resolver = "3"
+members = [
+  "crates/repo_lint",
+  "crates/repo_lint_core",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
-[dependencies]
+[workspace.dependencies]
 object = {
   version = "=0.41.0",
   default-features = false,
@@ -20,6 +26,7 @@ oxc_syntax = "=0.161.0"
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 quote = { version = "1.0.47", default-features = false }
+repo_lint_core = { path = "crates/repo_lint_core" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 syn = {
@@ -30,7 +37,7 @@ syn = {
 toml = "1.2.3"
 wasmparser = { version = "0.264.0", default-features = false, features = ["std"] }
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 cargo = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
@@ -68,7 +75,7 @@ unimplemented = "warn"
 unnecessary_safety_comment = "warn"
 unwrap_used = "warn"
 
-[lints.rust]
+[workspace.lints.rust]
 rust_2018_idioms = { level = "warn", priority = -1 }
 
 let_underscore_drop = "warn"
