@@ -143,6 +143,11 @@ unidirectional UI state, and two-tier verification.
     `check-tests-linters` CI job while keeping native `oxlint`/`tsgolint`, `knip`, `tombi`, and
     `cspell`—and replace `.agents/skills/custom-linter-rules` with `s0-verifiers-and-lsp` (updating
     `linters-agentic-meta` and `ci-build-tooling` specialist routing).
+  - Unify `repo_lint_core` into a strictly acyclic 4-layer architecture (`rules/` shared `comments`,
+    `ordering`, `stepdown`, `proofs`, `proof_symbols`, and `rust_cfg` engines below single-parse
+    `lang/{css,html,markdown,python,rust,ts}` analyzers), halving Rust/TS AST parses across
+    `check_vfs_raw` and `check_file` and giving Rust, TypeScript, and Python symmetric
+    production-only outline boundaries with exact `ByteSpan` highlights.
 - [ ] **`Phase 2b-3` — Deterministic `repo_lint fix`, `repo_lint lsp`, & Zero-Dependency VS Code
       `.vsix` Extension:**
   - Wire deterministic `repo_lint fix` into `just fix` and LSP `textDocument/codeAction` Quick Fixes

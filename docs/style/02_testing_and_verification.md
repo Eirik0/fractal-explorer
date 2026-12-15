@@ -15,8 +15,8 @@ isolated, and executed across Rust, TypeScript, and Python.
   - Standard source files across Rust, TypeScript, and Python use `snake_case` stems (carving out
     tool entrypoints such as `__init__.py`, `__main__.py`, `*.config.ts`, `*.d.ts`, `*.golden.json`,
     and `.wgsl` shaders). Drop folder-redundant suffixes (`settings/color.ts`,
-    `ts/identifier_case.rs`), reserving suffixes for capability boundaries (`*_api.ts`, `*_dom.ts`,
-    `*_test.*`, `*test_support.*`) and ungrouped role modules (`mouse_controller.ts`,
+    `lang/ts/identifier_case.rs`), reserving suffixes for capability boundaries (`*_api.ts`,
+    `*_dom.ts`, `*_test.*`, `*test_support.*`) and ungrouped role modules (`mouse_controller.ts`,
     `overlay_renderer.ts`).
   - Every production `.rs`, `.ts`, or `.py` file declaring at least one executable function, method,
     or kernel-generating macro (excluding trait signatures, pure re-export facades, and `0`-function

@@ -33,25 +33,34 @@ for Python AST outline checks:
    highlight the offending token rather than defaulting to column `0`. Any deterministic fix
    attached via `Diagnostic::edits` must pass `apply_text_edits` (valid UTF-8 boundaries, strictly
    non-overlapping).
-3. **Zero-dependency & single-parse analyzers:**
-   - **CSS (`hygiene/css*`):** Pure-Rust CSS tokenizer and recursive block parser enforcing
+3. **Single-parse per-language architecture (`rules/` + `lang/`):**
+   - **Shared rule engines (`rules/`):** Language-agnostic primitives with zero downward dependency
+     on `lang/` or `topology/`: `comments` (comment scanning, banners/`TODO`, `is_test_like_path`),
+     `ordering` (`ByteSpan`-aware monotonic visibility/constructor band checker), `stepdown`
+     (`Ord`-tiered Tarjan Call-DAG Stepdown), `proofs`/`proof_symbols` (`proof-ref:` &
+     `**Symbols:**` parity), and `rust_cfg` (`#[cfg(test)]` predicates).
+   - **Uniform language analyzers (`lang/`):** `lang.rs` dispatches each file once to its language
+     analyzer (`css`, `html`, `markdown`, `python`, `rust`, `ts`), parsing `.rs`, `.ts`, `.css`, and
+     `.html` at most once per `check_vfs_raw` or `check_file` call. Adding a rule to any language
+     follows one pattern: create `lang/<lang>/<rule>.rs` + `<rule>_test.rs` and invoke it from
+     `lang/<lang>.rs`.
+   - **CSS (`lang/css*`):** Pure-Rust CSS tokenizer and recursive block parser enforcing
      `css-syntax-error`, `css-no-important`, `css-duplicate-property`, `css-duplicate-selector`
      (container-scoped), `css-unknown-property`, `css-property-order` (canonical Recess order),
      `css-value-hygiene` (modern `rgb()`/`hsl()`, lowercase/short hex, unitless `0` lengths), and
      local + cross-file `css-var-parity` (`var(--*)`).
-   - **Strict HTML (`hygiene/html*`):** Pure-Rust HTML5 tokenizer and element-tree parser enforcing
+   - **Strict HTML (`lang/html*`):** Pure-Rust HTML5 tokenizer and element-tree parser enforcing
      `html-doctype` (exact lowercase `<!doctype html>` + `<html lang>`/`<head>`/`<title>`/`<body>`),
      `html-tag-balance`, `html-duplicate-attr`, `html-attr-quotes`, `html-attr-sorted` (12-item
      priority prefix followed by deterministic ASCII `<` order), `html-duplicate-id`,
      `html-kebab-case`, `html-no-inline-script`, `html-no-inline-style`, `html-require-main`,
      `html-a11y` (explicit `<button type>` + labeled `<input>`/`<select>`/`<textarea>`),
      `html-require-sri`, and `html-tab-target-parity` (`data-tab-target="#id"`).
-   - **TypeScript AST (`hygiene/ts.rs` + `hygiene/ts/*`):** Reuses a single `oxc_parser::Parser`
-     pass per `.ts` file for `ts-class-encapsulation`, `ts-declaration-spacing`,
-     `ts-identifier-case` (`allow_object_property_keys` on `*.config.*`),
-     `ts-no-inline-style-attribute`, `ts-no-side-effect-assert`, `ts-pure-api-contract`
-     (`"contract"` on `*_api.ts`, `"consumer"` elsewhere), and `ts-safe-url-sink`, alongside
-     suppression, tuple-return, bool-param, and nested-fn gates.
+   - **Rust & TypeScript (`lang/rust*`, `lang/ts*`):** Single `syn::parse_file` per `.rs` file
+     (`outline`, `spacing`, `attrs`, `docs`, `hygiene`) and single `oxc_parser::Parser` per `.ts`
+     file (`outline`, `declaration_spacing`, `hygiene`, `class_encapsulation`, `identifier_case`,
+     `dom_and_url`, `no_side_effect_assert`, `pure_api_contract`), sharing `rules::ordering` and
+     `rules::stepdown` with symmetric production-only outline scopes.
 4. **Portability & directory-stem hygiene:** Keep `tools/repo_lint/**` and `repo_lint.toml` `100%`
    project-agnostic (`project-portability`), keep directories under `<= 12` logical stems (grouping
    analyzers into cohesive submodule folders rather than flat root files), keep every hand-authored

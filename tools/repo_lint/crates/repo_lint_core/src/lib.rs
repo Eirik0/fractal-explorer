@@ -5,8 +5,8 @@
 
 pub mod config;
 pub mod diagnostics;
-pub mod hygiene;
-pub mod outline;
+pub mod lang;
+pub mod rules;
 pub mod topology;
 pub mod vfs;
 
@@ -41,13 +41,12 @@ pub fn check_vfs(vfs: &RepoVfs) -> Result<Vec<Diagnostic>, LintError> {
 pub fn check_vfs_raw(vfs: &RepoVfs, cfg: &RepoLintConfig) -> Result<Vec<Diagnostic>, LintError> {
   let mut raw_diags = Vec::new();
   raw_diags.extend(topology::check_topology(vfs, cfg)?);
-  raw_diags.extend(outline::check_outline(vfs, cfg)?);
-  raw_diags.extend(hygiene::check_hygiene(vfs, cfg)?);
+  raw_diags.extend(lang::check_languages(vfs, cfg)?);
   Ok(raw_diags)
 }
 
-/// Execute file-scoped `S0` checks (`topology`, `outline`, and `hygiene`) for a single normalized
-/// `rel_path` inside `vfs` without re-scanning unrelated repository files.
+/// Execute file-scoped `S0` checks (`topology` and `lang`) for a single normalized `rel_path`
+/// inside `vfs` without re-scanning unrelated repository files.
 ///
 /// # Errors
 ///
@@ -62,8 +61,7 @@ pub fn check_file(
     return Ok(Vec::new());
   }
   let mut diags = topology::check_topology_file(vfs, cfg, &norm)?;
-  diags.extend(outline::check_outline_file(vfs, cfg, &norm)?);
-  diags.extend(hygiene::check_hygiene_file(vfs, cfg, &norm)?);
+  diags.extend(lang::check_language_file(vfs, cfg, &norm)?);
   diags.retain(|diag| diag.file == norm);
   diags.sort();
   diags.dedup();

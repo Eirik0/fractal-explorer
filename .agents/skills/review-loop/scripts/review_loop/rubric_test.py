@@ -42,7 +42,7 @@ TRACKED_SAMPLE = [
   "web-ui/src/worker/client.worker.ts",
   "tools/ci/generator.py",
   "tools/launcher/dev.py",
-  "tools/repo_lint/crates/repo_lint_core/src/hygiene/css.rs",
+  "tools/repo_lint/crates/repo_lint_core/src/lang/css.rs",
 ]
 
 
@@ -173,7 +173,7 @@ def test_dynamic_routing_activates_only_matching_domain_specialists(tmp_path: Pa
     "linters-agentic-meta",
   ]
   assert select_active_lens_ids(
-    ["tools/repo_lint/crates/repo_lint_core/src/hygiene/css.rs", "project.toml", "repo_lint.toml"],
+    ["tools/repo_lint/crates/repo_lint_core/src/lang/css.rs", "project.toml", "repo_lint.toml"],
     repo_root=tmp_path,
   ) == [
     "simplification-architecture",

@@ -40,6 +40,12 @@ roadmap only when ready to schedule implementation.
 
 ## Agentic Workflow & Tooling Ideas
 
+- **Unify Python AST checks (`tools/py_repo_lint/`) into `repo_lint_core::lang::python`:**
+  - After `Phase 2b-3` (`repo_lint lsp`) lands, evaluate replacing `tools/py_repo_lint/`'s
+    standard-library `ast` pass with a native Rust Python parser inside
+    `repo_lint_core::lang::python` (sharing `rules::ordering` and `rules::stepdown` with `lang/rust`
+    and `lang/ts`) if unified single-binary LSP squiggles for `.py` files outweigh the cost of
+    adding a Python parser crate to `tools/repo_lint/Cargo.toml`.
 - **Standalone drop-in polyglot monorepo framework extraction:**
   - Once `SG-2c` (two-phase `S2 <-> S3` Socratic alignment), `SG-2d` (repo-agnostic `S0` Declarative
     Target-DAG, Stage-0 `S0` barrier, and zero-project-literal portability), and `SG-3` are

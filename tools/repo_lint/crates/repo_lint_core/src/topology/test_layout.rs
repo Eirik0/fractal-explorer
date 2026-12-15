@@ -19,7 +19,7 @@ use crate::config::{
   strip_jsonc_comments,
 };
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
-use crate::hygiene::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
+use crate::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 use crate::vfs::RepoVfs;
 
 pub(super) fn check_colocated_tests_and_it_roots(
