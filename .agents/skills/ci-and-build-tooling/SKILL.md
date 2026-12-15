@@ -20,8 +20,9 @@ cross-OS CI stay strictly synchronized and drop-in portable.
     `[topology.s1_crate_allowed_deps]`), the single-authority `[[targets]]` Target-DAG (`id`,
     `stratum`, `paths`, optional `exclude_paths`, `deps`, `artifact_deps`, `standalone_tests`,
     `cargo_manifest`, `cargo_package`, enforcing `100%` tracked-file ownership, stratum
-    classification, and Cargo/Python dependency sync), `[[contracts]]`, `[launcher]`, `[release]`,
-    `[review]`, and `[project].banned_project_identifiers`.
+    classification, and Cargo/Python dependency sync), `[[contracts]]`, `[launcher]`, `[release]`
+    (primary `trigger_targets`/`trigger_paths` gating binary releases plus `[[release.subprojects]]`
+    `PATCH == 0` tag-only CI counters), `[review]`, and `[project].banned_project_identifiers`.
   - `repo_lint.toml` owns `100%`-portable framework lint policy (`[general]` including `<= 800`-line
     / `<= 46,080`-byte `file-budget`, `[framework_topology]`, alphabetically sorted `[[thresholds]]`
     via `config-sorted`) with zero project-specific identifiers (`repo_lint` enforces

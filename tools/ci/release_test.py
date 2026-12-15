@@ -10,7 +10,7 @@ from typing import cast
 
 import pytest
 
-from tools.ci import config, decoders, release
+from tools.ci import config, decoders, release, release_scope
 
 
 SHA1_HEX_LENGTH = 40
@@ -103,6 +103,23 @@ def test_manifest_versions_and_release_workflow_invariants() -> None:
     pkg = cast("dict[str, object]", crate_data["package"])
     assert pkg.get("version") == {"workspace": True}
 
+  primary_scope, subprojects, _ = release_scope.load_project_release_config(config.REPO_ROOT)
+  assert primary_scope.is_scoped()
+  for sub in subprojects:
+    sub_major, sub_minor = release_scope.read_manifest_base_version(
+      config.REPO_ROOT, sub.manifest_path
+    )
+    assert sub_major >= 0
+    assert sub_minor >= 0
+    sub_manifest = config.REPO_ROOT / sub.manifest_path
+    if sub_manifest.name == "Cargo.toml":
+      sub_doc = decoders.load_toml_object(sub_manifest.read_text(encoding="utf-8"))
+      if isinstance(sub_doc.get("workspace"), dict):
+        for member_manifest in sorted((sub_manifest.parent / "crates").glob("*/Cargo.toml")):
+          member_doc = decoders.load_toml_object(member_manifest.read_text(encoding="utf-8"))
+          member_pkg = cast("dict[str, object]", member_doc["package"])
+          assert member_pkg.get("version") == {"workspace": True}
+
   repo_url, version_env, host_crate, npm_manifests = _read_live_host_metadata()
   for npm_manifest in npm_manifests:
     npm_data = decoders.load_json_object(npm_manifest.read_text(encoding="utf-8"))
@@ -122,7 +139,10 @@ def test_manifest_versions_and_release_workflow_invariants() -> None:
   assert "if: github.ref == 'refs/heads/main'" in workflow_text
   assert workflow_text.count("fetch-depth: 0") == 2
   assert workflow_text.count("fetch-tags: true") == 2
-  assert workflow_text.count("timeout-minutes:") == 3
+  assert workflow_text.count("timeout-minutes:") == 4
+  assert "has_subproject_tags:" in workflow_text
+  assert "subproject_tags:" in workflow_text
+  assert "tag-subprojects:" in workflow_text
   assert f"{version_env}:" in workflow_text
   assert f"cargo test --locked -p {host_crate} --features embed-assets" in workflow_text
   assert f"cargo build --locked -p {host_crate} --release --features embed-assets" in workflow_text
@@ -313,9 +333,13 @@ def test_release_cli_exit_codes(
   def fake_plan(_root: Path = tmp_path) -> release.ReleasePlan:
     return plan
 
+  def fake_subprojects(_root: Path = tmp_path) -> tuple[release.SubprojectTagPlan, ...]:
+    return ()
+
   monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
   monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(sum_file))
   monkeypatch.setattr(release, "compute_release_plan", fake_plan)
+  monkeypatch.setattr(release, "compute_subproject_tag_plans", fake_subprojects)
   assert release.run_cli(["plan"], out_stream=io.StringIO()) == 0
   output_text = out_file.read_text(encoding="utf-8")
   assert "should_release=true\n" in output_text
@@ -455,3 +479,158 @@ def test_render_release_notes_formats_prs_commits_and_changelog(
   initial = release.render_release_notes(tag="v0.1.5", previous_tag=None, repo_root=tmp_path)
   assert "- Initial commit\n" in initial
   assert "**Full Changelog**: https://github.com/ExampleOrg/demo-app/commits/v0.1.5\n" in initial
+
+
+def _seed_scoped_release_repo(repo: Path) -> None:
+  _init_repo(repo)
+  _write_release_manifest(repo, "0.2.0")
+  (repo / "Cargo.lock").write_text("# lock\n", encoding="utf-8")
+  (repo / "LICENSE").write_text("MIT\n", encoding="utf-8")
+  (repo / "tools" / "repo_lint").mkdir(parents=True)
+  (repo / "tools" / "repo_lint" / "Cargo.toml").write_text(
+    '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.1.0"\n',
+    encoding="utf-8",
+  )
+  (repo / "tools" / "vscode-ext").mkdir(parents=True)
+  (repo / "tools" / "vscode-ext" / "package.json").write_text(
+    '{"name": "vscode-ext", "version": "0.1.0"}\n',
+    encoding="utf-8",
+  )
+  (repo / "crates" / "core").mkdir(parents=True)
+  (repo / "crates" / "core" / "lib.rs").write_text("pub fn v() {}\n", encoding="utf-8")
+  (repo / "crates" / "server").mkdir(parents=True)
+  (repo / "crates" / "server" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+  (repo / "web-ui").mkdir(parents=True)
+  (repo / "web-ui" / "app.ts").write_text("export const x = 1;\n", encoding="utf-8")
+  (repo / "web-ui" / "smoke_test.ts").write_text("export const s = 1;\n", encoding="utf-8")
+  (repo / "docs").mkdir(parents=True)
+  (repo / "docs" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+  (repo / "project.toml").write_text(
+    "[[targets]]\n"
+    "deps = []\n"
+    'id = "core"\n'
+    'paths = ["crates/core/**"]\n'
+    'stratum = "s1"\n\n'
+    "[[targets]]\n"
+    "deps = []\n"
+    'exclude_paths = ["web-ui/smoke_test.ts"]\n'
+    'id = "ui"\n'
+    'paths = ["web-ui/**"]\n'
+    'stratum = "s1"\n\n'
+    "[[targets]]\n"
+    'artifact_deps = ["ui"]\n'
+    'deps = ["core"]\n'
+    'id = "server"\n'
+    'paths = ["crates/server/**"]\n'
+    'stratum = "s1"\n\n'
+    "[release]\n"
+    'archive_prefix = "demo_app"\n'
+    'binary_name = "demo_app"\n'
+    'trigger_paths = ["Cargo.lock", "Cargo.toml", "LICENSE"]\n'
+    'trigger_targets = ["server"]\n\n'
+    "[[release.subprojects]]\n"
+    'id = "repo-lint"\n'
+    'manifest_path = "tools/repo_lint/Cargo.toml"\n'
+    'tag_prefix = "repo-lint/v"\n'
+    'trigger_paths = ["tools/repo_lint/**"]\n\n'
+    "[[release.subprojects]]\n"
+    'id = "vscode-ext"\n'
+    'manifest_path = "tools/vscode-ext/package.json"\n'
+    'tag_prefix = "vscode-ext/v"\n'
+    'trigger_paths = ["tools/vscode-ext/**"]\n',
+    encoding="utf-8",
+  )
+  _commit_all(repo, "initial")
+  _run_test_git(repo, "tag", "v0.2.0")
+
+
+def test_scoped_release_gate_and_subproject_tag_plans(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  _seed_scoped_release_repo(tmp_path)
+
+  # Initial subproject baseline tags are planned even while primary S1 has no changes.
+  sub_initial = release.compute_subproject_tag_plans(tmp_path)
+  assert [(s.id, s.should_tag, s.tag) for s in sub_initial] == [
+    ("repo-lint", True, "repo-lint/v0.1.0"),
+    ("vscode-ext", True, "vscode-ext/v0.1.0"),
+  ]
+  _run_test_git(tmp_path, "tag", "repo-lint/v0.1.0")
+  _run_test_git(tmp_path, "tag", "vscode-ext/v0.1.0")
+
+  # Editing docs, excluded smoke test, and repo_lint skips primary release and tags only repo-lint.
+  (tmp_path / "docs" / "guide.md").write_text("# Guide v2\n", encoding="utf-8")
+  (tmp_path / "web-ui" / "smoke_test.ts").write_text("export const s = 2;\n", encoding="utf-8")
+  (tmp_path / "tools" / "repo_lint" / "lib.rs").write_text("pub fn lint() {}\n", encoding="utf-8")
+  _commit_all(tmp_path, "s0 and docs only")
+
+  skipped_primary = release.compute_release_plan(tmp_path)
+  assert skipped_primary.should_release is False
+  assert skipped_primary.tag == "v0.2.0"
+  assert skipped_primary.skip_reason is not None
+
+  subs_after_lint = release.compute_subproject_tag_plans(tmp_path)
+  assert [(s.id, s.should_tag, s.tag) for s in subs_after_lint] == [
+    ("repo-lint", True, "repo-lint/v0.1.1"),
+    ("vscode-ext", False, "vscode-ext/v0.1.0"),
+  ]
+  _run_test_git(tmp_path, "tag", "repo-lint/v0.1.1")
+
+  # Editing a transitive artifact_deps UI file triggers primary v0.2.1 without touching subprojects.
+  (tmp_path / "web-ui" / "app.ts").write_text("export const x = 2;\n", encoding="utf-8")
+  _commit_all(tmp_path, "update ui runtime")
+  ui_release = release.compute_release_plan(tmp_path)
+  assert ui_release.should_release is True
+  assert ui_release.tag == "v0.2.1"
+  subs_after_ui = release.compute_subproject_tag_plans(tmp_path)
+  assert all(not sub.should_tag for sub in subs_after_ui)
+
+  # Minor bump in subproject manifest resets patch to .0.
+  (tmp_path / "tools" / "repo_lint" / "Cargo.toml").write_text(
+    '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.2.0"\n',
+    encoding="utf-8",
+  )
+  _commit_all(tmp_path, "bump repo_lint minor floor")
+  subs_after_minor = release.compute_subproject_tag_plans(tmp_path)
+  assert subs_after_minor[0].should_tag is True
+  assert subs_after_minor[0].tag == "repo-lint/v0.2.0"
+
+  # CLI plan writes both release and subproject outputs cleanly.
+  gh_output = tmp_path / "gh_output.txt"
+  gh_summary = tmp_path / "gh_summary.md"
+  monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
+  monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(gh_summary))
+  monkeypatch.setattr(release, "REPO_ROOT", tmp_path)
+  stdout = io.StringIO()
+  assert release.run_cli(["plan"], out_stream=stdout, err_stream=io.StringIO()) == 0
+  out_text = gh_output.read_text(encoding="utf-8")
+  assert "should_release=true\n" in out_text
+  assert "has_subproject_tags=true\n" in out_text
+  assert "subproject_tags=repo-lint/v0.2.0\n" in out_text
+  assert "### Subproject Tags" in gh_summary.read_text(encoding="utf-8")
+
+
+def test_release_config_rejects_reserved_prefix_and_unknown_targets(tmp_path: Path) -> None:
+  _init_repo(tmp_path)
+  _write_release_manifest(tmp_path, "0.1.0")
+  (tmp_path / "project.toml").write_text(
+    '[release]\ntrigger_targets = ["missing-target"]\n',
+    encoding="utf-8",
+  )
+  _commit_all(tmp_path, "bad trigger target")
+  with pytest.raises(ValueError, match="unknown target"):
+    release.compute_release_plan(tmp_path)
+
+  (tmp_path / "tools").mkdir(parents=True)
+  (tmp_path / "project.toml").write_text(
+    "[release]\n"
+    "[[release.subprojects]]\n"
+    'id = "dup"\n'
+    'manifest_path = "Cargo.toml"\n'
+    'tag_prefix = "v"\n'
+    'trigger_paths = ["tools/**"]\n',
+    encoding="utf-8",
+  )
+  with pytest.raises(ValueError, match="reserved subproject tag_prefix"):
+    release.compute_subproject_tag_plans(tmp_path)
