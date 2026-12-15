@@ -127,6 +127,8 @@ class StructuralDigest:
   pass2_changed_files: tuple[str, ...] = ()
   pass2_macro_trigger: bool = False
   s1_large_prod_modules: tuple[str, ...] = ()
+  near_ceiling_directories: tuple[str, ...] = ()
+  s0_s2_large_modules: tuple[str, ...] = ()
 
 
 def build_structural_digest(
@@ -152,6 +154,8 @@ def build_structural_digest(
     governance=s0_scan.governance,
     roadmap=s0_scan.roadmap,
     s1_large_prod=s0_scan.s1_large_prod_modules,
+    near_ceiling_dirs=s0_scan.near_ceiling_directories,
+    s0_s2_large=s0_scan.s0_s2_large_modules,
   )
 
   omitted_set = {_normalize(p) for p in bundle.omitted_files}
@@ -202,6 +206,8 @@ def build_structural_digest(
     pass2_changed_files=pass2_changed,
     pass2_macro_trigger=pass2_macro,
     s1_large_prod_modules=s0_scan.s1_large_prod_modules,
+    near_ceiling_directories=s0_scan.near_ceiling_directories,
+    s0_s2_large_modules=s0_scan.s0_s2_large_modules,
   )
 
 
@@ -226,6 +232,8 @@ class _DigestParts:
   governance: dict[str, int]
   roadmap: str
   s1_large_prod: tuple[str, ...] = ()
+  near_ceiling_dirs: tuple[str, ...] = ()
+  s0_s2_large: tuple[str, ...] = ()
 
 
 def _analyze_pass2_delta(
@@ -506,6 +514,8 @@ def _build_review_map(
       "workflow_triggers": list(parts.workflows),
       "governance_delta": dict(parts.governance),
       "s1_large_prod_modules": list(parts.s1_large_prod),
+      "near_ceiling_directories": list(parts.near_ceiling_dirs),
+      "s0_s2_large_modules": list(parts.s0_s2_large),
     },
     "architectural_notes": list(architectural_notes),
   }
@@ -553,11 +563,13 @@ def _render_digest_markdown(parts: _DigestParts) -> str:
   if parts.governance:
     gov_lines = [f"- `{k}`: `{v:+d}`" for k, v in parts.governance.items()]
     sections.append("### Non-Blocking Governance & Attribute Delta\n" + "\n".join(gov_lines))
-  if parts.s1_large_prod:
-    sections.append(
-      f"### S1 Production Modules > 500 Lines ({len(parts.s1_large_prod)})\n"
-      + "\n".join(_format_capped_bullets(parts.s1_large_prod))
-    )
+  for title, items in (
+    ("S1 Production Modules > 500 Lines", parts.s1_large_prod),
+    ("Near-Ceiling Directory Stems", parts.near_ceiling_dirs),
+    ("S0/S2 Modules > 600 Lines", parts.s0_s2_large),
+  ):
+    if items:
+      sections.append(f"### {title} ({len(items)})\n" + "\n".join(_format_capped_bullets(items)))
   if parts.roadmap:
     sections.append(f"### Active & Next Roadmap Trajectory Horizon\n{parts.roadmap}")
   return "\n\n".join(sections)

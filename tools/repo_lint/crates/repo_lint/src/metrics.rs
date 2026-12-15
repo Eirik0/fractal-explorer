@@ -26,6 +26,8 @@ use syn::{Attribute, ImplItem, Item, Visibility};
 use crate::repo_io::{discover_repo_files, run_git_stdout};
 
 pub(crate) const S1_PROD_RADAR_LINE_THRESHOLD: usize = 500;
+pub(crate) const S0_S2_RADAR_LINE_THRESHOLD: usize = 600;
+const NEAR_CEILING_STEM_MARGIN: usize = 2;
 const MIN_CO_CHANGE_COMMITS: usize = 3;
 const MAX_CO_CHANGE_COMMIT_FILES: usize = 25;
 const TOP_REPORT_LIMIT: usize = 8;
@@ -47,6 +49,9 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<Stri
   let bundle_dir = cfg.project.ui_bundle_dir.as_deref();
   let bundle_lines = collect_ui_bundle_sizes(repo_root, bundle_dir);
   let large_s1 = collect_s1_large_prod_modules(&vfs, cfg)?;
+  let large_s0_s2 = collect_s0_s2_large_modules(&vfs, cfg)?;
+  let cap = cfg.general.max_directory_stems;
+  let near_threshold = near_ceiling_stem_threshold(cap);
 
   let mut lines = vec![
     "=== Repository Architectural & Bundle Telemetry ===".to_owned(),
@@ -65,11 +70,11 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<Stri
   }
 
   lines.push(format!(
-    "\n[2] Top General Directory Stem Counts (ceiling = {}):",
-    cfg.general.max_directory_stems
+    "\n[2] Top General Directory Stem Counts (ceiling = {cap}, near-ceiling >= {near_threshold}):"
   ));
   for (count, dir) in top_stems.iter().take(TOP_REPORT_LIMIT) {
-    lines.push(format!("  {count:>2} / {:<2}  {dir}", cfg.general.max_directory_stems));
+    let badge = if cap > 0 && *count >= near_threshold { "  [near-ceiling]" } else { "" };
+    lines.push(format!("  {count:>2} / {cap:<2}  {dir}{badge}"));
   }
 
   lines.push("\n[3] Production Public vs. Private Callable/Type Surface:".to_owned());
@@ -101,30 +106,96 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<Stri
     lines.push(format!("  {line}"));
   }
 
-  lines.push(format!(
-    "\n[6] S1 Production Modules > {S1_PROD_RADAR_LINE_THRESHOLD} Lines (Non-Blocking Split Radar):"
-  ));
-  if large_s1.is_empty() {
-    lines.push(format!("  (none > {S1_PROD_RADAR_LINE_THRESHOLD} lines)"));
-  } else {
-    for (line_count, rel) in &large_s1 {
-      lines.push(format!("  {line_count:>4} lines  {rel}"));
-    }
-  }
+  push_large_module_section(
+    &mut lines,
+    "[6] S1 Production Modules",
+    S1_PROD_RADAR_LINE_THRESHOLD,
+    &large_s1,
+  );
+  push_large_module_section(
+    &mut lines,
+    "[7] S0/S2 Modules",
+    S0_S2_RADAR_LINE_THRESHOLD,
+    &large_s0_s2,
+  );
   lines.push(String::new());
   Ok(lines.join("\n"))
+}
+
+#[must_use]
+pub(crate) fn collect_near_ceiling_directories(
+  files: &[String],
+  cfg: &RepoLintConfig,
+) -> Vec<(usize, String)> {
+  let cap = cfg.general.max_directory_stems;
+  if cap == 0 {
+    return Vec::new();
+  }
+  let threshold = near_ceiling_stem_threshold(cap);
+  compute_top_directory_stems(files, cfg)
+    .into_iter()
+    .filter(|(count, _)| *count >= threshold)
+    .collect()
 }
 
 pub(crate) fn collect_s1_large_prod_modules(
   vfs: &RepoVfs,
   cfg: &RepoLintConfig,
 ) -> Result<Vec<LargeModuleRow>, LintError> {
+  collect_large_modules(vfs, cfg, S1_PROD_RADAR_LINE_THRESHOLD, is_s1_radar_candidate)
+}
+
+pub(crate) fn collect_s0_s2_large_modules(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+) -> Result<Vec<LargeModuleRow>, LintError> {
+  collect_large_modules(vfs, cfg, S0_S2_RADAR_LINE_THRESHOLD, is_s0_s2_radar_candidate)
+}
+
+#[must_use]
+pub(crate) const fn near_ceiling_stem_threshold(ceiling: usize) -> usize {
+  ceiling.saturating_sub(NEAR_CEILING_STEM_MARGIN)
+}
+
+#[must_use]
+pub(crate) fn is_s1_radar_candidate(cfg: &RepoLintConfig, rel: &str) -> bool {
+  classify_stratum(&cfg.targets, rel) == Some(Stratum::S1) && is_radar_source_file(cfg, rel)
+}
+
+#[must_use]
+pub(crate) fn is_s0_s2_radar_candidate(cfg: &RepoLintConfig, rel: &str) -> bool {
+  matches!(classify_stratum(&cfg.targets, rel), Some(Stratum::S0 | Stratum::S2))
+    && is_radar_source_file(cfg, rel)
+}
+
+fn push_large_module_section(
+  lines: &mut Vec<String>,
+  heading: &str,
+  threshold: usize,
+  rows: &[LargeModuleRow],
+) {
+  lines.push(format!("\n{heading} > {threshold} Lines (Non-Blocking Split Radar):"));
+  if rows.is_empty() {
+    lines.push(format!("  (none > {threshold} lines)"));
+  } else {
+    for (line_count, rel) in rows {
+      lines.push(format!("  {line_count:>4} lines  {rel}"));
+    }
+  }
+}
+
+fn collect_large_modules(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  threshold: usize,
+  predicate: fn(&RepoLintConfig, &str) -> bool,
+) -> Result<Vec<LargeModuleRow>, LintError> {
   let mut rows = Vec::new();
   for rel in vfs.files() {
-    if is_s1_radar_candidate(cfg, rel) {
+    if predicate(cfg, rel) {
       let src = vfs.read_utf8(rel)?;
       let line_count = src.lines().count();
-      if line_count > S1_PROD_RADAR_LINE_THRESHOLD {
+      if line_count > threshold {
         rows.push((line_count, rel.to_owned()));
       }
     }
@@ -133,10 +204,8 @@ pub(crate) fn collect_s1_large_prod_modules(
   Ok(rows)
 }
 
-#[must_use]
-pub(crate) fn is_s1_radar_candidate(cfg: &RepoLintConfig, rel: &str) -> bool {
-  classify_stratum(&cfg.targets, rel) == Some(Stratum::S1)
-    && !is_test_like_path(rel)
+fn is_radar_source_file(cfg: &RepoLintConfig, rel: &str) -> bool {
+  !is_test_like_path(rel)
     && !cfg.contracts.iter().any(|c| c.output == rel)
     && ["rs", "ts", "py", "css", "html", "wgsl"].iter().any(|ext| has_ext(rel, ext))
 }

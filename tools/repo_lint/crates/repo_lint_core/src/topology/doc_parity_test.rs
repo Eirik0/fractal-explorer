@@ -17,7 +17,7 @@ check:
   cargo test
 
 check-mutants:
-  uv run --locked python -m tools.ci.mutants
+  uv run --locked python -m tools.tasks.mutants
 
 run-server-release *args:
   cargo run -- {{args}}

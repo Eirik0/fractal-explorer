@@ -96,20 +96,20 @@ max-statements = 45
 ".agents/skills/review-loop/scripts/review_loop/git_diff.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell git diff boundary)
 ]
-"tools/ci/clean.py" = [
-  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell Windows .venv re-exec boundary)
-]
 "tools/ci/git_cli.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell tools.ci git boundary)
-]
-"tools/ci/mutants.py" = [
-  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell cargo-mutants CLI boundary)
 ]
 "tools/ci/release.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell release binary --version probe)
 ]
 "tools/launcher/processes.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell dev server process boundary)
+]
+"tools/tasks/clean.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell Windows .venv re-exec boundary)
+]
+"tools/tasks/mutants.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell cargo-mutants CLI boundary)
 ]
 "**/*_test.py" = [
   "PLR2004",  # magic-value-comparison

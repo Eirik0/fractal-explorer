@@ -481,7 +481,7 @@ toolchains = ["python", "just"]
 tool_deps = ["repo-lint"]
 needs = ["check-s0", "check-types-python"]
 os_matrix = true
-targets = ["ci-tools", "dev-launcher", "governance", "py-repo-lint"]
+targets = ["ci-tools", "dev-launcher", "governance", "py-repo-lint", "repo-tasks"]
 paths = [
   ".config/nextest.toml",
   ".gitattributes",
@@ -559,7 +559,7 @@ dispatch_only = true
 fetch_depth = 0
 timeout_minutes = 30
 step_name = "🧬 Run diff-scoped Rust mutation audit (cargo-mutants)"
-run = ["uv run --locked python -m tools.ci.mutants"]
+run = ["uv run --locked python -m tools.tasks.mutants"]
 
 [[jobs]]
 id = "check-tests-ui"

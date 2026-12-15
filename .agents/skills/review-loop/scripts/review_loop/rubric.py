@@ -207,6 +207,7 @@ DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
       "tools/ci/**",
       "tools/py_repo_lint/**",
       "tools/repo_lint/**",
+      "tools/tasks/**",
       ".vscode/**",
       "justfile",
       "knip.json",

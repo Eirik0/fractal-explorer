@@ -1,4 +1,4 @@
-"""Unit tests for tools.ci.clean."""
+"""Unit tests for tools.tasks.clean."""
 
 import contextlib
 import io
@@ -9,7 +9,8 @@ import tempfile
 import venv
 from pathlib import Path
 
-from tools.ci import clean, config
+from tools.ci import config
+from tools.tasks import clean
 
 
 def test_clean_preserves_repo_lint_target_and_unlinks_symlinks_safely(tmp_path: Path) -> None:
@@ -74,7 +75,7 @@ def test_clean_all_self_deletes_active_venv_and_sweeps_stubs(tmp_path: Path) -> 
   child_env = {key: val for key, val in os.environ.items() if key != "PYTHONPATH"}
   try:
     res = subprocess.run(
-      [str(venv_py), "-m", "tools.ci.clean", "all", "--repo-root", str(repo_dir)],
+      [str(venv_py), "-m", "tools.tasks.clean", "all", "--repo-root", str(repo_dir)],
       cwd=tmp_path,
       env=child_env,
       check=False,

@@ -114,7 +114,7 @@ isolated, and executed across Rust, TypeScript, and Python.
    numerical, metamorphic, stateful-trace, and parser-totality oracles. Run locally before
    committing changes to `crates/`.
 4. **Tier 3 — Diff-Scoped Mutation Audit (`just check-mutants`):** Runs `cargo mutants --in-diff`
-   via `tools/ci/mutants.py` over the workspace Rust diff against `origin/main`
+   via `tools/tasks/mutants.py` over the workspace Rust diff against `origin/main`
    (`.cargo/mutants.toml` setting `gitignore = true`, `test_tool = "nextest"`,
    `additional_cargo_args = ["--locked"]`, and principled `Display`-only exclusions). Automatically
    triggered by agents before final handoff on branches modifying non-trivial numerical,

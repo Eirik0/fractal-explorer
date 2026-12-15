@@ -1210,7 +1210,7 @@ jobs:
           tool: cargo-mutants@27.1.0
       - name: 🧬 Run diff-scoped Rust mutation audit (cargo-mutants)
         run: |
-          uv run --locked python -m tools.ci.mutants
+          uv run --locked python -m tools.tasks.mutants
 
   check-tests-ui:
     name: 🧪 check-tests-ui / 🐧 ubuntu

@@ -22,8 +22,12 @@ use self::constants::{ExtractedConstant, extract_rust_constants, extract_ts_cons
 use self::roadmap::extract_active_roadmap_sections;
 use self::surface::{analyze_rust_surface, analyze_ts_surface};
 use crate::metrics::{
+  S0_S2_RADAR_LINE_THRESHOLD,
   S1_PROD_RADAR_LINE_THRESHOLD,
+  collect_near_ceiling_directories,
+  collect_s0_s2_large_modules,
   collect_s1_large_prod_modules,
+  is_s0_s2_radar_candidate,
   is_s1_radar_candidate,
 };
 use crate::repo_io::{
@@ -91,6 +95,15 @@ struct DigestResponse {
   constants: Vec<ExtractedConstant>,
   roadmap_horizon: String,
   s1_large_prod_modules: Vec<String>,
+  near_ceiling_directories: Vec<String>,
+  s0_s2_large_modules: Vec<String>,
+}
+
+#[derive(Default)]
+struct DigestRadars {
+  s1_large_prod_modules: Vec<String>,
+  near_ceiling_directories: Vec<String>,
+  s0_s2_large_modules: Vec<String>,
 }
 
 pub(crate) fn run_digest_json(
@@ -108,7 +121,10 @@ pub(crate) fn run_digest_json(
     .chain(repo_workspace_crates.iter().map(|name| name.replace('-', "_")))
     .collect();
   let mut resp = evaluate_digest(&req);
-  resp.s1_large_prod_modules = collect_digest_s1_radar(repo_root, &req);
+  let radars = collect_digest_radars(repo_root, &req);
+  resp.s1_large_prod_modules = radars.s1_large_prod_modules;
+  resp.near_ceiling_directories = radars.near_ceiling_directories;
+  resp.s0_s2_large_modules = radars.s0_s2_large_modules;
   serde_json::to_string(&resp).map_err(|err| LintError::Parse {
     path: "digest-response.json".to_owned(),
     message: err.to_string(),
@@ -151,69 +167,124 @@ fn evaluate_digest(req: &DigestRequest) -> DigestResponse {
     constants,
     roadmap_horizon: roadmap_blocks.join("\n\n"),
     s1_large_prod_modules: Vec::new(),
+    near_ceiling_directories: Vec::new(),
+    s0_s2_large_modules: Vec::new(),
   }
 }
 
-fn collect_digest_s1_radar(repo_root: &Path, req: &DigestRequest) -> Vec<String> {
+fn collect_digest_radars(repo_root: &Path, req: &DigestRequest) -> DigestRadars {
   let Some(cfg) = load_digest_repo_config(repo_root) else {
-    return Vec::new();
+    return DigestRadars::default();
   };
-  let mut line_counts: BTreeMap<String, usize> = BTreeMap::new();
+  let mut s1_counts: BTreeMap<String, usize> = BTreeMap::new();
+  let mut s0_s2_counts: BTreeMap<String, usize> = BTreeMap::new();
+  let mut all_files: BTreeSet<String> = BTreeSet::new();
+
   if req.target_rev.is_empty() {
     if let Ok(files) = discover_repo_files(repo_root) {
-      let radar_files: Vec<String> =
-        files.into_iter().filter(|rel| is_s1_radar_candidate(&cfg, rel)).collect();
-      if let Ok(vfs) = RepoVfs::from_disk_paths(repo_root, &radar_files, Vec::new())
-        && let Ok(on_disk) = collect_s1_large_prod_modules(&vfs, &cfg)
-      {
-        for (lines, rel) in on_disk {
-          line_counts.insert(rel, lines);
+      all_files.extend(files.iter().cloned());
+      let radar_files: Vec<String> = files
+        .iter()
+        .filter(|rel| is_s1_radar_candidate(&cfg, rel) || is_s0_s2_radar_candidate(&cfg, rel))
+        .cloned()
+        .collect();
+      if let Ok(vfs) = RepoVfs::from_disk_paths(repo_root, &radar_files, Vec::new()) {
+        if let Ok(on_disk) = collect_s1_large_prod_modules(&vfs, &cfg) {
+          for (lines, rel) in on_disk {
+            s1_counts.insert(rel, lines);
+          }
+        }
+        if let Ok(on_disk) = collect_s0_s2_large_modules(&vfs, &cfg) {
+          for (lines, rel) in on_disk {
+            s0_s2_counts.insert(rel, lines);
+          }
         }
       }
     }
     for pair in &req.file_pairs {
       let norm = normalize_rel_path(&pair.path);
+      if !pair.target_text.is_empty() {
+        all_files.insert(norm.clone());
+      }
+      let lines = pair.target_text.lines().count();
       if is_s1_radar_candidate(&cfg, &norm) {
-        let lines = pair.target_text.lines().count();
-        if lines > S1_PROD_RADAR_LINE_THRESHOLD {
-          line_counts.insert(norm, lines);
-        } else {
-          line_counts.remove(&norm);
-        }
+        update_radar_count(&mut s1_counts, &norm, lines, S1_PROD_RADAR_LINE_THRESHOLD);
+      }
+      if is_s0_s2_radar_candidate(&cfg, &norm) {
+        update_radar_count(&mut s0_s2_counts, &norm, lines, S0_S2_RADAR_LINE_THRESHOLD);
       }
     }
-  } else if let Some(rev_counts) = collect_s1_radar_at_git_rev(repo_root, &cfg, &req.target_rev) {
-    line_counts = rev_counts;
+  } else if let Some((rev_files, rev_s1, rev_s0_s2)) =
+    collect_radars_at_git_rev(repo_root, &cfg, &req.target_rev)
+  {
+    all_files.extend(rev_files);
+    s1_counts = rev_s1;
+    s0_s2_counts = rev_s0_s2;
   }
+
+  let file_vec: Vec<String> = all_files.into_iter().collect();
+  let cap = cfg.general.max_directory_stems;
+  let near_ceiling_directories = collect_near_ceiling_directories(&file_vec, &cfg)
+    .into_iter()
+    .map(|(count, dir)| format!("{dir} ({count}/{cap} stems)"))
+    .collect();
+
+  DigestRadars {
+    s1_large_prod_modules: format_large_module_rows(s1_counts),
+    near_ceiling_directories,
+    s0_s2_large_modules: format_large_module_rows(s0_s2_counts),
+  }
+}
+
+fn update_radar_count(
+  counts: &mut BTreeMap<String, usize>,
+  rel: &str,
+  lines: usize,
+  threshold: usize,
+) {
+  if lines > threshold {
+    counts.insert(rel.to_owned(), lines);
+  } else {
+    counts.remove(rel);
+  }
+}
+
+fn format_large_module_rows(counts: BTreeMap<String, usize>) -> Vec<String> {
   let mut rows: Vec<(usize, String)> =
-    line_counts.into_iter().map(|(rel, lines)| (lines, rel)).collect();
+    counts.into_iter().map(|(rel, lines)| (lines, rel)).collect();
   rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
   rows.into_iter().map(|(lines, rel)| format!("{rel} ({lines} lines)")).collect()
 }
 
-fn collect_s1_radar_at_git_rev(
+type RevRadarData = (Vec<String>, BTreeMap<String, usize>, BTreeMap<String, usize>);
+
+fn collect_radars_at_git_rev(
   repo_root: &Path,
   cfg: &RepoLintConfig,
   target_rev: &str,
-) -> Option<BTreeMap<String, usize>> {
+) -> Option<RevRadarData> {
   validate_git_ref(target_rev).ok()?;
   let raw_tree =
     run_git_stdout(repo_root, &["ls-tree", "-r", "-z", "--name-only", target_rev]).ok()?;
-  let candidates: Vec<String> = raw_tree
-    .split('\0')
-    .filter(|entry| !entry.is_empty())
-    .map(normalize_rel_path)
-    .filter(|rel| is_s1_radar_candidate(cfg, rel))
+  let rev_files: Vec<String> =
+    raw_tree.split('\0').filter(|entry| !entry.is_empty()).map(normalize_rel_path).collect();
+  let candidates: Vec<String> = rev_files
+    .iter()
+    .filter(|rel| is_s1_radar_candidate(cfg, rel) || is_s0_s2_radar_candidate(cfg, rel))
+    .cloned()
     .collect();
   let blobs = read_git_blobs_at_rev(repo_root, target_rev, &candidates).ok()?;
-  let mut counts = BTreeMap::new();
+  let mut s1_counts = BTreeMap::new();
+  let mut s0_s2_counts = BTreeMap::new();
   for (rel, text) in blobs {
     let lines = text.lines().count();
-    if lines > S1_PROD_RADAR_LINE_THRESHOLD {
-      counts.insert(rel, lines);
+    if is_s1_radar_candidate(cfg, &rel) && lines > S1_PROD_RADAR_LINE_THRESHOLD {
+      s1_counts.insert(rel, lines);
+    } else if is_s0_s2_radar_candidate(cfg, &rel) && lines > S0_S2_RADAR_LINE_THRESHOLD {
+      s0_s2_counts.insert(rel, lines);
     }
   }
-  Some(counts)
+  Some((rev_files, s1_counts, s0_s2_counts))
 }
 
 fn load_digest_repo_config(repo_root: &Path) -> Option<RepoLintConfig> {

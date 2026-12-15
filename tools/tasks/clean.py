@@ -27,14 +27,14 @@ CLEAN_ALL_STATIC_REL_PATHS = (
   "node_modules",
   "tools/repo_lint/target",
 )
-USAGE = "Usage: python -m tools.ci.clean <build | all> [--repo-root <path>]"
+USAGE = "Usage: python -m tools.tasks.clean <build | all> [--repo-root <path>]"
 VENV_STUB_PREFIX = "venv-clean-stub-"
 CLEAN_REEXEC_TIMEOUT_SECONDS = 120.0
 _REPO_ROOT_ARG_TOKENS = 2
 
 
 def main() -> None:
-  """CLI entrypoint for python -m tools.ci.clean."""
+  """CLI entrypoint for python -m tools.tasks.clean."""
   sys.exit(run_cli())
 
 
@@ -140,7 +140,7 @@ def _reexec_outside_active_windows_venv(repo_root: Path, raw_args: list[str]) ->
     f"{REPO_ROOT}{os.pathsep}{existing_py_path}" if existing_py_path else str(REPO_ROOT)
   )
   result = subprocess.run(
-    [str(base_exe), "-S", "-m", "tools.ci.clean", *child_args],
+    [str(base_exe), "-S", "-m", "tools.tasks.clean", *child_args],
     cwd=REPO_ROOT,
     env=env,
     check=False,

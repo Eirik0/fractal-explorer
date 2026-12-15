@@ -67,6 +67,7 @@ testpaths = [
   "tools/ci",
   "tools/launcher",
   "tools/py_repo_lint",
+  "tools/tasks",
 ]
 
 [tool.uv]

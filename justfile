@@ -22,11 +22,11 @@ install:
 # Remove Rust, UI, and TypeScript build artifacts (preserving tools/repo_lint/target/)
 clean:
   cargo clean
-  uv run --no-project --python 3.15 python -m tools.ci.clean build
+  uv run --no-project --python 3.15 python -m tools.tasks.clean build
 
 # Remove all build artifacts, caches, and local dependency directories
 clean-all: clean
-  uv run --no-project --python 3.15 python -m tools.ci.clean all
+  uv run --no-project --python 3.15 python -m tools.tasks.clean all
 
 # Launch embedded release server binary in browser
 run-server-release *args: build-ui
@@ -93,7 +93,7 @@ check-deep:
 
 # Run Tier-3 diff-scoped Rust mutation audit against origin/main
 check-mutants:
-  uv run --locked python -m tools.ci.mutants
+  uv run --locked python -m tools.tasks.mutants
 
 # Audit S1 and S0 Rust dependency graphs and advisories offline
 check-deny:

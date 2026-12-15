@@ -88,23 +88,40 @@ fn surfaces_large_s1_prod_modules_in_digest_radar() {
   let temp = std::env::temp_dir().join(format!("repo_lint_digest_s1_{}", std::process::id()));
   drop(fs::remove_dir_all(&temp));
   fs::create_dir_all(temp.join("crates/app_state/src")).expect("mkdir");
+  fs::create_dir_all(temp.join("tools/busy")).expect("mkdir tools");
+  for idx in 0..10 {
+    fs::write(temp.join(format!("tools/busy/m_{idx}.py")), "X = 1\n").expect("write mod");
+  }
   fs::write(
     temp.join("project.toml"),
-    "[[targets]]\nid = \"state\"\nstratum = \"s1\"\npaths = [\"crates/app_state/**\"]\n",
+    "[topology]\nchecked_dir_roots = [\"tools\"]\n\n\
+     [[targets]]\nid = \"state\"\nstratum = \"s1\"\npaths = [\"crates/app_state/**\"]\n\n\
+     [[targets]]\nid = \"busy\"\nstratum = \"s0\"\npaths = [\"tools/**\"]\n",
   )
   .expect("write");
   let large_rust = "pub const A: u32 = 1;\n".repeat(504);
+  let large_tool = "X = 1\n".repeat(605);
   let req_json = serde_json::json!({
-    "file_pairs": [{
-      "path": "crates/app_state/src/wire.rs",
-      "role": "prod",
-      "base_text": "",
-      "target_text": large_rust,
-    }]
+    "file_pairs": [
+      {
+        "path": "crates/app_state/src/wire.rs",
+        "role": "prod",
+        "base_text": "",
+        "target_text": large_rust,
+      },
+      {
+        "path": "tools/busy/huge.py",
+        "role": "prod",
+        "base_text": "",
+        "target_text": large_tool,
+      }
+    ]
   })
   .to_string();
   let raw_out = run_digest_json(&temp, &req_json, &BTreeSet::new()).expect("digest json");
   assert!(raw_out.contains("crates/app_state/src/wire.rs (504 lines)"), "{raw_out}");
+  assert!(raw_out.contains("tools/busy/huge.py (605 lines)"), "{raw_out}");
+  assert!(raw_out.contains("tools/busy (11/12 stems)"), "{raw_out}");
 
   let rev_repo = std::env::temp_dir().join(format!("repo_lint_digest_rev_{}", std::process::id()));
   drop(fs::remove_dir_all(&rev_repo));

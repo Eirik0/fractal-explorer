@@ -136,6 +136,12 @@ paths = ["tools/launcher/**"]
 stratum = "s0"
 
 [[targets]]
+deps = ["ci-tools"]
+id = "repo-tasks"
+paths = ["tools/tasks/**"]
+stratum = "s0"
+
+[[targets]]
 cargo_manifest = "crates/fractal_core/Cargo.toml"
 cargo_package = "fractal_core"
 deps = []

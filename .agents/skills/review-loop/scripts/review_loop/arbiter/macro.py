@@ -51,6 +51,7 @@ _STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "**/*roadmap.md",
   "tools/ci/**",
   "tools/linters/**",
+  "tools/tasks/**",
   "**/*api.ts",
   "**/api.ts",
 )

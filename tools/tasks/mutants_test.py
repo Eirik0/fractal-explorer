@@ -1,4 +1,4 @@
-"""Unit tests for tools.ci.mutants diff-scoped Tier-3 mutation audit wrapper."""
+"""Unit tests for tools.tasks.mutants diff-scoped Tier-3 mutation audit wrapper."""
 
 import io
 import subprocess
@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tools.ci import git_cli, mutants
+from tools.ci import git_cli
+from tools.tasks import mutants
 
 
 def test_resolve_base_ref_prefers_override_then_ci_or_github_env_then_origin_main(

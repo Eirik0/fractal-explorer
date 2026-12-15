@@ -90,7 +90,7 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     `just <recipe>` references across `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and
     `docs/style/**`.
   - Route `just clean` and `just clean-all` through
-    `uv run --no-project --python 3.15 python -m tools.ci.clean ...` (preserving
+    `uv run --no-project --python 3.15 python -m tools.tasks.clean ...` (preserving
     `tools/repo_lint/target/` on `just clean` while cleaning `.venv` safely via
     `sys._base_executable` parking on `clean-all` without Windows `[WinError 5]` self-locks).
 - **Declarative `project.toml` + `.github/ci.toml` -> `ci.yaml` & Exact `X.Y.Z` Parity:**

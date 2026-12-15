@@ -26,6 +26,11 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
     .expect("write");
   fs::write(temp.join("crates/demo/src/protocol_api.ts"), "export type X = 1;\n".repeat(520))
     .expect("write");
+  fs::create_dir_all(temp.join("tools/crowded")).expect("mkdir tools");
+  for idx in 0..10 {
+    fs::write(temp.join(format!("tools/crowded/mod_{idx}.py")), "X = 1\n").expect("write mod");
+  }
+  fs::write(temp.join("tools/crowded/large_tool.py"), "X = 1\n".repeat(605)).expect("write tool");
   fs::write(
     temp.join("custom_waivers.toml"),
     "[entries]\n\"crates/demo/src/lib.rs\" = [\"rust-public-first\"]\n",
@@ -49,14 +54,23 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
       project_manifest_path: "project.toml".to_owned(),
       ..GeneralConfig::default()
     },
-    targets: vec![TargetSpec {
-      id: "crates".to_owned(),
-      paths: vec!["crates/**".to_owned()],
-      stratum: Stratum::S1,
-      ..TargetSpec::default()
-    }],
+    targets: vec![
+      TargetSpec {
+        id: "crates".to_owned(),
+        paths: vec!["crates/**".to_owned()],
+        stratum: Stratum::S1,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        id: "tools".to_owned(),
+        paths: vec!["tools/**".to_owned()],
+        stratum: Stratum::S0,
+        ..TargetSpec::default()
+      },
+    ],
     topology: TopologyConfig {
       allowed_suppression_paths: BTreeSet::from(["tools/ci/decoders.py".to_owned()]),
+      checked_dir_roots: BTreeSet::from(["tools".to_owned()]),
       ..TopologyConfig::default()
     },
     ..RepoLintConfig::default()
@@ -69,6 +83,8 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
   assert!(report.contains("custom_waivers.toml:         1"), "{report}");
   assert!(report.contains("Rust:       1 pub/restricted vs. 1 private"));
   assert!(report.contains("505 lines  crates/demo/src/giant.rs"), "{report}");
+  assert!(report.contains("605 lines  tools/crowded/large_tool.py"), "{report}");
+  assert!(report.contains("11 / 12  tools/crowded  [near-ceiling]"), "{report}");
   assert!(!report.contains("protocol_api.ts"), "{report}");
   drop(fs::remove_dir_all(&temp));
 }

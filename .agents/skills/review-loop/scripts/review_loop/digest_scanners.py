@@ -69,6 +69,8 @@ class S0DigestScan:
   constants: tuple[str, ...]
   roadmap: str
   s1_large_prod_modules: tuple[str, ...] = ()
+  near_ceiling_directories: tuple[str, ...] = ()
+  s0_s2_large_modules: tuple[str, ...] = ()
 
 
 def extract_s0_digest_bundle(
@@ -107,6 +109,12 @@ def extract_s0_digest_bundle(
   s1_large = tuple(
     str(item) for item in cast("Sequence[object]", s0_resp.get("s1_large_prod_modules", ()))
   )
+  near_ceiling = tuple(
+    str(item) for item in cast("Sequence[object]", s0_resp.get("near_ceiling_directories", ()))
+  )
+  s0_s2_large = tuple(
+    str(item) for item in cast("Sequence[object]", s0_resp.get("s0_s2_large_modules", ()))
+  )
   return S0DigestScan(
     pub_signatures=sorted_sigs,
     added_signatures=sorted_added,
@@ -115,6 +123,8 @@ def extract_s0_digest_bundle(
     constants=constants,
     roadmap=roadmap,
     s1_large_prod_modules=s1_large,
+    near_ceiling_directories=near_ceiling,
+    s0_s2_large_modules=s0_s2_large,
   )
 
 

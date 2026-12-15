@@ -15,7 +15,7 @@ from tools.ci.config import REPO_ROOT
 
 DEFAULT_BASE_REF = "origin/main"
 MUTANTS_TIMEOUT_SECONDS = 1800.0
-USAGE = "Usage: python -m tools.ci.mutants [--base <git-ref>]"
+USAGE = "Usage: python -m tools.tasks.mutants [--base <git-ref>]"
 
 
 class _MutantsArgs(argparse.Namespace):
@@ -150,7 +150,7 @@ def _workspace_rust_path_specs(repo_root: Path) -> tuple[str, ...]:
 
 
 def _parse_args(argv: Sequence[str], stderr: TextIO) -> _MutantsArgs | None:
-  parser = argparse.ArgumentParser(prog="python -m tools.ci.mutants", add_help=False)
+  parser = argparse.ArgumentParser(prog="python -m tools.tasks.mutants", add_help=False)
   parser.add_argument("--base", default=None)
   try:
     return parser.parse_args(argv, namespace=_MutantsArgs())
