@@ -94,14 +94,33 @@ paths = ["tools/py_repo_lint/**"]
 stratum = "s0"
 
 [[targets]]
-cargo_manifest = "tools/repo_lint/Cargo.toml"
-cargo_package = "repo_lint"
+cargo_manifest = "tools/repo_lint/crates/repo_lint_core/Cargo.toml"
+cargo_package = "repo_lint_core"
 deps = []
-id = "repo-lint"
+id = "repo-lint-core"
 paths = [
   "repo_lint.toml",
-  "tools/repo_lint/**",
+  "tools/repo_lint/Cargo.lock",
+  "tools/repo_lint/Cargo.toml",
+  "tools/repo_lint/crates/repo_lint_core/**",
+  "tools/repo_lint/deny.toml",
 ]
+stratum = "s0"
+
+[[targets]]
+cargo_manifest = "tools/repo_lint/crates/repo_lint_lsp/Cargo.toml"
+cargo_package = "repo_lint_lsp"
+deps = ["repo-lint-core"]
+id = "repo-lint-lsp"
+paths = ["tools/repo_lint/crates/repo_lint_lsp/**"]
+stratum = "s0"
+
+[[targets]]
+cargo_manifest = "tools/repo_lint/crates/repo_lint/Cargo.toml"
+cargo_package = "repo_lint"
+deps = ["repo-lint-core"]
+id = "repo-lint"
+paths = ["tools/repo_lint/crates/repo_lint/**"]
 stratum = "s0"
 
 [[targets]]
@@ -114,6 +133,12 @@ stratum = "s0"
 deps = ["ci-tools"]
 id = "dev-launcher"
 paths = ["tools/launcher/**"]
+stratum = "s0"
+
+[[targets]]
+deps = ["ci-tools"]
+id = "repo-tasks"
+paths = ["tools/tasks/**"]
 stratum = "s0"
 
 [[targets]]

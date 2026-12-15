@@ -22,11 +22,11 @@ install:
 # Remove Rust, UI, and TypeScript build artifacts (preserving tools/repo_lint/target/)
 clean:
   cargo clean
-  uv run --no-project --python 3.15 python -m tools.ci.clean build
+  uv run --no-project --python 3.15 python -m tools.tasks.clean build
 
 # Remove all build artifacts, caches, and local dependency directories
 clean-all: clean
-  uv run --no-project --python 3.15 python -m tools.ci.clean all
+  uv run --no-project --python 3.15 python -m tools.tasks.clean all
 
 # Launch embedded release server binary in browser
 run-server-release *args: build-ui
@@ -58,16 +58,16 @@ check: check-ci check-spelling check-format check-s0 check-types check-lint chec
 [env("CLIPPY_CONF_DIR", ".")]
 [private]
 check-s0-fast:
-  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
-  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
+  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
   cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
 
 # Compile, lint, doc-check, self-test, and execute Stratum S0 repository verifier
 [env("CLIPPY_CONF_DIR", ".")]
 check-s0:
-  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
-  cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config "build.rustdocflags=['-D','warnings']"
-  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
+  cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
   cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
 
 # Reject threshold or baseline relaxations on changes touching Stratum S1
@@ -93,7 +93,7 @@ check-deep:
 
 # Run Tier-3 diff-scoped Rust mutation audit against origin/main
 check-mutants:
-  uv run --locked python -m tools.ci.mutants
+  uv run --locked python -m tools.tasks.mutants
 
 # Audit S1 and S0 Rust dependency graphs and advisories offline
 check-deny:
@@ -241,7 +241,7 @@ check-lint-rust:
 [env("CLIPPY_CONF_DIR", ".")]
 fix-lint-rust:
   cargo clippy --locked --fix --workspace --all-targets --features fractal_engine/deep-tests --allow-dirty --allow-staged
-  cargo clippy --locked --fix --manifest-path tools/repo_lint/Cargo.toml --all-targets --allow-dirty --allow-staged
+  cargo clippy --locked --fix --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets --allow-dirty --allow-staged
 
 # Lint TOML files with tombi
 check-lint-toml:

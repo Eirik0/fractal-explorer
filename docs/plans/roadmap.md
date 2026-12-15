@@ -109,7 +109,7 @@ unidirectional UI state, and two-tier verification.
     under `config-sorted`, renaming optional brownfield waiver support to TOML
     (`repo_lint_waivers.toml`), and retiring standalone `docs/plans/style_roadmap.md` ahead of
     composite UI package splitting.
-- [ ] **`Phase 2b-1` — 3-Crate `tools/repo_lint` `RepoVfs` Workspace, `proof-ref:`, `tools/tasks/`,
+- [x] **`Phase 2b-1` — 3-Crate `tools/repo_lint` `RepoVfs` Workspace, `proof-ref:`, `tools/tasks/`,
       & `S0 -> S2` Config Unification:**
   - Split `tools/repo_lint/` (`12 / 12` root stems) into a 3-crate sub-workspace sharing
     `tools/repo_lint/Cargo.lock` and `tools/repo_lint/target/` while building a single `repo_lint`
@@ -126,7 +126,7 @@ unidirectional UI state, and two-tier verification.
   - Unify `S0 -> S2` configuration so `review-loop` reads `allowed_suppression_paths` and
     `AGENTS.md` byte budgets directly from `repo_lint.toml` via `tools.ci.decoders` (shrinking
     authorized `# pyright: ignore[reportAny]` files from `5` to `4`) and deduplicates JSON Schema
-    builders in `review_loop/_schema.py`.
+    builders in `review_loop/schema.py`.
 - [ ] **`Phase 2b-2` — Native CSS, Strict-HTML, & Custom TypeScript AST Rules in `repo_lint_core`
       (Retiring `stylelint*`, `html-validate`, & `tools/linters/`):**
   - Implement zero-dependency Rust CSS (tokenization, `!important` ban, duplicate property/selector

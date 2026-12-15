@@ -2,8 +2,9 @@
 name: ci-and-build-tooling
 description: >-
   Use when modifying project.toml, repo_lint.toml, .github/ci.toml, GitHub Actions
-  workflows/composite actions, tools/ci/, tools/py_repo_lint/, tools/repo_lint/, tools/launcher/,
-  justfile, mise.toml, rust-toolchain.toml, pyproject.toml, or root build/lint tool configurations.
+  workflows/composite actions, tools/ci/, tools/tasks/, tools/py_repo_lint/, tools/repo_lint/,
+  tools/launcher/, justfile, mise.toml, rust-toolchain.toml, pyproject.toml, or root build/lint
+  tool configurations.
 ---
 
 # Declarative Target-DAG CI, `justfile`, Toolchains, & Python Tooling
@@ -68,7 +69,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `--workspace` `S1` crates, `check-types-*`, `check-tests-{linters,python,rust,ui}`, `check-deep`,
   `check-mutants` (`dispatch_only = true` with zero dead trigger globs, selective
   `workflow_dispatch` `scope` + `base_ref` inputs, `fetch_depth = 0`, exact-semver-pinned
-  `cargo-mutants` via SHA-pinned `taiki-e/install-action`, invoking `tools/ci/mutants.py`),
+  `cargo-mutants` via SHA-pinned `taiki-e/install-action`, invoking `tools/tasks/mutants.py`),
   `check-embed` scoped to the host server crate, dual-lockfile `check-deny`, and local telemetry
   `just metrics`), verified via `just --dump --dump-format json` in `tools/ci/generator_test.py` and
   `tools/ci/detect_test.py` plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`,
@@ -82,7 +83,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `[[bans.skip]]` synchronized 1:1 with `.clippy.toml` `allowed-duplicate-crates` (enforced by
   `repo_lint` and `.agents/skills/dependency-upkeep/SKILL.md`).
 - **`.venv`-safe Windows cleanup & PowerShell chaining:** Route `clean` / `clean-all` through
-  `uv run --no-project --python 3.15 python -m tools.ci.clean ...` (which discovers workspace
+  `uv run --no-project --python 3.15 python -m tools.tasks.clean ...` (which discovers workspace
   `node_modules` from root `package.json`, parks `.venv\Scripts\python.exe` on the same volume,
   sweeps exited stubs, and re-executes `sys._base_executable` if ever launched from inside `.venv`),
   and keep `just install` enforcing frozen lockfiles across all platforms (`npm ci`,
@@ -121,7 +122,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
 
 Follow [`docs/style/05_python_and_tooling.md`](../../../docs/style/05_python_and_tooling.md) for
 Python 3.15+ rules: single-run `"All"` `basedpyright` (`reportAny = "error"`, `# pyright: ignore`
-confined to the 5 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
+confined to the 4 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
 `S607` ignores, `S603` confined to the 9 subprocess boundary modules with bounded timeouts and
 `--end-of-options` on dynamic Git revisions, zero `# noqa` or structured-grammar regexes),
 `python -m tools.py_repo_lint` AST Stepdown/suppression checks (sharing `repo_lint.toml` and

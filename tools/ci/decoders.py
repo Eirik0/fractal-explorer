@@ -24,6 +24,12 @@ def load_json_value(raw: str) -> object:
   return cast("object", json.loads(raw))  # pyright: ignore[reportAny]
 
 
+def raw_decode_json_value(raw: str, index: int = 0) -> tuple[object, int]:
+  """Decode one JSON value starting at index without leaking Any."""
+  value, end_idx = json.JSONDecoder().raw_decode(raw, index)  # pyright: ignore[reportAny]
+  return cast("object", value), end_idx
+
+
 def load_toml_object(raw: str) -> dict[str, object]:
   """Decode TOML text into a top-level string-keyed object without leaking Any."""
   return cast("dict[str, object]", tomllib.loads(raw))  # pyright: ignore[reportAny]

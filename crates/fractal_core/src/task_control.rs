@@ -89,7 +89,7 @@ impl TaskControl {
 
   /// Requests a cooperative time-slice yield without overriding a pending split or cancel.
   ///
-  /// `doc-ref: concurrency_01#cooperative-time-slice-monotonic-progress`
+  /// `proof-ref: concurrency_01#cooperative-time-slice-monotonic-progress`
   #[inline]
   pub fn request_yield(&self) {
     let _prev = self.interrupt_flag.compare_exchange(

@@ -1,15 +1,18 @@
 """Deterministic pre-review static checks unified with repo_lint.toml AGENTS.md budgets."""
 
-from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
 
 from review_loop.git_diff import DEFAULT_REPO_ROOT, read_symbolic_branch_name
-from tools.ci.decoders import load_toml_object
+from tools.py_repo_lint.check import (
+  DEFAULT_AGENTS_MD_HARD_MAX_BYTES,
+  DEFAULT_AGENTS_MD_PATH,
+  DEFAULT_AGENTS_MD_SOFT_MAX_BYTES,
+  load_py_lint_config,
+)
 
 
-RULE_SOFT_LIMIT_BYTES = 15_000
-RULE_HARD_LIMIT_BYTES = 22_000
+RULE_SOFT_LIMIT_BYTES = DEFAULT_AGENTS_MD_SOFT_MAX_BYTES
+RULE_HARD_LIMIT_BYTES = DEFAULT_AGENTS_MD_HARD_MAX_BYTES
 PROTECTED_BRANCH = "main"
 
 
@@ -88,17 +91,7 @@ def _check_protected_branch(repo_root: Path) -> dict[str, str] | None:
 
 
 def _load_agents_md_budget(repo_root: Path) -> tuple[str, int, int]:
-  cfg_path = repo_root / "repo_lint.toml"
-  if not cfg_path.is_file():
-    return "AGENTS.md", RULE_SOFT_LIMIT_BYTES, RULE_HARD_LIMIT_BYTES
-  raw_toml = load_toml_object(cfg_path.read_text(encoding="utf-8"))
-  general = raw_toml.get("general")
-  if not isinstance(general, Mapping):
-    return "AGENTS.md", RULE_SOFT_LIMIT_BYTES, RULE_HARD_LIMIT_BYTES
-  gen_map = cast("Mapping[str, object]", general)
-  rel = str(gen_map.get("agents_md_path", "AGENTS.md"))
-  soft_raw = gen_map.get("agents_md_soft_max_bytes", RULE_SOFT_LIMIT_BYTES)
-  hard_raw = gen_map.get("agents_md_hard_max_bytes", RULE_HARD_LIMIT_BYTES)
-  soft = soft_raw if isinstance(soft_raw, int) else RULE_SOFT_LIMIT_BYTES
-  hard = hard_raw if isinstance(hard_raw, int) else RULE_HARD_LIMIT_BYTES
-  return rel, soft, hard
+  if not (repo_root / "repo_lint.toml").is_file():
+    return DEFAULT_AGENTS_MD_PATH, RULE_SOFT_LIMIT_BYTES, RULE_HARD_LIMIT_BYTES
+  cfg = load_py_lint_config(repo_root)
+  return cfg.agents_md_path, cfg.agents_md_soft_max_bytes, cfg.agents_md_hard_max_bytes

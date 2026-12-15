@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
+from review_loop import schema
 from review_loop.decoders import load_project_review_config
 from review_loop.digest import StructuralDigest
 from review_loop.git_diff import DEFAULT_REPO_ROOT, DiffBundle
@@ -51,43 +52,37 @@ _STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "**/*roadmap.md",
   "tools/ci/**",
   "tools/linters/**",
+  "tools/tasks/**",
   "**/*api.ts",
   "**/api.ts",
 )
 
-_STR_FIELD: dict[str, object] = {"type": "string"}
-_STR_LIST_FIELD: dict[str, object] = {"type": "array", "items": _STR_FIELD}
-_SEVERITY_FIELD: dict[str, object] = {"type": "string", "enum": ["high", "medium", "low"]}
-
-MACRO_SCHEMA: dict[str, object] = {
-  "type": "object",
-  "properties": {
-    "challenges": {
-      "type": "array",
-      "maxItems": _MAX_MACRO_CHALLENGES,
-      "items": {
-        "type": "object",
-        "properties": {
-          "severity": _SEVERITY_FIELD,
-          "scope": {"type": "array", "items": _STR_FIELD, "minItems": 1},
-          "title": _STR_FIELD,
-          "invariant_or_phase_collision": _STR_FIELD,
-          "recommendation": _STR_FIELD,
-          "alternatives": _STR_LIST_FIELD,
+MACRO_SCHEMA: dict[str, object] = schema.object_schema(
+  {
+    "challenges": schema.array_field(
+      schema.object_schema(
+        {
+          "severity": schema.SEVERITY_FIELD,
+          "scope": schema.array_field(schema.STR_FIELD, min_items=1),
+          "title": schema.STR_FIELD,
+          "invariant_or_phase_collision": schema.STR_FIELD,
+          "recommendation": schema.STR_FIELD,
+          "alternatives": schema.STR_LIST_FIELD,
         },
-        "required": [
+        (
           "severity",
           "scope",
           "title",
           "invariant_or_phase_collision",
           "recommendation",
           "alternatives",
-        ],
-      },
-    },
+        ),
+      ),
+      max_items=_MAX_MACRO_CHALLENGES,
+    ),
   },
-  "required": ["challenges"],
-}
+  ("challenges",),
+)
 
 
 def resolve_review_scope(

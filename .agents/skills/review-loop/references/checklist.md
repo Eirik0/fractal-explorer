@@ -24,17 +24,17 @@ deterministically.
   silent `undefined`/no-op returns masking internal invariants where `assert!` belongs, new naked
   lint/type suppressions (`#[allow]`, `oxlint-disable`, `@ts-ignore`, production `as unknown as T`,
   `# noqa`, `# type: ignore`, `# pyright: ignore`—exempting minimal test-fake casts in `*.test.ts` /
-  `*_test.ts` and `test.utils.ts`, plus `# pyright: ignore[reportAny]` inside the 5 declarative
-  Python JSON/TOML boundary decoders `tools/ci/decoders.py`, `review_loop/decoders.py`,
-  `host_bridge.py`, `git_guard.py`, and `ask_guard.py`) or silent test-assertion weakening,
-  redundant struct fields or genuine Separation-of-Concerns entanglement (mixing pure domain math
-  into DOM/HTTP/OS glue or trapping authoritative state in write-only closures), `Result<T, String>`
-  in `S1` APIs, over-exposed `pub`/`public`/`export` visibility (never widening Rust items to
-  `pub`/`pub(crate)` solely for `#[cfg(test)]` child modules, while preserving TypeScript `export`
-  on live pure helpers directly tested by `*.test.ts` / `*_test.ts`), new intra-crate/module
-  dependency cycles, comment bloat (operational narration, `# Panics` on obvious `assert!`, ASCII
-  banners, commented-out code blocks, naked `TODO`s), missing bulleted `// SAFETY:` precondition
-  proofs, and missing `const fn`, `#[expect(..., reason = "...")]`, or alphabetical `#[derive]`.
+  `*_test.ts` and `test.utils.ts`, plus `# pyright: ignore[reportAny]` inside the 4 declarative
+  Python JSON/TOML boundary decoders `tools/ci/decoders.py`, `host_bridge.py`, `git_guard.py`, and
+  `ask_guard.py`) or silent test-assertion weakening, redundant struct fields or genuine
+  Separation-of-Concerns entanglement (mixing pure domain math into DOM/HTTP/OS glue or trapping
+  authoritative state in write-only closures), `Result<T, String>` in `S1` APIs, over-exposed
+  `pub`/`public`/`export` visibility (never widening Rust items to `pub`/`pub(crate)` solely for
+  `#[cfg(test)]` child modules, while preserving TypeScript `export` on live pure helpers directly
+  tested by `*.test.ts` / `*_test.ts`), new intra-crate/module dependency cycles, comment bloat
+  (operational narration, `# Panics` on obvious `assert!`, ASCII banners, commented-out code blocks,
+  naked `TODO`s), missing bulleted `// SAFETY:` precondition proofs, and missing `const fn`,
+  `#[expect(..., reason = "...")]`, or alphabetical `#[derive]`.
 - **`needs_decision`:** User-visible UX behavior changes, wire-protocol or DTO contract changes,
   **over-engineered `S1` runtime abstractions or custom glue duplicating native single-language
   compiler/linter/platform features**, or architectural trade-offs where neither option is strictly
@@ -183,9 +183,9 @@ deterministically.
    code/signatures, `# Panics` prose on self-evident `assert!` calls, historical changelog comments,
    ASCII divider banners, commented-out code blocks, and untracked `TODO`s, while preserving concise
    module doc headers on crate roots and non-obvious modules (never demanding filler headers on
-   self-explanatory files, and keeping `[Symbol]` and `doc-ref:` references accurate when written),
-   bulleted `// SAFETY:` proofs, and concise (`1–3` line) numerical/memory-ordering notes. Verify
-   `README.md`, `docs/plans/roadmap.md` (collapsing completed phases to 1 line, matching
+   self-explanatory files, and keeping `[Symbol]` and `proof-ref:` references accurate when
+   written), bulleted `// SAFETY:` proofs, and concise (`1–3` line) numerical/memory-ordering notes.
+   Verify `README.md`, `docs/plans/roadmap.md` (collapsing completed phases to 1 line, matching
    `[workspace.package].version` `0.N.0` to the active phase, and parking unscheduled ideas in
    `docs/plans/backlog.md`), `docs/plans/backlog.md`, task-runner help, `AGENTS.md`,
    `.agents/skills/`, and branch commit messages (`<= 72`-char imperative subjects and "why"-focused
@@ -292,7 +292,7 @@ deterministically.
    below `15,000` bytes (`repo_lint.toml` `[general]`) without duplicating progressive skills or
    `docs/style/01..05_*.md`, `.agents/skills/`, `.agents/review_overlay.md`, and
    `.agents/hooks.json` paths/commands/test targets stay synchronized with `project.toml`,
-   `justfile`, `.github/ci.toml`, and `repo_lint.toml` with no dead links or broken `doc-ref:` proof
-   anchors, negative linter specimens stay inside inline strings or `.txtar` archives, no
+   `justfile`, `.github/ci.toml`, and `repo_lint.toml` with no dead links or broken `proof-ref:`
+   proof anchors, negative linter specimens stay inside inline strings or `.txtar` archives, no
    `repo_lint_waivers.toml` waivers are reintroduced on `S1` changes, and zero new naked
    suppressions enter the repository.

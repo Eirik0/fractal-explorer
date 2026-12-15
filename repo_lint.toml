@@ -18,7 +18,6 @@ project_manifest_path = "project.toml"
 allowed_suppression_paths = [
   ".agents/skills/git-workflow/scripts/git_guard.py",
   ".agents/skills/review-loop/scripts/host_bridge.py",
-  ".agents/skills/review-loop/scripts/review_loop/decoders.py",
   ".agents/skills/socratic-qa/scripts/ask_guard.py",
   "tools/ci/decoders.py",
 ]
@@ -37,6 +36,10 @@ portable_roots = [
   "tools/**",
 ]
 shell_entrypoints = []
+
+[proofs]
+dir = "docs/proofs"
+prefix = "proof-ref"
 
 [[thresholds]]
 file = ".clippy.toml"

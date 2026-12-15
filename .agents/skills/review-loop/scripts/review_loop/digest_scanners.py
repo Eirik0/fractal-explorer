@@ -31,15 +31,6 @@ from tools.py_repo_lint.digest import (
 
 MAX_DIGEST_ITEMS = 28
 HALF_DIGEST_ITEMS = MAX_DIGEST_ITEMS // 2
-ALLOWED_BOUNDARY_DECODER_PATHS = frozenset(
-  {
-    ".agents/skills/git-workflow/scripts/git_guard.py",
-    ".agents/skills/review-loop/scripts/host_bridge.py",
-    ".agents/skills/review-loop/scripts/review_loop/decoders.py",
-    ".agents/skills/socratic-qa/scripts/ask_guard.py",
-    "tools/ci/decoders.py",
-  }
-)
 ROOT_BUILD_FILES = frozenset(
   {
     "Cargo.toml",
@@ -69,6 +60,8 @@ class S0DigestScan:
   constants: tuple[str, ...]
   roadmap: str
   s1_large_prod_modules: tuple[str, ...] = ()
+  near_ceiling_directories: tuple[str, ...] = ()
+  s0_s2_large_modules: tuple[str, ...] = ()
 
 
 def extract_s0_digest_bundle(
@@ -107,6 +100,12 @@ def extract_s0_digest_bundle(
   s1_large = tuple(
     str(item) for item in cast("Sequence[object]", s0_resp.get("s1_large_prod_modules", ()))
   )
+  near_ceiling = tuple(
+    str(item) for item in cast("Sequence[object]", s0_resp.get("near_ceiling_directories", ()))
+  )
+  s0_s2_large = tuple(
+    str(item) for item in cast("Sequence[object]", s0_resp.get("s0_s2_large_modules", ()))
+  )
   return S0DigestScan(
     pub_signatures=sorted_sigs,
     added_signatures=sorted_added,
@@ -115,6 +114,8 @@ def extract_s0_digest_bundle(
     constants=constants,
     roadmap=roadmap,
     s1_large_prod_modules=s1_large,
+    near_ceiling_directories=near_ceiling,
+    s0_s2_large_modules=s0_s2_large,
   )
 
 
@@ -199,7 +200,7 @@ def path_stratum_rank(
 def _load_allowed_suppression_paths(repo_root: Path) -> frozenset[str]:
   if (repo_root / "repo_lint.toml").is_file():
     return load_py_lint_config(repo_root).allowed_suppression_paths
-  return ALLOWED_BOUNDARY_DECODER_PATHS
+  return frozenset()
 
 
 def _scan_python_entries(

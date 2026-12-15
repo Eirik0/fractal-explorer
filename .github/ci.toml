@@ -225,9 +225,9 @@ env = { CLIPPY_CONF_DIR = "." }
 targets = ["*"]
 step_name = "🏛️ Verify Stratum S0 (repo_lint)"
 run = [
-  "cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings",
-  "cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
-  "cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml",
+  "cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings",
+  "cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
+  "cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace",
   "cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check",
 ]
 
@@ -422,6 +422,8 @@ targets = [
   "fractal-server",
   "fractal-state",
   "repo-lint",
+  "repo-lint-core",
+  "repo-lint-lsp",
 ]
 filter_globs = [
   "**/Cargo.lock",
@@ -479,7 +481,7 @@ toolchains = ["python", "just"]
 tool_deps = ["repo-lint"]
 needs = ["check-s0", "check-types-python"]
 os_matrix = true
-targets = ["ci-tools", "dev-launcher", "governance", "py-repo-lint"]
+targets = ["ci-tools", "dev-launcher", "governance", "py-repo-lint", "repo-tasks"]
 paths = [
   ".config/nextest.toml",
   ".gitattributes",
@@ -557,7 +559,7 @@ dispatch_only = true
 fetch_depth = 0
 timeout_minutes = 30
 step_name = "🧬 Run diff-scoped Rust mutation audit (cargo-mutants)"
-run = ["uv run --locked python -m tools.ci.mutants"]
+run = ["uv run --locked python -m tools.tasks.mutants"]
 
 [[jobs]]
 id = "check-tests-ui"

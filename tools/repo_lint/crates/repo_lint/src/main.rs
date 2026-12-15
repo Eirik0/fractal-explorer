@@ -1,0 +1,262 @@
+//! Isolated Stratum `S0` static verifier, contract generator, symbol auditor, and AST digest tool.
+
+#![forbid(unsafe_code)]
+
+mod contracts;
+mod digest;
+mod metrics;
+mod repo_io;
+mod symbols;
+mod thresholds;
+
+use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use repo_lint_core::config::filter_and_check_baseline;
+use repo_lint_core::diagnostics::{Diagnostic, LintError};
+use repo_lint_core::vfs::{RepoVfs, scan_empty_dirs_on_disk};
+
+use self::repo_io::{
+  discover_repo_files,
+  discover_workspace_crate_names,
+  load_config,
+  load_non_py_baseline,
+  read_utf8,
+};
+
+const USAGE: &str = "\
+Usage:
+  repo_lint check [--root <dir>] [--format=human|agent-jsonl]
+  repo_lint check-thresholds [--root <dir>] [--base <ref>] [--format=human|agent-jsonl]
+  repo_lint check-symbols [--root <dir>] [--format=human|agent-jsonl] <artifact>...
+  repo_lint emit-contracts [--root <dir>] [--check] [--format=human|agent-jsonl]
+  repo_lint metrics [--root <dir>]
+  repo_lint digest [--root <dir>] [--request-file <path>]";
+
+fn main() -> ExitCode {
+  let args: Vec<String> = std::env::args().skip(1).collect();
+  let use_color = should_use_stderr_color();
+  let mut stdout = std::io::stdout().lock();
+  let mut stderr = std::io::stderr().lock();
+  match run_cli(&args, use_color, &mut stdout, &mut stderr) {
+    0 => ExitCode::SUCCESS,
+    2 => ExitCode::from(2),
+    _ => ExitCode::from(1),
+  }
+}
+
+fn run_cli(
+  args: &[String],
+  use_stderr_color: bool,
+  stdout: &mut dyn Write,
+  stderr: &mut dyn Write,
+) -> u8 {
+  let Some(parsed) = parse_cli(args) else {
+    drop(writeln!(stderr, "{USAGE}"));
+    return 2;
+  };
+
+  match execute_command(&parsed, stdout) {
+    Ok(diags) => {
+      emit_diagnostics(&diags, parsed.format, use_stderr_color, stdout, stderr);
+      u8::from(!diags.is_empty())
+    }
+    Err(err) => {
+      drop(writeln!(stderr, "repo_lint error: {err}"));
+      1
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OutputFormat {
+  AgentJsonl,
+  Human,
+}
+
+enum Subcommand {
+  Check,
+  CheckSymbols { artifacts: Vec<PathBuf> },
+  CheckThresholds { base: Option<String> },
+  Digest { request_file: Option<PathBuf> },
+  EmitContracts { check_only: bool },
+  Metrics,
+}
+
+struct ParsedCli {
+  root: PathBuf,
+  format: OutputFormat,
+  subcommand: Subcommand,
+}
+
+fn execute_command(cli: &ParsedCli, stdout: &mut dyn Write) -> Result<Vec<Diagnostic>, LintError> {
+  match &cli.subcommand {
+    Subcommand::Check => run_full_check(&cli.root),
+    Subcommand::CheckThresholds { base } => {
+      let cfg = load_config(&cli.root)?;
+      thresholds::check_thresholds(&cli.root, &cfg, base.as_deref())
+    }
+    Subcommand::CheckSymbols { artifacts } => symbols::check_symbols(&cli.root, artifacts),
+    Subcommand::EmitContracts { check_only } => {
+      let cfg = load_config(&cli.root)?;
+      contracts::emit_contracts(&cli.root, &cfg, *check_only)
+    }
+    Subcommand::Metrics => {
+      let cfg = load_config(&cli.root)?;
+      let report = metrics::run_metrics(&cli.root, &cfg)?;
+      stdout
+        .write_all(report.as_bytes())
+        .map_err(|source| LintError::Io { path: PathBuf::from("stdout"), source })?;
+      Ok(Vec::new())
+    }
+    Subcommand::Digest { request_file } => {
+      let req_json = match request_file {
+        Some(path) => read_utf8(path)?,
+        None => read_stdin_utf8()?,
+      };
+      let workspace_crates = discover_workspace_crate_names(&cli.root);
+      let out_json = digest::run_digest_json(&cli.root, &req_json, &workspace_crates)?;
+      stdout
+        .write_all(out_json.as_bytes())
+        .and_then(|()| stdout.write_all(b"\n"))
+        .map_err(|source| LintError::Io { path: PathBuf::from("stdout"), source })?;
+      Ok(Vec::new())
+    }
+  }
+}
+
+fn run_full_check(repo_root: &Path) -> Result<Vec<Diagnostic>, LintError> {
+  let cfg = load_config(repo_root)?;
+  let baseline = load_non_py_baseline(repo_root, &cfg.general.baseline_path)?;
+  let files = discover_repo_files(repo_root)?;
+  let empty_dirs = scan_empty_dirs_on_disk(repo_root, &cfg.topology.checked_dir_roots)?;
+  let vfs = RepoVfs::from_disk_paths(repo_root, &files, empty_dirs)?;
+
+  let mut raw_diags = repo_lint_core::check_vfs_raw(&vfs, &cfg)?;
+  raw_diags.extend(contracts::emit_contracts(repo_root, &cfg, true)?);
+
+  Ok(filter_and_check_baseline(raw_diags, &baseline, &cfg.general.baseline_path))
+}
+
+fn parse_cli(args: &[String]) -> Option<ParsedCli> {
+  let mut root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+  let mut format = OutputFormat::Human;
+  let mut check_only = false;
+  let mut base: Option<String> = None;
+  let mut request_file: Option<PathBuf> = None;
+  let mut positional: Vec<String> = Vec::new();
+
+  let mut idx = 0;
+  while idx < args.len() {
+    let arg = &args[idx];
+    if let Some(fmt_val) = arg.strip_prefix("--format=") {
+      format = parse_format(fmt_val)?;
+    } else if arg == "--root" {
+      idx += 1;
+      root = PathBuf::from(args.get(idx)?);
+    } else if arg == "--base" {
+      idx += 1;
+      base = Some(args.get(idx)?.clone());
+    } else if let Some(b) = arg.strip_prefix("--base=") {
+      base = Some(b.to_owned());
+    } else if arg == "--request-file" {
+      idx += 1;
+      request_file = Some(PathBuf::from(args.get(idx)?));
+    } else if arg == "--check" {
+      check_only = true;
+    } else if arg.starts_with('-') {
+      return None;
+    } else {
+      positional.push(arg.clone());
+    }
+    idx += 1;
+  }
+
+  let cmd_name = positional.first().map_or("check", String::as_str);
+  let subcommand = match cmd_name {
+    "check" if positional.len() <= 1 && !check_only && base.is_none() && request_file.is_none() => {
+      Subcommand::Check
+    }
+    "check-thresholds" if positional.len() == 1 && !check_only && request_file.is_none() => {
+      Subcommand::CheckThresholds { base }
+    }
+    "check-symbols"
+      if positional.len() >= 2 && !check_only && base.is_none() && request_file.is_none() =>
+    {
+      Subcommand::CheckSymbols { artifacts: positional[1..].iter().map(PathBuf::from).collect() }
+    }
+    "emit-contracts" if positional.len() == 1 && base.is_none() && request_file.is_none() => {
+      Subcommand::EmitContracts { check_only }
+    }
+    "metrics"
+      if positional.len() == 1 && !check_only && base.is_none() && request_file.is_none() =>
+    {
+      Subcommand::Metrics
+    }
+    "digest" if positional.len() == 1 && !check_only && base.is_none() => {
+      Subcommand::Digest { request_file }
+    }
+    _ => return None,
+  };
+  Some(ParsedCli { root, format, subcommand })
+}
+
+fn parse_format(raw: &str) -> Option<OutputFormat> {
+  match raw {
+    "human" => Some(OutputFormat::Human),
+    "agent-jsonl" => Some(OutputFormat::AgentJsonl),
+    _ => None,
+  }
+}
+
+fn emit_diagnostics(
+  diags: &[Diagnostic],
+  format: OutputFormat,
+  use_stderr_color: bool,
+  stdout: &mut dyn Write,
+  stderr: &mut dyn Write,
+) {
+  match format {
+    OutputFormat::AgentJsonl => {
+      for diag in diags {
+        if let Ok(line) = serde_json::to_string(diag) {
+          drop(writeln!(stdout, "{line}"));
+        }
+      }
+    }
+    OutputFormat::Human => {
+      let (red, bold, reset) =
+        if use_stderr_color { ("\x1b[31m", "\x1b[1m", "\x1b[0m") } else { ("", "", "") };
+      for diag in diags {
+        drop(writeln!(
+          stderr,
+          "{red}{}{reset}[{bold}{}{reset}] {}:{}: {}",
+          diag.severity, diag.rule, diag.file, diag.line, diag.message
+        ));
+      }
+      if !diags.is_empty() {
+        drop(writeln!(stderr, "repo_lint: {} violation(s) found.", diags.len()));
+      }
+    }
+  }
+}
+
+fn should_use_stderr_color() -> bool {
+  if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
+    return false;
+  }
+  std::io::stderr().is_terminal()
+}
+
+fn read_stdin_utf8() -> Result<String, LintError> {
+  let mut buf = String::new();
+  std::io::stdin()
+    .read_to_string(&mut buf)
+    .map_err(|source| LintError::Io { path: PathBuf::from("stdin"), source })?;
+  Ok(buf)
+}
+
+#[cfg(test)]
+#[path = "main_test.rs"]
+mod tests;

@@ -27,7 +27,7 @@ enum KernelKind {
 /// preserving `0-ULP` parity between SIMD batches and single-pixel kernels (`Scanline`,
 /// `FloodFill`, and `MarianiSilver`).
 ///
-/// `doc-ref: math_01#hardware-fma-quarantine-and-cross-isa-bit-exactness`
+/// `proof-ref: math_01#hardware-fma-quarantine-and-cross-isa-bit-exactness`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct KernelDispatch(KernelKind);
 

@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
+from review_loop import schema
 from review_loop.arbiter.macro import MACRO_ROLE_TITLE, format_round2_convergence_block
 from review_loop.deduplicate import normalize_repo_path
 from review_loop.digest import StructuralDigest
@@ -28,71 +29,54 @@ _PROMOTE_TARGETS = ("none", "S0_test_or_lint", "struct_or_skill_invariant")
 _RESOLUTION_MODES = ("single_axis_commit", "open_frame")
 _MAX_ARBITER_DECISIONS = 3
 
-_STR_FIELD: dict[str, object] = {"type": "string"}
-_NON_EMPTY_STR_FIELD: dict[str, object] = {"type": "string", "minLength": MIN_OPTION_CHARS}
-_STR_LIST_FIELD: dict[str, object] = {"type": "array", "items": _STR_FIELD}
-_SEVERITY_FIELD: dict[str, object] = {"type": "string", "enum": ["high", "medium", "low"]}
-_QUESTION_FIELD: dict[str, object] = {
-  "type": "string",
-  "minLength": MIN_QUESTION_CHARS,
-  "maxLength": MAX_QUESTION_CHARS,
-}
-_OPTION_LABEL_FIELD: dict[str, object] = {
-  "type": "string",
-  "minLength": MIN_OPTION_CHARS,
-  "maxLength": MAX_OPTION_LABEL_CHARS,
-}
-_DECISION_OPTION_FIELD: dict[str, object] = {
-  "type": "object",
-  "properties": {
+_NON_EMPTY_STR_FIELD = schema.string_field(min_length=MIN_OPTION_CHARS)
+_QUESTION_FIELD = schema.string_field(min_length=MIN_QUESTION_CHARS, max_length=MAX_QUESTION_CHARS)
+_OPTION_LABEL_FIELD = schema.string_field(
+  min_length=MIN_OPTION_CHARS, max_length=MAX_OPTION_LABEL_CHARS
+)
+_DECISION_OPTION_FIELD = schema.object_schema(
+  {
     "label": _OPTION_LABEL_FIELD,
     "mechanics": _NON_EMPTY_STR_FIELD,
     "pros": _NON_EMPTY_STR_FIELD,
     "cons": _NON_EMPTY_STR_FIELD,
   },
-  "required": ["label", "mechanics", "pros", "cons"],
-}
+  ("label", "mechanics", "pros", "cons"),
+)
 
-ARBITER_SCHEMA: dict[str, object] = {
-  "type": "object",
-  "properties": {
-    "vetoed_ids": _STR_LIST_FIELD,
-    "promoted_auto_fixes": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {"source_id": _STR_FIELD, "file": _STR_FIELD, "fix": _STR_FIELD},
-        "required": ["source_id", "file", "fix"],
-      },
-    },
-    "decisions": {
-      "type": "array",
-      "maxItems": _MAX_ARBITER_DECISIONS,
-      "items": {
-        "type": "object",
-        "properties": {
-          "source_ids": {"type": "array", "items": _STR_FIELD, "minItems": 1},
-          "depends_on": {"type": "array", "items": {"type": "integer", "minimum": 1}},
-          "resolution_mode": {"type": "string", "enum": list(_RESOLUTION_MODES)},
-          "severity": _SEVERITY_FIELD,
-          "file": _STR_FIELD,
-          "related_files": _STR_LIST_FIELD,
-          "symbol": _STR_FIELD,
-          "title": _STR_FIELD,
+ARBITER_SCHEMA: dict[str, object] = schema.object_schema(
+  {
+    "vetoed_ids": schema.STR_LIST_FIELD,
+    "promoted_auto_fixes": schema.array_field(
+      schema.object_schema(
+        {"source_id": schema.STR_FIELD, "file": schema.STR_FIELD, "fix": schema.STR_FIELD},
+        ("source_id", "file", "fix"),
+      )
+    ),
+    "decisions": schema.array_field(
+      schema.object_schema(
+        {
+          "source_ids": schema.array_field(schema.STR_FIELD, min_items=1),
+          "depends_on": schema.array_field(schema.POS_INT_FIELD),
+          "resolution_mode": schema.enum_field(_RESOLUTION_MODES),
+          "severity": schema.SEVERITY_FIELD,
+          "file": schema.STR_FIELD,
+          "related_files": schema.STR_LIST_FIELD,
+          "symbol": schema.STR_FIELD,
+          "title": schema.STR_FIELD,
           "question": _QUESTION_FIELD,
-          "invariant_or_reachability": _STR_FIELD,
-          "why": _STR_FIELD,
-          "specimen": _STR_FIELD,
-          "options": {
-            "type": "array",
-            "items": _DECISION_OPTION_FIELD,
-            "minItems": MIN_DECISION_OPTIONS,
-            "maxItems": MAX_DECISION_OPTIONS,
-          },
+          "invariant_or_reachability": schema.STR_FIELD,
+          "why": schema.STR_FIELD,
+          "specimen": schema.STR_FIELD,
+          "options": schema.array_field(
+            _DECISION_OPTION_FIELD,
+            min_items=MIN_DECISION_OPTIONS,
+            max_items=MAX_DECISION_OPTIONS,
+          ),
           "recommendation_sacrifice": _NON_EMPTY_STR_FIELD,
-          "promote_to": {"type": "string", "enum": list(_PROMOTE_TARGETS)},
+          "promote_to": schema.enum_field(_PROMOTE_TARGETS),
         },
-        "required": [
+        (
           "source_ids",
           "depends_on",
           "resolution_mode",
@@ -106,13 +90,14 @@ ARBITER_SCHEMA: dict[str, object] = {
           "options",
           "recommendation_sacrifice",
           "promote_to",
-        ],
-      },
-    },
-    "architectural_notes": _STR_LIST_FIELD,
+        ),
+      ),
+      max_items=_MAX_ARBITER_DECISIONS,
+    ),
+    "architectural_notes": schema.STR_LIST_FIELD,
   },
-  "required": ["vetoed_ids", "promoted_auto_fixes", "decisions", "architectural_notes"],
-}
+  ("vetoed_ids", "promoted_auto_fixes", "decisions", "architectural_notes"),
+)
 
 
 @dataclasses.dataclass(frozen=True)

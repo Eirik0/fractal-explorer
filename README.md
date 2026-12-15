@@ -129,7 +129,7 @@ launch:
 | `just check-embed`                     | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`                      |
 | `just fix`                             | Regenerate `*_api.ts` contracts, `ci.yaml`, and auto-format/fix code, configs, HTML, CSS, and Markdown         |
 | `just clean`                           | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                                           |
-| `just clean-all`                       | Run `just clean` and remove `.venv` and `node_modules` via `.venv`-safe `tools/ci/clean.py`                    |
+| `just clean-all`                       | Run `just clean` and remove `.venv` and `node_modules` via `.venv`-safe `tools/tasks/clean.py`                 |
 
 ## Repository Layout
 
@@ -157,10 +157,11 @@ launch:
   `100%`-portable Stratum `S0` framework lint policy and `S1` complexity thresholds.
 - `tools/ci/` — Declarative Target-DAG CI compiler (`project.toml` + `.github/ci.toml` -> static
   per-OS `.github/workflows/ci.yaml` with `setup-repo-lint` / `REPO_LINT_BIN` binary handoff), PR
-  reverse-dependency change detector, terminal gate evaluator, `.venv`-safe cross-OS cleanup helper
-  (`clean.py`), `CWD`-safe Git subprocess boundary (`git_cli.py`), diff-scoped `cargo-mutants`
-  runner (`mutants.py`), declarative JSON/TOML boundary decoders (`decoders.py`), multi-OS release
+  reverse-dependency change detector, terminal gate evaluator, `CWD`-safe Git subprocess boundary
+  (`git_cli.py`), declarative JSON/TOML boundary decoders (`decoders.py`), multi-OS release
   planner/packager (`release.py`), and co-located `pytest`/`Hypothesis` `*_test.py` suites.
+- `tools/tasks/` — Cross-OS workspace task runners: `.venv`-safe cleanup helper (`clean.py`) and
+  diff-scoped `cargo-mutants` runner (`mutants.py`) with co-located `*_test.py` suites.
 - `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`,
   `rust-and-os.txt`, `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
 - `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management

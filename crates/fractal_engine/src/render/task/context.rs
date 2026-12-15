@@ -147,7 +147,7 @@ impl<'a> TaskContext<'a> {
     }
     // Require >= 1 completed unit of work per slice so a slow pixel never stalls a cooperative
     // budget.
-    // doc-ref: concurrency_01#cooperative-time-slice-monotonic-progress
+    // proof-ref: concurrency_01#cooperative-time-slice-monotonic-progress
     if self.samples.made_progress.get()
       && self.yield_budget.is_some_and(|budget| budget.is_expired())
     {

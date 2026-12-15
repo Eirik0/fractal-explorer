@@ -21,7 +21,7 @@ flowchart LR
   S2["S2: Governance, Review, & Smoke (AGENTS.md, docs/*, .agents/*, bundle_smoke_test.ts)"]
   S3["Architect Oracle (ask_question & SPEC_CONFLICT)"]
   S0 -->|"Gates DAGs, Stepdown, contracts, tests, & thresholds"| S1
-  S0 -->|"Gates fences, doc-ref anchors, budgets, & specimens"| S2
+  S0 -->|"Gates fences, proof-ref anchors, budgets, & specimens"| S2
   S2 -->|"Audits semantic SoC, duplication, & S0/Gov diffs"| S1
   S3 -->|"Authorizes trade-offs & spec changes"| S2
 ```
@@ -60,7 +60,7 @@ flowchart LR
     `# ruff: noqa`, `# type: ignore`, `# pyright: ignore`, and `# pyright:` mode/rule directives),
     exempting only TypeScript test fakes (`*_test.ts`, `*test_support.ts`) and
     `allowed_suppression_paths` in `repo_lint.toml` and `project.toml`
-    (`src/worker/worker_transport.ts` plus the 5 declarative Python JSON/TOML boundary decoders).
+    (`src/worker/worker_transport.ts` plus the 4 declarative Python JSON/TOML boundary decoders).
 - **PR Threshold Protection (`repo_lint check-thresholds`):** Pull-request CI compares linter,
   formatter, `repo_lint.toml`, and `project.toml` ceilings against the base branch
   (`fetch_depth = 0`) and rejects any PR touching `S1` files that relaxes numeric complexity,
@@ -169,11 +169,11 @@ Lower invariants to the lowest-numbered rung that can express them before writin
 5. **`1–3` line math or memory-ordering notes & bidirectional proof parity
    (`proof-symbol-parity`):** Proof files under `docs/proofs/` carry unique `<domain>_<NN>_*.md` IDs
    (`math_01`, `concurrency_01`), cited via canonical short `<id>#<slug>` anchors—whole-line
-   ``/// `doc-ref: math_01#<slug>` `` (or `//!`, TS JSDoc ``* `doc-ref: math_01#<slug>` ``) doc
-   pills preceded by a blank doc-comment separator line or adjacent `doc-ref:` pill, or standalone
-   `// doc-ref: concurrency_01#<slug>` / `# doc-ref: <id>#<slug>` plain comments (zero `"See "`,
+   ``/// `proof-ref: math_01#<slug>` `` (or `//!`, TS JSDoc ``* `proof-ref: math_01#<slug>` ``) doc
+   pills preceded by a blank doc-comment separator line or adjacent `proof-ref:` pill, or standalone
+   `// proof-ref: concurrency_01#<slug>` / `# proof-ref: <id>#<slug>` plain comments (zero `"See "`,
    parens, or trailing periods). Every `##` theorem heading in `docs/proofs/*.md` must have `>= 1`
-   live non-test `doc-ref:` citation and an AST-verified `**Symbols:**` inventory.
+   live non-test `proof-ref:` citation and an AST-verified `**Symbols:**` inventory.
 6. **Bulleted precondition-by-precondition `// SAFETY:` proofs** on every `unsafe` block.
 
 Ban operational narration that restates code, `# Panics` prose on obvious `assert!` calls, changelog

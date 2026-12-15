@@ -3,7 +3,7 @@
 # Domain Proofs M1: IEEE-754 Viewport Bounds & Escape-Time Kernels
 
 This document establishes the mathematical, IEEE-754 binary64, and complex-dynamical invariants
-referenced via `doc-ref:` anchors across `fractal_core` and `fractal_engine` (see
+referenced via `proof-ref:` anchors across `fractal_core` and `fractal_engine` (see
 [`concurrency_01_atomics_and_tiles.md`](./concurrency_01_atomics_and_tiles.md) for lock-free tile
 publication and cooperative interrupt proofs).
 
