@@ -23,8 +23,8 @@ macro_rules! fma_mul_add {
   }};
 }
 
-// NaN-safe `< 4.0` escape-time bailout with cardioid/period-2 bulb shortcuts and Brent cycle checks
-// (doc-ref: math_01_ieee754_and_kernels.md#nan-safe-bailout-polarities-and-cycle-detection).
+// NaN-safe `< 4.0` escape-time bailout with cardioid/period-2 bulb and Brent cycle checks.
+// doc-ref: math_01#nan-safe-bailout-polarities-and-cycle-detection
 macro_rules! iterate_loop_body {
   (
     $c:expr,

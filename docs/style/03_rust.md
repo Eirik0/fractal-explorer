@@ -93,7 +93,7 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
 
   - **Both `NaN`-safe bailout polarities:** Always place `<` inside a positive ordered comparison so
     `NaN` evaluates to `false` and terminates immediately
-    (`doc-ref: math_01_ieee754_and_kernels.md#nan-safe-bailout-polarities-and-cycle-detection`):
+    (`doc-ref: math_01#nan-safe-bailout-polarities-and-cycle-detection`):
 
     ```rust
     // Continuation polarity (plain integer escape-time loop):
@@ -115,7 +115,7 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
     by `#[target_feature(enable = "avx2,fma")]` (`x86_64`) or `#[target_feature(enable = "neon")]`
     (`aarch64`), verified across native PE/ELF/Mach-O and unstripped `wasm32` release builds by
     `repo_lint check-symbols`
-    (`doc-ref: math_01_ieee754_and_kernels.md#hardware-fma-quarantine-and-cross-isa-bit-exactness`).
+    (`doc-ref: math_01#hardware-fma-quarantine-and-cross-isa-bit-exactness`).
   - **SIMD helper vs. cross-boundary `#[target_feature]` (`rust-target-feature-inline`):** Mark
     private intra-ISA vector helpers `#[target_feature(enable = "...")]` + `#[inline]` so LLVM
     inlines them cleanly into matching `#[target_feature]` callers, while **never** putting

@@ -25,8 +25,9 @@ enum KernelKind {
 ///
 /// Resolved once per render task so inner loops incur zero per-pixel feature detection while
 /// preserving `0-ULP` parity between SIMD batches and single-pixel kernels (`Scanline`,
-/// `FloodFill`, and `MarianiSilver`)
-/// (`doc-ref: math_01_ieee754_and_kernels.md#hardware-fma-quarantine-and-cross-isa-bit-exactness`).
+/// `FloodFill`, and `MarianiSilver`).
+///
+/// `doc-ref: math_01#hardware-fma-quarantine-and-cross-isa-bit-exactness`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct KernelDispatch(KernelKind);
 

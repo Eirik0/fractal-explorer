@@ -150,9 +150,9 @@ Lower invariants to the lowest-numbered rung that can express them before writin
 4. **Concise module doc headers (`//!` / `/** ... */` / `"""..."""`)** on crate roots (`lib.rs`,
    `main.rs`) and non-obvious modules—never forced boilerplate on self-explanatory files—with
    AST-verified `[Symbol]` links.
-5. **`1–3` line math or memory-ordering notes** citing verified `doc-ref:` anchors in `docs/proofs/`
-   (for example, `// doc-ref: math_01_ieee754_and_kernels.md#...` or
-   `// doc-ref: concurrency_01_atomics_and_tiles.md#...`).
+5. **`1–3` line math or memory-ordering notes** citing verified short `<id>#<slug>` `doc-ref:`
+   anchors in `docs/proofs/` (whole-line ``/// `doc-ref: math_01#<slug>` `` doc pills or standalone
+   `// doc-ref: concurrency_01#<slug>` implementation comments).
 6. **Bulleted precondition-by-precondition `// SAFETY:` proofs** on every `unsafe` block.
 
 Ban operational narration that restates code, `# Panics` prose on obvious `assert!` calls, changelog

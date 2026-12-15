@@ -51,6 +51,7 @@ pub(crate) fn check_topology(
   doc_parity::check_toolchain_and_duplicate_crate_parity(repo_root, &file_set, &mut diags)?;
   doc_parity::check_agents_md_budget(repo_root, cfg, &mut diags)?;
   doc_parity::check_markdown_links(repo_root, files, &mut diags)?;
+  doc_parity::check_doc_command_parity(repo_root, files, &file_set, &mut diags)?;
   config_sort::check_config_sorting(repo_root, cfg, files, &file_set, &mut diags)?;
 
   Ok(diags)

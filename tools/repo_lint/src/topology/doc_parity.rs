@@ -1,10 +1,11 @@
-//! Four-way exact semver parity, duplicate-crate sync, `AGENTS.md` budget, and Markdown link gates.
+//! Toolchain semver parity, duplicate-crate sync, `AGENTS.md` budget, link, and `just` parity
+//! gates.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use pulldown_cmark::{Event, Options, Parser as MdParser, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser as MdParser, Tag, TagEnd};
 
 use crate::config::{
   Diagnostic,
@@ -83,6 +84,28 @@ pub(super) fn check_markdown_links(
         validate_markdown_link_dest(repo_root, (rel, line, &dest_url), &mut slug_cache, diags)?;
       }
     }
+  }
+  Ok(())
+}
+
+pub(super) fn check_doc_command_parity(
+  repo_root: &Path,
+  files: &[String],
+  file_set: &BTreeSet<&str>,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  if !file_set.contains("justfile") {
+    return Ok(());
+  }
+  let justfile_raw = read_utf8(&repo_root.join("justfile"))?;
+  let live_commands = parse_justfile_public_commands(&justfile_raw);
+
+  for rel in files {
+    if !is_doc_command_checked_markdown(rel) {
+      continue;
+    }
+    let content = read_utf8(&repo_root.join(rel))?;
+    verify_markdown_just_commands(rel, &content, &live_commands, diags);
   }
   Ok(())
 }
@@ -325,3 +348,194 @@ fn validate_markdown_link_dest(
   }
   Ok(())
 }
+
+fn is_doc_command_checked_markdown(rel: &str) -> bool {
+  matches!(rel, "AGENTS.md" | "README.md")
+    || ((rel.starts_with(".agents/") || rel.starts_with("docs/proofs/")) && has_ext(rel, "md"))
+}
+
+fn parse_justfile_public_commands(raw: &str) -> BTreeSet<String> {
+  let mut commands = BTreeSet::new();
+  let mut pending_private = false;
+
+  for line in raw.lines() {
+    if line.starts_with([' ', '\t']) {
+      pending_private = false;
+      continue;
+    }
+    let trimmed = line.split('#').next().unwrap_or_default().trim();
+    if trimmed.is_empty() {
+      continue;
+    }
+    if let Some(attr_inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+      if attr_inner.split(',').any(|part| part.trim() == "private") {
+        pending_private = true;
+      }
+      continue;
+    }
+    if let Some(after_alias) = trimmed.strip_prefix("alias ")
+      && let Some((lhs, _)) = after_alias.split_once(":=")
+    {
+      let alias_name = lhs.trim();
+      if !pending_private && is_just_identifier(alias_name) {
+        commands.insert(alias_name.to_owned());
+      }
+      pending_private = false;
+      continue;
+    }
+    if trimmed.contains(":=")
+      || trimmed.starts_with("set ")
+      || trimmed.starts_with("export ")
+      || trimmed.starts_with("import ")
+      || trimmed.starts_with("mod ")
+    {
+      pending_private = false;
+      continue;
+    }
+    if let Some((head, _)) = trimmed.split_once(':') {
+      let head_clean = head.trim_start_matches('@').trim();
+      let recipe_name = head_clean.split_whitespace().next().unwrap_or_default();
+      if !pending_private && is_just_identifier(recipe_name) {
+        commands.insert(recipe_name.to_owned());
+      }
+      pending_private = false;
+    }
+  }
+  commands
+}
+
+fn is_just_identifier(candidate: &str) -> bool {
+  !candidate.is_empty()
+    && candidate.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+    && candidate.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+}
+
+fn verify_markdown_just_commands(
+  rel: &str,
+  content: &str,
+  live_commands: &BTreeSet<String>,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let mut in_code_block = false;
+  let mut is_shell_fence = false;
+  let mut fence_offset = 0usize;
+  let mut fence_buf = String::new();
+
+  for (event, range) in MdParser::new_ext(content, Options::all()).into_offset_iter() {
+    match event {
+      Event::Start(Tag::CodeBlock(kind)) => {
+        in_code_block = true;
+        fence_offset = range.start;
+        fence_buf.clear();
+        is_shell_fence = match kind {
+          CodeBlockKind::Fenced(info) => is_shell_fence_info(&info),
+          CodeBlockKind::Indented => false,
+        };
+      }
+      Event::End(TagEnd::CodeBlock) => {
+        if is_shell_fence {
+          let base_line = line_number_at_offset(content, fence_offset);
+          for (idx, line) in fence_buf.lines().enumerate() {
+            let uncommented = line.split('#').next().unwrap_or_default();
+            report_unknown_just_recipes(
+              rel,
+              base_line + idx + 1,
+              uncommented,
+              live_commands,
+              diags,
+            );
+          }
+        }
+        in_code_block = false;
+        is_shell_fence = false;
+      }
+      Event::Text(text) if in_code_block && is_shell_fence => fence_buf.push_str(&text),
+      Event::Code(code_span) if !in_code_block => {
+        let line = line_number_at_offset(content, range.start);
+        report_unknown_just_recipes(rel, line, &code_span, live_commands, diags);
+      }
+      _ => {}
+    }
+  }
+}
+
+fn is_shell_fence_info(info: &str) -> bool {
+  let lang = info.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+  matches!(
+    lang.as_str(),
+    "bash" | "bat" | "cmd" | "console" | "powershell" | "pwsh" | "sh" | "shell" | "zsh"
+  )
+}
+
+fn report_unknown_just_recipes(
+  rel: &str,
+  line: usize,
+  snippet: &str,
+  live_commands: &BTreeSet<String>,
+  diags: &mut Vec<Diagnostic>,
+) {
+  for recipe in extract_just_recipe_invocations(snippet) {
+    if !live_commands.contains(&recipe) {
+      diags.push(Diagnostic::error(
+        rel,
+        line,
+        "doc-command-parity",
+        format!(
+          "Unknown `just {recipe}` reference; no matching public recipe or alias exists in `justfile`."
+        ),
+      ));
+    }
+  }
+}
+
+fn extract_just_recipe_invocations(snippet: &str) -> Vec<String> {
+  let tokens: Vec<&str> = snippet.split_whitespace().collect();
+  let mut out = Vec::new();
+  let mut idx = 0usize;
+  let mut at_cmd_start = true;
+
+  while idx < tokens.len() {
+    let raw = tokens[idx];
+    if matches!(raw, "$" | ">" | "{" | "(" | "then" | "else" | "do") {
+      at_cmd_start = true;
+      idx += 1;
+      continue;
+    }
+    let ends_clause = raw.ends_with([';', '|', '&', ')']) || matches!(raw, ";" | "|" | "||" | "&&");
+    let cleaned = trim_command_token(raw);
+    if at_cmd_start && cleaned == "just" && !ends_clause {
+      if let Some(&raw_next) = tokens.get(idx + 1) {
+        let next_ends =
+          raw_next.ends_with([';', '|', '&', ')']) || matches!(raw_next, ";" | "|" | "||" | "&&");
+        let candidate = trim_command_token(raw_next);
+        if should_validate_just_target(candidate) {
+          out.push(candidate.to_owned());
+        }
+        at_cmd_start = next_ends;
+        idx += 2;
+        continue;
+      }
+      break;
+    }
+    at_cmd_start = ends_clause;
+    idx += 1;
+  }
+  out
+}
+
+fn trim_command_token(raw: &str) -> &str {
+  let left = raw.trim_start_matches(['(', '{']);
+  let trimmed = left.trim_end_matches([',', ';', ')']);
+  if left.contains('{') { trimmed } else { trimmed.trim_end_matches('}') }
+}
+
+fn should_validate_just_target(candidate: &str) -> bool {
+  !candidate.is_empty()
+    && !candidate.starts_with(['-', '>', '<', '=', '!', '$', '"', '\''])
+    && !candidate.contains(['<', '>', '/', '\\'])
+    && !matches!(candidate, "|" | "||" | "&&" | ";")
+}
+
+#[cfg(test)]
+#[path = "doc_parity_test.rs"]
+mod tests;
