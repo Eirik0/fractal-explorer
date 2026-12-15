@@ -78,6 +78,28 @@ pub fn collect_static_import_pairs(vfs: &RepoVfs) -> BTreeSet<(String, String)> 
   pairs
 }
 
+pub(crate) fn check_topology_file(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  rel_path: &str,
+) -> Result<Vec<Diagnostic>, LintError> {
+  let norm = normalize_rel_path(rel_path);
+  let mut diags = Vec::new();
+  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
+  check_filenames_barrels_and_extensions(cfg, std::slice::from_ref(&norm), &mut diags);
+  check_single_file_budget(vfs, cfg, &norm, &mut diags);
+  check_single_stratum_import_file(vfs, cfg, &norm, &mut diags)?;
+  if is_s1_dep_bound_manifest(cfg, &norm) {
+    check_s1_dependency_bounds(vfs, cfg, &mut diags)?;
+  }
+  target_dag::check_target_dag_and_portability_file(vfs, cfg, &file_set, &norm, &mut diags)?;
+  test_layout::check_test_layout_file(vfs, cfg, &file_set, &norm, &mut diags)?;
+  prop_tests::check_property_test_hygiene_file(vfs, &norm, &mut diags)?;
+  doc_parity::check_doc_parity_file(vfs, cfg, &file_set, &norm, &mut diags)?;
+  config_sort::check_config_sorting_file(vfs, cfg, &norm, &mut diags)?;
+  Ok(diags)
+}
+
 fn check_filenames_barrels_and_extensions(
   cfg: &RepoLintConfig,
   files: &[String],
@@ -159,45 +181,54 @@ fn strip_known_code_ext(file_name: &str) -> &str {
 }
 
 fn check_file_budgets(vfs: &RepoVfs, cfg: &RepoLintConfig, diags: &mut Vec<Diagnostic>) {
-  let max_bytes = cfg.general.max_file_bytes;
-  let max_lines = cfg.general.max_file_lines;
-  if max_bytes.is_none() && max_lines.is_none() {
+  if cfg.general.max_file_bytes.is_none() && cfg.general.max_file_lines.is_none() {
     return;
   }
   for rel in vfs.files() {
-    if is_file_budget_exempt(rel, cfg) {
-      continue;
-    }
-    let Some(raw_bytes) = vfs.read_bytes(rel) else {
-      continue;
-    };
-    if let Some(limit) = max_bytes
-      && raw_bytes.len() > limit
-    {
+    check_single_file_budget(vfs, cfg, rel, diags);
+  }
+}
+
+fn check_single_file_budget(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let max_bytes = cfg.general.max_file_bytes;
+  let max_lines = cfg.general.max_file_lines;
+  if (max_bytes.is_none() && max_lines.is_none()) || is_file_budget_exempt(rel, cfg) {
+    return;
+  }
+  let Some(raw_bytes) = vfs.read_bytes(rel) else {
+    return;
+  };
+  if let Some(limit) = max_bytes
+    && raw_bytes.len() > limit
+  {
+    diags.push(Diagnostic::error(
+      rel,
+      1,
+      "file-budget",
+      format!(
+        "File '{rel}' is {} bytes (> {limit}-byte `read_file` window ceiling); split along a cohesive domain seam.",
+        raw_bytes.len()
+      ),
+    ));
+  }
+  if let Some(limit) = max_lines
+    && let Ok(text) = std::str::from_utf8(raw_bytes)
+  {
+    let line_count = text.lines().count();
+    if line_count > limit {
       diags.push(Diagnostic::error(
         rel,
         1,
         "file-budget",
         format!(
-          "File '{rel}' is {} bytes (> {limit}-byte `read_file` window ceiling); split along a cohesive domain seam.",
-          raw_bytes.len()
+          "File '{rel}' has {line_count} lines (> {limit}-line `read_file` window ceiling); split along a cohesive domain seam."
         ),
       ));
-    }
-    if let Some(limit) = max_lines
-      && let Ok(text) = std::str::from_utf8(raw_bytes)
-    {
-      let line_count = text.lines().count();
-      if line_count > limit {
-        diags.push(Diagnostic::error(
-          rel,
-          1,
-          "file-budget",
-          format!(
-            "File '{rel}' has {line_count} lines (> {limit}-line `read_file` window ceiling); split along a cohesive domain seam."
-          ),
-        ));
-      }
     }
   }
 }
@@ -258,36 +289,61 @@ fn check_stratum_import_isolation(
   let files = vfs.files();
   let file_set: BTreeSet<String> = files.iter().cloned().collect();
   for rel in files {
-    let Some(from_stratum) = classify_stratum(&cfg.targets, rel) else {
-      continue;
-    };
-    if rel == "Cargo.toml" {
-      let raw = vfs.read_utf8(rel)?;
-      check_root_workspace_manifest_strata(raw, cfg, diags)?;
-      continue;
-    }
-    if from_stratum == Stratum::S2 {
-      continue;
-    }
-    if rel.ends_with("/Cargo.toml") {
-      let raw = vfs.read_utf8(rel)?;
-      check_cargo_manifest_strata(rel, from_stratum, raw, cfg, diags)?;
-    } else if has_ext(rel, "ts") {
-      let raw = vfs.read_utf8(rel)?;
-      for spec in extract_ts_import_specifiers(rel, raw) {
-        if let Some(target) = resolve_ts_import_target(rel, &spec, &file_set)
-          && let Some(to_stratum) = classify_stratum(&cfg.targets, &target)
-          && to_stratum != from_stratum
-        {
-          diags.push(Diagnostic::error(
-            rel,
-            1,
-            "stratum-isolation",
-            format!(
-              "Stratum {from_stratum:?} module '{rel}' cannot import {to_stratum:?} module '{target}'."
-            ),
-          ));
-        }
+    check_stratum_import_entry(vfs, cfg, &file_set, rel, diags)?;
+  }
+  Ok(())
+}
+
+fn check_single_stratum_import_file(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  if cfg.targets.is_empty()
+    || !(rel == "Cargo.toml" || rel.ends_with("/Cargo.toml") || has_ext(rel, "ts"))
+  {
+    return Ok(());
+  }
+  let file_set: BTreeSet<String> = vfs.files().iter().cloned().collect();
+  check_stratum_import_entry(vfs, cfg, &file_set, rel, diags)
+}
+
+fn check_stratum_import_entry(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  file_set: &BTreeSet<String>,
+  rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let Some(from_stratum) = classify_stratum(&cfg.targets, rel) else {
+    return Ok(());
+  };
+  if rel == "Cargo.toml" {
+    let raw = vfs.read_utf8(rel)?;
+    return check_root_workspace_manifest_strata(raw, cfg, diags);
+  }
+  if from_stratum == Stratum::S2 {
+    return Ok(());
+  }
+  if rel.ends_with("/Cargo.toml") {
+    let raw = vfs.read_utf8(rel)?;
+    check_cargo_manifest_strata(rel, from_stratum, raw, cfg, diags)?;
+  } else if has_ext(rel, "ts") {
+    let raw = vfs.read_utf8(rel)?;
+    for spec in extract_ts_import_specifiers(rel, raw) {
+      if let Some(target) = resolve_ts_import_target(rel, &spec, file_set)
+        && let Some(to_stratum) = classify_stratum(&cfg.targets, &target)
+        && to_stratum != from_stratum
+      {
+        diags.push(Diagnostic::error(
+          rel,
+          1,
+          "stratum-isolation",
+          format!(
+            "Stratum {from_stratum:?} module '{rel}' cannot import {to_stratum:?} module '{target}'."
+          ),
+        ));
       }
     }
   }
@@ -381,6 +437,13 @@ fn check_cargo_manifest_strata(
     }
   }
   Ok(())
+}
+
+fn is_s1_dep_bound_manifest(cfg: &RepoLintConfig, rel: &str) -> bool {
+  rel == "Cargo.toml"
+    || (!cfg.general.project_manifest_path.is_empty() && rel == cfg.general.project_manifest_path)
+    || (rel.ends_with("/Cargo.toml") && classify_stratum(&cfg.targets, rel) == Some(Stratum::S1))
+    || cfg.topology.zero_dep_npm_packages.iter().any(|p| p == rel)
 }
 
 fn check_s1_dependency_bounds(

@@ -136,6 +136,22 @@ pub(super) fn check_proof_symbol_parity(
   Ok(())
 }
 
+pub(super) fn check_proof_document_symbols_file(
+  vfs: &RepoVfs,
+  file_set: &BTreeSet<&str>,
+  corpus: &ProofCorpus,
+  rel_path: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let mut verifier = SymbolVerifier { vfs, file_set, cache: BTreeMap::new() };
+  for doc in corpus.by_id.values().filter(|doc| doc.rel_path == rel_path) {
+    for theorem in &doc.theorems {
+      verifier.verify_theorem(&doc.rel_path, theorem, diags)?;
+    }
+  }
+  Ok(())
+}
+
 pub(super) fn slugify_gfm(heading: &str) -> String {
   let mut out = String::with_capacity(heading.len());
   for ch in heading.chars() {

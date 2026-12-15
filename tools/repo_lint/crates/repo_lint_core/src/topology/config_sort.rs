@@ -46,6 +46,30 @@ pub(super) fn check_config_sorting(
   Ok(())
 }
 
+pub(super) fn check_config_sorting_file(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  if rel == "Cargo.toml" || rel.ends_with("/Cargo.toml") {
+    check_cargo_lint_tables(rel, vfs.read_utf8(rel)?, diags)?;
+  } else if rel == ".clippy.toml" {
+    check_clippy_toml(vfs.read_utf8(rel)?, diags)?;
+  } else if rel == ".oxlintrc.json" {
+    check_oxlintrc_json(vfs.read_utf8(rel)?, diags)?;
+  } else if rel == DEFAULT_CONFIG_NAME {
+    check_repo_lint_toml(rel, vfs.read_utf8(rel)?, diags)?;
+  } else if !cfg.general.project_manifest_path.is_empty()
+    && rel == cfg.general.project_manifest_path
+  {
+    check_project_toml_topology(rel, vfs.read_utf8(rel)?, diags)?;
+  } else if rel.starts_with("tools/dictionaries/") && has_ext(rel, "txt") {
+    check_spelling_dictionaries(vfs, diags)?;
+  }
+  Ok(())
+}
+
 fn check_cargo_lint_tables(
   rel: &str,
   raw: &str,

@@ -11,6 +11,38 @@ use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
 use crate::outline::gfm_heading_slugs;
 use crate::vfs::RepoVfs;
 
+pub(super) fn check_doc_parity_file(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  file_set: &BTreeSet<&str>,
+  rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  if rel == cfg.general.agents_md_path {
+    check_agents_md_budget(vfs, cfg, diags);
+  }
+  if matches!(
+    rel,
+    "mise.toml"
+      | ".github/ci.toml"
+      | "rust-toolchain.toml"
+      | ".github/workflows/release.yaml"
+      | ".clippy.toml"
+      | "deny.toml"
+  ) {
+    check_toolchain_and_duplicate_crate_parity(vfs, file_set, diags)?;
+  }
+  if is_governed_markdown(rel) {
+    let mut slug_cache = BTreeMap::new();
+    check_single_markdown_links(vfs, rel, &mut slug_cache, diags)?;
+  }
+  if is_doc_command_checked_markdown(rel) && file_set.contains("justfile") {
+    let live_commands = parse_justfile_public_commands(vfs.read_utf8("justfile")?);
+    verify_markdown_just_commands(rel, vfs.read_utf8(rel)?, &live_commands, diags);
+  }
+  Ok(())
+}
+
 pub(super) fn check_toolchain_and_duplicate_crate_parity(
   vfs: &RepoVfs,
   file_set: &BTreeSet<&str>,
@@ -62,15 +94,8 @@ pub(super) fn check_markdown_links(
 ) -> Result<(), LintError> {
   let mut slug_cache: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
   for rel in vfs.files() {
-    if !is_governed_markdown(rel) {
-      continue;
-    }
-    let content = vfs.read_utf8(rel)?;
-    for (event, range) in MdParser::new_ext(content, Options::all()).into_offset_iter() {
-      if let Event::Start(Tag::Link { dest_url, .. }) = event {
-        let line = line_number_at_offset(content, range.start);
-        validate_markdown_link_dest(vfs, (rel, line, &dest_url), &mut slug_cache, diags)?;
-      }
+    if is_governed_markdown(rel) {
+      check_single_markdown_links(vfs, rel, &mut slug_cache, diags)?;
     }
   }
   Ok(())
@@ -265,6 +290,22 @@ fn verify_duplicate_crate_sync(
         "`.clippy.toml` allowed-duplicate-crates ({clippy_duplicates:?}) drifted from `deny.toml` [bans].skip ({deny_duplicates:?})."
       ),
     ));
+  }
+  Ok(())
+}
+
+fn check_single_markdown_links(
+  vfs: &RepoVfs,
+  rel: &str,
+  slug_cache: &mut BTreeMap<String, BTreeSet<String>>,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let content = vfs.read_utf8(rel)?;
+  for (event, range) in MdParser::new_ext(content, Options::all()).into_offset_iter() {
+    if let Event::Start(Tag::Link { dest_url, .. }) = event {
+      let line = line_number_at_offset(content, range.start);
+      validate_markdown_link_dest(vfs, (rel, line, &dest_url), slug_cache, diags)?;
+    }
   }
   Ok(())
 }

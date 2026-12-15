@@ -423,6 +423,7 @@ targets = [
   "fractal-state",
   "repo-lint",
   "repo-lint-core",
+  "repo-lint-lsp",
 ]
 filter_globs = [
   "**/Cargo.lock",

@@ -29,48 +29,7 @@ pub(super) fn check_colocated_tests_and_it_roots(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for rel in vfs.files() {
-    if classify_stratum(&cfg.targets, rel) == Some(Stratum::S1)
-      && rel.contains("/tests/")
-      && has_ext(rel, "rs")
-    {
-      let after_tests = rel.split_once("/tests/").map_or("", |(_, tail)| tail);
-      if after_tests != "it/main.rs" && !after_tests.starts_with("it/") {
-        diags.push(Diagnostic::error(
-          rel,
-          1,
-          "single-it-root",
-          "S1 Rust integration tests under `*/tests/` must consolidate into `tests/it/main.rs`.",
-        ));
-      }
-      continue;
-    }
-
-    if is_unit_test_sibling_path(rel) {
-      if !is_standalone_test_path(&cfg.targets, rel)
-        && let Some(expected_prod) = expected_prod_path_for_test(rel)
-        && !file_set.contains(expected_prod.as_str())
-      {
-        diags.push(Diagnostic::error(
-          rel,
-          1,
-          "orphan-test",
-          format!("Test file '{rel}' has no matching source module '{expected_prod}'."),
-        ));
-      }
-      continue;
-    }
-
-    if is_test_like_path(rel) || cfg.topology.shell_entrypoints.contains(rel) {
-      continue;
-    }
-    if is_executable_prod_file(vfs, rel)? && !has_covering_test(rel, file_set) {
-      diags.push(Diagnostic::error(
-        rel,
-        1,
-        "colocated-test",
-        format!("Executable module '{rel}' requires a co-located `<stem>_test` sibling."),
-      ));
-    }
+    check_single_colocated_or_it_file(vfs, cfg, file_set, rel, diags)?;
   }
   Ok(())
 }
@@ -85,6 +44,72 @@ pub(super) fn check_prod_tsconfig_test_exclusions(
     if file_set.contains(rel.as_str()) {
       check_single_prod_tsconfig(vfs, rel, file_set, diags)?;
     }
+  }
+  Ok(())
+}
+
+pub(super) fn check_test_layout_file(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  file_set: &BTreeSet<&str>,
+  rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  check_single_colocated_or_it_file(vfs, cfg, file_set, rel, diags)?;
+  if cfg.topology.production_tsconfigs.iter().any(|p| p == rel) {
+    check_single_prod_tsconfig(vfs, rel, file_set, diags)?;
+  }
+  Ok(())
+}
+
+fn check_single_colocated_or_it_file(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  file_set: &BTreeSet<&str>,
+  rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  if classify_stratum(&cfg.targets, rel) == Some(Stratum::S1)
+    && rel.contains("/tests/")
+    && has_ext(rel, "rs")
+  {
+    let after_tests = rel.split_once("/tests/").map_or("", |(_, tail)| tail);
+    if after_tests != "it/main.rs" && !after_tests.starts_with("it/") {
+      diags.push(Diagnostic::error(
+        rel,
+        1,
+        "single-it-root",
+        "S1 Rust integration tests under `*/tests/` must consolidate into `tests/it/main.rs`.",
+      ));
+    }
+    return Ok(());
+  }
+
+  if is_unit_test_sibling_path(rel) {
+    if !is_standalone_test_path(&cfg.targets, rel)
+      && let Some(expected_prod) = expected_prod_path_for_test(rel)
+      && !file_set.contains(expected_prod.as_str())
+    {
+      diags.push(Diagnostic::error(
+        rel,
+        1,
+        "orphan-test",
+        format!("Test file '{rel}' has no matching source module '{expected_prod}'."),
+      ));
+    }
+    return Ok(());
+  }
+
+  if is_test_like_path(rel) || cfg.topology.shell_entrypoints.contains(rel) {
+    return Ok(());
+  }
+  if is_executable_prod_file(vfs, rel)? && !has_covering_test(rel, file_set) {
+    diags.push(Diagnostic::error(
+      rel,
+      1,
+      "colocated-test",
+      format!("Executable module '{rel}' requires a co-located `<stem>_test` sibling."),
+    ));
   }
   Ok(())
 }

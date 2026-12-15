@@ -14,7 +14,12 @@ use std::path::Path;
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-use self::proof_symbols::{check_proof_symbol_parity, load_proof_corpus};
+use self::proof_symbols::{
+  ProofCorpus,
+  check_proof_document_symbols_file,
+  check_proof_symbol_parity,
+  load_proof_corpus,
+};
 use self::proofs::DocRefTracker;
 pub(crate) use self::proofs::gfm_heading_slugs;
 use crate::config::{RepoLintConfig, line_number_at_offset};
@@ -33,44 +38,103 @@ pub fn check_outline(vfs: &RepoVfs, cfg: &RepoLintConfig) -> Result<Vec<Diagnost
   let file_set: BTreeSet<&str> = files.iter().map(String::as_str).collect();
   let proof_corpus = load_proof_corpus(vfs, &mut diags)?;
   let crate_ext_deps = load_all_crate_external_deps(vfs)?;
-  let mut tracker = DocRefTracker::new(&proof_corpus);
+  let mut pass = OutlinePass { cfg, tracker: DocRefTracker::new(&proof_corpus), diags };
 
   for rel in files {
+    let ext_crates = lookup_external_crates(rel, &crate_ext_deps);
+    pass.check_file_entry(vfs, rel, ext_crates)?;
+  }
+
+  let cited_theorems = pass.tracker.into_cited();
+  check_proof_symbol_parity(vfs, &file_set, &proof_corpus, &cited_theorems, &mut pass.diags)?;
+  Ok(pass.diags)
+}
+
+pub(crate) fn check_outline_file(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  rel_path: &str,
+) -> Result<Vec<Diagnostic>, LintError> {
+  let norm = normalize_rel_path(rel_path);
+  if !vfs.is_file(&norm) {
+    return Ok(Vec::new());
+  }
+  let is_proof_doc = norm.starts_with("docs/proofs/")
+    && Path::new(&norm).extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
+  let needs_proof_corpus = is_proof_doc
+    || vfs
+      .read_bytes(&norm)
+      .and_then(|bytes| std::str::from_utf8(bytes).ok())
+      .is_some_and(|src| src.contains("doc-ref:"));
+
+  let mut corpus_diags = Vec::new();
+  let proof_corpus = if needs_proof_corpus {
+    let loaded = load_proof_corpus(vfs, &mut corpus_diags)?;
+    corpus_diags.retain(|diag| diag.file == norm);
+    loaded
+  } else {
+    ProofCorpus::default()
+  };
+  let ext_crates = load_enclosing_crate_external_deps(vfs, &norm)?;
+  let mut pass =
+    OutlinePass { cfg, tracker: DocRefTracker::new(&proof_corpus), diags: corpus_diags };
+  pass.check_file_entry(vfs, &norm, ext_crates.as_ref())?;
+  if is_proof_doc {
+    let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
+    check_proof_document_symbols_file(vfs, &file_set, &proof_corpus, &norm, &mut pass.diags)?;
+  }
+  Ok(pass.diags)
+}
+
+struct OutlinePass<'a> {
+  cfg: &'a RepoLintConfig,
+  tracker: DocRefTracker<'a>,
+  diags: Vec<Diagnostic>,
+}
+
+impl OutlinePass<'_> {
+  fn check_file_entry(
+    &mut self,
+    vfs: &RepoVfs,
+    rel: &str,
+    ext_crates: Option<&BTreeSet<String>>,
+  ) -> Result<(), LintError> {
     let ext = Path::new(rel).extension().and_then(|e| e.to_str()).unwrap_or_default();
     let is_test = is_test_like_path(rel);
     if ext.eq_ignore_ascii_case("rs") {
       let content = vfs.read_utf8(rel)?;
-      tracker.check_rust(rel, content, !is_test, &mut diags);
+      self.tracker.check_rust(rel, content, !is_test, &mut self.diags);
       if let Ok(parsed) = syn::parse_file(content) {
-        rust_spacing::check_rust_item_spacing(rel, content, &parsed, &mut diags);
+        rust_spacing::check_rust_item_spacing(rel, content, &parsed, &mut self.diags);
         if is_test {
-          rust_attrs::check_rust_attr_order_and_derives(rel, &parsed, &mut diags);
+          rust_attrs::check_rust_attr_order_and_derives(rel, &parsed, &mut self.diags);
         } else {
-          let ext_crates = lookup_external_crates(rel, &crate_ext_deps);
-          rust::check_rust_outline(rel, &parsed, ext_crates, &mut diags);
+          rust::check_rust_outline(rel, &parsed, ext_crates, &mut self.diags);
         }
       }
     } else if ext.eq_ignore_ascii_case("ts") {
       let content = vfs.read_utf8(rel)?;
-      tracker.check_ts(rel, content, !is_test, &mut diags);
+      self.tracker.check_ts(rel, content, !is_test, &mut self.diags);
       if !is_test {
-        ts::check_ts_outline(rel, content, &mut diags);
+        ts::check_ts_outline(rel, content, &mut self.diags);
       }
     } else if ext.eq_ignore_ascii_case("py") {
       let content = vfs.read_utf8(rel)?;
-      tracker.check_python(rel, content, !is_test, &mut diags);
+      self.tracker.check_python(rel, content, !is_test, &mut self.diags);
     } else if ext.eq_ignore_ascii_case("md") && is_governed_markdown(rel) {
       let content = vfs.read_utf8(rel)?;
       if rel.starts_with("docs/") {
-        check_markdown_fences(rel, content, cfg.general.max_doc_fence_columns, &mut diags);
+        check_markdown_fences(
+          rel,
+          content,
+          self.cfg.general.max_doc_fence_columns,
+          &mut self.diags,
+        );
       }
-      tracker.check_markdown(rel, content, &mut diags);
+      self.tracker.check_markdown(rel, content, &mut self.diags);
     }
+    Ok(())
   }
-
-  let cited_theorems = tracker.into_cited();
-  check_proof_symbol_parity(vfs, &file_set, &proof_corpus, &cited_theorems, &mut diags)?;
-  Ok(diags)
 }
 
 fn check_markdown_fences(rel: &str, markdown: &str, max_cols: usize, diags: &mut Vec<Diagnostic>) {
@@ -120,27 +184,55 @@ fn load_all_crate_external_deps(
     if rel.ends_with("/Cargo.toml")
       && let Some(dir) = rel.strip_suffix("/Cargo.toml")
     {
-      let raw = vfs.read_utf8(rel)?;
-      let parsed: toml::Value = toml::from_str(raw)
-        .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
-      let mut deps = BTreeSet::from([
-        "alloc".to_owned(),
-        "core".to_owned(),
-        "proc_macro".to_owned(),
-        "std".to_owned(),
-        "test".to_owned(),
-      ]);
-      for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        if let Some(table) = parsed.get(section).and_then(toml::Value::as_table) {
-          for key in table.keys() {
-            deps.insert(key.replace('-', "_"));
-          }
-        }
-      }
-      map.insert(normalize_rel_path(dir), deps);
+      map.insert(normalize_rel_path(dir), parse_crate_external_deps(vfs, rel)?);
     }
   }
   Ok(map)
+}
+
+fn load_enclosing_crate_external_deps(
+  vfs: &RepoVfs,
+  rel_rs: &str,
+) -> Result<Option<BTreeSet<String>>, LintError> {
+  let is_prod_rs = Path::new(rel_rs).extension().is_some_and(|e| e.eq_ignore_ascii_case("rs"))
+    && !is_test_like_path(rel_rs);
+  if !is_prod_rs {
+    return Ok(None);
+  }
+  let enclosing = vfs
+    .files()
+    .iter()
+    .filter_map(|rel| rel.strip_suffix("/Cargo.toml").map(|dir| (dir, rel.as_str())))
+    .filter(|(dir, _)| rel_rs.starts_with(&format!("{dir}/")))
+    .max_by_key(|(dir, _)| dir.len());
+  match enclosing {
+    Some((_, manifest_rel)) => parse_crate_external_deps(vfs, manifest_rel).map(Some),
+    None => Ok(None),
+  }
+}
+
+fn parse_crate_external_deps(
+  vfs: &RepoVfs,
+  manifest_rel: &str,
+) -> Result<BTreeSet<String>, LintError> {
+  let raw = vfs.read_utf8(manifest_rel)?;
+  let parsed: toml::Value = toml::from_str(raw)
+    .map_err(|err| LintError::Parse { path: manifest_rel.to_owned(), message: err.to_string() })?;
+  let mut deps = BTreeSet::from([
+    "alloc".to_owned(),
+    "core".to_owned(),
+    "proc_macro".to_owned(),
+    "std".to_owned(),
+    "test".to_owned(),
+  ]);
+  for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+    if let Some(table) = parsed.get(section).and_then(toml::Value::as_table) {
+      for key in table.keys() {
+        deps.insert(key.replace('-', "_"));
+      }
+    }
+  }
+  Ok(deps)
 }
 
 fn lookup_external_crates<'a>(

@@ -31,6 +31,36 @@ pub(super) fn check_target_dag_and_portability(
   Ok(())
 }
 
+pub(super) fn check_target_dag_and_portability_file(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  file_set: &BTreeSet<&str>,
+  rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  if !cfg.targets.is_empty() {
+    if rel == cfg.general.project_manifest_path {
+      check_target_dag(vfs, cfg, file_set, diags)?;
+    } else {
+      let single = [rel.to_owned()];
+      validate_total_target_file_coverage(
+        &cfg.general.project_manifest_path,
+        &cfg.targets,
+        &single,
+        diags,
+      );
+      if has_ext(rel, "py") {
+        let py_files: Vec<&str> =
+          vfs.files().iter().map(String::as_str).filter(|p| has_ext(p, "py")).collect();
+        let module_to_file = build_python_module_index(&py_files);
+        verify_single_python_file_imports(vfs, &cfg.targets, rel, &module_to_file, diags)?;
+      }
+    }
+  }
+  check_single_file_portability(vfs, cfg, rel, diags);
+  Ok(())
+}
+
 pub(super) fn collect_cargo_dep_tables(
   parsed: &toml::Value,
   include_dev: bool,
@@ -342,33 +372,43 @@ fn verify_python_target_imports(
   }
   let module_to_file = build_python_module_index(&py_files);
   for &rel in &py_files {
-    let Some(owner_target) = targets.iter().find(|target| target_matches_path(target, rel)) else {
-      continue;
-    };
-    let declared_deps: BTreeSet<&str> = owner_target.deps.iter().map(String::as_str).collect();
-    let src = vfs.read_utf8(rel)?;
-    let mut reported: BTreeSet<String> = BTreeSet::new();
-    for (stmt_line, stmt) in extract_python_logical_statements(src) {
-      for imported_rel in resolve_python_statement_imports(rel, &stmt, &module_to_file) {
-        let Some(to_target) =
-          targets.iter().find(|target| target_matches_path(target, imported_rel))
-        else {
-          continue;
-        };
-        if to_target.id != owner_target.id
-          && !declared_deps.contains(to_target.id.as_str())
-          && reported.insert(to_target.id.clone())
-        {
-          diags.push(Diagnostic::error(
-            rel,
-            stmt_line,
-            "target-dag-python-sync",
-            format!(
-              "Target '{}' module '{rel}' imports '{imported_rel}' (target '{}') without declaring '{}' in `[[targets]].deps`.",
-              owner_target.id, to_target.id, to_target.id
-            ),
-          ));
-        }
+    verify_single_python_file_imports(vfs, targets, rel, &module_to_file, diags)?;
+  }
+  Ok(())
+}
+
+fn verify_single_python_file_imports(
+  vfs: &RepoVfs,
+  targets: &[TargetSpec],
+  rel: &str,
+  module_to_file: &BTreeMap<String, &str>,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let Some(owner_target) = targets.iter().find(|target| target_matches_path(target, rel)) else {
+    return Ok(());
+  };
+  let declared_deps: BTreeSet<&str> = owner_target.deps.iter().map(String::as_str).collect();
+  let src = vfs.read_utf8(rel)?;
+  let mut reported: BTreeSet<String> = BTreeSet::new();
+  for (stmt_line, stmt) in extract_python_logical_statements(src) {
+    for imported_rel in resolve_python_statement_imports(rel, &stmt, module_to_file) {
+      let Some(to_target) = targets.iter().find(|target| target_matches_path(target, imported_rel))
+      else {
+        continue;
+      };
+      if to_target.id != owner_target.id
+        && !declared_deps.contains(to_target.id.as_str())
+        && reported.insert(to_target.id.clone())
+      {
+        diags.push(Diagnostic::error(
+          rel,
+          stmt_line,
+          "target-dag-python-sync",
+          format!(
+            "Target '{}' module '{rel}' imports '{imported_rel}' (target '{}') without declaring '{}' in `[[targets]].deps`.",
+            owner_target.id, to_target.id, to_target.id
+          ),
+        ));
       }
     }
   }
@@ -583,6 +623,28 @@ fn resolve_python_from_base(rel: &str, raw_mod: &str) -> Option<String> {
 }
 
 fn check_project_portability(vfs: &RepoVfs, cfg: &RepoLintConfig, diags: &mut Vec<Diagnostic>) {
+  if cfg.project.banned_project_identifiers.iter().all(String::is_empty)
+    || cfg.portable_roots.is_empty()
+  {
+    return;
+  }
+  for rel in vfs.files() {
+    check_single_file_portability(vfs, cfg, rel, diags);
+  }
+}
+
+fn check_single_file_portability(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) {
+  if cfg.portable_roots.is_empty()
+    || !cfg.portable_roots.iter().any(|pat| glob_matches(pat, rel))
+    || cfg.project.portable_exempt_paths.iter().any(|pat| glob_matches(pat, rel))
+  {
+    return;
+  }
   let banned: Vec<(&str, String)> = cfg
     .project
     .banned_project_identifiers
@@ -590,48 +652,39 @@ fn check_project_portability(vfs: &RepoVfs, cfg: &RepoLintConfig, diags: &mut Ve
     .filter(|ident| !ident.is_empty())
     .map(|ident| (ident.as_str(), ident.to_ascii_lowercase()))
     .collect();
-  if banned.is_empty() || cfg.portable_roots.is_empty() {
+  if banned.is_empty() {
     return;
   }
-
   let manifest_rel = &cfg.general.project_manifest_path;
-  for rel in vfs.files() {
-    if !cfg.portable_roots.iter().any(|pat| glob_matches(pat, rel))
-      || cfg.project.portable_exempt_paths.iter().any(|pat| glob_matches(pat, rel))
-    {
-      continue;
-    }
-    let rel_lower = rel.to_ascii_lowercase();
-    if let Some((orig, _)) = banned.iter().find(|(_, needle)| rel_lower.contains(needle)) {
+  let rel_lower = rel.to_ascii_lowercase();
+  if let Some((orig, _)) = banned.iter().find(|(_, needle)| rel_lower.contains(needle)) {
+    diags.push(Diagnostic::error(
+      rel,
+      1,
+      "project-portability",
+      format!(
+        "Portable framework path '{rel}' contains banned project identifier '{orig}'; move domain files or exempt in `{manifest_rel}`."
+      ),
+    ));
+    return;
+  }
+  let Some(bytes) = vfs.read_bytes(rel) else {
+    return;
+  };
+  let Ok(content) = std::str::from_utf8(bytes) else {
+    return;
+  };
+  for (idx, line) in content.lines().enumerate() {
+    let line_lower = line.to_ascii_lowercase();
+    if let Some((orig, _)) = banned.iter().find(|(_, needle)| line_lower.contains(needle)) {
       diags.push(Diagnostic::error(
         rel,
-        1,
+        idx + 1,
         "project-portability",
         format!(
-          "Portable framework path '{rel}' contains banned project identifier '{orig}'; move domain files or exempt in `{manifest_rel}`."
+          "Hardcoded project identifier '{orig}' is forbidden in portable framework file '{rel}'; move metadata to `{manifest_rel}`."
         ),
       ));
-      continue;
-    }
-
-    let Some(bytes) = vfs.read_bytes(rel) else {
-      continue;
-    };
-    let Ok(content) = std::str::from_utf8(bytes) else {
-      continue;
-    };
-    for (idx, line) in content.lines().enumerate() {
-      let line_lower = line.to_ascii_lowercase();
-      if let Some((orig, _)) = banned.iter().find(|(_, needle)| line_lower.contains(needle)) {
-        diags.push(Diagnostic::error(
-          rel,
-          idx + 1,
-          "project-portability",
-          format!(
-            "Hardcoded project identifier '{orig}' is forbidden in portable framework file '{rel}'; move metadata to `{manifest_rel}`."
-          ),
-        ));
-      }
     }
   }
 }

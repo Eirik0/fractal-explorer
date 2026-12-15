@@ -18,7 +18,7 @@ use self::config::{
   load_config_from_vfs,
   load_non_py_baseline_from_vfs,
 };
-use self::diagnostics::{Diagnostic, LintError};
+use self::diagnostics::{Diagnostic, LintError, normalize_rel_path};
 use self::vfs::RepoVfs;
 
 /// Load policy and optional waiver manifests from `vfs` and execute all pure `S0` analyzers.
@@ -44,6 +44,30 @@ pub fn check_vfs_raw(vfs: &RepoVfs, cfg: &RepoLintConfig) -> Result<Vec<Diagnost
   raw_diags.extend(outline::check_outline(vfs, cfg)?);
   raw_diags.extend(hygiene::check_hygiene(vfs, cfg)?);
   Ok(raw_diags)
+}
+
+/// Execute file-scoped `S0` checks (`topology`, `outline`, and `hygiene`) for a single normalized
+/// `rel_path` inside `vfs` without re-scanning unrelated repository files.
+///
+/// # Errors
+///
+/// Returns `LintError` if `rel_path` or its enclosing crate/proof manifests fail decoding.
+pub fn check_file(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  rel_path: &str,
+) -> Result<Vec<Diagnostic>, LintError> {
+  let norm = normalize_rel_path(rel_path);
+  if !vfs.is_file(&norm) {
+    return Ok(Vec::new());
+  }
+  let mut diags = topology::check_topology_file(vfs, cfg, &norm)?;
+  diags.extend(outline::check_outline_file(vfs, cfg, &norm)?);
+  diags.extend(hygiene::check_hygiene_file(vfs, cfg, &norm)?);
+  diags.retain(|diag| diag.file == norm);
+  diags.sort();
+  diags.dedup();
+  Ok(diags)
 }
 
 #[cfg(test)]

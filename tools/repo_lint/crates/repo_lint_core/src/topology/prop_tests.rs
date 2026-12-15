@@ -34,25 +34,34 @@ pub(super) fn check_property_test_hygiene(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for rel in vfs.files() {
-    if rel.ends_with(".proptest-regressions") {
-      diags.push(Diagnostic::error(
-        rel,
-        1,
-        "proptest-regressions",
-        "Committed `.proptest-regressions` file is forbidden; encode regressions as deterministic unit tests.",
-      ));
-      continue;
-    }
-    if !is_tier1_unit_test_file(rel) {
-      continue;
-    }
-    if has_ext(rel, "rs") {
-      let source = vfs.read_utf8(rel)?;
-      check_rust_test_file(rel, source, diags);
-    } else if has_ext(rel, "ts") {
-      let source = vfs.read_utf8(rel)?;
-      check_ts_test_file(rel, source, diags);
-    }
+    check_property_test_hygiene_file(vfs, rel, diags)?;
+  }
+  Ok(())
+}
+
+pub(super) fn check_property_test_hygiene_file(
+  vfs: &RepoVfs,
+  rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  if rel.ends_with(".proptest-regressions") {
+    diags.push(Diagnostic::error(
+      rel,
+      1,
+      "proptest-regressions",
+      "Committed `.proptest-regressions` file is forbidden; encode regressions as deterministic unit tests.",
+    ));
+    return Ok(());
+  }
+  if !is_tier1_unit_test_file(rel) {
+    return Ok(());
+  }
+  if has_ext(rel, "rs") {
+    let source = vfs.read_utf8(rel)?;
+    check_rust_test_file(rel, source, diags);
+  } else if has_ext(rel, "ts") {
+    let source = vfs.read_utf8(rel)?;
+    check_ts_test_file(rel, source, diags);
   }
   Ok(())
 }

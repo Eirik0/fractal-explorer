@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "crates/repo_lint",
   "crates/repo_lint_core",
+  "crates/repo_lint_lsp",
 ]
 
 [workspace.package]

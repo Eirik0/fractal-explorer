@@ -1,5 +1,5 @@
-//! Declarative `repo_lint.toml` policy + `project.toml` Target-DAG loader, baseline filtering,
-//! and POSIX globbing.
+//! Declarative `repo_lint.toml` policy, `project.toml` Target-DAG, waiver baseline filtering,
+//! stratum classification, and POSIX globbing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -332,6 +332,20 @@ pub fn filter_and_check_baseline(
       }
     }
   }
+  active.sort();
+  active.dedup();
+  active
+}
+
+#[must_use]
+pub fn filter_file_baseline(
+  raw_diags: Vec<Diagnostic>,
+  baseline: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<Diagnostic> {
+  let mut active: Vec<Diagnostic> = raw_diags
+    .into_iter()
+    .filter(|diag| !baseline.get(&diag.file).is_some_and(|rules| rules.contains(&diag.rule)))
+    .collect();
   active.sort();
   active.dedup();
   active
