@@ -166,8 +166,6 @@ launch:
   `rust-and-os.txt`, `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
 - `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management
   (`fractal_explorer` + Vite, supporting `--no-open` / `--help`).
-- `tools/linters/` — Custom `oxlint` (`project/*`) and `html-validate` (`strict-html/*`) rules and
-  unit tests.
 - `tools/py_repo_lint/` — Isolated Stratum `S0` Python 3.15 `ast` outline (`py-constructor-first`,
   `no-ambiguous-bool-params`, `no-nested-named-fns`), stratum-isolation, suppression, and co-located
   test verifier (`check.py`) plus `review-loop` Stage-0 Python signature and constant digest
@@ -175,9 +173,10 @@ launch:
 - `tools/repo_lint/` — Isolated Stratum `S0` Rust static verifier (`project.toml` +
   `repo_lint.toml`) enforcing strata isolation, acyclic Rust `mod` graphs, `<= 800`-line /
   `<= 46,080`-byte `file-budget`, `config-sorted`, `doc-command-parity`, deterministic Stepdown
-  outlines, signature/assertion/comment/test/suppression hygiene, bidirectional `<id>#<slug>`
-  `proof-symbol-parity`, PR anti-ratchet thresholds, symbol tables, DTO contracts, `review-loop` AST
-  digests, and evolutionary repository metrics.
+  outlines, native CSS / strict-HTML / `oxc_ast` TypeScript hygiene, signature/assertion/comment/
+  test/suppression hygiene, bidirectional `<id>#<slug>` `proof-symbol-parity`, PR anti-ratchet
+  thresholds, symbol tables, DTO contracts, `review-loop` AST digests, and evolutionary repository
+  metrics.
 - [`docs/plans/roadmap.md`](docs/plans/roadmap.md) — Sequenced 10-phase engineering and product
   roadmap across workspace crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming,
   `Oklab`/3D shading, BLA deep-zoom perturbation, Forward-Mode AD formula compilation, and

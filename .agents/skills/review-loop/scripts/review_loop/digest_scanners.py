@@ -306,7 +306,7 @@ def _build_repo_lint_file_pairs(
 def _is_s0_digest_pair_target(path: str) -> bool:
   return (
     path.endswith((".rs", ".ts", ".py", ".css", ".html", ".wgsl", "mutants.toml"))
-    or path in {".oxlintrc.json", ".cspell.json"}
+    or path == ".cspell.json"
     or path.startswith("tools/dictionaries/")
   )
 

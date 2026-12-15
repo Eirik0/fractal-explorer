@@ -49,7 +49,9 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
 
 ## linters-agentic-meta
 
-- **UI vs. linter scoping:** Keep `.oxlintrc.json` UI overrides
-  (`project/no-inline-style-attribute`, `project/no-side-effect-assert`,
-  `project/pure-api-contract`, `project/safe-url-sink`) scoped to `fractal-explorer-ui/**/*` and
-  `allowEstreeVisitors` scoped strictly to `tools/linters/oxlint/**/*.ts`.
+- **UI vs. config/test scoping:** Keep `.oxlintrc.json` DOM restrictions
+  (`eslint/no-restricted-properties`) scoped to `fractal-explorer-ui/**/*` (exempting `*_dom.ts` for
+  `createElement*` and UI tests), `eslint/no-restricted-globals` (`document`, `window`) scoped to
+  `fractal-explorer-ui/src/worker/**/*.ts`, and native `repo_lint_core` TS AST rules
+  (`ts-identifier-case` object keys on `*.config.*`, `ts-pure-api-contract` `"contract"` on
+  `*_api.ts` and `"consumer"` on other non-test/non-config modules) free of project-specific paths.

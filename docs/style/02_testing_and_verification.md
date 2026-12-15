@@ -15,8 +15,8 @@ isolated, and executed across Rust, TypeScript, and Python.
   - Standard source files across Rust, TypeScript, and Python use `snake_case` stems (carving out
     tool entrypoints such as `__init__.py`, `__main__.py`, `*.config.ts`, `*.d.ts`, `*.golden.json`,
     and `.wgsl` shaders). Drop folder-redundant suffixes (`settings/color.ts`,
-    `oxlint/identifier_case.ts`), reserving suffixes for capability boundaries (`*_api.ts`,
-    `*_dom.ts`, `*_test.*`, `*test_support.*`) and ungrouped role modules (`mouse_controller.ts`,
+    `ts/identifier_case.rs`), reserving suffixes for capability boundaries (`*_api.ts`, `*_dom.ts`,
+    `*_test.*`, `*test_support.*`) and ungrouped role modules (`mouse_controller.ts`,
     `overlay_renderer.ts`).
   - Every production `.rs`, `.ts`, or `.py` file declaring at least one executable function, method,
     or kernel-generating macro (excluding trait signatures, pure re-export facades, and `0`-function
@@ -52,7 +52,7 @@ isolated, and executed across Rust, TypeScript, and Python.
     all `S0` and `S1` production targets): use `.unwrap()` or `?` for routine test setup rather than
     inventing 1-word filler `.expect("ok")` strings, reserving `.expect("...")` in tests for loops
     or multi-step assertions where extra context clarifies failures.
-- **TypeScript (`fractal-explorer-ui/`, `tools/linters/`):**
+- **TypeScript (`fractal-explorer-ui/`):**
   - Execute co-located `<stem>_test.ts` siblings natively on Node 26 (`node --test`) using
     `void describe(...)` and `void it(...)`, paired with bounded `fast-check` property suites.
   - Exclude `*_test.ts`, `*_test/**`, and `*test_support.ts` from production `tsconfig` compilation,

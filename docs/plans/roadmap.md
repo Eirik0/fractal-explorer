@@ -127,7 +127,7 @@ unidirectional UI state, and two-tier verification.
     `AGENTS.md` byte budgets directly from `repo_lint.toml` via `tools.ci.decoders` (shrinking
     authorized `# pyright: ignore[reportAny]` files from `5` to `4`) and deduplicates JSON Schema
     builders in `review_loop/schema.py`.
-- [ ] **`Phase 2b-2` — Native CSS, Strict-HTML, & Custom TypeScript AST Rules in `repo_lint_core`
+- [x] **`Phase 2b-2` — Native CSS, Strict-HTML, & Custom TypeScript AST Rules in `repo_lint_core`
       (Retiring `stylelint*`, `html-validate`, & `tools/linters/`):**
   - Implement zero-dependency Rust CSS (tokenization, `!important` ban, duplicate property/selector
     checks, curated property allowlist, modern unit/color hygiene, Recess property-group ordering,
@@ -164,7 +164,7 @@ unidirectional UI state, and two-tier verification.
     build `src/server/` and `src/web/` from dedicated Vite roots.
   - Export Wasm FFI entrypoints with `#[unsafe(export_name = "strictCamelCase")]` typed in
     `*_api.ts` alongside deterministic `S0` `wire.rs -> protocol_api.ts` contract generation so
-    ES2022 `#private` encapsulation and `project/identifier-case` stay aligned, replace one-shot
+    ES2022 `#private` encapsulation and `ts-identifier-case` stay aligned, replace one-shot
     closure-owned `mount*Settings` state with a single idempotent **`AppStateSnapshot` +
     `sync(state)`** store ready for Undo/Redo, Reconnect, Presets, and `#...` share links, and sync
     `project.toml` (`[[review.specialists]]`, `rubric_test.py`) and

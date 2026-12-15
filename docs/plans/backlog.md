@@ -44,7 +44,7 @@ roadmap only when ready to schedule implementation.
   - Once `SG-2c` (two-phase `S2 <-> S3` Socratic alignment), `SG-2d` (repo-agnostic `S0` Declarative
     Target-DAG, Stage-0 `S0` barrier, and zero-project-literal portability), and `SG-3` are
     battle-tested across `fractal-explorer`, package the zero-dependency `S0` static verification /
-    CI target-graph engine (`tools/repo_lint`, `tools/py_repo_lint`, `tools/ci`, `tools/linters`),
+    CI target-graph engine (`tools/repo_lint`, `tools/py_repo_lint`, `tools/ci`, `tools/tasks`),
     `S2` agentic skills/hooks/`review-loop`, and root linter configurations as a drop-in baseline
     monorepo template (or standalone framework repository) for complex sibling projects (such as
     board-game engine and game-template rewrites) requiring only a project-local declarative `.toml`
@@ -78,11 +78,11 @@ roadmap only when ready to schedule implementation.
     drift:
     1. **OS containment over string allowlists:** `just check` executes four mutable workspace code
        surfaces (`justfile`/`.cargo/config.toml`, `tools/repo_lint` host binary + Rust unit/doc
-       tests, Python `tools/**` + `pytest`, and Vite/Oxlint/html-validate plugins + `node --test`),
-       including newly edited `*_test.*` bodies on every coding turn—so true `"Always Allow"` safety
-       requires OS-level containment (such as Antigravity's Windows 11 24H2+ AppContainer Terminal
-       Sandbox `proceed-in-sandbox` with offline network policy) rather than restrictive-only
-       workspace `PreToolUse` hooks.
+       tests, Python `tools/**` + `pytest`, and Vite/Oxlint + `node --test`), including newly edited
+       `*_test.*` bodies on every coding turn—so true `"Always Allow"` safety requires OS-level
+       containment (such as Antigravity's Windows 11 24H2+ AppContainer Terminal Sandbox
+       `proceed-in-sandbox` with offline network policy) rather than restrictive-only workspace
+       `PreToolUse` hooks.
     2. **First-class `run_workflow` entrypoint scoping:** Evaluate replacing the inline 6-line
        `host_bridge.run_review_via_uv(globals())` `Script` snippet with a declarative
        `workflow.json` and linter-isolated `ScriptPath` entrypoint once Antigravity supports
