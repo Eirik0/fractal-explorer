@@ -1,0 +1,17 @@
+# Tier-3 diff-scoped mutation audit configuration for cargo-mutants (`just check-mutants`).
+
+additional_cargo_args = ["--locked"]
+exclude_globs = [
+  "crates/**/*_test.rs",
+  "crates/**/tests/**/*.rs",
+]
+# Principled exclusions strictly limited to non-behavioral human formatting impls
+# (secret-redacting `fmt::Debug` impls remain audited).
+exclude_re = [
+  "impl fmt::Display for ",
+]
+gitignore = true
+minimum_test_timeout = 20.0
+output = "target/mutants.out"
+test_tool = "nextest"
+timeout_multiplier = 3.0

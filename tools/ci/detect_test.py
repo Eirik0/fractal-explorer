@@ -56,16 +56,27 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
   dispatch_plan = detect.evaluate_changes(live_cfg, "workflow_dispatch", ())
   assert all(item.run for item in dispatch_plan.decisions)
 
+  scoped_plan = detect.evaluate_changes(
+    live_cfg, "workflow_dispatch", (), dispatch_scope="check-mutants"
+  )
+  assert [item.job.id for item in scoped_plan.decisions if item.run] == ["check-mutants"]
+
+  with pytest.raises(ValueError, match="Invalid CI_DISPATCH_SCOPE"):
+    detect.evaluate_changes(live_cfg, "workflow_dispatch", (), dispatch_scope="check-s0")
+
   infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
-  assert all(item.run for item in infra_plan.decisions)
+  assert all(item.run for item in infra_plan.decisions if not item.job.dispatch_only)
+  assert not any(item.run for item in infra_plan.decisions if item.job.dispatch_only)
+  assert "*(workflow_dispatch only)*" in detect.render_detection_summary(infra_plan)
 
   host_main, foundation_lib = _discover_host_and_foundation_rust_sources()
   for rust_path in (host_main, foundation_lib):
     rust_plan = detect.evaluate_changes(live_cfg, "pull_request", (rust_path,))
     scheduled = {item.job.id for item in rust_plan.decisions if item.run}
     assert scheduled == EXPECTED_S1_RUST_JOBS
+    assert "check-mutants" not in scheduled
     summary = detect.render_detection_summary(rust_plan)
-    assert "**8 / 24**" in summary
+    assert "**8 / 25**" in summary
     assert f"`{rust_path}`" in summary
 
   linter_plan = detect.evaluate_changes(
@@ -127,7 +138,12 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   unowned_plan = detect.evaluate_changes(live_cfg, "pull_request", ("SECURITY.md",))
   assert unowned_plan.unconditional_reason is not None
   assert "Unowned paths" in unowned_plan.unconditional_reason
-  assert all(item.run and item.matched_files == ("SECURITY.md",) for item in unowned_plan.decisions)
+  assert all(
+    item.run and item.matched_files == ("SECURITY.md",)
+    for item in unowned_plan.decisions
+    if not item.job.dispatch_only
+  )
+  assert not any(item.run for item in unowned_plan.decisions if item.job.dispatch_only)
 
   filtered_job = config.JobSpec(
     id="check-downstream-ts",

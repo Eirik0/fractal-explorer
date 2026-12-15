@@ -91,6 +91,10 @@ check-deep:
   cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
   cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
 
+# Run Tier-3 diff-scoped Rust mutation audit against origin/main
+check-mutants:
+  uv run --locked python -m tools.ci.mutants
+
 # Audit S1 and S0 Rust dependency graphs and advisories offline
 check-deny:
   cargo-deny --locked --offline check
