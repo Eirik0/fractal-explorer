@@ -20,14 +20,18 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
     immediately with `?? undefined`.
   - Return named `readonly` objects
     (`{ readonly r: number; readonly g: number; readonly b: number }`) instead of homogeneous
-    positional tuples (`[number, number, number]`), so callers cannot transpose channels or
-    coordinate axes silently.
+    positional tuples (`[number, number, number]`), and ban `>= 2` positional `boolean` parameters
+    on `export` functions and public methods (`no-ambiguous-bool-params`; pass a named `readonly`
+    options object instead), so callers cannot transpose channels, flags, or coordinate axes
+    silently.
 - **Arrow-Function Bodies:** Omit braces on single-expression value returns
   (`eslint/arrow-body-style: "as-needed"`) and wrap `void` side-effect callbacks in `{ ... }`
   (`typescript/no-confusing-void-expression` + `typescript/strict-void-return`).
 - **Pure Production Assertions:** Keep every argument inside `assert(condition, "message")` free of
   side effects (`project/no-side-effect-assert`), because `vite.config.ts` configures Terser
-  `pure_funcs: ["assert"]` to strip assertion calls completely from production bundles.
+  `pure_funcs: ["assert"]` to strip assertion calls completely from production bundles (TypeScript
+  `assert(a && b, ...)` narrowing chains stay unsplit so `asserts condition` control-flow narrowing
+  propagates cleanly).
 
 ## 2. ES2022 `#private` Classes, Static Rules, & Stepdown
 
@@ -37,13 +41,15 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
     runtime slot encapsulation and minifies safely under `ecma: 2022` without fragile property
     regexes.
 
-  - **All `PropertyDefinition`s above `constructor()` in `readonly`-first order:** Declare every
-    public and `#private` field at the top of the class body before `constructor()`, placing all
-    `readonly` data fields (and any `#private` `readonly` 1-statement method-forwarder callback such
-    as `readonly #renderFrame = (): void => { this.#paintFrame(); };` — multi-statement arrow or
-    function-expression class fields are banned) ahead of mutable data fields. That visual order
-    matches JavaScript's `InitializeInstanceElements` execution order and keeps lifecycle state
-    scannable at a glance:
+  - **4-band `PropertyDefinition`s above `constructor()` & constructor-first methods:** Declare
+    every public and `#private` field at the top of the class body before `constructor()` in 4
+    monotonic bands (`public readonly` -> `#private readonly` -> `public` mutable -> `#private`
+    mutable, including any `#private` `readonly` 1-statement method-forwarder callback such as
+    `readonly #renderFrame = (): void => { this.#paintFrame(); };` — multi-statement arrow or
+    function-expression class fields are banned), followed by `static` factory methods (if any) ->
+    `constructor()` -> `public` methods -> `#private` methods (`ts-constructor-first`). That visual
+    order matches JavaScript's `InitializeInstanceElements` execution order and keeps lifecycle
+    state scannable at a glance:
 
     ```ts
     export class OverlayRenderer {
@@ -82,7 +88,9 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
     private constants or base classes evaluated eagerly at module load (stopping Temporal Dead Zone
     walks at nested function, method, and arrow boundaries so exported visitor/rule methods keep
     call-time helpers below). Within each visibility tier, place callers above their same-tier,
-    same-receiver helpers (`this.#*`, `this.*`).
+    same-receiver helpers (`this.#*`, `this.*`), including `constructor()` as a top-level caller
+    into `#private` method Stepdown, and ban nested named `function` declarations inside production
+    function or method bodies (`no-nested-named-fns`).
   - Separate functions, classes, methods, `constructor()`, multi-line type/interface/field
     declarations, and function-valued `const` lambdas or class fields with exact `1` blank line
     (`project/declaration-spacing` autofix + `oxfmt`), keeping consecutive 1-line constants, 1-line

@@ -12,25 +12,32 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
   definitions (allowing compact `use`, `mod`, `const`/`static`, single-line `type`, and body-free
   trait-signature groups). Use modern Rust 2024 `<name>.rs` + `<name>/` module files (`0` `mod.rs`
   files) and keep crate roots to 1-level `pub mod` facades (`pub mod {fractals, render}`).
-- **Explicit Intra-Crate `use` Prefixes & Alphabetical `#[derive]`:**
+- **Explicit Intra-Crate `use` Prefixes, Sorted `mod` Bands, & Outer Attribute Order:**
   - Prefix every intra-crate `use` path with `crate::`, `self::`, or `super::` (never bare child
     module names like `use child::Item;`), so external crate imports and internal module imports are
     unambiguous and sorted deterministically by `rustfmt`.
-  - Sort `#[derive(...)]` trait lists alphabetically
-    (`#[derive(Clone, Copy, Debug, Eq, PartialEq)]`).
-- **3-Tier Public-First, Constructor-First `impl` Ordering, & Same-Receiver Call-DAG Stepdown:**
+  - Order non-`#[cfg(test)]` `mod` declarations monotonically by `(visibility, mod_name)` (`pub mod`
+    -> `pub(crate)`/`pub(super) mod` -> `mod`, alphabetical within each tier; `rust-mod-sorted`).
+  - Order outer attributes vertically across all Rust items (`rust-attr-order`): `///` doc ->
+    `#[cfg]` -> `#[repr]` -> `#[derive]` (sorted alphabetically, followed by derive/proc-macro
+    helpers such as `#[serde]`) -> `#[must_use]` -> `#[inline]` -> `#[target_feature]` ->
+    `#[expect]`, where `#[cfg_attr(pred, inner)]` inherits `inner`'s rank.
+- **3-Tier Public-First, `PrimaryNew` `impl` Ordering, & Same-Receiver Call-DAG Stepdown:**
   - Order free functions and inherent `impl` methods in 3 descending visibility tiers: `pub` >
     `pub(crate)`/`pub(super)` > private (exempting `#[cfg(test)]` host seams at the bottom of `impl`
     blocks and the tail `#[cfg(test)] #[path = "<stem>_test.rs"] mod tests;` mount). Pure non-host
     `S1` Functional-Core library crates forbid `#[cfg(test)]` hooks in production `.rs` files
     (`rust-no-library-test-hooks`).
-  - Within each visibility tier of an inherent `impl` block, place `self`-less constructors whose
-    return type mentions `Self` (`-> Self`, `Option<Self>`, `Result<Self, E>`, `(Self, ...)`) above
-    `self` methods (`rust-constructor-first`).
+  - Within each visibility tier of an inherent `impl` block, place exact `fn new` first
+    (`PrimaryNew`), followed by other `self`-less constructors (`try_new`, `from_*`, `with_*` whose
+    return type mentions `Self`, ordered by Call-DAG Stepdown in `OtherConstructor`), above `self`
+    methods (`rust-constructor-first`).
   - Within each `(visibility, constructor/method)` sub-tier, place callers above their
     same-sub-tier, same-receiver helpers (`self.*`, `Self::*`), condensing mutual recursion via
     Tarjan SCCs. Methods calling upward into same-tier `Self::new` constructors or lower-tier
     helpers calling higher-tier `pub` constructors never conflict with Stepdown.
+  - Ban nested named `fn` declarations inside function or method bodies (`no-nested-named-fns`),
+    preserving top-level `const _: () = { const fn assert_send<T: Send>() {} ... };` witnesses.
 - **Drop-Safe Lifecycle Field Ordering:** Order `struct` fields as
   `Config -> Handles -> Mutable State -> Caches`, strictly preserving explicit-`Drop` guards
   (`InstanceLockGuard`, `ThreadWorker`, `RenderHandle`), implicit RFC-1857 drop-order dependencies
@@ -41,9 +48,11 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
 
 - **Lexical & Type Idioms:**
   - Prefer named-field struct enum variants over positional multi-field tuple variants whenever
-    field roles are not self-evident, mark pure constructors/accessors `const fn`, name conversions
-    `as_*` / `to_*` / `into_*` without a `get_` prefix (`Palette::color`, not `get_color`), and use
-    lossless `From` widening (`f64::from(u32_val)`) instead of `as` casts where available.
+    field roles are not self-evident, ban `>= 2` positional `bool` parameters on `pub` /
+    `pub(crate)` signatures (`no-ambiguous-bool-params`), mark pure constructors/accessors
+    `const fn`, name conversions `as_*` / `to_*` / `into_*` without a `get_` prefix
+    (`Palette::color`, not `get_color`), and use lossless `From` widening (`f64::from(u32_val)`)
+    instead of `as` casts where available.
   - Keep visibility narrow (`unreachable_pub = "warn"` with `redundant_pub_crate = "allow"` on
     crate-internal facades) and add compile-time `Send + Sync` witnesses on shared core types
     (`Send` on `!Sync` `DirtyTileBatch`).
@@ -61,7 +70,8 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
   - Ban `.unwrap()` across all production targets (`allow-unwrap-in-tests = true` in `.clippy.toml`
     permits `.unwrap()` inside `#[cfg(test)]` and `tests/**` without filler `.expect()` ceremony),
     alongside `dbg!`, `todo!`, and `unimplemented!`; assert internal preconditions with split
-    single-condition `assert!` or `.expect("lowercase invariant reason")`.
+    single-condition `assert!` (`rust-split-assert` bans top-level `&&` inside `assert!(...)`) or
+    `.expect("lowercase invariant reason")`.
 - **Targeted `#[must_use]` & Explicit Discards:**
   - Mark pure getters, constructors, and every production `Drop` type (`InstanceLockGuard`,
     `DirtyTileBatch`, `TaskContext`, `ConnectionGuard`, `RenderHandle`, `ThreadWorker`)

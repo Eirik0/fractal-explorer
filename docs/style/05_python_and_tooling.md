@@ -47,8 +47,12 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
   - Keep imports at the top, place public functions and classes (`no` leading `_`) above
     `_`-prefixed module-private helpers (except private constants, base classes, decorators, or
     default-argument helpers evaluated at module definition time, stopping walks at nested `def` /
-    `lambda` bodies), order callers above same-tier callees, and keep `if __name__ == "__main__":`
-    strictly last (`uv run --locked python -m tools.py_repo_lint`).
+    `lambda` bodies), order class bodies as `__new__`/`__init__` -> public `@classmethod` factories
+    -> regular public/dunder methods -> `_private` methods (`py-constructor-first`), order callers
+    above same-tier callees, ban `>= 2` positional `bool` parameters on non-`_` signatures
+    (`no-ambiguous-bool-params`; use keyword-only `*` flags) and nested named `def` declarations
+    inside production bodies (`no-nested-named-fns`), and keep `if __name__ == "__main__":` strictly
+    last (`uv run --locked python -m tools.py_repo_lint`).
   - Ban regexes on structured grammars (source code, Markdown, TOML/JSON/YAML, `justfile`, and
     diffs—use `S0` AST/format parsers `ast`, `tokenize`, `tomllib`, `just --dump`,
     `tools/repo_lint`, and `tools/py_repo_lint`), permitting anchored linear-time standard-library
@@ -79,7 +83,11 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     startup, and restrict every recipe body line to a single unquoted allowlisted binary (`cargo`,
     `cargo-deny`, `just`, `node`, `npm`, `npx`, `uv`) with double-quoted glob/config arguments—zero
     shell operators (`&&`, `||`, `;`, `|`, `>`), single-quoted globs, `python -c` one-liners, or
-    forward-slash `target/release/...` paths.
+    forward-slash `target/release/...` paths. Expose `alias run := run-server-release` and
+    `alias run-dev := run-server-dev` with `*args` forwarding (supporting `--no-open` in
+    `tools/launcher/dev.py`, while keeping `check-*` and `fix-*` recipes without aliases), wire
+    `[private]` fast-lint helpers into `just check-fast`, and enforce `doc-command-parity` on
+    `just <recipe>` references across `AGENTS.md`, `README.md`, `.agents/**`, and `docs/proofs/**`.
   - Route `just clean` and `just clean-all` through
     `uv run --no-project --python 3.15 python -m tools.ci.clean ...` (preserving
     `tools/repo_lint/target/` on `just clean` while cleaning `.venv` safely via

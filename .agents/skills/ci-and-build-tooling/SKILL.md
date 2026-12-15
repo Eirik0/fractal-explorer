@@ -21,10 +21,10 @@ cross-OS CI stay strictly synchronized and drop-in portable.
     `cargo_manifest`, `cargo_package`, enforcing `100%` tracked-file ownership, stratum
     classification, and Cargo/Python dependency sync), `[[contracts]]`, `[launcher]`, `[release]`,
     `[review]`, and `[project].banned_project_identifiers`.
-  - `repo_lint.toml` owns `100%`-portable framework lint policy (`[general]`,
-    `[framework_topology]`, `[[thresholds]]`) with zero project-specific identifiers (`repo_lint`
-    enforces `project-portability` across `tools/**`, `repo_lint.toml`, and portable
-    `.agents/skills/*`).
+  - `repo_lint.toml` owns `100%`-portable framework lint policy (`[general]` including `<= 800`-line
+    / `<= 46,080`-byte `file-budget`, `[framework_topology]`, alphabetically sorted `[[thresholds]]`
+    via `config-sorted`) with zero project-specific identifiers (`repo_lint` enforces
+    `project-portability` across `tools/**`, `repo_lint.toml`, and portable `.agents/skills/*`).
   - Edit `.github/ci.toml` and `tools/ci/template.yaml`—never hand-edit `.github/workflows/ci.yaml`.
     Run `just fix` (`just fix-ci` + `oxfmt`) to regenerate `ci.yaml`; `just check-ci` and CI fail
     immediately on drift.
@@ -59,12 +59,16 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `[windows] set shell := ["cmd.exe", "/d", "/c"]` (`just >= 1.57.0`) and restrict every recipe
   command line to an unquoted binary name with double-quoted glob/config arguments (zero shell
   operators or `python -c` one-liners). Keep `justfile` recipe names, `[env(...)]` attributes, and
-  CLI flags aligned with `.github/ci.toml` (`check-s0` running `repo_lint` clippy, rustdoc, nextest,
-  and `check` under `CLIPPY_CONF_DIR="."`, `check-thresholds` with `fetch_depth = 0`,
-  `check-format-*`, `check-lint-*` scoping `check-lint-rust` strictly to `--workspace` `S1` crates,
-  `check-types-*`, `check-tests-{linters,python,rust,ui}`, `check-deep`, `check-embed` scoped to the
-  host server crate, dual-lockfile `check-deny`, and local telemetry `just metrics`), verified via
-  `just --dump --dump-format json` in `tools/ci/generator_test.py` and `tools/ci/detect_test.py`.
+  CLI flags aligned with `.github/ci.toml` (`alias run := run-server-release` and
+  `alias run-dev := run-server-dev` forwarding `*args` including `--no-open` in
+  `tools/launcher/dev.py` while keeping `check-*`/`fix-*` without aliases, `[private]`
+  `check-s0-fast` / `check-lint-{ts,rust}-fast` helpers wired into `check-fast`, `check-s0` running
+  `repo_lint` clippy, rustdoc, nextest, and `check` under `CLIPPY_CONF_DIR="."`, `check-thresholds`
+  with `fetch_depth = 0`, `check-format-*`, `check-lint-*` scoping `check-lint-rust` strictly to
+  `--workspace` `S1` crates, `check-types-*`, `check-tests-{linters,python,rust,ui}`, `check-deep`,
+  `check-embed` scoped to the host server crate, dual-lockfile `check-deny`, and local telemetry
+  `just metrics`), verified via `just --dump --dump-format json` in `tools/ci/generator_test.py` and
+  `tools/ci/detect_test.py` plus `doc-command-parity` across governed docs.
 - **Isolated Stratum `S0` `tools/repo_lint` & dual-lockfile `cargo-deny`:** Keep `tools/repo_lint`
   in root `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and
   `tools/repo_lint/deny.toml` (`multiple-versions = "allow"`), cached separately via

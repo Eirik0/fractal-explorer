@@ -150,20 +150,20 @@ lockstep with live enforced state on disk.
     crate-root `print_stdout`/`print_stderr` lints, extracted all `<stem>_test.rs` siblings and
     consolidated `tests/it/main.rs`, enforced 3-tier Public-First + Call-DAG Stepdown and `[Symbol]`
     doc links across `crates/`, and retired `repo_lint_baseline.json`.
-- [ ] **`SG-3b-1b` — QoL launch/inner-loop workflows, deterministic 3-language & config ordering,
+- [x] **`SG-3b-1b` — QoL launch/inner-loop workflows, deterministic 3-language & config ordering,
       signature/body invariants, physical `read_file` budgets, & bidirectional `doc-ref:` proof
       parity:**
-  - Add `alias run := run-server-release` and `alias run-dev := run-server-dev` with `*args`
+  - Added `alias run := run-server-release` and `alias run-dev := run-server-dev` with `*args`
     forwarding, `--no-open` support in `tools/launcher/dev.py`, Phase 3 `run-page-{release,dev}`
     aliases in `docs/plans/roadmap.md`, and upgraded `just check-fast` (`oxlint` + native workspace
     `clippy`, deferring `S0` `cargo doc` to `check-s0` / `check`).
-  - Enforce `rust-mod-sorted`, `rust-attr-order`, Rust `PrimaryNew` constructor slot, TypeScript
+  - Enforced `rust-mod-sorted`, `rust-attr-order`, Rust `PrimaryNew` constructor slot, TypeScript
     4-band `public`/`#private` fields + `ts-constructor-first` + `constructor()` stepdown, Python
     `py-constructor-first`, and `config-sorted` across Cargo/Clippy/Oxlint/`repo_lint.toml`/
     `project.toml` `[topology]`.
-  - Enforce `no-ambiguous-bool-params`, `rust-split-assert`, and `no-nested-named-fns` across Rust,
+  - Enforced `no-ambiguous-bool-params`, `rust-split-assert`, and `no-nested-named-fns` across Rust,
     TypeScript, and Python.
-  - Enforce `<= 800`-line / `<= 46,080`-byte `file-budget` (splitting `digest.rs` and `arbiter.py`
+  - Enforced `<= 800`-line / `<= 46,080`-byte `file-budget` (splitting `digest.rs` and `arbiter.py`
     along domain seams), `<stem>_test/` multi-file test directories exempt from parent `12`-stem
     caps, non-blocking `> 500`-line `S1` production split radar in `just metrics` and
     `repo_lint digest`, `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`, and
@@ -174,8 +174,14 @@ lockstep with live enforced state on disk.
   - Add `proptest >= 1.9` (`default-features = false, features = ["std"]`), `fast-check`, and
     `Hypothesis` algebraic, metamorphic, parser-totality, and stateful-trace oracle suites across
     `crates/`, `fractal-explorer-ui/`, and `tools/`.
-  - Add `.cargo/mutants.toml` (`gitignore = true`, principled equivalent-mutant exclusions) and wire
-    diff-scoped `just check-mutants` locally and in PR CI (`fetch_depth = 0`).
+  - Add `.cargo/mutants.toml` (`gitignore = true`, principled equivalent-mutant exclusions), wire
+    diff-scoped `just check-mutants` locally and as an on-demand `workflow_dispatch` CI audit
+    (`fetch_depth = 0`, non-blocking on routine PRs), and document automatic agent Tier-3 trigger
+    rules on risky `crates/` logic changes in `AGENTS.md`, `02_testing_and_verification.md`,
+    `git-workflow/SKILL.md`, and `.agents/review_overlay.md`.
+  - Keep optional brownfield waiver support in `S0` for drop-in portability, migrating its canonical
+    format and filename to TOML (`repo_lint_waivers.toml`) and rendering `cfg.general.baseline_path`
+    dynamically in `tools/repo_lint/src/metrics.rs`.
   - Expand `doc-command-parity` checked globs in `tools/repo_lint/src/topology/doc_parity.rs` to
     include `docs/style/**` now that `just check-mutants` is live in `justfile`.
   - Finalize governance sync across `AGENTS.md`, `README.md`, `docs/style/01..05`, `.agents/*`, and
