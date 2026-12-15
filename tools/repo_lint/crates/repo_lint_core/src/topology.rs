@@ -51,8 +51,8 @@ pub fn check_topology(vfs: &RepoVfs, cfg: &RepoLintConfig) -> Result<Vec<Diagnos
   prop_tests::check_property_test_hygiene(vfs, &mut diags)?;
   doc_parity::check_toolchain_and_duplicate_crate_parity(vfs, &file_set, &mut diags)?;
   doc_parity::check_agents_md_budget(vfs, cfg, &mut diags);
-  doc_parity::check_markdown_links(vfs, &mut diags)?;
-  doc_parity::check_doc_command_parity(vfs, &file_set, &mut diags)?;
+  doc_parity::check_markdown_links(vfs, cfg, &mut diags)?;
+  doc_parity::check_doc_command_parity(vfs, cfg, &file_set, &mut diags)?;
   config_sort::check_config_sorting(vfs, cfg, &file_set, &mut diags)?;
 
   Ok(diags)

@@ -179,7 +179,7 @@ impl GridState for MarianiSilverState {
 /// Recursive border-tracing strategy that fills enclosed interior rectangles under holomorphic
 /// uniform interior coloring.
 ///
-/// `doc-ref: math_01#holomorphic-open-mapping-interior-skipping`
+/// `proof-ref: math_01#holomorphic-open-mapping-interior-skipping`
 #[derive(Debug)]
 pub(super) struct MarianiSilverWork {
   image: SafeImageView,

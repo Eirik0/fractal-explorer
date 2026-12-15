@@ -6,7 +6,7 @@ use crate::test_support::parse_txtar;
 use crate::vfs::RepoVfs;
 
 #[test]
-fn verifies_doc_fence_widths_and_doc_ref_proof_anchors() {
+fn verifies_doc_fence_widths_and_proof_ref_anchors() {
   let archive = r#"
 -- docs/proofs/math_01_ieee754_and_kernels.md --
 # Proofs
@@ -21,13 +21,13 @@ Valid proof paragraph.
 let too_wide = "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
 ```
 -- AGENTS.md --
-Valid template `doc-ref: math_01#<slug>` and broken `doc-ref: math_01#stale-in-agents`.
+Valid template `proof-ref: math_01#<slug>` and broken `proof-ref: math_01#stale-in-agents`.
 -- crates/core/src/lib.rs --
-//! Meta mention `doc-ref:` in prose is allowed.
-// doc-ref: math_01#nan-safe-escape-time-bailout-polarities
-// doc-ref: math_01#missing-theorem
-// doc-ref: math_01#...
-// Wrapped citation fails closed: doc-ref:
+//! Meta mention `proof-ref:` in prose is allowed.
+// proof-ref: math_01#nan-safe-escape-time-bailout-polarities
+// proof-ref: math_01#missing-theorem
+// proof-ref: math_01#...
+// Wrapped citation fails closed: proof-ref:
 pub fn valid() {}
 "#;
   let files = parse_txtar(archive);
@@ -67,7 +67,7 @@ pub fn valid() {}
   let diags = check_outline(&vfs, &cfg).expect("outline");
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("md-fence-width"));
-  assert!(rules.contains("doc-ref-anchor"));
-  assert_eq!(diags.iter().filter(|d| d.rule == "doc-ref-anchor").count(), 4, "{diags:?}");
+  assert!(rules.contains("proof-ref-anchor"));
+  assert_eq!(diags.iter().filter(|d| d.rule == "proof-ref-anchor").count(), 4, "{diags:?}");
   assert_eq!(diags.len(), 5, "{diags:?}");
 }

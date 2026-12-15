@@ -1,4 +1,5 @@
-//! Code-fence width, `doc-ref:` proof parity, Rust item-spacing & Stepdown, and TS Stepdown gates.
+//! Code-fence width, `proof-ref:` proof parity, Rust item-spacing & Stepdown, and TS Stepdown
+//! gates.
 
 mod proof_symbols;
 mod proofs;
@@ -20,7 +21,7 @@ use self::proof_symbols::{
   check_proof_symbol_parity,
   load_proof_corpus,
 };
-use self::proofs::DocRefTracker;
+use self::proofs::ProofRefTracker;
 pub(crate) use self::proofs::gfm_heading_slugs;
 use crate::config::{RepoLintConfig, line_number_at_offset};
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
@@ -33,20 +34,23 @@ use crate::vfs::RepoVfs;
 ///
 /// Returns `LintError` when a tracked source, manifest, or proof file fails UTF-8 or TOML parsing.
 pub fn check_outline(vfs: &RepoVfs, cfg: &RepoLintConfig) -> Result<Vec<Diagnostic>, LintError> {
-  let files = vfs.files();
   let mut diags = Vec::new();
-  let file_set: BTreeSet<&str> = files.iter().map(String::as_str).collect();
-  let proof_corpus = load_proof_corpus(vfs, &mut diags)?;
+  let proof_corpus = load_proof_corpus(vfs, &cfg.proofs, &mut diags)?;
   let crate_ext_deps = load_all_crate_external_deps(vfs)?;
-  let mut pass = OutlinePass { cfg, tracker: DocRefTracker::new(&proof_corpus), diags };
+  let mut pass = OutlinePass {
+    cfg,
+    proofs_prefix: cfg.proofs.dir_prefix(),
+    tracker: ProofRefTracker::new(&proof_corpus, &cfg.proofs),
+    diags,
+  };
 
-  for rel in files {
+  for rel in vfs.files() {
     let ext_crates = lookup_external_crates(rel, &crate_ext_deps);
     pass.check_file_entry(vfs, rel, ext_crates)?;
   }
 
   let cited_theorems = pass.tracker.into_cited();
-  check_proof_symbol_parity(vfs, &file_set, &proof_corpus, &cited_theorems, &mut pass.diags)?;
+  check_proof_symbol_parity(vfs, &proof_corpus, &cfg.proofs, &cited_theorems, &mut pass.diags)?;
   Ok(pass.diags)
 }
 
@@ -59,36 +63,43 @@ pub(crate) fn check_outline_file(
   if !vfs.is_file(&norm) {
     return Ok(Vec::new());
   }
-  let is_proof_doc = norm.starts_with("docs/proofs/")
+  let proofs_prefix = cfg.proofs.dir_prefix();
+  let is_proof_doc = norm.starts_with(&proofs_prefix)
     && Path::new(&norm).extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
+  let marker = cfg.proofs.marker();
   let needs_proof_corpus = is_proof_doc
     || vfs
       .read_bytes(&norm)
       .and_then(|bytes| std::str::from_utf8(bytes).ok())
-      .is_some_and(|src| src.contains("doc-ref:"));
+      .is_some_and(|src| src.contains(&marker));
 
   let mut corpus_diags = Vec::new();
   let proof_corpus = if needs_proof_corpus {
-    let loaded = load_proof_corpus(vfs, &mut corpus_diags)?;
+    let loaded = load_proof_corpus(vfs, &cfg.proofs, &mut corpus_diags)?;
     corpus_diags.retain(|diag| diag.file == norm);
     loaded
   } else {
     ProofCorpus::default()
   };
+
   let ext_crates = load_enclosing_crate_external_deps(vfs, &norm)?;
-  let mut pass =
-    OutlinePass { cfg, tracker: DocRefTracker::new(&proof_corpus), diags: corpus_diags };
+  let mut pass = OutlinePass {
+    cfg,
+    proofs_prefix,
+    tracker: ProofRefTracker::new(&proof_corpus, &cfg.proofs),
+    diags: corpus_diags,
+  };
   pass.check_file_entry(vfs, &norm, ext_crates.as_ref())?;
   if is_proof_doc {
-    let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
-    check_proof_document_symbols_file(vfs, &file_set, &proof_corpus, &norm, &mut pass.diags)?;
+    check_proof_document_symbols_file(vfs, &proof_corpus, &cfg.proofs, &norm, &mut pass.diags)?;
   }
   Ok(pass.diags)
 }
 
 struct OutlinePass<'a> {
   cfg: &'a RepoLintConfig,
-  tracker: DocRefTracker<'a>,
+  proofs_prefix: String,
+  tracker: ProofRefTracker<'a>,
   diags: Vec<Diagnostic>,
 }
 
@@ -121,9 +132,9 @@ impl OutlinePass<'_> {
     } else if ext.eq_ignore_ascii_case("py") {
       let content = vfs.read_utf8(rel)?;
       self.tracker.check_python(rel, content, !is_test, &mut self.diags);
-    } else if ext.eq_ignore_ascii_case("md") && is_governed_markdown(rel) {
+    } else if ext.eq_ignore_ascii_case("md") && is_governed_markdown(rel, &self.proofs_prefix) {
       let content = vfs.read_utf8(rel)?;
-      if rel.starts_with("docs/") {
+      if rel.starts_with("docs/") || rel.starts_with(&self.proofs_prefix) {
         check_markdown_fences(
           rel,
           content,
@@ -170,10 +181,11 @@ fn check_markdown_fences(rel: &str, markdown: &str, max_cols: usize, diags: &mut
   }
 }
 
-fn is_governed_markdown(rel: &str) -> bool {
+fn is_governed_markdown(rel: &str, proofs_prefix: &str) -> bool {
   matches!(rel, "AGENTS.md" | "README.md")
     || rel.starts_with("docs/")
     || rel.starts_with(".agents/")
+    || rel.starts_with(proofs_prefix)
 }
 
 fn load_all_crate_external_deps(

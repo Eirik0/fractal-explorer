@@ -183,9 +183,9 @@ deterministically.
    code/signatures, `# Panics` prose on self-evident `assert!` calls, historical changelog comments,
    ASCII divider banners, commented-out code blocks, and untracked `TODO`s, while preserving concise
    module doc headers on crate roots and non-obvious modules (never demanding filler headers on
-   self-explanatory files, and keeping `[Symbol]` and `doc-ref:` references accurate when written),
-   bulleted `// SAFETY:` proofs, and concise (`1–3` line) numerical/memory-ordering notes. Verify
-   `README.md`, `docs/plans/roadmap.md` (collapsing completed phases to 1 line, matching
+   self-explanatory files, and keeping `[Symbol]` and `proof-ref:` references accurate when
+   written), bulleted `// SAFETY:` proofs, and concise (`1–3` line) numerical/memory-ordering notes.
+   Verify `README.md`, `docs/plans/roadmap.md` (collapsing completed phases to 1 line, matching
    `[workspace.package].version` `0.N.0` to the active phase, and parking unscheduled ideas in
    `docs/plans/backlog.md`), `docs/plans/backlog.md`, task-runner help, `AGENTS.md`,
    `.agents/skills/`, and branch commit messages (`<= 72`-char imperative subjects and "why"-focused
@@ -292,7 +292,7 @@ deterministically.
    below `15,000` bytes (`repo_lint.toml` `[general]`) without duplicating progressive skills or
    `docs/style/01..05_*.md`, `.agents/skills/`, `.agents/review_overlay.md`, and
    `.agents/hooks.json` paths/commands/test targets stay synchronized with `project.toml`,
-   `justfile`, `.github/ci.toml`, and `repo_lint.toml` with no dead links or broken `doc-ref:` proof
-   anchors, negative linter specimens stay inside inline strings or `.txtar` archives, no
+   `justfile`, `.github/ci.toml`, and `repo_lint.toml` with no dead links or broken `proof-ref:`
+   proof anchors, negative linter specimens stay inside inline strings or `.txtar` archives, no
    `repo_lint_waivers.toml` waivers are reintroduced on `S1` changes, and zero new naked
    suppressions enter the repository.

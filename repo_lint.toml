@@ -38,6 +38,10 @@ portable_roots = [
 ]
 shell_entrypoints = []
 
+[proofs]
+dir = "docs/proofs"
+prefix = "proof-ref"
+
 [[thresholds]]
 file = ".clippy.toml"
 format = "toml"

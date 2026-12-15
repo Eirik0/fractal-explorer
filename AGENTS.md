@@ -119,7 +119,7 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 ## 6. Six-Rung Comments & Language Counter-Priors
 
 - **Six-Rung comments:** Prefer invariant types -> `assert!` -> cohesive modules -> concise doc
-  headers -> `1–3` line math/ordering notes (short `<id>#<slug>` `doc-ref:` pills/comments paired
+  headers -> `1–3` line math/ordering notes (short `<id>#<slug>` `proof-ref:` pills/comments paired
   with `**Symbols:**` theorem headers) -> bulleted `// SAFETY:` proofs.
 - **Rust ([`03_rust.md`](docs/style/03_rust.md)):** Rust 2024, zero `mod.rs` (`crate::`/`self::`/
   `super::` imports, `rust-mod-sorted`, `rust-attr-order`), Public-First + `PrimaryNew` (`fn new`

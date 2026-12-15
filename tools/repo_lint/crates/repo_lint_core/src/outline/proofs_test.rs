@@ -29,7 +29,7 @@ impl Space {
 
   /// Zooms the space.
   ///
-  /// `doc-ref: math_01#exponential-zoom-invariance`
+  /// `proof-ref: math_01#exponential-zoom-invariance`
   pub fn zoom(&mut self) {}
 }
 -- web-ui/src/viewport.ts --
@@ -37,16 +37,16 @@ export class Viewport {
   /**
    * Applies zoom delta.
    *
-   * `doc-ref: math_01#exponential-zoom-invariance`
+   * `proof-ref: math_01#exponential-zoom-invariance`
    */
   applyZoom(): void {
     // Plain implementation comment:
-    // doc-ref: math_01#exponential-zoom-invariance
+    // proof-ref: math_01#exponential-zoom-invariance
   }
 }
 -- tools/helper.py --
 def compute() -> int:
-  # doc-ref: math_01#exponential-zoom-invariance
+  # proof-ref: math_01#exponential-zoom-invariance
   return 1
 ";
 
@@ -79,26 +79,26 @@ Body without symbols paragraph.
 -- tools/helper.py --
 TEXT = "line1\
 line2"
-# doc-ref: math_01#subsection-heading
+# proof-ref: math_01#subsection-heading
 def compute() -> int:
   return 1
 -- crates/core/src/space.rs --
 pub struct Space;
 
 impl Space {
-  /// Missing blank separator above doc-ref pill:
-  /// `doc-ref: math_01#cited-theorem-missing-symbols-header`
+  /// Missing blank separator above proof-ref pill:
+  /// `proof-ref: math_01#cited-theorem-missing-symbols-header`
   pub fn one(&self) {}
 
-  /// See `doc-ref: math_01_first.md#cited-theorem-missing-symbols-header`.
+  /// See `proof-ref: math_01_first.md#cited-theorem-missing-symbols-header`.
   pub fn two(&self) {}
 
   pub fn three(&self) {
-    // (`doc-ref: math_01#cited-theorem-missing-symbols-header`).
+    // (`proof-ref: math_01#cited-theorem-missing-symbols-header`).
   }
 
   pub fn four(&self) {
-    // doc-ref: math_01#math-first
+    // proof-ref: math_01#math-first
   }
 }
 "#;
@@ -113,7 +113,7 @@ fn enforces_unique_short_proof_ids_doc_vs_plain_grammar_and_bidirectional_symbol
   let bad_diags = check_outline(&bad_vfs, &sample_outline_cfg()).expect("bad");
 
   assert_eq!(bad_diags.iter().filter(|d| d.rule == "proof-id").count(), 2, "{bad_diags:?}");
-  assert_eq!(bad_diags.iter().filter(|d| d.rule == "doc-ref-anchor").count(), 5, "{bad_diags:?}");
+  assert_eq!(bad_diags.iter().filter(|d| d.rule == "proof-ref-anchor").count(), 5, "{bad_diags:?}");
   assert_eq!(
     bad_diags.iter().filter(|d| d.rule == "proof-symbol-parity").count(),
     7,
@@ -121,8 +121,8 @@ fn enforces_unique_short_proof_ids_doc_vs_plain_grammar_and_bidirectional_symbol
   );
   let py_diag = bad_diags
     .iter()
-    .find(|d| d.file == "tools/helper.py" && d.rule == "doc-ref-anchor")
-    .expect("python h3 doc-ref diagnostic");
+    .find(|d| d.file == "tools/helper.py" && d.rule == "proof-ref-anchor")
+    .expect("python h3 proof-ref diagnostic");
   assert_eq!(
     py_diag.line, 3,
     "backslash-continued Python string must keep exact line number: {py_diag:?}"
@@ -147,8 +147,47 @@ fn enforces_unique_short_proof_ids_doc_vs_plain_grammar_and_bidirectional_symbol
   );
   let rules: BTreeSet<&str> = bad_diags.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("proof-id"));
-  assert!(rules.contains("doc-ref-anchor"));
+  assert!(rules.contains("proof-ref-anchor"));
   assert!(rules.contains("proof-symbol-parity"));
+}
+
+#[test]
+fn respects_custom_declarative_proofs_dir_and_prefix() {
+  let archive = r"
+-- specs/invariants/net_01_protocol.md --
+# Protocol Invariants
+
+## Frame Header Alignment
+
+**Symbols:** `encode` in `crates/core/src/frame.rs`.
+
+Proof body.
+-- crates/core/src/frame.rs --
+/// Encodes frame headers.
+///
+/// `spec-ref: net_01#frame-header-alignment`
+pub fn encode() {}
+";
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
+  let mut cfg = sample_outline_cfg();
+  cfg.proofs = crate::config::ProofsConfig {
+    dir: "specs/invariants".to_owned(),
+    prefix: "spec-ref".to_owned(),
+  };
+  let diags = check_outline(&vfs, &cfg).expect("custom proofs config");
+  assert!(diags.is_empty(), "unexpected diagnostics for custom [proofs]: {diags:?}");
+
+  let broken_vfs = vfs.with_overlay(
+    "specs/invariants/net_01_protocol.md",
+    b"# Protocol Invariants\n\n## Frame Header Alignment\n\n**Symbols:** `encode` in `crates/core/src/frame.rs`.\n\nBroken `spec-ref: net_01#missing-anchor`.\n".to_vec(),
+  );
+  let broken_diags = check_outline(&broken_vfs, &cfg).expect("custom proofs broken ref");
+  assert!(
+    broken_diags
+      .iter()
+      .any(|d| d.rule == "proof-ref-anchor" && d.file == "specs/invariants/net_01_protocol.md"),
+    "custom [proofs].dir must still validate markdown proof-ref anchors: {broken_diags:?}"
+  );
 }
 
 fn sample_outline_cfg() -> RepoLintConfig {

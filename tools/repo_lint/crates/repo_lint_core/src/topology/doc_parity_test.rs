@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use super::check_doc_command_parity;
+use crate::config::RepoLintConfig;
 use crate::test_support::parse_txtar;
 use crate::vfs::RepoVfs;
 
@@ -47,7 +48,8 @@ Live recipe `just check-mutants` passes, while unknown `just nonexistent-style-c
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
   let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
   let mut diags = Vec::new();
-  check_doc_command_parity(&vfs, &file_set, &mut diags).expect("doc parity");
+  let cfg = RepoLintConfig::default();
+  check_doc_command_parity(&vfs, &cfg, &file_set, &mut diags).expect("doc parity");
 
   let flagged: Vec<(&str, &str)> =
     diags.iter().map(|d| (d.file.as_str(), d.message.as_str())).collect();

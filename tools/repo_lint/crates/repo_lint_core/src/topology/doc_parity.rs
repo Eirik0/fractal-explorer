@@ -32,11 +32,12 @@ pub(super) fn check_doc_parity_file(
   ) {
     check_toolchain_and_duplicate_crate_parity(vfs, file_set, diags)?;
   }
-  if is_governed_markdown(rel) {
+  let proofs_prefix = cfg.proofs.dir_prefix();
+  if is_governed_markdown(rel, &proofs_prefix) {
     let mut slug_cache = BTreeMap::new();
     check_single_markdown_links(vfs, rel, &mut slug_cache, diags)?;
   }
-  if is_doc_command_checked_markdown(rel) && file_set.contains("justfile") {
+  if is_doc_command_checked_markdown(rel, &proofs_prefix) && file_set.contains("justfile") {
     let live_commands = parse_justfile_public_commands(vfs.read_utf8("justfile")?);
     verify_markdown_just_commands(rel, vfs.read_utf8(rel)?, &live_commands, diags);
   }
@@ -90,11 +91,13 @@ pub(super) fn check_agents_md_budget(
 
 pub(super) fn check_markdown_links(
   vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
+  let proofs_prefix = cfg.proofs.dir_prefix();
   let mut slug_cache: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
   for rel in vfs.files() {
-    if is_governed_markdown(rel) {
+    if is_governed_markdown(rel, &proofs_prefix) {
       check_single_markdown_links(vfs, rel, &mut slug_cache, diags)?;
     }
   }
@@ -103,17 +106,19 @@ pub(super) fn check_markdown_links(
 
 pub(super) fn check_doc_command_parity(
   vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
   file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   if !file_set.contains("justfile") {
     return Ok(());
   }
+  let proofs_prefix = cfg.proofs.dir_prefix();
   let justfile_raw = vfs.read_utf8("justfile")?;
   let live_commands = parse_justfile_public_commands(justfile_raw);
 
   for rel in vfs.files() {
-    if !is_doc_command_checked_markdown(rel) {
+    if !is_doc_command_checked_markdown(rel, &proofs_prefix) {
       continue;
     }
     let content = vfs.read_utf8(rel)?;
@@ -310,9 +315,10 @@ fn check_single_markdown_links(
   Ok(())
 }
 
-fn is_governed_markdown(rel: &str) -> bool {
+fn is_governed_markdown(rel: &str, proofs_prefix: &str) -> bool {
   matches!(rel, "AGENTS.md" | "README.md")
-    || ((rel.starts_with("docs/") || rel.starts_with(".agents/")) && has_ext(rel, "md"))
+    || ((rel.starts_with("docs/") || rel.starts_with(".agents/") || rel.starts_with(proofs_prefix))
+      && has_ext(rel, "md"))
 }
 
 fn validate_markdown_link_dest(
@@ -375,10 +381,10 @@ fn validate_markdown_link_dest(
   Ok(())
 }
 
-fn is_doc_command_checked_markdown(rel: &str) -> bool {
+fn is_doc_command_checked_markdown(rel: &str, proofs_prefix: &str) -> bool {
   matches!(rel, "AGENTS.md" | "README.md")
     || ((rel.starts_with(".agents/")
-      || rel.starts_with("docs/proofs/")
+      || rel.starts_with(proofs_prefix)
       || rel.starts_with("docs/style/"))
       && has_ext(rel, "md"))
 }

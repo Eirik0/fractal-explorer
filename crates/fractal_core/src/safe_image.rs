@@ -21,7 +21,7 @@ const _: () = {
 /// A lock-free image buffer backed by `AtomicU32` pixels and a `64x64`-tile atomic dirty bitmask
 /// (`<= 1 KiB` up to 8K).
 ///
-/// `doc-ref: concurrency_01#lock-free-tile-release-acquire-ordering`
+/// `proof-ref: concurrency_01#lock-free-tile-release-acquire-ordering`
 #[derive(Debug)]
 pub struct SafeImage {
   size: Size<u32>,

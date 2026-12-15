@@ -11,6 +11,8 @@ use crate::vfs::RepoVfs;
 
 pub const DEFAULT_CONFIG_NAME: &str = "repo_lint.toml";
 const DEFAULT_PROJECT_MANIFEST: &str = "project.toml";
+const DEFAULT_PROOFS_DIR: &str = "docs/proofs";
+const DEFAULT_PROOFS_PREFIX: &str = "proof-ref";
 const PY_RULE_PREFIX: &str = "py-";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -25,12 +27,62 @@ pub enum Stratum {
 #[derive(Clone, Debug, Default)]
 pub struct RepoLintConfig {
   pub general: GeneralConfig,
+  pub proofs: ProofsConfig,
   pub project: ProjectIdentityConfig,
   pub portable_roots: Vec<String>,
   pub topology: TopologyConfig,
   pub targets: Vec<TargetSpec>,
   pub thresholds: Vec<ThresholdSpec>,
   pub contracts: Vec<ContractSpec>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct ProofsConfig {
+  #[serde(default = "default_proofs_dir")]
+  pub dir: String,
+  #[serde(default = "default_proofs_prefix")]
+  pub prefix: String,
+}
+
+impl Default for ProofsConfig {
+  fn default() -> Self {
+    Self { dir: default_proofs_dir(), prefix: default_proofs_prefix() }
+  }
+}
+
+impl ProofsConfig {
+  #[must_use]
+  pub fn dir_prefix(&self) -> String {
+    format!("{}/", self.normalized_dir())
+  }
+
+  #[must_use]
+  pub fn marker(&self) -> String {
+    format!("{}:", self.normalized_prefix())
+  }
+
+  #[must_use]
+  pub fn plain_prefix(&self) -> String {
+    format!("{}: ", self.normalized_prefix())
+  }
+
+  #[must_use]
+  pub fn pill_prefix(&self) -> String {
+    format!("`{}: ", self.normalized_prefix())
+  }
+
+  #[must_use]
+  pub fn normalized_dir(&self) -> String {
+    let norm = normalize_rel_path(&self.dir);
+    let trimmed = norm.trim_end_matches('/');
+    if trimmed.is_empty() { DEFAULT_PROOFS_DIR.to_owned() } else { trimmed.to_owned() }
+  }
+
+  #[must_use]
+  pub fn normalized_prefix(&self) -> &str {
+    let trimmed = self.prefix.trim().trim_end_matches(':');
+    if trimmed.is_empty() { DEFAULT_PROOFS_PREFIX } else { trimmed }
+  }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -141,6 +193,8 @@ struct PolicyManifest {
   general: GeneralConfig,
   #[serde(default)]
   framework_topology: FrameworkTopologyManifest,
+  #[serde(default)]
+  proofs: ProofsConfig,
   #[serde(default)]
   thresholds: Vec<ThresholdSpec>,
 }
@@ -484,6 +538,14 @@ fn default_project_manifest_path() -> String {
   DEFAULT_PROJECT_MANIFEST.to_owned()
 }
 
+fn default_proofs_dir() -> String {
+  DEFAULT_PROOFS_DIR.to_owned()
+}
+
+fn default_proofs_prefix() -> String {
+  DEFAULT_PROOFS_PREFIX.to_owned()
+}
+
 fn merge_manifests(policy: PolicyManifest, project: Option<ProjectManifest>) -> RepoLintConfig {
   let proj = project.unwrap_or_default();
   let mut topology = normalize_topology(proj.topology);
@@ -500,6 +562,10 @@ fn merge_manifests(policy: PolicyManifest, project: Option<ProjectManifest>) -> 
 
   RepoLintConfig {
     general: policy.general,
+    proofs: ProofsConfig {
+      dir: policy.proofs.normalized_dir(),
+      prefix: policy.proofs.normalized_prefix().to_owned(),
+    },
     project: proj.project,
     portable_roots: policy
       .framework_topology

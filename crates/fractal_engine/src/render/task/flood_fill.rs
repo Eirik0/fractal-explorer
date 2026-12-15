@@ -229,7 +229,7 @@ impl GridState for FloodFillState {
 
 /// 8-connected exterior flood-fill strategy that skips enclosed holomorphic interior components.
 ///
-/// `doc-ref: math_01#holomorphic-open-mapping-interior-skipping`
+/// `proof-ref: math_01#holomorphic-open-mapping-interior-skipping`
 #[derive(Debug)]
 pub(super) struct FloodFillWork {
   image: SafeImageView,

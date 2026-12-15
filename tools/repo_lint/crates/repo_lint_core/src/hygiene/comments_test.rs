@@ -28,11 +28,11 @@ fn parse<'a>(s: &'a str, ch: char, byte: u8) -> &'static str {
   let is_quote = ch == '\"' || byte == b'\"' || ch == '\\'' || byte == b'\\'' || ch == '\\u{2014}';
   let cstr = cr#\"// not a c-string comment\"#;
   let url = \"https://example.com/a//b\";
-  // doc-ref: math_01#real-comment
+  // proof-ref: math_01#real-comment
   let _ = (s, is_quote, cstr, url);
   \"ok\"
 }
 ";
   let comments = scan_rust_comments(src);
-  assert_eq!(comments, vec![(5, "// doc-ref: math_01#real-comment".to_owned())]);
+  assert_eq!(comments, vec![(5, "// proof-ref: math_01#real-comment".to_owned())]);
 }

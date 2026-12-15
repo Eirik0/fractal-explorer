@@ -1,7 +1,7 @@
 # Domain Proofs C1: Lock-Free Tile Publication & Cooperative Interrupts
 
 This document establishes the C++20/Rust atomic memory-ordering and cooperative scheduling
-invariants referenced via `doc-ref:` anchors across `fractal_core` and `fractal_engine` (see
+invariants referenced via `proof-ref:` anchors across `fractal_core` and `fractal_engine` (see
 [`math_01_ieee754_and_kernels.md`](./math_01_ieee754_and_kernels.md) for IEEE-754 viewport bounds
 and escape-time kernel proofs).
 

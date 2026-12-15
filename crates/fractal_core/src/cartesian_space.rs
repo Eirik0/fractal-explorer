@@ -1,7 +1,7 @@
 const MIN_ZOOM_FACTOR: f64 = -0.5;
 const MAX_ZOOM_FACTOR: f64 = 0.5;
 // Ensures adjacent pixels remain >= 2 ULPs apart across IEEE-754 exponent boundaries.
-// doc-ref: math_01#per-pixel-mantissa-ulp-floor-and-subnormal-guard
+// proof-ref: math_01#per-pixel-mantissa-ulp-floor-and-subnormal-guard
 const MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * 4.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -141,7 +141,7 @@ impl CartesianSpace {
   /// `zoom_factor` to `[-0.5, 0.5]` per step, and stopping cleanly at the `f64` per-pixel precision
   /// floor or finite overflow ceiling.
   ///
-  /// `doc-ref: math_01#exponential-zoom-anchor-invariance`
+  /// `proof-ref: math_01#exponential-zoom-anchor-invariance`
   pub fn zoom(&mut self, center: Point<f64>, zoom_factor: f64) {
     let clamped_factor = zoom_factor.clamp(MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
     let scale_inv = self.scale_inv * (-clamped_factor).exp();

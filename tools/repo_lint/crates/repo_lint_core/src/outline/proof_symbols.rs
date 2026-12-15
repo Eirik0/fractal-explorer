@@ -9,7 +9,7 @@ use oxc_span::SourceType;
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser as MdParser, Tag, TagEnd};
 use syn::{Fields, ImplItem, Item, ItemImpl, ItemTrait, TraitItem, Type};
 
-use crate::config::{has_ext, line_number_at_offset};
+use crate::config::{ProofsConfig, has_ext, line_number_at_offset};
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
 use crate::hygiene::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 use crate::vfs::RepoVfs;
@@ -62,17 +62,20 @@ enum ExpandedSelector {
 
 struct SymbolVerifier<'a> {
   vfs: &'a RepoVfs,
-  file_set: &'a BTreeSet<&'a str>,
+  proofs: &'a ProofsConfig,
   cache: BTreeMap<String, FileSymbolIndex>,
 }
 
 pub(super) fn load_proof_corpus(
   vfs: &RepoVfs,
+  proofs: &ProofsConfig,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<ProofCorpus, LintError> {
+  let proofs_dir = proofs.normalized_dir();
+  let proofs_prefix = proofs.dir_prefix();
   let mut by_id: BTreeMap<String, ProofDocument> = BTreeMap::new();
   for rel in vfs.files() {
-    let Some(rest) = rel.strip_prefix("docs/proofs/") else {
+    let Some(rest) = rel.strip_prefix(&proofs_prefix) else {
       continue;
     };
     if !has_ext(rest, "md") {
@@ -84,7 +87,7 @@ pub(super) fn load_proof_corpus(
         1,
         "proof-id",
         format!(
-          "Proof filename '{rel}' must live at `docs/proofs/<domain>_<NN>_<slug>.md` with a 2+ digit ID."
+          "Proof filename '{rel}' must live at `{proofs_dir}/<domain>_<NN>_<slug>.md` with a 2+ digit ID."
         ),
       ));
       continue;
@@ -111,12 +114,13 @@ pub(super) fn load_proof_corpus(
 
 pub(super) fn check_proof_symbol_parity(
   vfs: &RepoVfs,
-  file_set: &BTreeSet<&str>,
   corpus: &ProofCorpus,
+  proofs: &ProofsConfig,
   cited: &TheoremKeySet,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let mut verifier = SymbolVerifier { vfs, file_set, cache: BTreeMap::new() };
+  let marker = proofs.marker();
+  let mut verifier = SymbolVerifier { vfs, proofs, cache: BTreeMap::new() };
   for doc in corpus.by_id.values() {
     for theorem in &doc.theorems {
       if !cited.contains(&(doc.id.clone(), theorem.slug.clone())) {
@@ -125,7 +129,7 @@ pub(super) fn check_proof_symbol_parity(
           theorem.heading_line,
           "proof-symbol-parity",
           format!(
-            "Theorem '## {}' (`{}#{}`) has 0 live `doc-ref:` citations in non-test source files.",
+            "Theorem '## {}' (`{}#{}`) has 0 live `{marker}` citations in non-test source files.",
             theorem.title, doc.id, theorem.slug
           ),
         ));
@@ -138,12 +142,12 @@ pub(super) fn check_proof_symbol_parity(
 
 pub(super) fn check_proof_document_symbols_file(
   vfs: &RepoVfs,
-  file_set: &BTreeSet<&str>,
   corpus: &ProofCorpus,
+  proofs: &ProofsConfig,
   rel_path: &str,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let mut verifier = SymbolVerifier { vfs, file_set, cache: BTreeMap::new() };
+  let mut verifier = SymbolVerifier { vfs, proofs, cache: BTreeMap::new() };
   for doc in corpus.by_id.values().filter(|doc| doc.rel_path == rel_path) {
     for theorem in &doc.theorems {
       verifier.verify_theorem(&doc.rel_path, theorem, diags)?;
@@ -185,7 +189,7 @@ impl SymbolVerifier<'_> {
     }
 
     for binding in &theorem.bindings {
-      if !self.file_set.contains(binding.target_rel.as_str()) {
+      if !self.vfs.is_file(&binding.target_rel) {
         diags.push(Diagnostic::error(
           proof_rel,
           binding.line,
@@ -210,12 +214,13 @@ impl SymbolVerifier<'_> {
         continue;
       }
       if !has_ext(&binding.target_rel, "rs") && !has_ext(&binding.target_rel, "ts") {
+        let plain_prefix = self.proofs.plain_prefix();
         diags.push(Diagnostic::error(
           proof_rel,
           binding.line,
           "proof-symbol-parity",
           format!(
-            "`**Symbols:**` target '{}' has an unsupported extension; AST symbol parity supports `.rs` and `.ts` modules (use `# doc-ref: <id>#<slug>` for Python citations).",
+            "`**Symbols:**` target '{}' has an unsupported extension; AST symbol parity supports `.rs` and `.ts` modules (use `# {plain_prefix}<id>#<slug>` for Python citations).",
             binding.target_rel
           ),
         ));
