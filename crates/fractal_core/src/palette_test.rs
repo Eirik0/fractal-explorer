@@ -1,3 +1,5 @@
+use proptest::prelude::*;
+
 use super::*;
 
 #[test]
@@ -46,4 +48,36 @@ fn default_palette() {
   assert_eq!(palette.colors.len(), 256);
   assert_eq!(palette.steps().len(), 5);
   assert_eq!(palette.color(0, 1_000), Rgb::new(0, 7, 100));
+}
+
+proptest! {
+  #![proptest_config(ProptestConfig::with_cases(32))]
+
+  #[test]
+  fn prop_rgb_to_u32_packs_opaque_little_endian_bytes(r in any::<u8>(), g in any::<u8>(), b in any::<u8>()) {
+    let packed = Rgb::new(r, g, b).to_u32();
+    prop_assert_eq!(packed.to_le_bytes(), [r, g, b, 255]);
+  }
+
+  #[test]
+  fn prop_palette_maps_interior_to_black_and_wraps_periodically(
+    raw_stops in proptest::collection::vec((any::<u8>(), any::<u8>(), any::<u8>(), 1_u32..=32), 0..=6),
+    iter in 0_u32..=50_000,
+    max_iter in 1_u32..=50_000,
+  ) {
+    let stops: Vec<ColorStep> = raw_stops
+      .into_iter()
+      .map(|(r, g, b, steps)| ColorStep { color: Rgb::new(r, g, b), steps })
+      .collect();
+    let palette = Palette::new(&stops);
+    let period = u32::try_from(palette.colors.len()).unwrap();
+    prop_assert!(period >= 1);
+    prop_assert_eq!(palette.color(max_iter, max_iter), Rgb::BLACK);
+    if iter < max_iter {
+      let wrapped = iter % period;
+      if wrapped < max_iter {
+        prop_assert_eq!(palette.color(iter, max_iter), palette.color(wrapped, max_iter));
+      }
+    }
+  }
 }

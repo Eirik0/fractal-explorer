@@ -3,6 +3,11 @@
 import os
 
 import pytest
+from hypothesis import settings as hypothesis_settings
+
+
+hypothesis_settings.register_profile("s0_hermetic", database=None)
+hypothesis_settings.load_profile("s0_hermetic")
 
 
 _ISOLATED_ENV_PREFIXES = ("GIT_",)

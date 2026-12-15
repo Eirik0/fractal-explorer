@@ -1,3 +1,5 @@
+use proptest::prelude::*;
+
 use super::*;
 
 #[test]
@@ -208,4 +210,136 @@ fn translate_across_exponent_boundary_preserves_precision_and_zoom_out() {
   space.zoom(Point::new(1.5, 1.5), -0.1);
   assert!(space.scale_inv > scale_inv);
   assert!(space.is_valid());
+}
+
+fn ulp_distance(a: f64, b: f64) -> u64 {
+  assert!(a.is_finite());
+  assert!(b.is_finite());
+  let to_ordered = |v: f64| -> u64 {
+    let bits = v.to_bits();
+    if bits >> 63 == 0 { bits ^ (1_u64 << 63) } else { !bits }
+  };
+  to_ordered(a).abs_diff(to_ordered(b))
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ViewportOp {
+  Pan { dx: f64, dy: f64 },
+  Resize { width: u32, height: u32 },
+  Zoom { factor: f64, ux: f64, uy: f64 },
+}
+
+fn viewport_op_strategy() -> impl Strategy<Value = ViewportOp> {
+  prop_oneof![
+    (-500.0_f64..=500.0, -500.0_f64..=500.0).prop_map(|(dx, dy)| ViewportOp::Pan { dx, dy }),
+    (2_u32..=2_048, 2_u32..=2_048).prop_map(|(width, height)| ViewportOp::Resize { width, height }),
+    (0.0_f64..=1.0, 0.0_f64..=1.0, -0.5_f64..=0.5).prop_map(|(ux, uy, factor)| ViewportOp::Zoom {
+      factor,
+      ux,
+      uy
+    }),
+  ]
+}
+
+proptest! {
+  #![proptest_config(ProptestConfig::with_cases(32))]
+
+  #[test]
+  fn prop_ulp_floor_keeps_adjacent_pixels_strictly_monotonic(
+    width in 2_u32..=4_096,
+    height in 2_u32..=4_096,
+    origin_x in -1.0e4_f64..=1.0e4,
+    origin_y in -1.0e4_f64..=1.0e4,
+    extent_w in 1.0e-4_f64..=1.0e4,
+    extent_h in 1.0e-4_f64..=1.0e4,
+  ) {
+    let mut space = CartesianSpace::new(
+      Size::new(width, height),
+      Rect::new(Point::new(origin_x, origin_y), Size::new(extent_w, extent_h)),
+    );
+    for zoom_step in [0.0, 40.0] {
+      if zoom_step > 0.0 {
+        space.zoom(Point::new(f64::from(width) * 0.5, f64::from(height) * 0.5), zoom_step);
+      }
+      prop_assert!(space.is_valid());
+      prop_assert!(space.scale_inv >= f64::MIN_POSITIVE);
+      for px in [0, width / 2, width - 2] {
+        prop_assert!(space.transform_x(f64::from(px)) < space.transform_x(f64::from(px + 1)));
+      }
+      for py in [0, height / 2, height - 2] {
+        prop_assert!(space.transform_y(f64::from(py)) > space.transform_y(f64::from(py + 1)));
+      }
+    }
+  }
+
+  #[test]
+  fn prop_exponential_zoom_preserves_anchor_and_reverses_within_four_ulps(
+    width in 4_u32..=2_048,
+    height in 4_u32..=2_048,
+    origin_x in -100.0_f64..=100.0,
+    origin_y in -100.0_f64..=100.0,
+    extent in 1.0e-4_f64..=100.0,
+    ux in 0.0_f64..=1.0,
+    uy in 0.0_f64..=1.0,
+    factor in -0.5_f64..=0.5,
+  ) {
+    let initial = CartesianSpace::new(
+      Size::new(width, height),
+      Rect::new(Point::new(origin_x, origin_y), Size::new(extent, extent)),
+    );
+    let anchor = Point::new(ux * f64::from(width), uy * f64::from(height));
+    let before_x = initial.transform_x(anchor.x);
+    let before_y = initial.transform_y(anchor.y);
+
+    let mut zoomed = initial;
+    zoomed.zoom(anchor, factor);
+    prop_assert!(zoomed.is_valid());
+
+    let mag_x = before_x
+      .abs()
+      .max(initial.origin.x.abs())
+      .max(zoomed.origin.x.abs())
+      .max((anchor.x * zoomed.scale_inv).abs())
+      .max(1.0);
+    let mag_y = before_y
+      .abs()
+      .max(initial.origin.y.abs())
+      .max(zoomed.origin.y.abs())
+      .max((anchor.y * zoomed.scale_inv).abs())
+      .max(1.0);
+    prop_assert!((zoomed.transform_x(anchor.x) - before_x).abs() <= 16.0 * f64::EPSILON * mag_x);
+    prop_assert!((zoomed.transform_y(anchor.y) - before_y).abs() <= 16.0 * f64::EPSILON * mag_y);
+
+    zoomed.zoom(anchor, -factor);
+    prop_assert!(zoomed.is_valid());
+    prop_assert!(ulp_distance(zoomed.scale_inv, initial.scale_inv) <= 4);
+  }
+
+  #[test]
+  fn prop_stateful_viewport_traces_always_preserve_validity_and_monotonicity(
+    ops in proptest::collection::vec(viewport_op_strategy(), 1..=12),
+  ) {
+    let mut space = CartesianSpace::new(
+      Size::new(640, 480),
+      Rect::new(Point::new(-2.0, -1.5), Size::new(3.0, 3.0)),
+    );
+    let mut cur_size = Size::new(640, 480);
+
+    for op in ops {
+      match op {
+        ViewportOp::Pan { dx, dy } => space.translate(Point::new(dx, dy)),
+        ViewportOp::Resize { width, height } => {
+          cur_size = Size::new(width, height);
+          space.set_image_size(cur_size);
+        }
+        ViewportOp::Zoom { factor, ux, uy } => {
+          space.zoom(Point::new(ux * f64::from(cur_size.width), uy * f64::from(cur_size.height)), factor);
+        }
+      }
+      prop_assert!(space.is_valid());
+      prop_assert!(space.scale_inv >= f64::MIN_POSITIVE);
+      prop_assert!(space.transform_x(0.0) < space.transform_x(1.0));
+      prop_assert!(space.transform_y(0.0) > space.transform_y(1.0));
+    }
+  }
 }

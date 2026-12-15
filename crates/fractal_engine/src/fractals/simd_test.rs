@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(not(miri))]
+use proptest::prelude::*;
+
 use super::*;
 
 #[test]
@@ -88,5 +91,51 @@ fn simd_interrupt_polling_aborts_cleanly_in_chunks() {
     });
     assert_eq!(julia_aborted, None);
     assert_eq!(julia_polls, 2);
+  }
+}
+
+#[cfg(not(miri))]
+fn simd_coord_strategy() -> impl Strategy<Value = f64> {
+  prop_oneof![
+    -2.5_f64..=2.5,
+    Just(f64::NAN),
+    Just(f64::INFINITY),
+    Just(f64::NEG_INFINITY),
+    Just(-2.0),
+    Just(0.0),
+  ]
+}
+
+#[cfg(not(miri))]
+fn simd_point_strategy() -> impl Strategy<Value = Point<f64>> {
+  (simd_coord_strategy(), simd_coord_strategy()).prop_map(|(x, y)| Point::new(x, y))
+}
+
+#[cfg(not(miri))]
+proptest! {
+  #![proptest_config(ProptestConfig::with_cases(24))]
+
+  #[test]
+  fn prop_simd_eval_4_matches_eval_1_bit_exact_on_mixed_lanes(
+    batch in prop::array::uniform4(simd_point_strategy()),
+    julia_c in (-2.0_f64..=2.0, -2.0_f64..=2.0).prop_map(|(x, y)| Point::new(x, y)),
+    max_iterations in 0_u32..=128,
+  ) {
+    let julia = Fractal::Julia { julia: Julia { c: julia_c } };
+    for dispatch in [KernelDispatch(KernelKind::Scalar), KernelDispatch::detect()] {
+      let expected_m =
+        batch.map(|p| dispatch.eval_1(Fractal::Mandelbrot, p, max_iterations, || false).unwrap());
+      prop_assert_eq!(
+        dispatch.eval_4(Fractal::Mandelbrot, batch, max_iterations, || false),
+        Some(expected_m)
+      );
+
+      let expected_j =
+        batch.map(|p| dispatch.eval_1(julia, p, max_iterations, || false).unwrap());
+      prop_assert_eq!(
+        dispatch.eval_4(julia, batch, max_iterations, || false),
+        Some(expected_j)
+      );
+    }
   }
 }

@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 
 MIN_DAG_ITEMS = 2
 AMBIGUOUS_BOOL_PARAM_MIN = 2
+MAX_TIER1_HYPOTHESIS_EXAMPLES = 60
 CLASS_TIER_INIT = 0
 CLASS_TIER_CLASSMETHOD = 1
 CLASS_TIER_PUBLIC = 2
@@ -156,7 +157,7 @@ def has_executable_python_ast(source: str) -> bool:
   """Return whether source defines at least one non-stub function or non-Protocol method body."""
   try:
     tree = ast.parse(source)
-  except SyntaxError:
+  except SyntaxError, ValueError:
     return False
   for node in tree.body:
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -172,6 +173,13 @@ def has_executable_python_ast(source: str) -> bool:
     ):
       return True
   return False
+
+
+def check_test_file_properties(tree: ast.Module) -> tuple[tuple[int, str, str], ...]:
+  """Verify explicit Hypothesis max_examples bounds and contiguous tail-band placement in tests."""
+  violations: list[tuple[int, str, str]] = []
+  _check_test_stmt_sequence(tree.body, violations, first_prop=None)
+  return tuple(sorted(violations, key=lambda row: (row[0], row[1], row[2])))
 
 
 def _is_docstring_stmt(stmt: ast.stmt) -> bool:
@@ -267,14 +275,6 @@ def _is_colocated_type_class(cls_node: ast.ClassDef) -> bool:
 def _is_dataclass_decorator(expr: ast.expr) -> bool:
   target = expr.func if isinstance(expr, ast.Call) else expr
   return _tail_attr_name(target) == "dataclass"
-
-
-def _tail_attr_name(expr: ast.expr) -> str:
-  if isinstance(expr, ast.Name):
-    return expr.id
-  if isinstance(expr, ast.Attribute):
-    return expr.attr
-  return ""
 
 
 def _compute_module_load_exempt_privates(
@@ -599,3 +599,75 @@ def _is_stub_body(body: Sequence[ast.stmt]) -> bool:
     and isinstance(non_doc[0].value, ast.Constant)
     and non_doc[0].value.value is Ellipsis
   )
+
+
+def _check_test_stmt_sequence(
+  stmts: Sequence[ast.stmt],
+  violations: list[tuple[int, str, str]],
+  *,
+  first_prop: tuple[str, int] | None,
+) -> tuple[str, int] | None:
+  for stmt in stmts:
+    if isinstance(stmt, ast.ClassDef):
+      first_prop = _check_test_stmt_sequence(stmt.body, violations, first_prop=first_prop)
+      continue
+    if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+      continue
+    if _has_hypothesis_given_decorator(stmt.decorator_list):
+      if first_prop is None:
+        first_prop = (stmt.name, stmt.lineno)
+      max_examples = _extract_hypothesis_max_examples(stmt.decorator_list)
+      if max_examples is None or not (1 <= max_examples <= MAX_TIER1_HYPOTHESIS_EXAMPLES):
+        violations.append(
+          (
+            stmt.lineno,
+            "prop-case-bound",
+            (
+              f"Hypothesis property test '{stmt.name}' must declare "
+              f"`@settings(max_examples=1..{MAX_TIER1_HYPOTHESIS_EXAMPLES})`."
+            ),
+          )
+        )
+    elif stmt.name.startswith("test_") and first_prop is not None:
+      prop_name, prop_line = first_prop
+      violations.append(
+        (
+          stmt.lineno,
+          "test-prop-tail-band",
+          (
+            f"Deterministic test '{stmt.name}' appears after Hypothesis `@given` test "
+            f"'{prop_name}' (line {prop_line}); keep property tests in a contiguous tail band."
+          ),
+        )
+      )
+  return first_prop
+
+
+def _has_hypothesis_given_decorator(decorators: Sequence[ast.expr]) -> bool:
+  for dec in decorators:
+    target = dec.func if isinstance(dec, ast.Call) else dec
+    if _tail_attr_name(target) == "given":
+      return True
+  return False
+
+
+def _extract_hypothesis_max_examples(decorators: Sequence[ast.expr]) -> int | None:
+  for dec in decorators:
+    if isinstance(dec, ast.Call) and _tail_attr_name(dec.func) == "settings":
+      for kw in dec.keywords:
+        if (
+          kw.arg == "max_examples"
+          and isinstance(kw.value, ast.Constant)
+          and isinstance(kw.value.value, int)
+          and not isinstance(kw.value.value, bool)
+        ):
+          return kw.value.value
+  return None
+
+
+def _tail_attr_name(expr: ast.expr) -> str:
+  if isinstance(expr, ast.Name):
+    return expr.id
+  if isinstance(expr, ast.Attribute):
+    return expr.attr
+  return ""

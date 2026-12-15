@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import given, settings, strategies as st
 
 import ask_guard
 
@@ -312,6 +312,7 @@ def test_run_hook_is_exception_total_utf8_safe_and_wired_in_hooks_json(
   assert _decode_decision(err_out.getvalue())["decision"] == "allow"
 
 
+@settings(max_examples=40)
 @given(question=st.text(max_size=280), opt_a=st.text(max_size=140), opt_b=st.text(max_size=140))
 def test_evaluate_questions_is_exception_total_over_arbitrary_question_and_option_strings(
   question: str,

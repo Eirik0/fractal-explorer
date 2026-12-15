@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from tools.py_repo_lint import check as py_repo_lint
 
@@ -220,3 +221,13 @@ def test_detects_file_wide_ruff_noqa_spaceless_ignores_pyright_modes_and_stratum
     ("tools/ci/untested.py", "py-colocated-test"),
     ("tools/ci/untested.py", "py-stratum-isolation"),
   ]
+
+
+@settings(max_examples=50)
+@given(source=st.text(max_size=200))
+def test_analyze_python_file_is_total_on_arbitrary_utf8_source(source: str) -> None:
+  diags = py_repo_lint.analyze_python_file("tools/fuzz_sample.py", source)
+  for diag in diags:
+    assert diag.file == "tools/fuzz_sample.py"
+    assert diag.line >= 1
+    assert diag.severity == "error"

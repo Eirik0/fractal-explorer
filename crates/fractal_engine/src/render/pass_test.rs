@@ -1,3 +1,5 @@
+use proptest::prelude::*;
+
 use super::*;
 
 #[test]
@@ -84,4 +86,44 @@ fn pass_mask_try_new_bounds() {
   assert_eq!(PassMask::try_new(ALL_PASS_BITS | (1 << NUM_PASSES)), None);
   assert_eq!(PassMask::try_new(1).map(PassMask::bits), Some(1));
   assert_eq!(PassMask::try_new(ALL_PASS_BITS).map(PassMask::bits), Some(ALL_PASS_BITS));
+}
+
+proptest! {
+  #![proptest_config(ProptestConfig::with_cases(32))]
+
+  #[test]
+  fn prop_samples_remaining_matches_exact_loop_step_count(
+    pass_index in 0_usize..NUM_PASSES,
+    width in 1_u32..=96,
+    height in 1_u32..=96,
+    start_x in 0_u32..=100,
+    start_y in 0_u32..=100,
+  ) {
+    let pass = PASSES[pass_index];
+    let step = usize::try_from(pass.step).unwrap();
+    let size = Size::new(width, height);
+    let start = Point::new(start_x, start_y);
+    let mut visited = 0_u64;
+    for y in (start.y..size.height).step_by(step) {
+      let row_start = if y == start.y { start.x } else { 0 };
+      for _ in (row_start..size.width).step_by(step) {
+        visited += 1;
+      }
+    }
+    prop_assert_eq!(pass.samples_remaining(start, size), visited * pass.samples_per_pixel());
+  }
+
+  #[test]
+  fn prop_pass_mask_try_new_accepts_non_zero_subset_of_all_pass_bits_only(bits in any::<u16>()) {
+    let valid = bits != 0 && (bits & !ALL_PASS_BITS) == 0;
+    let parsed = PassMask::try_new(bits);
+    prop_assert_eq!(parsed.is_some(), valid);
+    if let Some(mask) = parsed {
+      prop_assert_eq!(mask.bits(), bits);
+      let indices: Vec<usize> = mask.iter_from(mask.first_pass()).map(|(idx, _)| idx).collect();
+      prop_assert_eq!(*indices.first().unwrap(), mask.first_pass());
+      prop_assert_eq!(*indices.last().unwrap(), mask.last_pass());
+      prop_assert!(indices.windows(2).all(|w| w[0] < w[1]));
+    }
+  }
 }

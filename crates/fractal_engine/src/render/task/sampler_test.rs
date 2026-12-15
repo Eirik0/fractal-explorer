@@ -2,6 +2,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use fractal_core::{CartesianSpace, ColorStep, SafeImage, TaskControl};
+use proptest::prelude::*;
 
 use super::*;
 use crate::fractals::{Fractal, Julia};
@@ -72,4 +73,44 @@ fn supersample_rounds_power_of_two_channel_averages() {
 
   // (2 * 255 + 2) >> 2 == 128 rather than truncating 510 >> 2 == 127.
   assert_eq!(image.pixels().collect::<Vec<_>>(), vec![Rgb::new(128, 128, 128).to_u32()]);
+}
+
+proptest! {
+  #![proptest_config(ProptestConfig::with_cases(32))]
+
+  #[test]
+  fn prop_dyadic_subsample_offsets_and_shift_rounding_are_exact(
+    k in 1_u32..=6,
+    channel_values in proptest::collection::vec(any::<u8>(), 1..=64),
+  ) {
+    let samples = 1_u32 << k;
+    let total = 1_u32 << (2 * k);
+    let size = Size::new(1, 1);
+    let image = Arc::new(SafeImage::new(size));
+    let view = image.as_view();
+    let space = CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+    let config = RenderConfig::new(NonZeroU32::MIN);
+    let control = TaskControl::new(u64::from(total), false);
+    let ctx = TaskContext::new(&config, space, &control, None);
+    let sampler = PassSampler::new(&ctx, &view, RenderPass { step: 1, samples });
+
+    prop_assert_eq!(sampler.sample_shift, 2 * k);
+    prop_assert_eq!((sampler.sub_step * f64::from(samples)).to_bits(), 1.0_f64.to_bits());
+    let first_center = sampler.sub_start_offset;
+    let last_center = sampler.sub_start_offset + f64::from(samples - 1) * sampler.sub_step;
+    // Symmetric dyadic grid around 0.0 introduces 0-ULP representation error.
+    prop_assert_eq!((first_center + last_center).to_bits(), 0.0_f64.to_bits());
+
+    // Repeat the generated channel pattern to fill all S^2 sub-samples and verify shift rounding
+    // matches exact integer round-half-up arithmetic.
+    let mut sum = 0_u32;
+    for idx in 0..usize::try_from(total).unwrap() {
+      sum += u32::from(channel_values[idx % channel_values.len()]);
+    }
+    let half = 1_u32 << (sampler.sample_shift - 1);
+    let shifted = (sum + half) >> sampler.sample_shift;
+    let exact_round_half_up = (2 * sum + total) / (2 * total);
+    prop_assert_eq!(shifted, exact_round_half_up);
+    prop_assert!(shifted <= 255);
+  }
 }

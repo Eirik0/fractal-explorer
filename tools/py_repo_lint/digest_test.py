@@ -25,3 +25,7 @@ def test_extract_python_digest_and_constants() -> None:
     ("MAX_ITEMS", "tools/mod.py: MAX_ITEMS = 28"),
     ("MIN_DELTA", "tools/mod.py: MIN_DELTA = -3"),
   )
+  nul_digest = py_digest.extract_python_digest("x = 1\x00", include_signatures=True)
+  assert nul_digest.signatures == frozenset()
+  assert nul_digest.imports == frozenset()
+  assert py_digest.extract_python_constants("tools/nul.py", "x = 1\x00") == ()

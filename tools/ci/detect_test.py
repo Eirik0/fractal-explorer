@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import cast
 
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from tools.ci import config, decoders, detect, git_cli
 
@@ -397,3 +398,24 @@ def test_targets_cover_every_tracked_file_and_ci_paths_avoid_shadowing_wildcards
     assert shadow_globs == [], (
       f"Job '{job.id}' uses global wildcard paths {shadow_globs} instead of targets + filter_globs"
     )
+
+
+@settings(max_examples=30)
+@given(
+  stems=st.lists(
+    st.text(min_size=1, max_size=16, alphabet="abcdefghijklmnopqrstuvwxyz0123456789_"),
+    min_size=1,
+    max_size=6,
+  )
+)
+def test_pr_change_detection_schedules_exact_rust_pipeline_for_foundation_files(
+  stems: list[str],
+) -> None:
+  live_cfg = config.load_config()
+  _, foundation_lib = _discover_host_and_foundation_rust_sources()
+  foundation_src = Path(foundation_lib).parent.as_posix()
+  changed = tuple(f"{foundation_src}/{stem}.rs" for stem in stems)
+  plan = detect.evaluate_changes(live_cfg, "pull_request", changed)
+  scheduled = {item.job.id for item in plan.decisions if item.run}
+  assert scheduled == EXPECTED_S1_RUST_JOBS
+  assert not any(item.run for item in plan.decisions if item.job.dispatch_only)

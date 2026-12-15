@@ -1,6 +1,6 @@
 """Unit and Hypothesis property tests for the shared single_axis modal validator."""
 
-from hypothesis import given, strategies as st
+from hypothesis import given, settings, strategies as st
 
 import ask_guard
 import single_axis
@@ -60,6 +60,7 @@ def test_strip_leading_recommended_tag_and_qualified_recommended_prefixes() -> N
   assert single_axis.validate_options("not-a-list") is not None
 
 
+@settings(max_examples=40)
 @given(
   question=_STRUCTURED_TEXT,
   options=st.lists(_STRUCTURED_TEXT, min_size=0, max_size=6),

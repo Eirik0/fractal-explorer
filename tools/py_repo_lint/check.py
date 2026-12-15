@@ -16,6 +16,7 @@ from tools.py_repo_lint.outline import (
   check_class_outline,
   check_module_outline,
   check_signature_and_body_guards,
+  check_test_file_properties,
   has_executable_python_ast,
 )
 
@@ -228,14 +229,16 @@ def analyze_python_file(
 
   try:
     tree = ast.parse(source, filename=norm_path)
-  except SyntaxError as err:
+  except (SyntaxError, ValueError) as err:
+    line_no = err.lineno if isinstance(err, SyntaxError) and err.lineno else 1
+    msg = err.msg if isinstance(err, SyntaxError) and err.msg else str(err)
     diagnostics.append(
       Diagnostic(
         file=norm_path,
-        line=err.lineno or 1,
+        line=line_no,
         rule="py-syntax-error",
         severity="error",
-        message=f"Python syntax error: {err.msg}",
+        message=f"Python syntax error: {msg}",
       )
     )
     return tuple(diagnostics)
@@ -248,6 +251,8 @@ def analyze_python_file(
     for node in tree.body:
       if isinstance(node, ast.ClassDef):
         diagnostics.extend(_to_diagnostics(norm_path, check_class_outline(node)))
+  else:
+    diagnostics.extend(_to_diagnostics(norm_path, check_test_file_properties(tree)))
   return tuple(diagnostics)
 
 
