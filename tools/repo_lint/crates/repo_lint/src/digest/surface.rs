@@ -99,7 +99,7 @@ pub(super) fn analyze_ts_surface(rel: &str, source: &str, include_sigs: bool) ->
     .iter()
     .filter(|comment| {
       comment.is_line()
-        && repo_lint_core::hygiene::is_allowed_ts_boundary_suppression(slice_span(
+        && repo_lint_core::lang::is_allowed_ts_boundary_suppression(slice_span(
           source,
           comment.span.start,
           comment.span.end,

@@ -278,16 +278,20 @@ deterministically.
    Git test repos (`--no-gpg-sign`, stripped inherited `GIT_*` env vars, `git diff --output=` over
    PowerShell `>`).
 
-## Lens [linters-agentic-meta] — Custom Linters & Agentic Setup
+## Lens [linters-agentic-meta] — Native `S0` Verifiers & Agentic Setup
 
-1. **Custom `oxlint` AST invariants:** Verify recursive AST walks skip circular
-   `parent`/`loc`/`range` pointers, handle `PrivateIdentifier`, `ChainExpression`, namespace calls,
-   and `TSTypeLiteral`/`TSInterfaceBody`, scope AST rule exemptions (such as `allowEstreeVisitors`)
-   via `.oxlintrc.json` path `overrides` rather than unconditional heuristics active on UI packages,
-   and keep `"jsPlugins"` present in every `.oxlintrc.json` override referencing any `project/*`
-   rule.
-2. **Custom `html-validate` invariants:** Verify deterministic ASCII comparisons (`<` / `>` instead
-   of `localeCompare`), prefixed `strict-html/*` registration, and paired valid/invalid unit tests.
+1. **Native `repo_lint_core` & `repo_lint_lsp` analyzer invariants:** Verify every CSS, strict-HTML,
+   TypeScript (`oxc_ast`), Rust (`syn`), and topology rule wires into **both** `check_vfs_raw` and
+   `check_file` (with exact UTF-8 `ByteSpan` highlights and non-overlapping `TextEdit` fixes),
+   reuses a single `oxc_parser::Parser` pass per `.ts` file, handles `PrivateIdentifier`,
+   `ChainExpression`, namespace calls, and deep-`readonly` contract AST nodes, uses deterministic
+   ASCII comparisons (`<` / `>`) and `BTreeMap`/`BTreeSet` iteration, and stays paired with valid
+   and invalid co-located unit tests.
+2. **Zero-dependency CSS/HTML & `tools/py_repo_lint` soundness:** Verify CSS and strict-HTML lexers
+   and parsers remain zero-dependency and total on malformed inputs (unclosed comments, quotes,
+   braces, or tags), resolve `var(--*)` parity across both `check_vfs_raw` and `check_file`, keep
+   `tools/repo_lint/**` and `repo_lint.toml` `100%` project-agnostic (`project-portability`), and
+   keep directories under `<= 12` logical stems.
 3. **Agentic setup, specimen isolation, & anti-reward-hacking:** Verify `AGENTS.md` stays LF-only
    below `15,000` bytes (`repo_lint.toml` `[general]`) without duplicating progressive skills or
    `docs/style/01..05_*.md`, `.agents/skills/`, `.agents/review_overlay.md`, and

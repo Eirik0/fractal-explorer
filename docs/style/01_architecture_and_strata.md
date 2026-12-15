@@ -16,7 +16,7 @@ paired with `100%`-portable framework lint policy in `repo_lint.toml`:
 
 ```mermaid
 flowchart LR
-  S0["S0: Verification Kernel (tools/repo_lint, tools/py_repo_lint, tools/linters, tools/ci)"]
+  S0["S0: Verification Kernel (tools/repo_lint, tools/py_repo_lint, tools/ci, tools/tasks)"]
   S1["S1: Shipping Runtime & Types (crates/*, fractal-explorer-ui)"]
   S2["S2: Governance, Review, & Smoke (AGENTS.md, docs/*, .agents/*, bundle_smoke_test.ts)"]
   S3["Architect Oracle (ask_question & SPEC_CONFLICT)"]
@@ -30,8 +30,8 @@ flowchart LR
   packages**, whereas execution rings (`Hot Data Plane`, `Pure Functional Core`, and
   `Imperative Host Shell`) partition crates, modules, and functions _within_ `S1`.
 - **Acyclic Import Isolation Matrix:**
-  - **`S0` imports only `S0`:** `tools/repo_lint`, `tools/py_repo_lint`, `tools/linters`, and
-    `tools/ci` read `S1` and `S2` files solely as inert source text and ASTs, never linking `S1`
+  - **`S0` imports only `S0`:** `tools/repo_lint`, `tools/py_repo_lint`, `tools/ci`, and
+    `tools/tasks` read `S1` and `S2` files solely as inert source text and ASTs, never linking `S1`
     crates or executing `S2` modules. `tools/repo_lint` is excluded from root `[workspace] members`
     with its own `Cargo.lock` and `deny.toml` so AST parser crates (`syn`, `oxc_parser`,
     `pulldown-cmark`) never enter `S1`.
@@ -94,7 +94,7 @@ flowchart LR
   `_private` in Python) and cap general module directories at `<= 12` logical stems (folding both
   `<stem>_test.*` siblings and `<stem>_test/` multi-file test directories into `<stem>`, allowing
   `0`-file grouping parent directories while banning empty directories, and exempting registered
-  horizontal peer families such as fractal kernels and custom linter rules).
+  horizontal peer families such as fractal kernels).
   - _Single-window `file-budget` (`<= 800` lines & `<= 46,080` bytes):_ Every hand-authored tracked
     file stays within a single `read_file` window (exempting lockfiles, generated
     `.github/workflows/ci.yaml`, and emitted `*_api.ts`), guarded by `check-thresholds` in

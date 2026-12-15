@@ -20,8 +20,8 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
      hand-edit generated `*_api.ts` files (`linguist-generated=true`). Define `#[serde]` DTOs and
      `pub const` bounds in `crates/fractal_state/src/wire.rs` (listed in `project.toml`
      `[[contracts]]`) and run `just fix-contracts` (or `just fix`); `repo_lint check` enforces
-     zero-drift parity, and `project/pure-api-contract` (`"contract"` mode) enforces `100%`
-     runtime-free deep-`readonly` types and primitive-literal `UPPER_CASE` constants.
+     zero-drift parity, and `ts-pure-api-contract` (`"contract"` mode) enforces `100%` runtime-free
+     deep-`readonly` types and primitive-literal `UPPER_CASE` constants.
    - **Worker-only messages (`src/worker/worker_api.ts`):** Tag main-to-worker envelopes with
      compact integer discriminants (`0..3`: `WORKER_INIT = 0`, `WORKER_OVERLAY_RESIZE = 1`,
      `WORKER_INDICATOR_SETTINGS = 2`, `WORKER_CLIENT_MESSAGE = 3` wrapping
@@ -39,7 +39,7 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
      `mouse_controller.ts`, `settings/control_math.ts`, `settings/controls_dom.ts`).
    - Send `ClientMessage` payloads via `postClientMessage(worker, payload)` from
      `src/worker/worker_transport.ts` (or bind `const message: WorkerMessage = { ... };` before
-     `postMessage`, enforced by `project/pure-api-contract` `"consumer"` mode). Keep zero-cost
+     `postMessage`, enforced by `ts-pure-api-contract` `"consumer"` mode). Keep zero-cost
      `MessageEvent<unknown>` and `JSON.parse` boundary narrowing isolated strictly inside
      `src/worker/worker_transport.ts`.
    - Handle `WorkerMessage` variants exhaustively in `FractalClient.#handleWorkerMessage`
@@ -122,7 +122,7 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
 
 ## Verification
 
-1. Run `just fix` then `just check` (verifies `repo_lint emit-contracts` parity, Rust workspace, UI,
-   linter, and Python unit tests, `wasm32` Clippy, `cargo doc --no-deps`, Vite `ecma: 2022`
+1. Run `just fix` then `just check` (verifies `repo_lint emit-contracts` parity, Rust workspace,
+   `repo_lint`, UI, and Python unit tests, `wasm32` Clippy, `cargo doc --no-deps`, Vite `ecma: 2022`
    `#private` minification, and `-p fractal_server` `embed-assets`), plus `just check-deep` when
    modifying fractal kernels, SIMD dispatch, or atomic/memory primitives.

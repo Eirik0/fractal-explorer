@@ -117,12 +117,12 @@ def parse_config(
 ) -> CiConfig:
   """Parse and statically validate CI TOML text against repository paths and Target-DAG rules."""
   raw = load_toml_object(raw_toml)
-  targets = _load_targets(repo_root, project_toml)
+  targets = load_project_targets(repo_root, project_toml)
   ctx = _build_parse_context(raw, targets, repo_root)
 
   always_trigger = tuple(cast("list[str]", raw["always_trigger_paths"]))
   for pattern in always_trigger:
-    _validate_pattern_exists(pattern, repo_root)
+    validate_pattern_exists(pattern, repo_root)
 
   raw_jobs = cast("list[dict[str, object]]", raw["jobs"])
   jobs = tuple(_parse_job(entry, ctx) for entry in raw_jobs)
@@ -155,17 +155,11 @@ def expand_job_legs(config: CiConfig) -> tuple[ExpandedJobLeg, ...]:
   return tuple(legs)
 
 
-@dataclasses.dataclass(frozen=True)
-class _ParseContext:
-  toolchains: dict[str, ToolchainSpec]
-  used_toolchains: set[str]
-  path_groups: dict[str, tuple[str, ...]]
-  used_groups: set[str]
-  targets: dict[str, TargetNode]
-  repo_root: Path
-
-
-def _load_targets(repo_root: Path, project_toml: str | None) -> dict[str, TargetNode]:
+def load_project_targets(
+  repo_root: Path,
+  project_toml: str | None = None,
+) -> dict[str, TargetNode]:
+  """Load and validate the [[targets]] Target-DAG from project.toml."""
   raw_text = project_toml
   if raw_text is None:
     manifest_path = repo_root / DEFAULT_PROJECT_MANIFEST_REL
@@ -192,6 +186,37 @@ def _load_targets(repo_root: Path, project_toml: str | None) -> dict[str, Target
   return nodes
 
 
+def validate_pattern_exists(pattern: str, repo_root: Path) -> None:
+  """Validate glob syntax and verify that a literal file or glob directory prefix exists."""
+  _validate_glob_syntax_only(pattern)
+  if not any(ch in pattern for ch in WILDCARD_CHARS):
+    if not (repo_root / pattern).is_file():
+      msg = f"Configured CI file path '{pattern}' does not exist under {repo_root}"
+      raise ValueError(msg)
+    return
+
+  prefix_parts: list[str] = []
+  for segment in pattern.split("/"):
+    if any(ch in segment for ch in WILDCARD_CHARS):
+      break
+    prefix_parts.append(segment)
+  if prefix_parts:
+    prefix_rel = "/".join(prefix_parts)
+    if not (repo_root / prefix_rel).is_dir():
+      msg = f"Configured CI directory prefix '{prefix_rel}' (from '{pattern}') does not exist"
+      raise ValueError(msg)
+
+
+@dataclasses.dataclass(frozen=True)
+class _ParseContext:
+  toolchains: dict[str, ToolchainSpec]
+  used_toolchains: set[str]
+  path_groups: dict[str, tuple[str, ...]]
+  used_groups: set[str]
+  targets: dict[str, TargetNode]
+  repo_root: Path
+
+
 def _parse_target_node(entry: Mapping[str, object], repo_root: Path) -> TargetNode:
   target_id = str(entry["id"])
   stratum = str(entry["stratum"]).lower()
@@ -203,10 +228,10 @@ def _parse_target_node(entry: Mapping[str, object], repo_root: Path) -> TargetNo
     msg = f"Target '{target_id}' must declare non-empty paths"
     raise ValueError(msg)
   for pat in raw_paths:
-    _validate_pattern_exists(pat, repo_root)
+    validate_pattern_exists(pat, repo_root)
   exclude_paths = tuple(str(p) for p in cast("Sequence[object]", entry.get("exclude_paths", ())))
   for exclude_pat in exclude_paths:
-    _validate_pattern_exists(exclude_pat, repo_root)
+    validate_pattern_exists(exclude_pat, repo_root)
   deps = tuple(str(d) for d in cast("Sequence[object]", entry.get("deps", ())))
   artifact_deps = tuple(str(d) for d in cast("Sequence[object]", entry.get("artifact_deps", ())))
   return TargetNode(
@@ -413,7 +438,7 @@ def _expand_job_paths(raw_paths: list[str], ctx: _ParseContext) -> tuple[str, ..
     else:
       candidates = (entry,)
     for candidate in candidates:
-      _validate_pattern_exists(candidate, ctx.repo_root)
+      validate_pattern_exists(candidate, ctx.repo_root)
       if candidate not in seen:
         seen.add(candidate)
         expanded.append(candidate)
@@ -562,26 +587,6 @@ def _parse_matrix_os(raw_matrix: list[dict[str, str]]) -> tuple[MatrixOs, ...]:
     seen_ids.add(os_id)
     entries.append(MatrixOs(id=os_id, name=item["name"], os=os_runner))
   return tuple(entries)
-
-
-def _validate_pattern_exists(pattern: str, repo_root: Path) -> None:
-  _validate_glob_syntax_only(pattern)
-  if not any(ch in pattern for ch in WILDCARD_CHARS):
-    if not (repo_root / pattern).is_file():
-      msg = f"Configured CI file path '{pattern}' does not exist under {repo_root}"
-      raise ValueError(msg)
-    return
-
-  prefix_parts: list[str] = []
-  for segment in pattern.split("/"):
-    if any(ch in segment for ch in WILDCARD_CHARS):
-      break
-    prefix_parts.append(segment)
-  if prefix_parts:
-    prefix_rel = "/".join(prefix_parts)
-    if not (repo_root / prefix_rel).is_dir():
-      msg = f"Configured CI directory prefix '{prefix_rel}' (from '{pattern}') does not exist"
-      raise ValueError(msg)
 
 
 def _validate_glob_syntax_only(pattern: str) -> None:

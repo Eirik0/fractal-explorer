@@ -7,13 +7,7 @@ mod surface;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use repo_lint_core::config::{
-  DEFAULT_CONFIG_NAME,
-  RepoLintConfig,
-  has_ext,
-  parse_config,
-  strip_jsonc_comments,
-};
+use repo_lint_core::config::{DEFAULT_CONFIG_NAME, RepoLintConfig, has_ext, parse_config};
 use repo_lint_core::diagnostics::{LintError, normalize_rel_path};
 use repo_lint_core::vfs::RepoVfs;
 use serde::{Deserialize, Serialize};
@@ -388,13 +382,7 @@ fn update_config_governance(
   target_text: &str,
   gov_totals: &mut BTreeMap<String, i64>,
 ) {
-  if norm == ".oxlintrc.json" {
-    let delta =
-      count_oxlint_estree_overrides(target_text) - count_oxlint_estree_overrides(base_text);
-    if delta != 0 {
-      *gov_totals.entry("oxlint_overrides".to_owned()).or_insert(0) += delta;
-    }
-  } else if norm.ends_with("mutants.toml") {
+  if norm.ends_with("mutants.toml") {
     let delta = count_mutants_exclusions(target_text) - count_mutants_exclusions(base_text);
     if delta != 0 {
       *gov_totals.entry("mutants_exclusions".to_owned()).or_insert(0) += delta;
@@ -404,27 +392,6 @@ fn update_config_governance(
     if delta != 0 {
       *gov_totals.entry("dictionary_entries".to_owned()).or_insert(0) += delta;
     }
-  }
-}
-
-fn count_oxlint_estree_overrides(raw: &str) -> i64 {
-  if raw.trim().is_empty() {
-    return 0;
-  }
-  let Ok(val) = serde_json::from_str::<serde_json::Value>(&strip_jsonc_comments(raw)) else {
-    return 0;
-  };
-  count_json_key(&val, "allowEstreeVisitors")
-}
-
-fn count_json_key(val: &serde_json::Value, target_key: &str) -> i64 {
-  match val {
-    serde_json::Value::Object(map) => {
-      let here = i64::from(map.contains_key(target_key));
-      here + map.values().map(|v| count_json_key(v, target_key)).sum::<i64>()
-    }
-    serde_json::Value::Array(arr) => arr.iter().map(|v| count_json_key(v, target_key)).sum(),
-    _ => 0,
   }
 }
 

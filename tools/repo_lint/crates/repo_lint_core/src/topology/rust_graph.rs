@@ -7,7 +7,7 @@ use syn::{Item, ItemMod, UseTree, Visibility};
 
 use crate::config::resolve_posix_join;
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
-use crate::hygiene::{has_cfg_test_attrs, item_is_cfg_test};
+use crate::rules::{has_cfg_test_attrs, item_is_cfg_test};
 use crate::tarjan::{find_cycles, insert_undirected_pair};
 use crate::vfs::RepoVfs;
 

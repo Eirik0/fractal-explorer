@@ -54,14 +54,15 @@ jobs:
       check-format-rust: ${{ steps.detect.outputs.check-format-rust }}
       check-format-toml: ${{ steps.detect.outputs.check-format-toml }}
       check-s0: ${{ steps.detect.outputs.check-s0 }}
+      check-architecture: ${{ steps.detect.outputs.check-architecture }}
       check-thresholds: ${{ steps.detect.outputs.check-thresholds }}
-      check-tests-linters: ${{ steps.detect.outputs.check-tests-linters }}
       check-lint-css: ${{ steps.detect.outputs.check-lint-css }}
       check-lint-html: ${{ steps.detect.outputs.check-lint-html }}
       check-lint-ts: ${{ steps.detect.outputs.check-lint-ts }}
       check-lint-markdown: ${{ steps.detect.outputs.check-lint-markdown }}
       check-lint-python: ${{ steps.detect.outputs.check-lint-python }}
       check-lint-rust: ${{ steps.detect.outputs.check-lint-rust }}
+      check-lint-rust-ast: ${{ steps.detect.outputs.check-lint-rust-ast }}
       check-lint-toml: ${{ steps.detect.outputs.check-lint-toml }}
       check-lint-workflows: ${{ steps.detect.outputs.check-lint-workflows }}
       check-deny: ${{ steps.detect.outputs.check-deny }}
@@ -223,12 +224,12 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: 🏛️ Verify Stratum S0 (repo_lint)
+      - name: 🏛️ Verify and build Stratum S0 (repo_lint)
         run: |
           cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
           cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
           cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
-          cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
+          cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint
       - name: ⬆️ Upload prebuilt repo_lint binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -266,12 +267,12 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: 🏛️ Verify Stratum S0 (repo_lint)
+      - name: 🏛️ Verify and build Stratum S0 (repo_lint)
         run: |
           cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
           cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
           cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
-          cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
+          cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint
       - name: ⬆️ Upload prebuilt repo_lint binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -309,12 +310,12 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: 🏛️ Verify Stratum S0 (repo_lint)
+      - name: 🏛️ Verify and build Stratum S0 (repo_lint)
         run: |
           cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
           cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
           cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
-          cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
+          cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint
       - name: ⬆️ Upload prebuilt repo_lint binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -322,6 +323,37 @@ jobs:
           path: tools/repo_lint/target/debug/repo_lint
           if-no-files-found: error
           retention-days: 1
+
+  check-architecture:
+    name: 🧭 check-architecture / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-architecture == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0.result == 'success'
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-ubuntu-latest
+      - name: 🧭 Verify topology, contracts, and proof-ref parity (repo_lint)
+        run: |
+          ./tools/repo_lint/target/debug/repo_lint check --domain=topology,proofs
 
   check-thresholds:
     name: 📏 check-thresholds / 🐧 ubuntu
@@ -355,105 +387,38 @@ jobs:
         run: |
           ./tools/repo_lint/target/debug/repo_lint check-thresholds
 
-  check-tests-linters:
-    name: 🧪 check-tests-linters / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-linters == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ⚗️ Run custom linter unit tests
-        run: |
-          node --test "tools/linters/**/*_test.ts"
-
-  check-tests-linters-windows:
-    name: 🧪 check-tests-linters / 🖼️ windows
-    runs-on: windows-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-linters == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ⚗️ Run custom linter unit tests
-        run: |
-          node --test "tools/linters/**/*_test.ts"
-
-  check-tests-linters-macos:
-    name: 🧪 check-tests-linters / 🍏 macos
-    runs-on: macos-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-linters == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ⚗️ Run custom linter unit tests
-        run: |
-          node --test "tools/linters/**/*_test.ts"
-
   check-lint-css:
-    name: 👨‍🎨 check-lint-css / 🐧 ubuntu
+    name: 🎨 check-lint-css / 🐧 ubuntu
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs:
       - determine-which-jobs
       - check-format-oxfmt
+      - check-format-rust
+      - check-format-toml
+      - check-s0
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-css == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0.result == 'success'
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
         with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ✨ Check lint (stylelint)
+          artifact-name: repo-lint-ubuntu-latest
+      - name: ✨ Check lint (S0 CSS)
         run: |
-          npx stylelint "**/*.css" --ignore-path .gitignore
+          ./tools/repo_lint/target/debug/repo_lint check --domain=css
 
   check-lint-html:
     name: 🌐 check-lint-html / 🐧 ubuntu
@@ -462,25 +427,31 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-oxfmt
-      - check-tests-linters
+      - check-format-rust
+      - check-format-toml
+      - check-s0
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-html == 'true' &&
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-tests-linters.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true')
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0.result == 'success'
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
         with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ✨ Check lint (html-validate)
+          artifact-name: repo-lint-ubuntu-latest
+      - name: ✨ Check lint (S0 strict HTML)
         run: |
-          npx html-validate . --max-warnings 0
+          ./tools/repo_lint/target/debug/repo_lint check --domain=html
 
   check-lint-ts:
     name: ⚡ check-lint-ts / 🐧 ubuntu
@@ -489,26 +460,37 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-oxfmt
-      - check-tests-linters
+      - check-format-rust
+      - check-format-toml
+      - check-s0
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-ts == 'true' &&
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-tests-linters.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true')
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0.result == 'success'
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-ubuntu-latest
       - name: 🐸 Set up Node.js
         uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: ✨ Check lint (oxlint & knip)
+      - name: ✨ Check lint (oxlint, knip, & S0 TS AST)
         run: |
           npx oxlint .
           npx knip
+          ./tools/repo_lint/target/debug/repo_lint check --domain=ts
 
   check-lint-markdown:
     name: 👩‍💼 check-lint-markdown / 🐧 ubuntu
@@ -662,6 +644,37 @@ jobs:
           cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -- -D warnings
           cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
+  check-lint-rust-ast:
+    name: 📐 check-lint-rust-ast / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-s0
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-lint-rust-ast == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0.result == 'success'
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-ubuntu-latest
+      - name: ✨ Check lint (S0 Rust outline & hygiene)
+        run: |
+          ./tools/repo_lint/target/debug/repo_lint check --domain=rust
+
   check-lint-toml:
     name: 👷 check-lint-toml / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -779,14 +792,18 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-oxfmt
-      - check-tests-linters
+      - check-format-rust
+      - check-format-toml
+      - check-s0
       - check-lint-ts
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-types-ts == 'true' &&
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-tests-linters.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true')
     steps:
       - name: 🛒 Checkout repo
@@ -799,7 +816,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: 🗿 Check types (tsc)
         run: |
-          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json
+          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json
 
   check-tests-python:
     name: 🐍 check-tests-python / 🐧 ubuntu
@@ -1219,7 +1236,9 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-oxfmt
-      - check-tests-linters
+      - check-format-rust
+      - check-format-toml
+      - check-s0
       - check-lint-ts
       - check-types-ts
     if: |
@@ -1227,7 +1246,9 @@ jobs:
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-tests-linters.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
     steps:
@@ -1250,7 +1271,9 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-oxfmt
-      - check-tests-linters-windows
+      - check-format-rust
+      - check-format-toml
+      - check-s0-windows
       - check-lint-ts
       - check-types-ts
     if: |
@@ -1258,7 +1281,9 @@ jobs:
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-tests-linters-windows.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
     steps:
@@ -1281,7 +1306,9 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-oxfmt
-      - check-tests-linters-macos
+      - check-format-rust
+      - check-format-toml
+      - check-s0-macos
       - check-lint-ts
       - check-types-ts
     if: |
@@ -1289,7 +1316,9 @@ jobs:
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-tests-linters-macos.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
     steps:
@@ -1311,29 +1340,23 @@ jobs:
     timeout-minutes: 30
     needs:
       - determine-which-jobs
-      - check-format-oxfmt
-      - check-lint-css
-      - check-tests-linters
-      - check-lint-html
-      - check-lint-ts
-      - check-types-ts
       - check-format-rust
       - check-format-toml
       - check-s0
+      - check-format-oxfmt
+      - check-lint-ts
+      - check-types-ts
       - check-lint-rust
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.build-release == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-lint-css.result == 'success' || needs.determine-which-jobs.outputs.check-lint-css != 'true') &&
-      (needs.check-tests-linters.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
-      (needs.check-lint-html.result == 'success' || needs.determine-which-jobs.outputs.check-lint-html != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     steps:
       - name: 🛒 Checkout repo
@@ -1362,29 +1385,23 @@ jobs:
     timeout-minutes: 30
     needs:
       - determine-which-jobs
-      - check-format-oxfmt
-      - check-lint-css
-      - check-tests-linters-windows
-      - check-lint-html
-      - check-lint-ts
-      - check-types-ts
       - check-format-rust
       - check-format-toml
       - check-s0-windows
+      - check-format-oxfmt
+      - check-lint-ts
+      - check-types-ts
       - check-lint-rust-windows
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.build-release == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-lint-css.result == 'success' || needs.determine-which-jobs.outputs.check-lint-css != 'true') &&
-      (needs.check-tests-linters-windows.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
-      (needs.check-lint-html.result == 'success' || needs.determine-which-jobs.outputs.check-lint-html != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     steps:
       - name: 🛒 Checkout repo
@@ -1413,29 +1430,23 @@ jobs:
     timeout-minutes: 30
     needs:
       - determine-which-jobs
-      - check-format-oxfmt
-      - check-lint-css
-      - check-tests-linters-macos
-      - check-lint-html
-      - check-lint-ts
-      - check-types-ts
       - check-format-rust
       - check-format-toml
       - check-s0-macos
+      - check-format-oxfmt
+      - check-lint-ts
+      - check-types-ts
       - check-lint-rust-macos
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.build-release == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-lint-css.result == 'success' || needs.determine-which-jobs.outputs.check-lint-css != 'true') &&
-      (needs.check-tests-linters-macos.result == 'success' || needs.determine-which-jobs.outputs.check-tests-linters != 'true') &&
-      (needs.check-lint-html.result == 'success' || needs.determine-which-jobs.outputs.check-lint-html != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     steps:
       - name: 🛒 Checkout repo
@@ -1473,10 +1484,8 @@ jobs:
       - check-s0
       - check-s0-windows
       - check-s0-macos
+      - check-architecture
       - check-thresholds
-      - check-tests-linters
-      - check-tests-linters-windows
-      - check-tests-linters-macos
       - check-lint-css
       - check-lint-html
       - check-lint-ts
@@ -1485,6 +1494,7 @@ jobs:
       - check-lint-rust
       - check-lint-rust-windows
       - check-lint-rust-macos
+      - check-lint-rust-ast
       - check-lint-toml
       - check-lint-workflows
       - check-deny

@@ -2,7 +2,7 @@
 
 This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout, `S0`-generated
 `*_api.ts` contracts, Worker/DOM capability isolation, and accessible CSS styling across
-`fractal-explorer-ui/` and `tools/linters/`.
+`fractal-explorer-ui/`.
 
 ## 1. Compiler Discipline, Naming, & Return Shapes
 
@@ -28,14 +28,14 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
   (`eslint/arrow-body-style: "as-needed"`) and wrap `void` side-effect callbacks in `{ ... }`
   (`typescript/no-confusing-void-expression` + `typescript/strict-void-return`).
 - **Pure Production Assertions:** Keep every argument inside `assert(condition, "message")` free of
-  side effects (`project/no-side-effect-assert`), because `vite.config.ts` configures Terser
+  side effects (`ts-no-side-effect-assert`), because `vite.config.ts` configures Terser
   `pure_funcs: ["assert"]` to strip assertion calls completely from production bundles (TypeScript
   `assert(a && b, ...)` narrowing chains stay unsplit so `asserts condition` control-flow narrowing
   propagates cleanly).
 
 ## 2. ES2022 `#private` Classes, Static Rules, & Stepdown
 
-- **ES2022 `#private` Encapsulation (`project/class-encapsulation`):**
+- **ES2022 `#private` Encapsulation (`ts-class-encapsulation`):**
   - Use native `#private` fields and methods for all class-internal state and helpers (never
     TypeScript `private` keywords or trailing `_*` mangling suffixes). `#private` enforces genuine
     runtime slot encapsulation and minifies safely under `ecma: 2022` without fragile property
@@ -78,7 +78,7 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 
 - **Ban `static` State & Prefer Module Functions:**
   - Ban `static` fields, `static {}` initialization blocks, and static-only classes
-    (`typescript/no-extraneous-class` + `project/class-encapsulation`).
+    (`typescript/no-extraneous-class` + `ts-class-encapsulation`).
   - Prefer `export type { Foo }` paired with plain exported module functions over `static` methods.
     Reserve `static` methods on stateful classes strictly for named factories paired with a
     `private constructor()` or helpers requiring direct `#private` brand/slot access.
@@ -93,12 +93,12 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
     function or method bodies (`no-nested-named-fns`).
   - Separate functions, classes, methods, `constructor()`, multi-line type/interface/field
     declarations, and function-valued `const` lambdas or class fields with exact `1` blank line
-    (`project/declaration-spacing` autofix + `oxfmt`), keeping consecutive 1-line constants, 1-line
-    `type` aliases, and 1-line data fields compactly grouped.
+    (`ts-declaration-spacing` + `oxfmt`), keeping consecutive 1-line constants, 1-line `type`
+    aliases, and 1-line data fields compactly grouped.
 
 ## 3. Symmetric `*_api.ts` Contracts, Boundary Narrowing, & Worker Isolation
 
-- **Pure `*_api.ts` Contract Files (`project/pure-api-contract`):**
+- **Pure `*_api.ts` Contract Files (`ts-pure-api-contract`):**
   - Emit `src/protocol_api.ts` and `src/worker/frame_api.ts` deterministically from Rust `#[serde]`
     DTOs and library `pub const` bounds via `repo_lint emit-contracts` (marked
     `linguist-generated=true`).
@@ -111,10 +111,10 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
     `const message: WorkerMessage = ...` payloads (or call `postClientMessage`) before
     `postMessage`.
 - **12-Rule `no-unsafe-*` & Single-Point Transport Narrowing:**
-  - Enable all 12 type-aware `typescript/no-unsafe-*` rules across UI and linter packages. Isolate
-    zero-cost `unknown -> ServerMessage` / `WorkerMessage` JSON and `MessageEvent<unknown>` boundary
-    narrowing strictly inside `src/worker/worker_transport.ts` (avoiding redundant JS
-    schema-validator bundle weight on Rust-emitted payloads).
+  - Enable all 12 type-aware `typescript/no-unsafe-*` rules across UI packages. Isolate zero-cost
+    `unknown -> ServerMessage` / `WorkerMessage` JSON and `MessageEvent<unknown>` boundary narrowing
+    strictly inside `src/worker/worker_transport.ts` (avoiding redundant JS schema-validator bundle
+    weight on Rust-emitted payloads).
   - Fail fast on binary WebSocket messages
     (`if (!(event.data instanceof ArrayBuffer)) { throw new TypeError("expected binary frame"); }`)
     and verify `<select>` values via `options.find(...)` membership checks instead of unchecked `as`
@@ -129,7 +129,7 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
     modules. Raw HTML string sinks (`innerHTML`, `outerHTML`, `insertAdjacentHTML`), inline HTML
     `<script>` / `on*` attributes, inline `style` attributes or `element.style.cssText` writes, and
     untrusted dynamic URL sinks (`.href`, `.src`, `srcdoc`, `window.open`, `location`; enforced by
-    `project/safe-url-sink`) are banned under strict `script-src 'self'; style-src 'self'` CSP
+    `ts-safe-url-sink`) are banned under strict `script-src 'self'; style-src 'self'` CSP
     (`setProperty("--token", v)` is reserved strictly for dynamic CSS custom-property coordinates or
     gradients).
   - Register DOM, window, and Worker event listeners with `{ signal: this.#abort.signal }` and

@@ -17,7 +17,7 @@ use repo_lint_core::config::{
   parse_baseline_waiver_set,
 };
 use repo_lint_core::diagnostics::{LintError, normalize_rel_path};
-use repo_lint_core::hygiene::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
+use repo_lint_core::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 use repo_lint_core::topology::collect_static_import_pairs;
 use repo_lint_core::vfs::RepoVfs;
 use syn::visit::Visit;

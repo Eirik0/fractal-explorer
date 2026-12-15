@@ -1,9 +1,0 @@
-{
-  "extends": ["stylelint-config-standard", "stylelint-config-recess-order"],
-  "rules": {
-    "comment-empty-line-before": null,
-    "declaration-no-important": true,
-    "declaration-property-value-no-unknown": true
-  },
-  "ignoreFiles": ["**/target/**/*"]
-}

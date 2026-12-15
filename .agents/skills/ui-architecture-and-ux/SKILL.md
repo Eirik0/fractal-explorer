@@ -39,7 +39,7 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 - **Symmetrical grids, `--z-*` tokens, & clean CSS sections:** Keep multi-toggle grids balanced
   (e.g., `4x3` sampling checkboxes), centralize stacking layers on `:root` (`--z-overlay`,
   `--z-chrome` with `isolation: isolate` on `body`), and place rules in their owning section of
-  `src/style.css` following `stylelint-config-recess-order` without `!important`.
+  `src/style.css` following Recess property order (`css-property-order`) without `!important`.
 
 ## Module Boundaries, `#private` Classes, & Teardown
 
@@ -54,8 +54,8 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   `mountOverlaySettings`, `initializeMouseController`, `initializeKeyboardController`). When a class
   manages stateful lifecycle (`Viewport`, `ColorSettings`, `ColorStop`, `OverlayRenderer`,
   `FractalClient`), use native ES2022 `#private` fields/methods with all `PropertyDefinition`s above
-  `constructor()` in `readonly`-first order (`project/class-encapsulation`) and register event
-  listeners with `{ signal }` on an `AbortController` for deterministic `dispose()` teardown.
+  `constructor()` in `readonly`-first order (`ts-class-encapsulation`) and register event listeners
+  with `{ signal }` on an `AbortController` for deterministic `dispose()` teardown.
 - **Worker & Canvas 2D isolation:** Keep `WebSocket`, binary frame decoding
   (`worker/frame_decoder.ts`), and `OffscreenCanvas` drawing (`worker/client.ts`,
   `worker/overlay_renderer.ts`) inside `src/worker/` under `tsconfig.worker.json`
@@ -74,14 +74,14 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   (`default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`,
   `style-src 'self'`), `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`. Inline
   `<style>`, HTML `style="..."` attributes, `setAttribute("style", ...)`, `style.cssText`, and
-  untrusted dynamic URL sinks (`project/safe-url-sink`) are forbidden; only use CSP-safe CSSOM
-  `.style` mutations (`style.setProperty`, `style.backgroundColor`, `style.background`) for dynamic
-  user colors/gradients or `:root` `--color-*` variables, and never put side effects inside
-  `assert(...)` (`project/no-side-effect-assert`).
+  untrusted dynamic URL sinks (`ts-safe-url-sink`) are forbidden; only use CSP-safe CSSOM `.style`
+  mutations (`style.setProperty`, `style.backgroundColor`, `style.background`) for dynamic user
+  colors/gradients or `:root` `--color-*` variables, and never put side effects inside `assert(...)`
+  (`ts-no-side-effect-assert`).
 
 ## Verification
 
-1. Fast iteration: `just check-lint-css`, `just check-lint-html`, `just check-lint-ts`,
-   `just check-types-ts`, and `just check-tests-ui`.
+1. Fast iteration: `just check-s0`, `just check-lint-ts`, `just check-types-ts`, and
+   `just check-tests-ui`.
 2. Final gate: `just fix` followed by `just check` (verifies Vite `ecma: 2022` `#private`
    minification, `bundle_smoke_test.ts`, and `embed-assets`).

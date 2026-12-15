@@ -34,6 +34,8 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       target_sha: ${{ steps.plan.outputs.target_sha }}
       previous_tag: ${{ steps.plan.outputs.previous_tag }}
+      has_subproject_tags: ${{ steps.plan.outputs.has_subproject_tags }}
+      subproject_tags: ${{ steps.plan.outputs.subproject_tags }}
     steps:
       - name: 🛒 Checkout full history and tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,3 +149,28 @@ jobs:
             --target "$TARGET_SHA" \
             --title "Fractal Explorer $RELEASE_TAG" \
             --notes-file release-notes.md
+
+  tag-subprojects:
+    name: 🏷️ tag-subprojects / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: plan
+    if: needs.plan.outputs.has_subproject_tags == 'true'
+    permissions:
+      contents: write
+    steps:
+      - name: 🏷️ Create subproject Git tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SUBPROJECT_TAGS: ${{ needs.plan.outputs.subproject_tags }}
+          TARGET_SHA: ${{ needs.plan.outputs.target_sha }}
+        run: |
+          for tag in $SUBPROJECT_TAGS; do
+            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+              echo "Tag ${tag} already exists; skipping."
+            else
+              gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+                -f "ref=refs/tags/${tag}" \
+                -f "sha=${TARGET_SHA}"
+            fi
+          done

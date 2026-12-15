@@ -183,14 +183,6 @@ def _normalize_just_cmd_for_ci(recipe_name: str, cmd: str, job: config.JobSpec) 
   return normalized
 
 
-def _non_comment_ignore_lines(path: Path) -> list[str]:
-  return [
-    line.strip()
-    for line in path.read_text(encoding="utf-8").splitlines()
-    if line.strip() and not line.strip().startswith("#")
-  ]
-
-
 def _is_nightly_pin(pin: str) -> bool:
   if not pin.startswith("nightly-"):
     return False
@@ -269,12 +261,16 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
     merged_env = {k: v for target in targets for k, v in recipe_envs[target].items()}
     assert job.env == merged_env, f"justfile [env(...)] drift for CI job '{job.id}'"
 
+  covered_domains: set[str] = set()
+  for job in live_cfg.jobs:
+    for cmd in job.run:
+      if "--domain=" in cmd:
+        spec = cmd.split("--domain=", 1)[1].split()[0]
+        covered_domains.update(part.strip() for part in spec.split(",") if part.strip())
+  assert covered_domains == {"topology", "proofs", "rust", "ts", "css", "html"}
 
-def test_ignore_sync_and_nightly_pin_and_locked_flags() -> None:
-  assert _non_comment_ignore_lines(
-    config.REPO_ROOT / ".htmlvalidateignore"
-  ) == _non_comment_ignore_lines(config.REPO_ROOT / ".gitignore")
 
+def test_nightly_pin_and_locked_flags() -> None:
   live_cfg = config.load_config()
   ci_nightly = live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"]
   assert _is_nightly_pin(ci_nightly)

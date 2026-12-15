@@ -21,17 +21,13 @@ dunder
 dustypomerleau
 eirik
 embarkstudios
-estree
 fsmonitor
 gitdir
 hermeticity
-htmlvalidate
-htmlvalidateignore
 inlines
 ipynb
 jdx
 justfile
-kebabcase
 knip
 lightningcss
 livelock

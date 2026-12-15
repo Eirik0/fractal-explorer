@@ -5,12 +5,14 @@
 
 pub mod config;
 pub mod diagnostics;
-pub mod hygiene;
-pub mod outline;
+pub mod lang;
+pub mod rules;
 pub mod topology;
 pub mod vfs;
 
 mod tarjan;
+
+use std::collections::BTreeSet;
 
 use self::config::{
   RepoLintConfig,
@@ -19,6 +21,7 @@ use self::config::{
   load_non_py_baseline_from_vfs,
 };
 use self::diagnostics::{Diagnostic, LintError, normalize_rel_path};
+pub use self::rules::CheckDomain;
 use self::vfs::RepoVfs;
 
 /// Load policy and optional waiver manifests from `vfs` and execute all pure `S0` analyzers.
@@ -39,15 +42,29 @@ pub fn check_vfs(vfs: &RepoVfs) -> Result<Vec<Diagnostic>, LintError> {
 ///
 /// Returns `LintError` if any repository file cannot be read or parsed.
 pub fn check_vfs_raw(vfs: &RepoVfs, cfg: &RepoLintConfig) -> Result<Vec<Diagnostic>, LintError> {
+  check_vfs_domains(vfs, cfg, &CheckDomain::all_set())
+}
+
+/// Execute only the selected `domains` of pure `S0` analyzers against `vfs`.
+///
+/// # Errors
+///
+/// Returns `LintError` if any inspected repository file cannot be read or parsed.
+pub fn check_vfs_domains(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  domains: &BTreeSet<CheckDomain>,
+) -> Result<Vec<Diagnostic>, LintError> {
   let mut raw_diags = Vec::new();
-  raw_diags.extend(topology::check_topology(vfs, cfg)?);
-  raw_diags.extend(outline::check_outline(vfs, cfg)?);
-  raw_diags.extend(hygiene::check_hygiene(vfs, cfg)?);
+  if domains.contains(&CheckDomain::Topology) {
+    raw_diags.extend(topology::check_topology(vfs, cfg)?);
+  }
+  raw_diags.extend(lang::check_languages_for_domains(vfs, cfg, domains)?);
   Ok(raw_diags)
 }
 
-/// Execute file-scoped `S0` checks (`topology`, `outline`, and `hygiene`) for a single normalized
-/// `rel_path` inside `vfs` without re-scanning unrelated repository files.
+/// Execute file-scoped `S0` checks (`topology` and `lang`) for a single normalized `rel_path`
+/// inside `vfs` without re-scanning unrelated repository files.
 ///
 /// # Errors
 ///
@@ -62,8 +79,7 @@ pub fn check_file(
     return Ok(Vec::new());
   }
   let mut diags = topology::check_topology_file(vfs, cfg, &norm)?;
-  diags.extend(outline::check_outline_file(vfs, cfg, &norm)?);
-  diags.extend(hygiene::check_hygiene_file(vfs, cfg, &norm)?);
+  diags.extend(lang::check_language_file(vfs, cfg, &norm)?);
   diags.retain(|diag| diag.file == norm);
   diags.sort();
   diags.dedup();

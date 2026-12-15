@@ -124,12 +124,6 @@ paths = ["tools/repo_lint/crates/repo_lint/**"]
 stratum = "s0"
 
 [[targets]]
-deps = []
-id = "custom-linters"
-paths = ["tools/linters/**"]
-stratum = "s0"
-
-[[targets]]
 deps = ["ci-tools"]
 id = "dev-launcher"
 paths = ["tools/launcher/**"]
@@ -210,6 +204,19 @@ ready_marker_prefix = "Listening on"
 [release]
 archive_prefix = "fractal_explorer"
 binary_name = "fractal_explorer"
+trigger_paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "LICENSE",
+  "rust-toolchain.toml",
+]
+trigger_targets = ["fractal-server"]
+
+[[release.subprojects]]
+id = "repo-lint"
+manifest_path = "tools/repo_lint/Cargo.toml"
+tag_prefix = "repo-lint/v"
+trigger_paths = ["tools/repo_lint/**"]
 
 [review]
 constant_buckets = ["crates/", "fractal-explorer-ui/"]

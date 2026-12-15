@@ -28,11 +28,12 @@ engine and self-verifying polyglot monorepo.
 
 See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 
-- **Stratum `S0` (`tools/repo_lint/`, `tools/py_repo_lint/`, `tools/linters/`, `tools/ci/`):**
-  Drop-in portable static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`,
-  `python -m tools.py_repo_lint`, `repo_lint.toml`: `<= 800`L / `<= 46,080`B `file-budget`,
-  `config-sorted`, `doc-command-parity`, `proof-symbol-parity`) and Target-DAG CI compiler
-  (`project.toml` + `.github/ci.toml`, static per-OS lanes, `REPO_LINT_BIN`, `tools/launcher/`).
+- **Stratum `S0` (`tools/repo_lint/`, `tools/py_repo_lint/`, `tools/ci/`, `tools/tasks/`):** Drop-in
+  portable static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`,
+  `python -m tools.py_repo_lint`, native CSS/strict-HTML/`oxc_ast` TypeScript rules in
+  `repo_lint_core`, `repo_lint.toml`: `<= 800`L / `<= 46,080`B `file-budget`, `config-sorted`,
+  `doc-command-parity`, `proof-symbol-parity`) and Target-DAG CI compiler (`project.toml` +
+  `.github/ci.toml`, static per-OS lanes, `REPO_LINT_BIN`, `tools/launcher/`).
 - **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core`
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.
@@ -127,7 +128,7 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   `fractals/simd.rs` (`#[expect(unsafe_code)]` + `// SAFETY:`, zero panics across `extern "C"`),
   `#[must_use]`, and zero production `.unwrap()`/`dbg!`/`todo!`.
 - **TypeScript ([`04_typescript_html_css.md`](docs/style/04_typescript_html_css.md),
-  [`custom-linter-rules`](.agents/skills/custom-linter-rules/SKILL.md)):** ES2022 `#private` slots
+  [`s0-verifiers-and-lsp`](.agents/skills/s0-verifiers-and-lsp/SKILL.md)):** ES2022 `#private` slots
   with 4-band `public`/`#private` `readonly`-first `PropertyDefinition`s above `constructor()`,
   `ts-constructor-first`, and `constructor()` into `#private` Stepdown (`ecma: 2022`, zero TS
   `private`/static fields/homogeneous tuple returns), pure deep-`readonly` `*_api.ts` contracts,

@@ -141,17 +141,7 @@
   },
   "overrides": [
     {
-      "files": ["**/*.ts"],
-      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
-      "rules": {
-        "project/class-encapsulation": "error",
-        "project/declaration-spacing": "error",
-        "project/identifier-case": "error"
-      }
-    },
-    {
       "files": ["fractal-explorer-ui/**/*"],
-      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "rules": {
         "eslint/no-restricted-properties": [
           "error",
@@ -175,11 +165,7 @@
             "property": "insertAdjacentHTML",
             "message": "Raw HTML string insertion is forbidden; construct DOM nodes via *_dom.ts."
           }
-        ],
-        "project/no-inline-style-attribute": "error",
-        "project/no-side-effect-assert": "error",
-        "project/pure-api-contract": ["error", "consumer"],
-        "project/safe-url-sink": "error"
+        ]
       }
     },
     {
@@ -209,21 +195,11 @@
       }
     },
     {
-      "files": ["fractal-explorer-ui/**/*_api.ts"],
-      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
-      "rules": {
-        "project/pure-api-contract": ["error", "contract"]
-      }
-    },
-    {
       "files": ["**/*.config.*"],
-      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "env": {
         "node": true
       },
       "rules": {
-        "project/identifier-case": ["error", { "allowObjectPropertyKeys": true }],
-        "project/pure-api-contract": "off",
         "unicorn/filename-case": "off"
       }
     },
@@ -240,27 +216,11 @@
         "fractal-explorer-ui/**/*test_support.ts",
         "fractal-explorer-ui/**/*_test/**/*.ts"
       ],
-      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "env": {
         "node": true
       },
       "rules": {
-        "eslint/no-restricted-properties": "off",
-        "project/no-side-effect-assert": "off",
-        "project/pure-api-contract": "off"
-      }
-    },
-    {
-      "files": ["tools/linters/**/*.ts"],
-      "env": {
-        "node": true
-      }
-    },
-    {
-      "files": ["tools/linters/oxlint/**/*.ts"],
-      "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
-      "rules": {
-        "project/identifier-case": ["error", { "allowEstreeVisitors": true }]
+        "eslint/no-restricted-properties": "off"
       }
     }
   ]

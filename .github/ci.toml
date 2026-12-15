@@ -113,7 +113,6 @@ ts-configs = [
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
   "fractal-explorer-ui/tsconfig.worker.json",
-  "tools/linters/tsconfig.json",
   "tsconfig.base.json",
 ]
 
@@ -223,13 +222,23 @@ needs = ["check-format-rust", "check-format-toml"]
 os_matrix = true
 env = { CLIPPY_CONF_DIR = "." }
 targets = ["*"]
-step_name = "🏛️ Verify Stratum S0 (repo_lint)"
+step_name = "🏛️ Verify and build Stratum S0 (repo_lint)"
 run = [
   "cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings",
   "cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
   "cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace",
-  "cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check",
+  "cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint",
 ]
+
+[[jobs]]
+id = "check-architecture"
+emoji = "🧭"
+toolchains = []
+tool_deps = ["repo-lint"]
+needs = ["check-s0"]
+targets = ["*"]
+step_name = "🧭 Verify topology, contracts, and proof-ref parity (repo_lint)"
+run = ["./tools/repo_lint/target/debug/repo_lint check --domain=topology,proofs"]
 
 [[jobs]]
 id = "check-thresholds"
@@ -242,61 +251,36 @@ targets = ["*"]
 step_name = "📏 Check S1 threshold ceilings (repo_lint)"
 run = ["./tools/repo_lint/target/debug/repo_lint check-thresholds"]
 
-[[jobs]]
-id = "check-tests-linters"
-emoji = "🧪"
-toolchains = ["node"]
-needs = ["check-format-oxfmt"]
-os_matrix = true
-targets = ["custom-linters"]
-paths = [
-  ".gitattributes",
-  "tsconfig.base.json",
-  "@node",
-]
-step_name = "⚗️ Run custom linter unit tests"
-run = ['node --test "tools/linters/**/*_test.ts"']
-
 # --- Language Linting & Dependency Audits ---
 
 [[jobs]]
 id = "check-lint-css"
-emoji = "👨‍🎨"
-toolchains = ["node"]
-needs = ["check-format-oxfmt"]
+emoji = "🎨"
+toolchains = []
+tool_deps = ["repo-lint"]
+needs = ["check-format-oxfmt", "check-s0"]
 targets = ["*"]
 filter_globs = ["**/*.css"]
-paths = [
-  ".gitignore",
-  ".stylelintrc.json",
-  "@node",
-]
-step_name = "✨ Check lint (stylelint)"
-run = ['npx stylelint "**/*.css" --ignore-path .gitignore']
+step_name = "✨ Check lint (S0 CSS)"
+run = ["./tools/repo_lint/target/debug/repo_lint check --domain=css"]
 
 [[jobs]]
 id = "check-lint-html"
 emoji = "🌐"
-toolchains = ["node"]
-tool_deps = ["custom-linters"]
-needs = ["check-format-oxfmt", "check-tests-linters"]
+toolchains = []
+tool_deps = ["repo-lint"]
+needs = ["check-format-oxfmt", "check-s0"]
 targets = ["*"]
 filter_globs = ["**/*.html"]
-paths = [
-  ".gitignore",
-  ".htmlvalidate.json",
-  ".htmlvalidateignore",
-  "@node",
-]
-step_name = "✨ Check lint (html-validate)"
-run = ["npx html-validate . --max-warnings 0"]
+step_name = "✨ Check lint (S0 strict HTML)"
+run = ["./tools/repo_lint/target/debug/repo_lint check --domain=html"]
 
 [[jobs]]
 id = "check-lint-ts"
 emoji = "⚡"
 toolchains = ["node"]
-tool_deps = ["custom-linters"]
-needs = ["check-format-oxfmt", "check-tests-linters"]
+tool_deps = ["repo-lint"]
+needs = ["check-format-oxfmt", "check-s0"]
 targets = ["*"]
 filter_globs = [
   "**/*.cjs",
@@ -311,18 +295,17 @@ filter_globs = [
 paths = [
   ".cspell.json",
   ".gitignore",
-  ".htmlvalidate.json",
   ".oxfmtrc.json",
   ".oxlintrc.json",
-  ".stylelintrc.json",
   "knip.json",
   "@node",
   "@ts-configs",
 ]
-step_name = "✨ Check lint (oxlint & knip)"
+step_name = "✨ Check lint (oxlint, knip, & S0 TS AST)"
 run = [
   "npx oxlint .",
   "npx knip",
+  "./tools/repo_lint/target/debug/repo_lint check --domain=ts",
 ]
 
 [[jobs]]
@@ -383,6 +366,20 @@ run = [
   "cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -- -D warnings",
   "cargo doc --locked --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
 ]
+
+[[jobs]]
+id = "check-lint-rust-ast"
+emoji = "📐"
+toolchains = []
+tool_deps = ["repo-lint"]
+needs = ["check-format-rust", "check-s0"]
+targets = ["*"]
+filter_globs = [
+  "**/Cargo.toml",
+  "**/*.rs",
+]
+step_name = "✨ Check lint (S0 Rust outline & hygiene)"
+run = ["./tools/repo_lint/target/debug/repo_lint check --domain=rust"]
 
 [[jobs]]
 id = "check-lint-toml"
@@ -469,7 +466,7 @@ paths = [
 ]
 step_name = "🗿 Check types (tsc)"
 run = [
-  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/linters/tsconfig.json",
+  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json",
 ]
 
 # --- Cross-OS Unit Tests & Embedded Release Build ---
@@ -487,7 +484,6 @@ paths = [
   ".gitattributes",
   ".github/workflows/**",
   ".gitignore",
-  ".htmlvalidateignore",
   ".ruff.toml",
   ".vscode/settings.json",
   "conftest.py",
@@ -587,8 +583,7 @@ id = "build-release"
 emoji = "📦"
 toolchains = ["node", "rust-clippy"]
 needs = [
-  "check-lint-css",
-  "check-lint-html",
+  "check-s0",
   "check-types-ts",
   "check-lint-rust",
 ]

@@ -8,7 +8,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser as MdParser, Tag, Tag
 
 use crate::config::{RepoLintConfig, has_ext, line_number_at_offset, resolve_posix_join};
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
-use crate::outline::gfm_heading_slugs;
+use crate::rules::proofs::gfm_heading_slugs;
 use crate::vfs::RepoVfs;
 
 pub(super) fn check_doc_parity_file(
