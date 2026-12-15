@@ -234,10 +234,10 @@ fn compare_baseline_and_suppressions(
     && (old_base_raw.is_some() || old_cfg_raw.is_some() || old_proj_raw.is_some())
   {
     let old_waivers = match old_base_raw {
-      Some(raw) => parse_baseline_waiver_set(raw)?,
+      Some(raw) => parse_baseline_waiver_set(raw, waiver_file)?,
       None => BTreeSet::new(),
     };
-    let new_waivers = parse_baseline_waiver_set(&read_utf8(&cur_waiver_path)?)?;
+    let new_waivers = parse_baseline_waiver_set(&read_utf8(&cur_waiver_path)?, waiver_file)?;
     let added_waivers: Vec<&(String, String)> = new_waivers.difference(&old_waivers).collect();
     let renamed_new_to_old = if !added_waivers.is_empty() && !old_waivers.is_empty() {
       collect_renamed_paths(repo_root, base_ref)?

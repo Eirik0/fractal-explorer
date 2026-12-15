@@ -1,10 +1,10 @@
 """Unit tests for tools.py_repo_lint.check Python AST outline, suppression, and layout checks."""
 
 import io
-import json
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from tools.py_repo_lint import check as py_repo_lint
 
@@ -88,7 +88,7 @@ def test_allows_report_any_only_on_configured_decoder_paths_and_detects_stale_ba
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
   (tmp_path / "repo_lint.toml").write_text(
-    '[general]\nbaseline_path = "repo_lint_baseline.json"\n\n'
+    '[general]\nbaseline_path = "repo_lint_waivers.toml"\n\n'
     '[framework_topology]\nallowed_suppression_paths = ["tools/ci/decoders.py"]\n',
     encoding="utf-8",
   )
@@ -111,24 +111,22 @@ def test_allows_report_any_only_on_configured_decoder_paths_and_detects_stale_ba
     "def test_public_api() -> None:\n  assert True\n",
     encoding="utf-8",
   )
-  (tmp_path / "repo_lint_baseline.json").write_text(
-    json.dumps(
-      {
-        "entries": {
-          "tools/ci/decoders.py": ["py-public-first"],
-          "tools/legacy.py": ["py-public-first"],
-          "tools/other.ts": ["non-python-rule"],
-        }
-      }
-    ),
+  (tmp_path / "repo_lint_waivers.toml").write_text(
+    "[entries]\n"
+    '"tools/ci/decoders.py" = ["py-public-first", "prop-case-bound"]\n'
+    '"tools/legacy.py" = ["py-public-first"]\n'
+    '"tools/other.ts" = ["non-python-rule", "prop-case-bound"]\n',
     encoding="utf-8",
   )
 
   diags = py_repo_lint.check_repository(tmp_path)
-  assert [(d.file, d.rule) for d in diags] == [("tools/ci/decoders.py", "py-stale-baseline")]
+  assert [(d.file, d.rule) for d in diags] == [
+    ("tools/ci/decoders.py", "py-stale-baseline"),
+    ("tools/ci/decoders.py", "py-stale-baseline"),
+  ]
 
-  (tmp_path / "repo_lint_baseline.json").write_text(
-    json.dumps({"entries": {"tools/legacy.py": ["py-public-first"]}}),
+  (tmp_path / "repo_lint_waivers.toml").write_text(
+    '[entries]\n"tools/legacy.py" = ["py-public-first"]\n',
     encoding="utf-8",
   )
   out = io.StringIO()
@@ -139,7 +137,7 @@ def test_allows_report_any_only_on_configured_decoder_paths_and_detects_stale_ba
   assert out.getvalue() == ""
 
   monkeypatch.setenv("NO_COLOR", "1")
-  (tmp_path / "repo_lint_baseline.json").write_text('{"entries": {}}', encoding="utf-8")
+  (tmp_path / "repo_lint_waivers.toml").write_text("[entries]\n", encoding="utf-8")
   assert py_repo_lint.run_cli(["check"], repo_root=tmp_path, err_stream=err) == 1
   assert "\x1b[" not in err.getvalue()
   assert "py-public-first" in err.getvalue()
@@ -166,7 +164,7 @@ def test_detects_file_wide_ruff_noqa_spaceless_ignores_pyright_modes_and_stratum
     assert any(d.rule == "py-no-suppression" for d in diags), f"missed pragma: {pragma}"
 
   (tmp_path / "repo_lint.toml").write_text(
-    '[general]\nbaseline_path = "repo_lint_baseline.json"\n'
+    '[general]\nbaseline_path = "repo_lint_waivers.toml"\n'
     'project_manifest_path = "project.toml"\n\n'
     '[framework_topology]\nshell_entrypoints = ["tools/launcher/dev.py"]\n',
     encoding="utf-8",
@@ -223,3 +221,13 @@ def test_detects_file_wide_ruff_noqa_spaceless_ignores_pyright_modes_and_stratum
     ("tools/ci/untested.py", "py-colocated-test"),
     ("tools/ci/untested.py", "py-stratum-isolation"),
   ]
+
+
+@settings(max_examples=50)
+@given(source=st.text(max_size=200))
+def test_analyze_python_file_is_total_on_arbitrary_utf8_source(source: str) -> None:
+  diags = py_repo_lint.analyze_python_file("tools/fuzz_sample.py", source)
+  for diag in diags:
+    assert diag.file == "tools/fuzz_sample.py"
+    assert diag.line >= 1
+    assert diag.severity == "error"

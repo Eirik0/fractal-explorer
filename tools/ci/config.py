@@ -70,6 +70,7 @@ class JobSpec:
   produces_tool: str | None = None
   timeout_minutes: int = DEFAULT_JOB_TIMEOUT_MINUTES
   fetch_depth: int | None = None
+  dispatch_only: bool = False
   env: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
@@ -296,9 +297,14 @@ def _parse_job(raw_job: dict[str, object], ctx: _ParseContext) -> JobSpec:
   raw_targets = cast("list[str]", raw_job.get("targets", []))
   raw_filters = cast("list[str]", raw_job.get("filter_globs", []))
   tool_deps = tuple(cast("list[str]", raw_job.get("tool_deps", [])))
-  if not raw_run or (not raw_paths and not raw_targets):
-    msg = f"Job '{job_id}' must declare non-empty 'run' and at least one 'targets' or 'paths' entry"
-    raise ValueError(msg)
+  dispatch_only = bool(raw_job.get("dispatch_only", False))
+  _validate_job_triggers(
+    job_id,
+    raw_run,
+    has_triggers=bool(raw_paths or raw_targets),
+    has_filters=bool(raw_filters),
+    dispatch_only=dispatch_only,
+  )
 
   resolved_targets = _resolve_job_targets(job_id, raw_targets, ctx.targets)
   for pat in raw_filters:
@@ -328,8 +334,31 @@ def _parse_job(raw_job: dict[str, object], ctx: _ParseContext) -> JobSpec:
     produces_tool=produces_tool,
     timeout_minutes=raw_timeout,
     fetch_depth=_parse_optional_fetch_depth(job_id, raw_job.get("fetch_depth")),
+    dispatch_only=dispatch_only,
     env=_parse_job_env(job_id, raw_job.get("env")),
   )
+
+
+def _validate_job_triggers(
+  job_id: str,
+  raw_run: list[str],
+  *,
+  has_triggers: bool,
+  has_filters: bool,
+  dispatch_only: bool,
+) -> None:
+  if not raw_run:
+    msg = f"Job '{job_id}' must declare non-empty 'run' and at least one 'targets' or 'paths' entry"
+    raise ValueError(msg)
+  if dispatch_only:
+    if has_triggers or has_filters:
+      msg = (
+        f"Dispatch-only job '{job_id}' must not declare dead 'targets', 'paths', or 'filter_globs'"
+      )
+      raise ValueError(msg)
+  elif not has_triggers:
+    msg = f"Job '{job_id}' must declare non-empty 'run' and at least one 'targets' or 'paths' entry"
+    raise ValueError(msg)
 
 
 def _resolve_job_targets(
@@ -437,6 +466,9 @@ def _validate_job_and_tool_dag(
     for dep in job.needs:
       if dep not in by_id:
         msg = f"Job '{job.id}' depends on unknown job '{dep}'"
+        raise ValueError(msg)
+      if not job.dispatch_only and by_id[dep].dispatch_only:
+        msg = f"PR job '{job.id}' cannot depend on dispatch_only job '{dep}'"
         raise ValueError(msg)
     graph[job.id] = set(job.needs)
 

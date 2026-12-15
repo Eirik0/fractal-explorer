@@ -1,6 +1,7 @@
 //! Deterministic `config-sorted` gate across Cargo lint tables, `.clippy.toml`, `.oxlintrc.json`,
-//! `repo_lint.toml`, and `project.toml`.
+//! `repo_lint.toml`, `project.toml`, and `tools/dictionaries/*.txt`.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -14,6 +15,7 @@ use crate::config::{
   Diagnostic,
   LintError,
   RepoLintConfig,
+  has_ext,
   line_number_at_offset,
 };
 use crate::repo_io::read_utf8;
@@ -48,6 +50,7 @@ pub(super) fn check_config_sorting(
     let raw = read_utf8(&repo_root.join(proj_rel))?;
     check_project_toml_topology(proj_rel, &raw, diags)?;
   }
+  check_spelling_dictionaries(repo_root, files, diags)?;
   Ok(())
 }
 
@@ -240,6 +243,77 @@ fn check_project_toml_topology(
     }
   }
   Ok(())
+}
+
+fn check_spelling_dictionaries(
+  repo_root: &Path,
+  files: &[String],
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let mut seen_across_dicts: BTreeMap<String, String> = BTreeMap::new();
+  for rel in files {
+    if rel.starts_with("tools/dictionaries/") && has_ext(rel, "txt") {
+      let raw = read_utf8(&repo_root.join(rel))?;
+      check_single_dictionary_file(rel, &raw, &mut seen_across_dicts, diags);
+    }
+  }
+  Ok(())
+}
+
+fn check_single_dictionary_file(
+  rel: &str,
+  raw: &str,
+  seen_across_dicts: &mut BTreeMap<String, String>,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let mut prev: Option<(&str, usize)> = None;
+  for (idx, raw_line) in raw.lines().enumerate() {
+    let line_no = idx + 1;
+    let word = raw_line.trim();
+    if word.is_empty() || word.starts_with('#') {
+      continue;
+    }
+    if let Some((prev_word, prev_line)) = prev {
+      match word.cmp(prev_word) {
+        Ordering::Equal => {
+          diags.push(Diagnostic::error(
+            rel,
+            line_no,
+            "config-sorted",
+            format!("Duplicate dictionary entry '{word}' after line {prev_line} in `{rel}`."),
+          ));
+        }
+        Ordering::Less => {
+          diags.push(Diagnostic::error(
+            rel,
+            line_no,
+            "config-sorted",
+            format!(
+              "Unsorted dictionary entry '{word}' after '{prev_word}' (line {prev_line}) in `{rel}`; sort dictionary words alphabetically."
+            ),
+          ));
+        }
+        Ordering::Greater => {
+          prev = Some((word, line_no));
+        }
+      }
+    } else {
+      prev = Some((word, line_no));
+    }
+
+    if let Some(first_rel) = seen_across_dicts.get(word) {
+      if first_rel != rel {
+        diags.push(Diagnostic::error(
+          rel,
+          line_no,
+          "config-sorted",
+          format!("Duplicate dictionary entry '{word}' already declared in `{first_rel}`."),
+        ));
+      }
+    } else {
+      seen_across_dicts.insert(word.to_owned(), rel.to_owned());
+    }
+  }
 }
 
 fn check_toml_string_array_sorted(

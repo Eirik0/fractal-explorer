@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import * as fc from "fast-check";
+
 import { formatPaletteBackground, hexToRgb, rgbToHex } from "./color.ts";
 
 void describe("color.settings helpers", () => {
@@ -26,6 +28,42 @@ void describe("color.settings helpers", () => {
         ["#ff8000", 75],
       ]),
       "linear-gradient(to right, #000000 0.00%, #ff8000 25.00%, #000000 100%)",
+    );
+  });
+
+  void it("round-trips all RGB byte channels through hex and formats valid multi-stop gradients", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 255 }),
+        fc.integer({ min: 0, max: 255 }),
+        fc.integer({ min: 0, max: 255 }),
+        (r, g, b) => {
+          const hex = rgbToHex(r, g, b);
+          assert.match(hex, /^#[0-9a-f]{6}$/);
+          assert.deepEqual(hexToRgb(hex), { r, g, b });
+          assert.deepEqual(hexToRgb(hex.toUpperCase()), { r, g, b });
+        },
+      ),
+      { numRuns: 100 },
+    );
+
+    const stopArb = fc.tuple(
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+          fc.integer({ min: 0, max: 255 }),
+        )
+        .map(([r, g, b]) => rgbToHex(r, g, b)),
+      fc.integer({ min: 1, max: 4_096 }),
+    );
+    fc.assert(
+      fc.property(fc.array(stopArb, { minLength: 2, maxLength: 8 }), stops => {
+        const bg = formatPaletteBackground(stops);
+        assert.ok(bg.startsWith("linear-gradient(to right, "));
+        assert.ok(bg.endsWith(" 100%)"));
+      }),
+      { numRuns: 100 },
     );
   });
 });

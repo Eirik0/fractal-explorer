@@ -20,6 +20,10 @@ def _seed_digest_repo(repo: Path) -> None:
     "[review]\n"
     'constant_buckets = ["crates/", "web-ui/"]\n'
     'peer_constant_dirs = ["crates/app_state/", "web-ui/src/settings/"]\n'
+    '[[review.roadmaps]]\npath = "docs/plans/milestones.md"\nheading_level = 3\n'
+    'heading_prefix = "Milestone "\n'
+    '[[review.roadmaps]]\npath = "docs/plans/roadmap.md"\nheading_level = 2\n'
+    'heading_prefix = "Phase "\n'
     '[[contracts]]\noutput = "web-ui/src/protocol_api.ts"\n'
     'sources = ["crates/app_state/src/wire.rs"]\n',
     encoding="utf-8",
@@ -32,8 +36,8 @@ def _seed_digest_repo(repo: Path) -> None:
     "### Phase 2b — Active\n- [ ] Split UI\n\n## Phase 3 — Wasm PWA\n- [ ] Ship Wasm\n",
     encoding="utf-8",
   )
-  (plans_dir / "style_roadmap.md").write_text(
-    "# Style Roadmap\n\n### Milestone SG-1 — Done\n- [x] Toolchains\n\n"
+  (plans_dir / "milestones.md").write_text(
+    "# Milestones\n\n### Milestone SG-1 — Done\n- [x] Toolchains\n\n"
     "### Milestone SG-2 — Repo Lint\n- [x] SG-2a 100-col\n"
     "  - Expanded TOML inline tables\n- [ ] SG-2b docs and repo-lint\n",
     encoding="utf-8",

@@ -8,6 +8,20 @@ on:
     branches: [main]
     types: [opened, reopened, synchronize]
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Jobs to execute (all or a dispatch-only audit job)
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - check-mutants
+      base_ref:
+        description: Optional base Git ref override (e.g. origin/main or HEAD~1)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -56,6 +70,7 @@ jobs:
       check-tests-python: ${{ steps.detect.outputs.check-tests-python }}
       check-tests-rust: ${{ steps.detect.outputs.check-tests-rust }}
       check-deep: ${{ steps.detect.outputs.check-deep }}
+      check-mutants: ${{ steps.detect.outputs.check-mutants }}
       check-tests-ui: ${{ steps.detect.outputs.check-tests-ui }}
       build-release: ${{ steps.detect.outputs.build-release }}
     steps:
@@ -74,6 +89,8 @@ jobs:
           python -m tools.ci.generator --check
       - name: 🔮 Detect changed dependencies
         id: detect
+        env:
+          CI_DISPATCH_SCOPE: ${{ github.event.inputs.scope }}
         run: |
           python -m tools.ci.detect
 
@@ -1162,6 +1179,39 @@ jobs:
           cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
           ./tools/repo_lint/target/debug/repo_lint check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
 
+  check-mutants:
+    name: 🧬 check-mutants / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.check-mutants == 'true'
+    env:
+      CI_BASE_REF: ${{ github.event.inputs.base_ref }}
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 🐍 Set up Python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🧪 Set up cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: 🧬 Set up cargo-mutants
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: 🧬 Run diff-scoped Rust mutation audit (cargo-mutants)
+        run: |
+          uv run --locked python -m tools.ci.mutants
+
   check-tests-ui:
     name: 🧪 check-tests-ui / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -1449,6 +1499,7 @@ jobs:
       - check-deep
       - check-deep-windows
       - check-deep-macos
+      - check-mutants
       - check-tests-ui
       - check-tests-ui-windows
       - check-tests-ui-macos

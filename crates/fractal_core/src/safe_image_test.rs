@@ -1,3 +1,6 @@
+#[cfg(not(miri))]
+use proptest::prelude::*;
+
 use super::*;
 
 const RED: Rgb = Rgb::new(255, 0, 0);
@@ -329,4 +332,71 @@ fn concurrent_dirty_tile_batching_and_drain_preserve_all_pixels() {
   copy_dirty(&image, &mut mirrored);
 
   assert_eq!(mirrored, expected_pixels);
+}
+
+#[cfg(not(miri))]
+proptest! {
+  #![proptest_config(ProptestConfig::with_cases(24))]
+
+  #[test]
+  fn prop_recursive_splits_are_disjoint_and_publish_exact_dirty_tiles(
+    width in 1_u32..=140,
+    height in 1_u32..=140,
+    target_tiles in 1_usize..=12,
+    probe_x in 0_u32..=140,
+    probe_y in 0_u32..=140,
+  ) {
+    let size = Size::new(width, height);
+    let image = Arc::new(SafeImage::new(size));
+    let mut views = vec![image.as_view()];
+    while views.len() < target_tiles {
+      let (idx, _) = views.iter().enumerate().max_by_key(|(_, v)| v.bounds().size.area()).unwrap();
+      if views[idx].bounds().size.area() <= 1 {
+        break;
+      }
+      let view = views.remove(idx);
+      let (first, second) = view.split_longest_axis();
+      views.push(first);
+      views.push(second);
+    }
+
+    let total_area: u64 = views.iter().map(|v| v.bounds().size.area()).sum();
+    prop_assert_eq!(total_area, size.area());
+
+    let mut touched = vec![0_u8; usize::try_from(size.area()).unwrap()];
+    let mut expected_tile_coords = std::collections::BTreeSet::new();
+    for view in &views {
+      let b = view.bounds();
+      for y in b.origin.y..(b.origin.y + b.size.height) {
+        for x in b.origin.x..(b.origin.x + b.size.width) {
+          let idx = (y * width + x) as usize;
+          touched[idx] += 1;
+        }
+      }
+      let local_x = probe_x % b.size.width;
+      let local_y = probe_y % b.size.height;
+      let batch = view.dirty_batch();
+      view.set_pixel(Point::new(local_x, local_y), RED, &batch);
+      expected_tile_coords.insert(((b.origin.x + local_x) / DIRTY_TILE_SIZE, (b.origin.y + local_y) / DIRTY_TILE_SIZE));
+    }
+    prop_assert!(touched.into_iter().all(|count| count == 1));
+
+    let mut drained = Vec::new();
+    image.drain_dirty_tiles(|tile| drained.push(tile));
+    let actual_coords: std::collections::BTreeSet<(u32, u32)> = drained
+      .iter()
+      .map(|tile| {
+        assert!(tile.origin.x + tile.size.width <= width);
+        assert!(tile.origin.y + tile.size.height <= height);
+        assert!(tile.size.width > 0);
+        assert!(tile.size.height > 0);
+        (tile.origin.x / DIRTY_TILE_SIZE, tile.origin.y / DIRTY_TILE_SIZE)
+      })
+      .collect();
+    prop_assert_eq!(actual_coords, expected_tile_coords);
+
+    let mut second_drain = Vec::new();
+    image.drain_dirty_tiles(|tile| second_drain.push(tile));
+    prop_assert!(second_drain.is_empty());
+  }
 }

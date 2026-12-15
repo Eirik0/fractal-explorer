@@ -38,11 +38,11 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     by resolving external executables (`git`, `gh`, `just`, `cargo`) explicitly against `PATH`
     entries while excluding the current working directory (`Path.cwd()`), preventing Trojan binary
     hijacking on Windows and POSIX alike.
-  - Scope `S603` `per-file-ignores` strictly to the 8 thin Imperative-Shell subprocess boundary
-    modules (`clean.py`, `git_cli.py`, `release.py`, `processes.py`, `git_guard.py`, `open_pr.py`,
-    `git_diff.py`, and `host_bridge.py`), always passing argument lists with `shell=False`, explicit
-    `encoding="utf-8"`, bounded `timeout=` values, stripped `GIT_*` repo environment variables, and
-    `--end-of-options` before dynamic Git revision arguments.
+  - Scope `S603` `per-file-ignores` strictly to the 9 thin Imperative-Shell subprocess boundary
+    modules (`clean.py`, `git_cli.py`, `mutants.py`, `release.py`, `processes.py`, `git_guard.py`,
+    `open_pr.py`, `git_diff.py`, and `host_bridge.py`), always passing argument lists with
+    `shell=False`, explicit `encoding="utf-8"`, bounded `timeout=` values, stripped `GIT_*` repo
+    environment variables, and `--end-of-options` before dynamic Git revision arguments.
 - **Module-Load-Aware Public-First & Call-DAG Stepdown (`tools/py_repo_lint`):**
   - Keep imports at the top, place public functions and classes (`no` leading `_`) above
     `_`-prefixed module-private helpers (except private constants, base classes, decorators, or
@@ -87,7 +87,8 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     `alias run-dev := run-server-dev` with `*args` forwarding (supporting `--no-open` in
     `tools/launcher/dev.py`, while keeping `check-*` and `fix-*` recipes without aliases), wire
     `[private]` fast-lint helpers into `just check-fast`, and enforce `doc-command-parity` on
-    `just <recipe>` references across `AGENTS.md`, `README.md`, `.agents/**`, and `docs/proofs/**`.
+    `just <recipe>` references across `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and
+    `docs/style/**`.
   - Route `just clean` and `just clean-all` through
     `uv run --no-project --python 3.15 python -m tools.ci.clean ...` (preserving
     `tools/repo_lint/target/` on `just clean` while cleaning `.venv` safely via

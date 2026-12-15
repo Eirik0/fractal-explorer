@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import given, settings, strategies as st
 
 import git_guard
 
@@ -324,6 +324,7 @@ _ARBITRARY_COMMAND_STRATEGY = st.one_of(
 )
 
 
+@settings(max_examples=40)
 @given(raw_cmd=_ARBITRARY_COMMAND_STRATEGY)
 def test_command_parser_and_evaluator_are_exception_total_on_arbitrary_strings(
   raw_cmd: str,

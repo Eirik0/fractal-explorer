@@ -18,12 +18,15 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
 
 ## idioms-tests-docs
 
-- **Host encapsulation & cross-boundary naming:** Keep `fractal_server` `[[bin]]`-only (confining
-  ephemeral `127.0.0.1:0` loopback and temp-dir tests to `crates/fractal_server`) and verify
-  Rust/TypeScript wire and frame parity (`encode_frame`/`decodeFrame`,
-  `max_iterations`/`maxIterations`, `pass_mask`/`passMask`, `render_id`/`renderId`, `cursors`,
-  `splits`, `completed`) across `wire.rs`, `render/config.rs`, `*_api.ts`, `worker_transport.ts`,
-  and `fractal-explorer-ui/src/settings/*.ts`.
+- **Host encapsulation, property suites, & cross-boundary naming:** Keep `fractal_server`
+  `[[bin]]`-only (confining ephemeral `127.0.0.1:0` loopback and temp-dir tests to
+  `crates/fractal_server`), maintain bounded `proptest` / `fast-check` / `Hypothesis` property and
+  stateful-trace oracles (`< 2.0 s` debug `just check`, deeper sweeps under
+  `--release --features deep-tests`), audit `.cargo/mutants.toml` exclusions strictly to principled
+  non-behavioral cases, and verify Rust/TypeScript wire and frame parity
+  (`encode_frame`/`decodeFrame`, `max_iterations`/`maxIterations`, `pass_mask`/`passMask`,
+  `render_id`/`renderId`, `cursors`, `splits`, `completed`) across `wire.rs`, `render/config.rs`,
+  `*_api.ts`, `worker_transport.ts`, and `fractal-explorer-ui/src/settings/*.ts`.
 
 ## systems-concurrency-math
 
@@ -33,7 +36,9 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `RenderPass::samples_remaining`, `server/frame_encoder.rs` <-> `worker/frame_decoder.ts` word
   strides and `EMPTY_WORDS` reuse, single state ownership across `main.rs` / `RenderHandle` /
   `Renderer` / `RenderCoordinator` / `FrameState` / `SafeImage` / `Viewport` / `worker/client.ts`,
-  and `CartesianSpace` square-pixel, upward `+Im(c)`, resize, translate, and `f64` ULP-floor math.
+  `CartesianSpace` square-pixel, upward `+Im(c)`, resize, translate, and `f64` ULP-floor math, and
+  require Tier-3 diff-scoped `just check-mutants` before handoff when non-trivial numerical,
+  concurrency, kernel, or wire-validation logic changes under `crates/`.
 
 ## ui-layout-css-a11y
 

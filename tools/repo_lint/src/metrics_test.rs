@@ -25,6 +25,11 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
     .expect("write");
   fs::write(temp.join("crates/demo/src/protocol_api.ts"), "export type X = 1;\n".repeat(520))
     .expect("write");
+  fs::write(
+    temp.join("custom_waivers.toml"),
+    "[entries]\n\"crates/demo/src/lib.rs\" = [\"rust-public-first\"]\n",
+  )
+  .expect("write waivers");
 
   let cfg = RepoLintConfig {
     contracts: vec![ContractSpec {
@@ -37,7 +42,7 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: "AGENTS.md".to_owned(),
       agents_md_soft_max_bytes: 15_000,
-      baseline_path: "repo_lint_baseline.json".to_owned(),
+      baseline_path: "custom_waivers.toml".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       project_manifest_path: "project.toml".to_owned(),
@@ -60,6 +65,7 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
   assert!(report.contains("Rust #[expect(...)]:         1"));
   assert!(report.contains("Rust #[cfg(test)] prod fns:  1"));
   assert!(report.contains("allowed_suppression_paths:   1"));
+  assert!(report.contains("custom_waivers.toml:         1"), "{report}");
   assert!(report.contains("Rust:       1 pub/restricted vs. 1 private"));
   assert!(report.contains("505 lines  crates/demo/src/giant.rs"), "{report}");
   assert!(!report.contains("protocol_api.ts"), "{report}");

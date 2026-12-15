@@ -1,3 +1,5 @@
+use proptest::prelude::*;
+
 use super::*;
 
 #[test]
@@ -253,4 +255,88 @@ fn parse_client_command_rejects_malformed_json_and_out_of_range_payloads() {
     })
   ));
   parse_client_command(r#"{"type":"7"}"#).unwrap();
+}
+
+fn valid_client_message_strategy() -> impl Strategy<Value = ClientMessage> {
+  let exact_float = (-40_000_i32..=40_000).prop_map(|n| f64::from(n) * 0.25);
+  let julia_coord = (-4_096_i32..=4_096).prop_map(|n| f64::from(n) / 1_024.0);
+  let resize = (1_u32..=MAX_IMAGE_DIMENSION, 1_u32..=MAX_IMAGE_DIMENSION)
+    .prop_filter("area within limit", |(w, h)| u64::from(*w) * u64::from(*h) <= MAX_IMAGE_PIXELS)
+    .prop_map(|(width, height)| ClientMessage::Resize { width, height });
+  let pan =
+    (exact_float.clone(), exact_float.clone()).prop_map(|(dx, dy)| ClientMessage::Pan { dx, dy });
+  let zoom = (exact_float.clone(), exact_float.clone(), exact_float)
+    .prop_map(|(x, y, delta)| ClientMessage::Zoom { x, y, delta });
+  let fractal = prop_oneof![
+    Just(FractalDescriptor::Mandelbrot),
+    (julia_coord.clone(), julia_coord).prop_map(|(cx, cy)| FractalDescriptor::Julia { cx, cy }),
+  ]
+  .prop_map(|fractal| ClientMessage::FractalSettings { fractal });
+  let render = (
+    1_u32..=MAX_ITERATIONS,
+    prop_oneof![
+      Just(RenderStrategyDescriptor::Scanline),
+      Just(RenderStrategyDescriptor::FloodFillBreadthFirst),
+      Just(RenderStrategyDescriptor::FloodFillDepthFirst),
+      Just(RenderStrategyDescriptor::MarianiSilver),
+    ],
+    1_u16..=0x0FFF_u16,
+  )
+    .prop_map(|(max_iterations, strategy, pass_mask)| ClientMessage::RenderSettings {
+      max_iterations,
+      strategy,
+      pass_mask,
+    });
+  let color = proptest::collection::vec(
+    (any::<u8>(), any::<u8>(), any::<u8>(), 1_u32..=MAX_COLOR_STEPS)
+      .prop_map(|(r, g, b, steps)| ColorStep { r, g, b, steps }),
+    0..=8,
+  )
+  .prop_map(|palette| ClientMessage::ColorSettings { palette });
+  let threads =
+    (1_u32..=512).prop_map(|thread_count| ClientMessage::ThreadSettings { thread_count });
+  prop_oneof![resize, pan, zoom, fractal, render, color, threads, Just(ClientMessage::ResetView)]
+}
+
+proptest! {
+  #![proptest_config(ProptestConfig::with_cases(48))]
+
+  #[test]
+  fn prop_parse_client_command_is_total_on_arbitrary_utf8(raw in ".*") {
+    drop(parse_client_command(&raw));
+  }
+
+  #[test]
+  fn prop_valid_client_messages_round_trip_through_json_and_validation(
+    msg in valid_client_message_strategy(),
+  ) {
+    let json = serde_json::to_string(&msg).unwrap();
+    let expected = ClientCommand::try_from(msg).unwrap();
+    let parsed = parse_client_command(&json).unwrap();
+    prop_assert_eq!(parsed, expected);
+  }
+
+  #[test]
+  fn prop_invalid_render_and_resize_bounds_are_always_rejected(
+    bad_dim in (MAX_IMAGE_DIMENSION + 1)..=u32::MAX,
+    bad_iter in (MAX_ITERATIONS + 1)..=u32::MAX,
+    bad_mask in 0x1000_u16..=u16::MAX,
+  ) {
+    let bad_w = ClientCommand::try_from(ClientMessage::Resize { width: bad_dim, height: 1 });
+    let bad_h = ClientCommand::try_from(ClientMessage::Resize { width: 1, height: bad_dim });
+    let bad_iters = ClientCommand::try_from(ClientMessage::RenderSettings {
+      max_iterations: bad_iter,
+      strategy: RenderStrategyDescriptor::Scanline,
+      pass_mask: 1,
+    });
+    let bad_passes = ClientCommand::try_from(ClientMessage::RenderSettings {
+      max_iterations: 10,
+      strategy: RenderStrategyDescriptor::Scanline,
+      pass_mask: bad_mask,
+    });
+    prop_assert!(bad_w.is_err());
+    prop_assert!(bad_h.is_err());
+    prop_assert!(bad_iters.is_err());
+    prop_assert!(bad_passes.is_err());
+  }
 }

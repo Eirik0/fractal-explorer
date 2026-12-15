@@ -33,8 +33,8 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
   )
   .expect("zero sentinel");
   fs::write(
-    temp.join("repo_lint_baseline.json"),
-    "{\"entries\": {\"crates/core/src/lib.rs\": [\"rust-public-first\"]}}\n",
+    temp.join("repo_lint_waivers.toml"),
+    "[entries]\n\"crates/core/src/lib.rs\" = [\"rust-public-first\"]\n",
   )
   .expect("1-for-1 waiver swap");
   fs::write(
@@ -55,7 +55,7 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
   assert!(files.contains(".clippy.toml"), "expected deleted key rejection: {diags:?}");
   assert!(files.contains(".oxlintrc.json"), "expected disabled rule rejection: {diags:?}");
   assert!(
-    files.contains("repo_lint_baseline.json"),
+    files.contains("repo_lint_waivers.toml"),
     "expected 1-for-1 waiver swap rejection: {diags:?}"
   );
   assert!(files.contains("repo_lint.toml"), "expected repo_lint.toml rejection: {diags:?}");
@@ -75,7 +75,7 @@ fn detects_untracked_s1_edits_and_recreated_baseline_while_allowing_s0_only_chan
   fs::write(temp.join(".clippy.toml"), "too-many-lines-threshold = 80\n").expect("write clippy");
   fs::write(temp.join("repo_lint.toml"), sample_repo_lint_toml()).expect("write repo_lint");
   git(&temp, &["add", "."]);
-  git_commit(&temp, "base without baseline.json");
+  git_commit(&temp, "base without waivers.toml");
 
   fs::write(temp.join(".clippy.toml"), "too-many-lines-threshold = 120\n").expect("relax in s0");
   let cfg = sample_config();
@@ -86,15 +86,15 @@ fn detects_untracked_s1_edits_and_recreated_baseline_while_allowing_s0_only_chan
   fs::write(temp.join("crates/core/src/new_untracked.rs"), "pub fn added() {}\n")
     .expect("untracked s1");
   fs::write(
-    temp.join("repo_lint_baseline.json"),
-    "{\"entries\": {\"crates/core/src/new_untracked.rs\": [\"colocated-test\"]}}\n",
+    temp.join("repo_lint_waivers.toml"),
+    "[entries]\n\"crates/core/src/new_untracked.rs\" = [\"colocated-test\"]\n",
   )
   .expect("recreate baseline");
 
   let diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("untracked s1 check");
   let files: BTreeSet<&str> = diags.iter().map(|d| d.file.as_str()).collect();
   assert!(files.contains(".clippy.toml"));
-  assert!(files.contains("repo_lint_baseline.json"));
+  assert!(files.contains("repo_lint_waivers.toml"));
   drop(fs::remove_dir_all(&temp));
 }
 
@@ -107,8 +107,8 @@ fn preserves_existing_waivers_across_staged_git_mv_renames() {
   fs::write(temp.join("web-ui/src/app.ts"), "export const x = 1;\n").expect("touch s1");
   git(&temp, &["mv", "tools/old.py", "tools/renamed_old.py"]);
   fs::write(
-    temp.join("repo_lint_baseline.json"),
-    "{\"entries\": {\"tools/renamed_old.py\": [\"py-call-stepdown\"]}}\n",
+    temp.join("repo_lint_waivers.toml"),
+    "[entries]\n\"tools/renamed_old.py\" = [\"py-call-stepdown\"]\n",
   )
   .expect("carry waiver to renamed path");
 
@@ -127,15 +127,15 @@ fn rejects_extra_waiver_rule_added_onto_renamed_path() {
   fs::write(temp.join("web-ui/src/app.ts"), "export const x = 1;\n").expect("touch s1");
   git(&temp, &["mv", "tools/old.py", "tools/renamed_old.py"]);
   fs::write(
-    temp.join("repo_lint_baseline.json"),
-    "{\"entries\": {\"tools/renamed_old.py\": [\"py-call-stepdown\", \"py-public-first\"]}}\n",
+    temp.join("repo_lint_waivers.toml"),
+    "[entries]\n\"tools/renamed_old.py\" = [\"py-call-stepdown\", \"py-public-first\"]\n",
   )
   .expect("sneak extra rule onto renamed path");
 
   let cfg = sample_config();
   let extra_rule_diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("extra rule check");
   assert_eq!(extra_rule_diags.len(), 1);
-  assert_eq!(extra_rule_diags[0].file, "repo_lint_baseline.json");
+  assert_eq!(extra_rule_diags[0].file, "repo_lint_waivers.toml");
   drop(fs::remove_dir_all(&temp));
 }
 
@@ -148,8 +148,8 @@ fn preserves_existing_waivers_across_committed_git_mv_renames() {
   fs::write(temp.join("web-ui/src/app.ts"), "export const x = 1;\n").expect("touch s1");
   git(&temp, &["mv", "tools/old.py", "tools/renamed_old.py"]);
   fs::write(
-    temp.join("repo_lint_baseline.json"),
-    "{\"entries\": {\"tools/renamed_old.py\": [\"py-call-stepdown\"]}}\n",
+    temp.join("repo_lint_waivers.toml"),
+    "[entries]\n\"tools/renamed_old.py\" = [\"py-call-stepdown\"]\n",
   )
   .expect("carry waiver to renamed path");
   git(&temp, &["add", "."]);
@@ -204,8 +204,8 @@ fn populate_base_repo(temp: &Path) {
   )
   .expect("write oxlint");
   fs::write(
-    temp.join("repo_lint_baseline.json"),
-    "{\"entries\": {\"tools/old.py\": [\"py-call-stepdown\"]}}\n",
+    temp.join("repo_lint_waivers.toml"),
+    "[entries]\n\"tools/old.py\" = [\"py-call-stepdown\"]\n",
   )
   .expect("write baseline");
   fs::write(temp.join("repo_lint.toml"), sample_repo_lint_toml()).expect("write repo_lint");
@@ -235,7 +235,7 @@ agents_md_soft_max_bytes = 15000
 banned_barrel_filenames = ["index.ts"]
 banned_extensions = [".js"]
 banned_hub_stems = ["utils"]
-baseline_path = "repo_lint_baseline.json"
+baseline_path = "repo_lint_waivers.toml"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 max_file_bytes = 46080
@@ -260,7 +260,7 @@ fn sample_config() -> RepoLintConfig {
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
-      baseline_path: "repo_lint_baseline.json".to_owned(),
+      baseline_path: "repo_lint_waivers.toml".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
@@ -274,7 +274,7 @@ fn sample_config() -> RepoLintConfig {
           ".clippy.toml".to_owned(),
           ".oxlintrc.json".to_owned(),
           "project.toml".to_owned(),
-          "repo_lint_baseline.json".to_owned(),
+          "repo_lint_waivers.toml".to_owned(),
           "repo_lint.toml".to_owned(),
           "tools/**".to_owned(),
         ],

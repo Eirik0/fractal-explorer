@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -10,7 +11,9 @@ use fractal_engine::render::{
   RenderStrategy,
   RenderTask,
   RenderWork,
+  YieldBudget,
 };
+use proptest::prelude::*;
 
 fn render_complete(
   size: Size<u32>,
@@ -108,5 +111,178 @@ fn deep_release_oracle_known_mathematical_escape_and_period_points() {
         Fractal::Julia { julia: Julia { c } }.escape_time(Point::new(0.0, 0.0), 2_000, || false);
       assert_eq!(m, j);
     }
+  }
+}
+
+fn render_via_cooperative_yields(
+  size: Size<u32>,
+  bounds: Rect<f64>,
+  config: &RenderConfig,
+  strategy: RenderStrategy,
+) -> Vec<u32> {
+  let image = Arc::new(SafeImage::new(size));
+  let cartesian_space = CartesianSpace::new(size, bounds);
+  let mut work = RenderWork::new(image.as_view(), strategy, config.passes);
+  let mut cfg = config.clone();
+  cfg.strategy = strategy;
+
+  let mut prev_remaining = work.count_remaining_samples(config.passes);
+  assert!(prev_remaining > 0);
+
+  let ticks = Cell::new(0_u64);
+  let expired_clock = || {
+    let next = ticks.get() + 1;
+    ticks.set(next);
+    next
+  };
+
+  loop {
+    let control = Arc::new(TaskControl::new(prev_remaining, false));
+    let result =
+      RenderTask { config: cfg.clone(), work, cartesian_space, control: Arc::clone(&control) }
+        .run_with_budget(YieldBudget::new(1, &expired_clock));
+    match result {
+      RenderResult::Complete => {
+        assert_eq!(control.samples_remaining(), 0);
+        return image.pixels().collect();
+      }
+      RenderResult::Yield { work: next_work } => {
+        let next_remaining = next_work.count_remaining_samples(config.passes);
+        assert!(
+          next_remaining < prev_remaining,
+          "cooperative yield must decrease remaining work strictly monotonically ({next_remaining} < {prev_remaining})"
+        );
+        prev_remaining = next_remaining;
+        work = *next_work;
+      }
+      RenderResult::Cancelled | RenderResult::Split { .. } => {
+        panic!("unexpected outcome during non-split cooperative yield oracle: {result:?}");
+      }
+    }
+  }
+}
+
+fn perimeter_8_connected_escape_mask(size: Size<u32>, scanline: &[u32]) -> Vec<bool> {
+  let w = usize::try_from(size.width).expect("width fits in usize");
+  let h = usize::try_from(size.height).expect("height fits in usize");
+  let black = fractal_core::Rgb::BLACK.to_u32();
+  let mut visited = vec![false; w * h];
+  let mut queue = std::collections::VecDeque::new();
+  for y in 0..h {
+    for x in 0..w {
+      if x == 0 || x + 1 == w || y == 0 || y + 1 == h {
+        let idx = y * w + x;
+        visited[idx] = true;
+        if scanline[idx] != black {
+          queue.push_back((x, y));
+        }
+      }
+    }
+  }
+  while let Some((x, y)) = queue.pop_front() {
+    for dy in -1_isize..=1 {
+      for dx in -1_isize..=1 {
+        if dx == 0 && dy == 0 {
+          continue;
+        }
+        let nx = x.checked_add_signed(dx);
+        let ny = y.checked_add_signed(dy);
+        if let (Some(nx), Some(ny)) = (nx, ny)
+          && nx < w
+          && ny < h
+        {
+          let next_idx = ny * w + nx;
+          if !visited[next_idx] {
+            visited[next_idx] = true;
+            if scanline[next_idx] != black {
+              queue.push_back((nx, ny));
+            }
+          }
+        }
+      }
+    }
+  }
+  visited
+}
+
+proptest! {
+  #![proptest_config(ProptestConfig::with_cases(48))]
+
+  #[test]
+  fn deep_release_prop_all_strategies_match_scanline_and_discrete_jordan_oracle(
+    width in 16_u32..=40,
+    height in 16_u32..=40,
+    origin_x in -1.8_f64..=0.4,
+    origin_y in -1.2_f64..=0.4,
+    extent in 0.05_f64..=2.5,
+    max_iterations in 16_u32..=256,
+    use_julia in any::<bool>(),
+    julia_cx in -1.2_f64..=0.6,
+    julia_cy in -0.8_f64..=0.8,
+    supersample in any::<bool>(),
+  ) {
+    let size = Size::new(width, height);
+    let bounds = Rect::new(Point::new(origin_x, origin_y), Size::new(extent, extent));
+    let mut config = RenderConfig::new(NonZeroU32::MIN);
+    config.max_iterations = max_iterations;
+    config.fractal = if use_julia {
+      Fractal::Julia { julia: Julia { c: Point::new(julia_cx, julia_cy) } }
+    } else {
+      Fractal::Mandelbrot
+    };
+    config.passes = PassMask::try_new(if supersample { 1 << 6 } else { 1 << 5 }).unwrap();
+
+    let black = fractal_core::Rgb::BLACK.to_u32();
+    let scanline = render_complete(size, bounds, &config, RenderStrategy::Scanline);
+    let bfs = render_complete(size, bounds, &config, RenderStrategy::FloodFillBreadthFirst);
+    let dfs = render_complete(size, bounds, &config, RenderStrategy::FloodFillDepthFirst);
+    let ms = render_complete(size, bounds, &config, RenderStrategy::MarianiSilver);
+
+    // BFS and DFS traverse the exact same 8-connected exterior component, so they must match
+    // bit-for-bit on every pixel.
+    prop_assert_eq!(&bfs, &dfs);
+
+    // Every pixel reachable from the perimeter via escaping cells must match Scanline bit-exact
+    // (unvisited interior pockets enclosed by sub-grid-pinched trapped rings fill as BLACK per
+    // math_01#holomorphic-open-mapping-interior-skipping).
+    let expected_visited = perimeter_8_connected_escape_mask(size, &scanline);
+    for (idx, ((&scan_px, &bfs_px), &ms_px)) in
+      scanline.iter().zip(bfs.iter()).zip(ms.iter()).enumerate()
+    {
+      let expected_bfs = if expected_visited[idx] { scan_px } else { black };
+      prop_assert_eq!(bfs_px, expected_bfs);
+      if scan_px == black {
+        prop_assert_eq!(ms_px, black);
+      } else if ms_px != black {
+        prop_assert_eq!(ms_px, scan_px);
+      }
+    }
+  }
+
+  #[test]
+  fn deep_release_prop_cooperative_yield_makes_strict_progress_and_preserves_strategy_output(
+    width in 6_u32..=16,
+    height in 6_u32..=16,
+    origin_x in -1.8_f64..=0.3,
+    origin_y in -1.0_f64..=0.3,
+    extent in 0.2_f64..=2.0,
+    strategy_idx in 0_usize..4,
+  ) {
+    let strategies = [
+      RenderStrategy::Scanline,
+      RenderStrategy::FloodFillBreadthFirst,
+      RenderStrategy::FloodFillDepthFirst,
+      RenderStrategy::MarianiSilver,
+    ];
+    let strategy = strategies[strategy_idx];
+    let size = Size::new(width, height);
+    let bounds = Rect::new(Point::new(origin_x, origin_y), Size::new(extent, extent));
+    let mut config = RenderConfig::new(NonZeroU32::MIN);
+    config.max_iterations = 64;
+    config.passes = PassMask::try_new(1 << 5).unwrap();
+
+    let expected = render_complete(size, bounds, &config, strategy);
+    let yielded = render_via_cooperative_yields(size, bounds, &config, strategy);
+    prop_assert_eq!(yielded, expected);
   }
 }

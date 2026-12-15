@@ -73,6 +73,12 @@ uses = "taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457"
 comment = "v2.90.19"
 with = { tool = "cargo-deny@0.22.3" }
 
+[toolchains.cargo-mutants]
+name = "🧬 Set up cargo-mutants"
+uses = "taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457"
+comment = "v2.90.19"
+with = { tool = "cargo-mutants@27.1.0" }
+
 [toolchains.cargo-nextest]
 name = "🧪 Set up cargo-nextest"
 uses = "taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457"
@@ -542,6 +548,16 @@ run = [
   "cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine",
   "./tools/repo_lint/target/debug/repo_lint check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib",
 ]
+
+[[jobs]]
+id = "check-mutants"
+emoji = "🧬"
+toolchains = ["python", "rust", "cargo-nextest", "cargo-mutants"]
+dispatch_only = true
+fetch_depth = 0
+timeout_minutes = 30
+step_name = "🧬 Run diff-scoped Rust mutation audit (cargo-mutants)"
+run = ["uv run --locked python -m tools.ci.mutants"]
 
 [[jobs]]
 id = "check-tests-ui"

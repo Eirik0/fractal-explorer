@@ -33,7 +33,7 @@ def extract_python_digest(
   boundary_sup, other_sup = count_python_suppressions(source, allow_report_any=allow_report_any)
   try:
     tree = ast.parse(source)
-  except SyntaxError:
+  except SyntaxError, ValueError:
     return PythonDigest(frozenset(), frozenset(), boundary_sup, other_sup)
 
   sigs: frozenset[str] = _extract_ast_signatures(tree) if include_signatures else frozenset()
@@ -45,7 +45,7 @@ def extract_python_constants(rel_path: str, source: str) -> tuple[tuple[str, str
   """Extract top-level UPPER_CASE scalar constants for review-loop peer boundary checks."""
   try:
     tree = ast.parse(source)
-  except SyntaxError:
+  except SyntaxError, ValueError:
     return ()
   norm_path = _normalize_rel_path(rel_path)
   found: list[tuple[str, str]] = []

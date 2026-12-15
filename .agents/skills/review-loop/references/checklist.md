@@ -48,14 +48,14 @@ deterministically.
   return `{"findings": []}`.
 - **Phased Roadmap & Live-Config Alignment:** `AGENTS.md` and `.agents/skills/*` track the
   **currently enforced** toolchain and language configs on disk, updating phase-by-phase as
-  scheduled migrations (`docs/plans/style_roadmap.md` / `docs/plans/roadmap.md`) land. When
-  reviewing roadmap or style/proof specifications (`docs/{plans,style,proofs}/**`), evaluate target
-  laws and specimens on their architectural/mathematical soundness and internal consistency—never
-  flag planned designs (or untouched skills scheduled for later phases) for diverging from active
-  pre-migration bindings. When reviewing code or skill commits, key syntax/tooling mechanics
-  strictly to the live config on disk (never demanding premature `#private`, `snake_case` renames,
-  `*_test.*` extractions, or `just` invocations ahead of their migration commit, and flagging any
-  `S1` commit that bundles `S0` threshold or rule-severity relaxations).
+  scheduled migrations (`docs/plans/roadmap.md`) land. When reviewing roadmap or style/proof
+  specifications (`docs/{plans,style,proofs}/**`), evaluate target laws and specimens on their
+  architectural/mathematical soundness and internal consistency—never flag planned designs (or
+  untouched skills scheduled for later phases) for diverging from active pre-migration bindings.
+  When reviewing code or skill commits, key syntax/tooling mechanics strictly to the live config on
+  disk (never demanding premature `#private`, `snake_case` renames, `*_test.*` extractions, or
+  `just` invocations ahead of their migration commit, and flagging any `S1` commit that bundles `S0`
+  threshold or rule-severity relaxations).
 
 ## Lens [simplification-architecture] — Separation of Concerns, Deep Modules, & Stratum Isolation
 
@@ -294,5 +294,5 @@ deterministically.
    `.agents/hooks.json` paths/commands/test targets stay synchronized with `project.toml`,
    `justfile`, `.github/ci.toml`, and `repo_lint.toml` with no dead links or broken `doc-ref:` proof
    anchors, negative linter specimens stay inside inline strings or `.txtar` archives, no
-   `repo_lint_baseline.json` waivers are reintroduced on `S1` changes, and zero new naked
+   `repo_lint_waivers.toml` waivers are reintroduced on `S1` changes, and zero new naked
    suppressions enter the repository.

@@ -14,7 +14,7 @@ _PYRIGHT_IGNORE_SEGMENT_RE = re.compile(r"(?<![^\s#])(# ?pyright ?: ?ignore\b[^#
 _PYRIGHT_REPORT_ANY_ONLY_RE = re.compile(r"^# pyright: ignore\s*\[\s*reportAny\s*\]$")
 _TYPE_IGNORE_RE = re.compile(r"(?<![^\s#])# ?type ?: ?ignore\b", re.IGNORECASE)
 _UNTRACKED_TODO_RE = re.compile(r"(?<![0-9A-Za-z])(?:TODO|FIXME)(?=$|[: (])")
-_TOKENIZE_ERRORS = (tokenize.TokenError, IndentationError)
+_TOKENIZE_ERRORS = (tokenize.TokenError, SyntaxError, UnicodeError, ValueError)
 
 
 def check_comments_and_suppressions(

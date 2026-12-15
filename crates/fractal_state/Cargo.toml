@@ -11,5 +11,8 @@ fractal_engine.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true

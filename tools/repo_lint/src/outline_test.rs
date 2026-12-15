@@ -47,7 +47,7 @@ pub fn valid() {}
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: "AGENTS.md".to_owned(),
       agents_md_soft_max_bytes: 15_000,
-      baseline_path: "repo_lint_baseline.json".to_owned(),
+      baseline_path: "repo_lint_waivers.toml".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 80,
       project_manifest_path: "project.toml".to_owned(),

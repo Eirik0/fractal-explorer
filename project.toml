@@ -202,11 +202,6 @@ structural_triggers = [
 ]
 
 [[review.roadmaps]]
-heading_level = 3
-heading_prefix = "Milestone "
-path = "docs/plans/style_roadmap.md"
-
-[[review.roadmaps]]
 heading_level = 2
 heading_prefix = "Phase "
 path = "docs/plans/roadmap.md"

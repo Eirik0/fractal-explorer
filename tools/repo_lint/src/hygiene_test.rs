@@ -151,7 +151,7 @@ fn sample_config() -> RepoLintConfig {
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
-      baseline_path: "repo_lint_baseline.json".to_owned(),
+      baseline_path: "repo_lint_waivers.toml".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,

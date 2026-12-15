@@ -2,10 +2,13 @@
 
 import ast
 
+from hypothesis import given, settings, strategies as st
+
 from tools.py_repo_lint.outline import (
   check_class_outline,
   check_module_outline,
   check_signature_and_body_guards,
+  check_test_file_properties,
   has_executable_python_ast,
 )
 
@@ -33,6 +36,7 @@ def test_outline_accepts_tdz_defaults_mutual_recursion_and_distinguishes_protoco
     "from typing import Protocol\n\nclass Port(Protocol):\n  def run(self) -> None: ...\n"
   )
   assert has_executable_python_ast("def run() -> int:\n  return 1\n")
+  assert not has_executable_python_ast("x = 1\x00")
 
 
 def test_outline_flags_module_and_class_public_first_and_stepdown_violations() -> None:
@@ -149,3 +153,59 @@ def test_signature_and_body_guards_enforce_keyword_only_bools_and_flat_named_def
     "no-ambiguous-bool-params",
     "no-nested-named-fns",
   ]
+
+
+def test_property_test_guards_enforce_max_examples_bounds_and_tail_band_order() -> None:
+  valid = ast.parse(
+    "from hypothesis import given, settings, strategies as st\n\n"
+    "def test_point_case() -> None:\n"
+    "  assert 1 + 1 == 2\n\n"
+    "@settings(max_examples=40)\n"
+    "@given(x=st.integers())\n"
+    "def test_prop_case(x: int) -> None:\n"
+    "  assert x == x\n"
+  )
+  assert check_test_file_properties(valid) == ()
+
+  invalid = ast.parse(
+    "from hypothesis import given, settings, strategies as st\n\n"
+    "@given(x=st.integers())\n"
+    "def test_unbounded_prop(x: int) -> None:\n"
+    "  assert x == x\n\n"
+    "@settings(max_examples=250)\n"
+    "@given(x=st.integers())\n"
+    "def test_excessive_prop(x: int) -> None:\n"
+    "  assert x == x\n\n"
+    "def test_trailing_unit() -> None:\n"
+    "  assert True\n\n"
+    "class TestTrailingSuite:\n"
+    "  def test_class_unit_after_prop(self) -> None:\n"
+    "    assert True\n"
+  )
+  rules = [rule for _, rule, _ in check_test_file_properties(invalid)]
+  assert rules == [
+    "prop-case-bound",
+    "prop-case-bound",
+    "test-prop-tail-band",
+    "test-prop-tail-band",
+  ]
+
+
+@settings(max_examples=40)
+@given(
+  bool_count=st.integers(min_value=0, max_value=5),
+  keyword_only=st.booleans(),
+)
+def test_bool_param_guard_flags_only_two_or_more_positional_bools(
+  bool_count: int,
+  *,
+  keyword_only: bool,
+) -> None:
+  params = ", ".join(f"flag_{i}: bool" for i in range(bool_count))
+  sig = f"*, {params}" if (keyword_only and params) else params
+  tree = ast.parse(f"def entry({sig}) -> None:\n  return None\n")
+  rules = [rule for _, rule, _ in check_signature_and_body_guards(tree)]
+  if not keyword_only and bool_count >= 2:
+    assert rules == ["no-ambiguous-bool-params"]
+  else:
+    assert rules == []

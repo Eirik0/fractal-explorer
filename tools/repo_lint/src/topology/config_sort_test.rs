@@ -72,6 +72,12 @@ stratum = "s0"
 id = "alpha-s1"
 paths = ["crates/**"]
 stratum = "s1"
+-- tools/dictionaries/math.txt --
+bailout
+dyadic
+-- tools/dictionaries/tooling.txt --
+nextest
+tombi
 "#;
 
 const BAD_CONFIG_ARCHIVE: &str = r#"
@@ -127,6 +133,13 @@ checked_dir_roots = ["web-ui/src", "crates"]
 
 [topology.s1_crate_allowed_deps]
 app_server = ["tokio", "axum"]
+-- tools/dictionaries/math.txt --
+dyadic
+bailout
+-- tools/dictionaries/tooling.txt --
+dyadic
+tombi
+tombi
 "#;
 
 #[test]
@@ -143,7 +156,7 @@ fn enforces_sorted_cargo_lints_clippy_oxlint_thresholds_and_topology_while_allow
   assert!(ok_diags.is_empty(), "expected clean config sorting: {ok_diags:?}");
 
   let bad_diags = run_archive_sort_check("bad", BAD_CONFIG_ARCHIVE, &cfg);
-  assert_eq!(bad_diags.len(), 10, "{bad_diags:?}");
+  assert_eq!(bad_diags.len(), 13, "{bad_diags:?}");
   assert!(bad_diags.iter().all(|d| d.rule == "config-sorted"));
   let eq_diag = bad_diags
     .iter()

@@ -54,10 +54,7 @@ class ProjectReviewConfig:
   reading_order_prefixes: tuple[tuple[str, int], ...] = DEFAULT_READING_ORDER_PREFIXES
   tooling_rank: int = 6
   api_ts_rank: int = 2
-  roadmaps: tuple[RoadmapSpec, ...] = (
-    RoadmapSpec("docs/plans/style_roadmap.md", 3, "Milestone "),
-    RoadmapSpec("docs/plans/roadmap.md", 2, "Phase "),
-  )
+  roadmaps: tuple[RoadmapSpec, ...] = (RoadmapSpec("docs/plans/roadmap.md", 2, "Phase "),)
   specialists: dict[str, SpecialistSpec] = dataclasses.field(
     default_factory=dict[str, SpecialistSpec]
   )

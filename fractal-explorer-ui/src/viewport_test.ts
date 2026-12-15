@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import * as fc from "fast-check";
+
+import { MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from "./protocol_api.ts";
 import { Viewport, computeViewportSizes } from "./viewport.ts";
 import { type WorkerMessage } from "./worker/worker_api.ts";
 
@@ -113,5 +116,30 @@ void describe("computeViewportSizes", () => {
         }
       }
     }
+  });
+
+  void it("preserves server dimension/area bounds and positive scales across arbitrary viewports", () => {
+    fc.assert(
+      fc.property(
+        fc.record({
+          cssWidth: fc.integer({ min: 1, max: 40_000 }),
+          cssHeight: fc.integer({ min: 1, max: 40_000 }),
+          pixelRatio: fc.double({ min: 0.5, max: 4, noNaN: true }),
+          useHiDpi: fc.boolean(),
+        }),
+        ({ cssWidth, cssHeight, pixelRatio, useHiDpi }) => {
+          const sizes = computeViewportSizes(cssWidth, cssHeight, pixelRatio, useHiDpi);
+          assert.ok(sizes);
+          assert.ok(Number.isInteger(sizes.width) && sizes.width >= 1);
+          assert.ok(Number.isInteger(sizes.height) && sizes.height >= 1);
+          assert.ok(sizes.width <= MAX_IMAGE_DIMENSION);
+          assert.ok(sizes.height <= MAX_IMAGE_DIMENSION);
+          assert.ok(sizes.width * sizes.height <= MAX_IMAGE_PIXELS);
+          assert.ok(Number.isFinite(sizes.effectiveScale) && sizes.effectiveScale > 0);
+          assert.ok(sizes.overlayWidth >= 1 && sizes.overlayHeight >= 1);
+        },
+      ),
+      { numRuns: 100 },
+    );
   });
 });

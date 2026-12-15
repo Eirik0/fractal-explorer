@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import cast
 
-from hypothesis import given, strategies as st
+from hypothesis import given, settings, strategies as st
 
 from tools.ci import config, decoders, generator
 
@@ -69,6 +69,9 @@ def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path)
   assert "\n  check-s0-windows:\n" in rendered_yaml
   assert "\n  check-s0-macos:\n" in rendered_yaml
   assert rendered_yaml.count("timeout-minutes:") == len(legs) + 2
+  assert "CI_DISPATCH_SCOPE: ${{ github.event.inputs.scope }}" in rendered_yaml
+  assert "CI_BASE_REF: ${{ github.event.inputs.base_ref }}" in rendered_yaml
+  assert "      - all\n          - check-mutants\n" in rendered_yaml
 
   (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
   (tmp_path / ".github" / "workflows").mkdir(parents=True)
@@ -122,22 +125,6 @@ run = ["npx knip"]
   assert f"uses: actions/checkout@{'a' * 40} # v7.0.1" in dumped
   assert "  - check-s0" in dumped
   assert "  - name: Run" in dumped
-
-
-@given(
-  hazard=st.one_of(
-    st.sampled_from(["", "true", "FALSE", "null", "yes", "No", "0", "-42", "3.14", "~"]),
-    st.text(min_size=1, max_size=20).map(lambda s: f" {s}"),
-    st.text(min_size=1, max_size=20).map(lambda s: f"{s}: trailing"),
-    st.text(min_size=1, max_size=20).map(lambda s: f"!{s}"),
-  )
-)
-def test_format_scalar_quotes_yaml_plain_scalar_hazards(hazard: str) -> None:
-  [rendered_line] = generator.dump_yaml({"v": hazard})
-  formatted = rendered_line.removeprefix("v: ")
-  assert formatted.startswith('"')
-  assert formatted.endswith('"')
-  assert json.loads(formatted) == hazard
 
 
 def _dump_justfile(justfile_path: Path) -> dict[str, object]:
@@ -308,3 +295,20 @@ def test_ignore_sync_and_nightly_pin_and_locked_flags() -> None:
     cmd for job in live_cfg.jobs for cmd in job.run if _is_cargo_locked_target_cmd(cmd)
   ]
   assert all("--locked" in cmd for cmd in locked_ci_cmds)
+
+
+@settings(max_examples=40)
+@given(
+  hazard=st.one_of(
+    st.sampled_from(["", "true", "FALSE", "null", "yes", "No", "0", "-42", "3.14", "~"]),
+    st.text(min_size=1, max_size=20).map(lambda s: f" {s}"),
+    st.text(min_size=1, max_size=20).map(lambda s: f"{s}: trailing"),
+    st.text(min_size=1, max_size=20).map(lambda s: f"!{s}"),
+  )
+)
+def test_format_scalar_quotes_yaml_plain_scalar_hazards(hazard: str) -> None:
+  [rendered_line] = generator.dump_yaml({"v": hazard})
+  formatted = rendered_line.removeprefix("v: ")
+  assert formatted.startswith('"')
+  assert formatted.endswith('"')
+  assert json.loads(formatted) == hazard

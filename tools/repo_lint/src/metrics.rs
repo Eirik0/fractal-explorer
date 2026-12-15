@@ -87,7 +87,8 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &RepoLintConfig) -> Result<Stri
     "  allowed_suppression_paths:   {}",
     cfg.topology.allowed_suppression_paths.len()
   ));
-  lines.push(format!("  repo_lint_baseline.json:     {baseline_total}"));
+  let baseline_label = format!("{}:", cfg.general.baseline_path);
+  lines.push(format!("  {baseline_label:<28} {baseline_total}"));
 
   let bundle_header = match bundle_dir {
     Some(dir) if !dir.is_empty() => format!("\n[5] Production UI Bundle Byte Sizes ({dir}):"),
@@ -389,7 +390,7 @@ fn read_baseline_count(repo_root: &Path, baseline_rel: &str) -> Result<usize, Li
   if !path.is_file() {
     return Ok(0);
   }
-  parse_baseline_waiver_set(&read_utf8(&path)?).map(|set| set.len())
+  parse_baseline_waiver_set(&read_utf8(&path)?, baseline_rel).map(|set| set.len())
 }
 
 fn collect_ui_bundle_sizes(repo_root: &Path, bundle_dir: Option<&str>) -> Vec<String> {

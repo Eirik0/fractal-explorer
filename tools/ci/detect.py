@@ -61,10 +61,11 @@ def run_cli(
 
   event_name = os.environ.get("GITHUB_EVENT_NAME", "workflow_dispatch")
   base_ref = os.environ.get("GITHUB_BASE_REF", "main")
+  dispatch_scope = os.environ.get("CI_DISPATCH_SCOPE", "").strip() or "all"
   try:
     config = load_config(DEFAULT_CONFIG_PATH, REPO_ROOT)
     changed = collect_pr_changed_files(REPO_ROOT, base_ref) if event_name == "pull_request" else ()
-    plan = evaluate_changes(config, event_name, changed)
+    plan = evaluate_changes(config, event_name, changed, dispatch_scope=dispatch_scope)
     _write_github_outputs_and_summary(plan, stdout)
   except (OSError, RuntimeError, ValueError) as err:
     stderr.write(f"CI change detection failed: {err}\n")
@@ -94,19 +95,24 @@ def evaluate_changes(
   config: CiConfig,
   event_name: str,
   changed_files: tuple[str, ...],
+  *,
+  dispatch_scope: str = "all",
 ) -> DetectionPlan:
   """Determine which CI jobs must run using Target-DAG reverse dependencies and producer closure."""
   if event_name != "pull_request":
-    reason = f"Event is `{event_name}`; running all jobs unconditionally."
-    decisions = tuple(JobDecision(job=job, run=True, matched_files=()) for job in config.jobs)
-    return DetectionPlan(reason, changed_files, decisions)
+    return _evaluate_dispatch_plan(config, event_name, changed_files, dispatch_scope)
 
   infra_matches = _match_files(config.always_trigger_paths, changed_files)
   if infra_matches:
     preview = _format_file_list(infra_matches)
-    reason = f"CI infrastructure changed ({preview}); running all jobs."
+    reason = f"CI infrastructure changed ({preview}); running all PR jobs."
     decisions = tuple(
-      JobDecision(job=job, run=True, matched_files=infra_matches) for job in config.jobs
+      JobDecision(
+        job=job,
+        run=not job.dispatch_only,
+        matched_files=() if job.dispatch_only else infra_matches,
+      )
+      for job in config.jobs
     )
     return DetectionPlan(reason, changed_files, decisions)
 
@@ -115,12 +121,20 @@ def evaluate_changes(
   unowned = tuple(path for path in changed_files if path not in owned)
   if unowned:
     preview = _format_file_list(unowned)
-    reason = f"Unowned paths outside `[[targets]]` ({preview}); running all jobs."
-    decisions = tuple(JobDecision(job=job, run=True, matched_files=unowned) for job in config.jobs)
+    reason = f"Unowned paths outside `[[targets]]` ({preview}); running all PR jobs."
+    decisions = tuple(
+      JobDecision(
+        job=job,
+        run=not job.dispatch_only,
+        matched_files=() if job.dispatch_only else unowned,
+      )
+      for job in config.jobs
+    )
     return DetectionPlan(reason, changed_files, decisions)
 
   matched_by_job = {
-    job.id: _evaluate_job_triggers(job, target_state, changed_files) for job in config.jobs
+    job.id: () if job.dispatch_only else _evaluate_job_triggers(job, target_state, changed_files)
+    for job in config.jobs
   }
   _apply_producer_closure(config.jobs, matched_by_job)
 
@@ -150,14 +164,43 @@ def render_detection_summary(plan: DetectionPlan) -> str:
   lines.extend(["", "| Job | Decision | Matched Trigger |", "| :--- | :--- | :--- |"])
   for item in plan.decisions:
     status = "▶️ Run" if item.run else "⏭️ Skip"
-    trigger = (
-      "*(all jobs)*"
-      if item.run and not item.matched_files and plan.unconditional_reason is not None
-      else _format_file_list(item.matched_files)
-    )
+    if not item.run and item.job.dispatch_only:
+      trigger = "*(workflow_dispatch only)*"
+    elif item.run and not item.matched_files and plan.unconditional_reason is not None:
+      trigger = "*(dispatch)*"
+    else:
+      trigger = _format_file_list(item.matched_files)
     lines.append(f"| {item.job.emoji} `{item.job.id}` | {status} | {trigger} |")
   lines.append("")
   return "\n".join(lines)
+
+
+def _evaluate_dispatch_plan(
+  config: CiConfig,
+  event_name: str,
+  changed_files: tuple[str, ...],
+  dispatch_scope: str,
+) -> DetectionPlan:
+  normalized = dispatch_scope.strip() or "all"
+  if normalized == "all":
+    reason = f"Event is `{event_name}` (scope `all`); running all jobs unconditionally."
+    decisions = tuple(JobDecision(job=job, run=True, matched_files=()) for job in config.jobs)
+    return DetectionPlan(reason, changed_files, decisions)
+
+  dispatch_ids = {job.id for job in config.jobs if job.dispatch_only}
+  if normalized not in dispatch_ids:
+    msg = f"Invalid CI_DISPATCH_SCOPE '{normalized}'"
+    raise ValueError(msg)
+
+  matched_by_job: dict[str, tuple[str, ...]] = {
+    job.id: ("(dispatch)",) if job.id == normalized else () for job in config.jobs
+  }
+  _apply_producer_closure(config.jobs, matched_by_job)
+  reason = f"Event is `{event_name}` (scope `{normalized}`); running selected dispatch audit."
+  decisions = tuple(
+    JobDecision(job=job, run=bool(matched_by_job[job.id]), matched_files=()) for job in config.jobs
+  )
+  return DetectionPlan(reason, changed_files, decisions)
 
 
 @dataclasses.dataclass(frozen=True)

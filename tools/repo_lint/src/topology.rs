@@ -2,6 +2,7 @@
 
 mod config_sort;
 mod doc_parity;
+mod prop_tests;
 mod rust_graph;
 mod target_dag;
 mod test_layout;
@@ -48,6 +49,7 @@ pub(crate) fn check_topology(
   target_dag::check_target_dag_and_portability(repo_root, cfg, files, &file_set, &mut diags)?;
   test_layout::check_colocated_tests_and_it_roots(repo_root, cfg, files, &file_set, &mut diags)?;
   test_layout::check_prod_tsconfig_test_exclusions(repo_root, cfg, &file_set, &mut diags)?;
+  prop_tests::check_property_test_hygiene(repo_root, files, &mut diags)?;
   doc_parity::check_toolchain_and_duplicate_crate_parity(repo_root, &file_set, &mut diags)?;
   doc_parity::check_agents_md_budget(repo_root, cfg, &mut diags)?;
   doc_parity::check_markdown_links(repo_root, files, &mut diags)?;

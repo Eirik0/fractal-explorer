@@ -1,8 +1,12 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 
+use fractal_core::SafeImage;
+use proptest::prelude::*;
+
 use super::*;
 use crate::render::task::SplitWork;
+use crate::render::{PassMask, RenderStrategy};
 
 fn nz(value: u32) -> NonZeroU32 {
   NonZeroU32::new(value).unwrap()
@@ -301,4 +305,149 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
     }
   }
   assert!(coverage.into_iter().all(|count| count == 1));
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CoordTraceOp {
+  Pan { dx: f64, dy: f64 },
+  Pause,
+  ResetView,
+  SetSize { width: u32, height: u32 },
+  StepWorker { force_yield: bool },
+  Zoom { delta: f64 },
+}
+
+fn coord_trace_op_strategy() -> impl Strategy<Value = CoordTraceOp> {
+  prop_oneof![
+    (4_u32..=12, 4_u32..=12).prop_map(|(width, height)| CoordTraceOp::SetSize { width, height }),
+    (-10.0_f64..=10.0, -10.0_f64..=10.0).prop_map(|(dx, dy)| CoordTraceOp::Pan { dx, dy }),
+    (-120.0_f64..=120.0).prop_map(|delta| CoordTraceOp::Zoom { delta }),
+    Just(CoordTraceOp::ResetView),
+    Just(CoordTraceOp::Pause),
+    any::<bool>().prop_map(|force_yield| CoordTraceOp::StepWorker { force_yield }),
+  ]
+}
+
+proptest! {
+  #![proptest_config(ProptestConfig::with_cases(16))]
+
+  #[test]
+  fn prop_coordinator_stateful_trace_conserves_workers_and_matches_scanline_oracle(
+    max_threads in 1_u32..=4,
+    ops in proptest::collection::vec(coord_trace_op_strategy(), 1..=16),
+  ) {
+    let mut base_config = RenderConfig::new(nz(max_threads));
+    base_config.max_iterations = 8;
+    base_config.strategy = RenderStrategy::Scanline;
+    base_config.passes = PassMask::try_new(1 << 5).unwrap();
+
+    let mut coordinator = RenderCoordinator::new(base_config);
+    let mut frame_state = FrameState::new();
+    let mut queue: VecDeque<WorkerAssignment> = VecDeque::new();
+    let mut last_render_id = 0_u32;
+    let mut last_idle = None;
+
+    for op in ops {
+      match op {
+        CoordTraceOp::SetSize { width, height } => {
+          if let Some(batch) =
+            coordinator.begin_command(RenderCommand::SetSize { size: Size::new(width, height) })
+          {
+            queue.clear();
+            drain_active_workers(&mut coordinator);
+            queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+          }
+        }
+        CoordTraceOp::Pan { dx, dy } => {
+          if let Some(batch) =
+            coordinator.begin_command(RenderCommand::Pan { offset: Point::new(dx, dy) })
+          {
+            queue.clear();
+            drain_active_workers(&mut coordinator);
+            queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+          }
+        }
+        CoordTraceOp::Zoom { delta } => {
+          if let Some(batch) = coordinator
+            .begin_command(RenderCommand::Zoom { center: Point::new(2.0, 2.0), delta })
+          {
+            queue.clear();
+            drain_active_workers(&mut coordinator);
+            queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+          }
+        }
+        CoordTraceOp::ResetView => {
+          if let Some(batch) = coordinator.begin_command(RenderCommand::ResetView) {
+            queue.clear();
+            drain_active_workers(&mut coordinator);
+            queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+          }
+        }
+        CoordTraceOp::Pause => {
+          if let Some(batch) = coordinator.begin_pause() {
+            queue.clear();
+            drain_active_workers(&mut coordinator);
+            let assignments = coordinator.finish_batch(batch, &mut frame_state);
+            prop_assert!(assignments.is_empty());
+            prop_assert!(coordinator.is_all_workers_available());
+          }
+        }
+        CoordTraceOp::StepWorker { force_yield } => {
+          if let Some(assignment) = queue.pop_front() {
+            let result = if force_yield {
+              RenderResult::Yield { work: Box::new(assignment.task.work) }
+            } else {
+              assignment.task.run()
+            };
+            queue.extend(coordinator.complete_worker(assignment.worker_id, result, &mut frame_state));
+          }
+        }
+      }
+
+      let active_count = coordinator.active_tasks.iter().filter(|slot| slot.is_some()).count();
+      prop_assert_eq!(coordinator.available_workers.len() + active_count, max_threads as usize);
+      if let Some(size) = coordinator.viewport.as_ref().and_then(ViewportState::allocated_image_size)
+        && let Some(snap) = frame_state.snapshot(size, &mut last_idle)
+      {
+        prop_assert!(snap.render_id >= last_render_id);
+        last_render_id = snap.render_id;
+      }
+    }
+
+    // Drive any remaining queued tasks to completion and confirm pixel parity with a fresh
+    // Scanline reference render of the final viewport state.
+    while let Some(assignment) = queue.pop_front() {
+      let result = assignment.task.run();
+      queue.extend(coordinator.complete_worker(assignment.worker_id, result, &mut frame_state));
+    }
+    prop_assert!(coordinator.is_all_workers_available());
+
+    if let Some(viewport) = coordinator.viewport.as_ref()
+      && let Some(size) = viewport.allocated_image_size()
+      && let Some(snap) = frame_state.snapshot(size, &mut None)
+    {
+      let actual_pixels: Vec<u32> = snap.image.pixels().collect();
+      let ref_image = Arc::new(SafeImage::new(size));
+      let ref_work = RenderWork::new(
+        ref_image.as_view(),
+        RenderStrategy::Scanline,
+        coordinator.config.passes,
+      );
+      let ref_control = Arc::new(TaskControl::new(
+        ref_work.count_remaining_samples(coordinator.config.passes),
+        false,
+      ));
+      let mut ref_cfg = coordinator.config.clone();
+      ref_cfg.strategy = RenderStrategy::Scanline;
+      let ref_result = RenderTask {
+        config: ref_cfg,
+        work: ref_work,
+        cartesian_space: viewport.cartesian_space(),
+        control: ref_control,
+      }
+      .run();
+      prop_assert!(matches!(ref_result, RenderResult::Complete));
+      prop_assert_eq!(actual_pixels, ref_image.pixels().collect::<Vec<_>>());
+    }
+  }
 }
