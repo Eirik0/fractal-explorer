@@ -112,3 +112,53 @@ export const firstLambdaExport = (): number => secondLambdaExport();
   assert!(lambda_rules.contains("ts-public-first"));
   assert!(lambda_rules.contains("ts-call-stepdown"));
 }
+
+#[test]
+fn enforces_ts_constructor_first_and_constructor_into_private_stepdown() {
+  let valid_cls = r"
+export class Token {
+  readonly #raw: string;
+
+  public static mint(raw: string): Token {
+    return new Token(raw);
+  }
+
+  private constructor(raw: string) {
+    this.#raw = raw;
+    this.#boot();
+  }
+
+  public value(): string {
+    return this.#raw;
+  }
+
+  #boot(): void {
+    this.#finishBoot();
+  }
+
+  #finishBoot(): void {}
+}
+";
+  let mut ok_diags = Vec::new();
+  check_ts_outline("src/token.ts", valid_cls, &mut ok_diags);
+  assert!(ok_diags.is_empty(), "expected clean class outline: {ok_diags:?}");
+
+  let bad_cls = r"
+export class BadClass {
+  #earlyInit(): void {}
+
+  constructor() {
+    this.#earlyInit();
+  }
+
+  public static lateFactory(): BadClass {
+    return new BadClass();
+  }
+}
+";
+  let mut bad_diags = Vec::new();
+  check_ts_outline("src/bad_class.ts", bad_cls, &mut bad_diags);
+  let rules: BTreeSet<&str> = bad_diags.iter().map(|d| d.rule.as_str()).collect();
+  assert!(rules.contains("ts-constructor-first"), "{bad_diags:?}");
+  assert!(rules.contains("ts-call-stepdown"), "{bad_diags:?}");
+}

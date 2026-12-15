@@ -9,8 +9,8 @@ publication and cooperative interrupt proofs).
 
 ## Per-Pixel Mantissa ULP Floor and Subnormal Guard
 
-**Symbols:**
-`CartesianSpace::{MIN_PIXEL_RELATIVE_STEP, is_valid, transform_x, transform_y, set_image_size}` in
+**Symbols:** `MIN_PIXEL_RELATIVE_STEP`,
+`CartesianSpace::{is_valid, set_image_size, transform_x, transform_y}` in
 `crates/fractal_core/src/cartesian_space.rs`.
 
 `CartesianSpace` maps screen coordinates $(i, j) \in [0, W) \times [0, H)$ (screen $+y$ downward)
@@ -53,7 +53,8 @@ subnormal floats without collapsing adjacent pixel steps).
 
 ## Exponential Zoom Anchor Invariance
 
-**Symbols:** `CartesianSpace::zoom` (`MIN_ZOOM_FACTOR = -0.5`, `MAX_ZOOM_FACTOR = 0.5`).
+**Symbols:** `MAX_ZOOM_FACTOR`, `MIN_ZOOM_FACTOR`, `CartesianSpace::zoom` in
+`crates/fractal_core/src/cartesian_space.rs`.
 
 Given clamped zoom step $z \in [-0.5, 0.5]$ and normalized screen anchor $(u_x, u_y)$ expressed in
 pixel units $(p_x, p_y) = (u_x W, u_y H)$, `zoom` updates:
@@ -84,8 +85,11 @@ faithful ($\le 1$-ULP) host `libm::exp` ($\le 3$ ULPs under correctly rounded $\
 
 ## NaN-Safe Bailout Polarities and Cycle Detection
 
-**Symbols:** `fractals::scalar`, `fractals::simd::{avx2_fma, neon}`, `fractals::cycle_detector` in
-`crates/fractal_engine/src/fractals/`.
+**Symbols:** `CycleDetector::{check, new}` in
+`crates/fractal_engine/src/fractals/cycle_detector.rs`; `iterate_loop_body` in
+`crates/fractal_engine/src/fractals/scalar.rs`; `mandelbrot_4` in
+`crates/fractal_engine/src/fractals/simd/avx2_fma.rs`; `mandelbrot_2` in
+`crates/fractal_engine/src/fractals/simd/neon.rs`.
 
 **Claim:** Every escape-time orbit loop terminates in at most `max_iter` steps even if $x^2 + y^2$
 overflows to $+\infty$ or produces `NaN`, and Brent's `CycleDetector` detects exact IEEE-754
@@ -115,8 +119,8 @@ periodic orbits in $O(\lambda + \mu)$ steps without `NaN` false positives.
 
 ## Dyadic Subsample Exactness and Shift Rounding
 
-**Symbols:** `PASSES` / `RenderPass` (`render/pass.rs`) and `PassSampler`
-(`render/task/sampler.rs`).
+**Symbols:** `PASSES`, `RenderPass` in `crates/fractal_engine/src/render/pass.rs`;
+`PassSampler::new` in `crates/fractal_engine/src/render/task/sampler.rs`.
 
 **Claim:** For every supersampled pass with $S = 2^k$ samples per axis ($k \in \{1, \dots, 6\}$,
 $S^2 = 2^{2k} \le 4096$ total samples), subsample grid offsets introduce `0-ULP` representation
@@ -136,8 +140,10 @@ without integer division instructions.
 
 ## Hardware FMA Quarantine and Cross-ISA Bit-Exactness
 
-**Symbols:** `KernelDispatch` (`fractals/simd.rs`), `fractals/scalar.rs`,
-`fractals/simd/{avx2_fma.rs, neon.rs}`, and `repo_lint check-symbols`.
+**Symbols:** `KernelDispatch` in `crates/fractal_engine/src/fractals/simd.rs`; `fma_mul_add`,
+`plain_mul_add` in `crates/fractal_engine/src/fractals/scalar.rs`; `mandelbrot_4` in
+`crates/fractal_engine/src/fractals/simd/avx2_fma.rs`; `mandelbrot_2` in
+`crates/fractal_engine/src/fractals/simd/neon.rs`.
 
 **Claim:** Quarantining fused multiply-add inside `#[target_feature]` modules guarantees zero
 software `libm::fma` calls on baseline `x86-64-v1` and `wasm32-unknown-unknown`, while preserving
@@ -163,8 +169,8 @@ AVX2+FMA, `eval_2` on NEON) paths.
 
 ## Holomorphic Open-Mapping Interior Skipping
 
-**Symbols:** `FloodFillWork` (`render/task/flood_fill.rs`) and `MarianiSilverWork`
-(`render/task/mariani_silver.rs`).
+**Symbols:** `FloodFillWork` in `crates/fractal_engine/src/render/task/flood_fill.rs`;
+`MarianiSilverWork` in `crates/fractal_engine/src/render/task/mariani_silver.rs`.
 
 **Claim:** Let $P_c(z) = z^d + c$ ($d \ge 2$) be iterated from holomorphic initial states
 $(z_0(\zeta), c(\zeta))$ of screen parameter $\zeta \in \mathbb{C}$ (for Mandelbrot, $z_0(\zeta) =

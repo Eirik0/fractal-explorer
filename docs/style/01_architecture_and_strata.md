@@ -89,18 +89,25 @@ flowchart LR
   crates, `tsc -b` packages, TypeScript modules, and intra-crate Rust `mod` graphs (treating
   `#[cfg(test)]` modules as leaf sinks and ignoring pure `mod child; pub use self::child::{...};` or
   `pub use self::child::*;` facade re-exports).
-- **Deep Modules & `<= 12` General Directory Stems:** Keep internal visibility narrow (`pub(crate)`
-  / `pub(super)` / private in Rust; ES2022 `#private` in TypeScript; `_private` in Python) and cap
-  general module directories at `<= 12` logical stems (folding `<stem>_test.*` into `<stem>`,
-  allowing `0`-file grouping parent directories while banning empty directories, and exempting
-  registered horizontal peer families such as fractal kernels and custom linter rules).
-  - _Anti-sharding rule:_ Split a growing directory only along a genuine domain sub-concept. Never
-    create single-file pass-through folders, `index.ts` barrels, or `utils` / `common` / `helpers` /
-    `shared` grab-bag hubs just to stay under `12` stems.
+- **Deep Modules, `<= 12` General Directory Stems, & Physical `read_file` Budgets:** Keep internal
+  visibility narrow (`pub(crate)` / `pub(super)` / private in Rust; ES2022 `#private` in TypeScript;
+  `_private` in Python) and cap general module directories at `<= 12` logical stems (folding both
+  `<stem>_test.*` siblings and `<stem>_test/` multi-file test directories into `<stem>`, allowing
+  `0`-file grouping parent directories while banning empty directories, and exempting registered
+  horizontal peer families such as fractal kernels and custom linter rules).
+  - _Single-window `file-budget` (`<= 800` lines & `<= 46,080` bytes):_ Every hand-authored tracked
+    file stays within a single `read_file` window (exempting lockfiles, generated
+    `.github/workflows/ci.yaml`, and emitted `*_api.ts`), guarded by `check-thresholds` in
+    `repo_lint.toml`.
+  - _Anti-sharding rule:_ Split a growing directory or module only along a genuine domain
+    sub-concept. Never create single-file pass-through folders, `index.ts` barrels, or `utils` /
+    `common` / `helpers` / `shared` grab-bag hubs just to stay under `12` stems or `800` lines.
   - Delegate unused-code detection natively to `rustc`, `knip`, and `ruff`.
 - **Axis B & Telemetry:** `review-loop` audits semantic single-secret cohesion and control-plane
-  duplication, while `just metrics` reports non-blocking Git co-change pairs lacking static imports,
-  commit locality, surface ratios, active suppressions, and UI bundle byte sizes.
+  duplication, while `just metrics` (and `repo_lint digest`) reports non-blocking Git co-change
+  pairs lacking static imports, commit locality, `> 500`-line `S1` production modules (early split
+  radar without a blocking `500`-line cliff), surface ratios, active suppressions, and UI bundle
+  byte sizes.
 
 ## 4. Uniform Geometry, Domain Types, & Call-DAG Stepdown
 
@@ -114,6 +121,10 @@ flowchart LR
     `IDLE_TIMEOUT_MS`) only when two coordinate spaces or units could be confused. Skip Hungarian
     suffix tables (`_px`, `_rad`) and TypeScript `number & { brand }` wrappers, which lose brands on
     arithmetic and inhibit minifier inlining.
+  - Ban `>= 2` positional `bool` / `boolean` parameters on module-public signatures across Rust
+    (`pub` / `pub(crate)`), TypeScript (`export` functions and public methods), and Python (non-`_`
+    functions and methods; use named `readonly` options/structs or Python keyword-only `*` flags via
+    `no-ambiguous-bool-params`).
   - Word-case acronyms across all languages: `Rgb`, `Http`, `Wasm`, `Simd`, `WebGpu`, `Ui`,
     `rgbToHex` (allowing single-letter axis prefixes like `XAxis` and digit boundaries like
     `Canvas2D`).
@@ -129,11 +140,16 @@ flowchart LR
      decorators, Python default arguments—stopping walks at nested function/method/arrow boundaries)
      precede their evaluator, while call-time helpers sit below public APIs. Within each visibility
      tier, callers precede their same-tier, same-receiver helpers (`self.*`, `Self::*`, `this.#*`,
-     `this.*`), condensing mutual recursion via Tarjan SCCs.
-  4. **Tail anchors & commutative sets:** Place `#[cfg(test)] #[path = "..."] mod tests;` and
-     `if __name__ == "__main__":` strictly last. Sort only commutative sets (`#[derive(...)]`,
-     import specifiers, priority-sorted HTML attributes, spelling dictionaries, dependency tables)
-     alphabetically.
+     `this.*`), condensing mutual recursion via Tarjan SCCs. Ban nested named `fn`, `function`, and
+     `def` declarations inside production function and method bodies (`no-nested-named-fns`) so
+     helpers lift into Stepdown-verified module or private scope.
+  4. **Tail anchors & commutative sets (`config-sorted`):** Place
+     `#[cfg(test)] #[path = "..."] mod tests;` and `if __name__ == "__main__":` strictly last. Sort
+     only commutative sets (`#[derive(...)]`, import specifiers, priority-sorted HTML attributes,
+     spelling dictionaries, Cargo `[lints.rust]` / `[lints.clippy]` preserving the `priority = -1`
+     group header band, `.clippy.toml` `[[disallowed-*]]`, `.oxlintrc.json` `"rules"`,
+     `repo_lint.toml` `[[thresholds]]`, and `project.toml` `[topology]` string arrays—keeping
+     `project.toml` `[[targets]]` in topological stratum/DAG order) alphabetically.
 - **Drop-Safe Lifecycle Field Ordering:** Order struct/class fields as
   `Config -> Handles -> Mutable State -> Caches`, never disturbing explicit-`Drop` guards
   (`InstanceLockGuard`, `ThreadWorker`, `RenderHandle`), implicit RFC-1857 drop-order structs
@@ -150,9 +166,14 @@ Lower invariants to the lowest-numbered rung that can express them before writin
 4. **Concise module doc headers (`//!` / `/** ... */` / `"""..."""`)** on crate roots (`lib.rs`,
    `main.rs`) and non-obvious modules—never forced boilerplate on self-explanatory files—with
    AST-verified `[Symbol]` links.
-5. **`1–3` line math or memory-ordering notes** citing verified `doc-ref:` anchors in `docs/proofs/`
-   (for example, `// doc-ref: math_01_ieee754_and_kernels.md#...` or
-   `// doc-ref: concurrency_01_atomics_and_tiles.md#...`).
+5. **`1–3` line math or memory-ordering notes & bidirectional proof parity
+   (`proof-symbol-parity`):** Proof files under `docs/proofs/` carry unique `<domain>_<NN>_*.md` IDs
+   (`math_01`, `concurrency_01`), cited via canonical short `<id>#<slug>` anchors—whole-line
+   ``/// `doc-ref: math_01#<slug>` `` (or `//!`, TS JSDoc ``* `doc-ref: math_01#<slug>` ``) doc
+   pills preceded by a blank doc-comment separator line or adjacent `doc-ref:` pill, or standalone
+   `// doc-ref: concurrency_01#<slug>` / `# doc-ref: <id>#<slug>` plain comments (zero `"See "`,
+   parens, or trailing periods). Every `##` theorem heading in `docs/proofs/*.md` must have `>= 1`
+   live non-test `doc-ref:` citation and an AST-verified `**Symbols:**` inventory.
 6. **Bulleted precondition-by-precondition `// SAFETY:` proofs** on every `unsafe` block.
 
 Ban operational narration that restates code, `# Panics` prose on obvious `assert!` calls, changelog

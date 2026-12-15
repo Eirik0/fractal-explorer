@@ -164,6 +164,50 @@ def test_launcher_strips_ansi_for_ready_marker_and_normalizes_sigint_exit(
   assert opened == ["http://127.0.0.1:5173/"]
 
 
+def test_launcher_skips_browser_open_when_disabled(
+  monkeypatch: pytest.MonkeyPatch,
+  caplog: pytest.LogCaptureFixture,
+) -> None:
+  opened: list[str] = []
+  attempts = 0
+  post_ready_polls = 0
+
+  def poll_after_ready() -> int | None:
+    nonlocal post_ready_polls
+    if attempts < 2:
+      return None
+    post_ready_polls += 1
+    return -signal.SIGINT if post_ready_polls >= 2 else None
+
+  proc = _make_proc(poll_after_ready, ["  Local:   http://127.0.0.1:5173/\n"])
+  srv = Server(
+    "vite", "http://127.0.0.1:5173/", lambda: proc, ready_marker="http://127.0.0.1:5173/"
+  )
+  launcher = Launcher("http://127.0.0.1:5173/", [srv], open_browser=False)
+
+  def fake_connect(*_a: object, **_kw: object) -> io.BytesIO:
+    nonlocal attempts
+    attempts += 1
+    if attempts == 1:
+      msg = "free"
+      raise OSError(msg)
+    return io.BytesIO()
+
+  def fake_open(url: str, **_kw: object) -> bool:
+    opened.append(url)
+    return True
+
+  monkeypatch.setattr(ansi_enabler, "enable_on_win32", _no_win32_ansi)
+  monkeypatch.setattr(server_launcher.socket, "create_connection", fake_connect)
+  monkeypatch.setattr(server_launcher.processes.sys, "stdout", io.StringIO())
+  monkeypatch.setattr(server_launcher.webbrowser, "open", fake_open)
+
+  with caplog.at_level(logging.INFO, logger=server_launcher.__name__):
+    assert launcher.start_servers_and_launch_browser() == 0
+  assert opened == []
+  assert "Opening browser" not in caplog.text
+
+
 def test_launcher_handles_premature_exit_timeout_and_startup_failure(
   monkeypatch: pytest.MonkeyPatch,
   caplog: pytest.LogCaptureFixture,

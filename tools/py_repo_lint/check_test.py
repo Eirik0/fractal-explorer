@@ -193,9 +193,33 @@ def test_detects_file_wide_ruff_noqa_spaceless_ignores_pyright_modes_and_stratum
     "import demo_skill\n\ndef execute() -> int:\n  return demo_skill.VALUE\n",
     encoding="utf-8",
   )
+  (tmp_path / "tools" / "ci" / "covered.py").write_text(
+    "def compute() -> int:\n  return 42\n",
+    encoding="utf-8",
+  )
+  (tmp_path / "tools" / "ci" / "covered_test").mkdir(parents=True)
+  (tmp_path / "tools" / "ci" / "covered_test" / "cases_test.py").write_text(
+    (
+      "def test_cases() -> None:\n"
+      "  def fake_inner() -> int:\n"
+      "    return 42\n"
+      "  assert fake_inner() == 42\n"
+    ),
+    encoding="utf-8",
+  )
+  (tmp_path / "tools" / "ci" / "helper_only.py").write_text(
+    "def compute() -> int:\n  return 7\n",
+    encoding="utf-8",
+  )
+  (tmp_path / "tools" / "ci" / "helper_only_test").mkdir(parents=True)
+  (tmp_path / "tools" / "ci" / "helper_only_test" / "fixtures.py").write_text(
+    "VALUE = 7\n",
+    encoding="utf-8",
+  )
 
   repo_diags = py_repo_lint.check_repository(tmp_path)
   assert [(d.file, d.rule) for d in repo_diags] == [
+    ("tools/ci/helper_only.py", "py-colocated-test"),
     ("tools/ci/untested.py", "py-colocated-test"),
     ("tools/ci/untested.py", "py-stratum-isolation"),
   ]

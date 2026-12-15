@@ -119,6 +119,40 @@ pub(crate) fn read_utf8(path: &Path) -> Result<String, LintError> {
   fs::read_to_string(path).map_err(|source| LintError::Io { path: path.to_path_buf(), source })
 }
 
+pub(crate) fn read_git_blobs_at_rev(
+  repo_root: &Path,
+  rev: &str,
+  paths: &[String],
+) -> Result<BTreeMap<String, String>, LintError> {
+  validate_git_ref(rev)?;
+  let ordered: Vec<String> =
+    paths.iter().filter(|p| !p.contains('\n') && !p.contains('\r')).cloned().collect();
+  if ordered.is_empty() {
+    return Ok(BTreeMap::new());
+  }
+  let mut stdin_buf = String::new();
+  for rel in &ordered {
+    stdin_buf.push_str(rev);
+    stdin_buf.push(':');
+    stdin_buf.push_str(rel);
+    stdin_buf.push('\n');
+  }
+  let raw = run_git_raw(repo_root, &["cat-file", "--batch"], Some(stdin_buf.as_bytes()))?;
+  Ok(parse_cat_file_batch(&ordered, &raw))
+}
+
+pub(crate) fn validate_git_ref(value: &str) -> Result<(), LintError> {
+  let valid = !value.is_empty()
+    && !value.starts_with('-')
+    && value
+      .chars()
+      .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '/' | '-' | '~' | '^'));
+  if !valid {
+    return Err(LintError::Config { message: format!("invalid git base reference '{value}'") });
+  }
+  Ok(())
+}
+
 pub(crate) fn run_git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, LintError> {
   let stdout_bytes = run_git_raw(repo_root, args, None)?;
   Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
@@ -332,6 +366,33 @@ fn wait_child_until(
     thread::sleep(poll.min(deadline.saturating_duration_since(now)));
     poll = poll.saturating_mul(2).min(GIT_POLL_MAX);
   }
+}
+
+fn parse_cat_file_batch(paths: &[String], raw: &[u8]) -> BTreeMap<String, String> {
+  let mut blobs = BTreeMap::new();
+  let mut pos = 0usize;
+  for rel in paths {
+    let Some(nl_offset) = raw[pos..].iter().position(|&b| b == b'\n') else {
+      break;
+    };
+    let header = String::from_utf8_lossy(&raw[pos..pos + nl_offset]);
+    pos += nl_offset + 1;
+    if header.trim_end().ends_with(" missing") {
+      continue;
+    }
+    let mut parts = header.split_whitespace();
+    let _oid = parts.next();
+    let kind = parts.next().unwrap_or_default();
+    let Some(size) = parts.next().and_then(|s| s.parse::<usize>().ok()) else {
+      break;
+    };
+    let end = (pos + size).min(raw.len());
+    if kind == "blob" {
+      blobs.insert(rel.clone(), String::from_utf8_lossy(&raw[pos..end]).into_owned());
+    }
+    pos = (end + 1).min(raw.len());
+  }
+  blobs
 }
 
 fn is_same_directory(candidate: &Path, cwd: Option<&Path>, cwd_canon: Option<&Path>) -> bool {

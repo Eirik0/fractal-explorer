@@ -112,7 +112,7 @@ fn execute_command(cli: &ParsedCli, stdout: &mut dyn Write) -> Result<Vec<Diagno
         None => read_stdin_utf8()?,
       };
       let workspace_crates = discover_workspace_crate_names(&cli.root);
-      let out_json = digest::run_digest_json(&req_json, &workspace_crates)?;
+      let out_json = digest::run_digest_json(&cli.root, &req_json, &workspace_crates)?;
       stdout
         .write_all(out_json.as_bytes())
         .and_then(|()| stdout.write_all(b"\n"))

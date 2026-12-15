@@ -21,7 +21,7 @@ const _: () = {
 /// A lock-free image buffer backed by `AtomicU32` pixels and a `64x64`-tile atomic dirty bitmask
 /// (`<= 1 KiB` up to 8K).
 ///
-/// See `doc-ref: concurrency_01_atomics_and_tiles.md#lock-free-tile-release-acquire-ordering`.
+/// `doc-ref: concurrency_01#lock-free-tile-release-acquire-ordering`
 #[derive(Debug)]
 pub struct SafeImage {
   size: Size<u32>,
@@ -34,7 +34,8 @@ pub struct SafeImage {
 impl SafeImage {
   #[must_use]
   pub fn new(size: Size<u32>) -> Self {
-    assert!(size.width > 0 && size.height > 0, "image dimensions must be non-zero");
+    assert!(size.width > 0, "image dimensions must be non-zero (width == 0)");
+    assert!(size.height > 0, "image dimensions must be non-zero (height == 0)");
     let buffer_size = usize::try_from(size.area()).expect("image area fits in usize");
     let buffer = (0..buffer_size).map(|_| AtomicU32::new(0)).collect::<Vec<_>>().into_boxed_slice();
     let tiles_x = size.width.div_ceil(DIRTY_TILE_SIZE);
@@ -313,12 +314,18 @@ impl SafeImageView {
 
   #[must_use]
   pub fn crop(self, rect: Rect<u32>) -> Self {
+    assert!(rect.size.width > 0, "crop rect must be non-empty and within view bounds (width == 0)");
     assert!(
-      rect.size.width > 0
-        && rect.size.height > 0
-        && rect.origin.x.saturating_add(rect.size.width) <= self.bounds.size.width
-        && rect.origin.y.saturating_add(rect.size.height) <= self.bounds.size.height,
-      "crop rect must be non-empty and within view bounds"
+      rect.size.height > 0,
+      "crop rect must be non-empty and within view bounds (height == 0)"
+    );
+    assert!(
+      rect.origin.x.saturating_add(rect.size.width) <= self.bounds.size.width,
+      "crop rect must be non-empty and within view bounds (x overflow)"
+    );
+    assert!(
+      rect.origin.y.saturating_add(rect.size.height) <= self.bounds.size.height,
+      "crop rect must be non-empty and within view bounds (y overflow)"
     );
     self.into_sub_image(rect)
   }

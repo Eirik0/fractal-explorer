@@ -244,8 +244,8 @@ constants = [
 ]
 output = "fractal-explorer-ui/src/protocol_api.ts"
 sources = [
-  "crates/fractal_state/src/wire.rs",
   "crates/fractal_engine/src/render/config.rs",
+  "crates/fractal_state/src/wire.rs",
 ]
 types = [
   "ClientMessage",

@@ -30,8 +30,9 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 
 - **Stratum `S0` (`tools/repo_lint/`, `tools/py_repo_lint/`, `tools/linters/`, `tools/ci/`):**
   Drop-in portable static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`,
-  `python -m tools.py_repo_lint`, `repo_lint.toml`) and Target-DAG CI compiler (`project.toml` +
-  `.github/ci.toml`, static per-OS lanes, `REPO_LINT_BIN`, and `tools/launcher/` dev HMR).
+  `python -m tools.py_repo_lint`, `repo_lint.toml`: `<= 800`L / `<= 46,080`B `file-budget`,
+  `config-sorted`, `doc-command-parity`, `proof-symbol-parity`) and Target-DAG CI compiler
+  (`project.toml` + `.github/ci.toml`, static per-OS lanes, `REPO_LINT_BIN`, `tools/launcher/`).
 - **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core`
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.
@@ -44,8 +45,10 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
   supersampling loops for line-count cosmetics); (3) _Single State Owner & Explicit Injection_
   (never trap authoritative state in write-only DOM closures or mix math into DOM/HTTP).
 - **Acyclic deep modules:** Maintain `0` cycles across strata, crates, `tsc -b` configs, and TS
-  modules (`0` new Rust `mod` cycles); preserve RFC-1857 `Drop` field order (`Renderer` `workers`
-  before `receiver`, `InstanceLockGuard`); ban grab-bag hubs; and delete obsolete code.
+  modules (`0` new Rust `mod` cycles); keep directories `<= 12` stems (`<stem>_test/` suites exempt)
+  and monitor the non-blocking `> 500`-line `S1` split radar (`just metrics`, `repo_lint digest`);
+  preserve RFC-1857 `Drop` field order (`Renderer` `workers` before `receiver`,
+  `InstanceLockGuard`); ban grab-bag hubs; and delete obsolete code.
 
 ## 3. Domain Layering (`fractal-explorer`)
 
@@ -70,8 +73,10 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   `WebSocketUpgrade` caps, `server/auth.rs`, allowlisted `http:`/`https:`/`blob:` URLs).
 - **Structured errors & fail-fast internals:** Model `S1` errors as zero-dep enums (`Display` +
   `Error`, never `Result<T, String>`), redact secrets (`"<redacted>"`) in `fmt::Debug`, bound every
-  loop/queue/retry, guard `0`-px/`thread_count`/empty-`Palette`/wheel/`f64` ULP edges, and assert
-  contracts via split `assert!` / pure `assert(cond, "msg")` (never silent `undefined`).
+  loop/queue/retry, guard `0`-px/`thread_count`/empty-`Palette`/wheel/`f64` ULP edges, ban `>= 2`
+  positional bools on public APIs (`no-ambiguous-bool-params`) and nested named functions inside
+  bodies (`no-nested-named-fns`), and assert contracts via split single-condition Rust `assert!`
+  (`rust-split-assert`) / pure TS `assert(cond, "msg")` (leaving TS narrowing chains unsplit).
 - **Determinism & two-tier gates:** Use `BTreeMap` or sorted `Vec`; separate `0-ULP` algebraic /
   hardware-FMA parity from `1–2 ULP` host-`libm` transcendental ops; keep `just check` hermetic
   (`< 2.0 s` `cargo-nextest` timeout + `wasm32` Clippy), backed by `just check-deep` (Miri +
@@ -96,10 +101,12 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 - **Git, CI, & upkeep ([`git-workflow`](.agents/skills/git-workflow/SKILL.md),
   [`ci-and-build-tooling`](.agents/skills/ci-and-build-tooling/SKILL.md),
   [`dependency-upkeep`](.agents/skills/dependency-upkeep/SKILL.md)):** Sync `origin/main`
-  (`--ff-only`) and branch before editing (never commit on `main`). Make atomic `just fix` +
-  `just check`-green commits (`<= 72`-char subjects, "why" bodies free of phase IDs or headings).
-  Bump `[workspace.package].version` to `"0.N.0"` only on the first PR of `Phase N`, and **never
-  `git push` or open a PR unless explicitly asked in the current turn**.
+  (`--ff-only`) and branch before editing (never commit on `main`). Iterate with `just run` /
+  `just run-dev` (`*args`, `--no-open`; `check-*`/`fix-*` without aliases) and `just check-fast`
+  (`oxlint` + workspace `clippy`), and make atomic `just fix` + `just check`-green commits (`<= 72`-
+  char subjects, "why" bodies free of phase IDs or headings). Bump `[workspace.package].version` to
+  `"0.N.0"` only on the first PR of `Phase N`, and **never `git push` or open a PR unless explicitly
+  asked in the current turn**.
 - **Adversarial review ([`review-loop`](.agents/skills/review-loop/SKILL.md)):** Run `review-loop`
   after `just check` on risky single-commit changes and end-of-branch holistic `origin/main...`
   (`<= 2` rounds) on multi-commit branches; track plans in [`roadmap.md`](docs/plans/roadmap.md),
@@ -109,19 +116,23 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 ## 6. Six-Rung Comments & Language Counter-Priors
 
 - **Six-Rung comments:** Prefer invariant types -> `assert!` -> cohesive modules -> concise doc
-  headers -> `1–3` line math/ordering notes (`doc-ref:` anchors) -> bulleted `// SAFETY:` proofs.
+  headers -> `1–3` line math/ordering notes (short `<id>#<slug>` `doc-ref:` pills/comments paired
+  with `**Symbols:**` theorem headers) -> bulleted `// SAFETY:` proofs.
 - **Rust ([`03_rust.md`](docs/style/03_rust.md)):** Rust 2024, zero `mod.rs` (`crate::`/`self::`/
-  `super::` imports), Public-First + Stepdown, struct enum variants, `const fn`,
-  `#![forbid(unsafe_code)]` outside `fractals/simd.rs` (`#[expect(unsafe_code)]` + `// SAFETY:`,
-  zero panics across `extern "C"`), `#[must_use]`, and zero production `.unwrap()`/`dbg!`/`todo!`.
+  `super::` imports, `rust-mod-sorted`, `rust-attr-order`), Public-First + `PrimaryNew` (`fn new`
+  first) Stepdown, struct enum variants, `const fn`, `#![forbid(unsafe_code)]` outside
+  `fractals/simd.rs` (`#[expect(unsafe_code)]` + `// SAFETY:`, zero panics across `extern "C"`),
+  `#[must_use]`, and zero production `.unwrap()`/`dbg!`/`todo!`.
 - **TypeScript ([`04_typescript_html_css.md`](docs/style/04_typescript_html_css.md),
   [`custom-linter-rules`](.agents/skills/custom-linter-rules/SKILL.md)):** ES2022 `#private` slots
-  with all `PropertyDefinition`s above `constructor()` in `readonly`-first order (`ecma: 2022`, zero
-  TS `private`/static fields/homogeneous tuple returns), pure deep-`readonly` `*_api.ts` contracts,
+  with 4-band `public`/`#private` `readonly`-first `PropertyDefinition`s above `constructor()`,
+  `ts-constructor-first`, and `constructor()` into `#private` Stepdown (`ecma: 2022`, zero TS
+  `private`/static fields/homogeneous tuple returns), pure deep-`readonly` `*_api.ts` contracts,
   `declaration` + `isolatedDeclarations`, all 12 `no-unsafe-*` rules (boundary narrowing isolated to
   `worker_transport.ts`), `AbortController` teardown, `.ts` imports, `erasableSyntaxOnly`, and
   `undefined` over `null`.
 - **Python ([`05_python_and_tooling.md`](docs/style/05_python_and_tooling.md)):** Standard-library
-  Python 3.15+ (`uv run --locked`) under `.ruff.toml`, `tools/py_repo_lint`, and `basedpyright`
-  (`"All"`, `strict`, `reportAny = "error"`), with `Protocol` Win32 `ctypes`, `*_test.py` suites,
-  `NO_COLOR`, `0`/`1`/`2` exit codes, `_` private helpers, and zero `print()` or grammar regexes.
+  Python 3.15+ (`uv run --locked`) under `.ruff.toml`, `tools/py_repo_lint` (`py-constructor-first`,
+  keyword-only `*` bool flags), and `basedpyright` (`"All"`, `strict`, `reportAny = "error"`), with
+  `Protocol` Win32 `ctypes`, `*_test.py` suites, `NO_COLOR`, `0`/`1`/`2` exit codes, `_` private
+  helpers, and zero `print()` or grammar regexes.

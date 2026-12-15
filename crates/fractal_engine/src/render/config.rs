@@ -9,7 +9,10 @@ use crate::fractals::Fractal;
 pub const MAX_ITERATIONS: u32 = 1_000_000;
 const DEFAULT_MAX_ITERATIONS: u32 = 100_000;
 
-const _: () = assert!(DEFAULT_MAX_ITERATIONS >= 1 && DEFAULT_MAX_ITERATIONS <= MAX_ITERATIONS);
+const _: () = {
+  assert!(DEFAULT_MAX_ITERATIONS >= 1);
+  assert!(DEFAULT_MAX_ITERATIONS <= MAX_ITERATIONS);
+};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RenderStrategy {

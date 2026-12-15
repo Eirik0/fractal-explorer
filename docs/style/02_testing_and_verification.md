@@ -4,10 +4,12 @@ This guide defines how unit, property, integration, release-oracle, and mutation
 isolated, and executed across Rust, TypeScript, and Python.
 
 > [!NOTE]
-> Co-located `*_test.{ts,rs,py}` siblings, `tests/it/main.rs` consolidation, `wasm32` /
-> `check-symbols`, and zero-baseline `repo_lint` enforcement are live; `proptest` / `fast-check`
-> property suites and `just check-mutants` land in the remaining `SG-3b` PR (see
-> [`style_roadmap.md`](../plans/style_roadmap.md)).
+> Co-located `*_test.{ts,rs,py}` siblings and `<stem>_test/` suites, `tests/it/main.rs`
+> consolidation, `wasm32` / `check-symbols`, deterministic 3-language & config ordering,
+> `<= 800`L/`46,080`B `file-budget`, `doc-command-parity`, bidirectional `proof-symbol-parity`, and
+> zero-baseline `repo_lint` enforcement are live; `proptest` / `fast-check` / `Hypothesis` property
+> & stateful-trace suites, `just check-mutants`, and `docs/style/**` `doc-command-parity` expansion
+> land in `SG-3b-2` (see [`style_roadmap.md`](../plans/style_roadmap.md)).
 
 ## 1. Code–Specimen Separation & Co-Located `*_test` Gate
 
@@ -26,12 +28,14 @@ isolated, and executed across Rust, TypeScript, and Python.
     `overlay_renderer.ts`).
   - Every production `.rs`, `.ts`, or `.py` file declaring at least one executable function, method,
     or kernel-generating macro (excluding trait signatures, pure re-export facades, and `0`-function
-    type/constant contracts) must have a co-located `<stem>_test.*` sibling, an owning parent-module
-    test suite (such as `simd_test.rs` covering `simd/{avx2_fma,neon}.rs`), or a declarative
-    `shell_entrypoints` listing in `repo_lint.toml` / `project.toml`.
-  - Every `<stem>_test.*` must match an existing `<stem>.*`, exempting declarative `S2` smoke suites
-    (`standalone_tests = true` on `[[targets]]` in `project.toml`). Never scatter `@covered-by` path
-    pragmas in production source comments.
+    type/constant contracts) must have a co-located `<stem>_test.*` sibling, a `<stem>_test/`
+    multi-file test directory (when a test suite grows toward the `800`-line `file-budget`), an
+    owning parent-module test suite (such as `simd_test.rs` covering `simd/{avx2_fma,neon}.rs`), or
+    a declarative `shell_entrypoints` listing in `repo_lint.toml` / `project.toml`.
+  - Every `<stem>_test.*` sibling or `<stem>_test/` directory must match an existing `<stem>.*`
+    without counting `<stem>_test/` against the parent directory's `12`-stem ceiling, exempting
+    declarative `S2` smoke suites (`standalone_tests = true` on `[[targets]]` in `project.toml`).
+    Never scatter `@covered-by` path pragmas in production source comments.
 
 ## 2. Per-Language Test Conventions
 
@@ -59,8 +63,8 @@ isolated, and executed across Rust, TypeScript, and Python.
 - **TypeScript (`fractal-explorer-ui/`, `tools/linters/`):**
   - Execute co-located `<stem>_test.ts` siblings natively on Node 26 (`node --test`) using
     `void describe(...)` and `void it(...)`, paired with bounded `fast-check` property suites.
-  - Exclude `*_test.ts` and `*test_support.ts` from production `tsconfig` compilation, Vite bundles,
-    and `RustEmbed` assets.
+  - Exclude `*_test.ts`, `*_test/**`, and `*test_support.ts` from production `tsconfig` compilation,
+    Vite bundles, and `RustEmbed` assets.
 - **Python (`tools/`, `.agents/skills/*/scripts/`):**
   - Execute co-located `<stem>_test.py` siblings via `uv run --locked pytest`
     (`--import-mode=importlib`), using `def test_*` functions, `_`-prefixed helpers, `Protocol`
@@ -92,10 +96,12 @@ isolated, and executed across Rust, TypeScript, and Python.
 
 ## 4. Four-Command Verification Cadence & Static Isolation
 
-1. **Inner Loop (`just check-fast`):** Runs `just check-s0` (`tools/repo_lint` self-checks and
-   `repo_lint check`), Python `ast` outline checks (`python -m tools.py_repo_lint`), fast type
-   checks, and unit tests (`cargo nextest run`, `node --test`, `pytest`), skipping doc tests, Vite
-   bundling, and `embed-assets`.
+1. **Inner Loop (`just check-fast`):** Runs fast `S0` checks (`tools/repo_lint` clippy, unit tests,
+   and `repo_lint check`, deferring `S0` `cargo doc` to `just check-s0` / `just check`), Python
+   `ast` outline checks (`python -m tools.py_repo_lint`), format and type checks, `npx oxlint .`,
+   native workspace `cargo clippy` (`--all-targets --features fractal_engine/deep-tests`), and unit
+   tests (`cargo nextest run`, `node --test`, `pytest`), skipping doc tests, Vite bundling, and
+   `embed-assets`.
 2. **Tier 1 (`just check`, `< 2.0 s` per-test timeout):** Runs full formatters, linters, dual
    `cargo-deny`, contract freshness, pure-crate `wasm32-unknown-unknown` library checks (omitting
    `--all-targets` because test harnesses spawn OS threads), unit + `--doc` tests, and production UI
@@ -111,6 +117,9 @@ isolated, and executed across Rust, TypeScript, and Python.
    artifacts to prove `0` software `libm::fma`/`fmaf` linkage, and `--release --features deep-tests`
    numerical, metamorphic, stateful-trace, and parser-totality oracles. Run locally before
    committing changes to `crates/`.
-4. **Diff-Scoped Mutation Gate (`just check-mutants`):** Runs `cargo mutants` over the branch diff
-   against `origin/main` (`fetch_depth = 0`, `.cargo/mutants.toml` setting `gitignore = true` and
-   excluding only mathematically equivalent fast-path or work-stealing heuristics).
+4. **Tier 3 — Diff-Scoped Mutation Audit (`just check-mutants`):** Runs `cargo mutants` over the
+   branch diff against `origin/main` (`.cargo/mutants.toml` setting `gitignore = true` and excluding
+   only mathematically equivalent fast-path or work-stealing heuristics). Triggered locally before
+   final handoff on branches modifying non-trivial numerical, concurrency, kernel, or
+   wire-validation logic under `crates/` and exposed on demand via `workflow_dispatch` CI
+   (`fetch_depth = 0`, non-blocking on routine PRs).

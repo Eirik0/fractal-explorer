@@ -7,7 +7,7 @@ and escape-time kernel proofs).
 
 ## Lock-Free Tile Release-Acquire Ordering
 
-**Symbols:** `SafeImage`, `SafeImageView`, `DirtyTileBatch` in
+**Symbols:** `DirtyTileBatch`, `SafeImage`, `SafeImageView` in
 `crates/fractal_core/src/safe_image.rs`.
 
 **Claim:** When worker threads write pixels through disjoint `SafeImageView` regions using
@@ -44,8 +44,9 @@ up-to-date RGBA pixels across every drained tile without locks or data races.
 
 ## Cooperative Time-Slice Monotonic Progress
 
-**Symbols:** `TaskControl` (`crates/fractal_core/src/task_control.rs`), `YieldBudget` and
-`SampleCounter` (`crates/fractal_engine/src/render/task/context.rs`).
+**Symbols:** `TaskControl::request_yield` in `crates/fractal_core/src/task_control.rs`;
+`SampleCounter::record`, `TaskContext::check_or_trigger_interrupt`, `YieldBudget` in
+`crates/fractal_engine/src/render/task/context.rs`.
 
 **Claim:** Single-threaded cooperative time-slicing via `YieldBudget` makes strictly positive work
 progress ($\ge 1$ sample or cell completed) on every slice—eliminating `0`-progress livelock even

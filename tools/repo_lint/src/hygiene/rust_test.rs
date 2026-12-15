@@ -78,3 +78,75 @@ async fn bare_prod_test_with_sleep() {
   assert_eq!(diags.iter().filter(|d| d.rule == "rust-no-inline-tests").count(), 1, "{diags:?}");
   assert_eq!(diags.iter().filter(|d| d.rule == "rust-hermetic-test").count(), 1, "{diags:?}");
 }
+
+#[test]
+fn enforces_rust_bool_params_split_assert_and_flat_named_fns() {
+  let valid = r#"
+const _: () = {
+  const fn assert_send_sync<T: Send + Sync>() {}
+  fn witness() {
+    assert_send_sync::<u32>();
+  }
+};
+
+pub struct Config {
+  pub fast: bool,
+  pub strict: bool,
+}
+
+pub fn run(cfg: Config, verbose: bool) {
+  assert!(cfg.fast || cfg.strict, "at least one mode");
+  assert!(verbose);
+  let _closure = |x: u32| x + 1;
+  private_helper(cfg.fast, cfg.strict);
+}
+
+fn private_helper(a: bool, b: bool) {
+  let _ = (a, b);
+}
+"#;
+  let cfg = RepoLintConfig::default();
+  let roots = BTreeSet::from(["crates/lib_a".to_owned()]);
+  let ctx = RustHygieneContext { cfg: &cfg, crate_roots: &roots };
+  let mut mounts = CrateMountMap::new();
+  let mut valid_diags = Vec::new();
+  check_rust_hygiene("crates/lib_a/src/lib.rs", valid, &ctx, &mut mounts, &mut valid_diags);
+  assert!(valid_diags.is_empty(), "{valid_diags:?}");
+
+  let invalid = r#"
+pub trait Gate {
+  fn toggle(&mut self, render: bool, split: bool);
+}
+
+pub struct Runner;
+
+impl Runner {
+  pub(crate) fn configure(&self, fast: bool, strict: bool) {
+    fn nested_helper() {}
+    nested_helper();
+    assert!(fast && strict, "both must hold");
+  }
+}
+
+pub fn top_level(a: bool, b: bool) {
+  assert!((a && b));
+}
+"#;
+  let mut bad_diags = Vec::new();
+  check_rust_hygiene("crates/lib_a/src/bad.rs", invalid, &ctx, &mut mounts, &mut bad_diags);
+  assert_eq!(
+    bad_diags.iter().filter(|d| d.rule == "no-ambiguous-bool-params").count(),
+    3,
+    "{bad_diags:?}"
+  );
+  assert_eq!(
+    bad_diags.iter().filter(|d| d.rule == "no-nested-named-fns").count(),
+    1,
+    "{bad_diags:?}"
+  );
+  assert_eq!(
+    bad_diags.iter().filter(|d| d.rule == "rust-split-assert").count(),
+    2,
+    "{bad_diags:?}"
+  );
+}

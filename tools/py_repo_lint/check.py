@@ -15,6 +15,7 @@ from tools.py_repo_lint.hygiene import check_comments_and_suppressions
 from tools.py_repo_lint.outline import (
   check_class_outline,
   check_module_outline,
+  check_signature_and_body_guards,
   has_executable_python_ast,
 )
 
@@ -243,6 +244,7 @@ def analyze_python_file(
     diagnostics.extend(_check_s0_stratum_imports(norm_path, tree, forbidden_s2_roots))
   if not _is_test_like_path(norm_path):
     diagnostics.extend(_to_diagnostics(norm_path, check_module_outline(tree)))
+    diagnostics.extend(_to_diagnostics(norm_path, check_signature_and_body_guards(tree)))
     for node in tree.body:
       if isinstance(node, ast.ClassDef):
         diagnostics.extend(_to_diagnostics(norm_path, check_class_outline(node)))
@@ -359,13 +361,22 @@ def _should_require_colocated_test(
 
 def _has_covering_py_test(rel_path: str, py_file_set: frozenset[str]) -> bool:
   stem_path = rel_path.removesuffix(".py")
-  if f"{stem_path}_test.py" in py_file_set:
+  if _has_py_test_file_or_dir(stem_path, py_file_set):
     return True
   if "/" in stem_path:
     parent_dir = stem_path.rsplit("/", 1)[0]
-    if f"{parent_dir}_test.py" in py_file_set:
+    if _has_py_test_file_or_dir(parent_dir, py_file_set):
       return True
   return False
+
+
+def _has_py_test_file_or_dir(stem_path: str, py_file_set: frozenset[str]) -> bool:
+  if f"{stem_path}_test.py" in py_file_set:
+    return True
+  dir_prefix = f"{stem_path}_test/"
+  return any(
+    candidate.startswith(dir_prefix) and candidate.endswith("_test.py") for candidate in py_file_set
+  )
 
 
 def _check_s0_stratum_imports(
@@ -415,8 +426,10 @@ def _to_diagnostics(
 
 def _is_test_like_path(norm_path: str) -> bool:
   wrapped = f"/{norm_path}"
+  parent_parts = PurePosixPath(norm_path).parent.parts
   return (
     norm_path.endswith("_test.py")
+    or any(seg.endswith("_test") and len(seg) > len("_test") for seg in parent_parts)
     or wrapped.endswith("/conftest.py")
     or "/tests/" in wrapped
     or "test_support." in norm_path

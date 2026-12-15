@@ -22,8 +22,8 @@ impl Rgb {
     Self { r, g, b }
   }
 
-  #[inline]
   #[must_use]
+  #[inline]
   pub const fn to_u32(self) -> u32 {
     u32::from_le_bytes([self.r, self.g, self.b, 255])
   }
@@ -93,8 +93,8 @@ impl Palette {
     &self.steps
   }
 
-  #[inline]
   #[must_use]
+  #[inline]
   pub fn color(&self, i: u32, max_iterations: u32) -> Rgb {
     if i == max_iterations {
       Self::INTERIOR_COLOR

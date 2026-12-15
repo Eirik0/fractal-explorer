@@ -67,17 +67,6 @@ class DigestSnapshot:
   architectural_notes: tuple[str, ...] = ()
   file_fingerprints: dict[str, str] = dataclasses.field(default_factory=dict[str, str])
 
-  def to_dict(self) -> dict[str, object]:
-    """Serialize snapshot into plain JSON-compatible primitives."""
-    return {
-      "base_rev": self.base_rev,
-      "pub_signatures": list(self.pub_signatures),
-      "suppressions": dict(self.suppressions),
-      "cross_module_imports": list(self.cross_module_imports),
-      "architectural_notes": list(self.architectural_notes),
-      "file_fingerprints": dict(self.file_fingerprints),
-    }
-
   @classmethod
   def from_mapping(cls, raw: Mapping[str, object]) -> Self:
     """Rehydrate a snapshot from Pass 1's JSON output or workflow Args."""
@@ -106,6 +95,17 @@ class DigestSnapshot:
       file_fingerprints=fps,
     )
 
+  def to_dict(self) -> dict[str, object]:
+    """Serialize snapshot into plain JSON-compatible primitives."""
+    return {
+      "base_rev": self.base_rev,
+      "pub_signatures": list(self.pub_signatures),
+      "suppressions": dict(self.suppressions),
+      "cross_module_imports": list(self.cross_module_imports),
+      "architectural_notes": list(self.architectural_notes),
+      "file_fingerprints": dict(self.file_fingerprints),
+    }
+
 
 @dataclasses.dataclass(frozen=True)
 class StructuralDigest:
@@ -126,6 +126,7 @@ class StructuralDigest:
   markdown: str
   pass2_changed_files: tuple[str, ...] = ()
   pass2_macro_trigger: bool = False
+  s1_large_prod_modules: tuple[str, ...] = ()
 
 
 def build_structural_digest(
@@ -150,6 +151,7 @@ def build_structural_digest(
     workflows=collect_workflow_triggers(changed_norm, repo_root),
     governance=s0_scan.governance,
     roadmap=s0_scan.roadmap,
+    s1_large_prod=s0_scan.s1_large_prod_modules,
   )
 
   omitted_set = {_normalize(p) for p in bundle.omitted_files}
@@ -199,6 +201,7 @@ def build_structural_digest(
     markdown=markdown,
     pass2_changed_files=pass2_changed,
     pass2_macro_trigger=pass2_macro,
+    s1_large_prod_modules=s0_scan.s1_large_prod_modules,
   )
 
 
@@ -222,6 +225,7 @@ class _DigestParts:
   workflows: tuple[str, ...]
   governance: dict[str, int]
   roadmap: str
+  s1_large_prod: tuple[str, ...] = ()
 
 
 def _analyze_pass2_delta(
@@ -438,15 +442,9 @@ def _collect_commit_seams(bundle: DiffBundle, repo_root: Path) -> tuple[CommitSe
   added = 0
   deleted = 0
 
-  def _flush() -> None:
-    if not cur_label:
-      return
-    mixed = renamed >= MIN_BULK_RENAMES and (added + deleted) > MAX_PURE_MOVE_EDITED_LINES
-    rows.append(CommitSeamRow(cur_label, renamed, modified, added, deleted, mixed))
-
   for line in raw.splitlines():
     if line.startswith("COMMIT:"):
-      _flush()
+      _append_commit_seam_row(rows, cur_label, (renamed, modified, added, deleted))
       cur_label = line.removeprefix("COMMIT:").strip()
       renamed = modified = added = deleted = 0
       continue
@@ -458,8 +456,20 @@ def _collect_commit_seams(bundle: DiffBundle, repo_root: Path) -> tuple[CommitSe
         renamed += 1
       else:
         modified += 1
-  _flush()
+  _append_commit_seam_row(rows, cur_label, (renamed, modified, added, deleted))
   return tuple(rows)
+
+
+def _append_commit_seam_row(
+  rows: list[CommitSeamRow],
+  label: str,
+  counts: tuple[int, int, int, int],
+) -> None:
+  if not label:
+    return
+  renamed, modified, added, deleted = counts
+  mixed = renamed >= MIN_BULK_RENAMES and (added + deleted) > MAX_PURE_MOVE_EDITED_LINES
+  rows.append(CommitSeamRow(label, renamed, modified, added, deleted, mixed))
 
 
 def _extract_snapshot_strings(raw_val: object, *, strip_empty: bool = False) -> tuple[str, ...]:
@@ -495,6 +505,7 @@ def _build_review_map(
       "peer_constants": _cap_plain_list(parts.constants),
       "workflow_triggers": list(parts.workflows),
       "governance_delta": dict(parts.governance),
+      "s1_large_prod_modules": list(parts.s1_large_prod),
     },
     "architectural_notes": list(architectural_notes),
   }
@@ -542,6 +553,11 @@ def _render_digest_markdown(parts: _DigestParts) -> str:
   if parts.governance:
     gov_lines = [f"- `{k}`: `{v:+d}`" for k, v in parts.governance.items()]
     sections.append("### Non-Blocking Governance & Attribute Delta\n" + "\n".join(gov_lines))
+  if parts.s1_large_prod:
+    sections.append(
+      f"### S1 Production Modules > 500 Lines ({len(parts.s1_large_prod)})\n"
+      + "\n".join(_format_capped_bullets(parts.s1_large_prod))
+    )
   if parts.roadmap:
     sections.append(f"### Active & Next Roadmap Trajectory Horizon\n{parts.roadmap}")
   return "\n\n".join(sections)

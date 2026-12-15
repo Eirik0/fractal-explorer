@@ -46,27 +46,26 @@ class Server:
   ready_marker: str
 
 
-def _default_open_browser(url: str) -> bool:
-  return webbrowser.open(url, new=2)
-
-
 class Launcher:
   """Supervises server child processes and opens the target URL once ready."""
 
   url: str
   servers: list[Server]
-  open_browser: Callable[[str], bool]
+  open_browser: Callable[[str], bool] | None
 
   def __init__(
     self,
     url: str,
     servers: list[Server],
-    open_browser: Callable[[str], bool] = _default_open_browser,
+    open_browser: bool | Callable[[str], bool] = True,
   ) -> None:
     """Initialize the launcher."""
     self.url = url
     self.servers = servers
-    self.open_browser = open_browser
+    if isinstance(open_browser, bool):
+      self.open_browser = _default_open_browser if open_browser else None
+    else:
+      self.open_browser = open_browser
 
   def start_servers_and_launch_browser(self) -> int:
     """Check ports, launch servers, wait for readiness, open the browser, and supervise."""
@@ -86,9 +85,10 @@ class Launcher:
       if startup_error is not None:
         return_code = startup_error
       else:
-        logger.info("Opening browser at %s", self.url)
-        if not self.open_browser(self.url):
-          logger.warning("Failed to open browser.")
+        if self.open_browser is not None:
+          logger.info("Opening browser at %s", self.url)
+          if not self.open_browser(self.url):
+            logger.warning("Failed to open browser.")
         return_code = _wait_for_first_exit(running_servers)
     except KeyboardInterrupt:
       logger.info("Stopping servers...")
@@ -107,6 +107,10 @@ def parse_host_port(url: str) -> tuple[str, int]:
     return host, parsed.port
   port = HTTPS_DEFAULT_PORT if parsed.scheme == "https" else HTTP_DEFAULT_PORT
   return host, port
+
+
+def _default_open_browser(url: str) -> bool:
+  return webbrowser.open(url, new=2)
 
 
 @dataclasses.dataclass(frozen=True)

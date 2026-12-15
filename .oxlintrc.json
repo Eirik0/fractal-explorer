@@ -228,14 +228,18 @@
       }
     },
     {
-      "files": ["**/*_test.ts", "**/*test_support.ts"],
+      "files": ["**/*_test.ts", "**/*test_support.ts", "**/*_test/**/*.ts"],
       "rules": {
         "eslint/max-lines-per-function": "off",
         "typescript/no-unsafe-type-assertion": "off"
       }
     },
     {
-      "files": ["fractal-explorer-ui/**/*_test.ts"],
+      "files": [
+        "fractal-explorer-ui/**/*_test.ts",
+        "fractal-explorer-ui/**/*test_support.ts",
+        "fractal-explorer-ui/**/*_test/**/*.ts"
+      ],
       "jsPlugins": ["./tools/linters/oxlint/plugin.ts"],
       "env": {
         "node": true

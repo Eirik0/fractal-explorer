@@ -93,16 +93,34 @@ unidirectional UI state, and two-tier verification.
     `src/worker/worker_api.ts` + `worker_transport.ts`, ES2022 `#private` (`PropertyDefinition`s
     above `constructor()`, `project/class-encapsulation`), all 12 type-aware
     `typescript/no-unsafe-*` rules, and `WebWorker` `lib` isolation.
-  - **Rust `*_test.rs` siblings, zero-`libm::fma` symbol gate, & baseline deletion (`SG-3b`):**
-    Universal `snake_case` + `*_test.{rs,ts,py}` siblings preserving `fractal_server` `[[bin]]`
-    encapsulation, `.clippy.toml` `HashMap` ban, `[profile.release] panic = "abort"` +
-    `[profile.release-symbols]` native PE/ELF/Mach-O & `wasm32` `repo_lint check-symbols`, acyclic
-    `fractals/{model,simd/lanes}`, `must_use_candidate` + `let_underscore_*` hardening,
-    `proptest >= 1.9` / `fast-check` / `Hypothesis` stateful trace & parser-totality suites,
-    diff-scoped `just check-mutants`, and deleting `repo_lint_baseline.json` + standalone
+  - **Rust `*_test.rs` siblings, zero-`libm::fma` symbol gate, deterministic 3-language ordering,
+    proof parity, & baseline deletion (`SG-3b`):** Universal `snake_case` + `*_test.{rs,ts,py}`
+    siblings and `<stem>_test/` suites preserving `fractal_server` `[[bin]]` encapsulation,
+    `.clippy.toml` `HashMap` ban, `[profile.release] panic = "abort"` + `[profile.release-symbols]`
+    native PE/ELF/Mach-O & `wasm32` `repo_lint check-symbols`, acyclic
+    `fractals/{model,simd/lanes}`, `must_use_candidate` + `let_underscore_*` hardening, `just run` /
+    `just run-dev` `*args` aliases (`--no-open`), deterministic Rust/TS/Python/config ordering
+    (`rust-mod-sorted`, `rust-attr-order`, `PrimaryNew`, 4-band TS fields, `*-constructor-first`,
+    `config-sorted`), `no-ambiguous-bool-params` + `rust-split-assert` + `no-nested-named-fns`,
+    `<= 800`L/`46,080`B `file-budget` + `> 500`-line `S1` split radar, `doc-command-parity`, short
+    `<id>#<slug>` `doc-ref:` citations + bidirectional `proof-symbol-parity`, `proptest >= 1.9` /
+    `fast-check` / `Hypothesis` stateful trace & parser-totality suites, local + `workflow_dispatch`
+    diff-scoped `just check-mutants` (with agent trigger rules in `AGENTS.md` / skills), renaming
+    optional brownfield waiver support to TOML (`repo_lint_waivers.toml`), and retiring standalone
     `docs/plans/style_roadmap.md` ahead of composite UI package splitting (deferring the 5
     `mount*Settings` container-parameter refactors, closure-state replacement, and
     `core-{protocol,dom,worker}` package moves to the next Phase 2b milestone).
+- [ ] **Zero-dependency `repo_lint lsp`, deterministic `--fix` / CodeActions, & VS Code `.vsix`
+      extension:**
+  - Add a `Content-Length` JSON-RPC 2.0 `stdio` `lsp` subcommand to `tools/repo_lint` surfacing live
+    open/save `textDocument/publishDiagnostics` across Rust, TypeScript, Markdown, TOML/JSON, and
+    optional `tools.py_repo_lint` Python checks alongside `oxc.oxc-vscode` (`project/*`).
+  - Extend `Diagnostic` with optional byte-span text edits to provide deterministic `repo_lint fix`
+    (wired into `just fix`) and LSP `textDocument/codeAction` Quick Fixes for the 5 mechanical
+    sorting/spacing rules (`#[derive]`, `rust-attr-order`, `rust-mod-sorted`, `rust-item-spacing`,
+    and `config-sorted`) while keeping semantic rules diagnostic-only.
+  - Ship a zero-npm-dependency VS Code client packaged locally into `.vsix` via Python `zipfile`
+    before `Phase 3` begins.
 - [ ] **Composite `tsc -b` multilayer UI & unidirectional `AppStateSnapshot` reconciliation:**
   - Route `"composite": true` and `"emitDeclarationOnly": true` `.d.ts` and `.tsbuildinfo` outputs
     cleanly to `target/` (resolving `TS6310` and `TS5096` under `allowImportingTsExtensions`),
@@ -148,8 +166,10 @@ bitmasks and client frame-ack back-pressure.
     `Uint32Array(memory.buffer)` views after `memory.grow`, negotiate `WebAssembly.Memory`
     (`2 GiB -> 1 GiB -> 512 MiB -> 256 MiB`) paired with a **dynamic Wasm memory governor** (capping
     default backing-store pixels/DPR and dropping old buffers _before_ allocating replacements on
-    `Resize` so `256 MiB` iOS Safari never OOM-aborts), and publish serialized GitHub Pages releases
-    (handling initial zero-tag deployments).
+    `Resize` so `256 MiB` iOS Safari never OOM-aborts), wire `build-page-release` /
+    `build-page-dev`, `run-page-release *args` (`alias page := run-page-release`), and
+    `run-page-dev *args` (`alias page-dev := run-page-dev`) in `justfile`, and publish serialized
+    GitHub Pages releases (handling initial zero-tag deployments).
 - [ ] **Shared binary frame golden vector + `64x64` dirty-tile bitmask & frame-ack streaming
       (`fractal_server` <-> `src/server/`):**
   - Commit a shared deterministic binary frame fixture verified by `server/frame_encoder.rs` and

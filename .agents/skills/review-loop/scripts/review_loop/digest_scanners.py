@@ -60,7 +60,7 @@ ORIGIN_MARKERS = (" (renamed from ", " (copied from ")
 
 @dataclasses.dataclass(frozen=True)
 class S0DigestScan:
-  """Combined S0 AST signatures, imports, governance deltas, constants, and roadmap horizon."""
+  """Combined S0 AST signatures, imports, governance deltas, constants, S1 radar, and roadmaps."""
 
   pub_signatures: tuple[str, ...]
   added_signatures: tuple[str, ...]
@@ -68,6 +68,7 @@ class S0DigestScan:
   governance: dict[str, int]
   constants: tuple[str, ...]
   roadmap: str
+  s1_large_prod_modules: tuple[str, ...] = ()
 
 
 def extract_s0_digest_bundle(
@@ -103,6 +104,9 @@ def extract_s0_digest_bundle(
   non_zero_gov = {k: v for k, v in sorted(gov_counts.items()) if v != 0}
   constants = _merge_and_rank_constants(bundle, py_constants, s0_resp, proj_cfg.constant_buckets)
   roadmap = str(s0_resp.get("roadmap_horizon", ""))
+  s1_large = tuple(
+    str(item) for item in cast("Sequence[object]", s0_resp.get("s1_large_prod_modules", ()))
+  )
   return S0DigestScan(
     pub_signatures=sorted_sigs,
     added_signatures=sorted_added,
@@ -110,6 +114,7 @@ def extract_s0_digest_bundle(
     governance=non_zero_gov,
     constants=constants,
     roadmap=roadmap,
+    s1_large_prod_modules=s1_large,
   )
 
 
@@ -277,6 +282,8 @@ def _collect_constants_and_s0_request(
     "roadmap_files": _build_roadmap_inputs(repo_root, proj_cfg.roadmaps),
     "workspace_crates": list(proj_cfg.workspace_crates),
   }
+  if not bundle.targets_worktree and bundle.target_rev:
+    request_payload["target_rev"] = bundle.target_rev
   return py_constants, request_payload
 
 
@@ -297,7 +304,7 @@ def _build_repo_lint_file_pairs(
 
 def _is_s0_digest_pair_target(path: str) -> bool:
   return (
-    path.endswith((".rs", ".ts", "mutants.toml"))
+    path.endswith((".rs", ".ts", ".py", ".css", ".html", ".wgsl", "mutants.toml"))
     or path in {".oxlintrc.json", ".cspell.json"}
     or path.startswith("tools/dictionaries/")
   )
@@ -406,7 +413,7 @@ def _query_repo_lint_digest(
   request_payload: Mapping[str, object],
   repo_root: Path,
 ) -> Mapping[str, object]:
-  has_work = any(
+  has_work = (repo_root / "project.toml").is_file() or any(
     bool(request_payload.get(key)) for key in ("file_pairs", "constant_files", "roadmap_files")
   )
   if not has_work:

@@ -1,6 +1,6 @@
 //! Shared comment scanner, banner/`TODO` comment verifier, and test-path classifier.
 
-use crate::config::Diagnostic;
+use crate::config::{Diagnostic, has_test_suite_dir_segment};
 
 const MIN_BANNER_REPEAT: usize = 5;
 const BANNER_CHARS: &[char] = &['=', '-', '*', '~', '_'];
@@ -30,6 +30,8 @@ pub(crate) fn scan_rust_comments(source: &str) -> Vec<(usize, String)> {
     } else if let Some(end_raw) = try_consume_raw_string(bytes, idx) {
       line += source[idx..end_raw].matches('\n').count();
       idx = end_raw;
+    } else if let Some(end_char) = try_consume_char_or_byte_char_literal(source, bytes, idx) {
+      idx = end_char;
     } else if bytes[idx] == b'"' {
       let end_str = consume_double_quoted_string(bytes, idx + 1);
       line += source[idx..end_str].matches('\n').count();
@@ -44,9 +46,11 @@ pub(crate) fn scan_rust_comments(source: &str) -> Vec<(usize, String)> {
 #[must_use]
 pub(crate) fn is_test_like_path(rel: &str) -> bool {
   let wrapped = format!("/{rel}");
+  let parent_dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
   rel.contains(".test.")
     || wrapped.contains("/tests/")
     || wrapped.ends_with("/conftest.py")
+    || has_test_suite_dir_segment(parent_dir)
     || rel.ends_with("_test.rs")
     || rel.ends_with("_test.ts")
     || rel.ends_with("_test.py")
@@ -116,8 +120,11 @@ fn consume_rust_block_comment(bytes: &[u8], start: usize, start_line: usize) -> 
 }
 
 fn try_consume_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
+  if start > 0 && is_rust_ident_continue(bytes[start - 1]) {
+    return None;
+  }
   let mut idx = start;
-  if bytes.get(idx) == Some(&b'b') {
+  if matches!(bytes.get(idx), Some(b'b' | b'c')) {
     idx += 1;
   }
   if bytes.get(idx) != Some(&b'r') {
@@ -143,6 +150,49 @@ fn try_consume_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
     idx += 1;
   }
   Some(bytes.len())
+}
+
+fn try_consume_char_or_byte_char_literal(
+  source: &str,
+  bytes: &[u8],
+  start: usize,
+) -> Option<usize> {
+  let (is_byte, quote_idx) = if bytes.get(start) == Some(&b'b')
+    && bytes.get(start + 1) == Some(&b'\'')
+    && (start == 0 || !is_rust_ident_continue(bytes[start - 1]))
+  {
+    (true, start + 1)
+  } else if bytes.get(start) == Some(&b'\'') {
+    (false, start)
+  } else {
+    return None;
+  };
+  let body_start = quote_idx + 1;
+  let first = *bytes.get(body_start)?;
+  if first == b'\n' || first == b'\'' {
+    return None;
+  }
+  if first == b'\\' {
+    let mut idx = (body_start + 2).min(bytes.len());
+    while idx < bytes.len() && idx <= body_start + 12 && bytes[idx] != b'\n' {
+      if bytes[idx] == b'\'' {
+        return Some(idx + 1);
+      }
+      idx += 1;
+    }
+    return None;
+  }
+  if is_byte {
+    return (first.is_ascii() && bytes.get(body_start + 1) == Some(&b'\''))
+      .then_some(body_start + 2);
+  }
+  let ch = source.get(body_start..)?.chars().next()?;
+  let close_idx = body_start + ch.len_utf8();
+  (bytes.get(close_idx) == Some(&b'\'')).then_some(close_idx + 1)
+}
+
+const fn is_rust_ident_continue(byte: u8) -> bool {
+  byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 fn consume_double_quoted_string(bytes: &[u8], mut idx: usize) -> usize {

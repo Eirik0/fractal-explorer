@@ -1,28 +1,20 @@
-"""Tests for Stage-1 Macro Critic triggers and Stage-2 Chief-Architect Arbiter arbitration."""
+"""Tests for Stage-2 Chief-Architect Arbiter candidate projection, vetoes, and modal bounds."""
 
-import dataclasses
-from pathlib import Path
 from typing import cast
 
-import pytest
-
 import ask_guard
-from review_loop.arbiter import (
+from review_loop.arbiter.arbitrate import (
   Stage1Candidates,
   apply_arbitration,
   build_arbiter_prompt,
-  build_macro_prompt,
   index_stage1_candidates,
-  resolve_review_scope,
-  should_run_arbiter,
-  should_run_macro_critic,
 )
+from review_loop.arbiter.macro import build_macro_prompt
 from review_loop.digest import DigestSnapshot, FileDelta, StructuralDigest
-from review_loop.git_diff import DiffBundle
 from single_axis import MAX_OPTION_CHARS, MAX_OPTION_LABEL_CHARS
 
 
-def _sample_digest(*, source_count: int = 1, pub_sigs: tuple[str, ...] = ()) -> StructuralDigest:
+def _sample_digest(*, source_count: int = 1) -> StructuralDigest:
   deltas = tuple(
     FileDelta(
       path=f"crates/app_core/src/f{i}.rs",
@@ -39,7 +31,7 @@ def _sample_digest(*, source_count: int = 1, pub_sigs: tuple[str, ...] = ()) -> 
     file_deltas=deltas,
     omitted_summaries={},
     commit_seams=(),
-    pub_signature_deltas=pub_sigs,
+    pub_signature_deltas=(),
     import_edges=(),
     peer_constants=(),
     workflow_triggers=(),
@@ -62,155 +54,6 @@ def _sample_options(*labels: str) -> list[dict[str, str]]:
     }
     for label in labels
   ]
-
-
-def test_scope_resolution_and_macro_trigger_predicates(tmp_path: Path) -> None:
-  assert (
-    resolve_review_scope(
-      "", base_ref="HEAD", model="inherit", prior_fixes="", has_branch_commits=False
-    )
-    == "holistic"
-  )
-  assert (
-    resolve_review_scope(
-      "", base_ref="HEAD", model="flash", prior_fixes="", has_branch_commits=False
-    )
-    == "step"
-  )
-  assert (
-    resolve_review_scope(
-      "", base_ref="HEAD", model="inherit", prior_fixes="", has_branch_commits=True
-    )
-    == "step"
-  )
-  assert (
-    resolve_review_scope(
-      "", base_ref="origin/main...", model="inherit", prior_fixes="", has_branch_commits=True
-    )
-    == "holistic"
-  )
-  with pytest.raises(ValueError):
-    resolve_review_scope(
-      "invalid", base_ref="HEAD", model="inherit", prior_fixes="", has_branch_commits=False
-    )
-
-  small_bundle = DiffBundle(
-    changed_files=["crates/app_core/src/f0.rs"],
-    file_labels=["f0.rs"],
-    inline_diff="x",
-    omitted_files=[],
-  )
-  assert not should_run_macro_critic(
-    small_bundle,
-    _sample_digest(source_count=1),
-    scope="holistic",
-    prior_fixes="",
-    repo_root=tmp_path,
-  )
-  assert should_run_macro_critic(
-    small_bundle,
-    _sample_digest(
-      source_count=1, pub_sigs=("+ crates/app_core/src/f0.rs :: pub fn image_size(&self)",)
-    ),
-    scope="holistic",
-    prior_fixes="",
-    repo_root=tmp_path,
-  )
-  assert should_run_macro_critic(
-    small_bundle,
-    _sample_digest(source_count=4),
-    scope="holistic",
-    prior_fixes="",
-    repo_root=tmp_path,
-  )
-  assert not should_run_macro_critic(
-    small_bundle,
-    _sample_digest(source_count=4),
-    scope="holistic",
-    prior_fixes="Fixed R1",
-    repo_root=tmp_path,
-  )
-  escalated_r2_digest = dataclasses.replace(
-    _sample_digest(source_count=4),
-    pass2_delta_markdown="## Pass 1 -> Pass 2 Structural & Governance Delta\n- New export",
-    pass2_macro_trigger=True,
-  )
-  assert should_run_macro_critic(
-    small_bundle,
-    escalated_r2_digest,
-    scope="holistic",
-    prior_fixes="Refactored module surface in R1",
-    repo_root=tmp_path,
-  )
-  assert not should_run_macro_critic(
-    small_bundle,
-    escalated_r2_digest,
-    scope="step",
-    prior_fixes="Refactored module surface in R1",
-    repo_root=tmp_path,
-  )
-  arb_r2_prompt = build_arbiter_prompt(
-    {},
-    escalated_r2_digest,
-    user_goal="Verify Round 2 context",
-    approved_decisions="- Chosen: Keep pure core",
-    prior_fixes="Extracted helper module.",
-  )
-  assert "Round 2 Convergence Context" in arb_r2_prompt
-  assert "Extracted helper module." in arb_r2_prompt
-  assert "Pass 1 -> Pass 2 Structural & Governance Delta" in arb_r2_prompt
-  macro_r2_prompt = build_macro_prompt(
-    escalated_r2_digest,
-    user_goal="Verify Round 2 macro",
-    approved_decisions="- Chosen: Keep pure core",
-    prior_fixes="Extracted helper module.",
-  )
-  assert "Round 2 Convergence Context" in macro_r2_prompt
-  assert "Pass 1 -> Pass 2 Structural & Governance Delta" in macro_r2_prompt
-  assert not should_run_macro_critic(
-    small_bundle,
-    _sample_digest(source_count=4),
-    scope="step",
-    prior_fixes="",
-    repo_root=tmp_path,
-  )
-
-  vite_digest = StructuralDigest(
-    file_deltas=(FileDelta("web-ui/vite.config.ts", "vite.config.ts", "prod", 2, 1, 30, 31),),
-    omitted_summaries={},
-    commit_seams=(),
-    pub_signature_deltas=(),
-    import_edges=(),
-    peer_constants=(),
-    workflow_triggers=(),
-    roadmap_horizon="",
-    governance_delta={},
-    snapshot=DigestSnapshot(),
-    pass2_delta_markdown="",
-    review_map={},
-    markdown="",
-  )
-  assert should_run_macro_critic(
-    small_bundle, vite_digest, scope="holistic", prior_fixes="", repo_root=tmp_path
-  )
-
-  (tmp_path / "project.toml").write_text(
-    '[review]\nstructural_triggers = ["crates/app_state/**"]\n', encoding="utf-8"
-  )
-  state_digest = dataclasses.replace(
-    vite_digest,
-    file_deltas=(FileDelta("crates/app_state/src/wire.rs", "wire.rs", "prod", 1, 0, 10, 11),),
-  )
-  assert should_run_macro_critic(
-    small_bundle, state_digest, scope="holistic", prior_fixes="", repo_root=tmp_path
-  )
-
-  auto_only = Stage1Candidates(auto_fix=[{"file": "a.rs"}], needs_decision=[], macro_challenges=[])
-  dec_only = Stage1Candidates(auto_fix=[], needs_decision=[{"file": "a.rs"}], macro_challenges=[])
-  assert not should_run_arbiter(auto_only, macro_active=False)
-  assert should_run_arbiter(auto_only, macro_active=True)
-  assert should_run_arbiter(dec_only, macro_active=False)
-  assert should_run_arbiter(dec_only, macro_active=True)
 
 
 def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_decisions() -> None:

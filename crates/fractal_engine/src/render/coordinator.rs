@@ -135,11 +135,11 @@ impl RenderCoordinator {
     }
   }
 
+  #[must_use]
   #[expect(
     clippy::needless_pass_by_value,
     reason = "consumes PendingBatch so each batch finishes at most once"
   )]
-  #[must_use]
   pub fn finish_batch(
     &mut self,
     batch: PendingBatch,

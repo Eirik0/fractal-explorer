@@ -1,24 +1,34 @@
-//! Rust inline-test, hermetic-test, duplicate-`#[path]`, and non-host library test-hook gates.
+//! Rust inline-test, hermetic-test, signature, split-assert, and body-hygiene gates.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use quote::ToTokens;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::{
   Attribute,
+  BinOp,
   Expr,
   Field,
+  FnArg,
   ImplItem,
   ImplItemFn,
   Item,
   ItemFn,
   ItemImpl,
   ItemMod,
+  ItemTrait,
+  Macro,
   Meta,
+  Signature,
   Token,
+  TraitItem,
+  TraitItemFn,
+  Type,
   Variant,
+  Visibility,
 };
 
 use super::comments::{check_comment_text, is_test_like_path, scan_rust_comments};
@@ -114,6 +124,7 @@ pub(super) fn check_rust_hygiene(
     role,
     in_test_scope: is_test_file,
     in_inline_test_mod: false,
+    fn_body_depth: 0,
     crate_key: &crate_key,
     mounted_paths_by_crate,
     diags,
@@ -126,6 +137,7 @@ struct RustHygieneVisitor<'a> {
   role: FileRole,
   in_test_scope: bool,
   in_inline_test_mod: bool,
+  fn_body_depth: usize,
   crate_key: &'a str,
   mounted_paths_by_crate: &'a mut CrateMountMap,
   diags: &'a mut Vec<Diagnostic>,
@@ -179,6 +191,7 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
     let name = node.sig.ident.to_string();
     let line = node.sig.ident.span().start().line;
     let is_test_fn = has_test_attr(&node.attrs);
+    let has_cfg_test = has_cfg_test_attrs(&node.attrs);
     if !self.role.is_test_file() && !self.in_inline_test_mod && is_test_fn {
       self.diags.push(Diagnostic::error(
         self.rel,
@@ -197,9 +210,25 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         format!("Redundant `test_` prefix on `#[test] fn {name}`; use `<subject>_<behavior>`."),
       ));
     }
+    if !self.role.is_test_file() && !self.in_test_scope && !is_test_fn && !has_cfg_test {
+      if self.fn_body_depth > 0 {
+        self.diags.push(Diagnostic::error(
+          self.rel,
+          line,
+          "no-nested-named-fns",
+          format!(
+            "Nested named `fn {name}` inside a function or method body is forbidden; lift to a private helper or use a closure."
+          ),
+        ));
+      } else if is_module_public_vis(&node.vis) {
+        check_rust_bool_params(self.rel, line, &name, &node.sig, self.diags);
+      }
+    }
     let prev_scope = self.in_test_scope;
-    self.in_test_scope = self.in_test_scope || has_cfg_test_attrs(&node.attrs) || is_test_fn;
+    self.in_test_scope = self.in_test_scope || has_cfg_test || is_test_fn;
+    self.fn_body_depth += 1;
     syn::visit::visit_item_fn(self, node);
+    self.fn_body_depth -= 1;
     self.in_test_scope = prev_scope;
   }
 
@@ -219,9 +248,54 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         }
       }
     }
+    if !self.role.is_test_file() && !self.in_test_scope && !has_cfg_test && node.trait_.is_none() {
+      for impl_item in &node.items {
+        if let ImplItem::Fn(method) = impl_item
+          && !has_cfg_test_attrs(&method.attrs)
+          && is_module_public_vis(&method.vis)
+        {
+          let line = method.sig.ident.span().start().line;
+          check_rust_bool_params(
+            self.rel,
+            line,
+            &method.sig.ident.to_string(),
+            &method.sig,
+            self.diags,
+          );
+        }
+      }
+    }
     let prev_scope = self.in_test_scope;
     self.in_test_scope = self.in_test_scope || has_cfg_test;
     syn::visit::visit_item_impl(self, node);
+    self.in_test_scope = prev_scope;
+  }
+
+  fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
+    let has_cfg_test = has_cfg_test_attrs(&node.attrs);
+    if !self.role.is_test_file()
+      && !self.in_test_scope
+      && !has_cfg_test
+      && is_module_public_vis(&node.vis)
+    {
+      for item in &node.items {
+        if let TraitItem::Fn(method) = item
+          && !has_cfg_test_attrs(&method.attrs)
+        {
+          let line = method.sig.ident.span().start().line;
+          check_rust_bool_params(
+            self.rel,
+            line,
+            &format!("{}::{}", node.ident, method.sig.ident),
+            &method.sig,
+            self.diags,
+          );
+        }
+      }
+    }
+    let prev_scope = self.in_test_scope;
+    self.in_test_scope = self.in_test_scope || has_cfg_test;
+    syn::visit::visit_item_trait(self, node);
     self.in_test_scope = prev_scope;
   }
 
@@ -229,8 +303,39 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
     let prev_scope = self.in_test_scope;
     self.in_test_scope =
       self.in_test_scope || has_cfg_test_attrs(&node.attrs) || has_test_attr(&node.attrs);
+    self.fn_body_depth += 1;
     syn::visit::visit_impl_item_fn(self, node);
+    self.fn_body_depth -= 1;
     self.in_test_scope = prev_scope;
+  }
+
+  fn visit_trait_item_fn(&mut self, node: &'ast TraitItemFn) {
+    let prev_scope = self.in_test_scope;
+    self.in_test_scope =
+      self.in_test_scope || has_cfg_test_attrs(&node.attrs) || has_test_attr(&node.attrs);
+    if node.default.is_some() {
+      self.fn_body_depth += 1;
+      syn::visit::visit_trait_item_fn(self, node);
+      self.fn_body_depth -= 1;
+    } else {
+      syn::visit::visit_trait_item_fn(self, node);
+    }
+    self.in_test_scope = prev_scope;
+  }
+
+  fn visit_macro(&mut self, node: &'ast Macro) {
+    if is_assert_macro_path(&node.path)
+      && let Ok(AssertCondition(cond)) = node.parse_body::<AssertCondition>()
+      && is_top_level_and_expr(&cond)
+    {
+      self.diags.push(Diagnostic::error(
+        self.rel,
+        node.path.span().start().line.max(1),
+        "rust-split-assert",
+        "Top-level `&&` conjunction inside `assert!(...)` is forbidden; split into separate `assert!(...)` statements for pinpoint panic diagnostics.",
+      ));
+    }
+    syn::visit::visit_macro(self, node);
   }
 
   fn visit_field(&mut self, node: &'ast Field) {
@@ -424,6 +529,80 @@ fn prefix_is_non_hermetic(segments: &[String]) -> bool {
       || (w[0] == "thread" && w[1] == "sleep")
       || (w[0] == "time" && w[1] == "sleep" && segments.first().is_some_and(|f| f == "tokio"))
   })
+}
+
+struct AssertCondition(Expr);
+
+impl syn::parse::Parse for AssertCondition {
+  fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+    let cond: Expr = input.parse()?;
+    if input.peek(Token![,]) {
+      let _: Token![,] = input.parse()?;
+      drop(input.parse::<proc_macro2::TokenStream>()?);
+    }
+    Ok(Self(cond))
+  }
+}
+
+fn is_assert_macro_path(path: &syn::Path) -> bool {
+  if path.is_ident("assert") {
+    return true;
+  }
+  let segments: Vec<_> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+  matches!(
+    segments.as_slice(),
+    [root, name] if matches!(root.as_str(), "std" | "core") && name == "assert"
+  )
+}
+
+fn is_top_level_and_expr(expr: &Expr) -> bool {
+  match expr {
+    Expr::Paren(paren) => is_top_level_and_expr(&paren.expr),
+    Expr::Group(group) => is_top_level_and_expr(&group.expr),
+    Expr::Binary(bin) => matches!(bin.op, BinOp::And(_)),
+    _ => false,
+  }
+}
+
+fn is_module_public_vis(vis: &Visibility) -> bool {
+  match vis {
+    Visibility::Public(_) => true,
+    Visibility::Restricted(r) => !(r.path.is_ident("self") && r.in_token.is_none()),
+    Visibility::Inherited => false,
+  }
+}
+
+fn check_rust_bool_params(
+  rel: &str,
+  line: usize,
+  name: &str,
+  sig: &Signature,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let bool_count = sig
+    .inputs
+    .iter()
+    .filter(|arg| matches!(arg, FnArg::Typed(pat_ty) if is_bare_bool_type(&pat_ty.ty)))
+    .count();
+  if bool_count >= 2 {
+    diags.push(Diagnostic::error(
+      rel,
+      line,
+      "no-ambiguous-bool-params",
+      format!(
+        "Module-public signature '{name}' has {bool_count} positional `bool` parameters; replace with an enum or named options struct."
+      ),
+    ));
+  }
+}
+
+fn is_bare_bool_type(ty: &Type) -> bool {
+  match ty {
+    Type::Paren(paren) => is_bare_bool_type(&paren.elem),
+    Type::Group(group) => is_bare_bool_type(&group.elem),
+    Type::Path(type_path) => type_path.to_token_stream().to_string() == "bool",
+    _ => false,
+  }
 }
 
 #[cfg(test)]

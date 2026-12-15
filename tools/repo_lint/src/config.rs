@@ -98,6 +98,10 @@ pub(crate) struct GeneralConfig {
   pub(crate) baseline_path: String,
   pub(crate) max_directory_stems: usize,
   pub(crate) max_doc_fence_columns: usize,
+  #[serde(default)]
+  pub(crate) max_file_bytes: Option<usize>,
+  #[serde(default)]
+  pub(crate) max_file_lines: Option<usize>,
   #[serde(default = "default_project_manifest_path")]
   pub(crate) project_manifest_path: String,
 }
@@ -406,6 +410,11 @@ pub(crate) fn collect_directory_stems(
 }
 
 #[must_use]
+pub(crate) fn has_test_suite_dir_segment(dir_or_parent: &str) -> bool {
+  dir_or_parent.split('/').any(|seg| seg.ends_with("_test") && seg.len() > "_test".len())
+}
+
+#[must_use]
 pub(crate) fn strip_jsonc_comments(raw: &str) -> String {
   let mut out = String::with_capacity(raw.len());
   let mut idx = 0;
@@ -568,6 +577,7 @@ fn extend_trimmed_roots(dest: &mut BTreeSet<String>, items: impl IntoIterator<It
 
 fn is_general_stem_dir(dir: &str, cfg: &RepoLintConfig) -> bool {
   !dir.is_empty()
+    && !has_test_suite_dir_segment(dir)
     && !cfg.topology.peer_family_dirs.contains(dir)
     && cfg
       .topology

@@ -12,20 +12,21 @@ fn verifies_doc_fence_widths_and_doc_ref_proof_anchors() {
 
 ## NaN-Safe Escape-Time Bailout Polarities
 
+**Symbols:** `valid` in `crates/core/src/lib.rs`.
+
 Valid proof paragraph.
 
 ```rust
 let too_wide = "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
 ```
 -- AGENTS.md --
-Valid example `doc-ref: math_01_ieee754_and_kernels.md#...` and broken doc-ref: math_01_ieee754_and_kernels.md#stale-in-agents.
+Valid template `doc-ref: math_01#<slug>` and broken `doc-ref: math_01#stale-in-agents`.
 -- crates/core/src/lib.rs --
 //! Meta mention `doc-ref:` in prose is allowed.
-// Sentence-ending punctuation works: See doc-ref: math_01_ieee754_and_kernels.md#nan-safe-escape-time-bailout-polarities.
-// doc-ref: math_01_ieee754_and_kernels.md#missing-theorem
-// Wildcard ellipsis in Rust is rejected: doc-ref: math_01_ieee754_and_kernels.md#...
+// doc-ref: math_01#nan-safe-escape-time-bailout-polarities
+// doc-ref: math_01#missing-theorem
+// doc-ref: math_01#...
 // Wrapped citation fails closed: doc-ref:
-// math_01_ieee754_and_kernels.md#nan-safe-escape-time-bailout-polarities
 pub fn valid() {}
 "#;
   let files = parse_txtar(archive);

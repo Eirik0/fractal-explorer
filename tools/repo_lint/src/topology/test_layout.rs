@@ -93,14 +93,24 @@ pub(super) fn check_prod_tsconfig_test_exclusions(
 }
 
 fn is_unit_test_sibling_path(rel: &str) -> bool {
-  (rel.ends_with("_test.rs")
+  if rel.contains("/tests/") {
+    return false;
+  }
+  enclosing_test_dir_owner_stem(rel).is_some()
+    || rel.ends_with("_test.rs")
     || rel.ends_with("_test.ts")
     || rel.ends_with("_test.py")
-    || rel.ends_with(".test.ts"))
-    && !rel.contains("/tests/")
+    || rel.ends_with(".test.ts")
 }
 
 fn expected_prod_path_for_test(rel: &str) -> Option<String> {
+  if let Some(owner_stem) = enclosing_test_dir_owner_stem(rel) {
+    let ext = Path::new(rel).extension().and_then(|e| e.to_str())?;
+    if matches!(ext, "rs" | "ts" | "py") {
+      return Some(format!("{owner_stem}.{ext}"));
+    }
+    return None;
+  }
   for (suffix, ext) in
     [("_test.rs", ".rs"), ("_test.ts", ".ts"), (".test.ts", ".ts"), ("_test.py", ".py")]
   {
@@ -111,21 +121,52 @@ fn expected_prod_path_for_test(rel: &str) -> Option<String> {
   None
 }
 
+fn enclosing_test_dir_owner_stem(rel: &str) -> Option<String> {
+  let parent_dir = rel.rsplit_once('/').map(|(dir, _)| dir)?;
+  let mut prefix = Vec::new();
+  for seg in parent_dir.split('/') {
+    if let Some(owner) = seg.strip_suffix("_test")
+      && !owner.is_empty()
+    {
+      return Some(if prefix.is_empty() {
+        owner.to_owned()
+      } else {
+        format!("{}/{owner}", prefix.join("/"))
+      });
+    }
+    prefix.push(seg);
+  }
+  None
+}
+
 fn has_covering_test(rel: &str, file_set: &BTreeSet<&str>) -> bool {
   let Some((stem_path, ext)) = rel.rsplit_once('.') else {
     return true;
   };
+  if has_test_file_or_suite_dir(stem_path, ext, file_set) {
+    return true;
+  }
+  if let Some((parent_dir, _)) = stem_path.rsplit_once('/')
+    && has_test_file_or_suite_dir(parent_dir, ext, file_set)
+  {
+    return true;
+  }
+  false
+}
+
+fn has_test_file_or_suite_dir(stem_path: &str, ext: &str, file_set: &BTreeSet<&str>) -> bool {
   let direct = format!("{stem_path}_test.{ext}");
   if file_set.contains(direct.as_str()) {
     return true;
   }
-  if let Some((parent_dir, _)) = stem_path.rsplit_once('/') {
-    let parent_test = format!("{parent_dir}_test.{ext}");
-    if file_set.contains(parent_test.as_str()) {
-      return true;
-    }
-  }
-  false
+  let dir_prefix = format!("{stem_path}_test/");
+  file_set.range(dir_prefix.as_str()..).take_while(|p| p.starts_with(&dir_prefix)).any(
+    |p| match ext {
+      "ts" => p.ends_with("_test.ts") || p.ends_with(".test.ts"),
+      "py" => p.ends_with("_test.py"),
+      _ => has_ext(p, ext),
+    },
+  )
 }
 
 fn is_executable_prod_file(repo_root: &Path, rel: &str) -> Result<bool, LintError> {
@@ -243,12 +284,8 @@ fn check_single_prod_tsconfig(
   }
 
   let owner_prefix = tsconfig_owner_prefix(rel);
-  let included_tests = collect_included_ui_tests(file_set, &owner_prefix, &includes);
-  let targets = if included_tests.is_empty() {
-    synthesize_tsconfig_test_probes(&includes)
-  } else {
-    included_tests
-  };
+  let mut targets = collect_included_ui_tests(file_set, &owner_prefix, &includes);
+  targets.extend(synthesize_tsconfig_test_probes(&includes));
 
   if let Some(leaked) =
     targets.iter().find(|candidate| !matches_any_tsconfig_glob(&excludes, candidate))
@@ -302,7 +339,8 @@ fn synthesize_tsconfig_test_probes(includes: &[&str]) -> Vec<String> {
   for &inc in includes {
     let base = include_base_dir(inc);
     let prefix = if base.is_empty() { "src".to_owned() } else { base };
-    for suffix in ["probe_test.ts", "probe.test.ts", "probe_test_support.ts"] {
+    for suffix in ["probe_test.ts", "probe.test.ts", "probe_test_support.ts", "probe_test/part.ts"]
+    {
       let candidate = format!("{prefix}/{suffix}");
       if matches_any_tsconfig_glob(includes, &candidate) {
         probes.insert(candidate);

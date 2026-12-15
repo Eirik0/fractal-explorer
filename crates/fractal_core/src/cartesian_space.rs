@@ -1,7 +1,7 @@
 const MIN_ZOOM_FACTOR: f64 = -0.5;
 const MAX_ZOOM_FACTOR: f64 = 0.5;
-// Ensures adjacent pixels remain >= 2 ULPs apart across IEEE-754 exponent boundaries
-// (doc-ref: math_01_ieee754_and_kernels.md#per-pixel-mantissa-ulp-floor-and-subnormal-guard).
+// Ensures adjacent pixels remain >= 2 ULPs apart across IEEE-754 exponent boundaries.
+// doc-ref: math_01#per-pixel-mantissa-ulp-floor-and-subnormal-guard
 const MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * 4.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,8 +31,8 @@ impl<T> Size<T> {
 }
 
 impl Size<u32> {
-  #[inline]
   #[must_use]
+  #[inline]
   pub fn area(self) -> u64 {
     u64::from(self.width) * u64::from(self.height)
   }
@@ -67,7 +67,8 @@ impl CartesianSpace {
   /// Creates a new `CartesianSpace`, expanding `bounds` to match the aspect ratio of `image_size`.
   #[must_use]
   pub fn new(image_size: Size<u32>, bounds: Rect<f64>) -> Self {
-    assert!(image_size.width > 0 && image_size.height > 0, "image dimensions must be non-zero");
+    assert!(image_size.width > 0, "image dimensions must be non-zero (width == 0)");
+    assert!(image_size.height > 0, "image dimensions must be non-zero (height == 0)");
     Self::from_bounds(image_size, bounds)
   }
 
@@ -79,7 +80,8 @@ impl CartesianSpace {
   /// Updates the target image dimensions while preserving the Cartesian viewport center, area, and
   /// square pixels.
   pub fn set_image_size(&mut self, image_size: Size<u32>) {
-    assert!(image_size.width > 0 && image_size.height > 0, "image dimensions must be non-zero");
+    assert!(image_size.width > 0, "image dimensions must be non-zero (width == 0)");
+    assert!(image_size.height > 0, "image dimensions must be non-zero (height == 0)");
     if self.image_size == image_size {
       return;
     }
@@ -139,7 +141,7 @@ impl CartesianSpace {
   /// `zoom_factor` to `[-0.5, 0.5]` per step, and stopping cleanly at the `f64` per-pixel precision
   /// floor or finite overflow ceiling.
   ///
-  /// See `doc-ref: math_01_ieee754_and_kernels.md#exponential-zoom-anchor-invariance`.
+  /// `doc-ref: math_01#exponential-zoom-anchor-invariance`
   pub fn zoom(&mut self, center: Point<f64>, zoom_factor: f64) {
     let clamped_factor = zoom_factor.clamp(MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
     let scale_inv = self.scale_inv * (-clamped_factor).exp();
@@ -157,26 +159,23 @@ impl CartesianSpace {
     }
   }
 
-  #[inline]
   #[must_use]
+  #[inline]
   pub const fn transform_x(&self, image_x: f64) -> f64 {
     image_x * self.scale_inv + self.origin.x
   }
 
-  #[inline]
   #[must_use]
+  #[inline]
   pub const fn transform_y(&self, image_y: f64) -> f64 {
     self.origin.y - image_y * self.scale_inv
   }
 
   fn from_bounds(image_size: Size<u32>, bounds: Rect<f64>) -> Self {
-    assert!(
-      bounds.size.width.is_finite()
-        && bounds.size.height.is_finite()
-        && bounds.size.width > 0.0
-        && bounds.size.height > 0.0,
-      "cartesian bounds dimensions must be finite and positive"
-    );
+    assert!(bounds.size.width.is_finite(), "cartesian bounds width must be finite");
+    assert!(bounds.size.height.is_finite(), "cartesian bounds height must be finite");
+    assert!(bounds.size.width > 0.0, "cartesian bounds width must be positive");
+    assert!(bounds.size.height > 0.0, "cartesian bounds height must be positive");
     let center = Point::new(
       bounds.origin.x + bounds.size.width * 0.5,
       bounds.origin.y + bounds.size.height * 0.5,

@@ -4,7 +4,8 @@
   "exclude": [
     "src/worker/**/*_test.ts",
     "src/worker/**/*.test.ts",
-    "src/worker/**/*test_support.ts"
+    "src/worker/**/*test_support.ts",
+    "src/worker/**/*_test/**"
   ],
   "compilerOptions": {
     "rootDir": "./src",

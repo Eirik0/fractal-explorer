@@ -296,10 +296,12 @@ def is_test_path(rel_path: str) -> bool:
   """Return whether rel_path is a test or test-support module across supported conventions."""
   norm = rel_path.replace("\\", "/")
   wrapped = f"/{norm}"
+  parent_segments = norm.rsplit("/", 1)[0].split("/") if "/" in norm else []
   return (
     ".test." in norm
     or "/test_" in wrapped
     or "/tests/" in wrapped
+    or any(seg.endswith("_test") and len(seg) > len("_test") for seg in parent_segments)
     or norm.endswith(("_tests.rs", "_test.rs", "_test.ts", "_test.py", "conftest.py"))
     or "test_support." in norm
     or "test.utils." in norm

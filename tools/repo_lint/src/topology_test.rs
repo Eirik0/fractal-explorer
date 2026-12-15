@@ -3,11 +3,13 @@ use std::fs;
 
 use super::check_topology;
 use crate::config::{
+  ContractSpec,
   GeneralConfig,
   RepoLintConfig,
   Stratum,
   TargetSpec,
   TopologyConfig,
+  collect_directory_stems,
   parse_txtar,
 };
 
@@ -141,6 +143,8 @@ export const bad = 1;
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
+      max_file_bytes: None,
+      max_file_lines: None,
       project_manifest_path: "project.toml".to_owned(),
     },
     targets: vec![
@@ -228,6 +232,90 @@ fn enforces_unclassified_strata_named_facades_tsconfig_exclusions_and_semver_par
   drop(fs::remove_dir_all(&temp));
 }
 
+#[test]
+fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs() {
+  let temp = std::env::temp_dir().join(format!("repo_lint_budget_suite_{}", std::process::id()));
+  drop(fs::remove_dir_all(&temp));
+  let oversized_lines = "pub const X: u32 = 1;\n".repeat(12);
+  let fixtures = [
+    ("Cargo.lock", oversized_lines.as_str()),
+    (".github/workflows/ci.yaml", oversized_lines.as_str()),
+    ("web-ui/src/protocol_api.ts", oversized_lines.as_str()),
+    ("crates/core/src/big.rs", oversized_lines.as_str()),
+    ("crates/core/src/big_test.rs", "#[test]\nfn ok() {}\n"),
+    ("crates/core/src/engine.rs", "pub fn run() -> u32 { 1 }\n"),
+    ("crates/core/src/engine_test/cases_a.rs", "#[test]\nfn case_a() {}\n"),
+    ("crates/core/src/engine_test/cases_b.rs", "#[test]\nfn case_b() {}\n"),
+    ("crates/core/src/dangling_test/orphan.rs", "#[test]\nfn bad() {}\n"),
+    ("web-ui/src/view.ts", "export function render(): number { return 1; }\n"),
+    ("web-ui/src/view_test/fixtures.ts", "export const SAMPLE = 1;\n"),
+    ("web-ui/src/panel.ts", "export function show(): number { return 1; }\n"),
+    ("web-ui/src/panel_test/cases_test.ts", "export const OK = 1;\n"),
+  ];
+  for (rel, body) in fixtures {
+    let full = temp.join(rel);
+    fs::create_dir_all(full.parent().expect("parent")).expect("mkdir");
+    fs::write(full, body).expect("write");
+  }
+
+  let cfg = RepoLintConfig {
+    contracts: vec![ContractSpec {
+      constants: Vec::new(),
+      output: "web-ui/src/protocol_api.ts".to_owned(),
+      sources: Vec::new(),
+      types: Vec::new(),
+    }],
+    general: GeneralConfig {
+      agents_md_hard_max_bytes: 22_000,
+      agents_md_path: "AGENTS.md".to_owned(),
+      agents_md_soft_max_bytes: 15_000,
+      baseline_path: "repo_lint_baseline.json".to_owned(),
+      max_directory_stems: 2,
+      max_doc_fence_columns: 100,
+      max_file_bytes: Some(180),
+      max_file_lines: Some(10),
+      project_manifest_path: "project.toml".to_owned(),
+      ..GeneralConfig::default()
+    },
+    topology: TopologyConfig {
+      checked_dir_roots: BTreeSet::from(["crates/core/src".to_owned()]),
+      ..TopologyConfig::default()
+    },
+    ..RepoLintConfig::default()
+  };
+
+  let paths: Vec<String> = fixtures.iter().map(|(p, _)| (*p).to_owned()).collect();
+  let stems = collect_directory_stems(&paths, &cfg);
+  assert_eq!(
+    stems.get("crates/core/src"),
+    Some(&BTreeSet::from(["big".to_owned(), "engine".to_owned()])),
+    "multi-file `<stem>_test/` directories must not inflate parent stem counts"
+  );
+  assert!(!stems.contains_key("crates/core/src/engine_test"));
+
+  let diags = check_topology(&temp, &cfg, &paths).expect("topology");
+  let budget_files: Vec<&str> =
+    diags.iter().filter(|d| d.rule == "file-budget").map(|d| d.file.as_str()).collect();
+  assert_eq!(budget_files, vec!["crates/core/src/big.rs", "crates/core/src/big.rs"], "{diags:?}");
+  assert!(
+    !diags.iter().any(|d| d.rule == "colocated-test" && d.file == "crates/core/src/engine.rs"),
+    "`engine_test/*.rs` must satisfy `colocated-test` for `engine.rs`: {diags:?}"
+  );
+  assert!(
+    diags.iter().any(|d| d.rule == "colocated-test" && d.file == "web-ui/src/view.ts"),
+    "TS `<stem>_test/` with only non-`*_test.ts` helper must NOT satisfy `colocated-test`: {diags:?}"
+  );
+  assert!(
+    !diags.iter().any(|d| d.rule == "colocated-test" && d.file == "web-ui/src/panel.ts"),
+    "TS `<stem>_test/*_test.ts` must satisfy `colocated-test`: {diags:?}"
+  );
+  let orphan_files: Vec<&str> =
+    diags.iter().filter(|d| d.rule == "orphan-test").map(|d| d.file.as_str()).collect();
+  assert_eq!(orphan_files, vec!["crates/core/src/dangling_test/orphan.rs"], "{diags:?}");
+  assert!(!diags.iter().any(|d| d.rule == "directory-stems"), "{diags:?}");
+  drop(fs::remove_dir_all(&temp));
+}
+
 fn sample_ext_topology_config() -> RepoLintConfig {
   let mut allowed_deps = BTreeMap::new();
   allowed_deps.insert("base".to_owned(), BTreeSet::new());
@@ -243,6 +331,8 @@ fn sample_ext_topology_config() -> RepoLintConfig {
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
+      max_file_bytes: None,
+      max_file_lines: None,
       project_manifest_path: "project.toml".to_owned(),
     },
     targets: vec![

@@ -2,7 +2,7 @@
 
 /// Checks for periodic orbits using Brent's power-of-two cycle detection algorithm.
 ///
-/// See `doc-ref: math_01_ieee754_and_kernels.md#nan-safe-bailout-polarities-and-cycle-detection`.
+/// `doc-ref: math_01#nan-safe-bailout-polarities-and-cycle-detection`
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct CycleDetector {
   interval: u32,

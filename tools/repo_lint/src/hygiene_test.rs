@@ -154,6 +154,8 @@ fn sample_config() -> RepoLintConfig {
       baseline_path: "repo_lint_baseline.json".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
+      max_file_bytes: None,
+      max_file_lines: None,
       project_manifest_path: "project.toml".to_owned(),
     },
     targets: vec![

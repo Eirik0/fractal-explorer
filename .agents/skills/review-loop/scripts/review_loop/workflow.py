@@ -7,21 +7,23 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO, cast
 
-from review_loop.arbiter import (
+from review_loop.arbiter.arbitrate import (
   ARBITER_ROLE_TITLE,
   ARBITER_SCHEMA,
-  MACRO_LENS_ID,
-  MACRO_ROLE_TITLE,
-  MACRO_SCHEMA,
   ArbiterDigestView,
   ArbitrationOutcome,
   Stage1Candidates,
   apply_arbitration,
   build_arbiter_prompt,
-  build_macro_prompt,
   index_stage1_candidates,
-  resolve_review_scope,
   should_run_arbiter,
+)
+from review_loop.arbiter.macro import (
+  MACRO_LENS_ID,
+  MACRO_ROLE_TITLE,
+  MACRO_SCHEMA,
+  build_macro_prompt,
+  resolve_review_scope,
   should_run_macro_critic,
 )
 from review_loop.decoders import (

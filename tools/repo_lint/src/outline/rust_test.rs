@@ -137,8 +137,29 @@ fn helper_second() -> u32 {
 }
 
 #[test]
-fn enforces_constructor_first_sub_tier_and_constructor_stepdown() {
-  let valid_ctor_above_caller = r"
+fn enforces_primary_new_and_constructor_stepdown() {
+  let valid_primary_new_first = r"
+pub struct Grid(u32);
+
+impl Grid {
+  pub(crate) fn new(v: u32) -> Self {
+    Self(v)
+  }
+
+  pub(crate) fn from_pair(a: u32, b: u32) -> Option<Self> {
+    Self::try_new(a + b)
+  }
+
+  pub(crate) fn try_new(v: u32) -> Option<Self> {
+    (v > 0).then(|| Self::new(v))
+  }
+
+  pub(crate) fn slice(&self) -> Self {
+    Self::new(self.0)
+  }
+}
+";
+  let bad_new_below_try_new = r"
 pub struct Grid(u32);
 
 impl Grid {
@@ -148,10 +169,6 @@ impl Grid {
 
   pub(crate) fn new(v: u32) -> Self {
     Self(v)
-  }
-
-  pub(crate) fn slice(&self) -> Self {
-    Self::new(self.0)
   }
 }
 ";
@@ -176,23 +193,26 @@ impl Grid {
     Self(v)
   }
 
-  pub(crate) fn wrapper(v: u32) -> Option<Self> {
-    Some(Self::new(v))
+  pub(crate) fn try_new(v: u32) -> Option<Self> {
+    (v > 0).then(|| Self::new(v))
+  }
+
+  pub(crate) fn from_pair(a: u32, b: u32) -> Option<Self> {
+    Self::try_new(a + b)
   }
 }
 ";
 
-  let mut diags_bad_order = Vec::new();
-  check_rust_outline(
-    "crates/demo/src/grid.rs",
-    &syn::parse_file(bad_order).expect("parse"),
-    None,
-    &mut diags_bad_order,
-  );
-  assert!(
-    diags_bad_order.iter().any(|d| d.rule == "rust-constructor-first"),
-    "{diags_bad_order:?}"
-  );
+  for bad_src in [bad_new_below_try_new, bad_order] {
+    let mut diags = Vec::new();
+    check_rust_outline(
+      "crates/demo/src/grid.rs",
+      &syn::parse_file(bad_src).expect("parse"),
+      None,
+      &mut diags,
+    );
+    assert!(diags.iter().any(|d| d.rule == "rust-constructor-first"), "{diags:?}");
+  }
 
   let mut diags_bad_step = Vec::new();
   check_rust_outline(
@@ -206,9 +226,89 @@ impl Grid {
   let mut diags_ok = Vec::new();
   check_rust_outline(
     "crates/demo/src/grid.rs",
-    &syn::parse_file(valid_ctor_above_caller).expect("parse"),
+    &syn::parse_file(valid_primary_new_first).expect("parse"),
     None,
     &mut diags_ok,
   );
   assert!(diags_ok.is_empty(), "expected valid constructor-first layout: {diags_ok:?}");
+}
+
+#[test]
+fn enforces_rust_mod_sorted_across_visibility_tiers_and_alphabetical_names() {
+  let valid_mods = r"
+pub mod alpha;
+pub mod beta;
+pub(crate) mod crate_a;
+mod priv_a;
+mod priv_b;
+";
+  let mut ok_diags = Vec::new();
+  check_rust_outline(
+    "crates/demo/src/lib.rs",
+    &syn::parse_file(valid_mods).expect("parse"),
+    None,
+    &mut ok_diags,
+  );
+  assert!(ok_diags.is_empty(), "{ok_diags:?}");
+
+  let bad_mods = r"
+mod zeta;
+pub mod beta;
+pub mod alpha;
+";
+  let mut diags_mods = Vec::new();
+  check_rust_outline(
+    "crates/demo/src/lib.rs",
+    &syn::parse_file(bad_mods).expect("parse"),
+    None,
+    &mut diags_mods,
+  );
+  assert_eq!(
+    diags_mods.iter().filter(|d| d.rule == "rust-mod-sorted").count(),
+    2,
+    "{diags_mods:?}"
+  );
+}
+
+#[test]
+fn allows_contiguous_tail_cfg_test_mod_band_and_rejects_mid_file_test_mods() {
+  let valid_tail = r#"
+pub fn run() -> u32 {
+  1
+}
+
+#[cfg(test)]
+#[path = "engine_test/cases_a.rs"]
+mod cases_a_tests;
+
+#[cfg(test)]
+#[path = "engine_test/cases_b.rs"]
+mod cases_b_tests;
+"#;
+  let mut ok_diags = Vec::new();
+  check_rust_outline(
+    "crates/demo/src/engine.rs",
+    &syn::parse_file(valid_tail).expect("parse"),
+    None,
+    &mut ok_diags,
+  );
+  assert!(ok_diags.is_empty(), "contiguous tail #[cfg(test)] mods must pass: {ok_diags:?}");
+
+  let bad_mid = r#"
+#[cfg(test)]
+#[path = "engine_test/cases_a.rs"]
+mod cases_a_tests;
+
+pub fn run() -> u32 {
+  1
+}
+"#;
+  let mut bad_diags = Vec::new();
+  check_rust_outline(
+    "crates/demo/src/engine.rs",
+    &syn::parse_file(bad_mid).expect("parse"),
+    None,
+    &mut bad_diags,
+  );
+  assert!(bad_diags.iter().any(|d| d.rule == "rust-tail-tests"), "{bad_diags:?}");
 }

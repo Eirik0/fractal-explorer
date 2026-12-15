@@ -24,12 +24,28 @@ type TsAccessibilityMemberNode =
   | TsAbstractMethodDefinitionNode
   | TsAbstractPropertyDefinitionNode;
 
+const FIELD_BAND_PUBLIC_READONLY = 0;
+const FIELD_BAND_PRIVATE_READONLY = 1;
+const FIELD_BAND_PUBLIC_MUTABLE = 2;
+const FIELD_BAND_PRIVATE_MUTABLE = 3;
+
+const METHOD_BAND_STATIC = 0;
+const METHOD_BAND_CONSTRUCTOR = 1;
+const METHOD_BAND_PUBLIC = 2;
+const METHOD_BAND_PRIVATE = 3;
+
+interface ClassOrderState {
+  maxFieldBand: number;
+  maxMethodBand: number;
+  seenMethodOrConstructor: boolean;
+}
+
 export const classEncapsulationRule: OxlintRule = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Enforce ES2022 #private encapsulation, all PropertyDefinitions above constructor() in readonly-first order, and zero static state.",
+        "Enforce ES2022 #private encapsulation, 4-band PropertyDefinitions above constructor(), constructor-first method ordering, and zero static state.",
     },
     schema: [],
   },
@@ -50,8 +66,11 @@ export const classEncapsulationRule: OxlintRule = {
 };
 
 function checkClassBody(context: RuleContext, bodyNode: ClassBodyNode): void {
-  let seenMethodOrConstructor = false;
-  let seenMutableField = false;
+  const state: ClassOrderState = {
+    maxFieldBand: -1,
+    maxMethodBand: -1,
+    seenMethodOrConstructor: false,
+  };
 
   for (const element of bodyNode.body) {
     if (element.type === "StaticBlock") {
@@ -67,17 +86,13 @@ function checkClassBody(context: RuleContext, bodyNode: ClassBodyNode): void {
     }
 
     if (element.type === "PropertyDefinition" || element.type === "AccessorProperty") {
-      seenMutableField = checkClassField(
-        context,
-        element,
-        seenMethodOrConstructor,
-        seenMutableField,
-      );
+      checkClassField(context, element, state);
       continue;
     }
 
     if (element.type === "MethodDefinition") {
-      seenMethodOrConstructor = true;
+      state.seenMethodOrConstructor = true;
+      checkClassMethodOrder(context, element, state);
     }
   }
 }
@@ -114,9 +129,8 @@ function checkMemberAccessibility(context: RuleContext, node: TsAccessibilityMem
 function checkClassField(
   context: RuleContext,
   field: ClassFieldNode,
-  seenMethodOrConstructor: boolean,
-  seenMutableField: boolean,
-): boolean {
+  state: ClassOrderState,
+): void {
   const member = getMemberKey(field);
   const label = member?.name ?? "<field>";
   const target = member?.keyNode ?? field;
@@ -126,30 +140,83 @@ function checkClassField(
       node: target,
       message: `Static field '${label}' is forbidden; define constants or shared state at module scope.`,
     });
-    return seenMutableField;
+    return;
   }
 
-  if (seenMethodOrConstructor) {
+  if (state.seenMethodOrConstructor) {
     context.report({
       node: target,
       message: `Field '${label}' must be declared at the top of the class body above constructor() and all methods.`,
     });
-    return seenMutableField;
+    return;
   }
 
   checkFieldCallableInitializer(context, field.value, target, label);
 
-  if (field.readonly === true) {
-    if (seenMutableField) {
-      context.report({
-        node: target,
-        message: `Readonly field '${label}' must be declared above mutable class fields in readonly-first order.`,
-      });
-    }
-    return seenMutableField;
+  const band = classifyFieldBand(field);
+  if (band < state.maxFieldBand) {
+    context.report({
+      node: target,
+      message: formatFieldOrderMessage(label, band, state.maxFieldBand),
+    });
+    return;
   }
+  state.maxFieldBand = band;
+}
 
-  return true;
+function classifyFieldBand(field: ClassFieldNode): number {
+  const isPrivate =
+    field.key.type === "PrivateIdentifier"
+    || field.accessibility === "private"
+    || field.accessibility === "protected";
+  if (field.readonly === true) {
+    return isPrivate ? FIELD_BAND_PRIVATE_READONLY : FIELD_BAND_PUBLIC_READONLY;
+  }
+  return isPrivate ? FIELD_BAND_PRIVATE_MUTABLE : FIELD_BAND_PUBLIC_MUTABLE;
+}
+
+function formatFieldOrderMessage(label: string, band: number, maxBand: number): string {
+  if (band <= FIELD_BAND_PRIVATE_READONLY && maxBand >= FIELD_BAND_PUBLIC_MUTABLE) {
+    return `Readonly field '${label}' must be declared above mutable class fields in readonly-first order.`;
+  }
+  if (band === FIELD_BAND_PUBLIC_READONLY) {
+    return `Public readonly field '${label}' must precede '#private' readonly fields (public readonly -> #private readonly -> public mutable -> #private mutable).`;
+  }
+  return `Public mutable field '${label}' must precede '#private' mutable fields (public readonly -> #private readonly -> public mutable -> #private mutable).`;
+}
+
+function checkClassMethodOrder(
+  context: RuleContext,
+  method: MethodDefinitionNode,
+  state: ClassOrderState,
+): void {
+  const member = getMemberKey(method);
+  const label = method.kind === "constructor" ? "constructor" : (member?.name ?? "<method>");
+  const target = member?.keyNode ?? method;
+  const band = classifyMethodBand(method);
+
+  if (band < state.maxMethodBand) {
+    context.report({
+      node: target,
+      message: `Method '${label}' is out of order; order class callables as static factories -> constructor() -> public methods -> #private methods.`,
+    });
+    return;
+  }
+  state.maxMethodBand = band;
+}
+
+function classifyMethodBand(method: MethodDefinitionNode): number {
+  if (method.kind === "constructor") {
+    return METHOD_BAND_CONSTRUCTOR;
+  }
+  if (
+    method.key.type === "PrivateIdentifier"
+    || method.accessibility === "private"
+    || method.accessibility === "protected"
+  ) {
+    return METHOD_BAND_PRIVATE;
+  }
+  return method.static === true ? METHOD_BAND_STATIC : METHOD_BAND_PUBLIC;
 }
 
 function checkFieldCallableInitializer(

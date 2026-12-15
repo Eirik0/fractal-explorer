@@ -21,7 +21,7 @@ single three-stage pipeline:
    aggregate `.github/workflows/*.yaml` triggers, active/next `docs/plans/roadmap.md` and
    `docs/plans/style_roadmap.md` milestones, non-blocking `governance_delta`, deterministic 4-part
    `review_map`, and a compact `digest_snapshot` for stateless Pass-2 delta checks.
-2. **Stage 1 (`rubric.py` + `arbiter.py`):** Runs **2 universal tactical lenses**
+2. **Stage 1 (`rubric.py` + `arbiter/macro.py`):** Runs **2 universal tactical lenses**
    (`simplification-architecture` and `idioms-tests-docs`) plus **only the path-matched domain
    specialists** (`systems-concurrency-math`, `ui-layout-css-a11y`, `ci-build-tooling`,
    `linters-agentic-meta`) **in parallel** with an auto-triggered, checklist-free **`Macro Critic`**
@@ -29,7 +29,7 @@ single three-stage pipeline:
    wall-clock latency, skipping localized Round-2 passes and re-engaging in holistic Round 2 only
    when Pass-1 fixes introduce new files/topology changes, `pub`/`export` signatures, or
    suppressions).
-3. **Stage 2 (`arbiter.py`, `0 ms` bypass when Stage 1 has `0` findings):** Whenever
+3. **Stage 2 (`arbiter/arbitrate.py`, `0 ms` bypass when Stage 1 has `0` findings):** Whenever
    `macro-architecture-trajectory` ran (with Stage 1 findings) or any review pass emitted
    `needs_decision` items (using `model` on `"step"` and `macro_model` on `"holistic"`, with full
    `prior_fixes` and Pass-2 delta visibility in Round 2), runs a single `Chief-Architect Arbiter`
@@ -184,9 +184,9 @@ current turn.
   Python `3.15+` subprocess bridge for `run_workflow`) and
   `.agents/skills/review-loop/scripts/review_loop/` (`decoders.py`, `git_diff.py`,
   `static_checks.py`, `digest_scanners.py`, `digest.py`, `rubric.py`, `round2_focus.py`,
-  `deduplicate.py`, `arbiter.py`, `workflow.py`, importing the shared single-axis validator from
-  `.agents/skills/socratic-qa/scripts/single_axis.py`) with co-located `pytest` `*_test.py` suites
-  and `git_test_support.py` (`just check-tests-python`).
+  `deduplicate.py`, `arbiter/{__init__,macro,arbitrate}.py`, `workflow.py`, importing the shared
+  single-axis validator from `.agents/skills/socratic-qa/scripts/single_axis.py`) with co-located
+  `pytest` `*_test.py` suites and `git_test_support.py` (`just check-tests-python`).
 - Tactical prompts slice [checklist.md](./references/checklist.md) (and any optional declarative
   `[review].overlay_path` configured in `project.toml`) automatically—do **not** read `checklist.md`
   or the project review overlay into the main conversation unless editing the review rubric itself.

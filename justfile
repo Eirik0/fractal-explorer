@@ -4,6 +4,9 @@
 [windows]
 set shell := ["cmd.exe", "/d", "/c"]
 
+alias run := run-server-release
+alias run-dev := run-server-dev
+
 # List available recipes
 default:
   just --list
@@ -26,12 +29,12 @@ clean-all: clean
   uv run --no-project --python 3.15 python -m tools.ci.clean all
 
 # Launch embedded release server binary in browser
-run-server-release: build-ui
-  cargo run --locked --release -p fractal_server --features embed-assets
+run-server-release *args: build-ui
+  cargo run --locked --release -p fractal_server --features embed-assets -- {{args}}
 
 # Launch debug Rust server alongside Vite HMR dev server
-run-server-dev: build-server-dev
-  uv run --locked python -m tools.launcher.dev
+run-server-dev *args: build-server-dev
+  uv run --locked python -m tools.launcher.dev {{args}}
 
 # Build production UI bundle and embedded release server binary
 build-server-release: build-ui
@@ -45,11 +48,19 @@ build-server-dev:
 build-ui: check-types-ts
   npx vite build fractal-explorer-ui
 
-# Run fast inner-loop S0, format, Python AST, type, and unit-test checks (skipping S1 rustdoc, Vite, and embed-assets)
-check-fast: check-ci check-s0 check-format check-lint-python check-types check-tests-linters check-tests-python check-tests-rust-unit check-tests-ui
+# Run fast inner-loop S0, format, lint (oxlint, Python, workspace Clippy), type, and unit-test checks
+check-fast: check-ci check-s0-fast check-format check-lint-ts-fast check-lint-python check-lint-rust-fast check-types check-tests-linters check-tests-python check-tests-rust-unit check-tests-ui
 
 # Run full Tier-1 static verification, unit + doc tests, embedded UI check, and dependency audit
 check: check-ci check-spelling check-format check-s0 check-types check-lint check-tests check-embed check-deny
+
+# Compile, lint, self-test, and execute Stratum S0 repository verifier (skipping S0 rustdoc)
+[env("CLIPPY_CONF_DIR", ".")]
+[private]
+check-s0-fast:
+  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --all-targets -- -D warnings
+  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
 
 # Compile, lint, doc-check, self-test, and execute Stratum S0 repository verifier
 [env("CLIPPY_CONF_DIR", ".")]
@@ -178,6 +189,11 @@ fix-lint-css:
 check-lint-html:
   npx html-validate . --max-warnings 0
 
+# Lint TypeScript with oxlint (fast inner-loop helper)
+[private]
+check-lint-ts-fast:
+  npx oxlint .
+
 # Lint TypeScript and check unused exports
 check-lint-ts:
   npx oxlint .
@@ -203,6 +219,12 @@ check-lint-python:
 # Auto-fix Python lint issues
 fix-lint-python:
   uv run --locked ruff check . --fix
+
+# Lint Stratum S1 workspace crates on native target with clippy (fast inner-loop helper)
+[env("CLIPPY_CONF_DIR", ".")]
+[private]
+check-lint-rust-fast:
+  cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
 
 # Lint Stratum S1 workspace crates with clippy and verify rustdoc links
 [env("CLIPPY_CONF_DIR", ".")]

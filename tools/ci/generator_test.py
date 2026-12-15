@@ -149,6 +149,19 @@ def _dump_justfile(justfile_path: Path) -> dict[str, object]:
   return decoders.load_json_object(raw)
 
 
+def _render_just_body_fragment(part: object) -> str:
+  if isinstance(part, str):
+    return part
+  if isinstance(part, list):
+    items = cast("list[object]", part)
+    if len(items) == 1 and isinstance(items[0], list):
+      pair = cast("list[object]", items[0])
+      if len(pair) == 2 and pair[0] == "variable":
+        return f"{{{{{pair[1]}}}}}"
+    return str(items)
+  return str(part)
+
+
 def _extract_just_recipes(
   dump: dict[str, object],
 ) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]], dict[str, dict[str, str]]]:
@@ -158,7 +171,11 @@ def _extract_just_recipes(
   envs: dict[str, dict[str, str]] = {}
   for name, entry in raw_recipes.items():
     body = cast("list[list[object]]", entry["body"])
-    lines = [rendered for parts in body if (rendered := "".join(str(p) for p in parts).strip())]
+    lines = [
+      rendered
+      for parts in body
+      if (rendered := "".join(_render_just_body_fragment(p) for p in parts).strip())
+    ]
     commands[name] = tuple(lines)
     raw_deps = cast("list[dict[str, object]]", entry["dependencies"])
     deps[name] = tuple(str(dep["recipe"]) for dep in raw_deps)
@@ -229,6 +246,18 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
     assert settings["shell"] == {"command": "cmd.exe", "arguments": ["/d", "/c"]}
 
   recipes, deps, recipe_envs = _extract_just_recipes(dump)
+  raw_aliases = cast("dict[str, dict[str, object]]", dump["aliases"])
+  alias_targets = {name: str(entry["target"]) for name, entry in raw_aliases.items()}
+  assert alias_targets == {"run": "run-server-release", "run-dev": "run-server-dev"}
+  assert recipes["run-server-release"][0].startswith("cargo run --locked --release ")
+  assert recipes["run-server-release"][0].endswith(" -- {{args}}")
+  assert recipes["run-server-dev"] == ("uv run --locked python -m tools.launcher.dev {{args}}",)
+  assert "check-s0-fast" in deps["check-fast"]
+  assert "check-lint-ts-fast" in deps["check-fast"]
+  assert "check-lint-rust-fast" in deps["check-fast"]
+  assert all("cargo doc " not in cmd for cmd in recipes["check-s0-fast"])
+  assert recipes["check-lint-ts-fast"] == ("npx oxlint .",)
+  assert recipes["check-lint-rust-fast"] == (recipes["check-lint-rust"][0],)
   assert recipes["install"][0] == "npm ci"
   assert deps["fix"] == ("fix-contracts", "fix-ci", "fix-lint", "fix-format")
   check_deps = deps["check"]

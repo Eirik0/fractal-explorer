@@ -36,8 +36,9 @@ enum VisTier {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum ImplSubTier {
-  Constructor = 0,
-  Regular = 1,
+  PrimaryNew = 0,
+  OtherConstructor = 1,
+  Regular = 2,
 }
 
 pub(super) fn check_rust_outline(
@@ -75,26 +76,49 @@ fn check_import_band_use_prefixes_and_tail_tests(
   diags: &mut Vec<Diagnostic>,
 ) {
   let mut seen_declaration = false;
+  let mut prev_mod: Option<(VisTier, String, usize)> = None;
   for (idx, item) in items.iter().enumerate() {
     match item {
       Item::Mod(item_mod) if is_cfg_test_mod(item_mod) => {
-        if idx != items.len() - 1 {
+        let has_non_test_after =
+          items[idx + 1..].iter().any(|later| !matches!(later, Item::Mod(m) if is_cfg_test_mod(m)));
+        if has_non_test_after {
           diags.push(Diagnostic::error(
             rel,
             item_mod.ident.span().start().line,
             "rust-tail-tests",
-            "`#[cfg(test)] mod tests;` must be the final item in the file.",
+            "`#[cfg(test)] mod` declarations must stay in a contiguous tail band at the end of the file.",
           ));
         }
       }
       Item::Mod(item_mod) => {
+        let line = item_mod.ident.span().start().line;
         if seen_declaration {
           diags.push(Diagnostic::error(
             rel,
-            item_mod.ident.span().start().line,
+            line,
             "rust-import-band",
             "`mod` declarations must stay in the top module/import band.",
           ));
+        }
+        let tier = classify_vis(&item_mod.vis);
+        let name = item_mod.ident.to_string();
+        if let Some((prev_tier, prev_name, prev_line)) = &prev_mod
+          && (tier, name.as_str()) < (*prev_tier, prev_name.as_str())
+        {
+          diags.push(Diagnostic::error(
+            rel,
+            line,
+            "rust-mod-sorted",
+            format!(
+              "Out-of-order `mod {name}` after `mod {prev_name}` (line {prev_line}); sort non-test `mod` declarations by visibility (`pub` -> `pub(crate)`/`pub(super)` -> private) and alphabetically."
+            ),
+          ));
+        } else {
+          prev_mod = Some((tier, name, line));
+        }
+        if let Some((_, inner_items)) = &item_mod.content {
+          check_nested_mod_sorting(rel, inner_items, diags);
         }
       }
       Item::Use(item_use) => {
@@ -115,6 +139,36 @@ fn check_import_band_use_prefixes_and_tail_tests(
       Item::ExternCrate(_) => {}
       _ => {
         seen_declaration = true;
+      }
+    }
+  }
+}
+
+fn check_nested_mod_sorting(rel: &str, items: &[Item], diags: &mut Vec<Diagnostic>) {
+  let mut prev_mod: Option<(VisTier, String, usize)> = None;
+  for item in items {
+    if let Item::Mod(item_mod) = item
+      && !is_cfg_test_mod(item_mod)
+    {
+      let line = item_mod.ident.span().start().line;
+      let tier = classify_vis(&item_mod.vis);
+      let name = item_mod.ident.to_string();
+      if let Some((prev_tier, prev_name, prev_line)) = &prev_mod
+        && (tier, name.as_str()) < (*prev_tier, prev_name.as_str())
+      {
+        diags.push(Diagnostic::error(
+          rel,
+          line,
+          "rust-mod-sorted",
+          format!(
+            "Out-of-order `mod {name}` after `mod {prev_name}` (line {prev_line}); sort non-test `mod` declarations by visibility (`pub` -> `pub(crate)`/`pub(super)` -> private) and alphabetically."
+          ),
+        ));
+      } else {
+        prev_mod = Some((tier, name, line));
+      }
+      if let Some((_, inner_items)) = &item_mod.content {
+        check_nested_mod_sorting(rel, inner_items, diags);
       }
     }
   }
@@ -201,10 +255,12 @@ fn check_inherent_impl(rel: &str, item_impl: &ItemImpl, diags: &mut Vec<Diagnost
 }
 
 fn impl_method_entry<'a>(method: &'a ImplItemFn, self_ident: Option<&str>) -> FnEntry<'a> {
-  let sub = if method.sig.receiver().is_none()
-    && return_type_mentions_self(&method.sig.output, self_ident)
-  {
-    ImplSubTier::Constructor
+  let is_ctor =
+    method.sig.receiver().is_none() && return_type_mentions_self(&method.sig.output, self_ident);
+  let sub = if is_ctor && method.sig.ident == "new" {
+    ImplSubTier::PrimaryNew
+  } else if is_ctor {
+    ImplSubTier::OtherConstructor
   } else {
     ImplSubTier::Regular
   };
@@ -219,7 +275,7 @@ fn impl_method_entry<'a>(method: &'a ImplItemFn, self_ident: Option<&str>) -> Fn
 
 fn check_tier_order(rel: &str, kind: &str, entries: &[FnEntry<'_>], diags: &mut Vec<Diagnostic>) {
   let mut max_tier = VisTier::Public;
-  let mut max_sub = ImplSubTier::Constructor;
+  let mut max_sub = ImplSubTier::PrimaryNew;
   let mut max_origin = ("", 0usize);
   for entry in entries {
     if entry.tier < max_tier {
@@ -233,15 +289,18 @@ fn check_tier_order(rel: &str, kind: &str, entries: &[FnEntry<'_>], diags: &mut 
         ),
       ));
     } else if (entry.tier, entry.sub) < (max_tier, max_sub) {
-      diags.push(Diagnostic::error(
-        rel,
-        entry.line,
-        "rust-constructor-first",
+      let msg = if entry.sub == ImplSubTier::PrimaryNew {
+        format!(
+          "Primary constructor 'new' appears after same-tier item '{}' (line {}); place `fn new` first in its visibility tier.",
+          max_origin.0, max_origin.1
+        )
+      } else {
         format!(
           "Associated constructor '{}' appears after same-tier method '{}' (line {}); place `Self`-returning constructors at the top of their visibility tier.",
           entry.name, max_origin.0, max_origin.1
-        ),
-      ));
+        )
+      };
+      diags.push(Diagnostic::error(rel, entry.line, "rust-constructor-first", msg));
     } else if (entry.tier, entry.sub) > (max_tier, max_sub) || max_origin.1 == 0 {
       max_tier = entry.tier;
       max_sub = entry.sub;

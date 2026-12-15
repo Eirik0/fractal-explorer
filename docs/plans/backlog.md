@@ -68,12 +68,6 @@ roadmap only when ready to schedule implementation.
        `finalize` plus optional parallel `claude -p --json-schema` or CLI `--output-schema` fan-out)
        reusing Stage-0 `repo_lint digest`, Stage-1 rubric slicing, and Stage-2 arbitration outside
        Antigravity's `run_workflow` sandbox.
-- **Zero-dependency `repo_lint lsp` server & internal VS Code `.vsix` diagnostics extension:**
-  - Add a ~120-line `Content-Length` JSON-RPC 2.0 `stdio` `lsp` subcommand to `tools/repo_lint`
-    (reusing `serde_json` + in-memory `syn` / `oxc_parser` / `pulldown-cmark` checks and optional
-    `tools.py_repo_lint` checks on open/save) paired with a zero-npm-dependency ~80-line VS Code
-    client packaged locally via Python `zipfile` into `.vsix`, surfacing live IDE squiggles for
-    `repo_lint` and `py_repo_lint` rules alongside `oxc.oxc-vscode` (`project/*`).
 - **Iterative Roadmap Loop (on-demand planning workflow):**
   - Explore a multi-lens roadmap authoring and critique workflow (dependency ordering, scope cuts,
     hot-path/numerical soundness, and cross-phase rework prevention) if future multi-phase technical
