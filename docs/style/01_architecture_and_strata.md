@@ -65,7 +65,7 @@ flowchart LR
   formatter, `repo_lint.toml`, and `project.toml` ceilings against the base branch
   (`fetch_depth = 0`) and rejects any PR touching `S1` files that relaxes numeric complexity,
   line-count, print-width, stem-count, or byte-budget limits or reintroduces a
-  `repo_lint_baseline.json` waiver file.
+  `repo_lint_waivers.toml` waiver file.
 
 ## 3. Separation of Concerns: Three Laws & Axis A / B Boundaries
 

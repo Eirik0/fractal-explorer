@@ -77,14 +77,18 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   positional bools on public APIs (`no-ambiguous-bool-params`) and nested named functions inside
   bodies (`no-nested-named-fns`), and assert contracts via split single-condition Rust `assert!`
   (`rust-split-assert`) / pure TS `assert(cond, "msg")` (leaving TS narrowing chains unsplit).
-- **Determinism & two-tier gates:** Use `BTreeMap` or sorted `Vec`; separate `0-ULP` algebraic /
+- **Determinism & three-tier gates:** Use `BTreeMap` or sorted `Vec`; separate `0-ULP` algebraic /
   hardware-FMA parity from `1–2 ULP` host-`libm` transcendental ops; keep `just check` hermetic
-  (`< 2.0 s` `cargo-nextest` timeout + `wasm32` Clippy), backed by `just check-deep` (Miri +
-  `--release` `deep-tests` + `release-symbols` `check-symbols`).
+  (`< 2.0 s` `cargo-nextest` timeout, `wasm32` Clippy, and bounded tail-band `proptest`/
+  `fast-check`/`Hypothesis` suites under `prop-case-bound` and `test-prop-tail-band`), backed by
+  `just check-deep` (Miri + `--release` `deep-tests` + `release-symbols` `check-symbols`) and Tier-3
+  diff-scoped `just check-mutants` (`.cargo/mutants.toml` locally and selective `workflow_dispatch`
+  CI; automatically triggered before handoff on risky `crates/` numerical, concurrency, kernel, or
+  wire-validation diffs).
 - **Zero naked suppressions & anti-ratchet:** Ban naked suppressions, production `as unknown as T`,
-  weakened assertions, and `S1` ceiling or baseline-waiver relaxations (`just check-thresholds`);
-  use `#[expect(..., reason = "...")]` (exempting TS test fakes, single-line
-  `typescript/no-unsafe-type-assertion -- <reason>` in `worker_transport.ts`, and
+  weakened assertions, and `S1` ceiling or TOML waiver (`repo_lint_waivers.toml`) relaxations
+  (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes,
+  single-line `typescript/no-unsafe-type-assertion -- <reason>` in `worker_transport.ts`, and
   `# pyright: ignore[reportAny]` in the 5 Python boundary decoders). Halt and align via
   [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) on spec conflicts.
 
@@ -109,9 +113,8 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   asked in the current turn**.
 - **Adversarial review ([`review-loop`](.agents/skills/review-loop/SKILL.md)):** Run `review-loop`
   after `just check` on risky single-commit changes and end-of-branch holistic `origin/main...`
-  (`<= 2` rounds) on multi-commit branches; track plans in [`roadmap.md`](docs/plans/roadmap.md),
-  [`style_roadmap.md`](docs/plans/style_roadmap.md), and [`backlog.md`](docs/plans/backlog.md); and
-  keep `AGENTS.md` LF-only `< 15,000` bytes.
+  (`<= 2` rounds) on multi-commit branches; track plans in [`roadmap.md`](docs/plans/roadmap.md) and
+  [`backlog.md`](docs/plans/backlog.md); and keep `AGENTS.md` LF-only `< 15,000` bytes.
 
 ## 6. Six-Rung Comments & Language Counter-Priors
 

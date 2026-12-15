@@ -18,9 +18,9 @@ single three-stage pipeline:
    (`syn`, `oxc_parser`, `pulldown-cmark`, `toml`, `serde_json`, and Python 3.15 `ast` + `tokenize`,
    with zero structured-grammar regexes): prod/test/config LoC deltas, per-commit rename-vs-edit
    purity, `pub`/`export` signature deltas, `[prod]`/`[test]` import edges, peer boundary constants,
-   aggregate `.github/workflows/*.yaml` triggers, active/next `docs/plans/roadmap.md` and
-   `docs/plans/style_roadmap.md` milestones, non-blocking `governance_delta`, deterministic 4-part
-   `review_map`, and a compact `digest_snapshot` for stateless Pass-2 delta checks.
+   aggregate `.github/workflows/*.yaml` triggers, active/next `docs/plans/roadmap.md` milestones,
+   non-blocking `governance_delta`, deterministic 4-part `review_map`, and a compact
+   `digest_snapshot` for stateless Pass-2 delta checks.
 2. **Stage 1 (`rubric.py` + `arbiter/macro.py`):** Runs **2 universal tactical lenses**
    (`simplification-architecture` and `idioms-tests-docs`) plus **only the path-matched domain
    specialists** (`systems-concurrency-math`, `ui-layout-css-a11y`, `ci-build-tooling`,

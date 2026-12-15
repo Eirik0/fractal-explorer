@@ -351,7 +351,10 @@ fn validate_markdown_link_dest(
 
 fn is_doc_command_checked_markdown(rel: &str) -> bool {
   matches!(rel, "AGENTS.md" | "README.md")
-    || ((rel.starts_with(".agents/") || rel.starts_with("docs/proofs/")) && has_ext(rel, "md"))
+    || ((rel.starts_with(".agents/")
+      || rel.starts_with("docs/proofs/")
+      || rel.starts_with("docs/style/"))
+      && has_ext(rel, "md"))
 }
 
 fn parse_justfile_public_commands(raw: &str) -> BTreeSet<String> {

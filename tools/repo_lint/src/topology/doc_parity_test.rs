@@ -15,6 +15,9 @@ alias run-dev := run-server-dev
 check:
   cargo test
 
+check-mutants:
+  uv run --locked python -m tools.ci.mutants
+
 run-server-release *args:
   cargo run -- {{args}}
 
@@ -39,7 +42,7 @@ just stale-shell-cmd # trailing comment
 let msg = "just ignored_in_rust_fence";
 ```
 -- docs/style/02_testing.md --
-Deferred recipe `just check-mutants` in `docs/style/**` is outside checked globs until SG-3b-2.
+Live recipe `just check-mutants` passes, while unknown `just nonexistent-style-cmd` must fail.
 "#;
   let files = parse_txtar(archive);
   let temp = std::env::temp_dir().join(format!("repo_lint_doc_cmd_{}", std::process::id()));
@@ -59,12 +62,15 @@ Deferred recipe `just check-mutants` in `docs/style/**` is outside checked globs
 
   let flagged: Vec<(&str, &str)> =
     diags.iter().map(|d| (d.file.as_str(), d.message.as_str())).collect();
-  assert_eq!(diags.len(), 3, "{flagged:?}");
+  assert_eq!(diags.len(), 4, "{flagged:?}");
   assert!(diags.iter().all(|d| d.rule == "doc-command-parity"));
   assert!(diags.iter().any(|d| d.file == "AGENTS.md" && d.message.contains("just missing-cmd")));
   assert!(diags.iter().any(|d| d.file == "AGENTS.md" && d.message.contains("just check-s0-fast")));
   assert!(
     diags.iter().any(|d| d.file == "README.md" && d.message.contains("just stale-shell-cmd"))
   );
+  assert!(diags.iter().any(|d| {
+    d.file == "docs/style/02_testing.md" && d.message.contains("just nonexistent-style-cmd")
+  }));
   drop(fs::remove_dir_all(&temp));
 }

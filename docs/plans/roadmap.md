@@ -70,8 +70,7 @@ unidirectional UI state, and two-tier verification.
 
 ### Phase 2b — Style Overhaul, Composite `tsc -b` UI Packages, & `AppStateSnapshot`
 
-- [ ] **Style guide, domain proofs, `S0` `repo_lint`, & codebase overhaul
-      ([`style_roadmap.md`](style_roadmap.md)):**
+- [x] **Style guide, domain proofs, `S0` `repo_lint`, & codebase overhaul:**
   - **Toolchains & formatting (`SG-1`, `SG-2a`):** Exact `X.Y.Z`-pinned `rust-toolchain.toml`
     (`wasm32-unknown-unknown`) + 4-OS prebuilt `mise.toml`/`mise.lock` + `.gitattributes` binary and
     `linguist-generated` rules + fast `cmd.exe` binary-only `justfile` (`just >= 1.57.0`,
@@ -104,24 +103,60 @@ unidirectional UI state, and two-tier verification.
     `config-sorted`), `no-ambiguous-bool-params` + `rust-split-assert` + `no-nested-named-fns`,
     `<= 800`L/`46,080`B `file-budget` + `> 500`-line `S1` split radar, `doc-command-parity`, short
     `<id>#<slug>` `doc-ref:` citations + bidirectional `proof-symbol-parity`, `proptest >= 1.9` /
-    `fast-check` / `Hypothesis` stateful trace & parser-totality suites, local + `workflow_dispatch`
-    diff-scoped `just check-mutants` (with agent trigger rules in `AGENTS.md` / skills), renaming
-    optional brownfield waiver support to TOML (`repo_lint_waivers.toml`), and retiring standalone
-    `docs/plans/style_roadmap.md` ahead of composite UI package splitting (deferring the 5
-    `mount*Settings` container-parameter refactors, closure-state replacement, and
-    `core-{protocol,dom,worker}` package moves to the next Phase 2b milestone).
-- [ ] **Zero-dependency `repo_lint lsp`, deterministic `--fix` / CodeActions, & VS Code `.vsix`
-      extension:**
-  - Add a `Content-Length` JSON-RPC 2.0 `stdio` `lsp` subcommand to `tools/repo_lint` surfacing live
-    open/save `textDocument/publishDiagnostics` across Rust, TypeScript, Markdown, TOML/JSON, and
-    optional `tools.py_repo_lint` Python checks alongside `oxc.oxc-vscode` (`project/*`).
-  - Extend `Diagnostic` with optional byte-span text edits to provide deterministic `repo_lint fix`
-    (wired into `just fix`) and LSP `textDocument/codeAction` Quick Fixes for the 5 mechanical
-    sorting/spacing rules (`#[derive]`, `rust-attr-order`, `rust-mod-sorted`, `rust-item-spacing`,
-    and `config-sorted`) while keeping semantic rules diagnostic-only.
-  - Ship a zero-npm-dependency VS Code client packaged locally into `.vsix` via Python `zipfile`
-    before `Phase 3` begins.
-- [ ] **Composite `tsc -b` multilayer UI & unidirectional `AppStateSnapshot` reconciliation:**
+    `fast-check` / `Hypothesis` stateful trace & parser-totality suites (`prop-case-bound` +
+    `test-prop-tail-band`), local + selective `workflow_dispatch` (`scope` + `base_ref`) diff-scoped
+    `just check-mutants` (with agent trigger rules in `AGENTS.md` / skills), dictionary sort/dedup
+    under `config-sorted`, renaming optional brownfield waiver support to TOML
+    (`repo_lint_waivers.toml`), and retiring standalone `docs/plans/style_roadmap.md` ahead of
+    composite UI package splitting.
+- [ ] **`Phase 2b-1` — 3-Crate `tools/repo_lint` `RepoVfs` Workspace, `proof-ref:`, `tools/tasks/`,
+      & `S0 -> S2` Config Unification:**
+  - Split `tools/repo_lint/` (`12 / 12` root stems) into a 3-crate sub-workspace sharing
+    `tools/repo_lint/Cargo.lock` and `tools/repo_lint/target/` while building a single `repo_lint`
+    binary: `repo_lint_core` (`Config`, in-memory/disk `RepoVfs`, `Diagnostic` + non-overlapping
+    byte-span `TextEdit` `--fix` engine, `tarjan`, and pure AST/config analyzers free of Git CLI and
+    `object`/`wasmparser`), `repo_lint_lsp`, and `repo_lint` (`[[bin]]` CLI + `contracts`,
+    `symbols`, `thresholds`, `metrics`, `digest`).
+  - Rename `doc-ref:` to `proof-ref:` (`proof-ref-anchor`) matching `docs/proofs/` and
+    `proof-symbol-parity`, driven by declarative `[proofs]` (`dir`, `prefix`) in `repo_lint.toml`.
+  - Extract workspace task runners (`clean.py`, `mutants.py`) from `tools/ci/` (`11 / 12` stems)
+    into `tools/tasks/` (`[[targets]] id = "repo-tasks"`), and surface near-ceiling directory stems
+    (`>= 10 / 12`) and `S0`/`S2` large modules (`> 600` lines) in `repo_lint digest` and
+    `just metrics`.
+  - Unify `S0 -> S2` configuration so `review-loop` reads `allowed_suppression_paths` and
+    `AGENTS.md` byte budgets directly from `repo_lint.toml` via `tools.ci.decoders` (shrinking
+    authorized `# pyright: ignore[reportAny]` files from `5` to `4`) and deduplicates JSON Schema
+    builders in `review_loop/_schema.py`.
+- [ ] **`Phase 2b-2` — Native CSS, Strict-HTML, & Custom TypeScript AST Rules in `repo_lint_core`
+      (Retiring `stylelint*`, `html-validate`, & `tools/linters/`):**
+  - Implement zero-dependency Rust CSS (tokenization, `!important` ban, duplicate property/selector
+    checks, curated property allowlist, modern unit/color hygiene, Recess property-group ordering,
+    and cross-rule `var(--*)` parity) and strict-HTML (`<!doctype html>`, void/tag balancing, unique
+    `id`s, double-quoted `attr-sorted`, `kebab-case` `id`/`class`, `no-inline-script`,
+    `require-main`, form label/button accessibility, `crossorigin` SRI, and `data-tab-target="#id"`
+    parity) analyzers in `repo_lint_core`, removing `stylelint*` and `html-validate` (`-111` npm
+    packages).
+  - Port the 7 single-file `project/*` TypeScript AST rules (`class-encapsulation`,
+    `declaration-spacing`, `identifier-case`, `no-inline-style-attribute`, `no-side-effect-assert`,
+    `pure-api-contract`, `safe-url-sink`) onto `repo_lint_core`'s `oxc_ast` pass—deleting
+    `tools/linters/`, `jsPlugins` serialization in `.oxlintrc.json`, and the 3-OS
+    `check-tests-linters` CI job while keeping native `oxlint`/`tsgolint`, `knip`, `tombi`, and
+    `cspell`—and replace `.agents/skills/custom-linter-rules` with `s0-verifiers-and-lsp` (updating
+    `linters-agentic-meta` and `ci-build-tooling` specialist routing).
+- [ ] **`Phase 2b-3` — Deterministic `repo_lint fix`, `repo_lint lsp`, & Zero-Dependency VS Code
+      `.vsix` Extension:**
+  - Wire deterministic `repo_lint fix` into `just fix` and LSP `textDocument/codeAction` Quick Fixes
+    (`source.fixAll.repo-lint`) across Rust (`#[derive]`, `rust-attr-order`, `rust-mod-sorted`,
+    `rust-item-spacing`), TypeScript (`declaration-spacing`), HTML (`attr-sorted`), CSS (Recess
+    property ordering), and TOML/JSON/dictionaries (`config-sorted`), keeping semantic rules
+    diagnostic-only.
+  - Implement `repo_lint lsp` (`Content-Length` JSON-RPC 2.0 `stdio`, UTF-8 <-> UTF-16 position
+    codec, open-buffer `RepoVfs` overlays, `publishDiagnostics`, clickable `proof-ref:`
+    `DocumentLink`s, and optional `tools.py_repo_lint` diagnostics) paired with a zero-npm-dep VS
+    Code client (`tools/vscode-repo-lint/`, launching the prebuilt `repo_lint` binary without Cargo
+    lock contention and packaged into `.vsix` via Python `zipfile` in `tools/tasks/`).
+- [ ] **`Phase 2b-4` — Composite `tsc -b` Multilayer UI & Unidirectional `AppStateSnapshot`
+      Reconciliation:**
   - Route `"composite": true` and `"emitDeclarationOnly": true` `.d.ts` and `.tsbuildinfo` outputs
     cleanly to `target/` (resolving `TS6310` and `TS5096` under `allowImportingTsExtensions`),
     enforce strict `ESNext` (`core-protocol`), `DOM` (`core-dom`), and `WebWorker` (`core-worker`)
@@ -129,14 +164,11 @@ unidirectional UI state, and two-tier verification.
     build `src/server/` and `src/web/` from dedicated Vite roots.
   - Export Wasm FFI entrypoints with `#[unsafe(export_name = "strictCamelCase")]` typed in
     `*_api.ts` alongside deterministic `S0` `wire.rs -> protocol_api.ts` contract generation so
-    ES2022 `#private` encapsulation and `project/identifier-case` stay aligned, and replace one-shot
+    ES2022 `#private` encapsulation and `project/identifier-case` stay aligned, replace one-shot
     closure-owned `mount*Settings` state with a single idempotent **`AppStateSnapshot` +
-    `sync(state)`** store ready for Undo/Redo, Reconnect, Presets, and `#...` share links.
-- [ ] **Composite UI `review-loop` path-routing & skill sync (`.agents/`):**
-  - Update `project.toml` (`[[review.specialists]]` and `rubric_test.py`) for
-    `core-{protocol,dom,worker}` + `{server,web}` so `systems-concurrency-math` and
-    `ui-layout-css-a11y` cover every split UI package, and sync `ui-architecture-and-ux/SKILL.md`
-    (`AppStateSnapshot` + `core-{protocol,dom,worker}`).
+    `sync(state)`** store ready for Undo/Redo, Reconnect, Presets, and `#...` share links, and sync
+    `project.toml` (`[[review.specialists]]`, `rubric_test.py`) and
+    `ui-architecture-and-ux/SKILL.md`.
 
 ---
 

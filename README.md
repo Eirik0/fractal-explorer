@@ -125,6 +125,7 @@ launch:
 | `just check-thresholds`                | Reject lint-ceiling relaxations or reintroduced baseline waivers on changes touching Stratum `S1`              |
 | `just metrics`                         | Report non-blocking Git co-change, stem-count, `> 500`-line `S1` radar, surface, waiver, and bundle telemetry  |
 | `just check-deep`                      | Run Miri on atomic/SIMD modules, release high-iteration numerical oracles, and `release-symbols` FMA audits    |
+| `just check-mutants`                   | Run Tier-3 diff-scoped `cargo-mutants` audit against `origin/main` over changed workspace Rust crates          |
 | `just check-embed`                     | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`                      |
 | `just fix`                             | Regenerate `*_api.ts` contracts, `ci.yaml`, and auto-format/fix code, configs, HTML, CSS, and Markdown         |
 | `just clean`                           | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                                           |
@@ -157,9 +158,9 @@ launch:
 - `tools/ci/` — Declarative Target-DAG CI compiler (`project.toml` + `.github/ci.toml` -> static
   per-OS `.github/workflows/ci.yaml` with `setup-repo-lint` / `REPO_LINT_BIN` binary handoff), PR
   reverse-dependency change detector, terminal gate evaluator, `.venv`-safe cross-OS cleanup helper
-  (`clean.py`), `CWD`-safe Git subprocess boundary (`git_cli.py`), declarative JSON/TOML boundary
-  decoders (`decoders.py`), multi-OS release planner/packager (`release.py`), and co-located
-  `pytest`/`Hypothesis` `*_test.py` suites.
+  (`clean.py`), `CWD`-safe Git subprocess boundary (`git_cli.py`), diff-scoped `cargo-mutants`
+  runner (`mutants.py`), declarative JSON/TOML boundary decoders (`decoders.py`), multi-OS release
+  planner/packager (`release.py`), and co-located `pytest`/`Hypothesis` `*_test.py` suites.
 - `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`,
   `rust-and-os.txt`, `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
 - `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management
@@ -180,10 +181,5 @@ launch:
   roadmap across workspace crates, `wasm32` GitHub Pages, dirty-tile + frame-ack streaming,
   `Oklab`/3D shading, BLA deep-zoom perturbation, Forward-Mode AD formula compilation, and
   co-located WebGPU acceleration.
-- [`docs/plans/style_roadmap.md`](docs/plans/style_roadmap.md) — Practical 5-guide style corpus
-  (`docs/style/`), domain mathematical and concurrency proofs (`docs/proofs/`), isolated Stratum
-  `S0` static verifiers (`tools/repo_lint/` + `tools/py_repo_lint/` + `project.toml` +
-  `repo_lint.toml`), polyglot toolchain (`mise.toml` + `mise.lock` + `justfile` + `uv.lock`), and
-  active milestone overhaul plan.
 - [`docs/plans/backlog.md`](docs/plans/backlog.md) — Unscheduled feature ideas, UX explorations, and
   agentic workflow concepts parked outside the active milestone sequence.

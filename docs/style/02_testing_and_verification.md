@@ -3,14 +3,6 @@
 This guide defines how unit, property, integration, release-oracle, and mutation tests are named,
 isolated, and executed across Rust, TypeScript, and Python.
 
-> [!NOTE]
-> Co-located `*_test.{ts,rs,py}` siblings and `<stem>_test/` suites, `tests/it/main.rs`
-> consolidation, `wasm32` / `check-symbols`, deterministic 3-language & config ordering,
-> `<= 800`L/`46,080`B `file-budget`, `doc-command-parity`, bidirectional `proof-symbol-parity`, and
-> zero-baseline `repo_lint` enforcement are live; `proptest` / `fast-check` / `Hypothesis` property
-> & stateful-trace suites, `just check-mutants`, and `docs/style/**` `doc-command-parity` expansion
-> land in `SG-3b-2` (see [`style_roadmap.md`](../plans/style_roadmap.md)).
-
 ## 1. Code–Specimen Separation & Co-Located `*_test` Gate
 
 - **Code–Specimen Separation Law:** Executable tests live in formatted, linted `*_test.{rs,ts,py}`
@@ -70,7 +62,11 @@ isolated, and executed across Rust, TypeScript, and Python.
     (`--import-mode=importlib`), using `def test_*` functions, `_`-prefixed helpers, `Protocol`
     fakes and `pytest.MonkeyPatch` (passing `basedpyright` `reportAny = "error"` with zero
     `# noqa`), `tmp_path`, and `Hypothesis` `@given` properties (never combining function-scoped
-    fixtures like `tmp_path` with `@given`).
+    fixtures like `tmp_path` with `@given`). Keep all Tier-1 property tests across Rust
+    (`ProptestConfig::with_cases(1..=64)`), TypeScript (`{ numRuns: 1..200 }`), and Python
+    (`@settings(max_examples=1..60)`) explicitly bounded (`prop-case-bound`), free of
+    `.proptest-regressions` / `.hypothesis` disk state (`database=None` in `conftest.py`), and
+    grouped in a contiguous trailing band after deterministic unit tests (`test-prop-tail-band`).
 
 ## 3. Host Encapsulation, Hermeticity, & Numerical Tolerances
 
@@ -117,9 +113,11 @@ isolated, and executed across Rust, TypeScript, and Python.
    artifacts to prove `0` software `libm::fma`/`fmaf` linkage, and `--release --features deep-tests`
    numerical, metamorphic, stateful-trace, and parser-totality oracles. Run locally before
    committing changes to `crates/`.
-4. **Tier 3 — Diff-Scoped Mutation Audit (`just check-mutants`):** Runs `cargo mutants` over the
-   branch diff against `origin/main` (`.cargo/mutants.toml` setting `gitignore = true` and excluding
-   only mathematically equivalent fast-path or work-stealing heuristics). Triggered locally before
-   final handoff on branches modifying non-trivial numerical, concurrency, kernel, or
-   wire-validation logic under `crates/` and exposed on demand via `workflow_dispatch` CI
-   (`fetch_depth = 0`, non-blocking on routine PRs).
+4. **Tier 3 — Diff-Scoped Mutation Audit (`just check-mutants`):** Runs `cargo mutants --in-diff`
+   via `tools/ci/mutants.py` over the workspace Rust diff against `origin/main`
+   (`.cargo/mutants.toml` setting `gitignore = true`, `test_tool = "nextest"`,
+   `additional_cargo_args = ["--locked"]`, and principled `Display`-only exclusions). Automatically
+   triggered by agents before final handoff on branches modifying non-trivial numerical,
+   concurrency, kernel, or wire-validation logic under `crates/`, and exposed on demand in CI via
+   selective `workflow_dispatch` (`scope = check-mutants` with optional `base_ref`,
+   `fetch_depth = 0`, non-blocking on routine PRs).
