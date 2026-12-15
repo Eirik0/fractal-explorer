@@ -14,13 +14,16 @@ for Python AST outline checks:
 
 - **`repo_lint_core` (`tools/repo_lint/crates/repo_lint_core/`):** Pure, zero-Git,
   zero-symbol-parser verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots
-  (`check_vfs`, `check_vfs_raw`, and `check_file`), returning `Diagnostic` records with optional
-  UTF-8 `ByteSpan` highlights and non-overlapping `TextEdit` records.
+  (`check_vfs`, `check_vfs_raw`, `check_vfs_domains` over `CheckDomain`, and `check_file`),
+  returning `Diagnostic` records with optional UTF-8 `ByteSpan` highlights and non-overlapping
+  `TextEdit` records.
 - **`repo_lint_lsp` (`tools/repo_lint/crates/repo_lint_lsp/`):** Editor-facing `WorkspaceSession`
   combining `RepoVfs::with_overlay(...)` and `repo_lint_core::check_file(...)` with exact UTF-8 <->
   UTF-16 LSP range translation.
-- **`repo_lint` (`tools/repo_lint/crates/repo_lint/`):** Single `[[bin]]` host exposing `check`,
-  `check-thresholds`, `check-symbols`, `emit-contracts`, `metrics`, and `digest`.
+- **`repo_lint` (`tools/repo_lint/crates/repo_lint/`):** Single `[[bin]]` host exposing `check`
+  (`--domain=<all|topology|proofs|rust|ts|css|html>[,...]`, `--format=human|agent-jsonl|github` with
+  automatic `github` annotation output under `GITHUB_ACTIONS=true`), `check-thresholds`,
+  `check-symbols`, `emit-contracts`, `metrics`, and `digest`.
 
 ## Core `check_vfs_raw` + `check_file` + `ByteSpan` / `TextEdit` Invariants
 
@@ -70,5 +73,6 @@ for Python AST outline checks:
 
 ## Verification
 
-1. Fast iteration: `just check-s0` and `just metrics`.
+1. Fast iteration: `just check-s0` plus `just check-architecture` / `just check-lint` (or
+   `just check-fast`) and `just metrics`.
 2. Final gate: `just fix`, `just check`, and `just check-thresholds`.

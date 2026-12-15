@@ -8,7 +8,7 @@ fn run_ts_file(rel: &str, src: &str) -> Vec<crate::diagnostics::Diagnostic> {
   let corpus = ProofCorpus::default();
   let mut tracker = ProofRefTracker::new(&corpus, &cfg.proofs);
   let mut diags = Vec::new();
-  check_ts_file(rel, src, &cfg, &mut tracker, &mut diags);
+  check_ts_file(rel, src, &cfg, Some(&mut tracker), &mut diags);
   diags
 }
 

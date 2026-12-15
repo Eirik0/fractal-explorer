@@ -222,13 +222,23 @@ needs = ["check-format-rust", "check-format-toml"]
 os_matrix = true
 env = { CLIPPY_CONF_DIR = "." }
 targets = ["*"]
-step_name = "🏛️ Verify Stratum S0 (repo_lint)"
+step_name = "🏛️ Verify and build Stratum S0 (repo_lint)"
 run = [
   "cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings",
   "cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
   "cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace",
-  "cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check",
+  "cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint",
 ]
+
+[[jobs]]
+id = "check-architecture"
+emoji = "🧭"
+toolchains = []
+tool_deps = ["repo-lint"]
+needs = ["check-s0"]
+targets = ["*"]
+step_name = "🧭 Verify topology, contracts, and proof-ref parity (repo_lint)"
+run = ["./tools/repo_lint/target/debug/repo_lint check --domain=topology,proofs"]
 
 [[jobs]]
 id = "check-thresholds"
@@ -244,10 +254,33 @@ run = ["./tools/repo_lint/target/debug/repo_lint check-thresholds"]
 # --- Language Linting & Dependency Audits ---
 
 [[jobs]]
+id = "check-lint-css"
+emoji = "🎨"
+toolchains = []
+tool_deps = ["repo-lint"]
+needs = ["check-format-oxfmt", "check-s0"]
+targets = ["*"]
+filter_globs = ["**/*.css"]
+step_name = "✨ Check lint (S0 CSS)"
+run = ["./tools/repo_lint/target/debug/repo_lint check --domain=css"]
+
+[[jobs]]
+id = "check-lint-html"
+emoji = "🌐"
+toolchains = []
+tool_deps = ["repo-lint"]
+needs = ["check-format-oxfmt", "check-s0"]
+targets = ["*"]
+filter_globs = ["**/*.html"]
+step_name = "✨ Check lint (S0 strict HTML)"
+run = ["./tools/repo_lint/target/debug/repo_lint check --domain=html"]
+
+[[jobs]]
 id = "check-lint-ts"
 emoji = "⚡"
 toolchains = ["node"]
-needs = ["check-format-oxfmt"]
+tool_deps = ["repo-lint"]
+needs = ["check-format-oxfmt", "check-s0"]
 targets = ["*"]
 filter_globs = [
   "**/*.cjs",
@@ -268,10 +301,11 @@ paths = [
   "@node",
   "@ts-configs",
 ]
-step_name = "✨ Check lint (oxlint & knip)"
+step_name = "✨ Check lint (oxlint, knip, & S0 TS AST)"
 run = [
   "npx oxlint .",
   "npx knip",
+  "./tools/repo_lint/target/debug/repo_lint check --domain=ts",
 ]
 
 [[jobs]]
@@ -332,6 +366,20 @@ run = [
   "cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -- -D warnings",
   "cargo doc --locked --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
 ]
+
+[[jobs]]
+id = "check-lint-rust-ast"
+emoji = "📐"
+toolchains = []
+tool_deps = ["repo-lint"]
+needs = ["check-format-rust", "check-s0"]
+targets = ["*"]
+filter_globs = [
+  "**/Cargo.toml",
+  "**/*.rs",
+]
+step_name = "✨ Check lint (S0 Rust outline & hygiene)"
+run = ["./tools/repo_lint/target/debug/repo_lint check --domain=rust"]
 
 [[jobs]]
 id = "check-lint-toml"

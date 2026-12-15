@@ -52,7 +52,7 @@ build-ui: check-types-ts
 check-fast: check-ci check-s0-fast check-format check-lint-ts-fast check-lint-python check-lint-rust-fast check-types check-tests-python check-tests-rust-unit check-tests-ui
 
 # Run full Tier-1 static verification, unit + doc tests, embedded UI check, and dependency audit
-check: check-ci check-spelling check-format check-s0 check-types check-lint check-tests check-embed check-deny
+check: check-ci check-spelling check-format check-s0 check-architecture check-types check-lint check-tests check-embed check-deny
 
 # Compile, lint, self-test, and execute Stratum S0 repository verifier (skipping S0 rustdoc)
 [env("CLIPPY_CONF_DIR", ".")]
@@ -62,13 +62,17 @@ check-s0-fast:
   cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
   cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
 
-# Compile, lint, doc-check, self-test, and execute Stratum S0 repository verifier
+# Compile, lint, doc-check, and self-test the Stratum S0 verifier workspace
 [env("CLIPPY_CONF_DIR", ".")]
 check-s0:
   cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
   cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
   cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
+  cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint
+
+# Verify repository topology, file budgets, config sorting, wire contracts, and proof-ref parity
+check-architecture:
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=topology,proofs
 
 # Reject threshold or baseline relaxations on changes touching Stratum S1
 check-thresholds:
@@ -112,8 +116,8 @@ check-format: check-format-oxfmt check-format-python check-format-rust check-for
 # Check static types across Python and TypeScript
 check-types: check-types-python check-types-ts
 
-# Run all linters across TypeScript, Markdown, Python, Rust, TOML, and workflows
-check-lint: check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml check-lint-workflows
+# Run all linters across CSS, HTML, TypeScript, Markdown, Python, Rust, TOML, and workflows
+check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-rust-ast check-lint-toml check-lint-workflows
 
 # Run all unit and doc test suites
 check-tests: check-tests-python check-tests-rust check-tests-ui
@@ -181,15 +185,24 @@ check-types-python:
 check-types-ts:
   npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json
 
+# Lint CSS stylesheets with S0 native CSS analyzer
+check-lint-css:
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=css
+
+# Lint HTML documents with S0 strict-HTML analyzer
+check-lint-html:
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=html
+
 # Lint TypeScript with oxlint (fast inner-loop helper)
 [private]
 check-lint-ts-fast:
   npx oxlint .
 
-# Lint TypeScript and check unused exports
+# Lint TypeScript with oxlint, knip, and S0 TypeScript AST rules
 check-lint-ts:
   npx oxlint .
   npx knip
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=ts
 
 # Auto-fix TypeScript lint issues
 fix-lint-ts:
@@ -224,6 +237,10 @@ check-lint-rust:
   cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
   cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -- -D warnings
   cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+
+# Lint Rust source files with S0 Rust outline and hygiene rules
+check-lint-rust-ast:
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=rust
 
 # Auto-fix Rust clippy lints
 [env("CLIPPY_CONF_DIR", ".")]

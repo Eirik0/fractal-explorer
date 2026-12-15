@@ -68,6 +68,10 @@ impl<'a> ProofRefTracker<'a> {
     Self { corpus, syntax: ProofRefSyntax::from_config(proofs), cited: TheoremKeySet::new() }
   }
 
+  pub(crate) fn marker(&self) -> &str {
+    &self.syntax.marker
+  }
+
   pub(crate) fn into_cited(self) -> TheoremKeySet {
     self.cited
   }

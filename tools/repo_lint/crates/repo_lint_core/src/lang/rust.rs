@@ -26,7 +26,7 @@ pub(super) fn check_rust_file(
   file: (&str, &str),
   ctx: &RustFileContext<'_>,
   mounted_paths_by_crate: &mut CrateMountMap,
-  proof_tracker: &mut ProofRefTracker<'_>,
+  proof_tracker: Option<&mut ProofRefTracker<'_>>,
   diags: &mut Vec<Diagnostic>,
 ) {
   let (rel, content) = file;
@@ -35,7 +35,9 @@ pub(super) fn check_rust_file(
   for (line, text) in &comments {
     check_comment_text(rel, *line, text, diags);
   }
-  proof_tracker.check_rust_comments((rel, content), &comments, !is_test, diags);
+  if let Some(tracker) = proof_tracker {
+    tracker.check_rust_comments((rel, content), &comments, !is_test, diags);
+  }
 
   let parsed = match syn::parse_file(content) {
     Ok(file) => file,
@@ -58,6 +60,16 @@ pub(super) fn check_rust_file(
   }
   let hygiene_ctx = RustHygieneContext { cfg: ctx.cfg, crate_roots: ctx.crate_roots };
   hygiene::check_rust_ast_hygiene(rel, &parsed, &hygiene_ctx, mounted_paths_by_crate, diags);
+}
+
+pub(super) fn check_rust_proof_refs(
+  file: (&str, &str),
+  proof_tracker: &mut ProofRefTracker<'_>,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let (rel, content) = file;
+  let comments = scan_rust_comments(content);
+  proof_tracker.check_rust_comments((rel, content), &comments, !is_test_like_path(rel), diags);
 }
 
 #[cfg(test)]

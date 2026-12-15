@@ -7,20 +7,23 @@ use crate::diagnostics::Diagnostic;
 use crate::rules::proofs::ProofRefTracker;
 
 pub(super) fn check_markdown_file(
-  rel: &str,
-  content: &str,
+  file: (&str, &str),
   cfg: &RepoLintConfig,
-  proof_tracker: &ProofRefTracker<'_>,
+  check_fences: bool,
+  proof_tracker: Option<&ProofRefTracker<'_>>,
   diags: &mut Vec<Diagnostic>,
 ) {
+  let (rel, content) = file;
   let proofs_prefix = cfg.proofs.dir_prefix();
   if !is_governed_markdown(rel, &proofs_prefix) {
     return;
   }
-  if rel.starts_with("docs/") || rel.starts_with(&proofs_prefix) {
+  if check_fences && (rel.starts_with("docs/") || rel.starts_with(&proofs_prefix)) {
     check_markdown_fences(rel, content, cfg.general.max_doc_fence_columns, diags);
   }
-  proof_tracker.check_markdown(rel, content, diags);
+  if let Some(tracker) = proof_tracker {
+    tracker.check_markdown(rel, content, diags);
+  }
 }
 
 fn check_markdown_fences(rel: &str, markdown: &str, max_cols: usize, diags: &mut Vec<Diagnostic>) {

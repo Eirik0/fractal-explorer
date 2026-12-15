@@ -22,8 +22,10 @@ EXPECTED_S1_RUST_JOBS = frozenset(
     "check-spelling",
     "check-format-rust",
     "check-s0",
+    "check-architecture",
     "check-thresholds",
     "check-lint-rust",
+    "check-lint-rust-ast",
     "check-tests-rust",
     "check-deep",
     "build-release",
@@ -77,7 +79,7 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
     assert scheduled == EXPECTED_S1_RUST_JOBS
     assert "check-mutants" not in scheduled
     summary = detect.render_detection_summary(rust_plan)
-    assert "**8 / 22**" in summary
+    assert "**10 / 26**" in summary
     assert f"`{rust_path}`" in summary
 
   py_verifier_plan = detect.evaluate_changes(
@@ -123,6 +125,9 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   assert "build-release" in ui_jobs
   assert "check-tests-ui" in ui_jobs
   assert "check-lint-rust" not in ui_jobs
+  assert "check-lint-rust-ast" not in ui_jobs
+  assert "check-lint-css" not in ui_jobs
+  assert "check-lint-html" not in ui_jobs
   assert "check-tests-rust" not in ui_jobs
   assert "check-deep" not in ui_jobs
 
@@ -397,6 +402,29 @@ def test_targets_cover_every_tracked_file_and_ci_paths_avoid_shadowing_wildcards
     assert shadow_globs == [], (
       f"Job '{job.id}' uses global wildcard paths {shadow_globs} instead of targets + filter_globs"
     )
+
+
+def test_css_and_html_domain_job_routing() -> None:
+  live_cfg = config.load_config()
+  ui_prefix = live_cfg.targets["ui"].paths[0].split("*", 1)[0]
+
+  css_plan = detect.evaluate_changes(live_cfg, "pull_request", (f"{ui_prefix}src/styles.css",))
+  css_jobs = {item.job.id for item in css_plan.decisions if item.run}
+  assert {"check-s0", "check-architecture", "check-lint-css"} <= css_jobs
+  assert "check-lint-html" not in css_jobs
+  assert "check-lint-rust-ast" not in css_jobs
+
+  html_plan = detect.evaluate_changes(live_cfg, "pull_request", (f"{ui_prefix}index.html",))
+  html_jobs = {item.job.id for item in html_plan.decisions if item.run}
+  assert {"check-s0", "check-architecture", "check-lint-html"} <= html_jobs
+  assert "check-lint-css" not in html_jobs
+  assert "check-lint-rust-ast" not in html_jobs
+
+  _, foundation_lib = _discover_host_and_foundation_rust_sources()
+  foundation_manifest = (Path(foundation_lib).parent.parent / "Cargo.toml").as_posix()
+  manifest_plan = detect.evaluate_changes(live_cfg, "pull_request", (foundation_manifest,))
+  manifest_jobs = {item.job.id for item in manifest_plan.decisions if item.run}
+  assert "check-lint-rust-ast" in manifest_jobs
 
 
 @settings(max_examples=30)

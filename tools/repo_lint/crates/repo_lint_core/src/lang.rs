@@ -18,11 +18,12 @@ use self::css::{check_css_file, check_css_vfs};
 use self::html::check_html_hygiene;
 use self::markdown::check_markdown_file;
 use self::python::check_python_file;
-use self::rust::{CrateMountMap, RustFileContext, check_rust_file};
-use self::ts::check_ts_file;
+use self::rust::{CrateMountMap, RustFileContext, check_rust_file, check_rust_proof_refs};
 pub use self::ts::is_allowed_ts_boundary_suppression;
+use self::ts::{check_ts_file, check_ts_proof_refs};
 use crate::config::RepoLintConfig;
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
+use crate::rules::CheckDomain;
 use crate::rules::comments::is_test_like_path;
 use crate::rules::proof_symbols::{
   ProofCorpus,
@@ -39,28 +40,59 @@ use crate::vfs::RepoVfs;
 ///
 /// Returns `LintError` when a tracked source, manifest, or proof file fails UTF-8 or TOML parsing.
 pub fn check_languages(vfs: &RepoVfs, cfg: &RepoLintConfig) -> Result<Vec<Diagnostic>, LintError> {
+  check_languages_for_domains(vfs, cfg, &CheckDomain::all_set())
+}
+
+pub(crate) fn check_languages_for_domains(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  domains: &BTreeSet<CheckDomain>,
+) -> Result<Vec<Diagnostic>, LintError> {
+  let run_topology = domains.contains(&CheckDomain::Topology);
+  let run_proofs = domains.contains(&CheckDomain::Proofs);
+  let run_rust = domains.contains(&CheckDomain::Rust);
+  let run_ts = domains.contains(&CheckDomain::Ts);
+  let run_css = domains.contains(&CheckDomain::Css);
+  let run_html = domains.contains(&CheckDomain::Html);
+  let needs_file_loop = run_topology || run_proofs || run_rust || run_ts || run_html;
+
   let files = vfs.files();
   let mut diags = Vec::new();
-  let proof_corpus = load_proof_corpus(vfs, &cfg.proofs, &mut diags)?;
-  let crate_roots = collect_crate_roots(files);
-  let crate_ext_deps = load_all_crate_external_deps(vfs)?;
-  let mut pass = LanguagePass {
-    cfg,
-    crate_roots: &crate_roots,
-    mounted_paths_by_crate: CrateMountMap::new(),
-    proof_tracker: ProofRefTracker::new(&proof_corpus, &cfg.proofs),
-    diags,
+  let proof_corpus = if run_proofs {
+    load_proof_corpus(vfs, &cfg.proofs, &mut diags)?
+  } else {
+    ProofCorpus::default()
   };
 
-  for rel in files {
-    let ext_crates = lookup_external_crates(rel, &crate_ext_deps);
-    pass.dispatch_file(vfs, rel, ext_crates)?;
+  if needs_file_loop {
+    let crate_roots = if run_rust { collect_crate_roots(files) } else { BTreeSet::new() };
+    let crate_ext_deps =
+      if run_rust { load_all_crate_external_deps(vfs)? } else { BTreeMap::new() };
+    let mut pass = LanguagePass {
+      cfg,
+      crate_roots: &crate_roots,
+      domains,
+      mounted_paths_by_crate: CrateMountMap::new(),
+      proof_tracker: ProofRefTracker::new(&proof_corpus, &cfg.proofs),
+      diags,
+    };
+
+    for rel in files {
+      let ext_crates = if run_rust { lookup_external_crates(rel, &crate_ext_deps) } else { None };
+      pass.dispatch_file(vfs, rel, ext_crates)?;
+    }
+
+    diags = pass.diags;
+    if run_proofs {
+      let cited_theorems = pass.proof_tracker.into_cited();
+      check_proof_symbol_parity(vfs, &proof_corpus, &cfg.proofs, &cited_theorems, &mut diags)?;
+    }
   }
 
-  check_css_vfs(vfs, &mut pass.diags)?;
-  let cited_theorems = pass.proof_tracker.into_cited();
-  check_proof_symbol_parity(vfs, &proof_corpus, &cfg.proofs, &cited_theorems, &mut pass.diags)?;
-  Ok(pass.diags)
+  if run_css {
+    check_css_vfs(vfs, &mut diags)?;
+  }
+  Ok(diags)
 }
 
 pub(crate) fn check_language_file(
@@ -93,9 +125,11 @@ pub(crate) fn check_language_file(
 
   let crate_roots = collect_crate_roots(vfs.files());
   let ext_crates = load_enclosing_crate_external_deps(vfs, &norm)?;
+  let all_domains = CheckDomain::all_set();
   let mut pass = LanguagePass {
     cfg,
     crate_roots: &crate_roots,
+    domains: &all_domains,
     mounted_paths_by_crate: CrateMountMap::new(),
     proof_tracker: ProofRefTracker::new(&proof_corpus, &cfg.proofs),
     diags,
@@ -111,6 +145,7 @@ pub(crate) fn check_language_file(
 struct LanguagePass<'a> {
   cfg: &'a RepoLintConfig,
   crate_roots: &'a BTreeSet<String>,
+  domains: &'a BTreeSet<CheckDomain>,
   mounted_paths_by_crate: CrateMountMap,
   proof_tracker: ProofRefTracker<'a>,
   diags: Vec<Diagnostic>,
@@ -124,29 +159,61 @@ impl LanguagePass<'_> {
     external_crates: Option<&BTreeSet<String>>,
   ) -> Result<(), LintError> {
     let ext = Path::new(rel).extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let run_proofs = self.domains.contains(&CheckDomain::Proofs);
     if ext.eq_ignore_ascii_case("rs") {
-      let content = vfs.read_utf8(rel)?;
-      let rust_ctx =
-        RustFileContext { cfg: self.cfg, crate_roots: self.crate_roots, external_crates };
-      check_rust_file(
-        (rel, content),
-        &rust_ctx,
-        &mut self.mounted_paths_by_crate,
-        &mut self.proof_tracker,
-        &mut self.diags,
-      );
+      let run_rust = self.domains.contains(&CheckDomain::Rust);
+      if run_rust {
+        let content = vfs.read_utf8(rel)?;
+        let rust_ctx =
+          RustFileContext { cfg: self.cfg, crate_roots: self.crate_roots, external_crates };
+        check_rust_file(
+          (rel, content),
+          &rust_ctx,
+          &mut self.mounted_paths_by_crate,
+          run_proofs.then_some(&mut self.proof_tracker),
+          &mut self.diags,
+        );
+      } else if run_proofs {
+        let content = vfs.read_utf8(rel)?;
+        if content.contains(self.proof_tracker.marker()) {
+          check_rust_proof_refs((rel, content), &mut self.proof_tracker, &mut self.diags);
+        }
+      }
     } else if ext.eq_ignore_ascii_case("ts") {
-      let content = vfs.read_utf8(rel)?;
-      check_ts_file(rel, content, self.cfg, &mut self.proof_tracker, &mut self.diags);
-    } else if ext.eq_ignore_ascii_case("html") {
+      let run_ts = self.domains.contains(&CheckDomain::Ts);
+      if run_ts {
+        let content = vfs.read_utf8(rel)?;
+        check_ts_file(
+          rel,
+          content,
+          self.cfg,
+          run_proofs.then_some(&mut self.proof_tracker),
+          &mut self.diags,
+        );
+      } else if run_proofs {
+        let content = vfs.read_utf8(rel)?;
+        if content.contains(self.proof_tracker.marker()) {
+          check_ts_proof_refs(rel, content, &mut self.proof_tracker, &mut self.diags);
+        }
+      }
+    } else if ext.eq_ignore_ascii_case("html") && self.domains.contains(&CheckDomain::Html) {
       let content = vfs.read_utf8(rel)?;
       check_html_hygiene(rel, content, &mut self.diags);
-    } else if ext.eq_ignore_ascii_case("py") {
+    } else if ext.eq_ignore_ascii_case("py") && run_proofs {
       let content = vfs.read_utf8(rel)?;
       check_python_file(rel, content, &mut self.proof_tracker, &mut self.diags);
     } else if ext.eq_ignore_ascii_case("md") {
-      let content = vfs.read_utf8(rel)?;
-      check_markdown_file(rel, content, self.cfg, &self.proof_tracker, &mut self.diags);
+      let run_topology = self.domains.contains(&CheckDomain::Topology);
+      if run_topology || run_proofs {
+        let content = vfs.read_utf8(rel)?;
+        check_markdown_file(
+          (rel, content),
+          self.cfg,
+          run_topology,
+          run_proofs.then_some(&self.proof_tracker),
+          &mut self.diags,
+        );
+      }
     }
     Ok(())
   }

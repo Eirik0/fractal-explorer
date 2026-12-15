@@ -112,24 +112,25 @@ launch:
 
 ## Just Recipes
 
-| Recipe                                 | Description                                                                                                    |
-| :------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
-| `just run` / `just run-server-release` | Build the UI + release Rust binary with embedded assets and launch (`*args` forwarded to `fractal_explorer`)   |
-| `just run-dev` / `just run-server-dev` | Build the debug Rust binary, start Vite with HMR, and launch (`*args` forwarded, including `--no-open`)        |
-| `just build-server-release`            | Compile the production UI bundle and release Rust server binary                                                |
-| `just build-server-dev`                | Compile the debug Rust server binary                                                                           |
-| `just install`                         | Install locked Node.js, Python (`.venv` via `uv sync --locked`), `cargo-deny` DB, and Cargo crate deps         |
-| `just check-fast`                      | Run fast inner-loop CI sync, fast `S0` lint, format, type, `oxlint`, workspace `clippy`, and unit tests        |
-| `just check`                           | Run full CI sync, spelling, format, `check-s0`, type, lint, `knip`, dual `cargo-deny`, test, and embed checks  |
-| `just check-s0`                        | Compile, `clippy`-lint, `rustdoc`-check, unit-test, and execute the isolated Stratum `S0` `repo_lint` verifier |
-| `just check-thresholds`                | Reject lint-ceiling relaxations or reintroduced baseline waivers on changes touching Stratum `S1`              |
-| `just metrics`                         | Report non-blocking Git co-change, stem-count, `> 500`-line `S1` radar, surface, waiver, and bundle telemetry  |
-| `just check-deep`                      | Run Miri on atomic/SIMD modules, release high-iteration numerical oracles, and `release-symbols` FMA audits    |
-| `just check-mutants`                   | Run Tier-3 diff-scoped `cargo-mutants` audit against `origin/main` over changed workspace Rust crates          |
-| `just check-embed`                     | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`                      |
-| `just fix`                             | Regenerate `*_api.ts` contracts, `ci.yaml`, and auto-format/fix code, configs, HTML, CSS, and Markdown         |
-| `just clean`                           | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                                           |
-| `just clean-all`                       | Run `just clean` and remove `.venv` and `node_modules` via `.venv`-safe `tools/tasks/clean.py`                 |
+| Recipe                                 | Description                                                                                                                         |
+| :------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------- |
+| `just run` / `just run-server-release` | Build the UI + release Rust binary with embedded assets and launch (`*args` forwarded to `fractal_explorer`)                        |
+| `just run-dev` / `just run-server-dev` | Build the debug Rust binary, start Vite with HMR, and launch (`*args` forwarded, including `--no-open`)                             |
+| `just build-server-release`            | Compile the production UI bundle and release Rust server binary                                                                     |
+| `just build-server-dev`                | Compile the debug Rust server binary                                                                                                |
+| `just install`                         | Install locked Node.js, Python (`.venv` via `uv sync --locked`), `cargo-deny` DB, and Cargo crate deps                              |
+| `just check-fast`                      | Run fast inner-loop CI sync, fast `S0` lint, format, type, `oxlint`, workspace `clippy`, and unit tests                             |
+| `just check`                           | Run full CI sync, spelling, format, `check-s0`, `check-architecture`, type, lint, `knip`, dual `cargo-deny`, test, and embed checks |
+| `just check-s0`                        | Compile, `clippy`-lint, `rustdoc`-check, unit-test, and build the isolated Stratum `S0` `repo_lint` verifier                        |
+| `just check-architecture`              | Run `repo_lint` repository topology, file/directory budgets, `*_api.ts` contract parity, and `proof-ref:` verification              |
+| `just check-thresholds`                | Reject lint-ceiling relaxations or reintroduced baseline waivers on changes touching Stratum `S1`                                   |
+| `just metrics`                         | Report non-blocking Git co-change, stem-count, `> 500`-line `S1` radar, surface, waiver, and bundle telemetry                       |
+| `just check-deep`                      | Run Miri on atomic/SIMD modules, release high-iteration numerical oracles, and `release-symbols` FMA audits                         |
+| `just check-mutants`                   | Run Tier-3 diff-scoped `cargo-mutants` audit against `origin/main` over changed workspace Rust crates                               |
+| `just check-embed`                     | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`                                           |
+| `just fix`                             | Regenerate `*_api.ts` contracts, `ci.yaml`, and auto-format/fix code, configs, HTML, CSS, and Markdown                              |
+| `just clean`                           | Remove Rust, Vite (`target/ui-dist`), and TypeScript build artifacts                                                                |
+| `just clean-all`                       | Run `just clean` and remove `.venv` and `node_modules` via `.venv`-safe `tools/tasks/clean.py`                                      |
 
 ## Repository Layout
 

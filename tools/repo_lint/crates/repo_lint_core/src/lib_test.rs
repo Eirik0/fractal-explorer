@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
+
 use super::config::load_config_from_vfs;
 use super::vfs::RepoVfs;
-use super::{check_file, check_vfs};
+use super::{CheckDomain, check_file, check_vfs, check_vfs_domains, check_vfs_raw};
 
 const MINIMAL_POLICY: &str = "\
 [general]
@@ -148,4 +150,64 @@ fn check_file_and_check_vfs_emit_ts_ast_rule_diagnostics_with_spans() {
 
   let vfs_diags = check_vfs(&vfs).unwrap();
   assert!(vfs_diags.iter().any(|d| d.file == "ui/demo.ts" && d.rule == "ts-class-encapsulation"));
+}
+
+#[test]
+fn check_vfs_domains_isolates_selected_domains_without_cross_leaks() {
+  let wide_md = concat!(
+    "See proof-ref: math_01#missing-md\n\n```rust\n",
+    "let line = \"0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\";\n",
+    "```\n",
+  );
+  let vfs = RepoVfs::from_utf8_memory([
+    ("repo_lint.toml", MINIMAL_POLICY),
+    ("docs/guide.md", wide_md),
+    ("src/BadName.rs", "// TODO: rust comment\n// proof-ref: math_01#missing-rs\npub fn x() {}\n"),
+    ("ui/a.css", ".x { color: white !important; }\n"),
+    ("ui/index.html", "<div>no doctype</div>\n"),
+    (
+      "ui/demo.ts",
+      "// proof-ref: math_01#missing-ts\nexport class Demo {\n  private secret = 1;\n  constructor() {}\n}\n",
+    ),
+  ]);
+  let cfg = load_config_from_vfs(&vfs).unwrap();
+
+  let topology_only =
+    check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Topology])).unwrap();
+  assert!(topology_only.iter().any(|d| d.rule == "filename-snake-case"), "{topology_only:?}");
+  assert!(topology_only.iter().any(|d| d.rule == "md-fence-width"), "{topology_only:?}");
+  assert!(!topology_only.iter().any(|d| d.rule == "proof-ref-anchor"), "{topology_only:?}");
+
+  let proofs_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Proofs])).unwrap();
+  assert!(proofs_only.iter().all(|d| d.rule == "proof-ref-anchor"), "{proofs_only:?}");
+  assert!(proofs_only.iter().any(|d| d.file == "src/BadName.rs"), "{proofs_only:?}");
+  assert!(proofs_only.iter().any(|d| d.file == "ui/demo.ts"), "{proofs_only:?}");
+  assert!(proofs_only.iter().any(|d| d.file == "docs/guide.md"), "{proofs_only:?}");
+
+  let rust_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Rust])).unwrap();
+  assert!(rust_only.iter().any(|d| d.rule == "comment-hygiene"), "{rust_only:?}");
+  assert!(rust_only.iter().all(|d| d.file == "src/BadName.rs"), "{rust_only:?}");
+  assert!(!rust_only.iter().any(|d| d.rule == "proof-ref-anchor"), "{rust_only:?}");
+
+  let css_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Css])).unwrap();
+  assert!(css_only.iter().any(|d| d.rule == "css-no-important"), "{css_only:?}");
+  assert!(css_only.iter().all(|d| d.file == "ui/a.css"), "{css_only:?}");
+
+  let html_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Html])).unwrap();
+  assert!(html_only.iter().any(|d| d.rule == "html-doctype"), "{html_only:?}");
+  assert!(html_only.iter().all(|d| d.file == "ui/index.html"), "{html_only:?}");
+
+  let ts_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Ts])).unwrap();
+  assert!(ts_only.iter().any(|d| d.rule == "ts-class-encapsulation"), "{ts_only:?}");
+  assert!(ts_only.iter().all(|d| d.file == "ui/demo.ts"), "{ts_only:?}");
+  assert!(!ts_only.iter().any(|d| d.rule == "proof-ref-anchor"), "{ts_only:?}");
+
+  let mut partitioned = Vec::new();
+  for domain in CheckDomain::ALL {
+    partitioned.extend(check_vfs_domains(&vfs, &cfg, &BTreeSet::from([domain])).unwrap());
+  }
+  partitioned.sort();
+  let mut full = check_vfs_raw(&vfs, &cfg).unwrap();
+  full.sort();
+  assert_eq!(partitioned, full);
 }

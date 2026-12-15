@@ -261,6 +261,14 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
     merged_env = {k: v for target in targets for k, v in recipe_envs[target].items()}
     assert job.env == merged_env, f"justfile [env(...)] drift for CI job '{job.id}'"
 
+  covered_domains: set[str] = set()
+  for job in live_cfg.jobs:
+    for cmd in job.run:
+      if "--domain=" in cmd:
+        spec = cmd.split("--domain=", 1)[1].split()[0]
+        covered_domains.update(part.strip() for part in spec.split(",") if part.strip())
+  assert covered_domains == {"topology", "proofs", "rust", "ts", "css", "html"}
+
 
 def test_nightly_pin_and_locked_flags() -> None:
   live_cfg = config.load_config()

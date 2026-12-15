@@ -21,7 +21,13 @@ pub fn entry(flag_a: bool, flag_b: bool) {
   let mut tracker = ProofRefTracker::new(&corpus, &cfg.proofs);
   let mut mounted = CrateMountMap::new();
   let mut diags = Vec::new();
-  check_rust_file(("crates/core/src/lib.rs", src), &ctx, &mut mounted, &mut tracker, &mut diags);
+  check_rust_file(
+    ("crates/core/src/lib.rs", src),
+    &ctx,
+    &mut mounted,
+    Some(&mut tracker),
+    &mut diags,
+  );
 
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("rust-item-spacing"), "{diags:?}");

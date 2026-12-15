@@ -27,7 +27,7 @@ pub(super) fn check_ts_file(
   rel: &str,
   content: &str,
   cfg: &RepoLintConfig,
-  proof_tracker: &mut ProofRefTracker<'_>,
+  proof_tracker: Option<&mut ProofRefTracker<'_>>,
   diags: &mut Vec<Diagnostic>,
 ) {
   let allocator = Allocator::default();
@@ -52,7 +52,9 @@ pub(super) fn check_ts_file(
   let is_config = is_config_ts_path(rel);
   let is_api_contract = rel.ends_with("_api.ts");
 
-  proof_tracker.check_ts_comments((rel, content), &parsed.program.comments, !is_test, diags);
+  if let Some(tracker) = proof_tracker {
+    tracker.check_ts_comments((rel, content), &parsed.program.comments, !is_test, diags);
+  }
   if !is_test {
     outline::check_ts_outline(rel, content, &parsed.program, diags);
   }
@@ -71,6 +73,24 @@ pub(super) fn check_ts_file(
   if !is_test && !is_config {
     pure_api_contract::check(rel, content, &parsed.program, is_api_contract, diags);
   }
+}
+
+pub(super) fn check_ts_proof_refs(
+  rel: &str,
+  content: &str,
+  proof_tracker: &mut ProofRefTracker<'_>,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let allocator = Allocator::default();
+  let Ok(source_type) = SourceType::from_path(rel) else {
+    return;
+  };
+  let parsed = Parser::new(&allocator, content, source_type).parse();
+  if !parsed.diagnostics.is_empty() {
+    return;
+  }
+  let is_test = is_test_like_path(rel);
+  proof_tracker.check_ts_comments((rel, content), &parsed.program.comments, !is_test, diags);
 }
 
 fn is_config_ts_path(rel: &str) -> bool {

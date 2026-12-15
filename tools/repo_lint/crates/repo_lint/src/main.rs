@@ -9,11 +9,13 @@ mod repo_io;
 mod symbols;
 mod thresholds;
 
+use std::collections::BTreeSet;
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use repo_lint_core::config::filter_and_check_baseline;
+use repo_lint_core::CheckDomain;
+use repo_lint_core::config::{filter_and_check_baseline, filter_file_baseline};
 use repo_lint_core::diagnostics::{Diagnostic, LintError};
 use repo_lint_core::vfs::{RepoVfs, scan_empty_dirs_on_disk};
 
@@ -27,19 +29,24 @@ use self::repo_io::{
 
 const USAGE: &str = "\
 Usage:
-  repo_lint check [--root <dir>] [--format=human|agent-jsonl]
-  repo_lint check-thresholds [--root <dir>] [--base <ref>] [--format=human|agent-jsonl]
-  repo_lint check-symbols [--root <dir>] [--format=human|agent-jsonl] <artifact>...
-  repo_lint emit-contracts [--root <dir>] [--check] [--format=human|agent-jsonl]
+  repo_lint check [--root <dir>] [--domain=<all|topology|proofs|rust|ts|css|html>[,...]] [--format=human|agent-jsonl|github]
+  repo_lint check-thresholds [--root <dir>] [--base <ref>] [--format=human|agent-jsonl|github]
+  repo_lint check-symbols [--root <dir>] [--format=human|agent-jsonl|github] <artifact>...
+  repo_lint emit-contracts [--root <dir>] [--check] [--format=human|agent-jsonl|github]
   repo_lint metrics [--root <dir>]
   repo_lint digest [--root <dir>] [--request-file <path>]";
 
 fn main() -> ExitCode {
   let args: Vec<String> = std::env::args().skip(1).collect();
   let use_color = should_use_stderr_color();
+  let default_format = if std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| v == "true") {
+    OutputFormat::Github
+  } else {
+    OutputFormat::Human
+  };
   let mut stdout = std::io::stdout().lock();
   let mut stderr = std::io::stderr().lock();
-  match run_cli(&args, use_color, &mut stdout, &mut stderr) {
+  match run_cli(&args, default_format, use_color, &mut stdout, &mut stderr) {
     0 => ExitCode::SUCCESS,
     2 => ExitCode::from(2),
     _ => ExitCode::from(1),
@@ -48,11 +55,12 @@ fn main() -> ExitCode {
 
 fn run_cli(
   args: &[String],
+  default_format: OutputFormat,
   use_stderr_color: bool,
   stdout: &mut dyn Write,
   stderr: &mut dyn Write,
 ) -> u8 {
-  let Some(parsed) = parse_cli(args) else {
+  let Some(parsed) = parse_cli(args, default_format) else {
     drop(writeln!(stderr, "{USAGE}"));
     return 2;
   };
@@ -72,11 +80,12 @@ fn run_cli(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OutputFormat {
   AgentJsonl,
+  Github,
   Human,
 }
 
 enum Subcommand {
-  Check,
+  Check { domains: BTreeSet<CheckDomain> },
   CheckSymbols { artifacts: Vec<PathBuf> },
   CheckThresholds { base: Option<String> },
   Digest { request_file: Option<PathBuf> },
@@ -92,7 +101,7 @@ struct ParsedCli {
 
 fn execute_command(cli: &ParsedCli, stdout: &mut dyn Write) -> Result<Vec<Diagnostic>, LintError> {
   match &cli.subcommand {
-    Subcommand::Check => run_full_check(&cli.root),
+    Subcommand::Check { domains } => run_check_domains(&cli.root, domains),
     Subcommand::CheckThresholds { base } => {
       let cfg = load_config(&cli.root)?;
       thresholds::check_thresholds(&cli.root, &cfg, base.as_deref())
@@ -126,25 +135,55 @@ fn execute_command(cli: &ParsedCli, stdout: &mut dyn Write) -> Result<Vec<Diagno
   }
 }
 
-fn run_full_check(repo_root: &Path) -> Result<Vec<Diagnostic>, LintError> {
+fn run_check_domains(
+  repo_root: &Path,
+  domains: &BTreeSet<CheckDomain>,
+) -> Result<Vec<Diagnostic>, LintError> {
   let cfg = load_config(repo_root)?;
   let baseline = load_non_py_baseline(repo_root, &cfg.general.baseline_path)?;
   let files = discover_repo_files(repo_root)?;
-  let empty_dirs = scan_empty_dirs_on_disk(repo_root, &cfg.topology.checked_dir_roots)?;
+  let empty_dirs = if domains.contains(&CheckDomain::Topology) {
+    scan_empty_dirs_on_disk(repo_root, &cfg.topology.checked_dir_roots)?
+  } else {
+    Vec::new()
+  };
   let vfs = RepoVfs::from_disk_paths(repo_root, &files, empty_dirs)?;
 
-  let mut raw_diags = repo_lint_core::check_vfs_raw(&vfs, &cfg)?;
-  raw_diags.extend(contracts::emit_contracts(repo_root, &cfg, true)?);
+  let mut raw_diags = repo_lint_core::check_vfs_domains(&vfs, &cfg, domains)?;
+  if domains.contains(&CheckDomain::Topology) {
+    raw_diags.extend(contracts::emit_contracts(repo_root, &cfg, true)?);
+  }
 
-  Ok(filter_and_check_baseline(raw_diags, &baseline, &cfg.general.baseline_path))
+  let is_full_check = domains.len() == CheckDomain::ALL.len();
+  if is_full_check {
+    return Ok(filter_and_check_baseline(raw_diags, &baseline, &cfg.general.baseline_path));
+  }
+
+  if !domains.contains(&CheckDomain::Topology) || baseline.is_empty() {
+    return Ok(filter_file_baseline(raw_diags, &baseline));
+  }
+
+  let mut active = filter_file_baseline(raw_diags.clone(), &baseline);
+  let missing: BTreeSet<CheckDomain> =
+    CheckDomain::ALL.into_iter().filter(|d| !domains.contains(d)).collect();
+  raw_diags.extend(repo_lint_core::check_vfs_domains(&vfs, &cfg, &missing)?);
+  active.extend(
+    filter_and_check_baseline(raw_diags, &baseline, &cfg.general.baseline_path)
+      .into_iter()
+      .filter(|diag| diag.rule == "stale-baseline"),
+  );
+  active.sort();
+  active.dedup();
+  Ok(active)
 }
 
-fn parse_cli(args: &[String]) -> Option<ParsedCli> {
+fn parse_cli(args: &[String], default_format: OutputFormat) -> Option<ParsedCli> {
   let mut root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-  let mut format = OutputFormat::Human;
+  let mut format = default_format;
   let mut check_only = false;
   let mut base: Option<String> = None;
   let mut request_file: Option<PathBuf> = None;
+  let mut domain_specs: Vec<String> = Vec::new();
   let mut positional: Vec<String> = Vec::new();
 
   let mut idx = 0;
@@ -152,6 +191,11 @@ fn parse_cli(args: &[String]) -> Option<ParsedCli> {
     let arg = &args[idx];
     if let Some(fmt_val) = arg.strip_prefix("--format=") {
       format = parse_format(fmt_val)?;
+    } else if arg == "--domain" {
+      idx += 1;
+      domain_specs.push(args.get(idx)?.clone());
+    } else if let Some(dom_val) = arg.strip_prefix("--domain=") {
+      domain_specs.push(dom_val.to_owned());
     } else if arg == "--root" {
       idx += 1;
       root = PathBuf::from(args.get(idx)?);
@@ -173,39 +217,102 @@ fn parse_cli(args: &[String]) -> Option<ParsedCli> {
     idx += 1;
   }
 
+  let flags = CliFlags { check_only, base, request_file, domain_specs };
+  let subcommand = build_subcommand(&positional, flags)?;
+  Some(ParsedCli { root, format, subcommand })
+}
+
+struct CliFlags {
+  check_only: bool,
+  base: Option<String>,
+  request_file: Option<PathBuf>,
+  domain_specs: Vec<String>,
+}
+
+fn build_subcommand(positional: &[String], flags: CliFlags) -> Option<Subcommand> {
+  let no_domains = flags.domain_specs.is_empty();
   let cmd_name = positional.first().map_or("check", String::as_str);
-  let subcommand = match cmd_name {
-    "check" if positional.len() <= 1 && !check_only && base.is_none() && request_file.is_none() => {
-      Subcommand::Check
+  match cmd_name {
+    "check"
+      if positional.len() <= 1
+        && !flags.check_only
+        && flags.base.is_none()
+        && flags.request_file.is_none() =>
+    {
+      let domains = parse_domains(&flags.domain_specs)?;
+      Some(Subcommand::Check { domains })
     }
-    "check-thresholds" if positional.len() == 1 && !check_only && request_file.is_none() => {
-      Subcommand::CheckThresholds { base }
+    "check-thresholds"
+      if positional.len() == 1
+        && !flags.check_only
+        && flags.request_file.is_none()
+        && no_domains =>
+    {
+      Some(Subcommand::CheckThresholds { base: flags.base })
     }
     "check-symbols"
-      if positional.len() >= 2 && !check_only && base.is_none() && request_file.is_none() =>
+      if positional.len() >= 2
+        && !flags.check_only
+        && flags.base.is_none()
+        && flags.request_file.is_none()
+        && no_domains =>
     {
-      Subcommand::CheckSymbols { artifacts: positional[1..].iter().map(PathBuf::from).collect() }
+      Some(Subcommand::CheckSymbols {
+        artifacts: positional[1..].iter().map(PathBuf::from).collect(),
+      })
     }
-    "emit-contracts" if positional.len() == 1 && base.is_none() && request_file.is_none() => {
-      Subcommand::EmitContracts { check_only }
+    "emit-contracts"
+      if positional.len() == 1
+        && flags.base.is_none()
+        && flags.request_file.is_none()
+        && no_domains =>
+    {
+      Some(Subcommand::EmitContracts { check_only: flags.check_only })
     }
     "metrics"
-      if positional.len() == 1 && !check_only && base.is_none() && request_file.is_none() =>
+      if positional.len() == 1
+        && !flags.check_only
+        && flags.base.is_none()
+        && flags.request_file.is_none()
+        && no_domains =>
     {
-      Subcommand::Metrics
+      Some(Subcommand::Metrics)
     }
-    "digest" if positional.len() == 1 && !check_only && base.is_none() => {
-      Subcommand::Digest { request_file }
+    "digest"
+      if positional.len() == 1 && !flags.check_only && flags.base.is_none() && no_domains =>
+    {
+      Some(Subcommand::Digest { request_file: flags.request_file })
     }
-    _ => return None,
-  };
-  Some(ParsedCli { root, format, subcommand })
+    _ => None,
+  }
+}
+
+fn parse_domains(specs: &[String]) -> Option<BTreeSet<CheckDomain>> {
+  if specs.is_empty() {
+    return Some(CheckDomain::all_set());
+  }
+  let mut domains = BTreeSet::new();
+  for spec in specs {
+    for raw in spec.split(',') {
+      let token = raw.trim();
+      if token.is_empty() {
+        return None;
+      }
+      if token == "all" {
+        domains.extend(CheckDomain::ALL);
+      } else {
+        domains.insert(CheckDomain::parse(token)?);
+      }
+    }
+  }
+  Some(domains)
 }
 
 fn parse_format(raw: &str) -> Option<OutputFormat> {
   match raw {
     "human" => Some(OutputFormat::Human),
     "agent-jsonl" => Some(OutputFormat::AgentJsonl),
+    "github" => Some(OutputFormat::Github),
     _ => None,
   }
 }
@@ -225,6 +332,18 @@ fn emit_diagnostics(
         }
       }
     }
+    OutputFormat::Github => {
+      for diag in diags {
+        let level = if diag.severity == "error" { "error" } else { "warning" };
+        let file = escape_github_property(&diag.file);
+        let title = escape_github_property(&diag.rule);
+        let msg = escape_github_message(&diag.message);
+        drop(writeln!(stdout, "::{level} file={file},line={},title={title}::{msg}", diag.line));
+      }
+      if !diags.is_empty() {
+        drop(writeln!(stderr, "repo_lint: {} violation(s) found.", diags.len()));
+      }
+    }
     OutputFormat::Human => {
       let (red, bold, reset) =
         if use_stderr_color { ("\x1b[31m", "\x1b[1m", "\x1b[0m") } else { ("", "", "") };
@@ -240,6 +359,19 @@ fn emit_diagnostics(
       }
     }
   }
+}
+
+fn escape_github_property(raw: &str) -> String {
+  raw
+    .replace('%', "%25")
+    .replace('\r', "%0D")
+    .replace('\n', "%0A")
+    .replace(':', "%3A")
+    .replace(',', "%2C")
+}
+
+fn escape_github_message(raw: &str) -> String {
+  raw.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
 }
 
 fn should_use_stderr_color() -> bool {

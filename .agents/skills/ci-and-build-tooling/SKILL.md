@@ -37,14 +37,17 @@ cross-OS CI stay strictly synchronized and drop-in portable.
     and backward `produces_tool` closure).
   - `tools/ci/generator.py` unrolls `os_matrix = true` jobs into independent static per-OS YAML legs
     (`<id>`, `<id>-windows`, `<id>-macos`—zero `strategy.matrix` blocks) so every OS leg has a
-    static GitHub check name and per-OS `needs` swimlane (`check-s0` gating `check-thresholds`,
-    `check-lint-rust`, `check-tests-python`, `check-deep`, and `build-release`).
+    static GitHub check name and per-OS `needs` swimlane (`check-s0` gating `check-architecture`,
+    `check-thresholds`, `check-lint-css`, `check-lint-html`, `check-lint-ts`, `check-lint-rust`,
+    `check-lint-rust-ast`, `check-tests-python`, `check-deep`, and `build-release`).
   - `check-s0` (`produces_tool = "repo-lint"`) uploads the compiled per-OS `repo_lint` binary, and
-    downstream `tool_deps = ["repo-lint"]` jobs (`check-thresholds` with `0` toolchains;
-    `check-tests-python` with `0` Rust toolchain; `check-deep` for cross-OS symbol verification)
-    download it via `$/.github/actions/setup-repo-lint` with static `REPO_LINT_BIN` job `env:`
-    wiring (`git_diff.py` fails fast when `REPO_LINT_BIN` is set and missing, reuses warm
-    `tools/repo_lint/target/debug/` locally, and auto-builds once when unset and missing/stale).
+    downstream `tool_deps = ["repo-lint"]` jobs (`check-architecture`, `check-thresholds`,
+    `check-lint-css`, `check-lint-html`, and `check-lint-rust-ast` with `0` toolchains;
+    `check-lint-ts` alongside `node`; `check-tests-python` with `0` Rust toolchain; `check-deep` for
+    cross-OS symbol verification) download it via `$/.github/actions/setup-repo-lint` with static
+    `REPO_LINT_BIN` job `env:` wiring (`git_diff.py` fails fast when `REPO_LINT_BIN` is set and
+    missing, reuses warm `tools/repo_lint/target/debug/` locally, and auto-builds once when unset
+    and missing/stale).
 - **Single required branch-protection gate:** `tools/ci/gate.py` (`ci-gate`) aggregates all unrolled
   per-OS legs into one required status check and renders the `$GITHUB_STEP_SUMMARY` scorecard.
 
@@ -64,16 +67,18 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `alias run-dev := run-server-dev` forwarding `*args` including `--no-open` in
   `tools/launcher/dev.py` while keeping `check-*`/`fix-*` without aliases, `[private]`
   `check-s0-fast` / `check-lint-{ts,rust}-fast` helpers wired into `check-fast`, `check-s0` running
-  `repo_lint` clippy, rustdoc, nextest, and `check` under `CLIPPY_CONF_DIR="."`, `check-thresholds`
-  with `fetch_depth = 0`, `check-format-*`, `check-lint-*` scoping `check-lint-rust` strictly to
-  `--workspace` `S1` crates, `check-types-*`, `check-tests-{python,rust,ui}`, `check-deep`,
-  `check-mutants` (`dispatch_only = true` with zero dead trigger globs, selective
-  `workflow_dispatch` `scope` + `base_ref` inputs, `fetch_depth = 0`, exact-semver-pinned
-  `cargo-mutants` via SHA-pinned `taiki-e/install-action`, invoking `tools/tasks/mutants.py`),
-  `check-embed` scoped to the host server crate, dual-lockfile `check-deny`, and local telemetry
-  `just metrics`), verified via `just --dump --dump-format json` in `tools/ci/generator_test.py` and
-  `tools/ci/detect_test.py` plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`,
-  `docs/proofs/**`, and `docs/style/**`.
+  `repo_lint` clippy, rustdoc, nextest, and `cargo build --bin repo_lint` under
+  `CLIPPY_CONF_DIR="."`, `check-architecture` running `repo_lint check --domain=topology,proofs`,
+  `check-thresholds` with `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
+  `check-lint-{css,html,ts,rust-ast}` running `repo_lint check --domain=<domain>` and
+  `check-lint-rust` scoping Clippy strictly to `--workspace` `S1` crates), `check-types-*`,
+  `check-tests-{python,rust,ui}`, `check-deep`, `check-mutants` (`dispatch_only = true` with zero
+  dead trigger globs, selective `workflow_dispatch` `scope` + `base_ref` inputs, `fetch_depth = 0`,
+  exact-semver-pinned `cargo-mutants` via SHA-pinned `taiki-e/install-action`, invoking
+  `tools/tasks/mutants.py`), `check-embed` scoped to the host server crate, dual-lockfile
+  `check-deny`, and local telemetry `just metrics`), verified via `just --dump --dump-format json`
+  in `tools/ci/generator_test.py` and `tools/ci/detect_test.py` plus `doc-command-parity` across
+  `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and `docs/style/**`.
 - **Isolated Stratum `S0` `tools/repo_lint` & dual-lockfile `cargo-deny`:** Keep `tools/repo_lint`
   in root `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and
   `tools/repo_lint/deny.toml` (`multiple-versions = "allow"`), cached separately via
