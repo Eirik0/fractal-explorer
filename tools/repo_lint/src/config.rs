@@ -270,24 +270,34 @@ pub(crate) fn parse_non_py_baseline(
   raw: &str,
   baseline_rel: &str,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
-  let doc: BaselineDocument = serde_json::from_str(raw)
+  const PY_SHARED_AST_RULES: &[&str] =
+    &["no-ambiguous-bool-params", "no-nested-named-fns", "prop-case-bound", "test-prop-tail-band"];
+  let doc: BaselineDocument = toml::from_str(raw)
     .map_err(|err| LintError::Parse { path: baseline_rel.to_owned(), message: err.to_string() })?;
   let mut filtered = BTreeMap::new();
   for (file, rules) in doc.entries {
-    let non_py: BTreeSet<String> =
-      rules.into_iter().filter(|rule| !rule.starts_with(PY_RULE_PREFIX)).collect();
+    let norm = normalize_rel_path(&file);
+    let is_py_file = has_ext(&norm, "py");
+    let non_py: BTreeSet<String> = rules
+      .into_iter()
+      .filter(|rule| {
+        !(rule.starts_with(PY_RULE_PREFIX)
+          || is_py_file && PY_SHARED_AST_RULES.contains(&rule.as_str()))
+      })
+      .collect();
     if !non_py.is_empty() {
-      filtered.insert(normalize_rel_path(&file), non_py);
+      filtered.insert(norm, non_py);
     }
   }
   Ok(filtered)
 }
 
-pub(crate) fn parse_baseline_waiver_set(raw_json: &str) -> Result<WaiverSet, LintError> {
-  let doc: BaselineDocument = serde_json::from_str(raw_json).map_err(|err| LintError::Parse {
-    path: "repo_lint_baseline.json".to_owned(),
-    message: err.to_string(),
-  })?;
+pub(crate) fn parse_baseline_waiver_set(
+  raw_toml: &str,
+  baseline_rel: &str,
+) -> Result<WaiverSet, LintError> {
+  let doc: BaselineDocument = toml::from_str(raw_toml)
+    .map_err(|err| LintError::Parse { path: baseline_rel.to_owned(), message: err.to_string() })?;
   let mut set = BTreeSet::new();
   for (file, rules) in doc.entries {
     let norm = normalize_rel_path(&file);

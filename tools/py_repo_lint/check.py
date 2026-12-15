@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import TextIO, cast
 
 from tools.ci.config import REPO_ROOT
-from tools.ci.decoders import load_json_object, load_toml_object
+from tools.ci.decoders import load_toml_object
 from tools.py_repo_lint.hygiene import check_comments_and_suppressions
 from tools.py_repo_lint.outline import (
   check_class_outline,
@@ -71,7 +71,7 @@ class TargetPathRule:
 
 @dataclasses.dataclass(frozen=True)
 class PyLintConfig:
-  """Subset of repo_lint.toml and repo_lint_baseline.json consumed by the Python S0 verifier."""
+  """Subset of repo_lint.toml and repo_lint_waivers.toml consumed by the Python S0 verifier."""
 
   allowed_suppression_paths: frozenset[str]
   baseline_path: Path
@@ -119,7 +119,7 @@ def check_repository(
   *,
   config_rel: str = DEFAULT_CONFIG_REL,
 ) -> tuple[Diagnostic, ...]:
-  """Verify all Python files under repo_root against repo_lint.toml and repo_lint_baseline.json."""
+  """Verify all Python files under repo_root against repo_lint.toml and repo_lint_waivers.toml."""
   cfg = load_py_lint_config(repo_root, config_rel=config_rel)
   py_files = _discover_python_files(repo_root)
   py_file_set = frozenset(py_files)
@@ -182,7 +182,7 @@ def load_py_lint_config(
   *,
   config_rel: str = DEFAULT_CONFIG_REL,
 ) -> PyLintConfig:
-  """Load Python S0 rules and py-* baseline waivers from repo_lint.toml, project.toml, and JSON."""
+  """Load Python S0 rules and py-* baseline waivers from repo_lint.toml, project.toml, and TOML."""
   raw_cfg = load_toml_object((repo_root / config_rel).read_text(encoding="utf-8"))
   general = cast("Mapping[str, object]", raw_cfg.get("general", {}))
   project_rel = _normalize_rel_path(str(general.get("project_manifest_path", "project.toml")))
@@ -200,7 +200,7 @@ def load_py_lint_config(
     raw_cfg, ("framework_topology",), "shell_entrypoints"
   ) | _collect_string_set(raw_proj, ("topology",), "shell_entrypoints")
   targets = _collect_target_rules(raw_proj)
-  baseline_rel = str(general.get("baseline_path", "repo_lint_baseline.json"))
+  baseline_rel = str(general.get("baseline_path", "repo_lint_waivers.toml"))
   baseline_path = repo_root / baseline_rel
   py_baseline = _load_py_baseline(baseline_path) if baseline_path.is_file() else {}
   return PyLintConfig(
@@ -437,13 +437,23 @@ def _is_test_like_path(norm_path: str) -> bool:
 
 
 def _load_py_baseline(baseline_path: Path) -> dict[str, frozenset[str]]:
-  raw = load_json_object(baseline_path.read_text(encoding="utf-8"))
+  shared_py_ast_rules = {
+    "no-ambiguous-bool-params",
+    "no-nested-named-fns",
+    "prop-case-bound",
+    "test-prop-tail-band",
+  }
+  raw = load_toml_object(baseline_path.read_text(encoding="utf-8"))
   entries = cast("Mapping[str, object]", raw.get("entries", {}))
   result: dict[str, frozenset[str]] = {}
   for file_key, raw_rules in entries.items():
     norm_file = _normalize_rel_path(str(file_key))
+    is_py_file = norm_file.endswith(".py")
     rules = frozenset(
-      str(r) for r in cast("Sequence[object]", raw_rules) if str(r).startswith(PY_RULE_PREFIX)
+      rule_name
+      for r in cast("Sequence[object]", raw_rules)
+      if (rule_name := str(r)).startswith(PY_RULE_PREFIX)
+      or (is_py_file and rule_name in shared_py_ast_rules)
     )
     if rules:
       result[norm_file] = rules

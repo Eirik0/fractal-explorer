@@ -9,6 +9,8 @@ use super::{
   glob_matches,
   is_standalone_test_path,
   line_number_at_offset,
+  parse_baseline_waiver_set,
+  parse_non_py_baseline,
   parse_txtar,
   strip_jsonc_comments,
 };
@@ -72,10 +74,31 @@ fn broken() {}
     Diagnostic::error("src/a.rs", 10, "rust-public-first", "baselined"),
     Diagnostic::error("src/b.rs", 4, "rust-derive-sorted", "unbaselined"),
   ];
-  let active = filter_and_check_baseline(raw, &baseline, "repo_lint_baseline.json");
+  let active = filter_and_check_baseline(raw, &baseline, "repo_lint_waivers.toml");
   assert_eq!(active.len(), 2);
   assert_eq!(active[0].rule, "stale-baseline");
   assert_eq!(active[1].rule, "rust-derive-sorted");
+
+  let toml_waivers = "\
+[entries]
+\"src/a.rs\" = [\"rust-public-first\", \"py-public-first\", \"prop-case-bound\"]
+\"tools/b.py\" = [\"py-call-stepdown\", \"prop-case-bound\", \"file-budget\"]
+";
+  let non_py = parse_non_py_baseline(toml_waivers, "repo_lint_waivers.toml").expect("toml non-py");
+  assert_eq!(
+    non_py,
+    BTreeMap::from([
+      (
+        "src/a.rs".to_owned(),
+        BTreeSet::from(["prop-case-bound".to_owned(), "rust-public-first".to_owned()])
+      ),
+      ("tools/b.py".to_owned(), BTreeSet::from(["file-budget".to_owned()])),
+    ])
+  );
+  let all = parse_baseline_waiver_set(toml_waivers, "repo_lint_waivers.toml").expect("toml set");
+  assert_eq!(all.len(), 6);
+  assert!(all.contains(&("tools/b.py".to_owned(), "py-call-stepdown".to_owned())));
+  assert!(all.contains(&("tools/b.py".to_owned(), "prop-case-bound".to_owned())));
 }
 
 #[test]

@@ -214,7 +214,7 @@ DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
       "project.toml",
       "pyproject.toml",
       "repo_lint.toml",
-      "repo_lint_baseline.json",
+      "repo_lint_waivers.toml",
       "rust-toolchain.toml",
       "**/Cargo.toml",
       "**/deny.toml",
@@ -246,7 +246,7 @@ DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
       "AGENTS.md",
       "project.toml",
       "repo_lint.toml",
-      "repo_lint_baseline.json",
+      "repo_lint_waivers.toml",
     ),
   ),
 }

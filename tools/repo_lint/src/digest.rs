@@ -40,7 +40,7 @@ const MINIMAL_DIGEST_POLICY_TOML: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"repo_lint_baseline.json\"
+baseline_path = \"repo_lint_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 ";
