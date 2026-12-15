@@ -110,3 +110,22 @@ fn check_file_and_check_vfs_emit_css_diagnostics_with_spans() {
   assert!(vfs_diags.iter().any(|d| d.file == "ui/app.css" && d.rule == "css-no-important"));
   assert!(vfs_diags.iter().any(|d| d.file == "ui/app.css" && d.rule == "css-var-parity"));
 }
+
+#[test]
+fn check_file_and_check_vfs_emit_html_diagnostics_with_spans() {
+  let html_src = "<!doctype html>\n<html lang=\"en\"><head><title>T</title></head><body><main><button type=\"button\" data-tab-target=\"#ghost\">Go</button></main></body></html>\n";
+  let vfs =
+    RepoVfs::from_utf8_memory([("repo_lint.toml", MINIMAL_POLICY), ("ui/index.html", html_src)]);
+  let cfg = load_config_from_vfs(&vfs).unwrap();
+
+  let file_diags = check_file(&vfs, &cfg, "ui/index.html").unwrap();
+  assert!(
+    file_diags.iter().any(|d| d.rule == "html-tab-target-parity" && d.span.is_some()),
+    "{file_diags:?}"
+  );
+
+  let vfs_diags = check_vfs(&vfs).unwrap();
+  assert!(
+    vfs_diags.iter().any(|d| d.file == "ui/index.html" && d.rule == "html-tab-target-parity")
+  );
+}

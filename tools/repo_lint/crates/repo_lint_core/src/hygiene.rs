@@ -2,6 +2,7 @@
 
 mod comments;
 mod css;
+mod html;
 mod rust;
 mod ts;
 
@@ -11,6 +12,7 @@ use std::path::Path;
 pub use self::comments::is_test_like_path;
 pub(crate) use self::comments::scan_rust_comments;
 use self::css::{check_css_file, check_css_vfs};
+use self::html::check_html_hygiene;
 use self::rust::{CrateMountMap, RustHygieneContext, check_rust_hygiene};
 pub use self::rust::{has_cfg_test_attrs, item_is_cfg_test};
 use self::ts::check_ts_hygiene;
@@ -73,6 +75,9 @@ fn check_single_hygiene_file(
   } else if Path::new(rel).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ts")) {
     let content = vfs.read_utf8(rel)?;
     check_ts_hygiene(rel, content, rust_ctx.cfg, diags);
+  } else if Path::new(rel).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("html")) {
+    let content = vfs.read_utf8(rel)?;
+    check_html_hygiene(rel, content, diags);
   }
   Ok(())
 }
