@@ -281,17 +281,17 @@ deterministically.
 ## Lens [linters-agentic-meta] — Native `S0` Verifiers & Agentic Setup
 
 1. **Native `repo_lint_core` & `repo_lint_lsp` analyzer invariants:** Verify every CSS, strict-HTML,
-   TypeScript (`oxc_ast`), Rust (`syn`), and topology rule wires into **both** `check_vfs_raw` and
-   `check_file` (with exact UTF-8 `ByteSpan` highlights and non-overlapping `TextEdit` fixes),
-   reuses a single `oxc_parser::Parser` pass per `.ts` file, handles `PrivateIdentifier`,
-   `ChainExpression`, namespace calls, and deep-`readonly` contract AST nodes, uses deterministic
-   ASCII comparisons (`<` / `>`) and `BTreeMap`/`BTreeSet` iteration, and stays paired with valid
-   and invalid co-located unit tests.
-2. **Zero-dependency CSS/HTML & `tools/py_repo_lint` soundness:** Verify CSS and strict-HTML lexers
-   and parsers remain zero-dependency and total on malformed inputs (unclosed comments, quotes,
-   braces, or tags), resolve `var(--*)` parity across both `check_vfs_raw` and `check_file`, keep
-   `tools/repo_lint/**` and `repo_lint.toml` `100%` project-agnostic (`project-portability`), and
-   keep directories under `<= 12` logical stems.
+   TypeScript (`oxc_ast`), Python (`ruff_python_parser`), Rust (`syn`), and topology rule wires into
+   **both** `check_vfs_raw` and `check_file` (with exact UTF-8 `ByteSpan` highlights and
+   non-overlapping `TextEdit` fixes), parses each file at most once per pass, handles
+   `PrivateIdentifier`, `ChainExpression`, namespace calls, Python 3.15 syntax, and deep-`readonly`
+   contract AST nodes, uses deterministic ASCII comparisons (`<` / `>`) and `BTreeMap`/`BTreeSet`
+   iteration, and stays paired with valid and invalid co-located unit tests.
+2. **Zero-dependency CSS/HTML & `repo_lint` portability soundness:** Verify CSS and strict-HTML
+   lexers and parsers remain zero-dependency and total on malformed inputs (unclosed comments,
+   quotes, braces, or tags), resolve `var(--*)` parity across both `check_vfs_raw` and `check_file`,
+   keep `tools/repo_lint/**` and `repo_lint.toml` `100%` project-agnostic (`project-portability`),
+   and keep directories under `<= 12` logical stems.
 3. **Agentic setup, specimen isolation, & anti-reward-hacking:** Verify `AGENTS.md` stays LF-only
    below `15,000` bytes (`repo_lint.toml` `[general]`) without duplicating progressive skills or
    `docs/style/01..05_*.md`, `.agents/skills/`, `.agents/review_overlay.md`, and

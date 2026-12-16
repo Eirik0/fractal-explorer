@@ -5,8 +5,8 @@ Zero-dependency Visual Studio Code client for `repo_lint lsp`.
 ## Features
 
 - **Live single-file Stratum `S0` diagnostics:** Runs in-memory buffer analysis across Rust,
-  TypeScript, CSS, HTML, TOML, JSON/JSONC, Markdown, and spelling dictionaries on every edit, plus
-  single-file `tools.py_repo_lint` checks on open and save for Python buffers.
+  TypeScript, Python, CSS, HTML, TOML, JSON/JSONC, Markdown, and spelling dictionaries on every
+  edit.
 - **Deterministic Quick Fixes & Fix-All on Save:** Surfaces lightbulb `quickfix` actions and
   `source.fixAll.repo-lint` driven directly by verified `Diagnostic::edits`.
 - **Clickable `proof-ref:` theorem links:** Resolves `<id>#<slug>` `proof-ref:` citations directly

@@ -28,13 +28,13 @@ engine and self-verifying polyglot monorepo.
 
 See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 
-- **Stratum `S0` (`tools/repo_lint/`, `tools/py_repo_lint/`, `tools/vscode-repo-lint/`, `tools/ci/`,
-  `tools/tasks/`):** Drop-in portable static verifiers (`just check-s0`, `just check-thresholds`,
-  `just metrics`, `repo_lint fix` / `repo_lint lsp`, `just package-vsix`, `just check-tests-vsix`,
-  `python -m tools.py_repo_lint`, native CSS/strict-HTML/`oxc_ast` TypeScript rules in
-  `repo_lint_core`, `repo_lint.toml`: `<= 800`L / `<= 46,080`B `file-budget`, `config-sorted`,
-  `doc-command-parity`, `proof-symbol-parity`) and Target-DAG CI compiler (`project.toml` +
-  `.github/ci.toml`, static per-OS lanes, `REPO_LINT_BIN`, `tools/launcher/`).
+- **Stratum `S0` (`tools/repo_lint/`, `tools/vscode-repo-lint/`, `tools/ci/`, `tools/tasks/`):**
+  Drop-in portable static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`,
+  `repo_lint fix` / `repo_lint lsp`, `just package-vsix`, `just check-tests-vsix`, native
+  CSS/strict-HTML/`oxc_ast` TypeScript/`ruff_python_parser` Python rules in `repo_lint_core`,
+  `repo_lint.toml`: `<= 800`L / `<= 46,080`B `file-budget`, `config-sorted`, `doc-command-parity`,
+  `proof-symbol-parity`) and Target-DAG CI compiler (`project.toml` + `.github/ci.toml`, static
+  per-OS lanes, `REPO_LINT_BIN`, `tools/launcher/`).
 - **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core`
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.
@@ -137,7 +137,7 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   `worker_transport.ts`), `AbortController` teardown, `.ts` imports, `erasableSyntaxOnly`, and
   `undefined` over `null`.
 - **Python ([`05_python_and_tooling.md`](docs/style/05_python_and_tooling.md)):** Standard-library
-  Python 3.15+ (`uv run --locked`) under `.ruff.toml`, `tools/py_repo_lint` (`py-constructor-first`,
-  keyword-only `*` bool flags), and `basedpyright` (`"All"`, `strict`, `reportAny = "error"`), with
-  `Protocol` Win32 `ctypes`, `*_test.py` suites, `NO_COLOR`, `0`/`1`/`2` exit codes, `_` private
-  helpers, and zero `print()` or grammar regexes.
+  Python 3.15+ (`uv run --locked`) under `.ruff.toml`, `repo_lint check --domain=python`
+  (`py-constructor-first`, keyword-only `*` bool flags), and `basedpyright` (`"All"`, `strict`,
+  `reportAny = "error"`), with `Protocol` Win32 `ctypes`, `*_test.py` suites, `NO_COLOR`,
+  `0`/`1`/`2` exit codes, `_` private helpers, and zero `print()` or grammar regexes.

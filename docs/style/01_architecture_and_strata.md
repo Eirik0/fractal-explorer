@@ -16,7 +16,7 @@ paired with `100%`-portable framework lint policy in `repo_lint.toml`:
 
 ```mermaid
 flowchart LR
-  S0["S0: Verification Kernel (tools/repo_lint, tools/py_repo_lint, tools/ci, tools/tasks)"]
+  S0["S0: Verification Kernel (tools/repo_lint, tools/vscode-repo-lint, tools/ci, tools/tasks)"]
   S1["S1: Shipping Runtime & Types (crates/*, fractal-explorer-ui)"]
   S2["S2: Governance, Review, & Smoke (AGENTS.md, docs/*, .agents/*, bundle_smoke_test.ts)"]
   S3["Architect Oracle (ask_question & SPEC_CONFLICT)"]
@@ -30,11 +30,11 @@ flowchart LR
   packages**, whereas execution rings (`Hot Data Plane`, `Pure Functional Core`, and
   `Imperative Host Shell`) partition crates, modules, and functions _within_ `S1`.
 - **Acyclic Import Isolation Matrix:**
-  - **`S0` imports only `S0`:** `tools/repo_lint`, `tools/py_repo_lint`, `tools/ci`, and
+  - **`S0` imports only `S0`:** `tools/repo_lint`, `tools/vscode-repo-lint`, `tools/ci`, and
     `tools/tasks` read `S1` and `S2` files solely as inert source text and ASTs, never linking `S1`
     crates or executing `S2` modules. `tools/repo_lint` is excluded from root `[workspace] members`
     with its own `Cargo.lock` and `deny.toml` so AST parser crates (`syn`, `oxc_parser`,
-    `pulldown-cmark`) never enter `S1`.
+    `ruff_python_parser`, `pulldown-cmark`) never enter `S1`.
   - **`S1` imports only `S1`:** Shipping Rust crates and frontend code enforce strict dependency
     minimalism (`fractal_core` zero deps; `fractal_engine` zero I/O, `serde`, `tokio`, or wall-clock
     deps; `fractal_state` pure `serde` DTOs and fallible `TryFrom` validation with zero

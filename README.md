@@ -170,17 +170,14 @@ launch:
   `rust-and-os.txt`, `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
 - `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management
   (`fractal_explorer` + Vite, supporting `--no-open` / `--help`).
-- `tools/py_repo_lint/` — Isolated Stratum `S0` Python 3.15 `ast` outline (`py-constructor-first`,
-  `no-ambiguous-bool-params`, `no-nested-named-fns`), stratum-isolation, suppression, and co-located
-  test verifier (`check.py`) plus `review-loop` Stage-0 Python signature and constant digest
-  extractor (`digest.py`).
 - `tools/repo_lint/` — Isolated Stratum `S0` Rust static verifier, auto-fixer (`repo_lint fix`), and
   JSON-RPC 2.0 Language Server (`repo_lint lsp`) (`project.toml` + `repo_lint.toml`) enforcing
   strata isolation, acyclic Rust `mod` graphs, `<= 800`-line / `<= 46,080`-byte `file-budget`,
   `config-sorted`, `doc-command-parity`, deterministic Stepdown outlines, native CSS / strict-HTML /
-  `oxc_ast` TypeScript hygiene, signature/assertion/comment/test/suppression hygiene, bidirectional
-  `<id>#<slug>` `proof-symbol-parity` + clickable `DocumentLink`s, PR anti-ratchet thresholds,
-  symbol tables, DTO contracts, `review-loop` AST digests, and evolutionary repository metrics.
+  `oxc_ast` TypeScript / `ruff_python_parser` Python 3.15 AST hygiene,
+  signature/assertion/comment/test/suppression hygiene, bidirectional `<id>#<slug>`
+  `proof-symbol-parity` + clickable `DocumentLink`s, PR anti-ratchet thresholds, symbol tables, DTO
+  contracts, `review-loop` Rust/TS/Python AST digests, and evolutionary repository metrics.
 - `tools/vscode-repo-lint/` — Zero-dependency TypeScript VS Code extension launching an isolated
   shadow copy of the prebuilt `repo_lint lsp` binary for live diagnostics, Quick Fixes,
   `source.fixAll.repo-lint` on save, and clickable `proof-ref:` theorem links.

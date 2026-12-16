@@ -162,20 +162,21 @@ unidirectional UI state, and two-tier verification.
     lock contention and packaged into `.vsix` via Python `zipfile` in `tools/tasks/`).
 - [ ] **`Phase 2b-4` — Unified Native Python `S0` Analyzer & Single-Word `tarski` Framework
       Rename:**
-  - **`Phase 2b-4a` — Native `repo_lint_core::lang::python` unification:** Port
-    `tools/py_repo_lint/`'s Python AST outline (`py-public-first`, `py-constructor-first`,
-    `py-call-stepdown`, `py-import-band`, `py-tail-main`, `py-keyword-bool`, `no-nested-named-fns`),
-    suppression/comment hygiene, stratum-isolation, and co-located test verifiers plus Stage-0
-    Python `digest` AST extraction natively into `repo_lint_core` using pure-Rust
-    `ruff_python_parser` (`--domain=python`)—deleting `tools/py_repo_lint/` and the LSP `.venv`
-    Python subprocess bridge so `.py` buffers receive live `didChange` `ByteSpan` squiggles from one
-    binary.
-  - **`Phase 2b-4b` — Pure `0`-behavior-delta `tarski` rename:** Rename the unified `S0`
-    verification framework from `repo_lint` to **`tarski`** across `tools/tarski/` (`tarski`,
-    `tarski_core`, `tarski_lsp`), `tarski.toml`, `tarski_waivers.toml`, `TARSKI_BIN`,
-    `.github/actions/setup-tarski/`, `tools/vscode-tarski/` (`source.fixAll.tarski`, `tarski.*`
-    settings), `tarski/v*` subproject release tags, `justfile`, `AGENTS.md`, `docs/**`, and
-    `.agents/skills/**`.
+  - [x] **`Phase 2b-4a` — Native `repo_lint_core::lang::python` unification:** Port
+        `tools/py_repo_lint/`'s Python 3.15 AST outline (`py-public-first`, `py-constructor-first`,
+        `py-call-stepdown`, `py-import-band`, `py-tail-main`), shared hygiene
+        (`no-ambiguous-bool-params`, `no-nested-named-fns`, `prop-case-bound`,
+        `test-prop-tail-band`, `comment-hygiene`, `no-suppression`), `stratum-isolation`, and
+        `colocated-test` verifiers plus Stage-0 Python `digest` AST extraction natively into
+        `repo_lint` using pure-Rust `ruff_python_parser` (`--domain=python`,
+        `repo-lint/v0.3.0`)—deleting `tools/py_repo_lint/` and the LSP `.venv` Python subprocess
+        bridge so `.py` buffers receive live `didChange` `ByteSpan` squiggles from one binary.
+  - [ ] **`Phase 2b-4b` — Pure `0`-behavior-delta `tarski` rename:** Rename the unified `S0`
+        verification framework from `repo_lint` to **`tarski`** across `tools/tarski/` (`tarski`,
+        `tarski_core`, `tarski_lsp`), `tarski.toml`, `tarski_waivers.toml`, `TARSKI_BIN`,
+        `.github/actions/setup-tarski/`, `tools/vscode-tarski/` (`source.fixAll.tarski`, `tarski.*`
+        settings), `tarski/v*` subproject release tags, `justfile`, `AGENTS.md`, `docs/**`, and
+        `.agents/skills/**`.
 - [ ] **`Phase 2b-5` — Composite `tsc -b` Multilayer UI & Unidirectional `AppStateSnapshot`
       Reconciliation:**
   - Route `"composite": true` and `"emitDeclarationOnly": true` `.d.ts` and `.tsbuildinfo` outputs

@@ -267,7 +267,7 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
       if "--domain=" in cmd:
         spec = cmd.split("--domain=", 1)[1].split()[0]
         covered_domains.update(part.strip() for part in spec.split(",") if part.strip())
-  assert covered_domains == {"topology", "proofs", "rust", "ts", "css", "html"}
+  assert covered_domains == {"topology", "proofs", "rust", "ts", "python", "css", "html"}
 
 
 def test_nightly_pin_and_locked_flags() -> None:
