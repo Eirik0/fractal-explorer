@@ -23,7 +23,7 @@ isolated, and executed across Rust, TypeScript, and Python.
     type/constant contracts) must have a co-located `<stem>_test.*` sibling, a `<stem>_test/`
     multi-file test directory (when a test suite grows toward the `800`-line `file-budget`), an
     owning parent-module test suite (such as `simd_test.rs` covering `simd/{avx2_fma,neon}.rs`), or
-    a declarative `shell_entrypoints` listing in `repo_lint.toml` / `project.toml`.
+    a declarative `shell_entrypoints` listing in `tarski.toml` / `project.toml`.
   - Every `<stem>_test.*` sibling or `<stem>_test/` directory must match an existing `<stem>.*`
     without counting `<stem>_test/` against the parent directory's `12`-stem ceiling, exempting
     declarative `S2` smoke suites (`standalone_tests = true` on `[[targets]]` in `project.toml`).
@@ -31,7 +31,7 @@ isolated, and executed across Rust, TypeScript, and Python.
 
 ## 2. Per-Language Test Conventions
 
-- **Rust (`crates/**`, `tools/repo_lint/**`):**
+- **Rust (`crates/**`, `tools/tarski/**`):**
   - Production `.rs` files contain **zero** inline `#[cfg(test)] mod tests { ... }` bodies; mount
     the co-located sibling as the final item of the file:
 
@@ -92,9 +92,9 @@ isolated, and executed across Rust, TypeScript, and Python.
 
 ## 4. Four-Command Verification Cadence & Static Isolation
 
-1. **Inner Loop (`just check-fast`):** Runs fast `S0` checks (`tools/repo_lint` clippy, unit tests,
-   and `repo_lint check`, deferring `S0` `cargo doc` to `just check-s0` / `just check`), `ruff` +
-   `repo_lint check --domain=python`, format and type checks, `npx oxlint .`, native workspace
+1. **Inner Loop (`just check-fast`):** Runs fast `S0` checks (`tools/tarski` clippy, unit tests, and
+   `tarski check`, deferring `S0` `cargo doc` to `just check-s0` / `just check`), `ruff` +
+   `tarski check --domain=python`, format and type checks, `npx oxlint .`, native workspace
    `cargo clippy` (`--all-targets --features fractal_engine/deep-tests`), and unit tests
    (`cargo nextest run`, `node --test`, `pytest`), skipping doc tests, Vite bundling, and
    `embed-assets`.
@@ -108,8 +108,8 @@ isolated, and executed across Rust, TypeScript, and Python.
      strips `GIT_*` environment variables and uses `--no-gpg-sign` on temporary Git commits—never
      mutating global `USERPROFILE` or `LOCALAPPDATA`.
 3. **Tier 2 (`just check-deep`, `< 45 s`):** Runs nightly `cargo miri test` over atomic and
-   `+avx2,+fma` SIMD modules, `repo_lint check-symbols` across `[profile.release-symbols]` native
-   host binaries (PE `.idata`, ELF, Mach-O) and unstripped `wasm32-unknown-unknown` `fractal_engine`
+   `+avx2,+fma` SIMD modules, `tarski check-symbols` across `[profile.release-symbols]` native host
+   binaries (PE `.idata`, ELF, Mach-O) and unstripped `wasm32-unknown-unknown` `fractal_engine`
    artifacts to prove `0` software `libm::fma`/`fmaf` linkage, and `--release --features deep-tests`
    numerical, metamorphic, stateful-trace, and parser-totality oracles. Run locally before
    committing changes to `crates/`.

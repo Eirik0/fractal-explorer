@@ -12,11 +12,11 @@ shipping artifacts accrue tooling bloat and code agents can weaken a check in th
 are editing.
 
 Repository files, packages, and Target-DAG nodes partition declaratively in root `project.toml`,
-paired with `100%`-portable framework lint policy in `repo_lint.toml`:
+paired with `100%`-portable framework lint policy in `tarski.toml`:
 
 ```mermaid
 flowchart LR
-  S0["S0: Verification Kernel (tools/repo_lint, tools/vscode-repo-lint, tools/ci, tools/tasks)"]
+  S0["S0: Verification Kernel (tools/tarski, tools/vscode-tarski, tools/ci, tools/tasks)"]
   S1["S1: Shipping Runtime & Types (crates/*, fractal-explorer-ui)"]
   S2["S2: Governance, Review, & Smoke (AGENTS.md, docs/*, .agents/*, bundle_smoke_test.ts)"]
   S3["Architect Oracle (ask_question & SPEC_CONFLICT)"]
@@ -30,11 +30,11 @@ flowchart LR
   packages**, whereas execution rings (`Hot Data Plane`, `Pure Functional Core`, and
   `Imperative Host Shell`) partition crates, modules, and functions _within_ `S1`.
 - **Acyclic Import Isolation Matrix:**
-  - **`S0` imports only `S0`:** `tools/repo_lint`, `tools/vscode-repo-lint`, `tools/ci`, and
-    `tools/tasks` read `S1` and `S2` files solely as inert source text and ASTs, never linking `S1`
-    crates or executing `S2` modules. `tools/repo_lint` is excluded from root `[workspace] members`
-    with its own `Cargo.lock` and `deny.toml` so AST parser crates (`syn`, `oxc_parser`,
-    `ruff_python_parser`, `pulldown-cmark`) never enter `S1`.
+  - **`S0` imports only `S0`:** `tools/tarski`, `tools/vscode-tarski`, `tools/ci`, and `tools/tasks`
+    read `S1` and `S2` files solely as inert source text and ASTs, never linking `S1` crates or
+    executing `S2` modules. `tools/tarski` is excluded from root `[workspace] members` with its own
+    `Cargo.lock` and `deny.toml` so AST parser crates (`syn`, `oxc_parser`, `ruff_python_parser`,
+    `pulldown-cmark`) never enter `S1`.
   - **`S1` imports only `S1`:** Shipping Rust crates and frontend code enforce strict dependency
     minimalism (`fractal_core` zero deps; `fractal_engine` zero I/O, `serde`, `tokio`, or wall-clock
     deps; `fractal_state` pure `serde` DTOs and fallible `TryFrom` validation with zero
@@ -59,13 +59,12 @@ flowchart LR
     `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, production `as unknown as`, `# noqa`,
     `# ruff: noqa`, `# type: ignore`, `# pyright: ignore`, and `# pyright:` mode/rule directives),
     exempting only TypeScript test fakes (`*_test.ts`, `*test_support.ts`) and
-    `allowed_suppression_paths` in `repo_lint.toml` and `project.toml`
+    `allowed_suppression_paths` in `tarski.toml` and `project.toml`
     (`src/worker/worker_transport.ts` plus the 4 declarative Python JSON/TOML boundary decoders).
-- **PR Threshold Protection (`repo_lint check-thresholds`):** Pull-request CI compares linter,
-  formatter, `repo_lint.toml`, and `project.toml` ceilings against the base branch
-  (`fetch_depth = 0`) and rejects any PR touching `S1` files that relaxes numeric complexity,
-  line-count, print-width, stem-count, or byte-budget limits or reintroduces a
-  `repo_lint_waivers.toml` waiver file.
+- **PR Threshold Protection (`tarski check-thresholds`):** Pull-request CI compares linter,
+  formatter, `tarski.toml`, and `project.toml` ceilings against the base branch (`fetch_depth = 0`)
+  and rejects any PR touching `S1` files that relaxes numeric complexity, line-count, print-width,
+  stem-count, or byte-budget limits or reintroduces a `tarski_waivers.toml` waiver file.
 
 ## 3. Separation of Concerns: Three Laws & Axis A / B Boundaries
 
@@ -98,7 +97,7 @@ flowchart LR
   - _Single-window `file-budget` (`<= 800` lines & `<= 46,080` bytes):_ Every hand-authored tracked
     file stays within a single `read_file` window (exempting lockfiles, generated
     `.github/workflows/ci.yaml`, and emitted `*_api.ts`), guarded by `check-thresholds` in
-    `repo_lint.toml`.
+    `tarski.toml`.
   - _Anti-sharding rule:_ Split a growing directory or module only along a genuine domain
     sub-concept. Never create single-file pass-through folders, `index.ts` barrels, or `utils` /
     `common` / `helpers` / `shared` grab-bag hubs just to stay under `12` stems or `800` lines.
@@ -109,10 +108,10 @@ flowchart LR
     `docs/*`, and root dot-directories).
   - Delegate unused-code detection natively to `rustc`, `knip`, and `ruff`.
 - **Axis B & Telemetry:** `review-loop` audits semantic single-secret cohesion and control-plane
-  duplication, while `just metrics` (and `repo_lint digest`) reports non-blocking Git co-change
-  pairs lacking static imports, commit locality, `> 500`-line `S1` production modules (early split
-  radar without a blocking `500`-line cliff), surface ratios, active suppressions, and UI bundle
-  byte sizes.
+  duplication, while `just metrics` (and `tarski digest`) reports non-blocking Git co-change pairs
+  lacking static imports, commit locality, `> 500`-line `S1` production modules (early split radar
+  without a blocking `500`-line cliff), surface ratios, active suppressions, and UI bundle byte
+  sizes.
 
 ## 4. Uniform Geometry, Domain Types, & Call-DAG Stepdown
 
@@ -152,9 +151,9 @@ flowchart LR
      `#[cfg(test)] #[path = "..."] mod tests;` and `if __name__ == "__main__":` strictly last. Sort
      only commutative sets (`#[derive(...)]`, import specifiers, priority-sorted HTML attributes,
      spelling dictionaries, Cargo `[lints.rust]` / `[lints.clippy]` preserving the `priority = -1`
-     group header band, `.clippy.toml` `[[disallowed-*]]`, `.oxlintrc.json` `"rules"`,
-     `repo_lint.toml` `[[thresholds]]`, and `project.toml` `[topology]` string arrays—keeping
-     `project.toml` `[[targets]]` in topological stratum/DAG order) alphabetically.
+     group header band, `.clippy.toml` `[[disallowed-*]]`, `.oxlintrc.json` `"rules"`, `tarski.toml`
+     `[[thresholds]]`, and `project.toml` `[topology]` string arrays—keeping `project.toml`
+     `[[targets]]` in topological stratum/DAG order) alphabetically.
 - **Drop-Safe Lifecycle Field Ordering:** Order struct/class fields as
   `Config -> Handles -> Mutable State -> Caches`, never disturbing explicit-`Drop` guards
   (`InstanceLockGuard`, `ThreadWorker`, `RenderHandle`), implicit RFC-1857 drop-order structs

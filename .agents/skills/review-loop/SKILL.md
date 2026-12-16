@@ -13,7 +13,7 @@ description: >-
 This skill runs isolated, read-only `research` reviewers in parallel via `run_workflow` inside a
 single three-stage pipeline:
 
-1. **Stage 0 (`digest.py` + `S0` `tools/repo_lint digest`):** Builds a 100%-coverage, non-truncated
+1. **Stage 0 (`digest.py` + `S0` `tools/tarski digest`):** Builds a 100%-coverage, non-truncated
    `Structural & Governance Digest` via compiler-grade `S0` AST parsers (`syn`, `oxc_parser`,
    `ruff_python_parser`, `pulldown-cmark`, `toml`, and `serde_json`, with zero structured-grammar
    regexes): prod/test/config LoC deltas, per-commit rename-vs-edit purity, `pub`/`export` signature

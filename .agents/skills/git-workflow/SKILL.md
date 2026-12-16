@@ -50,12 +50,12 @@ small, `just check`-green commits synced cleanly against upstream `origin/main`.
   **first PR of `Phase N`**, and leave it unchanged across subsequent PRs within that phase so CI
   stamps `v0.N.0`, `v0.N.1`, `v0.N.2`, … only when files matching `project.toml` `[release]`
   `trigger_targets`/`trigger_paths` changed (skipping `S0`/`S2`-only merges). Independent
-  `[[release.subprojects]]` manifests (such as `tools/repo_lint/Cargo.toml`) likewise keep
-  `PATCH == 0` so `release.yaml`'s `tag-subprojects` job stamps `<tag_prefix>X.Y.Z` Git tags without
-  creating a GitHub Release; never bump `PATCH` manually or add `"version"` to root/workspace UI
-  `package.json` files. **Never run `git push` or open a PR unless explicitly asked in the current
-  turn**—prior pushes, upstream tracking, or an already-open PR never grant standing permission to
-  push subsequent commits.
+  `[[release.subprojects]]` manifests (such as `tools/tarski/Cargo.toml`) likewise keep `PATCH == 0`
+  so `release.yaml`'s `tag-subprojects` job stamps `<tag_prefix>X.Y.Z` Git tags without creating a
+  GitHub Release; never bump `PATCH` manually or add `"version"` to root/workspace UI `package.json`
+  files. **Never run `git push` or open a PR unless explicitly asked in the current turn**—prior
+  pushes, upstream tracking, or an already-open PR never grant standing permission to push
+  subsequent commits.
 
 ## 2. Decompose Multi-Step Work Along Valid Atomic Seams
 

@@ -25,7 +25,7 @@ on-demand upkeep sweeps governed by strict supply-chain cooldowns and stratum se
   shipping runtime dependency bumps in the same PR:
   1. **Stratum `S0` Tooling & Verifier PRs:** `mise.toml` + `mise.lock`, `rust-toolchain.toml`,
      `RUST_NIGHTLY_TOOLCHAIN`, `.github/ci.toml` / `.github/workflows/*.yaml` Action SHAs,
-     `pyproject.toml` + `uv.lock`, `tools/repo_lint/Cargo.toml` + `tools/repo_lint/Cargo.lock`, and
+     `pyproject.toml` + `uv.lock`, `tools/tarski/Cargo.toml` + `tools/tarski/Cargo.lock`, and
      dev-only root `package.json` + `package-lock.json` (keeping every `zero_dep_npm_packages`
      frontend `package.json` in `project.toml` at `0` dependencies).
   2. **Stratum `S1` Shipping Runtime PRs:** Root `Cargo.toml` (`[workspace.dependencies]`) + root
@@ -38,7 +38,7 @@ on-demand upkeep sweeps governed by strict supply-chain cooldowns and stratum se
 
 Host tools use exact `X.Y.Z` semver pins (never floating `"stable"`, `"latest"`, or `"3.15"`).
 Whenever upgrading `node`, `python`, `uv`, `just`, `cargo-deny`, `cargo-nextest`, or stable Rust,
-update all four surfaces in lockstep in a single commit (`tools/ci/config_test.py` and `repo_lint`
+update all four surfaces in lockstep in a single commit (`tools/ci/config_test.py` and `tarski`
 reject any drift):
 
 1. **`mise.toml` & 4-OS `mise.lock`:** Update the exact `X.Y.Z` version in `mise.toml` and run
@@ -83,15 +83,15 @@ Before bumping `nightly-YYYY-MM-DD` (used strictly for nightly `rustfmt` formatt
     `.clippy.toml` `allowed-duplicate-crates` (sorted crate names) and root `deny.toml`
     `[bans].skip` (`{ crate = "<name>@<lower-version>", reason = "..." }`), then verify with
     `cargo-deny --locked check`.
-- **Isolated `S0` Verifier (`tools/repo_lint/Cargo.lock` + `tools/repo_lint/deny.toml`):**
-  - `tools/repo_lint` enforces `100%` `crates.io` registry sources and permissive licenses under
+- **Isolated `S0` Verifier (`tools/tarski/Cargo.lock` + `tools/tarski/deny.toml`):**
+  - `tools/tarski` enforces `100%` `crates.io` registry sources and permissive licenses under
     `multiple-versions = "allow"` so AST parser upgrades never pollute `S1`'s lockfile. Verify via
-    `cargo-deny --manifest-path tools/repo_lint/Cargo.toml --locked check`.
+    `cargo-deny --manifest-path tools/tarski/Cargo.toml --locked check`.
 
 ## 5. Verification Checklist
 
 1. Refresh lockfiles cleanly: `just install` (`npm ci`, `uv sync --locked`, `cargo-deny fetch db`,
-   `cargo fetch --locked` on both root `Cargo.toml` and `tools/repo_lint/Cargo.toml`).
+   `cargo fetch --locked` on both root `Cargo.toml` and `tools/tarski/Cargo.toml`).
 2. Regenerate workflows and formatters: `just fix`.
 3. Run full Tier-1 and Tier-2 verification: `just check` (and `just check-deep` whenever Rust
    toolchains, `Cargo.lock`, or `RUST_NIGHTLY_TOOLCHAIN` changed).

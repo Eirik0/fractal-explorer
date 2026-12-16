@@ -10,7 +10,7 @@ description: >-
 # Wire Protocol, Binary Frames, and Fractal Changes
 
 Follow these lockstep checklists whenever modifying Worker/WebSocket contracts, binary frame
-streaming, or fractal types so Rust `serde` DTOs, `repo_lint emit-contracts` `*_api.ts` contracts,
+streaming, or fractal types so Rust `serde` DTOs, `tarski emit-contracts` `*_api.ts` contracts,
 integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay aligned.
 
 ## Adding or Modifying a JSON Wire or Worker Message
@@ -19,7 +19,7 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
    - **Generated Rust <-> TS contracts (`src/protocol_api.ts`, `src/worker/frame_api.ts`):** Never
      hand-edit generated `*_api.ts` files (`linguist-generated=true`). Define `#[serde]` DTOs and
      `pub const` bounds in `crates/fractal_state/src/wire.rs` (listed in `project.toml`
-     `[[contracts]]`) and run `just fix-contracts` (or `just fix`); `repo_lint check` enforces
+     `[[contracts]]`) and run `just fix-contracts` (or `just fix`); `tarski check` enforces
      zero-drift parity, and `ts-pure-api-contract` (`"contract"` mode) enforces `100%` runtime-free
      deep-`readonly` types and primitive-literal `UPPER_CASE` constants.
    - **Worker-only messages (`src/worker/worker_api.ts`):** Tag main-to-worker envelopes with
@@ -122,7 +122,7 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
 
 ## Verification
 
-1. Run `just fix` then `just check` (verifies `repo_lint emit-contracts` parity, Rust workspace,
-   `repo_lint`, UI, and Python unit tests, `wasm32` Clippy, `cargo doc --no-deps`, Vite `ecma: 2022`
+1. Run `just fix` then `just check` (verifies `tarski emit-contracts` parity, Rust workspace,
+   `tarski`, UI, and Python unit tests, `wasm32` Clippy, `cargo doc --no-deps`, Vite `ecma: 2022`
    `#private` minification, and `-p fractal_server` `embed-assets`), plus `just check-deep` when
    modifying fractal kernels, SIMD dispatch, or atomic/memory primitives.

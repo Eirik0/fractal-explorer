@@ -100,7 +100,7 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 
 - **Pure `*_api.ts` Contract Files (`ts-pure-api-contract`):**
   - Emit `src/protocol_api.ts` and `src/worker/frame_api.ts` deterministically from Rust `#[serde]`
-    DTOs and library `pub const` bounds via `repo_lint emit-contracts` (marked
+    DTOs and library `pub const` bounds via `tarski emit-contracts` (marked
     `linguist-generated=true`).
   - Keep `*_api.ts` files `100%` runtime-side-effect-free: allow only `import type` statements (or
     inline `import { type Foo }` specifiers), deep-`readonly` exported interfaces and type aliases,
