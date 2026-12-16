@@ -3,5 +3,11 @@
   "ignoreExportsUsedInFile": {
     "interface": true,
     "type": true
+  },
+  "workspaces": {
+    "tools/vscode-repo-lint": {
+      "entry": ["src/extension.ts", "src/**/*_test.ts"],
+      "project": ["src/**/*.ts"]
+    }
   }
 }

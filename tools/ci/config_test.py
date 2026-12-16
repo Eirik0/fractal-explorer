@@ -280,6 +280,20 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   for dep in dev_deps:
     assert _is_exact_py_dep(dep)
 
+  repo_lint_cargo = decoders.load_toml_object(
+    (config.REPO_ROOT / "tools" / "repo_lint" / "Cargo.toml").read_text(encoding="utf-8")
+  )
+  repo_lint_ver = str(
+    cast("dict[str, object]", cast("dict[str, object]", repo_lint_cargo["workspace"])["package"])[
+      "version"
+    ]
+  )
+  vscode_pkg = decoders.load_json_object(
+    (config.REPO_ROOT / "tools" / "vscode-repo-lint" / "package.json").read_text(encoding="utf-8")
+  )
+  assert _is_exact_semver(repo_lint_ver)
+  assert vscode_pkg["version"] == repo_lint_ver
+
 
 def test_action_sha_pinning_and_timeouts() -> None:
   live_cfg = config.load_config()

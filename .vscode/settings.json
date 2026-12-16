@@ -3,22 +3,32 @@
   "editor.formatOnSave": true,
   // css
   "[css]": {
+    "editor.codeActionsOnSave": {
+      "source.fixAll.repo-lint": "explicit"
+    },
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
   // html
   "[html]": {
+    "editor.codeActionsOnSave": {
+      "source.fixAll.repo-lint": "explicit"
+    },
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
   // typescript
   "[typescript]": {
     "editor.codeActionsOnSave": {
-      "source.fixAll.oxc": "explicit"
+      "source.fixAll.oxc": "explicit",
+      "source.fixAll.repo-lint": "explicit"
     },
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
   "oxc.typeAware": true,
   // json
   "[json][jsonc]": {
+    "editor.codeActionsOnSave": {
+      "source.fixAll.repo-lint": "explicit"
+    },
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
   // markdown
@@ -38,6 +48,9 @@
   "python.languageServer": "None",
   // rust
   "[rust]": {
+    "editor.codeActionsOnSave": {
+      "source.fixAll.repo-lint": "explicit"
+    },
     "editor.defaultFormatter": "rust-lang.rust-analyzer"
   },
   "rust-analyzer.cargo.extraEnv": {
@@ -51,6 +64,9 @@
   "rust-analyzer.rustfmt.extraArgs": ["+nightly-2026-12-03"],
   // toml
   "[toml]": {
+    "editor.codeActionsOnSave": {
+      "source.fixAll.repo-lint": "explicit"
+    },
     "editor.defaultFormatter": "tombi-toml.tombi"
   },
   // yaml, github actions

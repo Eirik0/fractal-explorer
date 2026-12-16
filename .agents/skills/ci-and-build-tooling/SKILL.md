@@ -72,13 +72,15 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `check-thresholds` with `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
   `check-lint-{css,html,ts,rust-ast}` running `repo_lint check --domain=<domain>` and
   `check-lint-rust` scoping Clippy strictly to `--workspace` `S1` crates), `check-types-*`,
-  `check-tests-{python,rust,ui}`, `check-deep`, `check-mutants` (`dispatch_only = true` with zero
-  dead trigger globs, selective `workflow_dispatch` `scope` + `base_ref` inputs, `fetch_depth = 0`,
-  exact-semver-pinned `cargo-mutants` via SHA-pinned `taiki-e/install-action`, invoking
-  `tools/tasks/mutants.py`), `check-embed` scoped to the host server crate, dual-lockfile
-  `check-deny`, and local telemetry `just metrics`), verified via `just --dump --dump-format json`
-  in `tools/ci/generator_test.py` and `tools/ci/detect_test.py` plus `doc-command-parity` across
-  `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and `docs/style/**`.
+  `check-tests-{python,rust,ui,vsix}`, `package-vsix` / `install-vsix` (assembling and locally
+  installing deterministic `.vsix` archives via standard-library `tools/tasks/package_vsix.py`),
+  `check-deep`, `check-mutants` (`dispatch_only = true` with zero dead trigger globs, selective
+  `workflow_dispatch` `scope` + `base_ref` inputs, `fetch_depth = 0`, exact-semver-pinned
+  `cargo-mutants` via SHA-pinned `taiki-e/install-action`, invoking `tools/tasks/mutants.py`),
+  `check-embed` scoped to the host server crate, dual-lockfile `check-deny`, and local telemetry
+  `just metrics`), verified via `just --dump --dump-format json` in `tools/ci/generator_test.py` and
+  `tools/ci/detect_test.py` plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`,
+  `docs/proofs/**`, and `docs/style/**`.
 - **Isolated Stratum `S0` `tools/repo_lint` & dual-lockfile `cargo-deny`:** Keep `tools/repo_lint`
   in root `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and
   `tools/repo_lint/deny.toml` (`multiple-versions = "allow"`), cached separately via
@@ -128,7 +130,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
 Follow [`docs/style/05_python_and_tooling.md`](../../../docs/style/05_python_and_tooling.md) for
 Python 3.15+ rules: single-run `"All"` `basedpyright` (`reportAny = "error"`, `# pyright: ignore`
 confined to the 4 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
-`S607` ignores, `S603` confined to the 9 subprocess boundary modules with bounded timeouts and
+`S607` ignores, `S603` confined to the 10 subprocess boundary modules with bounded timeouts and
 `--end-of-options` on dynamic Git revisions, zero `# noqa` or structured-grammar regexes),
 `python -m tools.py_repo_lint` AST Stepdown/suppression checks (sharing `repo_lint.toml` and
 `project.toml`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic `pytest` `*_test.py` siblings

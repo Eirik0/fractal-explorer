@@ -398,7 +398,7 @@ pub fn filter_file_baseline(
 ) -> Vec<Diagnostic> {
   let mut active: Vec<Diagnostic> = raw_diags
     .into_iter()
-    .filter(|diag| !baseline.get(&diag.file).is_some_and(|rules| rules.contains(&diag.rule)))
+    .filter(|diag| !baseline.get(diag.waiver_key()).is_some_and(|rules| rules.contains(&diag.rule)))
     .collect();
   active.sort();
   active.dedup();

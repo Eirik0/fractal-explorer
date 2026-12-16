@@ -111,6 +111,9 @@ max-statements = 45
 "tools/tasks/mutants.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell cargo-mutants CLI boundary)
 ]
+"tools/tasks/package_vsix.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell editor --install-extension CLI boundary)
+]
 "**/*_test.py" = [
   "PLR2004",  # magic-value-comparison
   "S101",  # assert

@@ -8,6 +8,7 @@
 *.jpg binary
 *.pdf binary
 *.png binary
+*.vsix binary
 *.wasm binary
 *.webp binary
 *.woff binary

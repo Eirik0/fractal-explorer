@@ -18,7 +18,6 @@ disjointness
 docstrings
 dtolnay
 dunder
-dustypomerleau
 eirik
 embarkstudios
 fsmonitor
@@ -27,6 +26,7 @@ hermeticity
 inlines
 ipynb
 jdx
+jsonrpc
 justfile
 knip
 lightningcss
@@ -40,6 +40,7 @@ nextest
 norecursedirs
 numstat
 onexc
+openxmlformats
 oxfmt
 oxfmtrc
 oxlint
@@ -69,7 +70,10 @@ tsbuildinfo
 tsgolint
 txtar
 unbaselined
+unbuilt
 venv
+vsix
+vsixmanifest
 webp
 webpro
 winget

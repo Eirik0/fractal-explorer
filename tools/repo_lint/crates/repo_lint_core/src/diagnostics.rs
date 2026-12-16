@@ -155,6 +155,8 @@ pub struct Diagnostic {
   pub span: Option<ByteSpan>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub edits: Vec<TextEdit>,
+  #[serde(skip)]
+  pub waiver_target: Option<String>,
 }
 
 impl Diagnostic {
@@ -173,6 +175,7 @@ impl Diagnostic {
       message: message.into(),
       span: None,
       edits: Vec::new(),
+      waiver_target: None,
     }
   }
 
@@ -192,6 +195,17 @@ impl Diagnostic {
   pub fn with_edits(mut self, edits: Vec<TextEdit>) -> Self {
     self.edits.extend(edits);
     self
+  }
+
+  #[must_use]
+  pub fn with_waiver_target(mut self, target: impl Into<String>) -> Self {
+    self.waiver_target = Some(normalize_rel_path(&target.into()));
+    self
+  }
+
+  #[must_use]
+  pub fn waiver_key(&self) -> &str {
+    self.waiver_target.as_deref().unwrap_or(&self.file)
   }
 }
 

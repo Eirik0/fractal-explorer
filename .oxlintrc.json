@@ -222,6 +222,13 @@
       "rules": {
         "eslint/no-restricted-properties": "off"
       }
+    },
+    {
+      "files": ["tools/vscode-repo-lint/**/*.ts"],
+      "env": {
+        "browser": false,
+        "node": true
+      }
     }
   ]
 }

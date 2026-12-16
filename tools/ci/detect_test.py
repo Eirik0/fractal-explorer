@@ -78,9 +78,28 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
     scheduled = {item.job.id for item in rust_plan.decisions if item.run}
     assert scheduled == EXPECTED_S1_RUST_JOBS
     assert "check-mutants" not in scheduled
+    assert "check-tests-vsix" not in scheduled
     summary = detect.render_detection_summary(rust_plan)
-    assert "**10 / 26**" in summary
+    assert f"**10 / {len(live_cfg.jobs)}**" in summary
     assert f"`{rust_path}`" in summary
+
+  vsix_plan = detect.evaluate_changes(
+    live_cfg,
+    "pull_request",
+    ("tools/vscode-repo-lint/src/extension.ts",),
+  )
+  vsix_jobs = {item.job.id for item in vsix_plan.decisions if item.run}
+  assert {
+    "check-architecture",
+    "check-lint-ts",
+    "check-s0",
+    "check-tests-vsix",
+    "check-thresholds",
+    "check-types-ts",
+  } <= vsix_jobs
+  assert "check-tests-ui" not in vsix_jobs
+  assert "check-tests-rust" not in vsix_jobs
+  assert "build-release" not in vsix_jobs
 
   py_verifier_plan = detect.evaluate_changes(
     live_cfg,
@@ -275,6 +294,7 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     "check-format-rust",
     "check-s0",
     "check-tests-python",
+    "check-tests-vsix",
     "check-thresholds",
   } <= s0_jobs
   assert "check-lint-rust" not in s0_jobs

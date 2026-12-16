@@ -148,7 +148,7 @@ unidirectional UI state, and two-tier verification.
     `lang/{css,html,markdown,python,rust,ts}` analyzers), halving Rust/TS AST parses across
     `check_vfs_raw` and `check_file` and giving Rust, TypeScript, and Python symmetric
     production-only outline boundaries with exact `ByteSpan` highlights.
-- [ ] **`Phase 2b-3` — Deterministic `repo_lint fix`, `repo_lint lsp`, & Zero-Dependency VS Code
+- [x] **`Phase 2b-3` — Deterministic `repo_lint fix`, `repo_lint lsp`, & Zero-Dependency VS Code
       `.vsix` Extension:**
   - Wire deterministic `repo_lint fix` into `just fix` and LSP `textDocument/codeAction` Quick Fixes
     (`source.fixAll.repo-lint`) across Rust (`#[derive]`, `rust-attr-order`, `rust-mod-sorted`,
@@ -160,13 +160,31 @@ unidirectional UI state, and two-tier verification.
     `DocumentLink`s, and optional `tools.py_repo_lint` diagnostics) paired with a zero-npm-dep VS
     Code client (`tools/vscode-repo-lint/`, launching the prebuilt `repo_lint` binary without Cargo
     lock contention and packaged into `.vsix` via Python `zipfile` in `tools/tasks/`).
-- [ ] **`Phase 2b-4` — Composite `tsc -b` Multilayer UI & Unidirectional `AppStateSnapshot`
+- [ ] **`Phase 2b-4` — Unified Native Python `S0` Analyzer & Single-Word `tarski` Framework
+      Rename:**
+  - **`Phase 2b-4a` — Native `repo_lint_core::lang::python` unification:** Port
+    `tools/py_repo_lint/`'s Python AST outline (`py-public-first`, `py-constructor-first`,
+    `py-call-stepdown`, `py-import-band`, `py-tail-main`, `py-keyword-bool`, `no-nested-named-fns`),
+    suppression/comment hygiene, stratum-isolation, and co-located test verifiers plus Stage-0
+    Python `digest` AST extraction natively into `repo_lint_core` using pure-Rust
+    `ruff_python_parser` (`--domain=python`)—deleting `tools/py_repo_lint/` and the LSP `.venv`
+    Python subprocess bridge so `.py` buffers receive live `didChange` `ByteSpan` squiggles from one
+    binary.
+  - **`Phase 2b-4b` — Pure `0`-behavior-delta `tarski` rename:** Rename the unified `S0`
+    verification framework from `repo_lint` to **`tarski`** across `tools/tarski/` (`tarski`,
+    `tarski_core`, `tarski_lsp`), `tarski.toml`, `tarski_waivers.toml`, `TARSKI_BIN`,
+    `.github/actions/setup-tarski/`, `tools/vscode-tarski/` (`source.fixAll.tarski`, `tarski.*`
+    settings), `tarski/v*` subproject release tags, `justfile`, `AGENTS.md`, `docs/**`, and
+    `.agents/skills/**`.
+- [ ] **`Phase 2b-5` — Composite `tsc -b` Multilayer UI & Unidirectional `AppStateSnapshot`
       Reconciliation:**
   - Route `"composite": true` and `"emitDeclarationOnly": true` `.d.ts` and `.tsbuildinfo` outputs
     cleanly to `target/` (resolving `TS6310` and `TS5096` under `allowImportingTsExtensions`),
-    enforce strict `ESNext` (`core-protocol`), `DOM` (`core-dom`), and `WebWorker` (`core-worker`)
-    `lib` isolation (keeping `OffscreenCanvas` transfer types out of pure `core-protocol`), and
-    build `src/server/` and `src/web/` from dedicated Vite roots.
+    enforce strict `ESNext` (`src/core_protocol/`, target `core-protocol`), `DOM` (`src/core_dom/`,
+    target `core-dom`), and `WebWorker` (`src/core_worker/`, target `core-worker`) `lib` isolation
+    (keeping `OffscreenCanvas` transfer types out of pure `core-protocol`), build `src/server/` and
+    `src/web/` from dedicated Vite roots, and evaluate Vite 8's built-in Oxc minifier
+    `pure_funcs: ["assert"]` to retire `terser`.
   - Export Wasm FFI entrypoints with `#[unsafe(export_name = "strictCamelCase")]` typed in
     `*_api.ts` alongside deterministic `S0` `wire.rs -> protocol_api.ts` contract generation so
     ES2022 `#private` encapsulation and `ts-identifier-case` stay aligned, replace one-shot

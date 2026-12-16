@@ -181,6 +181,15 @@ def test_dynamic_routing_activates_only_matching_domain_specialists(tmp_path: Pa
     "ci-build-tooling",
     "linters-agentic-meta",
   ]
+  assert select_active_lens_ids(
+    ["tools/vscode-repo-lint/src/extension.ts"],
+    repo_root=tmp_path,
+  ) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "ci-build-tooling",
+    "linters-agentic-meta",
+  ]
   assert select_active_lens_ids(["README.md", ".cspell.json"], repo_root=tmp_path) == [
     "simplification-architecture",
     "idioms-tests-docs",
