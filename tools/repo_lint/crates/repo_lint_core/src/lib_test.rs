@@ -1,8 +1,16 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::config::load_config_from_vfs;
 use super::vfs::RepoVfs;
-use super::{CheckDomain, check_file, check_vfs, check_vfs_domains, check_vfs_raw};
+use super::{
+  CheckDomain,
+  check_file,
+  check_vfs,
+  check_vfs_domains,
+  check_vfs_raw,
+  fix_file_in_vfs,
+  fix_vfs_domains,
+};
 
 const MINIMAL_POLICY: &str = "\
 [general]
@@ -210,4 +218,24 @@ fn check_vfs_domains_isolates_selected_domains_without_cross_leaks() {
   let mut full = check_vfs_raw(&vfs, &cfg).unwrap();
   full.sort();
   assert_eq!(partitioned, full);
+}
+
+#[test]
+fn fix_vfs_domains_and_fix_file_in_vfs_no_op_cleanly_when_already_compliant() {
+  let vfs = RepoVfs::from_utf8_memory([
+    ("repo_lint.toml", MINIMAL_POLICY),
+    ("src/sample.rs", "pub fn alpha() -> u32 {\n  1\n}\n"),
+    ("src/sample_test.rs", "#[test]\nfn alpha_works() {\n  assert_eq!(1, 1);\n}\n"),
+  ]);
+  let cfg = load_config_from_vfs(&vfs).unwrap();
+  let baseline = BTreeMap::new();
+
+  let report = fix_vfs_domains(&vfs, &cfg, &CheckDomain::all_set(), &baseline).unwrap();
+  assert!(report.updated_files.is_empty());
+  assert_eq!(report.remaining_diagnostics, Vec::new());
+  assert_eq!(report.passes, 0);
+
+  let (fixed_src, rem) = fix_file_in_vfs(&vfs, &cfg, "src/sample.rs", &baseline).unwrap();
+  assert_eq!(fixed_src, "pub fn alpha() -> u32 {\n  1\n}\n");
+  assert_eq!(rem, Vec::new());
 }

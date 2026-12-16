@@ -1,4 +1,8 @@
-use super::{check_comment_text, is_test_like_path, scan_rust_comments};
+use super::{check_comment_text, is_test_like_path, scan_rust_comment_spans};
+
+fn scan_rust_comments(source: &str) -> Vec<(usize, String)> {
+  scan_rust_comment_spans(source).into_iter().map(|entry| (entry.line, entry.text)).collect()
+}
 
 #[test]
 fn scans_rust_comments_ignoring_string_literals_and_flags_banners_and_todos() {

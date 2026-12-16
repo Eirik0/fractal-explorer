@@ -1,11 +1,13 @@
 //! Strata isolation, directory stem caps, S1 dependency bounds, and topology sub-verifiers.
 
+mod config_fix;
 mod config_sort;
 mod doc_parity;
 mod prop_tests;
 mod rust_graph;
 mod target_dag;
 mod test_layout;
+mod toml_scan;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

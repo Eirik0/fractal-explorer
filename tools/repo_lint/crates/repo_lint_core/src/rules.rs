@@ -7,6 +7,7 @@ pub(crate) mod proof_symbols;
 pub(crate) mod proofs;
 pub(crate) mod rust_cfg;
 pub(crate) mod stepdown;
+pub(crate) mod text_fix;
 
 use std::collections::BTreeSet;
 

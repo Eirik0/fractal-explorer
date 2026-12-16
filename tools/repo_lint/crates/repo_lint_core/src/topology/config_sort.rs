@@ -5,12 +5,30 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_allocator::Allocator;
+use oxc_ast::Comment;
 use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, PropertyKey, Statement};
 use oxc_parser::Parser as OxcParser;
-use oxc_span::SourceType;
+use oxc_span::{GetSpan, SourceType};
 
+use super::config_fix::{
+  CargoLintEntry,
+  JsoncPropSpan,
+  TomlTableBlock,
+  build_cargo_section_edits,
+  build_dictionary_sort_edits,
+  build_jsonc_object_sort_edits,
+  build_toml_string_array_edits,
+  build_toml_table_array_edits,
+};
+use super::toml_scan::{
+  find_toml_key_array_span,
+  scan_toml_sections_detailed,
+  scan_toml_single_section_ranges,
+  scan_toml_table_array_blocks,
+};
 use crate::config::{DEFAULT_CONFIG_NAME, RepoLintConfig, has_ext, line_number_at_offset};
-use crate::diagnostics::{Diagnostic, LintError};
+use crate::diagnostics::{ByteSpan, Diagnostic, LintError, TextEdit};
+use crate::rules::text_fix::{LineIndex, PendingViolation, SourceLineCtx};
 use crate::vfs::RepoVfs;
 
 pub(super) fn check_config_sorting(
@@ -77,7 +95,9 @@ fn check_cargo_lint_tables(
 ) -> Result<(), LintError> {
   let parsed: toml::Value = toml::from_str(raw)
     .map_err(|err| LintError::Parse { path: rel.to_owned(), message: err.to_string() })?;
-  let section_keys = scan_toml_section_keys(raw);
+  let lines = LineIndex::new(raw);
+  let ctx = SourceLineCtx { rel, source: raw, lines: &lines };
+  let section_keys = scan_toml_sections_detailed(raw, &lines);
 
   let sections = [
     ("lints.rust", parsed.get("lints").and_then(|l| l.get("rust"))),
@@ -96,34 +116,54 @@ fn check_cargo_lint_tables(
     let Some(tbl) = opt_val.and_then(toml::Value::as_table) else {
       continue;
     };
-    let Some(ordered) = section_keys.get(header) else {
+    let Some((header_line, ordered)) = section_keys.get(header) else {
       continue;
     };
+    let mut entries = Vec::with_capacity(ordered.len());
     let mut prev: Option<(u8, &str, usize)> = None;
-    for (key, line) in ordered {
+    let mut violations: Vec<PendingViolation> = Vec::new();
+
+    for item in ordered {
       let is_group = tbl
-        .get(key.as_str())
+        .get(item.key.as_str())
         .and_then(toml::Value::as_table)
         .and_then(|t| t.get("priority"))
         .and_then(toml::Value::as_integer)
         == Some(-1);
       let band = u8::from(!is_group);
       if let Some((prev_band, prev_key, prev_line)) = prev
-        && (band, key.as_str()) < (prev_band, prev_key)
+        && (band, item.key.as_str()) < (prev_band, prev_key)
       {
-        let msg = if band == 0 && prev_band == 1 {
+        let message = if band == 0 && prev_band == 1 {
           format!(
-            "Lint group '{key}' (`priority = -1`) in `[{header}]` must appear in the top group header band above individual lint '{prev_key}' (line {prev_line})."
+            "Lint group '{}' (`priority = -1`) in `[{header}]` must appear in the top group header band above individual lint '{prev_key}' (line {prev_line}).",
+            item.key
           )
         } else {
           format!(
-            "Unsorted lint '{key}' after '{prev_key}' (line {prev_line}) in `[{header}]`; sort lint keys alphabetically within each priority band."
+            "Unsorted lint '{}' after '{prev_key}' (line {prev_line}) in `[{header}]`; sort lint keys alphabetically within each priority band.",
+            item.key
           )
         };
-        diags.push(Diagnostic::error(rel, *line, "config-sorted", msg));
+        violations.push(PendingViolation {
+          line: item.start_line,
+          span: Some(item.key_span),
+          message,
+        });
       } else {
-        prev = Some((band, key.as_str(), *line));
+        prev = Some((band, item.key.as_str(), item.start_line));
       }
+      entries.push(CargoLintEntry {
+        key: item.key.clone(),
+        start_line: item.start_line,
+        end_line: item.end_line,
+        band,
+      });
+    }
+
+    if !violations.is_empty() {
+      let edits = build_cargo_section_edits(&ctx, *header_line, &entries);
+      emit_pending_violations(rel, violations, &edits, diags);
     }
   }
   Ok(())
@@ -137,28 +177,57 @@ fn check_clippy_toml(raw: &str, diags: &mut Vec<Diagnostic>) -> Result<(), LintE
   let Some(tbl) = parsed.as_table() else {
     return Ok(());
   };
+  let lines = LineIndex::new(raw);
+  let ctx = SourceLineCtx { rel: ".clippy.toml", source: raw, lines: &lines };
+  let tables = scan_toml_table_array_blocks(raw, &lines);
+
   for (key, val) in tbl {
     if key.starts_with("disallowed-")
       && let Some(arr) = val.as_array()
     {
+      let scanned = tables.by_name.get(key.as_str()).map_or(&[][..], Vec::as_slice);
+      let mut blocks = Vec::new();
+      let mut can_fix = scanned.len() == arr.len();
       let mut prev: Option<&str> = None;
-      for entry in arr {
-        if let Some(path_val) = entry.get("path").and_then(toml::Value::as_str) {
-          if let Some(prev_path) = prev
-            && path_val < prev_path
-          {
-            diags.push(Diagnostic::error(
-              ".clippy.toml",
-              find_literal_line(raw, path_val),
-              "config-sorted",
-              format!(
-                "Unsorted `[[{key}]]` entry '{path_val}' after '{prev_path}'; sort `[[{key}]]` entries alphabetically by `path`."
-              ),
-            ));
-          } else {
-            prev = Some(path_val);
-          }
+      let mut violations: Vec<PendingViolation> = Vec::new();
+
+      for (idx, entry) in arr.iter().enumerate() {
+        let Some(path_val) = entry.get("path").and_then(toml::Value::as_str) else {
+          can_fix = false;
+          continue;
+        };
+        let block_opt = scanned.get(idx);
+        let line = block_opt.map_or_else(|| find_literal_line(raw, path_val), |b| b.header_line);
+        let span = block_opt.map(|b| b.header_span);
+        if let Some(prev_path) = prev
+          && path_val < prev_path
+        {
+          violations.push(PendingViolation {
+            line,
+            span,
+            message: format!(
+              "Unsorted `[[{key}]]` entry '{path_val}' after '{prev_path}'; sort `[[{key}]]` entries alphabetically by `path`."
+            ),
+          });
+        } else {
+          prev = Some(path_val);
         }
+        if let Some(b) = block_opt {
+          blocks.push(TomlTableBlock {
+            sort_key: path_val.to_owned(),
+            header_line: b.header_line,
+            body_end_line: b.body_end_line,
+          });
+        }
+      }
+
+      if !violations.is_empty() {
+        let edits = if can_fix {
+          build_toml_table_array_edits(&ctx, &blocks, &tables.all_header_lines)
+        } else {
+          Vec::new()
+        };
+        emit_pending_violations(".clippy.toml", violations, &edits, diags);
       }
     }
   }
@@ -183,8 +252,12 @@ fn check_oxlintrc_json(raw: &str, diags: &mut Vec<Diagnostic>) -> Result<(), Lin
     return Ok(());
   };
 
+  let lines = LineIndex::new(raw);
+  let ctx = SourceLineCtx { rel: ".oxlintrc.json", source: raw, lines: &lines };
+  let comments = shift_oxlint_comments(raw, &parsed.program.comments);
+
   if let Some(Expression::ObjectExpression(rules_obj)) = find_object_prop(root_obj, "rules") {
-    check_json_object_keys_sorted(".oxlintrc.json", raw, rules_obj, "rules", diags);
+    check_json_object_keys_sorted(&ctx, rules_obj, "rules", &comments, diags);
   }
   if let Some(Expression::ArrayExpression(overrides_arr)) = find_object_prop(root_obj, "overrides")
   {
@@ -193,7 +266,7 @@ fn check_oxlintrc_json(raw: &str, diags: &mut Vec<Diagnostic>) -> Result<(), Lin
         && let Some(Expression::ObjectExpression(ov_rules)) = find_object_prop(ov_obj, "rules")
       {
         let label = format!("overrides[{idx}].rules");
-        check_json_object_keys_sorted(".oxlintrc.json", raw, ov_rules, &label, diags);
+        check_json_object_keys_sorted(&ctx, ov_rules, &label, &comments, diags);
       }
     }
   }
@@ -207,30 +280,65 @@ fn check_repo_lint_toml(
 ) -> Result<(), LintError> {
   let parsed: toml::Value = toml::from_str(raw)
     .map_err(|err| LintError::Parse { path: rel.to_owned(), message: err.to_string() })?;
-  if let Some(arr) = parsed.get("thresholds").and_then(toml::Value::as_array) {
-    let mut prev_file: Option<&str> = None;
-    for entry in arr {
-      if let Some(file_val) = entry.get("file").and_then(toml::Value::as_str) {
-        if let Some(prev) = prev_file
-          && file_val < prev
-        {
-          diags.push(Diagnostic::error(
-            rel,
-            find_literal_line(raw, file_val),
-            "config-sorted",
-            format!(
-              "Unsorted `[[thresholds]]` entry '{file_val}' after '{prev}'; sort `[[thresholds]]` entries alphabetically by `file`."
-            ),
-          ));
-        } else {
-          prev_file = Some(file_val);
-        }
-        if let Some(keys_arr) = entry.get("keys").and_then(toml::Value::as_array) {
-          let label = format!("[[thresholds]] ({file_val}) keys");
-          check_toml_string_array_sorted(rel, raw, keys_arr, &label, diags);
-        }
-      }
+  let Some(arr) = parsed.get("thresholds").and_then(toml::Value::as_array) else {
+    return Ok(());
+  };
+
+  let lines = LineIndex::new(raw);
+  let ctx = SourceLineCtx { rel, source: raw, lines: &lines };
+  let tables = scan_toml_table_array_blocks(raw, &lines);
+  let scanned = tables.by_name.get("thresholds").map_or(&[][..], Vec::as_slice);
+  let mut blocks = Vec::new();
+  let mut can_fix_blocks = scanned.len() == arr.len();
+  let mut prev_file: Option<&str> = None;
+  let mut block_violations: Vec<PendingViolation> = Vec::new();
+
+  for (idx, entry) in arr.iter().enumerate() {
+    let Some(file_val) = entry.get("file").and_then(toml::Value::as_str) else {
+      can_fix_blocks = false;
+      continue;
+    };
+    let block_opt = scanned.get(idx);
+    let line = block_opt.map_or_else(|| find_literal_line(raw, file_val), |b| b.header_line);
+    let span = block_opt.map(|b| b.header_span);
+    if let Some(prev) = prev_file
+      && file_val < prev
+    {
+      block_violations.push(PendingViolation {
+        line,
+        span,
+        message: format!(
+          "Unsorted `[[thresholds]]` entry '{file_val}' after '{prev}'; sort `[[thresholds]]` entries alphabetically by `file`."
+        ),
+      });
+    } else {
+      prev_file = Some(file_val);
     }
+
+    if let Some(b) = block_opt {
+      blocks.push(TomlTableBlock {
+        sort_key: file_val.to_owned(),
+        header_line: b.header_line,
+        body_end_line: b.body_end_line,
+      });
+    }
+
+    if let Some(keys_arr) = entry.get("keys").and_then(toml::Value::as_array) {
+      let label = format!("[[thresholds]] ({file_val}) keys");
+      let array_span = block_opt.and_then(|b| {
+        find_toml_key_array_span(raw, &lines, (b.header_line + 1, b.body_end_line), "keys")
+      });
+      check_toml_string_array_sorted(&ctx, keys_arr, array_span, &label, diags);
+    }
+  }
+
+  if !block_violations.is_empty() {
+    let edits = if can_fix_blocks {
+      build_toml_table_array_edits(&ctx, &blocks, &tables.all_header_lines)
+    } else {
+      Vec::new()
+    };
+    emit_pending_violations(rel, block_violations, &edits, diags);
   }
   Ok(())
 }
@@ -245,15 +353,26 @@ fn check_project_toml_topology(
   let Some(topology) = parsed.get("topology").and_then(toml::Value::as_table) else {
     return Ok(());
   };
+  let lines = LineIndex::new(raw);
+  let ctx = SourceLineCtx { rel, source: raw, lines: &lines };
+  let section_ranges = scan_toml_single_section_ranges(raw, &lines);
+
   for (key, val) in topology {
     if let Some(arr) = val.as_array() {
       let label = format!("[topology].{key}");
-      check_toml_string_array_sorted(rel, raw, arr, &label, diags);
+      let array_span = section_ranges
+        .get("topology")
+        .and_then(|&(s, e)| find_toml_key_array_span(raw, &lines, (s + 1, e), key));
+      check_toml_string_array_sorted(&ctx, arr, array_span, &label, diags);
     } else if let Some(sub_tbl) = val.as_table() {
+      let sub_section = format!("topology.{key}");
       for (sub_key, sub_val) in sub_tbl {
         if let Some(arr) = sub_val.as_array() {
           let label = format!("[topology.{key}].{sub_key}");
-          check_toml_string_array_sorted(rel, raw, arr, &label, diags);
+          let array_span = section_ranges
+            .get(&sub_section)
+            .and_then(|&(s, e)| find_toml_key_array_span(raw, &lines, (s + 1, e), sub_key));
+          check_toml_string_array_sorted(&ctx, arr, array_span, &label, diags);
         }
       }
     }
@@ -281,32 +400,39 @@ fn check_single_dictionary_file(
   seen_across_dicts: &mut BTreeMap<String, String>,
   diags: &mut Vec<Diagnostic>,
 ) {
+  let lines = LineIndex::new(raw);
   let mut prev: Option<(&str, usize)> = None;
-  for (idx, raw_line) in raw.lines().enumerate() {
-    let line_no = idx + 1;
-    let word = raw_line.trim();
+  let mut intra_violations: Vec<PendingViolation> = Vec::new();
+
+  for line_no in 1..=lines.line_count() {
+    let line_text = lines.line_text(raw, line_no);
+    let word = line_text.trim();
     if word.is_empty() || word.starts_with('#') {
       continue;
     }
+    let lead_ws = line_text.len() - line_text.trim_start().len();
+    let word_start = lines.line_start(line_no) + lead_ws;
+    let word_span = ByteSpan::new(word_start, word_start + word.len());
+
     if let Some((prev_word, prev_line)) = prev {
       match word.cmp(prev_word) {
         Ordering::Equal => {
-          diags.push(Diagnostic::error(
-            rel,
-            line_no,
-            "config-sorted",
-            format!("Duplicate dictionary entry '{word}' after line {prev_line} in `{rel}`."),
-          ));
+          intra_violations.push(PendingViolation {
+            line: line_no,
+            span: Some(word_span),
+            message: format!(
+              "Duplicate dictionary entry '{word}' after line {prev_line} in `{rel}`."
+            ),
+          });
         }
         Ordering::Less => {
-          diags.push(Diagnostic::error(
-            rel,
-            line_no,
-            "config-sorted",
-            format!(
+          intra_violations.push(PendingViolation {
+            line: line_no,
+            span: Some(word_span),
+            message: format!(
               "Unsorted dictionary entry '{word}' after '{prev_word}' (line {prev_line}) in `{rel}`; sort dictionary words alphabetically."
             ),
-          ));
+          });
         }
         Ordering::Greater => {
           prev = Some((word, line_no));
@@ -318,43 +444,62 @@ fn check_single_dictionary_file(
 
     if let Some(first_rel) = seen_across_dicts.get(word) {
       if first_rel != rel {
-        diags.push(Diagnostic::error(
-          rel,
-          line_no,
-          "config-sorted",
-          format!("Duplicate dictionary entry '{word}' already declared in `{first_rel}`."),
-        ));
+        diags.push(
+          Diagnostic::error(
+            rel,
+            line_no,
+            "config-sorted",
+            format!("Duplicate dictionary entry '{word}' already declared in `{first_rel}`."),
+          )
+          .with_span(word_span),
+        );
       }
     } else {
       seen_across_dicts.insert(word.to_owned(), rel.to_owned());
     }
   }
+
+  if !intra_violations.is_empty() {
+    let edits = build_dictionary_sort_edits(rel, raw);
+    emit_pending_violations(rel, intra_violations, &edits, diags);
+  }
 }
 
 fn check_toml_string_array_sorted(
-  rel: &str,
-  raw: &str,
+  ctx: &SourceLineCtx<'_>,
   arr: &[toml::Value],
+  array_span: Option<ByteSpan>,
   label: &str,
   diags: &mut Vec<Diagnostic>,
 ) {
+  let decoded: Vec<&str> = arr.iter().filter_map(toml::Value::as_str).collect();
+  if decoded.len() != arr.len() {
+    return;
+  }
   let mut prev: Option<&str> = None;
-  for item in arr.iter().filter_map(toml::Value::as_str) {
+  let mut violations: Vec<PendingViolation> = Vec::new();
+  for &item in &decoded {
     if let Some(prev_item) = prev
       && item < prev_item
     {
-      diags.push(Diagnostic::error(
-        rel,
-        find_literal_line(raw, item),
-        "config-sorted",
-        format!(
+      let (line, span) = find_literal_in_optional_span(ctx.source, item, array_span);
+      violations.push(PendingViolation {
+        line,
+        span,
+        message: format!(
           "Unsorted entry '{item}' after '{prev_item}' in `{label}`; sort string array entries alphabetically."
         ),
-      ));
+      });
     } else {
       prev = Some(item);
     }
   }
+  if violations.is_empty() {
+    return;
+  }
+  let edits: Vec<TextEdit> =
+    array_span.map_or_else(Vec::new, |sp| build_toml_string_array_edits(ctx, sp, &decoded));
+  emit_pending_violations(ctx.rel, violations, &edits, diags);
 }
 
 fn find_object_prop<'a, 'b>(
@@ -372,35 +517,89 @@ fn find_object_prop<'a, 'b>(
 }
 
 fn check_json_object_keys_sorted(
-  rel: &str,
-  raw: &str,
+  ctx: &SourceLineCtx<'_>,
   obj: &ObjectExpression<'_>,
   label: &str,
+  comments: &[ByteSpan],
   diags: &mut Vec<Diagnostic>,
 ) {
+  let Some(obj_span) = shift_oxc_span(ctx.source, obj.span) else {
+    return;
+  };
+  let mut props = Vec::new();
+  let mut can_fix = true;
   let mut prev: Option<(String, usize)> = None;
+  let mut violations: Vec<PendingViolation> = Vec::new();
+
   for prop_kind in &obj.properties {
-    if let ObjectPropertyKind::ObjectProperty(prop) = prop_kind
-      && let Some(key) = extract_prop_key_name(&prop.key)
+    let ObjectPropertyKind::ObjectProperty(prop) = prop_kind else {
+      can_fix = false;
+      continue;
+    };
+    let (Some(key), Some(key_span), Some(prop_span)) = (
+      extract_prop_key_name(&prop.key),
+      shift_oxc_span(ctx.source, prop.key.span()),
+      shift_oxc_span(ctx.source, prop.span),
+    ) else {
+      can_fix = false;
+      continue;
+    };
+    let line = line_number_at_offset(ctx.source, prop_span.start());
+    if let Some((prev_key, prev_line)) = &prev
+      && key < *prev_key
     {
-      let prefix_len = u32::try_from(OXLINT_WRAP_PREFIX.len()).unwrap_or(0);
-      let raw_offset = usize::try_from(prop.span.start.saturating_sub(prefix_len)).unwrap_or(0);
-      let line = line_number_at_offset(raw, raw_offset);
-      if let Some((prev_key, prev_line)) = &prev
-        && key < *prev_key
-      {
-        diags.push(Diagnostic::error(
-          rel,
-          line,
-          "config-sorted",
-          format!(
-            "Unsorted rule '{key}' after '{prev_key}' (line {prev_line}) in `{label}`; sort rule keys alphabetically."
-          ),
-        ));
-      } else {
-        prev = Some((key, line));
-      }
+      violations.push(PendingViolation {
+        line,
+        span: Some(key_span),
+        message: format!(
+          "Unsorted rule '{key}' after '{prev_key}' (line {prev_line}) in `{label}`; sort rule keys alphabetically."
+        ),
+      });
+    } else {
+      prev = Some((key.clone(), line));
     }
+    props.push(JsoncPropSpan { key, prop_span });
+  }
+
+  if violations.is_empty() {
+    return;
+  }
+  let edits = if can_fix {
+    build_jsonc_object_sort_edits(ctx, obj_span, &props, comments)
+  } else {
+    Vec::new()
+  };
+  emit_pending_violations(ctx.rel, violations, &edits, diags);
+}
+
+fn emit_pending_violations(
+  rel: &str,
+  violations: Vec<PendingViolation>,
+  edits: &[TextEdit],
+  diags: &mut Vec<Diagnostic>,
+) {
+  for v in violations {
+    let mut diag =
+      Diagnostic::error(rel, v.line, "config-sorted", v.message).with_edits(edits.to_vec());
+    if let Some(sp) = v.span {
+      diag = diag.with_span(sp);
+    }
+    diags.push(diag);
+  }
+}
+
+fn shift_oxlint_comments(raw: &str, comments: &[Comment]) -> Vec<ByteSpan> {
+  comments.iter().filter_map(|c| shift_oxc_span(raw, c.span)).collect()
+}
+
+fn shift_oxc_span(raw: &str, span: oxc_span::Span) -> Option<ByteSpan> {
+  let prefix_len = u32::try_from(OXLINT_WRAP_PREFIX.len()).ok()?;
+  let start = usize::try_from(span.start.checked_sub(prefix_len)?).ok()?;
+  let end = usize::try_from(span.end.checked_sub(prefix_len)?).ok()?;
+  if start <= end && end <= raw.len() && raw.is_char_boundary(start) && raw.is_char_boundary(end) {
+    Some(ByteSpan::new(start, end))
+  } else {
+    None
   }
 }
 
@@ -411,123 +610,20 @@ fn extract_prop_key_name(key: &PropertyKey<'_>) -> Option<String> {
     .map(std::borrow::Cow::into_owned)
 }
 
-type SectionKeyMap = BTreeMap<String, Vec<(String, usize)>>;
-
-fn scan_toml_section_keys(raw: &str) -> SectionKeyMap {
-  let mut map = SectionKeyMap::new();
-  let mut current_section: Option<String> = None;
-  let mut nesting_depth = 0usize;
-
-  for (idx, raw_line) in raw.lines().enumerate() {
-    let line_no = idx + 1;
-    let stripped = strip_toml_line_comment(raw_line).trim();
-    if stripped.is_empty() {
-      continue;
-    }
-    if nesting_depth > 0 {
-      nesting_depth = update_toml_nesting(nesting_depth, stripped);
-      continue;
-    }
-    if stripped.starts_with("[[") {
-      current_section = None;
-      continue;
-    }
-    if stripped.starts_with('[') && stripped.ends_with(']') {
-      let inner = &stripped[1..stripped.len() - 1];
-      let normalized = inner.split('.').map(|s| unquote_toml_key(s.trim())).collect::<Vec<_>>();
-      current_section = Some(normalized.join("."));
-      continue;
-    }
-    if let Some((raw_key, rhs)) = split_toml_key_value(stripped) {
-      if let Some(sec) = &current_section {
-        map.entry(sec.clone()).or_default().push((unquote_toml_key(raw_key.trim()), line_no));
-      }
-      nesting_depth = update_toml_nesting(0, rhs);
-    }
-  }
-  map
-}
-
-fn strip_toml_line_comment(line: &str) -> &str {
-  let bytes = line.as_bytes();
-  let mut in_quote: Option<u8> = None;
-  let mut escaped = false;
-  for (idx, &b) in bytes.iter().enumerate() {
-    if let Some(q) = in_quote {
-      if q == b'"' && b == b'\\' && !escaped {
-        escaped = true;
-        continue;
-      }
-      if b == q && !escaped {
-        in_quote = None;
-      }
-      escaped = false;
-    } else if matches!(b, b'"' | b'\'') {
-      in_quote = Some(b);
-    } else if b == b'#' {
-      return &line[..idx];
-    }
-  }
-  line
-}
-
-fn split_toml_key_value(line: &str) -> Option<(&str, &str)> {
-  let bytes = line.as_bytes();
-  let mut in_quote: Option<u8> = None;
-  let mut escaped = false;
-  for (idx, &b) in bytes.iter().enumerate() {
-    if let Some(q) = in_quote {
-      if q == b'"' && b == b'\\' && !escaped {
-        escaped = true;
-        continue;
-      }
-      if b == q && !escaped {
-        in_quote = None;
-      }
-      escaped = false;
-    } else if matches!(b, b'"' | b'\'') {
-      in_quote = Some(b);
-    } else if b == b'=' {
-      return Some((&line[..idx], &line[idx + 1..]));
-    }
-  }
-  None
-}
-
-fn update_toml_nesting(mut depth: usize, fragment: &str) -> usize {
-  let bytes = fragment.as_bytes();
-  let mut in_quote: Option<u8> = None;
-  let mut escaped = false;
-  for &b in bytes {
-    if let Some(q) = in_quote {
-      if q == b'"' && b == b'\\' && !escaped {
-        escaped = true;
-        continue;
-      }
-      if b == q && !escaped {
-        in_quote = None;
-      }
-      escaped = false;
-    } else if matches!(b, b'"' | b'\'') {
-      in_quote = Some(b);
-    } else if matches!(b, b'[' | b'{') {
-      depth += 1;
-    } else if matches!(b, b']' | b'}') {
-      depth = depth.saturating_sub(1);
-    }
-  }
-  depth
-}
-
-fn unquote_toml_key(raw: &str) -> String {
-  if raw.len() >= 2
-    && ((raw.starts_with('"') && raw.ends_with('"'))
-      || (raw.starts_with('\'') && raw.ends_with('\'')))
+fn find_literal_in_optional_span(
+  raw: &str,
+  needle: &str,
+  scope: Option<ByteSpan>,
+) -> (usize, Option<ByteSpan>) {
+  let quoted = format!("\"{needle}\"");
+  if let Some(sp) = scope
+    && let Some(rel_pos) = raw[sp.start()..sp.end()].find(&quoted)
   {
-    raw[1..raw.len() - 1].to_owned()
-  } else {
-    raw.to_owned()
+    let start = sp.start() + rel_pos;
+    let end = start + quoted.len();
+    return (line_number_at_offset(raw, start), Some(ByteSpan::new(start, end)));
   }
+  (find_literal_line(raw, needle), None)
 }
 
 fn find_literal_line(raw: &str, needle: &str) -> usize {

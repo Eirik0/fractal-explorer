@@ -136,8 +136,12 @@ fix-ci:
 # Auto-format all languages
 fix-format: fix-format-oxfmt fix-format-python fix-format-rust fix-format-toml
 
-# Apply automatic lint fixes across TypeScript, Markdown, Python, and Rust
-fix-lint: fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-rust
+# Apply automatic lint fixes across Stratum S0 rules, TypeScript, Markdown, Python, and Rust
+fix-lint: fix-lint-s0 fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-rust
+
+# Auto-fix mechanical Stratum S0 ordering and spacing rules
+fix-lint-s0:
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- fix
 
 # Check repository spelling
 check-spelling:

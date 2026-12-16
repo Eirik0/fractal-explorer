@@ -18,6 +18,7 @@ fn cli_returns_exit_code_two_on_unknown_flags_and_emits_jsonl_on_digest() {
     vec!["check".to_owned(), "--domain=css,".to_owned()],
     vec!["check".to_owned(), "--domain=".to_owned()],
     vec!["metrics".to_owned(), "--domain=css".to_owned()],
+    vec!["check".to_owned(), "--dry-run".to_owned()],
     vec!["check".to_owned(), "--request-file".to_owned(), "unused.json".to_owned()],
   ] {
     assert_eq!(run_cli(&bad_domain, OutputFormat::Human, false, &mut out, &mut err), 2);
@@ -71,6 +72,17 @@ fn parse_cli_handles_domain_lists_and_default_format_override() {
     panic!("expected check subcommand");
   };
   assert_eq!(domains, CheckDomain::all_set());
+
+  let fix_dry = parse_cli(
+    &["fix".to_owned(), "--domain=rust,css".to_owned(), "--dry-run".to_owned()],
+    OutputFormat::Human,
+  )
+  .expect("fix dry-run");
+  let Subcommand::Fix { domains: fix_domains, dry_run } = fix_dry.subcommand else {
+    panic!("expected fix subcommand");
+  };
+  assert!(dry_run);
+  assert_eq!(fix_domains, BTreeSet::from([CheckDomain::Css, CheckDomain::Rust]));
 }
 
 #[test]

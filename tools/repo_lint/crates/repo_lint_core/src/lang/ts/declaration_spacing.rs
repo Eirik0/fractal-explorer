@@ -20,7 +20,8 @@ use oxc_span::{GetSpan, Span};
 
 use super::queries::{property_key_name, ts_diag, unwrap_type_expr};
 use crate::config::line_number_at_offset;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::rules::text_fix::{LineIndex, SourceLineCtx, blank_line_insertion_edit};
 
 const RULE: &str = "ts-declaration-spacing";
 
@@ -42,15 +43,31 @@ struct ClassifiedSibling {
 
 /// Run `ts-declaration-spacing` across `program`.
 pub(super) fn check(rel: &str, source: &str, program: &Program<'_>, diags: &mut Vec<Diagnostic>) {
-  let lines: Vec<&str> = source.lines().collect();
-  let mut visitor = DeclarationSpacingVisitor { rel, source, lines: &lines, diags };
+  let line_index = LineIndex::new(source);
+  let comment_spans: Vec<ByteSpan> = program
+    .comments
+    .iter()
+    .map(|c| {
+      let start = usize::try_from(c.span.start).unwrap_or(0).min(source.len());
+      let end = usize::try_from(c.span.end).unwrap_or(start).min(source.len());
+      ByteSpan::new(start, end.max(start))
+    })
+    .collect();
+  let mut visitor = DeclarationSpacingVisitor {
+    rel,
+    source,
+    line_index: &line_index,
+    comment_spans: &comment_spans,
+    diags,
+  };
   visitor.visit_program(program);
 }
 
 struct DeclarationSpacingVisitor<'a> {
   rel: &'a str,
   source: &'a str,
-  lines: &'a [&'a str],
+  line_index: &'a LineIndex,
+  comment_spans: &'a [ByteSpan],
   diags: &'a mut Vec<Diagnostic>,
 }
 
@@ -101,19 +118,18 @@ impl DeclarationSpacingVisitor<'_> {
     for pair in items.windows(2) {
       let prev = &pair[0];
       let curr = &pair[1];
-      if requires_blank_line(prev, curr) && !self.has_blank_line_between(prev, curr) {
-        self.diags.push(ts_diag(self.rel, self.source, curr.span, RULE, message.to_owned()));
+      if requires_blank_line(prev, curr)
+        && !self.line_index.has_blank_line_between(self.source, prev.end_line, curr.start_line)
+      {
+        let prev_end = usize::try_from(prev.span.end).unwrap_or(0).min(self.source.len());
+        let curr_start = usize::try_from(curr.span.start).unwrap_or(0).min(self.source.len());
+        let src_ctx = SourceLineCtx { rel: self.rel, source: self.source, lines: self.line_index };
+        let edit = blank_line_insertion_edit(&src_ctx, prev_end, curr_start, self.comment_spans);
+        self.diags.push(
+          ts_diag(self.rel, self.source, curr.span, RULE, message.to_owned()).with_edit(edit),
+        );
       }
     }
-  }
-
-  fn has_blank_line_between(&self, prev: &ClassifiedSibling, curr: &ClassifiedSibling) -> bool {
-    if curr.start_line <= prev.end_line + 1 {
-      return false;
-    }
-    let start_idx = prev.end_line;
-    let end_idx = curr.start_line.saturating_sub(1).min(self.lines.len());
-    start_idx < end_idx && self.lines[start_idx..end_idx].iter().any(|line| line.trim().is_empty())
   }
 }
 

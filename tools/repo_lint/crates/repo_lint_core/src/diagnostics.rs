@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub const MAX_FIX_PASSES: usize = 8;
+
 #[derive(Debug)]
 pub enum LintError {
   Config { message: String },
@@ -210,18 +212,8 @@ pub fn apply_text_edits(source: &str, edits: &[TextEdit]) -> Result<String, Edit
   }
   ordered.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.end.cmp(&b.end)));
 
-  for pair in ordered.windows(2) {
-    let first = pair[0];
-    let second = pair[1];
-    let same_point_insert =
-      first.start == first.end && second.start == second.end && first.start == second.start;
-    if first.end > second.start || same_point_insert {
-      return Err(EditError::OverlappingEdits {
-        path: second.path.clone(),
-        first_end: first.end,
-        second_start: second.start,
-      });
-    }
+  if let Some((path, first_end, second_start)) = find_overlapping_pair(&ordered) {
+    return Err(EditError::OverlappingEdits { path, first_end, second_start });
   }
 
   let mut out = String::with_capacity(source.len());
@@ -233,6 +225,49 @@ pub fn apply_text_edits(source: &str, edits: &[TextEdit]) -> Result<String, Edit
   }
   out.push_str(&source[cursor..]);
   Ok(out)
+}
+
+/// Select a maximal deterministic batch of valid, non-overlapping `Diagnostic::edits` for `file`
+/// in a single convergence pass, skipping duplicate or conflicting batches for subsequent passes.
+#[must_use]
+pub fn select_non_overlapping_edits(
+  source: &str,
+  file: &str,
+  diags: &[Diagnostic],
+) -> Vec<TextEdit> {
+  let norm_file = normalize_rel_path(file);
+  let mut candidates: Vec<&Diagnostic> =
+    diags.iter().filter(|d| d.file == norm_file && !d.edits.is_empty()).collect();
+  candidates.sort_by(|a, b| {
+    a.line.cmp(&b.line).then_with(|| a.rule.cmp(&b.rule)).then(a.message.cmp(&b.message))
+  });
+
+  let mut accepted: Vec<TextEdit> = Vec::new();
+  let mut accepted_batches: Vec<Vec<TextEdit>> = Vec::new();
+
+  for diag in candidates {
+    if diag.edits.iter().any(|edit| {
+      normalize_rel_path(&edit.path) != norm_file || validate_edit_span(source, edit).is_err()
+    }) {
+      continue;
+    }
+    let mut batch = diag.edits.clone();
+    batch.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.end.cmp(&b.end)));
+    let batch_refs: Vec<&TextEdit> = batch.iter().collect();
+    if find_overlapping_pair(&batch_refs).is_some() || accepted_batches.contains(&batch) {
+      continue;
+    }
+
+    let mut combined: Vec<&TextEdit> = accepted.iter().chain(batch.iter()).collect();
+    combined.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.end.cmp(&b.end)));
+    if find_overlapping_pair(&combined).is_none() {
+      accepted.extend(batch.iter().cloned());
+      accepted_batches.push(batch);
+    }
+  }
+
+  accepted.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.end.cmp(&b.end)));
+  accepted
 }
 
 /// Group text edits deterministically by normalized repository-relative path.
@@ -275,6 +310,19 @@ fn validate_edit_span(source: &str, edit: &TextEdit) -> Result<(), EditError> {
     return Err(EditError::InvalidUtf8Boundary { path: edit.path.clone(), offset: edit.end });
   }
   Ok(())
+}
+
+fn find_overlapping_pair(ordered: &[&TextEdit]) -> Option<(String, usize, usize)> {
+  for pair in ordered.windows(2) {
+    let first = pair[0];
+    let second = pair[1];
+    let same_point_insert =
+      first.start == first.end && second.start == second.end && first.start == second.start;
+    if first.end > second.start || same_point_insert {
+      return Some((second.path.clone(), first.end, second.start));
+    }
+  }
+  None
 }
 
 #[cfg(test)]

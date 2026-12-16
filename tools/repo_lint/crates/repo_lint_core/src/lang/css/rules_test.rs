@@ -1,6 +1,6 @@
 use super::super::parser::parse_stylesheet;
 use super::{analyze_stylesheet, check_var_parity};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, apply_text_edits, select_non_overlapping_edits};
 
 fn lint_css(src: &str) -> Vec<Diagnostic> {
   let sheet = parse_stylesheet(src);
@@ -110,4 +110,55 @@ fn flags_undefined_var_reference_including_nested_calc() {
   assert_eq!(diags[0].rule, "css-var-parity");
   let span = diags[0].span.unwrap();
   assert_eq!(&src[span.start()..span.end()], "--missing-width");
+}
+
+#[test]
+fn css_property_order_slot_permutes_around_custom_props_comments_and_missing_semicolons() {
+  let src = "\
+.card {
+  /* Foreground token */
+  color: white; /* fg note */
+  /* Local gap token */
+  --local-gap: 8px;
+  /* Reduced-motion override */
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+  gap: var(--local-gap);
+  display: flex
+}
+";
+  let diags = lint_css(src);
+  assert!(diags.iter().all(|d| d.rule == "css-property-order" && !d.edits.is_empty()), "{diags:?}");
+  let edits = select_non_overlapping_edits(src, "src/app.css", &diags);
+  let fixed = apply_text_edits(src, &edits).unwrap();
+  let expected = "\
+.card {
+  display: flex;
+  /* Local gap token */
+  --local-gap: 8px;
+  /* Reduced-motion override */
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+  gap: var(--local-gap);
+  /* Foreground token */
+  color: white; /* fg note */
+}
+";
+  assert_eq!(fixed, expected);
+  assert!(lint_css(&fixed).is_empty(), "idempotency failed: {:?}", lint_css(&fixed));
+
+  let with_banner = "\
+.banner {
+  color: white;
+
+  /* Typography section */
+
+  display: flex;
+}
+";
+  let banner_diags = lint_css(with_banner);
+  assert_eq!(banner_diags.len(), 1);
+  assert!(banner_diags[0].edits.is_empty(), "mid-block banner must stay diagnostic-only");
 }

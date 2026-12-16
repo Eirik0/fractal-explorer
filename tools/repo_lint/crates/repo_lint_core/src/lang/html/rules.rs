@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 
 use super::parser::{HtmlAttr, HtmlDocument, HtmlElement, QuoteStyle};
 use crate::config::line_number_at_offset;
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, TextEdit};
+use crate::rules::text_fix::permute_slots;
 
 const ATTR_PRIORITY: &[&str] =
   &["class", "id", "name", "src", "for", "type", "rel", "href", "value", "title", "alt", "role"];
@@ -23,6 +24,7 @@ struct DocIndex {
 struct HtmlRuleCtx<'a> {
   rel: &'a str,
   source: &'a str,
+  syntax_error_spans: Vec<ByteSpan>,
   diags: &'a mut Vec<Diagnostic>,
 }
 
@@ -30,6 +32,13 @@ impl HtmlRuleCtx<'_> {
   fn push(&mut self, span: ByteSpan, rule: &str, message: String) {
     let line = line_number_at_offset(self.source, span.start());
     self.diags.push(Diagnostic::error(self.rel, line, rule, message).with_span(span));
+  }
+
+  fn push_with_edits(&mut self, span: ByteSpan, rule: &str, message: String, edits: Vec<TextEdit>) {
+    let line = line_number_at_offset(self.source, span.start());
+    self
+      .diags
+      .push(Diagnostic::error(self.rel, line, rule, message).with_span(span).with_edits(edits));
   }
 }
 
@@ -40,7 +49,9 @@ pub(super) fn analyze_html(
   doc: &HtmlDocument,
   diags: &mut Vec<Diagnostic>,
 ) {
-  let mut ctx = HtmlRuleCtx { rel, source, diags };
+  let syntax_error_spans =
+    doc.errors.iter().filter(|e| e.rule == "html-syntax-error").map(|e| e.span).collect();
+  let mut ctx = HtmlRuleCtx { rel, source, syntax_error_spans, diags };
   for err in &doc.errors {
     ctx.push(err.span, err.rule, err.message.clone());
   }
@@ -195,8 +206,10 @@ fn walk_element(
 
 fn check_attributes(ctx: &mut HtmlRuleCtx<'_>, el: &HtmlElement, index: &mut DocIndex) {
   let mut seen_names = BTreeSet::new();
+  let mut has_duplicate_attr = false;
+  let mut has_unquoted_attr = false;
   let mut prev_sort_key: Option<(usize, String)> = None;
-  let mut reported_order = false;
+  let mut first_order_violation: Option<(ByteSpan, String)> = None;
 
   for attr in &el.attrs {
     let lower = attr.name.to_ascii_lowercase();
@@ -208,6 +221,7 @@ fn check_attributes(ctx: &mut HtmlRuleCtx<'_>, el: &HtmlElement, index: &mut Doc
       );
     }
     if !seen_names.insert(lower.clone()) {
+      has_duplicate_attr = true;
       ctx.push(
         attr.name_span,
         "html-duplicate-attr",
@@ -217,6 +231,9 @@ fn check_attributes(ctx: &mut HtmlRuleCtx<'_>, el: &HtmlElement, index: &mut Doc
     if let Some(val) = &attr.value
       && val.quote != QuoteStyle::Double
     {
+      if val.quote == QuoteStyle::Unquoted {
+        has_unquoted_attr = true;
+      }
       ctx.push(
         val.span,
         "html-attr-quotes",
@@ -224,26 +241,68 @@ fn check_attributes(ctx: &mut HtmlRuleCtx<'_>, el: &HtmlElement, index: &mut Doc
       );
     }
 
-    if !reported_order {
-      let current_key = attr_sort_key(&lower);
-      if let Some(prev) = &prev_sort_key
-        && current_key < *prev
-      {
-        reported_order = true;
-        ctx.push(
+    let current_key = attr_sort_key(&lower);
+    if let Some(prev) = &prev_sort_key
+      && current_key < *prev
+    {
+      if first_order_violation.is_none() {
+        first_order_violation = Some((
           attr.name_span,
-          "html-attr-sorted",
           format!(
             "Attributes on `<{}>` must be sorted: `{lower}` should precede `{}`.",
             el.tag, prev.1
           ),
-        );
+        ));
       }
+    } else {
       prev_sort_key = Some(current_key);
     }
 
     check_special_attribute(ctx, el, attr, &lower, index);
   }
+
+  if let Some((span, message)) = first_order_violation {
+    let edits = if has_duplicate_attr
+      || has_unquoted_attr
+      || attrs_overlap_syntax_error(&el.attrs, &ctx.syntax_error_spans)
+    {
+      Vec::new()
+    } else {
+      build_html_attr_sort_edits(ctx.rel, ctx.source, &el.attrs)
+    };
+    ctx.push_with_edits(span, "html-attr-sorted", message, edits);
+  }
+}
+
+fn attrs_overlap_syntax_error(attrs: &[HtmlAttr], syntax_errors: &[ByteSpan]) -> bool {
+  let (Some(first), Some(last)) = (attrs.first(), attrs.last()) else {
+    return false;
+  };
+  let start = first.span.start();
+  let end = last.span.end();
+  syntax_errors.iter().any(|err| err.start() < end && err.end() >= start)
+}
+
+struct SortedHtmlAttr {
+  key: (usize, String),
+  raw: String,
+}
+
+fn build_html_attr_sort_edits(rel: &str, source: &str, attrs: &[HtmlAttr]) -> Vec<TextEdit> {
+  let slots: Vec<ByteSpan> = attrs.iter().map(|attr| attr.span).collect();
+  let mut entries: Vec<SortedHtmlAttr> = attrs
+    .iter()
+    .map(|attr| {
+      let lower = attr.name.to_ascii_lowercase();
+      SortedHtmlAttr {
+        key: attr_sort_key(&lower),
+        raw: source[attr.span.start()..attr.span.end()].to_owned(),
+      }
+    })
+    .collect();
+  entries.sort_by(|a, b| a.key.cmp(&b.key));
+  let sorted_texts: Vec<String> = entries.into_iter().map(|entry| entry.raw).collect();
+  permute_slots(rel, source, &slots, &sorted_texts)
 }
 
 fn check_special_attribute(
