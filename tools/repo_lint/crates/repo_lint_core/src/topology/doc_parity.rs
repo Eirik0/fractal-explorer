@@ -6,7 +6,13 @@ use std::path::Path;
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser as MdParser, Tag, TagEnd};
 
-use crate::config::{RepoLintConfig, has_ext, line_number_at_offset, resolve_posix_join};
+use crate::config::{
+  RepoLintConfig,
+  has_ext,
+  is_governed_markdown,
+  line_number_at_offset,
+  resolve_posix_join,
+};
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
 use crate::rules::proofs::gfm_heading_slugs;
 use crate::vfs::RepoVfs;
@@ -313,12 +319,6 @@ fn check_single_markdown_links(
     }
   }
   Ok(())
-}
-
-fn is_governed_markdown(rel: &str, proofs_prefix: &str) -> bool {
-  matches!(rel, "AGENTS.md" | "README.md")
-    || ((rel.starts_with("docs/") || rel.starts_with(".agents/") || rel.starts_with(proofs_prefix))
-      && has_ext(rel, "md"))
 }
 
 fn validate_markdown_link_dest(

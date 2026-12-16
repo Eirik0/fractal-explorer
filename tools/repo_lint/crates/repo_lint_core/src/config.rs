@@ -534,6 +534,13 @@ pub(crate) fn has_test_suite_dir_segment(dir_or_parent: &str) -> bool {
   dir_or_parent.split('/').any(|seg| seg.ends_with("_test") && seg.len() > "_test".len())
 }
 
+#[must_use]
+pub(crate) fn is_governed_markdown(rel: &str, proofs_prefix: &str) -> bool {
+  matches!(rel, "AGENTS.md" | "README.md")
+    || ((rel.starts_with("docs/") || rel.starts_with(".agents/") || rel.starts_with(proofs_prefix))
+      && has_ext(rel, "md"))
+}
+
 fn default_project_manifest_path() -> String {
   DEFAULT_PROJECT_MANIFEST.to_owned()
 }

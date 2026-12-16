@@ -83,6 +83,12 @@ fn parse_cli_handles_domain_lists_and_default_format_override() {
   };
   assert!(dry_run);
   assert_eq!(fix_domains, BTreeSet::from([CheckDomain::Css, CheckDomain::Rust]));
+
+  let lsp_parsed =
+    parse_cli(&["lsp".to_owned(), "--root".to_owned(), ".".to_owned()], OutputFormat::Human)
+      .expect("lsp subcommand");
+  assert!(matches!(lsp_parsed.subcommand, Subcommand::Lsp));
+  assert!(parse_cli(&["lsp".to_owned(), "--dry-run".to_owned()], OutputFormat::Human).is_none());
 }
 
 #[test]

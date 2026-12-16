@@ -3,6 +3,7 @@
 
 pub(crate) mod comments;
 pub(crate) mod ordering;
+pub(crate) mod proof_links;
 pub(crate) mod proof_symbols;
 pub(crate) mod proofs;
 pub(crate) mod rust_cfg;
@@ -12,6 +13,7 @@ pub(crate) mod text_fix;
 use std::collections::BTreeSet;
 
 pub use self::comments::is_test_like_path;
+pub use self::proof_links::ProofRefLink;
 pub use self::rust_cfg::{has_cfg_test_attrs, item_is_cfg_test};
 
 /// Orthogonal verification domains selectable via `repo_lint check --domain=<list>`.

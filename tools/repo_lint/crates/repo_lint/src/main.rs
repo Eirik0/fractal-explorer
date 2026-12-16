@@ -5,6 +5,7 @@
 mod contracts;
 mod digest;
 mod fix;
+mod lsp_host;
 mod metrics;
 mod repo_io;
 mod symbols;
@@ -35,6 +36,7 @@ Usage:
   repo_lint check-thresholds [--root <dir>] [--base <ref>] [--format=human|agent-jsonl|github]
   repo_lint check-symbols [--root <dir>] [--format=human|agent-jsonl|github] <artifact>...
   repo_lint emit-contracts [--root <dir>] [--check] [--format=human|agent-jsonl|github]
+  repo_lint lsp [--root <dir>]
   repo_lint metrics [--root <dir>]
   repo_lint digest [--root <dir>] [--request-file <path>]";
 
@@ -93,6 +95,7 @@ enum Subcommand {
   Digest { request_file: Option<PathBuf> },
   EmitContracts { check_only: bool },
   Fix { domains: BTreeSet<CheckDomain>, dry_run: bool },
+  Lsp,
   Metrics,
 }
 
@@ -150,6 +153,10 @@ fn execute_command(
         diagnostics: contracts::emit_contracts(&cli.root, &cfg, *check_only)?,
         failed: false,
       })
+    }
+    Subcommand::Lsp => {
+      let exit_code = lsp_host::run_lsp_stdio(&cli.root, &mut std::io::stdin().lock(), stdout)?;
+      Ok(CommandOutcome { diagnostics: Vec::new(), failed: exit_code != 0 })
     }
     Subcommand::Metrics => {
       let cfg = load_config(&cli.root)?;
@@ -273,6 +280,16 @@ struct CliFlags {
   domain_specs: Vec<String>,
 }
 
+impl CliFlags {
+  const fn has_no_extra_flags(&self) -> bool {
+    !self.check_only
+      && !self.dry_run
+      && self.base.is_none()
+      && self.request_file.is_none()
+      && self.domain_specs.is_empty()
+  }
+}
+
 fn build_subcommand(positional: &[String], flags: CliFlags) -> Option<Subcommand> {
   let no_domains = flags.domain_specs.is_empty();
   let cmd_name = positional.first().map_or("check", String::as_str);
@@ -284,8 +301,7 @@ fn build_subcommand(positional: &[String], flags: CliFlags) -> Option<Subcommand
         && flags.base.is_none()
         && flags.request_file.is_none() =>
     {
-      let domains = parse_domains(&flags.domain_specs)?;
-      Some(Subcommand::Check { domains })
+      Some(Subcommand::Check { domains: parse_domains(&flags.domain_specs)? })
     }
     "fix"
       if positional.len() == 1
@@ -293,8 +309,7 @@ fn build_subcommand(positional: &[String], flags: CliFlags) -> Option<Subcommand
         && flags.base.is_none()
         && flags.request_file.is_none() =>
     {
-      let domains = parse_domains(&flags.domain_specs)?;
-      Some(Subcommand::Fix { domains, dry_run: flags.dry_run })
+      Some(Subcommand::Fix { domains: parse_domains(&flags.domain_specs)?, dry_run: flags.dry_run })
     }
     "check-thresholds"
       if positional.len() == 1
@@ -305,14 +320,7 @@ fn build_subcommand(positional: &[String], flags: CliFlags) -> Option<Subcommand
     {
       Some(Subcommand::CheckThresholds { base: flags.base })
     }
-    "check-symbols"
-      if positional.len() >= 2
-        && !flags.check_only
-        && !flags.dry_run
-        && flags.base.is_none()
-        && flags.request_file.is_none()
-        && no_domains =>
-    {
+    "check-symbols" if positional.len() >= 2 && flags.has_no_extra_flags() => {
       Some(Subcommand::CheckSymbols {
         artifacts: positional[1..].iter().map(PathBuf::from).collect(),
       })
@@ -326,16 +334,8 @@ fn build_subcommand(positional: &[String], flags: CliFlags) -> Option<Subcommand
     {
       Some(Subcommand::EmitContracts { check_only: flags.check_only })
     }
-    "metrics"
-      if positional.len() == 1
-        && !flags.check_only
-        && !flags.dry_run
-        && flags.base.is_none()
-        && flags.request_file.is_none()
-        && no_domains =>
-    {
-      Some(Subcommand::Metrics)
-    }
+    "lsp" if positional.len() == 1 && flags.has_no_extra_flags() => Some(Subcommand::Lsp),
+    "metrics" if positional.len() == 1 && flags.has_no_extra_flags() => Some(Subcommand::Metrics),
     "digest"
       if positional.len() == 1
         && !flags.check_only

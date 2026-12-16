@@ -5,9 +5,11 @@ use std::collections::BTreeSet;
 use oxc_ast::Comment;
 use pulldown_cmark::{Event, Options, Parser as MdParser, Tag, TagEnd};
 
+use super::comments::SpannedComment;
 use super::proof_symbols::{ProofCorpus, TheoremKeySet, slugify_gfm};
+use super::text_fix::LineIndex;
 use crate::config::{ProofsConfig, line_number_at_offset};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{ByteSpan, Diagnostic};
 
 const PROOF_REF_RULE: &str = "proof-ref-anchor";
 
@@ -79,7 +81,7 @@ impl<'a> ProofRefTracker<'a> {
   pub(crate) fn check_rust_comments(
     &mut self,
     file: (&str, &str),
-    comments: &[(usize, String)],
+    comments: &[SpannedComment],
     record_non_test: bool,
     diags: &mut Vec<Diagnostic>,
   ) {
@@ -87,8 +89,11 @@ impl<'a> ProofRefTracker<'a> {
     if !source.contains(&self.syntax.marker) {
       return;
     }
+    let start_idx = diags.len();
     let lines: Vec<&str> = source.lines().collect();
-    for (start_line, comment) in comments {
+    for entry in comments {
+      let start_line = entry.line;
+      let comment = entry.text.as_str();
       if !has_live_proof_ref(comment, &self.syntax.marker) {
         continue;
       }
@@ -96,7 +101,7 @@ impl<'a> ProofRefTracker<'a> {
         let marker = &self.syntax.marker;
         diags.push(Diagnostic::error(
           rel,
-          *start_line,
+          start_line,
           PROOF_REF_RULE,
           format!(
             "Rust `{marker}` citations must use `///`, `//!`, or `//` line comments rather than block comments."
@@ -106,13 +111,14 @@ impl<'a> ProofRefTracker<'a> {
       }
       if let Some(prefix) = rust_doc_prefix(comment) {
         let body = comment[prefix.len()..].trim();
-        let prev = prev_rust_doc_body(&lines, *start_line, prefix);
-        self.check_doc_pill_line((rel, *start_line), (body, prev), record_non_test, diags);
+        let prev = prev_rust_doc_body(&lines, start_line, prefix);
+        self.check_doc_pill_line((rel, start_line), (body, prev), record_non_test, diags);
       } else {
         let body = comment.strip_prefix("//").unwrap_or(comment).trim();
-        self.check_plain_line((rel, *start_line), (body, "//"), record_non_test, diags);
+        self.check_plain_line((rel, start_line), (body, "//"), record_non_test, diags);
       }
     }
+    attach_trimmed_line_spans(source, &mut diags[start_idx..]);
   }
 
   pub(crate) fn check_ts_comments(
@@ -126,6 +132,7 @@ impl<'a> ProofRefTracker<'a> {
     if !source.contains(&self.syntax.marker) {
       return;
     }
+    let start_idx = diags.len();
     for comment in comments {
       let start = usize::try_from(comment.span.start).unwrap_or(0);
       let end = usize::try_from(comment.span.end).unwrap_or(0).min(source.len());
@@ -152,6 +159,7 @@ impl<'a> ProofRefTracker<'a> {
         ));
       }
     }
+    attach_trimmed_line_spans(source, &mut diags[start_idx..]);
   }
 
   pub(crate) fn check_python(
@@ -164,20 +172,25 @@ impl<'a> ProofRefTracker<'a> {
     if !source.contains(&self.syntax.marker) {
       return;
     }
-    for (line_no, body) in scan_python_hash_comments(source) {
-      if has_live_proof_ref(&body, &self.syntax.marker) {
+    let start_idx = diags.len();
+    for (line_no, body_span) in scan_python_hash_comment_spans(source) {
+      let body = &source[body_span.start()..body_span.end()];
+      if has_live_proof_ref(body, &self.syntax.marker) {
         self.check_plain_line((rel, line_no), (body.trim(), "#"), record_non_test, diags);
       }
     }
+    attach_trimmed_line_spans(source, &mut diags[start_idx..]);
   }
 
   pub(crate) fn check_markdown(&self, rel: &str, markdown: &str, diags: &mut Vec<Diagnostic>) {
     if !markdown.contains(&self.syntax.marker) {
       return;
     }
+    let start_idx = diags.len();
     for (idx, line) in markdown.lines().enumerate() {
       validate_markdown_proof_ref_line((rel, idx + 1), line, self.corpus, &self.syntax, diags);
     }
+    attach_trimmed_line_spans(markdown, &mut diags[start_idx..]);
   }
 
   fn check_ts_jsdoc_block(
@@ -277,11 +290,7 @@ impl<'a> ProofRefTracker<'a> {
       ));
       return;
     };
-    if target.is_empty()
-      || target.chars().any(char::is_whitespace)
-      || target.contains(['`', '(', ')', ',', ';'])
-      || target.ends_with('.')
-    {
+    if !is_valid_plain_proof_target(target) {
       diags.push(Diagnostic::error(
         rel,
         line,
@@ -311,7 +320,7 @@ impl<'a> ProofRefTracker<'a> {
   }
 }
 
-fn has_live_proof_ref(text: &str, marker: &str) -> bool {
+pub(super) fn has_live_proof_ref(text: &str, marker: &str) -> bool {
   let mut rest = text;
   while let Some(pos) = rest.find(marker) {
     rest = &rest[pos + marker.len()..];
@@ -322,15 +331,7 @@ fn has_live_proof_ref(text: &str, marker: &str) -> bool {
   false
 }
 
-fn prev_rust_doc_body<'a>(lines: &[&'a str], start_line: usize, prefix: &str) -> Option<&'a str> {
-  if start_line < 2 {
-    return None;
-  }
-  let prev = lines.get(start_line - 2)?.trim_start();
-  (rust_doc_prefix(prev) == Some(prefix)).then(|| prev[prefix.len()..].trim())
-}
-
-fn rust_doc_prefix(comment: &str) -> Option<&'static str> {
+pub(super) fn rust_doc_prefix(comment: &str) -> Option<&'static str> {
   if comment.starts_with("//!") {
     Some("//!")
   } else if comment.starts_with("///") && !comment.starts_with("////") {
@@ -340,7 +341,7 @@ fn rust_doc_prefix(comment: &str) -> Option<&'static str> {
   }
 }
 
-fn strip_proof_ref_pill<'a>(trimmed: &'a str, pill_prefix: &str) -> Option<&'a str> {
+pub(super) fn strip_proof_ref_pill<'a>(trimmed: &'a str, pill_prefix: &str) -> Option<&'a str> {
   let inner = trimmed.strip_prefix(pill_prefix)?.strip_suffix('`')?;
   (!inner.is_empty()
     && !inner.contains('`')
@@ -349,7 +350,28 @@ fn strip_proof_ref_pill<'a>(trimmed: &'a str, pill_prefix: &str) -> Option<&'a s
   .then_some(inner)
 }
 
-fn scan_python_hash_comments(source: &str) -> Vec<(usize, String)> {
+pub(super) fn strip_plain_proof_ref<'a>(trimmed: &'a str, plain_prefix: &str) -> Option<&'a str> {
+  trimmed.strip_prefix(plain_prefix).filter(|target| is_valid_plain_proof_target(target))
+}
+
+pub(super) fn split_markdown_proof_raw_token(after_ws_trimmed: &str) -> &str {
+  after_ws_trimmed
+    .split(|ch: char| ch.is_whitespace() || matches!(ch, ')' | '`' | '"' | '\'' | ',' | ';'))
+    .next()
+    .unwrap_or_default()
+    .trim_end_matches("*/")
+    .trim_end_matches(']')
+}
+
+pub(super) fn trim_markdown_proof_token_period(raw_token: &str) -> &str {
+  if raw_token.ends_with("...") {
+    raw_token
+  } else {
+    raw_token.strip_suffix('.').unwrap_or(raw_token)
+  }
+}
+
+pub(super) fn scan_python_hash_comment_spans(source: &str) -> Vec<(usize, ByteSpan)> {
   let bytes = source.as_bytes();
   let mut out = Vec::new();
   let mut idx = 0usize;
@@ -398,12 +420,37 @@ fn scan_python_hash_comments(source: &str) -> Vec<(usize, String)> {
       while idx < bytes.len() && bytes[idx] != b'\n' {
         idx += 1;
       }
-      out.push((line, source[start..idx].to_owned()));
+      let end = if idx > start && bytes[idx - 1] == b'\r' { idx - 1 } else { idx };
+      out.push((line, ByteSpan::new(start, end)));
     } else {
       idx += 1;
     }
   }
   out
+}
+
+fn attach_trimmed_line_spans(source: &str, diags: &mut [Diagnostic]) {
+  if diags.is_empty() {
+    return;
+  }
+  let lines = LineIndex::new(source);
+  for diag in diags {
+    if diag.span.is_none() && diag.line >= 1 && diag.line <= lines.line_count() {
+      let line_text = lines.line_text(source, diag.line);
+      let trimmed = line_text.trim();
+      let lead = line_text.len() - line_text.trim_start().len();
+      let start = lines.line_start(diag.line) + lead;
+      diag.span = Some(ByteSpan::new(start, start + trimmed.len()));
+    }
+  }
+}
+
+fn prev_rust_doc_body<'a>(lines: &[&'a str], start_line: usize, prefix: &str) -> Option<&'a str> {
+  if start_line < 2 {
+    return None;
+  }
+  let prev = lines.get(start_line - 2)?.trim_start();
+  (rust_doc_prefix(prev) == Some(prefix)).then(|| prev[prefix.len()..].trim())
 }
 
 fn advance_py_escape(bytes: &[u8], idx: usize) -> (usize, usize) {
@@ -443,13 +490,7 @@ fn validate_markdown_proof_ref_line(
         format!("Drop `See ` prefix before `{marker}` citations."),
       ));
     }
-    let raw_token = after
-      .trim_start()
-      .split(|ch: char| ch.is_whitespace() || matches!(ch, ')' | '`' | '"' | '\'' | ',' | ';'))
-      .next()
-      .unwrap_or_default()
-      .trim_end_matches("*/")
-      .trim_end_matches(']');
+    let raw_token = split_markdown_proof_raw_token(after.trim_start());
     if raw_token.is_empty() {
       diags.push(Diagnostic::error(
         rel,
@@ -467,11 +508,7 @@ fn validate_markdown_proof_ref_line(
         format!("Drop trailing period inside `` `{plain}<id>#<slug>` ``."),
       ));
     }
-    let token = if raw_token.ends_with("...") {
-      raw_token
-    } else {
-      raw_token.strip_suffix('.').unwrap_or(raw_token)
-    };
+    let token = trim_markdown_proof_token_period(raw_token);
     if token.contains(".md") || token.starts_with(&syntax.dir_prefix) {
       diags.push(Diagnostic::error(
         rel,
@@ -550,6 +587,13 @@ fn verify_short_target_against_corpus(
     return None;
   }
   Some((proof_id.to_owned(), slug.to_owned()))
+}
+
+fn is_valid_plain_proof_target(target: &str) -> bool {
+  !target.is_empty()
+    && !target.chars().any(char::is_whitespace)
+    && !target.contains(['`', '(', ')', ',', ';'])
+    && !target.ends_with('.')
 }
 
 #[cfg(test)]

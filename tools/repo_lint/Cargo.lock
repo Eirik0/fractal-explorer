@@ -542,7 +542,7 @@ dependencies = [
 
 [[package]]
 name = "repo_lint"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "object",
  "oxc_allocator",
@@ -552,6 +552,7 @@ dependencies = [
  "pulldown-cmark",
  "quote",
  "repo_lint_core",
+ "repo_lint_lsp",
  "serde",
  "serde_json",
  "syn 3.0.10",
@@ -561,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "repo_lint_core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -580,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "repo_lint_lsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "repo_lint_core",
  "serde",

@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -28,6 +28,7 @@ proc-macro2 = { version = "1.0.107", default-features = false, features = ["span
 pulldown-cmark = { version = "0.13.6", default-features = false }
 quote = { version = "1.0.47", default-features = false }
 repo_lint_core = { path = "crates/repo_lint_core" }
+repo_lint_lsp = { path = "crates/repo_lint_lsp" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 syn = {

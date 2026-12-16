@@ -50,7 +50,9 @@ pycache
 pyproject
 pyrightconfig
 pytest
+pythondontwritebytecode
 pythonpath
+pythonutf
 quasis
 reexec
 rumdl

@@ -30,7 +30,7 @@ use self::diagnostics::{
   normalize_rel_path,
   select_non_overlapping_edits,
 };
-pub use self::rules::CheckDomain;
+pub use self::rules::{CheckDomain, ProofRefLink};
 use self::vfs::RepoVfs;
 
 /// Result of bounded fixed-point `TextEdit` convergence across a `RepoVfs` snapshot.
@@ -211,6 +211,20 @@ pub fn check_file(
   diags.sort();
   diags.dedup();
   Ok(diags)
+}
+
+/// Resolve all valid `<id>#<slug>` `proof-ref:` links inside `rel_path` to their target proof
+/// Markdown file and 1-based `##` theorem heading line.
+///
+/// # Errors
+///
+/// Returns `LintError` if `rel_path` or a proof corpus document fails UTF-8 decoding.
+pub fn resolve_proof_links_in_file(
+  vfs: &RepoVfs,
+  cfg: &RepoLintConfig,
+  rel_path: &str,
+) -> Result<Vec<ProofRefLink>, LintError> {
+  rules::proof_links::resolve_proof_links_in_file(vfs, cfg, rel_path)
 }
 
 #[cfg(test)]

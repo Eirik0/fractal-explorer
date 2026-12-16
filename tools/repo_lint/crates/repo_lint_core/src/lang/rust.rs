@@ -40,9 +40,7 @@ pub(super) fn check_rust_file(
     check_comment_text(rel, entry.line, &entry.text, diags);
   }
   if let Some(tracker) = proof_tracker {
-    let legacy: Vec<(usize, String)> =
-      spanned_comments.iter().map(|c| (c.line, c.text.clone())).collect();
-    tracker.check_rust_comments((rel, content), &legacy, !is_test, diags);
+    tracker.check_rust_comments((rel, content), &spanned_comments, !is_test, diags);
   }
 
   let parsed = match syn::parse_file(content) {
@@ -78,8 +76,7 @@ pub(super) fn check_rust_proof_refs(
   diags: &mut Vec<Diagnostic>,
 ) {
   let (rel, content) = file;
-  let comments: Vec<(usize, String)> =
-    scan_rust_comment_spans(content).into_iter().map(|c| (c.line, c.text)).collect();
+  let comments = scan_rust_comment_spans(content);
   proof_tracker.check_rust_comments((rel, content), &comments, !is_test_like_path(rel), diags);
 }
 

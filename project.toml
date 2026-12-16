@@ -118,7 +118,7 @@ stratum = "s0"
 [[targets]]
 cargo_manifest = "tools/repo_lint/crates/repo_lint/Cargo.toml"
 cargo_package = "repo_lint"
-deps = ["repo-lint-core"]
+deps = ["repo-lint-core", "repo-lint-lsp"]
 id = "repo-lint"
 paths = ["tools/repo_lint/crates/repo_lint/**"]
 stratum = "s0"
