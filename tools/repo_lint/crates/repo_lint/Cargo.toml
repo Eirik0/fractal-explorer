@@ -15,6 +15,9 @@ pulldown-cmark = { workspace = true }
 quote = { workspace = true }
 repo_lint_core = { workspace = true }
 repo_lint_lsp = { workspace = true }
+ruff_python_ast = { workspace = true }
+ruff_python_parser = { workspace = true }
+ruff_text_size = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 syn = { workspace = true }

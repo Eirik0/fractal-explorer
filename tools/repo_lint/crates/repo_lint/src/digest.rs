@@ -1,6 +1,7 @@
 //! Unified `S0` AST surface, import, constant, governance, S1 radar, and Markdown digest extractor.
 
 mod constants;
+mod python;
 mod roadmap;
 mod surface;
 
@@ -13,6 +14,7 @@ use repo_lint_core::vfs::RepoVfs;
 use serde::{Deserialize, Serialize};
 
 use self::constants::{ExtractedConstant, extract_rust_constants, extract_ts_constants};
+use self::python::{analyze_python_surface, extract_python_constants};
 use self::roadmap::extract_active_roadmap_sections;
 use self::surface::{analyze_rust_surface, analyze_ts_surface};
 use crate::metrics::{
@@ -114,8 +116,12 @@ pub(crate) fn run_digest_json(
     .map(|name| name.replace('-', "_"))
     .chain(repo_workspace_crates.iter().map(|name| name.replace('-', "_")))
     .collect();
-  let mut resp = evaluate_digest(&req);
-  let radars = collect_digest_radars(repo_root, &req);
+  let repo_cfg = load_digest_repo_config(repo_root);
+  let empty_allowed = BTreeSet::new();
+  let allowed_suppressions =
+    repo_cfg.as_ref().map_or(&empty_allowed, |cfg| &cfg.topology.allowed_suppression_paths);
+  let mut resp = evaluate_digest(&req, allowed_suppressions);
+  let radars = collect_digest_radars(repo_root, repo_cfg.as_ref(), &req);
   resp.s1_large_prod_modules = radars.s1_large_prod_modules;
   resp.near_ceiling_directories = radars.near_ceiling_directories;
   resp.s0_s2_large_modules = radars.s0_s2_large_modules;
@@ -125,12 +131,15 @@ pub(crate) fn run_digest_json(
   })
 }
 
-fn evaluate_digest(req: &DigestRequest) -> DigestResponse {
+fn evaluate_digest(
+  req: &DigestRequest,
+  allowed_suppression_paths: &BTreeSet<String>,
+) -> DigestResponse {
   let mut acc = DigestAccumulator::default();
 
   for pair in &req.file_pairs {
     let norm = normalize_rel_path(&pair.path);
-    process_file_pair(&norm, pair, &req.workspace_crates, &mut acc);
+    process_file_pair(&norm, pair, &req.workspace_crates, allowed_suppression_paths, &mut acc);
   }
 
   acc.gov_totals.retain(|_, delta| *delta != 0);
@@ -141,6 +150,8 @@ fn evaluate_digest(req: &DigestRequest) -> DigestResponse {
       constants.extend(extract_rust_constants(&norm, &cf.text));
     } else if has_ext(&norm, "ts") {
       constants.extend(extract_ts_constants(&norm, &cf.text));
+    } else if has_ext(&norm, "py") {
+      constants.extend(extract_python_constants(&norm, &cf.text));
     }
   }
 
@@ -166,8 +177,12 @@ fn evaluate_digest(req: &DigestRequest) -> DigestResponse {
   }
 }
 
-fn collect_digest_radars(repo_root: &Path, req: &DigestRequest) -> DigestRadars {
-  let Some(cfg) = load_digest_repo_config(repo_root) else {
+fn collect_digest_radars(
+  repo_root: &Path,
+  repo_cfg: Option<&RepoLintConfig>,
+  req: &DigestRequest,
+) -> DigestRadars {
+  let Some(cfg) = repo_cfg else {
     return DigestRadars::default();
   };
   let mut s1_counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -179,16 +194,16 @@ fn collect_digest_radars(repo_root: &Path, req: &DigestRequest) -> DigestRadars 
       all_files.extend(files.iter().cloned());
       let radar_files: Vec<String> = files
         .iter()
-        .filter(|rel| is_s1_radar_candidate(&cfg, rel) || is_s0_s2_radar_candidate(&cfg, rel))
+        .filter(|rel| is_s1_radar_candidate(cfg, rel) || is_s0_s2_radar_candidate(cfg, rel))
         .cloned()
         .collect();
       if let Ok(vfs) = RepoVfs::from_disk_paths(repo_root, &radar_files, Vec::new()) {
-        if let Ok(on_disk) = collect_s1_large_prod_modules(&vfs, &cfg) {
+        if let Ok(on_disk) = collect_s1_large_prod_modules(&vfs, cfg) {
           for (lines, rel) in on_disk {
             s1_counts.insert(rel, lines);
           }
         }
-        if let Ok(on_disk) = collect_s0_s2_large_modules(&vfs, &cfg) {
+        if let Ok(on_disk) = collect_s0_s2_large_modules(&vfs, cfg) {
           for (lines, rel) in on_disk {
             s0_s2_counts.insert(rel, lines);
           }
@@ -201,15 +216,15 @@ fn collect_digest_radars(repo_root: &Path, req: &DigestRequest) -> DigestRadars 
         all_files.insert(norm.clone());
       }
       let lines = pair.target_text.lines().count();
-      if is_s1_radar_candidate(&cfg, &norm) {
+      if is_s1_radar_candidate(cfg, &norm) {
         update_radar_count(&mut s1_counts, &norm, lines, S1_PROD_RADAR_LINE_THRESHOLD);
       }
-      if is_s0_s2_radar_candidate(&cfg, &norm) {
+      if is_s0_s2_radar_candidate(cfg, &norm) {
         update_radar_count(&mut s0_s2_counts, &norm, lines, S0_S2_RADAR_LINE_THRESHOLD);
       }
     }
   } else if let Some((rev_files, rev_s1, rev_s0_s2)) =
-    collect_radars_at_git_rev(repo_root, &cfg, &req.target_rev)
+    collect_radars_at_git_rev(repo_root, cfg, &req.target_rev)
   {
     all_files.extend(rev_files);
     s1_counts = rev_s1;
@@ -218,7 +233,7 @@ fn collect_digest_radars(repo_root: &Path, req: &DigestRequest) -> DigestRadars 
 
   let file_vec: Vec<String> = all_files.into_iter().collect();
   let cap = cfg.general.max_directory_stems;
-  let near_ceiling_directories = collect_near_ceiling_directories(&file_vec, &cfg)
+  let near_ceiling_directories = collect_near_ceiling_directories(&file_vec, cfg)
     .into_iter()
     .map(|(count, dir)| format!("{dir} ({count}/{cap} stems)"))
     .collect();
@@ -306,6 +321,7 @@ fn process_file_pair(
   norm: &str,
   pair: &FilePairInput,
   workspace_crates: &BTreeSet<String>,
+  allowed_suppression_paths: &BTreeSet<String>,
   acc: &mut DigestAccumulator,
 ) {
   let include_sigs = pair.role == "prod";
@@ -334,6 +350,19 @@ fn process_file_pair(
       acc,
     );
     if include_gov {
+      merge_gov_delta(&mut acc.gov_totals, &base.gov, &target.gov);
+    }
+  } else if has_ext(norm, "py") {
+    let allow_report_any = allowed_suppression_paths.contains(norm);
+    let base = analyze_python_surface(&pair.base_text, &pair.role, allow_report_any);
+    let target = analyze_python_surface(&pair.target_text, &pair.role, allow_report_any);
+    record_set_deltas(
+      (norm, &pair.role, include_imps),
+      (&base.sigs, &target.sigs),
+      (&base.imports, &target.imports),
+      acc,
+    );
+    if include_imps {
       merge_gov_delta(&mut acc.gov_totals, &base.gov, &target.gov);
     }
   } else if include_gov {

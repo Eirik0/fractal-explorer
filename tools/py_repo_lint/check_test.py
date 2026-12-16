@@ -235,7 +235,14 @@ def test_single_file_cli_and_stdin_mode_suppress_waivers_without_stale_baseline_
   tmp_path: Path,
 ) -> None:
   (tmp_path / "repo_lint.toml").write_text(
-    '[general]\nbaseline_path = "repo_lint_waivers.toml"\nproject_manifest_path = "project.toml"\n',
+    "[general]\n"
+    "agents_md_hard_max_bytes = 22000\n"
+    'agents_md_path = "AGENTS.md"\n'
+    "agents_md_soft_max_bytes = 15000\n"
+    'baseline_path = "repo_lint_waivers.toml"\n'
+    "max_directory_stems = 12\n"
+    "max_doc_fence_columns = 100\n"
+    'project_manifest_path = "project.toml"\n',
     encoding="utf-8",
   )
   (tmp_path / "project.toml").write_text(
@@ -438,7 +445,14 @@ def test_repo_lint_lsp_runs_hermetic_python_subprocess_bridge(
   repo_lint_bin = _resolve_prebuilt_or_local_repo_lint_bin()
   _stage_hermetic_venv_and_py_linter(tmp_path)
   (tmp_path / "repo_lint.toml").write_text(
-    '[general]\nbaseline_path = "repo_lint_waivers.toml"\nproject_manifest_path = "project.toml"\n',
+    "[general]\n"
+    "agents_md_hard_max_bytes = 22000\n"
+    'agents_md_path = "AGENTS.md"\n'
+    "agents_md_soft_max_bytes = 15000\n"
+    'baseline_path = "repo_lint_waivers.toml"\n'
+    "max_directory_stems = 12\n"
+    "max_doc_fence_columns = 100\n"
+    'project_manifest_path = "project.toml"\n',
     encoding="utf-8",
   )
   (tmp_path / "project.toml").write_text(
@@ -492,7 +506,7 @@ def test_repo_lint_lsp_runs_hermetic_python_subprocess_bridge(
   params = cast("dict[str, object]", publish["params"])
   diags = cast("list[dict[str, object]]", params["diagnostics"])
   codes = {str(d.get("code")) for d in diags}
-  assert "py-comment-hygiene" in codes
+  assert "comment-hygiene" in codes
 
 
 @settings(max_examples=50)

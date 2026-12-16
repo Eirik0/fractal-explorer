@@ -29,6 +29,8 @@ jdx
 jsonrpc
 justfile
 knip
+kwarg
+kwonlyargs
 lightningcss
 livelock
 lockfile
@@ -71,6 +73,7 @@ tsgolint
 txtar
 unbaselined
 unbuilt
+vararg
 venv
 vsix
 vsixmanifest

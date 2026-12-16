@@ -71,7 +71,7 @@ export const decode = (v: unknown): Foo => v as Foo;
     workspace_crates: BTreeSet::from(["app_core".to_owned()]),
   };
 
-  let resp = evaluate_digest(&req);
+  let resp = evaluate_digest(&req, &BTreeSet::new());
   assert_eq!(resp.governance_delta.get("rust_expect"), Some(&1));
   assert_eq!(resp.governance_delta.get("ts_boundary_suppressions"), Some(&1));
   assert!(resp.signature_deltas.iter().any(|s| s.contains("[&mut self | lifetime | callback]")));
@@ -81,6 +81,37 @@ export const decode = (v: unknown): Foo => v as Foo;
   assert!(resp.constants.iter().any(|c| c.rendered.contains("MAX_COLOR_STEPS = 1000")));
   assert!(resp.roadmap_horizon.contains("### Phase 2b — Active"));
   assert!(!resp.roadmap_horizon.contains("Phase 2a"));
+}
+
+#[test]
+fn extracts_python_ast_signatures_imports_constants_and_boundary_decoders() {
+  let req = DigestRequest {
+    file_pairs: vec![FilePairInput {
+      path: "tools/ci/decoders.py".to_owned(),
+      role: "prod".to_owned(),
+      base_text: String::new(),
+      target_text: "\
+import json
+def load_json(raw: str) -> object:
+  return json.loads(raw)  # pyright: ignore[reportAny]
+"
+      .to_owned(),
+    }],
+    constant_files: vec![ConstantFileInput {
+      path: "tools/ci/config.py".to_owned(),
+      text: "MAX_JOB_TIMEOUT: int = 30\n".to_owned(),
+    }],
+    roadmap_files: Vec::new(),
+    target_rev: String::new(),
+    workspace_crates: BTreeSet::new(),
+  };
+
+  let allowed = BTreeSet::from(["tools/ci/decoders.py".to_owned()]);
+  let resp = evaluate_digest(&req, &allowed);
+  assert_eq!(resp.governance_delta.get("python_boundary_decoders"), Some(&1));
+  assert!(resp.signature_deltas.iter().any(|s| s.contains("def load_json(raw: str) -> object")));
+  assert!(resp.added_imports.iter().any(|i| i.contains("import json")));
+  assert!(resp.constants.iter().any(|c| c.rendered.contains("MAX_JOB_TIMEOUT = 30")));
 }
 
 #[test]

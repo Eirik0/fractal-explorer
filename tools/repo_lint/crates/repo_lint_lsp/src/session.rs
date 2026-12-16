@@ -269,33 +269,6 @@ impl WorkspaceSession {
   }
 }
 
-/// Convert a line-only diagnostic (such as `tools.py_repo_lint` findings without byte offsets)
-/// into an `LspDiagnostic` spanning the trimmed non-whitespace content of `diag.line`.
-#[must_use]
-pub fn line_diagnostic_to_lsp(source: &str, diag: &Diagnostic) -> LspDiagnostic {
-  if diag.span.is_some() {
-    return diagnostic_to_lsp(Some(source), diag);
-  }
-  let target_idx = diag.line.saturating_sub(1);
-  let range = source.split('\n').nth(target_idx).map(|raw_line| {
-    let clean = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-    let lead_bytes = clean.len() - clean.trim_start().len();
-    let trimmed = clean.trim();
-    let start_col = utf16_len(&clean[..lead_bytes]);
-    let end_col = start_col.saturating_add(utf16_len(trimmed));
-    let line_u32 = u32::try_from(target_idx).unwrap_or(u32::MAX);
-    LspRange {
-      start: LspPosition { line: line_u32, character: start_col },
-      end: LspPosition { line: line_u32, character: end_col },
-    }
-  });
-  let mut lsp = diagnostic_to_lsp(Some(source), diag);
-  if let Some(resolved) = range {
-    lsp.range = resolved;
-  }
-  lsp
-}
-
 /// Convert a `repo_lint_core::Diagnostic` into an LSP diagnostic payload, deriving highlight
 /// ranges strictly from `diag.span` (never `diag.edits`).
 #[must_use]
@@ -593,10 +566,6 @@ fn insert_non_empty_rel_glob(globs: &mut BTreeSet<String>, raw: &str) {
   if !trimmed.is_empty() {
     globs.insert(trimmed.to_owned());
   }
-}
-
-fn utf16_len(text: &str) -> u32 {
-  text.chars().fold(0u32, |acc, ch| acc.saturating_add(u32::try_from(ch.len_utf16()).unwrap_or(1)))
 }
 
 #[cfg(test)]

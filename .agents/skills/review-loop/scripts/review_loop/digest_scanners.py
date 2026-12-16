@@ -22,11 +22,6 @@ from review_loop.git_diff import (
   read_target_blob,
   run_repo_lint_digest,
 )
-from tools.py_repo_lint.check import load_py_lint_config
-from tools.py_repo_lint.digest import (
-  extract_python_constants,
-  extract_python_digest,
-)
 
 
 MAX_DIGEST_ITEMS = 28
@@ -72,30 +67,24 @@ def extract_s0_digest_bundle(
 ) -> S0DigestScan:
   """Extract AST surface deltas, constants, governance counts, and roadmap horizon via S0 tools."""
   proj_cfg = load_project_review_config(repo_root)
-  allowed_suppressions = _load_allowed_suppression_paths(repo_root)
-  sig_deltas, added_sigs, imports, gov_counts = _scan_python_entries(
-    bundle, file_entries, repo_root, allowed_suppressions
-  )
-  py_constants, request_payload = _collect_constants_and_s0_request(
+  request_payload = _collect_constants_and_s0_request(
     bundle, file_entries, changed_norm, repo_root, proj_cfg
   )
   s0_resp = _query_repo_lint_digest(request_payload, repo_root)
 
-  sig_deltas.extend(
-    str(item) for item in cast("Sequence[object]", s0_resp.get("signature_deltas", ()))
-  )
-  added_sigs.extend(
-    str(item) for item in cast("Sequence[object]", s0_resp.get("added_signatures", ()))
-  )
-  imports.extend(str(item) for item in cast("Sequence[object]", s0_resp.get("added_imports", ())))
-  for key, raw_delta in cast("Mapping[str, object]", s0_resp.get("governance_delta", {})).items():
-    gov_counts[str(key)] = gov_counts.get(str(key), 0) + int(cast("int", raw_delta))
+  sig_deltas = [str(item) for item in cast("Sequence[object]", s0_resp.get("signature_deltas", ()))]
+  added_sigs = [str(item) for item in cast("Sequence[object]", s0_resp.get("added_signatures", ()))]
+  imports = [str(item) for item in cast("Sequence[object]", s0_resp.get("added_imports", ()))]
+  gov_counts = {
+    str(key): int(cast("int", raw_delta))
+    for key, raw_delta in cast("Mapping[str, object]", s0_resp.get("governance_delta", {})).items()
+  }
 
   sorted_sigs = tuple(sorted(sig_deltas, key=lambda s: sig_delta_sort_key(s, proj_cfg)))
   sorted_added = tuple(sorted(set(added_sigs), key=lambda s: sig_delta_sort_key(s, proj_cfg)))
   sorted_imports = tuple(sorted(set(imports), key=lambda e: import_sort_key(e, proj_cfg)))
   non_zero_gov = {k: v for k, v in sorted(gov_counts.items()) if v != 0}
-  constants = _merge_and_rank_constants(bundle, py_constants, s0_resp, proj_cfg.constant_buckets)
+  constants = _merge_and_rank_constants(bundle, s0_resp, proj_cfg.constant_buckets)
   roadmap = str(s0_resp.get("roadmap_horizon", ""))
   s1_large = tuple(
     str(item) for item in cast("Sequence[object]", s0_resp.get("s1_large_prod_modules", ()))
@@ -197,68 +186,14 @@ def path_stratum_rank(
   )
 
 
-def _load_allowed_suppression_paths(repo_root: Path) -> frozenset[str]:
-  if (repo_root / "repo_lint.toml").is_file():
-    return load_py_lint_config(repo_root).allowed_suppression_paths
-  return frozenset()
-
-
-def _scan_python_entries(
-  bundle: DiffBundle,
-  file_entries: Sequence[tuple[str, str, str]],
-  repo_root: Path,
-  allowed_suppressions: frozenset[str],
-) -> tuple[list[str], list[str], list[str], dict[str, int]]:
-  sig_deltas: list[str] = []
-  added_sigs: list[str] = []
-  imports: list[str] = []
-  gov_counts: dict[str, int] = {}
-
-  for path, label, role in file_entries:
-    if not path.endswith(".py") or role not in {"prod", "test"}:
-      continue
-    texts = _read_pair_texts(bundle, path, label, repo_root)
-    if texts is None:
-      continue
-    base_text, target_text = texts
-    allow_boundary = path in allowed_suppressions
-    include_sigs = role == "prod"
-    base_d = extract_python_digest(
-      base_text, include_signatures=include_sigs, allow_report_any=allow_boundary
-    )
-    target_d = extract_python_digest(
-      target_text, include_signatures=include_sigs, allow_report_any=allow_boundary
-    )
-    if (
-      role == "prod"
-      and target_d.boundary_decoder_suppressions != base_d.boundary_decoder_suppressions
-    ):
-      delta = target_d.boundary_decoder_suppressions - base_d.boundary_decoder_suppressions
-      gov_counts["python_boundary_decoders"] = gov_counts.get("python_boundary_decoders", 0) + delta
-    if target_d.unauthorized_suppressions != base_d.unauthorized_suppressions:
-      delta = target_d.unauthorized_suppressions - base_d.unauthorized_suppressions
-      gov_counts["python_suppressions"] = gov_counts.get("python_suppressions", 0) + delta
-
-    sig_deltas.extend(
-      f"- {path} :: {sig}" for sig in sorted(base_d.signatures - target_d.signatures)
-    )
-    sig_deltas.extend(
-      f"+ {path} :: {sig}" for sig in sorted(target_d.signatures - base_d.signatures)
-    )
-    added_sigs.extend(f"{path} :: {sig}" for sig in sorted(target_d.signatures - base_d.signatures))
-    imports.extend(f"[{role}] {path} -> {imp}" for imp in sorted(target_d.imports - base_d.imports))
-  return sig_deltas, added_sigs, imports, gov_counts
-
-
 def _collect_constants_and_s0_request(
   bundle: DiffBundle,
   file_entries: Sequence[tuple[str, str, str]],
   changed_norm: Sequence[str],
   repo_root: Path,
   proj_cfg: ProjectReviewConfig,
-) -> tuple[list[tuple[str, str, str]], dict[str, object]]:
+) -> dict[str, object]:
   file_pairs = _build_repo_lint_file_pairs(bundle, file_entries, repo_root)
-  py_constants: list[tuple[str, str, str]] = []
   s0_constant_files: list[dict[str, str]] = []
 
   scan_paths = sorted(
@@ -270,11 +205,7 @@ def _collect_constants_and_s0_request(
     if raw is None:
       continue
     text = raw.decode("utf-8", errors="replace")
-    if rel.endswith(".py"):
-      py_constants.extend(
-        (rel, name, rendered) for name, rendered in extract_python_constants(rel, text)
-      )
-    elif rel.endswith((".rs", ".ts")):
+    if rel.endswith((".rs", ".ts", ".py")):
       s0_constant_files.append({"path": rel, "text": text})
 
   request_payload: dict[str, object] = {
@@ -285,7 +216,7 @@ def _collect_constants_and_s0_request(
   }
   if not bundle.targets_worktree and bundle.target_rev:
     request_payload["target_rev"] = bundle.target_rev
-  return py_constants, request_payload
+  return request_payload
 
 
 def _build_repo_lint_file_pairs(
@@ -426,7 +357,6 @@ def _query_repo_lint_digest(
 
 def _merge_and_rank_constants(
   bundle: DiffBundle,
-  py_constants: Sequence[tuple[str, str, str]],
   s0_resp: Mapping[str, object],
   constant_buckets: tuple[str, ...],
 ) -> tuple[str, ...]:
@@ -437,7 +367,7 @@ def _merge_and_rank_constants(
   secondary_items: list[tuple[int, str]] = []
   other_items: list[tuple[int, str]] = []
 
-  combined: list[tuple[str, str, str]] = list(py_constants)
+  combined: list[tuple[str, str, str]] = []
   for raw_item in cast("Sequence[object]", s0_resp.get("constants", ())):
     item = cast("Mapping[str, object]", raw_item)
     combined.append((str(item["path"]), str(item["name"]), str(item["rendered"])))
