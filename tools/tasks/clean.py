@@ -25,7 +25,7 @@ CLEAN_ALL_STATIC_REL_PATHS = (
   ".rumdl_cache",
   ".venv",
   "node_modules",
-  "tools/repo_lint/target",
+  "tools/tarski/target",
 )
 USAGE = "Usage: python -m tools.tasks.clean <build | all> [--repo-root <path>]"
 VENV_STUB_PREFIX = "venv-clean-stub-"
@@ -75,7 +75,7 @@ def clean_all_artifacts(repo_root: Path = REPO_ROOT) -> list[Path]:
 
 
 def clean_build_artifacts(repo_root: Path = REPO_ROOT) -> list[Path]:
-  """Remove incremental *.tsbuildinfo files while preserving tools/repo_lint/target."""
+  """Remove incremental *.tsbuildinfo files while preserving tools/tarski/target."""
   removed: list[Path] = []
   for current_root, dirnames, filenames in os.walk(repo_root):
     dirnames[:] = sorted(name for name in dirnames if name not in SKIP_TSBUILDINFO_DIRS)

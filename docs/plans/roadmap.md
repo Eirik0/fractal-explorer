@@ -160,7 +160,7 @@ unidirectional UI state, and two-tier verification.
     `DocumentLink`s, and optional `tools.py_repo_lint` diagnostics) paired with a zero-npm-dep VS
     Code client (`tools/vscode-repo-lint/`, launching the prebuilt `repo_lint` binary without Cargo
     lock contention and packaged into `.vsix` via Python `zipfile` in `tools/tasks/`).
-- [ ] **`Phase 2b-4` — Unified Native Python `S0` Analyzer & Single-Word `tarski` Framework
+- [x] **`Phase 2b-4` — Unified Native Python `S0` Analyzer & Single-Word `tarski` Framework
       Rename:**
   - [x] **`Phase 2b-4a` — Native `repo_lint_core::lang::python` unification:** Port
         `tools/py_repo_lint/`'s Python 3.15 AST outline (`py-public-first`, `py-constructor-first`,
@@ -171,7 +171,7 @@ unidirectional UI state, and two-tier verification.
         `repo_lint` using pure-Rust `ruff_python_parser` (`--domain=python`,
         `repo-lint/v0.3.0`)—deleting `tools/py_repo_lint/` and the LSP `.venv` Python subprocess
         bridge so `.py` buffers receive live `didChange` `ByteSpan` squiggles from one binary.
-  - [ ] **`Phase 2b-4b` — Pure `0`-behavior-delta `tarski` rename:** Rename the unified `S0`
+  - [x] **`Phase 2b-4b` — Pure `0`-behavior-delta `tarski` rename:** Rename the unified `S0`
         verification framework from `repo_lint` to **`tarski`** across `tools/tarski/` (`tarski`,
         `tarski_core`, `tarski_lsp`), `tarski.toml`, `tarski_waivers.toml`, `TARSKI_BIN`,
         `.github/actions/setup-tarski/`, `tools/vscode-tarski/` (`source.fixAll.tarski`, `tarski.*`
@@ -187,11 +187,13 @@ unidirectional UI state, and two-tier verification.
     `src/web/` from dedicated Vite roots, and evaluate Vite 8's built-in Oxc minifier
     `pure_funcs: ["assert"]` to retire `terser`.
   - Export Wasm FFI entrypoints with `#[unsafe(export_name = "strictCamelCase")]` typed in
-    `*_api.ts` alongside deterministic `S0` `wire.rs -> protocol_api.ts` contract generation so
-    ES2022 `#private` encapsulation and `ts-identifier-case` stay aligned, replace one-shot
-    closure-owned `mount*Settings` state with a single idempotent **`AppStateSnapshot` +
-    `sync(state)`** store ready for Undo/Redo, Reconnect, Presets, and `#...` share links, and sync
-    `project.toml` (`[[review.specialists]]`, `rubric_test.py`) and
+    `*_api.ts` alongside deterministic `S0` `wire.rs -> protocol_api.ts` contract generation (also
+    flipping `GENERATED_HEADER` in `tools/tarski/crates/tarski/src/contracts.rs` from
+    `repo_lint emit-contracts` to `tarski emit-contracts` when regenerating `protocol_api.ts` and
+    `frame_api.ts`) so ES2022 `#private` encapsulation and `ts-identifier-case` stay aligned,
+    replace one-shot closure-owned `mount*Settings` state with a single idempotent
+    **`AppStateSnapshot` + `sync(state)`** store ready for Undo/Redo, Reconnect, Presets, and `#...`
+    share links, and sync `project.toml` (`[[review.specialists]]`, `rubric_test.py`) and
     `ui-architecture-and-ux/SKILL.md`.
 
 ---

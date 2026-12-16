@@ -18,24 +18,24 @@ def _seed_synthetic_extension_repo(root: Path, *, version: str = "0.2.0") -> tup
     '[project]\nbanned_project_identifiers = ["demo_secret_app"]\n',
     encoding="utf-8",
   )
-  cargo_dir = root / "tools" / "repo_lint"
+  cargo_dir = root / "tools" / "tarski"
   cargo_dir.mkdir(parents=True)
   (cargo_dir / "Cargo.toml").write_text(
     f'[workspace]\nmembers = []\n\n[workspace.package]\nversion = "{version}"\n',
     encoding="utf-8",
   )
 
-  ext_dir = root / "tools" / "vscode-repo-lint"
+  ext_dir = root / "tools" / "vscode-tarski"
   ext_dir.mkdir(parents=True)
-  (ext_dir / "README.md").write_text("# Repo Lint\r\nPortable docs.\r\n", encoding="utf-8")
+  (ext_dir / "README.md").write_text("# Tarski\r\nPortable docs.\r\n", encoding="utf-8")
   (ext_dir / "package.json").write_text(
     json.dumps(
       {
-        "name": "repo-lint",
-        "displayName": "Repo Lint",
+        "name": "vscode-tarski",
+        "displayName": "Tarski",
         "description": "Zero-dep LSP extension",
         "version": version,
-        "publisher": "repo-lint",
+        "publisher": "tarski",
         "license": "MIT",
         "type": "module",
         "engines": {"vscode": "^1.96.0"},
@@ -47,7 +47,7 @@ def _seed_synthetic_extension_repo(root: Path, *, version: str = "0.2.0") -> tup
     encoding="utf-8",
   )
 
-  dist_dir = root / "target" / "vscode-repo-lint" / "dist"
+  dist_dir = root / "target" / "vscode-tarski" / "dist"
   dist_dir.mkdir(parents=True)
   (dist_dir / "extension.js").write_text(
     '"use strict";\nexports.activate = function () {};\n',
@@ -77,7 +77,7 @@ def test_packages_reproducible_byte_identical_vsix_and_verifies_cli(tmp_path: Pa
 
   package_vsix.package_vsix(tmp_path, output_path=out_b, verify=True)
   assert out_a.read_bytes() == out_b.read_bytes()
-  dist_pkg = tmp_path / "target" / "vscode-repo-lint" / "dist" / "package.json"
+  dist_pkg = tmp_path / "target" / "vscode-tarski" / "dist" / "package.json"
   assert load_json_object(dist_pkg.read_text(encoding="utf-8")) == {"type": "commonjs"}
 
   with zipfile.ZipFile(out_a, "r") as zf:
@@ -98,14 +98,14 @@ def test_rejects_version_drift_runtime_deps_missing_dist_and_banned_project_leak
   tmp_path: Path,
 ) -> None:
   ext_dir, dist_dir = _seed_synthetic_extension_repo(tmp_path, version="0.2.0")
-  (tmp_path / "tools" / "repo_lint" / "Cargo.toml").write_text(
+  (tmp_path / "tools" / "tarski" / "Cargo.toml").write_text(
     '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.3.0"\n',
     encoding="utf-8",
   )
   with pytest.raises(ValueError, match="must match"):
     package_vsix.package_vsix(tmp_path)
 
-  (tmp_path / "tools" / "repo_lint" / "Cargo.toml").write_text(
+  (tmp_path / "tools" / "tarski" / "Cargo.toml").write_text(
     '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.2.0"\n',
     encoding="utf-8",
   )

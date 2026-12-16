@@ -4,14 +4,14 @@
   // css
   "[css]": {
     "editor.codeActionsOnSave": {
-      "source.fixAll.repo-lint": "explicit"
+      "source.fixAll.tarski": "explicit"
     },
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
   // html
   "[html]": {
     "editor.codeActionsOnSave": {
-      "source.fixAll.repo-lint": "explicit"
+      "source.fixAll.tarski": "explicit"
     },
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
@@ -19,7 +19,7 @@
   "[typescript]": {
     "editor.codeActionsOnSave": {
       "source.fixAll.oxc": "explicit",
-      "source.fixAll.repo-lint": "explicit"
+      "source.fixAll.tarski": "explicit"
     },
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
@@ -27,7 +27,7 @@
   // json
   "[json][jsonc]": {
     "editor.codeActionsOnSave": {
-      "source.fixAll.repo-lint": "explicit"
+      "source.fixAll.tarski": "explicit"
     },
     "editor.defaultFormatter": "oxc.oxc-vscode"
   },
@@ -49,7 +49,7 @@
   // rust
   "[rust]": {
     "editor.codeActionsOnSave": {
-      "source.fixAll.repo-lint": "explicit"
+      "source.fixAll.tarski": "explicit"
     },
     "editor.defaultFormatter": "rust-lang.rust-analyzer"
   },
@@ -60,12 +60,12 @@
   "rust-analyzer.check.extraEnv": {
     "CLIPPY_CONF_DIR": "${workspaceFolder}"
   },
-  "rust-analyzer.linkedProjects": ["Cargo.toml", "tools/repo_lint/Cargo.toml"],
+  "rust-analyzer.linkedProjects": ["Cargo.toml", "tools/tarski/Cargo.toml"],
   "rust-analyzer.rustfmt.extraArgs": ["+nightly-2026-12-03"],
   // toml
   "[toml]": {
     "editor.codeActionsOnSave": {
-      "source.fixAll.repo-lint": "explicit"
+      "source.fixAll.tarski": "explicit"
     },
     "editor.defaultFormatter": "tombi-toml.tombi"
   },

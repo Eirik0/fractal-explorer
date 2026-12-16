@@ -2,12 +2,12 @@
 
 This guide specifies Rust 2024 module structure, Public-First Stepdown, error and `#[must_use]`
 hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants across `crates/` and
-`tools/repo_lint/`.
+`tools/tarski/`.
 
 ## 1. Module Layout, Imports, & Formatting
 
 - **Formatting & Zero `mod.rs`:** Format all Rust crates with pinned nightly `rustfmt`
-  (`max_width = 100`, `comment_width = 100`, `tab_spaces = 2`), paired with `repo_lint`
+  (`max_width = 100`, `comment_width = 100`, `tab_spaces = 2`), paired with `tarski`
   `rust-item-spacing` requiring `1` blank line between functions, `impl`/`trait` blocks, and type
   definitions (allowing compact `use`, `mod`, `const`/`static`, single-line `type`, and body-free
   trait-signature groups). Use modern Rust 2024 `<name>.rs` + `<name>/` module files (`0` `mod.rs`
@@ -124,7 +124,7 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
   - Enable `#[expect(clippy::disallowed_methods, reason = "...")]` **only** inside functions gated
     by `#[target_feature(enable = "avx2,fma")]` (`x86_64`) or `#[target_feature(enable = "neon")]`
     (`aarch64`), verified across native PE/ELF/Mach-O and unstripped `wasm32` release builds by
-    `repo_lint check-symbols`
+    `tarski check-symbols`
     (`proof-ref: math_01#hardware-fma-quarantine-and-cross-isa-bit-exactness`).
   - **SIMD helper vs. cross-boundary `#[target_feature]` (`rust-target-feature-inline`):** Mark
     private intra-ISA vector helpers `#[target_feature(enable = "...")]` + `#[inline]` so LLVM
@@ -132,7 +132,7 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
     `#[inline]` or `#[inline(always)]` on a non-private `#[target_feature]` entrypoint called from
     baseline runtime-dispatch code.
 - **`#![forbid(unsafe_code)]` & Bulleted `// SAFETY:` Proofs:**
-  - Enforce `#![forbid(unsafe_code)]` on `tools/repo_lint` and every `S1` crate/module outside
+  - Enforce `#![forbid(unsafe_code)]` on `tools/tarski` and every `S1` crate/module outside
     `fractals/simd.rs` (and `fractal_wasm` FFI glue), where narrow
     `#[expect(unsafe_code, reason = "...")]` pairs with `undocumented_unsafe_blocks = "warn"` and
     `multiple_unsafe_ops_per_block = "warn"`.

@@ -1,8 +1,8 @@
 ---
 name: ci-and-build-tooling
 description: >-
-  Use when modifying project.toml, repo_lint.toml, .github/ci.toml, GitHub Actions
-  workflows/composite actions, tools/ci/, tools/tasks/, tools/repo_lint/, tools/vscode-repo-lint/,
+  Use when modifying project.toml, tarski.toml, .github/ci.toml, GitHub Actions
+  workflows/composite actions, tools/ci/, tools/tasks/, tools/tarski/, tools/vscode-tarski/,
   tools/launcher/, justfile, mise.toml, rust-toolchain.toml, pyproject.toml, or root build/lint
   tool configurations.
 ---
@@ -15,7 +15,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
 
 ## Declarative Target-DAG & Per-OS CI Architecture (`project.toml` + `.github/ci.toml` -> `ci.yaml`)
 
-- **Manifest split (`project.toml` vs. `repo_lint.toml` vs. `.github/ci.toml`):**
+- **Manifest split (`project.toml` vs. `tarski.toml` vs. `.github/ci.toml`):**
   - `project.toml` owns project-specific layout, `[topology]` (with external-only
     `[topology.s1_crate_allowed_deps]`), the single-authority `[[targets]]` Target-DAG (`id`,
     `stratum`, `paths`, optional `exclude_paths`, `deps`, `artifact_deps`, `standalone_tests`,
@@ -23,10 +23,10 @@ cross-OS CI stay strictly synchronized and drop-in portable.
     classification, and Cargo/Python dependency sync), `[[contracts]]`, `[launcher]`, `[release]`
     (primary `trigger_targets`/`trigger_paths` gating binary releases plus `[[release.subprojects]]`
     `PATCH == 0` tag-only CI counters), `[review]`, and `[project].banned_project_identifiers`.
-  - `repo_lint.toml` owns `100%`-portable framework lint policy (`[general]` including `<= 800`-line
-    / `<= 46,080`-byte `file-budget`, `[framework_topology]`, alphabetically sorted `[[thresholds]]`
-    via `config-sorted`) with zero project-specific identifiers (`repo_lint` enforces
-    `project-portability` across `tools/**`, `repo_lint.toml`, and portable `.agents/skills/*`).
+  - `tarski.toml` owns `100%`-portable framework lint policy (`[general]` including `<= 800`-line /
+    `<= 46,080`-byte `file-budget`, `[framework_topology]`, alphabetically sorted `[[thresholds]]`
+    via `config-sorted`) with zero project-specific identifiers (`tarski` enforces
+    `project-portability` across `tools/**`, `tarski.toml`, and portable `.agents/skills/*`).
   - Edit `.github/ci.toml` and `tools/ci/template.yaml`—never hand-edit `.github/workflows/ci.yaml`.
     Run `just fix` (`just fix-ci` + `oxfmt`) to regenerate `ci.yaml`; `just check-ci` and CI fail
     immediately on drift.
@@ -41,14 +41,14 @@ cross-OS CI stay strictly synchronized and drop-in portable.
     `check-thresholds`, `check-lint-css`, `check-lint-html`, `check-lint-ts`, `check-lint-python`,
     `check-lint-rust`, `check-lint-rust-ast`, `check-tests-python`, `check-deep`, and
     `build-release`).
-  - `check-s0` (`produces_tool = "repo-lint"`) uploads the compiled per-OS `repo_lint` binary, and
-    downstream `tool_deps = ["repo-lint"]` jobs (`check-architecture`, `check-thresholds`,
+  - `check-s0` (`produces_tool = "tarski"`) uploads the compiled per-OS `tarski` binary, and
+    downstream `tool_deps = ["tarski"]` jobs (`check-architecture`, `check-thresholds`,
     `check-lint-css`, `check-lint-html`, and `check-lint-rust-ast` with `0` toolchains;
     `check-lint-ts` alongside `node`; `check-lint-python` and `check-tests-python` alongside
     `python` with `0` Rust toolchain; `check-deep` for cross-OS symbol verification) download it via
-    `$/.github/actions/setup-repo-lint` with static `REPO_LINT_BIN` job `env:` wiring (`git_diff.py`
-    fails fast when `REPO_LINT_BIN` is set and missing, reuses warm `tools/repo_lint/target/debug/`
-    locally, and auto-builds once when unset and missing/stale).
+    `$/.github/actions/setup-tarski` with static `TARSKI_BIN` job `env:` wiring (`git_diff.py` fails
+    fast when `TARSKI_BIN` is set and missing, reuses warm `tools/tarski/target/debug/` locally, and
+    auto-builds once when unset and missing/stale).
 - **Single required branch-protection gate:** `tools/ci/gate.py` (`ci-gate`) aggregates all unrolled
   per-OS legs into one required status check and renders the `$GITHUB_STEP_SUMMARY` scorecard.
 
@@ -59,7 +59,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `windows-x64`), (2) `rust-toolchain.toml` (`clippy` + `wasm32-unknown-unknown`, with
   `.github/actions/setup-rust/action.yaml` defaulting `toolchain` to `""`), (3) `.github/ci.toml`,
   and (4) `.github/workflows/release.yaml` (plus locked Python dev tools in `pyproject.toml` +
-  `uv.lock`). `tools/ci/config_test.py` and `repo_lint` `toolchain-parity` reject any drift.
+  `uv.lock`). `tools/ci/config_test.py` and `tarski` `toolchain-parity` reject any drift.
 - **Binary-only `justfile` & `just --dump` CI parity:** Keep
   `[windows] set shell := ["cmd.exe", "/d", "/c"]` (`just >= 1.57.0`) and restrict every recipe
   command line to an unquoted binary name with double-quoted glob/config arguments (zero shell
@@ -68,10 +68,10 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `alias run-dev := run-server-dev` forwarding `*args` including `--no-open` in
   `tools/launcher/dev.py` while keeping `check-*`/`fix-*` without aliases, `[private]`
   `check-s0-fast` / `check-lint-{ts,rust}-fast` helpers wired into `check-fast`, `check-s0` running
-  `repo_lint` clippy, rustdoc, nextest, and `cargo build --bin repo_lint` under
-  `CLIPPY_CONF_DIR="."`, `check-architecture` running `repo_lint check --domain=topology,proofs`,
-  `check-thresholds` with `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
-  `check-lint-{css,html,ts,python,rust-ast}` running `repo_lint check --domain=<domain>` and
+  `tarski` clippy, rustdoc, nextest, and `cargo build --bin tarski` under `CLIPPY_CONF_DIR="."`,
+  `check-architecture` running `tarski check --domain=topology,proofs`, `check-thresholds` with
+  `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
+  `check-lint-{css,html,ts,python,rust-ast}` running `tarski check --domain=<domain>` and
   `check-lint-rust` scoping Clippy strictly to `--workspace` `S1` crates), `check-types-*`,
   `check-tests-{python,rust,ui,vsix}`, `package-vsix` / `install-vsix` (assembling and locally
   installing deterministic `.vsix` archives via standard-library `tools/tasks/package_vsix.py`),
@@ -82,21 +82,20 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `just metrics`), verified via `just --dump --dump-format json` in `tools/ci/generator_test.py` and
   `tools/ci/detect_test.py` plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`,
   `docs/proofs/**`, and `docs/style/**`.
-- **Isolated Stratum `S0` `tools/repo_lint` & dual-lockfile `cargo-deny`:** Keep `tools/repo_lint`
-  in root `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and
-  `tools/repo_lint/deny.toml` (`multiple-versions = "allow"`), cached separately via
-  `Swatinem/rust-cache` `workspaces` in `.github/actions/setup-rust/action.yaml` (`. -> target` and
-  `tools/repo_lint -> target`) and registered in `.vscode/settings.json`
-  `rust-analyzer.linkedProjects`. Keep root `deny.toml` (`S1`) at `multiple-versions = "deny"` with
-  `[[bans.skip]]` synchronized 1:1 with `.clippy.toml` `allowed-duplicate-crates` (enforced by
-  `repo_lint` and `.agents/skills/dependency-upkeep/SKILL.md`).
+- **Isolated Stratum `S0` `tools/tarski` & dual-lockfile `cargo-deny`:** Keep `tools/tarski` in root
+  `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and `tools/tarski/deny.toml`
+  (`multiple-versions = "allow"`), cached separately via `Swatinem/rust-cache` `workspaces` in
+  `.github/actions/setup-rust/action.yaml` (`. -> target` and `tools/tarski -> target`) and
+  registered in `.vscode/settings.json` `rust-analyzer.linkedProjects`. Keep root `deny.toml` (`S1`)
+  at `multiple-versions = "deny"` with `[[bans.skip]]` synchronized 1:1 with `.clippy.toml`
+  `allowed-duplicate-crates` (enforced by `tarski` and `.agents/skills/dependency-upkeep/SKILL.md`).
 - **`.venv`-safe Windows cleanup & PowerShell chaining:** Route `clean` / `clean-all` through
   `uv run --no-project --python 3.15 python -m tools.tasks.clean ...` (which discovers workspace
   `node_modules` from root `package.json`, parks `.venv\Scripts\python.exe` on the same volume,
   sweeps exited stubs, and re-executes `sys._base_executable` if ever launched from inside `.venv`),
   and keep `just install` enforcing frozen lockfiles across all platforms (`npm ci`,
   `uv sync --locked`, `cargo-deny fetch db`, `cargo fetch --locked`, and
-  `cargo fetch --locked --manifest-path tools/repo_lint/Cargo.toml`) with `just fix` ordering
+  `cargo fetch --locked --manifest-path tools/tarski/Cargo.toml`) with `just fix` ordering
   `fix-contracts -> fix-ci -> fix-lint -> fix-format`. When chaining commands in Windows PowerShell
   5.1, use `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
 - **Nightly Miri + pinned Rust ordering & test isolation:** Jobs combining Miri and pinned Cargo
@@ -133,7 +132,7 @@ Python 3.15+ rules: single-run `"All"` `basedpyright` (`reportAny = "error"`, `#
 confined to the 4 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
 `S607` ignores, `S603` confined to the 10 subprocess boundary modules with bounded timeouts and
 `--end-of-options` on dynamic Git revisions, zero `# noqa` or structured-grammar regexes),
-`repo_lint check --domain=python` AST Stepdown/suppression/topology checks (`repo_lint.toml` and
+`tarski check --domain=python` AST Stepdown/suppression/topology checks (`tarski.toml` and
 `project.toml`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic `pytest` `*_test.py` siblings
 (`conftest.py` stripping `GIT_*` env vars).
 

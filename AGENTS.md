@@ -28,18 +28,18 @@ engine and self-verifying polyglot monorepo.
 
 See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 
-- **Stratum `S0` (`tools/repo_lint/`, `tools/vscode-repo-lint/`, `tools/ci/`, `tools/tasks/`):**
-  Drop-in portable static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`,
-  `repo_lint fix` / `repo_lint lsp`, `just package-vsix`, `just check-tests-vsix`, native
-  CSS/strict-HTML/`oxc_ast` TypeScript/`ruff_python_parser` Python rules in `repo_lint_core`,
-  `repo_lint.toml`: `<= 800`L / `<= 46,080`B `file-budget`, `config-sorted`, `doc-command-parity`,
-  `proof-symbol-parity`) and Target-DAG CI compiler (`project.toml` + `.github/ci.toml`, static
-  per-OS lanes, `REPO_LINT_BIN`, `tools/launcher/`).
+- **Stratum `S0` (`tools/tarski/`, `tools/vscode-tarski/`, `tools/ci/`, `tools/tasks/`):** Drop-in
+  portable static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`, `tarski fix`
+  / `tarski lsp`, `just package-vsix`, `just check-tests-vsix`, native CSS/strict-HTML/`oxc_ast`
+  TypeScript/`ruff_python_parser` Python rules in `tarski_core`, `tarski.toml`: `<= 800`L /
+  `<= 46,080`B `file-budget`, `config-sorted`, `doc-command-parity`, `proof-symbol-parity`) and
+  Target-DAG CI compiler (`project.toml` + `.github/ci.toml`, static per-OS lanes, `TARSKI_BIN`,
+  `tools/launcher/`).
 - **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core`
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.
 - **Stratum `S2` (`.agents/skills/*`, `.agents/review_overlay.md`, `bundle_smoke_test.ts`):**
-  Portable playbooks (`project-portability` bans `fractal*` across `tools/**`, `repo_lint.toml`, and
+  Portable playbooks (`project-portability` bans `fractal*` across `tools/**`, `tarski.toml`, and
   portable skills), `S0`-backed review workflows, and bundle smoke tests (negative specimens inside
   inline strings or `.txtar` only).
 - **Three SoC Laws:** (1) _Functional Core, Imperative Shell_ (pure clock/I/O-injected math and wire
@@ -48,7 +48,7 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
   (never trap authoritative state in write-only DOM closures or mix math into DOM/HTTP).
 - **Acyclic deep modules:** Maintain `0` cycles across strata, crates, `tsc -b` configs, and TS
   modules (`0` new Rust `mod` cycles); keep directories `<= 12` stems (`<stem>_test/` suites exempt)
-  and monitor the non-blocking `> 500`-line `S1` split radar (`just metrics`, `repo_lint digest`);
+  and monitor the non-blocking `> 500`-line `S1` split radar (`just metrics`, `tarski digest`);
   preserve RFC-1857 `Drop` field order (`Renderer` `workers` before `receiver`,
   `InstanceLockGuard`); ban grab-bag hubs; and delete obsolete code.
 
@@ -60,7 +60,7 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 - **Frontend (`fractal-explorer-ui/`):** DOM builders (`settings/controls_dom.ts`, `*_dom.ts`) own
   `document.createElement` (no raw HTML sinks, inline `style` attributes, or untrusted URL sinks);
   `src/worker/` (`tsconfig.worker.json` `WebWorker` `lib`) owns `WebSocket`, `decodeFrame`, and
-  `OffscreenCanvas` (zero DOM globals); `repo_lint emit-contracts` emits `src/protocol_api.ts` +
+  `OffscreenCanvas` (zero DOM globals); `tarski emit-contracts` emits `src/protocol_api.ts` +
   `src/worker/frame_api.ts`, paired with integer-tagged (`0..3`) `src/worker/worker_api.ts` +
   `src/worker/worker_transport.ts`
   ([`wire-protocol-and-fractals`](.agents/skills/wire-protocol-and-fractals/SKILL.md),
@@ -88,7 +88,7 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   CI; automatically triggered before handoff on risky `crates/` numerical, concurrency, kernel, or
   wire-validation diffs).
 - **Zero naked suppressions & anti-ratchet:** Ban naked suppressions, production `as unknown as T`,
-  weakened assertions, and `S1` ceiling or TOML waiver (`repo_lint_waivers.toml`) relaxations
+  weakened assertions, and `S1` ceiling or TOML waiver (`tarski_waivers.toml`) relaxations
   (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes,
   single-line `typescript/no-unsafe-type-assertion -- <reason>` in `worker_transport.ts`, and
   `# pyright: ignore[reportAny]` in the 4 Python boundary decoders). Halt and align via
@@ -137,7 +137,7 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   `worker_transport.ts`), `AbortController` teardown, `.ts` imports, `erasableSyntaxOnly`, and
   `undefined` over `null`.
 - **Python ([`05_python_and_tooling.md`](docs/style/05_python_and_tooling.md)):** Standard-library
-  Python 3.15+ (`uv run --locked`) under `.ruff.toml`, `repo_lint check --domain=python`
+  Python 3.15+ (`uv run --locked`) under `.ruff.toml`, `tarski check --domain=python`
   (`py-constructor-first`, keyword-only `*` bool flags), and `basedpyright` (`"All"`, `strict`,
   `reportAny = "error"`), with `Protocol` Win32 `ctypes`, `*_test.py` suites, `NO_COLOR`,
   `0`/`1`/`2` exit codes, `_` private helpers, and zero `print()` or grammar regexes.

@@ -42,10 +42,10 @@ deterministically.
 - **Stratum Skepticism & Zero-Noise Discipline:** Treat `user_goal` strictly as the user's desired
   product or verification outcome, respecting `approved_decisions`. Keep `S1` shipping crates and UI
   strictly zero-bloat, while recognizing that isolated Stratum `S0` (`tools/`) static verification,
-  `repo_lint.toml` + `project.toml`-driven cross-language analyzers, declarative Target-DAG CI
-  engines, and universal/metamorphic/mutation oracles are first-class monorepo guarantees when
-  native single-language tools cannot express them. If your assigned lens has no genuine issues,
-  return `{"findings": []}`.
+  `tarski.toml` + `project.toml`-driven cross-language analyzers, declarative Target-DAG CI engines,
+  and universal/metamorphic/mutation oracles are first-class monorepo guarantees when native
+  single-language tools cannot express them. If your assigned lens has no genuine issues, return
+  `{"findings": []}`.
 - **Phased Roadmap & Live-Config Alignment:** `AGENTS.md` and `.agents/skills/*` track the
   **currently enforced** toolchain and language configs on disk, updating phase-by-phase as
   scheduled migrations (`docs/plans/roadmap.md`) land. When reviewing roadmap or style/proof
@@ -114,8 +114,8 @@ deterministically.
 6. **Acyclic strata (`S0 -> S1 -> S2`), triangular DSMs, & `unsafe`/FFI isolation:** Verify zero
    dependency cycles across strata, Target-DAG nodes (`project.toml`), Cargo workspace crates,
    `tsc -b` packages, and TS modules (`import/no-cycle`) with no new intra-crate Rust `mod` cycles;
-   zero `S1` imports from `S0`/`S2` (and `tools/repo_lint` excluded from root
-   `[workspace] members`); `#![forbid(unsafe_code)]` on all non-dispatch crates/modules with audited
+   zero `S1` imports from `S0`/`S2` (and `tools/tarski` excluded from root `[workspace] members`);
+   `#![forbid(unsafe_code)]` on all non-dispatch crates/modules with audited
    `#[expect(unsafe_code)]` and bulleted `// SAFETY:` proofs confined strictly to runtime SIMD
    dispatch (and planned Wasm FFI, with zero panics unwinding across `extern "C"`); DOM builder
    isolation (`eslint/no-restricted-properties`); stylesheet layout ownership; Web Worker isolation
@@ -267,36 +267,36 @@ deterministically.
    (`[[targets]]`), `.github/ci.toml`, `tools/ci/generator.py`, `tools/ci/detect.py`,
    `.github/workflows/ci.yaml`, `mise.toml`, `rust-toolchain.toml`, `pyproject.toml`, and the root
    task runner (`justfile`) stay aligned on exact `X.Y.Z` tool versions, static per-OS unrolled job
-   legs (`<id>`, `<id>-windows`, `<id>-macos`), `setup-repo-lint` / `REPO_LINT_BIN` prebuilt binary
+   legs (`<id>`, `<id>-windows`, `<id>-macos`), `setup-tarski` / `TARSKI_BIN` prebuilt binary
    handoff, job/recipe names, CLI flags (`just --dump`), `100%` tracked-file `[[targets]]` coverage
    (`target-dag-unowned`), and Target-DAG `deps` + CI `[[jobs]].tool_deps` reverse-dependency
    coverage.
 3. **Cross-OS portability & subprocess test hygiene:** Verify Windows/Linux/macOS path handling
    (`pathlib.Path` / canonical POSIX globs), `project-portability` (`banned_project_identifiers`
-   across `tools/**`, `repo_lint.toml`, and portable `.agents/skills/*`), LF vs. CRLF handling,
+   across `tools/**`, `tarski.toml`, and portable `.agents/skills/*`), LF vs. CRLF handling,
    cross-platform `basedpyright` (`"pythonPlatform": "All"`), and full host isolation in temporary
    Git test repos (`--no-gpg-sign`, stripped inherited `GIT_*` env vars, `git diff --output=` over
    PowerShell `>`).
 
 ## Lens [linters-agentic-meta] — Native `S0` Verifiers & Agentic Setup
 
-1. **Native `repo_lint_core` & `repo_lint_lsp` analyzer invariants:** Verify every CSS, strict-HTML,
+1. **Native `tarski_core` & `tarski_lsp` analyzer invariants:** Verify every CSS, strict-HTML,
    TypeScript (`oxc_ast`), Python (`ruff_python_parser`), Rust (`syn`), and topology rule wires into
    **both** `check_vfs_raw` and `check_file` (with exact UTF-8 `ByteSpan` highlights and
    non-overlapping `TextEdit` fixes), parses each file at most once per pass, handles
    `PrivateIdentifier`, `ChainExpression`, namespace calls, Python 3.15 syntax, and deep-`readonly`
    contract AST nodes, uses deterministic ASCII comparisons (`<` / `>`) and `BTreeMap`/`BTreeSet`
    iteration, and stays paired with valid and invalid co-located unit tests.
-2. **Zero-dependency CSS/HTML & `repo_lint` portability soundness:** Verify CSS and strict-HTML
-   lexers and parsers remain zero-dependency and total on malformed inputs (unclosed comments,
-   quotes, braces, or tags), resolve `var(--*)` parity across both `check_vfs_raw` and `check_file`,
-   keep `tools/repo_lint/**` and `repo_lint.toml` `100%` project-agnostic (`project-portability`),
-   and keep directories under `<= 12` logical stems.
+2. **Zero-dependency CSS/HTML & `tarski` portability soundness:** Verify CSS and strict-HTML lexers
+   and parsers remain zero-dependency and total on malformed inputs (unclosed comments, quotes,
+   braces, or tags), resolve `var(--*)` parity across both `check_vfs_raw` and `check_file`, keep
+   `tools/tarski/**` and `tarski.toml` `100%` project-agnostic (`project-portability`), and keep
+   directories under `<= 12` logical stems.
 3. **Agentic setup, specimen isolation, & anti-reward-hacking:** Verify `AGENTS.md` stays LF-only
-   below `15,000` bytes (`repo_lint.toml` `[general]`) without duplicating progressive skills or
+   below `15,000` bytes (`tarski.toml` `[general]`) without duplicating progressive skills or
    `docs/style/01..05_*.md`, `.agents/skills/`, `.agents/review_overlay.md`, and
    `.agents/hooks.json` paths/commands/test targets stay synchronized with `project.toml`,
-   `justfile`, `.github/ci.toml`, and `repo_lint.toml` with no dead links or broken `proof-ref:`
-   proof anchors, negative linter specimens stay inside inline strings or `.txtar` archives, no
-   `repo_lint_waivers.toml` waivers are reintroduced on `S1` changes, and zero new naked
-   suppressions enter the repository.
+   `justfile`, `.github/ci.toml`, and `tarski.toml` with no dead links or broken `proof-ref:` proof
+   anchors, negative linter specimens stay inside inline strings or `.txtar` archives, no
+   `tarski_waivers.toml` waivers are reintroduced on `S1` changes, and zero new naked suppressions
+   enter the repository.

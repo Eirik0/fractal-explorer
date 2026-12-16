@@ -1,0 +1,107 @@
+# Declarative repo-agnostic S0 framework verification policy and anti-ratchet threshold ceilings.
+
+[general]
+agents_md_hard_max_bytes = 22000
+agents_md_path = "AGENTS.md"
+agents_md_soft_max_bytes = 15000
+banned_barrel_filenames = ["index.ts"]
+banned_extensions = [".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".tsx"]
+banned_hub_stems = ["common", "helpers", "shared", "utils"]
+baseline_path = "tarski_waivers.toml"
+max_directory_stems = 12
+max_doc_fence_columns = 100
+max_file_bytes = 46080
+max_file_lines = 800
+project_manifest_path = "project.toml"
+
+[framework_topology]
+allowed_suppression_paths = [
+  ".agents/skills/git-workflow/scripts/git_guard.py",
+  ".agents/skills/review-loop/scripts/host_bridge.py",
+  ".agents/skills/socratic-qa/scripts/ask_guard.py",
+  "tools/ci/decoders.py",
+]
+checked_dir_roots = [
+  ".agents/skills",
+  "docs",
+  "tools",
+]
+peer_family_dirs = []
+portable_roots = [
+  ".agents/skills/**",
+  "tarski.toml",
+  "tools/**",
+]
+shell_entrypoints = []
+
+[proofs]
+dir = "docs/proofs"
+prefix = "proof-ref"
+
+[[thresholds]]
+file = ".clippy.toml"
+format = "toml"
+keys = [
+  "cognitive-complexity-threshold",
+  "too-many-arguments-threshold",
+  "too-many-lines-threshold",
+  "type-complexity-threshold",
+]
+
+[[thresholds]]
+file = ".oxfmtrc.json"
+format = "json"
+keys = ["printWidth"]
+
+[[thresholds]]
+file = ".oxlintrc.json"
+format = "json"
+keys = [
+  "rules.eslint/complexity.1.max",
+  "rules.eslint/max-depth.1.max",
+  "rules.eslint/max-lines-per-function.1.max",
+  "rules.eslint/max-params.1.max",
+]
+
+[[thresholds]]
+file = ".ruff.toml"
+format = "toml"
+keys = [
+  "line-length",
+  "lint.mccabe.max-complexity",
+  "lint.pylint.max-args",
+  "lint.pylint.max-branches",
+  "lint.pylint.max-nested-blocks",
+  "lint.pylint.max-returns",
+  "lint.pylint.max-statements",
+]
+
+[[thresholds]]
+file = ".rumdl.toml"
+format = "toml"
+keys = ["MD013.line-length"]
+
+[[thresholds]]
+file = ".rustfmt.toml"
+format = "toml"
+keys = [
+  "comment_width",
+  "max_width",
+]
+
+[[thresholds]]
+file = ".tombi.toml"
+format = "toml"
+keys = ["format.rules.line-width"]
+
+[[thresholds]]
+file = "tarski.toml"
+format = "toml"
+keys = [
+  "general.agents_md_hard_max_bytes",
+  "general.agents_md_soft_max_bytes",
+  "general.max_directory_stems",
+  "general.max_doc_fence_columns",
+  "general.max_file_bytes",
+  "general.max_file_lines",
+]

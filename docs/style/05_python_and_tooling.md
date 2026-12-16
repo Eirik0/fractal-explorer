@@ -44,7 +44,7 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     passing argument lists with `shell=False`, explicit `encoding="utf-8"`, bounded `timeout=`
     values, stripped `GIT_*` repo environment variables, and `--end-of-options` before dynamic Git
     revision arguments.
-- **Module-Load-Aware Public-First & Call-DAG Stepdown (`repo_lint check --domain=python`):**
+- **Module-Load-Aware Public-First & Call-DAG Stepdown (`tarski check --domain=python`):**
   - Keep imports at the top, place public functions and classes (`no` leading `_`) above
     `_`-prefixed module-private helpers (except private constants, base classes, decorators, or
     default-argument helpers evaluated at module definition time, stopping walks at nested `def` /
@@ -53,10 +53,10 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     above same-tier callees, ban `>= 2` positional `bool` parameters on non-`_` signatures
     (`no-ambiguous-bool-params`; use keyword-only `*` flags) and nested named `def` declarations
     inside production bodies (`no-nested-named-fns`), and keep `if __name__ == "__main__":` strictly
-    last (`repo_lint check --domain=python`).
+    last (`tarski check --domain=python`).
   - Ban regexes on structured grammars (source code, Markdown, TOML/JSON/YAML, `justfile`, and
     diffs—use `S0` AST/format parsers `ast`, `tokenize`, `tomllib`, `just --dump`, and
-    `tools/repo_lint`), permitting anchored linear-time standard-library `re` patterns strictly on
+    `tools/tarski`), permitting anchored linear-time standard-library `re` patterns strictly on
     pre-tokenized leaf strings in `S0`/`S2`.
 
 ## 3. CLI Streams, `NO_COLOR`, Exit Codes, & `pytest` Isolation
@@ -92,14 +92,14 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     `docs/style/**`.
   - Route `just clean` and `just clean-all` through
     `uv run --no-project --python 3.15 python -m tools.tasks.clean ...` (preserving
-    `tools/repo_lint/target/` on `just clean` while cleaning `.venv` safely via
-    `sys._base_executable` parking on `clean-all` without Windows `[WinError 5]` self-locks).
+    `tools/tarski/target/` on `just clean` while cleaning `.venv` safely via `sys._base_executable`
+    parking on `clean-all` without Windows `[WinError 5]` self-locks).
 - **Declarative `project.toml` + `.github/ci.toml` -> `ci.yaml` & Exact `X.Y.Z` Parity:**
   - Edit `project.toml`, `.github/ci.toml`, and `tools/ci/template.yaml` (never
     `.github/workflows/ci.yaml` by hand) and regenerate via `just fix`. Keep 1:1 recipe command and
     `[env(...)]` parity verified via `just --dump --dump-format json`, unroll cross-OS jobs into
     static per-OS legs (`<id>`, `<id>-windows`, `<id>-macos`) behind Stage-0 `S0` barriers with
-    `setup-repo-lint` / `REPO_LINT_BIN` binary handoff, evaluate Target-DAG reverse dependencies
+    `setup-tarski` / `TARSKI_BIN` binary handoff, evaluate Target-DAG reverse dependencies
     dynamically at CI runtime via `tools/ci/detect.py` (`--no-renames`), keep `if: always()` on
     terminal `ci-gate`, and put truthy non-zero values first in GitHub Actions `&&`/`||` ternaries
     (`0` is falsy in Actions expressions).

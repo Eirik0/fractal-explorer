@@ -70,7 +70,7 @@ roadmap only when ready to schedule implementation.
        `bash` shells.
     4. **CLI `review-loop` subagent driver:** Add a `python -m review_loop` CLI (`prepare` /
        `finalize` plus optional parallel `claude -p --json-schema` or CLI `--output-schema` fan-out)
-       reusing Stage-0 `repo_lint digest`, Stage-1 rubric slicing, and Stage-2 arbitration outside
+       reusing Stage-0 `tarski digest`, Stage-1 rubric slicing, and Stage-2 arbitration outside
        Antigravity's `run_workflow` sandbox.
 - **Iterative Roadmap Loop (on-demand planning workflow):**
   - Explore a multi-lens roadmap authoring and critique workflow (dependency ordering, scope cuts,
@@ -81,8 +81,8 @@ roadmap only when ready to schedule implementation.
     runs without introducing false-security file-diff hooks or machine-local `~/.gemini/config/`
     drift:
     1. **OS containment over string allowlists:** `just check` executes four mutable workspace code
-       surfaces (`justfile`/`.cargo/config.toml`, `tools/repo_lint` host binary + Rust unit/doc
-       tests, Python `tools/**` + `pytest`, and Vite/Oxlint + `node --test`), including newly edited
+       surfaces (`justfile`/`.cargo/config.toml`, `tools/tarski` host binary + Rust unit/doc tests,
+       Python `tools/**` + `pytest`, and Vite/Oxlint + `node --test`), including newly edited
        `*_test.*` bodies on every coding turn—so true `"Always Allow"` safety requires OS-level
        containment (such as Antigravity's Windows 11 24H2+ AppContainer Terminal Sandbox
        `proceed-in-sandbox` with offline network policy) rather than restrictive-only workspace

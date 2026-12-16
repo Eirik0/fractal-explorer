@@ -6,7 +6,7 @@ members = [
   "crates/fractal_server",
   "crates/fractal_state",
 ]
-exclude = ["tools/repo_lint"]
+exclude = ["tools/tarski"]
 
 [workspace.package]
 version = "0.2.0"

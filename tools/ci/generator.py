@@ -52,7 +52,7 @@ UPLOAD_ARTIFACT_ACTION = CommentedScalar(
   value="actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
   comment="v7.0.2",
 )
-SETUP_REPO_LINT_ACTION = "$/.github/actions/setup-repo-lint"
+SETUP_TARSKI_ACTION = "$/.github/actions/setup-tarski"
 
 type YamlItem = str | dict[str, YamlValue]
 type YamlValue = (
@@ -283,37 +283,37 @@ def _build_leg_env(leg: ExpandedJobLeg) -> dict[str, YamlValue]:
   merged: dict[str, YamlValue] = dict[str, YamlValue](leg.job.env)
   if leg.job.dispatch_only:
     merged["CI_BASE_REF"] = "${{ github.event.inputs.base_ref }}"
-  if "repo-lint" in leg.job.tool_deps:
+  if "tarski" in leg.job.tool_deps:
     is_windows = leg.runner.os.startswith("windows")
-    exe_name = "repo_lint.exe" if is_windows else "repo_lint"
-    merged["REPO_LINT_BIN"] = f"tools/repo_lint/target/debug/{exe_name}"
+    exe_name = "tarski.exe" if is_windows else "tarski"
+    merged["TARSKI_BIN"] = f"tools/tarski/target/debug/{exe_name}"
   return merged
 
 
 def _build_tool_dep_steps(leg: ExpandedJobLeg) -> list[YamlItem]:
   return [
     {
-      "name": "🏛️ Set up prebuilt repo_lint",
-      "uses": SETUP_REPO_LINT_ACTION,
-      "with": {"artifact-name": f"repo-lint-{leg.runner.os}"},
+      "name": "🏛️ Set up prebuilt tarski",
+      "uses": SETUP_TARSKI_ACTION,
+      "with": {"artifact-name": f"tarski-{leg.runner.os}"},
     }
     for tool_id in leg.job.tool_deps
-    if tool_id == "repo-lint"
+    if tool_id == "tarski"
   ]
 
 
 def _build_upload_tool_steps(leg: ExpandedJobLeg) -> list[YamlItem]:
-  if leg.job.produces_tool != "repo-lint":
+  if leg.job.produces_tool != "tarski":
     return []
   is_windows = leg.runner.os.startswith("windows")
-  exe_name = "repo_lint.exe" if is_windows else "repo_lint"
+  exe_name = "tarski.exe" if is_windows else "tarski"
   return [
     {
-      "name": "⬆️ Upload prebuilt repo_lint binary",
+      "name": "⬆️ Upload prebuilt tarski binary",
       "uses": UPLOAD_ARTIFACT_ACTION,
       "with": {
-        "name": f"repo-lint-{leg.runner.os}",
-        "path": f"tools/repo_lint/target/debug/{exe_name}",
+        "name": f"tarski-{leg.runner.os}",
+        "path": f"tools/tarski/target/debug/{exe_name}",
         "if-no-files-found": "error",
         "retention-days": 1,
       },

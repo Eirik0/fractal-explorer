@@ -50,8 +50,8 @@ norecursedirs = [
   "crates",
   "fractal-explorer-ui",
   "node_modules",
-  "repo_lint",
   "target",
+  "tarski",
 ]
 python_files = ["*_test.py"]
 pythonpath = [

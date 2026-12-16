@@ -174,7 +174,7 @@ jobs:
       - name: 🧹 Check format (rustfmt)
         run: |
           cargo +nightly-2026-12-03 fmt -- --check
-          cargo +nightly-2026-12-03 fmt --manifest-path tools/repo_lint/Cargo.toml -- --check
+          cargo +nightly-2026-12-03 fmt --manifest-path tools/tarski/Cargo.toml -- --check
 
   check-format-toml:
     name: 📐 check-format-toml / 🐧 ubuntu
@@ -225,17 +225,17 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: 🏛️ Verify and build Stratum S0 (repo_lint)
+      - name: 🏛️ Verify and build Stratum S0 (tarski)
         run: |
-          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
-          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
-          cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint
-      - name: ⬆️ Upload prebuilt repo_lint binary
+          cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
+          cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
+      - name: ⬆️ Upload prebuilt tarski binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: repo-lint-ubuntu-latest
-          path: tools/repo_lint/target/debug/repo_lint
+          name: tarski-ubuntu-latest
+          path: tools/tarski/target/debug/tarski
           if-no-files-found: error
           retention-days: 1
 
@@ -268,17 +268,17 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: 🏛️ Verify and build Stratum S0 (repo_lint)
+      - name: 🏛️ Verify and build Stratum S0 (tarski)
         run: |
-          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
-          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
-          cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint
-      - name: ⬆️ Upload prebuilt repo_lint binary
+          cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
+          cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
+      - name: ⬆️ Upload prebuilt tarski binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: repo-lint-windows-latest
-          path: tools/repo_lint/target/debug/repo_lint.exe
+          name: tarski-windows-latest
+          path: tools/tarski/target/debug/tarski.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -311,17 +311,17 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: 🏛️ Verify and build Stratum S0 (repo_lint)
+      - name: 🏛️ Verify and build Stratum S0 (tarski)
         run: |
-          cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
-          cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
-          cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint
-      - name: ⬆️ Upload prebuilt repo_lint binary
+          cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
+          cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
+      - name: ⬆️ Upload prebuilt tarski binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: repo-lint-macos-latest
-          path: tools/repo_lint/target/debug/repo_lint
+          name: tarski-macos-latest
+          path: tools/tarski/target/debug/tarski
           if-no-files-found: error
           retention-days: 1
 
@@ -342,19 +342,19 @@ jobs:
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       needs.check-s0.result == 'success'
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-ubuntu-latest
-      - name: 🧭 Verify topology, contracts, and proof-ref parity (repo_lint)
+          artifact-name: tarski-ubuntu-latest
+      - name: 🧭 Verify topology, contracts, and proof-ref parity (tarski)
         run: |
-          ./tools/repo_lint/target/debug/repo_lint check --domain=topology,proofs
+          ./tools/tarski/target/debug/tarski check --domain=topology,proofs
 
   check-thresholds:
     name: 📏 check-thresholds / 🐧 ubuntu
@@ -373,20 +373,20 @@ jobs:
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       needs.check-s0.result == 'success'
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-ubuntu-latest
-      - name: 📏 Check S1 threshold ceilings (repo_lint)
+          artifact-name: tarski-ubuntu-latest
+      - name: 📏 Check S1 threshold ceilings (tarski)
         run: |
-          ./tools/repo_lint/target/debug/repo_lint check-thresholds
+          ./tools/tarski/target/debug/tarski check-thresholds
 
   check-lint-css:
     name: 🎨 check-lint-css / 🐧 ubuntu
@@ -407,19 +407,19 @@ jobs:
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       needs.check-s0.result == 'success'
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-ubuntu-latest
+          artifact-name: tarski-ubuntu-latest
       - name: ✨ Check lint (S0 CSS)
         run: |
-          ./tools/repo_lint/target/debug/repo_lint check --domain=css
+          ./tools/tarski/target/debug/tarski check --domain=css
 
   check-lint-html:
     name: 🌐 check-lint-html / 🐧 ubuntu
@@ -440,19 +440,19 @@ jobs:
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       needs.check-s0.result == 'success'
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-ubuntu-latest
+          artifact-name: tarski-ubuntu-latest
       - name: ✨ Check lint (S0 strict HTML)
         run: |
-          ./tools/repo_lint/target/debug/repo_lint check --domain=html
+          ./tools/tarski/target/debug/tarski check --domain=html
 
   check-lint-ts:
     name: ⚡ check-lint-ts / 🐧 ubuntu
@@ -473,16 +473,16 @@ jobs:
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       needs.check-s0.result == 'success'
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-ubuntu-latest
+          artifact-name: tarski-ubuntu-latest
       - name: 🐸 Set up Node.js
         uses: $/.github/actions/setup-node
         with:
@@ -491,7 +491,7 @@ jobs:
         run: |
           npx oxlint .
           npx knip
-          ./tools/repo_lint/target/debug/repo_lint check --domain=ts
+          ./tools/tarski/target/debug/tarski check --domain=ts
 
   check-lint-markdown:
     name: 👩‍💼 check-lint-markdown / 🐧 ubuntu
@@ -538,16 +538,16 @@ jobs:
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       needs.check-s0.result == 'success'
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-ubuntu-latest
+          artifact-name: tarski-ubuntu-latest
       - name: 🐍 Set up Python
         uses: $/.github/actions/setup-python
         with:
@@ -556,7 +556,7 @@ jobs:
       - name: ✨ Check lint (ruff & S0 Python AST)
         run: |
           uv run --locked ruff check .
-          ./tools/repo_lint/target/debug/repo_lint check --domain=python
+          ./tools/tarski/target/debug/tarski check --domain=python
 
   check-lint-rust:
     name: 🔎 check-lint-rust / 🐧 ubuntu
@@ -674,19 +674,19 @@ jobs:
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       needs.check-s0.result == 'success'
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-ubuntu-latest
+          artifact-name: tarski-ubuntu-latest
       - name: ✨ Check lint (S0 Rust outline & hygiene)
         run: |
-          ./tools/repo_lint/target/debug/repo_lint check --domain=rust
+          ./tools/tarski/target/debug/tarski check --domain=rust
 
   check-lint-toml:
     name: 👷 check-lint-toml / 🐧 ubuntu
@@ -768,7 +768,7 @@ jobs:
       - name: 🛡️ Check Rust dependencies (cargo-deny)
         run: |
           cargo-deny --locked check
-          cargo-deny --manifest-path tools/repo_lint/Cargo.toml --locked check
+          cargo-deny --manifest-path tools/tarski/Cargo.toml --locked check
 
   check-types-python:
     name: ⌨️ check-types-python / 🐧 ubuntu
@@ -835,7 +835,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: 🗿 Check types (tsc)
         run: |
-          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-repo-lint/tsconfig.json tools/vscode-repo-lint/tsconfig.test.json
+          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json tools/vscode-tarski/tsconfig.test.json
 
   check-tests-python:
     name: 🐍 check-tests-python / 🐧 ubuntu
@@ -860,16 +860,16 @@ jobs:
       (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
       (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-ubuntu-latest
+          artifact-name: tarski-ubuntu-latest
       - name: 🐍 Set up Python
         uses: $/.github/actions/setup-python
         with:
@@ -906,16 +906,16 @@ jobs:
       (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
       (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint.exe
+      TARSKI_BIN: tools/tarski/target/debug/tarski.exe
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-windows-latest
+          artifact-name: tarski-windows-latest
       - name: 🐍 Set up Python
         uses: $/.github/actions/setup-python
         with:
@@ -952,16 +952,16 @@ jobs:
       (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
       (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-macos-latest
+          artifact-name: tarski-macos-latest
       - name: 🐍 Set up Python
         uses: $/.github/actions/setup-python
         with:
@@ -1096,16 +1096,16 @@ jobs:
       needs.check-s0.result == 'success' &&
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-ubuntu-latest
+          artifact-name: tarski-ubuntu-latest
       - name: 🦀 Set up Rust nightly miri
         uses: $/.github/actions/setup-rust
         with:
@@ -1121,7 +1121,7 @@ jobs:
           cargo test --locked --release -p fractal_engine --test it --features deep-tests
           cargo build --locked --profile release-symbols -p fractal_server
           cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
-          ./tools/repo_lint/target/debug/repo_lint check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
+          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
 
   check-deep-windows:
     name: 🔬 check-deep / 🖼️ windows
@@ -1142,16 +1142,16 @@ jobs:
       needs.check-s0-windows.result == 'success' &&
       (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint.exe
+      TARSKI_BIN: tools/tarski/target/debug/tarski.exe
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-windows-latest
+          artifact-name: tarski-windows-latest
       - name: 🦀 Set up Rust nightly miri
         uses: $/.github/actions/setup-rust
         with:
@@ -1167,7 +1167,7 @@ jobs:
           cargo test --locked --release -p fractal_engine --test it --features deep-tests
           cargo build --locked --profile release-symbols -p fractal_server
           cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
-          ./tools/repo_lint/target/debug/repo_lint check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
+          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
 
   check-deep-macos:
     name: 🔬 check-deep / 🍏 macos
@@ -1188,16 +1188,16 @@ jobs:
       needs.check-s0-macos.result == 'success' &&
       (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     env:
-      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
+      TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🏛️ Set up prebuilt repo_lint
-        uses: $/.github/actions/setup-repo-lint
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
         with:
-          artifact-name: repo-lint-macos-latest
+          artifact-name: tarski-macos-latest
       - name: 🦀 Set up Rust nightly miri
         uses: $/.github/actions/setup-rust
         with:
@@ -1213,7 +1213,7 @@ jobs:
           cargo test --locked --release -p fractal_engine --test it --features deep-tests
           cargo build --locked --profile release-symbols -p fractal_server
           cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
-          ./tools/repo_lint/target/debug/repo_lint check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
+          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
 
   check-mutants:
     name: 🧬 check-mutants / 🐧 ubuntu
@@ -1397,8 +1397,8 @@ jobs:
           uv-version: ${{ env.UV_VERSION }}
       - name: ⚗️ Run VS Code extension and VSIX packaging tests
         run: |
-          npx tsc -b tools/vscode-repo-lint/tsconfig.json
-          node --test "tools/vscode-repo-lint/src/**/*_test.ts"
+          npx tsc -b tools/vscode-tarski/tsconfig.json
+          node --test "tools/vscode-tarski/src/**/*_test.ts"
           uv run --locked python -m tools.tasks.package_vsix --verify
 
   check-tests-vsix-windows:
@@ -1445,8 +1445,8 @@ jobs:
           uv-version: ${{ env.UV_VERSION }}
       - name: ⚗️ Run VS Code extension and VSIX packaging tests
         run: |
-          npx tsc -b tools/vscode-repo-lint/tsconfig.json
-          node --test "tools/vscode-repo-lint/src/**/*_test.ts"
+          npx tsc -b tools/vscode-tarski/tsconfig.json
+          node --test "tools/vscode-tarski/src/**/*_test.ts"
           uv run --locked python -m tools.tasks.package_vsix --verify
 
   check-tests-vsix-macos:
@@ -1493,8 +1493,8 @@ jobs:
           uv-version: ${{ env.UV_VERSION }}
       - name: ⚗️ Run VS Code extension and VSIX packaging tests
         run: |
-          npx tsc -b tools/vscode-repo-lint/tsconfig.json
-          node --test "tools/vscode-repo-lint/src/**/*_test.ts"
+          npx tsc -b tools/vscode-tarski/tsconfig.json
+          node --test "tools/vscode-tarski/src/**/*_test.ts"
           uv run --locked python -m tools.tasks.package_vsix --verify
 
   build-release:

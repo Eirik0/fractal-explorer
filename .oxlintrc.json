@@ -224,7 +224,7 @@
       }
     },
     {
-      "files": ["tools/vscode-repo-lint/**/*.ts"],
+      "files": ["tools/vscode-tarski/**/*.ts"],
       "env": {
         "browser": false,
         "node": true

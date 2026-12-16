@@ -17,9 +17,9 @@ install:
   uv sync --locked
   cargo-deny fetch db
   cargo fetch --locked
-  cargo fetch --locked --manifest-path tools/repo_lint/Cargo.toml
+  cargo fetch --locked --manifest-path tools/tarski/Cargo.toml
 
-# Remove Rust, UI, and TypeScript build artifacts (preserving tools/repo_lint/target/)
+# Remove Rust, UI, and TypeScript build artifacts (preserving tools/tarski/target/)
 clean:
   cargo clean
   uv run --no-project --python 3.15 python -m tools.tasks.clean build
@@ -50,12 +50,12 @@ build-ui: check-types-ts
 
 # Compile VS Code extension and package zero-dependency .vsix archive
 package-vsix:
-  npx tsc -b tools/vscode-repo-lint/tsconfig.json
+  npx tsc -b tools/vscode-tarski/tsconfig.json
   uv run --locked python -m tools.tasks.package_vsix
 
 # Compile, package, and install the zero-dependency VS Code .vsix extension locally
 install-vsix *args:
-  npx tsc -b tools/vscode-repo-lint/tsconfig.json
+  npx tsc -b tools/vscode-tarski/tsconfig.json
   uv run --locked python -m tools.tasks.package_vsix --install {{args}}
 
 # Run fast inner-loop S0, format, lint (oxlint, Python, workspace Clippy), type, and unit-test checks
@@ -68,29 +68,29 @@ check: check-ci check-spelling check-format check-s0 check-architecture check-ty
 [env("CLIPPY_CONF_DIR", ".")]
 [private]
 check-s0-fast:
-  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
-  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check
+  cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
+  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check
 
 # Compile, lint, doc-check, and self-test the Stratum S0 verifier workspace
 [env("CLIPPY_CONF_DIR", ".")]
 check-s0:
-  cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings
-  cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace
-  cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint
+  cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
+  cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
+  cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
 
 # Verify repository topology, file budgets, config sorting, wire contracts, and proof-ref parity
 check-architecture:
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=topology,proofs
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=topology,proofs
 
 # Reject threshold or baseline relaxations on changes touching Stratum S1
 check-thresholds:
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check-thresholds
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-thresholds
 
 # Report non-blocking Git co-change, stem-count, surface-ratio, waiver, and UI bundle telemetry
 metrics:
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- metrics
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- metrics
 
 # Verify generated .github/workflows/ci.yaml matches .github/ci.toml
 check-ci:
@@ -103,7 +103,7 @@ check-deep:
   cargo test --locked --release -p fractal_engine --test it --features deep-tests
   cargo build --locked --profile release-symbols -p fractal_server
   cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
 
 # Run Tier-3 diff-scoped Rust mutation audit against origin/main
 check-mutants:
@@ -112,7 +112,7 @@ check-mutants:
 # Audit S1 and S0 Rust dependency graphs and advisories offline
 check-deny:
   cargo-deny --locked --offline check
-  cargo-deny --manifest-path tools/repo_lint/Cargo.toml --locked --offline check
+  cargo-deny --manifest-path tools/tarski/Cargo.toml --locked --offline check
 
 # Build production UI, run bundle smoke test, and verify Rust embed-assets
 check-embed: build-ui
@@ -137,7 +137,7 @@ fix: fix-contracts fix-ci fix-lint fix-format
 
 # Regenerate TypeScript *_api.ts contracts from Rust DTOs and constants
 fix-contracts:
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- emit-contracts
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- emit-contracts
 
 # Regenerate .github/workflows/ci.yaml from .github/ci.toml
 fix-ci:
@@ -151,7 +151,7 @@ fix-lint: fix-lint-s0 fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-rus
 
 # Auto-fix mechanical Stratum S0 ordering and spacing rules
 fix-lint-s0:
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- fix
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- fix
 
 # Check repository spelling
 check-spelling:
@@ -173,15 +173,15 @@ check-format-python:
 fix-format-python:
   uv run --locked ruff format .
 
-# Check Rust formatting across S1 workspace and S0 repo_lint with nightly rustfmt
+# Check Rust formatting across S1 workspace and S0 tarski with nightly rustfmt
 check-format-rust:
   cargo +nightly-2026-12-03 fmt -- --check
-  cargo +nightly-2026-12-03 fmt --manifest-path tools/repo_lint/Cargo.toml -- --check
+  cargo +nightly-2026-12-03 fmt --manifest-path tools/tarski/Cargo.toml -- --check
 
-# Format Rust files across S1 workspace and S0 repo_lint with nightly rustfmt
+# Format Rust files across S1 workspace and S0 tarski with nightly rustfmt
 fix-format-rust:
   cargo +nightly-2026-12-03 fmt
-  cargo +nightly-2026-12-03 fmt --manifest-path tools/repo_lint/Cargo.toml
+  cargo +nightly-2026-12-03 fmt --manifest-path tools/tarski/Cargo.toml
 
 # Check TOML formatting with tombi
 check-format-toml:
@@ -197,15 +197,15 @@ check-types-python:
 
 # Typecheck TypeScript composite projects
 check-types-ts:
-  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-repo-lint/tsconfig.json tools/vscode-repo-lint/tsconfig.test.json
+  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json tools/vscode-tarski/tsconfig.test.json
 
 # Lint CSS stylesheets with S0 native CSS analyzer
 check-lint-css:
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=css
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=css
 
 # Lint HTML documents with S0 strict-HTML analyzer
 check-lint-html:
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=html
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=html
 
 # Lint TypeScript with oxlint (fast inner-loop helper)
 [private]
@@ -216,7 +216,7 @@ check-lint-ts-fast:
 check-lint-ts:
   npx oxlint .
   npx knip
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=ts
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=ts
 
 # Auto-fix TypeScript lint issues
 fix-lint-ts:
@@ -233,7 +233,7 @@ fix-lint-markdown:
 # Lint Python files with ruff and S0 Python AST analyzer
 check-lint-python:
   uv run --locked ruff check .
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=python
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=python
 
 # Auto-fix Python lint issues
 fix-lint-python:
@@ -254,13 +254,13 @@ check-lint-rust:
 
 # Lint Rust source files with S0 Rust outline and hygiene rules
 check-lint-rust-ast:
-  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=rust
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=rust
 
 # Auto-fix Rust clippy lints
 [env("CLIPPY_CONF_DIR", ".")]
 fix-lint-rust:
   cargo clippy --locked --fix --workspace --all-targets --features fractal_engine/deep-tests --allow-dirty --allow-staged
-  cargo clippy --locked --fix --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets --allow-dirty --allow-staged
+  cargo clippy --locked --fix --manifest-path tools/tarski/Cargo.toml --workspace --all-targets --allow-dirty --allow-staged
 
 # Lint TOML files with tombi
 check-lint-toml:
@@ -290,6 +290,6 @@ check-tests-ui:
 
 # Compile VS Code extension, run unit tests, and verify .vsix package integrity
 check-tests-vsix:
-  npx tsc -b tools/vscode-repo-lint/tsconfig.json
-  node --test "tools/vscode-repo-lint/src/**/*_test.ts"
+  npx tsc -b tools/vscode-tarski/tsconfig.json
+  node --test "tools/vscode-tarski/src/**/*_test.ts"
   uv run --locked python -m tools.tasks.package_vsix --verify

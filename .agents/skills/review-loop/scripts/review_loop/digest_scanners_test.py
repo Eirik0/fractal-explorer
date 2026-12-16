@@ -11,9 +11,9 @@ from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_
 def test_python_ast_signatures_constants_and_boundary_decoder_suppressions(tmp_path: Path) -> None:
   repo = init_git_repo(tmp_path)
   (repo / "AGENTS.md").write_text("# AGENTS.md\n", encoding="utf-8")
-  (repo / "repo_lint.toml").write_text(
+  (repo / "tarski.toml").write_text(
     '[general]\nagents_md_path = "AGENTS.md"\nagents_md_soft_max_bytes = 15000\n'
-    'agents_md_hard_max_bytes = 22000\nbaseline_path = "repo_lint_waivers.toml"\n'
+    'agents_md_hard_max_bytes = 22000\nbaseline_path = "tarski_waivers.toml"\n'
     "max_directory_stems = 12\nmax_doc_fence_columns = 100\n\n"
     '[framework_topology]\nallowed_suppression_paths = ["tools/ci/decoders.py"]\n',
     encoding="utf-8",

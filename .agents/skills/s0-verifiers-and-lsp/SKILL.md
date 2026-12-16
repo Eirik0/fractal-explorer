@@ -2,48 +2,48 @@
 name: s0-verifiers-and-lsp
 description: >-
   Use when adding, modifying, or testing Stratum S0 static analyzers,
-  CSS/HTML/TypeScript/Python/Rust AST rules, repo_lint_core RepoVfs/check_file/ByteSpan/TextEdit
-  invariants, repo_lint_lsp, or tools/vscode-repo-lint/.
+  CSS/HTML/TypeScript/Python/Rust AST rules, tarski_core RepoVfs/check_file/ByteSpan/TextEdit
+  invariants, tarski_lsp, or tools/vscode-tarski/.
 ---
 
-# Stratum `S0` Verifiers & Language Server (`repo_lint_core` / `repo_lint_lsp`)
+# Stratum `S0` Verifiers & Language Server (`tarski_core` / `tarski_lsp`)
 
-Repository-wide static verification lives natively in the isolated 3-crate `tools/repo_lint/` Rust
+Repository-wide static verification lives natively in the isolated 3-crate `tools/tarski/` Rust
 workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`):
 
-- **`repo_lint_core` (`tools/repo_lint/crates/repo_lint_core/`):** Pure, zero-Git,
-  zero-symbol-parser verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots
-  (`check_vfs`, `check_vfs_raw`, `check_vfs_domains` over `CheckDomain`, `check_file`,
-  `fix_vfs_domains`, `fix_file_in_vfs`, and `resolve_proof_links_in_file`), returning `Diagnostic`
-  records with optional UTF-8 `ByteSpan` highlights and non-overlapping `TextEdit` records.
-- **`repo_lint_lsp` (`tools/repo_lint/crates/repo_lint_lsp/`):** Zero-dependency JSON-RPC 2.0
+- **`tarski_core` (`tools/tarski/crates/tarski_core/`):** Pure, zero-Git, zero-symbol-parser
+  verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots (`check_vfs`,
+  `check_vfs_raw`, `check_vfs_domains` over `CheckDomain`, `check_file`, `fix_vfs_domains`,
+  `fix_file_in_vfs`, and `resolve_proof_links_in_file`), returning `Diagnostic` records with
+  optional UTF-8 `ByteSpan` highlights and non-overlapping `TextEdit` records.
+- **`tarski_lsp` (`tools/tarski/crates/tarski_lsp/`):** Zero-dependency JSON-RPC 2.0
   `Content-Length` `stdio` Language Server (`LspServer`, `transport`, `uri`, and `WorkspaceSession`)
   combining `RepoVfs::with_overlay(...)`, exact UTF-8 <-> UTF-16 range translation,
   `publishDiagnostics` (scoping open-document diagnostics strictly to `open_docs`, evaluating Rust,
   TypeScript, Python, CSS, HTML, TOML, JSON/JSONC, Markdown, and dictionaries synchronously on
   `didOpen`/`didChange`/`didSave` with zero `.venv` or subprocess dependency, patching tracked files
   `O(1)` in memory on `didSave` while refreshing peer open buffers, and advertising
-  `RepoLintConfig`-derived `experimental.watchGlobs`), `quickfix` + `source.fixAll.repo-lint`
+  `TarskiConfig`-derived `experimental.watchGlobs`), `quickfix` + `source.fixAll.tarski`
   CodeActions, and clickable `<id>#<slug>` `proof-ref:` `DocumentLink`s.
-- **`repo_lint` (`tools/repo_lint/crates/repo_lint/`):** Single `[[bin]]` host exposing `check`
+- **`tarski` (`tools/tarski/crates/tarski/`):** Single `[[bin]]` host exposing `check`
   (`--domain=<all|topology|proofs|rust|ts|python|css|html>[,...]`,
   `--format=human|agent-jsonl|github` with automatic `github` annotation output under
   `GITHUB_ACTIONS=true`), `fix` (`--domain=<list>`, `--dry-run`, atomic CRLF/LF-preserving writes
   wired into `just fix`), `lsp` (`--root <dir>`), `check-thresholds`, `check-symbols`,
   `emit-contracts`, `metrics`, and `digest`.
-- **`tools/vscode-repo-lint/` & `tools/tasks/package_vsix.py`:** Zero-dependency VS Code client
-  (`vscode.d.ts` + `editor_host.ts` `EditorHost` seam, `repoLint.enable` / `serverPath` / `trace`)
-  spawning an isolated shadow copy of the prebuilt `repo_lint` binary (preventing Windows `LNK1104`
+- **`tools/vscode-tarski/` & `tools/tasks/package_vsix.py`:** Zero-dependency VS Code client
+  (`vscode.d.ts` + `editor_host.ts` `EditorHost` seam, `tarski.enable` / `serverPath` / `trace`)
+  spawning an isolated shadow copy of the prebuilt `tarski` binary (preventing Windows `LNK1104`
   locks during `S0` rebuilds, hot-reloading on binary updates, and standing by quietly when unbuilt
   without invoking `cargo`), packaged and installed locally via `just package-vsix` /
   `just install-vsix` and verified across 3 OSes via `just check-tests-vsix`.
 
 ## Core `check_vfs_raw` + `check_file` + `ByteSpan` / `TextEdit` Invariants
 
-1. **Dual-entrypoint parity:** Every new analyzer in `repo_lint_core` must wire into **both**
+1. **Dual-entrypoint parity:** Every new analyzer in `tarski_core` must wire into **both**
    `check_vfs_raw` (whole-repository CLI/CI runs) and `check_file` (single-file overlay checks used
-   by `repo_lint_lsp`), producing identical diagnostics and spans for the target file without
-   leaking diagnostics from unrelated neighbor files.
+   by `tarski_lsp`), producing identical diagnostics and spans for the target file without leaking
+   diagnostics from unrelated neighbor files.
 2. **Exact `ByteSpan` & non-overlapping `TextEdit` discipline:** Populate `Diagnostic::span` with
    exact half-open UTF-8 `ByteSpan` ranges (`start <= end`, valid UTF-8 boundaries) so LSP squiggles
    highlight the offending token rather than defaulting to column `0`. Attach `Diagnostic::edits`
@@ -82,7 +82,7 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`):
      `no_side_effect_assert`, `pure_api_contract`), and single `ruff_python_parser` Python 3.15
      parse per `.py` file (`syntax`, `outline`, `guards`, `hygiene`), sharing `rules::comments`,
      `rules::ordering`, and `rules::stepdown` with symmetric production-only outline scopes.
-4. **Portability & directory-stem hygiene:** Keep `tools/repo_lint/**` and `repo_lint.toml` `100%`
+4. **Portability & directory-stem hygiene:** Keep `tools/tarski/**` and `tarski.toml` `100%`
    project-agnostic (`project-portability`), keep directories under `<= 12` logical stems (grouping
    analyzers into cohesive submodule folders rather than flat root files), keep every hand-authored
    file `<= 800` lines / `<= 46,080` bytes, and mount co-located `<stem>_test.rs` siblings testing

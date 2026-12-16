@@ -2,4 +2,3 @@ goodhart
 ousterhout
 parnas
 sterbenz
-tarski

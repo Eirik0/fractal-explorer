@@ -11,7 +11,7 @@ always_trigger_paths = [
   "mise.lock",
   "mise.toml",
   "project.toml",
-  "repo_lint.toml",
+  "tarski.toml",
   "tools/ci/**",
 ]
 
@@ -97,7 +97,7 @@ node = [
   "fractal-explorer-ui/package.json",
   "package-lock.json",
   "package.json",
-  "tools/vscode-repo-lint/package.json",
+  "tools/vscode-tarski/package.json",
 ]
 python = [
   "pyproject.toml",
@@ -114,8 +114,8 @@ ts-configs = [
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
   "fractal-explorer-ui/tsconfig.worker.json",
-  "tools/vscode-repo-lint/tsconfig.json",
-  "tools/vscode-repo-lint/tsconfig.test.json",
+  "tools/vscode-tarski/tsconfig.json",
+  "tools/vscode-tarski/tsconfig.test.json",
   "tsconfig.base.json",
 ]
 
@@ -197,7 +197,7 @@ paths = [
 step_name = "🧹 Check format (rustfmt)"
 run = [
   "cargo +nightly-2026-12-03 fmt -- --check",
-  "cargo +nightly-2026-12-03 fmt --manifest-path tools/repo_lint/Cargo.toml -- --check",
+  "cargo +nightly-2026-12-03 fmt --manifest-path tools/tarski/Cargo.toml -- --check",
 ]
 
 [[jobs]]
@@ -220,39 +220,39 @@ run = ["uv run --locked tombi format --check"]
 id = "check-s0"
 emoji = "🏛️"
 toolchains = ["rust-clippy", "cargo-nextest"]
-produces_tool = "repo-lint"
+produces_tool = "tarski"
 needs = ["check-format-rust", "check-format-toml"]
 os_matrix = true
 env = { CLIPPY_CONF_DIR = "." }
 targets = ["*"]
-step_name = "🏛️ Verify and build Stratum S0 (repo_lint)"
+step_name = "🏛️ Verify and build Stratum S0 (tarski)"
 run = [
-  "cargo clippy --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --all-targets -- -D warnings",
-  "cargo doc --locked --manifest-path tools/repo_lint/Cargo.toml --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
-  "cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/repo_lint/Cargo.toml --workspace",
-  "cargo build --locked --manifest-path tools/repo_lint/Cargo.toml --bin repo_lint",
+  "cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings",
+  "cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
+  "cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace",
+  "cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski",
 ]
 
 [[jobs]]
 id = "check-architecture"
 emoji = "🧭"
 toolchains = []
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 needs = ["check-s0"]
 targets = ["*"]
-step_name = "🧭 Verify topology, contracts, and proof-ref parity (repo_lint)"
-run = ["./tools/repo_lint/target/debug/repo_lint check --domain=topology,proofs"]
+step_name = "🧭 Verify topology, contracts, and proof-ref parity (tarski)"
+run = ["./tools/tarski/target/debug/tarski check --domain=topology,proofs"]
 
 [[jobs]]
 id = "check-thresholds"
 emoji = "📏"
 toolchains = []
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 needs = ["check-s0"]
 fetch_depth = 0
 targets = ["*"]
-step_name = "📏 Check S1 threshold ceilings (repo_lint)"
-run = ["./tools/repo_lint/target/debug/repo_lint check-thresholds"]
+step_name = "📏 Check S1 threshold ceilings (tarski)"
+run = ["./tools/tarski/target/debug/tarski check-thresholds"]
 
 # --- Language Linting & Dependency Audits ---
 
@@ -260,29 +260,29 @@ run = ["./tools/repo_lint/target/debug/repo_lint check-thresholds"]
 id = "check-lint-css"
 emoji = "🎨"
 toolchains = []
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 needs = ["check-format-oxfmt", "check-s0"]
 targets = ["*"]
 filter_globs = ["**/*.css"]
 step_name = "✨ Check lint (S0 CSS)"
-run = ["./tools/repo_lint/target/debug/repo_lint check --domain=css"]
+run = ["./tools/tarski/target/debug/tarski check --domain=css"]
 
 [[jobs]]
 id = "check-lint-html"
 emoji = "🌐"
 toolchains = []
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 needs = ["check-format-oxfmt", "check-s0"]
 targets = ["*"]
 filter_globs = ["**/*.html"]
 step_name = "✨ Check lint (S0 strict HTML)"
-run = ["./tools/repo_lint/target/debug/repo_lint check --domain=html"]
+run = ["./tools/tarski/target/debug/tarski check --domain=html"]
 
 [[jobs]]
 id = "check-lint-ts"
 emoji = "⚡"
 toolchains = ["node"]
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 needs = ["check-format-oxfmt", "check-s0"]
 targets = ["*"]
 filter_globs = [
@@ -308,7 +308,7 @@ step_name = "✨ Check lint (oxlint, knip, & S0 TS AST)"
 run = [
   "npx oxlint .",
   "npx knip",
-  "./tools/repo_lint/target/debug/repo_lint check --domain=ts",
+  "./tools/tarski/target/debug/tarski check --domain=ts",
 ]
 
 [[jobs]]
@@ -331,7 +331,7 @@ run = ["uv run --locked rumdl check . --deny-config-warnings"]
 id = "check-lint-python"
 emoji = "🤵"
 toolchains = ["python"]
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 needs = ["check-format-python", "check-s0"]
 targets = ["*"]
 filter_globs = ["**/*.py"]
@@ -343,7 +343,7 @@ paths = [
 step_name = "✨ Check lint (ruff & S0 Python AST)"
 run = [
   "uv run --locked ruff check .",
-  "./tools/repo_lint/target/debug/repo_lint check --domain=python",
+  "./tools/tarski/target/debug/tarski check --domain=python",
 ]
 
 [[jobs]]
@@ -374,7 +374,7 @@ run = [
 id = "check-lint-rust-ast"
 emoji = "📐"
 toolchains = []
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 needs = ["check-format-rust", "check-s0"]
 targets = ["*"]
 filter_globs = [
@@ -382,7 +382,7 @@ filter_globs = [
   "**/*.rs",
 ]
 step_name = "✨ Check lint (S0 Rust outline & hygiene)"
-run = ["./tools/repo_lint/target/debug/repo_lint check --domain=rust"]
+run = ["./tools/tarski/target/debug/tarski check --domain=rust"]
 
 [[jobs]]
 id = "check-lint-toml"
@@ -421,9 +421,9 @@ targets = [
   "fractal-engine",
   "fractal-server",
   "fractal-state",
-  "repo-lint",
-  "repo-lint-core",
-  "repo-lint-lsp",
+  "tarski",
+  "tarski-core",
+  "tarski-lsp",
 ]
 filter_globs = [
   "**/Cargo.lock",
@@ -437,7 +437,7 @@ paths = [
 step_name = "🛡️ Check Rust dependencies (cargo-deny)"
 run = [
   "cargo-deny --locked check",
-  "cargo-deny --manifest-path tools/repo_lint/Cargo.toml --locked check",
+  "cargo-deny --manifest-path tools/tarski/Cargo.toml --locked check",
 ]
 
 # --- Static Type Checking ---
@@ -469,7 +469,7 @@ paths = [
 ]
 step_name = "🗿 Check types (tsc)"
 run = [
-  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-repo-lint/tsconfig.json tools/vscode-repo-lint/tsconfig.test.json",
+  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json tools/vscode-tarski/tsconfig.test.json",
 ]
 
 # --- Cross-OS Unit Tests & Embedded Release Build ---
@@ -478,7 +478,7 @@ run = [
 id = "check-tests-python"
 emoji = "🐍"
 toolchains = ["python", "just"]
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 needs = ["check-s0", "check-types-python"]
 os_matrix = true
 targets = ["ci-tools", "dev-launcher", "governance", "repo-tasks"]
@@ -526,7 +526,7 @@ run = [
 id = "check-deep"
 emoji = "🔬"
 toolchains = ["rust-miri", "rust"]
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 needs = ["check-s0", "check-lint-rust"]
 os_matrix = true
 timeout_minutes = 30
@@ -547,7 +547,7 @@ run = [
   "cargo test --locked --release -p fractal_engine --test it --features deep-tests",
   "cargo build --locked --profile release-symbols -p fractal_server",
   "cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine",
-  "./tools/repo_lint/target/debug/repo_lint check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib",
+  "./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib",
 ]
 
 [[jobs]]
@@ -587,19 +587,19 @@ emoji = "🧩"
 toolchains = ["node", "python"]
 needs = ["check-types-ts", "check-types-python"]
 os_matrix = true
-targets = ["repo-tasks", "vscode-repo-lint"]
+targets = ["repo-tasks", "vscode-tarski"]
 paths = [
   ".gitattributes",
   "LICENSE",
-  "tools/repo_lint/Cargo.toml",
+  "tools/tarski/Cargo.toml",
   "tsconfig.base.json",
   "@node",
   "@python",
 ]
 step_name = "⚗️ Run VS Code extension and VSIX packaging tests"
 run = [
-  "npx tsc -b tools/vscode-repo-lint/tsconfig.json",
-  'node --test "tools/vscode-repo-lint/src/**/*_test.ts"',
+  "npx tsc -b tools/vscode-tarski/tsconfig.json",
+  'node --test "tools/vscode-tarski/src/**/*_test.ts"',
   "uv run --locked python -m tools.tasks.package_vsix --verify",
 ]
 

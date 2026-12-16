@@ -20,7 +20,7 @@ from review_loop.git_diff import (
   is_test_path,
   read_base_blob,
   read_target_blob,
-  run_repo_lint_digest,
+  run_tarski_digest,
 )
 
 
@@ -36,7 +36,7 @@ ROOT_BUILD_FILES = frozenset(
     "package.json",
     "project.toml",
     "pyproject.toml",
-    "repo_lint.toml",
+    "tarski.toml",
     "rust-toolchain.toml",
   }
 )
@@ -70,7 +70,7 @@ def extract_s0_digest_bundle(
   request_payload = _collect_constants_and_s0_request(
     bundle, file_entries, changed_norm, repo_root, proj_cfg
   )
-  s0_resp = _query_repo_lint_digest(request_payload, repo_root)
+  s0_resp = _query_tarski_digest(request_payload, repo_root)
 
   sig_deltas = [str(item) for item in cast("Sequence[object]", s0_resp.get("signature_deltas", ()))]
   added_sigs = [str(item) for item in cast("Sequence[object]", s0_resp.get("added_signatures", ()))]
@@ -193,7 +193,7 @@ def _collect_constants_and_s0_request(
   repo_root: Path,
   proj_cfg: ProjectReviewConfig,
 ) -> dict[str, object]:
-  file_pairs = _build_repo_lint_file_pairs(bundle, file_entries, repo_root)
+  file_pairs = _build_tarski_file_pairs(bundle, file_entries, repo_root)
   s0_constant_files: list[dict[str, str]] = []
 
   scan_paths = sorted(
@@ -219,7 +219,7 @@ def _collect_constants_and_s0_request(
   return request_payload
 
 
-def _build_repo_lint_file_pairs(
+def _build_tarski_file_pairs(
   bundle: DiffBundle,
   file_entries: Sequence[tuple[str, str, str]],
   repo_root: Path,
@@ -341,7 +341,7 @@ def _build_roadmap_inputs(
   return inputs
 
 
-def _query_repo_lint_digest(
+def _query_tarski_digest(
   request_payload: Mapping[str, object],
   repo_root: Path,
 ) -> Mapping[str, object]:
@@ -350,7 +350,7 @@ def _query_repo_lint_digest(
   )
   if not has_work:
     return {}
-  raw_out = run_repo_lint_digest(json.dumps(dict(request_payload)), repo_root=repo_root)
+  raw_out = run_tarski_digest(json.dumps(dict(request_payload)), repo_root=repo_root)
   decoded = load_json_value(raw_out)
   return cast("Mapping[str, object]", decoded) if isinstance(decoded, Mapping) else {}
 

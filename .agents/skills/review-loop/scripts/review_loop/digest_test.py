@@ -38,8 +38,8 @@ def _seed_digest_repo(repo: Path) -> None:
   )
   (plans_dir / "milestones.md").write_text(
     "# Milestones\n\n### Milestone SG-1 — Done\n- [x] Toolchains\n\n"
-    "### Milestone SG-2 — Repo Lint\n- [x] SG-2a 100-col\n"
-    "  - Expanded TOML inline tables\n- [ ] SG-2b docs and repo-lint\n",
+    "### Milestone SG-2 — Tarski\n- [x] SG-2a 100-col\n"
+    "  - Expanded TOML inline tables\n- [ ] SG-2b docs and tarski\n",
     encoding="utf-8",
   )
   wf_dir = repo / ".github" / "workflows"
@@ -112,7 +112,7 @@ def test_digest_covers_omitted_files_seams_review_map_and_roadmap(tmp_path: Path
   )
   assert digest.governance_delta.get("rust_expect") == 6
   assert "### Milestone SG-2" in digest.roadmap_horizon
-  assert "SG-2b docs and repo-lint" in digest.roadmap_horizon
+  assert "SG-2b docs and tarski" in digest.roadmap_horizon
   assert "Expanded TOML inline tables" not in digest.roadmap_horizon
   assert "Milestone SG-1" not in digest.roadmap_horizon
   assert "## Phase 2" in digest.roadmap_horizon

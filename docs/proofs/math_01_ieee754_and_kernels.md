@@ -156,7 +156,7 @@ AVX2+FMA, `eval_2` on NEON) paths.
    `wasm32-unknown-unknown` builds), `f64::mul_add(a, b, c)` lowers to an external call to software
    `fma(a, b, c)` (`~30–80` cycles of multi-word emulation per iteration, destroying register
    allocation). Banning unguarded `mul_add` via `.clippy.toml` and checking compiled PE `.idata` /
-   ELF / Mach-O / Wasm symbol tables via `repo_lint check-symbols` proves `0` software `fma`/`fmaf`
+   ELF / Mach-O / Wasm symbol tables via `tarski check-symbols` proves `0` software `fma`/`fmaf`
    imports exist in shipping binaries.
 2. In the quadratic recurrence, `next_x = (x_sq - y_sq) + cx` uses plain subtraction and addition
    from already-computed `(x_sq, y_sq)` across every ISA (preventing asymmetric $x^2 - y^2$ FMA

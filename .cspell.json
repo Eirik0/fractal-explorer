@@ -72,7 +72,7 @@
       "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript", "project-rust-os"]
     },
     {
-      "filename": "tools/repo_lint/**",
+      "filename": "tools/tarski/**",
       "dictionaries": ["css", "html", "python", "python-common", "typescript"]
     }
   ],

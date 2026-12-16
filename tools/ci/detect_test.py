@@ -86,7 +86,7 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
   vsix_plan = detect.evaluate_changes(
     live_cfg,
     "pull_request",
-    ("tools/vscode-repo-lint/src/extension.ts",),
+    ("tools/vscode-tarski/src/extension.ts",),
   )
   vsix_jobs = {item.job.id for item in vsix_plan.decisions if item.run}
   assert {
@@ -277,14 +277,14 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     (config.REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
   )
   workspace_table = cast("dict[str, object]", cargo_raw["workspace"])
-  assert workspace_table.get("exclude") == ["tools/repo_lint"]
+  assert workspace_table.get("exclude") == ["tools/tarski"]
   members = cast("list[str]", workspace_table["members"])
   assert members
 
   s0_jobs = {
     item.job.id
     for item in detect.evaluate_changes(
-      live_cfg, "pull_request", ("tools/repo_lint/Cargo.toml",)
+      live_cfg, "pull_request", ("tools/tarski/Cargo.toml",)
     ).decisions
     if item.run
   }

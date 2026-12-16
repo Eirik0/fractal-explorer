@@ -5,7 +5,7 @@
     "type": true
   },
   "workspaces": {
-    "tools/vscode-repo-lint": {
+    "tools/vscode-tarski": {
       "entry": ["src/extension.ts", "src/**/*_test.ts"],
       "project": ["src/**/*.ts"]
     }

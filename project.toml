@@ -22,7 +22,7 @@ peer_family_dirs = ["crates/fractal_engine/src/fractals"]
 production_tsconfigs = [
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.worker.json",
-  "tools/vscode-repo-lint/tsconfig.json",
+  "tools/vscode-tarski/tsconfig.json",
 ]
 shell_entrypoints = [
   "fractal-explorer-ui/src/main.ts",
@@ -35,7 +35,7 @@ shell_entrypoints = [
 ]
 zero_dep_npm_packages = [
   "fractal-explorer-ui/package.json",
-  "tools/vscode-repo-lint/package.json",
+  "tools/vscode-tarski/package.json",
 ]
 
 [topology.s1_crate_allowed_deps]
@@ -92,33 +92,33 @@ paths = ["tools/ci/**"]
 stratum = "s0"
 
 [[targets]]
-cargo_manifest = "tools/repo_lint/crates/repo_lint_core/Cargo.toml"
-cargo_package = "repo_lint_core"
+cargo_manifest = "tools/tarski/crates/tarski_core/Cargo.toml"
+cargo_package = "tarski_core"
 deps = []
-id = "repo-lint-core"
+id = "tarski-core"
 paths = [
-  "repo_lint.toml",
-  "tools/repo_lint/Cargo.lock",
-  "tools/repo_lint/Cargo.toml",
-  "tools/repo_lint/crates/repo_lint_core/**",
-  "tools/repo_lint/deny.toml",
+  "tarski.toml",
+  "tools/tarski/Cargo.lock",
+  "tools/tarski/Cargo.toml",
+  "tools/tarski/crates/tarski_core/**",
+  "tools/tarski/deny.toml",
 ]
 stratum = "s0"
 
 [[targets]]
-cargo_manifest = "tools/repo_lint/crates/repo_lint_lsp/Cargo.toml"
-cargo_package = "repo_lint_lsp"
-deps = ["repo-lint-core"]
-id = "repo-lint-lsp"
-paths = ["tools/repo_lint/crates/repo_lint_lsp/**"]
+cargo_manifest = "tools/tarski/crates/tarski_lsp/Cargo.toml"
+cargo_package = "tarski_lsp"
+deps = ["tarski-core"]
+id = "tarski-lsp"
+paths = ["tools/tarski/crates/tarski_lsp/**"]
 stratum = "s0"
 
 [[targets]]
-cargo_manifest = "tools/repo_lint/crates/repo_lint/Cargo.toml"
-cargo_package = "repo_lint"
-deps = ["repo-lint-core", "repo-lint-lsp"]
-id = "repo-lint"
-paths = ["tools/repo_lint/crates/repo_lint/**"]
+cargo_manifest = "tools/tarski/crates/tarski/Cargo.toml"
+cargo_package = "tarski"
+deps = ["tarski-core", "tarski-lsp"]
+id = "tarski"
+paths = ["tools/tarski/crates/tarski/**"]
 stratum = "s0"
 
 [[targets]]
@@ -135,8 +135,8 @@ stratum = "s0"
 
 [[targets]]
 deps = []
-id = "vscode-repo-lint"
-paths = ["tools/vscode-repo-lint/**"]
+id = "vscode-tarski"
+paths = ["tools/vscode-tarski/**"]
 stratum = "s0"
 
 [[targets]]
@@ -187,7 +187,7 @@ standalone_tests = true
 stratum = "s2"
 
 [[targets]]
-deps = ["ci-tools", "repo-lint"]
+deps = ["ci-tools", "tarski"]
 id = "governance"
 paths = [
   ".agents/**",
@@ -217,12 +217,12 @@ trigger_paths = [
 trigger_targets = ["fractal-server"]
 
 [[release.subprojects]]
-id = "repo-lint"
-manifest_path = "tools/repo_lint/Cargo.toml"
-tag_prefix = "repo-lint/v"
+id = "tarski"
+manifest_path = "tools/tarski/Cargo.toml"
+tag_prefix = "tarski/v"
 trigger_paths = [
-  "tools/repo_lint/**",
-  "tools/vscode-repo-lint/**",
+  "tools/tarski/**",
+  "tools/vscode-tarski/**",
 ]
 
 [review]
@@ -237,7 +237,7 @@ reading_sub_paths = ["fractal-explorer-ui/src/worker/"]
 structural_triggers = [
   "crates/fractal_state/**",
   "project.toml",
-  "repo_lint.toml",
+  "tarski.toml",
 ]
 
 [[review.roadmaps]]

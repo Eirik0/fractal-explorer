@@ -65,6 +65,7 @@ strongconnect
 swatinem
 taiki
 tarjan
+tarski
 tasklists
 testpaths
 tombi
