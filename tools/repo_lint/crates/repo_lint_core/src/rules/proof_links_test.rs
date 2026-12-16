@@ -3,7 +3,7 @@ use crate::config::RepoLintConfig;
 use crate::test_support::parse_txtar;
 use crate::vfs::RepoVfs;
 
-const LINKS_ARCHIVE: &str = r"
+const LINKS_ARCHIVE: &str = r##"
 -- docs/proofs/math_01_bounds.md --
 # Math Proofs
 
@@ -41,12 +41,15 @@ export class Viewport {
   }
 }
 -- tools/helper.py --
+RAW_DIR = r"C:\tools\\"
+NESTED_TEXT = f"{str("# proof-ref: math_01#first-theorem")}"
+
 def compute() -> int:
   # proof-ref: math_01#exponential-zoom-invariance
   return 1
 -- docs/architecture.md --
  invariants cite `proof-ref: math_01#exponential-zoom-invariance` and ignore `proof-ref:` meta tokens.
-";
+"##;
 
 #[test]
 fn resolves_exact_byte_spans_and_heading_lines_across_rust_ts_python_and_markdown() {

@@ -2,7 +2,7 @@
 name: ci-and-build-tooling
 description: >-
   Use when modifying project.toml, repo_lint.toml, .github/ci.toml, GitHub Actions
-  workflows/composite actions, tools/ci/, tools/tasks/, tools/py_repo_lint/, tools/repo_lint/,
+  workflows/composite actions, tools/ci/, tools/tasks/, tools/repo_lint/, tools/vscode-repo-lint/,
   tools/launcher/, justfile, mise.toml, rust-toolchain.toml, pyproject.toml, or root build/lint
   tool configurations.
 ---
@@ -38,16 +38,17 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   - `tools/ci/generator.py` unrolls `os_matrix = true` jobs into independent static per-OS YAML legs
     (`<id>`, `<id>-windows`, `<id>-macos`—zero `strategy.matrix` blocks) so every OS leg has a
     static GitHub check name and per-OS `needs` swimlane (`check-s0` gating `check-architecture`,
-    `check-thresholds`, `check-lint-css`, `check-lint-html`, `check-lint-ts`, `check-lint-rust`,
-    `check-lint-rust-ast`, `check-tests-python`, `check-deep`, and `build-release`).
+    `check-thresholds`, `check-lint-css`, `check-lint-html`, `check-lint-ts`, `check-lint-python`,
+    `check-lint-rust`, `check-lint-rust-ast`, `check-tests-python`, `check-deep`, and
+    `build-release`).
   - `check-s0` (`produces_tool = "repo-lint"`) uploads the compiled per-OS `repo_lint` binary, and
     downstream `tool_deps = ["repo-lint"]` jobs (`check-architecture`, `check-thresholds`,
     `check-lint-css`, `check-lint-html`, and `check-lint-rust-ast` with `0` toolchains;
-    `check-lint-ts` alongside `node`; `check-tests-python` with `0` Rust toolchain; `check-deep` for
-    cross-OS symbol verification) download it via `$/.github/actions/setup-repo-lint` with static
-    `REPO_LINT_BIN` job `env:` wiring (`git_diff.py` fails fast when `REPO_LINT_BIN` is set and
-    missing, reuses warm `tools/repo_lint/target/debug/` locally, and auto-builds once when unset
-    and missing/stale).
+    `check-lint-ts` alongside `node`; `check-lint-python` and `check-tests-python` alongside
+    `python` with `0` Rust toolchain; `check-deep` for cross-OS symbol verification) download it via
+    `$/.github/actions/setup-repo-lint` with static `REPO_LINT_BIN` job `env:` wiring (`git_diff.py`
+    fails fast when `REPO_LINT_BIN` is set and missing, reuses warm `tools/repo_lint/target/debug/`
+    locally, and auto-builds once when unset and missing/stale).
 - **Single required branch-protection gate:** `tools/ci/gate.py` (`ci-gate`) aggregates all unrolled
   per-OS legs into one required status check and renders the `$GITHUB_STEP_SUMMARY` scorecard.
 
@@ -70,7 +71,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `repo_lint` clippy, rustdoc, nextest, and `cargo build --bin repo_lint` under
   `CLIPPY_CONF_DIR="."`, `check-architecture` running `repo_lint check --domain=topology,proofs`,
   `check-thresholds` with `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
-  `check-lint-{css,html,ts,rust-ast}` running `repo_lint check --domain=<domain>` and
+  `check-lint-{css,html,ts,python,rust-ast}` running `repo_lint check --domain=<domain>` and
   `check-lint-rust` scoping Clippy strictly to `--workspace` `S1` crates), `check-types-*`,
   `check-tests-{python,rust,ui,vsix}`, `package-vsix` / `install-vsix` (assembling and locally
   installing deterministic `.vsix` archives via standard-library `tools/tasks/package_vsix.py`),
@@ -132,7 +133,7 @@ Python 3.15+ rules: single-run `"All"` `basedpyright` (`reportAny = "error"`, `#
 confined to the 4 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
 `S607` ignores, `S603` confined to the 10 subprocess boundary modules with bounded timeouts and
 `--end-of-options` on dynamic Git revisions, zero `# noqa` or structured-grammar regexes),
-`python -m tools.py_repo_lint` AST Stepdown/suppression checks (sharing `repo_lint.toml` and
+`repo_lint check --domain=python` AST Stepdown/suppression/topology checks (`repo_lint.toml` and
 `project.toml`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic `pytest` `*_test.py` siblings
 (`conftest.py` stripping `GIT_*` env vars).
 

@@ -1,7 +1,7 @@
 {
   "name": "repo-lint",
   "displayName": "Repo Lint",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Zero-dependency Stratum S0 static verification, deterministic Quick Fixes, and clickable proof-ref links powered by a prebuilt repo_lint lsp binary.",
   "categories": [
     "Linters",

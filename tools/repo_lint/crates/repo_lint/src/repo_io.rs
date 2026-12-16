@@ -12,8 +12,8 @@ use std::{fs, thread};
 use repo_lint_core::config::{
   DEFAULT_CONFIG_NAME,
   RepoLintConfig,
+  parse_baseline,
   parse_config,
-  parse_non_py_baseline,
   parse_project_manifest_rel,
 };
 use repo_lint_core::diagnostics::{LintError, normalize_rel_path};
@@ -52,7 +52,7 @@ pub(crate) fn load_config(repo_root: &Path) -> Result<RepoLintConfig, LintError>
   }
 }
 
-pub(crate) fn load_non_py_baseline(
+pub(crate) fn load_baseline(
   repo_root: &Path,
   baseline_rel: &str,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
@@ -61,7 +61,7 @@ pub(crate) fn load_non_py_baseline(
     return Ok(BTreeMap::new());
   }
   let raw = read_utf8(&path)?;
-  parse_non_py_baseline(&raw, baseline_rel)
+  parse_baseline(&raw, baseline_rel)
 }
 
 pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<String>, LintError> {

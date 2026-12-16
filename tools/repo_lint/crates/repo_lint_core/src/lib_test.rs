@@ -141,9 +141,14 @@ fn check_file_and_check_vfs_emit_html_diagnostics_with_spans() {
 }
 
 #[test]
-fn check_file_and_check_vfs_emit_ts_ast_rule_diagnostics_with_spans() {
+fn check_file_and_check_vfs_emit_ts_and_python_ast_diagnostics_with_spans() {
   let ts_src = "export class Demo {\n  private secret = 1;\n  constructor() {}\n}\n";
-  let vfs = RepoVfs::from_utf8_memory([("repo_lint.toml", MINIMAL_POLICY), ("ui/demo.ts", ts_src)]);
+  let py_src = "def _helper() -> int:\n  return 1\n\ndef entry() -> int:\n  return _helper()\n";
+  let vfs = RepoVfs::from_utf8_memory([
+    ("repo_lint.toml", MINIMAL_POLICY),
+    ("ui/demo.ts", ts_src),
+    ("tools/demo.py", py_src),
+  ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
 
   let file_diags = check_file(&vfs, &cfg, "ui/demo.ts").unwrap();
@@ -156,8 +161,17 @@ fn check_file_and_check_vfs_emit_ts_ast_rule_diagnostics_with_spans() {
     "{file_diags:?}"
   );
 
+  let py_file_diags = check_file(&vfs, &cfg, "tools/demo.py").unwrap();
+  assert!(
+    py_file_diags.iter().any(|d| d.rule == "py-public-first" && d.span.is_some()),
+    "{py_file_diags:?}"
+  );
+  assert!(py_file_diags.iter().any(|d| d.rule == "colocated-test"), "{py_file_diags:?}");
+
   let vfs_diags = check_vfs(&vfs).unwrap();
   assert!(vfs_diags.iter().any(|d| d.file == "ui/demo.ts" && d.rule == "ts-class-encapsulation"));
+  assert!(vfs_diags.iter().any(|d| d.file == "tools/demo.py" && d.rule == "py-public-first"));
+  assert!(vfs_diags.iter().any(|d| d.file == "tools/demo.py" && d.rule == "colocated-test"));
 }
 
 #[test]
@@ -177,6 +191,10 @@ fn check_vfs_domains_isolates_selected_domains_without_cross_leaks() {
       "ui/demo.ts",
       "// proof-ref: math_01#missing-ts\nexport class Demo {\n  private secret = 1;\n  constructor() {}\n}\n",
     ),
+    (
+      "tools/demo.py",
+      "# proof-ref: math_01#missing-py\ndef _helper() -> None:\n  pass\n\ndef entry() -> None:\n  _helper()\n",
+    ),
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
 
@@ -190,6 +208,7 @@ fn check_vfs_domains_isolates_selected_domains_without_cross_leaks() {
   assert!(proofs_only.iter().all(|d| d.rule == "proof-ref-anchor"), "{proofs_only:?}");
   assert!(proofs_only.iter().any(|d| d.file == "src/BadName.rs"), "{proofs_only:?}");
   assert!(proofs_only.iter().any(|d| d.file == "ui/demo.ts"), "{proofs_only:?}");
+  assert!(proofs_only.iter().any(|d| d.file == "tools/demo.py"), "{proofs_only:?}");
   assert!(proofs_only.iter().any(|d| d.file == "docs/guide.md"), "{proofs_only:?}");
 
   let rust_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Rust])).unwrap();
@@ -209,6 +228,11 @@ fn check_vfs_domains_isolates_selected_domains_without_cross_leaks() {
   assert!(ts_only.iter().any(|d| d.rule == "ts-class-encapsulation"), "{ts_only:?}");
   assert!(ts_only.iter().all(|d| d.file == "ui/demo.ts"), "{ts_only:?}");
   assert!(!ts_only.iter().any(|d| d.rule == "proof-ref-anchor"), "{ts_only:?}");
+
+  let py_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Python])).unwrap();
+  assert!(py_only.iter().any(|d| d.rule == "py-public-first"), "{py_only:?}");
+  assert!(py_only.iter().all(|d| d.file == "tools/demo.py"), "{py_only:?}");
+  assert!(!py_only.iter().any(|d| d.rule == "proof-ref-anchor"), "{py_only:?}");
 
   let mut partitioned = Vec::new();
   for domain in CheckDomain::ALL {

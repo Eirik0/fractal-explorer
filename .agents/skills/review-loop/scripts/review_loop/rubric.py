@@ -205,7 +205,6 @@ DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
       ".github/**",
       "docs/style/05_python_and_tooling.md",
       "tools/ci/**",
-      "tools/py_repo_lint/**",
       "tools/repo_lint/**",
       "tools/tasks/**",
       "tools/vscode-repo-lint/**",
@@ -237,7 +236,6 @@ DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
   "linters-agentic-meta": _PathRule(
     patterns=(
       "docs/style/**",
-      "tools/py_repo_lint/**",
       "tools/repo_lint/**",
       "tools/vscode-repo-lint/**",
       ".agents/**",

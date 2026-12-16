@@ -11,7 +11,6 @@ use super::{
   apply_content_change,
   byte_offset_to_utf16_position,
   diagnostic_to_lsp,
-  line_diagnostic_to_lsp,
   minimal_diff_text_edit,
   ranges_intersect,
   text_edit_to_lsp,
@@ -73,12 +72,6 @@ fn text_edit_and_diagnostic_decouple_highlight_span_from_fix_edits() {
   assert_eq!(no_span_lsp.source, LSP_DIAGNOSTIC_SOURCE);
   assert_eq!(no_span_lsp.range.start, LspPosition { line: 1, character: 0 });
   assert_eq!(no_span_lsp.range.end, LspPosition { line: 1, character: 0 });
-
-  let py_src = "x = 1\n  def bad():\n    pass\n";
-  let py_diag = Diagnostic::error("tools/a.py", 2, "py-public-first", "reorder");
-  let py_lsp = line_diagnostic_to_lsp(py_src, &py_diag);
-  assert_eq!(py_lsp.range.start, LspPosition { line: 1, character: 2 });
-  assert_eq!(py_lsp.range.end, LspPosition { line: 1, character: 12 });
 
   let spanned = Diagnostic::error("src/sample.rs", 2, "sample-rule", "fix name")
     .with_span(ByteSpan::new(beta_start, beta_start + 4))

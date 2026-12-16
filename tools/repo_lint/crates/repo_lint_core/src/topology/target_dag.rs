@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use super::python_strata::{build_python_module_index, resolve_python_file_imports};
 use crate::config::{
   RepoLintConfig,
   Stratum,
@@ -390,236 +391,31 @@ fn verify_single_python_file_imports(
   let declared_deps: BTreeSet<&str> = owner_target.deps.iter().map(String::as_str).collect();
   let src = vfs.read_utf8(rel)?;
   let mut reported: BTreeSet<String> = BTreeSet::new();
-  for (stmt_line, stmt) in extract_python_logical_statements(src) {
-    for imported_rel in resolve_python_statement_imports(rel, &stmt, module_to_file) {
-      let Some(to_target) = targets.iter().find(|target| target_matches_path(target, imported_rel))
-      else {
-        continue;
-      };
-      if to_target.id != owner_target.id
-        && !declared_deps.contains(to_target.id.as_str())
-        && reported.insert(to_target.id.clone())
-      {
-        diags.push(Diagnostic::error(
+  for resolved in resolve_python_file_imports(rel, src, module_to_file) {
+    let Some(to_target) =
+      targets.iter().find(|target| target_matches_path(target, resolved.target_rel))
+    else {
+      continue;
+    };
+    if to_target.id != owner_target.id
+      && !declared_deps.contains(to_target.id.as_str())
+      && reported.insert(to_target.id.clone())
+    {
+      diags.push(
+        Diagnostic::error(
           rel,
-          stmt_line,
+          resolved.line,
           "target-dag-python-sync",
           format!(
-            "Target '{}' module '{rel}' imports '{imported_rel}' (target '{}') without declaring '{}' in `[[targets]].deps`.",
-            owner_target.id, to_target.id, to_target.id
+            "Target '{}' module '{rel}' imports '{}' (target '{}') without declaring '{}' in `[[targets]].deps`.",
+            owner_target.id, resolved.target_rel, to_target.id, to_target.id
           ),
-        ));
-      }
+        )
+        .with_span(resolved.span),
+      );
     }
   }
   Ok(())
-}
-
-fn build_python_module_index<'a>(py_files: &[&'a str]) -> BTreeMap<String, &'a str> {
-  let mut index = BTreeMap::new();
-  for &rel in py_files {
-    let without_py = rel.strip_suffix(".py").unwrap_or(rel);
-    if without_py != "__init__" {
-      let mod_rel = without_py.strip_suffix("/__init__").unwrap_or(without_py);
-      index.insert(mod_rel.replace('/', "."), rel);
-    }
-    if let Some((_, after_scripts)) = without_py.rsplit_once("/scripts/")
-      && after_scripts != "__init__"
-    {
-      let script_mod =
-        after_scripts.strip_suffix("/__init__").unwrap_or(after_scripts).replace('/', ".");
-      index.entry(script_mod).or_insert(rel);
-    }
-  }
-  index
-}
-
-fn extract_python_logical_statements(src: &str) -> Vec<(usize, String)> {
-  let bytes = src.as_bytes();
-  let mut out = Vec::new();
-  let mut idx = 0usize;
-  let mut line = 1usize;
-  let mut paren_depth = 0usize;
-  let mut stmt_start_line = 1usize;
-  let mut current = String::new();
-
-  while idx < bytes.len() {
-    if bytes[idx..].starts_with(b"\"\"\"") || bytes[idx..].starts_with(b"'''") {
-      if current.trim().is_empty() {
-        stmt_start_line = line;
-      }
-      current.push_str("\"\"");
-      let (next_idx, next_line) = skip_triple_quoted_py_string(bytes, idx, line);
-      idx = next_idx;
-      line = next_line;
-    } else if matches!(bytes[idx], b'"' | b'\'') {
-      if current.trim().is_empty() {
-        stmt_start_line = line;
-      }
-      current.push_str("\"\"");
-      let (next_idx, next_line) = skip_single_quoted_py_string(bytes, idx, line);
-      idx = next_idx;
-      line = next_line;
-    } else if bytes[idx] == b'#' {
-      while idx < bytes.len() && bytes[idx] != b'\n' {
-        idx += 1;
-      }
-    } else if bytes[idx] == b'\\' && bytes.get(idx + 1) == Some(&b'\n') {
-      line += 1;
-      idx += 2;
-      current.push(' ');
-    } else if bytes[idx] == b'\\'
-      && bytes.get(idx + 1) == Some(&b'\r')
-      && bytes.get(idx + 2) == Some(&b'\n')
-    {
-      line += 1;
-      idx += 3;
-      current.push(' ');
-    } else if matches!(bytes[idx], b'(' | b'[' | b'{') {
-      if current.trim().is_empty() {
-        stmt_start_line = line;
-      }
-      paren_depth += 1;
-      current.push(' ');
-      idx += 1;
-    } else if matches!(bytes[idx], b')' | b']' | b'}') {
-      paren_depth = paren_depth.saturating_sub(1);
-      current.push(' ');
-      idx += 1;
-    } else if matches!(bytes[idx], b'\n' | b';') && paren_depth == 0 {
-      let trimmed = current.trim();
-      if !trimmed.is_empty() {
-        out.push((stmt_start_line, trimmed.to_owned()));
-      }
-      current.clear();
-      if bytes[idx] == b'\n' {
-        line += 1;
-      }
-      idx += 1;
-      stmt_start_line = line;
-    } else if bytes[idx] == b'\n' {
-      line += 1;
-      current.push(' ');
-      idx += 1;
-    } else {
-      let ch = src[idx..].chars().next().unwrap_or('\0');
-      if current.trim().is_empty() && !ch.is_whitespace() {
-        stmt_start_line = line;
-      }
-      current.push(ch);
-      idx += ch.len_utf8().max(1);
-    }
-  }
-  let trailing = current.trim();
-  if !trailing.is_empty() {
-    out.push((stmt_start_line, trailing.to_owned()));
-  }
-  out
-}
-
-fn skip_triple_quoted_py_string(bytes: &[u8], start: usize, mut line: usize) -> (usize, usize) {
-  let delim = &bytes[start..start + 3];
-  let mut idx = start + 3;
-  while idx < bytes.len() {
-    if bytes[idx] == b'\\' {
-      if bytes.get(idx + 1) == Some(&b'\n') {
-        line += 1;
-      }
-      idx = (idx + 2).min(bytes.len());
-    } else if bytes[idx..].starts_with(delim) {
-      return (idx + 3, line);
-    } else {
-      if bytes[idx] == b'\n' {
-        line += 1;
-      }
-      idx += 1;
-    }
-  }
-  (bytes.len(), line)
-}
-
-fn skip_single_quoted_py_string(bytes: &[u8], start: usize, mut line: usize) -> (usize, usize) {
-  let quote = bytes[start];
-  let mut idx = start + 1;
-  while idx < bytes.len() {
-    if bytes[idx] == b'\\' {
-      if bytes.get(idx + 1) == Some(&b'\n') {
-        line += 1;
-      }
-      idx = (idx + 2).min(bytes.len());
-    } else if bytes[idx] == quote || bytes[idx] == b'\n' {
-      if bytes[idx] == b'\n' {
-        line += 1;
-      }
-      return (idx + 1, line);
-    } else {
-      idx += 1;
-    }
-  }
-  (bytes.len(), line)
-}
-
-fn resolve_python_statement_imports<'a>(
-  rel: &str,
-  stmt: &str,
-  module_to_file: &BTreeMap<String, &'a str>,
-) -> Vec<&'a str> {
-  let mut resolved = Vec::new();
-  if let Some(rest) = stmt.strip_prefix("import ") {
-    for part in rest.split(',') {
-      if let Some(mod_name) = part.split_whitespace().next()
-        && let Some(&target_rel) = module_to_file.get(mod_name)
-      {
-        resolved.push(target_rel);
-      }
-    }
-  } else if let Some(rest) = stmt.strip_prefix("from ")
-    && let Some((raw_mod, raw_names)) = rest.split_once(" import ")
-    && let Some(base_mod) = resolve_python_from_base(rel, raw_mod.trim())
-  {
-    for part in raw_names.split(',') {
-      let Some(ident) = part.split_whitespace().next() else {
-        continue;
-      };
-      if ident == "*" {
-        if let Some(&target_rel) = module_to_file.get(&base_mod) {
-          resolved.push(target_rel);
-        }
-        continue;
-      }
-      let qualified =
-        if base_mod.is_empty() { ident.to_owned() } else { format!("{base_mod}.{ident}") };
-      if let Some(&target_rel) = module_to_file.get(&qualified) {
-        resolved.push(target_rel);
-      } else if !base_mod.is_empty()
-        && let Some(&target_rel) = module_to_file.get(&base_mod)
-      {
-        resolved.push(target_rel);
-      }
-    }
-  }
-  resolved
-}
-
-fn resolve_python_from_base(rel: &str, raw_mod: &str) -> Option<String> {
-  if !raw_mod.starts_with('.') {
-    return Some(raw_mod.to_owned());
-  }
-  let dots = raw_mod.chars().take_while(|&ch| ch == '.').count();
-  let suffix = raw_mod[dots..].trim();
-  let parent_dir =
-    Path::new(rel).parent().map_or_else(String::new, |p| normalize_rel_path(&p.to_string_lossy()));
-  let mut stack: Vec<&str> = parent_dir.split('/').filter(|seg| !seg.is_empty()).collect();
-  for _ in 1..dots {
-    stack.pop()?;
-  }
-  let prefix = stack.join(".");
-  match (prefix.is_empty(), suffix.is_empty()) {
-    (true, true) => Some(String::new()),
-    (true, false) => Some(suffix.to_owned()),
-    (false, true) => Some(prefix),
-    (false, false) => Some(format!("{prefix}.{suffix}")),
-  }
 }
 
 fn check_project_portability(vfs: &RepoVfs, cfg: &RepoLintConfig, diags: &mut Vec<Diagnostic>) {

@@ -20,7 +20,6 @@ pub use self::session::{
   apply_content_change,
   byte_offset_to_utf16_position,
   diagnostic_to_lsp,
-  line_diagnostic_to_lsp,
   minimal_diff_text_edit,
   ranges_intersect,
   text_edit_to_lsp,

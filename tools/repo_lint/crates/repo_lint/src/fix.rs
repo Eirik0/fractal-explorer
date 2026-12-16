@@ -13,7 +13,7 @@ use repo_lint_core::CheckDomain;
 use repo_lint_core::diagnostics::LintError;
 use repo_lint_core::vfs::{RepoVfs, scan_empty_dirs_on_disk};
 
-use crate::repo_io::{discover_repo_files, load_config, load_non_py_baseline};
+use crate::repo_io::{discover_repo_files, load_baseline, load_config};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 const RENAME_MAX_ATTEMPTS: usize = 5;
@@ -25,7 +25,7 @@ pub(crate) fn run_fix_domains(
   dry_run: bool,
 ) -> Result<Vec<String>, LintError> {
   let cfg = load_config(repo_root)?;
-  let baseline = load_non_py_baseline(repo_root, &cfg.general.baseline_path)?;
+  let baseline = load_baseline(repo_root, &cfg.general.baseline_path)?;
   let files = discover_repo_files(repo_root)?;
   let empty_dirs = if domains.contains(&CheckDomain::Topology) {
     scan_empty_dirs_on_disk(repo_root, &cfg.topology.checked_dir_roots)?

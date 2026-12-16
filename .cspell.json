@@ -73,7 +73,7 @@
     },
     {
       "filename": "tools/repo_lint/**",
-      "dictionaries": ["css", "html", "typescript"]
+      "dictionaries": ["css", "html", "python", "python-common", "typescript"]
     }
   ],
   // cSpell:ignore hte teh

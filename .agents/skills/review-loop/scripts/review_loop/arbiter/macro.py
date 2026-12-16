@@ -48,7 +48,6 @@ _STRUCTURAL_TRIGGER_PATTERNS: tuple[str, ...] = (
   "docs/plans/**",
   "**/*roadmap.md",
   "tools/ci/**",
-  "tools/py_repo_lint/**",
   "tools/repo_lint/**",
   "tools/tasks/**",
   "**/*api.ts",

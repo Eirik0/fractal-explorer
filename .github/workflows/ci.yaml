@@ -526,16 +526,28 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-python
+      - check-format-rust
+      - check-format-toml
+      - check-s0
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-python == 'true' &&
-      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true')
+      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-s0.result == 'success'
+    env:
+      REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: 🏛️ Set up prebuilt repo_lint
+        uses: $/.github/actions/setup-repo-lint
+        with:
+          artifact-name: repo-lint-ubuntu-latest
       - name: 🐍 Set up Python
         uses: $/.github/actions/setup-python
         with:
@@ -544,7 +556,7 @@ jobs:
       - name: ✨ Check lint (ruff & S0 Python AST)
         run: |
           uv run --locked ruff check .
-          uv run --locked python -m tools.py_repo_lint
+          ./tools/repo_lint/target/debug/repo_lint check --domain=python
 
   check-lint-rust:
     name: 🔎 check-lint-rust / 🐧 ubuntu
@@ -765,12 +777,18 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-python
+      - check-format-rust
+      - check-format-toml
+      - check-s0
       - check-lint-python
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-types-python == 'true' &&
       (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
       (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true')
     steps:
       - name: 🛒 Checkout repo

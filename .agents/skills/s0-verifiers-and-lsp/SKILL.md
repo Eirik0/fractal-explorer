@@ -1,16 +1,15 @@
 ---
 name: s0-verifiers-and-lsp
 description: >-
-  Use when adding, modifying, or testing Stratum S0 static analyzers, CSS/HTML/TypeScript/Rust AST
-  rules, repo_lint_core RepoVfs/check_file/ByteSpan/TextEdit invariants, repo_lint_lsp,
-  tools/vscode-repo-lint/, or tools/py_repo_lint/.
+  Use when adding, modifying, or testing Stratum S0 static analyzers,
+  CSS/HTML/TypeScript/Python/Rust AST rules, repo_lint_core RepoVfs/check_file/ByteSpan/TextEdit
+  invariants, repo_lint_lsp, or tools/vscode-repo-lint/.
 ---
 
 # Stratum `S0` Verifiers & Language Server (`repo_lint_core` / `repo_lint_lsp`)
 
 Repository-wide static verification lives natively in the isolated 3-crate `tools/repo_lint/` Rust
-workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`) plus `tools/py_repo_lint/`
-for Python AST outline checks:
+workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`):
 
 - **`repo_lint_core` (`tools/repo_lint/crates/repo_lint_core/`):** Pure, zero-Git,
   zero-symbol-parser verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots
@@ -20,17 +19,18 @@ for Python AST outline checks:
 - **`repo_lint_lsp` (`tools/repo_lint/crates/repo_lint_lsp/`):** Zero-dependency JSON-RPC 2.0
   `Content-Length` `stdio` Language Server (`LspServer`, `transport`, `uri`, and `WorkspaceSession`)
   combining `RepoVfs::with_overlay(...)`, exact UTF-8 <-> UTF-16 range translation,
-  `publishDiagnostics` (scoping open-document diagnostics strictly to `open_docs`, patching tracked
-  files `O(1)` in memory on `didSave` while refreshing peer open buffers, advertising
-  `RepoLintConfig`-derived `experimental.watchGlobs`, and running single-file
-  `tools.py_repo_lint --file <rel> --stdin` checks on `didOpen` and `didSave` while clearing stale
-  `py-*` squiggles on dirty `didChange` buffers), `quickfix` + `source.fixAll.repo-lint`
+  `publishDiagnostics` (scoping open-document diagnostics strictly to `open_docs`, evaluating Rust,
+  TypeScript, Python, CSS, HTML, TOML, JSON/JSONC, Markdown, and dictionaries synchronously on
+  `didOpen`/`didChange`/`didSave` with zero `.venv` or subprocess dependency, patching tracked files
+  `O(1)` in memory on `didSave` while refreshing peer open buffers, and advertising
+  `RepoLintConfig`-derived `experimental.watchGlobs`), `quickfix` + `source.fixAll.repo-lint`
   CodeActions, and clickable `<id>#<slug>` `proof-ref:` `DocumentLink`s.
 - **`repo_lint` (`tools/repo_lint/crates/repo_lint/`):** Single `[[bin]]` host exposing `check`
-  (`--domain=<all|topology|proofs|rust|ts|css|html>[,...]`, `--format=human|agent-jsonl|github` with
-  automatic `github` annotation output under `GITHUB_ACTIONS=true`), `fix` (`--domain=<list>`,
-  `--dry-run`, atomic CRLF/LF-preserving writes wired into `just fix`), `lsp` (`--root <dir>`),
-  `check-thresholds`, `check-symbols`, `emit-contracts`, `metrics`, and `digest`.
+  (`--domain=<all|topology|proofs|rust|ts|python|css|html>[,...]`,
+  `--format=human|agent-jsonl|github` with automatic `github` annotation output under
+  `GITHUB_ACTIONS=true`), `fix` (`--domain=<list>`, `--dry-run`, atomic CRLF/LF-preserving writes
+  wired into `just fix`), `lsp` (`--root <dir>`), `check-thresholds`, `check-symbols`,
+  `emit-contracts`, `metrics`, and `digest`.
 - **`tools/vscode-repo-lint/` & `tools/tasks/package_vsix.py`:** Zero-dependency VS Code client
   (`vscode.d.ts` + `editor_host.ts` `EditorHost` seam, `repoLint.enable` / `serverPath` / `trace`)
   spawning an isolated shadow copy of the prebuilt `repo_lint` binary (preventing Windows `LNK1104`
@@ -59,10 +59,10 @@ for Python AST outline checks:
      `**Symbols:**` parity, and `DocumentLink` resolution), `text_fix` (`LineIndex`, trivia
      attachment, and slot permutation), and `rust_cfg` (`#[cfg(test)]` predicates).
    - **Uniform language analyzers (`lang/`):** `lang.rs` dispatches each file once to its language
-     analyzer (`css`, `html`, `markdown`, `python`, `rust`, `ts`), parsing `.rs`, `.ts`, `.css`, and
-     `.html` at most once per `check_vfs_raw` or `check_file` call. Adding a rule to any language
-     follows one pattern: create `lang/<lang>/<rule>.rs` + `<rule>_test.rs` and invoke it from
-     `lang/<lang>.rs`.
+     analyzer (`css`, `html`, `markdown`, `python`, `rust`, `ts`), parsing `.rs`, `.ts`, `.py`,
+     `.css`, and `.html` at most once per `check_vfs_raw` or `check_file` call. Adding a rule to any
+     language follows one pattern: create `lang/<lang>/<rule>.rs` + `<rule>_test.rs` and invoke it
+     from `lang/<lang>.rs`.
    - **CSS (`lang/css*`):** Pure-Rust CSS tokenizer and recursive block parser enforcing
      `css-syntax-error`, `css-no-important`, `css-duplicate-property`, `css-duplicate-selector`
      (container-scoped), `css-unknown-property`, `css-property-order` (canonical Recess order),
@@ -75,12 +75,13 @@ for Python AST outline checks:
      `html-kebab-case`, `html-no-inline-script`, `html-no-inline-style`, `html-require-main`,
      `html-a11y` (explicit `<button type>` + labeled `<input>`/`<select>`/`<textarea>`),
      `html-require-sri`, and `html-tab-target-parity` (`data-tab-target="#id"`).
-   - **Rust & TypeScript (`lang/rust*`, `lang/ts*`):** Single `syn::parse_file` per `.rs` file
-     (`attr_order`, `attrs`, `derives`, `docs`, `hygiene`, `imports`, `outline`, `spacing`) and
-     single `oxc_parser::Parser` per `.ts` file (`outline`, `declaration_spacing`, `hygiene`,
-     `class_encapsulation`, `identifier_case`, `dom_and_url`, `no_side_effect_assert`,
-     `pure_api_contract`), sharing `rules::ordering` and `rules::stepdown` with symmetric
-     production-only outline scopes.
+   - **Rust, TypeScript, & Python (`lang/rust*`, `lang/ts*`, `lang/python*`):** Single
+     `syn::parse_file` per `.rs` file (`attr_order`, `attrs`, `derives`, `docs`, `hygiene`,
+     `imports`, `outline`, `spacing`), single `oxc_parser::Parser` per `.ts` file (`outline`,
+     `declaration_spacing`, `hygiene`, `class_encapsulation`, `identifier_case`, `dom_and_url`,
+     `no_side_effect_assert`, `pure_api_contract`), and single `ruff_python_parser` Python 3.15
+     parse per `.py` file (`syntax`, `outline`, `guards`, `hygiene`), sharing `rules::comments`,
+     `rules::ordering`, and `rules::stepdown` with symmetric production-only outline scopes.
 4. **Portability & directory-stem hygiene:** Keep `tools/repo_lint/**` and `repo_lint.toml` `100%`
    project-agnostic (`project-portability`), keep directories under `<= 12` logical stems (grouping
    analyzers into cohesive submodule folders rather than flat root files), keep every hand-authored

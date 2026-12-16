@@ -16,7 +16,6 @@ use crate::session::{
   WorkspaceSession,
   apply_content_change,
   diagnostic_to_lsp,
-  line_diagnostic_to_lsp,
   ranges_intersect,
   text_edit_to_lsp,
 };
@@ -31,12 +30,6 @@ const RPC_INVALID_REQUEST: i32 = -32600;
 const RPC_METHOD_NOT_FOUND: i32 = -32601;
 const RPC_INVALID_PARAMS: i32 = -32602;
 const RPC_SERVER_NOT_INITIALIZED: i32 = -32002;
-
-/// Injectable single-file Python `S0` analyzer invoked on `didOpen` and `didSave` for `.py` files.
-pub trait ExternalPythonLinter {
-  fn lint_python_file(&mut self, repo_root: &Path, rel_path: &str, source: &str)
-  -> Vec<Diagnostic>;
-}
 
 /// Injectable workspace `RepoVfs` snapshot loader invoked on `initialize`, `didSave`, and
 /// `workspace/didChangeWatchedFiles`.
@@ -53,9 +46,8 @@ struct OpenDocState {
   rel_path: String,
   version: Option<i64>,
   text: String,
-  raw_s0_diags: Vec<Diagnostic>,
-  s0_lsp_diags: Vec<LspDiagnostic>,
-  cached_py_diags: Vec<LspDiagnostic>,
+  raw_diags: Vec<Diagnostic>,
+  lsp_diags: Vec<LspDiagnostic>,
 }
 
 struct DocSnapshot {
@@ -70,7 +62,6 @@ pub struct LspServer {
   repo_root: PathBuf,
   session: WorkspaceSession,
   vfs_loader: Box<dyn VfsLoader>,
-  py_linter: Box<dyn ExternalPythonLinter>,
   open_docs: BTreeMap<String, OpenDocState>,
   initialized: bool,
   shutdown_requested: bool,
@@ -78,16 +69,11 @@ pub struct LspServer {
 
 impl LspServer {
   #[must_use]
-  pub fn new(
-    repo_root: &Path,
-    vfs_loader: Box<dyn VfsLoader>,
-    py_linter: Box<dyn ExternalPythonLinter>,
-  ) -> Self {
+  pub fn new(repo_root: &Path, vfs_loader: Box<dyn VfsLoader>) -> Self {
     Self {
       repo_root: normalize_workspace_root(repo_root),
       session: WorkspaceSession::empty(),
       vfs_loader,
-      py_linter,
       open_docs: BTreeMap::new(),
       initialized: false,
       shutdown_requested: false,
@@ -261,7 +247,7 @@ impl LspServer {
       return Some(DocSnapshot {
         rel_path: open.rel_path.clone(),
         text: open.text.clone(),
-        raw_diags: open.raw_s0_diags.clone(),
+        raw_diags: open.raw_diags.clone(),
       });
     }
     let rel_path = uri_to_repo_rel_path(&self.repo_root, uri)?;
@@ -328,16 +314,8 @@ impl LspServer {
       return;
     };
 
-    let (raw_s0_diags, s0_lsp_diags) = self.evaluate_s0(&rel_path, text);
-    let cached_py_diags = self.evaluate_python_if_applicable(&rel_path, text);
-    let doc = OpenDocState {
-      rel_path,
-      version,
-      text: text.to_owned(),
-      raw_s0_diags,
-      s0_lsp_diags,
-      cached_py_diags,
-    };
+    let (raw_diags, lsp_diags) = self.evaluate_s0(&rel_path, text);
+    let doc = OpenDocState { rel_path, version, text: text.to_owned(), raw_diags, lsp_diags };
     out.push(publish_doc_diagnostics(uri, &doc));
     self.open_docs.insert(uri.to_owned(), doc);
   }
@@ -356,7 +334,7 @@ impl LspServer {
       return;
     };
 
-    let mut updated_text = prev_text.clone();
+    let mut updated_text = prev_text;
     for change in changes {
       let Some(new_piece) = change.get("text").and_then(Value::as_str) else {
         continue;
@@ -366,15 +344,12 @@ impl LspServer {
       updated_text = apply_content_change(&updated_text, range, new_piece);
     }
 
-    let (raw_s0_diags, s0_lsp_diags) = self.evaluate_s0(&rel_path, &updated_text);
+    let (raw_diags, lsp_diags) = self.evaluate_s0(&rel_path, &updated_text);
     if let Some(doc) = self.open_docs.get_mut(uri) {
-      if updated_text != prev_text {
-        doc.cached_py_diags.clear();
-      }
       doc.version = version;
       doc.text = updated_text;
-      doc.raw_s0_diags = raw_s0_diags;
-      doc.s0_lsp_diags = s0_lsp_diags;
+      doc.raw_diags = raw_diags;
+      doc.lsp_diags = lsp_diags;
       out.push(publish_doc_diagnostics(uri, doc));
     }
   }
@@ -409,13 +384,11 @@ impl LspServer {
       self.session.update_base_vfs_resilient(synced);
     }
 
-    let (raw_s0_diags, s0_lsp_diags) = self.evaluate_s0(&rel_path, &current_text);
-    let cached_py_diags = self.evaluate_python_if_applicable(&rel_path, &current_text);
+    let (raw_diags, lsp_diags) = self.evaluate_s0(&rel_path, &current_text);
     if let Some(doc) = self.open_docs.get_mut(uri) {
       doc.text = current_text;
-      doc.raw_s0_diags = raw_s0_diags;
-      doc.s0_lsp_diags = s0_lsp_diags;
-      doc.cached_py_diags = cached_py_diags;
+      doc.raw_diags = raw_diags;
+      doc.lsp_diags = lsp_diags;
       out.push(publish_doc_diagnostics(uri, doc));
     }
     self.refresh_open_docs_s0(Some(uri), out);
@@ -443,10 +416,10 @@ impl LspServer {
       if let Some((rel_path, text)) =
         self.open_docs.get(&uri).map(|d| (d.rel_path.clone(), d.text.clone()))
       {
-        let (raw_s0_diags, s0_lsp_diags) = self.evaluate_s0(&rel_path, &text);
+        let (raw_diags, lsp_diags) = self.evaluate_s0(&rel_path, &text);
         if let Some(doc) = self.open_docs.get_mut(&uri) {
-          doc.raw_s0_diags = raw_s0_diags;
-          doc.s0_lsp_diags = s0_lsp_diags;
+          doc.raw_diags = raw_diags;
+          doc.lsp_diags = lsp_diags;
           out.push(publish_doc_diagnostics(&uri, doc));
         }
       }
@@ -469,20 +442,6 @@ impl LspServer {
       }
       Err(_) => (Vec::new(), Vec::new()),
     }
-  }
-
-  fn evaluate_python_if_applicable(&mut self, rel_path: &str, text: &str) -> Vec<LspDiagnostic> {
-    let is_py = Path::new(rel_path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("py"));
-    if !is_py {
-      return Vec::new();
-    }
-    self
-      .py_linter
-      .lint_python_file(&self.repo_root, rel_path, text)
-      .iter()
-      .filter(|diag| diag.file == rel_path)
-      .map(|diag| line_diagnostic_to_lsp(text, diag))
-      .collect()
   }
 }
 
@@ -524,9 +483,7 @@ fn build_quickfix_actions(
 }
 
 fn publish_doc_diagnostics(uri: &str, doc: &OpenDocState) -> Value {
-  let mut combined = doc.s0_lsp_diags.clone();
-  combined.extend(doc.cached_py_diags.iter().cloned());
-  publish_raw_diagnostics(uri, doc.version, &combined)
+  publish_raw_diagnostics(uri, doc.version, &doc.lsp_diags)
 }
 
 fn publish_raw_diagnostics(

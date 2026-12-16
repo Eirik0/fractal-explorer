@@ -5,7 +5,7 @@ use crate::lang::check_languages;
 use crate::test_support::parse_txtar;
 use crate::vfs::RepoVfs;
 
-const VALID_PROOF_PARITY_ARCHIVE: &str = r"
+const VALID_PROOF_PARITY_ARCHIVE: &str = r##"
 -- docs/proofs/math_01_bounds.md --
 # Math Proofs
 
@@ -45,10 +45,13 @@ export class Viewport {
   }
 }
 -- tools/helper.py --
+RAW_DIR = r"C:\tools\\"
+NESTED_TEXT = f"{str("# proof-ref: math_01#ignored-inside-nested-quote")}"
+
 def compute() -> int:
   # proof-ref: math_01#exponential-zoom-invariance
   return 1
-";
+"##;
 
 const INVALID_PROOF_PARITY_ARCHIVE: &str = r#"
 -- docs/proofs/bad_name.md --

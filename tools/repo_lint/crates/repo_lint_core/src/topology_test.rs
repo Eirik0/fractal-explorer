@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::check_topology;
+use super::{check_topology, collect_static_import_pairs};
 use crate::config::{
   ContractSpec,
   GeneralConfig,
@@ -83,6 +83,25 @@ with = { tool = "cargo-nextest@0.9.152" }
 [toolchains.just]
 with = { tool = "just@1.59.0" }
 "#;
+
+#[test]
+fn collects_python_static_import_pairs_alongside_rust_and_ts() {
+  let vfs = RepoVfs::from_utf8_memory([
+    ("tools/a/core.py", "X = 1\n"),
+    ("tools/b/runner.py", "import tools.a.core\nfrom ..a import core\n"),
+    ("web-ui/src/a.ts", "export const A = 1;\n"),
+    ("web-ui/src/b.ts", "import { A } from \"./a.ts\";\nexport const B = A;\n"),
+  ]);
+  let pairs = collect_static_import_pairs(&vfs);
+  assert!(
+    pairs.contains(&("tools/a/core.py".to_owned(), "tools/b/runner.py".to_owned())),
+    "{pairs:?}"
+  );
+  assert!(
+    pairs.contains(&("web-ui/src/a.ts".to_owned(), "web-ui/src/b.ts".to_owned())),
+    "{pairs:?}"
+  );
+}
 
 #[test]
 fn detects_mod_cycles_cross_stratum_imports_missing_tests_and_broken_links() {

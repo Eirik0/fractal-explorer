@@ -92,12 +92,6 @@ paths = ["tools/ci/**"]
 stratum = "s0"
 
 [[targets]]
-deps = ["ci-tools"]
-id = "py-repo-lint"
-paths = ["tools/py_repo_lint/**"]
-stratum = "s0"
-
-[[targets]]
 cargo_manifest = "tools/repo_lint/crates/repo_lint_core/Cargo.toml"
 cargo_package = "repo_lint_core"
 deps = []
@@ -193,7 +187,7 @@ standalone_tests = true
 stratum = "s2"
 
 [[targets]]
-deps = ["ci-tools", "py-repo-lint", "repo-lint"]
+deps = ["ci-tools", "repo-lint"]
 id = "governance"
 paths = [
   ".agents/**",

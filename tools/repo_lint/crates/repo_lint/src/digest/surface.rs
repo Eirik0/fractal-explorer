@@ -120,6 +120,27 @@ pub(super) fn slice_span(source: &str, start: u32, end: u32) -> &str {
   &source[s.min(e)..e]
 }
 
+pub(super) fn elide_sig_middle(compact: &str) -> String {
+  if compact.chars().count() <= MAX_SIG_LEN {
+    return compact.to_owned();
+  }
+  for (sep, close_prefix) in [(" -> ", "...) -> "), ("): ", "...): ")] {
+    if let Some((head, ret_tail)) = compact.rsplit_once(sep)
+      && compact.contains('(')
+    {
+      let ret_truncated = truncate_chars(ret_tail, MAX_SIG_RETURN_LEN);
+      let tail = format!("{close_prefix}{ret_truncated}");
+      let keep = MAX_SIG_LEN.saturating_sub(tail.chars().count()).max(1);
+      return format!("{}{tail}", truncate_chars(head, keep));
+    }
+  }
+  format!("{}...", truncate_chars(compact, MAX_SIG_LEN - 3))
+}
+
+pub(super) fn truncate_chars(s: &str, max_chars: usize) -> String {
+  s.chars().take(max_chars).collect()
+}
+
 fn is_relevant_rust_import(stmt: &str, workspace_crates: &BTreeSet<String>) -> bool {
   let body = stmt
     .strip_prefix("pub(crate) ")
@@ -304,23 +325,6 @@ fn finalize_sig(raw: &str, has_mut_self: bool, has_lifetime: bool, has_callback:
   if tags.is_empty() { compact } else { format!("{compact} [{}]", tags.join(" | ")) }
 }
 
-fn elide_sig_middle(compact: &str) -> String {
-  if compact.chars().count() <= MAX_SIG_LEN {
-    return compact.to_owned();
-  }
-  for (sep, close_prefix) in [(" -> ", "...) -> "), ("): ", "...): ")] {
-    if let Some((head, ret_tail)) = compact.rsplit_once(sep)
-      && compact.contains('(')
-    {
-      let ret_truncated = truncate_chars(ret_tail, MAX_SIG_RETURN_LEN);
-      let tail = format!("{close_prefix}{ret_truncated}");
-      let keep = MAX_SIG_LEN.saturating_sub(tail.chars().count()).max(1);
-      return format!("{}{tail}", truncate_chars(head, keep));
-    }
-  }
-  format!("{}...", truncate_chars(compact, MAX_SIG_LEN - 3))
-}
-
 fn collapse_ws(raw: &str) -> String {
   raw
     .split_whitespace()
@@ -333,8 +337,4 @@ fn collapse_ws(raw: &str) -> String {
     .replace("& mut ", "&mut ")
     .replace("& '", "&'")
     .replace("< '", "<'")
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-  s.chars().take(max_chars).collect()
 }

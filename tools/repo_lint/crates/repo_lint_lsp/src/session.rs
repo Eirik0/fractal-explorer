@@ -8,8 +8,8 @@ use repo_lint_core::config::{
   DEFAULT_CONFIG_NAME,
   RepoLintConfig,
   filter_file_baseline,
+  load_baseline_from_vfs,
   load_config_from_vfs,
-  load_non_py_baseline_from_vfs,
 };
 use repo_lint_core::diagnostics::{Diagnostic, LintError, TextEdit, normalize_rel_path};
 use repo_lint_core::vfs::RepoVfs;
@@ -161,20 +161,16 @@ impl WorkspaceSession {
         }
         Err(err) => return Err(err),
       };
-      let live_baseline =
-        match load_non_py_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path) {
-          Ok(base) => base,
-          Err(LintError::Parse { path, message }) => {
-            if normalize_rel_path(&path) == norm {
-              return Err(LintError::Parse { path, message });
-            }
-            return Ok(AnalyzedDocument {
-              raw_diagnostics: Vec::new(),
-              lsp_diagnostics: Vec::new(),
-            });
+      let live_baseline = match load_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path) {
+        Ok(base) => base,
+        Err(LintError::Parse { path, message }) => {
+          if normalize_rel_path(&path) == norm {
+            return Err(LintError::Parse { path, message });
           }
-          Err(err) => return Err(err),
-        };
+          return Ok(AnalyzedDocument { raw_diagnostics: Vec::new(), lsp_diagnostics: Vec::new() });
+        }
+        Err(err) => return Err(err),
+      };
       let diags = repo_lint_core::check_file(&overlaid, &live_cfg, &norm)?;
       filter_file_baseline(diags, &live_baseline)
     } else {
@@ -204,7 +200,7 @@ impl WorkspaceSession {
     let overlaid = self.base_vfs.with_overlay(&norm, text.as_bytes().to_vec());
     let (active_cfg, active_baseline) = if self.is_policy_or_waiver_manifest(&norm) {
       let live_cfg = load_config_from_vfs(&overlaid)?;
-      let live_base = load_non_py_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path)?;
+      let live_base = load_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path)?;
       (live_cfg, live_base)
     } else {
       let SessionPolicyState::Ready { cfg, baseline } = &self.policy else {
@@ -271,33 +267,6 @@ impl WorkspaceSession {
       SessionPolicyState::ManifestError { last_known_cfg, .. } => last_known_cfg,
     }
   }
-}
-
-/// Convert a line-only diagnostic (such as `tools.py_repo_lint` findings without byte offsets)
-/// into an `LspDiagnostic` spanning the trimmed non-whitespace content of `diag.line`.
-#[must_use]
-pub fn line_diagnostic_to_lsp(source: &str, diag: &Diagnostic) -> LspDiagnostic {
-  if diag.span.is_some() {
-    return diagnostic_to_lsp(Some(source), diag);
-  }
-  let target_idx = diag.line.saturating_sub(1);
-  let range = source.split('\n').nth(target_idx).map(|raw_line| {
-    let clean = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-    let lead_bytes = clean.len() - clean.trim_start().len();
-    let trimmed = clean.trim();
-    let start_col = utf16_len(&clean[..lead_bytes]);
-    let end_col = start_col.saturating_add(utf16_len(trimmed));
-    let line_u32 = u32::try_from(target_idx).unwrap_or(u32::MAX);
-    LspRange {
-      start: LspPosition { line: line_u32, character: start_col },
-      end: LspPosition { line: line_u32, character: end_col },
-    }
-  });
-  let mut lsp = diagnostic_to_lsp(Some(source), diag);
-  if let Some(resolved) = range {
-    lsp.range = resolved;
-  }
-  lsp
 }
 
 /// Convert a `repo_lint_core::Diagnostic` into an LSP diagnostic payload, deriving highlight
@@ -437,7 +406,7 @@ fn build_resilient_policy_state(
   fallback_cfg: RepoLintConfig,
 ) -> SessionPolicyState {
   match load_config_from_vfs(base_vfs) {
-    Ok(cfg) => match load_non_py_baseline_from_vfs(base_vfs, &cfg.general.baseline_path) {
+    Ok(cfg) => match load_baseline_from_vfs(base_vfs, &cfg.general.baseline_path) {
       Ok(baseline) => SessionPolicyState::Ready { cfg, baseline },
       Err(LintError::Parse { path, .. }) => SessionPolicyState::ManifestError {
         manifest_rel: normalize_rel_path(&path),
@@ -597,10 +566,6 @@ fn insert_non_empty_rel_glob(globs: &mut BTreeSet<String>, raw: &str) {
   if !trimmed.is_empty() {
     globs.insert(trimmed.to_owned());
   }
-}
-
-fn utf16_len(text: &str) -> u32 {
-  text.chars().fold(0u32, |acc, ch| acc.saturating_add(u32::try_from(ch.len_utf16()).unwrap_or(1)))
 }
 
 #[cfg(test)]

@@ -93,10 +93,10 @@ isolated, and executed across Rust, TypeScript, and Python.
 ## 4. Four-Command Verification Cadence & Static Isolation
 
 1. **Inner Loop (`just check-fast`):** Runs fast `S0` checks (`tools/repo_lint` clippy, unit tests,
-   and `repo_lint check`, deferring `S0` `cargo doc` to `just check-s0` / `just check`), Python
-   `ast` outline checks (`python -m tools.py_repo_lint`), format and type checks, `npx oxlint .`,
-   native workspace `cargo clippy` (`--all-targets --features fractal_engine/deep-tests`), and unit
-   tests (`cargo nextest run`, `node --test`, `pytest`), skipping doc tests, Vite bundling, and
+   and `repo_lint check`, deferring `S0` `cargo doc` to `just check-s0` / `just check`), `ruff` +
+   `repo_lint check --domain=python`, format and type checks, `npx oxlint .`, native workspace
+   `cargo clippy` (`--all-targets --features fractal_engine/deep-tests`), and unit tests
+   (`cargo nextest run`, `node --test`, `pytest`), skipping doc tests, Vite bundling, and
    `embed-assets`.
 2. **Tier 1 (`just check`, `< 2.0 s` per-test timeout):** Runs full formatters, linters, dual
    `cargo-deny`, contract freshness, pure-crate `wasm32-unknown-unknown` library checks (omitting

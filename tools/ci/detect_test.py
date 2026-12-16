@@ -101,19 +101,19 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
   assert "check-tests-rust" not in vsix_jobs
   assert "build-release" not in vsix_jobs
 
-  py_verifier_plan = detect.evaluate_changes(
+  py_task_plan = detect.evaluate_changes(
     live_cfg,
     "pull_request",
-    ("tools/py_repo_lint/check.py",),
+    ("tools/tasks/clean.py",),
   )
-  py_verifier_jobs = {item.job.id for item in py_verifier_plan.decisions if item.run}
+  py_task_jobs = {item.job.id for item in py_task_plan.decisions if item.run}
   assert {
     "check-lint-python",
     "check-types-python",
     "check-tests-python",
-  } <= py_verifier_jobs
-  assert "check-lint-ts" not in py_verifier_jobs
-  assert "build-release" not in py_verifier_jobs
+  } <= py_task_jobs
+  assert "check-lint-ts" not in py_task_jobs
+  assert "build-release" not in py_task_jobs
 
   lock_plan = detect.evaluate_changes(live_cfg, "pull_request", ("Cargo.lock",))
   assert "check-deny" in {item.job.id for item in lock_plan.decisions if item.run}
@@ -292,6 +292,7 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     "check-deep",
     "check-deny",
     "check-format-rust",
+    "check-lint-python",
     "check-s0",
     "check-tests-python",
     "check-tests-vsix",

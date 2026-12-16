@@ -331,8 +331,8 @@ run = ["uv run --locked rumdl check . --deny-config-warnings"]
 id = "check-lint-python"
 emoji = "🤵"
 toolchains = ["python"]
-tool_deps = ["py-repo-lint"]
-needs = ["check-format-python"]
+tool_deps = ["repo-lint"]
+needs = ["check-format-python", "check-s0"]
 targets = ["*"]
 filter_globs = ["**/*.py"]
 paths = [
@@ -343,7 +343,7 @@ paths = [
 step_name = "✨ Check lint (ruff & S0 Python AST)"
 run = [
   "uv run --locked ruff check .",
-  "uv run --locked python -m tools.py_repo_lint",
+  "./tools/repo_lint/target/debug/repo_lint check --domain=python",
 ]
 
 [[jobs]]
@@ -481,7 +481,7 @@ toolchains = ["python", "just"]
 tool_deps = ["repo-lint"]
 needs = ["check-s0", "check-types-python"]
 os_matrix = true
-targets = ["ci-tools", "dev-launcher", "governance", "py-repo-lint", "repo-tasks"]
+targets = ["ci-tools", "dev-launcher", "governance", "repo-tasks"]
 paths = [
   ".config/nextest.toml",
   ".gitattributes",

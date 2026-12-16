@@ -15,7 +15,7 @@ use syn::{Expr, Item, Lit, UnOp};
 
 use super::surface::slice_span;
 
-const MAX_CONST_VALUE_LEN: usize = 72;
+pub(super) const MAX_CONST_VALUE_LEN: usize = 72;
 const MIN_CONST_NAME_LEN: usize = 3;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -90,6 +90,12 @@ pub(super) fn extract_ts_constants(rel: &str, source: &str) -> Vec<ExtractedCons
   out
 }
 
+pub(super) fn is_upper_const_name(name: &str) -> bool {
+  name.len() >= MIN_CONST_NAME_LEN
+    && name.chars().next().is_some_and(|ch| ch.is_ascii_uppercase())
+    && name.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+}
+
 fn render_rust_scalar_expr(expr: &Expr) -> Option<String> {
   match expr {
     Expr::Lit(el) => match &el.lit {
@@ -120,10 +126,4 @@ fn render_ts_scalar_expr(source: &str, expr: &Expression<'_>) -> Option<String> 
     }
     _ => None,
   }
-}
-
-fn is_upper_const_name(name: &str) -> bool {
-  name.len() >= MIN_CONST_NAME_LEN
-    && name.chars().next().is_some_and(|ch| ch.is_ascii_uppercase())
-    && name.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
 }

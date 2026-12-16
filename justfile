@@ -230,10 +230,10 @@ check-lint-markdown:
 fix-lint-markdown:
   uv run --locked rumdl check . --fix --deny-config-warnings
 
-# Lint Python files with ruff and S0 Python AST outline verifier
+# Lint Python files with ruff and S0 Python AST analyzer
 check-lint-python:
   uv run --locked ruff check .
-  uv run --locked python -m tools.py_repo_lint
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- check --domain=python
 
 # Auto-fix Python lint issues
 fix-lint-python:

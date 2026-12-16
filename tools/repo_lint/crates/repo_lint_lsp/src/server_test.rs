@@ -3,17 +3,11 @@ use std::io::Cursor;
 use std::path::Path;
 use std::rc::Rc;
 
-use repo_lint_core::diagnostics::{Diagnostic, LintError};
+use repo_lint_core::diagnostics::LintError;
 use repo_lint_core::vfs::RepoVfs;
 use serde_json::{Value, json};
 
-use super::{
-  CODE_ACTION_FIX_ALL_REPO_LINT,
-  CODE_ACTION_QUICKFIX,
-  ExternalPythonLinter,
-  LspServer,
-  VfsLoader,
-};
+use super::{CODE_ACTION_FIX_ALL_REPO_LINT, CODE_ACTION_QUICKFIX, LspServer, VfsLoader};
 use crate::transport::{read_rpc_message, write_rpc_message};
 
 const POLICY: &str = "\
@@ -45,26 +39,6 @@ impl VfsLoader for StaticVfsLoader {
   }
 }
 
-struct FakePythonLinter {
-  calls: usize,
-}
-
-impl ExternalPythonLinter for FakePythonLinter {
-  fn lint_python_file(
-    &mut self,
-    _repo_root: &Path,
-    rel_path: &str,
-    source: &str,
-  ) -> Vec<Diagnostic> {
-    self.calls += 1;
-    if source.contains("def _private_first") {
-      vec![Diagnostic::error(rel_path, 1, "py-public-first", "public before private")]
-    } else {
-      Vec::new()
-    }
-  }
-}
-
 fn sample_server() -> (LspServer, Rc<Cell<usize>>) {
   let vfs = RepoVfs::from_utf8_memory([
     ("repo_lint.toml", POLICY),
@@ -80,11 +54,7 @@ fn sample_server() -> (LspServer, Rc<Cell<usize>>) {
     ("tools/script_test.py", "def test_run() -> None:\n  assert True\n"),
   ]);
   let (loader, loads) = StaticVfsLoader::new(vfs);
-  let server = LspServer::new(
-    Path::new(r"\\?\C:\repo"),
-    Box::new(loader),
-    Box::new(FakePythonLinter { calls: 0 }),
-  );
+  let server = LspServer::new(Path::new(r"\\?\C:\repo"), Box::new(loader));
   (server, loads)
 }
 
@@ -266,7 +236,7 @@ fn did_close_clears_published_diagnostics_even_when_disk_file_has_errors() {
 }
 
 #[test]
-fn clears_stale_python_diagnostics_on_dirty_did_change_and_restores_on_save() {
+fn publishes_live_python_diagnostics_across_did_open_did_change_and_did_save() {
   let (mut server, _) = sample_server();
   let mut out = Vec::new();
   server.handle_message(
@@ -276,7 +246,7 @@ fn clears_stale_python_diagnostics_on_dirty_did_change_and_restores_on_save() {
   out.clear();
 
   let py_uri = "file:///C:/repo/tools/script.py";
-  let py_bad = "def _private_first() -> int:\n  return 1\n# proof-ref: math_01#missing\n";
+  let py_bad = "def _private_first() -> int:\n  return 1\n\ndef public_after() -> int:\n  return _private_first()\n# proof-ref: math_01#missing\n";
   server.handle_message(
     &json!({
       "jsonrpc": "2.0",
@@ -286,27 +256,38 @@ fn clears_stale_python_diagnostics_on_dirty_did_change_and_restores_on_save() {
     &mut out,
   );
   let py_open_diags = out[0]["params"]["diagnostics"].as_array().unwrap();
-  assert!(py_open_diags.iter().any(|d| d["code"] == "py-public-first"));
+  let pub_first = py_open_diags
+    .iter()
+    .find(|d| d["code"] == "py-public-first")
+    .expect("expected py-public-first on didOpen");
+  assert_eq!(pub_first["range"]["start"], json!({ "line": 3, "character": 4 }));
+  assert_eq!(pub_first["range"]["end"], json!({ "line": 3, "character": 16 }));
   assert!(py_open_diags.iter().any(|d| d["code"] == "proof-ref-anchor"));
   out.clear();
 
+  let py_changed = "# TODO: live unsaved edit\ndef public_first() -> int:\n  return _private_after()\n\ndef _private_after() -> int:\n  return 1\n";
   server.handle_message(
     &json!({
       "jsonrpc": "2.0",
       "method": "textDocument/didChange",
       "params": {
         "textDocument": { "uri": py_uri, "version": 2 },
-        "contentChanges": [{
-          "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } },
-          "text": "# edited\n"
-        }]
+        "contentChanges": [{ "text": py_changed }]
       }
     }),
     &mut out,
   );
   let py_dirty_diags = out[0]["params"]["diagnostics"].as_array().unwrap();
-  assert!(!py_dirty_diags.iter().any(|d| d["code"] == "py-public-first"));
-  assert!(py_dirty_diags.iter().any(|d| d["code"] == "proof-ref-anchor"));
+  assert!(
+    !py_dirty_diags.iter().any(|d| d["code"] == "py-public-first"),
+    "reordering functions in unsaved buffer must clear py-public-first immediately: {py_dirty_diags:?}"
+  );
+  let hygiene = py_dirty_diags
+    .iter()
+    .find(|d| d["code"] == "comment-hygiene")
+    .expect("unsaved didChange must emit synchronous Python comment-hygiene diagnostic");
+  assert_eq!(hygiene["range"]["start"], json!({ "line": 0, "character": 0 }));
+  assert_eq!(hygiene["range"]["end"], json!({ "line": 0, "character": 25 }));
   out.clear();
 
   server.handle_message(
@@ -318,7 +299,7 @@ fn clears_stale_python_diagnostics_on_dirty_did_change_and_restores_on_save() {
     &mut out,
   );
   let py_saved_diags = out[0]["params"]["diagnostics"].as_array().unwrap();
-  assert!(py_saved_diags.iter().any(|d| d["code"] == "py-public-first"));
+  assert!(py_saved_diags.iter().any(|d| d["code"] == "comment-hygiene"));
 }
 
 fn make_did_open_msg(uri: &str, text: &str) -> Value {

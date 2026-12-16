@@ -22,14 +22,15 @@ pub enum CheckDomain {
   Css,
   Html,
   Proofs,
+  Python,
   Rust,
   Topology,
   Ts,
 }
 
 impl CheckDomain {
-  pub const ALL: [Self; 6] =
-    [Self::Topology, Self::Proofs, Self::Rust, Self::Ts, Self::Css, Self::Html];
+  pub const ALL: [Self; 7] =
+    [Self::Topology, Self::Proofs, Self::Rust, Self::Ts, Self::Python, Self::Css, Self::Html];
 
   /// Return the full set of all verification domains.
   #[must_use]
@@ -37,13 +38,15 @@ impl CheckDomain {
     Self::ALL.into_iter().collect()
   }
 
-  /// Parse a lowercase CLI domain name (`topology`, `proofs`, `rust`, `ts`, `css`, `html`).
+  /// Parse a lowercase CLI domain name (`topology`, `proofs`, `rust`, `ts`, `python`, `css`,
+  /// `html`).
   #[must_use]
   pub fn parse(raw: &str) -> Option<Self> {
     match raw {
       "css" => Some(Self::Css),
       "html" => Some(Self::Html),
       "proofs" => Some(Self::Proofs),
+      "python" => Some(Self::Python),
       "rust" => Some(Self::Rust),
       "topology" => Some(Self::Topology),
       "ts" => Some(Self::Ts),

@@ -44,7 +44,7 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     passing argument lists with `shell=False`, explicit `encoding="utf-8"`, bounded `timeout=`
     values, stripped `GIT_*` repo environment variables, and `--end-of-options` before dynamic Git
     revision arguments.
-- **Module-Load-Aware Public-First & Call-DAG Stepdown (`tools/py_repo_lint`):**
+- **Module-Load-Aware Public-First & Call-DAG Stepdown (`repo_lint check --domain=python`):**
   - Keep imports at the top, place public functions and classes (`no` leading `_`) above
     `_`-prefixed module-private helpers (except private constants, base classes, decorators, or
     default-argument helpers evaluated at module definition time, stopping walks at nested `def` /
@@ -53,11 +53,11 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     above same-tier callees, ban `>= 2` positional `bool` parameters on non-`_` signatures
     (`no-ambiguous-bool-params`; use keyword-only `*` flags) and nested named `def` declarations
     inside production bodies (`no-nested-named-fns`), and keep `if __name__ == "__main__":` strictly
-    last (`uv run --locked python -m tools.py_repo_lint`).
+    last (`repo_lint check --domain=python`).
   - Ban regexes on structured grammars (source code, Markdown, TOML/JSON/YAML, `justfile`, and
-    diffs—use `S0` AST/format parsers `ast`, `tokenize`, `tomllib`, `just --dump`,
-    `tools/repo_lint`, and `tools/py_repo_lint`), permitting anchored linear-time standard-library
-    `re` patterns strictly on pre-tokenized leaf strings in `S0`/`S2`.
+    diffs—use `S0` AST/format parsers `ast`, `tokenize`, `tomllib`, `just --dump`, and
+    `tools/repo_lint`), permitting anchored linear-time standard-library `re` patterns strictly on
+    pre-tokenized leaf strings in `S0`/`S2`.
 
 ## 3. CLI Streams, `NO_COLOR`, Exit Codes, & `pytest` Isolation
 
