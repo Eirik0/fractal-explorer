@@ -27,7 +27,7 @@ def test_detects_crlf_and_byte_budget_thresholds_on_agents_md(tmp_path: Path) ->
   (tmp_path / "AGENTS.md").write_bytes(b"a" * RULE_HARD_LIMIT_BYTES)
   assert check_static_invariants(repo_root=tmp_path)[0]["severity"] == "high"
 
-  (tmp_path / "repo_lint.toml").write_text(
+  (tmp_path / "tarski.toml").write_text(
     "[general]\nagents_md_soft_max_bytes = 20\nagents_md_hard_max_bytes = 40\n",
     encoding="utf-8",
   )

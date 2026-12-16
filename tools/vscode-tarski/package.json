@@ -1,0 +1,63 @@
+{
+  "name": "vscode-tarski",
+  "displayName": "Tarski",
+  "version": "0.1.0",
+  "description": "Zero-dependency Stratum S0 static verification, deterministic Quick Fixes, and clickable proof-ref links powered by a prebuilt tarski lsp binary.",
+  "categories": [
+    "Linters",
+    "Programming Languages"
+  ],
+  "license": "MIT",
+  "publisher": "tarski",
+  "type": "module",
+  "main": "../../target/vscode-tarski/dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "tarski.restartServer",
+        "title": "Tarski: Restart Language Server"
+      }
+    ],
+    "configuration": {
+      "title": "Tarski",
+      "properties": {
+        "tarski.enable": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Enable live Stratum S0 diagnostics, Quick Fixes, and clickable proof-ref links from tarski lsp."
+        },
+        "tarski.serverPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Optional path to a prebuilt tarski binary (relative to workspace root or absolute). Defaults to the newest tools/tarski/target/{release,debug}/tarski binary."
+        },
+        "tarski.trace": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages"
+          ],
+          "default": "off",
+          "description": "Trace JSON-RPC 2.0 messages between VS Code and tarski lsp in the Tarski Output channel."
+        }
+      }
+    }
+  },
+  "activationEvents": [
+    "workspaceContains:tarski.toml"
+  ],
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Tarski executes the workspace's prebuilt tarski binary and requires a trusted workspace."
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  }
+}

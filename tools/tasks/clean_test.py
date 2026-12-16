@@ -13,7 +13,7 @@ from tools.ci import config
 from tools.tasks import clean
 
 
-def test_clean_preserves_repo_lint_target_and_unlinks_symlinks_safely(tmp_path: Path) -> None:
+def test_clean_preserves_tarski_target_and_unlinks_symlinks_safely(tmp_path: Path) -> None:
   repo_dir = tmp_path / "repo"
   tsbuild = repo_dir / "web-ui" / "tsconfig.tsbuildinfo"
   tsbuild.parent.mkdir(parents=True)
@@ -22,9 +22,9 @@ def test_clean_preserves_repo_lint_target_and_unlinks_symlinks_safely(tmp_path: 
   ws_mod = repo_dir / "web-ui" / "node_modules" / "pkg" / "index.js"
   ws_mod.parent.mkdir(parents=True)
   ws_mod.write_text("export {};\n", encoding="utf-8")
-  repo_lint_bin = repo_dir / "tools" / "repo_lint" / "target" / "release" / "repo_lint"
-  repo_lint_bin.parent.mkdir(parents=True)
-  repo_lint_bin.write_text("bin", encoding="utf-8")
+  tarski_bin = repo_dir / "tools" / "tarski" / "target" / "release" / "tarski"
+  tarski_bin.parent.mkdir(parents=True)
+  tarski_bin.write_text("bin", encoding="utf-8")
 
   err_buf = io.StringIO()
   assert clean.run_cli([], err_stream=err_buf) == 2
@@ -34,7 +34,7 @@ def test_clean_preserves_repo_lint_target_and_unlinks_symlinks_safely(tmp_path: 
   assert clean.run_cli(["build", "--repo-root", str(repo_dir)], err_stream=io.StringIO()) == 0
   assert not tsbuild.exists()
   assert ws_mod.exists()
-  assert repo_lint_bin.exists()
+  assert tarski_bin.exists()
 
   external_target = tmp_path / "external_cache_file"
   external_target.write_text("keep-readable", encoding="utf-8")
@@ -54,9 +54,9 @@ def test_clean_preserves_repo_lint_target_and_unlinks_symlinks_safely(tmp_path: 
 
 def test_clean_all_self_deletes_active_venv_and_sweeps_stubs(tmp_path: Path) -> None:
   repo_dir = tmp_path / "repo"
-  repo_lint_bin = repo_dir / "tools" / "repo_lint" / "target" / "release" / "repo_lint"
-  repo_lint_bin.parent.mkdir(parents=True)
-  repo_lint_bin.write_text("bin", encoding="utf-8")
+  tarski_bin = repo_dir / "tools" / "tarski" / "target" / "release" / "tarski"
+  tarski_bin.parent.mkdir(parents=True)
+  tarski_bin.write_text("bin", encoding="utf-8")
 
   venv_dir = repo_dir / ".venv"
   venv.EnvBuilder(symlinks=os.name != "nt", with_pip=False).create(venv_dir)
@@ -84,7 +84,7 @@ def test_clean_all_self_deletes_active_venv_and_sweeps_stubs(tmp_path: Path) -> 
     )
     assert res.returncode == 0, res.stderr
     assert not venv_dir.exists()
-    assert not repo_lint_bin.exists()
+    assert not tarski_bin.exists()
     if os.name == "nt":
       assert not stale_stub.exists()
   finally:

@@ -1,4 +1,4 @@
-"""Git diff collection, status parsing, S0 repo_lint binary handoff, and prompt budget packing."""
+"""Git diff collection, status parsing, S0 tarski binary handoff, and prompt budget packing."""
 
 import dataclasses
 import os
@@ -21,8 +21,8 @@ DEFAULT_REPO_ROOT = SKILL_DIR.parents[2]
 MAX_INLINE_DIFF_CHARS = 65_000
 MAX_UNTRACKED_FILE_BYTES = 100_000
 BINARY_PROBE_BYTES = 8_192
-REPO_LINT_BUILD_TIMEOUT_SECONDS = 120
-REPO_LINT_DIGEST_TIMEOUT_SECONDS = 60
+TARSKI_BUILD_TIMEOUT_SECONDS = 120
+TARSKI_DIGEST_TIMEOUT_SECONDS = 60
 
 LOCKFILE_NAMES = frozenset({"Cargo.lock", "mise.lock", "package-lock.json", "uv.lock"})
 SAFE_BASE_REF_SYMBOLS = frozenset("_.~^/@{}-")
@@ -59,9 +59,9 @@ class DiffBundle:
   file_chunks: tuple[tuple[str, str], ...] = ()
 
 
-def run_repo_lint_digest(request_json: str, *, repo_root: Path = DEFAULT_REPO_ROOT) -> str:
-  """Execute Stratum S0 repo_lint digest extraction via stdin with a bounded timeout."""
-  binary = resolve_repo_lint_binary(repo_root)
+def run_tarski_digest(request_json: str, *, repo_root: Path = DEFAULT_REPO_ROOT) -> str:
+  """Execute Stratum S0 tarski digest extraction via stdin with a bounded timeout."""
+  binary = resolve_tarski_binary(repo_root)
   completed = subprocess.run(
     [str(binary), "--root", str(repo_root), "digest"],
     input=request_json,
@@ -70,27 +70,27 @@ def run_repo_lint_digest(request_json: str, *, repo_root: Path = DEFAULT_REPO_RO
     text=True,
     encoding="utf-8",
     errors="replace",
-    timeout=REPO_LINT_DIGEST_TIMEOUT_SECONDS,
+    timeout=TARSKI_DIGEST_TIMEOUT_SECONDS,
   )
   if completed.returncode != 0:
     detail = completed.stderr.strip() or completed.stdout.strip()
     suffix = f": {detail}" if detail else ""
-    msg = f"repo_lint digest failed with exit code {completed.returncode}{suffix}"
+    msg = f"tarski digest failed with exit code {completed.returncode}{suffix}"
     raise RuntimeError(msg)
   return completed.stdout
 
 
-def resolve_repo_lint_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
-  """Resolve prebuilt REPO_LINT_BIN (fail-fast) or reuse/build warm local debug repo_lint."""
+def resolve_tarski_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
+  """Resolve prebuilt TARSKI_BIN (fail-fast) or reuse/build warm local debug tarski."""
   effective_root = (
-    repo_root if (repo_root / "tools" / "repo_lint" / "Cargo.toml").is_file() else DEFAULT_REPO_ROOT
+    repo_root if (repo_root / "tools" / "tarski" / "Cargo.toml").is_file() else DEFAULT_REPO_ROOT
   )
-  raw_override = os.environ.get("REPO_LINT_BIN", "").strip()
+  raw_override = os.environ.get("TARSKI_BIN", "").strip()
   if raw_override:
     return _resolve_override_binary(raw_override, repo_root, effective_root)
 
-  lint_dir = effective_root / "tools" / "repo_lint"
-  exe_name = "repo_lint.exe" if os.name == "nt" else "repo_lint"
+  lint_dir = effective_root / "tools" / "tarski"
+  exe_name = "tarski.exe" if os.name == "nt" else "tarski"
   raw_target_dir = os.environ.get("CARGO_TARGET_DIR", "").strip()
   target_root = Path(raw_target_dir) if raw_target_dir else lint_dir / "target"
   if not target_root.is_absolute():
@@ -98,10 +98,8 @@ def resolve_repo_lint_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
   compiled = target_root / "debug" / exe_name
 
   crates_dir = lint_dir / "crates"
-  if (crates_dir / "repo_lint").is_dir():
-    source_roots = [
-      d for d in (crates_dir / "repo_lint", crates_dir / "repo_lint_core") if d.is_dir()
-    ]
+  if (crates_dir / "tarski").is_dir():
+    source_roots = [d for d in (crates_dir / "tarski", crates_dir / "tarski_core") if d.is_dir()]
   else:
     source_roots = [d for d in (crates_dir, lint_dir / "src") if d.is_dir()]
   rs_sources = [
@@ -125,7 +123,7 @@ def resolve_repo_lint_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
       "--manifest-path",
       str(lint_dir / "Cargo.toml"),
       "--bin",
-      "repo_lint",
+      "tarski",
     ],
     cwd=effective_root,
     check=False,
@@ -133,12 +131,12 @@ def resolve_repo_lint_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
     text=True,
     encoding="utf-8",
     errors="replace",
-    timeout=REPO_LINT_BUILD_TIMEOUT_SECONDS,
+    timeout=TARSKI_BUILD_TIMEOUT_SECONDS,
   )
   if build.returncode != 0:
     detail = build.stderr.strip() or build.stdout.strip()
     suffix = f": {detail}" if detail else ""
-    msg = f"cargo build for repo_lint failed with exit code {build.returncode}{suffix}"
+    msg = f"cargo build for tarski failed with exit code {build.returncode}{suffix}"
     raise RuntimeError(msg)
   if not compiled.is_file():
     msg = f"cargo build completed without producing {compiled}"
@@ -329,7 +327,7 @@ def _resolve_override_binary(raw_override: str, repo_root: Path, effective_root:
       candidate = base_dir / override_path
       if candidate.is_file():
         return candidate
-  msg = f"REPO_LINT_BIN points to missing executable: {override_path}"
+  msg = f"TARSKI_BIN points to missing executable: {override_path}"
   raise FileNotFoundError(msg)
 
 

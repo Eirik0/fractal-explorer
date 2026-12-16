@@ -30,8 +30,8 @@ FORBIDDEN_SHELL_SNIPPETS = (
 )
 LOCKED_CARGO_SUBCOMMANDS = frozenset({"build", "clippy", "doc", "fetch", "install", "run", "test"})
 LOCKED_CARGO_COMPOUND_SUBCOMMANDS = frozenset({("miri", "test"), ("nextest", "run")})
-REPO_LINT_CARGO_RUN_PREFIX = "cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- "
-REPO_LINT_PREBUILT_CMD_PREFIX = "./tools/repo_lint/target/debug/repo_lint "
+TARSKI_CARGO_RUN_PREFIX = "cargo run --locked --manifest-path tools/tarski/Cargo.toml -- "
+TARSKI_PREBUILT_CMD_PREFIX = "./tools/tarski/target/debug/tarski "
 
 MINIMAL_TOML_HEADER = """
 name = "Test CI"
@@ -63,9 +63,9 @@ def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path)
   assert "defaults:\n  run:\n    shell: bash\n" in rendered_yaml
   assert "  ci-gate:\n" in rendered_yaml
   assert "\n    if: always()\n    steps:\n      - name: 🛒 Checkout repo\n" in rendered_yaml
-  assert "uses: $/.github/actions/setup-repo-lint\n" in rendered_yaml
-  assert "REPO_LINT_BIN: tools/repo_lint/target/debug/repo_lint.exe\n" in rendered_yaml
-  assert "name: repo-lint-windows-latest\n" in rendered_yaml
+  assert "uses: $/.github/actions/setup-tarski\n" in rendered_yaml
+  assert "TARSKI_BIN: tools/tarski/target/debug/tarski.exe\n" in rendered_yaml
+  assert "name: tarski-windows-latest\n" in rendered_yaml
   assert "\n  check-s0-windows:\n" in rendered_yaml
   assert "\n  check-s0-macos:\n" in rendered_yaml
   assert rendered_yaml.count("timeout-minutes:") == len(legs) + 2
@@ -178,8 +178,8 @@ def _extract_just_recipes(
 
 def _normalize_just_cmd_for_ci(recipe_name: str, cmd: str, job: config.JobSpec) -> str:
   normalized = cmd.replace(" --offline ", " ") if recipe_name == "check-deny" else cmd
-  if "repo-lint" in job.tool_deps and normalized.startswith(REPO_LINT_CARGO_RUN_PREFIX):
-    return f"{REPO_LINT_PREBUILT_CMD_PREFIX}{normalized.removeprefix(REPO_LINT_CARGO_RUN_PREFIX)}"
+  if "tarski" in job.tool_deps and normalized.startswith(TARSKI_CARGO_RUN_PREFIX):
+    return f"{TARSKI_PREBUILT_CMD_PREFIX}{normalized.removeprefix(TARSKI_CARGO_RUN_PREFIX)}"
   return normalized
 
 

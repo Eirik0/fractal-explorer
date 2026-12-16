@@ -1,4 +1,4 @@
-"""Tests for git diff collection, NUL status parsing, REPO_LINT_BIN handoff, and budget packing."""
+"""Tests for git diff collection, NUL status parsing, TARSKI_BIN handoff, and budget packing."""
 
 import os
 import subprocess
@@ -11,7 +11,7 @@ from review_loop.git_diff import (
   MAX_INLINE_DIFF_CHARS,
   collect_changes,
   resolve_base,
-  resolve_repo_lint_binary,
+  resolve_tarski_binary,
 )
 from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
 
@@ -119,25 +119,25 @@ def test_resolve_base_rejects_flag_injection_degenerate_ranges_and_unknown_revs(
       resolve_base(repo, invalid)
 
 
-def test_resolve_repo_lint_binary_handoff_and_relative_override(
+def test_resolve_tarski_binary_handoff_and_relative_override(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
   prebuilt = tmp_path / "prebuilt-bin"
   prebuilt.write_bytes(b"binary")
-  monkeypatch.setenv("REPO_LINT_BIN", str(prebuilt))
-  assert resolve_repo_lint_binary(tmp_path) == prebuilt
+  monkeypatch.setenv("TARSKI_BIN", str(prebuilt))
+  assert resolve_tarski_binary(tmp_path) == prebuilt
 
   host_root = tmp_path / "host_checkout"
-  rel_bin_subpath = Path("tools") / "repo_lint" / "target" / "debug" / "repo_lint_stub"
+  rel_bin_subpath = Path("tools") / "tarski" / "target" / "debug" / "tarski_stub"
   host_bin = host_root / rel_bin_subpath
   host_bin.parent.mkdir(parents=True, exist_ok=True)
   host_bin.write_bytes(b"ci-prebuilt")
   isolated_repo = tmp_path / "isolated_target_repo"
   isolated_repo.mkdir()
   monkeypatch.setattr(git_diff, "DEFAULT_REPO_ROOT", host_root)
-  monkeypatch.setenv("REPO_LINT_BIN", rel_bin_subpath.as_posix())
-  assert resolve_repo_lint_binary(isolated_repo) == host_bin
+  monkeypatch.setenv("TARSKI_BIN", rel_bin_subpath.as_posix())
+  assert resolve_tarski_binary(isolated_repo) == host_bin
 
   digest_calls: list[list[str]] = []
 
@@ -146,43 +146,43 @@ def test_resolve_repo_lint_binary_handoff_and_relative_override(
     return subprocess.CompletedProcess(cmd, 0, '{"ok":true}', "")
 
   monkeypatch.setattr(git_diff.subprocess, "run", fake_digest)
-  assert git_diff.run_repo_lint_digest("{}", repo_root=isolated_repo) == '{"ok":true}'
+  assert git_diff.run_tarski_digest("{}", repo_root=isolated_repo) == '{"ok":true}'
   assert digest_calls == [[str(host_bin), "--root", str(isolated_repo), "digest"]]
 
-  monkeypatch.setenv("REPO_LINT_BIN", "tools/repo_lint/target/debug/missing_stub")
-  with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
-    resolve_repo_lint_binary(isolated_repo)
+  monkeypatch.setenv("TARSKI_BIN", "tools/tarski/target/debug/missing_stub")
+  with pytest.raises(FileNotFoundError, match="TARSKI_BIN points to missing executable"):
+    resolve_tarski_binary(isolated_repo)
 
   untrusted_cwd = tmp_path / "untrusted_cwd"
   untrusted_cwd.mkdir()
   (untrusted_cwd / "rogue_bin").write_bytes(b"rogue")
   monkeypatch.chdir(untrusted_cwd)
-  monkeypatch.setenv("REPO_LINT_BIN", "rogue_bin")
-  with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
-    resolve_repo_lint_binary(isolated_repo)
+  monkeypatch.setenv("TARSKI_BIN", "rogue_bin")
+  with pytest.raises(FileNotFoundError, match="TARSKI_BIN points to missing executable"):
+    resolve_tarski_binary(isolated_repo)
 
-  monkeypatch.setenv("REPO_LINT_BIN", "../untrusted_cwd/rogue_bin")
-  with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
-    resolve_repo_lint_binary(isolated_repo)
+  monkeypatch.setenv("TARSKI_BIN", "../untrusted_cwd/rogue_bin")
+  with pytest.raises(FileNotFoundError, match="TARSKI_BIN points to missing executable"):
+    resolve_tarski_binary(isolated_repo)
 
-  monkeypatch.setenv("REPO_LINT_BIN", str(tmp_path / "missing-repo-lint"))
-  with pytest.raises(FileNotFoundError, match="REPO_LINT_BIN points to missing executable"):
-    resolve_repo_lint_binary(tmp_path)
+  monkeypatch.setenv("TARSKI_BIN", str(tmp_path / "missing-tarski"))
+  with pytest.raises(FileNotFoundError, match="TARSKI_BIN points to missing executable"):
+    resolve_tarski_binary(tmp_path)
 
 
-def test_resolve_repo_lint_binary_warm_reuse_and_auto_build(
+def test_resolve_tarski_binary_warm_reuse_and_auto_build(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-  monkeypatch.delenv("REPO_LINT_BIN", raising=False)
+  monkeypatch.delenv("TARSKI_BIN", raising=False)
   monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
-  lint_dir = tmp_path / "tools" / "repo_lint"
+  lint_dir = tmp_path / "tools" / "tarski"
   (lint_dir / "src").mkdir(parents=True)
   src_file = lint_dir / "src" / "main.rs"
   src_file.write_text("fn main() {}\n", encoding="utf-8")
-  (lint_dir / "Cargo.toml").write_text('[package]\nname = "repo_lint"\n', encoding="utf-8")
+  (lint_dir / "Cargo.toml").write_text('[package]\nname = "tarski"\n', encoding="utf-8")
 
-  exe_name = "repo_lint.exe" if os.name == "nt" else "repo_lint"
+  exe_name = "tarski.exe" if os.name == "nt" else "tarski"
   compiled = lint_dir / "target" / "debug" / exe_name
   cargo_calls: list[tuple[list[str], object]] = []
 
@@ -197,19 +197,19 @@ def test_resolve_repo_lint_binary_warm_reuse_and_auto_build(
   monkeypatch.setattr(git_diff, "resolve_executable", lambda name: f"/usr/bin/{name}")
   monkeypatch.setattr(git_diff.subprocess, "run", fake_build)
 
-  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert resolve_tarski_binary(tmp_path) == compiled
   assert len(cargo_calls) == 1
   assert cargo_calls[0][0][:4] == ["/usr/bin/cargo", "build", "--quiet", "--locked"]
   assert cargo_calls[0][1] == tmp_path
 
-  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert resolve_tarski_binary(tmp_path) == compiled
   assert len(cargo_calls) == 1
 
   test_rs = lint_dir / "src" / "main_test.rs"
   test_rs.write_text("#[test]\nfn smoke() {}\n", encoding="utf-8")
   newer_ns = compiled.stat().st_mtime_ns + 10_000_000
   os.utime(test_rs, ns=(newer_ns, newer_ns))
-  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert resolve_tarski_binary(tmp_path) == compiled
   assert len(cargo_calls) == 1
 
   monkeypatch.setattr(
@@ -218,30 +218,30 @@ def test_resolve_repo_lint_binary_warm_reuse_and_auto_build(
     lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, "", "digest parse failure"),
   )
   with pytest.raises(RuntimeError, match="digest parse failure"):
-    git_diff.run_repo_lint_digest("{}", repo_root=tmp_path)
+    git_diff.run_tarski_digest("{}", repo_root=tmp_path)
 
 
-def test_resolve_repo_lint_binary_tracks_workspace_core_and_ignores_lsp(
+def test_resolve_tarski_binary_tracks_workspace_core_and_ignores_lsp(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-  monkeypatch.delenv("REPO_LINT_BIN", raising=False)
+  monkeypatch.delenv("TARSKI_BIN", raising=False)
   monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
-  lint_dir = tmp_path / "tools" / "repo_lint"
-  bin_src = lint_dir / "crates" / "repo_lint" / "src" / "main.rs"
-  core_src = lint_dir / "crates" / "repo_lint_core" / "src" / "lib.rs"
-  lsp_src = lint_dir / "crates" / "repo_lint_lsp" / "src" / "lib.rs"
+  lint_dir = tmp_path / "tools" / "tarski"
+  bin_src = lint_dir / "crates" / "tarski" / "src" / "main.rs"
+  core_src = lint_dir / "crates" / "tarski_core" / "src" / "lib.rs"
+  lsp_src = lint_dir / "crates" / "tarski_lsp" / "src" / "lib.rs"
   for path in (bin_src, core_src, lsp_src):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("pub fn ok() {}\n", encoding="utf-8")
   (lint_dir / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
-  (lint_dir / "crates" / "repo_lint" / "Cargo.toml").write_text(
-    '[package]\nname = "repo_lint"\n', encoding="utf-8"
+  (lint_dir / "crates" / "tarski" / "Cargo.toml").write_text(
+    '[package]\nname = "tarski"\n', encoding="utf-8"
   )
-  core_manifest = lint_dir / "crates" / "repo_lint_core" / "Cargo.toml"
-  core_manifest.write_text('[package]\nname = "repo_lint_core"\n', encoding="utf-8")
+  core_manifest = lint_dir / "crates" / "tarski_core" / "Cargo.toml"
+  core_manifest.write_text('[package]\nname = "tarski_core"\n', encoding="utf-8")
 
-  exe_name = "repo_lint.exe" if os.name == "nt" else "repo_lint"
+  exe_name = "tarski.exe" if os.name == "nt" else "tarski"
   compiled = lint_dir / "target" / "debug" / exe_name
   cargo_calls: list[list[str]] = []
 
@@ -256,15 +256,15 @@ def test_resolve_repo_lint_binary_tracks_workspace_core_and_ignores_lsp(
   monkeypatch.setattr(git_diff, "resolve_executable", lambda name: f"/usr/bin/{name}")
   monkeypatch.setattr(git_diff.subprocess, "run", fake_build)
 
-  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert resolve_tarski_binary(tmp_path) == compiled
   assert len(cargo_calls) == 1
-  assert cargo_calls[0][-2:] == ["--bin", "repo_lint"]
+  assert cargo_calls[0][-2:] == ["--bin", "tarski"]
 
   future_ns = compiled.stat().st_mtime_ns + 10_000_000
   os.utime(lsp_src, ns=(future_ns, future_ns))
-  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert resolve_tarski_binary(tmp_path) == compiled
   assert len(cargo_calls) == 1
 
   os.utime(core_src, ns=(future_ns + 10_000_000, future_ns + 10_000_000))
-  assert resolve_repo_lint_binary(tmp_path) == compiled
+  assert resolve_tarski_binary(tmp_path) == compiled
   assert len(cargo_calls) == 2

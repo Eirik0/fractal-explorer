@@ -102,4 +102,4 @@ runs:
       with:
         workspaces: |
           . -> target
-          tools/repo_lint -> target
+          tools/tarski -> target

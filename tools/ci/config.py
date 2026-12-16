@@ -15,7 +15,7 @@ DEFAULT_PROJECT_MANIFEST_REL = "project.toml"
 DEFAULT_JOB_TIMEOUT_MINUTES = 15
 
 VALID_STRATA = frozenset({"s0", "s1", "s2"})
-SUPPORTED_PREBUILT_TOOLS = frozenset({"repo-lint"})
+SUPPORTED_PREBUILT_TOOLS = frozenset({"tarski"})
 WILDCARD_CHARS = frozenset({"*", "?"})
 UNSUPPORTED_GLOB_CHARS = frozenset({"[", "]", "{", "}"})
 

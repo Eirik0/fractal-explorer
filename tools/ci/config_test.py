@@ -280,19 +280,19 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   for dep in dev_deps:
     assert _is_exact_py_dep(dep)
 
-  repo_lint_cargo = decoders.load_toml_object(
-    (config.REPO_ROOT / "tools" / "repo_lint" / "Cargo.toml").read_text(encoding="utf-8")
+  tarski_cargo = decoders.load_toml_object(
+    (config.REPO_ROOT / "tools" / "tarski" / "Cargo.toml").read_text(encoding="utf-8")
   )
-  repo_lint_ver = str(
-    cast("dict[str, object]", cast("dict[str, object]", repo_lint_cargo["workspace"])["package"])[
+  tarski_ver = str(
+    cast("dict[str, object]", cast("dict[str, object]", tarski_cargo["workspace"])["package"])[
       "version"
     ]
   )
   vscode_pkg = decoders.load_json_object(
-    (config.REPO_ROOT / "tools" / "vscode-repo-lint" / "package.json").read_text(encoding="utf-8")
+    (config.REPO_ROOT / "tools" / "vscode-tarski" / "package.json").read_text(encoding="utf-8")
   )
-  assert _is_exact_semver(repo_lint_ver)
-  assert vscode_pkg["version"] == repo_lint_ver
+  assert _is_exact_semver(tarski_ver)
+  assert vscode_pkg["version"] == tarski_ver
 
 
 def test_action_sha_pinning_and_timeouts() -> None:
@@ -387,7 +387,7 @@ def test_config_rejects_invalid_dags_paths_timeouts_fetch_depth_and_env(tmp_path
       "references unknown target",
     ),
     (
-      f'{base_job}tool_deps = ["repo-lint"]\npaths = ["@node"]\n',
+      f'{base_job}tool_deps = ["tarski"]\npaths = ["@node"]\n',
       "without depending on its producer job",
     ),
   )
@@ -401,7 +401,7 @@ def test_target_dag_validation_and_zero_toolchain_prebuilt_handoff(tmp_path: Pat
   _write_minimal_repo(tmp_path, MINIMAL_TOML_HEADER)
   project_toml = """
 [[targets]]
-id = "repo-lint"
+id = "tarski"
 stratum = "s0"
 paths = ["package.json"]
 
@@ -417,8 +417,8 @@ paths = ["src/**"]
 id = "check-s0"
 emoji = "🏛️"
 toolchains = ["node"]
-produces_tool = "repo-lint"
-targets = ["repo-lint"]
+produces_tool = "tarski"
+targets = ["tarski"]
 paths = ["@node"]
 step_name = "S0"
 run = ["echo s0"]
@@ -427,11 +427,11 @@ run = ["echo s0"]
 id = "check-thresholds"
 emoji = "📏"
 toolchains = []
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 needs = ["check-s0"]
 targets = ["app"]
 step_name = "Thresholds"
-run = ["repo_lint check-thresholds"]
+run = ["tarski check-thresholds"]
 """
   )
   parsed = config.parse_config(valid_ci, repo_root=tmp_path, project_toml=project_toml)
@@ -500,7 +500,7 @@ run = ["echo lint"]
 id = "bad"
 emoji = "📏"
 toolchains = []
-tool_deps = ["repo-lint"]
+tool_deps = ["tarski"]
 targets = ["app"]
 step_name = "Bad"
 run = ["echo bad"]
@@ -509,9 +509,7 @@ run = ["echo bad"]
   with pytest.raises(ValueError, match="empty toolchains without a prebuilt tool_deps producer"):
     config.parse_config(no_producer_ci, repo_root=tmp_path, project_toml=project_toml)
 
-  unsupported_tool_ci = valid_ci.replace(
-    'produces_tool = "repo-lint"', 'produces_tool = "other-bin"'
-  )
+  unsupported_tool_ci = valid_ci.replace('produces_tool = "tarski"', 'produces_tool = "other-bin"')
   with pytest.raises(ValueError, match="unsupported produces_tool 'other-bin'"):
     config.parse_config(unsupported_tool_ci, repo_root=tmp_path, project_toml=project_toml)
 
@@ -522,13 +520,13 @@ run = ["echo bad"]
 id = "check-s0-dup"
 emoji = "🏛️"
 toolchains = ["node"]
-produces_tool = "repo-lint"
-targets = ["repo-lint"]
+produces_tool = "tarski"
+targets = ["tarski"]
 step_name = "Dup"
 run = ["echo dup"]
 """
   )
-  with pytest.raises(ValueError, match="Duplicate produces_tool 'repo-lint'"):
+  with pytest.raises(ValueError, match="Duplicate produces_tool 'tarski'"):
     config.parse_config(dup_producer_ci, repo_root=tmp_path, project_toml=project_toml)
 
   matrix_mismatch_ci = valid_ci.replace(

@@ -16,10 +16,10 @@ from tools.ci.decoders import load_json_object, load_toml_object
 from tools.ci.git_cli import resolve_executable
 
 
-DEFAULT_EXTENSION_REL = "tools/vscode-repo-lint"
-DEFAULT_DIST_REL = "target/vscode-repo-lint/dist"
-DEFAULT_OUTPUT_DIR_REL = "target/vscode-repo-lint"
-REPO_LINT_CARGO_REL = "tools/repo_lint/Cargo.toml"
+DEFAULT_EXTENSION_REL = "tools/vscode-tarski"
+DEFAULT_DIST_REL = "target/vscode-tarski/dist"
+DEFAULT_OUTPUT_DIR_REL = "target/vscode-tarski"
+TARSKI_CARGO_REL = "tools/tarski/Cargo.toml"
 DETERMINISTIC_ZIP_TIMESTAMP = (2026, 1, 1, 0, 0, 0)
 ZIP_REGULAR_FILE_EXTERNAL_ATTR = 0o100644 << 16
 SEMVER_PART_COUNT = 3
@@ -230,7 +230,7 @@ def load_extension_metadata(
   *,
   extension_dir: Path | None = None,
 ) -> ExtensionMetadata:
-  """Decode and validate tools/vscode-repo-lint/package.json against S0 zero-dep laws."""
+  """Decode and validate tools/vscode-tarski/package.json against S0 zero-dep laws."""
   ext_root = (repo_root / DEFAULT_EXTENSION_REL) if extension_dir is None else extension_dir
   pkg_path = ext_root / "package.json"
   if not pkg_path.is_file():
@@ -251,18 +251,18 @@ def load_extension_metadata(
     msg = f"Extension version '{version}' must be exact X.Y.Z semver"
     raise ValueError(msg)
 
-  expected_version = _read_repo_lint_version(repo_root)
+  expected_version = _read_tarski_version(repo_root)
   if expected_version is not None and version != expected_version:
     msg = (
       f"Extension version '{version}' in {pkg_path} must match "
-      f"{REPO_LINT_CARGO_REL} version '{expected_version}'"
+      f"{TARSKI_CARGO_REL} version '{expected_version}'"
     )
     raise ValueError(msg)
 
   raw_main = raw.get("main")
   if raw_main not in {
     "./dist/extension.js",
-    "../../target/vscode-repo-lint/dist/extension.js",
+    "../../target/vscode-tarski/dist/extension.js",
   }:
     msg = "Extension package.json 'main' must target compiled 'dist/extension.js'"
     raise ValueError(msg)
@@ -433,7 +433,7 @@ def _collect_dist_assets(compiled_dist: Path) -> list[tuple[str, bytes]]:
   if not compiled_dist.is_dir():
     msg = (
       f"Compiled extension output directory not found at {compiled_dist}; "
-      "run 'npx tsc -b tools/vscode-repo-lint/tsconfig.json' first"
+      "run 'npx tsc -b tools/vscode-tarski/tsconfig.json' first"
     )
     raise ValueError(msg)
 
@@ -482,8 +482,8 @@ def _is_exact_semver(version: str) -> bool:
   return len(parts) == SEMVER_PART_COUNT and all(p.isascii() and p.isdigit() for p in parts)
 
 
-def _read_repo_lint_version(repo_root: Path) -> str | None:
-  cargo_path = repo_root / REPO_LINT_CARGO_REL
+def _read_tarski_version(repo_root: Path) -> str | None:
+  cargo_path = repo_root / TARSKI_CARGO_REL
   if not cargo_path.is_file():
     return None
   doc = load_toml_object(cargo_path.read_text(encoding="utf-8"))

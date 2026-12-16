@@ -486,8 +486,8 @@ def _seed_scoped_release_repo(repo: Path) -> None:
   _write_release_manifest(repo, "0.2.0")
   (repo / "Cargo.lock").write_text("# lock\n", encoding="utf-8")
   (repo / "LICENSE").write_text("MIT\n", encoding="utf-8")
-  (repo / "tools" / "repo_lint").mkdir(parents=True)
-  (repo / "tools" / "repo_lint" / "Cargo.toml").write_text(
+  (repo / "tools" / "tarski").mkdir(parents=True)
+  (repo / "tools" / "tarski" / "Cargo.toml").write_text(
     '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.1.0"\n',
     encoding="utf-8",
   )
@@ -529,10 +529,10 @@ def _seed_scoped_release_repo(repo: Path) -> None:
     'trigger_paths = ["Cargo.lock", "Cargo.toml", "LICENSE"]\n'
     'trigger_targets = ["server"]\n\n'
     "[[release.subprojects]]\n"
-    'id = "repo-lint"\n'
-    'manifest_path = "tools/repo_lint/Cargo.toml"\n'
-    'tag_prefix = "repo-lint/v"\n'
-    'trigger_paths = ["tools/repo_lint/**"]\n\n'
+    'id = "tarski"\n'
+    'manifest_path = "tools/tarski/Cargo.toml"\n'
+    'tag_prefix = "tarski/v"\n'
+    'trigger_paths = ["tools/tarski/**"]\n\n'
     "[[release.subprojects]]\n"
     'id = "vscode-ext"\n'
     'manifest_path = "tools/vscode-ext/package.json"\n'
@@ -553,16 +553,16 @@ def test_scoped_release_gate_and_subproject_tag_plans(
   # Initial subproject baseline tags are planned even while primary S1 has no changes.
   sub_initial = release.compute_subproject_tag_plans(tmp_path)
   assert [(s.id, s.should_tag, s.tag) for s in sub_initial] == [
-    ("repo-lint", True, "repo-lint/v0.1.0"),
+    ("tarski", True, "tarski/v0.1.0"),
     ("vscode-ext", True, "vscode-ext/v0.1.0"),
   ]
-  _run_test_git(tmp_path, "tag", "repo-lint/v0.1.0")
+  _run_test_git(tmp_path, "tag", "tarski/v0.1.0")
   _run_test_git(tmp_path, "tag", "vscode-ext/v0.1.0")
 
-  # Editing docs, excluded smoke test, and repo_lint skips primary release and tags only repo-lint.
+  # Editing docs, excluded smoke test, and tarski skips primary release and tags only tarski.
   (tmp_path / "docs" / "guide.md").write_text("# Guide v2\n", encoding="utf-8")
   (tmp_path / "web-ui" / "smoke_test.ts").write_text("export const s = 2;\n", encoding="utf-8")
-  (tmp_path / "tools" / "repo_lint" / "lib.rs").write_text("pub fn lint() {}\n", encoding="utf-8")
+  (tmp_path / "tools" / "tarski" / "lib.rs").write_text("pub fn lint() {}\n", encoding="utf-8")
   _commit_all(tmp_path, "s0 and docs only")
 
   skipped_primary = release.compute_release_plan(tmp_path)
@@ -572,10 +572,10 @@ def test_scoped_release_gate_and_subproject_tag_plans(
 
   subs_after_lint = release.compute_subproject_tag_plans(tmp_path)
   assert [(s.id, s.should_tag, s.tag) for s in subs_after_lint] == [
-    ("repo-lint", True, "repo-lint/v0.1.1"),
+    ("tarski", True, "tarski/v0.1.1"),
     ("vscode-ext", False, "vscode-ext/v0.1.0"),
   ]
-  _run_test_git(tmp_path, "tag", "repo-lint/v0.1.1")
+  _run_test_git(tmp_path, "tag", "tarski/v0.1.1")
 
   # Editing a transitive artifact_deps UI file triggers primary v0.2.1 without touching subprojects.
   (tmp_path / "web-ui" / "app.ts").write_text("export const x = 2;\n", encoding="utf-8")
@@ -587,14 +587,14 @@ def test_scoped_release_gate_and_subproject_tag_plans(
   assert all(not sub.should_tag for sub in subs_after_ui)
 
   # Minor bump in subproject manifest resets patch to .0.
-  (tmp_path / "tools" / "repo_lint" / "Cargo.toml").write_text(
+  (tmp_path / "tools" / "tarski" / "Cargo.toml").write_text(
     '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.2.0"\n',
     encoding="utf-8",
   )
-  _commit_all(tmp_path, "bump repo_lint minor floor")
+  _commit_all(tmp_path, "bump tarski minor floor")
   subs_after_minor = release.compute_subproject_tag_plans(tmp_path)
   assert subs_after_minor[0].should_tag is True
-  assert subs_after_minor[0].tag == "repo-lint/v0.2.0"
+  assert subs_after_minor[0].tag == "tarski/v0.2.0"
 
   # CLI plan writes both release and subproject outputs cleanly.
   gh_output = tmp_path / "gh_output.txt"
@@ -607,7 +607,7 @@ def test_scoped_release_gate_and_subproject_tag_plans(
   out_text = gh_output.read_text(encoding="utf-8")
   assert "should_release=true\n" in out_text
   assert "has_subproject_tags=true\n" in out_text
-  assert "subproject_tags=repo-lint/v0.2.0\n" in out_text
+  assert "subproject_tags=tarski/v0.2.0\n" in out_text
   assert "### Subproject Tags" in gh_summary.read_text(encoding="utf-8")
 
 
