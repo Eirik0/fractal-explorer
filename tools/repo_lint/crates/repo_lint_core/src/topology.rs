@@ -4,6 +4,7 @@ mod config_fix;
 mod config_sort;
 mod doc_parity;
 mod prop_tests;
+mod python_strata;
 mod rust_graph;
 mod target_dag;
 mod test_layout;
@@ -17,6 +18,7 @@ use oxc_ast::ast::ModuleDeclaration;
 use oxc_parser::Parser as OxcParser;
 use oxc_span::SourceType;
 
+use self::python_strata::PythonStratumIndex;
 use self::target_dag::collect_cargo_dep_tables;
 use crate::config::{
   RepoLintConfig,
@@ -78,6 +80,7 @@ pub fn collect_static_import_pairs(vfs: &RepoVfs) -> BTreeSet<(String, String)> 
     }
   }
   rust_graph::collect_rust_mod_import_pairs(vfs, &mut pairs);
+  python_strata::collect_python_import_pairs(vfs, &mut pairs);
   pairs
 }
 
@@ -376,6 +379,11 @@ fn is_kebab_dir_segment(seg: &str) -> bool {
     && seg.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+struct StratumImportLookup<'a> {
+  file_set: BTreeSet<String>,
+  py_index: PythonStratumIndex<'a>,
+}
+
 fn check_stratum_import_isolation(
   vfs: &RepoVfs,
   cfg: &RepoLintConfig,
@@ -385,9 +393,12 @@ fn check_stratum_import_isolation(
     return Ok(());
   }
   let files = vfs.files();
-  let file_set: BTreeSet<String> = files.iter().cloned().collect();
+  let lookup = StratumImportLookup {
+    file_set: files.iter().cloned().collect(),
+    py_index: PythonStratumIndex::new(files, &cfg.targets),
+  };
   for rel in files {
-    check_stratum_import_entry(vfs, cfg, &file_set, rel, diags)?;
+    check_stratum_import_entry(vfs, cfg, &lookup, rel, diags)?;
   }
   Ok(())
 }
@@ -399,18 +410,25 @@ fn check_single_stratum_import_file(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   if cfg.targets.is_empty()
-    || !(rel == "Cargo.toml" || rel.ends_with("/Cargo.toml") || has_ext(rel, "ts"))
+    || !(rel == "Cargo.toml"
+      || rel.ends_with("/Cargo.toml")
+      || has_ext(rel, "ts")
+      || has_ext(rel, "py"))
   {
     return Ok(());
   }
-  let file_set: BTreeSet<String> = vfs.files().iter().cloned().collect();
-  check_stratum_import_entry(vfs, cfg, &file_set, rel, diags)
+  let files = vfs.files();
+  let lookup = StratumImportLookup {
+    file_set: files.iter().cloned().collect(),
+    py_index: PythonStratumIndex::new(files, &cfg.targets),
+  };
+  check_stratum_import_entry(vfs, cfg, &lookup, rel, diags)
 }
 
 fn check_stratum_import_entry(
   vfs: &RepoVfs,
   cfg: &RepoLintConfig,
-  file_set: &BTreeSet<String>,
+  lookup: &StratumImportLookup<'_>,
   rel: &str,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
@@ -430,7 +448,7 @@ fn check_stratum_import_entry(
   } else if has_ext(rel, "ts") {
     let raw = vfs.read_utf8(rel)?;
     for spec in extract_ts_import_specifiers(rel, raw) {
-      if let Some(target) = resolve_ts_import_target(rel, &spec, file_set)
+      if let Some(target) = resolve_ts_import_target(rel, &spec, &lookup.file_set)
         && let Some(to_stratum) = classify_stratum(&cfg.targets, &target)
         && to_stratum != from_stratum
       {
@@ -444,6 +462,9 @@ fn check_stratum_import_entry(
         ));
       }
     }
+  } else if has_ext(rel, "py") {
+    let raw = vfs.read_utf8(rel)?;
+    lookup.py_index.check_file(rel, from_stratum, raw, diags);
   }
   Ok(())
 }

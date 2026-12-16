@@ -6,13 +6,16 @@ use std::path::Path;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser as OxcParser;
 use oxc_span::SourceType;
+use ruff_python_ast::token::TokenKind;
+use ruff_python_ast::{PySourceType, PythonVersion};
+use ruff_python_parser::ParseOptions;
+use ruff_text_size::Ranged;
 
 use super::comments::scan_rust_comment_spans;
 use super::proof_symbols::{ProofCorpus, load_proof_corpus};
 use super::proofs::{
   has_live_proof_ref,
   rust_doc_prefix,
-  scan_python_hash_comment_spans,
   split_markdown_proof_raw_token,
   strip_plain_proof_ref,
   strip_proof_ref_pill,
@@ -187,12 +190,22 @@ fn collect_python_proof_links(
   proofs: &ProofsConfig,
   links: &mut Vec<ProofRefLink>,
 ) {
+  let opts = ParseOptions::from(PySourceType::Python).with_target_version(PythonVersion::PY315);
+  let parsed = ruff_python_parser::parse_unchecked(source, opts);
   let marker = proofs.marker();
   let plain_prefix = proofs.plain_prefix();
-  for (_, span) in scan_python_hash_comment_spans(source) {
-    let body = &source[span.start()..span.end()];
-    if has_live_proof_ref(body, &marker) {
-      push_plain_comment_link(span.start(), body, &plain_prefix, corpus, links);
+  for tok in parsed.tokens() {
+    if tok.kind() != TokenKind::Comment {
+      continue;
+    }
+    let start = tok.start().to_usize().min(source.len());
+    let end = tok.end().to_usize().min(source.len()).max(start);
+    let raw = &source[start..end];
+    if let Some(body) = raw.strip_prefix('#') {
+      let clean = body.trim_end_matches('\r');
+      if has_live_proof_ref(clean, &marker) {
+        push_plain_comment_link(start + 1, clean, &plain_prefix, corpus, links);
+      }
     }
   }
 }

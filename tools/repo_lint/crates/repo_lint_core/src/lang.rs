@@ -17,7 +17,9 @@ use std::path::Path;
 use self::css::{check_css_file, check_css_vfs};
 use self::html::check_html_hygiene;
 use self::markdown::check_markdown_file;
-use self::python::check_python_file;
+pub use self::python::count_python_suppressions;
+use self::python::{check_python_file, check_python_proof_refs};
+pub(crate) use self::python::{parse_python_315, python_file_has_executable_code};
 use self::rust::{CrateMountMap, RustFileContext, check_rust_file, check_rust_proof_refs};
 pub use self::ts::is_allowed_ts_boundary_suppression;
 use self::ts::{check_ts_file, check_ts_proof_refs};
@@ -52,9 +54,10 @@ pub(crate) fn check_languages_for_domains(
   let run_proofs = domains.contains(&CheckDomain::Proofs);
   let run_rust = domains.contains(&CheckDomain::Rust);
   let run_ts = domains.contains(&CheckDomain::Ts);
+  let run_python = domains.contains(&CheckDomain::Python);
   let run_css = domains.contains(&CheckDomain::Css);
   let run_html = domains.contains(&CheckDomain::Html);
-  let needs_file_loop = run_topology || run_proofs || run_rust || run_ts || run_html;
+  let needs_file_loop = run_topology || run_proofs || run_rust || run_ts || run_python || run_html;
 
   let files = vfs.files();
   let mut diags = Vec::new();
@@ -199,9 +202,23 @@ impl LanguagePass<'_> {
     } else if ext.eq_ignore_ascii_case("html") && self.domains.contains(&CheckDomain::Html) {
       let content = vfs.read_utf8(rel)?;
       check_html_hygiene(rel, content, &mut self.diags);
-    } else if ext.eq_ignore_ascii_case("py") && run_proofs {
-      let content = vfs.read_utf8(rel)?;
-      check_python_file(rel, content, &mut self.proof_tracker, &mut self.diags);
+    } else if ext.eq_ignore_ascii_case("py") {
+      let run_python = self.domains.contains(&CheckDomain::Python);
+      if run_python {
+        let content = vfs.read_utf8(rel)?;
+        check_python_file(
+          rel,
+          content,
+          self.cfg,
+          run_proofs.then_some(&mut self.proof_tracker),
+          &mut self.diags,
+        );
+      } else if run_proofs {
+        let content = vfs.read_utf8(rel)?;
+        if content.contains(self.proof_tracker.marker()) {
+          check_python_proof_refs(rel, content, &mut self.proof_tracker, &mut self.diags);
+        }
+      }
     } else if ext.eq_ignore_ascii_case("md") {
       let run_topology = self.domains.contains(&CheckDomain::Topology);
       if run_topology || run_proofs {

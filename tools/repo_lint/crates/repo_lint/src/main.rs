@@ -24,15 +24,15 @@ use repo_lint_core::vfs::{RepoVfs, scan_empty_dirs_on_disk};
 use self::repo_io::{
   discover_repo_files,
   discover_workspace_crate_names,
+  load_baseline,
   load_config,
-  load_non_py_baseline,
   read_utf8,
 };
 
 const USAGE: &str = "\
 Usage:
-  repo_lint check [--root <dir>] [--domain=<all|topology|proofs|rust|ts|css|html>[,...]] [--format=human|agent-jsonl|github]
-  repo_lint fix [--root <dir>] [--domain=<all|topology|proofs|rust|ts|css|html>[,...]] [--dry-run] [--format=human|agent-jsonl|github]
+  repo_lint check [--root <dir>] [--domain=<all|topology|proofs|rust|ts|python|css|html>[,...]] [--format=human|agent-jsonl|github]
+  repo_lint fix [--root <dir>] [--domain=<all|topology|proofs|rust|ts|python|css|html>[,...]] [--dry-run] [--format=human|agent-jsonl|github]
   repo_lint check-thresholds [--root <dir>] [--base <ref>] [--format=human|agent-jsonl|github]
   repo_lint check-symbols [--root <dir>] [--format=human|agent-jsonl|github] <artifact>...
   repo_lint emit-contracts [--root <dir>] [--check] [--format=human|agent-jsonl|github]
@@ -187,7 +187,7 @@ fn run_check_domains(
   domains: &BTreeSet<CheckDomain>,
 ) -> Result<Vec<Diagnostic>, LintError> {
   let cfg = load_config(repo_root)?;
-  let baseline = load_non_py_baseline(repo_root, &cfg.general.baseline_path)?;
+  let baseline = load_baseline(repo_root, &cfg.general.baseline_path)?;
   let files = discover_repo_files(repo_root)?;
   let empty_dirs = if domains.contains(&CheckDomain::Topology) {
     scan_empty_dirs_on_disk(repo_root, &cfg.topology.checked_dir_roots)?

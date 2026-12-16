@@ -42,6 +42,7 @@ pub const STRAY: u8 = 1;
 """
 import tools.unimported
 """
+NESTED_LABEL = f"{str("a(")}"
 from tools.a import (
   helper,
 )
@@ -127,8 +128,8 @@ demo_widget_allowed_in_exempt_dictionary
     "expected unregistered S0 crate stray_tool to trigger target-dag-cargo-sync: {diags:?}"
   );
   assert!(
-    rules.contains("target-dag-python-sync"),
-    "expected missing tool-b -> tool-a deps edge (artifact_deps does not satisfy Python import): {diags:?}"
+    diags.iter().any(|d| d.rule == "target-dag-python-sync" && d.span.is_some()),
+    "expected spanned missing tool-b -> tool-a deps edge (even after PEP 701 nested-quote f-string): {diags:?}"
   );
   assert_eq!(
     diags.iter().filter(|d| d.rule == "project-portability").count(),

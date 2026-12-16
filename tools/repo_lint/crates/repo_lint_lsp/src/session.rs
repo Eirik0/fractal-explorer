@@ -8,8 +8,8 @@ use repo_lint_core::config::{
   DEFAULT_CONFIG_NAME,
   RepoLintConfig,
   filter_file_baseline,
+  load_baseline_from_vfs,
   load_config_from_vfs,
-  load_non_py_baseline_from_vfs,
 };
 use repo_lint_core::diagnostics::{Diagnostic, LintError, TextEdit, normalize_rel_path};
 use repo_lint_core::vfs::RepoVfs;
@@ -161,20 +161,16 @@ impl WorkspaceSession {
         }
         Err(err) => return Err(err),
       };
-      let live_baseline =
-        match load_non_py_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path) {
-          Ok(base) => base,
-          Err(LintError::Parse { path, message }) => {
-            if normalize_rel_path(&path) == norm {
-              return Err(LintError::Parse { path, message });
-            }
-            return Ok(AnalyzedDocument {
-              raw_diagnostics: Vec::new(),
-              lsp_diagnostics: Vec::new(),
-            });
+      let live_baseline = match load_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path) {
+        Ok(base) => base,
+        Err(LintError::Parse { path, message }) => {
+          if normalize_rel_path(&path) == norm {
+            return Err(LintError::Parse { path, message });
           }
-          Err(err) => return Err(err),
-        };
+          return Ok(AnalyzedDocument { raw_diagnostics: Vec::new(), lsp_diagnostics: Vec::new() });
+        }
+        Err(err) => return Err(err),
+      };
       let diags = repo_lint_core::check_file(&overlaid, &live_cfg, &norm)?;
       filter_file_baseline(diags, &live_baseline)
     } else {
@@ -204,7 +200,7 @@ impl WorkspaceSession {
     let overlaid = self.base_vfs.with_overlay(&norm, text.as_bytes().to_vec());
     let (active_cfg, active_baseline) = if self.is_policy_or_waiver_manifest(&norm) {
       let live_cfg = load_config_from_vfs(&overlaid)?;
-      let live_base = load_non_py_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path)?;
+      let live_base = load_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path)?;
       (live_cfg, live_base)
     } else {
       let SessionPolicyState::Ready { cfg, baseline } = &self.policy else {
@@ -437,7 +433,7 @@ fn build_resilient_policy_state(
   fallback_cfg: RepoLintConfig,
 ) -> SessionPolicyState {
   match load_config_from_vfs(base_vfs) {
-    Ok(cfg) => match load_non_py_baseline_from_vfs(base_vfs, &cfg.general.baseline_path) {
+    Ok(cfg) => match load_baseline_from_vfs(base_vfs, &cfg.general.baseline_path) {
       Ok(baseline) => SessionPolicyState::Ready { cfg, baseline },
       Err(LintError::Parse { path, .. }) => SessionPolicyState::ManifestError {
         manifest_rel: normalize_rel_path(&path),

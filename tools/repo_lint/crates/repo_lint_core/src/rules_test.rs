@@ -7,6 +7,7 @@ fn check_domain_parse_covers_all_canonical_names_and_rejects_unknowns() {
     ("proofs", CheckDomain::Proofs),
     ("rust", CheckDomain::Rust),
     ("ts", CheckDomain::Ts),
+    ("python", CheckDomain::Python),
     ("css", CheckDomain::Css),
     ("html", CheckDomain::Html),
   ];

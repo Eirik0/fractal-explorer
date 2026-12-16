@@ -81,36 +81,54 @@ pub(crate) fn check_comment_text(
   comment: &str,
   diags: &mut Vec<Diagnostic>,
 ) {
-  let stripped =
-    comment.trim_start_matches("//").trim_start_matches("/*").trim_end_matches("*/").trim();
+  check_comment_text_with_span(rel, line, None, comment, diags);
+}
+
+pub(crate) fn check_comment_text_with_span(
+  rel: &str,
+  line: usize,
+  span: Option<ByteSpan>,
+  comment: &str,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let stripped = if comment.starts_with('#') {
+    comment.trim_start_matches('#').trim()
+  } else {
+    comment.trim_start_matches("//").trim_start_matches("/*").trim_end_matches("*/").trim()
+  };
   if stripped.len() >= MIN_BANNER_REPEAT
     && BANNER_CHARS.iter().any(|&ch| {
       let pat: String = std::iter::repeat_n(ch, MIN_BANNER_REPEAT).collect();
       stripped.contains(&pat)
     })
   {
-    diags.push(Diagnostic::error(
-      rel,
-      line,
-      "comment-hygiene",
-      "ASCII divider banner comment is forbidden.",
-    ));
+    let diag =
+      Diagnostic::error(rel, line, "comment-hygiene", "ASCII divider banner comment is forbidden.");
+    diags.push(match span {
+      Some(s) => diag.with_span(s),
+      None => diag,
+    });
   }
   for marker in ["TODO", "FIXME"] {
-    if let Some(idx) = stripped.find(marker) {
+    let found = stripped.match_indices(marker).any(|(idx, _)| {
       let before_ok = idx == 0 || !stripped.as_bytes()[idx - 1].is_ascii_alphanumeric();
       let after_idx = idx + marker.len();
       let after_ok =
         after_idx == stripped.len() || matches!(stripped.as_bytes()[after_idx], b':' | b' ' | b'(');
-      if before_ok && after_ok {
-        diags.push(Diagnostic::error(
-          rel,
-          line,
-          "comment-hygiene",
-          format!("Untracked `{marker}` comment is forbidden; track items under `docs/plans/`."),
-        ));
-        break;
-      }
+      before_ok && after_ok
+    });
+    if found {
+      let diag = Diagnostic::error(
+        rel,
+        line,
+        "comment-hygiene",
+        format!("Untracked `{marker}` comment is forbidden; track items under `docs/plans/`."),
+      );
+      diags.push(match span {
+        Some(s) => diag.with_span(s),
+        None => diag,
+      });
+      break;
     }
   }
 }

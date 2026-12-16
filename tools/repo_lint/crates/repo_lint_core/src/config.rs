@@ -13,7 +13,6 @@ pub const DEFAULT_CONFIG_NAME: &str = "repo_lint.toml";
 const DEFAULT_PROJECT_MANIFEST: &str = "project.toml";
 const DEFAULT_PROOFS_DIR: &str = "docs/proofs";
 const DEFAULT_PROOFS_PREFIX: &str = "proof-ref";
-const PY_RULE_PREFIX: &str = "py-";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -233,12 +232,12 @@ pub fn load_config_from_vfs(vfs: &RepoVfs) -> Result<RepoLintConfig, LintError> 
   }
 }
 
-/// Load non-Python rule waivers from `baseline_rel` inside `vfs`, if present.
+/// Load all rule waivers from `baseline_rel` inside `vfs`, if present.
 ///
 /// # Errors
 ///
 /// Returns `LintError` when an existing waiver file is unreadable or invalid TOML.
-pub fn load_non_py_baseline_from_vfs(
+pub fn load_baseline_from_vfs(
   vfs: &RepoVfs,
   baseline_rel: &str,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
@@ -246,7 +245,7 @@ pub fn load_non_py_baseline_from_vfs(
     return Ok(BTreeMap::new());
   }
   let raw = vfs.read_utf8(baseline_rel)?;
-  parse_non_py_baseline(raw, baseline_rel)
+  parse_baseline(raw, baseline_rel)
 }
 
 /// Parse `repo_lint.toml` policy text and optional `project.toml` manifest text.
@@ -306,35 +305,24 @@ pub fn extract_allowed_suppression_paths(raw_toml: &str) -> BTreeSet<String> {
   out
 }
 
-/// Parse non-Python rule waiver entries from `repo_lint_waivers.toml` text.
+/// Parse all rule waiver entries from `repo_lint_waivers.toml` text across all languages.
 ///
 /// # Errors
 ///
 /// Returns `LintError::Parse` when the waiver file is invalid TOML.
-pub fn parse_non_py_baseline(
+pub fn parse_baseline(
   raw: &str,
   baseline_rel: &str,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
-  const PY_SHARED_AST_RULES: &[&str] =
-    &["no-ambiguous-bool-params", "no-nested-named-fns", "prop-case-bound", "test-prop-tail-band"];
   let doc: BaselineDocument = toml::from_str(raw)
     .map_err(|err| LintError::Parse { path: baseline_rel.to_owned(), message: err.to_string() })?;
-  let mut filtered = BTreeMap::new();
+  let mut normalized = BTreeMap::new();
   for (file, rules) in doc.entries {
-    let norm = normalize_rel_path(&file);
-    let is_py_file = has_ext(&norm, "py");
-    let non_py: BTreeSet<String> = rules
-      .into_iter()
-      .filter(|rule| {
-        !(rule.starts_with(PY_RULE_PREFIX)
-          || is_py_file && PY_SHARED_AST_RULES.contains(&rule.as_str()))
-      })
-      .collect();
-    if !non_py.is_empty() {
-      filtered.insert(norm, non_py);
+    if !rules.is_empty() {
+      normalized.insert(normalize_rel_path(&file), rules);
     }
   }
-  Ok(filtered)
+  Ok(normalized)
 }
 
 /// Parse all `(file, rule)` waiver pairs from `repo_lint_waivers.toml` text.

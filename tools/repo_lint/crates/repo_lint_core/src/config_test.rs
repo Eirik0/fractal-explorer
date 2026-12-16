@@ -8,8 +8,8 @@ use super::{
   glob_matches,
   is_standalone_test_path,
   line_number_at_offset,
+  parse_baseline,
   parse_baseline_waiver_set,
-  parse_non_py_baseline,
   strip_jsonc_comments,
 };
 use crate::diagnostics::Diagnostic;
@@ -84,15 +84,26 @@ fn broken() {}
 \"src/a.rs\" = [\"rust-public-first\", \"py-public-first\", \"prop-case-bound\"]
 \"tools/b.py\" = [\"py-call-stepdown\", \"prop-case-bound\", \"file-budget\"]
 ";
-  let non_py = parse_non_py_baseline(toml_waivers, "repo_lint_waivers.toml").expect("toml non-py");
+  let parsed_base = parse_baseline(toml_waivers, "repo_lint_waivers.toml").expect("toml waivers");
   assert_eq!(
-    non_py,
+    parsed_base,
     BTreeMap::from([
       (
         "src/a.rs".to_owned(),
-        BTreeSet::from(["prop-case-bound".to_owned(), "rust-public-first".to_owned()])
+        BTreeSet::from([
+          "prop-case-bound".to_owned(),
+          "py-public-first".to_owned(),
+          "rust-public-first".to_owned()
+        ])
       ),
-      ("tools/b.py".to_owned(), BTreeSet::from(["file-budget".to_owned()])),
+      (
+        "tools/b.py".to_owned(),
+        BTreeSet::from([
+          "file-budget".to_owned(),
+          "prop-case-bound".to_owned(),
+          "py-call-stepdown".to_owned()
+        ])
+      ),
     ])
   );
   let all = parse_baseline_waiver_set(toml_waivers, "repo_lint_waivers.toml").expect("toml set");

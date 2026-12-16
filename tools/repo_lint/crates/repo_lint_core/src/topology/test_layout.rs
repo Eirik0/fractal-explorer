@@ -19,6 +19,7 @@ use crate::config::{
   strip_jsonc_comments,
 };
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
+use crate::lang::python_file_has_executable_code;
 use crate::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 use crate::vfs::RepoVfs;
 
@@ -196,7 +197,6 @@ fn is_executable_prod_file(vfs: &RepoVfs, rel: &str) -> Result<bool, LintError> 
     || rel.ends_with(".d.ts")
     || rel.ends_with("__init__.py")
     || rel.ends_with("__main__.py")
-    || has_ext(rel, "py")
   {
     return Ok(false);
   }
@@ -207,6 +207,10 @@ fn is_executable_prod_file(vfs: &RepoVfs, rel: &str) -> Result<bool, LintError> 
   if has_ext(rel, "ts") {
     let content = vfs.read_utf8(rel)?;
     return Ok(ts_file_has_executable_code(rel, content));
+  }
+  if has_ext(rel, "py") {
+    let content = vfs.read_utf8(rel)?;
+    return Ok(python_file_has_executable_code(content));
   }
   Ok(false)
 }

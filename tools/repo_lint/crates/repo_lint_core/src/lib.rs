@@ -19,8 +19,8 @@ use self::config::{
   RepoLintConfig,
   filter_and_check_baseline,
   filter_file_baseline,
+  load_baseline_from_vfs,
   load_config_from_vfs,
-  load_non_py_baseline_from_vfs,
 };
 use self::diagnostics::{
   Diagnostic,
@@ -158,7 +158,7 @@ pub fn fix_file_in_vfs(
 /// Returns `LintError` if policy/waiver manifests or repository files fail decoding.
 pub fn check_vfs(vfs: &RepoVfs) -> Result<Vec<Diagnostic>, LintError> {
   let cfg = load_config_from_vfs(vfs)?;
-  let baseline = load_non_py_baseline_from_vfs(vfs, &cfg.general.baseline_path)?;
+  let baseline = load_baseline_from_vfs(vfs, &cfg.general.baseline_path)?;
   let raw_diags = check_vfs_raw(vfs, &cfg)?;
   Ok(filter_and_check_baseline(raw_diags, &baseline, &cfg.general.baseline_path))
 }

@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 
 use oxc_ast::Comment;
 use pulldown_cmark::{Event, Options, Parser as MdParser, Tag, TagEnd};
+use ruff_python_ast::token::{TokenKind, Tokens};
+use ruff_text_size::Ranged;
 
 use super::comments::SpannedComment;
 use super::proof_symbols::{ProofCorpus, TheoremKeySet, slugify_gfm};
@@ -162,20 +164,28 @@ impl<'a> ProofRefTracker<'a> {
     attach_trimmed_line_spans(source, &mut diags[start_idx..]);
   }
 
-  pub(crate) fn check_python(
+  pub(crate) fn check_python_comments(
     &mut self,
-    rel: &str,
-    source: &str,
+    file: (&str, &str),
+    tokens: &Tokens,
     record_non_test: bool,
     diags: &mut Vec<Diagnostic>,
   ) {
+    let (rel, source) = file;
     if !source.contains(&self.syntax.marker) {
       return;
     }
     let start_idx = diags.len();
-    for (line_no, body_span) in scan_python_hash_comment_spans(source) {
-      let body = &source[body_span.start()..body_span.end()];
+    for tok in tokens {
+      if tok.kind() != TokenKind::Comment {
+        continue;
+      }
+      let start = tok.start().to_usize().min(source.len());
+      let end = tok.end().to_usize().min(source.len()).max(start);
+      let raw = &source[start..end];
+      let body = raw.strip_prefix('#').unwrap_or(raw).trim_end_matches('\r');
       if has_live_proof_ref(body, &self.syntax.marker) {
+        let line_no = line_number_at_offset(source, start);
         self.check_plain_line((rel, line_no), (body.trim(), "#"), record_non_test, diags);
       }
     }
@@ -371,64 +381,6 @@ pub(super) fn trim_markdown_proof_token_period(raw_token: &str) -> &str {
   }
 }
 
-pub(super) fn scan_python_hash_comment_spans(source: &str) -> Vec<(usize, ByteSpan)> {
-  let bytes = source.as_bytes();
-  let mut out = Vec::new();
-  let mut idx = 0usize;
-  let mut line = 1usize;
-  while idx < bytes.len() {
-    let b = bytes[idx];
-    if b == b'\n' {
-      line += 1;
-      idx += 1;
-    } else if bytes[idx..].starts_with(b"\"\"\"") || bytes[idx..].starts_with(b"'''") {
-      let delim = &bytes[idx..idx + 3];
-      idx += 3;
-      while idx < bytes.len() {
-        if bytes[idx] == b'\n' {
-          line += 1;
-          idx += 1;
-        } else if bytes[idx] == b'\\' {
-          let (next_idx, nl) = advance_py_escape(bytes, idx);
-          line += nl;
-          idx = next_idx;
-        } else if bytes[idx..].starts_with(delim) {
-          idx += 3;
-          break;
-        } else {
-          idx += 1;
-        }
-      }
-    } else if matches!(b, b'"' | b'\'') {
-      let quote = b;
-      idx += 1;
-      while idx < bytes.len() && bytes[idx] != b'\n' {
-        if bytes[idx] == b'\\' {
-          let (next_idx, nl) = advance_py_escape(bytes, idx);
-          line += nl;
-          idx = next_idx;
-        } else if bytes[idx] == quote {
-          idx += 1;
-          break;
-        } else {
-          idx += 1;
-        }
-      }
-    } else if b == b'#' {
-      idx += 1;
-      let start = idx;
-      while idx < bytes.len() && bytes[idx] != b'\n' {
-        idx += 1;
-      }
-      let end = if idx > start && bytes[idx - 1] == b'\r' { idx - 1 } else { idx };
-      out.push((line, ByteSpan::new(start, end)));
-    } else {
-      idx += 1;
-    }
-  }
-  out
-}
-
 fn attach_trimmed_line_spans(source: &str, diags: &mut [Diagnostic]) {
   if diags.is_empty() {
     return;
@@ -451,16 +403,6 @@ fn prev_rust_doc_body<'a>(lines: &[&'a str], start_line: usize, prefix: &str) ->
   }
   let prev = lines.get(start_line - 2)?.trim_start();
   (rust_doc_prefix(prev) == Some(prefix)).then(|| prev[prefix.len()..].trim())
-}
-
-fn advance_py_escape(bytes: &[u8], idx: usize) -> (usize, usize) {
-  if bytes.get(idx + 1) == Some(&b'\r') && bytes.get(idx + 2) == Some(&b'\n') {
-    ((idx + 3).min(bytes.len()), 1)
-  } else if bytes.get(idx + 1) == Some(&b'\n') {
-    ((idx + 2).min(bytes.len()), 1)
-  } else {
-    ((idx + 2).min(bytes.len()), 0)
-  }
 }
 
 fn validate_markdown_proof_ref_line(
