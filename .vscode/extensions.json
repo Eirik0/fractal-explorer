@@ -16,7 +16,6 @@
     "ms-python.python",
     "detachhead.basedpyright",
     // rust
-    "dustypomerleau.rust-syntax",
     "rust-lang.rust-analyzer",
     // toml
     "tombi-toml.tombi",

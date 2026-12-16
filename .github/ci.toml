@@ -97,6 +97,7 @@ node = [
   "fractal-explorer-ui/package.json",
   "package-lock.json",
   "package.json",
+  "tools/vscode-repo-lint/package.json",
 ]
 python = [
   "pyproject.toml",
@@ -113,6 +114,8 @@ ts-configs = [
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
   "fractal-explorer-ui/tsconfig.worker.json",
+  "tools/vscode-repo-lint/tsconfig.json",
+  "tools/vscode-repo-lint/tsconfig.test.json",
   "tsconfig.base.json",
 ]
 
@@ -466,7 +469,7 @@ paths = [
 ]
 step_name = "🗿 Check types (tsc)"
 run = [
-  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json",
+  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-repo-lint/tsconfig.json tools/vscode-repo-lint/tsconfig.test.json",
 ]
 
 # --- Cross-OS Unit Tests & Embedded Release Build ---
@@ -577,6 +580,28 @@ paths = [
 ]
 step_name = "⚗️ Run UI unit tests"
 run = ['node --test "fractal-explorer-ui/src/**/*_test.ts"']
+
+[[jobs]]
+id = "check-tests-vsix"
+emoji = "🧩"
+toolchains = ["node", "python"]
+needs = ["check-types-ts", "check-types-python"]
+os_matrix = true
+targets = ["repo-tasks", "vscode-repo-lint"]
+paths = [
+  ".gitattributes",
+  "LICENSE",
+  "tools/repo_lint/Cargo.toml",
+  "tsconfig.base.json",
+  "@node",
+  "@python",
+]
+step_name = "⚗️ Run VS Code extension and VSIX packaging tests"
+run = [
+  "npx tsc -b tools/vscode-repo-lint/tsconfig.json",
+  'node --test "tools/vscode-repo-lint/src/**/*_test.ts"',
+  "uv run --locked python -m tools.tasks.package_vsix --verify",
+]
 
 [[jobs]]
 id = "build-release"

@@ -1,19 +1,14 @@
-//! Rust `#[derive]` sorting, `Drop` `#[must_use]`, and `#[target_feature]` `#[inline]` gates.
+//! Rust `Drop` `#[must_use]` (`rust-drop-must-use`) and `#[target_feature]` `#[inline]`
+//! (`rust-target-feature-inline`) AST verifiers.
 
 use std::collections::BTreeMap;
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
-use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::{
-  Arm,
-  AttrStyle,
   Attribute,
   Block,
-  Field,
-  ForeignItem,
-  ImplItem,
   ImplItemFn,
   ImplItemMacro,
   Item,
@@ -21,19 +16,17 @@ use syn::{
   ItemImpl,
   ItemMacro,
   ItemMod,
-  Local,
   Meta,
-  Path,
   Stmt,
   StmtMacro,
-  Token,
-  TraitItem,
   Type,
-  Variant,
   Visibility,
 };
 
+use super::attr_order::{check_rust_attr_order, for_each_effective_meta};
+use super::derives::check_rust_derives;
 use crate::diagnostics::Diagnostic;
+use crate::rules::text_fix::SourceLineCtx;
 use crate::rules::{has_cfg_test_attrs, item_is_cfg_test};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -51,244 +44,15 @@ struct TargetFeatureFn<'a> {
   inline_attr: InlineAttr,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum AttrRank {
-  Doc = 0,
-  Cfg = 1,
-  LinkageOrPath = 2,
-  Repr = 3,
-  Derive = 4,
-  DeriveHelper = 5,
-  MustUse = 6,
-  Inline = 7,
-  TargetFeature = 8,
-  Test = 9,
-  TestModifier = 10,
-  LintControl = 11,
-}
-
-pub(super) fn check_rust_item_attributes(rel: &str, file: &syn::File, diags: &mut Vec<Diagnostic>) {
-  check_rust_attr_order_and_derives(rel, file, diags);
-  check_drop_types_carry_must_use(rel, file, diags);
-  check_target_feature_inline_across_file(rel, file, diags);
-}
-
-pub(super) fn check_rust_attr_order_and_derives(
-  rel: &str,
+pub(super) fn check_rust_item_attributes(
+  ctx: &SourceLineCtx<'_>,
   file: &syn::File,
   diags: &mut Vec<Diagnostic>,
 ) {
-  check_attr_order_across_file(rel, file, diags);
-  check_derive_sorting_across_file(rel, file, diags);
-}
-
-fn check_attr_order_across_file(rel: &str, file: &syn::File, diags: &mut Vec<Diagnostic>) {
-  let mut visitor = AttrOrderVisitor { rel, diags };
-  visitor.visit_file(file);
-}
-
-struct AttrOrderVisitor<'a> {
-  rel: &'a str,
-  diags: &'a mut Vec<Diagnostic>,
-}
-
-impl<'ast> Visit<'ast> for AttrOrderVisitor<'_> {
-  fn visit_item(&mut self, item: &'ast Item) {
-    if let Some(attrs) = outer_item_attrs(item) {
-      validate_outer_attr_slice(self.rel, attrs, self.diags);
-    }
-    syn::visit::visit_item(self, item);
-  }
-
-  fn visit_impl_item(&mut self, node: &'ast ImplItem) {
-    if let Some(attrs) = outer_impl_item_attrs(node) {
-      validate_outer_attr_slice(self.rel, attrs, self.diags);
-    }
-    syn::visit::visit_impl_item(self, node);
-  }
-
-  fn visit_trait_item(&mut self, node: &'ast TraitItem) {
-    if let Some(attrs) = outer_trait_item_attrs(node) {
-      validate_outer_attr_slice(self.rel, attrs, self.diags);
-    }
-    syn::visit::visit_trait_item(self, node);
-  }
-
-  fn visit_foreign_item(&mut self, node: &'ast ForeignItem) {
-    if let Some(attrs) = outer_foreign_item_attrs(node) {
-      validate_outer_attr_slice(self.rel, attrs, self.diags);
-    }
-    syn::visit::visit_foreign_item(self, node);
-  }
-
-  fn visit_variant(&mut self, node: &'ast Variant) {
-    validate_outer_attr_slice(self.rel, &node.attrs, self.diags);
-    syn::visit::visit_variant(self, node);
-  }
-
-  fn visit_field(&mut self, node: &'ast Field) {
-    validate_outer_attr_slice(self.rel, &node.attrs, self.diags);
-    syn::visit::visit_field(self, node);
-  }
-
-  fn visit_arm(&mut self, node: &'ast Arm) {
-    validate_outer_attr_slice(self.rel, &node.attrs, self.diags);
-    syn::visit::visit_arm(self, node);
-  }
-
-  fn visit_local(&mut self, node: &'ast Local) {
-    validate_outer_attr_slice(self.rel, &node.attrs, self.diags);
-    syn::visit::visit_local(self, node);
-  }
-}
-
-fn validate_outer_attr_slice(rel: &str, attrs: &[Attribute], diags: &mut Vec<Diagnostic>) {
-  let mut prev: Option<(AttrRank, String, usize)> = None;
-  for attr in attrs {
-    if matches!(attr.style, AttrStyle::Inner(_)) {
-      continue;
-    }
-    let line = attr.span().start().line;
-    let mut ranked = Vec::new();
-    for_each_effective_meta(&attr.meta, &mut |meta| {
-      ranked.push(classify_meta_rank(meta));
-    });
-    for (rank, label) in ranked {
-      if let Some((prev_rank, prev_label, prev_line)) = &prev
-        && rank < *prev_rank
-      {
-        diags.push(Diagnostic::error(
-          rel,
-          line,
-          "rust-attr-order",
-          format!(
-            "Out-of-order attribute `{}` after `{}` (line {prev_line}); order outer attributes as `/// doc` -> `#[cfg]` -> `#[repr]` -> `#[derive]` (+ helpers) -> `#[must_use]` -> `#[inline]` -> `#[target_feature]` -> `#[expect]`.",
-            format_attr_label(&label),
-            format_attr_label(prev_label),
-          ),
-        ));
-      } else {
-        prev = Some((rank, label, line));
-      }
-    }
-  }
-}
-
-fn classify_meta_rank(meta: &Meta) -> (AttrRank, String) {
-  let path = meta.path();
-  if let Some(ident) = path.get_ident() {
-    let name = ident.to_string();
-    let rank = match name.as_str() {
-      "doc" => AttrRank::Doc,
-      "cfg" => AttrRank::Cfg,
-      "export_name" | "link_section" | "macro_export" | "macro_use" | "no_mangle" | "path"
-      | "used" => AttrRank::LinkageOrPath,
-      "repr" => AttrRank::Repr,
-      "derive" => AttrRank::Derive,
-      "must_use" => AttrRank::MustUse,
-      "cold" | "inline" | "track_caller" => AttrRank::Inline,
-      "target_feature" => AttrRank::TargetFeature,
-      "bench" | "test" => AttrRank::Test,
-      "ignore" | "should_panic" => AttrRank::TestModifier,
-      "allow" | "deny" | "expect" | "forbid" | "warn" => AttrRank::LintControl,
-      _ => AttrRank::DeriveHelper,
-    };
-    return (rank, name);
-  }
-  let full = path.segments.iter().map(|seg| seg.ident.to_string()).collect::<Vec<_>>().join("::");
-  let rank = if path.segments.last().is_some_and(|seg| seg.ident == "test") {
-    AttrRank::Test
-  } else {
-    AttrRank::DeriveHelper
-  };
-  (rank, full)
-}
-
-fn format_attr_label(name: &str) -> String {
-  if name == "doc" { "/// doc".to_owned() } else { format!("#[{name}]") }
-}
-
-fn outer_item_attrs(item: &Item) -> Option<&[Attribute]> {
-  match item {
-    Item::Const(i) => Some(&i.attrs),
-    Item::Enum(i) => Some(&i.attrs),
-    Item::ExternCrate(i) => Some(&i.attrs),
-    Item::Fn(i) => Some(&i.attrs),
-    Item::ForeignMod(i) => Some(&i.attrs),
-    Item::Impl(i) => Some(&i.attrs),
-    Item::Macro(i) => Some(&i.attrs),
-    Item::Mod(i) => Some(&i.attrs),
-    Item::Static(i) => Some(&i.attrs),
-    Item::Struct(i) => Some(&i.attrs),
-    Item::Trait(i) => Some(&i.attrs),
-    Item::TraitAlias(i) => Some(&i.attrs),
-    Item::Type(i) => Some(&i.attrs),
-    Item::Union(i) => Some(&i.attrs),
-    Item::Use(i) => Some(&i.attrs),
-    _ => None,
-  }
-}
-
-fn outer_impl_item_attrs(node: &ImplItem) -> Option<&[Attribute]> {
-  match node {
-    ImplItem::Const(i) => Some(&i.attrs),
-    ImplItem::Fn(i) => Some(&i.attrs),
-    ImplItem::Macro(i) => Some(&i.attrs),
-    ImplItem::Type(i) => Some(&i.attrs),
-    _ => None,
-  }
-}
-
-fn outer_trait_item_attrs(node: &TraitItem) -> Option<&[Attribute]> {
-  match node {
-    TraitItem::Const(i) => Some(&i.attrs),
-    TraitItem::Fn(i) => Some(&i.attrs),
-    TraitItem::Macro(i) => Some(&i.attrs),
-    TraitItem::Type(i) => Some(&i.attrs),
-    _ => None,
-  }
-}
-
-fn outer_foreign_item_attrs(node: &ForeignItem) -> Option<&[Attribute]> {
-  match node {
-    ForeignItem::Fn(i) => Some(&i.attrs),
-    ForeignItem::Macro(i) => Some(&i.attrs),
-    ForeignItem::Static(i) => Some(&i.attrs),
-    ForeignItem::Type(i) => Some(&i.attrs),
-    _ => None,
-  }
-}
-
-fn check_derive_sorting_across_file(rel: &str, file: &syn::File, diags: &mut Vec<Diagnostic>) {
-  let mut visitor = DeriveCheckVisitor { rel, diags };
-  visitor.visit_file(file);
-}
-
-struct DeriveCheckVisitor<'a> {
-  rel: &'a str,
-  diags: &'a mut Vec<Diagnostic>,
-}
-
-impl<'ast> Visit<'ast> for DeriveCheckVisitor<'_> {
-  fn visit_attribute(&mut self, attr: &'ast Attribute) {
-    if attr.path().is_ident("derive")
-      && let Ok(paths) = attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)
-    {
-      let names: Vec<String> = paths
-        .iter()
-        .map(|p| p.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>().join("::"))
-        .collect();
-      if names.windows(2).any(|pair| pair[0] > pair[1]) {
-        self.diags.push(Diagnostic::error(
-          self.rel,
-          attr.span().start().line,
-          "rust-derive-sorted",
-          format!("Unsorted `#[derive({})]`; sort traits alphabetically.", names.join(", ")),
-        ));
-      }
-    }
-    syn::visit::visit_attribute(self, attr);
-  }
+  check_rust_attr_order(ctx, file, diags);
+  check_rust_derives(ctx, file, diags);
+  check_drop_types_carry_must_use(ctx.rel, file, diags);
+  check_target_feature_inline_across_file(ctx.rel, file, diags);
 }
 
 fn check_drop_types_carry_must_use(rel: &str, file: &syn::File, diags: &mut Vec<Diagnostic>) {
@@ -626,20 +390,6 @@ fn inspect_single_meta(root: &Meta) -> (bool, InlineAttr) {
     }
   });
   (has_tf, inline_attr)
-}
-
-fn for_each_effective_meta(meta: &Meta, f: &mut impl FnMut(&Meta)) {
-  if meta.path().is_ident("cfg_attr") {
-    if let Meta::List(list) = meta
-      && let Ok(nested) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-    {
-      for inner in nested.iter().skip(1) {
-        for_each_effective_meta(inner, f);
-      }
-    }
-  } else {
-    f(meta);
-  }
 }
 
 const fn merge_inline(lhs: InlineAttr, rhs: InlineAttr) -> InlineAttr {

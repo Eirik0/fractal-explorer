@@ -1,0 +1,529 @@
+"""Deterministic zero-dependency Python 3.15 .vsix packager and archive verifier."""
+
+import dataclasses
+import html
+import json
+import subprocess
+import sys
+import uuid
+import zipfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import TextIO, cast
+
+from tools.ci.config import REPO_ROOT
+from tools.ci.decoders import load_json_object, load_toml_object
+from tools.ci.git_cli import resolve_executable
+
+
+DEFAULT_EXTENSION_REL = "tools/vscode-repo-lint"
+DEFAULT_DIST_REL = "target/vscode-repo-lint/dist"
+DEFAULT_OUTPUT_DIR_REL = "target/vscode-repo-lint"
+REPO_LINT_CARGO_REL = "tools/repo_lint/Cargo.toml"
+DETERMINISTIC_ZIP_TIMESTAMP = (2026, 1, 1, 0, 0, 0)
+ZIP_REGULAR_FILE_EXTERNAL_ATTR = 0o100644 << 16
+SEMVER_PART_COUNT = 3
+FORBIDDEN_ARCHIVE_SUBSTRINGS = ("_test.", "test_support.", ".tsbuildinfo", "node_modules/")
+EDITOR_CLI_CANDIDATES = ("code", "agy", "code-insiders", "codium")
+INSTALL_TIMEOUT_SECONDS = 120.0
+USAGE = (
+  "Usage: python -m tools.tasks.package_vsix [--root <dir>] "
+  "[--dist <dir>] [--output <file>] [--verify] [--install] [--editor <cli>]"
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class ExtensionMetadata:
+  """Validated VS Code extension manifest metadata required for .vsix packaging."""
+
+  name: str
+  publisher: str
+  version: str
+  display_name: str
+  description: str
+  vscode_engine: str
+  categories: tuple[str, ...]
+  packaged_manifest_json: str
+
+
+@dataclasses.dataclass(frozen=True)
+class _CliOptions:
+  repo_root: Path
+  dist_dir: Path | None
+  output_path: Path | None
+  verify: bool
+  install: bool = False
+  editor_cli: str | None = None
+
+
+def main() -> None:
+  """CLI entrypoint for python -m tools.tasks.package_vsix."""
+  sys.exit(run_cli())
+
+
+def run_cli(
+  argv: Sequence[str] | None = None,
+  *,
+  repo_root: Path = REPO_ROOT,
+  out_stream: TextIO | None = None,
+  err_stream: TextIO | None = None,
+) -> int:
+  """Build (and optionally verify) .vsix archive; return 0 on success, 1 on error, 2 on usage."""
+  stdout = sys.stdout if out_stream is None else out_stream
+  stderr = sys.stderr if err_stream is None else err_stream
+  opts = _parse_cli_args(sys.argv[1:] if argv is None else argv, default_root=repo_root)
+  if opts is None:
+    stderr.write(f"{USAGE}\n")
+    return 2
+
+  try:
+    vsix_path = package_vsix(
+      opts.repo_root,
+      dist_dir=opts.dist_dir,
+      output_path=opts.output_path,
+      verify=opts.verify or opts.install,
+    )
+    stdout.write(f"VSIX packaged: {vsix_path.as_posix()}\n")
+    if opts.install:
+      used_cli = install_vsix_archive(vsix_path, editor_cli=opts.editor_cli)
+      stdout.write(f"VSIX installed via {used_cli}: {vsix_path.as_posix()}\n")
+  except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, zipfile.BadZipFile) as err:
+    stderr.write(f"package_vsix error: {err}\n")
+    return 1
+
+  return 0
+
+
+def package_vsix(
+  repo_root: Path = REPO_ROOT,
+  *,
+  extension_dir: Path | None = None,
+  dist_dir: Path | None = None,
+  output_path: Path | None = None,
+  verify: bool = False,
+) -> Path:
+  """Assemble a deterministic .vsix ZIP archive from extension sources and compiled dist output."""
+  ext_root = (repo_root / DEFAULT_EXTENSION_REL) if extension_dir is None else extension_dir
+  compiled_dist = (repo_root / DEFAULT_DIST_REL) if dist_dir is None else dist_dir
+  meta = load_extension_metadata(repo_root, extension_dir=ext_root)
+
+  target_vsix = (
+    (repo_root / DEFAULT_OUTPUT_DIR_REL / f"{meta.name}-{meta.version}.vsix")
+    if output_path is None
+    else output_path
+  )
+  readme_path = ext_root / "README.md"
+  license_path = repo_root / "LICENSE"
+  if not readme_path.is_file():
+    msg = f"Missing extension README at {readme_path}"
+    raise ValueError(msg)
+  if not license_path.is_file():
+    msg = f"Missing repository LICENSE at {license_path}"
+    raise ValueError(msg)
+
+  dist_entries = _collect_dist_assets(compiled_dist)
+  (compiled_dist / "package.json").write_text('{\n  "type": "commonjs"\n}\n', encoding="utf-8")
+  archive_entries: list[tuple[str, bytes]] = [
+    ("[Content_Types].xml", render_content_types_xml().encode("utf-8")),
+    ("extension.vsixmanifest", render_vsix_manifest(meta).encode("utf-8")),
+    ("extension/LICENSE", _normalize_lf_bytes(license_path.read_bytes())),
+    ("extension/README.md", _normalize_lf_bytes(readme_path.read_bytes())),
+    ("extension/package.json", meta.packaged_manifest_json.encode("utf-8")),
+    *dist_entries,
+  ]
+  archive_entries.sort(key=lambda pair: pair[0])
+
+  target_vsix.parent.mkdir(parents=True, exist_ok=True)
+  staging_path = target_vsix.parent / f".{target_vsix.name}.tmp.{uuid.uuid4().hex}"
+  try:
+    with zipfile.ZipFile(staging_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+      for arc_path, payload in archive_entries:
+        _write_deterministic_zip_entry(zf, arc_path, payload)
+    staging_path.replace(target_vsix)
+  except BaseException:
+    staging_path.unlink(missing_ok=True)
+    raise
+
+  if verify:
+    verify_vsix_archive(target_vsix, expected_meta=meta, repo_root=repo_root)
+  return target_vsix
+
+
+def verify_vsix_archive(
+  vsix_path: Path,
+  *,
+  expected_meta: ExtensionMetadata | None = None,
+  repo_root: Path = REPO_ROOT,
+) -> None:
+  """Validate .vsix ZIP integrity, OPC manifests, entry hygiene, and project portability."""
+  meta = load_extension_metadata(repo_root) if expected_meta is None else expected_meta
+  if not vsix_path.is_file():
+    msg = f"VSIX archive does not exist: {vsix_path}"
+    raise ValueError(msg)
+
+  banned_words = _load_banned_project_identifiers(repo_root)
+  with zipfile.ZipFile(vsix_path, mode="r") as zf:
+    corrupt_entry = zf.testzip()
+    if corrupt_entry is not None:
+      msg = f"Corrupt ZIP entry '{corrupt_entry}' inside {vsix_path}"
+      raise ValueError(msg)
+
+    names = zf.namelist()
+    if len(names) != len(set(names)):
+      msg = f"Duplicate archive paths inside {vsix_path}"
+      raise ValueError(msg)
+
+    required = {
+      "[Content_Types].xml",
+      "extension.vsixmanifest",
+      "extension/LICENSE",
+      "extension/README.md",
+      "extension/package.json",
+      "extension/dist/extension.js",
+    }
+    missing = sorted(required - set(names))
+    if missing:
+      msg = f"Missing required VSIX entries: {', '.join(missing)}"
+      raise ValueError(msg)
+
+    _verify_archive_entries(zf, banned_words)
+    if zf.read("[Content_Types].xml").decode("utf-8") != render_content_types_xml():
+      msg = "[Content_Types].xml inside VSIX drifted from canonical OPC schema"
+      raise ValueError(msg)
+    if zf.read("extension.vsixmanifest").decode("utf-8") != render_vsix_manifest(meta):
+      msg = "extension.vsixmanifest inside VSIX drifted from extension metadata"
+      raise ValueError(msg)
+    pkg_in_zip = load_json_object(zf.read("extension/package.json").decode("utf-8"))
+    if pkg_in_zip.get("main") != "./dist/extension.js":
+      msg = "Packaged extension/package.json must point main to './dist/extension.js'"
+      raise ValueError(msg)
+    if pkg_in_zip.get("type") != "commonjs" or pkg_in_zip.get("version") != meta.version:
+      msg = "Packaged extension/package.json must declare CommonJS runtime type and exact version"
+      raise ValueError(msg)
+
+
+def install_vsix_archive(vsix_path: Path, *, editor_cli: str | None = None) -> str:
+  """Install a verified .vsix archive using a PATH-resolved VS Code-compatible editor CLI."""
+  resolved_bin = _resolve_editor_cli(editor_cli)
+  completed = subprocess.run(
+    [str(resolved_bin), "--install-extension", str(vsix_path), "--force"],
+    check=False,
+    capture_output=True,
+    text=True,
+    encoding="utf-8",
+    errors="replace",
+    timeout=INSTALL_TIMEOUT_SECONDS,
+  )
+  if completed.returncode != 0:
+    detail = (completed.stderr or completed.stdout).strip()
+    suffix = f": {detail}" if detail else ""
+    msg = (
+      f"{resolved_bin.name} --install-extension failed with exit code "
+      f"{completed.returncode}{suffix}"
+    )
+    raise RuntimeError(msg)
+  return resolved_bin.name
+
+
+def load_extension_metadata(
+  repo_root: Path = REPO_ROOT,
+  *,
+  extension_dir: Path | None = None,
+) -> ExtensionMetadata:
+  """Decode and validate tools/vscode-repo-lint/package.json against S0 zero-dep laws."""
+  ext_root = (repo_root / DEFAULT_EXTENSION_REL) if extension_dir is None else extension_dir
+  pkg_path = ext_root / "package.json"
+  if not pkg_path.is_file():
+    msg = f"Extension package.json not found at {pkg_path}"
+    raise ValueError(msg)
+
+  raw = load_json_object(pkg_path.read_text(encoding="utf-8"))
+  for forbidden_dep_key in ("dependencies", "devDependencies", "optionalDependencies"):
+    dep_table = raw.get(forbidden_dep_key)
+    if dep_table:
+      msg = f"Extension package.json must remain zero-dependency (found '{forbidden_dep_key}')"
+      raise ValueError(msg)
+
+  name = _require_non_empty_str(raw, "name")
+  publisher = _require_non_empty_str(raw, "publisher")
+  version = _require_non_empty_str(raw, "version")
+  if not _is_exact_semver(version):
+    msg = f"Extension version '{version}' must be exact X.Y.Z semver"
+    raise ValueError(msg)
+
+  expected_version = _read_repo_lint_version(repo_root)
+  if expected_version is not None and version != expected_version:
+    msg = (
+      f"Extension version '{version}' in {pkg_path} must match "
+      f"{REPO_LINT_CARGO_REL} version '{expected_version}'"
+    )
+    raise ValueError(msg)
+
+  raw_main = raw.get("main")
+  if raw_main not in {
+    "./dist/extension.js",
+    "../../target/vscode-repo-lint/dist/extension.js",
+  }:
+    msg = "Extension package.json 'main' must target compiled 'dist/extension.js'"
+    raise ValueError(msg)
+
+  engines = raw.get("engines")
+  vscode_engine = (
+    str(cast("Mapping[str, object]", engines).get("vscode", "")).strip()
+    if isinstance(engines, Mapping)
+    else ""
+  )
+  if not vscode_engine:
+    msg = "Extension package.json must declare engines.vscode"
+    raise ValueError(msg)
+
+  raw_cats = raw.get("categories", ())
+  categories = (
+    tuple(str(c) for c in cast("Sequence[object]", raw_cats) if str(c).strip())
+    if isinstance(raw_cats, Sequence) and not isinstance(raw_cats, (str, bytes))
+    else ("Linters",)
+  )
+
+  packaged_obj = dict(raw)
+  packaged_obj["main"] = "./dist/extension.js"
+  packaged_obj["type"] = "commonjs"
+  packaged_json = json.dumps(packaged_obj, indent=2) + "\n"
+
+  return ExtensionMetadata(
+    name=name,
+    publisher=publisher,
+    version=version,
+    display_name=_require_non_empty_str(raw, "displayName"),
+    description=_require_non_empty_str(raw, "description"),
+    vscode_engine=vscode_engine,
+    categories=categories,
+    packaged_manifest_json=packaged_json,
+  )
+
+
+def render_content_types_xml() -> str:
+  """Render the Open Packaging Conventions [Content_Types].xml document for a .vsix archive."""
+  return (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+    '  <Default Extension=".d.ts" ContentType="text/plain" />\n'
+    '  <Default Extension=".js" ContentType="application/javascript" />\n'
+    '  <Default Extension=".json" ContentType="application/json" />\n'
+    '  <Default Extension=".md" ContentType="text/markdown" />\n'
+    '  <Default Extension=".vsixmanifest" ContentType="text/xml" />\n'
+    '  <Override PartName="/extension/LICENSE" ContentType="text/plain" />\n'
+    "</Types>\n"
+  )
+
+
+def render_vsix_manifest(meta: ExtensionMetadata) -> str:
+  """Render a deterministic Visual Studio Code 2.0.0 extension.vsixmanifest XML payload."""
+  esc_id = html.escape(meta.name, quote=True)
+  esc_ver = html.escape(meta.version, quote=True)
+  esc_pub = html.escape(meta.publisher, quote=True)
+  esc_title = html.escape(meta.display_name, quote=True)
+  esc_desc = html.escape(meta.description, quote=True)
+  esc_engine = html.escape(meta.vscode_engine, quote=True)
+  esc_cats = html.escape(",".join(meta.categories), quote=True)
+
+  return (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<PackageManifest Version="2.0.0" '
+    'xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" '
+    'xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">\n'
+    "  <Metadata>\n"
+    f'    <Identity Language="en-US" Id="{esc_id}" Version="{esc_ver}" Publisher="{esc_pub}" />\n'
+    f"    <DisplayName>{esc_title}</DisplayName>\n"
+    f'    <Description xml:space="preserve">{esc_desc}</Description>\n'
+    "    <Tags>linter,lsp,static-analysis</Tags>\n"
+    f"    <Categories>{esc_cats}</Categories>\n"
+    "    <Properties>\n"
+    f'      <Property Id="Microsoft.VisualStudio.Code.Engine" Value="{esc_engine}" />\n'
+    '      <Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value="" />\n'
+    '      <Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value="" />\n'
+    '      <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="workspace" />\n'
+    "    </Properties>\n"
+    "    <License>extension/LICENSE</License>\n"
+    "  </Metadata>\n"
+    "  <Installation>\n"
+    '    <InstallationTarget Id="Microsoft.VisualStudio.Code" />\n'
+    "  </Installation>\n"
+    "  <Dependencies />\n"
+    "  <Assets>\n"
+    '    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" '
+    'Addressable="true" />\n'
+    '    <Asset Type="Microsoft.VisualStudio.Services.Content.Details" '
+    'Path="extension/README.md" Addressable="true" />\n'
+    '    <Asset Type="Microsoft.VisualStudio.Services.Content.License" '
+    'Path="extension/LICENSE" Addressable="true" />\n'
+    "  </Assets>\n"
+    "</PackageManifest>\n"
+  )
+
+
+def _parse_cli_args(raw_args: Sequence[str], *, default_root: Path) -> _CliOptions | None:
+  repo_root = default_root
+  dist_dir: Path | None = None
+  output_path: Path | None = None
+  verify = False
+  install = False
+  editor_cli: str | None = None
+
+  idx = 0
+  while idx < len(raw_args):
+    arg = raw_args[idx]
+    if arg == "--verify":
+      verify = True
+      idx += 1
+    elif arg == "--install":
+      install = True
+      idx += 1
+    elif arg in {"--root", "--dist", "--output", "--editor"}:
+      if idx + 1 >= len(raw_args) or not raw_args[idx + 1]:
+        return None
+      raw_val = raw_args[idx + 1]
+      if arg == "--editor":
+        editor_cli = raw_val
+      elif arg == "--root":
+        repo_root = Path(raw_val)
+      elif arg == "--dist":
+        dist_dir = Path(raw_val)
+      else:
+        output_path = Path(raw_val)
+      idx += 2
+    else:
+      return None
+
+  return _CliOptions(
+    repo_root=repo_root,
+    dist_dir=dist_dir,
+    output_path=output_path,
+    verify=verify,
+    install=install,
+    editor_cli=editor_cli,
+  )
+
+
+def _resolve_editor_cli(editor_cli: str | None) -> Path:
+  if editor_cli is not None:
+    explicit = Path(editor_cli)
+    if explicit.is_absolute():
+      if explicit.is_file():
+        return explicit
+      msg = f"Explicit editor binary not found: {explicit}"
+      raise FileNotFoundError(msg)
+    if explicit.name != editor_cli:
+      msg = (
+        f"Relative --editor path '{editor_cli}' is forbidden; pass a PATH basename or absolute path"
+      )
+      raise ValueError(msg)
+    return Path(resolve_executable(editor_cli))
+
+  for candidate in EDITOR_CLI_CANDIDATES:
+    try:
+      return Path(resolve_executable(candidate))
+    except FileNotFoundError:
+      continue
+  wanted = ", ".join(EDITOR_CLI_CANDIDATES)
+  msg = f"No VS Code-compatible editor CLI ({wanted}) found in absolute PATH directories"
+  raise FileNotFoundError(msg)
+
+
+def _collect_dist_assets(compiled_dist: Path) -> list[tuple[str, bytes]]:
+  if not compiled_dist.is_dir():
+    msg = (
+      f"Compiled extension output directory not found at {compiled_dist}; "
+      "run 'npx tsc -b tools/vscode-repo-lint/tsconfig.json' first"
+    )
+    raise ValueError(msg)
+
+  entries: list[tuple[str, bytes]] = []
+  has_entry_js = False
+  for file_path in sorted(compiled_dist.rglob("*")):
+    if not file_path.is_file():
+      continue
+    rel_posix = file_path.relative_to(compiled_dist).as_posix()
+    if any(bad in rel_posix for bad in FORBIDDEN_ARCHIVE_SUBSTRINGS):
+      continue
+    if not rel_posix.endswith(".js"):
+      continue
+    if rel_posix == "extension.js":
+      has_entry_js = True
+    entries.append((f"extension/dist/{rel_posix}", _normalize_lf_bytes(file_path.read_bytes())))
+
+  if not has_entry_js:
+    msg = f"Compiled entrypoint 'extension.js' missing from {compiled_dist}"
+    raise ValueError(msg)
+  return entries
+
+
+def _write_deterministic_zip_entry(zf: zipfile.ZipFile, arc_path: str, payload: bytes) -> None:
+  info = zipfile.ZipInfo(filename=arc_path, date_time=DETERMINISTIC_ZIP_TIMESTAMP)
+  info.compress_type = zipfile.ZIP_DEFLATED
+  info.create_system = 3
+  info.external_attr = ZIP_REGULAR_FILE_EXTERNAL_ATTR
+  zf.writestr(info, payload)
+
+
+def _normalize_lf_bytes(raw: bytes) -> bytes:
+  return raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def _require_non_empty_str(doc: Mapping[str, object], key: str) -> str:
+  raw = doc.get(key)
+  if not isinstance(raw, str) or not raw.strip():
+    msg = f"Missing or empty string field '{key}' in extension package.json"
+    raise ValueError(msg)
+  return raw.strip()
+
+
+def _is_exact_semver(version: str) -> bool:
+  parts = version.split(".")
+  return len(parts) == SEMVER_PART_COUNT and all(p.isascii() and p.isdigit() for p in parts)
+
+
+def _read_repo_lint_version(repo_root: Path) -> str | None:
+  cargo_path = repo_root / REPO_LINT_CARGO_REL
+  if not cargo_path.is_file():
+    return None
+  doc = load_toml_object(cargo_path.read_text(encoding="utf-8"))
+  ws = doc.get("workspace")
+  if isinstance(ws, Mapping):
+    pkg = cast("Mapping[str, object]", ws).get("package")
+    if isinstance(pkg, Mapping):
+      ver = cast("Mapping[str, object]", pkg).get("version")
+      if isinstance(ver, str):
+        return ver
+  return None
+
+
+def _verify_archive_entries(zf: zipfile.ZipFile, banned_words: tuple[str, ...]) -> None:
+  for entry_name in zf.namelist():
+    if any(bad in entry_name for bad in FORBIDDEN_ARCHIVE_SUBSTRINGS):
+      msg = f"Forbidden test or build artifact '{entry_name}' leaked into VSIX"
+      raise ValueError(msg)
+    lowered = zf.read(entry_name).decode("utf-8").lower()
+    for banned in banned_words:
+      if banned in lowered:
+        msg = f"Banned project identifier '{banned}' leaked into VSIX entry '{entry_name}'"
+        raise ValueError(msg)
+
+
+def _load_banned_project_identifiers(repo_root: Path) -> tuple[str, ...]:
+  project_path = repo_root / "project.toml"
+  if not project_path.is_file():
+    return ()
+  doc = load_toml_object(project_path.read_text(encoding="utf-8"))
+  proj = doc.get("project")
+  if not isinstance(proj, Mapping):
+    return ()
+  raw_banned = cast("Mapping[str, object]", proj).get("banned_project_identifiers", ())
+  if not isinstance(raw_banned, Sequence) or isinstance(raw_banned, (str, bytes)):
+    return ()
+  return tuple(
+    str(item).strip().lower() for item in cast("Sequence[object]", raw_banned) if str(item).strip()
+  )
+
+
+if __name__ == "__main__":
+  main()

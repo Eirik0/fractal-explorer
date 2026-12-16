@@ -289,6 +289,77 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
   assert!(!diags.iter().any(|d| d.rule == "directory-stems"), "{diags:?}");
 }
 
+#[test]
+fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
+  let vfs = RepoVfs::from_utf8_memory([
+    (".agents/skills/git-workflow/SKILL.md", "# Skill\n"),
+    (".agents/skills/bad_skill/SKILL.md", "# Bad\n"),
+    ("crates/my_crate/Cargo.toml", "[package]\nname = \"my_crate\"\nversion = \"0.1.0\"\n"),
+    ("crates/my_crate/src/good_mod/item.rs", "pub struct Item;\n"),
+    ("crates/my_crate/src/bad-mod/item.rs", "pub struct Bad;\n"),
+    ("crates/bad-crate/Cargo.toml", "[package]\nname = \"bad\"\nversion = \"0.1.0\"\n"),
+    ("tools/__init__.py", ""),
+    ("tools/py_pkg/__init__.py", ""),
+    ("tools/py_pkg/mod_a.py", "X = 1\n"),
+    ("tools/vscode-client/package.json", "{}\n"),
+    ("tools/vscode-client/src/core_dom/view.ts", "export const V = 1;\n"),
+    ("tools/vscode-client/src/core-dom/view.ts", "export const B = 1;\n"),
+    ("web-ui/src/panel_test/cases_test.ts", "export const T = 1;\n"),
+  ]);
+  let cfg = RepoLintConfig::default();
+  let diags = check_topology(&vfs, &cfg).expect("topology");
+  let bad_dirs: Vec<&str> =
+    diags.iter().filter(|d| d.rule == "dir-naming").map(|d| d.file.as_str()).collect();
+  assert_eq!(
+    bad_dirs,
+    vec![
+      ".agents/skills/bad_skill",
+      "crates/bad-crate",
+      "crates/my_crate/src/bad-mod",
+      "tools/vscode-client/src/core-dom",
+    ],
+    "unexpected dir-naming diagnostics: {diags:?}"
+  );
+
+  let single = super::check_topology_file(&vfs, &cfg, "tools/vscode-client/src/core-dom/view.ts")
+    .expect("single file topology");
+  assert!(
+    single
+      .iter()
+      .any(|d| d.rule == "dir-naming" && d.file == "tools/vscode-client/src/core-dom/view.ts"),
+    "{single:?}"
+  );
+
+  let baseline = BTreeMap::from([(
+    "tools/vscode-client/src/core-dom".to_owned(),
+    BTreeSet::from(["dir-naming".to_owned()]),
+  )]);
+  let waived_single = crate::config::filter_file_baseline(single, &baseline);
+  assert!(
+    !waived_single.iter().any(|d| d.rule == "dir-naming"),
+    "directory-keyed waiver must suppress dir-naming in check_file: {waived_single:?}"
+  );
+
+  let nested_vfs = vfs.with_overlay(
+    "tools/vscode-client/src/core-dom/BadSub/view.ts",
+    b"export const N = 1;\n".to_vec(),
+  );
+  let nested_raw = super::check_topology_file(
+    &nested_vfs,
+    &cfg,
+    "tools/vscode-client/src/core-dom/BadSub/view.ts",
+  )
+  .expect("nested single file topology");
+  let nested_filtered = crate::config::filter_file_baseline(nested_raw, &baseline);
+  let dir_diags: Vec<_> = nested_filtered.iter().filter(|d| d.rule == "dir-naming").collect();
+  assert_eq!(
+    dir_diags.len(),
+    1,
+    "waiving parent must not mask non-waived nested child: {dir_diags:?}"
+  );
+  assert!(dir_diags[0].message.contains("BadSub"));
+}
+
 fn sample_ext_topology_config() -> RepoLintConfig {
   let mut allowed_deps = BTreeMap::new();
   allowed_deps.insert("base".to_owned(), BTreeSet::new());

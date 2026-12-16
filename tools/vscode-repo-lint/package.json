@@ -1,0 +1,63 @@
+{
+  "name": "repo-lint",
+  "displayName": "Repo Lint",
+  "version": "0.2.0",
+  "description": "Zero-dependency Stratum S0 static verification, deterministic Quick Fixes, and clickable proof-ref links powered by a prebuilt repo_lint lsp binary.",
+  "categories": [
+    "Linters",
+    "Programming Languages"
+  ],
+  "license": "MIT",
+  "publisher": "repo-lint",
+  "type": "module",
+  "main": "../../target/vscode-repo-lint/dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "repoLint.restartServer",
+        "title": "Repo Lint: Restart Language Server"
+      }
+    ],
+    "configuration": {
+      "title": "Repo Lint",
+      "properties": {
+        "repoLint.enable": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Enable live Stratum S0 diagnostics, Quick Fixes, and clickable proof-ref links from repo_lint lsp."
+        },
+        "repoLint.serverPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Optional path to a prebuilt repo_lint binary (relative to workspace root or absolute). Defaults to the newest tools/repo_lint/target/{release,debug}/repo_lint binary."
+        },
+        "repoLint.trace": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages"
+          ],
+          "default": "off",
+          "description": "Trace JSON-RPC 2.0 messages between VS Code and repo_lint lsp in the Repo Lint Output channel."
+        }
+      }
+    }
+  },
+  "activationEvents": [
+    "workspaceContains:repo_lint.toml"
+  ],
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Repo Lint executes the workspace's prebuilt repo_lint binary and requires a trusted workspace."
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  }
+}

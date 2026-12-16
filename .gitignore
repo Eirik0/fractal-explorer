@@ -4,8 +4,9 @@
 # Python bytecode-compiled
 __pycache__/
 
-# TypeScript incremental build info
+# TypeScript incremental build info and packaged VS Code archives
 *.tsbuildinfo
+*.vsix
 
 # Node.js dependencies
 node_modules/

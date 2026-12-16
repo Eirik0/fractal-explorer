@@ -1,8 +1,8 @@
-//! Rust 3-tier Public-First, same-receiver Call-DAG Stepdown, `use` prefix, and `#[derive]` checks.
+//! Rust 3-tier Public-First and same-receiver Call-DAG Stepdown checks across functions and
+//! inherent `impl` blocks.
 
 use std::collections::BTreeSet;
 
-use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::{
   Expr,
@@ -13,27 +13,19 @@ use syn::{
   ImplItemFn,
   Item,
   ItemImpl,
-  ItemMod,
   ReturnType,
   Type,
   TypePath,
-  UseTree,
-  Visibility,
 };
 
 use super::attrs::check_rust_item_attributes;
 use super::docs::check_inner_doc_symbols;
+use super::imports::{VisTier, check_import_band_use_prefixes_and_tail_tests, classify_vis};
 use crate::diagnostics::Diagnostic;
 use crate::rules::has_cfg_test_attrs;
 use crate::rules::ordering::{BandEntry, check_monotonic_bands};
 use crate::rules::stepdown::{StepdownNode, check_tiered_call_dag_stepdown};
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum VisTier {
-  Public = 0,
-  CrateRestricted = 1,
-  Private = 2,
-}
+use crate::rules::text_fix::SourceLineCtx;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum ImplSubTier {
@@ -43,23 +35,29 @@ enum ImplSubTier {
 }
 
 pub(super) fn check_rust_outline(
-  rel: &str,
+  ctx: &SourceLineCtx<'_>,
   parsed: &syn::File,
   external_crates: Option<&BTreeSet<String>>,
   diags: &mut Vec<Diagnostic>,
 ) {
-  check_rust_item_attributes(rel, parsed, diags);
-  check_import_band_use_prefixes_and_tail_tests(rel, &parsed.items, external_crates, diags);
-  check_free_functions(rel, &parsed.items, diags);
+  check_rust_item_attributes(ctx, parsed, diags);
+  check_import_band_use_prefixes_and_tail_tests(
+    ctx,
+    &parsed.attrs,
+    &parsed.items,
+    external_crates,
+    diags,
+  );
+  check_free_functions(ctx.rel, &parsed.items, diags);
   for item in &parsed.items {
     if let Item::Impl(item_impl) = item
       && item_impl.trait_.is_none()
       && !has_cfg_test_attrs(&item_impl.attrs)
     {
-      check_inherent_impl(rel, item_impl, diags);
+      check_inherent_impl(ctx.rel, item_impl, diags);
     }
   }
-  check_inner_doc_symbols(rel, parsed, diags);
+  check_inner_doc_symbols(ctx.rel, parsed, diags);
 }
 
 struct FnEntry<'a> {
@@ -68,141 +66,6 @@ struct FnEntry<'a> {
   sub: ImplSubTier,
   line: usize,
   block: &'a syn::Block,
-}
-
-fn check_import_band_use_prefixes_and_tail_tests(
-  rel: &str,
-  items: &[Item],
-  external_crates: Option<&BTreeSet<String>>,
-  diags: &mut Vec<Diagnostic>,
-) {
-  let mut seen_declaration = false;
-  let mut prev_mod: Option<(VisTier, String, usize)> = None;
-  for (idx, item) in items.iter().enumerate() {
-    match item {
-      Item::Mod(item_mod) if is_cfg_test_mod(item_mod) => {
-        let has_non_test_after =
-          items[idx + 1..].iter().any(|later| !matches!(later, Item::Mod(m) if is_cfg_test_mod(m)));
-        if has_non_test_after {
-          diags.push(Diagnostic::error(
-            rel,
-            item_mod.ident.span().start().line,
-            "rust-tail-tests",
-            "`#[cfg(test)] mod` declarations must stay in a contiguous tail band at the end of the file.",
-          ));
-        }
-      }
-      Item::Mod(item_mod) => {
-        let line = item_mod.ident.span().start().line;
-        if seen_declaration {
-          diags.push(Diagnostic::error(
-            rel,
-            line,
-            "rust-import-band",
-            "`mod` declarations must stay in the top module/import band.",
-          ));
-        }
-        let tier = classify_vis(&item_mod.vis);
-        let name = item_mod.ident.to_string();
-        if let Some((prev_tier, prev_name, prev_line)) = &prev_mod
-          && (tier, name.as_str()) < (*prev_tier, prev_name.as_str())
-        {
-          diags.push(Diagnostic::error(
-            rel,
-            line,
-            "rust-mod-sorted",
-            format!(
-              "Out-of-order `mod {name}` after `mod {prev_name}` (line {prev_line}); sort non-test `mod` declarations by visibility (`pub` -> `pub(crate)`/`pub(super)` -> private) and alphabetically."
-            ),
-          ));
-        } else {
-          prev_mod = Some((tier, name, line));
-        }
-        if let Some((_, inner_items)) = &item_mod.content {
-          check_nested_mod_sorting(rel, inner_items, diags);
-        }
-      }
-      Item::Use(item_use) => {
-        let line = item_use.span().start().line;
-        if seen_declaration && !has_cfg_test_attrs(&item_use.attrs) {
-          diags.push(Diagnostic::error(
-            rel,
-            line,
-            "rust-import-band",
-            "`use` statements must stay in the top module/import band.",
-          ));
-        }
-        if let Some(ext_set) = external_crates {
-          check_use_tree_roots(rel, line, &item_use.tree, ext_set, diags);
-        }
-      }
-      Item::Macro(item_macro) if item_macro.ident.is_some() && !seen_declaration => {}
-      Item::ExternCrate(_) => {}
-      _ => {
-        seen_declaration = true;
-      }
-    }
-  }
-}
-
-fn check_nested_mod_sorting(rel: &str, items: &[Item], diags: &mut Vec<Diagnostic>) {
-  let mut prev_mod: Option<(VisTier, String, usize)> = None;
-  for item in items {
-    if let Item::Mod(item_mod) = item
-      && !is_cfg_test_mod(item_mod)
-    {
-      let line = item_mod.ident.span().start().line;
-      let tier = classify_vis(&item_mod.vis);
-      let name = item_mod.ident.to_string();
-      if let Some((prev_tier, prev_name, prev_line)) = &prev_mod
-        && (tier, name.as_str()) < (*prev_tier, prev_name.as_str())
-      {
-        diags.push(Diagnostic::error(
-          rel,
-          line,
-          "rust-mod-sorted",
-          format!(
-            "Out-of-order `mod {name}` after `mod {prev_name}` (line {prev_line}); sort non-test `mod` declarations by visibility (`pub` -> `pub(crate)`/`pub(super)` -> private) and alphabetically."
-          ),
-        ));
-      } else {
-        prev_mod = Some((tier, name, line));
-      }
-      if let Some((_, inner_items)) = &item_mod.content {
-        check_nested_mod_sorting(rel, inner_items, diags);
-      }
-    }
-  }
-}
-
-fn check_use_tree_roots(
-  rel: &str,
-  line: usize,
-  tree: &UseTree,
-  external_crates: &BTreeSet<String>,
-  diags: &mut Vec<Diagnostic>,
-) {
-  match tree {
-    UseTree::Path(path) => {
-      let root = path.ident.to_string();
-      if !matches!(root.as_str(), "crate" | "self" | "super") && !external_crates.contains(&root) {
-        diags.push(Diagnostic::error(
-          rel,
-          line,
-          "rust-use-prefix",
-          format!(
-            "Intra-crate `use {root}::...` must start with `crate::`, `self::`, or `super::`."
-          ),
-        ));
-      }
-    }
-    UseTree::Group(group) => {
-      for child in &group.items {
-        check_use_tree_roots(rel, line, child, external_crates, diags);
-      }
-    }
-    _ => {}
-  }
 }
 
 fn check_free_functions(rel: &str, items: &[Item], diags: &mut Vec<Diagnostic>) {
@@ -404,20 +267,6 @@ impl CallCollector<'_> {
   }
 }
 
-fn classify_vis(vis: &Visibility) -> VisTier {
-  match vis {
-    Visibility::Public(_) => VisTier::Public,
-    Visibility::Restricted(res) => {
-      if res.path.is_ident("self") && res.in_token.is_none() {
-        VisTier::Private
-      } else {
-        VisTier::CrateRestricted
-      }
-    }
-    Visibility::Inherited => VisTier::Private,
-  }
-}
-
 fn extract_self_type_ident(ty: &Type) -> Option<String> {
   match ty {
     Type::Path(tp) => tp.path.segments.last().map(|s| s.ident.to_string()),
@@ -456,10 +305,6 @@ impl<'ast> Visit<'ast> for SelfReturnVisitor<'_> {
 
 fn is_self_expr(expr: &Expr) -> bool {
   matches!(expr, Expr::Path(p) if p.path.is_ident("self"))
-}
-
-fn is_cfg_test_mod(item_mod: &ItemMod) -> bool {
-  has_cfg_test_attrs(&item_mod.attrs)
 }
 
 #[cfg(test)]

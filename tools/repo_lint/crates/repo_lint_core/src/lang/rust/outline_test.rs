@@ -1,6 +1,17 @@
 use std::collections::BTreeSet;
 
 use super::check_rust_outline;
+use crate::diagnostics::Diagnostic;
+use crate::rules::text_fix::{LineIndex, SourceLineCtx};
+
+fn run_outline(rel: &str, src: &str, ext: Option<&BTreeSet<String>>) -> Vec<Diagnostic> {
+  let parsed = syn::parse_file(src).expect("parse rust");
+  let lines = LineIndex::new(src);
+  let ctx = SourceLineCtx { rel, source: src, lines: &lines };
+  let mut diags = Vec::new();
+  check_rust_outline(&ctx, &parsed, ext, &mut diags);
+  diags
+}
 
 #[test]
 fn accepts_valid_three_tier_public_first_same_receiver_stepdown_and_derives() {
@@ -85,9 +96,7 @@ fn odd(n: u32) -> u32 {
 mod tests;
 "#;
   let ext = BTreeSet::from(["std".to_owned()]);
-  let parsed = syn::parse_file(valid).expect("parse valid rust");
-  let mut diags = Vec::new();
-  check_rust_outline("crates/demo/src/widget.rs", &parsed, Some(&ext), &mut diags);
+  let diags = run_outline("crates/demo/src/widget.rs", valid, Some(&ext));
   assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
 }
 
@@ -123,9 +132,7 @@ fn helper_second() -> u32 {
   let mut bad_stepdown = String::from(bad);
   bad_stepdown.push_str("\nfn caller_below() -> u32 { helper_second() }\n");
   let ext = BTreeSet::from(["std".to_owned()]);
-  let parsed = syn::parse_file(&bad_stepdown).expect("parse bad rust");
-  let mut diags = Vec::new();
-  check_rust_outline("crates/demo/src/bad.rs", &parsed, Some(&ext), &mut diags);
+  let diags = run_outline("crates/demo/src/bad.rs", &bad_stepdown, Some(&ext));
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("rust-doc-symbol"));
   assert!(rules.contains("rust-use-prefix"));
@@ -204,111 +211,13 @@ impl Grid {
 ";
 
   for bad_src in [bad_new_below_try_new, bad_order] {
-    let mut diags = Vec::new();
-    check_rust_outline(
-      "crates/demo/src/grid.rs",
-      &syn::parse_file(bad_src).expect("parse"),
-      None,
-      &mut diags,
-    );
+    let diags = run_outline("crates/demo/src/grid.rs", bad_src, None);
     assert!(diags.iter().any(|d| d.rule == "rust-constructor-first"), "{diags:?}");
   }
 
-  let mut diags_bad_step = Vec::new();
-  check_rust_outline(
-    "crates/demo/src/grid.rs",
-    &syn::parse_file(bad_ctor_stepdown).expect("parse"),
-    None,
-    &mut diags_bad_step,
-  );
+  let diags_bad_step = run_outline("crates/demo/src/grid.rs", bad_ctor_stepdown, None);
   assert!(diags_bad_step.iter().any(|d| d.rule == "rust-call-stepdown"), "{diags_bad_step:?}");
 
-  let mut diags_ok = Vec::new();
-  check_rust_outline(
-    "crates/demo/src/grid.rs",
-    &syn::parse_file(valid_primary_new_first).expect("parse"),
-    None,
-    &mut diags_ok,
-  );
+  let diags_ok = run_outline("crates/demo/src/grid.rs", valid_primary_new_first, None);
   assert!(diags_ok.is_empty(), "expected valid constructor-first layout: {diags_ok:?}");
-}
-
-#[test]
-fn enforces_rust_mod_sorted_across_visibility_tiers_and_alphabetical_names() {
-  let valid_mods = r"
-pub mod alpha;
-pub mod beta;
-pub(crate) mod crate_a;
-mod priv_a;
-mod priv_b;
-";
-  let mut ok_diags = Vec::new();
-  check_rust_outline(
-    "crates/demo/src/lib.rs",
-    &syn::parse_file(valid_mods).expect("parse"),
-    None,
-    &mut ok_diags,
-  );
-  assert!(ok_diags.is_empty(), "{ok_diags:?}");
-
-  let bad_mods = r"
-mod zeta;
-pub mod beta;
-pub mod alpha;
-";
-  let mut diags_mods = Vec::new();
-  check_rust_outline(
-    "crates/demo/src/lib.rs",
-    &syn::parse_file(bad_mods).expect("parse"),
-    None,
-    &mut diags_mods,
-  );
-  assert_eq!(
-    diags_mods.iter().filter(|d| d.rule == "rust-mod-sorted").count(),
-    2,
-    "{diags_mods:?}"
-  );
-}
-
-#[test]
-fn allows_contiguous_tail_cfg_test_mod_band_and_rejects_mid_file_test_mods() {
-  let valid_tail = r#"
-pub fn run() -> u32 {
-  1
-}
-
-#[cfg(test)]
-#[path = "engine_test/cases_a.rs"]
-mod cases_a_tests;
-
-#[cfg(test)]
-#[path = "engine_test/cases_b.rs"]
-mod cases_b_tests;
-"#;
-  let mut ok_diags = Vec::new();
-  check_rust_outline(
-    "crates/demo/src/engine.rs",
-    &syn::parse_file(valid_tail).expect("parse"),
-    None,
-    &mut ok_diags,
-  );
-  assert!(ok_diags.is_empty(), "contiguous tail #[cfg(test)] mods must pass: {ok_diags:?}");
-
-  let bad_mid = r#"
-#[cfg(test)]
-#[path = "engine_test/cases_a.rs"]
-mod cases_a_tests;
-
-pub fn run() -> u32 {
-  1
-}
-"#;
-  let mut bad_diags = Vec::new();
-  check_rust_outline(
-    "crates/demo/src/engine.rs",
-    &syn::parse_file(bad_mid).expect("parse"),
-    None,
-    &mut bad_diags,
-  );
-  assert!(bad_diags.iter().any(|d| d.rule == "rust-tail-tests"), "{bad_diags:?}");
 }

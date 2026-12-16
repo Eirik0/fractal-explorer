@@ -22,6 +22,7 @@ peer_family_dirs = ["crates/fractal_engine/src/fractals"]
 production_tsconfigs = [
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.worker.json",
+  "tools/vscode-repo-lint/tsconfig.json",
 ]
 shell_entrypoints = [
   "fractal-explorer-ui/src/main.ts",
@@ -32,7 +33,10 @@ shell_entrypoints = [
   "fractal-explorer-ui/src/settings/render.ts",
   "fractal-explorer-ui/src/worker/client.ts",
 ]
-zero_dep_npm_packages = ["fractal-explorer-ui/package.json"]
+zero_dep_npm_packages = [
+  "fractal-explorer-ui/package.json",
+  "tools/vscode-repo-lint/package.json",
+]
 
 [topology.s1_crate_allowed_deps]
 fractal_core = []
@@ -118,7 +122,7 @@ stratum = "s0"
 [[targets]]
 cargo_manifest = "tools/repo_lint/crates/repo_lint/Cargo.toml"
 cargo_package = "repo_lint"
-deps = ["repo-lint-core"]
+deps = ["repo-lint-core", "repo-lint-lsp"]
 id = "repo-lint"
 paths = ["tools/repo_lint/crates/repo_lint/**"]
 stratum = "s0"
@@ -133,6 +137,12 @@ stratum = "s0"
 deps = ["ci-tools"]
 id = "repo-tasks"
 paths = ["tools/tasks/**"]
+stratum = "s0"
+
+[[targets]]
+deps = []
+id = "vscode-repo-lint"
+paths = ["tools/vscode-repo-lint/**"]
 stratum = "s0"
 
 [[targets]]
@@ -216,7 +226,10 @@ trigger_targets = ["fractal-server"]
 id = "repo-lint"
 manifest_path = "tools/repo_lint/Cargo.toml"
 tag_prefix = "repo-lint/v"
-trigger_paths = ["tools/repo_lint/**"]
+trigger_paths = [
+  "tools/repo_lint/**",
+  "tools/vscode-repo-lint/**",
+]
 
 [review]
 constant_buckets = ["crates/", "fractal-explorer-ui/"]

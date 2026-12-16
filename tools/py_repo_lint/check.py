@@ -39,7 +39,10 @@ IGNORED_DIRS = frozenset(
     "target",
   }
 )
-USAGE = "Usage: python -m tools.py_repo_lint [check] [--format=human|agent-jsonl]"
+USAGE = (
+  "Usage: python -m tools.py_repo_lint [check] [--root <dir>] "
+  "[--file <rel_path> [--stdin]] [--format=human|agent-jsonl]"
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -87,6 +90,16 @@ class PyLintConfig:
   agents_md_hard_max_bytes: int = DEFAULT_AGENTS_MD_HARD_MAX_BYTES
 
 
+@dataclasses.dataclass(frozen=True)
+class _ParsedCliArgs:
+  """Validated CLI arguments for full-repository or single-file Python S0 analysis."""
+
+  fmt: str
+  root_override: Path | None = None
+  target_file: str | None = None
+  use_stdin: bool = False
+
+
 def main() -> None:
   """CLI entrypoint for Stratum S0 Python AST verification."""
   sys.exit(run_cli())
@@ -96,24 +109,35 @@ def run_cli(
   argv: Sequence[str] | None = None,
   *,
   repo_root: Path = REPO_ROOT,
+  in_stream: TextIO | None = None,
   out_stream: TextIO | None = None,
   err_stream: TextIO | None = None,
 ) -> int:
   """Run Python S0 AST checks; return 0 when clean, 1 on violations/errors, or 2 on bad args."""
+  stdin = sys.stdin if in_stream is None else in_stream
   stdout = sys.stdout if out_stream is None else out_stream
   stderr = sys.stderr if err_stream is None else err_stream
-  parsed_format = _parse_cli_args(sys.argv[1:] if argv is None else argv)
-  if parsed_format is None:
+  parsed = _parse_cli_args(sys.argv[1:] if argv is None else argv)
+  if parsed is None:
     stderr.write(f"{USAGE}\n")
     return 2
 
+  active_root = parsed.root_override if parsed.root_override is not None else repo_root
   try:
-    diagnostics = check_repository(repo_root)
+    if parsed.target_file is not None:
+      source_override = stdin.read() if parsed.use_stdin else None
+      diagnostics = check_single_file(
+        active_root,
+        parsed.target_file,
+        source_override=source_override,
+      )
+    else:
+      diagnostics = check_repository(active_root)
   except (OSError, ValueError) as err:
     stderr.write(f"py_repo_lint error: {err}\n")
     return 1
 
-  if parsed_format == "agent-jsonl":
+  if parsed.fmt == "agent-jsonl":
     stdout.writelines(f"{diag.to_jsonl()}\n" for diag in diagnostics)
   else:
     _write_human_diagnostics(diagnostics, stderr)
@@ -136,30 +160,7 @@ def check_repository(
 
   for rel_path in py_files:
     source = (repo_root / rel_path).read_text(encoding="utf-8")
-    allow_report_any = rel_path in cfg.allowed_suppression_paths
-    forbidden_roots = (
-      s2_roots if _classify_python_stratum(rel_path, cfg.targets) == "s0" else frozenset[str]()
-    )
-    file_diags = list(
-      analyze_python_file(
-        rel_path,
-        source,
-        allow_report_any=allow_report_any,
-        forbidden_s2_roots=forbidden_roots,
-      )
-    )
-    if _should_require_colocated_test(rel_path, source, cfg.shell_entrypoints) and not (
-      _has_covering_py_test(rel_path, py_file_set)
-    ):
-      file_diags.append(
-        Diagnostic(
-          file=rel_path,
-          line=1,
-          rule="py-colocated-test",
-          severity="error",
-          message=f"Executable module '{rel_path}' requires a co-located `<stem>_test.py` sibling.",
-        )
-      )
+    file_diags = _check_python_module(rel_path, source, cfg, py_file_set, s2_roots)
     for diag in file_diags:
       fired_rules_by_file.setdefault(diag.file, set()).add(diag.rule)
       if diag.rule not in cfg.py_baseline.get(diag.file, frozenset()):
@@ -182,6 +183,38 @@ def check_repository(
     )
 
   return tuple(sorted(raw_diags, key=lambda d: (d.file, d.line, d.rule, d.message)))
+
+
+def check_single_file(
+  repo_root: Path = REPO_ROOT,
+  rel_path: str = "",
+  *,
+  source_override: str | None = None,
+  config_rel: str = DEFAULT_CONFIG_REL,
+) -> tuple[Diagnostic, ...]:
+  """Verify one Python module (from disk or source_override) without stale-baseline noise."""
+  norm_path = _normalize_rel_path(rel_path)
+  if not norm_path.endswith(".py"):
+    return ()
+
+  cfg = load_py_lint_config(repo_root, config_rel=config_rel)
+  if source_override is not None:
+    source = source_override
+  else:
+    disk_path = repo_root / norm_path
+    if not disk_path.is_file():
+      return ()
+    source = disk_path.read_text(encoding="utf-8")
+
+  py_files = _discover_python_files(repo_root)
+  py_file_set = frozenset(py_files) | frozenset({norm_path})
+  is_s0 = _classify_python_stratum(norm_path, cfg.targets) == "s0"
+  s2_roots = _collect_s2_python_roots(py_files, cfg.targets) if is_s0 else frozenset[str]()
+  file_diags = _check_python_module(norm_path, source, cfg, py_file_set, s2_roots)
+
+  waived = cfg.py_baseline.get(norm_path, frozenset())
+  active = [diag for diag in file_diags if diag.rule not in waived]
+  return tuple(sorted(active, key=lambda d: (d.file, d.line, d.rule, d.message)))
 
 
 def load_py_lint_config(
@@ -270,22 +303,102 @@ def analyze_python_file(
   return tuple(diagnostics)
 
 
-def _parse_cli_args(raw_args: Sequence[str]) -> str | None:
+def _check_python_module(
+  rel_path: str,
+  source: str,
+  cfg: PyLintConfig,
+  py_file_set: frozenset[str],
+  s2_roots: frozenset[str],
+) -> list[Diagnostic]:
+  forbidden_roots = (
+    s2_roots if _classify_python_stratum(rel_path, cfg.targets) == "s0" else frozenset[str]()
+  )
+  file_diags = list(
+    analyze_python_file(
+      rel_path,
+      source,
+      allow_report_any=rel_path in cfg.allowed_suppression_paths,
+      forbidden_s2_roots=forbidden_roots,
+    )
+  )
+  if _should_require_colocated_test(rel_path, source, cfg.shell_entrypoints) and not (
+    _has_covering_py_test(rel_path, py_file_set)
+  ):
+    file_diags.append(
+      Diagnostic(
+        file=rel_path,
+        line=1,
+        rule="py-colocated-test",
+        severity="error",
+        message=f"Executable module '{rel_path}' requires a co-located `<stem>_test.py` sibling.",
+      )
+    )
+  return file_diags
+
+
+def _parse_cli_args(raw_args: Sequence[str]) -> _ParsedCliArgs | None:
   fmt = "human"
+  root_override: Path | None = None
+  target_file: str | None = None
+  use_stdin = False
   positional: list[str] = []
-  for arg in raw_args:
-    if arg.startswith("--format="):
-      candidate = arg.removeprefix("--format=")
-      if candidate not in {"human", "agent-jsonl"}:
+
+  idx = 0
+  while idx < len(raw_args):
+    arg = raw_args[idx]
+    root_match = _consume_flag_value(raw_args, idx, "--root")
+    file_match = _consume_flag_value(raw_args, idx, "--file")
+    if root_match is not None:
+      val, idx = root_match
+      if not val:
         return None
-      fmt = candidate
+      root_override = Path(val)
+    elif file_match is not None:
+      val, idx = file_match
+      if not val:
+        return None
+      target_file = val
+    elif arg.startswith("--format="):
+      fmt = arg.removeprefix("--format=")
+      idx += 1
+    elif arg == "--stdin":
+      use_stdin = True
+      idx += 1
     elif arg.startswith("-"):
       return None
     else:
       positional.append(arg)
-  if positional not in ([], ["check"]):
+      idx += 1
+
+  valid = (
+    fmt in {"human", "agent-jsonl"}
+    and positional in ([], ["check"])
+    and (not use_stdin or target_file is not None)
+  )
+  if not valid:
     return None
-  return fmt
+  return _ParsedCliArgs(
+    fmt=fmt,
+    root_override=root_override,
+    target_file=target_file,
+    use_stdin=use_stdin,
+  )
+
+
+def _consume_flag_value(
+  raw_args: Sequence[str],
+  idx: int,
+  flag: str,
+) -> tuple[str, int] | None:
+  arg = raw_args[idx]
+  if arg == flag:
+    if idx + 1 >= len(raw_args):
+      return "", idx + 1
+    return raw_args[idx + 1], idx + 2
+  prefix = f"{flag}="
+  if arg.startswith(prefix):
+    return arg.removeprefix(prefix), idx + 1
+  return None
 
 
 def _write_human_diagnostics(diagnostics: Sequence[Diagnostic], stream: TextIO) -> None:

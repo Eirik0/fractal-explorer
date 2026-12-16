@@ -1,7 +1,20 @@
 use super::check_rust_item_spacing;
+use crate::diagnostics::{ByteSpan, Diagnostic, apply_text_edits, select_non_overlapping_edits};
+use crate::rules::comments::scan_rust_comment_spans;
+use crate::rules::text_fix::{LineIndex, SourceLineCtx};
+
+fn run_spacing(rel: &str, src: &str) -> Vec<Diagnostic> {
+  let parsed = syn::parse_file(src).expect("parse rust");
+  let lines = LineIndex::new(src);
+  let ctx = SourceLineCtx { rel, source: src, lines: &lines };
+  let comments: Vec<ByteSpan> = scan_rust_comment_spans(src).into_iter().map(|c| c.span).collect();
+  let mut diags = Vec::new();
+  check_rust_item_spacing(&ctx, &comments, &parsed, &mut diags);
+  diags
+}
 
 #[test]
-fn enforces_blank_lines_between_rust_items_while_allowing_compact_use_and_const_groups() {
+fn accepts_compact_use_mod_const_and_type_alias_groups() {
   let valid = r"
 mod alpha;
 mod beta;
@@ -35,12 +48,12 @@ impl Boxed {
   }
 }
 ";
-  let parsed_valid = syn::parse_file(valid).expect("parse valid rust");
-  let mut ok_diags = Vec::new();
-  check_rust_item_spacing("crates/demo/src/spaced.rs", valid, &parsed_valid, &mut ok_diags);
-  assert!(ok_diags.is_empty(), "unexpected item-spacing diagnostics: {ok_diags:?}");
+  assert_eq!(run_spacing("crates/demo/src/spaced.rs", valid), Vec::new());
+}
 
-  let missing_blank_lines = r"
+#[test]
+fn emits_idempotent_blank_line_edits_preserving_leading_comments() {
+  let missing = r"
 pub fn alpha() -> u32 {
   1
 }
@@ -55,15 +68,15 @@ impl Holder {
   pub fn two() {}
 }
 ";
-  let parsed_missing = syn::parse_file(missing_blank_lines).expect("parse missing-gap rust");
-  let mut bad_diags = Vec::new();
-  check_rust_item_spacing(
-    "crates/demo/src/missing_gaps.rs",
-    missing_blank_lines,
-    &parsed_missing,
-    &mut bad_diags,
-  );
-  let lines: Vec<usize> =
-    bad_diags.iter().filter(|d| d.rule == "rust-item-spacing").map(|d| d.line).collect();
+  let bad_diags = run_spacing("crates/demo/src/missing_gaps.rs", missing);
+  let lines: Vec<usize> = bad_diags.iter().map(|d| d.line).collect();
   assert_eq!(lines, vec![5, 10, 13]);
+
+  let edits = select_non_overlapping_edits(missing, "crates/demo/src/missing_gaps.rs", &bad_diags);
+  let fixed = apply_text_edits(missing, &edits).unwrap();
+  assert!(
+    fixed.contains("  pub fn one() {}\n\n  // Comment without a blank line above it still lacks a blank separator.\n  pub fn two() {}"),
+    "leading comment must stay attached to two():\n{fixed}"
+  );
+  assert_eq!(run_spacing("crates/demo/src/missing_gaps.rs", &fixed), Vec::new());
 }

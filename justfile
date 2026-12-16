@@ -48,8 +48,18 @@ build-server-dev:
 build-ui: check-types-ts
   npx vite build fractal-explorer-ui
 
+# Compile VS Code extension and package zero-dependency .vsix archive
+package-vsix:
+  npx tsc -b tools/vscode-repo-lint/tsconfig.json
+  uv run --locked python -m tools.tasks.package_vsix
+
+# Compile, package, and install the zero-dependency VS Code .vsix extension locally
+install-vsix *args:
+  npx tsc -b tools/vscode-repo-lint/tsconfig.json
+  uv run --locked python -m tools.tasks.package_vsix --install {{args}}
+
 # Run fast inner-loop S0, format, lint (oxlint, Python, workspace Clippy), type, and unit-test checks
-check-fast: check-ci check-s0-fast check-format check-lint-ts-fast check-lint-python check-lint-rust-fast check-types check-tests-python check-tests-rust-unit check-tests-ui
+check-fast: check-ci check-s0-fast check-format check-lint-ts-fast check-lint-python check-lint-rust-fast check-types check-tests-python check-tests-rust-unit check-tests-ui check-tests-vsix
 
 # Run full Tier-1 static verification, unit + doc tests, embedded UI check, and dependency audit
 check: check-ci check-spelling check-format check-s0 check-architecture check-types check-lint check-tests check-embed check-deny
@@ -120,7 +130,7 @@ check-types: check-types-python check-types-ts
 check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-rust-ast check-lint-toml check-lint-workflows
 
 # Run all unit and doc test suites
-check-tests: check-tests-python check-tests-rust check-tests-ui
+check-tests: check-tests-python check-tests-rust check-tests-ui check-tests-vsix
 
 # Regenerate contracts, ci.yaml, and auto-fix lint and formatting issues
 fix: fix-contracts fix-ci fix-lint fix-format
@@ -136,8 +146,12 @@ fix-ci:
 # Auto-format all languages
 fix-format: fix-format-oxfmt fix-format-python fix-format-rust fix-format-toml
 
-# Apply automatic lint fixes across TypeScript, Markdown, Python, and Rust
-fix-lint: fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-rust
+# Apply automatic lint fixes across Stratum S0 rules, TypeScript, Markdown, Python, and Rust
+fix-lint: fix-lint-s0 fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-rust
+
+# Auto-fix mechanical Stratum S0 ordering and spacing rules
+fix-lint-s0:
+  cargo run --locked --manifest-path tools/repo_lint/Cargo.toml -- fix
 
 # Check repository spelling
 check-spelling:
@@ -183,7 +197,7 @@ check-types-python:
 
 # Typecheck TypeScript composite projects
 check-types-ts:
-  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json
+  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-repo-lint/tsconfig.json tools/vscode-repo-lint/tsconfig.test.json
 
 # Lint CSS stylesheets with S0 native CSS analyzer
 check-lint-css:
@@ -273,3 +287,9 @@ check-tests-rust:
 # Run frontend UI unit tests
 check-tests-ui:
   node --test "fractal-explorer-ui/src/**/*_test.ts"
+
+# Compile VS Code extension, run unit tests, and verify .vsix package integrity
+check-tests-vsix:
+  npx tsc -b tools/vscode-repo-lint/tsconfig.json
+  node --test "tools/vscode-repo-lint/src/**/*_test.ts"
+  uv run --locked python -m tools.tasks.package_vsix --verify

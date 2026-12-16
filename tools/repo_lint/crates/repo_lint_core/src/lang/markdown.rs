@@ -2,7 +2,7 @@
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-use crate::config::{RepoLintConfig, line_number_at_offset};
+use crate::config::{RepoLintConfig, is_governed_markdown, line_number_at_offset};
 use crate::diagnostics::Diagnostic;
 use crate::rules::proofs::ProofRefTracker;
 
@@ -57,13 +57,6 @@ fn check_markdown_fences(rel: &str, markdown: &str, max_cols: usize, diags: &mut
       _ => {}
     }
   }
-}
-
-fn is_governed_markdown(rel: &str, proofs_prefix: &str) -> bool {
-  matches!(rel, "AGENTS.md" | "README.md")
-    || rel.starts_with("docs/")
-    || rel.starts_with(".agents/")
-    || rel.starts_with(proofs_prefix)
 }
 
 #[cfg(test)]

@@ -102,6 +102,11 @@ flowchart LR
   - _Anti-sharding rule:_ Split a growing directory or module only along a genuine domain
     sub-concept. Never create single-file pass-through folders, `index.ts` barrels, or `utils` /
     `common` / `helpers` / `shared` grab-bag hubs just to stay under `12` stems or `800` lines.
+  - _Deterministic directory casing (`dir-naming`):_ Use `snake_case` directory segments inside
+    `src/`, `tests/`, `examples/`, and `benches/` trees, `<stem>_test/` suites, Cargo
+    crate/workspace directories (`Cargo.toml`), and Python package directories (`__init__.py`); use
+    `kebab-case` everywhere else (npm package roots, `.agents/skills/*`, `.github/actions/*`,
+    `docs/*`, and root dot-directories).
   - Delegate unused-code detection natively to `rustc`, `knip`, and `ruff`.
 - **Axis B & Telemetry:** `review-loop` audits semantic single-secret cohesion and control-plane
   duplication, while `just metrics` (and `repo_lint digest`) reports non-blocking Git co-change

@@ -398,7 +398,7 @@ pub fn filter_file_baseline(
 ) -> Vec<Diagnostic> {
   let mut active: Vec<Diagnostic> = raw_diags
     .into_iter()
-    .filter(|diag| !baseline.get(&diag.file).is_some_and(|rules| rules.contains(&diag.rule)))
+    .filter(|diag| !baseline.get(diag.waiver_key()).is_some_and(|rules| rules.contains(&diag.rule)))
     .collect();
   active.sort();
   active.dedup();
@@ -532,6 +532,13 @@ pub(crate) fn resolve_posix_join(parent_dir: &str, rel_target: &str) -> String {
 #[must_use]
 pub(crate) fn has_test_suite_dir_segment(dir_or_parent: &str) -> bool {
   dir_or_parent.split('/').any(|seg| seg.ends_with("_test") && seg.len() > "_test".len())
+}
+
+#[must_use]
+pub(crate) fn is_governed_markdown(rel: &str, proofs_prefix: &str) -> bool {
+  matches!(rel, "AGENTS.md" | "README.md")
+    || ((rel.starts_with("docs/") || rel.starts_with(".agents/") || rel.starts_with(proofs_prefix))
+      && has_ext(rel, "md"))
 }
 
 fn default_project_manifest_path() -> String {

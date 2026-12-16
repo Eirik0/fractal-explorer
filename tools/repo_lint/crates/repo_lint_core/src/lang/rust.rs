@@ -1,9 +1,12 @@
 //! Single-parse Rust language frontend combining comments, `proof-ref:`, spacing, outline,
 //! attributes, doc-link, and AST hygiene checks in one `syn::parse_file` pass.
 
+mod attr_order;
 mod attrs;
+mod derives;
 mod docs;
 mod hygiene;
+mod imports;
 mod outline;
 mod spacing;
 
@@ -12,9 +15,10 @@ use std::collections::BTreeSet;
 pub(super) use self::hygiene::CrateMountMap;
 use self::hygiene::RustHygieneContext;
 use crate::config::RepoLintConfig;
-use crate::diagnostics::Diagnostic;
-use crate::rules::comments::{check_comment_text, is_test_like_path, scan_rust_comments};
+use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::rules::comments::{check_comment_text, is_test_like_path, scan_rust_comment_spans};
 use crate::rules::proofs::ProofRefTracker;
+use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 
 pub(super) struct RustFileContext<'a> {
   pub(super) cfg: &'a RepoLintConfig,
@@ -31,12 +35,12 @@ pub(super) fn check_rust_file(
 ) {
   let (rel, content) = file;
   let is_test = is_test_like_path(rel);
-  let comments = scan_rust_comments(content);
-  for (line, text) in &comments {
-    check_comment_text(rel, *line, text, diags);
+  let spanned_comments = scan_rust_comment_spans(content);
+  for entry in &spanned_comments {
+    check_comment_text(rel, entry.line, &entry.text, diags);
   }
   if let Some(tracker) = proof_tracker {
-    tracker.check_rust_comments((rel, content), &comments, !is_test, diags);
+    tracker.check_rust_comments((rel, content), &spanned_comments, !is_test, diags);
   }
 
   let parsed = match syn::parse_file(content) {
@@ -52,11 +56,15 @@ pub(super) fn check_rust_file(
     }
   };
 
-  spacing::check_rust_item_spacing(rel, content, &parsed, diags);
+  let line_index = LineIndex::new(content);
+  let src_ctx = SourceLineCtx { rel, source: content, lines: &line_index };
+  let comment_spans: Vec<ByteSpan> = spanned_comments.iter().map(|c| c.span).collect();
+  spacing::check_rust_item_spacing(&src_ctx, &comment_spans, &parsed, diags);
   if is_test {
-    attrs::check_rust_attr_order_and_derives(rel, &parsed, diags);
+    attr_order::check_rust_attr_order(&src_ctx, &parsed, diags);
+    derives::check_rust_derives(&src_ctx, &parsed, diags);
   } else {
-    outline::check_rust_outline(rel, &parsed, ctx.external_crates, diags);
+    outline::check_rust_outline(&src_ctx, &parsed, ctx.external_crates, diags);
   }
   let hygiene_ctx = RustHygieneContext { cfg: ctx.cfg, crate_roots: ctx.crate_roots };
   hygiene::check_rust_ast_hygiene(rel, &parsed, &hygiene_ctx, mounted_paths_by_crate, diags);
@@ -68,7 +76,7 @@ pub(super) fn check_rust_proof_refs(
   diags: &mut Vec<Diagnostic>,
 ) {
   let (rel, content) = file;
-  let comments = scan_rust_comments(content);
+  let comments = scan_rust_comment_spans(content);
   proof_tracker.check_rust_comments((rel, content), &comments, !is_test_like_path(rel), diags);
 }
 

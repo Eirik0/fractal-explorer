@@ -40,21 +40,19 @@ roadmap only when ready to schedule implementation.
 
 ## Agentic Workflow & Tooling Ideas
 
-- **Unify Python AST checks (`tools/py_repo_lint/`) into `repo_lint_core::lang::python`:**
-  - After `Phase 2b-3` (`repo_lint lsp`) lands, evaluate replacing `tools/py_repo_lint/`'s
-    standard-library `ast` pass with a native Rust Python parser inside
-    `repo_lint_core::lang::python` (sharing `rules::ordering` and `rules::stepdown` with `lang/rust`
-    and `lang/ts`) if unified single-binary LSP squiggles for `.py` files outweigh the cost of
-    adding a Python parser crate to `tools/repo_lint/Cargo.toml`.
-- **Standalone drop-in polyglot monorepo framework extraction:**
-  - Once `SG-2c` (two-phase `S2 <-> S3` Socratic alignment), `SG-2d` (repo-agnostic `S0` Declarative
-    Target-DAG, Stage-0 `S0` barrier, and zero-project-literal portability), and `SG-3` are
-    battle-tested across `fractal-explorer`, package the zero-dependency `S0` static verification /
-    CI target-graph engine (`tools/repo_lint`, `tools/py_repo_lint`, `tools/ci`, `tools/tasks`),
-    `S2` agentic skills/hooks/`review-loop`, and root linter configurations as a drop-in baseline
-    monorepo template (or standalone framework repository) for complex sibling projects (such as
-    board-game engine and game-template rewrites) requiring only a project-local declarative `.toml`
-    manifest.
+- **Declarative TextMate `proof-ref:` syntax-highlighting injection grammar:**
+  - Add a zero-code TextMate injection grammar (`contributes.grammars` with `"injectTo"` across
+    Rust, TypeScript, CSS, Python, and Markdown) in the VS Code extension to highlight
+    `proof-ref: <id>#<slug>` theorem pills, `// SAFETY:` proof headers, and `**Symbols:**` bindings
+    alongside clickable `DocumentLink`s.
+- **Standalone drop-in polyglot monorepo framework extraction (`tarski`):**
+  - Once `Phase 2b-4a` (native `lang::python` unification) and `Phase 2b-4b` (`tarski` rename) land
+    and battle-test across `fractal-explorer`, package the zero-dependency `S0` static verification,
+    LSP, `.vsix`, and CI Target-DAG engine (`tools/tarski`, `tools/vscode-tarski`, `tools/ci`,
+    `tools/tasks`), `S2` agentic skills/hooks/`review-loop`, and root linter configurations as a
+    drop-in baseline monorepo template (or standalone `tarski` repository) for complex sibling
+    projects (such as board-game engine and game-template rewrites) requiring only a project-local
+    declarative `project.toml` manifest.
 - **Multi-agent host adapter (`Antigravity`, `Claude Code`, & multi-host CLI agents):**
   - Decouple the four `S2` Antigravity host seams so the verification and alignment workflow runs
     natively across Claude Code and CLI coding agents from a single `.agents/` source of truth:

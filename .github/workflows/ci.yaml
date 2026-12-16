@@ -73,6 +73,7 @@ jobs:
       check-deep: ${{ steps.detect.outputs.check-deep }}
       check-mutants: ${{ steps.detect.outputs.check-mutants }}
       check-tests-ui: ${{ steps.detect.outputs.check-tests-ui }}
+      check-tests-vsix: ${{ steps.detect.outputs.check-tests-vsix }}
       build-release: ${{ steps.detect.outputs.build-release }}
     steps:
       - name: 🛒 Checkout repo
@@ -816,7 +817,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: 🗿 Check types (tsc)
         run: |
-          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json
+          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-repo-lint/tsconfig.json tools/vscode-repo-lint/tsconfig.test.json
 
   check-tests-python:
     name: 🐍 check-tests-python / 🐧 ubuntu
@@ -1334,6 +1335,150 @@ jobs:
         run: |
           node --test "fractal-explorer-ui/src/**/*_test.ts"
 
+  check-tests-vsix:
+    name: 🧩 check-tests-vsix / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+      - check-format-rust
+      - check-format-toml
+      - check-s0
+      - check-lint-ts
+      - check-types-ts
+      - check-format-python
+      - check-lint-python
+      - check-types-python
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-vsix == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
+      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
+      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
+      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🐍 Set up Python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚗️ Run VS Code extension and VSIX packaging tests
+        run: |
+          npx tsc -b tools/vscode-repo-lint/tsconfig.json
+          node --test "tools/vscode-repo-lint/src/**/*_test.ts"
+          uv run --locked python -m tools.tasks.package_vsix --verify
+
+  check-tests-vsix-windows:
+    name: 🧩 check-tests-vsix / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+      - check-format-rust
+      - check-format-toml
+      - check-s0-windows
+      - check-lint-ts
+      - check-types-ts
+      - check-format-python
+      - check-lint-python
+      - check-types-python
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-vsix == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
+      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
+      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
+      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🐍 Set up Python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚗️ Run VS Code extension and VSIX packaging tests
+        run: |
+          npx tsc -b tools/vscode-repo-lint/tsconfig.json
+          node --test "tools/vscode-repo-lint/src/**/*_test.ts"
+          uv run --locked python -m tools.tasks.package_vsix --verify
+
+  check-tests-vsix-macos:
+    name: 🧩 check-tests-vsix / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - check-format-oxfmt
+      - check-format-rust
+      - check-format-toml
+      - check-s0-macos
+      - check-lint-ts
+      - check-types-ts
+      - check-format-python
+      - check-lint-python
+      - check-types-python
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-tests-vsix == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
+      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
+      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
+      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🐍 Set up Python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚗️ Run VS Code extension and VSIX packaging tests
+        run: |
+          npx tsc -b tools/vscode-repo-lint/tsconfig.json
+          node --test "tools/vscode-repo-lint/src/**/*_test.ts"
+          uv run --locked python -m tools.tasks.package_vsix --verify
+
   build-release:
     name: 📦 build-release / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -1513,6 +1658,9 @@ jobs:
       - check-tests-ui
       - check-tests-ui-windows
       - check-tests-ui-macos
+      - check-tests-vsix
+      - check-tests-vsix-windows
+      - check-tests-vsix-macos
       - build-release
       - build-release-windows
       - build-release-macos

@@ -1,10 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::check_config_sorting;
 use crate::config::{GeneralConfig, RepoLintConfig};
 use crate::diagnostics::Diagnostic;
 use crate::test_support::parse_txtar;
 use crate::vfs::RepoVfs;
+use crate::{CheckDomain, fix_vfs_domains};
 
 const VALID_CONFIG_ARCHIVE: &str = r#"
 -- Cargo.toml --
@@ -165,6 +166,47 @@ fn enforces_sorted_cargo_lints_clippy_oxlint_thresholds_and_topology_while_allow
     .find(|d| d.file == ".oxlintrc.json" && d.message.contains("eslint/eqeqeq"))
     .expect("eslint/eqeqeq diagnostic");
   assert_eq!(eq_diag.line, 6, "JSONC comments must preserve exact raw line offsets: {eq_diag:?}");
+}
+
+#[test]
+fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_duplicate() {
+  let cfg = RepoLintConfig {
+    general: GeneralConfig {
+      project_manifest_path: "project.toml".to_owned(),
+      ..GeneralConfig::default()
+    },
+    ..RepoLintConfig::default()
+  };
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(BAD_CONFIG_ARCHIVE));
+  let baseline = BTreeMap::new();
+  let domains = BTreeSet::from([CheckDomain::Topology]);
+
+  let report = fix_vfs_domains(&vfs, &cfg, &domains, &baseline).unwrap();
+  assert!(report.passes >= 2, "expected multi-pass thresholds+keys convergence: {report:?}");
+
+  let remaining_sort: Vec<_> =
+    report.remaining_diagnostics.iter().filter(|d| d.rule == "config-sorted").collect();
+  assert_eq!(
+    remaining_sort.len(),
+    1,
+    "expected only cross-dict duplicate left: {remaining_sort:?}"
+  );
+  assert!(remaining_sort[0].message.contains("already declared in `tools/dictionaries/math.txt`"));
+  assert_eq!(remaining_sort[0].edits, Vec::new());
+
+  let oxlint_fixed = report.updated_files.get(".oxlintrc.json").unwrap();
+  assert!(
+    oxlint_fixed
+      .contains("/* block comment before unsorted rule */\n    \"eslint/eqeqeq\": \"error\","),
+    "JSONC block comment and normalized trailing comma must survive:\n{oxlint_fixed}"
+  );
+
+  let mut converged_vfs = vfs;
+  for (path, text) in &report.updated_files {
+    converged_vfs = converged_vfs.with_overlay(path, text.as_bytes().to_vec());
+  }
+  let second_pass = fix_vfs_domains(&converged_vfs, &cfg, &domains, &baseline).unwrap();
+  assert!(second_pass.updated_files.is_empty(), "config-sorted fix must be idempotent");
 }
 
 fn run_archive_sort_check(archive: &str, cfg: &RepoLintConfig) -> Vec<Diagnostic> {

@@ -32,6 +32,10 @@ export function runCheck(): void {
   let bad_api = "export interface Payload {\n  count: number;\n}\n";
   let api_diags = run_ts_file("ui/src/wire_api.ts", bad_api);
   assert!(api_diags.iter().any(|d| d.rule == "ts-pure-api-contract"), "{api_diags:?}");
+
+  let ambient_dts =
+    "declare module 'host_sdk' {\n  export const HostSeverity: { readonly Error: number };\n}\n";
+  assert_eq!(run_ts_file("tools/ext/src/host_ambient.d.ts", ambient_dts), Vec::new());
 }
 
 #[test]

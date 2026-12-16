@@ -1,11 +1,13 @@
 //! Strata isolation, directory stem caps, S1 dependency bounds, and topology sub-verifiers.
 
+mod config_fix;
 mod config_sort;
 mod doc_parity;
 mod prop_tests;
 mod rust_graph;
 mod target_dag;
 mod test_layout;
+mod toml_scan;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -42,6 +44,7 @@ pub fn check_topology(vfs: &RepoVfs, cfg: &RepoLintConfig) -> Result<Vec<Diagnos
   check_filenames_barrels_and_extensions(cfg, files, &mut diags);
   check_file_budgets(vfs, cfg, &mut diags);
   check_directory_stems_and_empty_dirs(vfs, cfg, &mut diags);
+  check_directory_naming(vfs, &mut diags);
   check_stratum_import_isolation(vfs, cfg, &mut diags)?;
   rust_graph::check_rust_intra_crate_mod_cycles(vfs, &mut diags)?;
   check_s1_dependency_bounds(vfs, cfg, &mut diags)?;
@@ -87,6 +90,7 @@ pub(crate) fn check_topology_file(
   let mut diags = Vec::new();
   let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
   check_filenames_barrels_and_extensions(cfg, std::slice::from_ref(&norm), &mut diags);
+  check_directory_naming_for_file(vfs, &norm, &mut diags);
   check_single_file_budget(vfs, cfg, &norm, &mut diags);
   check_single_stratum_import_file(vfs, cfg, &norm, &mut diags)?;
   if is_s1_dep_bound_manifest(cfg, &norm) {
@@ -276,6 +280,100 @@ fn check_directory_stems_and_empty_dirs(
       ));
     }
   }
+}
+
+fn check_directory_naming(vfs: &RepoVfs, diags: &mut Vec<Diagnostic>) {
+  for dir in collect_all_vfs_directories(vfs) {
+    if let Some(message) = validate_directory_segment(vfs, &dir) {
+      diags.push(Diagnostic::error(dir, 1, "dir-naming", message));
+    }
+  }
+}
+
+fn check_directory_naming_for_file(vfs: &RepoVfs, rel: &str, diags: &mut Vec<Diagnostic>) {
+  let Some((parent_chain, _)) = rel.rsplit_once('/') else {
+    return;
+  };
+  let mut prefix = String::with_capacity(parent_chain.len());
+  for seg in parent_chain.split('/') {
+    if !prefix.is_empty() {
+      prefix.push('/');
+    }
+    prefix.push_str(seg);
+    if let Some(message) = validate_directory_segment(vfs, &prefix) {
+      diags.push(
+        Diagnostic::error(rel.to_owned(), 1, "dir-naming", message).with_waiver_target(&prefix),
+      );
+    }
+  }
+}
+
+fn collect_all_vfs_directories(vfs: &RepoVfs) -> BTreeSet<String> {
+  let mut dirs = BTreeSet::new();
+  for rel in vfs.files() {
+    let mut cur = rel.as_str();
+    while let Some((parent, _)) = cur.rsplit_once('/') {
+      if parent.is_empty() || !dirs.insert(parent.to_owned()) {
+        break;
+      }
+      cur = parent;
+    }
+  }
+  for empty in vfs.empty_dirs() {
+    let mut cur = empty.trim_matches('/');
+    while !cur.is_empty() {
+      dirs.insert(cur.to_owned());
+      let Some((parent, _)) = cur.rsplit_once('/') else {
+        break;
+      };
+      cur = parent;
+    }
+  }
+  dirs
+}
+
+fn validate_directory_segment(vfs: &RepoVfs, dir_rel: &str) -> Option<String> {
+  let (ancestors, seg) = match dir_rel.rsplit_once('/') {
+    Some((parent, leaf)) => (Some(parent), leaf),
+    None => (None, dir_rel),
+  };
+  let inside_code_tree = ancestors.is_some_and(|parent| {
+    parent.split('/').any(|part| matches!(part, "benches" | "examples" | "src" | "tests"))
+  });
+  let is_cargo_or_py_pkg =
+    vfs.is_file(&format!("{dir_rel}/Cargo.toml")) || vfs.is_file(&format!("{dir_rel}/__init__.py"));
+  if inside_code_tree || seg.ends_with("_test") || is_cargo_or_py_pkg {
+    if !is_snake_dir_segment(seg) {
+      return Some(format!(
+        "Directory '{dir_rel}' must use `snake_case` segment '{seg}' (Cargo/Python package, `src/`/`tests/` module tree, or `*_test` suite)."
+      ));
+    }
+    return None;
+  }
+
+  let candidate = if ancestors.is_none() { seg.strip_prefix('.').unwrap_or(seg) } else { seg };
+  if !is_kebab_dir_segment(candidate) {
+    return Some(format!(
+      "Directory '{dir_rel}' must use `kebab-case` segment '{seg}' outside Cargo/Python packages and `src/`/`tests/` trees."
+    ));
+  }
+  None
+}
+
+fn is_snake_dir_segment(seg: &str) -> bool {
+  !seg.is_empty()
+    && seg.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+    && !seg.ends_with('_')
+    && !seg.contains("__")
+    && seg.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn is_kebab_dir_segment(seg: &str) -> bool {
+  !seg.is_empty()
+    && seg.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+    && !seg.ends_with('-')
+    && !seg.contains("--")
+    && seg.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn check_stratum_import_isolation(

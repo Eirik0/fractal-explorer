@@ -1,7 +1,7 @@
 //! Shared comment scanner, banner/`TODO` comment verifier, and test-path classifier.
 
 use crate::config::has_test_suite_dir_segment;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{ByteSpan, Diagnostic};
 
 const MIN_BANNER_REPEAT: usize = 5;
 const BANNER_CHARS: &[char] = &['=', '-', '*', '~', '_'];
@@ -21,8 +21,15 @@ pub fn is_test_like_path(rel: &str) -> bool {
     || rel.contains("test.utils.")
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SpannedComment {
+  pub(crate) line: usize,
+  pub(crate) span: ByteSpan,
+  pub(crate) text: String,
+}
+
 #[must_use]
-pub(crate) fn scan_rust_comments(source: &str) -> Vec<(usize, String)> {
+pub(crate) fn scan_rust_comment_spans(source: &str) -> Vec<SpannedComment> {
   let bytes = source.as_bytes();
   let mut comments = Vec::new();
   let mut idx = 0;
@@ -36,11 +43,20 @@ pub(crate) fn scan_rust_comments(source: &str) -> Vec<(usize, String)> {
       while idx < bytes.len() && bytes[idx] != b'\n' {
         idx += 1;
       }
-      comments.push((line, source[start..idx].to_owned()));
+      let end = if idx > start && bytes[idx - 1] == b'\r' { idx - 1 } else { idx };
+      comments.push(SpannedComment {
+        line,
+        span: ByteSpan::new(start, end),
+        text: source[start..idx].to_owned(),
+      });
     } else if bytes[idx..].starts_with(b"/*") {
       let start_line = line;
       let (end_idx, next_line) = consume_rust_block_comment(bytes, idx, line);
-      comments.push((start_line, source[idx..end_idx].to_owned()));
+      comments.push(SpannedComment {
+        line: start_line,
+        span: ByteSpan::new(idx, end_idx),
+        text: source[idx..end_idx].to_owned(),
+      });
       idx = end_idx;
       line = next_line;
     } else if let Some(end_raw) = try_consume_raw_string(bytes, idx) {

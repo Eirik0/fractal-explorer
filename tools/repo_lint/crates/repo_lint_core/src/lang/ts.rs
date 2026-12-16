@@ -51,18 +51,21 @@ pub(super) fn check_ts_file(
   let is_test = is_test_like_path(rel);
   let is_config = is_config_ts_path(rel);
   let is_api_contract = rel.ends_with("_api.ts");
+  let is_ambient_dts = rel.ends_with(".d.ts");
 
   if let Some(tracker) = proof_tracker {
     tracker.check_ts_comments((rel, content), &parsed.program.comments, !is_test, diags);
   }
-  if !is_test {
+  if !is_test && !is_ambient_dts {
     outline::check_ts_outline(rel, content, &parsed.program, diags);
   }
   hygiene::check_ts_ast_hygiene((rel, content), &parsed.program, cfg, is_test, diags);
 
-  class_encapsulation::check(rel, content, &parsed.program, diags);
+  if !is_ambient_dts {
+    class_encapsulation::check(rel, content, &parsed.program, diags);
+    identifier_case::check(rel, content, &parsed.program, is_config, diags);
+  }
   declaration_spacing::check(rel, content, &parsed.program, diags);
-  identifier_case::check(rel, content, &parsed.program, is_config, diags);
 
   if !is_config {
     dom_and_url::check(rel, content, &parsed.program, diags);

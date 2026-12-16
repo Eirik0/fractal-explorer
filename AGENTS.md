@@ -28,8 +28,9 @@ engine and self-verifying polyglot monorepo.
 
 See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 
-- **Stratum `S0` (`tools/repo_lint/`, `tools/py_repo_lint/`, `tools/ci/`, `tools/tasks/`):** Drop-in
-  portable static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`,
+- **Stratum `S0` (`tools/repo_lint/`, `tools/py_repo_lint/`, `tools/vscode-repo-lint/`, `tools/ci/`,
+  `tools/tasks/`):** Drop-in portable static verifiers (`just check-s0`, `just check-thresholds`,
+  `just metrics`, `repo_lint fix` / `repo_lint lsp`, `just package-vsix`, `just check-tests-vsix`,
   `python -m tools.py_repo_lint`, native CSS/strict-HTML/`oxc_ast` TypeScript rules in
   `repo_lint_core`, `repo_lint.toml`: `<= 800`L / `<= 46,080`B `file-budget`, `config-sorted`,
   `doc-command-parity`, `proof-symbol-parity`) and Target-DAG CI compiler (`project.toml` +

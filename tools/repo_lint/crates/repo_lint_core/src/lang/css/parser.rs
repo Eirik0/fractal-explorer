@@ -8,6 +8,8 @@ use crate::diagnostics::ByteSpan;
 pub(super) struct CssDeclaration {
   pub(super) name: String,
   pub(super) name_span: ByteSpan,
+  pub(super) decl_span: ByteSpan,
+  pub(super) has_semicolon: bool,
   pub(super) value_tokens: Vec<CssToken>,
   pub(super) important_span: Option<ByteSpan>,
 }
@@ -16,6 +18,8 @@ pub(super) struct CssDeclaration {
 pub(super) struct CssRule {
   pub(super) selector: String,
   pub(super) selector_span: ByteSpan,
+  pub(super) span: ByteSpan,
+  pub(super) block_open_end: usize,
   pub(super) declarations: Vec<CssDeclaration>,
   pub(super) nested: Vec<CssNode>,
 }
@@ -24,6 +28,8 @@ pub(super) struct CssRule {
 pub(super) struct CssAtRule {
   pub(super) name: String,
   pub(super) prelude: Vec<CssToken>,
+  pub(super) span: ByteSpan,
+  pub(super) block_open_end: Option<usize>,
   pub(super) declarations: Vec<CssDeclaration>,
   pub(super) items: Vec<CssNode>,
 }
@@ -32,6 +38,16 @@ pub(super) struct CssAtRule {
 pub(super) enum CssNode {
   AtRule(CssAtRule),
   Rule(CssRule),
+}
+
+impl CssNode {
+  #[must_use]
+  pub(super) const fn span(&self) -> ByteSpan {
+    match self {
+      Self::AtRule(at_rule) => at_rule.span,
+      Self::Rule(rule) => rule.span,
+    }
+  }
 }
 
 #[derive(Clone, Debug)]
@@ -145,6 +161,7 @@ fn parse_at_rule(
   errors: &mut Vec<CssSyntaxError>,
 ) -> Option<CssAtRule> {
   let first = tokens.get(*cursor)?;
+  let at_start = first.span.start();
   let CssTokenKind::AtKeyword(raw_name) = &first.kind else {
     return None;
   };
@@ -157,25 +174,38 @@ fn parse_at_rule(
     if depth.is_top_level() {
       match tok.kind {
         CssTokenKind::Semicolon => {
+          let semi_end = tok.span.end();
           *cursor += 1;
-          return Some(CssAtRule { name, prelude, declarations: Vec::new(), items: Vec::new() });
+          return Some(CssAtRule {
+            name,
+            prelude,
+            span: ByteSpan::new(at_start, semi_end),
+            block_open_end: None,
+            declarations: Vec::new(),
+            items: Vec::new(),
+          });
         }
         CssTokenKind::LBrace => {
+          let brace_end = tok.span.end();
           *cursor += 1;
-          let is_decl_only = matches!(
-            name.as_str(),
-            "font-face" | "property" | "page" | "counter-style" | "font-palette-values"
-          );
-          return if is_decl_only || in_style_rule {
-            let (declarations, items) = parse_block_contents(source, tokens, cursor, errors);
-            Some(CssAtRule { name, prelude, declarations, items })
-          } else {
-            let items = parse_node_list(source, tokens, cursor, true, errors);
-            Some(CssAtRule { name, prelude, declarations: Vec::new(), items })
-          };
+          return Some(parse_at_rule_body(
+            source,
+            tokens,
+            cursor,
+            (name, prelude, at_start, brace_end, in_style_rule),
+            errors,
+          ));
         }
         CssTokenKind::RBrace => {
-          return Some(CssAtRule { name, prelude, declarations: Vec::new(), items: Vec::new() });
+          let end = prelude.last().map_or_else(|| first.span.end(), |t| t.span.end());
+          return Some(CssAtRule {
+            name,
+            prelude,
+            span: ByteSpan::new(at_start, end),
+            block_open_end: None,
+            declarations: Vec::new(),
+            items: Vec::new(),
+          });
         }
         _ => {}
       }
@@ -191,7 +221,50 @@ fn parse_at_rule(
       message: format!("Unclosed delimiter in `@{name}` prelude."),
     });
   }
-  Some(CssAtRule { name, prelude, declarations: Vec::new(), items: Vec::new() })
+  Some(CssAtRule {
+    name,
+    prelude,
+    span: ByteSpan::new(at_start, source.len()),
+    block_open_end: None,
+    declarations: Vec::new(),
+    items: Vec::new(),
+  })
+}
+
+fn parse_at_rule_body(
+  source: &str,
+  tokens: &[CssToken],
+  cursor: &mut usize,
+  header: (String, Vec<CssToken>, usize, usize, bool),
+  errors: &mut Vec<CssSyntaxError>,
+) -> CssAtRule {
+  let (name, prelude, at_start, brace_end, in_style_rule) = header;
+  let is_decl_only = matches!(
+    name.as_str(),
+    "font-face" | "property" | "page" | "counter-style" | "font-palette-values"
+  );
+  if is_decl_only || in_style_rule {
+    let (declarations, items, close_end) = parse_block_contents(source, tokens, cursor, errors);
+    CssAtRule {
+      name,
+      prelude,
+      span: ByteSpan::new(at_start, close_end.max(brace_end)),
+      block_open_end: Some(brace_end),
+      declarations,
+      items,
+    }
+  } else {
+    let items = parse_node_list(source, tokens, cursor, true, errors);
+    let close_end = tokens.get(cursor.saturating_sub(1)).map_or(source.len(), |t| t.span.end());
+    CssAtRule {
+      name,
+      prelude,
+      span: ByteSpan::new(at_start, close_end.max(brace_end)),
+      block_open_end: Some(brace_end),
+      declarations: Vec::new(),
+      items,
+    }
+  }
 }
 
 fn parse_qualified_rule(
@@ -207,11 +280,20 @@ fn parse_qualified_rule(
   while let Some(tok) = tokens.get(*cursor) {
     if depth.is_top_level() {
       if tok.kind == CssTokenKind::LBrace {
+        let brace_end = tok.span.end();
         let (selector, selector_span) =
           extract_trimmed_span(source, &tokens[start_idx..selector_end_idx], tok.span);
         *cursor += 1;
-        let (declarations, nested) = parse_block_contents(source, tokens, cursor, errors);
-        return Some(CssRule { selector, selector_span, declarations, nested });
+        let (declarations, nested, close_end) =
+          parse_block_contents(source, tokens, cursor, errors);
+        return Some(CssRule {
+          selector,
+          selector_span,
+          span: ByteSpan::new(selector_span.start(), close_end.max(brace_end)),
+          block_open_end: brace_end,
+          declarations,
+          nested,
+        });
       }
       if tok.kind == CssTokenKind::RBrace {
         let (_, bad_span) =
@@ -245,7 +327,7 @@ fn parse_block_contents(
   tokens: &[CssToken],
   cursor: &mut usize,
   errors: &mut Vec<CssSyntaxError>,
-) -> (Vec<CssDeclaration>, Vec<CssNode>) {
+) -> (Vec<CssDeclaration>, Vec<CssNode>, usize) {
   let mut declarations = Vec::new();
   let mut nested = Vec::new();
 
@@ -255,8 +337,9 @@ fn parse_block_contents(
       break;
     };
     if tok.kind == CssTokenKind::RBrace {
+      let close_end = tok.span.end();
       *cursor += 1;
-      return (declarations, nested);
+      return (declarations, nested, close_end);
     }
     if matches!(tok.kind, CssTokenKind::AtKeyword(_)) {
       if let Some(at_rule) = parse_at_rule(source, tokens, cursor, true, errors) {
@@ -280,7 +363,7 @@ fn parse_block_contents(
     span: ByteSpan::new(end, end),
     message: "Unclosed `{` declaration block.".to_owned(),
   });
-  (declarations, nested)
+  (declarations, nested, end)
 }
 
 fn looks_like_nested_rule(tokens: &[CssToken], start: usize) -> bool {
@@ -334,14 +417,19 @@ fn parse_declaration(
     advance_to_declaration_end(tokens, cursor);
     return None;
   }
+  let colon_end = tokens.get(*cursor).map_or_else(|| name_span.end(), |t| t.span.end());
   *cursor += 1;
 
   let mut value_tokens = Vec::new();
   let mut depth = DelimiterDepth::default();
+  let mut has_semicolon = false;
+  let mut semi_end: Option<usize> = None;
   let value_ctx = format!("value of `{name}`");
   while let Some(tok) = tokens.get(*cursor) {
     if depth.is_top_level() {
       if tok.kind == CssTokenKind::Semicolon {
+        has_semicolon = true;
+        semi_end = Some(tok.span.end());
         *cursor += 1;
         break;
       }
@@ -362,8 +450,15 @@ fn parse_declaration(
     });
   }
 
+  let last_non_ws_end = value_tokens
+    .iter()
+    .rev()
+    .find(|t| t.kind != CssTokenKind::Whitespace)
+    .map_or(colon_end, |t| t.span.end());
+  let decl_end = semi_end.unwrap_or(last_non_ws_end);
+  let decl_span = ByteSpan::new(name_span.start(), decl_end.max(name_span.start()));
   let important_span = extract_important_span(&mut value_tokens);
-  Some(CssDeclaration { name, name_span, value_tokens, important_span })
+  Some(CssDeclaration { name, name_span, decl_span, has_semicolon, value_tokens, important_span })
 }
 
 fn extract_important_span(value_tokens: &mut Vec<CssToken>) -> Option<ByteSpan> {

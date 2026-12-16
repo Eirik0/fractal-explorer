@@ -22,6 +22,14 @@ pub(crate) struct ProofCorpus {
   pub(super) by_id: BTreeMap<String, ProofDocument>,
 }
 
+impl ProofCorpus {
+  pub(super) fn resolve_target(&self, proof_id: &str, slug: &str) -> Option<(&str, usize, &str)> {
+    let doc = self.by_id.get(proof_id)?;
+    let theorem = doc.theorems.iter().find(|t| t.slug == slug)?;
+    Some((&doc.rel_path, theorem.heading_line, &theorem.title))
+  }
+}
+
 pub(super) struct ProofDocument {
   pub(super) rel_path: String,
   pub(super) id: String,

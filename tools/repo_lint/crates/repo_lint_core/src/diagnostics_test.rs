@@ -1,4 +1,12 @@
-use super::{ByteSpan, Diagnostic, EditError, TextEdit, apply_text_edits, group_edits_by_path};
+use super::{
+  ByteSpan,
+  Diagnostic,
+  EditError,
+  TextEdit,
+  apply_text_edits,
+  group_edits_by_path,
+  select_non_overlapping_edits,
+};
 
 #[test]
 fn apply_text_edits_handles_unsorted_non_overlapping_replacements_and_insertions() {
@@ -65,4 +73,25 @@ fn diagnostic_omits_empty_edits_in_json_and_groups_by_normalized_path() {
 #[should_panic(expected = "byte span start must not exceed end")]
 fn byte_span_new_rejects_reversed_offsets() {
   assert_eq!(ByteSpan::new(5, 3).start(), 5);
+}
+
+#[test]
+fn select_non_overlapping_edits_deduplicates_sibling_batches_and_defers_conflicts() {
+  let src = "alpha beta gamma";
+  let dup_a =
+    Diagnostic::error("a.txt", 1, "r1", "m1").with_edit(TextEdit::new("a.txt", 0, 5, "ALPHA"));
+  let dup_b =
+    Diagnostic::error("a.txt", 2, "r1", "m2").with_edit(TextEdit::new("a.txt", 0, 5, "ALPHA"));
+  let overlapping =
+    Diagnostic::error("a.txt", 1, "r2", "m3").with_edit(TextEdit::new("a.txt", 3, 10, "CONFLICT"));
+  let disjoint =
+    Diagnostic::error("a.txt", 3, "r3", "m4").with_edit(TextEdit::new("a.txt", 11, 16, "GAMMA"));
+
+  let selected =
+    select_non_overlapping_edits(src, "./a.txt", &[dup_a, dup_b, overlapping, disjoint]);
+  assert_eq!(
+    selected,
+    vec![TextEdit::new("a.txt", 0, 5, "ALPHA"), TextEdit::new("a.txt", 11, 16, "GAMMA")]
+  );
+  assert_eq!(apply_text_edits(src, &selected).unwrap(), "ALPHA beta GAMMA");
 }
