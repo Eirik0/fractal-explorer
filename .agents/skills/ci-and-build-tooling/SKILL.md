@@ -69,22 +69,23 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   operators or `python -c` one-liners). Keep `justfile` recipe names, `[env(...)]` attributes, and
   CLI flags aligned with `.github/ci.toml` (`alias run := run-server-release` and
   `alias run-dev := run-server-dev` forwarding `*args` including `--no-open` in
-  `tools/launcher/dev.py` while keeping `check-*`/`fix-*` without aliases, `[private]`
-  `check-tarski-fast` / `check-lint-{ts,rust}-fast` helpers wired into `check-fast`, `check-tarski`
-  running `tarski` clippy, rustdoc, nextest, and `cargo build --bin tarski` under
-  `CLIPPY_CONF_DIR="."`, `check-architecture` running `tarski check --domain=topology,proofs`,
-  `check-thresholds` with `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
-  `check-lint-{css,html,ts,python,rust-ast}` running `tarski check --domain=<domain>` and
-  `check-lint-rust` scoping Clippy strictly to `--workspace` `S1` crates), `check-types-*`,
-  `check-tests-{python,rust,ui,vsix}`, `package-vsix` / `install-vsix` (assembling and locally
-  installing deterministic `.vsix` archives via standard-library `tools/tasks/package_vsix.py`),
-  `check-deep`, `check-mutants` (`dispatch_only = true` with zero dead trigger globs, selective
-  `workflow_dispatch` `scope` + `base_ref` inputs, `fetch_depth = 0`, exact-semver-pinned
-  `cargo-mutants` via SHA-pinned `taiki-e/install-action`, invoking `tools/tasks/mutants.py`),
-  `check-embed` scoped to the host server crate, dual-lockfile `check-deny`, and local telemetry
-  `just metrics`), verified via `just --dump --dump-format json` in `tools/ci/generator_test.py` and
-  `tools/ci/detect_test.py` plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`,
-  `docs/proofs/**`, and `docs/style/**`.
+  `tools/launcher/dev.py` while keeping `check-*`/`fix-*` without aliases, incremental
+  content-addressed `check *args` / `fix *args` / `fix-lint-rust *args` via `tools/tasks/check/`
+  with tool caches consolidated under `.cache/`, `check-tarski` running `tarski` clippy, rustdoc,
+  nextest, and `cargo build --bin tarski` under `CLIPPY_CONF_DIR="."`, `check-architecture` running
+  `tarski check --domain=topology,proofs`, `check-thresholds` with `fetch_depth = 0`,
+  `check-format-*`, `check-lint-*` (with `check-lint-{css,html,ts,python,rust-ast}` running
+  `tarski check --domain=<domain>` and `check-lint-rust` scoping Clippy strictly to `--workspace`
+  `S1` crates), `check-types-*`, `check-tests-{python,rust,ui,vsix}`, `package-vsix` /
+  `install-vsix` (assembling and locally installing deterministic `.vsix` archives via
+  standard-library `tools/tasks/package_vsix.py`), `check-deep`, `check-mutants`
+  (`dispatch_only = true` with zero dead trigger globs, selective `workflow_dispatch` `scope` +
+  `base_ref` inputs, `fetch_depth = 0`, exact-semver-pinned `cargo-mutants` via SHA-pinned
+  `taiki-e/install-action`, invoking `tools/tasks/mutants.py`), `check-embed` scoped to the host
+  server crate, dual-lockfile `check-deny`, and local telemetry `just metrics`), verified via
+  `just --dump --dump-format json` in `tools/ci/generator_test.py` and `tools/ci/detect_test.py`
+  plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and
+  `docs/style/**`.
 - **Isolated Stratum `S0` `tools/tarski` & dual-lockfile `cargo-deny`:** Keep `tools/tarski` in root
   `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and `tools/tarski/deny.toml`
   (`multiple-versions = "allow"`), cached separately via `Swatinem/rust-cache` `workspaces` in
@@ -133,11 +134,12 @@ cross-OS CI stay strictly synchronized and drop-in portable.
 Follow [`docs/style/05_python_and_tooling.md`](../../../docs/style/05_python_and_tooling.md) for
 Python 3.15+ rules: single-run `"All"` `basedpyright` (`reportAny = "error"`, `# pyright: ignore`
 confined to the 4 boundary decoders), `CWD`-excluding `PATH` executable resolution (`0` production
-`S607` ignores, `S603` confined to the 10 subprocess boundary modules with bounded timeouts and
+`S607` ignores, `S603` confined to the 11 subprocess boundary modules with bounded timeouts and
 `--end-of-options` on dynamic Git revisions, zero `# noqa` or structured-grammar regexes),
 `tarski check --domain=python` AST Stepdown/suppression/topology checks (`tarski.toml` and
-`project.toml`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic `pytest` `*_test.py` siblings
-(`conftest.py` stripping `GIT_*` env vars).
+`project.toml`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic parallel `pytest-xdist`
+(`-n auto --maxprocesses=8 --dist worksteal`) `*_test.py` siblings (`conftest.py` stripping `GIT_*`
+env vars).
 
 ## Clean-Checkout & Windows Build Gotchas
 
@@ -151,8 +153,8 @@ confined to the 4 boundary decoders), `CWD`-excluding `PATH` executable resoluti
 
 ## Verification
 
-1. Fast iteration: `just check-fast` (or `just check-ci`, `just check-tarski`,
-   `just check-lint-toml`, `just check-lint-python`, `just check-types-python`, and
-   `just check-tests-python`).
-2. Final gate: `just fix` followed by `just check` (plus `just check-deep` when modifying Miri or
-   release-oracle CI commands).
+1. Incremental iteration: `just fix` and `just check` (`--explain` to inspect cache triggers; or
+   targeted leaf recipes `just check-ci`, `just check-tarski`, `just check-lint-toml`,
+   `just check-lint-python`, `just check-types-python`, and `just check-tests-python`).
+2. Cold / full gate: `just fix --all` followed by `just check --all` (plus `just check-deep` when
+   modifying Miri or release-oracle CI commands).

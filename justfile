@@ -58,20 +58,9 @@ install-vsix *args:
   npx tsc -b tools/vscode-tarski/tsconfig.json
   uv run --locked python -m tools.tasks.package_vsix --install {{args}}
 
-# Run fast inner-loop S0, format, lint (oxlint, Python, workspace Clippy), type, and unit-test checks
-check-fast: check-ci check-tarski-fast check-format check-lint-ts-fast check-lint-python check-lint-rust-fast check-types check-tests-python check-tests-rust-unit check-tests-ui check-tests-vsix
-
 # Run incremental content-addressed Tier-1 static verification, tests, embed check, and audits
 check *args:
   uv run --no-project --python 3.15 python -S -m tools.tasks.check check {{args}}
-
-# Compile, lint, self-test, and execute Stratum S0 repository verifier (skipping S0 rustdoc)
-[env("CLIPPY_CONF_DIR", ".")]
-[private]
-check-tarski-fast:
-  cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
-  cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
-  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check
 
 # Compile, lint, doc-check, and self-test the Stratum S0 verifier workspace
 [env("CLIPPY_CONF_DIR", ".")]
@@ -209,11 +198,6 @@ check-lint-css:
 check-lint-html:
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=html
 
-# Lint TypeScript with oxlint (fast inner-loop helper)
-[private]
-check-lint-ts-fast:
-  npx oxlint .
-
 # Lint TypeScript with oxlint, knip, and S0 TypeScript AST rules
 check-lint-ts:
   npx oxlint .
@@ -240,12 +224,6 @@ check-lint-python:
 # Auto-fix Python lint issues
 fix-lint-python:
   uv run --locked ruff check . --fix
-
-# Lint Stratum S1 workspace crates on native target with clippy (fast inner-loop helper)
-[env("CLIPPY_CONF_DIR", ".")]
-[private]
-check-lint-rust-fast:
-  cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
 
 # Lint Stratum S1 workspace crates with clippy and verify rustdoc links
 [env("CLIPPY_CONF_DIR", ".")]
@@ -274,11 +252,6 @@ check-lint-workflows:
 # Run Python unit tests with pytest
 check-tests-python:
   uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
-
-# Run Rust unit tests via cargo-nextest (fast inner-loop helper)
-[private]
-check-tests-rust-unit:
-  cargo nextest run --locked --workspace
 
 # Run Rust unit and doc tests
 check-tests-rust:

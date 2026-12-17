@@ -95,6 +95,6 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`):
 
 ## Verification
 
-1. Fast iteration: `just check-tarski` plus `just check-architecture` / `just check-lint` (or
-   `just check-fast`) and `just metrics`.
+1. Fast iteration: `just check-tarski` plus `just check-architecture` / `just check-lint` and
+   `just metrics` (or incremental `just check --explain`).
 2. Final gate: `just fix`, `just check`, and `just check-thresholds`.

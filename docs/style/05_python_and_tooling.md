@@ -8,11 +8,14 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
 
 - **Locked Environment & Standalone Hooks:**
   - Pin Python `>= 3.15` and dev-only verification tools (`ruff`, `rumdl`, `tombi`, `zizmor`,
-    `basedpyright`, `pytest`, `hypothesis`) in `pyproject.toml` + `uv.lock`, invoking project
-    commands via `uv run --locked ...`. Zero Python packages ship in `S1` runtime artifacts.
-  - Invoke latency-sensitive PreToolUse guardrail hooks (`git_guard.py`, `ask_guard.py`) via
-    `uv run --no-project --python 3.15 python -S` so site-packages discovery is skipped while the
-    pinned Python 3.15 interpreter stays deterministic across platforms.
+    `basedpyright`, `pytest`, `pytest-xdist`, `hypothesis`) in `pyproject.toml` + `uv.lock`,
+    invoking project commands via `uv run --locked ...` and consolidating tool caches under
+    `.cache/` (`.cache/{check,cspell,pytest,ruff,rumdl}`). Zero Python packages ship in `S1` runtime
+    artifacts.
+  - Invoke latency-sensitive standard-library entrypoints (`git_guard.py`, `ask_guard.py`,
+    `tools.tasks.check`) via `uv run --no-project --python 3.15 python -S` so site-packages
+    discovery is skipped while the pinned Python 3.15 interpreter stays deterministic across
+    platforms.
 - **Single-Run `"All"` `basedpyright` (`reportAny = "error"`):**
   - Run one root `uv run --locked basedpyright` configured with `"pythonPlatform": "All"`,
     `typeCheckingMode = "strict"`, and `reportAny = "error"` across 100% of production and
@@ -38,12 +41,12 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     by resolving external executables (`git`, `gh`, `just`, `cargo`) explicitly against `PATH`
     entries while excluding the current working directory (`Path.cwd()`), preventing Trojan binary
     hijacking on Windows and POSIX alike.
-  - Scope `S603` `per-file-ignores` strictly to the 10 thin Imperative-Shell subprocess boundary
-    modules (`clean.py`, `git_cli.py`, `mutants.py`, `package_vsix.py`, `release.py`,
-    `processes.py`, `git_guard.py`, `open_pr.py`, `git_diff.py`, and `host_bridge.py`), always
-    passing argument lists with `shell=False`, explicit `encoding="utf-8"`, bounded `timeout=`
-    values, stripped `GIT_*` repo environment variables, and `--end-of-options` before dynamic Git
-    revision arguments.
+  - Scope `S603` `per-file-ignores` strictly to the 11 thin Imperative-Shell subprocess boundary
+    modules (`tools/tasks/check/cli.py`, `clean.py`, `git_cli.py`, `mutants.py`, `package_vsix.py`,
+    `release.py`, `processes.py`, `git_guard.py`, `open_pr.py`, `git_diff.py`, and
+    `host_bridge.py`), always passing argument lists with `shell=False`, explicit
+    `encoding="utf-8"`, bounded `timeout=` values, stripped `GIT_*` repo environment variables, and
+    `--end-of-options` before dynamic Git revision arguments.
 - **Module-Load-Aware Public-First & Call-DAG Stepdown (`tarski check --domain=python`):**
   - Keep imports at the top, place public functions and classes (`no` leading `_`) above
     `_`-prefixed module-private helpers (except private constants, base classes, decorators, or
@@ -86,8 +89,9 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     shell operators (`&&`, `||`, `;`, `|`, `>`), single-quoted globs, `python -c` one-liners, or
     forward-slash `target/release/...` paths. Expose `alias run := run-server-release` and
     `alias run-dev := run-server-dev` with `*args` forwarding (supporting `--no-open` in
-    `tools/launcher/dev.py`, while keeping `check-*` and `fix-*` recipes without aliases), wire
-    `[private]` fast-lint helpers into `just check-fast`, and enforce `doc-command-parity` on
+    `tools/launcher/dev.py`, while keeping `check-*` and `fix-*` recipes without aliases), route
+    `just check` and `just fix` (`--all`, `--explain`, `-j N`) through the content-addressed
+    incremental Target-DAG runner in `tools/tasks/check/`, and enforce `doc-command-parity` on
     `just <recipe>` references across `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and
     `docs/style/**`.
   - Route `just clean` and `just clean-all` through

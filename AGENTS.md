@@ -109,11 +109,12 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   [`ci-and-build-tooling`](.agents/skills/ci-and-build-tooling/SKILL.md),
   [`dependency-upkeep`](.agents/skills/dependency-upkeep/SKILL.md)):** Sync `origin/main`
   (`--ff-only`) and branch before editing (never commit on `main`). Iterate with `just run` /
-  `just run-dev` (`*args`, `--no-open`; `check-*`/`fix-*` without aliases) and `just check-fast`
-  (`oxlint` + workspace `clippy`), and make atomic `just fix` + `just check`-green commits (`<= 72`-
-  char subjects, "why" bodies free of phase IDs or headings). Bump `[workspace.package].version` to
-  `"0.N.0"` only on the first PR of `Phase N`, and **never `git push` or open a PR unless explicitly
-  asked in the current turn**.
+  `just run-dev` (`*args`, `--no-open`; `check-*`/`fix-*` without aliases) and incremental
+  content-addressed `just fix` + `just check` (`--all`, `--explain`, `-j N`; tool caches under
+  `.cache/`), and make atomic `just fix` + `just check`-green commits (`<= 72`-char subjects, "why"
+  bodies free of phase IDs or headings). Bump `[workspace.package].version` to `"0.N.0"` only on the
+  first PR of `Phase N`, and **never `git push` or open a PR unless explicitly asked in the current
+  turn**.
 - **Adversarial review ([`review-loop`](.agents/skills/review-loop/SKILL.md)):** Run `review-loop`
   after `just check` on risky single-commit changes and end-of-branch holistic `origin/main...`
   (`<= 2` rounds) on multi-commit branches; track plans in [`roadmap.md`](docs/plans/roadmap.md) and

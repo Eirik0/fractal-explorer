@@ -288,12 +288,9 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
   assert recipes["run-server-release"][0].startswith("cargo run --locked --release ")
   assert recipes["run-server-release"][0].endswith(" -- {{args}}")
   assert recipes["run-server-dev"] == ("uv run --locked python -m tools.launcher.dev {{args}}",)
-  assert "check-tarski-fast" in deps["check-fast"]
-  assert "check-lint-ts-fast" in deps["check-fast"]
-  assert "check-lint-rust-fast" in deps["check-fast"]
-  assert all("cargo doc " not in cmd for cmd in recipes["check-tarski-fast"])
-  assert recipes["check-lint-ts-fast"] == ("npx oxlint .",)
-  assert recipes["check-lint-rust-fast"] == (recipes["check-lint-rust"][0],)
+  assert "check-fast" not in recipes
+  assert all(not name.endswith("-fast") for name in recipes)
+  assert deps["clean-all"] == ("clean",)
   assert recipes["install"][0] == "npm ci"
   assert recipes["check"] == (
     "uv run --no-project --python 3.15 python -S -m tools.tasks.check check {{args}}",

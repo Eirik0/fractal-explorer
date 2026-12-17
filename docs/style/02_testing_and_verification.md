@@ -1,4 +1,4 @@
-# Testing, Co-Located Siblings, & Four-Command Verification
+# Testing, Co-Located Siblings, & Three-Tier Verification
 
 This guide defines how unit, property, integration, release-oracle, and mutation tests are named,
 isolated, and executed across Rust, TypeScript, and Python.
@@ -58,8 +58,9 @@ isolated, and executed across Rust, TypeScript, and Python.
   - Exclude `*_test.ts`, `*_test/**`, and `*test_support.ts` from production `tsconfig` compilation,
     Vite bundles, and `RustEmbed` assets.
 - **Python (`tools/`, `.agents/skills/*/scripts/`):**
-  - Execute co-located `<stem>_test.py` siblings via `uv run --locked pytest`
-    (`--import-mode=importlib`), using `def test_*` functions, `_`-prefixed helpers, `Protocol`
+  - Execute co-located `<stem>_test.py` siblings in parallel via
+    `uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal` (`--import-mode=importlib`,
+    `cache_dir = ".cache/pytest"`), using `def test_*` functions, `_`-prefixed helpers, `Protocol`
     fakes and `pytest.MonkeyPatch` (passing `basedpyright` `reportAny = "error"` with zero
     `# noqa`), `tmp_path`, and `Hypothesis` `@given` properties (never combining function-scoped
     fixtures like `tmp_path` with `@given`). Keep all Tier-1 property tests across Rust
@@ -90,30 +91,28 @@ isolated, and executed across Rust, TypeScript, and Python.
     (`f64::exp` in exponential zoom, `ln`/`atan2`/`cos`/`sin` in smooth coloring, shading, and
     viewport rotation) whose rounding varies by 1 ULP across platform math libraries.
 
-## 4. Four-Command Verification Cadence & Static Isolation
+## 4. Three-Tier Verification Cadence & Static Isolation
 
-1. **Inner Loop (`just check-fast`):** Runs fast `S0` checks (`tools/tarski` clippy, unit tests, and
-   `tarski check`, deferring `S0` `cargo doc` to `just check-tarski` / `just check`), `ruff` +
-   `tarski check --domain=python`, format and type checks, `npx oxlint .`, native workspace
-   `cargo clippy` (`--all-targets --features fractal_engine/deep-tests`), and unit tests
-   (`cargo nextest run`, `node --test`, `pytest`), skipping doc tests, Vite bundling, and
-   `embed-assets`.
-2. **Tier 1 (`just check`, `< 2.0 s` per-test timeout):** Runs full formatters, linters, dual
+1. **Tier 1 (`just fix` + `just check`, `< 2.0 s` per-test timeout):** Compiles the `project.toml` +
+   `.github/ci.toml` Target-DAG in `tools/tasks/check/` (`--all`, `--explain`, `-j N`, automatically
+   uncached under `CI=1`, storing content-addressed SHA-256 node stamps under `.cache/check/`
+   alongside `.cache/{cspell,pytest,ruff,rumdl}`) to run only stale formatters, linters, parallel
+   prebuilt `tarski check --domain=...` verifiers, check-first `cargo clippy --fix`, dual
    `cargo-deny`, contract freshness, pure-crate `wasm32-unknown-unknown` library checks (omitting
-   `--all-targets` because test harnesses spawn OS threads), unit + `--doc` tests, and production UI
-   bundle + `check-embed` checks.
+   `--all-targets` because test harnesses spawn OS threads), parallel unit + `--doc` tests, and
+   production UI bundle and `check-embed` checks concurrently in topological order.
    - _Static environment isolation:_ `.cargo/config.toml` and `.config/nextest.toml` set static
      hermetic `[env]` (`GIT_CONFIG_GLOBAL = ""`, `GIT_CONFIG_NOSYSTEM = "1"`,
      `PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"`, `2 s` slow-timeout), and Python `conftest.py`
      strips `GIT_*` environment variables and uses `--no-gpg-sign` on temporary Git commits—never
      mutating global `USERPROFILE` or `LOCALAPPDATA`.
-3. **Tier 2 (`just check-deep`, `< 45 s`):** Runs nightly `cargo miri test` over atomic and
+2. **Tier 2 (`just check-deep`, `< 45 s`):** Runs nightly `cargo miri test` over atomic and
    `+avx2,+fma` SIMD modules, `tarski check-symbols` across `[profile.release-symbols]` native host
    binaries (PE `.idata`, ELF, Mach-O) and unstripped `wasm32-unknown-unknown` `fractal_engine`
    artifacts to prove `0` software `libm::fma`/`fmaf` linkage, and `--release --features deep-tests`
    numerical, metamorphic, stateful-trace, and parser-totality oracles. Run locally before
    committing changes to `crates/`.
-4. **Tier 3 — Diff-Scoped Mutation Audit (`just check-mutants`):** Runs `cargo mutants --in-diff`
+3. **Tier 3 — Diff-Scoped Mutation Audit (`just check-mutants`):** Runs `cargo mutants --in-diff`
    via `tools/tasks/mutants.py` over the workspace Rust diff against `origin/main`
    (`.cargo/mutants.toml` setting `gitignore = true`, `test_tool = "nextest"`,
    `additional_cargo_args = ["--locked"]`, and principled `Display`-only exclusions). Automatically
