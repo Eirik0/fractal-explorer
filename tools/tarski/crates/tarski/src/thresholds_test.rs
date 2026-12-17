@@ -166,6 +166,53 @@ fn preserves_existing_waivers_across_committed_git_mv_renames() {
   drop(fs::remove_dir_all(&temp));
 }
 
+#[test]
+fn preserves_allowed_suppression_path_across_git_mv_and_rejects_duplicates() {
+  let temp = make_temp_dir("thresholds_suppression_git_mv");
+  init_base_repo(&temp);
+
+  fs::create_dir_all(temp.join("web-ui/src/old_dir")).expect("mkdir old_dir");
+  fs::write(
+    temp.join("web-ui/src/old_dir/transport.ts"),
+    "export function parse(v: unknown): string {\n  return String(v);\n}\n",
+  )
+  .expect("write transport");
+  fs::write(
+    temp.join("project.toml"),
+    "[topology]\nallowed_suppression_paths = [\"web-ui/src/old_dir/transport.ts\"]\n",
+  )
+  .expect("write project.toml");
+  git(&temp, &["add", "."]);
+  git_commit(&temp, "add authorized suppression file");
+
+  fs::create_dir_all(temp.join("web-ui/src/new_dir")).expect("mkdir new_dir");
+  git(&temp, &["mv", "web-ui/src/old_dir/transport.ts", "web-ui/src/new_dir/transport.ts"]);
+  fs::write(
+    temp.join("project.toml"),
+    "[topology]\nallowed_suppression_paths = [\"web-ui/src/new_dir/transport.ts\"]\n",
+  )
+  .expect("update project.toml for rename");
+
+  let mut renamed_cfg = sample_config();
+  renamed_cfg.topology.allowed_suppression_paths = BTreeSet::from([
+    "tools/ci/decoders.py".to_owned(),
+    "web-ui/src/new_dir/transport.ts".to_owned(),
+  ]);
+  let diags = check_thresholds(&temp, &renamed_cfg, Some("HEAD")).expect("rename check");
+  assert!(diags.is_empty(), "1-for-1 git mv suppression carry must pass: {diags:?}");
+
+  let mut dup_cfg = sample_config();
+  dup_cfg.topology.allowed_suppression_paths = BTreeSet::from([
+    "tools/ci/decoders.py".to_owned(),
+    "web-ui/src/old_dir/transport.ts".to_owned(),
+    "web-ui/src/new_dir/transport.ts".to_owned(),
+  ]);
+  let dup_diags = check_thresholds(&temp, &dup_cfg, Some("HEAD")).expect("dup check");
+  assert_eq!(dup_diags.len(), 1);
+  assert_eq!(dup_diags[0].file, "project.toml");
+  drop(fs::remove_dir_all(&temp));
+}
+
 struct SnapshotFile {
   bytes: Vec<u8>,
   rel: PathBuf,
