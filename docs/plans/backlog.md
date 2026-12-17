@@ -40,11 +40,65 @@ roadmap only when ready to schedule implementation.
 
 ## Agentic Workflow & Tooling Ideas
 
-- **Declarative TextMate `proof-ref:` syntax-highlighting injection grammar:**
-  - Add a zero-code TextMate injection grammar (`contributes.grammars` with `"injectTo"` across
-    Rust, TypeScript, CSS, Python, and Markdown) in the VS Code extension to highlight
-    `proof-ref: <id>#<slug>` theorem pills, `// SAFETY:` proof headers, and `**Symbols:**` bindings
-    alongside clickable `DocumentLink`s.
+- **Conflict-free hybrid semantic IDE highlighting (`tarski` + `vscode-tarski`):**
+  - Layer three zero-conflict highlighting tiers inside the VS Code extension without overriding
+    `rust-analyzer`, TypeScript, or Pylance type-aware coloring (since VS Code picks only one
+    winning `DocumentSemanticTokensProvider` per document):
+    1. **Tier-1 TextMate injection grammar (`contributes.grammars` + `"injectTo"`):** zero-latency
+       fallback coloring for `proof-ref: <id>#<slug>` theorem pills, `// SAFETY:` headers, and
+       `**Symbols:**` bindings before the LSP boots.
+    2. **Tier-2 LSP Editor Decoration overlays (`tarski/semanticOverlays`):** keystroke-synced
+       `TextEditorDecorationType` overlays on `.rs`, `.ts`, and `.py` distinguishing verified vs.
+       dangling `proof-ref:` pills, resolved vs. unresolved `**Symbols:**`, `// SAFETY:` /
+       `#[target_feature]` hot-path quarantine zones, and stratum boundary imports with `0%`
+       conflict against language-server semantic tokens.
+    3. **Tier-3 native `textDocument/semanticTokens/full` on `tarski`-owned / non-competing files:**
+       workspace-aware semantic tokens for `project.toml`, `tarski.toml`, `.github/ci.toml`,
+       `tarski_waivers.toml` (rule IDs and target references inside `deps = [...]`), `.css` (local
+       vs. cross-file vs. undefined `var(--*)`, Recess properties), `.html`, and `.md`.
+- **Native `tarski_core` verifier expansions (post-`Phase 2b-4b`):**
+  - **Semantic Markdown linter (`MD*` rules, retiring `rumdl`):** Implement the `18–20`
+    non-formatter semantic Markdown checks (heading hierarchy, duplicate/invalid heading anchors,
+    fenced code language tags, empty links/images, and table column counts) natively in
+    `tarski_core::lang::markdown`—paired with `oxfmt` for Markdown formatting—to retire external
+    `rumdl` (keeping external `tombi` for TOML formatting/SchemaStore validation and `cspell` for
+    dictionary-backed spellchecking).
+  - **Targeted high-ROI `lang::css` checks (`stylelint` parity):** Add `css-empty-block`, unknown
+    `@at-rule` / `:pseudo-class` validation, vendor-prefix hygiene, and curated enum-property value
+    checks (`display`, `position`, `flex-direction`, `overflow`, `box-sizing`, `visibility`,
+    `pointer-events`, `user-select`, `text-align`, `white-space`) in zero-dep Rust without building
+    a full W3C shorthand value-grammar or specificity engine.
+  - **Polyglot cross-file import-cycle parity (`py-import-cycle`, `ts-mod-cycle`):** Reuse
+    `tarjan.rs` over existing Python and TypeScript static import extractors (honoring
+    `TYPE_CHECKING` guards) so all three languages enforce zero-cycle module graphs natively and in
+    real-time LSP diagnostics.
+  - **`S1` Rust safety, back-pressure, & secret-redaction guards:** Promote `rust-no-string-error`
+    (banning `Result<_, String>` / `Result<_, &str>` in production `S1`),
+    `rust-no-unbounded-channel` (banning unbounded `mpsc::channel()` / `unbounded_channel()`), and
+    `rust-redact-debug-secrets` (requiring manual redacting `fmt::Debug` on structs/enums with
+    credential-named fields) into `lang/rust/hygiene.rs`.
+  - **Functional-Core purity & subprocess quarantine:** Add declarative `tarski.toml` path-glob
+    rules `pure-core-no-ambient-io` (banning ambient `std::fs`/`std::net`/`std::process`/
+    `std::env`/wall-clock calls in pure Rust crates and `Date.now`/`fetch`/DOM globals in pure TS
+    core layers) and `subprocess-boundary` (quarantining `Command::new` / `subprocess.run` and
+    banning `shell=True` outside declared shell-boundary modules).
+  - **Test assertion quality & `extern "C"` no-panic guard:** Add `test-must-assert` across Rust,
+    TypeScript, and Python (flagging tests with zero assertions or `assert_*`/`verify_*`/`check_*`
+    helper calls) and `rust-extern-c-no-panic` (banning unguarded `panic!`/`assert!`/`.expect()`/
+    `.unwrap()` inside `extern "C" fn` bodies ahead of `Phase 3` Wasm/FFI boundaries).
+- **On-demand lockfile release-age cooldown verifier (`tools/tasks/check_cooldown.py`):**
+  - Add a standalone helper script (invoked on demand during `dependency-upkeep` upgrades, outside
+    offline `just check`) that queries crates.io, npm, and PyPI release timestamps against modified
+    `Cargo.lock`, `package-lock.json`, and `uv.lock` entries to verify the `>= 7`-day cooldown
+    mechanically.
+- **`S0`/`S2` DX & agent token-efficiency micro-improvements:**
+  - Add `"antigravity-ide"` to `EDITOR_CLI_CANDIDATES` in `tools/tasks/package_vsix.py` so
+    `just install-vsix` auto-detects Windows Antigravity IDE out of the box.
+  - Surface a `fixable: bool` hint in `tarski check --format=agent-jsonl` and an auto-fixable count
+    in human output so coding agents invoke `just fix` immediately instead of hand-editing
+    mechanically fixable violations.
+  - Add an upfront legacy-scanner grep step to `.agents/skills/s0-verifiers-and-lsp/SKILL.md` so
+    replaced byte/line scanners are deleted in the first commit whenever adopting a new AST parser.
 - **Standalone drop-in polyglot monorepo framework extraction (`tarski`):**
   - Once `Phase 2b-4a` (native `lang::python` unification) and `Phase 2b-4b` (`tarski` rename) land
     and battle-test across `fractal-explorer`, package the zero-dependency `S0` static verification,
