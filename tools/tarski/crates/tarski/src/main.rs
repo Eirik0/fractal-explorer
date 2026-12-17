@@ -16,6 +16,7 @@ use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use serde::Serialize;
 use tarski_core::CheckDomain;
 use tarski_core::config::{filter_and_check_baseline, filter_file_baseline};
 use tarski_core::diagnostics::{Diagnostic, LintError};
@@ -379,6 +380,13 @@ fn parse_format(raw: &str) -> Option<OutputFormat> {
   }
 }
 
+#[derive(Serialize)]
+struct AgentJsonlDiagnostic<'a> {
+  #[serde(flatten)]
+  diag: &'a Diagnostic,
+  fixable: bool,
+}
+
 fn emit_diagnostics(
   diags: &[Diagnostic],
   format: OutputFormat,
@@ -389,7 +397,8 @@ fn emit_diagnostics(
   match format {
     OutputFormat::AgentJsonl => {
       for diag in diags {
-        if let Ok(line) = serde_json::to_string(diag) {
+        let record = AgentJsonlDiagnostic { diag, fixable: !diag.edits.is_empty() };
+        if let Ok(line) = serde_json::to_string(&record) {
           drop(writeln!(stdout, "{line}"));
         }
       }
@@ -403,7 +412,7 @@ fn emit_diagnostics(
         drop(writeln!(stdout, "::{level} file={file},line={},title={title}::{msg}", diag.line));
       }
       if !diags.is_empty() {
-        drop(writeln!(stderr, "tarski: {} violation(s) found.", diags.len()));
+        drop(writeln!(stderr, "{}", format_violation_summary(diags)));
       }
     }
     OutputFormat::Human => {
@@ -417,9 +426,21 @@ fn emit_diagnostics(
         ));
       }
       if !diags.is_empty() {
-        drop(writeln!(stderr, "tarski: {} violation(s) found.", diags.len()));
+        drop(writeln!(stderr, "{}", format_violation_summary(diags)));
       }
     }
+  }
+}
+
+fn format_violation_summary(diags: &[Diagnostic]) -> String {
+  let fixable_count = diags.iter().filter(|diag| !diag.edits.is_empty()).count();
+  if fixable_count > 0 {
+    format!(
+      "tarski: {} violation(s) found ({fixable_count} auto-fixable with `tarski fix` / `just fix`).",
+      diags.len()
+    )
+  } else {
+    format!("tarski: {} violation(s) found.", diags.len())
   }
 }
 
