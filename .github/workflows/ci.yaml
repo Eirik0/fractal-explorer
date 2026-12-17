@@ -839,7 +839,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: 🗿 Check types (tsc)
         run: |
-          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json
+          npx tsc -b fractal-explorer-ui/tsconfig.json tools/vscode-tarski/tsconfig.json
 
   check-tests-python:
     name: 🐍 check-tests-python / 🐧 ubuntu
@@ -1528,7 +1528,7 @@ jobs:
           components: clippy
       - name: 🏗️ Build production UI and embedded release server
         run: |
-          npx vite build fractal-explorer-ui
+          npx vite build fractal-explorer-ui/src/server
           node --test fractal-explorer-ui/bundle_smoke_test.ts
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets
@@ -1573,7 +1573,7 @@ jobs:
           components: clippy
       - name: 🏗️ Build production UI and embedded release server
         run: |
-          npx vite build fractal-explorer-ui
+          npx vite build fractal-explorer-ui/src/server
           node --test fractal-explorer-ui/bundle_smoke_test.ts
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets
@@ -1618,7 +1618,7 @@ jobs:
           components: clippy
       - name: 🏗️ Build production UI and embedded release server
         run: |
-          npx vite build fractal-explorer-ui
+          npx vite build fractal-explorer-ui/src/server
           node --test fractal-explorer-ui/bundle_smoke_test.ts
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets

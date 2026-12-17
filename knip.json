@@ -5,6 +5,15 @@
     "type": true
   },
   "workspaces": {
+    "fractal-explorer-ui": {
+      "entry": [
+        "src/server/main.ts",
+        "src/server/client.ts",
+        "src/server/vite.config.ts",
+        "src/**/*_test.ts"
+      ],
+      "project": ["src/**/*.ts", "vite_config*.ts"]
+    },
     "tools/vscode-tarski": {
       "entry": ["src/extension.ts", "src/**/*_test.ts"],
       "project": ["src/**/*.ts"]

@@ -52,6 +52,16 @@ def _discover_host_and_foundation_rust_sources() -> tuple[str, str]:
   return host_main, f"{foundation_dir}/src/lib.rs"
 
 
+def _discover_ui_artifact_prefixes(live_cfg: config.CiConfig) -> tuple[str, str]:
+  ui_artifact_id = next(dep for target in live_cfg.targets.values() for dep in target.artifact_deps)
+  ui_target = live_cfg.targets[ui_artifact_id]
+  ui_server_prefix = next(pat.split("*", 1)[0] for pat in ui_target.paths if "*" in pat)
+  dep_prefix = (
+    live_cfg.targets[ui_target.deps[0]].paths[0].split("*", 1)[0] if ui_target.deps else ""
+  )
+  return ui_server_prefix, dep_prefix
+
+
 def test_change_detection_modes_target_dag_propagation_and_git_diff(
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -137,25 +147,29 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
 
 def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   live_cfg = config.load_config()
-  ui_target = live_cfg.targets["ui"]
-  ui_prefix = ui_target.paths[0].split("*", 1)[0]
-  ui_main = f"{ui_prefix}src/main.ts"
-  ui_plan = detect.evaluate_changes(live_cfg, "pull_request", (ui_main,))
+  ui_server_prefix, dep_prefix = _discover_ui_artifact_prefixes(live_cfg)
+  ui_plan = detect.evaluate_changes(live_cfg, "pull_request", (f"{ui_server_prefix}main.ts",))
   ui_jobs = {item.job.id for item in ui_plan.decisions if item.run}
-  assert "build-release" in ui_jobs
-  assert "check-tests-ui" in ui_jobs
+  assert {"build-release", "check-tests-ui"} <= ui_jobs
   ui_tarski = next(item for item in ui_plan.decisions if item.job.id == "check-tarski")
-  assert ui_tarski.run
-  assert not ui_tarski.matrix_run
-  assert "check-lint-rust" not in ui_jobs
-  assert "check-lint-rust-ast" not in ui_jobs
-  assert "check-lint-css" not in ui_jobs
-  assert "check-lint-html" not in ui_jobs
-  assert "check-tests-rust" not in ui_jobs
-  assert "check-deep" not in ui_jobs
+  assert ui_tarski.run and not ui_tarski.matrix_run
+  assert {
+    "check-lint-rust",
+    "check-lint-rust-ast",
+    "check-lint-css",
+    "check-lint-html",
+    "check-tests-rust",
+    "check-deep",
+  }.isdisjoint(ui_jobs)
+
+  if dep_prefix:
+    dep_plan = detect.evaluate_changes(live_cfg, "pull_request", (f"{dep_prefix}assert.ts",))
+    dep_jobs = {item.job.id for item in dep_plan.decisions if item.run}
+    assert {"build-release", "check-tests-ui"} <= dep_jobs
+    assert "check-tests-rust" not in dep_jobs
 
   smoke_target = live_cfg.targets["ui-smoke"]
-  smoke_file = f"{ui_prefix}bundle_smoke_test.ts"
+  smoke_file = smoke_target.paths[0]
   assert smoke_target.stratum == "s2"
   smoke_plan = detect.evaluate_changes(live_cfg, "pull_request", (smoke_file,))
   smoke_jobs = {item.job.id for item in smoke_plan.decisions if item.run}
@@ -453,9 +467,9 @@ def test_targets_cover_every_tracked_file_and_ci_paths_avoid_shadowing_wildcards
 
 def test_css_and_html_domain_job_routing() -> None:
   live_cfg = config.load_config()
-  ui_prefix = live_cfg.targets["ui"].paths[0].split("*", 1)[0]
+  ui_server_prefix, _ = _discover_ui_artifact_prefixes(live_cfg)
 
-  css_plan = detect.evaluate_changes(live_cfg, "pull_request", (f"{ui_prefix}src/styles.css",))
+  css_plan = detect.evaluate_changes(live_cfg, "pull_request", (f"{ui_server_prefix}styles.css",))
   css_jobs = {item.job.id for item in css_plan.decisions if item.run}
   assert {"check-tarski", "check-architecture", "check-lint-css"} <= css_jobs
   assert "check-lint-html" not in css_jobs
@@ -464,7 +478,7 @@ def test_css_and_html_domain_job_routing() -> None:
   assert css_tarski.run
   assert not css_tarski.matrix_run
 
-  html_plan = detect.evaluate_changes(live_cfg, "pull_request", (f"{ui_prefix}index.html",))
+  html_plan = detect.evaluate_changes(live_cfg, "pull_request", (f"{ui_server_prefix}index.html",))
   html_jobs = {item.job.id for item in html_plan.decisions if item.run}
   assert {"check-tarski", "check-architecture", "check-lint-html"} <= html_jobs
   assert "check-lint-css" not in html_jobs

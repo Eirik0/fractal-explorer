@@ -1,8 +1,8 @@
 {
   "extends": "../tsconfig.base.json",
   "include": [
-    "vite.config.ts",
     "vite_config.ts",
+    "src/**/vite.config.ts",
     "**/*_test.ts",
     "**/*test_support.ts",
     "**/*_test/**/*.ts"
@@ -11,7 +11,16 @@
     "lib": ["DOM", "DOM.Iterable", "ESNext"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "noEmit": true,
     "rootDir": ".",
+    "tsBuildInfoFile": "../target/ts-build/node.tsbuildinfo",
     "types": ["node"]
-  }
+  },
+  "references": [
+    { "path": "./src/core_protocol" },
+    { "path": "./src/core_dom" },
+    { "path": "./src/core_worker" },
+    { "path": "./src/server" },
+    { "path": "./src/server/tsconfig.worker.json" }
+  ]
 }

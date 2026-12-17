@@ -9,7 +9,7 @@ import {
   RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
   SERVER_INIT,
   type ServerInit,
-} from "./src/protocol_api.ts";
+} from "./src/core_protocol/protocol_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
@@ -17,7 +17,7 @@ import {
   WORKER_OVERLAY_RESIZE,
   type WorkerIndicatorSettings,
   type WorkerMessage,
-} from "./src/worker/worker_api.ts";
+} from "./src/core_worker/worker_api.ts";
 
 const DIST_DIR_URL = new URL("../target/ui-dist/", import.meta.url);
 const ASSETS_DIR_URL = new URL("../target/ui-dist/assets/", import.meta.url);

@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  FRACTAL_MANDELBROT,
+  RENDER_STRATEGY_SCANLINE,
+  SERVER_INIT,
+  type ServerMessage,
+} from "../core_protocol/protocol_api.ts";
+import { WORKER_INDICATOR_SETTINGS, type WorkerMessage } from "./worker_api.ts";
+import { parseServerMessage, readServerMessage, readWorkerMessage } from "./worker_transport.ts";
+
+void describe("worker_transport boundary helpers", () => {
+  void it("narrows ServerMessage JSON strings and MessageEvent payloads", () => {
+    const sampleServer: ServerMessage = {
+      type: SERVER_INIT,
+      threads: { maxThreads: 8, threadCount: 6 },
+      fractal: { fractal: FRACTAL_MANDELBROT },
+      maxIterations: 50_000,
+      strategy: RENDER_STRATEGY_SCANLINE,
+      passMask: 511,
+      palette: [{ r: 1, g: 2, b: 3, steps: 64 }],
+    };
+    assert.deepEqual(parseServerMessage(JSON.stringify(sampleServer)), sampleServer);
+    assert.deepEqual(
+      readServerMessage({ data: sampleServer } as MessageEvent<unknown>),
+      sampleServer,
+    );
+
+    const sampleWorker: WorkerMessage = {
+      type: WORKER_INDICATOR_SETTINGS,
+      renderIndicator: true,
+      splitIndicator: false,
+      completionIndicator: true,
+    };
+    assert.deepEqual(
+      readWorkerMessage({ data: sampleWorker } as MessageEvent<unknown>),
+      sampleWorker,
+    );
+  });
+});
