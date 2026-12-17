@@ -132,10 +132,6 @@ body {
   white-space: nowrap;
 }
 
-.settings-group-body:empty {
-  display: none;
-}
-
 /* Settings Panel Container */
 .ui-panel {
   z-index: var(--z-chrome);

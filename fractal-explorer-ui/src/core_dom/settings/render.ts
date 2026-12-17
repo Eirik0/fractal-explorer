@@ -1,16 +1,14 @@
+import { type AppStateStore, type AppStateView } from "../../core_protocol/app_state.ts";
+import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
 import {
-  CLIENT_RENDER_SETTINGS,
-  CLIENT_THREAD_SETTINGS,
   MAX_ITERATIONS,
   RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
   RENDER_STRATEGY_FLOOD_FILL_DEPTH_FIRST,
   RENDER_STRATEGY_MARIANI_SILVER,
   RENDER_STRATEGY_SCANLINE,
   type RenderStrategyDescriptor,
-  type ServerInit,
 } from "../../core_protocol/protocol_api.ts";
-import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import {
   createCheckboxMaskSetting,
   createLogSliderSetting,
@@ -24,7 +22,7 @@ const LABEL_MARIANI_SILVER = "Mariani-Silver (Quadtree)";
 const LABEL_SCANLINE = "Scanline";
 const MIN_ITERATIONS = 1;
 
-const STRATEGY_OPTIONS: [RenderStrategyDescriptor, string][] = [
+const STRATEGY_OPTIONS: readonly (readonly [RenderStrategyDescriptor, string])[] = [
   [RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST, LABEL_FLOOD_FILL_BREADTH_FIRST],
   [RENDER_STRATEGY_FLOOD_FILL_DEPTH_FIRST, LABEL_FLOOD_FILL_DEPTH_FIRST],
   [RENDER_STRATEGY_MARIANI_SILVER, LABEL_MARIANI_SILVER],
@@ -46,62 +44,61 @@ const PASS_OPTIONS: readonly (readonly [number, string])[] = [
   [11, "4096x"],
 ];
 
-export function mountRenderSettings(transport: RenderTransport, init: ServerInit): void {
+export function mountRenderSettings(store: AppStateStore, signal: AbortSignal): AppStateView {
   const renderSettings = document.querySelector<HTMLFieldSetElement>("#render-settings");
   assert(renderSettings, "Required render settings element not found in the DOM");
 
-  let maxIterations = init.maxIterations;
-  let strategy = init.strategy;
-  let passMask = init.passMask;
-
-  const sendRenderSettings = (): void => {
-    transport.sendClientMessage({
-      type: CLIENT_RENDER_SETTINGS,
-      maxIterations,
-      strategy,
-      passMask,
-    });
-  };
-
-  const strategySetting = createSelectSetting(
+  const initial = store.getSnapshot();
+  const strategyControl = createSelectSetting(
     "Render Strategy:",
     STRATEGY_OPTIONS,
-    strategy,
-    nextStrategy => {
-      strategy = nextStrategy;
-      sendRenderSettings();
+    initial.strategy,
+    strategy => {
+      store.setRenderSettings({ strategy });
     },
+    signal,
   );
-  const maxIterationsSetting = createLogSliderSetting(
+  const maxIterationsControl = createLogSliderSetting(
     "Max Iterations:",
-    MIN_ITERATIONS,
-    MAX_ITERATIONS,
-    maxIterations,
-    nextMaxIterations => {
-      maxIterations = nextMaxIterations;
-      sendRenderSettings();
+    { min: MIN_ITERATIONS, max: MAX_ITERATIONS },
+    initial.maxIterations,
+    maxIterations => {
+      store.setRenderSettings({ maxIterations });
     },
+    signal,
   );
-  const samplingSetting = createCheckboxMaskSetting(
+  const samplingControl = createCheckboxMaskSetting(
     "Sampling:",
     PASS_OPTIONS,
-    passMask,
-    nextPassMask => {
-      passMask = nextPassMask;
-      sendRenderSettings();
+    initial.passMask,
+    passMask => {
+      store.setRenderSettings({ passMask });
     },
+    signal,
   );
-  const threadsSetting = createSliderSetting(
+  const threadsControl = createSliderSetting(
     "Threads:",
-    [1, init.threads.maxThreads, 1],
-    init.threads.threadCount,
+    { min: 1, max: initial.threads.maxThreads, step: 1 },
+    initial.threads.threadCount,
     threadCount => {
-      transport.sendClientMessage({
-        type: CLIENT_THREAD_SETTINGS,
-        threadCount,
-      });
+      store.setThreadCount(threadCount);
     },
+    signal,
   );
 
-  renderSettings.append(strategySetting, maxIterationsSetting, samplingSetting, threadsSetting);
+  renderSettings.append(
+    strategyControl.element,
+    maxIterationsControl.element,
+    samplingControl.element,
+    threadsControl.element,
+  );
+
+  return {
+    sync: (state: AppStateSnapshot): void => {
+      strategyControl.sync(state.strategy);
+      maxIterationsControl.sync(state.maxIterations);
+      samplingControl.sync(state.passMask);
+      threadsControl.sync(state.threads.threadCount, state.threads.maxThreads);
+    },
+  };
 }

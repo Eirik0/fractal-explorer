@@ -1,3 +1,5 @@
+import { type AppStateStore, type AppStateView } from "../../core_protocol/app_state.ts";
+import { type AppStateSnapshot, type PanelThemeState } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
 import { type Viewport } from "../viewport.ts";
 import {
@@ -6,11 +8,11 @@ import {
   createSliderSetting,
 } from "./controls_dom.ts";
 
-const DEFAULT_OPACITY = 40;
-const DEFAULT_BG_COLOR = "#1e1e1e";
-const DEFAULT_FG_COLOR = "#ffffff";
-
-export function mountGeneralSettings(viewport: Viewport): void {
+export function mountGeneralSettings(
+  store: AppStateStore,
+  viewport: Viewport,
+  signal: AbortSignal,
+): AppStateView {
   const panelThemeSettings = document.querySelector<HTMLFieldSetElement>("#panel-theme-settings");
   const displaySettings = document.querySelector<HTMLFieldSetElement>("#display-settings");
 
@@ -19,26 +21,81 @@ export function mountGeneralSettings(viewport: Viewport): void {
     "Required general settings elements not found in the DOM",
   );
 
-  mountPanelThemeSettings(panelThemeSettings);
-  displaySettings.append(
-    createCheckboxSettingRow("HiDPI (Native Pixels):", viewport.isHighDpi(), checked => {
-      viewport.setHighDpi(checked);
-    }),
+  const syncTheme = mountPanelThemeSettings(panelThemeSettings, store, signal);
+  const highDpiControl = createCheckboxSettingRow(
+    "HiDPI (Native Pixels):",
+    store.getSnapshot().highDpi,
+    checked => {
+      store.setHighDpi(checked);
+    },
+    signal,
   );
+  displaySettings.append(highDpiControl.element);
+
+  return {
+    sync: (state: AppStateSnapshot): void => {
+      syncTheme(state.panelTheme);
+      highDpiControl.sync(state.highDpi);
+      viewport.setHighDpi(state.highDpi);
+    },
+  };
 }
 
-function mountPanelThemeSettings(container: HTMLFieldSetElement): void {
-  const opacitySetting = createSliderSetting("Opacity:", [0, 100, 1], DEFAULT_OPACITY, value => {
-    document.documentElement.style.setProperty("--color-bg-opacity", `${value.toString()}%`);
-  });
+function mountPanelThemeSettings(
+  container: HTMLFieldSetElement,
+  store: AppStateStore,
+  signal: AbortSignal,
+): (theme: PanelThemeState) => void {
+  const initial = store.getSnapshot().panelTheme;
+  const opacityControl = createSliderSetting(
+    "Opacity:",
+    { min: 0, max: 100, step: 1 },
+    initial.opacity,
+    opacity => {
+      store.setPanelTheme({ opacity });
+    },
+    signal,
+  );
+  const bgColorControl = createColorSettingRow(
+    "Background:",
+    initial.background,
+    background => {
+      store.setPanelTheme({ background });
+    },
+    signal,
+  );
+  const fgColorControl = createColorSettingRow(
+    "Text:",
+    initial.foreground,
+    foreground => {
+      store.setPanelTheme({ foreground });
+    },
+    signal,
+  );
+  container.append(opacityControl.element, bgColorControl.element, fgColorControl.element);
 
-  const bgColorRow = createColorSettingRow("Background:", DEFAULT_BG_COLOR, value => {
-    document.documentElement.style.setProperty("--color-bg-base", value);
-  });
+  let appliedOpacity: number | undefined = undefined;
+  let appliedBackground: string | undefined = undefined;
+  let appliedForeground: string | undefined = undefined;
 
-  const fgColorRow = createColorSettingRow("Text:", DEFAULT_FG_COLOR, value => {
-    document.documentElement.style.setProperty("--color-fg", value);
-  });
-
-  container.append(opacitySetting, bgColorRow, fgColorRow);
+  return (theme: PanelThemeState): void => {
+    opacityControl.sync(theme.opacity);
+    bgColorControl.sync(theme.background);
+    fgColorControl.sync(theme.foreground);
+    if (appliedOpacity !== theme.opacity) {
+      appliedOpacity = theme.opacity;
+      document.documentElement.style.setProperty(
+        "--color-bg-opacity",
+        `${theme.opacity.toString()}%`,
+      );
+    }
+    if (appliedBackground !== theme.background) {
+      appliedBackground = theme.background;
+      document.documentElement.style.setProperty("--color-bg-base", theme.background);
+    }
+    if (appliedForeground !== theme.foreground) {
+      appliedForeground = theme.foreground;
+      document.documentElement.style.setProperty("--color-fg", theme.foreground);
+    }
+  };
 }

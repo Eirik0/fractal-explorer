@@ -1,5 +1,11 @@
+import {
+  type AppStateStore,
+  type AppStateView,
+  bindTransportSync,
+} from "../../core_protocol/app_state.ts";
+import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
-import { CLIENT_RESET_VIEW, type ServerInit } from "../../core_protocol/protocol_api.ts";
+import { CLIENT_RESET_VIEW } from "../../core_protocol/protocol_api.ts";
 import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { type Viewport } from "../viewport.ts";
 import { mountColorSettings } from "./color.ts";
@@ -9,9 +15,9 @@ import { mountOverlaySettings } from "./overlay.ts";
 import { mountRenderSettings } from "./render.ts";
 
 export function initializeSettingsController(
+  store: AppStateStore,
   transport: RenderTransport,
   viewport: Viewport,
-  init: ServerInit,
 ): () => void {
   const abort = new AbortController();
   const { signal } = abort;
@@ -42,13 +48,27 @@ export function initializeSettingsController(
 
   initializeTabs(settingsPane, signal);
 
-  mountGeneralSettings(viewport);
-  mountFractalSettings(transport, init.fractal);
-  mountRenderSettings(transport, init);
-  mountOverlaySettings(transport);
-  mountColorSettings(transport, init.palette);
+  const views: readonly AppStateView[] = [
+    mountGeneralSettings(store, viewport, signal),
+    mountFractalSettings(store, signal),
+    mountRenderSettings(store, signal),
+    mountOverlaySettings(store, signal),
+    mountColorSettings(store, signal),
+  ];
+
+  const syncAll = (state: AppStateSnapshot): void => {
+    for (const view of views) {
+      view.sync(state);
+    }
+  };
+
+  const unbindTransport = bindTransportSync(store, transport);
+  const unsubscribe = store.subscribe(syncAll);
+  syncAll(store.getSnapshot());
 
   return (): void => {
+    unsubscribe();
+    unbindTransport();
     abort.abort();
   };
 }

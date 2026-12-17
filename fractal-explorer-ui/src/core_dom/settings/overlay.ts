@@ -1,49 +1,47 @@
+import { type AppStateStore, type AppStateView } from "../../core_protocol/app_state.ts";
+import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
-import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { createCheckboxSettingRow } from "./controls_dom.ts";
 
-export function mountOverlaySettings(transport: RenderTransport): void {
+export function mountOverlaySettings(store: AppStateStore, signal: AbortSignal): AppStateView {
   const overlaySettings = document.querySelector<HTMLFieldSetElement>("#overlay-settings");
   assert(overlaySettings, "Required overlay settings element not found in the DOM");
 
-  let renderIndicator = true;
-  let splitIndicator = true;
-  let completionIndicator = true;
-
-  const sendIndicatorSettings = (): void => {
-    transport.sendIndicatorSettings({
-      renderIndicator,
-      splitIndicator,
-      completionIndicator,
-    });
-  };
-
-  const renderIndicatorRow = createCheckboxSettingRow(
+  const initial = store.getSnapshot().indicators;
+  const renderControl = createCheckboxSettingRow(
     "Render Indicator:",
-    renderIndicator,
-    checked => {
-      renderIndicator = checked;
-      sendIndicatorSettings();
+    initial.renderIndicator,
+    renderIndicator => {
+      store.setIndicators({ renderIndicator });
     },
+    signal,
   );
 
-  const splitIndicatorRow = createCheckboxSettingRow(
+  const splitControl = createCheckboxSettingRow(
     "Split Indicator:",
-    splitIndicator,
-    checked => {
-      splitIndicator = checked;
-      sendIndicatorSettings();
+    initial.splitIndicator,
+    splitIndicator => {
+      store.setIndicators({ splitIndicator });
     },
+    signal,
   );
 
-  const completionIndicatorRow = createCheckboxSettingRow(
+  const completionControl = createCheckboxSettingRow(
     "Completion Indicator:",
-    completionIndicator,
-    checked => {
-      completionIndicator = checked;
-      sendIndicatorSettings();
+    initial.completionIndicator,
+    completionIndicator => {
+      store.setIndicators({ completionIndicator });
     },
+    signal,
   );
 
-  overlaySettings.append(renderIndicatorRow, splitIndicatorRow, completionIndicatorRow);
+  overlaySettings.append(renderControl.element, splitControl.element, completionControl.element);
+
+  return {
+    sync: (state: AppStateSnapshot): void => {
+      renderControl.sync(state.indicators.renderIndicator);
+      splitControl.sync(state.indicators.splitIndicator);
+      completionControl.sync(state.indicators.completionIndicator);
+    },
+  };
 }

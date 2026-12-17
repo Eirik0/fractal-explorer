@@ -30,7 +30,7 @@ class FakeControlElement {
   };
 
   public readonly children: (FakeControlElement | string)[] = [];
-  readonly #listeners = new Map<string, Listener[]>();
+  readonly #listeners = new Map<string, Set<Listener>>();
   public id = "";
   public type = "";
   public textContent = "";
@@ -56,10 +56,17 @@ class FakeControlElement {
     this.children.push(...nodes);
   }
 
-  public addEventListener(event: string, listener: Listener): void {
-    const existing = this.#listeners.get(event) ?? [];
-    existing.push(listener);
+  public addEventListener(
+    event: string,
+    listener: Listener,
+    options?: AddEventListenerOptions,
+  ): void {
+    const existing = this.#listeners.get(event) ?? new Set<Listener>();
+    existing.add(listener);
     this.#listeners.set(event, existing);
+    options?.signal?.addEventListener("abort", () => {
+      existing.delete(listener);
+    });
   }
 
   public dispatch(event: string): void {
@@ -103,12 +110,17 @@ function withFakeDocument(run: () => void): void {
 }
 
 void describe("controls_dom builders", () => {
-  void it("builds buttons, swatch buttons, divs, color rows, and checkbox rows", () => {
+  void it("builds buttons, swatch buttons, divs, color rows, and checkbox rows with idempotent sync", () => {
     withFakeDocument(() => {
+      const abort = new AbortController();
       let clicks = 0;
-      const button = createButton("Reset", () => {
-        clicks += 1;
-      }) as unknown as FakeControlElement;
+      const button = createButton(
+        "Reset",
+        () => {
+          clicks += 1;
+        },
+        abort.signal,
+      ) as unknown as FakeControlElement;
       assert.equal(button.type, "button");
       assert.equal(button.textContent, "Reset");
       button.dispatch("click");
@@ -117,7 +129,7 @@ void describe("controls_dom builders", () => {
       let swatchClicks = 0;
       const swatch = createSwatchButton(() => {
         swatchClicks += 1;
-      }) as unknown as FakeControlElement;
+      }, abort.signal) as unknown as FakeControlElement;
       assert.equal(swatch.classList.has("color-swatch"), true);
       swatch.dispatch("click");
       assert.equal(swatchClicks, 1);
@@ -127,29 +139,55 @@ void describe("controls_dom builders", () => {
       assert.deepEqual(box.children, ["hello"]);
 
       const seenColors: string[] = [];
-      const colorRow = createColorSettingRow("Color:", "#112233", next => {
-        seenColors.push(next);
-      }) as unknown as FakeControlElement;
-      const colorInput = colorRow.findAllByTag("input")[0];
+      const colorControl = createColorSettingRow(
+        "Color:",
+        "#112233",
+        next => {
+          seenColors.push(next);
+        },
+        abort.signal,
+      );
+      const colorInput = (colorControl.element as unknown as FakeControlElement).findAllByTag(
+        "input",
+      )[0];
       assert.ok(colorInput);
       colorInput.dispatch("input");
       colorInput.value = "#445566";
       colorInput.dispatch("input");
       assert.deepEqual(seenColors, ["#445566"]);
 
+      colorControl.sync("#778899");
+      assert.equal(colorInput.value, "#778899");
+      assert.deepEqual(seenColors, ["#445566"]);
+
       const seenChecks: boolean[] = [];
-      const checkboxRow = createCheckboxSettingRow("HiDPI:", true, next => {
-        seenChecks.push(next);
-      }) as unknown as FakeControlElement;
-      const checkboxInput = checkboxRow.findAllByTag("input")[0];
+      const checkboxControl = createCheckboxSettingRow(
+        "HiDPI:",
+        true,
+        next => {
+          seenChecks.push(next);
+        },
+        abort.signal,
+      );
+      const checkboxInput = (checkboxControl.element as unknown as FakeControlElement).findAllByTag(
+        "input",
+      )[0];
       assert.ok(checkboxInput);
       checkboxInput.checked = false;
       checkboxInput.dispatch("change");
       assert.deepEqual(seenChecks, [false]);
+
+      checkboxControl.sync(true);
+      assert.equal(checkboxInput.checked, true);
+      assert.deepEqual(seenChecks, [false]);
+
+      abort.abort();
+      button.dispatch("click");
+      assert.equal(clicks, 1);
     });
   });
 
-  void it("validates <select> membership via options.find and rejects unknown option values", () => {
+  void it("validates <select> membership via options.find and syncs without firing onChange", () => {
     withFakeDocument(() => {
       const selected: ("alpha" | "beta")[] = [];
       const row = createSelectRow(
@@ -162,11 +200,15 @@ void describe("controls_dom builders", () => {
         value => {
           selected.push(value);
         },
-      ) as unknown as FakeControlElement;
-      const select = row.findAllByTag("select")[0];
+      );
+      const select = (row.element as unknown as FakeControlElement).findAllByTag("select")[0];
       assert.ok(select);
       select.value = "beta";
       select.dispatch("change");
+      assert.deepEqual(selected, ["beta"]);
+
+      row.sync("alpha");
+      assert.equal(select.value, "alpha");
       assert.deepEqual(selected, ["beta"]);
 
       select.value = "tampered";
@@ -174,23 +216,28 @@ void describe("controls_dom builders", () => {
         select.dispatch("change");
       }, /Selected option must exist in options/u);
 
-      const setting = createSelectSetting(
-        "Mode:",
-        [["alpha", "Alpha"]],
-        "alpha",
-        () => {},
-      ) as unknown as FakeControlElement;
-      assert.equal(setting.classList.has("setting-control"), true);
+      const setting = createSelectSetting("Mode:", [["alpha", "Alpha"]], "alpha", () => {});
+      assert.equal(
+        (setting.element as unknown as FakeControlElement).classList.has("setting-control"),
+        true,
+      );
     });
   });
 
-  void it("synchronizes linear/logarithmic sliders and locks the last enabled bitmask checkbox", () => {
+  void it("synchronizes linear/logarithmic sliders, dynamic max bounds, and bitmask checkboxes", () => {
     withFakeDocument(() => {
       const linearValues: number[] = [];
-      const sliderControl = createSliderSetting("Threads:", [1, 8, 1], 4, next => {
-        linearValues.push(next);
-      }) as unknown as FakeControlElement;
-      const [numberInput, rangeInput] = sliderControl.findAllByTag("input");
+      const sliderControl = createSliderSetting(
+        "Threads:",
+        { min: 1, max: 8, step: 1 },
+        4,
+        next => {
+          linearValues.push(next);
+        },
+      );
+      const [numberInput, rangeInput] = (
+        sliderControl.element as unknown as FakeControlElement
+      ).findAllByTag("input");
       assert.ok(numberInput);
       assert.ok(rangeInput);
 
@@ -203,15 +250,28 @@ void describe("controls_dom builders", () => {
       numberInput.dispatch("change");
       assert.equal(numberInput.value, "6");
 
+      sliderControl.sync(12, 16);
+      assert.equal(numberInput.max, "16");
+      assert.equal(rangeInput.max, "16");
+      assert.equal(numberInput.value, "12");
+      assert.equal(rangeInput.value, "12");
+      assert.deepEqual(linearValues, [6]);
+
       const logValues: number[] = [];
-      const logControl = createLogSliderSetting("Steps:", 1, 1000, 10, next => {
+      const logControl = createLogSliderSetting("Steps:", { min: 1, max: 1000 }, 10, next => {
         logValues.push(next);
-      }) as unknown as FakeControlElement;
-      const [, logRange] = logControl.findAllByTag("input");
-      assert.ok(logRange);
+      });
+      const [logNumber, logRange] = (
+        logControl.element as unknown as FakeControlElement
+      ).findAllByTag("input");
+      assert.ok(logNumber && logRange);
       logRange.value = "2";
       logRange.dispatch("input");
-      assert.deepEqual(linearValues, [6]);
+      assert.deepEqual(logValues, [100]);
+
+      logControl.sync(1000);
+      assert.equal(logNumber.value, "1000");
+      assert.equal(logRange.value, "3");
       assert.deepEqual(logValues, [100]);
 
       const masks: number[] = [];
@@ -225,10 +285,11 @@ void describe("controls_dom builders", () => {
         next => {
           masks.push(next);
         },
-      ) as unknown as FakeControlElement;
-      const [firstBox, secondBox] = maskControl.findAllByTag("input");
-      assert.ok(firstBox);
-      assert.ok(secondBox);
+      );
+      const [firstBox, secondBox] = (
+        maskControl.element as unknown as FakeControlElement
+      ).findAllByTag("input");
+      assert.ok(firstBox && secondBox);
       assert.equal(firstBox.disabled, false);
       assert.equal(secondBox.disabled, false);
 
@@ -237,6 +298,44 @@ void describe("controls_dom builders", () => {
       assert.deepEqual(masks, [0b10]);
       assert.equal(firstBox.disabled, false);
       assert.equal(secondBox.disabled, true);
+
+      maskControl.sync(0b01);
+      assert.equal(firstBox.checked, true);
+      assert.equal(firstBox.disabled, true);
+      assert.equal(secondBox.checked, false);
+      assert.equal(secondBox.disabled, false);
+      assert.deepEqual(masks, [0b10]);
+    });
+  });
+
+  void it("preserves in-progress numeric input during re-entrant sync and avoids snapping log sliders", () => {
+    withFakeDocument(() => {
+      let juliaSlider: ReturnType<typeof createSliderSetting> | undefined = undefined;
+      juliaSlider = createSliderSetting("cx:", { min: -2, max: 2, step: 0.001 }, -0.8, value => {
+        juliaSlider?.sync(value);
+      });
+      const [cxInput] = (juliaSlider.element as unknown as FakeControlElement).findAllByTag(
+        "input",
+      );
+      assert.ok(cxInput);
+      cxInput.value = "-0";
+      cxInput.dispatch("input");
+      assert.equal(cxInput.value, "-0");
+
+      const iterSlider = createLogSliderSetting(
+        "Max Iterations:",
+        { min: 1, max: 1_000_000 },
+        25_000,
+        () => {},
+      );
+      const [iterInput, iterRange] = (
+        iterSlider.element as unknown as FakeControlElement
+      ).findAllByTag("input");
+      assert.ok(iterInput && iterRange);
+      iterRange.value = "4.4";
+      iterSlider.sync(25_000);
+      assert.equal(iterRange.value, "4.4");
+      assert.equal(iterInput.value, "25000");
     });
   });
 });

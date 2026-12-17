@@ -1,84 +1,74 @@
+import { type AppStateStore, type AppStateView } from "../../core_protocol/app_state.ts";
+import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
 import {
-  CLIENT_FRACTAL_SETTINGS,
   FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
   type FractalDescriptor,
 } from "../../core_protocol/protocol_api.ts";
-import { type RenderTransport } from "../../core_protocol/render_transport.ts";
-import { createDiv, createSelectRow, createSliderSetting } from "./controls_dom.ts";
+import {
+  type SliderBounds,
+  createDiv,
+  createSelectRow,
+  createSliderSetting,
+} from "./controls_dom.ts";
 
 type FractalKind = FractalDescriptor["fractal"];
 
 const LABEL_MANDELBROT = "Mandelbrot";
 const LABEL_JULIA = "Julia";
-const DEFAULT_JULIA_CX = -0.8;
-const DEFAULT_JULIA_CY = 0.156;
-const JULIA_PARAM_BOUNDS: readonly [number, number, number] = [-2, 2, 0.001];
+const JULIA_PARAM_BOUNDS: SliderBounds = { min: -2, max: 2, step: 0.001 };
 
-const FRACTAL_OPTIONS: [FractalKind, string][] = [
+const FRACTAL_OPTIONS: readonly (readonly [FractalKind, string])[] = [
   [FRACTAL_MANDELBROT, LABEL_MANDELBROT],
   [FRACTAL_JULIA, LABEL_JULIA],
 ];
 
-export function mountFractalSettings(
-  transport: RenderTransport,
-  initialFractal: FractalDescriptor,
-): void {
+export function mountFractalSettings(store: AppStateStore, signal: AbortSignal): AppStateView {
   const fractalSettings = document.querySelector<HTMLFieldSetElement>("#fractal-settings");
-
   assert(fractalSettings, "Required fractal settings element not found in the DOM");
 
-  let fractal: FractalKind = initialFractal.fractal;
-  let cx = initialFractal.fractal === FRACTAL_JULIA ? initialFractal.cx : DEFAULT_JULIA_CX;
-  let cy = initialFractal.fractal === FRACTAL_JULIA ? initialFractal.cy : DEFAULT_JULIA_CY;
+  const initial = store.getSnapshot();
+  const selectControl = createSelectRow(
+    "Fractal:",
+    FRACTAL_OPTIONS,
+    initial.fractal.fractal,
+    nextFractal => {
+      store.setFractalKind(nextFractal);
+    },
+    signal,
+  );
 
-  const fractalParams = createDiv("settings-group-body");
+  const cxControl = createSliderSetting(
+    "cx:",
+    JULIA_PARAM_BOUNDS,
+    initial.lastJulia.cx,
+    cx => {
+      store.setJuliaParams(cx, store.getSnapshot().lastJulia.cy);
+    },
+    signal,
+  );
 
-  const sendFractalSettings = (): void => {
-    transport.sendClientMessage({
-      type: CLIENT_FRACTAL_SETTINGS,
-      fractal: buildFractalDescriptor(fractal, cx, cy),
-    });
+  const cyControl = createSliderSetting(
+    "cy:",
+    JULIA_PARAM_BOUNDS,
+    initial.lastJulia.cy,
+    cy => {
+      store.setJuliaParams(store.getSnapshot().lastJulia.cx, cy);
+    },
+    signal,
+  );
+
+  const fractalParams = createDiv("settings-group-body", cxControl.element, cyControl.element);
+  fractalSettings.append(selectControl.element, fractalParams);
+
+  return {
+    sync: (state: AppStateSnapshot): void => {
+      selectControl.sync(state.fractal.fractal);
+      const isJulia = state.fractal.fractal === FRACTAL_JULIA;
+      fractalParams.classList.toggle("hidden", !isJulia);
+      cxControl.sync(state.lastJulia.cx);
+      cyControl.sync(state.lastJulia.cy);
+    },
   };
-
-  const buildFractalParams = (): void => {
-    fractalParams.replaceChildren();
-    switch (fractal) {
-      case FRACTAL_MANDELBROT: {
-        break;
-      }
-      case FRACTAL_JULIA: {
-        const cxSetting = createSliderSetting("cx:", JULIA_PARAM_BOUNDS, cx, value => {
-          cx = value;
-          sendFractalSettings();
-        });
-        const cySetting = createSliderSetting("cy:", JULIA_PARAM_BOUNDS, cy, value => {
-          cy = value;
-          sendFractalSettings();
-        });
-        fractalParams.append(cxSetting, cySetting);
-        break;
-      }
-    }
-  };
-
-  const selectRow = createSelectRow("Fractal:", FRACTAL_OPTIONS, fractal, nextFractal => {
-    fractal = nextFractal;
-    buildFractalParams();
-    sendFractalSettings();
-  });
-  fractalSettings.append(selectRow, fractalParams);
-  buildFractalParams();
-}
-
-function buildFractalDescriptor(fractal: FractalKind, cx: number, cy: number): FractalDescriptor {
-  switch (fractal) {
-    case FRACTAL_MANDELBROT: {
-      return { fractal: FRACTAL_MANDELBROT };
-    }
-    case FRACTAL_JULIA: {
-      return { fractal: FRACTAL_JULIA, cx, cy };
-    }
-  }
 }

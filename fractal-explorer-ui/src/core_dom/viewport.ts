@@ -77,10 +77,6 @@ export class Viewport {
     return this.#scale;
   }
 
-  public isHighDpi(): boolean {
-    return this.#highDpi;
-  }
-
   public setHighDpi(enabled: boolean): void {
     if (this.#highDpi === enabled) return;
     this.#highDpi = enabled;
