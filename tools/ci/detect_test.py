@@ -15,7 +15,7 @@ from tools.ci import config, decoders, detect, git_cli
 
 
 IGNORED_SCAN_DIRS = frozenset(
-  {".git", ".hypothesis", ".pytest_cache", ".venv", "node_modules", "target"}
+  {".cache", ".git", ".hypothesis", ".pytest_cache", ".venv", "node_modules", "target"}
 )
 EXPECTED_S1_RUST_JOBS = frozenset(
   {

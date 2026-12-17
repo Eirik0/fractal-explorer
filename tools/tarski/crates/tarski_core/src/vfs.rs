@@ -8,6 +8,7 @@ use std::{fs, io};
 use crate::diagnostics::{LintError, normalize_rel_path};
 
 const IGNORED_WALK_DIRS: &[&str] = &[
+  ".cache",
   ".git",
   ".hypothesis",
   ".pytest_cache",
@@ -284,7 +285,7 @@ fn collect_empty_dirs_recursive(
   for entry in entries {
     let entry = entry.map_err(|source| LintError::Io { path: dir.to_path_buf(), source })?;
     let name = entry.file_name().to_string_lossy().into_owned();
-    if matches!(name.as_str(), "target" | "__pycache__" | "node_modules") {
+    if IGNORED_WALK_DIRS.contains(&name.as_str()) {
       has_any_content = true;
       continue;
     }

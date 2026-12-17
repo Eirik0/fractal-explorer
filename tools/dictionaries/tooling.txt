@@ -36,6 +36,7 @@ livelock
 lockfile
 lockfiles
 lowlink
+maxprocesses
 mise
 nefrob
 nextest
@@ -82,4 +83,6 @@ webp
 webpro
 winget
 worklist
+worksteal
+xdist
 zizmor

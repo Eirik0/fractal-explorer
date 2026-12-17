@@ -1,5 +1,7 @@
 # Configuration file for Ruff - Python linter and code formatter.
 
+cache-dir = ".cache/ruff"
+
 # Use two spaces for indentation.
 indent-width = 2
 # Enforce a uniform 100-column print width across the repository.

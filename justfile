@@ -155,7 +155,7 @@ fix-lint-tarski:
 
 # Check repository spelling
 check-spelling:
-  npx cspell "**" --no-progress
+  npx cspell "**" --no-progress --cache --cache-location .cache/cspell
 
 # Check oxfmt formatting
 check-format-oxfmt:
@@ -272,7 +272,7 @@ check-lint-workflows:
 
 # Run Python unit tests with pytest
 check-tests-python:
-  uv run --locked pytest
+  uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
 
 # Run Rust unit tests via cargo-nextest (fast inner-loop helper)
 [private]

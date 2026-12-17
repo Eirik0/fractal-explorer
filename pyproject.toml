@@ -9,6 +9,7 @@ dev = [
   "basedpyright==1.40.2",
   "hypothesis==6.170.43",
   "pytest==9.2.0",
+  "pytest-xdist==3.8.0",
   "ruff==0.17.6",
   "rumdl==0.3.8",
   "tombi==1.11.3",
@@ -39,7 +40,9 @@ typeCheckingMode = "strict"
 
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib"]
+cache_dir = ".cache/pytest"
 norecursedirs = [
+  ".cache",
   ".git",
   ".hypothesis",
   ".pytest_cache",

@@ -144,7 +144,7 @@ emoji = "📖"
 toolchains = ["node"]
 targets = ["*"]
 step_name = "📖 Check spelling (cspell)"
-run = ['npx cspell "**" --no-progress']
+run = ['npx cspell "**" --no-progress --cache --cache-location .cache/cspell']
 
 [[jobs]]
 id = "check-format-oxfmt"
@@ -507,7 +507,7 @@ paths = [
   "@ts-configs",
 ]
 step_name = "⚗️ Run Python unit tests"
-run = ["uv run --locked pytest"]
+run = ["uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal"]
 
 [[jobs]]
 id = "check-tests-rust"
