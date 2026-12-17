@@ -1,15 +1,11 @@
 {
-  "extends": "../tsconfig.base.json",
-  "include": ["src/**/*"],
-  "exclude": [
-    "src/**/*_test.ts",
-    "src/**/*.test.ts",
-    "src/**/*test_support.ts",
-    "src/**/*_test/**"
-  ],
-  "compilerOptions": {
-    "rootDir": "./src",
-    "lib": ["DOM", "DOM.Iterable", "ESNext"],
-    "types": []
-  }
+  "files": [],
+  "references": [
+    { "path": "./src/core_protocol" },
+    { "path": "./src/core_dom" },
+    { "path": "./src/core_worker" },
+    { "path": "./src/server" },
+    { "path": "./src/server/tsconfig.worker.json" },
+    { "path": "./tsconfig.node.json" }
+  ]
 }

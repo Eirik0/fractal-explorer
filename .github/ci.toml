@@ -111,9 +111,14 @@ rust = [
   "rust-toolchain.toml",
 ]
 ts-configs = [
+  "fractal-explorer-ui/src/core_dom/tsconfig.json",
+  "fractal-explorer-ui/src/core_protocol/tsconfig.json",
+  "fractal-explorer-ui/src/core_worker/tsconfig.json",
+  "fractal-explorer-ui/src/server/tsconfig.json",
+  "fractal-explorer-ui/src/server/tsconfig.worker.json",
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
-  "fractal-explorer-ui/tsconfig.worker.json",
+  "tools/vscode-tarski/tsconfig.build.json",
   "tools/vscode-tarski/tsconfig.json",
   "tools/vscode-tarski/tsconfig.test.json",
   "tsconfig.base.json",
@@ -474,7 +479,7 @@ paths = [
 ]
 step_name = "🗿 Check types (tsc)"
 run = [
-  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json tools/vscode-tarski/tsconfig.test.json",
+  "npx tsc -b fractal-explorer-ui/tsconfig.json tools/vscode-tarski/tsconfig.json",
 ]
 
 # --- Cross-OS Unit Tests & Embedded Release Build ---
@@ -571,10 +576,11 @@ emoji = "🧪"
 toolchains = ["node"]
 needs = ["check-types-ts"]
 os_matrix = true
-targets = ["ui"]
+targets = ["core-dom", "core-protocol", "core-worker", "ui-server"]
 filter_globs = [
   "fractal-explorer-ui/src/**/*.ts",
-  "fractal-explorer-ui/tsconfig*.json",
+  "fractal-explorer-ui/vite_config*.ts",
+  "fractal-explorer-ui/**/tsconfig*.json",
 ]
 paths = [
   "crates/fractal_state/src/client-messages.golden.json",
@@ -584,7 +590,9 @@ paths = [
   "@node",
 ]
 step_name = "⚗️ Run UI unit tests"
-run = ['node --test "fractal-explorer-ui/src/**/*_test.ts"']
+run = [
+  'node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"'
+]
 
 [[jobs]]
 id = "check-tests-vsix"
@@ -628,7 +636,7 @@ paths = [
 ]
 step_name = "🏗️ Build production UI and embedded release server"
 run = [
-  "npx vite build fractal-explorer-ui",
+  "npx vite build fractal-explorer-ui/src/server",
   "node --test fractal-explorer-ui/bundle_smoke_test.ts",
   "cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings",
   "cargo test --locked -p fractal_server --features embed-assets",

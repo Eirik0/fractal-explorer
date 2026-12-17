@@ -5,11 +5,12 @@ import { describe, it } from "node:test";
 import {
   CLIENT_RESET_VIEW,
   CLIENT_RESIZE,
+  FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
   RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
   SERVER_INIT,
   type ServerInit,
-} from "./src/protocol_api.ts";
+} from "./src/core_protocol/protocol_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
@@ -17,7 +18,7 @@ import {
   WORKER_OVERLAY_RESIZE,
   type WorkerIndicatorSettings,
   type WorkerMessage,
-} from "./src/worker/worker_api.ts";
+} from "./src/core_worker/worker_api.ts";
 
 const DIST_DIR_URL = new URL("../target/ui-dist/", import.meta.url);
 const ASSETS_DIR_URL = new URL("../target/ui-dist/assets/", import.meta.url);
@@ -59,13 +60,28 @@ class FakeClassList {
   }
 }
 
+class FakeStyle {
+  readonly #properties = new Map<string, string>();
+  public background = "";
+  public backgroundColor = "";
+
+  public setProperty(name: string, value: string): void {
+    this.#properties.set(name, value);
+  }
+
+  public getPropertyValue(name: string): string {
+    return this.#properties.get(name) ?? "";
+  }
+}
+
 class FakeElement {
   public readonly tagName: string;
   public readonly classList = new FakeClassList();
   public readonly children: FakeElement[] = [];
   public readonly dataset: Record<string, string> = {};
-  public readonly style: Record<string, string> = {};
+  public readonly style = new FakeStyle();
   readonly #listeners = new Map<string, Listener[]>();
+  public parent: FakeElement | undefined = undefined;
   public id = "";
   public type = "";
   public value = "";
@@ -101,12 +117,26 @@ class FakeElement {
   public append(...nodes: (FakeElement | string)[]): void {
     for (const node of nodes) {
       if (typeof node !== "string") {
+        node.parent = this;
         this.children.push(node);
       }
     }
   }
 
+  public remove(): void {
+    const parent = this.parent;
+    if (!parent) return;
+    const index = parent.children.indexOf(this);
+    if (index !== -1) {
+      parent.children.splice(index, 1);
+    }
+    this.parent = undefined;
+  }
+
   public replaceChildren(...nodes: (FakeElement | string)[]): void {
+    for (const child of this.children) {
+      child.parent = undefined;
+    }
     this.children.length = 0;
     this.append(...nodes);
   }
@@ -357,7 +387,7 @@ function withPatchedGlobals<T>(
   });
 }
 
-void describe("Terser production bundle smoke tests", () => {
+void describe("Oxc production bundle smoke tests", () => {
   void it("preserves mobile viewport metadata, mobile input font-size rule, and strips assert calls", () => {
     const indexHtml = readFileSync(new URL("index.html", DIST_DIR_URL), "utf8");
     assert.match(indexHtml, /interactive-widget=resizes-visual/);
@@ -381,7 +411,7 @@ void describe("Terser production bundle smoke tests", () => {
     assert.equal(workerJs.includes("OVERLAY_RESIZE called before initialization"), false);
     assert.match(mainJs, /#[A-Za-z_$]/u);
     assert.match(workerJs, /#[A-Za-z_$]/u);
-    assert.equal(mainJs.includes("#selectedStop"), false);
+    assert.equal(mainJs.includes("#reconcileSwatches"), false);
     assert.equal(mainJs.includes("#watchDevicePixelRatio"), false);
     assert.equal(workerJs.includes("#renderFrame"), false);
     assert.equal(workerJs.includes("#handleWorkerMessage"), false);
@@ -390,7 +420,7 @@ void describe("Terser production bundle smoke tests", () => {
     assert.equal(workerJs.trimEnd().includes("\n"), false);
   });
 
-  void it("executes the Terser-minified worker bundle cleanly and preserves unmangled ClientMessage JSON", async () => {
+  void it("executes the Oxc-minified worker bundle cleanly and preserves unmangled ClientMessage JSON", async () => {
     createdSockets.length = 0;
     const goldenRaw = JSON.parse(readFileSync(GOLDEN_CLIENT_MESSAGES_URL, "utf8")) as unknown[];
     const workerListeners: Listener[] = [];
@@ -497,10 +527,12 @@ void describe("Terser production bundle smoke tests", () => {
     );
   });
 
-  void it("executes the Terser-minified main bundle with real booleans and duplicate SERVER_INIT protection", async () => {
+  void it("executes the Oxc-minified main bundle with real booleans and idempotent SERVER_INIT reconciliation", async () => {
     const { documentRoot, byId } = buildMinimalDom();
+    const documentElement = new FakeElement("html");
     const workers: FakeWorker[] = [];
     const fakeDocument = {
+      documentElement,
       createElement: (tag: string): FakeElement => new FakeElement(tag),
       querySelector: (selector: string): FakeElement | undefined =>
         documentRoot.querySelector(selector),
@@ -558,13 +590,25 @@ void describe("Terser production bundle smoke tests", () => {
         const controlsAfterFirstInit = fractalSettings.children.length;
         const messagesAfterFirstInit = worker.postedMessages.length;
         assert.ok(controlsAfterFirstInit > 0);
+        assert.equal(documentElement.style.getPropertyValue("--color-bg-opacity"), "40%");
 
-        // A second SERVER_INIT must be ignored by the `{ once: true }` listener.
-        worker.emitMessage(sampleInit);
+        // A second SERVER_INIT must reconcile updated server state idempotently without duplicating DOM or echoing messages.
+        const updatedInit: ServerInit = {
+          ...sampleInit,
+          fractal: { fractal: FRACTAL_JULIA, cx: -0.4, cy: 0.6 },
+          palette: [
+            { r: 10, g: 20, b: 30, steps: 16 },
+            { r: 40, g: 50, b: 60, steps: 24 },
+          ],
+        };
+        worker.emitMessage(updatedInit);
         assert.equal(fractalSettings.children.length, controlsAfterFirstInit);
         assert.equal(worker.postedMessages.length, messagesAfterFirstInit);
+        const fractalSelect = fractalSettings.querySelector("select");
+        assert.ok(fractalSelect);
+        assert.equal(fractalSelect.value, FRACTAL_JULIA);
 
-        // Toggle an overlay checkbox to verify Terser did not rewrite booleans to integers (1/0).
+        // Toggle an overlay checkbox to verify Oxc did not rewrite booleans to integers (1/0).
         const checkboxes = overlaySettings.querySelectorAll("input");
         const firstCheckbox = checkboxes[0];
         assert.ok(firstCheckbox);
@@ -581,6 +625,11 @@ void describe("Terser production bundle smoke tests", () => {
         assert.equal(indicatorMessage.renderIndicator, false);
         assert.equal(indicatorMessage.splitIndicator, true);
         assert.equal(indicatorMessage.completionIndicator, true);
+
+        // A subsequent SERVER_INIT must preserve client-local overlay preferences.
+        worker.emitMessage(sampleInit);
+        assert.equal(firstCheckbox.checked, false);
+        assert.equal(fractalSelect.value, FRACTAL_MANDELBROT);
 
         resetButton.dispatch("click");
         assert.deepEqual(worker.postedMessages.at(-1), {

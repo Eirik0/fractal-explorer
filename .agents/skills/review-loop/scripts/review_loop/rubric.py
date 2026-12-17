@@ -179,6 +179,8 @@ DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
       "docs/proofs/**",
       "docs/style/03_rust.md",
       "**/worker/**",
+      "**/core_worker/**",
+      "**/server/client.ts",
       "**/api.ts",
       "**/*.api.ts",
       "**/*_api.ts",
@@ -196,7 +198,7 @@ DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
       "packages/*/src/**",
       "*-ui/src/**",
     ),
-    exclude_patterns=("**/worker/**", "tools/**"),
+    exclude_patterns=("**/worker/**", "**/core_worker/**", "**/server/client.ts", "tools/**"),
   ),
   "ci-build-tooling": _PathRule(
     patterns=(
@@ -222,6 +224,7 @@ DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
       "**/package.json",
       "**/tsconfig*.json",
       "**/vite.config.ts",
+      "**/vite_config*.ts",
       ".clippy.toml",
       ".editorconfig",
       ".gitattributes",

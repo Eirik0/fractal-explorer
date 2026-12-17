@@ -46,7 +46,7 @@ build-server-dev:
 
 # Typecheck TypeScript and build production UI bundle
 build-ui: check-types-ts
-  npx vite build fractal-explorer-ui
+  npx vite build fractal-explorer-ui/src/server
 
 # Compile VS Code extension and package zero-dependency .vsix archive
 package-vsix:
@@ -197,7 +197,7 @@ check-types-python:
 
 # Typecheck TypeScript composite projects
 check-types-ts:
-  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json tools/vscode-tarski/tsconfig.test.json
+  npx tsc -b fractal-explorer-ui/tsconfig.json tools/vscode-tarski/tsconfig.json
 
 # Lint CSS stylesheets with S0 native CSS analyzer
 check-lint-css:
@@ -286,7 +286,7 @@ check-tests-rust:
 
 # Run frontend UI unit tests
 check-tests-ui:
-  node --test "fractal-explorer-ui/src/**/*_test.ts"
+  node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"
 
 # Compile VS Code extension, run unit tests, and verify .vsix package integrity
 check-tests-vsix:

@@ -1,0 +1,17 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "include": ["./client.ts"],
+  "exclude": ["./**/*_test.ts", "./**/*.test.ts", "./**/*test_support.ts", "./**/*_test/**"],
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "lib": ["WebWorker", "ESNext"],
+    "noEmit": false,
+    "outDir": "../../../target/ts-build/server_worker",
+    "rootDir": ".",
+    "tsBuildInfoFile": "../../../target/ts-build/server_worker.tsbuildinfo",
+    "types": []
+  },
+  "references": [{ "path": "../core_protocol" }, { "path": "../core_worker" }]
+}

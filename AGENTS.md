@@ -21,8 +21,8 @@ engine and self-verifying polyglot monorepo.
   [`concurrency_01_atomics_and_tiles.md`](docs/proofs/concurrency_01_atomics_and_tiles.md)) and
   coalesce bursts in `RenderCoordinator`.
 - **Keep frame delivery zero-overhead:** Pack pixels via `u32::from_le_bytes([r, g, b, 255])`, reuse
-  `EMPTY_WORDS`, draw on `OffscreenCanvas` with `rAF`, and keep `vite.config.ts`
-  `pure_funcs: ["assert"]`.
+  `EMPTY_WORDS`, draw on `OffscreenCanvas` with `rAF`, and keep `vite_config.ts` Oxc
+  `manualPureFunctions: ["assert"]`.
 
 ## 2. Stratification (`S0 -> S1 -> S2`), SoC, & Deep Modules
 
@@ -57,12 +57,13 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 - **Rust workspace (`crates/`):** `fractal_core` <- `fractal_engine` (`fractals`, `render`) <-
   `fractal_state` (`wire`: `serde` DTOs + `TryFrom`, zero `tokio`/`axum`) <- `fractal_server`
   (`[[bin]]`-only `axum` host, `server/*`, `ThreadWorker`, `RenderHandle`, `Renderer`).
-- **Frontend (`fractal-explorer-ui/`):** DOM builders (`settings/controls_dom.ts`, `*_dom.ts`) own
-  `document.createElement` (no raw HTML sinks, inline `style` attributes, or untrusted URL sinks);
-  `src/worker/` (`tsconfig.worker.json` `WebWorker` `lib`) owns `WebSocket`, `decodeFrame`, and
-  `OffscreenCanvas` (zero DOM globals); `tarski emit-contracts` emits `src/protocol_api.ts` +
-  `src/worker/frame_api.ts`, paired with integer-tagged (`0..3`) `src/worker/worker_api.ts` +
-  `src/worker/worker_transport.ts`
+- **Frontend (`fractal-explorer-ui/`):** Composite `tsc -b` diamond DAG (`target/ts-build/`): pure
+  `ESNext` `src/core_protocol/` (`protocol_api.ts`, `app_state_api.ts`, `AppStateStore`,
+  `RenderTransport`) <- `DOM` `src/core_dom/` (`*_dom.ts` owning `document.createElement`, zero raw
+  HTML/inline-style/untrusted-URL sinks, idempotent `sync(state)` settings views) and `WebWorker`
+  `src/core_worker/` (`frame_api.ts`, `decodeFrame`, `OverlayRenderer`, integer-tagged `0..3`
+  `worker_api.ts`, `worker_transport.ts`, zero DOM globals) <- `src/server/` Vite root (`main.ts`,
+  `client.ts` WebSocket worker)
   ([`wire-protocol-and-fractals`](.agents/skills/wire-protocol-and-fractals/SKILL.md),
   [`ui-architecture-and-ux`](.agents/skills/ui-architecture-and-ux/SKILL.md)).
 
@@ -131,11 +132,11 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 - **TypeScript ([`04_typescript_html_css.md`](docs/style/04_typescript_html_css.md),
   [`s0-verifiers-and-lsp`](.agents/skills/s0-verifiers-and-lsp/SKILL.md)):** ES2022 `#private` slots
   with 4-band `public`/`#private` `readonly`-first `PropertyDefinition`s above `constructor()`,
-  `ts-constructor-first`, and `constructor()` into `#private` Stepdown (`ecma: 2022`, zero TS
+  `ts-constructor-first`, and `constructor()` into `#private` Stepdown (Oxc-mangled, zero TS
   `private`/static fields/homogeneous tuple returns), pure deep-`readonly` `*_api.ts` contracts,
-  `declaration` + `isolatedDeclarations`, all 12 `no-unsafe-*` rules (boundary narrowing isolated to
-  `worker_transport.ts`), `AbortController` teardown, `.ts` imports, `erasableSyntaxOnly`, and
-  `undefined` over `null`.
+  `composite` + `emitDeclarationOnly` + `isolatedDeclarations` (`target/ts-build/`), all 12
+  `no-unsafe-*` rules (boundary narrowing isolated to `core_worker/worker_transport.ts`),
+  `AbortController` teardown, `.ts` imports, `erasableSyntaxOnly`, and `undefined` over `null`.
 - **Python ([`05_python_and_tooling.md`](docs/style/05_python_and_tooling.md)):** Standard-library
   Python 3.15+ (`uv run --locked`) under `.ruff.toml`, `tarski check --domain=python`
   (`py-constructor-first`, keyword-only `*` bool flags), and `basedpyright` (`"All"`, `strict`,

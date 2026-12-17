@@ -12,7 +12,7 @@ portable_exempt_paths = [
 ui_bundle_dir = "target/ui-dist"
 
 [topology]
-allowed_suppression_paths = ["fractal-explorer-ui/src/worker/worker_transport.ts"]
+allowed_suppression_paths = ["fractal-explorer-ui/src/core_worker/worker_transport.ts"]
 checked_dir_roots = [
   "crates",
   "fractal-explorer-ui/src",
@@ -20,18 +20,21 @@ checked_dir_roots = [
 host_packages = ["crates/fractal_server"]
 peer_family_dirs = ["crates/fractal_engine/src/fractals"]
 production_tsconfigs = [
-  "fractal-explorer-ui/tsconfig.json",
-  "fractal-explorer-ui/tsconfig.worker.json",
-  "tools/vscode-tarski/tsconfig.json",
+  "fractal-explorer-ui/src/core_dom/tsconfig.json",
+  "fractal-explorer-ui/src/core_protocol/tsconfig.json",
+  "fractal-explorer-ui/src/core_worker/tsconfig.json",
+  "fractal-explorer-ui/src/server/tsconfig.json",
+  "fractal-explorer-ui/src/server/tsconfig.worker.json",
+  "tools/vscode-tarski/tsconfig.build.json",
 ]
 shell_entrypoints = [
-  "fractal-explorer-ui/src/main.ts",
-  "fractal-explorer-ui/src/settings/controller.ts",
-  "fractal-explorer-ui/src/settings/fractal.ts",
-  "fractal-explorer-ui/src/settings/general.ts",
-  "fractal-explorer-ui/src/settings/overlay.ts",
-  "fractal-explorer-ui/src/settings/render.ts",
-  "fractal-explorer-ui/src/worker/client.ts",
+  "fractal-explorer-ui/src/core_dom/settings/controller.ts",
+  "fractal-explorer-ui/src/core_dom/settings/fractal.ts",
+  "fractal-explorer-ui/src/core_dom/settings/general.ts",
+  "fractal-explorer-ui/src/core_dom/settings/overlay.ts",
+  "fractal-explorer-ui/src/core_dom/settings/render.ts",
+  "fractal-explorer-ui/src/server/client.ts",
+  "fractal-explorer-ui/src/server/main.ts",
 ]
 zero_dep_npm_packages = [
   "fractal-explorer-ui/package.json",
@@ -164,7 +167,7 @@ paths = ["crates/fractal_state/**"]
 stratum = "s1"
 
 [[targets]]
-artifact_deps = ["ui"]
+artifact_deps = ["ui-server"]
 cargo_manifest = "crates/fractal_server/Cargo.toml"
 cargo_package = "fractal_server"
 deps = ["fractal-core", "fractal-engine", "fractal-state"]
@@ -174,13 +177,37 @@ stratum = "s1"
 
 [[targets]]
 deps = []
-exclude_paths = ["fractal-explorer-ui/bundle_smoke_test.ts"]
-id = "ui"
-paths = ["fractal-explorer-ui/**"]
+id = "core-protocol"
+paths = ["fractal-explorer-ui/src/core_protocol/**"]
 stratum = "s1"
 
 [[targets]]
-deps = ["ui"]
+deps = ["core-protocol"]
+id = "core-dom"
+paths = ["fractal-explorer-ui/src/core_dom/**"]
+stratum = "s1"
+
+[[targets]]
+deps = ["core-protocol"]
+id = "core-worker"
+paths = ["fractal-explorer-ui/src/core_worker/**"]
+stratum = "s1"
+
+[[targets]]
+deps = ["core-protocol", "core-dom", "core-worker"]
+id = "ui-server"
+paths = [
+  "fractal-explorer-ui/package.json",
+  "fractal-explorer-ui/src/server/**",
+  "fractal-explorer-ui/tsconfig.json",
+  "fractal-explorer-ui/tsconfig.node.json",
+  "fractal-explorer-ui/vite_config.ts",
+  "fractal-explorer-ui/vite_config_test.ts",
+]
+stratum = "s1"
+
+[[targets]]
+deps = ["ui-server"]
 id = "ui-smoke"
 paths = ["fractal-explorer-ui/bundle_smoke_test.ts"]
 standalone_tests = true
@@ -218,7 +245,7 @@ stratum = "s2"
 backend_bin = "fractal_explorer"
 backend_port = 3000
 dev_auth_env = "FRACTAL_EXPLORER_DEV_TOKEN"
-frontend_dir = "fractal-explorer-ui"
+frontend_dir = "fractal-explorer-ui/src/server"
 frontend_port = 5173
 ready_marker_prefix = "Listening on"
 
@@ -248,9 +275,12 @@ overlay_path = ".agents/review_overlay.md"
 peer_constant_dirs = [
   "crates/fractal_engine/src/render/",
   "crates/fractal_state/",
-  "fractal-explorer-ui/src/settings/",
+  "fractal-explorer-ui/src/core_dom/settings/",
 ]
-reading_sub_paths = ["fractal-explorer-ui/src/worker/"]
+reading_sub_paths = [
+  "fractal-explorer-ui/src/core_worker/",
+  "fractal-explorer-ui/src/server/",
+]
 structural_triggers = [
   "crates/fractal_state/**",
   "project.toml",
@@ -271,12 +301,16 @@ patterns = [
   "docs/style/03_rust.md",
   "fractal-explorer-ui/src/**/*_api.ts",
   "fractal-explorer-ui/src/**/viewport.ts",
-  "fractal-explorer-ui/src/worker/**",
+  "fractal-explorer-ui/src/core_worker/**",
+  "fractal-explorer-ui/src/server/client.ts",
   "tools/launcher/**",
 ]
 
 [[review.specialists]]
-exclude_patterns = ["fractal-explorer-ui/src/worker/**"]
+exclude_patterns = [
+  "fractal-explorer-ui/src/core_worker/**",
+  "fractal-explorer-ui/src/server/client.ts",
+]
 id = "ui-layout-css-a11y"
 patterns = [
   "docs/style/04_typescript_html_css.md",
@@ -293,7 +327,7 @@ constants = [
   "MAX_ITERATIONS",
   "MAX_PALETTE_STOPS",
 ]
-output = "fractal-explorer-ui/src/protocol_api.ts"
+output = "fractal-explorer-ui/src/core_protocol/protocol_api.ts"
 sources = [
   "crates/fractal_engine/src/render/config.rs",
   "crates/fractal_state/src/wire.rs",
@@ -310,6 +344,6 @@ constants = [
   "FRAME_HEADER_WORDS",
   "SPLIT_WORDS",
 ]
-output = "fractal-explorer-ui/src/worker/frame_api.ts"
+output = "fractal-explorer-ui/src/core_worker/frame_api.ts"
 sources = ["crates/fractal_state/src/wire.rs"]
 types = []

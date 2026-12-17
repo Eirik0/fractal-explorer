@@ -169,7 +169,10 @@
       }
     },
     {
-      "files": ["fractal-explorer-ui/src/worker/**/*.ts"],
+      "files": [
+        "fractal-explorer-ui/src/core_worker/**/*.ts",
+        "fractal-explorer-ui/src/server/client.ts"
+      ],
       "rules": {
         "eslint/no-restricted-globals": ["error", "document", "window"]
       }

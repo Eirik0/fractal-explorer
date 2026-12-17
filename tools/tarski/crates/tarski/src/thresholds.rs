@@ -261,28 +261,56 @@ fn compare_baseline_and_suppressions(
   }
 
   if old_cfg_raw.is_some() || old_proj_raw.is_some() {
-    let mut old_suppressions = BTreeSet::new();
-    if let Some(raw) = old_cfg_raw {
-      old_suppressions.extend(extract_allowed_suppression_paths(raw));
+    compare_allowed_suppression_paths(repo_root, base_ref, base_blobs, cfg, diags)?;
+  }
+  Ok(())
+}
+
+fn compare_allowed_suppression_paths(
+  repo_root: &Path,
+  base_ref: &str,
+  base_blobs: &BTreeMap<String, String>,
+  cfg: &TarskiConfig,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let project_rel = normalize_rel_path(&cfg.general.project_manifest_path);
+  let mut old_suppressions = BTreeSet::new();
+  if let Some(raw) = base_blobs.get(DEFAULT_CONFIG_NAME) {
+    old_suppressions.extend(extract_allowed_suppression_paths(raw));
+  }
+  if let Some(raw) = base_blobs.get(&project_rel) {
+    old_suppressions.extend(extract_allowed_suppression_paths(raw));
+  }
+  let added_suppressions: Vec<&String> =
+    cfg.topology.allowed_suppression_paths.difference(&old_suppressions).collect();
+  if added_suppressions.is_empty() {
+    return Ok(());
+  }
+  let renamed_new_to_old = if old_suppressions.is_empty() {
+    BTreeMap::new()
+  } else {
+    collect_renamed_paths(repo_root, base_ref)?
+  };
+  let cur_proj_suppressions = read_utf8(&repo_root.join(&project_rel))
+    .map_or_default(|raw| extract_allowed_suppression_paths(&raw));
+  for added in added_suppressions {
+    if let Some(old_file) = renamed_new_to_old.get(added)
+      && old_suppressions.contains(old_file)
+      && !cfg.topology.allowed_suppression_paths.contains(old_file)
+    {
+      continue;
     }
-    if let Some(raw) = old_proj_raw {
-      old_suppressions.extend(extract_allowed_suppression_paths(raw));
-    }
-    let cur_proj_suppressions = read_utf8(&repo_root.join(&project_rel))
-      .map_or_default(|raw| extract_allowed_suppression_paths(&raw));
-    for added in cfg.topology.allowed_suppression_paths.difference(&old_suppressions) {
-      let attr_file = if cur_proj_suppressions.contains(added) {
-        project_rel.as_str()
-      } else {
-        DEFAULT_CONFIG_NAME
-      };
-      diags.push(Diagnostic::error(
-        attr_file,
-        1,
-        "threshold-relaxation",
-        format!("PR touches Stratum S1 and adds allowed_suppression_paths entry '{added}'."),
-      ));
-    }
+    let attr_file = if cur_proj_suppressions.contains(added) {
+      project_rel.as_str()
+    } else {
+      DEFAULT_CONFIG_NAME
+    };
+    diags.push(Diagnostic::error(
+      attr_file,
+      1,
+      "threshold-relaxation",
+      format!("PR touches Stratum S1 and adds allowed_suppression_paths entry '{added}'."),
+    ));
   }
   Ok(())
 }

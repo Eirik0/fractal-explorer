@@ -3,7 +3,7 @@ name: wire-protocol-and-fractals
 description: >-
   Use when adding or modifying a fractal type, render/color/thread/indicator setting,
   ClientMessage, WorkerMessage, ServerMessage/ServerInit payload, or binary frame stream
-  (server/frame_encoder.rs <-> worker/frame_decoder.ts) across the Rust backend and TypeScript
+  (server/frame_encoder.rs <-> core_worker/frame_decoder.ts) across the Rust backend and TypeScript
   frontend.
 ---
 
@@ -11,39 +11,53 @@ description: >-
 
 Follow these lockstep checklists whenever modifying Worker/WebSocket contracts, binary frame
 streaming, or fractal types so Rust `serde` DTOs, `tarski emit-contracts` `*_api.ts` contracts,
-integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay aligned.
+integer-tagged (`0..3`) `WorkerMessage` envelopes, `AppStateSnapshot` reconciliation, and `u32`
+frame words stay aligned.
 
 ## Adding or Modifying a JSON Wire or Worker Message
 
-1. **Pure `*_api.ts` contracts (`protocol_api.ts`, `worker/frame_api.ts`, `worker/worker_api.ts`):**
-   - **Generated Rust <-> TS contracts (`src/protocol_api.ts`, `src/worker/frame_api.ts`):** Never
-     hand-edit generated `*_api.ts` files (`linguist-generated=true`). Define `#[serde]` DTOs and
-     `pub const` bounds in `crates/fractal_state/src/wire.rs` (listed in `project.toml`
-     `[[contracts]]`) and run `just fix-contracts` (or `just fix`); `tarski check` enforces
-     zero-drift parity, and `ts-pure-api-contract` (`"contract"` mode) enforces `100%` runtime-free
-     deep-`readonly` types and primitive-literal `UPPER_CASE` constants.
-   - **Worker-only messages (`src/worker/worker_api.ts`):** Tag main-to-worker envelopes with
+1. **Pure `*_api.ts` contracts (`core_protocol/protocol_api.ts`, `core_protocol/transport_api.ts`,
+   `core_worker/frame_api.ts`, `core_worker/worker_api.ts`):**
+   - **Generated Rust <-> TS contracts (`src/core_protocol/protocol_api.ts`,
+     `src/core_worker/frame_api.ts`):** Never hand-edit generated `*_api.ts` files
+     (`linguist-generated=true`). Define `#[serde]` DTOs and `pub const` bounds in
+     `crates/fractal_state/src/wire.rs` (listed in `project.toml` `[[contracts]]`) and run
+     `just fix-contracts` (or `just fix`); `tarski check` enforces zero-drift parity, and
+     `ts-pure-api-contract` (`"contract"` mode) enforces `100%` runtime-free deep-`readonly` types
+     and primitive-literal `UPPER_CASE` constants.
+   - **Wasm FFI entrypoint alignment:** Export Rust Wasm FFI entrypoints with
+     `#[unsafe(export_name = "strictCamelCase")]` and type callable `WebAssembly.Instance.exports`
+     or transport interfaces (`RenderTransport`, Wasm bridges) in non-`*_api.ts` transport modules
+     while keeping pure data/constant definitions in `*_api.ts`.
+   - **Worker-only messages (`src/core_worker/worker_api.ts`):** Tag main-to-worker envelopes with
      compact integer discriminants (`0..3`: `WORKER_INIT = 0`, `WORKER_OVERLAY_RESIZE = 1`,
      `WORKER_INDICATOR_SETTINGS = 2`, `WORKER_CLIENT_MESSAGE = 3` wrapping
-     `{ readonly payload: ClientMessage }`; never use a TypeScript `enum`). For worker-only
-     messages, add to `WorkerMessage` in `src/worker/worker_api.ts` **only** (omit Steps 3–4).
+     `{ readonly payload: ClientMessage }`; never use a TypeScript `enum`), keeping
+     `OffscreenCanvas` transfer types strictly out of pure `ESNext` `core_protocol/`. For
+     worker-only messages, add to `WorkerMessage` in `src/core_worker/worker_api.ts` (and
+     `core_protocol/transport_api.ts` + `render_transport.ts` if dispatched by `core_dom/`) **only**
+     (omit Steps 3–4).
    - **Client-to-server & server-to-client messages (`ClientMessage` / `ServerMessage`):** Add the
      struct variant (`#[serde(rename = "...")]`, plus `rename_all = "camelCase"` for multi-word
      fields) in `crates/fractal_state/src/wire.rs` (`SERVER_INIT = "0"` is reserved for
-     `ServerInit`), regenerate `src/protocol_api.ts`, and route server settings through
-     `RenderConfig` (`crates/fractal_engine/src/render/config.rs`),
-     `impl From<RenderConfig> for ServerMessage`, `ServerInit`, `settings/controller.ts`, and
-     `settings/*.ts`.
+     `ServerInit`), regenerate `src/core_protocol/protocol_api.ts`, and route server settings
+     through `RenderConfig` (`crates/fractal_engine/src/render/config.rs`),
+     `impl From<RenderConfig> for ServerMessage`, `ServerInit`, `core_protocol/app_state*.ts`, and
+     `core_dom/settings/*.ts`.
 2. **Worker & UI dispatch (`fractal-explorer-ui/src/`):**
    - Normalize, clamp, and deduplicate user inputs **once** at the UI source (`Viewport`,
-     `mouse_controller.ts`, `settings/control_math.ts`, `settings/controls_dom.ts`).
-   - Send `ClientMessage` payloads via `postClientMessage(worker, payload)` from
-     `src/worker/worker_transport.ts` (or bind `const message: WorkerMessage = { ... };` before
-     `postMessage`, enforced by `ts-pure-api-contract` `"consumer"` mode). Keep zero-cost
+     `core_dom/mouse_controller.ts`, `core_dom/settings/control_math.ts`,
+     `core_dom/settings/controls_dom.ts`); settings views mutate `AppStateStore` (`"local"`
+     commits), while `bindTransportSync(store, transport)` in `core_protocol/app_state.ts`
+     dispatches changed wire/indicator payloads and suppresses echoes on `"server"`
+     (`applyServerInit`) commits.
+   - In `src/server/main.ts`, wrap `Worker` via `createWorkerRenderTransport(worker)` from
+     `src/core_worker/worker_render_transport.ts` (or bind `const message: WorkerMessage = { ... };`
+     before `postMessage`, enforced by `ts-pure-api-contract` `"consumer"` mode). Keep zero-cost
      `MessageEvent<unknown>` and `JSON.parse` boundary narrowing isolated strictly inside
-     `src/worker/worker_transport.ts`.
+     `src/core_worker/worker_transport.ts`.
    - Handle `WorkerMessage` variants exhaustively in `FractalClient.#handleWorkerMessage`
-     (`src/worker/client.ts`).
+     (`src/server/client.ts`).
 3. **Rust DTO, fallible validation, & golden parity (`crates/fractal_state/src/wire.rs`):**
    - Map private `ClientMessage` into validated `ClientCommand` via `TryFrom<ClientMessage>` /
      `parse_client_command` (enforcing untrusted WebSocket input bounds once at the `wire.rs`
@@ -52,8 +66,9 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
      `palette.len() <= MAX_PALETTE_STOPS` with `1 <= steps <= MAX_COLOR_STEPS`,
      `NonZeroU32::new(thread_count)`), and **update
      `crates/fractal_state/src/client-messages.golden.json`,
-     `crates/fractal_state/src/server-messages.golden.json`, `src/protocol_api_test.ts`, and
-     `crates/fractal_state/src/wire_test.rs` unit tests** in lockstep.
+     `crates/fractal_state/src/server-messages.golden.json`,
+     `src/core_protocol/protocol_api_test.ts`, and `crates/fractal_state/src/wire_test.rs` unit
+     tests** in lockstep.
 4. **Backend routing & transport bounds
    (`crates/fractal_server/src/{main.rs,server/auth.rs,render/}` &
    `crates/fractal_engine/src/render/coordinator.rs`):**
@@ -70,28 +85,28 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
      `#[cfg(debug_assertions)]`-only Vite dev-proxy `Origin == http://127.0.0.1:5173` +
      `x-fractal-dev-token`), and strict HTTP security headers via `apply_security_headers`.
 
-## Modifying the Binary Frame Stream (`server/frame_encoder.rs` <-> `worker/frame_decoder.ts`)
+## Modifying the Binary Frame Stream (`server/frame_encoder.rs` <-> `core_worker/frame_decoder.ts`)
 
 1. **Server packing & word-stride constants (`crates/fractal_state/src/wire.rs`,
    `crates/fractal_server/src/server/frame_encoder.rs`, &
    `crates/fractal_engine/src/render/frame.rs`):**
    - Keep `FRAME_HEADER_WORDS`, `CURSOR_WORDS`, `SPLIT_WORDS`, and `COMPLETED_WORDS` as `pub const`
-     in `fractal_state::wire` (emitted to `src/worker/frame_api.ts`).
+     in `fractal_state::wire` (emitted to `src/core_worker/frame_api.ts`).
    - Pack little-endian `u32` words in order (`render_id`, `width`, `height`, `cursor_count`,
      `split_count`, `completed_count`, `...cursors`, `...splits`, `...completed`, `...pixels`),
      converting lengths via `u32::try_from(...).expect(...)` and reading pixels via
      `SafeImage::pixels()`.
    - Update unit tests in `crates/fractal_server/src/server/frame_encoder_test.rs`.
-2. **Client unpacking (`fractal-explorer-ui/src/worker/frame_decoder.ts` &
+2. **Client unpacking (`fractal-explorer-ui/src/core_worker/frame_decoder.ts` &
    `frame_decoder_test.ts`):**
    - Import word-stride constants from `./frame_api.ts` and preserve fail-fast `assert(...)` layout
      invariants in `decodeFrame` (`cursors`, `splits`, and `completed` reuse `EMPTY_WORDS` when
      count is `0` and copy via `.slice(...)` when non-empty; `pixels` uses zero-copy
      `.subarray(...)`), keeping
      `if (!(event.data instanceof ArrayBuffer)) { throw new TypeError(...); }` in
-     `worker/client.ts`.
-   - Update `node:test` unit tests in `src/worker/frame_decoder_test.ts` (and
-     `src/worker/overlay_renderer_test.ts` if telemetry consumers change).
+     `server/client.ts`.
+   - Update `node:test` unit tests in `src/core_worker/frame_decoder_test.ts` (and
+     `src/core_worker/overlay_renderer_test.ts` if telemetry consumers change).
 
 ## Adding a New Fractal Type
 
@@ -113,16 +128,19 @@ integer-tagged (`0..3`) `WorkerMessage` envelopes, and `u32` frame words stay al
    - Add the `#[serde(rename = "...")]` variant to `FractalDescriptor`, map **both**
      `impl From<FractalDescriptor> for Fractal` and `impl From<Fractal> for FractalDescriptor`, run
      `just fix-contracts` to regenerate `FRACTAL_*` constants and `FractalDescriptor` in
-     `src/protocol_api.ts`, and update `crates/fractal_state/src/client-messages.golden.json`,
-     `crates/fractal_state/src/server-messages.golden.json`, `src/protocol_api_test.ts`, and
-     `crates/fractal_state/src/wire_test.rs` round-trip unit tests.
-3. **Frontend controls (`fractal-explorer-ui/src/settings/fractal.ts`):**
-   - Import the generated `FRACTAL_*` discriminant from `../protocol_api.ts` and update
-     `mountFractalSettings` and `buildFractalDescriptor` in `settings/fractal.ts`.
+     `src/core_protocol/protocol_api.ts`, and update
+     `crates/fractal_state/src/client-messages.golden.json`,
+     `crates/fractal_state/src/server-messages.golden.json`,
+     `src/core_protocol/protocol_api_test.ts`, and `crates/fractal_state/src/wire_test.rs`
+     round-trip unit tests.
+3. **Frontend state & controls (`src/core_protocol/app_state.ts` &
+   `src/core_dom/settings/fractal.ts`):**
+   - Import the generated `FRACTAL_*` discriminant from `core_protocol/protocol_api.ts` and update
+     `AppStateStore` (`app_state.ts`) and `mountFractalSettings` (`core_dom/settings/fractal.ts`).
 
 ## Verification
 
 1. Run `just fix` then `just check` (verifies `tarski emit-contracts` parity, Rust workspace,
-   `tarski`, UI, and Python unit tests, `wasm32` Clippy, `cargo doc --no-deps`, Vite `ecma: 2022`
-   `#private` minification, and `-p fractal_server` `embed-assets`), plus `just check-deep` when
-   modifying fractal kernels, SIMD dispatch, or atomic/memory primitives.
+   `tarski`, UI, and Python unit tests, `wasm32` Clippy, `cargo doc --no-deps`, Vite 8 Oxc
+   `#private` minification and `assert` stripping, and `-p fractal_server` `embed-assets`), plus
+   `just check-deep` when modifying fractal kernels, SIMD dispatch, or atomic/memory primitives.
