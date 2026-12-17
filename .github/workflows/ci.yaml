@@ -839,7 +839,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: 🗿 Check types (tsc)
         run: |
-          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json tools/vscode-tarski/tsconfig.test.json
+          npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json
 
   check-tests-python:
     name: 🐍 check-tests-python / 🐧 ubuntu

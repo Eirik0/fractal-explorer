@@ -22,7 +22,7 @@ peer_family_dirs = ["crates/fractal_engine/src/fractals"]
 production_tsconfigs = [
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.worker.json",
-  "tools/vscode-tarski/tsconfig.json",
+  "tools/vscode-tarski/tsconfig.build.json",
 ]
 shell_entrypoints = [
   "fractal-explorer-ui/src/main.ts",

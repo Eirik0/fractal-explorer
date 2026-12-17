@@ -114,6 +114,7 @@ ts-configs = [
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
   "fractal-explorer-ui/tsconfig.worker.json",
+  "tools/vscode-tarski/tsconfig.build.json",
   "tools/vscode-tarski/tsconfig.json",
   "tools/vscode-tarski/tsconfig.test.json",
   "tsconfig.base.json",
@@ -474,7 +475,7 @@ paths = [
 ]
 step_name = "🗿 Check types (tsc)"
 run = [
-  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json tools/vscode-tarski/tsconfig.test.json",
+  "npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json",
 ]
 
 # --- Cross-OS Unit Tests & Embedded Release Build ---

@@ -197,7 +197,7 @@ check-types-python:
 
 # Typecheck TypeScript composite projects
 check-types-ts:
-  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json tools/vscode-tarski/tsconfig.test.json
+  npx tsc -b fractal-explorer-ui/tsconfig.json fractal-explorer-ui/tsconfig.worker.json fractal-explorer-ui/tsconfig.node.json tools/vscode-tarski/tsconfig.json
 
 # Lint CSS stylesheets with S0 native CSS analyzer
 check-lint-css:

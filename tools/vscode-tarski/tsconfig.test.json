@@ -11,6 +11,7 @@
     },
     "rootDir": "src",
     "target": "ES2022",
+    "tsBuildInfoFile": "../../target/vscode-tarski/tsconfig.test.tsbuildinfo",
     "types": ["node"],
     "verbatimModuleSyntax": false
   }
