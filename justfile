@@ -59,22 +59,22 @@ install-vsix *args:
   uv run --locked python -m tools.tasks.package_vsix --install {{args}}
 
 # Run fast inner-loop S0, format, lint (oxlint, Python, workspace Clippy), type, and unit-test checks
-check-fast: check-ci check-s0-fast check-format check-lint-ts-fast check-lint-python check-lint-rust-fast check-types check-tests-python check-tests-rust-unit check-tests-ui check-tests-vsix
+check-fast: check-ci check-tarski-fast check-format check-lint-ts-fast check-lint-python check-lint-rust-fast check-types check-tests-python check-tests-rust-unit check-tests-ui check-tests-vsix
 
 # Run full Tier-1 static verification, unit + doc tests, embedded UI check, and dependency audit
-check: check-ci check-spelling check-format check-s0 check-architecture check-types check-lint check-tests check-embed check-deny
+check: check-ci check-spelling check-format check-tarski check-architecture check-types check-lint check-tests check-embed check-deny
 
 # Compile, lint, self-test, and execute Stratum S0 repository verifier (skipping S0 rustdoc)
 [env("CLIPPY_CONF_DIR", ".")]
 [private]
-check-s0-fast:
+check-tarski-fast:
   cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
   cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check
 
 # Compile, lint, doc-check, and self-test the Stratum S0 verifier workspace
 [env("CLIPPY_CONF_DIR", ".")]
-check-s0:
+check-tarski:
   cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
   cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
   cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
@@ -147,10 +147,10 @@ fix-ci:
 fix-format: fix-format-oxfmt fix-format-python fix-format-rust fix-format-toml
 
 # Apply automatic lint fixes across Stratum S0 rules, TypeScript, Markdown, Python, and Rust
-fix-lint: fix-lint-s0 fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-rust
+fix-lint: fix-lint-tarski fix-lint-ts fix-lint-markdown fix-lint-python fix-lint-rust
 
 # Auto-fix mechanical Stratum S0 ordering and spacing rules
-fix-lint-s0:
+fix-lint-tarski:
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- fix
 
 # Check repository spelling

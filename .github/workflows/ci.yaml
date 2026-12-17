@@ -53,7 +53,9 @@ jobs:
       check-format-python: ${{ steps.detect.outputs.check-format-python }}
       check-format-rust: ${{ steps.detect.outputs.check-format-rust }}
       check-format-toml: ${{ steps.detect.outputs.check-format-toml }}
-      check-s0: ${{ steps.detect.outputs.check-s0 }}
+      check-tarski: ${{ steps.detect.outputs.check-tarski }}
+      check-tarski-windows: ${{ steps.detect.outputs.check-tarski-windows }}
+      check-tarski-macos: ${{ steps.detect.outputs.check-tarski-macos }}
       check-architecture: ${{ steps.detect.outputs.check-architecture }}
       check-thresholds: ${{ steps.detect.outputs.check-thresholds }}
       check-lint-css: ${{ steps.detect.outputs.check-lint-css }}
@@ -62,6 +64,8 @@ jobs:
       check-lint-markdown: ${{ steps.detect.outputs.check-lint-markdown }}
       check-lint-python: ${{ steps.detect.outputs.check-lint-python }}
       check-lint-rust: ${{ steps.detect.outputs.check-lint-rust }}
+      check-lint-rust-windows: ${{ steps.detect.outputs.check-lint-rust-windows }}
+      check-lint-rust-macos: ${{ steps.detect.outputs.check-lint-rust-macos }}
       check-lint-rust-ast: ${{ steps.detect.outputs.check-lint-rust-ast }}
       check-lint-toml: ${{ steps.detect.outputs.check-lint-toml }}
       check-lint-workflows: ${{ steps.detect.outputs.check-lint-workflows }}
@@ -69,12 +73,24 @@ jobs:
       check-types-python: ${{ steps.detect.outputs.check-types-python }}
       check-types-ts: ${{ steps.detect.outputs.check-types-ts }}
       check-tests-python: ${{ steps.detect.outputs.check-tests-python }}
+      check-tests-python-windows: ${{ steps.detect.outputs.check-tests-python-windows }}
+      check-tests-python-macos: ${{ steps.detect.outputs.check-tests-python-macos }}
       check-tests-rust: ${{ steps.detect.outputs.check-tests-rust }}
+      check-tests-rust-windows: ${{ steps.detect.outputs.check-tests-rust-windows }}
+      check-tests-rust-macos: ${{ steps.detect.outputs.check-tests-rust-macos }}
       check-deep: ${{ steps.detect.outputs.check-deep }}
+      check-deep-windows: ${{ steps.detect.outputs.check-deep-windows }}
+      check-deep-macos: ${{ steps.detect.outputs.check-deep-macos }}
       check-mutants: ${{ steps.detect.outputs.check-mutants }}
       check-tests-ui: ${{ steps.detect.outputs.check-tests-ui }}
+      check-tests-ui-windows: ${{ steps.detect.outputs.check-tests-ui-windows }}
+      check-tests-ui-macos: ${{ steps.detect.outputs.check-tests-ui-macos }}
       check-tests-vsix: ${{ steps.detect.outputs.check-tests-vsix }}
+      check-tests-vsix-windows: ${{ steps.detect.outputs.check-tests-vsix-windows }}
+      check-tests-vsix-macos: ${{ steps.detect.outputs.check-tests-vsix-macos }}
       build-release: ${{ steps.detect.outputs.build-release }}
+      build-release-windows: ${{ steps.detect.outputs.build-release-windows }}
+      build-release-macos: ${{ steps.detect.outputs.build-release-macos }}
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -196,8 +212,8 @@ jobs:
         run: |
           uv run --locked tombi format --check
 
-  check-s0:
-    name: 🏛️ check-s0 / 🐧 ubuntu
+  check-tarski:
+    name: 🏛️ check-tarski / 🐧 ubuntu
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs:
@@ -207,7 +223,7 @@ jobs:
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-s0 == 'true' &&
+      needs.determine-which-jobs.outputs.check-tarski == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
     env:
@@ -239,8 +255,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  check-s0-windows:
-    name: 🏛️ check-s0 / 🖼️ windows
+  check-tarski-windows:
+    name: 🏛️ check-tarski / 🖼️ windows
     runs-on: windows-latest
     timeout-minutes: 15
     needs:
@@ -250,7 +266,7 @@ jobs:
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-s0 == 'true' &&
+      needs.determine-which-jobs.outputs.check-tarski-windows == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
     env:
@@ -282,8 +298,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  check-s0-macos:
-    name: 🏛️ check-s0 / 🍏 macos
+  check-tarski-macos:
+    name: 🏛️ check-tarski / 🍏 macos
     runs-on: macos-latest
     timeout-minutes: 15
     needs:
@@ -293,7 +309,7 @@ jobs:
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-s0 == 'true' &&
+      needs.determine-which-jobs.outputs.check-tarski-macos == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
     env:
@@ -333,14 +349,14 @@ jobs:
       - determine-which-jobs
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-architecture == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0.result == 'success'
+      needs.check-tarski.result == 'success'
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -364,14 +380,14 @@ jobs:
       - determine-which-jobs
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-thresholds == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0.result == 'success'
+      needs.check-tarski.result == 'success'
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -397,7 +413,7 @@ jobs:
       - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
     if: |
       always() &&
       !cancelled() &&
@@ -405,7 +421,7 @@ jobs:
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0.result == 'success'
+      needs.check-tarski.result == 'success'
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -430,7 +446,7 @@ jobs:
       - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
     if: |
       always() &&
       !cancelled() &&
@@ -438,7 +454,7 @@ jobs:
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0.result == 'success'
+      needs.check-tarski.result == 'success'
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -463,7 +479,7 @@ jobs:
       - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
     if: |
       always() &&
       !cancelled() &&
@@ -471,7 +487,7 @@ jobs:
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0.result == 'success'
+      needs.check-tarski.result == 'success'
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -528,7 +544,7 @@ jobs:
       - check-format-python
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
     if: |
       always() &&
       !cancelled() &&
@@ -536,7 +552,7 @@ jobs:
       (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0.result == 'success'
+      needs.check-tarski.result == 'success'
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -565,15 +581,11 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-rust
-      - check-format-toml
-      - check-s0
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true')
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
     env:
       CLIPPY_CONF_DIR: .
     steps:
@@ -598,15 +610,11 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-rust
-      - check-format-toml
-      - check-s0-windows
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true')
+      needs.determine-which-jobs.outputs.check-lint-rust-windows == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
     env:
       CLIPPY_CONF_DIR: .
     steps:
@@ -631,15 +639,11 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-rust
-      - check-format-toml
-      - check-s0-macos
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true')
+      needs.determine-which-jobs.outputs.check-lint-rust-macos == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
     env:
       CLIPPY_CONF_DIR: .
     steps:
@@ -665,14 +669,14 @@ jobs:
       - determine-which-jobs
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-lint-rust-ast == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0.result == 'success'
+      needs.check-tarski.result == 'success'
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -779,7 +783,7 @@ jobs:
       - check-format-python
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
       - check-lint-python
     if: |
       always() &&
@@ -788,7 +792,7 @@ jobs:
       (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true')
     steps:
       - name: 🛒 Checkout repo
@@ -813,7 +817,7 @@ jobs:
       - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
       - check-lint-ts
     if: |
       always() &&
@@ -822,7 +826,7 @@ jobs:
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true')
     steps:
       - name: 🛒 Checkout repo
@@ -845,7 +849,7 @@ jobs:
       - determine-which-jobs
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
       - check-format-python
       - check-lint-python
       - check-types-python
@@ -855,7 +859,7 @@ jobs:
       needs.determine-which-jobs.outputs.check-tests-python == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0.result == 'success' &&
+      needs.check-tarski.result == 'success' &&
       (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
       (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
       (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
@@ -891,17 +895,17 @@ jobs:
       - determine-which-jobs
       - check-format-rust
       - check-format-toml
-      - check-s0-windows
+      - check-tarski-windows
       - check-format-python
       - check-lint-python
       - check-types-python
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-python == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-python-windows == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0-windows.result == 'success' &&
+      needs.check-tarski-windows.result == 'success' &&
       (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
       (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
       (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
@@ -937,17 +941,17 @@ jobs:
       - determine-which-jobs
       - check-format-rust
       - check-format-toml
-      - check-s0-macos
+      - check-tarski-macos
       - check-format-python
       - check-lint-python
       - check-types-python
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-python == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-python-macos == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0-macos.result == 'success' &&
+      needs.check-tarski-macos.result == 'success' &&
       (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
       (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
       (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
@@ -982,16 +986,12 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-rust
-      - check-format-toml
-      - check-s0
       - check-lint-rust
     if: |
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     steps:
       - name: 🛒 Checkout repo
@@ -1016,17 +1016,13 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-rust
-      - check-format-toml
-      - check-s0-windows
       - check-lint-rust-windows
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-rust-windows == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
-      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-windows != 'true')
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1050,17 +1046,13 @@ jobs:
     needs:
       - determine-which-jobs
       - check-format-rust
-      - check-format-toml
-      - check-s0-macos
       - check-lint-rust-macos
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-rust-macos == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
-      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-macos != 'true')
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1085,7 +1077,7 @@ jobs:
       - determine-which-jobs
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
       - check-lint-rust
     if: |
       always() &&
@@ -1093,7 +1085,7 @@ jobs:
       needs.determine-which-jobs.outputs.check-deep == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0.result == 'success' &&
+      needs.check-tarski.result == 'success' &&
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
@@ -1131,16 +1123,16 @@ jobs:
       - determine-which-jobs
       - check-format-rust
       - check-format-toml
-      - check-s0-windows
+      - check-tarski-windows
       - check-lint-rust-windows
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-deep == 'true' &&
+      needs.determine-which-jobs.outputs.check-deep-windows == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0-windows.result == 'success' &&
-      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+      needs.check-tarski-windows.result == 'success' &&
+      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-windows != 'true')
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski.exe
     steps:
@@ -1177,16 +1169,16 @@ jobs:
       - determine-which-jobs
       - check-format-rust
       - check-format-toml
-      - check-s0-macos
+      - check-tarski-macos
       - check-lint-rust-macos
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-deep == 'true' &&
+      needs.determine-which-jobs.outputs.check-deep-macos == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-s0-macos.result == 'success' &&
-      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+      needs.check-tarski-macos.result == 'success' &&
+      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-macos != 'true')
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -1257,7 +1249,7 @@ jobs:
       - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
       - check-lint-ts
       - check-types-ts
     if: |
@@ -1267,7 +1259,7 @@ jobs:
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
     steps:
@@ -1292,17 +1284,17 @@ jobs:
       - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0-windows
+      - check-tarski
       - check-lint-ts
       - check-types-ts
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-ui-windows == 'true' &&
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
     steps:
@@ -1327,17 +1319,17 @@ jobs:
       - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0-macos
+      - check-tarski
       - check-lint-ts
       - check-types-ts
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-ui-macos == 'true' &&
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
     steps:
@@ -1362,7 +1354,7 @@ jobs:
       - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0
+      - check-tarski
       - check-lint-ts
       - check-types-ts
       - check-format-python
@@ -1375,7 +1367,7 @@ jobs:
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
@@ -1410,7 +1402,7 @@ jobs:
       - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0-windows
+      - check-tarski
       - check-lint-ts
       - check-types-ts
       - check-format-python
@@ -1419,11 +1411,11 @@ jobs:
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-vsix == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-vsix-windows == 'true' &&
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
@@ -1458,7 +1450,7 @@ jobs:
       - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0-macos
+      - check-tarski
       - check-lint-ts
       - check-types-ts
       - check-format-python
@@ -1467,11 +1459,11 @@ jobs:
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-vsix == 'true' &&
+      needs.determine-which-jobs.outputs.check-tests-vsix-macos == 'true' &&
       (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
@@ -1503,10 +1495,10 @@ jobs:
     timeout-minutes: 30
     needs:
       - determine-which-jobs
+      - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0
-      - check-format-oxfmt
+      - check-tarski
       - check-lint-ts
       - check-types-ts
       - check-lint-rust
@@ -1514,10 +1506,10 @@ jobs:
       always() &&
       !cancelled() &&
       needs.determine-which-jobs.outputs.build-release == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
       (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
@@ -1548,24 +1540,24 @@ jobs:
     timeout-minutes: 30
     needs:
       - determine-which-jobs
+      - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0-windows
-      - check-format-oxfmt
+      - check-tarski
       - check-lint-ts
       - check-types-ts
       - check-lint-rust-windows
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.build-release == 'true' &&
+      needs.determine-which-jobs.outputs.build-release-windows == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0-windows.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
-      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-windows != 'true')
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1593,24 +1585,24 @@ jobs:
     timeout-minutes: 30
     needs:
       - determine-which-jobs
+      - check-format-oxfmt
       - check-format-rust
       - check-format-toml
-      - check-s0-macos
-      - check-format-oxfmt
+      - check-tarski
       - check-lint-ts
       - check-types-ts
       - check-lint-rust-macos
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.build-release == 'true' &&
+      needs.determine-which-jobs.outputs.build-release-macos == 'true' &&
+      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-s0-macos.result == 'success' || needs.determine-which-jobs.outputs.check-s0 != 'true') &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
       (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
       (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
-      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-macos != 'true')
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1644,9 +1636,9 @@ jobs:
       - check-format-python
       - check-format-rust
       - check-format-toml
-      - check-s0
-      - check-s0-windows
-      - check-s0-macos
+      - check-tarski
+      - check-tarski-windows
+      - check-tarski-macos
       - check-architecture
       - check-thresholds
       - check-lint-css

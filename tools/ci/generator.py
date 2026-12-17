@@ -124,7 +124,7 @@ def render_workflow(
   env_block = "\n".join(dump_yaml({"env": dict[str, YamlValue](config.env)}, indent=0))
   dispatch_block = _build_workflow_dispatch_block(config)
   outputs_map: dict[str, YamlValue] = {
-    job.id: f"${{{{ steps.detect.outputs.{job.id} }}}}" for job in config.jobs
+    leg.yaml_id: f"${{{{ steps.detect.outputs.{leg.yaml_id} }}}}" for leg in legs
   }
   outputs_block = "\n".join(dump_yaml({"outputs": outputs_map}, indent=4))
   jobs_block = "\n\n".join(
@@ -223,60 +223,80 @@ def _build_needs_and_if(
 ) -> tuple[YamlValue, YamlValue]:
   job = leg.job
   if not job.needs:
-    return "determine-which-jobs", f"needs.determine-which-jobs.outputs.{job.id} == 'true'"
+    return "determine-which-jobs", f"needs.determine-which-jobs.outputs.{leg.yaml_id} == 'true'"
 
-  ancestors = _ordered_transitive_ancestors(job, jobs_by_id)
   required_tools = set(job.tool_deps)
+  ancestors = _ordered_transitive_ancestors(
+    job, jobs_by_id, is_primary=leg.is_primary, required_tools=required_tools
+  )
   needs_yaml: list[YamlItem] = ["determine-which-jobs"]
   conditions = [
     "always()",
     "!cancelled()",
-    f"needs.determine-which-jobs.outputs.{job.id} == 'true'",
+    f"needs.determine-which-jobs.outputs.{leg.yaml_id} == 'true'",
   ]
 
-  for anc in ancestors:
-    anc_yaml_id = _resolve_leg_dep_yaml_id(anc, leg)
+  for anc, use_leg_swimlane in ancestors:
+    anc_yaml_id = f"{anc.id}-{leg.runner.id}" if use_leg_swimlane else anc.id
     needs_yaml.append(anc_yaml_id)
     if anc.produces_tool is not None and anc.produces_tool in required_tools:
       conditions.append(f"needs.{anc_yaml_id}.result == 'success'")
     else:
       conditions.append(
         f"(needs.{anc_yaml_id}.result == 'success' || "
-        f"needs.determine-which-jobs.outputs.{anc.id} != 'true')"
+        f"needs.determine-which-jobs.outputs.{anc_yaml_id} != 'true')"
       )
   return needs_yaml, BlockScalar(" &&\n".join(conditions))
+
+
+@dataclasses.dataclass(frozen=True)
+class _AncestorTraversal:
+  jobs_by_id: dict[str, JobSpec]
+  swimlane_tools: set[str]
+  order: list[str]
+  swimlane_by_id: dict[str, bool]
 
 
 def _ordered_transitive_ancestors(
   job: JobSpec,
   jobs_by_id: dict[str, JobSpec],
-) -> list[JobSpec]:
-  ordered: list[JobSpec] = []
-  seen: set[str] = set()
+  *,
+  is_primary: bool,
+  required_tools: set[str],
+) -> list[tuple[JobSpec, bool]]:
+  state = _AncestorTraversal(
+    jobs_by_id=jobs_by_id,
+    swimlane_tools=set[str]() if is_primary else required_tools,
+    order=[],
+    swimlane_by_id={},
+  )
   for direct_id in job.needs:
-    _visit_transitive_ancestor(direct_id, jobs_by_id, seen, ordered)
-  return ordered
+    _visit_transitive_ancestor(direct_id, state, use_leg_swimlane=not is_primary)
+  return [(jobs_by_id[anc_id], state.swimlane_by_id[anc_id]) for anc_id in state.order]
 
 
 def _visit_transitive_ancestor(
   dep_id: str,
-  jobs_by_id: dict[str, JobSpec],
-  seen: set[str],
-  ordered: list[JobSpec],
+  state: _AncestorTraversal,
+  *,
+  use_leg_swimlane: bool,
 ) -> None:
-  if dep_id in seen:
-    return
-  dep_job = jobs_by_id[dep_id]
+  dep_job = state.jobs_by_id[dep_id]
+  produces_required = (
+    dep_job.produces_tool is not None and dep_job.produces_tool in state.swimlane_tools
+  )
+  dep_uses_swimlane = dep_job.os_matrix and (use_leg_swimlane or produces_required)
+  prev = state.swimlane_by_id.get(dep_id)
+  if prev is not None:
+    if prev or not dep_uses_swimlane:
+      return
+    state.swimlane_by_id[dep_id] = True
+  else:
+    state.swimlane_by_id[dep_id] = dep_uses_swimlane
   for parent_id in dep_job.needs:
-    _visit_transitive_ancestor(parent_id, jobs_by_id, seen, ordered)
-  seen.add(dep_id)
-  ordered.append(dep_job)
-
-
-def _resolve_leg_dep_yaml_id(dep_job: JobSpec, consumer_leg: ExpandedJobLeg) -> str:
-  if dep_job.os_matrix and not consumer_leg.is_primary:
-    return f"{dep_job.id}-{consumer_leg.runner.id}"
-  return dep_job.id
+    _visit_transitive_ancestor(parent_id, state, use_leg_swimlane=dep_uses_swimlane)
+  if prev is None:
+    state.order.append(dep_id)
 
 
 def _build_leg_env(leg: ExpandedJobLeg) -> dict[str, YamlValue]:

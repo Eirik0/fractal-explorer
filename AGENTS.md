@@ -29,12 +29,12 @@ engine and self-verifying polyglot monorepo.
 See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 
 - **Stratum `S0` (`tools/tarski/`, `tools/vscode-tarski/`, `tools/ci/`, `tools/tasks/`):** Drop-in
-  portable static verifiers (`just check-s0`, `just check-thresholds`, `just metrics`, `tarski fix`
-  / `tarski lsp`, `just package-vsix`, `just check-tests-vsix`, native CSS/strict-HTML/`oxc_ast`
-  TypeScript/`ruff_python_parser` Python rules in `tarski_core`, `tarski.toml`: `<= 800`L /
-  `<= 46,080`B `file-budget`, `config-sorted`, `doc-command-parity`, `proof-symbol-parity`) and
-  Target-DAG CI compiler (`project.toml` + `.github/ci.toml`, static per-OS lanes, `TARSKI_BIN`,
-  `tools/launcher/`).
+  portable static verifiers (`just check-tarski`, `just check-thresholds`, `just metrics`,
+  `tarski fix` / `tarski lsp`, `just package-vsix`, `just check-tests-vsix`, native
+  CSS/strict-HTML/`oxc_ast` TypeScript/`ruff_python_parser` Python rules in `tarski_core`,
+  `tarski.toml`: `<= 800`L / `<= 46,080`B `file-budget`, `config-sorted`, `doc-command-parity`,
+  `proof-symbol-parity`) and Target-DAG CI compiler (`project.toml` + `.github/ci.toml`, static
+  per-OS lanes, `TARSKI_BIN`, `tools/launcher/`).
 - **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core`
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.

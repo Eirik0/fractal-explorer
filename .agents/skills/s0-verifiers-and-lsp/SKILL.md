@@ -88,9 +88,13 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`):
    file `<= 800` lines / `<= 46,080` bytes, and mount co-located `<stem>_test.rs` siblings testing
    both positive and negative cases (negative specimens strictly inside inline string literals or
    `.txtar` fixtures).
+5. **Upfront legacy-scanner deletion on parser upgrades:** Whenever adopting a new AST parser or
+   unifying a language analyzer into `tarski_core::lang`, grep the repository upfront for all
+   replaced byte/line scanners, subprocess bridges, and dead helper modules and delete them in the
+   first commit rather than leaving dormant fallback paths behind.
 
 ## Verification
 
-1. Fast iteration: `just check-s0` plus `just check-architecture` / `just check-lint` (or
+1. Fast iteration: `just check-tarski` plus `just check-architecture` / `just check-lint` (or
    `just check-fast`) and `just metrics`.
 2. Final gate: `just fix`, `just check`, and `just check-thresholds`.

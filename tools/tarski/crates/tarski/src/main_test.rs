@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use tarski_core::CheckDomain;
-use tarski_core::diagnostics::Diagnostic;
+use tarski_core::diagnostics::{Diagnostic, TextEdit};
 
 use super::{OutputFormat, Subcommand, emit_diagnostics, parse_cli, run_cli};
 
@@ -110,6 +110,44 @@ fn github_format_emits_escaped_workflow_command_annotations() {
     )
   );
   assert!(String::from_utf8_lossy(&err).contains("2 violation(s) found."));
+}
+
+#[test]
+fn agent_jsonl_and_human_outputs_surface_fixable_hints() {
+  let fixable = Diagnostic::error("ui/a.css", 2, "css-property-order", "unsorted")
+    .with_edit(TextEdit::new("ui/a.css", 0, 4, "top: 0;"));
+  let non_fixable = Diagnostic::error("ui/a.css", 5, "css-no-important", "forbidden");
+  let mixed = vec![fixable, non_fixable.clone()];
+
+  let mut jsonl_out = Vec::new();
+  let mut jsonl_err = Vec::new();
+  emit_diagnostics(&mixed, OutputFormat::AgentJsonl, false, &mut jsonl_out, &mut jsonl_err);
+  let lines: Vec<serde_json::Value> = String::from_utf8(jsonl_out)
+    .expect("utf8 jsonl")
+    .lines()
+    .map(|line| serde_json::from_str(line).expect("valid json line"))
+    .collect();
+  assert_eq!(lines.len(), 2);
+  assert_eq!(lines[0]["rule"], "css-property-order");
+  assert_eq!(lines[0]["fixable"], true);
+  assert_eq!(lines[1]["rule"], "css-no-important");
+  assert_eq!(lines[1]["fixable"], false);
+
+  let mut human_out = Vec::new();
+  let mut human_err = Vec::new();
+  emit_diagnostics(&mixed, OutputFormat::Human, false, &mut human_out, &mut human_err);
+  let mixed_summary = String::from_utf8(human_err).expect("utf8 human err");
+  assert!(
+    mixed_summary.contains("2 violation(s) found (1 auto-fixable with `tarski fix` / `just fix`)."),
+    "{mixed_summary}"
+  );
+
+  let mut non_fix_out = Vec::new();
+  let mut non_fix_err = Vec::new();
+  emit_diagnostics(&[non_fixable], OutputFormat::Human, false, &mut non_fix_out, &mut non_fix_err);
+  let plain_summary = String::from_utf8(non_fix_err).expect("utf8 plain err");
+  assert!(plain_summary.contains("tarski: 1 violation(s) found.\n"), "{plain_summary}");
+  assert!(!plain_summary.contains("auto-fixable"), "{plain_summary}");
 }
 
 #[test]

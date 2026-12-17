@@ -37,11 +37,14 @@ cross-OS CI stay strictly synchronized and drop-in portable.
     and backward `produces_tool` closure).
   - `tools/ci/generator.py` unrolls `os_matrix = true` jobs into independent static per-OS YAML legs
     (`<id>`, `<id>-windows`, `<id>-macos`—zero `strategy.matrix` blocks) so every OS leg has a
-    static GitHub check name and per-OS `needs` swimlane (`check-s0` gating `check-architecture`,
-    `check-thresholds`, `check-lint-css`, `check-lint-html`, `check-lint-ts`, `check-lint-python`,
-    `check-lint-rust`, `check-lint-rust-ast`, `check-tests-python`, `check-deep`, and
-    `build-release`).
-  - `check-s0` (`produces_tool = "tarski"`) uploads the compiled per-OS `tarski` binary, and
+    static GitHub check name and per-OS `needs` swimlane (`check-tarski` directly feeding
+    `tool_deps = ["tarski"]` jobs `check-architecture`, `check-thresholds`, `check-lint-css`,
+    `check-lint-html`, `check-lint-ts`, `check-lint-python`, `check-lint-rust-ast`,
+    `check-tests-python`, and `check-deep`, and transitively gating primary-chained jobs
+    `check-tests-ui`, `check-tests-vsix`, and `build-release` on primary `check-tarski` while
+    skipping Windows/macOS `check-tarski-*` legs via per-leg `determine-which-jobs` outputs
+    (`<yaml_id>`) when only primary-OS consumers run).
+  - `check-tarski` (`produces_tool = "tarski"`) uploads the compiled per-OS `tarski` binary, and
     downstream `tool_deps = ["tarski"]` jobs (`check-architecture`, `check-thresholds`,
     `check-lint-css`, `check-lint-html`, and `check-lint-rust-ast` with `0` toolchains;
     `check-lint-ts` alongside `node`; `check-lint-python` and `check-tests-python` alongside
@@ -67,10 +70,10 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   CLI flags aligned with `.github/ci.toml` (`alias run := run-server-release` and
   `alias run-dev := run-server-dev` forwarding `*args` including `--no-open` in
   `tools/launcher/dev.py` while keeping `check-*`/`fix-*` without aliases, `[private]`
-  `check-s0-fast` / `check-lint-{ts,rust}-fast` helpers wired into `check-fast`, `check-s0` running
-  `tarski` clippy, rustdoc, nextest, and `cargo build --bin tarski` under `CLIPPY_CONF_DIR="."`,
-  `check-architecture` running `tarski check --domain=topology,proofs`, `check-thresholds` with
-  `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
+  `check-tarski-fast` / `check-lint-{ts,rust}-fast` helpers wired into `check-fast`, `check-tarski`
+  running `tarski` clippy, rustdoc, nextest, and `cargo build --bin tarski` under
+  `CLIPPY_CONF_DIR="."`, `check-architecture` running `tarski check --domain=topology,proofs`,
+  `check-thresholds` with `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
   `check-lint-{css,html,ts,python,rust-ast}` running `tarski check --domain=<domain>` and
   `check-lint-rust` scoping Clippy strictly to `--workspace` `S1` crates), `check-types-*`,
   `check-tests-{python,rust,ui,vsix}`, `package-vsix` / `install-vsix` (assembling and locally
@@ -148,7 +151,8 @@ confined to the 4 boundary decoders), `CWD`-excluding `PATH` executable resoluti
 
 ## Verification
 
-1. Fast iteration: `just check-fast` (or `just check-ci`, `just check-s0`, `just check-lint-toml`,
-   `just check-lint-python`, `just check-types-python`, and `just check-tests-python`).
+1. Fast iteration: `just check-fast` (or `just check-ci`, `just check-tarski`,
+   `just check-lint-toml`, `just check-lint-python`, `just check-types-python`, and
+   `just check-tests-python`).
 2. Final gate: `just fix` followed by `just check` (plus `just check-deep` when modifying Miri or
    release-oracle CI commands).

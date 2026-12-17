@@ -91,14 +91,6 @@ roadmap only when ready to schedule implementation.
     offline `just check`) that queries crates.io, npm, and PyPI release timestamps against modified
     `Cargo.lock`, `package-lock.json`, and `uv.lock` entries to verify the `>= 7`-day cooldown
     mechanically.
-- **`S0`/`S2` DX & agent token-efficiency micro-improvements:**
-  - Add `"antigravity-ide"` to `EDITOR_CLI_CANDIDATES` in `tools/tasks/package_vsix.py` so
-    `just install-vsix` auto-detects Windows Antigravity IDE out of the box.
-  - Surface a `fixable: bool` hint in `tarski check --format=agent-jsonl` and an auto-fixable count
-    in human output so coding agents invoke `just fix` immediately instead of hand-editing
-    mechanically fixable violations.
-  - Add an upfront legacy-scanner grep step to `.agents/skills/s0-verifiers-and-lsp/SKILL.md` so
-    replaced byte/line scanners are deleted in the first commit whenever adopting a new AST parser.
 - **Standalone drop-in polyglot monorepo framework extraction (`tarski`):**
   - Once `Phase 2b-4a` (native `lang::python` unification) and `Phase 2b-4b` (`tarski` rename) land
     and battle-test across `fractal-explorer`, package the zero-dependency `S0` static verification,

@@ -93,7 +93,7 @@ isolated, and executed across Rust, TypeScript, and Python.
 ## 4. Four-Command Verification Cadence & Static Isolation
 
 1. **Inner Loop (`just check-fast`):** Runs fast `S0` checks (`tools/tarski` clippy, unit tests, and
-   `tarski check`, deferring `S0` `cargo doc` to `just check-s0` / `just check`), `ruff` +
+   `tarski check`, deferring `S0` `cargo doc` to `just check-tarski` / `just check`), `ruff` +
    `tarski check --domain=python`, format and type checks, `npx oxlint .`, native workspace
    `cargo clippy` (`--all-targets --features fractal_engine/deep-tests`), and unit tests
    (`cargo nextest run`, `node --test`, `pytest`), skipping doc tests, Vite bundling, and

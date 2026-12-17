@@ -160,6 +160,17 @@ def test_install_flag_invokes_resolved_editor_cli_and_fails_cleanly_when_missing
   assert invocations[0][3] == "--force"
   assert "VSIX installed via" in out.getvalue()
 
+  def fake_resolve_antigravity(name: str) -> str:
+    if name == "antigravity-ide":
+      return "/usr/local/bin/antigravity-ide"
+    raise FileNotFoundError(name)
+
+  monkeypatch.setattr("tools.tasks.package_vsix.resolve_executable", fake_resolve_antigravity)
+  out_agy = io.StringIO()
+  rc_agy = package_vsix.run_cli(["--root", str(tmp_path), "--install"], out_stream=out_agy)
+  assert rc_agy == 0
+  assert "VSIX installed via antigravity-ide:" in out_agy.getvalue()
+
   def fake_resolve_missing(name: str) -> str:
     raise FileNotFoundError(name)
 

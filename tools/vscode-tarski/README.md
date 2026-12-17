@@ -20,7 +20,7 @@ Zero-dependency Visual Studio Code client for `tarski lsp`.
 Build the `tarski` binary once in your workspace:
 
 ```sh
-just check-s0
+just check-tarski
 ```
 
 Package and install the `.vsix` archive locally:

@@ -24,7 +24,7 @@ DETERMINISTIC_ZIP_TIMESTAMP = (2026, 1, 1, 0, 0, 0)
 ZIP_REGULAR_FILE_EXTERNAL_ATTR = 0o100644 << 16
 SEMVER_PART_COUNT = 3
 FORBIDDEN_ARCHIVE_SUBSTRINGS = ("_test.", "test_support.", ".tsbuildinfo", "node_modules/")
-EDITOR_CLI_CANDIDATES = ("code", "agy", "code-insiders", "codium")
+EDITOR_CLI_CANDIDATES = ("code", "agy", "antigravity-ide", "code-insiders", "codium")
 INSTALL_TIMEOUT_SECONDS = 120.0
 USAGE = (
   "Usage: python -m tools.tasks.package_vsix [--root <dir>] "

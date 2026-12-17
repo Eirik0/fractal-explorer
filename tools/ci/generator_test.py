@@ -66,8 +66,10 @@ def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path)
   assert "uses: $/.github/actions/setup-tarski\n" in rendered_yaml
   assert "TARSKI_BIN: tools/tarski/target/debug/tarski.exe\n" in rendered_yaml
   assert "name: tarski-windows-latest\n" in rendered_yaml
-  assert "\n  check-s0-windows:\n" in rendered_yaml
-  assert "\n  check-s0-macos:\n" in rendered_yaml
+  assert "\n  check-tarski-windows:\n" in rendered_yaml
+  assert "\n  check-tarski-macos:\n" in rendered_yaml
+  assert "check-tarski-windows: ${{ steps.detect.outputs.check-tarski-windows }}\n" in rendered_yaml
+  assert "needs.determine-which-jobs.outputs.check-tarski-windows == 'true'" in rendered_yaml
   assert rendered_yaml.count("timeout-minutes:") == len(legs) + 2
   assert "CI_DISPATCH_SCOPE: ${{ github.event.inputs.scope }}" in rendered_yaml
   assert "CI_BASE_REF: ${{ github.event.inputs.base_ref }}" in rendered_yaml
@@ -117,14 +119,69 @@ run = ["npx knip"]
       "colon": "Check lint: oxlint",
       "persist": False,
       "uses": generator.CommentedScalar("actions/checkout@" + ("a" * 40), "v7.0.1"),
-      "items": ["check-s0", {"name": "Run"}],
+      "items": ["check-tarski", {"name": "Run"}],
     }
   )
   assert 'colon: "Check lint: oxlint"' in dumped
   assert "persist: false" in dumped
   assert f"uses: actions/checkout@{'a' * 40} # v7.0.1" in dumped
-  assert "  - check-s0" in dumped
+  assert "  - check-tarski" in dumped
   assert "  - name: Run" in dumped
+
+
+def test_swimlane_affinity_keeps_primary_chained_matrix_legs_off_tarski_windows() -> None:
+  live_cfg = config.load_config()
+  rendered_yaml = generator.render_workflow(live_cfg)
+  for non_tarski_win_job in (
+    "build-release-windows",
+    "check-tests-ui-windows",
+    "check-tests-vsix-windows",
+  ):
+    block = rendered_yaml.split(f"\n  {non_tarski_win_job}:\n", 1)[1].split("\n\n  ", 1)[0]
+    assert "      - check-tarski\n" in block
+    assert "      - check-tarski-windows\n" not in block
+    assert "needs.determine-which-jobs.outputs.check-tarski-windows" not in block
+  for tarski_win_job in ("check-tests-python-windows", "check-deep-windows"):
+    block = rendered_yaml.split(f"\n  {tarski_win_job}:\n", 1)[1].split("\n\n  ", 1)[0]
+    assert "      - check-tarski-windows\n" in block
+
+  transitive_tool_cfg = config.CiConfig(
+    name=live_cfg.name,
+    env=live_cfg.env,
+    always_trigger_paths=live_cfg.always_trigger_paths,
+    matrix_os=live_cfg.matrix_os,
+    targets=live_cfg.targets,
+    jobs=tuple(
+      config.JobSpec(
+        id=job.id,
+        emoji=job.emoji,
+        toolchains=job.toolchains,
+        needs=("check-types-python",),
+        os_matrix=job.os_matrix,
+        paths=job.paths,
+        step_name=job.step_name,
+        run=job.run,
+        targets=job.targets,
+        filter_globs=job.filter_globs,
+        include_artifact_deps=job.include_artifact_deps,
+        tool_deps=job.tool_deps,
+        produces_tool=job.produces_tool,
+        timeout_minutes=job.timeout_minutes,
+        fetch_depth=job.fetch_depth,
+        dispatch_only=job.dispatch_only,
+        env=job.env,
+      )
+      if job.id == "check-tests-python"
+      else job
+      for job in live_cfg.jobs
+    ),
+  )
+  transitive_yaml = generator.render_workflow(transitive_tool_cfg)
+  py_win_block = transitive_yaml.split("\n  check-tests-python-windows:\n", 1)[1].split(
+    "\n\n  ", 1
+  )[0]
+  assert "      - check-tarski-windows\n" in py_win_block
+  assert "needs.check-tarski-windows.result == 'success'" in py_win_block
 
 
 def _dump_justfile(justfile_path: Path) -> dict[str, object]:
@@ -231,10 +288,10 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
   assert recipes["run-server-release"][0].startswith("cargo run --locked --release ")
   assert recipes["run-server-release"][0].endswith(" -- {{args}}")
   assert recipes["run-server-dev"] == ("uv run --locked python -m tools.launcher.dev {{args}}",)
-  assert "check-s0-fast" in deps["check-fast"]
+  assert "check-tarski-fast" in deps["check-fast"]
   assert "check-lint-ts-fast" in deps["check-fast"]
   assert "check-lint-rust-fast" in deps["check-fast"]
-  assert all("cargo doc " not in cmd for cmd in recipes["check-s0-fast"])
+  assert all("cargo doc " not in cmd for cmd in recipes["check-tarski-fast"])
   assert recipes["check-lint-ts-fast"] == ("npx oxlint .",)
   assert recipes["check-lint-rust-fast"] == (recipes["check-lint-rust"][0],)
   assert recipes["install"][0] == "npm ci"

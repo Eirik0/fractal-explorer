@@ -21,7 +21,7 @@ EXPECTED_S1_RUST_JOBS = frozenset(
   {
     "check-spelling",
     "check-format-rust",
-    "check-s0",
+    "check-tarski",
     "check-architecture",
     "check-thresholds",
     "check-lint-rust",
@@ -65,7 +65,7 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
   assert [item.job.id for item in scoped_plan.decisions if item.run] == ["check-mutants"]
 
   with pytest.raises(ValueError, match="Invalid CI_DISPATCH_SCOPE"):
-    detect.evaluate_changes(live_cfg, "workflow_dispatch", (), dispatch_scope="check-s0")
+    detect.evaluate_changes(live_cfg, "workflow_dispatch", (), dispatch_scope="check-tarski")
 
   infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
   assert all(item.run for item in infra_plan.decisions if not item.job.dispatch_only)
@@ -79,6 +79,7 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
     assert scheduled == EXPECTED_S1_RUST_JOBS
     assert "check-mutants" not in scheduled
     assert "check-tests-vsix" not in scheduled
+    assert all(not item.matrix_run for item in rust_plan.decisions if not item.job.os_matrix)
     summary = detect.render_detection_summary(rust_plan)
     assert f"**10 / {len(live_cfg.jobs)}**" in summary
     assert f"`{rust_path}`" in summary
@@ -92,7 +93,7 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
   assert {
     "check-architecture",
     "check-lint-ts",
-    "check-s0",
+    "check-tarski",
     "check-tests-vsix",
     "check-thresholds",
     "check-types-ts",
@@ -143,6 +144,9 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   ui_jobs = {item.job.id for item in ui_plan.decisions if item.run}
   assert "build-release" in ui_jobs
   assert "check-tests-ui" in ui_jobs
+  ui_tarski = next(item for item in ui_plan.decisions if item.job.id == "check-tarski")
+  assert ui_tarski.run
+  assert not ui_tarski.matrix_run
   assert "check-lint-rust" not in ui_jobs
   assert "check-lint-rust-ast" not in ui_jobs
   assert "check-lint-css" not in ui_jobs
@@ -213,14 +217,36 @@ def test_detect_cli_outputs_and_exit_codes(tmp_path: Path, monkeypatch: pytest.M
   monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(sum_file))
   stdout = io.StringIO()
   assert detect.run_cli([], out_stream=stdout) == 0
-  assert "check-spelling=true\n" in out_file.read_text(encoding="utf-8")
+  dispatch_outputs = out_file.read_text(encoding="utf-8")
+  assert "check-spelling=true\n" in dispatch_outputs
+  assert "check-tarski-windows=true\n" in dispatch_outputs
+  assert "check-tarski-macos=true\n" in dispatch_outputs
   assert "## 🔮 CI Change Detection" in sum_file.read_text(encoding="utf-8")
 
+  primary_out_file = tmp_path / "primary_github_output.txt"
+  monkeypatch.setenv("GITHUB_OUTPUT", str(primary_out_file))
+  monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+  monkeypatch.setenv("GITHUB_BASE_REF", "main")
+  monkeypatch.setattr(detect, "collect_pr_changed_files", _fake_docs_changed_files)
+  assert detect.run_cli([], out_stream=io.StringIO()) == 0
+  primary_outputs = primary_out_file.read_text(encoding="utf-8")
+  assert "check-tarski=true\n" in primary_outputs
+  assert "check-tarski-windows=false\n" in primary_outputs
+  assert "check-tarski-macos=false\n" in primary_outputs
+  assert "check-tests-python=false\n" in primary_outputs
+
+  monkeypatch.undo()
+  monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
+  monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(sum_file))
   monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
   monkeypatch.setenv("GITHUB_BASE_REF", "--bad-ref")
   fail_err = io.StringIO()
   assert detect.run_cli([], err_stream=fail_err) == 1
   assert "Invalid GITHUB_BASE_REF" in fail_err.getvalue()
+
+
+def _fake_docs_changed_files(_root: Path, _base: str) -> tuple[str, ...]:
+  return ("docs/plans/backlog.md",)
 
 
 def _discover_repo_tsconfigs(repo_root: Path) -> list[str]:
@@ -293,7 +319,7 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     "check-deny",
     "check-format-rust",
     "check-lint-python",
-    "check-s0",
+    "check-tarski",
     "check-tests-python",
     "check-tests-vsix",
     "check-thresholds",
@@ -431,21 +457,66 @@ def test_css_and_html_domain_job_routing() -> None:
 
   css_plan = detect.evaluate_changes(live_cfg, "pull_request", (f"{ui_prefix}src/styles.css",))
   css_jobs = {item.job.id for item in css_plan.decisions if item.run}
-  assert {"check-s0", "check-architecture", "check-lint-css"} <= css_jobs
+  assert {"check-tarski", "check-architecture", "check-lint-css"} <= css_jobs
   assert "check-lint-html" not in css_jobs
   assert "check-lint-rust-ast" not in css_jobs
+  css_tarski = next(item for item in css_plan.decisions if item.job.id == "check-tarski")
+  assert css_tarski.run
+  assert not css_tarski.matrix_run
 
   html_plan = detect.evaluate_changes(live_cfg, "pull_request", (f"{ui_prefix}index.html",))
   html_jobs = {item.job.id for item in html_plan.decisions if item.run}
-  assert {"check-s0", "check-architecture", "check-lint-html"} <= html_jobs
+  assert {"check-tarski", "check-architecture", "check-lint-html"} <= html_jobs
   assert "check-lint-css" not in html_jobs
   assert "check-lint-rust-ast" not in html_jobs
+
+  docs_plan = detect.evaluate_changes(live_cfg, "pull_request", ("docs/plans/backlog.md",))
+  docs_jobs = {item.job.id for item in docs_plan.decisions if item.run}
+  assert {
+    "check-spelling",
+    "check-format-oxfmt",
+    "check-lint-markdown",
+    "check-tarski",
+  } <= docs_jobs
+  assert "check-tests-python" not in docs_jobs
+  assert "▶️ Run (primary OS)" in detect.render_detection_summary(docs_plan)
 
   _, foundation_lib = _discover_host_and_foundation_rust_sources()
   foundation_manifest = (Path(foundation_lib).parent.parent / "Cargo.toml").as_posix()
   manifest_plan = detect.evaluate_changes(live_cfg, "pull_request", (foundation_manifest,))
   manifest_jobs = {item.job.id for item in manifest_plan.decisions if item.run}
   assert "check-lint-rust-ast" in manifest_jobs
+
+
+def test_producer_matrix_closure_and_agent_docs_split() -> None:
+  live_cfg = config.load_config()
+  _, foundation_lib = _discover_host_and_foundation_rust_sources()
+
+  for primary_only_path in (
+    "docs/plans/backlog.md",
+    ".agents/skills/s0-verifiers-and-lsp/SKILL.md",
+  ):
+    plan = detect.evaluate_changes(live_cfg, "pull_request", (primary_only_path,))
+    jobs = {item.job.id for item in plan.decisions if item.run}
+    assert "check-tests-python" not in jobs
+    tarski = next(item for item in plan.decisions if item.job.id == "check-tarski")
+    assert tarski.run
+    assert not tarski.matrix_run
+
+  for matrix_path, expected_consumer in (
+    ("tools/tarski/crates/tarski/src/main.rs", "check-tarski"),
+    (foundation_lib, "check-deep"),
+    ("tools/tasks/clean.py", "check-tests-python"),
+    (".agents/review_overlay.md", "check-tests-python"),
+    (".agents/skills/review-loop/references/checklist.md", "check-tests-python"),
+    (".agents/skills/git-workflow/scripts/git_guard.py", "check-tests-python"),
+  ):
+    plan = detect.evaluate_changes(live_cfg, "pull_request", (matrix_path,))
+    jobs = {item.job.id for item in plan.decisions if item.run}
+    assert expected_consumer in jobs
+    tarski = next(item for item in plan.decisions if item.job.id == "check-tarski")
+    assert tarski.run
+    assert tarski.matrix_run
 
 
 @settings(max_examples=30)
