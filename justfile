@@ -61,8 +61,9 @@ install-vsix *args:
 # Run fast inner-loop S0, format, lint (oxlint, Python, workspace Clippy), type, and unit-test checks
 check-fast: check-ci check-tarski-fast check-format check-lint-ts-fast check-lint-python check-lint-rust-fast check-types check-tests-python check-tests-rust-unit check-tests-ui check-tests-vsix
 
-# Run full Tier-1 static verification, unit + doc tests, embedded UI check, and dependency audit
-check: check-ci check-spelling check-format check-tarski check-architecture check-types check-lint check-tests check-embed check-deny
+# Run incremental content-addressed Tier-1 static verification, tests, embed check, and audits
+check *args:
+  uv run --no-project --python 3.15 python -S -m tools.tasks.check check {{args}}
 
 # Compile, lint, self-test, and execute Stratum S0 repository verifier (skipping S0 rustdoc)
 [env("CLIPPY_CONF_DIR", ".")]
@@ -132,8 +133,9 @@ check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown che
 # Run all unit and doc test suites
 check-tests: check-tests-python check-tests-rust check-tests-ui check-tests-vsix
 
-# Regenerate contracts, ci.yaml, and auto-fix lint and formatting issues
-fix: fix-contracts fix-ci fix-lint fix-format
+# Regenerate contracts, ci.yaml, and auto-fix lint and formatting issues incrementally
+fix *args:
+  uv run --no-project --python 3.15 python -S -m tools.tasks.check fix {{args}}
 
 # Regenerate TypeScript *_api.ts contracts from Rust DTOs and constants
 fix-contracts:
@@ -256,11 +258,10 @@ check-lint-rust:
 check-lint-rust-ast:
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=rust
 
-# Auto-fix Rust clippy lints
+# Auto-fix Rust clippy lints across S1 workspace and S0 tarski (check-first)
 [env("CLIPPY_CONF_DIR", ".")]
-fix-lint-rust:
-  cargo clippy --locked --fix --workspace --all-targets --features fractal_engine/deep-tests --allow-dirty --allow-staged
-  cargo clippy --locked --fix --manifest-path tools/tarski/Cargo.toml --workspace --all-targets --allow-dirty --allow-staged
+fix-lint-rust *args:
+  uv run --no-project --python 3.15 python -S -m tools.tasks.check fix-lint-rust {{args}}
 
 # Lint TOML files with tombi
 check-lint-toml:

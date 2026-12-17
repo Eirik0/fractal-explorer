@@ -295,10 +295,15 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
   assert recipes["check-lint-ts-fast"] == ("npx oxlint .",)
   assert recipes["check-lint-rust-fast"] == (recipes["check-lint-rust"][0],)
   assert recipes["install"][0] == "npm ci"
-  assert deps["fix"] == ("fix-contracts", "fix-ci", "fix-lint", "fix-format")
-  check_deps = deps["check"]
-  assert check_deps.index("check-tests") < check_deps.index("check-deny")
-  assert check_deps.index("check-embed") < check_deps.index("check-deny")
+  assert recipes["check"] == (
+    "uv run --no-project --python 3.15 python -S -m tools.tasks.check check {{args}}",
+  )
+  assert recipes["fix"] == (
+    "uv run --no-project --python 3.15 python -S -m tools.tasks.check fix {{args}}",
+  )
+  assert recipes["fix-lint-rust"] == (
+    "uv run --no-project --python 3.15 python -S -m tools.tasks.check fix-lint-rust {{args}}",
+  )
 
   for recipe_name, cmds in recipes.items():
     for cmd in cmds:

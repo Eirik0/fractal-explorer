@@ -533,6 +533,34 @@ def test_producer_matrix_closure_and_agent_docs_split() -> None:
     assert tarski.matrix_run
 
 
+def test_resolve_job_inputs_map_and_match_files() -> None:
+  live_cfg = config.load_config()
+  _, foundation_lib = _discover_host_and_foundation_rust_sources()
+  sample_files = (
+    "docs/plans/backlog.md",
+    foundation_lib,
+    "mise.toml",
+    "project.toml",
+    "stray_unowned.txt",
+    "tarski.toml",
+    "tools/tarski/crates/tarski/src/main.rs",
+  )
+  assert detect.match_files(("**/*.md", "mise.toml"), sample_files) == (
+    "docs/plans/backlog.md",
+    "mise.toml",
+  )
+
+  with_tools = detect.resolve_job_inputs_map(live_cfg, sample_files, include_tool_deps=True)
+  without_tools = detect.resolve_job_inputs_map(live_cfg, sample_files, include_tool_deps=False)
+  assert with_tools["check-mutants"] == ()
+  assert "tools/tarski/crates/tarski/src/main.rs" in with_tools["check-lint-ts"]
+  assert "tools/tarski/crates/tarski/src/main.rs" not in without_tools["check-lint-ts"]
+  assert {"mise.toml", "project.toml", "stray_unowned.txt", "tarski.toml"} <= set(
+    with_tools["check-lint-ts"]
+  )
+  assert {"mise.toml", "stray_unowned.txt"} <= set(with_tools["check-lint-markdown"])
+
+
 @settings(max_examples=30)
 @given(
   stems=st.lists(
@@ -552,3 +580,50 @@ def test_pr_change_detection_schedules_exact_rust_pipeline_for_foundation_files(
   scheduled = {item.job.id for item in plan.decisions if item.run}
   assert scheduled == EXPECTED_S1_RUST_JOBS
   assert not any(item.run for item in plan.decisions if item.job.dispatch_only)
+
+
+@settings(max_examples=30)
+@given(
+  patterns=st.lists(
+    st.sampled_from(
+      [
+        "Cargo.toml",
+        "docs/plans/backlog.md",
+        "crates/**",
+        "tools/tasks/**",
+        "**/*.rs",
+        "**/*.ts",
+        "**/.gitignore",
+        "**/Cargo.toml",
+        "crates/*/Cargo.toml",
+        ".*",
+      ]
+    ),
+    min_size=0,
+    max_size=6,
+  ),
+  paths=st.lists(
+    st.sampled_from(
+      [
+        ".gitignore",
+        ".ruff.toml",
+        "Cargo.toml",
+        "crates/alpha/Cargo.toml",
+        "crates/alpha/src/lib.rs",
+        "docs/plans/backlog.md",
+        "tools/tasks/.gitignore",
+        "tools/tasks/clean.py",
+        "web/src/.ts",
+        "web/src/app.ts",
+      ]
+    ),
+    min_size=0,
+    max_size=8,
+  ),
+)
+def test_match_files_fast_path_equals_pure_posix_full_match(
+  patterns: list[str],
+  paths: list[str],
+) -> None:
+  expected = tuple(p for p in paths if any(PurePosixPath(p).full_match(pat) for pat in patterns))
+  assert detect.match_files(patterns, paths) == expected

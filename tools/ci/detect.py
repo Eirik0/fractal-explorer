@@ -1,6 +1,7 @@
 """Evaluate changed files against project.toml Target-DAG and .github/ci.toml."""
 
 import dataclasses
+import functools
 import os
 import sys
 from collections.abc import Sequence
@@ -188,6 +189,38 @@ def render_detection_summary(plan: DetectionPlan) -> str:
   return "\n".join(lines)
 
 
+def resolve_job_inputs_map(
+  config: CiConfig,
+  all_files: tuple[str, ...],
+  *,
+  include_tool_deps: bool = True,
+) -> dict[str, tuple[str, ...]]:
+  """Resolve sorted matched input files per configured job across a full repository file list."""
+  state = _compute_target_dirty_state(config.targets, all_files)
+  owned = {path for files in state.direct_files.values() for path in files}
+  unowned = tuple(path for path in all_files if path not in owned)
+  mise_pins = _match_files(("mise.toml", "mise.lock"), all_files)
+  tarski_configs = _match_files(("project.toml", "tarski.toml"), all_files)
+  resolved: dict[str, tuple[str, ...]] = {}
+  for job in config.jobs:
+    if job.dispatch_only:
+      resolved[job.id] = ()
+      continue
+    effective_job = job if include_tool_deps else dataclasses.replace(job, tool_deps=())
+    matched = set(_evaluate_job_triggers(effective_job, state, all_files))
+    matched.update(unowned)
+    matched.update(mise_pins)
+    if "tarski" in job.tool_deps or job.produces_tool == "tarski":
+      matched.update(tarski_configs)
+    resolved[job.id] = tuple(sorted(matched))
+  return resolved
+
+
+def match_files(patterns: Sequence[str], candidate_files: Sequence[str]) -> tuple[str, ...]:
+  """Return candidate POSIX paths matching at least one canonical CI glob pattern."""
+  return _match_files(tuple(patterns), tuple(candidate_files))
+
+
 def _evaluate_dispatch_plan(
   config: CiConfig,
   event_name: str,
@@ -339,14 +372,62 @@ def _merge_unique_files(*groups: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _match_files(patterns: tuple[str, ...], changed_files: tuple[str, ...]) -> tuple[str, ...]:
-  if not patterns:
+  if not patterns or not changed_files:
     return ()
-  matched: list[str] = []
-  for path in changed_files:
-    posix = PurePosixPath(path)
-    if any(posix.full_match(pat) for pat in patterns):
-      matched.append(path)
-  return tuple(matched)
+  literals, prefixes, suffixes, basenames, general = _classify_glob_patterns(patterns)
+  return tuple(
+    path
+    for path in changed_files
+    if (
+      path in literals
+      or (prefixes and path.startswith(prefixes))
+      or (suffixes and path.endswith(suffixes))
+      or (basenames and path.rsplit("/", 1)[-1] in basenames)
+      or (general and any(_cached_posix_path(path).full_match(pat) for pat in general))
+    )
+  )
+
+
+@functools.lru_cache(maxsize=512)
+def _classify_glob_patterns(
+  patterns: tuple[str, ...],
+) -> tuple[frozenset[str], tuple[str, ...], tuple[str, ...], frozenset[str], tuple[str, ...]]:
+  literals: set[str] = set()
+  prefixes: list[str] = []
+  suffixes: list[str] = []
+  basenames: set[str] = set()
+  general: list[str] = []
+  for pat in patterns:
+    if not any(ch in pat for ch in "*?["):
+      literals.add(pat)
+    elif (
+      pat.endswith("/**")
+      and (stem := pat.removesuffix("/**"))
+      and not any(ch in stem for ch in "*?[")
+    ):
+      prefixes.append(f"{stem}/")
+    elif pat.startswith("**/*.") and not any(ch in pat.removeprefix("**/*.") for ch in "*?[/"):
+      suffixes.append(pat.removeprefix("**/*"))
+    elif (
+      pat.startswith("**/")
+      and (tail := pat.removeprefix("**/"))
+      and not any(ch in tail for ch in "*?[/")
+    ):
+      basenames.add(tail)
+    else:
+      general.append(pat)
+  return (
+    frozenset(literals),
+    tuple(prefixes),
+    tuple(suffixes),
+    frozenset(basenames),
+    tuple(general),
+  )
+
+
+@functools.lru_cache(maxsize=4096)
+def _cached_posix_path(path: str) -> PurePosixPath:
+  return PurePosixPath(path)
 
 
 def _format_file_list(files: tuple[str, ...]) -> str:
