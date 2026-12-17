@@ -6,9 +6,10 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 
 ## 1. Compiler Discipline, Naming, & Return Shapes
 
-- **TypeScript 7 & Zero Non-Erasable Syntax:** Compile with `tsc -b` under
-  `erasableSyntaxOnly: true`, `declaration: true`, and `isolatedDeclarations: true`
-  (`noEmit: true`), formatted at `100` columns / `2` spaces via `oxfmt`
+- **TypeScript 7 & Zero Non-Erasable Syntax:** Compile with composite `tsc -b` under
+  `erasableSyntaxOnly: true`, `composite: true`, `declaration: true`, `emitDeclarationOnly: true`,
+  and `isolatedDeclarations: true` (routing `.d.ts` and `.tsbuildinfo` cleanly under
+  `target/ts-build/`), formatted at `100` columns / `2` spaces via `oxfmt`
   (`"embeddedLanguageFormatting": "off"`). Include explicit `.ts` extensions on relative imports and
   ban `enum`, `namespace`, and constructor parameter properties.
 - **Casing, `undefined` Over `null`, & Named Return Records:**
@@ -28,18 +29,18 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
   (`eslint/arrow-body-style: "as-needed"`) and wrap `void` side-effect callbacks in `{ ... }`
   (`typescript/no-confusing-void-expression` + `typescript/strict-void-return`).
 - **Pure Production Assertions:** Keep every argument inside `assert(condition, "message")` free of
-  side effects (`ts-no-side-effect-assert`), because `vite.config.ts` configures Terser
-  `pure_funcs: ["assert"]` to strip assertion calls completely from production bundles (TypeScript
-  `assert(a && b, ...)` narrowing chains stay unsplit so `asserts condition` control-flow narrowing
-  propagates cleanly).
+  side effects (`ts-no-side-effect-assert`), because `vite_config.ts` configures Vite 8's built-in
+  Oxc minifier (`manualPureFunctions: ["assert"]`) to strip assertion calls completely from
+  production bundles (TypeScript `assert(a && b, ...)` narrowing chains stay unsplit so
+  `asserts condition` control-flow narrowing propagates cleanly).
 
 ## 2. ES2022 `#private` Classes, Static Rules, & Stepdown
 
 - **ES2022 `#private` Encapsulation (`ts-class-encapsulation`):**
   - Use native `#private` fields and methods for all class-internal state and helpers (never
     TypeScript `private` keywords or trailing `_*` mangling suffixes). `#private` enforces genuine
-    runtime slot encapsulation and minifies safely under `ecma: 2022` without fragile property
-    regexes.
+    runtime slot encapsulation and minifies safely under Vite 8's Oxc minifier without fragile
+    property regexes.
 
   - **4-band `PropertyDefinition`s above `constructor()` & constructor-first methods:** Declare
     every public and `#private` field at the top of the class body before `constructor()` in 4
@@ -99,28 +100,34 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 ## 3. Symmetric `*_api.ts` Contracts, Boundary Narrowing, & Worker Isolation
 
 - **Pure `*_api.ts` Contract Files (`ts-pure-api-contract`):**
-  - Emit `src/protocol_api.ts` and `src/worker/frame_api.ts` deterministically from Rust `#[serde]`
-    DTOs and library `pub const` bounds via `tarski emit-contracts` (marked
+  - Emit `src/core_protocol/protocol_api.ts` and `src/core_worker/frame_api.ts` deterministically
+    from Rust `#[serde]` DTOs and library `pub const` bounds via `tarski emit-contracts` (marked
     `linguist-generated=true`).
   - Keep `*_api.ts` files `100%` runtime-side-effect-free: allow only `import type` statements (or
     inline `import { type Foo }` specifiers), deep-`readonly` exported interfaces and type aliases,
-    and exported primitive-literal `UPPER_CASE` constants.
-  - Tag main-to-worker messages in `src/worker/worker_api.ts` with compact integer discriminants
-    (`0..3`: `WORKER_INIT`, `WORKER_OVERLAY_RESIZE`, `WORKER_INDICATOR_SETTINGS`, and
-    `WORKER_CLIENT_MESSAGE` wrapping `{ readonly payload: ClientMessage }`) and bind typed
-    `const message: WorkerMessage = ...` payloads (or call `postClientMessage`) before
-    `postMessage`.
-- **12-Rule `no-unsafe-*` & Single-Point Transport Narrowing:**
+    and exported primitive-literal `UPPER_CASE` constants. Callable interfaces (`RenderTransport`,
+    Wasm `WebAssembly.Instance.exports` bridges matching Rust
+    `#[unsafe(export_name = "strictCamelCase")]`) live in non-`*_api.ts` transport or bridge modules
+    so pure data contracts stay distinct from callable handles while honoring `ts-identifier-case`.
+  - Tag main-to-worker messages in `src/core_worker/worker_api.ts` with compact integer
+    discriminants (`0..3`: `WORKER_INIT`, `WORKER_OVERLAY_RESIZE`, `WORKER_INDICATOR_SETTINGS`, and
+    `WORKER_CLIENT_MESSAGE` wrapping `{ readonly payload: ClientMessage }`) and wrap `Worker` via
+    `createWorkerRenderTransport(worker)` in `src/core_worker/worker_render_transport.ts` before
+    `postMessage`, keeping `OffscreenCanvas` transfer types strictly out of pure `ESNext`
+    `src/core_protocol/`.
+- **12-Rule `no-unsafe-*`, Single-Point Transport Narrowing, & Multilayer `lib` Isolation:**
   - Enable all 12 type-aware `typescript/no-unsafe-*` rules across UI packages. Isolate zero-cost
     `unknown -> ServerMessage` / `WorkerMessage` JSON and `MessageEvent<unknown>` boundary narrowing
-    strictly inside `src/worker/worker_transport.ts` (avoiding redundant JS schema-validator bundle
-    weight on Rust-emitted payloads).
+    strictly inside `src/core_worker/worker_transport.ts` (avoiding redundant JS schema-validator
+    bundle weight on Rust-emitted payloads).
   - Fail fast on binary WebSocket messages
     (`if (!(event.data instanceof ArrayBuffer)) { throw new TypeError("expected binary frame"); }`)
     and verify `<select>` values via `options.find(...)` membership checks instead of unchecked `as`
     casts.
-  - Isolate `src/worker/` under `tsconfig.worker.json` (`"lib": ["WebWorker", "ESNext"]`) and
-    `no-restricted-globals` (`document`, `window`) so Worker code never touches DOM types.
+  - Enforce a diamond composite `tsc -b` DAG with strict `lib` isolation: pure `ESNext`
+    `src/core_protocol/` <- `DOM` `src/core_dom/` (communicating solely through `RenderTransport`)
+    and `WebWorker` `src/core_worker/` (`"lib": ["WebWorker", "ESNext"]`, `no-restricted-globals`
+    banning `document` and `window`) <- host Vite roots (`src/server/`).
 
 ## 4. Strict CSP DOM Builders, CSS Tokens, & Accessibility
 

@@ -8,30 +8,47 @@ description: >-
 # UI Architecture, Layout Stability, & UX
 
 Follow these conventions for `fractal-explorer-ui/` so controls stay visually stable, accessible,
-cleanly owned, and isolated under TypeScript 7, ES2022 `#private`, and `WebWorker` `lib` boundaries.
+cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composite `tsc -b` `ESNext`
+/ `DOM` / `WebWorker` boundaries.
 
-## 5-Tab Client vs. Server Ownership
+## Multilayer `tsc -b` Architecture & 5-Tab Ownership
+
+`fractal-explorer-ui/` compiles via composite `tsc -b` (`target/ts-build/`) in a diamond DAG:
+
+- **`src/core_protocol/` (`ESNext`):** Pure `assert.ts`, generated `protocol_api.ts`,
+  `transport_api.ts`, `render_transport.ts` (`RenderTransport`), `app_state_api.ts`
+  (`AppStateSnapshot`), and `app_state.ts` (`AppStateStore`, `AppStateView`).
+- **`src/core_dom/` (`DOM`, refs `core_protocol` only):** `style.css`, `viewport.ts`,
+  `mouse_controller.ts`, `keyboard_controller.ts`, and `settings/` tabs reconciled idempotently from
+  `AppStateStore` without touching `Worker` or `core_worker/`.
+- **`src/core_worker/` (`WebWorker`, refs `core_protocol` only):** Generated `frame_api.ts`,
+  `frame_decoder.ts`, `overlay_renderer.ts`, `worker_api.ts`, `worker_render_transport.ts`, and
+  `worker_transport.ts`.
+- **`src/server/` (Vite root -> `target/ui-dist`):** `index.html`, `style.css` (`@import`ing
+  `../core_dom/style.css`), `vite.config.ts` (via shared `vite_config.ts` Oxc minifier factory),
+  `main.ts` (`createWorkerRenderTransport` + idempotent `ServerInit` reconciliation), and
+  `client.ts` (`tsconfig.worker.json`, WebSocket + `OffscreenCanvas` worker).
 
 Keep client-only preferences strictly off the WebSocket wire protocol and server render lifecycle:
 
-- **General** (`settings/general.ts`): client-only Panel Theme (opacity, background, foreground CSS
-  vars) and Display (HiDPI toggle via `Viewport`).
-- **Fractal** (`settings/fractal.ts`): server-owned fractal selector and dynamic per-fractal
-  parameters (`ClientMessage::FractalSettings`).
-- **Render** (`settings/render.ts`): server-owned Render Strategy, Max Iterations, Threads, and
-  12-pass Sampling ladder (`4x3` checkbox grid).
-- **Overlay** (`settings/overlay.ts`): client-only Render, Split, and Completion indicators
-  dispatched via `WORKER_INDICATOR_SETTINGS` to `src/worker/client.ts` without cancelling active
-  renders.
-- **Colors** (`settings/color.ts`): server-owned palette stops, gradient bar, and logarithmic step
-  sliders.
+- **General** (`core_dom/settings/general.ts`): client-only Panel Theme (opacity, background,
+  foreground CSS vars) and Display (HiDPI toggle via `Viewport`).
+- **Fractal** (`core_dom/settings/fractal.ts`): server-owned fractal selector and persistent Julia
+  parameter sliders (`CLIENT_FRACTAL_SETTINGS`, preserving `lastJulia` across switches).
+- **Render** (`core_dom/settings/render.ts`): server-owned Render Strategy, Max Iterations, Threads
+  (with dynamic `maxThreads` bounds), and 12-pass Sampling ladder (`4x3` checkbox grid).
+- **Overlay** (`core_dom/settings/overlay.ts`): client-only Render, Split, and Completion indicators
+  dispatched via `RenderTransport.sendIndicatorSettings` without cancelling active renders.
+- **Colors** (`core_dom/settings/color.ts`): server-owned palette stops, gradient bar, in-place
+  reconciled swatches, and persistent `Color`/`Steps` editor controls (`CLIENT_COLOR_SETTINGS`).
 
 ## Layout Stability & Visual Hierarchy
 
 - **Prevent control drift under repeated clicks:** Anchor action buttons (`Add Color`,
   `Remove Color`) **above** variable-size or wrapping containers (such as the swatch list), and keep
-  variable-height fractal parameters isolated on the `Fractal` tab so switching fractals or adding
-  stops never shifts sibling buttons under the pointer.
+  variable-height fractal parameters isolated on the `Fractal` tab (toggling `.hidden` on mounted
+  controls instead of destroying focus) so switching fractals or adding stops never shifts sibling
+  buttons under the pointer.
 - **3:1 spacing hierarchy:** Group every multi-row setting inside `.setting-control` (`5px`
   intra-setting gap) inside a `<fieldset class="settings-group"><legend>...</legend></fieldset>`
   (`14px` inter-setting gap via `.settings-group` / `.settings-group-body`). Never add ad-hoc inner
@@ -39,28 +56,35 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 - **Symmetrical grids, `--z-*` tokens, & clean CSS sections:** Keep multi-toggle grids balanced
   (e.g., `4x3` sampling checkboxes), centralize stacking layers on `:root` (`--z-overlay`,
   `--z-chrome` with `isolation: isolate` on `body`), and place rules in their owning section of
-  `src/style.css` following Recess property order (`css-property-order`) without `!important`.
+  `src/core_dom/style.css` following Recess property order (`css-property-order`) without
+  `!important`.
 
-## Module Boundaries, `#private` Classes, & Teardown
+## Unidirectional State, DOM Builders, `#private` Classes, & Teardown
 
-- **DOM builder vs. math separation (`settings/controls_dom.ts`, `*_dom.ts`, &
-  `settings/control_math.ts`):** `*_dom.ts` modules own **all** `document.createElement` /
+- **DOM builder vs. math separation (`core_dom/settings/controls_dom.ts`, `*_dom.ts`, &
+  `core_dom/settings/control_math.ts`):** `*_dom.ts` modules own **all** `document.createElement` /
   `createElementNS` calls (`eslint/no-restricted-properties`), while pure numerical/bitmask helpers
-  live in `settings/control_math.ts` and color math (`rgbToHex`/`hexToRgb` returning named
-  `RgbColor`) lives in `settings/color.ts`. Validate `<select>` membership with `options.find(...)`
-  rather than unchecked `as` casts.
-- **Single-instance `mount*` / `initialize*` functions, ES2022 `#private`, & `AbortController`:**
-  Prefer plain functions (`mountGeneralSettings`, `mountFractalSettings`, `mountRenderSettings`,
-  `mountOverlaySettings`, `initializeMouseController`, `initializeKeyboardController`). When a class
-  manages stateful lifecycle (`Viewport`, `ColorSettings`, `ColorStop`, `OverlayRenderer`,
-  `FractalClient`), use native ES2022 `#private` fields/methods with all `PropertyDefinition`s above
-  `constructor()` in `readonly`-first order (`ts-class-encapsulation`) and register event listeners
-  with `{ signal }` on an `AbortController` for deterministic `dispose()` teardown.
+  live in `control_math.ts` and color math (`rgbToHex`/`hexToRgb` returning named `RgbColor`) lives
+  in `color.ts`. Validate `<select>` membership with `options.find(...)` rather than unchecked `as`
+  casts.
+- **Controllable `sync(...)` handles & single `AppStateStore` owner:** Every stateful builder in
+  `controls_dom.ts` returns `{ element, sync }` and accepts an `AbortSignal`; programmatic
+  `sync(...)` updates DOM values without firing `onChange` echoes. Every `mount*Settings` view
+  returns `AppStateView` (`{ sync(state: AppStateSnapshot) }`) and writes only to `AppStateStore`
+  (zero direct `RenderTransport` calls inside tab views). `initializeSettingsController` subscribes
+  both the mounted views and `bindTransportSync(store, transport)` once so `"local"` commits emit
+  exact changed wire payloads while `"server"` commits (`applyServerInit`) reconcile DOM
+  idempotently with zero echo messages, preserving client-local preferences and input focus.
+- **ES2022 `#private` & `AbortController`:** Stateful classes (`AppStateStore`, `Viewport`,
+  `ColorSettingsView`, `OverlayRenderer`, `FractalClient`) use native ES2022 `#private` fields and
+  methods with 4-band `PropertyDefinition`s above `constructor()` (`ts-class-encapsulation`) and
+  register event listeners with `{ signal }` on an `AbortController` for deterministic `dispose()`
+  teardown.
 - **Worker & Canvas 2D isolation:** Keep `WebSocket`, binary frame decoding
-  (`worker/frame_decoder.ts`), and `OffscreenCanvas` drawing (`worker/client.ts`,
-  `worker/overlay_renderer.ts`) inside `src/worker/` under `tsconfig.worker.json`
+  (`core_worker/frame_decoder.ts`), and `OffscreenCanvas` drawing (`server/client.ts`,
+  `core_worker/overlay_renderer.ts`) under `WebWorker` `tsconfig`s
   (`"lib": ["WebWorker", "ESNext"]`, zero `document` or `window` globals), isolating boundary casts
-  strictly to `worker/worker_transport.ts`.
+  strictly to `core_worker/worker_transport.ts`.
 
 ## Accessibility, User-Preference Media Queries, & Strict CSP
 
@@ -69,7 +93,7 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   via `var(--color-fg)`, ignore canvas keyboard shortcuts whenever an `INPUT`, `SELECT`, or
   `TEXTAREA` is focused, and honor `prefers-reduced-motion`, `prefers-reduced-transparency`
   (overriding `--color-bg: var(--color-bg-base)` and `backdrop-filter: none`), and `forced-colors`
-  in `src/style.css`.
+  in `src/core_dom/style.css`.
 - **Strict CSP & sink isolation:** The server enforces `Content-Security-Policy`
   (`default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`,
   `style-src 'self'`), `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`. Inline
@@ -83,5 +107,5 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 
 1. Fast iteration: `just check-tarski`, `just check-lint-ts`, `just check-types-ts`, and
    `just check-tests-ui`.
-2. Final gate: `just fix` followed by `just check` (verifies Vite `ecma: 2022` `#private`
-   minification, `bundle_smoke_test.ts`, and `embed-assets`).
+2. Final gate: `just fix` followed by `just check` (verifies Vite 8 Oxc `#private` mangling and
+   `assert` stripping, `bundle_smoke_test.ts`, and `embed-assets`).

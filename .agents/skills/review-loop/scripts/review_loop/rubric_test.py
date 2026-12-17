@@ -194,6 +194,37 @@ def test_dynamic_routing_activates_only_matching_domain_specialists(tmp_path: Pa
     "simplification-architecture",
     "idioms-tests-docs",
   ]
+  assert select_active_lens_ids(
+    ["web-ui/src/core_worker/frame_decoder.ts"],
+    repo_root=tmp_path,
+  ) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "ui-layout-css-a11y",
+  ]
+  default_root = tmp_path / "default_only"
+  default_root.mkdir()
+  assert select_active_lens_ids(
+    ["web-ui/src/core_worker/frame_decoder.ts", "web-ui/src/server/client.ts"],
+    repo_root=default_root,
+  ) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "systems-concurrency-math",
+  ]
+  assert select_active_lens_ids(
+    ["web-ui/src/core_dom/settings/controller.ts"],
+    repo_root=default_root,
+  ) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "ui-layout-css-a11y",
+  ]
+  assert select_active_lens_ids(["web-ui/vite_config.ts"], repo_root=default_root) == [
+    "simplification-architecture",
+    "idioms-tests-docs",
+    "ci-build-tooling",
+  ]
 
 
 def test_live_checklist_slicing_overlay_merge_and_scoped_neighborhood(tmp_path: Path) -> None:

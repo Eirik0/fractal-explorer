@@ -139,7 +139,9 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
 
   - Precede every `unsafe` block with a bulleted precondition-by-precondition `// SAFETY:` proof
     naming how each callee invariant is established, maintain `// cSpell:words` headers for SIMD
-    intrinsics, and never unwind across `extern "C"` boundaries:
+    intrinsics, never unwind across `extern "C"` boundaries, and export Wasm FFI entrypoints with
+    `#[unsafe(export_name = "strictCamelCase")]` so TypeScript Wasm export interfaces stay aligned
+    with `ts-identifier-case` without suppressions:
 
     ```rust
     // SAFETY:

@@ -60,7 +60,8 @@ flowchart LR
     `# ruff: noqa`, `# type: ignore`, `# pyright: ignore`, and `# pyright:` mode/rule directives),
     exempting only TypeScript test fakes (`*_test.ts`, `*test_support.ts`) and
     `allowed_suppression_paths` in `tarski.toml` and `project.toml`
-    (`src/worker/worker_transport.ts` plus the 4 declarative Python JSON/TOML boundary decoders).
+    (`src/core_worker/worker_transport.ts` plus the 4 declarative Python JSON/TOML boundary
+    decoders).
 - **PR Threshold Protection (`tarski check-thresholds`):** Pull-request CI compares linter,
   formatter, `tarski.toml`, and `project.toml` ceilings against the base branch (`fetch_depth = 0`)
   and rejects any PR touching `S1` files that relaxes numeric complexity, line-count, print-width,
