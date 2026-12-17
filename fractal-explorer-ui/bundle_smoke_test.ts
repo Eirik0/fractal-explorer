@@ -357,7 +357,7 @@ function withPatchedGlobals<T>(
   });
 }
 
-void describe("Terser production bundle smoke tests", () => {
+void describe("Oxc production bundle smoke tests", () => {
   void it("preserves mobile viewport metadata, mobile input font-size rule, and strips assert calls", () => {
     const indexHtml = readFileSync(new URL("index.html", DIST_DIR_URL), "utf8");
     assert.match(indexHtml, /interactive-widget=resizes-visual/);
@@ -390,7 +390,7 @@ void describe("Terser production bundle smoke tests", () => {
     assert.equal(workerJs.trimEnd().includes("\n"), false);
   });
 
-  void it("executes the Terser-minified worker bundle cleanly and preserves unmangled ClientMessage JSON", async () => {
+  void it("executes the Oxc-minified worker bundle cleanly and preserves unmangled ClientMessage JSON", async () => {
     createdSockets.length = 0;
     const goldenRaw = JSON.parse(readFileSync(GOLDEN_CLIENT_MESSAGES_URL, "utf8")) as unknown[];
     const workerListeners: Listener[] = [];
@@ -497,7 +497,7 @@ void describe("Terser production bundle smoke tests", () => {
     );
   });
 
-  void it("executes the Terser-minified main bundle with real booleans and duplicate SERVER_INIT protection", async () => {
+  void it("executes the Oxc-minified main bundle with real booleans and duplicate SERVER_INIT protection", async () => {
     const { documentRoot, byId } = buildMinimalDom();
     const workers: FakeWorker[] = [];
     const fakeDocument = {
@@ -564,7 +564,7 @@ void describe("Terser production bundle smoke tests", () => {
         assert.equal(fractalSettings.children.length, controlsAfterFirstInit);
         assert.equal(worker.postedMessages.length, messagesAfterFirstInit);
 
-        // Toggle an overlay checkbox to verify Terser did not rewrite booleans to integers (1/0).
+        // Toggle an overlay checkbox to verify Oxc did not rewrite booleans to integers (1/0).
         const checkboxes = overlaySettings.querySelectorAll("input");
         const firstCheckbox = checkboxes[0];
         assert.ok(firstCheckbox);

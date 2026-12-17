@@ -286,7 +286,7 @@ check-tests-rust:
 
 # Run frontend UI unit tests
 check-tests-ui:
-  node --test "fractal-explorer-ui/src/**/*_test.ts"
+  node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"
 
 # Compile VS Code extension, run unit tests, and verify .vsix package integrity
 check-tests-vsix:

@@ -1273,7 +1273,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: ⚗️ Run UI unit tests
         run: |
-          node --test "fractal-explorer-ui/src/**/*_test.ts"
+          node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"
 
   check-tests-ui-windows:
     name: 🧪 check-tests-ui / 🖼️ windows
@@ -1308,7 +1308,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: ⚗️ Run UI unit tests
         run: |
-          node --test "fractal-explorer-ui/src/**/*_test.ts"
+          node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"
 
   check-tests-ui-macos:
     name: 🧪 check-tests-ui / 🍏 macos
@@ -1343,7 +1343,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: ⚗️ Run UI unit tests
         run: |
-          node --test "fractal-explorer-ui/src/**/*_test.ts"
+          node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"
 
   check-tests-vsix:
     name: 🧩 check-tests-vsix / 🐧 ubuntu

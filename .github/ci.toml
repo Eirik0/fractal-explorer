@@ -575,6 +575,7 @@ os_matrix = true
 targets = ["ui"]
 filter_globs = [
   "fractal-explorer-ui/src/**/*.ts",
+  "fractal-explorer-ui/vite_config*.ts",
   "fractal-explorer-ui/tsconfig*.json",
 ]
 paths = [
@@ -585,7 +586,9 @@ paths = [
   "@node",
 ]
 step_name = "⚗️ Run UI unit tests"
-run = ['node --test "fractal-explorer-ui/src/**/*_test.ts"']
+run = [
+  'node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"'
+]
 
 [[jobs]]
 id = "check-tests-vsix"
