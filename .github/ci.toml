@@ -217,14 +217,19 @@ run = ["uv run --locked tombi format --check"]
 # --- Stratum S0 Self-Verification Barriers ---
 
 [[jobs]]
-id = "check-s0"
+id = "check-tarski"
 emoji = "🏛️"
 toolchains = ["rust-clippy", "cargo-nextest"]
 produces_tool = "tarski"
 needs = ["check-format-rust", "check-format-toml"]
 os_matrix = true
 env = { CLIPPY_CONF_DIR = "." }
-targets = ["*"]
+targets = ["tarski", "tarski-core", "tarski-lsp"]
+paths = [
+  ".clippy.toml",
+  ".config/nextest.toml",
+  "rust-toolchain.toml",
+]
 step_name = "🏛️ Verify and build Stratum S0 (tarski)"
 run = [
   "cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings",
@@ -238,7 +243,7 @@ id = "check-architecture"
 emoji = "🧭"
 toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-s0"]
+needs = ["check-tarski"]
 targets = ["*"]
 step_name = "🧭 Verify topology, contracts, and proof-ref parity (tarski)"
 run = ["./tools/tarski/target/debug/tarski check --domain=topology,proofs"]
@@ -248,7 +253,7 @@ id = "check-thresholds"
 emoji = "📏"
 toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-s0"]
+needs = ["check-tarski"]
 fetch_depth = 0
 targets = ["*"]
 step_name = "📏 Check S1 threshold ceilings (tarski)"
@@ -261,7 +266,7 @@ id = "check-lint-css"
 emoji = "🎨"
 toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-format-oxfmt", "check-s0"]
+needs = ["check-format-oxfmt", "check-tarski"]
 targets = ["*"]
 filter_globs = ["**/*.css"]
 step_name = "✨ Check lint (S0 CSS)"
@@ -272,7 +277,7 @@ id = "check-lint-html"
 emoji = "🌐"
 toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-format-oxfmt", "check-s0"]
+needs = ["check-format-oxfmt", "check-tarski"]
 targets = ["*"]
 filter_globs = ["**/*.html"]
 step_name = "✨ Check lint (S0 strict HTML)"
@@ -283,7 +288,7 @@ id = "check-lint-ts"
 emoji = "⚡"
 toolchains = ["node"]
 tool_deps = ["tarski"]
-needs = ["check-format-oxfmt", "check-s0"]
+needs = ["check-format-oxfmt", "check-tarski"]
 targets = ["*"]
 filter_globs = [
   "**/*.cjs",
@@ -332,7 +337,7 @@ id = "check-lint-python"
 emoji = "🤵"
 toolchains = ["python"]
 tool_deps = ["tarski"]
-needs = ["check-format-python", "check-s0"]
+needs = ["check-format-python", "check-tarski"]
 targets = ["*"]
 filter_globs = ["**/*.py"]
 paths = [
@@ -350,7 +355,7 @@ run = [
 id = "check-lint-rust"
 emoji = "🔎"
 toolchains = ["rust-clippy"]
-needs = ["check-s0"]
+needs = ["check-format-rust"]
 os_matrix = true
 env = { CLIPPY_CONF_DIR = "." }
 targets = [
@@ -375,7 +380,7 @@ id = "check-lint-rust-ast"
 emoji = "📐"
 toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-format-rust", "check-s0"]
+needs = ["check-format-rust", "check-tarski"]
 targets = ["*"]
 filter_globs = [
   "**/Cargo.toml",
@@ -479,9 +484,9 @@ id = "check-tests-python"
 emoji = "🐍"
 toolchains = ["python", "just"]
 tool_deps = ["tarski"]
-needs = ["check-s0", "check-types-python"]
+needs = ["check-tarski", "check-types-python"]
 os_matrix = true
-targets = ["ci-tools", "dev-launcher", "governance", "repo-tasks"]
+targets = ["agent-scripts", "ci-tools", "dev-launcher", "repo-tasks"]
 paths = [
   ".config/nextest.toml",
   ".gitattributes",
@@ -527,7 +532,7 @@ id = "check-deep"
 emoji = "🔬"
 toolchains = ["rust-miri", "rust"]
 tool_deps = ["tarski"]
-needs = ["check-s0", "check-lint-rust"]
+needs = ["check-tarski", "check-lint-rust"]
 os_matrix = true
 timeout_minutes = 30
 targets = [
@@ -608,7 +613,6 @@ id = "build-release"
 emoji = "📦"
 toolchains = ["node", "rust-clippy"]
 needs = [
-  "check-s0",
   "check-types-ts",
   "check-lint-rust",
 ]

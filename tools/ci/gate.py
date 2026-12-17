@@ -96,7 +96,7 @@ def evaluate_gate(config: CiConfig, needs_context: dict[str, object]) -> GateRep
 
   rows: list[GateRow] = []
   for leg in expand_job_legs(config):
-    scheduled = outputs.get(leg.job.id) == "true"
+    scheduled = outputs.get(leg.yaml_id) == "true"
     job_entry = cast("dict[str, object]", needs_context.get(leg.yaml_id, {}))
     result = str(job_entry.get("result", "missing"))
     row_ok, badge = _classify_job(determine_ok, scheduled, result)

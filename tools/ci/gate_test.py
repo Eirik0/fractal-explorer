@@ -13,15 +13,15 @@ def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() ->
   live_cfg = config.load_config()
   legs = config.expand_job_legs(live_cfg)
   outputs = {
-    job.id: ("true" if job.id in {"check-format-rust", "check-s0"} else "false")
-    for job in live_cfg.jobs
+    leg.yaml_id: ("true" if leg.job.id in {"check-format-rust", "check-tarski"} else "false")
+    for leg in legs
   }
 
   passing_needs: dict[str, object] = {
     "determine-which-jobs": {"result": "success", "outputs": outputs},
     **{
       leg.yaml_id: {
-        "result": "success" if leg.job.id in {"check-format-rust", "check-s0"} else "skipped"
+        "result": "success" if leg.job.id in {"check-format-rust", "check-tarski"} else "skipped"
       }
       for leg in legs
     },
@@ -31,15 +31,34 @@ def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() ->
   assert len(pass_report.rows) == len(legs)
   assert "✅ All Checks Passed" in gate.render_gate_summary(pass_report)
 
+  primary_only_outputs = {
+    **outputs,
+    "check-tarski-windows": "false",
+    "check-tarski-macos": "false",
+  }
+  primary_only_needs: dict[str, object] = {
+    **passing_needs,
+    "determine-which-jobs": {"result": "success", "outputs": primary_only_outputs},
+    "check-tarski-windows": {"result": "skipped"},
+    "check-tarski-macos": {"result": "skipped"},
+  }
+  primary_only_report = gate.evaluate_gate(live_cfg, primary_only_needs)
+  assert primary_only_report.passed
+  win_skipped_row = next(
+    row for row in primary_only_report.rows if row.yaml_id == "check-tarski-windows"
+  )
+  assert not win_skipped_row.scheduled
+  assert "Skipped" in win_skipped_row.badge
+
   win_leg_fail_needs: dict[str, object] = {
     **passing_needs,
-    "check-s0-windows": {"result": "failure"},
+    "check-tarski-windows": {"result": "failure"},
   }
   win_fail_report = gate.evaluate_gate(live_cfg, win_leg_fail_needs)
   assert not win_fail_report.passed
   assert "❌ CI Gate Failed" in gate.render_gate_summary(win_fail_report)
-  ubuntu_row = next(row for row in win_fail_report.rows if row.yaml_id == "check-s0")
-  win_row = next(row for row in win_fail_report.rows if row.yaml_id == "check-s0-windows")
+  ubuntu_row = next(row for row in win_fail_report.rows if row.yaml_id == "check-tarski")
+  win_row = next(row for row in win_fail_report.rows if row.yaml_id == "check-tarski-windows")
   assert ubuntu_row.passed
   assert not win_row.passed
   assert "Failed" in win_row.badge
@@ -48,7 +67,7 @@ def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() ->
   blocked_needs: dict[str, object] = {
     **passing_needs,
     "determine-which-jobs": {"result": "success", "outputs": blocked_outputs},
-    "check-s0": {"result": "failure"},
+    "check-tarski": {"result": "failure"},
     "check-thresholds": {"result": "skipped"},
   }
   blocked_report = gate.evaluate_gate(live_cfg, blocked_needs)
@@ -91,7 +110,7 @@ def test_gate_cli_writes_summary_and_returns_expected_exit_codes(
   needs_payload = {
     "determine-which-jobs": {
       "result": "success",
-      "outputs": {job.id: "false" for job in live_cfg.jobs},
+      "outputs": {leg.yaml_id: "false" for leg in legs},
     },
     **{leg.yaml_id: {"result": "skipped"} for leg in legs},
   }

@@ -14,6 +14,7 @@ from tools.ci.config import (
   CiConfig,
   JobSpec,
   TargetNode,
+  expand_job_legs,
   load_config,
 )
 
@@ -29,6 +30,7 @@ class JobDecision:
   job: JobSpec
   run: bool
   matched_files: tuple[str, ...]
+  matrix_run: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -66,7 +68,7 @@ def run_cli(
     config = load_config(DEFAULT_CONFIG_PATH, REPO_ROOT)
     changed = collect_pr_changed_files(REPO_ROOT, base_ref) if event_name == "pull_request" else ()
     plan = evaluate_changes(config, event_name, changed, dispatch_scope=dispatch_scope)
-    _write_github_outputs_and_summary(plan, stdout)
+    _write_github_outputs_and_summary(config, plan, stdout)
   except (OSError, RuntimeError, ValueError) as err:
     stderr.write(f"CI change detection failed: {err}\n")
     return 1
@@ -111,6 +113,7 @@ def evaluate_changes(
         job=job,
         run=not job.dispatch_only,
         matched_files=() if job.dispatch_only else infra_matches,
+        matrix_run=job.os_matrix and not job.dispatch_only,
       )
       for job in config.jobs
     )
@@ -127,6 +130,7 @@ def evaluate_changes(
         job=job,
         run=not job.dispatch_only,
         matched_files=() if job.dispatch_only else unowned,
+        matrix_run=job.os_matrix and not job.dispatch_only,
       )
       for job in config.jobs
     )
@@ -136,10 +140,16 @@ def evaluate_changes(
     job.id: () if job.dispatch_only else _evaluate_job_triggers(job, target_state, changed_files)
     for job in config.jobs
   }
-  _apply_producer_closure(config.jobs, matched_by_job)
+  matrix_by_job = {job.id: job.os_matrix and bool(matched_by_job[job.id]) for job in config.jobs}
+  _apply_producer_closure(config.jobs, matched_by_job, matrix_by_job)
 
   decisions = tuple(
-    JobDecision(job=job, run=bool(matched_by_job[job.id]), matched_files=matched_by_job[job.id])
+    JobDecision(
+      job=job,
+      run=bool(matched_by_job[job.id]),
+      matched_files=matched_by_job[job.id],
+      matrix_run=matrix_by_job[job.id],
+    )
     for job in config.jobs
   )
   return DetectionPlan(None, changed_files, decisions)
@@ -163,7 +173,10 @@ def render_detection_summary(plan: DetectionPlan) -> str:
     )
   lines.extend(["", "| Job | Decision | Matched Trigger |", "| :--- | :--- | :--- |"])
   for item in plan.decisions:
-    status = "▶️ Run" if item.run else "⏭️ Skip"
+    if item.run and item.job.os_matrix and not item.matrix_run:
+      status = "▶️ Run (primary OS)"
+    else:
+      status = "▶️ Run" if item.run else "⏭️ Skip"
     if not item.run and item.job.dispatch_only:
       trigger = "*(workflow_dispatch only)*"
     elif item.run and not item.matched_files and plan.unconditional_reason is not None:
@@ -184,7 +197,10 @@ def _evaluate_dispatch_plan(
   normalized = dispatch_scope.strip() or "all"
   if normalized == "all":
     reason = f"Event is `{event_name}` (scope `all`); running all jobs unconditionally."
-    decisions = tuple(JobDecision(job=job, run=True, matched_files=()) for job in config.jobs)
+    decisions = tuple(
+      JobDecision(job=job, run=True, matched_files=(), matrix_run=job.os_matrix)
+      for job in config.jobs
+    )
     return DetectionPlan(reason, changed_files, decisions)
 
   dispatch_ids = {job.id for job in config.jobs if job.dispatch_only}
@@ -195,10 +211,17 @@ def _evaluate_dispatch_plan(
   matched_by_job: dict[str, tuple[str, ...]] = {
     job.id: ("(dispatch)",) if job.id == normalized else () for job in config.jobs
   }
-  _apply_producer_closure(config.jobs, matched_by_job)
+  matrix_by_job = {job.id: job.os_matrix and bool(matched_by_job[job.id]) for job in config.jobs}
+  _apply_producer_closure(config.jobs, matched_by_job, matrix_by_job)
   reason = f"Event is `{event_name}` (scope `{normalized}`); running selected dispatch audit."
   decisions = tuple(
-    JobDecision(job=job, run=bool(matched_by_job[job.id]), matched_files=()) for job in config.jobs
+    JobDecision(
+      job=job,
+      run=bool(matched_by_job[job.id]),
+      matched_files=(),
+      matrix_run=matrix_by_job[job.id],
+    )
+    for job in config.jobs
   )
   return DetectionPlan(reason, changed_files, decisions)
 
@@ -281,6 +304,7 @@ def _evaluate_job_triggers(
 def _apply_producer_closure(
   jobs: tuple[JobSpec, ...],
   matched_by_job: dict[str, tuple[str, ...]],
+  matrix_by_job: dict[str, bool],
 ) -> None:
   producers = {job.produces_tool: job.id for job in jobs if job.produces_tool is not None}
   changed = True
@@ -290,10 +314,16 @@ def _apply_producer_closure(
       triggers = matched_by_job[job.id]
       if not triggers:
         continue
+      needs_matrix = matrix_by_job[job.id]
       for tool_id in job.tool_deps:
         producer_id = producers.get(tool_id)
-        if producer_id is not None and not matched_by_job[producer_id]:
+        if producer_id is None:
+          continue
+        if not matched_by_job[producer_id]:
           matched_by_job[producer_id] = triggers
+          changed = True
+        if needs_matrix and not matrix_by_job[producer_id]:
+          matrix_by_job[producer_id] = True
           changed = True
 
 
@@ -331,10 +361,18 @@ def _is_safe_ref(value: str) -> bool:
   return bool(value) and all(ch.isascii() and (ch.isalnum() or ch in "_./-") for ch in value)
 
 
-def _write_github_outputs_and_summary(plan: DetectionPlan, stdout: TextIO) -> None:
-  output_lines = "".join(
-    f"{item.job.id}={'true' if item.run else 'false'}\n" for item in plan.decisions
-  )
+def _write_github_outputs_and_summary(
+  config: CiConfig,
+  plan: DetectionPlan,
+  stdout: TextIO,
+) -> None:
+  decision_by_id = {item.job.id: item for item in plan.decisions}
+  lines: list[str] = []
+  for leg in expand_job_legs(config):
+    decision = decision_by_id[leg.job.id]
+    enabled = decision.run if leg.is_primary else decision.matrix_run
+    lines.append(f"{leg.yaml_id}={'true' if enabled else 'false'}\n")
+  output_lines = "".join(lines)
   github_output = os.environ.get("GITHUB_OUTPUT")
   if github_output:
     with Path(github_output).open("a", encoding="utf-8") as handle:

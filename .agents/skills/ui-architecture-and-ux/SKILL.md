@@ -81,7 +81,7 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 
 ## Verification
 
-1. Fast iteration: `just check-s0`, `just check-lint-ts`, `just check-types-ts`, and
+1. Fast iteration: `just check-tarski`, `just check-lint-ts`, `just check-types-ts`, and
    `just check-tests-ui`.
 2. Final gate: `just fix` followed by `just check` (verifies Vite `ecma: 2022` `#private`
    minification, `bundle_smoke_test.ts`, and `embed-assets`).

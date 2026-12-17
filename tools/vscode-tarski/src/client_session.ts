@@ -415,12 +415,12 @@ export class TarskiClientSession
     if (!this.#unbuiltNoticeLogged) {
       this.#unbuiltNoticeLogged = true;
       this.#output.appendLine(
-        "[tarski] Prebuilt tarski binary not found. Run 'just check-s0' (or 'cargo build --manifest-path tools/tarski/Cargo.toml --bin tarski') to activate live diagnostics.",
+        "[tarski] Prebuilt tarski binary not found. Run 'just check-tarski' (or 'cargo build --manifest-path tools/tarski/Cargo.toml --bin tarski') to activate live diagnostics.",
       );
     }
     this.#statusBar.text = "$(circle-slash) Tarski (unbuilt)";
     this.#statusBar.tooltip =
-      "Prebuilt tarski binary not found. Run 'just check-s0' to enable live Stratum S0 diagnostics (click for Output details).";
+      "Prebuilt tarski binary not found. Run 'just check-tarski' to enable live Stratum S0 diagnostics (click for Output details).";
     this.#statusBar.command = SHOW_OUTPUT_COMMAND_ID;
     this.#statusBar.show();
   }

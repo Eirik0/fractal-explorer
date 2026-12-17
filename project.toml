@@ -188,7 +188,24 @@ stratum = "s2"
 
 [[targets]]
 deps = ["ci-tools", "tarski"]
-id = "governance"
+id = "agent-scripts"
+paths = [
+  ".agents/hooks.json",
+  ".agents/review_overlay.md",
+  ".agents/skills/*/references/**",
+  ".agents/skills/*/scripts/**",
+]
+stratum = "s2"
+
+[[targets]]
+deps = []
+exclude_paths = [
+  ".agents/hooks.json",
+  ".agents/review_overlay.md",
+  ".agents/skills/*/references/**",
+  ".agents/skills/*/scripts/**",
+]
+id = "docs"
 paths = [
   ".agents/**",
   "AGENTS.md",
