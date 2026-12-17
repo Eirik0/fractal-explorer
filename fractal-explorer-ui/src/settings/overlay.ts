@@ -1,8 +1,8 @@
 import { assert } from "../assert.ts";
-import { WORKER_INDICATOR_SETTINGS, type WorkerMessage } from "../worker/worker_api.ts";
+import { type RenderTransport } from "../render_transport.ts";
 import { createCheckboxSettingRow } from "./controls_dom.ts";
 
-export function mountOverlaySettings(worker: Worker): void {
+export function mountOverlaySettings(transport: RenderTransport): void {
   const overlaySettings = document.querySelector<HTMLFieldSetElement>("#overlay-settings");
   assert(overlaySettings, "Required overlay settings element not found in the DOM");
 
@@ -11,13 +11,11 @@ export function mountOverlaySettings(worker: Worker): void {
   let completionIndicator = true;
 
   const sendIndicatorSettings = (): void => {
-    const message: WorkerMessage = {
-      type: WORKER_INDICATOR_SETTINGS,
+    transport.sendIndicatorSettings({
       renderIndicator,
       splitIndicator,
       completionIndicator,
-    };
-    worker.postMessage(message);
+    });
   };
 
   const renderIndicatorRow = createCheckboxSettingRow(

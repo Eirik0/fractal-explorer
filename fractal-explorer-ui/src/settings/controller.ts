@@ -1,7 +1,7 @@
 import { assert } from "../assert.ts";
 import { CLIENT_RESET_VIEW, type ServerInit } from "../protocol_api.ts";
+import { type RenderTransport } from "../render_transport.ts";
 import { type Viewport } from "../viewport.ts";
-import { postClientMessage } from "../worker/worker_transport.ts";
 import { mountColorSettings } from "./color.ts";
 import { mountFractalSettings } from "./fractal.ts";
 import { mountGeneralSettings } from "./general.ts";
@@ -9,7 +9,7 @@ import { mountOverlaySettings } from "./overlay.ts";
 import { mountRenderSettings } from "./render.ts";
 
 export function initializeSettingsController(
-  worker: Worker,
+  transport: RenderTransport,
   viewport: Viewport,
   init: ServerInit,
 ): () => void {
@@ -35,7 +35,7 @@ export function initializeSettingsController(
   resetViewButton.addEventListener(
     "click",
     () => {
-      postClientMessage(worker, { type: CLIENT_RESET_VIEW });
+      transport.sendClientMessage({ type: CLIENT_RESET_VIEW });
     },
     { signal },
   );
@@ -43,10 +43,10 @@ export function initializeSettingsController(
   initializeTabs(settingsPane, signal);
 
   mountGeneralSettings(viewport);
-  mountFractalSettings(worker, init.fractal);
-  mountRenderSettings(worker, init);
-  mountOverlaySettings(worker);
-  mountColorSettings(worker, init.palette);
+  mountFractalSettings(transport, init.fractal);
+  mountRenderSettings(transport, init);
+  mountOverlaySettings(transport);
+  mountColorSettings(transport, init.palette);
 
   return (): void => {
     abort.abort();

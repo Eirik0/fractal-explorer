@@ -3,9 +3,10 @@ import { describe, it } from "node:test";
 
 import * as fc from "fast-check";
 
-import { MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from "./protocol_api.ts";
+import { type ClientMessage, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from "./protocol_api.ts";
+import { type RenderTransport } from "./render_transport.ts";
+import { type OverlayResize } from "./transport_api.ts";
 import { Viewport, computeViewportSizes } from "./viewport.ts";
-import { type WorkerMessage } from "./worker/worker_api.ts";
 
 void describe("computeViewportSizes", () => {
   void it("scales both fractal and overlay canvases by pixelRatio when HiDPI is enabled", () => {
@@ -51,7 +52,7 @@ void describe("computeViewportSizes", () => {
     const target = globalThis as Record<string, unknown>;
     const saved = new Map<string, PropertyDescriptor | undefined>();
     const activeListeners = new Set<() => void>();
-    const posted: WorkerMessage[] = [];
+    const posted: (ClientMessage | OverlayResize)[] = [];
 
     const overrides: readonly (readonly [string, unknown])[] = [
       ["devicePixelRatio", 2],
@@ -95,13 +96,17 @@ void describe("computeViewportSizes", () => {
     }
 
     try {
-      const fakeWorker = {
-        postMessage: (msg: WorkerMessage): void => {
+      const fakeTransport: RenderTransport = {
+        sendClientMessage: msg => {
           posted.push(msg);
         },
-      } as unknown as Worker;
+        sendOverlayResize: resize => {
+          posted.push(resize);
+        },
+        sendIndicatorSettings: () => {},
+      };
 
-      const viewport = new Viewport(fakeWorker);
+      const viewport = new Viewport(fakeTransport);
       assert.equal(posted.length, 2);
       assert.equal(activeListeners.size, 2);
 

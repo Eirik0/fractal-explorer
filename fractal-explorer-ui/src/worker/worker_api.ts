@@ -1,4 +1,5 @@
 import { type ClientMessage } from "../protocol_api.ts";
+import { type IndicatorSettings, type OverlayResize } from "../transport_api.ts";
 
 export const WORKER_INIT = 0;
 export const WORKER_OVERLAY_RESIZE = 1;
@@ -12,18 +13,12 @@ export interface WorkerInit {
   readonly pixelRatio: number;
 }
 
-export interface WorkerOverlayResize {
+export interface WorkerOverlayResize extends OverlayResize {
   readonly type: typeof WORKER_OVERLAY_RESIZE;
-  readonly width: number;
-  readonly height: number;
-  readonly pixelRatio: number;
 }
 
-export interface WorkerIndicatorSettings {
+export interface WorkerIndicatorSettings extends IndicatorSettings {
   readonly type: typeof WORKER_INDICATOR_SETTINGS;
-  readonly renderIndicator: boolean;
-  readonly splitIndicator: boolean;
-  readonly completionIndicator: boolean;
 }
 
 export interface WorkerClientEnvelope {

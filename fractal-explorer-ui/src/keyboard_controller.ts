@@ -1,5 +1,5 @@
 import { CLIENT_RESET_VIEW } from "./protocol_api.ts";
-import { postClientMessage } from "./worker/worker_transport.ts";
+import { type RenderTransport } from "./render_transport.ts";
 
 export interface ShortcutEventInfo {
   readonly key: string;
@@ -10,7 +10,7 @@ export interface ShortcutEventInfo {
   readonly isInsidePanel?: boolean | undefined;
 }
 
-export function initializeKeyboardController(worker: Worker): () => void {
+export function initializeKeyboardController(transport: RenderTransport): () => void {
   const abort = new AbortController();
   globalThis.addEventListener(
     "keydown",
@@ -29,7 +29,7 @@ export function initializeKeyboardController(worker: Worker): () => void {
       });
       if (!isShortcut) return;
       event.preventDefault();
-      postClientMessage(worker, { type: CLIENT_RESET_VIEW });
+      transport.sendClientMessage({ type: CLIENT_RESET_VIEW });
     },
     { signal: abort.signal },
   );

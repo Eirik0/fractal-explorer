@@ -5,7 +5,7 @@ import {
   FRACTAL_MANDELBROT,
   type FractalDescriptor,
 } from "../protocol_api.ts";
-import { postClientMessage } from "../worker/worker_transport.ts";
+import { type RenderTransport } from "../render_transport.ts";
 import { createDiv, createSelectRow, createSliderSetting } from "./controls_dom.ts";
 
 type FractalKind = FractalDescriptor["fractal"];
@@ -21,7 +21,10 @@ const FRACTAL_OPTIONS: [FractalKind, string][] = [
   [FRACTAL_JULIA, LABEL_JULIA],
 ];
 
-export function mountFractalSettings(worker: Worker, initialFractal: FractalDescriptor): void {
+export function mountFractalSettings(
+  transport: RenderTransport,
+  initialFractal: FractalDescriptor,
+): void {
   const fractalSettings = document.querySelector<HTMLFieldSetElement>("#fractal-settings");
 
   assert(fractalSettings, "Required fractal settings element not found in the DOM");
@@ -33,7 +36,7 @@ export function mountFractalSettings(worker: Worker, initialFractal: FractalDesc
   const fractalParams = createDiv("settings-group-body");
 
   const sendFractalSettings = (): void => {
-    postClientMessage(worker, {
+    transport.sendClientMessage({
       type: CLIENT_FRACTAL_SETTINGS,
       fractal: buildFractalDescriptor(fractal, cx, cy),
     });

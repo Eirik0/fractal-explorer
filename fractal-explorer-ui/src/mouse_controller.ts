@@ -1,13 +1,13 @@
 import { CLIENT_PAN, CLIENT_ZOOM } from "./protocol_api.ts";
+import { type RenderTransport } from "./render_transport.ts";
 import { type Viewport } from "./viewport.ts";
-import { postClientMessage } from "./worker/worker_transport.ts";
 
 const DOM_DELTA_LINE = 1;
 const DOM_DELTA_PAGE = 2;
 const LINE_DELTA_PIXELS = 32;
 
 export function initializeMouseController(
-  worker: Worker,
+  transport: RenderTransport,
   canvas: HTMLCanvasElement,
   viewport: Viewport,
 ): () => void {
@@ -44,7 +44,7 @@ export function initializeMouseController(
       pointerX = event.clientX;
       pointerY = event.clientY;
       if (dx === 0 && dy === 0) return;
-      postClientMessage(worker, { type: CLIENT_PAN, dx, dy });
+      transport.sendClientMessage({ type: CLIENT_PAN, dx, dy });
     },
     { signal },
   );
@@ -60,7 +60,7 @@ export function initializeMouseController(
       const delta = normalizeWheelDelta(event.deltaY, event.deltaMode, globalThis.innerHeight);
       if (delta === 0) return;
       const scale = viewport.getScale();
-      postClientMessage(worker, {
+      transport.sendClientMessage({
         type: CLIENT_ZOOM,
         x: event.clientX * scale,
         y: event.clientY * scale,

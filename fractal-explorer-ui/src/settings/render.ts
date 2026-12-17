@@ -10,7 +10,7 @@ import {
   type RenderStrategyDescriptor,
   type ServerInit,
 } from "../protocol_api.ts";
-import { postClientMessage } from "../worker/worker_transport.ts";
+import { type RenderTransport } from "../render_transport.ts";
 import {
   createCheckboxMaskSetting,
   createLogSliderSetting,
@@ -46,7 +46,7 @@ const PASS_OPTIONS: readonly (readonly [number, string])[] = [
   [11, "4096x"],
 ];
 
-export function mountRenderSettings(worker: Worker, init: ServerInit): void {
+export function mountRenderSettings(transport: RenderTransport, init: ServerInit): void {
   const renderSettings = document.querySelector<HTMLFieldSetElement>("#render-settings");
   assert(renderSettings, "Required render settings element not found in the DOM");
 
@@ -55,7 +55,7 @@ export function mountRenderSettings(worker: Worker, init: ServerInit): void {
   let passMask = init.passMask;
 
   const sendRenderSettings = (): void => {
-    postClientMessage(worker, {
+    transport.sendClientMessage({
       type: CLIENT_RENDER_SETTINGS,
       maxIterations,
       strategy,
@@ -96,7 +96,7 @@ export function mountRenderSettings(worker: Worker, init: ServerInit): void {
     [1, init.threads.maxThreads, 1],
     init.threads.threadCount,
     threadCount => {
-      postClientMessage(worker, {
+      transport.sendClientMessage({
         type: CLIENT_THREAD_SETTINGS,
         threadCount,
       });

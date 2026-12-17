@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { initializeKeyboardController, isResetViewShortcut } from "./keyboard_controller.ts";
+import { type RenderTransport } from "./render_transport.ts";
 
 void describe("isResetViewShortcut", () => {
   void it("matches unmodified R anywhere outside text inputs and Home outside settings controls", () => {
@@ -154,7 +155,12 @@ void describe("isResetViewShortcut", () => {
       writable: true,
     });
     try {
-      const dispose = initializeKeyboardController({} as unknown as Worker);
+      const noopTransport: RenderTransport = {
+        sendClientMessage: () => {},
+        sendOverlayResize: () => {},
+        sendIndicatorSettings: () => {},
+      };
+      const dispose = initializeKeyboardController(noopTransport);
       assert.equal(activeCount, 1);
       dispose();
       assert.equal(activeCount, 0);

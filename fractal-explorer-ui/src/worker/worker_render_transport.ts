@@ -1,0 +1,43 @@
+import { type ClientMessage } from "../protocol_api.ts";
+import { type RenderTransport } from "../render_transport.ts";
+import { type IndicatorSettings, type OverlayResize } from "../transport_api.ts";
+import {
+  WORKER_CLIENT_MESSAGE,
+  WORKER_INDICATOR_SETTINGS,
+  WORKER_OVERLAY_RESIZE,
+  type WorkerMessage,
+} from "./worker_api.ts";
+
+export interface WorkerMessageTarget {
+  postMessage(message: WorkerMessage): void;
+}
+
+export function createWorkerRenderTransport(target: WorkerMessageTarget): RenderTransport {
+  return {
+    sendClientMessage: (payload: ClientMessage): void => {
+      const message: WorkerMessage = {
+        type: WORKER_CLIENT_MESSAGE,
+        payload,
+      };
+      target.postMessage(message);
+    },
+    sendOverlayResize: (resize: OverlayResize): void => {
+      const message: WorkerMessage = {
+        type: WORKER_OVERLAY_RESIZE,
+        width: resize.width,
+        height: resize.height,
+        pixelRatio: resize.pixelRatio,
+      };
+      target.postMessage(message);
+    },
+    sendIndicatorSettings: (indicators: IndicatorSettings): void => {
+      const message: WorkerMessage = {
+        type: WORKER_INDICATOR_SETTINGS,
+        renderIndicator: indicators.renderIndicator,
+        splitIndicator: indicators.splitIndicator,
+        completionIndicator: indicators.completionIndicator,
+      };
+      target.postMessage(message);
+    },
+  };
+}

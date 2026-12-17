@@ -4,6 +4,7 @@ import { initializeMouseController } from "./mouse_controller.ts";
 import { initializeSettingsController } from "./settings/controller.ts";
 import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "./viewport.ts";
 import { WORKER_INIT, type WorkerMessage } from "./worker/worker_api.ts";
+import { createWorkerRenderTransport } from "./worker/worker_render_transport.ts";
 import { readServerMessage } from "./worker/worker_transport.ts";
 
 const fractalCanvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
@@ -21,15 +22,16 @@ const offscreenFractal = fractalCanvas.transferControlToOffscreen();
 const offscreenOverlay = overlayCanvas.transferControlToOffscreen();
 
 const worker = new Worker(new URL("worker/client.ts", import.meta.url), { type: "module" });
+const transport = createWorkerRenderTransport(worker);
 
 worker.addEventListener(
   "message",
   (event: MessageEvent<unknown>) => {
     const message = readServerMessage(event);
-    const viewport = new Viewport(worker);
-    initializeMouseController(worker, fractalCanvas, viewport);
-    initializeKeyboardController(worker);
-    initializeSettingsController(worker, viewport, message);
+    const viewport = new Viewport(transport);
+    initializeMouseController(transport, fractalCanvas, viewport);
+    initializeKeyboardController(transport);
+    initializeSettingsController(transport, viewport, message);
   },
   { once: true },
 );

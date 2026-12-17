@@ -1,6 +1,5 @@
 import { CLIENT_RESIZE, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from "./protocol_api.ts";
-import { WORKER_OVERLAY_RESIZE, type WorkerMessage } from "./worker/worker_api.ts";
-import { postClientMessage } from "./worker/worker_transport.ts";
+import { type RenderTransport } from "./render_transport.ts";
 
 export interface CanvasDimensions {
   readonly width: number;
@@ -47,7 +46,7 @@ export function computeViewportSizes(
 }
 
 export class Viewport {
-  readonly #worker: Worker;
+  readonly #transport: RenderTransport;
   readonly #abort = new AbortController();
   #highDpi = true;
   #scale = 1;
@@ -57,8 +56,8 @@ export class Viewport {
   #lastOverlayHeight = 0;
   #lastPixelRatio = 0;
 
-  constructor(worker: Worker) {
-    this.#worker = worker;
+  constructor(transport: RenderTransport) {
+    this.#transport = transport;
     this.#sendResize();
     globalThis.addEventListener(
       "resize",
@@ -70,12 +69,12 @@ export class Viewport {
     this.#watchDevicePixelRatio();
   }
 
-  public isHighDpi(): boolean {
-    return this.#highDpi;
-  }
-
   public getScale(): number {
     return this.#scale;
+  }
+
+  public isHighDpi(): boolean {
+    return this.#highDpi;
   }
 
   public setHighDpi(enabled: boolean): void {
@@ -125,19 +124,17 @@ export class Viewport {
       this.#lastOverlayWidth = overlayWidth;
       this.#lastOverlayHeight = overlayHeight;
       this.#lastPixelRatio = pixelRatio;
-      const overlayMessage: WorkerMessage = {
-        type: WORKER_OVERLAY_RESIZE,
+      this.#transport.sendOverlayResize({
         width: overlayWidth,
         height: overlayHeight,
         pixelRatio,
-      };
-      this.#worker.postMessage(overlayMessage);
+      });
     }
 
     if (width !== this.#lastWidth || height !== this.#lastHeight) {
       this.#lastWidth = width;
       this.#lastHeight = height;
-      postClientMessage(this.#worker, {
+      this.#transport.sendClientMessage({
         type: CLIENT_RESIZE,
         width,
         height,

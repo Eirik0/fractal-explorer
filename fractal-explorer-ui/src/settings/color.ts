@@ -5,7 +5,7 @@ import {
   MAX_COLOR_STEPS,
   MAX_PALETTE_STOPS,
 } from "../protocol_api.ts";
-import { postClientMessage } from "../worker/worker_transport.ts";
+import { type RenderTransport } from "../render_transport.ts";
 import {
   createButton,
   createColorSettingRow,
@@ -24,8 +24,11 @@ export interface RgbColor {
   readonly b: number;
 }
 
-export function mountColorSettings(worker: Worker, initialPalette: readonly ColorStep[]): void {
-  new ColorSettings(worker, initialPalette);
+export function mountColorSettings(
+  transport: RenderTransport,
+  initialPalette: readonly ColorStep[],
+): void {
+  new ColorSettings(transport, initialPalette);
 }
 
 export function formatPaletteBackground(stops: readonly (readonly [string, number])[]): string {
@@ -65,7 +68,7 @@ export function hexToRgb(hex: string): RgbColor {
 }
 
 class ColorSettings {
-  readonly #worker: Worker;
+  readonly #transport: RenderTransport;
   readonly #previewBar: HTMLDivElement;
   readonly #swatchesContainer: HTMLDivElement;
   readonly #addButton: HTMLButtonElement;
@@ -75,8 +78,8 @@ class ColorSettings {
   readonly #stops: ColorStop[] = [];
   #selectedStop: ColorStop | undefined = undefined;
 
-  constructor(worker: Worker, initialPalette: readonly ColorStep[]) {
-    this.#worker = worker;
+  constructor(transport: RenderTransport, initialPalette: readonly ColorStep[]) {
+    this.#transport = transport;
     const paletteOverview = document.querySelector<HTMLFieldSetElement>("#palette-overview");
     const colorEditor = document.querySelector<HTMLFieldSetElement>("#color-editor");
     const colorEditorControls = document.querySelector<HTMLDivElement>("#color-editor-controls");
@@ -204,7 +207,7 @@ class ColorSettings {
   }
 
   #sendColorSettings(): void {
-    postClientMessage(this.#worker, {
+    this.#transport.sendClientMessage({
       type: CLIENT_COLOR_SETTINGS,
       palette: this.#stops.map(stop => stop.toColorStep()),
     });

@@ -1,17 +1,5 @@
-import { type ClientMessage, type ServerMessage } from "../protocol_api.ts";
-import { WORKER_CLIENT_MESSAGE, type WorkerMessage } from "./worker_api.ts";
-
-export interface WorkerMessageTarget {
-  postMessage(message: WorkerMessage): void;
-}
-
-export function postClientMessage(target: WorkerMessageTarget, payload: ClientMessage): void {
-  const message: WorkerMessage = {
-    type: WORKER_CLIENT_MESSAGE,
-    payload,
-  };
-  target.postMessage(message);
-}
+import { type ServerMessage } from "../protocol_api.ts";
+import { type WorkerMessage } from "./worker_api.ts";
 
 export function parseServerMessage(raw: string): ServerMessage {
   const parsed: unknown = JSON.parse(raw);
@@ -25,6 +13,6 @@ export function readServerMessage(event: MessageEvent<unknown>): ServerMessage {
 }
 
 export function readWorkerMessage(event: MessageEvent<unknown>): WorkerMessage {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Main thread posts typed WorkerMessage payloads via postClientMessage and typed envelopes
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Main thread posts typed WorkerMessage payloads via createWorkerRenderTransport and typed envelopes
   return event.data as WorkerMessage;
 }

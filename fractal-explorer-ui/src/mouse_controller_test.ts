@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { initializeMouseController, normalizeWheelDelta } from "./mouse_controller.ts";
+import { type RenderTransport } from "./render_transport.ts";
 import { type Viewport } from "./viewport.ts";
 
 void describe("normalizeWheelDelta", () => {
@@ -26,7 +27,12 @@ void describe("normalizeWheelDelta", () => {
       },
     } as unknown as HTMLCanvasElement;
 
-    const dispose = initializeMouseController({} as unknown as Worker, fakeCanvas, {
+    const noopTransport: RenderTransport = {
+      sendClientMessage: () => {},
+      sendOverlayResize: () => {},
+      sendIndicatorSettings: () => {},
+    };
+    const dispose = initializeMouseController(noopTransport, fakeCanvas, {
       getScale: () => 1,
     } as unknown as Viewport);
     assert.equal(activeEvents.size, 6);
