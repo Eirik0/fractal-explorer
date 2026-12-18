@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::check_languages;
+use super::{check_language_file, check_languages};
 use crate::config::{GeneralConfig, Stratum, TargetSpec, TarskiConfig, TopologyConfig};
 use crate::rules::proofs::gfm_heading_slugs;
 use crate::test_support::parse_txtar;
@@ -165,6 +165,139 @@ fn host_package_test_may_bind_loopback() {
     "expected S1 library impl hook and free fn hook to fire while host_packages hook passes: {diags:?}"
   );
   assert_eq!(diags.len(), 2, "{diags:?}");
+}
+
+const CARGO_LINKAGE_ARCHIVE: &str = r#"
+-- crates/my-demo/Cargo.toml --
+[package]
+name = "my-demo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+base-dep = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+
+[target.'cfg(unix)'.dev-dependencies]
+unix-dev = "0.1"
+
+[target.'cfg(windows)'.build-dependencies]
+win-build = "0.1"
+-- crates/my-demo/src/lib.rs --
+use base_dep::Item;
+use wasm_bindgen::JsValue;
+
+pub fn api() {
+  let _ = (Item, JsValue);
+}
+-- crates/my-demo/src/helper.rs --
+use my_demo::api;
+
+pub fn call_self() {
+  api();
+}
+-- crates/my-demo/src/main.rs --
+use my_demo::api;
+
+fn main() {
+  api();
+}
+-- crates/my-demo/examples/demo.rs --
+use my_demo::api;
+use unix_dev::Helper;
+use win_build::Tool;
+
+fn main() {
+  let _ = (Helper, Tool);
+  api();
+}
+-- crates/my-demo/benches/perf.rs --
+use my_demo::api;
+
+fn main() {
+  api();
+}
+-- crates/my-demo/src/bin/cli.rs --
+use my_demo::api;
+
+fn main() {
+  api();
+}
+-- crates/custom-pkg/Cargo.toml --
+[package]
+name = "custom-pkg"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "renamed-core"
+-- crates/custom-pkg/src/lib.rs --
+pub fn core_api() {}
+-- crates/custom-pkg/examples/use_lib_name.rs --
+use renamed_core::core_api;
+
+fn main() {
+  core_api();
+}
+-- crates/custom-pkg/examples/wrong_pkg_name.rs --
+use custom_pkg::core_api;
+
+fn main() {
+  core_api();
+}
+-- crates/bin-only/Cargo.toml --
+[package]
+name = "bin-only"
+version = "0.1.0"
+edition = "2024"
+-- crates/bin-only/src/main.rs --
+fn main() {}
+-- crates/bin-only/src/bin/extra.rs --
+use bin_only::missing;
+
+fn main() {
+  missing();
+}
+"#;
+
+#[test]
+fn resolves_target_cfg_deps_and_own_lib_linkage_for_cli_and_check_language_file() {
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(CARGO_LINKAGE_ARCHIVE));
+  let cfg = sample_config();
+
+  let all_diags = check_languages(&vfs, &cfg).expect("languages");
+  let checked_files = [
+    "crates/my-demo/src/lib.rs",
+    "crates/my-demo/src/main.rs",
+    "crates/my-demo/src/helper.rs",
+    "crates/my-demo/examples/demo.rs",
+    "crates/my-demo/benches/perf.rs",
+    "crates/my-demo/src/bin/cli.rs",
+    "crates/custom-pkg/examples/use_lib_name.rs",
+    "crates/custom-pkg/examples/wrong_pkg_name.rs",
+    "crates/bin-only/src/bin/extra.rs",
+  ];
+  for rel in checked_files {
+    let cli_prefix: Vec<_> =
+      all_diags.iter().filter(|d| d.file == rel && d.rule == "rust-use-prefix").cloned().collect();
+    let lsp_prefix: Vec<_> = check_language_file(&vfs, &cfg, rel)
+      .expect("check_language_file")
+      .into_iter()
+      .filter(|d| d.rule == "rust-use-prefix")
+      .collect();
+    assert_eq!(cli_prefix, lsp_prefix, "CLI vs LSP mismatch for {rel}");
+  }
+
+  let flagged_files: BTreeSet<&str> =
+    all_diags.iter().filter(|d| d.rule == "rust-use-prefix").map(|d| d.file.as_str()).collect();
+  let expected_flagged = BTreeSet::from([
+    "crates/bin-only/src/bin/extra.rs",
+    "crates/custom-pkg/examples/wrong_pkg_name.rs",
+    "crates/my-demo/src/helper.rs",
+  ]);
+  assert_eq!(flagged_files, expected_flagged, "{all_diags:?}");
 }
 
 fn sample_config() -> TarskiConfig {
