@@ -31,6 +31,7 @@ use syn::{
 
 use crate::config::{Stratum, TarskiConfig, classify_stratum, resolve_posix_join};
 use crate::diagnostics::{Diagnostic, normalize_rel_path};
+use crate::rules::rust_cfg::has_test_attr;
 use crate::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 
 pub(crate) type CrateMountMap = BTreeMap<String, BTreeMap<String, (String, usize)>>;
@@ -385,10 +386,6 @@ fn cfg_test_impl_item_info(impl_item: &ImplItem) -> Option<(usize, String)> {
     }
     _ => None,
   }
-}
-
-fn has_test_attr(attrs: &[Attribute]) -> bool {
-  attrs.iter().any(|attr| attr.path().segments.last().is_some_and(|seg| seg.ident == "test"))
 }
 
 fn extract_path_attr(attrs: &[Attribute]) -> Option<String> {

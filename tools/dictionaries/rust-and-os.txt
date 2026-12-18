@@ -11,6 +11,7 @@ miri
 msvc
 nosniff
 nosystem
+qself
 raii
 rlib
 rmeta

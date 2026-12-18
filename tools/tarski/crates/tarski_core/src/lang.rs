@@ -236,19 +236,37 @@ impl LanguagePass<'_> {
   }
 }
 
+struct CrateExternalDeps {
+  base: BTreeSet<String>,
+  with_own_lib: Option<BTreeSet<String>>,
+}
+
+impl CrateExternalDeps {
+  fn for_file(&self, crate_dir: &str, rel_rs: &str) -> &BTreeSet<String> {
+    if is_external_crate_target_path(crate_dir, rel_rs)
+      && let Some(with_lib) = &self.with_own_lib
+    {
+      return with_lib;
+    }
+    &self.base
+  }
+}
+
 fn collect_crate_roots(files: &[String]) -> BTreeSet<String> {
   files.iter().filter_map(|rel| rel.strip_suffix("/Cargo.toml")).map(str::to_owned).collect()
 }
 
 fn load_all_crate_external_deps(
   vfs: &RepoVfs,
-) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
+) -> Result<BTreeMap<String, CrateExternalDeps>, LintError> {
   let mut map = BTreeMap::new();
   for rel in vfs.files() {
     if rel.ends_with("/Cargo.toml")
       && let Some(dir) = rel.strip_suffix("/Cargo.toml")
     {
-      map.insert(normalize_rel_path(dir), parse_crate_external_deps(vfs, rel)?);
+      let crate_dir = normalize_rel_path(dir);
+      let deps = parse_crate_external_deps(vfs, &crate_dir, rel)?;
+      map.insert(crate_dir, deps);
     }
   }
   Ok(map)
@@ -270,44 +288,92 @@ fn load_enclosing_crate_external_deps(
     .filter(|(dir, _)| rel_rs.starts_with(&format!("{dir}/")))
     .max_by_key(|(dir, _)| dir.len());
   match enclosing {
-    Some((_, manifest_rel)) => parse_crate_external_deps(vfs, manifest_rel).map(Some),
+    Some((dir, manifest_rel)) => {
+      let crate_dir = normalize_rel_path(dir);
+      let crate_deps = parse_crate_external_deps(vfs, &crate_dir, manifest_rel)?;
+      Ok(Some(crate_deps.for_file(&crate_dir, rel_rs).clone()))
+    }
     None => Ok(None),
   }
 }
 
+fn lookup_external_crates<'a>(
+  rel_rs: &str,
+  by_dir: &'a BTreeMap<String, CrateExternalDeps>,
+) -> Option<&'a BTreeSet<String>> {
+  by_dir
+    .iter()
+    .filter(|(dir, _)| rel_rs.starts_with(&format!("{dir}/")))
+    .max_by_key(|(dir, _)| dir.len())
+    .map(|(dir, deps)| deps.for_file(dir, rel_rs))
+}
+
 fn parse_crate_external_deps(
   vfs: &RepoVfs,
+  crate_dir: &str,
   manifest_rel: &str,
-) -> Result<BTreeSet<String>, LintError> {
+) -> Result<CrateExternalDeps, LintError> {
   let raw = vfs.read_utf8(manifest_rel)?;
   let parsed: toml::Value = toml::from_str(raw)
     .map_err(|err| LintError::Parse { path: manifest_rel.to_owned(), message: err.to_string() })?;
-  let mut deps = BTreeSet::from([
+  let mut base = BTreeSet::from([
     "alloc".to_owned(),
     "core".to_owned(),
     "proc_macro".to_owned(),
     "std".to_owned(),
     "test".to_owned(),
   ]);
+  collect_dep_sections(&parsed, &mut base);
+  if let Some(targets) = parsed.get("target").and_then(toml::Value::as_table) {
+    for target_cfg in targets.values() {
+      collect_dep_sections(target_cfg, &mut base);
+    }
+  }
+  let with_own_lib = own_lib_crate_name(vfs, crate_dir, &parsed).map(|lib_name| {
+    let mut extended = base.clone();
+    extended.insert(lib_name);
+    extended
+  });
+  Ok(CrateExternalDeps { base, with_own_lib })
+}
+
+fn collect_dep_sections(table_root: &toml::Value, deps: &mut BTreeSet<String>) {
   for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
-    if let Some(table) = parsed.get(section).and_then(toml::Value::as_table) {
+    if let Some(table) = table_root.get(section).and_then(toml::Value::as_table) {
       for key in table.keys() {
         deps.insert(key.replace('-', "_"));
       }
     }
   }
-  Ok(deps)
 }
 
-fn lookup_external_crates<'a>(
-  rel_rs: &str,
-  by_dir: &'a BTreeMap<String, BTreeSet<String>>,
-) -> Option<&'a BTreeSet<String>> {
-  by_dir
-    .iter()
-    .filter(|(dir, _)| rel_rs.starts_with(&format!("{dir}/")))
-    .max_by_key(|(dir, _)| dir.len())
-    .map(|(_, set)| set)
+fn own_lib_crate_name(vfs: &RepoVfs, crate_dir: &str, parsed: &toml::Value) -> Option<String> {
+  if !vfs.is_file(&format!("{crate_dir}/src/lib.rs")) {
+    return None;
+  }
+  parsed
+    .get("lib")
+    .and_then(toml::Value::as_table)
+    .and_then(|lib| lib.get("name"))
+    .and_then(toml::Value::as_str)
+    .or_else(|| {
+      parsed
+        .get("package")
+        .and_then(toml::Value::as_table)
+        .and_then(|pkg| pkg.get("name"))
+        .and_then(toml::Value::as_str)
+    })
+    .map(|name| name.replace('-', "_"))
+}
+
+fn is_external_crate_target_path(crate_dir: &str, rel_rs: &str) -> bool {
+  let Some(sub) = rel_rs.strip_prefix(crate_dir).and_then(|rest| rest.strip_prefix('/')) else {
+    return false;
+  };
+  sub == "src/main.rs"
+    || sub.starts_with("examples/")
+    || sub.starts_with("benches/")
+    || sub.starts_with("src/bin/")
 }
 
 #[cfg(test)]

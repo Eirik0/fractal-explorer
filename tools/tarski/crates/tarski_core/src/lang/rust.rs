@@ -8,6 +8,7 @@ mod docs;
 mod hygiene;
 mod imports;
 mod outline;
+mod safety;
 mod spacing;
 
 use std::collections::BTreeSet;
@@ -65,6 +66,7 @@ pub(super) fn check_rust_file(
     derives::check_rust_derives(&src_ctx, &parsed, diags);
   } else {
     outline::check_rust_outline(&src_ctx, &parsed, ctx.external_crates, diags);
+    safety::check_rust_safety(&src_ctx, &parsed, diags);
   }
   let hygiene_ctx = RustHygieneContext { cfg: ctx.cfg, crate_roots: ctx.crate_roots };
   hygiene::check_rust_ast_hygiene(rel, &parsed, &hygiene_ctx, mounted_paths_by_crate, diags);

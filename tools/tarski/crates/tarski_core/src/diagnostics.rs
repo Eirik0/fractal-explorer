@@ -113,12 +113,26 @@ struct RawByteSpan {
   end: usize,
 }
 
+#[derive(Debug)]
+struct InvalidByteSpanError {
+  start: usize,
+  end: usize,
+}
+
+impl fmt::Display for InvalidByteSpanError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "invalid ByteSpan {}..{} (start > end)", self.start, self.end)
+  }
+}
+
+impl std::error::Error for InvalidByteSpanError {}
+
 impl TryFrom<RawByteSpan> for ByteSpan {
-  type Error = String;
+  type Error = InvalidByteSpanError;
 
   fn try_from(raw: RawByteSpan) -> Result<Self, Self::Error> {
     if raw.start > raw.end {
-      return Err(format!("invalid ByteSpan {}..{} (start > end)", raw.start, raw.end));
+      return Err(InvalidByteSpanError { start: raw.start, end: raw.end });
     }
     Ok(Self { start: raw.start, end: raw.end })
   }
