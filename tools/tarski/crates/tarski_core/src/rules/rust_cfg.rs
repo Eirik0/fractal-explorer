@@ -23,6 +23,28 @@ pub fn has_cfg_test_attrs(attrs: &[Attribute]) -> bool {
   })
 }
 
+/// Return `true` when any attribute in `attrs` is a test attribute (such as `#[test]` or
+/// `#[tokio::test]`).
+#[must_use]
+pub(crate) fn has_test_attr(attrs: &[Attribute]) -> bool {
+  attrs.iter().any(|attr| attr.path().segments.last().is_some_and(|seg| seg.ident == "test"))
+}
+
+/// Return `true` when a parsed `#[cfg(...)]` predicate requires `test` to be active.
+#[must_use]
+pub(crate) fn cfg_meta_requires_test(meta: &Meta) -> bool {
+  match meta {
+    Meta::Path(p) => p.is_ident("test"),
+    Meta::List(list) if list.path.is_ident("all") => list
+      .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+      .is_ok_and(|args| args.iter().any(cfg_meta_requires_test)),
+    Meta::List(list) if list.path.is_ident("any") => list
+      .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+      .is_ok_and(|args| !args.is_empty() && args.iter().all(cfg_meta_requires_test)),
+    _ => false,
+  }
+}
+
 fn item_attrs(item: &Item) -> Option<&[Attribute]> {
   match item {
     Item::Const(i) => Some(&i.attrs),
@@ -41,19 +63,6 @@ fn item_attrs(item: &Item) -> Option<&[Attribute]> {
     Item::Union(i) => Some(&i.attrs),
     Item::Use(i) => Some(&i.attrs),
     _ => None,
-  }
-}
-
-fn cfg_meta_requires_test(meta: &Meta) -> bool {
-  match meta {
-    Meta::Path(p) => p.is_ident("test"),
-    Meta::List(list) if list.path.is_ident("all") => list
-      .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-      .is_ok_and(|args| args.iter().any(cfg_meta_requires_test)),
-    Meta::List(list) if list.path.is_ident("any") => list
-      .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-      .is_ok_and(|args| !args.is_empty() && args.iter().all(cfg_meta_requires_test)),
-    _ => false,
   }
 }
 
