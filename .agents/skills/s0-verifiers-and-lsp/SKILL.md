@@ -77,11 +77,13 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`):
      `html-require-sri`, and `html-tab-target-parity` (`data-tab-target="#id"`).
    - **Rust, TypeScript, & Python (`lang/rust*`, `lang/ts*`, `lang/python*`):** Single
      `syn::parse_file` per `.rs` file (`attr_order`, `attrs`, `derives`, `docs`, `hygiene`,
-     `imports`, `outline`, `spacing`), single `oxc_parser::Parser` per `.ts` file (`outline`,
-     `declaration_spacing`, `hygiene`, `class_encapsulation`, `identifier_case`, `dom_and_url`,
-     `no_side_effect_assert`, `pure_api_contract`), and single `ruff_python_parser` Python 3.15
-     parse per `.py` file (`syntax`, `outline`, `guards`, `hygiene`), sharing `rules::comments`,
-     `rules::ordering`, and `rules::stepdown` with symmetric production-only outline scopes.
+     `imports`, `outline`, `safety` — enforcing `rust-extern-c-no-panic`, `rust-no-string-error`,
+     and `rust-redact-debug-secrets` (named struct/enum fields) across production `S0`/`S1` code —
+     and `spacing`), single `oxc_parser::Parser` per `.ts` file (`outline`, `declaration_spacing`,
+     `hygiene`, `class_encapsulation`, `identifier_case`, `dom_and_url`, `no_side_effect_assert`,
+     `pure_api_contract`), and single `ruff_python_parser` Python 3.15 parse per `.py` file
+     (`syntax`, `outline`, `guards`, `hygiene`), sharing `rules::comments`, `rules::ordering`, and
+     `rules::stepdown` with symmetric production-only outline scopes.
 4. **Portability & directory-stem hygiene:** Keep `tools/tarski/**` and `tarski.toml` `100%`
    project-agnostic (`project-portability`), keep directories under `<= 12` logical stems (grouping
    analyzers into cohesive submodule folders rather than flat root files), keep every hand-authored

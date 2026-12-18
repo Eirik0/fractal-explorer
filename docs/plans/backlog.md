@@ -47,6 +47,27 @@ roadmap only when ready to schedule implementation.
     and port the content-addressed incremental Target-DAG executor (`tools/tasks/check/`) into
     `tarski run` (`check` / `fix`) for `< 20 ms` zero-Python startup and single-`RepoVfs` in-process
     `S0` domain execution.
+- **`tarski_core` single-parse `FileFacts` IR, fused `Rule` dispatcher, & parallel execution:**
+  - Refactor `tarski_core` in three incremental, behavior-preserving steps to eliminate cross-domain
+    re-parsing (`2–4x` per file across `lang/`, `topology/`, and `rules/proof_symbols.rs`), collapse
+    per-rule AST visitors (`6` in Rust, `8` in TypeScript), and make new rules and languages easy to
+    plug in without sacrificing performance:
+    1. **Single-parse `FileFacts` IR:** Parse each file strictly once with its native compiler-grade
+       parser (`syn`, `oxc`, `ruff`, custom CSS/HTML) and project a compact `FileFacts` summary
+       (`imports`, `declarations`/visibility/call-graph, `comments`) that feeds all cross-language
+       rules (`no-ambiguous-bool-params`, `no-nested-named-fns`, `*-import-band`, `*-public-first`,
+       `*-call-stepdown`, import cycles, `no-suppression`), `topology/`, and `proof_symbols` with
+       zero re-parsing.
+    2. **Fused single-pass `NodeKind` `Rule` dispatcher (`O(1)` per-node dispatch):** Replace
+       separate full-file `Visit` passes with one cache-hot DFS walker per language maintaining
+       shared `ScopeState` (`in_test_scope`, `in_extern_no_panic`, `fn_body_depth`) and dispatching
+       pluggable `Rule` implementations via a startup-built `NodeKind` bitmask/table
+       (`O(M + matched_nodes)` instead of `O(R * M)`).
+    3. **Zero-dep `std::thread::scope` parallelism & incremental LSP `FileFacts` cache:** Fan out
+       per-file parsing, fused rules, and `FileFacts` extraction across CPU cores over immutable
+       `Arc<[u8]>` `RepoVfs` snapshots (sorting diagnostics deterministically), and cache per-file
+       `Arc<FileFacts>` in `tarski_lsp`'s `WorkspaceSession` so cross-file checks (`css-var-parity`,
+       `proof-symbol-parity`, import graphs) update incrementally on single-file edits.
 - **Conflict-free hybrid semantic IDE highlighting (`tarski` + `vscode-tarski`):**
   - Layer three zero-conflict highlighting tiers inside the VS Code extension without overriding
     `rust-analyzer`, TypeScript, or Pylance type-aware coloring (since VS Code picks only one
@@ -79,28 +100,15 @@ roadmap only when ready to schedule implementation.
     `tarjan.rs` over existing Python and TypeScript static import extractors (honoring
     `TYPE_CHECKING` guards) so all three languages enforce zero-cycle module graphs natively and in
     real-time LSP diagnostics.
-  - **`S1` Rust safety, back-pressure, & secret-redaction guards:** Promote `rust-no-string-error`
-    (banning `Result<_, String>` / `Result<_, &str>` in production `S1`),
-    `rust-no-unbounded-channel` (banning unbounded `mpsc::channel()` / `unbounded_channel()`), and
-    `rust-redact-debug-secrets` (requiring manual redacting `fmt::Debug` on structs/enums with
-    credential-named fields) into `lang/rust/hygiene.rs`.
+  - **Rust back-pressure guard:** Add `rust-no-unbounded-channel` (banning unbounded
+    `mpsc::channel()` / `unbounded_channel()` in production code) into `lang/rust/safety.rs`.
   - **Functional-Core purity & subprocess quarantine:** Add declarative `tarski.toml` path-glob
     rules `pure-core-no-ambient-io` (banning ambient `std::fs`/`std::net`/`std::process`/
     `std::env`/wall-clock calls in pure Rust crates and `Date.now`/`fetch`/DOM globals in pure TS
     core layers) and `subprocess-boundary` (quarantining `Command::new` / `subprocess.run` and
     banning `shell=True` outside declared shell-boundary modules).
-  - **Test assertion quality & `extern "C"` no-panic guard:** Add `test-must-assert` across Rust,
-    TypeScript, and Python (flagging tests with zero assertions or `assert_*`/`verify_*`/`check_*`
-    helper calls) and `rust-extern-c-no-panic` (banning unguarded `panic!`/`assert!`/`.expect()`/
-    `.unwrap()` inside `extern "C" fn` bodies ahead of `Phase 3` Wasm/FFI boundaries).
-  - **Crate-own external linkage in `rust-use-prefix` (`lang.rs`):** Include `[package].name`
-    (normalized `-` -> `_`) in `external_crates` when linting `<crate>/examples/**`, `benches/**`,
-    and `src/bin/**` (when `src/lib.rs` exists) so `rust-use-prefix` matches Cargo's `--extern`
-    linkage model.
-- **Cohesion-based PR size heuristic (`.agents/skills/git-workflow/SKILL.md`):**
-  - Anchor check #1 (`Single-stack PR size cap`) on architectural subsystem cohesion and production
-    module count rather than raw touched-file count (which double-counts mandatory `*_test.*`
-    siblings and `tarski`-generated `*_api.ts` contracts).
+  - **Test assertion quality guard:** Add `test-must-assert` across Rust, TypeScript, and Python
+    (flagging tests with zero assertions or `assert_*`/`verify_*`/`check_*` helper calls).
 - **On-demand lockfile release-age cooldown verifier (`tools/tasks/check_cooldown.py`):**
   - Add a standalone helper script (invoked on demand during `dependency-upkeep` upgrades, outside
     offline `just check`) that queries crates.io, npm, and PyPI release timestamps against modified

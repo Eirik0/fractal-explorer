@@ -84,8 +84,10 @@ Split multi-step projects strictly along three valid seams:
 Before aligning on upfront design choices (following `.agents/skills/socratic-qa/SKILL.md`) or
 editing code on multi-commit or cross-boundary work, verify these five checks:
 
-1. **Single-stack PR size cap:** Propose splitting into stacked PRs whenever a plan spans `>= 30–35`
-   touched files or mixes bulk codebase sweeps with new runtime logic.
+1. **Cohesion & production-module PR cap:** Propose splitting into stacked PRs whenever a plan
+   exceeds `~20–25` non-generated production modules (excluding co-located `*_test.*` siblings and
+   generated contract/CI files), spans multiple unrelated architectural subsystems, or mixes bulk
+   codebase sweeps with new runtime logic.
 2. **Pure move / rename Commit 1:** Isolate `>= 5` file moves or renames into a dedicated
    `0`-behavior-delta Commit 1 (`just check`-green) before mutating moved modules.
 3. **Two-phase roadmap & workflow check:** Read both the active `Phase N` and the next `Phase N+1`
