@@ -45,6 +45,9 @@ impl ViewportState {
     let needs_fresh =
       self.image.as_ref().is_none_or(|image| image.size() != size || Arc::strong_count(image) > 1);
     if needs_fresh {
+      // Release any previous cached handle before allocating its replacement so RHS evaluation
+      // never holds two SafeImage buffers simultaneously on 32-bit Wasm heaps.
+      self.image = None;
       self.image = Some(Arc::new(SafeImage::new(size)));
     }
     let image = self.image.as_ref().expect("viewport image initialized");

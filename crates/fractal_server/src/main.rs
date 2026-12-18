@@ -23,8 +23,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Router, middleware};
 use fractal_engine::render::FrameCursor;
-use fractal_state::frame_codec::{decode_frame_ack, encode_frame};
-use fractal_state::wire::{MAX_IMAGE_PIXELS, ServerMessage, parse_client_command};
+use fractal_state::frame_codec::{decode_frame_ack, encode_frame, next_frame_seq};
+use fractal_state::wire::{
+  MAX_IMAGE_PIXELS,
+  ServerMessage,
+  encode_server_message,
+  parse_client_command,
+};
 use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 use tokio::sync::watch;
@@ -263,8 +268,7 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
   let (ack_gate, ack_rx) = FrameAckGate::new();
 
   let init_message = ServerMessage::from(config);
-  let init_json =
-    serde_json::to_string(&init_message).expect("failed to serialize server init message");
+  let init_json = encode_server_message(&init_message);
   if let Err(e) = sender.send(Message::Text(init_json.into())).await {
     eprintln!("Error sending init message: {e}");
   } else {
@@ -332,6 +336,9 @@ async fn send_frames(
         sent_frame_seq = next_frame_seq(sent_frame_seq);
         ack_gate.record_sent(sent_frame_seq);
         let payload = encode_frame(sent_frame_seq, &frame);
+        // Release the FrameUpdate's Arc<SafeImage> before awaiting socket flush so slower TCP
+        // drains do not trigger copy-on-contention buffer allocations on subsequent pan/zooms.
+        drop(frame);
         if let Err(e) = sender.send(Message::Binary(payload.into())).await {
           eprintln!("Error sending message: {e}");
           break;
@@ -349,11 +356,6 @@ async fn send_frames(
       FramePoll::Stale => break,
     }
   }
-}
-
-const fn next_frame_seq(previous: u32) -> u32 {
-  let next = previous.wrapping_add(1);
-  if next == 0 { 1 } else { next }
 }
 
 #[cfg(test)]

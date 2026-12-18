@@ -43,6 +43,16 @@ fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
   let reallocated = viewport.acquire_writable_image();
   assert_eq!(reallocated.size(), resized);
   assert!(!Arc::ptr_eq(&reused_image, &reallocated));
+
+  // Even if `viewport.size` diverges while `viewport.image` holds the sole strong reference,
+  // `acquire_writable_image` must release the old buffer completely (`Weak::upgrade() == None`).
+  let stale_weak = Arc::downgrade(&reallocated);
+  drop(reallocated);
+  assert_eq!(stale_weak.strong_count(), 1);
+  viewport.size = Size::new(16, 12);
+  let shrunk = viewport.acquire_writable_image();
+  assert_eq!(shrunk.size(), Size::new(16, 12));
+  assert!(stale_weak.upgrade().is_none());
 }
 
 #[test]

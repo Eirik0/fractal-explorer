@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 use fractal_core::Size;
-use fractal_engine::render::{FrameCursor, FrameUpdate, RenderCommand, RenderConfig};
-use fractal_state::wire::{ClientCommand, SequencedClientCommand};
+use fractal_engine::render::{FrameCursor, FrameUpdate, RenderConfig};
+use fractal_state::wire::SequencedClientCommand;
 use tokio::sync::Notify;
 
 use super::renderer::{Message, Renderer, SharedFrameState};
@@ -103,30 +103,7 @@ impl RenderHandle {
 
   pub(crate) fn apply_client_command(&mut self, sequenced: SequencedClientCommand) {
     let SequencedClientCommand { seq, command } = sequenced;
-    let render_command = match command {
-      ClientCommand::Resize { size } => RenderCommand::SetSize { size },
-      ClientCommand::Pan { offset } => RenderCommand::Pan { offset },
-      ClientCommand::Zoom { center, delta } => RenderCommand::Zoom { center, delta },
-      ClientCommand::ResetView => RenderCommand::ResetView,
-      ClientCommand::FractalSettings { fractal } => {
-        self.config.fractal = fractal;
-        RenderCommand::SetConfig { config: self.config.clone() }
-      }
-      ClientCommand::RenderSettings { max_iterations, strategy, passes } => {
-        self.config.max_iterations = max_iterations;
-        self.config.strategy = strategy;
-        self.config.passes = passes;
-        RenderCommand::SetConfig { config: self.config.clone() }
-      }
-      ClientCommand::ColorSettings { palette } => {
-        self.config.palette = Arc::new(palette);
-        RenderCommand::SetConfig { config: self.config.clone() }
-      }
-      ClientCommand::ThreadSettings { thread_count } => {
-        self.config.set_thread_count(thread_count);
-        RenderCommand::SetConfig { config: self.config.clone() }
-      }
-    };
+    let render_command = command.into_render_command(&mut self.config);
     self
       .sender
       .send(Message::Render { seq, command: render_command })

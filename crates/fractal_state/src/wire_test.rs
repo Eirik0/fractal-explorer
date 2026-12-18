@@ -135,14 +135,62 @@ fn domain_conversions_and_serialize_server_init() {
   config.set_thread_count(NonZeroU32::new(4).unwrap());
   config.max_iterations = 25_000;
   config.palette =
-    std::sync::Arc::new(validate_palette(&[ColorStep { r: 0, g: 7, b: 100, steps: 32 }]).unwrap());
+    Arc::new(validate_palette(&[ColorStep { r: 0, g: 7, b: 100, steps: 32 }]).unwrap());
 
-  let init = ServerMessage::from(config);
-  let serialized = serde_json::to_string(&init).unwrap();
+  let init = ServerMessage::from(config.clone());
+  let serialized = encode_server_message(&init);
   assert_eq!(
     serialized,
     r#"{"type":"0","threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","passMask":511,"palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
   );
+
+  assert!(matches!(
+    ClientCommand::Resize { size: Size::new(320, 200) }.into_render_command(&mut config),
+    RenderCommand::SetSize { size } if size == Size::new(320, 200)
+  ));
+  assert!(matches!(
+    ClientCommand::Pan { offset: Point::new(1.5, -2.5) }.into_render_command(&mut config),
+    RenderCommand::Pan { offset } if offset == Point::new(1.5, -2.5)
+  ));
+  assert!(matches!(
+    ClientCommand::Zoom { center: Point::new(10.0, 20.0), delta: -5.0 }
+      .into_render_command(&mut config),
+    RenderCommand::Zoom { center, delta } if center == Point::new(10.0, 20.0) && (delta - -5.0).abs() < f64::EPSILON
+  ));
+  assert!(matches!(
+    ClientCommand::ResetView.into_render_command(&mut config),
+    RenderCommand::ResetView
+  ));
+  let julia = Fractal::Julia { julia: Julia { c: Point::new(-0.4, 0.6) } };
+  assert!(matches!(
+    ClientCommand::FractalSettings { fractal: julia }.into_render_command(&mut config),
+    RenderCommand::SetConfig { config: ref applied } if applied.fractal == julia
+  ));
+  let passes = PassMask::try_new(0b101).unwrap();
+  assert!(matches!(
+    ClientCommand::RenderSettings {
+      max_iterations: 1_234,
+      strategy: RenderStrategy::MarianiSilver,
+      passes,
+    }
+    .into_render_command(&mut config),
+    RenderCommand::SetConfig { config: ref applied }
+      if applied.max_iterations == 1_234
+        && applied.strategy == RenderStrategy::MarianiSilver
+        && applied.passes == passes
+  ));
+  let custom_palette =
+    Palette::new(&[fractal_core::ColorStep { color: Rgb::new(9, 8, 7), steps: 16 }]);
+  assert!(matches!(
+    ClientCommand::ColorSettings { palette: custom_palette.clone() }
+      .into_render_command(&mut config),
+    RenderCommand::SetConfig { config: ref applied } if *applied.palette == custom_palette
+  ));
+  assert!(matches!(
+    ClientCommand::ThreadSettings { thread_count: NonZeroU32::new(99).unwrap() }
+      .into_render_command(&mut config),
+    RenderCommand::SetConfig { config: ref applied } if applied.thread_count().get() == 8
+  ));
 }
 
 #[test]

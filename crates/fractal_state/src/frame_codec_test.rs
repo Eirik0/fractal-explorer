@@ -137,3 +137,11 @@ fn decode_frame_ack_rejects_non_four_byte_payloads() {
     assert!(err.to_string().contains("4-byte FrameAck"));
   }
 }
+
+#[test]
+fn next_frame_seq_skips_zero_sentinel_on_initial_and_wrapping_increments() {
+  assert_eq!(next_frame_seq(0), 1);
+  assert_eq!(next_frame_seq(1), 2);
+  assert_eq!(next_frame_seq(u32::MAX - 1), u32::MAX);
+  assert_eq!(next_frame_seq(u32::MAX), 1);
+}
