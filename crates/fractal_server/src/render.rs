@@ -1,4 +1,4 @@
 mod handle;
 mod renderer;
 
-pub(crate) use self::handle::RenderHandle;
+pub(crate) use self::handle::{FrameReader, RenderHandle};

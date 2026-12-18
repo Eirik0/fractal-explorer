@@ -165,6 +165,10 @@ fn translate_and_set_bounds_round_trip() {
 
   moved.set_bounds(initial_bounds);
   assert_eq!(moved, initial);
+  let pose = moved.pose();
+  assert_eq!(pose.origin.x.to_bits(), moved.transform_x(0.0).to_bits());
+  assert_eq!(pose.origin.y.to_bits(), moved.transform_y(0.0).to_bits());
+  assert!(pose.scale_inv > 0.0);
 }
 
 #[test]

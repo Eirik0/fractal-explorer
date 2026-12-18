@@ -11,7 +11,7 @@ deep-tests = []
 [dependencies]
 fractal_core.workspace = true
 
-[dev-dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [lints]

@@ -25,10 +25,18 @@ pub(super) struct PassSampler<'a> {
 }
 
 impl<'a> PassSampler<'a> {
-  // Computes exact dyadic subsample steps and power-of-two shift rounding once per pass.
+  // Computes exact dyadic subsample steps and power-of-two shift rounding once per pass and
+  // publishes `pass_index` (`Ordering::Release`) right after any prior pass's `DirtyTileBatch`
+  // dropped.
   // proof-ref: math_01#dyadic-subsample-exactness-and-shift-rounding
-  pub(super) fn new(ctx: &'a TaskContext<'a>, image: &'a SafeImageView, pass: RenderPass) -> Self {
+  pub(super) fn new(
+    ctx: &'a TaskContext<'a>,
+    image: &'a SafeImageView,
+    pass_index: usize,
+    pass: RenderPass,
+  ) -> Self {
     assert!(pass.samples.is_power_of_two(), "pass samples must be a power of two");
+    ctx.control().set_current_pass(u8::try_from(pass_index).expect("pass index fits in u8"));
     let sub_step = 1.0 / f64::from(pass.samples);
     Self {
       ctx,

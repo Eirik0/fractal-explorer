@@ -31,8 +31,8 @@ roadmap only when ready to schedule implementation.
 ## UX & Visualization Ideas
 
 - **Revisit work-stealing split & section-completion overlay design:**
-  - Re-evaluate how `FrameState` (`render/frame.rs`), `server/frame_encoder.rs`, and
-    `OverlayRenderer` (`worker/overlay.renderer.ts`) track, stream, and visualize active worker
+  - Re-evaluate how `FrameState` (`render/frame.rs`), `fractal_state/src/frame_codec.rs`, and
+    `OverlayRenderer` (`core_worker/overlay_renderer.ts`) track, stream, and visualize active worker
     regions, split seams, cropped strips, and completed tiles—exploring cleaner telemetry
     representations or alternative visual treatments alongside progressive passes.
 
@@ -93,6 +93,14 @@ roadmap only when ready to schedule implementation.
     TypeScript, and Python (flagging tests with zero assertions or `assert_*`/`verify_*`/`check_*`
     helper calls) and `rust-extern-c-no-panic` (banning unguarded `panic!`/`assert!`/`.expect()`/
     `.unwrap()` inside `extern "C" fn` bodies ahead of `Phase 3` Wasm/FFI boundaries).
+  - **Crate-own external linkage in `rust-use-prefix` (`lang.rs`):** Include `[package].name`
+    (normalized `-` -> `_`) in `external_crates` when linting `<crate>/examples/**`, `benches/**`,
+    and `src/bin/**` (when `src/lib.rs` exists) so `rust-use-prefix` matches Cargo's `--extern`
+    linkage model.
+- **Cohesion-based PR size heuristic (`.agents/skills/git-workflow/SKILL.md`):**
+  - Anchor check #1 (`Single-stack PR size cap`) on architectural subsystem cohesion and production
+    module count rather than raw touched-file count (which double-counts mandatory `*_test.*`
+    siblings and `tarski`-generated `*_api.ts` contracts).
 - **On-demand lockfile release-age cooldown verifier (`tools/tasks/check_cooldown.py`):**
   - Add a standalone helper script (invoked on demand during `dependency-upkeep` upgrades, outside
     offline `just check`) that queries crates.io, npm, and PyPI release timestamps against modified

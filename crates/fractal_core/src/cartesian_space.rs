@@ -51,6 +51,21 @@ impl<T> Rect<T> {
   }
 }
 
+/// Authoritative top-left complex-plane origin (`+Im` upward) and complex-units-per-pixel scale of
+/// a rendered frame, anchoring client-side gesture reprojection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewportPose {
+  pub origin: Point<f64>,
+  pub scale_inv: f64,
+}
+
+impl ViewportPose {
+  #[must_use]
+  pub const fn new(origin: Point<f64>, scale_inv: f64) -> Self {
+    Self { origin, scale_inv }
+  }
+}
+
 /// Maps pixel coordinates (`+y` downward) to the mathematical complex plane (`+Im` upward).
 ///
 /// Stores `origin` at the top-left corner `(left_re, top_im)` and keeps target pixel dimensions
@@ -161,6 +176,12 @@ impl CartesianSpace {
 
   #[must_use]
   #[inline]
+  pub const fn pose(&self) -> ViewportPose {
+    ViewportPose::new(self.origin, self.scale_inv)
+  }
+
+  #[must_use]
+  #[inline]
   pub const fn transform_x(&self, image_x: f64) -> f64 {
     image_x * self.scale_inv + self.origin.x
   }
@@ -222,6 +243,7 @@ const _: () = {
   assert_send_sync::<Point<f64>>();
   assert_send_sync::<Size<u32>>();
   assert_send_sync::<Rect<u32>>();
+  assert_send_sync::<ViewportPose>();
   assert_send_sync::<CartesianSpace>();
 };
 

@@ -101,6 +101,11 @@ export type ClientMessage =
   | ClientThreadSettings
   | ClientResetView;
 
+export interface ClientEnvelope {
+  readonly seq: number;
+  readonly command: ClientMessage;
+}
+
 export interface ThreadConfig {
   readonly maxThreads: number;
   readonly threadCount: number;

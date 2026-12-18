@@ -6,3 +6,8 @@ export interface RenderTransport {
   sendOverlayResize(resize: OverlayResize): void;
   sendIndicatorSettings(indicators: IndicatorSettings): void;
 }
+
+export function nextClientSeq(previousSeq: number): number {
+  const next = (previousSeq + 1) >>> 0;
+  return next === 0 ? 1 : next;
+}

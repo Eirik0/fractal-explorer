@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use fractal_core::{Point, Rect, SafeImage, Size, TaskControl};
+use fractal_core::{Point, Rect, SafeImage, Size, TaskControl, ViewportPose};
+
+use super::pass::PassMask;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SplitLine {
@@ -51,22 +53,197 @@ impl SplitLine {
   }
 }
 
+/// Immutable per-frame payload ready for lock-free single-copy binary encoding directly from
+/// `image`.
 #[derive(Clone, Debug)]
-pub struct FrameSnapshot {
+pub struct FrameUpdate {
   pub render_id: u32,
+  pub acknowledged_seq: u32,
+  pub pass_index: u32,
+  pub completed_passes: u32,
+  pub enabled_passes: u32,
+  pub viewport_pose: ViewportPose,
   pub image: Arc<SafeImage>,
   pub cursors: Vec<Point<u32>>,
   pub splits: Vec<SplitLine>,
   pub completed: Vec<Rect<u32>>,
+  pub tiles: Vec<Rect<u32>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct FrameWatermark {
+  idle_state: Option<(u32, u32)>,
+  active_state: Option<(u32, u32, u32)>,
+  active_cursors: Vec<Point<u32>>,
+}
+
+impl FrameWatermark {
+  const fn new() -> Self {
+    Self { idle_state: None, active_state: None, active_cursors: Vec::new() }
+  }
+
+  fn matches_idle(&self, render_id: u32, acknowledged_seq: u32) -> bool {
+    self.idle_state == Some((render_id, acknowledged_seq))
+  }
+
+  fn record_idle(&mut self, render_id: u32, acknowledged_seq: u32) {
+    self.idle_state = Some((render_id, acknowledged_seq));
+    self.active_state = None;
+    self.active_cursors.clear();
+  }
+
+  fn matches_active(
+    &self,
+    render_id: u32,
+    acknowledged_seq: u32,
+    pass_index: u32,
+    cursors: &[Point<u32>],
+  ) -> bool {
+    self.active_state == Some((render_id, acknowledged_seq, pass_index))
+      && self.active_cursors == cursors
+  }
+
+  fn record_active(
+    &mut self,
+    render_id: u32,
+    acknowledged_seq: u32,
+    pass_index: u32,
+    cursors: &[Point<u32>],
+  ) {
+    self.idle_state = None;
+    self.active_state = Some((render_id, acknowledged_seq, pass_index));
+    self.active_cursors.clear();
+    self.active_cursors.extend_from_slice(cursors);
+  }
+}
+
+/// Consumer-owned stream cursor tracking unsent overlay offsets and duplicate-poll watermarks
+/// without mutating producer [`FrameState`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct FrameCursor {
+  last_render_id: Option<u32>,
+  sent_splits_len: usize,
+  sent_completed_len: usize,
+  watermark: FrameWatermark,
+}
+
+impl FrameCursor {
+  #[must_use]
+  pub const fn new() -> Self {
+    Self {
+      last_render_id: None,
+      sent_splits_len: 0,
+      sent_completed_len: 0,
+      watermark: FrameWatermark::new(),
+    }
+  }
+
+  /// Drains `SafeImage`'s compact dirty-tile bitmask (`<= 1 KiB`) and captures frame metadata +
+  /// `Arc<SafeImage>` without reading pixel payloads, keeping multi-megabyte pixel copies lock-free
+  /// outside the producer mutex.
+  #[must_use]
+  pub fn poll(&mut self, state: &FrameState, expected_size: Size<u32>) -> Option<FrameUpdate> {
+    let image = state.image.as_ref()?;
+    if image.size() != expected_size {
+      return None;
+    }
+
+    let enabled_passes = u32::from(state.passes.bits());
+    let (pass_index, completed_passes, cursors, render_active) = if state.active_controls.is_empty()
+    {
+      if self.watermark.matches_idle(state.render_id, state.acknowledged_seq) {
+        return None;
+      }
+      let final_pass = u32::try_from(state.passes.last_pass()).expect("pass index fits in u32");
+      (final_pass, enabled_passes, Vec::new(), false)
+    } else {
+      let min_pass = state
+        .active_controls
+        .iter()
+        .map(|control| control.current_pass())
+        .min()
+        .expect("non-empty active_controls");
+      let active_pass = u32::from(min_pass);
+      let completed = enabled_passes & ((1_u32 << active_pass) - 1);
+      let active_cursors =
+        state.active_controls.iter().filter_map(|control| control.current_pixel()).collect();
+      (active_pass, completed, active_cursors, true)
+    };
+
+    let (splits_offset, completed_offset) = if self.last_render_id == Some(state.render_id) {
+      (self.sent_splits_len, self.sent_completed_len)
+    } else {
+      (0, 0)
+    };
+    let has_unsent_overlays =
+      splits_offset < state.splits.len() || completed_offset < state.completed.len();
+
+    let mut tiles = Vec::new();
+    image.drain_dirty_tiles(|rect| tiles.push(rect));
+
+    if render_active
+      && tiles.is_empty()
+      && !has_unsent_overlays
+      && self.watermark.matches_active(
+        state.render_id,
+        state.acknowledged_seq,
+        pass_index,
+        &cursors,
+      )
+    {
+      return None;
+    }
+
+    self.last_render_id = Some(state.render_id);
+    self.sent_splits_len = state.splits.len();
+    self.sent_completed_len = state.completed.len();
+    if render_active {
+      self.watermark.record_active(state.render_id, state.acknowledged_seq, pass_index, &cursors);
+    } else {
+      self.watermark.record_idle(state.render_id, state.acknowledged_seq);
+    }
+
+    Some(FrameUpdate {
+      render_id: state.render_id,
+      acknowledged_seq: state.acknowledged_seq,
+      pass_index,
+      completed_passes,
+      enabled_passes,
+      viewport_pose: state.viewport_pose,
+      image: Arc::clone(image),
+      cursors,
+      splits: state.splits[splits_offset..].to_vec(),
+      completed: state.completed[completed_offset..].to_vec(),
+      tiles,
+    })
+  }
+}
+
+#[derive(Debug)]
+pub(super) struct RenderStart {
+  pub(super) image: Arc<SafeImage>,
+  pub(super) acknowledged_seq: u32,
+  pub(super) passes: PassMask,
+  pub(super) viewport_pose: ViewportPose,
+}
+
+/// Producer-owned render telemetry and active `SafeImage` reference.
+#[derive(Debug)]
 pub struct FrameState {
   image: Option<Arc<SafeImage>>,
   render_id: u32,
+  acknowledged_seq: u32,
+  passes: PassMask,
+  viewport_pose: ViewportPose,
   active_controls: Vec<Arc<TaskControl>>,
-  pending_splits: Vec<SplitLine>,
-  pending_completed: Vec<Rect<u32>>,
+  splits: Vec<SplitLine>,
+  completed: Vec<Rect<u32>>,
+}
+
+impl Default for FrameState {
+  fn default() -> Self {
+    Self::new()
+  }
 }
 
 impl FrameState {
@@ -75,53 +252,59 @@ impl FrameState {
     Self {
       image: None,
       render_id: 0,
+      acknowledged_seq: 0,
+      passes: PassMask::DEFAULT,
+      viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0),
       active_controls: Vec::new(),
-      pending_splits: Vec::new(),
-      pending_completed: Vec::new(),
+      splits: Vec::new(),
+      completed: Vec::new(),
     }
   }
 
-  pub fn snapshot(
-    &mut self,
-    expected_size: Size<u32>,
-    last_idle_render_id: &mut Option<u32>,
-  ) -> Option<FrameSnapshot> {
-    let image = self.image.as_ref()?;
-    if image.size() != expected_size {
-      return None;
-    }
+  #[must_use]
+  pub const fn has_active_render(&self) -> bool {
+    !self.active_controls.is_empty()
+  }
 
-    if self.active_controls.is_empty() {
-      if *last_idle_render_id == Some(self.render_id) {
-        return None;
-      }
-      *last_idle_render_id = Some(self.render_id);
-    } else {
-      *last_idle_render_id = None;
+  /// Resets `acknowledged_seq` to `0` and marks any cached framebuffer dirty for a newly connected
+  /// client session.
+  pub fn begin_session(&mut self) {
+    self.acknowledged_seq = 0;
+    if let Some(image) = &self.image {
+      image.mark_all_dirty();
     }
+  }
 
-    let image = Arc::clone(image);
-    let cursors =
-      self.active_controls.iter().filter_map(|control| control.current_pixel()).collect();
-    let splits = std::mem::take(&mut self.pending_splits);
-    let completed = std::mem::take(&mut self.pending_completed);
-    Some(FrameSnapshot { render_id: self.render_id, image, cursors, splits, completed })
+  /// Advances `acknowledged_seq` without restarting the render when a command is a spatial or
+  /// configuration no-op.
+  pub const fn acknowledge_seq(&mut self, seq: u32) {
+    self.acknowledged_seq = seq;
+  }
+
+  /// Drops `FrameState`'s `Arc<SafeImage>` clone before the coordinator inspects
+  /// `Arc::strong_count` to decide whether the buffer can be reused in place without racing an
+  /// active lock-free reader.
+  pub(super) fn release_image(&mut self) {
+    self.image = None;
   }
 
   pub(super) fn start_render<I>(
     &mut self,
-    image: Arc<SafeImage>,
+    start: RenderStart,
     controls: I,
     initial_splits: Vec<SplitLine>,
   ) where
     I: IntoIterator<Item = Arc<TaskControl>>,
   {
-    self.image = Some(image);
+    self.image = Some(start.image);
     self.render_id = self.render_id.wrapping_add(1);
+    self.acknowledged_seq = start.acknowledged_seq;
+    self.passes = start.passes;
+    self.viewport_pose = start.viewport_pose;
     self.refresh_controls(controls);
     assert!(!self.active_controls.is_empty(), "render must start with at least one active task");
-    self.pending_splits = initial_splits;
-    self.pending_completed.clear();
+    self.splits = initial_splits;
+    self.completed.clear();
   }
 
   pub(super) fn record_split<I>(
@@ -133,8 +316,8 @@ impl FrameState {
     I: IntoIterator<Item = Arc<TaskControl>>,
   {
     self.refresh_controls(controls);
-    self.pending_splits.extend(split);
-    self.pending_completed.extend(cropped.into_iter().flatten());
+    self.splits.extend(split);
+    self.completed.extend(cropped.into_iter().flatten());
   }
 
   pub(super) fn complete_task<I>(&mut self, controls: I, completed: Rect<u32>)
@@ -142,7 +325,7 @@ impl FrameState {
     I: IntoIterator<Item = Arc<TaskControl>>,
   {
     self.refresh_controls(controls);
-    self.pending_completed.push(completed);
+    self.completed.push(completed);
   }
 
   pub(super) fn refresh_controls<I>(&mut self, controls: I)
@@ -156,8 +339,8 @@ impl FrameState {
   pub(super) fn abort_render(&mut self) {
     self.image = None;
     self.active_controls.clear();
-    self.pending_splits.clear();
-    self.pending_completed.clear();
+    self.splits.clear();
+    self.completed.clear();
   }
 }
 
@@ -211,7 +394,9 @@ pub(super) const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Opti
 const _: () = {
   const fn assert_send_sync<T: Send + Sync>() {}
   assert_send_sync::<SplitLine>();
-  assert_send_sync::<FrameSnapshot>();
+  assert_send_sync::<FrameUpdate>();
+  assert_send_sync::<FrameCursor>();
+  assert_send_sync::<FrameWatermark>();
   assert_send_sync::<FrameState>();
 };
 

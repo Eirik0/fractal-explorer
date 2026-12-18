@@ -5,7 +5,10 @@ use super::*;
 
 #[test]
 fn task_control_current_pixel_and_interrupt_transitions() {
-  let control = TaskControl::new(100, true);
+  let control = TaskControl::new(100, 3, true);
+  assert_eq!(control.current_pass(), 3);
+  control.set_current_pass(5);
+  assert_eq!(control.current_pass(), 5);
   assert_eq!(control.current_pixel(), None);
   assert!(!control.is_interrupted());
   assert_eq!(control.check_interrupt(), Ok(()));
@@ -71,7 +74,7 @@ proptest! {
     can_split in any::<bool>(),
     ops in proptest::collection::vec(control_op_strategy(), 1..=24),
   ) {
-    let control = TaskControl::new(initial_remaining, can_split);
+    let control = TaskControl::new(initial_remaining, 0, can_split);
     let mut model_interrupt: Option<Interrupt> = None;
     let mut model_pixel: Option<Point<u32>> = None;
     let mut model_remaining = initial_remaining;

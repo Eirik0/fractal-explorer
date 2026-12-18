@@ -19,16 +19,18 @@ pub enum Interrupt {
 pub struct TaskControl {
   can_split: bool,
   interrupt_flag: AtomicU8,
+  current_pass: AtomicU8,
   samples_remaining: AtomicU64,
   current_pixel: AtomicU64,
 }
 
 impl TaskControl {
   #[must_use]
-  pub const fn new(samples_remaining: u64, can_split: bool) -> Self {
+  pub const fn new(samples_remaining: u64, initial_pass: u8, can_split: bool) -> Self {
     Self {
       can_split,
       interrupt_flag: AtomicU8::new(INTERRUPT_NONE),
+      current_pass: AtomicU8::new(initial_pass),
       samples_remaining: AtomicU64::new(samples_remaining),
       current_pixel: AtomicU64::new(NO_PIXEL),
     }
@@ -72,6 +74,17 @@ impl TaskControl {
   #[inline]
   pub fn set_samples_remaining(&self, remaining: u64) {
     self.samples_remaining.store(remaining, Ordering::Relaxed);
+  }
+
+  #[must_use]
+  #[inline]
+  pub fn current_pass(&self) -> u8 {
+    self.current_pass.load(Ordering::Acquire)
+  }
+
+  #[inline]
+  pub fn set_current_pass(&self, pass_index: u8) {
+    self.current_pass.store(pass_index, Ordering::Release);
   }
 
   #[must_use]

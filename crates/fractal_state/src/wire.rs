@@ -14,11 +14,6 @@ pub const MAX_IMAGE_PIXELS: u64 = 33_554_432;
 pub const MAX_PALETTE_STOPS: usize = 256;
 pub const MAX_COLOR_STEPS: u32 = 4_096;
 
-pub const FRAME_HEADER_WORDS: usize = 6;
-pub const CURSOR_WORDS: usize = 2;
-pub const SPLIT_WORDS: usize = 4;
-pub const COMPLETED_WORDS: usize = 4;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WireValidationError {
   InvalidSize { width: u32, height: u32 },
@@ -94,16 +89,23 @@ pub enum ClientCommand {
   ResetView,
 }
 
-/// Parses and validates a single client JSON message into a domain [`ClientCommand`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SequencedClientCommand {
+  pub seq: u32,
+  pub command: ClientCommand,
+}
+
+/// Parses and validates a single client JSON envelope into a [`SequencedClientCommand`].
 ///
 /// # Errors
 ///
 /// Returns [`ClientMessageError`] when JSON parsing fails or any field falls outside untrusted wire
 /// bounds.
-pub fn parse_client_command(raw: &str) -> Result<ClientCommand, ClientMessageError> {
-  let message: ClientMessage =
+pub fn parse_client_command(raw: &str) -> Result<SequencedClientCommand, ClientMessageError> {
+  let envelope: ClientEnvelope =
     serde_json::from_str(raw).map_err(|source| ClientMessageError::Json { source })?;
-  ClientCommand::try_from(message).map_err(|source| ClientMessageError::Validation { source })
+  SequencedClientCommand::try_from(envelope)
+    .map_err(|source| ClientMessageError::Validation { source })
 }
 
 const fn validate_render_settings(
@@ -236,6 +238,13 @@ enum ClientMessage {
   ResetView,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(Serialize))]
+struct ClientEnvelope {
+  seq: u32,
+  command: ClientMessage,
+}
+
 impl TryFrom<ClientMessage> for ClientCommand {
   type Error = WireValidationError;
 
@@ -274,6 +283,14 @@ impl TryFrom<ClientMessage> for ClientCommand {
       }
       ClientMessage::ResetView => Ok(Self::ResetView),
     }
+  }
+}
+
+impl TryFrom<ClientEnvelope> for SequencedClientCommand {
+  type Error = WireValidationError;
+
+  fn try_from(envelope: ClientEnvelope) -> Result<Self, Self::Error> {
+    Ok(Self { seq: envelope.seq, command: ClientCommand::try_from(envelope.command)? })
   }
 }
 
@@ -321,6 +338,7 @@ const _: () = {
   assert_send_sync::<WireValidationError>();
   assert_send_sync::<ClientMessageError>();
   assert_send_sync::<ClientCommand>();
+  assert_send_sync::<SequencedClientCommand>();
   assert_send_sync::<ServerMessage>();
 };
 

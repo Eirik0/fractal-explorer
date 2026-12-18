@@ -48,11 +48,6 @@ impl SafeImage {
     Self { size, tiles_x, tiles_y, buffer, dirty_tiles }
   }
 
-  #[must_use]
-  pub const fn pixel_count(&self) -> usize {
-    self.buffer.len()
-  }
-
   pub fn pixels(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
     self.buffer.iter().map(|pixel| pixel.load(Ordering::Relaxed))
   }
@@ -60,6 +55,13 @@ impl SafeImage {
   #[must_use]
   pub const fn size(&self) -> Size<u32> {
     self.size
+  }
+
+  /// Clears all dirty-tile bits when starting a fresh render after cancelled workers have drained.
+  pub fn clear_dirty_tiles(&self) {
+    for word in &self.dirty_tiles {
+      word.store(0, Ordering::Relaxed);
+    }
   }
 
   /// Marks every valid `64x64` tile dirty (e.g., to trigger a full refresh for a newly connected
@@ -79,8 +81,8 @@ impl SafeImage {
     }
   }
 
-  /// Atomically drains every dirty `64x64` tile and invokes `visit` with its clipped pixel
-  /// rectangle.
+  /// Atomically drains every dirty `64x64` tile (`Ordering::Acquire`) and invokes `visit` with its
+  /// clipped pixel rectangle.
   pub fn drain_dirty_tiles(&self, mut visit: impl FnMut(Rect<u32>)) {
     let tiles_x = self.tiles_x;
     for (word_idx, word) in self.dirty_tiles.iter().enumerate() {
@@ -105,6 +107,33 @@ impl SafeImage {
         let height = (self.size.height - y).min(DIRTY_TILE_SIZE);
         visit(Rect::new(Point::new(x, y), Size::new(width, height)));
       }
+    }
+  }
+
+  /// Copies row-major RGBA pixels inside `rect` directly into little-endian 4-byte wire words
+  /// (`Ordering::Relaxed`).
+  pub fn copy_rect_le_bytes(&self, rect: Rect<u32>, dst: &mut [[u8; 4]]) {
+    assert!(rect.size.width > 0, "copy rect width must be non-zero");
+    assert!(rect.size.height > 0, "copy rect height must be non-zero");
+    assert!(
+      rect.origin.x.checked_add(rect.size.width).is_some_and(|end_x| end_x <= self.size.width),
+      "copy rect exceeds image width"
+    );
+    assert!(
+      rect.origin.y.checked_add(rect.size.height).is_some_and(|end_y| end_y <= self.size.height),
+      "copy rect exceeds image height"
+    );
+    let area = usize::try_from(rect.size.area()).expect("copy rect area fits in usize");
+    assert_eq!(dst.len(), area, "destination word slice must match copy rect area");
+
+    let width = rect.size.width as usize;
+    let stride = self.size.width as usize;
+    let mut offset = (rect.origin.y as usize) * stride + (rect.origin.x as usize);
+    for dst_row in dst.chunks_exact_mut(width) {
+      for (pixel, out) in self.buffer[offset..offset + width].iter().zip(dst_row) {
+        *out = pixel.load(Ordering::Relaxed).to_le_bytes();
+      }
+      offset += stride;
     }
   }
 

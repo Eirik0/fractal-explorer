@@ -3,6 +3,7 @@
 additional_cargo_args = ["--locked"]
 exclude_globs = [
   "crates/**/*_test.rs",
+  "crates/**/examples/**/*.rs",
   "crates/**/tests/**/*.rs",
 ]
 # Principled exclusions strictly limited to non-behavioral human formatting impls

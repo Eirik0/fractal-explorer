@@ -28,6 +28,7 @@ production_tsconfigs = [
   "tools/vscode-tarski/tsconfig.build.json",
 ]
 shell_entrypoints = [
+  "crates/fractal_state/examples/bench_render.rs",
   "fractal-explorer-ui/src/core_dom/settings/controller.ts",
   "fractal-explorer-ui/src/core_dom/settings/fractal.ts",
   "fractal-explorer-ui/src/core_dom/settings/general.ts",
@@ -295,6 +296,7 @@ path = "docs/plans/roadmap.md"
 [[review.specialists]]
 id = "systems-concurrency-math"
 patterns = [
+  "crates/*/examples/**",
   "crates/*/src/**",
   "crates/*/tests/**",
   "docs/proofs/**",
@@ -333,6 +335,7 @@ sources = [
   "crates/fractal_state/src/wire.rs",
 ]
 types = [
+  "ClientEnvelope",
   "ClientMessage",
   "ServerMessage",
 ]
@@ -341,9 +344,16 @@ types = [
 constants = [
   "COMPLETED_WORDS",
   "CURSOR_WORDS",
+  "DIRTY_TILE_SIZE",
+  "FRAME_ACK_WORDS",
   "FRAME_HEADER_WORDS",
+  "FRAME_POSE_OFFSET_WORDS",
   "SPLIT_WORDS",
+  "TILE_HEADER_WORDS",
 ]
 output = "fractal-explorer-ui/src/core_worker/frame_api.ts"
-sources = ["crates/fractal_state/src/wire.rs"]
+sources = [
+  "crates/fractal_core/src/safe_image.rs",
+  "crates/fractal_state/src/frame_codec.rs",
+]
 types = []

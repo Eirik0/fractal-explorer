@@ -1,3 +1,5 @@
+use fractal_core::Rgb;
+
 use super::*;
 
 #[test]
@@ -61,46 +63,151 @@ fn cropped_regions_partitions_outer_minus_inner_without_overlap() {
 }
 
 #[test]
-fn frame_state_lifecycle_and_idle_deduplication() {
+fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
   let size = Size::new(16, 16);
   let image = Arc::new(SafeImage::new(size));
+  let pose = ViewportPose::new(Point::new(-2.0, 2.0), 0.25);
   let mut state = FrameState::new();
-  let mut last_idle = None;
+  let mut cursor = FrameCursor::default();
 
-  assert!(state.snapshot(size, &mut last_idle).is_none());
+  assert!(cursor.poll(&state, size).is_none());
+  assert!(!state.has_active_render());
 
   let left = Rect::new(Point::new(0, 0), Size::new(8, 16));
   let right = Rect::new(Point::new(8, 0), Size::new(8, 16));
   let split = SplitLine::between(left, right);
-  let control = Arc::new(TaskControl::new(1_000, true));
-  state.start_render(Arc::clone(&image), [Arc::clone(&control)], vec![split]);
+  let fast_worker = Arc::new(TaskControl::new(500, 5, true));
+  let slow_worker = Arc::new(TaskControl::new(1_000, 2, true));
+  state.start_render(
+    RenderStart {
+      image: Arc::clone(&image),
+      acknowledged_seq: 11,
+      passes: PassMask::DEFAULT,
+      viewport_pose: pose,
+    },
+    [Arc::clone(&fast_worker), Arc::clone(&slow_worker)],
+    vec![split],
+  );
+  assert!(state.has_active_render());
+  assert!(cursor.poll(&state, Size::new(8, 8)).is_none());
 
-  assert!(state.snapshot(Size::new(8, 8), &mut last_idle).is_none());
+  let view = image.as_view();
+  let batch = view.dirty_batch();
+  view.set_pixel(Point::new(0, 0), Rgb::new(12, 34, 56), &batch);
+  drop(batch);
 
-  let active = state.snapshot(size, &mut last_idle).unwrap();
-  assert_eq!(active.render_id, 1);
-  assert_eq!(active.splits, [split]);
-  assert_eq!(active.completed, []);
+  let update = cursor.poll(&state, size).expect("initial active frame");
+  assert_eq!(update.render_id, 1);
+  assert_eq!(update.acknowledged_seq, 11);
+  assert_eq!(update.pass_index, 2);
+  assert_eq!(update.completed_passes, 0b11);
+  assert_eq!(update.enabled_passes, u32::from(PassMask::DEFAULT.bits()));
+  assert_eq!(update.viewport_pose, pose);
+  assert_eq!(update.splits, [split]);
+  assert_eq!(update.completed, []);
+  assert_eq!(update.tiles, [Rect::new(Point::new(0, 0), size)]);
+  let mut pixel = [[0_u8; 4]; 1];
+  update.image.copy_rect_le_bytes(Rect::new(Point::new(0, 0), Size::new(1, 1)), &mut pixel);
+  assert_eq!(pixel[0], Rgb::new(12, 34, 56).to_u32().to_le_bytes());
+  assert!(cursor.poll(&state, size).is_none());
+
+  slow_worker.set_current_pass(4);
+  let update = cursor.poll(&state, size).expect("pass advance frame");
+  assert_eq!(update.pass_index, 4);
+  assert_eq!(update.completed_passes, 0b1111);
+  assert_eq!(update.tiles, []);
 
   let cropped_strip = Rect::new(Point::new(0, 0), Size::new(8, 4));
-  state.record_split([Arc::clone(&control)], None, [Some(cropped_strip), None, None, None]);
-  let active_second = state.snapshot(size, &mut last_idle).unwrap();
-  assert_eq!(active_second.splits, []);
-  assert_eq!(active_second.completed, [cropped_strip]);
+  state.record_split([Arc::clone(&fast_worker)], None, [Some(cropped_strip), None, None, None]);
+  let update = cursor.poll(&state, size).expect("split completion frame");
+  assert_eq!(update.pass_index, 5);
+  assert_eq!(update.completed_passes, 0b1_1111);
+  assert_eq!(update.splits, []);
+  assert_eq!(update.completed, [cropped_strip]);
+
+  // Mid-render session handoff gives a fresh `FrameCursor` the full cumulative overlay history,
+  // resets `acknowledged_seq` to 0, and marks all tiles dirty.
+  state.begin_session();
+  let mut handoff_cursor = FrameCursor::new();
+  let update = handoff_cursor.poll(&state, size).expect("handoff frame");
+  assert_eq!(update.acknowledged_seq, 0);
+  assert_eq!(update.splits, [split]);
+  assert_eq!(update.completed, [cropped_strip]);
+  assert_eq!(update.tiles, [Rect::new(Point::new(0, 0), size)]);
 
   state.complete_task([], right);
-  let completed = state.snapshot(size, &mut last_idle).unwrap();
-  assert_eq!(completed.render_id, 1);
-  assert_eq!(completed.completed, [right]);
-  assert!(state.snapshot(size, &mut last_idle).is_none());
+  assert!(!state.has_active_render());
+  let update = handoff_cursor.poll(&state, size).expect("final idle frame");
+  assert_eq!(update.render_id, 1);
+  assert_eq!(update.pass_index, 8);
+  assert_eq!(update.completed_passes, u32::from(PassMask::DEFAULT.bits()));
+  assert_eq!(update.completed, [right]);
+  assert!(handoff_cursor.poll(&state, size).is_none());
+}
 
-  let mut reconnected_last_idle = None;
-  let reconnected = state.snapshot(size, &mut reconnected_last_idle).unwrap();
-  assert_eq!(reconnected.render_id, 1);
-  assert_eq!(reconnected.completed, []);
-  assert!(state.snapshot(size, &mut reconnected_last_idle).is_none());
+#[test]
+fn frame_state_idle_ack_reconnect_refresh_and_abort() {
+  let size = Size::new(16, 16);
+  let image = Arc::new(SafeImage::new(size));
+  let pose = ViewportPose::new(Point::new(-2.0, 2.0), 0.25);
+  let mut state = FrameState::new();
+  let mut cursor = FrameCursor::new();
+  let worker = Arc::new(TaskControl::new(500, 5, true));
+  let bounds = Rect::new(Point::new(0, 0), size);
+  let single_pass = PassMask::try_new(1 << 5).unwrap();
 
-  state.start_render(Arc::clone(&image), [Arc::clone(&control)], vec![split]);
+  state.start_render(
+    RenderStart {
+      image: Arc::clone(&image),
+      acknowledged_seq: 11,
+      passes: single_pass,
+      viewport_pose: pose,
+    },
+    [Arc::clone(&worker)],
+    Vec::new(),
+  );
+  let view = image.as_view();
+  let batch = view.dirty_batch();
+  view.set_pixel(Point::new(0, 0), Rgb::new(12, 34, 56), &batch);
+  drop(batch);
+  state.complete_task([], bounds);
+  let update = cursor.poll(&state, size).expect("completed idle frame");
+  assert_eq!(update.completed_passes, 1 << 5);
+  assert_eq!(update.enabled_passes, 1 << 5);
+  assert!(cursor.poll(&state, size).is_none());
+
+  // Advancing `acknowledged_seq` on a clamped/no-op command emits one 0-tile idle ack frame.
+  state.acknowledge_seq(12);
+  let update = cursor.poll(&state, size).expect("noop ack frame");
+  assert_eq!(update.acknowledged_seq, 12);
+  assert_eq!(update.tiles, []);
+  state.acknowledge_seq(12);
+  assert!(cursor.poll(&state, size).is_none());
+
+  // A newly connected client with a fresh `FrameCursor` receives the full cached framebuffer and
+  // overlay history with `acknowledged_seq` reset to 0.
+  state.begin_session();
+  let mut reconnect_cursor = FrameCursor::new();
+  let update = reconnect_cursor.poll(&state, size).expect("reconnect refresh frame");
+  assert_eq!(update.render_id, 1);
+  assert_eq!(update.acknowledged_seq, 0);
+  assert_eq!(update.completed, [bounds]);
+  assert_eq!(update.tiles, [bounds]);
+  let mut pixel = [[0_u8; 4]; 1];
+  update.image.copy_rect_le_bytes(Rect::new(Point::new(0, 0), Size::new(1, 1)), &mut pixel);
+  assert_eq!(pixel[0], Rgb::new(12, 34, 56).to_u32().to_le_bytes());
+  assert!(reconnect_cursor.poll(&state, size).is_none());
+
+  state.start_render(
+    RenderStart {
+      image: Arc::clone(&image),
+      acknowledged_seq: 13,
+      passes: single_pass,
+      viewport_pose: pose,
+    },
+    [Arc::clone(&worker)],
+    Vec::new(),
+  );
   state.abort_render();
-  assert!(state.snapshot(size, &mut reconnected_last_idle).is_none());
+  assert!(reconnect_cursor.poll(&state, size).is_none());
 }

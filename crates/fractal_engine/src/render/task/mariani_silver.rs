@@ -196,6 +196,10 @@ impl MarianiSilverWork {
     &self.image
   }
 
+  pub(super) const fn pass_index(&self) -> usize {
+    self.pass_index
+  }
+
   pub(super) fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     count_grid_remaining_samples(
       self.image.bounds().size,
@@ -213,7 +217,7 @@ impl MarianiSilverWork {
       let grid_size = pass.grid_size(size);
       let mut state =
         self.state.take().map_or_else(|| MarianiSilverState::new(grid_size), |boxed| *boxed);
-      let sampler = PassSampler::new(ctx, &self.image, pass);
+      let sampler = PassSampler::new(ctx, &self.image, pass_index, pass);
 
       while let Some(rect) = state.rectangles.pop() {
         match state.process_rect(&sampler, rect) {

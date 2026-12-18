@@ -2,5 +2,9 @@
 
 export const COMPLETED_WORDS = 4;
 export const CURSOR_WORDS = 2;
-export const FRAME_HEADER_WORDS = 6;
+export const DIRTY_TILE_SIZE = 64;
+export const FRAME_ACK_WORDS = 1;
+export const FRAME_HEADER_WORDS = 18;
+export const FRAME_POSE_OFFSET_WORDS = 12;
 export const SPLIT_WORDS = 4;
+export const TILE_HEADER_WORDS = 4;

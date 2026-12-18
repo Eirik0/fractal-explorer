@@ -10,38 +10,41 @@ fn client_command_updates_client_size_and_session_handoff_preserves_new_client()
   let app_state = AppState::new(NonZeroU32::new(2).unwrap(), ServerAuth::new_for_test(3000), false);
   let (stale_guard, _) = app_state.connect_client();
   let stale_client_id = stale_guard.client_id();
-  assert!(
-    app_state
-      .handle_command_if_active(stale_client_id, ClientCommand::Resize { size: Size::new(8, 8) })
-  );
+  assert!(app_state.handle_command_if_active(
+    stale_client_id,
+    SequencedClientCommand { seq: 1, command: ClientCommand::Resize { size: Size::new(8, 8) } },
+  ));
 
   // Connecting a newer client resets expected_size to None and marks the previous client stale.
   let (active_guard, _) = app_state.connect_client();
   let active_client_id = active_guard.client_id();
-  let mut stale_last_idle = None;
+  let mut cursor = FrameCursor::new();
+  assert!(matches!(app_state.poll_frame_if_active(stale_client_id, &mut cursor), FramePoll::Stale));
   assert!(matches!(
-    app_state.snapshot_frame_if_active(stale_client_id, &mut stale_last_idle),
-    FramePoll::Stale
-  ));
-  assert!(matches!(
-    app_state.snapshot_frame_if_active(active_client_id, &mut stale_last_idle),
-    FramePoll::Pending
+    app_state.poll_frame_if_active(active_client_id, &mut cursor),
+    FramePoll::Pending { render_active: false }
   ));
 
-  assert!(
-    app_state
-      .handle_command_if_active(active_client_id, ClientCommand::Resize { size: Size::new(4, 4) })
-  );
   assert!(app_state.handle_command_if_active(
     active_client_id,
-    ClientCommand::ThreadSettings { thread_count: NonZeroU32::MIN }
+    SequencedClientCommand { seq: 1, command: ClientCommand::Resize { size: Size::new(4, 4) } },
   ));
   assert!(app_state.handle_command_if_active(
     active_client_id,
-    ClientCommand::RenderSettings {
-      max_iterations: 64,
-      strategy: RenderStrategy::FloodFillDepthFirst,
-      passes: PassMask::DEFAULT,
+    SequencedClientCommand {
+      seq: 2,
+      command: ClientCommand::ThreadSettings { thread_count: NonZeroU32::MIN },
+    },
+  ));
+  assert!(app_state.handle_command_if_active(
+    active_client_id,
+    SequencedClientCommand {
+      seq: 3,
+      command: ClientCommand::RenderSettings {
+        max_iterations: 64,
+        strategy: RenderStrategy::FloodFillDepthFirst,
+        passes: PassMask::DEFAULT,
+      },
     },
   ));
   assert_eq!(app_state.session.lock().unwrap().expected_size, Some(Size::new(4, 4)));
@@ -50,27 +53,28 @@ fn client_command_updates_client_size_and_session_handoff_preserves_new_client()
   // session.
   assert!(!app_state.handle_command_if_active(
     stale_client_id,
-    ClientCommand::RenderSettings {
-      max_iterations: 9_999,
-      strategy: RenderStrategy::Scanline,
-      passes: PassMask::DEFAULT,
+    SequencedClientCommand {
+      seq: 9,
+      command: ClientCommand::RenderSettings {
+        max_iterations: 9_999,
+        strategy: RenderStrategy::Scanline,
+        passes: PassMask::DEFAULT,
+      },
     },
   ));
-  assert!(matches!(
-    app_state.snapshot_frame_if_active(stale_client_id, &mut stale_last_idle),
-    FramePoll::Stale
-  ));
+  assert!(matches!(app_state.poll_frame_if_active(stale_client_id, &mut cursor), FramePoll::Stale));
   drop(stale_guard);
 
   let deadline = Instant::now() + Duration::from_secs(5);
-  let mut last_idle = None;
   let mut completed = false;
   while Instant::now() < deadline {
     if matches!(
-      app_state.snapshot_frame_if_active(active_client_id, &mut last_idle),
+      app_state.poll_frame_if_active(active_client_id, &mut cursor),
       FramePoll::Ready { .. }
-    ) && last_idle.is_some()
-    {
+    ) && matches!(
+      app_state.poll_frame_if_active(active_client_id, &mut cursor),
+      FramePoll::Pending { render_active: false }
+    ) {
       completed = true;
       break;
     }

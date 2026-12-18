@@ -185,15 +185,24 @@ interface FakeImageData {
   readonly height: number;
 }
 
+interface PutImageDataCall {
+  readonly imageData: FakeImageData;
+  readonly dirtyX: number | undefined;
+  readonly dirtyY: number | undefined;
+  readonly dirtyWidth: number | undefined;
+  readonly dirtyHeight: number | undefined;
+}
+
 class FakeContext2d {
-  public readonly putImageDataCalls: FakeImageData[] = [];
+  public readonly putImageDataCalls: PutImageDataCall[] = [];
 
   public createImageData(width: number, height: number): FakeImageData {
     return { data: new Uint8ClampedArray(width * height * 4), width, height };
   }
 
-  public putImageData(imageData: FakeImageData): void {
-    this.putImageDataCalls.push(imageData);
+  public putImageData(imageData: FakeImageData, ...coords: readonly number[]): void {
+    const [, , dirtyX, dirtyY, dirtyWidth, dirtyHeight] = coords;
+    this.putImageDataCalls.push({ imageData, dirtyX, dirtyY, dirtyWidth, dirtyHeight });
   }
 
   public clearRect(): void {
@@ -258,6 +267,7 @@ const createdSockets: FakeWebSocket[] = [];
 class FakeWebSocket {
   public readonly url: string;
   public readonly sentPayloads: string[] = [];
+  public readonly sentBinaryPayloads: ArrayBuffer[] = [];
   readonly #listeners = new Map<string, Listener[]>();
   public binaryType = "";
   public readyState = WEB_SOCKET_OPEN;
@@ -277,8 +287,12 @@ class FakeWebSocket {
     // No-op in minimal WebSocket shim.
   }
 
-  public send(payload: string): void {
-    this.sentPayloads.push(payload);
+  public send(payload: string | ArrayBuffer): void {
+    if (typeof payload === "string") {
+      this.sentPayloads.push(payload);
+    } else {
+      this.sentBinaryPayloads.push(payload);
+    }
   }
 
   public emitMessage(data: unknown): void {
@@ -491,7 +505,7 @@ void describe("Oxc production bundle smoke tests", () => {
         dispatchWorker({
           data: {
             type: WORKER_CLIENT_MESSAGE,
-            payload: { type: CLIENT_RESIZE, width: 1, height: 1 },
+            payload: { seq: 10, command: { type: CLIENT_RESIZE, width: 1, height: 1 } },
           },
         });
         dispatchWorker({
@@ -511,8 +525,16 @@ void describe("Oxc production bundle smoke tests", () => {
           },
         });
 
-        // Header: [renderId=1, width=1, height=1, cursors=0, splits=0, completed=0], pixel: RGBA(10, 20, 30, 255).
-        const frameWords = new Uint32Array([1, 1, 1, 0, 0, 0, 0xff1e_140a]);
+        // Header: [frameSeq=7, renderId=1, ackSeq=10, passIndex=5, completed=32, enabled=32, w=1,
+        // h=1, cursors=0, splits=0, completedRects=0, tiles=1, originX=-2.0, originY=2.0,
+        // scaleInv=1.0] + tile [0, 0, 1, 1, pixel].
+        const frameWords = new Uint32Array(23);
+        frameWords.set([7, 1, 10, 5, 32, 32, 1, 1, 0, 0, 0, 1], 0);
+        const poseView = new DataView(frameWords.buffer, 48, 24);
+        poseView.setFloat64(0, -2, true);
+        poseView.setFloat64(8, 2, true);
+        poseView.setFloat64(16, 1, true);
+        frameWords.set([0, 0, 1, 1, 0xff1e_140a], 18);
         socket.emitMessage(frameWords.buffer);
         while (rafQueue.length > 0) {
           const nextFrame = rafQueue.shift();
@@ -522,7 +544,15 @@ void describe("Oxc production bundle smoke tests", () => {
         assert.ok(fractalCanvas.context.putImageDataCalls.length >= 1);
         const drawn = fractalCanvas.context.putImageDataCalls.at(-1);
         assert.ok(drawn);
-        assert.deepEqual([...drawn.data], [10, 20, 30, 255]);
+        assert.deepEqual([...drawn.imageData.data], [10, 20, 30, 255]);
+        assert.equal(drawn.dirtyX, 0);
+        assert.equal(drawn.dirtyY, 0);
+        assert.equal(drawn.dirtyWidth, 1);
+        assert.equal(drawn.dirtyHeight, 1);
+        assert.equal(socket.sentBinaryPayloads.length, 1);
+        const ackBuf = socket.sentBinaryPayloads[0];
+        assert.ok(ackBuf);
+        assert.equal(new DataView(ackBuf).getUint32(0, true), 7);
       },
     );
   });
@@ -634,7 +664,7 @@ void describe("Oxc production bundle smoke tests", () => {
         resetButton.dispatch("click");
         assert.deepEqual(worker.postedMessages.at(-1), {
           type: WORKER_CLIENT_MESSAGE,
-          payload: { type: CLIENT_RESET_VIEW },
+          payload: { seq: 2, command: { type: CLIENT_RESET_VIEW } },
         });
       },
     );

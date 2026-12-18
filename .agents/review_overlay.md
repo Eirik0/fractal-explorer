@@ -5,11 +5,11 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
 
 ## simplification-architecture
 
-- **Domain companion views & RFC-1857 drop order:** Preserve `RenderConfig`, `FrameSnapshot`,
-  `TaskContext`, `TaskControl`, `SafeImage` / `SafeImageView` / `DirtyTileBatch` borrow-splitting
-  views, `Option<Product>` `ViewportState`, `RenderHandle` / `mount*Settings` facades, and
-  destruction order across `InstanceLockGuard`, `ThreadWorker`, and `Renderer` (`workers` declared
-  before `receiver`).
+- **Domain companion views & RFC-1857 drop order:** Preserve `RenderConfig`, `FrameUpdate`,
+  `FrameCursor`, `TaskContext`, `TaskControl`, `SafeImage` / `SafeImageView` / `DirtyTileBatch`
+  borrow-splitting views, `Option<Product>` `ViewportState`, `RenderHandle` / `mount*Settings`
+  facades, and destruction order across `InstanceLockGuard`, `ThreadWorker`, and `Renderer`
+  (`workers` declared before `receiver`).
 - **Entry boundaries & crate DAG:** Enforce `fractal_core` <- `fractal_engine` <- `fractal_state` <-
   `fractal_server`, single-boundary wire parsing in `crates/fractal_state/src/wire.rs`
   (`ClientCommand` `TryFrom` + `PassMask::try_new`), `256 KiB` `WebSocketUpgrade` caps,
@@ -24,21 +24,30 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   stateful-trace oracles (`< 2.0 s` debug `just check`, deeper sweeps under
   `--release --features deep-tests`), audit `.cargo/mutants.toml` exclusions strictly to principled
   non-behavioral cases, and verify Rust/TypeScript wire and frame parity
-  (`encode_frame`/`decodeFrame`, `max_iterations`/`maxIterations`, `pass_mask`/`passMask`,
-  `render_id`/`renderId`, `cursors`, `splits`, `completed`) across `wire.rs`, `render/config.rs`,
-  `*_api.ts`, `worker_transport.ts`, and `fractal-explorer-ui/src/core_dom/settings/*.ts`.
+  (`encode_frame_into`/`decodeFrame`, `encode_frame_ack`/`decode_frame_ack`/`encodeFrameAck`,
+  `binary-frames.golden.json`, `seq`/`acknowledged_seq`/`acknowledgedSeq`, `pass_index`/`passIndex`,
+  `completed_passes`/`completedPasses`, `enabled_passes`/`enabledPasses`,
+  `viewport_pose`/`originX`/`originY`/`scaleInv`, `max_iterations`/`maxIterations`,
+  `pass_mask`/`passMask`, `render_id`/`renderId`, `cursors`, `splits`, `completed`, `tiles`) across
+  `wire.rs`, `frame_codec.rs`, `render/config.rs`, `*_api.ts`, `worker_transport.ts`, and
+  `fractal-explorer-ui/src/core_dom/settings/*.ts`.
 
 ## systems-concurrency-math
 
 - **Escape-time & progressive-render hot paths:** Audit `fractals/simd.rs`, `fractals/scalar.rs`,
   `supersample`, border-trace loops, `DirtyTileBatch` pixel writes, `PackedCellGrid` 2-bit packing,
   `RenderWork::split` (`area > 1`), `YieldBudget` / `StepOutcome::Yield`,
-  `RenderPass::samples_remaining`, `server/frame_encoder.rs` <-> `core_worker/frame_decoder.ts` word
-  strides and `EMPTY_WORDS` reuse, single state ownership across `main.rs` / `RenderHandle` /
-  `Renderer` / `RenderCoordinator` / `FrameState` / `SafeImage` / `Viewport` / `AppStateStore` /
-  `server/client.ts`, `CartesianSpace` square-pixel, upward `+Im(c)`, resize, translate, and `f64`
-  ULP-floor math, and require Tier-3 diff-scoped `just check-mutants` before handoff when
-  non-trivial numerical, concurrency, kernel, or wire-validation logic changes under `crates/`.
+  `RenderPass::samples_remaining`, `fractal_state/src/frame_codec.rs` <->
+  `core_worker/{frame_decoder,frame_presenter}.ts` 72-byte pose-and-pass-mask header, `64x64`
+  dirty-tile word strides, `FrameCursor::poll` serialized bitmask draining with lock-free
+  single-copy `SafeImage::copy_rect_le_bytes` encoding outside `Mutex<SharedFrameState>`,
+  copy-on-contention `ViewportState::acquire_writable_image`, `EMPTY_WORDS` reuse, and `1`-in-flight
+  `rAF`-locked `tokio::sync::watch` `FrameAckGate` back-pressure, single state ownership across
+  `main.rs` / `RenderHandle` / `Renderer` / `RenderCoordinator` / `FrameState` / `SafeImage` /
+  `Viewport` / `AppStateStore` / `server/client.ts`, `CartesianSpace` square-pixel, upward `+Im(c)`,
+  resize, translate, and `f64` ULP-floor math, and require Tier-3 diff-scoped `just check-mutants`
+  before handoff when non-trivial numerical, concurrency, kernel, or wire-validation logic changes
+  under `crates/`.
 
 ## ui-layout-css-a11y
 
