@@ -5,6 +5,17 @@ use proptest::prelude::*;
 
 use super::*;
 
+fn tested_dispatches() -> Vec<KernelDispatch> {
+  #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+  {
+    vec![KernelDispatch::detect()]
+  }
+  #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+  {
+    vec![KernelDispatch(KernelKind::Scalar), KernelDispatch::detect()]
+  }
+}
+
 #[test]
 fn simd_batch_matches_single_kernel_across_mandelbrot_and_julia() {
   let points = [
@@ -23,7 +34,7 @@ fn simd_batch_matches_single_kernel_across_mandelbrot_and_julia() {
   ];
   let julia_fractal = Fractal::Julia { julia: Julia { c: Point::new(-0.8, 0.156) } };
 
-  for dispatch in [KernelDispatch(KernelKind::Scalar), KernelDispatch::detect()] {
+  for dispatch in tested_dispatches() {
     for max_iterations in [0, 1, 2, 16, 256, 5_000] {
       for &batch in points.as_chunks::<4>().0 {
         let expected_mandelbrot =
@@ -48,7 +59,7 @@ fn simd_batch_matches_single_kernel_across_mandelbrot_and_julia() {
 fn simd_mandelbrot_4_matches_julia_at_origin() {
   let batch =
     [Point::new(0.0, 0.0), Point::new(2.5, 0.0), Point::new(0.5, 0.5), Point::new(-0.75, 0.1)];
-  for dispatch in [KernelDispatch(KernelKind::Scalar), KernelDispatch::detect()] {
+  for dispatch in tested_dispatches() {
     for max_iterations in [0, 1, 2, 10, 256] {
       let mandelbrot =
         dispatch.eval_4(Fractal::Mandelbrot, batch, max_iterations, || false).unwrap();
@@ -75,7 +86,7 @@ fn simd_interrupt_polling_aborts_cleanly_in_chunks() {
   let julia_batch =
     [Point::new(3.0, 0.0), Point::new(0.0, 0.0), Point::new(0.5, 0.5), Point::new(2.0, 0.0)];
 
-  for dispatch in [KernelDispatch(KernelKind::Scalar), KernelDispatch::detect()] {
+  for dispatch in tested_dispatches() {
     let mut mandelbrot_polls = 0_u32;
     let mandelbrot_aborted = dispatch.eval_4(Fractal::Mandelbrot, mandelbrot_batch, 20_000, || {
       mandelbrot_polls += 1;
@@ -122,7 +133,7 @@ proptest! {
     max_iterations in 0_u32..=128,
   ) {
     let julia = Fractal::Julia { julia: Julia { c: julia_c } };
-    for dispatch in [KernelDispatch(KernelKind::Scalar), KernelDispatch::detect()] {
+    for dispatch in tested_dispatches() {
       let expected_m =
         batch.map(|p| dispatch.eval_1(Fractal::Mandelbrot, p, max_iterations, || false).unwrap());
       prop_assert_eq!(

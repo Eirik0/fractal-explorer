@@ -4,6 +4,9 @@ additional_cargo_args = ["--locked"]
 exclude_globs = [
   "crates/**/*_test.rs",
   "crates/**/examples/**/*.rs",
+  # `target_arch = "wasm32"` SIMD module is excluded from native host `cargo nextest` builds and
+  # verified via `wasm32` `check-symbols` and real Wasm execution.
+  "crates/**/simd/wasm_simd128.rs",
   "crates/**/tests/**/*.rs",
 ]
 # Principled exclusions strictly limited to non-behavioral human formatting impls

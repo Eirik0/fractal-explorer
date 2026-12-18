@@ -116,8 +116,8 @@ isolated, and executed across Rust, TypeScript, and Python.
 3. **Tier 3 — Diff-Scoped Mutation Audit (`just check-mutants`):** Runs `cargo mutants --in-diff`
    via `tools/tasks/mutants.py` over the workspace Rust diff against `origin/main`
    (`.cargo/mutants.toml` setting `gitignore = true`, `test_tool = "nextest"`,
-   `additional_cargo_args = ["--locked"]`, and principled `Display`-only exclusions). Automatically
-   triggered by agents before final handoff on branches modifying non-trivial numerical,
-   concurrency, kernel, or wire-validation logic under `crates/`, and exposed on demand in CI via
-   selective `workflow_dispatch` (`scope = check-mutants` with optional `base_ref`,
-   `fetch_depth = 0`, non-blocking on routine PRs).
+   `additional_cargo_args = ["--locked"]`, `target_arch = "wasm32"` SIMD module exclusion, and
+   principled `Display`-only exclusions). Automatically triggered by agents before final handoff on
+   branches modifying non-trivial numerical, concurrency, kernel, or wire-validation logic under
+   `crates/`, and exposed on demand in CI via selective `workflow_dispatch` (`scope = check-mutants`
+   with optional `base_ref`, `fetch_depth = 0`, non-blocking on routine PRs).
