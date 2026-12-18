@@ -1,0 +1,67 @@
+[
+  {
+    "name": "multi_tile_active_frame",
+    "frameSeq": 42,
+    "renderId": 7,
+    "acknowledgedSeq": 19,
+    "passIndex": 3,
+    "completedPasses": 7,
+    "enabledPasses": 511,
+    "width": 66,
+    "height": 65,
+    "viewportPose": {
+      "originX": -0.7500000009313226,
+      "originY": 0.12500000023283064,
+      "scaleInv": 0.0009765625018189894
+    },
+    "cursors": [12, 34, 64, 64],
+    "splits": [64, 0, 64, 65],
+    "completed": [0, 0, 64, 32],
+    "tiles": [
+      {
+        "x": 0,
+        "y": 0,
+        "width": 2,
+        "height": 1,
+        "pixels": [4280161290, 4282135080]
+      },
+      {
+        "x": 64,
+        "y": 64,
+        "width": 2,
+        "height": 1,
+        "pixels": [4284108870, 4290030230]
+      }
+    ],
+    "words": [
+      42, 7, 19, 3, 7, 511, 66, 65, 2, 1, 1, 2, 8388608, 3219652608, 8388608, 1069547520, 8388608,
+      1062207488, 12, 34, 64, 64, 64, 0, 64, 65, 0, 0, 64, 32, 0, 0, 2, 1, 4280161290, 4282135080,
+      64, 64, 2, 1, 4284108870, 4290030230
+    ],
+    "frameAckWords": [42]
+  },
+  {
+    "name": "zero_tile_idle_ack_frame",
+    "frameSeq": 43,
+    "renderId": 7,
+    "acknowledgedSeq": 20,
+    "passIndex": 8,
+    "completedPasses": 511,
+    "enabledPasses": 511,
+    "width": 66,
+    "height": 65,
+    "viewportPose": {
+      "originX": -2.0,
+      "originY": 2.0,
+      "scaleInv": 0.0625
+    },
+    "cursors": [],
+    "splits": [],
+    "completed": [],
+    "tiles": [],
+    "words": [
+      43, 7, 20, 8, 511, 511, 66, 65, 0, 0, 0, 0, 0, 3221225472, 0, 1073741824, 0, 1068498944
+    ],
+    "frameAckWords": [43]
+  }
+]

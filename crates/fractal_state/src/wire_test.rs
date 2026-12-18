@@ -7,47 +7,71 @@ fn golden_client_messages_round_trip() {
   let raw = include_str!("client-messages.golden.json");
   let expected_values: Vec<serde_json::Value> =
     serde_json::from_str(raw).expect("valid golden json array");
-  let decoded: Vec<ClientMessage> =
-    serde_json::from_str(raw).expect("all golden messages deserialize");
+  let decoded: Vec<ClientEnvelope> =
+    serde_json::from_str(raw).expect("all golden envelopes deserialize");
 
   assert_eq!(
     decoded,
     vec![
-      ClientMessage::Resize { width: 1_920, height: 1_080 },
-      ClientMessage::Pan { dx: 12.5, dy: -4.25 },
-      ClientMessage::Zoom { x: 400.5, y: 300.25, delta: -120.5 },
-      ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot },
-      ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { cx: -0.8, cy: 0.156 } },
-      ClientMessage::RenderSettings {
-        max_iterations: 50_000,
-        strategy: RenderStrategyDescriptor::FloodFillDepthFirst,
-        pass_mask: 1_045,
+      ClientEnvelope { seq: 1, command: ClientMessage::Resize { width: 1_920, height: 1_080 } },
+      ClientEnvelope { seq: 2, command: ClientMessage::Pan { dx: 12.5, dy: -4.25 } },
+      ClientEnvelope {
+        seq: 3,
+        command: ClientMessage::Zoom { x: 400.5, y: 300.25, delta: -120.5 },
       },
-      ClientMessage::ColorSettings {
-        palette: vec![ColorStep { r: 0, g: 128, b: 255, steps: 256 }]
+      ClientEnvelope {
+        seq: 4,
+        command: ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot },
       },
-      ClientMessage::ThreadSettings { thread_count: 16 },
-      ClientMessage::ResetView,
+      ClientEnvelope {
+        seq: 5,
+        command: ClientMessage::FractalSettings {
+          fractal: FractalDescriptor::Julia { cx: -0.8, cy: 0.156 },
+        },
+      },
+      ClientEnvelope {
+        seq: 6,
+        command: ClientMessage::RenderSettings {
+          max_iterations: 50_000,
+          strategy: RenderStrategyDescriptor::FloodFillDepthFirst,
+          pass_mask: 1_045,
+        },
+      },
+      ClientEnvelope {
+        seq: 7,
+        command: ClientMessage::ColorSettings {
+          palette: vec![ColorStep { r: 0, g: 128, b: 255, steps: 256 }],
+        },
+      },
+      ClientEnvelope { seq: 8, command: ClientMessage::ThreadSettings { thread_count: 16 } },
+      ClientEnvelope { seq: 9, command: ClientMessage::ResetView },
     ]
   );
 
   let re_serialized: Vec<serde_json::Value> = decoded
     .iter()
-    .map(|message| serde_json::to_value(message).expect("serialize client message"))
+    .map(|envelope| serde_json::to_value(envelope).expect("serialize client envelope"))
     .collect();
   assert_eq!(re_serialized, expected_values);
-  for message in decoded {
-    ClientCommand::try_from(message).unwrap();
+  for (index, envelope) in decoded.into_iter().enumerate() {
+    let sequenced = SequencedClientCommand::try_from(envelope).unwrap();
+    assert_eq!(sequenced.seq, u32::try_from(index + 1).unwrap());
   }
 
   // JavaScript omits trailing `.0` for integer-valued floats; verify serde coerces integer JSON
   // numbers into f64.
-  let integer_float: ClientMessage =
-    serde_json::from_str(r#"{"type":"3","fractal":{"fractal":"0","cx":-1,"cy":0.25}}"#)
-      .expect("valid integer-float julia json");
+  let integer_float: ClientEnvelope = serde_json::from_str(
+    r#"{"seq":10,"command":{"type":"3","fractal":{"fractal":"0","cx":-1,"cy":0.25}}}"#,
+  )
+  .expect("valid integer-float julia json");
   assert_eq!(
     integer_float,
-    ClientMessage::FractalSettings { fractal: FractalDescriptor::Julia { cx: -1.0, cy: 0.25 } }
+    ClientEnvelope {
+      seq: 10,
+      command: ClientMessage::FractalSettings {
+        fractal: FractalDescriptor::Julia { cx: -1.0, cy: 0.25 },
+      },
+    }
   );
 }
 
@@ -162,7 +186,7 @@ fn resize_validation_bounds() {
 }
 
 #[test]
-fn render_color_and_thread_validation_bounds() {
+fn render_settings_validation_bounds() {
   ClientCommand::try_from(ClientMessage::RenderSettings {
     max_iterations: 1,
     strategy: RenderStrategyDescriptor::Scanline,
@@ -207,7 +231,10 @@ fn render_color_and_thread_validation_bounds() {
     }),
     Err(WireValidationError::InvalidPassMask { pass_mask: 0x1000 })
   );
+}
 
+#[test]
+fn color_and_thread_validation_bounds() {
   ClientCommand::try_from(ClientMessage::ColorSettings { palette: Vec::new() }).unwrap();
   let max_palette = vec![ColorStep { r: 1, g: 2, b: 3, steps: MAX_COLOR_STEPS }; MAX_PALETTE_STOPS];
   ClientCommand::try_from(ClientMessage::ColorSettings { palette: max_palette }).unwrap();
@@ -218,7 +245,7 @@ fn render_color_and_thread_validation_bounds() {
   );
   assert_eq!(
     ClientCommand::try_from(ClientMessage::ColorSettings {
-      palette: vec![ColorStep { r: 0, g: 0, b: 0, steps: 0 }]
+      palette: vec![ColorStep { r: 0, g: 0, b: 0, steps: 0 }],
     }),
     Err(WireValidationError::InvalidColorStepCount { steps: 0 })
   );
@@ -243,21 +270,26 @@ fn render_color_and_thread_validation_bounds() {
 fn parse_client_command_rejects_malformed_json_and_out_of_range_payloads() {
   assert!(matches!(parse_client_command("{not json"), Err(ClientMessageError::Json { .. })));
   assert!(matches!(
-    parse_client_command(r#"{"type":"0","width":0,"height":10}"#),
+    parse_client_command(r#"{"seq":1,"command":{"type":"0","width":0,"height":10}}"#),
     Err(ClientMessageError::Validation {
       source: WireValidationError::InvalidSize { width: 0, height: 10 }
     })
   ));
   assert!(matches!(
-    parse_client_command(r#"{"type":"4","maxIterations":100,"strategy":"0","passMask":0}"#),
+    parse_client_command(
+      r#"{"seq":2,"command":{"type":"4","maxIterations":100,"strategy":"0","passMask":0}}"#
+    ),
     Err(ClientMessageError::Validation {
       source: WireValidationError::InvalidPassMask { pass_mask: 0 }
     })
   ));
-  parse_client_command(r#"{"type":"7"}"#).unwrap();
+  assert_eq!(
+    parse_client_command(r#"{"seq":42,"command":{"type":"7"}}"#).unwrap(),
+    SequencedClientCommand { seq: 42, command: ClientCommand::ResetView }
+  );
 }
 
-fn valid_client_message_strategy() -> impl Strategy<Value = ClientMessage> {
+fn valid_client_envelope_strategy() -> impl Strategy<Value = ClientEnvelope> {
   let exact_float = (-40_000_i32..=40_000).prop_map(|n| f64::from(n) * 0.25);
   let julia_coord = (-4_096_i32..=4_096).prop_map(|n| f64::from(n) / 1_024.0);
   let resize = (1_u32..=MAX_IMAGE_DIMENSION, 1_u32..=MAX_IMAGE_DIMENSION)
@@ -295,7 +327,9 @@ fn valid_client_message_strategy() -> impl Strategy<Value = ClientMessage> {
   .prop_map(|palette| ClientMessage::ColorSettings { palette });
   let threads =
     (1_u32..=512).prop_map(|thread_count| ClientMessage::ThreadSettings { thread_count });
-  prop_oneof![resize, pan, zoom, fractal, render, color, threads, Just(ClientMessage::ResetView)]
+  let reset = Just(ClientMessage::ResetView);
+  (any::<u32>(), prop_oneof![resize, pan, zoom, fractal, render, color, threads, reset])
+    .prop_map(|(seq, command)| ClientEnvelope { seq, command })
 }
 
 proptest! {
@@ -307,11 +341,11 @@ proptest! {
   }
 
   #[test]
-  fn prop_valid_client_messages_round_trip_through_json_and_validation(
-    msg in valid_client_message_strategy(),
+  fn prop_valid_client_envelopes_round_trip_through_json_and_validation(
+    envelope in valid_client_envelope_strategy(),
   ) {
-    let json = serde_json::to_string(&msg).unwrap();
-    let expected = ClientCommand::try_from(msg).unwrap();
+    let json = serde_json::to_string(&envelope).unwrap();
+    let expected = SequencedClientCommand::try_from(envelope).unwrap();
     let parsed = parse_client_command(&json).unwrap();
     prop_assert_eq!(parsed, expected);
   }

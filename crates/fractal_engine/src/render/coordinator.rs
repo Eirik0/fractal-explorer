@@ -3,7 +3,7 @@ use std::sync::Arc;
 use fractal_core::{CartesianSpace, Point, Rect, Size, TaskControl};
 
 use super::config::RenderConfig;
-use super::frame::{FrameState, SplitLine, cropped_regions};
+use super::frame::{FrameState, RenderStart, SplitLine, cropped_regions};
 use super::pass::PASSES;
 use super::task::{RenderResult, RenderTask, RenderWork};
 use super::viewport::{INITIAL_BOUNDS, ViewportState, ZOOM_SENSITIVITY, partition_viewport};
@@ -23,12 +23,22 @@ pub struct WorkerAssignment {
   pub task: RenderTask,
 }
 
+/// Result of [`RenderCoordinator::begin_command`], enforcing explicit `acknowledged_seq`
+/// propagation on spatial/config no-ops across all runtime hosts.
+#[derive(Debug)]
+#[must_use]
+pub enum BeginCommand {
+  Drain { batch: PendingBatch },
+  AcknowledgeNoOp { seq: u32 },
+}
+
 /// Coalesces resize, camera, config, and pause bursts while in-flight workers drain after
 /// cancellation.
 #[derive(Debug)]
 #[must_use]
 pub struct PendingBatch {
   pending_space_size: Option<Size<u32>>,
+  acknowledged_seq: Option<u32>,
   should_render: bool,
 }
 
@@ -37,16 +47,22 @@ impl PendingBatch {
     self.should_render = false;
   }
 
-  const fn from_size(size: Size<u32>) -> Self {
-    Self { pending_space_size: Some(size), should_render: true }
+  pub const fn reset_acknowledged_seq(&mut self) {
+    if self.acknowledged_seq.is_some() {
+      self.acknowledged_seq = Some(0);
+    }
   }
 
-  const fn render() -> Self {
-    Self { pending_space_size: None, should_render: true }
+  const fn from_size(seq: u32, size: Size<u32>) -> Self {
+    Self { pending_space_size: Some(size), acknowledged_seq: Some(seq), should_render: true }
+  }
+
+  const fn render(seq: u32) -> Self {
+    Self { pending_space_size: None, acknowledged_seq: Some(seq), should_render: true }
   }
 
   const fn paused() -> Self {
-    Self { pending_space_size: None, should_render: false }
+    Self { pending_space_size: None, acknowledged_seq: None, should_render: false }
   }
 }
 
@@ -75,23 +91,23 @@ impl RenderCoordinator {
     Self { config, viewport: None, has_valid_render: false, available_workers, active_tasks }
   }
 
-  pub fn begin_command(&mut self, command: RenderCommand) -> Option<PendingBatch> {
+  pub fn begin_command(&mut self, seq: u32, command: RenderCommand) -> BeginCommand {
     if let RenderCommand::SetSize { size } = command {
       if self.has_valid_render
         && self.viewport.as_ref().and_then(ViewportState::allocated_image_size) == Some(size)
       {
-        return None;
+        return BeginCommand::AcknowledgeNoOp { seq };
       }
       self.cancel_active_workers();
-      return Some(PendingBatch::from_size(size));
+      return BeginCommand::Drain { batch: PendingBatch::from_size(seq, size) };
     }
 
     let changed = self.apply_non_size_command(command);
     if !changed && (self.has_valid_render || self.viewport.is_none()) {
-      return None;
+      return BeginCommand::AcknowledgeNoOp { seq };
     }
     self.cancel_active_workers();
-    Some(PendingBatch::render())
+    BeginCommand::Drain { batch: PendingBatch::render(seq) }
   }
 
   pub fn begin_pause(&mut self) -> Option<PendingBatch> {
@@ -113,7 +129,13 @@ impl RenderCoordinator {
     self.available_workers.push(worker_id);
   }
 
-  pub fn apply_queued_command(&mut self, batch: &mut PendingBatch, command: RenderCommand) {
+  pub fn apply_queued_command(
+    &mut self,
+    batch: &mut PendingBatch,
+    seq: u32,
+    command: RenderCommand,
+  ) {
+    batch.acknowledged_seq = Some(seq);
     match command {
       RenderCommand::SetSize { size } => {
         batch.pending_space_size = Some(size);
@@ -161,7 +183,8 @@ impl RenderCoordinator {
     if self.viewport.is_none() {
       return Vec::new();
     }
-    self.start_render(frame_state)
+    let acknowledged_seq = batch.acknowledged_seq.expect("render batch carries command sequence");
+    self.start_render(acknowledged_seq, frame_state)
   }
 
   #[must_use]
@@ -293,9 +316,16 @@ impl RenderCoordinator {
     self.viewport.as_mut().is_some_and(|viewport| viewport.update_space(mutate))
   }
 
-  fn start_render(&mut self, frame_state: &mut FrameState) -> Vec<WorkerAssignment> {
-    let image =
-      self.viewport.as_mut().expect("render requires initialized viewport").ensure_image();
+  fn start_render(
+    &mut self,
+    acknowledged_seq: u32,
+    frame_state: &mut FrameState,
+  ) -> Vec<WorkerAssignment> {
+    frame_state.release_image();
+    let viewport = self.viewport.as_mut().expect("render requires initialized viewport");
+    let pose = viewport.cartesian_space().pose();
+    let image = viewport.acquire_writable_image();
+    image.clear_dirty_tiles();
     let (sub_images, initial_splits) = partition_viewport(&image, self.config.thread_count());
     let mut assignments = Vec::with_capacity(sub_images.len());
 
@@ -305,7 +335,11 @@ impl RenderCoordinator {
     }
 
     self.has_valid_render = true;
-    frame_state.start_render(image, self.active_controls(), initial_splits);
+    frame_state.start_render(
+      RenderStart { image, acknowledged_seq, passes: self.config.passes, viewport_pose: pose },
+      self.active_controls(),
+      initial_splits,
+    );
     assignments
   }
 
@@ -329,8 +363,11 @@ impl RenderCoordinator {
       self.viewport.as_ref().expect("worker task requires initialized viewport").cartesian_space();
     let bounds = work.image().bounds();
     let can_split = bounds.size.area() > 1;
-    let control =
-      Arc::new(TaskControl::new(work.count_remaining_samples(self.config.passes), can_split));
+    let control = Arc::new(TaskControl::new(
+      work.count_remaining_samples(self.config.passes),
+      work.current_pass(),
+      can_split,
+    ));
     let task = RenderTask {
       config: self.config.clone(),
       work,

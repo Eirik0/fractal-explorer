@@ -9,7 +9,7 @@ mod palette;
 mod safe_image;
 mod task_control;
 
-pub use self::cartesian_space::{CartesianSpace, Point, Rect, Size};
+pub use self::cartesian_space::{CartesianSpace, Point, Rect, Size, ViewportPose};
 pub use self::palette::{ColorStep, Palette, Rgb};
 pub use self::safe_image::{DIRTY_TILE_SIZE, DirtyTileBatch, SafeImage, SafeImageView};
 pub use self::task_control::{Interrupt, TaskControl};

@@ -8,23 +8,48 @@ use super::*;
 fn renderer_drains_queued_channel_bursts_and_shuts_down_cleanly() {
   let two = NonZeroU32::new(2).unwrap();
   let (sender, receiver) = mpsc::channel();
-  let frame_state = Arc::new(Mutex::new(FrameState::new()));
-  let mut renderer =
-    Renderer::new(RenderConfig::new(two), Arc::clone(&frame_state), &sender, receiver);
+  let frame_state = Arc::new(Mutex::new(SharedFrameState::new()));
+  let frame_notify = Arc::new(Notify::new());
+  let mut renderer = Renderer::new(
+    RenderConfig::new(two),
+    Arc::clone(&frame_state),
+    frame_notify,
+    &sender,
+    receiver,
+  );
   let size = Size::new(8, 8);
-  let mut last_idle = None;
 
   let mut updated_config = RenderConfig::new(two);
   updated_config.max_iterations = 64;
+  sender.send(Message::BeginSession { client_id: 7 }).unwrap();
   sender
-    .send(Message::Render { command: RenderCommand::SetConfig { config: updated_config } })
+    .send(Message::Render { seq: 2, command: RenderCommand::SetConfig { config: updated_config } })
     .unwrap();
   sender
-    .send(Message::Render { command: RenderCommand::Pan { offset: Point::new(2.0, 0.0) } })
+    .send(Message::Render { seq: 3, command: RenderCommand::Pan { offset: Point::new(2.0, 0.0) } })
     .unwrap();
 
-  assert!(renderer.handle_command(RenderCommand::SetSize { size }).is_continue());
-  assert_eq!(frame_state.lock().unwrap().snapshot(size, &mut last_idle).unwrap().render_id, 1);
+  assert!(renderer.handle_command(1, RenderCommand::SetSize { size }).is_continue());
+  let mut cursor = fractal_engine::render::FrameCursor::new();
+  let shared = frame_state.lock().unwrap();
+  assert_eq!(shared.applied_client_id, 7);
+  let frame = cursor.poll(&shared.frame_state, size).expect("polled frame");
+  drop(shared);
+  assert_eq!(frame.render_id, 1);
+  assert_eq!(frame.acknowledged_seq, 3);
+
+  // When a `BeginSession` drains during an in-flight batch without any trailing `Render`,
+  // `PendingBatch::reset_acknowledged_seq` must zero out the prior client's sequence number.
+  sender.send(Message::BeginSession { client_id: 8 }).unwrap();
+  assert!(
+    renderer.handle_command(99, RenderCommand::Pan { offset: Point::new(1.0, 0.0) }).is_continue()
+  );
+  let mut handoff_cursor = fractal_engine::render::FrameCursor::new();
+  let shared = frame_state.lock().unwrap();
+  assert_eq!(shared.applied_client_id, 8);
+  let handoff_frame = handoff_cursor.poll(&shared.frame_state, size).expect("handoff frame");
+  drop(shared);
+  assert_eq!(handoff_frame.acknowledged_seq, 0);
 
   // Queue a Shutdown while workers are active so `drain_and_finish` exits cleanly.
   sender.send(Message::Shutdown).unwrap();

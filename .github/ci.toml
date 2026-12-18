@@ -583,6 +583,7 @@ filter_globs = [
   "fractal-explorer-ui/**/tsconfig*.json",
 ]
 paths = [
+  "crates/fractal_state/src/binary-frames.golden.json",
   "crates/fractal_state/src/client-messages.golden.json",
   "crates/fractal_state/src/server-messages.golden.json",
   ".gitattributes",

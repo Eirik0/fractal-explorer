@@ -11,7 +11,7 @@ import {
   CLIENT_RESIZE,
   CLIENT_THREAD_SETTINGS,
   CLIENT_ZOOM,
-  type ClientMessage,
+  type ClientEnvelope,
   FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
   RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
@@ -31,29 +31,44 @@ const GOLDEN_SERVER_MESSAGES_URL = new URL(
 );
 
 void describe("Emitted protocol_api golden wire contract", () => {
-  void it("round-trips every TypeScript ClientMessage variant against client-messages.golden.json", () => {
+  void it("round-trips every TypeScript ClientEnvelope variant against client-messages.golden.json", () => {
     const expected = JSON.parse(readFileSync(GOLDEN_CLIENT_MESSAGES_URL, "utf8")) as unknown[];
-    const messages: readonly ClientMessage[] = [
-      { type: CLIENT_RESIZE, width: 1920, height: 1080 },
-      { type: CLIENT_PAN, dx: 12.5, dy: -4.25 },
-      { type: CLIENT_ZOOM, x: 400.5, y: 300.25, delta: -120.5 },
-      { type: CLIENT_FRACTAL_SETTINGS, fractal: { fractal: FRACTAL_MANDELBROT } },
+    const envelopes: readonly ClientEnvelope[] = [
+      { seq: 1, command: { type: CLIENT_RESIZE, width: 1920, height: 1080 } },
+      { seq: 2, command: { type: CLIENT_PAN, dx: 12.5, dy: -4.25 } },
+      { seq: 3, command: { type: CLIENT_ZOOM, x: 400.5, y: 300.25, delta: -120.5 } },
       {
-        type: CLIENT_FRACTAL_SETTINGS,
-        fractal: { fractal: FRACTAL_JULIA, cx: -0.8, cy: 0.156 },
+        seq: 4,
+        command: { type: CLIENT_FRACTAL_SETTINGS, fractal: { fractal: FRACTAL_MANDELBROT } },
       },
       {
-        type: CLIENT_RENDER_SETTINGS,
-        maxIterations: 50_000,
-        strategy: RENDER_STRATEGY_FLOOD_FILL_DEPTH_FIRST,
-        passMask: 1045,
+        seq: 5,
+        command: {
+          type: CLIENT_FRACTAL_SETTINGS,
+          fractal: { fractal: FRACTAL_JULIA, cx: -0.8, cy: 0.156 },
+        },
       },
-      { type: CLIENT_COLOR_SETTINGS, palette: [{ r: 0, g: 128, b: 255, steps: 256 }] },
-      { type: CLIENT_THREAD_SETTINGS, threadCount: 16 },
-      { type: CLIENT_RESET_VIEW },
+      {
+        seq: 6,
+        command: {
+          type: CLIENT_RENDER_SETTINGS,
+          maxIterations: 50_000,
+          strategy: RENDER_STRATEGY_FLOOD_FILL_DEPTH_FIRST,
+          passMask: 1045,
+        },
+      },
+      {
+        seq: 7,
+        command: {
+          type: CLIENT_COLOR_SETTINGS,
+          palette: [{ r: 0, g: 128, b: 255, steps: 256 }],
+        },
+      },
+      { seq: 8, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 16 } },
+      { seq: 9, command: { type: CLIENT_RESET_VIEW } },
     ];
 
-    const roundTripped = JSON.parse(JSON.stringify(messages)) as unknown[];
+    const roundTripped = JSON.parse(JSON.stringify(envelopes)) as unknown[];
     assert.deepEqual(roundTripped, expected);
   });
 

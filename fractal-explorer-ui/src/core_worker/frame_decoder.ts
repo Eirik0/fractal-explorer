@@ -1,7 +1,35 @@
 import { assert } from "../core_protocol/assert.ts";
-import { COMPLETED_WORDS, CURSOR_WORDS, FRAME_HEADER_WORDS, SPLIT_WORDS } from "./frame_api.ts";
+import {
+  COMPLETED_WORDS,
+  CURSOR_WORDS,
+  FRAME_ACK_WORDS,
+  FRAME_HEADER_WORDS,
+  FRAME_POSE_OFFSET_WORDS,
+  SPLIT_WORDS,
+  TILE_HEADER_WORDS,
+} from "./frame_api.ts";
+
+const POSE_BYTE_OFFSET = FRAME_POSE_OFFSET_WORDS * Uint32Array.BYTES_PER_ELEMENT;
+const POSE_BYTE_LENGTH = 3 * Float64Array.BYTES_PER_ELEMENT;
+const FRAME_ACK_BYTE_LENGTH = FRAME_ACK_WORDS * Uint32Array.BYTES_PER_ELEMENT;
+const MAX_U32 = 0xffff_ffff;
 
 export const EMPTY_WORDS: Uint32Array = new Uint32Array(0);
+const EMPTY_TILES: readonly DecodedTile[] = [];
+
+export interface ViewportPose {
+  readonly originX: number;
+  readonly originY: number;
+  readonly scaleInv: number;
+}
+
+export interface DecodedTile {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly pixels: Uint32Array;
+}
 
 export interface FrameTelemetry {
   readonly renderId: number;
@@ -11,9 +39,15 @@ export interface FrameTelemetry {
 }
 
 export interface DecodedFrame extends FrameTelemetry {
+  readonly frameSeq: number;
+  readonly acknowledgedSeq: number;
+  readonly passIndex: number;
+  readonly completedPasses: number;
+  readonly enabledPasses: number;
   readonly width: number;
   readonly height: number;
-  readonly pixels: Uint32Array;
+  readonly viewportPose: ViewportPose;
+  readonly tiles: readonly DecodedTile[];
 }
 
 export function decodeFrame(data: ArrayBuffer): DecodedFrame {
@@ -22,36 +56,122 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
     "Frame buffer must be 4-byte aligned",
   );
   const words = new Uint32Array(data);
-  const [renderId, width, height, cursorCount, splitCount, completedCount] = words;
+  assert(words.length >= FRAME_HEADER_WORDS, "Frame buffer shorter than header");
+
+  const frameSeq = readWord(words, 0);
+  const renderId = readWord(words, 1);
+  const acknowledgedSeq = readWord(words, 2);
+  const passIndex = readWord(words, 3);
+  const completedPasses = readWord(words, 4);
+  const enabledPasses = readWord(words, 5);
+  const width = readWord(words, 6);
+  const height = readWord(words, 7);
+  const cursorCount = readWord(words, 8);
+  const splitCount = readWord(words, 9);
+  const completedCount = readWord(words, 10);
+  const tileCount = readWord(words, 11);
+  assert(width > 0 && height > 0, "Frame dimensions must be positive");
   assert(
-    renderId !== undefined
-      && width !== undefined
-      && height !== undefined
-      && cursorCount !== undefined
-      && splitCount !== undefined
-      && completedCount !== undefined,
-    "Frame buffer shorter than header",
+    (completedPasses & ~enabledPasses) === 0,
+    "Frame completedPasses must be a subset of enabledPasses",
   );
 
+  const viewportPose = decodeViewportPose(data);
   const splitOffset = FRAME_HEADER_WORDS + cursorCount * CURSOR_WORDS;
   const completedOffset = splitOffset + splitCount * SPLIT_WORDS;
-  const pixelOffset = completedOffset + completedCount * COMPLETED_WORDS;
-  assert(
-    width > 0 && height > 0 && pixelOffset + width * height === words.length,
-    "Frame payload length does not match header dimensions",
-  );
+  const tileOffset = completedOffset + completedCount * COMPLETED_WORDS;
+  assert(tileOffset <= words.length, "Frame telemetry exceeds payload length");
+
+  const tiles = decodeTiles(words, tileOffset, tileCount, width, height);
 
   return {
+    frameSeq,
     renderId,
+    acknowledgedSeq,
+    passIndex,
+    completedPasses,
+    enabledPasses,
     width,
     height,
+    viewportPose,
     cursors: sliceWords(words, FRAME_HEADER_WORDS, splitOffset),
     splits: sliceWords(words, splitOffset, completedOffset),
-    completed: sliceWords(words, completedOffset, pixelOffset),
-    pixels: words.subarray(pixelOffset),
+    completed: sliceWords(words, completedOffset, tileOffset),
+    tiles,
   };
+}
+
+export function encodeFrameAck(frameSeq: number): ArrayBuffer {
+  assert(
+    Number.isInteger(frameSeq) && frameSeq >= 0 && frameSeq <= MAX_U32,
+    "FrameAck sequence number must be an unsigned 32-bit integer",
+  );
+  const buffer = new ArrayBuffer(FRAME_ACK_BYTE_LENGTH);
+  new DataView(buffer).setUint32(0, frameSeq, true);
+  return buffer;
+}
+
+function decodeViewportPose(data: ArrayBuffer): ViewportPose {
+  const view = new DataView(data, POSE_BYTE_OFFSET, POSE_BYTE_LENGTH);
+  const originX = view.getFloat64(0, true);
+  const originY = view.getFloat64(8, true);
+  const scaleInv = view.getFloat64(16, true);
+  assert(
+    Number.isFinite(originX)
+      && Number.isFinite(originY)
+      && Number.isFinite(scaleInv)
+      && scaleInv > 0,
+    "Frame viewportPose must contain finite coordinates and positive scaleInv",
+  );
+  return { originX, originY, scaleInv };
+}
+
+function decodeTiles(
+  words: Uint32Array,
+  startOffset: number,
+  tileCount: number,
+  frameWidth: number,
+  frameHeight: number,
+): readonly DecodedTile[] {
+  if (tileCount === 0) {
+    assert(startOffset === words.length, "Frame payload has trailing words after zero tiles");
+    return EMPTY_TILES;
+  }
+
+  const tiles: DecodedTile[] = [];
+  let cursor = startOffset;
+  for (let i = 0; i < tileCount; i += 1) {
+    assert(cursor + TILE_HEADER_WORDS <= words.length, "Truncated dirty-tile header");
+    const x = readWord(words, cursor);
+    const y = readWord(words, cursor + 1);
+    const width = readWord(words, cursor + 2);
+    const height = readWord(words, cursor + 3);
+    assert(
+      width > 0 && height > 0 && x + width <= frameWidth && y + height <= frameHeight,
+      "Dirty-tile bounds fall outside frame dimensions",
+    );
+    const pixelStart = cursor + TILE_HEADER_WORDS;
+    const pixelEnd = pixelStart + width * height;
+    assert(pixelEnd <= words.length, "Truncated dirty-tile pixel payload");
+    tiles.push({
+      x,
+      y,
+      width,
+      height,
+      pixels: words.subarray(pixelStart, pixelEnd),
+    });
+    cursor = pixelEnd;
+  }
+  assert(cursor === words.length, "Frame payload length does not match header and tile dimensions");
+  return tiles;
 }
 
 function sliceWords(words: Uint32Array, start: number, end: number): Uint32Array {
   return start === end ? EMPTY_WORDS : words.slice(start, end);
+}
+
+function readWord(words: Uint32Array, index: number): number {
+  const value = words[index];
+  assert(value !== undefined, "Frame word index out of bounds");
+  return value;
 }

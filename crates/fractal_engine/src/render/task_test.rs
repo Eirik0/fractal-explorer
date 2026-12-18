@@ -24,8 +24,11 @@ fn render_complete_with_strategy(
   let image = Arc::new(SafeImage::new(size));
   let cartesian_space = CartesianSpace::new(size, bounds);
   let work = RenderWork::new(image.as_view(), strategy, config.passes);
-  let control =
-    Arc::new(TaskControl::new(work.count_remaining_samples(config.passes), size.area() > 1));
+  let control = Arc::new(TaskControl::new(
+    work.count_remaining_samples(config.passes),
+    work.current_pass(),
+    size.area() > 1,
+  ));
   let mut cfg = config.clone();
   cfg.strategy = strategy;
 
@@ -45,8 +48,11 @@ fn run_with_forced_splits(
 
   while let Some((work, split_depth)) = queue.pop_front() {
     let can_split = work.image().bounds().size.area() > 1;
-    let control =
-      Arc::new(TaskControl::new(work.count_remaining_samples(config.passes), can_split));
+    let control = Arc::new(TaskControl::new(
+      work.count_remaining_samples(config.passes),
+      work.current_pass(),
+      can_split,
+    ));
     if can_split && split_depth < 3 {
       control.request_split();
     }
@@ -135,8 +141,11 @@ fn flood_fill_mid_pass_splits_preserve_exact_pixels() {
     let initial_final = RenderWork(RenderWorkKind::FloodFill {
       work: FloodFillWork::new(final_image.as_view(), order, config.passes.last_pass()),
     });
-    let seed_control =
-      Arc::new(TaskControl::new(initial_final.count_remaining_samples(config.passes), false));
+    let seed_control = Arc::new(TaskControl::new(
+      initial_final.count_remaining_samples(config.passes),
+      initial_final.current_pass(),
+      false,
+    ));
     let seed_task = RenderTask {
       config: config.clone(),
       work: initial_final,
@@ -182,8 +191,11 @@ fn mariani_silver_mid_pass_splits_and_final_pass_crop_preserve_exact_pixels() {
   let initial_final = RenderWork(RenderWorkKind::MarianiSilver {
     work: MarianiSilverWork::new(final_image.as_view(), config.passes.last_pass()),
   });
-  let seed_control =
-    Arc::new(TaskControl::new(initial_final.count_remaining_samples(config.passes), false));
+  let seed_control = Arc::new(TaskControl::new(
+    initial_final.count_remaining_samples(config.passes),
+    initial_final.current_pass(),
+    false,
+  ));
   let seed_task = RenderTask {
     config: config.clone(),
     work: initial_final,
@@ -266,7 +278,11 @@ fn cooperative_yield_resumes_all_strategies_to_exact_pixels() {
     };
 
     loop {
-      let control = Arc::new(TaskControl::new(work.count_remaining_samples(config.passes), false));
+      let control = Arc::new(TaskControl::new(
+        work.count_remaining_samples(config.passes),
+        work.current_pass(),
+        false,
+      ));
       let deadline = ticks.get() + 1;
       let task =
         RenderTask { config: config.clone(), work, cartesian_space, control: Arc::clone(&control) };
@@ -316,7 +332,11 @@ fn cooperative_yield_makes_forward_progress_when_single_pixel_exceeds_slice() {
     loop {
       slices += 1;
       assert!(slices <= 64, "cooperative yield stalled for {strategy:?}");
-      let control = Arc::new(TaskControl::new(work.count_remaining_samples(config.passes), false));
+      let control = Arc::new(TaskControl::new(
+        work.count_remaining_samples(config.passes),
+        work.current_pass(),
+        false,
+      ));
       let task =
         RenderTask { config: config.clone(), work, cartesian_space, control: Arc::clone(&control) };
       match task.run_with_budget(YieldBudget::new(0, &expired_clock)) {
@@ -356,8 +376,11 @@ fn cooperative_yield_makes_forward_progress_when_single_pixel_exceeds_slice() {
   loop {
     ss_slices += 1;
     assert!(ss_slices <= 16, "supersample cooperative yield stalled");
-    let control =
-      Arc::new(TaskControl::new(ss_work.count_remaining_samples(ss_config.passes), false));
+    let control = Arc::new(TaskControl::new(
+      ss_work.count_remaining_samples(ss_config.passes),
+      ss_work.current_pass(),
+      false,
+    ));
     // Pixel 0's record_samples observes tick 1 < 4; pixel 1's sub_y rows observe ticks 2, 3, 4
     // and yield at sub_y = 2.
     let deadline = ss_ticks.get() + 4;

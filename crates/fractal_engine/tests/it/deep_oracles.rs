@@ -24,8 +24,11 @@ fn render_complete(
   let image = Arc::new(SafeImage::new(size));
   let cartesian_space = CartesianSpace::new(size, bounds);
   let work = RenderWork::new(image.as_view(), strategy, config.passes);
-  let control =
-    Arc::new(TaskControl::new(work.count_remaining_samples(config.passes), size.area() > 1));
+  let control = Arc::new(TaskControl::new(
+    work.count_remaining_samples(config.passes),
+    work.current_pass(),
+    size.area() > 1,
+  ));
   let mut cfg = config.clone();
   cfg.strategy = strategy;
 
@@ -137,7 +140,7 @@ fn render_via_cooperative_yields(
   };
 
   loop {
-    let control = Arc::new(TaskControl::new(prev_remaining, false));
+    let control = Arc::new(TaskControl::new(prev_remaining, work.current_pass(), false));
     let result =
       RenderTask { config: cfg.clone(), work, cartesian_space, control: Arc::clone(&control) }
         .run_with_budget(YieldBudget::new(1, &expired_clock));

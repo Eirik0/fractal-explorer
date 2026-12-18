@@ -13,6 +13,7 @@ export function initializeMouseController(
 ): () => void {
   const abort = new AbortController();
   const { signal } = abort;
+  const panBatcher = new PanBatcher(transport);
   let activePointerId: number | undefined = undefined;
   let pointerX = 0;
   let pointerY = 0;
@@ -20,6 +21,7 @@ export function initializeMouseController(
   const handlePointerEnd = (event: PointerEvent): void => {
     if (event.pointerId !== activePointerId) return;
     activePointerId = undefined;
+    panBatcher.flush();
   };
 
   canvas.addEventListener(
@@ -44,7 +46,7 @@ export function initializeMouseController(
       pointerX = event.clientX;
       pointerY = event.clientY;
       if (dx === 0 && dy === 0) return;
-      transport.sendClientMessage({ type: CLIENT_PAN, dx, dy });
+      panBatcher.add(dx, dy);
     },
     { signal },
   );
@@ -52,25 +54,16 @@ export function initializeMouseController(
   canvas.addEventListener("pointerup", handlePointerEnd, { signal });
   canvas.addEventListener("pointercancel", handlePointerEnd, { signal });
   canvas.addEventListener("lostpointercapture", handlePointerEnd, { signal });
-
   canvas.addEventListener(
     "wheel",
     (event: WheelEvent) => {
-      event.preventDefault();
-      const delta = normalizeWheelDelta(event.deltaY, event.deltaMode, globalThis.innerHeight);
-      if (delta === 0) return;
-      const scale = viewport.getScale();
-      transport.sendClientMessage({
-        type: CLIENT_ZOOM,
-        x: event.clientX * scale,
-        y: event.clientY * scale,
-        delta,
-      });
+      handleWheelEvent(event, transport, viewport, panBatcher);
     },
     { passive: false, signal },
   );
 
   return (): void => {
+    panBatcher.cancel();
     abort.abort();
   };
 }
@@ -87,4 +80,70 @@ export function normalizeWheelDelta(deltaY: number, deltaMode: number, pageHeigh
       return deltaY;
     }
   }
+}
+
+class PanBatcher {
+  readonly #transport: RenderTransport;
+  #pendingDx = 0;
+  #pendingDy = 0;
+  #rafId: number | undefined = undefined;
+
+  constructor(transport: RenderTransport) {
+    this.#transport = transport;
+  }
+
+  public add(dx: number, dy: number): void {
+    this.#pendingDx += dx;
+    this.#pendingDy += dy;
+    if (this.#rafId !== undefined) {
+      return;
+    }
+    this.#rafId = globalThis.requestAnimationFrame(() => {
+      this.#rafId = undefined;
+      this.flush();
+    });
+  }
+
+  public flush(): void {
+    if (this.#rafId !== undefined) {
+      globalThis.cancelAnimationFrame(this.#rafId);
+      this.#rafId = undefined;
+    }
+    if (this.#pendingDx === 0 && this.#pendingDy === 0) {
+      return;
+    }
+    const dx = this.#pendingDx;
+    const dy = this.#pendingDy;
+    this.#pendingDx = 0;
+    this.#pendingDy = 0;
+    this.#transport.sendClientMessage({ type: CLIENT_PAN, dx, dy });
+  }
+
+  public cancel(): void {
+    if (this.#rafId !== undefined) {
+      globalThis.cancelAnimationFrame(this.#rafId);
+      this.#rafId = undefined;
+    }
+    this.#pendingDx = 0;
+    this.#pendingDy = 0;
+  }
+}
+
+function handleWheelEvent(
+  event: WheelEvent,
+  transport: RenderTransport,
+  viewport: Viewport,
+  panBatcher: PanBatcher,
+): void {
+  event.preventDefault();
+  const delta = normalizeWheelDelta(event.deltaY, event.deltaMode, globalThis.innerHeight);
+  if (delta === 0) return;
+  panBatcher.flush();
+  const scale = viewport.getScale();
+  transport.sendClientMessage({
+    type: CLIENT_ZOOM,
+    x: event.clientX * scale,
+    y: event.clientY * scale,
+    delta,
+  });
 }

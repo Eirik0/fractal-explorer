@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { CLIENT_RESET_VIEW } from "../core_protocol/protocol_api.ts";
+import { CLIENT_PAN, CLIENT_RESET_VIEW } from "../core_protocol/protocol_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
@@ -10,7 +10,7 @@ import {
 import { createWorkerRenderTransport } from "./worker_render_transport.ts";
 
 void describe("createWorkerRenderTransport", () => {
-  void it("wraps all RenderTransport calls into typed WorkerMessage envelopes", () => {
+  void it("stamps monotonic sequence numbers and wraps all RenderTransport calls into typed WorkerMessage envelopes", () => {
     const sent: unknown[] = [];
     const transport = createWorkerRenderTransport({
       postMessage(message: unknown): void {
@@ -19,6 +19,7 @@ void describe("createWorkerRenderTransport", () => {
     });
 
     transport.sendClientMessage({ type: CLIENT_RESET_VIEW });
+    transport.sendClientMessage({ type: CLIENT_PAN, dx: 2, dy: -3 });
     transport.sendOverlayResize({ width: 1200, height: 800, pixelRatio: 2 });
     transport.sendIndicatorSettings({
       renderIndicator: true,
@@ -28,7 +29,11 @@ void describe("createWorkerRenderTransport", () => {
     assert.deepEqual(sent, [
       {
         type: WORKER_CLIENT_MESSAGE,
-        payload: { type: CLIENT_RESET_VIEW },
+        payload: { seq: 1, command: { type: CLIENT_RESET_VIEW } },
+      },
+      {
+        type: WORKER_CLIENT_MESSAGE,
+        payload: { seq: 2, command: { type: CLIENT_PAN, dx: 2, dy: -3 } },
       },
       {
         type: WORKER_OVERLAY_RESIZE,

@@ -1,7 +1,7 @@
 import { assert } from "../core_protocol/assert.ts";
-import { CLIENT_RESIZE, type ClientMessage } from "../core_protocol/protocol_api.ts";
-import { decodeFrame } from "../core_worker/frame_decoder.ts";
-import { OverlayRenderer } from "../core_worker/overlay_renderer.ts";
+import { CLIENT_RESIZE, type ClientEnvelope } from "../core_protocol/protocol_api.ts";
+import { decodeFrame, encodeFrameAck } from "../core_worker/frame_decoder.ts";
+import { FramePresenter } from "../core_worker/frame_presenter.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
@@ -12,22 +12,12 @@ import { parseServerMessage, readWorkerMessage } from "../core_worker/worker_tra
 
 interface ClientState {
   readonly webSocket: WebSocket;
-  readonly fractalCanvas: OffscreenCanvas;
-  readonly fractalContext: OffscreenCanvasRenderingContext2D;
-  imageData: ImageData;
-  buffer: Uint32Array;
-  readonly overlay: OverlayRenderer;
+  readonly presenter: FramePresenter;
 }
 
 class FractalClient {
-  readonly #renderFrame = (now: number): void => {
-    this.#paintFrame(now);
-  };
-
   #state: ClientState | undefined = undefined;
   #socketAbort: AbortController | undefined = undefined;
-  #frameRequested = false;
-  #fractalDirty = false;
 
   constructor() {
     globalThis.addEventListener("message", (event: MessageEvent<unknown>) => {
@@ -44,23 +34,21 @@ class FractalClient {
       }
       case WORKER_OVERLAY_RESIZE: {
         assert(this.#state, "OVERLAY_RESIZE called before initialization");
-        if (this.#state.overlay.resize(message.width, message.height, message.pixelRatio)) {
-          this.#scheduleFrame();
-        }
+        this.#state.presenter.resizeOverlay(message.width, message.height, message.pixelRatio);
         break;
       }
       case WORKER_INDICATOR_SETTINGS: {
         assert(this.#state, "INDICATOR_SETTINGS called before initialization");
-        this.#state.overlay.setIndicators(message);
-        this.#scheduleFrame();
+        this.#state.presenter.setIndicators(message);
         break;
       }
       case WORKER_CLIENT_MESSAGE: {
         const { payload } = message;
-        if (payload.type === CLIENT_RESIZE) {
-          this.#updateFractalSize(payload.width, payload.height);
+        assert(this.#state, "CLIENT_MESSAGE called before initialization");
+        if (payload.command.type === CLIENT_RESIZE) {
+          this.#state.presenter.resizeFractal(payload.command.width, payload.command.height);
         }
-        this.#sendClientMessage(payload);
+        this.#sendClientEnvelope(payload);
         break;
       }
     }
@@ -71,10 +59,6 @@ class FractalClient {
     this.#state?.webSocket.close();
     const socketAbort = new AbortController();
     this.#socketAbort = socketAbort;
-
-    const fractalContext = fractalCanvas.getContext("2d");
-    assert(fractalContext, "Failed to get fractal Offscreen 2D context");
-    const overlay = new OverlayRenderer(overlayCanvas, pixelRatio);
 
     const wsScheme = globalThis.location.protocol === "https:" ? "wss" : "ws";
     const webSocket = new WebSocket(`${wsScheme}://${globalThis.location.host}/ws/stream_fractal`);
@@ -94,17 +78,16 @@ class FractalClient {
       { signal: socketAbort.signal },
     );
 
-    const imageData = fractalContext.createImageData(fractalCanvas.width, fractalCanvas.height);
-    const buffer = new Uint32Array(imageData.data.buffer);
-
-    this.#state = {
-      webSocket,
+    const presenter = new FramePresenter({
       fractalCanvas,
-      fractalContext,
-      imageData,
-      buffer,
-      overlay,
-    };
+      overlayCanvas,
+      pixelRatio,
+      onFramePainted: (frameSeq: number): void => {
+        this.#sendFrameAck(frameSeq);
+      },
+    });
+
+    this.#state = { webSocket, presenter };
   }
 
   #handleSocketMessage(event: MessageEvent<unknown>): void {
@@ -116,70 +99,27 @@ class FractalClient {
       throw new TypeError("Expected binary ArrayBuffer frame on WebSocket");
     }
     assert(this.#state, "handleSocketMessage called before initialization");
-    const frame = decodeFrame(event.data);
-    if (
-      frame.width !== this.#state.fractalCanvas.width
-      || frame.height !== this.#state.fractalCanvas.height
-    ) {
-      return;
-    }
-
-    this.#state.buffer.set(frame.pixels);
-    this.#fractalDirty = true;
-    this.#state.overlay.updateTelemetry(frame, globalThis.performance.now());
-    this.#scheduleFrame();
+    this.#state.presenter.applyFrame(decodeFrame(event.data));
   }
 
   #handleSocketClose(): void {
     assert(this.#state, "handleSocketClose called before initialization");
-    this.#state.overlay.clear();
-    this.#scheduleFrame();
+    this.#state.presenter.clearOverlay();
   }
 
-  #updateFractalSize(width: number, height: number): void {
-    assert(this.#state, "updateFractalSize called before initialization");
-    if (this.#state.fractalCanvas.width === width && this.#state.fractalCanvas.height === height) {
-      return;
-    }
-    this.#state.fractalCanvas.width = width;
-    this.#state.fractalCanvas.height = height;
-    this.#state.imageData = this.#state.fractalContext.createImageData(width, height);
-    this.#state.buffer = new Uint32Array(this.#state.imageData.data.buffer);
-    this.#fractalDirty = false;
-    this.#state.overlay.clear();
-    this.#scheduleFrame();
-  }
-
-  #paintFrame(now: number): void {
-    this.#frameRequested = false;
-    assert(this.#state, "paintFrame called before initialization");
-
-    if (this.#fractalDirty) {
-      this.#state.fractalContext.putImageData(this.#state.imageData, 0, 0);
-      this.#fractalDirty = false;
-    }
-
-    const keepAnimating = this.#state.overlay.render(
-      now,
-      this.#state.fractalCanvas.width,
-      this.#state.fractalCanvas.height,
-    );
-    if (keepAnimating) {
-      this.#scheduleFrame();
-    }
-  }
-
-  #scheduleFrame(): void {
-    if (this.#frameRequested) return;
-    this.#frameRequested = true;
-    globalThis.requestAnimationFrame(this.#renderFrame);
-  }
-
-  #sendClientMessage(message: ClientMessage): void {
-    assert(this.#state, "sendClientMessage called before initialization");
+  #sendFrameAck(frameSeq: number): void {
+    assert(this.#state, "sendFrameAck called before initialization");
     const ws = this.#state.webSocket;
     if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(message));
+      ws.send(encodeFrameAck(frameSeq));
+    }
+  }
+
+  #sendClientEnvelope(envelope: ClientEnvelope): void {
+    assert(this.#state, "sendClientEnvelope called before initialization");
+    const ws = this.#state.webSocket;
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(envelope));
     }
   }
 }

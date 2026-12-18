@@ -122,18 +122,28 @@ async fn ws_ignores_out_of_range_messages_without_panicking() {
   assert!(init_payload.starts_with(br#"{"type":"0""#));
 
   for invalid_payload in [
-    r#"{"type":"0","width":0,"height":100}"#,
-    r#"{"type":"0","width":16384,"height":16384}"#,
-    r#"{"type":"4","maxIterations":0,"strategy":"0","passMask":1}"#,
-    r#"{"type":"4","maxIterations":100,"strategy":"0","passMask":0}"#,
-    r#"{"type":"5","palette":[{"r":0,"g":0,"b":0,"steps":0}]}"#,
+    r#"{"seq":1,"command":{"type":"0","width":0,"height":100}}"#,
+    r#"{"seq":1,"command":{"type":"0","width":16384,"height":16384}}"#,
+    r#"{"seq":1,"command":{"type":"4","maxIterations":0,"strategy":"0","passMask":1}}"#,
+    r#"{"seq":1,"command":{"type":"4","maxIterations":100,"strategy":"0","passMask":0}}"#,
+    r#"{"seq":1,"command":{"type":"5","palette":[{"r":0,"g":0,"b":0,"steps":0}]}}"#,
     "{malformed",
   ] {
     let frame = encode_masked_client_frame(true, 1, invalid_payload.as_bytes());
     stream.write_all(&frame).await.expect("write invalid json frame");
   }
 
-  let valid_resize = encode_masked_client_frame(true, 1, br#"{"type":"0","width":4,"height":4}"#);
+  // Malformed and out-of-window binary FrameAck payloads must be ignored safely.
+  for bad_ack in [&[0x01_u8][..], &999_u32.to_le_bytes()[..]] {
+    let frame = encode_masked_client_frame(true, 2, bad_ack);
+    stream.write_all(&frame).await.expect("write invalid binary ack");
+  }
+
+  let valid_resize = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":7,"command":{"type":"0","width":4,"height":4}}"#,
+  );
   stream.write_all(&valid_resize).await.unwrap();
   let (frame_opcode, frame_payload) =
     tokio::time::timeout(Duration::from_secs(3), read_server_ws_frame(&mut stream))
@@ -141,8 +151,135 @@ async fn ws_ignores_out_of_range_messages_without_panicking() {
       .unwrap()
       .unwrap();
   assert_eq!(frame_opcode, 2);
-  assert_eq!(u32::from_le_bytes(frame_payload[4..8].try_into().unwrap()), 4);
-  assert_eq!(u32::from_le_bytes(frame_payload[8..12].try_into().unwrap()), 4);
+  assert_eq!(u32::from_le_bytes(frame_payload[0..4].try_into().unwrap()), 1);
+  assert_eq!(u32::from_le_bytes(frame_payload[8..12].try_into().unwrap()), 7);
+  assert_eq!(u32::from_le_bytes(frame_payload[24..28].try_into().unwrap()), 4);
+  assert_eq!(u32::from_le_bytes(frame_payload[28..32].try_into().unwrap()), 4);
+
+  server_task.abort();
+}
+
+#[tokio::test]
+async fn ws_enforces_frame_ack_back_pressure() {
+  let (addr, app_state, server_task) = spawn_test_server(2).await;
+  let mut stream = connect_ws(addr, app_state.auth()).await;
+  drop(read_server_ws_frame(&mut stream).await.unwrap());
+
+  // Restrict to a single fast pass so each command completes immediately and triggers a frame.
+  let fast_render = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":1,"command":{"type":"4","maxIterations":32,"strategy":"0","passMask":32}}"#,
+  );
+  stream.write_all(&fast_render).await.unwrap();
+
+  let resize = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":2,"command":{"type":"0","width":4,"height":4}}"#,
+  );
+  stream.write_all(&resize).await.unwrap();
+  let (op1, f1) = tokio::time::timeout(Duration::from_secs(3), read_server_ws_frame(&mut stream))
+    .await
+    .unwrap()
+    .unwrap();
+  assert_eq!(op1, 2);
+  let f1_seq = u32::from_le_bytes(f1[0..4].try_into().unwrap());
+  assert_eq!(f1_seq, 1);
+
+  // With 1 unacknowledged frame in flight (`rAF`-locked), subsequent renders must stay
+  // back-pressured on the server until a matching binary FrameAck(1) arrives.
+  let pan1 =
+    encode_masked_client_frame(true, 1, br#"{"seq":3,"command":{"type":"1","dx":1.0,"dy":0.0}}"#);
+  let pan2 =
+    encode_masked_client_frame(true, 1, br#"{"seq":4,"command":{"type":"1","dx":1.0,"dy":0.0}}"#);
+  stream.write_all(&pan1).await.unwrap();
+  stream.write_all(&pan2).await.unwrap();
+  let wrong_ack =
+    encode_masked_client_frame(true, 2, &fractal_state::frame_codec::encode_frame_ack(99));
+  stream.write_all(&wrong_ack).await.unwrap();
+  assert!(
+    tokio::time::timeout(Duration::from_millis(60), read_server_ws_frame(&mut stream))
+      .await
+      .is_err(),
+    "server must hold frame 2 while frame 1 remains unacknowledged"
+  );
+
+  // Matching FrameAck(1) releases the gate and delivers the coalesced render.
+  let ack = encode_masked_client_frame(true, 2, &fractal_state::frame_codec::encode_frame_ack(1));
+  stream.write_all(&ack).await.unwrap();
+  let mut latest_ack_seq = 0_u32;
+  while latest_ack_seq < 4 {
+    let (op, frame) =
+      tokio::time::timeout(Duration::from_secs(3), read_server_ws_frame(&mut stream))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(op, 2);
+    let seq = u32::from_le_bytes(frame[0..4].try_into().unwrap());
+    latest_ack_seq = u32::from_le_bytes(frame[8..12].try_into().unwrap());
+    let next_ack =
+      encode_masked_client_frame(true, 2, &fractal_state::frame_codec::encode_frame_ack(seq));
+    stream.write_all(&next_ack).await.unwrap();
+  }
+  assert_eq!(latest_ack_seq, 4);
+
+  server_task.abort();
+}
+
+#[tokio::test]
+async fn ws_session_handoff_evicts_back_pressured_client_and_resets_sequence() {
+  let (addr, app_state, server_task) = spawn_test_server(2).await;
+  let mut stream = connect_ws(addr, app_state.auth()).await;
+  drop(read_server_ws_frame(&mut stream).await.unwrap());
+
+  let fast_render = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":1,"command":{"type":"4","maxIterations":32,"strategy":"0","passMask":32}}"#,
+  );
+  stream.write_all(&fast_render).await.unwrap();
+  let resize = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":6,"command":{"type":"0","width":4,"height":4}}"#,
+  );
+  stream.write_all(&resize).await.unwrap();
+  drop(
+    tokio::time::timeout(Duration::from_secs(3), read_server_ws_frame(&mut stream))
+      .await
+      .unwrap()
+      .unwrap(),
+  );
+
+  // `stream` now has 1 unacknowledged frame in flight (parked on `ack_rx.wait_for`); connecting
+  // `stream2` must tear down `stream` promptly and reset `acknowledged_seq` to `stream2`'s sequence
+  // numbers.
+  let mut stream2 = connect_ws(addr, app_state.auth()).await;
+  drop(read_server_ws_frame(&mut stream2).await.unwrap());
+  let evicted_closed = tokio::time::timeout(Duration::from_secs(3), async {
+    matches!(read_server_ws_frame(&mut stream).await, None | Some((8, _)))
+  })
+  .await
+  .unwrap();
+  assert!(evicted_closed, "evicted back-pressured WebSocket must tear down promptly");
+
+  let same_resize = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":1,"command":{"type":"0","width":4,"height":4}}"#,
+  );
+  stream2.write_all(&same_resize).await.unwrap();
+  let (op_refresh, refresh) =
+    tokio::time::timeout(Duration::from_secs(3), read_server_ws_frame(&mut stream2))
+      .await
+      .unwrap()
+      .unwrap();
+  assert_eq!(op_refresh, 2);
+  let refresh_ack_seq = u32::from_le_bytes(refresh[8..12].try_into().unwrap());
+  let tile_count = u32::from_le_bytes(refresh[44..48].try_into().unwrap());
+  assert_eq!(refresh_ack_seq, 1);
+  assert_eq!(tile_count, 1);
 
   server_task.abort();
 }

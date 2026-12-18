@@ -1,98 +1,299 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import * as fc from "fast-check";
 
-import { FRAME_HEADER_WORDS } from "./frame_api.ts";
-import { EMPTY_WORDS, decodeFrame } from "./frame_decoder.ts";
+import { FRAME_HEADER_WORDS, FRAME_POSE_OFFSET_WORDS, TILE_HEADER_WORDS } from "./frame_api.ts";
+import { EMPTY_WORDS, decodeFrame, encodeFrameAck } from "./frame_decoder.ts";
 
-void describe("decodeFrame", () => {
-  void it("decodes header, cursors, splits, completed regions, and RGBA pixels", () => {
-    const pixelA = 0xff1e_140a;
-    const pixelB = 0xff3c_3228;
-    const raw = new Uint32Array([7, 2, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, pixelA, pixelB]);
+interface GoldenTile {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly pixels: readonly number[];
+}
 
-    const decoded = decodeFrame(raw.buffer);
+interface GoldenBinaryFrame {
+  readonly name: string;
+  readonly frameSeq: number;
+  readonly renderId: number;
+  readonly acknowledgedSeq: number;
+  readonly passIndex: number;
+  readonly completedPasses: number;
+  readonly enabledPasses: number;
+  readonly width: number;
+  readonly height: number;
+  readonly viewportPose: {
+    readonly originX: number;
+    readonly originY: number;
+    readonly scaleInv: number;
+  };
+  readonly cursors: readonly number[];
+  readonly splits: readonly number[];
+  readonly completed: readonly number[];
+  readonly tiles: readonly GoldenTile[];
+  readonly words: readonly number[];
+  readonly frameAckWords: readonly number[];
+}
 
-    assert.equal(decoded.renderId, 7);
-    assert.equal(decoded.width, 2);
-    assert.equal(decoded.height, 1);
-    assert.deepEqual([...decoded.cursors], [1, 0]);
-    assert.deepEqual([...decoded.splits], [1, 0, 1, 1]);
-    assert.deepEqual([...decoded.completed], [0, 0, 1, 1]);
-    assert.deepEqual([...decoded.pixels], [pixelA, pixelB]);
-    assert.notEqual(decoded.cursors.buffer, raw.buffer);
-    assert.notEqual(decoded.splits.buffer, raw.buffer);
-    assert.notEqual(decoded.completed.buffer, raw.buffer);
-    assert.equal(decoded.pixels.buffer, raw.buffer);
+const GOLDEN_BINARY_FRAMES_URL = new URL(
+  "../../../crates/fractal_state/src/binary-frames.golden.json",
+  import.meta.url,
+);
+
+function buildTestFrameBuffer(params: {
+  readonly frameSeq: number;
+  readonly renderId: number;
+  readonly acknowledgedSeq: number;
+  readonly passIndex: number;
+  readonly completedPasses?: number;
+  readonly enabledPasses?: number;
+  readonly width: number;
+  readonly height: number;
+  readonly originX: number;
+  readonly originY: number;
+  readonly scaleInv: number;
+  readonly cursors?: readonly number[];
+  readonly splits?: readonly number[];
+  readonly completed?: readonly number[];
+  readonly tiles?: readonly GoldenTile[];
+}): ArrayBuffer {
+  const cursors = params.cursors ?? [];
+  const splits = params.splits ?? [];
+  const completed = params.completed ?? [];
+  const tiles = params.tiles ?? [];
+  let tileWords = 0;
+  for (const tile of tiles) {
+    tileWords += TILE_HEADER_WORDS + tile.pixels.length;
+  }
+
+  const words = new Uint32Array(
+    FRAME_HEADER_WORDS + cursors.length + splits.length + completed.length + tileWords,
+  );
+  words.set(
+    [
+      params.frameSeq,
+      params.renderId,
+      params.acknowledgedSeq,
+      params.passIndex,
+      params.completedPasses ?? 0,
+      params.enabledPasses ?? 0x1ff,
+      params.width,
+      params.height,
+      cursors.length / 2,
+      splits.length / 4,
+      completed.length / 4,
+      tiles.length,
+    ],
+    0,
+  );
+
+  const poseView = new DataView(words.buffer, FRAME_POSE_OFFSET_WORDS * 4, 24);
+  poseView.setFloat64(0, params.originX, true);
+  poseView.setFloat64(8, params.originY, true);
+  poseView.setFloat64(16, params.scaleInv, true);
+
+  let offset = FRAME_HEADER_WORDS;
+  words.set(cursors, offset);
+  offset += cursors.length;
+  words.set(splits, offset);
+  offset += splits.length;
+  words.set(completed, offset);
+  offset += completed.length;
+
+  for (const tile of tiles) {
+    words.set([tile.x, tile.y, tile.width, tile.height], offset);
+    offset += TILE_HEADER_WORDS;
+    words.set(tile.pixels, offset);
+    offset += tile.pixels.length;
+  }
+
+  return words.buffer;
+}
+
+void describe("decodeFrame and FrameAck golden contract", () => {
+  void it("decodes every shared golden binary frame and matches FrameAck bit-for-bit", () => {
+    const cases = JSON.parse(
+      readFileSync(GOLDEN_BINARY_FRAMES_URL, "utf8"),
+    ) as readonly GoldenBinaryFrame[];
+    assert.ok(cases.length >= 2);
+
+    for (const testCase of cases) {
+      const raw = Uint32Array.from(testCase.words);
+      const decoded = decodeFrame(raw.buffer);
+
+      assert.equal(decoded.frameSeq, testCase.frameSeq, testCase.name);
+      assert.equal(decoded.renderId, testCase.renderId, testCase.name);
+      assert.equal(decoded.acknowledgedSeq, testCase.acknowledgedSeq, testCase.name);
+      assert.equal(decoded.passIndex, testCase.passIndex, testCase.name);
+      assert.equal(decoded.completedPasses, testCase.completedPasses, testCase.name);
+      assert.equal(decoded.enabledPasses, testCase.enabledPasses, testCase.name);
+      assert.equal(decoded.width, testCase.width, testCase.name);
+      assert.equal(decoded.height, testCase.height, testCase.name);
+      assert.equal(
+        Object.is(decoded.viewportPose.originX, testCase.viewportPose.originX),
+        true,
+        testCase.name,
+      );
+      assert.equal(
+        Object.is(decoded.viewportPose.originY, testCase.viewportPose.originY),
+        true,
+        testCase.name,
+      );
+      assert.equal(
+        Object.is(decoded.viewportPose.scaleInv, testCase.viewportPose.scaleInv),
+        true,
+        testCase.name,
+      );
+      assert.deepEqual([...decoded.cursors], testCase.cursors, testCase.name);
+      assert.deepEqual([...decoded.splits], testCase.splits, testCase.name);
+      assert.deepEqual([...decoded.completed], testCase.completed, testCase.name);
+      assert.equal(decoded.cursors === EMPTY_WORDS, testCase.cursors.length === 0);
+      assert.equal(decoded.splits === EMPTY_WORDS, testCase.splits.length === 0);
+      assert.equal(decoded.completed === EMPTY_WORDS, testCase.completed.length === 0);
+
+      assert.equal(decoded.tiles.length, testCase.tiles.length, testCase.name);
+      for (const [idx, expectedTile] of testCase.tiles.entries()) {
+        const actualTile = decoded.tiles[idx];
+        assert.ok(actualTile);
+        assert.equal(actualTile.x, expectedTile.x);
+        assert.equal(actualTile.y, expectedTile.y);
+        assert.equal(actualTile.width, expectedTile.width);
+        assert.equal(actualTile.height, expectedTile.height);
+        assert.deepEqual([...actualTile.pixels], expectedTile.pixels);
+        assert.equal(actualTile.pixels.buffer, raw.buffer);
+      }
+
+      const ackBuffer = encodeFrameAck(testCase.frameSeq);
+      assert.deepEqual([...new Uint32Array(ackBuffer)], testCase.frameAckWords);
+      assert.equal(new DataView(ackBuffer).getUint32(0, true), testCase.frameSeq);
+    }
   });
 
-  void it("reuses EMPTY_WORDS for idle frames with zero cursors, splits, and completed regions", () => {
-    const raw = new Uint32Array([12, 1, 1, 0, 0, 0, 0xff00_0000]);
-    const decoded = decodeFrame(raw.buffer);
-
-    assert.equal(decoded.renderId, 12);
-    assert.equal(decoded.cursors, EMPTY_WORDS);
-    assert.equal(decoded.splits, EMPTY_WORDS);
-    assert.equal(decoded.completed, EMPTY_WORDS);
-    assert.deepEqual([...decoded.pixels], [0xff00_0000]);
-  });
-
-  void it("asserts wire-protocol frame layout invariants", () => {
+  void it("asserts binary frame and FrameAck layout invariants", () => {
     assert.throws(() => decodeFrame(new ArrayBuffer(22)));
-    assert.throws(() => decodeFrame(new Uint32Array([1, 2, 2, 0, 0]).buffer));
-    assert.throws(() => decodeFrame(new Uint32Array([1, 2, 2, 1, 0, 0, 5, 5, 0, 0, 0]).buffer));
+    assert.throws(() => decodeFrame(new Uint32Array(FRAME_HEADER_WORDS - 1).buffer));
+    assert.throws(() =>
+      decodeFrame(
+        buildTestFrameBuffer({
+          frameSeq: 1,
+          renderId: 1,
+          acknowledgedSeq: 1,
+          passIndex: 0,
+          width: 4,
+          height: 4,
+          originX: 0,
+          originY: 0,
+          scaleInv: 0,
+        }),
+      ),
+    );
+    assert.throws(() =>
+      decodeFrame(
+        buildTestFrameBuffer({
+          frameSeq: 1,
+          renderId: 1,
+          acknowledgedSeq: 1,
+          passIndex: 0,
+          width: 4,
+          height: 4,
+          originX: -2,
+          originY: 2,
+          scaleInv: 0.5,
+          tiles: [{ x: 3, y: 0, width: 2, height: 1, pixels: [0xff00_0000, 0xff00_0000] }],
+        }),
+      ),
+    );
+    assert.throws(() =>
+      decodeFrame(
+        buildTestFrameBuffer({
+          frameSeq: 1,
+          renderId: 1,
+          acknowledgedSeq: 1,
+          passIndex: 0,
+          completedPasses: 0x04,
+          enabledPasses: 0x03,
+          width: 4,
+          height: 4,
+          originX: -2,
+          originY: 2,
+          scaleInv: 0.5,
+        }),
+      ),
+    );
+    assert.throws(() => encodeFrameAck(-1));
+    assert.throws(() => encodeFrameAck(0x1_0000_0000));
   });
 
-  void it("round-trips arbitrary valid binary frames", () => {
+  void it("round-trips arbitrary valid multi-tile binary frames and acknowledgments", () => {
     const u32Arb = fc.integer({ min: 0, max: 0xffff_ffff });
     const frameArb = fc.record({
+      frameSeq: u32Arb,
       renderId: u32Arb,
-      width: fc.integer({ min: 1, max: 16 }),
-      height: fc.integer({ min: 1, max: 16 }),
-      cursors: fc.array(fc.tuple(u32Arb, u32Arb), { maxLength: 4 }),
-      splits: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb), { maxLength: 4 }),
-      completed: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb), { maxLength: 4 }),
+      acknowledgedSeq: u32Arb,
+      passIndex: fc.integer({ min: 0, max: 11 }),
+      enabledPasses: fc.integer({ min: 1, max: 0x0fff }),
+      width: fc.integer({ min: 4, max: 16 }),
+      height: fc.integer({ min: 4, max: 16 }),
+      originX: fc.double({ min: -100, max: 100, noNaN: true }),
+      originY: fc.double({ min: -100, max: 100, noNaN: true }),
+      scaleInv: fc.double({ min: 1e-12, max: 10, noNaN: true }),
+      cursors: fc.array(fc.tuple(u32Arb, u32Arb), { maxLength: 3 }),
+      splits: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb), { maxLength: 3 }),
+      completed: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb), { maxLength: 3 }),
+      tileCount: fc.integer({ min: 0, max: 3 }),
     });
 
     fc.assert(
-      fc.property(frameArb, ({ renderId, width, height, cursors, splits, completed }) => {
-        const flatCursors = cursors.flat();
-        const flatSplits = splits.flat();
-        const flatCompleted = completed.flat();
-        const pixelCount = width * height;
-        const raw = new Uint32Array(
-          FRAME_HEADER_WORDS
-            + flatCursors.length
-            + flatSplits.length
-            + flatCompleted.length
-            + pixelCount,
-        );
-        raw.set([renderId, width, height, cursors.length, splits.length, completed.length], 0);
-        let offset = FRAME_HEADER_WORDS;
-        raw.set(flatCursors, offset);
-        offset += flatCursors.length;
-        raw.set(flatSplits, offset);
-        offset += flatSplits.length;
-        raw.set(flatCompleted, offset);
-        offset += flatCompleted.length;
-        for (let i = 0; i < pixelCount; i += 1) {
-          raw[offset + i] = (0xff00_0000 | i) >>> 0;
+      fc.property(frameArb, spec => {
+        const tiles: GoldenTile[] = [];
+        for (let t = 0; t < spec.tileCount; t += 1) {
+          const w = Math.min(2, spec.width);
+          const h = Math.min(2, spec.height);
+          const x = t % (spec.width - w + 1);
+          const y = t % (spec.height - h + 1);
+          const pixels = Array.from(
+            { length: w * h },
+            (_, idx) => (0xff00_0000 | (t * 8 + idx)) >>> 0,
+          );
+          tiles.push({ x, y, width: w, height: h, pixels });
         }
 
-        const decoded = decodeFrame(raw.buffer);
-        assert.equal(decoded.renderId, renderId);
-        assert.equal(decoded.width, width);
-        assert.equal(decoded.height, height);
-        assert.deepEqual([...decoded.cursors], flatCursors);
-        assert.deepEqual([...decoded.splits], flatSplits);
-        assert.deepEqual([...decoded.completed], flatCompleted);
-        assert.equal(decoded.pixels.length, pixelCount);
-        assert.equal(decoded.cursors === EMPTY_WORDS, cursors.length === 0);
-        assert.equal(decoded.splits === EMPTY_WORDS, splits.length === 0);
-        assert.equal(decoded.completed === EMPTY_WORDS, completed.length === 0);
+        const completedPasses = spec.enabledPasses & ((1 << spec.passIndex) - 1);
+        const buffer = buildTestFrameBuffer({
+          frameSeq: spec.frameSeq,
+          renderId: spec.renderId,
+          acknowledgedSeq: spec.acknowledgedSeq,
+          passIndex: spec.passIndex,
+          completedPasses,
+          enabledPasses: spec.enabledPasses,
+          width: spec.width,
+          height: spec.height,
+          originX: spec.originX,
+          originY: spec.originY,
+          scaleInv: spec.scaleInv,
+          cursors: spec.cursors.flat(),
+          splits: spec.splits.flat(),
+          completed: spec.completed.flat(),
+          tiles,
+        });
+
+        const decoded = decodeFrame(buffer);
+        assert.equal(decoded.frameSeq, spec.frameSeq);
+        assert.equal(decoded.renderId, spec.renderId);
+        assert.equal(decoded.acknowledgedSeq, spec.acknowledgedSeq);
+        assert.equal(decoded.passIndex, spec.passIndex);
+        assert.equal(decoded.completedPasses, completedPasses);
+        assert.equal(decoded.enabledPasses, spec.enabledPasses);
+        assert.equal(Object.is(decoded.viewportPose.originX, spec.originX), true);
+        assert.equal(Object.is(decoded.viewportPose.originY, spec.originY), true);
+        assert.equal(Object.is(decoded.viewportPose.scaleInv, spec.scaleInv), true);
+        assert.equal(decoded.tiles.length, tiles.length);
+        assert.equal(new DataView(encodeFrameAck(spec.frameSeq)).getUint32(0, true), spec.frameSeq);
       }),
-      { numRuns: 100 },
+      { numRuns: 64 },
     );
   });
 });

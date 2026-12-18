@@ -26,7 +26,7 @@ fn zero_dimension_panics() {
 fn split() {
   let size = Size::new(9, 7);
   let image = Arc::new(SafeImage::new(size));
-  assert_eq!(image.pixel_count(), 63);
+  assert_eq!(image.pixels().len(), 63);
   let view = image.as_view();
 
   assert!(view.is_landscape());
@@ -117,6 +117,42 @@ fn discard() {
 fn crop_out_of_bounds_panics() {
   let image = Arc::new(SafeImage::new(Size::new(4, 4)));
   drop(image.as_view().crop(Rect::new(Point::new(2, 2), Size::new(3, 2))));
+}
+
+#[test]
+fn copy_rect_le_bytes_reads_clipped_edge_tiles_and_clear_resets_mask() {
+  let image = Arc::new(SafeImage::new(Size::new(66, 66)));
+  let mut tiles = Vec::new();
+  image.drain_dirty_tiles(|tile| tiles.push(tile));
+  assert_eq!(tiles, []);
+
+  let view = image.as_view();
+  let batch = view.dirty_batch();
+  view.set_pixel(Point::new(64, 64), RED, &batch);
+  view.set_pixel(Point::new(65, 64), BLUE, &batch);
+  view.set_pixel(Point::new(64, 65), GREEN, &batch);
+  view.set_pixel(Point::new(65, 65), Rgb::WHITE, &batch);
+  drop(batch);
+
+  image.drain_dirty_tiles(|tile| tiles.push(tile));
+  assert_eq!(tiles, [Rect::new(Point::new(64, 64), Size::new(2, 2))]);
+  let mut out = [[0_u8; 4]; 4];
+  image.copy_rect_le_bytes(tiles[0], &mut out);
+  assert_eq!(
+    out,
+    [
+      RED.to_u32().to_le_bytes(),
+      BLUE.to_u32().to_le_bytes(),
+      GREEN.to_u32().to_le_bytes(),
+      Rgb::WHITE.to_u32().to_le_bytes(),
+    ]
+  );
+
+  image.mark_all_dirty();
+  image.clear_dirty_tiles();
+  tiles.clear();
+  image.drain_dirty_tiles(|tile| tiles.push(tile));
+  assert_eq!(tiles, []);
 }
 
 #[test]

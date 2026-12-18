@@ -1,7 +1,7 @@
 //! A concurrent fractal explorer backend server.
 //!
-//! This application renders fractals using a custom thread pool and streams the frames to a web
-//! client via `WebSockets`. It supports interactive panning and zooming.
+//! This application renders fractals using a custom thread pool and streams dirty `64x64` tiles to
+//! a web client via `WebSockets` paced by client `rAF` frame acknowledgments.
 
 #![forbid(unsafe_code)]
 
@@ -12,6 +12,7 @@ mod thread_worker;
 use std::num::NonZeroU32;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -21,10 +22,12 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Router, middleware};
-use fractal_state::frame_codec::encode_frame_into;
+use fractal_engine::render::FrameCursor;
+use fractal_state::frame_codec::{decode_frame_ack, encode_frame};
 use fractal_state::wire::{MAX_IMAGE_PIXELS, ServerMessage, parse_client_command};
 use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
+use tokio::sync::watch;
 
 use self::server::{
   AppState,
@@ -46,13 +49,44 @@ use self::server::{
 
 const DEFAULT_MAX_THREADS: u32 = 8;
 const MAX_THREADS_CAP: u32 = 128;
-const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+const ACTIVE_PROGRESS_INTERVAL: Duration = Duration::from_millis(8);
 const MAX_WS_FRAME_SIZE: usize = 256 * 1024;
 const MAX_WS_MESSAGE_SIZE: usize = 256 * 1024;
 const WS_WRITE_BUFFER_SIZE: usize = 128 * 1024;
 const MAX_WS_WRITE_BUFFER_SIZE: usize = 136 * 1024 * 1024;
 
 const _: () = assert!((MAX_WS_WRITE_BUFFER_SIZE as u64) >= MAX_IMAGE_PIXELS * 4 + 4 * 1024 * 1024);
+
+/// `1`-in-flight `rAF`-locked acknowledgment gate backed by `tokio::sync::watch`.
+struct FrameAckGate {
+  sent_seq: AtomicU32,
+  ack_tx: watch::Sender<u32>,
+}
+
+impl FrameAckGate {
+  fn new() -> (Self, watch::Receiver<u32>) {
+    let (ack_tx, ack_rx) = watch::channel(0_u32);
+    (Self { sent_seq: AtomicU32::new(0), ack_tx }, ack_rx)
+  }
+
+  fn record_sent(&self, frame_seq: u32) {
+    self.sent_seq.store(frame_seq, Ordering::Release);
+  }
+
+  fn record_ack(&self, ack_seq: u32) {
+    if ack_seq == 0 || ack_seq != self.sent_seq.load(Ordering::Acquire) {
+      return;
+    }
+    self.ack_tx.send_if_modified(|current| {
+      if *current == ack_seq {
+        false
+      } else {
+        *current = ack_seq;
+        true
+      }
+    });
+  }
+}
 
 fn main() -> ExitCode {
   let options = match parse_args(std::env::args_os().skip(1)) {
@@ -226,6 +260,7 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
   let (guard, config) = app_state.connect_client();
   let client_id = guard.client_id();
   let (mut sender, receiver) = socket.split();
+  let (ack_gate, ack_rx) = FrameAckGate::new();
 
   let init_message = ServerMessage::from(config);
   let init_json =
@@ -234,8 +269,9 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
     eprintln!("Error sending init message: {e}");
   } else {
     tokio::select! {
-      () = handle_incoming_messages(receiver, app_state, client_id) => {},
-      () = send_frames(sender, app_state, client_id) => {},
+      () = app_state.wait_until_stale(client_id) => {},
+      () = handle_incoming_messages(receiver, app_state, client_id, &ack_gate) => {},
+      () = send_frames(sender, app_state, client_id, &ack_gate, ack_rx) => {},
     }
   }
   drop(guard);
@@ -245,6 +281,7 @@ async fn handle_incoming_messages(
   mut receiver: SplitStream<WebSocket>,
   app_state: &AppState,
   client_id: u64,
+  ack_gate: &FrameAckGate,
 ) {
   while let Some(message) = receiver.next().await {
     match message {
@@ -256,8 +293,14 @@ async fn handle_incoming_messages(
         }
         Err(e) => eprintln!("Error parsing message: {e}"),
       },
+      Ok(Message::Binary(bytes)) => match decode_frame_ack(&bytes) {
+        Ok(ack_seq) => {
+          ack_gate.record_ack(ack_seq);
+        }
+        Err(e) => eprintln!("Error decoding frame ack: {e}"),
+      },
       Ok(Message::Close(_)) => break,
-      Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_)) => {}
+      Ok(Message::Ping(_) | Message::Pong(_)) => {}
       Err(e) => {
         eprintln!("Error receiving message: {e}");
         break;
@@ -270,28 +313,47 @@ async fn send_frames(
   mut sender: SplitSink<WebSocket, Message>,
   app_state: &AppState,
   client_id: u64,
+  ack_gate: &FrameAckGate,
+  mut ack_rx: watch::Receiver<u32>,
 ) {
-  let mut interval = tokio::time::interval(FRAME_INTERVAL);
-  interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-  let mut last_idle_render_id = None;
-  let mut frame_data = Vec::new();
+  let mut sent_frame_seq = 0_u32;
+  let mut cursor = FrameCursor::new();
 
   loop {
-    interval.tick().await;
-    let snapshot = match app_state.snapshot_frame_if_active(client_id, &mut last_idle_render_id) {
-      FramePoll::Ready { snapshot } => snapshot,
-      FramePoll::Pending => continue,
-      FramePoll::Stale => break,
-    };
-
-    encode_frame_into(&snapshot, &mut frame_data);
-    if let Err(e) =
-      sender.send(Message::Binary(axum::body::Bytes::copy_from_slice(&frame_data))).await
-    {
-      eprintln!("Error sending message: {e}");
+    if sent_frame_seq != 0 && ack_rx.wait_for(|&ack| ack == sent_frame_seq).await.is_err() {
       break;
     }
+    let frame_notified = app_state.frame_notify().notified();
+    tokio::pin!(frame_notified);
+    frame_notified.as_mut().enable();
+
+    match app_state.poll_frame_if_active(client_id, &mut cursor) {
+      FramePoll::Ready { frame } => {
+        sent_frame_seq = next_frame_seq(sent_frame_seq);
+        ack_gate.record_sent(sent_frame_seq);
+        let payload = encode_frame(sent_frame_seq, &frame);
+        if let Err(e) = sender.send(Message::Binary(payload.into())).await {
+          eprintln!("Error sending message: {e}");
+          break;
+        }
+      }
+      FramePoll::Pending { render_active: true } => {
+        tokio::select! {
+          () = frame_notified => {},
+          () = tokio::time::sleep(ACTIVE_PROGRESS_INTERVAL) => {},
+        }
+      }
+      FramePoll::Pending { render_active: false } => {
+        frame_notified.await;
+      }
+      FramePoll::Stale => break,
+    }
   }
+}
+
+const fn next_frame_seq(previous: u32) -> u32 {
+  let next = previous.wrapping_add(1);
+  if next == 0 { 1 } else { next }
 }
 
 #[cfg(test)]

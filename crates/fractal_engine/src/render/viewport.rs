@@ -36,9 +36,18 @@ impl ViewportState {
     }
   }
 
-  pub(super) fn ensure_image(&mut self) -> Arc<SafeImage> {
+  /// Returns a writable `SafeImage` for the next render: reuses the cached buffer when no active
+  /// reader holds a clone (`Arc::strong_count == 1`), or allocates a fresh buffer if an
+  /// asynchronous consumer is still reading the previous `Arc<SafeImage>` lock-free outside the
+  /// frame mutex.
+  pub(super) fn acquire_writable_image(&mut self) -> Arc<SafeImage> {
     let size = self.size;
-    let image = self.image.get_or_insert_with(|| Arc::new(SafeImage::new(size)));
+    let needs_fresh =
+      self.image.as_ref().is_none_or(|image| image.size() != size || Arc::strong_count(image) > 1);
+    if needs_fresh {
+      self.image = Some(Arc::new(SafeImage::new(size)));
+    }
+    let image = self.image.as_ref().expect("viewport image initialized");
     debug_assert_eq!(image.size(), size, "allocated SafeImage must match viewport size");
     Arc::clone(image)
   }

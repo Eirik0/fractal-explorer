@@ -11,16 +11,24 @@ fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
   assert_eq!(viewport.allocated_image_size(), None);
   assert!(viewport.image.is_none());
 
-  let first_image = viewport.ensure_image();
+  let first_image = viewport.acquire_writable_image();
   assert_eq!(first_image.size(), initial_size);
   assert_eq!(viewport.allocated_image_size(), Some(initial_size));
 
-  let cached_image = viewport.ensure_image();
-  assert!(Arc::ptr_eq(&first_image, &cached_image));
+  // While `first_image` is still held by an external reader (`strong_count > 1`), acquiring a
+  // writable image allocates a fresh buffer (copy-on-contention).
+  let contended_image = viewport.acquire_writable_image();
+  assert!(!Arc::ptr_eq(&first_image, &contended_image));
+
+  // Once the external handle drops (`strong_count == 1`), acquiring reuses the cached buffer.
+  let contended_ptr = Arc::as_ptr(&contended_image);
+  drop(contended_image);
+  let reused_image = viewport.acquire_writable_image();
+  assert_eq!(Arc::as_ptr(&reused_image), contended_ptr);
 
   // Same-dimension resize leaves the allocated SafeImage untouched.
   viewport.set_space_size(initial_size);
-  assert!(Arc::ptr_eq(&first_image, viewport.image.as_ref().unwrap()));
+  assert!(Arc::ptr_eq(&reused_image, viewport.image.as_ref().unwrap()));
 
   // Changing dimensions drops the stale image while preserving the complex viewport center.
   let resized = Size::new(64, 48);
@@ -32,9 +40,9 @@ fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
   assert!(!viewport.update_space(|space| space.translate(Point::new(0.0, 0.0))));
   assert!(viewport.update_space(|space| space.translate(Point::new(4.0, -2.0))));
 
-  let reallocated = viewport.ensure_image();
+  let reallocated = viewport.acquire_writable_image();
   assert_eq!(reallocated.size(), resized);
-  assert!(!Arc::ptr_eq(&first_image, &reallocated));
+  assert!(!Arc::ptr_eq(&reused_image, &reallocated));
 }
 
 #[test]

@@ -59,6 +59,16 @@ impl RenderWork {
   }
 
   #[must_use]
+  pub fn current_pass(&self) -> u8 {
+    let pass_index = match &self.0 {
+      RenderWorkKind::FloodFill { work } => work.pass_index(),
+      RenderWorkKind::MarianiSilver { work } => work.pass_index(),
+      RenderWorkKind::Scanline { work } => work.pass_index(),
+    };
+    u8::try_from(pass_index).expect("pass index fits in u8")
+  }
+
+  #[must_use]
   pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     match &self.0 {
       RenderWorkKind::FloodFill { work } => work.count_remaining_samples(passes),

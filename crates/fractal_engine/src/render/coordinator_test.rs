@@ -1,12 +1,12 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 
-use fractal_core::SafeImage;
+use fractal_core::{SafeImage, ViewportPose};
 use proptest::prelude::*;
 
 use super::*;
 use crate::render::task::SplitWork;
-use crate::render::{PassMask, RenderStrategy};
+use crate::render::{FrameCursor, FrameUpdate, PassMask, RenderStrategy};
 
 fn nz(value: u32) -> NonZeroU32 {
   NonZeroU32::new(value).unwrap()
@@ -17,7 +17,7 @@ fn test_coordinator(max_threads: u32, thread_count: u32) -> RenderCoordinator {
   config.set_thread_count(nz(thread_count));
   let mut coordinator = RenderCoordinator::new(config);
   let mut viewport = ViewportState::new_space_only(Size::new(16, 16));
-  drop(viewport.ensure_image());
+  drop(viewport.acquire_writable_image());
   coordinator.viewport = Some(viewport);
   coordinator
 }
@@ -47,13 +47,19 @@ fn drain_active_workers(coordinator: &mut RenderCoordinator) {
 fn exec_command(
   coordinator: &mut RenderCoordinator,
   frame_state: &mut FrameState,
+  seq: u32,
   command: RenderCommand,
 ) -> Vec<WorkerAssignment> {
-  let Some(batch) = coordinator.begin_command(command) else {
-    return Vec::new();
-  };
-  drain_active_workers(coordinator);
-  coordinator.finish_batch(batch, frame_state)
+  match coordinator.begin_command(seq, command) {
+    BeginCommand::AcknowledgeNoOp { seq } => {
+      frame_state.acknowledge_seq(seq);
+      Vec::new()
+    }
+    BeginCommand::Drain { batch } => {
+      drain_active_workers(coordinator);
+      coordinator.finish_batch(batch, frame_state)
+    }
+  }
 }
 
 fn exec_pause(coordinator: &mut RenderCoordinator, frame_state: &mut FrameState) {
@@ -65,12 +71,39 @@ fn exec_pause(coordinator: &mut RenderCoordinator, frame_state: &mut FrameState)
   assert!(assignments.is_empty());
 }
 
+fn apply_frame_update_tiles(
+  canvas: &mut Vec<u32>,
+  canvas_size: &mut Option<Size<u32>>,
+  update: &FrameUpdate,
+) {
+  let image_size = update.image.size();
+  if *canvas_size != Some(image_size) {
+    *canvas_size = Some(image_size);
+    canvas.clear();
+    canvas.resize(usize::try_from(image_size.area()).unwrap(), 0);
+  }
+  let stride = image_size.width as usize;
+  let mut tile_words = Vec::new();
+  for &rect in &update.tiles {
+    let w = rect.size.width as usize;
+    let h = rect.size.height as usize;
+    tile_words.resize(w * h, [0_u8; 4]);
+    update.image.copy_rect_le_bytes(rect, &mut tile_words);
+    for (row, src_row) in tile_words.chunks_exact(w).enumerate() {
+      let dst_offset = (rect.origin.y as usize + row) * stride + rect.origin.x as usize;
+      for (dst, &bytes) in canvas[dst_offset..dst_offset + w].iter_mut().zip(src_row) {
+        *dst = u32::from_le_bytes(bytes);
+      }
+    }
+  }
+}
+
 #[test]
 fn schedule_splits_skips_already_splitting_tasks_and_respects_thread_cap() {
   let mut coordinator = test_coordinator(4, 4);
 
-  let control_0 = Arc::new(TaskControl::new(1_000, true));
-  let control_1 = Arc::new(TaskControl::new(500, true));
+  let control_0 = Arc::new(TaskControl::new(1_000, 0, true));
+  let control_1 = Arc::new(TaskControl::new(500, 0, true));
   insert_active_task(&mut coordinator, 0, Arc::clone(&control_0));
   insert_active_task(&mut coordinator, 1, Arc::clone(&control_1));
 
@@ -78,7 +111,7 @@ fn schedule_splits_skips_already_splitting_tasks_and_respects_thread_cap() {
   assert!(control_0.is_splitting());
   assert!(control_1.is_splitting());
 
-  let control_2 = Arc::new(TaskControl::new(9_000, true));
+  let control_2 = Arc::new(TaskControl::new(9_000, 0, true));
   insert_active_task(&mut coordinator, 2, Arc::clone(&control_2));
   coordinator.schedule_splits();
   assert!(!control_2.is_splitting());
@@ -88,9 +121,10 @@ fn schedule_splits_skips_already_splitting_tasks_and_respects_thread_cap() {
 fn schedule_splits_ignores_single_pixel_and_final_pixel_tasks() {
   let mut coordinator = test_coordinator(4, 4);
 
-  let single_pixel = Arc::new(TaskControl::new(10_000, false));
+  let single_pixel = Arc::new(TaskControl::new(10_000, 0, false));
   let final_pixel = Arc::new(TaskControl::new(
     PASSES[coordinator.config.passes.last_pass()].samples_per_pixel(),
+    0,
     true,
   ));
   insert_active_task(&mut coordinator, 0, Arc::clone(&single_pixel));
@@ -105,37 +139,68 @@ fn schedule_splits_ignores_single_pixel_and_final_pixel_tasks() {
 fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
   let mut coordinator = test_coordinator(4, 4);
   let mut frame_state = FrameState::new();
+  let mut cursor = FrameCursor::new();
   let size = Size::new(16, 16);
-  let mut last_idle = None;
 
-  let initial = coordinator.start_render(&mut frame_state);
+  let initial = coordinator.start_render(0, &mut frame_state);
   assert_eq!(initial.len(), 4);
-  let active_snapshot = frame_state.snapshot(size, &mut last_idle).unwrap();
-  assert_eq!(active_snapshot.render_id, 1);
-  assert_eq!(active_snapshot.splits.len(), 3);
+  let update = cursor.poll(&frame_state, size).expect("initial render frame");
+  assert_eq!(update.render_id, 1);
+  assert_eq!(update.splits.len(), 3);
+  let first_image = Arc::clone(&update.image);
 
   exec_pause(&mut coordinator, &mut frame_state);
-  assert!(frame_state.snapshot(size, &mut last_idle).is_none());
+  assert!(cursor.poll(&frame_state, size).is_none());
 
+  // While a consumer still holds `first_image`, starting a new render allocates a fresh buffer
+  // (copy-on-contention) rather than racing dirty-tile bits or pixels on `first_image`.
   let restarted_tasks =
-    exec_command(&mut coordinator, &mut frame_state, RenderCommand::SetSize { size });
+    exec_command(&mut coordinator, &mut frame_state, 7, RenderCommand::SetSize { size });
   assert_eq!(restarted_tasks.len(), 4);
-  let restarted = frame_state.snapshot(size, &mut last_idle).unwrap();
+  let restarted = cursor.poll(&frame_state, size).expect("restarted frame");
   assert_eq!(restarted.render_id, 2);
+  assert_eq!(restarted.acknowledged_seq, 7);
+  assert!(!Arc::ptr_eq(&first_image, &restarted.image));
+
+  // Once cancelled worker tasks and external consumer handles drop (`strong_count == 1`), starting
+  // another render reuses the existing buffer.
+  let second_image_ptr = Arc::as_ptr(&restarted.image);
+  drop(restarted_tasks);
+  drop(restarted);
+  drop(first_image);
+  let reused_tasks = exec_command(
+    &mut coordinator,
+    &mut frame_state,
+    8,
+    RenderCommand::Pan { offset: Point::new(1.0, 0.0) },
+  );
+  assert_eq!(reused_tasks.len(), 4);
+  let reused = cursor.poll(&frame_state, size).expect("reused buffer frame");
+  assert_eq!(Arc::as_ptr(&reused.image), second_image_ptr);
 }
 
 #[test]
 fn idle_pause_and_reachable_noop_commands_preserve_render() {
   let mut coordinator = test_coordinator(2, 2);
   let mut frame_state = FrameState::new();
+  let mut cursor = FrameCursor::new();
   let size = Size::new(16, 16);
-  let mut last_idle = None;
 
-  let initial = exec_command(&mut coordinator, &mut frame_state, RenderCommand::SetSize { size });
+  let initial =
+    exec_command(&mut coordinator, &mut frame_state, 1, RenderCommand::SetSize { size });
   assert_eq!(initial.len(), 2);
-  assert!(coordinator.begin_command(RenderCommand::ResetView).is_none());
-  assert!(coordinator.begin_command(RenderCommand::SetSize { size }).is_none());
-  assert_eq!(frame_state.snapshot(size, &mut last_idle).unwrap().render_id, 1);
+  assert!(matches!(
+    coordinator.begin_command(2, RenderCommand::ResetView),
+    BeginCommand::AcknowledgeNoOp { seq: 2 }
+  ));
+  assert!(matches!(
+    coordinator.begin_command(3, RenderCommand::SetSize { size }),
+    BeginCommand::AcknowledgeNoOp { seq: 3 }
+  ));
+  frame_state.acknowledge_seq(3);
+  let update = cursor.poll(&frame_state, size).expect("active render frame");
+  assert_eq!(update.render_id, 1);
+  assert_eq!(update.acknowledged_seq, 3);
 
   for assignment in initial {
     let follow_up =
@@ -143,14 +208,20 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
     assert!(follow_up.is_empty());
   }
   assert!(coordinator.is_all_workers_available());
-  assert_eq!(frame_state.snapshot(size, &mut last_idle).unwrap().render_id, 1);
+  let completed = cursor.poll(&frame_state, size).expect("completed render frame");
+  assert_eq!(completed.render_id, 1);
 
   assert!(coordinator.begin_pause().is_none());
-  assert!(coordinator.begin_command(RenderCommand::SetSize { size }).is_none());
+  assert!(matches!(
+    coordinator.begin_command(4, RenderCommand::SetSize { size }),
+    BeginCommand::AcknowledgeNoOp { seq: 4 }
+  ));
 
-  let mut refreshed_client_last_idle = None;
-  let refreshed = frame_state.snapshot(size, &mut refreshed_client_last_idle).unwrap();
+  frame_state.begin_session();
+  let mut fresh_cursor = FrameCursor::new();
+  let refreshed = fresh_cursor.poll(&frame_state, size).expect("session refresh frame");
   assert_eq!(refreshed.render_id, 1);
+  assert_eq!(refreshed.acknowledged_seq, 0);
 
   for _ in 0..80 {
     coordinator
@@ -172,18 +243,20 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
   let mut frame_state = FrameState::new();
   let pre_pan_size = Size::new(20, 12);
   let final_size = Size::new(24, 18);
-  let mut last_idle = None;
 
   // Paused resize batch updates coordinate space without allocating a SafeImage, and subsequent
   // non-size commands allocate at the new size.
-  let mut paused_batch =
-    coordinator.begin_command(RenderCommand::SetSize { size: Size::new(16, 16) }).unwrap();
-  paused_batch.pause();
-  assert!(coordinator.finish_batch(paused_batch, &mut frame_state).is_empty());
+  let BeginCommand::Drain { mut batch } =
+    coordinator.begin_command(1, RenderCommand::SetSize { size: Size::new(16, 16) })
+  else {
+    panic!("cold resize must drain");
+  };
+  batch.pause();
+  assert!(coordinator.finish_batch(batch, &mut frame_state).is_empty());
   assert_eq!(coordinator.viewport.as_ref().and_then(ViewportState::allocated_image_size), None);
 
   let reset_after_pause =
-    exec_command(&mut coordinator, &mut frame_state, RenderCommand::ResetView);
+    exec_command(&mut coordinator, &mut frame_state, 2, RenderCommand::ResetView);
   assert_eq!(reset_after_pause.len(), 1);
   assert_eq!(
     coordinator.viewport.as_ref().and_then(ViewportState::allocated_image_size),
@@ -195,32 +268,53 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
 
   // Paused resize after an allocated render clears the stale 16x16 SafeImage so a later ResetView
   // renders at 20x12.
-  let mut paused_resize =
-    coordinator.begin_command(RenderCommand::SetSize { size: pre_pan_size }).unwrap();
+  let BeginCommand::Drain { batch: mut paused_resize } =
+    coordinator.begin_command(3, RenderCommand::SetSize { size: pre_pan_size })
+  else {
+    panic!("changed size must drain");
+  };
   paused_resize.pause();
   assert!(coordinator.finish_batch(paused_resize, &mut frame_state).is_empty());
   assert_eq!(coordinator.viewport.as_ref().and_then(ViewportState::allocated_image_size), None);
   coordinator.viewport = Some(ViewportState::new_space_only(Size::new(16, 16)));
 
   base_config.max_iterations = 250;
-  let mut batch =
-    coordinator.begin_command(RenderCommand::SetSize { size: Size::new(500, 500) }).unwrap();
-  coordinator
-    .apply_queued_command(&mut batch, RenderCommand::SetSize { size: Size::new(1_000, 10) });
-  coordinator
-    .apply_queued_command(&mut batch, RenderCommand::SetConfig { config: base_config.clone() });
-  coordinator.apply_queued_command(&mut batch, RenderCommand::SetSize { size: pre_pan_size });
-  coordinator
-    .apply_queued_command(&mut batch, RenderCommand::Pan { offset: Point::new(4.0, -2.0) });
+  let BeginCommand::Drain { mut batch } =
+    coordinator.begin_command(10, RenderCommand::SetSize { size: Size::new(500, 500) })
+  else {
+    panic!("initial resize must drain");
+  };
+  coordinator.apply_queued_command(
+    &mut batch,
+    11,
+    RenderCommand::SetSize { size: Size::new(1_000, 10) },
+  );
+  coordinator.apply_queued_command(
+    &mut batch,
+    12,
+    RenderCommand::SetConfig { config: base_config.clone() },
+  );
+  coordinator.apply_queued_command(&mut batch, 13, RenderCommand::SetSize { size: pre_pan_size });
+  coordinator.apply_queued_command(
+    &mut batch,
+    14,
+    RenderCommand::Pan { offset: Point::new(4.0, -2.0) },
+  );
   assert_eq!(coordinator.viewport.as_ref().and_then(ViewportState::allocated_image_size), None);
-  coordinator
-    .apply_queued_command(&mut batch, RenderCommand::SetSize { size: Size::new(10, 1_000) });
-  coordinator.apply_queued_command(&mut batch, RenderCommand::SetSize { size: final_size });
+  coordinator.apply_queued_command(
+    &mut batch,
+    15,
+    RenderCommand::SetSize { size: Size::new(10, 1_000) },
+  );
+  coordinator.apply_queued_command(&mut batch, 16, RenderCommand::SetSize { size: final_size });
 
   let assignments = coordinator.finish_batch(batch, &mut frame_state);
   assert_eq!(assignments.len(), 1);
   assert_eq!(coordinator.config.max_iterations, 250);
-  assert!(coordinator.begin_command(RenderCommand::SetConfig { config: base_config }).is_none());
+  assert!(matches!(
+    coordinator.begin_command(17, RenderCommand::SetConfig { config: base_config }),
+    BeginCommand::AcknowledgeNoOp { seq: 17 }
+  ));
 
   let viewport = coordinator.viewport.as_ref().unwrap();
   assert_eq!(viewport.allocated_image_size(), Some(final_size));
@@ -231,8 +325,11 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
   expected_space.set_image_size(final_size);
   assert_eq!(viewport.cartesian_space(), expected_space);
 
-  let snapshot = frame_state.snapshot(final_size, &mut last_idle).unwrap();
-  assert_eq!(snapshot.render_id, 2);
+  let mut cursor = FrameCursor::new();
+  let update = cursor.poll(&frame_state, final_size).expect("final batch frame");
+  assert_eq!(update.render_id, 2);
+  assert_eq!(update.acknowledged_seq, 16);
+  assert_eq!(update.viewport_pose, expected_space.pose());
 }
 
 #[test]
@@ -241,15 +338,25 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
   coordinator.config.max_iterations = 16;
   let size = Size::new(10, 10);
   let mut viewport = ViewportState::new_space_only(size);
-  let image = viewport.ensure_image();
+  let image = viewport.acquire_writable_image();
   coordinator.viewport = Some(viewport);
   let mut frame_state = FrameState::new();
+  let mut cursor = FrameCursor::new();
 
   let worker_id = coordinator.available_workers.pop().unwrap();
-  let control = Arc::new(TaskControl::new(100, true));
+  let control = Arc::new(TaskControl::new(100, 0, true));
   coordinator.active_tasks[worker_id] =
     Some(ActiveTask { control: Arc::clone(&control), bounds: Rect::new(Point::new(0, 0), size) });
-  frame_state.start_render(Arc::clone(&image), [control], Vec::new());
+  frame_state.start_render(
+    RenderStart {
+      image: Arc::clone(&image),
+      acknowledged_seq: 1,
+      passes: coordinator.config.passes,
+      viewport_pose: ViewportPose::new(Point::new(-2.0, 2.0), 0.4),
+    },
+    [control],
+    Vec::new(),
+  );
 
   let cropped = image.as_view().crop(Rect::new(Point::new(2, 4), Size::new(8, 6)));
   let (left_view, right_view) = cropped.split_vertically();
@@ -266,10 +373,9 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
     .into();
 
   let mut completed = Vec::new();
-  let mut last_idle = None;
-  let first_snapshot = frame_state.snapshot(size, &mut last_idle).unwrap();
-  assert_eq!(first_snapshot.splits.len(), 1);
-  completed.extend(first_snapshot.completed);
+  let update = cursor.poll(&frame_state, size).expect("split frame");
+  assert_eq!(update.splits.len(), 1);
+  completed.extend_from_slice(&update.completed);
 
   let first_assignment = queue.pop_front().unwrap();
   let yielded = first_assignment.task.work;
@@ -283,15 +389,15 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
   // `FrameState` controls.
   assert!(resumed[0].task.control.is_splitting());
   resumed[0].task.control.set_current_pixel(Point::new(3, 5));
-  let post_yield_snap = frame_state.snapshot(size, &mut last_idle).unwrap();
-  assert!(post_yield_snap.cursors.contains(&Point::new(3, 5)));
+  let update = cursor.poll(&frame_state, size).expect("resumed cursor frame");
+  assert!(update.cursors.contains(&Point::new(3, 5)));
   queue.extend(resumed);
 
   while let Some(assignment) = queue.pop_front() {
     let result = assignment.task.run();
     queue.extend(coordinator.complete_worker(assignment.worker_id, result, &mut frame_state));
-    if let Some(snapshot) = frame_state.snapshot(size, &mut last_idle) {
-      completed.extend(snapshot.completed);
+    if let Some(update) = cursor.poll(&frame_state, size) {
+      completed.extend_from_slice(&update.completed);
     }
   }
   assert!(coordinator.is_all_workers_available());
@@ -343,44 +449,63 @@ proptest! {
 
     let mut coordinator = RenderCoordinator::new(base_config);
     let mut frame_state = FrameState::new();
+    let mut cursor = FrameCursor::new();
     let mut queue: VecDeque<WorkerAssignment> = VecDeque::new();
     let mut last_render_id = 0_u32;
-    let mut last_idle = None;
+    let mut next_seq = 0_u32;
+    let mut client_canvas: Vec<u32> = Vec::new();
+    let mut client_canvas_size: Option<Size<u32>> = None;
 
     for op in ops {
       match op {
         CoordTraceOp::SetSize { width, height } => {
-          if let Some(batch) =
-            coordinator.begin_command(RenderCommand::SetSize { size: Size::new(width, height) })
+          next_seq += 1;
+          match coordinator
+            .begin_command(next_seq, RenderCommand::SetSize { size: Size::new(width, height) })
           {
-            queue.clear();
-            drain_active_workers(&mut coordinator);
-            queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+            BeginCommand::Drain { batch } => {
+              queue.clear();
+              drain_active_workers(&mut coordinator);
+              queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+            }
+            BeginCommand::AcknowledgeNoOp { seq } => frame_state.acknowledge_seq(seq),
           }
         }
         CoordTraceOp::Pan { dx, dy } => {
-          if let Some(batch) =
-            coordinator.begin_command(RenderCommand::Pan { offset: Point::new(dx, dy) })
+          next_seq += 1;
+          match coordinator
+            .begin_command(next_seq, RenderCommand::Pan { offset: Point::new(dx, dy) })
           {
-            queue.clear();
-            drain_active_workers(&mut coordinator);
-            queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+            BeginCommand::Drain { batch } => {
+              queue.clear();
+              drain_active_workers(&mut coordinator);
+              queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+            }
+            BeginCommand::AcknowledgeNoOp { seq } => frame_state.acknowledge_seq(seq),
           }
         }
         CoordTraceOp::Zoom { delta } => {
-          if let Some(batch) = coordinator
-            .begin_command(RenderCommand::Zoom { center: Point::new(2.0, 2.0), delta })
+          next_seq += 1;
+          match coordinator
+            .begin_command(next_seq, RenderCommand::Zoom { center: Point::new(2.0, 2.0), delta })
           {
-            queue.clear();
-            drain_active_workers(&mut coordinator);
-            queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+            BeginCommand::Drain { batch } => {
+              queue.clear();
+              drain_active_workers(&mut coordinator);
+              queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+            }
+            BeginCommand::AcknowledgeNoOp { seq } => frame_state.acknowledge_seq(seq),
           }
         }
         CoordTraceOp::ResetView => {
-          if let Some(batch) = coordinator.begin_command(RenderCommand::ResetView) {
-            queue.clear();
-            drain_active_workers(&mut coordinator);
-            queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+          next_seq += 1;
+          match coordinator.begin_command(next_seq, RenderCommand::ResetView) {
+            BeginCommand::Drain { batch } => {
+              queue.clear();
+              drain_active_workers(&mut coordinator);
+              queue.extend(coordinator.finish_batch(batch, &mut frame_state));
+            }
+            BeginCommand::AcknowledgeNoOp { seq } => frame_state.acknowledge_seq(seq),
           }
         }
         CoordTraceOp::Pause => {
@@ -407,26 +532,29 @@ proptest! {
       let active_count = coordinator.active_tasks.iter().filter(|slot| slot.is_some()).count();
       prop_assert_eq!(coordinator.available_workers.len() + active_count, max_threads as usize);
       if let Some(size) = coordinator.viewport.as_ref().and_then(ViewportState::allocated_image_size)
-        && let Some(snap) = frame_state.snapshot(size, &mut last_idle)
+        && let Some(update) = cursor.poll(&frame_state, size)
       {
-        prop_assert!(snap.render_id >= last_render_id);
-        last_render_id = snap.render_id;
+        prop_assert!(update.render_id >= last_render_id);
+        last_render_id = update.render_id;
+        apply_frame_update_tiles(&mut client_canvas, &mut client_canvas_size, &update);
       }
     }
 
-    // Drive any remaining queued tasks to completion and confirm pixel parity with a fresh
-    // Scanline reference render of the final viewport state.
+    // Drive any remaining queued tasks to completion and confirm incremental dirty-tile parity
+    // against a fresh Scanline reference render of the final viewport state.
     while let Some(assignment) = queue.pop_front() {
       let result = assignment.task.run();
       queue.extend(coordinator.complete_worker(assignment.worker_id, result, &mut frame_state));
     }
     prop_assert!(coordinator.is_all_workers_available());
 
-    if let Some(viewport) = coordinator.viewport.as_ref()
+    if coordinator.has_valid_render
+      && let Some(viewport) = coordinator.viewport.as_ref()
       && let Some(size) = viewport.allocated_image_size()
-      && let Some(snap) = frame_state.snapshot(size, &mut None)
     {
-      let actual_pixels: Vec<u32> = snap.image.pixels().collect();
+      if let Some(update) = cursor.poll(&frame_state, size) {
+        apply_frame_update_tiles(&mut client_canvas, &mut client_canvas_size, &update);
+      }
       let ref_image = Arc::new(SafeImage::new(size));
       let ref_work = RenderWork::new(
         ref_image.as_view(),
@@ -435,6 +563,7 @@ proptest! {
       );
       let ref_control = Arc::new(TaskControl::new(
         ref_work.count_remaining_samples(coordinator.config.passes),
+        ref_work.current_pass(),
         false,
       ));
       let mut ref_cfg = coordinator.config.clone();
@@ -447,7 +576,7 @@ proptest! {
       }
       .run();
       prop_assert!(matches!(ref_result, RenderResult::Complete));
-      prop_assert_eq!(actual_pixels, ref_image.pixels().collect::<Vec<_>>());
+      prop_assert_eq!(client_canvas, ref_image.pixels().collect::<Vec<_>>());
     }
   }
 }

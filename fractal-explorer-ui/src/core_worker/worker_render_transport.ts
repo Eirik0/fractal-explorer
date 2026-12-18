@@ -1,5 +1,5 @@
 import { type ClientMessage } from "../core_protocol/protocol_api.ts";
-import { type RenderTransport } from "../core_protocol/render_transport.ts";
+import { type RenderTransport, nextClientSeq } from "../core_protocol/render_transport.ts";
 import { type IndicatorSettings, type OverlayResize } from "../core_protocol/transport_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
@@ -13,11 +13,13 @@ export interface WorkerMessageTarget {
 }
 
 export function createWorkerRenderTransport(target: WorkerMessageTarget): RenderTransport {
+  let currentSeq = 0;
   return {
     sendClientMessage: (payload: ClientMessage): void => {
+      currentSeq = nextClientSeq(currentSeq);
       const message: WorkerMessage = {
         type: WORKER_CLIENT_MESSAGE,
-        payload,
+        payload: { seq: currentSeq, command: payload },
       };
       target.postMessage(message);
     },
