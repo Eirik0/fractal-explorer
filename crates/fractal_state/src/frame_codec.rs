@@ -1,13 +1,21 @@
 #![cfg_attr(not(test), warn(clippy::arithmetic_side_effects))]
 
 use fractal_engine::render::FrameSnapshot;
-use fractal_state::wire::{COMPLETED_WORDS, CURSOR_WORDS, FRAME_HEADER_WORDS, SPLIT_WORDS};
 
-/// Encodes a `FrameSnapshot` into a little-endian `u32` word stream:
+use crate::wire::{COMPLETED_WORDS, CURSOR_WORDS, FRAME_HEADER_WORDS, SPLIT_WORDS};
+
+/// Encodes a [`FrameSnapshot`] into a newly allocated little-endian `u32` word buffer.
+#[must_use]
+pub fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
+  let mut frame_data = Vec::new();
+  encode_frame_into(snapshot, &mut frame_data);
+  frame_data
+}
+
+/// Encodes a [`FrameSnapshot`] into `frame_data`, reusing existing buffer capacity:
 /// `[render_id, width, height, cursor_count, split_count, completed_count, cursors..., splits...,
 /// completed..., pixels...]`.
-#[must_use]
-pub(crate) fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
+pub fn encode_frame_into(snapshot: &FrameSnapshot, frame_data: &mut Vec<u8>) {
   let size = snapshot.image.size();
   let cursor_count = u32::try_from(snapshot.cursors.len()).expect("cursor count fits in u32");
   let split_count = u32::try_from(snapshot.splits.len()).expect("split count fits in u32");
@@ -27,7 +35,8 @@ pub(crate) fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
     .expect("frame word count fits in usize");
   let total_bytes = total_words.checked_mul(4).expect("frame byte length fits in usize");
 
-  let mut frame_data = vec![0u8; total_bytes];
+  frame_data.clear();
+  frame_data.resize(total_bytes, 0);
   let (chunks, _) = frame_data.as_chunks_mut::<4>();
   let mut writer = chunks.iter_mut();
 
@@ -64,10 +73,8 @@ pub(crate) fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
   for (pixel, dst) in snapshot.image.pixels().zip(writer) {
     *dst = pixel.to_le_bytes();
   }
-
-  frame_data
 }
 
 #[cfg(test)]
-#[path = "frame_encoder_test.rs"]
+#[path = "frame_codec_test.rs"]
 mod tests;

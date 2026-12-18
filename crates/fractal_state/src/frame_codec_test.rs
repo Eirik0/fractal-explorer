@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use fractal_core::{Point, Rect, Rgb, SafeImage, Size};
-use fractal_engine::render::SplitLine;
+use fractal_engine::render::{FrameSnapshot, SplitLine};
 
 use super::*;
 

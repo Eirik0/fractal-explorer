@@ -21,6 +21,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Router, middleware};
+use fractal_state::frame_codec::encode_frame_into;
 use fractal_state::wire::{MAX_IMAGE_PIXELS, ServerMessage, parse_client_command};
 use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
@@ -38,7 +39,6 @@ use self::server::{
   VERSION,
   acquire_instance,
   apply_security_headers,
-  encode_frame,
   open_browser,
   parse_args,
   static_handler,
@@ -274,6 +274,7 @@ async fn send_frames(
   let mut interval = tokio::time::interval(FRAME_INTERVAL);
   interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
   let mut last_idle_render_id = None;
+  let mut frame_data = Vec::new();
 
   loop {
     interval.tick().await;
@@ -283,8 +284,10 @@ async fn send_frames(
       FramePoll::Stale => break,
     };
 
-    let frame_data = encode_frame(&snapshot);
-    if let Err(e) = sender.send(Message::Binary(frame_data.into())).await {
+    encode_frame_into(&snapshot, &mut frame_data);
+    if let Err(e) =
+      sender.send(Message::Binary(axum::body::Bytes::copy_from_slice(&frame_data))).await
+    {
       eprintln!("Error sending message: {e}");
       break;
     }
