@@ -107,11 +107,12 @@ isolated, and executed across Rust, TypeScript, and Python.
      strips `GIT_*` environment variables and uses `--no-gpg-sign` on temporary Git commits—never
      mutating global `USERPROFILE` or `LOCALAPPDATA`.
 2. **Tier 2 (`just check-deep`, `< 45 s`):** Runs nightly `cargo miri test` over atomic and
-   `+avx2,+fma` SIMD modules, `tarski check-symbols` across `[profile.release-symbols]` native host
-   binaries (PE `.idata`, ELF, Mach-O) and unstripped `wasm32-unknown-unknown` `fractal_engine`
-   artifacts to prove `0` software `libm::fma`/`fmaf` linkage, and `--release --features deep-tests`
-   numerical, metamorphic, stateful-trace, and parser-totality oracles. Run locally before
-   committing changes to `crates/`.
+   `+avx2,+fma` SIMD modules, `tarski check-symbols` across baseline non-FMA
+   `[profile.release-symbols]` native host binaries (`fractal_explorer`, `bench_render`; PE
+   `.idata`, ELF, Mach-O) and unstripped `wasm32-unknown-unknown` artifacts (`bench_render.wasm`,
+   `libfractal_engine.rlib`) to prove `0` software `libm::fma`/`fmaf` linkage, and
+   `--release --features deep-tests` numerical, metamorphic, stateful-trace, and parser-totality
+   oracles. Run locally before committing changes to `crates/`.
 3. **Tier 3 — Diff-Scoped Mutation Audit (`just check-mutants`):** Runs `cargo mutants --in-diff`
    via `tools/tasks/mutants.py` over the workspace Rust diff against `origin/main`
    (`.cargo/mutants.toml` setting `gitignore = true`, `test_tool = "nextest"`,

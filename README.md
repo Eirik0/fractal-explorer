@@ -142,18 +142,19 @@ launch:
     scalar/scalar-FMA + runtime-dispatched AVX2+FMA / NEON SIMD) and runtime-agnostic progressive
     rendering (`render`: `RenderCoordinator` work-stealing & command coalescing, `PackedCellGrid`,
     `RenderTask`, `YieldBudget`).
-  - `fractal_state/` — `serde` + `serde_json` wire DTOs (`wire`: `ClientCommand`, `ServerMessage`)
-    and fallible input validation.
+  - `fractal_state/` — `serde` + `serde_json` wire DTOs (`wire`: `SequencedClientCommand`,
+    `ClientCommand`, `ServerMessage`), fallible input validation, `64x64` dirty-tile + binary
+    `FrameAck` `frame_codec`, and standalone release benchmark `examples/bench_render.rs`.
   - `fractal_server/` — Native `fractal_explorer` binary (`axum` HTTP/WebSocket server, localhost
-    auth/CSP, `ThreadWorker` pool, `RenderHandle`, binary `frame_encoder`, and embedded production
-    UI).
+    auth/CSP, `ThreadWorker` pool, `RenderHandle`, `rAF` `FrameAck` back-pressure, and embedded
+    production UI).
 - `docs/` — Plain-English polyglot style guides (`docs/style/01_architecture_and_strata.md` through
   `05_python_and_tooling.md`) and deductive IEEE-754, escape-time kernel, and lock-free concurrency
   proofs (`docs/proofs/math_01_ieee754_and_kernels.md`,
   `docs/proofs/concurrency_01_atomics_and_tiles.md`).
 - `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary
-  `decodeFrame`, `OverlayRenderer`, `Viewport`, `mouse_controller.ts`, `keyboard_controller.ts`, and
-  tabbed settings UI).
+  `decodeFrame`, `FramePresenter` dirty-rect merging + `encodeFrameAck`, `OverlayRenderer`,
+  `Viewport`, `mouse_controller.ts`, `keyboard_controller.ts`, and tabbed settings UI).
 - `project.toml` & `tarski.toml` — Declarative project manifest (`[topology]`, single-authority
   `[[targets]]` Target-DAG, `[[contracts]]`, `[launcher]`, `[release]`, `[review]`) paired with
   `100%`-portable Stratum `S0` framework lint policy and `S1` complexity thresholds.

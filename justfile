@@ -91,9 +91,11 @@ check-deep:
   cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
   cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
   cargo test --locked --release -p fractal_engine --test it --features deep-tests
-  cargo build --locked --profile release-symbols -p fractal_server
+  cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server
+  cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_state --example bench_render
   cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
-  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-symbols target/release-symbols/fractal_explorer target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
+  cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_state --example bench_render
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render target/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib
 
 # Run Tier-3 diff-scoped Rust mutation audit against origin/main
 check-mutants:
@@ -229,7 +231,7 @@ fix-lint-python:
 [env("CLIPPY_CONF_DIR", ".")]
 check-lint-rust:
   cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
-  cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -- -D warnings
+  cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state --lib --examples -- -D warnings
   cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
 # Lint Rust source files with S0 Rust outline and hygiene rules

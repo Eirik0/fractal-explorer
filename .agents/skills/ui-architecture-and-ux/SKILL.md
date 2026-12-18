@@ -22,8 +22,8 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   `mouse_controller.ts`, `keyboard_controller.ts`, and `settings/` tabs reconciled idempotently from
   `AppStateStore` without touching `Worker` or `core_worker/`.
 - **`src/core_worker/` (`WebWorker`, refs `core_protocol` only):** Generated `frame_api.ts`,
-  `frame_decoder.ts`, `overlay_renderer.ts`, `worker_api.ts`, `worker_render_transport.ts`, and
-  `worker_transport.ts`.
+  `frame_decoder.ts`, `frame_presenter.ts`, `overlay_renderer.ts`, `worker_api.ts`,
+  `worker_render_transport.ts`, and `worker_transport.ts`.
 - **`src/server/` (Vite root -> `target/ui-dist`):** `index.html`, `style.css` (`@import`ing
   `../core_dom/style.css`), `vite.config.ts` (via shared `vite_config.ts` Oxc minifier factory),
   `main.ts` (`createWorkerRenderTransport` + idempotent `ServerInit` reconciliation), and
@@ -76,12 +76,12 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   exact changed wire payloads while `"server"` commits (`applyServerInit`) reconcile DOM
   idempotently with zero echo messages, preserving client-local preferences and input focus.
 - **ES2022 `#private` & `AbortController`:** Stateful classes (`AppStateStore`, `Viewport`,
-  `ColorSettingsView`, `OverlayRenderer`, `FractalClient`) use native ES2022 `#private` fields and
-  methods with 4-band `PropertyDefinition`s above `constructor()` (`ts-class-encapsulation`) and
-  register event listeners with `{ signal }` on an `AbortController` for deterministic `dispose()`
-  teardown.
-- **Worker & Canvas 2D isolation:** Keep `WebSocket`, binary frame decoding
-  (`core_worker/frame_decoder.ts`), and `OffscreenCanvas` drawing (`server/client.ts`,
+  `ColorSettingsView`, `FramePresenter`, `OverlayRenderer`, `FractalClient`) use native ES2022
+  `#private` fields and methods with 4-band `PropertyDefinition`s above `constructor()`
+  (`ts-class-encapsulation`) and register event listeners with `{ signal }` on an `AbortController`
+  for deterministic `dispose()` teardown.
+- **Worker & Canvas 2D isolation:** Keep `WebSocket` (`server/client.ts`), binary frame decoding
+  (`core_worker/frame_decoder.ts`), and `OffscreenCanvas` drawing (`core_worker/frame_presenter.ts`,
   `core_worker/overlay_renderer.ts`) under `WebWorker` `tsconfig`s
   (`"lib": ["WebWorker", "ESNext"]`, zero `document` or `window` globals), isolating boundary casts
   strictly to `core_worker/worker_transport.ts`.

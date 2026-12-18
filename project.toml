@@ -28,6 +28,7 @@ production_tsconfigs = [
   "tools/vscode-tarski/tsconfig.build.json",
 ]
 shell_entrypoints = [
+  "crates/fractal_state/examples/bench_render.rs",
   "fractal-explorer-ui/src/core_dom/settings/controller.ts",
   "fractal-explorer-ui/src/core_dom/settings/fractal.ts",
   "fractal-explorer-ui/src/core_dom/settings/general.ts",
@@ -295,6 +296,7 @@ path = "docs/plans/roadmap.md"
 [[review.specialists]]
 id = "systems-concurrency-math"
 patterns = [
+  "crates/*/examples/**",
   "crates/*/src/**",
   "crates/*/tests/**",
   "docs/proofs/**",

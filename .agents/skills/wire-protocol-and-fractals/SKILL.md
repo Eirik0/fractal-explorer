@@ -3,8 +3,8 @@ name: wire-protocol-and-fractals
 description: >-
   Use when adding or modifying a fractal type, render/color/thread/indicator setting,
   ClientMessage, WorkerMessage, ServerMessage/ServerInit payload, or binary frame stream
-  (server/frame_encoder.rs <-> core_worker/frame_decoder.ts) across the Rust backend and TypeScript
-  frontend.
+  (fractal_state/src/frame_codec.rs <-> core_worker/{frame_decoder,frame_presenter}.ts) across the
+  Rust backend and TypeScript frontend.
 ---
 
 # Wire Protocol, Binary Frames, and Fractal Changes
@@ -32,18 +32,19 @@ frame words stay aligned.
    - **Worker-only messages (`src/core_worker/worker_api.ts`):** Tag main-to-worker envelopes with
      compact integer discriminants (`0..3`: `WORKER_INIT = 0`, `WORKER_OVERLAY_RESIZE = 1`,
      `WORKER_INDICATOR_SETTINGS = 2`, `WORKER_CLIENT_MESSAGE = 3` wrapping
-     `{ readonly payload: ClientMessage }`; never use a TypeScript `enum`), keeping
+     `{ readonly payload: ClientEnvelope }`; never use a TypeScript `enum`), keeping
      `OffscreenCanvas` transfer types strictly out of pure `ESNext` `core_protocol/`. For
      worker-only messages, add to `WorkerMessage` in `src/core_worker/worker_api.ts` (and
      `core_protocol/transport_api.ts` + `render_transport.ts` if dispatched by `core_dom/`) **only**
      (omit Steps 3–4).
-   - **Client-to-server & server-to-client messages (`ClientMessage` / `ServerMessage`):** Add the
-     struct variant (`#[serde(rename = "...")]`, plus `rename_all = "camelCase"` for multi-word
-     fields) in `crates/fractal_state/src/wire.rs` (`SERVER_INIT = "0"` is reserved for
-     `ServerInit`), regenerate `src/core_protocol/protocol_api.ts`, and route server settings
-     through `RenderConfig` (`crates/fractal_engine/src/render/config.rs`),
-     `impl From<RenderConfig> for ServerMessage`, `ServerInit`, `core_protocol/app_state*.ts`, and
-     `core_dom/settings/*.ts`.
+   - **Client-to-server & server-to-client messages (`ClientEnvelope` / `ClientMessage` /
+     `ServerMessage`):** Add the struct variant (`#[serde(rename = "...")]`, plus
+     `rename_all = "camelCase"` for multi-word fields; `ClientEnvelope { seq, command }` carries the
+     monotonic sequence number once on the outer envelope) in `crates/fractal_state/src/wire.rs`
+     (`SERVER_INIT = "0"` is reserved for `ServerInit`), regenerate
+     `src/core_protocol/protocol_api.ts`, and route server settings through `RenderConfig`
+     (`crates/fractal_engine/src/render/config.rs`), `impl From<RenderConfig> for ServerMessage`,
+     `ServerInit`, `core_protocol/app_state*.ts`, and `core_dom/settings/*.ts`.
 2. **Worker & UI dispatch (`fractal-explorer-ui/src/`):**
    - Normalize, clamp, and deduplicate user inputs **once** at the UI source (`Viewport`,
      `core_dom/mouse_controller.ts`, `core_dom/settings/control_math.ts`,
@@ -59,7 +60,8 @@ frame words stay aligned.
    - Handle `WorkerMessage` variants exhaustively in `FractalClient.#handleWorkerMessage`
      (`src/server/client.ts`).
 3. **Rust DTO, fallible validation, & golden parity (`crates/fractal_state/src/wire.rs`):**
-   - Map private `ClientMessage` into validated `ClientCommand` via `TryFrom<ClientMessage>` /
+   - Map private `ClientEnvelope { seq, command: ClientMessage }` into validated
+     `SequencedClientCommand { seq, command: ClientCommand }` via `TryFrom` and
      `parse_client_command` (enforcing untrusted WebSocket input bounds once at the `wire.rs`
      boundary: `1 <= width, height <= MAX_IMAGE_DIMENSION` with `<= MAX_IMAGE_PIXELS` area,
      `1 <= max_iterations <= MAX_ITERATIONS`, `PassMask::try_new`,
@@ -72,11 +74,14 @@ frame words stay aligned.
 4. **Backend routing & transport bounds
    (`crates/fractal_server/src/{main.rs,server/auth.rs,render/}` &
    `crates/fractal_engine/src/render/coordinator.rs`):**
-   - Route validated `ClientCommand` in `ActiveSession::handle_client_command`
-     (`crates/fractal_server/src/server/session.rs`) -> `RenderHandle` -> `RenderCommand` ->
-     `RenderCoordinator` (coalesced in `PendingBatch` while `Renderer` drains cancelled workers),
-     keeping `serde` and wire DTOs in `fractal_state`, scheduling/coalescing in `fractal_engine`
-     (`RenderConfig` storing `NonZeroU32` thread counts), and HTTP/WS glue in `fractal_server`.
+   - Route validated `SequencedClientCommand` in `ActiveSession::handle_client_command`
+     (`crates/fractal_server/src/server/session.rs`) -> `RenderHandle::apply_client_command` ->
+     `RenderCommand` -> `RenderCoordinator` (carrying transient `acknowledged_seq` on `PendingBatch`
+     into single-owner `FrameState`, or calling `FrameState::acknowledge_seq` on spatial/config
+     no-ops, and signaling `tokio::sync::Notify::notify_waiters`), keeping `serde` and wire/frame
+     codecs in `fractal_state`, scheduling/coalescing in `fractal_engine` (`RenderConfig` storing
+     `NonZeroU32` thread counts), and HTTP/WS glue (`1`-in-flight `rAF`-locked `FrameAckGate` backed
+     by `tokio::sync::watch`) in `fractal_server`.
    - Preserve `WebSocketUpgrade` DoS limits (`256 KiB` `max_frame_size` and `max_message_size`,
      bounded write buffers) and `ServerAuth` (`crates/fractal_server/src/server/auth.rs`): 256-bit
      `getrandom` launch/session tokens, one-time `GET /launch?token=<hex>` -> `303` to `/` setting
@@ -85,28 +90,43 @@ frame words stay aligned.
      `#[cfg(debug_assertions)]`-only Vite dev-proxy `Origin == http://127.0.0.1:5173` +
      `x-fractal-dev-token`), and strict HTTP security headers via `apply_security_headers`.
 
-## Modifying the Binary Frame Stream (`server/frame_encoder.rs` <-> `core_worker/frame_decoder.ts`)
+## Modifying the Binary Frame Stream (`frame_codec.rs` <-> `frame_decoder.ts`)
 
-1. **Server packing & word-stride constants (`crates/fractal_state/src/wire.rs`,
-   `crates/fractal_server/src/server/frame_encoder.rs`, &
-   `crates/fractal_engine/src/render/frame.rs`):**
-   - Keep `FRAME_HEADER_WORDS`, `CURSOR_WORDS`, `SPLIT_WORDS`, and `COMPLETED_WORDS` as `pub const`
-     in `fractal_state::wire` (emitted to `src/core_worker/frame_api.ts`).
-   - Pack little-endian `u32` words in order (`render_id`, `width`, `height`, `cursor_count`,
-     `split_count`, `completed_count`, `...cursors`, `...splits`, `...completed`, `...pixels`),
-     converting lengths via `u32::try_from(...).expect(...)` and reading pixels via
-     `SafeImage::pixels()`.
-   - Update unit tests in `crates/fractal_server/src/server/frame_encoder_test.rs`.
-2. **Client unpacking (`fractal-explorer-ui/src/core_worker/frame_decoder.ts` &
-   `frame_decoder_test.ts`):**
+1. **Server packing, dirty tiles, & word-stride constants (`crates/fractal_core/src/safe_image.rs`,
+   `crates/fractal_state/src/frame_codec.rs`, & `crates/fractal_engine/src/render/frame.rs`):**
+   - Keep `DIRTY_TILE_SIZE` (`64`) in `fractal_core::safe_image` and `FRAME_HEADER_WORDS` (`18`),
+     `FRAME_POSE_OFFSET_WORDS` (`12`, 8-byte-aligned byte offset `48`), `CURSOR_WORDS` (`2`),
+     `SPLIT_WORDS` (`4`), `COMPLETED_WORDS` (`4`), `TILE_HEADER_WORDS` (`4`), and `FRAME_ACK_WORDS`
+     (`1`) as `pub const` in `fractal_state::frame_codec` (emitted to
+     `src/core_worker/frame_api.ts`).
+   - Pack the 72-byte little-endian header (`frame_seq`, `render_id`, `acknowledged_seq`,
+     `pass_index`, `completed_passes`, `enabled_passes`, `width`, `height`, `cursor_count`,
+     `split_count`, `completed_count`, `tile_count` followed by `f64[3]`
+     `[origin_x, origin_y, scale_inv]`), variable overlay telemetry (`...cursors`, `...splits`,
+     `...completed`), and modified `64x64` dirty tiles (`[x, y, width, height]` + row-major RGBA
+     `u32` words whose `<= 1 KiB` bitmask is drained under `Mutex<SharedFrameState>` via
+     `FrameCursor::poll` and whose pixels are streamed lock-free outside the mutex in a single pass
+     via `SafeImage::copy_rect_le_bytes`) using `encode_frame` / `encode_frame_into`, paired with
+     4-byte binary `FrameAck` (`encode_frame_ack` / `decode_frame_ack`).
+   - Update `crates/fractal_state/src/binary-frames.golden.json` and unit tests in
+     `crates/fractal_state/src/frame_codec_test.rs` (plus `.github/ci.toml` `check-tests-ui` `paths`
+     if golden fixture paths change).
+2. **Client unpacking & `rAF` dirty-rect presentation
+   (`fractal-explorer-ui/src/core_worker/{frame_decoder,frame_presenter}.ts`):**
    - Import word-stride constants from `./frame_api.ts` and preserve fail-fast `assert(...)` layout
-     invariants in `decodeFrame` (`cursors`, `splits`, and `completed` reuse `EMPTY_WORDS` when
-     count is `0` and copy via `.slice(...)` when non-empty; `pixels` uses zero-copy
-     `.subarray(...)`), keeping
+     and tile-bounds invariants in `decodeFrame` (`cursors`, `splits`, and `completed` reuse
+     `EMPTY_WORDS` when count is `0` and copy via `.slice(...)` when non-empty; each dirty tile's
+     `pixels` uses zero-copy `.subarray(...)`), paired with `encodeFrameAck(frameSeq)`.
+   - Keep `FramePresenter` (`src/core_worker/frame_presenter.ts`) merging sparse dirty tiles into
+     horizontal `putImageData` strips (falling back to a single bounding-box upload at `>= 50%`
+     dirty tiles), stamping queued overlay telemetry on the unified `rAF` clock, and acknowledging
+     `frameSeq` values (including stale-dimension frames across resizes so `FrameAckGate` never
+     deadlocks), while keeping
      `if (!(event.data instanceof ArrayBuffer)) { throw new TypeError(...); }` in
-     `server/client.ts`.
-   - Update `node:test` unit tests in `src/core_worker/frame_decoder_test.ts` (and
-     `src/core_worker/overlay_renderer_test.ts` if telemetry consumers change).
+     `src/server/client.ts`.
+   - Update `node:test` unit tests in `src/core_worker/frame_decoder_test.ts` (verifying
+     `binary-frames.golden.json` bit-for-bit), `src/core_worker/frame_presenter_test.ts`, and
+     `src/core_worker/overlay_renderer_test.ts` if telemetry consumers change.
 
 ## Adding a New Fractal Type
 

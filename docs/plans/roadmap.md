@@ -49,16 +49,18 @@ bitmasks and client frame-ack back-pressure.
     `build-page-dev`, `run-page-release *args` (`alias page := run-page-release`), and
     `run-page-dev *args` (`alias page-dev := run-page-dev`) in `justfile`, and publish serialized
     GitHub Pages releases (handling initial zero-tag deployments).
-- [ ] **Shared binary frame golden vector + `64x64` dirty-tile bitmask & frame-ack streaming
+- [x] **Shared binary frame golden vector + `64x64` dirty-tile bitmask & frame-ack streaming
       (`fractal_server` <-> `src/server/`):**
-  - Commit a shared deterministic binary frame fixture verified by `server/frame_encoder.rs` and
-    `frame_decoder.ts` in `just check`, and embed `(acknowledged_seq, pass_index, viewport_pose)` in
-    the frame header to anchor Phase 4 reprojection.
+  - Commit a shared deterministic binary frame fixture verified by
+    `fractal_state/src/frame_codec.rs` and `frame_decoder.ts` in `just check`, and embed
+    `(acknowledged_seq, pass_index, viewport_pose)` in the frame header to anchor Phase 4
+    reprojection.
   - Stream **only modified `64x64` pixel tiles** tracked by `SafeImage`'s `1 KiB` atomic dirty
     bitmask (**skipping RLE and per-connection `prev_pixels` shadow-buffer bloat**), replace blind
-    `33 ms` polling with **client `rAF` frame-ack back-pressure** (`<= 1–2` frames in flight,
-    scaling up to 120 Hz on fast coarse passes while auto-throttling 4K/8K transfers cleanly), and
-    union dirty rectangles across `rAF` ticks before `putImageData`.
+    `33 ms` polling with **`1`-in-flight client `rAF` frame-ack back-pressure** (scaling smoothly up
+    to 120–240 Hz while auto-throttling 4K/8K transfers cleanly), and merge sparse dirty tiles into
+    horizontal `putImageData` strips (falling back to a bounding-box upload when `>= 50%` of tiles
+    are dirty).
 - [ ] **Zero-dependency Rust release benchmark (`examples/bench_render.rs`), automated symbol
       checks, & dual-host skill sync:**
   - Time canonical exterior, boundary, and interior scenes with `std::time::Instant` outside
