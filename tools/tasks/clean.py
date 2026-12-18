@@ -16,8 +16,9 @@ from tools.ci.config import REPO_ROOT
 from tools.ci.decoders import load_json_object
 
 
-SKIP_TSBUILDINFO_DIRS = frozenset({".git", ".venv", "node_modules", "target"})
+SKIP_TSBUILDINFO_DIRS = frozenset({".cache", ".git", ".venv", "node_modules", "target"})
 CLEAN_ALL_STATIC_REL_PATHS = (
+  ".cache",
   ".cargo-tools",
   ".hypothesis",
   ".pytest_cache",

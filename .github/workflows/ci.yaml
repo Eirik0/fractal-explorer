@@ -129,7 +129,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: 📖 Check spelling (cspell)
         run: |
-          npx cspell "**" --no-progress
+          npx cspell "**" --no-progress --cache --cache-location .cache/cspell
 
   check-format-oxfmt:
     name: 🧚 check-format-oxfmt / 🐧 ubuntu
@@ -885,7 +885,7 @@ jobs:
           tool: just@1.59.0
       - name: ⚗️ Run Python unit tests
         run: |
-          uv run --locked pytest
+          uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
 
   check-tests-python-windows:
     name: 🐍 check-tests-python / 🖼️ windows
@@ -931,7 +931,7 @@ jobs:
           tool: just@1.59.0
       - name: ⚗️ Run Python unit tests
         run: |
-          uv run --locked pytest
+          uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
 
   check-tests-python-macos:
     name: 🐍 check-tests-python / 🍏 macos
@@ -977,7 +977,7 @@ jobs:
           tool: just@1.59.0
       - name: ⚗️ Run Python unit tests
         run: |
-          uv run --locked pytest
+          uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
 
   check-tests-rust:
     name: 🦀 check-tests-rust / 🐧 ubuntu

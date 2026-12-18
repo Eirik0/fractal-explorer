@@ -39,8 +39,12 @@ fn memory_vfs_handles_binary_bytes_and_rejects_invalid_utf8_reads() {
 fn disk_vfs_and_empty_dir_scan_ignore_build_dirs() {
   let root = temp_dir("disk");
   fs::create_dir_all(root.join("src/empty_leaf")).unwrap();
+  fs::create_dir_all(root.join("src/.cache/empty_shard")).unwrap();
+  fs::create_dir_all(root.join("src/target/empty_build")).unwrap();
+  fs::create_dir_all(root.join(".cache/check")).unwrap();
   fs::create_dir_all(root.join("target")).unwrap();
   fs::write(root.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+  fs::write(root.join(".cache/check/ignored.json"), "{}").unwrap();
   fs::write(root.join("target/ignored.rs"), "ignored").unwrap();
 
   let empty = scan_empty_dirs_on_disk(&root, &BTreeSet::from(["src".to_owned()])).unwrap();

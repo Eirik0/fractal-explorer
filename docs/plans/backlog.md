@@ -40,6 +40,13 @@ roadmap only when ready to schedule implementation.
 
 ## Agentic Workflow & Tooling Ideas
 
+- **Full Rust `S0` CI & incremental Target-DAG runner unification (`tarski_ci` + `tarski run`):**
+  - Port `tools/ci/{config,detect,generator,gate}` into a dedicated zero-AST `tarski_ci` crate
+    (`toml` + `serde_json` only, keeping GitHub Actions Stage-0 `determine-which-jobs` and
+    `if: always()` `ci-gate` fast to compile and immune to `tarski_core` AST parser compile errors)
+    and port the content-addressed incremental Target-DAG executor (`tools/tasks/check/`) into
+    `tarski run` (`check` / `fix`) for `< 20 ms` zero-Python startup and single-`RepoVfs` in-process
+    `S0` domain execution.
 - **Conflict-free hybrid semantic IDE highlighting (`tarski` + `vscode-tarski`):**
   - Layer three zero-conflict highlighting tiers inside the VS Code extension without overriding
     `rust-analyzer`, TypeScript, or Pylance type-aware coloring (since VS Code picks only one

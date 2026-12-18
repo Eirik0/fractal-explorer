@@ -25,6 +25,9 @@ def test_clean_preserves_tarski_target_and_unlinks_symlinks_safely(tmp_path: Pat
   tarski_bin = repo_dir / "tools" / "tarski" / "target" / "release" / "tarski"
   tarski_bin.parent.mkdir(parents=True)
   tarski_bin.write_text("bin", encoding="utf-8")
+  cache_stamp = repo_dir / ".cache" / "check" / "stamp.json"
+  cache_stamp.parent.mkdir(parents=True)
+  cache_stamp.write_text("{}\n", encoding="utf-8")
 
   err_buf = io.StringIO()
   assert clean.run_cli([], err_stream=err_buf) == 2
@@ -35,6 +38,7 @@ def test_clean_preserves_tarski_target_and_unlinks_symlinks_safely(tmp_path: Pat
   assert not tsbuild.exists()
   assert ws_mod.exists()
   assert tarski_bin.exists()
+  assert cache_stamp.exists()
 
   external_target = tmp_path / "external_cache_file"
   external_target.write_text("keep-readable", encoding="utf-8")
@@ -49,6 +53,7 @@ def test_clean_preserves_tarski_target_and_unlinks_symlinks_safely(tmp_path: Pat
   assert not (repo_dir / "web-ui" / "node_modules").exists()
   assert not (repo_dir / "node_modules").is_symlink()
   assert not (repo_dir / ".ruff_cache").is_symlink()
+  assert not (repo_dir / ".cache").exists()
   assert bool(external_target.stat().st_mode & stat.S_IRUSR)
 
 
