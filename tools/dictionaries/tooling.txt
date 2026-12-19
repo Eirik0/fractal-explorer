@@ -4,6 +4,8 @@ autosquash
 basedpyright
 baselined
 blits
+blitted
+blitting
 callees
 caplog
 charliermarsh

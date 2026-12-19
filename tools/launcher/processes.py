@@ -26,6 +26,9 @@ class LauncherConfig:
   frontend_dir: str
   frontend_port: int
   ready_marker_prefix: str
+  page_dir: str = ""
+  page_dev_port: int = 5174
+  page_preview_port: int = 4173
 
 
 class _ProcessConfig(TypedDict):
@@ -86,6 +89,38 @@ def start_vite_server(
   )
 
 
+def start_vite_page_server(
+  *,
+  preview: bool,
+  no_coi: bool = False,
+  config: LauncherConfig | None = None,
+) -> subprocess.Popen[str]:
+  """Start Vite dev or static preview server for the browser page target without port fallback."""
+  cfg = load_launcher_config() if config is None else config
+  port = cfg.page_preview_port if preview else cfg.page_dev_port
+  subcommand = ["preview"] if preview else []
+  env = dict(os.environ)
+  if no_coi:
+    env["PAGE_NO_COI"] = "1"
+  else:
+    env.pop("PAGE_NO_COI", None)
+  return subprocess.Popen(
+    [
+      resolve_executable("node"),
+      "./node_modules/vite/bin/vite.js",
+      *subcommand,
+      f"./{cfg.page_dir}",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      str(port),
+      "--strictPort",
+    ],
+    env=env,
+    **PROCESS_CONFIG,
+  )
+
+
 def load_launcher_config(repo_root: Path = REPO_ROOT) -> LauncherConfig:
   """Read and validate [launcher] settings from project.toml."""
   manifest_path = repo_root / "project.toml"
@@ -102,6 +137,9 @@ def load_launcher_config(repo_root: Path = REPO_ROOT) -> LauncherConfig:
     frontend_dir=str(table["frontend_dir"]).strip("/"),
     frontend_port=int(cast("int", table["frontend_port"])),
     ready_marker_prefix=str(table.get("ready_marker_prefix", "Listening on")),
+    page_dir=str(table.get("page_dir", "")).strip("/"),
+    page_dev_port=int(cast("int", table.get("page_dev_port", 5174))),
+    page_preview_port=int(cast("int", table.get("page_preview_port", 4173))),
   )
 
 

@@ -54,9 +54,16 @@ just run
 # Run the debug Rust backend alongside the Vite dev server with HMR (http://127.0.0.1:5173)
 just run-dev
 
-# Forward CLI flags to either launch recipe (for example --port 8080 or --no-open)
+# Build and preview the static WebAssembly browser PWA (http://127.0.0.1:4173)
+just page
+
+# Run the debug WebAssembly browser PWA with Vite HMR (http://127.0.0.1:5174)
+just page-dev
+
+# Forward CLI flags to launch recipes (for example --port 8080 or --no-open)
 just run --port 8080
 just run-dev --no-open
+just page --no-open
 ```
 
 ## Standalone Binary & CLI Options
@@ -117,8 +124,12 @@ launch:
 | :------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `just run` / `just run-server-release` | Build the UI + release Rust binary with embedded assets and launch (`*args` forwarded to `fractal_explorer`)                                                       |
 | `just run-dev` / `just run-server-dev` | Build the debug Rust binary, start Vite with HMR, and launch (`*args` forwarded, including `--no-open`)                                                            |
+| `just page` / `just run-page-release`  | Build release Wasm + GitHub Pages bundle and preview locally (`*args` forwarded, including `--no-open` and `--no-coi`)                                             |
+| `just page-dev` / `just run-page-dev`  | Build debug Wasm binaries and start the browser PWA Vite HMR dev server (`*args` forwarded)                                                                        |
 | `just build-server-release`            | Compile the production UI bundle and release Rust server binary                                                                                                    |
 | `just build-server-dev`                | Compile the debug Rust server binary                                                                                                                               |
+| `just build-page-release`              | Compile release dual-mode Wasm binaries and build the production GitHub Pages bundle (`target/web-dist`)                                                           |
+| `just build-page-dev`                  | Compile debug dual-mode Wasm binaries staged into `target/wasm-stage` for Vite HMR                                                                                 |
 | `just install`                         | Install locked Node.js, Python (`.venv` via `uv sync --locked`), `cargo-deny` DB, and Cargo crate deps                                                             |
 | `just check`                           | Run incremental content-addressed DAG checks across CI sync, spelling, format, `S0`, types, lints, `cargo-deny`, tests, and embed (`--all`, `--explain`, `-j N`)   |
 | `just check-tarski`                    | Compile, `clippy`-lint, `rustdoc`-check, unit-test, and build the isolated Stratum `S0` `tarski` verifier                                                          |
@@ -157,9 +168,10 @@ launch:
   `05_python_and_tooling.md`) and deductive IEEE-754, escape-time kernel, and lock-free concurrency
   proofs (`docs/proofs/math_01_ieee754_and_kernels.md`,
   `docs/proofs/concurrency_01_atomics_and_tiles.md`).
-- `fractal-explorer-ui/` — TypeScript + CSS frontend (`OffscreenCanvas` Web Worker, binary
-  `decodeFrame`, `FramePresenter` dirty-rect merging + `encodeFrameAck`, `OverlayRenderer`,
-  `Viewport`, `mouse_controller.ts`, `keyboard_controller.ts`, and tabbed settings UI).
+- `fractal-explorer-ui/` — Composite TypeScript + CSS frontend (`core_protocol`, `core_dom`,
+  `core_worker` `FramePresenter` / `OverlayRenderer`, WebSocket host `src/server/`, and GitHub Pages
+  WebAssembly PWA `src/web/` with `./sw.js` cross-origin isolation bootstrap and 3-role / single
+  cooperative worker runtime).
 - `project.toml` & `tarski.toml` — Declarative project manifest (`[topology]`, single-authority
   `[[targets]]` Target-DAG, `[[contracts]]`, `[launcher]`, `[release]`, `[review]`, `[wasm]`) paired
   with `100%`-portable Stratum `S0` framework lint policy and `S1` complexity thresholds.
@@ -175,8 +187,9 @@ launch:
   suites.
 - `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`,
   `rust-and-os.txt`, `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
-- `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management
-  (`fractal_explorer` + Vite, supporting `--no-open` / `--help`).
+- `tools/launcher/` — Standard-library Python supervisor for local server and page lifecycle
+  management (`dev.py` for `fractal_explorer` + Vite, `page.py` for browser PWA preview/HMR,
+  supporting `--no-open` / `--help`).
 - `tools/tarski/` — Isolated Stratum `S0` Rust static verifier, auto-fixer (`tarski fix`), and
   JSON-RPC 2.0 Language Server (`tarski lsp`) (`project.toml` + `tarski.toml`) enforcing strata
   isolation, acyclic Rust `mod` graphs, `<= 800`-line / `<= 46,080`-byte `file-budget`,

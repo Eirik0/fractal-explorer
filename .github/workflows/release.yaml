@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      force_pages:
+        description: Force GitHub Pages rebuild and redeploy even if HEAD is already tagged
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -19,6 +25,7 @@ env:
   CARGO_TERM_COLOR: always
   NODE_VERSION: "26.13.1"
   PYTHON_VERSION: "3.15.3"
+  RUST_NIGHTLY_TOOLCHAIN: "nightly-2026-12-03"
 
 jobs:
   plan:
@@ -36,6 +43,9 @@ jobs:
       previous_tag: ${{ steps.plan.outputs.previous_tag }}
       has_subproject_tags: ${{ steps.plan.outputs.has_subproject_tags }}
       subproject_tags: ${{ steps.plan.outputs.subproject_tags }}
+      should_deploy_pages: ${{ steps.plan.outputs.should_deploy_pages }}
+      pages_version: ${{ steps.plan.outputs.pages_version }}
+      pages_tag: ${{ steps.plan.outputs.pages_tag }}
     steps:
       - name: 🛒 Checkout full history and tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,6 +99,7 @@ jobs:
           FRACTAL_EXPLORER_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           npx vite build fractal-explorer-ui/src/server
+          npx vite build fractal-explorer-ui/src/web
           node --test fractal-explorer-ui/bundle_smoke_test.ts
           cargo test --locked -p fractal_server --features embed-assets
           cargo build --locked -p fractal_server --release --features embed-assets
@@ -174,3 +185,78 @@ jobs:
                 -f "sha=${TARGET_SHA}"
             fi
           done
+
+  build-pages:
+    name: 🌐 build-pages / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: plan
+    if: needs.plan.outputs.should_deploy_pages == 'true' || inputs.force_pages == true
+    permissions:
+      contents: read
+    steps:
+      - name: 🛒 Checkout target commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.target_sha }}
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🐍 Set up Python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          install-deps: "false"
+      - name: 🦀 Set up Rust nightly for Wasm
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+          components: rust-src
+          targets: wasm32-unknown-unknown
+          cache: "false"
+      - name: 🏗️ Build Wasm binaries and static GitHub Pages bundle
+        env:
+          FRACTAL_REQUIRE_WASM: "1"
+        run: |
+          python -m tools.tasks.build_wasm --profile release --stage-dir target/wasm-stage
+          npx vite build fractal-explorer-ui/src/server
+          npx vite build fractal-explorer-ui/src/web
+          node --test fractal-explorer-ui/bundle_smoke_test.ts
+      - name: ⬆️ Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: target/web-dist
+
+  deploy-pages:
+    name: 🚀 deploy-pages / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [plan, build-pages]
+    if: needs.plan.outputs.should_deploy_pages == 'true' || inputs.force_pages == true
+    permissions:
+      contents: write
+      id-token: write
+      pages: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 🚀 Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+      - name: 🏷️ Stamp Pages deployment tag
+        if: needs.plan.outputs.should_deploy_pages == 'true' && needs.plan.outputs.pages_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PAGES_TAG: ${{ needs.plan.outputs.pages_tag }}
+          TARGET_SHA: ${{ needs.plan.outputs.target_sha }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${PAGES_TAG}" >/dev/null 2>&1; then
+            echo "Tag ${PAGES_TAG} already exists; skipping."
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f "ref=refs/tags/${PAGES_TAG}" \
+              -f "sha=${TARGET_SHA}"
+          fi

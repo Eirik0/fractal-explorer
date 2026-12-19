@@ -28,16 +28,6 @@ roadmap only when ready to schedule implementation.
 
 ---
 
-## UX & Visualization Ideas
-
-- **Revisit work-stealing split & section-completion overlay design:**
-  - Re-evaluate how `FrameState` (`render/frame.rs`), `fractal_state/src/frame_codec.rs`, and
-    `OverlayRenderer` (`core_worker/overlay_renderer.ts`) track, stream, and visualize active worker
-    regions, split seams, cropped strips, and completed tiles—exploring cleaner telemetry
-    representations or alternative visual treatments alongside progressive passes.
-
----
-
 ## Agentic Workflow & Tooling Ideas
 
 - **Full Rust `S0` CI & incremental Target-DAG runner unification (`tarski_ci` + `tarski run`):**
@@ -161,3 +151,17 @@ roadmap only when ready to schedule implementation.
        `workflow.json` and linter-isolated `ScriptPath` entrypoint once Antigravity supports
        per-workflow permission grants without requiring top-level `await` inside
        `basedpyright`/`pytest`-checked package modules.
+- **Verification & `review-loop` workflow friction reductions:**
+  - **Round-2+ `focus_files`-scoped diff slicing:** Trim follow-up `review-loop` rounds to send only
+    `focus_files` + 1-hop dependent diffs (instead of the entire multi-commit branch diff) so
+    convergence rounds complete faster and do not re-audit already-settled files.
+  - **Browser-boundary `structuredClone` & live DevTools verification:** Keep explicit
+    `MessageChannel` / `structuredClone` tests on every Worker message boundary (catching
+    non-cloneable payloads such as unshared `WebAssembly.Memory` in fast `node --test` runs) and
+    evaluate enabling host Chrome DevTools remote debugging or a lightweight browser E2E smoke
+    harness for Worker/Service Worker/WebGPU PRs.
+  - **Morphology-friendly spellcheck guidance & local `cargo-mutants` ergonomics:** Pair
+    `Phase 3c`'s Dictionary Audit with explicit guidance favoring accurate domain morphology over
+    synonym workarounds, and evaluate pinning/installing `cargo-mutants` via `mise.toml` so Tier-3
+    diff-scoped mutation audits run locally before handoff without deferring to CI
+    `workflow_dispatch`.

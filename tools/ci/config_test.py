@@ -284,6 +284,7 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   assert (
     live_cfg.env["PYTHON_VERSION"] == mise_tools["core:python"] == release_env["PYTHON_VERSION"]
   )
+  assert live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"] == release_env["RUST_NIGHTLY_TOOLCHAIN"]
   assert live_cfg.env["UV_VERSION"] == mise_tools["aqua:astral-sh/uv"]
 
   installed_tools = {

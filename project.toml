@@ -277,6 +277,9 @@ backend_port = 3000
 dev_auth_env = "FRACTAL_EXPLORER_DEV_TOKEN"
 frontend_dir = "fractal-explorer-ui/src/server"
 frontend_port = 5173
+page_dev_port = 5174
+page_dir = "fractal-explorer-ui/src/web"
+page_preview_port = 4173
 ready_marker_prefix = "Listening on"
 
 [wasm]
@@ -298,6 +301,17 @@ trigger_paths = [
   "rust-toolchain.toml",
 ]
 trigger_targets = ["fractal-server"]
+
+[release.pages]
+manifest_path = "Cargo.toml"
+tag_prefix = "web/v"
+trigger_paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "rust-toolchain.toml",
+  "tools/tasks/build_wasm.py",
+]
+trigger_targets = ["ui-web"]
 
 [[release.subprojects]]
 id = "tarski"

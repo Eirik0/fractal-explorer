@@ -64,10 +64,10 @@ def test_read_manifest_base_version_supports_cargo_and_json_and_validates_errors
     release_scope.read_manifest_base_version(tmp_path, "bad.json")
 
 
-def test_load_project_release_config_rejects_missing_trigger_paths(tmp_path: Path) -> None:
+def test_load_project_release_bundle_rejects_missing_trigger_paths(tmp_path: Path) -> None:
   (tmp_path / "project.toml").write_text(
     '[release]\ntrigger_paths = ["tools/nonexistent/**"]\n',
     encoding="utf-8",
   )
   with pytest.raises(ValueError, match="does not exist"):
-    release_scope.load_project_release_config(tmp_path)
+    release_scope.load_project_release_bundle(tmp_path)
