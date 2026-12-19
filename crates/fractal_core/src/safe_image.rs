@@ -52,6 +52,13 @@ impl SafeImage {
     self.buffer.iter().map(|pixel| pixel.load(Ordering::Relaxed))
   }
 
+  /// Exposes the contiguous row-major `AtomicU32` pixel backing slice (`[r, g, b, 255]` LE words)
+  /// for lock-free shared-memory readers.
+  #[must_use]
+  pub const fn as_atomic_slice(&self) -> &[AtomicU32] {
+    &self.buffer
+  }
+
   #[must_use]
   pub const fn size(&self) -> Size<u32> {
     self.size

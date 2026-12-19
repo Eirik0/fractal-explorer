@@ -235,6 +235,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fractal_wasm"
+version = "0.3.0"
+dependencies = [
+ "fractal_core",
+ "fractal_engine",
+ "fractal_state",
+ "proptest",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -10,6 +10,10 @@ inputs:
     description: Optional rustup components (e.g. clippy or rustfmt)
     required: false
     default: ""
+  targets:
+    description: Optional compilation targets (e.g. wasm32-unknown-unknown)
+    required: false
+    default: ""
   cache:
     description: Whether to enable Swatinem/rust-cache
     required: false
@@ -24,17 +28,19 @@ runs:
       env:
         INPUT_TOOLCHAIN: ${{ inputs.toolchain }}
         INPUT_COMPONENTS: ${{ inputs.components }}
+        INPUT_TARGETS: ${{ inputs.targets }}
       run: |
         set -u
         toolchain="$INPUT_TOOLCHAIN"
         components="$INPUT_COMPONENTS"
-        targets=""
+        targets="$INPUT_TARGETS"
         if [[ -z "$toolchain" ]]; then
           if [[ ! -f rust-toolchain.toml ]]; then
             echo "::error::rust-toolchain.toml not found and inputs.toolchain is empty" >&2
             exit 1
           fi
           toml_components=""
+          toml_targets=""
           section=""
           buffer=""
           while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
@@ -51,7 +57,7 @@ runs:
                 if [[ "$section" == "components" ]]; then
                   toml_components="$inner"
                 else
-                  targets="$inner"
+                  toml_targets="$inner"
                 fi
                 section=""
                 buffer=""
@@ -70,7 +76,7 @@ runs:
                 if [[ "$section" == "components" ]]; then
                   toml_components="$inner"
                 else
-                  targets="$inner"
+                  toml_targets="$inner"
                 fi
                 section=""
                 buffer=""
@@ -83,6 +89,9 @@ runs:
           fi
           if [[ -n "$toml_components" ]]; then
             components="${components:+$components,}$toml_components"
+          fi
+          if [[ -n "$toml_targets" ]]; then
+            targets="${targets:+$targets,}$toml_targets"
           fi
         fi
         {

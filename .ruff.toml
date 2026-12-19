@@ -107,6 +107,9 @@ max-statements = 45
 "tools/launcher/processes.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell dev server process boundary)
 ]
+"tools/tasks/build_wasm.py" = [
+  "S603",  # subprocess-without-shell-equals-true (Imperative-Shell cargo nightly wasm32 boundary)
+]
 "tools/tasks/check/cli.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell incremental DAG runner boundary)
 ]

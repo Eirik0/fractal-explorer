@@ -89,7 +89,8 @@ faithful ($\le 1$-ULP) host `libm::exp` ($\le 3$ ULPs under correctly rounded $\
 `crates/fractal_engine/src/fractals/cycle_detector.rs`; `iterate_loop_body` in
 `crates/fractal_engine/src/fractals/scalar.rs`; `mandelbrot_4` in
 `crates/fractal_engine/src/fractals/simd/avx2_fma.rs`; `mandelbrot_2` in
-`crates/fractal_engine/src/fractals/simd/neon.rs`.
+`crates/fractal_engine/src/fractals/simd/neon.rs`; `mandelbrot_2` in
+`crates/fractal_engine/src/fractals/simd/wasm_simd128.rs`.
 
 **Claim:** Every escape-time orbit loop terminates in at most `max_iter` steps even if $x^2 + y^2$
 overflows to $+\infty$ or produces `NaN`, and Brent's `CycleDetector` detects exact IEEE-754
@@ -98,19 +99,19 @@ periodic orbits in $O(\lambda + \mu)$ steps without `NaN` false positives.
 **Proof:**
 
 1. Under IEEE-754-2019 §5.11, quiet ordered less-than (`<` in Rust scalar code, `_CMP_LT_OQ` in AVX2
-   `_mm256_cmp_pd`, and `vcltq_f64` in AArch64 NEON) returns `false` (`0`) whenever either operand
-   is `NaN` or $+\infty \ge B^2$.
+   `_mm256_cmp_pd`, `vcltq_f64` in AArch64 NEON, and `f64x2_lt` in WebAssembly `simd128`) returns
+   `false` (`0`) whenever either operand is `NaN` or $+\infty \ge B^2$.
 2. Both allowed bailout polarities place `<` inside the positive continuation predicate:
    - Continuation form: `while x_sq + y_sq < 4.0 && iter < max_iter` exits immediately when
      `x_sq + y_sq` is $\ge 4.0$, $+\infty$, or `NaN`.
    - Early-exit form: `if !(norm_sq < bailout_sq) { break; }` negates the ordered `<` result in
      boolean logic, breaking on $\ge B^2$, $+\infty$, and `NaN` alike (whereas
      `norm_sq >= bailout_sq` evaluates to `false` on `NaN` and would fail to break).
-3. In `CycleDetector`, exact equality (`==`, `_CMP_EQ_OQ`, `vceqq_f64`) returns `false` on `NaN`,
-   preventing overflowed `NaN` lanes from being misclassified as trapped interior cycles, while
-   power-of-two checkpoint doubling (`interval.saturating_mul(2)`) visits every period $\lambda \le
-   \text{max\_iter}$ within at most $2 \cdot 2^{\lceil \log_2(\max(\mu, \lambda)) \rceil} + \lambda$
-   iterations.
+3. In `CycleDetector`, exact equality (`==`, `_CMP_EQ_OQ`, `vceqq_f64`, `f64x2_eq`) returns `false`
+   on `NaN`, preventing overflowed `NaN` lanes from being misclassified as trapped interior cycles,
+   while power-of-two checkpoint doubling (`interval.saturating_mul(2)`) visits every period
+   $\lambda \le \text{max\_iter}$ within at most $2 \cdot 2^{\lceil \log_2(\max(\mu, \lambda))
+   \rceil} + \lambda$ iterations.
 4. For Mandelbrot $z_{n+1} = z_n^2 + c$ from $z_0 = 0$, the main cardioid corresponds to fixed
    points $z = z^2 + c$ with $|2z| < 1$ ($c = \frac{\mu}{2}(1 - \frac{\mu}{2})$, $|\mu| < 1$),
    reducing algebraically to $q(q + (c_x - \frac{1}{4})) < \frac{1}{4} c_y^2$ with $q = (c_x -
@@ -143,12 +144,13 @@ without integer division instructions.
 **Symbols:** `KernelDispatch` in `crates/fractal_engine/src/fractals/simd.rs`; `fma_mul_add`,
 `plain_mul_add` in `crates/fractal_engine/src/fractals/scalar.rs`; `mandelbrot_4` in
 `crates/fractal_engine/src/fractals/simd/avx2_fma.rs`; `mandelbrot_2` in
-`crates/fractal_engine/src/fractals/simd/neon.rs`.
+`crates/fractal_engine/src/fractals/simd/neon.rs`; `mandelbrot_2` in
+`crates/fractal_engine/src/fractals/simd/wasm_simd128.rs`.
 
 **Claim:** Quarantining fused multiply-add inside `#[target_feature]` modules guarantees zero
 software `libm::fma` calls on baseline `x86-64-v1` and `wasm32-unknown-unknown`, while preserving
 `0-ULP` intra-host bit-exactness between 1-pixel (`eval_1`) and multi-lane SIMD (`eval_4` on
-AVX2+FMA, `eval_2` on NEON) paths.
+AVX2+FMA, `eval_2` on NEON and WebAssembly `simd128`) paths.
 
 **Proof:**
 
@@ -163,7 +165,8 @@ AVX2+FMA, `eval_2` on NEON) paths.
    cancellation drift), while `next_y` evaluates $\operatorname{fma}(2x, y, c_y)$ on `Avx2Fma`
    (`_mm256_fmadd_pd` paired with `#[target_feature(enable = "avx2,fma")]` scalar `f64::mul_add` in
    `eval_1`) and `Neon` (`vfmaq_f64` paired with `#[target_feature(enable = "neon")]` scalar
-   `f64::mul_add` in `eval_1`), and plain `(x + x) * y + cy` on `Scalar`. Thus `eval_1` and
+   `f64::mul_add` in `eval_1`), and plain `(x + x) * y + cy` on `Scalar` and WebAssembly `simd128`
+   (`f64x2_mul` + `f64x2_add` paired with `scalar::*_plain` in `eval_1`). Thus `eval_1` and
    multi-lane `eval_4` / `eval_2` execute identical IEEE-754 rounding operations on every host
    (`0-ULP` tile-boundary and remainder-lane parity). $\square$
 

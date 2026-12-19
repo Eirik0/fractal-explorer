@@ -2,10 +2,16 @@
 
 #[cfg(target_arch = "x86_64")]
 mod avx2_fma;
-#[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", not(miri))))]
+#[cfg(any(
+  target_arch = "x86_64",
+  all(target_arch = "aarch64", not(miri)),
+  all(target_arch = "wasm32", target_feature = "simd128"),
+))]
 mod lanes;
 #[cfg(all(target_arch = "aarch64", not(miri)))]
 mod neon;
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+mod wasm_simd128;
 
 use fractal_core::Point;
 
@@ -14,11 +20,14 @@ use super::scalar;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum KernelKind {
+  #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
   Scalar,
   #[cfg(target_arch = "x86_64")]
   Avx2Fma,
   #[cfg(all(target_arch = "aarch64", not(miri)))]
   Neon,
+  #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+  WasmSimd128,
 }
 
 /// Runtime-selected escape-time kernel implementation.
@@ -49,7 +58,14 @@ impl KernelDispatch {
     if std::arch::is_aarch64_feature_detected!("neon") {
       return Self(KernelKind::Neon);
     }
-    Self(KernelKind::Scalar)
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+      Self(KernelKind::WasmSimd128)
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+    {
+      Self(KernelKind::Scalar)
+    }
   }
 
   #[inline]
@@ -88,7 +104,10 @@ impl KernelDispatch {
     should_interrupt: impl FnMut() -> bool,
   ) -> Option<u32> {
     match self.0 {
+      #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
       KernelKind::Scalar => scalar::mandelbrot_plain(c, max_iterations, should_interrupt),
+      #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+      KernelKind::WasmSimd128 => scalar::mandelbrot_plain(c, max_iterations, should_interrupt),
       #[cfg(target_arch = "x86_64")]
       KernelKind::Avx2Fma => {
         #[expect(unsafe_code, reason = "runtime CPUID check verified AVX2 and FMA support")]
@@ -118,15 +137,21 @@ impl KernelDispatch {
     self,
     points: [Point<f64>; 4],
     max_iterations: u32,
-    mut should_interrupt: impl FnMut() -> bool,
+    should_interrupt: impl FnMut() -> bool,
   ) -> Option<[u32; 4]> {
     match self.0 {
+      #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
       KernelKind::Scalar => {
+        let mut should_interrupt = should_interrupt;
         let mut out = [0_u32; 4];
         for (slot, point) in out.iter_mut().zip(points) {
           *slot = scalar::mandelbrot_plain(point, max_iterations, &mut should_interrupt)?;
         }
         Some(out)
+      }
+      #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+      KernelKind::WasmSimd128 => {
+        wasm_simd128::mandelbrot_4(points, max_iterations, should_interrupt)
       }
       #[cfg(target_arch = "x86_64")]
       KernelKind::Avx2Fma => {
@@ -161,7 +186,12 @@ impl KernelDispatch {
     should_interrupt: impl FnMut() -> bool,
   ) -> Option<u32> {
     match self.0 {
+      #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
       KernelKind::Scalar => scalar::julia_plain(julia_params, z, max_iterations, should_interrupt),
+      #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+      KernelKind::WasmSimd128 => {
+        scalar::julia_plain(julia_params, z, max_iterations, should_interrupt)
+      }
       #[cfg(target_arch = "x86_64")]
       KernelKind::Avx2Fma => {
         #[expect(unsafe_code, reason = "runtime CPUID check verified AVX2 and FMA support")]
@@ -192,15 +222,21 @@ impl KernelDispatch {
     julia_params: Julia,
     points: [Point<f64>; 4],
     max_iterations: u32,
-    mut should_interrupt: impl FnMut() -> bool,
+    should_interrupt: impl FnMut() -> bool,
   ) -> Option<[u32; 4]> {
     match self.0 {
+      #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
       KernelKind::Scalar => {
+        let mut should_interrupt = should_interrupt;
         let mut out = [0_u32; 4];
         for (slot, point) in out.iter_mut().zip(points) {
           *slot = scalar::julia_plain(julia_params, point, max_iterations, &mut should_interrupt)?;
         }
         Some(out)
+      }
+      #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+      KernelKind::WasmSimd128 => {
+        wasm_simd128::julia_4(julia_params, points, max_iterations, should_interrupt)
       }
       #[cfg(target_arch = "x86_64")]
       KernelKind::Avx2Fma => {

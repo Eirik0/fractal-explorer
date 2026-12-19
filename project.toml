@@ -58,6 +58,7 @@ fractal_state = [
   "serde",
   "serde_json",
 ]
+fractal_wasm = []
 
 [[targets]]
 deps = []
@@ -177,6 +178,14 @@ paths = ["crates/fractal_server/**"]
 stratum = "s1"
 
 [[targets]]
+cargo_manifest = "crates/fractal_wasm/Cargo.toml"
+cargo_package = "fractal_wasm"
+deps = ["fractal-core", "fractal-engine", "fractal-state"]
+id = "fractal-wasm"
+paths = ["crates/fractal_wasm/**"]
+stratum = "s1"
+
+[[targets]]
 deps = []
 id = "core-protocol"
 paths = ["fractal-explorer-ui/src/core_protocol/**"]
@@ -249,6 +258,15 @@ dev_auth_env = "FRACTAL_EXPLORER_DEV_TOKEN"
 frontend_dir = "fractal-explorer-ui/src/server"
 frontend_port = 5173
 ready_marker_prefix = "Listening on"
+
+[wasm]
+artifact_name = "fractal_wasm"
+initial_memory_bytes = 16777216
+max_memory_bytes = 2147483648
+package = "fractal_wasm"
+single_target_dir = "target/wasm-single"
+stack_size_bytes = 1048576
+threaded_target_dir = "target/wasm-threaded"
 
 [release]
 archive_prefix = "fractal_explorer"

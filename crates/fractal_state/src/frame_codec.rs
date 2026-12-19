@@ -36,6 +36,14 @@ impl fmt::Display for FrameAckDecodeError {
 
 impl Error for FrameAckDecodeError {}
 
+/// Advances a cumulative `frame_seq` counter (`1..=u32::MAX`), wrapping `u32::MAX -> 1` so `0`
+/// remains reserved as the uninitialized no-frame-sent sentinel across all hosts.
+#[must_use]
+pub const fn next_frame_seq(previous: u32) -> u32 {
+  let next = previous.wrapping_add(1);
+  if next == 0 { 1 } else { next }
+}
+
 /// Encodes a cumulative `frame_seq` acknowledgment as a 4-byte little-endian payload.
 #[must_use]
 pub const fn encode_frame_ack(frame_seq: u32) -> [u8; FRAME_ACK_WORDS * 4] {

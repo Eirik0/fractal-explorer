@@ -69,6 +69,9 @@ fn set_pixel() {
   ]);
 
   assert_eq!(snapshot(&image), expected);
+  let atomic_words: Vec<u32> =
+    image.as_atomic_slice().iter().map(|word| word.load(Ordering::Relaxed)).collect();
+  assert_eq!(atomic_words, expected);
 }
 
 #[test]

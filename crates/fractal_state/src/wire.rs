@@ -3,10 +3,17 @@
 use std::error::Error;
 use std::fmt;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 use fractal_core::{self, Palette, Point, Rgb, Size};
 use fractal_engine::fractals::{Fractal, Julia};
-use fractal_engine::render::{MAX_ITERATIONS, PassMask, RenderConfig, RenderStrategy};
+use fractal_engine::render::{
+  MAX_ITERATIONS,
+  PassMask,
+  RenderCommand,
+  RenderConfig,
+  RenderStrategy,
+};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
@@ -89,6 +96,38 @@ pub enum ClientCommand {
   ResetView,
 }
 
+impl ClientCommand {
+  /// Applies any persistent configuration update in `self` to `config` and lowers the command into
+  /// a [`RenderCommand`] for [`fractal_engine::render::RenderCoordinator`].
+  #[must_use]
+  pub fn into_render_command(self, config: &mut RenderConfig) -> RenderCommand {
+    match self {
+      Self::Resize { size } => RenderCommand::SetSize { size },
+      Self::Pan { offset } => RenderCommand::Pan { offset },
+      Self::Zoom { center, delta } => RenderCommand::Zoom { center, delta },
+      Self::ResetView => RenderCommand::ResetView,
+      Self::FractalSettings { fractal } => {
+        config.fractal = fractal;
+        RenderCommand::SetConfig { config: config.clone() }
+      }
+      Self::RenderSettings { max_iterations, strategy, passes } => {
+        config.max_iterations = max_iterations;
+        config.strategy = strategy;
+        config.passes = passes;
+        RenderCommand::SetConfig { config: config.clone() }
+      }
+      Self::ColorSettings { palette } => {
+        config.palette = Arc::new(palette);
+        RenderCommand::SetConfig { config: config.clone() }
+      }
+      Self::ThreadSettings { thread_count } => {
+        config.set_thread_count(thread_count);
+        RenderCommand::SetConfig { config: config.clone() }
+      }
+    }
+  }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SequencedClientCommand {
   pub seq: u32,
@@ -106,6 +145,12 @@ pub fn parse_client_command(raw: &str) -> Result<SequencedClientCommand, ClientM
     serde_json::from_str(raw).map_err(|source| ClientMessageError::Json { source })?;
   SequencedClientCommand::try_from(envelope)
     .map_err(|source| ClientMessageError::Validation { source })
+}
+
+/// Serializes a [`ServerMessage`] into its compact UTF-8 wire JSON representation.
+#[must_use]
+pub fn encode_server_message(message: &ServerMessage) -> String {
+  serde_json::to_string(message).expect("ServerMessage serialization is infallible")
 }
 
 const fn validate_render_settings(

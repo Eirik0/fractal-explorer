@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use fractal_engine::render::{PassMask, RenderStrategy};
+use fractal_state::wire::ClientCommand;
 
 use super::*;
 
