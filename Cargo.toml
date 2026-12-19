@@ -5,6 +5,7 @@ members = [
   "crates/fractal_engine",
   "crates/fractal_server",
   "crates/fractal_state",
+  "crates/fractal_wasm",
 ]
 exclude = ["tools/tarski"]
 

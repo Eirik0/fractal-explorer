@@ -231,8 +231,8 @@ fix-lint-python:
 [env("CLIPPY_CONF_DIR", ".")]
 check-lint-rust:
   cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
-  cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state --lib --examples -- -D warnings
-  cargo clippy --locked --target wasm32-unknown-unknown --config "target.wasm32-unknown-unknown.rustflags=['-C','target-feature=+simd128']" -p fractal_engine --lib -- -D warnings
+  cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -p fractal_wasm --lib --examples -- -D warnings
+  cargo clippy --locked --target wasm32-unknown-unknown --config "target.wasm32-unknown-unknown.rustflags=['-C','target-feature=+simd128']" -p fractal_engine -p fractal_wasm --lib -- -D warnings
   cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
 # Lint Rust source files with S0 Rust outline and hygiene rules

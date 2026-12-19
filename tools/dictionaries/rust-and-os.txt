@@ -1,9 +1,16 @@
+acked
 asyncness
+blit
+blits
+cdylib
+condvar
 constness
 cpufeatures
 deque
 fmaf
 fmal
+futex
+futexes
 ilog2
 impls
 localappdata
@@ -20,6 +27,8 @@ rundll
 rustdocflags
 rustflags
 sandboxed
+spsc
+stdarch
 symdef
 symtab
 userprofile
@@ -28,3 +37,4 @@ wgpu
 wgsl
 wslview
 xattr
+zstack

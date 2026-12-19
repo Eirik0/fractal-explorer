@@ -58,6 +58,7 @@ fractal_state = [
   "serde",
   "serde_json",
 ]
+fractal_wasm = []
 
 [[targets]]
 deps = []
@@ -174,6 +175,14 @@ cargo_package = "fractal_server"
 deps = ["fractal-core", "fractal-engine", "fractal-state"]
 id = "fractal-server"
 paths = ["crates/fractal_server/**"]
+stratum = "s1"
+
+[[targets]]
+cargo_manifest = "crates/fractal_wasm/Cargo.toml"
+cargo_package = "fractal_wasm"
+deps = ["fractal-core", "fractal-engine", "fractal-state"]
+id = "fractal-wasm"
+paths = ["crates/fractal_wasm/**"]
 stratum = "s1"
 
 [[targets]]

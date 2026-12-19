@@ -342,6 +342,21 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
   assert "check-tests-rust" not in s0_jobs
   assert "build-release" not in s0_jobs
 
+  build_release_job = next(job for job in live_cfg.jobs if job.id == "build-release")
+  build_release_inputs = set(
+    detect.resolve_job_inputs_map(
+      live_cfg,
+      tuple(
+        f"{member}/src/lib.rs"
+        if (config.REPO_ROOT / member / "src" / "lib.rs").is_file()
+        else f"{member}/src/main.rs"
+        for member in members
+      ),
+    )["build-release"]
+  )
+  assert build_release_job.targets
+  assert build_release_inputs
+
   for member in members:
     manifest_jobs = {
       item.job.id
@@ -370,13 +385,17 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
       for item in detect.evaluate_changes(live_cfg, "pull_request", (src_rel,)).decisions
       if item.run
     }
-    assert {
+    expected_src_jobs = {
       "check-format-rust",
       "check-lint-rust",
       "check-tests-rust",
       "check-deep",
-      "build-release",
-    } <= src_jobs
+    }
+    if src_rel in build_release_inputs:
+      expected_src_jobs.add("build-release")
+    assert expected_src_jobs <= src_jobs
+    if src_rel not in build_release_inputs:
+      assert "build-release" not in src_jobs
 
   raw_just = subprocess.check_output(
     ["just", "--justfile", str(config.REPO_ROOT / "justfile"), "--dump", "--dump-format", "json"],
