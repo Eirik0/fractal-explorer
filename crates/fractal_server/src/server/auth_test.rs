@@ -19,6 +19,9 @@ async fn apply_security_headers_sets_strict_headers_on_http_and_skips_101() {
     ok.headers().get(header::CONTENT_SECURITY_POLICY).and_then(|v| v.to_str().ok()),
     Some(CONTENT_SECURITY_POLICY)
   );
+  assert_eq!(ok.headers().get(&COOP_HEADER).and_then(|v| v.to_str().ok()), Some("same-origin"));
+  assert_eq!(ok.headers().get(&COEP_HEADER).and_then(|v| v.to_str().ok()), Some("require-corp"));
+  assert_eq!(ok.headers().get(&CORP_HEADER).and_then(|v| v.to_str().ok()), Some("same-origin"));
   assert_eq!(
     ok.headers().get(header::X_CONTENT_TYPE_OPTIONS).and_then(|v| v.to_str().ok()),
     Some("nosniff")
@@ -30,6 +33,9 @@ async fn apply_security_headers_sets_strict_headers_on_http_and_skips_101() {
 
   let upgrade = apply_security_headers(StatusCode::SWITCHING_PROTOCOLS.into_response()).await;
   assert!(upgrade.headers().get(header::CONTENT_SECURITY_POLICY).is_none());
+  assert!(upgrade.headers().get(&COOP_HEADER).is_none());
+  assert!(upgrade.headers().get(&COEP_HEADER).is_none());
+  assert!(upgrade.headers().get(&CORP_HEADER).is_none());
   assert!(upgrade.headers().get(header::X_CONTENT_TYPE_OPTIONS).is_none());
   assert!(upgrade.headers().get(header::REFERRER_POLICY).is_none());
 }

@@ -16,8 +16,13 @@ interface ClientState {
 }
 
 class FractalClient {
+  readonly #renderFrame = (now: number): void => {
+    this.#onAnimationFrame(now);
+  };
+
   #state: ClientState | undefined = undefined;
   #socketAbort: AbortController | undefined = undefined;
+  #rafScheduled = false;
 
   constructor() {
     globalThis.addEventListener("message", (event: MessageEvent<unknown>) => {
@@ -34,19 +39,27 @@ class FractalClient {
       }
       case WORKER_OVERLAY_RESIZE: {
         assert(this.#state, "OVERLAY_RESIZE called before initialization");
-        this.#state.presenter.resizeOverlay(message.width, message.height, message.pixelRatio);
+        if (
+          this.#state.presenter.resizeOverlay(message.width, message.height, message.pixelRatio)
+        ) {
+          this.#ensureRaf();
+        }
         break;
       }
       case WORKER_INDICATOR_SETTINGS: {
         assert(this.#state, "INDICATOR_SETTINGS called before initialization");
         this.#state.presenter.setIndicators(message);
+        this.#ensureRaf();
         break;
       }
       case WORKER_CLIENT_MESSAGE: {
         const { payload } = message;
         assert(this.#state, "CLIENT_MESSAGE called before initialization");
-        if (payload.command.type === CLIENT_RESIZE) {
-          this.#state.presenter.resizeFractal(payload.command.width, payload.command.height);
+        if (
+          payload.command.type === CLIENT_RESIZE
+          && this.#state.presenter.resizeFractal(payload.command.width, payload.command.height)
+        ) {
+          this.#ensureRaf();
         }
         this.#sendClientEnvelope(payload);
         break;
@@ -100,11 +113,28 @@ class FractalClient {
     }
     assert(this.#state, "handleSocketMessage called before initialization");
     this.#state.presenter.applyFrame(decodeFrame(event.data));
+    this.#ensureRaf();
   }
 
   #handleSocketClose(): void {
     assert(this.#state, "handleSocketClose called before initialization");
     this.#state.presenter.clearOverlay();
+    this.#ensureRaf();
+  }
+
+  #onAnimationFrame(now: number): void {
+    this.#rafScheduled = false;
+    if (this.#state?.presenter.paint(now)) {
+      this.#ensureRaf();
+    }
+  }
+
+  #ensureRaf(): void {
+    if (this.#rafScheduled) {
+      return;
+    }
+    this.#rafScheduled = true;
+    globalThis.requestAnimationFrame(this.#renderFrame);
   }
 
   #sendFrameAck(frameSeq: number): void {

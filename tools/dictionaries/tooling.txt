@@ -2,6 +2,7 @@ addopts
 autosquash
 basedpyright
 baselined
+blits
 callees
 caplog
 charliermarsh
@@ -9,6 +10,7 @@ classlist
 clippy
 cmark
 codegen
+coep
 conftest
 cooldowns
 cpus
@@ -20,6 +22,7 @@ dtolnay
 dunder
 eirik
 embarkstudios
+embedder
 fsmonitor
 gitdir
 hermeticity
@@ -62,6 +65,7 @@ reexec
 rumdl
 rvben
 sccs
+strided
 strongconnect
 swatinem
 taiki

@@ -11,6 +11,8 @@ import {
   createSelectRow,
   createSelectSetting,
   createSliderSetting,
+  createStatusNote,
+  createStatusPill,
   createSwatchButton,
 } from "./controls_dom.ts";
 
@@ -30,6 +32,7 @@ class FakeControlElement {
   };
 
   public readonly children: (FakeControlElement | string)[] = [];
+  public readonly attributes = new Map<string, string>();
   readonly #listeners = new Map<string, Set<Listener>>();
   public id = "";
   public type = "";
@@ -43,6 +46,7 @@ class FakeControlElement {
   public checked = false;
   public disabled = false;
   public selected = false;
+  public removed = false;
 
   constructor(tagName: string) {
     this.tagName = tagName.toUpperCase();
@@ -50,6 +54,14 @@ class FakeControlElement {
 
   public get valueAsNumber(): number {
     return Number(this.value);
+  }
+
+  public setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+  }
+
+  public remove(): void {
+    this.removed = true;
   }
 
   public append(...nodes: (FakeControlElement | string)[]): void {
@@ -336,6 +348,57 @@ void describe("controls_dom builders", () => {
       iterSlider.sync(25_000);
       assert.equal(iterRange.value, "4.4");
       assert.equal(iterInput.value, "25000");
+    });
+  });
+
+  void it("locks sliders when max <= min and builds dismissible fallback status notes and pills", () => {
+    withFakeDocument(() => {
+      const abort = new AbortController();
+      const lockedSlider = createSliderSetting(
+        "Threads:",
+        { min: 1, max: 1, step: 1 },
+        1,
+        () => {},
+      );
+      const [numInput, rangeInput] = (
+        lockedSlider.element as unknown as FakeControlElement
+      ).findAllByTag("input");
+      assert.ok(numInput && rangeInput);
+      assert.equal(numInput.disabled, true);
+      assert.equal(rangeInput.disabled, true);
+
+      lockedSlider.sync(4, 8);
+      assert.equal(numInput.disabled, false);
+      assert.equal(rangeInput.disabled, false);
+      lockedSlider.sync(1, 1);
+      assert.equal(numInput.disabled, true);
+      assert.equal(rangeInput.disabled, true);
+
+      const note = createStatusNote("Single-threaded mode") as unknown as FakeControlElement;
+      assert.equal(note.tagName, "P");
+      assert.equal(note.classList.has("setting-note"), true);
+      assert.equal(note.textContent, "Single-threaded mode");
+
+      const pill = createStatusPill(
+        "Single-threaded mode",
+        abort.signal,
+      ) as unknown as FakeControlElement;
+      assert.equal(pill.attributes.get("role"), "status");
+      assert.equal(pill.classList.has("status-pill"), true);
+      assert.equal(pill.removed, false);
+      const [iconSpan, textSpan] = pill.findAllByTag("span");
+      assert.ok(iconSpan && textSpan);
+      assert.equal(iconSpan.classList.has("status-pill-icon"), true);
+      assert.equal(iconSpan.attributes.get("aria-hidden"), "true");
+      assert.equal(iconSpan.textContent, "\u26a0\ufe0f");
+      assert.equal(textSpan.textContent, "Single-threaded mode");
+      const [dismissBtn] = pill.findAllByTag("button");
+      assert.ok(dismissBtn);
+      assert.equal(dismissBtn.type, "button");
+      assert.equal(dismissBtn.textContent, "\u2715");
+      dismissBtn.dispatch("click");
+      assert.equal(pill.removed, true);
+      abort.abort();
     });
   });
 });

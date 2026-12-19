@@ -101,10 +101,9 @@ function solidTile(x: number, y: number, width: number, height: number, color: n
 }
 
 void describe("FramePresenter", () => {
-  void it("falls back to a single bounding-box putImageData when at least half of tiles are dirty and emits one rAF FrameAck", () => {
+  void it("falls back to a single bounding-box putImageData when at least half of tiles are dirty and emits one FrameAck per paint", () => {
     const fractalCanvas = new FakePresenterCanvas(4, 4);
     const overlayCanvas = new FakePresenterCanvas(4, 4);
-    const rafQueue: ((now: number) => void)[] = [];
     const acknowledged: number[] = [];
 
     const presenter = new FramePresenter({
@@ -113,9 +112,6 @@ void describe("FramePresenter", () => {
       pixelRatio: 1,
       onFramePainted: seq => {
         acknowledged.push(seq);
-      },
-      scheduleFrame: cb => {
-        rafQueue.push(cb);
       },
     });
 
@@ -136,12 +132,8 @@ void describe("FramePresenter", () => {
       }),
     );
 
-    assert.equal(rafQueue.length, 1);
     assert.deepEqual(acknowledged, []);
-
-    const tick = rafQueue.shift();
-    assert.ok(tick);
-    tick(16);
+    assert.equal(presenter.paint(16), false);
 
     assert.deepEqual(acknowledged, [2]);
     assert.equal(fractalCanvas.context.putCalls.length, 1);
@@ -162,7 +154,6 @@ void describe("FramePresenter", () => {
     // row 0 cols 0..2 -> (0, 0, 128, 64) and row 3 col 3 -> (192, 192, 64, 64).
     const fractalCanvas = new FakePresenterCanvas(256, 256);
     const overlayCanvas = new FakePresenterCanvas(256, 256);
-    const rafQueue: ((now: number) => void)[] = [];
     const acknowledged: number[] = [];
 
     const presenter = new FramePresenter({
@@ -171,9 +162,6 @@ void describe("FramePresenter", () => {
       pixelRatio: 1,
       onFramePainted: seq => {
         acknowledged.push(seq);
-      },
-      scheduleFrame: cb => {
-        rafQueue.push(cb);
       },
     });
 
@@ -190,7 +178,7 @@ void describe("FramePresenter", () => {
       }),
     );
 
-    rafQueue.shift()?.(32);
+    assert.equal(presenter.paint(32), false);
     assert.deepEqual(acknowledged, [3]);
     assert.equal(fractalCanvas.context.putCalls.length, 2);
     assert.deepEqual(
@@ -222,7 +210,7 @@ void describe("FramePresenter", () => {
         tiles: denseTiles,
       }),
     );
-    rafQueue.shift()?.(48);
+    assert.equal(presenter.paint(48), false);
     assert.equal(fractalCanvas.context.putCalls.length, 1);
     const fullBlit = fractalCanvas.context.putCalls[0];
     assert.ok(fullBlit);
@@ -235,7 +223,6 @@ void describe("FramePresenter", () => {
   void it("stamps queued overlay telemetry with the unified rAF timestamp and acknowledges stale-size frames", () => {
     const fractalCanvas = new FakePresenterCanvas(4, 4);
     const overlayCanvas = new FakePresenterCanvas(4, 4);
-    const rafQueue: ((now: number) => void)[] = [];
     const acknowledged: number[] = [];
 
     const presenter = new FramePresenter({
@@ -244,9 +231,6 @@ void describe("FramePresenter", () => {
       pixelRatio: 1,
       onFramePainted: seq => {
         acknowledged.push(seq);
-      },
-      scheduleFrame: cb => {
-        rafQueue.push(cb);
       },
     });
 
@@ -257,14 +241,13 @@ void describe("FramePresenter", () => {
         splits: new Uint32Array([2, 0, 2, 4]),
       }),
     );
-    rafQueue.shift()?.(100);
+    assert.equal(presenter.paint(100), true);
     assert.equal(overlayCanvas.context.strokeCalls > 0, true);
-    assert.equal(rafQueue.length, 1);
     // 550 ms later (at 650), the batch expires cleanly on the same clock.
-    rafQueue.shift()?.(650);
-    assert.equal(rafQueue.length, 0);
+    assert.equal(presenter.paint(650), false);
 
-    presenter.resizeFractal(8, 8);
+    assert.equal(presenter.resizeFractal(8, 8), true);
+    assert.equal(presenter.resizeFractal(8, 8), false);
     presenter.applyFrame(
       makeDecodedFrame({
         frameSeq: 5,
@@ -274,12 +257,72 @@ void describe("FramePresenter", () => {
       }),
     );
 
-    while (rafQueue.length > 0) {
-      const next = rafQueue.shift();
-      next?.(700);
-    }
+    assert.equal(presenter.paint(700), false);
 
     assert.equal(fractalCanvas.context.putCalls.length, 0);
     assert.deepEqual(acknowledged, [1, 5]);
+  });
+
+  void it("blits dirty tiles directly from strided SharedArrayBuffer linear memory without staging", () => {
+    const fractalCanvas = new FakePresenterCanvas(256, 256);
+    const overlayCanvas = new FakePresenterCanvas(256, 256);
+    const acknowledged: number[] = [];
+
+    const presenter = new FramePresenter({
+      fractalCanvas: fractalCanvas as unknown as OffscreenCanvas,
+      overlayCanvas: overlayCanvas as unknown as OffscreenCanvas,
+      pixelRatio: 1,
+      onFramePainted: seq => {
+        acknowledged.push(seq);
+      },
+    });
+
+    const sab = new SharedArrayBuffer((16 + 256 * 256) * 4);
+    const linearWords = new Uint32Array(sab);
+    const pixelWordOffset = 16;
+    // Paint pixel (1, 2) inside tile (0, 0, 64, 64) and pixel (200, 200) inside tile (192, 192, 64, 64).
+    linearWords[pixelWordOffset + 2 * 256 + 1] = 0xff11_2233;
+    linearWords[pixelWordOffset + 200 * 256 + 200] = 0xff44_5566;
+
+    presenter.applyStridedFrame({
+      frameSeq: 9,
+      renderId: 2,
+      width: 256,
+      height: 256,
+      pixels: linearWords,
+      pixelsWordOffset: pixelWordOffset,
+      stridePixels: 256,
+      tiles: new Uint32Array([0, 0, 64, 64, 192, 192, 64, 64]),
+      tileCount: 2,
+      cursors: EMPTY_WORDS,
+      splits: EMPTY_WORDS,
+      completed: EMPTY_WORDS,
+    });
+
+    assert.equal(presenter.paint(16), false);
+    assert.deepEqual(acknowledged, [9]);
+    assert.equal(fractalCanvas.context.putCalls.length, 2);
+    const first = fractalCanvas.context.putCalls[0];
+    assert.ok(first);
+    assert.equal(first.dirtyX, 0);
+    assert.equal(first.dirtyY, 0);
+    assert.equal(first.dirtyWidth, 64);
+    assert.equal(first.dirtyHeight, 64);
+    assert.equal(first.pixels[2 * 256 + 1], 0xff11_2233);
+    assert.equal(first.pixels[200 * 256 + 200], 0xff44_5566);
+
+    // Resize clears canvas dimensions to 0 before allocating replacement backing store.
+    const widthTransitions: number[] = [];
+    let currentW = fractalCanvas.width;
+    Object.defineProperty(fractalCanvas, "width", {
+      get: () => currentW,
+      set: (next: number) => {
+        widthTransitions.push(next);
+        currentW = next;
+      },
+      configurable: true,
+    });
+    presenter.resizeFractal(128, 128);
+    assert.deepEqual(widthTransitions, [0, 128]);
   });
 });

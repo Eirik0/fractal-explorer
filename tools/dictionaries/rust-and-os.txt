@@ -1,7 +1,6 @@
 acked
 asyncness
 blit
-blits
 cdylib
 condvar
 constness

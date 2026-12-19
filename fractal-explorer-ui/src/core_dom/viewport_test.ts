@@ -52,6 +52,20 @@ void describe("computeViewportSizes", () => {
     assert.equal(dimClamped.effectiveScale, dimClamped.width / 20_000);
   });
 
+  void it("respects governed Wasm maxPixels caps (256 MiB and 512 MiB tiers)", () => {
+    const capped256 = computeViewportSizes(3_840, 2_160, 2, true, 8_388_608);
+    assert.ok(capped256);
+    assert.ok(capped256.width * capped256.height <= 8_388_608);
+    assert.equal(capped256.overlayWidth, 7_680);
+    assert.equal(capped256.overlayHeight, 4_320);
+    assert.equal(capped256.effectiveScale, capped256.width / 3_840);
+
+    const capped512 = computeViewportSizes(3_840, 2_160, 2, true, 16_777_216);
+    assert.ok(capped512);
+    assert.ok(capped512.width * capped512.height <= 16_777_216);
+    assert.ok(capped512.width > capped256.width);
+  });
+
   void it("aborts resize and matchMedia listeners deterministically on Viewport.dispose()", () => {
     const target = globalThis as Record<string, unknown>;
     const saved = new Map<string, PropertyDescriptor | undefined>();
