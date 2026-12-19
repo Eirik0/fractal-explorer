@@ -117,6 +117,9 @@ ts-configs = [
   "fractal-explorer-ui/src/core_worker/tsconfig.json",
   "fractal-explorer-ui/src/server/tsconfig.json",
   "fractal-explorer-ui/src/server/tsconfig.worker.json",
+  "fractal-explorer-ui/src/web/runtime/tsconfig.json",
+  "fractal-explorer-ui/src/web/tsconfig.json",
+  "fractal-explorer-ui/src/web/workers/tsconfig.json",
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
   "tools/vscode-tarski/tsconfig.build.json",
@@ -588,7 +591,7 @@ emoji = "🧪"
 toolchains = ["node"]
 needs = ["check-types-ts"]
 os_matrix = true
-targets = ["core-dom", "core-protocol", "core-worker", "ui-server"]
+targets = ["core-dom", "core-protocol", "core-worker", "ui-config", "ui-server", "ui-web"]
 filter_globs = [
   "fractal-explorer-ui/src/**/*.ts",
   "fractal-explorer-ui/vite_config*.ts",
@@ -650,6 +653,7 @@ paths = [
 step_name = "🏗️ Build production UI and embedded release server"
 run = [
   "npx vite build fractal-explorer-ui/src/server",
+  "npx vite build fractal-explorer-ui/src/web",
   "node --test fractal-explorer-ui/bundle_smoke_test.ts",
   "cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings",
   "cargo test --locked -p fractal_server --features embed-assets",

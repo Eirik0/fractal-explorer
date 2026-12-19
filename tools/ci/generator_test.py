@@ -13,7 +13,7 @@ from tools.ci import config, decoders, generator
 
 
 COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
-  "build-release": ("build-ui", "check-embed", "build-server-release"),
+  "build-release": ("build-ui-server", "build-ui", "check-embed", "build-server-release"),
 }
 ALLOWED_JUST_BINARIES = frozenset({"cargo", "cargo-deny", "just", "node", "npm", "npx", "uv"})
 FORBIDDEN_SHELL_SNIPPETS = (
@@ -284,7 +284,12 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
   recipes, deps, recipe_envs = _extract_just_recipes(dump)
   raw_aliases = cast("dict[str, dict[str, object]]", dump["aliases"])
   alias_targets = {name: str(entry["target"]) for name, entry in raw_aliases.items()}
-  assert alias_targets == {"run": "run-server-release", "run-dev": "run-server-dev"}
+  assert alias_targets == {
+    "page": "run-page-release",
+    "page-dev": "run-page-dev",
+    "run": "run-server-release",
+    "run-dev": "run-server-dev",
+  }
   assert recipes["run-server-release"][0].startswith("cargo run --locked --release ")
   assert recipes["run-server-release"][0].endswith(" -- {{args}}")
   assert recipes["run-server-dev"] == ("uv run --locked python -m tools.launcher.dev {{args}}",)

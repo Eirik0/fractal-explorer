@@ -19,9 +19,10 @@ frame words stay aligned.
 1. **Pure `*_api.ts` contracts (`core_protocol/protocol_api.ts`, `core_protocol/transport_api.ts`,
    `core_worker/frame_api.ts`, `core_worker/worker_api.ts`):**
    - **Generated Rust <-> TS contracts (`src/core_protocol/protocol_api.ts`,
-     `src/core_worker/frame_api.ts`):** Never hand-edit generated `*_api.ts` files
-     (`linguist-generated=true`). Define `#[serde]` DTOs and `pub const` bounds in
-     `crates/fractal_state/src/wire.rs` (listed in `project.toml` `[[contracts]]`) and run
+     `src/core_worker/frame_api.ts`, `src/web/runtime/wasm_abi_api.ts`):** Never hand-edit generated
+     `*_api.ts` files (`linguist-generated=true`). Define `#[serde]` DTOs and `pub const` bounds in
+     `crates/fractal_state/src/wire.rs`, `crates/fractal_state/src/frame_codec.rs`, or
+     `crates/fractal_wasm/src/abi.rs` (listed in `project.toml` `[[contracts]]`) and run
      `just fix-contracts` (or `just fix`); `tarski check` enforces zero-drift parity, and
      `ts-pure-api-contract` (`"contract"` mode) enforces `100%` runtime-free deep-`readonly` types
      and primitive-literal `UPPER_CASE` constants.
@@ -58,7 +59,8 @@ frame words stay aligned.
      `MessageEvent<unknown>` and `JSON.parse` boundary narrowing isolated strictly inside
      `src/core_worker/worker_transport.ts`.
    - Handle `WorkerMessage` variants exhaustively in `FractalClient.#handleWorkerMessage`
-     (`src/server/client.ts`).
+     (`src/server/client.ts`) **and** `WebPresenterSession.handleMessage`
+     (`src/web/workers/presenter.ts`).
 3. **Rust DTO, fallible validation, & golden parity (`crates/fractal_state/src/wire.rs`):**
    - Map private `ClientEnvelope { seq, command: ClientMessage }` into validated
      `SequencedClientCommand { seq, command: ClientCommand }` via `TryFrom` and
@@ -88,7 +90,30 @@ frame words stay aligned.
      port-scoped `fractal_token_<port>` (`HttpOnly; SameSite=Strict; Path=/`), strict
      `Host == 127.0.0.1:<port>` and `Origin == http://127.0.0.1:<port>` validation (with
      `#[cfg(debug_assertions)]`-only Vite dev-proxy `Origin == http://127.0.0.1:5173` +
-     `x-fractal-dev-token`), and strict HTTP security headers via `apply_security_headers`.
+     `x-fractal-dev-token`), and strict HTTP security + COOP/COEP/CORP headers via
+     `apply_security_headers`.
+5. **Dual-host `fractal_wasm` & `src/web/` invariants (`crates/fractal_wasm/src/` &
+   `fractal-explorer-ui/src/web/`):**
+   - Route every validated `SequencedClientCommand` identically through `fractal_wasm::WasmRuntime`
+     via the shared-memory `WasmCommandRing` (`src/web/runtime/wasm_memory.ts` <->
+     `command_ring.rs`, `64 x 16 KiB` UTF-8 JSON slots + `doorbell` `Atomics.notify`), keeping
+     `crates/fractal_wasm` dependency-free and `ClientCommand::into_render_command` shared via
+     `fractal_state`.
+   - Maintain the 3-role flat worker pool in threaded mode (non-blocking `rAF` Presenter Worker in
+     `src/web/workers/presenter.ts` + blocking futex Coordinator Worker `runCoordinatorLoop` in
+     `coordinator.ts` + `N` Compute Workers `runWorkerLoop` in `compute.ts`, spawned flat from
+     `src/web/main.ts` via static `.js` worker assets for `worker-src 'self'`, never using `blob:`
+     URLs or `worker.terminate()`), initializing `__stack_pointer` and `__wasm_init_tls` **before**
+     any Rust `extern "C"` call (`initSecondaryWorkerTls`) and cleanly shutting down via
+     `requestShutdown()` on `pagehide`.
+   - Maintain the 1-worker single-threaded cooperative fallback (`wasm-single` via
+     `stepCooperativeSlice` + `ackCooperativeFrame` under `StepOutcome::Yield`) when cross-origin
+     isolation is unavailable (`Shift+Reload`, Private Browsing, restricted WebViews), with
+     `Viewport` pixel governing (`governedMaxPixels(maxPages)` down the
+     `2 GiB -> 1 GiB -> 512 MiB -> 256 MiB` ladder), `LinearMemoryViews` refreshing typed arrays
+     after `memory.grow`, direct zero-staging `FramePresenter.applyStridedFrame` dirty-tile blits
+     (`FRAME_SLOT_READY -> FRAME_SLOT_READING -> FRAME_SLOT_EMPTY`), and Vite-emitted root `./sw.js`
+     (`src/web/workers/sw.ts`).
 
 ## Modifying the Binary Frame Stream (`frame_codec.rs` <-> `frame_decoder.ts`)
 
@@ -160,7 +185,10 @@ frame words stay aligned.
 
 ## Verification
 
-1. Run `just fix` then `just check` (verifies `tarski emit-contracts` parity, Rust workspace,
-   `tarski`, UI, and Python unit tests, `wasm32` Clippy, `cargo doc --no-deps`, Vite 8 Oxc
-   `#private` minification and `assert` stripping, and `-p fractal_server` `embed-assets`), plus
-   `just check-deep` when modifying fractal kernels, SIMD dispatch, or atomic/memory primitives.
+1. Run `just fix` then `just check` (verifies `tarski emit-contracts` parity across
+   `protocol_api.ts`, `frame_api.ts`, and `wasm_abi_api.ts`, Rust workspace, `tarski`, UI, and
+   Python unit tests, `wasm32` Clippy, `cargo doc --no-deps`, Vite 8 Oxc `#private` minification and
+   `assert` stripping across both `src/server/` and `src/web/`, and `-p fractal_server`
+   `embed-assets`), plus `just check-deep` (Miri + release oracles + dual-mode `.wasm` symbol
+   audits) and `just build-page-release` / `just page` / `just page-dev` when changing Wasm or
+   browser PWA host flows.

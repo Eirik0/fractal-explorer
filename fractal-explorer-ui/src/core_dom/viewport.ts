@@ -1,3 +1,4 @@
+import { assert } from "../core_protocol/assert.ts";
 import {
   CLIENT_RESIZE,
   MAX_IMAGE_DIMENSION,
@@ -26,6 +27,7 @@ export function getInitialCanvasSize(pixelRatio: number): CanvasDimensions {
   return clampFractalDimensions(
     Math.max(1, Math.round(globalThis.innerWidth * pixelRatio)),
     Math.max(1, Math.round(globalThis.innerHeight * pixelRatio)),
+    MAX_IMAGE_PIXELS,
   );
 }
 
@@ -34,7 +36,9 @@ export function computeViewportSizes(
   innerHeight: number,
   pixelRatio: number,
   highDpi: boolean,
+  maxPixels: number = MAX_IMAGE_PIXELS,
 ): ViewportSizes | undefined {
+  assertValidMaxPixels(maxPixels);
   const requestedScale = highDpi ? pixelRatio : 1;
   const rawWidth = Math.round(innerWidth * requestedScale);
   const rawHeight = Math.round(innerHeight * requestedScale);
@@ -43,7 +47,7 @@ export function computeViewportSizes(
   if (rawWidth <= 0 || rawHeight <= 0 || overlayWidth <= 0 || overlayHeight <= 0) {
     return undefined;
   }
-  const { width, height } = clampFractalDimensions(rawWidth, rawHeight);
+  const { width, height } = clampFractalDimensions(rawWidth, rawHeight, maxPixels);
   const effectiveScale =
     width === rawWidth && height === rawHeight ? requestedScale : width / innerWidth;
   return { width, height, overlayWidth, overlayHeight, effectiveScale };
@@ -51,6 +55,7 @@ export function computeViewportSizes(
 
 export class Viewport {
   readonly #transport: RenderTransport;
+  readonly #maxPixels: number;
   readonly #abort = new AbortController();
   #highDpi = true;
   #scale = 1;
@@ -60,8 +65,10 @@ export class Viewport {
   #lastOverlayHeight = 0;
   #lastPixelRatio = 0;
 
-  constructor(transport: RenderTransport) {
+  constructor(transport: RenderTransport, maxPixels: number = MAX_IMAGE_PIXELS) {
+    assertValidMaxPixels(maxPixels);
     this.#transport = transport;
+    this.#maxPixels = maxPixels;
     this.#sendResize();
     globalThis.addEventListener(
       "resize",
@@ -111,6 +118,7 @@ export class Viewport {
       globalThis.innerHeight,
       pixelRatio,
       this.#highDpi,
+      this.#maxPixels,
     );
     if (!sizes) return;
     const { width, height, overlayWidth, overlayHeight, effectiveScale } = sizes;
@@ -143,16 +151,27 @@ export class Viewport {
   }
 }
 
-function clampFractalDimensions(rawWidth: number, rawHeight: number): CanvasDimensions {
+function assertValidMaxPixels(maxPixels: number): void {
+  assert(
+    Number.isInteger(maxPixels) && maxPixels >= 1 && maxPixels <= MAX_IMAGE_PIXELS,
+    "Viewport maxPixels must be an integer within 1..=MAX_IMAGE_PIXELS",
+  );
+}
+
+function clampFractalDimensions(
+  rawWidth: number,
+  rawHeight: number,
+  maxPixels: number,
+): CanvasDimensions {
   if (
     rawWidth <= MAX_IMAGE_DIMENSION
     && rawHeight <= MAX_IMAGE_DIMENSION
-    && rawWidth * rawHeight <= MAX_IMAGE_PIXELS
+    && rawWidth * rawHeight <= maxPixels
   ) {
     return { width: rawWidth, height: rawHeight };
   }
   const dimFactor = Math.min(1, MAX_IMAGE_DIMENSION / rawWidth, MAX_IMAGE_DIMENSION / rawHeight);
-  const areaFactor = Math.min(1, Math.sqrt(MAX_IMAGE_PIXELS / (rawWidth * rawHeight)));
+  const areaFactor = Math.min(1, Math.sqrt(maxPixels / (rawWidth * rawHeight)));
   const factor = Math.min(dimFactor, areaFactor);
   return {
     width: Math.max(1, Math.min(MAX_IMAGE_DIMENSION, Math.floor(rawWidth * factor))),

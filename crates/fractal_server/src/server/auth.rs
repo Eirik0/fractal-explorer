@@ -21,6 +21,9 @@ const DEV_TOKEN_HEADER: HeaderName = HeaderName::from_static("x-fractal-dev-toke
 const UNAUTHORIZED_HINT: &str = "Unauthorized. Open the launch URL printed in the terminal.";
 const CONTENT_SECURITY_POLICY: &str =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'";
+const COOP_HEADER: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
+const COEP_HEADER: HeaderName = HeaderName::from_static("cross-origin-embedder-policy");
+const CORP_HEADER: HeaderName = HeaderName::from_static("cross-origin-resource-policy");
 
 pub(crate) async fn apply_security_headers(mut response: Response) -> Response {
   if response.status() == StatusCode::SWITCHING_PROTOCOLS {
@@ -29,6 +32,9 @@ pub(crate) async fn apply_security_headers(mut response: Response) -> Response {
   let headers = response.headers_mut();
   headers
     .insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CONTENT_SECURITY_POLICY));
+  headers.insert(COOP_HEADER, HeaderValue::from_static("same-origin"));
+  headers.insert(COEP_HEADER, HeaderValue::from_static("require-corp"));
+  headers.insert(CORP_HEADER, HeaderValue::from_static("same-origin"));
   headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
   headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
   response

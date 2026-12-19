@@ -53,6 +53,10 @@ impl PassMask {
     self.bits
   }
 
+  pub(super) const fn starts_with_coarse_pass(self) -> bool {
+    PASSES[self.first_pass()].step > 1
+  }
+
   pub(super) const fn first_pass(self) -> usize {
     self.bits.trailing_zeros() as usize
   }

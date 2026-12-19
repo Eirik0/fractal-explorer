@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { type UserConfig } from "vite";
 
-import { createUiViteConfig } from "./vite_config.ts";
+import { CROSS_ORIGIN_ISOLATION_HEADERS, createUiViteConfig } from "./vite_config.ts";
 
 type RolldownConfig = NonNullable<NonNullable<UserConfig["build"]>["rolldownOptions"]>;
 
@@ -27,15 +27,18 @@ void describe("createUiViteConfig", () => {
     assert.equal(config.build.outDir, "../../../target/ui-dist");
     assert.equal(config.build.minify, "oxc");
     assert.equal(config.worker?.format, "es");
-    assert.equal(config.server, undefined);
+    assert.deepEqual(config.server?.headers, CROSS_ORIGIN_ISOLATION_HEADERS);
+    assert.deepEqual(config.preview?.headers, CROSS_ORIGIN_ISOLATION_HEADERS);
 
     assertOxcAssertPure(config.build.rolldownOptions);
     assertOxcAssertPure(config.worker.rolldownOptions);
   });
 
-  void it("forwards optional dev server proxy settings", () => {
+  void it("forwards optional dev server proxy, plugins, and publicDir settings", () => {
     const config = createUiViteConfig({
-      outDir: "../../../target/ui-dist",
+      outDir: "../../../target/web-dist",
+      publicDir: false,
+      plugins: [],
       server: {
         proxy: {
           "/ws": {
@@ -46,5 +49,16 @@ void describe("createUiViteConfig", () => {
       },
     });
     assert.ok(config.server?.proxy?.["/ws"]);
+    assert.deepEqual(config.server.headers, CROSS_ORIGIN_ISOLATION_HEADERS);
+    assert.deepEqual(config.preview?.headers, CROSS_ORIGIN_ISOLATION_HEADERS);
+    assert.equal(config.publicDir, false);
+    assert.deepEqual(config.plugins, []);
+
+    const noCoi = createUiViteConfig({
+      outDir: "../../../target/web-dist",
+      crossOriginIsolation: false,
+    });
+    assert.deepEqual(noCoi.server?.headers, {});
+    assert.deepEqual(noCoi.preview?.headers, {});
   });
 });

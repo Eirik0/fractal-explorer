@@ -40,20 +40,37 @@ class SubprojectSpec:
   scope: ReleaseScope
 
 
-def load_project_release_config(
-  repo_root: Path,
-) -> tuple[ReleaseScope, tuple[SubprojectSpec, ...], dict[str, TargetNode]]:
-  """Load primary [release] scope, [[release.subprojects]], and validated Target-DAG."""
+@dataclasses.dataclass(frozen=True)
+class PagesReleaseSpec:
+  """Declarative configuration for tag-anchored static site / Pages deployments."""
+
+  manifest_path: str
+  tag_prefix: str
+  scope: ReleaseScope
+
+
+@dataclasses.dataclass(frozen=True)
+class ProjectReleaseConfig:
+  """Unified declarative release configuration loaded once from project.toml."""
+
+  primary_scope: ReleaseScope
+  subprojects: tuple[SubprojectSpec, ...]
+  pages: PagesReleaseSpec | None
+  targets: dict[str, TargetNode]
+
+
+def load_project_release_bundle(repo_root: Path) -> ProjectReleaseConfig:
+  """Load primary [release], optional [release.pages], [[release.subprojects]], and Target-DAG."""
   manifest_path = repo_root / "project.toml"
   if not manifest_path.is_file():
-    return ReleaseScope((), ()), (), {}
+    return ProjectReleaseConfig(ReleaseScope((), ()), (), None, {})
 
   raw_text = manifest_path.read_text(encoding="utf-8")
   targets = load_project_targets(repo_root, raw_text)
   doc = load_toml_object(raw_text)
   raw_release = doc.get("release")
   if not isinstance(raw_release, Mapping):
-    return ReleaseScope((), ()), (), targets
+    return ProjectReleaseConfig(ReleaseScope((), ()), (), None, targets)
   rel = cast("Mapping[str, object]", raw_release)
 
   primary_scope = ReleaseScope(
@@ -61,8 +78,10 @@ def load_project_release_config(
     trigger_paths=_parse_str_tuple(rel.get("trigger_paths"), "release.trigger_paths"),
   )
   _validate_scope(primary_scope, targets, repo_root, "release")
-  subprojects = _parse_subprojects_list(rel.get("subprojects"), targets, repo_root)
-  return primary_scope, subprojects, targets
+  seen_prefixes: set[str] = {"v"}
+  pages = _parse_pages_spec(rel.get("pages"), targets, repo_root, seen_prefixes)
+  subprojects = _parse_subprojects_list(rel.get("subprojects"), targets, repo_root, seen_prefixes)
+  return ProjectReleaseConfig(primary_scope, subprojects, pages, targets)
 
 
 def read_manifest_base_version(
@@ -148,10 +167,32 @@ def parse_exact_semver(raw: str) -> tuple[int, int, int] | None:
   return int(parts[0]), int(parts[1]), int(parts[2])
 
 
+def _parse_pages_spec(
+  raw_pages: object,
+  targets: Mapping[str, TargetNode],
+  repo_root: Path,
+  seen_prefixes: set[str],
+) -> PagesReleaseSpec | None:
+  if raw_pages is None:
+    return None
+  if not isinstance(raw_pages, Mapping):
+    msg = "release.pages in project.toml must be a table"
+    raise TypeError(msg)
+  manifest_rel, tag_prefix, scope = _parse_scoped_tag_spec(
+    cast("Mapping[str, object]", raw_pages), targets, repo_root, "release.pages"
+  )
+  if tag_prefix in seen_prefixes:
+    msg = f"Duplicate or reserved pages tag_prefix '{tag_prefix}'"
+    raise ValueError(msg)
+  seen_prefixes.add(tag_prefix)
+  return PagesReleaseSpec(manifest_path=manifest_rel, tag_prefix=tag_prefix, scope=scope)
+
+
 def _parse_subprojects_list(
   raw_subs: object,
   targets: Mapping[str, TargetNode],
   repo_root: Path,
+  seen_prefixes: set[str],
 ) -> tuple[SubprojectSpec, ...]:
   if raw_subs is None:
     return ()
@@ -160,7 +201,6 @@ def _parse_subprojects_list(
     raise TypeError(msg)
   subprojects: list[SubprojectSpec] = []
   seen_ids: set[str] = set()
-  seen_prefixes: set[str] = {"v"}
   for raw_sub in cast("list[object]", raw_subs):
     if not isinstance(raw_sub, Mapping):
       msg = "Each [[release.subprojects]] entry in project.toml must be a table"
@@ -184,32 +224,40 @@ def _parse_subproject_spec(
   repo_root: Path,
 ) -> SubprojectSpec:
   sub_id = str(entry.get("id", "")).strip()
-  manifest_path = str(entry.get("manifest_path", "")).strip()
-  tag_prefix = str(entry.get("tag_prefix", "")).strip()
-  if not sub_id or not manifest_path or not _is_safe_tag_prefix(tag_prefix):
-    msg = (
-      f"Invalid [[release.subprojects]] entry '{sub_id}': requires non-empty id, manifest_path, "
-      "and safe ASCII tag_prefix"
-    )
+  if not sub_id:
+    msg = "Invalid [[release.subprojects]] entry: requires non-empty id"
     raise ValueError(msg)
-  scope = ReleaseScope(
-    trigger_targets=_parse_str_tuple(
-      entry.get("trigger_targets"), f"release.subprojects[{sub_id}].trigger_targets"
-    ),
-    trigger_paths=_parse_str_tuple(
-      entry.get("trigger_paths"), f"release.subprojects[{sub_id}].trigger_paths"
-    ),
+  manifest_path, tag_prefix, scope = _parse_scoped_tag_spec(
+    entry, targets, repo_root, f"release.subprojects[{sub_id}]"
   )
-  if not scope.is_scoped():
-    msg = f"Subproject '{sub_id}' must declare at least one trigger_targets or trigger_paths entry"
-    raise ValueError(msg)
-  _validate_scope(scope, targets, repo_root, f"release.subprojects[{sub_id}]")
   return SubprojectSpec(
     id=sub_id,
     manifest_path=manifest_path,
     tag_prefix=tag_prefix,
     scope=scope,
   )
+
+
+def _parse_scoped_tag_spec(
+  entry: Mapping[str, object],
+  targets: Mapping[str, TargetNode],
+  repo_root: Path,
+  owner: str,
+) -> tuple[str, str, ReleaseScope]:
+  manifest_path = str(entry.get("manifest_path", "")).strip()
+  tag_prefix = str(entry.get("tag_prefix", "")).strip()
+  if not manifest_path or not _is_safe_tag_prefix(tag_prefix):
+    msg = f"Invalid {owner} entry: requires non-empty manifest_path and safe ASCII tag_prefix"
+    raise ValueError(msg)
+  scope = ReleaseScope(
+    trigger_targets=_parse_str_tuple(entry.get("trigger_targets"), f"{owner}.trigger_targets"),
+    trigger_paths=_parse_str_tuple(entry.get("trigger_paths"), f"{owner}.trigger_paths"),
+  )
+  if not scope.is_scoped():
+    msg = f"{owner} must declare at least one trigger_targets or trigger_paths entry"
+    raise ValueError(msg)
+  _validate_scope(scope, targets, repo_root, owner)
+  return manifest_path, tag_prefix, scope
 
 
 def _validate_scope(

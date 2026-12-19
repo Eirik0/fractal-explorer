@@ -103,9 +103,10 @@ def test_manifest_versions_and_release_workflow_invariants() -> None:
     pkg = cast("dict[str, object]", crate_data["package"])
     assert pkg.get("version") == {"workspace": True}
 
-  primary_scope, subprojects, _ = release_scope.load_project_release_config(config.REPO_ROOT)
-  assert primary_scope.is_scoped()
-  for sub in subprojects:
+  bundle = release_scope.load_project_release_bundle(config.REPO_ROOT)
+  assert bundle.primary_scope.is_scoped()
+  assert bundle.pages is not None and bundle.pages.scope.is_scoped()
+  for sub in bundle.subprojects:
     sub_major, sub_minor = release_scope.read_manifest_base_version(
       config.REPO_ROOT, sub.manifest_path
     )
@@ -139,16 +140,26 @@ def test_manifest_versions_and_release_workflow_invariants() -> None:
   assert "if: github.ref == 'refs/heads/main'" in workflow_text
   assert workflow_text.count("fetch-depth: 0") == 2
   assert workflow_text.count("fetch-tags: true") == 2
-  assert workflow_text.count("timeout-minutes:") == 4
-  assert "has_subproject_tags:" in workflow_text
-  assert "subproject_tags:" in workflow_text
-  assert "tag-subprojects:" in workflow_text
-  assert f"{version_env}:" in workflow_text
-  assert f"cargo test --locked -p {host_crate} --features embed-assets" in workflow_text
-  assert f"cargo build --locked -p {host_crate} --release --features embed-assets" in workflow_text
-  assert f'NODE_VERSION: "{live_cfg.env["NODE_VERSION"]}"' in workflow_text
-  assert f'PYTHON_VERSION: "{live_cfg.env["PYTHON_VERSION"]}"' in workflow_text
-  assert "--notes-file release-notes.md" in workflow_text
+  assert workflow_text.count("timeout-minutes:") == 6
+  assert all(
+    token in workflow_text
+    for token in (
+      "has_subproject_tags:",
+      "subproject_tags:",
+      "should_deploy_pages:",
+      "pages_tag:",
+      "build-pages:",
+      "deploy-pages:",
+      "tag-subprojects:",
+      f"{version_env}:",
+      f"cargo test --locked -p {host_crate} --features embed-assets",
+      f"cargo build --locked -p {host_crate} --release --features embed-assets",
+      f'NODE_VERSION: "{live_cfg.env["NODE_VERSION"]}"',
+      f'PYTHON_VERSION: "{live_cfg.env["PYTHON_VERSION"]}"',
+      f'RUST_NIGHTLY_TOOLCHAIN: "{live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"]}"',
+      "--notes-file release-notes.md",
+    )
+  )
   assert "--generate-notes" not in workflow_text
   assert "git push" not in workflow_text
 
@@ -336,15 +347,35 @@ def test_release_cli_exit_codes(
   def fake_subprojects(_root: Path = tmp_path) -> tuple[release.SubprojectTagPlan, ...]:
     return ()
 
+  def fake_pages(_root: Path = tmp_path) -> release.PagesReleasePlan:
+    return release.PagesReleasePlan(True, "0.1.151", "web/v0.1.151", "a" * 40, "web/v0.1.150")
+
   monkeypatch.setenv("GITHUB_OUTPUT", str(out_file))
   monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(sum_file))
   monkeypatch.setattr(release, "compute_release_plan", fake_plan)
   monkeypatch.setattr(release, "compute_subproject_tag_plans", fake_subprojects)
+  monkeypatch.setattr(release, "compute_pages_release_plan", fake_pages)
   assert release.run_cli(["plan"], out_stream=io.StringIO()) == 0
   output_text = out_file.read_text(encoding="utf-8")
-  assert "should_release=true\n" in output_text
-  assert "previous_tag=v0.1.150\n" in output_text
-  assert "Releasing `v0.1.151`" in sum_file.read_text(encoding="utf-8")
+  assert all(
+    line in output_text
+    for line in (
+      "should_release=true\n",
+      "previous_tag=v0.1.150\n",
+      "should_deploy_pages=true\n",
+      "pages_version=0.1.151\n",
+      "pages_tag=web/v0.1.151\n",
+    )
+  )
+  summary_text = sum_file.read_text(encoding="utf-8")
+  assert all(
+    snippet in summary_text
+    for snippet in (
+      "Releasing `v0.1.151`",
+      "### Pages Deployment",
+      "Deploying `web/v0.1.151`",
+    )
+  )
 
   (tmp_path / "LICENSE").write_text("MIT\n", encoding="utf-8")
   (tmp_path / "README.md").write_text("# Docs\n", encoding="utf-8")
@@ -634,3 +665,72 @@ def test_release_config_rejects_reserved_prefix_and_unknown_targets(tmp_path: Pa
   )
   with pytest.raises(ValueError, match="reserved subproject tag_prefix"):
     release.compute_subproject_tag_plans(tmp_path)
+
+  (tmp_path / "project.toml").write_text(
+    "[release]\n"
+    "[release.pages]\n"
+    'manifest_path = "Cargo.toml"\n'
+    'tag_prefix = "shared/v"\n'
+    'trigger_paths = ["tools/**"]\n'
+    "[[release.subprojects]]\n"
+    'id = "dup"\n'
+    'manifest_path = "Cargo.toml"\n'
+    'tag_prefix = "shared/v"\n'
+    'trigger_paths = ["tools/**"]\n',
+    encoding="utf-8",
+  )
+  with pytest.raises(ValueError, match="Duplicate or reserved subproject tag_prefix"):
+    release.compute_pages_release_plan(tmp_path)
+
+
+def test_pages_release_planning_zero_tag_and_inline_tag_badges(tmp_path: Path) -> None:
+  _init_repo(tmp_path)
+  _write_release_manifest(tmp_path, "0.3.0")
+  (tmp_path / "app").mkdir()
+  (tmp_path / "web").mkdir()
+  (tmp_path / "app" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+  (tmp_path / "web" / "main.ts").write_text("export const v = 1;\n", encoding="utf-8")
+  (tmp_path / "project.toml").write_text(
+    '[[targets]]\nid = "app"\nstratum = "s1"\npaths = ["app/**"]\n\n'
+    '[[targets]]\nid = "ui-web"\nstratum = "s1"\npaths = ["web/**"]\n\n'
+    '[release]\ntrigger_targets = ["app"]\n\n'
+    '[release.pages]\nmanifest_path = "Cargo.toml"\ntag_prefix = "web/v"\n'
+    'trigger_targets = ["ui-web"]\n',
+    encoding="utf-8",
+  )
+  _commit_all(tmp_path, "initial")
+  _run_test_git(tmp_path, "tag", "v0.3.0")
+
+  # Initial zero-tag Pages deploy triggers web/v0.3.0 even though desktop v0.3.0 is already tagged.
+  initial_pages = release.compute_pages_release_plan(tmp_path)
+  assert initial_pages is not None
+  assert initial_pages.should_deploy is True
+  assert initial_pages.tag == "web/v0.3.0"
+  _run_test_git(tmp_path, "tag", "web/v0.3.0")
+
+  # Two consecutive web-only updates increment web/v0.3.1 and web/v0.3.2 without desktop releases.
+  (tmp_path / "web" / "main.ts").write_text("export const v = 2;\n", encoding="utf-8")
+  _commit_all(tmp_path, "Fix Safari worker header")
+  pages_one = release.compute_pages_release_plan(tmp_path)
+  assert pages_one is not None and pages_one.should_deploy and pages_one.tag == "web/v0.3.1"
+  assert release.compute_release_plan(tmp_path).should_release is False
+  _run_test_git(tmp_path, "tag", "web/v0.3.1")
+
+  (tmp_path / "web" / "main.ts").write_text("export const v = 3;\n", encoding="utf-8")
+  _commit_all(tmp_path, "Polish fallback status pill")
+  pages_two = release.compute_pages_release_plan(tmp_path)
+  assert pages_two is not None and pages_two.should_deploy and pages_two.tag == "web/v0.3.2"
+  _run_test_git(tmp_path, "tag", "web/v0.3.2")
+
+  # Next desktop change triggers v0.3.1, skips Pages, and annotates both web tags in release notes.
+  (tmp_path / "app" / "main.rs").write_text("fn main() { /* v2 */ }\n", encoding="utf-8")
+  _commit_all(tmp_path, "Update desktop host")
+  desktop_plan = release.compute_release_plan(tmp_path)
+  assert desktop_plan.should_release is True and desktop_plan.tag == "v0.3.1"
+  pages_skip = release.compute_pages_release_plan(tmp_path)
+  assert pages_skip is not None and pages_skip.should_deploy is False
+
+  notes = release.render_release_notes(tag="v0.3.1", previous_tag="v0.3.0", repo_root=tmp_path)
+  assert "- Fix Safari worker header (`web/v0.3.1`)" in notes
+  assert "- Polish fallback status pill (`web/v0.3.2`)" in notes
+  assert "- Update desktop host\n" in notes

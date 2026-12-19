@@ -412,6 +412,18 @@ async fn http_responses_include_strict_security_headers() {
       "missing strict CSP header in: {headers}"
     );
     assert!(
+      headers.contains("cross-origin-opener-policy: same-origin\r\n"),
+      "missing COOP header in: {headers}"
+    );
+    assert!(
+      headers.contains("cross-origin-embedder-policy: require-corp\r\n"),
+      "missing COEP header in: {headers}"
+    );
+    assert!(
+      headers.contains("cross-origin-resource-policy: same-origin\r\n"),
+      "missing CORP header in: {headers}"
+    );
+    assert!(
       headers.contains("x-content-type-options: nosniff\r\n"),
       "missing nosniff header in: {headers}"
     );

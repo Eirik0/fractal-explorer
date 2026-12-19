@@ -25,6 +25,9 @@ production_tsconfigs = [
   "fractal-explorer-ui/src/core_worker/tsconfig.json",
   "fractal-explorer-ui/src/server/tsconfig.json",
   "fractal-explorer-ui/src/server/tsconfig.worker.json",
+  "fractal-explorer-ui/src/web/runtime/tsconfig.json",
+  "fractal-explorer-ui/src/web/tsconfig.json",
+  "fractal-explorer-ui/src/web/workers/tsconfig.json",
   "tools/vscode-tarski/tsconfig.build.json",
 ]
 shell_entrypoints = [
@@ -36,6 +39,11 @@ shell_entrypoints = [
   "fractal-explorer-ui/src/core_dom/settings/render.ts",
   "fractal-explorer-ui/src/server/client.ts",
   "fractal-explorer-ui/src/server/main.ts",
+  "fractal-explorer-ui/src/web/main.ts",
+  "fractal-explorer-ui/src/web/workers/compute.ts",
+  "fractal-explorer-ui/src/web/workers/coordinator.ts",
+  "fractal-explorer-ui/src/web/workers/presenter.ts",
+  "fractal-explorer-ui/src/web/workers/sw.ts",
 ]
 zero_dep_npm_packages = [
   "fractal-explorer-ui/package.json",
@@ -204,11 +212,10 @@ paths = ["fractal-explorer-ui/src/core_worker/**"]
 stratum = "s1"
 
 [[targets]]
-deps = ["core-protocol", "core-dom", "core-worker"]
-id = "ui-server"
+deps = []
+id = "ui-config"
 paths = [
   "fractal-explorer-ui/package.json",
-  "fractal-explorer-ui/src/server/**",
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
   "fractal-explorer-ui/vite_config.ts",
@@ -217,7 +224,20 @@ paths = [
 stratum = "s1"
 
 [[targets]]
-deps = ["ui-server"]
+deps = ["core-protocol", "core-dom", "core-worker", "ui-config"]
+id = "ui-server"
+paths = ["fractal-explorer-ui/src/server/**"]
+stratum = "s1"
+
+[[targets]]
+artifact_deps = ["fractal-wasm"]
+deps = ["core-protocol", "core-dom", "core-worker", "ui-config"]
+id = "ui-web"
+paths = ["fractal-explorer-ui/src/web/**"]
+stratum = "s1"
+
+[[targets]]
+deps = ["ui-server", "ui-web"]
 id = "ui-smoke"
 paths = ["fractal-explorer-ui/bundle_smoke_test.ts"]
 standalone_tests = true
@@ -257,6 +277,9 @@ backend_port = 3000
 dev_auth_env = "FRACTAL_EXPLORER_DEV_TOKEN"
 frontend_dir = "fractal-explorer-ui/src/server"
 frontend_port = 5173
+page_dev_port = 5174
+page_dir = "fractal-explorer-ui/src/web"
+page_preview_port = 4173
 ready_marker_prefix = "Listening on"
 
 [wasm]
@@ -279,6 +302,17 @@ trigger_paths = [
 ]
 trigger_targets = ["fractal-server"]
 
+[release.pages]
+manifest_path = "Cargo.toml"
+tag_prefix = "web/v"
+trigger_paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "rust-toolchain.toml",
+  "tools/tasks/build_wasm.py",
+]
+trigger_targets = ["ui-web"]
+
 [[release.subprojects]]
 id = "tarski"
 manifest_path = "tools/tarski/Cargo.toml"
@@ -299,6 +333,9 @@ peer_constant_dirs = [
 reading_sub_paths = [
   "fractal-explorer-ui/src/core_worker/",
   "fractal-explorer-ui/src/server/",
+  "fractal-explorer-ui/src/web/",
+  "fractal-explorer-ui/src/web/runtime/",
+  "fractal-explorer-ui/src/web/workers/",
 ]
 structural_triggers = [
   "crates/fractal_state/**",
@@ -323,6 +360,8 @@ patterns = [
   "fractal-explorer-ui/src/**/viewport.ts",
   "fractal-explorer-ui/src/core_worker/**",
   "fractal-explorer-ui/src/server/client.ts",
+  "fractal-explorer-ui/src/web/runtime/**",
+  "fractal-explorer-ui/src/web/workers/**",
   "tools/launcher/**",
 ]
 
@@ -330,6 +369,8 @@ patterns = [
 exclude_patterns = [
   "fractal-explorer-ui/src/core_worker/**",
   "fractal-explorer-ui/src/server/client.ts",
+  "fractal-explorer-ui/src/web/runtime/**",
+  "fractal-explorer-ui/src/web/workers/**",
 ]
 id = "ui-layout-css-a11y"
 patterns = [
@@ -374,4 +415,29 @@ sources = [
   "crates/fractal_core/src/safe_image.rs",
   "crates/fractal_state/src/frame_codec.rs",
 ]
+types = []
+
+[[contracts]]
+constants = [
+  "COMMAND_RING_HEADER_WORDS",
+  "COMMAND_RING_INVALID_COUNT_INDEX",
+  "COMMAND_RING_READ_INDEX",
+  "COMMAND_RING_WRITE_INDEX",
+  "COOP_STEP_IDLE",
+  "COOP_STEP_PUBLISHED_BIT",
+  "COOP_STEP_PUBLISHED_RUNNING",
+  "COOP_STEP_RUNNING_BIT",
+  "FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX",
+  "FRAME_SLOT_CONTROL_SENT_SEQ_INDEX",
+  "FRAME_SLOT_CONTROL_STATE_INDEX",
+  "FRAME_SLOT_CONTROL_WORDS",
+  "FRAME_SLOT_EMPTY",
+  "FRAME_SLOT_HEADER_WORDS",
+  "FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD",
+  "FRAME_SLOT_READY",
+  "FRAME_SLOT_READING",
+  "FRAME_SLOT_STRIDE_PIXELS_WORD",
+]
+output = "fractal-explorer-ui/src/web/runtime/wasm_abi_api.ts"
+sources = ["crates/fractal_wasm/src/abi.rs"]
 types = []

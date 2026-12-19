@@ -1562,6 +1562,7 @@ jobs:
       - name: 🏗️ Build production UI and embedded release server
         run: |
           npx vite build fractal-explorer-ui/src/server
+          npx vite build fractal-explorer-ui/src/web
           node --test fractal-explorer-ui/bundle_smoke_test.ts
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets
@@ -1607,6 +1608,7 @@ jobs:
       - name: 🏗️ Build production UI and embedded release server
         run: |
           npx vite build fractal-explorer-ui/src/server
+          npx vite build fractal-explorer-ui/src/web
           node --test fractal-explorer-ui/bundle_smoke_test.ts
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets
@@ -1652,6 +1654,7 @@ jobs:
       - name: 🏗️ Build production UI and embedded release server
         run: |
           npx vite build fractal-explorer-ui/src/server
+          npx vite build fractal-explorer-ui/src/web
           node --test fractal-explorer-ui/bundle_smoke_test.ts
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets

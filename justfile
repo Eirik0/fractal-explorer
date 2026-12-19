@@ -4,6 +4,8 @@
 [windows]
 set shell := ["cmd.exe", "/d", "/c"]
 
+alias page := run-page-release
+alias page-dev := run-page-dev
 alias run := run-server-release
 alias run-dev := run-server-dev
 
@@ -29,24 +31,46 @@ clean-all: clean
   uv run --no-project --python 3.15 python -m tools.tasks.clean all
 
 # Launch embedded release server binary in browser
-run-server-release *args: build-ui
+run-server-release *args: build-ui-server
   cargo run --locked --release -p fractal_server --features embed-assets -- {{args}}
 
 # Launch debug Rust server alongside Vite HMR dev server
 run-server-dev *args: build-server-dev
   uv run --locked python -m tools.launcher.dev {{args}}
 
+# Launch built static WebAssembly page preview in browser
+run-page-release *args: build-page-release
+  uv run --locked python -m tools.launcher.page {{args}}
+
+# Launch debug WebAssembly page alongside Vite HMR dev server
+run-page-dev *args: build-page-dev
+  uv run --locked python -m tools.launcher.page --dev {{args}}
+
 # Build production UI bundle and embedded release server binary
-build-server-release: build-ui
+build-server-release: build-ui-server
   cargo build --locked -p fractal_server --release --features embed-assets
 
 # Build debug Rust server binary
 build-server-dev:
   cargo build --locked -p fractal_server
 
-# Typecheck TypeScript and build production UI bundle
-build-ui: check-types-ts
+# Build release WebAssembly binaries and production GitHub Pages bundle
+[env("FRACTAL_REQUIRE_WASM", "1")]
+build-page-release: check-types-ts
+  uv run --locked python -m tools.tasks.build_wasm --profile release --stage-dir target/wasm-stage
+  npx vite build fractal-explorer-ui/src/web
+
+# Build debug WebAssembly binaries staged for Vite HMR page development
+build-page-dev:
+  uv run --locked python -m tools.tasks.build_wasm --profile dev --stage-dir target/wasm-stage
+
+# Typecheck TypeScript and build production desktop server UI bundle
+build-ui-server: check-types-ts
   npx vite build fractal-explorer-ui/src/server
+
+# Typecheck TypeScript and build both production UI bundles
+build-ui: build-ui-server
+  npx vite build fractal-explorer-ui/src/web
 
 # Compile VS Code extension and package zero-dependency .vsix archive
 package-vsix:

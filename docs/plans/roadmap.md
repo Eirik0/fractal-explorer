@@ -25,7 +25,7 @@ Ship `fractal_wasm` on GitHub Pages early—so every phase from Phase 4 onward l
 web simultaneously—while keeping `fractal_server`'s WebSocket transport lean via atomic dirty-tile
 bitmasks and client frame-ack back-pressure.
 
-- [ ] **Shared-memory `fractal_wasm` & GitHub Pages PWA (`src/web/`):**
+- [x] **Shared-memory `fractal_wasm` & GitHub Pages PWA (`src/web/`):**
   - Compile `fractal_wasm` (`wasm32-unknown-unknown` via pinned `nightly-YYYY-MM-DD`
     `-Z build-std=std,panic_abort`) using per-invocation target feature flags and isolated target
     directories for **both** the threaded `+atomics,+bulk-memory,+mutable-globals,+simd128` `.wasm`
@@ -61,7 +61,7 @@ bitmasks and client frame-ack back-pressure.
     to 120–240 Hz while auto-throttling 4K/8K transfers cleanly), and merge sparse dirty tiles into
     horizontal `putImageData` strips (falling back to a bounding-box upload when `>= 50%` of tiles
     are dirty).
-- [ ] **Zero-dependency Rust release benchmark (`examples/bench_render.rs`), automated symbol
+- [x] **Zero-dependency Rust release benchmark (`examples/bench_render.rs`), automated symbol
       checks, & dual-host skill sync:**
   - Time canonical exterior, boundary, and interior scenes with `std::time::Instant` outside
     `just check` to track `ms`, `Mpx/s`, `ns/iter`, and dirty-tile encode throughput, extending
@@ -75,15 +75,40 @@ bitmasks and client frame-ack back-pressure.
 
 ---
 
+## Phase 3c — Pre-Phase 4 Consolidation: Overlays, Reconnect, Web Thread Tuning, & Hygiene
+
+Simplify telemetry, stabilize desktop reconnect, tune browser worker defaults, and clean up domain
+vocabulary ahead of Phase 4's double-buffered reprojection and HUD overhaul.
+
+- [ ] **Overlay architecture redesign:**
+  - Re-evaluate how `FrameState` (`render/frame.rs`), `fractal_state/src/frame_codec.rs`,
+    `SharedFrameSlot`, and `OverlayRenderer` (`core_worker/overlay_renderer.ts`) model, stream, and
+    visualize active worker regions, split seams, and render progress—replacing cumulative
+    `splits`/`completed`/`cropped_regions` event logs and truncation caps with a simpler live
+    active-worker bounds snapshot ahead of Phase 4's double-buffered reprojection.
+- [ ] **Idempotent desktop reconnect & visibility-gated multi-tab handoff:**
+  - Reconcile repeat `ServerInit` via `AppStateSnapshot` without DOM duplication, gate
+    auto-reconnect on tab visibility/focus to prevent two-tab eviction loops, and show a subtle
+    disconnected badge on `src/server/`.
+- [ ] **Browser default active worker-count benchmark:**
+  - Benchmark default active web `threadCount` on high-core (32–64 thread) desktops to evaluate
+    capping the default active browser worker count (e.g. `min(maxThreads, 16)`) for lower Web
+    Worker wakeup/fragmentation overhead while keeping the settings slider adjustable up to
+    `maxThreads`.
+- [ ] **Dictionary audit & domain-vocabulary sweep:**
+  - Audit all four files under `tools/dictionaries/` plus prior synonym workarounds, consolidate
+    morphological families (e.g. `rect`/`rects`, `blit`/`blits`/`blitted`/`blitting`, `ack`/`acked`)
+    into the appropriate shared vs. language-scoped dictionaries, normalize identifiers/docs warped
+    to dodge `cspell`, and document preferring accurate domain morphology over synonym dodging.
+
+---
+
 ## Phase 4 — 120–240 Hz Gesture Reprojection, Rich Navigation, HUD/Status Bars, & Cost Stealing
 
 Deliver rubber-band-free 120–240 Hz gesture reprojection, multi-touch/keyboard/rotation controls, a
 Preset Gallery, scalable top/bottom HUD chrome, AA accessibility, and `u64` cost-aware work stealing
 across desktop and web.
 
-- [ ] **Idempotent reconnect & visibility-gated multi-tab handoff:** Reconcile repeat `ServerInit`
-      via `AppStateSnapshot` without DOM duplication, gate auto-reconnect on tab visibility/focus to
-      prevent two-tab eviction loops, and show a subtle disconnected badge on `src/server/`.
 - [ ] **120–240 Hz `ack_seq`-anchored transient reprojection & rich canvas navigation:**
   - Wrap canvases in a permanent `<div id="viewport-stage">` owning all pointer/wheel/touch
     listeners (preserving scaled bitmaps across window resize instead of flashing black, and
@@ -93,6 +118,13 @@ across desktop and web.
     `(acknowledged_seq, pass_index, viewport_pose)`, compositing coarse `1/4096` blocks _under_
     sharp `1x` reprojection bitmaps during active drags to eliminate rubber-banding and
     resolution-shock flicker.
+  - Add **integer-pixel pan compute reuse** (quantizing pan deltas to exact backing pixels while
+    retaining sub-pixel pointer remainder in `PanBatcher`): shift `SafeImage` pixels in-place (and
+    Phase 5's `16 B/px` `1x` cache alongside it), translate and intersect a single `valid_rect`
+    tracking already-completed viewport coverage, and dispatch **only the 1–2 newly exposed L-shaped
+    edge strips** through `RenderCoordinator` before resuming higher AA passes on the preserved
+    interior—keeping panning razor-sharp at `1x` even across throttled drags while leaving zoom to
+    120–240 Hz display reprojection and Phase 8 orbit/BLA reuse.
   - Coalesce pointer/wheel/slider inputs per `rAF`, separate touchpad-pinch (`ctrlKey` wheel) vs.
     mouse-wheel sensitivity, and add two-finger pinch+pan+rotate, keyboard pan/zoom (`Arrows`,
     `+`/`-`, single-pointer non-drag alternatives, and `range` slider focus scoping), double-click
@@ -119,6 +151,10 @@ across desktop and web.
     borders), scroll-isolated `.tab-content` (removing `resize: both` inline style lock-in),
     `>= 24–44px` coarse-pointer hit targets, and a ~45%-height mobile peek-sheet that leaves the
     fractal visible while adjusting controls.
+- [ ] **4K `fractal_server` streaming & `FramePresenter` hot-path optimization:** Profile 4K
+      rendering/streaming end-to-end and land server `encode_frame_into` buffer reuse, `#blitTile`
+      zero-subarray cleanup, and empirical `putImageData` / coarse-pass optimizations alongside
+      Phase 4's double-buffered `FramePresenter` reprojection upgrade.
 - [ ] **Palette ergonomics, `1x` interior mask reuse, & `u64` summed-area cost-aware work
       stealing:**
   - Add gradient-bar stop selection/reordering and cyclic phase offset/animation, reuse `1x`
@@ -149,6 +185,15 @@ midpoints, and 1-LSB LUT drift.
     pixel floods, **skip directly to `4x`–`4096x` AA refinement** on drag release without
     recomputing `1/4096`..`1x` orbits, and fold `Overlay` toggles into `General`/`Render` so
     `Shading` fits cleanly as the 5th tab within `310px`.
+- [ ] **Progressive pass sample reuse (top-left coarse alignment & 2D Sobol / R2 AA):**
+  - Align coarse passes (`1/4096`..`1/4`) to top-left pixel centers (`origin + 0.5`) so coarse
+    evaluations populate the `16 B/px` `1x` cache directly and `1x` skips already-evaluated
+    coordinates (using stride-2 SIMD on even rows, cutting `1/4096`..`1x` compute by ~25%).
+  - Replace redundant independent `4x`/`16x`/`64x` regular supersampling grids with a static-LUT
+    progressive **2D low-discrepancy sequence (2D Sobol or Golden-Ratio R2)** backed by an on-demand
+    memory-governed linear-RGB accumulator so every AA pass strictly appends new samples (~33% less
+    AA compute, zero 8-bit rounding drift, zero regular-grid aliasing, and identical Phase 10 WebGPU
+    lowering).
 - [ ] **Mode-specialized smooth escape, `FloatExp` derivatives, `Oklab` gamut clamping, & 12-bit
       round-trip-exact LUTs:**
   - Keep plain integer kernels register-pure while raising smooth/3D `bailout_sq`

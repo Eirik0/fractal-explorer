@@ -170,6 +170,12 @@ impl FrameCursor {
       (active_pass, completed, active_cursors, true)
     };
 
+    // Hold initial publication while any worker is still on a coarse first pass (`step > 1`) so
+    // dirty tiles stay accumulated until 100% of the viewport reflects the new pose coherently.
+    if render_active && completed_passes == 0 && state.passes.starts_with_coarse_pass() {
+      return None;
+    }
+
     let (splits_offset, completed_offset) = if self.last_render_id == Some(state.render_id) {
       (self.sent_splits_len, self.sent_completed_len)
     } else {

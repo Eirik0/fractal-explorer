@@ -14,6 +14,7 @@ import {
   createLogSliderSetting,
   createSelectSetting,
   createSliderSetting,
+  createStatusNote,
 } from "./controls_dom.ts";
 
 const LABEL_FLOOD_FILL_BREADTH_FIRST = "Flood Fill (Breadth-First)";
@@ -44,7 +45,11 @@ const PASS_OPTIONS: readonly (readonly [number, string])[] = [
   [11, "4096x"],
 ];
 
-export function mountRenderSettings(store: AppStateStore, signal: AbortSignal): AppStateView {
+export function mountRenderSettings(
+  store: AppStateStore,
+  signal: AbortSignal,
+  threadsNotice?: string,
+): AppStateView {
   const renderSettings = document.querySelector<HTMLFieldSetElement>("#render-settings");
   assert(renderSettings, "Required render settings element not found in the DOM");
 
@@ -85,6 +90,9 @@ export function mountRenderSettings(store: AppStateStore, signal: AbortSignal): 
     },
     signal,
   );
+  if (threadsNotice) {
+    threadsControl.element.append(createStatusNote(threadsNotice));
+  }
 
   renderSettings.append(
     strategyControl.element,

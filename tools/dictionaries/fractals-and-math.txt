@@ -17,6 +17,7 @@ raphson
 reprojection
 scanline
 significands
+sobol
 subsampling
 supersample
 supersampled

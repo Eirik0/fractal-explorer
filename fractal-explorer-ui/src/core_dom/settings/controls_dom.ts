@@ -141,6 +141,14 @@ export function createSliderSetting(
   const valueInput = createInput("number", [min, currentMax, step], initialValue);
   const slider = createInput("range", [min, currentMax, step], initialValue);
 
+  const syncLockedState = (): void => {
+    const locked = currentMax <= min;
+    valueInput.disabled = locked;
+    slider.disabled = locked;
+  };
+
+  syncLockedState();
+
   return bindNumberAndSlider({
     labelText,
     valueInput,
@@ -156,6 +164,7 @@ export function createSliderSetting(
       const maxStr = nextMax.toString();
       valueInput.max = maxStr;
       slider.max = maxStr;
+      syncLockedState();
       return true;
     },
     signal,
@@ -315,6 +324,43 @@ export function createDiv(className: string, ...children: (Node | string)[]): HT
     div.append(...children);
   }
   return div;
+}
+
+export function createStatusNote(text: string): HTMLParagraphElement {
+  const note = document.createElement("p");
+  note.classList.add("setting-note");
+  note.textContent = text;
+  return note;
+}
+
+export function createStatusPill(text: string, signal?: AbortSignal): HTMLDivElement {
+  const pill = document.createElement("div");
+  pill.classList.add("ui-panel", "status-pill");
+  pill.setAttribute("role", "status");
+
+  const icon = document.createElement("span");
+  icon.classList.add("status-pill-icon");
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = "\u26a0\ufe0f";
+
+  const label = document.createElement("span");
+  label.textContent = text;
+
+  const dismiss = document.createElement("button");
+  dismiss.classList.add("ui-interactive", "status-pill-dismiss");
+  dismiss.type = "button";
+  dismiss.ariaLabel = "Dismiss notice";
+  dismiss.textContent = "\u2715";
+  dismiss.addEventListener(
+    "click",
+    () => {
+      pill.remove();
+    },
+    listenerOptions(signal),
+  );
+
+  pill.append(icon, label, dismiss);
+  return pill;
 }
 
 function bindNumberAndSlider(config: SliderBindingConfig): SliderControl {

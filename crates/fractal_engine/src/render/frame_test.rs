@@ -211,3 +211,93 @@ fn frame_state_idle_ack_reconnect_refresh_and_abort() {
   state.abort_render();
   assert!(reconnect_cursor.poll(&state, size).is_none());
 }
+
+#[test]
+fn frame_cursor_holds_partial_coarse_first_pass_until_full_coverage_and_streams_1x_immediately() {
+  let size = Size::new(16, 16);
+  let image = Arc::new(SafeImage::new(size));
+  let pose = ViewportPose::new(Point::new(-2.0, 2.0), 0.25);
+  let mut state = FrameState::new();
+  let mut cursor = FrameCursor::new();
+
+  // Default passes start at step=64 (coarse): while any worker is still on pass 0, poll returns
+  // None without draining dirty tiles; once all workers advance past pass 0, tiles flush intact.
+  let fast_worker = Arc::new(TaskControl::new(500, 1, true));
+  let slow_worker = Arc::new(TaskControl::new(1_000, 0, true));
+  state.start_render(
+    RenderStart {
+      image: Arc::clone(&image),
+      acknowledged_seq: 1,
+      passes: PassMask::DEFAULT,
+      viewport_pose: pose,
+    },
+    [Arc::clone(&fast_worker), Arc::clone(&slow_worker)],
+    Vec::new(),
+  );
+  let view = image.as_view();
+  let batch = view.dirty_batch();
+  view.set_pixel(Point::new(0, 0), Rgb::new(10, 20, 30), &batch);
+  drop(batch);
+
+  assert!(cursor.poll(&state, size).is_none());
+  slow_worker.set_current_pass(1);
+  let update = cursor.poll(&state, size).expect("coherent coarse frame after pass 0 completes");
+  assert_eq!(update.completed_passes, 1);
+  assert_eq!(update.tiles, [Rect::new(Point::new(0, 0), size)]);
+
+  // Narrowest coarse pass (step=2, pass index 4) also holds until pass 4 finishes.
+  let quarter_worker = Arc::new(TaskControl::new(500, 4, true));
+  let quarter_passes = PassMask::try_new((1 << 4) | (1 << 5)).unwrap();
+  state.start_render(
+    RenderStart {
+      image: Arc::clone(&image),
+      acknowledged_seq: 2,
+      passes: quarter_passes,
+      viewport_pose: pose,
+    },
+    [Arc::clone(&quarter_worker)],
+    Vec::new(),
+  );
+  assert!(cursor.poll(&state, size).is_none());
+  quarter_worker.set_current_pass(5);
+  let quarter_update = cursor.poll(&state, size).expect("frame published after step=2 completes");
+  assert_eq!(quarter_update.completed_passes, 1 << 4);
+
+  // Single coarse pass only (step=64): publishes cleanly once render completes (idle).
+  let coarse_only = PassMask::try_new(1 << 0).unwrap();
+  let single_coarse_worker = Arc::new(TaskControl::new(100, 0, true));
+  state.start_render(
+    RenderStart {
+      image: Arc::clone(&image),
+      acknowledged_seq: 3,
+      passes: coarse_only,
+      viewport_pose: pose,
+    },
+    [Arc::clone(&single_coarse_worker)],
+    Vec::new(),
+  );
+  assert!(cursor.poll(&state, size).is_none());
+  state.complete_task([], Rect::new(Point::new(0, 0), size));
+  let idle_coarse = cursor.poll(&state, size).expect("completed single coarse pass publishes");
+  assert_eq!(idle_coarse.completed_passes, 1 << 0);
+
+  // Fine-only passes starting at 1x (step=1, pass index 5) bypass the coarse gate and stream live.
+  let fine_worker = Arc::new(TaskControl::new(500, 5, true));
+  let fine_only = PassMask::try_new(1 << 5).unwrap();
+  state.start_render(
+    RenderStart {
+      image: Arc::clone(&image),
+      acknowledged_seq: 4,
+      passes: fine_only,
+      viewport_pose: pose,
+    },
+    [Arc::clone(&fine_worker)],
+    Vec::new(),
+  );
+  let fine_batch = view.dirty_batch();
+  view.set_pixel(Point::new(1, 1), Rgb::new(40, 50, 60), &fine_batch);
+  drop(fine_batch);
+  let fine_update = cursor.poll(&state, size).expect("1x-only render streams immediately");
+  assert_eq!(fine_update.completed_passes, 0);
+  assert_eq!(fine_update.tiles, [Rect::new(Point::new(0, 0), size)]);
+}

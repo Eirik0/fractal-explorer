@@ -22,6 +22,8 @@ import {
 
 const DIST_DIR_URL = new URL("../target/ui-dist/", import.meta.url);
 const ASSETS_DIR_URL = new URL("../target/ui-dist/assets/", import.meta.url);
+const WEB_DIST_DIR_URL = new URL("../target/web-dist/", import.meta.url);
+const WEB_ASSETS_DIR_URL = new URL("../target/web-dist/assets/", import.meta.url);
 const GOLDEN_CLIENT_MESSAGES_URL = new URL(
   "../crates/fractal_state/src/client-messages.golden.json",
   import.meta.url,
@@ -668,5 +670,42 @@ void describe("Oxc production bundle smoke tests", () => {
         });
       },
     );
+  });
+
+  void it("emits root ./sw.js, relative assets, zero blob URLs, and Oxc-minified workers for src/web", () => {
+    const webHtml = readFileSync(new URL("index.html", WEB_DIST_DIR_URL), "utf8");
+    assert.match(webHtml, /interactive-widget=resizes-visual/);
+    assert.equal(/<style\b/i.test(webHtml), false);
+    assert.equal(/\sstyle\s*=/i.test(webHtml), false);
+    assert.match(webHtml, /href="\.\/assets\/main-[^"]+\.css"/);
+    assert.match(webHtml, /src="\.\/assets\/main-[^"]+\.js"/);
+
+    const swJs = readFileSync(new URL("sw.js", WEB_DIST_DIR_URL), "utf8");
+    assert.match(swJs, /Cross-Origin-Opener-Policy/);
+    assert.match(swJs, /Cross-Origin-Embedder-Policy/);
+    assert.match(swJs, /Cross-Origin-Resource-Policy/);
+    assert.match(swJs, /only-if-cached/);
+    assert.equal(swJs.includes("blob:"), false);
+
+    const webAssets = readdirSync(WEB_ASSETS_DIR_URL);
+    const mainFile = webAssets.find(name => name.startsWith("main-") && name.endsWith(".js"));
+    const presenterFile = webAssets.find(
+      name => name.startsWith("presenter-") && name.endsWith(".js"),
+    );
+    const coordinatorFile = webAssets.find(
+      name => name.startsWith("coordinator-") && name.endsWith(".js"),
+    );
+    const computeFile = webAssets.find(name => name.startsWith("compute-") && name.endsWith(".js"));
+    assert.ok(mainFile && presenterFile && coordinatorFile && computeFile);
+
+    const webMainJs = readFileSync(new URL(mainFile, WEB_ASSETS_DIR_URL), "utf8");
+    const presenterJs = readFileSync(new URL(presenterFile, WEB_ASSETS_DIR_URL), "utf8");
+    assert.equal(webMainJs.includes("Required canvas elements not found"), false);
+    assert.equal(webMainJs.includes("blob:"), false);
+    assert.equal(webMainJs.includes(".terminate("), false);
+    assert.equal(presenterJs.includes("Wasm initRuntime failed"), false);
+    assert.equal(presenterJs.includes("#consumeSharedFrameSlot"), false);
+    assert.match(presenterJs, /#[A-Za-z_$]/u);
+    assert.equal(presenterJs.trimEnd().includes("\n"), false);
   });
 });

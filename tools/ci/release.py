@@ -16,7 +16,7 @@ from tools.ci.config import REPO_ROOT, TargetNode
 from tools.ci.decoders import load_toml_object
 from tools.ci.release_scope import (
   ReleaseScope,
-  load_project_release_config,
+  load_project_release_bundle,
   matches_release_scope,
   parse_exact_semver,
   read_manifest_base_version,
@@ -25,6 +25,7 @@ from tools.ci.release_scope import (
 
 
 BINARY_VERSION_TIMEOUT_SECONDS = 15.0
+LOG_RECORD_FIELDS = 4
 MERGE_PR_PREFIX = "Merge pull request #"
 MERGE_MIN_PARENTS = 2
 SHA256_CHUNK_SIZE = 65_536
@@ -62,6 +63,26 @@ class SubprojectTagPlan:
 
 
 @dataclasses.dataclass(frozen=True)
+class PagesReleasePlan:
+  """Computed tag-anchored deployment decision for [release.pages]."""
+
+  should_deploy: bool
+  version: str
+  tag: str
+  target_sha: str
+  previous_tag: str | None
+  skip_reason: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class _CommitRecord:
+  sha: str
+  parents: list[str]
+  subject: str
+  body: str
+
+
+@dataclasses.dataclass(frozen=True)
 class _TagDecision:
   should_emit: bool
   version: str
@@ -92,8 +113,11 @@ def run_cli(
       case ["plan"]:
         plan = compute_release_plan(REPO_ROOT)
         subprojects = compute_subproject_tag_plans(REPO_ROOT)
-        _write_github_outputs(plan, subprojects)
+        pages_plan = compute_pages_release_plan(REPO_ROOT)
+        _write_github_outputs(plan, subprojects, pages_plan)
         stdout.write(f"{plan.tag} (should_release={plan.should_release})\n")
+        if pages_plan is not None:
+          stdout.write(f"pages: {pages_plan.tag} (should_deploy={pages_plan.should_deploy})\n")
         for sub in subprojects:
           stdout.write(f"{sub.id}: {sub.tag} (should_tag={sub.should_tag})\n")
       case ["package", version, target, out_dir]:
@@ -128,13 +152,13 @@ def run_cli(
 
 def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
   """Compute the next MAJOR.MINOR.PATCH release plan from root Cargo.toml, tags, and scope."""
-  primary_scope, _, targets = load_project_release_config(repo_root)
+  bundle = load_project_release_bundle(repo_root)
   decision = _compute_scoped_tag_decision(
     repo_root=repo_root,
     manifest_rel="Cargo.toml",
     tag_prefix="v",
-    scope=primary_scope,
-    targets=targets,
+    scope=bundle.primary_scope,
+    targets=bundle.targets,
   )
   return ReleasePlan(
     should_release=decision.should_emit,
@@ -149,15 +173,15 @@ def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
 
 def compute_subproject_tag_plans(repo_root: Path = REPO_ROOT) -> tuple[SubprojectTagPlan, ...]:
   """Compute tag-only MAJOR.MINOR.PATCH plans for all [[release.subprojects]] in project.toml."""
-  _, subprojects, targets = load_project_release_config(repo_root)
+  bundle = load_project_release_bundle(repo_root)
   plans: list[SubprojectTagPlan] = []
-  for spec in subprojects:
+  for spec in bundle.subprojects:
     decision = _compute_scoped_tag_decision(
       repo_root=repo_root,
       manifest_rel=spec.manifest_path,
       tag_prefix=spec.tag_prefix,
       scope=spec.scope,
-      targets=targets,
+      targets=bundle.targets,
     )
     plans.append(
       SubprojectTagPlan(
@@ -173,6 +197,28 @@ def compute_subproject_tag_plans(repo_root: Path = REPO_ROOT) -> tuple[Subprojec
   return tuple(plans)
 
 
+def compute_pages_release_plan(repo_root: Path = REPO_ROOT) -> PagesReleasePlan | None:
+  """Compute tag-anchored deployment plan for optional [release.pages] in project.toml."""
+  bundle = load_project_release_bundle(repo_root)
+  if bundle.pages is None:
+    return None
+  decision = _compute_scoped_tag_decision(
+    repo_root=repo_root,
+    manifest_rel=bundle.pages.manifest_path,
+    tag_prefix=bundle.pages.tag_prefix,
+    scope=bundle.pages.scope,
+    targets=bundle.targets,
+  )
+  return PagesReleasePlan(
+    should_deploy=decision.should_emit,
+    version=decision.version,
+    tag=decision.tag,
+    target_sha=decision.target_sha,
+    previous_tag=decision.previous_tag,
+    skip_reason=decision.skip_reason,
+  )
+
+
 def render_release_notes(
   *,
   tag: str,
@@ -181,13 +227,14 @@ def render_release_notes(
 ) -> str:
   """Render concise Markdown release notes from first-parent Git history and PR commits."""
   resolved_repo_url = _read_repository_url(repo_root)
+  head_sha = _git_output(repo_root, "rev-parse", "HEAD")
   rev_range = f"{previous_tag}..HEAD" if previous_tag else "HEAD"
   result = _run_git(
     repo_root,
     "log",
     "--first-parent",
     "--reverse",
-    "--format=%P%x1f%s%x1f%b%x1e",
+    "--format=%H%x1f%P%x1f%s%x1f%b%x1e",
     "--end-of-options",
     rev_range,
   )
@@ -200,17 +247,21 @@ def render_release_notes(
     cleaned_record = record.strip("\r\n")
     if not cleaned_record:
       continue
-    raw_parents, sep, rest = cleaned_record.partition("\x1f")
-    if not sep:
+    parts = cleaned_record.split("\x1f", LOG_RECORD_FIELDS - 1)
+    if len(parts) < LOG_RECORD_FIELDS:
       continue
-    subject, _, body = rest.partition("\x1f")
+    commit_sha, raw_parents, subject, body = parts
     cleaned_subject = subject.strip()
     if cleaned_subject:
       bullets.extend(
         _format_commit_lines(
-          parents=raw_parents.split(),
-          subject=cleaned_subject,
-          body=body,
+          _CommitRecord(
+            sha=commit_sha.strip(),
+            parents=raw_parents.split(),
+            subject=cleaned_subject,
+            body=body,
+          ),
+          head_sha=head_sha,
           repo_url=resolved_repo_url,
           repo_root=repo_root,
         )
@@ -413,6 +464,7 @@ def _has_scoped_changes(
 def _write_github_outputs(
   plan: ReleasePlan,
   subprojects: tuple[SubprojectTagPlan, ...] = (),
+  pages_plan: PagesReleasePlan | None = None,
 ) -> None:
   active_sub_tags = [sub.tag for sub in subprojects if sub.should_tag]
   output_file = os.environ.get("GITHUB_OUTPUT")
@@ -425,6 +477,10 @@ def _write_github_outputs(
       handle.write(f"previous_tag={plan.previous_tag or ''}\n")
       handle.write(f"has_subproject_tags={'true' if active_sub_tags else 'false'}\n")
       handle.write(f"subproject_tags={' '.join(active_sub_tags)}\n")
+      pages_deploy = pages_plan is not None and pages_plan.should_deploy
+      handle.write(f"should_deploy_pages={'true' if pages_deploy else 'false'}\n")
+      handle.write(f"pages_version={pages_plan.version if pages_plan else ''}\n")
+      handle.write(f"pages_tag={pages_plan.tag if pages_plan else ''}\n")
 
   summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
   if summary_file:
@@ -438,6 +494,12 @@ def _write_github_outputs(
       f"- **Previous Tag:** `{plan.previous_tag or 'none'}`",
       f"- **First-Parent Commits:** `{plan.commits_since_last}`",
     ]
+    if pages_plan is not None:
+      pages_skip = pages_plan.skip_reason or f"`HEAD` already tagged as `{pages_plan.tag}`"
+      pages_status = (
+        f"Deploying `{pages_plan.tag}`" if pages_plan.should_deploy else f"Skipping ({pages_skip})"
+      )
+      summary_lines.extend(["", "### Pages Deployment", "", f"- **Pages:** {pages_status}"])
     if subprojects:
       summary_lines.extend(["", "### Subproject Tags", ""])
       for sub in subprojects:
@@ -486,24 +548,44 @@ def _read_repository_url(repo_root: Path) -> str:
 
 
 def _format_commit_lines(
+  commit: _CommitRecord,
   *,
-  parents: list[str],
-  subject: str,
-  body: str,
+  head_sha: str,
   repo_url: str,
   repo_root: Path,
 ) -> list[str]:
-  pr_number = _extract_merge_pr_number(subject)
+  # Annotate only strictly intermediate commits so concurrent publish/deploy-pages jobs never race
+  # on HEAD's live web/v* tag state.
+  tag_suffix = (
+    "" if commit.sha == head_sha else _format_non_primary_tag_suffix(repo_root, commit.sha)
+  )
+  pr_number = _extract_merge_pr_number(commit.subject)
   if pr_number is None:
-    return [f"- {subject}"]
-  body_title = next((line.strip() for line in body.splitlines() if line.strip()), "")
-  title = body_title or subject
-  lines = [f"- {title} ([#{pr_number}]({repo_url}/pull/{pr_number}))"]
-  if len(parents) >= MERGE_MIN_PARENTS:
-    pr_commits = _list_pr_commit_subjects(repo_root, parents[0], parents[1])
+    return [f"- {commit.subject}{tag_suffix}"]
+  body_title = next((line.strip() for line in commit.body.splitlines() if line.strip()), "")
+  title = body_title or commit.subject
+  lines = [f"- {title} ([#{pr_number}]({repo_url}/pull/{pr_number})){tag_suffix}"]
+  if len(commit.parents) >= MERGE_MIN_PARENTS:
+    pr_commits = _list_pr_commit_subjects(repo_root, commit.parents[0], commit.parents[1])
     if len(pr_commits) > 1 or (len(pr_commits) == 1 and pr_commits[0] != title):
       lines.extend(f"  - {commit_subject}" for commit_subject in pr_commits)
   return lines
+
+
+def _format_non_primary_tag_suffix(repo_root: Path, commit_sha: str) -> str:
+  if not commit_sha:
+    return ""
+  raw_tags = _git_output(repo_root, "tag", f"--points-at={commit_sha}")
+  badges = sorted(
+    tag
+    for line in raw_tags.splitlines()
+    if (tag := line.strip())
+    and not (tag.startswith("v") and parse_exact_semver(tag.removeprefix("v")) is not None)
+  )
+  if not badges:
+    return ""
+  formatted = ", ".join(f"`{tag}`" for tag in badges)
+  return f" ({formatted})"
 
 
 def _extract_merge_pr_number(subject: str) -> str | None:

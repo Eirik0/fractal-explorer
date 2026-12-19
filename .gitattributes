@@ -19,3 +19,4 @@
 .github/workflows/ci.yaml linguist-generated=true
 fractal-explorer-ui/src/core_protocol/protocol_api.ts linguist-generated=true
 fractal-explorer-ui/src/core_worker/frame_api.ts linguist-generated=true
+fractal-explorer-ui/src/web/runtime/wasm_abi_api.ts linguist-generated=true

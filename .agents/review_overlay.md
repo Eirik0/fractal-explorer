@@ -11,10 +11,11 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   facades, and destruction order across `InstanceLockGuard`, `ThreadWorker`, and `Renderer`
   (`workers` declared before `receiver`).
 - **Entry boundaries & crate DAG:** Enforce `fractal_core` <- `fractal_engine` <- `fractal_state` <-
-  `fractal_server`, single-boundary wire parsing in `crates/fractal_state/src/wire.rs`
-  (`ClientCommand` `TryFrom` + `PassMask::try_new`), `256 KiB` `WebSocketUpgrade` caps,
-  `crates/fractal_server/src/server/auth.rs` `Host`/`Origin`/cookie validation, and audited
-  `#[expect(unsafe_code)]` confined strictly to `crates/fractal_engine/src/fractals/simd.rs`.
+  `fractal_server` / `fractal_wasm`, single-boundary wire parsing in
+  `crates/fractal_state/src/wire.rs` (`ClientCommand` `TryFrom` + `PassMask::try_new`), `256 KiB`
+  `WebSocketUpgrade` caps, `crates/fractal_server/src/server/auth.rs`
+  `Host`/`Origin`/cookie/COOP/COEP/CORP validation, and audited `#[expect(unsafe_code)]` confined
+  strictly to `crates/fractal_engine/src/fractals/simd.rs` and `crates/fractal_wasm/src/`.
 
 ## idioms-tests-docs
 
@@ -29,7 +30,8 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `completed_passes`/`completedPasses`, `enabled_passes`/`enabledPasses`,
   `viewport_pose`/`originX`/`originY`/`scaleInv`, `max_iterations`/`maxIterations`,
   `pass_mask`/`passMask`, `render_id`/`renderId`, `cursors`, `splits`, `completed`, `tiles`) across
-  `wire.rs`, `frame_codec.rs`, `render/config.rs`, `*_api.ts`, `worker_transport.ts`, and
+  `wire.rs`, `frame_codec.rs`, `crates/fractal_wasm/src/abi.rs`, `render/config.rs`, `*_api.ts`,
+  `worker_transport.ts`, `fractal-explorer-ui/src/web/{coi_bootstrap.ts,runtime/**,workers/**}`, and
   `fractal-explorer-ui/src/core_dom/settings/*.ts`.
 
 ## systems-concurrency-math
@@ -44,25 +46,31 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   copy-on-contention `ViewportState::acquire_writable_image`, `EMPTY_WORDS` reuse, and `1`-in-flight
   `rAF`-locked `tokio::sync::watch` `FrameAckGate` back-pressure, single state ownership across
   `main.rs` / `RenderHandle` / `Renderer` / `RenderCoordinator` / `FrameState` / `SafeImage` /
-  `Viewport` / `AppStateStore` / `server/client.ts`, `CartesianSpace` square-pixel, upward `+Im(c)`,
-  resize, translate, and `f64` ULP-floor math, and require Tier-3 diff-scoped `just check-mutants`
-  before handoff when non-trivial numerical, concurrency, kernel, or wire-validation logic changes
-  under `crates/`.
+  `Viewport` / `AppStateStore` / `server/client.ts` / `web/workers/presenter.ts`, dual-host
+  `fractal_wasm` shared-memory `WasmCommandRing`, `SharedFrameSlot` (`READY -> READING -> EMPTY` +
+  `FramePresenter.applyStridedFrame` zero-staging blits + drop-before-allocate resize),
+  `initSecondaryWorkerTls` (`__stack_pointer` + `__wasm_init_tls` before Rust `extern "C"` calls,
+  zero `worker.terminate()`), `LinearMemoryViews` refresh across `memory.grow`, `256 MiB`
+  `governedMaxPixels` negotiation, `stepCooperativeSlice` + `ackCooperativeFrame` cooperative
+  fallback, `CartesianSpace` square-pixel, upward `+Im(c)`, resize, translate, and `f64` ULP-floor
+  math, and require Tier-3 diff-scoped `just check-mutants` before handoff when non-trivial
+  numerical, concurrency, kernel, or wire-validation logic changes under `crates/`.
 
 ## ui-layout-css-a11y
 
 - **5-tab fractal settings drawer:** Keep the `General`, `Fractal`, `Render`, `Overlay`, and
   `Colors` tabs layout-stable when adding/removing palette stops or switching Mandelbrot/Julia
   parameters, keeping client-only theme/overlay toggles out of `fractal_state` wire messages and
-  isolating `fractal-explorer-ui/src/core_worker/` and `fractal-explorer-ui/src/server/client.ts`
-  from DOM globals.
+  isolating `fractal-explorer-ui/src/core_worker/`, `fractal-explorer-ui/src/server/client.ts`, and
+  `fractal-explorer-ui/src/web/{runtime/**,workers/**}` from DOM globals while keeping `Threads: 1`
+  fallback sliders disabled with inline + dismissible status notices.
 
 ## linters-agentic-meta
 
 - **UI vs. config/test scoping:** Keep `.oxlintrc.json` DOM restrictions
   (`eslint/no-restricted-properties`) scoped to `fractal-explorer-ui/**/*` (exempting `*_dom.ts` for
   `createElement*` and UI tests), `eslint/no-restricted-globals` (`document`, `window`) scoped to
-  `fractal-explorer-ui/src/core_worker/**/*.ts` and `fractal-explorer-ui/src/server/client.ts`, and
-  native `tarski_core` TS AST rules (`ts-identifier-case` object keys on `*.config.*`,
-  `ts-pure-api-contract` `"contract"` on `*_api.ts` and `"consumer"` on other non-test/non-config
-  modules) free of project-specific paths.
+  `fractal-explorer-ui/src/core_worker/**/*.ts`, `fractal-explorer-ui/src/server/client.ts`, and
+  `fractal-explorer-ui/src/web/{runtime/**/*.ts,workers/**/*.ts}`, and native `tarski_core` TS AST
+  rules (`ts-identifier-case` object keys on `*.config.*`, `ts-pure-api-contract` `"contract"` on
+  `*_api.ts` and `"consumer"` on other non-test/non-config modules) free of project-specific paths.

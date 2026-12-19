@@ -1,8 +1,27 @@
 use std::num::NonZeroU32;
+use std::thread;
 
 use fractal_core::{Point, Size};
+use fractal_engine::render::{FrameCursor, FrameUpdate};
 
 use super::*;
+
+fn poll_coherent_frame(
+  frame_state: &Arc<Mutex<SharedFrameState>>,
+  cursor: &mut FrameCursor,
+  expected_client_id: u64,
+  size: Size<u32>,
+) -> FrameUpdate {
+  loop {
+    let shared = frame_state.lock().unwrap();
+    assert_eq!(shared.applied_client_id, expected_client_id);
+    if let Some(frame) = cursor.poll(&shared.frame_state, size) {
+      return frame;
+    }
+    drop(shared);
+    thread::yield_now();
+  }
+}
 
 #[test]
 fn renderer_drains_queued_channel_bursts_and_shuts_down_cleanly() {
@@ -30,11 +49,8 @@ fn renderer_drains_queued_channel_bursts_and_shuts_down_cleanly() {
     .unwrap();
 
   assert!(renderer.handle_command(1, RenderCommand::SetSize { size }).is_continue());
-  let mut cursor = fractal_engine::render::FrameCursor::new();
-  let shared = frame_state.lock().unwrap();
-  assert_eq!(shared.applied_client_id, 7);
-  let frame = cursor.poll(&shared.frame_state, size).expect("polled frame");
-  drop(shared);
+  let mut cursor = FrameCursor::new();
+  let frame = poll_coherent_frame(&frame_state, &mut cursor, 7, size);
   assert_eq!(frame.render_id, 1);
   assert_eq!(frame.acknowledged_seq, 3);
 
@@ -44,11 +60,8 @@ fn renderer_drains_queued_channel_bursts_and_shuts_down_cleanly() {
   assert!(
     renderer.handle_command(99, RenderCommand::Pan { offset: Point::new(1.0, 0.0) }).is_continue()
   );
-  let mut handoff_cursor = fractal_engine::render::FrameCursor::new();
-  let shared = frame_state.lock().unwrap();
-  assert_eq!(shared.applied_client_id, 8);
-  let handoff_frame = handoff_cursor.poll(&shared.frame_state, size).expect("handoff frame");
-  drop(shared);
+  let mut handoff_cursor = FrameCursor::new();
+  let handoff_frame = poll_coherent_frame(&frame_state, &mut handoff_cursor, 8, size);
   assert_eq!(handoff_frame.acknowledged_seq, 0);
 
   // Queue a Shutdown while workers are active so `drain_and_finish` exits cleanly.

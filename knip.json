@@ -10,6 +10,12 @@
         "src/server/main.ts",
         "src/server/client.ts",
         "src/server/vite.config.ts",
+        "src/web/main.ts",
+        "src/web/vite.config.ts",
+        "src/web/workers/compute.ts",
+        "src/web/workers/coordinator.ts",
+        "src/web/workers/presenter.ts",
+        "src/web/workers/sw.ts",
         "src/**/*_test.ts"
       ],
       "project": ["src/**/*.ts", "vite_config*.ts"]

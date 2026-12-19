@@ -9,15 +9,21 @@ import { CLIENT_RESET_VIEW } from "../../core_protocol/protocol_api.ts";
 import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { type Viewport } from "../viewport.ts";
 import { mountColorSettings } from "./color.ts";
+import { createStatusPill } from "./controls_dom.ts";
 import { mountFractalSettings } from "./fractal.ts";
 import { mountGeneralSettings } from "./general.ts";
 import { mountOverlaySettings } from "./overlay.ts";
 import { mountRenderSettings } from "./render.ts";
 
+export interface SettingsControllerOptions {
+  readonly threadsNotice?: string | undefined;
+}
+
 export function initializeSettingsController(
   store: AppStateStore,
   transport: RenderTransport,
   viewport: Viewport,
+  options?: SettingsControllerOptions,
 ): () => void {
   const abort = new AbortController();
   const { signal } = abort;
@@ -48,13 +54,19 @@ export function initializeSettingsController(
 
   initializeTabs(settingsPane, signal);
 
+  const threadsNotice = options?.threadsNotice;
   const views: readonly AppStateView[] = [
     mountGeneralSettings(store, viewport, signal),
     mountFractalSettings(store, signal),
-    mountRenderSettings(store, signal),
+    mountRenderSettings(store, signal, threadsNotice),
     mountOverlaySettings(store, signal),
     mountColorSettings(store, signal),
   ];
+
+  const statusPill = threadsNotice ? createStatusPill(threadsNotice, signal) : undefined;
+  if (statusPill) {
+    settingsPane.before(statusPill);
+  }
 
   const syncAll = (state: AppStateSnapshot): void => {
     for (const view of views) {
@@ -67,6 +79,7 @@ export function initializeSettingsController(
   syncAll(store.getSnapshot());
 
   return (): void => {
+    statusPill?.remove();
     unsubscribe();
     unbindTransport();
     abort.abort();
