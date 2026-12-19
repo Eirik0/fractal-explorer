@@ -18,6 +18,11 @@ fn tested_dispatches() -> Vec<KernelDispatch> {
 
 #[test]
 fn simd_batch_matches_single_kernel_across_mandelbrot_and_julia() {
+  #[cfg(miri)]
+  const ITER_COUNTS: &[u32] = &[0, 1, 2, 16, 256];
+  #[cfg(not(miri))]
+  const ITER_COUNTS: &[u32] = &[0, 1, 2, 16, 256, 5_000];
+
   let points = [
     Point::new(0.0, 0.0),
     Point::new(-1.0, 0.0),
@@ -35,7 +40,7 @@ fn simd_batch_matches_single_kernel_across_mandelbrot_and_julia() {
   let julia_fractal = Fractal::Julia { julia: Julia { c: Point::new(-0.8, 0.156) } };
 
   for dispatch in tested_dispatches() {
-    for max_iterations in [0, 1, 2, 16, 256, 5_000] {
+    for &max_iterations in ITER_COUNTS {
       for &batch in points.as_chunks::<4>().0 {
         let expected_mandelbrot =
           batch.map(|p| dispatch.eval_1(Fractal::Mandelbrot, p, max_iterations, || false).unwrap());

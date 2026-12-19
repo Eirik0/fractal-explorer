@@ -43,8 +43,9 @@ reject any drift):
 
 1. **`mise.toml` & 4-OS `mise.lock`:** Update the exact `X.Y.Z` version in `mise.toml` and run
    `mise lock` so SHA-256 digests refresh across `linux-x64`, `linux-arm64`, `macos-arm64`, and
-   `windows-x64` (`cargo-mutants` stays out of `mise.toml` because upstream omits `linux-arm64`
-   binaries and is provisioned in CI via SHA-pinned `taiki-e/install-action`).
+   `windows-x64` (`cargo-mutants` stays out of `mise.toml` and CI because upstream omits
+   `linux-arm64` binaries and `just check-mutants` runs strictly offline locally via
+   `cargo install --locked cargo-mutants`).
 2. **`rust-toolchain.toml`:** Update `channel = "X.Y.Z"` (keeping `components = ["clippy"]` and
    `targets = ["wasm32-unknown-unknown"]`). `.github/actions/setup-rust/action.yaml` defaults
    `inputs.toolchain` to `""` so `ci.yaml` and `release.yaml` inherit `rust-toolchain.toml`
@@ -56,10 +57,10 @@ reject any drift):
 4. **`.github/workflows/release.yaml`:** Update `NODE_VERSION`, `PYTHON_VERSION`, and any Action
    40-char commit SHAs + `# vX.Y.Z` comments to match `.github/ci.toml` identically.
 
-## 3. Pinned `RUST_NIGHTLY_TOOLCHAIN` (`rustfmt` + `miri`) Verification
+## 3. Pinned `RUST_NIGHTLY_TOOLCHAIN` (`rustfmt` + `miri` + Wasm `-Z build-std`) Verification
 
-Before bumping `nightly-YYYY-MM-DD` (used strictly for nightly `rustfmt` formatting and Tier-2
-`cargo miri test`):
+Before bumping `nightly-YYYY-MM-DD` (used strictly for nightly `rustfmt` formatting, Tier-2
+`cargo miri test`, and `-Z build-std` Wasm builds):
 
 1. Fetch `https://static.rust-lang.org/dist/YYYY-MM-DD/channel-rust-nightly.toml` (`>= 7` days old)
    and verify that **both** `[pkg.rustfmt-preview]` (or `rustfmt` rename target) and
@@ -69,7 +70,9 @@ Before bumping `nightly-YYYY-MM-DD` (used strictly for nightly `rustfmt` formatt
    - `aarch64-apple-darwin`
    - `x86_64-pc-windows-msvc`
 2. Update the exact `nightly-YYYY-MM-DD` string in lockstep across:
-   - `.github/ci.toml` (`RUST_NIGHTLY_TOOLCHAIN` / `rust-miri` and `rust-fmt` toolchains),
+   - `.github/ci.toml` (`RUST_NIGHTLY_TOOLCHAIN` driving `rust-fmt`, `rust-miri`, and `rust-wasm`
+     toolchains, plus hardcoded `+nightly-YYYY-MM-DD` `run` commands),
+   - `.github/workflows/release.yaml` (`RUST_NIGHTLY_TOOLCHAIN`),
    - `justfile` (`+nightly-YYYY-MM-DD` on `fmt` and `miri` commands), and
    - `.vscode/settings.json` (`"rust-analyzer.rustfmt.extraArgs": ["+nightly-YYYY-MM-DD"]`).
 3. Run `just fix` and `just check-deep` locally to confirm zero formatter churn or Miri breakage.

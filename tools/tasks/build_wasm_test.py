@@ -2,6 +2,7 @@
 
 import io
 import subprocess
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -93,7 +94,7 @@ def test_run_cli_stages_dual_artifacts_and_handles_exit_codes(tmp_path: Path) ->
   assert build_wasm.run_cli(["--unknown"], repo_root=tmp_path, err_stream=err) == 2
   assert build_wasm.run_cli(["--help"], repo_root=tmp_path, err_stream=err) == 2
 
-  fake = _FakeCargoRunner()
+  fake = _FakeCargoRunner(barrier=threading.Barrier(2, timeout=5.0))
   out = io.StringIO()
   code = build_wasm.run_cli(
     ["--profile", "dev", "--mode", "all", "--stage-dir", "target/staged-wasm"],
@@ -106,8 +107,10 @@ def test_run_cli_stages_dual_artifacts_and_handles_exit_codes(tmp_path: Path) ->
   assert len(fake.calls) == 2
   assert (tmp_path / "target/staged-wasm/compute_host_threaded.wasm").is_file()
   assert (tmp_path / "target/staged-wasm/compute_host_single.wasm").is_file()
-  assert "compute_host_threaded.wasm" in out.getvalue()
-  assert "compute_host_single.wasm" in out.getvalue()
+  out_lines = out.getvalue().splitlines()
+  assert len(out_lines) == 2
+  assert "compute_host_threaded.wasm" in out_lines[0]
+  assert "compute_host_single.wasm" in out_lines[1]
 
   failing = _FakeCargoRunner(exit_code=101)
   fail_err = io.StringIO()
@@ -255,12 +258,16 @@ class _FakeCargoRunner:
     *,
     exit_code: int = 0,
     override_bytes: bytes | None = None,
+    barrier: threading.Barrier | None = None,
   ) -> None:
     self.calls: list[tuple[str, ...]] = []
     self._exit_code = exit_code
     self._override_bytes = override_bytes
+    self._barrier = barrier
 
   def __call__(self, argv: Sequence[str], cwd: Path) -> int:
+    if self._barrier is not None:
+      self._barrier.wait()
     args = tuple(argv)
     self.calls.append(args)
     if self._exit_code != 0:

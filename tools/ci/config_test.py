@@ -296,7 +296,6 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   assert installed_tools["cargo-deny"] == mise_tools["aqua:EmbarkStudios/cargo-deny"]
   assert installed_tools["cargo-nextest"] == mise_tools["aqua:nextest-rs/nextest/cargo-nextest"]
   assert installed_tools["just"] == mise_tools["aqua:casey/just"]
-  assert _is_exact_semver(installed_tools["cargo-mutants"])
 
   pyproject = decoders.load_toml_object(
     (config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -562,21 +561,21 @@ run = ["echo dup"]
   ):
     config.parse_config(matrix_mismatch_ci, repo_root=tmp_path, project_toml=project_toml)
 
-  dead_trigger_dispatch_ci = (
+  invalid_tier_ci = (
     valid_ci
     + """
 [[jobs]]
-id = "check-mutants"
-emoji = "🧬"
+id = "check-nightly"
+emoji = "🧪"
+tier = "nightly"
 toolchains = ["node"]
-dispatch_only = true
 targets = ["app"]
-step_name = "Mutants"
-run = ["echo mutants"]
+step_name = "Nightly"
+run = ["echo nightly"]
 """
   )
-  with pytest.raises(ValueError, match="Dispatch-only job 'check-mutants' must not declare dead"):
-    config.parse_config(dead_trigger_dispatch_ci, repo_root=tmp_path, project_toml=project_toml)
+  with pytest.raises(ValueError, match="Invalid tier 'nightly' on job 'check-nightly'"):
+    config.parse_config(invalid_tier_ci, repo_root=tmp_path, project_toml=project_toml)
 
 
 @settings(max_examples=40)

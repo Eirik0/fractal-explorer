@@ -33,7 +33,9 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
   assert "check-ci" in by_id
   assert "check-embed" in by_id
   assert "build-release" not in by_id
-  assert "check-deep" not in by_id
+  assert "check-miri" not in by_id
+  assert "check-deep-native" not in by_id
+  assert "check-deep-wasm" not in by_id
   assert "check-mutants" not in by_id
 
   for node in nodes:
@@ -66,6 +68,36 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
   assert len(arch.commands) == 1
   assert arch.commands[0].endswith(" check --domain=topology,proofs")
   assert any(tok.startswith("dir=") for tok in arch.extra_tokens)
+
+
+def test_build_deep_nodes_selects_tier2_jobs_and_marks_tarski_consumers(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
+  monkeypatch.delenv("TARSKI_BIN", raising=False)
+  live_cfg = config.load_config()
+  all_files, dir_digest = cache.walk_repo_tree(config.REPO_ROOT)
+  ext_tarski = tmp_path / "custom dir" / "tarski-bin"
+  ext_tarski.parent.mkdir(parents=True)
+  ext_tarski.write_text("prebuilt", encoding="utf-8")
+
+  deep_nodes = graph.build_deep_nodes(
+    live_cfg,
+    config.REPO_ROOT,
+    all_files,
+    ext_tarski,
+    dir_digest=dir_digest,
+  )
+  deep_by_id = {n.id: n for n in deep_nodes}
+  declared_deep_ids = {j.id for j in live_cfg.jobs if j.tier == "deep"}
+  assert set(deep_by_id) == declared_deep_ids
+  assert declared_deep_ids == {"check-miri", "check-deep-native", "check-deep-wasm"}
+  assert deep_by_id["check-miri"].uses_tarski is False
+  assert deep_by_id["check-deep-native"].uses_tarski is True
+  assert deep_by_id["check-deep-wasm"].uses_tarski is True
+  for node in deep_nodes:
+    assert node.needs == ()
 
 
 def test_build_fix_stages_orders_four_stages_and_ignores_commented_contracts(

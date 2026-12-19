@@ -37,6 +37,11 @@ fn threaded_coordinator_coalesces_bursts_rejects_over_budget_resizes_and_realloc
   assert!(!rt.ack_cooperative_frame(1));
 
   thread::scope(|scope| {
+    #[cfg(miri)]
+    const VALID_RESIZE: (u32, u32) = (16, 8);
+    #[cfg(not(miri))]
+    const VALID_RESIZE: (u32, u32) = (64, 32);
+
     let coord = scope.spawn(|| rt.run_coordinator_loop());
     let w0 = scope.spawn(|| rt.run_worker_loop(0));
     let w1 = scope.spawn(|| rt.run_worker_loop(1));
@@ -44,28 +49,36 @@ fn threaded_coordinator_coalesces_bursts_rejects_over_budget_resizes_and_realloc
 
     // Push a burst: malformed bytes, fast single-pass Scanline settings, an out-of-budget 200x100
     // resize (20,000 px > 2,048 px cap, rejected at boundary without split-brain downscaling), an
-    // exact-budget 64x32 resize (2,048 px <= 2,048 px cap), a second out-of-budget 65x32 resize
-    // (2,080 px > 2,048 px cap) during burst coalescing, and a Pan offset.
+    // in-budget resize, a second out-of-budget 65x32 resize (2,080 px > 2,048 px cap) during burst
+    // coalescing, and a Pan offset.
     assert!(rt.command_ring().try_push_bytes(&[0xFF]));
     push_cmd(
       &rt,
       r#"{"seq":1,"command":{"type":"4","maxIterations":12,"strategy":"0","passMask":32}}"#,
     );
     push_cmd(&rt, r#"{"seq":2,"command":{"type":"0","width":200,"height":100}}"#);
-    push_cmd(&rt, r#"{"seq":3,"command":{"type":"0","width":64,"height":32}}"#);
+    let valid_resize_cmd = format!(
+      r#"{{"seq":3,"command":{{"type":"0","width":{},"height":{}}}}}"#,
+      VALID_RESIZE.0, VALID_RESIZE.1
+    );
+    push_cmd(&rt, &valid_resize_cmd);
     push_cmd(&rt, r#"{"seq":4,"command":{"type":"0","width":65,"height":32}}"#);
     push_cmd(&rt, r#"{"seq":5,"command":{"type":"1","dx":0.05,"dy":-0.05}}"#);
 
     let (first_frame_seq, rendered_w, rendered_h) = wait_for_completed_frame(&rt, 5);
     assert!(first_frame_seq >= 1);
-    assert_eq!((rendered_w, rendered_h), (64, 32));
+    assert_eq!((rendered_w, rendered_h), VALID_RESIZE);
 
-    // Spatial/config no-op (resizing to the exact active 64x32 dimensions) must still advance
+    // Spatial/config no-op (resizing to the exact active dimensions) must still advance
     // acknowledged_seq and increment frame_seq without deadlocking.
-    push_cmd(&rt, r#"{"seq":6,"command":{"type":"0","width":64,"height":32}}"#);
+    let noop_resize_cmd = format!(
+      r#"{{"seq":6,"command":{{"type":"0","width":{},"height":{}}}}}"#,
+      VALID_RESIZE.0, VALID_RESIZE.1
+    );
+    push_cmd(&rt, &noop_resize_cmd);
     let (noop_frame_seq, noop_w, noop_h) = wait_for_acknowledged_frame(&rt, 6);
     assert!(noop_frame_seq > first_frame_seq);
-    assert_eq!((noop_w, noop_h), (64, 32));
+    assert_eq!((noop_w, noop_h), VALID_RESIZE);
 
     // Second distinct resize exercises drain_before_reallocate + drop-before-allocate SafeImage
     // replacement.
@@ -87,17 +100,25 @@ fn threaded_coordinator_cancels_active_workers_and_drains_unread_frame_on_shutdo
   let rt = WasmRuntime::new(NonZeroU32::new(2).unwrap(), 1);
 
   thread::scope(|scope| {
+    #[cfg(miri)]
+    const CANCEL_SETTINGS_CMD: &str =
+      r#"{"seq":1,"command":{"type":"4","maxIterations":20000,"strategy":"0","passMask":63}}"#;
+    #[cfg(not(miri))]
+    const CANCEL_SETTINGS_CMD: &str =
+      r#"{"seq":1,"command":{"type":"4","maxIterations":1000000,"strategy":"0","passMask":63}}"#;
+    #[cfg(miri)]
+    const CANCEL_RESIZE_CMD: &str = r#"{"seq":2,"command":{"type":"0","width":16,"height":16}}"#;
+    #[cfg(not(miri))]
+    const CANCEL_RESIZE_CMD: &str = r#"{"seq":2,"command":{"type":"0","width":32,"height":32}}"#;
+
     let coord = scope.spawn(|| rt.run_coordinator_loop());
     let w0 = scope.spawn(|| rt.run_worker_loop(0));
     let w1 = scope.spawn(|| rt.run_worker_loop(1));
 
-    // Heavy 1,000,000-iteration multi-pass render stays in-flight with an unread READY initial
-    // frame until shutdown_threaded cancels active workers and drains the slot.
-    push_cmd(
-      &rt,
-      r#"{"seq":1,"command":{"type":"4","maxIterations":1000000,"strategy":"0","passMask":63}}"#,
-    );
-    push_cmd(&rt, r#"{"seq":2,"command":{"type":"0","width":32,"height":32}}"#);
+    // High-iteration multi-pass render stays in-flight with an unread READY initial frame until
+    // shutdown_threaded cancels active workers and drains the slot.
+    push_cmd(&rt, CANCEL_SETTINGS_CMD);
+    push_cmd(&rt, CANCEL_RESIZE_CMD);
 
     while rt.frame_slot().can_publish_next_frame() {
       thread::yield_now();

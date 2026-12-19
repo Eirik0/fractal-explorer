@@ -10,17 +10,8 @@ from tools.ci import git_cli
 from tools.tasks import mutants
 
 
-def test_resolve_base_ref_prefers_override_then_ci_or_github_env_then_origin_main(
-  monkeypatch: pytest.MonkeyPatch,
-) -> None:
-  monkeypatch.delenv("CI_BASE_REF", raising=False)
-  monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
+def test_resolve_base_ref_defaults_to_origin_main_and_rejects_unsafe_refs() -> None:
   assert mutants.resolve_base_ref() == "origin/main"
-
-  monkeypatch.setenv("GITHUB_BASE_REF", "release-0.2")
-  assert mutants.resolve_base_ref() == "origin/release-0.2"
-  monkeypatch.setenv("CI_BASE_REF", "origin/feature-base")
-  assert mutants.resolve_base_ref() == "origin/feature-base"
   assert mutants.resolve_base_ref("HEAD~2") == "HEAD~2"
 
   for bad in ("", "--evil", "main;rm", "a b"):

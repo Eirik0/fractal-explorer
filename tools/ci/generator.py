@@ -122,7 +122,6 @@ def render_workflow(
   jobs_by_id = {job.id: job for job in config.jobs}
   legs = expand_job_legs(config)
   env_block = "\n".join(dump_yaml({"env": dict[str, YamlValue](config.env)}, indent=0))
-  dispatch_block = _build_workflow_dispatch_block(config)
   outputs_map: dict[str, YamlValue] = {
     leg.yaml_id: f"${{{{ steps.detect.outputs.{leg.yaml_id} }}}}" for leg in legs
   }
@@ -136,7 +135,6 @@ def render_workflow(
   checkout_ref = f"{_format_scalar(CHECKOUT_ACTION.value)} # {CHECKOUT_ACTION.comment}"
   rendered = (
     template.replace("__CI_NAME__", _format_scalar(config.name))
-    .replace("  # __CI_WORKFLOW_DISPATCH__", dispatch_block)
     .replace("__CI_CHECKOUT_ACTION__", checkout_ref)
     .replace("# __CI_ENV__", env_block)
     .replace("    # __CI_OUTPUTS__", outputs_block)
@@ -151,33 +149,6 @@ def dump_yaml(node: dict[str, YamlValue] | list[YamlItem], indent: int = 0) -> l
   if isinstance(node, dict):
     return _dump_mapping(node, indent)
   return _dump_sequence(node, indent)
-
-
-def _build_workflow_dispatch_block(config: CiConfig) -> str:
-  dispatch_ids = [job.id for job in config.jobs if job.dispatch_only]
-  if not dispatch_ids:
-    return "  workflow_dispatch:"
-  options: list[YamlItem] = ["all", *dispatch_ids]
-  spec: dict[str, YamlValue] = {
-    "workflow_dispatch": {
-      "inputs": {
-        "scope": {
-          "description": "Jobs to execute (all or a dispatch-only audit job)",
-          "required": False,
-          "default": "all",
-          "type": "choice",
-          "options": options,
-        },
-        "base_ref": {
-          "description": "Optional base Git ref override (e.g. origin/main or HEAD~1)",
-          "required": False,
-          "default": "",
-          "type": "string",
-        },
-      }
-    }
-  }
-  return "\n".join(dump_yaml(spec, indent=2))
 
 
 def _build_leg_dict(leg: ExpandedJobLeg, jobs_by_id: dict[str, JobSpec]) -> dict[str, YamlValue]:
@@ -301,8 +272,6 @@ def _visit_transitive_ancestor(
 
 def _build_leg_env(leg: ExpandedJobLeg) -> dict[str, YamlValue]:
   merged: dict[str, YamlValue] = dict[str, YamlValue](leg.job.env)
-  if leg.job.dispatch_only:
-    merged["CI_BASE_REF"] = "${{ github.event.inputs.base_ref }}"
   if "tarski" in leg.job.tool_deps:
     is_windows = leg.runner.os.startswith("windows")
     exe_name = "tarski.exe" if is_windows else "tarski"

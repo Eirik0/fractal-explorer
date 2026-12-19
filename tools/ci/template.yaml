@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize]
-  # __CI_WORKFLOW_DISPATCH__
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -42,8 +42,6 @@ jobs:
           python -m tools.ci.generator --check
       - name: 🔮 Detect changed dependencies
         id: detect
-        env:
-          CI_DISPATCH_SCOPE: ${{ github.event.inputs.scope }}
         run: |
           python -m tools.ci.detect
 
