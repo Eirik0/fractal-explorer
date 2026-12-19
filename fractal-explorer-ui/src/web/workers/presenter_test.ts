@@ -1,0 +1,441 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { MessageChannel } from "node:worker_threads";
+
+import {
+  CLIENT_RESIZE,
+  FRACTAL_MANDELBROT,
+  RENDER_STRATEGY_MARIANI_SILVER,
+  SERVER_INIT,
+  type ServerInit,
+} from "../../core_protocol/protocol_api.ts";
+import { WORKER_CLIENT_MESSAGE } from "../../core_worker/worker_api.ts";
+import {
+  COMMAND_RING_READ_INDEX,
+  COOP_STEP_PUBLISHED_BIT,
+  COOP_STEP_RUNNING_BIT,
+  FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX,
+  FRAME_SLOT_CONTROL_STATE_INDEX,
+  FRAME_SLOT_EMPTY,
+  FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD,
+  FRAME_SLOT_READY,
+  FRAME_SLOT_STRIDE_PIXELS_WORD,
+} from "../runtime/wasm_abi_api.ts";
+import {
+  WEB_HOST_READY,
+  WEB_MODE_SINGLE,
+  WEB_MODE_THREADED,
+  WEB_WORKER_BOOT,
+  WEB_WORKER_SHUTDOWN,
+  type WebHostReadyMessage,
+} from "../runtime/web_worker_api.ts";
+import { WebPresenterSession } from "./presenter.ts";
+
+interface RecordedPut {
+  readonly dirtyX: number;
+  readonly dirtyY: number;
+  readonly dirtyWidth: number;
+  readonly dirtyHeight: number;
+  readonly pixel0: number;
+}
+
+class FakeContext2d {
+  public readonly puts: RecordedPut[] = [];
+
+  public createImageData(width: number, height: number): ImageData {
+    return {
+      data: new Uint8ClampedArray(width * height * 4),
+      width,
+      height,
+    } as unknown as ImageData;
+  }
+
+  public putImageData(imageData: ImageData, ...coords: readonly number[]): void {
+    const [, , dirtyX = 0, dirtyY = 0, dirtyWidth = 0, dirtyHeight = 0] = coords;
+    this.puts.push({
+      dirtyX,
+      dirtyY,
+      dirtyWidth,
+      dirtyHeight,
+      pixel0: new Uint32Array(imageData.data.buffer)[0] ?? 0,
+    });
+  }
+
+  public clearRect(): void {}
+
+  public beginPath(): void {}
+
+  public moveTo(): void {}
+
+  public lineTo(): void {}
+
+  public rect(): void {}
+
+  public arc(): void {}
+
+  public fill(): void {}
+
+  public stroke(): void {}
+}
+
+class FakeCanvas {
+  public readonly context = new FakeContext2d();
+  public width: number;
+  public height: number;
+
+  constructor(width: number, height: number) {
+    this.width = width;
+    this.height = height;
+  }
+
+  public getContext(kind: string): FakeContext2d | undefined {
+    return kind === "2d" ? this.context : undefined;
+  }
+}
+
+const SAMPLE_SERVER_INIT: ServerInit = {
+  type: SERVER_INIT,
+  threads: { maxThreads: 2, threadCount: 2 },
+  fractal: { fractal: FRACTAL_MANDELBROT },
+  maxIterations: 1_000,
+  strategy: RENDER_STRATEGY_MARIANI_SILVER,
+  passMask: 0b111111,
+  palette: [{ r: 0, g: 0, b: 0, steps: 16 }],
+};
+
+function writeSlotFrame(
+  memory: WebAssembly.Memory,
+  offsets: {
+    readonly controlPtr: number;
+    readonly headerPtr: number;
+    readonly tilesPtr: number;
+    readonly pixelsPtr: number;
+  },
+  frameSeq: number,
+  color: number,
+  acknowledgedSeq = 1,
+): void {
+  const u32 = new Uint32Array(memory.buffer);
+  const h = offsets.headerPtr >>> 2;
+  u32[h] = frameSeq;
+  u32[h + 1] = 1;
+  u32[h + 2] = acknowledgedSeq;
+  u32[h + 4] = 0b111111;
+  u32[h + 5] = 0b111111;
+  u32[h + 6] = 4;
+  u32[h + 7] = 4;
+  u32[h + 8] = 0;
+  u32[h + 9] = 0;
+  u32[h + 10] = 0;
+  u32[h + 11] = 1;
+  u32[h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = offsets.pixelsPtr;
+  u32[h + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
+  const t = offsets.tilesPtr >>> 2;
+  u32[t] = 0;
+  u32[t + 1] = 0;
+  u32[t + 2] = 4;
+  u32[t + 3] = 4;
+  const p = offsets.pixelsPtr >>> 2;
+  u32.fill(color, p, p + 16);
+  Atomics.store(u32, (offsets.controlPtr >>> 2) + FRAME_SLOT_CONTROL_STATE_INDEX, FRAME_SLOT_READY);
+}
+
+void describe("WebPresenterSession", () => {
+  void it("boots threaded mode, blits shared-memory frames, records rAF ack, and shuts down cleanly", async () => {
+    const memory = new WebAssembly.Memory({ initial: 2, maximum: 4, shared: true });
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(SAMPLE_SERVER_INIT));
+    new Uint8Array(memory.buffer).set(jsonBytes, 1_024);
+
+    const offsets = {
+      controlPtr: 2_048,
+      headerPtr: 2_112,
+      tilesPtr: 2_304,
+      pixelsPtr: 4_096,
+      doorbellPtr: 2_000,
+    };
+    let shutdownCalls = 0;
+    let nextAlloc = 8_192;
+    const threadedExports: Record<string, WebAssembly.ExportValue> = {
+      governedMaxPixels: () => 8_388_608,
+      commandRingCapacity: () => 64,
+      commandSlotMaxBytes: () => 256,
+      initRuntime: () => 1,
+      serverInitJsonPtr: () => 1_024,
+      serverInitJsonLen: () => jsonBytes.byteLength,
+      doorbellPtr: () => offsets.doorbellPtr,
+      commandRingHeaderPtr: () => 64,
+      commandRingLengthsPtr: () => 128,
+      commandRingBytesPtr: () => 512,
+      frameSlotControlPtr: () => offsets.controlPtr,
+      frameSlotHeaderPtr: () => offsets.headerPtr,
+      frameSlotCursorsPtr: () => 2_200,
+      frameSlotSplitsPtr: () => 2_240,
+      frameSlotCompletedPtr: () => 2_272,
+      frameSlotTilesPtr: () => offsets.tilesPtr,
+      allocAligned: (size: number) => {
+        const ptr = nextAlloc;
+        nextAlloc += size;
+        return ptr;
+      },
+      runCoordinatorLoop: () => {},
+      runWorkerLoop: () => {},
+      requestShutdown: () => {
+        shutdownCalls += 1;
+      },
+    };
+    let primaryTlsInitPtr = 0;
+    const tlsBaseGlobal = new WebAssembly.Global({ value: "i32", mutable: true }, 0);
+    threadedExports["__wasm_init_tls"] = (ptr: number) => {
+      primaryTlsInitPtr = ptr;
+      tlsBaseGlobal.value = ptr;
+    };
+    threadedExports["__tls_size"] = new WebAssembly.Global({ value: "i32", mutable: false }, 64);
+    threadedExports["__tls_align"] = new WebAssembly.Global({ value: "i32", mutable: false }, 16);
+    threadedExports["__tls_base"] = tlsBaseGlobal;
+    threadedExports["__stack_pointer"] = new WebAssembly.Global({ value: "i32", mutable: true }, 0);
+
+    const origInstantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = (() =>
+      Promise.resolve({ exports: threadedExports })) as unknown as typeof WebAssembly.instantiate;
+
+    try {
+      const posted: WebHostReadyMessage[] = [];
+      const rafQueue: ((now: number) => void)[] = [];
+      const fractalCanvas = new FakeCanvas(4, 4);
+      const overlayCanvas = new FakeCanvas(4, 4);
+      const session = new WebPresenterSession(
+        msg => {
+          posted.push(msg);
+        },
+        cb => {
+          rafQueue.push(cb);
+        },
+      );
+
+      session.handleMessage({
+        type: WEB_WORKER_BOOT,
+        mode: WEB_MODE_THREADED,
+        module: {},
+        memory,
+        maxPages: 4_096,
+        maxThreads: 2,
+        fractalCanvas: fractalCanvas as unknown as OffscreenCanvas,
+        overlayCanvas: overlayCanvas as unknown as OffscreenCanvas,
+        pixelRatio: 1,
+      });
+      await new Promise(resolve => {
+        setTimeout(resolve, 0);
+      });
+
+      assert.equal(posted.length, 1);
+      assert.ok(primaryTlsInitPtr > 0);
+      const ready = posted[0];
+      assert.ok(ready);
+      assert.equal(ready.type, WEB_HOST_READY);
+      assert.equal(ready.maxPixels, 8_388_608);
+      assert.ok(ready.coordinatorSlab);
+      assert.equal(ready.computeSlabs.length, 2);
+
+      // Simulate a command followed by Coordinator publishing a stale frame (ackSeq 0 < seq 1),
+      // verifying polling stays active until a frame acknowledging seq 1 arrives.
+      session.handleMessage({
+        type: WORKER_CLIENT_MESSAGE,
+        payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 4, height: 4 } },
+      });
+      writeSlotFrame(memory, offsets, 6, 0xff00_0001, 0);
+      rafQueue.shift()?.(8);
+      assert.equal(rafQueue.length, 1);
+
+      // Simulate Coordinator consuming command seq 1 and publishing the final completed frame.
+      const u32 = new Uint32Array(memory.buffer);
+      Atomics.store(u32, (64 >>> 2) + COMMAND_RING_READ_INDEX, 1);
+      writeSlotFrame(memory, offsets, 7, 0xffaa_bbcc, 1);
+      rafQueue.shift()?.(16);
+
+      assert.equal(rafQueue.length, 0);
+      assert.equal(
+        Atomics.load(u32, (offsets.controlPtr >>> 2) + FRAME_SLOT_CONTROL_STATE_INDEX),
+        FRAME_SLOT_EMPTY,
+      );
+      assert.equal(
+        Atomics.load(u32, (offsets.controlPtr >>> 2) + FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX),
+        7,
+      );
+      assert.equal(fractalCanvas.context.puts.length, 2);
+      assert.equal(fractalCanvas.context.puts[1]?.pixel0, 0xffaa_bbcc);
+
+      session.handleMessage({ type: WEB_WORKER_SHUTDOWN });
+      assert.equal(shutdownCalls, 1);
+    } finally {
+      WebAssembly.instantiate = origInstantiate;
+    }
+  });
+
+  void it("drives single-threaded cooperative slices and flushes held frames via ackCooperativeFrame", async () => {
+    const memory = new WebAssembly.Memory({ initial: 2, maximum: 4 });
+    const singleInit: ServerInit = {
+      ...SAMPLE_SERVER_INIT,
+      threads: { maxThreads: 1, threadCount: 1 },
+    };
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(singleInit));
+    new Uint8Array(memory.buffer).set(jsonBytes, 1_024);
+
+    const offsets = {
+      controlPtr: 2_048,
+      headerPtr: 2_112,
+      tilesPtr: 2_304,
+      pixelsPtr: 4_096,
+    };
+    let stepCalls = 0;
+    const acknowledgedFrames: number[] = [];
+    const origInstantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = (() =>
+      Promise.resolve({
+        exports: {
+          governedMaxPixels: () => 8_388_608,
+          commandRingCapacity: () => 64,
+          commandSlotMaxBytes: () => 256,
+          initRuntime: () => 1,
+          serverInitJsonPtr: () => 1_024,
+          serverInitJsonLen: () => jsonBytes.byteLength,
+          doorbellPtr: () => 2_000,
+          commandRingHeaderPtr: () => 64,
+          commandRingLengthsPtr: () => 128,
+          commandRingBytesPtr: () => 512,
+          frameSlotControlPtr: () => offsets.controlPtr,
+          frameSlotHeaderPtr: () => offsets.headerPtr,
+          frameSlotCursorsPtr: () => 2_200,
+          frameSlotSplitsPtr: () => 2_240,
+          frameSlotCompletedPtr: () => 2_272,
+          frameSlotTilesPtr: () => offsets.tilesPtr,
+          stepCooperativeSlice: () => {
+            stepCalls += 1;
+            if (stepCalls === 1) {
+              writeSlotFrame(memory, offsets, 1, 0xff11_1111);
+              return COOP_STEP_PUBLISHED_BIT | COOP_STEP_RUNNING_BIT;
+            }
+            return 0;
+          },
+          ackCooperativeFrame: (seq: number) => {
+            acknowledgedFrames.push(seq);
+            if (seq === 1) {
+              // Flush a held final frame on ack of frame 1.
+              writeSlotFrame(memory, offsets, 2, 0xff22_2222);
+              return 1;
+            }
+            return 0;
+          },
+          requestShutdown: () => {},
+        },
+      })) as unknown as typeof WebAssembly.instantiate;
+
+    try {
+      const posted: WebHostReadyMessage[] = [];
+      const rafQueue: ((now: number) => void)[] = [];
+      const fractalCanvas = new FakeCanvas(4, 4);
+      const overlayCanvas = new FakeCanvas(4, 4);
+      const session = new WebPresenterSession(
+        msg => {
+          posted.push(msg);
+        },
+        cb => {
+          rafQueue.push(cb);
+        },
+        () => memory,
+      );
+
+      // Verify single-threaded boot metadata is structured-cloneable over Worker postMessage
+      // (non-shared WebAssembly.Memory cannot be cloned and must stay inside the Presenter Worker).
+      const singleClonePayload = {
+        type: WEB_WORKER_BOOT,
+        mode: WEB_MODE_SINGLE,
+        pixelRatio: 1,
+      };
+      const channel = new MessageChannel();
+      try {
+        channel.port1.postMessage(singleClonePayload);
+      } finally {
+        channel.port1.close();
+        channel.port2.close();
+      }
+
+      session.handleMessage({
+        type: WEB_WORKER_BOOT,
+        mode: WEB_MODE_SINGLE,
+        module: {},
+        fractalCanvas: fractalCanvas as unknown as OffscreenCanvas,
+        overlayCanvas: overlayCanvas as unknown as OffscreenCanvas,
+        pixelRatio: 1,
+      });
+      await new Promise(resolve => {
+        setTimeout(resolve, 0);
+      });
+
+      assert.equal(posted[0]?.coordinatorSlab, undefined);
+      assert.deepEqual(posted[0]?.computeSlabs, []);
+
+      session.handleMessage({
+        type: WORKER_CLIENT_MESSAGE,
+        payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 4, height: 4 } },
+      });
+
+      // Tick 1: publishes frame 1, blits, paints, calls ackCooperativeFrame(1) -> flushes frame 2.
+      rafQueue.shift()?.(16);
+      assert.deepEqual(acknowledgedFrames, [1]);
+      assert.equal(fractalCanvas.context.puts[0]?.pixel0, 0xff11_1111);
+
+      // Tick 2: consumes frame 2 flushed by ackCooperativeFrame(1), acknowledges frame 2, and goes idle.
+      rafQueue.shift()?.(32);
+      assert.deepEqual(acknowledgedFrames, [1, 2]);
+      assert.equal(fractalCanvas.context.puts[1]?.pixel0, 0xff22_2222);
+      assert.equal(rafQueue.length, 0);
+    } finally {
+      WebAssembly.instantiate = origInstantiate;
+    }
+  });
+
+  void it("aborts async boot cleanly when WEB_WORKER_SHUTDOWN arrives before instantiate resolves", async () => {
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 2 });
+    const deferred = Promise.withResolvers<unknown>();
+    let initCalls = 0;
+    const origInstantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = (() => deferred.promise) as unknown as typeof WebAssembly.instantiate;
+
+    try {
+      const posted: WebHostReadyMessage[] = [];
+      const session = new WebPresenterSession(
+        msg => {
+          posted.push(msg);
+        },
+        undefined,
+        () => memory,
+      );
+      session.handleMessage({
+        type: WEB_WORKER_BOOT,
+        mode: WEB_MODE_SINGLE,
+        module: {},
+        fractalCanvas: new FakeCanvas(1, 1) as unknown as OffscreenCanvas,
+        overlayCanvas: new FakeCanvas(1, 1) as unknown as OffscreenCanvas,
+        pixelRatio: 1,
+      });
+      session.handleMessage({ type: WEB_WORKER_SHUTDOWN });
+
+      deferred.resolve({
+        exports: {
+          initRuntime: () => {
+            initCalls += 1;
+            return 1;
+          },
+        },
+      });
+      await new Promise(resolve => {
+        setTimeout(resolve, 0);
+      });
+
+      assert.equal(initCalls, 0);
+      assert.equal(posted.length, 0);
+    } finally {
+      WebAssembly.instantiate = origInstantiate;
+    }
+  });
+});

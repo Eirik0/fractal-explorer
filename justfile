@@ -44,9 +44,10 @@ build-server-release: build-ui
 build-server-dev:
   cargo build --locked -p fractal_server
 
-# Typecheck TypeScript and build production UI bundle
+# Typecheck TypeScript and build production UI bundles
 build-ui: check-types-ts
   npx vite build fractal-explorer-ui/src/server
+  npx vite build fractal-explorer-ui/src/web
 
 # Compile VS Code extension and package zero-dependency .vsix archive
 package-vsix:

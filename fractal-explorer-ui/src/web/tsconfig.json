@@ -1,0 +1,22 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "include": ["./main.ts", "./coi_bootstrap.ts"],
+  "exclude": ["./**/*_test.ts", "./**/*.test.ts", "./**/*test_support.ts", "./**/*_test/**"],
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "lib": ["DOM", "DOM.Iterable", "ESNext"],
+    "noEmit": false,
+    "outDir": "../../../target/ts-build/web",
+    "rootDir": ".",
+    "tsBuildInfoFile": "../../../target/ts-build/web.tsbuildinfo",
+    "types": []
+  },
+  "references": [
+    { "path": "../core_protocol" },
+    { "path": "../core_dom" },
+    { "path": "../core_worker" },
+    { "path": "./runtime" }
+  ]
+}

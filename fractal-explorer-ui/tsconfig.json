@@ -6,6 +6,9 @@
     { "path": "./src/core_worker" },
     { "path": "./src/server" },
     { "path": "./src/server/tsconfig.worker.json" },
+    { "path": "./src/web/runtime" },
+    { "path": "./src/web" },
+    { "path": "./src/web/workers" },
     { "path": "./tsconfig.node.json" }
   ]
 }
