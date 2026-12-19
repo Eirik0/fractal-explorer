@@ -1,5 +1,6 @@
 const MIN_ZOOM_FACTOR: f64 = -0.5;
 const MAX_ZOOM_FACTOR: f64 = 0.5;
+const MAX_ZOOM_STEPS: usize = 8;
 // Ensures adjacent pixels remain >= 2 ULPs apart across IEEE-754 exponent boundaries.
 // proof-ref: math_01#per-pixel-mantissa-ulp-floor-and-subnormal-guard
 const MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * 4.0;
@@ -152,25 +153,22 @@ impl CartesianSpace {
 
   /// Zooms centered on a specific pixel coordinate.
   ///
-  /// Uses exponential scaling (`new_scale = old_scale * (-zoom_factor).exp()`), clamping
-  /// `zoom_factor` to `[-0.5, 0.5]` per step, and stopping cleanly at the `f64` per-pixel precision
-  /// floor or finite overflow ceiling.
+  /// Uses exponential scaling (`new_scale = old_scale * (-zoom_factor).exp()`), clamping each call
+  /// to `[-4.0, 4.0]` and applying it in exact-difference `[-0.5, 0.5]` steps while stopping
+  /// cleanly at the `f64` per-pixel precision floor or finite overflow ceiling.
   ///
   /// `proof-ref: math_01#exponential-zoom-anchor-invariance`
   pub fn zoom(&mut self, center: Point<f64>, zoom_factor: f64) {
-    let clamped_factor = zoom_factor.clamp(MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
-    let scale_inv = self.scale_inv * (-clamped_factor).exp();
-    let scale_delta = self.scale_inv - scale_inv;
-    let candidate = Self {
-      image_size: self.image_size,
-      origin: Point::new(
-        self.origin.x + center.x * scale_delta,
-        self.origin.y - center.y * scale_delta,
-      ),
-      scale_inv,
-    };
-    if candidate.is_valid() {
-      *self = candidate;
+    let mut remaining = zoom_factor;
+    for _ in 0..MAX_ZOOM_STEPS {
+      if remaining == 0.0 {
+        break;
+      }
+      let step = remaining.clamp(MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
+      if !self.apply_zoom_step(center, step) {
+        break;
+      }
+      remaining -= step;
     }
   }
 
@@ -217,6 +215,24 @@ impl CartesianSpace {
       ),
       scale_inv,
     }
+  }
+
+  fn apply_zoom_step(&mut self, center: Point<f64>, step: f64) -> bool {
+    let scale_inv = self.scale_inv * (-step).exp();
+    let scale_delta = self.scale_inv - scale_inv;
+    let candidate = Self {
+      image_size: self.image_size,
+      origin: Point::new(
+        self.origin.x + center.x * scale_delta,
+        self.origin.y - center.y * scale_delta,
+      ),
+      scale_inv,
+    };
+    if !candidate.is_valid() {
+      return false;
+    }
+    *self = candidate;
+    true
   }
 
   fn is_valid(&self) -> bool {

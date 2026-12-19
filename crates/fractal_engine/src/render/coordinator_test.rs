@@ -236,11 +236,11 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
 
   for _ in 0..80 {
     coordinator
-      .apply_non_size_command(RenderCommand::Zoom { center: Point::new(4.0, 4.0), delta: -500.0 });
+      .apply_non_size_command(RenderCommand::Zoom { center: Point::new(4.0, 4.0), factor: 0.5 });
   }
   assert!(
     !coordinator
-      .apply_non_size_command(RenderCommand::Zoom { center: Point::new(4.0, 4.0), delta: -500.0 })
+      .apply_non_size_command(RenderCommand::Zoom { center: Point::new(4.0, 4.0), factor: 0.5 })
   );
   assert!(
     !coordinator.apply_non_size_command(RenderCommand::Pan { offset: Point::new(1.0e16, 0.0) })
@@ -435,14 +435,14 @@ enum CoordTraceOp {
   ResetView,
   SetSize { width: u32, height: u32 },
   StepWorker { force_yield: bool },
-  Zoom { delta: f64 },
+  Zoom { factor: f64 },
 }
 
 fn coord_trace_op_strategy() -> impl Strategy<Value = CoordTraceOp> {
   prop_oneof![
     (4_u32..=12, 4_u32..=12).prop_map(|(width, height)| CoordTraceOp::SetSize { width, height }),
     (-10.0_f64..=10.0, -10.0_f64..=10.0).prop_map(|(dx, dy)| CoordTraceOp::Pan { dx, dy }),
-    (-120.0_f64..=120.0).prop_map(|delta| CoordTraceOp::Zoom { delta }),
+    (-0.5_f64..=0.5).prop_map(|factor| CoordTraceOp::Zoom { factor }),
     Just(CoordTraceOp::ResetView),
     Just(CoordTraceOp::Pause),
     any::<bool>().prop_map(|force_yield| CoordTraceOp::StepWorker { force_yield }),
@@ -499,10 +499,10 @@ proptest! {
             BeginCommand::AcknowledgeNoOp { seq } => frame_state.acknowledge_seq(seq),
           }
         }
-        CoordTraceOp::Zoom { delta } => {
+        CoordTraceOp::Zoom { factor } => {
           next_seq += 1;
           match coordinator
-            .begin_command(next_seq, RenderCommand::Zoom { center: Point::new(2.0, 2.0), delta })
+            .begin_command(next_seq, RenderCommand::Zoom { center: Point::new(2.0, 2.0), factor })
           {
             BeginCommand::Drain { batch } => {
               queue.clear();

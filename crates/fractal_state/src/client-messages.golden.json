@@ -1,7 +1,7 @@
 [
   { "seq": 1, "command": { "type": "0", "width": 1920, "height": 1080 } },
   { "seq": 2, "command": { "type": "1", "dx": 12.5, "dy": -4.25 } },
-  { "seq": 3, "command": { "type": "2", "x": 400.5, "y": 300.25, "delta": -120.5 } },
+  { "seq": 3, "command": { "type": "2", "x": 400.5, "y": 300.25, "factor": 0.125 } },
   { "seq": 4, "command": { "type": "3", "fractal": { "fractal": "1" } } },
   { "seq": 5, "command": { "type": "3", "fractal": { "fractal": "0", "cx": -0.8, "cy": 0.156 } } },
   {

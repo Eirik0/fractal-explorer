@@ -54,6 +54,28 @@ fn zoom_is_exponential_and_reversible() {
   let mut single_step = initial;
   single_step.zoom(anchor, 0.5);
   assert!((space.scale_inv - single_step.scale_inv).abs() < 1e-15);
+
+  // Factors beyond 0.5 decompose into <= 0.5 steps and clamp cleanly at +-4.0.
+  let mut pinch = initial;
+  let anchor_re = pinch.transform_x(anchor.x);
+  let anchor_im = pinch.transform_y(anchor.y);
+  pinch.zoom(anchor, std::f64::consts::LN_2);
+  assert!((pinch.scale_inv - initial.scale_inv * 0.5).abs() < 1e-15);
+  assert!((pinch.transform_x(anchor.x) - anchor_re).abs() < 1e-12);
+  assert!((pinch.transform_y(anchor.y) - anchor_im).abs() < 1e-12);
+  pinch.zoom(anchor, -std::f64::consts::LN_2);
+  assert!((pinch.scale_inv - initial.scale_inv).abs() < 1e-15);
+
+  let mut capped = initial;
+  capped.zoom(anchor, 10.0);
+  let mut exact_cap = initial;
+  exact_cap.zoom(anchor, 4.0);
+  assert_eq!(capped, exact_cap);
+  let mut capped_out = initial;
+  capped_out.zoom(anchor, -10.0);
+  let mut exact_cap_out = initial;
+  exact_cap_out.zoom(anchor, -4.0);
+  assert_eq!(capped_out, exact_cap_out);
 }
 
 #[test]

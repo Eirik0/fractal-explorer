@@ -62,7 +62,7 @@ export interface ClientZoom {
   readonly type: typeof CLIENT_ZOOM;
   readonly x: number;
   readonly y: number;
-  readonly delta: number;
+  readonly factor: number;
 }
 
 export interface ClientFractalSettings {

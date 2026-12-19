@@ -6,7 +6,6 @@ use fractal_core::{CartesianSpace, Point, Rect, SafeImage, SafeImageView, Size};
 use super::frame::SplitLine;
 
 pub(super) const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
-pub(super) const ZOOM_SENSITIVITY: f64 = 0.001;
 
 #[derive(Debug)]
 pub(super) struct ViewportState {

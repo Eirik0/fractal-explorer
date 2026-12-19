@@ -6,13 +6,13 @@ use super::config::RenderConfig;
 use super::frame::{FrameState, RenderStart, SplitLine, cropped_regions};
 use super::pass::PASSES;
 use super::task::{RenderResult, RenderTask, RenderWork};
-use super::viewport::{INITIAL_BOUNDS, ViewportState, ZOOM_SENSITIVITY, partition_viewport};
+use super::viewport::{INITIAL_BOUNDS, ViewportState, partition_viewport};
 
 #[derive(Clone, Debug)]
 pub enum RenderCommand {
   SetSize { size: Size<u32> },
   Pan { offset: Point<f64> },
-  Zoom { center: Point<f64>, delta: f64 },
+  Zoom { center: Point<f64>, factor: f64 },
   ResetView,
   SetConfig { config: RenderConfig },
 }
@@ -291,8 +291,8 @@ impl RenderCoordinator {
       RenderCommand::Pan { offset } => {
         self.update_viewport_space(|space| space.translate(Point::new(-offset.x, -offset.y)))
       }
-      RenderCommand::Zoom { center, delta } => {
-        self.update_viewport_space(|space| space.zoom(center, -delta * ZOOM_SENSITIVITY))
+      RenderCommand::Zoom { center, factor } => {
+        self.update_viewport_space(|space| space.zoom(center, factor))
       }
       RenderCommand::ResetView => {
         self.update_viewport_space(|space| space.set_bounds(INITIAL_BOUNDS))

@@ -17,7 +17,7 @@ fn golden_client_messages_round_trip() {
       ClientEnvelope { seq: 2, command: ClientMessage::Pan { dx: 12.5, dy: -4.25 } },
       ClientEnvelope {
         seq: 3,
-        command: ClientMessage::Zoom { x: 400.5, y: 300.25, delta: -120.5 },
+        command: ClientMessage::Zoom { x: 400.5, y: 300.25, factor: 0.125 },
       },
       ClientEnvelope {
         seq: 4,
@@ -153,9 +153,9 @@ fn domain_conversions_and_serialize_server_init() {
     RenderCommand::Pan { offset } if offset == Point::new(1.5, -2.5)
   ));
   assert!(matches!(
-    ClientCommand::Zoom { center: Point::new(10.0, 20.0), delta: -5.0 }
+    ClientCommand::Zoom { center: Point::new(10.0, 20.0), factor: 0.25 }
       .into_render_command(&mut config),
-    RenderCommand::Zoom { center, delta } if center == Point::new(10.0, 20.0) && (delta - -5.0).abs() < f64::EPSILON
+    RenderCommand::Zoom { center, factor } if center == Point::new(10.0, 20.0) && (factor - 0.25).abs() < f64::EPSILON
   ));
   assert!(matches!(
     ClientCommand::ResetView.into_render_command(&mut config),
@@ -346,7 +346,7 @@ fn valid_client_envelope_strategy() -> impl Strategy<Value = ClientEnvelope> {
   let pan =
     (exact_float.clone(), exact_float.clone()).prop_map(|(dx, dy)| ClientMessage::Pan { dx, dy });
   let zoom = (exact_float.clone(), exact_float.clone(), exact_float)
-    .prop_map(|(x, y, delta)| ClientMessage::Zoom { x, y, delta });
+    .prop_map(|(x, y, factor)| ClientMessage::Zoom { x, y, factor });
   let fractal = prop_oneof![
     Just(FractalDescriptor::Mandelbrot),
     (julia_coord.clone(), julia_coord).prop_map(|(cx, cy)| FractalDescriptor::Julia { cx, cy }),

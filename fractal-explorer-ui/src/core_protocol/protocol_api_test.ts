@@ -36,7 +36,7 @@ void describe("Emitted protocol_api golden wire contract", () => {
     const envelopes: readonly ClientEnvelope[] = [
       { seq: 1, command: { type: CLIENT_RESIZE, width: 1920, height: 1080 } },
       { seq: 2, command: { type: CLIENT_PAN, dx: 12.5, dy: -4.25 } },
-      { seq: 3, command: { type: CLIENT_ZOOM, x: 400.5, y: 300.25, delta: -120.5 } },
+      { seq: 3, command: { type: CLIENT_ZOOM, x: 400.5, y: 300.25, factor: 0.125 } },
       {
         seq: 4,
         command: { type: CLIENT_FRACTAL_SETTINGS, fractal: { fractal: FRACTAL_MANDELBROT } },

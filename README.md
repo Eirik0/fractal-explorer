@@ -19,10 +19,10 @@ occupied) to an `OffscreenCanvas` inside a Web Worker:
   checks and Brent's cycle detection with selectable render strategies
   (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, and
   `Scanline`).
-- **Responsive browser frontend:** Uses Pointer Events with pointer capture for panning,
-  cursor-centered wheel zooming, optional native HiDPI (`devicePixelRatio`) rendering, and live
-  settings for fractal parameters, thread count, iterations, UI theme, and cyclic RGB color
-  palettes.
+- **Responsive browser frontend:** Uses Pointer Events with pointer capture for panning and
+  two-finger pinch-to-zoom, cursor-centered wheel zooming, optional native HiDPI
+  (`devicePixelRatio`) rendering, and live settings for fractal parameters, thread count,
+  iterations, UI theme, and cyclic RGB color palettes.
 
 ## Prerequisites
 
@@ -105,8 +105,9 @@ launch:
 
 ## Controls
 
-- **Pan:** Primary-button drag (or touch drag) on the canvas.
-- **Zoom:** Scroll wheel over the canvas (zooms centered on the pointer).
+- **Pan:** Primary-button drag (or one-finger touch drag) on the canvas.
+- **Zoom:** Scroll wheel over the canvas (zooms centered on the pointer), or two-finger pinch on
+  touchscreens (simultaneous zoom and midpoint pan).
 - **Reset View (`↺`, `R`, or `Home`):** Recenter and reset the viewport to its default bounds.
 - **Settings (`⚙`):**
   - **General:** Panel theme (opacity, background/text colors) and display (native HiDPI pixel

@@ -88,7 +88,7 @@ impl Error for ClientMessageError {
 pub enum ClientCommand {
   Resize { size: Size<u32> },
   Pan { offset: Point<f64> },
-  Zoom { center: Point<f64>, delta: f64 },
+  Zoom { center: Point<f64>, factor: f64 },
   FractalSettings { fractal: Fractal },
   RenderSettings { max_iterations: u32, strategy: RenderStrategy, passes: PassMask },
   ColorSettings { palette: Palette },
@@ -104,7 +104,7 @@ impl ClientCommand {
     match self {
       Self::Resize { size } => RenderCommand::SetSize { size },
       Self::Pan { offset } => RenderCommand::Pan { offset },
-      Self::Zoom { center, delta } => RenderCommand::Zoom { center, delta },
+      Self::Zoom { center, factor } => RenderCommand::Zoom { center, factor },
       Self::ResetView => RenderCommand::ResetView,
       Self::FractalSettings { fractal } => {
         config.fractal = fractal;
@@ -270,7 +270,7 @@ enum ClientMessage {
   #[serde(rename = "1")]
   Pan { dx: f64, dy: f64 },
   #[serde(rename = "2")]
-  Zoom { x: f64, y: f64, delta: f64 },
+  Zoom { x: f64, y: f64, factor: f64 },
   #[serde(rename = "3")]
   FractalSettings { fractal: FractalDescriptor },
   #[serde(rename = "4", rename_all = "camelCase")]
@@ -309,7 +309,7 @@ impl TryFrom<ClientMessage> for ClientCommand {
         Ok(Self::Resize { size })
       }
       ClientMessage::Pan { dx, dy } => Ok(Self::Pan { offset: Point::new(dx, dy) }),
-      ClientMessage::Zoom { x, y, delta } => Ok(Self::Zoom { center: Point::new(x, y), delta }),
+      ClientMessage::Zoom { x, y, factor } => Ok(Self::Zoom { center: Point::new(x, y), factor }),
       ClientMessage::FractalSettings { fractal } => {
         Ok(Self::FractalSettings { fractal: fractal.into() })
       }
