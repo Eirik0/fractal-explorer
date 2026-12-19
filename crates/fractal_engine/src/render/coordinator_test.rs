@@ -71,6 +71,12 @@ fn exec_pause(coordinator: &mut RenderCoordinator, frame_state: &mut FrameState)
   assert!(assignments.is_empty());
 }
 
+fn advance_first_pass(assignments: &[WorkerAssignment]) {
+  for assignment in assignments {
+    assignment.task.control.set_current_pass(1);
+  }
+}
+
 fn apply_frame_update_tiles(
   canvas: &mut Vec<u32>,
   canvas_size: &mut Option<Size<u32>>,
@@ -144,6 +150,8 @@ fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
 
   let initial = coordinator.start_render(0, &mut frame_state);
   assert_eq!(initial.len(), 4);
+  assert!(cursor.poll(&frame_state, size).is_none());
+  advance_first_pass(&initial);
   let update = cursor.poll(&frame_state, size).expect("initial render frame");
   assert_eq!(update.render_id, 1);
   assert_eq!(update.splits.len(), 3);
@@ -157,6 +165,7 @@ fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
   let restarted_tasks =
     exec_command(&mut coordinator, &mut frame_state, 7, RenderCommand::SetSize { size });
   assert_eq!(restarted_tasks.len(), 4);
+  advance_first_pass(&restarted_tasks);
   let restarted = cursor.poll(&frame_state, size).expect("restarted frame");
   assert_eq!(restarted.render_id, 2);
   assert_eq!(restarted.acknowledged_seq, 7);
@@ -175,6 +184,7 @@ fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
     RenderCommand::Pan { offset: Point::new(1.0, 0.0) },
   );
   assert_eq!(reused_tasks.len(), 4);
+  advance_first_pass(&reused_tasks);
   let reused = cursor.poll(&frame_state, size).expect("reused buffer frame");
   assert_eq!(Arc::as_ptr(&reused.image), second_image_ptr);
 }
@@ -198,6 +208,7 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
     BeginCommand::AcknowledgeNoOp { seq: 3 }
   ));
   frame_state.acknowledge_seq(3);
+  advance_first_pass(&initial);
   let update = cursor.poll(&frame_state, size).expect("active render frame");
   assert_eq!(update.render_id, 1);
   assert_eq!(update.acknowledged_seq, 3);
@@ -325,8 +336,8 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
   expected_space.set_image_size(final_size);
   assert_eq!(viewport.cartesian_space(), expected_space);
 
-  let mut cursor = FrameCursor::new();
-  let update = cursor.poll(&frame_state, final_size).expect("final batch frame");
+  advance_first_pass(&assignments);
+  let update = FrameCursor::new().poll(&frame_state, final_size).expect("final batch frame");
   assert_eq!(update.render_id, 2);
   assert_eq!(update.acknowledged_seq, 16);
   assert_eq!(update.viewport_pose, expected_space.pose());
@@ -373,6 +384,9 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
     .into();
 
   let mut completed = Vec::new();
+  for assignment in &queue {
+    assignment.task.control.set_current_pass(1);
+  }
   let update = cursor.poll(&frame_state, size).expect("split frame");
   assert_eq!(update.splits.len(), 1);
   completed.extend_from_slice(&update.completed);
@@ -388,6 +402,7 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
   // `complete_worker(Yield)` must re-arm `schedule_splits()` when idle threads exist and refresh
   // `FrameState` controls.
   assert!(resumed[0].task.control.is_splitting());
+  resumed[0].task.control.set_current_pass(1);
   resumed[0].task.control.set_current_pixel(Point::new(3, 5));
   let update = cursor.poll(&frame_state, size).expect("resumed cursor frame");
   assert!(update.cursors.contains(&Point::new(3, 5)));
