@@ -165,6 +165,7 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
       **os.environ,
       "INPUT_TOOLCHAIN": "",
       "INPUT_COMPONENTS": "rustfmt",
+      "INPUT_TARGETS": "",
       "GITHUB_OUTPUT": str(live_out),
     },
     check=False,
@@ -175,6 +176,28 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
   assert live_out.read_text(encoding="utf-8").splitlines() == [
     f"toolchain={expected_channel}",
     "components=rustfmt,clippy",
+    "targets=wasm32-unknown-unknown",
+  ]
+
+  nightly_out = tmp_path / "nightly_out.txt"
+  res_nightly = subprocess.run(
+    [bash_bin, "-c", script],
+    cwd=config.REPO_ROOT,
+    env={
+      **os.environ,
+      "INPUT_TOOLCHAIN": "nightly-2026-12-03",
+      "INPUT_COMPONENTS": "miri,rust-src",
+      "INPUT_TARGETS": "wasm32-unknown-unknown",
+      "GITHUB_OUTPUT": str(nightly_out),
+    },
+    check=False,
+    capture_output=True,
+    text=True,
+  )
+  assert res_nightly.returncode == 0, res_nightly.stderr
+  assert nightly_out.read_text(encoding="utf-8").splitlines() == [
+    "toolchain=nightly-2026-12-03",
+    "components=miri,rust-src",
     "targets=wasm32-unknown-unknown",
   ]
 
@@ -193,6 +216,7 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
       **os.environ,
       "INPUT_TOOLCHAIN": "",
       "INPUT_COMPONENTS": "",
+      "INPUT_TARGETS": "",
       "GITHUB_OUTPUT": str(multi_out),
     },
     check=False,

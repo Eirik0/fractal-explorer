@@ -259,6 +259,15 @@ frontend_dir = "fractal-explorer-ui/src/server"
 frontend_port = 5173
 ready_marker_prefix = "Listening on"
 
+[wasm]
+artifact_name = "fractal_wasm"
+initial_memory_bytes = 16777216
+max_memory_bytes = 2147483648
+package = "fractal_wasm"
+single_target_dir = "target/wasm-single"
+stack_size_bytes = 1048576
+threaded_target_dir = "target/wasm-threaded"
+
 [release]
 archive_prefix = "fractal_explorer"
 binary_name = "fractal_explorer"

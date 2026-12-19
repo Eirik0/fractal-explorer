@@ -39,7 +39,8 @@ occupied) to an `OffscreenCanvas` inside a Web Worker:
 - **Rust (`rustup`):** Exact-pinned stable Rust (`clippy` + `wasm32-unknown-unknown`, auto-selected
   from [`rust-toolchain.toml`](rust-toolchain.toml)) plus the pinned nightly `rustfmt` toolchain
   declared in [`.github/ci.toml`](.github/ci.toml) (`RUST_NIGHTLY_TOOLCHAIN`; install with
-  `--component rustfmt`, and add `--component miri,rust-src` for `just check-deep`).
+  `--component rustfmt`, and add `--component miri,rust-src --target wasm32-unknown-unknown` for
+  `just check-deep`).
 - **Git blame setup (optional):** Run `git config blame.ignoreRevsFile .git-blame-ignore-revs` so
   local `git blame` and editor blame annotations skip repository-wide formatting sweeps (matching
   GitHub's web UI).
@@ -135,19 +136,23 @@ launch:
 
 ## Repository Layout
 
-- `crates/` — Four-crate Rust workspace:
+- `crates/` — Five-crate Rust workspace:
   - `fractal_core/` — Zero-dependency core primitives (`CartesianSpace`, `Palette`, `SafeImage` with
     atomic `64x64` dirty-tile bitmasks and `DirtyTileBatch`, and `TaskControl`).
   - `fractal_engine/` — Pure escape-time kernels (`fractals`: `Mandelbrot`, `Julia`, unified
-    scalar/scalar-FMA + runtime-dispatched AVX2+FMA / NEON SIMD) and runtime-agnostic progressive
-    rendering (`render`: `RenderCoordinator` work-stealing & command coalescing, `PackedCellGrid`,
-    `RenderTask`, `YieldBudget`).
+    scalar/scalar-FMA + runtime-dispatched AVX2+FMA / NEON / `wasm32` `simd128` SIMD) and
+    runtime-agnostic progressive rendering (`render`: `RenderCoordinator` work-stealing & command
+    coalescing, `PackedCellGrid`, `RenderTask`, `YieldBudget`).
   - `fractal_state/` — `serde` + `serde_json` wire DTOs (`wire`: `SequencedClientCommand`,
     `ClientCommand`, `ServerMessage`), fallible input validation, `64x64` dirty-tile + binary
     `FrameAck` `frame_codec`, and standalone release benchmark `examples/bench_render.rs`.
   - `fractal_server/` — Native `fractal_explorer` binary (`axum` HTTP/WebSocket server, localhost
     auth/CSP, `ThreadWorker` pool, `RenderHandle`, `rAF` `FrameAck` back-pressure, and embedded
     production UI).
+  - `fractal_wasm/` — Zero-dependency WebAssembly compute host (`cdylib` + `rlib`, `pub mod abi`,
+    dynamic `1/32` linear-memory pixel governor, lock-free SPSC command ring, `1x` `4 B/px`
+    shared-memory `SafeImage` dirty-tile descriptor slot, futex-parked Compute Worker pool, and
+    single-threaded `YieldBudget` cooperative fallback).
 - `docs/` — Plain-English polyglot style guides (`docs/style/01_architecture_and_strata.md` through
   `05_python_and_tooling.md`) and deductive IEEE-754, escape-time kernel, and lock-free concurrency
   proofs (`docs/proofs/math_01_ieee754_and_kernels.md`,
@@ -156,17 +161,18 @@ launch:
   `decodeFrame`, `FramePresenter` dirty-rect merging + `encodeFrameAck`, `OverlayRenderer`,
   `Viewport`, `mouse_controller.ts`, `keyboard_controller.ts`, and tabbed settings UI).
 - `project.toml` & `tarski.toml` — Declarative project manifest (`[topology]`, single-authority
-  `[[targets]]` Target-DAG, `[[contracts]]`, `[launcher]`, `[release]`, `[review]`) paired with
-  `100%`-portable Stratum `S0` framework lint policy and `S1` complexity thresholds.
+  `[[targets]]` Target-DAG, `[[contracts]]`, `[launcher]`, `[release]`, `[review]`, `[wasm]`) paired
+  with `100%`-portable Stratum `S0` framework lint policy and `S1` complexity thresholds.
 - `tools/ci/` — Declarative Target-DAG CI compiler (`project.toml` + `.github/ci.toml` -> static
   per-OS `.github/workflows/ci.yaml` with `setup-tarski` / `TARSKI_BIN` binary handoff), PR
   reverse-dependency change detector, terminal gate evaluator, `CWD`-safe Git subprocess boundary
   (`git_cli.py`), declarative JSON/TOML boundary decoders (`decoders.py`), multi-OS release
   planner/packager (`release.py`), and co-located `pytest`/`Hypothesis` `*_test.py` suites.
 - `tools/tasks/` — Cross-OS workspace task runners: content-addressed incremental Target-DAG runner
-  for `just check` and `just fix` (`check/`), `.venv`-safe cleanup helper (`clean.py`), diff-scoped
-  `cargo-mutants` runner (`mutants.py`), and deterministic Python `zipfile` `.vsix` packager
-  (`package_vsix.py`) with co-located `*_test.py` suites.
+  for `just check` and `just fix` (`check/`), dual-target WebAssembly builder (`build_wasm.py`),
+  `.venv`-safe cleanup helper (`clean.py`), diff-scoped `cargo-mutants` runner (`mutants.py`), and
+  deterministic Python `zipfile` `.vsix` packager (`package_vsix.py`) with co-located `*_test.py`
+  suites.
 - `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`,
   `rust-and-os.txt`, `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
 - `tools/launcher/` — Standard-library Python supervisor for `dev` server lifecycle management
