@@ -12,7 +12,6 @@ import {
   createSelectSetting,
   createSliderSetting,
   createStatusNote,
-  createStatusPill,
   createSwatchButton,
 } from "./controls_dom.ts";
 
@@ -26,6 +25,11 @@ class FakeControlElement {
     add: (...items: string[]): void => {
       for (const item of items) {
         this.classList.tokens.add(item);
+      }
+    },
+    remove: (...items: string[]): void => {
+      for (const item of items) {
+        this.classList.tokens.delete(item);
       }
     },
     has: (item: string): boolean => this.classList.tokens.has(item),
@@ -351,9 +355,8 @@ void describe("controls_dom builders", () => {
     });
   });
 
-  void it("locks sliders when max <= min and builds dismissible fallback status notes and pills", () => {
+  void it("locks sliders when max <= min and builds fallback status notes", () => {
     withFakeDocument(() => {
-      const abort = new AbortController();
       const lockedSlider = createSliderSetting(
         "Threads:",
         { min: 1, max: 1, step: 1 },
@@ -378,27 +381,6 @@ void describe("controls_dom builders", () => {
       assert.equal(note.tagName, "P");
       assert.equal(note.classList.has("setting-note"), true);
       assert.equal(note.textContent, "Single-threaded mode");
-
-      const pill = createStatusPill(
-        "Single-threaded mode",
-        abort.signal,
-      ) as unknown as FakeControlElement;
-      assert.equal(pill.attributes.get("role"), "status");
-      assert.equal(pill.classList.has("status-pill"), true);
-      assert.equal(pill.removed, false);
-      const [iconSpan, textSpan] = pill.findAllByTag("span");
-      assert.ok(iconSpan && textSpan);
-      assert.equal(iconSpan.classList.has("status-pill-icon"), true);
-      assert.equal(iconSpan.attributes.get("aria-hidden"), "true");
-      assert.equal(iconSpan.textContent, "\u26a0\ufe0f");
-      assert.equal(textSpan.textContent, "Single-threaded mode");
-      const [dismissBtn] = pill.findAllByTag("button");
-      assert.ok(dismissBtn);
-      assert.equal(dismissBtn.type, "button");
-      assert.equal(dismissBtn.textContent, "\u2715");
-      dismissBtn.dispatch("click");
-      assert.equal(pill.removed, true);
-      abort.abort();
     });
   });
 });

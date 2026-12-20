@@ -257,12 +257,15 @@ async fn ws_session_handoff_evicts_back_pressured_client_and_resets_sequence() {
   // numbers.
   let mut stream2 = connect_ws(addr, app_state.auth()).await;
   drop(read_server_ws_frame(&mut stream2).await.unwrap());
-  let evicted_closed = tokio::time::timeout(Duration::from_secs(3), async {
-    matches!(read_server_ws_frame(&mut stream).await, None | Some((8, _)))
-  })
-  .await
-  .unwrap();
-  assert!(evicted_closed, "evicted back-pressured WebSocket must tear down promptly");
+  let (close_opcode, close_payload) =
+    tokio::time::timeout(Duration::from_secs(3), read_server_ws_frame(&mut stream))
+      .await
+      .unwrap()
+      .expect("evicted back-pressured WebSocket must receive explicit close frame");
+  assert_eq!(close_opcode, 8);
+  assert!(close_payload.len() >= 2);
+  assert_eq!(u16::from_be_bytes([close_payload[0], close_payload[1]]), WS_CLOSE_SUPERSEDED);
+  assert_eq!(std::str::from_utf8(&close_payload[2..]).unwrap(), WS_CLOSE_SUPERSEDED_REASON);
 
   let same_resize = encode_masked_client_frame(
     true,
@@ -280,6 +283,41 @@ async fn ws_session_handoff_evicts_back_pressured_client_and_resets_sequence() {
   let tile_count = u32::from_le_bytes(refresh[44..48].try_into().unwrap());
   assert_eq!(refresh_ack_seq, 1);
   assert_eq!(tile_count, 1);
+
+  server_task.abort();
+}
+
+#[tokio::test]
+async fn ws_superseded_client_sending_command_still_receives_close_4000() {
+  let (addr, app_state, server_task) = spawn_test_server(2).await;
+  let mut stream1 = connect_ws(addr, app_state.auth()).await;
+  drop(read_server_ws_frame(&mut stream1).await.unwrap());
+
+  // Preempt stream1 by connecting stream2, then immediately stream a command on stream1 so
+  // `handle_incoming_messages` can observe `!handle_command_if_active` before `wait_until_stale`
+  // wins `select!`, verifying both exit paths flush CloseFrame(4000).
+  let mut stream2 = connect_ws(addr, app_state.auth()).await;
+  let pan =
+    encode_masked_client_frame(true, 1, br#"{"seq":1,"command":{"type":"1","dx":4.0,"dy":0.0}}"#);
+  drop(stream1.write_all(&pan).await);
+  drop(read_server_ws_frame(&mut stream2).await.unwrap());
+
+  let (close_opcode, close_payload) = tokio::time::timeout(Duration::from_secs(3), async {
+    loop {
+      let frame = read_server_ws_frame(&mut stream1)
+        .await
+        .expect("superseded WebSocket must receive explicit close frame before EOF");
+      if frame.0 == 8 {
+        return frame;
+      }
+    }
+  })
+  .await
+  .unwrap();
+  assert_eq!(close_opcode, 8);
+  assert!(close_payload.len() >= 2);
+  assert_eq!(u16::from_be_bytes([close_payload[0], close_payload[1]]), WS_CLOSE_SUPERSEDED);
+  assert_eq!(std::str::from_utf8(&close_payload[2..]).unwrap(), WS_CLOSE_SUPERSEDED_REASON);
 
   server_task.abort();
 }

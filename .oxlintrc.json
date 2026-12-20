@@ -172,6 +172,7 @@
       "files": [
         "fractal-explorer-ui/src/core_worker/**/*.ts",
         "fractal-explorer-ui/src/server/client.ts",
+        "fractal-explorer-ui/src/server/client_test.ts",
         "fractal-explorer-ui/src/web/runtime/**/*.ts",
         "fractal-explorer-ui/src/web/workers/**/*.ts"
       ],

@@ -1,16 +1,24 @@
 import { initializeKeyboardController } from "../core_dom/keyboard_controller.ts";
 import { initializeMouseController } from "../core_dom/mouse_controller.ts";
 import { initializeSettingsController } from "../core_dom/settings/controller.ts";
+import { createActionStatusPill } from "../core_dom/status_pill_dom.ts";
 import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "../core_dom/viewport.ts";
 import { AppStateStore, createInitialAppState } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
 import { WORKER_INIT, type WorkerMessage } from "../core_worker/worker_api.ts";
 import { createWorkerRenderTransport } from "../core_worker/worker_render_transport.ts";
 import { readServerMessage } from "../core_worker/worker_transport.ts";
+import {
+  ServerConnectionController,
+  createReconnectMessage,
+  createVisibilityMessage,
+  parseConnectionStatus,
+} from "./connection_controller.ts";
 
 const fractalCanvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
 const overlayCanvas = document.querySelector<HTMLCanvasElement>("#overlay-canvas");
-assert(fractalCanvas && overlayCanvas, "Required canvas elements not found");
+const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
+assert(fractalCanvas && overlayCanvas && settingsPane, "Required canvas elements not found");
 
 const initialPixelRatio = getDevicePixelRatio();
 const { width: initialWidth, height: initialHeight } = getInitialCanvasSize(initialPixelRatio);
@@ -26,8 +34,33 @@ const worker = new Worker(new URL("client.ts", import.meta.url), { type: "module
 const transport = createWorkerRenderTransport(worker);
 let store: AppStateStore | undefined = undefined;
 
+const connectionPill = createActionStatusPill(() => {
+  connectionController.handleActionClick();
+});
+settingsPane.before(connectionPill.element);
+
+const connectionController = new ServerConnectionController({
+  postReconnect: force => {
+    worker.postMessage(createReconnectMessage(force));
+  },
+  postVisibility: visible => {
+    worker.postMessage(createVisibilityMessage(visible));
+  },
+  scheduleTimeout: (callback, delayMs) => globalThis.setTimeout(callback, delayMs),
+  cancelTimeout: id => {
+    globalThis.clearTimeout(id);
+  },
+  pill: connectionPill,
+});
+
 worker.addEventListener("message", (event: MessageEvent<unknown>) => {
+  const statusMessage = parseConnectionStatus(event.data);
+  if (statusMessage) {
+    connectionController.applyStatus(statusMessage.status);
+    return;
+  }
   const message = readServerMessage(event);
+  connectionController.handleConnected();
   if (store === undefined) {
     store = new AppStateStore(createInitialAppState(message));
     const viewport = new Viewport(transport);
@@ -38,6 +71,22 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
   store.applyServerInit(message);
 });
+
+document.addEventListener("visibilitychange", () => {
+  connectionController.handleVisibilityChange(document.visibilityState !== "hidden");
+});
+
+globalThis.addEventListener("focus", () => {
+  connectionController.handleFocus();
+});
+
+globalThis.addEventListener("online", () => {
+  connectionController.handleOnline();
+});
+
+// Synchronize initial visibility before WORKER_INIT so background-opened tabs start with
+// #visible = false instead of assuming foreground focus.
+connectionController.handleVisibilityChange(document.visibilityState !== "hidden");
 
 const initMessage: WorkerMessage = {
   type: WORKER_INIT,

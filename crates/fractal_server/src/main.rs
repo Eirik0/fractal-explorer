@@ -17,7 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use axum::extract::State;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -27,6 +27,7 @@ use fractal_state::frame_codec::{decode_frame_ack, encode_frame, next_frame_seq}
 use fractal_state::wire::{
   MAX_IMAGE_PIXELS,
   ServerMessage,
+  WS_CLOSE_SUPERSEDED,
   encode_server_message,
   parse_client_command,
 };
@@ -58,7 +59,15 @@ const ACTIVE_PROGRESS_INTERVAL: Duration = Duration::from_millis(8);
 const MAX_WS_FRAME_SIZE: usize = 256 * 1024;
 const MAX_WS_MESSAGE_SIZE: usize = 256 * 1024;
 const WS_WRITE_BUFFER_SIZE: usize = 128 * 1024;
+const WS_CLOSE_SUPERSEDED_REASON: &str = "Superseded by another tab";
+const WS_CLOSE_HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(200);
 const MAX_WS_WRITE_BUFFER_SIZE: usize = 136 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StreamExit {
+  Superseded,
+  Closed,
+}
 
 const _: () = assert!((MAX_WS_WRITE_BUFFER_SIZE as u64) >= MAX_IMAGE_PIXELS * 4 + 4 * 1024 * 1024);
 
@@ -264,7 +273,7 @@ fn service_unavailable_response() -> Response {
 async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
   let (guard, config) = app_state.connect_client();
   let client_id = guard.client_id();
-  let (mut sender, receiver) = socket.split();
+  let (mut sender, mut receiver) = socket.split();
   let (ack_gate, ack_rx) = FrameAckGate::new();
 
   let init_message = ServerMessage::from(config);
@@ -272,27 +281,49 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
   if let Err(e) = sender.send(Message::Text(init_json.into())).await {
     eprintln!("Error sending init message: {e}");
   } else {
-    tokio::select! {
-      () = app_state.wait_until_stale(client_id) => {},
-      () = handle_incoming_messages(receiver, app_state, client_id, &ack_gate) => {},
-      () = send_frames(sender, app_state, client_id, &ack_gate, ack_rx) => {},
+    let exit = tokio::select! {
+      () = app_state.wait_until_stale(client_id) => StreamExit::Superseded,
+      exit = handle_incoming_messages(&mut receiver, app_state, client_id, &ack_gate) => exit,
+      exit = send_frames(&mut sender, app_state, client_id, &ack_gate, ack_rx) => exit,
+    };
+    if exit == StreamExit::Superseded
+      && sender
+        .send(Message::Close(Some(CloseFrame {
+          code: WS_CLOSE_SUPERSEDED,
+          reason: WS_CLOSE_SUPERSEDED_REASON.into(),
+        })))
+        .await
+        .is_ok()
+    {
+      // Drain unread in-flight frames until the peer echoes Close or EOF so closing the TCP socket
+      // sends a clean FIN rather than a kernel RST that wipes CloseFrame(4000) on the client.
+      drop(
+        tokio::time::timeout(WS_CLOSE_HANDSHAKE_TIMEOUT, async {
+          while let Some(Ok(msg)) = receiver.next().await {
+            if matches!(msg, Message::Close(_)) {
+              break;
+            }
+          }
+        })
+        .await,
+      );
     }
   }
   drop(guard);
 }
 
 async fn handle_incoming_messages(
-  mut receiver: SplitStream<WebSocket>,
+  receiver: &mut SplitStream<WebSocket>,
   app_state: &AppState,
   client_id: u64,
   ack_gate: &FrameAckGate,
-) {
+) -> StreamExit {
   while let Some(message) = receiver.next().await {
     match message {
       Ok(Message::Text(text)) => match parse_client_command(&text) {
         Ok(command) => {
           if !app_state.handle_command_if_active(client_id, command) {
-            break;
+            return StreamExit::Superseded;
           }
         }
         Err(e) => eprintln!("Error parsing message: {e}"),
@@ -303,29 +334,30 @@ async fn handle_incoming_messages(
         }
         Err(e) => eprintln!("Error decoding frame ack: {e}"),
       },
-      Ok(Message::Close(_)) => break,
+      Ok(Message::Close(_)) => return StreamExit::Closed,
       Ok(Message::Ping(_) | Message::Pong(_)) => {}
       Err(e) => {
         eprintln!("Error receiving message: {e}");
-        break;
+        return StreamExit::Closed;
       }
     }
   }
+  StreamExit::Closed
 }
 
 async fn send_frames(
-  mut sender: SplitSink<WebSocket, Message>,
+  sender: &mut SplitSink<WebSocket, Message>,
   app_state: &AppState,
   client_id: u64,
   ack_gate: &FrameAckGate,
   mut ack_rx: watch::Receiver<u32>,
-) {
+) -> StreamExit {
   let mut sent_frame_seq = 0_u32;
   let mut cursor = FrameCursor::new();
 
   loop {
     if sent_frame_seq != 0 && ack_rx.wait_for(|&ack| ack == sent_frame_seq).await.is_err() {
-      break;
+      return StreamExit::Closed;
     }
     let frame_notified = app_state.frame_notify().notified();
     tokio::pin!(frame_notified);
@@ -341,7 +373,7 @@ async fn send_frames(
         drop(frame);
         if let Err(e) = sender.send(Message::Binary(payload.into())).await {
           eprintln!("Error sending message: {e}");
-          break;
+          return StreamExit::Closed;
         }
       }
       FramePoll::Pending { render_active: true } => {
@@ -353,7 +385,7 @@ async fn send_frames(
       FramePoll::Pending { render_active: false } => {
         frame_notified.await;
       }
-      FramePoll::Stale => break,
+      FramePoll::Stale => return StreamExit::Superseded,
     }
   }
 }

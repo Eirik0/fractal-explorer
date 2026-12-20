@@ -10,7 +10,12 @@ import {
   RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
   SERVER_INIT,
   type ServerInit,
+  WS_CLOSE_SUPERSEDED,
 } from "./src/core_protocol/protocol_api.ts";
+import {
+  DEFAULT_OVERLAY_FADE_MS,
+  OVERLAY_COLOR_MONOCHROME,
+} from "./src/core_protocol/transport_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
@@ -19,6 +24,12 @@ import {
   type WorkerIndicatorSettings,
   type WorkerMessage,
 } from "./src/core_worker/worker_api.ts";
+import {
+  CONNECTION_SUPERSEDED,
+  SERVER_CONNECTION_STATUS,
+  SERVER_WORKER_RECONNECT,
+  SERVER_WORKER_VISIBILITY,
+} from "./src/server/client_api.ts";
 
 const DIST_DIR_URL = new URL("../target/ui-dist/", import.meta.url);
 const ASSETS_DIR_URL = new URL("../target/ui-dist/assets/", import.meta.url);
@@ -41,6 +52,12 @@ class FakeClassList {
   public add(...tokens: string[]): void {
     for (const token of tokens) {
       this.#classes.add(token);
+    }
+  }
+
+  public remove(...tokens: string[]): void {
+    for (const token of tokens) {
+      this.#classes.delete(token);
     }
   }
 
@@ -114,6 +131,25 @@ class FakeElement {
     for (const listener of this.#listeners.get(type) ?? []) {
       listener(event);
     }
+  }
+
+  public setAttribute(): void {
+    // No-op in minimal DOM shim.
+  }
+
+  public before(...nodes: (FakeElement | string)[]): void {
+    const parent = this.parent;
+    if (!parent) return;
+    const index = parent.children.indexOf(this);
+    if (index === -1) return;
+    const elements: FakeElement[] = [];
+    for (const node of nodes) {
+      if (typeof node !== "string") {
+        node.parent = parent;
+        elements.push(node);
+      }
+    }
+    parent.children.splice(index, 0, ...elements);
   }
 
   public append(...nodes: (FakeElement | string)[]): void {
@@ -300,6 +336,13 @@ class FakeWebSocket {
   public emitMessage(data: unknown): void {
     for (const listener of this.#listeners.get("message") ?? []) {
       listener({ data });
+    }
+  }
+
+  public emitClose(code: number): void {
+    this.readyState = 3;
+    for (const listener of this.#listeners.get("close") ?? []) {
+      listener({ code });
     }
   }
 }
@@ -527,8 +570,12 @@ void describe("Oxc production bundle smoke tests", () => {
           data: {
             type: WORKER_INDICATOR_SETTINGS,
             renderIndicator: true,
+            cursorTrails: false,
+            activeRegions: false,
             splitIndicator: false,
             completionIndicator: true,
+            colorMode: OVERLAY_COLOR_MONOCHROME,
+            fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
           },
         });
 
@@ -560,6 +607,25 @@ void describe("Oxc production bundle smoke tests", () => {
         const ackBuf = socket.sentBinaryPayloads[0];
         assert.ok(ackBuf);
         assert.equal(new DataView(ackBuf).getUint32(0, true), 7);
+
+        // Superseded close (4000) notifies main thread without auto-reconnect; forced reconnect
+        // opens a fresh socket and replays cached CLIENT_RESIZE on ServerInit.
+        socket.emitClose(WS_CLOSE_SUPERSEDED);
+        assert.deepEqual(postedToMain.at(-1), {
+          type: SERVER_CONNECTION_STATUS,
+          status: CONNECTION_SUPERSEDED,
+        });
+        assert.equal(createdSockets.length, 1);
+
+        dispatchWorker({ data: { type: SERVER_WORKER_RECONNECT, force: true } });
+        assert.equal(createdSockets.length, 2);
+        const reconnectedSocket = createdSockets[1];
+        assert.ok(reconnectedSocket);
+        reconnectedSocket.emitMessage(JSON.stringify(sampleInit));
+        assert.deepEqual(
+          reconnectedSocket.sentPayloads.map(raw => JSON.parse(raw) as unknown),
+          [{ seq: 0, command: { type: CLIENT_RESIZE, width: 1, height: 1 } }],
+        );
       },
     );
   });
@@ -570,6 +636,8 @@ void describe("Oxc production bundle smoke tests", () => {
     const workers: FakeWorker[] = [];
     const fakeDocument = {
       documentElement,
+      visibilityState: "visible",
+      addEventListener: (): void => {},
       createElement: (tag: string): FakeElement => new FakeElement(tag),
       querySelector: (selector: string): FakeElement | undefined =>
         documentRoot.querySelector(selector),
@@ -613,8 +681,9 @@ void describe("Oxc production bundle smoke tests", () => {
         assert.equal(workers.length, 1);
         const worker = workers[0];
         assert.ok(worker);
-        assert.equal(worker.postedMessages.length, 1);
-        assert.equal(worker.postedMessages[0]?.type, WORKER_INIT);
+        assert.equal(worker.postedMessages.length, 2);
+        assert.equal(worker.postedMessages[0]?.type, SERVER_WORKER_VISIBILITY);
+        assert.equal(worker.postedMessages[1]?.type, WORKER_INIT);
 
         const sampleInit = createSampleServerInit();
         worker.emitMessage(sampleInit);
@@ -667,6 +736,15 @@ void describe("Oxc production bundle smoke tests", () => {
         worker.emitMessage(sampleInit);
         assert.equal(firstCheckbox.checked, false);
         assert.equal(fractalSelect.value, FRACTAL_MANDELBROT);
+
+        // Connection status pill reveals on tab takeover and hides cleanly on reconnect ServerInit.
+        const statusPill = documentRoot.querySelector(".status-pill");
+        assert.ok(statusPill);
+        assert.equal(statusPill.classList.has("hidden"), true);
+        worker.emitMessage({ type: SERVER_CONNECTION_STATUS, status: CONNECTION_SUPERSEDED });
+        assert.equal(statusPill.classList.has("hidden"), false);
+        worker.emitMessage(sampleInit);
+        assert.equal(statusPill.classList.has("hidden"), true);
 
         resetButton.dispatch("click");
         assert.deepEqual(worker.postedMessages.at(-1), {

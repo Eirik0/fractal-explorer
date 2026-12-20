@@ -20,6 +20,7 @@ pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
 pub const MAX_IMAGE_PIXELS: u64 = 33_554_432;
 pub const MAX_PALETTE_STOPS: usize = 256;
 pub const MAX_COLOR_STEPS: u32 = 4_096;
+pub const WS_CLOSE_SUPERSEDED: u16 = 4_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WireValidationError {

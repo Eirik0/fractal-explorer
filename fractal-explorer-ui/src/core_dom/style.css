@@ -202,6 +202,18 @@ body {
   background: color-mix(in srgb, var(--color-bg), currentcolor 15%);
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  white-space: nowrap;
+  border: 0;
+  clip-path: inset(50%);
+}
+
 /* Floating Fallback Status Pill */
 .status-pill {
   position: absolute;
@@ -242,8 +254,24 @@ body {
   border-color: var(--color-warn-border);
 }
 
-.status-pill > .status-pill-dismiss:hover:not(:disabled) {
+.status-pill > .status-pill-action {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  color: var(--color-warn-fg);
+  background: color-mix(in srgb, var(--color-warn-bg-base) 65%, transparent);
+  border-color: var(--color-warn-border);
+}
+
+.status-pill > .status-pill-dismiss:hover:not(:disabled),
+.status-pill > .status-pill-action:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-warn-bg-base), var(--color-warn-fg) 20%);
+}
+
+.status-pill > .status-pill-dismiss:focus-visible,
+.status-pill > .status-pill-action:focus-visible {
+  outline-color: var(--color-warn-fg);
 }
 
 input[type="checkbox"].ui-interactive {
@@ -478,6 +506,7 @@ input[type="range"].ui-interactive:not(:disabled)::-moz-range-thumb:hover {
   .ui-interactive,
   .status-pill,
   .status-pill > .status-pill-dismiss,
+  .status-pill > .status-pill-action,
   .palette-preview,
   .color-swatch {
     border-color: ButtonBorder;
@@ -498,6 +527,8 @@ input[type="range"].ui-interactive:not(:disabled)::-moz-range-thumb:hover {
   }
 
   .ui-interactive:focus-visible,
+  .status-pill > .status-pill-dismiss:focus-visible,
+  .status-pill > .status-pill-action:focus-visible,
   .color-swatch:focus-visible {
     outline-color: CanvasText;
   }
@@ -526,6 +557,11 @@ input[type="range"].ui-interactive:not(:disabled)::-moz-range-thumb:hover {
   .status-pill > .status-pill-dismiss {
     width: 32px;
     height: 32px;
+  }
+
+  .status-pill > .status-pill-action {
+    min-height: 32px;
+    padding: 4px 10px;
   }
 
   input[type="checkbox"].ui-interactive {
