@@ -31,7 +31,13 @@ import {
   type ServerInit,
 } from "./protocol_api.ts";
 import { type RenderTransport } from "./render_transport.ts";
-import { type IndicatorSettings } from "./transport_api.ts";
+import {
+  DEFAULT_OVERLAY_FADE_MS,
+  type IndicatorSettings,
+  OVERLAY_COLOR_MONOCHROME,
+  OVERLAY_COLOR_PASS,
+  OVERLAY_COLOR_THREAD,
+} from "./transport_api.ts";
 
 function makeServerInit(overrides?: Partial<ServerInit>): ServerInit {
   return {
@@ -64,7 +70,13 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
 
     store.setPanelTheme({ opacity: 75, background: "#101010", foreground: "#eeeeee" });
     store.setHighDpi(false);
-    store.setIndicators({ renderIndicator: false });
+    store.setIndicators({
+      renderIndicator: false,
+      cursorTrails: true,
+      activeRegions: true,
+      colorMode: OVERLAY_COLOR_THREAD,
+      fadeDurationMs: 1200,
+    });
     store.selectColorIndex(0);
 
     const sources: AppStateSource[] = [];
@@ -93,8 +105,12 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     assert.equal(afterReconnect.highDpi, false);
     assert.deepEqual(afterReconnect.indicators, {
       renderIndicator: false,
+      cursorTrails: true,
+      activeRegions: true,
       splitIndicator: true,
       completionIndicator: true,
+      colorMode: OVERLAY_COLOR_THREAD,
+      fadeDurationMs: 1200,
     });
     assert.deepEqual(afterReconnect.fractal, { fractal: FRACTAL_JULIA, cx: -0.4, cy: 0.6 });
     assert.deepEqual(afterReconnect.lastJulia, { cx: -0.4, cy: 0.6 });
@@ -182,7 +198,15 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
       },
     ]);
     assert.deepEqual(indicatorMessages, [
-      { renderIndicator: true, splitIndicator: false, completionIndicator: true },
+      {
+        renderIndicator: true,
+        cursorTrails: false,
+        activeRegions: false,
+        splitIndicator: false,
+        completionIndicator: true,
+        colorMode: OVERLAY_COLOR_MONOCHROME,
+        fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
+      },
     ]);
 
     unbind();
@@ -197,8 +221,16 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
           opacity: fc.integer({ min: 0, max: 100 }),
           highDpi: fc.boolean(),
           renderIndicator: fc.boolean(),
+          cursorTrails: fc.boolean(),
+          activeRegions: fc.boolean(),
           splitIndicator: fc.boolean(),
           completionIndicator: fc.boolean(),
+          colorMode: fc.constantFrom(
+            OVERLAY_COLOR_MONOCHROME,
+            OVERLAY_COLOR_THREAD,
+            OVERLAY_COLOR_PASS,
+          ),
+          fadeDurationMs: fc.integer({ min: 0, max: 2000 }),
           paletteLen: fc.integer({ min: 0, max: 8 }),
           selectedIndex: fc.option(fc.integer({ min: -5, max: 12 }), { nil: undefined }),
         }),
@@ -210,8 +242,12 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
             highDpi: input.highDpi,
             indicators: {
               renderIndicator: input.renderIndicator,
+              cursorTrails: input.cursorTrails,
+              activeRegions: input.activeRegions,
               splitIndicator: input.splitIndicator,
               completionIndicator: input.completionIndicator,
+              colorMode: input.colorMode,
+              fadeDurationMs: input.fadeDurationMs,
             },
             selectedColorIndex: input.selectedIndex,
           };

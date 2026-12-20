@@ -76,6 +76,9 @@ export function initializeSettingsController(
 
   const unbindTransport = bindTransportSync(store, transport);
   const unsubscribe = store.subscribe(syncAll);
+  if (prefersReducedMotion()) {
+    store.setIndicators({ fadeDurationMs: 0 });
+  }
   syncAll(store.getSnapshot());
 
   return (): void => {
@@ -109,4 +112,11 @@ function initializeTabs(container: HTMLElement, signal: AbortSignal): void {
       { signal },
     );
   }
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof globalThis.matchMedia === "function"
+    && globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }

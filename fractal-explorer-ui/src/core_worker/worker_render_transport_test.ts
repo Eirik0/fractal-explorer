@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { CLIENT_PAN, CLIENT_RESET_VIEW } from "../core_protocol/protocol_api.ts";
+import { OVERLAY_COLOR_THREAD } from "../core_protocol/transport_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
@@ -23,8 +24,12 @@ void describe("createWorkerRenderTransport", () => {
     transport.sendOverlayResize({ width: 1200, height: 800, pixelRatio: 2 });
     transport.sendIndicatorSettings({
       renderIndicator: true,
+      cursorTrails: true,
+      activeRegions: false,
       splitIndicator: false,
       completionIndicator: true,
+      colorMode: OVERLAY_COLOR_THREAD,
+      fadeDurationMs: 750,
     });
     assert.deepEqual(sent, [
       {
@@ -44,8 +49,12 @@ void describe("createWorkerRenderTransport", () => {
       {
         type: WORKER_INDICATOR_SETTINGS,
         renderIndicator: true,
+        cursorTrails: true,
+        activeRegions: false,
         splitIndicator: false,
         completionIndicator: true,
+        colorMode: OVERLAY_COLOR_THREAD,
+        fadeDurationMs: 750,
       },
     ]);
   });
