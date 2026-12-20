@@ -29,9 +29,12 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `binary-frames.golden.json`, `seq`/`acknowledged_seq`/`acknowledgedSeq`, `pass_index`/`passIndex`,
   `completed_passes`/`completedPasses`, `enabled_passes`/`enabledPasses`,
   `viewport_pose`/`originX`/`originY`/`scaleInv`, `max_iterations`/`maxIterations`,
-  `pass_mask`/`passMask`, `render_id`/`renderId`, `cursors`, `splits`, `completed`, `tiles`) across
-  `wire.rs`, `frame_codec.rs`, `crates/fractal_wasm/src/abi.rs`, `render/config.rs`, `*_api.ts`,
-  `worker_transport.ts`, `fractal-explorer-ui/src/web/{coi_bootstrap.ts,runtime/**,workers/**}`, and
+  `pass_mask`/`passMask`, `render_id`/`renderId`, `workers`, `splits`, `completed`, `tiles`,
+  `ACTIVE_WORKER_WORDS`/`OVERLAY_RECT_WORDS`/`NO_CURSOR_COORD`) across `wire.rs`, `frame_codec.rs`,
+  `crates/fractal_wasm/src/abi.rs`, `render/config.rs`, `*_api.ts`, `worker_transport.ts`,
+  `fractal-explorer-ui/src/server/{client.ts,client_api.ts,connection_controller.ts,main.ts}`,
+  `fractal-explorer-ui/src/web/{coi_bootstrap.ts,runtime/**,workers/**}`,
+  `fractal-explorer-ui/src/core_dom/status_pill_dom.ts`, and
   `fractal-explorer-ui/src/core_dom/settings/*.ts`.
 
 ## systems-concurrency-math
@@ -46,9 +49,14 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   copy-on-contention `ViewportState::acquire_writable_image`, `EMPTY_WORDS` reuse, and `1`-in-flight
   `rAF`-locked `tokio::sync::watch` `FrameAckGate` back-pressure, single state ownership across
   `main.rs` / `RenderHandle` / `Renderer` / `RenderCoordinator` / `FrameState` / `SafeImage` /
-  `Viewport` / `AppStateStore` / `server/client.ts` / `web/workers/presenter.ts`, dual-host
-  `fractal_wasm` shared-memory `WasmCommandRing`, `SharedFrameSlot` (`READY -> READING -> EMPTY` +
-  `FramePresenter.applyStridedFrame` zero-staging blits + drop-before-allocate resize),
+  `Viewport` / `AppStateStore` / `server/client.ts` / `web/workers/presenter.ts`, explicit
+  `CloseFrame(4000)` multi-tab preemption in `fractal_server` paired with visibility/focus-gated
+  backoff reconnect and cached `CLIENT_RESIZE` replay in `src/server/client.ts`, ascending
+  lowest-slot worker allocation in `RenderCoordinator` paired with lazy high-water compute-worker
+  spawning (`WEB_SPAWN_COMPUTE_WORKERS`) in `src/web/`, dual-host `fractal_wasm` shared-memory
+  `WasmCommandRing`, `SharedFrameSlot` (`READY -> READING -> EMPTY`, uncapped growable
+  `Vec<AtomicU32>` telemetry slices via `FRAME_SLOT_HEADER_WORDS = 23` dynamic linear-memory byte
+  offsets, `FramePresenter.applyStridedFrame` zero-staging blits, and drop-before-allocate resize),
   `initSecondaryWorkerTls` (`__stack_pointer` + `__wasm_init_tls` before Rust `extern "C"` calls,
   zero `worker.terminate()`), `LinearMemoryViews` refresh across `memory.grow`, `256 MiB`
   `governedMaxPixels` negotiation, `stepCooperativeSlice` + `ackCooperativeFrame` cooperative
@@ -62,15 +70,18 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `Colors` tabs layout-stable when adding/removing palette stops or switching Mandelbrot/Julia
   parameters, keeping client-only theme/overlay toggles out of `fractal_state` wire messages and
   isolating `fractal-explorer-ui/src/core_worker/`, `fractal-explorer-ui/src/server/client.ts`, and
-  `fractal-explorer-ui/src/web/{runtime/**,workers/**}` from DOM globals while keeping `Threads: 1`
-  fallback sliders disabled with inline + dismissible status notices.
+  `fractal-explorer-ui/src/web/{runtime/**,workers/**}` from DOM globals while keeping
+  `prefers-reduced-motion` `fadeDurationMs: 0` overlay defaults, live contextual reconnect
+  `.status-pill` feedback on `src/server/`, and `Threads: 1` fallback sliders disabled with inline +
+  dismissible status notices on `src/web/`.
 
 ## linters-agentic-meta
 
 - **UI vs. config/test scoping:** Keep `.oxlintrc.json` DOM restrictions
   (`eslint/no-restricted-properties`) scoped to `fractal-explorer-ui/**/*` (exempting `*_dom.ts` for
   `createElement*` and UI tests), `eslint/no-restricted-globals` (`document`, `window`) scoped to
-  `fractal-explorer-ui/src/core_worker/**/*.ts`, `fractal-explorer-ui/src/server/client.ts`, and
+  `fractal-explorer-ui/src/core_worker/**/*.ts`,
+  `fractal-explorer-ui/src/server/{client.ts,client_test.ts}`, and
   `fractal-explorer-ui/src/web/{runtime/**/*.ts,workers/**/*.ts}`, and native `tarski_core` TS AST
   rules (`ts-identifier-case` object keys on `*.config.*`, `ts-pure-api-contract` `"contract"` on
   `*_api.ts` and `"consumer"` on other non-test/non-config modules) free of project-specific paths.
