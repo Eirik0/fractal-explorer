@@ -191,6 +191,17 @@ fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
   advance_first_pass(&reused_tasks);
   let reused = cursor.poll(&mut frame_state, size).expect("reused buffer frame");
   assert_eq!(Arc::as_ptr(&reused.image), second_image_ptr);
+
+  // Single-thread renders do not partition the viewport and must emit zero initial splits.
+  let mut single_coordinator = test_coordinator(1, 1);
+  let mut single_frame_state = FrameState::new();
+  let mut single_cursor = FrameCursor::new();
+  let single_tasks = single_coordinator.start_render(0, &mut single_frame_state);
+  assert_eq!(single_tasks.len(), 1);
+  advance_first_pass(&single_tasks);
+  let single_update =
+    single_cursor.poll(&mut single_frame_state, size).expect("single-thread initial frame");
+  assert_eq!(single_update.splits, []);
 }
 
 #[test]

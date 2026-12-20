@@ -182,7 +182,9 @@ pub const fn encode_overlay_rect_words(rect: &OverlayRect) -> [u32; OVERLAY_RECT
 #[must_use]
 pub const fn pack_worker_pass(worker_id: u32, pass_index: u32) -> u32 {
   assert_worker_pass_fits(worker_id, pass_index);
-  (pass_index << 16) | worker_id
+  let [w0, w1, _, _] = worker_id.to_le_bytes();
+  let [p0, p1, _, _] = pass_index.to_le_bytes();
+  u32::from_le_bytes([w0, w1, p0, p1])
 }
 
 fn validate_and_measure_frame(frame: &FrameUpdate) -> usize {

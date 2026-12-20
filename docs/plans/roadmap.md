@@ -97,10 +97,10 @@ Phase 4's double-buffered reprojection and HUD overhaul.
 - [x] **Idempotent desktop reconnect, `CloseFrame(4000)` preemption, & live status pill:**
   - Updated `fractal_server` to flush explicit `CloseFrame(4000, "Superseded by another tab")` when
     a newer tab preempts an active session, and refactored
-    `src/server/{client,client_api,connection_controller,main}.ts` so superseded tabs pause
-    immediately and reclaim on window focus, `hidden -> visible`, or click, while unexpected closes
-    run bounded visible-only exponential backoff and replay the cached `CLIENT_RESIZE` on
-    `ServerInit` reconciliation without DOM duplication.
+    `src/server/{connection_controller,main}.ts` and `src/server/workers/{client,client_api}.ts` so
+    superseded tabs pause immediately and reclaim on window focus, `hidden -> visible`, or click,
+    while unexpected closes run bounded visible-only exponential backoff and replay the cached
+    `CLIENT_RESIZE` on `ServerInit` reconciliation without DOM duplication.
   - Added a live contextual bottom-left `.status-pill` (`createActionStatusPill` in
     `core_dom/status_pill_dom.ts`) with distinct paused/reconnecting/disconnected states, inline
     Reconnect/Retry actions, `300 ms` flash-debounce on transient disconnects, and auto-hide on

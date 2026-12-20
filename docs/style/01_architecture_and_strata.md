@@ -18,7 +18,7 @@ paired with `100%`-portable framework lint policy in `tarski.toml`:
 flowchart LR
   S0["S0: Verification Kernel (tools/tarski, tools/vscode-tarski, tools/ci, tools/tasks)"]
   S1["S1: Shipping Runtime & Types (crates/*, fractal-explorer-ui)"]
-  S2["S2: Governance, Review, & Smoke (AGENTS.md, docs/*, .agents/*, bundle_smoke_test.ts)"]
+  S2["S2: Governance, Review, & Smoke (AGENTS.md, docs/*, .agents/*, bundle_smoke_test/)"]
   S3["Architect Oracle (ask_question & SPEC_CONFLICT)"]
   S0 -->|"Gates DAGs, Stepdown, contracts, tests, & thresholds"| S1
   S0 -->|"Gates fences, proof-ref anchors, budgets, & specimens"| S2

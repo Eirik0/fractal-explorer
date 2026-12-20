@@ -10,7 +10,7 @@ import {
   type ServerConnectionStatus,
   type ServerWorkerReconnect,
   type ServerWorkerVisibility,
-} from "./client_api.ts";
+} from "./workers/client_api.ts";
 
 export const RECONNECT_BADGE_DELAY_MS = 300;
 

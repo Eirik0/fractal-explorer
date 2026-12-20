@@ -121,6 +121,8 @@ isolated, and executed across Rust, TypeScript, and Python.
    `cargo mutants --in-diff` locally via `tools/tasks/mutants.py` over the workspace Rust diff
    against `origin/main` (`.cargo/mutants.toml` setting `gitignore = true`, `test_tool = "nextest"`,
    `additional_cargo_args = ["--locked"]`, `target_arch = "wasm32"` SIMD module exclusion, and
-   principled `Display`-only exclusions). Kept offline-only (omitted from `ci.yaml` so routine PRs
-   carry zero skipped mutation rows) and run locally before final handoff on branches modifying
-   non-trivial numerical, concurrency, kernel, or wire-validation logic under `crates/`.
+   principled non-behavioral exclusions (`Display` impls and `target_arch = "wasm32"`-only
+   linear-memory pointer helpers whose native host stub returns `0`)). Kept offline-only (omitted
+   from `ci.yaml` so routine PRs carry zero skipped mutation rows) and run locally before final
+   handoff on branches modifying non-trivial numerical, concurrency, kernel, or wire-validation
+   logic under `crates/`.

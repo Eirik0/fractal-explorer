@@ -38,10 +38,10 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 - **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core`
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.
-- **Stratum `S2` (`.agents/skills/*`, `.agents/review_overlay.md`, `bundle_smoke_test.ts`):**
-  Portable playbooks (`project-portability` bans `fractal*` across `tools/**`, `tarski.toml`, and
-  portable skills), `S0`-backed review workflows, and bundle smoke tests (negative specimens inside
-  inline strings or `.txtar` only).
+- **Stratum `S2` (`.agents/skills/*`, `.agents/review_overlay.md`, `bundle_smoke_test/`):** Portable
+  playbooks (`project-portability` bans `fractal*` across `tools/**`, `tarski.toml`, and portable
+  skills), `S0`-backed review workflows, and bundle smoke tests (negative specimens inside inline
+  strings or `.txtar` only).
 - **Three SoC Laws:** (1) _Functional Core, Imperative Shell_ (pure clock/I/O-injected math and wire
   validation; thin OS/socket/DOM shells); (2) _Control vs. Hot Data Plane_ (never split hot SIMD or
   supersampling loops for line-count cosmetics); (3) _Single State Owner & Explicit Injection_
@@ -62,8 +62,8 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
   `RenderTransport`) <- `DOM` `src/core_dom/` (`*_dom.ts` owning `document.createElement`, zero raw
   HTML/inline-style/untrusted-URL sinks, idempotent `sync(state)` settings views) and `WebWorker`
   `src/core_worker/` (`frame_api.ts`, `decodeFrame`, `OverlayRenderer`, integer-tagged `0..3`
-  `worker_api.ts`, `worker_transport.ts`, zero DOM globals) <- `src/server/` Vite root (`main.ts`,
-  `client.ts` WebSocket worker)
+  `worker_api.ts`, `worker_transport.ts`, zero DOM globals) <- shared `index.html` Vite root with
+  `src/server/` (`main.ts`, `workers/client.ts`) and `src/web/` (`main.ts`, `workers/*`)
   ([`wire-protocol-and-fractals`](.agents/skills/wire-protocol-and-fractals/SKILL.md),
   [`ui-architecture-and-ux`](.agents/skills/ui-architecture-and-ux/SKILL.md)).
 

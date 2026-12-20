@@ -58,7 +58,7 @@ build-server-dev:
 [env("FRACTAL_REQUIRE_WASM", "1")]
 build-page-release: check-types-ts
   uv run --locked python -m tools.tasks.build_wasm --profile release --stage-dir target/wasm-stage
-  npx vite build fractal-explorer-ui/src/web
+  npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
 
 # Build debug WebAssembly binaries staged for Vite HMR page development
 build-page-dev:
@@ -66,11 +66,11 @@ build-page-dev:
 
 # Typecheck TypeScript and build production desktop server UI bundle
 build-ui-server: check-types-ts
-  npx vite build fractal-explorer-ui/src/server
+  npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
 
 # Typecheck TypeScript and build both production UI bundles
 build-ui: build-ui-server
-  npx vite build fractal-explorer-ui/src/web
+  npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
 
 # Compile VS Code extension and package zero-dependency .vsix archive
 package-vsix:
@@ -143,7 +143,7 @@ check-deny:
 
 # Build production UI, run bundle smoke test, and verify Rust embed-assets
 check-embed: build-ui
-  node --test fractal-explorer-ui/bundle_smoke_test.ts
+  node --test "fractal-explorer-ui/bundle_smoke_test/*_test.ts"
   cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
   cargo test --locked -p fractal_server --features embed-assets
 

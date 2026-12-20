@@ -235,6 +235,18 @@ fn frame_slot_grows_uncapped_telemetry_bursts_without_truncation() {
 fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() {
   let slot = SharedFrameSlot::new();
   let doorbell = FutexWord::new(0);
+  // Exact threshold capacity (`2_048 * 8 = 16_384 == TELEMETRY_SHRINK_THRESHOLD_WORDS`) must be
+  // retained without shrinking, while strictly exceeding the threshold trims back on reclaim.
+  let exact_threshold_workers: Vec<ActiveWorker> = (0..(TELEMETRY_SHRINK_THRESHOLD_WORDS
+    / ACTIVE_WORKER_WORDS))
+    .map(|idx| ActiveWorker {
+      worker_id: u32::try_from(idx % 64).unwrap(),
+      pass_index: 5,
+      task_id: u32::try_from(idx + 1).unwrap(),
+      bounds: Rect::new(Point::new(0, 0), Size::new(2, 2)),
+      cursor: None,
+    })
+    .collect();
   let burst_count = 3_400;
   let splits: Vec<OverlayRect> = (0..burst_count)
     .map(|idx| {
@@ -254,20 +266,23 @@ fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() 
       enabled_passes: 0b1_1111,
       viewport_pose: ViewportPose { origin: Point::new(-2.0, 2.0), scale_inv: 1.0 },
       image: Arc::new(SafeImage::new(Size::new(4, 4))),
-      workers: Vec::new(),
+      workers: exact_threshold_workers,
       splits,
       completed,
       tiles: Vec::new(),
     },
   );
-  let (_, splits_cap, completed_cap) = slot.telemetry_capacities();
+  let (workers_cap, splits_cap, completed_cap) = slot.telemetry_capacities();
+  assert_eq!(workers_cap, TELEMETRY_SHRINK_THRESHOLD_WORDS);
   assert!(splits_cap > TELEMETRY_SHRINK_THRESHOLD_WORDS);
   assert!(completed_cap > TELEMETRY_SHRINK_THRESHOLD_WORDS);
   assert!(slot.try_acquire_read());
   slot.release_read(&doorbell);
   slot.reclaim_pin_if_empty();
 
-  let (_, trimmed_splits_cap, trimmed_completed_cap) = slot.telemetry_capacities();
+  let (retained_workers_cap, trimmed_splits_cap, trimmed_completed_cap) =
+    slot.telemetry_capacities();
+  assert_eq!(retained_workers_cap, TELEMETRY_SHRINK_THRESHOLD_WORDS);
   assert!(trimmed_splits_cap <= TELEMETRY_SHRINK_THRESHOLD_WORDS);
   assert!(trimmed_completed_cap <= TELEMETRY_SHRINK_THRESHOLD_WORDS);
 

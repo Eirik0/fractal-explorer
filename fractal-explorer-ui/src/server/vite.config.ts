@@ -7,7 +7,8 @@ import { createUiViteConfig } from "../../vite_config.ts";
 const devToken = process.env["FRACTAL_EXPLORER_DEV_TOKEN"];
 
 const config: UserConfig = createUiViteConfig({
-  outDir: "../../../target/ui-dist",
+  entryScript: "./src/server/main.ts",
+  outDir: "../target/ui-dist",
   server: {
     proxy: {
       "/ws": {

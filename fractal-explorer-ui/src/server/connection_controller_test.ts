@@ -3,16 +3,16 @@ import { describe, it } from "node:test";
 
 import { type ActionStatusPill } from "../core_dom/status_pill_dom.ts";
 import {
-  CONNECTION_DISCONNECTED,
-  CONNECTION_RECONNECTING,
-  CONNECTION_SUPERSEDED,
-  SERVER_CONNECTION_STATUS,
-} from "./client_api.ts";
-import {
   RECONNECT_BADGE_DELAY_MS,
   ServerConnectionController,
   parseConnectionStatus,
 } from "./connection_controller.ts";
+import {
+  CONNECTION_DISCONNECTED,
+  CONNECTION_RECONNECTING,
+  CONNECTION_SUPERSEDED,
+  SERVER_CONNECTION_STATUS,
+} from "./workers/client_api.ts";
 
 interface RecordedTimer {
   readonly id: number;

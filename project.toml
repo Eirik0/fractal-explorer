@@ -24,7 +24,7 @@ production_tsconfigs = [
   "fractal-explorer-ui/src/core_protocol/tsconfig.json",
   "fractal-explorer-ui/src/core_worker/tsconfig.json",
   "fractal-explorer-ui/src/server/tsconfig.json",
-  "fractal-explorer-ui/src/server/tsconfig.worker.json",
+  "fractal-explorer-ui/src/server/workers/tsconfig.json",
   "fractal-explorer-ui/src/web/runtime/tsconfig.json",
   "fractal-explorer-ui/src/web/tsconfig.json",
   "fractal-explorer-ui/src/web/workers/tsconfig.json",
@@ -37,7 +37,6 @@ shell_entrypoints = [
   "fractal-explorer-ui/src/core_dom/settings/general.ts",
   "fractal-explorer-ui/src/core_dom/settings/overlay.ts",
   "fractal-explorer-ui/src/core_dom/settings/render.ts",
-  "fractal-explorer-ui/src/server/client.ts",
   "fractal-explorer-ui/src/server/main.ts",
   "fractal-explorer-ui/src/web/main.ts",
   "fractal-explorer-ui/src/web/workers/compute.ts",
@@ -215,6 +214,7 @@ stratum = "s1"
 deps = []
 id = "ui-config"
 paths = [
+  "fractal-explorer-ui/index.html",
   "fractal-explorer-ui/package.json",
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
@@ -239,7 +239,7 @@ stratum = "s1"
 [[targets]]
 deps = ["ui-server", "ui-web"]
 id = "ui-smoke"
-paths = ["fractal-explorer-ui/bundle_smoke_test.ts"]
+paths = ["fractal-explorer-ui/bundle_smoke_test/**"]
 standalone_tests = true
 stratum = "s2"
 
@@ -333,6 +333,7 @@ peer_constant_dirs = [
 reading_sub_paths = [
   "fractal-explorer-ui/src/core_worker/",
   "fractal-explorer-ui/src/server/",
+  "fractal-explorer-ui/src/server/workers/",
   "fractal-explorer-ui/src/web/",
   "fractal-explorer-ui/src/web/runtime/",
   "fractal-explorer-ui/src/web/workers/",
@@ -359,8 +360,7 @@ patterns = [
   "fractal-explorer-ui/src/**/*_api.ts",
   "fractal-explorer-ui/src/**/viewport.ts",
   "fractal-explorer-ui/src/core_worker/**",
-  "fractal-explorer-ui/src/server/client.ts",
-  "fractal-explorer-ui/src/server/client_test.ts",
+  "fractal-explorer-ui/src/server/workers/**",
   "fractal-explorer-ui/src/web/runtime/**",
   "fractal-explorer-ui/src/web/workers/**",
   "tools/launcher/**",
@@ -369,8 +369,7 @@ patterns = [
 [[review.specialists]]
 exclude_patterns = [
   "fractal-explorer-ui/src/core_worker/**",
-  "fractal-explorer-ui/src/server/client.ts",
-  "fractal-explorer-ui/src/server/client_test.ts",
+  "fractal-explorer-ui/src/server/workers/**",
   "fractal-explorer-ui/src/web/runtime/**",
   "fractal-explorer-ui/src/web/workers/**",
 ]

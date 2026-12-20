@@ -254,9 +254,7 @@ fn write_overlay_rects(dst: &mut Vec<AtomicU32>, rects: &[OverlayRect]) -> u32 {
 }
 
 fn ensure_atomic_len(buf: &mut Vec<AtomicU32>, needed: usize) {
-  if buf.len() < needed {
-    buf.resize_with(needed, || AtomicU32::new(0));
-  }
+  buf.resize_with(buf.len().max(needed), || AtomicU32::new(0));
 }
 
 fn trim_oversized_buffer(buf: &mut Vec<AtomicU32>) {
