@@ -8,7 +8,7 @@
     "fractal-explorer-ui": {
       "entry": [
         "src/server/main.ts",
-        "src/server/client.ts",
+        "src/server/workers/client.ts",
         "src/server/vite.config.ts",
         "src/web/main.ts",
         "src/web/vite.config.ts",

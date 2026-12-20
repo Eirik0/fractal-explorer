@@ -8,8 +8,8 @@ import {
   SERVER_INIT,
   type ServerInit,
   WS_CLOSE_SUPERSEDED,
-} from "../core_protocol/protocol_api.ts";
-import { WORKER_CLIENT_MESSAGE, WORKER_INIT } from "../core_worker/worker_api.ts";
+} from "../../core_protocol/protocol_api.ts";
+import { WORKER_CLIENT_MESSAGE, WORKER_INIT } from "../../core_worker/worker_api.ts";
 import { type ClientWebSocket, FractalClientSession } from "./client.ts";
 import {
   CONNECTION_DISCONNECTED,

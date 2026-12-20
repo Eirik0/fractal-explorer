@@ -1,19 +1,19 @@
-import { assert } from "../core_protocol/assert.ts";
+import { assert } from "../../core_protocol/assert.ts";
 import {
   CLIENT_RESIZE,
   type ClientEnvelope,
   type ServerInit,
   WS_CLOSE_SUPERSEDED,
-} from "../core_protocol/protocol_api.ts";
-import { decodeFrame, encodeFrameAck } from "../core_worker/frame_decoder.ts";
-import { FramePresenter } from "../core_worker/frame_presenter.ts";
+} from "../../core_protocol/protocol_api.ts";
+import { decodeFrame, encodeFrameAck } from "../../core_worker/frame_decoder.ts";
+import { FramePresenter } from "../../core_worker/frame_presenter.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
   WORKER_INIT,
   WORKER_OVERLAY_RESIZE,
-} from "../core_worker/worker_api.ts";
-import { parseServerMessage, readWorkerMessage } from "../core_worker/worker_transport.ts";
+} from "../../core_worker/worker_api.ts";
+import { parseServerMessage, readWorkerMessage } from "../../core_worker/worker_transport.ts";
 import {
   CONNECTION_DISCONNECTED,
   CONNECTION_RECONNECTING,

@@ -2,7 +2,7 @@
   "extends": "../../../tsconfig.base.json",
   "include": ["./**/*.ts"],
   "exclude": [
-    "./client.ts",
+    "./workers/**",
     "./vite.config.ts",
     "./**/*_test.ts",
     "./**/*.test.ts",
@@ -23,6 +23,7 @@
   "references": [
     { "path": "../core_protocol" },
     { "path": "../core_dom" },
-    { "path": "../core_worker" }
+    { "path": "../core_worker" },
+    { "path": "./workers" }
   ]
 }

@@ -63,7 +63,7 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
   HTML/inline-style/untrusted-URL sinks, idempotent `sync(state)` settings views) and `WebWorker`
   `src/core_worker/` (`frame_api.ts`, `decodeFrame`, `OverlayRenderer`, integer-tagged `0..3`
   `worker_api.ts`, `worker_transport.ts`, zero DOM globals) <- `src/server/` Vite root (`main.ts`,
-  `client.ts` WebSocket worker)
+  `workers/client.ts` WebSocket worker)
   ([`wire-protocol-and-fractals`](.agents/skills/wire-protocol-and-fractals/SKILL.md),
   [`ui-architecture-and-ux`](.agents/skills/ui-architecture-and-ux/SKILL.md)).
 

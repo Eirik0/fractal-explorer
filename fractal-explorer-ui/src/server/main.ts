@@ -30,7 +30,7 @@ overlayCanvas.height = initialHeight;
 const offscreenFractal = fractalCanvas.transferControlToOffscreen();
 const offscreenOverlay = overlayCanvas.transferControlToOffscreen();
 
-const worker = new Worker(new URL("client.ts", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("workers/client.ts", import.meta.url), { type: "module" });
 const transport = createWorkerRenderTransport(worker);
 let store: AppStateStore | undefined = undefined;
 

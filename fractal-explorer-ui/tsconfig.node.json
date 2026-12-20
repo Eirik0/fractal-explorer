@@ -20,8 +20,8 @@
     { "path": "./src/core_protocol" },
     { "path": "./src/core_dom" },
     { "path": "./src/core_worker" },
+    { "path": "./src/server/workers" },
     { "path": "./src/server" },
-    { "path": "./src/server/tsconfig.worker.json" },
     { "path": "./src/web/runtime" },
     { "path": "./src/web" },
     { "path": "./src/web/workers" }

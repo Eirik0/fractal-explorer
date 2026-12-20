@@ -119,7 +119,7 @@ ts-configs = [
   "fractal-explorer-ui/src/core_protocol/tsconfig.json",
   "fractal-explorer-ui/src/core_worker/tsconfig.json",
   "fractal-explorer-ui/src/server/tsconfig.json",
-  "fractal-explorer-ui/src/server/tsconfig.worker.json",
+  "fractal-explorer-ui/src/server/workers/tsconfig.json",
   "fractal-explorer-ui/src/web/runtime/tsconfig.json",
   "fractal-explorer-ui/src/web/tsconfig.json",
   "fractal-explorer-ui/src/web/workers/tsconfig.json",

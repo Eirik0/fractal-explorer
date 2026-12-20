@@ -58,8 +58,9 @@ frame words stay aligned.
      before `postMessage`, enforced by `ts-pure-api-contract` `"consumer"` mode). Keep zero-cost
      `MessageEvent<unknown>` and `JSON.parse` boundary narrowing isolated strictly inside
      `src/core_worker/worker_transport.ts`.
-   - Handle `WorkerMessage` variants exhaustively in `FractalClientSession` (`src/server/client.ts`)
-     **and** `WebPresenterSession.handleMessage` (`src/web/workers/presenter.ts`).
+   - Handle `WorkerMessage` variants exhaustively in `FractalClientSession`
+     (`src/server/workers/client.ts`) **and** `WebPresenterSession.handleMessage`
+     (`src/web/workers/presenter.ts`).
 3. **Rust DTO, fallible validation, & golden parity (`crates/fractal_state/src/wire.rs`):**
    - Map private `ClientEnvelope { seq, command: ClientMessage }` into validated
      `SequencedClientCommand { seq, command: ClientCommand }` via `TryFrom` and
@@ -87,9 +88,12 @@ frame words stay aligned.
      bounded write buffers), explicit `CloseFrame(WS_CLOSE_SUPERSEDED, "Superseded by another tab")`
      preemption in `crates/fractal_server/src/main.rs` (`stream_fractal` /
      `handle_incoming_messages` / `send_frames` via `WS_CLOSE_SUPERSEDED` emitted from `wire.rs`
-     `[[contracts]]`), visibility/focus-gated reconnect with `seq: 0` cached `CLIENT_RESIZE` replay
-     in `src/server/{client,client_api,connection_controller,main}.ts` (using integer `10..12`
-     worker-local control tags disjoint from Rust string `ServerMessage` tags), and `ServerAuth`
+     `[[contracts]]`, draining `&mut receiver` up to `WS_CLOSE_HANDSHAKE_TIMEOUT` (`200 ms`) until
+     client `Close` echo or EOF so unread client commands never trigger TCP `RST` that wipes
+     `CloseFrame(4000)`), visibility/focus-gated reconnect with `seq: 0` cached `CLIENT_RESIZE`
+     replay in `src/server/{connection_controller,main}.ts` and
+     `src/server/workers/{client,client_api}.ts` (using integer `10..12` worker-local control tags
+     disjoint from Rust string `ServerMessage` tags), and `ServerAuth`
      (`crates/fractal_server/src/server/auth.rs`): 256-bit `getrandom` launch/session tokens,
      one-time `GET /launch?token=<hex>` -> `303` to `/` setting port-scoped `fractal_token_<port>`
      (`HttpOnly; SameSite=Strict; Path=/`), strict `Host == 127.0.0.1:<port>` and
@@ -159,7 +163,7 @@ frame words stay aligned.
      `frameSeq` values (including stale-dimension frames across resizes so `FrameAckGate` never
      deadlocks), while keeping
      `if (!(event.data instanceof ArrayBuffer)) { throw new TypeError(...); }` in
-     `src/server/client.ts`.
+     `src/server/workers/client.ts`.
    - Update `node:test` unit tests in `src/core_worker/frame_decoder_test.ts` (verifying
      `binary-frames.golden.json` bit-for-bit), `src/core_worker/frame_presenter_test.ts`, and
      `src/core_worker/overlay_renderer_test.ts` if telemetry consumers change.

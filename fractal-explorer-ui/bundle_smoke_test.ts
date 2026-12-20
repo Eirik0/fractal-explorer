@@ -29,7 +29,7 @@ import {
   SERVER_CONNECTION_STATUS,
   SERVER_WORKER_RECONNECT,
   SERVER_WORKER_VISIBILITY,
-} from "./src/server/client_api.ts";
+} from "./src/server/workers/client_api.ts";
 
 const DIST_DIR_URL = new URL("../target/ui-dist/", import.meta.url);
 const ASSETS_DIR_URL = new URL("../target/ui-dist/assets/", import.meta.url);

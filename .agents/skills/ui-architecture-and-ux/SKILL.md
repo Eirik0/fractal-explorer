@@ -28,13 +28,13 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   `worker_render_transport.ts`, and `worker_transport.ts`.
 - **`src/server/` (Vite root -> `target/ui-dist`):** `index.html`, `style.css` (`@import`ing
   `../core_dom/style.css`), `vite.config.ts` (via shared `vite_config.ts` Oxc minifier factory),
-  `client_api.ts` (integer-tagged `10..12` worker-control & connection-status contracts),
+  `workers/client_api.ts` (integer-tagged `10..12` worker-control & connection-status contracts),
   `connection_controller.ts` (300 ms flash-debounced badge state machine & lifecycle forwarding),
   `main.ts` (`createWorkerRenderTransport`, idempotent `ServerInit` reconciliation, initial
-  visibility sync, and live contextual `.status-pill` via `createActionStatusPill`), and `client.ts`
-  (`tsconfig.worker.json`, `FractalClientSession` WebSocket + `OffscreenCanvas` worker handling
-  `WS_CLOSE_SUPERSEDED` (`4000`) preemption, bounded visible-only backoff, and `seq: 0`
-  `CLIENT_RESIZE` replay).
+  visibility sync, and live contextual `.status-pill` via `createActionStatusPill`), and
+  `workers/client.ts` (`workers/tsconfig.json`, `FractalClientSession` WebSocket + `OffscreenCanvas`
+  worker handling `WS_CLOSE_SUPERSEDED` (`4000`) preemption, bounded visible-only backoff, and
+  `seq: 0` `CLIENT_RESIZE` replay).
 
 Keep client-only preferences strictly off the WebSocket wire protocol and server render lifecycle:
 
@@ -90,11 +90,11 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   ES2022 `#private` fields and methods with 4-band `PropertyDefinition`s above `constructor()`
   (`ts-class-encapsulation`) and register event listeners with `{ signal }` on an `AbortController`
   for deterministic `dispose()` teardown.
-- **Worker & Canvas 2D isolation:** Keep `WebSocket` (`server/client.ts`), binary frame decoding
-  (`core_worker/frame_decoder.ts`), and `OffscreenCanvas` drawing (`core_worker/frame_presenter.ts`,
-  `core_worker/overlay_renderer.ts`) under `WebWorker` `tsconfig`s
-  (`"lib": ["WebWorker", "ESNext"]`, zero `document` or `window` globals), isolating boundary casts
-  strictly to `core_worker/worker_transport.ts`.
+- **Worker & Canvas 2D isolation:** Keep `WebSocket` (`server/workers/client.ts`), binary frame
+  decoding (`core_worker/frame_decoder.ts`), and `OffscreenCanvas` drawing
+  (`core_worker/frame_presenter.ts`, `core_worker/overlay_renderer.ts`) under `WebWorker`
+  `tsconfig`s (`"lib": ["WebWorker", "ESNext"]`, zero `document` or `window` globals), isolating
+  boundary casts strictly to `core_worker/worker_transport.ts`.
 
 ## Accessibility, User-Preference Media Queries, & Strict CSP
 
