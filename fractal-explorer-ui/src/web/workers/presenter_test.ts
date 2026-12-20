@@ -4,6 +4,7 @@ import { MessageChannel } from "node:worker_threads";
 
 import {
   CLIENT_RESIZE,
+  CLIENT_THREAD_SETTINGS,
   FRACTAL_MANDELBROT,
   RENDER_STRATEGY_MARIANI_SILVER,
   SERVER_INIT,
@@ -25,12 +26,13 @@ import {
   FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD,
 } from "../runtime/wasm_abi_api.ts";
 import {
+  type PresenterOutgoingMessage,
   WEB_HOST_READY,
   WEB_MODE_SINGLE,
   WEB_MODE_THREADED,
+  WEB_SPAWN_COMPUTE_WORKERS,
   WEB_WORKER_BOOT,
   WEB_WORKER_SHUTDOWN,
-  type WebHostReadyMessage,
 } from "../runtime/web_worker_api.ts";
 import { WebPresenterSession } from "./presenter.ts";
 
@@ -44,6 +46,14 @@ interface RecordedPut {
 
 class FakeContext2d {
   public readonly puts: RecordedPut[] = [];
+  public strokes = 0;
+  public fills = 0;
+  public globalAlpha = 1;
+  public lineWidth = 1;
+  public strokeStyle = "";
+  public fillStyle = "";
+  public font = "";
+  public textBaseline = "";
 
   public createImageData(width: number, height: number): ImageData {
     return {
@@ -66,6 +76,10 @@ class FakeContext2d {
 
   public clearRect(): void {}
 
+  public save(): void {}
+
+  public restore(): void {}
+
   public beginPath(): void {}
 
   public moveTo(): void {}
@@ -76,9 +90,19 @@ class FakeContext2d {
 
   public arc(): void {}
 
-  public fill(): void {}
+  public fillRect(): void {
+    this.fills += 1;
+  }
 
-  public stroke(): void {}
+  public fillText(): void {}
+
+  public fill(): void {
+    this.fills += 1;
+  }
+
+  public stroke(): void {
+    this.strokes += 1;
+  }
 }
 
 class FakeCanvas {
@@ -98,7 +122,7 @@ class FakeCanvas {
 
 const SAMPLE_SERVER_INIT: ServerInit = {
   type: SERVER_INIT,
-  threads: { maxThreads: 2, threadCount: 2 },
+  threads: { maxThreads: 8, threadCount: 6 },
   fractal: { fractal: FRACTAL_MANDELBROT },
   maxIterations: 1_000,
   strategy: RENDER_STRATEGY_MARIANI_SILVER,
@@ -113,6 +137,9 @@ function writeSlotFrame(
     readonly headerPtr: number;
     readonly tilesPtr: number;
     readonly pixelsPtr: number;
+    readonly workersPtr?: number;
+    readonly splitsPtr?: number;
+    readonly completedPtr?: number;
   },
   frameSeq: number,
   color: number,
@@ -120,6 +147,10 @@ function writeSlotFrame(
 ): void {
   const u32 = new Uint32Array(memory.buffer);
   const h = offsets.headerPtr >>> 2;
+  const hasTelemetry =
+    offsets.workersPtr !== undefined
+    && offsets.splitsPtr !== undefined
+    && offsets.completedPtr !== undefined;
   u32[h] = frameSeq;
   u32[h + 1] = 1;
   u32[h + 2] = acknowledgedSeq;
@@ -127,15 +158,24 @@ function writeSlotFrame(
   u32[h + 5] = 0b111111;
   u32[h + 6] = 4;
   u32[h + 7] = 4;
-  u32[h + 8] = 0;
-  u32[h + 9] = 0;
-  u32[h + 10] = 0;
+  u32[h + 8] = hasTelemetry ? 1 : 0;
+  u32[h + 9] = hasTelemetry ? 1 : 0;
+  u32[h + 10] = hasTelemetry ? 1 : 0;
   u32[h + 11] = 1;
   u32[h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = offsets.pixelsPtr;
   u32[h + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
-  u32[h + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = 0;
-  u32[h + FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD] = 0;
-  u32[h + FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD] = 0;
+  if (hasTelemetry) {
+    u32.set([((5 << 16) | 0) >>> 0, 1, 2, 2, 0, 0, 4, 4], offsets.workersPtr >>> 2);
+    u32.set([((5 << 16) | 0) >>> 0, 0, 0, 2, 4], offsets.splitsPtr >>> 2);
+    u32.set([((5 << 16) | 1) >>> 0, 2, 0, 2, 4], offsets.completedPtr >>> 2);
+    u32[h + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = offsets.workersPtr;
+    u32[h + FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD] = offsets.splitsPtr;
+    u32[h + FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD] = offsets.completedPtr;
+  } else {
+    u32[h + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = 0;
+    u32[h + FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD] = 0;
+    u32[h + FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD] = 0;
+  }
   const t = offsets.tilesPtr >>> 2;
   u32[t] = 0;
   u32[t + 1] = 0;
@@ -156,6 +196,9 @@ void describe("WebPresenterSession", () => {
       controlPtr: 2_048,
       headerPtr: 2_112,
       tilesPtr: 2_304,
+      workersPtr: 2_560,
+      splitsPtr: 2_688,
+      completedPtr: 2_816,
       pixelsPtr: 4_096,
       doorbellPtr: 2_000,
     };
@@ -202,7 +245,7 @@ void describe("WebPresenterSession", () => {
       Promise.resolve({ exports: threadedExports })) as unknown as typeof WebAssembly.instantiate;
 
     try {
-      const posted: WebHostReadyMessage[] = [];
+      const posted: PresenterOutgoingMessage[] = [];
       const rafQueue: ((now: number) => void)[] = [];
       const fractalCanvas = new FakeCanvas(4, 4);
       const overlayCanvas = new FakeCanvas(4, 4);
@@ -221,7 +264,7 @@ void describe("WebPresenterSession", () => {
         module: {},
         memory,
         maxPages: 4_096,
-        maxThreads: 2,
+        maxThreads: 8,
         fractalCanvas: fractalCanvas as unknown as OffscreenCanvas,
         overlayCanvas: overlayCanvas as unknown as OffscreenCanvas,
         pixelRatio: 1,
@@ -237,23 +280,68 @@ void describe("WebPresenterSession", () => {
       assert.equal(ready.type, WEB_HOST_READY);
       assert.equal(ready.maxPixels, 8_388_608);
       assert.ok(ready.coordinatorSlab);
-      assert.equal(ready.computeSlabs.length, 2);
+      assert.equal(ready.computeSlabs.length, 6);
 
-      // Simulate a command followed by Coordinator publishing a stale frame (ackSeq 0 < seq 1),
-      // verifying polling stays active until a frame acknowledging seq 1 arrives.
+      // Lowering or re-requesting within the initial high-water mark spawns zero extra workers.
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
-        payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 4, height: 4 } },
+        payload: { seq: 1, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 4 } },
+      });
+      session.handleMessage({
+        type: WORKER_CLIENT_MESSAGE,
+        payload: { seq: 2, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 6 } },
+      });
+      assert.equal(posted.length, 1);
+
+      // Raising above the high-water mark clamps to maxThreads and spawns only the delta slots.
+      session.handleMessage({
+        type: WORKER_CLIENT_MESSAGE,
+        payload: { seq: 3, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 12 } },
+      });
+      assert.equal(posted.length, 2);
+      const spawn = posted[1];
+      assert.ok(spawn);
+      assert.equal(spawn.type, WEB_SPAWN_COMPUTE_WORKERS);
+      assert.equal(spawn.startWorkerId, 6);
+      assert.equal(spawn.slabs.length, 2);
+
+      // Further requests at maxThreads never double-spawn.
+      session.handleMessage({
+        type: WORKER_CLIENT_MESSAGE,
+        payload: { seq: 4, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 8 } },
+      });
+      assert.equal(posted.length, 2);
+
+      // Simulate a command followed by Coordinator publishing a stale frame (ackSeq 0 < seq 5),
+      // verifying polling stays active until a frame acknowledging seq 5 arrives.
+      session.handleMessage({
+        type: WORKER_CLIENT_MESSAGE,
+        payload: { seq: 5, command: { type: CLIENT_RESIZE, width: 4, height: 4 } },
       });
       writeSlotFrame(memory, offsets, 6, 0xff00_0001, 0);
       rafQueue.shift()?.(8);
       assert.equal(rafQueue.length, 1);
 
-      // Simulate Coordinator consuming command seq 1 and publishing the final completed frame.
+      // Simulate Coordinator consuming command seq 5 and publishing the final completed frame
+      // (with zero telemetry so overlay fades expire cleanly on the next check).
       const u32 = new Uint32Array(memory.buffer);
-      Atomics.store(u32, (64 >>> 2) + COMMAND_RING_READ_INDEX, 1);
-      writeSlotFrame(memory, offsets, 7, 0xffaa_bbcc, 1);
+      Atomics.store(u32, (64 >>> 2) + COMMAND_RING_READ_INDEX, 5);
+      writeSlotFrame(
+        memory,
+        {
+          controlPtr: offsets.controlPtr,
+          headerPtr: offsets.headerPtr,
+          tilesPtr: offsets.tilesPtr,
+          pixelsPtr: offsets.pixelsPtr,
+        },
+        7,
+        0xffaa_bbcc,
+        5,
+      );
       rafQueue.shift()?.(16);
+      assert.ok(overlayCanvas.context.strokes > 0);
+      // Advance past default 550 ms fade so OverlayRenderer stops requesting animation frames.
+      rafQueue.shift()?.(1_000);
 
       assert.equal(rafQueue.length, 0);
       assert.equal(
@@ -330,7 +418,7 @@ void describe("WebPresenterSession", () => {
       })) as unknown as typeof WebAssembly.instantiate;
 
     try {
-      const posted: WebHostReadyMessage[] = [];
+      const posted: PresenterOutgoingMessage[] = [];
       const rafQueue: ((now: number) => void)[] = [];
       const fractalCanvas = new FakeCanvas(4, 4);
       const overlayCanvas = new FakeCanvas(4, 4);
@@ -371,8 +459,11 @@ void describe("WebPresenterSession", () => {
         setTimeout(resolve, 0);
       });
 
-      assert.equal(posted[0]?.coordinatorSlab, undefined);
-      assert.deepEqual(posted[0]?.computeSlabs, []);
+      const singleReady = posted[0];
+      assert.ok(singleReady);
+      assert.equal(singleReady.type, WEB_HOST_READY);
+      assert.equal(singleReady.coordinatorSlab, undefined);
+      assert.deepEqual(singleReady.computeSlabs, []);
 
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
@@ -402,7 +493,7 @@ void describe("WebPresenterSession", () => {
     WebAssembly.instantiate = (() => deferred.promise) as unknown as typeof WebAssembly.instantiate;
 
     try {
-      const posted: WebHostReadyMessage[] = [];
+      const posted: PresenterOutgoingMessage[] = [];
       const session = new WebPresenterSession(
         msg => {
           posted.push(msg);

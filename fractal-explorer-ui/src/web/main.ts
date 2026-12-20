@@ -14,10 +14,12 @@ import {
   WEB_HOST_READY,
   WEB_MODE_SINGLE,
   WEB_MODE_THREADED,
+  WEB_SPAWN_COMPUTE_WORKERS,
   WEB_WORKER_BOOT,
   WEB_WORKER_SHUTDOWN,
   type WebAuxBootMessage,
   type WebHostReadyMessage,
+  type WebSpawnComputeWorkersMessage,
   type WebWorkerBootMessage,
   type WebWorkerShutdownMessage,
   type WorkerMemorySlab,
@@ -111,35 +113,40 @@ function bindPresenterLifecycle(options: {
   readonly fallbackReason: string | undefined;
 }): void {
   const transport = createWorkerRenderTransport(options.presenter);
+  let initialized = false;
 
-  options.presenter.addEventListener(
-    "message",
-    (event: MessageEvent<unknown>) => {
-      if (!isWebHostReadyMessage(event.data)) {
-        return;
-      }
-      const ready = event.data;
-      if (options.memory && ready.coordinatorSlab) {
-        spawnAuxiliaryWorkers(
+  options.presenter.addEventListener("message", (event: MessageEvent<unknown>) => {
+    if (isWebSpawnComputeWorkersMessage(event.data)) {
+      if (options.memory) {
+        spawnComputeWorkers(
           options.module,
           options.memory,
-          ready.coordinatorSlab,
-          ready.computeSlabs,
+          event.data.startWorkerId,
+          event.data.slabs,
         );
       }
-      const store = new AppStateStore(createInitialAppState(ready.init));
-      const viewport = new Viewport(transport, ready.maxPixels);
-      initializeMouseController(transport, options.fractalCanvas, viewport);
-      initializeKeyboardController(transport);
-      initializeSettingsController(
-        store,
-        transport,
-        viewport,
-        options.fallbackReason ? { threadsNotice: options.fallbackReason } : undefined,
-      );
-    },
-    { once: true },
-  );
+      return;
+    }
+    if (initialized || !isWebHostReadyMessage(event.data)) {
+      return;
+    }
+    initialized = true;
+    const ready = event.data;
+    if (options.memory && ready.coordinatorSlab) {
+      spawnCoordinatorWorker(options.module, options.memory, ready.coordinatorSlab);
+      spawnComputeWorkers(options.module, options.memory, 0, ready.computeSlabs);
+    }
+    const store = new AppStateStore(createInitialAppState(ready.init));
+    const viewport = new Viewport(transport, ready.maxPixels);
+    initializeMouseController(transport, options.fractalCanvas, viewport);
+    initializeKeyboardController(transport);
+    initializeSettingsController(
+      store,
+      transport,
+      viewport,
+      options.fallbackReason ? { threadsNotice: options.fallbackReason } : undefined,
+    );
+  });
 
   globalThis.addEventListener("pagehide", (event: PageTransitionEvent) => {
     if (event.persisted) {
@@ -150,11 +157,10 @@ function bindPresenterLifecycle(options: {
   });
 }
 
-function spawnAuxiliaryWorkers(
+function spawnCoordinatorWorker(
   module: WebAssembly.Module,
   memory: WebAssembly.Memory,
   coordinatorSlab: WorkerMemorySlab,
-  computeSlabs: readonly WorkerMemorySlab[],
 ): void {
   const coordinator = new Worker(new URL("workers/coordinator.ts", import.meta.url), {
     type: "module",
@@ -168,9 +174,16 @@ function spawnAuxiliaryWorkers(
     workerId: 0,
   };
   coordinator.postMessage(coordinatorBoot);
+}
 
-  for (let workerId = 0; workerId < computeSlabs.length; workerId += 1) {
-    const slab = computeSlabs[workerId];
+function spawnComputeWorkers(
+  module: WebAssembly.Module,
+  memory: WebAssembly.Memory,
+  startWorkerId: number,
+  computeSlabs: readonly WorkerMemorySlab[],
+): void {
+  for (let offset = 0; offset < computeSlabs.length; offset += 1) {
+    const slab = computeSlabs[offset];
     if (!slab) continue;
     const worker = new Worker(new URL("workers/compute.ts", import.meta.url), {
       type: "module",
@@ -181,7 +194,7 @@ function spawnAuxiliaryWorkers(
       memory,
       stackTop: slab.stackTop,
       tlsPtr: slab.tlsPtr,
-      workerId,
+      workerId: startWorkerId + offset,
     };
     worker.postMessage(computeBoot);
   }
@@ -192,4 +205,11 @@ function isWebHostReadyMessage(data: unknown): data is WebHostReadyMessage {
     return false;
   }
   return "type" in data && data.type === WEB_HOST_READY;
+}
+
+function isWebSpawnComputeWorkersMessage(data: unknown): data is WebSpawnComputeWorkersMessage {
+  if (typeof data !== "object" || !data) {
+    return false;
+  }
+  return "type" in data && data.type === WEB_SPAWN_COMPUTE_WORKERS;
 }
