@@ -23,6 +23,19 @@ use crate::diagnostics::Diagnostic;
 use crate::rules::comments::is_test_like_path;
 use crate::rules::proofs::ProofRefTracker;
 
+pub(crate) fn ts_file_uses_allowed_suppression(rel: &str, content: &str) -> bool {
+  let allocator = Allocator::default();
+  let Ok(source_type) = SourceType::from_path(rel) else {
+    return false;
+  };
+  let parsed = Parser::new(&allocator, content, source_type).parse();
+  if !parsed.diagnostics.is_empty() {
+    // Avoid spurious `stale-suppression-exemption` noise while a TS file has a syntax error.
+    return true;
+  }
+  hygiene::ts_program_uses_allowed_suppression(rel, content, &parsed.program)
+}
+
 pub(super) fn check_ts_file(
   rel: &str,
   content: &str,

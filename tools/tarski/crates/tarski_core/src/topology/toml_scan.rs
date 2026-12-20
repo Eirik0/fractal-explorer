@@ -1,5 +1,5 @@
-//! Quote- and `#`-comment-aware TOML lexical section, table-array, and string-array byte-span
-//! scanners for `config-sorted`.
+//! Quote- and `#`-comment-aware TOML lexical section, table-array, scalar-string, and
+//! string-array byte-span scanners for `config-sorted` and manifest staleness checks.
 
 use std::collections::BTreeMap;
 
@@ -146,40 +146,36 @@ pub(super) fn scan_toml_single_section_ranges(
   ranges
 }
 
+pub(super) fn find_toml_key_string_span(
+  raw: &str,
+  lines: &LineIndex,
+  line_range: (usize, usize),
+  target_key: &str,
+) -> Option<ByteSpan> {
+  let (rhs_offset, rhs) = find_toml_key_rhs(raw, lines, line_range, target_key)?;
+  let rhs_trim = rhs.trim();
+  if rhs_trim.len() >= 2
+    && ((rhs_trim.starts_with('"') && rhs_trim.ends_with('"'))
+      || (rhs_trim.starts_with('\'') && rhs_trim.ends_with('\'')))
+  {
+    let lead = rhs.len() - rhs.trim_start().len();
+    let start = rhs_offset + lead;
+    return Some(ByteSpan::new(start, start + rhs_trim.len()));
+  }
+  None
+}
+
 pub(super) fn find_toml_key_array_span(
   raw: &str,
   lines: &LineIndex,
   line_range: (usize, usize),
   target_key: &str,
 ) -> Option<ByteSpan> {
-  let (start_line, end_line) = line_range;
-  let mut depth = 0usize;
-  for line_no in start_line..=end_line.min(lines.line_count()) {
-    let line_start = lines.line_start(line_no);
-    let line_text = lines.line_text(raw, line_no);
-    let stripped = strip_toml_line_comment(line_text);
-    let trimmed = stripped.trim();
-    if trimmed.is_empty() {
-      continue;
-    }
-    if depth > 0 {
-      depth = update_toml_nesting(depth, trimmed);
-      continue;
-    }
-    if let Some((raw_key, rhs)) = split_toml_key_value(stripped) {
-      let eq_idx = raw_key.len();
-      if unquote_toml_key(raw_key.trim()) == target_key {
-        let rhs_offset = line_start + eq_idx + 1;
-        if let Some(rel_open) = find_first_unquoted_bracket(rhs) {
-          let open_idx = rhs_offset + rel_open;
-          let close_idx = find_matching_close_bracket(raw, open_idx)?;
-          return Some(ByteSpan::new(open_idx, close_idx + 1));
-        }
-      }
-      depth = update_nesting_after_rhs(rhs);
-    }
-  }
-  None
+  let (rhs_offset, rhs) = find_toml_key_rhs(raw, lines, line_range, target_key)?;
+  let rel_open = find_first_unquoted_bracket(rhs)?;
+  let open_idx = rhs_offset + rel_open;
+  let close_idx = find_matching_close_bracket(raw, open_idx)?;
+  Some(ByteSpan::new(open_idx, close_idx + 1))
 }
 
 pub(super) fn scan_toml_array_string_tokens(raw: &str, array_span: ByteSpan) -> Vec<ByteSpan> {
@@ -225,6 +221,36 @@ struct RawTomlHeader {
   is_array: bool,
   header_line: usize,
   header_span: ByteSpan,
+}
+
+fn find_toml_key_rhs<'a>(
+  raw: &'a str,
+  lines: &LineIndex,
+  line_range: (usize, usize),
+  target_key: &str,
+) -> Option<(usize, &'a str)> {
+  let (start_line, end_line) = line_range;
+  let mut depth = 0usize;
+  for line_no in start_line..=end_line.min(lines.line_count()) {
+    let line_start = lines.line_start(line_no);
+    let line_text = lines.line_text(raw, line_no);
+    let stripped = strip_toml_line_comment(line_text);
+    let trimmed = stripped.trim();
+    if trimmed.is_empty() {
+      continue;
+    }
+    if depth > 0 {
+      depth = update_toml_nesting(depth, trimmed);
+      continue;
+    }
+    if let Some((raw_key, rhs)) = split_toml_key_value(stripped) {
+      if unquote_toml_key(raw_key.trim()) == target_key {
+        return Some((line_start + raw_key.len() + 1, rhs));
+      }
+      depth = update_nesting_after_rhs(rhs);
+    }
+  }
+  None
 }
 
 fn collect_top_level_toml_headers(raw: &str, lines: &LineIndex) -> Vec<RawTomlHeader> {

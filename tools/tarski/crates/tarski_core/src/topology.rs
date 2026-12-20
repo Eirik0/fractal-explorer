@@ -3,6 +3,7 @@
 mod config_fix;
 mod config_sort;
 mod doc_parity;
+mod manifest_freshness;
 mod prop_tests;
 mod python_strata;
 mod rust_graph;
@@ -51,6 +52,7 @@ pub fn check_topology(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnosti
   rust_graph::check_rust_intra_crate_mod_cycles(vfs, &mut diags)?;
   check_s1_dependency_bounds(vfs, cfg, &mut diags)?;
   target_dag::check_target_dag_and_portability(vfs, cfg, &file_set, &mut diags)?;
+  manifest_freshness::check_manifest_freshness(vfs, cfg, &file_set, &mut diags)?;
   test_layout::check_colocated_tests_and_it_roots(vfs, cfg, &file_set, &mut diags)?;
   test_layout::check_prod_tsconfig_test_exclusions(vfs, cfg, &file_set, &mut diags)?;
   prop_tests::check_property_test_hygiene(vfs, &mut diags)?;
@@ -100,6 +102,7 @@ pub(crate) fn check_topology_file(
     check_s1_dependency_bounds(vfs, cfg, &mut diags)?;
   }
   target_dag::check_target_dag_and_portability_file(vfs, cfg, &file_set, &norm, &mut diags)?;
+  manifest_freshness::check_manifest_freshness_file(vfs, cfg, &file_set, &norm, &mut diags)?;
   test_layout::check_test_layout_file(vfs, cfg, &file_set, &norm, &mut diags)?;
   prop_tests::check_property_test_hygiene_file(vfs, &norm, &mut diags)?;
   doc_parity::check_doc_parity_file(vfs, cfg, &file_set, &norm, &mut diags)?;

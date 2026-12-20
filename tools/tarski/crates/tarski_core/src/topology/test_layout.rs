@@ -9,25 +9,17 @@ use oxc_parser::Parser as OxcParser;
 use oxc_span::SourceType;
 use syn::{ImplItem, Item};
 
-use super::toml_scan::{
-  find_toml_key_array_span,
-  scan_toml_array_string_tokens,
-  scan_toml_single_section_ranges,
-};
 use crate::config::{
-  DEFAULT_CONFIG_NAME,
   Stratum,
   TarskiConfig,
   classify_stratum,
   glob_matches,
   has_ext,
   is_standalone_test_path,
-  line_number_at_offset,
   strip_jsonc_comments,
 };
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
 use crate::lang::python_file_has_executable_code;
-use crate::rules::text_fix::LineIndex;
 use crate::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 use crate::vfs::RepoVfs;
 
@@ -39,26 +31,6 @@ pub(super) fn check_colocated_tests_and_it_roots(
 ) -> Result<(), LintError> {
   for rel in vfs.files() {
     check_single_colocated_or_it_file(vfs, cfg, file_set, rel, diags)?;
-  }
-  if !cfg.general.project_manifest_path.is_empty()
-    && file_set.contains(cfg.general.project_manifest_path.as_str())
-  {
-    check_manifest_shell_entrypoints(
-      vfs,
-      file_set,
-      &cfg.general.project_manifest_path,
-      "topology",
-      diags,
-    )?;
-  }
-  if file_set.contains(DEFAULT_CONFIG_NAME) {
-    check_manifest_shell_entrypoints(
-      vfs,
-      file_set,
-      DEFAULT_CONFIG_NAME,
-      "framework_topology",
-      diags,
-    )?;
   }
   Ok(())
 }
@@ -85,16 +57,30 @@ pub(super) fn check_test_layout_file(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   check_single_colocated_or_it_file(vfs, cfg, file_set, rel, diags)?;
-  if !cfg.general.project_manifest_path.is_empty() && rel == cfg.general.project_manifest_path {
-    check_manifest_shell_entrypoints(vfs, file_set, rel, "topology", diags)?;
-  }
-  if rel == DEFAULT_CONFIG_NAME {
-    check_manifest_shell_entrypoints(vfs, file_set, rel, "framework_topology", diags)?;
-  }
   if cfg.topology.production_tsconfigs.iter().any(|p| p == rel) {
     check_single_prod_tsconfig(vfs, rel, file_set, diags)?;
   }
   Ok(())
+}
+
+pub(super) fn stale_shell_entrypoint_reason(
+  vfs: &RepoVfs,
+  file_set: &BTreeSet<&str>,
+  entry: &str,
+) -> Result<Option<&'static str>, LintError> {
+  if !file_set.contains(entry) {
+    return Ok(Some("does not exist in the repository"));
+  }
+  if is_test_like_path(entry) {
+    return Ok(Some("is already a test path"));
+  }
+  if !is_executable_prod_file(vfs, entry)? {
+    return Ok(Some("contains no executable production code"));
+  }
+  if has_covering_test(entry, file_set) {
+    return Ok(Some("already has a covering test"));
+  }
+  Ok(None)
 }
 
 fn check_single_colocated_or_it_file(
@@ -147,80 +133,6 @@ fn check_single_colocated_or_it_file(
     ));
   }
   Ok(())
-}
-
-fn check_manifest_shell_entrypoints(
-  vfs: &RepoVfs,
-  file_set: &BTreeSet<&str>,
-  manifest_rel: &str,
-  section_name: &str,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  let raw = vfs.read_utf8(manifest_rel)?;
-  let parsed: toml::Value = toml::from_str(raw)
-    .map_err(|err| LintError::Parse { path: manifest_rel.to_owned(), message: err.to_string() })?;
-  let Some(arr) = parsed
-    .get(section_name)
-    .and_then(|sec| sec.get("shell_entrypoints"))
-    .and_then(toml::Value::as_array)
-  else {
-    return Ok(());
-  };
-  if arr.is_empty() {
-    return Ok(());
-  }
-
-  let lines = LineIndex::new(raw);
-  let section_ranges = scan_toml_single_section_ranges(raw, &lines);
-  let array_span = section_ranges.get(section_name).and_then(|&(start, end)| {
-    find_toml_key_array_span(raw, &lines, (start + 1, end), "shell_entrypoints")
-  });
-  let tokens = array_span.map_or_else(Vec::new, |span| scan_toml_array_string_tokens(raw, span));
-
-  for (idx, item) in arr.iter().enumerate() {
-    let Some(raw_entry) = item.as_str() else {
-      continue;
-    };
-    let entry = normalize_rel_path(raw_entry);
-    let Some(reason) = stale_shell_entrypoint_reason(vfs, file_set, &entry)? else {
-      continue;
-    };
-    let span = (tokens.len() == arr.len()).then(|| tokens[idx]);
-    let line = span.map_or(1, |sp| line_number_at_offset(raw, sp.start()));
-    let mut diag = Diagnostic::error(
-      manifest_rel,
-      line,
-      "stale-shell-entrypoint",
-      format!(
-        "Stale `shell_entrypoints` entry '{entry}' {reason}; remove it from `{manifest_rel}`."
-      ),
-    );
-    if let Some(sp) = span {
-      diag = diag.with_span(sp);
-    }
-    diags.push(diag);
-  }
-  Ok(())
-}
-
-fn stale_shell_entrypoint_reason(
-  vfs: &RepoVfs,
-  file_set: &BTreeSet<&str>,
-  entry: &str,
-) -> Result<Option<&'static str>, LintError> {
-  if !file_set.contains(entry) {
-    return Ok(Some("does not exist in the repository"));
-  }
-  if is_test_like_path(entry) {
-    return Ok(Some("is already a test path"));
-  }
-  if !is_executable_prod_file(vfs, entry)? {
-    return Ok(Some("contains no executable production code"));
-  }
-  if has_covering_test(entry, file_set) {
-    return Ok(Some("already has a covering test"));
-  }
-  Ok(None)
 }
 
 fn is_unit_test_sibling_path(rel: &str) -> bool {

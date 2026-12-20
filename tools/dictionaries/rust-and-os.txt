@@ -1,4 +1,5 @@
 asyncness
+autobins
 blit
 cdylib
 condvar
