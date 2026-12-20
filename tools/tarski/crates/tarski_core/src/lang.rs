@@ -22,6 +22,7 @@ use self::python::{check_python_file, check_python_proof_refs};
 pub(crate) use self::python::{parse_python_315, python_file_has_executable_code};
 use self::rust::{CrateMountMap, RustFileContext, check_rust_file, check_rust_proof_refs};
 pub use self::ts::is_allowed_ts_boundary_suppression;
+pub(crate) use self::ts::ts_file_uses_allowed_suppression;
 use self::ts::{check_ts_file, check_ts_proof_refs};
 use crate::config::TarskiConfig;
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};

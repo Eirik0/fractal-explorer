@@ -78,8 +78,8 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   `Error`, never `Result<T, String>`), redact secrets (`"<redacted>"`) in `fmt::Debug`, bound every
   loop/queue/retry, guard `0`-px/`thread_count`/empty-`Palette`/wheel/`f64` ULP edges, ban `>= 2`
   positional bools on public APIs (`no-ambiguous-bool-params`) and nested named functions inside
-  bodies (`no-nested-named-fns`), and assert contracts via split single-condition Rust `assert!`
-  (`rust-split-assert`) / pure TS `assert(cond, "msg")` (leaving TS narrowing chains unsplit).
+  bodies (`no-nested-named-fns`), and assert contracts via Rust `assert!` / pure TS
+  `assert(cond, "msg")`.
 - **Determinism & three-tier gates:** Use `BTreeMap` or sorted `Vec`; separate `0-ULP` algebraic /
   hardware-FMA parity from `1–2 ULP` host-`libm` transcendental ops; keep `just check` hermetic
   (`< 2.0 s` `cargo-nextest` timeout, `wasm32` Clippy, and bounded tail-band `proptest`/

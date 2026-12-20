@@ -23,7 +23,9 @@ isolated, and executed across Rust, TypeScript, and Python.
     type/constant contracts) must have a co-located `<stem>_test.*` sibling, a `<stem>_test/`
     multi-file test directory (when a test suite grows toward the `800`-line `file-budget`), an
     owning parent-module test suite (such as `simd_test.rs` covering `simd/{avx2_fma,neon}.rs`), or
-    a declarative `shell_entrypoints` listing in `tarski.toml` / `project.toml`.
+    a declarative `shell_entrypoints` listing in `tarski.toml` / `project.toml` (with stale entries
+    flagged by `stale-shell-entrypoint` once a covering test exists or the file is missing or
+    non-executable).
   - Every `<stem>_test.*` sibling or `<stem>_test/` directory must match an existing `<stem>.*`
     without counting `<stem>_test/` against the parent directory's `12`-stem ceiling, exempting
     declarative `S2` smoke suites (`standalone_tests = true` on `[[targets]]` in `project.toml`).

@@ -62,6 +62,27 @@ pub(super) fn check_target_dag_and_portability_file(
   Ok(())
 }
 
+pub(super) fn file_contains_banned_project_identifier(
+  vfs: &RepoVfs,
+  rel: &str,
+  banned_lower: &[String],
+) -> bool {
+  let rel_lower = rel.to_ascii_lowercase();
+  if banned_lower.iter().any(|needle| rel_lower.contains(needle)) {
+    return true;
+  }
+  let Some(bytes) = vfs.read_bytes(rel) else {
+    return false;
+  };
+  let Ok(content) = std::str::from_utf8(bytes) else {
+    return false;
+  };
+  content.lines().any(|line| {
+    let line_lower = line.to_ascii_lowercase();
+    banned_lower.iter().any(|needle| line_lower.contains(needle))
+  })
+}
+
 pub(super) fn collect_cargo_dep_tables(
   parsed: &toml::Value,
   include_dev: bool,

@@ -158,7 +158,6 @@ def build_structural_digest(
     s0_s2_large=s0_scan.s0_s2_large_modules,
   )
 
-  omitted_set = {_normalize(p) for p in bundle.omitted_files}
   omitted_summaries = {
     fd.path: (
       f"{fd.path} [{fd.role}, +{fd.added_lines}/-{fd.deleted_lines}, "
@@ -166,7 +165,6 @@ def build_structural_digest(
       f"{', >350 LoC' if fd.after_loc > LARGE_FILE_LOC_THRESHOLD else ''}]"
     )
     for fd in file_deltas
-    if fd.path in omitted_set
   }
 
   parsed_prior = DigestSnapshot.from_mapping(prior_snapshot) if prior_snapshot is not None else None

@@ -53,6 +53,30 @@ pub fn is_allowed_ts_boundary_suppression(raw_comment: &str) -> bool {
   rule_part.trim() == "typescript/no-unsafe-type-assertion" && !reason_part.trim().is_empty()
 }
 
+pub(super) fn ts_program_uses_allowed_suppression(
+  rel: &str,
+  source: &str,
+  program: &Program<'_>,
+) -> bool {
+  for comment in &program.comments {
+    let start = usize::try_from(comment.span.start).unwrap_or(0);
+    let end = usize::try_from(comment.span.end).unwrap_or(0).min(source.len());
+    let text = &source[start.min(end)..end];
+    if comment.is_line()
+      && TS_COMMENT_SUPPRESSIONS.iter().any(|tok| text.contains(tok))
+      && is_allowed_ts_boundary_suppression(text)
+    {
+      return true;
+    }
+  }
+  if crate::rules::comments::is_test_like_path(rel) {
+    return false;
+  }
+  let mut finder = DoubleUnknownFinder { found: false };
+  finder.visit_program(program);
+  finder.found
+}
+
 pub(super) fn check_ts_ast_hygiene(
   file: (&str, &str),
   program: &Program<'_>,
@@ -89,6 +113,23 @@ pub(super) fn check_ts_ast_hygiene(
   let mut visitor =
     TsHygieneVisitor { rel, source: content, is_test, allow_suppression, fn_body_depth: 0, diags };
   visitor.visit_program(program);
+}
+
+struct DoubleUnknownFinder {
+  found: bool,
+}
+
+impl<'a> Visit<'a> for DoubleUnknownFinder {
+  fn visit_ts_as_expression(&mut self, it: &oxc_ast::ast::TSAsExpression<'a>) {
+    if self.found {
+      return;
+    }
+    if is_double_unknown_cast(&it.expression) {
+      self.found = true;
+      return;
+    }
+    walk::walk_ts_as_expression(self, it);
+  }
 }
 
 struct TsHygieneVisitor<'a> {

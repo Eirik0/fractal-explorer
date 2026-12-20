@@ -31,6 +31,26 @@ DIFF_SRC_HEADER_PREFIX = "diff --git a/"
 
 
 @dataclasses.dataclass(frozen=True)
+class DiffFileChunk:
+  """Single non-lockfile per-file diff chunk with pre-classified omission metadata."""
+
+  path: str
+  text: str
+  can_omit: bool = True
+  pre_omitted: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class PromptDiffSlice:
+  """Effective inline diff text, omitted files, and slice metadata for a reviewer prompt."""
+
+  inline_diff: str
+  omitted_files: tuple[str, ...]
+  is_focus_sliced: bool
+  focused_chunk_count: int
+
+
+@dataclasses.dataclass(frozen=True)
 class ResolvedBase:
   """Resolved git diff target, worktree-target flag, endpoint revisions, and commit summary."""
 
@@ -56,7 +76,7 @@ class DiffBundle:
   commit_range: str = ""
   base_rev: str = ""
   target_rev: str = ""
-  file_chunks: tuple[tuple[str, str], ...] = ()
+  file_chunks: tuple[DiffFileChunk, ...] = ()
 
 
 def run_tarski_digest(request_json: str, *, repo_root: Path = DEFAULT_REPO_ROOT) -> str:
@@ -147,7 +167,9 @@ def resolve_tarski_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
 def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundle:
   """Collect tracked and untracked changes against base within the inline diff budget."""
   resolved = resolve_base(repo_root, base)
-  changed_files, file_labels = _parse_name_status_nul(repo_root, resolved.diff_target)
+  changed_files, file_labels, deleted_files = _parse_name_status_nul(
+    repo_root, resolved.diff_target
+  )
   known_paths = sorted(changed_files, key=len, reverse=True)
   raw_diff = run_git(
     repo_root,
@@ -161,34 +183,28 @@ def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundl
     resolved.diff_target,
   )
 
-  per_file_chunks: list[tuple[str, str]] = []
-  omitted_files: list[str] = []
+  per_file_chunks: list[DiffFileChunk] = []
   for raw_chunk in _split_diff_chunks(raw_diff):
     chunk = raw_chunk.strip()
     if not chunk:
       continue
     rel_path = _extract_chunk_path(chunk, known_paths)
     if Path(rel_path).name not in LOCKFILE_NAMES:
-      per_file_chunks.append((rel_path, chunk))
+      can_omit = _can_omit_tracked_chunk(
+        repo_root, rel_path, chunk, deleted_files, targets_worktree=resolved.targets_worktree
+      )
+      per_file_chunks.append(DiffFileChunk(path=rel_path, text=chunk, can_omit=can_omit))
 
   if resolved.targets_worktree:
-    _collect_untracked(repo_root, changed_files, file_labels, per_file_chunks, omitted_files)
+    _collect_untracked(repo_root, changed_files, file_labels, per_file_chunks)
 
   sorted_chunks = sorted(per_file_chunks, key=_diff_sort_key)
-  inline_parts: list[str] = []
-  used_chars = 0
-  for rel_path, chunk in sorted_chunks:
-    addition = len(chunk) + 2
-    if used_chars + addition <= MAX_INLINE_DIFF_CHARS:
-      inline_parts.append(chunk)
-      used_chars += addition
-    elif rel_path and rel_path not in omitted_files and _is_readable_text_file(repo_root, rel_path):
-      omitted_files.append(rel_path)
+  inline_diff, omitted_files = _pack_diff_chunks(sorted_chunks)
 
   return DiffBundle(
     changed_files=changed_files,
     file_labels=file_labels,
-    inline_diff="\n\n".join(inline_parts),
+    inline_diff=inline_diff,
     omitted_files=omitted_files,
     targets_worktree=resolved.targets_worktree,
     commit_subjects=resolved.commit_subjects,
@@ -197,6 +213,32 @@ def collect_changes(base: str, repo_root: Path = DEFAULT_REPO_ROOT) -> DiffBundl
     base_rev=resolved.base_rev,
     target_rev=resolved.target_rev,
     file_chunks=tuple(sorted_chunks),
+  )
+
+
+def slice_diff_bundle(
+  bundle: DiffBundle,
+  round2_focus_files: Sequence[str],
+) -> PromptDiffSlice:
+  """Return the full branch diff or a pure Round-2 focus-scoped diff packed within 65 KB."""
+  focus_set = {norm for path in round2_focus_files if (norm := _normalize_rel_path(path))}
+  if not focus_set:
+    return PromptDiffSlice(
+      inline_diff=bundle.inline_diff,
+      omitted_files=tuple(bundle.omitted_files),
+      is_focus_sliced=False,
+      focused_chunk_count=len(bundle.file_chunks),
+    )
+
+  focused_chunks = [
+    chunk for chunk in bundle.file_chunks if _normalize_rel_path(chunk.path) in focus_set
+  ]
+  inline_diff, omitted_files = _pack_diff_chunks(focused_chunks)
+  return PromptDiffSlice(
+    inline_diff=inline_diff,
+    omitted_files=tuple(omitted_files),
+    is_focus_sliced=True,
+    focused_chunk_count=len(focused_chunks),
   )
 
 
@@ -331,12 +373,13 @@ def _resolve_override_binary(raw_override: str, repo_root: Path, effective_root:
   raise FileNotFoundError(msg)
 
 
-def _parse_name_status_nul(repo_root: Path, base: str) -> tuple[list[str], list[str]]:
+def _parse_name_status_nul(repo_root: Path, base: str) -> tuple[list[str], list[str], set[str]]:
   tokens = run_git(repo_root, "diff", "-M", "--name-status", "-z", "--end-of-options", base).split(
     "\0"
   )
   changed_files: list[str] = []
   file_labels: list[str] = []
+  deleted_files: set[str] = set()
   index = 0
 
   while index < len(tokens) - 1:
@@ -354,9 +397,11 @@ def _parse_name_status_nul(repo_root: Path, base: str) -> tuple[list[str], list[
       path = tokens[index + 1]
       changed_files.append(path)
       file_labels.append(_label_single_status(status, path))
+      if status.startswith("D"):
+        deleted_files.add(path)
       index += 2
 
-  return changed_files, file_labels
+  return changed_files, file_labels, deleted_files
 
 
 def _label_single_status(status: str, path: str) -> str:
@@ -367,12 +412,30 @@ def _label_single_status(status: str, path: str) -> str:
   return path
 
 
+def _can_omit_tracked_chunk(
+  repo_root: Path,
+  rel_path: str,
+  chunk: str,
+  deleted_files: set[str],
+  *,
+  targets_worktree: bool,
+) -> bool:
+  if not rel_path or rel_path in deleted_files or _is_binary_chunk(chunk):
+    return False
+  if targets_worktree:
+    return _is_readable_text_file(repo_root, rel_path)
+  return True
+
+
+def _is_binary_chunk(chunk: str) -> bool:
+  return "\nBinary files " in chunk or "\nGIT binary patch" in chunk
+
+
 def _collect_untracked(
   repo_root: Path,
   changed_files: list[str],
   file_labels: list[str],
-  per_file_chunks: list[tuple[str, str]],
-  omitted_files: list[str],
+  per_file_chunks: list[DiffFileChunk],
 ) -> None:
   raw_untracked = run_git(repo_root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
   for rel_path in raw_untracked:
@@ -381,17 +444,15 @@ def _collect_untracked(
     if rel_path not in changed_files:
       changed_files.append(rel_path)
       file_labels.append(f"{rel_path} (untracked)")
-    chunk, omitted = _format_untracked_chunk(repo_root, rel_path)
-    if chunk:
-      per_file_chunks.append((rel_path, chunk))
-    if omitted and _is_readable_text_file(repo_root, rel_path):
-      omitted_files.append(rel_path)
+    chunk = _format_untracked_chunk(repo_root, rel_path)
+    if chunk is not None:
+      per_file_chunks.append(chunk)
 
 
-def _format_untracked_chunk(repo_root: Path, rel_path: str) -> tuple[str, bool]:
+def _format_untracked_chunk(repo_root: Path, rel_path: str) -> DiffFileChunk | None:
   path = repo_root / rel_path
   if not path.is_file() or path.name in LOCKFILE_NAMES:
-    return "", False
+    return None
 
   size = path.stat().st_size
   if size > MAX_UNTRACKED_FILE_BYTES:
@@ -399,22 +460,50 @@ def _format_untracked_chunk(repo_root: Path, rel_path: str) -> tuple[str, bool]:
       f"diff --git a/{rel_path} b/{rel_path}\n"
       f"new file ({size} bytes > {MAX_UNTRACKED_FILE_BYTES}; inspect via read_file)"
     )
-    return note, True
+    readable = _is_readable_text_file(repo_root, rel_path)
+    return DiffFileChunk(path=rel_path, text=note, can_omit=readable, pre_omitted=readable)
 
   raw = path.read_bytes()
   if b"\x00" in raw[:BINARY_PROBE_BYTES]:
-    return f"diff --git a/{rel_path} b/{rel_path}\nnew binary file ({len(raw)} bytes)", False
+    return DiffFileChunk(
+      path=rel_path,
+      text=f"diff --git a/{rel_path} b/{rel_path}\nnew binary file ({len(raw)} bytes)",
+      can_omit=False,
+    )
 
   lines = raw.decode("utf-8", errors="replace").splitlines()
   if not lines:
-    return f"diff --git a/{rel_path} b/{rel_path}\nnew empty file", False
+    return DiffFileChunk(
+      path=rel_path,
+      text=f"diff --git a/{rel_path} b/{rel_path}\nnew empty file",
+    )
 
   numbered = "\n".join(f"+{line}" for line in lines)
   header = (
     f"diff --git a/{rel_path} b/{rel_path}\nnew file\n"
     f"--- /dev/null\n+++ b/{rel_path}\n@@ -0,0 +1,{len(lines)} @@\n"
   )
-  return f"{header}{numbered}", False
+  return DiffFileChunk(path=rel_path, text=f"{header}{numbered}")
+
+
+def _pack_diff_chunks(
+  chunks: Sequence[DiffFileChunk],
+  *,
+  max_chars: int = MAX_INLINE_DIFF_CHARS,
+) -> tuple[str, list[str]]:
+  inline_parts: list[str] = []
+  omitted = list(dict.fromkeys(chunk.path for chunk in chunks if chunk.pre_omitted and chunk.path))
+  omitted_set = set(omitted)
+  used_chars = 0
+  for chunk in chunks:
+    addition = len(chunk.text) + 2
+    if used_chars + addition <= max_chars:
+      inline_parts.append(chunk.text)
+      used_chars += addition
+    elif chunk.path and chunk.can_omit and chunk.path not in omitted_set:
+      omitted.append(chunk.path)
+      omitted_set.add(chunk.path)
+  return "\n\n".join(inline_parts), omitted
 
 
 def _is_readable_text_file(repo_root: Path, rel_path: str) -> bool:
@@ -452,13 +541,17 @@ def _extract_chunk_path(chunk: str, known_paths: Sequence[str]) -> str:
   return ""
 
 
-def _diff_sort_key(item: tuple[str, str]) -> tuple[int, str]:
-  rel_path = item[0]
+def _diff_sort_key(item: DiffFileChunk) -> tuple[int, str]:
+  rel_path = item.path
   if rel_path.endswith((".md", ".yaml", ".yml", ".toml", ".json")):
     return (2, rel_path)
   if is_test_path(rel_path):
     return (1, rel_path)
   return (0, rel_path)
+
+
+def _normalize_rel_path(path: str) -> str:
+  return path.replace("\\", "/").removeprefix("./").lstrip("/")
 
 
 def _is_safe_base_ref(value: str) -> bool:

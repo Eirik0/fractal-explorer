@@ -152,9 +152,6 @@ roadmap only when ready to schedule implementation.
        per-workflow permission grants without requiring top-level `await` inside
        `basedpyright`/`pytest`-checked package modules.
 - **Verification & `review-loop` workflow friction reductions:**
-  - **Round-2+ `focus_files`-scoped diff slicing:** Trim follow-up `review-loop` rounds to send only
-    `focus_files` + 1-hop dependent diffs (instead of the entire multi-commit branch diff) so
-    convergence rounds complete faster and do not re-audit already-settled files.
   - **Browser-boundary `structuredClone` & live DevTools verification:** Keep explicit
     `MessageChannel` / `structuredClone` tests on every Worker message boundary (catching
     non-cloneable payloads such as unshared `WebAssembly.Memory` in fast `node --test` runs) and

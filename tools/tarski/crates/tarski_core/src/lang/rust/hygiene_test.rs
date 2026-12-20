@@ -82,7 +82,7 @@ async fn bare_prod_test_with_sleep() {
 }
 
 #[test]
-fn enforces_rust_bool_params_split_assert_and_flat_named_fns() {
+fn enforces_rust_bool_params_and_flat_named_fns() {
   let valid = r#"
 const _: () = {
   const fn assert_send_sync<T: Send + Sync>() {}
@@ -97,7 +97,7 @@ pub struct Config {
 }
 
 pub fn run(cfg: Config, verbose: bool) {
-  assert!(cfg.fast || cfg.strict, "at least one mode");
+  assert!(cfg.fast && cfg.strict, "both modes active");
   assert!(verbose);
   let _closure = |x: u32| x + 1;
   private_helper(cfg.fast, cfg.strict);
@@ -154,9 +154,5 @@ pub fn top_level(a: bool, b: bool) {
     1,
     "{bad_diags:?}"
   );
-  assert_eq!(
-    bad_diags.iter().filter(|d| d.rule == "rust-split-assert").count(),
-    2,
-    "{bad_diags:?}"
-  );
+  assert_eq!(bad_diags.len(), 4, "{bad_diags:?}");
 }

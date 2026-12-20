@@ -1,5 +1,6 @@
 use super::{
   find_toml_key_array_span,
+  find_toml_key_string_span,
   scan_toml_array_string_tokens,
   scan_toml_sections_detailed,
   scan_toml_single_section_ranges,
@@ -44,4 +45,9 @@ keys = [\"max_width\", \"comment_width\"]
   assert_eq!(tokens.len(), 2);
   assert_eq!(&raw[tokens[0].start()..tokens[0].end()], "\"max_width\"");
   assert_eq!(&raw[tokens[1].start()..tokens[1].end()], "\"comment_width\"");
+
+  let file_span = find_toml_key_string_span(raw, &lines, (9, 10), "file").unwrap();
+  assert_eq!(&raw[file_span.start()..file_span.end()], "\".rustfmt.toml\"");
+  let inline_comment_span = find_toml_key_string_span(raw, &lines, (2, 7), "unwrap_used").unwrap();
+  assert_eq!(&raw[inline_comment_span.start()..inline_comment_span.end()], "\"warn\"");
 }

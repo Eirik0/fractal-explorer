@@ -63,6 +63,26 @@ pub(super) fn check_test_layout_file(
   Ok(())
 }
 
+pub(super) fn stale_shell_entrypoint_reason(
+  vfs: &RepoVfs,
+  file_set: &BTreeSet<&str>,
+  entry: &str,
+) -> Result<Option<&'static str>, LintError> {
+  if !file_set.contains(entry) {
+    return Ok(Some("does not exist in the repository"));
+  }
+  if is_test_like_path(entry) {
+    return Ok(Some("is already a test path"));
+  }
+  if !is_executable_prod_file(vfs, entry)? {
+    return Ok(Some("contains no executable production code"));
+  }
+  if has_covering_test(entry, file_set) {
+    return Ok(Some("already has a covering test"));
+  }
+  Ok(None)
+}
+
 fn check_single_colocated_or_it_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
@@ -397,3 +417,7 @@ fn matches_tsconfig_glob(pattern: &str, local_rel: &str) -> bool {
   }
   false
 }
+
+#[cfg(test)]
+#[path = "test_layout_test.rs"]
+mod tests;

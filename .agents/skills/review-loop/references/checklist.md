@@ -110,7 +110,7 @@ deterministically.
    types and never log launch tokens; and flag speculative `.is_finite()` checks after `serde_json`,
    hand-duplicated cross-language protocol/frame magic constants where a shared source exists, or
    silent `return undefined` checks masking internal lockstep bugs instead of failing fast with
-   split single-condition `assert(...)` (pairing producer/consumer codec assertions).
+   `assert!` / `assert(...)` (pairing producer/consumer codec assertions).
 6. **Acyclic strata (`S0 -> S1 -> S2`), triangular DSMs, & `unsafe`/FFI isolation:** Verify zero
    dependency cycles across strata, Target-DAG nodes (`project.toml`), Cargo workspace crates,
    `tsc -b` packages, and TS modules (`import/no-cycle`) with no new intra-crate Rust `mod` cycles;

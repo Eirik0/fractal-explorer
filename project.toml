@@ -32,7 +32,6 @@ production_tsconfigs = [
 ]
 shell_entrypoints = [
   "crates/fractal_state/examples/bench_render.rs",
-  "fractal-explorer-ui/src/core_dom/settings/controller.ts",
   "fractal-explorer-ui/src/core_dom/settings/fractal.ts",
   "fractal-explorer-ui/src/core_dom/settings/general.ts",
   "fractal-explorer-ui/src/core_dom/settings/overlay.ts",
@@ -41,8 +40,6 @@ shell_entrypoints = [
   "fractal-explorer-ui/src/web/main.ts",
   "fractal-explorer-ui/src/web/workers/compute.ts",
   "fractal-explorer-ui/src/web/workers/coordinator.ts",
-  "fractal-explorer-ui/src/web/workers/presenter.ts",
-  "fractal-explorer-ui/src/web/workers/sw.ts",
 ]
 zero_dep_npm_packages = [
   "fractal-explorer-ui/package.json",

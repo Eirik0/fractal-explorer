@@ -165,7 +165,7 @@ flowchart LR
 Lower invariants to the lowest-numbered rung that can express them before writing prose:
 
 1. **Invariant-bearing types & redacted `Debug`** (`NonZeroU32`, `PassMask`, `"<redacted>"`).
-2. **Executable split & paired assertions** (`assert!`, `.expect("lowercase reason")`, pure
+2. **Executable paired assertions** (`assert!`, `.expect("lowercase reason")`, pure
    `assert(cond, "msg")`).
 3. **Cohesive sub-types & deep modules** with clear domain names.
 4. **Concise module doc headers (`//!` / `/** ... */` / `"""..."""`)** on crate roots (`lib.rs`,

@@ -26,7 +26,10 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   - `tarski.toml` owns `100%`-portable framework lint policy (`[general]` including `<= 800`-line /
     `<= 46,080`-byte `file-budget`, `[framework_topology]`, alphabetically sorted `[[thresholds]]`
     via `config-sorted`) with zero project-specific identifiers (`tarski` enforces
-    `project-portability` across `tools/**`, `tarski.toml`, and portable `.agents/skills/*`).
+    `project-portability` across `tools/**`, `tarski.toml`, and portable `.agents/skills/*`, plus
+    `stale-manifest-path`, `stale-shell-entrypoint`, `stale-s1-allowed-dep`,
+    `stale-suppression-exemption`, and `stale-portable-exemption` across `project.toml` and
+    `tarski.toml`).
   - Edit `.github/ci.toml` and `tools/ci/template.yaml`—never hand-edit `.github/workflows/ci.yaml`.
     Run `just fix` (`just fix-ci` + `oxfmt`) to regenerate `ci.yaml`; `just check-ci` and CI fail
     immediately on drift.

@@ -114,7 +114,8 @@ Invoke `run_workflow` only after `just fix` and `just check` pass:
   - `"focus_files"` _(Round 2 optional)_: list of repo-relative file paths edited by Round 1 fixes
     (`workflow.py` automatically unions `focus_files` with Pass-2 snapshot delta files,
     `[[contracts]]` outputs, and 1-hop reverse-import dependents) so Round 2 re-runs only the
-    universal lenses plus specialists impacted by Round 1's edits.
+    universal lenses plus specialists impacted by Round 1's edits and slices `## Unified Diff`,
+    `## Scoped Neighborhood Files`, and `Omitted Files` strictly to the expanded focus set.
   - `"prior_digest"` _(Round 2 optional)_: Pass 1's `"digest_snapshot"` object (`workflow.py` also
     recovers it automatically from `trajectory()` when omitted) so Stage 0 flags any newly
     introduced `pub`/`export` signature, suppression, or import.

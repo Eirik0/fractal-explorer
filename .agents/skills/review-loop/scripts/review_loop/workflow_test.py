@@ -10,6 +10,7 @@ from review_loop import workflow
 from review_loop.arbiter.arbitrate import ARBITER_ROLE_TITLE
 from review_loop.arbiter.macro import MACRO_LENS_ID, MACRO_ROLE_TITLE
 from review_loop.decoders import load_json_value
+from review_loop.git_diff import MAX_INLINE_DIFF_CHARS
 from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
 
 
@@ -437,6 +438,146 @@ def test_round2_expands_untouched_1hop_importers_preserves_ask_transcript_and_he
   stage1_idx = arbiter_prompt.index("## Stage-1 Candidates")
   assert r2_header_idx < delta_idx < stage1_idx
   assert "`crates/app_core/src/consumer.rs`" in arbiter_prompt
+
+
+def test_round2_workflow_slices_diff_reclaims_budget_and_omits_settled_files(
+  tmp_path: Path,
+) -> None:
+  repo, target_file = _seed_r2_slicing_repo(tmp_path)
+
+  pass1_report, pass1_calls = _run_mock_review(
+    repo, {"base": "main...", "user_goal": "Core and settings update"}
+  )
+  pass1_omitted = cast("list[str]", pass1_report["omitted_files"])
+  assert "crates/app_core/src/bbb_settled_overflow.rs" in pass1_omitted
+  assert "crates/app_core/src/zzz_target_fix.rs" in pass1_omitted
+  pass1_prompt = pass1_calls[0][1]
+  assert "## Files Omitted from Inline Diff" in pass1_prompt
+  assert (
+    "crates/app_core/src/zzz_target_fix.rs"
+    in pass1_prompt.split("## Files Omitted from Inline Diff", 1)[1].split("\n## ", 1)[0]
+  )
+
+  target_file.write_text(
+    "pub fn compute() -> u32 { 99 }\n" + ("pub const PAD: u32 = 1;\n" * 450),
+    encoding="utf-8",
+  )
+  pass2_report, pass2_calls = _run_mock_review(
+    repo,
+    {
+      "base": "main...",
+      "user_goal": "Core and settings update",
+      "prior_fixes": "Updated compute() return value in zzz_target_fix.rs.",
+      "focus_files": ["crates/app_core/src/zzz_target_fix.rs"],
+    },
+    trajectory_steps=[{"output": json.dumps(pass1_report)}],
+  )
+  assert pass2_report["omitted_files"] == []
+  pass2_prompt = pass2_calls[0][1]
+  assert "## Files Omitted from Inline Diff" not in pass2_prompt
+
+  touched = pass2_prompt.split("## Touched Files (4)\n", 1)[1].split("\n## ", 1)[0]
+  assert "- crates/app_core/src/aaa_settled_big.rs" in touched
+  assert "- crates/app_core/src/bbb_settled_overflow.rs" in touched
+  assert "- crates/app_core/src/zzz_target_fix.rs" in touched
+  assert "- web-ui/src/settings/settled_panel.ts" in touched
+
+  diff_body = pass2_prompt.split("## Unified Diff\n", 1)[1].split("\n## Scoped Neighborhood", 1)[0]
+  assert "pub fn compute() -> u32 { 99 }" in diff_body
+  assert "SETTLED_0001" not in diff_body
+  assert "settled_panel.ts" not in diff_body
+
+  neighborhood = pass2_prompt.split("## Scoped Neighborhood Files", 1)[1]
+  assert "- crates/app_core/src/sibling_helper.rs" in neighborhood
+  assert "- crates/app_core/src/caller.rs" not in neighborhood
+  assert "settled_neighbor.ts" not in neighborhood
+
+
+def test_round2_greedy_packing_inversion_retains_omitted_role_and_loc_summary(
+  tmp_path: Path,
+) -> None:
+  repo = init_git_repo(tmp_path)
+  (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
+  core_dir = repo / "crates" / "app_core" / "src"
+  core_dir.mkdir(parents=True)
+  for stem in ("a_settled_40k.rs", "b_focus_50k.rs", "c_focus_20k.rs"):
+    (core_dir / stem).write_text("pub const INIT: u32 = 0;\n", encoding="utf-8")
+  git_commit_all(repo, "init")
+
+  run_git_cmd(repo, "switch", "-c", "pack-inversion")
+  (core_dir / "a_settled_40k.rs").write_text(
+    "".join(f"pub const A_{i:04d}: u32 = {i};\n" for i in range(1_300)),
+    encoding="utf-8",
+  )
+  (core_dir / "b_focus_50k.rs").write_text(
+    "".join(f"pub const B_{i:04d}: u32 = {i};\n" for i in range(1_600)),
+    encoding="utf-8",
+  )
+  (core_dir / "c_focus_20k.rs").write_text(
+    "".join(f"pub const C_{i:04d}: u32 = {i};\n" for i in range(700)),
+    encoding="utf-8",
+  )
+  git_commit_all(repo, "three large files")
+
+  pass1_report, _ = _run_mock_review(repo, {"base": "main...", "user_goal": "Pack test"})
+  pass1_omitted = cast("list[str]", pass1_report["omitted_files"])
+  assert pass1_omitted == ["crates/app_core/src/b_focus_50k.rs"]
+
+  pass2_report, pass2_calls = _run_mock_review(
+    repo,
+    {
+      "base": "main...",
+      "user_goal": "Pack test",
+      "prior_fixes": "Focused on b and c.",
+      "focus_files": [
+        "crates/app_core/src/b_focus_50k.rs",
+        "crates/app_core/src/c_focus_20k.rs",
+      ],
+    },
+    trajectory_steps=[{"output": json.dumps(pass1_report)}],
+  )
+  assert pass2_report["omitted_files"] == ["crates/app_core/src/c_focus_20k.rs"]
+  pass2_prompt = pass2_calls[0][1]
+  omitted_block = pass2_prompt.split("## Files Omitted from Inline Diff", 1)[1].split("\n## ", 1)[0]
+  assert "crates/app_core/src/c_focus_20k.rs [prod," in omitted_block
+  assert "LoC" in omitted_block
+
+
+def _seed_r2_slicing_repo(tmp_path: Path) -> tuple[Path, Path]:
+  repo = init_git_repo(tmp_path)
+  (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
+  core_dir = repo / "crates" / "app_core" / "src"
+  core_dir.mkdir(parents=True)
+  (core_dir / "aaa_settled_big.rs").write_text("pub const V: u32 = 0;\n", encoding="utf-8")
+  (core_dir / "bbb_settled_overflow.rs").write_text("pub const W: u32 = 0;\n", encoding="utf-8")
+  (core_dir / "sibling_helper.rs").write_text("pub fn helper() -> u32 { 1 }\n", encoding="utf-8")
+  target_file = core_dir / "zzz_target_fix.rs"
+  target_file.write_text("pub fn compute() -> u32 { 1 }\n", encoding="utf-8")
+  (core_dir / "caller.rs").write_text(
+    "use crate::zzz_target_fix;\npub fn run() -> u32 { zzz_target_fix::compute() }\n",
+    encoding="utf-8",
+  )
+  ui_dir = repo / "web-ui" / "src" / "settings"
+  ui_dir.mkdir(parents=True)
+  (ui_dir / "settled_panel.ts").write_text("export const panel = 1;\n", encoding="utf-8")
+  (ui_dir / "settled_neighbor.ts").write_text("export const neighbor = 1;\n", encoding="utf-8")
+  git_commit_all(repo, "init")
+
+  run_git_cmd(repo, "switch", "-c", "r2-diff-slicing")
+  big_body = "".join(f"pub const SETTLED_{i:04d}: u32 = {i};\n" for i in range(1_600))
+  assert 50_000 < len(big_body) < MAX_INLINE_DIFF_CHARS - 5_000
+  (core_dir / "aaa_settled_big.rs").write_text(big_body, encoding="utf-8")
+  (core_dir / "bbb_settled_overflow.rs").write_text(
+    "".join(f"pub const OVERFLOW_{i:04d}: u32 = {i};\n" for i in range(400)),
+    encoding="utf-8",
+  )
+  target_file.write_text(
+    "pub fn compute() -> u32 { 2 }\n" + ("pub const PAD: u32 = 1;\n" * 450),
+    encoding="utf-8",
+  )
+  (ui_dir / "settled_panel.ts").write_text("export const panel = 2;\n", encoding="utf-8")
+  git_commit_all(repo, "round1 changes")
+  return repo, target_file
 
 
 def _run_mock_review(

@@ -12,6 +12,7 @@ from review_loop.git_diff import (
   collect_changes,
   resolve_base,
   resolve_tarski_binary,
+  slice_diff_bundle,
 )
 from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
 
@@ -268,3 +269,34 @@ def test_resolve_tarski_binary_tracks_workspace_core_and_ignores_lsp(
   os.utime(core_src, ns=(future_ns + 10_000_000, future_ns + 10_000_000))
   assert resolve_tarski_binary(tmp_path) == compiled
   assert len(cargo_calls) == 2
+
+
+def test_collect_changes_and_slice_preserve_tracked_marker_text_and_commit_range_omission(
+  tmp_path: Path,
+) -> None:
+  repo = init_git_repo(tmp_path)
+  (repo / "keep.rs").write_text("pub const V: u32 = 0;\n", encoding="utf-8")
+  (repo / "gone.rs").write_text("pub const GONE: u32 = 1;\n" * 2_500, encoding="utf-8")
+  git_commit_all(repo, "init")
+
+  run_git_cmd(repo, "switch", "-c", "typed-chunks")
+  (repo / "keep.rs").write_text(
+    'pub const MSG: &str = "foo; inspect via read_file)";\n' + ("pub const X: u32 = 1;\n" * 20),
+    encoding="utf-8",
+  )
+  (repo / "gone.rs").unlink()
+  git_commit_all(repo, "edit keep and delete gone")
+
+  # Mutate the worktree after committing so targets_worktree=False must ignore live disk state.
+  (repo / "keep.rs").unlink()
+  range_bundle = collect_changes("main..HEAD", repo_root=repo)
+  by_path = {chunk.path: chunk for chunk in range_bundle.file_chunks}
+  assert by_path["keep.rs"].can_omit is True
+  assert by_path["keep.rs"].pre_omitted is False
+  assert by_path["gone.rs"].can_omit is False
+
+  sliced = slice_diff_bundle(range_bundle, ("keep.rs",))
+  assert sliced.is_focus_sliced is True
+  assert sliced.omitted_files == ()
+  assert "inspect via read_file" in sliced.inline_diff
+  assert "gone.rs" not in sliced.inline_diff

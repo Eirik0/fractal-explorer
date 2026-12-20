@@ -38,6 +38,7 @@ from review_loop.git_diff import (
   collect_changes,
   has_commits_ahead_of_default,
   run_git,
+  slice_diff_bundle,
 )
 from review_loop.round2_focus import expand_round2_routing_files
 from review_loop.rubric import LensSpec, ReviewContext, build_prompt, load_lens_specs
@@ -156,15 +157,16 @@ def prepare_stage1(
     prior_fixes=args.prior_fixes,
     repo_root=repo_root,
   )
+  tasks, tactical_specs, active_lens_ids, round2_focus, prompt_omitted = _build_stage1_tasks(
+    args, diff_bundle, digest, repo_root=repo_root, macro_active=macro_active
+  )
+  focus_log = f", focus_files={len(round2_focus)}" if round2_focus else ""
   summary_log = (
     f"Base={args.base_ref}, scope={scope}, model={args.model}, "
     f"macro={macro_active}({args.macro_model}), "
-    f"touched_files={len(diff_bundle.changed_files)}, "
-    f"omitted_files={len(diff_bundle.omitted_files)}, "
+    f"touched_files={len(diff_bundle.changed_files)}{focus_log}, "
+    f"omitted_files={len(prompt_omitted)}, "
     f"commits={len(diff_bundle.commit_subjects)}, static_issues={len(static_issues)}"
-  )
-  tasks, tactical_specs, active_lens_ids, round2_focus = _build_stage1_tasks(
-    args, diff_bundle, digest, repo_root=repo_root, macro_active=macro_active
   )
   return {
     "done": False,
@@ -185,7 +187,7 @@ def prepare_stage1(
         {"lens_id": spec.lens_id, "role_title": spec.role_title} for spec in tactical_specs
       ],
       "changed_files": diff_bundle.changed_files,
-      "omitted_files": diff_bundle.omitted_files,
+      "omitted_files": list(prompt_omitted),
       "static_issues": static_issues,
       "review_map": digest.review_map,
       "digest_markdown": digest.markdown,
@@ -480,7 +482,7 @@ def _build_stage1_tasks(
   *,
   repo_root: Path,
   macro_active: bool,
-) -> tuple[list[ReviewTask], list[LensSpec], list[str], tuple[str, ...]]:
+) -> tuple[list[ReviewTask], list[LensSpec], list[str], tuple[str, ...], tuple[str, ...]]:
   tracked_files = [line for line in run_git(repo_root, "ls-files", "-z").split("\0") if line]
   routing_files, round2_focus = (
     expand_round2_routing_files(
@@ -489,6 +491,7 @@ def _build_stage1_tasks(
     if args.prior_fixes
     else (diff_bundle.changed_files, ())
   )
+  prompt_diff = slice_diff_bundle(diff_bundle, round2_focus)
   context = ReviewContext(
     diff_bundle=diff_bundle,
     tracked_files=tracked_files,
@@ -498,6 +501,7 @@ def _build_stage1_tasks(
     omitted_summaries=digest.omitted_summaries,
     pass2_delta_markdown=digest.pass2_delta_markdown,
     round2_focus_files=round2_focus,
+    prompt_diff=prompt_diff,
   )
   lenses = load_lens_specs(routing_files, repo_root=repo_root)
   tasks = [
@@ -526,7 +530,7 @@ def _build_stage1_tasks(
         model=args.macro_model,
       )
     )
-  return tasks, lenses, [t.task_id for t in tasks], round2_focus
+  return tasks, lenses, [t.task_id for t in tasks], round2_focus, prompt_diff.omitted_files
 
 
 def _serialize_review_task(task: ReviewTask) -> dict[str, object]:
