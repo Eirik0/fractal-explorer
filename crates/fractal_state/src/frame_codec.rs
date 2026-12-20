@@ -3,19 +3,21 @@
 use std::error::Error;
 use std::fmt;
 
-use fractal_engine::render::FrameUpdate;
+use fractal_core::{Rect, Size};
+use fractal_engine::render::{ActiveWorker, FrameUpdate, OverlayRect};
 
 pub const FRAME_ACK_WORDS: usize = 1;
 pub const FRAME_HEADER_WORDS: usize = 18;
 pub const FRAME_POSE_OFFSET_WORDS: usize = 12;
-pub const CURSOR_WORDS: usize = 2;
-pub const SPLIT_WORDS: usize = 4;
-pub const COMPLETED_WORDS: usize = 4;
+pub const ACTIVE_WORKER_WORDS: usize = 8;
+pub const OVERLAY_RECT_WORDS: usize = 5;
 pub const TILE_HEADER_WORDS: usize = 4;
+pub const NO_CURSOR_COORD: u32 = 4_294_967_295;
 
 const _: () = {
   assert!(FRAME_POSE_OFFSET_WORDS.is_multiple_of(2));
   assert!(FRAME_POSE_OFFSET_WORDS + 6 == FRAME_HEADER_WORDS);
+  assert!(NO_CURSOR_COORD == u32::MAX);
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -75,10 +77,12 @@ pub fn encode_frame(frame_seq: u32, frame: &FrameUpdate) -> Vec<u8> {
 /// Encodes a [`FrameUpdate`] into `frame_data`, reusing existing buffer capacity and streaming
 /// dirty tile pixels directly from `frame.image`:
 /// - `u32[0..12]`: `[frame_seq, render_id, acknowledged_seq, pass_index, completed_passes,
-///   enabled_passes, width, height, cursor_count, split_count, completed_count, tile_count]`
+///   enabled_passes, width, height, worker_count, split_count, completed_count, tile_count]`
 /// - `f64[0..3]` (offset `48` B, 8-byte aligned): `[origin_x, origin_y, scale_inv]`
-/// - variable payload: `cursors (2w)`, `splits (4w)`, `completed (4w)`, and `tiles` (`4w` `[x, y,
-///   width, height]` + `width * height` row-major RGBA `u32` words).
+/// - variable payload: `workers` (`8w`: `[packed_worker_pass, task_id, cursor_x, cursor_y,
+///   bounds_x, bounds_y, bounds_w, bounds_h]`), `splits` (`5w`: `[packed_worker_pass, x, y, width,
+///   height]`), `completed` (`5w`: `[packed_worker_pass, x, y, width, height]`), and `tiles` (`4w`
+///   `[x, y, width, height]` + `width * height` row-major RGBA `u32` words).
 pub fn encode_frame_into(frame_seq: u32, frame: &FrameUpdate, frame_data: &mut Vec<u8>) {
   let total_words = validate_and_measure_frame(frame);
   let total_bytes = total_words.checked_mul(4).expect("frame byte length fits in usize");
@@ -96,7 +100,7 @@ pub fn encode_frame_into(frame_seq: u32, frame: &FrameUpdate, frame_data: &mut V
   };
 
   let size = frame.image.size();
-  let cursor_count = u32::try_from(frame.cursors.len()).expect("cursor count fits in u32");
+  let worker_count = u32::try_from(frame.workers.len()).expect("worker count fits in u32");
   let split_count = u32::try_from(frame.splits.len()).expect("split count fits in u32");
   let completed_count = u32::try_from(frame.completed.len()).expect("completed count fits in u32");
   let tile_count = u32::try_from(frame.tiles.len()).expect("tile count fits in u32");
@@ -109,7 +113,7 @@ pub fn encode_frame_into(frame_seq: u32, frame: &FrameUpdate, frame_data: &mut V
   write_u32(frame.enabled_passes);
   write_u32(size.width);
   write_u32(size.height);
-  write_u32(cursor_count);
+  write_u32(worker_count);
   write_u32(split_count);
   write_u32(completed_count);
   write_u32(tile_count);
@@ -122,25 +126,63 @@ pub fn encode_frame_into(frame_seq: u32, frame: &FrameUpdate, frame_data: &mut V
     write_u32(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]));
   }
 
-  for cursor in &frame.cursors {
-    write_u32(cursor.x);
-    write_u32(cursor.y);
+  for worker in &frame.workers {
+    for word in encode_active_worker_words(worker) {
+      write_u32(word);
+    }
   }
   for split in &frame.splits {
-    write_u32(split.start().x);
-    write_u32(split.start().y);
-    write_u32(split.end().x);
-    write_u32(split.end().y);
+    for word in encode_overlay_rect_words(split) {
+      write_u32(word);
+    }
   }
   for rect in &frame.completed {
-    write_u32(rect.origin.x);
-    write_u32(rect.origin.y);
-    write_u32(rect.size.width);
-    write_u32(rect.size.height);
+    for word in encode_overlay_rect_words(rect) {
+      write_u32(word);
+    }
   }
   drop(write_u32);
 
   write_dirty_tiles(frame, writer.into_slice());
+}
+
+/// Encodes an [`ActiveWorker`] into its fixed 8-word wire/shared-memory layout.
+#[must_use]
+pub const fn encode_active_worker_words(worker: &ActiveWorker) -> [u32; ACTIVE_WORKER_WORDS] {
+  let (cursor_x, cursor_y) = match worker.cursor {
+    Some(pt) => (pt.x, pt.y),
+    None => (NO_CURSOR_COORD, NO_CURSOR_COORD),
+  };
+  [
+    pack_worker_pass(worker.worker_id, worker.pass_index),
+    worker.task_id,
+    cursor_x,
+    cursor_y,
+    worker.bounds.origin.x,
+    worker.bounds.origin.y,
+    worker.bounds.size.width,
+    worker.bounds.size.height,
+  ]
+}
+
+/// Encodes an [`OverlayRect`] into its fixed 5-word wire/shared-memory layout.
+#[must_use]
+pub const fn encode_overlay_rect_words(rect: &OverlayRect) -> [u32; OVERLAY_RECT_WORDS] {
+  [
+    pack_worker_pass(rect.worker_id, rect.pass_index),
+    rect.bounds.origin.x,
+    rect.bounds.origin.y,
+    rect.bounds.size.width,
+    rect.bounds.size.height,
+  ]
+}
+
+/// Packs `(worker_id, pass_index)` (`0..=u16::MAX` each) into one wire word:
+/// low 16 bits = `worker_id`, high 16 bits = `pass_index`.
+#[must_use]
+pub const fn pack_worker_pass(worker_id: u32, pass_index: u32) -> u32 {
+  assert_worker_pass_fits(worker_id, pass_index);
+  (pass_index << 16) | worker_id
 }
 
 fn validate_and_measure_frame(frame: &FrameUpdate) -> usize {
@@ -157,23 +199,28 @@ fn validate_and_measure_frame(frame: &FrameUpdate) -> usize {
     "completed_passes must be a subset of enabled_passes"
   );
 
-  let cursor_words =
-    frame.cursors.len().checked_mul(CURSOR_WORDS).expect("cursor words fit in usize");
-  let split_words = frame.splits.len().checked_mul(SPLIT_WORDS).expect("split words fit in usize");
+  for worker in &frame.workers {
+    assert_worker_pass_fits(worker.worker_id, worker.pass_index);
+    assert_rect_within_frame(worker.bounds, size, "active worker bounds");
+  }
+  for split in &frame.splits {
+    assert_worker_pass_fits(split.worker_id, split.pass_index);
+    assert_rect_within_frame(split.bounds, size, "split rect");
+  }
+  for rect in &frame.completed {
+    assert_worker_pass_fits(rect.worker_id, rect.pass_index);
+    assert_rect_within_frame(rect.bounds, size, "completed rect");
+  }
+
+  let worker_words =
+    frame.workers.len().checked_mul(ACTIVE_WORKER_WORDS).expect("worker words fit in usize");
+  let split_words =
+    frame.splits.len().checked_mul(OVERLAY_RECT_WORDS).expect("split words fit in usize");
   let completed_words =
-    frame.completed.len().checked_mul(COMPLETED_WORDS).expect("completed words fit in usize");
+    frame.completed.len().checked_mul(OVERLAY_RECT_WORDS).expect("completed words fit in usize");
   let mut tile_words = 0_usize;
-  for rect in &frame.tiles {
-    assert!(rect.size.width > 0, "dirty tile width must be non-zero");
-    assert!(rect.size.height > 0, "dirty tile height must be non-zero");
-    assert!(
-      rect.origin.x.checked_add(rect.size.width).is_some_and(|end_x| end_x <= size.width),
-      "dirty tile exceeds frame width"
-    );
-    assert!(
-      rect.origin.y.checked_add(rect.size.height).is_some_and(|end_y| end_y <= size.height),
-      "dirty tile exceeds frame height"
-    );
+  for &rect in &frame.tiles {
+    assert_rect_within_frame(rect, size, "dirty tile");
     let area = usize::try_from(rect.size.area()).expect("tile area fits in usize");
     tile_words = tile_words
       .checked_add(TILE_HEADER_WORDS)
@@ -182,7 +229,7 @@ fn validate_and_measure_frame(frame: &FrameUpdate) -> usize {
   }
 
   FRAME_HEADER_WORDS
-    .checked_add(cursor_words)
+    .checked_add(worker_words)
     .and_then(|words| words.checked_add(split_words))
     .and_then(|words| words.checked_add(completed_words))
     .and_then(|words| words.checked_add(tile_words))
@@ -203,6 +250,24 @@ fn write_dirty_tiles(frame: &FrameUpdate, mut out_words: &mut [[u8; 4]]) {
     out_words = rest;
   }
   assert!(out_words.is_empty(), "all pre-sized frame words must be populated");
+}
+
+const fn assert_worker_pass_fits(worker_id: u32, pass_index: u32) {
+  assert!(worker_id <= u16::MAX as u32, "worker_id must fit in u16");
+  assert!(pass_index <= u16::MAX as u32, "pass_index must fit in u16");
+}
+
+fn assert_rect_within_frame(rect: Rect<u32>, frame_size: Size<u32>, kind: &str) {
+  assert!(rect.size.width > 0, "{kind} width must be non-zero");
+  assert!(rect.size.height > 0, "{kind} height must be non-zero");
+  assert!(
+    rect.origin.x.checked_add(rect.size.width).is_some_and(|end_x| end_x <= frame_size.width),
+    "{kind} exceeds frame width"
+  );
+  assert!(
+    rect.origin.y.checked_add(rect.size.height).is_some_and(|end_y| end_y <= frame_size.height),
+    "{kind} exceeds frame height"
+  );
 }
 
 const _: () = {

@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use self::command_ring::{COMMAND_RING_CAPACITY, COMMAND_SLOT_MAX_BYTES};
-use self::frame_slot::{MAX_FRAME_COMPLETED, MAX_FRAME_CURSORS, MAX_FRAME_SPLITS, MAX_FRAME_TILES};
+use self::frame_slot::MAX_FRAME_TILES;
 use self::governor::governed_max_pixels;
 use self::runtime::WasmRuntime;
 
@@ -107,39 +107,6 @@ pub const extern "C" fn command_slot_max_bytes() -> u32 {
   )]
   {
     COMMAND_SLOT_MAX_BYTES as u32
-  }
-}
-
-/// Returns the maximum active worker-cursor entries stored in the shared frame descriptor.
-#[unsafe(export_name = "frameMaxCursors")]
-#[must_use]
-#[expect(unsafe_code, reason = "exports C ABI frame cursor capacity constant")]
-pub const extern "C" fn frame_max_cursors() -> u32 {
-  #[expect(clippy::cast_possible_truncation, reason = "MAX_FRAME_CURSORS == 128 fits in u32")]
-  {
-    MAX_FRAME_CURSORS as u32
-  }
-}
-
-/// Returns the maximum split-line entries stored in the shared frame descriptor.
-#[unsafe(export_name = "frameMaxSplits")]
-#[must_use]
-#[expect(unsafe_code, reason = "exports C ABI frame split capacity constant")]
-pub const extern "C" fn frame_max_splits() -> u32 {
-  #[expect(clippy::cast_possible_truncation, reason = "MAX_FRAME_SPLITS == 256 fits in u32")]
-  {
-    MAX_FRAME_SPLITS as u32
-  }
-}
-
-/// Returns the maximum completed-region entries stored in the shared frame descriptor.
-#[unsafe(export_name = "frameMaxCompleted")]
-#[must_use]
-#[expect(unsafe_code, reason = "exports C ABI frame completed-rect capacity constant")]
-pub const extern "C" fn frame_max_completed() -> u32 {
-  #[expect(clippy::cast_possible_truncation, reason = "MAX_FRAME_COMPLETED == 512 fits in u32")]
-  {
-    MAX_FRAME_COMPLETED as u32
   }
 }
 
@@ -229,40 +196,13 @@ pub extern "C" fn frame_slot_control_ptr() -> usize {
   RUNTIME.get().map_or(0, |rt| rt.frame_slot().control_ptr() as usize)
 }
 
-/// Returns the 8-byte-aligned linear-memory offset of `SharedFrameSlot`'s `u32[20]` descriptor
+/// Returns the 8-byte-aligned linear-memory offset of `SharedFrameSlot`'s `u32[23]` descriptor
 /// header (`0` before `initRuntime`).
 #[unsafe(export_name = "frameSlotHeaderPtr")]
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI SharedFrameSlot descriptor header pointer")]
 pub extern "C" fn frame_slot_header_ptr() -> usize {
   RUNTIME.get().map_or(0, |rt| rt.frame_slot().header_ptr() as usize)
-}
-
-/// Returns the 4-byte-aligned linear-memory offset of `SharedFrameSlot`'s active-cursor `u32` pairs
-/// (`0` before `initRuntime`).
-#[unsafe(export_name = "frameSlotCursorsPtr")]
-#[must_use]
-#[expect(unsafe_code, reason = "exports C ABI SharedFrameSlot cursors pointer")]
-pub extern "C" fn frame_slot_cursors_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.frame_slot().cursors_ptr() as usize)
-}
-
-/// Returns the 4-byte-aligned linear-memory offset of `SharedFrameSlot`'s split-line `u32` quads
-/// (`0` before `initRuntime`).
-#[unsafe(export_name = "frameSlotSplitsPtr")]
-#[must_use]
-#[expect(unsafe_code, reason = "exports C ABI SharedFrameSlot splits pointer")]
-pub extern "C" fn frame_slot_splits_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.frame_slot().splits_ptr() as usize)
-}
-
-/// Returns the 4-byte-aligned linear-memory offset of `SharedFrameSlot`'s completed-rect `u32`
-/// quads (`0` before `initRuntime`).
-#[unsafe(export_name = "frameSlotCompletedPtr")]
-#[must_use]
-#[expect(unsafe_code, reason = "exports C ABI SharedFrameSlot completed-rectangles pointer")]
-pub extern "C" fn frame_slot_completed_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.frame_slot().completed_ptr() as usize)
 }
 
 /// Returns the 4-byte-aligned linear-memory offset of `SharedFrameSlot`'s dirty-tile `u32` quads

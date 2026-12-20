@@ -1,29 +1,17 @@
 import { assert } from "../../core_protocol/assert.ts";
-import { CLIENT_RESIZE, type ClientEnvelope } from "../../core_protocol/protocol_api.ts";
 import {
-  COMPLETED_WORDS,
-  CURSOR_WORDS,
-  SPLIT_WORDS,
-  TILE_HEADER_WORDS,
-} from "../../core_worker/frame_api.ts";
-import { EMPTY_WORDS } from "../../core_worker/frame_decoder.ts";
+  CLIENT_RESIZE,
+  CLIENT_THREAD_SETTINGS,
+  type ClientEnvelope,
+} from "../../core_protocol/protocol_api.ts";
 import { FramePresenter } from "../../core_worker/frame_presenter.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
   WORKER_OVERLAY_RESIZE,
 } from "../../core_worker/worker_api.ts";
-import {
-  COOP_STEP_PUBLISHED_BIT,
-  COOP_STEP_RUNNING_BIT,
-  FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX,
-  FRAME_SLOT_CONTROL_STATE_INDEX,
-  FRAME_SLOT_EMPTY,
-  FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD,
-  FRAME_SLOT_READY,
-  FRAME_SLOT_READING,
-  FRAME_SLOT_STRIDE_PIXELS_WORD,
-} from "../runtime/wasm_abi_api.ts";
+import { COOP_STEP_PUBLISHED_BIT, COOP_STEP_RUNNING_BIT } from "../runtime/wasm_abi_api.ts";
+import { WasmFrameSlot } from "../runtime/wasm_frame_slot.ts";
 import {
   LinearMemoryViews,
   WasmCommandRing,
@@ -41,31 +29,26 @@ import {
 import {
   COOP_SLICE_BUDGET_MICROS,
   type PresenterIncomingMessage,
+  type PresenterOutgoingMessage,
   WEB_HOST_READY,
   WEB_MODE_THREADED,
+  WEB_SPAWN_COMPUTE_WORKERS,
   WEB_WORKER_BOOT,
   WEB_WORKER_SHUTDOWN,
   type WebHostReadyMessage,
+  type WebSpawnComputeWorkersMessage,
   type WebWorkerBootMessage,
   type WorkerMemorySlab,
 } from "../runtime/web_worker_api.ts";
 
-interface FrameSlotPointers {
-  readonly controlWord: number;
-  readonly headerWord: number;
-  readonly cursorsWord: number;
-  readonly splitsWord: number;
-  readonly completedWord: number;
-  readonly tilesWord: number;
-}
-
 interface PresenterRuntime {
   readonly presenter: FramePresenter;
-  readonly views: LinearMemoryViews;
   readonly commandRing: WasmCommandRing;
+  readonly frameSlot: WasmFrameSlot;
   readonly commonExports: WasmCommonExports;
   readonly singleExports: WasmSingleExports | undefined;
-  readonly slotPointers: FrameSlotPointers;
+  readonly threadedExports: WasmThreadedExports | undefined;
+  readonly maxThreads: number;
   readonly isThreaded: boolean;
 }
 
@@ -83,7 +66,7 @@ interface BootContext {
 }
 
 export class WebPresenterSession {
-  readonly #postMessage: (message: WebHostReadyMessage) => void;
+  readonly #postMessage: (message: PresenterOutgoingMessage) => void;
   readonly #scheduleRaf: (callback: (now: number) => void) => void;
   readonly #createSingleMemory: WasmMemoryFactory | undefined;
   readonly #pendingCommands: ClientEnvelope[] = [];
@@ -93,13 +76,14 @@ export class WebPresenterSession {
   };
 
   #runtime: PresenterRuntime | undefined = undefined;
+  #allocatedComputeWorkers = 0;
   #rafScheduled = false;
   #renderActive = false;
   #lastSubmittedSeq = 0;
   #shutdown = false;
 
   constructor(
-    postMessage: (message: WebHostReadyMessage) => void,
+    postMessage: (message: PresenterOutgoingMessage) => void,
     scheduleRaf: (callback: (now: number) => void) => void = cb => {
       globalThis.requestAnimationFrame(cb);
     },
@@ -194,33 +178,31 @@ export class WebPresenterSession {
     assert(initialized === 1, "Wasm initRuntime failed");
 
     const views = new LinearMemoryViews(boot.memory);
-    const commandRing = new WasmCommandRing(views, {
-      headerPtr: commonExports.commandRingHeaderPtr(),
-      lengthsPtr: commonExports.commandRingLengthsPtr(),
-      bytesPtr: commonExports.commandRingBytesPtr(),
-      doorbellPtr: commonExports.doorbellPtr(),
-      capacity: commonExports.commandRingCapacity(),
-      slotMaxBytes: commonExports.commandSlotMaxBytes(),
-      shared: boot.isThreaded,
-    });
-    const slotPointers: FrameSlotPointers = {
-      controlWord: commonExports.frameSlotControlPtr() >>> 2,
-      headerWord: commonExports.frameSlotHeaderPtr() >>> 2,
-      cursorsWord: commonExports.frameSlotCursorsPtr() >>> 2,
-      splitsWord: commonExports.frameSlotSplitsPtr() >>> 2,
-      completedWord: commonExports.frameSlotCompletedPtr() >>> 2,
-      tilesWord: commonExports.frameSlotTilesPtr() >>> 2,
-    };
+    const commandRing = createCommandRing(views, commonExports, boot.isThreaded);
+    const frameSlot = new WasmFrameSlot(
+      views,
+      {
+        controlPtr: commonExports.frameSlotControlPtr(),
+        headerPtr: commonExports.frameSlotHeaderPtr(),
+        tilesPtr: commonExports.frameSlotTilesPtr(),
+      },
+      () => {
+        commandRing.notifyDoorbell();
+      },
+    );
 
     const serverInit = readServerInitJson(views, commonExports);
     const maxPixels = commonExports.governedMaxPixels(boot.maxPages);
     const coordinatorSlab = threadedExports ? allocateWorkerSlab(threadedExports) : undefined;
-    const computeSlabs: WorkerMemorySlab[] = [];
-    if (threadedExports) {
-      for (let idx = 0; idx < serverInit.threads.maxThreads; idx += 1) {
-        computeSlabs.push(allocateWorkerSlab(threadedExports));
-      }
-    }
+    const initialWorkers = serverInit.threads.threadCount;
+    assert(
+      initialWorkers >= 1 && initialWorkers <= serverInit.threads.maxThreads,
+      "ServerInit threadCount out of bounds",
+    );
+    const computeSlabs = threadedExports
+      ? allocateComputeSlabs(threadedExports, initialWorkers)
+      : [];
+    this.#allocatedComputeWorkers = computeSlabs.length;
 
     const presenter = new FramePresenter({
       fractalCanvas: message.fractalCanvas,
@@ -232,11 +214,12 @@ export class WebPresenterSession {
     });
     this.#runtime = {
       presenter,
-      views,
       commandRing,
+      frameSlot,
       commonExports,
       singleExports,
-      slotPointers,
+      threadedExports,
+      maxThreads: serverInit.threads.maxThreads,
       isThreaded: boot.isThreaded,
     };
 
@@ -256,12 +239,35 @@ export class WebPresenterSession {
     }
     if (envelope.command.type === CLIENT_RESIZE) {
       runtime.presenter.resizeFractal(envelope.command.width, envelope.command.height);
+    } else if (envelope.command.type === CLIENT_THREAD_SETTINGS) {
+      this.#ensureComputeWorkersAllocated(runtime, envelope.command.threadCount);
     }
     this.#lastSubmittedSeq = envelope.seq;
     this.#pendingCommands.push(envelope);
     this.#flushCommandQueue(runtime);
     this.#renderActive = true;
     this.#ensureRaf();
+  }
+
+  #ensureComputeWorkersAllocated(runtime: PresenterRuntime, requestedThreads: number): void {
+    const { threadedExports, maxThreads } = runtime;
+    if (!threadedExports) {
+      return;
+    }
+    assert(Number.isFinite(requestedThreads), "requestedThreads must be finite");
+    const target = Math.min(maxThreads, Math.max(1, Math.trunc(requestedThreads)));
+    if (target <= this.#allocatedComputeWorkers) {
+      return;
+    }
+    const startWorkerId = this.#allocatedComputeWorkers;
+    const slabs = allocateComputeSlabs(threadedExports, target - startWorkerId);
+    this.#allocatedComputeWorkers = target;
+    const spawnMessage: WebSpawnComputeWorkersMessage = {
+      type: WEB_SPAWN_COMPUTE_WORKERS,
+      startWorkerId,
+      slabs,
+    };
+    this.#postMessage(spawnMessage);
   }
 
   #onAnimationFrame(now: number): void {
@@ -309,74 +315,13 @@ export class WebPresenterSession {
   }
 
   #consumeSharedFrameSlot(runtime: PresenterRuntime): void {
-    const { views, slotPointers, commandRing } = runtime;
-    const control = views.u32();
-    const stateIndex = slotPointers.controlWord + FRAME_SLOT_CONTROL_STATE_INDEX;
-    if (
-      Atomics.compareExchange(control, stateIndex, FRAME_SLOT_READY, FRAME_SLOT_READING)
-      !== FRAME_SLOT_READY
-    ) {
-      return;
-    }
-    try {
-      this.#blitActiveSlot(runtime);
-    } finally {
-      Atomics.store(views.u32(), stateIndex, FRAME_SLOT_EMPTY);
-      commandRing.notifyDoorbell();
-    }
-  }
-
-  #blitActiveSlot(runtime: PresenterRuntime): void {
-    const { views, slotPointers, presenter, commandRing, isThreaded } = runtime;
-    const u32 = views.u32();
-    const h = slotPointers.headerWord;
-    const frameSeq = readWord(u32, h);
-    const renderId = readWord(u32, h + 1);
-    const acknowledgedSeq = readWord(u32, h + 2);
-    const completedPasses = readWord(u32, h + 4);
-    const enabledPasses = readWord(u32, h + 5);
-    const width = readWord(u32, h + 6);
-    const height = readWord(u32, h + 7);
-    const cursorCount = readWord(u32, h + 8);
-    const splitCount = readWord(u32, h + 9);
-    const completedCount = readWord(u32, h + 10);
-    const tileCount = readWord(u32, h + 11);
-    const pixelsByteOffset = readWord(u32, h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD);
-    const stridePixels = readWord(u32, h + FRAME_SLOT_STRIDE_PIXELS_WORD);
-
-    const cursors = copyOptionalSlice(u32, slotPointers.cursorsWord, cursorCount * CURSOR_WORDS);
-    const splits = copyOptionalSlice(u32, slotPointers.splitsWord, splitCount * SPLIT_WORDS);
-    const completed = copyOptionalSlice(
-      u32,
-      slotPointers.completedWord,
-      completedCount * COMPLETED_WORDS,
-    );
-    const tiles = u32.subarray(
-      slotPointers.tilesWord,
-      slotPointers.tilesWord + tileCount * TILE_HEADER_WORDS,
-    );
-
-    presenter.applyStridedFrame({
-      frameSeq,
-      renderId,
-      width,
-      height,
-      pixels: u32,
-      pixelsWordOffset: pixelsByteOffset >>> 2,
-      stridePixels,
-      tiles,
-      tileCount,
-      cursors,
-      splits,
-      completed,
-    });
-
-    if (isThreaded) {
+    const consumed = runtime.frameSlot.consumeInto(runtime.presenter);
+    if (consumed && runtime.isThreaded) {
       this.#renderActive =
-        acknowledgedSeq !== this.#lastSubmittedSeq
-        || completedPasses !== enabledPasses
+        consumed.acknowledgedSeq !== this.#lastSubmittedSeq
+        || consumed.completedPasses !== consumed.enabledPasses
         || this.#pendingCommands.length > 0
-        || commandRing.hasPending();
+        || runtime.commandRing.hasPending();
     }
   }
 
@@ -384,12 +329,7 @@ export class WebPresenterSession {
     const runtime = this.#runtime;
     assert(runtime, "acknowledgeFrame called before initialization");
     if (runtime.isThreaded) {
-      Atomics.store(
-        runtime.views.u32(),
-        runtime.slotPointers.controlWord + FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX,
-        frameSeq,
-      );
-      runtime.commandRing.notifyDoorbell();
+      runtime.frameSlot.acknowledge(frameSeq);
       return;
     }
     const single = runtime.singleExports;
@@ -426,14 +366,31 @@ function bindWasmExports(exports: WebAssembly.Exports, isThreaded: boolean): Bou
   return { commonExports: single, singleExports: single, threadedExports: undefined };
 }
 
-function readWord(words: Uint32Array, index: number): number {
-  const value = words[index];
-  assert(value !== undefined, "Shared frame slot word index out of bounds");
-  return value;
+function createCommandRing(
+  views: LinearMemoryViews,
+  commonExports: WasmCommonExports,
+  shared: boolean,
+): WasmCommandRing {
+  return new WasmCommandRing(views, {
+    headerPtr: commonExports.commandRingHeaderPtr(),
+    lengthsPtr: commonExports.commandRingLengthsPtr(),
+    bytesPtr: commonExports.commandRingBytesPtr(),
+    doorbellPtr: commonExports.doorbellPtr(),
+    capacity: commonExports.commandRingCapacity(),
+    slotMaxBytes: commonExports.commandSlotMaxBytes(),
+    shared,
+  });
 }
 
-function copyOptionalSlice(words: Uint32Array, start: number, count: number): Uint32Array {
-  return count > 0 ? words.slice(start, start + count) : EMPTY_WORDS;
+function allocateComputeSlabs(
+  exports: WasmThreadedExports,
+  count: number,
+): readonly WorkerMemorySlab[] {
+  const slabs: WorkerMemorySlab[] = [];
+  for (let idx = 0; idx < count; idx += 1) {
+    slabs.push(allocateWorkerSlab(exports));
+  }
+  return slabs;
 }
 
 function isPresenterMessage(data: unknown): data is PresenterIncomingMessage {

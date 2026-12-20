@@ -1,5 +1,5 @@
 //! Lock-free 3-state shared-memory frame descriptor and `Arc<SafeImage>` reader-pinning slot for
-//! zero-staging dirty-tile blits into `FramePresenter` (`1x` `4 B/px` Wasm pixel footprint).
+//! zero-staging dirty-tile blits and uncapped growable overlay telemetry into `FramePresenter`.
 
 #![forbid(unsafe_code)]
 
@@ -9,17 +9,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fractal_core::{SafeImage, ViewportPose};
-use fractal_engine::render::FrameUpdate;
+use fractal_engine::render::{ActiveWorker, FrameUpdate, OverlayRect};
 use fractal_state::frame_codec::{
-  COMPLETED_WORDS,
-  CURSOR_WORDS,
+  ACTIVE_WORKER_WORDS,
   FRAME_HEADER_WORDS,
   FRAME_POSE_OFFSET_WORDS,
-  SPLIT_WORDS,
+  OVERLAY_RECT_WORDS,
   TILE_HEADER_WORDS,
+  encode_active_worker_words,
+  encode_overlay_rect_words,
 };
 
 use crate::abi::{
+  FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD,
   FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX,
   FRAME_SLOT_CONTROL_SENT_SEQ_INDEX,
   FRAME_SLOT_CONTROL_STATE_INDEX,
@@ -29,58 +31,61 @@ use crate::abi::{
   FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD,
   FRAME_SLOT_READING,
   FRAME_SLOT_READY,
+  FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD,
   FRAME_SLOT_STRIDE_PIXELS_WORD,
+  FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD,
 };
 use crate::futex::FutexWord;
 
-#[cfg(not(miri))]
-pub(crate) const MAX_FRAME_CURSORS: usize = 128;
-#[cfg(miri)]
-pub(crate) const MAX_FRAME_CURSORS: usize = 8;
-
-#[cfg(not(miri))]
-pub(crate) const MAX_FRAME_SPLITS: usize = 256;
-#[cfg(miri)]
-pub(crate) const MAX_FRAME_SPLITS: usize = 16;
-
-#[cfg(not(miri))]
-pub(crate) const MAX_FRAME_COMPLETED: usize = 512;
-#[cfg(miri)]
-pub(crate) const MAX_FRAME_COMPLETED: usize = 16;
-
-// Covers 100% of possible 64x64 dirty tiles up to MAX_IMAGE_PIXELS (33,554_432) and
+// Covers 100% of possible 64x64 dirty tiles up to MAX_IMAGE_PIXELS (33,554,432) and
 // MAX_IMAGE_DIMENSION (16,384) without truncation.
 #[cfg(not(miri))]
 pub(crate) const MAX_FRAME_TILES: usize = 8_512;
 #[cfg(miri)]
 pub(crate) const MAX_FRAME_TILES: usize = 64;
 
+const TELEMETRY_SHRINK_THRESHOLD_WORDS: usize = 16_384;
+const TELEMETRY_RETAIN_WORDS: usize = 4_096;
+
 #[repr(C, align(8))]
 #[derive(Debug)]
 struct AlignedDescriptorHeader([AtomicU32; FRAME_SLOT_HEADER_WORDS]);
+
+#[derive(Debug, Default)]
+struct SlotBuffers {
+  pinned_image: Option<Arc<SafeImage>>,
+  workers: Vec<AtomicU32>,
+  splits: Vec<AtomicU32>,
+  completed: Vec<AtomicU32>,
+}
+
+impl SlotBuffers {
+  fn release_pinned_and_trim(&mut self) {
+    self.pinned_image = None;
+    trim_oversized_buffer(&mut self.workers);
+    trim_oversized_buffer(&mut self.splits);
+    trim_oversized_buffer(&mut self.completed);
+  }
+}
 
 #[derive(Debug)]
 pub(crate) struct SharedFrameSlot {
   control: [AtomicU32; FRAME_SLOT_CONTROL_WORDS],
   header: AlignedDescriptorHeader,
-  cursors: Box<[AtomicU32]>,
-  splits: Box<[AtomicU32]>,
-  completed: Box<[AtomicU32]>,
   tiles: Box<[AtomicU32]>,
-  pinned_image: Mutex<Option<Arc<SafeImage>>>,
+  buffers: Mutex<SlotBuffers>,
 }
 
 impl SharedFrameSlot {
   #[must_use]
   pub(crate) fn new() -> Self {
+    let tiles_len =
+      MAX_FRAME_TILES.checked_mul(TILE_HEADER_WORDS).expect("tile arena length fits in usize");
     Self {
       control: std::array::from_fn(|_| AtomicU32::new(0)),
       header: AlignedDescriptorHeader(std::array::from_fn(|_| AtomicU32::new(0))),
-      cursors: alloc_atomic_words(MAX_FRAME_CURSORS * CURSOR_WORDS),
-      splits: alloc_atomic_words(MAX_FRAME_SPLITS * SPLIT_WORDS),
-      completed: alloc_atomic_words(MAX_FRAME_COMPLETED * COMPLETED_WORDS),
-      tiles: alloc_atomic_words(MAX_FRAME_TILES * TILE_HEADER_WORDS),
-      pinned_image: Mutex::new(None),
+      tiles: alloc_atomic_words(tiles_len),
+      buffers: Mutex::new(SlotBuffers::default()),
     }
   }
 
@@ -92,21 +97,6 @@ impl SharedFrameSlot {
   #[must_use]
   pub(crate) const fn header_ptr(&self) -> *const AtomicU32 {
     self.header.0.as_ptr()
-  }
-
-  #[must_use]
-  pub(crate) const fn cursors_ptr(&self) -> *const AtomicU32 {
-    self.cursors.as_ptr()
-  }
-
-  #[must_use]
-  pub(crate) const fn splits_ptr(&self) -> *const AtomicU32 {
-    self.splits.as_ptr()
-  }
-
-  #[must_use]
-  pub(crate) const fn completed_ptr(&self) -> *const AtomicU32 {
-    self.completed.as_ptr()
   }
 
   #[must_use]
@@ -129,7 +119,7 @@ impl SharedFrameSlot {
   /// copy and transitions `FRAME_SLOT_CONTROL_STATE_INDEX` back to `FRAME_SLOT_EMPTY`.
   pub(crate) fn reclaim_pin_if_empty(&self) {
     if self.control[FRAME_SLOT_CONTROL_STATE_INDEX].load(Ordering::Acquire) == FRAME_SLOT_EMPTY {
-      *self.pinned_image.lock().expect("pinned_image mutex not poisoned") = None;
+      self.buffers.lock().expect("slot buffers mutex not poisoned").release_pinned_and_trim();
     }
   }
 
@@ -167,7 +157,7 @@ impl SharedFrameSlot {
       );
     }
 
-    *self.pinned_image.lock().expect("pinned_image mutex not poisoned") = None;
+    self.buffers.lock().expect("slot buffers mutex not poisoned").release_pinned_and_trim();
   }
 
   /// Records the `rAF` `1`-in-flight frame acknowledgment and wakes the Coordinator doorbell.
@@ -177,46 +167,13 @@ impl SharedFrameSlot {
     doorbell.bump_and_wake_one();
   }
 
-  /// Publishes `frame` metadata and pins `frame.image` without copying pixel data.
+  /// Publishes `frame` metadata and pins `frame.image` plus uncapped reusable telemetry buffers
+  /// without copying pixel data.
   pub(crate) fn publish(&self, frame_seq: u32, frame: FrameUpdate) {
-    assert!(frame.cursors.len() <= MAX_FRAME_CURSORS, "cursor count exceeds frame slot capacity");
     assert!(frame.tiles.len() <= MAX_FRAME_TILES, "dirty tile count exceeds frame slot capacity");
 
     let image_size = frame.image.size();
-    #[cfg(target_arch = "wasm32")]
-    let pixels_byte_offset = {
-      let offset = u32::try_from(frame.image.as_atomic_slice().as_ptr() as usize)
-        .expect("wasm32 pointer fits in u32");
-      assert_ne!(offset, 0, "SafeImage pixel buffer offset must be non-null");
-      offset
-    };
-    #[cfg(not(target_arch = "wasm32"))]
-    let pixels_byte_offset = 0_u32;
-
-    for (chunk, cursor) in self.cursors.as_chunks::<CURSOR_WORDS>().0.iter().zip(&frame.cursors) {
-      chunk[0].store(cursor.x, Ordering::Relaxed);
-      chunk[1].store(cursor.y, Ordering::Relaxed);
-    }
-
-    // Keep the most recent split/completed overlays if an extreme burst exceeds fixed slot bounds.
-    let split_skip = frame.splits.len().saturating_sub(MAX_FRAME_SPLITS);
-    let split_slice = &frame.splits[split_skip..];
-    for (chunk, split) in self.splits.as_chunks::<SPLIT_WORDS>().0.iter().zip(split_slice) {
-      chunk[0].store(split.start().x, Ordering::Relaxed);
-      chunk[1].store(split.start().y, Ordering::Relaxed);
-      chunk[2].store(split.end().x, Ordering::Relaxed);
-      chunk[3].store(split.end().y, Ordering::Relaxed);
-    }
-
-    let completed_skip = frame.completed.len().saturating_sub(MAX_FRAME_COMPLETED);
-    let completed_slice = &frame.completed[completed_skip..];
-    for (chunk, rect) in self.completed.as_chunks::<COMPLETED_WORDS>().0.iter().zip(completed_slice)
-    {
-      chunk[0].store(rect.origin.x, Ordering::Relaxed);
-      chunk[1].store(rect.origin.y, Ordering::Relaxed);
-      chunk[2].store(rect.size.width, Ordering::Relaxed);
-      chunk[3].store(rect.size.height, Ordering::Relaxed);
-    }
+    let pixels_byte_offset = linear_slice_byte_offset(frame.image.as_atomic_slice());
 
     for (chunk, tile) in self.tiles.as_chunks::<TILE_HEADER_WORDS>().0.iter().zip(&frame.tiles) {
       chunk[0].store(tile.origin.x, Ordering::Relaxed);
@@ -225,11 +182,21 @@ impl SharedFrameSlot {
       chunk[3].store(tile.size.height, Ordering::Relaxed);
     }
 
-    let cursor_count = u32::try_from(frame.cursors.len()).expect("cursor count fits in u32");
-    let split_count = u32::try_from(split_slice.len()).expect("split count fits in u32");
+    let worker_count = u32::try_from(frame.workers.len()).expect("worker count fits in u32");
+    let split_count = u32::try_from(frame.splits.len()).expect("split count fits in u32");
     let completed_count =
-      u32::try_from(completed_slice.len()).expect("completed count fits in u32");
+      u32::try_from(frame.completed.len()).expect("completed count fits in u32");
     let tile_count = u32::try_from(frame.tiles.len()).expect("tile count fits in u32");
+
+    let (workers_byte_offset, splits_byte_offset, completed_byte_offset) = {
+      let mut buffers = self.buffers.lock().expect("slot buffers mutex not poisoned");
+      let workers_offset = write_active_workers(&mut buffers.workers, &frame.workers);
+      let splits_offset = write_overlay_rects(&mut buffers.splits, &frame.splits);
+      let completed_offset = write_overlay_rects(&mut buffers.completed, &frame.completed);
+      buffers.pinned_image = Some(frame.image);
+      drop(buffers);
+      (workers_offset, splits_offset, completed_offset)
+    };
 
     let hdr = &self.header.0;
     hdr[0].store(frame_seq, Ordering::Relaxed);
@@ -240,17 +207,83 @@ impl SharedFrameSlot {
     hdr[5].store(frame.enabled_passes, Ordering::Relaxed);
     hdr[6].store(image_size.width, Ordering::Relaxed);
     hdr[7].store(image_size.height, Ordering::Relaxed);
-    hdr[8].store(cursor_count, Ordering::Relaxed);
+    hdr[8].store(worker_count, Ordering::Relaxed);
     hdr[9].store(split_count, Ordering::Relaxed);
     hdr[10].store(completed_count, Ordering::Relaxed);
     hdr[11].store(tile_count, Ordering::Relaxed);
     write_pose_words(&hdr[FRAME_POSE_OFFSET_WORDS..FRAME_HEADER_WORDS], frame.viewport_pose);
     hdr[FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD].store(pixels_byte_offset, Ordering::Relaxed);
     hdr[FRAME_SLOT_STRIDE_PIXELS_WORD].store(image_size.width, Ordering::Relaxed);
+    hdr[FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD].store(workers_byte_offset, Ordering::Relaxed);
+    hdr[FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD].store(splits_byte_offset, Ordering::Relaxed);
+    hdr[FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD].store(completed_byte_offset, Ordering::Relaxed);
 
-    *self.pinned_image.lock().expect("pinned_image mutex not poisoned") = Some(frame.image);
     self.control[FRAME_SLOT_CONTROL_SENT_SEQ_INDEX].store(frame_seq, Ordering::Release);
     self.control[FRAME_SLOT_CONTROL_STATE_INDEX].store(FRAME_SLOT_READY, Ordering::Release);
+  }
+}
+
+fn write_active_workers(dst: &mut Vec<AtomicU32>, workers: &[ActiveWorker]) -> u32 {
+  if workers.is_empty() {
+    return 0;
+  }
+  let needed =
+    workers.len().checked_mul(ACTIVE_WORKER_WORDS).expect("active worker words fit in usize");
+  ensure_atomic_len(dst, needed);
+  for (chunk, worker) in dst[..needed].as_chunks::<ACTIVE_WORKER_WORDS>().0.iter().zip(workers) {
+    for (slot, word) in chunk.iter().zip(encode_active_worker_words(worker)) {
+      slot.store(word, Ordering::Relaxed);
+    }
+  }
+  linear_slice_byte_offset(&dst[..needed])
+}
+
+fn write_overlay_rects(dst: &mut Vec<AtomicU32>, rects: &[OverlayRect]) -> u32 {
+  if rects.is_empty() {
+    return 0;
+  }
+  let needed =
+    rects.len().checked_mul(OVERLAY_RECT_WORDS).expect("overlay rect words fit in usize");
+  ensure_atomic_len(dst, needed);
+  for (chunk, rect) in dst[..needed].as_chunks::<OVERLAY_RECT_WORDS>().0.iter().zip(rects) {
+    for (slot, word) in chunk.iter().zip(encode_overlay_rect_words(rect)) {
+      slot.store(word, Ordering::Relaxed);
+    }
+  }
+  linear_slice_byte_offset(&dst[..needed])
+}
+
+fn ensure_atomic_len(buf: &mut Vec<AtomicU32>, needed: usize) {
+  if buf.len() < needed {
+    buf.resize_with(needed, || AtomicU32::new(0));
+  }
+}
+
+fn trim_oversized_buffer(buf: &mut Vec<AtomicU32>) {
+  if buf.capacity() > TELEMETRY_SHRINK_THRESHOLD_WORDS {
+    buf.truncate(TELEMETRY_RETAIN_WORDS);
+    buf.shrink_to(TELEMETRY_RETAIN_WORDS);
+  }
+}
+
+#[cfg_attr(
+  not(target_arch = "wasm32"),
+  expect(
+    clippy::missing_const_for_fn,
+    reason = "wasm32 branch computes a runtime linear-memory slice pointer"
+  )
+)]
+fn linear_slice_byte_offset(slice: &[AtomicU32]) -> u32 {
+  #[cfg(target_arch = "wasm32")]
+  {
+    let offset = u32::try_from(slice.as_ptr() as usize).expect("wasm32 pointer fits in u32");
+    assert_ne!(offset, 0, "linear-memory slice offset must be non-null");
+    offset
+  }
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    let _ = slice;
+    0_u32
   }
 }
 

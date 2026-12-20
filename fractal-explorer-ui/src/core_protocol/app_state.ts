@@ -8,6 +8,7 @@ import {
   type JuliaParams,
   type PanelThemeState,
 } from "./app_state_api.ts";
+import { assert } from "./assert.ts";
 import {
   CLIENT_COLOR_SETTINGS,
   CLIENT_FRACTAL_SETTINGS,
@@ -21,7 +22,14 @@ import {
   type ServerInit,
 } from "./protocol_api.ts";
 import { type RenderTransport } from "./render_transport.ts";
-import { type IndicatorSettings } from "./transport_api.ts";
+import {
+  DEFAULT_OVERLAY_FADE_MS,
+  type IndicatorSettings,
+  MAX_OVERLAY_FADE_MS,
+  MIN_OVERLAY_FADE_MS,
+  OVERLAY_COLOR_MONOCHROME,
+  type OverlayColorMode,
+} from "./transport_api.ts";
 
 export type AppStateSource = "local" | "server";
 
@@ -43,8 +51,12 @@ export interface PanelThemePatch {
 
 export interface IndicatorSettingsPatch {
   readonly renderIndicator?: boolean | undefined;
+  readonly cursorTrails?: boolean | undefined;
+  readonly activeRegions?: boolean | undefined;
   readonly splitIndicator?: boolean | undefined;
   readonly completionIndicator?: boolean | undefined;
+  readonly colorMode?: OverlayColorMode | undefined;
+  readonly fadeDurationMs?: number | undefined;
 }
 
 export interface RenderSettingsPatch {
@@ -66,11 +78,7 @@ export function createInitialAppState(init: ServerInit): AppStateSnapshot {
       foreground: DEFAULT_PANEL_FG_COLOR,
     },
     highDpi: true,
-    indicators: {
-      renderIndicator: true,
-      splitIndicator: true,
-      completionIndicator: true,
-    },
+    indicators: createDefaultIndicatorSettings(),
     fractal: cloneFractal(init.fractal),
     lastJulia,
     maxIterations: init.maxIterations,
@@ -82,6 +90,18 @@ export function createInitialAppState(init: ServerInit): AppStateSnapshot {
     },
     palette,
     selectedColorIndex: palette.length > 0 ? palette.length - 1 : undefined,
+  };
+}
+
+export function createDefaultIndicatorSettings(): IndicatorSettings {
+  return {
+    renderIndicator: true,
+    cursorTrails: false,
+    activeRegions: false,
+    splitIndicator: true,
+    completionIndicator: true,
+    colorMode: OVERLAY_COLOR_MONOCHROME,
+    fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
   };
 }
 
@@ -192,16 +212,9 @@ export class AppStateStore {
   }
 
   public setIndicators(patch: IndicatorSettingsPatch): void {
-    const nextIndicators: IndicatorSettings = {
-      renderIndicator: patch.renderIndicator ?? this.#state.indicators.renderIndicator,
-      splitIndicator: patch.splitIndicator ?? this.#state.indicators.splitIndicator,
-      completionIndicator: patch.completionIndicator ?? this.#state.indicators.completionIndicator,
-    };
-    if (
-      nextIndicators.renderIndicator === this.#state.indicators.renderIndicator
-      && nextIndicators.splitIndicator === this.#state.indicators.splitIndicator
-      && nextIndicators.completionIndicator === this.#state.indicators.completionIndicator
-    ) {
+    const current = this.#state.indicators;
+    const nextIndicators = mergeIndicators(current, patch);
+    if (indicatorsEqual(nextIndicators, current)) {
       return;
     }
     this.#commit({ ...this.#state, indicators: nextIndicators }, "local");
@@ -285,6 +298,40 @@ export class AppStateStore {
       listener(next, prev, source);
     }
   }
+}
+
+function mergeIndicators(
+  current: IndicatorSettings,
+  patch: IndicatorSettingsPatch,
+): IndicatorSettings {
+  const fadeDurationMs = patch.fadeDurationMs ?? current.fadeDurationMs;
+  assert(
+    Number.isFinite(fadeDurationMs)
+      && fadeDurationMs >= MIN_OVERLAY_FADE_MS
+      && fadeDurationMs <= MAX_OVERLAY_FADE_MS,
+    "Overlay fadeDurationMs out of bounds",
+  );
+  return {
+    renderIndicator: patch.renderIndicator ?? current.renderIndicator,
+    cursorTrails: patch.cursorTrails ?? current.cursorTrails,
+    activeRegions: patch.activeRegions ?? current.activeRegions,
+    splitIndicator: patch.splitIndicator ?? current.splitIndicator,
+    completionIndicator: patch.completionIndicator ?? current.completionIndicator,
+    colorMode: patch.colorMode ?? current.colorMode,
+    fadeDurationMs,
+  };
+}
+
+function indicatorsEqual(a: IndicatorSettings, b: IndicatorSettings): boolean {
+  return (
+    a.renderIndicator === b.renderIndicator
+    && a.cursorTrails === b.cursorTrails
+    && a.activeRegions === b.activeRegions
+    && a.splitIndicator === b.splitIndicator
+    && a.completionIndicator === b.completionIndicator
+    && a.colorMode === b.colorMode
+    && a.fadeDurationMs === b.fadeDurationMs
+  );
 }
 
 function cloneFractal(fractal: FractalDescriptor): FractalDescriptor {

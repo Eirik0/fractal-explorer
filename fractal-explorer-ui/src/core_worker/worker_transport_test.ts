@@ -7,6 +7,7 @@ import {
   SERVER_INIT,
   type ServerMessage,
 } from "../core_protocol/protocol_api.ts";
+import { OVERLAY_COLOR_MONOCHROME } from "../core_protocol/transport_api.ts";
 import { WORKER_INDICATOR_SETTINGS, type WorkerMessage } from "./worker_api.ts";
 import { parseServerMessage, readServerMessage, readWorkerMessage } from "./worker_transport.ts";
 
@@ -30,8 +31,12 @@ void describe("worker_transport boundary helpers", () => {
     const sampleWorker: WorkerMessage = {
       type: WORKER_INDICATOR_SETTINGS,
       renderIndicator: true,
+      cursorTrails: false,
+      activeRegions: false,
       splitIndicator: false,
       completionIndicator: true,
+      colorMode: OVERLAY_COLOR_MONOCHROME,
+      fadeDurationMs: 550,
     };
     assert.deepEqual(
       readWorkerMessage({ data: sampleWorker } as MessageEvent<unknown>),

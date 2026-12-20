@@ -5,6 +5,7 @@ export const WEB_WORKER_BOOT = 10;
 export const WEB_WORKER_SHUTDOWN = 11;
 export const WEB_HOST_READY = 12;
 export const WEB_AUX_BOOT = 13;
+export const WEB_SPAWN_COMPUTE_WORKERS = 14;
 
 export const WEB_MODE_THREADED = 0;
 export const WEB_MODE_SINGLE = 1;
@@ -66,6 +67,14 @@ export interface WebAuxBootMessage {
   readonly tlsPtr: number;
   readonly workerId: number;
 }
+
+export interface WebSpawnComputeWorkersMessage {
+  readonly type: typeof WEB_SPAWN_COMPUTE_WORKERS;
+  readonly startWorkerId: number;
+  readonly slabs: readonly WorkerMemorySlab[];
+}
+
+export type PresenterOutgoingMessage = WebHostReadyMessage | WebSpawnComputeWorkersMessage;
 
 export type PresenterIncomingMessage =
   | Exclude<WorkerMessage, WorkerInit>

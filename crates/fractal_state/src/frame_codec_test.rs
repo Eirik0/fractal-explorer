@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use fractal_core::{Point, Rect, Rgb, SafeImage, Size, ViewportPose};
-use fractal_engine::render::{FrameUpdate, SplitLine};
+use fractal_engine::render::{ActiveWorker, FrameUpdate, OverlayRect};
 use serde::Deserialize;
 
 use super::*;
@@ -36,7 +36,7 @@ struct GoldenBinaryFrame {
   width: u32,
   height: u32,
   viewport_pose: GoldenPose,
-  cursors: Vec<u32>,
+  workers: Vec<u32>,
   splits: Vec<u32>,
   completed: Vec<u32>,
   tiles: Vec<GoldenTile>,
@@ -44,16 +44,29 @@ struct GoldenBinaryFrame {
   frame_ack_words: Vec<u32>,
 }
 
-fn split_line_from_coords(x0: u32, y0: u32, x1: u32, y1: u32) -> SplitLine {
-  if x0 == x1 {
-    let left = Rect::new(Point::new(x0 - 1, y0), Size::new(1, y1 - y0));
-    let right = Rect::new(Point::new(x0, y0), Size::new(1, y1 - y0));
-    SplitLine::between(left, right)
+fn active_worker_from_words(words: &[u32; ACTIVE_WORKER_WORDS]) -> ActiveWorker {
+  let packed = words[0];
+  let cursor = if words[2] == NO_CURSOR_COORD && words[3] == NO_CURSOR_COORD {
+    None
   } else {
-    let top = Rect::new(Point::new(x0, y0 - 1), Size::new(x1 - x0, 1));
-    let bottom = Rect::new(Point::new(x0, y0), Size::new(x1 - x0, 1));
-    SplitLine::between(top, bottom)
+    Some(Point::new(words[2], words[3]))
+  };
+  ActiveWorker {
+    worker_id: packed & 0xffff,
+    pass_index: packed >> 16,
+    task_id: words[1],
+    bounds: Rect::new(Point::new(words[4], words[5]), Size::new(words[6], words[7])),
+    cursor,
   }
+}
+
+fn overlay_rect_from_words(words: &[u32; OVERLAY_RECT_WORDS]) -> OverlayRect {
+  let packed = words[0];
+  OverlayRect::new(
+    packed & 0xffff,
+    packed >> 16,
+    Rect::new(Point::new(words[1], words[2]), Size::new(words[3], words[4])),
+  )
 }
 
 #[test]
@@ -65,21 +78,21 @@ fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
 
   let mut scratch = Vec::new();
   for case in cases {
-    let cursors: Vec<Point<u32>> =
-      case.cursors.as_chunks::<2>().0.iter().map(|c| Point::new(c[0], c[1])).collect();
-    let splits: Vec<SplitLine> = case
-      .splits
-      .as_chunks::<4>()
+    let workers: Vec<ActiveWorker> = case
+      .workers
+      .as_chunks::<ACTIVE_WORKER_WORDS>()
       .0
       .iter()
-      .map(|s| split_line_from_coords(s[0], s[1], s[2], s[3]))
+      .map(active_worker_from_words)
       .collect();
-    let completed: Vec<Rect<u32>> = case
+    let splits: Vec<OverlayRect> =
+      case.splits.as_chunks::<OVERLAY_RECT_WORDS>().0.iter().map(overlay_rect_from_words).collect();
+    let completed: Vec<OverlayRect> = case
       .completed
-      .as_chunks::<4>()
+      .as_chunks::<OVERLAY_RECT_WORDS>()
       .0
       .iter()
-      .map(|r| Rect::new(Point::new(r[0], r[1]), Size::new(r[2], r[3])))
+      .map(overlay_rect_from_words)
       .collect();
 
     let image = Arc::new(SafeImage::new(Size::new(case.width, case.height)));
@@ -110,7 +123,7 @@ fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
         case.viewport_pose.scale_inv,
       ),
       image,
-      cursors,
+      workers,
       splits,
       completed,
       tiles,
@@ -144,4 +157,11 @@ fn next_frame_seq_skips_zero_sentinel_on_initial_and_wrapping_increments() {
   assert_eq!(next_frame_seq(1), 2);
   assert_eq!(next_frame_seq(u32::MAX - 1), u32::MAX);
   assert_eq!(next_frame_seq(u32::MAX), 1);
+}
+
+#[test]
+fn pack_worker_pass_encodes_worker_low_and_pass_high() {
+  assert_eq!(pack_worker_pass(0, 0), 0);
+  assert_eq!(pack_worker_pass(0x002a, 7), (7 << 16) | 0x002a);
+  assert_eq!(pack_worker_pass(u32::from(u16::MAX), u32::from(u16::MAX)), u32::MAX);
 }

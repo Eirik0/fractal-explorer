@@ -32,9 +32,6 @@ fn assert_pre_init_and_allocator_contracts() {
   assert_eq!(governed_max_pixels_ffi(4_096), 8_388_608);
   assert_eq!(command_ring_capacity(), u32::try_from(COMMAND_RING_CAPACITY).unwrap());
   assert_eq!(command_slot_max_bytes(), u32::try_from(COMMAND_SLOT_MAX_BYTES).unwrap());
-  assert_eq!(frame_max_cursors(), u32::try_from(MAX_FRAME_CURSORS).unwrap());
-  assert_eq!(frame_max_splits(), u32::try_from(MAX_FRAME_SPLITS).unwrap());
-  assert_eq!(frame_max_completed(), u32::try_from(MAX_FRAME_COMPLETED).unwrap());
   assert_eq!(frame_max_tiles(), u32::try_from(MAX_FRAME_TILES).unwrap());
 
   assert_eq!(MAX_FFI_ALLOC_BYTES, 16_777_216);
@@ -58,9 +55,6 @@ fn assert_pre_init_and_allocator_contracts() {
   assert_eq!(command_ring_bytes_ptr(), 0);
   assert_eq!(frame_slot_control_ptr(), 0);
   assert_eq!(frame_slot_header_ptr(), 0);
-  assert_eq!(frame_slot_cursors_ptr(), 0);
-  assert_eq!(frame_slot_splits_ptr(), 0);
-  assert_eq!(frame_slot_completed_ptr(), 0);
   assert_eq!(frame_slot_tiles_ptr(), 0);
   assert_eq!(step_cooperative_slice(1_000), 0);
   assert_eq!(ack_cooperative_frame(1), 0);
@@ -80,9 +74,6 @@ fn assert_post_init_pointer_alignments() {
   assert_eq!(frame_slot_control_ptr() % 4, 0);
   assert_ne!(frame_slot_header_ptr(), 0);
   assert_eq!(frame_slot_header_ptr() % 8, 0);
-  assert_ne!(frame_slot_cursors_ptr(), 0);
-  assert_ne!(frame_slot_splits_ptr(), 0);
-  assert_ne!(frame_slot_completed_ptr(), 0);
   assert_ne!(frame_slot_tiles_ptr(), 0);
 }
 

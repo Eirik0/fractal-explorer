@@ -5,6 +5,7 @@ export const MAX_IMAGE_DIMENSION = 16384;
 export const MAX_IMAGE_PIXELS = 33554432;
 export const MAX_ITERATIONS = 1000000;
 export const MAX_PALETTE_STOPS = 256;
+export const WS_CLOSE_SUPERSEDED = 4000;
 export const FRACTAL_JULIA = "0";
 export const FRACTAL_MANDELBROT = "1";
 export const RENDER_STRATEGY_SCANLINE = "0";

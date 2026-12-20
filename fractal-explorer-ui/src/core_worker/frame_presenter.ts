@@ -1,7 +1,8 @@
 import { assert } from "../core_protocol/assert.ts";
+import { type IndicatorSettings } from "../core_protocol/transport_api.ts";
 import { DIRTY_TILE_SIZE, TILE_HEADER_WORDS } from "./frame_api.ts";
 import { type DecodedFrame, type DecodedTile, type FrameTelemetry } from "./frame_decoder.ts";
-import { type OverlayIndicators, OverlayRenderer } from "./overlay_renderer.ts";
+import { OverlayRenderer } from "./overlay_renderer.ts";
 
 const DIRTY_TILE_SHIFT = Math.log2(DIRTY_TILE_SIZE);
 
@@ -73,7 +74,7 @@ export class FramePresenter {
     // WebSocket pixel ArrayBuffer across rAF (or while a tab is hidden).
     this.#pendingTelemetry.push({
       renderId: frame.renderId,
-      cursors: frame.cursors,
+      workers: frame.workers,
       splits: frame.splits,
       completed: frame.completed,
     });
@@ -106,7 +107,7 @@ export class FramePresenter {
     }
     this.#pendingTelemetry.push({
       renderId: frame.renderId,
-      cursors: frame.cursors,
+      workers: frame.workers,
       splits: frame.splits,
       completed: frame.completed,
     });
@@ -136,7 +137,7 @@ export class FramePresenter {
     return this.#overlay.resize(width, height, pixelRatio);
   }
 
-  public setIndicators(indicators: OverlayIndicators): void {
+  public setIndicators(indicators: IndicatorSettings): void {
     this.#overlay.setIndicators(indicators);
   }
 

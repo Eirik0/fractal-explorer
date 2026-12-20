@@ -13,9 +13,9 @@ fn poll_coherent_frame(
   size: Size<u32>,
 ) -> FrameUpdate {
   loop {
-    let shared = frame_state.lock().unwrap();
+    let mut shared = frame_state.lock().unwrap();
     assert_eq!(shared.applied_client_id, expected_client_id);
-    if let Some(frame) = cursor.poll(&shared.frame_state, size) {
+    if let Some(frame) = cursor.poll(&mut shared.frame_state, size) {
       return frame;
     }
     drop(shared);

@@ -4,7 +4,13 @@ import { describe, it } from "node:test";
 
 import * as fc from "fast-check";
 
-import { FRAME_HEADER_WORDS, FRAME_POSE_OFFSET_WORDS, TILE_HEADER_WORDS } from "./frame_api.ts";
+import {
+  ACTIVE_WORKER_WORDS,
+  FRAME_HEADER_WORDS,
+  FRAME_POSE_OFFSET_WORDS,
+  OVERLAY_RECT_WORDS,
+  TILE_HEADER_WORDS,
+} from "./frame_api.ts";
 import { EMPTY_WORDS, decodeFrame, encodeFrameAck } from "./frame_decoder.ts";
 
 interface GoldenTile {
@@ -30,7 +36,7 @@ interface GoldenBinaryFrame {
     readonly originY: number;
     readonly scaleInv: number;
   };
-  readonly cursors: readonly number[];
+  readonly workers: readonly number[];
   readonly splits: readonly number[];
   readonly completed: readonly number[];
   readonly tiles: readonly GoldenTile[];
@@ -55,12 +61,12 @@ function buildTestFrameBuffer(params: {
   readonly originX: number;
   readonly originY: number;
   readonly scaleInv: number;
-  readonly cursors?: readonly number[];
+  readonly workers?: readonly number[];
   readonly splits?: readonly number[];
   readonly completed?: readonly number[];
   readonly tiles?: readonly GoldenTile[];
 }): ArrayBuffer {
-  const cursors = params.cursors ?? [];
+  const workers = params.workers ?? [];
   const splits = params.splits ?? [];
   const completed = params.completed ?? [];
   const tiles = params.tiles ?? [];
@@ -70,7 +76,7 @@ function buildTestFrameBuffer(params: {
   }
 
   const words = new Uint32Array(
-    FRAME_HEADER_WORDS + cursors.length + splits.length + completed.length + tileWords,
+    FRAME_HEADER_WORDS + workers.length + splits.length + completed.length + tileWords,
   );
   words.set(
     [
@@ -82,9 +88,9 @@ function buildTestFrameBuffer(params: {
       params.enabledPasses ?? 0x1ff,
       params.width,
       params.height,
-      cursors.length / 2,
-      splits.length / 4,
-      completed.length / 4,
+      workers.length / ACTIVE_WORKER_WORDS,
+      splits.length / OVERLAY_RECT_WORDS,
+      completed.length / OVERLAY_RECT_WORDS,
       tiles.length,
     ],
     0,
@@ -96,8 +102,8 @@ function buildTestFrameBuffer(params: {
   poseView.setFloat64(16, params.scaleInv, true);
 
   let offset = FRAME_HEADER_WORDS;
-  words.set(cursors, offset);
-  offset += cursors.length;
+  words.set(workers, offset);
+  offset += workers.length;
   words.set(splits, offset);
   offset += splits.length;
   words.set(completed, offset);
@@ -147,10 +153,10 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         true,
         testCase.name,
       );
-      assert.deepEqual([...decoded.cursors], testCase.cursors, testCase.name);
+      assert.deepEqual([...decoded.workers], testCase.workers, testCase.name);
       assert.deepEqual([...decoded.splits], testCase.splits, testCase.name);
       assert.deepEqual([...decoded.completed], testCase.completed, testCase.name);
-      assert.equal(decoded.cursors === EMPTY_WORDS, testCase.cursors.length === 0);
+      assert.equal(decoded.workers === EMPTY_WORDS, testCase.workers.length === 0);
       assert.equal(decoded.splits === EMPTY_WORDS, testCase.splits.length === 0);
       assert.equal(decoded.completed === EMPTY_WORDS, testCase.completed.length === 0);
 
@@ -240,9 +246,11 @@ void describe("decodeFrame and FrameAck golden contract", () => {
       originX: fc.double({ min: -100, max: 100, noNaN: true }),
       originY: fc.double({ min: -100, max: 100, noNaN: true }),
       scaleInv: fc.double({ min: 1e-12, max: 10, noNaN: true }),
-      cursors: fc.array(fc.tuple(u32Arb, u32Arb), { maxLength: 3 }),
-      splits: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb), { maxLength: 3 }),
-      completed: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb), { maxLength: 3 }),
+      workers: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb, u32Arb, u32Arb, u32Arb, u32Arb), {
+        maxLength: 3,
+      }),
+      splits: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb, u32Arb), { maxLength: 3 }),
+      completed: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb, u32Arb), { maxLength: 3 }),
       tileCount: fc.integer({ min: 0, max: 3 }),
     });
 
@@ -274,7 +282,7 @@ void describe("decodeFrame and FrameAck golden contract", () => {
           originX: spec.originX,
           originY: spec.originY,
           scaleInv: spec.scaleInv,
-          cursors: spec.cursors.flat(),
+          workers: spec.workers.flat(),
           splits: spec.splits.flat(),
           completed: spec.completed.flat(),
           tiles,
@@ -290,6 +298,9 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         assert.equal(Object.is(decoded.viewportPose.originX, spec.originX), true);
         assert.equal(Object.is(decoded.viewportPose.originY, spec.originY), true);
         assert.equal(Object.is(decoded.viewportPose.scaleInv, spec.scaleInv), true);
+        assert.deepEqual([...decoded.workers], spec.workers.flat());
+        assert.deepEqual([...decoded.splits], spec.splits.flat());
+        assert.deepEqual([...decoded.completed], spec.completed.flat());
         assert.equal(decoded.tiles.length, tiles.length);
         assert.equal(new DataView(encodeFrameAck(spec.frameSeq)).getUint32(0, true), spec.frameSeq);
       }),

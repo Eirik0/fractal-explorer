@@ -160,8 +160,3 @@ roadmap only when ready to schedule implementation.
     non-cloneable payloads such as unshared `WebAssembly.Memory` in fast `node --test` runs) and
     evaluate enabling host Chrome DevTools remote debugging or a lightweight browser E2E smoke
     harness for Worker/Service Worker/WebGPU PRs.
-  - **Morphology-friendly spellcheck guidance & local `cargo-mutants` ergonomics:** Pair
-    `Phase 3c`'s Dictionary Audit with explicit guidance favoring accurate domain morphology over
-    synonym workarounds, and evaluate pinning/installing `cargo-mutants` via `mise.toml` so Tier-3
-    diff-scoped mutation audits run locally before handoff without deferring to CI
-    `workflow_dispatch`.

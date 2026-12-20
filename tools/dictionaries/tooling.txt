@@ -66,6 +66,7 @@ pythondontwritebytecode
 pythonpath
 pythonutf
 quasis
+rects
 reexec
 rumdl
 rvben

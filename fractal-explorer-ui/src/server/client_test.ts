@@ -1,0 +1,319 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  CLIENT_RESIZE,
+  FRACTAL_MANDELBROT,
+  RENDER_STRATEGY_SCANLINE,
+  SERVER_INIT,
+  type ServerInit,
+  WS_CLOSE_SUPERSEDED,
+} from "../core_protocol/protocol_api.ts";
+import { WORKER_CLIENT_MESSAGE, WORKER_INIT } from "../core_worker/worker_api.ts";
+import { type ClientWebSocket, FractalClientSession } from "./client.ts";
+import {
+  CONNECTION_DISCONNECTED,
+  CONNECTION_RECONNECTING,
+  CONNECTION_SUPERSEDED,
+  SERVER_CONNECTION_STATUS,
+  SERVER_WORKER_RECONNECT,
+  SERVER_WORKER_VISIBILITY,
+  type ServerWorkerOutgoingMessage,
+} from "./client_api.ts";
+
+class FakeContext2d {
+  public createImageData(width: number, height: number): ImageData {
+    return {
+      data: new Uint8ClampedArray(width * height * 4),
+      width,
+      height,
+    } as unknown as ImageData;
+  }
+
+  public putImageData(): void {}
+
+  public clearRect(): void {}
+}
+
+class FakeCanvas {
+  public readonly context = new FakeContext2d();
+  public width: number;
+  public height: number;
+
+  constructor(width: number, height: number) {
+    this.width = width;
+    this.height = height;
+  }
+
+  public getContext(kind: string): FakeContext2d | undefined {
+    return kind === "2d" ? this.context : undefined;
+  }
+}
+
+class FakeSocket implements ClientWebSocket {
+  public readonly url: string;
+  public readonly sent: (string | ArrayBuffer)[] = [];
+  readonly #messageListeners = new Set<(event: MessageEvent<unknown>) => void>();
+  readonly #closeListeners = new Set<(event: CloseEvent) => void>();
+  public binaryType = "";
+  public readyState = 1;
+  public closed = false;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  public addEventListener(
+    type: "message",
+    listener: (event: MessageEvent<unknown>) => void,
+    options?: AddEventListenerOptions,
+  ): void;
+  public addEventListener(
+    type: "close",
+    listener: (event: CloseEvent) => void,
+    options?: AddEventListenerOptions,
+  ): void;
+  public addEventListener(
+    type: "message" | "close",
+    listener: ((event: MessageEvent<unknown>) => void) | ((event: CloseEvent) => void),
+    options?: AddEventListenerOptions,
+  ): void {
+    if (type === "message") {
+      const fn = listener as (event: MessageEvent<unknown>) => void;
+      this.#messageListeners.add(fn);
+      options?.signal?.addEventListener("abort", () => {
+        this.#messageListeners.delete(fn);
+      });
+      return;
+    }
+    const fn = listener as (event: CloseEvent) => void;
+    this.#closeListeners.add(fn);
+    options?.signal?.addEventListener("abort", () => {
+      this.#closeListeners.delete(fn);
+    });
+  }
+
+  public close(): void {
+    this.closed = true;
+    this.readyState = 3;
+  }
+
+  public send(data: string | ArrayBuffer): void {
+    this.sent.push(data);
+  }
+
+  public emitText(text: string): void {
+    for (const listener of this.#messageListeners) {
+      listener({ data: text } as MessageEvent<unknown>);
+    }
+  }
+
+  public emitBinary(buffer: ArrayBuffer): void {
+    for (const listener of this.#messageListeners) {
+      listener({ data: buffer } as MessageEvent<unknown>);
+    }
+  }
+
+  public emitClose(code: number): void {
+    this.readyState = 3;
+    for (const listener of this.#closeListeners) {
+      listener({ code } as CloseEvent);
+    }
+  }
+}
+
+const SAMPLE_INIT: ServerInit = {
+  type: SERVER_INIT,
+  threads: { maxThreads: 4, threadCount: 3 },
+  fractal: { fractal: FRACTAL_MANDELBROT },
+  maxIterations: 1_000,
+  strategy: RENDER_STRATEGY_SCANLINE,
+  passMask: 32,
+  palette: [{ r: 0, g: 0, b: 0, steps: 16 }],
+};
+
+interface ScheduledTimer {
+  readonly id: number;
+  readonly delayMs: number;
+  readonly callback: () => void;
+  canceled: boolean;
+}
+
+function createHarness() {
+  const posted: ServerWorkerOutgoingMessage[] = [];
+  const sockets: FakeSocket[] = [];
+  const timers: ScheduledTimer[] = [];
+  const rafQueue: ((now: number) => void)[] = [];
+  let nextTimerId = 1;
+
+  const session = new FractalClientSession({
+    postMessage: message => {
+      posted.push(message);
+    },
+    createWebSocket: url => {
+      const socket = new FakeSocket(url);
+      sockets.push(socket);
+      return socket;
+    },
+    scheduleRaf: callback => {
+      rafQueue.push(callback);
+    },
+    scheduleTimeout: (callback, delayMs) => {
+      const id = nextTimerId;
+      nextTimerId += 1;
+      timers.push({ id, delayMs, callback, canceled: false });
+      return id;
+    },
+    cancelTimeout: id => {
+      const entry = timers.find(t => t.id === id);
+      if (entry) {
+        entry.canceled = true;
+      }
+    },
+    buildSocketUrl: () => "ws://127.0.0.1:3000/ws/stream_fractal",
+  });
+
+  session.handleMessage({
+    type: WORKER_INIT,
+    fractalCanvas: new FakeCanvas(8, 8) as unknown as OffscreenCanvas,
+    overlayCanvas: new FakeCanvas(8, 8) as unknown as OffscreenCanvas,
+    pixelRatio: 1,
+  });
+
+  return { session, posted, sockets, timers, rafQueue };
+}
+
+void describe("FractalClientSession reconnect and preemption", () => {
+  void it("stops auto-retry on close code 4000, reclaims on focus or hidden-to-visible, and replays cached CLIENT_RESIZE", () => {
+    const { session, posted, sockets, timers } = createHarness();
+    assert.equal(sockets.length, 1);
+    const first = sockets[0];
+    assert.ok(first);
+    first.emitText(JSON.stringify(SAMPLE_INIT));
+    assert.deepEqual(posted, [SAMPLE_INIT]);
+
+    const resizeEnvelope = {
+      seq: 1,
+      command: { type: CLIENT_RESIZE, width: 8, height: 8 },
+    } as const;
+    session.handleMessage({ type: WORKER_CLIENT_MESSAGE, payload: resizeEnvelope });
+    assert.equal(first.sent.length, 1);
+
+    // Preemption (4000) while still visible must NOT schedule a retry timer (prevents dual-monitor loops).
+    first.emitClose(WS_CLOSE_SUPERSEDED);
+    assert.equal(timers.length, 0);
+    assert.deepEqual(posted.at(-1), {
+      type: SERVER_CONNECTION_STATUS,
+      status: CONNECTION_SUPERSEDED,
+    });
+
+    // Non-forced reconnect or redundant visible event while already visible does not steal focus back.
+    session.handleMessage({ type: SERVER_WORKER_RECONNECT, force: false });
+    session.handleMessage({ type: SERVER_WORKER_VISIBILITY, visible: true });
+    assert.equal(sockets.length, 1);
+
+    // Explicit focus / manual click (force: true) opens a fresh socket and replays cached viewport
+    // dimensions with seq 0 on ServerInit (matching FrameState::begin_session's baseline).
+    session.handleMessage({ type: SERVER_WORKER_RECONNECT, force: true });
+    assert.equal(sockets.length, 2);
+    const second = sockets[1];
+    assert.ok(second);
+    second.emitText(JSON.stringify(SAMPLE_INIT));
+    assert.deepEqual(second.sent, [
+      JSON.stringify({ seq: 0, command: { type: CLIENT_RESIZE, width: 8, height: 8 } }),
+    ]);
+
+    // Tab hidden -> superseded -> tab visible reclaims automatically.
+    session.handleMessage({ type: SERVER_WORKER_VISIBILITY, visible: false });
+    second.emitClose(WS_CLOSE_SUPERSEDED);
+    assert.equal(sockets.length, 2);
+    session.handleMessage({ type: SERVER_WORKER_VISIBILITY, visible: true });
+    assert.equal(sockets.length, 3);
+  });
+
+  void it("runs bounded visible-only exponential backoff on unexpected disconnects and pauses while hidden", () => {
+    const { session, posted, sockets, timers } = createHarness();
+    const first = sockets[0];
+    assert.ok(first);
+    first.emitText(JSON.stringify(SAMPLE_INIT));
+
+    const expectedDelays = [500, 1_000, 2_000, 4_000, 8_000];
+    for (const [idx, expectedDelay] of expectedDelays.entries()) {
+      const current = sockets[idx];
+      assert.ok(current);
+      current.emitClose(1006);
+      assert.deepEqual(posted.at(-1), {
+        type: SERVER_CONNECTION_STATUS,
+        status: CONNECTION_RECONNECTING,
+      });
+      const timer = timers.at(-1);
+      assert.ok(timer);
+      assert.equal(timer.delayMs, expectedDelay);
+      timer.callback();
+    }
+
+    // 6th consecutive close exhausts MAX_AUTO_RETRIES and settles into CONNECTION_DISCONNECTED.
+    const exhausted = sockets.at(-1);
+    assert.ok(exhausted);
+    exhausted.emitClose(1006);
+    assert.deepEqual(posted.at(-1), {
+      type: SERVER_CONNECTION_STATUS,
+      status: CONNECTION_DISCONNECTED,
+    });
+    assert.equal(timers.length, expectedDelays.length);
+
+    // Hiding the tab cancels pending backoff and returning visible retries immediately.
+    session.handleMessage({ type: SERVER_WORKER_RECONNECT, force: true });
+    const afterManual = sockets.at(-1);
+    assert.ok(afterManual);
+    afterManual.emitClose(1006);
+    const pendingTimer = timers.at(-1);
+    assert.ok(pendingTimer && !pendingTimer.canceled);
+
+    session.handleMessage({ type: SERVER_WORKER_VISIBILITY, visible: false });
+    assert.equal(pendingTimer.canceled, true);
+
+    // Non-forced reconnect (e.g. window "online") while hidden must NOT reconnect or steal focus.
+    const socketsBeforeOnline = sockets.length;
+    session.handleMessage({ type: SERVER_WORKER_RECONNECT, force: false });
+    assert.equal(sockets.length, socketsBeforeOnline);
+
+    const socketsBeforeVisible = sockets.length;
+    session.handleMessage({ type: SERVER_WORKER_VISIBILITY, visible: true });
+    assert.equal(sockets.length, socketsBeforeVisible + 1);
+  });
+
+  void it("does not leak an un-flushed FrameAck from a closed socket onto a reconnected socket", () => {
+    const { session, sockets, rafQueue } = createHarness();
+    const first = sockets[0];
+    assert.ok(first);
+    first.emitText(JSON.stringify(SAMPLE_INIT));
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 1, height: 1 } },
+    });
+
+    // Deliver binary frame seq=1 on socket 1 without firing rAF yet.
+    const frameWords = new Uint32Array(23);
+    frameWords.set([1, 1, 1, 5, 32, 32, 1, 1, 0, 0, 0, 1], 0);
+    const poseView = new DataView(frameWords.buffer, 48, 24);
+    poseView.setFloat64(0, -2, true);
+    poseView.setFloat64(8, 2, true);
+    poseView.setFloat64(16, 1, true);
+    frameWords.set([0, 0, 1, 1, 0xff11_2233], 18);
+    first.emitBinary(frameWords.buffer);
+
+    // Close socket 1 and reconnect socket 2 before the queued rAF tick fires.
+    first.emitClose(WS_CLOSE_SUPERSEDED);
+    session.handleMessage({ type: SERVER_WORKER_RECONNECT, force: true });
+    const second = sockets[1];
+    assert.ok(second);
+    second.emitText(JSON.stringify(SAMPLE_INIT));
+    const sentBeforeRaf = second.sent.length;
+
+    while (rafQueue.length > 0) {
+      rafQueue.shift()?.(16);
+    }
+    assert.equal(second.sent.length, sentBeforeRaf);
+  });
+});

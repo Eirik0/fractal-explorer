@@ -58,19 +58,19 @@ fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
 #[test]
 fn partition_viewport_splits_largest_region_and_clamps_on_tiny_images() {
   let image = Arc::new(SafeImage::new(Size::new(16, 8)));
-  let (views, splits) = partition_viewport(&image, nz(4));
+  let views = partition_viewport(&image, nz(4));
   assert_eq!(views.len(), 4);
-  assert_eq!(splits.len(), 3);
   let total_area: u64 = views.iter().map(|view| view.bounds().size.area()).sum();
   assert_eq!(total_area, 128);
 
   let tiny = Arc::new(SafeImage::new(Size::new(2, 1)));
-  let (tiny_views, tiny_splits) = partition_viewport(&tiny, nz(8));
+  let tiny_views = partition_viewport(&tiny, nz(8));
   assert_eq!(tiny_views.len(), 2);
-  assert_eq!(tiny_splits, vec![SplitLine::between(tiny_views[0].bounds(), tiny_views[1].bounds())]);
+  assert_eq!(tiny_views[0].bounds(), Rect::new(Point::new(0, 0), Size::new(1, 1)));
+  assert_eq!(tiny_views[1].bounds(), Rect::new(Point::new(1, 0), Size::new(1, 1)));
 
   let single = Arc::new(SafeImage::new(Size::new(1, 1)));
-  let (single_views, single_splits) = partition_viewport(&single, nz(4));
+  let single_views = partition_viewport(&single, nz(4));
   assert_eq!(single_views.len(), 1);
-  assert_eq!(single_splits, []);
+  assert_eq!(single_views[0].bounds(), Rect::new(Point::new(0, 0), Size::new(1, 1)));
 }

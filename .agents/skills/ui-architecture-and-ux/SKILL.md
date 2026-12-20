@@ -18,16 +18,23 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
 - **`src/core_protocol/` (`ESNext`):** Pure `assert.ts`, generated `protocol_api.ts`,
   `transport_api.ts`, `render_transport.ts` (`RenderTransport`), `app_state_api.ts`
   (`AppStateSnapshot`), and `app_state.ts` (`AppStateStore`, `AppStateView`).
-- **`src/core_dom/` (`DOM`, refs `core_protocol` only):** `style.css`, `viewport.ts`,
-  `mouse_controller.ts`, `keyboard_controller.ts`, and `settings/` tabs reconciled idempotently from
-  `AppStateStore` without touching `Worker` or `core_worker/`.
+- **`src/core_dom/` (`DOM`, refs `core_protocol` only):** `style.css`, `status_pill_dom.ts`
+  (viewport-level floating `.status-pill` factories with isolated ARIA `role="status"` live
+  regions), `viewport.ts`, `mouse_controller.ts`, `keyboard_controller.ts`, and `settings/` tabs
+  reconciled idempotently from `AppStateStore` without touching `Worker` or `core_worker/`.
 - **`src/core_worker/` (`WebWorker`, refs `core_protocol` only):** Generated `frame_api.ts`,
-  `frame_decoder.ts`, `frame_presenter.ts`, `overlay_renderer.ts`, `worker_api.ts`,
+  `frame_decoder.ts`, `frame_presenter.ts`, `overlay_palette.ts`, `overlay_state.ts` (pure
+  Canvas-free temporal fade/trail ring state), `overlay_renderer.ts`, `worker_api.ts`,
   `worker_render_transport.ts`, and `worker_transport.ts`.
 - **`src/server/` (Vite root -> `target/ui-dist`):** `index.html`, `style.css` (`@import`ing
   `../core_dom/style.css`), `vite.config.ts` (via shared `vite_config.ts` Oxc minifier factory),
-  `main.ts` (`createWorkerRenderTransport` + idempotent `ServerInit` reconciliation), and
-  `client.ts` (`tsconfig.worker.json`, WebSocket + `OffscreenCanvas` worker).
+  `client_api.ts` (integer-tagged `10..12` worker-control & connection-status contracts),
+  `connection_controller.ts` (300 ms flash-debounced badge state machine & lifecycle forwarding),
+  `main.ts` (`createWorkerRenderTransport`, idempotent `ServerInit` reconciliation, initial
+  visibility sync, and live contextual `.status-pill` via `createActionStatusPill`), and `client.ts`
+  (`tsconfig.worker.json`, `FractalClientSession` WebSocket + `OffscreenCanvas` worker handling
+  `WS_CLOSE_SUPERSEDED` (`4000`) preemption, bounded visible-only backoff, and `seq: 0`
+  `CLIENT_RESIZE` replay).
 
 Keep client-only preferences strictly off the WebSocket wire protocol and server render lifecycle:
 
@@ -37,8 +44,11 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   parameter sliders (`CLIENT_FRACTAL_SETTINGS`, preserving `lastJulia` across switches).
 - **Render** (`core_dom/settings/render.ts`): server-owned Render Strategy, Max Iterations, Threads
   (with dynamic `maxThreads` bounds), and 12-pass Sampling ladder (`4x3` checkbox grid).
-- **Overlay** (`core_dom/settings/overlay.ts`): client-only Render, Split, and Completion indicators
-  dispatched via `RenderTransport.sendIndicatorSettings` without cancelling active renders.
+- **Overlay** (`core_dom/settings/overlay.ts`): client-only Render, Cursor Trails, Active Regions
+  (with auto-hiding `T# · Pass` badges), Splits, Completions, Color Mode (`Monochrome` / `By Thread`
+  / `By Pass`), and Fade Duration (`0–2000 ms`, defaulting to `0 ms` under
+  `prefers-reduced-motion: reduce`) dispatched via `RenderTransport.sendIndicatorSettings` without
+  cancelling active renders.
 - **Colors** (`core_dom/settings/color.ts`): server-owned palette stops, gradient bar, in-place
   reconciled swatches, and persistent `Color`/`Steps` editor controls (`CLIENT_COLOR_SETTINGS`).
 
@@ -76,8 +86,8 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   exact changed wire payloads while `"server"` commits (`applyServerInit`) reconcile DOM
   idempotently with zero echo messages, preserving client-local preferences and input focus.
 - **ES2022 `#private` & `AbortController`:** Stateful classes (`AppStateStore`, `Viewport`,
-  `ColorSettingsView`, `FramePresenter`, `OverlayRenderer`, `FractalClient`) use native ES2022
-  `#private` fields and methods with 4-band `PropertyDefinition`s above `constructor()`
+  `ColorSettingsView`, `FramePresenter`, `OverlayRenderer`, `FractalClientSession`) use native
+  ES2022 `#private` fields and methods with 4-band `PropertyDefinition`s above `constructor()`
   (`ts-class-encapsulation`) and register event listeners with `{ signal }` on an `AbortController`
   for deterministic `dispose()` teardown.
 - **Worker & Canvas 2D isolation:** Keep `WebSocket` (`server/client.ts`), binary frame decoding

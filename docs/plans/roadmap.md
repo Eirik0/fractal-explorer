@@ -75,31 +75,63 @@ bitmasks and client frame-ack back-pressure.
 
 ---
 
-## Phase 3c — Pre-Phase 4 Consolidation: Overlays, Reconnect, Web Thread Tuning, & Hygiene
+## Phase 3c — Pre-Phase 4 Consolidation: Overlays, Reconnect, & Web Worker Scaling
 
-Simplify telemetry, stabilize desktop reconnect, tune browser worker defaults, and clean up domain
-vocabulary ahead of Phase 4's double-buffered reprojection and HUD overhaul.
+Upgrade render telemetry, stabilize desktop reconnect, and tune browser worker startup ahead of
+Phase 4's double-buffered reprojection and HUD overhaul.
 
-- [ ] **Overlay architecture redesign:**
-  - Re-evaluate how `FrameState` (`render/frame.rs`), `fractal_state/src/frame_codec.rs`,
-    `SharedFrameSlot`, and `OverlayRenderer` (`core_worker/overlay_renderer.ts`) model, stream, and
-    visualize active worker regions, split seams, and render progress—replacing cumulative
-    `splits`/`completed`/`cropped_regions` event logs and truncation caps with a simpler live
-    active-worker bounds snapshot ahead of Phase 4's double-buffered reprojection.
-- [ ] **Idempotent desktop reconnect & visibility-gated multi-tab handoff:**
-  - Reconcile repeat `ServerInit` via `AppStateSnapshot` without DOM duplication, gate
-    auto-reconnect on tab visibility/focus to prevent two-tab eviction loops, and show a subtle
-    disconnected badge on `src/server/`.
-- [ ] **Browser default active worker-count benchmark:**
-  - Benchmark default active web `threadCount` on high-core (32–64 thread) desktops to evaluate
-    capping the default active browser worker count (e.g. `min(maxThreads, 16)`) for lower Web
-    Worker wakeup/fragmentation overhead while keeping the settings slider adjustable up to
-    `maxThreads`.
-- [ ] **Dictionary audit & domain-vocabulary sweep:**
-  - Audit all four files under `tools/dictionaries/` plus prior synonym workarounds, consolidate
-    morphological families (e.g. `rect`/`rects`, `blit`/`blits`/`blitted`/`blitting`, `ack`/`acked`)
-    into the appropriate shared vs. language-scoped dictionaries, normalize identifiers/docs warped
-    to dodge `cspell`, and document preferring accurate domain morphology over synonym dodging.
+- [x] **Uncapped worker-attributed overlay telemetry & rich Overlay controls:**
+  - Replaced `SplitLine` and fixed `MAX_FRAME_*` truncation caps with `ActiveWorker` (`worker_id`,
+    `pass_index`, `task_id`, `bounds`, `cursor`) and `OverlayRect` (`worker_id`, `pass_index`,
+    `bounds`) across `FrameState` (`render/frame.rs`), `RenderCoordinator`, `frame_codec.rs`
+    (`ACTIVE_WORKER_WORDS = 8`, `OVERLAY_RECT_WORDS = 5`, `pack_worker_pass`), and
+    `fractal_wasm::frame_slot` (`SharedFrameSlot` reusable growable `Vec<AtomicU32>` telemetry
+    buffers exposed via dynamic linear-memory byte offsets in `FRAME_SLOT_HEADER_WORDS = 23` under
+    `#![forbid(unsafe_code)]`).
+  - Upgraded `OverlayRenderer` (`core_worker/{overlay_state,overlay_renderer,overlay_palette}.ts`)
+    and the `Overlay` tab (`core_dom/settings/overlay.ts`) with Active Regions (auto-hiding
+    `T# · Pass` corner badges), discrete child-rect Splits, Completions, scanline-wrap-aware &
+    `task_id`-gated tapered Cursor Trails, `Monochrome` / `By Thread` / `By Pass` color modes, and a
+    `0–2000 ms` Fade Duration slider (defaulting to `0 ms` under `prefers-reduced-motion: reduce`,
+    with classic monochrome defaults on launch).
+- [x] **Idempotent desktop reconnect, `CloseFrame(4000)` preemption, & live status pill:**
+  - Updated `fractal_server` to flush explicit `CloseFrame(4000, "Superseded by another tab")` when
+    a newer tab preempts an active session, and refactored
+    `src/server/{client,client_api,connection_controller,main}.ts` so superseded tabs pause
+    immediately and reclaim on window focus, `hidden -> visible`, or click, while unexpected closes
+    run bounded visible-only exponential backoff and replay the cached `CLIENT_RESIZE` on
+    `ServerInit` reconciliation without DOM duplication.
+  - Added a live contextual bottom-left `.status-pill` (`createActionStatusPill` in
+    `core_dom/status_pill_dom.ts`) with distinct paused/reconnecting/disconnected states, inline
+    Reconnect/Retry actions, `300 ms` flash-debounce on transient disconnects, and auto-hide on
+    `ServerInit`.
+- [x] **Browser active worker-count benchmark & lazy high-water compute worker spawning:**
+  - Benchmarked `fractal_wasm_threaded.wasm` across `8..64` workers on a 64-core V8 host, confirming
+    `3/4 * maxThreads` (`48` threads) delivers ~`2x` faster heavy renders and crosses `< 16.6 ms` 60
+    Hz on 720p FloodFill (falsifying a `16`-thread cap).
+  - Kept the `3/4 * maxThreads` active default while switching `RenderCoordinator` to ascending
+    lowest-slot (`0..thread_count - 1`) worker allocation and booting `src/web/` with only
+    `initialThreadCount` compute slabs/workers—lazily allocating and spawning delta compute workers
+    (`WEB_SPAWN_COMPUTE_WORKERS`) only when the user raises the `Threads` slider past the current
+    high-water mark.
+
+---
+
+## Phase 3d — Ubiquitous Domain Language, Dictionary Audit, & Identifier Hygiene
+
+Establish a clean, accurate domain vocabulary across code, docs, and `cspell` dictionaries ahead of
+Phase 4–10's expanding math, shading, and formula surfaces.
+
+- [ ] **Dictionary reorganization & morphological completeness (`tools/dictionaries/`):**
+  - Audit all files under `tools/dictionaries/` and `.cspell.json`, separate project-domain
+    terminology cleanly from shared Rust/TypeScript/Python/tooling vocabulary, and consolidate
+    complete morphological families (e.g. `rect`/`rects`, `blit`/`blits`/`blitted`/`blitting`,
+    `ack`/`acked`) so future code never dodges `cspell` with awkward synonyms.
+- [ ] **Historical synonym-dodge sweep & narrow identifier hygiene:**
+  - Audit recent commits, identifiers, filenames, and docs for terms warped to avoid spellcheck or
+    generic placeholder names, normalize them to crisp domain terms, document preferring accurate
+    domain morphology over synonym dodging, and evaluate narrow `tarski_core` AST naming rules if
+    warranted.
 
 ---
 

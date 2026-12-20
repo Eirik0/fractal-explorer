@@ -36,8 +36,12 @@ export function createWorkerRenderTransport(target: WorkerMessageTarget): Render
       const message: WorkerMessage = {
         type: WORKER_INDICATOR_SETTINGS,
         renderIndicator: indicators.renderIndicator,
+        cursorTrails: indicators.cursorTrails,
+        activeRegions: indicators.activeRegions,
         splitIndicator: indicators.splitIndicator,
         completionIndicator: indicators.completionIndicator,
+        colorMode: indicators.colorMode,
+        fadeDurationMs: indicators.fadeDurationMs,
       };
       target.postMessage(message);
     },

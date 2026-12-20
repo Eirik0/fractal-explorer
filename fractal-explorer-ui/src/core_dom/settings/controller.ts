@@ -7,9 +7,9 @@ import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
 import { CLIENT_RESET_VIEW } from "../../core_protocol/protocol_api.ts";
 import { type RenderTransport } from "../../core_protocol/render_transport.ts";
+import { createStatusPill } from "../status_pill_dom.ts";
 import { type Viewport } from "../viewport.ts";
 import { mountColorSettings } from "./color.ts";
-import { createStatusPill } from "./controls_dom.ts";
 import { mountFractalSettings } from "./fractal.ts";
 import { mountGeneralSettings } from "./general.ts";
 import { mountOverlaySettings } from "./overlay.ts";
@@ -76,6 +76,9 @@ export function initializeSettingsController(
 
   const unbindTransport = bindTransportSync(store, transport);
   const unsubscribe = store.subscribe(syncAll);
+  if (prefersReducedMotion()) {
+    store.setIndicators({ fadeDurationMs: 0 });
+  }
   syncAll(store.getSnapshot());
 
   return (): void => {
@@ -109,4 +112,8 @@ function initializeTabs(container: HTMLElement, signal: AbortSignal): void {
       { signal },
     );
   }
+}
+
+function prefersReducedMotion(): boolean {
+  return globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }

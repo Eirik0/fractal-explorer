@@ -58,9 +58,8 @@ frame words stay aligned.
      before `postMessage`, enforced by `ts-pure-api-contract` `"consumer"` mode). Keep zero-cost
      `MessageEvent<unknown>` and `JSON.parse` boundary narrowing isolated strictly inside
      `src/core_worker/worker_transport.ts`.
-   - Handle `WorkerMessage` variants exhaustively in `FractalClient.#handleWorkerMessage`
-     (`src/server/client.ts`) **and** `WebPresenterSession.handleMessage`
-     (`src/web/workers/presenter.ts`).
+   - Handle `WorkerMessage` variants exhaustively in `FractalClientSession` (`src/server/client.ts`)
+     **and** `WebPresenterSession.handleMessage` (`src/web/workers/presenter.ts`).
 3. **Rust DTO, fallible validation, & golden parity (`crates/fractal_state/src/wire.rs`):**
    - Map private `ClientEnvelope { seq, command: ClientMessage }` into validated
      `SequencedClientCommand { seq, command: ClientCommand }` via `TryFrom` and
@@ -85,13 +84,18 @@ frame words stay aligned.
      `NonZeroU32` thread counts), and HTTP/WS glue (`1`-in-flight `rAF`-locked `FrameAckGate` backed
      by `tokio::sync::watch`) in `fractal_server`.
    - Preserve `WebSocketUpgrade` DoS limits (`256 KiB` `max_frame_size` and `max_message_size`,
-     bounded write buffers) and `ServerAuth` (`crates/fractal_server/src/server/auth.rs`): 256-bit
-     `getrandom` launch/session tokens, one-time `GET /launch?token=<hex>` -> `303` to `/` setting
-     port-scoped `fractal_token_<port>` (`HttpOnly; SameSite=Strict; Path=/`), strict
-     `Host == 127.0.0.1:<port>` and `Origin == http://127.0.0.1:<port>` validation (with
-     `#[cfg(debug_assertions)]`-only Vite dev-proxy `Origin == http://127.0.0.1:5173` +
-     `x-fractal-dev-token`), and strict HTTP security + COOP/COEP/CORP headers via
-     `apply_security_headers`.
+     bounded write buffers), explicit `CloseFrame(WS_CLOSE_SUPERSEDED, "Superseded by another tab")`
+     preemption in `crates/fractal_server/src/main.rs` (`stream_fractal` /
+     `handle_incoming_messages` / `send_frames` via `WS_CLOSE_SUPERSEDED` emitted from `wire.rs`
+     `[[contracts]]`), visibility/focus-gated reconnect with `seq: 0` cached `CLIENT_RESIZE` replay
+     in `src/server/{client,client_api,connection_controller,main}.ts` (using integer `10..12`
+     worker-local control tags disjoint from Rust string `ServerMessage` tags), and `ServerAuth`
+     (`crates/fractal_server/src/server/auth.rs`): 256-bit `getrandom` launch/session tokens,
+     one-time `GET /launch?token=<hex>` -> `303` to `/` setting port-scoped `fractal_token_<port>`
+     (`HttpOnly; SameSite=Strict; Path=/`), strict `Host == 127.0.0.1:<port>` and
+     `Origin == http://127.0.0.1:<port>` validation (with `#[cfg(debug_assertions)]`-only Vite
+     dev-proxy `Origin == http://127.0.0.1:5173` + `x-fractal-dev-token`), and strict HTTP
+     security + COOP/COEP/CORP headers via `apply_security_headers`.
 5. **Dual-host `fractal_wasm` & `src/web/` invariants (`crates/fractal_wasm/src/` &
    `fractal-explorer-ui/src/web/`):**
    - Route every validated `SequencedClientCommand` identically through `fractal_wasm::WasmRuntime`
@@ -101,45 +105,52 @@ frame words stay aligned.
      `fractal_state`.
    - Maintain the 3-role flat worker pool in threaded mode (non-blocking `rAF` Presenter Worker in
      `src/web/workers/presenter.ts` + blocking futex Coordinator Worker `runCoordinatorLoop` in
-     `coordinator.ts` + `N` Compute Workers `runWorkerLoop` in `compute.ts`, spawned flat from
-     `src/web/main.ts` via static `.js` worker assets for `worker-src 'self'`, never using `blob:`
-     URLs or `worker.terminate()`), initializing `__stack_pointer` and `__wasm_init_tls` **before**
-     any Rust `extern "C"` call (`initSecondaryWorkerTls`) and cleanly shutting down via
-     `requestShutdown()` on `pagehide`.
+     `coordinator.ts` + lazy high-water Compute Workers `runWorkerLoop` in `compute.ts`, booting
+     with `initialThreadCount` (`3/4 * maxThreads`) slabs/workers and spawning delta slots via
+     `WEB_SPAWN_COMPUTE_WORKERS` when `CLIENT_THREAD_SETTINGS` exceeds the current high-water mark,
+     paired with ascending lowest-slot `0..thread_count - 1` allocation in `RenderCoordinator`;
+     spawned flat from `src/web/main.ts` via static `.js` worker assets for `worker-src 'self'`,
+     never using `blob:` URLs or `worker.terminate()`), initializing `__stack_pointer` and
+     `__wasm_init_tls` **before** any Rust `extern "C"` call (`initSecondaryWorkerTls`) and cleanly
+     shutting down via `requestShutdown()` on `pagehide`.
    - Maintain the 1-worker single-threaded cooperative fallback (`wasm-single` via
      `stepCooperativeSlice` + `ackCooperativeFrame` under `StepOutcome::Yield`) when cross-origin
      isolation is unavailable (`Shift+Reload`, Private Browsing, restricted WebViews), with
      `Viewport` pixel governing (`governedMaxPixels(maxPages)` down the
      `2 GiB -> 1 GiB -> 512 MiB -> 256 MiB` ladder), `LinearMemoryViews` refreshing typed arrays
-     after `memory.grow`, direct zero-staging `FramePresenter.applyStridedFrame` dirty-tile blits
-     (`FRAME_SLOT_READY -> FRAME_SLOT_READING -> FRAME_SLOT_EMPTY`), and Vite-emitted root `./sw.js`
-     (`src/web/workers/sw.ts`).
+     after `memory.grow`, `WasmFrameSlot` (`src/web/runtime/wasm_frame_slot.ts`) driving direct
+     zero-staging `FramePresenter.applyStridedFrame` dirty-tile blits
+     (`FRAME_SLOT_READY -> FRAME_SLOT_READING -> FRAME_SLOT_EMPTY`) paired with uncapped reusable
+     `Vec<AtomicU32>` telemetry slices exposed via `FRAME_SLOT_HEADER_WORDS` (`23`) dynamic byte
+     offsets (`FRAME_SLOT_{WORKERS,SPLITS,COMPLETED}_BYTE_OFFSET_WORD`), and Vite-emitted root
+     `./sw.js` (`src/web/workers/sw.ts`).
 
 ## Modifying the Binary Frame Stream (`frame_codec.rs` <-> `frame_decoder.ts`)
 
 1. **Server packing, dirty tiles, & word-stride constants (`crates/fractal_core/src/safe_image.rs`,
    `crates/fractal_state/src/frame_codec.rs`, & `crates/fractal_engine/src/render/frame.rs`):**
    - Keep `DIRTY_TILE_SIZE` (`64`) in `fractal_core::safe_image` and `FRAME_HEADER_WORDS` (`18`),
-     `FRAME_POSE_OFFSET_WORDS` (`12`, 8-byte-aligned byte offset `48`), `CURSOR_WORDS` (`2`),
-     `SPLIT_WORDS` (`4`), `COMPLETED_WORDS` (`4`), `TILE_HEADER_WORDS` (`4`), and `FRAME_ACK_WORDS`
-     (`1`) as `pub const` in `fractal_state::frame_codec` (emitted to
-     `src/core_worker/frame_api.ts`).
+     `FRAME_POSE_OFFSET_WORDS` (`12`, 8-byte-aligned byte offset `48`), `ACTIVE_WORKER_WORDS` (`8`),
+     `OVERLAY_RECT_WORDS` (`5`), `NO_CURSOR_COORD` (`4_294_967_295`), `TILE_HEADER_WORDS` (`4`), and
+     `FRAME_ACK_WORDS` (`1`) as `pub const` in `fractal_state::frame_codec` (emitted to
+     `src/core_worker/frame_api.ts`), packing `(pass_index << 16) | worker_id` via
+     `pack_worker_pass`.
    - Pack the 72-byte little-endian header (`frame_seq`, `render_id`, `acknowledged_seq`,
-     `pass_index`, `completed_passes`, `enabled_passes`, `width`, `height`, `cursor_count`,
+     `pass_index`, `completed_passes`, `enabled_passes`, `width`, `height`, `worker_count`,
      `split_count`, `completed_count`, `tile_count` followed by `f64[3]`
-     `[origin_x, origin_y, scale_inv]`), variable overlay telemetry (`...cursors`, `...splits`,
-     `...completed`), and modified `64x64` dirty tiles (`[x, y, width, height]` + row-major RGBA
-     `u32` words whose `<= 1 KiB` bitmask is drained under `Mutex<SharedFrameState>` via
-     `FrameCursor::poll` and whose pixels are streamed lock-free outside the mutex in a single pass
-     via `SafeImage::copy_rect_le_bytes`) using `encode_frame` / `encode_frame_into`, paired with
-     4-byte binary `FrameAck` (`encode_frame_ack` / `decode_frame_ack`).
+     `[origin_x, origin_y, scale_inv]`), variable uncapped overlay telemetry (`...workers`,
+     `...splits`, `...completed`), and modified `64x64` dirty tiles (`[x, y, width, height]` +
+     row-major RGBA `u32` words whose `<= 1 KiB` bitmask is drained under `Mutex<SharedFrameState>`
+     via `FrameCursor::poll` and whose pixels are streamed lock-free outside the mutex in a single
+     pass via `SafeImage::copy_rect_le_bytes`) using `encode_frame` / `encode_frame_into`, paired
+     with 4-byte binary `FrameAck` (`encode_frame_ack` / `decode_frame_ack`).
    - Update `crates/fractal_state/src/binary-frames.golden.json` and unit tests in
      `crates/fractal_state/src/frame_codec_test.rs` (plus `.github/ci.toml` `check-tests-ui` `paths`
      if golden fixture paths change).
 2. **Client unpacking & `rAF` dirty-rect presentation
    (`fractal-explorer-ui/src/core_worker/{frame_decoder,frame_presenter}.ts`):**
    - Import word-stride constants from `./frame_api.ts` and preserve fail-fast `assert(...)` layout
-     and tile-bounds invariants in `decodeFrame` (`cursors`, `splits`, and `completed` reuse
+     and tile-bounds invariants in `decodeFrame` (`workers`, `splits`, and `completed` reuse
      `EMPTY_WORDS` when count is `0` and copy via `.slice(...)` when non-empty; each dirty tile's
      `pixels` uses zero-copy `.subarray(...)`), paired with `encodeFrameAck(frameSeq)`.
    - Keep `FramePresenter` (`src/core_worker/frame_presenter.ts`) merging sparse dirty tiles into

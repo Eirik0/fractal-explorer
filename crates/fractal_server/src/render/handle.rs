@@ -24,11 +24,11 @@ impl FrameReader {
     expected_size: Size<u32>,
     cursor: &mut FrameCursor,
   ) -> (Option<FrameUpdate>, bool) {
-    let shared = self.frame_state.lock().expect("failed to lock frame state");
+    let mut shared = self.frame_state.lock().expect("failed to lock frame state");
     if shared.applied_client_id != client_id {
       return (None, false);
     }
-    let frame = cursor.poll(&shared.frame_state, expected_size);
+    let frame = cursor.poll(&mut shared.frame_state, expected_size);
     let render_active = shared.frame_state.has_active_render();
     drop(shared);
     (frame, render_active)

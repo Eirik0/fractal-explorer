@@ -4,52 +4,28 @@ use fractal_core::{Point, Rect, SafeImage, Size, TaskControl, ViewportPose};
 
 use super::pass::PassMask;
 
+/// Snapshot of one currently executing worker's attribution, task generation, region, and cursor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SplitLine {
-  start: Point<u32>,
-  end: Point<u32>,
+pub struct ActiveWorker {
+  pub worker_id: u32,
+  pub pass_index: u32,
+  pub task_id: u32,
+  pub bounds: Rect<u32>,
+  pub cursor: Option<Point<u32>>,
 }
 
-impl SplitLine {
+/// Thread- and pass-attributed rectangle emitted for split subdivisions and completed regions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OverlayRect {
+  pub worker_id: u32,
+  pub pass_index: u32,
+  pub bounds: Rect<u32>,
+}
+
+impl OverlayRect {
   #[must_use]
-  pub const fn between(first: Rect<u32>, second: Rect<u32>) -> Self {
-    let first_end =
-      Point::new(first.origin.x + first.size.width, first.origin.y + first.size.height);
-
-    let is_vertical_seam = first_end.x == second.origin.x
-      && first.origin.y == second.origin.y
-      && first.size.height == second.size.height;
-    let is_horizontal_seam = first_end.y == second.origin.y
-      && first.origin.x == second.origin.x
-      && first.size.width == second.size.width;
-    assert!(
-      is_vertical_seam || is_horizontal_seam,
-      "split bounds must share an exact vertical or horizontal seam"
-    );
-
-    Self { start: second.origin, end: first_end }
-  }
-
-  #[must_use]
-  pub const fn start(self) -> Point<u32> {
-    self.start
-  }
-
-  #[must_use]
-  pub const fn end(self) -> Point<u32> {
-    self.end
-  }
-
-  pub(super) const fn between_and_union(first: Rect<u32>, second: Rect<u32>) -> (Self, Rect<u32>) {
-    let seam = Self::between(first, second);
-    let combined = Rect::new(
-      first.origin,
-      Size::new(
-        (second.origin.x + second.size.width) - first.origin.x,
-        (second.origin.y + second.size.height) - first.origin.y,
-      ),
-    );
-    (seam, combined)
+  pub const fn new(worker_id: u32, pass_index: u32, bounds: Rect<u32>) -> Self {
+    Self { worker_id, pass_index, bounds }
   }
 }
 
@@ -64,9 +40,9 @@ pub struct FrameUpdate {
   pub enabled_passes: u32,
   pub viewport_pose: ViewportPose,
   pub image: Arc<SafeImage>,
-  pub cursors: Vec<Point<u32>>,
-  pub splits: Vec<SplitLine>,
-  pub completed: Vec<Rect<u32>>,
+  pub workers: Vec<ActiveWorker>,
+  pub splits: Vec<OverlayRect>,
+  pub completed: Vec<OverlayRect>,
   pub tiles: Vec<Rect<u32>>,
 }
 
@@ -74,12 +50,12 @@ pub struct FrameUpdate {
 struct FrameWatermark {
   idle_state: Option<(u32, u32)>,
   active_state: Option<(u32, u32, u32)>,
-  active_cursors: Vec<Point<u32>>,
+  active_workers: Vec<ActiveWorker>,
 }
 
 impl FrameWatermark {
   const fn new() -> Self {
-    Self { idle_state: None, active_state: None, active_cursors: Vec::new() }
+    Self { idle_state: None, active_state: None, active_workers: Vec::new() }
   }
 
   fn matches_idle(&self, render_id: u32, acknowledged_seq: u32) -> bool {
@@ -89,7 +65,7 @@ impl FrameWatermark {
   fn record_idle(&mut self, render_id: u32, acknowledged_seq: u32) {
     self.idle_state = Some((render_id, acknowledged_seq));
     self.active_state = None;
-    self.active_cursors.clear();
+    self.active_workers.clear();
   }
 
   fn matches_active(
@@ -97,10 +73,10 @@ impl FrameWatermark {
     render_id: u32,
     acknowledged_seq: u32,
     pass_index: u32,
-    cursors: &[Point<u32>],
+    workers: &[ActiveWorker],
   ) -> bool {
     self.active_state == Some((render_id, acknowledged_seq, pass_index))
-      && self.active_cursors == cursors
+      && self.active_workers == workers
   }
 
   fn record_active(
@@ -108,48 +84,39 @@ impl FrameWatermark {
     render_id: u32,
     acknowledged_seq: u32,
     pass_index: u32,
-    cursors: &[Point<u32>],
+    workers: &[ActiveWorker],
   ) {
     self.idle_state = None;
     self.active_state = Some((render_id, acknowledged_seq, pass_index));
-    self.active_cursors.clear();
-    self.active_cursors.extend_from_slice(cursors);
+    self.active_workers.clear();
+    self.active_workers.extend_from_slice(workers);
   }
 }
 
-/// Consumer-owned stream cursor tracking unsent overlay offsets and duplicate-poll watermarks
-/// without mutating producer [`FrameState`].
+/// Consumer-owned stream cursor tracking duplicate-poll watermarks across [`FrameState`] drains.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FrameCursor {
-  last_render_id: Option<u32>,
-  sent_splits_len: usize,
-  sent_completed_len: usize,
   watermark: FrameWatermark,
 }
 
 impl FrameCursor {
   #[must_use]
   pub const fn new() -> Self {
-    Self {
-      last_render_id: None,
-      sent_splits_len: 0,
-      sent_completed_len: 0,
-      watermark: FrameWatermark::new(),
-    }
+    Self { watermark: FrameWatermark::new() }
   }
 
-  /// Drains `SafeImage`'s compact dirty-tile bitmask (`<= 1 KiB`) and captures frame metadata +
-  /// `Arc<SafeImage>` without reading pixel payloads, keeping multi-megabyte pixel copies lock-free
-  /// outside the producer mutex.
+  /// Drains `SafeImage`'s compact dirty-tile bitmask (`<= 1 KiB`) and ephemeral overlay events
+  /// (`splits`, `completed`) and captures frame metadata + `Arc<SafeImage>` without reading pixel
+  /// payloads, keeping multi-megabyte pixel copies lock-free outside the producer mutex.
   #[must_use]
-  pub fn poll(&mut self, state: &FrameState, expected_size: Size<u32>) -> Option<FrameUpdate> {
+  pub fn poll(&mut self, state: &mut FrameState, expected_size: Size<u32>) -> Option<FrameUpdate> {
     let image = state.image.as_ref()?;
     if image.size() != expected_size {
       return None;
     }
 
     let enabled_passes = u32::from(state.passes.bits());
-    let (pass_index, completed_passes, cursors, render_active) = if state.active_controls.is_empty()
+    let (pass_index, completed_passes, workers, render_active) = if state.active_workers.is_empty()
     {
       if self.watermark.matches_idle(state.render_id, state.acknowledged_seq) {
         return None;
@@ -157,32 +124,34 @@ impl FrameCursor {
       let final_pass = u32::try_from(state.passes.last_pass()).expect("pass index fits in u32");
       (final_pass, enabled_passes, Vec::new(), false)
     } else {
-      let min_pass = state
-        .active_controls
-        .iter()
-        .map(|control| control.current_pass())
-        .min()
-        .expect("non-empty active_controls");
+      let mut min_pass = u8::MAX;
+      let mut active_workers = Vec::with_capacity(state.active_workers.len());
+      for entry in &state.active_workers {
+        let current_pass = entry.control.current_pass();
+        if current_pass < min_pass {
+          min_pass = current_pass;
+        }
+        active_workers.push(ActiveWorker {
+          worker_id: entry.worker_id,
+          pass_index: u32::from(current_pass),
+          task_id: entry.task_id,
+          bounds: entry.bounds,
+          cursor: entry.control.current_pixel(),
+        });
+      }
       let active_pass = u32::from(min_pass);
       let completed = enabled_passes & ((1_u32 << active_pass) - 1);
-      let active_cursors =
-        state.active_controls.iter().filter_map(|control| control.current_pixel()).collect();
-      (active_pass, completed, active_cursors, true)
+      (active_pass, completed, active_workers, true)
     };
 
     // Hold initial publication while any worker is still on a coarse first pass (`step > 1`) so
-    // dirty tiles stay accumulated until 100% of the viewport reflects the new pose coherently.
+    // dirty tiles and initial splits stay accumulated until 100% of the viewport reflects the new
+    // pose coherently.
     if render_active && completed_passes == 0 && state.passes.starts_with_coarse_pass() {
       return None;
     }
 
-    let (splits_offset, completed_offset) = if self.last_render_id == Some(state.render_id) {
-      (self.sent_splits_len, self.sent_completed_len)
-    } else {
-      (0, 0)
-    };
-    let has_unsent_overlays =
-      splits_offset < state.splits.len() || completed_offset < state.completed.len();
+    let has_unsent_overlays = !state.splits.is_empty() || !state.completed.is_empty();
 
     let mut tiles = Vec::new();
     image.drain_dirty_tiles(|rect| tiles.push(rect));
@@ -194,17 +163,15 @@ impl FrameCursor {
         state.render_id,
         state.acknowledged_seq,
         pass_index,
-        &cursors,
+        &workers,
       )
     {
       return None;
     }
 
-    self.last_render_id = Some(state.render_id);
-    self.sent_splits_len = state.splits.len();
-    self.sent_completed_len = state.completed.len();
+    let image = Arc::clone(image);
     if render_active {
-      self.watermark.record_active(state.render_id, state.acknowledged_seq, pass_index, &cursors);
+      self.watermark.record_active(state.render_id, state.acknowledged_seq, pass_index, &workers);
     } else {
       self.watermark.record_idle(state.render_id, state.acknowledged_seq);
     }
@@ -216,13 +183,21 @@ impl FrameCursor {
       completed_passes,
       enabled_passes,
       viewport_pose: state.viewport_pose,
-      image: Arc::clone(image),
-      cursors,
-      splits: state.splits[splits_offset..].to_vec(),
-      completed: state.completed[completed_offset..].to_vec(),
+      image,
+      workers,
+      splits: std::mem::take(&mut state.splits),
+      completed: std::mem::take(&mut state.completed),
       tiles,
     })
   }
+}
+
+#[derive(Debug)]
+pub(super) struct ActiveWorkerEntry {
+  pub(super) worker_id: u32,
+  pub(super) task_id: u32,
+  pub(super) bounds: Rect<u32>,
+  pub(super) control: Arc<TaskControl>,
 }
 
 #[derive(Debug)]
@@ -241,9 +216,9 @@ pub struct FrameState {
   acknowledged_seq: u32,
   passes: PassMask,
   viewport_pose: ViewportPose,
-  active_controls: Vec<Arc<TaskControl>>,
-  splits: Vec<SplitLine>,
-  completed: Vec<Rect<u32>>,
+  active_workers: Vec<ActiveWorkerEntry>,
+  splits: Vec<OverlayRect>,
+  completed: Vec<OverlayRect>,
 }
 
 impl Default for FrameState {
@@ -261,7 +236,7 @@ impl FrameState {
       acknowledged_seq: 0,
       passes: PassMask::DEFAULT,
       viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0),
-      active_controls: Vec::new(),
+      active_workers: Vec::new(),
       splits: Vec::new(),
       completed: Vec::new(),
     }
@@ -269,13 +244,15 @@ impl FrameState {
 
   #[must_use]
   pub const fn has_active_render(&self) -> bool {
-    !self.active_controls.is_empty()
+    !self.active_workers.is_empty()
   }
 
-  /// Resets `acknowledged_seq` to `0` and marks any cached framebuffer dirty for a newly connected
-  /// client session.
+  /// Resets `acknowledged_seq` to `0`, clears historical ephemeral overlay events, and marks any
+  /// cached framebuffer dirty for a newly connected client session.
   pub fn begin_session(&mut self) {
     self.acknowledged_seq = 0;
+    self.splits.clear();
+    self.completed.clear();
     if let Some(image) = &self.image {
       image.mark_all_dirty();
     }
@@ -297,57 +274,84 @@ impl FrameState {
   pub(super) fn start_render<I>(
     &mut self,
     start: RenderStart,
-    controls: I,
-    initial_splits: Vec<SplitLine>,
+    workers: I,
+    initial_splits: Vec<OverlayRect>,
   ) where
-    I: IntoIterator<Item = Arc<TaskControl>>,
+    I: IntoIterator<Item = ActiveWorkerEntry>,
   {
     self.image = Some(start.image);
     self.render_id = self.render_id.wrapping_add(1);
     self.acknowledged_seq = start.acknowledged_seq;
     self.passes = start.passes;
     self.viewport_pose = start.viewport_pose;
-    self.refresh_controls(controls);
-    assert!(!self.active_controls.is_empty(), "render must start with at least one active task");
+    self.refresh_workers(workers);
+    assert!(!self.active_workers.is_empty(), "render must start with at least one active task");
     self.splits = initial_splits;
     self.completed.clear();
   }
 
   pub(super) fn record_split<I>(
     &mut self,
-    controls: I,
-    split: Option<SplitLine>,
-    cropped: [Option<Rect<u32>>; 4],
+    workers: I,
+    split_pair: Option<[OverlayRect; 2]>,
+    cropped: [Option<OverlayRect>; 4],
   ) where
-    I: IntoIterator<Item = Arc<TaskControl>>,
+    I: IntoIterator<Item = ActiveWorkerEntry>,
   {
-    self.refresh_controls(controls);
-    self.splits.extend(split);
+    self.refresh_workers(workers);
+    if let Some(pair) = split_pair {
+      self.splits.extend(pair);
+    }
     self.completed.extend(cropped.into_iter().flatten());
   }
 
-  pub(super) fn complete_task<I>(&mut self, controls: I, completed: Rect<u32>)
+  pub(super) fn complete_task<I>(&mut self, workers: I, completed: OverlayRect)
   where
-    I: IntoIterator<Item = Arc<TaskControl>>,
+    I: IntoIterator<Item = ActiveWorkerEntry>,
   {
-    self.refresh_controls(controls);
+    self.refresh_workers(workers);
     self.completed.push(completed);
   }
 
-  pub(super) fn refresh_controls<I>(&mut self, controls: I)
+  pub(super) fn refresh_workers<I>(&mut self, workers: I)
   where
-    I: IntoIterator<Item = Arc<TaskControl>>,
+    I: IntoIterator<Item = ActiveWorkerEntry>,
   {
-    self.active_controls.clear();
-    self.active_controls.extend(controls);
+    self.active_workers.clear();
+    self.active_workers.extend(workers);
   }
 
   pub(super) fn abort_render(&mut self) {
     self.image = None;
-    self.active_controls.clear();
+    self.active_workers.clear();
     self.splits.clear();
     self.completed.clear();
   }
+}
+
+/// Validates that `first` and `second` share an exact vertical or horizontal split seam and returns
+/// their union rectangle.
+pub(super) const fn union_adjacent_rects(first: Rect<u32>, second: Rect<u32>) -> Rect<u32> {
+  let first_end = Point::new(first.origin.x + first.size.width, first.origin.y + first.size.height);
+
+  let is_vertical_seam = first_end.x == second.origin.x
+    && first.origin.y == second.origin.y
+    && first.size.height == second.size.height;
+  let is_horizontal_seam = first_end.y == second.origin.y
+    && first.origin.x == second.origin.x
+    && first.size.width == second.size.width;
+  assert!(
+    is_vertical_seam || is_horizontal_seam,
+    "split bounds must share an exact vertical or horizontal seam"
+  );
+
+  Rect::new(
+    first.origin,
+    Size::new(
+      (second.origin.x + second.size.width) - first.origin.x,
+      (second.origin.y + second.size.height) - first.origin.y,
+    ),
+  )
 }
 
 /// Decomposes `outer \ inner` into up to four disjoint non-empty rectangles (top, bottom, left,
@@ -399,7 +403,8 @@ pub(super) const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Opti
 
 const _: () = {
   const fn assert_send_sync<T: Send + Sync>() {}
-  assert_send_sync::<SplitLine>();
+  assert_send_sync::<ActiveWorker>();
+  assert_send_sync::<OverlayRect>();
   assert_send_sync::<FrameUpdate>();
   assert_send_sync::<FrameCursor>();
   assert_send_sync::<FrameWatermark>();

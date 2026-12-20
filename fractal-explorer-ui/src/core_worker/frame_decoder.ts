@@ -1,11 +1,10 @@
 import { assert } from "../core_protocol/assert.ts";
 import {
-  COMPLETED_WORDS,
-  CURSOR_WORDS,
+  ACTIVE_WORKER_WORDS,
   FRAME_ACK_WORDS,
   FRAME_HEADER_WORDS,
   FRAME_POSE_OFFSET_WORDS,
-  SPLIT_WORDS,
+  OVERLAY_RECT_WORDS,
   TILE_HEADER_WORDS,
 } from "./frame_api.ts";
 
@@ -33,7 +32,7 @@ export interface DecodedTile {
 
 export interface FrameTelemetry {
   readonly renderId: number;
-  readonly cursors: Uint32Array;
+  readonly workers: Uint32Array;
   readonly splits: Uint32Array;
   readonly completed: Uint32Array;
 }
@@ -66,7 +65,7 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
   const enabledPasses = readWord(words, 5);
   const width = readWord(words, 6);
   const height = readWord(words, 7);
-  const cursorCount = readWord(words, 8);
+  const workerCount = readWord(words, 8);
   const splitCount = readWord(words, 9);
   const completedCount = readWord(words, 10);
   const tileCount = readWord(words, 11);
@@ -77,9 +76,9 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
   );
 
   const viewportPose = decodeViewportPose(data);
-  const splitOffset = FRAME_HEADER_WORDS + cursorCount * CURSOR_WORDS;
-  const completedOffset = splitOffset + splitCount * SPLIT_WORDS;
-  const tileOffset = completedOffset + completedCount * COMPLETED_WORDS;
+  const splitOffset = FRAME_HEADER_WORDS + workerCount * ACTIVE_WORKER_WORDS;
+  const completedOffset = splitOffset + splitCount * OVERLAY_RECT_WORDS;
+  const tileOffset = completedOffset + completedCount * OVERLAY_RECT_WORDS;
   assert(tileOffset <= words.length, "Frame telemetry exceeds payload length");
 
   const tiles = decodeTiles(words, tileOffset, tileCount, width, height);
@@ -94,7 +93,7 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
     width,
     height,
     viewportPose,
-    cursors: sliceWords(words, FRAME_HEADER_WORDS, splitOffset),
+    workers: sliceWords(words, FRAME_HEADER_WORDS, splitOffset),
     splits: sliceWords(words, splitOffset, completedOffset),
     completed: sliceWords(words, completedOffset, tileOffset),
     tiles,

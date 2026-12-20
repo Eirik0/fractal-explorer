@@ -1,6 +1,6 @@
 {
   "extends": "../../../tsconfig.base.json",
-  "include": ["./client.ts"],
+  "include": ["./client.ts", "./client_api.ts"],
   "exclude": ["./**/*_test.ts", "./**/*.test.ts", "./**/*test_support.ts", "./**/*_test/**"],
   "compilerOptions": {
     "composite": true,

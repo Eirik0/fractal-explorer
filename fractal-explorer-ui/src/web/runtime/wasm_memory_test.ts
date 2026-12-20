@@ -12,13 +12,16 @@ import {
   COOP_STEP_PUBLISHED_BIT,
   COOP_STEP_PUBLISHED_RUNNING,
   COOP_STEP_RUNNING_BIT,
+  FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD,
   FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX,
   FRAME_SLOT_CONTROL_SENT_SEQ_INDEX,
   FRAME_SLOT_CONTROL_STATE_INDEX,
   FRAME_SLOT_CONTROL_WORDS,
   FRAME_SLOT_HEADER_WORDS,
   FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD,
+  FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD,
   FRAME_SLOT_STRIDE_PIXELS_WORD,
+  FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD,
 } from "./wasm_abi_api.ts";
 import {
   LinearMemoryViews,
@@ -142,9 +145,6 @@ void describe("wasm_memory", () => {
       commandRingBytesPtr: () => 0,
       frameSlotControlPtr: () => 0,
       frameSlotHeaderPtr: () => 0,
-      frameSlotCursorsPtr: () => 0,
-      frameSlotSplitsPtr: () => 0,
-      frameSlotCompletedPtr: () => 0,
       frameSlotTilesPtr: () => 0,
       requestShutdown: () => {},
     };
@@ -210,7 +210,10 @@ void describe("wasm_memory", () => {
     assert.equal(FRAME_SLOT_CONTROL_WORDS, 3);
     assert.equal(FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD, FRAME_HEADER_WORDS);
     assert.equal(FRAME_SLOT_STRIDE_PIXELS_WORD, FRAME_HEADER_WORDS + 1);
-    assert.equal(FRAME_SLOT_HEADER_WORDS, FRAME_HEADER_WORDS + 2);
+    assert.equal(FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD, FRAME_HEADER_WORDS + 2);
+    assert.equal(FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD, FRAME_HEADER_WORDS + 3);
+    assert.equal(FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD, FRAME_HEADER_WORDS + 4);
+    assert.equal(FRAME_SLOT_HEADER_WORDS, FRAME_HEADER_WORDS + 5);
     assert.equal(COOP_STEP_IDLE, 0);
     assert.equal(COOP_STEP_PUBLISHED_BIT | COOP_STEP_RUNNING_BIT, COOP_STEP_PUBLISHED_RUNNING);
   });
