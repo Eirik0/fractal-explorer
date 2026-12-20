@@ -14,12 +14,15 @@ import {
   COMMAND_RING_READ_INDEX,
   COOP_STEP_PUBLISHED_BIT,
   COOP_STEP_RUNNING_BIT,
+  FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD,
   FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX,
   FRAME_SLOT_CONTROL_STATE_INDEX,
   FRAME_SLOT_EMPTY,
   FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD,
   FRAME_SLOT_READY,
+  FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD,
   FRAME_SLOT_STRIDE_PIXELS_WORD,
+  FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD,
 } from "../runtime/wasm_abi_api.ts";
 import {
   WEB_HOST_READY,
@@ -130,6 +133,9 @@ function writeSlotFrame(
   u32[h + 11] = 1;
   u32[h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = offsets.pixelsPtr;
   u32[h + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
+  u32[h + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = 0;
+  u32[h + FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD] = 0;
+  u32[h + FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD] = 0;
   const t = offsets.tilesPtr >>> 2;
   u32[t] = 0;
   u32[t + 1] = 0;
@@ -168,9 +174,6 @@ void describe("WebPresenterSession", () => {
       commandRingBytesPtr: () => 512,
       frameSlotControlPtr: () => offsets.controlPtr,
       frameSlotHeaderPtr: () => offsets.headerPtr,
-      frameSlotCursorsPtr: () => 2_200,
-      frameSlotSplitsPtr: () => 2_240,
-      frameSlotCompletedPtr: () => 2_272,
       frameSlotTilesPtr: () => offsets.tilesPtr,
       allocAligned: (size: number) => {
         const ptr = nextAlloc;
@@ -304,9 +307,6 @@ void describe("WebPresenterSession", () => {
           commandRingBytesPtr: () => 512,
           frameSlotControlPtr: () => offsets.controlPtr,
           frameSlotHeaderPtr: () => offsets.headerPtr,
-          frameSlotCursorsPtr: () => 2_200,
-          frameSlotSplitsPtr: () => 2_240,
-          frameSlotCompletedPtr: () => 2_272,
           frameSlotTilesPtr: () => offsets.tilesPtr,
           stepCooperativeSlice: () => {
             stepCalls += 1;

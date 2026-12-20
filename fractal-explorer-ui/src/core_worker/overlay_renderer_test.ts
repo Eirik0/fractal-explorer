@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { NO_CURSOR_COORD } from "./frame_api.ts";
 import { OverlayRenderer } from "./overlay_renderer.ts";
 
 interface FillRecord {
@@ -92,14 +93,31 @@ function createHarness(width = 200, height = 100, pixelRatio = 2): FakeOverlayHa
 }
 
 void describe("OverlayRenderer", () => {
-  void it("renders completions, split lines, and cursor rings in layered halo-before-core order with DPI scaling", () => {
+  void it("renders completions, discrete split rects, and cursor rings in halo-before-core order with DPI scaling", () => {
     const { renderer, context } = createHarness(200, 100, 2);
     renderer.updateTelemetry(
       {
         renderId: 1,
-        cursors: new Uint32Array([10, 5]),
-        splits: new Uint32Array([0, 0, 50, 25]),
-        completed: new Uint32Array([0, 0, 50, 25, 99, 0, 1, 25]),
+        workers: new Uint32Array([
+          0,
+          1,
+          10,
+          5,
+          0,
+          0,
+          50,
+          50,
+          1,
+          2,
+          NO_CURSOR_COORD,
+          NO_CURSOR_COORD,
+          50,
+          0,
+          50,
+          50,
+        ]),
+        splits: new Uint32Array([0, 0, 0, 50, 25, 1, 50, 0, 50, 25]),
+        completed: new Uint32Array([0, 0, 0, 50, 25, 1, 99, 0, 1, 25]),
       },
       1000,
     );
@@ -141,7 +159,7 @@ void describe("OverlayRenderer", () => {
 
     assert.equal(splitHalo.strokeStyle, "rgb(0 0 0)");
     assert.equal(splitHalo.lineWidth, 6);
-    assert.deepEqual(splitHalo.ops, ["M(0,0)", "L(100,50)"]);
+    assert.deepEqual(splitHalo.ops, ["R(3,3,94,44)", "R(103,3,94,44)"]);
 
     assert.equal(splitCore.strokeStyle, "rgb(255 255 255)");
     assert.equal(splitCore.lineWidth, 2.5);
@@ -161,9 +179,9 @@ void describe("OverlayRenderer", () => {
     renderer.updateTelemetry(
       {
         renderId: 3,
-        cursors: new Uint32Array(0),
-        splits: new Uint32Array([0, 10, 100, 10]),
-        completed: new Uint32Array([0, 0, 50, 50]),
+        workers: new Uint32Array(0),
+        splits: new Uint32Array([0, 0, 10, 50, 40]),
+        completed: new Uint32Array([0, 0, 0, 50, 50]),
       },
       100,
     );
@@ -192,16 +210,16 @@ void describe("OverlayRenderer", () => {
     renderer.updateTelemetry(
       {
         renderId: 1,
-        cursors: new Uint32Array(0),
-        splits: new Uint32Array([0, 0, 50, 50]),
-        completed: new Uint32Array([0, 0, 50, 50]),
+        workers: new Uint32Array(0),
+        splits: new Uint32Array([0, 0, 0, 50, 50]),
+        completed: new Uint32Array([0, 0, 0, 50, 50]),
       },
       100,
     );
     renderer.updateTelemetry(
       {
         renderId: 2,
-        cursors: new Uint32Array([4, 4]),
+        workers: new Uint32Array([0, 1, 4, 4, 0, 0, 100, 100]),
         splits: new Uint32Array(0),
         completed: new Uint32Array(0),
       },
@@ -222,9 +240,9 @@ void describe("OverlayRenderer", () => {
     renderer.updateTelemetry(
       {
         renderId: 5,
-        cursors: new Uint32Array([1, 1]),
-        splits: new Uint32Array([0, 0, 10, 10]),
-        completed: new Uint32Array([0, 0, 20, 20]),
+        workers: new Uint32Array([0, 1, 1, 1, 0, 0, 80, 45]),
+        splits: new Uint32Array([0, 0, 0, 10, 10]),
+        completed: new Uint32Array([0, 0, 0, 20, 20]),
       },
       50,
     );

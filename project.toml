@@ -401,13 +401,13 @@ types = [
 
 [[contracts]]
 constants = [
-  "COMPLETED_WORDS",
-  "CURSOR_WORDS",
+  "ACTIVE_WORKER_WORDS",
   "DIRTY_TILE_SIZE",
   "FRAME_ACK_WORDS",
   "FRAME_HEADER_WORDS",
   "FRAME_POSE_OFFSET_WORDS",
-  "SPLIT_WORDS",
+  "NO_CURSOR_COORD",
+  "OVERLAY_RECT_WORDS",
   "TILE_HEADER_WORDS",
 ]
 output = "fractal-explorer-ui/src/core_worker/frame_api.ts"
@@ -427,6 +427,7 @@ constants = [
   "COOP_STEP_PUBLISHED_BIT",
   "COOP_STEP_PUBLISHED_RUNNING",
   "COOP_STEP_RUNNING_BIT",
+  "FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD",
   "FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX",
   "FRAME_SLOT_CONTROL_SENT_SEQ_INDEX",
   "FRAME_SLOT_CONTROL_STATE_INDEX",
@@ -436,7 +437,9 @@ constants = [
   "FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD",
   "FRAME_SLOT_READY",
   "FRAME_SLOT_READING",
+  "FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD",
   "FRAME_SLOT_STRIDE_PIXELS_WORD",
+  "FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD",
 ]
 output = "fractal-explorer-ui/src/web/runtime/wasm_abi_api.ts"
 sources = ["crates/fractal_wasm/src/abi.rs"]

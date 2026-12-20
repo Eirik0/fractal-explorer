@@ -26,9 +26,6 @@ export interface WasmCommonExports {
   readonly commandRingBytesPtr: () => number;
   readonly frameSlotControlPtr: () => number;
   readonly frameSlotHeaderPtr: () => number;
-  readonly frameSlotCursorsPtr: () => number;
-  readonly frameSlotSplitsPtr: () => number;
-  readonly frameSlotCompletedPtr: () => number;
   readonly frameSlotTilesPtr: () => number;
   readonly requestShutdown: () => void;
 }
@@ -275,9 +272,6 @@ function extractCommonExports(exports: WebAssembly.Exports): WasmCommonExports {
     commandRingBytesPtr: requireExport(exports, "commandRingBytesPtr", "function", isFn0),
     frameSlotControlPtr: requireExport(exports, "frameSlotControlPtr", "function", isFn0),
     frameSlotHeaderPtr: requireExport(exports, "frameSlotHeaderPtr", "function", isFn0),
-    frameSlotCursorsPtr: requireExport(exports, "frameSlotCursorsPtr", "function", isFn0),
-    frameSlotSplitsPtr: requireExport(exports, "frameSlotSplitsPtr", "function", isFn0),
-    frameSlotCompletedPtr: requireExport(exports, "frameSlotCompletedPtr", "function", isFn0),
     frameSlotTilesPtr: requireExport(exports, "frameSlotTilesPtr", "function", isFn0),
     requestShutdown: requireExport(exports, "requestShutdown", "function", isVoidFn0),
   };

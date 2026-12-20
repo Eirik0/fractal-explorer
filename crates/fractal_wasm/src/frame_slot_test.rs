@@ -4,9 +4,16 @@ use std::sync::atomic::AtomicBool;
 use std::thread;
 
 use fractal_core::{Point, Rect, Rgb, Size};
-use fractal_engine::render::SplitLine;
+use fractal_engine::render::{ActiveWorker, OverlayRect};
+use fractal_state::frame_codec::pack_worker_pass;
 
 use super::*;
+
+struct TelemetrySnapshot {
+  workers: Vec<u32>,
+  splits: Vec<u32>,
+  completed: Vec<u32>,
+}
 
 impl SharedFrameSlot {
   /// Transitions `FRAME_SLOT_READY -> FRAME_SLOT_READING` (matching TypeScript
@@ -53,8 +60,31 @@ impl SharedFrameSlot {
   }
 
   pub(crate) fn with_pinned_image<R>(&self, visit: impl FnOnce(&SafeImage) -> R) -> Option<R> {
-    let guard = self.pinned_image.lock().expect("pinned_image mutex not poisoned");
-    guard.as_deref().map(visit)
+    let guard = self.buffers.lock().expect("slot buffers mutex not poisoned");
+    guard.pinned_image.as_deref().map(visit)
+  }
+
+  #[cfg(not(miri))]
+  #[must_use]
+  fn telemetry_capacities(&self) -> (usize, usize, usize) {
+    let guard = self.buffers.lock().expect("slot buffers mutex not poisoned");
+    (guard.workers.capacity(), guard.splits.capacity(), guard.completed.capacity())
+  }
+
+  #[must_use]
+  fn snapshot_telemetry(&self) -> TelemetrySnapshot {
+    let worker_words = (self.header_word(8) as usize) * ACTIVE_WORKER_WORDS;
+    let split_words = (self.header_word(9) as usize) * OVERLAY_RECT_WORDS;
+    let completed_words = (self.header_word(10) as usize) * OVERLAY_RECT_WORDS;
+    let guard = self.buffers.lock().expect("slot buffers mutex not poisoned");
+    TelemetrySnapshot {
+      workers: guard.workers[..worker_words].iter().map(|w| w.load(Ordering::Relaxed)).collect(),
+      splits: guard.splits[..split_words].iter().map(|w| w.load(Ordering::Relaxed)).collect(),
+      completed: guard.completed[..completed_words]
+        .iter()
+        .map(|w| w.load(Ordering::Relaxed))
+        .collect(),
+    }
   }
 }
 
@@ -66,6 +96,8 @@ fn read_f64_pair(words: &[AtomicU32]) -> f64 {
 
 fn sample_frame(image: Arc<SafeImage>, ack_seq: u32) -> FrameUpdate {
   let size = image.size();
+  let top = Rect::new(Point::new(0, 0), Size::new(size.width, size.height / 2));
+  let bottom = Rect::new(Point::new(0, size.height / 2), Size::new(size.width, size.height / 2));
   FrameUpdate {
     render_id: 3,
     acknowledged_seq: ack_seq,
@@ -74,12 +106,15 @@ fn sample_frame(image: Arc<SafeImage>, ack_seq: u32) -> FrameUpdate {
     enabled_passes: 0b0011_1111,
     viewport_pose: ViewportPose { origin: Point::new(-2.0, 1.5), scale_inv: 0.0125 },
     image,
-    cursors: vec![Point::new(1, 2)],
-    splits: vec![SplitLine::between(
-      Rect::new(Point::new(0, 0), Size::new(4, 2)),
-      Rect::new(Point::new(0, 2), Size::new(4, 2)),
-    )],
-    completed: vec![Rect::new(Point::new(0, 0), size)],
+    workers: vec![ActiveWorker {
+      worker_id: 0,
+      pass_index: 5,
+      task_id: 7,
+      bounds: top,
+      cursor: Some(Point::new(1, 0)),
+    }],
+    splits: vec![OverlayRect::new(0, 5, top), OverlayRect::new(1, 5, bottom)],
+    completed: vec![OverlayRect::new(0, 5, Rect::new(Point::new(0, 0), size))],
     tiles: vec![Rect::new(Point::new(0, 0), size)],
   }
 }
@@ -91,9 +126,6 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
   assert!(!slot.control_ptr().is_null());
   assert!(!slot.header_ptr().is_null());
   assert_eq!((slot.header_ptr() as usize) % 8, 0);
-  assert!(!slot.cursors_ptr().is_null());
-  assert!(!slot.splits_ptr().is_null());
-  assert!(!slot.completed_ptr().is_null());
   assert!(!slot.tiles_ptr().is_null());
   assert!(slot.can_publish_next_frame());
 
@@ -111,7 +143,7 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
 
   assert!(slot.try_acquire_read());
   assert!(!slot.try_acquire_read());
-  assert_eq!(FRAME_SLOT_HEADER_WORDS, 20);
+  assert_eq!(FRAME_SLOT_HEADER_WORDS, 23);
   assert_eq!(FRAME_SLOT_STRIDE_PIXELS_WORD, 19);
   assert_eq!(slot.header_word(0), 1);
   assert_eq!(slot.header_word(1), 3);
@@ -119,10 +151,20 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
   assert_eq!(slot.header_word(3), 5);
   assert_eq!(slot.header_word(6), 4);
   assert_eq!(slot.header_word(7), 4);
+  assert_eq!(slot.header_word(8), 1);
+  assert_eq!(slot.header_word(9), 2);
+  assert_eq!(slot.header_word(10), 1);
   assert_eq!(slot.header_word(11), 1);
   assert_eq!(slot.header_word(19), 4);
   assert_eq!(slot.read_pose(), ViewportPose { origin: Point::new(-2.0, 1.5), scale_inv: 0.0125 });
   assert_eq!(slot.tile_rect(0), Rect::new(Point::new(0, 0), Size::new(4, 4)));
+  let snapshot = slot.snapshot_telemetry();
+  assert_eq!(snapshot.workers, vec![pack_worker_pass(0, 5), 7, 1, 0, 0, 0, 4, 2]);
+  assert_eq!(
+    snapshot.splits,
+    vec![pack_worker_pass(0, 5), 0, 0, 4, 2, pack_worker_pass(1, 5), 0, 2, 4, 2]
+  );
+  assert_eq!(snapshot.completed, vec![pack_worker_pass(0, 5), 0, 0, 4, 4]);
   let first_pixel =
     slot.with_pinned_image(|pinned| pinned.as_atomic_slice()[0].load(Ordering::Relaxed)).unwrap();
   assert_eq!(first_pixel, Rgb::new(10, 20, 30).to_u32());
@@ -146,6 +188,113 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
   slot.drain_before_reallocate(&doorbell);
   assert_eq!(second_weak.strong_count(), 0);
   assert!(slot.can_publish_next_frame());
+}
+
+#[test]
+fn frame_slot_grows_uncapped_telemetry_bursts_without_truncation() {
+  let slot = SharedFrameSlot::new();
+  let doorbell = FutexWord::new(0);
+  let image = Arc::new(SafeImage::new(Size::new(4, 4)));
+  let burst_count = if cfg!(miri) { 32 } else { 700 };
+  let splits: Vec<OverlayRect> = (0..burst_count)
+    .map(|idx| {
+      let id = u32::try_from(idx % 64).unwrap();
+      OverlayRect::new(id, 4, Rect::new(Point::new(0, 0), Size::new(2, 2)))
+    })
+    .collect();
+  let completed = splits.clone();
+
+  slot.publish(
+    1,
+    FrameUpdate {
+      render_id: 1,
+      acknowledged_seq: 1,
+      pass_index: 4,
+      completed_passes: 0b1111,
+      enabled_passes: 0b1_1111,
+      viewport_pose: ViewportPose { origin: Point::new(-2.0, 2.0), scale_inv: 1.0 },
+      image,
+      workers: Vec::new(),
+      splits,
+      completed,
+      tiles: Vec::new(),
+    },
+  );
+  assert!(slot.try_acquire_read());
+  assert_eq!(slot.header_word(9), u32::try_from(burst_count).unwrap());
+  assert_eq!(slot.header_word(10), u32::try_from(burst_count).unwrap());
+  let snapshot = slot.snapshot_telemetry();
+  assert_eq!(snapshot.splits.len(), burst_count * OVERLAY_RECT_WORDS);
+  assert_eq!(snapshot.completed.len(), burst_count * OVERLAY_RECT_WORDS);
+  slot.release_read(&doorbell);
+  slot.reclaim_pin_if_empty();
+}
+
+#[cfg(not(miri))]
+#[test]
+fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() {
+  let slot = SharedFrameSlot::new();
+  let doorbell = FutexWord::new(0);
+  let burst_count = 3_400;
+  let splits: Vec<OverlayRect> = (0..burst_count)
+    .map(|idx| {
+      let id = u32::try_from(idx % 64).unwrap();
+      OverlayRect::new(id, 4, Rect::new(Point::new(0, 0), Size::new(2, 2)))
+    })
+    .collect();
+  let completed = splits.clone();
+
+  slot.publish(
+    1,
+    FrameUpdate {
+      render_id: 1,
+      acknowledged_seq: 1,
+      pass_index: 4,
+      completed_passes: 0b1111,
+      enabled_passes: 0b1_1111,
+      viewport_pose: ViewportPose { origin: Point::new(-2.0, 2.0), scale_inv: 1.0 },
+      image: Arc::new(SafeImage::new(Size::new(4, 4))),
+      workers: Vec::new(),
+      splits,
+      completed,
+      tiles: Vec::new(),
+    },
+  );
+  let (_, splits_cap, completed_cap) = slot.telemetry_capacities();
+  assert!(splits_cap > TELEMETRY_SHRINK_THRESHOLD_WORDS);
+  assert!(completed_cap > TELEMETRY_SHRINK_THRESHOLD_WORDS);
+  assert!(slot.try_acquire_read());
+  slot.release_read(&doorbell);
+  slot.reclaim_pin_if_empty();
+
+  let (_, trimmed_splits_cap, trimmed_completed_cap) = slot.telemetry_capacities();
+  assert!(trimmed_splits_cap <= TELEMETRY_SHRINK_THRESHOLD_WORDS);
+  assert!(trimmed_completed_cap <= TELEMETRY_SHRINK_THRESHOLD_WORDS);
+
+  // Subsequent smaller frame reuses the trimmed buffers cleanly.
+  let small_rect = OverlayRect::new(3, 5, Rect::new(Point::new(1, 1), Size::new(2, 2)));
+  slot.publish(
+    2,
+    FrameUpdate {
+      render_id: 2,
+      acknowledged_seq: 2,
+      pass_index: 5,
+      completed_passes: 0b1_1111,
+      enabled_passes: 0b11_1111,
+      viewport_pose: ViewportPose { origin: Point::new(-2.0, 2.0), scale_inv: 1.0 },
+      image: Arc::new(SafeImage::new(Size::new(4, 4))),
+      workers: Vec::new(),
+      splits: vec![small_rect],
+      completed: vec![small_rect],
+      tiles: Vec::new(),
+    },
+  );
+  assert!(slot.try_acquire_read());
+  let snapshot = slot.snapshot_telemetry();
+  assert_eq!(snapshot.splits, encode_overlay_rect_words(&small_rect));
+  assert_eq!(snapshot.completed, encode_overlay_rect_words(&small_rect));
+  slot.release_read(&doorbell);
+  slot.reclaim_pin_if_empty();
 }
 
 #[test]

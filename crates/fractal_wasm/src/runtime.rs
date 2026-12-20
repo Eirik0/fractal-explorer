@@ -36,8 +36,6 @@ use crate::abi::{
   COOP_STEP_RUNNING_BIT,
 };
 use crate::command_ring::{CommandPop, CommandRing};
-#[cfg(not(any(miri, all(target_arch = "wasm32", not(target_feature = "atomics")))))]
-use crate::frame_slot::MAX_FRAME_CURSORS;
 use crate::frame_slot::SharedFrameSlot;
 use crate::futex::FutexWord;
 use crate::governor::governed_max_pixels;
@@ -47,9 +45,9 @@ use crate::worker_pool::{MAX_WASM_WORKERS, WorkerPool};
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 const ACTIVE_POLL_CADENCE: Duration = Duration::from_millis(8);
 
-#[cfg(not(any(miri, all(target_arch = "wasm32", not(target_feature = "atomics")))))]
+#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 const _: () = {
-  assert!(MAX_WASM_WORKERS as usize <= MAX_FRAME_CURSORS);
+  assert!(MAX_WASM_WORKERS <= u16::MAX as u32);
 };
 
 /// 2-bit cooperative slice outcome (`bit 0`: frame published into `SharedFrameSlot`; `bit 1`:
@@ -434,7 +432,7 @@ impl WasmRuntime {
     let Some(expected_size) = engine.expected_size else {
       return false;
     };
-    let Some(frame) = engine.frame_cursor.poll(&engine.frame_state, expected_size) else {
+    let Some(frame) = engine.frame_cursor.poll(&mut engine.frame_state, expected_size) else {
       return false;
     };
     let next_seq = next_frame_seq(engine.sent_frame_seq);

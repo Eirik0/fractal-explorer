@@ -15,6 +15,6 @@ pub use self::coordinator::{
   RenderCoordinator,
   WorkerAssignment,
 };
-pub use self::frame::{FrameCursor, FrameState, FrameUpdate, SplitLine};
+pub use self::frame::{ActiveWorker, FrameCursor, FrameState, FrameUpdate, OverlayRect};
 pub use self::pass::PassMask;
 pub use self::task::{RenderResult, RenderTask, RenderWork, SplitWork, YieldBudget};

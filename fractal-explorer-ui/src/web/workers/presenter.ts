@@ -1,9 +1,8 @@
 import { assert } from "../../core_protocol/assert.ts";
 import { CLIENT_RESIZE, type ClientEnvelope } from "../../core_protocol/protocol_api.ts";
 import {
-  COMPLETED_WORDS,
-  CURSOR_WORDS,
-  SPLIT_WORDS,
+  ACTIVE_WORKER_WORDS,
+  OVERLAY_RECT_WORDS,
   TILE_HEADER_WORDS,
 } from "../../core_worker/frame_api.ts";
 import { EMPTY_WORDS } from "../../core_worker/frame_decoder.ts";
@@ -16,13 +15,16 @@ import {
 import {
   COOP_STEP_PUBLISHED_BIT,
   COOP_STEP_RUNNING_BIT,
+  FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD,
   FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX,
   FRAME_SLOT_CONTROL_STATE_INDEX,
   FRAME_SLOT_EMPTY,
   FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD,
   FRAME_SLOT_READY,
   FRAME_SLOT_READING,
+  FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD,
   FRAME_SLOT_STRIDE_PIXELS_WORD,
+  FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD,
 } from "../runtime/wasm_abi_api.ts";
 import {
   LinearMemoryViews,
@@ -53,9 +55,6 @@ import {
 interface FrameSlotPointers {
   readonly controlWord: number;
   readonly headerWord: number;
-  readonly cursorsWord: number;
-  readonly splitsWord: number;
-  readonly completedWord: number;
   readonly tilesWord: number;
 }
 
@@ -206,9 +205,6 @@ export class WebPresenterSession {
     const slotPointers: FrameSlotPointers = {
       controlWord: commonExports.frameSlotControlPtr() >>> 2,
       headerWord: commonExports.frameSlotHeaderPtr() >>> 2,
-      cursorsWord: commonExports.frameSlotCursorsPtr() >>> 2,
-      splitsWord: commonExports.frameSlotSplitsPtr() >>> 2,
-      completedWord: commonExports.frameSlotCompletedPtr() >>> 2,
       tilesWord: commonExports.frameSlotTilesPtr() >>> 2,
     };
 
@@ -337,19 +333,26 @@ export class WebPresenterSession {
     const enabledPasses = readWord(u32, h + 5);
     const width = readWord(u32, h + 6);
     const height = readWord(u32, h + 7);
-    const cursorCount = readWord(u32, h + 8);
+    const workerCount = readWord(u32, h + 8);
     const splitCount = readWord(u32, h + 9);
     const completedCount = readWord(u32, h + 10);
     const tileCount = readWord(u32, h + 11);
     const pixelsByteOffset = readWord(u32, h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD);
     const stridePixels = readWord(u32, h + FRAME_SLOT_STRIDE_PIXELS_WORD);
+    const workersByteOffset = readWord(u32, h + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD);
+    const splitsByteOffset = readWord(u32, h + FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD);
+    const completedByteOffset = readWord(u32, h + FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD);
 
-    const cursors = copyOptionalSlice(u32, slotPointers.cursorsWord, cursorCount * CURSOR_WORDS);
-    const splits = copyOptionalSlice(u32, slotPointers.splitsWord, splitCount * SPLIT_WORDS);
+    const workers = copyOptionalSlice(
+      u32,
+      workersByteOffset >>> 2,
+      workerCount * ACTIVE_WORKER_WORDS,
+    );
+    const splits = copyOptionalSlice(u32, splitsByteOffset >>> 2, splitCount * OVERLAY_RECT_WORDS);
     const completed = copyOptionalSlice(
       u32,
-      slotPointers.completedWord,
-      completedCount * COMPLETED_WORDS,
+      completedByteOffset >>> 2,
+      completedCount * OVERLAY_RECT_WORDS,
     );
     const tiles = u32.subarray(
       slotPointers.tilesWord,
@@ -366,7 +369,7 @@ export class WebPresenterSession {
       stridePixels,
       tiles,
       tileCount,
-      cursors,
+      workers,
       splits,
       completed,
     });
@@ -433,7 +436,14 @@ function readWord(words: Uint32Array, index: number): number {
 }
 
 function copyOptionalSlice(words: Uint32Array, start: number, count: number): Uint32Array {
-  return count > 0 ? words.slice(start, start + count) : EMPTY_WORDS;
+  if (count === 0) {
+    return EMPTY_WORDS;
+  }
+  assert(
+    start > 0 && start + count <= words.length,
+    "SharedFrameSlot telemetry slice offset exceeds linear memory",
+  );
+  return words.slice(start, start + count);
 }
 
 function isPresenterMessage(data: unknown): data is PresenterIncomingMessage {

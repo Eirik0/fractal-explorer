@@ -27,9 +27,11 @@ fn insert_active_task(
   worker_id: usize,
   control: Arc<TaskControl>,
 ) {
-  coordinator.available_workers.retain(|&id| id != worker_id);
+  let task_id = coordinator.allocate_task_id();
+  assert!(coordinator.active_tasks[worker_id].is_none());
+  coordinator.active_count += 1;
   coordinator.active_tasks[worker_id] =
-    Some(ActiveTask { control, bounds: Rect::new(Point::new(0, 0), Size::new(16, 16)) });
+    Some(ActiveTask { control, bounds: Rect::new(Point::new(0, 0), Size::new(16, 16)), task_id });
 }
 
 fn drain_active_workers(coordinator: &mut RenderCoordinator) {
@@ -150,15 +152,17 @@ fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
 
   let initial = coordinator.start_render(0, &mut frame_state);
   assert_eq!(initial.len(), 4);
-  assert!(cursor.poll(&frame_state, size).is_none());
+  assert_eq!(initial.iter().map(|a| a.worker_id).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
+  assert!(cursor.poll(&mut frame_state, size).is_none());
   advance_first_pass(&initial);
-  let update = cursor.poll(&frame_state, size).expect("initial render frame");
+  let update = cursor.poll(&mut frame_state, size).expect("initial render frame");
   assert_eq!(update.render_id, 1);
-  assert_eq!(update.splits.len(), 3);
+  assert_eq!(update.splits.len(), 4);
+  assert_eq!(update.workers.iter().map(|w| w.worker_id).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
   let first_image = Arc::clone(&update.image);
 
   exec_pause(&mut coordinator, &mut frame_state);
-  assert!(cursor.poll(&frame_state, size).is_none());
+  assert!(cursor.poll(&mut frame_state, size).is_none());
 
   // While a consumer still holds `first_image`, starting a new render allocates a fresh buffer
   // (copy-on-contention) rather than racing dirty-tile bits or pixels on `first_image`.
@@ -166,7 +170,7 @@ fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
     exec_command(&mut coordinator, &mut frame_state, 7, RenderCommand::SetSize { size });
   assert_eq!(restarted_tasks.len(), 4);
   advance_first_pass(&restarted_tasks);
-  let restarted = cursor.poll(&frame_state, size).expect("restarted frame");
+  let restarted = cursor.poll(&mut frame_state, size).expect("restarted frame");
   assert_eq!(restarted.render_id, 2);
   assert_eq!(restarted.acknowledged_seq, 7);
   assert!(!Arc::ptr_eq(&first_image, &restarted.image));
@@ -185,7 +189,7 @@ fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
   );
   assert_eq!(reused_tasks.len(), 4);
   advance_first_pass(&reused_tasks);
-  let reused = cursor.poll(&frame_state, size).expect("reused buffer frame");
+  let reused = cursor.poll(&mut frame_state, size).expect("reused buffer frame");
   assert_eq!(Arc::as_ptr(&reused.image), second_image_ptr);
 }
 
@@ -209,7 +213,7 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
   ));
   frame_state.acknowledge_seq(3);
   advance_first_pass(&initial);
-  let update = cursor.poll(&frame_state, size).expect("active render frame");
+  let update = cursor.poll(&mut frame_state, size).expect("active render frame");
   assert_eq!(update.render_id, 1);
   assert_eq!(update.acknowledged_seq, 3);
 
@@ -219,7 +223,7 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
     assert!(follow_up.is_empty());
   }
   assert!(coordinator.is_all_workers_available());
-  let completed = cursor.poll(&frame_state, size).expect("completed render frame");
+  let completed = cursor.poll(&mut frame_state, size).expect("completed render frame");
   assert_eq!(completed.render_id, 1);
 
   assert!(coordinator.begin_pause().is_none());
@@ -230,7 +234,7 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
 
   frame_state.begin_session();
   let mut fresh_cursor = FrameCursor::new();
-  let refreshed = fresh_cursor.poll(&frame_state, size).expect("session refresh frame");
+  let refreshed = fresh_cursor.poll(&mut frame_state, size).expect("session refresh frame");
   assert_eq!(refreshed.render_id, 1);
   assert_eq!(refreshed.acknowledged_seq, 0);
 
@@ -337,7 +341,7 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
   assert_eq!(viewport.cartesian_space(), expected_space);
 
   advance_first_pass(&assignments);
-  let update = FrameCursor::new().poll(&frame_state, final_size).expect("final batch frame");
+  let update = FrameCursor::new().poll(&mut frame_state, final_size).expect("final batch frame");
   assert_eq!(update.render_id, 2);
   assert_eq!(update.acknowledged_seq, 16);
   assert_eq!(update.viewport_pose, expected_space.pose());
@@ -354,10 +358,15 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
   let mut frame_state = FrameState::new();
   let mut cursor = FrameCursor::new();
 
-  let worker_id = coordinator.available_workers.pop().unwrap();
+  let worker_id = 0;
+  let initial_task_id = coordinator.allocate_task_id();
   let control = Arc::new(TaskControl::new(100, 0, true));
-  coordinator.active_tasks[worker_id] =
-    Some(ActiveTask { control: Arc::clone(&control), bounds: Rect::new(Point::new(0, 0), size) });
+  coordinator.active_count = 1;
+  coordinator.active_tasks[worker_id] = Some(ActiveTask {
+    control: Arc::clone(&control),
+    bounds: Rect::new(Point::new(0, 0), size),
+    task_id: initial_task_id,
+  });
   frame_state.start_render(
     RenderStart {
       image: Arc::clone(&image),
@@ -365,7 +374,7 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
       passes: coordinator.config.passes,
       viewport_pose: ViewportPose::new(Point::new(-2.0, 2.0), 0.4),
     },
-    [control],
+    coordinator.active_worker_entries(),
     Vec::new(),
   );
 
@@ -387,8 +396,14 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
   for assignment in &queue {
     assignment.task.control.set_current_pass(1);
   }
-  let update = cursor.poll(&frame_state, size).expect("split frame");
-  assert_eq!(update.splits.len(), 1);
+  let update = cursor.poll(&mut frame_state, size).expect("split frame");
+  assert_eq!(update.splits.len(), 2);
+  assert_eq!(update.workers.len(), 2);
+  // Original worker keeps its task_id across split; stolen half receives a distinct task_id.
+  assert_eq!(update.workers[0].worker_id, 0);
+  assert_eq!(update.workers[0].task_id, initial_task_id);
+  assert_eq!(update.workers[1].worker_id, 1);
+  assert_ne!(update.workers[1].task_id, initial_task_id);
   completed.extend_from_slice(&update.completed);
 
   let first_assignment = queue.pop_front().unwrap();
@@ -399,26 +414,32 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
     &mut frame_state,
   );
   assert_eq!(resumed.len(), 1);
-  // `complete_worker(Yield)` must re-arm `schedule_splits()` when idle threads exist and refresh
-  // `FrameState` controls.
+  // `complete_worker(Yield)` must re-arm `schedule_splits()` when idle threads exist, keep the
+  // worker's task_id intact for continuous cursor trails, and refresh `FrameState`.
   assert!(resumed[0].task.control.is_splitting());
   resumed[0].task.control.set_current_pass(1);
   resumed[0].task.control.set_current_pixel(Point::new(3, 5));
-  let update = cursor.poll(&frame_state, size).expect("resumed cursor frame");
-  assert!(update.cursors.contains(&Point::new(3, 5)));
+  let update = cursor.poll(&mut frame_state, size).expect("resumed cursor frame");
+  assert!(update.workers.iter().any(|w| w.worker_id == 0
+    && w.task_id == initial_task_id
+    && w.cursor == Some(Point::new(3, 5))));
   queue.extend(resumed);
 
   while let Some(assignment) = queue.pop_front() {
     let result = assignment.task.run();
     queue.extend(coordinator.complete_worker(assignment.worker_id, result, &mut frame_state));
-    if let Some(update) = cursor.poll(&frame_state, size) {
+    if let Some(update) = cursor.poll(&mut frame_state, size) {
       completed.extend_from_slice(&update.completed);
     }
   }
   assert!(coordinator.is_all_workers_available());
+  assert_exact_overlay_coverage(size, &completed);
+}
 
+fn assert_exact_overlay_coverage(size: Size<u32>, completed: &[OverlayRect]) {
   let mut coverage = vec![0_u8; usize::try_from(size.area()).unwrap()];
-  for rect in completed {
+  for overlay_rect in completed {
+    let rect = overlay_rect.bounds;
     for y in rect.origin.y..(rect.origin.y + rect.size.height) {
       for x in rect.origin.x..(rect.origin.x + rect.size.width) {
         coverage[(y * size.width + x) as usize] += 1;
@@ -545,9 +566,15 @@ proptest! {
       }
 
       let active_count = coordinator.active_tasks.iter().filter(|slot| slot.is_some()).count();
-      prop_assert_eq!(coordinator.available_workers.len() + active_count, max_threads as usize);
+      prop_assert_eq!(coordinator.active_count, active_count);
+      let max_allowed = usize::try_from(coordinator.config.thread_count().get()).unwrap();
+      for (id, slot) in coordinator.active_tasks.iter().enumerate() {
+        if slot.is_some() {
+          prop_assert!(id < max_allowed);
+        }
+      }
       if let Some(size) = coordinator.viewport.as_ref().and_then(ViewportState::allocated_image_size)
-        && let Some(update) = cursor.poll(&frame_state, size)
+        && let Some(update) = cursor.poll(&mut frame_state, size)
       {
         prop_assert!(update.render_id >= last_render_id);
         last_render_id = update.render_id;
@@ -567,7 +594,7 @@ proptest! {
       && let Some(viewport) = coordinator.viewport.as_ref()
       && let Some(size) = viewport.allocated_image_size()
     {
-      if let Some(update) = cursor.poll(&frame_state, size) {
+      if let Some(update) = cursor.poll(&mut frame_state, size) {
         apply_frame_update_tiles(&mut client_canvas, &mut client_canvas_size, &update);
       }
       let ref_image = Arc::new(SafeImage::new(size));

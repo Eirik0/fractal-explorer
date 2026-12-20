@@ -3,7 +3,14 @@ use std::sync::Arc;
 use fractal_core::{CartesianSpace, Point, Rect, Size, TaskControl};
 
 use super::config::RenderConfig;
-use super::frame::{FrameState, RenderStart, SplitLine, cropped_regions};
+use super::frame::{
+  ActiveWorkerEntry,
+  FrameState,
+  OverlayRect,
+  RenderStart,
+  cropped_regions,
+  union_adjacent_rects,
+};
 use super::pass::PASSES;
 use super::task::{RenderResult, RenderTask, RenderWork};
 use super::viewport::{INITIAL_BOUNDS, ViewportState, partition_viewport};
@@ -70,6 +77,7 @@ impl PendingBatch {
 struct ActiveTask {
   control: Arc<TaskControl>,
   bounds: Rect<u32>,
+  task_id: u32,
 }
 
 /// Runtime-agnostic work-stealing scheduler and viewport/command coalescing state machine.
@@ -78,7 +86,8 @@ pub struct RenderCoordinator {
   config: RenderConfig,
   viewport: Option<ViewportState>,
   has_valid_render: bool,
-  available_workers: Vec<usize>,
+  active_count: usize,
+  next_task_id: u32,
   active_tasks: Box<[Option<ActiveTask>]>,
 }
 
@@ -86,9 +95,15 @@ impl RenderCoordinator {
   #[must_use]
   pub fn new(config: RenderConfig) -> Self {
     let max_threads = usize::try_from(config.max_threads().get()).expect("u32 fits in usize");
-    let available_workers = (0..max_threads).collect();
     let active_tasks = (0..max_threads).map(|_| None).collect::<Vec<_>>().into_boxed_slice();
-    Self { config, viewport: None, has_valid_render: false, available_workers, active_tasks }
+    Self {
+      config,
+      viewport: None,
+      has_valid_render: false,
+      active_count: 0,
+      next_task_id: 0,
+      active_tasks,
+    }
   }
 
   pub fn begin_command(&mut self, seq: u32, command: RenderCommand) -> BeginCommand {
@@ -126,7 +141,7 @@ impl RenderCoordinator {
 
   pub fn reclaim_worker(&mut self, worker_id: usize) {
     self.active_tasks[worker_id].take().expect("reclaimed worker must be active");
-    self.available_workers.push(worker_id);
+    self.active_count -= 1;
   }
 
   pub fn apply_queued_command(
@@ -199,45 +214,62 @@ impl RenderCoordinator {
         let previous_bounds =
           self.active_tasks[worker_id].as_ref().expect("split worker must be active").bounds;
         let left_bounds = split.left_work.image().bounds();
+        let left_pass = u32::from(split.left_work.current_pass());
         let mut assignments = Vec::with_capacity(2);
         assignments.push(self.assign_existing_worker(worker_id, split.left_work));
 
-        let (split_line, remaining_bounds) = match split.right_work {
+        let worker_id_u32 = u32::try_from(worker_id).expect("worker_id fits in u32");
+        let (split_pair, remaining_bounds) = match split.right_work {
           Some(right_work) => {
             let target_threads =
               usize::try_from(self.config.thread_count().get()).expect("u32 fits in usize");
-            assert!(self.active_count() < target_threads, "split exceeded configured thread_count");
+            assert!(self.active_count < target_threads, "split exceeded configured thread_count");
             let right_bounds = right_work.image().bounds();
-            let (split_seam, combined_bounds) =
-              SplitLine::between_and_union(left_bounds, right_bounds);
-            assignments.push(self.assign_new_worker(right_work));
-            (Some(split_seam), combined_bounds)
+            let right_pass = u32::from(right_work.current_pass());
+            let combined_bounds = union_adjacent_rects(left_bounds, right_bounds);
+            let right_assignment = self.assign_new_worker(right_work);
+            let right_worker_id =
+              u32::try_from(right_assignment.worker_id).expect("worker_id fits in u32");
+            assignments.push(right_assignment);
+            (
+              Some([
+                OverlayRect::new(worker_id_u32, left_pass, left_bounds),
+                OverlayRect::new(right_worker_id, right_pass, right_bounds),
+              ]),
+              combined_bounds,
+            )
           }
           None => (None, left_bounds),
         };
 
+        let last_pass =
+          u32::try_from(self.config.passes.last_pass()).expect("pass index fits in u32");
+        let cropped = cropped_regions(previous_bounds, remaining_bounds)
+          .map(|rect| rect.map(|bounds| OverlayRect::new(worker_id_u32, last_pass, bounds)));
         self.schedule_splits();
-        frame_state.record_split(
-          self.active_controls(),
-          split_line,
-          cropped_regions(previous_bounds, remaining_bounds),
-        );
+        frame_state.record_split(self.active_worker_entries(), split_pair, cropped);
         assignments
       }
       RenderResult::Complete => {
         let completed_bounds =
           self.active_tasks[worker_id].take().expect("completed worker must be active").bounds;
-        self.available_workers.push(worker_id);
+        self.active_count -= 1;
         if !self.is_all_workers_available() {
           self.schedule_splits();
         }
-        frame_state.complete_task(self.active_controls(), completed_bounds);
+        let worker_id_u32 = u32::try_from(worker_id).expect("worker_id fits in u32");
+        let last_pass =
+          u32::try_from(self.config.passes.last_pass()).expect("pass index fits in u32");
+        frame_state.complete_task(
+          self.active_worker_entries(),
+          OverlayRect::new(worker_id_u32, last_pass, completed_bounds),
+        );
         Vec::new()
       }
       RenderResult::Yield { work } => {
         let assignment = self.assign_existing_worker(worker_id, *work);
         self.schedule_splits();
-        frame_state.refresh_controls(self.active_controls());
+        frame_state.refresh_workers(self.active_worker_entries());
         vec![assignment]
       }
       RenderResult::Cancelled => {
@@ -248,7 +280,7 @@ impl RenderCoordinator {
 
   #[must_use]
   pub const fn is_all_workers_available(&self) -> bool {
-    self.active_count() == 0
+    self.active_count == 0
   }
 
   fn schedule_splits(&self) {
@@ -258,7 +290,7 @@ impl RenderCoordinator {
 
     let target_threads =
       usize::try_from(self.config.thread_count().get()).expect("u32 fits in usize");
-    while self.active_count() + splits_in_flight < target_threads {
+    while self.active_count + splits_in_flight < target_threads {
       let Some(slowest_task) = self
         .active_tasks
         .iter()
@@ -326,39 +358,67 @@ impl RenderCoordinator {
     let pose = viewport.cartesian_space().pose();
     let image = viewport.acquire_writable_image();
     image.clear_dirty_tiles();
-    let (sub_images, initial_splits) = partition_viewport(&image, self.config.thread_count());
+    let sub_images = partition_viewport(&image, self.config.thread_count());
     let mut assignments = Vec::with_capacity(sub_images.len());
+    let initial_pass =
+      u32::try_from(self.config.passes.first_pass()).expect("pass index fits in u32");
+    let record_initial_splits = sub_images.len() > 1;
+    let mut initial_splits =
+      Vec::with_capacity(if record_initial_splits { sub_images.len() } else { 0 });
 
     for sub_image in sub_images {
+      let bounds = sub_image.bounds();
       let work = RenderWork::new(sub_image, self.config.strategy, self.config.passes);
-      assignments.push(self.assign_new_worker(work));
+      let assignment = self.assign_new_worker(work);
+      if record_initial_splits {
+        let worker_id = u32::try_from(assignment.worker_id).expect("worker_id fits in u32");
+        initial_splits.push(OverlayRect::new(worker_id, initial_pass, bounds));
+      }
+      assignments.push(assignment);
     }
 
     self.has_valid_render = true;
     frame_state.start_render(
       RenderStart { image, acknowledged_seq, passes: self.config.passes, viewport_pose: pose },
-      self.active_controls(),
+      self.active_worker_entries(),
       initial_splits,
     );
     assignments
   }
 
-  fn active_controls(&self) -> impl Iterator<Item = Arc<TaskControl>> + '_ {
-    self.active_tasks.iter().flatten().map(|task| Arc::clone(&task.control))
+  fn active_worker_entries(&self) -> impl Iterator<Item = ActiveWorkerEntry> + '_ {
+    self.active_tasks.iter().enumerate().filter_map(|(worker_id, slot)| {
+      slot.as_ref().map(|task| ActiveWorkerEntry {
+        worker_id: u32::try_from(worker_id).expect("worker_id fits in u32"),
+        task_id: task.task_id,
+        bounds: task.bounds,
+        control: Arc::clone(&task.control),
+      })
+    })
   }
 
   fn assign_new_worker(&mut self, work: RenderWork) -> WorkerAssignment {
-    let worker_id = self.available_workers.pop().expect("no available worker");
-    assert!(self.active_tasks[worker_id].is_none(), "worker slot already active");
-    self.build_assignment(worker_id, work)
+    // Always select the lowest inactive worker slot so active IDs stay compact within
+    // `0..thread_count`, supporting lazy high-water web worker spawning and clean `T0..` labels.
+    let worker_id =
+      self.active_tasks.iter().position(Option::is_none).expect("no available worker");
+    let task_id = self.allocate_task_id();
+    self.active_count += 1;
+    self.build_assignment(worker_id, task_id, work)
   }
 
   fn assign_existing_worker(&mut self, worker_id: usize, work: RenderWork) -> WorkerAssignment {
-    assert!(self.active_tasks[worker_id].is_some(), "worker slot must already be active");
-    self.build_assignment(worker_id, work)
+    let task_id =
+      self.active_tasks[worker_id].as_ref().expect("worker slot must already be active").task_id;
+    self.build_assignment(worker_id, task_id, work)
   }
 
-  fn build_assignment(&mut self, worker_id: usize, work: RenderWork) -> WorkerAssignment {
+  fn build_assignment(
+    &mut self,
+    worker_id: usize,
+    task_id: u32,
+    work: RenderWork,
+  ) -> WorkerAssignment {
     let cartesian_space =
       self.viewport.as_ref().expect("worker task requires initialized viewport").cartesian_space();
     let bounds = work.image().bounds();
@@ -374,12 +434,14 @@ impl RenderCoordinator {
       cartesian_space,
       control: Arc::clone(&control),
     };
-    self.active_tasks[worker_id] = Some(ActiveTask { control, bounds });
+    self.active_tasks[worker_id] = Some(ActiveTask { control, bounds, task_id });
     WorkerAssignment { worker_id, task }
   }
 
-  const fn active_count(&self) -> usize {
-    self.active_tasks.len() - self.available_workers.len()
+  const fn allocate_task_id(&mut self) -> u32 {
+    let next = self.next_task_id.wrapping_add(1);
+    self.next_task_id = if next == 0 { 1 } else { next };
+    self.next_task_id
   }
 }
 

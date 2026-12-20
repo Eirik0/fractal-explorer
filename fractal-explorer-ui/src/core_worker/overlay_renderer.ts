@@ -1,5 +1,5 @@
 import { assert } from "../core_protocol/assert.ts";
-import { COMPLETED_WORDS, CURSOR_WORDS, SPLIT_WORDS } from "./frame_api.ts";
+import { ACTIVE_WORKER_WORDS, NO_CURSOR_COORD, OVERLAY_RECT_WORDS } from "./frame_api.ts";
 import { EMPTY_WORDS, type FrameTelemetry } from "./frame_decoder.ts";
 
 const FADE_DURATION_MS = 550;
@@ -60,7 +60,7 @@ export class OverlayRenderer {
   #splitIndicator = true;
   #completionIndicator = true;
   #lastRenderId = 0;
-  #cursors: Uint32Array = EMPTY_WORDS;
+  #workers: Uint32Array = EMPTY_WORDS;
 
   constructor(canvas: OffscreenCanvas, pixelRatio: number) {
     const context = canvas.getContext("2d");
@@ -89,7 +89,7 @@ export class OverlayRenderer {
   }
 
   public clear(): void {
-    this.#cursors = EMPTY_WORDS;
+    this.#workers = EMPTY_WORDS;
     this.#splitBatches.length = 0;
     this.#completionBatches.length = 0;
   }
@@ -104,7 +104,7 @@ export class OverlayRenderer {
       pruneExpiredBatches(this.#completionBatches, now);
     }
 
-    this.#cursors = telemetry.cursors;
+    this.#workers = telemetry.workers;
     if (telemetry.splits.length > 0) {
       this.#splitBatches.push({ coords: telemetry.splits, createdAt: now });
     }
@@ -117,7 +117,7 @@ export class OverlayRenderer {
     pruneExpiredBatches(this.#splitBatches, now);
     pruneExpiredBatches(this.#completionBatches, now);
 
-    const showCursors = this.#renderIndicator && this.#cursors.length > 0;
+    const showCursors = this.#renderIndicator && hasAnyCursor(this.#workers);
     const showSplits = this.#splitIndicator && this.#splitBatches.length > 0;
     const showCompletions = this.#completionIndicator && this.#completionBatches.length > 0;
 
@@ -151,7 +151,7 @@ export class OverlayRenderer {
       this.#context.globalAlpha = 1;
     }
 
-    if (this.#renderIndicator && this.#cursors.length > 0) {
+    if (this.#renderIndicator && hasAnyCursor(this.#workers)) {
       this.#strokeCursors(scaleX, scaleY, this.#pixelRatio);
     }
   }
@@ -166,14 +166,14 @@ export class OverlayRenderer {
 
   #fillCompletionBatch(coords: Uint32Array, scaleX: number, scaleY: number, fade: number): void {
     this.#context.beginPath();
-    for (let i = 0; i < coords.length; i += COMPLETED_WORDS) {
-      const x = coords[i];
-      const y = coords[i + 1];
-      const width = coords[i + 2];
-      const height = coords[i + 3];
+    for (let i = 0; i < coords.length; i += OVERLAY_RECT_WORDS) {
+      const x = coords[i + 1];
+      const y = coords[i + 2];
+      const width = coords[i + 3];
+      const height = coords[i + 4];
       assert(
         x !== undefined && y !== undefined && width !== undefined && height !== undefined,
-        "Completed buffer must contain 4-word rectangle coordinates",
+        "Completed buffer must contain 5-word attributed rectangle coordinates",
       );
       this.#context.rect(x * scaleX, y * scaleY, width * scaleX, height * scaleY);
     }
@@ -184,24 +184,7 @@ export class OverlayRenderer {
 
   #strokeCompletionBatch(coords: Uint32Array, scaleX: number, scaleY: number, fade: number): void {
     const haloWidth = COMPLETION_HALO_WIDTH_PX * this.#pixelRatio;
-    this.#context.beginPath();
-    for (let i = 0; i < coords.length; i += COMPLETED_WORDS) {
-      const x = coords[i];
-      const y = coords[i + 1];
-      const width = coords[i + 2];
-      const height = coords[i + 3];
-      assert(
-        x !== undefined && y !== undefined && width !== undefined && height !== undefined,
-        "Completed buffer must contain 4-word rectangle coordinates",
-      );
-      const rx = x * scaleX;
-      const ry = y * scaleY;
-      const rw = width * scaleX;
-      const rh = height * scaleY;
-      const insetX = rw > haloWidth ? haloWidth * 0.5 : 0;
-      const insetY = rh > haloWidth ? haloWidth * 0.5 : 0;
-      this.#context.rect(rx + insetX, ry + insetY, rw - insetX * 2, rh - insetY * 2);
-    }
+    this.#traceInsetRects(coords, scaleX, scaleY, haloWidth);
     this.#context.strokeStyle = COMPLETION_HALO_STYLE;
     this.#context.lineWidth = haloWidth;
     this.#context.globalAlpha = COMPLETION_HALO_MAX_ALPHA * fade;
@@ -213,41 +196,50 @@ export class OverlayRenderer {
   }
 
   #strokeSplitPass(now: number, scaleX: number, scaleY: number, passStyle: SplitPassStyle): void {
+    const haloWidth = SPLIT_HALO_PASS.widthPx * this.#pixelRatio;
     this.#context.strokeStyle = passStyle.style;
     this.#context.lineWidth = passStyle.widthPx * this.#pixelRatio;
     for (const batch of this.#splitBatches) {
       this.#context.globalAlpha = passStyle.maxAlpha * computeFade(now, batch.createdAt);
-      this.#strokeSplitBatch(batch.coords, scaleX, scaleY);
+      this.#traceInsetRects(batch.coords, scaleX, scaleY, haloWidth);
+      this.#context.stroke();
     }
   }
 
-  #strokeSplitBatch(coords: Uint32Array, scaleX: number, scaleY: number): void {
+  #traceInsetRects(coords: Uint32Array, scaleX: number, scaleY: number, haloWidth: number): void {
     this.#context.beginPath();
-    for (let i = 0; i < coords.length; i += SPLIT_WORDS) {
-      const x1 = coords[i];
-      const y1 = coords[i + 1];
-      const x2 = coords[i + 2];
-      const y2 = coords[i + 3];
+    for (let i = 0; i < coords.length; i += OVERLAY_RECT_WORDS) {
+      const x = coords[i + 1];
+      const y = coords[i + 2];
+      const width = coords[i + 3];
+      const height = coords[i + 4];
       assert(
-        x1 !== undefined && y1 !== undefined && x2 !== undefined && y2 !== undefined,
-        "Split buffer must contain 4-word line coordinates",
+        x !== undefined && y !== undefined && width !== undefined && height !== undefined,
+        "Overlay rectangle buffer must contain 5-word attributed entries",
       );
-      this.#context.moveTo(x1 * scaleX, y1 * scaleY);
-      this.#context.lineTo(x2 * scaleX, y2 * scaleY);
+      const rx = x * scaleX;
+      const ry = y * scaleY;
+      const rw = width * scaleX;
+      const rh = height * scaleY;
+      const insetX = rw > haloWidth ? haloWidth * 0.5 : 0;
+      const insetY = rh > haloWidth ? haloWidth * 0.5 : 0;
+      this.#context.rect(rx + insetX, ry + insetY, rw - insetX * 2, rh - insetY * 2);
     }
-    this.#context.stroke();
   }
 
   #strokeCursors(scaleX: number, scaleY: number, pixelRatio: number): void {
     const radius = CURSOR_RADIUS_PX * pixelRatio;
     this.#context.beginPath();
-    for (let i = 0; i < this.#cursors.length; i += CURSOR_WORDS) {
-      const cursorX = this.#cursors[i];
-      const cursorY = this.#cursors[i + 1];
+    for (let i = 0; i < this.#workers.length; i += ACTIVE_WORKER_WORDS) {
+      const cursorX = this.#workers[i + 2];
+      const cursorY = this.#workers[i + 3];
       assert(
         cursorX !== undefined && cursorY !== undefined,
-        "Cursor buffer must contain X/Y pairs",
+        "Active worker buffer must contain 8-word entries",
       );
+      if (cursorX === NO_CURSOR_COORD && cursorY === NO_CURSOR_COORD) {
+        continue;
+      }
       const centerX = (cursorX + 0.5) * scaleX;
       const centerY = (cursorY + 0.5) * scaleY;
       this.#context.moveTo(centerX + radius, centerY);
@@ -260,6 +252,15 @@ export class OverlayRenderer {
     this.#context.lineWidth = CURSOR_RING_WIDTH_PX * pixelRatio;
     this.#context.stroke();
   }
+}
+
+function hasAnyCursor(workers: Uint32Array): boolean {
+  for (let i = 0; i < workers.length; i += ACTIVE_WORKER_WORDS) {
+    if (workers[i + 2] !== NO_CURSOR_COORD || workers[i + 3] !== NO_CURSOR_COORD) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function pruneExpiredBatches(batches: OverlayBatch[], now: number): void {

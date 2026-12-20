@@ -88,7 +88,7 @@ function makeDecodedFrame(
     width: 4,
     height: 4,
     viewportPose: { originX: -2, originY: 2, scaleInv: 1 },
-    cursors: EMPTY_WORDS,
+    workers: EMPTY_WORDS,
     splits: EMPTY_WORDS,
     completed: EMPTY_WORDS,
     tiles: [],
@@ -238,7 +238,7 @@ void describe("FramePresenter", () => {
     presenter.applyFrame(
       makeDecodedFrame({
         frameSeq: 1,
-        splits: new Uint32Array([2, 0, 2, 4]),
+        splits: new Uint32Array([0, 0, 0, 2, 4, 1, 2, 0, 2, 4]),
       }),
     );
     assert.equal(presenter.paint(100), true);
@@ -294,7 +294,7 @@ void describe("FramePresenter", () => {
       stridePixels: 256,
       tiles: new Uint32Array([0, 0, 64, 64, 192, 192, 64, 64]),
       tileCount: 2,
-      cursors: EMPTY_WORDS,
+      workers: EMPTY_WORDS,
       splits: EMPTY_WORDS,
       completed: EMPTY_WORDS,
     });

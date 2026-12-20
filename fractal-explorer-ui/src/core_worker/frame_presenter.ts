@@ -73,7 +73,7 @@ export class FramePresenter {
     // WebSocket pixel ArrayBuffer across rAF (or while a tab is hidden).
     this.#pendingTelemetry.push({
       renderId: frame.renderId,
-      cursors: frame.cursors,
+      workers: frame.workers,
       splits: frame.splits,
       completed: frame.completed,
     });
@@ -106,7 +106,7 @@ export class FramePresenter {
     }
     this.#pendingTelemetry.push({
       renderId: frame.renderId,
-      cursors: frame.cursors,
+      workers: frame.workers,
       splits: frame.splits,
       completed: frame.completed,
     });

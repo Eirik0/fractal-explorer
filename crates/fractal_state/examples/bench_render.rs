@@ -192,7 +192,7 @@ fn run_progressive_benchmark(size: Size<u32>, frame_buffer: &mut Vec<u8>) -> Ben
 
   frame_state.begin_session();
   let mut cursor = FrameCursor::new();
-  let frame = cursor.poll(&frame_state, size).expect("completed render produces frame");
+  let frame = cursor.poll(&mut frame_state, size).expect("completed render produces frame");
   let (encoded_bytes, encode_secs) = measure_encode_repeats(&frame, frame_buffer);
 
   build_bench_row(
@@ -250,7 +250,7 @@ fn encode_dirty_frame(
     enabled_passes,
     viewport_pose: space.pose(),
     image: Arc::clone(image),
-    cursors: Vec::new(),
+    workers: Vec::new(),
     splits: Vec::new(),
     completed: Vec::new(),
     tiles,

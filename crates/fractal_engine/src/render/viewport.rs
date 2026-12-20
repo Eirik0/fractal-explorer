@@ -3,8 +3,6 @@ use std::sync::Arc;
 
 use fractal_core::{CartesianSpace, Point, Rect, SafeImage, SafeImageView, Size};
 
-use super::frame::SplitLine;
-
 pub(super) const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
 
 #[derive(Debug)]
@@ -64,10 +62,9 @@ impl ViewportState {
 pub(super) fn partition_viewport(
   image: &Arc<SafeImage>,
   thread_count: NonZeroU32,
-) -> (Vec<SafeImageView>, Vec<SplitLine>) {
+) -> Vec<SafeImageView> {
   let target_threads = usize::try_from(thread_count.get()).expect("u32 fits in usize");
   let mut sub_images = vec![image.as_view()];
-  let mut initial_splits = Vec::with_capacity(target_threads.saturating_sub(1));
 
   while sub_images.len() < target_threads {
     let (index, _) = sub_images
@@ -79,12 +76,11 @@ pub(super) fn partition_viewport(
       break;
     }
     let (left, right) = sub_images.remove(index).split_longest_axis();
-    initial_splits.push(SplitLine::between(left.bounds(), right.bounds()));
     sub_images.push(left);
     sub_images.push(right);
   }
 
-  (sub_images, initial_splits)
+  sub_images
 }
 
 #[cfg(test)]
