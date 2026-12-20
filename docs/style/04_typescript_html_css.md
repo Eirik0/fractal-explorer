@@ -31,8 +31,7 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 - **Pure Production Assertions:** Keep every argument inside `assert(condition, "message")` free of
   side effects (`ts-no-side-effect-assert`), because `vite_config.ts` configures Vite 8's built-in
   Oxc minifier (`manualPureFunctions: ["assert"]`) to strip assertion calls completely from
-  production bundles (TypeScript `assert(a && b, ...)` narrowing chains stay unsplit so
-  `asserts condition` control-flow narrowing propagates cleanly).
+  production bundles.
 
 ## 2. ES2022 `#private` Classes, Static Rules, & Stepdown
 

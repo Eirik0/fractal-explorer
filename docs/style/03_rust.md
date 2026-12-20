@@ -69,8 +69,7 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
     `fractal_engine`, `fractal_state`).
   - Ban `.unwrap()` across all production targets (`allow-unwrap-in-tests = true` in `.clippy.toml`
     permits `.unwrap()` inside `#[cfg(test)]` and `tests/**` without filler `.expect()` ceremony),
-    alongside `dbg!`, `todo!`, and `unimplemented!`; assert internal preconditions with split
-    single-condition `assert!` (`rust-split-assert` bans top-level `&&` inside `assert!(...)`) or
+    alongside `dbg!`, `todo!`, and `unimplemented!`; assert internal preconditions with `assert!` or
     `.expect("lowercase invariant reason")`.
 - **Targeted `#[must_use]` & Explicit Discards:**
   - Mark pure getters, constructors, and every production `Drop` type (`InstanceLockGuard`,

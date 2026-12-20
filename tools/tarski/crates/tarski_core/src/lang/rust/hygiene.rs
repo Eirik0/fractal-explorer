@@ -1,4 +1,4 @@
-//! Rust inline-test, hermetic-test, signature, split-assert, and body-hygiene gates.
+//! Rust inline-test, hermetic-test, signature, and body-hygiene gates.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -8,7 +8,6 @@ use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::{
   Attribute,
-  BinOp,
   Expr,
   Field,
   FnArg,
@@ -19,9 +18,7 @@ use syn::{
   ItemImpl,
   ItemMod,
   ItemTrait,
-  Macro,
   Signature,
-  Token,
   TraitItem,
   TraitItemFn,
   Type,
@@ -285,21 +282,6 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
     self.in_test_scope = prev_scope;
   }
 
-  fn visit_macro(&mut self, node: &'ast Macro) {
-    if is_assert_macro_path(&node.path)
-      && let Ok(AssertCondition(cond)) = node.parse_body::<AssertCondition>()
-      && is_top_level_and_expr(&cond)
-    {
-      self.diags.push(Diagnostic::error(
-        self.rel,
-        node.path.span().start().line.max(1),
-        "rust-split-assert",
-        "Top-level `&&` conjunction inside `assert!(...)` is forbidden; split into separate `assert!(...)` statements for pinpoint panic diagnostics.",
-      ));
-    }
-    syn::visit::visit_macro(self, node);
-  }
-
   fn visit_field(&mut self, node: &'ast Field) {
     if self.role == FileRole::S1LibProd && !self.in_test_scope && has_cfg_test_attrs(&node.attrs) {
       self.diags.push(Diagnostic::error(
@@ -453,39 +435,6 @@ fn prefix_is_non_hermetic(segments: &[String]) -> bool {
       || (w[0] == "thread" && w[1] == "sleep")
       || (w[0] == "time" && w[1] == "sleep" && segments.first().is_some_and(|f| f == "tokio"))
   })
-}
-
-struct AssertCondition(Expr);
-
-impl syn::parse::Parse for AssertCondition {
-  fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
-    let cond: Expr = input.parse()?;
-    if input.peek(Token![,]) {
-      let _: Token![,] = input.parse()?;
-      drop(input.parse::<proc_macro2::TokenStream>()?);
-    }
-    Ok(Self(cond))
-  }
-}
-
-fn is_assert_macro_path(path: &syn::Path) -> bool {
-  if path.is_ident("assert") {
-    return true;
-  }
-  let segments: Vec<_> = path.segments.iter().map(|s| s.ident.to_string()).collect();
-  matches!(
-    segments.as_slice(),
-    [root, name] if matches!(root.as_str(), "std" | "core") && name == "assert"
-  )
-}
-
-fn is_top_level_and_expr(expr: &Expr) -> bool {
-  match expr {
-    Expr::Paren(paren) => is_top_level_and_expr(&paren.expr),
-    Expr::Group(group) => is_top_level_and_expr(&group.expr),
-    Expr::Binary(bin) => matches!(bin.op, BinOp::And(_)),
-    _ => false,
-  }
 }
 
 fn is_module_public_vis(vis: &Visibility) -> bool {
