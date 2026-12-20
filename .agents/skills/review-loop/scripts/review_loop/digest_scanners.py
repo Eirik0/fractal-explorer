@@ -360,7 +360,7 @@ def _merge_and_rank_constants(
   s0_resp: Mapping[str, object],
   constant_buckets: tuple[str, ...],
 ) -> tuple[str, ...]:
-  touched_text = "\n".join(chunk for _, chunk in bundle.file_chunks)
+  touched_text = "\n".join(chunk.text for chunk in bundle.file_chunks)
   primary_prefix = constant_buckets[0] if constant_buckets else "crates/"
   secondary_prefix = constant_buckets[1] if len(constant_buckets) > 1 else "src/"
   primary_items: list[tuple[int, str]] = []

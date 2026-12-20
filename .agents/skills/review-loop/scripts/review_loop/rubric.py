@@ -5,7 +5,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from review_loop.decoders import load_project_review_config
-from review_loop.git_diff import DEFAULT_REPO_ROOT, SKILL_DIR, DiffBundle
+from review_loop.git_diff import (
+  DEFAULT_REPO_ROOT,
+  SKILL_DIR,
+  DiffBundle,
+  PromptDiffSlice,
+  slice_diff_bundle,
+)
 
 
 UNIVERSAL_LENS_IDS = ("simplification-architecture", "idioms-tests-docs")
@@ -48,6 +54,7 @@ class ReviewContext:
   omitted_summaries: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
   pass2_delta_markdown: str = ""
   round2_focus_files: tuple[str, ...] = ()
+  prompt_diff: PromptDiffSlice | None = None
 
 
 def load_lens_specs(
@@ -113,6 +120,11 @@ def build_prompt(
   )
 
   bundle = context.diff_bundle
+  prompt_diff = (
+    context.prompt_diff
+    if context.prompt_diff is not None
+    else slice_diff_bundle(bundle, context.round2_focus_files)
+  )
   files_block = "\n".join(f"- {label}" for label in bundle.file_labels)
   neighborhood = _scoped_neighborhood(spec, context, repo_root, overlay_rel)
   neighborhood_section = ""
@@ -121,13 +133,25 @@ def build_prompt(
     neighborhood_section = (
       f"\n## Scoped Neighborhood Files ({len(neighborhood)})\n{neighborhood_block}\n"
     )
-  diff_block = (
-    wrap_code_fence(bundle.inline_diff)
-    if bundle.inline_diff
-    else "_All file diffs omitted; use `read_file`._"
+  if prompt_diff.inline_diff:
+    diff_block = wrap_code_fence(prompt_diff.inline_diff)
+  elif prompt_diff.is_focus_sliced and not prompt_diff.omitted_files:
+    diff_block = (
+      "_No diff hunks in Round 2 focus files; inspect focused files via `read_file` if needed._"
+    )
+  else:
+    diff_block = "_All file diffs omitted; use `read_file`._"
+  diff_note = (
+    f"_Round 2 focus slice: showing diffs only for `round2_focus_files` "
+    f"({prompt_diff.focused_chunk_count} of {len(bundle.file_chunks)} changed diff files); "
+    "settled branch files are excluded from inline diff and omitted-file lists._\n"
+    if prompt_diff.is_focus_sliced
+    else ""
   )
   commits_section = _format_commits_section(bundle)
-  omitted_section, goal_section, prior_fixes_section, posture = _format_optional_sections(context)
+  omitted_section, goal_section, prior_fixes_section, posture = _format_optional_sections(
+    context, prompt_diff.omitted_files
+  )
 
   return (
     f"You are the fresh-context **{spec.role_title}** reviewer for {repo_label}.\n"
@@ -146,7 +170,7 @@ def build_prompt(
     f"{spec.rubric_markdown}\n\n"
     f"## Touched Files ({len(bundle.changed_files)})\n{files_block}\n"
     f"{omitted_section}\n"
-    f"## Unified Diff\n{diff_block}\n"
+    f"## Unified Diff\n{diff_note}{diff_block}\n"
     f"{neighborhood_section}\n"
     "Return your structured result via `finish` matching the schema "
     '(`{"findings": []}` if genuinely clean).'
@@ -179,6 +203,7 @@ DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
       "docs/proofs/**",
       "docs/style/03_rust.md",
       "**/worker/**",
+      "**/workers/**",
       "**/core_worker/**",
       "**/server/client.ts",
       "**/api.ts",
@@ -198,7 +223,13 @@ DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
       "packages/*/src/**",
       "*-ui/src/**",
     ),
-    exclude_patterns=("**/worker/**", "**/core_worker/**", "**/server/client.ts", "tools/**"),
+    exclude_patterns=(
+      "**/worker/**",
+      "**/workers/**",
+      "**/core_worker/**",
+      "**/server/client.ts",
+      "tools/**",
+    ),
   ),
   "ci-build-tooling": _PathRule(
     patterns=(
@@ -259,14 +290,16 @@ def _scoped_neighborhood(
   overlay_rel: str,
 ) -> list[str]:
   changed_norm = {_normalize_path(path) for path in context.diff_bundle.changed_files}
-  excluded_rubrics = {CHECKLIST_REL_PATH, overlay_rel} - {""}
-  changed_parents: set[str] = set()
+  focus_norm = {norm for path in context.round2_focus_files if (norm := _normalize_path(path))}
+  anchor_paths = focus_norm or changed_norm
+  excluded_paths = changed_norm | focus_norm | ({CHECKLIST_REL_PATH, overlay_rel} - {""})
+  anchor_parents: set[str] = set()
   watched_dirs: set[str] = set()
-  for path in changed_norm:
+  for path in anchor_paths:
     parent = path.rpartition("/")[0]
     watched_dirs.add(parent)
     if parent:
-      changed_parents.add(parent)
+      anchor_parents.add(parent)
     if "/" in parent:
       watched_dirs.add(parent.rpartition("/")[0])
 
@@ -274,16 +307,17 @@ def _scoped_neighborhood(
   selected: list[str] = []
   for raw_path in context.tracked_files:
     norm = _normalize_path(raw_path)
-    if norm in changed_norm or norm in excluded_rubrics:
+    if norm in excluded_paths:
       continue
     if specialist_rule is not None and not specialist_rule.matches(norm):
       continue
     file_dir = norm.rpartition("/")[0]
     grandparent_dir = file_dir.rpartition("/")[0]
     is_neighbor = file_dir in watched_dirs or (
-      bool(grandparent_dir) and grandparent_dir in changed_parents
+      bool(grandparent_dir) and grandparent_dir in anchor_parents
     )
-    if is_neighbor or (spec.lens_id == "idioms-tests-docs" and norm == "README.md"):
+    include_readme = not focus_norm and spec.lens_id == "idioms-tests-docs" and norm == "README.md"
+    if is_neighbor or include_readme:
       selected.append(norm)
   return selected
 
@@ -391,12 +425,14 @@ def _parse_overlay_file(overlay_path: Path) -> dict[str, str]:
   return {key: val for key, val in overlays.items() if val}
 
 
-def _format_optional_sections(context: ReviewContext) -> tuple[str, str, str, str]:
+def _format_optional_sections(
+  context: ReviewContext,
+  omitted_files: Sequence[str],
+) -> tuple[str, str, str, str]:
   omitted_section = ""
-  if context.diff_bundle.omitted_files:
+  if omitted_files:
     omitted_list = "\n".join(
-      f"- {context.omitted_summaries.get(_normalize_path(path), path)}"
-      for path in context.diff_bundle.omitted_files
+      f"- {context.omitted_summaries.get(_normalize_path(path), path)}" for path in omitted_files
     )
     omitted_section = (
       "\n## Files Omitted from Inline Diff (MUST inspect relevant files via `read_file`)\n"
