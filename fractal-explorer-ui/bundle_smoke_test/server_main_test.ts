@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  CLIENT_RESET_VIEW,
+  FRACTAL_JULIA,
+  FRACTAL_MANDELBROT,
+  type ServerInit,
+} from "../src/core_protocol/protocol_api.ts";
+import {
+  WORKER_CLIENT_MESSAGE,
+  WORKER_INDICATOR_SETTINGS,
+  WORKER_INIT,
+  type WorkerIndicatorSettings,
+} from "../src/core_worker/worker_api.ts";
+import {
+  CONNECTION_SUPERSEDED,
+  SERVER_CONNECTION_STATUS,
+  SERVER_WORKER_VISIBILITY,
+} from "../src/server/workers/client_api.ts";
+import {
+  FakeElement,
+  FakeWorker,
+  buildMinimalDom,
+  createSampleServerInit,
+  findBuiltAssetUrl,
+  withPatchedGlobals,
+} from "./test_support.ts";
+
+void describe("Oxc production server main smoke tests", () => {
+  void it("executes the Oxc-minified main bundle with real booleans and idempotent SERVER_INIT reconciliation", async () => {
+    const { documentRoot, byId } = buildMinimalDom();
+    const documentElement = new FakeElement("html");
+    const workers: FakeWorker[] = [];
+    const fakeDocument = {
+      documentElement,
+      visibilityState: "visible",
+      addEventListener: (): void => {},
+      createElement: (tag: string): FakeElement => new FakeElement(tag),
+      querySelector: (selector: string): FakeElement | undefined =>
+        documentRoot.querySelector(selector),
+      querySelectorAll: (selector: string): FakeElement[] =>
+        documentRoot.querySelectorAll(selector),
+    };
+
+    class CapturingWorker extends FakeWorker {
+      constructor() {
+        super();
+        workers.push(this);
+      }
+    }
+
+    await withPatchedGlobals(
+      [
+        ["document", fakeDocument],
+        ["Worker", CapturingWorker],
+        ["devicePixelRatio", 2],
+        ["innerWidth", 800],
+        ["innerHeight", 600],
+        [
+          "addEventListener",
+          (): void => {
+            // No-op in minimal window shim.
+          },
+        ],
+        [
+          "matchMedia",
+          (): { addEventListener: () => void } => ({
+            addEventListener: (): void => {
+              // No-op in minimal matchMedia shim.
+            },
+          }),
+        ],
+      ],
+      async () => {
+        const mainHref = findBuiltAssetUrl("index-", ".js").href;
+        await import(`${mainHref}?smoke=main`);
+
+        assert.equal(workers.length, 1);
+        const worker = workers[0];
+        assert.ok(worker);
+        assert.equal(worker.postedMessages.length, 2);
+        assert.equal(worker.postedMessages[0]?.type, SERVER_WORKER_VISIBILITY);
+        assert.equal(worker.postedMessages[1]?.type, WORKER_INIT);
+
+        const sampleInit = createSampleServerInit();
+        worker.emitMessage(sampleInit);
+
+        const fractalSettings = byId.get("fractal-settings");
+        const overlaySettings = byId.get("overlay-settings");
+        const resetButton = byId.get("reset-view-button");
+        assert.ok(fractalSettings && overlaySettings && resetButton);
+
+        const controlsAfterFirstInit = fractalSettings.children.length;
+        const messagesAfterFirstInit = worker.postedMessages.length;
+        assert.ok(controlsAfterFirstInit > 0);
+        assert.equal(documentElement.style.getPropertyValue("--color-bg-opacity"), "40%");
+
+        // A second SERVER_INIT must reconcile updated server state idempotently without duplicating DOM or echoing messages.
+        const updatedInit: ServerInit = {
+          ...sampleInit,
+          fractal: { fractal: FRACTAL_JULIA, cx: -0.4, cy: 0.6 },
+          palette: [
+            { r: 10, g: 20, b: 30, steps: 16 },
+            { r: 40, g: 50, b: 60, steps: 24 },
+          ],
+        };
+        worker.emitMessage(updatedInit);
+        assert.equal(fractalSettings.children.length, controlsAfterFirstInit);
+        assert.equal(worker.postedMessages.length, messagesAfterFirstInit);
+        const fractalSelect = fractalSettings.querySelector("select");
+        assert.ok(fractalSelect);
+        assert.equal(fractalSelect.value, FRACTAL_JULIA);
+
+        // Toggle an overlay checkbox to verify Oxc did not rewrite booleans to integers (1/0).
+        const checkboxes = overlaySettings.querySelectorAll("input");
+        const firstCheckbox = checkboxes[0];
+        assert.ok(firstCheckbox);
+        firstCheckbox.checked = false;
+        firstCheckbox.dispatch("change");
+
+        const indicatorMessage = worker.postedMessages.find(
+          (msg): msg is WorkerIndicatorSettings => msg.type === WORKER_INDICATOR_SETTINGS,
+        );
+        assert.ok(indicatorMessage);
+        assert.equal(typeof indicatorMessage.renderIndicator, "boolean");
+        assert.equal(typeof indicatorMessage.splitIndicator, "boolean");
+        assert.equal(typeof indicatorMessage.completionIndicator, "boolean");
+        assert.equal(indicatorMessage.renderIndicator, false);
+        assert.equal(indicatorMessage.splitIndicator, true);
+        assert.equal(indicatorMessage.completionIndicator, true);
+
+        // A subsequent SERVER_INIT must preserve client-local overlay preferences.
+        worker.emitMessage(sampleInit);
+        assert.equal(firstCheckbox.checked, false);
+        assert.equal(fractalSelect.value, FRACTAL_MANDELBROT);
+
+        // Connection status pill reveals on tab takeover and hides cleanly on reconnect ServerInit.
+        const statusPill = documentRoot.querySelector(".status-pill");
+        assert.ok(statusPill);
+        assert.equal(statusPill.classList.has("hidden"), true);
+        worker.emitMessage({ type: SERVER_CONNECTION_STATUS, status: CONNECTION_SUPERSEDED });
+        assert.equal(statusPill.classList.has("hidden"), false);
+        worker.emitMessage(sampleInit);
+        assert.equal(statusPill.classList.has("hidden"), true);
+
+        resetButton.dispatch("click");
+        assert.deepEqual(worker.postedMessages.at(-1), {
+          type: WORKER_CLIENT_MESSAGE,
+          payload: { seq: 2, command: { type: CLIENT_RESET_VIEW } },
+        });
+      },
+    );
+  });
+});

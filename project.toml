@@ -38,7 +38,6 @@ shell_entrypoints = [
   "fractal-explorer-ui/src/core_dom/settings/overlay.ts",
   "fractal-explorer-ui/src/core_dom/settings/render.ts",
   "fractal-explorer-ui/src/server/main.ts",
-  "fractal-explorer-ui/src/server/workers/client.ts",
   "fractal-explorer-ui/src/web/main.ts",
   "fractal-explorer-ui/src/web/workers/compute.ts",
   "fractal-explorer-ui/src/web/workers/coordinator.ts",
@@ -215,6 +214,7 @@ stratum = "s1"
 deps = []
 id = "ui-config"
 paths = [
+  "fractal-explorer-ui/index.html",
   "fractal-explorer-ui/package.json",
   "fractal-explorer-ui/tsconfig.json",
   "fractal-explorer-ui/tsconfig.node.json",
@@ -239,7 +239,7 @@ stratum = "s1"
 [[targets]]
 deps = ["ui-server", "ui-web"]
 id = "ui-smoke"
-paths = ["fractal-explorer-ui/bundle_smoke_test.ts"]
+paths = ["fractal-explorer-ui/bundle_smoke_test/**"]
 standalone_tests = true
 stratum = "s2"
 

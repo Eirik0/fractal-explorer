@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+import {
+  ASSETS_DIR_URL,
+  DIST_DIR_URL,
+  WEB_ASSETS_DIR_URL,
+  WEB_DIST_DIR_URL,
+  findBuiltAssetUrl,
+} from "./test_support.ts";
+
+function assertStrictIndexHtml(html: string, assetsDirUrl: URL): void {
+  assert.match(html, /viewport-fit=cover/);
+  assert.match(html, /interactive-widget=resizes-visual/);
+  assert.match(html, /name="theme-color"/);
+  assert.equal(/<style\b/i.test(html), false);
+  assert.equal(/\sstyle\s*=/i.test(html), false);
+  assert.equal(html.includes("data:"), false);
+  const iconLinks = [...html.matchAll(/<link\b[^>]*\brel="icon"[^>]*>/gu)];
+  assert.equal(iconLinks.length, 1);
+  const hrefMatch = iconLinks[0]?.[0].match(/href="\.\/assets\/(favicon-[^"]+\.svg)"/u);
+  assert.ok(hrefMatch?.[1]);
+  assert.ok(readdirSync(assetsDirUrl).includes(hrefMatch[1]));
+}
+
+void describe("Oxc production bundle static assets", () => {
+  void it("preserves mobile viewport metadata, mobile input font-size rule, and strips assert calls", () => {
+    const indexHtml = readFileSync(new URL("index.html", DIST_DIR_URL), "utf8");
+    assertStrictIndexHtml(indexHtml, ASSETS_DIR_URL);
+
+    const cssText = readFileSync(findBuiltAssetUrl("index-", ".css"), "utf8");
+    assert.match(cssText, /100dvh/);
+    assert.match(cssText, /overscroll-behavior:\s*none/);
+    assert.match(cssText, /safe-area-inset-top/);
+    assert.match(cssText, /pointer:\s*coarse/);
+    assert.match(cssText, /--thumb-size:\s*24px/);
+    assert.match(cssText, /font-size:\s*16px/);
+    assert.match(cssText, /color-scheme:\s*dark/);
+    assert.match(cssText, /--z-chrome:\s*10/);
+    assert.match(cssText, /prefers-reduced-transparency:\s*reduce/);
+    assert.match(cssText, /forced-colors:\s*active/);
+    assert.match(cssText, /forced-color-adjust:\s*none/);
+    assert.equal(cssText.includes("!important"), false);
+
+    const mainJs = readFileSync(findBuiltAssetUrl("index-", ".js"), "utf8");
+    const workerJs = readFileSync(findBuiltAssetUrl("client-", ".js"), "utf8");
+    assert.equal(mainJs.includes("Required canvas elements not found"), false);
+    assert.equal(workerJs.includes("OVERLAY_RESIZE called before initialization"), false);
+    assert.match(mainJs, /#[A-Za-z_$]/u);
+    assert.match(workerJs, /#[A-Za-z_$]/u);
+    assert.equal(mainJs.includes("#reconcileSwatches"), false);
+    assert.equal(mainJs.includes("#watchDevicePixelRatio"), false);
+    assert.equal(workerJs.includes("#renderFrame"), false);
+    assert.equal(workerJs.includes("#handleWorkerMessage"), false);
+    assert.equal(workerJs.includes("#splitBatches"), false);
+    assert.equal(workerJs.includes("#completionBatches"), false);
+    assert.equal(workerJs.trimEnd().includes("\n"), false);
+  });
+
+  void it("emits root ./sw.js, relative assets, zero blob URLs, and Oxc-minified workers for src/web", () => {
+    const webHtml = readFileSync(new URL("index.html", WEB_DIST_DIR_URL), "utf8");
+    assertStrictIndexHtml(webHtml, WEB_ASSETS_DIR_URL);
+    assert.match(webHtml, /href="\.\/assets\/main-[^"]+\.css"/);
+    assert.match(webHtml, /src="\.\/assets\/main-[^"]+\.js"/);
+
+    const swJs = readFileSync(new URL("sw.js", WEB_DIST_DIR_URL), "utf8");
+    assert.match(swJs, /Cross-Origin-Opener-Policy/);
+    assert.match(swJs, /Cross-Origin-Embedder-Policy/);
+    assert.match(swJs, /Cross-Origin-Resource-Policy/);
+    assert.match(swJs, /only-if-cached/);
+    assert.equal(swJs.includes("blob:"), false);
+
+    const webAssets = readdirSync(WEB_ASSETS_DIR_URL);
+    const mainFile = webAssets.find(name => name.startsWith("main-") && name.endsWith(".js"));
+    const presenterFile = webAssets.find(
+      name => name.startsWith("presenter-") && name.endsWith(".js"),
+    );
+    const coordinatorFile = webAssets.find(
+      name => name.startsWith("coordinator-") && name.endsWith(".js"),
+    );
+    const computeFile = webAssets.find(name => name.startsWith("compute-") && name.endsWith(".js"));
+    assert.ok(mainFile && presenterFile && coordinatorFile && computeFile);
+
+    const webMainJs = readFileSync(new URL(mainFile, WEB_ASSETS_DIR_URL), "utf8");
+    const presenterJs = readFileSync(new URL(presenterFile, WEB_ASSETS_DIR_URL), "utf8");
+    assert.equal(webMainJs.includes("Required canvas elements not found"), false);
+    assert.equal(webMainJs.includes("blob:"), false);
+    assert.equal(webMainJs.includes(".terminate("), false);
+    assert.equal(presenterJs.includes("Wasm initRuntime failed"), false);
+    assert.equal(presenterJs.includes("#consumeSharedFrameSlot"), false);
+    assert.match(presenterJs, /#[A-Za-z_$]/u);
+    assert.equal(presenterJs.trimEnd().includes("\n"), false);
+  });
+});

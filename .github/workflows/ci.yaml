@@ -1600,9 +1600,9 @@ jobs:
           components: clippy
       - name: 🏗️ Build production UI and embedded release server
         run: |
-          npx vite build fractal-explorer-ui/src/server
-          npx vite build fractal-explorer-ui/src/web
-          node --test fractal-explorer-ui/bundle_smoke_test.ts
+          npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
+          npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
+          node --test "fractal-explorer-ui/bundle_smoke_test/*_test.ts"
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets
           cargo build --locked -p fractal_server --release --features embed-assets
@@ -1646,9 +1646,9 @@ jobs:
           components: clippy
       - name: 🏗️ Build production UI and embedded release server
         run: |
-          npx vite build fractal-explorer-ui/src/server
-          npx vite build fractal-explorer-ui/src/web
-          node --test fractal-explorer-ui/bundle_smoke_test.ts
+          npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
+          npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
+          node --test "fractal-explorer-ui/bundle_smoke_test/*_test.ts"
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets
           cargo build --locked -p fractal_server --release --features embed-assets
@@ -1692,9 +1692,9 @@ jobs:
           components: clippy
       - name: 🏗️ Build production UI and embedded release server
         run: |
-          npx vite build fractal-explorer-ui/src/server
-          npx vite build fractal-explorer-ui/src/web
-          node --test fractal-explorer-ui/bundle_smoke_test.ts
+          npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
+          npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
+          node --test "fractal-explorer-ui/bundle_smoke_test/*_test.ts"
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets
           cargo build --locked -p fractal_server --release --features embed-assets

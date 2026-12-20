@@ -8,7 +8,8 @@ import { type Plugin, type UserConfig, type ViteDevServer } from "vite";
 import { CROSS_ORIGIN_ISOLATION_HEADERS, createUiViteConfig } from "../../vite_config.ts";
 
 const WEB_DIR = import.meta.dirname;
-const REPO_ROOT = resolve(WEB_DIR, "../../..");
+const UI_ROOT = resolve(WEB_DIR, "../..");
+const REPO_ROOT = resolve(UI_ROOT, "..");
 const WASM_STAGE_DIR = resolve(REPO_ROOT, "target/wasm-stage");
 const THREADED_WASM_NAME = "fractal_wasm_threaded.wasm";
 const SINGLE_WASM_NAME = "fractal_wasm_single.wasm";
@@ -25,7 +26,8 @@ const requireWasm = process.env["FRACTAL_REQUIRE_WASM"] === "1";
 const crossOriginIsolation = process.env["PAGE_NO_COI"] !== "1";
 
 const webConfig: UserConfig = createUiViteConfig({
-  outDir: "../../../target/web-dist",
+  entryScript: "./src/web/main.ts",
+  outDir: "../target/web-dist",
   publicDir: false,
   crossOriginIsolation,
   plugins: [
@@ -47,7 +49,7 @@ function createWebBuildPlugin(stageDir: string, requireStaged: boolean): Plugin 
         build: {
           rolldownOptions: {
             input: {
-              main: resolve(WEB_DIR, "index.html"),
+              main: resolve(UI_ROOT, "index.html"),
               sw: resolve(WEB_DIR, "workers/sw.ts"),
             },
             output: {

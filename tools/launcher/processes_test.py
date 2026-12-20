@@ -111,7 +111,8 @@ def test_processes_start_dev_with_port_no_open_and_shared_dev_token(
   _ = processes.start_vite_server("secret-dev-token")
   vite_cmd, vite_env, vite_cwd = recorded[1]
   assert Path(vite_cmd[0]).is_absolute()
-  assert f"./{cfg.frontend_dir}" in vite_cmd
+  assert "--config" in vite_cmd
+  assert f"./{cfg.frontend_dir}/vite.config.ts" in vite_cmd
   assert str(cfg.frontend_port) in vite_cmd
   assert vite_env[cfg.dev_auth_env] == "secret-dev-token"
   assert vite_cwd == processes.REPO_ROOT
@@ -119,7 +120,8 @@ def test_processes_start_dev_with_port_no_open_and_shared_dev_token(
   _ = processes.start_vite_page_server(preview=True)
   preview_cmd, preview_env, preview_cwd = recorded[2]
   assert "preview" in preview_cmd
-  assert f"./{cfg.page_dir}" in preview_cmd
+  assert "--config" in preview_cmd
+  assert f"./{cfg.page_dir}/vite.config.ts" in preview_cmd
   assert str(cfg.page_preview_port) in preview_cmd
   assert "PAGE_NO_COI" not in preview_env
   assert preview_cwd == processes.REPO_ROOT
@@ -127,6 +129,7 @@ def test_processes_start_dev_with_port_no_open_and_shared_dev_token(
   _ = processes.start_vite_page_server(preview=False, no_coi=True)
   page_dev_cmd, page_dev_env, _ = recorded[3]
   assert "preview" not in page_dev_cmd
-  assert f"./{cfg.page_dir}" in page_dev_cmd
+  assert "--config" in page_dev_cmd
+  assert f"./{cfg.page_dir}/vite.config.ts" in page_dev_cmd
   assert str(cfg.page_dev_port) in page_dev_cmd
   assert page_dev_env["PAGE_NO_COI"] == "1"

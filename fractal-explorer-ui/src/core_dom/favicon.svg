@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="mandelbrot-glow" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="55%" stop-color="#818cf8" />
+      <stop offset="100%" stop-color="#e879f9" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#0b1020" />
+  <g fill="url(#mandelbrot-glow)">
+    <path
+      d="M 26.9 32 C 26.9 19 36.5 14 45.5 15.6 C 53.5 17 57.5 23.5 55.2 28.5 C 54.1 30.8 52.8 31.6 51.5 32 C 52.8 32.4 54.1 33.2 55.2 35.5 C 57.5 40.5 53.5 47 45.5 48.4 C 36.5 50 26.9 45 26.9 32 Z"
+    />
+    <circle cx="20.5" cy="32" r="6.4" />
+    <circle cx="11.6" cy="32" r="2.6" />
+    <circle cx="42.4" cy="12.6" r="2.7" />
+    <circle cx="42.4" cy="51.4" r="2.7" />
+  </g>
+</svg>

@@ -16,9 +16,10 @@
         "src/web/workers/coordinator.ts",
         "src/web/workers/presenter.ts",
         "src/web/workers/sw.ts",
-        "src/**/*_test.ts"
+        "src/**/*_test.ts",
+        "bundle_smoke_test/*_test.ts"
       ],
-      "project": ["src/**/*.ts", "vite_config*.ts"]
+      "project": ["src/**/*.ts", "vite_config*.ts", "bundle_smoke_test/**/*.ts"]
     },
     "tools/vscode-tarski": {
       "entry": ["src/extension.ts", "src/**/*_test.ts"],

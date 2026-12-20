@@ -166,7 +166,12 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
     assert "check-tests-rust" not in dep_jobs
 
   smoke_target = live_cfg.targets["ui-smoke"]
-  smoke_file = smoke_target.paths[0]
+  smoke_pattern = smoke_target.paths[0]
+  smoke_file = (
+    f"{smoke_pattern.split('*', 1)[0]}static_assets_test.ts"
+    if "*" in smoke_pattern
+    else smoke_pattern
+  )
   assert smoke_target.stratum == "s2"
   smoke_plan = detect.evaluate_changes(live_cfg, "pull_request", (smoke_file,))
   smoke_jobs = {item.job.id for item in smoke_plan.decisions if item.run}

@@ -26,15 +26,19 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   `frame_decoder.ts`, `frame_presenter.ts`, `overlay_palette.ts`, `overlay_state.ts` (pure
   Canvas-free temporal fade/trail ring state), `overlay_renderer.ts`, `worker_api.ts`,
   `worker_render_transport.ts`, and `worker_transport.ts`.
-- **`src/server/` (Vite root -> `target/ui-dist`):** `index.html`, `style.css` (`@import`ing
-  `../core_dom/style.css`), `vite.config.ts` (via shared `vite_config.ts` Oxc minifier factory),
-  `workers/client_api.ts` (integer-tagged `10..12` worker-control & connection-status contracts),
-  `connection_controller.ts` (300 ms flash-debounced badge state machine & lifecycle forwarding),
-  `main.ts` (`createWorkerRenderTransport`, idempotent `ServerInit` reconciliation, initial
-  visibility sync, and live contextual `.status-pill` via `createActionStatusPill`), and
-  `workers/client.ts` (`workers/tsconfig.json`, `FractalClientSession` WebSocket + `OffscreenCanvas`
-  worker handling `WS_CLOSE_SUPERSEDED` (`4000`) preemption, bounded visible-only backoff, and
-  `seq: 0` `CLIENT_RESIZE` replay).
+- **`fractal-explorer-ui/index.html` + `src/server/` (`target/ui-dist`) & `src/web/`
+  (`target/web-dist`):** One canonical shared `index.html` at the UI package root (linking
+  `./src/core_dom/favicon.svg` and `./src/core_dom/style.css` directly with
+  `build.assetsInlineLimit: 0` in `vite_config.ts` so Vite never emits CSP-blocked `data:` URIs);
+  each host's `vite.config.ts` sets `root` to `fractal-explorer-ui/` and injects its `entryScript`
+  (`./src/server/main.ts` vs. `./src/web/main.ts`). `src/server/` holds `workers/client_api.ts`
+  (integer-tagged `10..12` worker-control & connection-status contracts), `connection_controller.ts`
+  (300 ms flash-debounced badge state machine & lifecycle forwarding), `main.ts`
+  (`createWorkerRenderTransport`, idempotent `ServerInit` reconciliation, initial visibility sync,
+  and live contextual `.status-pill` via `createActionStatusPill`), and `workers/client.ts`
+  (`workers/tsconfig.json`, `FractalClientSession` WebSocket + `OffscreenCanvas` worker handling
+  `WS_CLOSE_SUPERSEDED` (`4000`) preemption, bounded visible-only backoff, and `seq: 0`
+  `CLIENT_RESIZE` replay).
 
 Keep client-only preferences strictly off the WebSocket wire protocol and server render lifecycle:
 
@@ -118,4 +122,4 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 1. Fast iteration: `just check-tarski`, `just check-lint-ts`, `just check-types-ts`, and
    `just check-tests-ui`.
 2. Final gate: `just fix` followed by `just check` (verifies Vite 8 Oxc `#private` mangling and
-   `assert` stripping, `bundle_smoke_test.ts`, and `embed-assets`).
+   `assert` stripping, `bundle_smoke_test/`, and `embed-assets`).
