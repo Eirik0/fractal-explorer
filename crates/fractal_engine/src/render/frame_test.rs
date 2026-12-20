@@ -22,6 +22,14 @@ fn union_adjacent_rects_rejects_reversed_bounds() {
 }
 
 #[test]
+#[should_panic(expected = "split bounds must share an exact vertical or horizontal seam")]
+fn union_adjacent_rects_rejects_vertical_gap() {
+  let top = Rect::new(Point::new(0, 0), Size::new(10, 4));
+  let bottom = Rect::new(Point::new(0, 6), Size::new(10, 4));
+  std::hint::black_box(union_adjacent_rects(top, bottom));
+}
+
+#[test]
 fn cropped_regions_partitions_outer_minus_inner_without_overlap() {
   let outer = Rect::new(Point::new(4, 6), Size::new(10, 8));
   assert_eq!(cropped_regions(outer, outer), [None, None, None, None]);

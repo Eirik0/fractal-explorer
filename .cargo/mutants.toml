@@ -9,10 +9,12 @@ exclude_globs = [
   "crates/**/simd/wasm_simd128.rs",
   "crates/**/tests/**/*.rs",
 ]
-# Principled exclusions strictly limited to non-behavioral human formatting impls
+# Principled exclusions strictly limited to non-behavioral human formatting impls and
+# `target_arch = "wasm32"`-only linear-memory pointer helpers whose native host stub returns `0`
 # (secret-redacting `fmt::Debug` impls remain audited).
 exclude_re = [
   "impl fmt::Display for ",
+  "replace linear_slice_byte_offset -> u32",
 ]
 gitignore = true
 minimum_test_timeout = 20.0

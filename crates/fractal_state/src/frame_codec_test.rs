@@ -165,3 +165,28 @@ fn pack_worker_pass_encodes_worker_low_and_pass_high() {
   assert_eq!(pack_worker_pass(0x002a, 7), (7 << 16) | 0x002a);
   assert_eq!(pack_worker_pass(u32::from(u16::MAX), u32::from(u16::MAX)), u32::MAX);
 }
+
+#[test]
+#[should_panic(expected = "worker_id must fit in u16")]
+fn pack_worker_pass_rejects_worker_id_overflow() {
+  std::hint::black_box(pack_worker_pass(u32::from(u16::MAX) + 1, 0));
+}
+
+#[test]
+#[should_panic(expected = "exceeds frame width")]
+fn encode_frame_rejects_out_of_bounds_overlay_rect() {
+  let frame = FrameUpdate {
+    render_id: 1,
+    acknowledged_seq: 1,
+    pass_index: 5,
+    completed_passes: 0,
+    enabled_passes: 1 << 5,
+    viewport_pose: ViewportPose::new(Point::new(-2.0, 2.0), 1.0),
+    image: Arc::new(SafeImage::new(Size::new(4, 4))),
+    workers: Vec::new(),
+    splits: vec![OverlayRect::new(0, 5, Rect::new(Point::new(2, 0), Size::new(4, 2)))],
+    completed: Vec::new(),
+    tiles: Vec::new(),
+  };
+  std::hint::black_box(encode_frame(1, &frame));
+}

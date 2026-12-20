@@ -128,9 +128,7 @@ impl FrameCursor {
       let mut active_workers = Vec::with_capacity(state.active_workers.len());
       for entry in &state.active_workers {
         let current_pass = entry.control.current_pass();
-        if current_pass < min_pass {
-          min_pass = current_pass;
-        }
+        min_pass = min_pass.min(current_pass);
         active_workers.push(ActiveWorker {
           worker_id: entry.worker_id,
           pass_index: u32::from(current_pass),
@@ -151,14 +149,11 @@ impl FrameCursor {
       return None;
     }
 
-    let has_unsent_overlays = !state.splits.is_empty() || !state.completed.is_empty();
-
     let mut tiles = Vec::new();
     image.drain_dirty_tiles(|rect| tiles.push(rect));
 
     if render_active
       && tiles.is_empty()
-      && !has_unsent_overlays
       && self.watermark.matches_active(
         state.render_id,
         state.acknowledged_seq,
@@ -166,6 +161,14 @@ impl FrameCursor {
         &workers,
       )
     {
+      assert!(
+        state.splits.is_empty(),
+        "unsent split overlays cannot coexist with an unchanged active watermark"
+      );
+      assert!(
+        state.completed.is_empty(),
+        "unsent completion overlays cannot coexist with an unchanged active watermark"
+      );
       return None;
     }
 
