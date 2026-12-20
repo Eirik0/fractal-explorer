@@ -406,13 +406,18 @@ function withPatchedGlobals<T>(
 void describe("Oxc production bundle smoke tests", () => {
   void it("preserves mobile viewport metadata, mobile input font-size rule, and strips assert calls", () => {
     const indexHtml = readFileSync(new URL("index.html", DIST_DIR_URL), "utf8");
+    assert.match(indexHtml, /viewport-fit=cover/);
     assert.match(indexHtml, /interactive-widget=resizes-visual/);
+    assert.match(indexHtml, /name="theme-color"/);
     assert.equal(/<style\b/i.test(indexHtml), false);
     assert.equal(/\sstyle\s*=/i.test(indexHtml), false);
 
     const cssText = readFileSync(findBuiltAssetUrl("index-", ".css"), "utf8");
     assert.match(cssText, /100dvh/);
+    assert.match(cssText, /overscroll-behavior:\s*none/);
+    assert.match(cssText, /safe-area-inset-top/);
     assert.match(cssText, /pointer:\s*coarse/);
+    assert.match(cssText, /--thumb-size:\s*24px/);
     assert.match(cssText, /font-size:\s*16px/);
     assert.match(cssText, /color-scheme:\s*dark/);
     assert.match(cssText, /--z-chrome:\s*10/);
@@ -674,7 +679,9 @@ void describe("Oxc production bundle smoke tests", () => {
 
   void it("emits root ./sw.js, relative assets, zero blob URLs, and Oxc-minified workers for src/web", () => {
     const webHtml = readFileSync(new URL("index.html", WEB_DIST_DIR_URL), "utf8");
+    assert.match(webHtml, /viewport-fit=cover/);
     assert.match(webHtml, /interactive-widget=resizes-visual/);
+    assert.match(webHtml, /name="theme-color"/);
     assert.equal(/<style\b/i.test(webHtml), false);
     assert.equal(/\sstyle\s*=/i.test(webHtml), false);
     assert.match(webHtml, /href="\.\/assets\/main-[^"]+\.css"/);

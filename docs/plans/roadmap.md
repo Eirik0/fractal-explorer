@@ -119,13 +119,16 @@ across desktop and web.
     sharp `1x` reprojection bitmaps during active drags to eliminate rubber-banding and
     resolution-shock flicker.
   - Add **integer-pixel pan compute reuse** (quantizing pan deltas to exact backing pixels while
-    retaining sub-pixel pointer remainder in `PanBatcher`): shift `SafeImage` pixels in-place (and
-    Phase 5's `16 B/px` `1x` cache alongside it), translate and intersect a single `valid_rect`
-    tracking already-completed viewport coverage, and dispatch **only the 1–2 newly exposed L-shaped
-    edge strips** through `RenderCoordinator` before resuming higher AA passes on the preserved
-    interior—keeping panning razor-sharp at `1x` even across throttled drags while leaving zoom to
-    120–240 Hz display reprojection and Phase 8 orbit/BLA reuse.
-  - Coalesce pointer/wheel/slider inputs per `rAF`, separate touchpad-pinch (`ctrlKey` wheel) vs.
+    retaining sub-pixel pointer remainder in `PointerGestureController`): shift `SafeImage` pixels
+    in-place (and Phase 5's `16 B/px` `1x` cache alongside it), translate and intersect a single
+    `valid_rect` tracking already-completed viewport coverage, and dispatch **only the 1–2 newly
+    exposed L-shaped edge strips** through `RenderCoordinator` before resuming higher AA passes on
+    the preserved interior—keeping panning razor-sharp at `1x` even across throttled drags while
+    leaving zoom to 120–240 Hz display reprojection and Phase 8 orbit/BLA reuse.
+  - Replace `PointerGestureController.#flushPinch`'s sequential `CLIENT_PAN` + `CLIENT_ZOOM`
+    dispatch with a single atomic similarity-transform wire command (`dx`, `dy`, anchor, `logScale`,
+    rotation $\theta$) ahead of `ack_seq` residual reprojection and `valid_rect` pan-shift reuse,
+    coalesce pointer/wheel/slider inputs per `rAF`, separate touchpad-pinch (`ctrlKey` wheel) vs.
     mouse-wheel sensitivity, and add two-finger pinch+pan+rotate, keyboard pan/zoom (`Arrows`,
     `+`/`-`, single-pointer non-drag alternatives, and `range` slider focus scoping), double-click
     zoom, `Shift+Drag` marquee zoom, an isolated-preview **Mandelbrot-to-Julia picker** (supporting

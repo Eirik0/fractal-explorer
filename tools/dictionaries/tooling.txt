@@ -27,6 +27,8 @@ eirik
 embarkstudios
 embedder
 fsmonitor
+gesturechange
+gesturestart
 gitdir
 hermeticity
 inlines

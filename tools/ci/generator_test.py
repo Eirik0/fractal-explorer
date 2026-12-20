@@ -71,9 +71,9 @@ def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path)
   assert "check-tarski-windows: ${{ steps.detect.outputs.check-tarski-windows }}\n" in rendered_yaml
   assert "needs.determine-which-jobs.outputs.check-tarski-windows == 'true'" in rendered_yaml
   assert rendered_yaml.count("timeout-minutes:") == len(legs) + 2
-  assert "CI_DISPATCH_SCOPE: ${{ github.event.inputs.scope }}" in rendered_yaml
-  assert "CI_BASE_REF: ${{ github.event.inputs.base_ref }}" in rendered_yaml
-  assert "      - all\n          - check-mutants\n" in rendered_yaml
+  assert "check-mutants" not in rendered_yaml
+  assert "CI_DISPATCH_SCOPE" not in rendered_yaml
+  assert "  workflow_dispatch:\n" in rendered_yaml
 
   (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
   (tmp_path / ".github" / "workflows").mkdir(parents=True)
@@ -107,6 +107,8 @@ run = ["npx knip"]
 
   wf_text = wf_path.read_text(encoding="utf-8")
   assert '    env:\n      CUSTOM_FLAG: "1"\n' in wf_text
+  assert "CI_DISPATCH_SCOPE" not in wf_text
+  assert "CI_BASE_REF" not in wf_text
   assert (
     "        with:\n          fetch-depth: 0\n          persist-credentials: false\n" in wf_text
   )
@@ -141,9 +143,11 @@ def test_swimlane_affinity_keeps_primary_chained_matrix_legs_off_tarski_windows(
     assert "      - check-tarski\n" in block
     assert "      - check-tarski-windows\n" not in block
     assert "needs.determine-which-jobs.outputs.check-tarski-windows" not in block
-  for tarski_win_job in ("check-tests-python-windows", "check-deep-windows"):
+  for tarski_win_job in ("check-tests-python-windows", "check-deep-native-windows"):
     block = rendered_yaml.split(f"\n  {tarski_win_job}:\n", 1)[1].split("\n\n  ", 1)[0]
     assert "      - check-tarski-windows\n" in block
+  miri_win_block = rendered_yaml.split("\n  check-miri-windows:\n", 1)[1].split("\n\n  ", 1)[0]
+  assert "check-tarski" not in miri_win_block
 
   transitive_tool_cfg = config.CiConfig(
     name=live_cfg.name,
@@ -168,7 +172,7 @@ def test_swimlane_affinity_keeps_primary_chained_matrix_legs_off_tarski_windows(
         produces_tool=job.produces_tool,
         timeout_minutes=job.timeout_minutes,
         fetch_depth=job.fetch_depth,
-        dispatch_only=job.dispatch_only,
+        tier=job.tier,
         env=job.env,
       )
       if job.id == "check-tests-python"
@@ -299,6 +303,9 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
   assert recipes["install"][0] == "npm ci"
   assert recipes["check"] == (
     "uv run --no-project --python 3.15 python -S -m tools.tasks.check check {{args}}",
+  )
+  assert recipes["check-deep"] == (
+    "uv run --no-project --python 3.15 python -S -m tools.tasks.check deep {{args}}",
   )
   assert recipes["fix"] == (
     "uv run --no-project --python 3.15 python -S -m tools.tasks.check fix {{args}}",

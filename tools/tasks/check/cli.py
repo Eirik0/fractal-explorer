@@ -33,6 +33,7 @@ from tools.tasks.check.graph import (
   VSIX_TSC_COMMAND,
   NodeSpec,
   build_check_nodes,
+  build_deep_nodes,
   build_fix_stages,
   parse_machine_applicable_packages,
   resolve_local_tarski_path,
@@ -44,7 +45,7 @@ COMMAND_TIMEOUT_SECONDS = 900.0
 DEFAULT_MAX_WORKERS = 8
 STAGE1_GENERATOR_IDS = frozenset({"fix-contracts", "fix-ci"})
 USAGE = (
-  "Usage: python -m tools.tasks.check <check | fix | fix-lint-rust> "
+  "Usage: python -m tools.tasks.check <check | deep | fix | fix-lint-rust> "
   "[--all] [--explain] [-j N | --jobs N] [--root <dir>]"
 )
 
@@ -75,7 +76,7 @@ def run_cli(
   repo_root: Path = REPO_ROOT,
   err_stream: TextIO | None = None,
 ) -> int:
-  """Execute incremental `check`, `fix`, or `fix-lint-rust`; return 0, 1, or 2."""
+  """Execute incremental `check`, `deep`, `fix`, or `fix-lint-rust`; return 0, 1, or 2."""
   stderr = sys.stderr if err_stream is None else err_stream
   opts = parse_cli_args(sys.argv[1:] if argv is None else argv, default_root=repo_root)
   if opts is None:
@@ -112,7 +113,7 @@ def parse_cli_args(raw_args: Sequence[str], *, default_root: Path = REPO_ROOT) -
   except SystemExit:
     return None
   valid_jobs = ns.jobs.isascii() and ns.jobs.isdigit() and int(ns.jobs) >= 1
-  if ns.mode not in {"check", "fix", "fix-lint-rust"} or not valid_jobs or ns.root == "":
+  if ns.mode not in {"check", "deep", "fix", "fix-lint-rust"} or not valid_jobs or ns.root == "":
     return None
   root = Path(ns.root).resolve() if ns.root else default_root
   return CliOptions(ns.mode, ns.run_all, ns.explain, int(ns.jobs), root)
@@ -209,6 +210,9 @@ def _execute_mode(ctx: _RunCtx, config: CiConfig) -> int:
       display_output_path(p, ctx.opts.repo_root) for n in nodes for p in n.expected_outputs
     ]
     ctx.file_cache.prune_missing((*all_files, *out_keys))
+    state = _init_check_state(ctx, config, nodes, t_bin)
+  elif ctx.opts.mode == "deep":
+    nodes = build_deep_nodes(config, ctx.opts.repo_root, all_files, t_bin, dir_digest=dir_digest)
     state = _init_check_state(ctx, config, nodes, t_bin)
   else:
     ctx.file_cache.prune_missing(all_files)
@@ -328,11 +332,11 @@ def _enqueue_ready(
           state.cached_count += 1
           _unlock_children(state, nid)
           continue
-        if node.uses_tarski and not state.tarski_ready:
-          if (err := _ensure_tarski_built(ctx.opts.repo_root, state.tarski_bin)) is not None:
-            ctx.stderr.write(f"fix: tarski build failed:\n{err}\n")
-            return False
-          state.tarski_ready = True
+      if node.uses_tarski and not state.tarski_ready:
+        if (err := _ensure_tarski_built(ctx.opts.repo_root, state.tarski_bin)) is not None:
+          ctx.stderr.write(f"{ctx.opts.mode}: tarski build failed:\n{err}\n")
+          return False
+        state.tarski_ready = True
       types_ts_ran = any(p.id == "check-types-ts" for p in state.passed)
       state.in_flight[pool.submit(_exec_node, ctx, node, skip_vsix_tsc=types_ts_ran)] = nid
   return True

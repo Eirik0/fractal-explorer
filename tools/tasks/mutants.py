@@ -1,7 +1,6 @@
 """Cross-OS diff-scoped Tier-3 Rust mutation audit runner (`just check-mutants`)."""
 
 import argparse
-import os
 import subprocess
 import sys
 import tempfile
@@ -23,7 +22,7 @@ class _MutantsArgs(argparse.Namespace):
 
 
 def main() -> None:
-  """CLI entrypoint executed by `just check-mutants` and selective CI workflow_dispatch audits."""
+  """CLI entrypoint executed by local `just check-mutants` audits."""
   sys.exit(run_cli())
 
 
@@ -55,7 +54,7 @@ def run_cli(
     if "cargo-mutants" in str(err):
       stderr.write(
         "Install cargo-mutants locally (e.g. `cargo install --locked cargo-mutants`) "
-        "or trigger the `check-mutants` CI workflow_dispatch audit.\n"
+        "to run `just check-mutants`.\n"
       )
     return 1
   except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as err:
@@ -65,17 +64,7 @@ def run_cli(
 
 def resolve_base_ref(base_override: str | None = None) -> str:
   """Resolve and validate the Git base ref for diff-scoped mutation auditing."""
-  if base_override is not None:
-    candidate = base_override.strip()
-  else:
-    ci_base = os.environ.get("CI_BASE_REF", "").strip()
-    gh_base = os.environ.get("GITHUB_BASE_REF", "").strip()
-    if ci_base:
-      candidate = ci_base
-    elif gh_base:
-      candidate = f"origin/{gh_base}"
-    else:
-      candidate = DEFAULT_BASE_REF
+  candidate = DEFAULT_BASE_REF if base_override is None else base_override.strip()
   if not candidate or candidate.startswith("-") or not _is_safe_ref(candidate):
     msg = f"Invalid base Git ref '{candidate}'"
     raise ValueError(msg)

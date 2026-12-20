@@ -1,6 +1,7 @@
 """Repo-agnostic dual-target WebAssembly builder (shared-memory threaded + single-threaded)."""
 
 import argparse
+import concurrent.futures
 import dataclasses
 import os
 import shutil
@@ -170,15 +171,31 @@ def build_wasm_artifacts(
   if resolved_stage is not None:
     resolved_stage.mkdir(parents=True, exist_ok=True)
 
-  outputs: dict[WasmMode, Path] = {}
-  for mode in modes:
-    spec = WasmBuildSpec(
+  specs = tuple(
+    WasmBuildSpec(
       config=wasm_cfg,
       nightly_toolchain=nightly,
       mode=mode,
       profile=profile,
     )
-    artifact = _run_single_build(repo_root, cargo_exe, spec, active_runner)
+    for mode in modes
+  )
+  built_artifacts: dict[WasmMode, Path] = {}
+  if len(specs) > 1:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(specs)) as pool:
+      future_map: dict[concurrent.futures.Future[Path], WasmMode] = {
+        pool.submit(_run_single_build, repo_root, cargo_exe, spec, active_runner): spec.mode
+        for spec in specs
+      }
+      for fut in concurrent.futures.as_completed(future_map):
+        built_artifacts[future_map[fut]] = fut.result()
+  else:
+    for spec in specs:
+      built_artifacts[spec.mode] = _run_single_build(repo_root, cargo_exe, spec, active_runner)
+
+  outputs: dict[WasmMode, Path] = {}
+  for mode in modes:
+    artifact = built_artifacts[mode]
     if resolved_stage is not None:
       staged = resolved_stage / f"{wasm_cfg.artifact_name}_{mode}.wasm"
       shutil.copy2(artifact, staged)

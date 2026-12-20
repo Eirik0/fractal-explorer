@@ -15,7 +15,6 @@ from tools.ci.decoders import load_json_object, load_toml_object
 from tools.tasks.check.cache import hash_tokens
 
 
-EXCLUDED_CHECK_JOBS = frozenset({"check-deep", "check-mutants"})
 TARSKI_MANIFEST_REL = "tools/tarski/Cargo.toml"
 TARSKI_PREBUILT_PREFIX = "./tools/tarski/target/debug/tarski "
 VSIX_BUILD_INFO_REL = "target/vscode-tarski/tsconfig.build.tsbuildinfo"
@@ -51,37 +50,41 @@ def build_check_nodes(
 ) -> tuple[NodeSpec, ...]:
   """Compile Tier-1 `just check` DAG nodes directly from `project.toml` and `.github/ci.toml`."""
   in_by_job = detect.resolve_job_inputs_map(config, all_files)
-  tarski_str = shlex.quote(tarski_bin.as_posix())
-  cargo_tarski = resolve_cargo_tarski_path(repo_root)
-  ext_tarski_tok = _hash_external_tarski_override(tarski_bin, cargo_tarski)
-  file_digest = hash_tokens(all_files)
-  ui_dir = _read_toml_field(repo_root / "project.toml", "project", "ui_bundle_dir")
-  has_vsix = (repo_root / "tools/vscode-tarski/package.json").is_file()
-  has_vsix_build_info = (repo_root / "tools/vscode-tarski/tsconfig.build.json").is_file()
-  vsix_archive = _resolve_vsix_archive_output(repo_root) if has_vsix else None
-
+  info = _build_check_info(repo_root, all_files, tarski_bin, dir_digest)
   ci_in = _resolve_ci_generator_inputs(config, all_files)
   ci_cmd = "uv run --locked python -m tools.ci.generator --check"
-  info = _CheckBuildInfo(
-    all_files=all_files,
-    cargo_tarski=cargo_tarski,
-    tarski_str=tarski_str,
-    ext_tarski_tok=ext_tarski_tok,
-    ui_dir=ui_dir,
-    has_vsix=has_vsix,
-    has_vsix_build_info=has_vsix_build_info,
-    vsix_archive=vsix_archive,
-    file_digest=file_digest,
-    dir_digest=dir_digest or file_digest,
-  )
-
   nodes = [
     NodeSpec("check-ci", (ci_cmd,), dict(config.env), ci_in),
     *(
       _make_check_node(job, config, repo_root, in_by_job[job.id], info)
       for job in config.jobs
-      if not job.dispatch_only and job.id not in EXCLUDED_CHECK_JOBS
+      if job.tier == "check"
     ),
+  ]
+  included = {n.id for n in nodes}
+  return tuple(
+    dataclasses.replace(n, needs=tuple(d for d in n.needs if d in included)) for n in nodes
+  )
+
+
+def build_deep_nodes(
+  config: CiConfig,
+  repo_root: Path,
+  all_files: tuple[str, ...],
+  tarski_bin: Path,
+  *,
+  dir_digest: str = "",
+) -> tuple[NodeSpec, ...]:
+  """Compile Tier-2 `just check-deep` DAG nodes from `project.toml` and `.github/ci.toml`."""
+  in_by_job = detect.resolve_job_inputs_map(config, all_files)
+  info = _build_check_info(repo_root, all_files, tarski_bin, dir_digest)
+  nodes = [
+    dataclasses.replace(
+      _make_check_node(job, config, repo_root, in_by_job[job.id], info),
+      uses_tarski=("tarski" in job.tool_deps),
+    )
+    for job in config.jobs
+    if job.tier == "deep"
   ]
   included = {n.id for n in nodes}
   return tuple(
@@ -198,6 +201,34 @@ class _CheckBuildInfo:
   vsix_archive: Path | None
   file_digest: str
   dir_digest: str
+
+
+def _build_check_info(
+  repo_root: Path,
+  all_files: tuple[str, ...],
+  tarski_bin: Path,
+  dir_digest: str,
+) -> _CheckBuildInfo:
+  tarski_str = shlex.quote(tarski_bin.as_posix())
+  cargo_tarski = resolve_cargo_tarski_path(repo_root)
+  ext_tarski_tok = _hash_external_tarski_override(tarski_bin, cargo_tarski)
+  file_digest = hash_tokens(all_files)
+  ui_dir = _read_toml_field(repo_root / "project.toml", "project", "ui_bundle_dir")
+  has_vsix = (repo_root / "tools/vscode-tarski/package.json").is_file()
+  has_vsix_build_info = (repo_root / "tools/vscode-tarski/tsconfig.build.json").is_file()
+  vsix_archive = _resolve_vsix_archive_output(repo_root) if has_vsix else None
+  return _CheckBuildInfo(
+    all_files=all_files,
+    cargo_tarski=cargo_tarski,
+    tarski_str=tarski_str,
+    ext_tarski_tok=ext_tarski_tok,
+    ui_dir=ui_dir,
+    has_vsix=has_vsix,
+    has_vsix_build_info=has_vsix_build_info,
+    vsix_archive=vsix_archive,
+    file_digest=file_digest,
+    dir_digest=dir_digest or file_digest,
+  )
 
 
 def _make_check_node(

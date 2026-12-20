@@ -94,3 +94,5 @@ codegen-units = 1
 [profile.release-symbols]
 inherits = "release"
 strip = "none"
+lto = "thin"
+codegen-units = 16

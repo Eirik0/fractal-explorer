@@ -110,20 +110,29 @@ metrics:
 check-ci:
   uv run --locked python -m tools.ci.generator --check
 
-# Run Tier-2 Miri atomic/SIMD checks, release numerical deep oracles, and software-FMA symbol audits
-check-deep:
-  cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
-  cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-  cargo +nightly-2026-12-03 miri test --locked -p fractal_wasm
-  cargo test --locked --release -p fractal_engine --test it --features deep-tests
-  cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server
-  cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_state --example bench_render
-  cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
-  cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_state --example bench_render
-  uv run --locked python -m tools.tasks.build_wasm --profile release-symbols
-  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render target/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
+# Run incremental Tier-2 Miri checks, release numerical deep oracles, and software-FMA symbol audits
+check-deep *args:
+  uv run --no-project --python 3.15 python -S -m tools.tasks.check deep {{args}}
 
-# Run Tier-3 diff-scoped Rust mutation audit against origin/main
+# Run nightly Miri atomic, SIMD, and Wasm shared-memory verification
+check-miri:
+  cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_core -- safe_image:: task_control::
+  cargo +nightly-2026-12-03 miri test --locked --lib --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+  cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_wasm
+
+# Run release numerical deep oracles and native non-FMA symbol audits
+check-deep-native:
+  cargo test --locked --profile release-symbols -p fractal_engine --test it --features deep-tests
+  cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server --bin fractal_explorer -p fractal_state --example bench_render
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render
+
+# Run WebAssembly release-symbols software-FMA symbol audits
+check-deep-wasm:
+  cargo build --locked --profile release-symbols --target wasm32-unknown-unknown --target-dir target/wasm-audit -p fractal_engine --lib -p fractal_state --example bench_render
+  uv run --locked python -m tools.tasks.build_wasm --profile release-symbols
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-symbols target/wasm-audit/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm-audit/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
+
+# Run local Tier-3 diff-scoped Rust mutation audit against origin/main
 check-mutants:
   uv run --locked python -m tools.tasks.mutants
 

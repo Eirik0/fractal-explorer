@@ -8,20 +8,6 @@ on:
     branches: [main]
     types: [opened, reopened, synchronize]
   workflow_dispatch:
-    inputs:
-      scope:
-        description: Jobs to execute (all or a dispatch-only audit job)
-        required: false
-        default: all
-        type: choice
-        options:
-          - all
-          - check-mutants
-      base_ref:
-        description: Optional base Git ref override (e.g. origin/main or HEAD~1)
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
@@ -78,10 +64,13 @@ jobs:
       check-tests-rust: ${{ steps.detect.outputs.check-tests-rust }}
       check-tests-rust-windows: ${{ steps.detect.outputs.check-tests-rust-windows }}
       check-tests-rust-macos: ${{ steps.detect.outputs.check-tests-rust-macos }}
-      check-deep: ${{ steps.detect.outputs.check-deep }}
-      check-deep-windows: ${{ steps.detect.outputs.check-deep-windows }}
-      check-deep-macos: ${{ steps.detect.outputs.check-deep-macos }}
-      check-mutants: ${{ steps.detect.outputs.check-mutants }}
+      check-miri: ${{ steps.detect.outputs.check-miri }}
+      check-miri-windows: ${{ steps.detect.outputs.check-miri-windows }}
+      check-miri-macos: ${{ steps.detect.outputs.check-miri-macos }}
+      check-deep-native: ${{ steps.detect.outputs.check-deep-native }}
+      check-deep-native-windows: ${{ steps.detect.outputs.check-deep-native-windows }}
+      check-deep-native-macos: ${{ steps.detect.outputs.check-deep-native-macos }}
+      check-deep-wasm: ${{ steps.detect.outputs.check-deep-wasm }}
       check-tests-ui: ${{ steps.detect.outputs.check-tests-ui }}
       check-tests-ui-windows: ${{ steps.detect.outputs.check-tests-ui-windows }}
       check-tests-ui-macos: ${{ steps.detect.outputs.check-tests-ui-macos }}
@@ -107,8 +96,6 @@ jobs:
           python -m tools.ci.generator --check
       - name: 🔮 Detect changed dependencies
         id: detect
-        env:
-          CI_DISPATCH_SCOPE: ${{ github.event.inputs.scope }}
         run: |
           python -m tools.ci.detect
 
@@ -1072,10 +1059,103 @@ jobs:
           cargo nextest run --locked --workspace
           cargo test --doc --locked --workspace
 
-  check-deep:
-    name: 🔬 check-deep / 🐧 ubuntu
+  check-miri:
+    name: 🔍 check-miri / 🐧 ubuntu
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-lint-rust
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-miri == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust nightly miri
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+          components: miri,rust-src
+          cache: "false"
+      - name: 🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks
+        run: |
+          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_core -- safe_image:: task_control::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_wasm
+
+  check-miri-windows:
+    name: 🔍 check-miri / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-lint-rust-windows
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-miri-windows == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-windows != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust nightly miri
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+          components: miri,rust-src
+          cache: "false"
+      - name: 🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks
+        run: |
+          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_core -- safe_image:: task_control::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_wasm
+
+  check-miri-macos:
+    name: 🔍 check-miri / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 20
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-lint-rust-macos
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-miri-macos == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-macos != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust nightly miri
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+          components: miri,rust-src
+          cache: "false"
+      - name: 🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks
+        run: |
+          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_core -- safe_image:: task_control::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_wasm
+
+  check-deep-native:
+    name: 🔬 check-deep-native / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs:
       - determine-which-jobs
       - check-format-rust
@@ -1085,7 +1165,118 @@ jobs:
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-deep == 'true' &&
+      needs.determine-which-jobs.outputs.check-deep-native == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-tarski.result == 'success' &&
+      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+    env:
+      TARSKI_BIN: tools/tarski/target/debug/tarski
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
+        with:
+          artifact-name: tarski-ubuntu-latest
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🔬 Run release numerical deep oracles and native symbol audits
+        run: |
+          cargo test --locked --profile release-symbols -p fractal_engine --test it --features deep-tests
+          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server --bin fractal_explorer -p fractal_state --example bench_render
+          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render
+
+  check-deep-native-windows:
+    name: 🔬 check-deep-native / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-tarski-windows
+      - check-lint-rust-windows
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-deep-native-windows == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-tarski-windows.result == 'success' &&
+      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-windows != 'true')
+    env:
+      TARSKI_BIN: tools/tarski/target/debug/tarski.exe
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
+        with:
+          artifact-name: tarski-windows-latest
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🔬 Run release numerical deep oracles and native symbol audits
+        run: |
+          cargo test --locked --profile release-symbols -p fractal_engine --test it --features deep-tests
+          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server --bin fractal_explorer -p fractal_state --example bench_render
+          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render
+
+  check-deep-native-macos:
+    name: 🔬 check-deep-native / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 20
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-tarski-macos
+      - check-lint-rust-macos
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-deep-native-macos == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      needs.check-tarski-macos.result == 'success' &&
+      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-macos != 'true')
+    env:
+      TARSKI_BIN: tools/tarski/target/debug/tarski
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt tarski
+        uses: $/.github/actions/setup-tarski
+        with:
+          artifact-name: tarski-macos-latest
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🔬 Run release numerical deep oracles and native symbol audits
+        run: |
+          cargo test --locked --profile release-symbols -p fractal_engine --test it --features deep-tests
+          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server --bin fractal_explorer -p fractal_state --example bench_render
+          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render
+
+  check-deep-wasm:
+    name: 🕸️ check-deep-wasm / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-tarski
+      - check-lint-rust
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-deep-wasm == 'true' &&
       (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
       (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
       needs.check-tarski.result == 'success' &&
@@ -1106,172 +1297,20 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
-      - name: 🦀 Set up Rust nightly miri
+      - name: 🦀 Set up Rust nightly for Wasm
         uses: $/.github/actions/setup-rust
         with:
           toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
-          components: miri,rust-src
+          components: rust-src
           targets: wasm32-unknown-unknown
           cache: "false"
       - name: 🦀 Set up Rust stable
         uses: $/.github/actions/setup-rust
-      - name: 🔬 Run Miri atomic/SIMD checks, release deep oracles, and symbol audits
+      - name: 🕸️ Run WebAssembly release-symbols audits
         run: |
-          cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
-          cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-          cargo +nightly-2026-12-03 miri test --locked -p fractal_wasm
-          cargo test --locked --release -p fractal_engine --test it --features deep-tests
-          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server
-          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_state --example bench_render
-          cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
-          cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_state --example bench_render
+          cargo build --locked --profile release-symbols --target wasm32-unknown-unknown --target-dir target/wasm-audit -p fractal_engine --lib -p fractal_state --example bench_render
           uv run --locked python -m tools.tasks.build_wasm --profile release-symbols
-          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render target/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
-
-  check-deep-windows:
-    name: 🔬 check-deep / 🖼️ windows
-    runs-on: windows-latest
-    timeout-minutes: 30
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski-windows
-      - check-lint-rust-windows
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-deep-windows == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski-windows.result == 'success' &&
-      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-windows != 'true')
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski.exe
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-windows-latest
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: 🦀 Set up Rust nightly miri
-        uses: $/.github/actions/setup-rust
-        with:
-          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
-          components: miri,rust-src
-          targets: wasm32-unknown-unknown
-          cache: "false"
-      - name: 🦀 Set up Rust stable
-        uses: $/.github/actions/setup-rust
-      - name: 🔬 Run Miri atomic/SIMD checks, release deep oracles, and symbol audits
-        run: |
-          cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
-          cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-          cargo +nightly-2026-12-03 miri test --locked -p fractal_wasm
-          cargo test --locked --release -p fractal_engine --test it --features deep-tests
-          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server
-          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_state --example bench_render
-          cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
-          cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_state --example bench_render
-          uv run --locked python -m tools.tasks.build_wasm --profile release-symbols
-          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render target/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
-
-  check-deep-macos:
-    name: 🔬 check-deep / 🍏 macos
-    runs-on: macos-latest
-    timeout-minutes: 30
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski-macos
-      - check-lint-rust-macos
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-deep-macos == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski-macos.result == 'success' &&
-      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-macos != 'true')
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-macos-latest
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: 🦀 Set up Rust nightly miri
-        uses: $/.github/actions/setup-rust
-        with:
-          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
-          components: miri,rust-src
-          targets: wasm32-unknown-unknown
-          cache: "false"
-      - name: 🦀 Set up Rust stable
-        uses: $/.github/actions/setup-rust
-      - name: 🔬 Run Miri atomic/SIMD checks, release deep oracles, and symbol audits
-        run: |
-          cargo +nightly-2026-12-03 miri test --locked -p fractal_core -- safe_image:: task_control::
-          cargo +nightly-2026-12-03 miri test --locked --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-          cargo +nightly-2026-12-03 miri test --locked -p fractal_wasm
-          cargo test --locked --release -p fractal_engine --test it --features deep-tests
-          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server
-          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_state --example bench_render
-          cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_engine
-          cargo build --locked --profile release-symbols --target wasm32-unknown-unknown -p fractal_state --example bench_render
-          uv run --locked python -m tools.tasks.build_wasm --profile release-symbols
-          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render target/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
-
-  check-mutants:
-    name: 🧬 check-mutants / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    needs: determine-which-jobs
-    if: needs.determine-which-jobs.outputs.check-mutants == 'true'
-    env:
-      CI_BASE_REF: ${{ github.event.inputs.base_ref }}
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: 🦀 Set up Rust stable
-        uses: $/.github/actions/setup-rust
-      - name: 🧪 Set up cargo-nextest
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: 🧬 Set up cargo-mutants
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-mutants@27.1.0
-      - name: 🧬 Run diff-scoped Rust mutation audit (cargo-mutants)
-        run: |
-          uv run --locked python -m tools.tasks.mutants
+          ./tools/tarski/target/debug/tarski check-symbols target/wasm-audit/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm-audit/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
 
   check-tests-ui:
     name: 🧪 check-tests-ui / 🐧 ubuntu
@@ -1697,10 +1736,13 @@ jobs:
       - check-tests-rust
       - check-tests-rust-windows
       - check-tests-rust-macos
-      - check-deep
-      - check-deep-windows
-      - check-deep-macos
-      - check-mutants
+      - check-miri
+      - check-miri-windows
+      - check-miri-macos
+      - check-deep-native
+      - check-deep-native-windows
+      - check-deep-native-macos
+      - check-deep-wasm
       - check-tests-ui
       - check-tests-ui-windows
       - check-tests-ui-macos

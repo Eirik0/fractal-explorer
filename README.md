@@ -19,10 +19,10 @@ occupied) to an `OffscreenCanvas` inside a Web Worker:
   checks and Brent's cycle detection with selectable render strategies
   (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`, `Mariani-Silver (Quadtree)`, and
   `Scanline`).
-- **Responsive browser frontend:** Uses Pointer Events with pointer capture for panning,
-  cursor-centered wheel zooming, optional native HiDPI (`devicePixelRatio`) rendering, and live
-  settings for fractal parameters, thread count, iterations, UI theme, and cyclic RGB color
-  palettes.
+- **Responsive browser frontend:** Uses Pointer Events with pointer capture for panning and
+  two-finger pinch-to-zoom, cursor-centered wheel zooming, optional native HiDPI
+  (`devicePixelRatio`) rendering, and live settings for fractal parameters, thread count,
+  iterations, UI theme, and cyclic RGB color palettes.
 
 ## Prerequisites
 
@@ -105,8 +105,9 @@ launch:
 
 ## Controls
 
-- **Pan:** Primary-button drag (or touch drag) on the canvas.
-- **Zoom:** Scroll wheel over the canvas (zooms centered on the pointer).
+- **Pan:** Primary-button drag (or one-finger touch drag) on the canvas.
+- **Zoom:** Scroll wheel over the canvas (zooms centered on the pointer), or two-finger pinch on
+  touchscreens (simultaneous zoom and midpoint pan).
 - **Reset View (`↺`, `R`, or `Home`):** Recenter and reset the viewport to its default bounds.
 - **Settings (`⚙`):**
   - **General:** Panel theme (opacity, background/text colors) and display (native HiDPI pixel
@@ -136,8 +137,8 @@ launch:
 | `just check-architecture`              | Run `tarski` repository topology, file/directory budgets, `*_api.ts` contract parity, and `proof-ref:` verification                                                |
 | `just check-thresholds`                | Reject lint-ceiling relaxations or reintroduced baseline waivers on changes touching Stratum `S1`                                                                  |
 | `just metrics`                         | Report non-blocking Git co-change, stem-count, `> 500`-line `S1` radar, surface, waiver, and bundle telemetry                                                      |
-| `just check-deep`                      | Run Miri on atomic/SIMD modules, release high-iteration numerical oracles, and `release-symbols` FMA audits                                                        |
-| `just check-mutants`                   | Run Tier-3 diff-scoped `cargo-mutants` audit against `origin/main` over changed workspace Rust crates                                                              |
+| `just check-deep`                      | Run incremental parallel Tier-2 Miri checks, release numerical oracles, and `release-symbols` FMA audits (`--all`, `--explain`, `-j N`)                            |
+| `just check-mutants`                   | Run local offline Tier-3 diff-scoped `cargo-mutants` audit against `origin/main` over changed workspace Rust crates                                                |
 | `just check-embed`                     | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`                                                                          |
 | `just package-vsix`                    | Compile the zero-dependency VS Code LSP client and assemble `target/vscode-tarski/vscode-tarski-<version>.vsix`                                                    |
 | `just install-vsix`                    | Compile, verify, and install `vscode-tarski-<version>.vsix` into the local VS Code-compatible editor (`*args` forwarded)                                           |

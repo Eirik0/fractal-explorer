@@ -236,6 +236,27 @@ toolchains = ["node"]
 targets = ["core-pkg"]
 step_name = "Clippy"
 run = ["cargo clippy --locked --workspace --all-targets --features other_pkg/deep -- -D warnings"]
+
+[[jobs]]
+id = "check-miri"
+emoji = "M"
+tier = "deep"
+toolchains = ["node"]
+needs = ["check-lint-rust"]
+targets = ["core-pkg"]
+step_name = "Miri"
+run = ["cargo +nightly-2026-12-03 miri test --locked --lib -p core_pkg"]
+
+[[jobs]]
+id = "check-deep-native"
+emoji = "D"
+tier = "deep"
+toolchains = ["node"]
+tool_deps = ["tarski"]
+needs = ["check-tarski", "check-lint-rust"]
+targets = ["core-pkg"]
+step_name = "DeepNative"
+run = ["./tools/tarski/target/debug/tarski check-symbols target/bin"]
 """.lstrip(),
     encoding="utf-8",
   )
@@ -253,6 +274,7 @@ def test_parse_cli_args_and_sanitized_subprocess_env(
   assert opts.jobs == 3
   assert opts.repo_root == tmp_path.resolve()
 
+  assert cli.parse_cli_args(["deep"]) is not None
   assert cli.parse_cli_args(["fix"]) is not None
   assert cli.parse_cli_args(["fix-lint-rust", "--jobs", "1"]) is not None
   assert cli.parse_cli_args([]) is None
@@ -322,6 +344,47 @@ def test_run_cli_incremental_check_runs_prebuilt_tarski_per_job_and_invalidates_
   assert cli.run_cli(["check"], repo_root=repo, err_stream=io.StringIO()) == 0
   vsix_only_tsc = [c for c in runner.calls if "tools/vscode-tarski/tsconfig.json" in c]
   assert len(vsix_only_tsc) == 1
+
+
+def test_run_cli_deep_mode_auto_builds_missing_tarski_and_preserves_tier1_cache(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  repo = tmp_path / "deep repo"
+  _seed_synthetic_repo(repo)
+  runner = _SyntheticRunner(repo)
+  monkeypatch.delenv("CI", raising=False)
+  monkeypatch.delenv("TARSKI_BIN", raising=False)
+  monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
+  monkeypatch.setattr(cli, "run_process", runner)
+
+  tarski_bin = repo / "tools" / "tarski" / "target" / "debug" / _tarski_exe_name()
+  assert not tarski_bin.exists()
+
+  deep_err1 = io.StringIO()
+  assert cli.run_cli(["deep", "--explain", "-j", "1"], repo_root=repo, err_stream=deep_err1) == 0
+  assert "deep: 2 ran, 0 cached" in deep_err1.getvalue()
+  assert tarski_bin.is_file()
+  assert any("--bin" in c and "tarski" in c for c in runner.calls)
+  assert any("miri" in c for c in runner.calls)
+  assert any("check-symbols" in c for c in runner.calls)
+
+  runner.calls.clear()
+  deep_err2 = io.StringIO()
+  assert cli.run_cli(["deep"], repo_root=repo, err_stream=deep_err2) == 0
+  assert runner.calls == []
+  assert "deep: 0 ran, 2 cached" in deep_err2.getvalue()
+
+  # Running deep after check must not evict Tier-1 expected_outputs from shared _files.json.
+  assert cli.run_cli(["check", "-j", "1"], repo_root=repo, err_stream=io.StringIO()) == 0
+  files_cache_path = repo / ".cache" / "check" / "_files.json"
+  tarski_key = f"tools/tarski/target/debug/{_tarski_exe_name()}"
+  assert tarski_key in json.loads(files_cache_path.read_text(encoding="utf-8"))["files"]
+  runner.calls.clear()
+  assert cli.run_cli(["deep"], repo_root=repo, err_stream=io.StringIO()) == 0
+  assert tarski_key in json.loads(files_cache_path.read_text(encoding="utf-8"))["files"]
+  assert cli.run_cli(["check"], repo_root=repo, err_stream=io.StringIO()) == 0
+  assert runner.calls == []
 
 
 def test_run_cli_expected_output_digests_run_all_and_ci_bypass(

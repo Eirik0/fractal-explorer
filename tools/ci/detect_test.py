@@ -17,7 +17,7 @@ from tools.ci import config, decoders, detect, git_cli
 IGNORED_SCAN_DIRS = frozenset(
   {".cache", ".git", ".hypothesis", ".pytest_cache", ".venv", "node_modules", "target"}
 )
-EXPECTED_S1_RUST_JOBS = frozenset(
+EXPECTED_FOUNDATION_RUST_JOBS = frozenset(
   {
     "check-spelling",
     "check-format-rust",
@@ -27,10 +27,13 @@ EXPECTED_S1_RUST_JOBS = frozenset(
     "check-lint-rust",
     "check-lint-rust-ast",
     "check-tests-rust",
-    "check-deep",
+    "check-miri",
+    "check-deep-native",
+    "check-deep-wasm",
     "build-release",
   }
 )
+EXPECTED_HOST_RUST_JOBS = EXPECTED_FOUNDATION_RUST_JOBS - {"check-miri", "check-deep-wasm"}
 
 
 def _discover_host_and_foundation_rust_sources() -> tuple[str, str]:
@@ -69,29 +72,21 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
   dispatch_plan = detect.evaluate_changes(live_cfg, "workflow_dispatch", ())
   assert all(item.run for item in dispatch_plan.decisions)
 
-  scoped_plan = detect.evaluate_changes(
-    live_cfg, "workflow_dispatch", (), dispatch_scope="check-mutants"
-  )
-  assert [item.job.id for item in scoped_plan.decisions if item.run] == ["check-mutants"]
-
-  with pytest.raises(ValueError, match="Invalid CI_DISPATCH_SCOPE"):
-    detect.evaluate_changes(live_cfg, "workflow_dispatch", (), dispatch_scope="check-tarski")
-
   infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
-  assert all(item.run for item in infra_plan.decisions if not item.job.dispatch_only)
-  assert not any(item.run for item in infra_plan.decisions if item.job.dispatch_only)
-  assert "*(workflow_dispatch only)*" in detect.render_detection_summary(infra_plan)
+  assert all(item.run for item in infra_plan.decisions)
 
   host_main, foundation_lib = _discover_host_and_foundation_rust_sources()
-  for rust_path in (host_main, foundation_lib):
+  for rust_path, expected_jobs in (
+    (host_main, EXPECTED_HOST_RUST_JOBS),
+    (foundation_lib, EXPECTED_FOUNDATION_RUST_JOBS),
+  ):
     rust_plan = detect.evaluate_changes(live_cfg, "pull_request", (rust_path,))
     scheduled = {item.job.id for item in rust_plan.decisions if item.run}
-    assert scheduled == EXPECTED_S1_RUST_JOBS
-    assert "check-mutants" not in scheduled
+    assert scheduled == expected_jobs
     assert "check-tests-vsix" not in scheduled
     assert all(not item.matrix_run for item in rust_plan.decisions if not item.job.os_matrix)
     summary = detect.render_detection_summary(rust_plan)
-    assert f"**10 / {len(live_cfg.jobs)}**" in summary
+    assert f"**{len(expected_jobs)} / {len(live_cfg.jobs)}**" in summary
     assert f"`{rust_path}`" in summary
 
   vsix_plan = detect.evaluate_changes(
@@ -159,7 +154,9 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
     "check-lint-css",
     "check-lint-html",
     "check-tests-rust",
-    "check-deep",
+    "check-miri",
+    "check-deep-native",
+    "check-deep-wasm",
   }.isdisjoint(ui_jobs)
 
   if dep_prefix:
@@ -180,12 +177,7 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   unowned_plan = detect.evaluate_changes(live_cfg, "pull_request", ("SECURITY.md",))
   assert unowned_plan.unconditional_reason is not None
   assert "Unowned paths" in unowned_plan.unconditional_reason
-  assert all(
-    item.run and item.matched_files == ("SECURITY.md",)
-    for item in unowned_plan.decisions
-    if not item.job.dispatch_only
-  )
-  assert not any(item.run for item in unowned_plan.decisions if item.job.dispatch_only)
+  assert all(item.run and item.matched_files == ("SECURITY.md",) for item in unowned_plan.decisions)
 
   filtered_job = config.JobSpec(
     id="check-downstream-ts",
@@ -329,7 +321,8 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     if item.run
   }
   assert {
-    "check-deep",
+    "check-deep-native",
+    "check-deep-wasm",
     "check-deny",
     "check-format-rust",
     "check-lint-python",
@@ -338,9 +331,7 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     "check-tests-vsix",
     "check-thresholds",
   } <= s0_jobs
-  assert "check-lint-rust" not in s0_jobs
-  assert "check-tests-rust" not in s0_jobs
-  assert "build-release" not in s0_jobs
+  assert {"check-miri", "check-lint-rust", "check-tests-rust", "build-release"}.isdisjoint(s0_jobs)
 
   build_release_job = next(job for job in live_cfg.jobs if job.id == "build-release")
   build_release_inputs = set(
@@ -370,7 +361,9 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
       "check-lint-rust",
       "check-tests-python",
       "check-tests-rust",
-      "check-deep",
+      "check-miri",
+      "check-deep-native",
+      "check-deep-wasm",
       "check-deny",
       "build-release",
     } <= manifest_jobs
@@ -389,11 +382,11 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
       "check-format-rust",
       "check-lint-rust",
       "check-tests-rust",
-      "check-deep",
     }
     if src_rel in build_release_inputs:
       expected_src_jobs.add("build-release")
     assert expected_src_jobs <= src_jobs
+    assert src_jobs & {"check-miri", "check-deep-native", "check-deep-wasm"}
     if src_rel not in build_release_inputs:
       assert "build-release" not in src_jobs
 
@@ -538,7 +531,7 @@ def test_producer_matrix_closure_and_agent_docs_split() -> None:
 
   for matrix_path, expected_consumer in (
     ("tools/tarski/crates/tarski/src/main.rs", "check-tarski"),
-    (foundation_lib, "check-deep"),
+    (foundation_lib, "check-deep-native"),
     ("tools/tasks/clean.py", "check-tests-python"),
     (".agents/review_overlay.md", "check-tests-python"),
     (".agents/skills/review-loop/references/checklist.md", "check-tests-python"),
@@ -571,9 +564,10 @@ def test_resolve_job_inputs_map_and_match_files() -> None:
 
   with_tools = detect.resolve_job_inputs_map(live_cfg, sample_files, include_tool_deps=True)
   without_tools = detect.resolve_job_inputs_map(live_cfg, sample_files, include_tool_deps=False)
-  assert with_tools["check-mutants"] == ()
   assert "tools/tarski/crates/tarski/src/main.rs" in with_tools["check-lint-ts"]
   assert "tools/tarski/crates/tarski/src/main.rs" not in without_tools["check-lint-ts"]
+  assert "tools/tarski/crates/tarski/src/main.rs" in with_tools["check-deep-native"]
+  assert "tools/tarski/crates/tarski/src/main.rs" not in with_tools["check-miri"]
   assert {"mise.toml", "project.toml", "stray_unowned.txt", "tarski.toml"} <= set(
     with_tools["check-lint-ts"]
   )
@@ -597,8 +591,7 @@ def test_pr_change_detection_schedules_exact_rust_pipeline_for_foundation_files(
   changed = tuple(f"{foundation_src}/{stem}.rs" for stem in stems)
   plan = detect.evaluate_changes(live_cfg, "pull_request", changed)
   scheduled = {item.job.id for item in plan.decisions if item.run}
-  assert scheduled == EXPECTED_S1_RUST_JOBS
-  assert not any(item.run for item in plan.decisions if item.job.dispatch_only)
+  assert scheduled == EXPECTED_FOUNDATION_RUST_JOBS
 
 
 @settings(max_examples=30)

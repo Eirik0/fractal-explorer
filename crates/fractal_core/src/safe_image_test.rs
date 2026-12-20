@@ -310,7 +310,12 @@ fn dirty_tile_batch_coalesces_word_updates_flushes_on_word_switch_and_drop() {
 
 #[test]
 fn concurrent_dirty_tile_batching_and_drain_preserve_all_pixels() {
-  let size = Size::new(70, 8);
+  #[cfg(miri)]
+  const HEIGHT: u32 = 2;
+  #[cfg(not(miri))]
+  const HEIGHT: u32 = 8;
+
+  let size = Size::new(70, HEIGHT);
   let image = Arc::new(SafeImage::new(size));
   let (left, right) = image.as_view().split_vertically();
   let left_width = left.bounds().size.width;

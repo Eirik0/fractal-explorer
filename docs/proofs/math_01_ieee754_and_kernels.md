@@ -53,11 +53,12 @@ subnormal floats without collapsing adjacent pixel steps).
 
 ## Exponential Zoom Anchor Invariance
 
-**Symbols:** `MAX_ZOOM_FACTOR`, `MIN_ZOOM_FACTOR`, `CartesianSpace::zoom` in
-`crates/fractal_core/src/cartesian_space.rs`.
+**Symbols:** `MAX_ZOOM_FACTOR`, `MAX_ZOOM_STEPS`, `MIN_ZOOM_FACTOR`,
+`CartesianSpace::{apply_zoom_step, zoom}` in `crates/fractal_core/src/cartesian_space.rs`.
 
-Given clamped zoom step $z \in [-0.5, 0.5]$ and normalized screen anchor $(u_x, u_y)$ expressed in
-pixel units $(p_x, p_y) = (u_x W, u_y H)$, `zoom` updates:
+Larger command factors (clamped to $[-4.0, 4.0]$) decompose into at most $8$ sequential steps $z \in
+[-0.5, 0.5]$. For each clamped zoom step $z \in [-0.5, 0.5]$ and normalized screen anchor $(u_x,
+u_y)$ expressed in pixel units $(p_x, p_y) = (u_x W, u_y H)$, `zoom` updates:
 
 $$
 s' = s \cdot e^{-z}, \qquad \Delta s = s - s', \qquad x_0' = x_0 + p_x \Delta s, \qquad y_0' =

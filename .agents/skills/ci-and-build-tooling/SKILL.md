@@ -40,18 +40,19 @@ cross-OS CI stay strictly synchronized and drop-in portable.
     static GitHub check name and per-OS `needs` swimlane (`check-tarski` directly feeding
     `tool_deps = ["tarski"]` jobs `check-architecture`, `check-thresholds`, `check-lint-css`,
     `check-lint-html`, `check-lint-ts`, `check-lint-python`, `check-lint-rust-ast`,
-    `check-tests-python`, and `check-deep`, and transitively gating primary-chained jobs
-    `check-tests-ui`, `check-tests-vsix`, and `build-release` on primary `check-tarski` while
-    skipping Windows/macOS `check-tarski-*` legs via per-leg `determine-which-jobs` outputs
-    (`<yaml_id>`) when only primary-OS consumers run).
+    `check-tests-python`, `check-deep-native`, and `check-deep-wasm`, and transitively gating
+    primary-chained jobs `check-tests-ui`, `check-tests-vsix`, and `build-release` on primary
+    `check-tarski` while skipping Windows/macOS `check-tarski-*` legs via per-leg
+    `determine-which-jobs` outputs (`<yaml_id>`) when only primary-OS consumers run).
   - `check-tarski` (`produces_tool = "tarski"`) uploads the compiled per-OS `tarski` binary, and
     downstream `tool_deps = ["tarski"]` jobs (`check-architecture`, `check-thresholds`,
     `check-lint-css`, `check-lint-html`, and `check-lint-rust-ast` with `0` toolchains;
     `check-lint-ts` alongside `node`; `check-lint-python` and `check-tests-python` alongside
-    `python` with `0` Rust toolchain; `check-deep` for cross-OS symbol verification) download it via
-    `$/.github/actions/setup-tarski` with static `TARSKI_BIN` job `env:` wiring (`git_diff.py` fails
-    fast when `TARSKI_BIN` is set and missing, reuses warm `tools/tarski/target/debug/` locally, and
-    auto-builds once when unset and missing/stale).
+    `python` with `0` Rust toolchain; `check-deep-native` across 3 OSes and `check-deep-wasm` on
+    Ubuntu for symbol verification) download it via `$/.github/actions/setup-tarski` with static
+    `TARSKI_BIN` job `env:` wiring (`git_diff.py` fails fast when `TARSKI_BIN` is set and missing,
+    reuses warm `tools/tarski/target/debug/` locally, and auto-builds once when unset and
+    missing/stale).
 - **Single required branch-protection gate:** `tools/ci/gate.py` (`ci-gate`) aggregates all unrolled
   per-OS legs into one required status check and renders the `$GITHUB_STEP_SUMMARY` scorecard.
 
@@ -70,22 +71,22 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   CLI flags aligned with `.github/ci.toml` (`alias run := run-server-release` and
   `alias run-dev := run-server-dev` forwarding `*args` including `--no-open` in
   `tools/launcher/dev.py` while keeping `check-*`/`fix-*` without aliases, incremental
-  content-addressed `check *args` / `fix *args` / `fix-lint-rust *args` via `tools/tasks/check/`
-  with tool caches consolidated under `.cache/`, `check-tarski` running `tarski` clippy, rustdoc,
-  nextest, and `cargo build --bin tarski` under `CLIPPY_CONF_DIR="."`, `check-architecture` running
-  `tarski check --domain=topology,proofs`, `check-thresholds` with `fetch_depth = 0`,
-  `check-format-*`, `check-lint-*` (with `check-lint-{css,html,ts,python,rust-ast}` running
-  `tarski check --domain=<domain>` and `check-lint-rust` scoping Clippy strictly to `--workspace`
-  `S1` crates), `check-types-*`, `check-tests-{python,rust,ui,vsix}`, `package-vsix` /
-  `install-vsix` (assembling and locally installing deterministic `.vsix` archives via
-  standard-library `tools/tasks/package_vsix.py`), `check-deep`, `check-mutants`
-  (`dispatch_only = true` with zero dead trigger globs, selective `workflow_dispatch` `scope` +
-  `base_ref` inputs, `fetch_depth = 0`, exact-semver-pinned `cargo-mutants` via SHA-pinned
-  `taiki-e/install-action`, invoking `tools/tasks/mutants.py`), `check-embed` scoped to the host
-  server crate, dual-lockfile `check-deny`, and local telemetry `just metrics`), verified via
-  `just --dump --dump-format json` in `tools/ci/generator_test.py` and `tools/ci/detect_test.py`
-  plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and
-  `docs/style/**`.
+  content-addressed `check *args` / `check-deep *args` / `fix *args` / `fix-lint-rust *args` via
+  `tools/tasks/check/` with tool caches consolidated under `.cache/`, `check-tarski` running
+  `tarski` clippy, rustdoc, nextest, and `cargo build --bin tarski` under `CLIPPY_CONF_DIR="."`,
+  `check-architecture` running `tarski check --domain=topology,proofs`, `check-thresholds` with
+  `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
+  `check-lint-{css,html,ts,python,rust-ast}` running `tarski check --domain=<domain>` and
+  `check-lint-rust` scoping Clippy strictly to `--workspace` `S1` crates), `check-types-*`,
+  `check-tests-{python,rust,ui,vsix}`, `package-vsix` / `install-vsix` (assembling and locally
+  installing deterministic `.vsix` archives via standard-library `tools/tasks/package_vsix.py`),
+  parallel Tier-2 `check-miri` / `check-deep-native` / `check-deep-wasm` (`tier = "deep"` on
+  `[[jobs]]` in `.github/ci.toml`, defaulting to `"check"`, and driven locally via incremental
+  `just check-deep`), offline-only local `check-mutants` (invoking `tools/tasks/mutants.py`),
+  `check-embed` scoped to the host server crate, dual-lockfile `check-deny`, and local telemetry
+  `just metrics`), verified via `just --dump --dump-format json` in `tools/ci/generator_test.py` and
+  `tools/ci/detect_test.py` plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`,
+  `docs/proofs/**`, and `docs/style/**`.
 - **Isolated Stratum `S0` `tools/tarski` & dual-lockfile `cargo-deny`:** Keep `tools/tarski` in root
   `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and `tools/tarski/deny.toml`
   (`multiple-versions = "allow"`), cached separately via `Swatinem/rust-cache` `workspaces` in
@@ -102,13 +103,13 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `cargo fetch --locked --manifest-path tools/tarski/Cargo.toml`) with `just fix` ordering
   `fix-contracts -> fix-ci -> fix-lint -> fix-format`. When chaining commands in Windows PowerShell
   5.1, use `; if ($LastExitCode -eq 0) { ... }`, never `&&`.
-- **Nightly Miri + pinned Rust ordering & test isolation:** Jobs combining Miri and pinned Cargo
-  commands (`check-deep`) must declare `toolchains = ["rust-miri", "rust"]` (nightly first,
-  `rust-toolchain.toml` second) and pass triple-scoped `x86_64` target-feature flags so `aarch64`
-  hosts stay unaffected. Keep static hermetic test `[env]` (`GIT_CONFIG_GLOBAL = ""`,
-  `GIT_CONFIG_NOSYSTEM = "1"`, `PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"`) in `.cargo/config.toml`
-  and `[profile.default]` `slow-timeout = { period = "2s", terminate-after = 1 }` in
-  `.config/nextest.toml`.
+- **Nightly Wasm + pinned Rust ordering & test isolation:** Jobs combining nightly Wasm and pinned
+  Cargo commands (`check-deep-wasm`) must declare `toolchains = ["python", "rust-wasm", "rust"]`
+  (nightly before `rust-toolchain.toml`), while `check-miri` and `check-deep-native` pass
+  triple-scoped `x86_64` target-feature flags so `aarch64` hosts stay unaffected. Keep static
+  hermetic test `[env]` (`GIT_CONFIG_GLOBAL = ""`, `GIT_CONFIG_NOSYSTEM = "1"`,
+  `PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"`) in `.cargo/config.toml` and `[profile.default]`
+  `slow-timeout = { period = "2s", terminate-after = 1 }` in `.config/nextest.toml`.
 
 ## GitHub Actions Expression, `zizmor`, & YAML Hazards
 
