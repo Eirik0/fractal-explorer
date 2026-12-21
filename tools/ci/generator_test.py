@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import cast
 
+import pytest
 from hypothesis import given, settings, strategies as st
 
 from tools.ci import config, decoders, generator
@@ -53,6 +54,7 @@ os = "ubuntu-latest"
 """
 
 
+@pytest.mark.live_repo
 def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path) -> None:
   live_cfg = config.load_config()
   legs = config.expand_job_legs(live_cfg)
@@ -131,6 +133,7 @@ run = ["npx knip"]
   assert "  - name: Run" in dumped
 
 
+@pytest.mark.live_repo
 def test_swimlane_affinity_keeps_primary_chained_matrix_legs_off_tarski_windows() -> None:
   live_cfg = config.load_config()
   rendered_yaml = generator.render_workflow(live_cfg)
@@ -267,6 +270,7 @@ def _is_cargo_locked_target_cmd(cmd: str) -> bool:
   )
 
 
+@pytest.mark.live_repo
 def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
   live_cfg = config.load_config()
   assert generator.check_or_write_workflow(check_only=True) is None
@@ -341,6 +345,7 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
   assert covered_domains == {"topology", "proofs", "rust", "ts", "python", "css", "html"}
 
 
+@pytest.mark.live_repo
 def test_nightly_pin_and_locked_flags() -> None:
   live_cfg = config.load_config()
   ci_nightly = live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"]
@@ -362,6 +367,105 @@ def test_nightly_pin_and_locked_flags() -> None:
     cmd for job in live_cfg.jobs for cmd in job.run if _is_cargo_locked_target_cmd(cmd)
   ]
   assert all("--locked" in cmd for cmd in locked_ci_cmds)
+
+
+def test_audit_workflow_permissions_enforces_least_privilege_and_blocks_bypasses(
+  tmp_path: Path,
+) -> None:
+  bad_cases = (
+    (
+      (
+        "permissions: {}\njobs:\n  b:\n    permissions:\n      contents: read\n"
+        "    steps:\n      - uses: actions/configure-pages@deadbeef\n"
+      ),
+      "configure-pages",
+    ),
+    (
+      (
+        "permissions: {}\njobs:\n  d:\n    permissions:\n      pages: write\n"
+        "    steps:\n      - uses: actions/deploy-pages@deadbeef\n"
+      ),
+      "deploy-pages",
+    ),
+    (
+      "permissions: {}\njobs:\n  b:\n    permissions: write-all\n    steps:\n      - run: echo\n",
+      "write-all",
+    ),
+    (
+      (
+        "permissions: {}\njobs:\n  b:\n    permissions: { contents: write }\n"
+        "    steps:\n      - run: echo\n"
+      ),
+      "non-block permissions",
+    ),
+    (
+      ("permissions:\n  contents: write # sneaky\njobs:\n  b:\n    steps:\n      - run: echo\n"),
+      "top-level: unexpected contents: write",
+    ),
+    (
+      (
+        "permissions: {}\njobs:\n  b:\n    permissions:\n      contents: write # sneaky\n"
+        "    steps:\n      - run: echo\n"
+      ),
+      "unexpected contents: write",
+    ),
+    (
+      (
+        "permissions: {}\njobs:\n  b:\n    permissions:\n      attestations: write\n"
+        "    steps:\n      - run: echo\n"
+      ),
+      "unexpected attestations: write",
+    ),
+    (
+      (
+        "permissions: {}\njobs:\n  b:\n    permissions:\n      packages: write\n"
+        "    steps:\n      - run: echo\n"
+      ),
+      "unexpected packages: write",
+    ),
+    (
+      (
+        "permissions: {}\njobs:\n  # Section:\n  ok:\n    permissions:\n      contents: read\n"
+        "    steps:\n      - run: echo\n  bad: # notify\n    permissions: write-all\n"
+        "    steps:\n      - run: echo\n"
+      ),
+      "bad: disallowed or non-block permissions value 'write-all'",
+    ),
+  )
+  for sample, expected in bad_cases:
+    errs = generator.audit_workflow_permissions(sample)
+    assert any(expected in err for err in errs), (expected, errs)
+
+  (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
+  (tmp_path / ".github" / "workflows").mkdir(parents=True)
+  (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
+  (tmp_path / ".github" / "actions" / "setup-node" / "action.yaml").write_text(
+    "name: node\n", encoding="utf-8"
+  )
+  cfg_path = tmp_path / ".github" / "ci.toml"
+  wf_path = tmp_path / ".github" / "workflows" / "ci.yaml"
+  cfg_path.write_text(
+    MINIMAL_TOML_HEADER
+    + """
+[[jobs]]
+id = "lint"
+emoji = "✨"
+toolchains = ["node"]
+paths = ["@node"]
+step_name = "Lint"
+run = ["echo ok"]
+""",
+    encoding="utf-8",
+  )
+  assert generator.check_or_write_workflow(False, cfg_path, wf_path, tmp_path) is None
+  (tmp_path / ".github" / "workflows" / "deploy.yml").write_text(
+    "permissions: {}\njobs:\n  d:\n    permissions: write-all\n    steps:\n      - run: echo\n",
+    encoding="utf-8",
+  )
+  err = generator.check_or_write_workflow(True, cfg_path, wf_path, tmp_path)
+  assert err is not None
+  assert "deploy.yml" in err
+  assert "write-all" in err
 
 
 @settings(max_examples=40)

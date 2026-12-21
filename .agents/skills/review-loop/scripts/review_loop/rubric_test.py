@@ -201,6 +201,7 @@ def test_dynamic_routing_activates_orthogonal_lenses_and_skips_subtractive_on_te
   ]
 
 
+@pytest.mark.live_repo
 def test_live_repo_specialist_rules_have_zero_pairwise_path_overlap(tmp_path: Path) -> None:
   tracked = [line for line in run_git(DEFAULT_REPO_ROOT, "ls-files", "-z").split("\0") if line]
   assert tracked
@@ -269,6 +270,7 @@ def test_live_repo_specialist_rules_have_zero_pairwise_path_overlap(tmp_path: Pa
     select_active_lens_ids(["src/lib.rs"], repo_root=bad_repo)
 
 
+@pytest.mark.live_repo
 def test_live_checklist_slicing_overlay_merge_and_scoped_neighborhood(tmp_path: Path) -> None:
   live_all = load_lens_specs(["justfile", "docs/proofs/math_01_ieee754_and_kernels.md"])
   assert any("Project-Specific Domain Checks" in spec.rubric_markdown for spec in live_all)

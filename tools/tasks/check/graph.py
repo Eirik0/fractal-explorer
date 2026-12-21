@@ -364,7 +364,13 @@ def _make_generator_fixers(
 
 def _resolve_ci_generator_inputs(config: CiConfig, all_files: tuple[str, ...]) -> tuple[str, ...]:
   ci_tools = config.targets["ci-tools"].paths if "ci-tools" in config.targets else ("tools/ci/**",)
-  ci_pats = (*ci_tools, *config.always_trigger_paths, "pyproject.toml", "uv.lock")
+  ci_pats = (
+    *ci_tools,
+    *config.always_trigger_paths,
+    ".github/workflows/**",
+    "pyproject.toml",
+    "uv.lock",
+  )
   return tuple(sorted(set(detect.match_files(ci_pats, all_files))))
 
 

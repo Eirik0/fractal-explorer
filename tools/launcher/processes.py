@@ -32,7 +32,6 @@ class LauncherConfig:
 
 
 class _ProcessConfig(TypedDict):
-  cwd: Path
   stdout: int
   stderr: int
   text: Literal[True]
@@ -42,7 +41,6 @@ class _ProcessConfig(TypedDict):
 
 
 PROCESS_CONFIG: _ProcessConfig = {
-  "cwd": REPO_ROOT,
   "stdout": subprocess.PIPE,
   "stderr": subprocess.STDOUT,
   "text": True,
@@ -62,6 +60,7 @@ def start_backend_dev(
   binary_path = str(REPO_ROOT / "target" / "debug" / binary_name)
   return subprocess.Popen(
     [binary_path, "--port", str(cfg.backend_port), "--no-open"],
+    cwd=REPO_ROOT,
     env=_env_with_dev_token(cfg.dev_auth_env, dev_token),
     **PROCESS_CONFIG,
   )
@@ -85,6 +84,7 @@ def start_vite_server(
       str(cfg.frontend_port),
       "--strictPort",
     ],
+    cwd=REPO_ROOT,
     env=_env_with_dev_token(cfg.dev_auth_env, dev_token),
     **PROCESS_CONFIG,
   )
@@ -118,14 +118,16 @@ def start_vite_page_server(
       str(port),
       "--strictPort",
     ],
+    cwd=REPO_ROOT,
     env=env,
     **PROCESS_CONFIG,
   )
 
 
-def load_launcher_config(repo_root: Path = REPO_ROOT) -> LauncherConfig:
+def load_launcher_config(repo_root: Path | None = None) -> LauncherConfig:
   """Read and validate [launcher] settings from project.toml."""
-  manifest_path = repo_root / "project.toml"
+  resolved_root = REPO_ROOT if repo_root is None else repo_root
+  manifest_path = resolved_root / "project.toml"
   doc = load_toml_object(manifest_path.read_text(encoding="utf-8"))
   raw_launcher = doc.get("launcher")
   if not isinstance(raw_launcher, Mapping):

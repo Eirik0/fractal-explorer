@@ -150,6 +150,7 @@ id = "check-spelling"
 emoji = "📖"
 toolchains = ["node"]
 targets = ["*"]
+paths = [".cspell.json"]
 step_name = "📖 Check spelling (cspell)"
 run = ['npx cspell "**" --no-progress --cache --cache-location .cache/cspell']
 
@@ -221,6 +222,7 @@ filter_globs = ["**/*.toml"]
 paths = [
   ".gitattributes",
   ".gitignore",
+  ".tombi.toml",
   "@python",
 ]
 step_name = "🧹 Check format (tombi)"
@@ -257,6 +259,7 @@ toolchains = []
 tool_deps = ["tarski"]
 needs = ["check-tarski"]
 targets = ["*"]
+paths = ["knip.json"]
 step_name = "🧭 Verify topology, contracts, and proof-ref parity (tarski)"
 run = ["./tools/tarski/target/debug/tarski check --domain=topology,proofs"]
 
@@ -268,6 +271,15 @@ tool_deps = ["tarski"]
 needs = ["check-tarski"]
 fetch_depth = 0
 targets = ["*"]
+paths = [
+  ".clippy.toml",
+  ".oxfmtrc.json",
+  ".oxlintrc.json",
+  ".ruff.toml",
+  ".rumdl.toml",
+  ".rustfmt.toml",
+  ".tombi.toml",
+]
 step_name = "📏 Check S1 threshold ceilings (tarski)"
 run = ["./tools/tarski/target/debug/tarski check-thresholds"]
 
@@ -313,7 +325,6 @@ filter_globs = [
   "**/*.tsx",
 ]
 paths = [
-  ".cspell.json",
   ".gitignore",
   ".oxfmtrc.json",
   ".oxlintrc.json",
@@ -325,6 +336,7 @@ step_name = "✨ Check lint (oxlint, knip, & S0 TS AST)"
 run = [
   "npx oxlint .",
   "npx knip",
+  "npx knip --production",
   "./tools/tarski/target/debug/tarski check --domain=ts",
 ]
 
@@ -412,6 +424,7 @@ targets = ["*"]
 filter_globs = ["**/*.toml"]
 paths = [
   ".gitignore",
+  ".tombi.toml",
   "@python",
 ]
 step_name = "✨ Check lint (tombi)"

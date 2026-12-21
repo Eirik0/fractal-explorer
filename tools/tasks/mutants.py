@@ -29,26 +29,27 @@ def main() -> None:
 def run_cli(
   argv: Sequence[str] | None = None,
   *,
-  repo_root: Path = REPO_ROOT,
+  repo_root: Path | None = None,
   out_stream: TextIO | None = None,
   err_stream: TextIO | None = None,
 ) -> int:
   """Run diff-scoped cargo-mutants audit; return 0 on pass/empty diff, 1 on failure, 2 on usage."""
   stdout = sys.stdout if out_stream is None else out_stream
   stderr = sys.stderr if err_stream is None else err_stream
+  resolved_root = REPO_ROOT if repo_root is None else repo_root
   parsed = _parse_args(sys.argv[1:] if argv is None else argv, stderr)
   if parsed is None:
     return 2
 
   try:
     base_ref = resolve_base_ref(parsed.base)
-    diff_text = collect_rust_diff(repo_root, base_ref)
+    diff_text = collect_rust_diff(resolved_root, base_ref)
     if not diff_text.strip():
       stdout.write(
         f"check-mutants: no workspace Rust diff against '{base_ref}'; skipping mutation audit.\n"
       )
       return 0
-    return run_cargo_mutants(repo_root, diff_text, err_stream=stderr)
+    return run_cargo_mutants(resolved_root, diff_text, err_stream=stderr)
   except FileNotFoundError as err:
     stderr.write(f"check-mutants error: {err}\n")
     if "cargo-mutants" in str(err):

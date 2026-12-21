@@ -9,6 +9,7 @@ import pytest
 from tools.ci import config, gate
 
 
+@pytest.mark.live_repo
 def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() -> None:
   live_cfg = config.load_config()
   legs = config.expand_job_legs(live_cfg)
@@ -91,6 +92,7 @@ def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() ->
   assert "| — | 🚫 Blocked" in gate.render_gate_summary(det_fail_report)
 
 
+@pytest.mark.live_repo
 def test_gate_cli_writes_summary_and_returns_expected_exit_codes(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,

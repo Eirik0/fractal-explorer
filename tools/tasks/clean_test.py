@@ -9,7 +9,6 @@ import tempfile
 import venv
 from pathlib import Path
 
-from tools.ci import config
 from tools.tasks import clean
 
 
@@ -70,7 +69,8 @@ def test_clean_all_self_deletes_active_venv_and_sweeps_stubs(tmp_path: Path) -> 
     if os.name == "nt"
     else next((venv_dir / "lib").glob("python*/site-packages"))
   )
-  (site_packages / "repo_root.pth").write_text(f"{config.REPO_ROOT}\n", encoding="utf-8")
+  source_root = Path(__file__).resolve().parents[2]
+  (site_packages / "repo_root.pth").write_text(f"{source_root}\n", encoding="utf-8")
 
   stale_stub = Path(tempfile.gettempdir()) / f"{clean.VENV_STUB_PREFIX}stale-test-stub.exe"
   if os.name == "nt":
@@ -97,3 +97,12 @@ def test_clean_all_self_deletes_active_venv_and_sweeps_stubs(tmp_path: Path) -> 
       for stub in Path(tempfile.gettempdir()).glob(f"{clean.VENV_STUB_PREFIX}*"):
         with contextlib.suppress(OSError):
           stub.unlink()
+
+
+def test_clean_default_repo_root_respects_conftest_sentinel() -> None:
+  sentinel_build = Path.cwd() / "pkg" / "tsconfig.tsbuildinfo"
+  sentinel_build.parent.mkdir(parents=True)
+  sentinel_build.write_text("{}", encoding="utf-8")
+  removed = clean.clean_build_artifacts()
+  assert removed == [sentinel_build]
+  assert not sentinel_build.exists()

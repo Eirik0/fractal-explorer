@@ -10,6 +10,7 @@ from tools.ci import config
 from tools.tasks.check import cache, graph
 
 
+@pytest.mark.live_repo
 def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
@@ -31,6 +32,7 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
   )
   by_id = {n.id: n for n in nodes}
   assert "check-ci" in by_id
+  assert ".github/workflows/release.yaml" in by_id["check-ci"].input_files
   assert "check-embed" in by_id
   assert "build-release" not in by_id
   assert "check-miri" not in by_id
@@ -59,8 +61,8 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
   assert all(" --offline " in cmd for cmd in deny.commands)
 
   lint_ts = by_id["check-lint-ts"]
-  assert lint_ts.commands[:2] == ("npx oxlint .", "npx knip")
-  assert lint_ts.commands[2].endswith(" check --domain=ts")
+  assert lint_ts.commands[:3] == ("npx oxlint .", "npx knip", "npx knip --production")
+  assert lint_ts.commands[3].endswith(" check --domain=ts")
   assert "project.toml" in lint_ts.input_files
   assert "tarski.toml" in lint_ts.input_files
 
@@ -70,6 +72,7 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
   assert any(tok.startswith("dir=") for tok in arch.extra_tokens)
 
 
+@pytest.mark.live_repo
 def test_build_deep_nodes_selects_tier2_jobs_and_marks_tarski_consumers(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
@@ -100,6 +103,7 @@ def test_build_deep_nodes_selects_tier2_jobs_and_marks_tarski_consumers(
     assert node.needs == ()
 
 
+@pytest.mark.live_repo
 def test_build_fix_stages_orders_four_stages_and_ignores_commented_contracts(
   tmp_path: Path,
 ) -> None:
@@ -115,6 +119,8 @@ def test_build_fix_stages_orders_four_stages_and_ignores_commented_contracts(
   s4_ids = {n.id for n in stages[3]}
 
   assert s1_ids == {"fix-contracts", "fix-ci"}
+  fix_ci = next(n for n in stages[0] if n.id == "fix-ci")
+  assert ".github/workflows/release.yaml" in fix_ci.input_files
   assert s2_ids == {"fix-lint-tarski"}
   assert {
     "fix-lint-ts",

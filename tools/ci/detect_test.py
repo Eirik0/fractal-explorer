@@ -65,6 +65,7 @@ def _discover_ui_artifact_prefixes(live_cfg: config.CiConfig) -> tuple[str, str]
   return ui_server_prefix, dep_prefix
 
 
+@pytest.mark.live_repo
 def test_change_detection_modes_target_dag_propagation_and_git_diff(
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -140,6 +141,7 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
     detect.collect_pr_changed_files(config.REPO_ROOT, "--evil-flag")
 
 
+@pytest.mark.live_repo
 def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   live_cfg = config.load_config()
   ui_server_prefix, dep_prefix = _discover_ui_artifact_prefixes(live_cfg)
@@ -216,6 +218,7 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   assert up_css_plan.decisions[0].run is False
 
 
+@pytest.mark.live_repo
 def test_detect_cli_outputs_and_exit_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   err = io.StringIO()
   assert detect.run_cli(["--unexpected"], err_stream=err) == 2
@@ -308,6 +311,7 @@ def _collect_hook_python_scripts(node: object) -> list[str]:
   return []
 
 
+@pytest.mark.live_repo
 def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() -> None:
   live_cfg = config.load_config()
   cargo_raw = decoders.load_toml_object(
@@ -442,6 +446,7 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     assert (hooks_path.parent / rel_script).is_file()
 
 
+@pytest.mark.live_repo
 def test_hooks_json_and_ruff_toml_enforce_uniform_py315_target() -> None:
   live_cfg = config.load_config()
   for trigger_file in (".agents/hooks.json", ".ruff.toml"):
@@ -459,6 +464,7 @@ def test_hooks_json_and_ruff_toml_enforce_uniform_py315_target() -> None:
   assert "per-file-target-version" not in ruff_cfg
 
 
+@pytest.mark.live_repo
 def test_targets_cover_every_tracked_file_and_ci_paths_avoid_shadowing_wildcards() -> None:
   live_cfg = config.load_config()
   raw_tracked = git_cli.run_git(config.REPO_ROOT, "ls-files", "-z").stdout
@@ -482,6 +488,7 @@ def test_targets_cover_every_tracked_file_and_ci_paths_avoid_shadowing_wildcards
     )
 
 
+@pytest.mark.live_repo
 def test_css_and_html_domain_job_routing() -> None:
   live_cfg = config.load_config()
   ui_server_prefix, _ = _discover_ui_artifact_prefixes(live_cfg)
@@ -519,6 +526,7 @@ def test_css_and_html_domain_job_routing() -> None:
   assert "check-lint-rust-ast" in manifest_jobs
 
 
+@pytest.mark.live_repo
 def test_producer_matrix_closure_and_agent_docs_split() -> None:
   live_cfg = config.load_config()
   _, foundation_lib = _discover_host_and_foundation_rust_sources()
@@ -550,6 +558,7 @@ def test_producer_matrix_closure_and_agent_docs_split() -> None:
     assert tarski.matrix_run
 
 
+@pytest.mark.live_repo
 def test_resolve_job_inputs_map_and_match_files() -> None:
   live_cfg = config.load_config()
   _, foundation_lib = _discover_host_and_foundation_rust_sources()
@@ -579,6 +588,7 @@ def test_resolve_job_inputs_map_and_match_files() -> None:
   assert {"mise.toml", "stray_unowned.txt"} <= set(with_tools["check-lint-markdown"])
 
 
+@pytest.mark.live_repo
 @settings(max_examples=30)
 @given(
   stems=st.lists(

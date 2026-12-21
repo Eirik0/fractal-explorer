@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TextIO, cast
 
-from tools.ci.config import REPO_ROOT
+from tools.ci import config
 from tools.ci.decoders import load_json_object
 
 
@@ -63,22 +63,24 @@ def run_cli(argv: Sequence[str] | None = None, *, err_stream: TextIO | None = No
   return 0
 
 
-def clean_all_artifacts(repo_root: Path = REPO_ROOT) -> list[Path]:
+def clean_all_artifacts(repo_root: Path | None = None) -> list[Path]:
   """Remove incremental build artifacts, tool caches, and local dependency directories."""
-  removed = clean_build_artifacts(repo_root)
-  rel_paths = (*_discover_workspace_node_modules(repo_root), *CLEAN_ALL_STATIC_REL_PATHS)
+  resolved_root = config.REPO_ROOT if repo_root is None else repo_root
+  removed = clean_build_artifacts(resolved_root)
+  rel_paths = (*_discover_workspace_node_modules(resolved_root), *CLEAN_ALL_STATIC_REL_PATHS)
   for rel in rel_paths:
-    target = repo_root / rel
+    target = resolved_root / rel
     if target.exists() or target.is_symlink():
       _remove_path(target)
       removed.append(target)
   return removed
 
 
-def clean_build_artifacts(repo_root: Path = REPO_ROOT) -> list[Path]:
+def clean_build_artifacts(repo_root: Path | None = None) -> list[Path]:
   """Remove incremental *.tsbuildinfo files while preserving tools/tarski/target."""
+  resolved_root = config.REPO_ROOT if repo_root is None else repo_root
   removed: list[Path] = []
-  for current_root, dirnames, filenames in os.walk(repo_root):
+  for current_root, dirnames, filenames in os.walk(resolved_root):
     dirnames[:] = sorted(name for name in dirnames if name not in SKIP_TSBUILDINFO_DIRS)
     for filename in sorted(filenames):
       if filename.endswith(".tsbuildinfo"):
@@ -113,7 +115,7 @@ def _parse_args(argv: Sequence[str]) -> tuple[str, Path] | None:
     return None
   rest = argv[1:]
   if not rest:
-    return mode, REPO_ROOT
+    return mode, config.REPO_ROOT
   if len(rest) == _REPO_ROOT_ARG_TOKENS and rest[0] == "--repo-root" and rest[1]:
     return mode, Path(rest[1]).resolve()
   return None
@@ -136,13 +138,14 @@ def _reexec_outside_active_windows_venv(repo_root: Path, raw_args: list[str]) ->
     list(raw_args) if "--repo-root" in raw_args else [*raw_args, "--repo-root", str(repo_root)]
   )
   env = dict(os.environ)
+  source_root = Path(__file__).resolve().parents[2]
   existing_py_path = env.get("PYTHONPATH", "")
   env["PYTHONPATH"] = (
-    f"{REPO_ROOT}{os.pathsep}{existing_py_path}" if existing_py_path else str(REPO_ROOT)
+    f"{source_root}{os.pathsep}{existing_py_path}" if existing_py_path else str(source_root)
   )
   result = subprocess.run(
     [str(base_exe), "-S", "-m", "tools.tasks.clean", *child_args],
-    cwd=REPO_ROOT,
+    cwd=source_root,
     env=env,
     check=False,
     timeout=CLEAN_REEXEC_TIMEOUT_SECONDS,

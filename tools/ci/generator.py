@@ -7,9 +7,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO
 
+from tools.ci import config as ci_config
 from tools.ci.config import (
-  DEFAULT_CONFIG_PATH,
-  REPO_ROOT,
   CiConfig,
   ExpandedJobLeg,
   JobSpec,
@@ -18,8 +17,8 @@ from tools.ci.config import (
 )
 
 
-DEFAULT_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yaml"
-DEFAULT_TEMPLATE_PATH = REPO_ROOT / "tools" / "ci" / "template.yaml"
+WORKFLOW_REL_PATH = Path(".github") / "workflows" / "ci.yaml"
+DEFAULT_TEMPLATE_PATH = Path(__file__).resolve().parent / "template.yaml"
 
 HEADER = (
   "# GENERATED FROM .github/ci.toml AND tools/ci/template.yaml - DO NOT EDIT MANUALLY.\n"
@@ -88,37 +87,65 @@ def run_cli(
     stderr.write(f"{error}\n")
     return 1
   action = "verified" if check_only else "generated"
-  stdout.write(f"CI workflow {action}: {DEFAULT_WORKFLOW_PATH.relative_to(REPO_ROOT).as_posix()}\n")
+  stdout.write(f"CI workflow {action}: {WORKFLOW_REL_PATH.as_posix()}\n")
   return 0
 
 
 def check_or_write_workflow(
   check_only: bool,
-  config_path: Path = DEFAULT_CONFIG_PATH,
-  workflow_path: Path = DEFAULT_WORKFLOW_PATH,
-  repo_root: Path = REPO_ROOT,
+  config_path: Path | None = None,
+  workflow_path: Path | None = None,
+  repo_root: Path | None = None,
 ) -> str | None:
-  """Verify or regenerate ci.yaml, returning an error string if check_only detects drift."""
-  config = load_config(config_path, repo_root)
+  """Verify or regenerate ci.yaml and audit workflow permissions."""
+  resolved_root = ci_config.REPO_ROOT if repo_root is None else repo_root
+  resolved_config = ci_config.DEFAULT_CONFIG_PATH if config_path is None else config_path
+  resolved_workflow = resolved_root / WORKFLOW_REL_PATH if workflow_path is None else workflow_path
+  config = load_config(resolved_config, resolved_root)
   expected = render_workflow(config).encode("utf-8")
   if check_only:
-    if not workflow_path.is_file():
-      return f"{workflow_path} does not exist; run `just fix` to generate it."
-    actual = workflow_path.read_bytes()
+    if not resolved_workflow.is_file():
+      return f"{resolved_workflow} does not exist; run `just fix` to generate it."
+    actual = resolved_workflow.read_bytes()
     if actual != expected:
-      return f"{workflow_path} is out of date with {config_path}; run `just fix` to regenerate it."
-    return None
+      return (
+        f"{resolved_workflow} is out of date with {resolved_config}; "
+        "run `just fix` to regenerate it."
+      )
+    return _audit_repo_workflows(resolved_root)
 
-  workflow_path.write_bytes(expected)
-  return None
+  resolved_workflow.write_bytes(expected)
+  return _audit_repo_workflows(resolved_root)
+
+
+def audit_workflow_permissions(workflow_text: str) -> list[str]:
+  """Audit least-privilege GitHub Actions permissions against action usage in a workflow."""
+  header, sep, jobs_body = workflow_text.partition("\njobs:\n")
+  if not sep:
+    return ["missing jobs block"]
+  top_perms, top_err = _extract_yaml_perms(header.splitlines(), 0)
+  if top_err is not None:
+    return [f"top-level: {top_err}"]
+  if top_perms is None:
+    return ["missing top-level permissions block"]
+
+  errors = [
+    f"top-level: unexpected {scope}: write"
+    for scope, level in sorted(top_perms.items())
+    if level == "write"
+  ]
+  for job_id, job_lines in _split_workflow_job_blocks(jobs_body).items():
+    errors.extend(_audit_job_permissions(job_id, job_lines, top_perms))
+  return errors
 
 
 def render_workflow(
   config: CiConfig,
-  template_path: Path = DEFAULT_TEMPLATE_PATH,
+  template_path: Path | None = None,
 ) -> str:
   """Render .github/workflows/ci.yaml with static per-OS unrolled jobs and S0 binary handoff."""
-  template = template_path.read_text(encoding="utf-8")
+  resolved_template = DEFAULT_TEMPLATE_PATH if template_path is None else template_path
+  template = resolved_template.read_text(encoding="utf-8")
   jobs_by_id = {job.id: job for job in config.jobs}
   legs = expand_job_legs(config)
   env_block = "\n".join(dump_yaml({"env": dict[str, YamlValue](config.env)}, indent=0))
@@ -149,6 +176,167 @@ def dump_yaml(node: dict[str, YamlValue] | list[YamlItem], indent: int = 0) -> l
   if isinstance(node, dict):
     return _dump_mapping(node, indent)
   return _dump_sequence(node, indent)
+
+
+def _audit_repo_workflows(repo_root: Path) -> str | None:
+  wf_dir = repo_root / ".github" / "workflows"
+  if not wf_dir.is_dir():
+    return None
+  failures: list[str] = []
+  wf_paths = sorted((*wf_dir.glob("*.yaml"), *wf_dir.glob("*.yml")))
+  for wf_path in wf_paths:
+    wf_errors = audit_workflow_permissions(wf_path.read_text(encoding="utf-8"))
+    failures.extend(f"{wf_path.name}: {err}" for err in wf_errors)
+  if failures:
+    return "Workflow permission audit failed:\n" + "\n".join(f"  - {item}" for item in failures)
+  return None
+
+
+@dataclasses.dataclass(frozen=True)
+class _JobPrivilegeFlags:
+  deploy: bool
+  attest: bool
+  mut_git: bool
+
+
+def _audit_job_permissions(
+  job_id: str,
+  job_lines: list[str],
+  top_perms: dict[str, str],
+) -> list[str]:
+  job_perms, job_err = _extract_yaml_perms(job_lines, 4)
+  if job_err is not None:
+    return [f"{job_id}: {job_err}"]
+  eff = top_perms if job_perms is None else job_perms
+  uses_set = {
+    target.split("@", 1)[0]
+    for line in job_lines
+    if (target := _extract_uses_target(line)) is not None
+  }
+  body = "\n".join(job_lines)
+  flags = _JobPrivilegeFlags(
+    deploy="actions/deploy-pages" in uses_set,
+    attest="actions/attest-build-provenance" in uses_set,
+    mut_git="gh release create" in body or "git/refs" in body,
+  )
+  errors = _required_job_permission_errors(job_id, eff, uses_set, flags)
+  errors.extend(_unexpected_job_write_errors(job_id, eff, flags))
+  return errors
+
+
+def _required_job_permission_errors(
+  job_id: str,
+  eff: dict[str, str],
+  uses_set: set[str],
+  flags: _JobPrivilegeFlags,
+) -> list[str]:
+  checks = (
+    (
+      "actions/configure-pages" in uses_set and eff.get("pages") not in {"read", "write"},
+      "configure-pages needs pages: read",
+    ),
+    (
+      flags.deploy and (eff.get("pages") != "write" or eff.get("id-token") != "write"),
+      "deploy-pages needs pages+id-token write",
+    ),
+    (
+      flags.attest and (eff.get("attestations") != "write" or eff.get("id-token") != "write"),
+      "attest needs attestations+id-token write",
+    ),
+    (
+      "actions/upload-pages-artifact" in uses_set
+      and (eff.get("pages") == "write" or eff.get("contents") == "write"),
+      "upload-pages-artifact must stay read-only",
+    ),
+    (
+      flags.mut_git and eff.get("contents") != "write",
+      "release/tag mutation needs contents: write",
+    ),
+  )
+  return [f"{job_id}: {msg}" for failed, msg in checks if failed]
+
+
+def _unexpected_job_write_errors(
+  job_id: str,
+  eff: dict[str, str],
+  flags: _JobPrivilegeFlags,
+) -> list[str]:
+  allowed_writes: set[str] = set()
+  if flags.deploy:
+    allowed_writes.update(("pages", "id-token"))
+  if flags.attest:
+    allowed_writes.update(("attestations", "id-token"))
+  if flags.mut_git:
+    allowed_writes.add("contents")
+  return [
+    f"{job_id}: unexpected {scope}: write"
+    for scope, level in sorted(eff.items())
+    if level == "write" and scope not in allowed_writes
+  ]
+
+
+def _extract_yaml_perms(
+  lines: list[str],
+  key_indent: int,
+) -> tuple[dict[str, str] | None, str | None]:
+  prefix = " " * key_indent
+  header_prefix = f"{prefix}permissions:"
+  for idx, raw in enumerate(lines):
+    if not raw.startswith(header_prefix):
+      continue
+    rhs = raw.removeprefix(header_prefix).split("#", 1)[0].strip()
+    if rhs == "{}":
+      return {}, None
+    if rhs:
+      return None, f"disallowed or non-block permissions value '{rhs}'"
+    return _parse_yaml_perm_block(lines[idx + 1 :], f"{prefix}  ")
+  return None, None
+
+
+def _parse_yaml_perm_block(
+  sub_lines: list[str],
+  entry_prefix: str,
+) -> tuple[dict[str, str] | None, str | None]:
+  perms: dict[str, str] = {}
+  for sub in sub_lines:
+    cleaned = sub.split("#", 1)[0]
+    if not cleaned.strip():
+      continue
+    if not sub.startswith(entry_prefix):
+      break
+    key, sep, val = cleaned.strip().partition(":")
+    clean_key = key.strip()
+    clean_val = val.strip().strip("\"'")
+    if not sep or not clean_key or not clean_val:
+      return None, f"malformed permissions entry '{sub.strip()}'"
+    perms[clean_key] = clean_val
+  return perms, None
+
+
+def _split_workflow_job_blocks(jobs_body: str) -> dict[str, list[str]]:
+  blocks: dict[str, list[str]] = {}
+  cur: str | None = None
+  for raw in jobs_body.splitlines():
+    cleaned = raw.split("#", 1)[0].rstrip()
+    if cleaned and not cleaned.startswith(" "):
+      cur = None
+      continue
+    if cleaned.startswith("  ") and not cleaned.startswith("   ") and cleaned.endswith(":"):
+      cur = cleaned.strip()[:-1]
+      blocks[cur] = []
+    elif cur is not None:
+      blocks[cur].append(raw)
+  return blocks
+
+
+def _extract_uses_target(line: str) -> str | None:
+  stripped = line.lstrip()
+  if stripped.startswith("-"):
+    stripped = stripped[1:].lstrip()
+  if not stripped.startswith("uses:"):
+    return None
+  rest = stripped.removeprefix("uses:").split("#", 1)[0].strip()
+  return rest.split()[0] if rest else None
 
 
 def _build_leg_dict(leg: ExpandedJobLeg, jobs_by_id: dict[str, JobSpec]) -> dict[str, YamlValue]:

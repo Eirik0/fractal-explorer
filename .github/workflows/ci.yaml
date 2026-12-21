@@ -494,6 +494,7 @@ jobs:
         run: |
           npx oxlint .
           npx knip
+          npx knip --production
           ./tools/tarski/target/debug/tarski check --domain=ts
 
   check-lint-markdown:

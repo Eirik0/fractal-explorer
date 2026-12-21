@@ -82,6 +82,7 @@ def test_stop_process_graceful_and_timeout_kill() -> None:
   assert hung.killed == 1
 
 
+@pytest.mark.live_repo
 def test_processes_start_dev_with_port_no_open_and_shared_dev_token(
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:

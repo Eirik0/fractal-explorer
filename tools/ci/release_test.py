@@ -93,6 +93,7 @@ def _read_live_host_metadata() -> tuple[str, str, str, tuple[Path, ...]]:
   return repo_url, version_env, host_crate, npm_manifests
 
 
+@pytest.mark.live_repo
 def test_manifest_versions_and_release_workflow_invariants() -> None:
   major, minor = release.read_manifest_base_version()
   assert major >= 0
@@ -169,6 +170,7 @@ def test_manifest_versions_and_release_workflow_invariants() -> None:
       assert _is_pinned_action(uses_target)
 
 
+@pytest.mark.live_repo
 def test_workflows_partition_main_push_native_release_builds() -> None:
   _, _, host_crate, _ = _read_live_host_metadata()
   workflows_dir = config.REPO_ROOT / ".github" / "workflows"
@@ -393,7 +395,7 @@ def test_release_cli_exit_codes(
   def record_verify(binary_path: Path, expected_version: str) -> None:
     verified.append((binary_path, expected_version))
 
-  monkeypatch.setattr(release, "REPO_ROOT", tmp_path)
+  monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
   monkeypatch.setattr(release, "verify_binary_version", record_verify)
 
   assert (
@@ -632,7 +634,7 @@ def test_scoped_release_gate_and_subproject_tag_plans(
   gh_summary = tmp_path / "gh_summary.md"
   monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
   monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(gh_summary))
-  monkeypatch.setattr(release, "REPO_ROOT", tmp_path)
+  monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
   stdout = io.StringIO()
   assert release.run_cli(["plan"], out_stream=stdout, err_stream=io.StringIO()) == 0
   out_text = gh_output.read_text(encoding="utf-8")

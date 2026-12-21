@@ -239,6 +239,7 @@ check-lint-html:
 check-lint-ts:
   npx oxlint .
   npx knip
+  npx knip --production
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=ts
 
 # Auto-fix TypeScript lint issues

@@ -273,6 +273,7 @@ def test_denies_option_prefix_uniqueness_triviality_and_length_violations() -> N
       assert res.reason.startswith("RETRY REQUIRED")
 
 
+@pytest.mark.live_repo
 def test_run_hook_is_exception_total_utf8_safe_and_wired_in_hooks_json(
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
