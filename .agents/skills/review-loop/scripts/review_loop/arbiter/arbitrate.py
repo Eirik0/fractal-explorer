@@ -8,7 +8,7 @@ from typing import cast
 
 from review_loop import schema
 from review_loop.arbiter.macro import MACRO_ROLE_TITLE, format_round2_convergence_block
-from review_loop.deduplicate import normalize_repo_path
+from review_loop.deduplicate import merge_promoted_auto_fixes, normalize_repo_path
 from review_loop.digest import StructuralDigest
 from review_loop.git_diff import DEFAULT_REPO_ROOT
 from single_axis import (
@@ -73,7 +73,6 @@ ARBITER_SCHEMA: dict[str, object] = schema.object_schema(
             min_items=MIN_DECISION_OPTIONS,
             max_items=MAX_DECISION_OPTIONS,
           ),
-          "recommendation_sacrifice": _NON_EMPTY_STR_FIELD,
           "promote_to": schema.enum_field(_PROMOTE_TARGETS),
         },
         (
@@ -88,7 +87,6 @@ ARBITER_SCHEMA: dict[str, object] = schema.object_schema(
           "why",
           "specimen",
           "options",
-          "recommendation_sacrifice",
           "promote_to",
         ),
       ),
@@ -125,11 +123,10 @@ class ArbitrationOutcome:
 
 @dataclasses.dataclass(frozen=True)
 class ArbiterDigestView:
-  """Serialized Stage-0 digest and Round-2 delta/focus metadata for Stage-2 arbitration."""
+  """Serialized Stage-0 digest and Round-2 delta metadata for Stage-2 arbitration."""
 
   markdown: str
   pass2_delta_markdown: str = ""
-  round2_focus_files: tuple[str, ...] = ()
 
 
 def should_run_arbiter(
@@ -158,8 +155,7 @@ def build_arbiter_prompt(
   )
   digest_markdown = digest if isinstance(digest, str) else digest.markdown
   pass2_md = "" if isinstance(digest, str) else digest.pass2_delta_markdown
-  focus_files = digest.round2_focus_files if isinstance(digest, ArbiterDigestView) else ()
-  round2_block = format_round2_convergence_block(prior_fixes, pass2_md, focus_files)
+  round2_block = format_round2_convergence_block(prior_fixes, pass2_md)
   candidates_json = json.dumps(list(candidates.values()), indent=2)
   return (
     f"You are the **{ARBITER_ROLE_TITLE}** for this repository.\n"
@@ -196,8 +192,9 @@ def build_arbiter_prompt(
     "`options[1:]` are the distinct alternatives): give each entry a concise single-line `label` "
     "(`<= 220` chars, without `'Other'`), concrete operational `mechanics`, substantive `pros`, "
     "and substantive `cons` (evaluating steady-state simplicity rather than one-time diff size, "
-    "and placing whichever candidate wins at `options[0]`), plus non-empty "
-    "`recommendation_sacrifice`, `2-6` line `specimen`, and `promote_to`.\n"
+    "and placing whichever candidate wins at `options[0]` with its real trade-off stated "
+    "directly in `options[0].cons`), plus a `2-6` line verbatim `specimen` when code/config "
+    'syntax clarifies the fork (`""` on commit-seam or whole-branch forks), and `promote_to`.\n'
     "3. **Synthesize `architectural_notes`:** Provide 1-3 concise bullets summarizing accepted "
     "design trade-offs or explicit roadmap deferrals for the human PR diff walkthrough.\n"
     f"{goal_block}"
@@ -254,7 +251,7 @@ def apply_arbitration(
     base_review_map, arbiter_result.get("architectural_notes")
   )
   return ArbitrationOutcome(
-    auto_fix=[*surviving_auto, *promoted_auto],
+    auto_fix=merge_promoted_auto_fixes(surviving_auto, promoted_auto, repo_root=repo_root),
     needs_decision=capped_decisions,
     review_map=enriched_map,
     vetoed_count=len(vetoed_set),
@@ -343,7 +340,6 @@ def _normalize_decision(
   symbol = str(raw_dec.get("symbol", "")).strip() or inherited_symbol
   title = " ".join(str(raw_dec.get("title", "")).split())
   question = _clean_question(str(raw_dec.get("question", "")), title, file_key)
-  sacrifice = " ".join(str(raw_dec.get("recommendation_sacrifice", "")).split())
   tradeoffs_complete = not used_fallback and all(
     opt.has_complete_tradeoffs() for opt in parsed_opts
   )
@@ -363,7 +359,6 @@ def _normalize_decision(
     if (
       raw_mode == "single_axis_commit"
       and tradeoffs_complete
-      and len(sacrifice) >= MIN_OPTION_CHARS
       and is_single_axis_modal_ready(question, [rec, *alts])
     )
     else "open_frame"
@@ -385,7 +380,6 @@ def _normalize_decision(
     "why": str(raw_dec.get("why", "")).strip(),
     "specimen": str(raw_dec.get("specimen", "")).strip(),
     "option_tradeoffs": option_tradeoffs,
-    "recommendation_sacrifice": sacrifice,
     "recommendation": rec,
     "alternatives": alts,
     "promote_to": promote if promote in _PROMOTE_TARGETS else "none",
@@ -511,7 +505,7 @@ def _extract_promoted_auto_fixes(
     line_start, line_end, symbol = _inherit_tactical_location(
       file_key, (sid,), candidates, repo_root
     )
-    reach = str(src.get("reachability") or src.get("invariant_or_phase_collision") or "").strip()
+    reach = str(src.get("reachability") or "").strip()
     why = str(src.get("why") or src.get("invariant_or_phase_collision") or "").strip()
     promoted.append(
       {

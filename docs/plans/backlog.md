@@ -152,8 +152,8 @@ roadmap only when ready to schedule implementation.
        per-workflow permission grants without requiring top-level `await` inside
        `basedpyright`/`pytest`-checked package modules.
 - **Verification & `review-loop` workflow friction reductions:**
-  - **Browser-boundary `structuredClone` & live DevTools verification:** Keep explicit
+  - **Worker-boundary `structuredClone` & interactive DevTools debugging:** Keep explicit
     `MessageChannel` / `structuredClone` tests on every Worker message boundary (catching
-    non-cloneable payloads such as unshared `WebAssembly.Memory` in fast `node --test` runs) and
-    evaluate enabling host Chrome DevTools remote debugging or a lightweight browser E2E smoke
-    harness for Worker/Service Worker/WebGPU PRs.
+    non-cloneable payloads such as unshared `WebAssembly.Memory` in fast `node --test` runs); the
+    deterministic headless browser E2E smoke suite is scheduled in [`roadmap.md`](roadmap.md) Phase
+    4 (Tier-2 `just check-deep` + Linux CI on UI/Wasm PRs).

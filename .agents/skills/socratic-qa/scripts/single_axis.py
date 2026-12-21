@@ -7,6 +7,7 @@ from typing import cast
 
 RECOMMENDED_CANONICAL = "(Recommended) "
 RECOMMENDED_TAG_LOWER = "(recommended"
+MODAL_PROHIBITED_PREFIX = "Do not use ask_question "
 
 MIN_OPTIONS = 2
 MAX_OPTIONS = 4
@@ -33,6 +34,15 @@ _CANONICAL_RECOMMENDED_PREFIX_RE = re.compile(r"^\(Recommended(?:\)| [^\n()]*\))
 _INTERROGATIVE_RE = re.compile(r"(?<!\?)\?(?=$|\s|[)\]'\"])")
 _LEADING_RECOMMENDED_TAG_RE = re.compile(
   r"^(?:\(\s*recommended[^()]*\)\s*[:\-\u2014]*\s*|recommended:\s*)",
+  re.IGNORECASE,
+)
+_META_PROCEED_RE = re.compile(
+  r"^(?:"
+  r"what\s+would\s+you\s+like\s+to\s+do\s+next\b"
+  r"|how\s+(?:should|would)\s+(?:we|you(?:\s+like\s+to)?)\s+proceed\b"
+  r"|ready\s+to\s+(?:commit|proceed|push)\b"
+  r"|confirm\s+(?:that|the)\b"
+  r")",
   re.IGNORECASE,
 )
 _MARKER_REGEXES: dict[str, re.Pattern[str]] = {
@@ -95,7 +105,17 @@ def strip_leading_recommended_tag(text: str) -> str:
   return current
 
 
+def is_modal_prohibited_violation(violation: str) -> bool:
+  """Return whether violation prohibits calling ask_question rather than asking for a retry."""
+  return violation.startswith(MODAL_PROHIBITED_PREFIX)
+
+
 def _check_question_atomicity(trimmed_question: str) -> str | None:
+  if _META_PROCEED_RE.match(trimmed_question) is not None:
+    return (
+      "Do not use ask_question for meta 'what next / how to proceed / confirm' prompts; "
+      "execute dominated work directly or pause locally in plain text."
+    )
   prose = _strip_backtick_spans(trimmed_question)
   if _count_interrogatives(prose) > MAX_QUESTION_INTERROGATIVES:
     return "Ask 1 atomic question per call (found multiple '?' questions outside code spans)."

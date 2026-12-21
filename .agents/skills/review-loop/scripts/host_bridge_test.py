@@ -18,19 +18,24 @@ from review_loop.decoders import load_json_value
 from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
 
 
-def test_host_bridge_gating_short_circuits_empty_diff_and_handles_trajectory_edge_cases(
+def test_host_bridge_gating_short_circuits_empty_diff_and_queries_ask_trajectory(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-  trajectory_calls = 0
   captured_payloads: list[Mapping[str, object]] = []
+  ask_calls: list[dict[str, object]] = []
 
-  async def fake_trajectory(**kwargs: object) -> Sequence[Mapping[str, object]]:
-    nonlocal trajectory_calls
-    if kwargs.get("tools") == ["ask_question"]:
-      return ()
-    trajectory_calls += 1
-    return ({"output": '{"digest_snapshot": {}}'}, {"output": 123})
+  async def fake_ask_trajectory(**kwargs: object) -> Sequence[Mapping[str, object]]:
+    ask_calls.append(dict(kwargs))
+    assert kwargs.get("tools") == ["ask_question"]
+    assert kwargs.get("last") == host_bridge.ASK_TRAJECTORY_LIMIT
+    return (
+      {
+        "args": {"questions": [{"question": "Enable allow-unwrap-in-tests?"}]},
+        "output": "Duration: 5s\nA1: (Recommended) Enable in .clippy.toml",
+      },
+      {"args": "malformed", "output": None},
+    )
 
   def fake_invoke(_cmd: str, payload: Mapping[str, object], _root: Path) -> dict[str, object]:
     captured_payloads.append(payload)
@@ -47,50 +52,12 @@ def test_host_bridge_gating_short_circuits_empty_diff_and_handles_trajectory_edg
 
   monkeypatch.setattr(host_bridge, "_invoke_workflow_cli", fake_invoke)
 
-  for args in (
-    {"prior_fixes": None},
-    {"prior_fixes": "Fixed step.", "prior_digest": {"base_rev": "abc"}},
-    {"prior_fixes": "Fixed step.", "prior_digest": ""},
-  ):
-    stdout = io.StringIO()
-    monkeypatch.setattr(sys, "stdout", stdout)
-    asyncio.run(
-      host_bridge.run_review_via_uv(
-        {
-          "args": args,
-          "log": lambda *_parts: None,
-          "phase": lambda _name: None,
-          "agent": fail_agent,
-          "parallel": fail_parallel,
-          "trajectory": fake_trajectory,
-        },
-        repo_root=tmp_path,
-      )
-    )
-    short_report = cast("dict[str, object]", load_json_value(stdout.getvalue()))
-    assert short_report["status"] == "clean"
-
-  assert trajectory_calls == 1
-  assert captured_payloads[0]["trajectory_steps"] == []
-  assert captured_payloads[1]["trajectory_steps"] == []
-  assert captured_payloads[2]["trajectory_steps"] == [{"output": '{"digest_snapshot": {}}'}]
-
-  async def fake_ask_trajectory(**kwargs: object) -> Sequence[Mapping[str, object]]:
-    assert kwargs.get("tools") == ["ask_question"]
-    return (
-      {
-        "args": {"questions": [{"question": "Enable allow-unwrap-in-tests?"}]},
-        "output": "Duration: 5s\nA1: (Recommended) Enable in .clippy.toml",
-      },
-      {"args": "malformed", "output": None},
-    )
-
   stdout_ask = io.StringIO()
   monkeypatch.setattr(sys, "stdout", stdout_ask)
   asyncio.run(
     host_bridge.run_review_via_uv(
       {
-        "args": {},
+        "args": {"prior_fixes": "Fixed step."},
         "log": lambda *_parts: None,
         "phase": lambda _name: None,
         "agent": fail_agent,
@@ -100,7 +67,11 @@ def test_host_bridge_gating_short_circuits_empty_diff_and_handles_trajectory_edg
       repo_root=tmp_path,
     )
   )
-  assert captured_payloads[-1]["ask_steps"] == [
+  short_report = cast("dict[str, object]", load_json_value(stdout_ask.getvalue()))
+  assert short_report["status"] == "clean"
+  assert len(ask_calls) == 1
+  assert "trajectory_steps" not in captured_payloads[0]
+  assert captured_payloads[0]["ask_steps"] == [
     {
       "question": "Enable allow-unwrap-in-tests?",
       "output": "Duration: 5s\nA1: (Recommended) Enable in .clippy.toml",
@@ -170,7 +141,7 @@ def test_host_bridge_executes_prepare_aggregate_and_arbitrate_via_uv_python315(
     spawned_roles.append(role)
     if MACRO_ROLE_TITLE in role:
       return {"challenges": []}
-    if "simplification-architecture" in role:
+    if "core-correctness-and-verification" in role:
       return {
         "findings": [
           {

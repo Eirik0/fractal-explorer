@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import cast
 
-from review_loop.digest import DigestSnapshot, build_structural_digest, compute_pass2_delta
+from review_loop.digest import DigestSnapshot, build_structural_digest
 from review_loop.git_diff import MAX_INLINE_DIFF_CHARS, collect_changes
 from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
 
@@ -127,41 +127,73 @@ def test_digest_covers_omitted_files_seams_review_map_and_roadmap(tmp_path: Path
   assert reading_order[-1].startswith("tools_ci_test.py")
 
 
-def test_pass2_snapshot_delta_detects_new_public_signatures_and_suppressions() -> None:
-  prior = DigestSnapshot(
-    base_rev="a" * 40,
-    pub_signatures=("crates/app_core/src/a.rs :: pub fn existing()",),
-    suppressions={"rust_expect": 1, "dictionary_entries": -2},
-    cross_module_imports=("[prod] crates/app_engine/src/x.rs -> use app_core::Point",),
+def test_pass2_snapshot_delta_detects_new_public_signatures_and_suppressions(
+  tmp_path: Path,
+) -> None:
+  repo = init_git_repo(tmp_path)
+  (repo / "project.toml").write_text(
+    '[project]\nname = "demo-app"\n\n'
+    '[[targets]]\nid = "app-core"\nstratum = "s1"\n'
+    'cargo_manifest = "crates/app_core/Cargo.toml"\npaths = ["crates/app_core/**"]\n\n'
+    '[[targets]]\nid = "app-state"\nstratum = "s1"\n'
+    'cargo_manifest = "crates/app_state/Cargo.toml"\npaths = ["crates/app_state/**"]\n',
+    encoding="utf-8",
   )
-  current = DigestSnapshot(
-    base_rev="a" * 40,
-    pub_signatures=(
-      "crates/app_core/src/a.rs :: pub fn existing()",
-      "crates/app_core/src/cartesian_space.rs :: pub const fn image_size(&self)",
-    ),
-    suppressions={"rust_expect": 2},
-    cross_module_imports=(
-      "[prod] crates/app_engine/src/x.rs -> use app_core::Point",
-      "[test] crates/app_engine/src/kernel.rs -> use super::orbit::Orbit",
-    ),
+  core_dir = repo / "crates" / "app_core" / "src"
+  core_dir.mkdir(parents=True)
+  (core_dir / "a.rs").write_text("pub struct Point;\n", encoding="utf-8")
+  state_dir = repo / "crates" / "app_state" / "src"
+  state_dir.mkdir(parents=True)
+  (state_dir / "wire.rs").write_text("pub fn existing() {}\n", encoding="utf-8")
+  git_commit_all(repo, "init")
+  run_git_cmd(repo, "switch", "-c", "delta-branch")
+  (state_dir / "wire.rs").write_text(
+    '#[expect(clippy::suboptimal_flops, reason = "ok")]\npub fn existing() {}\n',
+    encoding="utf-8",
   )
-  delta_md = compute_pass2_delta(current, prior)
-  assert "image_size(&self)" in delta_md
-  assert "`rust_expect`: `+1`" in delta_md
-  assert "`dictionary_entries`: `+2`" in delta_md
-  assert "use super::orbit::Orbit" in delta_md
-  assert compute_pass2_delta(prior, prior) == ""
+  git_commit_all(repo, "pass1")
 
-  mismatched_head = DigestSnapshot(
-    base_rev="b" * 40,
-    pub_signatures=("crates/app_core/src/new.rs :: pub fn incremental()",),
-    suppressions={"rust_expect": 1},
+  pass1 = build_structural_digest(collect_changes("main...", repo_root=repo), repo_root=repo)
+  same_digest = build_structural_digest(
+    collect_changes("main...", repo_root=repo),
+    repo_root=repo,
+    prior_snapshot=pass1.snapshot.to_dict(),
   )
-  assert compute_pass2_delta(mismatched_head, prior, incremental_head=False) == ""
-  inc_md = compute_pass2_delta(mismatched_head, prior, incremental_head=True)
-  assert "incremental()" in inc_md
-  assert "`rust_expect`: `+1`" in inc_md
+  assert same_digest.pass2_delta_markdown == ""
+
+  (state_dir / "wire.rs").write_text(
+    '#[expect(clippy::suboptimal_flops, reason = "ok")]\n'
+    '#[expect(clippy::too_many_lines, reason = "ok")]\n'
+    "pub fn existing() {}\n"
+    "pub const fn image_size(&self) -> u32 { 1 }\n",
+    encoding="utf-8",
+  )
+  (repo / "tool_step.py").write_text("from tools import helper\n", encoding="utf-8")
+  pass2 = build_structural_digest(
+    collect_changes("main...", repo_root=repo),
+    repo_root=repo,
+    prior_snapshot=pass1.snapshot.to_dict(),
+  )
+  assert "pub const fn image_size" in pass2.pass2_delta_markdown
+  assert "`rust_expect`: `+1`" in pass2.pass2_delta_markdown
+  assert "from tools import helper" in pass2.pass2_delta_markdown
+
+  mismatched_prior = {**pass1.snapshot.to_dict(), "base_rev": "b" * 40}
+  mismatch_off = build_structural_digest(
+    collect_changes("HEAD", repo_root=repo),
+    repo_root=repo,
+    prior_snapshot=mismatched_prior,
+    incremental_head=False,
+  )
+  assert mismatch_off.pass2_delta_markdown == ""
+  mismatch_inc = build_structural_digest(
+    collect_changes("HEAD", repo_root=repo),
+    repo_root=repo,
+    prior_snapshot=mismatched_prior,
+    incremental_head=True,
+  )
+  assert "pub const fn image_size" in mismatch_inc.pass2_delta_markdown
+  assert "`rust_expect`: `+1`" in mismatch_inc.pass2_delta_markdown
 
 
 def test_committed_range_reads_target_revision_loc_instead_of_dirty_worktree(
@@ -193,7 +225,9 @@ def test_committed_range_reads_target_revision_loc_instead_of_dirty_worktree(
   assert round_tripped.architectural_notes == ("Keep SafeImage size authority.",)
 
 
-def test_file_fingerprints_detect_in_place_same_loc_round1_edits(tmp_path: Path) -> None:
+def test_file_fingerprints_detect_topology_changes_without_tripping_on_in_place_edits(
+  tmp_path: Path,
+) -> None:
   repo = init_git_repo(tmp_path)
   (repo / "lib.rs").write_text("pub const LIMIT: u32 = 1;\n", encoding="utf-8")
   git_commit_all(repo, "init")
@@ -210,5 +244,12 @@ def test_file_fingerprints_detect_in_place_same_loc_round1_edits(tmp_path: Path)
   )
   assert pass1.file_deltas[0].added_lines == pass2.file_deltas[0].added_lines == 1
   assert pass1.file_deltas[0].after_loc == pass2.file_deltas[0].after_loc == 1
-  assert pass2.pass2_changed_files == ("lib.rs",)
   assert pass2.pass2_macro_trigger is False
+
+  (repo / "extra.rs").write_text("fn helper() {}\n", encoding="utf-8")
+  pass2_topology = build_structural_digest(
+    collect_changes("main...", repo_root=repo),
+    repo_root=repo,
+    prior_snapshot=pass1.snapshot.to_dict(),
+  )
+  assert pass2_topology.pass2_macro_trigger is True

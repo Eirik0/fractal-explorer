@@ -152,6 +152,7 @@ def test_scope_resolution_and_macro_trigger_predicates(tmp_path: Path) -> None:
   )
   assert "Round 2 Convergence Context" in macro_r2_prompt
   assert "Pass 1 -> Pass 2 Structural & Governance Delta" in macro_r2_prompt
+  assert "generated contract files" in macro_r2_prompt
   assert not should_run_macro_critic(
     small_bundle,
     _sample_digest(source_count=4),

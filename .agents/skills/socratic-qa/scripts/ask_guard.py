@@ -7,7 +7,11 @@ import sys
 from collections.abc import Mapping, Sequence
 from typing import TextIO, cast
 
-from single_axis import validate_options, validate_question_text
+from single_axis import (
+  is_modal_prohibited_violation,
+  validate_options,
+  validate_question_text,
+)
 
 
 MULTI_SELECT_KEYS = ("is_multi_select", "isMultiSelect", "multiSelect", "allowMultiple")
@@ -115,12 +119,20 @@ def _extract_ask_questions(payload: Mapping[str, object]) -> Sequence[object] | 
 
 
 def _deny(violation: str) -> GuardDecision:
+  if is_modal_prohibited_violation(violation):
+    return GuardDecision(
+      "deny",
+      f"DO NOT RE-CALL ask_question: {violation} Follow .agents/skills/socratic-qa/SKILL.md: "
+      "auto-execute dominated or single-defensible work in Phase 0, or pause locally in plain "
+      "text.",
+    )
   return GuardDecision(
     "deny",
     "RETRY REQUIRED (never print a fake Markdown option menu in plain chat text): "
     f"{violation} Follow .agents/skills/socratic-qa/SKILL.md: print the focused briefing "
     "directly above and re-call ask_question with 1 unbundled single-axis question (pausing "
-    "modal-free only on genuine SPEC_CONFLICT blocks or open user questions).",
+    "modal-free on genuine SPEC_CONFLICT blocks, open user questions, or ambiguous optimization "
+    "objectives).",
   )
 
 

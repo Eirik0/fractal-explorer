@@ -108,11 +108,6 @@ def load_json_value(raw: str) -> object:
   return ci_decoders.load_json_value(raw)
 
 
-def raw_decode_json_value(raw: str, index: int = 0) -> tuple[object, int]:
-  """Decode one JSON value starting at index via the single Stratum S0 boundary decoder."""
-  return ci_decoders.raw_decode_json_value(raw, index)
-
-
 def _derive_reading_order(
   raw_targets: object,
   sub_paths: tuple[str, ...],

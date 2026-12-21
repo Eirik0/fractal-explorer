@@ -46,11 +46,11 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
   validation; thin OS/socket/DOM shells); (2) _Control vs. Hot Data Plane_ (never split hot SIMD or
   supersampling loops for line-count cosmetics); (3) _Single State Owner & Explicit Injection_
   (never trap authoritative state in write-only DOM closures or mix math into DOM/HTTP).
-- **Acyclic deep modules:** Maintain `0` cycles across strata, crates, `tsc -b` configs, and TS
-  modules (`0` new Rust `mod` cycles); keep directories `<= 12` stems (`<stem>_test/` suites exempt)
-  and monitor the non-blocking `> 500`-line `S1` split radar (`just metrics`, `tarski digest`);
-  preserve RFC-1857 `Drop` field order (`Renderer` `workers` before `receiver`,
-  `InstanceLockGuard`); ban grab-bag hubs; and delete obsolete code.
+- **Acyclic deep modules:** Maintain `0` cycles across strata, crates, Rust `mod`s, `tsc -b`
+  configs, and TS modules; keep directories `<= 12` stems (`<stem>_test/` suites exempt) and monitor
+  the non-blocking `> 500`-line `S1` split radar (`just metrics`, `tarski digest`); preserve
+  RFC-1857 `Drop` field order (`Renderer` `workers` before `receiver`, `InstanceLockGuard`); ban
+  grab-bag hubs; and delete obsolete code.
 
 ## 3. Domain Layering (`fractal-explorer`)
 
@@ -86,8 +86,8 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   `fast-check`/`Hypothesis` suites under `prop-case-bound` and `test-prop-tail-band`), backed by
   `just check-deep` (incremental parallel `check-miri`, `check-deep-native`, and `check-deep-wasm`
   running Miri, `release-symbols` `deep-tests`, and `check-symbols`) and local Tier-3 diff-scoped
-  `just check-mutants` (`.cargo/mutants.toml`, offline-only; run before handoff on risky `crates/`
-  numerical, concurrency, kernel, or wire-validation diffs).
+  `just check-mutants` (`.cargo/mutants.toml`, offline-only; mandatory before Round-1 `review-loop`
+  on risky `crates/` numerical, concurrency, kernel, or wire-validation diffs).
 - **Zero naked suppressions & anti-ratchet:** Ban naked suppressions, production `as unknown as T`,
   weakened assertions, and `S1` ceiling or TOML waiver (`tarski_waivers.toml`) relaxations
   (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes,
@@ -102,9 +102,10 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   on disk first, auto-execute strictly `S0..S2`-dominated mechanical fixes (reporting a 1-sentence
   aggregate summary and calling out only non-obvious behavioral/contract fixes), and pause locally
   after `just check`; on architectural, UX, scope, or contract trade-offs, follow
-  [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) (print `S0`-grounded framing, mechanics, and
-  symmetric pros/cons right above each 1-axis `ask_question` and auto-open the dialog, pausing
-  modal-free only on `SPEC_CONFLICT`s or open user questions).
+  [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) (print problem-first framing, concrete
+  specimen, and honest Pareto trade-off tables right above each 1-axis `ask_question` via the `3s`
+  wakeup bridge, pausing modal-free on `SPEC_CONFLICT`s, open questions, or ambiguous optimization
+  criteria).
 - **Git, CI, & upkeep ([`git-workflow`](.agents/skills/git-workflow/SKILL.md),
   [`ci-and-build-tooling`](.agents/skills/ci-and-build-tooling/SKILL.md),
   [`dependency-upkeep`](.agents/skills/dependency-upkeep/SKILL.md)):** Sync `origin/main`

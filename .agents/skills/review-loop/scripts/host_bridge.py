@@ -12,8 +12,7 @@ from typing import cast
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 DEFAULT_REPO_ROOT = SCRIPTS_DIR.parents[3]
-ASK_TRAJECTORY_LIMIT = 20
-TRAJECTORY_HISTORY_LIMIT = 5
+ASK_TRAJECTORY_LIMIT = 30
 WORKFLOW_STEP_TIMEOUT_SECONDS = 180
 
 type _LogFn = Callable[..., None]
@@ -39,12 +38,10 @@ async def run_review_via_uv(
   agent = cast("_AgentFn", runtime["agent"])
   parallel = cast("_ParallelFn", runtime["parallel"])
 
-  phase("Collect Diff, Structural Digest, & Static Checks")
-  trajectory_steps = await _collect_raw_trajectory(runtime)
+  phase("Collect Diff & Structural Digest")
   ask_steps = await _collect_ask_trajectory(runtime)
   prep_payload: dict[str, object] = {
     "args": runtime.get("args"),
-    "trajectory_steps": trajectory_steps,
   }
   if ask_steps:
     prep_payload["ask_steps"] = ask_steps
@@ -92,36 +89,6 @@ def resolve_uv_executable(*, env: Mapping[str, str] | None = None) -> str:
       return found
   msg = "Executable 'uv' not found in absolute PATH or mise shim directories"
   raise FileNotFoundError(msg)
-
-
-async def _collect_raw_trajectory(runtime: Mapping[str, object]) -> list[dict[str, object]]:
-  raw_args = runtime.get("args")
-  if not isinstance(raw_args, Mapping):
-    return []
-  args_map = cast("Mapping[str, object]", raw_args)
-  raw_fixes = args_map.get("prior_fixes")
-  if (
-    _has_explicit_prior_digest(args_map.get("prior_digest"))
-    or raw_fixes is None
-    or not str(raw_fixes).strip()
-  ):
-    return []
-  trajectory_obj = runtime.get("trajectory")
-  if not callable(trajectory_obj):
-    return []
-  trajectory_fn = cast("_TrajectoryFn", trajectory_obj)
-  steps = await trajectory_fn(tools=["run_workflow"], last=TRAJECTORY_HISTORY_LIMIT)
-  return [
-    {"output": step.get("output")}
-    for step in steps
-    if isinstance(step, Mapping) and isinstance(step.get("output"), str)
-  ]
-
-
-def _has_explicit_prior_digest(raw_digest: object) -> bool:
-  if isinstance(raw_digest, Mapping):
-    return True
-  return isinstance(raw_digest, str) and bool(raw_digest.strip())
 
 
 async def _collect_ask_trajectory(runtime: Mapping[str, object]) -> list[dict[str, object]]:

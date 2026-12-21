@@ -1,4 +1,4 @@
-"""Dynamic path-routed rubric slicing, project overlays, and reviewer prompt construction."""
+"""Dynamic path-routed rubric slicing, domain-partitioned diffs, and reviewer prompt builder."""
 
 import dataclasses
 from collections.abc import Mapping, Sequence
@@ -7,22 +7,26 @@ from pathlib import Path, PurePosixPath
 from review_loop.decoders import load_project_review_config
 from review_loop.git_diff import (
   DEFAULT_REPO_ROOT,
+  MAX_INLINE_DIFF_CHARS,
   SKILL_DIR,
   DiffBundle,
-  PromptDiffSlice,
-  slice_diff_bundle,
+  is_test_path,
+  pack_diff_chunks,
 )
 
 
-UNIVERSAL_LENS_IDS = ("simplification-architecture", "idioms-tests-docs")
+UNIVERSAL_LENS_IDS = ("core-correctness-and-verification",)
+SUBTRACTIVE_LENS_ID = "subtractive-simplification"
 SPECIALIST_LENS_IDS = (
   "systems-concurrency-math",
   "ui-layout-css-a11y",
-  "ci-build-tooling",
-  "linters-agentic-meta",
+  "ci-build-packaging",
+  "analyzers-and-agentic",
 )
-ALL_LENS_IDS = (*UNIVERSAL_LENS_IDS, *SPECIALIST_LENS_IDS)
+ALL_LENS_IDS = (*UNIVERSAL_LENS_IDS, SUBTRACTIVE_LENS_ID, *SPECIALIST_LENS_IDS)
 
+BASE_TACTICAL_READ_BUDGET = 20
+SUBTRACTIVE_BASE_READ_BUDGET = 12
 MIN_COMMIT_CHAIN_DISPLAY = 2
 MIN_FENCE_LENGTH = 3
 LENS_HEADING_PREFIX = "## Lens ["
@@ -43,6 +47,16 @@ class LensSpec:
 
 
 @dataclasses.dataclass(frozen=True)
+class LensDiffSlice:
+  """Per-lens 65 KB domain-partitioned inline diff, omitted files, and out-of-domain manifest."""
+
+  inline_diff: str
+  omitted_files: tuple[str, ...]
+  out_of_domain_files: tuple[str, ...]
+  domain_chunk_count: int
+
+
+@dataclasses.dataclass(frozen=True)
 class ReviewContext:
   """Prompt context shared across isolated reviewer lenses."""
 
@@ -53,8 +67,7 @@ class ReviewContext:
   approved_decisions: str = ""
   omitted_summaries: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
   pass2_delta_markdown: str = ""
-  round2_focus_files: tuple[str, ...] = ()
-  prompt_diff: PromptDiffSlice | None = None
+  is_pass2_exact_delta: bool = False
 
 
 def load_lens_specs(
@@ -92,11 +105,13 @@ def select_active_lens_ids(
   *,
   repo_root: Path = DEFAULT_REPO_ROOT,
 ) -> list[str]:
-  """Select universal lenses plus path-matched domain specialists for routing_files."""
+  """Select universal verification lens, prod-only subtractive lens, and disjoint specialists."""
   normalized = [_normalize_path(path) for path in routing_files]
   rules = _effective_specialist_rules(repo_root)
+  subtractive = [SUBTRACTIVE_LENS_ID] if any(_is_subtractive_target(p) for p in normalized) else []
   return [
     *UNIVERSAL_LENS_IDS,
+    *subtractive,
     *(
       specialist_id
       for specialist_id in SPECIALIST_LENS_IDS
@@ -111,7 +126,7 @@ def build_prompt(
   *,
   repo_root: Path = DEFAULT_REPO_ROOT,
 ) -> str:
-  """Construct the self-contained prompt for a single fresh-context reviewer."""
+  """Construct the self-contained prompt with domain-partitioned diff and hard read budget."""
   proj_cfg = load_project_review_config(repo_root)
   repo_label = f"`{proj_cfg.project_name}`" if proj_cfg.project_name else "this repository"
   overlay_rel = _normalize_path(proj_cfg.overlay_path) if proj_cfg.overlay_path else ""
@@ -120,11 +135,14 @@ def build_prompt(
   )
 
   bundle = context.diff_bundle
-  prompt_diff = (
-    context.prompt_diff
-    if context.prompt_diff is not None
-    else slice_diff_bundle(bundle, context.round2_focus_files)
+  lens_diff = partition_diff_for_lens(spec, bundle, repo_root=repo_root)
+  domain_omitted_count = len(lens_diff.omitted_files)
+  base_reads = (
+    SUBTRACTIVE_BASE_READ_BUDGET
+    if spec.lens_id == SUBTRACTIVE_LENS_ID
+    else BASE_TACTICAL_READ_BUDGET
   )
+  read_budget = base_reads + domain_omitted_count
   files_block = "\n".join(f"- {label}" for label in bundle.file_labels)
   neighborhood = _scoped_neighborhood(spec, context, repo_root, overlay_rel)
   neighborhood_section = ""
@@ -133,24 +151,15 @@ def build_prompt(
     neighborhood_section = (
       f"\n## Scoped Neighborhood Files ({len(neighborhood)})\n{neighborhood_block}\n"
     )
-  if prompt_diff.inline_diff:
-    diff_block = wrap_code_fence(prompt_diff.inline_diff)
-  elif prompt_diff.is_focus_sliced and not prompt_diff.omitted_files:
-    diff_block = (
-      "_No diff hunks in Round 2 focus files; inspect focused files via `read_file` if needed._"
-    )
-  else:
-    diff_block = "_All file diffs omitted; use `read_file`._"
-  diff_note = (
-    f"_Round 2 focus slice: showing diffs only for `round2_focus_files` "
-    f"({prompt_diff.focused_chunk_count} of {len(bundle.file_chunks)} changed diff files); "
-    "settled branch files are excluded from inline diff and omitted-file lists._\n"
-    if prompt_diff.is_focus_sliced
-    else ""
+  diff_block = (
+    wrap_code_fence(lens_diff.inline_diff)
+    if lens_diff.inline_diff
+    else "_All in-domain file diffs omitted; use `read_file`._"
   )
+  diff_notes = _format_diff_notes(context, lens_diff)
   commits_section = _format_commits_section(bundle)
   omitted_section, goal_section, prior_fixes_section, posture = _format_optional_sections(
-    context, prompt_diff.omitted_files
+    context, lens_diff.omitted_files
   )
 
   return (
@@ -160,8 +169,12 @@ def build_prompt(
     "`AGENTS.md` if it is in Touched Files). "
     f"NEVER call `read_file` on {isolated_docs} unless in Touched Files (your sliced "
     "rubric is already below; reading full rubric files breaks lens isolation). "
-    "Keep `read_file` calls disciplined: inspect omitted diff files and direct callers/siblings "
-    "impacted by this diff, and do not audit unrelated subsystems. "
+    f"Hard `read_file` budget: `<= {read_budget}` calls ({base_reads} untouched "
+    f"context reads + {domain_omitted_count} omitted in-domain file(s)). "
+    "Batch independent `read_file` calls in parallel, never read the same file twice, and "
+    "read the full file when a partial `--unified=3` diff hunk leaves surrounding struct "
+    "fields, module structure, or callers unclear. Keep `search_web` <= 3 calls (strictly "
+    "for uncertain external runner, CLI, or GitHub Action semantics). "
     "Never call `run_command` (shell commands are disabled in workflow reviewers).\n"
     f"{goal_section}"
     f"{commits_section}"
@@ -170,10 +183,58 @@ def build_prompt(
     f"{spec.rubric_markdown}\n\n"
     f"## Touched Files ({len(bundle.changed_files)})\n{files_block}\n"
     f"{omitted_section}\n"
-    f"## Unified Diff\n{diff_note}{diff_block}\n"
+    f"## Unified Diff\n{diff_notes}{diff_block}\n"
     f"{neighborhood_section}\n"
     "Return your structured result via `finish` matching the schema "
     '(`{"findings": []}` if genuinely clean).'
+  )
+
+
+def partition_diff_for_lens(
+  spec: LensSpec,
+  bundle: DiffBundle,
+  *,
+  repo_root: Path = DEFAULT_REPO_ROOT,
+  max_chars: int = MAX_INLINE_DIFF_CHARS,
+) -> LensDiffSlice:
+  """Pack a dedicated 65 KB inline diff scoped to a specialist's domain or prod/full order."""
+  if spec.lens_id == SUBTRACTIVE_LENS_ID:
+    out_of_domain = tuple(
+      path for path in bundle.changed_files if not _is_subtractive_target(_normalize_path(path))
+    )
+    prod_chunks = [
+      chunk for chunk in bundle.file_chunks if _is_subtractive_target(_normalize_path(chunk.path))
+    ]
+    inline_diff, omitted = pack_diff_chunks(prod_chunks, max_chars=max_chars)
+    return LensDiffSlice(
+      inline_diff=inline_diff,
+      omitted_files=tuple(omitted),
+      out_of_domain_files=out_of_domain,
+      domain_chunk_count=len(prod_chunks),
+    )
+
+  specialist_rule = _effective_specialist_rules(repo_root).get(spec.lens_id)
+  if specialist_rule is None:
+    inline_diff, omitted = pack_diff_chunks(bundle.file_chunks, max_chars=max_chars)
+    return LensDiffSlice(
+      inline_diff=inline_diff,
+      omitted_files=tuple(omitted),
+      out_of_domain_files=(),
+      domain_chunk_count=len(bundle.file_chunks),
+    )
+
+  out_of_domain = tuple(
+    path for path in bundle.changed_files if not specialist_rule.matches(_normalize_path(path))
+  )
+  domain_chunks = [
+    chunk for chunk in bundle.file_chunks if specialist_rule.matches(_normalize_path(chunk.path))
+  ]
+  inline_diff, omitted = pack_diff_chunks(domain_chunks, max_chars=max_chars)
+  return LensDiffSlice(
+    inline_diff=inline_diff,
+    omitted_files=tuple(omitted),
+    out_of_domain_files=out_of_domain,
+    domain_chunk_count=len(domain_chunks),
   )
 
 
@@ -198,86 +259,95 @@ class _PathRule:
 DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
   "systems-concurrency-math": _PathRule(
     patterns=(
-      "crates/*/src/**",
-      "crates/*/tests/**",
+      "crates/**",
       "docs/proofs/**",
-      "docs/style/03_rust.md",
+      "**/runtime/**",
       "**/worker/**",
       "**/workers/**",
-      "**/core_worker/**",
-      "**/server/client.ts",
-      "**/api.ts",
-      "**/*.api.ts",
-      "**/*_api.ts",
-      "**/viewport.ts",
-      "tools/launcher/**",
-    ),
-  ),
-  "ui-layout-css-a11y": _PathRule(
-    patterns=(
-      "docs/style/04_typescript_html_css.md",
-      "**/*.css",
-      "**/*.html",
-      "**/vite.config.ts",
-      "src/**",
-      "packages/*/src/**",
-      "*-ui/src/**",
     ),
     exclude_patterns=(
-      "**/worker/**",
-      "**/workers/**",
-      "**/core_worker/**",
-      "**/server/client.ts",
-      "tools/**",
-    ),
-  ),
-  "ci-build-tooling": _PathRule(
-    patterns=(
-      ".cargo/**",
-      ".config/**",
-      ".github/**",
-      "docs/style/05_python_and_tooling.md",
-      "tools/ci/**",
-      "tools/tarski/**",
-      "tools/tasks/**",
-      "tools/vscode-tarski/**",
-      ".vscode/**",
-      "justfile",
-      "knip.json",
-      "mise.toml",
-      "project.toml",
-      "pyproject.toml",
-      "tarski.toml",
-      "tarski_waivers.toml",
-      "rust-toolchain.toml",
-      "**/Cargo.toml",
-      "**/deny.toml",
+      ".agents/**",
       "**/package.json",
       "**/tsconfig*.json",
       "**/vite.config.ts",
       "**/vite_config*.ts",
+    ),
+  ),
+  "ui-layout-css-a11y": _PathRule(
+    patterns=(
+      "**/*.css",
+      "**/*.html",
+      "**/components/**",
+      "**/dom/**",
+      "**/main.ts",
+      "**/ui/**",
+    ),
+    exclude_patterns=(
+      ".agents/**",
+      "crates/**",
+      "docs/proofs/**",
+      "tools/**",
+      "**/package.json",
+      "**/runtime/**",
+      "**/tsconfig*.json",
+      "**/vite.config.ts",
+      "**/vite_config*.ts",
+      "**/worker/**",
+      "**/workers/**",
+    ),
+  ),
+  "ci-build-packaging": _PathRule(
+    patterns=(
+      ".cargo/**",
       ".clippy.toml",
+      ".config/**",
+      ".cspell.json",
       ".editorconfig",
+      ".git-blame-ignore-revs",
       ".gitattributes",
+      ".github/**",
       ".gitignore",
+      ".npmrc",
       ".oxfmtrc.json",
+      ".oxlintrc.json",
       ".ruff.toml",
       ".rumdl.toml",
       ".rustfmt.toml",
       ".tombi.toml",
+      ".vscode/**",
+      "Cargo.toml",
+      "LICENSE",
+      "Makefile",
+      "conftest.py",
+      "deny.toml",
+      "justfile",
+      "knip.json",
+      "mise.toml",
+      "package.json",
+      "project.toml",
+      "pyproject.toml",
+      "rust-toolchain.toml",
+      "tools/ci/**",
+      "tools/tasks/**",
+      "tsconfig.base.json",
+      "**/package.json",
+      "**/tsconfig*.json",
+      "**/vite.config.ts",
+      "**/vite_config*.ts",
+    ),
+    exclude_patterns=(
+      ".agents/**",
+      "crates/**",
+      "tools/*analyzer*/**",
+      "tools/*lint*/**",
     ),
   ),
-  "linters-agentic-meta": _PathRule(
+  "analyzers-and-agentic": _PathRule(
     patterns=(
-      "docs/style/**",
-      "tools/tarski/**",
-      "tools/vscode-tarski/**",
       ".agents/**",
-      ".oxlintrc.json",
       "AGENTS.md",
-      "project.toml",
-      "tarski.toml",
-      "tarski_waivers.toml",
+      "tools/*analyzer*/**",
+      "tools/*lint*/**",
     ),
   ),
 }
@@ -290,9 +360,18 @@ def _scoped_neighborhood(
   overlay_rel: str,
 ) -> list[str]:
   changed_norm = {_normalize_path(path) for path in context.diff_bundle.changed_files}
-  focus_norm = {norm for path in context.round2_focus_files if (norm := _normalize_path(path))}
-  anchor_paths = focus_norm or changed_norm
-  excluded_paths = changed_norm | focus_norm | ({CHECKLIST_REL_PATH, overlay_rel} - {""})
+  is_sub = spec.lens_id == SUBTRACTIVE_LENS_ID
+  specialist_rule = _effective_specialist_rules(repo_root).get(spec.lens_id)
+  anchor_paths = (
+    {path for path in changed_norm if _is_subtractive_target(path)}
+    if is_sub
+    else (
+      {path for path in changed_norm if specialist_rule.matches(path)}
+      if specialist_rule is not None
+      else changed_norm
+    )
+  )
+  excluded_paths = changed_norm | ({CHECKLIST_REL_PATH, overlay_rel} - {""})
   anchor_parents: set[str] = set()
   watched_dirs: set[str] = set()
   for path in anchor_paths:
@@ -303,11 +382,12 @@ def _scoped_neighborhood(
     if "/" in parent:
       watched_dirs.add(parent.rpartition("/")[0])
 
-  specialist_rule = _effective_specialist_rules(repo_root).get(spec.lens_id)
   selected: list[str] = []
   for raw_path in context.tracked_files:
     norm = _normalize_path(raw_path)
     if norm in excluded_paths:
+      continue
+    if is_sub and not _is_subtractive_target(norm):
       continue
     if specialist_rule is not None and not specialist_rule.matches(norm):
       continue
@@ -316,18 +396,32 @@ def _scoped_neighborhood(
     is_neighbor = file_dir in watched_dirs or (
       bool(grandparent_dir) and grandparent_dir in anchor_parents
     )
-    include_readme = not focus_norm and spec.lens_id == "idioms-tests-docs" and norm == "README.md"
+    include_readme = (
+      not context.prior_fixes and spec.lens_id == UNIVERSAL_LENS_IDS[0] and norm == "README.md"
+    )
     if is_neighbor or include_readme:
       selected.append(norm)
   return selected
+
+
+def _is_subtractive_target(norm_path: str) -> bool:
+  return (
+    bool(norm_path)
+    and not is_test_path(norm_path)
+    and not norm_path.endswith(".md")
+    and not norm_path.startswith("tools/dictionaries/")
+    and (not norm_path.startswith("docs/") or norm_path.startswith("docs/proofs/"))
+  )
 
 
 def _effective_specialist_rules(repo_root: Path) -> dict[str, _PathRule]:
   rules = dict(DEFAULT_SPECIALIST_RULES)
   proj_cfg = load_project_review_config(repo_root)
   for spec_id, spec in proj_cfg.specialists.items():
-    if spec_id in SPECIALIST_LENS_IDS:
-      rules[spec_id] = _PathRule(patterns=spec.patterns, exclude_patterns=spec.exclude_patterns)
+    if spec_id not in SPECIALIST_LENS_IDS:
+      msg = f"Unknown specialist id '{spec_id}' in project.toml [[review.specialists]]"
+      raise ValueError(msg)
+    rules[spec_id] = _PathRule(patterns=spec.patterns, exclude_patterns=spec.exclude_patterns)
   return rules
 
 
@@ -425,6 +519,19 @@ def _parse_overlay_file(overlay_path: Path) -> dict[str, str]:
   return {key: val for key, val in overlays.items() if val}
 
 
+def _format_diff_notes(context: ReviewContext, lens_diff: LensDiffSlice) -> str:
+  notes: list[str] = []
+  if context.is_pass2_exact_delta:
+    notes.append("_Round 2 exact Pass-1 -> Pass-2 delta diff; settled Pass-1 hunks are excluded._")
+  if lens_diff.out_of_domain_files:
+    manifest = ", ".join(lens_diff.out_of_domain_files)
+    notes.append(
+      f"_Domain-partitioned diff ({lens_diff.domain_chunk_count} in-domain file(s)); "
+      f"out-of-domain touched paths ({len(lens_diff.out_of_domain_files)}): {manifest}._"
+    )
+  return ("\n".join(notes) + "\n") if notes else ""
+
+
 def _format_optional_sections(
   context: ReviewContext,
   omitted_files: Sequence[str],
@@ -471,14 +578,6 @@ def _format_optional_sections(
     )
     return omitted_section, intent_section, "", posture
 
-  focus_suffix = ""
-  if context.round2_focus_files:
-    focus_items = "\n".join(f"- `{path}`" for path in context.round2_focus_files)
-    focus_suffix = (
-      "\n### Expanded Round 2 Focus & 1-Hop Dependents "
-      "(Inspect Untouched Callers/Contracts via `read_file`)\n"
-      f"{focus_items}\n"
-    )
   delta_suffix = f"\n{context.pass2_delta_markdown}\n" if context.pass2_delta_markdown else ""
   prior_fixes_section = (
     "\n## Round 2 Convergence & Anti-Bloat Verification (`prior_fixes`)\n"
@@ -487,7 +586,6 @@ def _format_optional_sections(
     'immediate callers; return `{"findings": []}` unless a genuinely reachable defect or Law 2 '
     "bloat exists.\n\n"
     f"{context.prior_fixes}\n"
-    f"{focus_suffix}"
     f"{delta_suffix}"
   )
   posture = (

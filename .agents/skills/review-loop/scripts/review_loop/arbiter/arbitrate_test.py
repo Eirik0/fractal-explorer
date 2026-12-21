@@ -78,7 +78,7 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
         "reachability": "Resize command",
         "why": "Local DRY cleanup",
         "recommendation": "Add pub const fn image_size(&self).",
-        "reviewers": ["Lens [simplification-architecture]"],
+        "reviewers": ["Lens [core-correctness-and-verification]"],
       },
       {
         "disposition": "auto_fix",
@@ -119,7 +119,7 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
         "reachability": "Debug impl",
         "why": "AGENTS.md mandates redacted Debug tokens",
         "recommendation": "Write <redacted> in fmt::Debug.",
-        "reviewers": ["Lens [idioms-tests-docs]"],
+        "reviewers": ["Lens [core-correctness-and-verification]"],
       },
     ],
     macro_challenges=[
@@ -177,7 +177,6 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
           "Cap at 1 MiB",
           "Extra 5th trimmed",
         ),
-        "recommendation_sacrifice": "Rejects legitimate JSON messages above 64 KiB.",
         "promote_to": "S0_test_or_lint",
       },
       {
@@ -191,12 +190,11 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
         "question": "Where should the runtime-agnostic RenderCoordinator state machine live?",
         "invariant_or_reachability": "Phase 3 app_wasm requires shared work-stealing scheduler",
         "why": "Leaving work-stealing in app_server forces Wasm duplication.",
-        "specimen": "crates/app_engine/src/render/coordinator.rs :: pub struct RenderCoordinator",
+        "specimen": "",
         "options": _sample_options(
           "Extract RenderCoordinator into app_engine.",
           "Defer extraction until Phase 3",
         ),
-        "recommendation_sacrifice": "Moves scheduler module across crates in this PR.",
         "promote_to": "struct_or_skill_invariant",
       },
       {
@@ -211,7 +209,6 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
         "why": "Valid",
         "specimen": "pub struct Tile;",
         "options": _sample_options("Do third.", "Skip third"),
-        "recommendation_sacrifice": "Requires upfront schema alignment.",
         "promote_to": "none",
       },
       {
@@ -226,7 +223,6 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
         "why": "Truncated",
         "specimen": "fn drain()",
         "options": _sample_options("Should not drop A2 from auto_fix.", "Keep A2"),
-        "recommendation_sacrifice": "None",
         "promote_to": "none",
       },
       {
@@ -241,7 +237,6 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
         "why": "Ungrounded",
         "specimen": "",
         "options": _sample_options("Ignore", "Keep"),
-        "recommendation_sacrifice": "None",
         "promote_to": "none",
       },
     ],
@@ -269,11 +264,12 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
   tradeoffs_out = cast("list[dict[str, str]]", d_ws["option_tradeoffs"])
   assert len(tradeoffs_out) == 4
   assert tradeoffs_out[0]["option"] == "(Recommended) Cap WS frame size."
-  assert d_ws["recommendation_sacrifice"] == "Rejects legitimate JSON messages above 64 KiB."
+  assert "recommendation_sacrifice" not in d_ws
 
   dec = outcome.needs_decision[1]
   assert dec["depends_on"] == [1]
   assert dec["resolution_mode"] == "single_axis_commit"
+  assert dec["specimen"] == ""
   assert str(dec["recommendation"]).startswith("(Recommended) ")
   assert dec["alternatives"] == ["Defer extraction until Phase 3"]
   assert dec["related_files"] == ["crates/app_engine/src/render.rs"]
@@ -350,7 +346,6 @@ def test_bundled_or_incomplete_decisions_downgrade_to_open_frame() -> None:
         "why": "Dropped",
         "specimen": "fn dropped()",
         "options": _sample_options("Drop", "Keep"),
-        "recommendation_sacrifice": "None",
         "promote_to": "none",
       },
       {
@@ -386,7 +381,6 @@ def test_bundled_or_incomplete_decisions_downgrade_to_open_frame() -> None:
             "cons": "Invalid.",
           },
         ],
-        "recommendation_sacrifice": "Introduces an explicit wrapper struct.",
         "promote_to": "none",
       },
       {
@@ -404,7 +398,6 @@ def test_bundled_or_incomplete_decisions_downgrade_to_open_frame() -> None:
         "why": "Child of raw index 2 (remapped to output 1)",
         "specimen": "pub fn beta(slice: &[u32])",
         "options": _sample_options("Use beta slice", "Keep beta vec"),
-        "recommendation_sacrifice": "Borrows caller slice lifetime.",
         "promote_to": "none",
       },
       {
@@ -432,7 +425,6 @@ def test_bundled_or_incomplete_decisions_downgrade_to_open_frame() -> None:
             "cons": "",
           },
         ],
-        "recommendation_sacrifice": "Requires match arm per variant.",
         "promote_to": "none",
       },
     ],
@@ -519,7 +511,6 @@ def test_unclosed_recommended_tags_multiline_files_and_label_bounds_keep_parity(
           "Use arena allocator",
           "(Recommended \u2014 keep flat vector (fast path)",
         ),
-        "recommendation_sacrifice": "Extra indirection.",
         "promote_to": "none",
       },
       {
@@ -534,7 +525,6 @@ def test_unclosed_recommended_tags_multiline_files_and_label_bounds_keep_parity(
         "why": "Multi-line file key + exact schema max label",
         "specimen": "fn f() {}",
         "options": _sample_options(exact_max_label, "Keep flat vector"),
-        "recommendation_sacrifice": "Long option label.",
         "promote_to": "none",
       },
       {
@@ -549,7 +539,6 @@ def test_unclosed_recommended_tags_multiline_files_and_label_bounds_keep_parity(
         "why": "227 + 14 == 241 > 240",
         "specimen": "fn f() {}",
         "options": _sample_options(over_max_label, "Keep flat vector"),
-        "recommendation_sacrifice": "Too long after prefix.",
         "promote_to": "none",
       },
     ],
@@ -579,3 +568,75 @@ def test_unclosed_recommended_tags_multiline_files_and_label_bounds_keep_parity(
 
   over_bound = outcome.needs_decision[2]
   assert over_bound["resolution_mode"] == "open_frame"
+
+
+def test_promoted_macro_auto_fixes_avoid_duplicated_reachability_and_fuse_with_tactical() -> None:
+  stage1 = Stage1Candidates(
+    auto_fix=[
+      {
+        "disposition": "auto_fix",
+        "severity": "medium",
+        "file": "crates/app_engine/src/kernels.rs",
+        "line_start": 21,
+        "line_end": 27,
+        "symbol": "AppKernel::escape_steps",
+        "title": "Delete zero-production-caller AppKernel::escape_steps export",
+        "reachability": "Dead public method",
+        "why": "Only unit tests call AppKernel::escape_steps.",
+        "recommendation": "Delete AppKernel::escape_steps.",
+        "reviewers": ["Lens [subtractive-simplification]"],
+      }
+    ],
+    needs_decision=[],
+    macro_challenges=[
+      {
+        "severity": "medium",
+        "scope": ["crates/app_engine/src/kernels.rs"],
+        "title": "Zero-prod-caller AppKernel::escape_steps public method splits dispatch authority",
+        "invariant_or_phase_collision": "Zero production callers; duplicates KernelDispatch.",
+        "recommendation": "Remove AppKernel::escape_steps.",
+        "alternatives": ["Keep test helper"],
+      },
+      {
+        "severity": "low",
+        "scope": ["crates/app_engine/src/scheduler.rs"],
+        "title": "Unused scheduler trait alias",
+        "invariant_or_phase_collision": "Zero production implementors outside tests.",
+        "recommendation": "Delete unused trait alias.",
+        "alternatives": ["Retain trait alias"],
+      },
+    ],
+  )
+  outcome = apply_arbitration(
+    stage1,
+    {
+      "vetoed_ids": [],
+      "promoted_auto_fixes": [
+        {
+          "source_id": "M1",
+          "file": "crates/app_engine/src/kernels.rs",
+          "fix": "Delete AppKernel::escape_steps and route tests through KernelDispatch.",
+        },
+        {
+          "source_id": "M2",
+          "file": "crates/app_engine/src/scheduler.rs",
+          "fix": "Delete unused scheduler trait alias.",
+        },
+      ],
+      "decisions": [],
+      "architectural_notes": [],
+    },
+    base_review_map={},
+  )
+  assert len(outcome.auto_fix) == 2
+  assert outcome.auto_fix[0]["symbol"] == "AppKernel::escape_steps"
+  assert outcome.auto_fix[0]["line_start"] == 21
+  assert outcome.auto_fix[0]["reachability"] == "Dead public method"
+  assert (
+    outcome.auto_fix[0]["recommendation"]
+    == "Delete AppKernel::escape_steps and route tests through KernelDispatch."
+  )
+  assert len(cast("list[str]", outcome.auto_fix[0]["reviewers"])) == 3
+  assert outcome.auto_fix[1]["file"] == "crates/app_engine/src/scheduler.rs"
+  assert outcome.auto_fix[1]["reachability"] == ""
+  assert outcome.auto_fix[1]["why"] == "Zero production implementors outside tests."
