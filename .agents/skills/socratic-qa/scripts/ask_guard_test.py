@@ -73,6 +73,13 @@ def test_allows_clean_atomic_single_question_and_technical_syntax_edge_cases() -
         "Validate ((0, 1) and (1, 2)) bounds inside map_point(x, a) and map_offset(y, b)",
       ],
     },
+    {
+      "question": "Should destructive resets confirm intent before clearing cached state?",
+      "options": [
+        "(Recommended) Require confirmation before clearing state",
+        "Reset immediately with undo history",
+      ],
+    },
   )
   for q_item in valid_questions:
     decision = ask_guard.evaluate_questions([q_item])
@@ -179,6 +186,7 @@ def test_denies_compound_interrogatives_paired_markers_semicolons_and_matrices()
     res = ask_guard.evaluate_questions([item])
     assert res.decision == "deny"
     assert expected_substr in res.reason
+    assert res.reason.startswith("RETRY REQUIRED")
 
 
 def test_denies_option_prefix_uniqueness_triviality_and_length_violations() -> None:
@@ -239,11 +247,30 @@ def test_denies_option_prefix_uniqueness_triviality_and_length_violations() -> N
       },
       "between 12 and 260 chars",
     ),
+    (
+      {
+        "question": "How would you like to proceed with these fixes?",
+        "options": ["(Recommended) Apply fixes now", "Wait for review"],
+      },
+      "meta 'what next / how to proceed / confirm'",
+    ),
+    (
+      {
+        "question": "Confirm that this module split looks right?",
+        "options": ["(Recommended) Keep split", "Merge back together"],
+      },
+      "meta 'what next / how to proceed / confirm'",
+    ),
   )
   for item, expected_substr in invalid_cases:
     res = ask_guard.evaluate_questions([item])
     assert res.decision == "deny"
     assert expected_substr in res.reason
+    if expected_substr in {"Yes/No", "meta 'what next / how to proceed / confirm'"}:
+      assert res.reason.startswith("DO NOT RE-CALL ask_question:")
+      assert "RETRY REQUIRED" not in res.reason
+    else:
+      assert res.reason.startswith("RETRY REQUIRED")
 
 
 def test_run_hook_is_exception_total_utf8_safe_and_wired_in_hooks_json(

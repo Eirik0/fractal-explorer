@@ -34,6 +34,10 @@ _ADVERSARIAL_FRAGMENTS: tuple[str, ...] = (
   "Alpha + Safe",
   "Beta + Fast",
   "Beta + Safe",
+  "What would you like to do next?",
+  "How should we proceed?",
+  "Ready to commit?",
+  "Confirm the plan?",
 )
 _STRUCTURED_TEXT: st.SearchStrategy[str] = st.builds(
   "".join,
@@ -58,6 +62,35 @@ def test_strip_leading_recommended_tag_and_qualified_recommended_prefixes() -> N
   assert single_axis.is_single_axis_modal_ready(q, opts)
   assert single_axis.validate_question_text(42) == "Question text must be a non-empty string."
   assert single_axis.validate_options("not-a-list") is not None
+
+
+def test_meta_proceed_and_confirm_leading_phrases_are_denied_without_blocking_mid_sentence() -> (
+  None
+):
+  denied_questions = (
+    "What would you like to do next?",
+    "How should we proceed with the rollout?",
+    "How would you like to proceed on this branch?",
+    "How would we proceed after fixing lint?",
+    "Ready to commit these changes now?",
+    "Ready to proceed with the migration?",
+    "Ready to push this branch to origin?",
+    "Confirm that we should enable the check?",
+    "Confirm the target directory before editing?",
+  )
+  for question in denied_questions:
+    err = single_axis.validate_question_text(question)
+    assert err is not None, f"expected meta/proceed denial for {question!r}"
+    assert "meta 'what next / how to proceed / confirm'" in err
+
+  allowed_questions = (
+    "Should the UI confirm destructive resets before clearing cached tiles?",
+    "Which validator should confirm schema parity at Stage 0?",
+    "How should the worker proceed when the WebSocket drops mid-frame?",
+    "Should `ready to commit` status badges render in the footer?",
+  )
+  for question in allowed_questions:
+    assert single_axis.validate_question_text(question) is None, question
 
 
 @settings(max_examples=40)
