@@ -1,4 +1,4 @@
-use super::{check_comment_text, is_test_like_path, scan_rust_comment_spans};
+use super::{check_comment_text, is_test_like_path, is_test_suite_path, scan_rust_comment_spans};
 
 fn scan_rust_comments(source: &str) -> Vec<(usize, String)> {
   scan_rust_comment_spans(source).into_iter().map(|entry| (entry.line, entry.text)).collect()
@@ -22,7 +22,15 @@ let b = r#\"/* raw */\"#;
   check_comment_text("crates/demo/src/lib.rs", 2, &comments[1].1, &mut diags);
   assert_eq!(diags.len(), 2);
   assert!(is_test_like_path("crates/demo/src/foo_test.rs"));
+  assert!(is_test_suite_path("crates/demo/src/foo_test.rs"));
   assert!(is_test_like_path("crates/demo/src/testing/fake_dom.ts"));
+  assert!(!is_test_suite_path("crates/demo/src/testing/fake_dom.ts"));
+  assert!(is_test_like_path("crates/demo/src/testing.rs"));
+  assert!(!is_test_suite_path("crates/demo/src/testing.rs"));
+  assert!(is_test_like_path("crates/demo/src/foo_test/testing.rs"));
+  assert!(!is_test_suite_path("crates/demo/src/foo_test/testing.rs"));
+  assert!(!is_test_like_path("crates/demo/src/attesting.rs"));
+  assert!(is_test_suite_path("crates/demo/src/testing/fake_dom_test.ts"));
   assert!(!is_test_like_path("crates/demo/src/dom_test_support.ts"));
   assert!(!is_test_like_path("crates/demo/src/probe.test.ts"));
   assert!(!is_test_like_path("crates/demo/src/test.utils.ts"));

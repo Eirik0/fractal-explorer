@@ -33,6 +33,12 @@ use crate::rules::comments::check_comment_text;
 const TS_COMMENT_SUPPRESSIONS: &[&str] =
   &["oxlint-disable", "eslint-disable", "@ts-ignore", "@ts-expect-error", "@ts-nocheck"];
 
+#[derive(Clone, Copy)]
+pub(super) struct TsHygieneScope {
+  pub(super) is_test: bool,
+  pub(super) is_test_suite: bool,
+}
+
 #[must_use]
 pub fn is_allowed_ts_boundary_suppression(raw_comment: &str) -> bool {
   let Some(body) = raw_comment.strip_prefix("//") else {
@@ -81,12 +87,12 @@ pub(super) fn check_ts_ast_hygiene(
   file: (&str, &str),
   program: &Program<'_>,
   cfg: &TarskiConfig,
-  is_test: bool,
+  scope: TsHygieneScope,
   diags: &mut Vec<Diagnostic>,
 ) {
   let (rel, content) = file;
   let is_allowed_boundary = cfg.topology.allowed_suppression_paths.contains(rel);
-  let allow_suppression = is_test || is_allowed_boundary;
+  let allow_suppression = scope.is_test || is_allowed_boundary;
 
   for comment in &program.comments {
     let start = usize::try_from(comment.span.start).unwrap_or(0);
@@ -106,12 +112,18 @@ pub(super) fn check_ts_ast_hygiene(
     }
   }
 
-  if !is_test {
+  if !scope.is_test_suite {
     check_exported_ts_bool_params(rel, content, &program.body, diags);
   }
 
-  let mut visitor =
-    TsHygieneVisitor { rel, source: content, is_test, allow_suppression, fn_body_depth: 0, diags };
+  let mut visitor = TsHygieneVisitor {
+    rel,
+    source: content,
+    is_test: scope.is_test_suite,
+    allow_suppression,
+    fn_body_depth: 0,
+    diags,
+  };
   visitor.visit_program(program);
 }
 

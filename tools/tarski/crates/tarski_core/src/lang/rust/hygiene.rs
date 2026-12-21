@@ -33,27 +33,44 @@ use crate::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 
 pub(crate) type CrateMountMap = BTreeMap<String, BTreeMap<String, (String, usize)>>;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum RustFileTestKind {
+  Prod,
+  TestHelper,
+  TestSuite,
+}
+
 pub(super) struct RustHygieneContext<'a> {
   pub(super) cfg: &'a TarskiConfig,
   pub(super) crate_roots: &'a BTreeSet<String>,
+  pub(super) test_kind: RustFileTestKind,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum FileRole {
   HostProd,
-  HostTest,
+  HostTestHelper,
+  HostTestSuite,
   S1LibProd,
   OtherProd,
-  NonHostTest,
+  NonHostTestHelper,
+  NonHostTestSuite,
 }
 
 impl FileRole {
   const fn is_test_file(self) -> bool {
-    matches!(self, Self::HostTest | Self::NonHostTest)
+    matches!(
+      self,
+      Self::HostTestHelper | Self::HostTestSuite | Self::NonHostTestHelper | Self::NonHostTestSuite
+    )
+  }
+
+  const fn is_test_suite(self) -> bool {
+    matches!(self, Self::HostTestSuite | Self::NonHostTestSuite)
   }
 
   const fn is_host(self) -> bool {
-    matches!(self, Self::HostProd | Self::HostTest)
+    matches!(self, Self::HostProd | Self::HostTestHelper | Self::HostTestSuite)
   }
 }
 
@@ -64,24 +81,27 @@ pub(super) fn check_rust_ast_hygiene(
   mounted_paths_by_crate: &mut CrateMountMap,
   diags: &mut Vec<Diagnostic>,
 ) {
-  let is_test_file = is_test_like_path(rel);
   let is_host_pkg =
     ctx.cfg.topology.host_packages.iter().any(|pkg| rel.starts_with(&format!("{pkg}/")));
-  let role = match (is_host_pkg, is_test_file) {
-    (true, true) => FileRole::HostTest,
-    (true, false) => FileRole::HostProd,
-    (false, true) => FileRole::NonHostTest,
-    (false, false) if classify_stratum(&ctx.cfg.targets, rel) == Some(Stratum::S1) => {
+  let role = match (is_host_pkg, ctx.test_kind) {
+    (true, RustFileTestKind::TestSuite) => FileRole::HostTestSuite,
+    (true, RustFileTestKind::TestHelper) => FileRole::HostTestHelper,
+    (true, RustFileTestKind::Prod) => FileRole::HostProd,
+    (false, RustFileTestKind::TestSuite) => FileRole::NonHostTestSuite,
+    (false, RustFileTestKind::TestHelper) => FileRole::NonHostTestHelper,
+    (false, RustFileTestKind::Prod)
+      if classify_stratum(&ctx.cfg.targets, rel) == Some(Stratum::S1) =>
+    {
       FileRole::S1LibProd
     }
-    (false, false) => FileRole::OtherProd,
+    (false, RustFileTestKind::Prod) => FileRole::OtherProd,
   };
   let crate_key = crate_root_prefix(rel, ctx.crate_roots);
 
   let mut visitor = RustHygieneVisitor {
     rel,
     role,
-    in_test_scope: is_test_file,
+    in_cfg_test_item: has_cfg_test_attrs(&parsed.attrs),
     in_inline_test_mod: false,
     fn_body_depth: 0,
     crate_key: &crate_key,
@@ -94,7 +114,7 @@ pub(super) fn check_rust_ast_hygiene(
 struct RustHygieneVisitor<'a> {
   rel: &'a str,
   role: FileRole,
-  in_test_scope: bool,
+  in_cfg_test_item: bool,
   in_inline_test_mod: bool,
   fn_body_depth: usize,
   crate_key: &'a str,
@@ -102,12 +122,22 @@ struct RustHygieneVisitor<'a> {
   diags: &'a mut Vec<Diagnostic>,
 }
 
+impl RustHygieneVisitor<'_> {
+  const fn in_test_scope(&self) -> bool {
+    self.role.is_test_file() || self.in_cfg_test_item
+  }
+
+  const fn in_suite_scope(&self) -> bool {
+    self.role.is_test_suite() || self.in_cfg_test_item
+  }
+}
+
 impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
   fn visit_item_mod(&mut self, node: &'ast ItemMod) {
     let has_cfg_test = has_cfg_test_attrs(&node.attrs);
     let is_inline_test_mod = has_cfg_test && node.content.is_some();
     let line = node.ident.span().start().line;
-    if !self.role.is_test_file() && is_inline_test_mod {
+    if !self.role.is_test_suite() && is_inline_test_mod {
       self.diags.push(Diagnostic::error(
         self.rel,
         line,
@@ -118,11 +148,14 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         ),
       ));
     }
+    let parent_dir = Path::new(self.rel)
+      .parent()
+      .map_or_else(String::new, |p| normalize_rel_path(&p.to_string_lossy()));
     if let Some(path_val) = extract_path_attr(&node.attrs) {
-      let parent_dir = Path::new(self.rel)
-        .parent()
-        .map_or_else(String::new, |p| normalize_rel_path(&p.to_string_lossy()));
       let resolved = resolve_posix_join(&parent_dir, &path_val);
+      if !self.in_test_scope() && !has_cfg_test && node.content.is_none() {
+        check_prod_test_mod_mount(self.rel, line, &node.ident, &resolved, self.diags);
+      }
       let crate_mounts = self.mounted_paths_by_crate.entry(self.crate_key.to_owned()).or_default();
       if let Some((first_file, first_line)) =
         crate_mounts.insert(resolved.clone(), (self.rel.to_owned(), line))
@@ -136,13 +169,16 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
           ),
         ));
       }
+    } else if !self.in_test_scope() && !has_cfg_test && node.content.is_none() {
+      let resolved = resolve_unattributed_mod_path(self.rel, &parent_dir, &node.ident);
+      check_prod_test_mod_mount(self.rel, line, &node.ident, &resolved, self.diags);
     }
-    let prev_scope = self.in_test_scope;
+    let prev_cfg = self.in_cfg_test_item;
     let prev_inline = self.in_inline_test_mod;
-    self.in_test_scope = self.in_test_scope || has_cfg_test;
+    self.in_cfg_test_item = self.in_cfg_test_item || has_cfg_test;
     self.in_inline_test_mod = self.in_inline_test_mod || is_inline_test_mod;
     syn::visit::visit_item_mod(self, node);
-    self.in_test_scope = prev_scope;
+    self.in_cfg_test_item = prev_cfg;
     self.in_inline_test_mod = prev_inline;
   }
 
@@ -151,7 +187,7 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
     let line = node.sig.ident.span().start().line;
     let is_test_fn = has_test_attr(&node.attrs);
     let has_cfg_test = has_cfg_test_attrs(&node.attrs);
-    if !self.role.is_test_file() && !self.in_inline_test_mod && is_test_fn {
+    if !self.role.is_test_suite() && !self.in_inline_test_mod && is_test_fn {
       self.diags.push(Diagnostic::error(
         self.rel,
         line,
@@ -169,7 +205,7 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         format!("Redundant `test_` prefix on `#[test] fn {name}`; use `<subject>_<behavior>`."),
       ));
     }
-    if !self.role.is_test_file() && !self.in_test_scope && !is_test_fn && !has_cfg_test {
+    if !self.in_suite_scope() && !is_test_fn && !has_cfg_test {
       if self.fn_body_depth > 0 {
         self.diags.push(Diagnostic::error(
           self.rel,
@@ -183,17 +219,17 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         check_rust_bool_params(self.rel, line, &name, &node.sig, self.diags);
       }
     }
-    let prev_scope = self.in_test_scope;
-    self.in_test_scope = self.in_test_scope || has_cfg_test || is_test_fn;
+    let prev_cfg = self.in_cfg_test_item;
+    self.in_cfg_test_item = self.in_cfg_test_item || has_cfg_test || is_test_fn;
     self.fn_body_depth += 1;
     syn::visit::visit_item_fn(self, node);
     self.fn_body_depth -= 1;
-    self.in_test_scope = prev_scope;
+    self.in_cfg_test_item = prev_cfg;
   }
 
   fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
     let has_cfg_test = has_cfg_test_attrs(&node.attrs);
-    if self.role == FileRole::S1LibProd && !self.in_test_scope && !has_cfg_test {
+    if self.role == FileRole::S1LibProd && !self.in_test_scope() && !has_cfg_test {
       for impl_item in &node.items {
         if let Some((line, kind_desc)) = cfg_test_impl_item_info(impl_item) {
           self.diags.push(Diagnostic::error(
@@ -207,7 +243,7 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         }
       }
     }
-    if !self.role.is_test_file() && !self.in_test_scope && !has_cfg_test && node.trait_.is_none() {
+    if !self.in_suite_scope() && !has_cfg_test && node.trait_.is_none() {
       for impl_item in &node.items {
         if let ImplItem::Fn(method) = impl_item
           && !has_cfg_test_attrs(&method.attrs)
@@ -224,19 +260,15 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         }
       }
     }
-    let prev_scope = self.in_test_scope;
-    self.in_test_scope = self.in_test_scope || has_cfg_test;
+    let prev_cfg = self.in_cfg_test_item;
+    self.in_cfg_test_item = self.in_cfg_test_item || has_cfg_test;
     syn::visit::visit_item_impl(self, node);
-    self.in_test_scope = prev_scope;
+    self.in_cfg_test_item = prev_cfg;
   }
 
   fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
     let has_cfg_test = has_cfg_test_attrs(&node.attrs);
-    if !self.role.is_test_file()
-      && !self.in_test_scope
-      && !has_cfg_test
-      && is_module_public_vis(&node.vis)
-    {
+    if !self.in_suite_scope() && !has_cfg_test && is_module_public_vis(&node.vis) {
       for item in &node.items {
         if let TraitItem::Fn(method) = item
           && !has_cfg_test_attrs(&method.attrs)
@@ -252,26 +284,26 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         }
       }
     }
-    let prev_scope = self.in_test_scope;
-    self.in_test_scope = self.in_test_scope || has_cfg_test;
+    let prev_cfg = self.in_cfg_test_item;
+    self.in_cfg_test_item = self.in_cfg_test_item || has_cfg_test;
     syn::visit::visit_item_trait(self, node);
-    self.in_test_scope = prev_scope;
+    self.in_cfg_test_item = prev_cfg;
   }
 
   fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
-    let prev_scope = self.in_test_scope;
-    self.in_test_scope =
-      self.in_test_scope || has_cfg_test_attrs(&node.attrs) || has_test_attr(&node.attrs);
+    let prev_cfg = self.in_cfg_test_item;
+    self.in_cfg_test_item =
+      self.in_cfg_test_item || has_cfg_test_attrs(&node.attrs) || has_test_attr(&node.attrs);
     self.fn_body_depth += 1;
     syn::visit::visit_impl_item_fn(self, node);
     self.fn_body_depth -= 1;
-    self.in_test_scope = prev_scope;
+    self.in_cfg_test_item = prev_cfg;
   }
 
   fn visit_trait_item_fn(&mut self, node: &'ast TraitItemFn) {
-    let prev_scope = self.in_test_scope;
-    self.in_test_scope =
-      self.in_test_scope || has_cfg_test_attrs(&node.attrs) || has_test_attr(&node.attrs);
+    let prev_cfg = self.in_cfg_test_item;
+    self.in_cfg_test_item =
+      self.in_cfg_test_item || has_cfg_test_attrs(&node.attrs) || has_test_attr(&node.attrs);
     if node.default.is_some() {
       self.fn_body_depth += 1;
       syn::visit::visit_trait_item_fn(self, node);
@@ -279,11 +311,12 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
     } else {
       syn::visit::visit_trait_item_fn(self, node);
     }
-    self.in_test_scope = prev_scope;
+    self.in_cfg_test_item = prev_cfg;
   }
 
   fn visit_field(&mut self, node: &'ast Field) {
-    if self.role == FileRole::S1LibProd && !self.in_test_scope && has_cfg_test_attrs(&node.attrs) {
+    if self.role == FileRole::S1LibProd && !self.in_test_scope() && has_cfg_test_attrs(&node.attrs)
+    {
       self.diags.push(Diagnostic::error(
         self.rel,
         node.span().start().line,
@@ -295,7 +328,8 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
   }
 
   fn visit_variant(&mut self, node: &'ast Variant) {
-    if self.role == FileRole::S1LibProd && !self.in_test_scope && has_cfg_test_attrs(&node.attrs) {
+    if self.role == FileRole::S1LibProd && !self.in_test_scope() && has_cfg_test_attrs(&node.attrs)
+    {
       self.diags.push(Diagnostic::error(
         self.rel,
         node.ident.span().start().line,
@@ -307,7 +341,7 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
   }
 
   fn visit_path(&mut self, node: &'ast syn::Path) {
-    if self.in_test_scope && !self.role.is_host() && is_non_hermetic_rust_path(node) {
+    if self.in_test_scope() && !self.role.is_host() && is_non_hermetic_rust_path(node) {
       let line = node.span().start().line;
       self.diags.push(Diagnostic::error(
         self.rel,
@@ -322,7 +356,7 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
   fn visit_item(&mut self, node: &'ast Item) {
     let is_cfg_test = item_is_cfg_test(node);
     if self.role == FileRole::S1LibProd
-      && !self.in_test_scope
+      && !self.in_test_scope()
       && !matches!(node, Item::Mod(_))
       && is_cfg_test
     {
@@ -334,7 +368,7 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
       ));
     }
     if let Item::Use(item_use) = node
-      && (self.in_test_scope || is_cfg_test)
+      && (self.in_test_scope() || is_cfg_test)
       && !self.role.is_host()
       && use_tree_has_non_hermetic(&item_use.tree)
     {
@@ -345,10 +379,10 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         "Non-hermetic `net` or `thread::sleep` import in library test outside `host_packages`.",
       ));
     }
-    let prev_scope = self.in_test_scope;
-    self.in_test_scope = self.in_test_scope || is_cfg_test;
+    let prev_cfg = self.in_cfg_test_item;
+    self.in_cfg_test_item = self.in_cfg_test_item || is_cfg_test;
     syn::visit::visit_item(self, node);
-    self.in_test_scope = prev_scope;
+    self.in_cfg_test_item = prev_cfg;
   }
 }
 
@@ -381,6 +415,37 @@ fn extract_path_attr(attrs: &[Attribute]) -> Option<String> {
     }
   }
   None
+}
+
+fn resolve_unattributed_mod_path(rel: &str, parent_dir: &str, ident: &syn::Ident) -> String {
+  let raw_ident = ident.to_string();
+  let clean_ident = raw_ident.strip_prefix("r#").unwrap_or(&raw_ident);
+  let file_name = Path::new(rel).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+  if matches!(file_name, "lib.rs" | "main.rs" | "mod.rs") {
+    resolve_posix_join(parent_dir, &format!("{clean_ident}.rs"))
+  } else {
+    let stem_path = rel.strip_suffix(".rs").unwrap_or(rel);
+    format!("{stem_path}/{clean_ident}.rs")
+  }
+}
+
+fn check_prod_test_mod_mount(
+  rel: &str,
+  line: usize,
+  ident: &syn::Ident,
+  resolved: &str,
+  diags: &mut Vec<Diagnostic>,
+) {
+  if is_test_like_path(resolved) {
+    diags.push(Diagnostic::error(
+      rel,
+      line,
+      "prod-test-exclusion",
+      format!(
+        "Production module mounts test path '{resolved}' via `mod {ident}` without `#[cfg(test)]`."
+      ),
+    ));
+  }
 }
 
 fn crate_root_prefix(rel: &str, crate_roots: &BTreeSet<String>) -> String {

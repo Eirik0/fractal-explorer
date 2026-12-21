@@ -6,9 +6,10 @@ isolated, and executed across Rust, TypeScript, and Python.
 ## 1. Code–Specimen Separation & Co-Located `*_test` Gate
 
 - **Code–Specimen Separation Law:** Executable tests live in formatted, linted `*_test.{rs,ts,py}`
-  siblings (with shared test helpers in `*test_support.{rs,ts,py}`). Malformed or negative linter
-  specimens live strictly inside inline string literals or inert `.txtar` archives—never as loose
-  source files visible to compilers or formatters.
+  siblings (with shared test doubles and fixtures in `testing/` subdirectories using pure domain
+  nouns; generic `support`/`helper`/`util` stems are banned under `banned-hub-stem`). Malformed or
+  negative linter specimens live strictly inside inline string literals or inert `.txtar`
+  archives—never as loose source files visible to compilers or formatters.
   - _Why:_ Loose broken source files require fragile ignore globs across every formatter, type
     checker, and IDE language server.
 - **Universal `snake_case` Stems & Declarative Test Presence:**
@@ -16,8 +17,21 @@ isolated, and executed across Rust, TypeScript, and Python.
     tool entrypoints such as `__init__.py`, `__main__.py`, `*.config.ts`, `*.d.ts`, `*.golden.json`,
     and `.wgsl` shaders). Drop folder-redundant suffixes (`settings/color.ts`,
     `lang/ts/identifier_case.rs`), reserving suffixes for capability boundaries (`*_api.ts`,
-    `*_dom.ts`, `*_test.*`, `*test_support.*`) and ungrouped role modules (`mouse_controller.ts`,
+    `*_dom.ts`, `*_test.*`) and ungrouped role modules (`mouse_controller.ts`,
     `frame_presenter.ts`).
+  - Keep single-file narrow spies unexported inside `<stem>_test.*`. When a single module's test
+    needs a separate helper file or multiple test shards, promote `<stem>_test.*` to `<stem>_test/`
+    with helpers under `<stem>_test/testing/<noun>.*` (`duplicate-test-layout`,
+    `test-helper-in-testing-dir`); place helpers shared across `>= 2` sibling test owners under
+    their Least Common Ancestor `testing/<noun>.*`, and place package-level black-box or bundle
+    smoke suites under `<package>/tests/<topic>/` (with helpers under
+    `<package>/tests/<topic>/testing/`). Keep every `testing/` directory 1-level flat
+    (`testing-dir-flat`: `<noun>.*` helpers plus optional direct `<noun>_test.*` siblings, splitting
+    oversized helpers into finer domain nouns rather than nested `<helper>_test/` or `testing/`
+    subdirectories), enforce standard outline, Stepdown, and function-length rules on
+    `testing/<noun>.*` modules without shared module-global mutable state, fail loudly on
+    unsupported fake inputs, and pair stateful fakes or parsers with direct literal `<noun>_test.*`
+    or shared contract tests.
   - Every production `.rs`, `.ts`, or `.py` file declaring at least one executable function, method,
     or kernel-generating macro (excluding trait signatures, pure re-export facades, and `0`-function
     type/constant contracts) must have a co-located `<stem>_test.*` sibling, a `<stem>_test/`
@@ -27,9 +41,9 @@ isolated, and executed across Rust, TypeScript, and Python.
     flagged by `stale-shell-entrypoint` once a covering test exists or the file is missing or
     non-executable).
   - Every `<stem>_test.*` sibling or `<stem>_test/` directory must match an existing `<stem>.*`
-    without counting `<stem>_test/` against the parent directory's `12`-stem ceiling, exempting
-    declarative `S2` smoke suites (`standalone_tests = true` on `[[targets]]` in `project.toml`).
-    Never scatter `@covered-by` path pragmas in production source comments.
+    without counting `<stem>_test/` against the parent directory's `12`-stem ceiling (while
+    package-level suites live under `<package>/tests/`). Never scatter `@covered-by` path pragmas in
+    production source comments.
 
 ## 2. Per-Language Test Conventions
 
@@ -46,9 +60,8 @@ isolated, and executed across Rust, TypeScript, and Python.
   - Name `#[test]` functions as `<subject>_<behavior>` propositions without a redundant `test_`
     prefix (for example, `fn zoom_preserves_anchor_within_two_ulps()`).
 
-  - Never mount a shared `*test_support.rs` file twice via duplicate `#[path]` attributes across
-    modules; expose crate-internal test helpers through a single `#[cfg(test)] mod test_support;`
-    root.
+  - Never mount a shared `testing/*.rs` file twice via duplicate `#[path]` attributes across
+    modules; expose crate-internal test fixtures through a single `#[cfg(test)] mod testing;` root.
 
   - `.clippy.toml` enables `allow-unwrap-in-tests = true` (while keeping `unwrap_used` denied across
     all `S0` and `S1` production targets): use `.unwrap()` or `?` for routine test setup rather than
@@ -57,8 +70,9 @@ isolated, and executed across Rust, TypeScript, and Python.
 - **TypeScript (`fractal-explorer-ui/`):**
   - Execute co-located `<stem>_test.ts` siblings natively on Node 26 (`node --test`) using
     `void describe(...)` and `void it(...)`, paired with bounded `fast-check` property suites.
-  - Exclude `*_test.ts`, `*_test/**`, and `*test_support.ts` from production `tsconfig` compilation,
-    Vite bundles, and `RustEmbed` assets.
+  - Exclude `*_test.ts`, `*_test/**`, and `**/testing/**` from production `tsconfig` compilation,
+    `knip.json` `!` production project globs (`prod-test-exclusion`), Vite bundles, and `RustEmbed`
+    assets.
 - **Python (`tools/`, `.agents/skills/*/scripts/`):**
   - Execute co-located `<stem>_test.py` siblings in parallel via
     `uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal` (`--import-mode=importlib`,

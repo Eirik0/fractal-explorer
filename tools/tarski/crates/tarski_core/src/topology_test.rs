@@ -255,9 +255,9 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
     ("crates/core/src/big.rs", oversized_lines.as_str()),
     ("crates/core/src/big_test.rs", "#[test]\nfn ok() {}\n"),
     ("crates/core/src/engine.rs", "pub fn run() -> u32 { 1 }\n"),
-    ("crates/core/src/engine_test/cases_a.rs", "#[test]\nfn case_a() {}\n"),
-    ("crates/core/src/engine_test/cases_b.rs", "#[test]\nfn case_b() {}\n"),
-    ("crates/core/src/dangling_test/orphan.rs", "#[test]\nfn bad() {}\n"),
+    ("crates/core/src/engine_test/cases_a_test.rs", "#[test]\nfn case_a() {}\n"),
+    ("crates/core/src/engine_test/cases_b_test.rs", "#[test]\nfn case_b() {}\n"),
+    ("crates/core/src/dangling_test/orphan_test.rs", "#[test]\nfn bad() {}\n"),
     ("web-ui/src/view.ts", "export function render(): number { return 1; }\n"),
     ("web-ui/src/view_test/fixtures.ts", "export const SAMPLE = 1;\n"),
     ("web-ui/src/panel.ts", "export function show(): number { return 1; }\n"),
@@ -312,12 +312,18 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
     "TS `<stem>_test/` with only non-`*_test.ts` helper must NOT satisfy `colocated-test`: {diags:?}"
   );
   assert!(
+    diags.iter().any(
+      |d| d.rule == "test-helper-in-testing-dir" && d.file == "web-ui/src/view_test/fixtures.ts"
+    ),
+    "non-test helper directly inside `<stem>_test/` must trigger `test-helper-in-testing-dir`: {diags:?}"
+  );
+  assert!(
     !diags.iter().any(|d| d.rule == "colocated-test" && d.file == "web-ui/src/panel.ts"),
     "TS `<stem>_test/*_test.ts` must satisfy `colocated-test`: {diags:?}"
   );
   let orphan_files: Vec<&str> =
     diags.iter().filter(|d| d.rule == "orphan-test").map(|d| d.file.as_str()).collect();
-  assert_eq!(orphan_files, vec!["crates/core/src/dangling_test/orphan.rs"], "{diags:?}");
+  assert_eq!(orphan_files, vec!["crates/core/src/dangling_test/orphan_test.rs"], "{diags:?}");
   assert!(!diags.iter().any(|d| d.rule == "directory-stems"), "{diags:?}");
 }
 

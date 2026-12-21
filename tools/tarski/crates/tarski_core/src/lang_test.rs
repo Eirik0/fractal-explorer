@@ -300,6 +300,90 @@ fn resolves_target_cfg_deps_and_own_lib_linkage_for_cli_and_check_language_file(
   assert_eq!(flagged_files, expected_flagged, "{all_diags:?}");
 }
 
+#[test]
+fn enforces_outline_and_stepdown_on_testing_modules_while_allowing_fake_casts() {
+  let archive = r#"
+-- crates/demo/Cargo.toml --
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+-- crates/demo/src/testing/fake_clock.rs --
+fn leaf() -> u32 {
+  fn nested_in_testing() {}
+  nested_in_testing();
+  1
+}
+
+pub fn inverted_public(fast: bool, strict: bool) -> u32 {
+  let _ = (fast, strict);
+  leaf()
+}
+
+#[test]
+fn inline_test_in_testing_helper() {}
+-- web-ui/src/testing/fake_dom.ts --
+function helper(): number {
+  return 1 as unknown as number;
+}
+
+export function buildDom(): number {
+  return helper();
+}
+-- tools/testing/git_repo.py --
+def _low() -> int:
+  return 1
+
+
+def make_repo() -> int:
+  return _low()
+-- web-ui/src/testing/fake_dom_test.ts --
+function localHelper(): number {
+  return 1;
+}
+
+export function suiteCase(): number {
+  return localHelper();
+}
+"#;
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
+  let cfg = sample_config();
+  let diags = check_languages(&vfs, &cfg).expect("check_languages");
+
+  assert!(
+    diags
+      .iter()
+      .any(|d| d.file == "crates/demo/src/testing/fake_clock.rs" && d.rule == "rust-public-first"),
+    "{diags:?}"
+  );
+  for expected_rule in ["rust-no-inline-tests", "no-nested-named-fns", "no-ambiguous-bool-params"] {
+    assert!(
+      diags
+        .iter()
+        .any(|d| d.file == "crates/demo/src/testing/fake_clock.rs" && d.rule == expected_rule),
+      "missing {expected_rule} on testing/*.rs: {diags:?}"
+    );
+  }
+  assert!(
+    diags.iter().any(|d| d.file == "web-ui/src/testing/fake_dom.ts" && d.rule == "ts-public-first"),
+    "{diags:?}"
+  );
+  assert!(
+    !diags.iter().any(|d| d.file == "web-ui/src/testing/fake_dom.ts" && d.rule == "no-suppression"),
+    "testing/*.ts fakes must retain `as unknown as T` allowance: {diags:?}"
+  );
+  assert!(
+    diags.iter().any(|d| d.file == "tools/testing/git_repo.py" && d.rule == "py-public-first"),
+    "{diags:?}"
+  );
+  assert!(
+    !diags
+      .iter()
+      .any(|d| d.file == "web-ui/src/testing/fake_dom_test.ts" && d.rule == "ts-public-first"),
+    "*_test.ts suites inside testing/ must relax outline ordering: {diags:?}"
+  );
+}
+
 fn sample_config() -> TarskiConfig {
   TarskiConfig {
     general: GeneralConfig {

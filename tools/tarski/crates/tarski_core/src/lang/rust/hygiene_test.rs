@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{CrateMountMap, RustHygieneContext, check_rust_ast_hygiene};
+use super::{CrateMountMap, RustFileTestKind, RustHygieneContext, check_rust_ast_hygiene};
 use crate::config::{Stratum, TargetSpec, TarskiConfig};
 use crate::rules::has_cfg_test_attrs;
 
@@ -66,7 +66,8 @@ async fn bare_prod_test_with_sleep() {
     ..TarskiConfig::default()
   };
   let roots = BTreeSet::from(["crates/lib_a".to_owned()]);
-  let ctx = RustHygieneContext { cfg: &cfg, crate_roots: &roots };
+  let ctx =
+    RustHygieneContext { cfg: &cfg, crate_roots: &roots, test_kind: RustFileTestKind::Prod };
   let mut mounts = CrateMountMap::new();
   let mut diags = Vec::new();
   let s1_parsed = syn::parse_file(s1_bad).expect("parse s1_bad");
@@ -109,7 +110,8 @@ fn private_helper(a: bool, b: bool) {
 "#;
   let cfg = TarskiConfig::default();
   let roots = BTreeSet::from(["crates/lib_a".to_owned()]);
-  let ctx = RustHygieneContext { cfg: &cfg, crate_roots: &roots };
+  let ctx =
+    RustHygieneContext { cfg: &cfg, crate_roots: &roots, test_kind: RustFileTestKind::Prod };
   let mut mounts = CrateMountMap::new();
   let mut valid_diags = Vec::new();
   let valid_parsed = syn::parse_file(valid).expect("parse valid");
@@ -155,4 +157,53 @@ pub fn top_level(a: bool, b: bool) {
     "{bad_diags:?}"
   );
   assert_eq!(bad_diags.len(), 4, "{bad_diags:?}");
+}
+
+#[test]
+fn requires_cfg_test_when_production_modules_mount_testing_or_test_submodules() {
+  let cfg = TarskiConfig::default();
+  let roots = BTreeSet::from(["crates/lib_a".to_owned()]);
+  let prod_ctx =
+    RustHygieneContext { cfg: &cfg, crate_roots: &roots, test_kind: RustFileTestKind::Prod };
+
+  let unguarded = r#"
+mod testing;
+mod parser_test;
+#[path = "testing/fake_clock.rs"]
+mod fake_clock;
+#[cfg(test)]
+mod guarded_testing;
+#[cfg(test)]
+#[path = "lib_test.rs"]
+mod tests;
+"#;
+  let parsed = syn::parse_file(unguarded).expect("parse unguarded");
+  let mut mounts = CrateMountMap::new();
+  let mut diags = Vec::new();
+  check_rust_ast_hygiene("crates/lib_a/src/lib.rs", &parsed, &prod_ctx, &mut mounts, &mut diags);
+  assert_eq!(diags.iter().filter(|d| d.rule == "prod-test-exclusion").count(), 3, "{diags:?}");
+
+  let helper_ctx =
+    RustHygieneContext { cfg: &cfg, crate_roots: &roots, test_kind: RustFileTestKind::TestHelper };
+  let router = syn::parse_file("pub(crate) mod txtar;\n").expect("parse router");
+  let mut router_diags = Vec::new();
+  check_rust_ast_hygiene(
+    "crates/lib_a/src/testing.rs",
+    &router,
+    &helper_ctx,
+    &mut CrateMountMap::new(),
+    &mut router_diags,
+  );
+  assert!(router_diags.is_empty(), "testing.rs child mounts must pass: {router_diags:?}");
+
+  let inner_cfg_file = syn::parse_file("#![cfg(test)]\nmod testing;\n").expect("parse inner cfg");
+  let mut inner_diags = Vec::new();
+  check_rust_ast_hygiene(
+    "crates/lib_a/src/harness.rs",
+    &inner_cfg_file,
+    &prod_ctx,
+    &mut CrateMountMap::new(),
+    &mut inner_diags,
+  );
+  assert!(inner_diags.is_empty(), "#![cfg(test)] file mounts must pass: {inner_diags:?}");
 }

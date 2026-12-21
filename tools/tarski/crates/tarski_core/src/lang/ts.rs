@@ -17,10 +17,11 @@ use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 
+use self::hygiene::TsHygieneScope;
 pub use self::hygiene::is_allowed_ts_boundary_suppression;
 use crate::config::{TarskiConfig, line_number_at_offset};
 use crate::diagnostics::Diagnostic;
-use crate::rules::comments::is_test_like_path;
+use crate::rules::comments::{is_test_like_path, is_test_suite_path};
 use crate::rules::proofs::ProofRefTracker;
 
 pub(crate) fn ts_file_uses_allowed_suppression(rel: &str, content: &str) -> bool {
@@ -62,6 +63,7 @@ pub(super) fn check_ts_file(
   }
 
   let is_test = is_test_like_path(rel);
+  let is_test_suite = is_test_suite_path(rel);
   let is_config = is_config_ts_path(rel);
   let is_api_contract = rel.ends_with("_api.ts");
   let is_ambient_dts = rel.ends_with(".d.ts");
@@ -69,10 +71,16 @@ pub(super) fn check_ts_file(
   if let Some(tracker) = proof_tracker {
     tracker.check_ts_comments((rel, content), &parsed.program.comments, !is_test, diags);
   }
-  if !is_test && !is_ambient_dts {
+  if !is_test_suite && !is_ambient_dts {
     outline::check_ts_outline(rel, content, &parsed.program, diags);
   }
-  hygiene::check_ts_ast_hygiene((rel, content), &parsed.program, cfg, is_test, diags);
+  hygiene::check_ts_ast_hygiene(
+    (rel, content),
+    &parsed.program,
+    cfg,
+    TsHygieneScope { is_test, is_test_suite },
+    diags,
+  );
 
   if !is_ambient_dts {
     class_encapsulation::check(rel, content, &parsed.program, diags);

@@ -17,7 +17,7 @@ use self::syntax::line_and_span;
 pub(crate) use self::syntax::parse_python_315;
 use crate::config::{TarskiConfig, line_number_at_offset};
 use crate::diagnostics::{ByteSpan, Diagnostic};
-use crate::rules::comments::is_test_like_path;
+use crate::rules::comments::{is_test_like_path, is_test_suite_path};
 use crate::rules::proofs::ProofRefTracker;
 
 pub(super) fn check_python_file(
@@ -28,6 +28,7 @@ pub(super) fn check_python_file(
   diags: &mut Vec<Diagnostic>,
 ) {
   let is_test = is_test_like_path(rel);
+  let is_test_suite = is_test_suite_path(rel);
   let allow_report_any = cfg.topology.allowed_suppression_paths.contains(rel);
   let parsed = parse_python_315(content);
   if let Some(tracker) = proof_tracker {
@@ -71,7 +72,7 @@ pub(super) fn check_python_file(
   }
 
   let body = &parsed.syntax().body;
-  if is_test {
+  if is_test_suite {
     check_python_test_properties(rel, content, body, diags);
   } else {
     check_python_module_and_classes(rel, content, body, diags);
