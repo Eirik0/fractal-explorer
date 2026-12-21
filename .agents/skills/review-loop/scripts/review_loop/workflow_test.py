@@ -78,7 +78,7 @@ def test_workflow_cli_rejects_bad_usage_and_drives_prepare_aggregate_arbitrate(
         }
       ]
     }
-    if "simplification-architecture" in str(task["role_title"])
+    if "core-correctness-and-verification" in str(task["role_title"])
     else {"findings": []}
     for task in tasks
   ]
@@ -185,7 +185,7 @@ def test_pass1_cache_drives_exact_pass2_tree_diff_compact_ask_transcript_and_mac
   )
   assert local_r2_report["macro_active"] is False
   assert local_r2_report["touched_files"] == ["web-ui/src/style.css"]
-  assert "ci-build-tooling" not in cast("list[str]", local_r2_report["active_lenses"])
+  assert "ci-build-packaging" not in cast("list[str]", local_r2_report["active_lenses"])
   assert len(local_r2_calls) == 3
   assert "Round 2 convergence mode" in local_r2_calls[0][1]
   assert "Round 2 exact Pass-1 -> Pass-2 delta diff" in local_r2_calls[0][1]
@@ -230,7 +230,7 @@ def test_round2_stage0_short_circuit_and_force_round2_override(tmp_path: Path) -
   git_commit_all(repo, "add step")
 
   def pass1_responder(role: str, _prompt: str) -> Mapping[str, object]:
-    if "simplification-architecture" in role:
+    if "core-correctness-and-verification" in role:
       return {
         "findings": [
           {
@@ -299,24 +299,21 @@ def test_round2_stage0_short_circuit_and_force_round2_override(tmp_path: Path) -
   assert "skipped_reason" not in forced_r2
   assert len(forced_calls) > 0
 
-  # Proof docs MUST remain eligible for Round 2.
-  proofs_dir = repo / "docs" / "proofs"
-  proofs_dir.mkdir(parents=True)
-  (proofs_dir / "math_01.md").write_text("# Proof\n", encoding="utf-8")
-  proof_r2, proof_calls = _run_mock_review(
-    repo, {"base": "main...", "prior_fixes": "Updated proof invariant."}
-  )
-  assert "skipped_reason" not in proof_r2
-  assert len(proof_calls) > 0
-
-  # Test files MUST remain eligible for Round 2.
-  (proofs_dir / "math_01.md").unlink()
-  (core_dir / "space_test.rs").write_text("#[test]\nfn ok() {}\n", encoding="utf-8")
-  test_r2, test_calls = _run_mock_review(
-    repo, {"base": "main...", "prior_fixes": "Added regression test."}
-  )
-  assert "skipped_reason" not in test_r2
-  assert len(test_calls) > 0
+  # Specialist-owned markdown (docs/proofs/**, .agents/**) and test files never short-circuit.
+  for rel_path, content in (
+    ("docs/proofs/math_01.md", "# Proof\n"),
+    (".agents/review_overlay.md", "# Overlay\n"),
+    ("crates/app_core/src/space_test.rs", "#[test]\nfn ok() {}\n"),
+  ):
+    probe_file = repo / rel_path
+    probe_file.parent.mkdir(parents=True, exist_ok=True)
+    probe_file.write_text(content, encoding="utf-8")
+    probe_r2, probe_calls = _run_mock_review(
+      repo, {"base": "main...", "prior_fixes": f"Updated {rel_path}."}
+    )
+    assert "skipped_reason" not in probe_r2, rel_path
+    assert len(probe_calls) > 0, rel_path
+    probe_file.unlink()
 
 
 def test_round2_gracefully_falls_back_when_cache_missing_mismatched_or_gc_invalid(
@@ -369,6 +366,30 @@ def test_round2_gracefully_falls_back_when_cache_missing_mismatched_or_gc_invali
   assert "Round 2 exact Pass-1 -> Pass-2 delta diff" not in gc_calls[0][1]
   assert cast("dict[str, object]", gc_r2["review_map"])["architectural_notes"] == [
     "Preserved even when tree GC'd."
+  ]
+
+
+def test_lockfile_edits_never_spawn_empty_diff_specialists(tmp_path: Path) -> None:
+  repo = init_git_repo(tmp_path)
+  (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
+  git_commit_all(repo, "init")
+  run_git_cmd(repo, "switch", "-c", "lockfile-routing")
+
+  tarski_dir = repo / "tools" / "tarski"
+  tarski_dir.mkdir(parents=True)
+  (tarski_dir / "Cargo.lock").write_text("v1\n", encoding="utf-8")
+  (repo / "mise.lock").write_text("v1\n", encoding="utf-8")
+  src_dir = repo / "crates" / "app_core" / "src"
+  src_dir.mkdir(parents=True)
+  (src_dir / "lock_check.rs").write_text("pub const X: u32 = 1;\n", encoding="utf-8")
+
+  report, _ = _run_mock_review(
+    repo, {"base": "HEAD", "model": "flash", "user_goal": "Core edit with lockfiles"}
+  )
+  assert report["active_lenses"] == [
+    "core-correctness-and-verification",
+    "subtractive-simplification",
+    "systems-concurrency-math",
   ]
 
 

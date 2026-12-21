@@ -141,7 +141,7 @@ def test_host_bridge_executes_prepare_aggregate_and_arbitrate_via_uv_python315(
     spawned_roles.append(role)
     if MACRO_ROLE_TITLE in role:
       return {"challenges": []}
-    if "simplification-architecture" in role:
+    if "core-correctness-and-verification" in role:
       return {
         "findings": [
           {

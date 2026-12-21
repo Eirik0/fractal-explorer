@@ -347,35 +347,82 @@ heading_prefix = "Phase "
 path = "docs/plans/roadmap.md"
 
 [[review.specialists]]
+exclude_patterns = ["**/tsconfig*.json"]
 id = "systems-concurrency-math"
 patterns = [
-  "crates/*/examples/**",
-  "crates/*/src/**",
-  "crates/*/tests/**",
+  "crates/**",
   "docs/proofs/**",
-  "docs/style/03_rust.md",
-  "fractal-explorer-ui/src/**/*_api.ts",
-  "fractal-explorer-ui/src/**/viewport.ts",
+  "fractal-explorer-ui/src/core_protocol/**",
   "fractal-explorer-ui/src/core_worker/**",
+  "fractal-explorer-ui/src/server/connection_controller*.ts",
   "fractal-explorer-ui/src/server/workers/**",
+  "fractal-explorer-ui/src/web/coi_bootstrap*.ts",
   "fractal-explorer-ui/src/web/runtime/**",
   "fractal-explorer-ui/src/web/workers/**",
   "tools/launcher/**",
 ]
 
 [[review.specialists]]
-exclude_patterns = [
-  "fractal-explorer-ui/src/core_worker/**",
-  "fractal-explorer-ui/src/server/workers/**",
-  "fractal-explorer-ui/src/web/runtime/**",
-  "fractal-explorer-ui/src/web/workers/**",
-]
+exclude_patterns = ["**/tsconfig*.json"]
 id = "ui-layout-css-a11y"
 patterns = [
-  "docs/style/04_typescript_html_css.md",
+  "fractal-explorer-ui/**/*.css",
   "fractal-explorer-ui/**/*.html",
+  "fractal-explorer-ui/src/core_dom/**",
+  "fractal-explorer-ui/src/server/main.ts",
+  "fractal-explorer-ui/src/web/main.ts",
+]
+
+[[review.specialists]]
+id = "ci-build-packaging"
+patterns = [
+  ".cargo/**",
+  ".clippy.toml",
+  ".config/**",
+  ".cspell.json",
+  ".editorconfig",
+  ".git-blame-ignore-revs",
+  ".gitattributes",
+  ".github/**",
+  ".gitignore",
+  ".npmrc",
+  ".oxfmtrc.json",
+  ".oxlintrc.json",
+  ".ruff.toml",
+  ".rumdl.toml",
+  ".rustfmt.toml",
+  ".tombi.toml",
+  ".vscode/**",
+  "Cargo.toml",
+  "LICENSE",
+  "conftest.py",
+  "deny.toml",
+  "fractal-explorer-ui/**/tsconfig*.json",
   "fractal-explorer-ui/**/vite.config.ts",
-  "fractal-explorer-ui/src/**",
+  "fractal-explorer-ui/bundle_smoke_test/**",
+  "fractal-explorer-ui/package.json",
+  "fractal-explorer-ui/vite_config*.ts",
+  "justfile",
+  "knip.json",
+  "mise.toml",
+  "package.json",
+  "project.toml",
+  "pyproject.toml",
+  "rust-toolchain.toml",
+  "tools/__init__.py",
+  "tools/ci/**",
+  "tools/tasks/**",
+  "tsconfig.base.json",
+]
+
+[[review.specialists]]
+id = "analyzers-and-agentic"
+patterns = [
+  ".agents/**",
+  "AGENTS.md",
+  "tarski.toml",
+  "tools/tarski/**",
+  "tools/vscode-tarski/**",
 ]
 
 [[contracts]]

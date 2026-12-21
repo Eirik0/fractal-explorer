@@ -13,12 +13,12 @@ LENSES = [
     "systems-concurrency-math", "Lens [systems-concurrency-math]: Systems", "Focus 1", "Rubric 1"
   ),
   LensSpec(
-    "simplification-architecture",
-    "Lens [simplification-architecture]: Simplification",
+    "core-correctness-and-verification",
+    "Lens [core-correctness-and-verification]: Core",
     "Focus 2",
     "Rubric 2",
   ),
-  LensSpec("idioms-tests-docs", "Lens [idioms-tests-docs]: Idioms", "Focus 3", "Rubric 3"),
+  LensSpec("ci-build-packaging", "Lens [ci-build-packaging]: CI", "Focus 3", "Rubric 3"),
 ]
 
 
@@ -68,7 +68,7 @@ def test_merges_paraphrased_cross_lens_duplicates_and_escalates_coherently() -> 
   assert merged["severity"] == "high"
   assert merged["reviewers"] == [
     "Lens [systems-concurrency-math]: Systems",
-    "Lens [simplification-architecture]: Simplification",
+    "Lens [core-correctness-and-verification]: Core",
   ]
   assert merged["line_start"] == 212
   assert merged["line_end"] == 228

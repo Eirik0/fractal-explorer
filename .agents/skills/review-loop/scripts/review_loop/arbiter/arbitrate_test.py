@@ -78,7 +78,7 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
         "reachability": "Resize command",
         "why": "Local DRY cleanup",
         "recommendation": "Add pub const fn image_size(&self).",
-        "reviewers": ["Lens [simplification-architecture]"],
+        "reviewers": ["Lens [core-correctness-and-verification]"],
       },
       {
         "disposition": "auto_fix",
@@ -119,7 +119,7 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
         "reachability": "Debug impl",
         "why": "AGENTS.md mandates redacted Debug tokens",
         "recommendation": "Write <redacted> in fmt::Debug.",
-        "reviewers": ["Lens [idioms-tests-docs]"],
+        "reviewers": ["Lens [core-correctness-and-verification]"],
       },
     ],
     macro_challenges=[

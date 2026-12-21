@@ -3,7 +3,7 @@
 Declarative domain-specific checks merged into `review-loop` tactical lenses via
 `[review].overlay_path` in `project.toml`.
 
-## simplification-architecture
+## core-correctness-and-verification
 
 - **Domain companion views & RFC-1857 drop order:** Preserve `RenderConfig`, `FrameUpdate`,
   `FrameCursor`, `TaskContext`, `TaskControl`, `SafeImage` / `SafeImageView` / `DirtyTileBatch`
@@ -16,9 +16,6 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `WebSocketUpgrade` caps, `crates/fractal_server/src/server/auth.rs`
   `Host`/`Origin`/cookie/COOP/COEP/CORP validation, and audited `#[expect(unsafe_code)]` confined
   strictly to `crates/fractal_engine/src/fractals/simd.rs` and `crates/fractal_wasm/src/`.
-
-## idioms-tests-docs
-
 - **Host encapsulation, property suites, & cross-boundary naming:** Keep `fractal_server`
   `[[bin]]`-only (confining ephemeral `127.0.0.1:0` loopback and temp-dir tests to
   `crates/fractal_server`), maintain bounded `proptest` / `fast-check` / `Hypothesis` property and
@@ -63,8 +60,8 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   zero `worker.terminate()`), `LinearMemoryViews` refresh across `memory.grow`, `256 MiB`
   `governedMaxPixels` negotiation, `stepCooperativeSlice` + `ackCooperativeFrame` cooperative
   fallback, `CartesianSpace` square-pixel, upward `+Im(c)`, resize, translate, and `f64` ULP-floor
-  math, and require Tier-3 diff-scoped `just check-mutants` before handoff when non-trivial
-  numerical, concurrency, kernel, or wire-validation logic changes under `crates/`.
+  math, and require Tier-3 diff-scoped `just check-mutants` before Round-1 `review-loop` when
+  non-trivial numerical, concurrency, kernel, or wire-validation logic changes under `crates/`.
 
 ## ui-layout-css-a11y
 
@@ -77,7 +74,7 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `.status-pill` feedback on `src/server/`, and `Threads: 1` fallback sliders disabled with inline +
   dismissible status notices on `src/web/`.
 
-## linters-agentic-meta
+## analyzers-and-agentic
 
 - **UI vs. config/test scoping:** Keep `.oxlintrc.json` DOM restrictions
   (`eslint/no-restricted-properties`) scoped to `fractal-explorer-ui/**/*` (exempting `*_dom.ts` for
