@@ -144,7 +144,7 @@ pub(crate) fn run_git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, 
   Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
 }
 
-pub(crate) fn run_git_raw(
+fn run_git_raw(
   repo_root: &Path,
   args: &[&str],
   stdin_data: Option<&[u8]>,

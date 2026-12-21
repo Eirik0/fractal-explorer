@@ -222,6 +222,7 @@ def test_parentheses_escaped_backslashes_and_mutating_gh_verbs_trigger_force_ask
   )
 
 
+@pytest.mark.live_repo
 def test_run_hook_is_exception_total_after_stdin_and_live_hooks_json_executes_cleanly(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
@@ -270,6 +271,7 @@ def test_run_hook_is_exception_total_after_stdin_and_live_hooks_json_executes_cl
   assert _decode_decision(err_out.getvalue())["decision"] == "force_ask"
 
 
+@pytest.mark.live_repo
 def test_hooks_json_commands_invoke_pinned_python_3_15_via_uv_without_shell_chaining() -> None:
   hooks_path = REPO_ROOT / ".agents" / "hooks.json"
   hooks_raw = cast(

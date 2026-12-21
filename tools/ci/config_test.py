@@ -3,13 +3,14 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import cast
 
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from tools.ci import config, decoders
+from tools.ci import config, decoders, detect
 
 
 REQUIRED_MISE_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "windows-x64")
@@ -141,6 +142,7 @@ def _extract_setup_rust_resolve_script(action_text: str) -> str:
   return "\n".join(lines) + "\n"
 
 
+@pytest.mark.live_repo
 def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
   tmp_path: Path,
 ) -> None:
@@ -231,6 +233,7 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
   ]
 
 
+@pytest.mark.live_repo
 def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   live_cfg = config.load_config()
   rust_tc = decoders.load_toml_object(
@@ -293,9 +296,11 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
     for tc in job.toolchains
     if "@" in tc.with_args.get("tool", "")
   }
+  assert set(installed_tools) == {"cargo-deny", "cargo-mutants", "cargo-nextest", "just"}
   assert installed_tools["cargo-deny"] == mise_tools["aqua:EmbarkStudios/cargo-deny"]
   assert installed_tools["cargo-nextest"] == mise_tools["aqua:nextest-rs/nextest/cargo-nextest"]
   assert installed_tools["just"] == mise_tools["aqua:casey/just"]
+  assert _is_exact_semver(installed_tools["cargo-mutants"])
 
   pyproject = decoders.load_toml_object(
     (config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -319,6 +324,7 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   assert vscode_pkg["version"] == tarski_ver
 
 
+@pytest.mark.live_repo
 def test_action_sha_pinning_and_timeouts() -> None:
   live_cfg = config.load_config()
   for job in live_cfg.jobs:
@@ -578,6 +584,185 @@ run = ["echo nightly"]
     config.parse_config(invalid_tier_ci, repo_root=tmp_path, project_toml=project_toml)
 
 
+def test_root_linter_config_and_threshold_trigger_validation(tmp_path: Path) -> None:
+  base_cfg = _write_minimal_repo(tmp_path, MINIMAL_TOML_HEADER)
+  (tmp_path / ".cspell.json").write_text("{}\n", encoding="utf-8")
+  missing_cspell = (
+    MINIMAL_TOML_HEADER
+    + """
+[[jobs]]
+id = "check-spelling"
+emoji = "📖"
+toolchains = ["node"]
+paths = ["@node"]
+step_name = "Spell"
+run = ["npx cspell"]
+"""
+  )
+  base_cfg.write_text(missing_cspell, encoding="utf-8")
+  with pytest.raises(ValueError, match=r"'\.cspell\.json'.*'check-spelling\.paths'"):
+    config.load_config(base_cfg, tmp_path)
+
+  (tmp_path / ".tombi.toml").write_text("line-width = 100\n", encoding="utf-8")
+  missing_tombi = (
+    MINIMAL_TOML_HEADER
+    + """
+[[jobs]]
+id = "check-spelling"
+emoji = "📖"
+toolchains = ["node"]
+paths = [".cspell.json", "@node"]
+step_name = "Spell"
+run = ["npx cspell"]
+
+[[jobs]]
+id = "check-lint-toml"
+emoji = "👷"
+toolchains = ["node"]
+paths = ["@node"]
+step_name = "Toml"
+run = ["tombi lint"]
+"""
+  )
+  base_cfg.write_text(missing_tombi, encoding="utf-8")
+  with pytest.raises(ValueError, match=r"'\.tombi\.toml'.*'check-lint-toml\.paths'"):
+    config.load_config(base_cfg, tmp_path)
+
+  (tmp_path / ".custom.toml").write_text("k = 1\n", encoding="utf-8")
+  (tmp_path / "tarski.toml").write_text(
+    '[[thresholds]]\nfile = ".custom.toml"\nformat = "toml"\nkeys = ["k"]\n',
+    encoding="utf-8",
+  )
+  valid_linters_missing_threshold = (
+    MINIMAL_TOML_HEADER
+    + """
+[[jobs]]
+id = "check-spelling"
+emoji = "📖"
+toolchains = ["node"]
+paths = [".cspell.json", "@node"]
+step_name = "Spell"
+run = ["npx cspell"]
+
+[[jobs]]
+id = "check-lint-toml"
+emoji = "👷"
+toolchains = ["node"]
+paths = [".tombi.toml", "@node"]
+step_name = "Toml"
+run = ["tombi lint"]
+"""
+  )
+  base_cfg.write_text(valid_linters_missing_threshold, encoding="utf-8")
+  with pytest.raises(ValueError, match=r"Threshold config '\.custom\.toml'"):
+    config.load_config(base_cfg, tmp_path)
+
+  (tmp_path / "knip.json").write_text("{}\n", encoding="utf-8")
+  missing_knip_arch = (
+    valid_linters_missing_threshold
+    + """
+[[jobs]]
+id = "check-lint-ts"
+emoji = "⚡"
+toolchains = ["node"]
+paths = ["knip.json", "@node"]
+step_name = "TS"
+run = ["npx knip"]
+
+[[jobs]]
+id = "check-architecture"
+emoji = "🧭"
+toolchains = ["node"]
+paths = [".custom.toml", "@node"]
+step_name = "Arch"
+run = ["echo arch"]
+"""
+  )
+  base_cfg.write_text(missing_knip_arch, encoding="utf-8")
+  with pytest.raises(ValueError, match=r"'knip\.json'.*'check-architecture\.paths'"):
+    config.load_config(base_cfg, tmp_path)
+
+  missing_threshold_owner = (
+    valid_linters_missing_threshold
+    + """
+[[jobs]]
+id = "check-architecture"
+emoji = "🧭"
+toolchains = ["node"]
+paths = [".custom.toml", "knip.json", "@node"]
+step_name = "Arch"
+run = ["echo arch"]
+
+[[jobs]]
+id = "check-thresholds"
+emoji = "📏"
+toolchains = ["node"]
+paths = ["@node"]
+step_name = "Thresholds"
+run = ["echo thresholds"]
+"""
+  )
+  base_cfg.write_text(missing_threshold_owner, encoding="utf-8")
+  with pytest.raises(ValueError, match=r"'\.custom\.toml'.*'check-thresholds\.paths'"):
+    config.load_config(base_cfg, tmp_path)
+
+
+@pytest.mark.live_repo
+def test_cspell_config_triggers_spelling_without_ts_lint() -> None:
+  live_cfg = config.load_config()
+  plan = detect.evaluate_changes(live_cfg, "pull_request", (".cspell.json",))
+  by_id = {item.job.id: item.run for item in plan.decisions}
+  assert by_id["check-spelling"] is True
+  assert by_id["check-lint-ts"] is False
+
+  knip_by_id = {
+    item.job.id: item.run
+    for item in detect.evaluate_changes(live_cfg, "pull_request", ("knip.json",)).decisions
+  }
+  assert knip_by_id["check-lint-ts"] is True
+  assert knip_by_id["check-architecture"] is True
+
+  clippy_by_id = {
+    item.job.id: item.run
+    for item in detect.evaluate_changes(live_cfg, "pull_request", (".clippy.toml",)).decisions
+  }
+  assert clippy_by_id["check-thresholds"] is True
+
+
+def test_conftest_isolates_unmarked_tests_from_live_repo_root() -> None:
+  real_root = Path(__file__).resolve().parents[2]
+  assert Path.cwd() != real_root
+  assert Path.cwd() == config.REPO_ROOT
+  assert Path.cwd() / ".github" / "ci.toml" == config.DEFAULT_CONFIG_PATH
+  with pytest.raises(FileNotFoundError):
+    config.load_config()
+
+  rel_tarski = "tools/tarski/target/debug/tarski"
+  if os.environ.get("_TARSKI_REL_PROBE") == "1":
+    assert os.environ["TARSKI_BIN"] == str(real_root / rel_tarski)
+    return
+
+  probe = subprocess.run(
+    [
+      sys.executable,
+      "-m",
+      "pytest",
+      "-q",
+      "-o",
+      "addopts=",
+      "-k",
+      "test_conftest_isolates_unmarked_tests_from_live_repo_root",
+      str(Path(__file__).resolve()),
+    ],
+    cwd=real_root,
+    env={**os.environ, "TARSKI_BIN": rel_tarski, "_TARSKI_REL_PROBE": "1"},
+    check=False,
+    capture_output=True,
+    text=True,
+  )
+  assert probe.returncode == 0, probe.stdout + probe.stderr
+
+
 @settings(max_examples=40)
 @given(
   bad_pat=st.one_of(
@@ -598,7 +783,7 @@ def test_validate_pattern_rejects_non_canonical_or_brace_globs(bad_pat: str) -> 
     'K = "1"\n'
     "[toolchains.node]\n"
     'name = "Node"\n'
-    'uses = "$/.github/actions/setup-node"\n'
+    'uses = "actions/checkout@v7"\n'
     "[[matrix_os]]\n"
     'name = "Linux"\n'
     'os = "ubuntu-latest"\n'
@@ -611,4 +796,4 @@ def test_validate_pattern_rejects_non_canonical_or_brace_globs(bad_pat: str) -> 
     'run = ["echo ok"]\n'
   )
   with pytest.raises(ValueError, match=r"(Non-canonical CI path|Unsupported glob syntax)"):
-    config.parse_config(raw_toml, repo_root=config.REPO_ROOT)
+    config.parse_config(raw_toml, repo_root=Path.cwd(), project_toml="")

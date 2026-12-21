@@ -3,16 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::super::target_dag::collect_cargo_dep_tables;
 use super::super::test_layout::stale_shell_entrypoint_reason;
-use super::super::toml_scan::{
-  ScannedArrayTables,
-  find_toml_key_array_span,
-  find_toml_key_string_span,
-  scan_toml_array_string_tokens,
-  scan_toml_single_section_ranges,
-  scan_toml_table_array_blocks,
-};
 use crate::config::{
   Stratum,
   TarskiConfig,
@@ -26,6 +17,15 @@ use crate::diagnostics::{ByteSpan, Diagnostic, LintError, normalize_rel_path};
 use crate::lang::{count_python_suppressions, ts_file_uses_allowed_suppression};
 use crate::rules::comments::is_test_like_path;
 use crate::rules::text_fix::LineIndex;
+use crate::toml_scan::{
+  ScannedArrayTables,
+  collect_cargo_dep_tables,
+  find_toml_key_array_span,
+  find_toml_key_string_span,
+  scan_toml_array_string_tokens,
+  scan_toml_single_section_ranges,
+  scan_toml_table_array_blocks,
+};
 use crate::vfs::RepoVfs;
 
 #[derive(Clone, Copy)]
@@ -41,6 +41,8 @@ pub(super) enum StaleRule {
   S1AllowedDep,
   SuppressionExemption,
   PortableExemption,
+  ReviewSpecialistOverlap,
+  KnipContractParity,
 }
 
 impl StaleRule {
@@ -51,6 +53,8 @@ impl StaleRule {
       Self::S1AllowedDep => "stale-s1-allowed-dep",
       Self::SuppressionExemption => "stale-suppression-exemption",
       Self::PortableExemption => "stale-portable-exemption",
+      Self::ReviewSpecialistOverlap => "review-specialist-overlap",
+      Self::KnipContractParity => "knip-contract-parity",
     }
   }
 }
@@ -96,7 +100,7 @@ impl<'a> ManifestCtx<'a> {
     tbl: &'b toml::map::Map<String, toml::Value>,
     range: Option<(usize, usize)>,
     owner: &'b str,
-  ) -> SectionScope<'b> {
+  ) -> SectionScope<'a, 'b> {
     SectionScope { ctx: self, tbl, range, owner }
   }
 
@@ -163,14 +167,14 @@ impl<'a> ManifestCtx<'a> {
   }
 }
 
-pub(super) struct SectionScope<'a> {
-  ctx: &'a ManifestCtx<'a>,
+pub(super) struct SectionScope<'ctx, 'a> {
+  ctx: &'a ManifestCtx<'ctx>,
   tbl: &'a toml::map::Map<String, toml::Value>,
   range: Option<(usize, usize)>,
   owner: &'a str,
 }
 
-impl<'a> SectionScope<'a> {
+impl<'ctx, 'a> SectionScope<'ctx, 'a> {
   pub(super) fn check_file_scalar(&self, key: &str, diags: &mut Vec<Diagnostic>) {
     if let Some(entry) = self.ctx.scalar_string_in_range(self.tbl, self.range, key)
       && !self.ctx.file_set.contains(normalize_rel_path(entry.value).as_str())
@@ -229,19 +233,20 @@ impl<'a> SectionScope<'a> {
     }
   }
 
-  pub(super) fn check_positive_and_exclude(&self, keys: (&str, &str), diags: &mut Vec<Diagnostic>) {
+  pub(super) fn check_positive_and_exclude(
+    &self,
+    keys: (&str, &str),
+    diags: &mut Vec<Diagnostic>,
+  ) -> BTreeSet<&'ctx str> {
     let (pos_key, ex_key) = keys;
-    let mut matched: Vec<&str> = Vec::new();
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut matched: BTreeSet<&'ctx str> = BTreeSet::new();
     for entry in self.string_array(pos_key) {
       let norm = normalize_rel_path(entry.value);
       let mut hit_any = false;
       for rel in self.ctx.vfs.files() {
         if glob_matches(&norm, rel) {
           hit_any = true;
-          if seen.insert(rel.as_str()) {
-            matched.push(rel.as_str());
-          }
+          matched.insert(rel.as_str());
         }
       }
       if !hit_any {
@@ -249,12 +254,31 @@ impl<'a> SectionScope<'a> {
       }
     }
     let detail = format!("excludes zero files matched by `{pos_key}`");
+    let mut excluded: BTreeSet<&'ctx str> = BTreeSet::new();
     for entry in self.string_array(ex_key) {
       let norm = normalize_rel_path(entry.value);
-      if !matched.iter().any(|rel| glob_matches(&norm, rel)) {
+      let mut hit_any = false;
+      for &rel in &matched {
+        if glob_matches(&norm, rel) {
+          hit_any = true;
+          excluded.insert(rel);
+        }
+      }
+      if !hit_any {
         self.push_stale(&entry, ex_key, &detail, diags);
       }
     }
+    for rel in excluded {
+      matched.remove(rel);
+    }
+    matched
+  }
+
+  pub(super) fn scalar_site(&self, key: &str) -> DiagSite {
+    self
+      .ctx
+      .scalar_string_in_range(self.tbl, self.range, key)
+      .map_or(DiagSite { line: 1, span: None }, |entry| entry.site)
   }
 
   pub(super) fn check_shell_entrypoints(

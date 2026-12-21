@@ -83,13 +83,14 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `check-lint-rust` scoping Clippy strictly to `--workspace` `S1` crates), `check-types-*`,
   `check-tests-{python,rust,ui,vsix}`, `package-vsix` / `install-vsix` (assembling and locally
   installing deterministic `.vsix` archives via standard-library `tools/tasks/package_vsix.py`),
-  parallel Tier-2 `check-miri` / `check-deep-native` / `check-deep-wasm` (`tier = "deep"` on
-  `[[jobs]]` in `.github/ci.toml`, defaulting to `"check"`, and driven locally via incremental
-  `just check-deep`), offline-only local `check-mutants` (invoking `tools/tasks/mutants.py`),
-  `check-embed` scoped to the host server crate, dual-lockfile `check-deny`, and local telemetry
-  `just metrics`), verified via `just --dump --dump-format json` in `tools/ci/generator_test.py` and
-  `tools/ci/detect_test.py` plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`,
-  `docs/proofs/**`, and `docs/style/**`.
+  parallel Tier-2 `check-miri` (with `-D warnings`) / `check-deep-native` / `check-deep-wasm`
+  (`tier = "deep"` on `[[jobs]]` in `.github/ci.toml`, defaulting to `"check"`, and driven locally
+  via incremental `just check-deep`), Tier-3 diff-scoped `check-mutants` (`tier = "mutants"`,
+  `pr_only = true`, Linux-only CI on `crates/**/*.rs` PRs plus local `just check-mutants` invoking
+  `tools/tasks/mutants.py`), `check-embed` scoped to the host server crate, dual-lockfile
+  `check-deny`, and local telemetry `just metrics`), verified via `just --dump --dump-format json`
+  in `tools/ci/generator_test.py` and `tools/ci/detect_test.py` plus `doc-command-parity` across
+  `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and `docs/style/**`.
 - **Isolated Stratum `S0` `tools/tarski` & dual-lockfile `cargo-deny`:** Keep `tools/tarski` in root
   `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and `tools/tarski/deny.toml`
   (`multiple-versions = "allow"`), cached separately via `Swatinem/rust-cache` `workspaces` in
@@ -143,7 +144,8 @@ confined to the 4 boundary decoders), `CWD`-excluding `PATH` executable resoluti
 `tarski check --domain=python` AST Stepdown/suppression/topology checks (`tarski.toml` and
 `project.toml`), `NO_COLOR`-aware `0`/`1`/`2` CLIs, and hermetic parallel `pytest-xdist`
 (`-n auto --maxprocesses=8 --dist worksteal`) `*_test.py` siblings (`conftest.py` stripping `GIT_*`
-env vars).
+env vars and isolating unmarked tests from live `REPO_ROOT`/`cwd` unless marked
+`@pytest.mark.live_repo`).
 
 ## Clean-Checkout & Windows Build Gotchas
 

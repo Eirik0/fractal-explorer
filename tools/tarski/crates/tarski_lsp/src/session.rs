@@ -434,6 +434,7 @@ fn collect_config_watch_globs(cfg: &TarskiConfig, base_vfs: &RepoVfs) -> Vec<Str
     "Cargo.toml",
     "deny.toml",
     "justfile",
+    "knip.json",
     "mise.toml",
     "rust-toolchain.toml",
   ];

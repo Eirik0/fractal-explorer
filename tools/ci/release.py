@@ -11,8 +11,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO, cast
 
-from tools.ci import git_cli
-from tools.ci.config import REPO_ROOT, TargetNode
+from tools.ci import config, git_cli
+from tools.ci.config import TargetNode
 from tools.ci.decoders import load_toml_object
 from tools.ci.release_scope import (
   ReleaseScope,
@@ -111,9 +111,9 @@ def run_cli(
   try:
     match raw_args:
       case ["plan"]:
-        plan = compute_release_plan(REPO_ROOT)
-        subprojects = compute_subproject_tag_plans(REPO_ROOT)
-        pages_plan = compute_pages_release_plan(REPO_ROOT)
+        plan = compute_release_plan(config.REPO_ROOT)
+        subprojects = compute_subproject_tag_plans(config.REPO_ROOT)
+        pages_plan = compute_pages_release_plan(config.REPO_ROOT)
         _write_github_outputs(plan, subprojects, pages_plan)
         stdout.write(f"{plan.tag} (should_release={plan.should_release})\n")
         if pages_plan is not None:
@@ -121,16 +121,16 @@ def run_cli(
         for sub in subprojects:
           stdout.write(f"{sub.id}: {sub.tag} (should_tag={sub.should_tag})\n")
       case ["package", version, target, out_dir]:
-        bin_stem, _ = read_release_names(REPO_ROOT)
+        bin_stem, _ = read_release_names(config.REPO_ROOT)
         exe_name = f"{bin_stem}.exe" if target.startswith("windows") else bin_stem
-        binary_path = REPO_ROOT / "target" / "release" / exe_name
+        binary_path = config.REPO_ROOT / "target" / "release" / exe_name
         verify_binary_version(binary_path, version)
         archive = package_release_archive(
           binary_path=binary_path,
           output_dir=Path(out_dir),
           version=version,
           target=target,
-          repo_root=REPO_ROOT,
+          repo_root=config.REPO_ROOT,
         )
         stdout.write(f"Packaged {archive}\n")
       case ["checksums", dist_dir]:
@@ -150,11 +150,12 @@ def run_cli(
   return 0
 
 
-def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
+def compute_release_plan(repo_root: Path | None = None) -> ReleasePlan:
   """Compute the next MAJOR.MINOR.PATCH release plan from root Cargo.toml, tags, and scope."""
-  bundle = load_project_release_bundle(repo_root)
+  resolved_root = config.REPO_ROOT if repo_root is None else repo_root
+  bundle = load_project_release_bundle(resolved_root)
   decision = _compute_scoped_tag_decision(
-    repo_root=repo_root,
+    repo_root=resolved_root,
     manifest_rel="Cargo.toml",
     tag_prefix="v",
     scope=bundle.primary_scope,
@@ -171,13 +172,16 @@ def compute_release_plan(repo_root: Path = REPO_ROOT) -> ReleasePlan:
   )
 
 
-def compute_subproject_tag_plans(repo_root: Path = REPO_ROOT) -> tuple[SubprojectTagPlan, ...]:
+def compute_subproject_tag_plans(
+  repo_root: Path | None = None,
+) -> tuple[SubprojectTagPlan, ...]:
   """Compute tag-only MAJOR.MINOR.PATCH plans for all [[release.subprojects]] in project.toml."""
-  bundle = load_project_release_bundle(repo_root)
+  resolved_root = config.REPO_ROOT if repo_root is None else repo_root
+  bundle = load_project_release_bundle(resolved_root)
   plans: list[SubprojectTagPlan] = []
   for spec in bundle.subprojects:
     decision = _compute_scoped_tag_decision(
-      repo_root=repo_root,
+      repo_root=resolved_root,
       manifest_rel=spec.manifest_path,
       tag_prefix=spec.tag_prefix,
       scope=spec.scope,
@@ -197,13 +201,14 @@ def compute_subproject_tag_plans(repo_root: Path = REPO_ROOT) -> tuple[Subprojec
   return tuple(plans)
 
 
-def compute_pages_release_plan(repo_root: Path = REPO_ROOT) -> PagesReleasePlan | None:
+def compute_pages_release_plan(repo_root: Path | None = None) -> PagesReleasePlan | None:
   """Compute tag-anchored deployment plan for optional [release.pages] in project.toml."""
-  bundle = load_project_release_bundle(repo_root)
+  resolved_root = config.REPO_ROOT if repo_root is None else repo_root
+  bundle = load_project_release_bundle(resolved_root)
   if bundle.pages is None:
     return None
   decision = _compute_scoped_tag_decision(
-    repo_root=repo_root,
+    repo_root=resolved_root,
     manifest_rel=bundle.pages.manifest_path,
     tag_prefix=bundle.pages.tag_prefix,
     scope=bundle.pages.scope,
@@ -223,14 +228,15 @@ def render_release_notes(
   *,
   tag: str,
   previous_tag: str | None,
-  repo_root: Path = REPO_ROOT,
+  repo_root: Path | None = None,
 ) -> str:
   """Render concise Markdown release notes from first-parent Git history and PR commits."""
-  resolved_repo_url = _read_repository_url(repo_root)
-  head_sha = _git_output(repo_root, "rev-parse", "HEAD")
+  resolved_root = config.REPO_ROOT if repo_root is None else repo_root
+  resolved_repo_url = _read_repository_url(resolved_root)
+  head_sha = _git_output(resolved_root, "rev-parse", "HEAD")
   rev_range = f"{previous_tag}..HEAD" if previous_tag else "HEAD"
   result = _run_git(
-    repo_root,
+    resolved_root,
     "log",
     "--first-parent",
     "--reverse",
@@ -263,7 +269,7 @@ def render_release_notes(
           ),
           head_sha=head_sha,
           repo_url=resolved_repo_url,
-          repo_root=repo_root,
+          repo_root=resolved_root,
         )
       )
 
@@ -310,16 +316,17 @@ def package_release_archive(
   output_dir: Path,
   version: str,
   target: str,
-  repo_root: Path = REPO_ROOT,
+  repo_root: Path | None = None,
 ) -> Path:
   """Package the compiled binary alongside LICENSE and README.md into a tar.gz or zip archive."""
+  resolved_root = config.REPO_ROOT if repo_root is None else repo_root
   output_dir.mkdir(parents=True, exist_ok=True)
-  _, archive_prefix = read_release_names(repo_root, fallback_stem=binary_path.stem)
+  _, archive_prefix = read_release_names(resolved_root, fallback_stem=binary_path.stem)
   stem = f"{archive_prefix}-{version}-{target}"
   files = (
     (binary_path, binary_path.name, True),
-    (repo_root / "LICENSE", "LICENSE", False),
-    (repo_root / "README.md", "README.md", False),
+    (resolved_root / "LICENSE", "LICENSE", False),
+    (resolved_root / "README.md", "README.md", False),
   )
 
   if target.startswith("windows"):

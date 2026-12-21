@@ -1,32 +1,61 @@
-//! Quote- and `#`-comment-aware TOML lexical section, table-array, scalar-string, and
-//! string-array byte-span scanners for `config-sorted` and manifest staleness checks.
+//! Quote- and `#`-comment-aware TOML lexical section, table-array, scalar-string,
+//! string-array byte-span scanners, and Cargo dependency table extractors.
 
 use std::collections::BTreeMap;
 
 use crate::diagnostics::ByteSpan;
 use crate::rules::text_fix::{LineIndex, claim_attached_comment_start_line};
 
-pub(super) struct ScannedSectionKey {
-  pub(super) key: String,
-  pub(super) key_span: ByteSpan,
-  pub(super) start_line: usize,
-  pub(super) end_line: usize,
+pub(crate) type CargoDepTable<'a> = (String, &'a toml::map::Map<String, toml::Value>);
+
+pub(crate) struct ScannedSectionKey {
+  pub(crate) key: String,
+  pub(crate) key_span: ByteSpan,
+  pub(crate) start_line: usize,
+  pub(crate) end_line: usize,
 }
 
-pub(super) struct ScannedArrayBlock {
-  pub(super) header_line: usize,
-  pub(super) header_span: ByteSpan,
-  pub(super) body_end_line: usize,
+pub(crate) struct ScannedArrayBlock {
+  pub(crate) header_line: usize,
+  pub(crate) header_span: ByteSpan,
+  pub(crate) body_end_line: usize,
 }
 
-pub(super) struct ScannedArrayTables {
-  pub(super) all_header_lines: Vec<usize>,
-  pub(super) by_name: BTreeMap<String, Vec<ScannedArrayBlock>>,
+pub(crate) struct ScannedArrayTables {
+  pub(crate) all_header_lines: Vec<usize>,
+  pub(crate) by_name: BTreeMap<String, Vec<ScannedArrayBlock>>,
 }
 
-pub(super) type DetailedSectionMap = BTreeMap<String, (usize, Vec<ScannedSectionKey>)>;
+pub(crate) type DetailedSectionMap = BTreeMap<String, (usize, Vec<ScannedSectionKey>)>;
 
-pub(super) fn scan_toml_sections_detailed(raw: &str, lines: &LineIndex) -> DetailedSectionMap {
+pub(crate) fn collect_cargo_dep_tables(
+  parsed: &toml::Value,
+  include_dev: bool,
+) -> Vec<CargoDepTable<'_>> {
+  let sections: &[&str] = if include_dev {
+    &["dependencies", "dev-dependencies", "build-dependencies"]
+  } else {
+    &["dependencies", "build-dependencies"]
+  };
+  let mut out = Vec::new();
+  for &sec in sections {
+    if let Some(table) = parsed.get(sec).and_then(toml::Value::as_table) {
+      out.push((sec.to_owned(), table));
+    }
+  }
+  if let Some(targets) = parsed.get("target").and_then(toml::Value::as_table) {
+    for (triple, target_val) in targets {
+      for &sec in sections {
+        if let Some(table) = target_val.get(sec).and_then(toml::Value::as_table) {
+          out.push((format!("target.{triple}.{sec}"), table));
+        }
+      }
+    }
+  }
+  out
+}
+
+pub(crate) fn scan_toml_sections_detailed(raw: &str, lines: &LineIndex) -> DetailedSectionMap {
   let mut map = DetailedSectionMap::new();
   let mut current_section: Option<String> = None;
   let mut nesting_depth = 0usize;
@@ -52,10 +81,9 @@ pub(super) fn scan_toml_sections_detailed(raw: &str, lines: &LineIndex) -> Detai
       current_section = None;
       continue;
     }
-    if stripped.starts_with('[') && stripped.ends_with(']') {
+    if stripped.starts_with('[') && stripped.ends_with(']') && stripped.len() > 2 {
       let inner = &stripped[1..stripped.len() - 1];
-      let normalized = inner.split('.').map(|s| unquote_toml_key(s.trim())).collect::<Vec<_>>();
-      let sec_name = normalized.join(".");
+      let sec_name = split_toml_dotted_header(inner).join(".");
       map.entry(sec_name.clone()).or_insert_with(|| (line_no, Vec::new()));
       current_section = Some(sec_name);
       continue;
@@ -81,7 +109,7 @@ pub(super) fn scan_toml_sections_detailed(raw: &str, lines: &LineIndex) -> Detai
   map
 }
 
-pub(super) fn scan_toml_table_array_blocks(raw: &str, lines: &LineIndex) -> ScannedArrayTables {
+pub(crate) fn scan_toml_table_array_blocks(raw: &str, lines: &LineIndex) -> ScannedArrayTables {
   let headers = collect_top_level_toml_headers(raw, lines);
   let all_header_lines: Vec<usize> = headers.iter().map(|h| h.header_line).collect();
   let mut by_name: BTreeMap<String, Vec<ScannedArrayBlock>> = BTreeMap::new();
@@ -125,11 +153,11 @@ pub(super) fn scan_toml_table_array_blocks(raw: &str, lines: &LineIndex) -> Scan
   ScannedArrayTables { all_header_lines, by_name }
 }
 
-pub(super) fn is_toml_comment_line(line: &str) -> bool {
+pub(crate) fn is_toml_comment_line(line: &str) -> bool {
   line.trim().starts_with('#')
 }
 
-pub(super) fn scan_toml_single_section_ranges(
+pub(crate) fn scan_toml_single_section_ranges(
   raw: &str,
   lines: &LineIndex,
 ) -> BTreeMap<String, (usize, usize)> {
@@ -146,7 +174,7 @@ pub(super) fn scan_toml_single_section_ranges(
   ranges
 }
 
-pub(super) fn find_toml_key_string_span(
+pub(crate) fn find_toml_key_string_span(
   raw: &str,
   lines: &LineIndex,
   line_range: (usize, usize),
@@ -165,7 +193,7 @@ pub(super) fn find_toml_key_string_span(
   None
 }
 
-pub(super) fn find_toml_key_array_span(
+pub(crate) fn find_toml_key_array_span(
   raw: &str,
   lines: &LineIndex,
   line_range: (usize, usize),
@@ -178,7 +206,7 @@ pub(super) fn find_toml_key_array_span(
   Some(ByteSpan::new(open_idx, close_idx + 1))
 }
 
-pub(super) fn scan_toml_array_string_tokens(raw: &str, array_span: ByteSpan) -> Vec<ByteSpan> {
+pub(crate) fn scan_toml_array_string_tokens(raw: &str, array_span: ByteSpan) -> Vec<ByteSpan> {
   let bytes = raw.as_bytes();
   let mut idx = (array_span.start() + 1).min(bytes.len());
   let limit = array_span.end().saturating_sub(1).min(bytes.len());
@@ -272,7 +300,7 @@ fn collect_top_level_toml_headers(raw: &str, lines: &LineIndex) -> Vec<RawTomlHe
     let span_start = lines.line_start(line_no) + lead;
     if stripped.starts_with("[[") && stripped.ends_with("]]") && stripped.len() > 4 {
       let inner = &stripped[2..stripped.len() - 2];
-      let name = inner.split('.').map(|s| unquote_toml_key(s.trim())).collect::<Vec<_>>().join(".");
+      let name = split_toml_dotted_header(inner).join(".");
       headers.push(RawTomlHeader {
         name,
         is_array: true,
@@ -281,7 +309,7 @@ fn collect_top_level_toml_headers(raw: &str, lines: &LineIndex) -> Vec<RawTomlHe
       });
     } else if stripped.starts_with('[') && stripped.ends_with(']') && stripped.len() > 2 {
       let inner = &stripped[1..stripped.len() - 1];
-      let name = inner.split('.').map(|s| unquote_toml_key(s.trim())).collect::<Vec<_>>().join(".");
+      let name = split_toml_dotted_header(inner).join(".");
       headers.push(RawTomlHeader {
         name,
         is_array: false,
@@ -293,6 +321,33 @@ fn collect_top_level_toml_headers(raw: &str, lines: &LineIndex) -> Vec<RawTomlHe
     }
   }
   headers
+}
+
+fn split_toml_dotted_header(inner: &str) -> Vec<&str> {
+  let bytes = inner.as_bytes();
+  let mut parts = Vec::new();
+  let mut start = 0usize;
+  let mut in_quote: Option<u8> = None;
+  let mut escaped = false;
+  for (idx, &b) in bytes.iter().enumerate() {
+    if let Some(q) = in_quote {
+      if q == b'"' && b == b'\\' && !escaped {
+        escaped = true;
+        continue;
+      }
+      if b == q && !escaped {
+        in_quote = None;
+      }
+      escaped = false;
+    } else if matches!(b, b'"' | b'\'') {
+      in_quote = Some(b);
+    } else if b == b'.' {
+      parts.push(unquote_toml_key(inner[start..idx].trim()));
+      start = idx + 1;
+    }
+  }
+  parts.push(unquote_toml_key(inner[start..].trim()));
+  parts
 }
 
 const fn update_nesting_after_rhs(rhs: &str) -> usize {

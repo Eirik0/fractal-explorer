@@ -83,6 +83,12 @@ uses = "taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457"
 comment = "v2.90.19"
 with = { tool = "cargo-deny@0.22.3" }
 
+[toolchains.cargo-mutants]
+name = "🧬 Set up cargo-mutants"
+uses = "taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457"
+comment = "v2.90.19"
+with = { tool = "cargo-mutants@27.1.0" }
+
 [toolchains.cargo-nextest]
 name = "🧪 Set up cargo-nextest"
 uses = "taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457"
@@ -150,6 +156,7 @@ id = "check-spelling"
 emoji = "📖"
 toolchains = ["node"]
 targets = ["*"]
+paths = [".cspell.json"]
 step_name = "📖 Check spelling (cspell)"
 run = ['npx cspell "**" --no-progress --cache --cache-location .cache/cspell']
 
@@ -221,6 +228,7 @@ filter_globs = ["**/*.toml"]
 paths = [
   ".gitattributes",
   ".gitignore",
+  ".tombi.toml",
   "@python",
 ]
 step_name = "🧹 Check format (tombi)"
@@ -257,6 +265,7 @@ toolchains = []
 tool_deps = ["tarski"]
 needs = ["check-tarski"]
 targets = ["*"]
+paths = ["knip.json"]
 step_name = "🧭 Verify topology, contracts, and proof-ref parity (tarski)"
 run = ["./tools/tarski/target/debug/tarski check --domain=topology,proofs"]
 
@@ -268,6 +277,15 @@ tool_deps = ["tarski"]
 needs = ["check-tarski"]
 fetch_depth = 0
 targets = ["*"]
+paths = [
+  ".clippy.toml",
+  ".oxfmtrc.json",
+  ".oxlintrc.json",
+  ".ruff.toml",
+  ".rumdl.toml",
+  ".rustfmt.toml",
+  ".tombi.toml",
+]
 step_name = "📏 Check S1 threshold ceilings (tarski)"
 run = ["./tools/tarski/target/debug/tarski check-thresholds"]
 
@@ -313,7 +331,6 @@ filter_globs = [
   "**/*.tsx",
 ]
 paths = [
-  ".cspell.json",
   ".gitignore",
   ".oxfmtrc.json",
   ".oxlintrc.json",
@@ -325,6 +342,7 @@ step_name = "✨ Check lint (oxlint, knip, & S0 TS AST)"
 run = [
   "npx oxlint .",
   "npx knip",
+  "npx knip --production",
   "./tools/tarski/target/debug/tarski check --domain=ts",
 ]
 
@@ -412,6 +430,7 @@ targets = ["*"]
 filter_globs = ["**/*.toml"]
 paths = [
   ".gitignore",
+  ".tombi.toml",
   "@python",
 ]
 step_name = "✨ Check lint (tombi)"
@@ -562,9 +581,9 @@ paths = [
 ]
 step_name = "🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks"
 run = [
-  "cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_core -- safe_image:: task_control::",
-  "cargo +nightly-2026-12-03 miri test --locked --lib --config \"target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']\" --config \"target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']\" --config \"target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']\" -p fractal_engine -- fractals::simd::",
-  "cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_wasm",
+  "cargo +nightly-2026-12-03 miri test --locked --lib --config \"target.'cfg(all())'.rustflags=['-D','warnings']\" -p fractal_core -- safe_image:: task_control::",
+  "cargo +nightly-2026-12-03 miri test --locked --lib --config \"target.'cfg(all())'.rustflags=['-D','warnings']\" --config \"target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']\" --config \"target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']\" --config \"target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']\" -p fractal_engine -- fractals::simd::",
+  "cargo +nightly-2026-12-03 miri test --locked --lib --config \"target.'cfg(all())'.rustflags=['-D','warnings']\" -p fractal_wasm",
 ]
 
 [[jobs]]
@@ -619,6 +638,31 @@ run = [
   "uv run --locked python -m tools.tasks.build_wasm --profile release-symbols",
   "./tools/tarski/target/debug/tarski check-symbols target/wasm-audit/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm-audit/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm",
 ]
+
+[[jobs]]
+id = "check-mutants"
+emoji = "🧬"
+tier = "mutants"
+pr_only = true
+toolchains = ["python", "rust", "cargo-nextest", "cargo-mutants"]
+needs = ["check-tests-rust"]
+fetch_depth = 0
+timeout_minutes = 30
+env = { CARGO_MUTANTS_JOBS = "2" }
+targets = [
+  "fractal-core",
+  "fractal-engine",
+  "fractal-server",
+  "fractal-state",
+  "fractal-wasm",
+]
+filter_globs = ["crates/**/*.rs"]
+paths = [
+  ".cargo/mutants.toml",
+  "tools/tasks/mutants.py",
+]
+step_name = "🧬 Run diff-scoped Rust mutation audit (cargo-mutants)"
+run = ["uv run --locked python -m tools.tasks.mutants"]
 
 [[jobs]]
 id = "check-tests-ui"

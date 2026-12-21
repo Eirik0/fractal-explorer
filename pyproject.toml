@@ -39,8 +39,11 @@ reportAny = "error"
 typeCheckingMode = "strict"
 
 [tool.pytest.ini_options]
-addopts = ["--import-mode=importlib"]
+addopts = ["--import-mode=importlib", "--strict-markers"]
 cache_dir = ".cache/pytest"
+markers = [
+  "live_repo: tests that intentionally inspect the live repository checkout",
+]
 norecursedirs = [
   ".cache",
   ".git",

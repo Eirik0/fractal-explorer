@@ -120,6 +120,7 @@ def test_resolve_uv_executable_skips_cwd_handles_oserror_and_quoted_windows_path
   assert Path(resolved).parent == bin_dir
 
 
+@pytest.mark.live_repo
 def test_host_bridge_executes_prepare_aggregate_and_arbitrate_via_uv_python315(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,

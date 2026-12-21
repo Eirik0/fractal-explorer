@@ -6,10 +6,8 @@ mod doc_parity;
 mod manifest_freshness;
 mod prop_tests;
 mod python_strata;
-mod rust_graph;
 mod target_dag;
 mod test_layout;
-mod toml_scan;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -20,7 +18,6 @@ use oxc_parser::Parser as OxcParser;
 use oxc_span::SourceType;
 
 use self::python_strata::PythonStratumIndex;
-use self::target_dag::collect_cargo_dep_tables;
 use crate::config::{
   Stratum,
   TargetSpec,
@@ -32,6 +29,7 @@ use crate::config::{
 };
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
 use crate::tarjan::insert_undirected_pair;
+use crate::toml_scan::collect_cargo_dep_tables;
 use crate::vfs::RepoVfs;
 
 /// Run stratum isolation, stem-cap, dependency-bound, and Target-DAG checks across `vfs`.
@@ -49,7 +47,7 @@ pub fn check_topology(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnosti
   check_directory_stems_and_empty_dirs(vfs, cfg, &mut diags);
   check_directory_naming(vfs, &mut diags);
   check_stratum_import_isolation(vfs, cfg, &mut diags)?;
-  rust_graph::check_rust_intra_crate_mod_cycles(vfs, &mut diags)?;
+  crate::rust_graph::check_rust_intra_crate_mod_cycles(vfs, &mut diags)?;
   check_s1_dependency_bounds(vfs, cfg, &mut diags)?;
   target_dag::check_target_dag_and_portability(vfs, cfg, &file_set, &mut diags)?;
   manifest_freshness::check_manifest_freshness(vfs, cfg, &file_set, &mut diags)?;
@@ -59,6 +57,7 @@ pub fn check_topology(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnosti
   doc_parity::check_toolchain_and_duplicate_crate_parity(vfs, &file_set, &mut diags)?;
   doc_parity::check_agents_md_budget(vfs, cfg, &mut diags);
   doc_parity::check_markdown_links(vfs, cfg, &mut diags)?;
+  doc_parity::check_doc_path_parity(vfs, cfg, &mut diags)?;
   doc_parity::check_doc_command_parity(vfs, cfg, &file_set, &mut diags)?;
   config_sort::check_config_sorting(vfs, cfg, &file_set, &mut diags)?;
 
@@ -81,7 +80,7 @@ pub fn collect_static_import_pairs(vfs: &RepoVfs) -> BTreeSet<(String, String)> 
       }
     }
   }
-  rust_graph::collect_rust_mod_import_pairs(vfs, &mut pairs);
+  crate::rust_graph::collect_rust_mod_import_pairs(vfs, &mut pairs);
   python_strata::collect_python_import_pairs(vfs, &mut pairs);
   pairs
 }

@@ -12,8 +12,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
-from tools.ci import git_cli
-from tools.ci.config import DEFAULT_CONFIG_PATH, REPO_ROOT, CiConfig, load_config
+from tools.ci import config, git_cli
+from tools.ci.config import CiConfig, load_config
 from tools.tasks.check.cache import (
   DEFAULT_CACHE_DIR_REL,
   FILES_CACHE_FILENAME,
@@ -73,12 +73,13 @@ class CommandResult:
 def run_cli(
   argv: Sequence[str] | None = None,
   *,
-  repo_root: Path = REPO_ROOT,
+  repo_root: Path | None = None,
   err_stream: TextIO | None = None,
 ) -> int:
   """Execute incremental `check`, `deep`, `fix`, or `fix-lint-rust`; return 0, 1, or 2."""
   stderr = sys.stderr if err_stream is None else err_stream
-  opts = parse_cli_args(sys.argv[1:] if argv is None else argv, default_root=repo_root)
+  resolved_root = config.REPO_ROOT if repo_root is None else repo_root
+  opts = parse_cli_args(sys.argv[1:] if argv is None else argv, default_root=resolved_root)
   if opts is None:
     stderr.write(f"{USAGE}\n")
     return 2
@@ -89,7 +90,8 @@ def run_cli(
   use_color = os.environ.get("NO_COLOR", "") == "" and stderr.isatty()
   ctx = _RunCtx(opts, cache_dir, file_cache, is_ci, use_color, stderr)
   try:
-    cfg = load_config(opts.repo_root / DEFAULT_CONFIG_PATH.relative_to(REPO_ROOT), opts.repo_root)
+    cfg_rel = config.DEFAULT_CONFIG_PATH.relative_to(config.REPO_ROOT)
+    cfg = load_config(opts.repo_root / cfg_rel, opts.repo_root)
     return _execute_mode(ctx, cfg)
   except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as err:
     stderr.write(f"check runner error: {err}\n")
@@ -99,8 +101,13 @@ def run_cli(
       file_cache.save()
 
 
-def parse_cli_args(raw_args: Sequence[str], *, default_root: Path = REPO_ROOT) -> CliOptions | None:
+def parse_cli_args(
+  raw_args: Sequence[str],
+  *,
+  default_root: Path | None = None,
+) -> CliOptions | None:
   """Parse command-line options for check/fix execution without exiting the process."""
+  resolved_default = config.REPO_ROOT if default_root is None else default_root
   default_jobs = str(min(DEFAULT_MAX_WORKERS, max(2, os.cpu_count() or 4)))
   parser = argparse.ArgumentParser(prog="check", add_help=False, allow_abbrev=False)
   parser.add_argument("mode")
@@ -115,7 +122,7 @@ def parse_cli_args(raw_args: Sequence[str], *, default_root: Path = REPO_ROOT) -
   valid_jobs = ns.jobs.isascii() and ns.jobs.isdigit() and int(ns.jobs) >= 1
   if ns.mode not in {"check", "deep", "fix", "fix-lint-rust"} or not valid_jobs or ns.root == "":
     return None
-  root = Path(ns.root).resolve() if ns.root else default_root
+  root = Path(ns.root).resolve() if ns.root else resolved_default
   return CliOptions(ns.mode, ns.run_all, ns.explain, int(ns.jobs), root)
 
 

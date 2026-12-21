@@ -15,10 +15,23 @@ DEFAULT_PROJECT_MANIFEST_REL = "project.toml"
 DEFAULT_JOB_TIMEOUT_MINUTES = 15
 
 VALID_STRATA = frozenset({"s0", "s1", "s2"})
-VALID_JOB_TIERS = frozenset({"check", "deep"})
+VALID_JOB_TIERS = frozenset({"check", "deep", "mutants"})
 SUPPORTED_PREBUILT_TOOLS = frozenset({"tarski"})
 WILDCARD_CHARS = frozenset({"*", "?"})
 UNSUPPORTED_GLOB_CHARS = frozenset({"[", "]", "{", "}"})
+ROOT_LINTER_CONFIG_OWNERS: dict[str, tuple[str, ...]] = {
+  ".clippy.toml": ("check-lint-rust", "check-tarski"),
+  ".cspell.json": ("check-spelling",),
+  ".editorconfig": ("check-format-oxfmt",),
+  ".oxfmtrc.json": ("check-format-oxfmt",),
+  ".oxlintrc.json": ("check-lint-ts",),
+  ".ruff.toml": ("check-format-python", "check-lint-python"),
+  ".rumdl.toml": ("check-lint-markdown",),
+  ".rustfmt.toml": ("check-format-rust",),
+  ".tombi.toml": ("check-format-toml", "check-lint-toml"),
+  "deny.toml": ("check-deny",),
+  "knip.json": ("check-lint-ts", "check-architecture"),
+}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -72,6 +85,7 @@ class JobSpec:
   timeout_minutes: int = DEFAULT_JOB_TIMEOUT_MINUTES
   fetch_depth: int | None = None
   tier: str = "check"
+  pr_only: bool = False
   env: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
@@ -98,14 +112,16 @@ class CiConfig:
 
 
 def load_config(
-  config_path: Path = DEFAULT_CONFIG_PATH,
-  repo_root: Path = REPO_ROOT,
+  config_path: Path | None = None,
+  repo_root: Path | None = None,
 ) -> CiConfig:
   """Load and statically validate .github/ci.toml and project.toml against repository paths."""
+  resolved_config = DEFAULT_CONFIG_PATH if config_path is None else config_path
+  resolved_root = REPO_ROOT if repo_root is None else repo_root
   return parse_config(
-    config_path.read_text(encoding="utf-8"),
-    config_name=config_path.name,
-    repo_root=repo_root,
+    resolved_config.read_text(encoding="utf-8"),
+    config_name=resolved_config.name,
+    repo_root=resolved_root,
   )
 
 
@@ -113,23 +129,25 @@ def parse_config(
   raw_toml: str,
   *,
   config_name: str = "ci.toml",
-  repo_root: Path = REPO_ROOT,
+  repo_root: Path | None = None,
   project_toml: str | None = None,
 ) -> CiConfig:
   """Parse and statically validate CI TOML text against repository paths and Target-DAG rules."""
+  resolved_root = REPO_ROOT if repo_root is None else repo_root
   raw = load_toml_object(raw_toml)
-  targets = load_project_targets(repo_root, project_toml)
-  ctx = _build_parse_context(raw, targets, repo_root)
+  targets = load_project_targets(resolved_root, project_toml)
+  ctx = _build_parse_context(raw, targets, resolved_root)
 
   always_trigger = tuple(cast("list[str]", raw["always_trigger_paths"]))
   for pattern in always_trigger:
-    validate_pattern_exists(pattern, repo_root)
+    validate_pattern_exists(pattern, resolved_root)
 
   raw_jobs = cast("list[dict[str, object]]", raw["jobs"])
   jobs = tuple(_parse_job(entry, ctx) for entry in raw_jobs)
 
   _check_unused_context_entries(ctx, config_name)
   _validate_job_and_tool_dag(jobs, targets)
+  _validate_root_linter_config_triggers(jobs, always_trigger, resolved_root)
 
   matrix_os = _parse_matrix_os(cast("list[dict[str, str]]", raw["matrix_os"]))
   raw_env = cast("dict[str, str]", raw["env"])
@@ -361,6 +379,7 @@ def _parse_job(raw_job: dict[str, object], ctx: _ParseContext) -> JobSpec:
     timeout_minutes=raw_timeout,
     fetch_depth=_parse_optional_fetch_depth(job_id, raw_job.get("fetch_depth")),
     tier=raw_tier,
+    pr_only=bool(raw_job.get("pr_only", False)),
     env=_parse_job_env(job_id, raw_job.get("env")),
   )
 
@@ -584,4 +603,55 @@ def _is_non_canonical_path(pattern: str) -> bool:
     or pattern.endswith("/")
     or "\\" in pattern
     or "//" in pattern
+  )
+
+
+def _validate_root_linter_config_triggers(
+  jobs: tuple[JobSpec, ...],
+  always_trigger: tuple[str, ...],
+  repo_root: Path,
+) -> None:
+  by_id = {job.id: job for job in jobs}
+  always_set = set(always_trigger)
+  for cfg_file, expected_owners in ROOT_LINTER_CONFIG_OWNERS.items():
+    if cfg_file in always_set or not (repo_root / cfg_file).is_file():
+      continue
+    for owner_id in expected_owners:
+      owner_job = by_id.get(owner_id)
+      if owner_job is not None and cfg_file not in owner_job.paths:
+        msg = (
+          f"Root linter config '{cfg_file}' must be listed in '{owner_id}.paths' "
+          "or always_trigger_paths"
+        )
+        raise ValueError(msg)
+
+  check_thresholds = by_id.get("check-thresholds")
+  threshold_covered = (
+    always_set | set(check_thresholds.paths)
+    if check_thresholds is not None
+    else always_set | {pat for job in jobs for pat in job.paths}
+  )
+  target_desc = (
+    "'check-thresholds.paths' or always_trigger_paths"
+    if check_thresholds is not None
+    else "always_trigger_paths or a job's paths"
+  )
+  for threshold_file in _collect_tarski_threshold_files(repo_root):
+    if (repo_root / threshold_file).is_file() and threshold_file not in threshold_covered:
+      msg = f"Threshold config '{threshold_file}' from tarski.toml must be covered by {target_desc}"
+      raise ValueError(msg)
+
+
+def _collect_tarski_threshold_files(repo_root: Path) -> tuple[str, ...]:
+  tarski_path = repo_root / "tarski.toml"
+  if not tarski_path.is_file():
+    return ()
+  tarski_doc = load_toml_object(tarski_path.read_text(encoding="utf-8"))
+  raw_thresholds = tarski_doc.get("thresholds", ())
+  if not isinstance(raw_thresholds, Sequence) or isinstance(raw_thresholds, (str, bytes)):
+    return ()
+  return tuple(
+    str(cast("Mapping[str, object]", entry)["file"])
+    for entry in cast("Sequence[object]", raw_thresholds)
+    if isinstance(entry, Mapping) and "file" in entry
   )

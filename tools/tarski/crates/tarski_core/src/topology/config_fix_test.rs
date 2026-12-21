@@ -1,7 +1,7 @@
-use super::super::toml_scan::find_toml_key_array_span;
 use super::{build_dictionary_sort_edits, build_toml_string_array_edits};
 use crate::diagnostics::apply_text_edits;
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
+use crate::toml_scan::find_toml_key_array_span;
 
 #[test]
 fn sorts_multiline_toml_string_arrays_with_attached_comments_and_bails_on_banners() {

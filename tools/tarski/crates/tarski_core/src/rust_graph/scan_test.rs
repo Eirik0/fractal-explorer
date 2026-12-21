@@ -1,0 +1,104 @@
+use syn::Item;
+
+use super::{collect_prod_idents_in_file, scan_package_targets, span_to_byte_span};
+use crate::config::TarskiConfig;
+use crate::rules::text_fix::LineIndex;
+use crate::test_support::parse_txtar;
+use crate::vfs::RepoVfs;
+
+#[test]
+fn collects_macro_attr_and_serde_string_path_idents_while_skipping_cfg_test_items() {
+  let src = "\
+// π prefix comment
+#[derive(serde::Serialize)]
+#[serde(default = \"crate::defaults::default_port\", with = \"serde_bytes\")]
+#[cfg(feature = \"ignored_cfg_token\")]
+#[allow(clippy::too_many_lines)]
+pub fn live() -> u32 {
+  custom_macro!(inner_token::VALUE)
+}
+
+#[cfg(test)]
+fn only_in_tests() {
+  let _ = test_only_crate::probe();
+}
+";
+  let parsed = syn::parse_file(src).expect("parse rust");
+  let idents = collect_prod_idents_in_file(&parsed);
+  assert!(idents.contains("serde"));
+  assert!(idents.contains("Serialize"));
+  assert!(idents.contains("defaults"));
+  assert!(idents.contains("default_port"));
+  assert!(idents.contains("serde_bytes"));
+  assert!(idents.contains("custom_macro"));
+  assert!(idents.contains("inner_token"));
+  assert!(idents.contains("VALUE"));
+  assert!(!idents.contains("ignored_cfg_token"));
+  assert!(!idents.contains("test_only_crate"));
+  assert!(!idents.contains("probe"));
+
+  let lines = LineIndex::new(src);
+  let Item::Fn(live_fn) = &parsed.items[0] else {
+    panic!("expected Item::Fn");
+  };
+  let (line, span) = span_to_byte_span(src, &lines, live_fn.sig.ident.span()).expect("span");
+  assert_eq!(line, 6);
+  assert_eq!(&src[span.start()..span.end()], "live");
+}
+
+#[test]
+fn resolves_non_lib_crate_root_submodules_root_build_script_and_bin_cycles() {
+  let archive = r#"
+-- Cargo.toml --
+[package]
+name = "root_pkg"
+version = "0.1.0"
+edition = "2024"
+autobins = false
+
+[[bin]]
+name = "cli"
+path = "src/bin/cli.rs"
+-- build.rs --
+mod codegen;
+fn main() {
+  codegen::emit();
+}
+-- codegen.rs --
+pub(crate) fn emit() {
+  let _ = build_dep::run();
+}
+-- src/bin/cli.rs --
+mod alpha;
+mod beta;
+fn main() {
+  let _ = alpha::one() + beta::two();
+}
+-- src/bin/alpha.rs --
+use crate::beta::two;
+pub(crate) fn one() -> u32 {
+  two()
+}
+-- src/bin/beta.rs --
+use crate::alpha::one;
+pub(crate) fn two() -> u32 {
+  one()
+}
+"#;
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
+  let pkg = scan_package_targets(&vfs, "Cargo.toml").expect("scan").expect("package");
+  assert_eq!(pkg.code_targets.len(), 1);
+  let files: Vec<&str> = pkg.code_targets[0].mod_files.values().map(String::as_str).collect();
+  assert!(files.contains(&"src/bin/cli.rs"), "{files:?}");
+  assert!(files.contains(&"src/bin/alpha.rs"), "{files:?}");
+  assert!(files.contains(&"src/bin/beta.rs"), "{files:?}");
+  assert!(pkg.build_script_idents.contains("build_dep"), "{:?}", pkg.build_script_idents);
+  assert!(pkg.code_targets[0].mod_files.values().all(|p| !p.starts_with('/')));
+
+  let diags: Vec<_> = crate::check_vfs_raw(&vfs, &TarskiConfig::default())
+    .expect("check_vfs_raw")
+    .into_iter()
+    .filter(|d| d.rule == "rust-mod-cycle")
+    .collect();
+  assert_eq!(diags.len(), 1, "bin target module cycle must be detected: {diags:?}");
+}

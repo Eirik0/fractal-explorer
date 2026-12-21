@@ -1,29 +1,31 @@
 {
   "$schema": "./node_modules/knip/schema.json",
-  "ignoreExportsUsedInFile": {
-    "interface": true,
-    "type": true
-  },
+  "ignoreExportsUsedInFile": true,
   "workspaces": {
     "fractal-explorer-ui": {
       "entry": [
-        "src/server/main.ts",
-        "src/server/workers/client.ts",
-        "src/server/vite.config.ts",
-        "src/web/main.ts",
-        "src/web/vite.config.ts",
-        "src/web/workers/compute.ts",
-        "src/web/workers/coordinator.ts",
-        "src/web/workers/presenter.ts",
-        "src/web/workers/sw.ts",
+        "src/server/main.ts!",
+        "src/server/workers/client.ts!",
+        "src/web/main.ts!",
+        "src/web/runtime/wasm_abi_api.ts!",
+        "src/web/workers/compute.ts!",
+        "src/web/workers/coordinator.ts!",
+        "src/web/workers/presenter.ts!",
+        "src/web/workers/sw.ts!",
         "src/**/*_test.ts",
         "bundle_smoke_test/*_test.ts"
       ],
-      "project": ["src/**/*.ts", "vite_config*.ts", "bundle_smoke_test/**/*.ts"]
+      "project": [
+        "src/**/*.ts!",
+        "!src/**/*_test.ts!",
+        "src/**/*_test.ts",
+        "vite_config*.ts",
+        "bundle_smoke_test/**/*.ts"
+      ]
     },
     "tools/vscode-tarski": {
-      "entry": ["src/extension.ts", "src/**/*_test.ts"],
-      "project": ["src/**/*.ts"]
+      "entry": ["src/extension.ts!", "src/**/*_test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*_test.ts!", "src/**/*_test.ts"]
     }
   }
 }

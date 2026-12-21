@@ -6,17 +6,35 @@ from pathlib import Path
 
 import pytest
 
-from tools.ci import git_cli
+from tools.ci import config, git_cli
 from tools.tasks import mutants
 
 
-def test_resolve_base_ref_defaults_to_origin_main_and_rejects_unsafe_refs() -> None:
-  assert mutants.resolve_base_ref() == "origin/main"
-  assert mutants.resolve_base_ref("HEAD~2") == "HEAD~2"
+def test_resolve_base_ref_defaults_env_fallback_and_rejects_unsafe_refs() -> None:
+  assert mutants.resolve_base_ref(env={}) == "origin/main"
+  assert mutants.resolve_base_ref(env={"GITHUB_BASE_REF": "release-1"}) == "origin/release-1"
+  assert mutants.resolve_base_ref("HEAD~2", env={"GITHUB_BASE_REF": "main"}) == "HEAD~2"
 
   for bad in ("", "--evil", "main;rm", "a b"):
     with pytest.raises(ValueError, match="Invalid base Git ref"):
       mutants.resolve_base_ref(bad)
+  with pytest.raises(ValueError, match="Invalid base Git ref"):
+    mutants.resolve_base_ref(env={"GITHUB_BASE_REF": "bad;ref"})
+
+
+def test_resolve_jobs_adaptive_bounds_and_override_precedence() -> None:
+  assert mutants.resolve_jobs(env={}, cpu_count=1) == 1
+  assert mutants.resolve_jobs(env={}, cpu_count=4) == 1
+  assert mutants.resolve_jobs(env={}, cpu_count=16) == 4
+  assert mutants.resolve_jobs(env={}, cpu_count=64) == 8
+  assert mutants.resolve_jobs(env={"CARGO_MUTANTS_JOBS": "6"}, cpu_count=64) == 6
+  assert mutants.resolve_jobs("3", env={"CARGO_MUTANTS_JOBS": "6"}, cpu_count=64) == 3
+
+  for bad in ("0", "-2", "abc"):
+    with pytest.raises(ValueError, match="Invalid --jobs value"):
+      mutants.resolve_jobs(bad, env={})
+  with pytest.raises(ValueError, match="Invalid CARGO_MUTANTS_JOBS value"):
+    mutants.resolve_jobs(env={"CARGO_MUTANTS_JOBS": "0"})
 
 
 def test_cli_skips_empty_rust_diff_and_reports_usage_or_missing_binary(
@@ -26,6 +44,10 @@ def test_cli_skips_empty_rust_diff_and_reports_usage_or_missing_binary(
   err = io.StringIO()
   assert mutants.run_cli(["--unknown"], repo_root=tmp_path, err_stream=err) == 2
   assert "Usage:" in err.getvalue()
+
+  bad_jobs_err = io.StringIO()
+  assert mutants.run_cli(["--jobs", "0"], repo_root=tmp_path, err_stream=bad_jobs_err) == 1
+  assert "Invalid --jobs value" in bad_jobs_err.getvalue()
 
   def fake_empty_diff(_repo: Path, _base: str) -> str:
     return ""
@@ -49,7 +71,20 @@ def test_cli_skips_empty_rust_diff_and_reports_usage_or_missing_binary(
   missing_err = io.StringIO()
   assert mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, err_stream=missing_err) == 1
   assert "Install cargo-mutants locally" in missing_err.getvalue()
-  assert "@27.1.0" not in missing_err.getvalue()
+  assert "--version" not in missing_err.getvalue()
+
+  ci_dir = tmp_path / ".github"
+  ci_dir.mkdir(parents=True, exist_ok=True)
+  (ci_dir / "ci.toml").write_text(
+    '[toolchains.cargo-mutants]\nwith = { tool = "cargo-mutants@27.1.0" }\n',
+    encoding="utf-8",
+  )
+  pinned_missing_err = io.StringIO()
+  assert (
+    mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, err_stream=pinned_missing_err)
+    == 1
+  )
+  assert "cargo install --locked cargo-mutants --version 27.1.0" in pinned_missing_err.getvalue()
 
   def fake_missing_cargo(name: str, **_kwargs: object) -> str:
     msg = f"Required executable '{name}' was not found in absolute PATH directories"
@@ -117,11 +152,60 @@ def test_collect_rust_diff_and_run_cargo_mutants_pass_temp_diff_and_map_exit_cod
   monkeypatch.setattr(git_cli, "resolve_executable", fake_resolve)
   monkeypatch.setattr(mutants.subprocess, "run", fake_run)
 
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, err_stream=io.StringIO()) == 0
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=4, err_stream=io.StringIO()) == 0
   assert captured_cmds[0][:3] == ["/opt/bin/cargo", "mutants", "--in-diff"]
+  assert captured_cmds[0][4:] == ["-j", "4", "--jobserver=true"]
   assert captured_diffs == [diff_text]
 
   next_exit = 2
   fail_err = io.StringIO()
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, err_stream=fail_err) == 1
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2, err_stream=fail_err) == 1
   assert "exited with code 2" in fail_err.getvalue()
+
+
+def test_run_cargo_mutants_enforces_pinned_version_parity_with_ci_toml(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  ci_dir = tmp_path / ".github"
+  ci_dir.mkdir(parents=True)
+  (ci_dir / "ci.toml").write_text(
+    '[toolchains.cargo-mutants]\nwith = { tool = "cargo-mutants@27.1.0" }\n',
+    encoding="utf-8",
+  )
+  assert mutants.read_pinned_mutants_version(tmp_path) == "27.1.0"
+
+  reported_version = "cargo-mutants 27.1.0\n"
+  invoked_cmds: list[list[str]] = []
+
+  def fake_resolve(name: str, **_kwargs: object) -> str:
+    return f"/opt/bin/{name}"
+
+  def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    invoked_cmds.append(cmd)
+    if "--version" in cmd:
+      return subprocess.CompletedProcess(cmd, 0, stdout=reported_version, stderr="")
+    return subprocess.CompletedProcess(cmd, 0)
+
+  monkeypatch.setattr(git_cli, "resolve_executable", fake_resolve)
+  monkeypatch.setattr(mutants.subprocess, "run", fake_run)
+
+  diff_text = "diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs\n"
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2, err_stream=io.StringIO()) == 0
+  assert invoked_cmds[0] == ["/opt/bin/cargo", "mutants", "--version"]
+  assert "--in-diff" in invoked_cmds[1]
+
+  reported_version = "cargo-mutants 26.0.0\n"
+  with pytest.raises(
+    RuntimeError,
+    match=r"local '26\.0\.0' != pinned '27\.1\.0'.*--version 27\.1\.0",
+  ):
+    mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2, err_stream=io.StringIO())
+
+
+@pytest.mark.live_repo
+def test_live_ci_toml_pins_cargo_mutants_version() -> None:
+  pinned = mutants.read_pinned_mutants_version(config.REPO_ROOT)
+  assert pinned is not None
+  parts = pinned.split(".")
+  assert len(parts) == 3 and all(p.isascii() and p.isdigit() for p in parts)

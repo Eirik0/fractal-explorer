@@ -123,31 +123,39 @@ Land the pure-`S0` verification and CI hardening follow-up PR ahead of `S1` doma
 establish a clean, accurate domain vocabulary across code, docs, and `cspell` dictionaries ahead of
 Phase 4–10's expanding math, shading, and formula surfaces.
 
-- [ ] **Pre-Phase 3d `S0` Verification & CI Hardening (Dedicated Pure-`S0` PR — zero `S1` runtime
+- [x] **Pre-Phase 3d `S0` Verification & CI Hardening (Dedicated Pure-`S0` PR — zero `S1` runtime
       edits):**
-  - **Portable `doc-path-parity` (`tarski_core`):** Verify file paths referenced in `AGENTS.md`,
-    `README.md`, `.agents/`, and `docs/` exist on disk (exempting `backlog.md`, unchecked `- [ ]`
-    roadmap items, globs/placeholders, and fenced code blocks).
-  - **Production TS dead-export detection (`check-lint-ts`):** Run `npx knip --production` alongside
-    `npx knip` using `!` prod entry markers, disabling `github-actions` test-entry injection in prod
-    mode, and setting `"ignoreExportsUsedInFile": true`.
-  - **Rust test-only visibility & dependency checks (`tarski_core`):** Add `rust-test-only-pub`
-    (flagging top-level `pub(crate)`/`pub(super)` items with zero production callers via a
-    macro-token-aware scan reusing `topology/rust_graph.rs`) and `rust-test-only-dep` (reusing the
-    same prod-file scan across `S0` and `S1` `Cargo.toml` `[dependencies]`).
-  - **CI permission & linter-config trigger parity (`tools/ci/config_test.py`):** Verify workflow
-    action-permission parity (`configure-pages` -> `pages: read`, `deploy-pages` -> `pages: write`
-    and `id-token: write`, etc.) and root linter-config trigger parity in `config_test.py`.
-  - **Hermetic `pytest` isolation (`pyproject.toml` + `conftest.py`):** Register strict
-    `@pytest.mark.live_repo` in `pyproject.toml` and add an autouse `REPO_ROOT`/`cwd` sentinel
-    isolation fixture in `conftest.py`.
-  - **Strict Miri warnings (`justfile` + `.github/ci.toml`):** Enforce `-D warnings` inside
-    `check-miri`.
-  - **Parallel & Linux-CI diff-scoped mutation audits (`tools/tasks/mutants.py`, `mise.toml`,
-    `.github/ci.toml`):** Add adaptive `-j min(8, max(1, cpu_count // 4)) --jobserver` parallelism
-    (overridable via `--jobs` / `CARGO_MUTANTS_JOBS`) to `tools/tasks/mutants.py` and add a
-    Linux-only diff-scoped `check-mutants` CI job triggered strictly on `crates/**` PRs
-    (`cargo-mutants` exact-pinned in `mise.toml` + `mise.lock`).
+  - **Portable `doc-path-parity` (`tarski_core`):** Verified repo-rooted inline-code file paths in
+    `AGENTS.md`, `README.md`, `.agents/`, and `docs/` against `RepoVfs` in both `check_vfs_raw` and
+    `check_file` (exempting `backlog.md`, unchecked `- [ ]` roadmap items, globs/placeholders,
+    ignored build directories, and code blocks), plus native `review-specialist-overlap` pairwise
+    disjointness checks in `manifest_freshness.rs`.
+  - **Production TS dead-export detection (`check-lint-ts` + `tarski_core`):** Enabled
+    `npx knip --production` alongside `npx knip` with `!` production entry markers, native
+    `knip-contract-parity` enforcement in `manifest_freshness.rs` + `tarski_lsp`, and
+    `"ignoreExportsUsedInFile": true`.
+  - **Rust test-only visibility & dependency checks (`tarski_core`):** Added `rust-test-only-pub`
+    (flagging top-level `pub(crate)`/`pub(super)` items with zero production callers outside the
+    defining module and zero transitive signature exposure via a shared macro-token-aware scanner
+    under `rust_graph/scan.rs`, unified with `rust-mod-cycle`) and `rust-test-only-dep` across `S0`
+    and `S1` `Cargo.toml` `[dependencies]` and `[build-dependencies]`.
+  - **CI permission & linter-config trigger parity (`tools/ci/{config,generator}.py`):** Enforced
+    GitHub workflow action-permission parity (`configure-pages` -> `pages: read`, `deploy-pages` ->
+    `pages: write` and `id-token: write`, least-privilege read-only legs, and release/tag mutations)
+    in `tools/ci/generator.py` and exact root linter-config trigger parity (including `.tombi.toml`
+    and `.cspell.json` -> `check-spelling`) in `tools/ci/config.py`.
+  - **Hermetic `pytest` isolation (`pyproject.toml` + `conftest.py`):** Registered strict
+    `@pytest.mark.live_repo` (`--strict-markers`) and added an autouse `REPO_ROOT`/`cwd` sentinel
+    isolation fixture in `conftest.py` with relative `TARSKI_BIN` normalization and dynamic module
+    rebasing.
+  - **Strict Miri warnings (`justfile` + `.github/ci.toml`):** Enforced `-D warnings` inside all
+    three `check-miri` invocations.
+  - **Parallel & Linux-CI diff-scoped mutation audits (`tools/tasks/mutants.py`,
+    `.github/ci.toml`):** Added adaptive `-j min(8, max(1, cpu_count // 4)) --jobserver=true`
+    parallelism (overridable via `--jobs` / `CARGO_MUTANTS_JOBS`) and `GITHUB_BASE_REF` fallback in
+    `tools/tasks/mutants.py`, plus a Linux-only `pr_only = true` diff-scoped `check-mutants` CI job
+    with `CARGO_MUTANTS_JOBS = "2"` triggered on `crates/**/*.rs` PRs (`cargo-mutants@27.1.0`
+    exact-pinned via `taiki-e/install-action` in `.github/ci.toml`, keeping 4-OS `mise.lock` clean).
 - [ ] **Dictionary reorganization & morphological completeness (`tools/dictionaries/`):**
   - Audit all files under `tools/dictionaries/` and `.cspell.json`, separate project-domain
     terminology cleanly from shared Rust/TypeScript/Python/tooling vocabulary, and consolidate
@@ -279,6 +287,34 @@ midpoints, and 1-LSB LUT drift.
     (`forall s: lin12_to_srgb8[srgb8_to_lin12[s]] == s`)—syncing `ui-architecture-and-ux/SKILL.md`
     and `.agents/review_overlay.md` with `#viewport-stage`, top HUD / bottom status chrome, the
     5-tab `Shading` layout, and Worker-local `1x` re-shading.
+
+---
+
+## Phase 5b — `tarski_core` Single-Parse `FileFacts` IR, Fused Rules, & Parallel Execution
+
+Pure-`S0` maintenance interlude ahead of Phases 6–10's multi-crate Rust expansion (`schema.rs`,
+expanded kernels, `fractal_math`, `fractal_formula`, `fractal_gpu`), reclaiming `tarski_core/src/`
+directory-stem headroom and eliminating cross-domain AST re-parsing across CLI and LSP.
+
+- [ ] **Single-parse `FileFacts` IR, fused `Rule` dispatcher, & parallel `RepoVfs` execution
+      (`tools/tarski/`):**
+  - **Single-parse `FileFacts` IR:** Parse each file strictly once with its native compiler-grade
+    parser (`syn`, `oxc`, `ruff`, custom CSS/HTML) and project a compact `FileFacts` summary
+    (`imports`, `declarations`/visibility/call-graph, `comments`) feeding cross-language rules
+    (`no-ambiguous-bool-params`, `no-nested-named-fns`, `*-import-band`, `*-public-first`,
+    `*-call-stepdown`, import cycles, `rust-test-only-pub`/`dep`, `no-suppression`), `topology/`,
+    and `proof_symbols` with zero re-parsing (`2–4x` parse elimination).
+  - **Fused single-pass `NodeKind` `Rule` dispatcher (`O(1)` per-node dispatch):** Replace separate
+    full-file `Visit` passes (`6` in Rust, `8` in TypeScript) with one cache-hot DFS walker per
+    language maintaining shared `ScopeState` (`in_test_scope`, `in_extern_no_panic`,
+    `fn_body_depth`) and dispatching pluggable `Rule` implementations via a startup-built `NodeKind`
+    bitmask/table (`O(M + matched_nodes)` instead of `O(R * M)`).
+  - **Zero-dep `std::thread::scope` parallelism & incremental LSP `FileFacts` cache:** Fan out
+    per-file parsing, fused rules, and `FileFacts` extraction across CPU cores over immutable
+    `Arc<[u8]>` `RepoVfs` snapshots (sorting diagnostics deterministically), and cache per-file
+    `Arc<FileFacts>` in `tarski_lsp`'s `WorkspaceSession` so cross-file checks (`css-var-parity`,
+    `proof-symbol-parity`, import graphs, `rust-test-only-pub`) update incrementally on single-file
+    edits.
 
 ---
 

@@ -8,6 +8,7 @@ from tools.launcher import page, processes
 from tools.launcher.server_launcher import Server
 
 
+@pytest.mark.live_repo
 def test_page_cli_help_usage_and_preview_vs_dev_launch(monkeypatch: pytest.MonkeyPatch) -> None:
   out = io.StringIO()
   err = io.StringIO()
