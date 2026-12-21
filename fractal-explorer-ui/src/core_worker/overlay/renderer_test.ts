@@ -452,7 +452,7 @@ void describe("OverlayRenderer", () => {
     assert.equal(context.strokes.length, 2);
     assert.deepEqual(context.strokes[0]?.ops, ["M(10.5,10.5)", "L(20.5,10.5)"]);
 
-    // Changing task_id resets the trail so stealing a distant region never teleports.
+    // Changing task_id keeps older segments fading smoothly without connecting across regions.
     context.strokes.length = 0;
     renderer.updateTelemetry(
       {
@@ -464,10 +464,93 @@ void describe("OverlayRenderer", () => {
       250,
     );
     assert.equal(renderer.render(250, 100, 100), true);
-    assert.equal(context.strokes.length, 0);
+    assert.equal(context.strokes.length, 2);
+    const strokeAfterSteal = context.strokes.at(0);
+    assert.ok(strokeAfterSteal);
+    assert.deepEqual(strokeAfterSteal.ops, ["M(10.5,10.5)", "L(20.5,10.5)"]);
 
-    // At 1250ms (1000ms after 250ms), the trail expires cleanly.
-    assert.equal(renderer.render(1250, 100, 100), false);
+    // Once the old (10,10)->(20,10) segment expires at t = 1150 (150 + 1000), only the 1-sample
+    // anchor (90,90)@250 remains: render clears once and stops rAF immediately (false).
+    context.strokes.length = 0;
+    context.clearCalls.length = 0;
+    assert.equal(renderer.render(1150, 100, 100), false);
+    assert.equal(context.strokes.length, 0);
+    assert.equal(context.clearCalls.length, 1);
+    assert.equal(renderer.render(1200, 100, 100), false);
+    assert.equal(context.clearCalls.length, 1);
+  });
+
+  void it("stops rAF on 1-sample rings and preserves per-pass trail colors across By Pass transitions", () => {
+    const { renderer, context } = createHarness(100, 100, 1);
+    const pass0 = (0 << 16) | 1;
+    const pass1 = (1 << 16) | 1;
+    const style0 = resolveOverlayStyle(pass0, OVERLAY_COLOR_PASS);
+    const style1 = resolveOverlayStyle(pass1, OVERLAY_COLOR_PASS);
+    assert.notEqual(style0, style1);
+
+    renderer.setIndicators(
+      indicators({
+        renderIndicator: false,
+        cursorTrails: true,
+        splitIndicator: false,
+        completionIndicator: false,
+        colorMode: OVERLAY_COLOR_PASS,
+        fadeDurationMs: 1_000,
+      }),
+    );
+
+    // A 1-sample anchor ring has zero drawable segments and must not spin rAF or clearRect.
+    renderer.updateTelemetry(
+      {
+        renderId: 1,
+        workers: new Uint32Array([pass0, 1, 10, 10, 0, 0, 100, 100]),
+        splits: new Uint32Array(0),
+        completed: new Uint32Array(0),
+      },
+      100,
+    );
+    assert.equal(renderer.render(100, 100, 100), false);
+    assert.equal(context.strokes.length, 0);
+    assert.equal(context.clearCalls.length, 0);
+
+    // Advance in pass 0 -> (20, 10), then transition to pass 1 -> (30, 20) -> (40, 20).
+    renderer.updateTelemetry(
+      {
+        renderId: 1,
+        workers: new Uint32Array([pass0, 1, 20, 10, 0, 0, 100, 100]),
+        splits: new Uint32Array(0),
+        completed: new Uint32Array(0),
+      },
+      150,
+    );
+    renderer.updateTelemetry(
+      {
+        renderId: 1,
+        workers: new Uint32Array([pass1, 1, 30, 20, 0, 0, 100, 100]),
+        splits: new Uint32Array(0),
+        completed: new Uint32Array(0),
+      },
+      200,
+    );
+    renderer.updateTelemetry(
+      {
+        renderId: 1,
+        workers: new Uint32Array([pass1, 1, 40, 20, 0, 0, 100, 100]),
+        splits: new Uint32Array(0),
+        completed: new Uint32Array(0),
+      },
+      250,
+    );
+
+    assert.equal(renderer.render(250, 100, 100), true);
+    const coreStrokes = context.strokes.filter((_, idx) => idx % 2 === 1);
+    assert.deepEqual(
+      coreStrokes.map(stroke => ({ style: stroke.strokeStyle, ops: stroke.ops })),
+      [
+        { style: style0, ops: ["M(10.5,10.5)", "L(20.5,10.5)"] },
+        { style: style1, ops: ["M(30.5,20.5)", "L(40.5,20.5)"] },
+      ],
+    );
   });
 
   void it("batches multi-worker trails into bounded quantized stroke bands instead of per-segment calls", () => {

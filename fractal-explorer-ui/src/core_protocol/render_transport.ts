@@ -1,10 +1,37 @@
+import { assert } from "./assert.ts";
 import { type ClientMessage } from "./protocol_api.ts";
-import { type IndicatorSettings, type OverlayResize } from "./transport_api.ts";
+import {
+  DEFAULT_OVERLAY_FADE_MS,
+  type IndicatorSettings,
+  MAX_OVERLAY_FADE_MS,
+  MIN_OVERLAY_FADE_MS,
+  OVERLAY_COLOR_MONOCHROME,
+  type OverlayResize,
+} from "./transport_api.ts";
+
+export const DEFAULT_INDICATOR_SETTINGS: IndicatorSettings = {
+  renderIndicator: true,
+  cursorTrails: false,
+  activeRegions: false,
+  splitIndicator: true,
+  completionIndicator: true,
+  colorMode: OVERLAY_COLOR_MONOCHROME,
+  fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
+};
 
 export interface RenderTransport {
   sendClientMessage(payload: ClientMessage): void;
   sendOverlayResize(resize: OverlayResize): void;
   sendIndicatorSettings(indicators: IndicatorSettings): void;
+}
+
+export function assertValidFadeDurationMs(fadeDurationMs: number): void {
+  assert(
+    Number.isFinite(fadeDurationMs)
+      && fadeDurationMs >= MIN_OVERLAY_FADE_MS
+      && fadeDurationMs <= MAX_OVERLAY_FADE_MS,
+    "Overlay fadeDurationMs out of bounds",
+  );
 }
 
 export function nextClientSeq(previousSeq: number): number {

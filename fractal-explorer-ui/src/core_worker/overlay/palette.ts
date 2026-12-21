@@ -1,30 +1,16 @@
 import { assert } from "../../core_protocol/assert.ts";
+import { PASS_LABELS } from "../../core_protocol/pass_labels.ts";
 import {
   OVERLAY_COLOR_MONOCHROME,
   OVERLAY_COLOR_PASS,
   OVERLAY_COLOR_THREAD,
   type OverlayColorMode,
 } from "../../core_protocol/transport_api.ts";
+import { unpackPassIndex, unpackWorkerId } from "../frame_decoder.ts";
 
 const GOLDEN_ANGLE_DEGREES = 137.50776405003785;
 const PRECOMPUTED_THREAD_COUNT = 64;
-
-export const MONOCHROME_OVERLAY_STYLE = "rgb(255 255 255)";
-
-const PASS_LABELS: readonly string[] = [
-  "1/4096",
-  "1/256",
-  "1/64",
-  "1/16",
-  "1/4",
-  "1x",
-  "4x",
-  "16x",
-  "64x",
-  "256x",
-  "1024x",
-  "4096x",
-];
+const MONOCHROME_OVERLAY_STYLE = "rgb(255 255 255)";
 
 // Cool sky/cyan for coarse passes -> emerald at 1x -> warm gold/orange/magenta for AA passes.
 const PASS_STYLES: readonly string[] = [
@@ -56,6 +42,10 @@ export function resolveOverlayStyle(packed: number, colorMode: OverlayColorMode)
       return THREAD_STYLES[workerId] ?? computeThreadStyle(workerId);
     }
     case OVERLAY_COLOR_PASS: {
+      assert(
+        PASS_STYLES.length === PASS_LABELS.length,
+        "Overlay pass styles must match PASS_LABELS length",
+      );
       const passIndex = unpackPassIndex(packed);
       const style = PASS_STYLES[passIndex];
       assert(style !== undefined, "Overlay pass index out of bounds");
@@ -68,14 +58,6 @@ export function formatWorkerBadge(workerId: number, passIndex: number): string {
   const passLabel = PASS_LABELS[passIndex];
   assert(passLabel !== undefined, "Worker pass index out of bounds");
   return `T${workerId.toString()} · ${passLabel}`;
-}
-
-export function unpackWorkerId(packed: number): number {
-  return packed & 0xffff;
-}
-
-export function unpackPassIndex(packed: number): number {
-  return packed >>> 16;
 }
 
 function computeThreadStyle(workerId: number): string {

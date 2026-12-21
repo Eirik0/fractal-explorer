@@ -1,6 +1,12 @@
 import { assert } from "../../core_protocol/assert.ts";
 import { ACTIVE_WORKER_WORDS, NO_CURSOR_COORD } from "../frame_api.ts";
-import { EMPTY_WORDS, type FrameTelemetry } from "../frame_decoder.ts";
+import {
+  ACTIVE_WORKER_OFFSET,
+  EMPTY_WORDS,
+  type FrameTelemetry,
+  readTelemetryWord,
+  unpackWorkerId,
+} from "../frame_decoder.ts";
 
 export const MAX_TRAIL_SAMPLES = 48;
 const SCANLINE_WRAP_THRESHOLD_PX = 4;
@@ -10,25 +16,35 @@ export interface OverlayBatch {
   readonly createdAt: number;
 }
 
-export interface WorkerTrailRing {
+export interface ReadonlyWorkerTrailRing {
   readonly x: Uint32Array;
   readonly y: Uint32Array;
+  readonly packed: Uint32Array;
+  readonly timestamps: Float64Array;
+  readonly breakBefore: Uint8Array;
+  readonly head: number;
+  readonly length: number;
+}
+
+interface MutableWorkerTrailRing {
+  readonly x: Uint32Array;
+  readonly y: Uint32Array;
+  readonly packed: Uint32Array;
   readonly timestamps: Float64Array;
   readonly breakBefore: Uint8Array;
   head: number;
   length: number;
   taskId: number;
-  packed: number;
 }
 
 export class OverlayState {
   readonly #splitBatches: OverlayBatch[] = [];
   readonly #completionBatches: OverlayBatch[] = [];
-  readonly #trails = new Map<number, WorkerTrailRing>();
+  readonly #trails = new Map<number, MutableWorkerTrailRing>();
+  readonly #trailPool: MutableWorkerTrailRing[] = [];
 
   #workers: Uint32Array = EMPTY_WORDS;
   #lastRenderId = 0;
-  #hasAnyCursor = false;
 
   public get workers(): Uint32Array {
     return this.#workers;
@@ -42,17 +58,27 @@ export class OverlayState {
     return this.#completionBatches;
   }
 
-  public get trails(): ReadonlyMap<number, WorkerTrailRing> {
+  public get trails(): ReadonlyMap<number, ReadonlyWorkerTrailRing> {
     return this.#trails;
   }
 
   public get hasAnyCursor(): boolean {
-    return this.#hasAnyCursor;
+    return detectAnyCursor(this.#workers);
+  }
+
+  public get hasDrawableTrails(): boolean {
+    // Invariant: consecutive breakBefore=1 tail anchors are collapsed in place and unlinked heads
+    // are pruned immediately, so any active ring with length >= 2 has at least one drawable segment.
+    for (const ring of this.#trails.values()) {
+      if (ring.length >= 2) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public clear(): void {
     this.#workers = EMPTY_WORDS;
-    this.#hasAnyCursor = false;
     this.clearFades();
   }
 
@@ -70,7 +96,6 @@ export class OverlayState {
     }
 
     this.#workers = telemetry.workers;
-    this.#hasAnyCursor = detectAnyCursor(telemetry.workers);
     if (fadeMs === 0) {
       return;
     }
@@ -92,62 +117,52 @@ export class OverlayState {
     }
     pruneExpiredBatches(this.#splitBatches, now, fadeMs);
     pruneExpiredBatches(this.#completionBatches, now, fadeMs);
-    pruneExpiredTrails(this.#trails, now, fadeMs);
+    pruneExpiredTrails(this.#trails, this.#trailPool, now, fadeMs);
   }
 
   public clearFades(): void {
     this.#splitBatches.length = 0;
     this.#completionBatches.length = 0;
-    this.#trails.clear();
+    this.clearTrails();
   }
 
   public clearTrails(): void {
+    for (const ring of this.#trails.values()) {
+      releaseTrailRing(ring, this.#trailPool);
+    }
     this.#trails.clear();
   }
 
   #recordTrails(workers: Uint32Array, now: number): void {
     for (let i = 0; i < workers.length; i += ACTIVE_WORKER_WORDS) {
-      const cursorX = readTelemetryWord(workers, i + 2);
-      const cursorY = readTelemetryWord(workers, i + 3);
+      const cursorX = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.cursorX);
+      const cursorY = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.cursorY);
       if (cursorX === NO_CURSOR_COORD && cursorY === NO_CURSOR_COORD) {
         continue;
       }
-      this.#appendWorkerSample(workers, i, cursorX, cursorY, now);
+      this.#appendWorkerSample(workers, i, now);
     }
   }
 
-  #appendWorkerSample(
-    workers: Uint32Array,
-    base: number,
-    cursorX: number,
-    cursorY: number,
-    now: number,
-  ): void {
-    const packed = readTelemetryWord(workers, base);
-    const taskId = readTelemetryWord(workers, base + 1);
-    const workerId = packed & 0xffff;
+  #appendWorkerSample(workers: Uint32Array, base: number, now: number): void {
+    const packed = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.packed);
+    const taskId = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.taskId);
+    const workerId = unpackWorkerId(packed);
     const existing = this.#trails.get(workerId);
-    if (!existing || existing.taskId !== taskId) {
-      this.#trails.set(workerId, createTrailRing(packed, taskId, cursorX, cursorY, now));
+    if (!existing) {
+      const ring = acquireTrailRing(this.#trailPool, taskId);
+      pushTrailSample(ring, workers, base, now, 0);
+      this.#trails.set(workerId, ring);
       return;
     }
 
-    const tailIndex = (existing.head + existing.length - 1) % MAX_TRAIL_SAMPLES;
-    const lastX = readTelemetryWord(existing.x, tailIndex);
-    const lastY = readTelemetryWord(existing.y, tailIndex);
-    const passChanged = existing.packed !== packed;
-    existing.packed = packed;
-
-    if (!passChanged && lastX === cursorX && lastY === cursorY) {
-      existing.timestamps[tailIndex] = now;
+    assert(existing.length > 0, "Active trail ring must contain at least one sample");
+    if (existing.taskId !== taskId) {
+      appendAfterTaskSwitch(existing, workers, base, taskId, now);
       return;
     }
 
-    const outsideBounds = isOutsideWorkerBounds(workers, base, lastX, lastY);
-    const isScanlineWrap = cursorY > lastY && lastX - cursorX > SCANLINE_WRAP_THRESHOLD_PX;
-    const breakBefore = passChanged || outsideBounds || isScanlineWrap ? 1 : 0;
-
-    pushTrailSample(existing, cursorX, cursorY, now, breakBefore);
+    appendToSameTaskRing(existing, workers, base, now);
   }
 }
 
@@ -161,48 +176,109 @@ export function computeFade(now: number, createdAt: number, fadeMs: number): num
   return remaining * remaining;
 }
 
-export function readTelemetryWord(words: Uint32Array, index: number): number {
-  const value = words[index];
-  assert(value !== undefined, "Overlay telemetry buffer truncated");
-  return value;
-}
-
-function isOutsideWorkerBounds(workers: Uint32Array, base: number, x: number, y: number): boolean {
-  const boundsX = readTelemetryWord(workers, base + 4);
-  const boundsY = readTelemetryWord(workers, base + 5);
-  const boundsW = readTelemetryWord(workers, base + 6);
-  const boundsH = readTelemetryWord(workers, base + 7);
-  return x < boundsX || x >= boundsX + boundsW || y < boundsY || y >= boundsY + boundsH;
-}
-
-function createTrailRing(
-  packed: number,
+function appendAfterTaskSwitch(
+  ring: MutableWorkerTrailRing,
+  workers: Uint32Array,
+  base: number,
   taskId: number,
-  x: number,
-  y: number,
   now: number,
-): WorkerTrailRing {
-  const ring: WorkerTrailRing = {
+): void {
+  ring.taskId = taskId;
+  if (isTailUnattachedAnchor(ring)) {
+    overwriteTailAnchor(ring, workers, base, now);
+  } else {
+    pushTrailSample(ring, workers, base, now, 1);
+  }
+}
+
+function appendToSameTaskRing(
+  ring: MutableWorkerTrailRing,
+  workers: Uint32Array,
+  base: number,
+  now: number,
+): void {
+  const packed = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.packed);
+  const cursorX = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.cursorX);
+  const cursorY = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.cursorY);
+  const tailIndex = tailSampleIndex(ring);
+  const lastX = readTelemetryWord(ring.x, tailIndex);
+  const lastY = readTelemetryWord(ring.y, tailIndex);
+  const passChanged = readTelemetryWord(ring.packed, tailIndex) !== packed;
+
+  if (!passChanged && lastX === cursorX && lastY === cursorY) {
+    if (isTailUnattachedAnchor(ring)) {
+      ring.timestamps[tailIndex] = now;
+    }
+    return;
+  }
+
+  const outsideBounds = isOutsideWorkerBounds(workers, base, lastX, lastY);
+  const wrapped = isScanlineWrap(lastX, lastY, cursorX, cursorY);
+  const breakBefore = passChanged || outsideBounds || wrapped ? 1 : 0;
+
+  if (breakBefore === 1 && isTailUnattachedAnchor(ring)) {
+    overwriteTailAnchor(ring, workers, base, now);
+    return;
+  }
+
+  pushTrailSample(ring, workers, base, now, breakBefore);
+}
+
+function acquireTrailRing(pool: MutableWorkerTrailRing[], taskId: number): MutableWorkerTrailRing {
+  const ring: MutableWorkerTrailRing = pool.pop() ?? {
     x: new Uint32Array(MAX_TRAIL_SAMPLES),
     y: new Uint32Array(MAX_TRAIL_SAMPLES),
+    packed: new Uint32Array(MAX_TRAIL_SAMPLES),
     timestamps: new Float64Array(MAX_TRAIL_SAMPLES),
     breakBefore: new Uint8Array(MAX_TRAIL_SAMPLES),
     head: 0,
-    length: 1,
+    length: 0,
     taskId,
-    packed,
   };
-  ring.x[0] = x;
-  ring.y[0] = y;
-  ring.timestamps[0] = now;
-  ring.breakBefore[0] = 0;
+  ring.taskId = taskId;
   return ring;
 }
 
+function isOutsideWorkerBounds(workers: Uint32Array, base: number, x: number, y: number): boolean {
+  const boundsX = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.boundsX);
+  const boundsY = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.boundsY);
+  const boundsW = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.boundsW);
+  const boundsH = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.boundsH);
+  return x < boundsX || x >= boundsX + boundsW || y < boundsY || y >= boundsY + boundsH;
+}
+
+function isScanlineWrap(lastX: number, lastY: number, cursorX: number, cursorY: number): boolean {
+  return cursorY > lastY && lastX - cursorX > SCANLINE_WRAP_THRESHOLD_PX;
+}
+
+function isTailUnattachedAnchor(ring: ReadonlyWorkerTrailRing): boolean {
+  if (ring.length === 1) {
+    return true;
+  }
+  const tailBreak = ring.breakBefore[tailSampleIndex(ring)];
+  assert(tailBreak !== undefined, "Trail break flag out of bounds");
+  return tailBreak === 1;
+}
+
+function overwriteTailAnchor(
+  ring: MutableWorkerTrailRing,
+  workers: Uint32Array,
+  base: number,
+  now: number,
+): void {
+  const tailIndex = tailSampleIndex(ring);
+  writeTrailSample(ring, tailIndex, workers, base, now);
+  ring.breakBefore[tailIndex] = ring.length === 1 ? 0 : 1;
+}
+
+function tailSampleIndex(ring: ReadonlyWorkerTrailRing): number {
+  return (ring.head + ring.length - 1) % MAX_TRAIL_SAMPLES;
+}
+
 function pushTrailSample(
-  ring: WorkerTrailRing,
-  x: number,
-  y: number,
+  ring: MutableWorkerTrailRing,
+  workers: Uint32Array,
+  base: number,
   now: number,
   breakBefore: number,
 ): void {
@@ -214,15 +290,29 @@ function pushTrailSample(
     writeIndex = ring.head;
     ring.head = (ring.head + 1) % MAX_TRAIL_SAMPLES;
   }
-  ring.x[writeIndex] = x;
-  ring.y[writeIndex] = y;
-  ring.timestamps[writeIndex] = now;
+  writeTrailSample(ring, writeIndex, workers, base, now);
   ring.breakBefore[writeIndex] = breakBefore;
+}
+
+function writeTrailSample(
+  ring: MutableWorkerTrailRing,
+  index: number,
+  workers: Uint32Array,
+  base: number,
+  now: number,
+): void {
+  ring.x[index] = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.cursorX);
+  ring.y[index] = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.cursorY);
+  ring.packed[index] = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.packed);
+  ring.timestamps[index] = now;
 }
 
 function detectAnyCursor(workers: Uint32Array): boolean {
   for (let i = 0; i < workers.length; i += ACTIVE_WORKER_WORDS) {
-    if (workers[i + 2] !== NO_CURSOR_COORD || workers[i + 3] !== NO_CURSOR_COORD) {
+    if (
+      readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.cursorX) !== NO_CURSOR_COORD
+      || readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.cursorY) !== NO_CURSOR_COORD
+    ) {
       return true;
     }
   }
@@ -241,17 +331,47 @@ function pruneExpiredBatches(batches: OverlayBatch[], now: number, fadeMs: numbe
 }
 
 function pruneExpiredTrails(
-  trails: Map<number, WorkerTrailRing>,
+  trails: Map<number, MutableWorkerTrailRing>,
+  pool: MutableWorkerTrailRing[],
   now: number,
   fadeMs: number,
 ): void {
   for (const [workerId, ring] of trails) {
-    while (ring.length > 0 && now - (ring.timestamps[ring.head] ?? now) >= fadeMs) {
-      ring.head = (ring.head + 1) % MAX_TRAIL_SAMPLES;
-      ring.length -= 1;
-    }
+    pruneSingleTrailRing(ring, now, fadeMs);
     if (ring.length === 0) {
+      releaseTrailRing(ring, pool);
       trails.delete(workerId);
     }
   }
+}
+
+function pruneSingleTrailRing(ring: MutableWorkerTrailRing, now: number, fadeMs: number): void {
+  while (ring.length > 0) {
+    if (ring.length === 1) {
+      const headTs = ring.timestamps[ring.head];
+      assert(headTs !== undefined, "Trail head timestamp out of bounds");
+      if (now - headTs < fadeMs) {
+        ring.breakBefore[ring.head] = 0;
+        return;
+      }
+      ring.head = (ring.head + 1) % MAX_TRAIL_SAMPLES;
+      ring.length -= 1;
+      continue;
+    }
+    const nextIdx = (ring.head + 1) % MAX_TRAIL_SAMPLES;
+    const nextBreak = ring.breakBefore[nextIdx];
+    const nextTs = ring.timestamps[nextIdx];
+    assert(nextBreak !== undefined && nextTs !== undefined, "Trail next sample out of bounds");
+    if (nextBreak === 0 && now - nextTs < fadeMs) {
+      return;
+    }
+    ring.head = nextIdx;
+    ring.length -= 1;
+  }
+}
+
+function releaseTrailRing(ring: MutableWorkerTrailRing, pool: MutableWorkerTrailRing[]): void {
+  ring.head = 0;
+  ring.length = 0;
+  pool.push(ring);
 }

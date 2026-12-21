@@ -8,7 +8,6 @@ import {
   type JuliaParams,
   type PanelThemeState,
 } from "./app_state_api.ts";
-import { assert } from "./assert.ts";
 import {
   CLIENT_COLOR_SETTINGS,
   CLIENT_FRACTAL_SETTINGS,
@@ -21,15 +20,12 @@ import {
   type RenderStrategyDescriptor,
   type ServerInit,
 } from "./protocol_api.ts";
-import { type RenderTransport } from "./render_transport.ts";
 import {
-  DEFAULT_OVERLAY_FADE_MS,
-  type IndicatorSettings,
-  MAX_OVERLAY_FADE_MS,
-  MIN_OVERLAY_FADE_MS,
-  OVERLAY_COLOR_MONOCHROME,
-  type OverlayColorMode,
-} from "./transport_api.ts";
+  DEFAULT_INDICATOR_SETTINGS,
+  type RenderTransport,
+  assertValidFadeDurationMs,
+} from "./render_transport.ts";
+import { type IndicatorSettings, type OverlayColorMode } from "./transport_api.ts";
 
 export type AppStateSource = "local" | "server";
 
@@ -78,7 +74,7 @@ export function createInitialAppState(init: ServerInit): AppStateSnapshot {
       foreground: DEFAULT_PANEL_FG_COLOR,
     },
     highDpi: true,
-    indicators: createDefaultIndicatorSettings(),
+    indicators: DEFAULT_INDICATOR_SETTINGS,
     fractal: cloneFractal(init.fractal),
     lastJulia,
     maxIterations: init.maxIterations,
@@ -90,18 +86,6 @@ export function createInitialAppState(init: ServerInit): AppStateSnapshot {
     },
     palette,
     selectedColorIndex: palette.length > 0 ? palette.length - 1 : undefined,
-  };
-}
-
-export function createDefaultIndicatorSettings(): IndicatorSettings {
-  return {
-    renderIndicator: true,
-    cursorTrails: false,
-    activeRegions: false,
-    splitIndicator: true,
-    completionIndicator: true,
-    colorMode: OVERLAY_COLOR_MONOCHROME,
-    fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
   };
 }
 
@@ -305,12 +289,7 @@ function mergeIndicators(
   patch: IndicatorSettingsPatch,
 ): IndicatorSettings {
   const fadeDurationMs = patch.fadeDurationMs ?? current.fadeDurationMs;
-  assert(
-    Number.isFinite(fadeDurationMs)
-      && fadeDurationMs >= MIN_OVERLAY_FADE_MS
-      && fadeDurationMs <= MAX_OVERLAY_FADE_MS,
-    "Overlay fadeDurationMs out of bounds",
-  );
+  assertValidFadeDurationMs(fadeDurationMs);
   return {
     renderIndicator: patch.renderIndicator ?? current.renderIndicator,
     cursorTrails: patch.cursorTrails ?? current.cursorTrails,
