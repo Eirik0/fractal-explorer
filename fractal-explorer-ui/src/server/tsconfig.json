@@ -5,8 +5,7 @@
     "./workers/**",
     "./vite.config.ts",
     "./**/*_test.ts",
-    "./**/*.test.ts",
-    "./**/*test_support.ts",
+    "./**/testing/**",
     "./**/*_test/**"
   ],
   "compilerOptions": {

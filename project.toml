@@ -236,8 +236,7 @@ stratum = "s1"
 [[targets]]
 deps = ["ui-server", "ui-web"]
 id = "ui-smoke"
-paths = ["fractal-explorer-ui/bundle_smoke_test/**"]
-standalone_tests = true
+paths = ["fractal-explorer-ui/tests/bundle_smoke/**"]
 stratum = "s2"
 
 [[targets]]
@@ -399,8 +398,8 @@ patterns = [
   "deny.toml",
   "fractal-explorer-ui/**/tsconfig*.json",
   "fractal-explorer-ui/**/vite.config.ts",
-  "fractal-explorer-ui/bundle_smoke_test/**",
   "fractal-explorer-ui/package.json",
+  "fractal-explorer-ui/tests/**",
   "fractal-explorer-ui/vite_config*.ts",
   "justfile",
   "knip.json",

@@ -1,7 +1,7 @@
 {
   "extends": "../../../tsconfig.base.json",
   "include": ["./main.ts", "./coi_bootstrap.ts"],
-  "exclude": ["./**/*_test.ts", "./**/*.test.ts", "./**/*test_support.ts", "./**/*_test/**"],
+  "exclude": ["./**/*_test.ts", "./**/testing/**", "./**/*_test/**"],
   "compilerOptions": {
     "composite": true,
     "declaration": true,

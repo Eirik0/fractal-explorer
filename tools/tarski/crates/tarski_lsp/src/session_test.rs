@@ -269,8 +269,7 @@ stratum = \"s1\"
 
 [[targets]]
 id = \"web-smoke\"
-paths = [\"web-ui/bundle_smoke_test.ts\"]
-standalone_tests = true
+paths = [\"web-ui/tests/bundle_smoke/main_test.ts\"]
 stratum = \"s2\"
 ";
   let with_project =
@@ -283,7 +282,7 @@ stratum = \"s2\"
   assert!(project_globs.contains(&"web-ui/tsconfig.json".to_owned()));
   assert!(project_globs.contains(&"web-ui/src/protocol_api.ts".to_owned()));
   assert!(project_globs.contains(&"crates/state/src/wire.rs".to_owned()));
-  assert!(project_globs.contains(&"web-ui/bundle_smoke_test.ts".to_owned()));
+  assert!(project_globs.contains(&"web-ui/tests/bundle_smoke/main_test.ts".to_owned()));
   assert!(
     project_globs.iter().any(|g| g.starts_with("web-ui/**/{")),
     "expected [[targets]] tree watcher for web-ui/**: {project_globs:?}"

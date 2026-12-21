@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use self::scope::{CargoIndex, DiagSite, EmptyDirPolicy, ManifestCtx, StaleRule};
 use super::target_dag::file_contains_banned_project_identifier;
+use super::test_layout::{find_leaked_ts_test, matches_ts_glob};
 use crate::config::{
   DEFAULT_CONFIG_NAME,
   TarskiConfig,
@@ -34,7 +35,7 @@ pub(super) fn check_manifest_freshness(
     check_tarski_manifest(vfs, cfg, file_set, DEFAULT_CONFIG_NAME, diags)?;
   }
   if file_set.contains(KNIP_CONFIG_NAME) {
-    check_knip_manifest(vfs, cfg, KNIP_CONFIG_NAME, diags)?;
+    check_knip_manifest(vfs, cfg, file_set, KNIP_CONFIG_NAME, diags)?;
   }
   Ok(())
 }
@@ -53,7 +54,7 @@ pub(super) fn check_manifest_freshness_file(
     check_tarski_manifest(vfs, cfg, file_set, rel, diags)?;
   }
   if rel == KNIP_CONFIG_NAME {
-    check_knip_manifest(vfs, cfg, rel, diags)?;
+    check_knip_manifest(vfs, cfg, file_set, rel, diags)?;
   }
   Ok(())
 }
@@ -396,6 +397,7 @@ fn check_review_sections(ctx: &ManifestCtx<'_>, parsed: &toml::Value, diags: &mu
 fn check_knip_manifest(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
+  file_set: &BTreeSet<&str>,
   knip_rel: &str,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
@@ -459,37 +461,107 @@ fn check_knip_manifest(
       diags.push(diag);
     }
   }
+  check_knip_prod_test_exclusions((knip_rel, raw), &parsed, file_set, diags);
   Ok(())
 }
 
 fn collect_knip_entries(parsed: &serde_json::Value) -> Vec<(Option<&str>, &str)> {
   let mut out = Vec::new();
-  if let Some(root_entry) = parsed.get("entry") {
-    collect_knip_entry_list(None, root_entry, &mut out);
+  for entry in collect_knip_string_list(parsed.get("entry")) {
+    out.push((None, entry));
   }
   if let Some(workspaces) = parsed.get("workspaces").and_then(serde_json::Value::as_object) {
     for (ws_dir, ws_val) in workspaces {
-      if let Some(ws_entry) = ws_val.get("entry") {
-        collect_knip_entry_list(Some(ws_dir.as_str()), ws_entry, &mut out);
+      for entry in collect_knip_string_list(ws_val.get("entry")) {
+        out.push((Some(ws_dir.as_str()), entry));
       }
     }
   }
   out
 }
 
-fn collect_knip_entry_list<'a>(
-  ws_key: Option<&'a str>,
-  val: &'a serde_json::Value,
-  out: &mut Vec<(Option<&'a str>, &'a str)>,
+fn check_knip_prod_test_exclusions(
+  knip_file: (&str, &str),
+  parsed: &serde_json::Value,
+  file_set: &BTreeSet<&str>,
+  diags: &mut Vec<Diagnostic>,
 ) {
-  if let Some(single) = val.as_str() {
-    out.push((ws_key, single));
-  } else if let Some(arr) = val.as_array() {
-    for item in arr {
-      if let Some(entry) = item.as_str() {
-        out.push((ws_key, entry));
-      }
+  check_knip_workspace_prod_exclusions(knip_file, None, parsed, file_set, diags);
+  if let Some(workspaces) = parsed.get("workspaces").and_then(serde_json::Value::as_object) {
+    for (ws_dir, ws_val) in workspaces {
+      check_knip_workspace_prod_exclusions(
+        knip_file,
+        Some(ws_dir.as_str()),
+        ws_val,
+        file_set,
+        diags,
+      );
     }
+  }
+}
+
+fn check_knip_workspace_prod_exclusions(
+  knip_file: (&str, &str),
+  ws_key: Option<&str>,
+  scope_obj: &serde_json::Value,
+  file_set: &BTreeSet<&str>,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let projects = collect_knip_string_list(scope_obj.get("project"));
+  let prod_includes: Vec<(&str, &str)> = projects
+    .iter()
+    .copied()
+    .filter(|pat| !pat.starts_with('!') && pat.ends_with('!'))
+    .map(|raw_pat| (raw_pat, raw_pat.trim_end_matches('!')))
+    .collect();
+  if prod_includes.is_empty() {
+    return;
+  }
+
+  let prod_excludes = collect_knip_prod_excludes(&projects);
+  let owner_prefix = ws_key.map_or_else(String::new, |ws| {
+    let norm = normalize_rel_path(ws);
+    let trimmed = norm.trim_matches('/');
+    if trimmed.is_empty() || trimmed == "." { String::new() } else { format!("{trimmed}/") }
+  });
+  let include_pats: Vec<&str> = prod_includes.iter().map(|&(_, clean)| clean).collect();
+  let Some(leaked) = find_leaked_ts_test(file_set, &owner_prefix, &include_pats, &prod_excludes)
+  else {
+    return;
+  };
+  let (knip_rel, raw) = knip_file;
+  let offending_raw = prod_includes
+    .iter()
+    .find(|&&(_, clean)| matches_ts_glob(clean, &leaked))
+    .map_or(prod_includes[0].0, |&(raw_pat, _)| raw_pat);
+  let span = find_json_string_span(raw, ws_key, offending_raw);
+  let line = span.map_or(1, |sp| line_number_at_offset(raw, sp.start()));
+  let ws_label = ws_key.unwrap_or("<root>");
+  let mut diag = Diagnostic::error(
+    knip_rel,
+    line,
+    "prod-test-exclusion",
+    format!(
+      "Knip workspace '{ws_label}' production `project` glob '{offending_raw}' does not exclude test module '{leaked}'."
+    ),
+  );
+  if let Some(sp) = span {
+    diag = diag.with_span(sp);
+  }
+  diags.push(diag);
+}
+
+fn collect_knip_prod_excludes<'a>(projects: &[&'a str]) -> Vec<&'a str> {
+  projects.iter().filter_map(|&pat| pat.strip_prefix('!')?.strip_suffix('!')).collect()
+}
+
+fn collect_knip_string_list(val: Option<&serde_json::Value>) -> Vec<&str> {
+  match val {
+    Some(serde_json::Value::String(single)) => vec![single.as_str()],
+    Some(serde_json::Value::Array(arr)) => {
+      arr.iter().filter_map(serde_json::Value::as_str).collect()
+    }
+    _ => Vec::new(),
   }
 }
 

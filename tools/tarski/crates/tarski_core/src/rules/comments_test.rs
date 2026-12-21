@@ -22,6 +22,10 @@ let b = r#\"/* raw */\"#;
   check_comment_text("crates/demo/src/lib.rs", 2, &comments[1].1, &mut diags);
   assert_eq!(diags.len(), 2);
   assert!(is_test_like_path("crates/demo/src/foo_test.rs"));
+  assert!(is_test_like_path("crates/demo/src/testing/fake_dom.ts"));
+  assert!(!is_test_like_path("crates/demo/src/dom_test_support.ts"));
+  assert!(!is_test_like_path("crates/demo/src/probe.test.ts"));
+  assert!(!is_test_like_path("crates/demo/src/test.utils.ts"));
   assert!(!is_test_like_path("crates/demo/src/foo.rs"));
 }
 

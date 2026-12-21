@@ -122,4 +122,4 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 1. Fast iteration: `just check-tarski`, `just check-lint-ts`, `just check-types-ts`, and
    `just check-tests-ui`.
 2. Final gate: `just fix` followed by `just check` (verifies Vite 8 Oxc `#private` mangling and
-   `assert` stripping, `bundle_smoke_test/`, and `embed-assets`).
+   `assert` stripping, `fractal-explorer-ui/tests/bundle_smoke/`, and `embed-assets`).

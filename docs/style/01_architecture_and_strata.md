@@ -18,7 +18,7 @@ paired with `100%`-portable framework lint policy in `tarski.toml`:
 flowchart LR
   S0["S0: Verification Kernel (tools/tarski, tools/vscode-tarski, tools/ci, tools/tasks)"]
   S1["S1: Shipping Runtime & Types (crates/*, fractal-explorer-ui)"]
-  S2["S2: Governance, Review, & Smoke (AGENTS.md, docs/*, .agents/*, bundle_smoke_test/)"]
+  S2["S2: Governance, Review, & Smoke (AGENTS.md, docs/*, .agents/*, fractal-explorer-ui/tests/)"]
   S3["Architect Oracle (ask_question & SPEC_CONFLICT)"]
   S0 -->|"Gates DAGs, Stepdown, contracts, tests, & thresholds"| S1
   S0 -->|"Gates fences, proof-ref anchors, budgets, & specimens"| S2
@@ -58,7 +58,7 @@ flowchart LR
   - Hard-ban naked non-Rust suppressions repo-wide (`oxlint-disable`, `eslint-disable`,
     `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, production `as unknown as`, `# noqa`,
     `# ruff: noqa`, `# type: ignore`, `# pyright: ignore`, and `# pyright:` mode/rule directives),
-    exempting only TypeScript test fakes (`*_test.ts`, `*test_support.ts`) and
+    exempting only TypeScript test modules (`*_test.ts`, `**/testing/**`, `**/tests/**`) and
     `allowed_suppression_paths` in `tarski.toml` and `project.toml`
     (`src/core_worker/worker_transport.ts` plus the 4 declarative Python JSON/TOML boundary
     decoders).

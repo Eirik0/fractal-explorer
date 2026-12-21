@@ -5,7 +5,7 @@ from typing import cast
 
 from review_loop.digest import DigestSnapshot, build_structural_digest
 from review_loop.git_diff import MAX_INLINE_DIFF_CHARS, collect_changes
-from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
+from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_cmd
 
 
 def _seed_digest_repo(repo: Path) -> None:

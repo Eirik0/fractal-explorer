@@ -143,7 +143,7 @@ check-deny:
 
 # Build production UI, run bundle smoke test, and verify Rust embed-assets
 check-embed: build-ui
-  node --test "fractal-explorer-ui/bundle_smoke_test/*_test.ts"
+  node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
   cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
   cargo test --locked -p fractal_server --features embed-assets
 

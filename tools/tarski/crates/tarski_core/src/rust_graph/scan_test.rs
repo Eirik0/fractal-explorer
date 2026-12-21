@@ -3,7 +3,7 @@ use syn::Item;
 use super::{collect_prod_idents_in_file, scan_package_targets, span_to_byte_span};
 use crate::config::TarskiConfig;
 use crate::rules::text_fix::LineIndex;
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 #[test]

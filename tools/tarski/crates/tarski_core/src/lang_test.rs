@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use super::{check_language_file, check_languages};
 use crate::config::{GeneralConfig, Stratum, TargetSpec, TarskiConfig, TopologyConfig};
 use crate::rules::proofs::gfm_heading_slugs;
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 #[test]

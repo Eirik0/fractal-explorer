@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::check_doc_command_parity;
 use crate::config::TarskiConfig;
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 #[test]

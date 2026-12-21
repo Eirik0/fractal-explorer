@@ -1,12 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "include": ["src/**/*.ts"],
-  "exclude": [
-    "src/**/*_test.ts",
-    "src/**/*.test.ts",
-    "src/**/*test_support.ts",
-    "src/**/*_test/**"
-  ],
+  "exclude": ["src/**/*_test.ts", "src/**/testing/**", "src/**/*_test/**"],
   "compilerOptions": {
     "composite": true,
     "lib": ["ES2022"],

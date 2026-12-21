@@ -15,7 +15,6 @@ use crate::config::{
   classify_stratum,
   glob_matches,
   has_ext,
-  is_standalone_test_path,
   strip_jsonc_comments,
 };
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
@@ -83,6 +82,28 @@ pub(super) fn stale_shell_entrypoint_reason(
   Ok(None)
 }
 
+pub(super) fn find_leaked_ts_test(
+  file_set: &BTreeSet<&str>,
+  owner_prefix: &str,
+  includes: &[&str],
+  excludes: &[&str],
+) -> Option<String> {
+  let mut targets = collect_included_ts_tests(file_set, owner_prefix, includes);
+  targets.extend(synthesize_ts_test_probes(includes));
+  targets.into_iter().find(|candidate| !matches_any_ts_glob(excludes, candidate))
+}
+
+pub(super) fn matches_ts_glob(pattern: &str, local_rel: &str) -> bool {
+  let clean = pattern.trim_start_matches("./").trim_end_matches('/');
+  if glob_matches(clean, local_rel) {
+    return true;
+  }
+  if !clean.contains('*') && !clean.contains('?') {
+    return glob_matches(&format!("{clean}/**"), local_rel);
+  }
+  false
+}
+
 fn check_single_colocated_or_it_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
@@ -107,8 +128,7 @@ fn check_single_colocated_or_it_file(
   }
 
   if is_unit_test_sibling_path(rel) {
-    if !is_standalone_test_path(&cfg.targets, rel)
-      && let Some(expected_prod) = expected_prod_path_for_test(rel)
+    if let Some(expected_prod) = expected_prod_path_for_test(rel)
       && !file_set.contains(expected_prod.as_str())
     {
       diags.push(Diagnostic::error(
@@ -136,14 +156,14 @@ fn check_single_colocated_or_it_file(
 }
 
 fn is_unit_test_sibling_path(rel: &str) -> bool {
-  if rel.contains("/tests/") {
+  let wrapped = format!("/{rel}");
+  if wrapped.contains("/tests/") || wrapped.contains("/testing/") {
     return false;
   }
   enclosing_test_dir_owner_stem(rel).is_some()
     || rel.ends_with("_test.rs")
     || rel.ends_with("_test.ts")
     || rel.ends_with("_test.py")
-    || rel.ends_with(".test.ts")
 }
 
 fn expected_prod_path_for_test(rel: &str) -> Option<String> {
@@ -154,9 +174,7 @@ fn expected_prod_path_for_test(rel: &str) -> Option<String> {
     }
     return None;
   }
-  for (suffix, ext) in
-    [("_test.rs", ".rs"), ("_test.ts", ".ts"), (".test.ts", ".ts"), ("_test.py", ".py")]
-  {
+  for (suffix, ext) in [("_test.rs", ".rs"), ("_test.ts", ".ts"), ("_test.py", ".py")] {
     if let Some(stem) = rel.strip_suffix(suffix) {
       return Some(format!("{stem}{ext}"));
     }
@@ -205,7 +223,7 @@ fn has_test_file_or_suite_dir(stem_path: &str, ext: &str, file_set: &BTreeSet<&s
   let dir_prefix = format!("{stem_path}_test/");
   file_set.range(dir_prefix.as_str()..).take_while(|p| p.starts_with(&dir_prefix)).any(
     |p| match ext {
-      "ts" => p.ends_with("_test.ts") || p.ends_with(".test.ts"),
+      "ts" => p.ends_with("_test.ts"),
       "py" => p.ends_with("_test.py"),
       _ => has_ext(p, ext),
     },
@@ -330,12 +348,7 @@ fn check_single_prod_tsconfig(
   }
 
   let owner_prefix = tsconfig_owner_prefix(rel);
-  let mut targets = collect_included_ui_tests(file_set, &owner_prefix, &includes);
-  targets.extend(synthesize_tsconfig_test_probes(&includes));
-
-  if let Some(leaked) =
-    targets.iter().find(|candidate| !matches_any_tsconfig_glob(&excludes, candidate))
-  {
+  if let Some(leaked) = find_leaked_ts_test(file_set, &owner_prefix, &includes, &excludes) {
     diags.push(Diagnostic::error(
       rel,
       1,
@@ -360,7 +373,7 @@ fn tsconfig_owner_prefix(tsconfig_rel: &str) -> String {
   })
 }
 
-fn collect_included_ui_tests(
+fn collect_included_ts_tests(
   file_set: &BTreeSet<&str>,
   owner_prefix: &str,
   includes: &[&str],
@@ -372,7 +385,7 @@ fn collect_included_ui_tests(
     if let Some(local_rel) = maybe_local
       && has_ext(path, "ts")
       && is_test_like_path(path)
-      && matches_any_tsconfig_glob(includes, local_rel)
+      && matches_any_ts_glob(includes, local_rel)
     {
       out.push(local_rel.to_owned());
     }
@@ -380,15 +393,14 @@ fn collect_included_ui_tests(
   out
 }
 
-fn synthesize_tsconfig_test_probes(includes: &[&str]) -> Vec<String> {
+fn synthesize_ts_test_probes(includes: &[&str]) -> Vec<String> {
   let mut probes = BTreeSet::new();
   for &inc in includes {
     let base = include_base_dir(inc);
     let prefix = if base.is_empty() { "src".to_owned() } else { base };
-    for suffix in ["probe_test.ts", "probe.test.ts", "probe_test_support.ts", "probe_test/part.ts"]
-    {
+    for suffix in ["probe_test.ts", "testing/probe.ts", "probe_test/part_test.ts"] {
       let candidate = format!("{prefix}/{suffix}");
-      if matches_any_tsconfig_glob(includes, &candidate) {
+      if matches_any_ts_glob(includes, &candidate) {
         probes.insert(candidate);
       }
     }
@@ -403,19 +415,8 @@ fn include_base_dir(pattern: &str) -> String {
   fixed.join("/")
 }
 
-fn matches_any_tsconfig_glob(patterns: &[&str], local_rel: &str) -> bool {
-  patterns.iter().any(|pat| matches_tsconfig_glob(pat, local_rel))
-}
-
-fn matches_tsconfig_glob(pattern: &str, local_rel: &str) -> bool {
-  let clean = pattern.trim_start_matches("./").trim_end_matches('/');
-  if glob_matches(clean, local_rel) {
-    return true;
-  }
-  if !clean.contains('*') && !clean.contains('?') {
-    return glob_matches(&format!("{clean}/**"), local_rel);
-  }
-  false
+fn matches_any_ts_glob(patterns: &[&str], local_rel: &str) -> bool {
+  patterns.iter().any(|pat| matches_ts_glob(pat, local_rel))
 }
 
 #[cfg(test)]

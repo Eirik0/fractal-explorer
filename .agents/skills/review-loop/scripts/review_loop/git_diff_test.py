@@ -17,7 +17,7 @@ from review_loop.git_diff import (
   resolve_base,
   resolve_tarski_binary,
 )
-from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
+from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_cmd
 
 
 def test_collect_changes_handles_renames_spaces_lockfiles_and_untracked(tmp_path: Path) -> None:
@@ -402,3 +402,18 @@ def test_collect_changes_packs_smaller_same_tier_prod_files_before_giant_prod_fi
   assert "b/z_small_one.rs" in bundle.inline_diff
   assert "b/z_small_two.rs" in bundle.inline_diff
   assert bundle.omitted_files == ["a_giant.rs"]
+
+
+def test_is_test_path_recognizes_testing_dirs_and_rejects_legacy_suffixes() -> None:
+  assert git_diff.is_test_path("tools/testing/fake_dom.ts")
+  assert git_diff.is_test_path("tools/tarski/crates/tarski_core/src/testing.rs")
+  assert git_diff.is_test_path("crates/core/src/view_test/testing.rs")
+  assert git_diff.is_test_path("crates/core/src/view_test/cases_test.rs")
+  assert git_diff.is_test_path("tools/conftest.py")
+  assert not git_diff.is_test_path("tools/tarski/crates/tarski_core/src/topology/test_layout.rs")
+  assert not git_diff.is_test_path("tools/tarski/crates/tarski_core/src/topology/prop_tests.rs")
+  assert not git_diff.is_test_path("crates/core/src/attesting.rs")
+  assert not git_diff.is_test_path("tools/dom_test_support.ts")
+  assert not git_diff.is_test_path("ui/src/probe.test.ts")
+  assert not git_diff.is_test_path("ui/src/test.utils.ts")
+  assert not git_diff.is_test_path("ui/src/renderer.ts")

@@ -58,6 +58,8 @@ def _seed_synthetic_extension_repo(root: Path, *, version: str = "0.2.0") -> tup
     encoding="utf-8",
   )
   (dist_dir / "leaked_test.js").write_text("should be excluded", encoding="utf-8")
+  (dist_dir / "testing").mkdir()
+  (dist_dir / "testing" / "leaked_helper.js").write_text("should be excluded", encoding="utf-8")
   (dist_dir / "tsconfig.tsbuildinfo").write_text("{}", encoding="utf-8")
   return ext_dir, dist_dir
 
@@ -86,7 +88,7 @@ def test_packages_reproducible_byte_identical_vsix_and_verifies_cli(tmp_path: Pa
     assert "extension/dist/extension.js" in names
     assert "extension/dist/extension.d.ts" not in names
     assert "extension/dist/package.json" not in names
-    assert not any("leaked_test" in n or "tsbuildinfo" in n for n in names)
+    assert not any("leaked_test" in n or "leaked_helper" in n or "tsbuildinfo" in n for n in names)
     assert b"\r\n" not in zf.read("extension/README.md")
     pkg = load_json_object(zf.read("extension/package.json").decode("utf-8"))
     assert pkg["type"] == "commonjs"

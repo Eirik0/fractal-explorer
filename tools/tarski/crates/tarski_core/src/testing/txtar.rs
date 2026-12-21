@@ -1,4 +1,4 @@
-//! Crate-internal `.txtar` fixture parser for `tarski_core` unit tests.
+//! Crate-internal `.txtar` archive parser for `tarski_core` unit tests.
 
 use std::collections::BTreeMap;
 
@@ -39,3 +39,7 @@ fn format_txtar_body(lines: &[&str]) -> String {
   joined.push('\n');
   joined
 }
+
+#[cfg(test)]
+#[path = "txtar_test.rs"]
+mod tests;

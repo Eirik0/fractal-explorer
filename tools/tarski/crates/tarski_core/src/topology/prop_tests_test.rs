@@ -1,6 +1,6 @@
 use super::check_property_test_hygiene;
 use crate::diagnostics::Diagnostic;
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 const VALID_PROP_ARCHIVE: &str = r#"
@@ -92,6 +92,15 @@ void describe("second suite after property suite", () => {
     // deterministic test in later describe block after earlier property describe block
   });
 });
+-- ui/tests/bundle_smoke/smoke_test.ts --
+import { describe, it } from "node:test";
+import * as fc from "fast-check";
+
+void describe("package smoke property", () => {
+  void it("unbounded under package tests dir", () => {
+    fc.assert(fc.property(fc.integer(), () => true));
+  });
+});
 "#;
 
 #[test]
@@ -111,6 +120,7 @@ fn enforces_property_case_bounds_tail_bands_and_regression_file_bans() {
       "prop-case-bound",
       "test-prop-tail-band",
       "test-prop-tail-band",
+      "prop-case-bound",
     ],
     "{bad_diags:?}"
   );

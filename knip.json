@@ -13,19 +13,27 @@
         "src/web/workers/presenter.ts!",
         "src/web/workers/sw.ts!",
         "src/**/*_test.ts",
-        "bundle_smoke_test/*_test.ts"
+        "tests/**/*_test.ts"
       ],
       "project": [
         "src/**/*.ts!",
         "!src/**/*_test.ts!",
+        "!src/**/*_test/**!",
+        "!src/**/testing/**!",
         "src/**/*_test.ts",
         "vite_config*.ts",
-        "bundle_smoke_test/**/*.ts"
+        "tests/**/*.ts"
       ]
     },
     "tools/vscode-tarski": {
       "entry": ["src/extension.ts!", "src/**/*_test.ts"],
-      "project": ["src/**/*.ts!", "!src/**/*_test.ts!", "src/**/*_test.ts"]
+      "project": [
+        "src/**/*.ts!",
+        "!src/**/*_test.ts!",
+        "!src/**/*_test/**!",
+        "!src/**/testing/**!",
+        "src/**/*_test.ts"
+      ]
     }
   }
 }
