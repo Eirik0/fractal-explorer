@@ -15,7 +15,15 @@ import {
   createSwatchButton,
 } from "./controls_dom.ts";
 
-type Listener = () => void;
+interface FakeEvent {
+  readonly key?: string;
+  readonly altKey?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly preventDefault?: () => void;
+}
+
+type Listener = (event?: FakeEvent) => void;
 
 class FakeControlElement {
   public readonly tagName: string;
@@ -85,9 +93,9 @@ class FakeControlElement {
     });
   }
 
-  public dispatch(event: string): void {
+  public dispatch(event: string, payload?: FakeEvent): void {
     for (const listener of this.#listeners.get(event) ?? []) {
-      listener();
+      listener(payload);
     }
   }
 
@@ -196,6 +204,11 @@ void describe("controls_dom builders", () => {
       checkboxControl.sync(true);
       assert.equal(checkboxInput.checked, true);
       assert.deepEqual(seenChecks, [false]);
+
+      checkboxControl.setDisabled(true);
+      assert.equal(checkboxInput.disabled, true);
+      checkboxControl.setDisabled(false);
+      assert.equal(checkboxInput.disabled, false);
 
       abort.abort();
       button.dispatch("click");
@@ -381,6 +394,126 @@ void describe("controls_dom builders", () => {
       assert.equal(note.tagName, "P");
       assert.equal(note.classList.has("setting-note"), true);
       assert.equal(note.textContent, "Single-threaded mode");
+    });
+  });
+
+  void it("quantizes integer step > 1 slider inputs cleanly without stepMismatch or range drift", () => {
+    withFakeDocument(() => {
+      const emitted: number[] = [];
+      let fadeSlider: ReturnType<typeof createSliderSetting> | undefined = undefined;
+      fadeSlider = createSliderSetting(
+        "Fade Duration (ms):",
+        { min: 0, max: 2000, step: 50 },
+        550,
+        next => {
+          emitted.push(next);
+          fadeSlider?.sync(next);
+        },
+      );
+      const [numInput, rangeInput] = (
+        fadeSlider.element as unknown as FakeControlElement
+      ).findAllByTag("input");
+      assert.ok(numInput && rangeInput);
+
+      // Typing a non-multiple of 50 quantizes immediately for the range/store while preserving
+      // in-progress text, then snaps the number input cleanly on blur/change.
+      numInput.value = "120";
+      numInput.dispatch("input");
+      assert.deepEqual(emitted, [100]);
+      assert.equal(rangeInput.value, "100");
+      assert.equal(numInput.value, "120");
+
+      numInput.dispatch("change");
+      assert.deepEqual(emitted, [100]);
+      assert.equal(numInput.value, "100");
+      assert.equal(rangeInput.value, "100");
+
+      rangeInput.value = "150";
+      rangeInput.dispatch("input");
+      assert.deepEqual(emitted, [100, 150]);
+      assert.equal(numInput.value, "150");
+
+      fadeSlider.sync(120);
+      assert.equal(numInput.value, "100");
+      assert.equal(rangeInput.value, "100");
+      assert.deepEqual(emitted, [100, 150]);
+    });
+  });
+
+  void it("decouples typed step 1 precision from coarse sliderStep 50 drags and arrow keys", () => {
+    withFakeDocument(() => {
+      const emitted: number[] = [];
+      let fadeSlider: ReturnType<typeof createSliderSetting> | undefined = undefined;
+      fadeSlider = createSliderSetting(
+        "Fade Duration (ms):",
+        { min: 0, max: 2000, step: 1, sliderStep: 50 },
+        550,
+        next => {
+          emitted.push(next);
+          fadeSlider?.sync(next);
+        },
+      );
+      const [numInput, rangeInput] = (
+        fadeSlider.element as unknown as FakeControlElement
+      ).findAllByTag("input");
+      assert.ok(numInput && rangeInput);
+      assert.equal(numInput.step, "1");
+      assert.equal(rangeInput.step, "1");
+
+      // Typing "5" -> "50" -> "500" emits verbatim without ever quantizing down to 0.
+      numInput.value = "5";
+      numInput.dispatch("input");
+      numInput.value = "50";
+      numInput.dispatch("input");
+      numInput.value = "500";
+      numInput.dispatch("input");
+      assert.deepEqual(emitted, [5, 50, 500]);
+
+      // Arbitrary integer 120 stays exact on both inputs without stepMismatch or thumb drift.
+      numInput.value = "120";
+      numInput.dispatch("input");
+      numInput.dispatch("change");
+      assert.equal(numInput.value, "120");
+      assert.equal(rangeInput.value, "120");
+
+      // ArrowRight/ArrowLeft on the range slider jump cleanly to adjacent 50 ms ticks.
+      let prevented = 0;
+
+      const preventDefault = (): void => {
+        prevented += 1;
+      };
+
+      rangeInput.dispatch("keydown", { key: "ArrowRight", preventDefault });
+      assert.equal(numInput.value, "150");
+      assert.equal(rangeInput.value, "150");
+      rangeInput.dispatch("keydown", { key: "ArrowLeft", preventDefault });
+      assert.equal(numInput.value, "100");
+      assert.equal(rangeInput.value, "100");
+      assert.equal(prevented, 2);
+
+      // Modified arrow shortcuts (e.g. browser Back/Forward) must pass through untouched.
+      rangeInput.dispatch("keydown", { key: "ArrowLeft", altKey: true, preventDefault });
+      rangeInput.dispatch("keydown", { key: "ArrowRight", metaKey: true, preventDefault });
+      rangeInput.dispatch("keydown", { key: "ArrowUp", ctrlKey: true, preventDefault });
+      assert.equal(numInput.value, "100");
+      assert.equal(rangeInput.value, "100");
+      assert.equal(prevented, 2);
+
+      // Dragging the range slider snaps both inputs cleanly to the nearest 50 ms tick.
+      rangeInput.value = "118";
+      rangeInput.dispatch("input");
+      assert.equal(numInput.value, "100");
+      assert.equal(rangeInput.value, "100");
+
+      rangeInput.value = "130";
+      rangeInput.dispatch("input");
+      assert.equal(numInput.value, "150");
+      assert.equal(rangeInput.value, "150");
+
+      // Explicit "0" emits 0 immediately.
+      numInput.value = "0";
+      numInput.dispatch("input");
+      assert.equal(emitted.at(-1), 0);
     });
   });
 });

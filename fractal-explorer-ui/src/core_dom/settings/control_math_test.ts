@@ -6,7 +6,9 @@ import * as fc from "fast-check";
 import {
   clampNumber,
   isSingleBitMask,
+  quantizeIntegerStep,
   quantizeLogSliderValue,
+  stepIntegerSlider,
   toggleBitMask,
 } from "./control_math.ts";
 
@@ -15,6 +17,30 @@ void describe("control_math helpers", () => {
     assert.equal(clampNumber(-5, 1, 10), 1);
     assert.equal(clampNumber(6, 1, 10), 6);
     assert.equal(clampNumber(42, 1, 10), 10);
+  });
+
+  void it("quantizes integer-stepped values relative to min without exceeding the highest valid step", () => {
+    assert.equal(quantizeIntegerStep(120, 0, 2000, 50), 100);
+    assert.equal(quantizeIntegerStep(125, 0, 2000, 50), 150);
+    assert.equal(quantizeIntegerStep(-10, 0, 2000, 50), 0);
+    assert.equal(quantizeIntegerStep(2500, 0, 2000, 50), 2000);
+    assert.equal(quantizeIntegerStep(80, 10, 180, 50), 60);
+    assert.equal(quantizeIntegerStep(175, 10, 180, 50), 160);
+    assert.equal(quantizeIntegerStep(99, 5, 5, 1), 5);
+  });
+
+  void it("steps integer sliders to adjacent valid ticks from both aligned and unaligned values", () => {
+    assert.equal(stepIntegerSlider(120, 0, 2000, 50, 1), 150);
+    assert.equal(stepIntegerSlider(120, 0, 2000, 50, -1), 100);
+    assert.equal(stepIntegerSlider(100, 0, 2000, 50, 1), 150);
+    assert.equal(stepIntegerSlider(100, 0, 2000, 50, -1), 50);
+    assert.equal(stepIntegerSlider(0, 0, 2000, 50, -1), 0);
+    assert.equal(stepIntegerSlider(0, 0, 2000, 50, 1), 50);
+    assert.equal(stepIntegerSlider(2000, 0, 2000, 50, 1), 2000);
+    assert.equal(stepIntegerSlider(2000, 0, 2000, 50, -1), 1950);
+    assert.equal(stepIntegerSlider(175, 10, 180, 50, 1), 175);
+    assert.equal(stepIntegerSlider(175, 10, 180, 50, -1), 160);
+    assert.equal(stepIntegerSlider(5, 5, 5, 1, 1), 5);
   });
 
   void it("quantizes logarithmic slider exponents to 2 significant digits within bounds", () => {
@@ -45,6 +71,23 @@ void describe("control_math helpers", () => {
           const clamped = clampNumber(value, minVal, maxVal);
           assert.ok(clamped >= minVal && clamped <= maxVal);
           assert.equal(clampNumber(clamped, minVal, maxVal), clamped);
+        },
+      ),
+      { numRuns: 100 },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.double({ min: -1e5, max: 1e5, noNaN: true }),
+        fc.integer({ min: -500, max: 500 }),
+        fc.integer({ min: 0, max: 5000 }),
+        fc.integer({ min: 1, max: 200 }),
+        (raw, minVal, span, step) => {
+          const maxVal = minVal + span;
+          const quantized = quantizeIntegerStep(raw, minVal, maxVal, step);
+          assert.ok(quantized >= minVal && quantized <= maxVal);
+          assert.equal((quantized - minVal) % step, 0);
+          assert.equal(quantizeIntegerStep(quantized, minVal, maxVal, step), quantized);
         },
       ),
       { numRuns: 100 },

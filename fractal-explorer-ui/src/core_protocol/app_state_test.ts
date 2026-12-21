@@ -214,6 +214,47 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     assert.equal(clientMessages.length, 4);
   });
 
+  void it("preserves custom and explicit 0 ms fade durations across applyReducedMotion transitions", () => {
+    const store = new AppStateStore(createInitialAppState(makeServerInit()));
+
+    // Booting with reduced motion ON clamps default 550 ms -> 0 and restores 550 ms when turned OFF.
+    store.applyReducedMotion(true);
+    assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
+    store.applyReducedMotion(false);
+    assert.equal(store.getSnapshot().indicators.fadeDurationMs, DEFAULT_OVERLAY_FADE_MS);
+
+    // Custom user fadeDurationMs (1200 ms) round-trips across reduced-motion ON -> OFF.
+    store.setIndicators({ fadeDurationMs: 1_200 });
+    store.applyReducedMotion(true);
+    assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
+    store.applyReducedMotion(false);
+    assert.equal(store.getSnapshot().indicators.fadeDurationMs, 1_200);
+
+    // Explicit manual 0 ms is preserved across reduced-motion ON -> OFF.
+    store.setIndicators({ fadeDurationMs: 0 });
+    store.applyReducedMotion(true);
+    store.applyReducedMotion(false);
+    assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
+
+    // Manual non-zero override followed by manual return to 0 ms while reduced motion is ON
+    // clears the restore slot so turning reduced motion OFF preserves the user's explicit 0 ms.
+    store.setIndicators({ fadeDurationMs: 800 });
+    store.applyReducedMotion(true);
+    assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
+    store.setIndicators({ fadeDurationMs: 1_000 });
+    store.setIndicators({ fadeDurationMs: 0 });
+    store.applyReducedMotion(false);
+    assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
+
+    // Explicit no-op setIndicators({ fadeDurationMs: 0 }) while reduced motion is active also
+    // supersedes reduced-motion provenance.
+    store.setIndicators({ fadeDurationMs: 700 });
+    store.applyReducedMotion(true);
+    store.setIndicators({ fadeDurationMs: 0 });
+    store.applyReducedMotion(false);
+    assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
+  });
+
   void it("reconcileServerInit always produces an in-bounds selectedColorIndex and preserves client fields", () => {
     fc.assert(
       fc.property(

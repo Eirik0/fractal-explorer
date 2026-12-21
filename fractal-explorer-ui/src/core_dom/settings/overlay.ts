@@ -17,7 +17,8 @@ import {
   createSliderSetting,
 } from "./controls_dom.ts";
 
-const FADE_DURATION_STEP_MS = 50;
+const FADE_DURATION_INPUT_STEP_MS = 1;
+const FADE_DURATION_SLIDER_STEP_MS = 50;
 
 type BooleanIndicatorKey =
   | "renderIndicator"
@@ -26,12 +27,18 @@ type BooleanIndicatorKey =
   | "splitIndicator"
   | "completionIndicator";
 
-const INDICATOR_TOGGLES: readonly (readonly [BooleanIndicatorKey, string])[] = [
-  ["renderIndicator", "Render Indicator:"],
-  ["cursorTrails", "Cursor Trails:"],
-  ["activeRegions", "Active Regions:"],
-  ["splitIndicator", "Split Indicator:"],
-  ["completionIndicator", "Completion Indicator:"],
+interface IndicatorToggleSpec {
+  readonly key: BooleanIndicatorKey;
+  readonly label: string;
+  readonly fadeDependent: boolean;
+}
+
+const INDICATOR_TOGGLES: readonly IndicatorToggleSpec[] = [
+  { key: "renderIndicator", label: "Render Indicator:", fadeDependent: false },
+  { key: "cursorTrails", label: "Cursor Trails:", fadeDependent: true },
+  { key: "activeRegions", label: "Active Regions:", fadeDependent: false },
+  { key: "splitIndicator", label: "Split Indicator:", fadeDependent: true },
+  { key: "completionIndicator", label: "Completion Indicator:", fadeDependent: true },
 ];
 
 const COLOR_MODE_OPTIONS: readonly (readonly [OverlayColorMode, string])[] = [
@@ -42,6 +49,7 @@ const COLOR_MODE_OPTIONS: readonly (readonly [OverlayColorMode, string])[] = [
 
 interface BoundToggle {
   readonly key: BooleanIndicatorKey;
+  readonly fadeDependent: boolean;
   readonly control: CheckboxControl;
 }
 
@@ -50,13 +58,14 @@ export function mountOverlaySettings(store: AppStateStore, signal: AbortSignal):
   assert(overlaySettings, "Required overlay settings element not found in the DOM");
 
   const initial = store.getSnapshot().indicators;
-  const toggles: readonly BoundToggle[] = INDICATOR_TOGGLES.map(([key, label]) => ({
-    key,
+  const toggles: readonly BoundToggle[] = INDICATOR_TOGGLES.map(spec => ({
+    key: spec.key,
+    fadeDependent: spec.fadeDependent,
     control: createCheckboxSettingRow(
-      label,
-      initial[key],
+      spec.label,
+      initial[spec.key],
       checked => {
-        store.setIndicators({ [key]: checked });
+        store.setIndicators({ [spec.key]: checked });
       },
       signal,
     ),
@@ -72,7 +81,12 @@ export function mountOverlaySettings(store: AppStateStore, signal: AbortSignal):
   );
   const fadeDurationControl = createSliderSetting(
     "Fade Duration (ms):",
-    { min: MIN_OVERLAY_FADE_MS, max: MAX_OVERLAY_FADE_MS, step: FADE_DURATION_STEP_MS },
+    {
+      min: MIN_OVERLAY_FADE_MS,
+      max: MAX_OVERLAY_FADE_MS,
+      step: FADE_DURATION_INPUT_STEP_MS,
+      sliderStep: FADE_DURATION_SLIDER_STEP_MS,
+    },
     initial.fadeDurationMs,
     fadeDurationMs => {
       store.setIndicators({ fadeDurationMs });
@@ -85,6 +99,7 @@ export function mountOverlaySettings(store: AppStateStore, signal: AbortSignal):
     colorModeControl.element,
     fadeDurationControl.element,
   );
+  syncOverlayControls(initial, toggles, colorModeControl, fadeDurationControl);
 
   return {
     sync: (state: AppStateSnapshot): void => {
@@ -99,8 +114,12 @@ function syncOverlayControls(
   colorModeControl: { readonly sync: (value: OverlayColorMode) => void },
   fadeDurationControl: { readonly sync: (value: number) => void },
 ): void {
+  const fadeDisabled = indicators.fadeDurationMs === 0;
   for (const toggle of toggles) {
     toggle.control.sync(indicators[toggle.key]);
+    if (toggle.fadeDependent) {
+      toggle.control.setDisabled(fadeDisabled);
+    }
   }
   colorModeControl.sync(indicators.colorMode);
   fadeDurationControl.sync(indicators.fadeDurationMs);

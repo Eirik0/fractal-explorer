@@ -154,6 +154,7 @@ export function bindTransportSync(store: AppStateStore, transport: RenderTranspo
 export class AppStateStore {
   readonly #listeners = new Set<AppStateListener>();
   #state: AppStateSnapshot;
+  #reducedMotionRestoreFadeMs: number | undefined = undefined;
 
   constructor(initialState: AppStateSnapshot) {
     this.#state = initialState;
@@ -196,12 +197,43 @@ export class AppStateStore {
   }
 
   public setIndicators(patch: IndicatorSettingsPatch): void {
+    if (patch.fadeDurationMs !== undefined) {
+      this.#reducedMotionRestoreFadeMs = undefined;
+    }
     const current = this.#state.indicators;
     const nextIndicators = mergeIndicators(current, patch);
     if (indicatorsEqual(nextIndicators, current)) {
       return;
     }
     this.#commit({ ...this.#state, indicators: nextIndicators }, "local");
+  }
+
+  public applyReducedMotion(reduced: boolean): void {
+    if (reduced) {
+      const currentFade = this.#state.indicators.fadeDurationMs;
+      if (currentFade !== 0) {
+        this.#reducedMotionRestoreFadeMs = currentFade;
+        this.#commit(
+          {
+            ...this.#state,
+            indicators: { ...this.#state.indicators, fadeDurationMs: 0 },
+          },
+          "local",
+        );
+      }
+      return;
+    }
+    const restoreFade = this.#reducedMotionRestoreFadeMs;
+    this.#reducedMotionRestoreFadeMs = undefined;
+    if (restoreFade !== undefined) {
+      this.#commit(
+        {
+          ...this.#state,
+          indicators: { ...this.#state.indicators, fadeDurationMs: restoreFade },
+        },
+        "local",
+      );
+    }
   }
 
   public setFractalKind(kind: FractalDescriptor["fractal"]): void {

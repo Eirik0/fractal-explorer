@@ -16,6 +16,36 @@ import {
 import { type Viewport } from "../viewport.ts";
 import { initializeSettingsController } from "./controller.ts";
 
+type MediaChangeListener = (event: { readonly matches: boolean }) => void;
+
+class FakeMediaQueryList {
+  readonly #listeners = new Set<MediaChangeListener>();
+  public matches: boolean;
+
+  constructor(matches: boolean) {
+    this.matches = matches;
+  }
+
+  public addEventListener(
+    event: string,
+    listener: MediaChangeListener,
+    options?: AddEventListenerOptions,
+  ): void {
+    if (event !== "change") return;
+    this.#listeners.add(listener);
+    options?.signal?.addEventListener("abort", () => {
+      this.#listeners.delete(listener);
+    });
+  }
+
+  public emitChange(matches: boolean): void {
+    this.matches = matches;
+    for (const listener of this.#listeners) {
+      listener({ matches });
+    }
+  }
+}
+
 class FakeNode {
   public readonly tagName: string;
   public readonly dataset: Record<string, string | undefined> = {};
@@ -93,6 +123,25 @@ class FakeNode {
     }
     return out;
   }
+
+  public findAllByTag(tag: string): FakeNode[] {
+    const target = tag.toUpperCase();
+    const out: FakeNode[] = [];
+    for (const child of this.children) {
+      if (typeof child === "string") continue;
+      if (child.tagName === target) out.push(child);
+      out.push(...child.findAllByTag(target));
+    }
+    return out;
+  }
+}
+
+interface ControllerTestHarness {
+  readonly store: AppStateStore;
+  readonly emittedIndicators: readonly IndicatorSettings[];
+  readonly reducedMotionQuery: FakeMediaQueryList;
+  readonly overlayCheckboxes: readonly FakeNode[];
+  readonly dispose: () => void;
 }
 
 const SAMPLE_INIT: ServerInit = {
@@ -105,10 +154,10 @@ const SAMPLE_INIT: ServerInit = {
   palette: [{ r: 10, g: 20, b: 30, steps: 16 }],
 };
 
-function runControllerInit(reducedMotion: boolean): {
-  readonly fadeDurationMs: number;
-  readonly emittedIndicators: readonly IndicatorSettings[];
-} {
+function withControllerHarness(
+  reducedMotion: boolean,
+  run: (harness: ControllerTestHarness) => void,
+): void {
   const root = new FakeNode("body");
   const settingsBtn = new FakeNode("button");
   settingsBtn.id = "settings-button";
@@ -132,6 +181,7 @@ function runControllerInit(reducedMotion: boolean): {
   }
   root.append(settingsBtn, resetBtn, pane);
 
+  const reducedMotionQuery = new FakeMediaQueryList(reducedMotion);
   const prevDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
   const prevMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
   Object.defineProperty(globalThis, "document", {
@@ -147,27 +197,33 @@ function runControllerInit(reducedMotion: boolean): {
   Object.defineProperty(globalThis, "matchMedia", {
     configurable: true,
     writable: true,
-    value: (query: string) => ({
-      matches: query === "(prefers-reduced-motion: reduce)" && reducedMotion,
-    }),
+    value: (query: string) =>
+      query === "(prefers-reduced-motion: reduce)"
+        ? reducedMotionQuery
+        : new FakeMediaQueryList(false),
   });
 
+  const store = new AppStateStore(createInitialAppState(SAMPLE_INIT));
+  const emittedIndicators: IndicatorSettings[] = [];
+  const transport: RenderTransport = {
+    sendClientMessage: () => {},
+    sendOverlayResize: () => {},
+    sendIndicatorSettings: settings => {
+      emittedIndicators.push(settings);
+    },
+  };
+  const fakeViewport = { setHighDpi: (): void => {} } as unknown as Viewport;
+  const dispose = initializeSettingsController(store, transport, fakeViewport);
+  const overlaySection = root.querySelector("#overlay-settings");
+  assert.ok(overlaySection);
+  const overlayCheckboxes = overlaySection
+    .findAllByTag("input")
+    .filter(input => input.type === "checkbox");
+
   try {
-    const store = new AppStateStore(createInitialAppState(SAMPLE_INIT));
-    const emittedIndicators: IndicatorSettings[] = [];
-    const transport: RenderTransport = {
-      sendClientMessage: () => {},
-      sendOverlayResize: () => {},
-      sendIndicatorSettings: settings => {
-        emittedIndicators.push(settings);
-      },
-    };
-    const fakeViewport = { setHighDpi: (): void => {} } as unknown as Viewport;
-    const dispose = initializeSettingsController(store, transport, fakeViewport);
-    const fadeDurationMs = store.getSnapshot().indicators.fadeDurationMs;
-    dispose();
-    return { fadeDurationMs, emittedIndicators };
+    run({ store, emittedIndicators, reducedMotionQuery, overlayCheckboxes, dispose });
   } finally {
+    dispose();
     if (prevDoc) Object.defineProperty(globalThis, "document", prevDoc);
     else Reflect.deleteProperty(globalThis, "document");
     if (prevMatchMedia) Object.defineProperty(globalThis, "matchMedia", prevMatchMedia);
@@ -175,15 +231,77 @@ function runControllerInit(reducedMotion: boolean): {
   }
 }
 
-void describe("initializeSettingsController reduced-motion defaults", () => {
-  void it("initializes fadeDurationMs to 0 and dispatches indicator settings under prefers-reduced-motion", () => {
-    const reduced = runControllerInit(true);
-    assert.equal(reduced.fadeDurationMs, 0);
-    assert.equal(reduced.emittedIndicators.length, 1);
-    assert.equal(reduced.emittedIndicators[0]?.fadeDurationMs, 0);
+void describe("initializeSettingsController reduced-motion and overlay fade sync", () => {
+  void it("initializes fadeDurationMs to 0 under reduced motion and disables only fade-dependent checkboxes", () => {
+    withControllerHarness(true, ({ store, emittedIndicators, overlayCheckboxes }) => {
+      assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
+      assert.equal(emittedIndicators.length, 1);
+      assert.equal(emittedIndicators[0]?.fadeDurationMs, 0);
 
-    const normal = runControllerInit(false);
-    assert.equal(normal.fadeDurationMs, DEFAULT_OVERLAY_FADE_MS);
-    assert.equal(normal.emittedIndicators.length, 0);
+      // Order: renderIndicator, cursorTrails, activeRegions, splitIndicator, completionIndicator.
+      assert.deepEqual(
+        overlayCheckboxes.map(box => box.disabled),
+        [false, true, false, true, true],
+      );
+      // Saved boolean preferences remain intact while disabled at 0 ms.
+      assert.deepEqual(
+        overlayCheckboxes.map(box => box.checked),
+        [true, false, false, true, true],
+      );
+
+      // Raising fadeDurationMs re-enables the 3 fade-dependent checkboxes with saved checks intact.
+      store.setIndicators({ fadeDurationMs: 250 });
+      assert.deepEqual(
+        overlayCheckboxes.map(box => box.disabled),
+        [false, false, false, false, false],
+      );
+      assert.deepEqual(
+        overlayCheckboxes.map(box => box.checked),
+        [true, false, false, true, true],
+      );
+    });
+  });
+
+  void it("subscribes live to prefers-reduced-motion changes, preserves manual values, and detaches on dispose", () => {
+    withControllerHarness(
+      false,
+      ({ store, emittedIndicators, reducedMotionQuery, overlayCheckboxes, dispose }) => {
+        assert.equal(store.getSnapshot().indicators.fadeDurationMs, DEFAULT_OVERLAY_FADE_MS);
+        assert.equal(emittedIndicators.length, 0);
+        assert.deepEqual(
+          overlayCheckboxes.map(box => box.disabled),
+          [false, false, false, false, false],
+        );
+
+        // Enabling reduced motion mid-session drops fadeDurationMs to 0 and disables fade toggles.
+        reducedMotionQuery.emitChange(true);
+        assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
+        assert.equal(emittedIndicators.at(-1)?.fadeDurationMs, 0);
+        assert.deepEqual(
+          overlayCheckboxes.map(box => box.disabled),
+          [false, true, false, true, true],
+        );
+
+        // Disabling reduced motion restores the prior fade duration and re-enables fade toggles.
+        reducedMotionQuery.emitChange(false);
+        assert.equal(store.getSnapshot().indicators.fadeDurationMs, DEFAULT_OVERLAY_FADE_MS);
+        assert.deepEqual(
+          overlayCheckboxes.map(box => box.disabled),
+          [false, false, false, false, false],
+        );
+
+        // A user's custom fade duration round-trips cleanly across reduced-motion ON -> OFF.
+        store.setIndicators({ fadeDurationMs: 1_200 });
+        reducedMotionQuery.emitChange(true);
+        assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
+        reducedMotionQuery.emitChange(false);
+        assert.equal(store.getSnapshot().indicators.fadeDurationMs, 1_200);
+
+        // After dispose(), MediaQueryList change events are detached.
+        dispose();
+        reducedMotionQuery.emitChange(true);
+        assert.equal(store.getSnapshot().indicators.fadeDurationMs, 1_200);
+      },
+    );
   });
 });
