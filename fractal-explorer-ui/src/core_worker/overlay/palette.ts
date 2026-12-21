@@ -1,10 +1,10 @@
-import { assert } from "../core_protocol/assert.ts";
+import { assert } from "../../core_protocol/assert.ts";
 import {
   OVERLAY_COLOR_MONOCHROME,
   OVERLAY_COLOR_PASS,
   OVERLAY_COLOR_THREAD,
   type OverlayColorMode,
-} from "../core_protocol/transport_api.ts";
+} from "../../core_protocol/transport_api.ts";
 
 const GOLDEN_ANGLE_DEGREES = 137.50776405003785;
 const PRECOMPUTED_THREAD_COUNT = 64;

@@ -1,27 +1,27 @@
-import { createDefaultIndicatorSettings } from "../core_protocol/app_state.ts";
-import { assert } from "../core_protocol/assert.ts";
+import { createDefaultIndicatorSettings } from "../../core_protocol/app_state.ts";
+import { assert } from "../../core_protocol/assert.ts";
 import {
   type IndicatorSettings,
   MAX_OVERLAY_FADE_MS,
   MIN_OVERLAY_FADE_MS,
   OVERLAY_COLOR_MONOCHROME,
-} from "../core_protocol/transport_api.ts";
-import { ACTIVE_WORKER_WORDS, NO_CURSOR_COORD, OVERLAY_RECT_WORDS } from "./frame_api.ts";
-import { type FrameTelemetry } from "./frame_decoder.ts";
+} from "../../core_protocol/transport_api.ts";
+import { ACTIVE_WORKER_WORDS, NO_CURSOR_COORD, OVERLAY_RECT_WORDS } from "../frame_api.ts";
+import { type FrameTelemetry } from "../frame_decoder.ts";
 import {
   MONOCHROME_OVERLAY_STYLE,
   formatWorkerBadge,
   resolveOverlayStyle,
   unpackPassIndex,
   unpackWorkerId,
-} from "./overlay_palette.ts";
+} from "./palette.ts";
 import {
   MAX_TRAIL_SAMPLES,
   OverlayState,
   type WorkerTrailRing,
   computeFade,
   readTelemetryWord,
-} from "./overlay_state.ts";
+} from "./state.ts";
 
 const FULL_CIRCLE_RADIANS = Math.PI * 2;
 const TRAIL_BAND_COUNT = 8;

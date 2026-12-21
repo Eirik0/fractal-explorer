@@ -88,12 +88,12 @@ Phase 4's double-buffered reprojection and HUD overhaul.
     `fractal_wasm::frame_slot` (`SharedFrameSlot` reusable growable `Vec<AtomicU32>` telemetry
     buffers exposed via dynamic linear-memory byte offsets in `FRAME_SLOT_HEADER_WORDS = 23` under
     `#![forbid(unsafe_code)]`).
-  - Upgraded `OverlayRenderer` (`core_worker/{overlay_state,overlay_renderer,overlay_palette}.ts`)
-    and the `Overlay` tab (`core_dom/settings/overlay.ts`) with Active Regions (auto-hiding
-    `T# · Pass` corner badges), discrete child-rect Splits, Completions, scanline-wrap-aware &
-    `task_id`-gated tapered Cursor Trails, `Monochrome` / `By Thread` / `By Pass` color modes, and a
-    `0–2000 ms` Fade Duration slider (defaulting to `0 ms` under `prefers-reduced-motion: reduce`,
-    with classic monochrome defaults on launch).
+  - Upgraded `OverlayRenderer` (`core_worker/overlay/{state,renderer,palette}.ts`) and the `Overlay`
+    tab (`core_dom/settings/overlay.ts`) with Active Regions (auto-hiding `T# · Pass` corner
+    badges), discrete child-rect Splits, Completions, scanline-wrap-aware & `task_id`-gated tapered
+    Cursor Trails, `Monochrome` / `By Thread` / `By Pass` color modes, and a `0–2000 ms` Fade
+    Duration slider (defaulting to `0 ms` under `prefers-reduced-motion: reduce`, with classic
+    monochrome defaults on launch).
 - [x] **Idempotent desktop reconnect, `CloseFrame(4000)` preemption, & live status pill:**
   - Updated `fractal_server` to flush explicit `CloseFrame(4000, "Superseded by another tab")` when
     a newer tab preempts an active session, and refactored

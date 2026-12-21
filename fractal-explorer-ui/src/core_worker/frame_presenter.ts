@@ -2,7 +2,7 @@ import { assert } from "../core_protocol/assert.ts";
 import { type IndicatorSettings } from "../core_protocol/transport_api.ts";
 import { DIRTY_TILE_SIZE, TILE_HEADER_WORDS } from "./frame_api.ts";
 import { type DecodedFrame, type DecodedTile, type FrameTelemetry } from "./frame_decoder.ts";
-import { OverlayRenderer } from "./overlay_renderer.ts";
+import { OverlayRenderer } from "./overlay/renderer.ts";
 
 const DIRTY_TILE_SHIFT = Math.log2(DIRTY_TILE_SIZE);
 

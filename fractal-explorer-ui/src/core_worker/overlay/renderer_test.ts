@@ -7,10 +7,10 @@ import {
   OVERLAY_COLOR_MONOCHROME,
   OVERLAY_COLOR_PASS,
   OVERLAY_COLOR_THREAD,
-} from "../core_protocol/transport_api.ts";
-import { NO_CURSOR_COORD } from "./frame_api.ts";
-import { resolveOverlayStyle } from "./overlay_palette.ts";
-import { OverlayRenderer } from "./overlay_renderer.ts";
+} from "../../core_protocol/transport_api.ts";
+import { NO_CURSOR_COORD } from "../frame_api.ts";
+import { resolveOverlayStyle } from "./palette.ts";
+import { OverlayRenderer } from "./renderer.ts";
 
 interface FillRecord {
   readonly fillStyle: string;

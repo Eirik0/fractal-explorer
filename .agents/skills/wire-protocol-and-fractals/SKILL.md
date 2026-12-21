@@ -166,7 +166,7 @@ frame words stay aligned.
      `src/server/workers/client.ts`.
    - Update `node:test` unit tests in `src/core_worker/frame_decoder_test.ts` (verifying
      `binary-frames.golden.json` bit-for-bit), `src/core_worker/frame_presenter_test.ts`, and
-     `src/core_worker/overlay_renderer_test.ts` if telemetry consumers change.
+     `src/core_worker/overlay/renderer_test.ts` if telemetry consumers change.
 
 ## Adding a New Fractal Type
 

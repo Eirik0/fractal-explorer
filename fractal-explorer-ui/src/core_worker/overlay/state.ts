@@ -1,6 +1,6 @@
-import { assert } from "../core_protocol/assert.ts";
-import { ACTIVE_WORKER_WORDS, NO_CURSOR_COORD } from "./frame_api.ts";
-import { EMPTY_WORDS, type FrameTelemetry } from "./frame_decoder.ts";
+import { assert } from "../../core_protocol/assert.ts";
+import { ACTIVE_WORKER_WORDS, NO_CURSOR_COORD } from "../frame_api.ts";
+import { EMPTY_WORDS, type FrameTelemetry } from "../frame_decoder.ts";
 
 export const MAX_TRAIL_SAMPLES = 48;
 const SCANLINE_WRAP_THRESHOLD_PX = 4;

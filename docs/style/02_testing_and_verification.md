@@ -17,7 +17,7 @@ isolated, and executed across Rust, TypeScript, and Python.
     and `.wgsl` shaders). Drop folder-redundant suffixes (`settings/color.ts`,
     `lang/ts/identifier_case.rs`), reserving suffixes for capability boundaries (`*_api.ts`,
     `*_dom.ts`, `*_test.*`, `*test_support.*`) and ungrouped role modules (`mouse_controller.ts`,
-    `overlay_renderer.ts`).
+    `frame_presenter.ts`).
   - Every production `.rs`, `.ts`, or `.py` file declaring at least one executable function, method,
     or kernel-generating macro (excluding trait signatures, pure re-export facades, and `0`-function
     type/constant contracts) must have a co-located `<stem>_test.*` sibling, a `<stem>_test/`

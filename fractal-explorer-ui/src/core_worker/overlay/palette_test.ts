@@ -5,14 +5,14 @@ import {
   OVERLAY_COLOR_MONOCHROME,
   OVERLAY_COLOR_PASS,
   OVERLAY_COLOR_THREAD,
-} from "../core_protocol/transport_api.ts";
+} from "../../core_protocol/transport_api.ts";
 import {
   MONOCHROME_OVERLAY_STYLE,
   formatWorkerBadge,
   resolveOverlayStyle,
   unpackPassIndex,
   unpackWorkerId,
-} from "./overlay_palette.ts";
+} from "./palette.ts";
 
 void describe("overlay_palette", () => {
   void it("unpacks worker IDs and pass indices and formats corner badges", () => {

@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { NO_CURSOR_COORD } from "./frame_api.ts";
-import {
-  MAX_TRAIL_SAMPLES,
-  OverlayState,
-  type WorkerTrailRing,
-  computeFade,
-} from "./overlay_state.ts";
+import { NO_CURSOR_COORD } from "../frame_api.ts";
+import { MAX_TRAIL_SAMPLES, OverlayState, type WorkerTrailRing, computeFade } from "./state.ts";
 
 interface TrailPoint {
   readonly x: number;
