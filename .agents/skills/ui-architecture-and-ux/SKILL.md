@@ -23,9 +23,9 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   regions), `viewport.ts`, `mouse_controller.ts`, `keyboard_controller.ts`, and `settings/` tabs
   reconciled idempotently from `AppStateStore` without touching `Worker` or `core_worker/`.
 - **`src/core_worker/` (`WebWorker`, refs `core_protocol` only):** Generated `frame_api.ts`,
-  `frame_decoder.ts`, `frame_presenter.ts`, `overlay_palette.ts`, `overlay_state.ts` (pure
-  Canvas-free temporal fade/trail ring state), `overlay_renderer.ts`, `worker_api.ts`,
-  `worker_render_transport.ts`, and `worker_transport.ts`.
+  `frame_decoder.ts`, `frame_presenter.ts`, `overlay/` (`palette.ts`, pure Canvas-free temporal
+  fade/trail ring `state.ts`, `renderer.ts`), `worker_api.ts`, `worker_render_transport.ts`, and
+  `worker_transport.ts`.
 - **`fractal-explorer-ui/index.html` + `src/server/` (`target/ui-dist`) & `src/web/`
   (`target/web-dist`):** One canonical shared `index.html` at the UI package root (linking
   `./src/core_dom/favicon.svg` and `./src/core_dom/style.css` directly with
@@ -96,7 +96,7 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   for deterministic `dispose()` teardown.
 - **Worker & Canvas 2D isolation:** Keep `WebSocket` (`server/workers/client.ts`), binary frame
   decoding (`core_worker/frame_decoder.ts`), and `OffscreenCanvas` drawing
-  (`core_worker/frame_presenter.ts`, `core_worker/overlay_renderer.ts`) under `WebWorker`
+  (`core_worker/frame_presenter.ts`, `core_worker/overlay/renderer.ts`) under `WebWorker`
   `tsconfig`s (`"lib": ["WebWorker", "ESNext"]`, zero `document` or `window` globals), isolating
   boundary casts strictly to `core_worker/worker_transport.ts`.
 

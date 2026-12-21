@@ -11,7 +11,16 @@ import {
   OVERLAY_RECT_WORDS,
   TILE_HEADER_WORDS,
 } from "./frame_api.ts";
-import { EMPTY_WORDS, decodeFrame, encodeFrameAck } from "./frame_decoder.ts";
+import {
+  ACTIVE_WORKER_OFFSET,
+  EMPTY_WORDS,
+  OVERLAY_RECT_OFFSET,
+  decodeFrame,
+  encodeFrameAck,
+  readTelemetryWord,
+  unpackPassIndex,
+  unpackWorkerId,
+} from "./frame_decoder.ts";
 
 interface GoldenTile {
   readonly x: number;
@@ -231,6 +240,40 @@ void describe("decodeFrame and FrameAck golden contract", () => {
     );
     assert.throws(() => encodeFrameAck(-1));
     assert.throws(() => encodeFrameAck(0x1_0000_0000));
+  });
+
+  void it("exposes canonical ActiveWorker/OverlayRect offsets, checked word reads, and packed worker/pass fields", () => {
+    assert.deepEqual(
+      [
+        ACTIVE_WORKER_OFFSET.packed,
+        ACTIVE_WORKER_OFFSET.taskId,
+        ACTIVE_WORKER_OFFSET.cursorX,
+        ACTIVE_WORKER_OFFSET.cursorY,
+        ACTIVE_WORKER_OFFSET.boundsX,
+        ACTIVE_WORKER_OFFSET.boundsY,
+        ACTIVE_WORKER_OFFSET.boundsW,
+        ACTIVE_WORKER_OFFSET.boundsH,
+      ],
+      [0, 1, 2, 3, 4, 5, 6, 7],
+    );
+    assert.equal(ACTIVE_WORKER_OFFSET.boundsH + 1, ACTIVE_WORKER_WORDS);
+    assert.deepEqual(
+      [
+        OVERLAY_RECT_OFFSET.packed,
+        OVERLAY_RECT_OFFSET.x,
+        OVERLAY_RECT_OFFSET.y,
+        OVERLAY_RECT_OFFSET.width,
+        OVERLAY_RECT_OFFSET.height,
+      ],
+      [0, 1, 2, 3, 4],
+    );
+    assert.equal(OVERLAY_RECT_OFFSET.height + 1, OVERLAY_RECT_WORDS);
+
+    const words = new Uint32Array([42, (7 << 16) | 13]);
+    assert.equal(readTelemetryWord(words, 0), 42);
+    assert.equal(unpackWorkerId(readTelemetryWord(words, 1)), 13);
+    assert.equal(unpackPassIndex(readTelemetryWord(words, 1)), 7);
+    assert.throws(() => readTelemetryWord(words, 2));
   });
 
   void it("round-trips arbitrary valid multi-tile binary frames and acknowledgments", () => {

@@ -8,7 +8,6 @@ import {
   type JuliaParams,
   type PanelThemeState,
 } from "./app_state_api.ts";
-import { assert } from "./assert.ts";
 import {
   CLIENT_COLOR_SETTINGS,
   CLIENT_FRACTAL_SETTINGS,
@@ -21,15 +20,12 @@ import {
   type RenderStrategyDescriptor,
   type ServerInit,
 } from "./protocol_api.ts";
-import { type RenderTransport } from "./render_transport.ts";
 import {
-  DEFAULT_OVERLAY_FADE_MS,
-  type IndicatorSettings,
-  MAX_OVERLAY_FADE_MS,
-  MIN_OVERLAY_FADE_MS,
-  OVERLAY_COLOR_MONOCHROME,
-  type OverlayColorMode,
-} from "./transport_api.ts";
+  DEFAULT_INDICATOR_SETTINGS,
+  type RenderTransport,
+  assertValidFadeDurationMs,
+} from "./render_transport.ts";
+import { type IndicatorSettings, type OverlayColorMode } from "./transport_api.ts";
 
 export type AppStateSource = "local" | "server";
 
@@ -78,7 +74,7 @@ export function createInitialAppState(init: ServerInit): AppStateSnapshot {
       foreground: DEFAULT_PANEL_FG_COLOR,
     },
     highDpi: true,
-    indicators: createDefaultIndicatorSettings(),
+    indicators: DEFAULT_INDICATOR_SETTINGS,
     fractal: cloneFractal(init.fractal),
     lastJulia,
     maxIterations: init.maxIterations,
@@ -90,18 +86,6 @@ export function createInitialAppState(init: ServerInit): AppStateSnapshot {
     },
     palette,
     selectedColorIndex: palette.length > 0 ? palette.length - 1 : undefined,
-  };
-}
-
-export function createDefaultIndicatorSettings(): IndicatorSettings {
-  return {
-    renderIndicator: true,
-    cursorTrails: false,
-    activeRegions: false,
-    splitIndicator: true,
-    completionIndicator: true,
-    colorMode: OVERLAY_COLOR_MONOCHROME,
-    fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
   };
 }
 
@@ -170,6 +154,7 @@ export function bindTransportSync(store: AppStateStore, transport: RenderTranspo
 export class AppStateStore {
   readonly #listeners = new Set<AppStateListener>();
   #state: AppStateSnapshot;
+  #reducedMotionRestoreFadeMs: number | undefined = undefined;
 
   constructor(initialState: AppStateSnapshot) {
     this.#state = initialState;
@@ -212,12 +197,43 @@ export class AppStateStore {
   }
 
   public setIndicators(patch: IndicatorSettingsPatch): void {
+    if (patch.fadeDurationMs !== undefined) {
+      this.#reducedMotionRestoreFadeMs = undefined;
+    }
     const current = this.#state.indicators;
     const nextIndicators = mergeIndicators(current, patch);
     if (indicatorsEqual(nextIndicators, current)) {
       return;
     }
     this.#commit({ ...this.#state, indicators: nextIndicators }, "local");
+  }
+
+  public applyReducedMotion(reduced: boolean): void {
+    if (reduced) {
+      const currentFade = this.#state.indicators.fadeDurationMs;
+      if (currentFade !== 0) {
+        this.#reducedMotionRestoreFadeMs = currentFade;
+        this.#commit(
+          {
+            ...this.#state,
+            indicators: { ...this.#state.indicators, fadeDurationMs: 0 },
+          },
+          "local",
+        );
+      }
+      return;
+    }
+    const restoreFade = this.#reducedMotionRestoreFadeMs;
+    this.#reducedMotionRestoreFadeMs = undefined;
+    if (restoreFade !== undefined) {
+      this.#commit(
+        {
+          ...this.#state,
+          indicators: { ...this.#state.indicators, fadeDurationMs: restoreFade },
+        },
+        "local",
+      );
+    }
   }
 
   public setFractalKind(kind: FractalDescriptor["fractal"]): void {
@@ -305,12 +321,7 @@ function mergeIndicators(
   patch: IndicatorSettingsPatch,
 ): IndicatorSettings {
   const fadeDurationMs = patch.fadeDurationMs ?? current.fadeDurationMs;
-  assert(
-    Number.isFinite(fadeDurationMs)
-      && fadeDurationMs >= MIN_OVERLAY_FADE_MS
-      && fadeDurationMs <= MAX_OVERLAY_FADE_MS,
-    "Overlay fadeDurationMs out of bounds",
-  );
+  assertValidFadeDurationMs(fadeDurationMs);
   return {
     renderIndicator: patch.renderIndicator ?? current.renderIndicator,
     cursorTrails: patch.cursorTrails ?? current.cursorTrails,

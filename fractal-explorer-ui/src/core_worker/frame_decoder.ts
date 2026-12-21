@@ -13,6 +13,40 @@ const POSE_BYTE_LENGTH = 3 * Float64Array.BYTES_PER_ELEMENT;
 const FRAME_ACK_BYTE_LENGTH = FRAME_ACK_WORDS * Uint32Array.BYTES_PER_ELEMENT;
 const MAX_U32 = 0xffff_ffff;
 
+export const ACTIVE_WORKER_OFFSET: {
+  readonly packed: 0;
+  readonly taskId: 1;
+  readonly cursorX: 2;
+  readonly cursorY: 3;
+  readonly boundsX: 4;
+  readonly boundsY: 5;
+  readonly boundsW: 6;
+  readonly boundsH: 7;
+} = {
+  packed: 0,
+  taskId: 1,
+  cursorX: 2,
+  cursorY: 3,
+  boundsX: 4,
+  boundsY: 5,
+  boundsW: 6,
+  boundsH: 7,
+};
+
+export const OVERLAY_RECT_OFFSET: {
+  readonly packed: 0;
+  readonly x: 1;
+  readonly y: 2;
+  readonly width: 3;
+  readonly height: 4;
+} = {
+  packed: 0,
+  x: 1,
+  y: 2,
+  width: 3,
+  height: 4,
+};
+
 export const EMPTY_WORDS: Uint32Array = new Uint32Array(0);
 const EMPTY_TILES: readonly DecodedTile[] = [];
 
@@ -57,18 +91,18 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
   const words = new Uint32Array(data);
   assert(words.length >= FRAME_HEADER_WORDS, "Frame buffer shorter than header");
 
-  const frameSeq = readWord(words, 0);
-  const renderId = readWord(words, 1);
-  const acknowledgedSeq = readWord(words, 2);
-  const passIndex = readWord(words, 3);
-  const completedPasses = readWord(words, 4);
-  const enabledPasses = readWord(words, 5);
-  const width = readWord(words, 6);
-  const height = readWord(words, 7);
-  const workerCount = readWord(words, 8);
-  const splitCount = readWord(words, 9);
-  const completedCount = readWord(words, 10);
-  const tileCount = readWord(words, 11);
+  const frameSeq = readTelemetryWord(words, 0);
+  const renderId = readTelemetryWord(words, 1);
+  const acknowledgedSeq = readTelemetryWord(words, 2);
+  const passIndex = readTelemetryWord(words, 3);
+  const completedPasses = readTelemetryWord(words, 4);
+  const enabledPasses = readTelemetryWord(words, 5);
+  const width = readTelemetryWord(words, 6);
+  const height = readTelemetryWord(words, 7);
+  const workerCount = readTelemetryWord(words, 8);
+  const splitCount = readTelemetryWord(words, 9);
+  const completedCount = readTelemetryWord(words, 10);
+  const tileCount = readTelemetryWord(words, 11);
   assert(width > 0 && height > 0, "Frame dimensions must be positive");
   assert(
     (completedPasses & ~enabledPasses) === 0,
@@ -110,6 +144,20 @@ export function encodeFrameAck(frameSeq: number): ArrayBuffer {
   return buffer;
 }
 
+export function readTelemetryWord(words: Uint32Array, index: number): number {
+  const value = words[index];
+  assert(value !== undefined, "Telemetry word index out of bounds");
+  return value;
+}
+
+export function unpackWorkerId(packed: number): number {
+  return packed & 0xffff;
+}
+
+export function unpackPassIndex(packed: number): number {
+  return packed >>> 16;
+}
+
 function decodeViewportPose(data: ArrayBuffer): ViewportPose {
   const view = new DataView(data, POSE_BYTE_OFFSET, POSE_BYTE_LENGTH);
   const originX = view.getFloat64(0, true);
@@ -141,10 +189,10 @@ function decodeTiles(
   let cursor = startOffset;
   for (let i = 0; i < tileCount; i += 1) {
     assert(cursor + TILE_HEADER_WORDS <= words.length, "Truncated dirty-tile header");
-    const x = readWord(words, cursor);
-    const y = readWord(words, cursor + 1);
-    const width = readWord(words, cursor + 2);
-    const height = readWord(words, cursor + 3);
+    const x = readTelemetryWord(words, cursor);
+    const y = readTelemetryWord(words, cursor + 1);
+    const width = readTelemetryWord(words, cursor + 2);
+    const height = readTelemetryWord(words, cursor + 3);
     assert(
       width > 0 && height > 0 && x + width <= frameWidth && y + height <= frameHeight,
       "Dirty-tile bounds fall outside frame dimensions",
@@ -167,10 +215,4 @@ function decodeTiles(
 
 function sliceWords(words: Uint32Array, start: number, end: number): Uint32Array {
   return start === end ? EMPTY_WORDS : words.slice(start, end);
-}
-
-function readWord(words: Uint32Array, index: number): number {
-  const value = words[index];
-  assert(value !== undefined, "Frame word index out of bounds");
-  return value;
 }

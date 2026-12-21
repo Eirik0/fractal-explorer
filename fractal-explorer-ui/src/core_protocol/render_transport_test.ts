@@ -1,13 +1,57 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { nextClientSeq } from "./render_transport.ts";
+import {
+  DEFAULT_INDICATOR_SETTINGS,
+  assertValidFadeDurationMs,
+  nextClientSeq,
+} from "./render_transport.ts";
+import {
+  DEFAULT_OVERLAY_FADE_MS,
+  MAX_OVERLAY_FADE_MS,
+  MIN_OVERLAY_FADE_MS,
+  OVERLAY_COLOR_MONOCHROME,
+} from "./transport_api.ts";
 
-void describe("RenderTransport sequence helpers", () => {
+void describe("RenderTransport helpers and overlay defaults", () => {
   void it("advances u32 sequence numbers monotonically and skips zero on wraparound", () => {
     assert.equal(nextClientSeq(0), 1);
     assert.equal(nextClientSeq(1), 2);
     assert.equal(nextClientSeq(0xffff_fffe), 0xffff_ffff);
     assert.equal(nextClientSeq(0xffff_ffff), 1);
+  });
+
+  void it("exports classic monochrome indicator defaults and validates fadeDurationMs bounds", () => {
+    assert.deepEqual(DEFAULT_INDICATOR_SETTINGS, {
+      renderIndicator: true,
+      cursorTrails: false,
+      activeRegions: false,
+      splitIndicator: true,
+      completionIndicator: true,
+      colorMode: OVERLAY_COLOR_MONOCHROME,
+      fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
+    });
+
+    assert.doesNotThrow(() => {
+      assertValidFadeDurationMs(MIN_OVERLAY_FADE_MS);
+    });
+    assert.doesNotThrow(() => {
+      assertValidFadeDurationMs(DEFAULT_OVERLAY_FADE_MS);
+    });
+    assert.doesNotThrow(() => {
+      assertValidFadeDurationMs(MAX_OVERLAY_FADE_MS);
+    });
+    assert.throws(() => {
+      assertValidFadeDurationMs(MIN_OVERLAY_FADE_MS - 1);
+    });
+    assert.throws(() => {
+      assertValidFadeDurationMs(MAX_OVERLAY_FADE_MS + 1);
+    });
+    assert.throws(() => {
+      assertValidFadeDurationMs(Number.NaN);
+    });
+    assert.throws(() => {
+      assertValidFadeDurationMs(Number.POSITIVE_INFINITY);
+    });
   });
 });

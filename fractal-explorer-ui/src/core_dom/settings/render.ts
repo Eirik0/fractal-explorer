@@ -1,6 +1,7 @@
 import { type AppStateStore, type AppStateView } from "../../core_protocol/app_state.ts";
 import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
+import { PASS_LABELS } from "../../core_protocol/pass_labels.ts";
 import {
   MAX_ITERATIONS,
   RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
@@ -30,20 +31,9 @@ const STRATEGY_OPTIONS: readonly (readonly [RenderStrategyDescriptor, string])[]
   [RENDER_STRATEGY_SCANLINE, LABEL_SCANLINE],
 ];
 
-const PASS_OPTIONS: readonly (readonly [number, string])[] = [
-  [0, "1/4096"],
-  [1, "1/256"],
-  [2, "1/64"],
-  [3, "1/16"],
-  [4, "1/4"],
-  [5, "1x"],
-  [6, "4x"],
-  [7, "16x"],
-  [8, "64x"],
-  [9, "256x"],
-  [10, "1024x"],
-  [11, "4096x"],
-];
+const PASS_OPTIONS: readonly (readonly [number, string])[] = PASS_LABELS.map(
+  (label, index): readonly [number, string] => [index, label],
+);
 
 export function mountRenderSettings(
   store: AppStateStore,

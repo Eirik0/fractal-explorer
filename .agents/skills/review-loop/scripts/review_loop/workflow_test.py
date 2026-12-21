@@ -369,6 +369,66 @@ def test_round2_gracefully_falls_back_when_cache_missing_mismatched_or_gc_invali
   ]
 
 
+def test_round2_exact_delta_populates_scoped_neighborhood_with_one_hop_untouched_callers(
+  tmp_path: Path,
+) -> None:
+  repo = init_git_repo(tmp_path)
+  (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
+  sub_dir = repo / "crates" / "app_core" / "src" / "sub"
+  sub_dir.mkdir(parents=True)
+  (sub_dir / "module_a.rs").write_text("pub fn compute() -> u32 { 1 }\n", encoding="utf-8")
+  (sub_dir / "module_b.rs").write_text(
+    "use super::module_a::compute;\npub fn caller() -> u32 { compute() }\n",
+    encoding="utf-8",
+  )
+  parent_dir = repo / "crates" / "app_core" / "src"
+  (parent_dir / "parent_caller.rs").write_text(
+    "pub fn outer_caller() -> u32 { sub::module_a::compute() }\n",
+    encoding="utf-8",
+  )
+  unrelated_dir = repo / "crates" / "other_crate" / "src"
+  unrelated_dir.mkdir(parents=True)
+  (unrelated_dir / "unrelated.rs").write_text("pub fn noop() {}\n", encoding="utf-8")
+  git_commit_all(repo, "init")
+
+  run_git_cmd(repo, "switch", "-c", "round2-neighborhood")
+  (sub_dir / "module_a.rs").write_text("pub fn compute() -> u32 { 2 }\n", encoding="utf-8")
+  (sub_dir / "module_b.rs").write_text(
+    "use super::module_a::compute;\npub fn caller() -> u32 { compute() + 1 }\n",
+    encoding="utf-8",
+  )
+  git_commit_all(repo, "update module_a and module_b")
+
+  pass1_report, _ = _run_mock_review(
+    repo,
+    {"base": "main...", "user_goal": "Update compute and its caller"},
+  )
+  assert pass1_report["status"] == "clean"
+
+  # Pass-1 fix touches only module_a.rs; untouched 1-hop callers (settled Pass-1 sibling
+  # module_b.rs and parent-directory parent_caller.rs) must populate Scoped Neighborhood Files.
+  (sub_dir / "module_a.rs").write_text("pub fn compute() -> u32 { 3 }\n", encoding="utf-8")
+  r2_report, r2_calls = _run_mock_review(
+    repo,
+    {
+      "base": "main...",
+      "user_goal": "Update compute and its caller",
+      "prior_fixes": "Adjusted module_a return value.",
+    },
+  )
+  assert r2_report["touched_files"] == ["crates/app_core/src/sub/module_a.rs"]
+  assert len(r2_calls) == 3
+
+  for _role, prompt in r2_calls:
+    assert "Round 2 exact Pass-1 -> Pass-2 delta diff" in prompt
+    unified_diff_section, neighborhood_section = prompt.split("## Scoped Neighborhood Files", 1)
+    assert "crates/app_core/src/sub/module_a.rs" in unified_diff_section
+    assert "module_b.rs" not in unified_diff_section.split("## Unified Diff", 1)[1]
+    assert "- crates/app_core/src/sub/module_b.rs" in neighborhood_section
+    assert "- crates/app_core/src/parent_caller.rs" in neighborhood_section
+    assert "crates/other_crate/src/unrelated.rs" not in neighborhood_section
+
+
 def test_lockfile_edits_never_spawn_empty_diff_specialists(tmp_path: Path) -> None:
   repo = init_git_repo(tmp_path)
   (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")

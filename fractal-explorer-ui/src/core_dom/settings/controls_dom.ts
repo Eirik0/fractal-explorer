@@ -2,7 +2,9 @@ import { assert } from "../../core_protocol/assert.ts";
 import {
   clampNumber,
   isSingleBitMask,
+  quantizeIntegerStep,
   quantizeLogSliderValue,
+  stepIntegerSlider,
   toggleBitMask,
 } from "./control_math.ts";
 
@@ -12,6 +14,7 @@ export interface SliderBounds {
   readonly min: number;
   readonly max: number;
   readonly step: number;
+  readonly sliderStep?: number | undefined;
 }
 
 export interface LogSliderBounds {
@@ -37,6 +40,7 @@ export interface ColorControl {
 export interface CheckboxControl {
   readonly element: HTMLDivElement;
   readonly sync: (checked: boolean) => void;
+  readonly setDisabled: (disabled: boolean) => void;
 }
 
 export interface CheckboxMaskControl {
@@ -53,6 +57,8 @@ interface SliderBindingConfig {
   readonly sliderToValue: () => number;
   readonly valueToSlider: (value: number) => string;
   readonly onChange: (value: number) => void;
+  readonly snapSliderOnInput?: boolean | undefined;
+  readonly stepSlider?: ((current: number, direction: -1 | 1) => number) | undefined;
   readonly updateMax?: ((max: number) => boolean) | undefined;
   readonly signal?: AbortSignal | undefined;
 }
@@ -131,11 +137,22 @@ export function createSliderSetting(
   onChange: (value: number) => void,
   signal?: AbortSignal,
 ): SliderControl {
-  const { min, step } = bounds;
+  const { min, step, sliderStep } = bounds;
   let currentMax = bounds.max;
-  const isIntegerStep = Number.isInteger(step);
+  const isIntegerStep = Number.isInteger(step) && step >= 1;
+  assert(
+    sliderStep === undefined
+      || (isIntegerStep && Number.isInteger(sliderStep) && sliderStep >= step),
+    "Optional sliderStep must be an integer >= step on an integer slider",
+  );
   const normalize = (raw: number): number =>
-    clampNumber(isIntegerStep ? Math.round(raw) : raw, min, currentMax);
+    isIntegerStep
+      ? quantizeIntegerStep(raw, min, currentMax, step)
+      : clampNumber(raw, min, currentMax);
+  const quantizeSlider = (raw: number): number =>
+    sliderStep !== undefined
+      ? quantizeIntegerStep(raw, min, currentMax, sliderStep)
+      : normalize(raw);
   const initialValue = normalize(value);
 
   const valueInput = createInput("number", [min, currentMax, step], initialValue);
@@ -155,9 +172,15 @@ export function createSliderSetting(
     slider,
     initialValue,
     normalizeNumber: normalize,
-    sliderToValue: () => normalize(slider.valueAsNumber),
+    sliderToValue: () => quantizeSlider(slider.valueAsNumber),
     valueToSlider: next => next.toString(),
     onChange,
+    snapSliderOnInput: sliderStep !== undefined,
+    stepSlider:
+      sliderStep !== undefined
+        ? (current, direction): number =>
+            stepIntegerSlider(current, min, currentMax, sliderStep, direction)
+        : undefined,
     updateMax: (nextMax: number): boolean => {
       if (nextMax === currentMax) return false;
       currentMax = nextMax;
@@ -261,6 +284,11 @@ export function createCheckboxSettingRow(
         input.checked = next;
       }
     },
+    setDisabled: (disabled: boolean): void => {
+      if (input.disabled !== disabled) {
+        input.disabled = disabled;
+      }
+    },
   };
 }
 
@@ -349,37 +377,7 @@ function bindNumberAndSlider(config: SliderBindingConfig): SliderControl {
     }
   };
 
-  config.slider.addEventListener(
-    "input",
-    () => {
-      const next = config.sliderToValue();
-      config.valueInput.value = next.toString();
-      emitIfChanged(next);
-    },
-    options,
-  );
-  config.valueInput.addEventListener(
-    "input",
-    () => {
-      const parsed = config.valueInput.valueAsNumber;
-      if (Number.isNaN(parsed)) return;
-      const next = config.normalizeNumber(parsed);
-      config.slider.value = config.valueToSlider(next);
-      emitIfChanged(next);
-    },
-    options,
-  );
-  config.valueInput.addEventListener(
-    "change",
-    () => {
-      const parsed = config.valueInput.valueAsNumber;
-      const next = Number.isNaN(parsed) ? currentValue : config.normalizeNumber(parsed);
-      config.valueInput.value = next.toString();
-      config.slider.value = config.valueToSlider(next);
-      emitIfChanged(next);
-    },
-    options,
-  );
+  bindSliderListeners(config, () => currentValue, emitIfChanged, options);
 
   config.valueInput.id = allocateControlId();
   config.slider.ariaLabel = config.labelText;
@@ -401,6 +399,82 @@ function bindNumberAndSlider(config: SliderBindingConfig): SliderControl {
       config.slider.value = config.valueToSlider(next);
     },
   };
+}
+
+function bindSliderListeners(
+  config: SliderBindingConfig,
+  getCurrent: () => number,
+  emitIfChanged: (next: number) => void,
+  options: AddEventListenerOptions | undefined,
+): void {
+  config.slider.addEventListener(
+    "input",
+    () => {
+      const next = config.sliderToValue();
+      config.valueInput.value = next.toString();
+      if (config.snapSliderOnInput) {
+        config.slider.value = config.valueToSlider(next);
+      }
+      emitIfChanged(next);
+    },
+    options,
+  );
+  if (config.stepSlider) {
+    const stepSlider = config.stepSlider;
+    bindSteppedRangeKeys(
+      config.slider,
+      direction => {
+        const next = stepSlider(getCurrent(), direction);
+        config.valueInput.value = next.toString();
+        config.slider.value = config.valueToSlider(next);
+        emitIfChanged(next);
+      },
+      options,
+    );
+  }
+  config.valueInput.addEventListener(
+    "input",
+    () => {
+      const parsed = config.valueInput.valueAsNumber;
+      if (Number.isNaN(parsed)) return;
+      const next = config.normalizeNumber(parsed);
+      config.slider.value = config.valueToSlider(next);
+      emitIfChanged(next);
+    },
+    options,
+  );
+  config.valueInput.addEventListener(
+    "change",
+    () => {
+      const parsed = config.valueInput.valueAsNumber;
+      const next = Number.isNaN(parsed) ? getCurrent() : config.normalizeNumber(parsed);
+      config.valueInput.value = next.toString();
+      config.slider.value = config.valueToSlider(next);
+      emitIfChanged(next);
+    },
+    options,
+  );
+}
+
+function bindSteppedRangeKeys(
+  slider: HTMLInputElement,
+  onStep: (direction: -1 | 1) => void,
+  options: AddEventListenerOptions | undefined,
+): void {
+  slider.addEventListener(
+    "keydown",
+    event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+        event.preventDefault();
+        onStep(1);
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+        event.preventDefault();
+        onStep(-1);
+      }
+    },
+    options,
+  );
 }
 
 function createSelect<T extends string>(

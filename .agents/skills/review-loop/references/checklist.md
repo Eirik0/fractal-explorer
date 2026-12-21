@@ -15,12 +15,14 @@ ordering, or lint rules already enforced by `just check` (`S0`). Populate exact 
     validated entry boundaries). When flagging dead defensive code or duplicate cross-layer checks
     for **removal**, state why the state is unreachable or already guarded upstream.
 - **`auto_fix` (unified bucket + anti-cosmetic-nitpick bar):** Report end-to-end reachable bugs,
-  races, split-brain state, resource leaks, partial-failure corruption, dead or zero-prod-caller
-  code/exports/tests, unreachable defensive guards, duplicate cross-layer clamping/dedup, silent
-  fallback returns masking internal lockstep bugs where `assert!` belongs, weakened test oracles,
-  semantic SoC violations, missing bulleted `// SAFETY:` proofs, and stale/misleading docs or broken
-  links/paths. **Anti-cosmetic-nitpick bar:** Never emit pure wording, phrasing, or style preference
-  nitpicks with zero behavioral, reachability, contract, oracle, or readability defect.
+  races, split-brain state, resource leaks, partial-failure corruption, unreachable defensive
+  guards, unused struct fields or semantic dead branches, test-only Rust library `pub`/`impl` or
+  public Python exports (and dead tests), duplicate cross-layer clamping/dedup, silent fallback
+  returns masking internal lockstep bugs where `assert!` belongs, weakened test oracles, semantic
+  SoC violations, missing bulleted `// SAFETY:` proofs, and stale docs, package-relative paths, or
+  non-`just` CLI commands. **Anti-cosmetic-nitpick bar:** Never emit pure wording, phrasing, or
+  style preference nitpicks with zero behavioral, reachability, contract, oracle, or readability
+  defect.
 - **`needs_decision`:** User-visible UX or wire/DTO contract changes, over-engineered `S1` runtime
   abstractions duplicating native compiler/linter/platform features, or genuine Pareto trade-offs
   where neither option dominates. Always provide `recommendation` and `1–2` concrete `alternatives`.
@@ -57,9 +59,9 @@ ordering, or lint rules already enforced by `just check` (`S0`). Populate exact 
 5. **Exhaustiveness, cross-boundary parity, & honest docs:** Flag wildcard `_ =>` / `default:` /
    silent `..` destructuring masking new variants or fields, immediate drops of `#[must_use]` guards
    (`let _ = guard;`), cross-boundary numeric-bound or wire-golden drift (`UI == server`), and stale
-   `README.md`/`roadmap.md`/`backlog.md`/skill commands or documented paths while keeping bulleted
-   `// SAFETY:` proofs accurate. _(Leave code-level structural refactoring and API simplification to
-   `subtractive-simplification`.)_
+   `README.md`/`roadmap.md`/`backlog.md`/skill prose, package-relative paths (`src/...`), or
+   non-`just` CLI commands/flags while keeping bulleted `// SAFETY:` proofs accurate. _(Leave
+   code-level structural refactoring and API simplification to `subtractive-simplification`.)_
 
 ## Lens [subtractive-simplification] — Intra-Module Subtractive Design, State Compression, & Cohesion
 
@@ -77,8 +79,9 @@ modules. Do NOT re-audit test coverage, doc typos, or mechanical lint/ordering r
    splitting register-resident hot inner loops or SIMD kernels. In `S0`/`S2` build/CI scripts,
    challenge brittle hand-rolled shell/regex parsers where native structured parsers (`tomllib`,
    ASTs) or declarative manifests eliminate custom glue.
-3. **Zero-prod-caller & obsolete scaffolding deletion:** Audit touched and neighboring modules for
-   dead defensive guards, unused traits/options/fields, exports or dependencies whose only callers
+3. **Semantic dead-code & `S0`-uncovered export deletion:** Audit touched and neighboring modules
+   for unreachable defensive guards, unused struct fields/options/traits, semantic dead branches,
+   workspace-library Rust `pub` / inherent `impl` items or public Python helpers whose only callers
    are unit tests, and obsolete IDE/build/config entries left behind by migrations.
 4. **Functional Core vs. Imperative Shell & deep modules (`Law 1`):** Flag pure math/geometry/wire
    modules coupled to clocks, threads, I/O, or UI clamping policy, and flag `> 500`-LoC
@@ -133,11 +136,10 @@ modules. Do NOT re-audit test coverage, doc typos, or mechanical lint/ordering r
    `rust-toolchain.toml`, `pyproject.toml`, and `justfile` stay aligned on exact `X.Y.Z` versions,
    static per-OS legs, `TARSKI_BIN` handoff, recipe/job names, CLI flags, and Target-DAG `deps` +
    `tool_deps` reverse-dependency coverage.
-3. **Least-privilege CI permissions, cache-root accuracy, & dev-vs-prod asset parity:** Verify every
-   workflow/job declares minimal explicit `permissions:` matching its actions (`pages`, `id-token`,
-   `contents`, etc.), cache keys and workspace roots match actual build outputs without stale-cache
-   poisoning, dev-server vs. production-bundle assets/CSP/COOP-COEP headers/worker entrypoints stay
-   in parity, and cross-OS packaging/installer/shim handling works across Windows, macOS, and Linux.
+3. **Cache-root accuracy, dev-vs-prod asset parity, & cross-OS packaging:** Verify cache keys and
+   workspace roots match actual build outputs without stale-cache poisoning, dev-server vs.
+   production-bundle assets/CSP/COOP-COEP headers/worker entrypoints stay in parity, and cross-OS
+   packaging/installer/shim handling works across Windows, macOS, and Linux.
 
 ## Lens [analyzers-and-agentic] — Static Analyzers, LSP, & Agentic Playbooks
 
@@ -151,6 +153,7 @@ modules. Do NOT re-audit test coverage, doc typos, or mechanical lint/ordering r
    CRLF char-boundary safety (zero panics on non-ASCII). Verify `didOpen`/`didChange`/`didSave` VFS
    overlays, cross-file caches, and shadow-binary reloads match cold batch `check_vfs_raw` output.
 3. **Agentic setup, specimen isolation, & anti-ratchet integrity:** Verify `AGENTS.md`,
-   `.agents/skills/`, `.agents/review_overlay.md`, and `.agents/hooks.json` stay non-contradictory,
-   portable, and synced with live paths, negative specimens stay inside inline strings or `.txtar`
-   archives, and no `S1` commit weakens thresholds, tests, or waivers.
+   `.agents/skills/`, `.agents/review_overlay.md`, and `.agents/hooks.json` stay non-contradictory
+   and synced with live tooling behavior, package-relative skill paths, and non-`just` CLI flags,
+   negative specimens stay inside inline strings or `.txtar` archives, and no `S1` commit weakens
+   thresholds, tests, or waivers.

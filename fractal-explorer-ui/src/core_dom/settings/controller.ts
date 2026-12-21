@@ -75,10 +75,8 @@ export function initializeSettingsController(
   };
 
   const unbindTransport = bindTransportSync(store, transport);
+  watchReducedMotion(store, signal);
   const unsubscribe = store.subscribe(syncAll);
-  if (prefersReducedMotion()) {
-    store.setIndicators({ fadeDurationMs: 0 });
-  }
   syncAll(store.getSnapshot());
 
   return (): void => {
@@ -114,6 +112,14 @@ function initializeTabs(container: HTMLElement, signal: AbortSignal): void {
   }
 }
 
-function prefersReducedMotion(): boolean {
-  return globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function watchReducedMotion(store: AppStateStore, signal: AbortSignal): void {
+  const mediaQuery = globalThis.matchMedia("(prefers-reduced-motion: reduce)");
+  store.applyReducedMotion(mediaQuery.matches);
+  mediaQuery.addEventListener(
+    "change",
+    event => {
+      store.applyReducedMotion(event.matches);
+    },
+    { signal },
+  );
 }

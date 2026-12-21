@@ -1,27 +1,25 @@
-import { createDefaultIndicatorSettings } from "../core_protocol/app_state.ts";
-import { assert } from "../core_protocol/assert.ts";
+import { assert } from "../../core_protocol/assert.ts";
 import {
-  type IndicatorSettings,
-  MAX_OVERLAY_FADE_MS,
-  MIN_OVERLAY_FADE_MS,
-  OVERLAY_COLOR_MONOCHROME,
-} from "../core_protocol/transport_api.ts";
-import { ACTIVE_WORKER_WORDS, NO_CURSOR_COORD, OVERLAY_RECT_WORDS } from "./frame_api.ts";
-import { type FrameTelemetry } from "./frame_decoder.ts";
+  DEFAULT_INDICATOR_SETTINGS,
+  assertValidFadeDurationMs,
+} from "../../core_protocol/render_transport.ts";
+import { type IndicatorSettings } from "../../core_protocol/transport_api.ts";
+import { ACTIVE_WORKER_WORDS, NO_CURSOR_COORD, OVERLAY_RECT_WORDS } from "../frame_api.ts";
 import {
-  MONOCHROME_OVERLAY_STYLE,
-  formatWorkerBadge,
-  resolveOverlayStyle,
+  ACTIVE_WORKER_OFFSET,
+  type FrameTelemetry,
+  OVERLAY_RECT_OFFSET,
+  readTelemetryWord,
   unpackPassIndex,
   unpackWorkerId,
-} from "./overlay_palette.ts";
+} from "../frame_decoder.ts";
+import { formatWorkerBadge, resolveOverlayStyle } from "./palette.ts";
 import {
   MAX_TRAIL_SAMPLES,
   OverlayState,
-  type WorkerTrailRing,
+  type ReadonlyWorkerTrailRing,
   computeFade,
-  readTelemetryWord,
-} from "./overlay_state.ts";
+} from "./state.ts";
 
 const FULL_CIRCLE_RADIANS = Math.PI * 2;
 const TRAIL_BAND_COUNT = 8;
@@ -76,17 +74,23 @@ interface LayerVisibility {
   readonly cursors: boolean;
 }
 
+interface TrailStyleBucket {
+  readonly bands: readonly number[][];
+  active: boolean;
+}
+
 export class OverlayRenderer {
   readonly #canvas: OffscreenCanvas;
   readonly #context: OffscreenCanvasRenderingContext2D;
   readonly #state = new OverlayState();
   readonly #styleBuckets = new Map<string, number[]>();
   readonly #activeStyles: string[] = [];
-  readonly #trailBands: readonly number[][] = Array.from({ length: TRAIL_BAND_COUNT }, () => []);
+  readonly #trailStyleBands = new Map<string, TrailStyleBucket>();
+  readonly #activeTrailStyles: string[] = [];
 
   #pixelRatio: number;
   #hasContent = false;
-  #indicators: IndicatorSettings = createDefaultIndicatorSettings();
+  #indicators: IndicatorSettings = DEFAULT_INDICATOR_SETTINGS;
 
   constructor(canvas: OffscreenCanvas, pixelRatio: number) {
     const context = canvas.getContext("2d");
@@ -97,21 +101,8 @@ export class OverlayRenderer {
   }
 
   public setIndicators(indicators: IndicatorSettings): void {
-    assert(
-      Number.isFinite(indicators.fadeDurationMs)
-        && indicators.fadeDurationMs >= MIN_OVERLAY_FADE_MS
-        && indicators.fadeDurationMs <= MAX_OVERLAY_FADE_MS,
-      "Overlay fadeDurationMs out of bounds",
-    );
-    this.#indicators = {
-      renderIndicator: indicators.renderIndicator,
-      cursorTrails: indicators.cursorTrails,
-      activeRegions: indicators.activeRegions,
-      splitIndicator: indicators.splitIndicator,
-      completionIndicator: indicators.completionIndicator,
-      colorMode: indicators.colorMode,
-      fadeDurationMs: indicators.fadeDurationMs,
-    };
+    assertValidFadeDurationMs(indicators.fadeDurationMs);
+    this.#indicators = { ...indicators };
     if (this.#indicators.fadeDurationMs === 0) {
       this.#state.clearFades();
     } else if (!this.#indicators.cursorTrails) {
@@ -170,28 +161,18 @@ export class OverlayRenderer {
       completions: this.#indicators.completionIndicator && this.#state.completionBatches.length > 0,
       activeRegions: this.#indicators.activeRegions && this.#state.workers.length > 0,
       splits: this.#indicators.splitIndicator && this.#state.splitBatches.length > 0,
-      trails: this.#indicators.cursorTrails && this.#state.trails.size > 0,
+      trails: this.#indicators.cursorTrails && this.#state.hasDrawableTrails,
       cursors: this.#indicators.renderIndicator && this.#state.hasAnyCursor,
     };
   }
 
   #draw(now: number, vp: DrawViewport, layers: LayerVisibility): void {
     this.#context.clearRect(0, 0, this.#canvas.width, this.#canvas.height);
-    if (layers.completions) {
-      this.#drawCompletions(now, vp);
-    }
-    if (layers.activeRegions) {
-      this.#drawActiveRegions(vp);
-    }
-    if (layers.splits) {
-      this.#drawSplits(now, vp);
-    }
-    if (layers.trails) {
-      this.#drawTrails(now, vp);
-    }
-    if (layers.cursors) {
-      this.#drawCursors(vp);
-    }
+    if (layers.completions) this.#drawCompletions(now, vp);
+    if (layers.activeRegions) this.#drawActiveRegions(vp);
+    if (layers.splits) this.#drawSplits(now, vp);
+    if (layers.trails) this.#drawTrails(now, vp);
+    if (layers.cursors) this.#drawCursors(vp);
     this.#context.globalAlpha = 1;
   }
 
@@ -199,68 +180,33 @@ export class OverlayRenderer {
     const fadeMs = this.#indicators.fadeDurationMs;
     const haloWidth = COMPLETION_HALO_WIDTH_PX * vp.pixelRatio;
     const borderWidth = COMPLETION_BORDER_WIDTH_PX * vp.pixelRatio;
-    const isMono = this.#indicators.colorMode === OVERLAY_COLOR_MONOCHROME;
 
     for (const batch of this.#state.completionBatches) {
       const fade = computeFade(now, batch.createdAt, fadeMs);
       const haloAlpha = COMPLETION_HALO_MAX_ALPHA * fade;
       const borderAlpha = COMPLETION_BORDER_MAX_ALPHA * fade;
-      if (isMono) {
-        this.#traceAllFillRects(batch.coords, vp);
-        this.#fillCompletion(MONOCHROME_OVERLAY_STYLE, fade);
-        this.#traceAllInsetOverlayRects(batch.coords, vp, haloWidth);
-        this.#strokeHaloAndCore(
-          MONOCHROME_OVERLAY_STYLE,
-          haloWidth,
-          borderWidth,
-          haloAlpha,
-          borderAlpha,
-        );
-        continue;
-      }
       this.#bucketOverlayRects(batch.coords);
       for (const style of this.#activeStyles) {
         const offsets = this.#requireBucket(style);
         this.#traceIndexedFillRects(batch.coords, offsets, vp);
-        this.#fillCompletion(style, fade);
-        this.#traceIndexedInsetOverlayRects(batch.coords, offsets, vp, haloWidth);
+        this.#context.fillStyle = style;
+        this.#context.globalAlpha = COMPLETION_FILL_MAX_ALPHA * fade;
+        this.#context.fill();
+        this.#traceIndexedInsetRects(batch.coords, offsets, OVERLAY_RECT_OFFSET.x, vp, haloWidth);
         this.#strokeHaloAndCore(style, haloWidth, borderWidth, haloAlpha, borderAlpha);
       }
     }
-  }
-
-  #fillCompletion(style: string, fade: number): void {
-    this.#context.fillStyle = style;
-    this.#context.globalAlpha = COMPLETION_FILL_MAX_ALPHA * fade;
-    this.#context.fill();
   }
 
   #drawActiveRegions(vp: DrawViewport): void {
     const haloWidth = ACTIVE_HALO_WIDTH_PX * vp.pixelRatio;
     const coreWidth = ACTIVE_CORE_WIDTH_PX * vp.pixelRatio;
     const workers = this.#state.workers;
-    if (this.#indicators.colorMode === OVERLAY_COLOR_MONOCHROME) {
-      this.#context.beginPath();
-      for (let i = 0; i < workers.length; i += ACTIVE_WORKER_WORDS) {
-        this.#traceActiveWorkerRect(workers, i, vp, haloWidth);
-      }
-      this.#strokeHaloAndCore(
-        MONOCHROME_OVERLAY_STYLE,
-        haloWidth,
-        coreWidth,
-        ACTIVE_HALO_ALPHA,
-        ACTIVE_CORE_ALPHA,
-      );
-    } else {
-      this.#bucketActiveWorkers(workers, false);
-      for (const style of this.#activeStyles) {
-        const offsets = this.#requireBucket(style);
-        this.#context.beginPath();
-        for (const base of offsets) {
-          this.#traceActiveWorkerRect(workers, base, vp, haloWidth);
-        }
-        this.#strokeHaloAndCore(style, haloWidth, coreWidth, ACTIVE_HALO_ALPHA, ACTIVE_CORE_ALPHA);
-      }
+    this.#bucketActiveWorkers(workers, false);
+    for (const style of this.#activeStyles) {
+      const offsets = this.#requireBucket(style);
+      this.#traceIndexedInsetRects(workers, offsets, ACTIVE_WORKER_OFFSET.boundsX, vp, haloWidth);
+      this.#strokeHaloAndCore(style, haloWidth, coreWidth, ACTIVE_HALO_ALPHA, ACTIVE_CORE_ALPHA);
     }
     this.#drawActiveRegionBadges(workers, vp);
   }
@@ -277,20 +223,20 @@ export class OverlayRenderer {
     this.#context.globalAlpha = 1;
 
     for (let i = 0; i < workers.length; i += ACTIVE_WORKER_WORDS) {
-      const rw = readTelemetryWord(workers, i + 6) * vp.scaleX;
-      const rh = readTelemetryWord(workers, i + 7) * vp.scaleY;
+      const rw = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsW) * vp.scaleX;
+      const rh = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsH) * vp.scaleY;
       if (rh < minH) {
         continue;
       }
-      const packed = readTelemetryWord(workers, i);
+      const packed = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.packed);
       const label = formatWorkerBadge(unpackWorkerId(packed), unpackPassIndex(packed));
       const textMaxW = Math.ceil(label.length * fontSize * BADGE_CHAR_WIDTH_RATIO);
       const pillW = textMaxW + padX * 2;
       if (pillW + margin * 2 > rw) {
         continue;
       }
-      const rx = readTelemetryWord(workers, i + 4) * vp.scaleX + margin;
-      const ry = readTelemetryWord(workers, i + 5) * vp.scaleY + margin;
+      const rx = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsX) * vp.scaleX + margin;
+      const ry = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsY) * vp.scaleY + margin;
       this.#context.beginPath();
       this.#context.rect(rx, ry, pillW, pillH);
       this.#context.fillStyle = BADGE_BG_STYLE;
@@ -304,31 +250,15 @@ export class OverlayRenderer {
     const fadeMs = this.#indicators.fadeDurationMs;
     const haloWidth = SPLIT_HALO_WIDTH_PX * vp.pixelRatio;
     const coreWidth = SPLIT_CORE_WIDTH_PX * vp.pixelRatio;
-    const isMono = this.#indicators.colorMode === OVERLAY_COLOR_MONOCHROME;
 
     for (const batch of this.#state.splitBatches) {
       const fade = computeFade(now, batch.createdAt, fadeMs);
       const haloAlpha = SPLIT_HALO_MAX_ALPHA * fade;
       const coreAlpha = SPLIT_CORE_MAX_ALPHA * fade;
-      if (isMono) {
-        this.#traceAllInsetOverlayRects(batch.coords, vp, haloWidth);
-        this.#strokeHaloAndCore(
-          MONOCHROME_OVERLAY_STYLE,
-          haloWidth,
-          coreWidth,
-          haloAlpha,
-          coreAlpha,
-        );
-        continue;
-      }
       this.#bucketOverlayRects(batch.coords);
       for (const style of this.#activeStyles) {
-        this.#traceIndexedInsetOverlayRects(
-          batch.coords,
-          this.#requireBucket(style),
-          vp,
-          haloWidth,
-        );
+        const offsets = this.#requireBucket(style);
+        this.#traceIndexedInsetRects(batch.coords, offsets, OVERLAY_RECT_OFFSET.x, vp, haloWidth);
         this.#strokeHaloAndCore(style, haloWidth, coreWidth, haloAlpha, coreAlpha);
       }
     }
@@ -337,35 +267,21 @@ export class OverlayRenderer {
   #drawTrails(now: number, vp: DrawViewport): void {
     const fadeMs = this.#indicators.fadeDurationMs;
     this.#context.lineCap = "round";
-    if (this.#indicators.colorMode === OVERLAY_COLOR_MONOCHROME) {
-      this.#clearTrailBands();
-      for (const ring of this.#state.trails.values()) {
-        this.#collectRingTrailSegments(ring, now, fadeMs, vp);
-      }
-      this.#flushTrailBands(MONOCHROME_OVERLAY_STYLE, vp.pixelRatio);
-      return;
+    this.#activeTrailStyles.length = 0;
+    for (const ring of this.#state.trails.values()) {
+      this.#collectRingTrailSegments(ring, now, fadeMs, vp);
     }
-    this.#resetStyleBuckets();
-    for (const [workerId, ring] of this.#state.trails) {
-      if (ring.length >= 2) {
-        const style = resolveOverlayStyle(ring.packed, this.#indicators.colorMode);
-        this.#pushStyleOffset(style, workerId);
-      }
+    for (const style of this.#activeTrailStyles) {
+      const entry = this.#trailStyleBands.get(style);
+      assert(entry !== undefined, "Active trail style bucket missing");
+      this.#flushTrailBands(entry.bands, style, vp.pixelRatio);
+      entry.active = false;
     }
-    for (const style of this.#activeStyles) {
-      this.#clearTrailBands();
-      for (const workerId of this.#requireBucket(style)) {
-        const ring = this.#state.trails.get(workerId);
-        if (ring) {
-          this.#collectRingTrailSegments(ring, now, fadeMs, vp);
-        }
-      }
-      this.#flushTrailBands(style, vp.pixelRatio);
-    }
+    this.#activeTrailStyles.length = 0;
   }
 
   #collectRingTrailSegments(
-    ring: WorkerTrailRing,
+    ring: ReadonlyWorkerTrailRing,
     now: number,
     fadeMs: number,
     vp: DrawViewport,
@@ -373,16 +289,18 @@ export class OverlayRenderer {
     if (ring.length < 2) {
       return;
     }
+    const colorMode = this.#indicators.colorMode;
     const count = ring.length - 1;
     let prevIdx = ring.head;
     for (let offset = 1; offset < ring.length; offset += 1) {
       const currIdx = (ring.head + offset) % MAX_TRAIL_SAMPLES;
       if (ring.breakBefore[currIdx] === 0) {
-        const createdAt = ring.timestamps[currIdx] ?? now;
+        const createdAt = ring.timestamps[currIdx];
+        assert(createdAt !== undefined, "Trail sample timestamp out of bounds");
         const intensity = computeFade(now, createdAt, fadeMs) * (offset / count);
         const bandIndex = Math.min(TRAIL_BAND_COUNT - 1, Math.floor(intensity * TRAIL_BAND_COUNT));
-        const band = this.#trailBands[bandIndex];
-        assert(band !== undefined, "Trail band index out of bounds");
+        const style = resolveOverlayStyle(readTelemetryWord(ring.packed, currIdx), colorMode);
+        const band = this.#acquireTrailBand(style, bandIndex);
         band.push(
           (readTelemetryWord(ring.x, prevIdx) + 0.5) * vp.scaleX,
           (readTelemetryWord(ring.y, prevIdx) + 0.5) * vp.scaleY,
@@ -394,10 +312,26 @@ export class OverlayRenderer {
     }
   }
 
-  #flushTrailBands(style: string, pixelRatio: number): void {
+  #acquireTrailBand(style: string, bandIndex: number): number[] {
+    let entry = this.#trailStyleBands.get(style);
+    if (!entry) {
+      entry = { bands: Array.from({ length: TRAIL_BAND_COUNT }, () => []), active: false };
+      this.#trailStyleBands.set(style, entry);
+    }
+    if (!entry.active) {
+      entry.active = true;
+      this.#activeTrailStyles.push(style);
+    }
+    const band = entry.bands[bandIndex];
+    assert(band !== undefined, "Trail band index out of bounds");
+    return band;
+  }
+
+  #flushTrailBands(bands: readonly number[][], style: string, pixelRatio: number): void {
     for (let bandIndex = 0; bandIndex < TRAIL_BAND_COUNT; bandIndex += 1) {
-      const coords = this.#trailBands[bandIndex];
-      if (!coords || coords.length === 0) {
+      const coords = bands[bandIndex];
+      assert(coords !== undefined, "Trail band missing");
+      if (coords.length === 0) {
         continue;
       }
       const ratio = (bandIndex + 1) / TRAIL_BAND_COUNT;
@@ -405,9 +339,10 @@ export class OverlayRenderer {
         (TRAIL_MIN_WIDTH_PX + (TRAIL_MAX_WIDTH_PX - TRAIL_MIN_WIDTH_PX) * ratio) * pixelRatio;
       this.#context.beginPath();
       for (let i = 0; i < coords.length; i += 4) {
-        this.#context.moveTo(coords[i] ?? 0, coords[i + 1] ?? 0);
-        this.#context.lineTo(coords[i + 2] ?? 0, coords[i + 3] ?? 0);
+        this.#context.moveTo(readTrailCoord(coords, i), readTrailCoord(coords, i + 1));
+        this.#context.lineTo(readTrailCoord(coords, i + 2), readTrailCoord(coords, i + 3));
       }
+      coords.length = 0;
       this.#strokeHaloAndCore(
         style,
         coreWidth + TRAIL_HALO_EXTRA_PX * pixelRatio,
@@ -423,50 +358,19 @@ export class OverlayRenderer {
     const haloWidth = CURSOR_HALO_WIDTH_PX * vp.pixelRatio;
     const ringWidth = CURSOR_RING_WIDTH_PX * vp.pixelRatio;
     const workers = this.#state.workers;
-    if (this.#indicators.colorMode === OVERLAY_COLOR_MONOCHROME) {
-      this.#context.beginPath();
-      for (let i = 0; i < workers.length; i += ACTIVE_WORKER_WORDS) {
-        this.#traceCursorArcIfPresent(workers, i, vp, radius);
-      }
-      this.#strokeHaloAndCore(
-        MONOCHROME_OVERLAY_STYLE,
-        haloWidth,
-        ringWidth,
-        CURSOR_HALO_ALPHA,
-        CURSOR_RING_ALPHA,
-      );
-      return;
-    }
     this.#bucketActiveWorkers(workers, true);
     for (const style of this.#activeStyles) {
       this.#context.beginPath();
       for (const base of this.#requireBucket(style)) {
-        this.#traceCursorArc(workers, base, vp, radius);
+        const centerX =
+          (readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.cursorX) + 0.5) * vp.scaleX;
+        const centerY =
+          (readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.cursorY) + 0.5) * vp.scaleY;
+        this.#context.moveTo(centerX + radius, centerY);
+        this.#context.arc(centerX, centerY, radius, 0, FULL_CIRCLE_RADIANS);
       }
       this.#strokeHaloAndCore(style, haloWidth, ringWidth, CURSOR_HALO_ALPHA, CURSOR_RING_ALPHA);
     }
-  }
-
-  #traceCursorArcIfPresent(
-    workers: Uint32Array,
-    base: number,
-    vp: DrawViewport,
-    radius: number,
-  ): void {
-    if (
-      readTelemetryWord(workers, base + 2) === NO_CURSOR_COORD
-      && readTelemetryWord(workers, base + 3) === NO_CURSOR_COORD
-    ) {
-      return;
-    }
-    this.#traceCursorArc(workers, base, vp, radius);
-  }
-
-  #traceCursorArc(workers: Uint32Array, base: number, vp: DrawViewport, radius: number): void {
-    const centerX = (readTelemetryWord(workers, base + 2) + 0.5) * vp.scaleX;
-    const centerY = (readTelemetryWord(workers, base + 3) + 0.5) * vp.scaleY;
-    this.#context.moveTo(centerX + radius, centerY);
-    this.#context.arc(centerX, centerY, radius, 0, FULL_CIRCLE_RADIANS);
   }
 
   #strokeHaloAndCore(
@@ -491,7 +395,10 @@ export class OverlayRenderer {
     this.#resetStyleBuckets();
     const colorMode = this.#indicators.colorMode;
     for (let i = 0; i < coords.length; i += OVERLAY_RECT_WORDS) {
-      const style = resolveOverlayStyle(readTelemetryWord(coords, i), colorMode);
+      const style = resolveOverlayStyle(
+        readTelemetryWord(coords, i + OVERLAY_RECT_OFFSET.packed),
+        colorMode,
+      );
       this.#pushStyleOffset(style, i);
     }
   }
@@ -502,12 +409,15 @@ export class OverlayRenderer {
     for (let i = 0; i < workers.length; i += ACTIVE_WORKER_WORDS) {
       if (
         requireCursor
-        && readTelemetryWord(workers, i + 2) === NO_CURSOR_COORD
-        && readTelemetryWord(workers, i + 3) === NO_CURSOR_COORD
+        && readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.cursorX) === NO_CURSOR_COORD
+        && readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.cursorY) === NO_CURSOR_COORD
       ) {
         continue;
       }
-      const style = resolveOverlayStyle(readTelemetryWord(workers, i), colorMode);
+      const style = resolveOverlayStyle(
+        readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.packed),
+        colorMode,
+      );
       this.#pushStyleOffset(style, i);
     }
   }
@@ -515,9 +425,8 @@ export class OverlayRenderer {
   #resetStyleBuckets(): void {
     for (const style of this.#activeStyles) {
       const bucket = this.#styleBuckets.get(style);
-      if (bucket) {
-        bucket.length = 0;
-      }
+      assert(bucket !== undefined, "Active style bucket missing");
+      bucket.length = 0;
     }
     this.#activeStyles.length = 0;
   }
@@ -540,84 +449,36 @@ export class OverlayRenderer {
     return bucket;
   }
 
-  #clearTrailBands(): void {
-    for (const band of this.#trailBands) {
-      band.length = 0;
-    }
-  }
-
-  #traceAllFillRects(coords: Uint32Array, vp: DrawViewport): void {
-    this.#context.beginPath();
-    for (let i = 0; i < coords.length; i += OVERLAY_RECT_WORDS) {
-      this.#traceFillRect(coords, i, vp);
-    }
-  }
-
   #traceIndexedFillRects(coords: Uint32Array, offsets: readonly number[], vp: DrawViewport): void {
     this.#context.beginPath();
     for (const base of offsets) {
-      this.#traceFillRect(coords, base, vp);
-    }
-  }
-
-  #traceFillRect(coords: Uint32Array, base: number, vp: DrawViewport): void {
-    const x = readTelemetryWord(coords, base + 1);
-    const y = readTelemetryWord(coords, base + 2);
-    const width = readTelemetryWord(coords, base + 3);
-    const height = readTelemetryWord(coords, base + 4);
-    this.#context.rect(x * vp.scaleX, y * vp.scaleY, width * vp.scaleX, height * vp.scaleY);
-  }
-
-  #traceAllInsetOverlayRects(coords: Uint32Array, vp: DrawViewport, haloWidth: number): void {
-    this.#context.beginPath();
-    for (let i = 0; i < coords.length; i += OVERLAY_RECT_WORDS) {
-      this.#traceInsetRect(
-        readTelemetryWord(coords, i + 1) * vp.scaleX,
-        readTelemetryWord(coords, i + 2) * vp.scaleY,
-        readTelemetryWord(coords, i + 3) * vp.scaleX,
-        readTelemetryWord(coords, i + 4) * vp.scaleY,
-        haloWidth,
+      this.#context.rect(
+        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.x) * vp.scaleX,
+        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.y) * vp.scaleY,
+        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.width) * vp.scaleX,
+        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.height) * vp.scaleY,
       );
     }
   }
 
-  #traceIndexedInsetOverlayRects(
-    coords: Uint32Array,
+  #traceIndexedInsetRects(
+    words: Uint32Array,
     offsets: readonly number[],
+    rectFieldOffset: number,
     vp: DrawViewport,
     haloWidth: number,
   ): void {
     this.#context.beginPath();
     for (const base of offsets) {
-      this.#traceInsetRect(
-        readTelemetryWord(coords, base + 1) * vp.scaleX,
-        readTelemetryWord(coords, base + 2) * vp.scaleY,
-        readTelemetryWord(coords, base + 3) * vp.scaleX,
-        readTelemetryWord(coords, base + 4) * vp.scaleY,
-        haloWidth,
-      );
+      const rectBase = base + rectFieldOffset;
+      const x = readTelemetryWord(words, rectBase) * vp.scaleX;
+      const y = readTelemetryWord(words, rectBase + 1) * vp.scaleY;
+      const width = readTelemetryWord(words, rectBase + 2) * vp.scaleX;
+      const height = readTelemetryWord(words, rectBase + 3) * vp.scaleY;
+      const insetX = width > haloWidth ? haloWidth * 0.5 : 0;
+      const insetY = height > haloWidth ? haloWidth * 0.5 : 0;
+      this.#context.rect(x + insetX, y + insetY, width - insetX * 2, height - insetY * 2);
     }
-  }
-
-  #traceActiveWorkerRect(
-    workers: Uint32Array,
-    base: number,
-    vp: DrawViewport,
-    haloWidth: number,
-  ): void {
-    this.#traceInsetRect(
-      readTelemetryWord(workers, base + 4) * vp.scaleX,
-      readTelemetryWord(workers, base + 5) * vp.scaleY,
-      readTelemetryWord(workers, base + 6) * vp.scaleX,
-      readTelemetryWord(workers, base + 7) * vp.scaleY,
-      haloWidth,
-    );
-  }
-
-  #traceInsetRect(x: number, y: number, width: number, height: number, haloWidth: number): void {
-    const insetX = width > haloWidth ? haloWidth * 0.5 : 0;
-    const insetY = height > haloWidth ? haloWidth * 0.5 : 0;
-    this.#context.rect(x + insetX, y + insetY, width - insetX * 2, height - insetY * 2);
   }
 }
 
@@ -625,4 +486,10 @@ function hasVisibleLayer(layers: LayerVisibility): boolean {
   return (
     layers.completions || layers.activeRegions || layers.splits || layers.trails || layers.cursors
   );
+}
+
+function readTrailCoord(coords: readonly number[], index: number): number {
+  const value = coords[index];
+  assert(value !== undefined, "Trail segment coordinates truncated");
+  return value;
 }

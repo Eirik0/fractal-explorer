@@ -9,7 +9,9 @@ description: >-
 # Stratum `S0` Verifiers & Language Server (`tarski_core` / `tarski_lsp`)
 
 Repository-wide static verification lives natively in the isolated 3-crate `tools/tarski/` Rust
-workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`):
+workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`, with
+`[profile.dev.package."*"] opt-level = 2` in `tools/tarski/Cargo.toml` so dev AST parser
+dependencies run optimized):
 
 - **`tarski_core` (`tools/tarski/crates/tarski_core/`):** Pure, zero-Git, zero-symbol-parser
   verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots (`check_vfs`,
@@ -51,13 +53,26 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`):
    `rust-mod-sorted`, `rust-item-spacing`, `ts-declaration-spacing`, `html-attr-sorted`,
    `css-property-order`, and `config-sorted`, preserving attached comments and leaving mid-list
    blank-line banners or duplicate-key blocks diagnostic-only); keep semantic rules diagnostic-only.
-3. **Single-parse per-language architecture (`rules/` + `lang/`):**
+3. **Single-parse per-language & cross-file graph architecture (`rules/`, `lang/`, `rust_graph/`,
+   `toml_scan`, & `topology/`):**
    - **Shared rule engines (`rules/`):** Language-agnostic primitives with zero downward dependency
      on `lang/` or `topology/`: `comments` (comment scanning, banners/`TODO`, `is_test_like_path`),
      `ordering` (`ByteSpan`-aware monotonic visibility/constructor band checker), `stepdown`
      (`Ord`-tiered Tarjan Call-DAG Stepdown), `proofs`/`proof_symbols`/`proof_links` (`proof-ref:`,
      `**Symbols:**` parity, and `DocumentLink` resolution), `text_fix` (`LineIndex`, trivia
      attachment, and slot permutation), and `rust_cfg` (`#[cfg(test)]` predicates).
+   - **Hoisted crate/manifest graphs (`crate::rust_graph`, `crate::toml_scan`) & `topology/`:**
+     `crate::rust_graph` (`rust_graph/{scan,visibility,deps}.rs`) provides the shared
+     macro-token-aware production crate scanner powering `rust-mod-cycle`, `rust-test-only-pub`
+     (top-level `pub(crate)`/`pub(super)` items with zero production callers outside the defining
+     module and zero transitive signature exposure), and `rust-test-only-dep` (`Cargo.toml`
+     `[dependencies]`/`[build-dependencies]` with zero production references), sharing
+     `crate::toml_scan` with `topology/`. `topology/` enforces directory-level stem budgets in batch
+     `check_vfs_raw`, plus file-scoped strata isolation, file budgets, `doc-path-parity` (verifying
+     repo-rooted inline-code paths across `AGENTS.md`, `README.md`, `.agents/`, and `docs/`),
+     `knip-contract-parity` (`knip.json` `!` production entry parity), and
+     `review-specialist-overlap` (pairwise disjointness across `[[review.specialists]]`) in both
+     `check_vfs_raw` and `check_file`.
    - **Uniform language analyzers (`lang/`):** `lang.rs` dispatches each file once to its language
      analyzer (`css`, `html`, `markdown`, `python`, `rust`, `ts`), parsing `.rs`, `.ts`, `.py`,
      `.css`, and `.html` at most once per `check_vfs_raw` or `check_file` call. Adding a rule to any
