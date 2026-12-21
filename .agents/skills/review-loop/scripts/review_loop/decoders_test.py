@@ -5,13 +5,10 @@ from pathlib import Path
 from review_loop import decoders
 
 
-def test_json_and_project_review_decoders_parse_full_embedded_and_toml_payloads(
+def test_json_and_project_review_decoders_parse_full_and_toml_payloads(
   tmp_path: Path,
 ) -> None:
   assert decoders.load_json_value('{"status": "clean"}') == {"status": "clean"}
-  val, idx = decoders.raw_decode_json_value('prefix {"k": 1} suffix', 7)
-  assert val == {"k": 1}
-  assert idx == 15
 
   fallback = decoders.load_project_review_config(tmp_path)
   assert fallback.project_name == ""

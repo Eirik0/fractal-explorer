@@ -51,6 +51,11 @@ MAX_NARROW_SPAN_LINES = 40
 MAX_HULL_MERGE_GAP = 5
 MIN_TOKEN_LENGTH = 2
 MAX_TRAILING_LOC_SEGMENTS = 2
+MIN_CONTAINMENT_SHARED_TOKENS = 4
+MIN_CROSS_SYMBOL_TITLE_TOKENS = 6
+MIN_SYM_MENTION_DEFECT_TOKENS = 2
+CONTAINMENT_NUMERATOR = 3
+CONTAINMENT_DENOMINATOR = 5
 
 STOP_WORDS = frozenset(
   {
@@ -113,9 +118,7 @@ def aggregate_findings(
         cast("Mapping[str, object]", raw_item),
         root_prefix,
       )
-      matched_cluster = next(
-        (c for c in clusters if any(_are_duplicates(member, indexed) for member in c)), None
-      )
+      matched_cluster = next((c for c in clusters if _can_join_cluster(c, indexed)), None)
       if matched_cluster is None:
         clusters.append([indexed])
       else:
@@ -135,6 +138,34 @@ def aggregate_findings(
   return auto_fix, needs_decision
 
 
+def merge_promoted_auto_fixes(
+  surviving_auto: Sequence[Mapping[str, object]],
+  promoted_auto: Sequence[Mapping[str, object]],
+  *,
+  repo_root: Path = DEFAULT_REPO_ROOT,
+) -> list[dict[str, object]]:
+  """Fuse Stage-2 Arbiter promoted_auto_fixes into matching surviving Stage-1 auto_fix items."""
+  if not promoted_auto:
+    return [dict(item) for item in surviving_auto]
+
+  root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
+  surviving_count = len(surviving_auto)
+  clusters: list[list[_IndexedFinding]] = [
+    [_index_finding(idx - surviving_count, "", item, root_prefix, stage_tier=0)]
+    for idx, item in enumerate(surviving_auto)
+  ]
+  for prom_idx, prom_item in enumerate(promoted_auto):
+    indexed = _index_finding(prom_idx, "", prom_item, root_prefix, stage_tier=1)
+    matched_cluster = next((c for c in clusters if _can_join_cluster(c, indexed)), None)
+    if matched_cluster is None:
+      clusters.append([indexed])
+    else:
+      matched_cluster.append(indexed)
+  merged = [_fuse_cluster(cluster) for cluster in clusters]
+  merged.sort(key=_finding_sort_key)
+  return merged
+
+
 def normalize_repo_path(raw_file: str, repo_root: Path = DEFAULT_REPO_ROOT) -> str:
   """Normalize a file path (with optional :line[:col] suffix) to a repo-relative POSIX path."""
   root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
@@ -144,12 +175,15 @@ def normalize_repo_path(raw_file: str, repo_root: Path = DEFAULT_REPO_ROOT) -> s
 @dataclasses.dataclass(frozen=True)
 class _IndexedFinding:
   lens_index: int
+  stage_tier: int
   reviewer: str
   file_key: str
   line_start: int
   line_end: int
   norm_symbol: str
+  sym_tokens: frozenset[str]
   norm_title: str
+  title_tokens: frozenset[str]
   defect_tokens: frozenset[str]
   raw: Mapping[str, object]
 
@@ -159,6 +193,8 @@ def _index_finding(
   reviewer: str,
   finding: Mapping[str, object],
   root_prefix: str,
+  *,
+  stage_tier: int = 0,
 ) -> _IndexedFinding:
   file_key = _normalize_file_key(str(finding.get("file", "")), root_prefix)
   raw_start = int(cast("int", finding.get("line_start", 1)))
@@ -168,21 +204,27 @@ def _index_finding(
 
   symbol = str(finding.get("symbol", "")).strip()
   norm_symbol = symbol.rsplit("::", 1)[-1].rsplit(".", 1)[-1].rstrip("_").lower()
-  excluded = _tokenize(f"{file_key} {symbol}")
+  file_tokens = _tokenize(file_key)
+  sym_tokens = _tokenize(symbol) - file_tokens
+  excluded = file_tokens | sym_tokens
 
   title = str(finding.get("title", "")).strip()
+  title_tokens = _tokenize(title) - file_tokens
   why = str(finding.get("why", ""))
   recommendation = str(finding.get("recommendation", ""))
   defect_tokens = _tokenize(f"{title} {why} {recommendation}") - excluded
 
   return _IndexedFinding(
     lens_index=lens_index,
+    stage_tier=stage_tier,
     reviewer=reviewer,
     file_key=file_key,
     line_start=line_start,
     line_end=line_end,
     norm_symbol=norm_symbol,
+    sym_tokens=sym_tokens,
     norm_title=title.lower(),
+    title_tokens=title_tokens,
     defect_tokens=defect_tokens,
     raw=finding,
   )
@@ -231,25 +273,103 @@ def _emit_token(buf: list[str], tokens: set[str]) -> None:
   buf.clear()
 
 
-def _are_duplicates(left: _IndexedFinding, right: _IndexedFinding) -> bool:
-  if left.file_key != right.file_key:
+def _can_join_cluster(
+  cluster: Sequence[_IndexedFinding],
+  candidate: _IndexedFinding,
+) -> bool:
+  if any(member.lens_index == candidate.lens_index for member in cluster):
     return False
+  if not any(_are_duplicates(member, candidate) for member in cluster):
+    return False
+  conflicting = (
+    [
+      member
+      for member in cluster
+      if member.norm_symbol and member.norm_symbol != candidate.norm_symbol
+    ]
+    if candidate.norm_symbol
+    else []
+  )
+  if not conflicting:
+    return True
+  return all(_are_distinct_symbol_duplicates(member, candidate) for member in conflicting)
+
+
+def _are_duplicates(left: _IndexedFinding, right: _IndexedFinding) -> bool:
+  if left.lens_index == right.lens_index or left.file_key != right.file_key:
+    return False
+  distinct_symbols = (
+    bool(left.norm_symbol) and bool(right.norm_symbol) and left.norm_symbol != right.norm_symbol
+  )
+  if distinct_symbols:
+    return _are_distinct_symbol_duplicates(left, right)
+  if left.norm_title == right.norm_title or _mentions_specific_symbol(left, right):
+    return True
+  return (
+    _are_direct_duplicates(left, right)
+    or _has_containment(left.defect_tokens, right.defect_tokens)
+    or _has_containment(left.title_tokens, right.title_tokens)
+  )
+
+
+def _are_distinct_symbol_duplicates(left: _IndexedFinding, right: _IndexedFinding) -> bool:
   if left.norm_title == right.norm_title:
     return True
+  if _spans_are_close(left, right) and _has_containment(left.title_tokens, right.title_tokens):
+    return True
+  return _has_containment(
+    left.title_tokens,
+    right.title_tokens,
+    min_shared=MIN_CROSS_SYMBOL_TITLE_TOKENS,
+  )
 
+
+def _mentions_specific_symbol(left: _IndexedFinding, right: _IndexedFinding) -> bool:
+  if bool(left.norm_symbol) == bool(right.norm_symbol):
+    return False
+  non_empty = left if left.norm_symbol else right
+  empty = right if left.norm_symbol else left
+  return (
+    bool(non_empty.sym_tokens)
+    and non_empty.sym_tokens <= empty.title_tokens
+    and len(left.defect_tokens & right.defect_tokens) >= MIN_SYM_MENTION_DEFECT_TOKENS
+  )
+
+
+def _are_direct_duplicates(left: _IndexedFinding, right: _IndexedFinding) -> bool:
+  min_shared = (
+    MIN_SYM_MENTION_DEFECT_TOKENS
+    if left.raw.get("disposition") != right.raw.get("disposition")
+    else 1
+  )
+  if len(left.defect_tokens & right.defect_tokens) < min_shared:
+    return False
+  same_symbol = bool(left.norm_symbol) and left.norm_symbol == right.norm_symbol
+  return _spans_are_close(left, right) or same_symbol
+
+
+def _spans_are_close(left: _IndexedFinding, right: _IndexedFinding) -> bool:
   gap = max(0, max(left.line_start, right.line_start) - min(left.line_end, right.line_end))
   max_len = max(left.line_end - left.line_start + 1, right.line_end - right.line_start + 1)
-  spans_close = gap <= MAX_CLOSE_SPAN_GAP and max_len <= MAX_NARROW_SPAN_LINES
-  same_symbol = bool(left.norm_symbol) and left.norm_symbol == right.norm_symbol
+  return gap <= MAX_CLOSE_SPAN_GAP and max_len <= MAX_NARROW_SPAN_LINES
 
-  return (spans_close or same_symbol) and bool(left.defect_tokens & right.defect_tokens)
+
+def _has_containment(
+  left_tokens: frozenset[str],
+  right_tokens: frozenset[str],
+  *,
+  min_shared: int = MIN_CONTAINMENT_SHARED_TOKENS,
+) -> bool:
+  shared = left_tokens & right_tokens
+  if len(shared) < min_shared:
+    return False
+  min_tokens = min(len(left_tokens), len(right_tokens))
+  return len(shared) * CONTAINMENT_DENOMINATOR >= min_tokens * CONTAINMENT_NUMERATOR
 
 
 def _fuse_cluster(cluster: list[_IndexedFinding]) -> dict[str, object]:
   best = max(cluster, key=_representative_priority)
-  reviewers = list(
-    dict.fromkeys(m.reviewer for m in sorted(cluster, key=lambda item: item.lens_index))
-  )
+  reviewers = _collect_cluster_reviewers(cluster)
 
   best_severity = min(
     (str(m.raw.get("severity", "low")) for m in cluster), key=lambda s: SEVERITY_RANK.get(s, 3)
@@ -269,18 +389,18 @@ def _fuse_cluster(cluster: list[_IndexedFinding]) -> dict[str, object]:
         if alt_str and alt_str not in alternatives:
           alternatives.append(alt_str)
 
-  min_start = min(m.line_start for m in cluster)
-  max_end = max(m.line_end for m in cluster)
-  span_gap = max(0, max(m.line_start for m in cluster) - min(m.line_end for m in cluster))
-  line_start, line_end = (
-    (min_start, max_end) if span_gap <= MAX_HULL_MERGE_GAP else (best.line_start, best.line_end)
-  )
+  line_start, line_end, symbol = _resolve_cluster_location(cluster, best)
+  reachability = _resolve_cluster_reachability(cluster, best)
+  recommendation = _resolve_cluster_recommendation(cluster, best)
 
   fused: dict[str, object] = {
     **best.raw,
     "file": best.file_key,
     "line_start": line_start,
     "line_end": line_end,
+    "symbol": symbol,
+    "reachability": reachability,
+    "recommendation": recommendation,
     "disposition": disposition,
     "severity": best_severity,
     "reviewers": reviewers,
@@ -288,6 +408,74 @@ def _fuse_cluster(cluster: list[_IndexedFinding]) -> dict[str, object]:
   if alternatives:
     fused["alternatives"] = alternatives
   return fused
+
+
+def _collect_cluster_reviewers(cluster: Sequence[_IndexedFinding]) -> list[str]:
+  ordered: list[str] = []
+  for member in sorted(cluster, key=lambda item: item.lens_index):
+    raw_revs = member.raw.get("reviewers")
+    if isinstance(raw_revs, Sequence) and not isinstance(raw_revs, (str, bytes)):
+      for rev in cast("Sequence[object]", raw_revs):
+        rev_str = str(rev).strip()
+        if rev_str and rev_str not in ordered:
+          ordered.append(rev_str)
+    elif member.reviewer and member.reviewer not in ordered:
+      ordered.append(member.reviewer)
+  return ordered
+
+
+def _resolve_cluster_location(
+  cluster: Sequence[_IndexedFinding],
+  best: _IndexedFinding,
+) -> tuple[int, int, str]:
+  raw_best_sym = str(best.raw.get("symbol", "")).strip()
+  anchor = (
+    best
+    if best.norm_symbol
+    else max(
+      (m for m in cluster if m.norm_symbol),
+      key=_representative_priority,
+      default=best,
+    )
+  )
+  symbol = raw_best_sym or str(anchor.raw.get("symbol", "")).strip()
+  located = [m for m in cluster if m.norm_symbol] if anchor.norm_symbol else list(cluster)
+  min_start = min(m.line_start for m in located)
+  max_end = max(m.line_end for m in located)
+  span_gap = max(0, max(m.line_start for m in located) - min(m.line_end for m in located))
+  line_start, line_end = (
+    (min_start, max_end) if span_gap <= MAX_HULL_MERGE_GAP else (anchor.line_start, anchor.line_end)
+  )
+  return line_start, line_end, symbol
+
+
+def _resolve_cluster_reachability(
+  cluster: Sequence[_IndexedFinding],
+  best: _IndexedFinding,
+) -> str:
+  best_reach = str(best.raw.get("reachability", "")).strip()
+  if best_reach:
+    return best_reach
+  donor = max(
+    (m for m in cluster if str(m.raw.get("reachability", "")).strip()),
+    key=_representative_priority,
+    default=None,
+  )
+  return str(donor.raw.get("reachability", "")).strip() if donor is not None else ""
+
+
+def _resolve_cluster_recommendation(
+  cluster: Sequence[_IndexedFinding],
+  best: _IndexedFinding,
+) -> str:
+  arbiter_donor = max(
+    (m for m in cluster if m.stage_tier > 0 and str(m.raw.get("recommendation", "")).strip()),
+    key=_representative_priority,
+    default=None,
+  )
+  if arbiter_donor is not None:
+    return str(arbiter_donor.raw.get("recommendation", "")).strip()
+  return str(best.raw.get("recommendation", ""))
 
 
 def _representative_priority(item: _IndexedFinding) -> tuple[int, int, int, int]:

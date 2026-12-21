@@ -9,10 +9,13 @@ import pytest
 from review_loop import git_diff
 from review_loop.git_diff import (
   MAX_INLINE_DIFF_CHARS,
+  MAX_UNTRACKED_FILE_BYTES,
+  capture_worktree_tree_sha,
   collect_changes,
+  collect_changes_from_trees,
+  is_valid_git_tree,
   resolve_base,
   resolve_tarski_binary,
-  slice_diff_bundle,
 )
 from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
 
@@ -271,7 +274,7 @@ def test_resolve_tarski_binary_tracks_workspace_core_and_ignores_lsp(
   assert len(cargo_calls) == 2
 
 
-def test_collect_changes_and_slice_preserve_tracked_marker_text_and_commit_range_omission(
+def test_collect_changes_preserves_tracked_marker_text_and_commit_range_omission(
   tmp_path: Path,
 ) -> None:
   repo = init_git_repo(tmp_path)
@@ -295,8 +298,107 @@ def test_collect_changes_and_slice_preserve_tracked_marker_text_and_commit_range
   assert by_path["keep.rs"].pre_omitted is False
   assert by_path["gone.rs"].can_omit is False
 
-  sliced = slice_diff_bundle(range_bundle, ("keep.rs",))
-  assert sliced.is_focus_sliced is True
-  assert sliced.omitted_files == ()
-  assert "inspect via read_file" in sliced.inline_diff
-  assert "gone.rs" not in sliced.inline_diff
+
+def test_capture_worktree_tree_sha_and_tree_diff_isolate_index_and_untracked_files(
+  tmp_path: Path,
+) -> None:
+  repo = init_git_repo(tmp_path)
+  (repo / "tracked.rs").write_text("pub fn v0() -> u32 { 0 }\n", encoding="utf-8")
+  git_commit_all(repo, "init")
+
+  (repo / "tracked.rs").write_text("pub fn v1() -> u32 { 1 }\n", encoding="utf-8")
+  run_git_cmd(repo, "add", "tracked.rs")
+  (repo / "tracked.rs").write_text("pub fn v1_unstaged() -> u32 { 2 }\n", encoding="utf-8")
+  (repo / "untracked_stable.rs").write_text("pub const STABLE: u32 = 1;\n", encoding="utf-8")
+  (repo / "untracked_edited.rs").write_text("pub const VAL: u32 = 1;\n", encoding="utf-8")
+  cache_file = repo / ".cache" / "review_loop_pass1.json"
+  cache_file.parent.mkdir(parents=True, exist_ok=True)
+  cache_file.write_text('{"stub": true}\n', encoding="utf-8")
+
+  cached_before = git_diff.run_git(repo, "diff", "--cached")
+  assert "pub fn v1()" in cached_before
+  pass1_tree = capture_worktree_tree_sha(repo)
+  assert is_valid_git_tree(repo, pass1_tree)
+  assert not is_valid_git_tree(repo, "HEAD")
+  assert not is_valid_git_tree(repo, "deadbeef" * 5)
+  assert not is_valid_git_tree(repo, "--bad")
+  assert git_diff.run_git(repo, "diff", "--cached") == cached_before
+
+  (repo / "untracked_edited.rs").write_text("pub const VAL: u32 = 9;\n", encoding="utf-8")
+  (repo / "new_pass2.rs").write_text("pub fn pass2_only() {}\n", encoding="utf-8")
+  pass2_tree = capture_worktree_tree_sha(repo)
+
+  delta = collect_changes_from_trees(pass1_tree, pass2_tree, repo_root=repo)
+  assert set(delta.changed_files) == {"untracked_edited.rs", "new_pass2.rs"}
+  assert "tracked.rs" not in delta.changed_files
+  assert "untracked_stable.rs" not in delta.changed_files
+  assert ".cache/review_loop_pass1.json" not in delta.changed_files
+  assert "pub const VAL: u32 = 9;" in delta.inline_diff
+  assert "pub fn pass2_only()" in delta.inline_diff
+
+  with pytest.raises(ValueError, match="Invalid or unavailable base git tree"):
+    collect_changes_from_trees("0" * 40, pass2_tree, repo_root=repo)
+
+  # Also verify repos whose .gitignore ignores .cache/ succeed cleanly.
+  (repo / ".gitignore").write_text(".cache/\n", encoding="utf-8")
+  git_commit_all(repo, "add gitignore")
+  cache_file.write_text('{"stub": 2}\n', encoding="utf-8")
+  ignored_tree = capture_worktree_tree_sha(repo)
+  assert is_valid_git_tree(repo, ignored_tree)
+
+
+def test_capture_worktree_tree_sha_preserves_tracked_ignored_files_and_bounds_oversized_untracked(
+  tmp_path: Path,
+) -> None:
+  repo = init_git_repo(tmp_path)
+  (repo / ".gitignore").write_text(".cache/\nignored_tracked.rs\n", encoding="utf-8")
+  (repo / "ignored_tracked.rs").write_text("pub const IGN: u32 = 1;\n", encoding="utf-8")
+  run_git_cmd(repo, "add", ".gitignore")
+  run_git_cmd(repo, "add", "-f", "ignored_tracked.rs")
+  run_git_cmd(repo, "commit", "--no-gpg-sign", "-m", "track ignored fixture")
+  (repo / "huge_dump.txt").write_text("d" * (MAX_UNTRACKED_FILE_BYTES + 1_024), encoding="utf-8")
+
+  ignored_p1 = capture_worktree_tree_sha(repo)
+  assert is_valid_git_tree(repo, ignored_p1)
+  (repo / "ignored_tracked.rs").write_text("pub const IGN: u32 = 2;\n", encoding="utf-8")
+  (repo / "huge_dump.txt").write_text("e" * (MAX_UNTRACKED_FILE_BYTES + 1_024), encoding="utf-8")
+  (repo / "huge_pass2.rs").write_text("x" * (MAX_UNTRACKED_FILE_BYTES + 2_048), encoding="utf-8")
+  ignored_p2 = capture_worktree_tree_sha(repo)
+
+  bounded_delta = collect_changes_from_trees(ignored_p1, ignored_p2, repo_root=repo)
+  assert set(bounded_delta.changed_files) == {
+    "ignored_tracked.rs",
+    "huge_dump.txt",
+    "huge_pass2.rs",
+  }
+  assert "pub const IGN: u32 = 2;" in bounded_delta.inline_diff
+  assert set(bounded_delta.omitted_files) == {"huge_dump.txt", "huge_pass2.rs"}
+  assert ("x" * 200) not in bounded_delta.inline_diff
+
+
+def test_collect_changes_packs_smaller_same_tier_prod_files_before_giant_prod_file(
+  tmp_path: Path,
+) -> None:
+  repo = init_git_repo(tmp_path)
+  (repo / "a_giant.rs").write_text("pub fn giant() {}\n", encoding="utf-8")
+  (repo / "z_small_one.rs").write_text("pub fn one() {}\n", encoding="utf-8")
+  (repo / "z_small_two.rs").write_text("pub fn two() {}\n", encoding="utf-8")
+  git_commit_all(repo, "init")
+
+  (repo / "a_giant.rs").write_text(
+    "pub fn giant() {\n" + ("  let _ = 1;\n" * 4_500) + "}\n",
+    encoding="utf-8",
+  )
+  (repo / "z_small_one.rs").write_text(
+    "pub fn one() {\n" + ("  let _ = 2;\n" * 900) + "}\n",
+    encoding="utf-8",
+  )
+  (repo / "z_small_two.rs").write_text(
+    "pub fn two() {\n" + ("  let _ = 3;\n" * 900) + "}\n",
+    encoding="utf-8",
+  )
+
+  bundle = collect_changes("HEAD", repo_root=repo)
+  assert "b/z_small_one.rs" in bundle.inline_diff
+  assert "b/z_small_two.rs" in bundle.inline_diff
+  assert bundle.omitted_files == ["a_giant.rs"]

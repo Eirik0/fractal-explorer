@@ -5,13 +5,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from review_loop.decoders import load_project_review_config
-from review_loop.git_diff import (
-  DEFAULT_REPO_ROOT,
-  SKILL_DIR,
-  DiffBundle,
-  PromptDiffSlice,
-  slice_diff_bundle,
-)
+from review_loop.git_diff import DEFAULT_REPO_ROOT, SKILL_DIR, DiffBundle
 
 
 UNIVERSAL_LENS_IDS = ("simplification-architecture", "idioms-tests-docs")
@@ -53,8 +47,7 @@ class ReviewContext:
   approved_decisions: str = ""
   omitted_summaries: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
   pass2_delta_markdown: str = ""
-  round2_focus_files: tuple[str, ...] = ()
-  prompt_diff: PromptDiffSlice | None = None
+  is_pass2_exact_delta: bool = False
 
 
 def load_lens_specs(
@@ -120,11 +113,6 @@ def build_prompt(
   )
 
   bundle = context.diff_bundle
-  prompt_diff = (
-    context.prompt_diff
-    if context.prompt_diff is not None
-    else slice_diff_bundle(bundle, context.round2_focus_files)
-  )
   files_block = "\n".join(f"- {label}" for label in bundle.file_labels)
   neighborhood = _scoped_neighborhood(spec, context, repo_root, overlay_rel)
   neighborhood_section = ""
@@ -133,24 +121,19 @@ def build_prompt(
     neighborhood_section = (
       f"\n## Scoped Neighborhood Files ({len(neighborhood)})\n{neighborhood_block}\n"
     )
-  if prompt_diff.inline_diff:
-    diff_block = wrap_code_fence(prompt_diff.inline_diff)
-  elif prompt_diff.is_focus_sliced and not prompt_diff.omitted_files:
-    diff_block = (
-      "_No diff hunks in Round 2 focus files; inspect focused files via `read_file` if needed._"
-    )
-  else:
-    diff_block = "_All file diffs omitted; use `read_file`._"
+  diff_block = (
+    wrap_code_fence(bundle.inline_diff)
+    if bundle.inline_diff
+    else "_All file diffs omitted; use `read_file`._"
+  )
   diff_note = (
-    f"_Round 2 focus slice: showing diffs only for `round2_focus_files` "
-    f"({prompt_diff.focused_chunk_count} of {len(bundle.file_chunks)} changed diff files); "
-    "settled branch files are excluded from inline diff and omitted-file lists._\n"
-    if prompt_diff.is_focus_sliced
+    "_Round 2 exact Pass-1 -> Pass-2 delta diff; settled Pass-1 hunks are excluded._\n"
+    if context.is_pass2_exact_delta
     else ""
   )
   commits_section = _format_commits_section(bundle)
   omitted_section, goal_section, prior_fixes_section, posture = _format_optional_sections(
-    context, prompt_diff.omitted_files
+    context, bundle.omitted_files
   )
 
   return (
@@ -290,12 +273,10 @@ def _scoped_neighborhood(
   overlay_rel: str,
 ) -> list[str]:
   changed_norm = {_normalize_path(path) for path in context.diff_bundle.changed_files}
-  focus_norm = {norm for path in context.round2_focus_files if (norm := _normalize_path(path))}
-  anchor_paths = focus_norm or changed_norm
-  excluded_paths = changed_norm | focus_norm | ({CHECKLIST_REL_PATH, overlay_rel} - {""})
+  excluded_paths = changed_norm | ({CHECKLIST_REL_PATH, overlay_rel} - {""})
   anchor_parents: set[str] = set()
   watched_dirs: set[str] = set()
-  for path in anchor_paths:
+  for path in changed_norm:
     parent = path.rpartition("/")[0]
     watched_dirs.add(parent)
     if parent:
@@ -316,7 +297,9 @@ def _scoped_neighborhood(
     is_neighbor = file_dir in watched_dirs or (
       bool(grandparent_dir) and grandparent_dir in anchor_parents
     )
-    include_readme = not focus_norm and spec.lens_id == "idioms-tests-docs" and norm == "README.md"
+    include_readme = (
+      not context.prior_fixes and spec.lens_id == "idioms-tests-docs" and norm == "README.md"
+    )
     if is_neighbor or include_readme:
       selected.append(norm)
   return selected
@@ -471,14 +454,6 @@ def _format_optional_sections(
     )
     return omitted_section, intent_section, "", posture
 
-  focus_suffix = ""
-  if context.round2_focus_files:
-    focus_items = "\n".join(f"- `{path}`" for path in context.round2_focus_files)
-    focus_suffix = (
-      "\n### Expanded Round 2 Focus & 1-Hop Dependents "
-      "(Inspect Untouched Callers/Contracts via `read_file`)\n"
-      f"{focus_items}\n"
-    )
   delta_suffix = f"\n{context.pass2_delta_markdown}\n" if context.pass2_delta_markdown else ""
   prior_fixes_section = (
     "\n## Round 2 Convergence & Anti-Bloat Verification (`prior_fixes`)\n"
@@ -487,7 +462,6 @@ def _format_optional_sections(
     'immediate callers; return `{"findings": []}` unless a genuinely reachable defect or Law 2 '
     "bloat exists.\n\n"
     f"{context.prior_fixes}\n"
-    f"{focus_suffix}"
     f"{delta_suffix}"
   )
   posture = (

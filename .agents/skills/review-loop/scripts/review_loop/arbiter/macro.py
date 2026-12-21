@@ -1,6 +1,5 @@
 """Checklist-free Stage-1 Macro Critic scope resolution, trigger predicates, and prompt builder."""
 
-from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
 from review_loop import schema
@@ -145,7 +144,6 @@ def build_macro_prompt(
   user_goal: str,
   approved_decisions: str,
   prior_fixes: str = "",
-  round2_focus_files: Sequence[str] = (),
 ) -> str:
   """Build the checklist-free, zero-raw-diff Stage-1 Macro Critic prompt."""
   goal_block = f"\n## User Goal (Product / UX Outcome Only)\n{user_goal}\n" if user_goal else ""
@@ -155,16 +153,14 @@ def build_macro_prompt(
     if approved_decisions
     else ""
   )
-  round2_block = format_round2_convergence_block(
-    prior_fixes, digest.pass2_delta_markdown, round2_focus_files
-  )
+  round2_block = format_round2_convergence_block(prior_fixes, digest.pass2_delta_markdown)
   return (
     f"You are the fresh-context **{MACRO_ROLE_TITLE}** reviewer for this repository.\n"
     "Operate as a root-cause, zero-base architectural and trajectory critic - NOT a "
     "line-by-line style/checklist linter "
     "(tactical lenses already check line-level bugs, formatting, and idioms).\n"
     "Follow `AGENTS.md` (already loaded in your system rules; never call `read_file` on "
-    "`AGENTS.md` or `checklist.md`). "
+    "`AGENTS.md` or `checklist.md` unless listed in Touched File Topology). "
     "Never call `run_command` (shell execution is disabled). Keep `read_file` calls <= 6 on "
     "high-signal structural seams.\n\n"
     "## Precedence Order & Subtractive Scope Bounds\n"
@@ -197,7 +193,8 @@ def build_macro_prompt(
     "challenge fragile path-glob soup, regex patches, or external bloat whenever a clean, "
     "zero-dependency, repo-agnostic declarative subsystem solves the root problem generally.\n"
     "4. **Bilateral Contract Symmetry, Policy Blast Radius, & Aggregate CI Matrix:** Check "
-    "cross-boundary constant/schema parity, repo-wide linter symmetry across strata, and "
+    "cross-boundary constant/schema parity (never proposing manual runtime helpers inside "
+    "generated contract files), repo-wide linter symmetry across strata, and "
     "cross-workflow `.github/workflows/*.yaml` build duplication.\n"
     "5. **Multi-Package Ergonomics, Anti-Metric-Gaming, & Commit-Seam Atomicity:** Flag flat "
     "`pub use` export soup, artificial directory sharding or multi-concern test monoliths "
@@ -211,13 +208,11 @@ def build_macro_prompt(
 def format_round2_convergence_block(
   prior_fixes: str,
   pass2_delta_markdown: str,
-  round2_focus_files: Sequence[str] = (),
 ) -> str:
-  """Format Round-2 convergence context, expanded 1-hop focus paths, and Pass-2 delta markdown."""
+  """Format Round-2 convergence context and Pass-2 structural/governance delta markdown."""
   cleaned_fixes = prior_fixes.strip()
   cleaned_delta = pass2_delta_markdown.strip()
-  cleaned_focus = [path.strip() for path in round2_focus_files if path.strip()]
-  if not cleaned_fixes and not cleaned_delta and not cleaned_focus:
+  if not cleaned_fixes and not cleaned_delta:
     return ""
   parts = ["\n## Round 2 Convergence Context (`prior_fixes`)"]
   if cleaned_fixes:
@@ -227,9 +222,6 @@ def format_round2_convergence_block(
       "or structural regressions introduced by the Round 1 fixes:\n\n"
       f"{cleaned_fixes}"
     )
-  if cleaned_focus:
-    focus_items = "\n".join(f"- `{path}`" for path in cleaned_focus)
-    parts.append(f"### Expanded Round 2 Focus & 1-Hop Dependents\n{focus_items}")
   if cleaned_delta:
     parts.append(cleaned_delta)
   return "\n\n".join(parts) + "\n"

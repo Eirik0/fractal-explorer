@@ -85,6 +85,7 @@ tsgolint
 txtar
 unbaselined
 unbuilt
+unmatch
 vararg
 venv
 vsix

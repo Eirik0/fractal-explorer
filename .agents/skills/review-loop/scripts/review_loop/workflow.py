@@ -26,10 +26,7 @@ from review_loop.arbiter.macro import (
   resolve_review_scope,
   should_run_macro_critic,
 )
-from review_loop.decoders import (
-  load_json_value,
-  raw_decode_json_value,
-)
+from review_loop.decoders import load_json_value
 from review_loop.deduplicate import FINDING_SCHEMA, aggregate_findings
 from review_loop.digest import DigestSnapshot, StructuralDigest, build_structural_digest
 from review_loop.git_diff import (
@@ -38,15 +35,32 @@ from review_loop.git_diff import (
   collect_changes,
   has_commits_ahead_of_default,
   run_git,
-  slice_diff_bundle,
 )
-from review_loop.round2_focus import expand_round2_routing_files
+from review_loop.pass1_cache import (
+  PASS1_CACHE_REL_PATH,
+  Pass2Resolution,
+  extract_clean_strings,
+  maybe_short_circuit_round2,
+  persist_pass1_cache,
+  refresh_pass1_cache_after_arbiter,
+  resolve_pass2_inputs,
+)
 from review_loop.rubric import LensSpec, ReviewContext, build_prompt, load_lens_specs
-from review_loop.static_checks import check_static_invariants
 
 
 VALID_MODELS = frozenset({"inherit", "flash_lite", "flash", "pro"})
 CLI_USAGE = "Usage: python -m review_loop.workflow <prepare|aggregate|arbitrate> [--root <dir>]"
+MIN_ANSWER_PREFIX_LEN = 2
+
+__all__ = [
+  "PASS1_CACHE_REL_PATH",
+  "ReviewTask",
+  "aggregate_stage1",
+  "finalize_arbitration",
+  "main",
+  "prepare_stage1",
+  "run_cli",
+]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -92,11 +106,8 @@ def run_cli(
   payload = cast("Mapping[str, object]", decoded)
 
   if subcommand == "prepare":
-    steps = _extract_mapping_list(payload.get("trajectory_steps", ()))
     ask_steps = _extract_mapping_list(payload.get("ask_steps", ()))
-    response = prepare_stage1(
-      payload.get("args"), steps, repo_root=target_root, ask_steps=ask_steps
-    )
+    response = prepare_stage1(payload.get("args"), repo_root=target_root, ask_steps=ask_steps)
   elif subcommand == "aggregate":
     state = cast("Mapping[str, object]", payload.get("state", {}))
     raw_results = cast("Sequence[Mapping[str, object]]", payload.get("stage1_results", ()))
@@ -112,36 +123,47 @@ def run_cli(
 
 def prepare_stage1(
   raw_args: object,
-  trajectory_steps: Sequence[Mapping[str, object]] = (),
   *,
   repo_root: Path = DEFAULT_REPO_ROOT,
   ask_steps: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
-  """Collect git diff, run static checks, build Stage-0 digest, and emit Stage-1 tasks."""
+  """Collect git diff, resolve Pass-1 cache, build Stage-0 digest, and emit Stage-1 tasks."""
   raw_parsed = _parse_args(raw_args)
   args = dataclasses.replace(
     raw_parsed,
     approved_decisions=_augment_approved_decisions(raw_parsed.approved_decisions, ask_steps),
   )
-  diff_bundle = collect_changes(args.base_ref, repo_root=repo_root)
-  static_issues = check_static_invariants(
-    repo_root=repo_root, check_branch=diff_bundle.targets_worktree
-  )
-  if not diff_bundle.inline_diff and not diff_bundle.omitted_files:
-    return {"done": True, "report": _empty_report_dict(diff_bundle, static_issues)}
+  full_bundle = collect_changes(args.base_ref, repo_root=repo_root)
+  if not full_bundle.inline_diff and not full_bundle.omitted_files:
+    return {"done": True, "report": _empty_report_dict(full_bundle)}
 
+  pass2 = resolve_pass2_inputs(
+    full_bundle,
+    prior_fixes=args.prior_fixes,
+    prior_digest=args.prior_digest,
+    repo_root=repo_root,
+  )
   incremental_head = bool(args.prior_fixes) and args.base_ref == "HEAD"
-  prior_snap = _resolve_prior_digest(
-    args,
-    trajectory_steps,
-    diff_bundle.base_rev,
+  digest = build_structural_digest(
+    full_bundle,
+    repo_root=repo_root,
+    prior_snapshot=pass2.prior_snap,
     incremental_head=incremental_head,
   )
-  digest = build_structural_digest(
-    diff_bundle,
-    repo_root=repo_root,
-    prior_snapshot=prior_snap,
-    incremental_head=incremental_head,
+  if pass2.exact_delta:
+    short_circuit = maybe_short_circuit_round2(
+      pass2.review_bundle,
+      digest,
+      force_round2=args.force_round2,
+      repo_root=repo_root,
+    )
+    if short_circuit is not None:
+      return {"done": True, "report": short_circuit}
+
+  pass1_cache_meta = (
+    persist_pass1_cache(repo_root, full_bundle, digest)
+    if not args.prior_fixes and full_bundle.targets_worktree and full_bundle.base_rev
+    else None
   )
   scope = resolve_review_scope(
     args.raw_scope,
@@ -151,48 +173,52 @@ def prepare_stage1(
     has_branch_commits=has_commits_ahead_of_default(repo_root),
   )
   macro_active = should_run_macro_critic(
-    diff_bundle,
+    full_bundle,
     digest,
     scope=scope,
     prior_fixes=args.prior_fixes,
     repo_root=repo_root,
   )
-  tasks, tactical_specs, active_lens_ids, round2_focus, prompt_omitted = _build_stage1_tasks(
-    args, diff_bundle, digest, repo_root=repo_root, macro_active=macro_active
+  tasks, tactical_specs, active_lens_ids = _build_stage1_tasks(
+    args, pass2, digest, repo_root=repo_root, macro_active=macro_active
   )
-  focus_log = f", focus_files={len(round2_focus)}" if round2_focus else ""
+  review_bundle = pass2.review_bundle
+  delta_log = (
+    f", pass2_delta={'exact' if pass2.exact_delta else 'fallback'}" if args.prior_fixes else ""
+  )
   summary_log = (
     f"Base={args.base_ref}, scope={scope}, model={args.model}, "
-    f"macro={macro_active}({args.macro_model}), "
-    f"touched_files={len(diff_bundle.changed_files)}{focus_log}, "
-    f"omitted_files={len(prompt_omitted)}, "
-    f"commits={len(diff_bundle.commit_subjects)}, static_issues={len(static_issues)}"
+    f"macro={macro_active}({args.macro_model}){delta_log}, "
+    f"touched_files={len(review_bundle.changed_files)}, "
+    f"omitted_files={len(review_bundle.omitted_files)}, "
+    f"commits={len(full_bundle.commit_subjects)}"
   )
+  state: dict[str, object] = {
+    "scope": scope,
+    "model": args.model,
+    "macro_model": args.macro_model,
+    "macro_active": macro_active,
+    "user_goal": args.user_goal,
+    "approved_decisions": args.approved_decisions,
+    "prior_fixes": args.prior_fixes,
+    "pass2_delta_markdown": digest.pass2_delta_markdown,
+    "active_lens_ids": active_lens_ids,
+    "tactical_specs": [
+      {"lens_id": spec.lens_id, "role_title": spec.role_title} for spec in tactical_specs
+    ],
+    "changed_files": review_bundle.changed_files,
+    "omitted_files": review_bundle.omitted_files,
+    "review_map": digest.review_map,
+    "digest_markdown": digest.markdown,
+    "digest_snapshot": digest.snapshot.to_dict(),
+  }
+  if pass1_cache_meta is not None:
+    state["pass1_cache_meta"] = pass1_cache_meta
   return {
     "done": False,
     "summary_log": summary_log,
     "tasks": [_serialize_review_task(task) for task in tasks],
-    "state": {
-      "scope": scope,
-      "model": args.model,
-      "macro_model": args.macro_model,
-      "macro_active": macro_active,
-      "user_goal": args.user_goal,
-      "approved_decisions": args.approved_decisions,
-      "prior_fixes": args.prior_fixes,
-      "pass2_delta_markdown": digest.pass2_delta_markdown,
-      "round2_focus_files": list(round2_focus),
-      "active_lens_ids": active_lens_ids,
-      "tactical_specs": [
-        {"lens_id": spec.lens_id, "role_title": spec.role_title} for spec in tactical_specs
-      ],
-      "changed_files": diff_bundle.changed_files,
-      "omitted_files": list(prompt_omitted),
-      "static_issues": static_issues,
-      "review_map": digest.review_map,
-      "digest_markdown": digest.markdown,
-      "digest_snapshot": digest.snapshot.to_dict(),
-    },
+    "state": state,
   }
 
 
@@ -228,16 +254,9 @@ def aggregate_stage1(
     if scope == "step"
     else str(state.get("macro_model", "inherit"))
   )
-  raw_focus = state.get("round2_focus_files", ())
-  focus_tuple = (
-    tuple(str(p) for p in cast("Sequence[object]", raw_focus) if str(p).strip())
-    if isinstance(raw_focus, Sequence) and not isinstance(raw_focus, (str, bytes))
-    else ()
-  )
   digest_view = ArbiterDigestView(
     markdown=str(state.get("digest_markdown", "")),
     pass2_delta_markdown=str(state.get("pass2_delta_markdown", "")),
-    round2_focus_files=focus_tuple,
   )
   arb_prompt = build_arbiter_prompt(
     index_stage1_candidates(stage1),
@@ -269,7 +288,7 @@ def finalize_arbitration(
   *,
   repo_root: Path = DEFAULT_REPO_ROOT,
 ) -> dict[str, object]:
-  """Project Stage-2 Arbiter output over Stage-1 candidates and assemble the final report."""
+  """Project Stage-2 Arbiter output over Stage-1 candidates and persist enriched Pass-1 notes."""
   stage1 = Stage1Candidates(
     auto_fix=cast("list[dict[str, object]]", arbiter_state.get("auto_fix", [])),
     needs_decision=cast("list[dict[str, object]]", arbiter_state.get("needs_decision", [])),
@@ -281,7 +300,9 @@ def finalize_arbitration(
     base_review_map=cast("Mapping[str, object]", arbiter_state.get("review_map", {})),
     repo_root=repo_root,
   )
-  return _compose_final_payload(arbiter_state, outcome, arbiter_ran=True)
+  final_payload = _compose_final_payload(arbiter_state, outcome, arbiter_ran=True)
+  refresh_pass1_cache_after_arbiter(repo_root, arbiter_state, final_payload)
+  return final_payload
 
 
 @dataclasses.dataclass(frozen=True)
@@ -290,7 +311,7 @@ class _ParsedArgs:
   user_goal: str
   approved_decisions: str
   prior_fixes: str
-  focus_files: list[str]
+  force_round2: bool
   model: str
   macro_model: str
   raw_scope: str
@@ -344,7 +365,7 @@ def _parse_args(raw_args: object) -> _ParsedArgs:
     user_goal=_read_string_arg(raw_args, "user_goal"),
     approved_decisions=_read_decisions_arg(raw_args, "approved_decisions"),
     prior_fixes=_read_string_arg(raw_args, "prior_fixes"),
-    focus_files=_read_string_list_arg(raw_args, "focus_files"),
+    force_round2=_read_bool_arg(raw_args, "force_round2"),
     model=model,
     macro_model=macro_model,
     raw_scope=_read_string_arg(raw_args, "scope"),
@@ -355,32 +376,26 @@ def _parse_args(raw_args: object) -> _ParsedArgs:
 def _read_string_arg(raw_args: object, key: str, default: str = "") -> str:
   if not isinstance(raw_args, Mapping):
     return default
-  args_map = cast("Mapping[str, object]", raw_args)
-  value = args_map.get(key)
+  value = cast("Mapping[str, object]", raw_args).get(key)
   if value is None:
     return default
   text = str(value).strip()
   return text or default
 
 
-def _read_string_list_arg(raw_args: object, key: str) -> list[str]:
+def _read_bool_arg(raw_args: object, key: str) -> bool:
   if not isinstance(raw_args, Mapping):
-    return []
-  args_map = cast("Mapping[str, object]", raw_args)
-  value = args_map.get(key)
-  if isinstance(value, str):
-    return [part.strip() for part in value.split(",") if part.strip()]
-  if not isinstance(value, Sequence):
-    return []
-  items = cast("Sequence[object]", value)
-  return [str(item).strip() for item in items if str(item).strip()]
+    return False
+  value = cast("Mapping[str, object]", raw_args).get(key)
+  if isinstance(value, bool):
+    return value
+  return isinstance(value, str) and value.strip().lower() == "true"
 
 
 def _read_decisions_arg(raw_args: object, key: str) -> str:
   if not isinstance(raw_args, Mapping):
     return ""
-  args_map = cast("Mapping[str, object]", raw_args)
-  value = args_map.get(key)
+  value = cast("Mapping[str, object]", raw_args).get(key)
   if value is None:
     return ""
   if isinstance(value, Sequence) and not isinstance(value, str):
@@ -419,91 +434,51 @@ def _augment_approved_decisions(
 
 
 def _format_ask_step_line(step: Mapping[str, object]) -> str | None:
-  question = str(step.get("question", "")).strip()
+  question = " ".join(str(step.get("question", "")).split())
   raw_out = str(step.get("output", "")).strip()
   if not question or not raw_out:
     return None
-  answer_lines = [
-    ln.strip() for ln in raw_out.splitlines() if ln.strip() and not ln.startswith("Duration:")
-  ]
-  answer = " / ".join(answer_lines) if answer_lines else raw_out
-  return f"- Q: `{question}` -> `{answer}`"
-
-
-def _resolve_prior_digest(
-  args: _ParsedArgs,
-  steps: Sequence[Mapping[str, object]],
-  current_base_rev: str,
-  *,
-  incremental_head: bool,
-) -> Mapping[str, object] | None:
-  if args.prior_digest is not None or not args.prior_fixes:
-    return args.prior_digest
-  fallback_snap: Mapping[str, object] | None = None
-  for step in reversed(list(steps)):
-    raw_out = step.get("output")
-    if not isinstance(raw_out, str):
+  cleaned_lines: list[str] = []
+  for raw_line in raw_out.splitlines():
+    stripped = raw_line.strip()
+    if not stripped or stripped.lower().startswith("duration:"):
       continue
-    snap = _extract_snapshot_from_output(raw_out)
-    if snap is None:
-      continue
-    snap_base = str(snap.get("base_rev", "")).strip()
-    if not snap_base or not current_base_rev or snap_base == current_base_rev:
-      return snap
-    if incremental_head and fallback_snap is None:
-      fallback_snap = snap
-  return fallback_snap
+    cleaned = _strip_answer_prefix(stripped)
+    if cleaned:
+      cleaned_lines.append(cleaned)
+  answer = " ".join((" / ".join(cleaned_lines) if cleaned_lines else raw_out).split())
+  return f"- Q: {question} -> A: {answer}"
 
 
-def _extract_snapshot_from_output(raw_output: str) -> Mapping[str, object] | None:
-  if '"digest_snapshot"' not in raw_output:
-    return None
-  search_pos = 0
-  while True:
-    brace_idx = raw_output.find("{", search_pos)
-    if brace_idx < 0:
-      return None
-    try:
-      payload, _ = raw_decode_json_value(raw_output, brace_idx)
-    except json.JSONDecodeError:
-      search_pos = brace_idx + 1
-      continue
-    if isinstance(payload, Mapping):
-      snap = cast("Mapping[str, object]", payload).get("digest_snapshot")
-      if isinstance(snap, Mapping):
-        return cast("Mapping[str, object]", snap)
-    search_pos = brace_idx + 1
+def _strip_answer_prefix(line: str) -> str:
+  head, sep, tail = line.partition(":")
+  if sep and len(head) >= MIN_ANSWER_PREFIX_LEN and head[0] in {"A", "a"} and head[1:].isdigit():
+    return tail.strip()
+  return line
 
 
 def _build_stage1_tasks(
   args: _ParsedArgs,
-  diff_bundle: DiffBundle,
+  pass2: Pass2Resolution,
   digest: StructuralDigest,
   *,
   repo_root: Path,
   macro_active: bool,
-) -> tuple[list[ReviewTask], list[LensSpec], list[str], tuple[str, ...], tuple[str, ...]]:
+) -> tuple[list[ReviewTask], list[LensSpec], list[str]]:
   tracked_files = [line for line in run_git(repo_root, "ls-files", "-z").split("\0") if line]
-  routing_files, round2_focus = (
-    expand_round2_routing_files(
-      args.focus_files, diff_bundle, digest, tracked_files, repo_root=repo_root
-    )
-    if args.prior_fixes
-    else (diff_bundle.changed_files, ())
-  )
-  prompt_diff = slice_diff_bundle(diff_bundle, round2_focus)
+  review_bundle = pass2.review_bundle
   context = ReviewContext(
-    diff_bundle=diff_bundle,
+    diff_bundle=review_bundle,
     tracked_files=tracked_files,
     user_goal=args.user_goal,
     prior_fixes=args.prior_fixes,
     approved_decisions=args.approved_decisions,
     omitted_summaries=digest.omitted_summaries,
     pass2_delta_markdown=digest.pass2_delta_markdown,
-    round2_focus_files=round2_focus,
-    prompt_diff=prompt_diff,
+    is_pass2_exact_delta=pass2.exact_delta,
   )
-  lenses = load_lens_specs(routing_files, repo_root=repo_root)
+  reviewable_paths = [chunk.path for chunk in review_bundle.file_chunks]
+  lenses = load_lens_specs(reviewable_paths, repo_root=repo_root)
   tasks = [
     ReviewTask(
       task_id=spec.lens_id,
@@ -524,13 +499,12 @@ def _build_stage1_tasks(
           user_goal=args.user_goal,
           approved_decisions=args.approved_decisions,
           prior_fixes=args.prior_fixes,
-          round2_focus_files=round2_focus,
         ),
         schema=MACRO_SCHEMA,
         model=args.macro_model,
       )
     )
-  return tasks, lenses, [t.task_id for t in tasks], round2_focus, prompt_diff.omitted_files
+  return tasks, lenses, [t.task_id for t in tasks]
 
 
 def _serialize_review_task(task: ReviewTask) -> dict[str, object]:
@@ -578,23 +552,15 @@ def _compose_final_payload(
   *,
   arbiter_ran: bool,
 ) -> dict[str, object]:
-  static_issues = cast("list[dict[str, str]]", state.get("static_issues", []))
   active_lens_ids = cast("list[str]", state.get("active_lens_ids", []))
   macro_active = bool(state.get("macro_active"))
-  status = (
-    "action_required" if (static_issues or outcome.auto_fix or outcome.needs_decision) else "clean"
-  )
+  status = "action_required" if (outcome.auto_fix or outcome.needs_decision) else "clean"
   final_log = (
     f"Review complete: status={status}, lenses={active_lens_ids}, arbiter={arbiter_ran}, "
     f"vetoed={outcome.vetoed_count}, auto_fix={len(outcome.auto_fix)}, "
     f"needs_decision={len(outcome.needs_decision)}"
   )
-  raw_map_notes = outcome.review_map.get("architectural_notes")
-  persisted_notes = (
-    tuple(str(n).strip() for n in cast("Sequence[object]", raw_map_notes) if str(n).strip())
-    if isinstance(raw_map_notes, Sequence) and not isinstance(raw_map_notes, (str, bytes))
-    else ()
-  )
+  persisted_notes = extract_clean_strings(outcome.review_map.get("architectural_notes"))
   base_snap = DigestSnapshot.from_mapping(
     cast("Mapping[str, object]", state.get("digest_snapshot", {}))
   )
@@ -610,7 +576,6 @@ def _compose_final_payload(
       "vetoed_count": outcome.vetoed_count,
       "touched_files": cast("list[str]", state.get("changed_files", [])),
       "omitted_files": cast("list[str]", state.get("omitted_files", [])),
-      "static_issues": static_issues,
       "auto_fix": outcome.auto_fix,
       "needs_decision": outcome.needs_decision,
       "review_map": dict(outcome.review_map),
@@ -619,19 +584,15 @@ def _compose_final_payload(
   }
 
 
-def _empty_report_dict(
-  diff_bundle: DiffBundle,
-  static_issues: list[dict[str, str]],
-) -> dict[str, object]:
+def _empty_report_dict(diff_bundle: DiffBundle) -> dict[str, object]:
   return {
-    "status": "action_required" if static_issues else "clean",
+    "status": "clean",
     "active_lenses": [],
     "macro_active": False,
     "arbiter_ran": False,
     "vetoed_count": 0,
     "touched_files": diff_bundle.changed_files,
     "omitted_files": [],
-    "static_issues": static_issues,
     "auto_fix": [],
     "needs_decision": [],
     "review_map": {},
