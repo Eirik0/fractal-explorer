@@ -117,21 +117,51 @@ Phase 4's double-buffered reprojection and HUD overhaul.
 
 ---
 
-## Phase 3d — Ubiquitous Domain Language, Dictionary Audit, & Identifier Hygiene
+## Phase 3d — Pre-3d `S0` Hardening, Ubiquitous Domain Language, & Identifier Hygiene
 
-Establish a clean, accurate domain vocabulary across code, docs, and `cspell` dictionaries ahead of
+Land the pure-`S0` verification and CI hardening follow-up PR ahead of `S1` domain sweeps, then
+establish a clean, accurate domain vocabulary across code, docs, and `cspell` dictionaries ahead of
 Phase 4–10's expanding math, shading, and formula surfaces.
 
+- [ ] **Pre-Phase 3d `S0` Verification & CI Hardening (Dedicated Pure-`S0` PR — zero `S1` runtime
+      edits):**
+  - **Portable `doc-path-parity` (`tarski_core`):** Verify file paths referenced in `AGENTS.md`,
+    `README.md`, `.agents/`, and `docs/` exist on disk (exempting `backlog.md`, unchecked `- [ ]`
+    roadmap items, globs/placeholders, and fenced code blocks).
+  - **Production TS dead-export detection (`check-lint-ts`):** Run `npx knip --production` alongside
+    `npx knip` using `!` prod entry markers, disabling `github-actions` test-entry injection in prod
+    mode, and setting `"ignoreExportsUsedInFile": true`.
+  - **Rust test-only visibility & dependency checks (`tarski_core`):** Add `rust-test-only-pub`
+    (flagging top-level `pub(crate)`/`pub(super)` items with zero production callers via a
+    macro-token-aware scan reusing `topology/rust_graph.rs`) and `rust-test-only-dep` (reusing the
+    same prod-file scan across `S0` and `S1` `Cargo.toml` `[dependencies]`).
+  - **CI permission & linter-config trigger parity (`tools/ci/config_test.py`):** Verify workflow
+    action-permission parity (`configure-pages` -> `pages: read`, `deploy-pages` -> `pages: write`
+    and `id-token: write`, etc.) and root linter-config trigger parity in `config_test.py`.
+  - **Hermetic `pytest` isolation (`pyproject.toml` + `conftest.py`):** Register strict
+    `@pytest.mark.live_repo` in `pyproject.toml` and add an autouse `REPO_ROOT`/`cwd` sentinel
+    isolation fixture in `conftest.py`.
+  - **Strict Miri warnings (`justfile` + `.github/ci.toml`):** Enforce `-D warnings` inside
+    `check-miri`.
+  - **Parallel & Linux-CI diff-scoped mutation audits (`tools/tasks/mutants.py`, `mise.toml`,
+    `.github/ci.toml`):** Add adaptive `-j min(8, max(1, cpu_count // 4)) --jobserver` parallelism
+    (overridable via `--jobs` / `CARGO_MUTANTS_JOBS`) to `tools/tasks/mutants.py` and add a
+    Linux-only diff-scoped `check-mutants` CI job triggered strictly on `crates/**` PRs
+    (`cargo-mutants` exact-pinned in `mise.toml` + `mise.lock`).
 - [ ] **Dictionary reorganization & morphological completeness (`tools/dictionaries/`):**
   - Audit all files under `tools/dictionaries/` and `.cspell.json`, separate project-domain
     terminology cleanly from shared Rust/TypeScript/Python/tooling vocabulary, and consolidate
     complete morphological families (e.g. `rect`/`rects`, `blit`/`blits`/`blitted`/`blitting`,
     `ack`/`acked`) so future code never dodges `cspell` with awkward synonyms.
-- [ ] **Historical synonym-dodge sweep & narrow identifier hygiene:**
+- [ ] **Historical synonym-dodge sweep, narrow identifier hygiene, & `[[contracts]]` numeric-bound
+      migration:**
   - Audit recent commits, identifiers, filenames, and docs for terms warped to avoid spellcheck or
     generic placeholder names, normalize them to crisp domain terms, document preferring accurate
     domain morphology over synonym dodging, and evaluate narrow `tarski_core` AST naming rules if
     warranted.
+  - Migrate remaining duplicated Rust <-> TypeScript numeric bounds (`MAX_ZOOM_FACTOR`,
+    `MIN_ZOOM_FACTOR`, `NUM_PASSES`, `MIN_WASM_PAGES`, `WASM_PAGE_BYTES`, `MAX_WASM_WORKERS`, etc.)
+    into `project.toml` `[[contracts]]` once `S1` is actively touched (Phase 3d / early Phase 4).
 
 ---
 
@@ -190,6 +220,11 @@ across desktop and web.
       rendering/streaming end-to-end and land server `encode_frame_into` buffer reuse, `#blitTile`
       zero-subarray cleanup, and empirical `putImageData` / coarse-pass optimizations alongside
       Phase 4's double-buffered `FramePresenter` reprojection upgrade.
+- [ ] **Deterministic headless browser E2E smoke suite (Tier-2 `just check-deep` + Linux CI):**
+  - Add a deterministic headless browser E2E smoke test suite covering live canvas boot, Worker /
+    Service Worker / cross-origin isolation handshake, interactive pan/zoom/settings transitions,
+    and console/page-error assertions—wired into Tier-2 `just check-deep` and Linux CI on UI/Wasm
+    PRs with zero `S1` runtime dependencies and zero mandatory agentic `browser` subagent gates.
 - [ ] **Palette ergonomics, `1x` interior mask reuse, & `u64` summed-area cost-aware work
       stealing:**
   - Add gradient-bar stop selection/reordering and cyclic phase offset/animation, reuse `1x`
@@ -268,9 +303,11 @@ platforms, and stream multi-gigapixel exports without RAM blowups or premature s
     metadata chunk (skipping multi-MB `iCCP`/`eXIf` pre-image-data chunks), generate canonical
     GitHub Pages `#...` share links **on demand** in a `Share` dialog using compact **hex/base64url
     binary mantissa + exponent** (`O(L)` exact `0-ULP` round-trip without `history.replaceState`
-    rate-limit errors, prompting embedded-PNG sharing above ~`2 KB`), and enforce strict
+    rate-limit errors, prompting embedded-PNG sharing above ~`2 KB`), enforce strict
     post-decompression (`<= 64 KiB`), string-length, exponent, and degree bounds in `fractal_state`
-    (backed by hostile-input fuzz corpora in `just check-deep`).
+    (backed by hostile-input fuzz corpora in `just check-deep`), and register a
+    `security-untrusted-boundaries` specialist in `project.toml` `[[review.specialists]]` once
+    hostile PNG, URL, and file-export parsers land.
 - [ ] **Direct-to-disk server PNG exports & decoupled Save-Only Mode:**
   - Keep `fractal_engine` producing pure raw RGB pixel strips (`3 B/px`), using the small
     `#![forbid(unsafe_code)]` pure-Rust `png` crate in native host crates (`fractal_server` and

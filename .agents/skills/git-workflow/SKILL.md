@@ -15,10 +15,9 @@ small, `just check`-green commits synced cleanly against upstream `origin/main`.
 
 ## 1. Sync `main` & Branch Before Editing Code
 
-- Never commit directly on `main` (GitHub branch protection blocks direct pushes,
+- Never commit directly on `main` (GitHub branch protection blocks direct pushes, and
   `.agents/hooks.json` runs `.agents/skills/git-workflow/scripts/git_guard.py` to hard-block
-  `git commit` on symbolic `main` and dirty `git switch -c` / `git checkout -b`, and `review-loop`
-  static checks verify active branch hygiene).
+  `git commit` on symbolic `main` and dirty `git switch -c` / `git checkout -b`).
 
 - Before editing files, inspect local and remote state (run commands sequentially and stop on any
   non-zero exit):
@@ -61,13 +60,13 @@ small, `just check`-green commits synced cleanly against upstream `origin/main`.
 
 Every commit in a branch must independently pass `just fix` and `just check` across the entire Cargo
 workspace (`crates/**`) and frontend (plus `just check-deep` before committing changes touching
-atomics, `unsafe` SIMD/FFI dispatch, or numerical kernels, and Tier-3 diff-scoped
-`just check-mutants` before final handoff on branches modifying non-trivial numerical, concurrency,
-kernel, or wire-validation logic under `crates/`). Write self-contained commit subjects and bodies
-explaining what changed and why in standalone technical terms for `git log` and `git blame`—never
-reference ephemeral roadmap phases (`Phase 1`, `Phase 2a`), checklist step IDs, or temporary
-planning artifacts. Under `-D warnings`, never commit uncalled `dead_code` scaffolding or half-wired
-Rust/TS protocol changes.
+atomics, `unsafe` SIMD/FFI dispatch, or numerical kernels, and mandatory local Tier-3 diff-scoped
+`just check-mutants` **before** Round-1 `review-loop` on branches modifying non-trivial numerical,
+concurrency, kernel, or wire-validation logic under `crates/`). Write self-contained commit subjects
+and bodies explaining what changed and why in standalone technical terms for `git log` and
+`git blame`—never reference ephemeral roadmap phases (`Phase 1`, `Phase 2a`), checklist step IDs, or
+temporary planning artifacts. Under `-D warnings`, never commit uncalled `dead_code` scaffolding or
+half-wired Rust/TS protocol changes.
 
 Split multi-step projects strictly along three valid seams:
 
@@ -81,8 +80,10 @@ Split multi-step projects strictly along three valid seams:
 
 ### Upfront 5-Point Seam & Trajectory Gate (Multi-Commit / Cross-Boundary Work)
 
-Before aligning on upfront design choices (following `.agents/skills/socratic-qa/SKILL.md`) or
-editing code on multi-commit or cross-boundary work, verify these five checks:
+Before aligning on upfront design choices (following `.agents/skills/socratic-qa/SKILL.md`,
+including its gated 1-agent **Pre-Code Zero-Base Challenger** on plans spanning `>= 3` commits or a
+new `S0`/`S1`/`S2` subsystem) or editing code on multi-commit or cross-boundary work, verify these
+five checks:
 
 1. **Cohesion & production-module PR cap:** Propose splitting into stacked PRs whenever a plan
    exceeds `~20–25` non-generated production modules (excluding co-located `*_test.*` siblings and
