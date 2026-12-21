@@ -15,7 +15,7 @@ DEFAULT_PROJECT_MANIFEST_REL = "project.toml"
 DEFAULT_JOB_TIMEOUT_MINUTES = 15
 
 VALID_STRATA = frozenset({"s0", "s1", "s2"})
-VALID_JOB_TIERS = frozenset({"check", "deep"})
+VALID_JOB_TIERS = frozenset({"check", "deep", "mutants"})
 SUPPORTED_PREBUILT_TOOLS = frozenset({"tarski"})
 WILDCARD_CHARS = frozenset({"*", "?"})
 UNSUPPORTED_GLOB_CHARS = frozenset({"[", "]", "{", "}"})
@@ -85,6 +85,7 @@ class JobSpec:
   timeout_minutes: int = DEFAULT_JOB_TIMEOUT_MINUTES
   fetch_depth: int | None = None
   tier: str = "check"
+  pr_only: bool = False
   env: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
@@ -378,6 +379,7 @@ def _parse_job(raw_job: dict[str, object], ctx: _ParseContext) -> JobSpec:
     timeout_minutes=raw_timeout,
     fetch_depth=_parse_optional_fetch_depth(job_id, raw_job.get("fetch_depth")),
     tier=raw_tier,
+    pr_only=bool(raw_job.get("pr_only", False)),
     env=_parse_job_env(job_id, raw_job.get("env")),
   )
 

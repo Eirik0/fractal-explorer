@@ -37,27 +37,6 @@ roadmap only when ready to schedule implementation.
     and port the content-addressed incremental Target-DAG executor (`tools/tasks/check/`) into
     `tarski run` (`check` / `fix`) for `< 20 ms` zero-Python startup and single-`RepoVfs` in-process
     `S0` domain execution.
-- **`tarski_core` single-parse `FileFacts` IR, fused `Rule` dispatcher, & parallel execution:**
-  - Refactor `tarski_core` in three incremental, behavior-preserving steps to eliminate cross-domain
-    re-parsing (`2–4x` per file across `lang/`, `topology/`, and `rules/proof_symbols.rs`), collapse
-    per-rule AST visitors (`6` in Rust, `8` in TypeScript), and make new rules and languages easy to
-    plug in without sacrificing performance:
-    1. **Single-parse `FileFacts` IR:** Parse each file strictly once with its native compiler-grade
-       parser (`syn`, `oxc`, `ruff`, custom CSS/HTML) and project a compact `FileFacts` summary
-       (`imports`, `declarations`/visibility/call-graph, `comments`) that feeds all cross-language
-       rules (`no-ambiguous-bool-params`, `no-nested-named-fns`, `*-import-band`, `*-public-first`,
-       `*-call-stepdown`, import cycles, `no-suppression`), `topology/`, and `proof_symbols` with
-       zero re-parsing.
-    2. **Fused single-pass `NodeKind` `Rule` dispatcher (`O(1)` per-node dispatch):** Replace
-       separate full-file `Visit` passes with one cache-hot DFS walker per language maintaining
-       shared `ScopeState` (`in_test_scope`, `in_extern_no_panic`, `fn_body_depth`) and dispatching
-       pluggable `Rule` implementations via a startup-built `NodeKind` bitmask/table
-       (`O(M + matched_nodes)` instead of `O(R * M)`).
-    3. **Zero-dep `std::thread::scope` parallelism & incremental LSP `FileFacts` cache:** Fan out
-       per-file parsing, fused rules, and `FileFacts` extraction across CPU cores over immutable
-       `Arc<[u8]>` `RepoVfs` snapshots (sorting diagnostics deterministically), and cache per-file
-       `Arc<FileFacts>` in `tarski_lsp`'s `WorkspaceSession` so cross-file checks (`css-var-parity`,
-       `proof-symbol-parity`, import graphs) update incrementally on single-file edits.
 - **Conflict-free hybrid semantic IDE highlighting (`tarski` + `vscode-tarski`):**
   - Layer three zero-conflict highlighting tiers inside the VS Code extension without overriding
     `rust-analyzer`, TypeScript, or Pylance type-aware coloring (since VS Code picks only one

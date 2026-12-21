@@ -16,6 +16,7 @@ from tools.ci import config, decoders, generator
 COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
   "build-release": ("build-ui-server", "build-ui", "check-embed", "build-server-release"),
 }
+CI_ONLY_JOB_ENV_KEYS = frozenset({"CARGO_MUTANTS_JOBS"})
 ALLOWED_JUST_BINARIES = frozenset({"cargo", "cargo-deny", "just", "node", "npm", "npx", "uv"})
 FORBIDDEN_SHELL_SNIPPETS = (
   "&&",
@@ -73,7 +74,9 @@ def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path)
   assert "check-tarski-windows: ${{ steps.detect.outputs.check-tarski-windows }}\n" in rendered_yaml
   assert "needs.determine-which-jobs.outputs.check-tarski-windows == 'true'" in rendered_yaml
   assert rendered_yaml.count("timeout-minutes:") == len(legs) + 2
-  assert "check-mutants" not in rendered_yaml
+  assert "\n  check-mutants:\n" in rendered_yaml
+  assert "\n  check-mutants-windows:\n" not in rendered_yaml
+  assert "\n  check-mutants-macos:\n" not in rendered_yaml
   assert "CI_DISPATCH_SCOPE" not in rendered_yaml
   assert "  workflow_dispatch:\n" in rendered_yaml
 
@@ -334,7 +337,10 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
     )
     assert job.run == expected_run, f"justfile command drift for CI job '{job.id}'"
     merged_env = {k: v for target in targets for k, v in recipe_envs[target].items()}
-    assert job.env == merged_env, f"justfile [env(...)] drift for CI job '{job.id}'"
+    ci_env = {k: v for k, v in job.env.items() if k not in CI_ONLY_JOB_ENV_KEYS}
+    assert ci_env == merged_env, f"justfile [env(...)] drift for CI job '{job.id}'"
+  mutants_job = next(job for job in live_cfg.jobs if job.id == "check-mutants")
+  assert mutants_job.env == {"CARGO_MUTANTS_JOBS": "2"}
 
   covered_domains: set[str] = set()
   for job in live_cfg.jobs:

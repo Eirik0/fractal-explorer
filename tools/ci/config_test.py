@@ -296,9 +296,11 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
     for tc in job.toolchains
     if "@" in tc.with_args.get("tool", "")
   }
+  assert set(installed_tools) == {"cargo-deny", "cargo-mutants", "cargo-nextest", "just"}
   assert installed_tools["cargo-deny"] == mise_tools["aqua:EmbarkStudios/cargo-deny"]
   assert installed_tools["cargo-nextest"] == mise_tools["aqua:nextest-rs/nextest/cargo-nextest"]
   assert installed_tools["just"] == mise_tools["aqua:casey/just"]
+  assert _is_exact_semver(installed_tools["cargo-mutants"])
 
   pyproject = decoders.load_toml_object(
     (config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")

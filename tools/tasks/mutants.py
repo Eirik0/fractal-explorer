@@ -1,6 +1,7 @@
 """Cross-OS diff-scoped Tier-3 Rust mutation audit runner (`just check-mutants`)."""
 
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -8,21 +9,25 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO, cast
 
-from tools.ci import decoders, git_cli
-from tools.ci.config import REPO_ROOT
+from tools.ci import config, decoders, git_cli
 
 
 DEFAULT_BASE_REF = "origin/main"
 MUTANTS_TIMEOUT_SECONDS = 1800.0
-USAGE = "Usage: python -m tools.tasks.mutants [--base <git-ref>]"
+VERSION_CHECK_TIMEOUT_SECONDS = 15.0
+MAX_ADAPTIVE_JOBS = 8
+ADAPTIVE_CPU_DIVISOR = 4
+JOBS_ENV_VAR = "CARGO_MUTANTS_JOBS"
+USAGE = "Usage: python -m tools.tasks.mutants [--base <git-ref>] [--jobs <count>]"
 
 
 class _MutantsArgs(argparse.Namespace):
   base: str | None = None
+  jobs: str | None = None
 
 
 def main() -> None:
-  """CLI entrypoint executed by local `just check-mutants` audits."""
+  """CLI entrypoint executed by local and Linux CI `check-mutants` audits."""
   sys.exit(run_cli())
 
 
@@ -36,26 +41,32 @@ def run_cli(
   """Run diff-scoped cargo-mutants audit; return 0 on pass/empty diff, 1 on failure, 2 on usage."""
   stdout = sys.stdout if out_stream is None else out_stream
   stderr = sys.stderr if err_stream is None else err_stream
-  resolved_root = REPO_ROOT if repo_root is None else repo_root
+  resolved_root = config.REPO_ROOT if repo_root is None else repo_root
   parsed = _parse_args(sys.argv[1:] if argv is None else argv, stderr)
   if parsed is None:
     return 2
 
   try:
     base_ref = resolve_base_ref(parsed.base)
+    jobs = resolve_jobs(parsed.jobs)
     diff_text = collect_rust_diff(resolved_root, base_ref)
     if not diff_text.strip():
       stdout.write(
         f"check-mutants: no workspace Rust diff against '{base_ref}'; skipping mutation audit.\n"
       )
       return 0
-    return run_cargo_mutants(resolved_root, diff_text, err_stream=stderr)
+    return run_cargo_mutants(resolved_root, diff_text, jobs=jobs, err_stream=stderr)
   except FileNotFoundError as err:
     stderr.write(f"check-mutants error: {err}\n")
     if "cargo-mutants" in str(err):
+      pinned = read_pinned_mutants_version(resolved_root)
+      install_cmd = (
+        f"cargo install --locked cargo-mutants --version {pinned}"
+        if pinned is not None
+        else "cargo install --locked cargo-mutants"
+      )
       stderr.write(
-        "Install cargo-mutants locally (e.g. `cargo install --locked cargo-mutants`) "
-        "to run `just check-mutants`.\n"
+        f"Install cargo-mutants locally (`{install_cmd}`) to run `just check-mutants`.\n"
       )
     return 1
   except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as err:
@@ -63,9 +74,18 @@ def run_cli(
     return 1
 
 
-def resolve_base_ref(base_override: str | None = None) -> str:
-  """Resolve and validate the Git base ref for diff-scoped mutation auditing."""
-  candidate = DEFAULT_BASE_REF if base_override is None else base_override.strip()
+def resolve_base_ref(
+  base_override: str | None = None,
+  *,
+  env: Mapping[str, str] | None = None,
+) -> str:
+  """Resolve and validate the Git base ref (CLI override > GITHUB_BASE_REF > origin/main)."""
+  if base_override is not None:
+    candidate = base_override.strip()
+  else:
+    source_env = os.environ if env is None else env
+    gh_base = source_env.get("GITHUB_BASE_REF", "").strip()
+    candidate = f"origin/{gh_base}" if gh_base else DEFAULT_BASE_REF
   if not candidate or candidate.startswith("-") or not _is_safe_ref(candidate):
     msg = f"Invalid base Git ref '{candidate}'"
     raise ValueError(msg)
@@ -97,19 +117,30 @@ def run_cargo_mutants(
   repo_root: Path,
   diff_text: str,
   *,
+  jobs: int | None = None,
   err_stream: TextIO | None = None,
   timeout: float = MUTANTS_TIMEOUT_SECONDS,
 ) -> int:
-  """Invoke cargo-mutants --in-diff over a temporary diff file and map exit status to 0 or 1."""
+  """Invoke cargo-mutants --in-diff with adaptive parallelism and map exit status to 0 or 1."""
   stderr = sys.stderr if err_stream is None else err_stream
+  resolved_jobs = resolve_jobs() if jobs is None else _parse_positive_jobs(jobs, "jobs")
   cargo_exe = git_cli.resolve_executable("cargo")
   _ = git_cli.resolve_executable("cargo-mutants")
+  _verify_mutants_version(cargo_exe, repo_root)
 
   with tempfile.TemporaryDirectory(prefix="repo_mutants_") as tmp_dir:
     diff_path = Path(tmp_dir) / "branch.diff"
     diff_path.write_text(diff_text, encoding="utf-8", newline="\n")
     proc = subprocess.run(
-      [cargo_exe, "mutants", "--in-diff", str(diff_path)],
+      [
+        cargo_exe,
+        "mutants",
+        "--in-diff",
+        str(diff_path),
+        "-j",
+        str(resolved_jobs),
+        "--jobserver=true",
+      ],
       cwd=repo_root,
       check=False,
       timeout=timeout,
@@ -118,6 +149,81 @@ def run_cargo_mutants(
     stderr.write(f"check-mutants: cargo-mutants exited with code {proc.returncode}.\n")
     return 1
   return 0
+
+
+def resolve_jobs(
+  jobs_override: str | int | None = None,
+  *,
+  env: Mapping[str, str] | None = None,
+  cpu_count: int | None = None,
+) -> int:
+  """Resolve cargo-mutants parallelism (`--jobs` > `CARGO_MUTANTS_JOBS` > adaptive CPU bound)."""
+  if jobs_override is not None:
+    return _parse_positive_jobs(jobs_override, "--jobs")
+  source_env = os.environ if env is None else env
+  raw_env = source_env.get(JOBS_ENV_VAR, "").strip()
+  if raw_env:
+    return _parse_positive_jobs(raw_env, JOBS_ENV_VAR)
+  detected_cpus = os.cpu_count() if cpu_count is None else cpu_count
+  effective_cpus = max(1, detected_cpus or 1)
+  return min(MAX_ADAPTIVE_JOBS, max(1, effective_cpus // ADAPTIVE_CPU_DIVISOR))
+
+
+def read_pinned_mutants_version(repo_root: Path) -> str | None:
+  """Read the exact pinned cargo-mutants version from .github/ci.toml if configured."""
+  ci_toml = repo_root / ".github" / "ci.toml"
+  if not ci_toml.is_file():
+    return None
+  cur: object = decoders.load_toml_object(ci_toml.read_text(encoding="utf-8"))
+  for key in ("toolchains", "cargo-mutants", "with", "tool"):
+    if not isinstance(cur, Mapping):
+      return None
+    cur = cast("Mapping[str, object]", cur).get(key)
+  if isinstance(cur, str) and "@" in cur:
+    version = cur.split("@", 1)[1].strip()
+    return version or None
+  return None
+
+
+def _verify_mutants_version(cargo_exe: str, repo_root: Path) -> None:
+  expected = read_pinned_mutants_version(repo_root)
+  if expected is None:
+    return
+  proc = subprocess.run(
+    [cargo_exe, "mutants", "--version"],
+    cwd=repo_root,
+    check=False,
+    capture_output=True,
+    text=True,
+    timeout=VERSION_CHECK_TIMEOUT_SECONDS,
+  )
+  if proc.returncode != 0:
+    detail = proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
+    msg = f"Failed to query local cargo-mutants version: {detail}"
+    raise RuntimeError(msg)
+  tokens = proc.stdout.strip().split()
+  actual = tokens[-1] if tokens else ""
+  if actual != expected:
+    msg = (
+      f"cargo-mutants version mismatch: local '{actual}' != pinned '{expected}' in "
+      f".github/ci.toml; run `cargo install --locked cargo-mutants --version {expected}`."
+    )
+    raise RuntimeError(msg)
+
+
+def _parse_positive_jobs(raw: str | int, source: str) -> int:
+  if isinstance(raw, bool):
+    msg = f"Invalid {source} value '{raw}': expected a positive integer"
+    raise TypeError(msg)
+  try:
+    parsed = int(raw) if isinstance(raw, int) else int(raw.strip())
+  except ValueError as err:
+    msg = f"Invalid {source} value '{raw}': expected a positive integer"
+    raise ValueError(msg) from err
+  if parsed < 1:
+    msg = f"Invalid {source} value '{raw}': expected >= 1"
+    raise ValueError(msg)
+  return parsed
 
 
 def _workspace_rust_path_specs(repo_root: Path) -> tuple[str, ...]:
@@ -142,6 +248,7 @@ def _workspace_rust_path_specs(repo_root: Path) -> tuple[str, ...]:
 def _parse_args(argv: Sequence[str], stderr: TextIO) -> _MutantsArgs | None:
   parser = argparse.ArgumentParser(prog="python -m tools.tasks.mutants", add_help=False)
   parser.add_argument("--base", default=None)
+  parser.add_argument("--jobs", default=None)
   try:
     return parser.parse_args(argv, namespace=_MutantsArgs())
   except SystemExit:

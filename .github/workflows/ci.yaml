@@ -71,6 +71,7 @@ jobs:
       check-deep-native-windows: ${{ steps.detect.outputs.check-deep-native-windows }}
       check-deep-native-macos: ${{ steps.detect.outputs.check-deep-native-macos }}
       check-deep-wasm: ${{ steps.detect.outputs.check-deep-wasm }}
+      check-mutants: ${{ steps.detect.outputs.check-mutants }}
       check-tests-ui: ${{ steps.detect.outputs.check-tests-ui }}
       check-tests-ui-windows: ${{ steps.detect.outputs.check-tests-ui-windows }}
       check-tests-ui-macos: ${{ steps.detect.outputs.check-tests-ui-macos }}
@@ -1087,9 +1088,9 @@ jobs:
           cache: "false"
       - name: 🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks
         run: |
-          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_core -- safe_image:: task_control::
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_wasm
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_core -- safe_image:: task_control::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_wasm
 
   check-miri-windows:
     name: 🔍 check-miri / 🖼️ windows
@@ -1118,9 +1119,9 @@ jobs:
           cache: "false"
       - name: 🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks
         run: |
-          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_core -- safe_image:: task_control::
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_wasm
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_core -- safe_image:: task_control::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_wasm
 
   check-miri-macos:
     name: 🔍 check-miri / 🍏 macos
@@ -1149,9 +1150,9 @@ jobs:
           cache: "false"
       - name: 🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks
         run: |
-          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_core -- safe_image:: task_control::
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-          cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_wasm
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_core -- safe_image:: task_control::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_wasm
 
   check-deep-native:
     name: 🔬 check-deep-native / 🐧 ubuntu
@@ -1312,6 +1313,49 @@ jobs:
           cargo build --locked --profile release-symbols --target wasm32-unknown-unknown --target-dir target/wasm-audit -p fractal_engine --lib -p fractal_state --example bench_render
           uv run --locked python -m tools.tasks.build_wasm --profile release-symbols
           ./tools/tarski/target/debug/tarski check-symbols target/wasm-audit/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm-audit/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
+
+  check-mutants:
+    name: 🧬 check-mutants / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-lint-rust
+      - check-tests-rust
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-mutants == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true') &&
+      (needs.check-tests-rust.result == 'success' || needs.determine-which-jobs.outputs.check-tests-rust != 'true')
+    env:
+      CARGO_MUTANTS_JOBS: "2"
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 🐍 Set up Python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🧪 Set up cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: 🧬 Set up cargo-mutants
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: 🧬 Run diff-scoped Rust mutation audit (cargo-mutants)
+        run: |
+          uv run --locked python -m tools.tasks.mutants
 
   check-tests-ui:
     name: 🧪 check-tests-ui / 🐧 ubuntu
@@ -1744,6 +1788,7 @@ jobs:
       - check-deep-native-windows
       - check-deep-native-macos
       - check-deep-wasm
+      - check-mutants
       - check-tests-ui
       - check-tests-ui-windows
       - check-tests-ui-macos

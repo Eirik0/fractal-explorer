@@ -100,9 +100,14 @@ def evaluate_changes(
 ) -> DetectionPlan:
   """Determine which CI jobs must run using Target-DAG reverse dependencies and producer closure."""
   if event_name != "pull_request":
-    reason = f"Event is `{event_name}`; running all jobs unconditionally."
+    reason = f"Event is `{event_name}`; running all non-PR-only jobs unconditionally."
     decisions = tuple(
-      JobDecision(job=job, run=True, matched_files=(), matrix_run=job.os_matrix)
+      JobDecision(
+        job=job,
+        run=not job.pr_only,
+        matched_files=(),
+        matrix_run=job.os_matrix and not job.pr_only,
+      )
       for job in config.jobs
     )
     return DetectionPlan(reason, changed_files, decisions)

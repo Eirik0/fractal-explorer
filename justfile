@@ -116,9 +116,9 @@ check-deep *args:
 
 # Run nightly Miri atomic, SIMD, and Wasm shared-memory verification
 check-miri:
-  cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_core -- safe_image:: task_control::
-  cargo +nightly-2026-12-03 miri test --locked --lib --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-  cargo +nightly-2026-12-03 miri test --locked --lib -p fractal_wasm
+  cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_core -- safe_image:: task_control::
+  cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+  cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_wasm
 
 # Run release numerical deep oracles and native non-FMA symbol audits
 check-deep-native:

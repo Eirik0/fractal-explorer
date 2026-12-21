@@ -85,9 +85,9 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   (`< 2.0 s` `cargo-nextest` timeout, `wasm32` Clippy, and bounded tail-band `proptest`/
   `fast-check`/`Hypothesis` suites under `prop-case-bound` and `test-prop-tail-band`), backed by
   `just check-deep` (incremental parallel `check-miri`, `check-deep-native`, and `check-deep-wasm`
-  running Miri, `release-symbols` `deep-tests`, and `check-symbols`) and local Tier-3 diff-scoped
-  `just check-mutants` (`.cargo/mutants.toml`, offline-only; mandatory before Round-1 `review-loop`
-  on risky `crates/` numerical, concurrency, kernel, or wire-validation diffs).
+  running Miri, `release-symbols` `deep-tests`, and `check-symbols`) and Tier-3 diff-scoped
+  `just check-mutants` (`.cargo/mutants.toml`, local + Linux PR CI; mandatory locally before Round-1
+  `review-loop` on risky `crates/` numerical, concurrency, kernel, or wire-validation diffs).
 - **Zero naked suppressions & anti-ratchet:** Ban naked suppressions, production `as unknown as T`,
   weakened assertions, and `S1` ceiling or TOML waiver (`tarski_waivers.toml`) relaxations
   (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes,

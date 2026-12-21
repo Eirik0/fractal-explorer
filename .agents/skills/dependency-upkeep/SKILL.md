@@ -43,9 +43,10 @@ reject any drift):
 
 1. **`mise.toml` & 4-OS `mise.lock`:** Update the exact `X.Y.Z` version in `mise.toml` and run
    `mise lock` so SHA-256 digests refresh across `linux-x64`, `linux-arm64`, `macos-arm64`, and
-   `windows-x64` (`cargo-mutants` stays out of `mise.toml` and CI because upstream omits
-   `linux-arm64` binaries and `just check-mutants` runs strictly offline locally via
-   `cargo install --locked cargo-mutants`).
+   `windows-x64` (`cargo-mutants` stays out of `mise.toml` because upstream omits `linux-arm64` and
+   `macos-arm64` binaries; its exact `X.Y.Z` pin lives in `.github/ci.toml`
+   `[toolchains.cargo-mutants]` via `taiki-e/install-action` for Linux-only PR CI and is enforced by
+   `tools/ci/config_test.py`, while local devs run `cargo install --locked cargo-mutants`).
 2. **`rust-toolchain.toml`:** Update `channel = "X.Y.Z"` (keeping `components = ["clippy"]` and
    `targets = ["wasm32-unknown-unknown"]`). `.github/actions/setup-rust/action.yaml` defaults
    `inputs.toolchain` to `""` so `ci.yaml` and `release.yaml` inherit `rust-toolchain.toml`

@@ -30,6 +30,7 @@ EXPECTED_FOUNDATION_RUST_JOBS = frozenset(
     "check-miri",
     "check-deep-native",
     "check-deep-wasm",
+    "check-mutants",
     "build-release",
   }
 )
@@ -71,7 +72,8 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
 ) -> None:
   live_cfg = config.load_config()
   dispatch_plan = detect.evaluate_changes(live_cfg, "workflow_dispatch", ())
-  assert all(item.run for item in dispatch_plan.decisions)
+  assert all(item.run == (not item.job.pr_only) for item in dispatch_plan.decisions)
+  assert not next(item for item in dispatch_plan.decisions if item.job.id == "check-mutants").run
 
   infra_plan = detect.evaluate_changes(live_cfg, "pull_request", (".github/ci.toml",))
   assert all(item.run for item in infra_plan.decisions)
@@ -340,7 +342,13 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
     "check-tests-vsix",
     "check-thresholds",
   } <= s0_jobs
-  assert {"check-miri", "check-lint-rust", "check-tests-rust", "build-release"}.isdisjoint(s0_jobs)
+  assert {
+    "check-miri",
+    "check-mutants",
+    "check-lint-rust",
+    "check-tests-rust",
+    "build-release",
+  }.isdisjoint(s0_jobs)
 
   build_release_job = next(job for job in live_cfg.jobs if job.id == "build-release")
   build_release_inputs = set(
