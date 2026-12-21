@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use super::toml_scan::{is_toml_comment_line, scan_toml_array_string_tokens};
 use crate::diagnostics::{ByteSpan, TextEdit};
 use crate::rules::text_fix::{
   LineIndex,
@@ -16,6 +15,7 @@ use crate::rules::text_fix::{
   permute_comma_normalized_slots,
   permute_slots,
 };
+use crate::toml_scan::{is_toml_comment_line, scan_toml_array_string_tokens};
 
 pub(super) struct CargoLintEntry {
   pub(super) key: String,

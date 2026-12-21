@@ -90,3 +90,6 @@ unreachable_pub = "warn"
 unsafe_code = "forbid"
 unused_lifetimes = "warn"
 unused_qualifications = "warn"
+
+[profile.dev.package."*"]
+opt-level = 2

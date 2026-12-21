@@ -1,5 +1,6 @@
 asyncness
 autobins
+autoexamples
 blit
 cdylib
 condvar
@@ -17,6 +18,7 @@ miri
 msvc
 nosniff
 nosystem
+punct
 qself
 raii
 rlib
@@ -28,6 +30,7 @@ rustflags
 sandboxed
 spsc
 stdarch
+supertraits
 symdef
 symtab
 userprofile

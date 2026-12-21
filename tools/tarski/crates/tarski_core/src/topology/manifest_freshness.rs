@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use self::scope::{CargoIndex, DiagSite, EmptyDirPolicy, ManifestCtx, StaleRule};
 use super::target_dag::file_contains_banned_project_identifier;
-use super::toml_scan::scan_toml_sections_detailed;
 use crate::config::{
   DEFAULT_CONFIG_NAME,
   TarskiConfig,
@@ -15,6 +14,7 @@ use crate::config::{
   resolve_posix_join,
 };
 use crate::diagnostics::{ByteSpan, Diagnostic, LintError, normalize_rel_path};
+use crate::toml_scan::scan_toml_sections_detailed;
 use crate::vfs::RepoVfs;
 
 const KNIP_CONFIG_NAME: &str = "knip.json";

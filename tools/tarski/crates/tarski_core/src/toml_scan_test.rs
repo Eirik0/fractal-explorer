@@ -1,4 +1,5 @@
 use super::{
+  collect_cargo_dep_tables,
   find_toml_key_array_span,
   find_toml_key_string_span,
   scan_toml_array_string_tokens,
@@ -50,4 +51,45 @@ keys = [\"max_width\", \"comment_width\"]
   assert_eq!(&raw[file_span.start()..file_span.end()], "\".rustfmt.toml\"");
   let inline_comment_span = find_toml_key_string_span(raw, &lines, (2, 7), "unwrap_used").unwrap();
   assert_eq!(&raw[inline_comment_span.start()..inline_comment_span.end()], "\"warn\"");
+}
+
+#[test]
+fn splits_quoted_dotted_target_headers_and_collects_cargo_dep_tables() {
+  let raw = "\
+[dependencies]
+core-dep = \"1.0\"
+
+[dev-dependencies]
+proptest = \"1.0\"
+
+[target.'cfg(target_arch = \"wasm32\")'.dependencies]
+wasm-dep = \"0.1\"
+
+[target.\"x86_64.custom.triple\".build-dependencies]
+cc = \"1.0\"
+";
+  let lines = LineIndex::new(raw);
+  let sections = scan_toml_sections_detailed(raw, &lines);
+  let (_, wasm_keys) = sections.get("target.cfg(target_arch = \"wasm32\").dependencies").unwrap();
+  assert_eq!(wasm_keys.len(), 1);
+  assert_eq!(wasm_keys[0].key, "wasm-dep");
+  assert_eq!(&raw[wasm_keys[0].key_span.start()..wasm_keys[0].key_span.end()], "wasm-dep");
+
+  let (_, dotted_keys) = sections.get("target.x86_64.custom.triple.build-dependencies").unwrap();
+  assert_eq!(dotted_keys[0].key, "cc");
+
+  let parsed: toml::Value = toml::from_str(raw).unwrap();
+  let prod_sections: Vec<String> =
+    collect_cargo_dep_tables(&parsed, false).into_iter().map(|(sec, _)| sec).collect();
+  assert_eq!(
+    prod_sections,
+    vec![
+      "dependencies",
+      "target.cfg(target_arch = \"wasm32\").dependencies",
+      "target.x86_64.custom.triple.build-dependencies",
+    ]
+  );
+  let all_sections: Vec<String> =
+    collect_cargo_dep_tables(&parsed, true).into_iter().map(|(sec, _)| sec).collect();
+  assert!(all_sections.contains(&"dev-dependencies".to_owned()), "{all_sections:?}");
 }

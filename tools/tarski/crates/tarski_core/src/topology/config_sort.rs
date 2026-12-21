@@ -20,15 +20,15 @@ use super::config_fix::{
   build_toml_string_array_edits,
   build_toml_table_array_edits,
 };
-use super::toml_scan::{
+use crate::config::{DEFAULT_CONFIG_NAME, TarskiConfig, has_ext, line_number_at_offset};
+use crate::diagnostics::{ByteSpan, Diagnostic, LintError, TextEdit};
+use crate::rules::text_fix::{LineIndex, PendingViolation, SourceLineCtx};
+use crate::toml_scan::{
   find_toml_key_array_span,
   scan_toml_sections_detailed,
   scan_toml_single_section_ranges,
   scan_toml_table_array_blocks,
 };
-use crate::config::{DEFAULT_CONFIG_NAME, TarskiConfig, has_ext, line_number_at_offset};
-use crate::diagnostics::{ByteSpan, Diagnostic, LintError, TextEdit};
-use crate::rules::text_fix::{LineIndex, PendingViolation, SourceLineCtx};
 use crate::vfs::RepoVfs;
 
 pub(super) fn check_config_sorting(

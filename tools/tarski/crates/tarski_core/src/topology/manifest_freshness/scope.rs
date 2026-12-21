@@ -3,16 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::super::target_dag::collect_cargo_dep_tables;
 use super::super::test_layout::stale_shell_entrypoint_reason;
-use super::super::toml_scan::{
-  ScannedArrayTables,
-  find_toml_key_array_span,
-  find_toml_key_string_span,
-  scan_toml_array_string_tokens,
-  scan_toml_single_section_ranges,
-  scan_toml_table_array_blocks,
-};
 use crate::config::{
   Stratum,
   TarskiConfig,
@@ -26,6 +17,15 @@ use crate::diagnostics::{ByteSpan, Diagnostic, LintError, normalize_rel_path};
 use crate::lang::{count_python_suppressions, ts_file_uses_allowed_suppression};
 use crate::rules::comments::is_test_like_path;
 use crate::rules::text_fix::LineIndex;
+use crate::toml_scan::{
+  ScannedArrayTables,
+  collect_cargo_dep_tables,
+  find_toml_key_array_span,
+  find_toml_key_string_span,
+  scan_toml_array_string_tokens,
+  scan_toml_single_section_ranges,
+  scan_toml_table_array_blocks,
+};
 use crate::vfs::RepoVfs;
 
 #[derive(Clone, Copy)]

@@ -15,9 +15,8 @@ use crate::config::{
 };
 use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
 use crate::tarjan::find_cycles;
+use crate::toml_scan::collect_cargo_dep_tables;
 use crate::vfs::RepoVfs;
-
-pub(super) type CargoDepTable<'a> = (String, &'a toml::map::Map<String, toml::Value>);
 
 pub(super) fn check_target_dag_and_portability(
   vfs: &RepoVfs,
@@ -81,33 +80,6 @@ pub(super) fn file_contains_banned_project_identifier(
     let line_lower = line.to_ascii_lowercase();
     banned_lower.iter().any(|needle| line_lower.contains(needle))
   })
-}
-
-pub(super) fn collect_cargo_dep_tables(
-  parsed: &toml::Value,
-  include_dev: bool,
-) -> Vec<CargoDepTable<'_>> {
-  let sections: &[&str] = if include_dev {
-    &["dependencies", "dev-dependencies", "build-dependencies"]
-  } else {
-    &["dependencies", "build-dependencies"]
-  };
-  let mut out = Vec::new();
-  for &sec in sections {
-    if let Some(table) = parsed.get(sec).and_then(toml::Value::as_table) {
-      out.push((sec.to_owned(), table));
-    }
-  }
-  if let Some(targets) = parsed.get("target").and_then(toml::Value::as_table) {
-    for (triple, target_val) in targets {
-      for &sec in sections {
-        if let Some(table) = target_val.get(sec).and_then(toml::Value::as_table) {
-          out.push((format!("target.{triple}.{sec}"), table));
-        }
-      }
-    }
-  }
-  out
 }
 
 struct TargetGraphIndex<'a> {

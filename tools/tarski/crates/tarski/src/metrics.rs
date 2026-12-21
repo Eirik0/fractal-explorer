@@ -32,7 +32,7 @@ const MIN_CO_CHANGE_COMMITS: usize = 3;
 const MAX_CO_CHANGE_COMMIT_FILES: usize = 25;
 const TOP_REPORT_LIMIT: usize = 8;
 
-pub(crate) type LargeModuleRow = (usize, String);
+type LargeModuleRow = (usize, String);
 type CoChangeRow = (usize, String, String);
 
 pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String, LintError> {
@@ -153,11 +153,6 @@ pub(crate) fn collect_s0_s2_large_modules(
 }
 
 #[must_use]
-pub(crate) const fn near_ceiling_stem_threshold(ceiling: usize) -> usize {
-  ceiling.saturating_sub(NEAR_CEILING_STEM_MARGIN)
-}
-
-#[must_use]
 pub(crate) fn is_s1_radar_candidate(cfg: &TarskiConfig, rel: &str) -> bool {
   classify_stratum(&cfg.targets, rel) == Some(Stratum::S1) && is_radar_source_file(cfg, rel)
 }
@@ -166,6 +161,10 @@ pub(crate) fn is_s1_radar_candidate(cfg: &TarskiConfig, rel: &str) -> bool {
 pub(crate) fn is_s0_s2_radar_candidate(cfg: &TarskiConfig, rel: &str) -> bool {
   matches!(classify_stratum(&cfg.targets, rel), Some(Stratum::S0 | Stratum::S2))
     && is_radar_source_file(cfg, rel)
+}
+
+const fn near_ceiling_stem_threshold(ceiling: usize) -> usize {
+  ceiling.saturating_sub(NEAR_CEILING_STEM_MARGIN)
 }
 
 fn push_large_module_section(

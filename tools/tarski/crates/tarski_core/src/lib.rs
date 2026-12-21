@@ -10,7 +10,9 @@ pub mod rules;
 pub mod topology;
 pub mod vfs;
 
+mod rust_graph;
 mod tarjan;
+mod toml_scan;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -186,6 +188,9 @@ pub fn check_vfs_domains(
   if domains.contains(&CheckDomain::Topology) {
     raw_diags.extend(topology::check_topology(vfs, cfg)?);
   }
+  if domains.contains(&CheckDomain::Rust) {
+    rust_graph::check_rust_crate_visibility_and_deps(vfs, &mut raw_diags)?;
+  }
   raw_diags.extend(lang::check_languages_for_domains(vfs, cfg, domains)?);
   Ok(raw_diags)
 }
@@ -206,6 +211,7 @@ pub fn check_file(
     return Ok(Vec::new());
   }
   let mut diags = topology::check_topology_file(vfs, cfg, &norm)?;
+  rust_graph::check_rust_crate_visibility_and_deps_file(vfs, &norm, &mut diags)?;
   diags.extend(lang::check_language_file(vfs, cfg, &norm)?);
   diags.retain(|diag| diag.file == norm);
   diags.sort();
