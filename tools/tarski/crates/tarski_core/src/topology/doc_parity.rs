@@ -1,5 +1,7 @@
-//! Toolchain semver parity, duplicate-crate sync, `AGENTS.md` budget, link, and `just` parity
-//! gates.
+//! Toolchain semver parity, duplicate-crate sync, `AGENTS.md` budget, link, path, and `just`
+//! parity gates.
+
+mod paths;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -47,6 +49,7 @@ pub(super) fn check_doc_parity_file(
     let live_commands = parse_justfile_public_commands(vfs.read_utf8("justfile")?);
     verify_markdown_just_commands(rel, vfs.read_utf8(rel)?, &live_commands, diags);
   }
+  paths::check_doc_path_parity_file(vfs, cfg, rel, diags)?;
   Ok(())
 }
 
@@ -108,6 +111,14 @@ pub(super) fn check_markdown_links(
     }
   }
   Ok(())
+}
+
+pub(super) fn check_doc_path_parity(
+  vfs: &RepoVfs,
+  cfg: &TarskiConfig,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  paths::check_doc_path_parity(vfs, cfg, diags)
 }
 
 pub(super) fn check_doc_command_parity(

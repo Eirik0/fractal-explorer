@@ -7,9 +7,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use self::scope::{CargoIndex, DiagSite, EmptyDirPolicy, ManifestCtx, StaleRule};
 use super::target_dag::file_contains_banned_project_identifier;
 use super::toml_scan::scan_toml_sections_detailed;
-use crate::config::{DEFAULT_CONFIG_NAME, TarskiConfig, glob_matches};
+use crate::config::{
+  DEFAULT_CONFIG_NAME,
+  TarskiConfig,
+  glob_matches,
+  line_number_at_offset,
+  resolve_posix_join,
+};
 use crate::diagnostics::{ByteSpan, Diagnostic, LintError, normalize_rel_path};
 use crate::vfs::RepoVfs;
+
+const KNIP_CONFIG_NAME: &str = "knip.json";
 
 pub(super) fn check_manifest_freshness(
   vfs: &RepoVfs,
@@ -24,6 +32,9 @@ pub(super) fn check_manifest_freshness(
   }
   if file_set.contains(DEFAULT_CONFIG_NAME) {
     check_tarski_manifest(vfs, cfg, file_set, DEFAULT_CONFIG_NAME, diags)?;
+  }
+  if file_set.contains(KNIP_CONFIG_NAME) {
+    check_knip_manifest(vfs, cfg, KNIP_CONFIG_NAME, diags)?;
   }
   Ok(())
 }
@@ -40,6 +51,9 @@ pub(super) fn check_manifest_freshness_file(
   }
   if rel == DEFAULT_CONFIG_NAME {
     check_tarski_manifest(vfs, cfg, file_set, rel, diags)?;
+  }
+  if rel == KNIP_CONFIG_NAME {
+    check_knip_manifest(vfs, cfg, rel, diags)?;
   }
   Ok(())
 }
@@ -347,16 +361,150 @@ fn check_review_sections(ctx: &ManifestCtx<'_>, parsed: &toml::Value, diags: &mu
     }
   }
   if let Some(specs) = review.get("specialists").and_then(toml::Value::as_array) {
+    let mut owner_by_file: BTreeMap<&str, &str> = BTreeMap::new();
     for (idx, item) in specs.iter().enumerate() {
       if let Some(tbl) = item.as_table() {
         let id = tbl.get("id").and_then(toml::Value::as_str).unwrap_or("?");
         let owner = format!("[[review.specialists]] ({id})");
-        ctx
-          .scope(tbl, ctx.array_block_range("review.specialists", idx), &owner)
-          .check_positive_and_exclude(("patterns", "exclude_patterns"), diags);
+        let spec_scope = ctx.scope(tbl, ctx.array_block_range("review.specialists", idx), &owner);
+        let matched =
+          spec_scope.check_positive_and_exclude(("patterns", "exclude_patterns"), diags);
+        let mut overlaps: BTreeMap<&str, &str> = BTreeMap::new();
+        for rel in matched {
+          if let Some(&prior_id) = owner_by_file.get(rel) {
+            overlaps.entry(prior_id).or_insert(rel);
+          } else {
+            owner_by_file.insert(rel, id);
+          }
+        }
+        let id_site = spec_scope.scalar_site("id");
+        for (prior_id, sample_file) in overlaps {
+          ctx.push_diag(
+            id_site,
+            StaleRule::ReviewSpecialistOverlap,
+            format!(
+              "Overlapping `[[review.specialists]]` rules: '{id}' overlaps '{prior_id}' on '{sample_file}'; keep specialist path rules strictly disjoint."
+            ),
+            diags,
+          );
+        }
       }
     }
   }
+}
+
+fn check_knip_manifest(
+  vfs: &RepoVfs,
+  cfg: &TarskiConfig,
+  knip_rel: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let raw = vfs.read_utf8(knip_rel)?;
+  let parsed: serde_json::Value = serde_json::from_str(raw)
+    .map_err(|err| LintError::Parse { path: knip_rel.to_owned(), message: err.to_string() })?;
+  let entries = collect_knip_entries(&parsed);
+  let has_prod_entry =
+    entries.iter().any(|(_, entry)| !entry.starts_with('!') && entry.ends_with('!'));
+  if has_prod_entry
+    && parsed.get("ignoreExportsUsedInFile").and_then(serde_json::Value::as_bool) != Some(true)
+  {
+    let span = find_json_string_span(raw, None, "ignoreExportsUsedInFile");
+    let line = span.map_or(1, |sp| line_number_at_offset(raw, sp.start()));
+    let mut diag = Diagnostic::error(
+      knip_rel,
+      line,
+      StaleRule::KnipContractParity.as_str(),
+      format!(
+        "Knip config `{knip_rel}` declares production `!` entries without `\"ignoreExportsUsedInFile\": true`."
+      ),
+    );
+    if let Some(sp) = span {
+      diag = diag.with_span(sp);
+    }
+    diags.push(diag);
+  }
+
+  let contract_outputs: BTreeSet<String> =
+    cfg.contracts.iter().map(|c| normalize_rel_path(&c.output)).collect();
+  let manifest_label = if cfg.general.project_manifest_path.is_empty() {
+    "project.toml"
+  } else {
+    cfg.general.project_manifest_path.as_str()
+  };
+
+  for (ws_key, raw_entry) in entries {
+    if raw_entry.starts_with('!') {
+      continue;
+    }
+    let clean = raw_entry.trim_end_matches('!');
+    if !clean.ends_with("_api.ts") || clean.contains(['*', '?']) {
+      continue;
+    }
+    let ws_base = ws_key.map_or_else(String::new, normalize_rel_path);
+    let resolved = resolve_posix_join(&ws_base, &normalize_rel_path(clean));
+    if !contract_outputs.contains(&resolved) {
+      let span = find_json_string_span(raw, ws_key, raw_entry);
+      let line = span.map_or(1, |sp| line_number_at_offset(raw, sp.start()));
+      let mut diag = Diagnostic::error(
+        knip_rel,
+        line,
+        StaleRule::KnipContractParity.as_str(),
+        format!(
+          "Knip entry '{raw_entry}' resolves to '{resolved}', which is not a generated `[[contracts]].output` in `{manifest_label}`; remove the stale `*_api.ts` entry or register its contract."
+        ),
+      );
+      if let Some(sp) = span {
+        diag = diag.with_span(sp);
+      }
+      diags.push(diag);
+    }
+  }
+  Ok(())
+}
+
+fn collect_knip_entries(parsed: &serde_json::Value) -> Vec<(Option<&str>, &str)> {
+  let mut out = Vec::new();
+  if let Some(root_entry) = parsed.get("entry") {
+    collect_knip_entry_list(None, root_entry, &mut out);
+  }
+  if let Some(workspaces) = parsed.get("workspaces").and_then(serde_json::Value::as_object) {
+    for (ws_dir, ws_val) in workspaces {
+      if let Some(ws_entry) = ws_val.get("entry") {
+        collect_knip_entry_list(Some(ws_dir.as_str()), ws_entry, &mut out);
+      }
+    }
+  }
+  out
+}
+
+fn collect_knip_entry_list<'a>(
+  ws_key: Option<&'a str>,
+  val: &'a serde_json::Value,
+  out: &mut Vec<(Option<&'a str>, &'a str)>,
+) {
+  if let Some(single) = val.as_str() {
+    out.push((ws_key, single));
+  } else if let Some(arr) = val.as_array() {
+    for item in arr {
+      if let Some(entry) = item.as_str() {
+        out.push((ws_key, entry));
+      }
+    }
+  }
+}
+
+fn find_json_string_span(raw: &str, ws_key: Option<&str>, literal: &str) -> Option<ByteSpan> {
+  let quoted = serde_json::to_string(literal).ok()?;
+  let search_start = ws_key
+    .and_then(|ws| serde_json::to_string(ws).ok())
+    .and_then(|ws_q| raw.find(&ws_q))
+    .unwrap_or(0);
+  let abs_start = if let Some(rel_off) = raw[search_start..].find(&quoted) {
+    search_start + rel_off
+  } else {
+    raw.find(&quoted)?
+  };
+  Some(ByteSpan::new(abs_start, abs_start + quoted.len()))
 }
 
 fn project_needs_cargo_index(parsed: &toml::Value) -> bool {

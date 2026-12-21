@@ -605,3 +605,137 @@ allowed_suppression_paths = [\"web-ui/src/cast_test.ts\", \"web-ui/src/double_on
   assert_eq!(diags[0].rule, "stale-suppression-exemption");
   assert!(diags[0].message.contains("double_only_test.ts"), "{diags:?}");
 }
+
+#[test]
+fn flags_overlapping_review_specialists_and_allows_excluded_disjoint_sets() {
+  let tarski = "\
+[general]
+agents_md_hard_max_bytes = 22000
+agents_md_path = \"AGENTS.md\"
+agents_md_soft_max_bytes = 15000
+baseline_path = \"tarski_waivers.toml\"
+max_directory_stems = 12
+max_doc_fence_columns = 100
+project_manifest_path = \"project.toml\"
+";
+  let disjoint_project = "\
+[[review.specialists]]
+exclude_patterns = [\"**/tsconfig.json\"]
+id = \"runtime\"
+patterns = [\"ui/**\"]
+
+[[review.specialists]]
+id = \"build\"
+patterns = [\"ui/**/tsconfig.json\"]
+";
+  let overlapping_project = "\
+[[review.specialists]]
+id = \"runtime\"
+patterns = [\"ui/**\"]
+
+[[review.specialists]]
+id = \"build\"
+patterns = [\"ui/tsconfig.json\"]
+";
+  let base_vfs = RepoVfs::from_utf8_memory([
+    ("tarski.toml", tarski),
+    ("project.toml", disjoint_project),
+    ("ui/app.ts", "export const x = 1;\n"),
+    ("ui/tsconfig.json", "{}\n"),
+  ]);
+  let disjoint_diags: Vec<_> = crate::check_vfs(&base_vfs)
+    .unwrap()
+    .into_iter()
+    .filter(|d| d.rule == "review-specialist-overlap")
+    .collect();
+  assert!(disjoint_diags.is_empty(), "{disjoint_diags:?}");
+
+  let overlap_vfs = base_vfs.with_overlay("project.toml", overlapping_project.as_bytes().to_vec());
+  let cfg = load_config_from_vfs(&overlap_vfs).unwrap();
+  let vfs_diags: Vec<_> = crate::check_vfs(&overlap_vfs)
+    .unwrap()
+    .into_iter()
+    .filter(|d| d.rule == "review-specialist-overlap")
+    .collect();
+  assert_eq!(vfs_diags.len(), 1, "{vfs_diags:?}");
+  assert_eq!(vfs_diags[0].file, "project.toml");
+  assert!(vfs_diags[0].span.is_some());
+  assert!(vfs_diags[0].message.contains("'build' overlaps 'runtime' on 'ui/tsconfig.json'"));
+
+  let file_diags: Vec<_> = crate::check_file(&overlap_vfs, &cfg, "project.toml")
+    .unwrap()
+    .into_iter()
+    .filter(|d| d.rule == "review-specialist-overlap")
+    .collect();
+  assert_eq!(file_diags, vfs_diags);
+}
+
+#[test]
+fn flags_knip_contract_and_prod_flag_drift_with_check_file_parity() {
+  let valid_knip = "\
+{
+  \"ignoreExportsUsedInFile\": true,
+  \"workspaces\": {
+    \"web-ui\": {
+      \"entry\": [\"src/live_shell.ts!\", \"./src/protocol_api.ts!\", \"!src/excluded_api.ts!\"]
+    }
+  }
+}
+";
+  let valid_vfs =
+    RepoVfs::from_utf8_memory(live_repo_entries()).with_overlay("knip.json", valid_knip.into());
+  let valid_cfg = load_config_from_vfs(&valid_vfs).unwrap();
+  let valid_diags: Vec<_> = crate::check_vfs(&valid_vfs)
+    .unwrap()
+    .into_iter()
+    .filter(|d| d.rule == "knip-contract-parity")
+    .collect();
+  assert!(valid_diags.is_empty(), "{valid_diags:?}");
+  let valid_file_diags: Vec<_> = crate::check_file(&valid_vfs, &valid_cfg, "knip.json")
+    .unwrap()
+    .into_iter()
+    .filter(|d| d.rule == "knip-contract-parity")
+    .collect();
+  assert!(valid_file_diags.is_empty(), "{valid_file_diags:?}");
+
+  let bad_knip = "\
+{
+  \"ignoreExportsUsedInFile\": false,
+  \"workspaces\": {
+    \"web-ui\": {
+      \"entry\": [\"src/live_shell.ts!\", \"src/protocol_api.ts!\", \"src/stale_api.ts!\"]
+    }
+  }
+}
+";
+  let bad_vfs = valid_vfs.with_overlay("knip.json", bad_knip.into());
+  let bad_cfg = load_config_from_vfs(&bad_vfs).unwrap();
+  let vfs_diags: Vec<_> = crate::check_vfs(&bad_vfs)
+    .unwrap()
+    .into_iter()
+    .filter(|d| d.rule == "knip-contract-parity")
+    .collect();
+  assert_eq!(vfs_diags.len(), 2, "{vfs_diags:?}");
+  assert!(vfs_diags.iter().all(|d| d.file == "knip.json" && d.span.is_some()));
+
+  let stale_diag = vfs_diags
+    .iter()
+    .find(|d| d.message.contains("web-ui/src/stale_api.ts"))
+    .expect("stale api diag");
+  let sp = stale_diag.span.expect("span");
+  assert_eq!(&bad_knip[sp.start()..sp.end()], "\"src/stale_api.ts!\"");
+
+  let flag_diag = vfs_diags
+    .iter()
+    .find(|d| d.message.contains("ignoreExportsUsedInFile"))
+    .expect("ignoreExportsUsedInFile diag");
+  let flag_sp = flag_diag.span.expect("span");
+  assert_eq!(&bad_knip[flag_sp.start()..flag_sp.end()], "\"ignoreExportsUsedInFile\"");
+
+  let file_diags: Vec<_> = crate::check_file(&bad_vfs, &bad_cfg, "knip.json")
+    .unwrap()
+    .into_iter()
+    .filter(|d| d.rule == "knip-contract-parity")
+    .collect();
+  assert_eq!(file_diags, vfs_diags);
+}

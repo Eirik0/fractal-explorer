@@ -7,7 +7,7 @@ use std::{fs, io};
 
 use crate::diagnostics::{LintError, normalize_rel_path};
 
-const IGNORED_WALK_DIRS: &[&str] = &[
+pub(crate) const IGNORED_WALK_DIRS: &[&str] = &[
   ".cache",
   ".git",
   ".hypothesis",
