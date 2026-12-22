@@ -12,7 +12,6 @@ mod rust;
 mod ts;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use self::css::{check_css_file, check_css_vfs};
 use self::html::check_html_hygiene;
@@ -109,8 +108,7 @@ pub(crate) fn check_language_file(
     return Ok(Vec::new());
   }
   let proofs_prefix = cfg.proofs.dir_prefix();
-  let is_proof_doc = path.as_str().starts_with(&proofs_prefix)
-    && Path::new(path.as_str()).extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
+  let is_proof_doc = path.as_str().starts_with(&proofs_prefix) && path.has_ext("md");
   let marker = cfg.proofs.marker();
   let needs_proof_corpus = is_proof_doc
     || vfs
@@ -128,7 +126,7 @@ pub(crate) fn check_language_file(
   };
 
   let crate_roots = collect_crate_roots(vfs.files());
-  let ext_crates = load_enclosing_crate_external_deps(vfs, path.as_str())?;
+  let ext_crates = load_enclosing_crate_external_deps(vfs, path)?;
   let all_domains = CheckDomain::all_set();
   let mut pass = LanguagePass {
     cfg,
@@ -162,7 +160,7 @@ impl LanguagePass<'_> {
     rel: &RepoPath,
     external_crates: Option<&BTreeSet<String>>,
   ) -> Result<(), LintError> {
-    let ext = Path::new(rel.as_str()).extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let ext = rel.extension().unwrap_or_default();
     let run_proofs = self.domains.contains(&CheckDomain::Proofs);
     if ext.eq_ignore_ascii_case("rs") {
       let run_rust = self.domains.contains(&CheckDomain::Rust);
@@ -276,23 +274,23 @@ fn load_all_crate_external_deps(
 
 fn load_enclosing_crate_external_deps(
   vfs: &RepoVfs,
-  rel_rs: &str,
+  rel_rs: &RepoPath,
 ) -> Result<Option<BTreeSet<String>>, LintError> {
-  let is_prod_rs = Path::new(rel_rs).extension().is_some_and(|e| e.eq_ignore_ascii_case("rs"))
-    && !is_test_like_path(rel_rs);
+  let is_prod_rs = rel_rs.has_ext("rs") && !is_test_like_path(rel_rs.as_str());
   if !is_prod_rs {
     return Ok(None);
   }
+  let rel_str = rel_rs.as_str();
   let enclosing = vfs
     .files()
     .iter()
     .filter_map(|rel| rel.as_str().strip_suffix("/Cargo.toml").map(|dir| (dir, rel)))
-    .filter(|(dir, _)| rel_rs.starts_with(&format!("{dir}/")))
+    .filter(|(dir, _)| rel_str.starts_with(&format!("{dir}/")))
     .max_by_key(|(dir, _)| dir.len());
   match enclosing {
     Some((crate_dir, manifest_rel)) => {
       let crate_deps = parse_crate_external_deps(vfs, crate_dir, manifest_rel)?;
-      Ok(Some(crate_deps.for_file(crate_dir, rel_rs).clone()))
+      Ok(Some(crate_deps.for_file(crate_dir, rel_str).clone()))
     }
     None => Ok(None),
   }

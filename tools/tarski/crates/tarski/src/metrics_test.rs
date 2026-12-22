@@ -70,8 +70,8 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
       },
     ],
     topology: TopologyConfig {
-      allowed_suppression_paths: BTreeSet::from(["tools/ci/decoders.py".to_owned()]),
-      checked_dir_roots: BTreeSet::from(["tools".to_owned()]),
+      allowed_suppression_paths: BTreeSet::from([RepoPath::new("tools/ci/decoders.py")]),
+      checked_dir_roots: BTreeSet::from([RepoPath::new("tools")]),
       ..TopologyConfig::default()
     },
     ..TarskiConfig::default()

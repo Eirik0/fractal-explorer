@@ -2,7 +2,6 @@
 //! governed Markdown documentation (`AGENTS.md`, `README.md`, `.agents/`, and `docs/`).
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use pulldown_cmark::{Event, Options, Parser as MdParser, Tag, TagEnd};
 
@@ -62,12 +61,10 @@ fn is_doc_path_checked_markdown(
   agents_md_path: &RepoPath,
   proofs_prefix: &str,
 ) -> bool {
-  let rel_str = rel.as_str();
-  let file_name = Path::new(rel_str).file_name().and_then(|n| n.to_str()).unwrap_or_default();
-  if file_name == "backlog.md" {
+  if rel.file_name() == "backlog.md" {
     return false;
   }
-  rel == agents_md_path || is_governed_markdown(rel_str, proofs_prefix)
+  rel == agents_md_path || is_governed_markdown(rel.as_str(), proofs_prefix)
 }
 
 fn check_single_markdown_paths(
@@ -77,8 +74,7 @@ fn check_single_markdown_paths(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let content = vfs.read_utf8(rel)?;
-  let is_roadmap =
-    Path::new(rel.as_str()).file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "roadmap.md");
+  let is_roadmap = rel.file_name() == "roadmap.md";
   let mut in_code_block = false;
   let mut unchecked_stack: Vec<bool> = Vec::new();
 

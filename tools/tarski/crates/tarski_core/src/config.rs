@@ -5,7 +5,6 @@ mod waivers;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +19,14 @@ pub use self::waivers::{
   parse_waiver_set,
   parse_waivers,
 };
-use crate::diagnostics::{LintError, RepoPath, canonical_rel_cow, normalize_rel_path};
+use crate::diagnostics::{
+  LintError,
+  RepoPath,
+  canonical_rel_cow,
+  normalize_rel_path,
+  posix_extension,
+  posix_file_name,
+};
 use crate::vfs::RepoVfs;
 
 pub const DEFAULT_CONFIG_NAME: &str = "tarski.toml";
@@ -153,21 +159,21 @@ pub struct ProjectIdentityConfig {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct TopologyConfig {
   #[serde(default)]
-  pub allowed_suppression_paths: BTreeSet<String>,
+  pub allowed_suppression_paths: BTreeSet<RepoPath>,
   #[serde(default)]
-  pub checked_dir_roots: BTreeSet<String>,
+  pub checked_dir_roots: BTreeSet<RepoPath>,
   #[serde(default)]
-  pub host_packages: BTreeSet<String>,
+  pub host_packages: BTreeSet<RepoPath>,
   #[serde(default)]
-  pub peer_family_dirs: BTreeSet<String>,
+  pub peer_family_dirs: BTreeSet<RepoPath>,
   #[serde(default)]
-  pub production_tsconfigs: Vec<String>,
+  pub production_tsconfigs: Vec<RepoPath>,
   #[serde(default)]
   pub s1_crate_allowed_deps: BTreeMap<String, BTreeSet<String>>,
   #[serde(default)]
-  pub shell_entrypoints: BTreeSet<String>,
+  pub shell_entrypoints: BTreeSet<RepoPath>,
   #[serde(default)]
-  pub zero_dep_npm_packages: Vec<String>,
+  pub zero_dep_npm_packages: Vec<RepoPath>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -199,22 +205,22 @@ pub struct ThresholdSpec {
 pub struct ContractSpec {
   pub constants: Vec<String>,
   pub output: RepoPath,
-  pub sources: Vec<String>,
+  pub sources: Vec<RepoPath>,
   pub types: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 struct FrameworkTopologyManifest {
   #[serde(default)]
-  allowed_suppression_paths: BTreeSet<String>,
+  allowed_suppression_paths: BTreeSet<RepoPath>,
   #[serde(default)]
-  checked_dir_roots: BTreeSet<String>,
+  checked_dir_roots: BTreeSet<RepoPath>,
   #[serde(default)]
-  peer_family_dirs: BTreeSet<String>,
+  peer_family_dirs: BTreeSet<RepoPath>,
   #[serde(default)]
   portable_roots: Vec<String>,
   #[serde(default)]
-  shell_entrypoints: BTreeSet<String>,
+  shell_entrypoints: BTreeSet<RepoPath>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -294,7 +300,7 @@ pub fn parse_config(
 }
 
 #[must_use]
-pub fn extract_allowed_suppression_paths(raw_toml: &str) -> BTreeSet<String> {
+pub fn extract_allowed_suppression_paths(raw_toml: &str) -> BTreeSet<RepoPath> {
   let Ok(parsed) = toml::from_str::<toml::Value>(raw_toml) else {
     return BTreeSet::new();
   };
@@ -306,7 +312,9 @@ pub fn extract_allowed_suppression_paths(raw_toml: &str) -> BTreeSet<String> {
       .and_then(toml::Value::as_array)
     {
       for item in arr.iter().filter_map(toml::Value::as_str) {
-        out.insert(normalize_rel_path(item));
+        if let Ok(path) = RepoPath::try_new(item) {
+          out.insert(path);
+        }
       }
     }
   }
@@ -323,20 +331,24 @@ pub fn classify_stratum(targets: &[TargetSpec], rel_path: &str) -> Option<Stratu
 
 #[must_use]
 pub fn has_ext(path: &str, expected: &str) -> bool {
-  Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
+  posix_extension(posix_file_name(path)).is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
 }
 
 #[must_use]
-pub fn collect_directory_stems<P: AsRef<str>>(
-  files: &[P],
+pub fn collect_directory_stems(
+  files: &[RepoPath],
   cfg: &TarskiConfig,
-) -> BTreeMap<String, BTreeSet<String>> {
-  let mut stems_by_dir: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+) -> BTreeMap<RepoPath, BTreeSet<String>> {
+  let mut stems_by_dir: BTreeMap<RepoPath, BTreeSet<String>> = BTreeMap::new();
   for rel in files {
-    if let Some((dir, file_name)) = rel.as_ref().rsplit_once('/')
-      && is_general_stem_dir(dir, cfg)
-    {
-      stems_by_dir.entry(dir.to_owned()).or_default().insert(logical_stem_for_filename(file_name));
+    let dir = rel.parent_dir();
+    if !dir.is_empty() && is_general_stem_dir(dir, cfg) {
+      let stem = logical_stem_for_filename(rel);
+      if let Some(stems) = stems_by_dir.get_mut(dir) {
+        stems.insert(stem);
+      } else {
+        stems_by_dir.insert(RepoPath::new(dir), BTreeSet::from([stem]));
+      }
     }
   }
   stems_by_dir
@@ -472,17 +484,11 @@ fn default_proofs_prefix() -> String {
 
 fn merge_manifests(policy: PolicyManifest, project: Option<ProjectManifest>) -> TarskiConfig {
   let proj = project.unwrap_or_default();
-  let mut topology = normalize_topology(proj.topology);
-  extend_norm_set(
-    &mut topology.allowed_suppression_paths,
-    policy.framework_topology.allowed_suppression_paths,
-  );
-  extend_trimmed_roots(
-    &mut topology.checked_dir_roots,
-    policy.framework_topology.checked_dir_roots,
-  );
-  extend_trimmed_roots(&mut topology.peer_family_dirs, policy.framework_topology.peer_family_dirs);
-  extend_norm_set(&mut topology.shell_entrypoints, policy.framework_topology.shell_entrypoints);
+  let mut topology = proj.topology;
+  topology.allowed_suppression_paths.extend(policy.framework_topology.allowed_suppression_paths);
+  topology.checked_dir_roots.extend(policy.framework_topology.checked_dir_roots);
+  topology.peer_family_dirs.extend(policy.framework_topology.peer_family_dirs);
+  topology.shell_entrypoints.extend(policy.framework_topology.shell_entrypoints);
 
   TarskiConfig {
     general: policy.general,
@@ -504,76 +510,20 @@ fn merge_manifests(policy: PolicyManifest, project: Option<ProjectManifest>) -> 
   }
 }
 
-fn normalize_topology(raw: TopologyConfig) -> TopologyConfig {
-  let mut allowed_suppression_paths = BTreeSet::new();
-  extend_norm_set(&mut allowed_suppression_paths, raw.allowed_suppression_paths);
-
-  let mut checked_dir_roots = BTreeSet::new();
-  extend_trimmed_roots(&mut checked_dir_roots, raw.checked_dir_roots);
-
-  let mut host_packages = BTreeSet::new();
-  extend_trimmed_roots(&mut host_packages, raw.host_packages);
-
-  let mut peer_family_dirs = BTreeSet::new();
-  extend_trimmed_roots(&mut peer_family_dirs, raw.peer_family_dirs);
-
-  let mut shell_entrypoints = BTreeSet::new();
-  extend_norm_set(&mut shell_entrypoints, raw.shell_entrypoints);
-
-  TopologyConfig {
-    allowed_suppression_paths,
-    checked_dir_roots,
-    host_packages,
-    peer_family_dirs,
-    production_tsconfigs: raw
-      .production_tsconfigs
-      .into_iter()
-      .map(|p| normalize_rel_path(&p))
-      .collect(),
-    s1_crate_allowed_deps: raw.s1_crate_allowed_deps,
-    shell_entrypoints,
-    zero_dep_npm_packages: raw
-      .zero_dep_npm_packages
-      .into_iter()
-      .map(|p| normalize_rel_path(&p))
-      .collect(),
-  }
-}
-
-fn extend_norm_set(dest: &mut BTreeSet<String>, items: impl IntoIterator<Item = String>) {
-  for item in items {
-    dest.insert(normalize_rel_path(&item));
-  }
-}
-
-fn extend_trimmed_roots(dest: &mut BTreeSet<String>, items: impl IntoIterator<Item = String>) {
-  for item in items {
-    let norm = normalize_rel_path(&item);
-    let trimmed = norm.trim_end_matches('/').to_owned();
-    if !trimmed.is_empty() {
-      dest.insert(trimmed);
-    }
-  }
-}
-
 fn is_general_stem_dir(dir: &str, cfg: &TarskiConfig) -> bool {
-  !dir.is_empty()
-    && !has_test_suite_dir_segment(dir)
+  !has_test_suite_dir_segment(dir)
     && !cfg.topology.peer_family_dirs.contains(dir)
-    && cfg
-      .topology
-      .checked_dir_roots
-      .iter()
-      .any(|root| dir == root || dir.starts_with(&format!("{root}/")))
+    && cfg.topology.checked_dir_roots.iter().any(|root| {
+      dir.strip_prefix(root.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
 }
 
-fn logical_stem_for_filename(file_name: &str) -> String {
+fn logical_stem_for_filename(rel: &RepoPath) -> String {
+  let file_name = rel.file_name();
   let base = ["_test.rs", "_test.ts", "_test.py"]
     .iter()
     .find_map(|suffix| file_name.strip_suffix(suffix))
-    .unwrap_or_else(|| {
-      Path::new(file_name).file_stem().and_then(|s| s.to_str()).unwrap_or(file_name)
-    });
+    .unwrap_or_else(|| rel.file_stem());
   base.to_owned()
 }
 

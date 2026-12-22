@@ -8,7 +8,6 @@ use crate::config::{
   TargetSpec,
   TarskiConfig,
   glob_matches,
-  has_ext,
   resolve_posix_join,
   target_matches_path,
 };
@@ -45,9 +44,8 @@ pub(super) fn check_target_dag_and_portability_file(
         std::slice::from_ref(rel),
         diags,
       );
-      if has_ext(rel.as_str(), "py") {
-        let py_files: Vec<&RepoPath> =
-          vfs.files().iter().filter(|p| has_ext(p.as_str(), "py")).collect();
+      if rel.has_ext("py") {
+        let py_files: Vec<&RepoPath> = vfs.files().iter().filter(|p| p.has_ext("py")).collect();
         let module_to_file = build_python_module_index(&py_files);
         verify_single_python_file_imports(vfs, &cfg.targets, rel, &module_to_file, diags)?;
       }
@@ -356,8 +354,7 @@ fn verify_python_target_imports(
   targets: &[TargetSpec],
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let py_files: Vec<&RepoPath> =
-    vfs.files().iter().filter(|rel| has_ext(rel.as_str(), "py")).collect();
+  let py_files: Vec<&RepoPath> = vfs.files().iter().filter(|rel| rel.has_ext("py")).collect();
   if py_files.is_empty() {
     return Ok(());
   }
@@ -372,7 +369,7 @@ fn verify_single_python_file_imports(
   vfs: &RepoVfs,
   targets: &[TargetSpec],
   rel: &RepoPath,
-  module_to_file: &BTreeMap<String, &str>,
+  module_to_file: &BTreeMap<String, &RepoPath>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let Some(owner_target) = targets.iter().find(|target| target_matches_path(target, rel.as_str()))
@@ -384,7 +381,7 @@ fn verify_single_python_file_imports(
   let mut reported: BTreeSet<String> = BTreeSet::new();
   for resolved in resolve_python_file_imports(rel.as_str(), src, module_to_file) {
     let Some(to_target) =
-      targets.iter().find(|target| target_matches_path(target, resolved.target_rel))
+      targets.iter().find(|target| target_matches_path(target, resolved.target_rel.as_str()))
     else {
       continue;
     };

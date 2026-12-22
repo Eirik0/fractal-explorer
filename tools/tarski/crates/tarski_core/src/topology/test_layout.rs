@@ -1,7 +1,6 @@
 //! Co-located `<stem>_test` sibling, single integration-test root, and `tsconfig` exclusion gates.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{ClassElement, Declaration, Expression, ModuleDeclaration, Statement};
@@ -40,7 +39,7 @@ pub(super) fn check_prod_tsconfig_test_exclusions(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for rel in &cfg.topology.production_tsconfigs {
-    if let Some(path) = vfs.find_file(rel) {
+    if let Some(path) = vfs.find_file(rel.as_str()) {
       check_single_prod_tsconfig(vfs, path, diags)?;
     }
   }
@@ -54,7 +53,7 @@ pub(super) fn check_test_layout_file(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   check_single_colocated_or_it_file(vfs, cfg, rel, diags)?;
-  if cfg.topology.production_tsconfigs.iter().any(|p| p == rel.as_str()) {
+  if cfg.topology.production_tsconfigs.contains(rel) {
     check_single_prod_tsconfig(vfs, rel, diags)?;
   }
   Ok(())
@@ -163,7 +162,7 @@ fn check_single_colocated_or_it_file(
     return Ok(());
   }
 
-  if is_test_like_path(raw_rel) || cfg.topology.shell_entrypoints.contains(raw_rel) {
+  if is_test_like_path(raw_rel) || cfg.topology.shell_entrypoints.contains(rel) {
     return Ok(());
   }
   if is_executable_prod_file(vfs, rel)? && !has_covering_test(vfs, raw_rel) {
@@ -276,7 +275,7 @@ fn check_enclosing_test_dir_owner(
   owner_stem: &str,
   diags: &mut Vec<Diagnostic>,
 ) -> bool {
-  let Some(expected_prod) = owner_source_path(owner_stem, rel.as_str()) else {
+  let Some(expected_prod) = owner_source_path(owner_stem, rel) else {
     return true;
   };
   if vfs.find_file(&expected_prod).is_none() {
@@ -288,7 +287,7 @@ fn check_enclosing_test_dir_owner(
     ));
     return false;
   }
-  if let Some(ext) = Path::new(rel.as_str()).extension().and_then(|e| e.to_str()) {
+  if let Some(ext) = rel.extension() {
     let direct_test = format!("{owner_stem}_test.{ext}");
     if vfs.find_file(&direct_test).is_some() {
       diags.push(Diagnostic::error(
@@ -306,7 +305,7 @@ fn check_enclosing_test_dir_owner(
 
 fn check_test_suite_dir_member(rel: &RepoPath, diags: &mut Vec<Diagnostic>) {
   let raw_rel = rel.as_str();
-  let file_name = Path::new(raw_rel).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+  let file_name = rel.file_name();
   if matches!(file_name, "__init__.py" | "conftest.py") || is_test_case_filename(raw_rel) {
     return;
   }
@@ -324,7 +323,7 @@ fn has_sibling_rust_testing_member(vfs: &RepoVfs, rel: &str) -> bool {
   let prefix = rel
     .rsplit_once('/')
     .map_or_else(|| "testing/".to_owned(), |(parent_dir, _)| format!("{parent_dir}/testing/"));
-  vfs.files_with_prefix(&prefix).iter().any(|p| has_ext(p.as_str(), "rs"))
+  vfs.files_with_prefix(&prefix).iter().any(|p| p.has_ext("rs"))
 }
 
 fn is_pure_rust_testing_router(source: &str) -> bool {
@@ -338,8 +337,8 @@ fn is_pure_rust_testing_router(source: &str) -> bool {
   })
 }
 
-fn owner_source_path(owner_stem: &str, rel: &str) -> Option<String> {
-  let ext = Path::new(rel).extension().and_then(|e| e.to_str())?;
+fn owner_source_path(owner_stem: &str, rel: &RepoPath) -> Option<String> {
+  let ext = rel.extension()?;
   matches!(ext, "rs" | "ts" | "py").then(|| format!("{owner_stem}.{ext}"))
 }
 

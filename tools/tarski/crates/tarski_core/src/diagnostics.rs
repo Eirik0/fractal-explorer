@@ -72,6 +72,30 @@ impl RepoPath {
     posix_parent_dir(&self.0)
   }
 
+  #[must_use]
+  pub fn has_ext(&self, expected: &str) -> bool {
+    self.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
+  }
+
+  #[must_use]
+  pub fn extension(&self) -> Option<&str> {
+    posix_extension(self.file_name())
+  }
+
+  #[must_use]
+  pub fn file_stem(&self) -> &str {
+    let name = self.file_name();
+    match name.rfind('.') {
+      Some(dot) if dot > 0 => &name[..dot],
+      _ => name,
+    }
+  }
+
+  #[must_use]
+  pub fn file_name(&self) -> &str {
+    self.0.rsplit_once('/').map_or(&self.0, |(_, name)| name)
+  }
+
   #[cfg(test)]
   #[must_use]
   pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
@@ -433,6 +457,23 @@ pub(crate) fn canonical_rel_cow(raw: &str) -> Cow<'_, str> {
 #[must_use]
 pub(crate) fn posix_parent_dir(norm_rel: &str) -> &str {
   norm_rel.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+/// Return the final POSIX/Windows filename component of `path` without allocating.
+#[must_use]
+pub(crate) fn posix_file_name(path: &str) -> &str {
+  let trimmed = path.trim_end_matches(['/', '\\']);
+  trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed)
+}
+
+/// Return the file extension matching `std::path::Path::extension` dotfile semantics (`dot > 0`).
+#[must_use]
+pub(crate) fn posix_extension(file_name: &str) -> Option<&str> {
+  if file_name == ".." {
+    return None;
+  }
+  let dot = file_name.rfind('.')?;
+  (dot > 0).then(|| &file_name[dot + 1..])
 }
 
 fn validate_edit_span(source: &str, edit: &TextEdit) -> Result<(), EditError> {

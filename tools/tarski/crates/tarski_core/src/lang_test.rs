@@ -432,10 +432,10 @@ fn sample_config() -> TarskiConfig {
       },
     ],
     topology: TopologyConfig {
-      allowed_suppression_paths: BTreeSet::from([
-        "web-ui/src/worker/worker_transport.ts".to_owned()
-      ]),
-      host_packages: BTreeSet::from(["crates/app_server".to_owned()]),
+      allowed_suppression_paths: BTreeSet::from([RepoPath::new(
+        "web-ui/src/worker/worker_transport.ts",
+      )]),
+      host_packages: BTreeSet::from([RepoPath::new("crates/app_server")]),
       ..TopologyConfig::default()
     },
     ..TarskiConfig::default()

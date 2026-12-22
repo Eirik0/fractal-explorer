@@ -452,25 +452,23 @@ fn collect_config_watch_globs(cfg: &TarskiConfig, base_vfs: &RepoVfs) -> Vec<Str
   globs.insert(format!("{}/**/*.md", cfg.proofs.normalized_dir()));
 
   for pkg in &cfg.topology.zero_dep_npm_packages {
-    if let Some(manifest_glob) = normalize_package_json_glob(pkg) {
-      globs.insert(manifest_glob);
-    }
+    globs.insert(pkg.as_str().to_owned());
   }
   for tsconfig in &cfg.topology.production_tsconfigs {
-    insert_non_empty_rel_glob(&mut globs, tsconfig);
+    globs.insert(tsconfig.as_str().to_owned());
   }
   for threshold in &cfg.thresholds {
-    insert_non_empty_rel_glob(&mut globs, threshold.file.as_str());
+    globs.insert(threshold.file.as_str().to_owned());
   }
   for contract in &cfg.contracts {
-    insert_non_empty_rel_glob(&mut globs, contract.output.as_str());
+    globs.insert(contract.output.as_str().to_owned());
     for source in &contract.sources {
-      insert_non_empty_rel_glob(&mut globs, source);
+      globs.insert(source.as_str().to_owned());
     }
   }
 
   for file in base_vfs.files() {
-    if Path::new(file.as_str()).extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")) {
+    if file.has_ext("txt") {
       let dir = file.parent_dir();
       if dir.is_empty() {
         globs.insert("*.txt".to_owned());
@@ -484,21 +482,6 @@ fn collect_config_watch_globs(cfg: &TarskiConfig, base_vfs: &RepoVfs) -> Vec<Str
   globs.into_iter().collect()
 }
 
-fn normalize_package_json_glob(raw: &str) -> Option<String> {
-  let norm = normalize_rel_path(raw);
-  let trimmed = norm.trim_matches('/');
-  if trimmed.is_empty() {
-    return None;
-  }
-  if trimmed == "." || trimmed == "package.json" {
-    return Some("package.json".to_owned());
-  }
-  if trimmed.ends_with("/package.json") {
-    return Some(trimmed.to_owned());
-  }
-  Some(format!("{trimmed}/package.json"))
-}
-
 fn collect_target_and_tree_watch_globs(cfg: &TarskiConfig, globs: &mut BTreeSet<String>) {
   const WATCHED_TREE_SUFFIX: &str = "{Cargo.toml,package.json,tsconfig*.json,*.css,*.html,*.json,*.md,*.py,*.rs,*.toml,*.ts,*.txt,*.yaml,*.yml}";
 
@@ -510,11 +493,7 @@ fn collect_target_and_tree_watch_globs(cfg: &TarskiConfig, globs: &mut BTreeSet<
   let mut workspace_wide = false;
   let mut tree_roots = BTreeSet::new();
   for root in &cfg.topology.checked_dir_roots {
-    let trimmed = normalize_rel_path(root);
-    let clean = trimmed.trim_matches('/');
-    if !clean.is_empty() {
-      tree_roots.insert(clean.to_owned());
-    }
+    tree_roots.insert(root.as_str().to_owned());
   }
   for target in &cfg.targets {
     if let Some(manifest) = &target.cargo_manifest {

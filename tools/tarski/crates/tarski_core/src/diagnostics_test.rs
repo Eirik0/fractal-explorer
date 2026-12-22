@@ -107,7 +107,37 @@ fn repo_path_enforces_non_empty_repo_contained_normal_form_and_shares_arc_storag
   let path = RepoPath::new(r".\./src\\topology//cspell.rs");
   assert_eq!(path.as_str(), "src/topology/cspell.rs");
   assert_eq!(path.parent_dir(), "src/topology");
+  assert_eq!(path.file_name(), "cspell.rs");
+  assert_eq!(path.file_stem(), "cspell");
+  assert_eq!(path.extension(), Some("rs"));
+  assert!(path.has_ext("RS"));
+  assert!(!path.has_ext("ts"));
   assert_eq!(RepoPath::new("Cargo.toml").parent_dir(), "");
+  assert_eq!(RepoPath::new("Cargo.toml").file_name(), "Cargo.toml");
+
+  let dotfile = RepoPath::new(".gitignore");
+  assert_eq!(dotfile.file_name(), ".gitignore");
+  assert_eq!(dotfile.file_stem(), ".gitignore");
+  assert_eq!(dotfile.extension(), None);
+  assert!(!dotfile.has_ext("gitignore"));
+
+  let dot_config = RepoPath::new("dir/.cspell.json");
+  assert_eq!(dot_config.file_name(), ".cspell.json");
+  assert_eq!(dot_config.file_stem(), ".cspell");
+  assert_eq!(dot_config.extension(), Some("json"));
+  assert!(dot_config.has_ext("json"));
+
+  let multi_ext = RepoPath::new("ui/types.d.ts");
+  assert_eq!(multi_ext.file_stem(), "types.d");
+  assert_eq!(multi_ext.extension(), Some("ts"));
+
+  let no_ext = RepoPath::new("Makefile");
+  assert_eq!(no_ext.file_stem(), "Makefile");
+  assert_eq!(no_ext.extension(), None);
+
+  let trailing_dot = RepoPath::new("a.");
+  assert_eq!(trailing_dot.file_stem(), "a");
+  assert_eq!(trailing_dot.extension(), Some(""));
 
   assert_eq!(RepoPath::new("tools/./ci/config.py"), RepoPath::new("./tools/./ci/config.py"));
   assert_eq!(RepoPath::new("tools/./ci/config.py").as_str(), "tools/ci/config.py");

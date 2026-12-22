@@ -1,8 +1,6 @@
 //! Exact byte-span `<id>#<slug>` `proof-ref:` link resolution across Rust, TypeScript, Python,
 //! and governed Markdown documents for LSP `textDocument/documentLink`.
 
-use std::path::Path;
-
 use oxc_allocator::Allocator;
 use oxc_parser::Parser as OxcParser;
 use oxc_span::SourceType;
@@ -51,7 +49,7 @@ pub(crate) fn resolve_proof_links_in_file(
     return Ok(Vec::new());
   }
 
-  let ext = Path::new(path.as_str()).extension().and_then(|e| e.to_str()).unwrap_or_default();
+  let ext = path.extension().unwrap_or_default();
   let proofs_prefix = cfg.proofs.dir_prefix();
   let is_supported = ext.eq_ignore_ascii_case("rs")
     || ext.eq_ignore_ascii_case("ts")

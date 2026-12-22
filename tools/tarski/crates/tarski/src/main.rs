@@ -19,7 +19,7 @@ use std::process::ExitCode;
 use serde::Serialize;
 use tarski_core::CheckDomain;
 use tarski_core::config::{STALE_WAIVER_RULE, filter_and_check_waivers, filter_file_waivers};
-use tarski_core::diagnostics::{Diagnostic, LintError};
+use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath};
 
 use self::repo_io::{
   LoadedRepoSnapshot,
@@ -123,11 +123,11 @@ fn execute_command(
       let modified_paths = fix::run_fix_domains(&cli.root, domains, *dry_run)?;
       if !modified_paths.is_empty() && cli.format != OutputFormat::AgentJsonl {
         if *dry_run {
+          let joined = modified_paths.iter().map(RepoPath::as_str).collect::<Vec<_>>().join(", ");
           drop(writeln!(
             stderr,
-            "tarski fix --dry-run: would update {} file(s): {}",
+            "tarski fix --dry-run: would update {} file(s): {joined}",
             modified_paths.len(),
-            modified_paths.join(", ")
           ));
         } else {
           drop(writeln!(stderr, "tarski: fixed {} file(s).", modified_paths.len()));

@@ -11,7 +11,6 @@ mod target_dag;
 mod test_layout;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::ModuleDeclaration;
@@ -66,15 +65,15 @@ pub fn check_topology(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnosti
 }
 
 #[must_use]
-pub fn collect_static_import_pairs(vfs: &RepoVfs) -> BTreeSet<(String, String)> {
+pub fn collect_static_import_pairs(vfs: &RepoVfs) -> BTreeSet<(RepoPath, RepoPath)> {
   let mut pairs = BTreeSet::new();
   for rel in vfs.files() {
-    if has_ext(rel.as_str(), "ts")
+    if rel.has_ext("ts")
       && let Ok(src) = vfs.read_utf8(rel)
     {
       for spec in extract_ts_import_specifiers(rel.as_str(), src) {
         if let Some(target) = resolve_ts_import_target(vfs, rel, &spec) {
-          insert_undirected_pair(&mut pairs, rel.as_str(), target.as_str());
+          insert_undirected_pair(&mut pairs, rel, &target);
         }
       }
     }
@@ -113,8 +112,7 @@ fn check_filenames_barrels_and_extensions(
   diags: &mut Vec<Diagnostic>,
 ) {
   for rel in files {
-    let file_name =
-      Path::new(rel.as_str()).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let file_name = rel.file_name();
     if cfg.general.banned_extensions.iter().any(|ext| file_name.ends_with(ext)) {
       diags.push(Diagnostic::error(
         rel,
@@ -239,7 +237,7 @@ fn check_single_file_budget(
 }
 
 fn is_file_budget_exempt(rel: &RepoPath, cfg: &TarskiConfig) -> bool {
-  let file_name = Path::new(rel.as_str()).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+  let file_name = rel.file_name();
   matches!(file_name, "Cargo.lock" | "package-lock.json" | "uv.lock" | "mise.lock")
     || rel.as_str() == ".github/workflows/ci.yaml"
     || cfg.contracts.iter().any(|c| &c.output == rel)
@@ -255,7 +253,7 @@ fn check_directory_stems_and_empty_dirs(
   for (dir, stems) in stems_by_dir {
     if stems.len() > cap {
       diags.push(Diagnostic::error(
-        &RepoPath::new(&dir),
+        &dir,
         1,
         "directory-stems",
         format!(
@@ -267,14 +265,15 @@ fn check_directory_stems_and_empty_dirs(
   }
 
   for empty_dir in vfs.empty_dirs() {
-    let watched = cfg
-      .topology
-      .checked_dir_roots
-      .iter()
-      .any(|root| empty_dir == root || empty_dir.starts_with(&format!("{root}/")));
+    let empty_str = empty_dir.as_str();
+    let watched = cfg.topology.checked_dir_roots.iter().any(|root| {
+      empty_str
+        .strip_prefix(root.as_str())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    });
     if watched {
       diags.push(Diagnostic::error(
-        &RepoPath::new(empty_dir),
+        empty_dir,
         1,
         "no-empty-directory",
         format!("Empty directory '{empty_dir}' is forbidden."),
@@ -285,8 +284,8 @@ fn check_directory_stems_and_empty_dirs(
 
 fn check_directory_naming(vfs: &RepoVfs, diags: &mut Vec<Diagnostic>) {
   for dir in vfs.dirs() {
-    if let Some(message) = validate_directory_segment(vfs, dir) {
-      diags.push(Diagnostic::error(&RepoPath::new(dir), 1, "dir-naming", message));
+    if let Some(message) = validate_directory_segment(vfs, dir.as_str()) {
+      diags.push(Diagnostic::error(dir, 1, "dir-naming", message));
     }
   }
 }
@@ -533,7 +532,7 @@ fn is_s1_dep_bound_manifest(cfg: &TarskiConfig, rel: &RepoPath) -> bool {
     || rel == &cfg.general.project_manifest_path
     || (rel_str.ends_with("/Cargo.toml")
       && classify_stratum(&cfg.targets, rel_str) == Some(Stratum::S1))
-    || cfg.topology.zero_dep_npm_packages.iter().any(|p| p == rel_str)
+    || cfg.topology.zero_dep_npm_packages.contains(rel)
 }
 
 fn check_s1_dependency_bounds(
@@ -665,7 +664,7 @@ fn check_s1_zero_dep_npm_packages(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for pkg_rel in &cfg.topology.zero_dep_npm_packages {
-    if let Some(pkg_path) = vfs.find_file(pkg_rel) {
+    if let Some(pkg_path) = vfs.find_file(pkg_rel.as_str()) {
       let raw = vfs.read_utf8(pkg_path)?;
       let json: serde_json::Value = serde_json::from_str(raw)
         .map_err(|err| LintError::Parse { path: pkg_path.clone(), message: err.to_string() })?;

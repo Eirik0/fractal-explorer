@@ -121,7 +121,7 @@ def load_json(raw: str) -> object:
     workspace_crates: BTreeSet::new(),
   };
 
-  let allowed = BTreeSet::from(["tools/ci/decoders.py".to_owned()]);
+  let allowed = BTreeSet::from([tarski_core::diagnostics::RepoPath::new("tools/ci/decoders.py")]);
   let resp = evaluate_digest(&req, &allowed);
   assert_eq!(resp.governance_delta.get("python_boundary_decoders"), Some(&1));
   assert!(resp.signature_deltas.iter().any(|s| s.contains("def load_json(raw: str) -> object")));

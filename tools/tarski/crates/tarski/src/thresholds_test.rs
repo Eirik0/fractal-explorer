@@ -49,7 +49,7 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
 
   let mut cfg = sample_config();
   cfg.topology.allowed_suppression_paths =
-    BTreeSet::from(["crates/core/src/lib.rs".to_owned(), "web-ui/src/cast.ts".to_owned()]);
+    BTreeSet::from([RepoPath::new("crates/core/src/lib.rs"), RepoPath::new("web-ui/src/cast.ts")]);
   let diags = check_thresholds(&temp, &cfg, Some("main")).expect("threshold check");
   let files: BTreeSet<&str> = diags.iter().map(|d| d.file.as_str()).collect();
 
@@ -196,17 +196,17 @@ fn preserves_allowed_suppression_path_across_git_mv_and_rejects_duplicates() {
 
   let mut renamed_cfg = sample_config();
   renamed_cfg.topology.allowed_suppression_paths = BTreeSet::from([
-    "tools/ci/decoders.py".to_owned(),
-    "web-ui/src/new_dir/transport.ts".to_owned(),
+    RepoPath::new("tools/ci/decoders.py"),
+    RepoPath::new("web-ui/src/new_dir/transport.ts"),
   ]);
   let diags = check_thresholds(&temp, &renamed_cfg, Some("HEAD")).expect("rename check");
   assert!(diags.is_empty(), "1-for-1 git mv suppression carry must pass: {diags:?}");
 
   let mut dup_cfg = sample_config();
   dup_cfg.topology.allowed_suppression_paths = BTreeSet::from([
-    "tools/ci/decoders.py".to_owned(),
-    "web-ui/src/old_dir/transport.ts".to_owned(),
-    "web-ui/src/new_dir/transport.ts".to_owned(),
+    RepoPath::new("tools/ci/decoders.py"),
+    RepoPath::new("web-ui/src/old_dir/transport.ts"),
+    RepoPath::new("web-ui/src/new_dir/transport.ts"),
   ]);
   let dup_diags = check_thresholds(&temp, &dup_cfg, Some("HEAD")).expect("dup check");
   assert_eq!(dup_diags.len(), 1);
@@ -344,7 +344,7 @@ fn sample_config() -> TarskiConfig {
       },
     ],
     topology: TopologyConfig {
-      allowed_suppression_paths: BTreeSet::from(["tools/ci/decoders.py".to_owned()]),
+      allowed_suppression_paths: BTreeSet::from([RepoPath::new("tools/ci/decoders.py")]),
       ..TopologyConfig::default()
     },
     thresholds: vec![

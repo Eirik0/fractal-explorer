@@ -95,11 +95,11 @@ fn collects_python_static_import_pairs_alongside_rust_and_ts() {
   ]);
   let pairs = collect_static_import_pairs(&vfs);
   assert!(
-    pairs.contains(&("tools/a/core.py".to_owned(), "tools/b/runner.py".to_owned())),
+    pairs.contains(&(RepoPath::new("tools/a/core.py"), RepoPath::new("tools/b/runner.py"))),
     "{pairs:?}"
   );
   assert!(
-    pairs.contains(&("web-ui/src/a.ts".to_owned(), "web-ui/src/b.ts".to_owned())),
+    pairs.contains(&(RepoPath::new("web-ui/src/a.ts"), RepoPath::new("web-ui/src/b.ts"))),
     "{pairs:?}"
   );
 }
@@ -288,7 +288,7 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
       ..GeneralConfig::default()
     },
     topology: TopologyConfig {
-      checked_dir_roots: BTreeSet::from(["crates/core/src".to_owned()]),
+      checked_dir_roots: BTreeSet::from([RepoPath::new("crates/core/src")]),
       ..TopologyConfig::default()
     },
     ..TarskiConfig::default()
@@ -449,7 +449,7 @@ fn sample_ext_topology_config() -> TarskiConfig {
       },
     ],
     topology: TopologyConfig {
-      production_tsconfigs: vec!["web-ui/tsconfig.json".to_owned()],
+      production_tsconfigs: vec![RepoPath::new("web-ui/tsconfig.json")],
       s1_crate_allowed_deps: allowed_deps,
       ..TopologyConfig::default()
     },

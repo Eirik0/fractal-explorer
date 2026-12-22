@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::diagnostics::RepoPath;
+
 #[must_use]
 pub(crate) fn find_cycles(
   nodes: &[String],
@@ -51,15 +53,15 @@ pub(crate) fn condense_sccs(node_count: usize, edges: &[BTreeSet<usize>]) -> Vec
 }
 
 pub(crate) fn insert_undirected_pair(
-  pairs: &mut BTreeSet<(String, String)>,
-  left: &str,
-  right: &str,
+  pairs: &mut BTreeSet<(RepoPath, RepoPath)>,
+  left: &RepoPath,
+  right: &RepoPath,
 ) {
   if left != right {
     if left < right {
-      pairs.insert((left.to_owned(), right.to_owned()));
+      pairs.insert((left.clone(), right.clone()));
     } else {
-      pairs.insert((right.to_owned(), left.to_owned()));
+      pairs.insert((right.clone(), left.clone()));
     }
   }
 }

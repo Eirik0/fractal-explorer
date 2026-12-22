@@ -11,8 +11,6 @@ mod outline;
 mod pure_api_contract;
 mod queries;
 
-use std::path::Path;
-
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -64,7 +62,7 @@ pub(super) fn check_ts_file(
 
   let is_test = is_test_like_path(rel.as_str());
   let is_test_suite = is_test_suite_path(rel.as_str());
-  let is_config = is_config_ts_path(rel.as_str());
+  let is_config = rel.file_name().contains(".config.");
   let is_api_contract = rel.as_str().ends_with("_api.ts");
   let is_ambient_dts = rel.as_str().ends_with(".d.ts");
 
@@ -115,13 +113,6 @@ pub(super) fn check_ts_proof_refs(
   }
   let is_test = is_test_like_path(rel.as_str());
   proof_tracker.check_ts_comments((rel, content), &parsed.program.comments, !is_test, diags);
-}
-
-fn is_config_ts_path(rel: &str) -> bool {
-  Path::new(rel)
-    .file_name()
-    .and_then(|name| name.to_str())
-    .is_some_and(|name| name.contains(".config."))
 }
 
 #[cfg(test)]

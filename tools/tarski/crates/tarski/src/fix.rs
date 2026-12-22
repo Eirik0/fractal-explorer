@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use tarski_core::CheckDomain;
-use tarski_core::diagnostics::LintError;
+use tarski_core::diagnostics::{LintError, RepoPath};
 
 use crate::repo_io::{LoadedRepoSnapshot, load_repo_snapshot};
 
@@ -22,12 +22,12 @@ pub(crate) fn run_fix_domains(
   repo_root: &Path,
   domains: &BTreeSet<CheckDomain>,
   dry_run: bool,
-) -> Result<Vec<String>, LintError> {
+) -> Result<Vec<RepoPath>, LintError> {
   let LoadedRepoSnapshot { vfs, cfg, waivers } =
     load_repo_snapshot(repo_root, domains.contains(&CheckDomain::Topology))?;
 
   let report = tarski_core::fix_vfs_domains(&vfs, &cfg, domains, &waivers)?;
-  let modified_paths: Vec<String> = report.updated_files.keys().map(ToString::to_string).collect();
+  let modified_paths: Vec<RepoPath> = report.updated_files.keys().cloned().collect();
 
   if !dry_run {
     for (rel_path, updated_text) in &report.updated_files {

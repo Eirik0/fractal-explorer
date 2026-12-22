@@ -133,7 +133,7 @@ pub(crate) fn run_digest_json(
 
 fn evaluate_digest(
   req: &DigestRequest,
-  allowed_suppression_paths: &BTreeSet<String>,
+  allowed_suppression_paths: &BTreeSet<RepoPath>,
 ) -> DigestResponse {
   let mut acc = DigestAccumulator::default();
 
@@ -185,18 +185,16 @@ fn collect_digest_radars(
   let Some(cfg) = repo_cfg else {
     return DigestRadars::default();
   };
-  let mut s1_counts: BTreeMap<String, usize> = BTreeMap::new();
-  let mut s0_s2_counts: BTreeMap<String, usize> = BTreeMap::new();
-  let mut all_files: BTreeSet<String> = BTreeSet::new();
+  let mut s1_counts: BTreeMap<RepoPath, usize> = BTreeMap::new();
+  let mut s0_s2_counts: BTreeMap<RepoPath, usize> = BTreeMap::new();
+  let mut all_files: BTreeSet<RepoPath> = BTreeSet::new();
 
   if req.target_rev.is_empty() {
     if let Ok(files) = discover_repo_files(repo_root) {
-      all_files.extend(files.iter().map(ToString::to_string));
+      all_files.extend(files.iter().cloned());
       let radar_files: Vec<_> = files
         .iter()
-        .filter(|rel| {
-          is_s1_radar_candidate(cfg, rel.as_str()) || is_s0_s2_radar_candidate(cfg, rel.as_str())
-        })
+        .filter(|rel| is_s1_radar_candidate(cfg, rel) || is_s0_s2_radar_candidate(cfg, rel))
         .cloned()
         .collect();
       if let Ok(vfs) = RepoVfs::from_disk_paths(repo_root, &radar_files) {
@@ -213,16 +211,18 @@ fn collect_digest_radars(
       }
     }
     for pair in &req.file_pairs {
-      let norm = normalize_rel_path(&pair.path);
+      let Ok(path) = RepoPath::try_new(&pair.path) else {
+        continue;
+      };
       if !pair.target_text.is_empty() {
-        all_files.insert(norm.clone());
+        all_files.insert(path.clone());
       }
       let lines = pair.target_text.lines().count();
-      if is_s1_radar_candidate(cfg, &norm) {
-        update_radar_count(&mut s1_counts, &norm, lines, S1_PROD_RADAR_LINE_THRESHOLD);
+      if is_s1_radar_candidate(cfg, &path) {
+        update_radar_count(&mut s1_counts, &path, lines, S1_PROD_RADAR_LINE_THRESHOLD);
       }
-      if is_s0_s2_radar_candidate(cfg, &norm) {
-        update_radar_count(&mut s0_s2_counts, &norm, lines, S0_S2_RADAR_LINE_THRESHOLD);
+      if is_s0_s2_radar_candidate(cfg, &path) {
+        update_radar_count(&mut s0_s2_counts, &path, lines, S0_S2_RADAR_LINE_THRESHOLD);
       }
     }
   } else if let Some((rev_files, rev_s1, rev_s0_s2)) =
@@ -233,7 +233,7 @@ fn collect_digest_radars(
     s0_s2_counts = rev_s0_s2;
   }
 
-  let file_vec: Vec<String> = all_files.into_iter().collect();
+  let file_vec: Vec<RepoPath> = all_files.into_iter().collect();
   let cap = cfg.general.max_directory_stems;
   let near_ceiling_directories = collect_near_ceiling_directories(&file_vec, cfg)
     .into_iter()
@@ -248,26 +248,26 @@ fn collect_digest_radars(
 }
 
 fn update_radar_count(
-  counts: &mut BTreeMap<String, usize>,
-  rel: &str,
+  counts: &mut BTreeMap<RepoPath, usize>,
+  rel: &RepoPath,
   lines: usize,
   threshold: usize,
 ) {
   if lines > threshold {
-    counts.insert(rel.to_owned(), lines);
+    counts.insert(rel.clone(), lines);
   } else {
     counts.remove(rel);
   }
 }
 
-fn format_large_module_rows(counts: BTreeMap<String, usize>) -> Vec<String> {
-  let mut rows: Vec<(usize, String)> =
+fn format_large_module_rows(counts: BTreeMap<RepoPath, usize>) -> Vec<String> {
+  let mut rows: Vec<(usize, RepoPath)> =
     counts.into_iter().map(|(rel, lines)| (lines, rel)).collect();
   rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
   rows.into_iter().map(|(lines, rel)| format!("{rel} ({lines} lines)")).collect()
 }
 
-type RevRadarData = (Vec<String>, BTreeMap<String, usize>, BTreeMap<String, usize>);
+type RevRadarData = (Vec<RepoPath>, BTreeMap<RepoPath, usize>, BTreeMap<RepoPath, usize>);
 
 fn collect_radars_at_git_rev(
   repo_root: &Path,
@@ -277,9 +277,9 @@ fn collect_radars_at_git_rev(
   validate_git_ref(target_rev).ok()?;
   let raw_tree =
     run_git_stdout(repo_root, &["ls-tree", "-r", "-z", "--name-only", target_rev]).ok()?;
-  let rev_files: Vec<String> =
-    raw_tree.split('\0').filter(|entry| !entry.is_empty()).map(normalize_rel_path).collect();
-  let candidates: Vec<String> = rev_files
+  let rev_files: Vec<RepoPath> =
+    raw_tree.split('\0').filter_map(|entry| RepoPath::try_new(entry).ok()).collect();
+  let candidates: Vec<RepoPath> = rev_files
     .iter()
     .filter(|rel| is_s1_radar_candidate(cfg, rel) || is_s0_s2_radar_candidate(cfg, rel))
     .cloned()
@@ -327,7 +327,7 @@ fn process_file_pair(
   norm: &str,
   pair: &FilePairInput,
   workspace_crates: &BTreeSet<String>,
-  allowed_suppression_paths: &BTreeSet<String>,
+  allowed_suppression_paths: &BTreeSet<RepoPath>,
   acc: &mut DigestAccumulator,
 ) {
   let include_sigs = pair.role == "prod";

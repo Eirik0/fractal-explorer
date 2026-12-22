@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -40,8 +40,8 @@ fn memory_vfs_normalizes_paths_derives_dirs_and_supports_overlays() {
 
 #[test]
 fn memory_vfs_handles_binary_bytes_and_rejects_invalid_utf8_reads() {
-  let vfs = RepoVfs::from_memory(BTreeMap::from([("bin.dat".to_owned(), vec![0xff, 0xfe])]));
   let bin = RepoPath::new("bin.dat");
+  let vfs = RepoVfs::default().with_overlay(&bin, vec![0xff, 0xfe]);
   let missing = RepoPath::new("missing.txt");
   assert_eq!(vfs.read_bytes(&bin), Some(&[0xff_u8, 0xfe_u8][..]));
   assert!(matches!(vfs.read_utf8(&bin), Err(crate::diagnostics::LintError::Parse { .. })));
@@ -60,12 +60,12 @@ fn disk_vfs_and_empty_dir_scan_ignore_build_dirs() {
   fs::write(root.join(".cache/check/ignored.json"), "{}").unwrap();
   fs::write(root.join("target/ignored.rs"), "ignored").unwrap();
 
-  let empty = scan_empty_dirs_on_disk(&root, &BTreeSet::from(["src".to_owned()])).unwrap();
-  assert_eq!(empty, vec!["src/empty_leaf".to_owned()]);
+  let empty = scan_empty_dirs_on_disk(&root, &BTreeSet::from([RepoPath::new("src")])).unwrap();
+  assert_eq!(empty, vec![RepoPath::new("src/empty_leaf")]);
 
   let vfs = RepoVfs::from_disk(&root).unwrap().with_empty_dirs(empty);
   assert_eq!(vfs.files(), &[RepoPath::new("src/lib.rs")]);
-  assert_eq!(vfs.empty_dirs(), &["src/empty_leaf".to_owned()]);
+  assert_eq!(vfs.empty_dirs(), &[RepoPath::new("src/empty_leaf")]);
   assert!(vfs.is_dir("src/empty_leaf"));
 
   let new_mod = RepoPath::new("src/empty_leaf/new_mod.rs");

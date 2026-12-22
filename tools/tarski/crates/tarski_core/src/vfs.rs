@@ -24,8 +24,8 @@ pub(crate) const IGNORED_WALK_DIRS: &[&str] = &[
 pub struct RepoVfs {
   files: BTreeMap<RepoPath, Arc<[u8]>>,
   file_list: Vec<RepoPath>,
-  dirs: BTreeSet<String>,
-  empty_dirs: Vec<String>,
+  dirs: BTreeSet<RepoPath>,
+  empty_dirs: Vec<RepoPath>,
 }
 
 impl RepoVfs {
@@ -71,17 +71,6 @@ impl RepoVfs {
   }
 
   #[must_use]
-  pub fn from_memory(entries: BTreeMap<String, Vec<u8>>) -> Self {
-    let mut normalized: BTreeMap<RepoPath, Arc<[u8]>> = BTreeMap::new();
-    for (rel, bytes) in entries {
-      if let Ok(path) = RepoPath::try_new(&rel) {
-        normalized.insert(path, Arc::from(bytes));
-      }
-    }
-    Self::from_normalized(normalized)
-  }
-
-  #[must_use]
   pub fn with_overlay(&self, path: &RepoPath, bytes: Vec<u8>) -> Self {
     let mut files = self.files.clone();
     let inserted_new = files.insert(path.clone(), Arc::from(bytes)).is_none();
@@ -92,27 +81,23 @@ impl RepoVfs {
     if inserted_new && !parent.is_empty() {
       insert_dir_and_ancestors(&mut dirs, parent);
     }
-    let empty_dirs: Vec<String> = self
+    let empty_dirs: Vec<RepoPath> = self
       .empty_dirs
       .iter()
-      .filter(|dir| !is_same_or_ancestor_dir(dir, path.as_str()))
+      .filter(|dir| !is_same_or_ancestor_dir(dir.as_str(), path.as_str()))
       .cloned()
       .collect();
     Self { files, file_list, dirs, empty_dirs }
   }
 
   #[must_use]
-  pub fn with_empty_dirs(mut self, empty_dirs: Vec<String>) -> Self {
-    let mut normalized: Vec<String> = empty_dirs
-      .into_iter()
-      .filter_map(|d| RepoPath::try_new(&d).ok().map(|path| path.as_str().to_owned()))
-      .collect();
-    normalized.sort();
-    normalized.dedup();
-    for dir in &normalized {
-      insert_dir_and_ancestors(&mut self.dirs, dir);
+  pub fn with_empty_dirs(mut self, mut empty_dirs: Vec<RepoPath>) -> Self {
+    empty_dirs.sort();
+    empty_dirs.dedup();
+    for dir in &empty_dirs {
+      insert_repo_dir_and_ancestors(&mut self.dirs, dir);
     }
-    self.empty_dirs = normalized;
+    self.empty_dirs = empty_dirs;
     self
   }
 
@@ -171,12 +156,12 @@ impl RepoVfs {
   }
 
   #[must_use]
-  pub fn empty_dirs(&self) -> &[String] {
+  pub fn empty_dirs(&self) -> &[RepoPath] {
     &self.empty_dirs
   }
 
   #[must_use]
-  pub(crate) const fn dirs(&self) -> &BTreeSet<String> {
+  pub(crate) const fn dirs(&self) -> &BTreeSet<RepoPath> {
     &self.dirs
   }
 
@@ -220,8 +205,8 @@ pub fn walk_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, LintError> {
 /// Returns `LintError::Io` when reading any watched directory fails.
 pub fn scan_empty_dirs_on_disk(
   repo_root: &Path,
-  checked_dir_roots: &BTreeSet<String>,
-) -> Result<Vec<String>, LintError> {
+  checked_dir_roots: &BTreeSet<RepoPath>,
+) -> Result<Vec<RepoPath>, LintError> {
   let mut empty = Vec::new();
   for watch in checked_dir_roots {
     let root_dir = repo_root.join(watch);
@@ -238,7 +223,7 @@ fn is_same_or_ancestor_dir(dir: &str, file_rel: &str) -> bool {
   file_rel == dir || file_rel.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
 }
 
-fn derive_ancestor_dirs(files: &[RepoPath]) -> BTreeSet<String> {
+fn derive_ancestor_dirs(files: &[RepoPath]) -> BTreeSet<RepoPath> {
   let mut dirs = BTreeSet::new();
   for rel in files {
     let parent = rel.parent_dir();
@@ -249,12 +234,23 @@ fn derive_ancestor_dirs(files: &[RepoPath]) -> BTreeSet<String> {
   dirs
 }
 
-fn insert_dir_and_ancestors(dirs: &mut BTreeSet<String>, dir: &str) {
+fn insert_repo_dir_and_ancestors(dirs: &mut BTreeSet<RepoPath>, dir: &RepoPath) {
+  if !dirs.insert(dir.clone()) {
+    return;
+  }
+  let parent = dir.parent_dir();
+  if !parent.is_empty() {
+    insert_dir_and_ancestors(dirs, parent);
+  }
+}
+
+fn insert_dir_and_ancestors(dirs: &mut BTreeSet<RepoPath>, dir: &str) {
   let mut current = dir.trim_end_matches('/');
   while !current.is_empty() {
-    if !dirs.insert(current.to_owned()) {
+    if dirs.contains(current) {
       break;
     }
+    dirs.insert(RepoPath::new(current));
     current = current.rsplit_once('/').map_or("", |(parent, _)| parent);
   }
 }
@@ -293,7 +289,7 @@ fn walk_dir_recursive(
 fn collect_empty_dirs_recursive(
   repo_root: &Path,
   dir: &Path,
-  empty_dirs: &mut Vec<String>,
+  empty_dirs: &mut Vec<RepoPath>,
 ) -> Result<bool, LintError> {
   let entries =
     fs::read_dir(dir).map_err(|source| LintError::Io { path: dir.to_path_buf(), source })?;
@@ -319,8 +315,11 @@ fn collect_empty_dirs_recursive(
       has_any_content = true;
     }
   }
-  if !has_any_content && let Ok(rel) = dir.strip_prefix(repo_root) {
-    empty_dirs.push(normalize_rel_path(&rel.to_string_lossy()));
+  if !has_any_content
+    && let Ok(rel) = dir.strip_prefix(repo_root)
+    && let Ok(repo_dir) = RepoPath::try_new(&rel.to_string_lossy())
+  {
+    empty_dirs.push(repo_dir);
   }
   Ok(has_any_content)
 }

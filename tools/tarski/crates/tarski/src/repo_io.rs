@@ -115,11 +115,14 @@ pub(crate) fn read_utf8(path: &Path) -> Result<String, LintError> {
 pub(crate) fn read_git_blobs_at_rev(
   repo_root: &Path,
   rev: &str,
-  paths: &[String],
-) -> Result<BTreeMap<String, String>, LintError> {
+  paths: &[RepoPath],
+) -> Result<BTreeMap<RepoPath, String>, LintError> {
   validate_git_ref(rev)?;
-  let ordered: Vec<String> =
-    paths.iter().filter(|p| !p.contains('\n') && !p.contains('\r')).cloned().collect();
+  let ordered: Vec<RepoPath> = paths
+    .iter()
+    .filter(|p| !p.as_str().contains('\n') && !p.as_str().contains('\r'))
+    .cloned()
+    .collect();
   if ordered.is_empty() {
     return Ok(BTreeMap::new());
   }
@@ -127,7 +130,7 @@ pub(crate) fn read_git_blobs_at_rev(
   for rel in &ordered {
     stdin_buf.push_str(rev);
     stdin_buf.push(':');
-    stdin_buf.push_str(rel);
+    stdin_buf.push_str(rel.as_str());
     stdin_buf.push('\n');
   }
   let raw = run_git_raw(repo_root, &["cat-file", "--batch"], Some(stdin_buf.as_bytes()))?;
@@ -334,7 +337,7 @@ fn wait_child_until(
   }
 }
 
-fn parse_cat_file_batch(paths: &[String], raw: &[u8]) -> BTreeMap<String, String> {
+fn parse_cat_file_batch(paths: &[RepoPath], raw: &[u8]) -> BTreeMap<RepoPath, String> {
   let mut blobs = BTreeMap::new();
   let mut pos = 0usize;
   for rel in paths {

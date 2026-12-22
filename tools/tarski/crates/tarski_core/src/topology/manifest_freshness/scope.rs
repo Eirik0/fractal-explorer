@@ -576,5 +576,8 @@ fn dir_has_tracked_files(vfs: &RepoVfs, raw_dir: &str, policy: EmptyDirPolicy) -
     return true;
   }
   matches!(policy, EmptyDirPolicy::AllowEmptyDir)
-    && vfs.empty_dirs().iter().any(|dir| dir == trimmed || dir.starts_with(&prefix))
+    && vfs
+      .empty_dirs()
+      .iter()
+      .any(|dir| dir.as_str() == trimmed || dir.as_str().starts_with(&prefix))
 }

@@ -38,11 +38,9 @@ pub(crate) fn emit_contracts(
   let mut diags = Vec::new();
   for spec in &cfg.contracts {
     let mut sources = Vec::with_capacity(spec.sources.len());
-    for rel in &spec.sources {
-      let repo_rel =
-        RepoPath::try_new(rel).map_err(|err| LintError::Config { message: err.to_string() })?;
-      let content = read_utf8(&repo_root.join(&repo_rel))?;
-      sources.push((repo_rel, content));
+    for repo_rel in &spec.sources {
+      let content = read_utf8(&repo_root.join(repo_rel))?;
+      sources.push((repo_rel.clone(), content));
     }
     let rendered = generate_contract_ts(spec, &sources)?;
     let out_path = repo_root.join(&spec.output);

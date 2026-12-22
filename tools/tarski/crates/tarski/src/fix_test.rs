@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use tarski_core::CheckDomain;
+use tarski_core::diagnostics::RepoPath;
 
 use super::run_fix_domains;
 use crate::run_check_domains;
@@ -42,13 +43,13 @@ fn dry_run_leaves_disk_untouched_while_live_fix_converges_crlf_and_lf_idempotent
 
   let all_domains = CheckDomain::all_set();
   let dry_paths = run_fix_domains(&root, &all_domains, true).expect("dry run");
-  assert_eq!(dry_paths, vec!["src/packet.rs".to_owned(), "ui/app.css".to_owned()]);
+  assert_eq!(dry_paths, vec![RepoPath::new("src/packet.rs"), RepoPath::new("ui/app.css")]);
   assert_eq!(fs::read_to_string(root.join("src/packet.rs")).unwrap(), rust_crlf);
   assert_eq!(fs::read_to_string(root.join("ui/app.css")).unwrap(), css_lf);
 
   let css_only = BTreeSet::from([CheckDomain::Css]);
   let css_paths = run_fix_domains(&root, &css_only, false).expect("css domain fix");
-  assert_eq!(css_paths, vec!["ui/app.css".to_owned()]);
+  assert_eq!(css_paths, vec![RepoPath::new("ui/app.css")]);
   assert_eq!(fs::read_to_string(root.join("src/packet.rs")).unwrap(), rust_crlf);
   assert_eq!(
     fs::read_to_string(root.join("ui/app.css")).unwrap(),
@@ -56,7 +57,7 @@ fn dry_run_leaves_disk_untouched_while_live_fix_converges_crlf_and_lf_idempotent
   );
 
   let full_paths = run_fix_domains(&root, &all_domains, false).expect("full fix");
-  assert_eq!(full_paths, vec!["src/packet.rs".to_owned()]);
+  assert_eq!(full_paths, vec![RepoPath::new("src/packet.rs")]);
   assert_eq!(run_check_domains(&root, &all_domains).unwrap(), Vec::new());
 
   let fixed_rust = fs::read_to_string(root.join("src/packet.rs")).unwrap();
@@ -67,7 +68,7 @@ fn dry_run_leaves_disk_untouched_while_live_fix_converges_crlf_and_lf_idempotent
   );
 
   let idempotent = run_fix_domains(&root, &all_domains, false).expect("second fix");
-  assert_eq!(idempotent, Vec::<String>::new());
+  assert_eq!(idempotent, Vec::<RepoPath>::new());
 
   drop(fs::remove_dir_all(&root));
 }

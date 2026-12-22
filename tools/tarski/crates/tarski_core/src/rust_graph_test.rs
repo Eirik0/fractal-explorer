@@ -53,10 +53,10 @@ pub fn two() -> u32 {
   let mut pairs = BTreeSet::new();
   collect_rust_mod_import_pairs(&vfs, &mut pairs);
   assert!(
-    pairs
-      .contains(
-        &("crates/cyclic/src/alpha.rs".to_owned(), "crates/cyclic/src/beta.rs".to_owned(),)
-      ),
+    pairs.contains(&(
+      crate::diagnostics::RepoPath::new("crates/cyclic/src/alpha.rs"),
+      crate::diagnostics::RepoPath::new("crates/cyclic/src/beta.rs"),
+    )),
     "{pairs:?}"
   );
 }

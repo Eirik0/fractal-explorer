@@ -6,7 +6,6 @@ mod parser;
 mod rules;
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use self::parser::parse_stylesheet;
 use self::rules::{CssVarUsage, analyze_stylesheet, check_var_parity, collect_defined_vars};
@@ -23,7 +22,7 @@ pub(super) fn check_css_vfs(vfs: &RepoVfs, diags: &mut Vec<Diagnostic>) -> Resul
   let mut all_defined = BTreeSet::new();
 
   for rel in vfs.files() {
-    if !is_css_path(rel.as_str()) {
+    if !rel.has_ext("css") {
       continue;
     }
     let content = vfs.read_utf8(rel)?;
@@ -49,7 +48,7 @@ pub(super) fn check_css_file(
   rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  if !is_css_path(rel.as_str()) {
+  if !rel.has_ext("css") {
     return Ok(());
   }
   let content = vfs.read_utf8(rel)?;
@@ -59,7 +58,7 @@ pub(super) fn check_css_file(
   let mut all_defined = usage.defined;
   if !usage.references.is_empty() {
     for other in vfs.files() {
-      if other == rel || !is_css_path(other.as_str()) {
+      if other == rel || !other.has_ext("css") {
         continue;
       }
       let other_src = vfs.read_utf8(other)?;
@@ -69,10 +68,6 @@ pub(super) fn check_css_file(
   }
   check_var_parity(rel, content, &usage.references, &all_defined, diags);
   Ok(())
-}
-
-fn is_css_path(rel: &str) -> bool {
-  Path::new(rel).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("css"))
 }
 
 #[cfg(test)]

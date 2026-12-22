@@ -1,7 +1,6 @@
 //! Rust inline-test, hermetic-test, signature, and body-hygiene gates.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use quote::ToTokens;
 use syn::spanned::Spanned;
@@ -168,7 +167,7 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         ));
       }
     } else if !self.in_test_scope() && !has_cfg_test && node.content.is_none() {
-      let resolved = resolve_unattributed_mod_path(self.rel.as_str(), parent_dir, &node.ident);
+      let resolved = resolve_unattributed_mod_path(self.rel, parent_dir, &node.ident);
       check_prod_test_mod_mount(self.rel, line, &node.ident, &resolved, self.diags);
     }
     let prev_cfg = self.in_cfg_test_item;
@@ -415,14 +414,13 @@ fn extract_path_attr(attrs: &[Attribute]) -> Option<String> {
   None
 }
 
-fn resolve_unattributed_mod_path(rel: &str, parent_dir: &str, ident: &syn::Ident) -> String {
+fn resolve_unattributed_mod_path(rel: &RepoPath, parent_dir: &str, ident: &syn::Ident) -> String {
   let raw_ident = ident.to_string();
   let clean_ident = raw_ident.strip_prefix("r#").unwrap_or(&raw_ident);
-  let file_name = Path::new(rel).file_name().and_then(|n| n.to_str()).unwrap_or_default();
-  if matches!(file_name, "lib.rs" | "main.rs" | "mod.rs") {
+  if matches!(rel.file_name(), "lib.rs" | "main.rs" | "mod.rs") {
     resolve_posix_join(parent_dir, &format!("{clean_ident}.rs"))
   } else {
-    let stem_path = rel.strip_suffix(".rs").unwrap_or(rel);
+    let stem_path = rel.as_str().strip_suffix(".rs").unwrap_or(rel.as_str());
     format!("{stem_path}/{clean_ident}.rs")
   }
 }

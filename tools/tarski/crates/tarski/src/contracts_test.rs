@@ -51,7 +51,7 @@ pub enum ServerMessage {
       "MAX_SAFE_PIXELS".to_owned(),
     ],
     output: RepoPath::new("src/protocol_api.ts"),
-    sources: vec!["wire.rs".to_owned()],
+    sources: vec![RepoPath::new("wire.rs")],
     types: vec!["ClientMessage".to_owned(), "ServerMessage".to_owned()],
   };
   let ts = generate_contract_ts(&spec, &[(RepoPath::new("wire.rs"), rust_src.to_owned())])
@@ -96,7 +96,7 @@ fn rejects_flatten_untagged_64bit_ints_unsafe_consts_and_bare_options() {
     let spec = ContractSpec {
       constants: Vec::new(),
       output: RepoPath::new("out.ts"),
-      sources: vec!["bad.rs".to_owned()],
+      sources: vec![RepoPath::new("bad.rs")],
       types: vec!["Bad".to_owned()],
     };
     let err = generate_contract_ts(&spec, &[(RepoPath::new("bad.rs"), src.to_owned())])
@@ -107,7 +107,7 @@ fn rejects_flatten_untagged_64bit_ints_unsafe_consts_and_bare_options() {
   let big_const_spec = ContractSpec {
     constants: vec!["TOO_BIG".to_owned()],
     output: RepoPath::new("out.ts"),
-    sources: vec!["bad.rs".to_owned()],
+    sources: vec![RepoPath::new("bad.rs")],
     types: Vec::new(),
   };
   let err = generate_contract_ts(

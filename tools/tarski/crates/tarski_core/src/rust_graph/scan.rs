@@ -1,7 +1,6 @@
 //! Shared macro-token-aware Rust package target scanner and module-tree discovery helpers.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{Attribute, ImplItem, Item, ItemMod, Meta, TraitItem, UseTree};
@@ -350,8 +349,7 @@ fn resolve_child_mod_file(
     }
   }
   let child = item_mod.ident.to_string();
-  let stem =
-    Path::new(parent_rel.as_str()).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+  let stem = parent_rel.file_stem();
   let search_dir = if is_crate_root || stem == "mod" {
     parent_dir.to_owned()
   } else if parent_dir.is_empty() {

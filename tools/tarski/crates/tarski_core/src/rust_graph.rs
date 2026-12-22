@@ -17,7 +17,6 @@ use self::scan::{
   resolve_mod_target,
   scan_package_targets,
 };
-use crate::config::has_ext;
 use crate::diagnostics::{Diagnostic, LintError, RepoPath};
 use crate::rules::{has_cfg_test_attrs, item_is_cfg_test};
 use crate::tarjan::{find_cycles, insert_undirected_pair};
@@ -88,7 +87,7 @@ pub(crate) fn check_rust_crate_visibility_and_deps_file(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let is_cargo = rel.as_str() == "Cargo.toml" || rel.as_str().ends_with("/Cargo.toml");
-  if !is_cargo && !has_ext(rel.as_str(), "rs") {
+  if !is_cargo && !rel.has_ext("rs") {
     return Ok(());
   }
   let Some(manifest_rel) = find_enclosing_package_manifest(vfs, rel) else {
@@ -105,7 +104,10 @@ pub(crate) fn check_rust_crate_visibility_and_deps_file(
   Ok(())
 }
 
-pub(crate) fn collect_rust_mod_import_pairs(vfs: &RepoVfs, pairs: &mut BTreeSet<(String, String)>) {
+pub(crate) fn collect_rust_mod_import_pairs(
+  vfs: &RepoVfs,
+  pairs: &mut BTreeSet<(RepoPath, RepoPath)>,
+) {
   for manifest_rel in collect_package_manifests(vfs) {
     if let Ok(Some(pkg)) = scan_package_targets(vfs, &manifest_rel) {
       for target in &pkg.code_targets {
@@ -114,7 +116,7 @@ pub(crate) fn collect_rust_mod_import_pairs(vfs: &RepoVfs, pairs: &mut BTreeSet<
           if let Some(from_file) = target.mod_files.get(from_mod) {
             for to_mod in targets {
               if let Some(to_file) = target.mod_files.get(to_mod) {
-                insert_undirected_pair(pairs, from_file.as_str(), to_file.as_str());
+                insert_undirected_pair(pairs, from_file, to_file);
               }
             }
           }
