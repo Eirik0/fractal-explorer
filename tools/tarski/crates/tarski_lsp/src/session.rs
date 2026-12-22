@@ -8,11 +8,12 @@ use serde::{Deserialize, Serialize};
 use tarski_core::config::{
   DEFAULT_CONFIG_NAME,
   TarskiConfig,
+  WaiverBaseline,
   filter_file_baseline,
   load_baseline_from_vfs,
   load_config_from_vfs,
 };
-use tarski_core::diagnostics::{Diagnostic, LintError, TextEdit, normalize_rel_path};
+use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath, TextEdit, normalize_rel_path};
 use tarski_core::vfs::RepoVfs;
 
 use crate::uri::path_to_file_uri_with_line;
@@ -67,8 +68,8 @@ pub struct AnalyzedDocument {
 
 #[derive(Clone, Debug)]
 enum SessionPolicyState {
-  Ready { cfg: TarskiConfig, baseline: BTreeMap<String, BTreeSet<String>> },
-  ManifestError { manifest_rel: String, last_known_cfg: TarskiConfig },
+  Ready { cfg: TarskiConfig, baseline: WaiverBaseline },
+  ManifestError { manifest_rel: RepoPath, last_known_cfg: TarskiConfig },
 }
 
 /// Cached LSP workspace session holding an `Arc<[u8]>`-backed `RepoVfs` plus pre-parsed
@@ -103,15 +104,14 @@ impl WorkspaceSession {
   }
 
   /// Patch an already-tracked file inside `base_vfs` in `O(1)` memory without re-crawling disk,
-  /// re-parsing cached policy/waiver manifests only when `rel_path` is itself a policy or waiver
-  /// manifest (and returning `false` when `rel_path` is not yet tracked in `base_vfs`).
-  pub fn patch_tracked_file(&mut self, rel_path: &str, contents: Vec<u8>) -> bool {
-    let norm = normalize_rel_path(rel_path);
-    if !self.base_vfs.is_file(&norm) {
+  /// re-parsing cached policy/waiver manifests only when `path` is itself a policy or waiver
+  /// manifest (and returning `false` when `path` is not yet tracked in `base_vfs`).
+  pub fn patch_tracked_file(&mut self, path: &RepoPath, contents: Vec<u8>) -> bool {
+    if !self.base_vfs.is_file(path) {
       return false;
     }
-    let next_vfs = self.base_vfs.with_overlay(&norm, contents);
-    if self.is_policy_or_waiver_manifest(&norm) {
+    let next_vfs = self.base_vfs.with_overlay(path, contents);
+    if self.is_policy_or_waiver_manifest(path) {
       self.update_base_vfs_resilient(next_vfs);
     } else {
       self.base_vfs = next_vfs;
@@ -134,25 +134,24 @@ impl WorkspaceSession {
     collect_config_watch_globs(self.active_config(), &self.base_vfs)
   }
 
-  /// Overlay `text` for `rel_path` onto `self.base_vfs` and return both raw `Diagnostic`s (for
-  /// Quick Fix `TextEdit` extraction) and UTF-16 `LspDiagnostic`s.
+  /// Overlay `text` for `path` onto `self.base_vfs` and return both raw `Diagnostic`s (for Quick
+  /// Fix `TextEdit` extraction) and UTF-16 `LspDiagnostic`s.
   ///
   /// # Errors
   ///
-  /// Returns `LintError` if `rel_path` or an edited policy/waiver manifest fails decoding.
+  /// Returns `LintError` if `path` or an edited policy/waiver manifest fails decoding.
   pub fn analyze_open_document_full(
     &self,
-    rel_path: &str,
+    path: &RepoPath,
     text: &str,
   ) -> Result<AnalyzedDocument, LintError> {
-    let norm = normalize_rel_path(rel_path);
-    let overlaid = self.base_vfs.with_overlay(&norm, text.as_bytes().to_vec());
-    let raw_diagnostics = if self.is_policy_or_waiver_manifest(&norm) {
+    let overlaid = self.base_vfs.with_overlay(path, text.as_bytes().to_vec());
+    let raw_diagnostics = if self.is_policy_or_waiver_manifest(path) {
       let live_cfg = match load_config_from_vfs(&overlaid) {
         Ok(cfg) => cfg,
-        Err(LintError::Parse { path, message }) => {
-          if normalize_rel_path(&path) == norm {
-            return Err(LintError::Parse { path, message });
+        Err(LintError::Parse { path: err_path, message }) => {
+          if &err_path == path {
+            return Err(LintError::Parse { path: err_path, message });
           }
           return Ok(AnalyzedDocument { raw_diagnostics: Vec::new(), lsp_diagnostics: Vec::new() });
         }
@@ -160,42 +159,41 @@ impl WorkspaceSession {
       };
       let live_baseline = match load_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path) {
         Ok(base) => base,
-        Err(LintError::Parse { path, message }) => {
-          if normalize_rel_path(&path) == norm {
-            return Err(LintError::Parse { path, message });
+        Err(LintError::Parse { path: err_path, message }) => {
+          if &err_path == path {
+            return Err(LintError::Parse { path: err_path, message });
           }
           return Ok(AnalyzedDocument { raw_diagnostics: Vec::new(), lsp_diagnostics: Vec::new() });
         }
         Err(err) => return Err(err),
       };
-      let diags = tarski_core::check_file(&overlaid, &live_cfg, &norm)?;
-      filter_file_baseline(diags, &live_baseline)
+      let diagnostics = tarski_core::check_file(&overlaid, &live_cfg, path)?;
+      filter_file_baseline(diagnostics, &live_baseline)
     } else {
       let SessionPolicyState::Ready { cfg, baseline } = &self.policy else {
         return Ok(AnalyzedDocument { raw_diagnostics: Vec::new(), lsp_diagnostics: Vec::new() });
       };
-      let diags = tarski_core::check_file(&overlaid, cfg, &norm)?;
-      filter_file_baseline(diags, baseline)
+      let diagnostics = tarski_core::check_file(&overlaid, cfg, path)?;
+      filter_file_baseline(diagnostics, baseline)
     };
     let lsp_diagnostics =
-      raw_diagnostics.iter().map(|diag| diagnostic_to_lsp(Some(text), diag)).collect();
+      raw_diagnostics.iter().map(|diagnostic| diagnostic_to_lsp(Some(text), diagnostic)).collect();
     Ok(AnalyzedDocument { raw_diagnostics, lsp_diagnostics })
   }
 
-  /// Converge all auto-fixable `S0` edits for `(rel_path, text)` into a single minimal UTF-16
+  /// Converge all auto-fixable `S0` edits for `(path, text)` into a single minimal UTF-16
   /// `LspTextEdit` suitable for `source.fixAll.tarski`.
   ///
   /// # Errors
   ///
-  /// Returns `LintError` if `rel_path` fails decoding or edit application.
+  /// Returns `LintError` if `path` fails decoding or edit application.
   pub fn compute_fix_all_edit(
     &self,
-    rel_path: &str,
+    path: &RepoPath,
     text: &str,
   ) -> Result<Option<LspTextEdit>, LintError> {
-    let norm = normalize_rel_path(rel_path);
-    let overlaid = self.base_vfs.with_overlay(&norm, text.as_bytes().to_vec());
-    let (active_cfg, active_baseline) = if self.is_policy_or_waiver_manifest(&norm) {
+    let overlaid = self.base_vfs.with_overlay(path, text.as_bytes().to_vec());
+    let (active_cfg, active_baseline) = if self.is_policy_or_waiver_manifest(path) {
       let live_cfg = load_config_from_vfs(&overlaid)?;
       let live_base = load_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path)?;
       (live_cfg, live_base)
@@ -206,25 +204,24 @@ impl WorkspaceSession {
       (cfg.clone(), baseline.clone())
     };
     let (fixed_text, _) =
-      tarski_core::fix_file_in_vfs(&overlaid, &active_cfg, &norm, &active_baseline)?;
+      tarski_core::fix_file_in_vfs(&overlaid, &active_cfg, path, &active_baseline)?;
     Ok(minimal_diff_text_edit(text, &fixed_text))
   }
 
-  /// Resolve clickable `<id>#<slug>` `proof-ref:` `DocumentLink`s inside `(rel_path, text)`.
+  /// Resolve clickable `<id>#<slug>` `proof-ref:` `DocumentLink`s inside `(path, text)`.
   ///
   /// # Errors
   ///
-  /// Returns `LintError` if `rel_path` or a proof corpus document fails UTF-8 decoding.
+  /// Returns `LintError` if `path` or a proof corpus document fails UTF-8 decoding.
   pub fn resolve_document_links(
     &self,
     repo_root: &Path,
-    rel_path: &str,
+    path: &RepoPath,
     text: &str,
   ) -> Result<Vec<LspDocumentLink>, LintError> {
-    let norm = normalize_rel_path(rel_path);
-    let overlaid = self.base_vfs.with_overlay(&norm, text.as_bytes().to_vec());
+    let overlaid = self.base_vfs.with_overlay(path, text.as_bytes().to_vec());
     let raw_links =
-      tarski_core::resolve_proof_links_in_file(&overlaid, self.active_config(), &norm)?;
+      tarski_core::resolve_proof_links_in_file(&overlaid, self.active_config(), path)?;
     let mut out = Vec::with_capacity(raw_links.len());
     for link in raw_links {
       let target_abs = repo_root.join(&link.target_file);
@@ -246,16 +243,16 @@ impl WorkspaceSession {
     Ok(out)
   }
 
-  fn is_policy_or_waiver_manifest(&self, norm_path: &str) -> bool {
+  fn is_policy_or_waiver_manifest(&self, path: &RepoPath) -> bool {
     let cfg = self.active_config();
     let broken_match = matches!(
       &self.policy,
-      SessionPolicyState::ManifestError { manifest_rel, .. } if manifest_rel == norm_path
+      SessionPolicyState::ManifestError { manifest_rel, .. } if manifest_rel == path
     );
     broken_match
-      || norm_path == DEFAULT_CONFIG_NAME
-      || norm_path == cfg.general.project_manifest_path
-      || norm_path == cfg.general.baseline_path
+      || path.as_str() == DEFAULT_CONFIG_NAME
+      || path == &cfg.general.project_manifest_path
+      || path == &cfg.general.baseline_path
   }
 
   const fn active_config(&self) -> &TarskiConfig {
@@ -405,21 +402,19 @@ fn build_resilient_policy_state(
   match load_config_from_vfs(base_vfs) {
     Ok(cfg) => match load_baseline_from_vfs(base_vfs, &cfg.general.baseline_path) {
       Ok(baseline) => SessionPolicyState::Ready { cfg, baseline },
-      Err(LintError::Parse { path, .. }) => SessionPolicyState::ManifestError {
-        manifest_rel: normalize_rel_path(&path),
-        last_known_cfg: cfg,
-      },
+      Err(LintError::Parse { path, .. }) => {
+        SessionPolicyState::ManifestError { manifest_rel: path, last_known_cfg: cfg }
+      }
       Err(_) => SessionPolicyState::ManifestError {
         manifest_rel: cfg.general.baseline_path.clone(),
         last_known_cfg: cfg,
       },
     },
-    Err(LintError::Parse { path, .. }) => SessionPolicyState::ManifestError {
-      manifest_rel: normalize_rel_path(&path),
-      last_known_cfg: fallback_cfg,
-    },
+    Err(LintError::Parse { path, .. }) => {
+      SessionPolicyState::ManifestError { manifest_rel: path, last_known_cfg: fallback_cfg }
+    }
     Err(_) => SessionPolicyState::ManifestError {
-      manifest_rel: DEFAULT_CONFIG_NAME.to_owned(),
+      manifest_rel: RepoPath::new(DEFAULT_CONFIG_NAME),
       last_known_cfg: fallback_cfg,
     },
   }
@@ -465,21 +460,22 @@ fn collect_config_watch_globs(cfg: &TarskiConfig, base_vfs: &RepoVfs) -> Vec<Str
     insert_non_empty_rel_glob(&mut globs, tsconfig);
   }
   for threshold in &cfg.thresholds {
-    insert_non_empty_rel_glob(&mut globs, &threshold.file);
+    insert_non_empty_rel_glob(&mut globs, threshold.file.as_str());
   }
   for contract in &cfg.contracts {
-    insert_non_empty_rel_glob(&mut globs, &contract.output);
+    insert_non_empty_rel_glob(&mut globs, contract.output.as_str());
     for source in &contract.sources {
       insert_non_empty_rel_glob(&mut globs, source);
     }
   }
 
   for file in base_vfs.files() {
-    if Path::new(file).extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")) {
-      if let Some((dir, _)) = file.rsplit_once('/') {
-        globs.insert(format!("{dir}/*.txt"));
-      } else {
+    if Path::new(file.as_str()).extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")) {
+      let dir = file.parent_dir();
+      if dir.is_empty() {
         globs.insert("*.txt".to_owned());
+      } else {
+        globs.insert(format!("{dir}/*.txt"));
       }
     }
   }

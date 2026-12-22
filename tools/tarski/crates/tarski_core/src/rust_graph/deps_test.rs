@@ -49,14 +49,15 @@ fn main() {
     .filter(|d| d.rule == "rust-test-only-dep")
     .collect();
   assert_eq!(vfs_diags.len(), 1, "{vfs_diags:?}");
-  assert_eq!(vfs_diags[0].file, "crates/demo/Cargo.toml");
+  assert_eq!(vfs_diags[0].file.as_str(), "crates/demo/Cargo.toml");
   assert!(vfs_diags[0].message.contains("'test-only-crate'"));
 
-  let raw = vfs.read_utf8("crates/demo/Cargo.toml").expect("Cargo.toml");
+  let cargo_path = crate::diagnostics::RepoPath::new("crates/demo/Cargo.toml");
+  let raw = vfs.read_utf8(&cargo_path).expect("Cargo.toml");
   let sp = vfs_diags[0].span.expect("span");
   assert_eq!(&raw[sp.start()..sp.end()], "test-only-crate");
 
-  let file_diags: Vec<_> = crate::check_file(&vfs, &cfg, "crates/demo/Cargo.toml")
+  let file_diags: Vec<_> = crate::check_file(&vfs, &cfg, &cargo_path)
     .expect("check_file")
     .into_iter()
     .filter(|d| d.rule == "rust-test-only-dep")
@@ -121,6 +122,6 @@ pub(crate) fn run() {
     .filter(|d| d.rule == "rust-test-only-dep")
     .collect();
   assert_eq!(diags.len(), 1, "{diags:?}");
-  assert_eq!(diags[0].file, "crates/orphan/Cargo.toml");
+  assert_eq!(diags[0].file.as_str(), "crates/orphan/Cargo.toml");
   assert!(diags[0].message.contains("'dead-build-dep'"), "{diags:?}");
 }

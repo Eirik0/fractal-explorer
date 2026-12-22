@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::parser::{HtmlAttr, HtmlDocument, HtmlElement, QuoteStyle};
 use crate::config::line_number_at_offset;
-use crate::diagnostics::{ByteSpan, Diagnostic, TextEdit};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath, TextEdit};
 use crate::rules::text_fix::permute_slots;
 
 const ATTR_PRIORITY: &[&str] =
@@ -22,7 +22,7 @@ struct DocIndex {
 }
 
 struct HtmlRuleCtx<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   syntax_error_spans: Vec<ByteSpan>,
   diags: &'a mut Vec<Diagnostic>,
@@ -44,7 +44,7 @@ impl HtmlRuleCtx<'_> {
 
 /// Run all strict-HTML rules over a parsed document.
 pub(super) fn analyze_html(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   doc: &HtmlDocument,
   diags: &mut Vec<Diagnostic>,
@@ -288,7 +288,7 @@ struct SortedHtmlAttr {
   raw: String,
 }
 
-fn build_html_attr_sort_edits(rel: &str, source: &str, attrs: &[HtmlAttr]) -> Vec<TextEdit> {
+fn build_html_attr_sort_edits(rel: &RepoPath, source: &str, attrs: &[HtmlAttr]) -> Vec<TextEdit> {
   let slots: Vec<ByteSpan> = attrs.iter().map(|attr| attr.span).collect();
   let mut entries: Vec<SortedHtmlAttr> = attrs
     .iter()

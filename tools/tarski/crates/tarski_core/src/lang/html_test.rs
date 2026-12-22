@@ -1,4 +1,5 @@
 use super::check_html_hygiene;
+use crate::diagnostics::RepoPath;
 
 #[test]
 fn check_html_hygiene_emits_byte_spans_for_tab_target_and_attr_order() {
@@ -14,7 +15,7 @@ fn check_html_hygiene_emits_byte_spans_for_tab_target_and_attr_order() {
 </html>
 ";
   let mut diags = Vec::new();
-  check_html_hygiene("ui/index.html", src, &mut diags);
+  check_html_hygiene(&RepoPath::new("ui/index.html"), src, &mut diags);
   assert!(diags.iter().any(|d| d.rule == "html-attr-sorted" && d.span.is_some()), "{diags:?}");
   assert!(
     diags.iter().any(|d| d.rule == "html-tab-target-parity" && d.span.is_some()),

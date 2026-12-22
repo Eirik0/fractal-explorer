@@ -28,7 +28,7 @@ use crate::config::{
   has_ext,
   resolve_posix_join,
 };
-use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
+use crate::diagnostics::{Diagnostic, LintError, RepoPath, normalize_rel_path};
 use crate::tarjan::insert_undirected_pair;
 use crate::toml_scan::collect_cargo_dep_tables;
 use crate::vfs::RepoVfs;
@@ -41,7 +41,6 @@ use crate::vfs::RepoVfs;
 pub fn check_topology(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnostic>, LintError> {
   let files = vfs.files();
   let mut diags = Vec::new();
-  let file_set: BTreeSet<&str> = files.iter().map(String::as_str).collect();
 
   check_filenames_barrels_and_extensions(cfg, files, &mut diags);
   check_file_budgets(vfs, cfg, &mut diags);
@@ -50,17 +49,17 @@ pub fn check_topology(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnosti
   check_stratum_import_isolation(vfs, cfg, &mut diags)?;
   crate::rust_graph::check_rust_intra_crate_mod_cycles(vfs, &mut diags)?;
   check_s1_dependency_bounds(vfs, cfg, &mut diags)?;
-  target_dag::check_target_dag_and_portability(vfs, cfg, &file_set, &mut diags)?;
-  manifest_freshness::check_manifest_freshness(vfs, cfg, &file_set, &mut diags)?;
-  test_layout::check_colocated_tests_and_it_roots(vfs, cfg, &file_set, &mut diags)?;
-  test_layout::check_prod_tsconfig_test_exclusions(vfs, cfg, &file_set, &mut diags)?;
+  target_dag::check_target_dag_and_portability(vfs, cfg, &mut diags)?;
+  manifest_freshness::check_manifest_freshness(vfs, cfg, &mut diags)?;
+  test_layout::check_colocated_tests_and_it_roots(vfs, cfg, &mut diags)?;
+  test_layout::check_prod_tsconfig_test_exclusions(vfs, cfg, &mut diags)?;
   prop_tests::check_property_test_hygiene(vfs, &mut diags)?;
-  doc_parity::check_toolchain_and_duplicate_crate_parity(vfs, &file_set, &mut diags)?;
+  doc_parity::check_toolchain_and_duplicate_crate_parity(vfs, &mut diags)?;
   doc_parity::check_agents_md_budget(vfs, cfg, &mut diags);
   doc_parity::check_markdown_links(vfs, cfg, &mut diags)?;
   doc_parity::check_doc_path_parity(vfs, cfg, &mut diags)?;
-  doc_parity::check_doc_command_parity(vfs, cfg, &file_set, &mut diags)?;
-  config_sort::check_config_sorting(vfs, cfg, &file_set, &mut diags)?;
+  doc_parity::check_doc_command_parity(vfs, cfg, &mut diags)?;
+  config_sort::check_config_sorting(vfs, cfg, &mut diags)?;
   cspell::check_cspell_and_dictionaries(vfs, &mut diags)?;
 
   Ok(diags)
@@ -68,16 +67,14 @@ pub fn check_topology(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnosti
 
 #[must_use]
 pub fn collect_static_import_pairs(vfs: &RepoVfs) -> BTreeSet<(String, String)> {
-  let files = vfs.files();
-  let file_set: BTreeSet<String> = files.iter().cloned().collect();
   let mut pairs = BTreeSet::new();
-  for rel in files {
-    if has_ext(rel, "ts")
+  for rel in vfs.files() {
+    if has_ext(rel.as_str(), "ts")
       && let Ok(src) = vfs.read_utf8(rel)
     {
-      for spec in extract_ts_import_specifiers(rel, src) {
-        if let Some(target) = resolve_ts_import_target(rel, &spec, &file_set) {
-          insert_undirected_pair(&mut pairs, rel, &target);
+      for spec in extract_ts_import_specifiers(rel.as_str(), src) {
+        if let Some(target) = resolve_ts_import_target(vfs, rel, &spec) {
+          insert_undirected_pair(&mut pairs, rel.as_str(), target.as_str());
         }
       }
     }
@@ -90,35 +87,34 @@ pub fn collect_static_import_pairs(vfs: &RepoVfs) -> BTreeSet<(String, String)> 
 pub(crate) fn check_topology_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  rel_path: &str,
+  path: &RepoPath,
 ) -> Result<Vec<Diagnostic>, LintError> {
-  let norm = normalize_rel_path(rel_path);
   let mut diags = Vec::new();
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
-  check_filenames_barrels_and_extensions(cfg, std::slice::from_ref(&norm), &mut diags);
-  check_directory_naming_for_file(vfs, &norm, &mut diags);
-  check_single_file_budget(vfs, cfg, &norm, &mut diags);
-  check_single_stratum_import_file(vfs, cfg, &norm, &mut diags)?;
-  if is_s1_dep_bound_manifest(cfg, &norm) {
+  check_filenames_barrels_and_extensions(cfg, std::slice::from_ref(path), &mut diags);
+  check_directory_naming_for_file(vfs, path, &mut diags);
+  check_single_file_budget(vfs, cfg, path, &mut diags);
+  check_single_stratum_import_file(vfs, cfg, path, &mut diags)?;
+  if is_s1_dep_bound_manifest(cfg, path) {
     check_s1_dependency_bounds(vfs, cfg, &mut diags)?;
   }
-  target_dag::check_target_dag_and_portability_file(vfs, cfg, &file_set, &norm, &mut diags)?;
-  manifest_freshness::check_manifest_freshness_file(vfs, cfg, &file_set, &norm, &mut diags)?;
-  test_layout::check_test_layout_file(vfs, cfg, &file_set, &norm, &mut diags)?;
-  prop_tests::check_property_test_hygiene_file(vfs, &norm, &mut diags)?;
-  doc_parity::check_doc_parity_file(vfs, cfg, &file_set, &norm, &mut diags)?;
-  config_sort::check_config_sorting_file(vfs, cfg, &norm, &mut diags)?;
-  cspell::check_cspell_and_dictionaries_file(vfs, &norm, &mut diags)?;
+  target_dag::check_target_dag_and_portability_file(vfs, cfg, path, &mut diags)?;
+  manifest_freshness::check_manifest_freshness_file(vfs, cfg, path, &mut diags)?;
+  test_layout::check_test_layout_file(vfs, cfg, path, &mut diags)?;
+  prop_tests::check_property_test_hygiene_file(vfs, path, &mut diags)?;
+  doc_parity::check_doc_parity_file(vfs, cfg, path, &mut diags)?;
+  config_sort::check_config_sorting_file(vfs, cfg, path, &mut diags)?;
+  cspell::check_cspell_and_dictionaries_file(vfs, path, &mut diags)?;
   Ok(diags)
 }
 
 fn check_filenames_barrels_and_extensions(
   cfg: &TarskiConfig,
-  files: &[String],
+  files: &[RepoPath],
   diags: &mut Vec<Diagnostic>,
 ) {
   for rel in files {
-    let file_name = Path::new(rel).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let file_name =
+      Path::new(rel.as_str()).file_name().and_then(|n| n.to_str()).unwrap_or_default();
     if cfg.general.banned_extensions.iter().any(|ext| file_name.ends_with(ext)) {
       diags.push(Diagnostic::error(
         rel,
@@ -201,7 +197,7 @@ fn check_file_budgets(vfs: &RepoVfs, cfg: &TarskiConfig, diags: &mut Vec<Diagnos
 fn check_single_file_budget(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) {
   let max_bytes = cfg.general.max_file_bytes;
@@ -242,11 +238,11 @@ fn check_single_file_budget(
   }
 }
 
-fn is_file_budget_exempt(rel: &str, cfg: &TarskiConfig) -> bool {
-  let file_name = Path::new(rel).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+fn is_file_budget_exempt(rel: &RepoPath, cfg: &TarskiConfig) -> bool {
+  let file_name = Path::new(rel.as_str()).file_name().and_then(|n| n.to_str()).unwrap_or_default();
   matches!(file_name, "Cargo.lock" | "package-lock.json" | "uv.lock" | "mise.lock")
-    || rel == ".github/workflows/ci.yaml"
-    || cfg.contracts.iter().any(|c| c.output == rel)
+    || rel.as_str() == ".github/workflows/ci.yaml"
+    || cfg.contracts.iter().any(|c| &c.output == rel)
 }
 
 fn check_directory_stems_and_empty_dirs(
@@ -259,7 +255,7 @@ fn check_directory_stems_and_empty_dirs(
   for (dir, stems) in stems_by_dir {
     if stems.len() > cap {
       diags.push(Diagnostic::error(
-        dir.clone(),
+        &RepoPath::new(&dir),
         1,
         "directory-stems",
         format!(
@@ -278,7 +274,7 @@ fn check_directory_stems_and_empty_dirs(
       .any(|root| empty_dir == root || empty_dir.starts_with(&format!("{root}/")));
     if watched {
       diags.push(Diagnostic::error(
-        empty_dir.clone(),
+        &RepoPath::new(empty_dir),
         1,
         "no-empty-directory",
         format!("Empty directory '{empty_dir}' is forbidden."),
@@ -288,15 +284,15 @@ fn check_directory_stems_and_empty_dirs(
 }
 
 fn check_directory_naming(vfs: &RepoVfs, diags: &mut Vec<Diagnostic>) {
-  for dir in collect_all_vfs_directories(vfs) {
-    if let Some(message) = validate_directory_segment(vfs, &dir) {
-      diags.push(Diagnostic::error(dir, 1, "dir-naming", message));
+  for dir in vfs.dirs() {
+    if let Some(message) = validate_directory_segment(vfs, dir) {
+      diags.push(Diagnostic::error(&RepoPath::new(dir), 1, "dir-naming", message));
     }
   }
 }
 
-fn check_directory_naming_for_file(vfs: &RepoVfs, rel: &str, diags: &mut Vec<Diagnostic>) {
-  let Some((parent_chain, _)) = rel.rsplit_once('/') else {
+fn check_directory_naming_for_file(vfs: &RepoVfs, rel: &RepoPath, diags: &mut Vec<Diagnostic>) {
+  let Some((parent_chain, _)) = rel.as_str().rsplit_once('/') else {
     return;
   };
   let mut prefix = String::with_capacity(parent_chain.len());
@@ -307,34 +303,11 @@ fn check_directory_naming_for_file(vfs: &RepoVfs, rel: &str, diags: &mut Vec<Dia
     prefix.push_str(seg);
     if let Some(message) = validate_directory_segment(vfs, &prefix) {
       diags.push(
-        Diagnostic::error(rel.to_owned(), 1, "dir-naming", message).with_waiver_target(&prefix),
+        Diagnostic::error(rel, 1, "dir-naming", message)
+          .with_waiver_target(&RepoPath::new(&prefix)),
       );
     }
   }
-}
-
-fn collect_all_vfs_directories(vfs: &RepoVfs) -> BTreeSet<String> {
-  let mut dirs = BTreeSet::new();
-  for rel in vfs.files() {
-    let mut cur = rel.as_str();
-    while let Some((parent, _)) = cur.rsplit_once('/') {
-      if parent.is_empty() || !dirs.insert(parent.to_owned()) {
-        break;
-      }
-      cur = parent;
-    }
-  }
-  for empty in vfs.empty_dirs() {
-    let mut cur = empty.trim_matches('/');
-    while !cur.is_empty() {
-      dirs.insert(cur.to_owned());
-      let Some((parent, _)) = cur.rsplit_once('/') else {
-        break;
-      };
-      cur = parent;
-    }
-  }
-  dirs
 }
 
 fn validate_directory_segment(vfs: &RepoVfs, dir_rel: &str) -> Option<String> {
@@ -345,8 +318,8 @@ fn validate_directory_segment(vfs: &RepoVfs, dir_rel: &str) -> Option<String> {
   let inside_code_tree = ancestors.is_some_and(|parent| {
     parent.split('/').any(|part| matches!(part, "benches" | "examples" | "src" | "tests"))
   });
-  let is_cargo_or_py_pkg =
-    vfs.is_file(&format!("{dir_rel}/Cargo.toml")) || vfs.is_file(&format!("{dir_rel}/__init__.py"));
+  let is_cargo_or_py_pkg = vfs.find_file(&format!("{dir_rel}/Cargo.toml")).is_some()
+    || vfs.find_file(&format!("{dir_rel}/__init__.py")).is_some();
   if inside_code_tree || seg.ends_with("_test") || is_cargo_or_py_pkg {
     if !is_snake_dir_segment(seg) {
       return Some(format!(
@@ -381,11 +354,6 @@ fn is_kebab_dir_segment(seg: &str) -> bool {
     && seg.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-struct StratumImportLookup<'a> {
-  file_set: BTreeSet<String>,
-  py_index: PythonStratumIndex<'a>,
-}
-
 fn check_stratum_import_isolation(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
@@ -395,12 +363,9 @@ fn check_stratum_import_isolation(
     return Ok(());
   }
   let files = vfs.files();
-  let lookup = StratumImportLookup {
-    file_set: files.iter().cloned().collect(),
-    py_index: PythonStratumIndex::new(files, &cfg.targets),
-  };
+  let py_index = PythonStratumIndex::new(files, &cfg.targets);
   for rel in files {
-    check_stratum_import_entry(vfs, cfg, &lookup, rel, diags)?;
+    check_stratum_import_entry(vfs, cfg, Some(&py_index), rel, diags)?;
   }
   Ok(())
 }
@@ -408,50 +373,50 @@ fn check_stratum_import_isolation(
 fn check_single_stratum_import_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   if cfg.targets.is_empty()
-    || !(rel == "Cargo.toml"
-      || rel.ends_with("/Cargo.toml")
-      || has_ext(rel, "ts")
-      || has_ext(rel, "py"))
+    || !(rel.as_str() == "Cargo.toml"
+      || rel.as_str().ends_with("/Cargo.toml")
+      || has_ext(rel.as_str(), "ts")
+      || has_ext(rel.as_str(), "py"))
   {
     return Ok(());
   }
-  let files = vfs.files();
-  let lookup = StratumImportLookup {
-    file_set: files.iter().cloned().collect(),
-    py_index: PythonStratumIndex::new(files, &cfg.targets),
-  };
-  check_stratum_import_entry(vfs, cfg, &lookup, rel, diags)
+  if has_ext(rel.as_str(), "py") {
+    let py_index = PythonStratumIndex::new(vfs.files(), &cfg.targets);
+    check_stratum_import_entry(vfs, cfg, Some(&py_index), rel, diags)
+  } else {
+    check_stratum_import_entry(vfs, cfg, None, rel, diags)
+  }
 }
 
 fn check_stratum_import_entry(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  lookup: &StratumImportLookup<'_>,
-  rel: &str,
+  py_index: Option<&PythonStratumIndex<'_>>,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let Some(from_stratum) = classify_stratum(&cfg.targets, rel) else {
+  let Some(from_stratum) = classify_stratum(&cfg.targets, rel.as_str()) else {
     return Ok(());
   };
-  if rel == "Cargo.toml" {
+  if rel.as_str() == "Cargo.toml" {
     let raw = vfs.read_utf8(rel)?;
-    return check_root_workspace_manifest_strata(raw, cfg, diags);
+    return check_root_workspace_manifest_strata(rel, raw, cfg, diags);
   }
   if from_stratum == Stratum::S2 {
     return Ok(());
   }
-  if rel.ends_with("/Cargo.toml") {
+  if rel.as_str().ends_with("/Cargo.toml") {
     let raw = vfs.read_utf8(rel)?;
     check_cargo_manifest_strata(rel, from_stratum, raw, cfg, diags)?;
-  } else if has_ext(rel, "ts") {
+  } else if has_ext(rel.as_str(), "ts") {
     let raw = vfs.read_utf8(rel)?;
-    for spec in extract_ts_import_specifiers(rel, raw) {
-      if let Some(target) = resolve_ts_import_target(rel, &spec, &lookup.file_set)
-        && let Some(to_stratum) = classify_stratum(&cfg.targets, &target)
+    for spec in extract_ts_import_specifiers(rel.as_str(), raw) {
+      if let Some(target) = resolve_ts_import_target(vfs, rel, &spec)
+        && let Some(to_stratum) = classify_stratum(&cfg.targets, target.as_str())
         && to_stratum != from_stratum
       {
         diags.push(Diagnostic::error(
@@ -464,20 +429,23 @@ fn check_stratum_import_entry(
         ));
       }
     }
-  } else if has_ext(rel, "py") {
+  } else if has_ext(rel.as_str(), "py")
+    && let Some(index) = py_index
+  {
     let raw = vfs.read_utf8(rel)?;
-    lookup.py_index.check_file(rel, from_stratum, raw, diags);
+    index.check_file(rel, from_stratum, raw, diags);
   }
   Ok(())
 }
 
 fn check_root_workspace_manifest_strata(
+  manifest_path: &RepoPath,
   raw_toml: &str,
   cfg: &TarskiConfig,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let parsed: toml::Value = toml::from_str(raw_toml)
-    .map_err(|err| LintError::Parse { path: "Cargo.toml".to_owned(), message: err.to_string() })?;
+    .map_err(|err| LintError::Parse { path: manifest_path.clone(), message: err.to_string() })?;
   let Some(ws) = parsed.get("workspace").and_then(toml::Value::as_table) else {
     return Ok(());
   };
@@ -487,7 +455,7 @@ fn check_root_workspace_manifest_strata(
     .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("tools/tarski")));
   if !excludes_tarski {
     diags.push(Diagnostic::error(
-      "Cargo.toml",
+      manifest_path,
       1,
       "stratum-isolation",
       "Root `Cargo.toml` `[workspace].exclude` must isolate Stratum S0 `tools/tarski`.",
@@ -498,7 +466,7 @@ fn check_root_workspace_manifest_strata(
       let manifest = format!("{}/Cargo.toml", normalize_rel_path(member));
       if classify_stratum(&cfg.targets, &manifest) != Some(Stratum::S1) {
         diags.push(Diagnostic::error(
-          "Cargo.toml",
+          manifest_path,
           1,
           "stratum-isolation",
           format!("Root S1 `[workspace].members` entry '{member}' is outside Stratum S1."),
@@ -512,7 +480,7 @@ fn check_root_workspace_manifest_strata(
         let target = format!("{}/Cargo.toml", resolve_posix_join("", dep_path));
         if classify_stratum(&cfg.targets, &target) != Some(Stratum::S1) {
           diags.push(Diagnostic::error(
-            "Cargo.toml",
+            manifest_path,
             1,
             "stratum-isolation",
             format!(
@@ -527,20 +495,19 @@ fn check_root_workspace_manifest_strata(
 }
 
 fn check_cargo_manifest_strata(
-  rel: &str,
+  rel: &RepoPath,
   from_stratum: Stratum,
   raw_toml: &str,
   cfg: &TarskiConfig,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let parsed: toml::Value = toml::from_str(raw_toml)
-    .map_err(|err| LintError::Parse { path: rel.to_owned(), message: err.to_string() })?;
-  let parent_dir =
-    Path::new(rel).parent().map_or_else(String::new, |p| normalize_rel_path(&p.to_string_lossy()));
+    .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
+  let parent_dir = rel.parent_dir();
   for (_sec_label, table) in collect_cargo_dep_tables(&parsed, true) {
     for (dep_name, val) in table {
       if let Some(dep_path) = val.get("path").and_then(toml::Value::as_str) {
-        let resolved = resolve_posix_join(&parent_dir, dep_path);
+        let resolved = resolve_posix_join(parent_dir, dep_path);
         let manifest_target = format!("{resolved}/Cargo.toml");
         if let Some(to_stratum) = classify_stratum(&cfg.targets, &manifest_target)
           && to_stratum != from_stratum
@@ -560,11 +527,13 @@ fn check_cargo_manifest_strata(
   Ok(())
 }
 
-fn is_s1_dep_bound_manifest(cfg: &TarskiConfig, rel: &str) -> bool {
-  rel == "Cargo.toml"
-    || (!cfg.general.project_manifest_path.is_empty() && rel == cfg.general.project_manifest_path)
-    || (rel.ends_with("/Cargo.toml") && classify_stratum(&cfg.targets, rel) == Some(Stratum::S1))
-    || cfg.topology.zero_dep_npm_packages.iter().any(|p| p == rel)
+fn is_s1_dep_bound_manifest(cfg: &TarskiConfig, rel: &RepoPath) -> bool {
+  let rel_str = rel.as_str();
+  rel_str == "Cargo.toml"
+    || rel == &cfg.general.project_manifest_path
+    || (rel_str.ends_with("/Cargo.toml")
+      && classify_stratum(&cfg.targets, rel_str) == Some(Stratum::S1))
+    || cfg.topology.zero_dep_npm_packages.iter().any(|p| p == rel_str)
 }
 
 fn check_s1_dependency_bounds(
@@ -618,7 +587,7 @@ fn check_s1_dependency_bounds(
     .collect();
 
   for rel in vfs.files() {
-    if rel == "Cargo.toml" {
+    if rel.as_str() == "Cargo.toml" {
       let raw = vfs.read_utf8(rel)?;
       let parsed: toml::Value = toml::from_str(raw)
         .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
@@ -636,9 +605,8 @@ fn check_s1_dependency_bounds(
           }
         }
       }
-    } else if rel != "Cargo.toml"
-      && rel.ends_with("/Cargo.toml")
-      && classify_stratum(&cfg.targets, rel) == Some(Stratum::S1)
+    } else if rel.as_str().ends_with("/Cargo.toml")
+      && classify_stratum(&cfg.targets, rel.as_str()) == Some(Stratum::S1)
     {
       check_single_s1_crate_manifest(vfs, rel, cfg, &internal_by_pkg, diags)?;
     }
@@ -648,14 +616,14 @@ fn check_s1_dependency_bounds(
 
 fn check_single_s1_crate_manifest(
   vfs: &RepoVfs,
-  rel: &str,
+  rel: &RepoPath,
   cfg: &TarskiConfig,
   internal_by_pkg: &BTreeMap<&str, BTreeSet<&str>>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let raw = vfs.read_utf8(rel)?;
   let parsed: toml::Value = toml::from_str(raw)
-    .map_err(|err| LintError::Parse { path: rel.to_owned(), message: err.to_string() })?;
+    .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
   let Some(pkg_name) =
     parsed.get("package").and_then(|p| p.get("name")).and_then(toml::Value::as_str)
   else {
@@ -697,18 +665,18 @@ fn check_s1_zero_dep_npm_packages(
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for pkg_rel in &cfg.topology.zero_dep_npm_packages {
-    if vfs.is_file(pkg_rel) {
-      let raw = vfs.read_utf8(pkg_rel)?;
+    if let Some(pkg_path) = vfs.find_file(pkg_rel) {
+      let raw = vfs.read_utf8(pkg_path)?;
       let json: serde_json::Value = serde_json::from_str(raw)
-        .map_err(|err| LintError::Parse { path: pkg_rel.clone(), message: err.to_string() })?;
+        .map_err(|err| LintError::Parse { path: pkg_path.clone(), message: err.to_string() })?;
       if let Some(deps) = json.get("dependencies").and_then(serde_json::Value::as_object)
         && !deps.is_empty()
       {
         diags.push(Diagnostic::error(
-          pkg_rel.clone(),
+          pkg_path,
           1,
           "s1-dependency-bound",
-          format!("Stratum S1 package `{pkg_rel}` must have zero runtime `dependencies`."),
+          format!("Stratum S1 package `{pkg_path}` must have zero runtime `dependencies`."),
         ));
       }
     }
@@ -743,22 +711,19 @@ fn extract_ts_import_specifiers(rel: &str, source: &str) -> Vec<String> {
 }
 
 fn resolve_ts_import_target(
-  from_rel: &str,
+  vfs: &RepoVfs,
+  from_rel: &RepoPath,
   specifier: &str,
-  file_set: &BTreeSet<String>,
-) -> Option<String> {
+) -> Option<RepoPath> {
   if !specifier.starts_with('.') {
     return None;
   }
-  let parent = Path::new(from_rel)
-    .parent()
-    .map_or_else(String::new, |p| normalize_rel_path(&p.to_string_lossy()));
-  let joined = resolve_posix_join(&parent, specifier);
-  if file_set.contains(&joined) {
-    return Some(joined);
+  let joined = resolve_posix_join(from_rel.parent_dir(), specifier);
+  if let Some(target) = vfs.find_file(&joined) {
+    return Some(target.clone());
   }
   let with_ts = format!("{joined}.ts");
-  file_set.contains(&with_ts).then_some(with_ts)
+  vfs.find_file(&with_ts).cloned()
 }
 
 #[cfg(test)]

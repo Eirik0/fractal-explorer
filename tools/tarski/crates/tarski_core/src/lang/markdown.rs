@@ -3,11 +3,11 @@
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use crate::config::{TarskiConfig, is_governed_markdown, line_number_at_offset};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::proofs::ProofRefTracker;
 
 pub(super) fn check_markdown_file(
-  file: (&str, &str),
+  file: (&RepoPath, &str),
   cfg: &TarskiConfig,
   check_fences: bool,
   proof_tracker: Option<&ProofRefTracker<'_>>,
@@ -15,10 +15,11 @@ pub(super) fn check_markdown_file(
 ) {
   let (rel, content) = file;
   let proofs_prefix = cfg.proofs.dir_prefix();
-  if !is_governed_markdown(rel, &proofs_prefix) {
+  if !is_governed_markdown(rel.as_str(), &proofs_prefix) {
     return;
   }
-  if check_fences && (rel.starts_with("docs/") || rel.starts_with(&proofs_prefix)) {
+  if check_fences && (rel.as_str().starts_with("docs/") || rel.as_str().starts_with(&proofs_prefix))
+  {
     check_markdown_fences(rel, content, cfg.general.max_doc_fence_columns, diags);
   }
   if let Some(tracker) = proof_tracker {
@@ -26,7 +27,12 @@ pub(super) fn check_markdown_file(
   }
 }
 
-fn check_markdown_fences(rel: &str, markdown: &str, max_cols: usize, diags: &mut Vec<Diagnostic>) {
+fn check_markdown_fences(
+  rel: &RepoPath,
+  markdown: &str,
+  max_cols: usize,
+  diags: &mut Vec<Diagnostic>,
+) {
   let mut in_fenced = false;
   let mut fence_offset = 0usize;
   let mut code_buf = String::new();

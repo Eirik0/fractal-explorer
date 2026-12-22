@@ -27,11 +27,11 @@ use syn::{
 };
 
 use crate::config::{Stratum, TarskiConfig, classify_stratum, resolve_posix_join};
-use crate::diagnostics::{Diagnostic, normalize_rel_path};
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::rust_cfg::has_test_attr;
 use crate::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 
-pub(crate) type CrateMountMap = BTreeMap<String, BTreeMap<String, (String, usize)>>;
+pub(crate) type CrateMountMap = BTreeMap<String, BTreeMap<String, (RepoPath, usize)>>;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum RustFileTestKind {
@@ -75,14 +75,14 @@ impl FileRole {
 }
 
 pub(super) fn check_rust_ast_hygiene(
-  rel: &str,
+  rel: &RepoPath,
   parsed: &syn::File,
   ctx: &RustHygieneContext<'_>,
   mounted_paths_by_crate: &mut CrateMountMap,
   diags: &mut Vec<Diagnostic>,
 ) {
   let is_host_pkg =
-    ctx.cfg.topology.host_packages.iter().any(|pkg| rel.starts_with(&format!("{pkg}/")));
+    ctx.cfg.topology.host_packages.iter().any(|pkg| rel.as_str().starts_with(&format!("{pkg}/")));
   let role = match (is_host_pkg, ctx.test_kind) {
     (true, RustFileTestKind::TestSuite) => FileRole::HostTestSuite,
     (true, RustFileTestKind::TestHelper) => FileRole::HostTestHelper,
@@ -90,13 +90,13 @@ pub(super) fn check_rust_ast_hygiene(
     (false, RustFileTestKind::TestSuite) => FileRole::NonHostTestSuite,
     (false, RustFileTestKind::TestHelper) => FileRole::NonHostTestHelper,
     (false, RustFileTestKind::Prod)
-      if classify_stratum(&ctx.cfg.targets, rel) == Some(Stratum::S1) =>
+      if classify_stratum(&ctx.cfg.targets, rel.as_str()) == Some(Stratum::S1) =>
     {
       FileRole::S1LibProd
     }
     (false, RustFileTestKind::Prod) => FileRole::OtherProd,
   };
-  let crate_key = crate_root_prefix(rel, ctx.crate_roots);
+  let crate_key = crate_root_prefix(rel.as_str(), ctx.crate_roots);
 
   let mut visitor = RustHygieneVisitor {
     rel,
@@ -112,7 +112,7 @@ pub(super) fn check_rust_ast_hygiene(
 }
 
 struct RustHygieneVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   role: FileRole,
   in_cfg_test_item: bool,
   in_inline_test_mod: bool,
@@ -148,17 +148,15 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         ),
       ));
     }
-    let parent_dir = Path::new(self.rel)
-      .parent()
-      .map_or_else(String::new, |p| normalize_rel_path(&p.to_string_lossy()));
+    let parent_dir = self.rel.parent_dir();
     if let Some(path_val) = extract_path_attr(&node.attrs) {
-      let resolved = resolve_posix_join(&parent_dir, &path_val);
+      let resolved = resolve_posix_join(parent_dir, &path_val);
       if !self.in_test_scope() && !has_cfg_test && node.content.is_none() {
         check_prod_test_mod_mount(self.rel, line, &node.ident, &resolved, self.diags);
       }
       let crate_mounts = self.mounted_paths_by_crate.entry(self.crate_key.to_owned()).or_default();
       if let Some((first_file, first_line)) =
-        crate_mounts.insert(resolved.clone(), (self.rel.to_owned(), line))
+        crate_mounts.insert(resolved.clone(), (self.rel.clone(), line))
       {
         self.diags.push(Diagnostic::error(
           self.rel,
@@ -170,7 +168,7 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         ));
       }
     } else if !self.in_test_scope() && !has_cfg_test && node.content.is_none() {
-      let resolved = resolve_unattributed_mod_path(self.rel, &parent_dir, &node.ident);
+      let resolved = resolve_unattributed_mod_path(self.rel.as_str(), parent_dir, &node.ident);
       check_prod_test_mod_mount(self.rel, line, &node.ident, &resolved, self.diags);
     }
     let prev_cfg = self.in_cfg_test_item;
@@ -430,7 +428,7 @@ fn resolve_unattributed_mod_path(rel: &str, parent_dir: &str, ident: &syn::Ident
 }
 
 fn check_prod_test_mod_mount(
-  rel: &str,
+  rel: &RepoPath,
   line: usize,
   ident: &syn::Ident,
   resolved: &str,
@@ -511,7 +509,7 @@ fn is_module_public_vis(vis: &Visibility) -> bool {
 }
 
 fn check_rust_bool_params(
-  rel: &str,
+  rel: &RepoPath,
   line: usize,
   name: &str,
   sig: &Signature,

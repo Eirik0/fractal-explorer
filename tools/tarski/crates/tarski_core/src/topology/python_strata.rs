@@ -8,7 +8,7 @@ use ruff_python_ast::visitor::{Visitor, walk_stmt};
 use ruff_python_ast::{Stmt, StmtImport, StmtImportFrom};
 
 use crate::config::{Stratum, TargetSpec, classify_stratum, has_ext, line_number_at_offset};
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 use crate::lang::parse_python_315;
 use crate::tarjan::insert_undirected_pair;
 use crate::vfs::RepoVfs;
@@ -26,16 +26,16 @@ pub(super) struct PythonStratumIndex<'a> {
 }
 
 impl<'a> PythonStratumIndex<'a> {
-  pub(super) fn new(all_files: &'a [String], targets: &'a [TargetSpec]) -> Self {
-    let py_files: Vec<&'a str> =
-      all_files.iter().map(String::as_str).filter(|rel| has_ext(rel, "py")).collect();
+  pub(super) fn new(all_files: &'a [RepoPath], targets: &'a [TargetSpec]) -> Self {
+    let py_files: Vec<&'a RepoPath> =
+      all_files.iter().filter(|rel| has_ext(rel.as_str(), "py")).collect();
     let module_to_file = build_python_module_index(&py_files);
     let mut s2_roots = BTreeSet::new();
-    for &rel in &py_files {
-      if classify_stratum(targets, rel) != Some(Stratum::S2) {
+    for rel in &py_files {
+      if classify_stratum(targets, rel.as_str()) != Some(Stratum::S2) {
         continue;
       }
-      if let Some(root) = extract_s2_root_name(rel)
+      if let Some(root) = extract_s2_root_name(rel.as_str())
         && !root.is_empty()
       {
         s2_roots.insert(root.to_owned());
@@ -46,7 +46,7 @@ impl<'a> PythonStratumIndex<'a> {
 
   pub(super) fn check_file(
     &self,
-    rel: &str,
+    rel: &RepoPath,
     from_stratum: Stratum,
     source: &str,
     diags: &mut Vec<Diagnostic>,
@@ -63,35 +63,38 @@ impl<'a> PythonStratumIndex<'a> {
 }
 
 pub(super) fn collect_python_import_pairs(vfs: &RepoVfs, pairs: &mut BTreeSet<(String, String)>) {
-  let py_files: Vec<&str> =
-    vfs.files().iter().map(String::as_str).filter(|rel| has_ext(rel, "py")).collect();
+  let py_files: Vec<&RepoPath> =
+    vfs.files().iter().filter(|rel| has_ext(rel.as_str(), "py")).collect();
   if py_files.is_empty() {
     return;
   }
   let module_to_file = build_python_module_index(&py_files);
-  for &rel in &py_files {
+  for rel in py_files {
     if let Ok(src) = vfs.read_utf8(rel) {
-      for resolved in resolve_python_file_imports(rel, src, &module_to_file) {
-        insert_undirected_pair(pairs, rel, resolved.target_rel);
+      for resolved in resolve_python_file_imports(rel.as_str(), src, &module_to_file) {
+        insert_undirected_pair(pairs, rel.as_str(), resolved.target_rel);
       }
     }
   }
 }
 
-pub(super) fn build_python_module_index<'a>(py_files: &[&'a str]) -> BTreeMap<String, &'a str> {
+pub(super) fn build_python_module_index<'a>(
+  py_files: &[&'a RepoPath],
+) -> BTreeMap<String, &'a str> {
   let mut index = BTreeMap::new();
-  for &rel in py_files {
-    let without_py = rel.strip_suffix(".py").unwrap_or(rel);
+  for rel in py_files {
+    let rel_str = rel.as_str();
+    let without_py = rel_str.strip_suffix(".py").unwrap_or(rel_str);
     if without_py != "__init__" {
       let mod_rel = without_py.strip_suffix("/__init__").unwrap_or(without_py);
-      index.insert(mod_rel.replace('/', "."), rel);
+      index.insert(mod_rel.replace('/', "."), rel_str);
     }
     if let Some((_, after_scripts)) = without_py.rsplit_once("/scripts/")
       && after_scripts != "__init__"
     {
       let script_mod =
         after_scripts.strip_suffix("/__init__").unwrap_or(after_scripts).replace('/', ".");
-      index.entry(script_mod).or_insert(rel);
+      index.entry(script_mod).or_insert(rel_str);
     }
   }
   index
@@ -160,7 +163,7 @@ impl<'a> Visitor<'a> for PythonImportCollector<'_, '_> {
 }
 
 struct PythonStratumVisitor<'a, 'b> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   from_stratum: Stratum,
   source: &'a str,
   index: &'a PythonStratumIndex<'b>,
@@ -222,7 +225,7 @@ impl PythonStratumVisitor<'_, '_> {
   fn check_import_from(&mut self, imp_from: &StmtImportFrom) {
     let span = range_to_span(imp_from.range, self.source.len());
     let line = line_number_at_offset(self.source, span.start());
-    let Some(base_module) = resolve_from_base_module(self.rel, imp_from) else {
+    let Some(base_module) = resolve_from_base_module(self.rel.as_str(), imp_from) else {
       return;
     };
 

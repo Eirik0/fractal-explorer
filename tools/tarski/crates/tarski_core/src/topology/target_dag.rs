@@ -1,7 +1,6 @@
 //! Declarative `[[targets]]` acyclic DAG, stratum-edge, Cargo/Python sync, and portability gates.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use super::python_strata::{build_python_module_index, resolve_python_file_imports};
 use crate::config::{
@@ -13,7 +12,7 @@ use crate::config::{
   resolve_posix_join,
   target_matches_path,
 };
-use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
+use crate::diagnostics::{Diagnostic, LintError, RepoPath, canonical_rel_cow};
 use crate::tarjan::find_cycles;
 use crate::toml_scan::collect_cargo_dep_tables;
 use crate::vfs::RepoVfs;
@@ -21,11 +20,10 @@ use crate::vfs::RepoVfs;
 pub(super) fn check_target_dag_and_portability(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   if !cfg.targets.is_empty() {
-    check_target_dag(vfs, cfg, file_set, diags)?;
+    check_target_dag(vfs, cfg, diags)?;
   }
   check_project_portability(vfs, cfg, diags);
   Ok(())
@@ -34,24 +32,22 @@ pub(super) fn check_target_dag_and_portability(
 pub(super) fn check_target_dag_and_portability_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   if !cfg.targets.is_empty() {
-    if rel == cfg.general.project_manifest_path {
-      check_target_dag(vfs, cfg, file_set, diags)?;
+    if rel == &cfg.general.project_manifest_path {
+      check_target_dag(vfs, cfg, diags)?;
     } else {
-      let single = [rel.to_owned()];
       validate_total_target_file_coverage(
         &cfg.general.project_manifest_path,
         &cfg.targets,
-        &single,
+        std::slice::from_ref(rel),
         diags,
       );
-      if has_ext(rel, "py") {
-        let py_files: Vec<&str> =
-          vfs.files().iter().map(String::as_str).filter(|p| has_ext(p, "py")).collect();
+      if has_ext(rel.as_str(), "py") {
+        let py_files: Vec<&RepoPath> =
+          vfs.files().iter().filter(|p| has_ext(p.as_str(), "py")).collect();
         let module_to_file = build_python_module_index(&py_files);
         verify_single_python_file_imports(vfs, &cfg.targets, rel, &module_to_file, diags)?;
       }
@@ -63,10 +59,10 @@ pub(super) fn check_target_dag_and_portability_file(
 
 pub(super) fn file_contains_banned_project_identifier(
   vfs: &RepoVfs,
-  rel: &str,
+  rel: &RepoPath,
   banned_lower: &[String],
 ) -> bool {
-  let rel_lower = rel.to_ascii_lowercase();
+  let rel_lower = rel.as_str().to_ascii_lowercase();
   if banned_lower.iter().any(|needle| rel_lower.contains(needle)) {
     return true;
   }
@@ -83,7 +79,7 @@ pub(super) fn file_contains_banned_project_identifier(
 }
 
 struct TargetGraphIndex<'a> {
-  manifest_rel: &'a str,
+  manifest_rel: &'a RepoPath,
   all_targets: &'a [TargetSpec],
   id_to_idx: &'a BTreeMap<&'a str, usize>,
 }
@@ -91,7 +87,6 @@ struct TargetGraphIndex<'a> {
 fn check_target_dag(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let files = vfs.files();
@@ -114,7 +109,7 @@ fn check_target_dag(
   let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
   for target in &cfg.targets {
     node_ids.push(target.id.clone());
-    validate_target_paths(manifest_rel, target, files, file_set, diags);
+    validate_target_paths(vfs, manifest_rel, target, files, diags);
     validate_target_edges(&graph_idx, target, &mut edges, diags);
   }
   validate_total_target_file_coverage(manifest_rel, &cfg.targets, files, diags);
@@ -128,16 +123,16 @@ fn check_target_dag(
     ));
   }
 
-  verify_cargo_target_sync(vfs, manifest_rel, &cfg.targets, file_set, diags)?;
+  verify_cargo_target_sync(vfs, manifest_rel, &cfg.targets, diags)?;
   verify_python_target_imports(vfs, &cfg.targets, diags)?;
   Ok(())
 }
 
 fn validate_target_paths(
-  manifest_rel: &str,
+  vfs: &RepoVfs,
+  manifest_rel: &RepoPath,
   target: &TargetSpec,
-  files: &[String],
-  file_set: &BTreeSet<&str>,
+  files: &[RepoPath],
   diags: &mut Vec<Diagnostic>,
 ) {
   if target.paths.is_empty() {
@@ -149,7 +144,7 @@ fn validate_target_paths(
     ));
     return;
   }
-  let matched = files.iter().any(|rel| target_matches_path(target, rel));
+  let matched = files.iter().any(|rel| target_matches_path(target, rel.as_str()));
   if !matched {
     diags.push(Diagnostic::error(
       manifest_rel,
@@ -158,16 +153,16 @@ fn validate_target_paths(
       format!("Target '{}' `paths` matched zero repository files.", target.id),
     ));
   }
-  if let Some(cargo_rel) = &target.cargo_manifest {
-    let norm = normalize_rel_path(cargo_rel);
-    if !file_set.contains(norm.as_str()) {
-      diags.push(Diagnostic::error(
-        manifest_rel,
-        1,
-        "target-dag-paths",
-        format!("Target '{}' `cargo_manifest` '{norm}' does not exist.", target.id),
-      ));
-    }
+  if let Some(cargo_rel) = &target.cargo_manifest
+    && vfs.find_file(cargo_rel).is_none()
+  {
+    let norm = canonical_rel_cow(cargo_rel);
+    diags.push(Diagnostic::error(
+      manifest_rel,
+      1,
+      "target-dag-paths",
+      format!("Target '{}' `cargo_manifest` '{norm}' does not exist.", target.id),
+    ));
   }
 }
 
@@ -219,16 +214,16 @@ fn validate_target_edges(
 }
 
 fn validate_total_target_file_coverage(
-  manifest_rel: &str,
+  manifest_rel: &RepoPath,
   targets: &[TargetSpec],
-  files: &[String],
+  files: &[RepoPath],
   diags: &mut Vec<Diagnostic>,
 ) {
   for rel in files {
-    let is_owned = targets.iter().any(|target| target_matches_path(target, rel));
+    let is_owned = targets.iter().any(|target| target_matches_path(target, rel.as_str()));
     if !is_owned {
       diags.push(Diagnostic::error(
-        rel.clone(),
+        rel,
         1,
         "target-dag-unowned",
         format!(
@@ -239,44 +234,53 @@ fn validate_total_target_file_coverage(
   }
 }
 
+struct CargoTargetIndex<'a> {
+  manifest_rel: &'a RepoPath,
+  by_pkg: BTreeMap<&'a str, &'a TargetSpec>,
+  by_manifest: BTreeMap<RepoPath, &'a TargetSpec>,
+}
+
 fn verify_cargo_target_sync(
   vfs: &RepoVfs,
-  manifest_rel: &str,
+  manifest_rel: &RepoPath,
   targets: &[TargetSpec],
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let mut by_pkg: BTreeMap<&str, &TargetSpec> = BTreeMap::new();
-  let mut by_manifest: BTreeMap<String, &TargetSpec> = BTreeMap::new();
-  let mut manifests_to_check: BTreeSet<String> =
-    file_set.iter().filter(|rel| rel.ends_with("/Cargo.toml")).map(|&rel| rel.to_owned()).collect();
+  let mut by_manifest: BTreeMap<RepoPath, &TargetSpec> = BTreeMap::new();
+  let mut manifests_to_check: BTreeSet<RepoPath> =
+    vfs.files().iter().filter(|rel| rel.as_str().ends_with("/Cargo.toml")).cloned().collect();
   for target in targets {
     if let Some(pkg) = target.cargo_package.as_deref() {
       by_pkg.insert(pkg, target);
     }
     if let Some(manifest_path) = target.cargo_manifest.as_deref() {
-      let norm = normalize_rel_path(manifest_path);
-      by_manifest.insert(norm.clone(), target);
-      manifests_to_check.insert(norm);
+      if let Some(found) = vfs.find_file(manifest_path) {
+        by_manifest.insert(found.clone(), target);
+        manifests_to_check.insert(found.clone());
+      } else if let Ok(key) = RepoPath::try_new(manifest_path) {
+        by_manifest.insert(key, target);
+      }
     }
   }
 
-  for crate_manifest in manifests_to_check {
-    if !vfs.is_file(&crate_manifest) {
-      continue;
-    }
-    let parsed_crate: toml::Value = toml::from_str(vfs.read_utf8(&crate_manifest)?)
+  let index = CargoTargetIndex { manifest_rel, by_pkg, by_manifest };
+  for crate_manifest in &manifests_to_check {
+    let parsed_crate: toml::Value = toml::from_str(vfs.read_utf8(crate_manifest)?)
       .map_err(|err| LintError::Parse { path: crate_manifest.clone(), message: err.to_string() })?;
     let Some(pkg_name) =
       parsed_crate.get("package").and_then(|p| p.get("name")).and_then(toml::Value::as_str)
     else {
       continue;
     };
-    let owner_opt = by_manifest.get(&crate_manifest).or_else(|| by_pkg.get(pkg_name)).copied();
+    let owner_opt =
+      index.by_manifest.get(crate_manifest).or_else(|| index.by_pkg.get(pkg_name)).copied();
     let Some(owner_target) = owner_opt.filter(|target| {
-      target.cargo_manifest.as_deref().map(normalize_rel_path).as_deref()
-        == Some(crate_manifest.as_str())
-        && target_matches_path(target, &crate_manifest)
+      target
+        .cargo_manifest
+        .as_deref()
+        .is_some_and(|declared| canonical_rel_cow(declared) == crate_manifest.as_str())
+        && target_matches_path(target, crate_manifest.as_str())
     }) else {
       diags.push(Diagnostic::error(
         manifest_rel,
@@ -289,37 +293,26 @@ fn verify_cargo_target_sync(
       continue;
     };
     verify_single_cargo_manifest_deps(
-      manifest_rel,
-      &crate_manifest,
-      pkg_name,
+      &index,
+      (crate_manifest, pkg_name),
       &parsed_crate,
       owner_target,
-      &by_pkg,
-      &by_manifest,
       diags,
     );
   }
   Ok(())
 }
 
-#[expect(
-  clippy::too_many_arguments,
-  reason = "pure manifest verification helper passing borrowed indices"
-)]
 fn verify_single_cargo_manifest_deps(
-  manifest_rel: &str,
-  crate_manifest: &str,
-  pkg_name: &str,
+  index: &CargoTargetIndex<'_>,
+  crate_info: (&RepoPath, &str),
   parsed_crate: &toml::Value,
   owner_target: &TargetSpec,
-  by_pkg: &BTreeMap<&str, &TargetSpec>,
-  by_manifest: &BTreeMap<String, &TargetSpec>,
   diags: &mut Vec<Diagnostic>,
 ) {
+  let (crate_manifest, pkg_name) = crate_info;
   let declared_deps: BTreeSet<&str> = owner_target.deps.iter().map(String::as_str).collect();
-  let parent_dir = Path::new(crate_manifest)
-    .parent()
-    .map_or_else(String::new, |p| normalize_rel_path(&p.to_string_lossy()));
+  let parent_dir = crate_manifest.parent_dir();
   let mut missing_targets: BTreeSet<&str> = BTreeSet::new();
 
   for (_sec, table) in collect_cargo_dep_tables(parsed_crate, true) {
@@ -327,10 +320,14 @@ fn verify_single_cargo_manifest_deps(
       let actual_pkg =
         dep_val.get("package").and_then(toml::Value::as_str).unwrap_or(dep_key.as_str());
       let resolved_target = dep_val.get("path").and_then(toml::Value::as_str).map_or_else(
-        || by_pkg.get(actual_pkg).copied(),
+        || index.by_pkg.get(actual_pkg).copied(),
         |rel_path| {
-          let dep_manifest = format!("{}/Cargo.toml", resolve_posix_join(&parent_dir, rel_path));
-          by_manifest.get(&dep_manifest).or_else(|| by_pkg.get(actual_pkg)).copied()
+          let dep_manifest = format!("{}/Cargo.toml", resolve_posix_join(parent_dir, rel_path));
+          index
+            .by_manifest
+            .get(dep_manifest.as_str())
+            .or_else(|| index.by_pkg.get(actual_pkg))
+            .copied()
         },
       );
       if let Some(dep_target) = resolved_target
@@ -343,7 +340,7 @@ fn verify_single_cargo_manifest_deps(
   }
   for missing_id in missing_targets {
     diags.push(Diagnostic::error(
-      manifest_rel,
+      index.manifest_rel,
       1,
       "target-dag-cargo-sync",
       format!(
@@ -359,13 +356,13 @@ fn verify_python_target_imports(
   targets: &[TargetSpec],
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let py_files: Vec<&str> =
-    vfs.files().iter().map(String::as_str).filter(|rel| has_ext(rel, "py")).collect();
+  let py_files: Vec<&RepoPath> =
+    vfs.files().iter().filter(|rel| has_ext(rel.as_str(), "py")).collect();
   if py_files.is_empty() {
     return Ok(());
   }
   let module_to_file = build_python_module_index(&py_files);
-  for &rel in &py_files {
+  for rel in py_files {
     verify_single_python_file_imports(vfs, targets, rel, &module_to_file, diags)?;
   }
   Ok(())
@@ -374,17 +371,18 @@ fn verify_python_target_imports(
 fn verify_single_python_file_imports(
   vfs: &RepoVfs,
   targets: &[TargetSpec],
-  rel: &str,
+  rel: &RepoPath,
   module_to_file: &BTreeMap<String, &str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let Some(owner_target) = targets.iter().find(|target| target_matches_path(target, rel)) else {
+  let Some(owner_target) = targets.iter().find(|target| target_matches_path(target, rel.as_str()))
+  else {
     return Ok(());
   };
   let declared_deps: BTreeSet<&str> = owner_target.deps.iter().map(String::as_str).collect();
   let src = vfs.read_utf8(rel)?;
   let mut reported: BTreeSet<String> = BTreeSet::new();
-  for resolved in resolve_python_file_imports(rel, src, module_to_file) {
+  for resolved in resolve_python_file_imports(rel.as_str(), src, module_to_file) {
     let Some(to_target) =
       targets.iter().find(|target| target_matches_path(target, resolved.target_rel))
     else {
@@ -425,12 +423,12 @@ fn check_project_portability(vfs: &RepoVfs, cfg: &TarskiConfig, diags: &mut Vec<
 fn check_single_file_portability(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) {
   if cfg.portable_roots.is_empty()
-    || !cfg.portable_roots.iter().any(|pat| glob_matches(pat, rel))
-    || cfg.project.portable_exempt_paths.iter().any(|pat| glob_matches(pat, rel))
+    || !cfg.portable_roots.iter().any(|pat| glob_matches(pat, rel.as_str()))
+    || cfg.project.portable_exempt_paths.iter().any(|pat| glob_matches(pat, rel.as_str()))
   {
     return;
   }
@@ -445,7 +443,7 @@ fn check_single_file_portability(
     return;
   }
   let manifest_rel = &cfg.general.project_manifest_path;
-  let rel_lower = rel.to_ascii_lowercase();
+  let rel_lower = rel.as_str().to_ascii_lowercase();
   if let Some((orig, _)) = banned.iter().find(|(_, needle)| rel_lower.contains(needle)) {
     diags.push(Diagnostic::error(
       rel,

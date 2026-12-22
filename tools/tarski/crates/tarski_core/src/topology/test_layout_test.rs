@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use super::{
   check_colocated_tests_and_it_roots,
   check_prod_tsconfig_test_exclusions,
@@ -45,47 +43,48 @@ shell_entrypoints = [
     ("crates/core/src/simd_test.rs", "#[test]\nfn eval_ok() {}\n"),
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
 
+  assert_eq!(stale_shell_entrypoint_reason(&vfs, "web-ui/src/live_shell.ts").unwrap(), None);
   assert_eq!(
-    stale_shell_entrypoint_reason(&vfs, &file_set, "web-ui/src/live_shell.ts").unwrap(),
-    None
-  );
-  assert_eq!(
-    stale_shell_entrypoint_reason(&vfs, &file_set, "web-ui/src/covered.ts").unwrap(),
+    stale_shell_entrypoint_reason(&vfs, "web-ui/src/covered.ts").unwrap(),
     Some("already has a covering test")
   );
   assert_eq!(
-    stale_shell_entrypoint_reason(&vfs, &file_set, "web-ui/src/covered_test.ts").unwrap(),
+    stale_shell_entrypoint_reason(&vfs, "web-ui/src/covered_test.ts").unwrap(),
     Some("is already a test path")
   );
   assert_eq!(
-    stale_shell_entrypoint_reason(&vfs, &file_set, "web-ui/src/missing.ts").unwrap(),
+    stale_shell_entrypoint_reason(&vfs, "web-ui/src/missing.ts").unwrap(),
     Some("does not exist in the repository")
   );
   assert_eq!(
-    stale_shell_entrypoint_reason(&vfs, &file_set, "web-ui/src/types_only.ts").unwrap(),
+    stale_shell_entrypoint_reason(&vfs, "web-ui/src/types_only.ts").unwrap(),
     Some("contains no executable production code")
   );
   assert_eq!(
-    stale_shell_entrypoint_reason(&vfs, &file_set, "crates/core/src/engine.rs").unwrap(),
+    stale_shell_entrypoint_reason(&vfs, "crates/core/src/engine.rs").unwrap(),
     Some("already has a covering test")
   );
   assert_eq!(
-    stale_shell_entrypoint_reason(&vfs, &file_set, "crates/core/src/simd/avx.rs").unwrap(),
+    stale_shell_entrypoint_reason(&vfs, "crates/core/src/simd/avx.rs").unwrap(),
     Some("already has a covering test")
   );
 
   let mut full_diags = Vec::new();
-  check_colocated_tests_and_it_roots(&vfs, &cfg, &file_set, &mut full_diags).unwrap();
+  check_colocated_tests_and_it_roots(&vfs, &cfg, &mut full_diags).unwrap();
   assert!(
     full_diags.is_empty(),
     "active shell entrypoint and covered modules must pass colocated-test: {full_diags:?}"
   );
 
   let mut file_diags = Vec::new();
-  check_test_layout_file(&vfs, &cfg, &file_set, "web-ui/src/live_shell.ts", &mut file_diags)
-    .unwrap();
+  check_test_layout_file(
+    &vfs,
+    &cfg,
+    &crate::diagnostics::RepoPath::new("web-ui/src/live_shell.ts"),
+    &mut file_diags,
+  )
+  .unwrap();
   assert!(file_diags.is_empty(), "{file_diags:?}");
 }
 
@@ -126,23 +125,24 @@ stratum = \"s1\"
     ("web-ui/tests/bundle_smoke/testing/nested/sub_fake.ts", "export const badSub = 1;\n"),
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
   let mut diags = Vec::new();
-  check_colocated_tests_and_it_roots(&vfs, &cfg, &file_set, &mut diags).unwrap();
+  check_colocated_tests_and_it_roots(&vfs, &cfg, &mut diags).unwrap();
 
   assert!(
-    diags.iter().any(|d| d.rule == "duplicate-test-layout" && d.file == "web-ui/src/panel_test/extra_test.ts"),
+    diags.iter().any(|d| {
+      d.rule == "duplicate-test-layout" && d.file.as_str() == "web-ui/src/panel_test/extra_test.ts"
+    }),
     "{diags:?}"
   );
   assert!(
     diags.iter().any(|d| d.rule == "duplicate-test-layout"
-      && d.file == "web-ui/src/panel_test/testing/fake_dom.ts"),
+      && d.file.as_str() == "web-ui/src/panel_test/testing/fake_dom.ts"),
     "<stem>_test/testing/* must also flag duplicate-test-layout against <stem>_test.*: {diags:?}"
   );
   assert!(
-    !diags.iter().any(|d| d.file.starts_with("crates/core/src/parser")
-      || d.file == "tests/it/main.rs"
-      || d.file == "tools/cli/tests/it/cli_test.rs"),
+    !diags.iter().any(|d| d.file.as_str().starts_with("crates/core/src/parser")
+      || d.file.as_str() == "tests/it/main.rs"
+      || d.file.as_str() == "tools/cli/tests/it/cli_test.rs"),
     "Rust 2024 <stem>_test/testing.rs router and Cargo tests/it/** suites must pass: {diags:?}"
   );
   for bad_router in [
@@ -151,36 +151,36 @@ stratum = \"s1\"
     "crates/impure/src/testing.rs",
   ] {
     assert!(
-      diags.iter().any(|d| d.rule == "test-helper-in-testing-dir" && d.file == bad_router),
+      diags.iter().any(|d| d.rule == "test-helper-in-testing-dir" && d.file.as_str() == bad_router),
       "expected test-helper-in-testing-dir on {bad_router}: {diags:?}"
     );
   }
   assert!(
-    diags
-      .iter()
-      .any(|d| d.rule == "testing-dir-flat"
-        && d.file == "crates/core/tests/it/testing/nested/helper.rs"),
+    diags.iter().any(|d| d.rule == "testing-dir-flat"
+      && d.file.as_str() == "crates/core/tests/it/testing/nested/helper.rs"),
     "S1 tests/it/testing/** must still enforce testing-dir-flat: {diags:?}"
   );
   assert!(
-    diags.iter().any(|d| d.rule == "colocated-test" && d.file == "web-ui/src/only_fake.ts"),
+    diags
+      .iter()
+      .any(|d| d.rule == "colocated-test" && d.file.as_str() == "web-ui/src/only_fake.ts"),
     "helper test inside testing/ must not count as owner module's covering test: {diags:?}"
   );
   assert!(
     diags.iter().any(|d| d.rule == "test-helper-in-testing-dir"
-      && d.file == "web-ui/tests/bundle_smoke/flat_helper.ts"),
+      && d.file.as_str() == "web-ui/tests/bundle_smoke/flat_helper.ts"),
     "{diags:?}"
   );
   assert!(
     diags.iter().any(|d| d.rule == "orphan-test"
-      && d.file == "web-ui/tests/bundle_smoke/testing/orphan_fake_test.ts"),
+      && d.file.as_str() == "web-ui/tests/bundle_smoke/testing/orphan_fake_test.ts"),
     "{diags:?}"
   );
   for nested_path in [
     "web-ui/src/testing/fake_dom_test/part_test.ts",
     "web-ui/tests/bundle_smoke/testing/nested/sub_fake.ts",
   ] {
-    let nested_diags: Vec<_> = diags.iter().filter(|d| d.file == nested_path).collect();
+    let nested_diags: Vec<_> = diags.iter().filter(|d| d.file.as_str() == nested_path).collect();
     assert_eq!(
       nested_diags.len(),
       1,
@@ -193,8 +193,7 @@ stratum = \"s1\"
   check_test_layout_file(
     &vfs,
     &cfg,
-    &file_set,
-    "web-ui/tests/bundle_smoke/flat_helper.ts",
+    &crate::diagnostics::RepoPath::new("web-ui/tests/bundle_smoke/flat_helper.ts"),
     &mut single_diags,
   )
   .unwrap();
@@ -205,8 +204,7 @@ stratum = \"s1\"
   check_test_layout_file(
     &vfs,
     &cfg,
-    &file_set,
-    "web-ui/src/testing/fake_dom_test/part_test.ts",
+    &crate::diagnostics::RepoPath::new("web-ui/src/testing/fake_dom_test/part_test.ts"),
     &mut nested_single_diags,
   )
   .unwrap();
@@ -240,9 +238,8 @@ production_tsconfigs = [
     ("pkg-d/tsconfig.json", "{\"include\":[\"*.ts\"],\"exclude\":[\"*_test.ts\"]}\n"),
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
   let mut diags = Vec::new();
-  check_prod_tsconfig_test_exclusions(&vfs, &cfg, &file_set, &mut diags).unwrap();
+  check_prod_tsconfig_test_exclusions(&vfs, &cfg, &mut diags).unwrap();
   let flagged: Vec<&str> = diags.iter().map(|d| d.file.as_str()).collect();
   assert_eq!(
     flagged,

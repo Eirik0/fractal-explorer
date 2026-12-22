@@ -2,19 +2,21 @@ use super::{
   ByteSpan,
   Diagnostic,
   EditError,
+  RepoPath,
   TextEdit,
   apply_text_edits,
-  group_edits_by_path,
+  normalize_rel_path,
   select_non_overlapping_edits,
 };
 
 #[test]
 fn apply_text_edits_handles_unsorted_non_overlapping_replacements_and_insertions() {
   let src = "alpha beta gamma";
+  let path = RepoPath::new("a.txt");
   let edits = vec![
-    TextEdit::new("a.txt", 11, 16, "GAMMA"),
-    TextEdit::new("a.txt", 0, 5, "ALPHA"),
-    TextEdit::new("a.txt", 10, 10, "!"),
+    TextEdit::new(&path, 11, 16, "GAMMA"),
+    TextEdit::new(&path, 0, 5, "ALPHA"),
+    TextEdit::new(&path, 10, 10, "!"),
   ];
   let updated = apply_text_edits(src, &edits).unwrap();
   assert_eq!(updated, "ALPHA beta! GAMMA");
@@ -22,10 +24,11 @@ fn apply_text_edits_handles_unsorted_non_overlapping_replacements_and_insertions
 
 #[test]
 fn apply_text_edits_rejects_overlapping_and_duplicate_point_inserts() {
-  let overlap = vec![TextEdit::new("a.txt", 0, 4, "x"), TextEdit::new("a.txt", 3, 6, "y")];
+  let path = RepoPath::new("a.txt");
+  let overlap = vec![TextEdit::new(&path, 0, 4, "x"), TextEdit::new(&path, 3, 6, "y")];
   assert!(matches!(apply_text_edits("abcdef", &overlap), Err(EditError::OverlappingEdits { .. })));
 
-  let dup_insert = vec![TextEdit::new("a.txt", 2, 2, "x"), TextEdit::new("a.txt", 2, 2, "y")];
+  let dup_insert = vec![TextEdit::new(&path, 2, 2, "x"), TextEdit::new(&path, 2, 2, "y")];
   assert!(matches!(
     apply_text_edits("abcdef", &dup_insert),
     Err(EditError::OverlappingEdits { .. })
@@ -34,27 +37,29 @@ fn apply_text_edits_rejects_overlapping_and_duplicate_point_inserts() {
 
 #[test]
 fn apply_text_edits_rejects_invalid_range_oob_and_non_utf8_boundary() {
-  let reversed = vec![TextEdit::new("a.txt", 4, 2, "x")];
+  let path = RepoPath::new("a.txt");
+  let reversed = vec![TextEdit::new(&path, 4, 2, "x")];
   assert!(matches!(apply_text_edits("abcdef", &reversed), Err(EditError::InvalidRange { .. })));
 
-  let oob = vec![TextEdit::new("a.txt", 0, 10, "x")];
+  let oob = vec![TextEdit::new(&path, 0, 10, "x")];
   assert!(matches!(apply_text_edits("abc", &oob), Err(EditError::OutOfBounds { .. })));
 
-  let mid_char = vec![TextEdit::new("a.txt", 1, 2, "x")];
+  let mid_char = vec![TextEdit::new(&path, 1, 2, "x")];
   assert!(matches!(apply_text_edits("éa", &mid_char), Err(EditError::InvalidUtf8Boundary { .. })));
 }
 
 #[test]
-fn diagnostic_omits_empty_edits_in_json_and_groups_by_normalized_path() {
-  let plain = Diagnostic::error("./src\\lib.rs", 0, "sample-rule", "msg");
+fn diagnostic_omits_empty_edits_in_json_and_normalizes_paths() {
+  let lib_path = RepoPath::new("./src\\lib.rs");
+  let plain = Diagnostic::error(&lib_path, 0, "sample-rule", "msg");
   let plain_json = serde_json::to_string(&plain).unwrap();
   assert!(!plain_json.contains("\"edits\""));
   assert!(!plain_json.contains("\"span\""));
-  assert_eq!(plain.file, "src/lib.rs");
+  assert_eq!(plain.file.as_str(), "src/lib.rs");
   assert_eq!(plain.line, 1);
 
   let with_span_and_edit =
-    plain.with_span(ByteSpan::new(2, 6)).with_edit(TextEdit::new("./src\\lib.rs", 0, 1, "x"));
+    plain.with_span(ByteSpan::new(2, 6)).with_edit(TextEdit::new(&lib_path, 0, 1, "x"));
   let edit_json = serde_json::to_string(&with_span_and_edit).unwrap();
   assert!(edit_json.contains("\"span\":{\"start\":2,\"end\":6}"), "{edit_json}");
   assert!(edit_json.contains("\"edits\""));
@@ -64,9 +69,6 @@ fn diagnostic_omits_empty_edits_in_json_and_groups_by_normalized_path() {
   assert_eq!(decoded.span.map(ByteSpan::start), Some(2));
   assert_eq!(decoded.span.map(ByteSpan::end), Some(6));
   serde_json::from_str::<ByteSpan>("{\"start\":6,\"end\":2}").unwrap_err();
-
-  let grouped = group_edits_by_path(&with_span_and_edit.edits);
-  assert_eq!(grouped.get("src/lib.rs").map(Vec::len), Some(1));
 }
 
 #[test]
@@ -78,20 +80,79 @@ fn byte_span_new_rejects_reversed_offsets() {
 #[test]
 fn select_non_overlapping_edits_deduplicates_sibling_batches_and_defers_conflicts() {
   let src = "alpha beta gamma";
+  let path = RepoPath::new("a.txt");
   let dup_a =
-    Diagnostic::error("a.txt", 1, "r1", "m1").with_edit(TextEdit::new("a.txt", 0, 5, "ALPHA"));
+    Diagnostic::error(&path, 1, "r1", "m1").with_edit(TextEdit::new(&path, 0, 5, "ALPHA"));
   let dup_b =
-    Diagnostic::error("a.txt", 2, "r1", "m2").with_edit(TextEdit::new("a.txt", 0, 5, "ALPHA"));
+    Diagnostic::error(&path, 2, "r1", "m2").with_edit(TextEdit::new(&path, 0, 5, "ALPHA"));
   let overlapping =
-    Diagnostic::error("a.txt", 1, "r2", "m3").with_edit(TextEdit::new("a.txt", 3, 10, "CONFLICT"));
+    Diagnostic::error(&path, 1, "r2", "m3").with_edit(TextEdit::new(&path, 3, 10, "CONFLICT"));
   let disjoint =
-    Diagnostic::error("a.txt", 3, "r3", "m4").with_edit(TextEdit::new("a.txt", 11, 16, "GAMMA"));
+    Diagnostic::error(&path, 3, "r3", "m4").with_edit(TextEdit::new(&path, 11, 16, "GAMMA"));
 
-  let selected =
-    select_non_overlapping_edits(src, "./a.txt", &[dup_a, dup_b, overlapping, disjoint]);
+  let selected = select_non_overlapping_edits(
+    src,
+    &RepoPath::new("./a.txt"),
+    &[dup_a, dup_b, overlapping, disjoint],
+  );
   assert_eq!(
     selected,
-    vec![TextEdit::new("a.txt", 0, 5, "ALPHA"), TextEdit::new("a.txt", 11, 16, "GAMMA")]
+    vec![TextEdit::new(&path, 0, 5, "ALPHA"), TextEdit::new(&path, 11, 16, "GAMMA")]
   );
   assert_eq!(apply_text_edits(src, &selected).unwrap(), "ALPHA beta GAMMA");
+}
+
+#[test]
+fn repo_path_enforces_non_empty_repo_contained_normal_form_and_shares_arc_storage() {
+  let path = RepoPath::new(r".\./src\\topology//cspell.rs");
+  assert_eq!(path.as_str(), "src/topology/cspell.rs");
+  assert_eq!(path.parent_dir(), "src/topology");
+  assert_eq!(RepoPath::new("Cargo.toml").parent_dir(), "");
+
+  assert_eq!(RepoPath::new("tools/./ci/config.py"), RepoPath::new("./tools/./ci/config.py"));
+  assert_eq!(RepoPath::new("tools/./ci/config.py").as_str(), "tools/ci/config.py");
+  assert_eq!(RepoPath::new("tools/ci/."), RepoPath::new("tools/ci/"));
+  assert_eq!(RepoPath::new("tools/ci/").as_str(), "tools/ci");
+  assert_eq!(RepoPath::new("tools/ci/").parent_dir(), "tools");
+  assert_eq!(
+    RepoPath::new("tools/dictionaries/../dictionaries/tooling-and-ci.txt").as_str(),
+    "tools/dictionaries/tooling-and-ci.txt"
+  );
+
+  for invalid in ["", ".", "./", "/", "\\", "a/..", "../outside/file.rs", "a/../../outside.rs"] {
+    assert!(RepoPath::try_new(invalid).is_err(), "expected try_new to reject '{invalid}'");
+    let json_val = serde_json::to_string(invalid).unwrap();
+    assert!(
+      serde_json::from_str::<RepoPath>(&json_val).is_err(),
+      "expected serde Deserialize to reject '{invalid}'"
+    );
+  }
+
+  assert_eq!(normalize_rel_path("tools/./ci/"), "tools/ci/");
+  assert_eq!(normalize_rel_path("tools/dictionaries/../ci/"), "tools/ci/");
+  assert_eq!(normalize_rel_path("./"), "");
+
+  let diagnostic = Diagnostic::error(&path, 4, "sample", "ok")
+    .with_edit(TextEdit::new(&path, 0, 1, "x"))
+    .with_waiver_target(&path);
+  assert!(diagnostic.file.ptr_eq(&path));
+  assert!(diagnostic.edits[0].path.ptr_eq(&path));
+  assert!(diagnostic.waiver_key().ptr_eq(&path));
+
+  let unnormalized_json =
+    r#"{"file":"src/./nested/../lib.rs/","line":1,"rule":"r","severity":"error","message":"m"}"#;
+  let decoded: Diagnostic = serde_json::from_str(unnormalized_json).unwrap();
+  assert_eq!(decoded.file.as_str(), "src/lib.rs");
+}
+
+#[test]
+#[should_panic(expected = "escapes above repository root")]
+fn repo_path_new_panics_on_parent_escape() {
+  assert_eq!(RepoPath::new("../escape.rs").as_str(), "");
+}
+
+#[test]
+#[should_panic(expected = "path must not be empty")]
+fn repo_path_new_panics_on_empty_path() {
+  assert_eq!(RepoPath::new("./").as_str(), "");
 }

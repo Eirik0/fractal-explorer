@@ -14,7 +14,7 @@ use crate::config::{
   line_number_at_offset,
   resolve_posix_join,
 };
-use crate::diagnostics::{ByteSpan, Diagnostic, LintError, normalize_rel_path};
+use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath, normalize_rel_path};
 use crate::toml_scan::scan_toml_sections_detailed;
 use crate::vfs::RepoVfs;
 
@@ -23,19 +23,17 @@ const KNIP_CONFIG_NAME: &str = "knip.json";
 pub(super) fn check_manifest_freshness(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  if !cfg.general.project_manifest_path.is_empty()
-    && file_set.contains(cfg.general.project_manifest_path.as_str())
-  {
-    check_project_manifest(vfs, cfg, file_set, &cfg.general.project_manifest_path, diags)?;
+  let project_path = &cfg.general.project_manifest_path;
+  if vfs.is_file(project_path) {
+    check_project_manifest(vfs, cfg, project_path, diags)?;
   }
-  if file_set.contains(DEFAULT_CONFIG_NAME) {
-    check_tarski_manifest(vfs, cfg, file_set, DEFAULT_CONFIG_NAME, diags)?;
+  if let Some(path) = vfs.find_file(DEFAULT_CONFIG_NAME) {
+    check_tarski_manifest(vfs, cfg, path, diags)?;
   }
-  if file_set.contains(KNIP_CONFIG_NAME) {
-    check_knip_manifest(vfs, cfg, file_set, KNIP_CONFIG_NAME, diags)?;
+  if let Some(path) = vfs.find_file(KNIP_CONFIG_NAME) {
+    check_knip_manifest(vfs, cfg, path, diags)?;
   }
   Ok(())
 }
@@ -43,18 +41,17 @@ pub(super) fn check_manifest_freshness(
 pub(super) fn check_manifest_freshness_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  if !cfg.general.project_manifest_path.is_empty() && rel == cfg.general.project_manifest_path {
-    check_project_manifest(vfs, cfg, file_set, rel, diags)?;
+  if rel == &cfg.general.project_manifest_path {
+    check_project_manifest(vfs, cfg, rel, diags)?;
   }
-  if rel == DEFAULT_CONFIG_NAME {
-    check_tarski_manifest(vfs, cfg, file_set, rel, diags)?;
+  if rel.as_str() == DEFAULT_CONFIG_NAME {
+    check_tarski_manifest(vfs, cfg, rel, diags)?;
   }
-  if rel == KNIP_CONFIG_NAME {
-    check_knip_manifest(vfs, cfg, file_set, rel, diags)?;
+  if rel.as_str() == KNIP_CONFIG_NAME {
+    check_knip_manifest(vfs, cfg, rel, diags)?;
   }
   Ok(())
 }
@@ -62,14 +59,13 @@ pub(super) fn check_manifest_freshness_file(
 fn check_project_manifest(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
-  manifest_rel: &str,
+  manifest_rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let raw = vfs.read_utf8(manifest_rel)?;
   let parsed: toml::Value = toml::from_str(raw)
-    .map_err(|err| LintError::Parse { path: manifest_rel.to_owned(), message: err.to_string() })?;
-  let ctx = ManifestCtx::new(vfs, cfg, file_set, manifest_rel, raw);
+    .map_err(|err| LintError::Parse { path: manifest_rel.clone(), message: err.to_string() })?;
+  let ctx = ManifestCtx::new(vfs, cfg, manifest_rel, raw);
   let cargo = if project_needs_cargo_index(&parsed) {
     CargoIndex::build(vfs, cfg)?
   } else {
@@ -88,14 +84,13 @@ fn check_project_manifest(
 fn check_tarski_manifest(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
-  manifest_rel: &str,
+  manifest_rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let raw = vfs.read_utf8(manifest_rel)?;
   let parsed: toml::Value = toml::from_str(raw)
-    .map_err(|err| LintError::Parse { path: manifest_rel.to_owned(), message: err.to_string() })?;
-  let ctx = ManifestCtx::new(vfs, cfg, file_set, manifest_rel, raw);
+    .map_err(|err| LintError::Parse { path: manifest_rel.clone(), message: err.to_string() })?;
+  let ctx = ManifestCtx::new(vfs, cfg, manifest_rel, raw);
 
   if let Some(tbl) = parsed.get("general").and_then(toml::Value::as_table) {
     ctx
@@ -142,15 +137,15 @@ fn check_project_section(ctx: &ManifestCtx<'_>, parsed: &toml::Value, diags: &mu
 
   for entry in scope.string_array("portable_exempt_paths") {
     let norm = normalize_rel_path(entry.value);
-    let matched: Vec<&str> =
-      ctx.vfs.files().iter().map(String::as_str).filter(|rel| glob_matches(&norm, rel)).collect();
+    let matched: Vec<&RepoPath> =
+      ctx.vfs.files().iter().filter(|rel| glob_matches(&norm, rel.as_str())).collect();
     if matched.is_empty() {
       scope.push_stale(&entry, "portable_exempt_paths", "matches zero repository files", diags);
       continue;
     }
-    let in_portable: Vec<&str> = matched
+    let in_portable: Vec<&RepoPath> = matched
       .into_iter()
-      .filter(|rel| ctx.cfg.portable_roots.iter().any(|root| glob_matches(root, rel)))
+      .filter(|rel| ctx.cfg.portable_roots.iter().any(|root| glob_matches(root, rel.as_str())))
       .collect();
     if in_portable.is_empty() {
       scope.push_stale_rule(
@@ -193,7 +188,7 @@ fn check_topology_section(
 
   for entry in scope.string_array("host_packages") {
     let cargo_rel = format!("{}/Cargo.toml", normalize_rel_path(entry.value).trim_end_matches('/'));
-    if !ctx.file_set.contains(cargo_rel.as_str()) {
+    if ctx.vfs.find_file(&cargo_rel).is_none() {
       scope.push_stale(&entry, "host_packages", &format!("has no `{cargo_rel}` manifest"), diags);
     }
   }
@@ -397,13 +392,12 @@ fn check_review_sections(ctx: &ManifestCtx<'_>, parsed: &toml::Value, diags: &mu
 fn check_knip_manifest(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
-  knip_rel: &str,
+  knip_rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let raw = vfs.read_utf8(knip_rel)?;
   let parsed: serde_json::Value = serde_json::from_str(raw)
-    .map_err(|err| LintError::Parse { path: knip_rel.to_owned(), message: err.to_string() })?;
+    .map_err(|err| LintError::Parse { path: knip_rel.clone(), message: err.to_string() })?;
   let entries = collect_knip_entries(&parsed);
   let has_prod_entry =
     entries.iter().any(|(_, entry)| !entry.starts_with('!') && entry.ends_with('!'));
@@ -426,13 +420,8 @@ fn check_knip_manifest(
     diags.push(diag);
   }
 
-  let contract_outputs: BTreeSet<String> =
-    cfg.contracts.iter().map(|c| normalize_rel_path(&c.output)).collect();
-  let manifest_label = if cfg.general.project_manifest_path.is_empty() {
-    "project.toml"
-  } else {
-    cfg.general.project_manifest_path.as_str()
-  };
+  let contract_outputs: BTreeSet<&str> = cfg.contracts.iter().map(|c| c.output.as_str()).collect();
+  let manifest_label = &cfg.general.project_manifest_path;
 
   for (ws_key, raw_entry) in entries {
     if raw_entry.starts_with('!') {
@@ -444,7 +433,7 @@ fn check_knip_manifest(
     }
     let ws_base = ws_key.map_or_else(String::new, normalize_rel_path);
     let resolved = resolve_posix_join(&ws_base, &normalize_rel_path(clean));
-    if !contract_outputs.contains(&resolved) {
+    if !contract_outputs.contains(resolved.as_str()) {
       let span = find_json_string_span(raw, ws_key, raw_entry);
       let line = span.map_or(1, |sp| line_number_at_offset(raw, sp.start()));
       let mut diag = Diagnostic::error(
@@ -461,7 +450,7 @@ fn check_knip_manifest(
       diags.push(diag);
     }
   }
-  check_knip_prod_test_exclusions((knip_rel, raw), &parsed, file_set, diags);
+  check_knip_prod_test_exclusions(vfs, (knip_rel, raw), &parsed, diags);
   Ok(())
 }
 
@@ -481,30 +470,24 @@ fn collect_knip_entries(parsed: &serde_json::Value) -> Vec<(Option<&str>, &str)>
 }
 
 fn check_knip_prod_test_exclusions(
-  knip_file: (&str, &str),
+  vfs: &RepoVfs,
+  knip_file: (&RepoPath, &str),
   parsed: &serde_json::Value,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) {
-  check_knip_workspace_prod_exclusions(knip_file, None, parsed, file_set, diags);
+  check_knip_workspace_prod_exclusions(vfs, knip_file, None, parsed, diags);
   if let Some(workspaces) = parsed.get("workspaces").and_then(serde_json::Value::as_object) {
     for (ws_dir, ws_val) in workspaces {
-      check_knip_workspace_prod_exclusions(
-        knip_file,
-        Some(ws_dir.as_str()),
-        ws_val,
-        file_set,
-        diags,
-      );
+      check_knip_workspace_prod_exclusions(vfs, knip_file, Some(ws_dir.as_str()), ws_val, diags);
     }
   }
 }
 
 fn check_knip_workspace_prod_exclusions(
-  knip_file: (&str, &str),
+  vfs: &RepoVfs,
+  knip_file: (&RepoPath, &str),
   ws_key: Option<&str>,
   scope_obj: &serde_json::Value,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) {
   let projects = collect_knip_string_list(scope_obj.get("project"));
@@ -525,8 +508,7 @@ fn check_knip_workspace_prod_exclusions(
     if trimmed.is_empty() || trimmed == "." { String::new() } else { format!("{trimmed}/") }
   });
   let include_pats: Vec<&str> = prod_includes.iter().map(|&(_, clean)| clean).collect();
-  let Some(leaked) = find_leaked_ts_test(file_set, &owner_prefix, &include_pats, &prod_excludes)
-  else {
+  let Some(leaked) = find_leaked_ts_test(vfs, &owner_prefix, &include_pats, &prod_excludes) else {
     return;
   };
   let (knip_rel, raw) = knip_file;

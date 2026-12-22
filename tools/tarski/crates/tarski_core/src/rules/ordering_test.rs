@@ -1,5 +1,5 @@
 use super::{BandEntry, check_monotonic_bands};
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 
 #[test]
 fn check_monotonic_bands_preserves_earliest_high_tier_and_propagates_spans() {
@@ -9,12 +9,13 @@ fn check_monotonic_bands_preserves_earliest_high_tier_and_propagates_spans() {
     BandEntry { name: "helperB", tier: 2u8, line: 8, span: Some(ByteSpan::new(30, 37)) },
     BandEntry { name: "run", tier: 1u8, line: 12, span: Some(ByteSpan::new(40, 43)) },
   ];
+  let app_path = RepoPath::new("src/app.ts");
   let mut diags = Vec::new();
   check_monotonic_bands(
     &entries,
     |entry, prev| {
       let msg = format!("{} after {} (line {})", entry.name, prev.name, prev.line);
-      let diag = Diagnostic::error("src/app.ts", entry.line, "band", msg);
+      let diag = Diagnostic::error(&app_path, entry.line, "band", msg);
       match entry.span {
         Some(span) => diag.with_span(span),
         None => diag,

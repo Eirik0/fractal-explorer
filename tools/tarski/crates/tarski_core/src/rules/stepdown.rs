@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 use crate::tarjan::condense_sccs;
 
 pub(crate) struct StepdownNode<'a, T, B> {
@@ -14,7 +14,7 @@ pub(crate) struct StepdownNode<'a, T, B> {
 }
 
 pub(crate) fn check_tiered_call_dag_stepdown<T, B, F>(
-  rel: &str,
+  rel: &RepoPath,
   rule_id: &str,
   nodes: &[StepdownNode<'_, T, B>],
   mut collect_callees: F,
@@ -36,7 +36,7 @@ pub(crate) fn check_tiered_call_dag_stepdown<T, B, F>(
 }
 
 fn check_single_tier_stepdown<T, B, F>(
-  rel: &str,
+  rel: &RepoPath,
   rule_id: &str,
   group: &[&StepdownNode<'_, T, B>],
   collect_callees: &mut F,

@@ -1,11 +1,11 @@
 use super::super::parser::parse_html;
 use super::analyze_html;
-use crate::diagnostics::{Diagnostic, apply_text_edits, select_non_overlapping_edits};
+use crate::diagnostics::{Diagnostic, RepoPath, apply_text_edits, select_non_overlapping_edits};
 
 fn lint_html(src: &str) -> Vec<Diagnostic> {
   let doc = parse_html(src);
   let mut diags = Vec::new();
-  analyze_html("ui/index.html", src, &doc, &mut diags);
+  analyze_html(&RepoPath::new("ui/index.html"), src, &doc, &mut diags);
   diags
 }
 
@@ -133,7 +133,7 @@ fn html_attr_sorted_emits_idempotent_multiline_and_svg_preserving_edits_and_skip
 ";
   let diags = lint_html(src);
   assert!(diags.iter().all(|d| d.rule == "html-attr-sorted" && !d.edits.is_empty()), "{diags:?}");
-  let edits = select_non_overlapping_edits(src, "ui/index.html", &diags);
+  let edits = select_non_overlapping_edits(src, &RepoPath::new("ui/index.html"), &diags);
   let fixed = apply_text_edits(src, &edits).unwrap();
   let expected = "\
 <!doctype html>

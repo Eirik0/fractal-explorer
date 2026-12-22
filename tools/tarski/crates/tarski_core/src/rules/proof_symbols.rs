@@ -12,7 +12,7 @@ use syn::{Fields, ImplItem, Item, ItemImpl, ItemTrait, TraitItem, Type};
 use super::comments::is_test_like_path;
 use super::rust_cfg::{has_cfg_test_attrs, item_is_cfg_test};
 use crate::config::{ProofsConfig, has_ext, line_number_at_offset};
-use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
+use crate::diagnostics::{Diagnostic, LintError, RepoPath, normalize_rel_path};
 use crate::vfs::RepoVfs;
 
 pub(super) type TheoremKeySet = BTreeSet<(String, String)>;
@@ -23,7 +23,11 @@ pub(crate) struct ProofCorpus {
 }
 
 impl ProofCorpus {
-  pub(super) fn resolve_target(&self, proof_id: &str, slug: &str) -> Option<(&str, usize, &str)> {
+  pub(super) fn resolve_target(
+    &self,
+    proof_id: &str,
+    slug: &str,
+  ) -> Option<(&RepoPath, usize, &str)> {
     let doc = self.by_id.get(proof_id)?;
     let theorem = doc.theorems.iter().find(|t| t.slug == slug)?;
     Some((&doc.rel_path, theorem.heading_line, &theorem.title))
@@ -31,7 +35,7 @@ impl ProofCorpus {
 }
 
 pub(super) struct ProofDocument {
-  pub(super) rel_path: String,
+  pub(super) rel_path: RepoPath,
   pub(super) id: String,
   pub(super) theorem_slugs: BTreeSet<String>,
   pub(super) theorems: Vec<TheoremSection>,
@@ -72,7 +76,7 @@ enum ExpandedSelector {
 struct SymbolVerifier<'a> {
   vfs: &'a RepoVfs,
   proofs: &'a ProofsConfig,
-  cache: BTreeMap<String, FileSymbolIndex>,
+  cache: BTreeMap<RepoPath, FileSymbolIndex>,
 }
 
 pub(crate) fn load_proof_corpus(
@@ -84,7 +88,7 @@ pub(crate) fn load_proof_corpus(
   let proofs_prefix = proofs.dir_prefix();
   let mut by_id: BTreeMap<String, ProofDocument> = BTreeMap::new();
   for rel in vfs.files() {
-    let Some(rest) = rel.strip_prefix(&proofs_prefix) else {
+    let Some(rest) = rel.as_str().strip_prefix(&proofs_prefix) else {
       continue;
     };
     if !has_ext(rest, "md") {
@@ -153,11 +157,11 @@ pub(crate) fn check_proof_document_symbols_file(
   vfs: &RepoVfs,
   corpus: &ProofCorpus,
   proofs: &ProofsConfig,
-  rel_path: &str,
+  rel_path: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let mut verifier = SymbolVerifier { vfs, proofs, cache: BTreeMap::new() };
-  for doc in corpus.by_id.values().filter(|doc| doc.rel_path == rel_path) {
+  for doc in corpus.by_id.values().filter(|doc| &doc.rel_path == rel_path) {
     for theorem in &doc.theorems {
       verifier.verify_theorem(&doc.rel_path, theorem, diags)?;
     }
@@ -180,7 +184,7 @@ pub(super) fn slugify_gfm(heading: &str) -> String {
 impl SymbolVerifier<'_> {
   fn verify_theorem(
     &mut self,
-    proof_rel: &str,
+    proof_rel: &RepoPath,
     theorem: &TheoremSection,
     diags: &mut Vec<Diagnostic>,
   ) -> Result<(), LintError> {
@@ -198,7 +202,7 @@ impl SymbolVerifier<'_> {
     }
 
     for binding in &theorem.bindings {
-      if !self.vfs.is_file(&binding.target_rel) {
+      let Some(target_path) = self.vfs.find_file(&binding.target_rel) else {
         diags.push(Diagnostic::error(
           proof_rel,
           binding.line,
@@ -209,39 +213,37 @@ impl SymbolVerifier<'_> {
           ),
         ));
         continue;
-      }
-      if is_test_like_path(&binding.target_rel) {
+      };
+      if is_test_like_path(target_path.as_str()) {
         diags.push(Diagnostic::error(
           proof_rel,
           binding.line,
           "proof-symbol-parity",
           format!(
-            "`**Symbols:**` target '{}' must be a non-test production source module.",
-            binding.target_rel
+            "`**Symbols:**` target '{target_path}' must be a non-test production source module."
           ),
         ));
         continue;
       }
-      if !has_ext(&binding.target_rel, "rs") && !has_ext(&binding.target_rel, "ts") {
+      if !has_ext(target_path.as_str(), "rs") && !has_ext(target_path.as_str(), "ts") {
         let plain_prefix = self.proofs.plain_prefix();
         diags.push(Diagnostic::error(
           proof_rel,
           binding.line,
           "proof-symbol-parity",
           format!(
-            "`**Symbols:**` target '{}' has an unsupported extension; AST symbol parity supports `.rs` and `.ts` modules (use `# {plain_prefix}<id>#<slug>` for Python citations).",
-            binding.target_rel
+            "`**Symbols:**` target '{target_path}' has an unsupported extension; AST symbol parity supports `.rs` and `.ts` modules (use `# {plain_prefix}<id>#<slug>` for Python citations)."
           ),
         ));
         continue;
       }
-      if !self.cache.contains_key(&binding.target_rel) {
-        let index = build_file_symbol_index(self.vfs, &binding.target_rel)?;
-        self.cache.insert(binding.target_rel.clone(), index);
+      if !self.cache.contains_key(target_path) {
+        let index = build_file_symbol_index(self.vfs, target_path)?;
+        self.cache.insert(target_path.clone(), index);
       }
-      if let Some(index) = self.cache.get(&binding.target_rel) {
+      if let Some(index) = self.cache.get(target_path) {
         for (raw_sel, sel_line) in &binding.raw_selectors {
-          check_selector((proof_rel, *sel_line), raw_sel, &binding.target_rel, index, diags);
+          check_selector((proof_rel, *sel_line), raw_sel, target_path.as_str(), index, diags);
         }
       }
     }
@@ -279,7 +281,7 @@ struct ProofParserState {
 }
 
 fn parse_proof_theorems(
-  rel: &str,
+  rel: &RepoPath,
   markdown: &str,
   diags: &mut Vec<Diagnostic>,
 ) -> Vec<TheoremSection> {
@@ -334,7 +336,7 @@ fn parse_proof_theorems(
   state.theorems
 }
 
-fn finish_proof_heading(rel: &str, state: &mut ProofParserState, diags: &mut Vec<Diagnostic>) {
+fn finish_proof_heading(rel: &RepoPath, state: &mut ProofParserState, diags: &mut Vec<Diagnostic>) {
   let Some(level) = state.heading_level.take() else {
     return;
   };
@@ -440,7 +442,7 @@ fn looks_like_file_path_token(code: &str) -> bool {
 }
 
 fn check_selector(
-  loc: (&str, usize),
+  loc: (&RepoPath, usize),
   raw_selector: &str,
   target_rel: &str,
   index: &FileSymbolIndex,
@@ -517,12 +519,15 @@ fn is_valid_symbol_ident(ident: &str) -> bool {
     && ident.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
-fn build_file_symbol_index(vfs: &RepoVfs, target_rel: &str) -> Result<FileSymbolIndex, LintError> {
+fn build_file_symbol_index(
+  vfs: &RepoVfs,
+  target_rel: &RepoPath,
+) -> Result<FileSymbolIndex, LintError> {
   let source = vfs.read_utf8(target_rel)?;
-  if has_ext(target_rel, "rs") {
+  if has_ext(target_rel.as_str(), "rs") {
     Ok(index_rust_symbols(source))
-  } else if has_ext(target_rel, "ts") {
-    Ok(index_ts_symbols(target_rel, source))
+  } else if has_ext(target_rel.as_str(), "ts") {
+    Ok(index_ts_symbols(target_rel.as_str(), source))
   } else {
     Ok(FileSymbolIndex::default())
   }

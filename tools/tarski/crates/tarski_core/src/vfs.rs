@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
-use crate::diagnostics::{LintError, normalize_rel_path};
+use crate::diagnostics::{LintError, RepoPath, canonical_rel_cow, normalize_rel_path};
 
 pub(crate) const IGNORED_WALK_DIRS: &[&str] = &[
   ".cache",
@@ -22,8 +22,8 @@ pub(crate) const IGNORED_WALK_DIRS: &[&str] = &[
 
 #[derive(Clone, Debug, Default)]
 pub struct RepoVfs {
-  files: BTreeMap<String, Arc<[u8]>>,
-  file_list: Vec<String>,
+  files: BTreeMap<RepoPath, Arc<[u8]>>,
+  file_list: Vec<RepoPath>,
   dirs: BTreeSet<String>,
   empty_dirs: Vec<String>,
 }
@@ -46,18 +46,14 @@ impl RepoVfs {
   /// Returns `LintError::Io` when reading any listed file fails.
   pub fn from_disk_paths(
     repo_root: &Path,
-    files: &[String],
+    files: &[RepoPath],
     empty_dirs: Vec<String>,
   ) -> Result<Self, LintError> {
-    let mut map: BTreeMap<String, Arc<[u8]>> = BTreeMap::new();
-    for rel in files {
-      let norm = normalize_rel_path(rel);
-      if norm.is_empty() {
-        continue;
-      }
-      let full = repo_root.join(&norm);
+    let mut map: BTreeMap<RepoPath, Arc<[u8]>> = BTreeMap::new();
+    for path in files {
+      let full = repo_root.join(path);
       let bytes = fs::read(&full).map_err(|source| LintError::Io { path: full, source })?;
-      map.insert(norm, Arc::from(bytes));
+      map.insert(path.clone(), Arc::from(bytes));
     }
     Ok(Self::from_normalized(map, empty_dirs))
   }
@@ -66,41 +62,46 @@ impl RepoVfs {
   pub fn from_utf8_memory<I, K, V>(entries: I) -> Self
   where
     I: IntoIterator<Item = (K, V)>,
-    K: Into<String>,
+    K: AsRef<str>,
     V: Into<String>,
   {
-    let map = entries.into_iter().map(|(k, v)| (k.into(), v.into().into_bytes())).collect();
-    Self::from_memory(map)
-  }
-
-  #[must_use]
-  pub fn from_memory(entries: BTreeMap<String, Vec<u8>>) -> Self {
-    let mut normalized: BTreeMap<String, Arc<[u8]>> = BTreeMap::new();
-    for (rel, bytes) in entries {
-      let norm = normalize_rel_path(&rel);
-      if !norm.is_empty() {
-        normalized.insert(norm, Arc::from(bytes));
+    let mut normalized: BTreeMap<RepoPath, Arc<[u8]>> = BTreeMap::new();
+    for (key, value) in entries {
+      if let Ok(path) = RepoPath::try_new(key.as_ref()) {
+        normalized.insert(path, Arc::from(value.into().into_bytes()));
       }
     }
     Self::from_normalized(normalized, Vec::new())
   }
 
   #[must_use]
-  pub fn with_overlay(&self, rel_path: &str, bytes: Vec<u8>) -> Self {
-    let norm = normalize_rel_path(rel_path);
-    if norm.is_empty() {
-      return self.clone();
+  pub fn from_memory(entries: BTreeMap<String, Vec<u8>>) -> Self {
+    let mut normalized: BTreeMap<RepoPath, Arc<[u8]>> = BTreeMap::new();
+    for (rel, bytes) in entries {
+      if let Ok(path) = RepoPath::try_new(&rel) {
+        normalized.insert(path, Arc::from(bytes));
+      }
     }
+    Self::from_normalized(normalized, Vec::new())
+  }
+
+  #[must_use]
+  pub fn with_overlay(&self, path: &RepoPath, bytes: Vec<u8>) -> Self {
     let mut files = self.files.clone();
-    let inserted_new = files.insert(norm.clone(), Arc::from(bytes)).is_none();
+    let inserted_new = files.insert(path.clone(), Arc::from(bytes)).is_none();
     let file_list =
       if inserted_new { files.keys().cloned().collect() } else { self.file_list.clone() };
     let mut dirs = self.dirs.clone();
-    if inserted_new && let Some((parent, _)) = norm.rsplit_once('/') {
+    let parent = path.parent_dir();
+    if inserted_new && !parent.is_empty() {
       insert_dir_and_ancestors(&mut dirs, parent);
     }
-    let empty_dirs: Vec<String> =
-      self.empty_dirs.iter().filter(|dir| !is_same_or_ancestor_dir(dir, &norm)).cloned().collect();
+    let empty_dirs: Vec<String> = self
+      .empty_dirs
+      .iter()
+      .filter(|dir| !is_same_or_ancestor_dir(dir, path.as_str()))
+      .cloned()
+      .collect();
     Self { files, file_list, dirs, empty_dirs }
   }
 
@@ -115,50 +116,57 @@ impl RepoVfs {
   }
 
   #[must_use]
-  pub fn exists(&self, rel_path: &str) -> bool {
-    self.is_file(rel_path) || self.is_dir(rel_path)
+  pub fn exists(&self, raw_repo_path: &str) -> bool {
+    self.find_file(raw_repo_path).is_some() || self.is_dir(raw_repo_path)
   }
 
   #[must_use]
-  pub fn is_file(&self, rel_path: &str) -> bool {
-    let norm = normalize_rel_path(rel_path);
-    self.files.contains_key(&norm)
+  pub fn find_file(&self, raw_repo_path: &str) -> Option<&RepoPath> {
+    if raw_repo_path.ends_with('/') || raw_repo_path.ends_with('\\') {
+      return None;
+    }
+    let norm = canonical_rel_cow(raw_repo_path);
+    self.files.get_key_value(norm.as_ref()).map(|(key, _)| key)
   }
 
   #[must_use]
-  pub fn is_dir(&self, rel_path: &str) -> bool {
-    let norm = normalize_rel_path(rel_path);
-    let trimmed = norm.trim_end_matches('/');
-    trimmed.is_empty() || self.dirs.contains(trimmed)
+  pub fn is_file(&self, path: &RepoPath) -> bool {
+    self.files.contains_key(path)
   }
 
   #[must_use]
-  pub fn files(&self) -> &[String] {
+  pub fn is_dir(&self, raw_repo_dir: &str) -> bool {
+    let norm = canonical_rel_cow(raw_repo_dir);
+    norm.is_empty() || self.dirs.contains(norm.as_ref())
+  }
+
+  #[must_use]
+  pub fn files(&self) -> &[RepoPath] {
     &self.file_list
   }
 
   #[must_use]
-  pub fn read_bytes(&self, rel_path: &str) -> Option<&[u8]> {
-    let norm = normalize_rel_path(rel_path);
-    self.files.get(&norm).map(AsRef::as_ref)
+  pub fn read_bytes(&self, path: &RepoPath) -> Option<&[u8]> {
+    self.files.get(path).map(AsRef::as_ref)
   }
 
   /// Borrow a snapshot file as UTF-8 text.
   ///
   /// # Errors
   ///
-  /// Returns `LintError::Io` if `rel_path` is absent or `LintError::Parse` if its bytes are not
-  /// valid UTF-8.
-  pub fn read_utf8(&self, rel_path: &str) -> Result<&str, LintError> {
-    let norm = normalize_rel_path(rel_path);
-    let Some(bytes) = self.files.get(&norm) else {
+  /// Returns `LintError::Io` if `path` is absent or `LintError::Parse` if its bytes are not valid
+  /// UTF-8.
+  pub fn read_utf8(&self, path: &RepoPath) -> Result<&str, LintError> {
+    let Some(bytes) = self.files.get(path) else {
       return Err(LintError::Io {
-        path: PathBuf::from(norm),
+        path: PathBuf::from(path.as_str()),
         source: io::Error::new(io::ErrorKind::NotFound, "file not present in RepoVfs snapshot"),
       });
     };
-    std::str::from_utf8(bytes)
-      .map_err(|err| LintError::Parse { path: norm, message: format!("invalid UTF-8: {err}") })
+    std::str::from_utf8(bytes).map_err(|err| LintError::Parse {
+      path: path.clone(),
+      message: format!("invalid UTF-8: {err}"),
+    })
   }
 
   #[must_use]
@@ -166,8 +174,25 @@ impl RepoVfs {
     &self.empty_dirs
   }
 
-  fn from_normalized(files: BTreeMap<String, Arc<[u8]>>, empty_dirs: Vec<String>) -> Self {
-    let file_list: Vec<String> = files.keys().cloned().collect();
+  #[must_use]
+  pub(crate) const fn dirs(&self) -> &BTreeSet<String> {
+    &self.dirs
+  }
+
+  #[must_use]
+  pub(crate) fn files_with_prefix(&self, prefix: &str) -> &[RepoPath] {
+    let norm = normalize_rel_path(prefix);
+    if norm.is_empty() {
+      return &self.file_list;
+    }
+    let start = self.file_list.partition_point(|path| path.as_str() < norm.as_str());
+    let count =
+      self.file_list[start..].partition_point(|path| path.as_str().starts_with(norm.as_str()));
+    &self.file_list[start..start + count]
+  }
+
+  fn from_normalized(files: BTreeMap<RepoPath, Arc<[u8]>>, empty_dirs: Vec<String>) -> Self {
+    let file_list: Vec<RepoPath> = files.keys().cloned().collect();
     let mut dirs = derive_ancestor_dirs(&file_list);
     let normalized_empty = normalize_empty_dirs(empty_dirs);
     for dir in &normalized_empty {
@@ -182,7 +207,7 @@ impl RepoVfs {
 /// # Errors
 ///
 /// Returns `LintError::Io` when directory traversal fails.
-pub fn walk_repo_files(repo_root: &Path) -> Result<Vec<String>, LintError> {
+pub fn walk_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, LintError> {
   let mut rel_files = Vec::new();
   walk_dir_recursive(repo_root, repo_root, &mut rel_files)?;
   rel_files.sort();
@@ -215,8 +240,7 @@ pub fn scan_empty_dirs_on_disk(
 fn normalize_empty_dirs(empty_dirs: Vec<String>) -> Vec<String> {
   let mut normalized: Vec<String> = empty_dirs
     .into_iter()
-    .map(|d| normalize_rel_path(&d).trim_end_matches('/').to_owned())
-    .filter(|d| !d.is_empty())
+    .filter_map(|d| RepoPath::try_new(&d).ok().map(|path| path.as_str().to_owned()))
     .collect();
   normalized.sort();
   normalized.dedup();
@@ -227,10 +251,11 @@ fn is_same_or_ancestor_dir(dir: &str, file_rel: &str) -> bool {
   file_rel == dir || file_rel.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
 }
 
-fn derive_ancestor_dirs(files: &[String]) -> BTreeSet<String> {
+fn derive_ancestor_dirs(files: &[RepoPath]) -> BTreeSet<String> {
   let mut dirs = BTreeSet::new();
   for rel in files {
-    if let Some((parent, _)) = rel.rsplit_once('/') {
+    let parent = rel.parent_dir();
+    if !parent.is_empty() {
       insert_dir_and_ancestors(&mut dirs, parent);
     }
   }
@@ -247,7 +272,11 @@ fn insert_dir_and_ancestors(dirs: &mut BTreeSet<String>, dir: &str) {
   }
 }
 
-fn walk_dir_recursive(root: &Path, current: &Path, out: &mut Vec<String>) -> Result<(), LintError> {
+fn walk_dir_recursive(
+  root: &Path,
+  current: &Path,
+  out: &mut Vec<RepoPath>,
+) -> Result<(), LintError> {
   let entries = fs::read_dir(current)
     .map_err(|source| LintError::Io { path: current.to_path_buf(), source })?;
   let mut children: Vec<PathBuf> = Vec::new();
@@ -266,8 +295,9 @@ fn walk_dir_recursive(root: &Path, current: &Path, out: &mut Vec<String>) -> Res
       }
     } else if path.is_file()
       && let Ok(rel) = path.strip_prefix(root)
+      && let Ok(repo_path) = RepoPath::try_new(&rel.to_string_lossy())
     {
-      out.push(normalize_rel_path(&rel.to_string_lossy()));
+      out.push(repo_path);
     }
   }
   Ok(())

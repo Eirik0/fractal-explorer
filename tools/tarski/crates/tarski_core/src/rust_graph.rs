@@ -18,7 +18,7 @@ use self::scan::{
   scan_package_targets,
 };
 use crate::config::has_ext;
-use crate::diagnostics::{Diagnostic, LintError};
+use crate::diagnostics::{Diagnostic, LintError, RepoPath};
 use crate::rules::{has_cfg_test_attrs, item_is_cfg_test};
 use crate::tarjan::{find_cycles, insert_undirected_pair};
 use crate::vfs::RepoVfs;
@@ -31,8 +31,8 @@ pub(crate) fn check_rust_intra_crate_mod_cycles(
     let Some(pkg) = scan_package_targets(vfs, &manifest_rel)? else {
       continue;
     };
-    let crate_label = manifest_rel.strip_suffix("/Cargo.toml").unwrap_or(".");
-    let mut seen_cycles: BTreeSet<(String, Vec<String>)> = BTreeSet::new();
+    let crate_label = manifest_rel.as_str().strip_suffix("/Cargo.toml").unwrap_or(".");
+    let mut seen_cycles: BTreeSet<(RepoPath, Vec<String>)> = BTreeSet::new();
 
     for target in &pkg.code_targets {
       let edges = build_target_mod_edges(target);
@@ -56,7 +56,7 @@ pub(crate) fn check_rust_intra_crate_mod_cycles(
           .unwrap_or_else(|| manifest_rel.clone());
         if seen_cycles.insert((anchor_file.clone(), cycle.clone())) {
           diags.push(Diagnostic::error(
-            anchor_file,
+            &anchor_file,
             1,
             "rust-mod-cycle",
             format!("Intra-crate Rust module cycle in '{crate_label}': {}.", cycle.join(" <-> ")),
@@ -84,11 +84,11 @@ pub(crate) fn check_rust_crate_visibility_and_deps(
 
 pub(crate) fn check_rust_crate_visibility_and_deps_file(
   vfs: &RepoVfs,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let is_cargo = rel == "Cargo.toml" || rel.ends_with("/Cargo.toml");
-  if !is_cargo && !has_ext(rel, "rs") {
+  let is_cargo = rel.as_str() == "Cargo.toml" || rel.as_str().ends_with("/Cargo.toml");
+  if !is_cargo && !has_ext(rel.as_str(), "rs") {
     return Ok(());
   }
   let Some(manifest_rel) = find_enclosing_package_manifest(vfs, rel) else {
@@ -114,7 +114,7 @@ pub(crate) fn collect_rust_mod_import_pairs(vfs: &RepoVfs, pairs: &mut BTreeSet<
           if let Some(from_file) = target.mod_files.get(from_mod) {
             for to_mod in targets {
               if let Some(to_file) = target.mod_files.get(to_mod) {
-                insert_undirected_pair(pairs, from_file, to_file);
+                insert_undirected_pair(pairs, from_file.as_str(), to_file.as_str());
               }
             }
           }

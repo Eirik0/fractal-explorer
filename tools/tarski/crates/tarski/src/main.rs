@@ -406,7 +406,7 @@ fn emit_diagnostics(
     OutputFormat::Github => {
       for diag in diags {
         let level = if diag.severity == "error" { "error" } else { "warning" };
-        let file = escape_github_property(&diag.file);
+        let file = escape_github_property(diag.file.as_str());
         let title = escape_github_property(&diag.rule);
         let msg = escape_github_message(&diag.message);
         drop(writeln!(stdout, "::{level} file={file},line={},title={title}::{msg}", diag.line));

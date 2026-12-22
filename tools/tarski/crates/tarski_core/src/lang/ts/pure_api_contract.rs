@@ -45,7 +45,7 @@ use super::queries::{
   ts_diag,
   unwrap_chain_ident,
 };
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 
 const RULE: &str = "ts-pure-api-contract";
 
@@ -54,7 +54,7 @@ const MUTABLE_COLLECTION_TYPES: &[&str] = &["Array", "Map", "Set"];
 
 /// Run `ts-pure-api-contract` in either `"contract"` (`*_api.ts`) or `"consumer"` mode.
 pub(super) fn check(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   program: &Program<'_>,
   is_contract_file: bool,
@@ -83,7 +83,7 @@ pub(super) fn check(
 }
 
 struct FfiConsumerVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   diags: &'a mut Vec<Diagnostic>,
 }
@@ -135,7 +135,7 @@ fn is_json_receiver(expr: &Expression<'_>) -> bool {
 }
 
 struct ContractVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   readonly_wrapped_spans: BTreeSet<Span>,
   diags: &'a mut Vec<Diagnostic>,

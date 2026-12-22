@@ -10,6 +10,7 @@ use crate::config::{
   TopologyConfig,
   collect_directory_stems,
 };
+use crate::diagnostics::RepoPath;
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
@@ -151,17 +152,17 @@ export const cleanDomainFake = 1;
   let cfg = TarskiConfig {
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
-      agents_md_path: "AGENTS.md".to_owned(),
+      agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["helper".to_owned(), "support".to_owned(), "utils".to_owned()],
-      baseline_path: "tarski_waivers.toml".to_owned(),
+      baseline_path: RepoPath::new("tarski_waivers.toml"),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: RepoPath::new("project.toml"),
     },
     targets: vec![
       TargetSpec {
@@ -207,11 +208,13 @@ export const cleanDomainFake = 1;
   assert!(rules.contains("banned-barrel"));
   assert!(rules.contains("banned-hub-stem"));
   assert!(
-    diags.iter().any(|d| d.rule == "banned-hub-stem" && d.file.ends_with("/dom_test_support.ts")),
+    diags
+      .iter()
+      .any(|d| d.rule == "banned-hub-stem" && d.file.as_str().ends_with("/dom_test_support.ts")),
     "any *_support.ts stem must trigger banned-hub-stem: {diags:?}"
   );
   assert!(
-    !diags.iter().any(|d| d.file.ends_with("/testing/fake_dom.ts")),
+    !diags.iter().any(|d| d.file.as_str().ends_with("/testing/fake_dom.ts")),
     "domain-named testing/ module must pass: {diags:?}"
   );
   assert!(rules.contains("stratum-isolation"));
@@ -268,20 +271,20 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
   let cfg = TarskiConfig {
     contracts: vec![ContractSpec {
       constants: Vec::new(),
-      output: "web-ui/src/protocol_api.ts".to_owned(),
+      output: RepoPath::new("web-ui/src/protocol_api.ts"),
       sources: Vec::new(),
       types: Vec::new(),
     }],
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
-      agents_md_path: "AGENTS.md".to_owned(),
+      agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
-      baseline_path: "tarski_waivers.toml".to_owned(),
+      baseline_path: RepoPath::new("tarski_waivers.toml"),
       max_directory_stems: 2,
       max_doc_fence_columns: 100,
       max_file_bytes: Some(180),
       max_file_lines: Some(10),
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: RepoPath::new("project.toml"),
       ..GeneralConfig::default()
     },
     topology: TopologyConfig {
@@ -304,21 +307,24 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
     diags.iter().filter(|d| d.rule == "file-budget").map(|d| d.file.as_str()).collect();
   assert_eq!(budget_files, vec!["crates/core/src/big.rs", "crates/core/src/big.rs"], "{diags:?}");
   assert!(
-    !diags.iter().any(|d| d.rule == "colocated-test" && d.file == "crates/core/src/engine.rs"),
+    !diags
+      .iter()
+      .any(|d| d.rule == "colocated-test" && d.file.as_str() == "crates/core/src/engine.rs"),
     "`engine_test/*.rs` must satisfy `colocated-test` for `engine.rs`: {diags:?}"
   );
   assert!(
-    diags.iter().any(|d| d.rule == "colocated-test" && d.file == "web-ui/src/view.ts"),
+    diags.iter().any(|d| d.rule == "colocated-test" && d.file.as_str() == "web-ui/src/view.ts"),
     "TS `<stem>_test/` with only non-`*_test.ts` helper must NOT satisfy `colocated-test`: {diags:?}"
   );
   assert!(
-    diags.iter().any(
-      |d| d.rule == "test-helper-in-testing-dir" && d.file == "web-ui/src/view_test/fixtures.ts"
-    ),
+    diags.iter().any(|d| {
+      d.rule == "test-helper-in-testing-dir"
+        && d.file.as_str() == "web-ui/src/view_test/fixtures.ts"
+    }),
     "non-test helper directly inside `<stem>_test/` must trigger `test-helper-in-testing-dir`: {diags:?}"
   );
   assert!(
-    !diags.iter().any(|d| d.rule == "colocated-test" && d.file == "web-ui/src/panel.ts"),
+    !diags.iter().any(|d| d.rule == "colocated-test" && d.file.as_str() == "web-ui/src/panel.ts"),
     "TS `<stem>_test/*_test.ts` must satisfy `colocated-test`: {diags:?}"
   );
   let orphan_files: Vec<&str> =
@@ -359,17 +365,12 @@ fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
     "unexpected dir-naming diagnostics: {diags:?}"
   );
 
-  let single = super::check_topology_file(&vfs, &cfg, "tools/vscode-client/src/core-dom/view.ts")
-    .expect("single file topology");
-  assert!(
-    single
-      .iter()
-      .any(|d| d.rule == "dir-naming" && d.file == "tools/vscode-client/src/core-dom/view.ts"),
-    "{single:?}"
-  );
+  let view_path = RepoPath::new("tools/vscode-client/src/core-dom/view.ts");
+  let single = super::check_topology_file(&vfs, &cfg, &view_path).expect("single file topology");
+  assert!(single.iter().any(|d| d.rule == "dir-naming" && d.file == view_path), "{single:?}");
 
   let baseline = BTreeMap::from([(
-    "tools/vscode-client/src/core-dom".to_owned(),
+    RepoPath::new("tools/vscode-client/src/core-dom"),
     BTreeSet::from(["dir-naming".to_owned()]),
   )]);
   let waived_single = crate::config::filter_file_baseline(single, &baseline);
@@ -378,16 +379,10 @@ fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
     "directory-keyed waiver must suppress dir-naming in check_file: {waived_single:?}"
   );
 
-  let nested_vfs = vfs.with_overlay(
-    "tools/vscode-client/src/core-dom/BadSub/view.ts",
-    b"export const N = 1;\n".to_vec(),
-  );
-  let nested_raw = super::check_topology_file(
-    &nested_vfs,
-    &cfg,
-    "tools/vscode-client/src/core-dom/BadSub/view.ts",
-  )
-  .expect("nested single file topology");
+  let nested_path = RepoPath::new("tools/vscode-client/src/core-dom/BadSub/view.ts");
+  let nested_vfs = vfs.with_overlay(&nested_path, b"export const N = 1;\n".to_vec());
+  let nested_raw = super::check_topology_file(&nested_vfs, &cfg, &nested_path)
+    .expect("nested single file topology");
   let nested_filtered = crate::config::filter_file_baseline(nested_raw, &baseline);
   let dir_diags: Vec<_> = nested_filtered.iter().filter(|d| d.rule == "dir-naming").collect();
   assert_eq!(
@@ -405,17 +400,17 @@ fn sample_ext_topology_config() -> TarskiConfig {
   TarskiConfig {
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
-      agents_md_path: "AGENTS.md".to_owned(),
+      agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["helper".to_owned(), "support".to_owned(), "utils".to_owned()],
-      baseline_path: "tarski_waivers.toml".to_owned(),
+      baseline_path: RepoPath::new("tarski_waivers.toml"),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: RepoPath::new("project.toml"),
     },
     targets: vec![
       TargetSpec {

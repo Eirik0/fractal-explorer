@@ -35,7 +35,7 @@ pub(crate) fn run_fix_domains(
   let vfs = RepoVfs::from_disk_paths(repo_root, &files, empty_dirs)?;
 
   let report = tarski_core::fix_vfs_domains(&vfs, &cfg, domains, &baseline)?;
-  let modified_paths: Vec<String> = report.updated_files.keys().cloned().collect();
+  let modified_paths: Vec<String> = report.updated_files.keys().map(ToString::to_string).collect();
 
   if !dry_run {
     for (rel_path, updated_text) in &report.updated_files {

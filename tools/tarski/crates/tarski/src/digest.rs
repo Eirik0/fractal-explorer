@@ -10,7 +10,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use tarski_core::config::{DEFAULT_CONFIG_NAME, TarskiConfig, has_ext, parse_config};
-use tarski_core::diagnostics::{LintError, normalize_rel_path};
+use tarski_core::diagnostics::{LintError, RepoPath, normalize_rel_path};
 use tarski_core::vfs::RepoVfs;
 
 use self::constants::{ExtractedConstant, extract_rust_constants, extract_ts_constants};
@@ -108,7 +108,7 @@ pub(crate) fn run_digest_json(
   repo_workspace_crates: &BTreeSet<String>,
 ) -> Result<String, LintError> {
   let mut req: DigestRequest = serde_json::from_str(request_json).map_err(|err| {
-    LintError::Parse { path: "digest-request.json".to_owned(), message: err.to_string() }
+    LintError::Parse { path: RepoPath::new("digest-request.json"), message: err.to_string() }
   })?;
   req.workspace_crates = req
     .workspace_crates
@@ -126,7 +126,7 @@ pub(crate) fn run_digest_json(
   resp.near_ceiling_directories = radars.near_ceiling_directories;
   resp.s0_s2_large_modules = radars.s0_s2_large_modules;
   serde_json::to_string(&resp).map_err(|err| LintError::Parse {
-    path: "digest-response.json".to_owned(),
+    path: RepoPath::new("digest-response.json"),
     message: err.to_string(),
   })
 }
@@ -191,10 +191,12 @@ fn collect_digest_radars(
 
   if req.target_rev.is_empty() {
     if let Ok(files) = discover_repo_files(repo_root) {
-      all_files.extend(files.iter().cloned());
-      let radar_files: Vec<String> = files
+      all_files.extend(files.iter().map(ToString::to_string));
+      let radar_files: Vec<_> = files
         .iter()
-        .filter(|rel| is_s1_radar_candidate(cfg, rel) || is_s0_s2_radar_candidate(cfg, rel))
+        .filter(|rel| {
+          is_s1_radar_candidate(cfg, rel.as_str()) || is_s0_s2_radar_candidate(cfg, rel.as_str())
+        })
         .cloned()
         .collect();
       if let Ok(vfs) = RepoVfs::from_disk_paths(repo_root, &radar_files, Vec::new()) {
@@ -304,7 +306,11 @@ fn load_digest_repo_config(repo_root: &Path) -> Option<TarskiConfig> {
   if project_path.is_file()
     && let Ok(project_raw) = read_utf8(&project_path)
   {
-    return parse_config(MINIMAL_DIGEST_POLICY_TOML, Some(("project.toml", &project_raw))).ok();
+    return parse_config(
+      MINIMAL_DIGEST_POLICY_TOML,
+      Some((&RepoPath::new("project.toml"), &project_raw)),
+    )
+    .ok();
   }
   None
 }

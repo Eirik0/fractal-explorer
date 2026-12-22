@@ -20,13 +20,13 @@ use oxc_span::SourceType;
 use self::hygiene::TsHygieneScope;
 pub use self::hygiene::is_allowed_ts_boundary_suppression;
 use crate::config::{TarskiConfig, line_number_at_offset};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::comments::{is_test_like_path, is_test_suite_path};
 use crate::rules::proofs::ProofRefTracker;
 
-pub(crate) fn ts_file_uses_allowed_suppression(rel: &str, content: &str) -> bool {
+pub(crate) fn ts_file_uses_allowed_suppression(rel: &RepoPath, content: &str) -> bool {
   let allocator = Allocator::default();
-  let Ok(source_type) = SourceType::from_path(rel) else {
+  let Ok(source_type) = SourceType::from_path(rel.as_str()) else {
     return false;
   };
   let parsed = Parser::new(&allocator, content, source_type).parse();
@@ -34,18 +34,18 @@ pub(crate) fn ts_file_uses_allowed_suppression(rel: &str, content: &str) -> bool
     // Avoid spurious `stale-suppression-exemption` noise while a TS file has a syntax error.
     return true;
   }
-  hygiene::ts_program_uses_allowed_suppression(rel, content, &parsed.program)
+  hygiene::ts_program_uses_allowed_suppression(rel.as_str(), content, &parsed.program)
 }
 
 pub(super) fn check_ts_file(
-  rel: &str,
+  rel: &RepoPath,
   content: &str,
   cfg: &TarskiConfig,
   proof_tracker: Option<&mut ProofRefTracker<'_>>,
   diags: &mut Vec<Diagnostic>,
 ) {
   let allocator = Allocator::default();
-  let Ok(source_type) = SourceType::from_path(rel) else {
+  let Ok(source_type) = SourceType::from_path(rel.as_str()) else {
     return;
   };
   let parsed = Parser::new(&allocator, content, source_type).parse();
@@ -62,11 +62,11 @@ pub(super) fn check_ts_file(
     return;
   }
 
-  let is_test = is_test_like_path(rel);
-  let is_test_suite = is_test_suite_path(rel);
-  let is_config = is_config_ts_path(rel);
-  let is_api_contract = rel.ends_with("_api.ts");
-  let is_ambient_dts = rel.ends_with(".d.ts");
+  let is_test = is_test_like_path(rel.as_str());
+  let is_test_suite = is_test_suite_path(rel.as_str());
+  let is_config = is_config_ts_path(rel.as_str());
+  let is_api_contract = rel.as_str().ends_with("_api.ts");
+  let is_ambient_dts = rel.as_str().ends_with(".d.ts");
 
   if let Some(tracker) = proof_tracker {
     tracker.check_ts_comments((rel, content), &parsed.program.comments, !is_test, diags);
@@ -100,20 +100,20 @@ pub(super) fn check_ts_file(
 }
 
 pub(super) fn check_ts_proof_refs(
-  rel: &str,
+  rel: &RepoPath,
   content: &str,
   proof_tracker: &mut ProofRefTracker<'_>,
   diags: &mut Vec<Diagnostic>,
 ) {
   let allocator = Allocator::default();
-  let Ok(source_type) = SourceType::from_path(rel) else {
+  let Ok(source_type) = SourceType::from_path(rel.as_str()) else {
     return;
   };
   let parsed = Parser::new(&allocator, content, source_type).parse();
   if !parsed.diagnostics.is_empty() {
     return;
   }
-  let is_test = is_test_like_path(rel);
+  let is_test = is_test_like_path(rel.as_str());
   proof_tracker.check_ts_comments((rel, content), &parsed.program.comments, !is_test, diags);
 }
 

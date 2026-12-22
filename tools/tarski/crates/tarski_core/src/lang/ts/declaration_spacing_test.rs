@@ -3,14 +3,14 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 
 use super::check;
-use crate::diagnostics::{Diagnostic, apply_text_edits, select_non_overlapping_edits};
+use crate::diagnostics::{Diagnostic, RepoPath, apply_text_edits, select_non_overlapping_edits};
 
 fn run_rule(src: &str) -> Vec<Diagnostic> {
   let allocator = Allocator::default();
   let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
   assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
   let mut diags = Vec::new();
-  check("src/demo.ts", src, &parsed.program, &mut diags);
+  check(&RepoPath::new("src/demo.ts"), src, &parsed.program, &mut diags);
   diags
 }
 
@@ -89,7 +89,7 @@ fn emits_idempotent_blank_line_edits_preserving_leading_jsdoc_and_crlf() {
   let src = "const a = 1; // trailing on a\r\n/** Leading JSDoc for compute. */\r\nexport function compute(): number {\r\n  return a;\r\n}\r\nexport class Box {\r\n  #v = 1;\r\n  // Leading comment on constructor\r\n  constructor() {}\r\n}\r\n";
   let diags = run_rule(src);
   assert_eq!(diags.len(), 3, "{diags:?}");
-  let edits = select_non_overlapping_edits(src, "src/demo.ts", &diags);
+  let edits = select_non_overlapping_edits(src, &RepoPath::new("src/demo.ts"), &diags);
   let fixed = apply_text_edits(src, &edits).unwrap();
   let expected = "const a = 1; // trailing on a\r\n\r\n/** Leading JSDoc for compute. */\r\nexport function compute(): number {\r\n  return a;\r\n}\r\n\r\nexport class Box {\r\n  #v = 1;\r\n\r\n  // Leading comment on constructor\r\n  constructor() {}\r\n}\r\n";
   assert_eq!(fixed, expected);

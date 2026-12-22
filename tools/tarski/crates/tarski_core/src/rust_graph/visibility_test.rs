@@ -1,10 +1,9 @@
 use crate::config::TarskiConfig;
+use crate::diagnostics::RepoPath;
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
-#[test]
-fn flags_test_only_pub_items_while_allowing_macro_callers_and_signature_exposed_types() {
-  let archive = r#"
+const TEST_ONLY_PUB_ARCHIVE: &str = r#"
 -- crates/demo/Cargo.toml --
 [package]
 name = "demo"
@@ -62,7 +61,10 @@ fn checks_helpers() {
   assert_eq!(test_only_helper() + TEST_ONLY_CONST, 7);
 }
 "#;
-  let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
+
+#[test]
+fn flags_test_only_pub_items_while_allowing_macro_callers_and_signature_exposed_types() {
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(TEST_ONLY_PUB_ARCHIVE));
   let cfg = TarskiConfig::default();
 
   let vfs_diags: Vec<_> = crate::check_vfs_raw(&vfs, &cfg)
@@ -71,17 +73,23 @@ fn checks_helpers() {
     .filter(|d| d.rule == "rust-test-only-pub")
     .collect();
   assert_eq!(vfs_diags.len(), 2, "{vfs_diags:?}");
-  assert!(vfs_diags.iter().all(|d| d.file == "crates/demo/src/helpers.rs" && d.span.is_some()));
+  assert!(
+    vfs_diags.iter().all(|d| d.file.as_str() == "crates/demo/src/helpers.rs" && d.span.is_some())
+  );
   assert!(vfs_diags.iter().any(|d| d.message.contains("`test_only_helper`")));
   assert!(vfs_diags.iter().any(|d| d.message.contains("`TEST_ONLY_CONST`")));
 
-  let helpers_src = vfs.read_utf8("crates/demo/src/helpers.rs").expect("helpers.rs");
-  let helper_diag =
-    vfs_diags.iter().find(|d| d.message.contains("`test_only_helper`")).expect("diag");
-  let sp = helper_diag.span.expect("span");
+  let helpers_path = RepoPath::new("crates/demo/src/helpers.rs");
+  let helpers_src = vfs.read_utf8(&helpers_path).expect("helpers.rs");
+  let sp = vfs_diags
+    .iter()
+    .find(|d| d.message.contains("`test_only_helper`"))
+    .expect("diag")
+    .span
+    .expect("span");
   assert_eq!(&helpers_src[sp.start()..sp.end()], "test_only_helper");
 
-  let file_diags: Vec<_> = crate::check_file(&vfs, &cfg, "crates/demo/src/helpers.rs")
+  let file_diags: Vec<_> = crate::check_file(&vfs, &cfg, &helpers_path)
     .expect("check_file")
     .into_iter()
     .filter(|d| d.rule == "rust-test-only-pub")
@@ -89,7 +97,7 @@ fn checks_helpers() {
   assert_eq!(file_diags, vfs_diags);
 
   for clean_rel in ["crates/demo/src/caller.rs", "crates/demo/src/helpers_test.rs"] {
-    let clean_diags: Vec<_> = crate::check_file(&vfs, &cfg, clean_rel)
+    let clean_diags: Vec<_> = crate::check_file(&vfs, &cfg, &RepoPath::new(clean_rel))
       .expect("check_file clean")
       .into_iter()
       .filter(|d| d.rule == "rust-test-only-pub")
@@ -168,7 +176,7 @@ pub(super) fn test_only_reexport() -> u32 {
     .collect();
   assert_eq!(diags.len(), 2, "{diags:?}");
   assert!(
-    diags.iter().all(|d| d.file == "crates/demo/src/facade.rs"),
+    diags.iter().all(|d| d.file.as_str() == "crates/demo/src/facade.rs"),
     "enc.rs LocalOut and Bound must stay live; only facade.rs dead items flagged: {diags:?}"
   );
   assert!(diags.iter().any(|d| d.message.contains("`test_only_reexport`")), "{diags:?}");

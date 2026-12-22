@@ -27,7 +27,7 @@ use oxc_syntax::scope::ScopeFlags;
 
 use super::queries::{property_key_name, unwrap_type_expr};
 use crate::config::{TarskiConfig, line_number_at_offset};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::comments::check_comment_text;
 
 const TS_COMMENT_SUPPRESSIONS: &[&str] =
@@ -84,14 +84,14 @@ pub(super) fn ts_program_uses_allowed_suppression(
 }
 
 pub(super) fn check_ts_ast_hygiene(
-  file: (&str, &str),
+  file: (&RepoPath, &str),
   program: &Program<'_>,
   cfg: &TarskiConfig,
   scope: TsHygieneScope,
   diags: &mut Vec<Diagnostic>,
 ) {
   let (rel, content) = file;
-  let is_allowed_boundary = cfg.topology.allowed_suppression_paths.contains(rel);
+  let is_allowed_boundary = cfg.topology.allowed_suppression_paths.contains(rel.as_str());
   let allow_suppression = scope.is_test || is_allowed_boundary;
 
   for comment in &program.comments {
@@ -145,7 +145,7 @@ impl<'a> Visit<'a> for DoubleUnknownFinder {
 }
 
 struct TsHygieneVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   is_test: bool,
   allow_suppression: bool,
@@ -229,7 +229,7 @@ impl<'a> Visit<'a> for TsHygieneVisitor<'_> {
 }
 
 fn check_return_type_tuple(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   return_type: Option<&TSTypeAnnotation<'_>>,
   diags: &mut Vec<Diagnostic>,
@@ -291,7 +291,7 @@ fn is_double_unknown_cast(expr: &Expression<'_>) -> bool {
 }
 
 fn check_exported_ts_bool_params(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   stmts: &[Statement<'_>],
   diags: &mut Vec<Diagnostic>,
@@ -359,7 +359,7 @@ const fn is_public_ts_method(method: &MethodDefinition<'_>) -> bool {
 }
 
 fn check_ts_bool_params(
-  rel: &str,
+  rel: &RepoPath,
   line: usize,
   name: &str,
   params: &FormalParameters<'_>,

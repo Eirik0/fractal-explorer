@@ -1,12 +1,13 @@
 use super::super::parser::parse_stylesheet;
 use super::{analyze_stylesheet, check_var_parity};
-use crate::diagnostics::{Diagnostic, apply_text_edits, select_non_overlapping_edits};
+use crate::diagnostics::{Diagnostic, RepoPath, apply_text_edits, select_non_overlapping_edits};
 
 fn lint_css(src: &str) -> Vec<Diagnostic> {
+  let path = RepoPath::new("src/app.css");
   let sheet = parse_stylesheet(src);
   let mut diags = Vec::new();
-  let usage = analyze_stylesheet("src/app.css", src, &sheet, &mut diags);
-  check_var_parity("src/app.css", src, &usage.references, &usage.defined, &mut diags);
+  let usage = analyze_stylesheet(&path, src, &sheet, &mut diags);
+  check_var_parity(&path, src, &usage.references, &usage.defined, &mut diags);
   diags
 }
 
@@ -130,7 +131,7 @@ fn css_property_order_slot_permutes_around_custom_props_comments_and_missing_sem
 ";
   let diags = lint_css(src);
   assert!(diags.iter().all(|d| d.rule == "css-property-order" && !d.edits.is_empty()), "{diags:?}");
-  let edits = select_non_overlapping_edits(src, "src/app.css", &diags);
+  let edits = select_non_overlapping_edits(src, &RepoPath::new("src/app.css"), &diags);
   let fixed = apply_text_edits(src, &edits).unwrap();
   let expected = "\
 .card {

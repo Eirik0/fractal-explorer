@@ -23,12 +23,12 @@ use oxc_span::GetSpan;
 
 use super::queries::{property_key_name, span_to_byte_span, ts_diag};
 use crate::config::line_number_at_offset;
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 use crate::rules::ordering::{BandEntry, check_monotonic_bands};
 use crate::rules::stepdown::{StepdownNode, check_tiered_call_dag_stepdown};
 
 pub(super) fn check_ts_outline(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   program: &Program<'_>,
   diags: &mut Vec<Diagnostic>,
@@ -40,7 +40,7 @@ pub(super) fn check_ts_outline(
 }
 
 struct TsClassOutlineVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   diags: &'a mut Vec<Diagnostic>,
 }
@@ -83,7 +83,7 @@ struct TsFnItem<'a, 'b> {
 }
 
 fn check_ts_import_band(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   stmts: &[Statement<'_>],
   diags: &mut Vec<Diagnostic>,
@@ -107,7 +107,7 @@ fn check_ts_import_band(
 }
 
 fn check_ts_module_stepdown(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   stmts: &[Statement<'_>],
   diags: &mut Vec<Diagnostic>,
@@ -402,7 +402,12 @@ struct TsClassMethod<'a, 'b> {
   callable: TsCallableBody<'a, 'b>,
 }
 
-fn check_ts_class_stepdown(rel: &str, source: &str, cls: &Class<'_>, diags: &mut Vec<Diagnostic>) {
+fn check_ts_class_stepdown(
+  rel: &RepoPath,
+  source: &str,
+  cls: &Class<'_>,
+  diags: &mut Vec<Diagnostic>,
+) {
   let cls_name = cls.id.as_ref().map_or_else(|| "<anonymous>".to_owned(), |id| id.name.to_string());
   let mut methods: Vec<TsClassMethod<'_, '_>> = Vec::new();
 
@@ -493,7 +498,7 @@ fn classify_class_method(
 }
 
 fn check_ts_class_method_dag(
-  rel: &str,
+  rel: &RepoPath,
   methods: &[TsClassMethod<'_, '_>],
   diags: &mut Vec<Diagnostic>,
 ) {
@@ -524,7 +529,7 @@ fn check_ts_class_method_dag(
   );
 }
 
-fn check_ts_fn_tiers(rel: &str, items: &[TsFnItem<'_, '_>], diags: &mut Vec<Diagnostic>) {
+fn check_ts_fn_tiers(rel: &RepoPath, items: &[TsFnItem<'_, '_>], diags: &mut Vec<Diagnostic>) {
   let nodes: Vec<StepdownNode<'_, u8, TsCallableBody<'_, '_>>> = items
     .iter()
     .map(|item| StepdownNode {

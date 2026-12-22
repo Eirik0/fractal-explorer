@@ -12,11 +12,12 @@ use std::{fs, thread};
 use tarski_core::config::{
   DEFAULT_CONFIG_NAME,
   TarskiConfig,
+  WaiverBaseline,
   parse_baseline,
   parse_config,
   parse_project_manifest_rel,
 };
-use tarski_core::diagnostics::{LintError, normalize_rel_path};
+use tarski_core::diagnostics::{LintError, RepoPath, normalize_rel_path};
 use tarski_core::vfs::walk_repo_files;
 
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -42,29 +43,29 @@ struct CachedGitBinary {
 
 pub(crate) fn load_config(repo_root: &Path) -> Result<TarskiConfig, LintError> {
   let policy_raw = read_utf8(&repo_root.join(DEFAULT_CONFIG_NAME))?;
-  let project_rel = parse_project_manifest_rel(&policy_raw);
-  let project_path = repo_root.join(&project_rel);
-  if project_path.is_file() {
-    let project_raw = read_utf8(&project_path)?;
-    parse_config(&policy_raw, Some((&project_rel, &project_raw)))
-  } else {
-    parse_config(&policy_raw, None)
+  if let Some(project_rel) = parse_project_manifest_rel(&policy_raw) {
+    let project_path = repo_root.join(&project_rel);
+    if project_path.is_file() {
+      let project_raw = read_utf8(&project_path)?;
+      return parse_config(&policy_raw, Some((&project_rel, &project_raw)));
+    }
   }
+  parse_config(&policy_raw, None)
 }
 
 pub(crate) fn load_baseline(
   repo_root: &Path,
-  baseline_rel: &str,
-) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
-  let path = repo_root.join(baseline_rel);
+  baseline_path: &RepoPath,
+) -> Result<WaiverBaseline, LintError> {
+  let path = repo_root.join(baseline_path);
   if !path.is_file() {
     return Ok(BTreeMap::new());
   }
   let raw = read_utf8(&path)?;
-  parse_baseline(&raw, baseline_rel)
+  parse_baseline(&raw, baseline_path)
 }
 
-pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<String>, LintError> {
+pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, LintError> {
   if repo_root.join(".git").exists()
     && let Ok(git_files) = discover_via_git(repo_root)
   {
@@ -250,13 +251,12 @@ fn unwrap_git_for_windows_shim(resolved: PathBuf) -> PathBuf {
   resolved
 }
 
-fn discover_via_git(repo_root: &Path) -> Result<Vec<String>, LintError> {
+fn discover_via_git(repo_root: &Path) -> Result<Vec<RepoPath>, LintError> {
   let raw =
     run_git_stdout(repo_root, &["ls-files", "--cached", "--others", "--exclude-standard", "-z"])?;
-  let mut paths: Vec<String> = raw
+  let mut paths: Vec<RepoPath> = raw
     .split('\0')
-    .filter(|entry| !entry.is_empty())
-    .map(normalize_rel_path)
+    .filter_map(|entry| RepoPath::try_new(entry).ok())
     .filter(|rel| repo_root.join(rel).is_file())
     .collect();
   paths.sort();

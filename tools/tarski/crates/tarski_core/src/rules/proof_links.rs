@@ -23,14 +23,14 @@ use super::proofs::{
 };
 use super::text_fix::LineIndex;
 use crate::config::{ProofsConfig, TarskiConfig, is_governed_markdown};
-use crate::diagnostics::{ByteSpan, LintError, normalize_rel_path};
+use crate::diagnostics::{ByteSpan, LintError, RepoPath};
 use crate::vfs::RepoVfs;
 
 /// Resolved `<id>#<slug>` `proof-ref:` citation span inside a source or Markdown document.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ProofRefLink {
   pub span: ByteSpan,
-  pub target_file: String,
+  pub target_file: RepoPath,
   pub target_line: usize,
   pub target_id: String,
   pub target_slug: String,
@@ -40,24 +40,23 @@ pub struct ProofRefLink {
 pub(crate) fn resolve_proof_links_in_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  rel_path: &str,
+  path: &RepoPath,
 ) -> Result<Vec<ProofRefLink>, LintError> {
-  let norm = normalize_rel_path(rel_path);
-  if !vfs.is_file(&norm) {
+  if !vfs.is_file(path) {
     return Ok(Vec::new());
   }
-  let source = vfs.read_utf8(&norm)?;
+  let source = vfs.read_utf8(path)?;
   let marker = cfg.proofs.marker();
   if !source.contains(&marker) {
     return Ok(Vec::new());
   }
 
-  let ext = Path::new(&norm).extension().and_then(|e| e.to_str()).unwrap_or_default();
+  let ext = Path::new(path.as_str()).extension().and_then(|e| e.to_str()).unwrap_or_default();
   let proofs_prefix = cfg.proofs.dir_prefix();
   let is_supported = ext.eq_ignore_ascii_case("rs")
     || ext.eq_ignore_ascii_case("ts")
     || ext.eq_ignore_ascii_case("py")
-    || is_governed_markdown(&norm, &proofs_prefix);
+    || is_governed_markdown(path.as_str(), &proofs_prefix);
   if !is_supported {
     return Ok(Vec::new());
   }
@@ -67,7 +66,7 @@ pub(crate) fn resolve_proof_links_in_file(
   if ext.eq_ignore_ascii_case("rs") {
     collect_rust_proof_links(source, &corpus, &cfg.proofs, &mut links);
   } else if ext.eq_ignore_ascii_case("ts") {
-    collect_ts_proof_links(&norm, source, &corpus, &cfg.proofs, &mut links);
+    collect_ts_proof_links(path.as_str(), source, &corpus, &cfg.proofs, &mut links);
   } else if ext.eq_ignore_ascii_case("py") {
     collect_python_proof_links(source, &corpus, &cfg.proofs, &mut links);
   } else if ext.eq_ignore_ascii_case("md") {
@@ -294,7 +293,7 @@ fn try_push_resolved_link(
   };
   links.push(ProofRefLink {
     span,
-    target_file: target_file.to_owned(),
+    target_file: target_file.clone(),
     target_line,
     target_id: proof_id.to_owned(),
     target_slug: slug.to_owned(),

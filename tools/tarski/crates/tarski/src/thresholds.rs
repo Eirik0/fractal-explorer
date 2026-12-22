@@ -13,7 +13,7 @@ use tarski_core::config::{
   parse_baseline_waiver_set,
   strip_jsonc_comments,
 };
-use tarski_core::diagnostics::{Diagnostic, LintError, normalize_rel_path};
+use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath, normalize_rel_path};
 
 use crate::repo_io::{read_git_blobs_at_rev, read_utf8, run_git_stdout, validate_git_ref};
 
@@ -77,12 +77,12 @@ fn read_base_blobs(
   cfg: &TarskiConfig,
 ) -> Result<BTreeMap<String, String>, LintError> {
   let mut paths: BTreeSet<String> = BTreeSet::from([
-    cfg.general.baseline_path.clone(),
+    cfg.general.baseline_path.as_str().to_owned(),
     DEFAULT_CONFIG_NAME.to_owned(),
-    normalize_rel_path(&cfg.general.project_manifest_path),
+    cfg.general.project_manifest_path.as_str().to_owned(),
   ]);
   for spec in &cfg.thresholds {
-    paths.insert(spec.file.clone());
+    paths.insert(spec.file.as_str().to_owned());
   }
   let ordered: Vec<String> = paths.into_iter().collect();
   read_git_blobs_at_rev(repo_root, base_ref, &ordered)
@@ -94,13 +94,13 @@ fn compare_threshold_spec(
   spec: &ThresholdSpec,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let Some(base_raw) = base_blobs.get(&spec.file) else {
+  let Some(base_raw) = base_blobs.get(spec.file.as_str()) else {
     return Ok(());
   };
   let cur_path = repo_root.join(&spec.file);
   if !cur_path.is_file() {
     diags.push(Diagnostic::error(
-      spec.file.clone(),
+      &spec.file,
       1,
       "threshold-relaxation",
       format!("PR touches Stratum S1 and deletes threshold config '{}'.", spec.file),
@@ -117,7 +117,7 @@ fn compare_threshold_spec(
     };
     if is_threshold_rule_disabled(&cur_json, key) {
       diags.push(Diagnostic::error(
-        spec.file.clone(),
+        &spec.file,
         1,
         "threshold-relaxation",
         format!(
@@ -130,7 +130,7 @@ fn compare_threshold_spec(
     match lookup_dotted_number(&cur_json, key) {
       None => {
         diags.push(Diagnostic::error(
-          spec.file.clone(),
+          &spec.file,
           1,
           "threshold-relaxation",
           format!(
@@ -141,7 +141,7 @@ fn compare_threshold_spec(
       }
       Some(cur_num) if base_num > 0.0 && cur_num <= 0.0 => {
         diags.push(Diagnostic::error(
-          spec.file.clone(),
+          &spec.file,
           1,
           "threshold-relaxation",
           format!(
@@ -152,7 +152,7 @@ fn compare_threshold_spec(
       }
       Some(cur_num) if cur_num > base_num => {
         diags.push(Diagnostic::error(
-          spec.file.clone(),
+          &spec.file,
           1,
           "threshold-relaxation",
           format!(
@@ -168,19 +168,19 @@ fn compare_threshold_spec(
 }
 
 fn parse_config_as_json(
-  file: &str,
+  file: &RepoPath,
   format: &str,
   raw: &str,
 ) -> Result<serde_json::Value, LintError> {
   if format == "toml" {
     let val: toml::Value = toml::from_str(raw)
-      .map_err(|err| LintError::Parse { path: file.to_owned(), message: err.to_string() })?;
+      .map_err(|err| LintError::Parse { path: file.clone(), message: err.to_string() })?;
     serde_json::to_value(val)
-      .map_err(|err| LintError::Parse { path: file.to_owned(), message: err.to_string() })
+      .map_err(|err| LintError::Parse { path: file.clone(), message: err.to_string() })
   } else {
     let cleaned = strip_jsonc_comments(raw);
     serde_json::from_str(&cleaned)
-      .map_err(|err| LintError::Parse { path: file.to_owned(), message: err.to_string() })
+      .map_err(|err| LintError::Parse { path: file.clone(), message: err.to_string() })
   }
 }
 
@@ -225,10 +225,10 @@ fn compare_baseline_and_suppressions(
 ) -> Result<(), LintError> {
   let waiver_file = &cfg.general.baseline_path;
   let cur_waiver_path = repo_root.join(waiver_file);
-  let old_base_raw = base_blobs.get(waiver_file);
+  let old_base_raw = base_blobs.get(waiver_file.as_str());
   let old_cfg_raw = base_blobs.get(DEFAULT_CONFIG_NAME);
-  let project_rel = normalize_rel_path(&cfg.general.project_manifest_path);
-  let old_proj_raw = base_blobs.get(&project_rel);
+  let project_rel = &cfg.general.project_manifest_path;
+  let old_proj_raw = base_blobs.get(project_rel.as_str());
 
   if cur_waiver_path.is_file()
     && (old_base_raw.is_some() || old_cfg_raw.is_some() || old_proj_raw.is_some())
@@ -238,21 +238,22 @@ fn compare_baseline_and_suppressions(
       None => BTreeSet::new(),
     };
     let new_waivers = parse_baseline_waiver_set(&read_utf8(&cur_waiver_path)?, waiver_file)?;
-    let added_waivers: Vec<&(String, String)> = new_waivers.difference(&old_waivers).collect();
+    let added_waivers: Vec<&(RepoPath, String)> = new_waivers.difference(&old_waivers).collect();
     let renamed_new_to_old = if !added_waivers.is_empty() && !old_waivers.is_empty() {
       collect_renamed_paths(repo_root, base_ref)?
     } else {
       BTreeMap::new()
     };
     for (file, rule) in added_waivers {
-      if let Some(old_file) = renamed_new_to_old.get(file)
+      if let Some(old_file) =
+        renamed_new_to_old.get(file.as_str()).and_then(|old| RepoPath::try_new(old).ok())
         && old_waivers.contains(&(old_file.clone(), rule.clone()))
-        && !new_waivers.contains(&(old_file.clone(), rule.clone()))
+        && !new_waivers.contains(&(old_file, rule.clone()))
       {
         continue;
       }
       diags.push(Diagnostic::error(
-        waiver_file.clone(),
+        waiver_file,
         1,
         "threshold-relaxation",
         format!("PR touches Stratum S1 and adds {waiver_file} waiver '{file}' -> '{rule}'."),
@@ -273,12 +274,12 @@ fn compare_allowed_suppression_paths(
   cfg: &TarskiConfig,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let project_rel = normalize_rel_path(&cfg.general.project_manifest_path);
+  let project_rel = &cfg.general.project_manifest_path;
   let mut old_suppressions = BTreeSet::new();
   if let Some(raw) = base_blobs.get(DEFAULT_CONFIG_NAME) {
     old_suppressions.extend(extract_allowed_suppression_paths(raw));
   }
-  if let Some(raw) = base_blobs.get(&project_rel) {
+  if let Some(raw) = base_blobs.get(project_rel.as_str()) {
     old_suppressions.extend(extract_allowed_suppression_paths(raw));
   }
   let added_suppressions: Vec<&String> =
@@ -291,8 +292,9 @@ fn compare_allowed_suppression_paths(
   } else {
     collect_renamed_paths(repo_root, base_ref)?
   };
-  let cur_proj_suppressions = read_utf8(&repo_root.join(&project_rel))
+  let cur_proj_suppressions = read_utf8(&repo_root.join(project_rel))
     .map_or_default(|raw| extract_allowed_suppression_paths(&raw));
+  let default_cfg_path = RepoPath::new(DEFAULT_CONFIG_NAME);
   for added in added_suppressions {
     if let Some(old_file) = renamed_new_to_old.get(added)
       && old_suppressions.contains(old_file)
@@ -300,11 +302,8 @@ fn compare_allowed_suppression_paths(
     {
       continue;
     }
-    let attr_file = if cur_proj_suppressions.contains(added) {
-      project_rel.as_str()
-    } else {
-      DEFAULT_CONFIG_NAME
-    };
+    let attr_file =
+      if cur_proj_suppressions.contains(added) { project_rel } else { &default_cfg_path };
     diags.push(Diagnostic::error(
       attr_file,
       1,

@@ -5,13 +5,18 @@ use super::{
   check_python_test_properties,
   python_file_has_executable_code,
 };
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 
 fn run_guards(src: &str) -> Vec<Diagnostic> {
   let parsed = ruff_python_parser::parse_unchecked_source(src, PySourceType::Python);
   assert!(parsed.has_no_syntax_errors(), "{:?}", parsed.errors());
   let mut diags = Vec::new();
-  check_python_signatures_and_bodies("tools/sample.py", src, &parsed.syntax().body, &mut diags);
+  check_python_signatures_and_bodies(
+    &RepoPath::new("tools/sample.py"),
+    src,
+    &parsed.syntax().body,
+    &mut diags,
+  );
   diags
 }
 
@@ -19,7 +24,12 @@ fn run_test_props(src: &str) -> Vec<Diagnostic> {
   let parsed = ruff_python_parser::parse_unchecked_source(src, PySourceType::Python);
   assert!(parsed.has_no_syntax_errors(), "{:?}", parsed.errors());
   let mut diags = Vec::new();
-  check_python_test_properties("tools/sample_test.py", src, &parsed.syntax().body, &mut diags);
+  check_python_test_properties(
+    &RepoPath::new("tools/sample_test.py"),
+    src,
+    &parsed.syntax().body,
+    &mut diags,
+  );
   diags
 }
 

@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{CrateMountMap, RustFileContext, check_rust_file};
 use crate::config::TarskiConfig;
+use crate::diagnostics::RepoPath;
 use crate::rules::proof_symbols::ProofCorpus;
 use crate::rules::proofs::ProofRefTracker;
 
@@ -22,7 +23,7 @@ pub fn entry(flag_a: bool, flag_b: bool) {
   let mut mounted = CrateMountMap::new();
   let mut diags = Vec::new();
   check_rust_file(
-    ("crates/core/src/lib.rs", src),
+    (&RepoPath::new("crates/core/src/lib.rs"), src),
     &ctx,
     &mut mounted,
     Some(&mut tracker),

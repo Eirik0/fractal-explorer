@@ -24,7 +24,7 @@ fn encodes_and_decodes_windows_and_posix_file_uris_with_percent_escapes_and_frag
 
   let lower_encoded = "file:///c%3A/workspace/my%20repo/src/lib.rs#L9";
   let rel = uri_to_repo_rel_path(Path::new(r"C:\workspace\my repo"), lower_encoded);
-  assert_eq!(rel.as_deref(), Some("src/lib.rs"));
+  assert_eq!(rel.as_ref().map(tarski_core::RepoPath::as_str), Some("src/lib.rs"));
 
   let outside = uri_to_repo_rel_path(
     Path::new(r"C:\workspace\my repo"),
@@ -35,7 +35,9 @@ fn encodes_and_decodes_windows_and_posix_file_uris_with_percent_escapes_and_frag
   let posix_uri = path_to_file_uri(Path::new("/home/dev/project/src/main.rs")).unwrap();
   assert_eq!(posix_uri, "file:///home/dev/project/src/main.rs");
   assert_eq!(
-    uri_to_repo_rel_path(Path::new("/home/dev/project"), &posix_uri).as_deref(),
+    uri_to_repo_rel_path(Path::new("/home/dev/project"), &posix_uri)
+      .as_ref()
+      .map(tarski_core::RepoPath::as_str),
     Some("src/main.rs")
   );
 

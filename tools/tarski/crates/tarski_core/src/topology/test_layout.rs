@@ -17,7 +17,7 @@ use crate::config::{
   has_ext,
   strip_jsonc_comments,
 };
-use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
+use crate::diagnostics::{Diagnostic, LintError, RepoPath, normalize_rel_path};
 use crate::lang::python_file_has_executable_code;
 use crate::rules::comments::is_test_case_filename;
 use crate::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
@@ -26,11 +26,10 @@ use crate::vfs::RepoVfs;
 pub(super) fn check_colocated_tests_and_it_roots(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for rel in vfs.files() {
-    check_single_colocated_or_it_file(vfs, cfg, file_set, rel, diags)?;
+    check_single_colocated_or_it_file(vfs, cfg, rel, diags)?;
   }
   Ok(())
 }
@@ -38,12 +37,11 @@ pub(super) fn check_colocated_tests_and_it_roots(
 pub(super) fn check_prod_tsconfig_test_exclusions(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for rel in &cfg.topology.production_tsconfigs {
-    if file_set.contains(rel.as_str()) {
-      check_single_prod_tsconfig(vfs, rel, file_set, diags)?;
+    if let Some(path) = vfs.find_file(rel) {
+      check_single_prod_tsconfig(vfs, path, diags)?;
     }
   }
   Ok(())
@@ -52,44 +50,42 @@ pub(super) fn check_prod_tsconfig_test_exclusions(
 pub(super) fn check_test_layout_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  check_single_colocated_or_it_file(vfs, cfg, file_set, rel, diags)?;
-  if cfg.topology.production_tsconfigs.iter().any(|p| p == rel) {
-    check_single_prod_tsconfig(vfs, rel, file_set, diags)?;
+  check_single_colocated_or_it_file(vfs, cfg, rel, diags)?;
+  if cfg.topology.production_tsconfigs.iter().any(|p| p == rel.as_str()) {
+    check_single_prod_tsconfig(vfs, rel, diags)?;
   }
   Ok(())
 }
 
 pub(super) fn stale_shell_entrypoint_reason(
   vfs: &RepoVfs,
-  file_set: &BTreeSet<&str>,
   entry: &str,
 ) -> Result<Option<&'static str>, LintError> {
-  if !file_set.contains(entry) {
+  let Some(path) = vfs.find_file(entry) else {
     return Ok(Some("does not exist in the repository"));
-  }
-  if is_test_like_path(entry) {
+  };
+  if is_test_like_path(path.as_str()) {
     return Ok(Some("is already a test path"));
   }
-  if !is_executable_prod_file(vfs, entry)? {
+  if !is_executable_prod_file(vfs, path)? {
     return Ok(Some("contains no executable production code"));
   }
-  if has_covering_test(entry, file_set) {
+  if has_covering_test(vfs, path.as_str()) {
     return Ok(Some("already has a covering test"));
   }
   Ok(None)
 }
 
 pub(super) fn find_leaked_ts_test(
-  file_set: &BTreeSet<&str>,
+  vfs: &RepoVfs,
   owner_prefix: &str,
   includes: &[&str],
   excludes: &[&str],
 ) -> Option<String> {
-  let mut targets = collect_included_ts_tests(file_set, owner_prefix, includes);
+  let mut targets = collect_included_ts_tests(vfs, owner_prefix, includes);
   targets.extend(synthesize_ts_test_probes(includes));
   targets.into_iter().find(|candidate| !matches_any_ts_glob(excludes, candidate))
 }
@@ -108,14 +104,14 @@ pub(super) fn matches_ts_glob(pattern: &str, local_rel: &str) -> bool {
 fn check_single_colocated_or_it_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let wrapped = format!("/{rel}");
-  if classify_stratum(&cfg.targets, rel) == Some(Stratum::S1)
+  let raw_rel = rel.as_str();
+  let wrapped = format!("/{raw_rel}");
+  if classify_stratum(&cfg.targets, raw_rel) == Some(Stratum::S1)
     && wrapped.contains("/tests/")
-    && has_ext(rel, "rs")
+    && has_ext(raw_rel, "rs")
   {
     let after_tests = wrapped.split_once("/tests/").map_or("", |(_, tail)| tail);
     if !after_tests.starts_with("it/") {
@@ -130,32 +126,32 @@ fn check_single_colocated_or_it_file(
   }
 
   if wrapped.contains("/testing/") {
-    check_testing_dir_file(rel, &wrapped, file_set, diags);
+    check_testing_dir_file(vfs, rel, &wrapped, diags);
     return Ok(());
   }
 
   if wrapped.ends_with("/testing.rs") {
-    check_testing_router_file(vfs, rel, &wrapped, file_set, diags)?;
+    check_testing_router_file(vfs, rel, &wrapped, diags)?;
     return Ok(());
   }
 
-  if is_rust_it_test_file(rel, &wrapped) {
+  if is_rust_it_test_file(raw_rel, &wrapped) {
     return Ok(());
   }
 
-  if is_non_it_tests_dir_code_file(rel, &wrapped) {
+  if is_non_it_tests_dir_code_file(raw_rel, &wrapped) {
     check_test_suite_dir_member(rel, diags);
     return Ok(());
   }
 
-  if let Some(owner_stem) = enclosing_test_dir_owner_stem(rel) {
-    check_colocated_test_suite_dir_file(rel, &owner_stem, file_set, diags);
+  if let Some(owner_stem) = enclosing_test_dir_owner_stem(raw_rel) {
+    check_colocated_test_suite_dir_file(vfs, rel, &owner_stem, diags);
     return Ok(());
   }
 
-  if is_test_case_filename(rel) {
-    if let Some(expected_prod) = strip_direct_test_suffix(rel)
-      && !file_set.contains(expected_prod.as_str())
+  if is_test_case_filename(raw_rel) {
+    if let Some(expected_prod) = strip_direct_test_suffix(raw_rel)
+      && vfs.find_file(&expected_prod).is_none()
     {
       diags.push(Diagnostic::error(
         rel,
@@ -167,10 +163,10 @@ fn check_single_colocated_or_it_file(
     return Ok(());
   }
 
-  if is_test_like_path(rel) || cfg.topology.shell_entrypoints.contains(rel) {
+  if is_test_like_path(raw_rel) || cfg.topology.shell_entrypoints.contains(raw_rel) {
     return Ok(());
   }
-  if is_executable_prod_file(vfs, rel)? && !has_covering_test(rel, file_set) {
+  if is_executable_prod_file(vfs, rel)? && !has_covering_test(vfs, raw_rel) {
     diags.push(Diagnostic::error(
       rel,
       1,
@@ -182,9 +178,9 @@ fn check_single_colocated_or_it_file(
 }
 
 fn check_testing_dir_file(
-  rel: &str,
+  vfs: &RepoVfs,
+  rel: &RepoPath,
   wrapped: &str,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) {
   let Some((before_testing, after_testing)) = wrapped.split_once("/testing/") else {
@@ -193,7 +189,7 @@ fn check_testing_dir_file(
   let before_dir = before_testing.trim_start_matches('/');
   if !before_testing.contains("/tests/")
     && let Some(owner_stem) = owner_stem_from_dir(before_dir)
-    && !check_enclosing_test_dir_owner(rel, &owner_stem, file_set, diags)
+    && !check_enclosing_test_dir_owner(vfs, rel, &owner_stem, diags)
   {
     return;
   }
@@ -208,9 +204,9 @@ fn check_testing_dir_file(
     ));
     return;
   }
-  if is_test_case_filename(rel)
-    && let Some(expected_helper) = strip_direct_test_suffix(rel)
-    && !file_set.contains(expected_helper.as_str())
+  if is_test_case_filename(rel.as_str())
+    && let Some(expected_helper) = strip_direct_test_suffix(rel.as_str())
+    && vfs.find_file(&expected_helper).is_none()
   {
     diags.push(Diagnostic::error(
       rel,
@@ -223,18 +219,17 @@ fn check_testing_dir_file(
 
 fn check_testing_router_file(
   vfs: &RepoVfs,
-  rel: &str,
+  rel: &RepoPath,
   wrapped: &str,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   if !wrapped.contains("/tests/")
-    && let Some(owner_stem) = enclosing_test_dir_owner_stem(rel)
-    && !check_enclosing_test_dir_owner(rel, &owner_stem, file_set, diags)
+    && let Some(owner_stem) = enclosing_test_dir_owner_stem(rel.as_str())
+    && !check_enclosing_test_dir_owner(vfs, rel, &owner_stem, diags)
   {
     return Ok(());
   }
-  if !has_sibling_rust_testing_member(rel, file_set)
+  if !has_sibling_rust_testing_member(vfs, rel.as_str())
     || !is_pure_rust_testing_router(vfs.read_utf8(rel)?)
   {
     diags.push(Diagnostic::error(
@@ -261,29 +256,30 @@ fn is_rust_it_test_file(rel: &str, wrapped: &str) -> bool {
 }
 
 fn check_colocated_test_suite_dir_file(
-  rel: &str,
+  vfs: &RepoVfs,
+  rel: &RepoPath,
   owner_stem: &str,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) {
-  if !check_enclosing_test_dir_owner(rel, owner_stem, file_set, diags) {
+  if !check_enclosing_test_dir_owner(vfs, rel, owner_stem, diags) {
     return;
   }
-  if has_ext(rel, "rs") || has_ext(rel, "ts") || has_ext(rel, "py") {
+  let raw_rel = rel.as_str();
+  if has_ext(raw_rel, "rs") || has_ext(raw_rel, "ts") || has_ext(raw_rel, "py") {
     check_test_suite_dir_member(rel, diags);
   }
 }
 
 fn check_enclosing_test_dir_owner(
-  rel: &str,
+  vfs: &RepoVfs,
+  rel: &RepoPath,
   owner_stem: &str,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> bool {
-  let Some(expected_prod) = owner_source_path(owner_stem, rel) else {
+  let Some(expected_prod) = owner_source_path(owner_stem, rel.as_str()) else {
     return true;
   };
-  if !file_set.contains(expected_prod.as_str()) {
+  if vfs.find_file(&expected_prod).is_none() {
     diags.push(Diagnostic::error(
       rel,
       1,
@@ -292,9 +288,9 @@ fn check_enclosing_test_dir_owner(
     ));
     return false;
   }
-  if let Some(ext) = Path::new(rel).extension().and_then(|e| e.to_str()) {
+  if let Some(ext) = Path::new(rel.as_str()).extension().and_then(|e| e.to_str()) {
     let direct_test = format!("{owner_stem}_test.{ext}");
-    if file_set.contains(direct_test.as_str()) {
+    if vfs.find_file(&direct_test).is_some() {
       diags.push(Diagnostic::error(
         rel,
         1,
@@ -308,9 +304,10 @@ fn check_enclosing_test_dir_owner(
   true
 }
 
-fn check_test_suite_dir_member(rel: &str, diags: &mut Vec<Diagnostic>) {
-  let file_name = Path::new(rel).file_name().and_then(|n| n.to_str()).unwrap_or_default();
-  if matches!(file_name, "__init__.py" | "conftest.py") || is_test_case_filename(rel) {
+fn check_test_suite_dir_member(rel: &RepoPath, diags: &mut Vec<Diagnostic>) {
+  let raw_rel = rel.as_str();
+  let file_name = Path::new(raw_rel).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+  if matches!(file_name, "__init__.py" | "conftest.py") || is_test_case_filename(raw_rel) {
     return;
   }
   diags.push(Diagnostic::error(
@@ -323,11 +320,11 @@ fn check_test_suite_dir_member(rel: &str, diags: &mut Vec<Diagnostic>) {
   ));
 }
 
-fn has_sibling_rust_testing_member(rel: &str, file_set: &BTreeSet<&str>) -> bool {
+fn has_sibling_rust_testing_member(vfs: &RepoVfs, rel: &str) -> bool {
   let prefix = rel
     .rsplit_once('/')
     .map_or_else(|| "testing/".to_owned(), |(parent_dir, _)| format!("{parent_dir}/testing/"));
-  file_set.range(prefix.as_str()..).take_while(|p| p.starts_with(&prefix)).any(|p| has_ext(p, "rs"))
+  vfs.files_with_prefix(&prefix).iter().any(|p| has_ext(p.as_str(), "rs"))
 }
 
 fn is_pure_rust_testing_router(source: &str) -> bool {
@@ -380,51 +377,53 @@ fn owner_stem_from_dir(dir: &str) -> Option<String> {
   None
 }
 
-fn has_covering_test(rel: &str, file_set: &BTreeSet<&str>) -> bool {
+fn has_covering_test(vfs: &RepoVfs, rel: &str) -> bool {
   let Some((stem_path, ext)) = rel.rsplit_once('.') else {
     return true;
   };
-  if has_test_file_or_suite_dir(stem_path, ext, file_set) {
+  if has_test_file_or_suite_dir(vfs, stem_path, ext) {
     return true;
   }
   if let Some((parent_dir, _)) = stem_path.rsplit_once('/')
-    && has_test_file_or_suite_dir(parent_dir, ext, file_set)
+    && has_test_file_or_suite_dir(vfs, parent_dir, ext)
   {
     return true;
   }
   false
 }
 
-fn has_test_file_or_suite_dir(stem_path: &str, ext: &str, file_set: &BTreeSet<&str>) -> bool {
+fn has_test_file_or_suite_dir(vfs: &RepoVfs, stem_path: &str, ext: &str) -> bool {
   let direct = format!("{stem_path}_test.{ext}");
-  if file_set.contains(direct.as_str()) {
+  if vfs.find_file(&direct).is_some() {
     return true;
   }
   let dir_prefix = format!("{stem_path}_test/");
   let expected_suffix = format!("_test.{ext}");
-  file_set.range(dir_prefix.as_str()..).take_while(|p| p.starts_with(&dir_prefix)).any(|p| {
-    let tail = &p[dir_prefix.len()..];
-    !tail.starts_with("testing/") && !tail.contains("/testing/") && p.ends_with(&expected_suffix)
+  vfs.files_with_prefix(&dir_prefix).iter().any(|p| {
+    let raw = p.as_str();
+    let tail = &raw[dir_prefix.len()..];
+    !tail.starts_with("testing/") && !tail.contains("/testing/") && raw.ends_with(&expected_suffix)
   })
 }
 
-fn is_executable_prod_file(vfs: &RepoVfs, rel: &str) -> Result<bool, LintError> {
-  if rel.ends_with(".config.ts")
-    || rel.ends_with(".d.ts")
-    || rel.ends_with("__init__.py")
-    || rel.ends_with("__main__.py")
+fn is_executable_prod_file(vfs: &RepoVfs, rel: &RepoPath) -> Result<bool, LintError> {
+  let raw_rel = rel.as_str();
+  if raw_rel.ends_with(".config.ts")
+    || raw_rel.ends_with(".d.ts")
+    || raw_rel.ends_with("__init__.py")
+    || raw_rel.ends_with("__main__.py")
   {
     return Ok(false);
   }
-  if has_ext(rel, "rs") {
+  if has_ext(raw_rel, "rs") {
     let content = vfs.read_utf8(rel)?;
     return Ok(rust_file_has_executable_code(content));
   }
-  if has_ext(rel, "ts") {
+  if has_ext(raw_rel, "ts") {
     let content = vfs.read_utf8(rel)?;
-    return Ok(ts_file_has_executable_code(rel, content));
+    return Ok(ts_file_has_executable_code(raw_rel, content));
   }
-  if has_ext(rel, "py") {
+  if has_ext(raw_rel, "py") {
     let content = vfs.read_utf8(rel)?;
     return Ok(python_file_has_executable_code(content));
   }
@@ -504,13 +503,12 @@ fn ts_decl_is_executable(decl: &Declaration<'_>) -> bool {
 
 fn check_single_prod_tsconfig(
   vfs: &RepoVfs,
-  rel: &str,
-  file_set: &BTreeSet<&str>,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let cleaned = strip_jsonc_comments(vfs.read_utf8(rel)?);
   let val: serde_json::Value = serde_json::from_str(&cleaned)
-    .map_err(|err| LintError::Parse { path: rel.to_owned(), message: err.to_string() })?;
+    .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
   let raw_includes = extract_json_string_array(&val, "include");
   let includes: Vec<&str> = if raw_includes.is_empty() { vec!["**/*"] } else { raw_includes };
   let excludes = extract_json_string_array(&val, "exclude");
@@ -526,7 +524,7 @@ fn check_single_prod_tsconfig(
   }
 
   let owner_prefix = tsconfig_owner_prefix(rel);
-  if let Some(leaked) = find_leaked_ts_test(file_set, &owner_prefix, &includes, &excludes) {
+  if let Some(leaked) = find_leaked_ts_test(vfs, &owner_prefix, &includes, &excludes) {
     diags.push(Diagnostic::error(
       rel,
       1,
@@ -544,25 +542,24 @@ fn extract_json_string_array<'a>(val: &'a serde_json::Value, key: &str) -> Vec<&
     .map_or_else(Vec::new, |arr| arr.iter().filter_map(serde_json::Value::as_str).collect())
 }
 
-fn tsconfig_owner_prefix(tsconfig_rel: &str) -> String {
-  Path::new(tsconfig_rel).parent().map_or_else(String::new, |parent| {
-    let norm = normalize_rel_path(&parent.to_string_lossy());
-    if norm.is_empty() { String::new() } else { format!("{norm}/") }
-  })
+fn tsconfig_owner_prefix(tsconfig_rel: &RepoPath) -> String {
+  let parent = tsconfig_rel.parent_dir();
+  if parent.is_empty() { String::new() } else { format!("{parent}/") }
 }
 
-fn collect_included_ts_tests(
-  file_set: &BTreeSet<&str>,
-  owner_prefix: &str,
-  includes: &[&str],
-) -> Vec<String> {
+fn collect_included_ts_tests(vfs: &RepoVfs, owner_prefix: &str, includes: &[&str]) -> Vec<String> {
+  let norm_prefix = normalize_rel_path(owner_prefix);
   let mut out = Vec::new();
-  for &path in file_set {
-    let maybe_local =
-      if owner_prefix.is_empty() { Some(path) } else { path.strip_prefix(owner_prefix) };
+  for path in vfs.files_with_prefix(&norm_prefix) {
+    let raw_path = path.as_str();
+    let maybe_local = if norm_prefix.is_empty() {
+      Some(raw_path)
+    } else {
+      raw_path.strip_prefix(norm_prefix.as_str())
+    };
     if let Some(local_rel) = maybe_local
-      && has_ext(path, "ts")
-      && is_test_like_path(path)
+      && has_ext(raw_path, "ts")
+      && is_test_like_path(raw_path)
       && matches_any_ts_glob(includes, local_rel)
     {
       out.push(local_rel.to_owned());

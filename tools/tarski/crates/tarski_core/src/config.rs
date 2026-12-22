@@ -6,10 +6,14 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::diagnostics::{Diagnostic, LintError, normalize_rel_path};
+use crate::diagnostics::{Diagnostic, LintError, RepoPath, canonical_rel_cow, normalize_rel_path};
 use crate::vfs::RepoVfs;
 
+pub type WaiverBaseline = BTreeMap<RepoPath, BTreeSet<String>>;
+
 pub const DEFAULT_CONFIG_NAME: &str = "tarski.toml";
+const DEFAULT_AGENTS_MD_PATH: &str = "AGENTS.md";
+const DEFAULT_BASELINE_PATH: &str = "tarski_waivers.toml";
 const DEFAULT_PROJECT_MANIFEST: &str = "project.toml";
 const DEFAULT_PROOFS_DIR: &str = "docs/proofs";
 const DEFAULT_PROOFS_PREFIX: &str = "proof-ref";
@@ -84,10 +88,10 @@ impl ProofsConfig {
   }
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct GeneralConfig {
   pub agents_md_hard_max_bytes: usize,
-  pub agents_md_path: String,
+  pub agents_md_path: RepoPath,
   pub agents_md_soft_max_bytes: usize,
   #[serde(default)]
   pub banned_barrel_filenames: Vec<String>,
@@ -95,7 +99,7 @@ pub struct GeneralConfig {
   pub banned_extensions: Vec<String>,
   #[serde(default)]
   pub banned_hub_stems: Vec<String>,
-  pub baseline_path: String,
+  pub baseline_path: RepoPath,
   pub max_directory_stems: usize,
   pub max_doc_fence_columns: usize,
   #[serde(default)]
@@ -103,7 +107,26 @@ pub struct GeneralConfig {
   #[serde(default)]
   pub max_file_lines: Option<usize>,
   #[serde(default = "default_project_manifest_path")]
-  pub project_manifest_path: String,
+  pub project_manifest_path: RepoPath,
+}
+
+impl Default for GeneralConfig {
+  fn default() -> Self {
+    Self {
+      agents_md_hard_max_bytes: 0,
+      agents_md_path: RepoPath::new(DEFAULT_AGENTS_MD_PATH),
+      agents_md_soft_max_bytes: 0,
+      banned_barrel_filenames: Vec::new(),
+      banned_extensions: Vec::new(),
+      banned_hub_stems: Vec::new(),
+      baseline_path: RepoPath::new(DEFAULT_BASELINE_PATH),
+      max_directory_stems: 0,
+      max_doc_fence_columns: 0,
+      max_file_bytes: None,
+      max_file_lines: None,
+      project_manifest_path: default_project_manifest_path(),
+    }
+  }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -156,7 +179,7 @@ pub struct TargetSpec {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ThresholdSpec {
-  pub file: String,
+  pub file: RepoPath,
   pub format: String,
   pub keys: Vec<String>,
 }
@@ -164,12 +187,12 @@ pub struct ThresholdSpec {
 #[derive(Clone, Debug, Deserialize)]
 pub struct ContractSpec {
   pub constants: Vec<String>,
-  pub output: String,
+  pub output: RepoPath,
   pub sources: Vec<String>,
   pub types: Vec<String>,
 }
 
-pub type WaiverSet = BTreeSet<(String, String)>;
+pub type WaiverSet = BTreeSet<(RepoPath, String)>;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 struct FrameworkTopologyManifest {
@@ -220,30 +243,31 @@ struct BaselineDocument {
 ///
 /// Returns `LintError` when a manifest cannot be read as UTF-8 or parsed as TOML.
 pub fn load_config_from_vfs(vfs: &RepoVfs) -> Result<TarskiConfig, LintError> {
-  let policy_raw = vfs.read_utf8(DEFAULT_CONFIG_NAME)?;
-  let project_rel = parse_project_manifest_rel(policy_raw);
-  if vfs.is_file(&project_rel) {
-    let project_raw = vfs.read_utf8(&project_rel)?;
-    parse_config(policy_raw, Some((&project_rel, project_raw)))
+  let policy_raw = vfs.read_utf8(&RepoPath::new(DEFAULT_CONFIG_NAME))?;
+  if let Some(project_path) = parse_project_manifest_rel(policy_raw)
+    && vfs.is_file(&project_path)
+  {
+    let project_raw = vfs.read_utf8(&project_path)?;
+    parse_config(policy_raw, Some((&project_path, project_raw)))
   } else {
     parse_config(policy_raw, None)
   }
 }
 
-/// Load all rule waivers from `baseline_rel` inside `vfs`, if present.
+/// Load all rule waivers from `baseline_path` inside `vfs`, if present.
 ///
 /// # Errors
 ///
 /// Returns `LintError` when an existing waiver file is unreadable or invalid TOML.
 pub fn load_baseline_from_vfs(
   vfs: &RepoVfs,
-  baseline_rel: &str,
-) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
-  if !vfs.is_file(baseline_rel) {
+  baseline_path: &RepoPath,
+) -> Result<WaiverBaseline, LintError> {
+  if !vfs.is_file(baseline_path) {
     return Ok(BTreeMap::new());
   }
-  let raw = vfs.read_utf8(baseline_rel)?;
-  parse_baseline(raw, baseline_rel)
+  let raw = vfs.read_utf8(baseline_path)?;
+  parse_baseline(raw, baseline_path)
 }
 
 /// Parse `tarski.toml` policy text and optional `project.toml` manifest text.
@@ -253,34 +277,35 @@ pub fn load_baseline_from_vfs(
 /// Returns `LintError::Parse` when either TOML document fails deserialization.
 pub fn parse_config(
   policy_raw: &str,
-  project_raw: Option<(&str, &str)>,
+  project_raw: Option<(&RepoPath, &str)>,
 ) -> Result<TarskiConfig, LintError> {
   let policy: PolicyManifest = toml::from_str(policy_raw).map_err(|err| LintError::Parse {
-    path: DEFAULT_CONFIG_NAME.to_owned(),
+    path: RepoPath::new(DEFAULT_CONFIG_NAME),
     message: err.to_string(),
   })?;
   let project = match project_raw {
-    Some((project_rel, raw)) => Some(toml::from_str::<ProjectManifest>(raw).map_err(|err| {
-      LintError::Parse { path: project_rel.to_owned(), message: err.to_string() }
-    })?),
+    Some((project_path, raw)) => Some(
+      toml::from_str::<ProjectManifest>(raw)
+        .map_err(|err| LintError::Parse { path: project_path.clone(), message: err.to_string() })?,
+    ),
     None => None,
   };
   Ok(merge_manifests(policy, project))
 }
 
 #[must_use]
-pub fn parse_project_manifest_rel(policy_raw: &str) -> String {
-  let rel = toml::from_str::<toml::Value>(policy_raw)
-    .ok()
-    .and_then(|val| {
-      val
-        .get("general")
-        .and_then(|general| general.get("project_manifest_path"))
-        .and_then(toml::Value::as_str)
-        .map(str::to_owned)
-    })
-    .unwrap_or_else(default_project_manifest_path);
-  normalize_rel_path(&rel)
+pub fn parse_project_manifest_rel(policy_raw: &str) -> Option<RepoPath> {
+  let raw = toml::from_str::<toml::Value>(policy_raw).ok().and_then(|val| {
+    val
+      .get("general")
+      .and_then(|general| general.get("project_manifest_path"))
+      .and_then(toml::Value::as_str)
+      .map(str::to_owned)
+  });
+  raw.map_or_else(
+    || Some(default_project_manifest_path()),
+    |explicit| RepoPath::try_new(&explicit).ok(),
+  )
 }
 
 #[must_use]
@@ -307,17 +332,16 @@ pub fn extract_allowed_suppression_paths(raw_toml: &str) -> BTreeSet<String> {
 ///
 /// # Errors
 ///
-/// Returns `LintError::Parse` when the waiver file is invalid TOML.
-pub fn parse_baseline(
-  raw: &str,
-  baseline_rel: &str,
-) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
+/// Returns `LintError::Parse` when the waiver file is invalid TOML or contains an invalid path.
+pub fn parse_baseline(raw: &str, baseline_path: &RepoPath) -> Result<WaiverBaseline, LintError> {
   let doc: BaselineDocument = toml::from_str(raw)
-    .map_err(|err| LintError::Parse { path: baseline_rel.to_owned(), message: err.to_string() })?;
-  let mut normalized = BTreeMap::new();
+    .map_err(|err| LintError::Parse { path: baseline_path.clone(), message: err.to_string() })?;
+  let mut normalized: WaiverBaseline = BTreeMap::new();
   for (file, rules) in doc.entries {
+    let path = RepoPath::try_new(&file)
+      .map_err(|err| LintError::Parse { path: baseline_path.clone(), message: err.to_string() })?;
     if !rules.is_empty() {
-      normalized.insert(normalize_rel_path(&file), rules);
+      normalized.entry(path).or_default().extend(rules);
     }
   }
   Ok(normalized)
@@ -327,16 +351,17 @@ pub fn parse_baseline(
 ///
 /// # Errors
 ///
-/// Returns `LintError::Parse` when the waiver file is invalid TOML.
+/// Returns `LintError::Parse` when the waiver file is invalid TOML or contains an invalid path.
 pub fn parse_baseline_waiver_set(
   raw_toml: &str,
-  baseline_rel: &str,
+  baseline_path: &RepoPath,
 ) -> Result<WaiverSet, LintError> {
   let doc: BaselineDocument = toml::from_str(raw_toml)
-    .map_err(|err| LintError::Parse { path: baseline_rel.to_owned(), message: err.to_string() })?;
+    .map_err(|err| LintError::Parse { path: baseline_path.clone(), message: err.to_string() })?;
   let mut set = BTreeSet::new();
   for (file, rules) in doc.entries {
-    let norm = normalize_rel_path(&file);
+    let norm = RepoPath::try_new(&file)
+      .map_err(|err| LintError::Parse { path: baseline_path.clone(), message: err.to_string() })?;
     for rule in rules {
       set.insert((norm.clone(), rule));
     }
@@ -347,27 +372,28 @@ pub fn parse_baseline_waiver_set(
 #[must_use]
 pub fn filter_and_check_baseline(
   raw_diags: Vec<Diagnostic>,
-  baseline: &BTreeMap<String, BTreeSet<String>>,
-  baseline_rel: &str,
+  baseline: &WaiverBaseline,
+  baseline_path: &RepoPath,
 ) -> Vec<Diagnostic> {
-  let mut fired_by_file: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+  let mut fired_by_target: BTreeMap<RepoPath, BTreeSet<String>> = BTreeMap::new();
   let mut active = Vec::new();
   for diag in raw_diags {
-    fired_by_file.entry(diag.file.clone()).or_default().insert(diag.rule.clone());
-    let is_baselined = baseline.get(&diag.file).is_some_and(|rules| rules.contains(&diag.rule));
+    let target = diag.waiver_key();
+    fired_by_target.entry(target.clone()).or_default().insert(diag.rule.clone());
+    let is_baselined = baseline.get(target).is_some_and(|rules| rules.contains(&diag.rule));
     if !is_baselined {
       active.push(diag);
     }
   }
   for (file, base_rules) in baseline {
-    let fired = fired_by_file.get(file);
+    let fired = fired_by_target.get(file);
     for rule in base_rules {
       if !fired.is_some_and(|set| set.contains(rule)) {
         active.push(Diagnostic::error(
-          file.clone(),
+          file,
           1,
           "stale-baseline",
-          format!("Stale baseline entry '{rule}' in {baseline_rel}; remove unused rule waiver."),
+          format!("Stale baseline entry '{rule}' in {baseline_path}; remove unused rule waiver."),
         ));
       }
     }
@@ -380,7 +406,7 @@ pub fn filter_and_check_baseline(
 #[must_use]
 pub fn filter_file_baseline(
   raw_diags: Vec<Diagnostic>,
-  baseline: &BTreeMap<String, BTreeSet<String>>,
+  baseline: &WaiverBaseline,
 ) -> Vec<Diagnostic> {
   let mut active: Vec<Diagnostic> = raw_diags
     .into_iter()
@@ -393,7 +419,7 @@ pub fn filter_file_baseline(
 
 #[must_use]
 pub fn classify_stratum(targets: &[TargetSpec], rel_path: &str) -> Option<Stratum> {
-  let norm = normalize_rel_path(rel_path);
+  let norm = canonical_rel_cow(rel_path);
   [Stratum::S2, Stratum::S0, Stratum::S1].into_iter().find(|&stratum| {
     targets.iter().any(|target| target.stratum == stratum && target_matches_path(target, &norm))
   })
@@ -405,13 +431,13 @@ pub fn has_ext(path: &str, expected: &str) -> bool {
 }
 
 #[must_use]
-pub fn collect_directory_stems(
-  files: &[String],
+pub fn collect_directory_stems<P: AsRef<str>>(
+  files: &[P],
   cfg: &TarskiConfig,
 ) -> BTreeMap<String, BTreeSet<String>> {
   let mut stems_by_dir: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
   for rel in files {
-    if let Some((dir, file_name)) = rel.rsplit_once('/')
+    if let Some((dir, file_name)) = rel.as_ref().rsplit_once('/')
       && is_general_stem_dir(dir, cfg)
     {
       stems_by_dir.entry(dir.to_owned()).or_default().insert(logical_stem_for_filename(file_name));
@@ -474,7 +500,7 @@ pub fn strip_jsonc_comments(raw: &str) -> String {
 
 #[must_use]
 pub(crate) fn target_matches_path(target: &TargetSpec, rel_path: &str) -> bool {
-  let norm = normalize_rel_path(rel_path);
+  let norm = canonical_rel_cow(rel_path);
   target.paths.iter().any(|pat| glob_matches(pat, &norm))
     && !target.exclude_paths.iter().any(|pat| glob_matches(pat, &norm))
 }
@@ -521,8 +547,8 @@ pub(crate) fn is_governed_markdown(rel: &str, proofs_prefix: &str) -> bool {
       && has_ext(rel, "md"))
 }
 
-fn default_project_manifest_path() -> String {
-  DEFAULT_PROJECT_MANIFEST.to_owned()
+fn default_project_manifest_path() -> RepoPath {
+  RepoPath::new(DEFAULT_PROJECT_MANIFEST)
 }
 
 fn default_proofs_dir() -> String {

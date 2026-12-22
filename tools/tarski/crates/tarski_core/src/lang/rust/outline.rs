@@ -21,7 +21,7 @@ use syn::{
 use super::attrs::check_rust_item_attributes;
 use super::docs::check_inner_doc_symbols;
 use super::imports::{VisTier, check_import_band_use_prefixes_and_tail_tests, classify_vis};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::has_cfg_test_attrs;
 use crate::rules::ordering::{BandEntry, check_monotonic_bands};
 use crate::rules::stepdown::{StepdownNode, check_tiered_call_dag_stepdown};
@@ -68,7 +68,7 @@ struct FnEntry<'a> {
   block: &'a syn::Block,
 }
 
-fn check_free_functions(rel: &str, items: &[Item], diags: &mut Vec<Diagnostic>) {
+fn check_free_functions(rel: &RepoPath, items: &[Item], diags: &mut Vec<Diagnostic>) {
   let mut entries = Vec::new();
   for item in items {
     if let Item::Fn(item_fn) = item
@@ -87,7 +87,7 @@ fn check_free_functions(rel: &str, items: &[Item], diags: &mut Vec<Diagnostic>) 
   check_stepdown_by_tier(rel, &entries, false, diags);
 }
 
-fn check_inherent_impl(rel: &str, item_impl: &ItemImpl, diags: &mut Vec<Diagnostic>) {
+fn check_inherent_impl(rel: &RepoPath, item_impl: &ItemImpl, diags: &mut Vec<Diagnostic>) {
   let self_ident = extract_self_type_ident(&item_impl.self_ty);
   let mut entries = Vec::new();
   let mut seen_cfg_test_method: Option<(String, usize)> = None;
@@ -137,7 +137,12 @@ fn impl_method_entry<'a>(method: &'a ImplItemFn, self_ident: Option<&str>) -> Fn
   }
 }
 
-fn check_tier_order(rel: &str, kind: &str, entries: &[FnEntry<'_>], diags: &mut Vec<Diagnostic>) {
+fn check_tier_order(
+  rel: &RepoPath,
+  kind: &str,
+  entries: &[FnEntry<'_>],
+  diags: &mut Vec<Diagnostic>,
+) {
   let bands: Vec<BandEntry<'_, (VisTier, ImplSubTier)>> = entries
     .iter()
     .map(|entry| BandEntry {
@@ -180,7 +185,7 @@ fn check_tier_order(rel: &str, kind: &str, entries: &[FnEntry<'_>], diags: &mut 
 }
 
 fn check_stepdown_by_tier(
-  rel: &str,
+  rel: &RepoPath,
   entries: &[FnEntry<'_>],
   same_receiver_only: bool,
   diags: &mut Vec<Diagnostic>,

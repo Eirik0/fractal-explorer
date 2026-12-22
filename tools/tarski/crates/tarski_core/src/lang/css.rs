@@ -10,7 +10,7 @@ use std::path::Path;
 
 use self::parser::parse_stylesheet;
 use self::rules::{CssVarUsage, analyze_stylesheet, check_var_parity, collect_defined_vars};
-use crate::diagnostics::{Diagnostic, LintError};
+use crate::diagnostics::{Diagnostic, LintError, RepoPath};
 use crate::vfs::RepoVfs;
 
 /// Run all CSS checks across every `.css` file in `vfs`, including cross-file `var(--*)` parity.
@@ -19,18 +19,18 @@ use crate::vfs::RepoVfs;
 ///
 /// Returns `LintError` when a `.css` file in `vfs` is not valid UTF-8.
 pub(super) fn check_css_vfs(vfs: &RepoVfs, diags: &mut Vec<Diagnostic>) -> Result<(), LintError> {
-  let mut parsed_files: Vec<(&str, &str, CssVarUsage)> = Vec::new();
+  let mut parsed_files: Vec<(&RepoPath, &str, CssVarUsage)> = Vec::new();
   let mut all_defined = BTreeSet::new();
 
   for rel in vfs.files() {
-    if !is_css_path(rel) {
+    if !is_css_path(rel.as_str()) {
       continue;
     }
     let content = vfs.read_utf8(rel)?;
     let sheet = parse_stylesheet(content);
     let usage = analyze_stylesheet(rel, content, &sheet, diags);
     all_defined.extend(usage.defined.iter().cloned());
-    parsed_files.push((rel.as_str(), content, usage));
+    parsed_files.push((rel, content, usage));
   }
 
   for (rel, content, usage) in parsed_files {
@@ -46,10 +46,10 @@ pub(super) fn check_css_vfs(vfs: &RepoVfs, diags: &mut Vec<Diagnostic>) -> Resul
 /// Returns `LintError` when a `.css` file in `vfs` is not valid UTF-8.
 pub(super) fn check_css_file(
   vfs: &RepoVfs,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  if !is_css_path(rel) {
+  if !is_css_path(rel.as_str()) {
     return Ok(());
   }
   let content = vfs.read_utf8(rel)?;
@@ -59,7 +59,7 @@ pub(super) fn check_css_file(
   let mut all_defined = usage.defined;
   if !usage.references.is_empty() {
     for other in vfs.files() {
-      if other == rel || !is_css_path(other) {
+      if other == rel || !is_css_path(other.as_str()) {
         continue;
       }
       let other_src = vfs.read_utf8(other)?;

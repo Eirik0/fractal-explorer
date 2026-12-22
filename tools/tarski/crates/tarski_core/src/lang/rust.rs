@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 pub(super) use self::hygiene::CrateMountMap;
 use self::hygiene::{RustFileTestKind, RustHygieneContext};
 use crate::config::TarskiConfig;
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 use crate::rules::comments::{
   check_comment_text,
   is_test_like_path,
@@ -33,15 +33,15 @@ pub(super) struct RustFileContext<'a> {
 }
 
 pub(super) fn check_rust_file(
-  file: (&str, &str),
+  file: (&RepoPath, &str),
   ctx: &RustFileContext<'_>,
   mounted_paths_by_crate: &mut CrateMountMap,
   proof_tracker: Option<&mut ProofRefTracker<'_>>,
   diags: &mut Vec<Diagnostic>,
 ) {
   let (rel, content) = file;
-  let is_test = is_test_like_path(rel);
-  let is_test_suite = is_test_suite_path(rel);
+  let is_test = is_test_like_path(rel.as_str());
+  let is_test_suite = is_test_suite_path(rel.as_str());
   let spanned_comments = scan_rust_comment_spans(content);
   for entry in &spanned_comments {
     check_comment_text(rel, entry.line, &entry.text, diags);
@@ -88,13 +88,18 @@ pub(super) fn check_rust_file(
 }
 
 pub(super) fn check_rust_proof_refs(
-  file: (&str, &str),
+  file: (&RepoPath, &str),
   proof_tracker: &mut ProofRefTracker<'_>,
   diags: &mut Vec<Diagnostic>,
 ) {
   let (rel, content) = file;
   let comments = scan_rust_comment_spans(content);
-  proof_tracker.check_rust_comments((rel, content), &comments, !is_test_like_path(rel), diags);
+  proof_tracker.check_rust_comments(
+    (rel, content),
+    &comments,
+    !is_test_like_path(rel.as_str()),
+    diags,
+  );
 }
 
 #[cfg(test)]

@@ -1,10 +1,10 @@
 //! Line-indexed trivia attachment, newline detection, blank-line insertion, and slot-permutation
 //! `TextEdit` helpers shared across deterministic `tarski_core` auto-fix rules.
 
-use crate::diagnostics::{ByteSpan, TextEdit};
+use crate::diagnostics::{ByteSpan, RepoPath, TextEdit};
 
 pub(crate) struct SourceLineCtx<'a> {
-  pub(crate) rel: &'a str,
+  pub(crate) rel: &'a RepoPath,
   pub(crate) source: &'a str,
   pub(crate) lines: &'a LineIndex,
 }
@@ -266,7 +266,7 @@ pub(crate) fn permute_comma_normalized_slots(
 
 #[must_use]
 pub(crate) fn permute_slots(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   slots: &[ByteSpan],
   sorted_texts: &[String],

@@ -124,7 +124,7 @@ fn enforces_unique_short_proof_ids_doc_vs_plain_grammar_and_bidirectional_symbol
   );
   let py_diag = bad_diags
     .iter()
-    .find(|d| d.file == "tools/helper.py" && d.rule == "proof-ref-anchor")
+    .find(|d| d.file.as_str() == "tools/helper.py" && d.rule == "proof-ref-anchor")
     .expect("python h3 proof-ref diagnostic");
   assert_eq!(
     py_diag.line, 3,
@@ -181,14 +181,14 @@ pub fn encode() {}
   assert!(diags.is_empty(), "unexpected diagnostics for custom [proofs]: {diags:?}");
 
   let broken_vfs = vfs.with_overlay(
-    "specs/invariants/net_01_protocol.md",
+    &crate::diagnostics::RepoPath::new("specs/invariants/net_01_protocol.md"),
     b"# Protocol Invariants\n\n## Frame Header Alignment\n\n**Symbols:** `encode` in `crates/core/src/frame.rs`.\n\nBroken `spec-ref: net_01#missing-anchor`.\n".to_vec(),
   );
   let broken_diags = check_languages(&broken_vfs, &cfg).expect("custom proofs broken ref");
   assert!(
-    broken_diags
-      .iter()
-      .any(|d| d.rule == "proof-ref-anchor" && d.file == "specs/invariants/net_01_protocol.md"),
+    broken_diags.iter().any(|d| {
+      d.rule == "proof-ref-anchor" && d.file.as_str() == "specs/invariants/net_01_protocol.md"
+    }),
     "custom [proofs].dir must still validate markdown proof-ref anchors: {broken_diags:?}"
   );
 }
@@ -197,12 +197,12 @@ fn sample_outline_cfg() -> TarskiConfig {
   TarskiConfig {
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
-      agents_md_path: "AGENTS.md".to_owned(),
+      agents_md_path: crate::diagnostics::RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
-      baseline_path: "tarski_waivers.toml".to_owned(),
+      baseline_path: crate::diagnostics::RepoPath::new("tarski_waivers.toml"),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: crate::diagnostics::RepoPath::new("project.toml"),
       ..GeneralConfig::default()
     },
     targets: vec![

@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
 
 use super::check_rust_outline;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 
 fn run_outline(rel: &str, src: &str, ext: Option<&BTreeSet<String>>) -> Vec<Diagnostic> {
   let parsed = syn::parse_file(src).expect("parse rust");
   let lines = LineIndex::new(src);
-  let ctx = SourceLineCtx { rel, source: src, lines: &lines };
+  let path = RepoPath::new(rel);
+  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
   let mut diags = Vec::new();
   check_rust_outline(&ctx, &parsed, ext, &mut diags);
   diags

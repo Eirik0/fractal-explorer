@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
 
 use super::check_import_band_use_prefixes_and_tail_tests;
-use crate::diagnostics::{Diagnostic, apply_text_edits, select_non_overlapping_edits};
+use crate::diagnostics::{Diagnostic, RepoPath, apply_text_edits, select_non_overlapping_edits};
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 
 fn run_imports(rel: &str, src: &str, ext: Option<&BTreeSet<String>>) -> Vec<Diagnostic> {
   let parsed = syn::parse_file(src).expect("parse rust");
   let lines = LineIndex::new(src);
-  let ctx = SourceLineCtx { rel, source: src, lines: &lines };
+  let path = RepoPath::new(rel);
+  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
   let mut diags = Vec::new();
   check_import_band_use_prefixes_and_tail_tests(
     &ctx,
@@ -40,7 +41,8 @@ pub mod alpha;
 ";
   let diags_mods = run_imports("crates/demo/src/lib.rs", bad_mods, None);
   assert_eq!(diags_mods.iter().filter(|d| d.rule == "rust-mod-sorted").count(), 2);
-  let edits = select_non_overlapping_edits(bad_mods, "crates/demo/src/lib.rs", &diags_mods);
+  let edits =
+    select_non_overlapping_edits(bad_mods, &RepoPath::new("crates/demo/src/lib.rs"), &diags_mods);
   let fixed = apply_text_edits(bad_mods, &edits).unwrap();
   let expected = "\
 //! Crate doc stays anchored above modules.
@@ -106,8 +108,11 @@ use std::fmt;
 mod alpha;
 ";
   let attached_diags = run_imports("crates/demo/src/lib.rs", attached_use_comment, Some(&ext));
-  let attached_edits =
-    select_non_overlapping_edits(attached_use_comment, "crates/demo/src/lib.rs", &attached_diags);
+  let attached_edits = select_non_overlapping_edits(
+    attached_use_comment,
+    &RepoPath::new("crates/demo/src/lib.rs"),
+    &attached_diags,
+  );
   let attached_fixed = apply_text_edits(attached_use_comment, &attached_edits).unwrap();
   assert_eq!(
     attached_fixed,

@@ -1,7 +1,6 @@
 //! TOML span context, section-scoped freshness predicates, and Cargo crate/binary index.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use super::super::test_layout::stale_shell_entrypoint_reason;
 use crate::config::{
@@ -13,7 +12,7 @@ use crate::config::{
   line_number_at_offset,
   resolve_posix_join,
 };
-use crate::diagnostics::{ByteSpan, Diagnostic, LintError, normalize_rel_path};
+use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath, normalize_rel_path};
 use crate::lang::{count_python_suppressions, ts_file_uses_allowed_suppression};
 use crate::rules::comments::is_test_like_path;
 use crate::rules::text_fix::LineIndex;
@@ -73,8 +72,7 @@ pub(super) struct SpannedStr<'a> {
 pub(super) struct ManifestCtx<'a> {
   pub(super) vfs: &'a RepoVfs,
   pub(super) cfg: &'a TarskiConfig,
-  pub(super) file_set: &'a BTreeSet<&'a str>,
-  pub(super) manifest_rel: &'a str,
+  pub(super) manifest_rel: &'a RepoPath,
   pub(super) raw: &'a str,
   pub(super) lines: LineIndex,
   section_ranges: BTreeMap<String, (usize, usize)>,
@@ -85,14 +83,13 @@ impl<'a> ManifestCtx<'a> {
   pub(super) fn new(
     vfs: &'a RepoVfs,
     cfg: &'a TarskiConfig,
-    file_set: &'a BTreeSet<&'a str>,
-    manifest_rel: &'a str,
+    manifest_rel: &'a RepoPath,
     raw: &'a str,
   ) -> Self {
     let lines = LineIndex::new(raw);
     let section_ranges = scan_toml_single_section_ranges(raw, &lines);
     let array_tables = scan_toml_table_array_blocks(raw, &lines);
-    Self { vfs, cfg, file_set, manifest_rel, raw, lines, section_ranges, array_tables }
+    Self { vfs, cfg, manifest_rel, raw, lines, section_ranges, array_tables }
   }
 
   pub(super) const fn scope<'b>(
@@ -177,7 +174,7 @@ pub(super) struct SectionScope<'ctx, 'a> {
 impl<'ctx, 'a> SectionScope<'ctx, 'a> {
   pub(super) fn check_file_scalar(&self, key: &str, diags: &mut Vec<Diagnostic>) {
     if let Some(entry) = self.ctx.scalar_string_in_range(self.tbl, self.range, key)
-      && !self.ctx.file_set.contains(normalize_rel_path(entry.value).as_str())
+      && self.ctx.vfs.find_file(entry.value).is_none()
     {
       self.push_stale(&entry, key, "does not exist in the repository", diags);
     }
@@ -185,7 +182,7 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
 
   pub(super) fn check_file_array(&self, key: &str, diags: &mut Vec<Diagnostic>) {
     for entry in self.string_array(key) {
-      if !self.ctx.file_set.contains(normalize_rel_path(entry.value).as_str()) {
+      if self.ctx.vfs.find_file(entry.value).is_none() {
         self.push_stale(&entry, key, "does not exist in the repository", diags);
       }
     }
@@ -215,7 +212,7 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
   pub(super) fn check_glob_array(&self, key: &str, diags: &mut Vec<Diagnostic>) {
     for entry in self.string_array(key) {
       let norm = normalize_rel_path(entry.value);
-      if !self.ctx.vfs.files().iter().any(|rel| glob_matches(&norm, rel)) {
+      if !self.ctx.vfs.files().iter().any(|rel| glob_matches(&norm, rel.as_str())) {
         self.push_stale(&entry, key, "matches zero repository files", diags);
       }
     }
@@ -244,7 +241,7 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
       let norm = normalize_rel_path(entry.value);
       let mut hit_any = false;
       for rel in self.ctx.vfs.files() {
-        if glob_matches(&norm, rel) {
+        if glob_matches(&norm, rel.as_str()) {
           hit_any = true;
           matched.insert(rel.as_str());
         }
@@ -286,8 +283,7 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
     diags: &mut Vec<Diagnostic>,
   ) -> Result<(), LintError> {
     for entry in self.string_array("shell_entrypoints") {
-      let norm = normalize_rel_path(entry.value);
-      if let Some(reason) = stale_shell_entrypoint_reason(self.ctx.vfs, self.ctx.file_set, &norm)? {
+      if let Some(reason) = stale_shell_entrypoint_reason(self.ctx.vfs, entry.value)? {
         self.push_stale_rule(
           &entry,
           StaleRule::ShellEntrypoint,
@@ -304,8 +300,7 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
     diags: &mut Vec<Diagnostic>,
   ) -> Result<(), LintError> {
     for entry in self.string_array("allowed_suppression_paths") {
-      let norm = normalize_rel_path(entry.value);
-      if !self.ctx.file_set.contains(norm.as_str()) {
+      let Some(target_path) = self.ctx.vfs.find_file(entry.value) else {
         self.push_stale(
           &entry,
           "allowed_suppression_paths",
@@ -313,17 +308,19 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
           diags,
         );
         continue;
-      }
-      let reason = if has_ext(&norm, "py") {
-        (count_python_suppressions(self.ctx.vfs.read_utf8(&norm)?, true).0 == 0)
+      };
+      let reason = if has_ext(target_path.as_str(), "py") {
+        (count_python_suppressions(self.ctx.vfs.read_utf8(target_path)?, true).0 == 0)
           .then_some("contains no allowed Python boundary suppression")
-      } else if has_ext(&norm, "ts") {
-        let src = self.ctx.vfs.read_utf8(&norm)?;
-        (!ts_file_uses_allowed_suppression(&norm, src)).then_some(if is_test_like_path(&norm) {
-          "is a test path with no allowed TypeScript boundary suppression"
-        } else {
-          "contains no allowed TypeScript boundary suppression"
-        })
+      } else if has_ext(target_path.as_str(), "ts") {
+        let src = self.ctx.vfs.read_utf8(target_path)?;
+        (!ts_file_uses_allowed_suppression(target_path, src)).then_some(
+          if is_test_like_path(target_path.as_str()) {
+            "is a test path with no allowed TypeScript boundary suppression"
+          } else {
+            "contains no allowed TypeScript boundary suppression"
+          },
+        )
       } else {
         Some("is not a TypeScript or Python file governed by `allowed_suppression_paths`")
       };
@@ -363,7 +360,7 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
     };
     if let Some(raw_manifest) = self.tbl.get("cargo_manifest").and_then(toml::Value::as_str) {
       let norm_manifest = normalize_rel_path(raw_manifest);
-      if let Some(actual_pkg) = cargo.manifest_to_package.get(&norm_manifest) {
+      if let Some(actual_pkg) = cargo.manifest_to_package.get(norm_manifest.as_str()) {
         if entry.value != actual_pkg {
           self.push_stale(
             &entry,
@@ -428,7 +425,7 @@ pub(super) struct CargoIndex {
   pub(super) packages: BTreeSet<String>,
   pub(super) bins: BTreeSet<String>,
   pub(super) all_packages: BTreeSet<String>,
-  pub(super) manifest_to_package: BTreeMap<String, String>,
+  pub(super) manifest_to_package: BTreeMap<RepoPath, String>,
   pub(super) s1_crate_deps: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -437,7 +434,7 @@ impl CargoIndex {
     let workspace_filter = RootWorkspaceFilter::from_vfs(vfs)?;
     let mut index = Self::default();
     for rel in vfs.files() {
-      if rel != "Cargo.toml" && !rel.ends_with("/Cargo.toml") {
+      if rel.as_str() != "Cargo.toml" && !rel.as_str().ends_with("/Cargo.toml") {
         continue;
       }
       let parsed: toml::Value = toml::from_str(vfs.read_utf8(rel)?)
@@ -454,7 +451,9 @@ impl CargoIndex {
         index.collect_binaries(rel, pkg_name, &parsed, vfs);
       }
 
-      if rel != "Cargo.toml" && classify_stratum(&cfg.targets, rel) == Some(Stratum::S1) {
+      if rel.as_str() != "Cargo.toml"
+        && classify_stratum(&cfg.targets, rel.as_str()) == Some(Stratum::S1)
+      {
         let deps = collect_cargo_dep_tables(&parsed, false)
           .into_iter()
           .flat_map(|(_, table)| table.keys().cloned())
@@ -467,14 +466,12 @@ impl CargoIndex {
 
   fn collect_binaries(
     &mut self,
-    manifest_rel: &str,
+    manifest_rel: &RepoPath,
     pkg_name: &str,
     parsed: &toml::Value,
     vfs: &RepoVfs,
   ) {
-    let crate_dir = Path::new(manifest_rel)
-      .parent()
-      .map_or_else(String::new, |p| normalize_rel_path(&p.to_string_lossy()));
+    let crate_dir = manifest_rel.parent_dir();
     let mut claimed_paths: BTreeSet<String> = BTreeSet::new();
     if let Some(arr) = parsed.get("bin").and_then(toml::Value::as_array) {
       for bin_entry in arr {
@@ -486,7 +483,7 @@ impl CargoIndex {
         if let Some(raw_path) = bin_entry.get("path").and_then(toml::Value::as_str)
           && !raw_path.is_empty()
         {
-          claimed_paths.insert(resolve_posix_join(&crate_dir, raw_path));
+          claimed_paths.insert(resolve_posix_join(crate_dir, raw_path));
         }
       }
     }
@@ -501,14 +498,14 @@ impl CargoIndex {
     } else {
       format!("{crate_dir}/src/main.rs")
     };
-    if vfs.is_file(&main_rel) && !claimed_paths.contains(&main_rel) {
+    if vfs.find_file(&main_rel).is_some() && !claimed_paths.contains(&main_rel) {
       self.bins.insert(pkg_name.to_owned());
     }
     let bin_prefix =
       if crate_dir.is_empty() { "src/bin/".to_owned() } else { format!("{crate_dir}/src/bin/") };
     for rel in vfs.files() {
       if !claimed_paths.contains(rel.as_str())
-        && let Some(tail) = rel.strip_prefix(&bin_prefix)
+        && let Some(tail) = rel.as_str().strip_prefix(&bin_prefix)
         && let Some(stem) = tail.strip_suffix("/main.rs").or_else(|| tail.strip_suffix(".rs"))
         && !stem.contains('/')
       {
@@ -526,12 +523,11 @@ enum RootWorkspaceFilter {
 
 impl RootWorkspaceFilter {
   fn from_vfs(vfs: &RepoVfs) -> Result<Self, LintError> {
-    if !vfs.is_file("Cargo.toml") {
+    let Some(cargo_path) = vfs.find_file("Cargo.toml") else {
       return Ok(Self::AllManifests);
-    }
-    let parsed: toml::Value = toml::from_str(vfs.read_utf8("Cargo.toml")?).map_err(|err| {
-      LintError::Parse { path: "Cargo.toml".to_owned(), message: err.to_string() }
-    })?;
+    };
+    let parsed: toml::Value = toml::from_str(vfs.read_utf8(cargo_path)?)
+      .map_err(|err| LintError::Parse { path: cargo_path.clone(), message: err.to_string() })?;
     let Some(ws) = parsed.get("workspace").and_then(toml::Value::as_table) else {
       return Ok(Self::RootPackageOnly);
     };
@@ -551,18 +547,15 @@ impl RootWorkspaceFilter {
     })
   }
 
-  fn includes_manifest(&self, manifest_rel: &str) -> bool {
+  fn includes_manifest(&self, manifest_rel: &RepoPath) -> bool {
     match self {
       Self::AllManifests => true,
-      Self::RootPackageOnly => manifest_rel == "Cargo.toml",
+      Self::RootPackageOnly => manifest_rel.as_str() == "Cargo.toml",
       Self::Workspace { members, exclude } => {
-        if manifest_rel == "Cargo.toml" {
+        if manifest_rel.as_str() == "Cargo.toml" {
           return true;
         }
-        let crate_dir = Path::new(manifest_rel)
-          .parent()
-          .map_or_else(String::new, |p| normalize_rel_path(&p.to_string_lossy()));
-        let trimmed = crate_dir.trim_end_matches('/');
+        let trimmed = manifest_rel.parent_dir().trim_end_matches('/');
         let is_excluded = exclude.iter().any(|ex| {
           trimmed == ex || trimmed.starts_with(&format!("{ex}/")) || glob_matches(ex, trimmed)
         });
@@ -579,7 +572,7 @@ fn dir_has_tracked_files(vfs: &RepoVfs, raw_dir: &str, policy: EmptyDirPolicy) -
     return !vfs.files().is_empty();
   }
   let prefix = format!("{trimmed}/");
-  if vfs.files().iter().any(|rel| rel.starts_with(&prefix)) {
+  if vfs.files().iter().any(|rel| rel.as_str().starts_with(&prefix)) {
     return true;
   }
   matches!(policy, EmptyDirPolicy::AllowEmptyDir)

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use tarski_core::diagnostics::{ByteSpan, Diagnostic, TextEdit};
+use tarski_core::diagnostics::{ByteSpan, Diagnostic, RepoPath, TextEdit};
 use tarski_core::vfs::RepoVfs;
 
 use super::{
@@ -58,24 +58,26 @@ fn utf8_and_utf16_positions_round_trip_across_ascii_bmp_and_surrogate_pairs() {
 #[test]
 fn text_edit_and_diagnostic_decouple_highlight_span_from_fix_edits() {
   let src = "fn alpha() {}\nfn beta() {}\n";
+  let sample_path = RepoPath::new("src/sample.rs");
+  let other_path = RepoPath::new("src/other.rs");
   let beta_start = src.find("beta").unwrap();
-  let edit = TextEdit::new("src/sample.rs", beta_start, beta_start + 4, "gamma");
+  let edit = TextEdit::new(&sample_path, beta_start, beta_start + 4, "gamma");
   let lsp_edit = text_edit_to_lsp(src, &edit);
   assert_eq!(lsp_edit.range.start, LspPosition { line: 1, character: 3 });
   assert_eq!(lsp_edit.range.end, LspPosition { line: 1, character: 7 });
   assert_eq!(lsp_edit.new_text, "gamma");
 
-  let cross_file_edit = TextEdit::new("src/other.rs", 20, 25, "ignored");
+  let cross_file_edit = TextEdit::new(&other_path, 20, 25, "ignored");
   let no_span =
-    Diagnostic::error("src/sample.rs", 2, "sample-rule", "fix name").with_edit(cross_file_edit);
+    Diagnostic::error(&sample_path, 2, "sample-rule", "fix name").with_edit(cross_file_edit);
   let no_span_lsp = diagnostic_to_lsp(Some(src), &no_span);
   assert_eq!(no_span_lsp.source, LSP_DIAGNOSTIC_SOURCE);
   assert_eq!(no_span_lsp.range.start, LspPosition { line: 1, character: 0 });
   assert_eq!(no_span_lsp.range.end, LspPosition { line: 1, character: 0 });
 
-  let spanned = Diagnostic::error("src/sample.rs", 2, "sample-rule", "fix name")
+  let spanned = Diagnostic::error(&sample_path, 2, "sample-rule", "fix name")
     .with_span(ByteSpan::new(beta_start, beta_start + 4))
-    .with_edit(TextEdit::new("src/sample.rs", 0, 0, "// header\n"));
+    .with_edit(TextEdit::new(&sample_path, 0, 0, "// header\n"));
   let spanned_lsp = diagnostic_to_lsp(Some(src), &spanned);
   assert_eq!(spanned_lsp.range.start, LspPosition { line: 1, character: 3 });
   assert_eq!(spanned_lsp.range.end, LspPosition { line: 1, character: 7 });
@@ -129,11 +131,15 @@ fn sample_base_vfs() -> RepoVfs {
 fn workspace_session_analyzes_fixes_and_resolves_proof_links_with_cached_policy() {
   let base = sample_base_vfs();
   let mut session = WorkspaceSession::from_vfs_resilient(base.clone());
-  assert!(session.base_vfs().is_file("src/sample.rs"));
+  let sample_path = RepoPath::new("src/sample.rs");
+  let waived_path = RepoPath::new("src/waived.rs");
+  let tarski_path = RepoPath::new("tarski.toml");
+  let proof_path = RepoPath::new("docs/proofs/math_01_demo.md");
+  assert!(session.base_vfs().find_file("src/sample.rs").is_some());
 
   let clean = session
     .analyze_open_document_full(
-      "src/sample.rs",
+      &sample_path,
       "/// Alpha.\n///\n/// `proof-ref: math_01#alpha-bound`\npub fn alpha() -> u32 {\n  1\n}\n",
     )
     .unwrap()
@@ -143,7 +149,7 @@ fn workspace_session_analyzes_fixes_and_resolves_proof_links_with_cached_policy(
   let links = session
     .resolve_document_links(
       Path::new(r"C:\repo"),
-      "src/sample.rs",
+      &sample_path,
       "/// Alpha.\n///\n/// `proof-ref: math_01#alpha-bound`\npub fn alpha() -> u32 {\n  1\n}\n",
     )
     .unwrap();
@@ -152,7 +158,7 @@ fn workspace_session_analyzes_fixes_and_resolves_proof_links_with_cached_policy(
 
   let fix_edit = session
     .compute_fix_all_edit(
-      "src/sample.rs",
+      &sample_path,
       "#[derive(Serialize, Clone)]\npub struct Item;\npub fn alpha() -> u32 {\n  1\n}\n",
     )
     .unwrap()
@@ -168,23 +174,20 @@ fn workspace_session_analyzes_fixes_and_resolves_proof_links_with_cached_policy(
   );
 
   let waived = session
-    .analyze_open_document_full("src/waived.rs", "// TODO: waived\npub fn waived() {}\n")
+    .analyze_open_document_full(&waived_path, "// TODO: waived\npub fn waived() {}\n")
     .unwrap()
     .lsp_diagnostics;
   assert!(waived.is_empty(), "{waived:?}");
 
   let dirty = session
-    .analyze_open_document_full(
-      "src/sample.rs",
-      "// TODO: remove\npub fn alpha() -> u32 {\n  1\n}\n",
-    )
+    .analyze_open_document_full(&sample_path, "// TODO: remove\npub fn alpha() -> u32 {\n  1\n}\n")
     .unwrap()
     .lsp_diagnostics;
   assert!(dirty.iter().any(|d| d.code == "comment-hygiene"), "{dirty:?}");
 
   let unsorted_manifest = session
     .analyze_open_document_full(
-      "tarski.toml",
+      &tarski_path,
       "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nbaseline_path = \"tarski_waivers.toml\"\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\n\n[[thresholds]]\nfile = \"z.toml\"\nformat = \"toml\"\nkeys = [\"k\"]\n\n[[thresholds]]\nfile = \"a.toml\"\nformat = \"toml\"\nkeys = [\"k\"]\n",
     )
     .unwrap()
@@ -193,7 +196,7 @@ fn workspace_session_analyzes_fixes_and_resolves_proof_links_with_cached_policy(
 
   let broken_proof = session
     .analyze_open_document_full(
-      "docs/proofs/math_01_demo.md",
+      &proof_path,
       "# Demo\n\n## Broken Binding\n\n**Symbols:** `nonexistent_fn` in `src/sample.rs`.\n\nBody.\n",
     )
     .unwrap()
@@ -201,7 +204,7 @@ fn workspace_session_analyzes_fixes_and_resolves_proof_links_with_cached_policy(
   assert!(broken_proof.iter().any(|d| d.code == "proof-symbol-parity"), "{broken_proof:?}");
 
   session.update_base_vfs_resilient(base);
-  assert!(session.base_vfs().is_file("src/waived.rs"));
+  assert!(session.base_vfs().find_file("src/waived.rs").is_some());
 }
 
 #[test]
@@ -213,10 +216,15 @@ fn from_vfs_resilient_isolates_manifest_parse_errors_without_unfiltered_spillove
     ("src/waived_test.rs", "#[test]\nfn waived_ok() {\n  assert_eq!(1, 1);\n}\n"),
   ]);
   let degraded = WorkspaceSession::from_vfs_resilient(broken_base);
-  degraded.analyze_open_document_full("tarski.toml", "[general\nbroken = ").unwrap_err();
+  degraded
+    .analyze_open_document_full(&RepoPath::new("tarski.toml"), "[general\nbroken = ")
+    .unwrap_err();
   assert!(
     degraded
-      .analyze_open_document_full("src/waived.rs", "// TODO: waived\npub fn waived() {}\n")
+      .analyze_open_document_full(
+        &RepoPath::new("src/waived.rs"),
+        "// TODO: waived\npub fn waived() {}\n",
+      )
       .unwrap()
       .lsp_diagnostics
       .is_empty(),
@@ -228,13 +236,13 @@ fn from_vfs_resilient_isolates_manifest_parse_errors_without_unfiltered_spillove
 fn derives_config_watch_globs_and_patches_tracked_files_without_disk_reload() {
   let standalone = sample_base_vfs()
     .with_overlay(
-      "tarski.toml",
+      &RepoPath::new("tarski.toml"),
       format!(
         "{MINIMAL_POLICY}\n[framework_topology]\nchecked_dir_roots = [\".agents/skills\", \"docs\", \"tools\"]\n"
       )
       .into_bytes(),
     )
-    .with_overlay("tools/dictionaries/custom.txt", b"alpha\n".to_vec());
+    .with_overlay(&RepoPath::new("tools/dictionaries/custom.txt"), b"alpha\n".to_vec());
   let mut session = WorkspaceSession::from_vfs_resilient(standalone);
   let standalone_globs = session.watch_globs();
   assert!(standalone_globs.contains(&"tarski.toml".to_owned()));
@@ -273,8 +281,9 @@ id = \"web-smoke\"
 paths = [\"web-ui/tests/bundle_smoke/main_test.ts\"]
 stratum = \"s2\"
 ";
-  let with_project =
-    session.base_vfs().with_overlay("project.toml", project_manifest.as_bytes().to_vec());
+  let with_project = session
+    .base_vfs()
+    .with_overlay(&RepoPath::new("project.toml"), project_manifest.as_bytes().to_vec());
   let project_session = WorkspaceSession::from_vfs_resilient(with_project);
   let project_globs = project_session.watch_globs();
   assert!(project_globs.contains(&"README.md".to_owned()));
@@ -289,17 +298,50 @@ stratum = \"s2\"
     "expected [[targets]] tree watcher for web-ui/**: {project_globs:?}"
   );
 
-  assert!(!session.patch_tracked_file("src/untracked.rs", b"pub fn x() {}\n".to_vec()));
+  assert!(
+    !session.patch_tracked_file(&RepoPath::new("src/untracked.rs"), b"pub fn x() {}\n".to_vec())
+  );
   assert!(session.patch_tracked_file(
-    "docs/proofs/math_01_demo.md",
+    &RepoPath::new("docs/proofs/math_01_demo.md"),
     b"# Demo\n\n## Beta Bound\n\n**Symbols:** `alpha` in `src/sample.rs`.\n\nBody.\n".to_vec(),
   ));
   let broken_ref = session
     .analyze_open_document_full(
-      "src/sample.rs",
+      &RepoPath::new("src/sample.rs"),
       "/// Alpha.\n///\n/// `proof-ref: math_01#alpha-bound`\npub fn alpha() -> u32 {\n  1\n}\n",
     )
     .unwrap()
     .lsp_diagnostics;
   assert!(broken_ref.iter().any(|d| d.code == "proof-ref-anchor"), "{broken_ref:?}");
+}
+
+#[test]
+fn dot_prefixed_manifest_paths_stay_canonical_for_live_lsp_reload() {
+  let dotted_policy = "\
+[general]
+agents_md_hard_max_bytes = 22000
+agents_md_path = \"./AGENTS.md\"
+agents_md_soft_max_bytes = 15000
+baseline_path = \"./tarski_waivers.toml\"
+max_directory_stems = 12
+max_doc_fence_columns = 100
+project_manifest_path = \"./project.toml\"
+";
+  let vfs = RepoVfs::from_utf8_memory([
+    ("tarski.toml", dotted_policy),
+    ("project.toml", "[topology]\nchecked_dir_roots = [\"crates\"]\n"),
+    ("tarski_waivers.toml", "[entries]\n"),
+  ]);
+  let session = WorkspaceSession::from_vfs_resilient(vfs);
+  let project_path = RepoPath::new("project.toml");
+  let unsorted_project = "[topology]\nchecked_dir_roots = [\"tools\", \"crates\"]\n";
+  let analyzed = session.analyze_open_document_full(&project_path, unsorted_project).unwrap();
+  assert!(
+    analyzed.lsp_diagnostics.iter().any(|d| d.code == "config-sorted"),
+    "canonical RepoPath equality must trigger live manifest checks for ./project.toml: {:?}",
+    analyzed.lsp_diagnostics
+  );
+  session
+    .analyze_open_document_full(&RepoPath::new("tarski_waivers.toml"), "[entries\nbad")
+    .unwrap_err();
 }

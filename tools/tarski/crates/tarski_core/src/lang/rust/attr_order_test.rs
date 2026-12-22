@@ -1,11 +1,12 @@
 use super::check_rust_attr_order;
-use crate::diagnostics::{Diagnostic, apply_text_edits, select_non_overlapping_edits};
+use crate::diagnostics::{Diagnostic, RepoPath, apply_text_edits, select_non_overlapping_edits};
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 
 fn run_checks(src: &str) -> Vec<Diagnostic> {
   let parsed = syn::parse_file(src).expect("parse rust");
   let lines = LineIndex::new(src);
-  let ctx = SourceLineCtx { rel: "crates/demo/src/packet.rs", source: src, lines: &lines };
+  let path = RepoPath::new("crates/demo/src/packet.rs");
+  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
   let mut diags = Vec::new();
   check_rust_attr_order(&ctx, &parsed, &mut diags);
   diags
@@ -48,7 +49,8 @@ pub struct Inverted(pub u32);
   let pass1 = run_checks(bad);
   assert!(pass1.iter().any(|d| d.rule == "rust-attr-order" && !d.edits.is_empty()));
 
-  let edits1 = select_non_overlapping_edits(bad, "crates/demo/src/packet.rs", &pass1);
+  let edits1 =
+    select_non_overlapping_edits(bad, &RepoPath::new("crates/demo/src/packet.rs"), &pass1);
   let fixed = apply_text_edits(bad, &edits1).unwrap();
 
   let expected = r"
@@ -108,8 +110,11 @@ pub struct Prev {} /* single-line trailing comment */
 pub struct Next;
 ";
   let prev_diags = run_checks(trailing_prev_item);
-  let prev_edits =
-    select_non_overlapping_edits(trailing_prev_item, "crates/demo/src/packet.rs", &prev_diags);
+  let prev_edits = select_non_overlapping_edits(
+    trailing_prev_item,
+    &RepoPath::new("crates/demo/src/packet.rs"),
+    &prev_diags,
+  );
   let prev_fixed = apply_text_edits(trailing_prev_item, &prev_edits).unwrap();
   assert_eq!(
     prev_fixed,

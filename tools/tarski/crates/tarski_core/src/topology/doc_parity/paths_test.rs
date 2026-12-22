@@ -49,35 +49,40 @@ Valid `crates/core/src/lib.rs`, invalid `.agents/skills/demo/missing_helper.py`.
   assert_eq!(vfs_diags.len(), 6, "{vfs_diags:?}");
   assert!(vfs_diags.iter().all(|d| d.span.is_some()), "every diagnostic must have a ByteSpan");
 
+  assert!(vfs_diags.iter().any(|d| {
+    d.file.as_str() == "docs/plans/roadmap.md" && d.message.contains("crates/core/src/deleted.rs")
+  }));
   assert!(
-    vfs_diags.iter().any(
-      |d| d.file == "docs/plans/roadmap.md" && d.message.contains("crates/core/src/deleted.rs")
-    )
-  );
-  assert!(
-    vfs_diags.iter().any(|d| d.file == "AGENTS.md" && d.message.contains("tools/ci/ghost.py"))
-  );
-  assert!(
-    vfs_diags.iter().any(|d| d.file == "AGENTS.md" && d.message.contains("tools/ghost_dir/"))
-  );
-  assert!(
-    vfs_diags.iter().any(|d| d.file == "AGENTS.md" && d.message.contains("tools/ghost_brace/"))
+    vfs_diags
+      .iter()
+      .any(|d| d.file.as_str() == "AGENTS.md" && d.message.contains("tools/ci/ghost.py"))
   );
   assert!(
     vfs_diags
       .iter()
-      .any(|d| d.file == "README.md" && d.message.contains("docs/plans/nonexistent.md"))
+      .any(|d| d.file.as_str() == "AGENTS.md" && d.message.contains("tools/ghost_dir/"))
+  );
+  assert!(
+    vfs_diags
+      .iter()
+      .any(|d| d.file.as_str() == "AGENTS.md" && d.message.contains("tools/ghost_brace/"))
+  );
+  assert!(
+    vfs_diags
+      .iter()
+      .any(|d| d.file.as_str() == "README.md" && d.message.contains("docs/plans/nonexistent.md"))
   );
   assert!(vfs_diags.iter().any(|d| {
-    d.file == ".agents/skills/demo/SKILL.md"
+    d.file.as_str() == ".agents/skills/demo/SKILL.md"
       && d.message.contains(".agents/skills/demo/missing_helper.py")
   }));
 
   // Verify exact ByteSpan points to the offending path token and check_file matches check_vfs_raw.
-  let agents_raw = vfs.read_utf8("AGENTS.md").expect("AGENTS.md");
+  let agents_raw =
+    vfs.read_utf8(&crate::diagnostics::RepoPath::new("AGENTS.md")).expect("AGENTS.md");
   let ghost_diag = vfs_diags
     .iter()
-    .find(|d| d.file == "AGENTS.md" && d.message.contains("tools/ci/ghost.py"))
+    .find(|d| d.file.as_str() == "AGENTS.md" && d.message.contains("tools/ci/ghost.py"))
     .expect("ghost.py diagnostic");
   let span = ghost_diag.span.expect("span");
   assert_eq!(&agents_raw[span.start()..span.end()], "tools/ci/ghost.py");
@@ -89,8 +94,9 @@ Valid `crates/core/src/lib.rs`, invalid `.agents/skills/demo/missing_helper.py`.
     "docs/plans/roadmap.md",
     "docs/plans/backlog.md",
   ] {
-    let expected: Vec<_> = vfs_diags.iter().filter(|d| d.file == target).cloned().collect();
-    let actual: Vec<_> = crate::check_file(&vfs, &cfg, target)
+    let target_path = crate::diagnostics::RepoPath::new(target);
+    let expected: Vec<_> = vfs_diags.iter().filter(|d| d.file == target_path).cloned().collect();
+    let actual: Vec<_> = crate::check_file(&vfs, &cfg, &target_path)
       .expect("check_file")
       .into_iter()
       .filter(|d| d.rule == "doc-path-parity")

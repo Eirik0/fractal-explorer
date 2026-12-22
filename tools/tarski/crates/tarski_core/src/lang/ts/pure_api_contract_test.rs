@@ -3,14 +3,14 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 
 use super::check;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 
 fn run_api(src: &str, is_contract: bool) -> Vec<Diagnostic> {
   let allocator = Allocator::default();
   let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
   assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
   let mut diags = Vec::new();
-  check("src/demo_api.ts", src, &parsed.program, is_contract, &mut diags);
+  check(&RepoPath::new("src/demo_api.ts"), src, &parsed.program, is_contract, &mut diags);
   diags
 }
 

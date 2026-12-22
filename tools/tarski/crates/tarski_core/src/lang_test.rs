@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{check_language_file, check_languages};
 use crate::config::{GeneralConfig, Stratum, TargetSpec, TarskiConfig, TopologyConfig};
+use crate::diagnostics::RepoPath;
 use crate::rules::proofs::gfm_heading_slugs;
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
@@ -280,9 +281,13 @@ fn resolves_target_cfg_deps_and_own_lib_linkage_for_cli_and_check_language_file(
     "crates/bin-only/src/bin/extra.rs",
   ];
   for rel in checked_files {
-    let cli_prefix: Vec<_> =
-      all_diags.iter().filter(|d| d.file == rel && d.rule == "rust-use-prefix").cloned().collect();
-    let lsp_prefix: Vec<_> = check_language_file(&vfs, &cfg, rel)
+    let repo_rel = RepoPath::new(rel);
+    let cli_prefix: Vec<_> = all_diags
+      .iter()
+      .filter(|d| d.file == repo_rel && d.rule == "rust-use-prefix")
+      .cloned()
+      .collect();
+    let lsp_prefix: Vec<_> = check_language_file(&vfs, &cfg, &repo_rel)
       .expect("check_language_file")
       .into_iter()
       .filter(|d| d.rule == "rust-use-prefix")
@@ -351,35 +356,41 @@ export function suiteCase(): number {
   let diags = check_languages(&vfs, &cfg).expect("check_languages");
 
   assert!(
-    diags
-      .iter()
-      .any(|d| d.file == "crates/demo/src/testing/fake_clock.rs" && d.rule == "rust-public-first"),
+    diags.iter().any(|d| {
+      d.file.as_str() == "crates/demo/src/testing/fake_clock.rs" && d.rule == "rust-public-first"
+    }),
     "{diags:?}"
   );
   for expected_rule in ["rust-no-inline-tests", "no-nested-named-fns", "no-ambiguous-bool-params"] {
     assert!(
-      diags
-        .iter()
-        .any(|d| d.file == "crates/demo/src/testing/fake_clock.rs" && d.rule == expected_rule),
+      diags.iter().any(|d| {
+        d.file.as_str() == "crates/demo/src/testing/fake_clock.rs" && d.rule == expected_rule
+      }),
       "missing {expected_rule} on testing/*.rs: {diags:?}"
     );
   }
   assert!(
-    diags.iter().any(|d| d.file == "web-ui/src/testing/fake_dom.ts" && d.rule == "ts-public-first"),
-    "{diags:?}"
-  );
-  assert!(
-    !diags.iter().any(|d| d.file == "web-ui/src/testing/fake_dom.ts" && d.rule == "no-suppression"),
-    "testing/*.ts fakes must retain `as unknown as T` allowance: {diags:?}"
-  );
-  assert!(
-    diags.iter().any(|d| d.file == "tools/testing/git_repo.py" && d.rule == "py-public-first"),
+    diags
+      .iter()
+      .any(|d| d.file.as_str() == "web-ui/src/testing/fake_dom.ts" && d.rule == "ts-public-first"),
     "{diags:?}"
   );
   assert!(
     !diags
       .iter()
-      .any(|d| d.file == "web-ui/src/testing/fake_dom_test.ts" && d.rule == "ts-public-first"),
+      .any(|d| d.file.as_str() == "web-ui/src/testing/fake_dom.ts" && d.rule == "no-suppression"),
+    "testing/*.ts fakes must retain `as unknown as T` allowance: {diags:?}"
+  );
+  assert!(
+    diags
+      .iter()
+      .any(|d| d.file.as_str() == "tools/testing/git_repo.py" && d.rule == "py-public-first"),
+    "{diags:?}"
+  );
+  assert!(
+    !diags.iter().any(|d| {
+      d.file.as_str() == "web-ui/src/testing/fake_dom_test.ts" && d.rule == "ts-public-first"
+    }),
     "*_test.ts suites inside testing/ must relax outline ordering: {diags:?}"
   );
 }
@@ -388,17 +399,17 @@ fn sample_config() -> TarskiConfig {
   TarskiConfig {
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
-      agents_md_path: "AGENTS.md".to_owned(),
+      agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
-      baseline_path: "tarski_waivers.toml".to_owned(),
+      baseline_path: RepoPath::new("tarski_waivers.toml"),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: RepoPath::new("project.toml"),
     },
     targets: vec![
       TargetSpec {

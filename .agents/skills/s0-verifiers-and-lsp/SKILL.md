@@ -14,10 +14,15 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`, with
 dependencies run optimized):
 
 - **`tarski_core` (`tools/tarski/crates/tarski_core/`):** Pure, zero-Git, zero-symbol-parser
-  verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots (`check_vfs`,
-  `check_vfs_raw`, `check_vfs_domains` over `CheckDomain`, `check_file`, `fix_vfs_domains`,
-  `fix_file_in_vfs`, and `resolve_proof_links_in_file`), returning `Diagnostic` records with
-  optional UTF-8 `ByteSpan` highlights and non-overlapping `TextEdit` records.
+  verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots keyed by non-empty,
+  repo-contained `RepoPath(Arc<str>)` paths (`RepoPath::try_new` + `#[serde(try_from = "String")]`
+  reject empty paths and `..` escapes, assert-backed `RepoPath::new` serves statically valid
+  literals, zero `Deref`/blanket `From<&str>`/`PartialEq<str>`, `is_file`/`read_bytes`/`read_utf8`
+  and single-file entrypoints `check_file`, `fix_file_in_vfs`, `resolve_proof_links_in_file`, and
+  `select_non_overlapping_edits` take `&RepoPath` directly, and
+  `find_file(&str) -> Option<&RepoPath>` resolves raw repo-relative probes without allocating),
+  returning `Diagnostic` records with optional UTF-8 `ByteSpan` highlights and non-overlapping
+  `TextEdit` records.
 - **`tarski_lsp` (`tools/tarski/crates/tarski_lsp/`):** Zero-dependency JSON-RPC 2.0
   `Content-Length` `stdio` Language Server (`LspServer`, `transport`, `uri`, and `WorkspaceSession`)
   combining `RepoVfs::with_overlay(...)`, exact UTF-8 <-> UTF-16 range translation,
@@ -73,8 +78,10 @@ dependencies run optimized):
      `knip-contract-parity` (`knip.json` `!` production entry parity), `prod-test-exclusion`
      (`tsconfig.json` and `knip.json` `!` production `*_test.ts` / `**/testing/**` / `**/*_test/**`
      exclusion parity plus `#[cfg(test)]` enforcement on production Rust `mod` mounts targeting test
-     paths), `test-helper-in-testing-dir` / `duplicate-test-layout` / `testing-dir-flat`, and
-     `review-specialist-overlap` (pairwise disjointness across `[[review.specialists]]`) in both
+     paths), `test-helper-in-testing-dir` / `duplicate-test-layout` / `testing-dir-flat`,
+     `cspell-dictionary-format` / `cspell-dictionary-parity` (`.cspell.json` <->
+     `tools/dictionaries/*.txt` lowercase `[a-z]+` format, sorting, and global-attachment parity),
+     and `review-specialist-overlap` (pairwise disjointness across `[[review.specialists]]`) in both
      `check_vfs_raw` and `check_file`.
    - **Uniform language analyzers (`lang/`):** `lang.rs` dispatches each file once to its language
      analyzer (`css`, `html`, `markdown`, `python`, `rust`, `ts`), parsing `.rs`, `.ts`, `.py`,

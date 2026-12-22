@@ -7,7 +7,7 @@ use std::path::Path;
 use pulldown_cmark::{Event, Options, Parser as MdParser, Tag, TagEnd};
 
 use crate::config::{TarskiConfig, is_governed_markdown, line_number_at_offset};
-use crate::diagnostics::{ByteSpan, Diagnostic, LintError};
+use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath};
 use crate::vfs::{IGNORED_WALK_DIRS, RepoVfs};
 
 pub(super) fn check_doc_path_parity(
@@ -31,7 +31,7 @@ pub(super) fn check_doc_path_parity(
 pub(super) fn check_doc_path_parity_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let proofs_prefix = cfg.proofs.dir_prefix();
@@ -48,7 +48,7 @@ pub(super) fn check_doc_path_parity_file(
 fn collect_repo_top_dirs(vfs: &RepoVfs) -> BTreeSet<&str> {
   let mut roots = BTreeSet::new();
   for rel in vfs.files() {
-    if let Some((first, _)) = rel.split_once('/')
+    if let Some((first, _)) = rel.as_str().split_once('/')
       && !first.is_empty()
     {
       roots.insert(first);
@@ -57,23 +57,28 @@ fn collect_repo_top_dirs(vfs: &RepoVfs) -> BTreeSet<&str> {
   roots
 }
 
-fn is_doc_path_checked_markdown(rel: &str, agents_md_path: &str, proofs_prefix: &str) -> bool {
-  let file_name = Path::new(rel).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+fn is_doc_path_checked_markdown(
+  rel: &RepoPath,
+  agents_md_path: &RepoPath,
+  proofs_prefix: &str,
+) -> bool {
+  let rel_str = rel.as_str();
+  let file_name = Path::new(rel_str).file_name().and_then(|n| n.to_str()).unwrap_or_default();
   if file_name == "backlog.md" {
     return false;
   }
-  (!agents_md_path.is_empty() && rel == agents_md_path) || is_governed_markdown(rel, proofs_prefix)
+  rel == agents_md_path || is_governed_markdown(rel_str, proofs_prefix)
 }
 
 fn check_single_markdown_paths(
   vfs: &RepoVfs,
-  rel: &str,
+  rel: &RepoPath,
   top_dirs: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let content = vfs.read_utf8(rel)?;
   let is_roadmap =
-    Path::new(rel).file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "roadmap.md");
+    Path::new(rel.as_str()).file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "roadmap.md");
   let mut in_code_block = false;
   let mut unchecked_stack: Vec<bool> = Vec::new();
 
@@ -104,7 +109,7 @@ fn check_single_markdown_paths(
 
 fn check_inline_code_span(
   vfs: &RepoVfs,
-  doc: (&str, &str),
+  doc: (&RepoPath, &str),
   raw_range: std::ops::Range<usize>,
   top_dirs: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
