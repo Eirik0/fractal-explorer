@@ -65,10 +65,14 @@ roadmap only when ready to schedule implementation.
     checks (`display`, `position`, `flex-direction`, `overflow`, `box-sizing`, `visibility`,
     `pointer-events`, `user-select`, `text-align`, `white-space`) in zero-dep Rust without building
     a full W3C shorthand value-grammar or specificity engine.
-  - **Polyglot cross-file import-cycle parity (`py-import-cycle`, `ts-mod-cycle`):** Reuse
-    `tarjan.rs` over existing Python and TypeScript static import extractors (honoring
-    `TYPE_CHECKING` guards) so all three languages enforce zero-cycle module graphs natively and in
-    real-time LSP diagnostics.
+  - **Polyglot cross-file import-cycle & `testing/` DAG parity (`py-import-cycle`, `ts-mod-cycle`,
+    `test-support-dag`):** Reuse `tarjan.rs` and Phase 5b's single-parse `FileFacts.imports` over
+    Python, TypeScript, and Rust static imports (honoring `TYPE_CHECKING` and `#[cfg(test)]` guards)
+    so all three languages enforce zero-cycle module graphs, forbid production imports of `*_test.*`
+    / `*_test/**` / `**/tests/**` / `**/testing/**`, forbid `testing/*_test.*` leaf suites from
+    importing other `testing/*` modules (bounding helper-test depth to `<= 1`), and verify
+    Least-Common-Ancestor `testing/` scoping (`dir/testing/*` outside `*_test/` and `tests/` must be
+    imported by `>= 2` distinct sibling test owners) natively and in real-time LSP diagnostics.
   - **Rust back-pressure guard:** Add `rust-no-unbounded-channel` (banning unbounded
     `mpsc::channel()` / `unbounded_channel()` in production code) into `lang/rust/safety.rs`.
   - **Functional-Core purity & subprocess quarantine:** Add declarative `tarski.toml` path-glob

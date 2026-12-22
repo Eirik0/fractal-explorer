@@ -542,7 +542,7 @@ shell_entrypoints = [
     ),
     ("project.toml", project_toml),
     ("crates/core/src/engine.rs", "pub fn run() -> u32 {\n  1\n}\n"),
-    ("crates/core/src/engine_test/cases.rs", "#[test]\nfn run_ok() {}\n"),
+    ("crates/core/src/engine_test/cases_test.rs", "#[test]\nfn run_ok() {}\n"),
     ("crates/core/src/simd.rs", "pub mod avx;\n"),
     ("crates/core/src/simd/avx.rs", "pub fn eval() -> u32 {\n  2\n}\n"),
     ("crates/core/src/simd_test.rs", "#[test]\nfn eval_ok() {}\n"),
@@ -738,4 +738,49 @@ fn flags_knip_contract_and_prod_flag_drift_with_check_file_parity() {
     .filter(|d| d.rule == "knip-contract-parity")
     .collect();
   assert_eq!(file_diags, vfs_diags);
+}
+
+#[test]
+fn flags_knip_prod_project_test_exclusion_leaks_with_check_file_parity() {
+  let base_vfs = RepoVfs::from_utf8_memory(live_repo_entries());
+  for (leaky_knip, expected_span) in [
+    (
+      "{\n  \"ignoreExportsUsedInFile\": true,\n  \"workspaces\": {\n    \"web-ui\": {\n      \"entry\": [\"src/live_shell.ts!\", \"src/**/*_test.ts\"],\n      \"project\": [\"src/**/*.ts!\", \"!src/**/*_test.ts!\"]\n    }\n  }\n}\n",
+      "\"src/**/*.ts!\"",
+    ),
+    (
+      "{\n  \"ignoreExportsUsedInFile\": true,\n  \"workspaces\": {\n    \"web-ui\": {\n      \"entry\": [\"src/live_shell.ts!\", \"src/**/*_test.ts\"],\n      \"project\": [\"src/**/*.ts!\", \"!src/**/*_test.ts!\", \"!src/**/*_test/**!\", \"!src/**/testing/**\"]\n    }\n  }\n}\n",
+      "\"src/**/*.ts!\"",
+    ),
+    (
+      "{\n  \"ignoreExportsUsedInFile\": true,\n  \"workspaces\": {\n    \"web-ui\": {\n      \"entry\": [\"src/live_shell.ts!\"],\n      \"project\": [\"./**/*.ts!\", \"!src/**/*_test.ts!\", \"!src/**/*_test/**!\", \"!src/**/testing/**!\"]\n    }\n  }\n}\n",
+      "\"./**/*.ts!\"",
+    ),
+  ] {
+    let vfs = base_vfs.with_overlay("knip.json", leaky_knip.into());
+    let cfg = load_config_from_vfs(&vfs).unwrap();
+    let leaky_diags: Vec<_> = crate::check_vfs(&vfs)
+      .unwrap()
+      .into_iter()
+      .filter(|d| d.file == "knip.json" && d.rule == "prod-test-exclusion")
+      .collect();
+    assert_eq!(leaky_diags.len(), 1, "{leaky_diags:?}");
+    let leak_sp = leaky_diags[0].span.expect("span");
+    assert_eq!(&leaky_knip[leak_sp.start()..leak_sp.end()], expected_span);
+    let leaky_file_diags: Vec<_> = crate::check_file(&vfs, &cfg, "knip.json")
+      .unwrap()
+      .into_iter()
+      .filter(|d| d.rule == "prod-test-exclusion")
+      .collect();
+    assert_eq!(leaky_file_diags, leaky_diags);
+  }
+  let flat_ok = "{\n  \"ignoreExportsUsedInFile\": true,\n  \"workspaces\": {\n    \"web-ui\": {\n      \"entry\": [\"src/live_shell.ts!\"],\n      \"project\": [\"*.ts!\", \"!*_test.ts!\"]\n    }\n  }\n}\n";
+  let ok_vfs = base_vfs.with_overlay("knip.json", flat_ok.into());
+  let ok_cfg = load_config_from_vfs(&ok_vfs).unwrap();
+  assert!(
+    !crate::check_file(&ok_vfs, &ok_cfg, "knip.json")
+      .unwrap()
+      .iter()
+      .any(|d| d.rule == "prod-test-exclusion")
+  );
 }

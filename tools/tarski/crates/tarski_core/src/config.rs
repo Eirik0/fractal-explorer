@@ -151,8 +151,6 @@ pub struct TargetSpec {
   pub id: String,
   #[serde(default)]
   pub paths: Vec<String>,
-  #[serde(default)]
-  pub standalone_tests: bool,
   pub stratum: Stratum,
 }
 
@@ -475,12 +473,6 @@ pub fn strip_jsonc_comments(raw: &str) -> String {
 }
 
 #[must_use]
-pub(crate) fn is_standalone_test_path(targets: &[TargetSpec], rel_path: &str) -> bool {
-  let norm = normalize_rel_path(rel_path);
-  targets.iter().any(|target| target.standalone_tests && target_matches_path(target, &norm))
-}
-
-#[must_use]
 pub(crate) fn target_matches_path(target: &TargetSpec, rel_path: &str) -> bool {
   let norm = normalize_rel_path(rel_path);
   target.paths.iter().any(|pat| glob_matches(pat, &norm))
@@ -639,7 +631,7 @@ fn is_general_stem_dir(dir: &str, cfg: &TarskiConfig) -> bool {
 }
 
 fn logical_stem_for_filename(file_name: &str) -> String {
-  let base = ["_test.rs", "_test.ts", ".test.ts", "_test.py"]
+  let base = ["_test.rs", "_test.ts", "_test.py"]
     .iter()
     .find_map(|suffix| file_name.strip_suffix(suffix))
     .unwrap_or_else(|| {

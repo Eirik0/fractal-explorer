@@ -8,7 +8,7 @@ import {
   WEB_ASSETS_DIR_URL,
   WEB_DIST_DIR_URL,
   findBuiltAssetUrl,
-} from "./test_support.ts";
+} from "./testing/bundle_assets.ts";
 
 function assertStrictIndexHtml(html: string, assetsDirUrl: URL): void {
   assert.match(html, /viewport-fit=cover/);

@@ -100,7 +100,7 @@ jobs:
         run: |
           npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
           npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
-          node --test "fractal-explorer-ui/bundle_smoke_test/*_test.ts"
+          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
           cargo test --locked -p fractal_server --features embed-assets
           cargo build --locked -p fractal_server --release --features embed-assets
       - name: 📦 Verify version and package archive
@@ -223,7 +223,7 @@ jobs:
           python -m tools.tasks.build_wasm --profile release --stage-dir target/wasm-stage
           npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
           npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
-          node --test "fractal-explorer-ui/bundle_smoke_test/*_test.ts"
+          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
       - name: ⬆️ Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:

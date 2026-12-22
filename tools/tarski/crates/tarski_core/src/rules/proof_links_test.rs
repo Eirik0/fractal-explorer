@@ -1,6 +1,6 @@
 use super::resolve_proof_links_in_file;
 use crate::config::TarskiConfig;
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 const LINKS_ARCHIVE: &str = r##"

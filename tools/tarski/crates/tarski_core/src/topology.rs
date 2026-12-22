@@ -160,10 +160,7 @@ fn is_code_file(file_name: &str) -> bool {
 
 fn has_banned_hub_segment(file_name: &str, banned: &[String]) -> bool {
   let without_ext = strip_known_code_ext(file_name);
-  let base = without_ext
-    .strip_suffix("_test")
-    .or_else(|| without_ext.strip_suffix(".test"))
-    .unwrap_or(without_ext);
+  let base = without_ext.strip_suffix("_test").unwrap_or(without_ext);
   base.split(['.', '_']).any(|seg| banned.iter().any(|b| b == seg))
 }
 

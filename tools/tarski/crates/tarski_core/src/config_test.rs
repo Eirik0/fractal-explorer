@@ -6,17 +6,16 @@ use super::{
   classify_stratum,
   filter_and_check_baseline,
   glob_matches,
-  is_standalone_test_path,
   line_number_at_offset,
   parse_baseline,
   parse_baseline_waiver_set,
   strip_jsonc_comments,
 };
 use crate::diagnostics::Diagnostic;
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 
 #[test]
-fn glob_and_target_derived_stratum_classification_respect_exclusions_and_standalone_tests() {
+fn glob_and_target_derived_stratum_classification_respect_exclusions() {
   let targets = vec![
     TargetSpec {
       id: "tools".to_owned(),
@@ -25,7 +24,7 @@ fn glob_and_target_derived_stratum_classification_respect_exclusions_and_standal
       ..TargetSpec::default()
     },
     TargetSpec {
-      exclude_paths: vec!["web-ui/bundle*test.ts".to_owned()],
+      exclude_paths: vec!["web-ui/tests/**".to_owned()],
       id: "ui".to_owned(),
       paths: vec!["crates/**".to_owned(), "web-ui/**".to_owned()],
       stratum: Stratum::S1,
@@ -33,8 +32,7 @@ fn glob_and_target_derived_stratum_classification_respect_exclusions_and_standal
     },
     TargetSpec {
       id: "ui-smoke".to_owned(),
-      paths: vec!["web-ui/bundle*test.ts".to_owned()],
-      standalone_tests: true,
+      paths: vec!["web-ui/tests/**".to_owned()],
       stratum: Stratum::S2,
       ..TargetSpec::default()
     },
@@ -46,9 +44,10 @@ fn glob_and_target_derived_stratum_classification_respect_exclusions_and_standal
     },
   ];
   assert!(glob_matches("crates/*/src/**/*.rs", "crates/app_core/src/lib.rs"));
-  assert_eq!(classify_stratum(&targets, "web-ui/bundle.smoke.test.ts"), Some(Stratum::S2));
-  assert!(is_standalone_test_path(&targets, "web-ui/bundle.smoke.test.ts"));
-  assert!(!is_standalone_test_path(&targets, "web-ui/src/main.ts"));
+  assert_eq!(
+    classify_stratum(&targets, "web-ui/tests/bundle_smoke/main_test.ts"),
+    Some(Stratum::S2)
+  );
   assert_eq!(classify_stratum(&targets, "web-ui/src/main.ts"), Some(Stratum::S1));
   assert_eq!(classify_stratum(&targets, ".oxlintrc.json"), Some(Stratum::S0));
 }

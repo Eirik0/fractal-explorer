@@ -1647,7 +1647,7 @@ jobs:
         run: |
           npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
           npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
-          node --test "fractal-explorer-ui/bundle_smoke_test/*_test.ts"
+          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets
           cargo build --locked -p fractal_server --release --features embed-assets
@@ -1693,7 +1693,7 @@ jobs:
         run: |
           npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
           npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
-          node --test "fractal-explorer-ui/bundle_smoke_test/*_test.ts"
+          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets
           cargo build --locked -p fractal_server --release --features embed-assets
@@ -1739,7 +1739,7 @@ jobs:
         run: |
           npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
           npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
-          node --test "fractal-explorer-ui/bundle_smoke_test/*_test.ts"
+          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
           cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
           cargo test --locked -p fractal_server --features embed-assets
           cargo build --locked -p fractal_server --release --features embed-assets

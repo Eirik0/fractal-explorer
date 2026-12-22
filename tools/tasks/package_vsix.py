@@ -23,7 +23,14 @@ TARSKI_CARGO_REL = "tools/tarski/Cargo.toml"
 DETERMINISTIC_ZIP_TIMESTAMP = (2026, 1, 1, 0, 0, 0)
 ZIP_REGULAR_FILE_EXTERNAL_ATTR = 0o100644 << 16
 SEMVER_PART_COUNT = 3
-FORBIDDEN_ARCHIVE_SUBSTRINGS = ("_test.", "test_support.", ".tsbuildinfo", "node_modules/")
+FORBIDDEN_ARCHIVE_SUBSTRINGS = (
+  "_test.",
+  "_test/",
+  "/testing/",
+  "/tests/",
+  ".tsbuildinfo",
+  "/node_modules/",
+)
 EDITOR_CLI_CANDIDATES = ("code", "agy", "antigravity-ide", "code-insiders", "codium")
 INSTALL_TIMEOUT_SECONDS = 120.0
 USAGE = (
@@ -443,13 +450,14 @@ def _collect_dist_assets(compiled_dist: Path) -> list[tuple[str, bytes]]:
     if not file_path.is_file():
       continue
     rel_posix = file_path.relative_to(compiled_dist).as_posix()
-    if any(bad in rel_posix for bad in FORBIDDEN_ARCHIVE_SUBSTRINGS):
+    arc_path = f"extension/dist/{rel_posix}"
+    if any(bad in f"/{arc_path}" for bad in FORBIDDEN_ARCHIVE_SUBSTRINGS):
       continue
     if not rel_posix.endswith(".js"):
       continue
     if rel_posix == "extension.js":
       has_entry_js = True
-    entries.append((f"extension/dist/{rel_posix}", _normalize_lf_bytes(file_path.read_bytes())))
+    entries.append((arc_path, _normalize_lf_bytes(file_path.read_bytes())))
 
   if not has_entry_js:
     msg = f"Compiled entrypoint 'extension.js' missing from {compiled_dist}"
@@ -499,7 +507,7 @@ def _read_tarski_version(repo_root: Path) -> str | None:
 
 def _verify_archive_entries(zf: zipfile.ZipFile, banned_words: tuple[str, ...]) -> None:
   for entry_name in zf.namelist():
-    if any(bad in entry_name for bad in FORBIDDEN_ARCHIVE_SUBSTRINGS):
+    if any(bad in f"/{entry_name}" for bad in FORBIDDEN_ARCHIVE_SUBSTRINGS):
       msg = f"Forbidden test or build artifact '{entry_name}' leaked into VSIX"
       raise ValueError(msg)
     lowered = zf.read(entry_name).decode("utf-8").lower()

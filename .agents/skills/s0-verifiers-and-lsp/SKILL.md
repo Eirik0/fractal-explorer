@@ -70,7 +70,10 @@ dependencies run optimized):
      `crate::toml_scan` with `topology/`. `topology/` enforces directory-level stem budgets in batch
      `check_vfs_raw`, plus file-scoped strata isolation, file budgets, `doc-path-parity` (verifying
      repo-rooted inline-code paths across `AGENTS.md`, `README.md`, `.agents/`, and `docs/`),
-     `knip-contract-parity` (`knip.json` `!` production entry parity), and
+     `knip-contract-parity` (`knip.json` `!` production entry parity), `prod-test-exclusion`
+     (`tsconfig.json` and `knip.json` `!` production `*_test.ts` / `**/testing/**` / `**/*_test/**`
+     exclusion parity plus `#[cfg(test)]` enforcement on production Rust `mod` mounts targeting test
+     paths), `test-helper-in-testing-dir` / `duplicate-test-layout` / `testing-dir-flat`, and
      `review-specialist-overlap` (pairwise disjointness across `[[review.specialists]]`) in both
      `check_vfs_raw` and `check_file`.
    - **Uniform language analyzers (`lang/`):** `lang.rs` dispatches each file once to its language
@@ -98,7 +101,7 @@ dependencies run optimized):
      `hygiene`, `class_encapsulation`, `identifier_case`, `dom_and_url`, `no_side_effect_assert`,
      `pure_api_contract`), and single `ruff_python_parser` Python 3.15 parse per `.py` file
      (`syntax`, `outline`, `guards`, `hygiene`), sharing `rules::comments`, `rules::ordering`, and
-     `rules::stepdown` with symmetric production-only outline scopes.
+     `rules::stepdown` with symmetric non-test-suite outline scopes.
 4. **Portability & directory-stem hygiene:** Keep `tools/tarski/**` and `tarski.toml` `100%`
    project-agnostic (`project-portability`), keep directories under `<= 12` logical stems (grouping
    analyzers into cohesive submodule folders rather than flat root files), keep every hand-authored

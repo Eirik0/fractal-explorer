@@ -234,7 +234,7 @@ pub fn resolve_proof_links_in_file(
 }
 
 #[cfg(test)]
-mod test_support;
+mod testing;
 #[cfg(test)]
 #[path = "lib_test.rs"]
 mod tests;

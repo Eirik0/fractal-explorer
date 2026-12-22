@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::config::{GeneralConfig, Stratum, TargetSpec, TarskiConfig};
 use crate::lang::check_languages;
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 const VALID_PROOF_PARITY_ARCHIVE: &str = r##"

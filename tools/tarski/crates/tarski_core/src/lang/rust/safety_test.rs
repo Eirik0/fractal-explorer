@@ -4,7 +4,7 @@ use super::check_rust_safety;
 use crate::config::{Stratum, TargetSpec, TarskiConfig};
 use crate::diagnostics::Diagnostic;
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 use crate::{check_file, check_vfs_raw};
 

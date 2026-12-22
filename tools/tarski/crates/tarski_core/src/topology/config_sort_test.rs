@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::check_config_sorting;
 use crate::config::{GeneralConfig, TarskiConfig};
 use crate::diagnostics::Diagnostic;
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 use crate::{CheckDomain, fix_vfs_domains};
 

@@ -209,17 +209,23 @@
       }
     },
     {
-      "files": ["**/*_test.ts", "**/*test_support.ts", "**/*_test/**/*.ts"],
+      "files": ["**/*_test.ts"],
       "rules": {
-        "eslint/max-lines-per-function": "off",
+        "eslint/max-lines-per-function": "off"
+      }
+    },
+    {
+      "files": ["**/*_test.ts", "**/testing/**/*.ts", "**/*_test/**/*.ts", "**/tests/**/*.ts"],
+      "rules": {
         "typescript/no-unsafe-type-assertion": "off"
       }
     },
     {
       "files": [
         "fractal-explorer-ui/**/*_test.ts",
-        "fractal-explorer-ui/**/*test_support.ts",
-        "fractal-explorer-ui/**/*_test/**/*.ts"
+        "fractal-explorer-ui/**/testing/**/*.ts",
+        "fractal-explorer-ui/**/*_test/**/*.ts",
+        "fractal-explorer-ui/tests/**/*.ts"
       ],
       "env": {
         "node": true

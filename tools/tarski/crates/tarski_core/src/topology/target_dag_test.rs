@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::check_target_dag_and_portability;
 use crate::config::{GeneralConfig, ProjectIdentityConfig, Stratum, TargetSpec, TarskiConfig};
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 #[test]

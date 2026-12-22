@@ -6,26 +6,22 @@ import {
   FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
   type ServerInit,
-} from "../src/core_protocol/protocol_api.ts";
+} from "../../src/core_protocol/protocol_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
   WORKER_INIT,
   type WorkerIndicatorSettings,
-} from "../src/core_worker/worker_api.ts";
+} from "../../src/core_worker/worker_api.ts";
 import {
   CONNECTION_SUPERSEDED,
   SERVER_CONNECTION_STATUS,
   SERVER_WORKER_VISIBILITY,
-} from "../src/server/workers/client_api.ts";
-import {
-  FakeElement,
-  FakeWorker,
-  buildMinimalDom,
-  createSampleServerInit,
-  findBuiltAssetUrl,
-  withPatchedGlobals,
-} from "./test_support.ts";
+} from "../../src/server/workers/client_api.ts";
+import { createSampleServerInit, findBuiltAssetUrl } from "./testing/bundle_assets.ts";
+import { FakeElement, buildMinimalDom } from "./testing/fake_dom.ts";
+import { FakeWorker } from "./testing/fake_transport.ts";
+import { withPatchedGlobals } from "./testing/global_patch.ts";
 
 void describe("Oxc production server main smoke tests", () => {
   void it("executes the Oxc-minified main bundle with real booleans and idempotent SERVER_INIT reconciliation", async () => {

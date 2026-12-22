@@ -38,10 +38,10 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
 - **Stratum `S1` (`crates/*`, `fractal-explorer-ui/`):** Zero-bloat shipping runtime (`fractal_core`
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.
-- **Stratum `S2` (`.agents/skills/*`, `.agents/review_overlay.md`, `bundle_smoke_test/`):** Portable
-  playbooks (`project-portability` bans `fractal*` across `tools/**`, `tarski.toml`, and portable
-  skills), `S0`-backed review workflows, and bundle smoke tests (negative specimens inside inline
-  strings or `.txtar` only).
+- **Stratum `S2` (`.agents/skills/*`, `.agents/review_overlay.md`,
+  `fractal-explorer-ui/tests/bundle_smoke/`):** Portable playbooks (`project-portability` bans
+  `fractal*` across `tools/**`, `tarski.toml`, and portable skills), `S0`-backed review workflows,
+  and bundle smoke tests (negative specimens inside inline strings or `.txtar` only).
 - **Three SoC Laws:** (1) _Functional Core, Imperative Shell_ (pure clock/I/O-injected math and wire
   validation; thin OS/socket/DOM shells); (2) _Control vs. Hot Data Plane_ (never split hot SIMD or
   supersampling loops for line-count cosmetics); (3) _Single State Owner & Explicit Injection_

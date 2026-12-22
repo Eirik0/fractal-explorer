@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use super::{check_rust_intra_crate_mod_cycles, collect_rust_mod_import_pairs};
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 #[test]

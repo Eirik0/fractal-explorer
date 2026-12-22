@@ -10,7 +10,7 @@ use crate::config::{
   TopologyConfig,
   collect_directory_stems,
 };
-use crate::test_support::parse_txtar;
+use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 const EXT_TOPOLOGY_ARCHIVE: &str = r#"
@@ -53,7 +53,7 @@ pub struct RightItem(pub LeftItem);
 -- web-ui/tsconfig.json --
 {
   "include": ["src/**/*"],
-  "exclude": ["src/**/*.test.ts"]
+  "exclude": ["src/**/*_test/**"]
 }
 -- web-ui/src/widget.ts --
 export interface Widget { readonly id: number; }
@@ -138,6 +138,10 @@ export const x = tool;
 export const tool = 1;
 -- tools/linters/stray.js --
 export const bad = 1;
+-- web-ui/src/dom_test_support.ts --
+export const grabBag = 1;
+-- web-ui/src/testing/fake_dom.ts --
+export const cleanDomainFake = 1;
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
 
@@ -151,7 +155,7 @@ export const bad = 1;
       agents_md_soft_max_bytes: 15_000,
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
-      banned_hub_stems: vec!["utils".to_owned()],
+      banned_hub_stems: vec!["helper".to_owned(), "support".to_owned(), "utils".to_owned()],
       baseline_path: "tarski_waivers.toml".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
@@ -201,6 +205,15 @@ export const bad = 1;
 
   assert!(rules.contains("banned-extension"));
   assert!(rules.contains("banned-barrel"));
+  assert!(rules.contains("banned-hub-stem"));
+  assert!(
+    diags.iter().any(|d| d.rule == "banned-hub-stem" && d.file.ends_with("/dom_test_support.ts")),
+    "any *_support.ts stem must trigger banned-hub-stem: {diags:?}"
+  );
+  assert!(
+    !diags.iter().any(|d| d.file.ends_with("/testing/fake_dom.ts")),
+    "domain-named testing/ module must pass: {diags:?}"
+  );
   assert!(rules.contains("stratum-isolation"));
   assert!(rules.contains("rust-mod-cycle"));
   assert!(rules.contains("s1-dependency-bound"));
@@ -242,9 +255,9 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
     ("crates/core/src/big.rs", oversized_lines.as_str()),
     ("crates/core/src/big_test.rs", "#[test]\nfn ok() {}\n"),
     ("crates/core/src/engine.rs", "pub fn run() -> u32 { 1 }\n"),
-    ("crates/core/src/engine_test/cases_a.rs", "#[test]\nfn case_a() {}\n"),
-    ("crates/core/src/engine_test/cases_b.rs", "#[test]\nfn case_b() {}\n"),
-    ("crates/core/src/dangling_test/orphan.rs", "#[test]\nfn bad() {}\n"),
+    ("crates/core/src/engine_test/cases_a_test.rs", "#[test]\nfn case_a() {}\n"),
+    ("crates/core/src/engine_test/cases_b_test.rs", "#[test]\nfn case_b() {}\n"),
+    ("crates/core/src/dangling_test/orphan_test.rs", "#[test]\nfn bad() {}\n"),
     ("web-ui/src/view.ts", "export function render(): number { return 1; }\n"),
     ("web-ui/src/view_test/fixtures.ts", "export const SAMPLE = 1;\n"),
     ("web-ui/src/panel.ts", "export function show(): number { return 1; }\n"),
@@ -299,12 +312,18 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
     "TS `<stem>_test/` with only non-`*_test.ts` helper must NOT satisfy `colocated-test`: {diags:?}"
   );
   assert!(
+    diags.iter().any(
+      |d| d.rule == "test-helper-in-testing-dir" && d.file == "web-ui/src/view_test/fixtures.ts"
+    ),
+    "non-test helper directly inside `<stem>_test/` must trigger `test-helper-in-testing-dir`: {diags:?}"
+  );
+  assert!(
     !diags.iter().any(|d| d.rule == "colocated-test" && d.file == "web-ui/src/panel.ts"),
     "TS `<stem>_test/*_test.ts` must satisfy `colocated-test`: {diags:?}"
   );
   let orphan_files: Vec<&str> =
     diags.iter().filter(|d| d.rule == "orphan-test").map(|d| d.file.as_str()).collect();
-  assert_eq!(orphan_files, vec!["crates/core/src/dangling_test/orphan.rs"], "{diags:?}");
+  assert_eq!(orphan_files, vec!["crates/core/src/dangling_test/orphan_test.rs"], "{diags:?}");
   assert!(!diags.iter().any(|d| d.rule == "directory-stems"), "{diags:?}");
 }
 
@@ -390,7 +409,7 @@ fn sample_ext_topology_config() -> TarskiConfig {
       agents_md_soft_max_bytes: 15_000,
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
-      banned_hub_stems: vec!["utils".to_owned()],
+      banned_hub_stems: vec!["helper".to_owned(), "support".to_owned(), "utils".to_owned()],
       baseline_path: "tarski_waivers.toml".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,

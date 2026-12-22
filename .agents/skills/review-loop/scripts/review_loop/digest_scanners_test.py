@@ -5,7 +5,7 @@ from pathlib import Path
 from review_loop.digest import build_structural_digest
 from review_loop.digest_scanners import collect_workflow_triggers
 from review_loop.git_diff import collect_changes
-from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
+from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_cmd
 
 
 def test_python_ast_signatures_constants_and_boundary_decoder_suppressions(tmp_path: Path) -> None:
@@ -49,7 +49,8 @@ def test_python_ast_signatures_constants_and_boundary_decoder_suppressions(tmp_p
     "def suppressed() -> int:\n  return 1  # type: ignore[return-value]\n",
     encoding="utf-8",
   )
-  (repo / "helper_test_support.py").write_text(
+  (repo / "testing").mkdir(parents=True, exist_ok=True)
+  (repo / "testing" / "repo_fixture.py").write_text(
     "def make_repo() -> None:\n  return None\n", encoding="utf-8"
   )
   git_commit_all(repo, "Add python specimens")

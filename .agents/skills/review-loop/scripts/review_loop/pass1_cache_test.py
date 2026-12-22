@@ -6,7 +6,6 @@ from typing import cast
 
 from review_loop.digest import build_structural_digest
 from review_loop.git_diff import collect_changes, is_valid_git_tree, run_git
-from review_loop.git_test_support import git_commit_all, init_git_repo, run_git_cmd
 from review_loop.pass1_cache import (
   PASS1_CACHE_REL_PATH,
   maybe_short_circuit_round2,
@@ -14,6 +13,7 @@ from review_loop.pass1_cache import (
   refresh_pass1_cache_after_arbiter,
   resolve_pass2_inputs,
 )
+from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_cmd
 
 
 def test_pass1_cache_round_trips_tree_sha_notes_and_short_circuits_non_logic_deltas(

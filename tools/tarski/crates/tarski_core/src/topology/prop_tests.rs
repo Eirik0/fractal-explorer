@@ -67,11 +67,14 @@ pub(super) fn check_property_test_hygiene_file(
 }
 
 fn is_tier1_unit_test_file(rel: &str) -> bool {
-  if rel.contains("/tests/") || rel.ends_with("test_support.rs") || rel.ends_with("test_support.ts")
-  {
+  let wrapped = format!("/{rel}");
+  if has_ext(rel, "rs") && wrapped.contains("/tests/") {
     return false;
   }
-  if rel.ends_with("_test.rs") || rel.ends_with("_test.ts") || rel.ends_with(".test.ts") {
+  if wrapped.contains("/testing/") {
+    return rel.ends_with("_test.rs") || rel.ends_with("_test.ts");
+  }
+  if rel.ends_with("_test.rs") || rel.ends_with("_test.ts") {
     return true;
   }
   (has_ext(rel, "rs") || has_ext(rel, "ts"))

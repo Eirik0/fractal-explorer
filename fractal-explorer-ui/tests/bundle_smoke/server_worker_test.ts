@@ -2,44 +2,49 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { CLIENT_RESIZE, WS_CLOSE_SUPERSEDED } from "../src/core_protocol/protocol_api.ts";
+import { CLIENT_RESIZE, WS_CLOSE_SUPERSEDED } from "../../src/core_protocol/protocol_api.ts";
 import {
   DEFAULT_OVERLAY_FADE_MS,
   OVERLAY_COLOR_MONOCHROME,
-} from "../src/core_protocol/transport_api.ts";
+} from "../../src/core_protocol/transport_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
   WORKER_INIT,
   WORKER_OVERLAY_RESIZE,
-} from "../src/core_worker/worker_api.ts";
+} from "../../src/core_worker/worker_api.ts";
 import {
   CONNECTION_SUPERSEDED,
   SERVER_CONNECTION_STATUS,
   SERVER_WORKER_RECONNECT,
-} from "../src/server/workers/client_api.ts";
+} from "../../src/server/workers/client_api.ts";
 import {
-  FakeOffscreenCanvas,
-  FakeWebSocket,
   GOLDEN_CLIENT_MESSAGES_URL,
-  type Listener,
   createSampleServerInit,
-  createdSockets,
   findBuiltAssetUrl,
-  withPatchedGlobals,
-} from "./test_support.ts";
+} from "./testing/bundle_assets.ts";
+import { FakeOffscreenCanvas } from "./testing/fake_dom.ts";
+import { FakeWebSocket, type Listener } from "./testing/fake_transport.ts";
+import { withPatchedGlobals } from "./testing/global_patch.ts";
 
 void describe("Oxc production server worker smoke tests", () => {
   void it("executes the Oxc-minified worker bundle cleanly and preserves unmangled ClientMessage JSON", async () => {
-    createdSockets.length = 0;
+    const createdSockets: FakeWebSocket[] = [];
     const goldenRaw = JSON.parse(readFileSync(GOLDEN_CLIENT_MESSAGES_URL, "utf8")) as unknown[];
     const workerListeners: Listener[] = [];
     const postedToMain: unknown[] = [];
     const rafQueue: ((now: number) => void)[] = [];
 
+    class CapturingWebSocket extends FakeWebSocket {
+      constructor(url: string) {
+        super(url);
+        createdSockets.push(this);
+      }
+    }
+
     await withPatchedGlobals(
       [
-        ["WebSocket", FakeWebSocket],
+        ["WebSocket", CapturingWebSocket],
         ["location", { protocol: "http:", host: "127.0.0.1:3000" }],
         [
           "addEventListener",

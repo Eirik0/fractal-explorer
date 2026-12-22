@@ -2,10 +2,10 @@ use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 
-use super::{check_ts_ast_hygiene, is_allowed_ts_boundary_suppression};
+use super::{TsHygieneScope, check_ts_ast_hygiene, is_allowed_ts_boundary_suppression};
 use crate::config::TarskiConfig;
 use crate::diagnostics::Diagnostic;
-use crate::rules::comments::is_test_like_path;
+use crate::rules::comments::{is_test_like_path, is_test_suite_path};
 
 fn run_hygiene(rel: &str, src: &str) -> Vec<Diagnostic> {
   let allocator = Allocator::default();
@@ -16,7 +16,7 @@ fn run_hygiene(rel: &str, src: &str) -> Vec<Diagnostic> {
     (rel, src),
     &parsed.program,
     &TarskiConfig::default(),
-    is_test_like_path(rel),
+    TsHygieneScope { is_test: is_test_like_path(rel), is_test_suite: is_test_suite_path(rel) },
     &mut diags,
   );
   diags

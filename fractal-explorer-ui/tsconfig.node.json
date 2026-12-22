@@ -4,8 +4,9 @@
     "vite_config.ts",
     "src/**/vite.config.ts",
     "**/*_test.ts",
-    "**/*test_support.ts",
-    "**/*_test/**/*.ts"
+    "**/testing/**/*.ts",
+    "**/*_test/**/*.ts",
+    "tests/**/*.ts"
   ],
   "compilerOptions": {
     "lib": ["DOM", "DOM.Iterable", "ESNext"],

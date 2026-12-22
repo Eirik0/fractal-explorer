@@ -134,7 +134,7 @@ max-statements = 45
   "S603",  # subprocess-without-shell-equals-true
   "S607",  # start-process-with-partial-path
 ]
-"**/*test_support.py" = [
+"**/testing/**/*.py" = [
   "PLR2004",  # magic-value-comparison
   "S101",  # assert
   "S603",  # subprocess-without-shell-equals-true

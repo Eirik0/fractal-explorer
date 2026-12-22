@@ -14,10 +14,15 @@ mod spacing;
 use std::collections::BTreeSet;
 
 pub(super) use self::hygiene::CrateMountMap;
-use self::hygiene::RustHygieneContext;
+use self::hygiene::{RustFileTestKind, RustHygieneContext};
 use crate::config::TarskiConfig;
 use crate::diagnostics::{ByteSpan, Diagnostic};
-use crate::rules::comments::{check_comment_text, is_test_like_path, scan_rust_comment_spans};
+use crate::rules::comments::{
+  check_comment_text,
+  is_test_like_path,
+  is_test_suite_path,
+  scan_rust_comment_spans,
+};
 use crate::rules::proofs::ProofRefTracker;
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 
@@ -36,6 +41,7 @@ pub(super) fn check_rust_file(
 ) {
   let (rel, content) = file;
   let is_test = is_test_like_path(rel);
+  let is_test_suite = is_test_suite_path(rel);
   let spanned_comments = scan_rust_comment_spans(content);
   for entry in &spanned_comments {
     check_comment_text(rel, entry.line, &entry.text, diags);
@@ -61,14 +67,23 @@ pub(super) fn check_rust_file(
   let src_ctx = SourceLineCtx { rel, source: content, lines: &line_index };
   let comment_spans: Vec<ByteSpan> = spanned_comments.iter().map(|c| c.span).collect();
   spacing::check_rust_item_spacing(&src_ctx, &comment_spans, &parsed, diags);
-  if is_test {
+  if is_test_suite {
     attr_order::check_rust_attr_order(&src_ctx, &parsed, diags);
     derives::check_rust_derives(&src_ctx, &parsed, diags);
   } else {
     outline::check_rust_outline(&src_ctx, &parsed, ctx.external_crates, diags);
+  }
+  if !is_test {
     safety::check_rust_safety(&src_ctx, &parsed, diags);
   }
-  let hygiene_ctx = RustHygieneContext { cfg: ctx.cfg, crate_roots: ctx.crate_roots };
+  let test_kind = if is_test_suite {
+    RustFileTestKind::TestSuite
+  } else if is_test {
+    RustFileTestKind::TestHelper
+  } else {
+    RustFileTestKind::Prod
+  };
+  let hygiene_ctx = RustHygieneContext { cfg: ctx.cfg, crate_roots: ctx.crate_roots, test_kind };
   hygiene::check_rust_ast_hygiene(rel, &parsed, &hygiene_ctx, mounted_paths_by_crate, diags);
 }
 

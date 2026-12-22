@@ -10,15 +10,27 @@ const BANNER_CHARS: &[char] = &['=', '-', '*', '~', '_'];
 pub fn is_test_like_path(rel: &str) -> bool {
   let wrapped = format!("/{rel}");
   let parent_dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
-  rel.contains(".test.")
-    || wrapped.contains("/tests/")
+  wrapped.contains("/tests/")
+    || wrapped.contains("/testing/")
+    || wrapped.ends_with("/testing.rs")
     || wrapped.ends_with("/conftest.py")
     || has_test_suite_dir_segment(parent_dir)
-    || rel.ends_with("_test.rs")
-    || rel.ends_with("_test.ts")
-    || rel.ends_with("_test.py")
-    || rel.contains("test_support.")
-    || rel.contains("test.utils.")
+    || is_test_case_filename(rel)
+}
+
+#[must_use]
+pub(crate) fn is_test_suite_path(rel: &str) -> bool {
+  let wrapped = format!("/{rel}");
+  if wrapped.ends_with("/testing.rs")
+    || (wrapped.contains("/testing/") && !is_test_case_filename(rel))
+  {
+    return false;
+  }
+  is_test_like_path(rel)
+}
+
+pub(crate) fn is_test_case_filename(rel: &str) -> bool {
+  rel.ends_with("_test.rs") || rel.ends_with("_test.ts") || rel.ends_with("_test.py")
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
