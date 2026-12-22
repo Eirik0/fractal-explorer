@@ -1,5 +1,6 @@
 //! Imperative-Shell filesystem readers, recursive repository discovery, and bounded Git I/O.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
@@ -12,13 +13,13 @@ use std::{fs, thread};
 use tarski_core::config::{
   DEFAULT_CONFIG_NAME,
   TarskiConfig,
-  WaiverBaseline,
-  parse_baseline,
-  parse_config,
-  parse_project_manifest_rel,
+  WaiverMap,
+  load_config_from_vfs,
+  load_config_with,
+  load_waivers_from_vfs,
 };
 use tarski_core::diagnostics::{LintError, RepoPath, normalize_rel_path};
-use tarski_core::vfs::walk_repo_files;
+use tarski_core::vfs::{RepoVfs, scan_empty_dirs_on_disk, walk_repo_files};
 
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const GIT_POLL_INITIAL: Duration = Duration::from_micros(200);
@@ -41,28 +42,33 @@ struct CachedGitBinary {
   path_var: OsString,
 }
 
-pub(crate) fn load_config(repo_root: &Path) -> Result<TarskiConfig, LintError> {
-  let policy_raw = read_utf8(&repo_root.join(DEFAULT_CONFIG_NAME))?;
-  if let Some(project_rel) = parse_project_manifest_rel(&policy_raw) {
-    let project_path = repo_root.join(&project_rel);
-    if project_path.is_file() {
-      let project_raw = read_utf8(&project_path)?;
-      return parse_config(&policy_raw, Some((&project_rel, &project_raw)));
-    }
-  }
-  parse_config(&policy_raw, None)
+pub(crate) struct LoadedRepoSnapshot {
+  pub(crate) vfs: RepoVfs,
+  pub(crate) cfg: TarskiConfig,
+  pub(crate) waivers: WaiverMap,
 }
 
-pub(crate) fn load_baseline(
+pub(crate) fn load_config(repo_root: &Path) -> Result<TarskiConfig, LintError> {
+  let policy_raw = read_utf8(&repo_root.join(DEFAULT_CONFIG_NAME))?;
+  load_config_with(&policy_raw, |project_rel| {
+    let project_path = repo_root.join(project_rel);
+    if project_path.is_file() { Ok(Some(Cow::Owned(read_utf8(&project_path)?))) } else { Ok(None) }
+  })
+}
+
+pub(crate) fn load_repo_snapshot(
   repo_root: &Path,
-  baseline_path: &RepoPath,
-) -> Result<WaiverBaseline, LintError> {
-  let path = repo_root.join(baseline_path);
-  if !path.is_file() {
-    return Ok(BTreeMap::new());
+  include_empty_dirs: bool,
+) -> Result<LoadedRepoSnapshot, LintError> {
+  let files = discover_repo_files(repo_root)?;
+  let mut vfs = RepoVfs::from_disk_paths(repo_root, &files)?;
+  let cfg = load_config_from_vfs(&vfs)?;
+  let waivers = load_waivers_from_vfs(&vfs, &cfg.general.waivers_path)?;
+  if include_empty_dirs {
+    let empty_dirs = scan_empty_dirs_on_disk(repo_root, &cfg.topology.checked_dir_roots)?;
+    vfs = vfs.with_empty_dirs(empty_dirs);
   }
-  let raw = read_utf8(&path)?;
-  parse_baseline(&raw, baseline_path)
+  Ok(LoadedRepoSnapshot { vfs, cfg, waivers })
 }
 
 pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, LintError> {

@@ -157,9 +157,8 @@ fn agent_jsonl_and_human_outputs_surface_fixable_hints() {
 }
 
 #[test]
-fn topology_domain_sweeps_complement_domains_for_stale_baseline_without_leaking_other_errors() {
-  let root =
-    std::env::temp_dir().join(format!("tarski_stale_baseline_test_{}", std::process::id()));
+fn topology_domain_sweeps_complement_domains_for_stale_waiver_without_leaking_other_errors() {
+  let root = std::env::temp_dir().join(format!("tarski_stale_waiver_test_{}", std::process::id()));
   drop(std::fs::remove_dir_all(&root));
   std::fs::create_dir_all(root.join("ui")).expect("create ui dir");
   std::fs::write(
@@ -169,9 +168,9 @@ fn topology_domain_sweeps_complement_domains_for_stale_baseline_without_leaking_
       "agents_md_hard_max_bytes = 22000\n",
       "agents_md_path = \"AGENTS.md\"\n",
       "agents_md_soft_max_bytes = 15000\n",
-      "baseline_path = \"tarski_waivers.toml\"\n",
       "max_directory_stems = 12\n",
       "max_doc_fence_columns = 100\n",
+      "waivers_path = \"tarski_waivers.toml\"\n",
     ),
   )
   .expect("write policy");
@@ -200,7 +199,7 @@ fn topology_domain_sweeps_complement_domains_for_stale_baseline_without_leaking_
   ];
   assert_eq!(run_cli(&topology_args, OutputFormat::Human, false, &mut out, &mut err), 1);
   let topology_out = String::from_utf8(out).expect("utf8 jsonl");
-  assert!(topology_out.contains("\"rule\":\"stale-baseline\""), "{topology_out}");
+  assert!(topology_out.contains("\"rule\":\"stale-waiver\""), "{topology_out}");
   assert!(topology_out.contains("\"file\":\"ui/clean.ts\""), "{topology_out}");
   assert!(
     !topology_out.contains("ui/a.css"),
@@ -224,7 +223,7 @@ fn topology_domain_sweeps_complement_domains_for_stale_baseline_without_leaking_
   let css_text = String::from_utf8(css_out).expect("utf8 css jsonl");
   assert!(css_text.contains("ui/b.css"), "{css_text}");
   assert!(!css_text.contains("ui/a.css"), "waived CSS rule must stay suppressed: {css_text}");
-  assert!(!css_text.contains("stale-baseline"), "{css_text}");
+  assert!(!css_text.contains("stale-waiver"), "{css_text}");
 
   drop(std::fs::remove_dir_all(&root));
 }

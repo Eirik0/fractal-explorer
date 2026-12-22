@@ -157,12 +157,12 @@ export const cleanDomainFake = 1;
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["helper".to_owned(), "support".to_owned(), "utils".to_owned()],
-      baseline_path: RepoPath::new("tarski_waivers.toml"),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,
       project_manifest_path: RepoPath::new("project.toml"),
+      waivers_path: RepoPath::new("tarski_waivers.toml"),
     },
     targets: vec![
       TargetSpec {
@@ -279,12 +279,12 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
-      baseline_path: RepoPath::new("tarski_waivers.toml"),
       max_directory_stems: 2,
       max_doc_fence_columns: 100,
       max_file_bytes: Some(180),
       max_file_lines: Some(10),
       project_manifest_path: RepoPath::new("project.toml"),
+      waivers_path: RepoPath::new("tarski_waivers.toml"),
       ..GeneralConfig::default()
     },
     topology: TopologyConfig {
@@ -369,11 +369,11 @@ fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
   let single = super::check_topology_file(&vfs, &cfg, &view_path).expect("single file topology");
   assert!(single.iter().any(|d| d.rule == "dir-naming" && d.file == view_path), "{single:?}");
 
-  let baseline = BTreeMap::from([(
+  let waivers = BTreeMap::from([(
     RepoPath::new("tools/vscode-client/src/core-dom"),
     BTreeSet::from(["dir-naming".to_owned()]),
   )]);
-  let waived_single = crate::config::filter_file_baseline(single, &baseline);
+  let waived_single = crate::config::filter_file_waivers(single, &waivers);
   assert!(
     !waived_single.iter().any(|d| d.rule == "dir-naming"),
     "directory-keyed waiver must suppress dir-naming in check_file: {waived_single:?}"
@@ -383,7 +383,7 @@ fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
   let nested_vfs = vfs.with_overlay(&nested_path, b"export const N = 1;\n".to_vec());
   let nested_raw = super::check_topology_file(&nested_vfs, &cfg, &nested_path)
     .expect("nested single file topology");
-  let nested_filtered = crate::config::filter_file_baseline(nested_raw, &baseline);
+  let nested_filtered = crate::config::filter_file_waivers(nested_raw, &waivers);
   let dir_diags: Vec<_> = nested_filtered.iter().filter(|d| d.rule == "dir-naming").collect();
   assert_eq!(
     dir_diags.len(),
@@ -405,12 +405,12 @@ fn sample_ext_topology_config() -> TarskiConfig {
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["helper".to_owned(), "support".to_owned(), "utils".to_owned()],
-      baseline_path: RepoPath::new("tarski_waivers.toml"),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,
       project_manifest_path: RepoPath::new("project.toml"),
+      waivers_path: RepoPath::new("tarski_waivers.toml"),
     },
     targets: vec![
       TargetSpec {

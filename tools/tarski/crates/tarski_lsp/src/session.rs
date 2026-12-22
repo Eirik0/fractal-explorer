@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use tarski_core::config::{
   DEFAULT_CONFIG_NAME,
   TarskiConfig,
-  WaiverBaseline,
-  filter_file_baseline,
-  load_baseline_from_vfs,
+  WaiverMap,
+  filter_file_waivers,
   load_config_from_vfs,
+  load_waivers_from_vfs,
 };
 use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath, TextEdit, normalize_rel_path};
 use tarski_core::vfs::RepoVfs;
@@ -68,12 +68,12 @@ pub struct AnalyzedDocument {
 
 #[derive(Clone, Debug)]
 enum SessionPolicyState {
-  Ready { cfg: TarskiConfig, baseline: WaiverBaseline },
+  Ready { cfg: TarskiConfig, waivers: WaiverMap },
   ManifestError { manifest_rel: RepoPath, last_known_cfg: TarskiConfig },
 }
 
 /// Cached LSP workspace session holding an `Arc<[u8]>`-backed `RepoVfs` plus pre-parsed
-/// `TarskiConfig` and waiver baseline for `O(single_file)` `didOpen` / `didChange` analysis.
+/// `TarskiConfig` and rule waivers for `O(single_file)` `didOpen` / `didChange` analysis.
 #[derive(Clone, Debug)]
 pub struct WorkspaceSession {
   base_vfs: RepoVfs,
@@ -86,7 +86,7 @@ impl WorkspaceSession {
   pub fn empty() -> Self {
     Self {
       base_vfs: RepoVfs::default(),
-      policy: SessionPolicyState::Ready { cfg: TarskiConfig::default(), baseline: BTreeMap::new() },
+      policy: SessionPolicyState::Ready { cfg: TarskiConfig::default(), waivers: BTreeMap::new() },
     }
   }
 
@@ -157,8 +157,8 @@ impl WorkspaceSession {
         }
         Err(err) => return Err(err),
       };
-      let live_baseline = match load_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path) {
-        Ok(base) => base,
+      let live_waivers = match load_waivers_from_vfs(&overlaid, &live_cfg.general.waivers_path) {
+        Ok(waivers) => waivers,
         Err(LintError::Parse { path: err_path, message }) => {
           if &err_path == path {
             return Err(LintError::Parse { path: err_path, message });
@@ -168,13 +168,13 @@ impl WorkspaceSession {
         Err(err) => return Err(err),
       };
       let diagnostics = tarski_core::check_file(&overlaid, &live_cfg, path)?;
-      filter_file_baseline(diagnostics, &live_baseline)
+      filter_file_waivers(diagnostics, &live_waivers)
     } else {
-      let SessionPolicyState::Ready { cfg, baseline } = &self.policy else {
+      let SessionPolicyState::Ready { cfg, waivers } = &self.policy else {
         return Ok(AnalyzedDocument { raw_diagnostics: Vec::new(), lsp_diagnostics: Vec::new() });
       };
       let diagnostics = tarski_core::check_file(&overlaid, cfg, path)?;
-      filter_file_baseline(diagnostics, baseline)
+      filter_file_waivers(diagnostics, waivers)
     };
     let lsp_diagnostics =
       raw_diagnostics.iter().map(|diagnostic| diagnostic_to_lsp(Some(text), diagnostic)).collect();
@@ -193,18 +193,18 @@ impl WorkspaceSession {
     text: &str,
   ) -> Result<Option<LspTextEdit>, LintError> {
     let overlaid = self.base_vfs.with_overlay(path, text.as_bytes().to_vec());
-    let (active_cfg, active_baseline) = if self.is_policy_or_waiver_manifest(path) {
+    let (active_cfg, active_waivers) = if self.is_policy_or_waiver_manifest(path) {
       let live_cfg = load_config_from_vfs(&overlaid)?;
-      let live_base = load_baseline_from_vfs(&overlaid, &live_cfg.general.baseline_path)?;
-      (live_cfg, live_base)
+      let live_waivers = load_waivers_from_vfs(&overlaid, &live_cfg.general.waivers_path)?;
+      (live_cfg, live_waivers)
     } else {
-      let SessionPolicyState::Ready { cfg, baseline } = &self.policy else {
+      let SessionPolicyState::Ready { cfg, waivers } = &self.policy else {
         return Ok(None);
       };
-      (cfg.clone(), baseline.clone())
+      (cfg.clone(), waivers.clone())
     };
     let (fixed_text, _) =
-      tarski_core::fix_file_in_vfs(&overlaid, &active_cfg, path, &active_baseline)?;
+      tarski_core::fix_file_in_vfs(&overlaid, &active_cfg, path, &active_waivers)?;
     Ok(minimal_diff_text_edit(text, &fixed_text))
   }
 
@@ -252,7 +252,7 @@ impl WorkspaceSession {
     broken_match
       || path.as_str() == DEFAULT_CONFIG_NAME
       || path == &cfg.general.project_manifest_path
-      || path == &cfg.general.baseline_path
+      || path == &cfg.general.waivers_path
   }
 
   const fn active_config(&self) -> &TarskiConfig {
@@ -400,13 +400,13 @@ fn build_resilient_policy_state(
   fallback_cfg: TarskiConfig,
 ) -> SessionPolicyState {
   match load_config_from_vfs(base_vfs) {
-    Ok(cfg) => match load_baseline_from_vfs(base_vfs, &cfg.general.baseline_path) {
-      Ok(baseline) => SessionPolicyState::Ready { cfg, baseline },
+    Ok(cfg) => match load_waivers_from_vfs(base_vfs, &cfg.general.waivers_path) {
+      Ok(waivers) => SessionPolicyState::Ready { cfg, waivers },
       Err(LintError::Parse { path, .. }) => {
         SessionPolicyState::ManifestError { manifest_rel: path, last_known_cfg: cfg }
       }
       Err(_) => SessionPolicyState::ManifestError {
-        manifest_rel: cfg.general.baseline_path.clone(),
+        manifest_rel: cfg.general.waivers_path.clone(),
         last_known_cfg: cfg,
       },
     },
@@ -444,7 +444,7 @@ fn collect_config_watch_globs(cfg: &TarskiConfig, base_vfs: &RepoVfs) -> Vec<Str
   }
   for configured in [
     cfg.general.project_manifest_path.as_str(),
-    cfg.general.baseline_path.as_str(),
+    cfg.general.waivers_path.as_str(),
     cfg.general.agents_md_path.as_str(),
   ] {
     insert_non_empty_rel_glob(&mut globs, configured);

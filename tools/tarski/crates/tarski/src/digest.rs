@@ -40,9 +40,9 @@ const MINIMAL_DIGEST_POLICY_TOML: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
+waivers_path = \"tarski_waivers.toml\"
 ";
 
 #[derive(Debug, Default, Deserialize)]
@@ -199,7 +199,7 @@ fn collect_digest_radars(
         })
         .cloned()
         .collect();
-      if let Ok(vfs) = RepoVfs::from_disk_paths(repo_root, &radar_files, Vec::new()) {
+      if let Ok(vfs) = RepoVfs::from_disk_paths(repo_root, &radar_files) {
         if let Ok(on_disk) = collect_s1_large_prod_modules(&vfs, cfg) {
           for (lines, rel) in on_disk {
             s1_counts.insert(rel, lines);

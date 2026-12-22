@@ -18,10 +18,10 @@ const MINIMAL_POLICY: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 max_file_lines = 10
+waivers_path = \"tarski_waivers.toml\"
 ";
 
 #[test]
@@ -59,9 +59,9 @@ fn check_file_runs_single_file_config_sort_prop_test_and_proof_symbol_rules() {
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
+waivers_path = \"tarski_waivers.toml\"
 
 [[thresholds]]
 file = \"z.toml\"
@@ -263,15 +263,15 @@ fn fix_vfs_domains_and_fix_file_in_vfs_no_op_cleanly_when_already_compliant() {
     ("src/sample_test.rs", "#[test]\nfn alpha_works() {\n  assert_eq!(1, 1);\n}\n"),
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let baseline = BTreeMap::new();
+  let waivers = BTreeMap::new();
 
-  let report = fix_vfs_domains(&vfs, &cfg, &CheckDomain::all_set(), &baseline).unwrap();
+  let report = fix_vfs_domains(&vfs, &cfg, &CheckDomain::all_set(), &waivers).unwrap();
   assert!(report.updated_files.is_empty());
   assert_eq!(report.remaining_diagnostics, Vec::new());
   assert_eq!(report.passes, 0);
 
   let (fixed_src, rem) =
-    fix_file_in_vfs(&vfs, &cfg, &RepoPath::new("src/sample.rs"), &baseline).unwrap();
+    fix_file_in_vfs(&vfs, &cfg, &RepoPath::new("src/sample.rs"), &waivers).unwrap();
   assert_eq!(fixed_src, "pub fn alpha() -> u32 {\n  1\n}\n");
   assert_eq!(rem, Vec::new());
 }

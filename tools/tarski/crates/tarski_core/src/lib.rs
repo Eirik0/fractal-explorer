@@ -19,11 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use self::config::{
   DEFAULT_CONFIG_NAME,
   TarskiConfig,
-  WaiverBaseline,
-  filter_and_check_baseline,
-  filter_file_baseline,
-  load_baseline_from_vfs,
+  WaiverMap,
+  filter_and_check_waivers,
+  filter_file_waivers,
   load_config_from_vfs,
+  load_waivers_from_vfs,
 };
 pub use self::diagnostics::RepoPath;
 use self::diagnostics::{
@@ -55,7 +55,7 @@ pub fn fix_vfs_domains(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
   domains: &BTreeSet<CheckDomain>,
-  baseline: &WaiverBaseline,
+  waivers: &WaiverMap,
 ) -> Result<FixReport, LintError> {
   let mut working_vfs = vfs.clone();
   let mut active_cfg = cfg.clone();
@@ -64,7 +64,7 @@ pub fn fix_vfs_domains(
 
   while passes < MAX_FIX_PASSES {
     let raw_diags = check_vfs_domains(&working_vfs, &active_cfg, domains)?;
-    let active_diags = filter_file_baseline(raw_diags, baseline);
+    let active_diags = filter_file_waivers(raw_diags, waivers);
 
     let mut by_file: BTreeMap<RepoPath, Vec<Diagnostic>> = BTreeMap::new();
     for diag in &active_diags {
@@ -103,7 +103,7 @@ pub fn fix_vfs_domains(
   }
 
   let final_raw = check_vfs_domains(&working_vfs, &active_cfg, domains)?;
-  let remaining_diagnostics = filter_file_baseline(final_raw, baseline);
+  let remaining_diagnostics = filter_file_waivers(final_raw, waivers);
   Ok(FixReport { updated_files, remaining_diagnostics, passes })
 }
 
@@ -117,7 +117,7 @@ pub fn fix_file_in_vfs(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
   path: &RepoPath,
-  baseline: &WaiverBaseline,
+  waivers: &WaiverMap,
 ) -> Result<(String, Vec<Diagnostic>), LintError> {
   if !vfs.is_file(path) {
     return Ok((String::new(), Vec::new()));
@@ -133,7 +133,7 @@ pub fn fix_file_in_vfs(
   let mut current_src = working_vfs.read_utf8(path)?.to_owned();
   let mut passes = 0usize;
   while passes < MAX_FIX_PASSES {
-    let active_diags = filter_file_baseline(check_file(&working_vfs, &active_cfg, path)?, baseline);
+    let active_diags = filter_file_waivers(check_file(&working_vfs, &active_cfg, path)?, waivers);
     let batch = select_non_overlapping_edits(&current_src, path, &active_diags);
     if batch.is_empty() {
       return Ok((current_src, active_diags));
@@ -150,7 +150,7 @@ pub fn fix_file_in_vfs(
     passes += 1;
   }
 
-  let remaining = filter_file_baseline(check_file(&working_vfs, &active_cfg, path)?, baseline);
+  let remaining = filter_file_waivers(check_file(&working_vfs, &active_cfg, path)?, waivers);
   Ok((current_src, remaining))
 }
 
@@ -161,9 +161,9 @@ pub fn fix_file_in_vfs(
 /// Returns `LintError` if policy/waiver manifests or repository files fail decoding.
 pub fn check_vfs(vfs: &RepoVfs) -> Result<Vec<Diagnostic>, LintError> {
   let cfg = load_config_from_vfs(vfs)?;
-  let baseline = load_baseline_from_vfs(vfs, &cfg.general.baseline_path)?;
+  let waivers = load_waivers_from_vfs(vfs, &cfg.general.waivers_path)?;
   let raw_diags = check_vfs_raw(vfs, &cfg)?;
-  Ok(filter_and_check_baseline(raw_diags, &baseline, &cfg.general.baseline_path))
+  Ok(filter_and_check_waivers(raw_diags, &waivers, &cfg.general.waivers_path))
 }
 
 /// Execute all pure `S0` analyzers against `vfs` using an already-parsed `TarskiConfig`.

@@ -22,9 +22,9 @@ const MINIMAL_POLICY: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
+waivers_path = \"tarski_waivers.toml\"
 ";
 
 #[test]
@@ -188,7 +188,7 @@ fn workspace_session_analyzes_fixes_and_resolves_proof_links_with_cached_policy(
   let unsorted_manifest = session
     .analyze_open_document_full(
       &tarski_path,
-      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nbaseline_path = \"tarski_waivers.toml\"\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\n\n[[thresholds]]\nfile = \"z.toml\"\nformat = \"toml\"\nkeys = [\"k\"]\n\n[[thresholds]]\nfile = \"a.toml\"\nformat = \"toml\"\nkeys = [\"k\"]\n",
+      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nwaivers_path = \"tarski_waivers.toml\"\n\n[[thresholds]]\nfile = \"z.toml\"\nformat = \"toml\"\nkeys = [\"k\"]\n\n[[thresholds]]\nfile = \"a.toml\"\nformat = \"toml\"\nkeys = [\"k\"]\n",
     )
     .unwrap()
     .lsp_diagnostics;
@@ -322,10 +322,10 @@ fn dot_prefixed_manifest_paths_stay_canonical_for_live_lsp_reload() {
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"./AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"./tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"./project.toml\"
+waivers_path = \"./tarski_waivers.toml\"
 ";
   let vfs = RepoVfs::from_utf8_memory([
     ("tarski.toml", dotted_policy),

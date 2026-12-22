@@ -7,12 +7,12 @@ agents_md_soft_max_bytes = 15000
 banned_barrel_filenames = ["index.ts"]
 banned_extensions = [".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".tsx"]
 banned_hub_stems = ["common", "helper", "helpers", "misc", "shared", "support", "util", "utils"]
-baseline_path = "tarski_waivers.toml"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 max_file_bytes = 46080
 max_file_lines = 800
 project_manifest_path = "project.toml"
+waivers_path = "tarski_waivers.toml"
 
 [framework_topology]
 allowed_suppression_paths = [

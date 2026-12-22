@@ -70,7 +70,7 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
 }
 
 #[test]
-fn detects_untracked_s1_edits_and_recreated_baseline_while_allowing_s0_only_changes() {
+fn detects_untracked_s1_edits_and_recreated_waivers_while_allowing_s0_only_changes() {
   let temp = make_temp_dir("thresholds_untracked");
   git(&temp, &["init", "--template=", "-b", "main"]);
 
@@ -91,7 +91,7 @@ fn detects_untracked_s1_edits_and_recreated_baseline_while_allowing_s0_only_chan
     temp.join("tarski_waivers.toml"),
     "[entries]\n\"crates/core/src/new_untracked.rs\" = [\"colocated-test\"]\n",
   )
-  .expect("recreate baseline");
+  .expect("recreate waivers");
 
   let diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("untracked s1 check");
   let files: BTreeSet<&str> = diags.iter().map(|d| d.file.as_str()).collect();
@@ -256,7 +256,7 @@ fn populate_base_repo(temp: &Path) {
     temp.join("tarski_waivers.toml"),
     "[entries]\n\"tools/old.py\" = [\"py-call-stepdown\"]\n",
   )
-  .expect("write baseline");
+  .expect("write waivers");
   fs::write(temp.join("tarski.toml"), sample_tarski_toml()).expect("write tarski");
   git(temp, &["add", "."]);
   git_commit(temp, "base");
@@ -284,11 +284,11 @@ agents_md_soft_max_bytes = 15000
 banned_barrel_filenames = ["index.ts"]
 banned_extensions = [".js"]
 banned_hub_stems = ["utils"]
-baseline_path = "tarski_waivers.toml"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 max_file_bytes = 46080
 max_file_lines = 800
+waivers_path = "tarski_waivers.toml"
 
 [topology]
 allowed_suppression_paths = ["tools/ci/decoders.py"]
@@ -309,12 +309,12 @@ fn sample_config() -> TarskiConfig {
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
-      baseline_path: RepoPath::new("tarski_waivers.toml"),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,
       project_manifest_path: RepoPath::new("project.toml"),
+      waivers_path: RepoPath::new("tarski_waivers.toml"),
     },
     targets: vec![
       TargetSpec {

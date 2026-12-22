@@ -18,15 +18,14 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 use tarski_core::CheckDomain;
-use tarski_core::config::{filter_and_check_baseline, filter_file_baseline};
+use tarski_core::config::{STALE_WAIVER_RULE, filter_and_check_waivers, filter_file_waivers};
 use tarski_core::diagnostics::{Diagnostic, LintError};
-use tarski_core::vfs::{RepoVfs, scan_empty_dirs_on_disk};
 
 use self::repo_io::{
-  discover_repo_files,
+  LoadedRepoSnapshot,
   discover_workspace_crate_names,
-  load_baseline,
   load_config,
+  load_repo_snapshot,
   read_utf8,
 };
 
@@ -187,15 +186,8 @@ fn run_check_domains(
   repo_root: &Path,
   domains: &BTreeSet<CheckDomain>,
 ) -> Result<Vec<Diagnostic>, LintError> {
-  let cfg = load_config(repo_root)?;
-  let baseline = load_baseline(repo_root, &cfg.general.baseline_path)?;
-  let files = discover_repo_files(repo_root)?;
-  let empty_dirs = if domains.contains(&CheckDomain::Topology) {
-    scan_empty_dirs_on_disk(repo_root, &cfg.topology.checked_dir_roots)?
-  } else {
-    Vec::new()
-  };
-  let vfs = RepoVfs::from_disk_paths(repo_root, &files, empty_dirs)?;
+  let LoadedRepoSnapshot { vfs, cfg, waivers } =
+    load_repo_snapshot(repo_root, domains.contains(&CheckDomain::Topology))?;
 
   let mut raw_diags = tarski_core::check_vfs_domains(&vfs, &cfg, domains)?;
   if domains.contains(&CheckDomain::Topology) {
@@ -204,21 +196,21 @@ fn run_check_domains(
 
   let is_full_check = domains.len() == CheckDomain::ALL.len();
   if is_full_check {
-    return Ok(filter_and_check_baseline(raw_diags, &baseline, &cfg.general.baseline_path));
+    return Ok(filter_and_check_waivers(raw_diags, &waivers, &cfg.general.waivers_path));
   }
 
-  if !domains.contains(&CheckDomain::Topology) || baseline.is_empty() {
-    return Ok(filter_file_baseline(raw_diags, &baseline));
+  if !domains.contains(&CheckDomain::Topology) || waivers.is_empty() {
+    return Ok(filter_file_waivers(raw_diags, &waivers));
   }
 
-  let mut active = filter_file_baseline(raw_diags.clone(), &baseline);
+  let mut active = filter_file_waivers(raw_diags.clone(), &waivers);
   let missing: BTreeSet<CheckDomain> =
     CheckDomain::ALL.into_iter().filter(|d| !domains.contains(d)).collect();
   raw_diags.extend(tarski_core::check_vfs_domains(&vfs, &cfg, &missing)?);
   active.extend(
-    filter_and_check_baseline(raw_diags, &baseline, &cfg.general.baseline_path)
+    filter_and_check_waivers(raw_diags, &waivers, &cfg.general.waivers_path)
       .into_iter()
-      .filter(|diag| diag.rule == "stale-baseline"),
+      .filter(|diag| diag.rule == STALE_WAIVER_RULE),
   );
   active.sort();
   active.dedup();

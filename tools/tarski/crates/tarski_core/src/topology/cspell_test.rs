@@ -219,9 +219,9 @@ condvar
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(fixable_archive));
   let cfg = TarskiConfig::default();
   let domains = BTreeSet::from([CheckDomain::Topology]);
-  let baseline = BTreeMap::new();
+  let waivers = BTreeMap::new();
 
-  let report = fix_vfs_domains(&vfs, &cfg, &domains, &baseline).expect("fix cspell");
+  let report = fix_vfs_domains(&vfs, &cfg, &domains, &waivers).expect("fix cspell");
   let cspell_remaining: Vec<_> = report
     .remaining_diagnostics
     .iter()

@@ -10,10 +10,10 @@ const LIVE_TARSKI_TOML: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"project.toml\"
+waivers_path = \"tarski_waivers.toml\"
 
 [framework_topology]
 allowed_suppression_paths = [\"tools/decode.py\"]
@@ -263,10 +263,10 @@ patterns = [\"web-ui/src/**\", \"web-ui/dead_specialist/**\"]
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"project.toml\"
+waivers_path = \"tarski_waivers.toml\"
 
 [framework_topology]
 allowed_suppression_paths = [\"tools/decode.py\"]
@@ -455,7 +455,7 @@ path = \"src/bin/extra_cli.rs\"
   let vfs = RepoVfs::from_utf8_memory([
     (
       "tarski.toml",
-      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nbaseline_path = \"tarski_waivers.toml\"\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\n",
+      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\nwaivers_path = \"tarski_waivers.toml\"\n",
     ),
     ("project.toml", project_toml),
     ("Cargo.toml", cargo_toml),
@@ -523,7 +523,7 @@ trigger_targets = [\"ghost-sub\"]
   let vfs = RepoVfs::from_utf8_memory([
     (
       "tarski.toml",
-      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nbaseline_path = \"tarski_waivers.toml\"\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\n",
+      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\nwaivers_path = \"tarski_waivers.toml\"\n",
     ),
     ("project.toml", project_toml),
   ]);
@@ -550,7 +550,7 @@ shell_entrypoints = [
   let vfs = RepoVfs::from_utf8_memory([
     (
       "tarski.toml",
-      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nbaseline_path = \"tarski_waivers.toml\"\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\n",
+      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\nwaivers_path = \"tarski_waivers.toml\"\n",
     ),
     ("project.toml", project_toml),
     ("crates/core/src/engine.rs", "pub fn run() -> u32 {\n  1\n}\n"),
@@ -584,10 +584,10 @@ fn handles_ts_test_suppression_comment_and_python_test_report_any() {
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"project.toml\"
+waivers_path = \"tarski_waivers.toml\"
 
 [framework_topology]
 allowed_suppression_paths = [\"tools/decode_test.py\"]
@@ -624,10 +624,10 @@ fn flags_overlapping_review_specialists_and_allows_excluded_disjoint_sets() {
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"project.toml\"
+waivers_path = \"tarski_waivers.toml\"
 ";
   let disjoint_project = "\
 [[review.specialists]]

@@ -4,11 +4,12 @@
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+use tarski_core::config::load_config_from_vfs;
 use tarski_core::diagnostics::LintError;
 use tarski_core::vfs::{RepoVfs, scan_empty_dirs_on_disk};
 use tarski_lsp::server::{LspServer, VfsLoader};
 
-use crate::repo_io::{discover_repo_files, load_config};
+use crate::repo_io::discover_repo_files;
 
 pub(crate) fn run_lsp_stdio(
   repo_root: &Path,
@@ -27,12 +28,13 @@ struct DiskVfsLoader;
 impl VfsLoader for DiskVfsLoader {
   fn load_vfs(&mut self, repo_root: &Path) -> Result<RepoVfs, LintError> {
     let files = discover_repo_files(repo_root)?;
-    let empty_dirs = match load_config(repo_root) {
+    let vfs = RepoVfs::from_disk_paths(repo_root, &files)?;
+    let empty_dirs = match load_config_from_vfs(&vfs) {
       Ok(cfg) => scan_empty_dirs_on_disk(repo_root, &cfg.topology.checked_dir_roots)?,
       Err(LintError::Parse { .. }) => Vec::new(),
       Err(err) => return Err(err),
     };
-    RepoVfs::from_disk_paths(repo_root, &files, empty_dirs)
+    Ok(vfs.with_empty_dirs(empty_dirs))
   }
 }
 

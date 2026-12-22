@@ -10,7 +10,7 @@ use tarski_core::config::{
   ThresholdSpec,
   classify_stratum,
   extract_allowed_suppression_paths,
-  parse_baseline_waiver_set,
+  parse_waiver_set,
   strip_jsonc_comments,
 };
 use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath, normalize_rel_path};
@@ -52,7 +52,7 @@ pub(crate) fn check_thresholds(
   for spec in &cfg.thresholds {
     compare_threshold_spec(repo_root, &base_blobs, spec, &mut diags)?;
   }
-  compare_baseline_and_suppressions(repo_root, &base_ref, &base_blobs, cfg, &mut diags)?;
+  compare_waivers_and_suppressions(repo_root, &base_ref, &base_blobs, cfg, &mut diags)?;
   Ok(diags)
 }
 
@@ -77,7 +77,7 @@ fn read_base_blobs(
   cfg: &TarskiConfig,
 ) -> Result<BTreeMap<String, String>, LintError> {
   let mut paths: BTreeSet<String> = BTreeSet::from([
-    cfg.general.baseline_path.as_str().to_owned(),
+    cfg.general.waivers_path.as_str().to_owned(),
     DEFAULT_CONFIG_NAME.to_owned(),
     cfg.general.project_manifest_path.as_str().to_owned(),
   ]);
@@ -216,28 +216,28 @@ fn lookup_dotted_value<'a>(
   Some(cur)
 }
 
-fn compare_baseline_and_suppressions(
+fn compare_waivers_and_suppressions(
   repo_root: &Path,
   base_ref: &str,
   base_blobs: &BTreeMap<String, String>,
   cfg: &TarskiConfig,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let waiver_file = &cfg.general.baseline_path;
+  let waiver_file = &cfg.general.waivers_path;
   let cur_waiver_path = repo_root.join(waiver_file);
-  let old_base_raw = base_blobs.get(waiver_file.as_str());
+  let old_waivers_raw = base_blobs.get(waiver_file.as_str());
   let old_cfg_raw = base_blobs.get(DEFAULT_CONFIG_NAME);
   let project_rel = &cfg.general.project_manifest_path;
   let old_proj_raw = base_blobs.get(project_rel.as_str());
 
   if cur_waiver_path.is_file()
-    && (old_base_raw.is_some() || old_cfg_raw.is_some() || old_proj_raw.is_some())
+    && (old_waivers_raw.is_some() || old_cfg_raw.is_some() || old_proj_raw.is_some())
   {
-    let old_waivers = match old_base_raw {
-      Some(raw) => parse_baseline_waiver_set(raw, waiver_file)?,
+    let old_waivers = match old_waivers_raw {
+      Some(raw) => parse_waiver_set(raw, waiver_file)?,
       None => BTreeSet::new(),
     };
-    let new_waivers = parse_baseline_waiver_set(&read_utf8(&cur_waiver_path)?, waiver_file)?;
+    let new_waivers = parse_waiver_set(&read_utf8(&cur_waiver_path)?, waiver_file)?;
     let added_waivers: Vec<&(RepoPath, String)> = new_waivers.difference(&old_waivers).collect();
     let renamed_new_to_old = if !added_waivers.is_empty() && !old_waivers.is_empty() {
       collect_renamed_paths(repo_root, base_ref)?

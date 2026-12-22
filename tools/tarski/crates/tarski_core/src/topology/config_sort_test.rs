@@ -179,10 +179,10 @@ fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_dupli
     ..TarskiConfig::default()
   };
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(BAD_CONFIG_ARCHIVE));
-  let baseline = BTreeMap::new();
+  let waivers = BTreeMap::new();
   let domains = BTreeSet::from([CheckDomain::Topology]);
 
-  let report = fix_vfs_domains(&vfs, &cfg, &domains, &baseline).unwrap();
+  let report = fix_vfs_domains(&vfs, &cfg, &domains, &waivers).unwrap();
   assert!(report.passes >= 2, "expected multi-pass thresholds+keys convergence: {report:?}");
 
   let remaining_sort: Vec<_> =
@@ -210,7 +210,7 @@ fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_dupli
   for (path, text) in &report.updated_files {
     converged_vfs = converged_vfs.with_overlay(path, text.as_bytes().to_vec());
   }
-  let second_pass = fix_vfs_domains(&converged_vfs, &cfg, &domains, &baseline).unwrap();
+  let second_pass = fix_vfs_domains(&converged_vfs, &cfg, &domains, &waivers).unwrap();
   assert!(second_pass.updated_files.is_empty(), "config-sorted fix must be idempotent");
 }
 

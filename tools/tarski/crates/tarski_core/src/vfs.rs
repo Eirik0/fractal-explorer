@@ -36,26 +36,22 @@ impl RepoVfs {
   /// Returns `LintError::Io` when directory traversal or file reads fail.
   pub fn from_disk(repo_root: &Path) -> Result<Self, LintError> {
     let rel_files = walk_repo_files(repo_root)?;
-    Self::from_disk_paths(repo_root, &rel_files, Vec::new())
+    Self::from_disk_paths(repo_root, &rel_files)
   }
 
-  /// Snapshot an explicit list of repo-relative files and pre-scanned empty directories from disk.
+  /// Snapshot an explicit list of repo-relative files from disk.
   ///
   /// # Errors
   ///
   /// Returns `LintError::Io` when reading any listed file fails.
-  pub fn from_disk_paths(
-    repo_root: &Path,
-    files: &[RepoPath],
-    empty_dirs: Vec<String>,
-  ) -> Result<Self, LintError> {
+  pub fn from_disk_paths(repo_root: &Path, files: &[RepoPath]) -> Result<Self, LintError> {
     let mut map: BTreeMap<RepoPath, Arc<[u8]>> = BTreeMap::new();
     for path in files {
       let full = repo_root.join(path);
       let bytes = fs::read(&full).map_err(|source| LintError::Io { path: full, source })?;
       map.insert(path.clone(), Arc::from(bytes));
     }
-    Ok(Self::from_normalized(map, empty_dirs))
+    Ok(Self::from_normalized(map))
   }
 
   #[must_use]
@@ -71,7 +67,7 @@ impl RepoVfs {
         normalized.insert(path, Arc::from(value.into().into_bytes()));
       }
     }
-    Self::from_normalized(normalized, Vec::new())
+    Self::from_normalized(normalized)
   }
 
   #[must_use]
@@ -82,7 +78,7 @@ impl RepoVfs {
         normalized.insert(path, Arc::from(bytes));
       }
     }
-    Self::from_normalized(normalized, Vec::new())
+    Self::from_normalized(normalized)
   }
 
   #[must_use]
@@ -107,7 +103,12 @@ impl RepoVfs {
 
   #[must_use]
   pub fn with_empty_dirs(mut self, empty_dirs: Vec<String>) -> Self {
-    let normalized = normalize_empty_dirs(empty_dirs);
+    let mut normalized: Vec<String> = empty_dirs
+      .into_iter()
+      .filter_map(|d| RepoPath::try_new(&d).ok().map(|path| path.as_str().to_owned()))
+      .collect();
+    normalized.sort();
+    normalized.dedup();
     for dir in &normalized {
       insert_dir_and_ancestors(&mut self.dirs, dir);
     }
@@ -191,14 +192,10 @@ impl RepoVfs {
     &self.file_list[start..start + count]
   }
 
-  fn from_normalized(files: BTreeMap<RepoPath, Arc<[u8]>>, empty_dirs: Vec<String>) -> Self {
+  fn from_normalized(files: BTreeMap<RepoPath, Arc<[u8]>>) -> Self {
     let file_list: Vec<RepoPath> = files.keys().cloned().collect();
-    let mut dirs = derive_ancestor_dirs(&file_list);
-    let normalized_empty = normalize_empty_dirs(empty_dirs);
-    for dir in &normalized_empty {
-      insert_dir_and_ancestors(&mut dirs, dir);
-    }
-    Self { files, file_list, dirs, empty_dirs: normalized_empty }
+    let dirs = derive_ancestor_dirs(&file_list);
+    Self { files, file_list, dirs, empty_dirs: Vec::new() }
   }
 }
 
@@ -235,16 +232,6 @@ pub fn scan_empty_dirs_on_disk(
   empty.sort();
   empty.dedup();
   Ok(empty)
-}
-
-fn normalize_empty_dirs(empty_dirs: Vec<String>) -> Vec<String> {
-  let mut normalized: Vec<String> = empty_dirs
-    .into_iter()
-    .filter_map(|d| RepoPath::try_new(&d).ok().map(|path| path.as_str().to_owned()))
-    .collect();
-  normalized.sort();
-  normalized.dedup();
-  normalized
 }
 
 fn is_same_or_ancestor_dir(dir: &str, file_rel: &str) -> bool {

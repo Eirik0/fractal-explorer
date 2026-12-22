@@ -404,12 +404,12 @@ fn sample_config() -> TarskiConfig {
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
-      baseline_path: RepoPath::new("tarski_waivers.toml"),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,
       project_manifest_path: RepoPath::new("project.toml"),
+      waivers_path: RepoPath::new("tarski_waivers.toml"),
     },
     targets: vec![
       TargetSpec {

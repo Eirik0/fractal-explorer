@@ -49,10 +49,10 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
-      baseline_path: RepoPath::new("custom_waivers.toml"),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       project_manifest_path: RepoPath::new("project.toml"),
+      waivers_path: RepoPath::new("custom_waivers.toml"),
       ..GeneralConfig::default()
     },
     targets: vec![

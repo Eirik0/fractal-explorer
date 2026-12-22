@@ -16,7 +16,7 @@ use tarski_core::config::{
   classify_stratum,
   collect_directory_stems,
   has_ext,
-  parse_baseline_waiver_set,
+  parse_waiver_set,
 };
 use tarski_core::diagnostics::{LintError, RepoPath, normalize_rel_path};
 use tarski_core::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
@@ -37,7 +37,7 @@ type CoChangeRow = (usize, String, String);
 
 pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String, LintError> {
   let files = discover_repo_files(repo_root)?;
-  let vfs = RepoVfs::from_disk_paths(repo_root, &files, Vec::new())?;
+  let vfs = RepoVfs::from_disk_paths(repo_root, &files)?;
   let live_files: BTreeSet<&str> = files.iter().map(AsRef::as_ref).collect();
   let static_pairs = collect_static_import_pairs(&vfs);
   let ignored_revs = load_blame_ignore_revs(repo_root);
@@ -45,7 +45,7 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String
     compute_git_co_change_and_locality(repo_root, &live_files, &ignored_revs, &static_pairs);
   let top_stems = compute_top_directory_stems(&files, cfg);
   let code_metrics = collect_code_metrics(&vfs)?;
-  let baseline_total = read_baseline_count(&vfs, &cfg.general.baseline_path)?;
+  let waivers_total = read_waiver_count(&vfs, &cfg.general.waivers_path)?;
   let bundle_dir = cfg.project.ui_bundle_dir.as_deref();
   let bundle_lines = collect_ui_bundle_sizes(repo_root, bundle_dir);
   let large_s1 = collect_s1_large_prod_modules(&vfs, cfg)?;
@@ -94,8 +94,8 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String
     "  allowed_suppression_paths:   {}",
     cfg.topology.allowed_suppression_paths.len()
   ));
-  let baseline_label = format!("{}:", cfg.general.baseline_path);
-  lines.push(format!("  {baseline_label:<28} {baseline_total}"));
+  let waivers_label = format!("{}:", cfg.general.waivers_path);
+  lines.push(format!("  {waivers_label:<28} {waivers_total}"));
 
   let bundle_header = match bundle_dir {
     Some(dir) if !dir.is_empty() => format!("\n[5] Production UI Bundle Byte Sizes ({dir}):"),
@@ -435,11 +435,11 @@ fn count_cfg_test_fns_in_items(items: &[Item]) -> usize {
   count
 }
 
-fn read_baseline_count(vfs: &RepoVfs, baseline_path: &RepoPath) -> Result<usize, LintError> {
-  if !vfs.is_file(baseline_path) {
+fn read_waiver_count(vfs: &RepoVfs, waivers_path: &RepoPath) -> Result<usize, LintError> {
+  if !vfs.is_file(waivers_path) {
     return Ok(0);
   }
-  parse_baseline_waiver_set(vfs.read_utf8(baseline_path)?, baseline_path).map(|set| set.len())
+  parse_waiver_set(vfs.read_utf8(waivers_path)?, waivers_path).map(|set| set.len())
 }
 
 fn collect_ui_bundle_sizes(repo_root: &Path, bundle_dir: Option<&str>) -> Vec<String> {
