@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{check_topology, collect_static_import_pairs};
+use super::collect_static_import_pairs;
+use crate::CheckDomain;
 use crate::config::{
   ContractSpec,
   GeneralConfig,
@@ -10,9 +11,13 @@ use crate::config::{
   TopologyConfig,
   collect_directory_stems,
 };
-use crate::diagnostics::RepoPath;
+use crate::diagnostics::{Diagnostic, LintError, RepoPath};
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
+
+fn check_topology_domain(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnostic>, LintError> {
+  crate::check_vfs_domains(vfs, cfg, &BTreeSet::from([CheckDomain::Topology]))
+}
 
 const EXT_TOPOLOGY_ARCHIVE: &str = r#"
 -- mystery_root_file.txt --
@@ -201,7 +206,7 @@ export const cleanDomainFake = 1;
     ..TarskiConfig::default()
   };
 
-  let diags = check_topology(&vfs, &cfg).expect("topology");
+  let diags = check_topology_domain(&vfs, &cfg).expect("topology");
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
 
   assert!(rules.contains("banned-extension"));
@@ -233,7 +238,7 @@ export const cleanDomainFake = 1;
 fn enforces_unclassified_strata_named_facades_tsconfig_exclusions_and_semver_parity() {
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(EXT_TOPOLOGY_ARCHIVE));
   let cfg = sample_ext_topology_config();
-  let diags = check_topology(&vfs, &cfg).expect("topology");
+  let diags = check_topology_domain(&vfs, &cfg).expect("topology");
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
 
   assert!(rules.contains("target-dag-unowned"), "missing target-dag-unowned: {diags:?}");
@@ -302,7 +307,7 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
   );
   assert!(!stems.contains_key("crates/core/src/engine_test"));
 
-  let diags = check_topology(&vfs, &cfg).expect("topology");
+  let diags = check_topology_domain(&vfs, &cfg).expect("topology");
   let budget_files: Vec<&str> =
     diags.iter().filter(|d| d.rule == "file-budget").map(|d| d.file.as_str()).collect();
   assert_eq!(budget_files, vec!["crates/core/src/big.rs", "crates/core/src/big.rs"], "{diags:?}");
@@ -351,7 +356,7 @@ fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
     ("web-ui/src/panel_test/cases_test.ts", "export const T = 1;\n"),
   ]);
   let cfg = TarskiConfig::default();
-  let diags = check_topology(&vfs, &cfg).expect("topology");
+  let diags = check_topology_domain(&vfs, &cfg).expect("topology");
   let bad_dirs: Vec<&str> =
     diags.iter().filter(|d| d.rule == "dir-naming").map(|d| d.file.as_str()).collect();
   assert_eq!(
@@ -391,6 +396,25 @@ fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
     "waiving parent must not mask non-waived nested child: {dir_diags:?}"
   );
   assert!(dir_diags[0].message.contains("BadSub"));
+}
+
+#[test]
+fn check_file_scopes_s1_dependency_bounds_to_focused_manifest() {
+  let vfs = RepoVfs::from_utf8_memory([
+    ("Cargo.toml", "[workspace\nbroken = "),
+    ("crates/core/Cargo.toml", "[package\nbroken = "),
+    ("web-ui/package.json", r#"{"name":"web-ui","dependencies":{"left-pad":"1.0.0"}}"#),
+  ]);
+  let mut cfg = sample_ext_topology_config();
+  cfg.topology.zero_dep_npm_packages = vec![RepoPath::new("web-ui/package.json")];
+
+  let pkg_path = RepoPath::new("web-ui/package.json");
+  let diags = crate::check_file(&vfs, &cfg, &pkg_path)
+    .expect("broken workspace Cargo.toml must not abort check_file on package.json");
+  assert!(
+    diags.iter().any(|d| d.rule == "s1-dependency-bound" && d.file == pkg_path),
+    "expected s1-dependency-bound on package.json: {diags:?}"
+  );
 }
 
 fn sample_ext_topology_config() -> TarskiConfig {

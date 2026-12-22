@@ -1,5 +1,4 @@
-//! Toolchain semver parity, duplicate-crate sync, `AGENTS.md` budget, link, path, and `just`
-//! parity gates.
+//! `AGENTS.md` byte/LF budget, Markdown link, path, and `just` command parity gates.
 
 mod paths;
 
@@ -18,6 +17,8 @@ use crate::diagnostics::{Diagnostic, LintError, RepoPath};
 use crate::rules::proofs::gfm_heading_slugs;
 use crate::vfs::RepoVfs;
 
+pub(super) const JUSTFILE_NAME: &str = "justfile";
+
 pub(super) fn check_doc_parity_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
@@ -27,46 +28,18 @@ pub(super) fn check_doc_parity_file(
   if rel == &cfg.general.agents_md_path {
     check_agents_md_budget(vfs, cfg, diags);
   }
-  if matches!(
-    rel.as_str(),
-    "mise.toml"
-      | ".github/ci.toml"
-      | "rust-toolchain.toml"
-      | ".github/workflows/release.yaml"
-      | ".clippy.toml"
-      | "deny.toml"
-  ) {
-    check_toolchain_and_duplicate_crate_parity(vfs, diags)?;
-  }
   let proofs_prefix = cfg.proofs.dir_prefix();
   if is_governed_markdown(rel.as_str(), &proofs_prefix) {
     let mut slug_cache = BTreeMap::new();
     check_single_markdown_links(vfs, rel, &mut slug_cache, diags)?;
   }
   if is_doc_command_checked_markdown(rel.as_str(), &proofs_prefix)
-    && let Some(justfile_path) = vfs.find_file("justfile")
+    && let Some(justfile_path) = vfs.find_file(JUSTFILE_NAME)
   {
     let live_commands = parse_justfile_public_commands(vfs.read_utf8(justfile_path)?);
     verify_markdown_just_commands(rel, vfs.read_utf8(rel)?, &live_commands, diags);
   }
   paths::check_doc_path_parity_file(vfs, cfg, rel, diags)?;
-  Ok(())
-}
-
-pub(super) fn check_toolchain_and_duplicate_crate_parity(
-  vfs: &RepoVfs,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  if let (Some(mise_path), Some(ci_path)) =
-    (vfs.find_file("mise.toml"), vfs.find_file(".github/ci.toml"))
-  {
-    verify_four_way_semver(vfs, mise_path, ci_path, diags)?;
-  }
-  if let (Some(clippy_path), Some(deny_path)) =
-    (vfs.find_file(".clippy.toml"), vfs.find_file("deny.toml"))
-  {
-    verify_duplicate_crate_sync(vfs, clippy_path, deny_path, diags)?;
-  }
   Ok(())
 }
 
@@ -132,7 +105,7 @@ pub(super) fn check_doc_command_parity(
   cfg: &TarskiConfig,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  let Some(justfile_path) = vfs.find_file("justfile") else {
+  let Some(justfile_path) = vfs.find_file(JUSTFILE_NAME) else {
     return Ok(());
   };
   let proofs_prefix = cfg.proofs.dir_prefix();
@@ -145,183 +118,6 @@ pub(super) fn check_doc_command_parity(
     }
     let content = vfs.read_utf8(rel)?;
     verify_markdown_just_commands(rel, content, &live_commands, diags);
-  }
-  Ok(())
-}
-
-fn verify_four_way_semver(
-  vfs: &RepoVfs,
-  mise_path: &RepoPath,
-  ci_path: &RepoPath,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  if let Some(toolchain_path) = vfs.find_file("rust-toolchain.toml") {
-    verify_rust_toolchain_semver(vfs, toolchain_path, diags)?;
-  }
-  let mise: toml::Value = toml::from_str(vfs.read_utf8(mise_path)?)
-    .map_err(|e| LintError::Parse { path: mise_path.clone(), message: e.to_string() })?;
-  let ci: toml::Value = toml::from_str(vfs.read_utf8(ci_path)?)
-    .map_err(|e| LintError::Parse { path: ci_path.clone(), message: e.to_string() })?;
-  let release_raw = if let Some(release_path) = vfs.find_file(".github/workflows/release.yaml") {
-    Some(vfs.read_utf8(release_path)?)
-  } else {
-    None
-  };
-  verify_mise_and_ci_semver((mise_path, &mise), (ci_path, &ci), release_raw, diags);
-  Ok(())
-}
-
-fn verify_rust_toolchain_semver(
-  vfs: &RepoVfs,
-  toolchain_path: &RepoPath,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  let parsed: toml::Value = toml::from_str(vfs.read_utf8(toolchain_path)?)
-    .map_err(|e| LintError::Parse { path: toolchain_path.clone(), message: e.to_string() })?;
-  let channel = parsed
-    .get("toolchain")
-    .and_then(|t| t.get("channel"))
-    .and_then(toml::Value::as_str)
-    .unwrap_or_default();
-  if !is_exact_semver(channel) {
-    diags.push(Diagnostic::error(
-      toolchain_path,
-      1,
-      "toolchain-parity",
-      format!(
-        "`rust-toolchain.toml` [toolchain].channel ('{channel}') must pin an exact `X.Y.Z` semver."
-      ),
-    ));
-  }
-  Ok(())
-}
-
-fn verify_mise_and_ci_semver(
-  mise_doc: (&RepoPath, &toml::Value),
-  ci_doc: (&RepoPath, &toml::Value),
-  release_raw: Option<&str>,
-  diags: &mut Vec<Diagnostic>,
-) {
-  let (mise_path, mise) = mise_doc;
-  let (ci_path, ci) = ci_doc;
-  let Some(tools) = mise.get("tools").and_then(toml::Value::as_table) else {
-    diags.push(Diagnostic::error(
-      mise_path,
-      1,
-      "toolchain-parity",
-      "`mise.toml` is missing its `[tools]` version table.",
-    ));
-    return;
-  };
-  for (tool_key, val) in tools {
-    let ver = val.as_str().unwrap_or_default();
-    if !is_exact_semver(ver) {
-      diags.push(Diagnostic::error(
-        mise_path,
-        1,
-        "toolchain-parity",
-        format!("`mise.toml` tool '{tool_key}' ('{ver}') must pin an exact `X.Y.Z` semver."),
-      ));
-    }
-  }
-
-  for (mise_key, env_key, check_release) in [
-    ("core:node", "NODE_VERSION", true),
-    ("core:python", "PYTHON_VERSION", true),
-    ("aqua:astral-sh/uv", "UV_VERSION", false),
-  ] {
-    let mise_ver = tools.get(mise_key).and_then(toml::Value::as_str).unwrap_or_default();
-    let ci_ver = lookup_ci_env(ci, env_key);
-    let release_ok = !check_release
-      || release_raw.is_none_or(|raw| raw.contains(&format!("{env_key}: \"{mise_ver}\"")));
-    if !is_exact_semver(mise_ver) || mise_ver != ci_ver || !release_ok {
-      diags.push(Diagnostic::error(
-        mise_path,
-        1,
-        "toolchain-parity",
-        format!("{env_key} drift across `mise.toml`, `.github/ci.toml`, and `release.yaml`."),
-      ));
-    }
-  }
-
-  for (mise_key, tc_id) in [
-    ("aqua:EmbarkStudios/cargo-deny", "cargo-deny"),
-    ("aqua:nextest-rs/nextest/cargo-nextest", "cargo-nextest"),
-    ("aqua:casey/just", "just"),
-  ] {
-    let mise_ver = tools.get(mise_key).and_then(toml::Value::as_str).unwrap_or_default();
-    let expected_spec = format!("{tc_id}@{mise_ver}");
-    let actual_spec = lookup_ci_install_tool(ci, tc_id);
-    if !is_exact_semver(mise_ver) || actual_spec != expected_spec {
-      diags.push(Diagnostic::error(
-        ci_path,
-        1,
-        "toolchain-parity",
-        format!(
-          "Toolchain '{tc_id}' drift between `mise.toml` ('{mise_ver}') and `.github/ci.toml` ('{actual_spec}')."
-        ),
-      ));
-    }
-  }
-}
-
-fn lookup_ci_env<'a>(ci: &'a toml::Value, key: &str) -> &'a str {
-  ci.get("env").and_then(|e| e.get(key)).and_then(toml::Value::as_str).unwrap_or_default()
-}
-
-fn lookup_ci_install_tool<'a>(ci: &'a toml::Value, tc_id: &str) -> &'a str {
-  ci.get("toolchains")
-    .and_then(|t| t.get(tc_id))
-    .and_then(|tc| tc.get("with"))
-    .and_then(|w| w.get("tool"))
-    .and_then(toml::Value::as_str)
-    .unwrap_or_default()
-}
-
-fn is_exact_semver(raw: &str) -> bool {
-  let parts: Vec<&str> = raw.split('.').collect();
-  parts.len() == 3
-    && parts.iter().all(|seg| !seg.is_empty() && seg.chars().all(|ch| ch.is_ascii_digit()))
-}
-
-fn verify_duplicate_crate_sync(
-  vfs: &RepoVfs,
-  clippy_path: &RepoPath,
-  deny_path: &RepoPath,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  let clippy: toml::Value = toml::from_str(vfs.read_utf8(clippy_path)?)
-    .map_err(|e| LintError::Parse { path: clippy_path.clone(), message: e.to_string() })?;
-  let deny: toml::Value = toml::from_str(vfs.read_utf8(deny_path)?)
-    .map_err(|e| LintError::Parse { path: deny_path.clone(), message: e.to_string() })?;
-
-  let clippy_duplicates: BTreeSet<String> = clippy
-    .get("allowed-duplicate-crates")
-    .and_then(toml::Value::as_array)
-    .map_or_else(BTreeSet::new, |arr| {
-      arr.iter().filter_map(toml::Value::as_str).map(str::to_owned).collect()
-    });
-  let deny_duplicates: BTreeSet<String> = deny
-    .get("bans")
-    .and_then(|b| b.get("skip"))
-    .and_then(toml::Value::as_array)
-    .map_or_else(BTreeSet::new, |arr| {
-      arr
-        .iter()
-        .filter_map(|entry| entry.get("crate").and_then(toml::Value::as_str))
-        .map(|spec| spec.split('@').next().unwrap_or(spec).to_owned())
-        .collect()
-    });
-
-  if clippy_duplicates != deny_duplicates {
-    diags.push(Diagnostic::error(
-      deny_path,
-      1,
-      "duplicate-crate-sync",
-      format!(
-        "`.clippy.toml` allowed-duplicate-crates ({clippy_duplicates:?}) drifted from `deny.toml` [bans].skip ({deny_duplicates:?})."
-      ),
-    ));
   }
   Ok(())
 }

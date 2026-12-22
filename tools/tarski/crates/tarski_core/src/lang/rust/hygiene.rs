@@ -28,7 +28,14 @@ use syn::{
 use crate::config::{Stratum, TarskiConfig, classify_stratum, resolve_posix_join};
 use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::rust_cfg::has_test_attr;
-use crate::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
+use crate::rules::{
+  RULE_NO_AMBIGUOUS_BOOL_PARAMS,
+  RULE_NO_NESTED_NAMED_FNS,
+  RULE_PROD_TEST_EXCLUSION,
+  has_cfg_test_attrs,
+  is_test_like_path,
+  item_is_cfg_test,
+};
 
 pub(crate) type CrateMountMap = BTreeMap<String, BTreeMap<String, (RepoPath, usize)>>;
 
@@ -207,7 +214,7 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         self.diags.push(Diagnostic::error(
           self.rel,
           line,
-          "no-nested-named-fns",
+          RULE_NO_NESTED_NAMED_FNS,
           format!(
             "Nested named `fn {name}` inside a function or method body is forbidden; lift to a private helper or use a closure."
           ),
@@ -436,7 +443,7 @@ fn check_prod_test_mod_mount(
     diags.push(Diagnostic::error(
       rel,
       line,
-      "prod-test-exclusion",
+      RULE_PROD_TEST_EXCLUSION,
       format!(
         "Production module mounts test path '{resolved}' via `mod {ident}` without `#[cfg(test)]`."
       ),
@@ -522,7 +529,7 @@ fn check_rust_bool_params(
     diags.push(Diagnostic::error(
       rel,
       line,
-      "no-ambiguous-bool-params",
+      RULE_NO_AMBIGUOUS_BOOL_PARAMS,
       format!(
         "Module-public signature '{name}' has {bool_count} positional `bool` parameters; replace with an enum or named options struct."
       ),

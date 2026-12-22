@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::python_strata::{build_python_module_index, resolve_python_file_imports};
+use super::strata_and_deps::python::{build_python_module_index, resolve_python_file_imports};
 use crate::config::{
   Stratum,
   TargetSpec,

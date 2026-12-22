@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {
   decodeCodeActionList,
   decodeDocumentLinkList,
-  decodeInitializeWatchGlobs,
+  decodeInitializeWatchConfig,
   decodePublishDiagnostics,
 } from "./lsp_codec.ts";
 
@@ -67,13 +67,24 @@ void test("decodes valid publishDiagnostics, codeActions, and documentLinks whil
   assert.equal(links.length, 1);
   assert.equal(links[0]?.target, "file:///C:/repo/docs/proofs/math_01.md#L12");
 
-  assert.deepEqual(decodeInitializeWatchGlobs({}), []);
+  assert.deepEqual(decodeInitializeWatchConfig({}), { watchGlobs: [], ignoredDirs: [] });
   assert.deepEqual(
-    decodeInitializeWatchGlobs({
+    decodeInitializeWatchConfig({
       capabilities: {
         experimental: { watchGlobs: ["tarski.toml", " docs/proofs/**/*.md ", 42, ""] },
       },
     }),
-    ["tarski.toml", "docs/proofs/**/*.md"],
+    { watchGlobs: ["tarski.toml", "docs/proofs/**/*.md"], ignoredDirs: [] },
+  );
+  assert.deepEqual(
+    decodeInitializeWatchConfig({
+      capabilities: {
+        experimental: {
+          watchGlobs: ["tarski.toml"],
+          ignoredDirs: [" target ", ".cache", 7, ""],
+        },
+      },
+    }),
+    { watchGlobs: ["tarski.toml"], ignoredDirs: ["target", ".cache"] },
   );
 });

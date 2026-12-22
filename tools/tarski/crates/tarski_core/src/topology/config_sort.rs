@@ -18,6 +18,7 @@ use super::config_fix::{
   shift_oxc_span,
   with_parsed_jsonc_root_object,
 };
+use super::toolchain_parity::CLIPPY_CONFIG_NAME;
 use crate::config::{DEFAULT_CONFIG_NAME, TarskiConfig, line_number_at_offset};
 use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath, TextEdit};
 use crate::rules::text_fix::{LineIndex, PendingViolation, SourceLineCtx};
@@ -29,21 +30,24 @@ use crate::toml_scan::{
 };
 use crate::vfs::RepoVfs;
 
+pub(super) const CARGO_MANIFEST_NAME: &str = "Cargo.toml";
+pub(super) const OXLINTRC_CONFIG_NAME: &str = ".oxlintrc.json";
+
 pub(super) fn check_config_sorting(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for rel in vfs.files() {
-    if rel.as_str() == "Cargo.toml" || rel.as_str().ends_with("/Cargo.toml") {
+    if rel.as_str() == CARGO_MANIFEST_NAME || rel.as_str().ends_with("/Cargo.toml") {
       let raw = vfs.read_utf8(rel)?;
       check_cargo_lint_tables(rel, raw, diags)?;
     }
   }
-  if let Some(path) = vfs.find_file(".clippy.toml") {
+  if let Some(path) = vfs.find_file(CLIPPY_CONFIG_NAME) {
     check_clippy_toml(path, vfs.read_utf8(path)?, diags)?;
   }
-  if let Some(path) = vfs.find_file(".oxlintrc.json") {
+  if let Some(path) = vfs.find_file(OXLINTRC_CONFIG_NAME) {
     check_oxlintrc_json(path, vfs.read_utf8(path)?, diags)?;
   }
   if let Some(path) = vfs.find_file(DEFAULT_CONFIG_NAME) {
@@ -62,11 +66,11 @@ pub(super) fn check_config_sorting_file(
   rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  if rel.as_str() == "Cargo.toml" || rel.as_str().ends_with("/Cargo.toml") {
+  if rel.as_str() == CARGO_MANIFEST_NAME || rel.as_str().ends_with("/Cargo.toml") {
     check_cargo_lint_tables(rel, vfs.read_utf8(rel)?, diags)?;
-  } else if rel.as_str() == ".clippy.toml" {
+  } else if rel.as_str() == CLIPPY_CONFIG_NAME {
     check_clippy_toml(rel, vfs.read_utf8(rel)?, diags)?;
-  } else if rel.as_str() == ".oxlintrc.json" {
+  } else if rel.as_str() == OXLINTRC_CONFIG_NAME {
     check_oxlintrc_json(rel, vfs.read_utf8(rel)?, diags)?;
   } else if rel.as_str() == DEFAULT_CONFIG_NAME {
     check_tarski_toml(rel, vfs.read_utf8(rel)?, diags)?;

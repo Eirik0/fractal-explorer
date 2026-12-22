@@ -1,9 +1,14 @@
 use std::collections::BTreeSet;
 
+use crate::CheckDomain;
 use crate::config::{GeneralConfig, Stratum, TargetSpec, TarskiConfig};
-use crate::lang::check_languages;
+use crate::diagnostics::{Diagnostic, LintError};
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
+
+fn check_proofs_domain(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnostic>, LintError> {
+  crate::check_vfs_domains(vfs, cfg, &BTreeSet::from([CheckDomain::Proofs]))
+}
 
 const VALID_PROOF_PARITY_ARCHIVE: &str = r##"
 -- docs/proofs/math_01_bounds.md --
@@ -109,11 +114,11 @@ impl Space {
 #[test]
 fn enforces_unique_short_proof_ids_doc_vs_plain_grammar_and_bidirectional_symbol_parity() {
   let valid_vfs = RepoVfs::from_utf8_memory(parse_txtar(VALID_PROOF_PARITY_ARCHIVE));
-  let valid_diags = check_languages(&valid_vfs, &sample_outline_cfg()).expect("ok");
+  let valid_diags = check_proofs_domain(&valid_vfs, &sample_outline_cfg()).expect("ok");
   assert!(valid_diags.is_empty(), "{valid_diags:?}");
 
   let bad_vfs = RepoVfs::from_utf8_memory(parse_txtar(INVALID_PROOF_PARITY_ARCHIVE));
-  let bad_diags = check_languages(&bad_vfs, &sample_outline_cfg()).expect("bad");
+  let bad_diags = check_proofs_domain(&bad_vfs, &sample_outline_cfg()).expect("bad");
 
   assert_eq!(bad_diags.iter().filter(|d| d.rule == "proof-id").count(), 2, "{bad_diags:?}");
   assert_eq!(bad_diags.iter().filter(|d| d.rule == "proof-ref-anchor").count(), 5, "{bad_diags:?}");
@@ -177,14 +182,14 @@ pub fn encode() {}
     dir: "specs/invariants".to_owned(),
     prefix: "spec-ref".to_owned(),
   };
-  let diags = check_languages(&vfs, &cfg).expect("custom proofs config");
+  let diags = check_proofs_domain(&vfs, &cfg).expect("custom proofs config");
   assert!(diags.is_empty(), "unexpected diagnostics for custom [proofs]: {diags:?}");
 
   let broken_vfs = vfs.with_overlay(
     &crate::diagnostics::RepoPath::new("specs/invariants/net_01_protocol.md"),
     b"# Protocol Invariants\n\n## Frame Header Alignment\n\n**Symbols:** `encode` in `crates/core/src/frame.rs`.\n\nBroken `spec-ref: net_01#missing-anchor`.\n".to_vec(),
   );
-  let broken_diags = check_languages(&broken_vfs, &cfg).expect("custom proofs broken ref");
+  let broken_diags = check_proofs_domain(&broken_vfs, &cfg).expect("custom proofs broken ref");
   assert!(
     broken_diags.iter().any(|d| {
       d.rule == "proof-ref-anchor" && d.file.as_str() == "specs/invariants/net_01_protocol.md"

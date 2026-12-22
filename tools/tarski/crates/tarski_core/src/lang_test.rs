@@ -1,11 +1,16 @@
 use std::collections::BTreeSet;
 
-use super::{check_language_file, check_languages};
+use super::{check_language_file, check_languages_for_domains};
+use crate::CheckDomain;
 use crate::config::{GeneralConfig, Stratum, TargetSpec, TarskiConfig, TopologyConfig};
-use crate::diagnostics::RepoPath;
+use crate::diagnostics::{Diagnostic, LintError, RepoPath};
 use crate::rules::proofs::gfm_heading_slugs;
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
+
+fn check_all_languages(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnostic>, LintError> {
+  check_languages_for_domains(vfs, cfg, &CheckDomain::all_set())
+}
 
 #[test]
 fn verifies_doc_fence_widths_and_proof_ref_anchors() {
@@ -40,7 +45,7 @@ pub fn valid() {}
 
   let mut cfg = sample_config();
   cfg.general.max_doc_fence_columns = 80;
-  let diags = check_languages(&vfs, &cfg).expect("languages");
+  let diags = check_all_languages(&vfs, &cfg).expect("languages");
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("md-fence-width"));
   assert!(rules.contains("proof-ref-anchor"));
@@ -89,7 +94,7 @@ pub fn unclosed( {
 export const missingValue = ;
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let diags = check_languages(&vfs, &sample_config()).expect("language check");
+  let diags = check_all_languages(&vfs, &sample_config()).expect("language check");
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
 
   assert!(rules.contains("comment-hygiene"));
@@ -159,7 +164,7 @@ fn host_package_test_may_bind_loopback() {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let diags = check_languages(&vfs, &sample_config()).expect("language check");
+  let diags = check_all_languages(&vfs, &sample_config()).expect("language check");
   assert_eq!(
     diags.iter().filter(|d| d.rule == "rust-no-library-test-hooks").count(),
     2,
@@ -268,7 +273,7 @@ fn resolves_target_cfg_deps_and_own_lib_linkage_for_cli_and_check_language_file(
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(CARGO_LINKAGE_ARCHIVE));
   let cfg = sample_config();
 
-  let all_diags = check_languages(&vfs, &cfg).expect("languages");
+  let all_diags = check_all_languages(&vfs, &cfg).expect("languages");
   let checked_files = [
     "crates/my-demo/src/lib.rs",
     "crates/my-demo/src/main.rs",
@@ -353,7 +358,7 @@ export function suiteCase(): number {
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
   let cfg = sample_config();
-  let diags = check_languages(&vfs, &cfg).expect("check_languages");
+  let diags = check_all_languages(&vfs, &cfg).expect("check_languages");
 
   assert!(
     diags.iter().any(|d| {

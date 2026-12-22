@@ -24,6 +24,7 @@ use syn::{Attribute, Item, Path as SynPath};
 
 use crate::config::{has_ext, line_number_at_offset};
 use crate::diagnostics::{Diagnostic, LintError, RepoPath};
+use crate::rules::{RULE_PROP_CASE_BOUND, RULE_TEST_PROP_TAIL_BAND};
 use crate::vfs::RepoVfs;
 
 const MAX_TIER1_FC_RUNS: u32 = 200;
@@ -110,7 +111,7 @@ fn check_rust_item_sequence(
           diags.push(Diagnostic::error(
             rel,
             line,
-            "prop-case-bound",
+            RULE_PROP_CASE_BOUND,
             format!(
               "Tier-1 `proptest!` block must configure `ProptestConfig::with_cases(1..={MAX_TIER1_PROPTEST_CASES})` (move heavy sweeps to `tests/it/` under `deep-tests`)."
             ),
@@ -123,7 +124,7 @@ fn check_rust_item_sequence(
           diags.push(Diagnostic::error(
             rel,
             fn_line,
-            "test-prop-tail-band",
+            RULE_TEST_PROP_TAIL_BAND,
             format!(
               "Deterministic `#[test]` function '{}' appears after `proptest!` block (line {prop_line}); keep property tests in a contiguous tail band.",
               item_fn.sig.ident
@@ -291,7 +292,7 @@ fn check_ts_test_statements(stmts: &[Statement<'_>], ctx: &mut TsPropScanCtx<'_>
           ctx.diags.push(Diagnostic::error(
             ctx.rel,
             it_line,
-            "test-prop-tail-band",
+            RULE_TEST_PROP_TAIL_BAND,
             format!(
               "Deterministic test case appears after `fast-check` property test (line {prop_line}); keep property tests in a contiguous tail band."
             ),
@@ -373,7 +374,7 @@ impl<'a> Visit<'a> for FcAssertFinder<'_> {
         self.diags.push(Diagnostic::error(
           self.rel,
           line,
-          "prop-case-bound",
+          RULE_PROP_CASE_BOUND,
           format!(
             "Tier-1 `fast-check` assertion must pass `{{ numRuns: 1..{MAX_TIER1_FC_RUNS} }}` as its second argument."
           ),

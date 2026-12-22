@@ -108,7 +108,11 @@ fn enforces_initialize_and_shutdown_lifecycle_and_loads_vfs_once_on_initialize()
   let watch_globs =
     init_ok["result"]["capabilities"]["experimental"]["watchGlobs"].as_array().unwrap();
   assert!(watch_globs.iter().any(|g| g == "tarski.toml"));
-  assert!(watch_globs.iter().any(|g| g == "docs/proofs/**/*.md"));
+  assert!(watch_globs.iter().any(|g| g == "docs/**/*.md"));
+  let ignored_dirs =
+    init_ok["result"]["capabilities"]["experimental"]["ignoredDirs"].as_array().unwrap();
+  assert!(ignored_dirs.iter().any(|d| d == "target"));
+  assert!(ignored_dirs.iter().any(|d| d == "node_modules"));
 
   let shutdown_ok = read_rpc_message(&mut reader).unwrap().unwrap();
   assert_eq!(shutdown_ok["id"], 3);

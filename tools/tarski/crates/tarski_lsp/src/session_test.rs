@@ -244,7 +244,7 @@ fn derives_config_watch_globs_and_patches_tracked_files_without_disk_reload() {
     )
     .with_overlay(&RepoPath::new("tools/dictionaries/custom.txt"), b"alpha\n".to_vec());
   let mut session = WorkspaceSession::from_vfs_resilient(standalone);
-  let standalone_globs = session.watch_globs();
+  let standalone_globs = session.watch_config().watch_globs;
   assert!(standalone_globs.contains(&"tarski.toml".to_owned()));
   assert!(standalone_globs.contains(&"tarski_waivers.toml".to_owned()));
   assert!(standalone_globs.contains(&"README.md".to_owned()));
@@ -252,7 +252,7 @@ fn derives_config_watch_globs_and_patches_tracked_files_without_disk_reload() {
   assert!(standalone_globs.contains(&".clippy.toml".to_owned()));
   assert!(standalone_globs.contains(&".cspell.json".to_owned()));
   assert!(standalone_globs.contains(&"knip.json".to_owned()));
-  assert!(standalone_globs.contains(&"docs/proofs/**/*.md".to_owned()));
+  assert!(standalone_globs.contains(&"docs/**/*.md".to_owned()));
   assert!(standalone_globs.contains(&"tools/dictionaries/*.txt".to_owned()));
   assert!(
     standalone_globs.iter().any(|g| g.starts_with("**/")),
@@ -285,7 +285,7 @@ stratum = \"s2\"
     .base_vfs()
     .with_overlay(&RepoPath::new("project.toml"), project_manifest.as_bytes().to_vec());
   let project_session = WorkspaceSession::from_vfs_resilient(with_project);
-  let project_globs = project_session.watch_globs();
+  let project_globs = project_session.watch_config().watch_globs;
   assert!(project_globs.contains(&"README.md".to_owned()));
   assert!(project_globs.contains(&".agents/**/*.md".to_owned()));
   assert!(project_globs.contains(&"web-ui/package.json".to_owned()));
@@ -344,4 +344,229 @@ waivers_path = \"./tarski_waivers.toml\"
   session
     .analyze_open_document_full(&RepoPath::new("tarski_waivers.toml"), "[entries\nbad")
     .unwrap_err();
+}
+
+fn expand_brace_glob(pattern: &str) -> Vec<String> {
+  let Some(open) = pattern.find('{') else {
+    return vec![pattern.to_owned()];
+  };
+  let Some(rel_close) = pattern[open + 1..].find('}') else {
+    return vec![pattern.to_owned()];
+  };
+  let close = open + 1 + rel_close;
+  let prefix = &pattern[..open];
+  let suffix = &pattern[close + 1..];
+  pattern[open + 1..close]
+    .split(',')
+    .flat_map(|alt| expand_brace_glob(&format!("{prefix}{alt}{suffix}")))
+    .collect()
+}
+
+fn glob_matches_path(pattern: &str, path: &str) -> bool {
+  expand_brace_glob(pattern).iter().any(|expanded| {
+    let pattern_parts: Vec<&str> = expanded.split('/').filter(|s| !s.is_empty()).collect();
+    let target_parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    match_glob_segments(&pattern_parts, &target_parts)
+  })
+}
+
+fn match_glob_segments(pat: &[&str], path: &[&str]) -> bool {
+  if pat.is_empty() {
+    return path.is_empty();
+  }
+  if pat[0] == "**" {
+    return match_glob_segments(&pat[1..], path)
+      || (!path.is_empty() && match_glob_segments(pat, &path[1..]));
+  }
+  if path.is_empty() {
+    return false;
+  }
+  match_segment_wildcard(pat[0], path[0]) && match_glob_segments(&pat[1..], &path[1..])
+}
+
+fn match_segment_wildcard(pat: &str, text: &str) -> bool {
+  let (p, t) = (pat.as_bytes(), text.as_bytes());
+  let (mut pi, mut ti) = (0usize, 0usize);
+  let (mut star, mut matched) = (None, 0usize);
+  while ti < t.len() {
+    if pi < p.len() && (p[pi] == b'?' || p[pi] == t[ti]) {
+      pi += 1;
+      ti += 1;
+    } else if pi < p.len() && p[pi] == b'*' {
+      star = Some(pi);
+      matched = ti;
+      pi += 1;
+    } else if let Some(s) = star {
+      pi = s + 1;
+      matched += 1;
+      ti = matched;
+    } else {
+      return false;
+    }
+  }
+  while pi < p.len() && p[pi] == b'*' {
+    pi += 1;
+  }
+  pi == p.len()
+}
+
+fn watch_coverage_fixture_vfs() -> RepoVfs {
+  let policy = "\
+[general]
+agents_md_hard_max_bytes = 22000
+agents_md_path = \"AGENTS.md\"
+agents_md_soft_max_bytes = 15000
+max_directory_stems = 12
+max_doc_fence_columns = 100
+waivers_path = \"tarski_waivers.toml\"
+
+[framework_topology]
+checked_dir_roots = [\".agents/skills\", \"docs\", \"tools\"]
+
+[proofs]
+dir = \"specs/invariants\"
+prefix = \"spec-ref\"
+
+[[thresholds]]
+file = \".ruff.toml\"
+format = \"toml\"
+keys = [\"line-length\"]
+";
+  let project = "\
+[topology]
+allowed_suppression_paths = [\"web-ui/src/worker/transport.ts\"]
+checked_dir_roots = [\"crates\", \"web-ui/src\"]
+production_tsconfigs = [\"web-ui/tsconfig.json\"]
+shell_entrypoints = [\"web-ui/src/main.ts\"]
+zero_dep_npm_packages = [\"web-ui/package.json\"]
+
+[[contracts]]
+constants = [\"VER\"]
+output = \"web-ui/src/protocol_api.ts\"
+sources = [\"crates/state/src/wire.rs\"]
+types = []
+
+[[targets]]
+cargo_manifest = \"crates/core/Cargo.toml\"
+cargo_package = \"core\"
+id = \"core\"
+paths = [\"crates/core/**\"]
+stratum = \"s1\"
+
+[[targets]]
+id = \"web-ui\"
+paths = [\"web-ui/**\"]
+stratum = \"s1\"
+
+[[targets]]
+id = \"web-smoke\"
+paths = [\"web-ui/tests/smoke_test.ts\"]
+stratum = \"s2\"
+";
+  RepoVfs::from_utf8_memory([
+    ("tarski.toml", policy),
+    ("project.toml", project),
+    ("tarski_waivers.toml", "[entries]\n"),
+    ("AGENTS.md", "See [broken](./missing.md).\n"),
+    ("README.md", "See [broken](./missing.md).\n"),
+    ("docs/style/guide.md", "See [broken](./missing.md).\n"),
+    ("specs/invariants/net_01_proto.md", "# Proto\n\n## Rule\n\nBody.\n"),
+    (".agents/skills/demo/SKILL.md", "See [broken](./missing.md).\n"),
+    ("justfile", "check:\n  echo ok\n"),
+    (
+      ".clippy.toml",
+      "[[disallowed-methods]]\npath = \"z::fn\"\n\n[[disallowed-methods]]\npath = \"a::fn\"\n",
+    ),
+    ("deny.toml", "[bans]\nskip = []\n"),
+    (".cspell.json", "{\"dictionaries\": [\"b\", \"a\"]}\n"),
+    (".oxlintrc.json", "{\"rules\": {\"b\": \"error\", \"a\": \"error\"}}\n"),
+    ("knip.json", "{\"entry\": [\"web-ui/src/main.ts!\"]}\n"),
+    ("mise.toml", "[tools]\n\"core:node\" = \"24.0\"\n"),
+    (".github/ci.toml", "[env]\nNODE_VERSION = \"24.0.0\"\n"),
+    (".github/workflows/release.yaml", "env:\n  NODE_VERSION: \"23.0.0\"\n"),
+    ("rust-toolchain.toml", "[toolchain]\nchannel = \"stable\"\n"),
+    ("Cargo.toml", "[workspace]\nmembers = [\"crates/core\"]\nexclude = []\n"),
+    ("crates/core/Cargo.toml", "[package]\nname = \"core\"\nversion = \"0.1.0\"\n"),
+    ("crates/core/src/lib.rs", "#[derive(Debug, Clone)]\npub struct Item;\n"),
+    ("crates/state/src/wire.rs", "#[derive(Debug, Clone)]\npub struct Wire;\n"),
+    ("web-ui/package.json", "{\"dependencies\":{\"bad\":\"1.0.0\"}}\n"),
+    ("web-ui/tsconfig.json", "{\"include\":[\"src/**/*\"]}\n"),
+    ("web-ui/src/main.ts", "// TODO: fix\nexport const x = 1;\n"),
+    ("web-ui/src/style.css", "a { color: red !important; }\n"),
+    ("web-ui/index.html", "<div>unclosed\n"),
+    ("tools/script.py", "# TODO: fix\ndef run() -> int:\n  return 1\n"),
+    ("web-ui/tests/smoke_test.ts", "// TODO: fix\nexport const s = 1;\n"),
+  ])
+}
+
+#[test]
+fn watch_globs_cover_every_file_category_inspected_by_check_file() {
+  let vfs = watch_coverage_fixture_vfs();
+  let session = WorkspaceSession::from_vfs_resilient(vfs.clone());
+  let cfg = tarski_core::config::load_config_from_vfs(&vfs).expect("load cfg");
+  let watch_config = session.watch_config();
+  let globs = &watch_config.watch_globs;
+
+  let must_watch_paths = [
+    "tarski.toml",
+    "project.toml",
+    "tarski_waivers.toml",
+    ".ruff.toml",
+    "AGENTS.md",
+    "README.md",
+    "docs/style/guide.md",
+    "docs/proofs/math_01_demo.md",
+    "specs/invariants/net_01_proto.md",
+    ".agents/skills/demo/SKILL.md",
+    "justfile",
+    ".clippy.toml",
+    "deny.toml",
+    ".cspell.json",
+    ".oxlintrc.json",
+    "knip.json",
+    "mise.toml",
+    ".github/ci.toml",
+    ".github/workflows/release.yaml",
+    "rust-toolchain.toml",
+    "Cargo.toml",
+    "tools/dictionaries/new-domain.txt",
+    "crates/core/Cargo.toml",
+    "crates/core/src/lib.rs",
+    "crates/state/src/wire.rs",
+    "web-ui/package.json",
+    "web-ui/tsconfig.json",
+    "web-ui/src/protocol_api.ts",
+    "web-ui/src/worker/transport.ts",
+    "web-ui/src/main.ts",
+    "web-ui/src/style.css",
+    "web-ui/index.html",
+    "tools/script.py",
+    "web-ui/tests/smoke_test.ts",
+  ];
+  for path in must_watch_paths {
+    assert!(
+      globs.iter().any(|glob| glob_matches_path(glob, path)),
+      "expected session.watch_config().watch_globs to cover '{path}'; globs={globs:?}"
+    );
+  }
+  assert!(watch_config.ignored_dirs.contains(&"target"));
+
+  for probe in [
+    "AGENTS.md",
+    "README.md",
+    "docs/style/guide.md",
+    ".agents/skills/demo/SKILL.md",
+    ".clippy.toml",
+    ".cspell.json",
+    ".oxlintrc.json",
+    "rust-toolchain.toml",
+    "crates/core/src/lib.rs",
+    "web-ui/package.json",
+    "web-ui/src/style.css",
+    "web-ui/index.html",
+    "tools/script.py",
+  ] {
+    let diags = tarski_core::check_file(&vfs, &cfg, &RepoPath::new(probe)).expect("check_file");
+    assert!(!diags.is_empty(), "expected check_file to inspect '{probe}'");
+  }
 }

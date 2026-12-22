@@ -11,6 +11,7 @@ use syn::{Item, ItemMod, UseTree, Visibility};
 
 use self::scan::{
   ModMatchMode,
+  ScannedPackage,
   ScannedTarget,
   collect_package_manifests,
   find_enclosing_package_manifest,
@@ -22,66 +23,36 @@ use crate::rules::{has_cfg_test_attrs, item_is_cfg_test};
 use crate::tarjan::{find_cycles, insert_undirected_pair};
 use crate::vfs::RepoVfs;
 
-pub(crate) fn check_rust_intra_crate_mod_cycles(
+#[derive(Clone, Copy)]
+pub(crate) struct RustGraphChecks {
+  pub(crate) mod_cycles: bool,
+  pub(crate) visibility_and_deps: bool,
+}
+
+pub(crate) fn check_rust_packages(
   vfs: &RepoVfs,
+  checks: RustGraphChecks,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
+  if !checks.mod_cycles && !checks.visibility_and_deps {
+    return Ok(());
+  }
   for manifest_rel in collect_package_manifests(vfs) {
     let Some(pkg) = scan_package_targets(vfs, &manifest_rel)? else {
       continue;
     };
-    let crate_label = manifest_rel.as_str().strip_suffix("/Cargo.toml").unwrap_or(".");
-    let mut seen_cycles: BTreeSet<(RepoPath, Vec<String>)> = BTreeSet::new();
-
-    for target in &pkg.code_targets {
-      let edges = build_target_mod_edges(target);
-      let nodes: Vec<String> = target.mod_files.keys().map(|p| format_mod_path(p)).collect();
-      let mut string_edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-      for (from, targets) in &edges {
-        let from_name = format_mod_path(from);
-        let mapped: BTreeSet<String> = targets.iter().map(|t| format_mod_path(t)).collect();
-        string_edges.insert(from_name, mapped);
-      }
-      for cycle in find_cycles(&nodes, &string_edges) {
-        let anchor_file = cycle
-          .first()
-          .and_then(|first| {
-            target
-              .mod_files
-              .iter()
-              .find(|(k, _)| &format_mod_path(k) == first)
-              .map(|(_, v)| v.clone())
-          })
-          .unwrap_or_else(|| manifest_rel.clone());
-        if seen_cycles.insert((anchor_file.clone(), cycle.clone())) {
-          diags.push(Diagnostic::error(
-            &anchor_file,
-            1,
-            "rust-mod-cycle",
-            format!("Intra-crate Rust module cycle in '{crate_label}': {}.", cycle.join(" <-> ")),
-          ));
-        }
-      }
+    if checks.mod_cycles {
+      check_package_mod_cycles(&manifest_rel, &pkg, None, diags);
+    }
+    if checks.visibility_and_deps {
+      visibility::check_package_visibility(vfs, &pkg, None, diags)?;
+      deps::check_package_deps(&pkg, diags);
     }
   }
   Ok(())
 }
 
-pub(crate) fn check_rust_crate_visibility_and_deps(
-  vfs: &RepoVfs,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  for manifest_rel in collect_package_manifests(vfs) {
-    let Some(pkg) = scan_package_targets(vfs, &manifest_rel)? else {
-      continue;
-    };
-    visibility::check_package_visibility(vfs, &pkg, None, diags)?;
-    deps::check_package_deps(&pkg, diags);
-  }
-  Ok(())
-}
-
-pub(crate) fn check_rust_crate_visibility_and_deps_file(
+pub(crate) fn check_rust_package_file(
   vfs: &RepoVfs,
   rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
@@ -93,12 +64,16 @@ pub(crate) fn check_rust_crate_visibility_and_deps_file(
   let Some(manifest_rel) = find_enclosing_package_manifest(vfs, rel) else {
     return Ok(());
   };
-  let Some(pkg) = scan_package_targets(vfs, &manifest_rel)? else {
-    return Ok(());
+  let pkg = match scan_package_targets(vfs, &manifest_rel) {
+    Ok(Some(pkg)) => pkg,
+    Ok(None) => return Ok(()),
+    Err(LintError::Parse { ref path, .. }) if path != rel => return Ok(()),
+    Err(err) => return Err(err),
   };
   if is_cargo {
     deps::check_package_deps(&pkg, diags);
   } else {
+    check_package_mod_cycles(&manifest_rel, &pkg, Some(rel), diags);
     visibility::check_package_visibility(vfs, &pkg, Some(rel), diags)?;
   }
   Ok(())
@@ -121,6 +96,58 @@ pub(crate) fn collect_rust_mod_import_pairs(
             }
           }
         }
+      }
+    }
+  }
+}
+
+fn check_package_mod_cycles(
+  manifest_rel: &RepoPath,
+  pkg: &ScannedPackage,
+  focus_file: Option<&RepoPath>,
+  diags: &mut Vec<Diagnostic>,
+) {
+  let crate_label = manifest_rel.as_str().strip_suffix("/Cargo.toml").unwrap_or(".");
+  let mut seen_cycles: BTreeSet<(RepoPath, Vec<String>)> = BTreeSet::new();
+
+  for target in &pkg.code_targets {
+    if focus_file.is_some_and(|focused| !target.mod_files.values().any(|f| f == focused)) {
+      continue;
+    }
+    let edges = build_target_mod_edges(target);
+    let mod_name_to_file: BTreeMap<String, &RepoPath> =
+      target.mod_files.iter().map(|(mod_path, file)| (format_mod_path(mod_path), file)).collect();
+    let nodes: Vec<String> = mod_name_to_file.keys().cloned().collect();
+    let mut string_edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (from, targets) in &edges {
+      let from_name = format_mod_path(from);
+      let mapped: BTreeSet<String> = targets.iter().map(|t| format_mod_path(t)).collect();
+      string_edges.insert(from_name, mapped);
+    }
+    for cycle in find_cycles(&nodes, &string_edges) {
+      let anchor_file = cycle
+        .first()
+        .and_then(|first| mod_name_to_file.get(first).copied())
+        .unwrap_or(manifest_rel);
+      let emit_file = match focus_file {
+        None => anchor_file,
+        Some(focused) => {
+          let in_cycle =
+            cycle.iter().any(|mod_name| mod_name_to_file.get(mod_name).copied() == Some(focused));
+          if in_cycle { focused } else { continue }
+        }
+      };
+      if seen_cycles.insert((emit_file.clone(), cycle.clone())) {
+        let mut diag = Diagnostic::error(
+          emit_file,
+          1,
+          "rust-mod-cycle",
+          format!("Intra-crate Rust module cycle in '{crate_label}': {}.", cycle.join(" <-> ")),
+        );
+        if emit_file != anchor_file {
+          diag = diag.with_waiver_target(anchor_file);
+        }
+        diags.push(diag);
       }
     }
   }

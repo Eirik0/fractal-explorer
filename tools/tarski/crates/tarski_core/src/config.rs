@@ -34,6 +34,8 @@ const DEFAULT_AGENTS_MD_PATH: &str = "AGENTS.md";
 const DEFAULT_PROJECT_MANIFEST: &str = "project.toml";
 const DEFAULT_PROOFS_DIR: &str = "docs/proofs";
 const DEFAULT_PROOFS_PREFIX: &str = "proof-ref";
+pub(crate) const GOVERNED_MARKDOWN_ROOT_FILES: &[&str] = &[DEFAULT_AGENTS_MD_PATH, "README.md"];
+pub(crate) const GOVERNED_MARKDOWN_DIRS: &[&str] = &[".agents", "docs"];
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -54,6 +56,18 @@ pub struct TarskiConfig {
   pub targets: Vec<TargetSpec>,
   pub thresholds: Vec<ThresholdSpec>,
   pub contracts: Vec<ContractSpec>,
+}
+
+impl TarskiConfig {
+  #[must_use]
+  pub fn is_policy_or_waiver_manifest(&self, path: &RepoPath) -> bool {
+    self.is_policy_manifest(path) || path == &self.general.waivers_path
+  }
+
+  #[must_use]
+  pub fn is_policy_manifest(&self, path: &RepoPath) -> bool {
+    path.as_str() == DEFAULT_CONFIG_NAME || path == &self.general.project_manifest_path
+  }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -450,9 +464,12 @@ pub(crate) fn has_test_suite_dir_segment(dir_or_parent: &str) -> bool {
 
 #[must_use]
 pub(crate) fn is_governed_markdown(rel: &str, proofs_prefix: &str) -> bool {
-  matches!(rel, "AGENTS.md" | "README.md")
-    || ((rel.starts_with("docs/") || rel.starts_with(".agents/") || rel.starts_with(proofs_prefix))
-      && has_ext(rel, "md"))
+  GOVERNED_MARKDOWN_ROOT_FILES.contains(&rel)
+    || (has_ext(rel, "md")
+      && (rel.starts_with(proofs_prefix)
+        || GOVERNED_MARKDOWN_DIRS
+          .iter()
+          .any(|dir| rel.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/')))))
 }
 
 fn parse_policy_manifest(policy_raw: &str) -> Result<PolicyManifest, LintError> {

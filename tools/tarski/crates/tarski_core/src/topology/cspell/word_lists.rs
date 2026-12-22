@@ -4,16 +4,17 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::config_fix::emit_pending_violations;
+use super::super::config_fix::{RULE_CONFIG_SORTED, emit_pending_violations};
 use crate::config::has_ext;
 use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath, TextEdit};
 use crate::rules::text_fix::{LineIndex, PendingViolation, SourceLineCtx, detect_newline};
 use crate::vfs::RepoVfs;
 
-pub(super) const DICTIONARIES_DIR_PREFIX: &str = "tools/dictionaries/";
+pub(crate) const DICTIONARIES_DIR_PREFIX: &str = "tools/dictionaries/";
+pub(crate) const DICTIONARY_FILE_EXT: &str = "txt";
 
 pub(super) fn is_dictionary_file(rel: &str) -> bool {
-  rel.starts_with(DICTIONARIES_DIR_PREFIX) && has_ext(rel, "txt")
+  rel.starts_with(DICTIONARIES_DIR_PREFIX) && has_ext(rel, DICTIONARY_FILE_EXT)
 }
 
 pub(super) fn check_dictionary_word_lists(
@@ -111,7 +112,7 @@ fn check_single_dictionary_file(
           Diagnostic::error(
             rel,
             line_no,
-            "config-sorted",
+            RULE_CONFIG_SORTED,
             format!("Duplicate dictionary entry '{word}' also declared in {}.", peers.join(", ")),
           )
           .with_span(word_span),

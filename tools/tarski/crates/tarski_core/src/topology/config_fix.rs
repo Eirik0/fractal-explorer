@@ -33,6 +33,7 @@ use crate::rules::text_fix::{
 };
 use crate::toml_scan::{is_toml_comment_line, scan_toml_array_string_tokens};
 
+pub(super) const RULE_CONFIG_SORTED: &str = "config-sorted";
 const JSONC_WRAP_PREFIX: &str = "const _cfg = ";
 
 pub(super) struct CargoLintEntry {
@@ -376,8 +377,9 @@ pub(super) fn emit_pending_violations(
   diagnostics: &mut Vec<Diagnostic>,
 ) {
   for violation in violations {
-    let mut diagnostic = Diagnostic::error(rel, violation.line, "config-sorted", violation.message)
-      .with_edits(edits.to_vec());
+    let mut diagnostic =
+      Diagnostic::error(rel, violation.line, RULE_CONFIG_SORTED, violation.message)
+        .with_edits(edits.to_vec());
     if let Some(span) = violation.span {
       diagnostic = diagnostic.with_span(span);
     }

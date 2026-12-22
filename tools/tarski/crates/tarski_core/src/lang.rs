@@ -1,8 +1,9 @@
 //! Unified single-parse per-language frontend registry (`css`, `html`, `markdown`, `python`,
 //! `rust`, `ts`).
 //!
-//! Each supported file extension parses at most once per `check_languages` or `check_language_file`
-//! invocation, delegating cross-language geometry and proof invariants into `crate::rules`.
+//! Each supported file extension parses at most once per `check_languages_for_domains` or
+//! `check_language_file` invocation, delegating cross-language geometry and proof invariants into
+//! `crate::rules`.
 
 mod css;
 mod html;
@@ -34,16 +35,10 @@ use crate::rules::proof_symbols::{
   load_proof_corpus,
 };
 use crate::rules::proofs::ProofRefTracker;
+use crate::toml_scan::collect_cargo_dep_tables;
 use crate::vfs::RepoVfs;
 
-/// Run all per-language single-parse analyzers and cross-file CSS/proof parity checks across `vfs`.
-///
-/// # Errors
-///
-/// Returns `LintError` when a tracked source, manifest, or proof file fails UTF-8 or TOML parsing.
-pub fn check_languages(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnostic>, LintError> {
-  check_languages_for_domains(vfs, cfg, &CheckDomain::all_set())
-}
+pub(crate) const ANALYZED_SOURCE_EXTENSIONS: &[&str] = &["css", "html", "md", "py", "rs", "ts"];
 
 pub(crate) fn check_languages_for_domains(
   vfs: &RepoVfs,
@@ -289,8 +284,11 @@ fn load_enclosing_crate_external_deps(
     .max_by_key(|(dir, _)| dir.len());
   match enclosing {
     Some((crate_dir, manifest_rel)) => {
-      let crate_deps = parse_crate_external_deps(vfs, crate_dir, manifest_rel)?;
-      Ok(Some(crate_deps.for_file(crate_dir, rel_str).clone()))
+      match parse_crate_external_deps(vfs, crate_dir, manifest_rel) {
+        Ok(crate_deps) => Ok(Some(crate_deps.for_file(crate_dir, rel_str).clone())),
+        Err(LintError::Parse { ref path, .. }) if path != rel_rs => Ok(None),
+        Err(err) => Err(err),
+      }
     }
     None => Ok(None),
   }
@@ -322,10 +320,9 @@ fn parse_crate_external_deps(
     "std".to_owned(),
     "test".to_owned(),
   ]);
-  collect_dep_sections(&parsed, &mut base);
-  if let Some(targets) = parsed.get("target").and_then(toml::Value::as_table) {
-    for target_cfg in targets.values() {
-      collect_dep_sections(target_cfg, &mut base);
+  for (_section, table) in collect_cargo_dep_tables(&parsed, true) {
+    for key in table.keys() {
+      base.insert(key.replace('-', "_"));
     }
   }
   let with_own_lib = own_lib_crate_name(vfs, crate_dir, &parsed).map(|lib_name| {
@@ -334,16 +331,6 @@ fn parse_crate_external_deps(
     extended
   });
   Ok(CrateExternalDeps { base, with_own_lib })
-}
-
-fn collect_dep_sections(table_root: &toml::Value, deps: &mut BTreeSet<String>) {
-  for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
-    if let Some(table) = table_root.get(section).and_then(toml::Value::as_table) {
-      for key in table.keys() {
-        deps.insert(key.replace('-', "_"));
-      }
-    }
-  }
 }
 
 fn own_lib_crate_name(vfs: &RepoVfs, crate_dir: &str, parsed: &toml::Value) -> Option<String> {

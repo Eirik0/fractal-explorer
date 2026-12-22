@@ -160,6 +160,7 @@ impl LspServer {
     let initial_vfs = self.vfs_loader.load_vfs(&self.repo_root).unwrap_or_default();
     self.session = WorkspaceSession::from_vfs_resilient(initial_vfs);
     self.initialized = true;
+    let watch_config = self.session.watch_config();
     json_rpc_result(
       id,
       json!({
@@ -181,7 +182,8 @@ impl LspServer {
             "resolveProvider": false
           },
           "experimental": {
-            "watchGlobs": self.session.watch_globs()
+            "ignoredDirs": watch_config.ignored_dirs,
+            "watchGlobs": watch_config.watch_globs
           }
         },
         "serverInfo": {

@@ -2,7 +2,15 @@
 
 use std::collections::BTreeSet;
 
-use super::parser::{HtmlAttr, HtmlDocument, HtmlElement, QuoteStyle};
+use super::parser::{
+  HtmlAttr,
+  HtmlDocument,
+  HtmlElement,
+  QuoteStyle,
+  RULE_HTML_DOCTYPE,
+  RULE_HTML_SYNTAX_ERROR,
+  RULE_HTML_TAG_BALANCE,
+};
 use crate::config::line_number_at_offset;
 use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath, TextEdit};
 use crate::rules::text_fix::permute_slots;
@@ -50,7 +58,7 @@ pub(super) fn analyze_html(
   diags: &mut Vec<Diagnostic>,
 ) {
   let syntax_error_spans =
-    doc.errors.iter().filter(|e| e.rule == "html-syntax-error").map(|e| e.span).collect();
+    doc.errors.iter().filter(|e| e.rule == RULE_HTML_SYNTAX_ERROR).map(|e| e.span).collect();
   let mut ctx = HtmlRuleCtx { rel, source, syntax_error_spans, diags };
   for err in &doc.errors {
     ctx.push(err.span, err.rule, err.message.clone());
@@ -109,21 +117,21 @@ fn check_doctype_and_skeleton(ctx: &mut HtmlRuleCtx<'_>, doc: &HtmlDocument) {
   match &doc.doctype {
     None => ctx.push(
       ByteSpan::new(0, 0),
-      "html-doctype",
+      RULE_HTML_DOCTYPE,
       "HTML document must start with lowercase `<!doctype html>`.".to_owned(),
     ),
     Some(doctype) => {
       if doc.doctype_preceded_by_content {
         ctx.push(
           doctype.span,
-          "html-doctype",
+          RULE_HTML_DOCTYPE,
           "`<!doctype html>` must appear before any HTML content.".to_owned(),
         );
       }
       if doctype.raw != "<!doctype html>" {
         ctx.push(
           doctype.span,
-          "html-doctype",
+          RULE_HTML_DOCTYPE,
           format!("Doctype `{}` must be exact lowercase `<!doctype html>`.", doctype.raw),
         );
       }
@@ -134,7 +142,7 @@ fn check_doctype_and_skeleton(ctx: &mut HtmlRuleCtx<'_>, doc: &HtmlDocument) {
     let span = doc.roots.first().map_or_else(|| ByteSpan::new(0, 0), |el| el.tag_span);
     ctx.push(
       span,
-      "html-doctype",
+      RULE_HTML_DOCTYPE,
       "HTML document must contain an `<html lang=\"...\">` root element.".to_owned(),
     );
     return;
@@ -143,7 +151,7 @@ fn check_doctype_and_skeleton(ctx: &mut HtmlRuleCtx<'_>, doc: &HtmlDocument) {
   if !has_lang {
     ctx.push(
       html_el.tag_span,
-      "html-doctype",
+      RULE_HTML_DOCTYPE,
       "`<html>` element must specify a non-empty `lang` attribute.".to_owned(),
     );
   }
@@ -157,21 +165,21 @@ fn check_doctype_and_skeleton(ctx: &mut HtmlRuleCtx<'_>, doc: &HtmlDocument) {
     if !has_title {
       ctx.push(
         head.tag_span,
-        "html-doctype",
+        RULE_HTML_DOCTYPE,
         "`<head>` must contain a non-empty `<title>` element.".to_owned(),
       );
     }
   } else {
     ctx.push(
       html_el.tag_span,
-      "html-doctype",
+      RULE_HTML_DOCTYPE,
       "`<html>` must contain a `<head>` element.".to_owned(),
     );
   }
   if !html_el.children.iter().any(|el| el.tag == "body") {
     ctx.push(
       html_el.tag_span,
-      "html-doctype",
+      RULE_HTML_DOCTYPE,
       "`<html>` must contain a `<body>` element.".to_owned(),
     );
   }
@@ -216,7 +224,7 @@ fn check_attributes(ctx: &mut HtmlRuleCtx<'_>, el: &HtmlElement, index: &mut Doc
     if !el.in_svg && attr.name.bytes().any(|b| b.is_ascii_uppercase()) {
       ctx.push(
         attr.name_span,
-        "html-tag-balance",
+        RULE_HTML_TAG_BALANCE,
         format!("HTML attribute `{}` must be lowercase (`{lower}`).", attr.name),
       );
     }

@@ -8,9 +8,10 @@ import { ShadowBinaryManager, resolvePrebuiltBinary } from "./binary_locator.ts"
 import { type EditorHost } from "./editor_host.ts";
 import { JsonRpcStreamTransport } from "./jsonrpc_transport.ts";
 import {
+  type InitializeWatchConfig,
   decodeCodeActionList,
   decodeDocumentLinkList,
-  decodeInitializeWatchGlobs,
+  decodeInitializeWatchConfig,
   decodePublishDiagnostics,
 } from "./lsp_codec.ts";
 import {
@@ -276,7 +277,7 @@ export class TarskiClientSession
         return;
       }
       this.#transport = pendingTransport;
-      this.#replaceWorkspaceWatchers(folder, decodeInitializeWatchGlobs(initResult));
+      this.#replaceWorkspaceWatchers(folder, decodeInitializeWatchConfig(initResult));
       pendingTransport.sendNotification("initialized", {});
       this.#enterRunningStatus(resolved.sourcePath);
       for (const doc of this.#host.workspace.textDocuments) {
@@ -322,24 +323,36 @@ export class TarskiClientSession
     return transport;
   }
 
-  #replaceWorkspaceWatchers(folder: vscode.WorkspaceFolder, watchGlobs: readonly string[]): void {
+  #replaceWorkspaceWatchers(
+    folder: vscode.WorkspaceFolder,
+    watchConfig: InitializeWatchConfig,
+  ): void {
     this.#clearWorkspaceWatchers();
-    for (const glob of watchGlobs) {
+    const ignoredDirs = new Set(watchConfig.ignoredDirs);
+    const workspaceRoot = folder.uri.fsPath;
+    const isIgnored = (uri: vscode.Uri): boolean =>
+      isInsideIgnoredDir(workspaceRoot, uri.fsPath, ignoredDirs, this.#platform);
+
+    for (const glob of watchConfig.watchGlobs) {
       const wsWatcher = this.#host.workspace.createFileSystemWatcher(
         this.#host.createRelativePattern(folder, glob),
       );
       this.#dynamicWatchSubscriptions.push(
         wsWatcher,
-        wsWatcher.onDidCreate(() => {
-          this.#scheduleWatchedFilesNotification();
-        }),
-        wsWatcher.onDidChange(uri => {
-          if (!this.#wasRecentlySavedInEditor(uri.toString())) {
+        wsWatcher.onDidCreate(uri => {
+          if (!isIgnored(uri)) {
             this.#scheduleWatchedFilesNotification();
           }
         }),
-        wsWatcher.onDidDelete(() => {
-          this.#scheduleWatchedFilesNotification();
+        wsWatcher.onDidChange(uri => {
+          if (!isIgnored(uri) && !this.#wasRecentlySavedInEditor(uri.toString())) {
+            this.#scheduleWatchedFilesNotification();
+          }
+        }),
+        wsWatcher.onDidDelete(uri => {
+          if (!isIgnored(uri)) {
+            this.#scheduleWatchedFilesNotification();
+          }
         }),
       );
     }
@@ -640,6 +653,46 @@ function defaultSpawnLspProcess(
       }
     },
   };
+}
+
+function isInsideIgnoredDir(
+  workspaceRoot: string,
+  filePath: string,
+  ignoredDirs: ReadonlySet<string>,
+  platform: NodeJS.Platform,
+): boolean {
+  if (ignoredDirs.size === 0 || filePath.length === 0) {
+    return false;
+  }
+  const rel = computeWorkspaceRelativePosix(workspaceRoot, filePath, platform);
+  if (rel === undefined) {
+    return false;
+  }
+  return rel.split("/").some(seg => ignoredDirs.has(seg));
+}
+
+function computeWorkspaceRelativePosix(
+  workspaceRoot: string,
+  filePath: string,
+  platform: NodeJS.Platform,
+): string | undefined {
+  const normRoot = workspaceRoot.replace(/\\/gu, "/").replace(/\/+$/u, "");
+  const normFile = filePath.replace(/\\/gu, "/");
+  if (normRoot.length === 0 || normFile.length === 0) {
+    return undefined;
+  }
+  const rootPrefix = `${normRoot}/`;
+  if (normFile.startsWith(rootPrefix)) {
+    return normFile.slice(rootPrefix.length);
+  }
+  if (
+    platform === "win32"
+    && normFile.length >= rootPrefix.length
+    && normFile.slice(0, rootPrefix.length).toLowerCase() === rootPrefix.toLowerCase()
+  ) {
+    return normFile.slice(rootPrefix.length);
+  }
+  return undefined;
 }
 
 function isFileDoc(doc: vscode.TextDocument): boolean {

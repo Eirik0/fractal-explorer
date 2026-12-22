@@ -15,10 +15,11 @@ use crate::config::{
   resolve_posix_join,
 };
 use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath, normalize_rel_path};
+use crate::rules::RULE_PROD_TEST_EXCLUSION;
 use crate::toml_scan::scan_toml_sections_detailed;
 use crate::vfs::RepoVfs;
 
-const KNIP_CONFIG_NAME: &str = "knip.json";
+pub(super) const KNIP_CONFIG_NAME: &str = "knip.json";
 
 pub(super) fn check_manifest_freshness(
   vfs: &RepoVfs,
@@ -522,7 +523,7 @@ fn check_knip_workspace_prod_exclusions(
   let mut diag = Diagnostic::error(
     knip_rel,
     line,
-    "prod-test-exclusion",
+    RULE_PROD_TEST_EXCLUSION,
     format!(
       "Knip workspace '{ws_label}' production `project` glob '{offending_raw}' does not exclude test module '{leaked}'."
     ),

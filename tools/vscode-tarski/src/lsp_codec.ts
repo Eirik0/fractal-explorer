@@ -15,6 +15,11 @@ export interface NarrowedRecord {
   readonly [key: string]: unknown;
 }
 
+export interface InitializeWatchConfig {
+  readonly watchGlobs: readonly string[];
+  readonly ignoredDirs: readonly string[];
+}
+
 export function decodePublishDiagnostics(raw: unknown): LspPublishDiagnosticsParams | undefined {
   const obj = asRecord(raw);
   if (!obj || typeof obj["uri"] !== "string" || !Array.isArray(obj["diagnostics"])) {
@@ -72,21 +77,14 @@ export function decodeDocumentLinkList(raw: unknown): readonly LspDocumentLink[]
   return links;
 }
 
-export function decodeInitializeWatchGlobs(raw: unknown): readonly string[] {
+export function decodeInitializeWatchConfig(raw: unknown): InitializeWatchConfig {
   const root = asRecord(raw);
   const caps = root ? asRecord(root["capabilities"]) : undefined;
   const experimental = caps ? asRecord(caps["experimental"]) : undefined;
-  const rawGlobs = experimental?.["watchGlobs"];
-  if (!Array.isArray(rawGlobs)) {
-    return [];
-  }
-  const globs: string[] = [];
-  for (const entry of rawGlobs) {
-    if (typeof entry === "string" && entry.trim().length > 0) {
-      globs.push(entry.trim());
-    }
-  }
-  return globs;
+  return {
+    watchGlobs: decodeNonEmptyStringArray(experimental?.["watchGlobs"]),
+    ignoredDirs: decodeNonEmptyStringArray(experimental?.["ignoredDirs"]),
+  };
 }
 
 export function asRecord(value: unknown): NarrowedRecord | undefined {
@@ -94,6 +92,19 @@ export function asRecord(value: unknown): NarrowedRecord | undefined {
     return undefined;
   }
   return Object.fromEntries(Object.entries(value));
+}
+
+function decodeNonEmptyStringArray(raw: unknown): readonly string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string" && entry.trim().length > 0) {
+      out.push(entry.trim());
+    }
+  }
+  return out;
 }
 
 function decodeSingleCodeAction(raw: unknown): LspCodeAction | undefined {

@@ -12,10 +12,12 @@ use crate::lang::parse_python_315;
 use crate::tarjan::insert_undirected_pair;
 use crate::vfs::RepoVfs;
 
-pub(super) struct ResolvedPythonImport<'a> {
-  pub(super) target_rel: &'a RepoPath,
-  pub(super) line: usize,
-  pub(super) span: ByteSpan,
+pub(super) const RULE_STRATUM_ISOLATION: &str = "stratum-isolation";
+
+pub(crate) struct ResolvedPythonImport<'a> {
+  pub(crate) target_rel: &'a RepoPath,
+  pub(crate) line: usize,
+  pub(crate) span: ByteSpan,
 }
 
 pub(super) struct PythonStratumIndex<'a> {
@@ -78,7 +80,7 @@ pub(super) fn collect_python_import_pairs(
   }
 }
 
-pub(super) fn build_python_module_index<'a>(
+pub(crate) fn build_python_module_index<'a>(
   py_files: &[&'a RepoPath],
 ) -> BTreeMap<String, &'a RepoPath> {
   let mut index = BTreeMap::new();
@@ -100,7 +102,7 @@ pub(super) fn build_python_module_index<'a>(
   index
 }
 
-pub(super) fn resolve_python_file_imports<'a>(
+pub(crate) fn resolve_python_file_imports<'a>(
   rel: &str,
   source: &str,
   module_to_file: &BTreeMap<String, &'a RepoPath>,
@@ -193,7 +195,7 @@ impl PythonStratumVisitor<'_, '_> {
             Diagnostic::error(
               self.rel,
               line,
-              "stratum-isolation",
+              RULE_STRATUM_ISOLATION,
               format!(
                 "Stratum {:?} Python module '{}' cannot import {:?} module '{target_rel}'.",
                 self.from_stratum, self.rel, to_stratum
@@ -209,7 +211,7 @@ impl PythonStratumVisitor<'_, '_> {
             Diagnostic::error(
               self.rel,
               line,
-              "stratum-isolation",
+              RULE_STRATUM_ISOLATION,
               format!(
                 "Stratum S0 Python module '{}' cannot import Stratum S2 module '{mod_name}'.",
                 self.rel
@@ -246,7 +248,7 @@ impl PythonStratumVisitor<'_, '_> {
             Diagnostic::error(
               self.rel,
               line,
-              "stratum-isolation",
+              RULE_STRATUM_ISOLATION,
               format!(
                 "Stratum {:?} Python module '{}' cannot import {:?} module '{target_rel}'.",
                 self.from_stratum, self.rel, to_stratum
@@ -269,7 +271,7 @@ impl PythonStratumVisitor<'_, '_> {
           Diagnostic::error(
             self.rel,
             line,
-            "stratum-isolation",
+            RULE_STRATUM_ISOLATION,
             format!(
               "Stratum S0 Python module '{}' cannot import Stratum S2 module '{base_module}'.",
               self.rel
@@ -345,5 +347,5 @@ fn range_to_span(range: ruff_text_size::TextRange, source_len: usize) -> ByteSpa
 }
 
 #[cfg(test)]
-#[path = "python_strata_test.rs"]
+#[path = "python_test.rs"]
 mod tests;

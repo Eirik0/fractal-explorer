@@ -19,7 +19,12 @@ use crate::config::{
 use crate::diagnostics::{Diagnostic, LintError, RepoPath, normalize_rel_path};
 use crate::lang::python_file_has_executable_code;
 use crate::rules::comments::is_test_case_filename;
-use crate::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
+use crate::rules::{
+  RULE_PROD_TEST_EXCLUSION,
+  has_cfg_test_attrs,
+  is_test_like_path,
+  item_is_cfg_test,
+};
 use crate::vfs::RepoVfs;
 
 pub(super) fn check_colocated_tests_and_it_roots(
@@ -516,7 +521,7 @@ fn check_single_prod_tsconfig(
     diags.push(Diagnostic::error(
       rel,
       1,
-      "prod-test-exclusion",
+      RULE_PROD_TEST_EXCLUSION,
       format!("`{rel}` must declare a non-empty `exclude` array covering UI test files."),
     ));
     return Ok(());
@@ -527,7 +532,7 @@ fn check_single_prod_tsconfig(
     diags.push(Diagnostic::error(
       rel,
       1,
-      "prod-test-exclusion",
+      RULE_PROD_TEST_EXCLUSION,
       format!("`{rel}` `exclude` does not exclude UI test module '{leaked}'."),
     ));
   }

@@ -281,9 +281,9 @@ fn resolve_build_script_path(
 }
 
 fn scan_single_target(vfs: &RepoVfs, root_file: &RepoPath) -> Result<ScannedTarget, LintError> {
-  let mut mod_files = BTreeMap::new();
-  let mut asts = BTreeMap::new();
-  discover_mod_tree(vfs, &Vec::new(), root_file, &mut mod_files, &mut asts)?;
+  let mut walk = ModTreeWalk::default();
+  walk.discover(vfs, &Vec::new(), root_file)?;
+  let ModTreeWalk { mod_files, asts, .. } = walk;
 
   let known_mods: BTreeSet<Vec<String>> = mod_files.keys().cloned().collect();
   let mut prod_idents_by_file = BTreeMap::new();
@@ -298,37 +298,56 @@ fn scan_single_target(vfs: &RepoVfs, root_file: &RepoPath) -> Result<ScannedTarg
   Ok(ScannedTarget { mod_files, asts, prod_idents_by_file, glob_reexport_targets })
 }
 
-fn discover_mod_tree(
-  vfs: &RepoVfs,
-  mod_path: &[String],
-  rel_file: &RepoPath,
-  mod_files: &mut BTreeMap<Vec<String>, RepoPath>,
-  asts: &mut BTreeMap<Vec<String>, syn::File>,
-) -> Result<(), LintError> {
-  if !vfs.is_file(rel_file) {
-    return Ok(());
-  }
-  let raw = vfs.read_utf8(rel_file)?;
-  let Ok(parsed) = syn::parse_file(raw) else {
-    return Ok(());
-  };
-  mod_files.insert(mod_path.to_vec(), rel_file.clone());
-  let is_crate_root = mod_path.is_empty();
+#[derive(Default)]
+struct ModTreeWalk {
+  active_files: BTreeSet<RepoPath>,
+  mod_files: BTreeMap<Vec<String>, RepoPath>,
+  asts: BTreeMap<Vec<String>, syn::File>,
+}
 
-  for item in &parsed.items {
-    if let Item::Mod(item_mod) = item
-      && !has_cfg_test_attrs(&item_mod.attrs)
-      && item_mod.content.is_none()
-    {
-      let mut child_mod_path = mod_path.to_vec();
-      child_mod_path.push(item_mod.ident.to_string());
-      if let Some(child_rel) = resolve_child_mod_file(vfs, rel_file, is_crate_root, item_mod) {
-        discover_mod_tree(vfs, &child_mod_path, &child_rel, mod_files, asts)?;
+impl ModTreeWalk {
+  fn discover(
+    &mut self,
+    vfs: &RepoVfs,
+    mod_path: &[String],
+    rel_file: &RepoPath,
+  ) -> Result<(), LintError> {
+    if !vfs.is_file(rel_file) || !self.active_files.insert(rel_file.clone()) {
+      return Ok(());
+    }
+    let outcome = self.discover_active(vfs, mod_path, rel_file);
+    self.active_files.remove(rel_file);
+    outcome
+  }
+
+  fn discover_active(
+    &mut self,
+    vfs: &RepoVfs,
+    mod_path: &[String],
+    rel_file: &RepoPath,
+  ) -> Result<(), LintError> {
+    let raw = vfs.read_utf8(rel_file)?;
+    let Ok(parsed) = syn::parse_file(raw) else {
+      return Ok(());
+    };
+    self.mod_files.insert(mod_path.to_vec(), rel_file.clone());
+    let is_crate_root = mod_path.is_empty();
+
+    for item in &parsed.items {
+      if let Item::Mod(item_mod) = item
+        && !has_cfg_test_attrs(&item_mod.attrs)
+        && item_mod.content.is_none()
+      {
+        let mut child_mod_path = mod_path.to_vec();
+        child_mod_path.push(item_mod.ident.to_string());
+        if let Some(child_rel) = resolve_child_mod_file(vfs, rel_file, is_crate_root, item_mod) {
+          self.discover(vfs, &child_mod_path, &child_rel)?;
+        }
       }
     }
+    self.asts.insert(mod_path.to_vec(), parsed);
+    Ok(())
   }
-  asts.insert(mod_path.to_vec(), parsed);
-  Ok(())
 }
 
 fn resolve_child_mod_file(

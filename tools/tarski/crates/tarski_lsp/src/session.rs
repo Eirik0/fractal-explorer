@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use tarski_core::WatchedInputs;
 use tarski_core::config::{
   DEFAULT_CONFIG_NAME,
   TarskiConfig,
@@ -13,7 +14,7 @@ use tarski_core::config::{
   load_config_from_vfs,
   load_waivers_from_vfs,
 };
-use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath, TextEdit, normalize_rel_path};
+use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath, TextEdit};
 use tarski_core::vfs::RepoVfs;
 
 use crate::uri::path_to_file_uri_with_line;
@@ -64,6 +65,13 @@ pub struct LspDocumentLink {
 pub struct AnalyzedDocument {
   pub raw_diagnostics: Vec<Diagnostic>,
   pub lsp_diagnostics: Vec<LspDiagnostic>,
+}
+
+/// Rendered LSP `initialize.capabilities.experimental` watch globs and ignored directory segments.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WatchConfig {
+  pub watch_globs: Vec<String>,
+  pub ignored_dirs: &'static [&'static str],
 }
 
 #[derive(Clone, Debug)]
@@ -127,11 +135,12 @@ impl WorkspaceSession {
     self.base_vfs = base_vfs;
   }
 
-  /// Derive active repository-relative POSIX file-watcher globs from the current `TarskiConfig`
-  /// and `RepoVfs` so LSP clients never hardcode repository manifest, proof, or dictionary paths.
+  /// Derive active repository-relative POSIX file-watcher globs and ignored directory segments
+  /// from `tarski_core::watched_inputs` in a single pass.
   #[must_use]
-  pub fn watch_globs(&self) -> Vec<String> {
-    collect_config_watch_globs(self.active_config(), &self.base_vfs)
+  pub fn watch_config(&self) -> WatchConfig {
+    let inputs = tarski_core::watched_inputs(self.active_config());
+    WatchConfig { watch_globs: render_watch_globs(&inputs), ignored_dirs: inputs.ignored_dirs }
   }
 
   /// Overlay `text` for `path` onto `self.base_vfs` and return both raw `Diagnostic`s (for Quick
@@ -244,15 +253,11 @@ impl WorkspaceSession {
   }
 
   fn is_policy_or_waiver_manifest(&self, path: &RepoPath) -> bool {
-    let cfg = self.active_config();
     let broken_match = matches!(
       &self.policy,
       SessionPolicyState::ManifestError { manifest_rel, .. } if manifest_rel == path
     );
-    broken_match
-      || path.as_str() == DEFAULT_CONFIG_NAME
-      || path == &cfg.general.project_manifest_path
-      || path == &cfg.general.waivers_path
+    broken_match || self.active_config().is_policy_or_waiver_manifest(path)
   }
 
   const fn active_config(&self) -> &TarskiConfig {
@@ -420,126 +425,41 @@ fn build_resilient_policy_state(
   }
 }
 
-fn collect_config_watch_globs(cfg: &TarskiConfig, base_vfs: &RepoVfs) -> Vec<String> {
-  const ROOT_PARITY_FILES: &[&str] = &[
-    ".clippy.toml",
-    ".cspell.json",
-    ".github/ci.toml",
-    ".github/workflows/release.yaml",
-    ".oxlintrc.json",
-    "Cargo.toml",
-    "deny.toml",
-    "justfile",
-    "knip.json",
-    "mise.toml",
-    "rust-toolchain.toml",
-  ];
-
+fn render_watch_globs(inputs: &WatchedInputs) -> Vec<String> {
   let mut globs = BTreeSet::new();
-  globs.insert(DEFAULT_CONFIG_NAME.to_owned());
-  globs.insert("README.md".to_owned());
-  globs.insert(".agents/**/*.md".to_owned());
-  for &file in ROOT_PARITY_FILES {
-    globs.insert(file.to_owned());
+  for file in &inputs.exact_files {
+    globs.insert(file.as_str().to_owned());
   }
-  for configured in [
-    cfg.general.project_manifest_path.as_str(),
-    cfg.general.waivers_path.as_str(),
-    cfg.general.agents_md_path.as_str(),
-  ] {
-    insert_non_empty_rel_glob(&mut globs, configured);
+  for dir in &inputs.markdown_dirs {
+    globs.insert(format!("{dir}/**/*.md"));
   }
-  globs.insert(format!("{}/**/*.md", cfg.proofs.normalized_dir()));
+  for (dir, ext) in &inputs.flat_dir_extensions {
+    globs.insert(format!("{dir}/*.{ext}"));
+  }
 
-  for pkg in &cfg.topology.zero_dep_npm_packages {
-    globs.insert(pkg.as_str().to_owned());
-  }
-  for tsconfig in &cfg.topology.production_tsconfigs {
-    globs.insert(tsconfig.as_str().to_owned());
-  }
-  for threshold in &cfg.thresholds {
-    globs.insert(threshold.file.as_str().to_owned());
-  }
-  for contract in &cfg.contracts {
-    globs.insert(contract.output.as_str().to_owned());
-    for source in &contract.sources {
-      globs.insert(source.as_str().to_owned());
+  let tree_suffix = render_tree_suffix(inputs.tree_filenames, &inputs.tree_extensions);
+  if inputs.workspace_wide_trees {
+    globs.insert(format!("**/{tree_suffix}"));
+  } else {
+    for root in &inputs.tree_roots {
+      globs.insert(format!("{root}/**/{tree_suffix}"));
+    }
+    for pat in &inputs.target_path_globs {
+      globs.insert(pat.clone());
     }
   }
-
-  for file in base_vfs.files() {
-    if file.has_ext("txt") {
-      let dir = file.parent_dir();
-      if dir.is_empty() {
-        globs.insert("*.txt".to_owned());
-      } else {
-        globs.insert(format!("{dir}/*.txt"));
-      }
-    }
-  }
-
-  collect_target_and_tree_watch_globs(cfg, &mut globs);
   globs.into_iter().collect()
 }
 
-fn collect_target_and_tree_watch_globs(cfg: &TarskiConfig, globs: &mut BTreeSet<String>) {
-  const WATCHED_TREE_SUFFIX: &str = "{Cargo.toml,package.json,tsconfig*.json,*.css,*.html,*.json,*.md,*.py,*.rs,*.toml,*.ts,*.txt,*.yaml,*.yml}";
-
-  if cfg.targets.is_empty() {
-    globs.insert(format!("**/{WATCHED_TREE_SUFFIX}"));
-    return;
+fn render_tree_suffix(filenames: &[&str], extensions: &[&str]) -> String {
+  let mut parts = Vec::with_capacity(filenames.len() + extensions.len());
+  for &name in filenames {
+    parts.push(name.to_owned());
   }
-
-  let mut workspace_wide = false;
-  let mut tree_roots = BTreeSet::new();
-  for root in &cfg.topology.checked_dir_roots {
-    tree_roots.insert(root.as_str().to_owned());
+  for &ext in extensions {
+    parts.push(format!("*.{ext}"));
   }
-  for target in &cfg.targets {
-    if let Some(manifest) = &target.cargo_manifest {
-      insert_non_empty_rel_glob(globs, manifest);
-    }
-    for pat in &target.paths {
-      let norm = normalize_rel_path(pat);
-      let trimmed = norm.trim_matches('/');
-      if trimmed.is_empty() || trimmed == ".*" {
-        continue;
-      }
-      if matches!(trimmed, "**" | "**/*") {
-        workspace_wide = true;
-      } else if let Some(prefix) = trimmed.strip_suffix("/**") {
-        if !prefix.is_empty() {
-          tree_roots.insert(prefix.to_owned());
-        }
-      } else {
-        globs.insert(trimmed.to_owned());
-      }
-    }
-  }
-
-  if workspace_wide {
-    globs.insert(format!("**/{WATCHED_TREE_SUFFIX}"));
-    return;
-  }
-
-  for root in &tree_roots {
-    let covered_by_ancestor = tree_roots.iter().any(|ancestor| {
-      ancestor.len() < root.len()
-        && root.starts_with(ancestor.as_str())
-        && root.as_bytes().get(ancestor.len()) == Some(&b'/')
-    });
-    if !covered_by_ancestor {
-      globs.insert(format!("{root}/**/{WATCHED_TREE_SUFFIX}"));
-    }
-  }
-}
-
-fn insert_non_empty_rel_glob(globs: &mut BTreeSet<String>, raw: &str) {
-  let norm = normalize_rel_path(raw);
-  let trimmed = norm.trim_matches('/');
-  if !trimmed.is_empty() {
-    globs.insert(trimmed.to_owned());
-  }
+  format!("{{{}}}", parts.join(","))
 }
 
 #[cfg(test)]

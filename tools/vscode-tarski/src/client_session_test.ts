@@ -15,6 +15,7 @@ interface FakeWatcher extends vscode.FileSystemWatcher {
   readonly pattern: string;
   fireCreate(uri: vscode.Uri): void;
   fireChange(uri: vscode.Uri): void;
+  fireDelete(uri: vscode.Uri): void;
 }
 
 interface FakeHarness {
@@ -132,6 +133,7 @@ function createFakeHarness(
       createFileSystemWatcher(globPattern): vscode.FileSystemWatcher {
         const creates: Array<(uri: vscode.Uri) => void> = [];
         const changes: Array<(uri: vscode.Uri) => void> = [];
+        const deletes: Array<(uri: vscode.Uri) => void> = [];
         const pattern = typeof globPattern === "string" ? globPattern : globPattern.pattern;
         const watcher: FakeWatcher = {
           pattern,
@@ -143,7 +145,10 @@ function createFakeHarness(
             changes.push(fn);
             return noopDisp();
           },
-          onDidDelete: () => noopDisp(),
+          onDidDelete(fn) {
+            deletes.push(fn);
+            return noopDisp();
+          },
           fireCreate(uri: vscode.Uri): void {
             for (const fn of creates) {
               fn(uri);
@@ -151,6 +156,11 @@ function createFakeHarness(
           },
           fireChange(uri: vscode.Uri): void {
             for (const fn of changes) {
+              fn(uri);
+            }
+          },
+          fireDelete(uri: vscode.Uri): void {
+            for (const fn of deletes) {
               fn(uri);
             }
           },
@@ -255,7 +265,8 @@ function replyFakeLspMessage(msg: NarrowedRecord, sendFrame: (payload: unknown) 
       result: {
         capabilities: {
           experimental: {
-            watchGlobs: ["tarski.toml", "docs/proofs/**/*.md"],
+            ignoredDirs: [".cache", ".git", "node_modules", "target"],
+            watchGlobs: ["tarski.toml", "docs/proofs/**/*.md", "tools/**/*.{Cargo.toml,*.rs}"],
           },
         },
       },
@@ -619,5 +630,87 @@ void test("honors tarski.enable setting across startup and live configuration to
     session.dispose();
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+void test("ignores watcher events traversing experimental.ignoredDirs while forwarding non-ignored paths", async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-ignored-"));
+  const workspaceRoot = path.join(tmpBase, "target", "repo");
+  try {
+    fs.mkdirSync(workspaceRoot, { recursive: true });
+    const storageDir = path.join(tmpBase, "global-storage");
+    const debugDir = path.join(workspaceRoot, "tools", "tarski", "target", "debug");
+    fs.mkdirSync(debugDir, { recursive: true });
+    const builtBin = path.join(debugDir, "tarski");
+    fs.writeFileSync(builtBin, "elf-v1");
+
+    const harness = createFakeHarness(workspaceRoot, storageDir, []);
+    const seenMethods: string[] = [];
+    const session = new TarskiClientSession({
+      context: harness.context,
+      host: harness.host,
+      platform: "linux",
+      spawner: spawnFakeLspServer([], seenMethods),
+    });
+
+    await session.start();
+    const toolsWatcher = harness.watchers.find(w => w.pattern === "tools/**/*.{Cargo.toml,*.rs}");
+    assert.ok(toolsWatcher);
+
+    const buildArtifactPath = path.join(
+      workspaceRoot,
+      "tools",
+      "tarski",
+      "target",
+      "debug",
+      "build",
+      "generated.rs",
+    );
+    const buildArtifactUri = makeUri(
+      `file:///${buildArtifactPath.replace(/\\/gu, "/")}`,
+      buildArtifactPath,
+    );
+    const cachePath = path.join(workspaceRoot, "tools", ".cache", "state.rs");
+    const cacheUri = makeUri(`file:///${cachePath.replace(/\\/gu, "/")}`, cachePath);
+
+    toolsWatcher.fireCreate(buildArtifactUri);
+    toolsWatcher.fireChange(buildArtifactUri);
+    toolsWatcher.fireDelete(buildArtifactUri);
+    toolsWatcher.fireChange(cacheUri);
+
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, 210);
+    });
+    assert.equal(
+      seenMethods.filter(m => m === "workspace/didChangeWatchedFiles").length,
+      0,
+      "events inside target/ or .cache/ must not emit didChangeWatchedFiles",
+    );
+
+    const liveSourcePath = path.join(
+      workspaceRoot,
+      "tools",
+      "tarski",
+      "crates",
+      "tarski_core",
+      "src",
+      "topology",
+      "target_dag.rs",
+    );
+    const liveSourceUri = makeUri(`file:///${liveSourcePath.replace(/\\/gu, "/")}`, liveSourcePath);
+    toolsWatcher.fireChange(liveSourceUri);
+
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, 210);
+    });
+    assert.equal(
+      seenMethods.filter(m => m === "workspace/didChangeWatchedFiles").length,
+      1,
+      "segment prefix match like target_dag.rs (even under a parent 'target' dir outside workspace root) must still trigger",
+    );
+
+    session.dispose();
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 });

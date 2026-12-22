@@ -9,8 +9,10 @@ use std::collections::BTreeSet;
 use oxc_ast::ast::{Expression, ObjectExpression};
 use oxc_span::GetSpan;
 
-use self::word_lists::{DICTIONARIES_DIR_PREFIX, check_dictionary_word_lists, is_dictionary_file};
+pub(crate) use self::word_lists::{DICTIONARIES_DIR_PREFIX, DICTIONARY_FILE_EXT};
+use self::word_lists::{check_dictionary_word_lists, is_dictionary_file};
 use super::config_fix::{
+  RULE_CONFIG_SORTED,
   check_jsonc_string_array_sorted,
   find_object_prop,
   find_object_prop_with_key_span,
@@ -21,7 +23,7 @@ use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath};
 use crate::rules::text_fix::SourceLineCtx;
 use crate::vfs::RepoVfs;
 
-const CSPELL_CONFIG_NAME: &str = ".cspell.json";
+pub(super) const CSPELL_CONFIG_NAME: &str = ".cspell.json";
 
 pub(super) fn check_cspell_and_dictionaries(
   vfs: &RepoVfs,
@@ -262,7 +264,7 @@ fn record_dictionary_def<'a>(
     push_spanned_diagnostic(
       config_path,
       site,
-      "config-sorted",
+      RULE_CONFIG_SORTED,
       format!(
         "Unsorted `dictionaryDefinitions` entry '{}' after '{prev}' (line {prev_line}); sort definitions alphabetically by `name`.",
         info.name
@@ -380,7 +382,7 @@ fn check_scoped_settings_and_overrides(
           push_spanned_diagnostic(
             config_path,
             site,
-            "config-sorted",
+            RULE_CONFIG_SORTED,
             format!(
               "Unsorted `languageSettings` entry '{lang_id}' after '{prev}' (line {prev_line}); sort entries alphabetically by `languageId`."
             ),

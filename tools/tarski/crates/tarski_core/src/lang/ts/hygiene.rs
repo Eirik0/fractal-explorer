@@ -29,6 +29,7 @@ use super::queries::{property_key_name, unwrap_type_expr};
 use crate::config::{TarskiConfig, line_number_at_offset};
 use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::comments::check_comment_text;
+use crate::rules::{RULE_NO_AMBIGUOUS_BOOL_PARAMS, RULE_NO_NESTED_NAMED_FNS, RULE_NO_SUPPRESSION};
 
 const TS_COMMENT_SUPPRESSIONS: &[&str] =
   &["oxlint-disable", "eslint-disable", "@ts-ignore", "@ts-expect-error", "@ts-nocheck"];
@@ -106,7 +107,7 @@ pub(super) fn check_ts_ast_hygiene(
       diags.push(Diagnostic::error(
         rel,
         line,
-        "no-suppression",
+        RULE_NO_SUPPRESSION,
         "Naked TypeScript lint/compiler suppression comment is forbidden.",
       ));
     }
@@ -160,7 +161,7 @@ impl<'a> Visit<'a> for TsHygieneVisitor<'_> {
       self.diags.push(Diagnostic::error(
         self.rel,
         line,
-        "no-suppression",
+        RULE_NO_SUPPRESSION,
         "Production `as unknown as T` cast is forbidden outside `allowed_suppression_paths` and tests.",
       ));
     }
@@ -201,7 +202,7 @@ impl<'a> Visit<'a> for TsHygieneVisitor<'_> {
         self.diags.push(Diagnostic::error(
           self.rel,
           line,
-          "no-nested-named-fns",
+          RULE_NO_NESTED_NAMED_FNS,
           format!(
             "Nested named `function {}` inside a function or method body is forbidden; lift to a module/private helper or use an arrow function.",
             id.name
@@ -370,7 +371,7 @@ fn check_ts_bool_params(
     diags.push(Diagnostic::error(
       rel,
       line,
-      "no-ambiguous-bool-params",
+      RULE_NO_AMBIGUOUS_BOOL_PARAMS,
       format!(
         "Public TypeScript signature '{name}' has {bool_count} positional `boolean` parameters; pass a named `readonly` options object instead."
       ),
