@@ -7,19 +7,21 @@
       "path": "./tools/dictionaries/fractals-and-math.txt"
     },
     {
-      "name": "project-rust-os",
-      "path": "./tools/dictionaries/rust-and-os.txt"
-    },
-    {
-      "name": "project-theory",
-      "path": "./tools/dictionaries/theory-and-citations.txt"
+      "name": "project-systems",
+      "path": "./tools/dictionaries/systems-and-languages.txt"
     },
     {
       "name": "project-tooling",
-      "path": "./tools/dictionaries/tooling.txt"
+      "path": "./tools/dictionaries/tooling-and-ci.txt"
     }
   ],
-  "dictionaries": ["software-terms", "filetypes", "project-math", "project-tooling"],
+  "dictionaries": [
+    "filetypes",
+    "project-math",
+    "project-systems",
+    "project-tooling",
+    "software-terms"
+  ],
   // https://github.com/streetsidesoftware/cspell-dicts
   "languageSettings": [
     {
@@ -36,49 +38,47 @@
     },
     {
       "languageId": "markdown,plaintext",
-      "dictionaries": [
-        "css",
-        "fonts",
-        "html",
-        "npm",
-        "python",
-        "rust",
-        "rust-crates",
-        "typescript",
-        "project-rust-os",
-        "project-theory"
-      ]
+      "dictionaries": ["css", "fonts", "html", "npm", "python", "rust", "rust-crates", "typescript"]
     },
     {
       "languageId": "python",
-      "dictionaries": ["npm", "python", "python-common", "rust", "rust-crates", "project-rust-os"]
+      "dictionaries": ["npm", "python", "python-common", "rust", "rust-crates"]
     },
     {
       "languageId": "rust",
-      "dictionaries": ["rust", "rust-crates", "project-rust-os"]
+      "dictionaries": ["rust", "rust-crates"]
     },
     {
       "languageId": "toml",
-      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript", "project-rust-os"]
+      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript"]
     },
     {
       "languageId": "yaml,github-actions-workflow",
-      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript", "project-rust-os"]
+      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript"]
     }
   ],
   "overrides": [
     {
       "filename": "justfile",
-      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript", "project-rust-os"]
+      "dictionaries": ["npm", "python", "rust", "rust-crates", "typescript"]
     },
     {
       "filename": "tools/tarski/**",
       "dictionaries": ["css", "html", "python", "python-common", "typescript"]
     }
   ],
-  // cSpell:ignore hte teh
-  "flagWords": ["hte", "teh"],
+  // cSpell:disable
+  "flagWords": ["hte->the", "teh->the"],
+  // cSpell:enable
   "enableGlobDot": true,
-  "ignorePaths": [".git", "mise.lock", "tools/dictionaries/**", "uv.lock"],
+  "ignorePaths": [
+    ".git",
+    "Cargo.lock",
+    "mise.lock",
+    "package-lock.json",
+    "tools/dictionaries/**",
+    "tools/tarski/Cargo.lock",
+    "uv.lock"
+  ],
   "useGitignore": true
 }

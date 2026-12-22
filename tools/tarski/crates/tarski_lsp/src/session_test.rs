@@ -242,6 +242,7 @@ fn derives_config_watch_globs_and_patches_tracked_files_without_disk_reload() {
   assert!(standalone_globs.contains(&"README.md".to_owned()));
   assert!(standalone_globs.contains(&".agents/**/*.md".to_owned()));
   assert!(standalone_globs.contains(&".clippy.toml".to_owned()));
+  assert!(standalone_globs.contains(&".cspell.json".to_owned()));
   assert!(standalone_globs.contains(&"knip.json".to_owned()));
   assert!(standalone_globs.contains(&"docs/proofs/**/*.md".to_owned()));
   assert!(standalone_globs.contains(&"tools/dictionaries/*.txt".to_owned()));

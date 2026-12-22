@@ -38,6 +38,20 @@ export const decode = (v: unknown): Foo => v as Foo;
 "
         .to_owned(),
       },
+      FilePairInput {
+        path: ".cspell.json".to_owned(),
+        role: "config".to_owned(),
+        base_text: "{\n  \"version\": \"0.2\"\n}\n".to_owned(),
+        target_text:
+          "{\n  \"version\": \"0.2\",\n  \"ignorePaths\": [\".git\", \"Cargo.lock\"]\n}\n"
+            .to_owned(),
+      },
+      FilePairInput {
+        path: "tools/dictionaries/tooling-and-ci.txt".to_owned(),
+        role: "config".to_owned(),
+        base_text: "nextest\n".to_owned(),
+        target_text: "nextest\ntombi\ntsx\n".to_owned(),
+      },
     ],
     constant_files: vec![
       ConstantFileInput {
@@ -74,6 +88,7 @@ export const decode = (v: unknown): Foo => v as Foo;
   let resp = evaluate_digest(&req, &BTreeSet::new());
   assert_eq!(resp.governance_delta.get("rust_expect"), Some(&1));
   assert_eq!(resp.governance_delta.get("ts_boundary_suppressions"), Some(&1));
+  assert_eq!(resp.governance_delta.get("dictionary_entries"), Some(&2));
   assert!(resp.signature_deltas.iter().any(|s| s.contains("[&mut self | lifetime | callback]")));
   assert!(resp.signature_deltas.iter().any(|s| s.contains("export function send")));
   assert!(resp.added_imports.iter().any(|i| i.contains("use app_core::Point")));

@@ -21,7 +21,7 @@ WILDCARD_CHARS = frozenset({"*", "?"})
 UNSUPPORTED_GLOB_CHARS = frozenset({"[", "]", "{", "}"})
 ROOT_LINTER_CONFIG_OWNERS: dict[str, tuple[str, ...]] = {
   ".clippy.toml": ("check-lint-rust", "check-tarski"),
-  ".cspell.json": ("check-spelling",),
+  ".cspell.json": ("check-spelling", "check-architecture"),
   ".editorconfig": ("check-format-oxfmt",),
   ".oxfmtrc.json": ("check-format-oxfmt",),
   ".oxlintrc.json": ("check-lint-ts",),

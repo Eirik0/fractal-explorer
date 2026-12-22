@@ -90,9 +90,9 @@ modules. Do NOT re-audit test coverage, doc typos, or mechanical lint/ordering r
 ## Lens [systems-concurrency-math] — Systems, Concurrency, & Numerical Performance
 
 1. **Hot-path mechanical sympathy & SIMD/FMA parity:** Audit compute kernels, AVX2+FMA / NEON / Wasm
-   SIMD + scalar-FMA parity, supersampling, tile writes, binary codecs, and worker schedulers for
-   per-pixel/per-sample allocations, closures, locks, divisions (`1.0 / x` or integer `/` instead of
-   cached reciprocals or shifts), or unguarded software `libm::fma`.
+   SIMD + scalar-FMA parity, multi-sample inner loops, tile writes, binary codecs, and worker
+   schedulers for per-pixel/per-sample allocations, closures, locks, divisions (`1.0 / x` or integer
+   `/` instead of cached reciprocals or shifts), or unguarded software `libm::fma`.
 2. **Lock-free concurrency & minimal memory ordering:** Challenge new `Mutex` (`Mutex<primitive>`,
    `Rc<Mutex<...>>`), channels, or feature flags where `Atomic*` (`Relaxed`/`Acquire`/`Release`) or
    existing loops suffice. Verify release/acquire pairs are consistent, minimal, and race-free.

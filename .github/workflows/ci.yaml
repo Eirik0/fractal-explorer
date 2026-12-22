@@ -117,7 +117,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: 📖 Check spelling (cspell)
         run: |
-          npx cspell "**" --no-progress --cache --cache-location .cache/cspell
+          npx cspell "**" --no-progress --show-suggestions --cache --cache-location .cache/cspell
 
   check-format-oxfmt:
     name: 🧚 check-format-oxfmt / 🐧 ubuntu

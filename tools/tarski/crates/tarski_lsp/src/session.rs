@@ -428,6 +428,7 @@ fn build_resilient_policy_state(
 fn collect_config_watch_globs(cfg: &TarskiConfig, base_vfs: &RepoVfs) -> Vec<String> {
   const ROOT_PARITY_FILES: &[&str] = &[
     ".clippy.toml",
+    ".cspell.json",
     ".github/ci.toml",
     ".github/workflows/release.yaml",
     ".oxlintrc.json",

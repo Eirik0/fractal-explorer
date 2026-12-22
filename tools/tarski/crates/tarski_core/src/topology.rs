@@ -2,6 +2,7 @@
 
 mod config_fix;
 mod config_sort;
+mod cspell;
 mod doc_parity;
 mod manifest_freshness;
 mod prop_tests;
@@ -60,6 +61,7 @@ pub fn check_topology(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnosti
   doc_parity::check_doc_path_parity(vfs, cfg, &mut diags)?;
   doc_parity::check_doc_command_parity(vfs, cfg, &file_set, &mut diags)?;
   config_sort::check_config_sorting(vfs, cfg, &file_set, &mut diags)?;
+  cspell::check_cspell_and_dictionaries(vfs, &mut diags)?;
 
   Ok(diags)
 }
@@ -106,6 +108,7 @@ pub(crate) fn check_topology_file(
   prop_tests::check_property_test_hygiene_file(vfs, &norm, &mut diags)?;
   doc_parity::check_doc_parity_file(vfs, cfg, &file_set, &norm, &mut diags)?;
   config_sort::check_config_sorting_file(vfs, cfg, &norm, &mut diags)?;
+  cspell::check_cspell_and_dictionaries_file(vfs, &norm, &mut diags)?;
   Ok(diags)
 }
 

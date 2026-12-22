@@ -183,7 +183,7 @@ fix-lint-tarski:
 
 # Check repository spelling
 check-spelling:
-  npx cspell "**" --no-progress --cache --cache-location .cache/cspell
+  npx cspell "**" --no-progress --show-suggestions --cache --cache-location .cache/cspell
 
 # Check oxfmt formatting
 check-format-oxfmt:

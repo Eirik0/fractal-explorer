@@ -1,5 +1,12 @@
-use super::{build_dictionary_sort_edits, build_toml_string_array_edits};
-use crate::diagnostics::apply_text_edits;
+use std::collections::BTreeSet;
+
+use super::{
+  JsoncArrayElemSpan,
+  build_dictionary_sort_edits,
+  build_jsonc_string_array_edits,
+  build_toml_string_array_edits,
+};
+use crate::diagnostics::{ByteSpan, apply_text_edits};
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 use crate::toml_scan::find_toml_key_array_span;
 
@@ -47,9 +54,46 @@ checked_dir_roots = [
 }
 
 #[test]
-fn sorts_and_deduplicates_dictionaries_while_preserving_header_comments() {
-  let dict = "# Tooling words\r\nzebra\r\nalpha\r\nalpha\r\n";
-  let edits = build_dictionary_sort_edits("tools/dictionaries/tooling.txt", dict);
-  let fixed = apply_text_edits(dict, &edits).unwrap();
-  assert_eq!(fixed, "# Tooling words\r\nalpha\r\nzebra\r\n");
+fn sorts_single_line_jsonc_arrays_containing_glob_and_url_literals_while_bailing_on_ast_comments() {
+  let src = "{\"ignorePaths\": [\"uv.lock\", \"target/*\", \".git\"]}\n";
+  let lines = LineIndex::new(src);
+  let ctx = SourceLineCtx { rel: ".cspell.json", source: src, lines: &lines };
+  let array_start = src.find('[').unwrap();
+  let array_end = src.find(']').unwrap() + 1;
+  let array_span = ByteSpan::new(array_start, array_end);
+  let elems = [("uv.lock", "\"uv.lock\""), ("target/*", "\"target/*\""), (".git", "\".git\"")].map(
+    |(value, token)| {
+      let start = src.find(token).unwrap();
+      JsoncArrayElemSpan {
+        value: value.to_owned(),
+        elem_span: ByteSpan::new(start, start + token.len()),
+      }
+    },
+  );
+
+  let edits = build_jsonc_string_array_edits(&ctx, array_span, &elems, &[]);
+  let fixed = apply_text_edits(src, &edits).unwrap();
+  assert_eq!(fixed, "{\"ignorePaths\": [\".git\", \"target/*\", \"uv.lock\"]}\n");
+
+  let intersecting_comment = [ByteSpan::new(array_start + 1, array_start + 5)];
+  assert_eq!(
+    build_jsonc_string_array_edits(&ctx, array_span, &elems, &intersecting_comment),
+    Vec::new()
+  );
+}
+
+#[test]
+fn sorts_validated_dictionaries_preserving_crlf_and_lf_line_endings() {
+  let dict_crlf = "zebra\r\nalpha\r\nalpha\r\n";
+  let words = BTreeSet::from(["alpha", "zebra"]);
+  let edits =
+    build_dictionary_sort_edits("tools/dictionaries/tooling-and-ci.txt", dict_crlf, &words);
+  let fixed = apply_text_edits(dict_crlf, &edits).unwrap();
+  assert_eq!(fixed, "alpha\r\nzebra\r\n");
+
+  let already_sorted = "alpha\nzebra\n";
+  assert_eq!(
+    build_dictionary_sort_edits("tools/dictionaries/tooling-and-ci.txt", already_sorted, &words),
+    Vec::new()
+  );
 }

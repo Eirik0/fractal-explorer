@@ -416,7 +416,7 @@ fn update_config_governance(
     if delta != 0 {
       *gov_totals.entry("mutants_exclusions".to_owned()).or_insert(0) += delta;
     }
-  } else if norm == ".cspell.json" || norm.starts_with("tools/dictionaries/") {
+  } else if norm.starts_with("tools/dictionaries/") && has_ext(norm, "txt") {
     let delta = count_nonempty_lines(target_text) - count_nonempty_lines(base_text);
     if delta != 0 {
       *gov_totals.entry("dictionary_entries".to_owned()).or_insert(0) += delta;

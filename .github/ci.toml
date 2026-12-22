@@ -158,7 +158,7 @@ toolchains = ["node"]
 targets = ["*"]
 paths = [".cspell.json"]
 step_name = "📖 Check spelling (cspell)"
-run = ['npx cspell "**" --no-progress --cache --cache-location .cache/cspell']
+run = ['npx cspell "**" --no-progress --show-suggestions --cache --cache-location .cache/cspell']
 
 [[jobs]]
 id = "check-format-oxfmt"
@@ -265,7 +265,10 @@ toolchains = []
 tool_deps = ["tarski"]
 needs = ["check-tarski"]
 targets = ["*"]
-paths = ["knip.json"]
+paths = [
+  ".cspell.json",
+  "knip.json",
+]
 step_name = "🧭 Verify topology, contracts, and proof-ref parity (tarski)"
 run = ["./tools/tarski/target/debug/tarski check --domain=topology,proofs"]
 

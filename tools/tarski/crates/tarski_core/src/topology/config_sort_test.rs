@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::super::cspell::check_cspell_and_dictionaries;
 use super::check_config_sorting;
 use crate::config::{GeneralConfig, TarskiConfig};
 use crate::diagnostics::Diagnostic;
@@ -159,7 +160,7 @@ fn enforces_sorted_cargo_lints_clippy_oxlint_thresholds_and_topology_while_allow
   assert!(ok_diags.is_empty(), "expected clean config sorting: {ok_diags:?}");
 
   let bad_diags = run_archive_sort_check(BAD_CONFIG_ARCHIVE, &cfg);
-  assert_eq!(bad_diags.len(), 13, "{bad_diags:?}");
+  assert_eq!(bad_diags.len(), 14, "{bad_diags:?}");
   assert!(bad_diags.iter().all(|d| d.rule == "config-sorted"));
   let eq_diag = bad_diags
     .iter()
@@ -188,11 +189,15 @@ fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_dupli
     report.remaining_diagnostics.iter().filter(|d| d.rule == "config-sorted").collect();
   assert_eq!(
     remaining_sort.len(),
-    1,
-    "expected only cross-dict duplicate left: {remaining_sort:?}"
+    2,
+    "expected symmetric cross-dict duplicates left: {remaining_sort:?}"
   );
-  assert!(remaining_sort[0].message.contains("already declared in `tools/dictionaries/math.txt`"));
-  assert_eq!(remaining_sort[0].edits, Vec::new());
+  assert!(remaining_sort.iter().any(|d| d.file == "tools/dictionaries/math.txt"
+    && d.message.contains("also declared in `tools/dictionaries/tooling.txt`")
+    && d.edits.is_empty()));
+  assert!(remaining_sort.iter().any(|d| d.file == "tools/dictionaries/tooling.txt"
+    && d.message.contains("also declared in `tools/dictionaries/math.txt`")
+    && d.edits.is_empty()));
 
   let oxlint_fixed = report.updated_files.get(".oxlintrc.json").unwrap();
   assert!(
@@ -214,5 +219,6 @@ fn run_archive_sort_check(archive: &str, cfg: &TarskiConfig) -> Vec<Diagnostic> 
   let set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
   let mut diags = Vec::new();
   check_config_sorting(&vfs, cfg, &set, &mut diags).expect("sort check");
+  check_cspell_and_dictionaries(&vfs, &mut diags).expect("cspell check");
   diags
 }

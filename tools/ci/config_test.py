@@ -673,7 +673,7 @@ run = ["npx knip"]
 id = "check-architecture"
 emoji = "🧭"
 toolchains = ["node"]
-paths = [".custom.toml", "@node"]
+paths = [".cspell.json", ".custom.toml", "@node"]
 step_name = "Arch"
 run = ["echo arch"]
 """
@@ -689,7 +689,7 @@ run = ["echo arch"]
 id = "check-architecture"
 emoji = "🧭"
 toolchains = ["node"]
-paths = [".custom.toml", "knip.json", "@node"]
+paths = [".cspell.json", ".custom.toml", "knip.json", "@node"]
 step_name = "Arch"
 run = ["echo arch"]
 
@@ -713,6 +713,7 @@ def test_cspell_config_triggers_spelling_without_ts_lint() -> None:
   plan = detect.evaluate_changes(live_cfg, "pull_request", (".cspell.json",))
   by_id = {item.job.id: item.run for item in plan.decisions}
   assert by_id["check-spelling"] is True
+  assert by_id["check-architecture"] is True
   assert by_id["check-lint-ts"] is False
 
   knip_by_id = {
