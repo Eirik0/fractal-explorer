@@ -11,7 +11,7 @@ use super::comments::SpannedComment;
 use super::proof_symbols::{ProofCorpus, TheoremKeySet, slugify_gfm};
 use super::text_fix::LineIndex;
 use crate::config::{ProofsConfig, line_number_at_offset};
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 
 const PROOF_REF_RULE: &str = "proof-ref-anchor";
 
@@ -82,7 +82,7 @@ impl<'a> ProofRefTracker<'a> {
 
   pub(crate) fn check_rust_comments(
     &mut self,
-    file: (&str, &str),
+    file: (&RepoPath, &str),
     comments: &[SpannedComment],
     record_non_test: bool,
     diags: &mut Vec<Diagnostic>,
@@ -125,7 +125,7 @@ impl<'a> ProofRefTracker<'a> {
 
   pub(crate) fn check_ts_comments(
     &mut self,
-    file: (&str, &str),
+    file: (&RepoPath, &str),
     comments: &[Comment],
     record_non_test: bool,
     diags: &mut Vec<Diagnostic>,
@@ -166,7 +166,7 @@ impl<'a> ProofRefTracker<'a> {
 
   pub(crate) fn check_python_comments(
     &mut self,
-    file: (&str, &str),
+    file: (&RepoPath, &str),
     tokens: &Tokens,
     record_non_test: bool,
     diags: &mut Vec<Diagnostic>,
@@ -192,7 +192,7 @@ impl<'a> ProofRefTracker<'a> {
     attach_trimmed_line_spans(source, &mut diags[start_idx..]);
   }
 
-  pub(crate) fn check_markdown(&self, rel: &str, markdown: &str, diags: &mut Vec<Diagnostic>) {
+  pub(crate) fn check_markdown(&self, rel: &RepoPath, markdown: &str, diags: &mut Vec<Diagnostic>) {
     if !markdown.contains(&self.syntax.marker) {
       return;
     }
@@ -205,7 +205,7 @@ impl<'a> ProofRefTracker<'a> {
 
   fn check_ts_jsdoc_block(
     &mut self,
-    loc: (&str, usize),
+    loc: (&RepoPath, usize),
     raw: &str,
     record_citation: bool,
     diags: &mut Vec<Diagnostic>,
@@ -242,7 +242,7 @@ impl<'a> ProofRefTracker<'a> {
 
   fn check_doc_pill_line(
     &mut self,
-    loc: (&str, usize),
+    loc: (&RepoPath, usize),
     bodies: (&str, Option<&str>),
     record_citation: bool,
     diags: &mut Vec<Diagnostic>,
@@ -280,7 +280,7 @@ impl<'a> ProofRefTracker<'a> {
 
   fn check_plain_line(
     &mut self,
-    loc: (&str, usize),
+    loc: (&RepoPath, usize),
     comment: (&str, &str),
     record_citation: bool,
     diags: &mut Vec<Diagnostic>,
@@ -316,7 +316,7 @@ impl<'a> ProofRefTracker<'a> {
 
   fn validate_target(
     &mut self,
-    loc: (&str, usize),
+    loc: (&RepoPath, usize),
     token: &str,
     record_citation: bool,
     diags: &mut Vec<Diagnostic>,
@@ -406,7 +406,7 @@ fn prev_rust_doc_body<'a>(lines: &[&'a str], start_line: usize, prefix: &str) ->
 }
 
 fn validate_markdown_proof_ref_line(
-  loc: (&str, usize),
+  loc: (&RepoPath, usize),
   line: &str,
   corpus: &ProofCorpus,
   syntax: &ProofRefSyntax,
@@ -480,7 +480,7 @@ fn validate_markdown_proof_ref_line(
 }
 
 fn verify_short_target_against_corpus(
-  loc: (&str, usize),
+  loc: (&RepoPath, usize),
   token: &str,
   corpus: &ProofCorpus,
   syntax: &ProofRefSyntax,

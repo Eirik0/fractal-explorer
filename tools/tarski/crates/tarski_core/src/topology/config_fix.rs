@@ -1,11 +1,27 @@
-//! Deterministic `TextEdit` builders for `config-sorted` across Cargo lint tables, `.clippy.toml`,
-//! `.oxlintrc.json`, `tarski.toml`, `project.toml`, and `tools/dictionaries/*.txt`.
+//! Deterministic `TextEdit` builders and shared JSONC AST helpers for `config-sorted` across
+//! Cargo lint tables, `.clippy.toml`, `.cspell.json`, `.oxlintrc.json`, `tarski.toml`, and
+//! `project.toml`.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
-use crate::diagnostics::{ByteSpan, TextEdit};
+use oxc_allocator::Allocator;
+use oxc_ast::Comment;
+use oxc_ast::ast::{
+  ArrayExpression,
+  Expression,
+  ObjectExpression,
+  ObjectPropertyKind,
+  PropertyKey,
+  Statement,
+};
+use oxc_parser::Parser as OxcParser;
+use oxc_span::{GetSpan, SourceType};
+
+use crate::config::line_number_at_offset;
+use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath, TextEdit};
 use crate::rules::text_fix::{
   LineIndex,
+  PendingViolation,
   SourceLineCtx,
   claim_attached_comment_start_line,
   claim_spanned_comment_start_line,
@@ -17,6 +33,9 @@ use crate::rules::text_fix::{
 };
 use crate::toml_scan::{is_toml_comment_line, scan_toml_array_string_tokens};
 
+pub(super) const RULE_CONFIG_SORTED: &str = "config-sorted";
+const JSONC_WRAP_PREFIX: &str = "const _cfg = ";
+
 pub(super) struct CargoLintEntry {
   pub(super) key: String,
   pub(super) start_line: usize,
@@ -24,15 +43,62 @@ pub(super) struct CargoLintEntry {
   pub(super) band: u8,
 }
 
-pub(super) struct JsoncPropSpan {
-  pub(super) key: String,
-  pub(super) prop_span: ByteSpan,
+pub(super) struct JsoncSortableItem {
+  pub(super) sort_key: String,
+  pub(super) span: ByteSpan,
 }
 
 pub(super) struct TomlTableBlock {
   pub(super) sort_key: String,
   pub(super) header_line: usize,
   pub(super) body_end_line: usize,
+}
+
+pub(super) fn with_parsed_jsonc_root_object<F>(
+  rel: &RepoPath,
+  raw: &str,
+  inspect: F,
+) -> Result<(), LintError>
+where
+  F: FnOnce(&SourceLineCtx<'_>, &ObjectExpression<'_>, &[ByteSpan]) -> Result<(), LintError>,
+{
+  let wrapped = format!("{JSONC_WRAP_PREFIX}{raw}\n;");
+  let allocator = Allocator::default();
+  let parsed = OxcParser::new(&allocator, &wrapped, SourceType::ts()).parse();
+  if let Some(err) = parsed.diagnostics.first() {
+    return Err(LintError::Parse { path: rel.clone(), message: err.to_string() });
+  }
+  if parsed.program.body.len() != 1 {
+    return Err(LintError::Parse {
+      path: rel.clone(),
+      message: "expected a single root JSONC object".to_owned(),
+    });
+  }
+  let Some(Statement::VariableDeclaration(var_decl)) = parsed.program.body.first() else {
+    return Err(LintError::Parse {
+      path: rel.clone(),
+      message: "expected a single root JSONC object".to_owned(),
+    });
+  };
+  if var_decl.declarations.len() != 1 {
+    return Err(LintError::Parse {
+      path: rel.clone(),
+      message: "expected a single root JSONC object".to_owned(),
+    });
+  }
+  let Some(Expression::ObjectExpression(root_obj)) =
+    var_decl.declarations.first().and_then(|decl| decl.init.as_ref())
+  else {
+    return Err(LintError::Parse {
+      path: rel.clone(),
+      message: "expected a single root JSONC object".to_owned(),
+    });
+  };
+
+  let lines = LineIndex::new(raw);
+  let ctx = SourceLineCtx { rel, source: raw, lines: &lines };
+  let comments = shift_jsonc_comments(raw, &parsed.program.comments);
+  inspect(&ctx, root_obj, &comments)
 }
 
 pub(super) fn build_cargo_section_edits(
@@ -201,74 +267,172 @@ pub(super) fn build_toml_string_array_edits(
   permute_multiline_toml_array(ctx, (open_line, close_line), &token_spans, &order)
 }
 
-pub(super) fn build_jsonc_object_sort_edits(
+pub(super) fn check_jsonc_string_array_sorted(
   ctx: &SourceLineCtx<'_>,
-  obj_span: ByteSpan,
-  props: &[JsoncPropSpan],
+  comments: &[ByteSpan],
+  array_expr: &ArrayExpression<'_>,
+  label: &str,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  let Some(array_span) = shift_oxc_span(ctx.source, array_expr.span) else {
+    return;
+  };
+  let mut items = Vec::with_capacity(array_expr.elements.len());
+  let mut can_fix = true;
+  let mut has_duplicate = false;
+  let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+  let mut prev: Option<(&str, usize)> = None;
+  let mut violations = Vec::new();
+
+  for member in &array_expr.elements {
+    let Some(Expression::StringLiteral(lit)) = member.as_expression() else {
+      can_fix = false;
+      continue;
+    };
+    let Some(span) = shift_oxc_span(ctx.source, lit.span) else {
+      can_fix = false;
+      continue;
+    };
+    let Some(raw_val) = lit.value.as_str() else {
+      can_fix = false;
+      continue;
+    };
+    let line = line_number_at_offset(ctx.source, span.start());
+    if let Some(&first_line) = seen.get(raw_val) {
+      has_duplicate = true;
+      violations.push(PendingViolation {
+        line,
+        span: Some(span),
+        message: format!("Duplicate entry '{raw_val}' after line {first_line} in `{label}`."),
+      });
+    } else {
+      seen.insert(raw_val, line);
+      if let Some((prev_val, prev_line)) = prev {
+        if raw_val < prev_val {
+          violations.push(PendingViolation {
+            line,
+            span: Some(span),
+            message: format!(
+              "Unsorted entry '{raw_val}' after '{prev_val}' (line {prev_line}) in `{label}`; sort string array entries alphabetically."
+            ),
+          });
+        } else {
+          prev = Some((raw_val, line));
+        }
+      } else {
+        prev = Some((raw_val, line));
+      }
+    }
+    items.push(JsoncSortableItem { sort_key: raw_val.to_owned(), span });
+  }
+
+  if violations.is_empty() {
+    return;
+  }
+  let edits = if can_fix && !has_duplicate {
+    build_jsonc_container_sort_edits(ctx, array_span, &items, comments)
+  } else {
+    Vec::new()
+  };
+  emit_pending_violations(ctx.rel, violations, &edits, diagnostics);
+}
+
+pub(super) fn build_jsonc_container_sort_edits(
+  ctx: &SourceLineCtx<'_>,
+  container_span: ByteSpan,
+  items: &[JsoncSortableItem],
   comment_spans: &[ByteSpan],
 ) -> Vec<TextEdit> {
-  if props.len() < 2 {
+  if items.len() < 2 {
     return Vec::new();
   }
   let raw = ctx.source;
-  let mut order: Vec<usize> = (0..props.len()).collect();
-  order.sort_by(|&a, &b| props[a].key.cmp(&props[b].key));
+  let mut order: Vec<usize> = (0..items.len()).collect();
+  order.sort_by(|&a, &b| items[a].sort_key.cmp(&items[b].sort_key));
 
-  let open_line = ctx.lines.line_at_offset(obj_span.start());
-  let close_line = ctx.lines.line_at_offset(obj_span.end().saturating_sub(1).max(obj_span.start()));
+  let open_line = ctx.lines.line_at_offset(container_span.start());
+  let close_line =
+    ctx.lines.line_at_offset(container_span.end().saturating_sub(1).max(container_span.start()));
 
   if open_line == close_line {
-    let inner = &raw[obj_span.start()..obj_span.end()];
-    if inner.contains("//") || inner.contains("/*") {
+    if has_intersecting_comment(container_span, comment_spans) {
       return Vec::new();
     }
-    let slots: Vec<ByteSpan> = props.iter().map(|p| p.prop_span).collect();
+    let slots: Vec<ByteSpan> = items.iter().map(|item| item.span).collect();
     let sorted_texts: Vec<String> = order
       .iter()
-      .map(|&orig| raw[props[orig].prop_span.start()..props[orig].prop_span.end()].to_owned())
+      .map(|&orig| raw[items[orig].span.start()..items[orig].span.end()].to_owned())
       .collect();
     return permute_slots(ctx.rel, raw, &slots, &sorted_texts);
   }
 
-  permute_multiline_jsonc_props(ctx, (open_line, close_line), props, comment_spans, &order)
+  let spans: Vec<ByteSpan> = items.iter().map(|item| item.span).collect();
+  permute_multiline_jsonc_spans(ctx, (open_line, close_line), &spans, comment_spans, &order)
 }
 
-pub(super) fn build_dictionary_sort_edits(rel: &str, raw: &str) -> Vec<TextEdit> {
-  let lines = LineIndex::new(raw);
-  let nl = detect_newline(raw);
-  let mut first_word_line: Option<usize> = None;
-  let mut words = BTreeSet::new();
+pub(super) fn emit_pending_violations(
+  rel: &RepoPath,
+  violations: Vec<PendingViolation>,
+  edits: &[TextEdit],
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  for violation in violations {
+    let mut diagnostic =
+      Diagnostic::error(rel, violation.line, RULE_CONFIG_SORTED, violation.message)
+        .with_edits(edits.to_vec());
+    if let Some(span) = violation.span {
+      diagnostic = diagnostic.with_span(span);
+    }
+    diagnostics.push(diagnostic);
+  }
+}
 
-  for line_no in 1..=lines.line_count() {
-    let trimmed = lines.line_text(raw, line_no).trim();
-    if trimmed.is_empty() {
-      continue;
-    }
-    if trimmed.starts_with('#') {
-      if first_word_line.is_some() {
-        return Vec::new();
-      }
-      continue;
-    }
-    if first_word_line.is_none() {
-      first_word_line = Some(line_no);
-    }
-    words.insert(trimmed.to_owned());
-  }
+pub(super) fn find_object_prop<'a, 'b>(
+  obj: &'b ObjectExpression<'a>,
+  target: &str,
+) -> Option<&'b Expression<'a>> {
+  find_object_prop_with_key_span(obj, target).map(|(_, value)| value)
+}
 
-  let Some(start_line) = first_word_line else {
-    return Vec::new();
-  };
-  let start_offset = lines.line_start(start_line);
-  let had_trailing_newline = raw.ends_with('\n');
-  let mut sorted: String = words.into_iter().collect::<Vec<_>>().join(nl);
-  if had_trailing_newline {
-    sorted.push_str(nl);
+pub(super) fn find_object_prop_with_key_span<'a, 'b>(
+  obj: &'b ObjectExpression<'a>,
+  target: &str,
+) -> Option<(oxc_span::Span, &'b Expression<'a>)> {
+  for prop_kind in &obj.properties {
+    if let ObjectPropertyKind::ObjectProperty(prop) = prop_kind
+      && extract_prop_key_name(&prop.key).as_deref() == Some(target)
+    {
+      return Some((prop.key.span(), &prop.value));
+    }
   }
-  if raw[start_offset..] == sorted {
-    return Vec::new();
+  None
+}
+
+pub(super) fn extract_prop_key_name(key: &PropertyKey<'_>) -> Option<String> {
+  key
+    .static_name()
+    .and_then(oxc_ast::StaticPropertyName::into_cow_str)
+    .map(std::borrow::Cow::into_owned)
+}
+
+pub(super) fn line_at_oxc_span(raw: &str, span: oxc_span::Span) -> (usize, Option<ByteSpan>) {
+  shift_oxc_span(raw, span)
+    .map_or((1, None), |shifted| (line_number_at_offset(raw, shifted.start()), Some(shifted)))
+}
+
+pub(super) fn shift_oxc_span(raw: &str, span: oxc_span::Span) -> Option<ByteSpan> {
+  let prefix_len = u32::try_from(JSONC_WRAP_PREFIX.len()).ok()?;
+  let start = usize::try_from(span.start.checked_sub(prefix_len)?).ok()?;
+  let end = usize::try_from(span.end.checked_sub(prefix_len)?).ok()?;
+  if start <= end && end <= raw.len() && raw.is_char_boundary(start) && raw.is_char_boundary(end) {
+    Some(ByteSpan::new(start, end))
+  } else {
+    None
   }
-  vec![TextEdit::new(rel, start_offset, raw.len(), sorted)]
+}
+
+fn shift_jsonc_comments(raw: &str, comments: &[Comment]) -> Vec<ByteSpan> {
+  comments.iter().filter_map(|comment| shift_oxc_span(raw, comment.span)).collect()
 }
 
 fn permute_multiline_toml_array(
@@ -317,8 +481,10 @@ fn permute_multiline_toml_array(
     let slot_end = lines.line_content_end(raw, e_line);
     let after_tok = &raw[sp.end().min(slot_end)..slot_end];
     let trimmed = after_tok.trim_start_matches([' ', '\t']);
-    let (has_comma, suffix) =
-      trimmed.strip_prefix(',').map_or((false, trimmed), |rest| (true, rest));
+    let (has_comma, suffix) = trimmed.strip_prefix(',').map_or_else(
+      || (false, if trimmed.is_empty() { "" } else { after_tok }),
+      |rest| (true, rest),
+    );
     if !suffix.trim().is_empty() && !is_toml_comment_line(suffix) {
       return Vec::new();
     }
@@ -329,58 +495,60 @@ fn permute_multiline_toml_array(
   permute_comma_normalized_slots(ctx, &slots, &parts, order)
 }
 
-fn permute_multiline_jsonc_props(
+fn permute_multiline_jsonc_spans(
   ctx: &SourceLineCtx<'_>,
-  brace_lines: (usize, usize),
-  props: &[JsoncPropSpan],
+  delimiter_lines: (usize, usize),
+  item_spans: &[ByteSpan],
   comment_spans: &[ByteSpan],
   order: &[usize],
 ) -> Vec<TextEdit> {
-  let (open_line, close_line) = brace_lines;
+  let (open_line, close_line) = delimiter_lines;
   let raw = ctx.source;
   let lines = ctx.lines;
-  let prop_lines: Vec<(usize, usize)> = props
+  let item_lines: Vec<(usize, usize)> = item_spans
     .iter()
-    .map(|p| {
-      let end_last = p.prop_span.end().saturating_sub(1).max(p.prop_span.start());
-      (lines.line_at_offset(p.prop_span.start()), lines.line_at_offset(end_last))
+    .map(|span| {
+      let end_last = span.end().saturating_sub(1).max(span.start());
+      (lines.line_at_offset(span.start()), lines.line_at_offset(end_last))
     })
     .collect();
-  if prop_lines[0].0 <= open_line
-    || prop_lines[prop_lines.len() - 1].1 >= close_line
-    || prop_lines.windows(2).any(|w| w[0].1 >= w[1].0)
+  if item_lines[0].0 <= open_line
+    || item_lines[item_lines.len() - 1].1 >= close_line
+    || item_lines.windows(2).any(|w| w[0].1 >= w[1].0)
   {
     return Vec::new();
   }
 
-  let mut slots = Vec::with_capacity(props.len());
-  let mut parts = Vec::with_capacity(props.len());
-  for (idx, prop) in props.iter().enumerate() {
-    let (s_line, e_line) = prop_lines[idx];
-    let floor = if idx == 0 { open_line + 1 } else { prop_lines[idx - 1].1 + 1 };
+  let mut slots = Vec::with_capacity(item_spans.len());
+  let mut parts = Vec::with_capacity(item_spans.len());
+  for (i, item_span) in item_spans.iter().enumerate() {
+    let (s_line, e_line) = item_lines[i];
+    let floor = if i == 0 { open_line + 1 } else { item_lines[i - 1].1 + 1 };
     let unit_start = claim_spanned_comment_start_line(lines, raw, comment_spans, s_line, floor);
-    if idx > 0
+    if i > 0
       && has_jsonc_comment_in_line_range(lines, comment_spans, floor, unit_start.saturating_sub(1))
-      && permutation_crosses_barrier(order, idx - 1)
+      && permutation_crosses_barrier(order, i - 1)
     {
       return Vec::new();
     }
 
     let slot_start = lines.line_start(unit_start);
     let slot_end = lines.line_content_end(raw, e_line);
-    let ls_prop = lines.line_start(s_line);
-    if !raw[ls_prop..prop.prop_span.start()].bytes().all(|b| b == b' ' || b == b'\t') {
+    let ls_item = lines.line_start(s_line);
+    if !raw[ls_item..item_span.start()].bytes().all(|b| b == b' ' || b == b'\t') {
       return Vec::new();
     }
-    let after_prop = &raw[prop.prop_span.end().min(slot_end)..slot_end];
-    let trimmed = after_prop.trim_start_matches([' ', '\t']);
-    let (has_comma, suffix) =
-      trimmed.strip_prefix(',').map_or((false, trimmed), |rest| (true, rest));
+    let after_item = &raw[item_span.end().min(slot_end)..slot_end];
+    let trimmed = after_item.trim_start_matches([' ', '\t']);
+    let (has_comma, suffix) = trimmed.strip_prefix(',').map_or_else(
+      || (false, if trimmed.is_empty() { "" } else { after_item }),
+      |rest| (true, rest),
+    );
     if !suffix.trim().is_empty() && !is_jsonc_inline_comment(suffix.trim()) {
       return Vec::new();
     }
     slots.push(ByteSpan::new(slot_start, slot_end));
-    parts.push((raw[slot_start..prop.prop_span.end()].to_owned(), has_comma, suffix.to_owned()));
+    parts.push((raw[slot_start..item_span.end()].to_owned(), has_comma, suffix.to_owned()));
   }
 
   permute_comma_normalized_slots(ctx, &slots, &parts, order)
@@ -407,6 +575,10 @@ fn is_jsonc_inline_comment(trimmed: &str) -> bool {
       && trimmed.ends_with("*/")
       && trimmed.len() >= 4
       && !trimmed[2..trimmed.len() - 2].contains("*/"))
+}
+
+fn has_intersecting_comment(span: ByteSpan, comment_spans: &[ByteSpan]) -> bool {
+  comment_spans.iter().any(|comment| comment.start() < span.end() && comment.end() > span.start())
 }
 
 #[cfg(test)]

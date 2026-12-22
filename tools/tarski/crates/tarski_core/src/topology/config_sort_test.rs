@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::super::cspell::check_cspell_and_dictionaries;
 use super::check_config_sorting;
 use crate::config::{GeneralConfig, TarskiConfig};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 use crate::{CheckDomain, fix_vfs_domains};
@@ -149,7 +150,7 @@ tombi
 fn enforces_sorted_cargo_lints_clippy_oxlint_thresholds_and_topology_while_allowing_dag_targets() {
   let cfg = TarskiConfig {
     general: GeneralConfig {
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: RepoPath::new("project.toml"),
       ..GeneralConfig::default()
     },
     ..TarskiConfig::default()
@@ -159,11 +160,11 @@ fn enforces_sorted_cargo_lints_clippy_oxlint_thresholds_and_topology_while_allow
   assert!(ok_diags.is_empty(), "expected clean config sorting: {ok_diags:?}");
 
   let bad_diags = run_archive_sort_check(BAD_CONFIG_ARCHIVE, &cfg);
-  assert_eq!(bad_diags.len(), 13, "{bad_diags:?}");
+  assert_eq!(bad_diags.len(), 14, "{bad_diags:?}");
   assert!(bad_diags.iter().all(|d| d.rule == "config-sorted"));
   let eq_diag = bad_diags
     .iter()
-    .find(|d| d.file == ".oxlintrc.json" && d.message.contains("eslint/eqeqeq"))
+    .find(|d| d.file.as_str() == ".oxlintrc.json" && d.message.contains("eslint/eqeqeq"))
     .expect("eslint/eqeqeq diagnostic");
   assert_eq!(eq_diag.line, 6, "JSONC comments must preserve exact raw line offsets: {eq_diag:?}");
 }
@@ -172,27 +173,31 @@ fn enforces_sorted_cargo_lints_clippy_oxlint_thresholds_and_topology_while_allow
 fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_duplicate() {
   let cfg = TarskiConfig {
     general: GeneralConfig {
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: RepoPath::new("project.toml"),
       ..GeneralConfig::default()
     },
     ..TarskiConfig::default()
   };
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(BAD_CONFIG_ARCHIVE));
-  let baseline = BTreeMap::new();
+  let waivers = BTreeMap::new();
   let domains = BTreeSet::from([CheckDomain::Topology]);
 
-  let report = fix_vfs_domains(&vfs, &cfg, &domains, &baseline).unwrap();
+  let report = fix_vfs_domains(&vfs, &cfg, &domains, &waivers).unwrap();
   assert!(report.passes >= 2, "expected multi-pass thresholds+keys convergence: {report:?}");
 
   let remaining_sort: Vec<_> =
     report.remaining_diagnostics.iter().filter(|d| d.rule == "config-sorted").collect();
   assert_eq!(
     remaining_sort.len(),
-    1,
-    "expected only cross-dict duplicate left: {remaining_sort:?}"
+    2,
+    "expected symmetric cross-dict duplicates left: {remaining_sort:?}"
   );
-  assert!(remaining_sort[0].message.contains("already declared in `tools/dictionaries/math.txt`"));
-  assert_eq!(remaining_sort[0].edits, Vec::new());
+  assert!(remaining_sort.iter().any(|d| d.file.as_str() == "tools/dictionaries/math.txt"
+    && d.message.contains("also declared in `tools/dictionaries/tooling.txt`")
+    && d.edits.is_empty()));
+  assert!(remaining_sort.iter().any(|d| d.file.as_str() == "tools/dictionaries/tooling.txt"
+    && d.message.contains("also declared in `tools/dictionaries/math.txt`")
+    && d.edits.is_empty()));
 
   let oxlint_fixed = report.updated_files.get(".oxlintrc.json").unwrap();
   assert!(
@@ -205,14 +210,14 @@ fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_dupli
   for (path, text) in &report.updated_files {
     converged_vfs = converged_vfs.with_overlay(path, text.as_bytes().to_vec());
   }
-  let second_pass = fix_vfs_domains(&converged_vfs, &cfg, &domains, &baseline).unwrap();
+  let second_pass = fix_vfs_domains(&converged_vfs, &cfg, &domains, &waivers).unwrap();
   assert!(second_pass.updated_files.is_empty(), "config-sorted fix must be idempotent");
 }
 
 fn run_archive_sort_check(archive: &str, cfg: &TarskiConfig) -> Vec<Diagnostic> {
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
   let mut diags = Vec::new();
-  check_config_sorting(&vfs, cfg, &set, &mut diags).expect("sort check");
+  check_config_sorting(&vfs, cfg, &mut diags).expect("sort check");
+  check_cspell_and_dictionaries(&vfs, &mut diags).expect("cspell check");
   diags
 }

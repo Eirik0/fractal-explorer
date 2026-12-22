@@ -23,7 +23,8 @@ use syn::spanned::Spanned;
 use syn::{Attribute, Item, Path as SynPath};
 
 use crate::config::{has_ext, line_number_at_offset};
-use crate::diagnostics::{Diagnostic, LintError};
+use crate::diagnostics::{Diagnostic, LintError, RepoPath};
+use crate::rules::{RULE_PROP_CASE_BOUND, RULE_TEST_PROP_TAIL_BAND};
 use crate::vfs::RepoVfs;
 
 const MAX_TIER1_FC_RUNS: u32 = 200;
@@ -41,10 +42,10 @@ pub(super) fn check_property_test_hygiene(
 
 pub(super) fn check_property_test_hygiene_file(
   vfs: &RepoVfs,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  if rel.ends_with(".proptest-regressions") {
+  if rel.as_str().ends_with(".proptest-regressions") {
     diags.push(Diagnostic::error(
       rel,
       1,
@@ -53,13 +54,13 @@ pub(super) fn check_property_test_hygiene_file(
     ));
     return Ok(());
   }
-  if !is_tier1_unit_test_file(rel) {
+  if !is_tier1_unit_test_file(rel.as_str()) {
     return Ok(());
   }
-  if has_ext(rel, "rs") {
+  if has_ext(rel.as_str(), "rs") {
     let source = vfs.read_utf8(rel)?;
     check_rust_test_file(rel, source, diags);
-  } else if has_ext(rel, "ts") {
+  } else if has_ext(rel.as_str(), "ts") {
     let source = vfs.read_utf8(rel)?;
     check_ts_test_file(rel, source, diags);
   }
@@ -83,7 +84,7 @@ fn is_tier1_unit_test_file(rel: &str) -> bool {
       .is_some_and(|(dir, _)| dir.split('/').any(|seg| seg.ends_with("_test") && seg != "_test"))
 }
 
-fn check_rust_test_file(rel: &str, source: &str, diags: &mut Vec<Diagnostic>) {
+fn check_rust_test_file(rel: &RepoPath, source: &str, diags: &mut Vec<Diagnostic>) {
   let Ok(parsed) = syn::parse_file(source) else {
     return;
   };
@@ -92,7 +93,7 @@ fn check_rust_test_file(rel: &str, source: &str, diags: &mut Vec<Diagnostic>) {
 }
 
 fn check_rust_item_sequence(
-  rel: &str,
+  rel: &RepoPath,
   items: &[Item],
   first_proptest_line: &mut Option<usize>,
   diags: &mut Vec<Diagnostic>,
@@ -110,7 +111,7 @@ fn check_rust_item_sequence(
           diags.push(Diagnostic::error(
             rel,
             line,
-            "prop-case-bound",
+            RULE_PROP_CASE_BOUND,
             format!(
               "Tier-1 `proptest!` block must configure `ProptestConfig::with_cases(1..={MAX_TIER1_PROPTEST_CASES})` (move heavy sweeps to `tests/it/` under `deep-tests`)."
             ),
@@ -123,7 +124,7 @@ fn check_rust_item_sequence(
           diags.push(Diagnostic::error(
             rel,
             fn_line,
-            "test-prop-tail-band",
+            RULE_TEST_PROP_TAIL_BAND,
             format!(
               "Deterministic `#[test]` function '{}' appears after `proptest!` block (line {prop_line}); keep property tests in a contiguous tail band.",
               item_fn.sig.ident
@@ -206,9 +207,9 @@ struct FastCheckBindings {
   direct_asserts: BTreeSet<String>,
 }
 
-fn check_ts_test_file(rel: &str, source: &str, diags: &mut Vec<Diagnostic>) {
+fn check_ts_test_file(rel: &RepoPath, source: &str, diags: &mut Vec<Diagnostic>) {
   let allocator = Allocator::default();
-  let Ok(source_type) = SourceType::from_path(rel) else {
+  let Ok(source_type) = SourceType::from_path(rel.as_str()) else {
     return;
   };
   let parsed = OxcParser::new(&allocator, source, source_type).parse();
@@ -254,7 +255,7 @@ fn collect_fast_check_bindings(stmts: &[Statement<'_>]) -> FastCheckBindings {
 }
 
 struct TsPropScanCtx<'b> {
-  rel: &'b str,
+  rel: &'b RepoPath,
   source: &'b str,
   bindings: &'b FastCheckBindings,
   first_prop_it_line: Option<usize>,
@@ -291,7 +292,7 @@ fn check_ts_test_statements(stmts: &[Statement<'_>], ctx: &mut TsPropScanCtx<'_>
           ctx.diags.push(Diagnostic::error(
             ctx.rel,
             it_line,
-            "test-prop-tail-band",
+            RULE_TEST_PROP_TAIL_BAND,
             format!(
               "Deterministic test case appears after `fast-check` property test (line {prop_line}); keep property tests in a contiguous tail band."
             ),
@@ -356,7 +357,7 @@ fn extract_callback_statements<'a, 'b>(
 }
 
 struct FcAssertFinder<'b> {
-  rel: &'b str,
+  rel: &'b RepoPath,
   source: &'b str,
   bindings: &'b FastCheckBindings,
   found_any: bool,
@@ -373,7 +374,7 @@ impl<'a> Visit<'a> for FcAssertFinder<'_> {
         self.diags.push(Diagnostic::error(
           self.rel,
           line,
-          "prop-case-bound",
+          RULE_PROP_CASE_BOUND,
           format!(
             "Tier-1 `fast-check` assertion must pass `{{ numRuns: 1..{MAX_TIER1_FC_RUNS} }}` as its second argument."
           ),

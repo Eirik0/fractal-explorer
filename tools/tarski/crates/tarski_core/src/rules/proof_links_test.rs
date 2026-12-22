@@ -1,5 +1,5 @@
-use super::resolve_proof_links_in_file;
 use crate::config::TarskiConfig;
+use crate::resolve_proof_links_in_file;
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
@@ -56,11 +56,12 @@ fn resolves_exact_byte_spans_and_heading_lines_across_rust_ts_python_and_markdow
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(LINKS_ARCHIVE));
   let cfg = TarskiConfig::default();
 
-  let rs_src = vfs.read_utf8("crates/core/src/lib.rs").unwrap();
-  let rs_links = resolve_proof_links_in_file(&vfs, &cfg, "crates/core/src/lib.rs").unwrap();
+  let rs_path = crate::diagnostics::RepoPath::new("crates/core/src/lib.rs");
+  let rs_src = vfs.read_utf8(&rs_path).unwrap();
+  let rs_links = resolve_proof_links_in_file(&vfs, &cfg, &rs_path).unwrap();
   assert_eq!(rs_links.len(), 2);
   assert_eq!(&rs_src[rs_links[0].span.start()..rs_links[0].span.end()], "math_01#first-theorem");
-  assert_eq!(rs_links[0].target_file, "docs/proofs/math_01_bounds.md");
+  assert_eq!(rs_links[0].target_file.as_str(), "docs/proofs/math_01_bounds.md");
   assert_eq!(rs_links[0].target_line, 3);
   assert_eq!(rs_links[0].target_title, "First Theorem");
   assert_eq!(
@@ -69,8 +70,9 @@ fn resolves_exact_byte_spans_and_heading_lines_across_rust_ts_python_and_markdow
   );
   assert_eq!(rs_links[1].target_line, 9);
 
-  let ts_src = vfs.read_utf8("web-ui/src/viewport.ts").unwrap();
-  let ts_links = resolve_proof_links_in_file(&vfs, &cfg, "web-ui/src/viewport.ts").unwrap();
+  let ts_path = crate::diagnostics::RepoPath::new("web-ui/src/viewport.ts");
+  let ts_src = vfs.read_utf8(&ts_path).unwrap();
+  let ts_links = resolve_proof_links_in_file(&vfs, &cfg, &ts_path).unwrap();
   assert_eq!(ts_links.len(), 2);
   assert_eq!(
     &ts_src[ts_links[0].span.start()..ts_links[0].span.end()],
@@ -78,8 +80,9 @@ fn resolves_exact_byte_spans_and_heading_lines_across_rust_ts_python_and_markdow
   );
   assert_eq!(&ts_src[ts_links[1].span.start()..ts_links[1].span.end()], "math_01#first-theorem");
 
-  let py_src = vfs.read_utf8("tools/helper.py").unwrap();
-  let py_links = resolve_proof_links_in_file(&vfs, &cfg, "tools/helper.py").unwrap();
+  let py_path = crate::diagnostics::RepoPath::new("tools/helper.py");
+  let py_src = vfs.read_utf8(&py_path).unwrap();
+  let py_links = resolve_proof_links_in_file(&vfs, &cfg, &py_path).unwrap();
   assert_eq!(py_links.len(), 1);
   assert_eq!(
     &py_src[py_links[0].span.start()..py_links[0].span.end()],
@@ -87,8 +90,9 @@ fn resolves_exact_byte_spans_and_heading_lines_across_rust_ts_python_and_markdow
   );
   assert_eq!(py_links[0].target_line, 9);
 
-  let md_src = vfs.read_utf8("docs/architecture.md").unwrap();
-  let md_links = resolve_proof_links_in_file(&vfs, &cfg, "docs/architecture.md").unwrap();
+  let md_path = crate::diagnostics::RepoPath::new("docs/architecture.md");
+  let md_src = vfs.read_utf8(&md_path).unwrap();
+  let md_links = resolve_proof_links_in_file(&vfs, &cfg, &md_path).unwrap();
   assert_eq!(md_links.len(), 1);
   assert_eq!(
     &md_src[md_links[0].span.start()..md_links[0].span.end()],

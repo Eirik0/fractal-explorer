@@ -1,5 +1,5 @@
 use super::{StepdownNode, check_tiered_call_dag_stepdown};
-use crate::diagnostics::ByteSpan;
+use crate::diagnostics::{ByteSpan, RepoPath};
 
 #[test]
 fn condenses_sccs_and_preserves_overload_last_index_in_shared_stepdown() {
@@ -26,7 +26,7 @@ fn condenses_sccs_and_preserves_overload_last_index_in_shared_stepdown() {
   ];
   let mut diags = Vec::new();
   check_tiered_call_dag_stepdown(
-    "src/sample.ts",
+    &RepoPath::new("src/sample.ts"),
     "ts-call-stepdown",
     &nodes,
     |callees, tier_names| {

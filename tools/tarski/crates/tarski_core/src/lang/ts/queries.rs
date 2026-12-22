@@ -11,12 +11,12 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 
 use crate::config::line_number_at_offset;
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 
 /// Build a TypeScript rule diagnostic with a `ByteSpan` derived from `span`.
 #[must_use]
 pub(super) fn ts_diag(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   span: Span,
   rule: &str,

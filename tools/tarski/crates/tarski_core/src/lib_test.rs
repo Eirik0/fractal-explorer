@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::config::load_config_from_vfs;
+use super::diagnostics::RepoPath;
 use super::vfs::RepoVfs;
 use super::{
   CheckDomain,
@@ -17,10 +18,10 @@ const MINIMAL_POLICY: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 max_file_lines = 10
+waivers_path = \"tarski_waivers.toml\"
 ";
 
 #[test]
@@ -42,12 +43,12 @@ fn check_file_scopes_diagnostics_to_target_file_without_scanning_unrelated_files
     ("src/BadName.rs", "// TODO: local violation\npub fn target() {}\n"),
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let diags = check_file(&vfs, &cfg, "./src\\BadName.rs").unwrap();
-  assert!(diags.iter().all(|d| d.file == "src/BadName.rs"), "{diags:?}");
+  let diags = check_file(&vfs, &cfg, &RepoPath::new("./src\\BadName.rs")).unwrap();
+  assert!(diags.iter().all(|d| d.file.as_str() == "src/BadName.rs"), "{diags:?}");
   assert!(diags.iter().any(|d| d.rule == "filename-snake-case"), "{diags:?}");
   assert!(diags.iter().any(|d| d.rule == "comment-hygiene"), "{diags:?}");
 
-  let missing = check_file(&vfs, &cfg, "src/nonexistent.rs").unwrap();
+  let missing = check_file(&vfs, &cfg, &RepoPath::new("src/nonexistent.rs")).unwrap();
   assert!(missing.is_empty(), "{missing:?}");
 }
 
@@ -58,9 +59,9 @@ fn check_file_runs_single_file_config_sort_prop_test_and_proof_symbol_rules() {
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
+waivers_path = \"tarski_waivers.toml\"
 
 [[thresholds]]
 file = \"z.toml\"
@@ -86,13 +87,13 @@ keys = [\"k\"]
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
 
-  let cfg_diags = check_file(&vfs, &cfg, "tarski.toml").unwrap();
+  let cfg_diags = check_file(&vfs, &cfg, &RepoPath::new("tarski.toml")).unwrap();
   assert!(cfg_diags.iter().any(|d| d.rule == "config-sorted"), "{cfg_diags:?}");
 
-  let prop_diags = check_file(&vfs, &cfg, "src/sample_test.rs").unwrap();
+  let prop_diags = check_file(&vfs, &cfg, &RepoPath::new("src/sample_test.rs")).unwrap();
   assert!(prop_diags.iter().any(|d| d.rule == "prop-case-bound"), "{prop_diags:?}");
 
-  let proof_diags = check_file(&vfs, &cfg, "docs/proofs/math_01_demo.md").unwrap();
+  let proof_diags = check_file(&vfs, &cfg, &RepoPath::new("docs/proofs/math_01_demo.md")).unwrap();
   assert!(proof_diags.iter().any(|d| d.rule == "proof-symbol-parity"), "{proof_diags:?}");
 }
 
@@ -106,7 +107,7 @@ fn check_file_and_check_vfs_emit_css_diagnostics_with_spans() {
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
 
-  let file_diags = check_file(&vfs, &cfg, "ui/app.css").unwrap();
+  let file_diags = check_file(&vfs, &cfg, &RepoPath::new("ui/app.css")).unwrap();
   assert!(
     file_diags.iter().any(|d| d.rule == "css-no-important" && d.span.is_some()),
     "{file_diags:?}"
@@ -117,8 +118,10 @@ fn check_file_and_check_vfs_emit_css_diagnostics_with_spans() {
   );
 
   let vfs_diags = check_vfs(&vfs).unwrap();
-  assert!(vfs_diags.iter().any(|d| d.file == "ui/app.css" && d.rule == "css-no-important"));
-  assert!(vfs_diags.iter().any(|d| d.file == "ui/app.css" && d.rule == "css-var-parity"));
+  assert!(
+    vfs_diags.iter().any(|d| d.file.as_str() == "ui/app.css" && d.rule == "css-no-important")
+  );
+  assert!(vfs_diags.iter().any(|d| d.file.as_str() == "ui/app.css" && d.rule == "css-var-parity"));
 }
 
 #[test]
@@ -128,7 +131,7 @@ fn check_file_and_check_vfs_emit_html_diagnostics_with_spans() {
     RepoVfs::from_utf8_memory([("tarski.toml", MINIMAL_POLICY), ("ui/index.html", html_src)]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
 
-  let file_diags = check_file(&vfs, &cfg, "ui/index.html").unwrap();
+  let file_diags = check_file(&vfs, &cfg, &RepoPath::new("ui/index.html")).unwrap();
   assert!(
     file_diags.iter().any(|d| d.rule == "html-tab-target-parity" && d.span.is_some()),
     "{file_diags:?}"
@@ -136,7 +139,9 @@ fn check_file_and_check_vfs_emit_html_diagnostics_with_spans() {
 
   let vfs_diags = check_vfs(&vfs).unwrap();
   assert!(
-    vfs_diags.iter().any(|d| d.file == "ui/index.html" && d.rule == "html-tab-target-parity")
+    vfs_diags
+      .iter()
+      .any(|d| d.file.as_str() == "ui/index.html" && d.rule == "html-tab-target-parity")
   );
 }
 
@@ -151,7 +156,7 @@ fn check_file_and_check_vfs_emit_ts_and_python_ast_diagnostics_with_spans() {
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
 
-  let file_diags = check_file(&vfs, &cfg, "ui/demo.ts").unwrap();
+  let file_diags = check_file(&vfs, &cfg, &RepoPath::new("ui/demo.ts")).unwrap();
   assert!(
     file_diags.iter().any(|d| d.rule == "ts-class-encapsulation" && d.span.is_some()),
     "{file_diags:?}"
@@ -161,7 +166,7 @@ fn check_file_and_check_vfs_emit_ts_and_python_ast_diagnostics_with_spans() {
     "{file_diags:?}"
   );
 
-  let py_file_diags = check_file(&vfs, &cfg, "tools/demo.py").unwrap();
+  let py_file_diags = check_file(&vfs, &cfg, &RepoPath::new("tools/demo.py")).unwrap();
   assert!(
     py_file_diags.iter().any(|d| d.rule == "py-public-first" && d.span.is_some()),
     "{py_file_diags:?}"
@@ -169,9 +174,15 @@ fn check_file_and_check_vfs_emit_ts_and_python_ast_diagnostics_with_spans() {
   assert!(py_file_diags.iter().any(|d| d.rule == "colocated-test"), "{py_file_diags:?}");
 
   let vfs_diags = check_vfs(&vfs).unwrap();
-  assert!(vfs_diags.iter().any(|d| d.file == "ui/demo.ts" && d.rule == "ts-class-encapsulation"));
-  assert!(vfs_diags.iter().any(|d| d.file == "tools/demo.py" && d.rule == "py-public-first"));
-  assert!(vfs_diags.iter().any(|d| d.file == "tools/demo.py" && d.rule == "colocated-test"));
+  assert!(
+    vfs_diags.iter().any(|d| d.file.as_str() == "ui/demo.ts" && d.rule == "ts-class-encapsulation")
+  );
+  assert!(
+    vfs_diags.iter().any(|d| d.file.as_str() == "tools/demo.py" && d.rule == "py-public-first")
+  );
+  assert!(
+    vfs_diags.iter().any(|d| d.file.as_str() == "tools/demo.py" && d.rule == "colocated-test")
+  );
 }
 
 #[test]
@@ -206,32 +217,32 @@ fn check_vfs_domains_isolates_selected_domains_without_cross_leaks() {
 
   let proofs_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Proofs])).unwrap();
   assert!(proofs_only.iter().all(|d| d.rule == "proof-ref-anchor"), "{proofs_only:?}");
-  assert!(proofs_only.iter().any(|d| d.file == "src/BadName.rs"), "{proofs_only:?}");
-  assert!(proofs_only.iter().any(|d| d.file == "ui/demo.ts"), "{proofs_only:?}");
-  assert!(proofs_only.iter().any(|d| d.file == "tools/demo.py"), "{proofs_only:?}");
-  assert!(proofs_only.iter().any(|d| d.file == "docs/guide.md"), "{proofs_only:?}");
+  assert!(proofs_only.iter().any(|d| d.file.as_str() == "src/BadName.rs"), "{proofs_only:?}");
+  assert!(proofs_only.iter().any(|d| d.file.as_str() == "ui/demo.ts"), "{proofs_only:?}");
+  assert!(proofs_only.iter().any(|d| d.file.as_str() == "tools/demo.py"), "{proofs_only:?}");
+  assert!(proofs_only.iter().any(|d| d.file.as_str() == "docs/guide.md"), "{proofs_only:?}");
 
   let rust_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Rust])).unwrap();
   assert!(rust_only.iter().any(|d| d.rule == "comment-hygiene"), "{rust_only:?}");
-  assert!(rust_only.iter().all(|d| d.file == "src/BadName.rs"), "{rust_only:?}");
+  assert!(rust_only.iter().all(|d| d.file.as_str() == "src/BadName.rs"), "{rust_only:?}");
   assert!(!rust_only.iter().any(|d| d.rule == "proof-ref-anchor"), "{rust_only:?}");
 
   let css_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Css])).unwrap();
   assert!(css_only.iter().any(|d| d.rule == "css-no-important"), "{css_only:?}");
-  assert!(css_only.iter().all(|d| d.file == "ui/a.css"), "{css_only:?}");
+  assert!(css_only.iter().all(|d| d.file.as_str() == "ui/a.css"), "{css_only:?}");
 
   let html_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Html])).unwrap();
   assert!(html_only.iter().any(|d| d.rule == "html-doctype"), "{html_only:?}");
-  assert!(html_only.iter().all(|d| d.file == "ui/index.html"), "{html_only:?}");
+  assert!(html_only.iter().all(|d| d.file.as_str() == "ui/index.html"), "{html_only:?}");
 
   let ts_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Ts])).unwrap();
   assert!(ts_only.iter().any(|d| d.rule == "ts-class-encapsulation"), "{ts_only:?}");
-  assert!(ts_only.iter().all(|d| d.file == "ui/demo.ts"), "{ts_only:?}");
+  assert!(ts_only.iter().all(|d| d.file.as_str() == "ui/demo.ts"), "{ts_only:?}");
   assert!(!ts_only.iter().any(|d| d.rule == "proof-ref-anchor"), "{ts_only:?}");
 
   let py_only = check_vfs_domains(&vfs, &cfg, &BTreeSet::from([CheckDomain::Python])).unwrap();
   assert!(py_only.iter().any(|d| d.rule == "py-public-first"), "{py_only:?}");
-  assert!(py_only.iter().all(|d| d.file == "tools/demo.py"), "{py_only:?}");
+  assert!(py_only.iter().all(|d| d.file.as_str() == "tools/demo.py"), "{py_only:?}");
   assert!(!py_only.iter().any(|d| d.rule == "proof-ref-anchor"), "{py_only:?}");
 
   let mut partitioned = Vec::new();
@@ -252,14 +263,69 @@ fn fix_vfs_domains_and_fix_file_in_vfs_no_op_cleanly_when_already_compliant() {
     ("src/sample_test.rs", "#[test]\nfn alpha_works() {\n  assert_eq!(1, 1);\n}\n"),
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let baseline = BTreeMap::new();
+  let waivers = BTreeMap::new();
 
-  let report = fix_vfs_domains(&vfs, &cfg, &CheckDomain::all_set(), &baseline).unwrap();
+  let report = fix_vfs_domains(&vfs, &cfg, &CheckDomain::all_set(), &waivers).unwrap();
   assert!(report.updated_files.is_empty());
   assert_eq!(report.remaining_diagnostics, Vec::new());
   assert_eq!(report.passes, 0);
 
-  let (fixed_src, rem) = fix_file_in_vfs(&vfs, &cfg, "src/sample.rs", &baseline).unwrap();
+  let (fixed_src, rem) =
+    fix_file_in_vfs(&vfs, &cfg, &RepoPath::new("src/sample.rs"), &waivers).unwrap();
   assert_eq!(fixed_src, "pub fn alpha() -> u32 {\n  1\n}\n");
   assert_eq!(rem, Vec::new());
+}
+
+#[test]
+fn diagnostics_and_edits_share_vfs_repo_path_arc_across_analyzers() {
+  let vfs = RepoVfs::from_utf8_memory([
+    ("tarski.toml", MINIMAL_POLICY),
+    ("src/sample.rs", "#[derive(Serialize, Clone)]\npub struct Item;\n"),
+    ("ui/demo.ts", "export class Demo {\n  private secret = 1;\n  constructor() {}\n}\n"),
+    (
+      "tools/demo.py",
+      "def _helper() -> int:\n  return 1\n\ndef entry() -> int:\n  return _helper()\n",
+    ),
+    ("ui/app.css", ".btn { color: #fff; position: relative; }\n"),
+    (
+      "ui/index.html",
+      "<!doctype html>\n<html lang=\"en\"><head><title>T</title></head><body><main><button type=\"button\" class=\"a\">Ok</button></main></body></html>\n",
+    ),
+    (".cspell.json", "{\"dictionaries\": [\"z\", \"a\"]}\n"),
+    ("tools/dictionaries/demo.txt", "zebra\nalpha\n"),
+  ]);
+  let cfg = load_config_from_vfs(&vfs).unwrap();
+  let diagnostics = check_vfs_raw(&vfs, &cfg).unwrap();
+
+  let mut checked_files = BTreeSet::new();
+  for diagnostic in &diagnostics {
+    if let Some(vfs_path) = vfs.find_file(diagnostic.file.as_str()) {
+      assert!(
+        diagnostic.file.ptr_eq(vfs_path),
+        "diagnostic `{}` for `{}` allocated a fresh RepoPath instead of cloning VFS Arc",
+        diagnostic.rule,
+        diagnostic.file
+      );
+      for edit in &diagnostic.edits {
+        assert!(
+          edit.path.ptr_eq(vfs_path),
+          "edit for `{}` (`{}`) allocated a fresh RepoPath instead of cloning VFS Arc",
+          diagnostic.rule,
+          edit.path
+        );
+      }
+      checked_files.insert(vfs_path.as_str());
+    }
+  }
+  for expected in [
+    "src/sample.rs",
+    "ui/demo.ts",
+    "tools/demo.py",
+    "ui/app.css",
+    "ui/index.html",
+    ".cspell.json",
+    "tools/dictionaries/demo.txt",
+  ] {
+    assert!(checked_files.contains(expected), "missing ptr_eq check for `{expected}`");
+  }
 }

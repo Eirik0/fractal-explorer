@@ -1,9 +1,12 @@
 use ruff_python_ast::PySourceType;
 
 use super::{check_python_comments_and_suppressions, count_python_suppressions};
+use crate::diagnostics::RepoPath;
 
 #[test]
 fn detects_single_and_multi_hash_suppressions_while_allowing_decoder_report_any() {
+  let decoders_path = RepoPath::new("tools/ci/decoders.py");
+  let other_path = RepoPath::new("tools/ci/other.py");
   let rejected = [
     "x = 1  # noqa: S603\n",
     "x = 1  ## noqa: S603\n",
@@ -21,7 +24,7 @@ fn detects_single_and_multi_hash_suppressions_while_allowing_decoder_report_any(
     let parsed = ruff_python_parser::parse_unchecked_source(specimen, PySourceType::Python);
     let mut diags = Vec::new();
     check_python_comments_and_suppressions(
-      "tools/ci/decoders.py",
+      &decoders_path,
       specimen,
       parsed.tokens(),
       true,
@@ -38,7 +41,7 @@ fn detects_single_and_multi_hash_suppressions_while_allowing_decoder_report_any(
   let parsed_ok = ruff_python_parser::parse_unchecked_source(allowed, PySourceType::Python);
   let mut allowed_diags = Vec::new();
   check_python_comments_and_suppressions(
-    "tools/ci/decoders.py",
+    &decoders_path,
     allowed,
     parsed_ok.tokens(),
     true,
@@ -49,7 +52,7 @@ fn detects_single_and_multi_hash_suppressions_while_allowing_decoder_report_any(
 
   let mut unauth_diags = Vec::new();
   check_python_comments_and_suppressions(
-    "tools/ci/other.py",
+    &other_path,
     allowed,
     parsed_ok.tokens(),
     false,
@@ -72,7 +75,7 @@ value = \"# type: ignore\"
   let parsed_clean = ruff_python_parser::parse_unchecked_source(clean, PySourceType::Python);
   let mut clean_diags = Vec::new();
   check_python_comments_and_suppressions(
-    "tools/clean.py",
+    &RepoPath::new("tools/clean.py"),
     clean,
     parsed_clean.tokens(),
     false,
@@ -85,7 +88,7 @@ value = \"# type: ignore\"
   let parsed_noisy = ruff_python_parser::parse_unchecked_source(noisy, PySourceType::Python);
   let mut noisy_diags = Vec::new();
   check_python_comments_and_suppressions(
-    "tools/noisy.py",
+    &RepoPath::new("tools/noisy.py"),
     noisy,
     parsed_noisy.tokens(),
     false,

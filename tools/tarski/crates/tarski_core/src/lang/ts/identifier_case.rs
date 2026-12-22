@@ -46,7 +46,7 @@ use super::queries::{
   ts_diag,
   unwrap_type_expr,
 };
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 
 const RULE: &str = "ts-identifier-case";
 
@@ -60,7 +60,7 @@ enum DeclaratorKind {
 
 /// Run `ts-identifier-case` across `program`.
 pub(super) fn check(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   program: &Program<'_>,
   allow_object_property_keys: bool,
@@ -93,7 +93,7 @@ pub(super) fn check(
 }
 
 struct IdentifierCaseVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   allow_object_property_keys: bool,
   top_level_const_spans: std::collections::BTreeSet<Span>,

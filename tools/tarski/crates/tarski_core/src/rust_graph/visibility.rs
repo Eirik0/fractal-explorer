@@ -7,7 +7,7 @@ use syn::visit::Visit;
 use syn::{Fields, ImplItem, Item, Type, UseTree, Visibility};
 
 use super::scan::{ScannedPackage, ScannedTarget, span_to_byte_span};
-use crate::diagnostics::{Diagnostic, LintError};
+use crate::diagnostics::{Diagnostic, LintError, RepoPath};
 use crate::rules::text_fix::LineIndex;
 use crate::rules::{has_cfg_test_attrs, item_is_cfg_test};
 use crate::vfs::RepoVfs;
@@ -15,7 +15,7 @@ use crate::vfs::RepoVfs;
 pub(super) fn check_package_visibility(
   vfs: &RepoVfs,
   pkg: &ScannedPackage,
-  only_rel: Option<&str>,
+  only_rel: Option<&RepoPath>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for target in &pkg.code_targets {
@@ -46,7 +46,7 @@ impl OtherFileIdents<'_> {
 fn check_target_visibility(
   vfs: &RepoVfs,
   target: &ScannedTarget,
-  only_rel: Option<&str>,
+  only_rel: Option<&RepoPath>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   if let Some(want) = only_rel
@@ -60,7 +60,7 @@ fn check_target_visibility(
     let Some(rel) = target.mod_files.get(mod_path) else {
       continue;
     };
-    if only_rel.is_some_and(|want| want != rel.as_str()) {
+    if only_rel.is_some_and(|want| want != rel) {
       continue;
     }
     if target.glob_reexport_targets.contains(mod_path) {

@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{check_manifest_freshness, check_manifest_freshness_file};
 use crate::config::load_config_from_vfs;
+use crate::diagnostics::RepoPath;
 use crate::vfs::RepoVfs;
 
 const LIVE_TARSKI_TOML: &str = "\
@@ -9,10 +10,10 @@ const LIVE_TARSKI_TOML: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"project.toml\"
+waivers_path = \"tarski_waivers.toml\"
 
 [framework_topology]
 allowed_suppression_paths = [\"tools/decode.py\"]
@@ -159,10 +160,9 @@ fn live_repo_entries() -> Vec<(&'static str, &'static str)> {
 fn passes_when_all_project_and_tarski_manifest_entries_are_live() {
   let vfs = RepoVfs::from_utf8_memory(live_repo_entries());
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
 
   let mut diags = Vec::new();
-  check_manifest_freshness(&vfs, &cfg, &file_set, &mut diags).unwrap();
+  check_manifest_freshness(&vfs, &cfg, &mut diags).unwrap();
   assert!(diags.is_empty(), "expected zero staleness diagnostics on live repo: {diags:?}");
 }
 
@@ -263,10 +263,10 @@ patterns = [\"web-ui/src/**\", \"web-ui/dead_specialist/**\"]
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"project.toml\"
+waivers_path = \"tarski_waivers.toml\"
 
 [framework_topology]
 allowed_suppression_paths = [\"tools/decode.py\"]
@@ -285,27 +285,35 @@ keys = [\"k\"]
 ";
 
   let vfs = RepoVfs::from_utf8_memory(live_repo_entries())
-    .with_overlay("project.toml", stale_project.as_bytes().to_vec())
-    .with_overlay("tarski.toml", stale_tarski.as_bytes().to_vec())
-    .with_overlay("tools/dictionaries/domain.txt", b"generic_term_only\n".to_vec())
-    .with_overlay("tools/decode.py", b"def load(x: object) -> object:\n  return x\n".to_vec())
-    .with_overlay("tools/covered.py", b"def run() -> int:\n  return 1\n".to_vec())
-    .with_overlay("tools/covered_test.py", b"def test_run() -> None:\n  assert True\n".to_vec())
+    .with_overlay(&RepoPath::new("project.toml"), stale_project.as_bytes().to_vec())
+    .with_overlay(&RepoPath::new("tarski.toml"), stale_tarski.as_bytes().to_vec())
+    .with_overlay(&RepoPath::new("tools/dictionaries/domain.txt"), b"generic_term_only\n".to_vec())
     .with_overlay(
-      "web-ui/src/transport.ts",
+      &RepoPath::new("tools/decode.py"),
+      b"def load(x: object) -> object:\n  return x\n".to_vec(),
+    )
+    .with_overlay(&RepoPath::new("tools/covered.py"), b"def run() -> int:\n  return 1\n".to_vec())
+    .with_overlay(
+      &RepoPath::new("tools/covered_test.py"),
+      b"def test_run() -> None:\n  assert True\n".to_vec(),
+    )
+    .with_overlay(
+      &RepoPath::new("web-ui/src/transport.ts"),
       b"export function clean(v: number): number {\n  return v;\n}\n".to_vec(),
     )
-    .with_overlay("web-ui/src/transport_test.ts", b"export const ok = 1;\n".to_vec())
     .with_overlay(
-      "web-ui/src/types_only.ts",
+      &RepoPath::new("web-ui/src/transport_test.ts"),
+      b"export const ok = 1;\n".to_vec(),
+    )
+    .with_overlay(
+      &RepoPath::new("web-ui/src/types_only.ts"),
       b"export interface Shape { readonly id: number; }\n".to_vec(),
     );
 
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
 
   let mut full_diags = Vec::new();
-  check_manifest_freshness(&vfs, &cfg, &file_set, &mut full_diags).unwrap();
+  check_manifest_freshness(&vfs, &cfg, &mut full_diags).unwrap();
 
   let rules: BTreeSet<&str> = full_diags.iter().map(|d| d.rule.as_str()).collect();
   assert_eq!(
@@ -388,7 +396,7 @@ keys = [\"k\"]
   for &(rule, needle, literal) in project_expected {
     let diag = full_diags
       .iter()
-      .find(|d| d.file == "project.toml" && d.rule == rule && d.message.contains(needle))
+      .find(|d| d.file.as_str() == "project.toml" && d.rule == rule && d.message.contains(needle))
       .unwrap_or_else(|| {
         panic!("missing expected project.toml diagnostic ({rule}, {needle}): {full_diags:?}")
       });
@@ -398,7 +406,7 @@ keys = [\"k\"]
   for &(rule, needle, literal) in tarski_expected {
     let diag = full_diags
       .iter()
-      .find(|d| d.file == "tarski.toml" && d.rule == rule && d.message.contains(needle))
+      .find(|d| d.file.as_str() == "tarski.toml" && d.rule == rule && d.message.contains(needle))
       .unwrap_or_else(|| {
         panic!("missing expected tarski.toml diagnostic ({rule}, {needle}): {full_diags:?}")
       });
@@ -407,17 +415,22 @@ keys = [\"k\"]
   }
 
   let mut project_file_diags = Vec::new();
-  check_manifest_freshness_file(&vfs, &cfg, &file_set, "project.toml", &mut project_file_diags)
-    .unwrap();
+  check_manifest_freshness_file(
+    &vfs,
+    &cfg,
+    &RepoPath::new("project.toml"),
+    &mut project_file_diags,
+  )
+  .unwrap();
   let expected_project: Vec<_> =
-    full_diags.iter().filter(|d| d.file == "project.toml").cloned().collect();
+    full_diags.iter().filter(|d| d.file.as_str() == "project.toml").cloned().collect();
   assert_eq!(project_file_diags, expected_project);
 
   let mut tarski_file_diags = Vec::new();
-  check_manifest_freshness_file(&vfs, &cfg, &file_set, "tarski.toml", &mut tarski_file_diags)
+  check_manifest_freshness_file(&vfs, &cfg, &RepoPath::new("tarski.toml"), &mut tarski_file_diags)
     .unwrap();
   let expected_tarski: Vec<_> =
-    full_diags.iter().filter(|d| d.file == "tarski.toml").cloned().collect();
+    full_diags.iter().filter(|d| d.file.as_str() == "tarski.toml").cloned().collect();
   assert_eq!(tarski_file_diags, expected_tarski);
 }
 
@@ -442,7 +455,7 @@ path = \"src/bin/extra_cli.rs\"
   let vfs = RepoVfs::from_utf8_memory([
     (
       "tarski.toml",
-      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nbaseline_path = \"tarski_waivers.toml\"\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\n",
+      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\nwaivers_path = \"tarski_waivers.toml\"\n",
     ),
     ("project.toml", project_toml),
     ("Cargo.toml", cargo_toml),
@@ -451,10 +464,9 @@ path = \"src/bin/extra_cli.rs\"
     ("src/bin/nested_cli/main.rs", "fn main() {}\n"),
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
 
   let mut diags = Vec::new();
-  check_manifest_freshness(&vfs, &cfg, &file_set, &mut diags).unwrap();
+  check_manifest_freshness(&vfs, &cfg, &mut diags).unwrap();
   assert!(
     diags.is_empty(),
     "implicit Cargo main.rs and src/bin/<name>/main.rs names must resolve: {diags:?}"
@@ -467,10 +479,11 @@ backend_bin = \"extra_cli\"
 [release]
 binary_name = \"renamed_cli\"
 ";
-  let claimed_vfs = vfs.with_overlay("project.toml", claimed_stem_project.as_bytes().to_vec());
+  let claimed_vfs =
+    vfs.with_overlay(&RepoPath::new("project.toml"), claimed_stem_project.as_bytes().to_vec());
   let claimed_cfg = load_config_from_vfs(&claimed_vfs).unwrap();
   let mut claimed_diags = Vec::new();
-  check_manifest_freshness(&claimed_vfs, &claimed_cfg, &file_set, &mut claimed_diags).unwrap();
+  check_manifest_freshness(&claimed_vfs, &claimed_cfg, &mut claimed_diags).unwrap();
   assert_eq!(
     claimed_diags.len(),
     1,
@@ -484,9 +497,9 @@ name = \"root_app\"
 version = \"0.1.0\"
 autobins = false
 ";
-  let disabled = vfs.with_overlay("Cargo.toml", disabled_cargo.as_bytes().to_vec());
+  let disabled = vfs.with_overlay(&RepoPath::new("Cargo.toml"), disabled_cargo.as_bytes().to_vec());
   let mut disabled_diags = Vec::new();
-  check_manifest_freshness(&disabled, &cfg, &file_set, &mut disabled_diags).unwrap();
+  check_manifest_freshness(&disabled, &cfg, &mut disabled_diags).unwrap();
   assert_eq!(
     disabled_diags.len(),
     2,
@@ -510,14 +523,13 @@ trigger_targets = [\"ghost-sub\"]
   let vfs = RepoVfs::from_utf8_memory([
     (
       "tarski.toml",
-      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nbaseline_path = \"tarski_waivers.toml\"\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\n",
+      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\nwaivers_path = \"tarski_waivers.toml\"\n",
     ),
     ("project.toml", project_toml),
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
   let mut diags = Vec::new();
-  check_manifest_freshness(&vfs, &cfg, &file_set, &mut diags).unwrap();
+  check_manifest_freshness(&vfs, &cfg, &mut diags).unwrap();
   assert_eq!(
     diags.len(),
     3,
@@ -538,7 +550,7 @@ shell_entrypoints = [
   let vfs = RepoVfs::from_utf8_memory([
     (
       "tarski.toml",
-      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nbaseline_path = \"tarski_waivers.toml\"\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\n",
+      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\nwaivers_path = \"tarski_waivers.toml\"\n",
     ),
     ("project.toml", project_toml),
     ("crates/core/src/engine.rs", "pub fn run() -> u32 {\n  1\n}\n"),
@@ -555,9 +567,9 @@ shell_entrypoints = [
     .filter(|d| d.rule == "stale-shell-entrypoint")
     .collect();
   assert_eq!(vfs_diags.len(), 2, "{vfs_diags:?}");
-  assert!(vfs_diags.iter().all(|d| d.file == "project.toml" && d.span.is_some()));
+  assert!(vfs_diags.iter().all(|d| d.file.as_str() == "project.toml" && d.span.is_some()));
 
-  let file_diags: Vec<_> = crate::check_file(&vfs, &cfg, "project.toml")
+  let file_diags: Vec<_> = crate::check_file(&vfs, &cfg, &RepoPath::new("project.toml"))
     .unwrap()
     .into_iter()
     .filter(|d| d.rule == "stale-shell-entrypoint")
@@ -572,10 +584,10 @@ fn handles_ts_test_suppression_comment_and_python_test_report_any() {
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"project.toml\"
+waivers_path = \"tarski_waivers.toml\"
 
 [framework_topology]
 allowed_suppression_paths = [\"tools/decode_test.py\"]
@@ -598,9 +610,8 @@ allowed_suppression_paths = [\"web-ui/src/cast_test.ts\", \"web-ui/src/double_on
     ("web-ui/src/double_only_test.ts", "export const v = 1 as unknown as string;\n"),
   ]);
   let cfg = load_config_from_vfs(&vfs).unwrap();
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
   let mut diags = Vec::new();
-  check_manifest_freshness(&vfs, &cfg, &file_set, &mut diags).unwrap();
+  check_manifest_freshness(&vfs, &cfg, &mut diags).unwrap();
   assert_eq!(diags.len(), 1, "only double_only_test.ts should be stale: {diags:?}");
   assert_eq!(diags[0].rule, "stale-suppression-exemption");
   assert!(diags[0].message.contains("double_only_test.ts"), "{diags:?}");
@@ -613,10 +624,10 @@ fn flags_overlapping_review_specialists_and_allows_excluded_disjoint_sets() {
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-baseline_path = \"tarski_waivers.toml\"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"project.toml\"
+waivers_path = \"tarski_waivers.toml\"
 ";
   let disjoint_project = "\
 [[review.specialists]]
@@ -650,7 +661,8 @@ patterns = [\"ui/tsconfig.json\"]
     .collect();
   assert!(disjoint_diags.is_empty(), "{disjoint_diags:?}");
 
-  let overlap_vfs = base_vfs.with_overlay("project.toml", overlapping_project.as_bytes().to_vec());
+  let project_path = RepoPath::new("project.toml");
+  let overlap_vfs = base_vfs.with_overlay(&project_path, overlapping_project.as_bytes().to_vec());
   let cfg = load_config_from_vfs(&overlap_vfs).unwrap();
   let vfs_diags: Vec<_> = crate::check_vfs(&overlap_vfs)
     .unwrap()
@@ -658,11 +670,11 @@ patterns = [\"ui/tsconfig.json\"]
     .filter(|d| d.rule == "review-specialist-overlap")
     .collect();
   assert_eq!(vfs_diags.len(), 1, "{vfs_diags:?}");
-  assert_eq!(vfs_diags[0].file, "project.toml");
+  assert_eq!(vfs_diags[0].file, project_path);
   assert!(vfs_diags[0].span.is_some());
   assert!(vfs_diags[0].message.contains("'build' overlaps 'runtime' on 'ui/tsconfig.json'"));
 
-  let file_diags: Vec<_> = crate::check_file(&overlap_vfs, &cfg, "project.toml")
+  let file_diags: Vec<_> = crate::check_file(&overlap_vfs, &cfg, &project_path)
     .unwrap()
     .into_iter()
     .filter(|d| d.rule == "review-specialist-overlap")
@@ -682,8 +694,9 @@ fn flags_knip_contract_and_prod_flag_drift_with_check_file_parity() {
   }
 }
 ";
+  let knip_path = RepoPath::new("knip.json");
   let valid_vfs =
-    RepoVfs::from_utf8_memory(live_repo_entries()).with_overlay("knip.json", valid_knip.into());
+    RepoVfs::from_utf8_memory(live_repo_entries()).with_overlay(&knip_path, valid_knip.into());
   let valid_cfg = load_config_from_vfs(&valid_vfs).unwrap();
   let valid_diags: Vec<_> = crate::check_vfs(&valid_vfs)
     .unwrap()
@@ -691,7 +704,7 @@ fn flags_knip_contract_and_prod_flag_drift_with_check_file_parity() {
     .filter(|d| d.rule == "knip-contract-parity")
     .collect();
   assert!(valid_diags.is_empty(), "{valid_diags:?}");
-  let valid_file_diags: Vec<_> = crate::check_file(&valid_vfs, &valid_cfg, "knip.json")
+  let valid_file_diags: Vec<_> = crate::check_file(&valid_vfs, &valid_cfg, &knip_path)
     .unwrap()
     .into_iter()
     .filter(|d| d.rule == "knip-contract-parity")
@@ -708,7 +721,7 @@ fn flags_knip_contract_and_prod_flag_drift_with_check_file_parity() {
   }
 }
 ";
-  let bad_vfs = valid_vfs.with_overlay("knip.json", bad_knip.into());
+  let bad_vfs = valid_vfs.with_overlay(&knip_path, bad_knip.into());
   let bad_cfg = load_config_from_vfs(&bad_vfs).unwrap();
   let vfs_diags: Vec<_> = crate::check_vfs(&bad_vfs)
     .unwrap()
@@ -716,7 +729,7 @@ fn flags_knip_contract_and_prod_flag_drift_with_check_file_parity() {
     .filter(|d| d.rule == "knip-contract-parity")
     .collect();
   assert_eq!(vfs_diags.len(), 2, "{vfs_diags:?}");
-  assert!(vfs_diags.iter().all(|d| d.file == "knip.json" && d.span.is_some()));
+  assert!(vfs_diags.iter().all(|d| d.file == knip_path && d.span.is_some()));
 
   let stale_diag = vfs_diags
     .iter()
@@ -732,7 +745,7 @@ fn flags_knip_contract_and_prod_flag_drift_with_check_file_parity() {
   let flag_sp = flag_diag.span.expect("span");
   assert_eq!(&bad_knip[flag_sp.start()..flag_sp.end()], "\"ignoreExportsUsedInFile\"");
 
-  let file_diags: Vec<_> = crate::check_file(&bad_vfs, &bad_cfg, "knip.json")
+  let file_diags: Vec<_> = crate::check_file(&bad_vfs, &bad_cfg, &knip_path)
     .unwrap()
     .into_iter()
     .filter(|d| d.rule == "knip-contract-parity")
@@ -743,6 +756,7 @@ fn flags_knip_contract_and_prod_flag_drift_with_check_file_parity() {
 #[test]
 fn flags_knip_prod_project_test_exclusion_leaks_with_check_file_parity() {
   let base_vfs = RepoVfs::from_utf8_memory(live_repo_entries());
+  let knip_path = RepoPath::new("knip.json");
   for (leaky_knip, expected_span) in [
     (
       "{\n  \"ignoreExportsUsedInFile\": true,\n  \"workspaces\": {\n    \"web-ui\": {\n      \"entry\": [\"src/live_shell.ts!\", \"src/**/*_test.ts\"],\n      \"project\": [\"src/**/*.ts!\", \"!src/**/*_test.ts!\"]\n    }\n  }\n}\n",
@@ -757,17 +771,17 @@ fn flags_knip_prod_project_test_exclusion_leaks_with_check_file_parity() {
       "\"./**/*.ts!\"",
     ),
   ] {
-    let vfs = base_vfs.with_overlay("knip.json", leaky_knip.into());
+    let vfs = base_vfs.with_overlay(&knip_path, leaky_knip.into());
     let cfg = load_config_from_vfs(&vfs).unwrap();
     let leaky_diags: Vec<_> = crate::check_vfs(&vfs)
       .unwrap()
       .into_iter()
-      .filter(|d| d.file == "knip.json" && d.rule == "prod-test-exclusion")
+      .filter(|d| d.file == knip_path && d.rule == "prod-test-exclusion")
       .collect();
     assert_eq!(leaky_diags.len(), 1, "{leaky_diags:?}");
     let leak_sp = leaky_diags[0].span.expect("span");
     assert_eq!(&leaky_knip[leak_sp.start()..leak_sp.end()], expected_span);
-    let leaky_file_diags: Vec<_> = crate::check_file(&vfs, &cfg, "knip.json")
+    let leaky_file_diags: Vec<_> = crate::check_file(&vfs, &cfg, &knip_path)
       .unwrap()
       .into_iter()
       .filter(|d| d.rule == "prod-test-exclusion")
@@ -775,10 +789,10 @@ fn flags_knip_prod_project_test_exclusion_leaks_with_check_file_parity() {
     assert_eq!(leaky_file_diags, leaky_diags);
   }
   let flat_ok = "{\n  \"ignoreExportsUsedInFile\": true,\n  \"workspaces\": {\n    \"web-ui\": {\n      \"entry\": [\"src/live_shell.ts!\"],\n      \"project\": [\"*.ts!\", \"!*_test.ts!\"]\n    }\n  }\n}\n";
-  let ok_vfs = base_vfs.with_overlay("knip.json", flat_ok.into());
+  let ok_vfs = base_vfs.with_overlay(&knip_path, flat_ok.into());
   let ok_cfg = load_config_from_vfs(&ok_vfs).unwrap();
   assert!(
-    !crate::check_file(&ok_vfs, &ok_cfg, "knip.json")
+    !crate::check_file(&ok_vfs, &ok_cfg, &knip_path)
       .unwrap()
       .iter()
       .any(|d| d.rule == "prod-test-exclusion")

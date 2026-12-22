@@ -86,14 +86,17 @@ pub(crate) fn two() -> u32 {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let pkg = scan_package_targets(&vfs, "Cargo.toml").expect("scan").expect("package");
+  let pkg = scan_package_targets(&vfs, &crate::diagnostics::RepoPath::new("Cargo.toml"))
+    .expect("scan")
+    .expect("package");
   assert_eq!(pkg.code_targets.len(), 1);
-  let files: Vec<&str> = pkg.code_targets[0].mod_files.values().map(String::as_str).collect();
+  let files: Vec<&str> =
+    pkg.code_targets[0].mod_files.values().map(crate::diagnostics::RepoPath::as_str).collect();
   assert!(files.contains(&"src/bin/cli.rs"), "{files:?}");
   assert!(files.contains(&"src/bin/alpha.rs"), "{files:?}");
   assert!(files.contains(&"src/bin/beta.rs"), "{files:?}");
   assert!(pkg.build_script_idents.contains("build_dep"), "{:?}", pkg.build_script_idents);
-  assert!(pkg.code_targets[0].mod_files.values().all(|p| !p.starts_with('/')));
+  assert!(pkg.code_targets[0].mod_files.values().all(|p| !p.as_str().starts_with('/')));
 
   let diags: Vec<_> = crate::check_vfs_raw(&vfs, &TarskiConfig::default())
     .expect("check_vfs_raw")
@@ -101,4 +104,36 @@ pub(crate) fn two() -> u32 {
     .filter(|d| d.rule == "rust-mod-cycle")
     .collect();
   assert_eq!(diags.len(), 1, "bin target module cycle must be detected: {diags:?}");
+}
+
+#[test]
+fn discover_mod_tree_terminates_on_cyclic_path_attributes() {
+  let archive = r#"
+-- Cargo.toml --
+[package]
+name = "loop_pkg"
+version = "0.1.0"
+edition = "2024"
+-- src/lib.rs --
+#[path = "lib.rs"]
+mod self_loop;
+#[path = "alpha.rs"]
+mod alpha;
+-- src/alpha.rs --
+#[path = "beta.rs"]
+mod beta;
+-- src/beta.rs --
+#[path = "alpha.rs"]
+mod back_to_alpha;
+"#;
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
+  let pkg = scan_package_targets(&vfs, &crate::diagnostics::RepoPath::new("Cargo.toml"))
+    .expect("cyclic #[path] must terminate cleanly")
+    .expect("package");
+  assert_eq!(pkg.code_targets.len(), 1);
+  let files: Vec<&str> =
+    pkg.code_targets[0].mod_files.values().map(crate::diagnostics::RepoPath::as_str).collect();
+  assert!(files.contains(&"src/lib.rs"), "{files:?}");
+  assert!(files.contains(&"src/alpha.rs"), "{files:?}");
+  assert!(files.contains(&"src/beta.rs"), "{files:?}");
 }

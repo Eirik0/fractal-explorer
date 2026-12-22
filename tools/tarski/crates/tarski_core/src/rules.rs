@@ -16,6 +16,13 @@ pub use self::comments::is_test_like_path;
 pub use self::proof_links::ProofRefLink;
 pub use self::rust_cfg::{has_cfg_test_attrs, item_is_cfg_test};
 
+pub(crate) const RULE_NO_AMBIGUOUS_BOOL_PARAMS: &str = "no-ambiguous-bool-params";
+pub(crate) const RULE_NO_NESTED_NAMED_FNS: &str = "no-nested-named-fns";
+pub(crate) const RULE_NO_SUPPRESSION: &str = "no-suppression";
+pub(crate) const RULE_PROD_TEST_EXCLUSION: &str = "prod-test-exclusion";
+pub(crate) const RULE_PROP_CASE_BOUND: &str = "prop-case-bound";
+pub(crate) const RULE_TEST_PROP_TAIL_BAND: &str = "test-prop-tail-band";
+
 /// Orthogonal verification domains selectable via `tarski check --domain=<list>`.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum CheckDomain {

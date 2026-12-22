@@ -24,7 +24,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::Span;
 
 use super::queries::{as_call_expr, as_member_expr, property_key_name, ts_diag, unwrap_type_expr};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 
 const RULE: &str = "ts-class-encapsulation";
 
@@ -48,13 +48,18 @@ struct ClassFieldSpec<'a> {
 }
 
 /// Run `ts-class-encapsulation` across `program`.
-pub(super) fn check(rel: &str, source: &str, program: &Program<'_>, diags: &mut Vec<Diagnostic>) {
+pub(super) fn check(
+  rel: &RepoPath,
+  source: &str,
+  program: &Program<'_>,
+  diags: &mut Vec<Diagnostic>,
+) {
   let mut visitor = ClassEncapsulationVisitor { rel, source, diags };
   visitor.visit_program(program);
 }
 
 struct ClassEncapsulationVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   diags: &'a mut Vec<Diagnostic>,
 }

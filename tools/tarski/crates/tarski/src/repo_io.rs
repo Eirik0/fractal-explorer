@@ -1,5 +1,6 @@
 //! Imperative-Shell filesystem readers, recursive repository discovery, and bounded Git I/O.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
@@ -12,12 +13,13 @@ use std::{fs, thread};
 use tarski_core::config::{
   DEFAULT_CONFIG_NAME,
   TarskiConfig,
-  parse_baseline,
-  parse_config,
-  parse_project_manifest_rel,
+  WaiverMap,
+  load_config_from_vfs,
+  load_config_with,
+  load_waivers_from_vfs,
 };
-use tarski_core::diagnostics::{LintError, normalize_rel_path};
-use tarski_core::vfs::walk_repo_files;
+use tarski_core::diagnostics::{LintError, RepoPath, normalize_rel_path};
+use tarski_core::vfs::{RepoVfs, scan_empty_dirs_on_disk, walk_repo_files};
 
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const GIT_POLL_INITIAL: Duration = Duration::from_micros(200);
@@ -40,31 +42,36 @@ struct CachedGitBinary {
   path_var: OsString,
 }
 
+pub(crate) struct LoadedRepoSnapshot {
+  pub(crate) vfs: RepoVfs,
+  pub(crate) cfg: TarskiConfig,
+  pub(crate) waivers: WaiverMap,
+}
+
 pub(crate) fn load_config(repo_root: &Path) -> Result<TarskiConfig, LintError> {
   let policy_raw = read_utf8(&repo_root.join(DEFAULT_CONFIG_NAME))?;
-  let project_rel = parse_project_manifest_rel(&policy_raw);
-  let project_path = repo_root.join(&project_rel);
-  if project_path.is_file() {
-    let project_raw = read_utf8(&project_path)?;
-    parse_config(&policy_raw, Some((&project_rel, &project_raw)))
-  } else {
-    parse_config(&policy_raw, None)
-  }
+  load_config_with(&policy_raw, |project_rel| {
+    let project_path = repo_root.join(project_rel);
+    if project_path.is_file() { Ok(Some(Cow::Owned(read_utf8(&project_path)?))) } else { Ok(None) }
+  })
 }
 
-pub(crate) fn load_baseline(
+pub(crate) fn load_repo_snapshot(
   repo_root: &Path,
-  baseline_rel: &str,
-) -> Result<BTreeMap<String, BTreeSet<String>>, LintError> {
-  let path = repo_root.join(baseline_rel);
-  if !path.is_file() {
-    return Ok(BTreeMap::new());
+  include_empty_dirs: bool,
+) -> Result<LoadedRepoSnapshot, LintError> {
+  let files = discover_repo_files(repo_root)?;
+  let mut vfs = RepoVfs::from_disk_paths(repo_root, &files)?;
+  let cfg = load_config_from_vfs(&vfs)?;
+  let waivers = load_waivers_from_vfs(&vfs, &cfg.general.waivers_path)?;
+  if include_empty_dirs {
+    let empty_dirs = scan_empty_dirs_on_disk(repo_root, &cfg.topology.checked_dir_roots)?;
+    vfs = vfs.with_empty_dirs(empty_dirs);
   }
-  let raw = read_utf8(&path)?;
-  parse_baseline(&raw, baseline_rel)
+  Ok(LoadedRepoSnapshot { vfs, cfg, waivers })
 }
 
-pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<String>, LintError> {
+pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, LintError> {
   if repo_root.join(".git").exists()
     && let Ok(git_files) = discover_via_git(repo_root)
   {
@@ -108,11 +115,14 @@ pub(crate) fn read_utf8(path: &Path) -> Result<String, LintError> {
 pub(crate) fn read_git_blobs_at_rev(
   repo_root: &Path,
   rev: &str,
-  paths: &[String],
-) -> Result<BTreeMap<String, String>, LintError> {
+  paths: &[RepoPath],
+) -> Result<BTreeMap<RepoPath, String>, LintError> {
   validate_git_ref(rev)?;
-  let ordered: Vec<String> =
-    paths.iter().filter(|p| !p.contains('\n') && !p.contains('\r')).cloned().collect();
+  let ordered: Vec<RepoPath> = paths
+    .iter()
+    .filter(|p| !p.as_str().contains('\n') && !p.as_str().contains('\r'))
+    .cloned()
+    .collect();
   if ordered.is_empty() {
     return Ok(BTreeMap::new());
   }
@@ -120,7 +130,7 @@ pub(crate) fn read_git_blobs_at_rev(
   for rel in &ordered {
     stdin_buf.push_str(rev);
     stdin_buf.push(':');
-    stdin_buf.push_str(rel);
+    stdin_buf.push_str(rel.as_str());
     stdin_buf.push('\n');
   }
   let raw = run_git_raw(repo_root, &["cat-file", "--batch"], Some(stdin_buf.as_bytes()))?;
@@ -250,13 +260,12 @@ fn unwrap_git_for_windows_shim(resolved: PathBuf) -> PathBuf {
   resolved
 }
 
-fn discover_via_git(repo_root: &Path) -> Result<Vec<String>, LintError> {
+fn discover_via_git(repo_root: &Path) -> Result<Vec<RepoPath>, LintError> {
   let raw =
     run_git_stdout(repo_root, &["ls-files", "--cached", "--others", "--exclude-standard", "-z"])?;
-  let mut paths: Vec<String> = raw
+  let mut paths: Vec<RepoPath> = raw
     .split('\0')
-    .filter(|entry| !entry.is_empty())
-    .map(normalize_rel_path)
+    .filter_map(|entry| RepoPath::try_new(entry).ok())
     .filter(|rel| repo_root.join(rel).is_file())
     .collect();
   paths.sort();
@@ -328,7 +337,7 @@ fn wait_child_until(
   }
 }
 
-fn parse_cat_file_batch(paths: &[String], raw: &[u8]) -> BTreeMap<String, String> {
+fn parse_cat_file_batch(paths: &[RepoPath], raw: &[u8]) -> BTreeMap<RepoPath, String> {
   let mut blobs = BTreeMap::new();
   let mut pos = 0usize;
   for rel in paths {

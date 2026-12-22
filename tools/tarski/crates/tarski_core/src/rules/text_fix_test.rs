@@ -10,7 +10,7 @@ use super::{
   permute_comma_normalized_slots,
   permute_slots,
 };
-use crate::diagnostics::{ByteSpan, apply_text_edits};
+use crate::diagnostics::{ByteSpan, RepoPath, apply_text_edits};
 
 #[test]
 fn detects_lf_and_crlf_line_endings_and_indexes_lines() {
@@ -38,14 +38,15 @@ fn blank_line_insertion_preserves_leading_and_trailing_comments_and_same_line_it
   let lines = LineIndex::new(src);
   let comment_one = ByteSpan::new(12, 26);
   let comment_two = ByteSpan::new(27, 41);
-  let ctx = SourceLineCtx { rel: "src/lib.rs", source: src, lines: &lines };
+  let lib_path = RepoPath::new("src/lib.rs");
+  let ctx = SourceLineCtx { rel: &lib_path, source: src, lines: &lines };
   let edit = blank_line_insertion_edit(&ctx, 11, 42, &[comment_one, comment_two]);
   let fixed = apply_text_edits(src, &[edit]).unwrap();
   assert_eq!(fixed, "fn one() {} // note on one\n\n// note on two\nfn two() {}\n");
 
   let same_line = "  fn one() {} fn two() {}\n";
   let same_idx = LineIndex::new(same_line);
-  let same_ctx = SourceLineCtx { rel: "src/lib.rs", source: same_line, lines: &same_idx };
+  let same_ctx = SourceLineCtx { rel: &lib_path, source: same_line, lines: &same_idx };
   let same_edit = blank_line_insertion_edit(&same_ctx, 13, 14, &[]);
   let same_fixed = apply_text_edits(same_line, &[same_edit]).unwrap();
   assert_eq!(same_fixed, "  fn one() {}\n\n  fn two() {}\n");
@@ -66,7 +67,7 @@ fn trivia_attachment_barrier_cut_and_slot_permutation_behave_deterministically()
   let text = "b, a, c";
   let slots = [ByteSpan::new(0, 1), ByteSpan::new(3, 4), ByteSpan::new(6, 7)];
   let sorted = ["a".to_owned(), "b".to_owned(), "c".to_owned()];
-  let edits = permute_slots("demo.txt", text, &slots, &sorted);
+  let edits = permute_slots(&RepoPath::new("demo.txt"), text, &slots, &sorted);
   assert_eq!(edits.len(), 2);
   assert_eq!(apply_text_edits(text, &edits).unwrap(), "a, b, c");
 
@@ -80,7 +81,8 @@ fn trivia_attachment_barrier_cut_and_slot_permutation_behave_deterministically()
 
   let comma_src = "  b, // second\n  a\n";
   let comma_lines = LineIndex::new(comma_src);
-  let comma_ctx = SourceLineCtx { rel: "demo.json", source: comma_src, lines: &comma_lines };
+  let demo_json = RepoPath::new("demo.json");
+  let comma_ctx = SourceLineCtx { rel: &demo_json, source: comma_src, lines: &comma_lines };
   let comma_slots = [ByteSpan::new(0, 14), ByteSpan::new(15, 18)];
   let parts =
     [("  b".to_owned(), true, " // second".to_owned()), ("  a".to_owned(), false, String::new())];

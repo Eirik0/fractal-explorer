@@ -1,11 +1,12 @@
 use super::check_rust_derives;
-use crate::diagnostics::{Diagnostic, apply_text_edits, select_non_overlapping_edits};
+use crate::diagnostics::{Diagnostic, RepoPath, apply_text_edits, select_non_overlapping_edits};
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 
 fn run_derives(src: &str) -> Vec<Diagnostic> {
   let parsed = syn::parse_file(src).expect("parse rust");
   let lines = LineIndex::new(src);
-  let ctx = SourceLineCtx { rel: "crates/demo/src/packet.rs", source: src, lines: &lines };
+  let path = RepoPath::new("crates/demo/src/packet.rs");
+  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
   let mut diags = Vec::new();
   check_rust_derives(&ctx, &parsed, &mut diags);
   diags
@@ -24,7 +25,11 @@ pub struct WireMsg;
 ";
   let diags = run_derives(multiline_derive);
   assert_eq!(diags.len(), 1);
-  let edits = select_non_overlapping_edits(multiline_derive, "crates/demo/src/packet.rs", &diags);
+  let edits = select_non_overlapping_edits(
+    multiline_derive,
+    &RepoPath::new("crates/demo/src/packet.rs"),
+    &diags,
+  );
   let fixed = apply_text_edits(multiline_derive, &edits).unwrap();
   let expected = "\
 #[derive(

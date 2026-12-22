@@ -24,7 +24,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::Span;
 
 use super::queries::{as_member_expr, ts_diag, unwrap_chain_ident};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 
 const RULE: &str = "ts-no-side-effect-assert";
 
@@ -38,7 +38,12 @@ const PURE_STATIC_PREDICATES: &[&str] = &[
 ];
 
 /// Run `ts-no-side-effect-assert` across `program`.
-pub(super) fn check(rel: &str, source: &str, program: &Program<'_>, diags: &mut Vec<Diagnostic>) {
+pub(super) fn check(
+  rel: &RepoPath,
+  source: &str,
+  program: &Program<'_>,
+  diags: &mut Vec<Diagnostic>,
+) {
   let mut assert_names = BTreeSet::from(["assert".to_owned()]);
   let mut assert_namespaces = BTreeSet::new();
 
@@ -90,7 +95,7 @@ fn track_assert_import(
 }
 
 struct AssertVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   assert_names: BTreeSet<String>,
   assert_namespaces: BTreeSet<String>,

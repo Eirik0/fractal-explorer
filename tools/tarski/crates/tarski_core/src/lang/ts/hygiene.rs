@@ -27,8 +27,9 @@ use oxc_syntax::scope::ScopeFlags;
 
 use super::queries::{property_key_name, unwrap_type_expr};
 use crate::config::{TarskiConfig, line_number_at_offset};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::comments::check_comment_text;
+use crate::rules::{RULE_NO_AMBIGUOUS_BOOL_PARAMS, RULE_NO_NESTED_NAMED_FNS, RULE_NO_SUPPRESSION};
 
 const TS_COMMENT_SUPPRESSIONS: &[&str] =
   &["oxlint-disable", "eslint-disable", "@ts-ignore", "@ts-expect-error", "@ts-nocheck"];
@@ -84,14 +85,14 @@ pub(super) fn ts_program_uses_allowed_suppression(
 }
 
 pub(super) fn check_ts_ast_hygiene(
-  file: (&str, &str),
+  file: (&RepoPath, &str),
   program: &Program<'_>,
   cfg: &TarskiConfig,
   scope: TsHygieneScope,
   diags: &mut Vec<Diagnostic>,
 ) {
   let (rel, content) = file;
-  let is_allowed_boundary = cfg.topology.allowed_suppression_paths.contains(rel);
+  let is_allowed_boundary = cfg.topology.allowed_suppression_paths.contains(rel.as_str());
   let allow_suppression = scope.is_test || is_allowed_boundary;
 
   for comment in &program.comments {
@@ -106,7 +107,7 @@ pub(super) fn check_ts_ast_hygiene(
       diags.push(Diagnostic::error(
         rel,
         line,
-        "no-suppression",
+        RULE_NO_SUPPRESSION,
         "Naked TypeScript lint/compiler suppression comment is forbidden.",
       ));
     }
@@ -145,7 +146,7 @@ impl<'a> Visit<'a> for DoubleUnknownFinder {
 }
 
 struct TsHygieneVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   is_test: bool,
   allow_suppression: bool,
@@ -160,7 +161,7 @@ impl<'a> Visit<'a> for TsHygieneVisitor<'_> {
       self.diags.push(Diagnostic::error(
         self.rel,
         line,
-        "no-suppression",
+        RULE_NO_SUPPRESSION,
         "Production `as unknown as T` cast is forbidden outside `allowed_suppression_paths` and tests.",
       ));
     }
@@ -201,7 +202,7 @@ impl<'a> Visit<'a> for TsHygieneVisitor<'_> {
         self.diags.push(Diagnostic::error(
           self.rel,
           line,
-          "no-nested-named-fns",
+          RULE_NO_NESTED_NAMED_FNS,
           format!(
             "Nested named `function {}` inside a function or method body is forbidden; lift to a module/private helper or use an arrow function.",
             id.name
@@ -229,7 +230,7 @@ impl<'a> Visit<'a> for TsHygieneVisitor<'_> {
 }
 
 fn check_return_type_tuple(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   return_type: Option<&TSTypeAnnotation<'_>>,
   diags: &mut Vec<Diagnostic>,
@@ -291,7 +292,7 @@ fn is_double_unknown_cast(expr: &Expression<'_>) -> bool {
 }
 
 fn check_exported_ts_bool_params(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   stmts: &[Statement<'_>],
   diags: &mut Vec<Diagnostic>,
@@ -359,7 +360,7 @@ const fn is_public_ts_method(method: &MethodDefinition<'_>) -> bool {
 }
 
 fn check_ts_bool_params(
-  rel: &str,
+  rel: &RepoPath,
   line: usize,
   name: &str,
   params: &FormalParameters<'_>,
@@ -370,7 +371,7 @@ fn check_ts_bool_params(
     diags.push(Diagnostic::error(
       rel,
       line,
-      "no-ambiguous-bool-params",
+      RULE_NO_AMBIGUOUS_BOOL_PARAMS,
       format!(
         "Public TypeScript signature '{name}' has {bool_count} positional `boolean` parameters; pass a named `readonly` options object instead."
       ),

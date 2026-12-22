@@ -7,7 +7,7 @@ use syn::spanned::Spanned;
 use syn::{AttrStyle, Attribute, Item, ItemMod, UseTree, Visibility};
 
 use super::attr_order::is_plain_rust_comment_line;
-use crate::diagnostics::{ByteSpan, Diagnostic, TextEdit};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath, TextEdit};
 use crate::rules::has_cfg_test_attrs;
 use crate::rules::text_fix::{
   PendingViolation,
@@ -382,7 +382,7 @@ fn permute_same_line_mods(
 }
 
 fn check_use_tree_roots(
-  rel: &str,
+  rel: &RepoPath,
   line: usize,
   tree: &UseTree,
   external_crates: &BTreeSet<String>,

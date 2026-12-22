@@ -1,7 +1,7 @@
 //! Shared comment scanner, banner/`TODO` comment verifier, and test-path classifier.
 
 use crate::config::has_test_suite_dir_segment;
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 
 const MIN_BANNER_REPEAT: usize = 5;
 const BANNER_CHARS: &[char] = &['=', '-', '*', '~', '_'];
@@ -88,7 +88,7 @@ pub(crate) fn scan_rust_comment_spans(source: &str) -> Vec<SpannedComment> {
 }
 
 pub(crate) fn check_comment_text(
-  rel: &str,
+  rel: &RepoPath,
   line: usize,
   comment: &str,
   diags: &mut Vec<Diagnostic>,
@@ -97,7 +97,7 @@ pub(crate) fn check_comment_text(
 }
 
 pub(crate) fn check_comment_text_with_span(
-  rel: &str,
+  rel: &RepoPath,
   line: usize,
   span: Option<ByteSpan>,
   comment: &str,

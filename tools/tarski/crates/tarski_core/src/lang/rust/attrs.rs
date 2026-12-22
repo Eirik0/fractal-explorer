@@ -25,7 +25,7 @@ use syn::{
 
 use super::attr_order::{check_rust_attr_order, for_each_effective_meta};
 use super::derives::check_rust_derives;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::text_fix::SourceLineCtx;
 use crate::rules::{has_cfg_test_attrs, item_is_cfg_test};
 
@@ -55,7 +55,7 @@ pub(super) fn check_rust_item_attributes(
   check_target_feature_inline_across_file(ctx.rel, file, diags);
 }
 
-fn check_drop_types_carry_must_use(rel: &str, file: &syn::File, diags: &mut Vec<Diagnostic>) {
+fn check_drop_types_carry_must_use(rel: &RepoPath, file: &syn::File, diags: &mut Vec<Diagnostic>) {
   let mut visitor = DropMustUseVisitor { rel, scopes: Vec::new(), diags };
   visitor.visit_items_in_new_scope(&file.items);
 }
@@ -69,7 +69,7 @@ struct DeclaredType {
 type TypeScope = BTreeMap<String, DeclaredType>;
 
 struct DropMustUseVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   scopes: Vec<TypeScope>,
   diags: &'a mut Vec<Diagnostic>,
 }
@@ -192,7 +192,7 @@ fn record_declared_type_in_scope(item: &Item, scope: &mut TypeScope) {
 }
 
 fn check_target_feature_inline_across_file(
-  rel: &str,
+  rel: &RepoPath,
   file: &syn::File,
   diags: &mut Vec<Diagnostic>,
 ) {
@@ -201,7 +201,7 @@ fn check_target_feature_inline_across_file(
 }
 
 struct TargetFeatureVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   in_cfg_test: bool,
   diags: &'a mut Vec<Diagnostic>,
 }
@@ -301,7 +301,7 @@ fn tokens_contain_target_feature(tokens: &TokenStream) -> bool {
   false
 }
 
-fn push_macro_target_feature_diag(rel: &str, line: usize, diags: &mut Vec<Diagnostic>) {
+fn push_macro_target_feature_diag(rel: &RepoPath, line: usize, diags: &mut Vec<Diagnostic>) {
   diags.push(Diagnostic::error(
     rel,
     line,
@@ -312,7 +312,7 @@ fn push_macro_target_feature_diag(rel: &str, line: usize, diags: &mut Vec<Diagno
 }
 
 fn validate_target_feature_inline(
-  rel: &str,
+  rel: &RepoPath,
   spec: &TargetFeatureFn<'_>,
   diags: &mut Vec<Diagnostic>,
 ) {

@@ -1,13 +1,145 @@
 //! Structured lint errors, diagnostics, and deterministic non-overlapping byte-span `TextEdit`
 //! engine.
 
-use std::collections::BTreeMap;
+use std::borrow::{Borrow, Cow};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 pub const MAX_FIX_PASSES: usize = 8;
+
+/// Validation error returned when a raw string cannot form a non-empty, repository-contained
+/// `RepoPath`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InvalidRepoPathError {
+  raw: String,
+  reason: &'static str,
+}
+
+impl fmt::Display for InvalidRepoPathError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "invalid RepoPath '{}': {}", self.raw, self.reason)
+  }
+}
+
+impl std::error::Error for InvalidRepoPathError {}
+
+/// Canonical, non-empty, repository-contained, `O(1)`-cloneable POSIX path (`Arc<str>`).
+///
+/// Normalized once at construction with `\` converted to `/`, leading `./` and `/` stripped, `//`
+/// collapsed, and internal `..` segments resolved without escaping above the repository root.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(try_from = "String")]
+pub struct RepoPath(Arc<str>);
+
+impl RepoPath {
+  /// Construct a canonical repository-relative POSIX path from a statically valid literal.
+  ///
+  /// # Panics
+  ///
+  /// Panics if `raw` normalizes to an empty path or escapes above the repository root via `..`.
+  #[must_use]
+  pub fn new(raw: &str) -> Self {
+    match Self::try_new(raw) {
+      Ok(path) => path,
+      Err(err) => panic!("{err}"),
+    }
+  }
+
+  /// Validate and canonicalize `raw` into a non-empty, repository-contained `RepoPath`.
+  ///
+  /// # Errors
+  ///
+  /// Returns `InvalidRepoPathError` if `raw` normalizes to an empty path or escapes above the
+  /// repository root via `..`.
+  pub fn try_new(raw: &str) -> Result<Self, InvalidRepoPathError> {
+    if is_canonical_repo_path(raw) {
+      Ok(Self(Arc::from(raw)))
+    } else {
+      try_canonicalize_repo_path(raw).map(|canonical| Self(Arc::from(canonical)))
+    }
+  }
+
+  #[must_use]
+  pub fn as_str(&self) -> &str {
+    &self.0
+  }
+
+  #[must_use]
+  pub fn parent_dir(&self) -> &str {
+    posix_parent_dir(&self.0)
+  }
+
+  #[must_use]
+  pub fn has_ext(&self, expected: &str) -> bool {
+    self.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
+  }
+
+  #[must_use]
+  pub fn extension(&self) -> Option<&str> {
+    posix_extension(self.file_name())
+  }
+
+  #[must_use]
+  pub fn file_stem(&self) -> &str {
+    let name = self.file_name();
+    match name.rfind('.') {
+      Some(dot) if dot > 0 => &name[..dot],
+      _ => name,
+    }
+  }
+
+  #[must_use]
+  pub fn file_name(&self) -> &str {
+    self.0.rsplit_once('/').map_or(&self.0, |(_, name)| name)
+  }
+
+  #[cfg(test)]
+  #[must_use]
+  pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+    Arc::ptr_eq(&self.0, &other.0)
+  }
+}
+
+impl AsRef<str> for RepoPath {
+  fn as_ref(&self) -> &str {
+    &self.0
+  }
+}
+
+impl AsRef<Path> for RepoPath {
+  fn as_ref(&self) -> &Path {
+    Path::new(&*self.0)
+  }
+}
+
+impl Borrow<str> for RepoPath {
+  fn borrow(&self) -> &str {
+    &self.0
+  }
+}
+
+impl fmt::Display for RepoPath {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(&self.0)
+  }
+}
+
+impl TryFrom<String> for RepoPath {
+  type Error = InvalidRepoPathError;
+
+  fn try_from(raw: String) -> Result<Self, Self::Error> {
+    Self::try_new(&raw)
+  }
+}
+
+impl Serialize for RepoPath {
+  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&self.0)
+  }
+}
 
 #[derive(Debug)]
 pub enum LintError {
@@ -15,7 +147,7 @@ pub enum LintError {
   Edit { source: EditError },
   Git { message: String },
   Io { path: PathBuf, source: std::io::Error },
-  Parse { path: String, message: String },
+  Parse { path: RepoPath, message: String },
 }
 
 impl fmt::Display for LintError {
@@ -47,10 +179,10 @@ impl From<EditError> for LintError {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EditError {
-  InvalidRange { path: String, start: usize, end: usize },
-  InvalidUtf8Boundary { path: String, offset: usize },
-  OutOfBounds { path: String, offset: usize, len: usize },
-  OverlappingEdits { path: String, first_end: usize, second_start: usize },
+  InvalidRange { path: RepoPath, start: usize, end: usize },
+  InvalidUtf8Boundary { path: RepoPath, offset: usize },
+  OutOfBounds { path: RepoPath, offset: usize, len: usize },
+  OverlappingEdits { path: RepoPath, first_end: usize, second_start: usize },
 }
 
 impl fmt::Display for EditError {
@@ -140,7 +272,7 @@ impl TryFrom<RawByteSpan> for ByteSpan {
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct TextEdit {
-  pub path: String,
+  pub path: RepoPath,
   pub start: usize,
   pub end: usize,
   pub replacement: String,
@@ -148,19 +280,14 @@ pub struct TextEdit {
 
 impl TextEdit {
   #[must_use]
-  pub fn new(
-    path: impl Into<String>,
-    start: usize,
-    end: usize,
-    replacement: impl Into<String>,
-  ) -> Self {
-    Self { path: normalize_rel_path(&path.into()), start, end, replacement: replacement.into() }
+  pub fn new(path: &RepoPath, start: usize, end: usize, replacement: impl Into<String>) -> Self {
+    Self { path: path.clone(), start, end, replacement: replacement.into() }
   }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Diagnostic {
-  pub file: String,
+  pub file: RepoPath,
   pub line: usize,
   pub rule: String,
   pub severity: String,
@@ -170,19 +297,14 @@ pub struct Diagnostic {
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub edits: Vec<TextEdit>,
   #[serde(skip)]
-  pub waiver_target: Option<String>,
+  pub waiver_target: Option<RepoPath>,
 }
 
 impl Diagnostic {
   #[must_use]
-  pub fn error(
-    file: impl Into<String>,
-    line: usize,
-    rule: &str,
-    message: impl Into<String>,
-  ) -> Self {
+  pub fn error(file: &RepoPath, line: usize, rule: &str, message: impl Into<String>) -> Self {
     Self {
-      file: normalize_rel_path(&file.into()),
+      file: file.clone(),
       line: line.max(1),
       rule: rule.to_owned(),
       severity: "error".to_owned(),
@@ -212,14 +334,14 @@ impl Diagnostic {
   }
 
   #[must_use]
-  pub fn with_waiver_target(mut self, target: impl Into<String>) -> Self {
-    self.waiver_target = Some(normalize_rel_path(&target.into()));
+  pub fn with_waiver_target(mut self, target: &RepoPath) -> Self {
+    self.waiver_target = Some(target.clone());
     self
   }
 
   #[must_use]
-  pub fn waiver_key(&self) -> &str {
-    self.waiver_target.as_deref().unwrap_or(&self.file)
+  pub fn waiver_key(&self) -> &RepoPath {
+    self.waiver_target.as_ref().unwrap_or(&self.file)
   }
 }
 
@@ -255,17 +377,18 @@ pub fn apply_text_edits(source: &str, edits: &[TextEdit]) -> Result<String, Edit
   Ok(out)
 }
 
-/// Select a maximal deterministic batch of valid, non-overlapping `Diagnostic::edits` for `file`
+/// Select a maximal deterministic batch of valid, non-overlapping `Diagnostic::edits` for `path`
 /// in a single convergence pass, skipping duplicate or conflicting batches for subsequent passes.
 #[must_use]
 pub fn select_non_overlapping_edits(
   source: &str,
-  file: &str,
-  diags: &[Diagnostic],
+  path: &RepoPath,
+  diagnostics: &[Diagnostic],
 ) -> Vec<TextEdit> {
-  let norm_file = normalize_rel_path(file);
-  let mut candidates: Vec<&Diagnostic> =
-    diags.iter().filter(|d| d.file == norm_file && !d.edits.is_empty()).collect();
+  let mut candidates: Vec<&Diagnostic> = diagnostics
+    .iter()
+    .filter(|diagnostic| &diagnostic.file == path && !diagnostic.edits.is_empty())
+    .collect();
   candidates.sort_by(|a, b| {
     a.line.cmp(&b.line).then_with(|| a.rule.cmp(&b.rule)).then(a.message.cmp(&b.message))
   });
@@ -273,13 +396,15 @@ pub fn select_non_overlapping_edits(
   let mut accepted: Vec<TextEdit> = Vec::new();
   let mut accepted_batches: Vec<Vec<TextEdit>> = Vec::new();
 
-  for diag in candidates {
-    if diag.edits.iter().any(|edit| {
-      normalize_rel_path(&edit.path) != norm_file || validate_edit_span(source, edit).is_err()
-    }) {
+  for diagnostic in candidates {
+    if diagnostic
+      .edits
+      .iter()
+      .any(|edit| &edit.path != path || validate_edit_span(source, edit).is_err())
+    {
       continue;
     }
-    let mut batch = diag.edits.clone();
+    let mut batch = diagnostic.edits.clone();
     batch.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.end.cmp(&b.end)));
     let batch_refs: Vec<&TextEdit> = batch.iter().collect();
     if find_overlapping_pair(&batch_refs).is_some() || accepted_batches.contains(&batch) {
@@ -298,22 +423,57 @@ pub fn select_non_overlapping_edits(
   accepted
 }
 
-/// Group text edits deterministically by normalized repository-relative path.
-#[must_use]
-pub fn group_edits_by_path(edits: &[TextEdit]) -> BTreeMap<String, Vec<TextEdit>> {
-  let mut grouped: BTreeMap<String, Vec<TextEdit>> = BTreeMap::new();
-  for edit in edits {
-    grouped.entry(normalize_rel_path(&edit.path)).or_default().push(edit.clone());
-  }
-  grouped
-}
-
-/// Normalize a repository-relative path to clean POSIX forward-slash form.
+/// Normalize a repository-relative path or directory prefix to POSIX form, preserving trailing `/`.
 #[must_use]
 pub fn normalize_rel_path(raw: &str) -> String {
-  let replaced = raw.replace('\\', "/");
-  let trimmed = replaced.strip_prefix("./").unwrap_or(&replaced);
-  trimmed.trim_start_matches('/').to_owned()
+  if is_canonical_rel_prefix(raw) {
+    return raw.to_owned();
+  }
+  let keep_trailing_slash = raw.ends_with('/') || raw.ends_with('\\');
+  let stack = collect_normalized_segments(raw);
+  if stack.is_empty() {
+    return String::new();
+  }
+  let mut out = stack.join("/");
+  if keep_trailing_slash {
+    out.push('/');
+  }
+  out
+}
+
+/// Borrow `raw` directly when already in canonical repository-relative form, allocating a
+/// normalized `String` only on non-canonical input.
+#[must_use]
+pub(crate) fn canonical_rel_cow(raw: &str) -> Cow<'_, str> {
+  if is_canonical_rel_path(raw) {
+    Cow::Borrowed(raw)
+  } else {
+    Cow::Owned(collect_normalized_segments(raw).join("/"))
+  }
+}
+
+/// Return the POSIX parent directory slice of an already-normalized repository-relative path in
+/// `O(1)` without `Path` / `OsStr` conversions or heap allocations.
+#[must_use]
+pub(crate) fn posix_parent_dir(norm_rel: &str) -> &str {
+  norm_rel.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+/// Return the final POSIX/Windows filename component of `path` without allocating.
+#[must_use]
+pub(crate) fn posix_file_name(path: &str) -> &str {
+  let trimmed = path.trim_end_matches(['/', '\\']);
+  trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed)
+}
+
+/// Return the file extension matching `std::path::Path::extension` dotfile semantics (`dot > 0`).
+#[must_use]
+pub(crate) fn posix_extension(file_name: &str) -> Option<&str> {
+  if file_name == ".." {
+    return None;
+  }
+  let dot = file_name.rfind('.')?;
+  (dot > 0).then(|| &file_name[dot + 1..])
 }
 
 fn validate_edit_span(source: &str, edit: &TextEdit) -> Result<(), EditError> {
@@ -340,7 +500,7 @@ fn validate_edit_span(source: &str, edit: &TextEdit) -> Result<(), EditError> {
   Ok(())
 }
 
-fn find_overlapping_pair(ordered: &[&TextEdit]) -> Option<(String, usize, usize)> {
+fn find_overlapping_pair(ordered: &[&TextEdit]) -> Option<(RepoPath, usize, usize)> {
   for pair in ordered.windows(2) {
     let first = pair[0];
     let second = pair[1];
@@ -351,6 +511,64 @@ fn find_overlapping_pair(ordered: &[&TextEdit]) -> Option<(String, usize, usize)
     }
   }
   None
+}
+
+fn try_canonicalize_repo_path(raw: &str) -> Result<String, InvalidRepoPathError> {
+  let mut stack: Vec<&str> = Vec::new();
+  for segment in raw.split(['/', '\\']) {
+    if segment.is_empty() || segment == "." {
+      continue;
+    }
+    if segment == ".." {
+      if stack.pop().is_none() {
+        return Err(InvalidRepoPathError {
+          raw: raw.to_owned(),
+          reason: "escapes above repository root via `..`",
+        });
+      }
+    } else {
+      stack.push(segment);
+    }
+  }
+  if stack.is_empty() {
+    return Err(InvalidRepoPathError { raw: raw.to_owned(), reason: "path must not be empty" });
+  }
+  Ok(stack.join("/"))
+}
+
+fn is_canonical_rel_prefix(raw: &str) -> bool {
+  is_canonical_rel_path(raw)
+    || raw.strip_suffix('/').is_some_and(|stem| !stem.is_empty() && is_canonical_repo_path(stem))
+}
+
+fn is_canonical_rel_path(raw: &str) -> bool {
+  raw.is_empty() || is_canonical_repo_path(raw)
+}
+
+fn is_canonical_repo_path(raw: &str) -> bool {
+  if raw.is_empty() || raw.contains('\\') || raw.starts_with('/') || raw.ends_with('/') {
+    return false;
+  }
+  raw.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+fn collect_normalized_segments(raw: &str) -> Vec<&str> {
+  let mut stack: Vec<&str> = Vec::new();
+  for segment in raw.split(['/', '\\']) {
+    if segment.is_empty() || segment == "." {
+      continue;
+    }
+    if segment == ".." {
+      if stack.last().is_some_and(|&prev| prev != "..") {
+        stack.pop();
+      } else {
+        stack.push("..");
+      }
+    } else {
+      stack.push(segment);
+    }
+  }
+  stack
 }
 
 #[cfg(test)]

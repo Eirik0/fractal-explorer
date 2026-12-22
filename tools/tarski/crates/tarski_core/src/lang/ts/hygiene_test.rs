@@ -4,7 +4,7 @@ use oxc_span::SourceType;
 
 use super::{TsHygieneScope, check_ts_ast_hygiene, is_allowed_ts_boundary_suppression};
 use crate::config::TarskiConfig;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::comments::{is_test_like_path, is_test_suite_path};
 
 fn run_hygiene(rel: &str, src: &str) -> Vec<Diagnostic> {
@@ -13,7 +13,7 @@ fn run_hygiene(rel: &str, src: &str) -> Vec<Diagnostic> {
   assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
   let mut diags = Vec::new();
   check_ts_ast_hygiene(
-    (rel, src),
+    (&RepoPath::new(rel), src),
     &parsed.program,
     &TarskiConfig::default(),
     TsHygieneScope { is_test: is_test_like_path(rel), is_test_suite: is_test_suite_path(rel) },

@@ -1,13 +1,12 @@
 //! Shared macro-token-aware Rust package target scanner and module-tree discovery helpers.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{Attribute, ImplItem, Item, ItemMod, Meta, TraitItem, UseTree};
 
 use crate::config::{has_ext, resolve_posix_join};
-use crate::diagnostics::{ByteSpan, LintError, normalize_rel_path};
+use crate::diagnostics::{ByteSpan, LintError, RepoPath, posix_parent_dir};
 use crate::rules::comments::is_test_like_path;
 use crate::rules::text_fix::LineIndex;
 use crate::rules::{has_cfg_test_attrs, item_is_cfg_test};
@@ -23,57 +22,58 @@ pub(super) enum ModMatchMode {
 }
 
 pub(super) struct ScannedTarget {
-  pub(super) mod_files: BTreeMap<Vec<String>, String>,
+  pub(super) mod_files: BTreeMap<Vec<String>, RepoPath>,
   pub(super) asts: BTreeMap<Vec<String>, syn::File>,
-  pub(super) prod_idents_by_file: BTreeMap<String, BTreeSet<String>>,
+  pub(super) prod_idents_by_file: BTreeMap<RepoPath, BTreeSet<String>>,
   pub(super) glob_reexport_targets: BTreeSet<Vec<String>>,
 }
 
 pub(super) struct ScannedPackage {
-  pub(super) manifest_rel: String,
+  pub(super) manifest_rel: RepoPath,
   pub(super) manifest_raw: String,
   pub(super) parsed_manifest: toml::Value,
   pub(super) code_targets: Vec<ScannedTarget>,
   pub(super) build_script_idents: BTreeSet<String>,
 }
 
-pub(super) fn collect_package_manifests(vfs: &RepoVfs) -> Vec<String> {
+pub(super) fn collect_package_manifests(vfs: &RepoVfs) -> Vec<RepoPath> {
   vfs
     .files()
     .iter()
-    .filter(|rel| rel.as_str() == "Cargo.toml" || rel.ends_with("/Cargo.toml"))
+    .filter(|rel| rel.as_str() == "Cargo.toml" || rel.as_str().ends_with("/Cargo.toml"))
     .cloned()
     .collect()
 }
 
-pub(super) fn find_enclosing_package_manifest(vfs: &RepoVfs, rel: &str) -> Option<String> {
-  if rel == "Cargo.toml" || rel.ends_with("/Cargo.toml") {
-    return vfs.is_file(rel).then(|| rel.to_owned());
+pub(super) fn find_enclosing_package_manifest(vfs: &RepoVfs, rel: &RepoPath) -> Option<RepoPath> {
+  if rel.as_str() == "Cargo.toml" || rel.as_str().ends_with("/Cargo.toml") {
+    return vfs.is_file(rel).then(|| rel.clone());
   }
-  let mut dir = Path::new(rel).parent();
-  while let Some(parent) = dir {
-    let prefix = normalize_rel_path(&parent.to_string_lossy());
+  let mut prefix = rel.parent_dir();
+  loop {
     let candidate =
       if prefix.is_empty() { "Cargo.toml".to_owned() } else { format!("{prefix}/Cargo.toml") };
-    if vfs.is_file(&candidate) {
-      return Some(candidate);
+    if let Some(manifest) = vfs.find_file(&candidate) {
+      return Some(manifest.clone());
     }
-    dir = parent.parent();
+    if prefix.is_empty() {
+      return None;
+    }
+    prefix = posix_parent_dir(prefix);
   }
-  None
 }
 
 pub(super) fn scan_package_targets(
   vfs: &RepoVfs,
-  manifest_rel: &str,
+  manifest_rel: &RepoPath,
 ) -> Result<Option<ScannedPackage>, LintError> {
   let manifest_raw = vfs.read_utf8(manifest_rel)?.to_owned();
   let parsed_manifest: toml::Value = toml::from_str(&manifest_raw)
-    .map_err(|err| LintError::Parse { path: manifest_rel.to_owned(), message: err.to_string() })?;
+    .map_err(|err| LintError::Parse { path: manifest_rel.clone(), message: err.to_string() })?;
   if parsed_manifest.get("package").and_then(toml::Value::as_table).is_none() {
     return Ok(None);
   }
-  let crate_dir = manifest_rel.strip_suffix("/Cargo.toml").unwrap_or("");
+  let crate_dir = manifest_rel.as_str().strip_suffix("/Cargo.toml").unwrap_or("");
   let entry_files = collect_package_entry_files(vfs, crate_dir, &parsed_manifest);
   let mut code_targets = Vec::with_capacity(entry_files.len());
   for entry in entry_files {
@@ -88,7 +88,7 @@ pub(super) fn scan_package_targets(
   };
 
   Ok(Some(ScannedPackage {
-    manifest_rel: manifest_rel.to_owned(),
+    manifest_rel: manifest_rel.clone(),
     manifest_raw,
     parsed_manifest,
     code_targets,
@@ -170,7 +170,7 @@ fn collect_package_entry_files(
   vfs: &RepoVfs,
   crate_dir: &str,
   parsed: &toml::Value,
-) -> Vec<String> {
+) -> Vec<RepoPath> {
   let mut entries = BTreeSet::new();
   let join = |sub: &str| {
     if crate_dir.is_empty() { sub.to_owned() } else { format!("{crate_dir}/{sub}") }
@@ -183,13 +183,13 @@ fn collect_package_entry_files(
     .and_then(toml::Value::as_str)
   {
     let rel = resolve_posix_join(crate_dir, lib_path);
-    if vfs.is_file(&rel) {
-      entries.insert(rel);
+    if let Some(path) = vfs.find_file(&rel) {
+      entries.insert(path.clone());
     }
   } else {
     let default_lib = join("src/lib.rs");
-    if vfs.is_file(&default_lib) {
-      entries.insert(default_lib);
+    if let Some(path) = vfs.find_file(&default_lib) {
+      entries.insert(path.clone());
     }
   }
 
@@ -204,8 +204,8 @@ fn collect_package_entry_files(
 
   if autobins {
     let default_main = join("src/main.rs");
-    if vfs.is_file(&default_main) {
-      entries.insert(default_main);
+    if let Some(path) = vfs.find_file(&default_main) {
+      entries.insert(path.clone());
     }
     collect_auto_rs_entries(vfs, &join("src/bin/"), &mut entries);
   }
@@ -220,7 +220,7 @@ fn collect_explicit_target_paths(
   crate_dir: &str,
   parsed: &toml::Value,
   section: &str,
-  out: &mut BTreeSet<String>,
+  out: &mut BTreeSet<RepoPath>,
 ) {
   let Some(arr) = parsed.get(section).and_then(toml::Value::as_array) else {
     return;
@@ -231,15 +231,15 @@ fn collect_explicit_target_paths(
     };
     if let Some(raw_path) = tbl.get("path").and_then(toml::Value::as_str) {
       let rel = resolve_posix_join(crate_dir, raw_path);
-      if vfs.is_file(&rel) {
-        out.insert(rel);
+      if let Some(path) = vfs.find_file(&rel) {
+        out.insert(path.clone());
       }
     } else if let Some(name) = tbl.get("name").and_then(toml::Value::as_str) {
       let sub = if section == "bin" { "src/bin" } else { "examples" };
       for suffix in [format!("{sub}/{name}.rs"), format!("{sub}/{name}/main.rs")] {
         let rel = if crate_dir.is_empty() { suffix } else { format!("{crate_dir}/{suffix}") };
-        if vfs.is_file(&rel) {
-          out.insert(rel);
+        if let Some(path) = vfs.find_file(&rel) {
+          out.insert(path.clone());
           break;
         }
       }
@@ -247,12 +247,12 @@ fn collect_explicit_target_paths(
   }
 }
 
-fn collect_auto_rs_entries(vfs: &RepoVfs, prefix: &str, out: &mut BTreeSet<String>) {
+fn collect_auto_rs_entries(vfs: &RepoVfs, prefix: &str, out: &mut BTreeSet<RepoPath>) {
   for rel in vfs.files() {
-    let Some(rest) = rel.strip_prefix(prefix) else {
+    let Some(rest) = rel.as_str().strip_prefix(prefix) else {
       continue;
     };
-    let is_direct = !rest.contains('/') && has_ext(rest, "rs") && !is_test_like_path(rel);
+    let is_direct = !rest.contains('/') && has_ext(rest, "rs") && !is_test_like_path(rel.as_str());
     let is_subdir_main = rest.matches('/').count() == 1 && rest.ends_with("/main.rs");
     if is_direct || is_subdir_main {
       out.insert(rel.clone());
@@ -264,26 +264,26 @@ fn resolve_build_script_path(
   vfs: &RepoVfs,
   crate_dir: &str,
   parsed: &toml::Value,
-) -> Option<String> {
+) -> Option<RepoPath> {
   let pkg = parsed.get("package").and_then(toml::Value::as_table)?;
   match pkg.get("build") {
     Some(toml::Value::Boolean(false)) => None,
     Some(toml::Value::String(custom)) => {
       let rel = resolve_posix_join(crate_dir, custom);
-      vfs.is_file(&rel).then_some(rel)
+      vfs.find_file(&rel).cloned()
     }
     _ => {
       let rel =
         if crate_dir.is_empty() { "build.rs".to_owned() } else { format!("{crate_dir}/build.rs") };
-      vfs.is_file(&rel).then_some(rel)
+      vfs.find_file(&rel).cloned()
     }
   }
 }
 
-fn scan_single_target(vfs: &RepoVfs, root_file: &str) -> Result<ScannedTarget, LintError> {
-  let mut mod_files = BTreeMap::new();
-  let mut asts = BTreeMap::new();
-  discover_mod_tree(vfs, &Vec::new(), root_file, &mut mod_files, &mut asts)?;
+fn scan_single_target(vfs: &RepoVfs, root_file: &RepoPath) -> Result<ScannedTarget, LintError> {
+  let mut walk = ModTreeWalk::default();
+  walk.discover(vfs, &Vec::new(), root_file)?;
+  let ModTreeWalk { mod_files, asts, .. } = walk;
 
   let known_mods: BTreeSet<Vec<String>> = mod_files.keys().cloned().collect();
   let mut prod_idents_by_file = BTreeMap::new();
@@ -298,62 +298,79 @@ fn scan_single_target(vfs: &RepoVfs, root_file: &str) -> Result<ScannedTarget, L
   Ok(ScannedTarget { mod_files, asts, prod_idents_by_file, glob_reexport_targets })
 }
 
-fn discover_mod_tree(
-  vfs: &RepoVfs,
-  mod_path: &[String],
-  rel_file: &str,
-  mod_files: &mut BTreeMap<Vec<String>, String>,
-  asts: &mut BTreeMap<Vec<String>, syn::File>,
-) -> Result<(), LintError> {
-  if !vfs.is_file(rel_file) {
-    return Ok(());
-  }
-  let raw = vfs.read_utf8(rel_file)?;
-  let Ok(parsed) = syn::parse_file(raw) else {
-    return Ok(());
-  };
-  mod_files.insert(mod_path.to_vec(), rel_file.to_owned());
-  let is_crate_root = mod_path.is_empty();
+#[derive(Default)]
+struct ModTreeWalk {
+  active_files: BTreeSet<RepoPath>,
+  mod_files: BTreeMap<Vec<String>, RepoPath>,
+  asts: BTreeMap<Vec<String>, syn::File>,
+}
 
-  for item in &parsed.items {
-    if let Item::Mod(item_mod) = item
-      && !has_cfg_test_attrs(&item_mod.attrs)
-      && item_mod.content.is_none()
-    {
-      let mut child_mod_path = mod_path.to_vec();
-      child_mod_path.push(item_mod.ident.to_string());
-      if let Some(child_rel) = resolve_child_mod_file(vfs, rel_file, is_crate_root, item_mod) {
-        discover_mod_tree(vfs, &child_mod_path, &child_rel, mod_files, asts)?;
+impl ModTreeWalk {
+  fn discover(
+    &mut self,
+    vfs: &RepoVfs,
+    mod_path: &[String],
+    rel_file: &RepoPath,
+  ) -> Result<(), LintError> {
+    if !vfs.is_file(rel_file) || !self.active_files.insert(rel_file.clone()) {
+      return Ok(());
+    }
+    let outcome = self.discover_active(vfs, mod_path, rel_file);
+    self.active_files.remove(rel_file);
+    outcome
+  }
+
+  fn discover_active(
+    &mut self,
+    vfs: &RepoVfs,
+    mod_path: &[String],
+    rel_file: &RepoPath,
+  ) -> Result<(), LintError> {
+    let raw = vfs.read_utf8(rel_file)?;
+    let Ok(parsed) = syn::parse_file(raw) else {
+      return Ok(());
+    };
+    self.mod_files.insert(mod_path.to_vec(), rel_file.clone());
+    let is_crate_root = mod_path.is_empty();
+
+    for item in &parsed.items {
+      if let Item::Mod(item_mod) = item
+        && !has_cfg_test_attrs(&item_mod.attrs)
+        && item_mod.content.is_none()
+      {
+        let mut child_mod_path = mod_path.to_vec();
+        child_mod_path.push(item_mod.ident.to_string());
+        if let Some(child_rel) = resolve_child_mod_file(vfs, rel_file, is_crate_root, item_mod) {
+          self.discover(vfs, &child_mod_path, &child_rel)?;
+        }
       }
     }
+    self.asts.insert(mod_path.to_vec(), parsed);
+    Ok(())
   }
-  asts.insert(mod_path.to_vec(), parsed);
-  Ok(())
 }
 
 fn resolve_child_mod_file(
   vfs: &RepoVfs,
-  parent_rel: &str,
+  parent_rel: &RepoPath,
   is_crate_root: bool,
   item_mod: &ItemMod,
-) -> Option<String> {
-  let parent_dir = Path::new(parent_rel)
-    .parent()
-    .map_or_else(String::new, |p| normalize_rel_path(&p.to_string_lossy()));
+) -> Option<RepoPath> {
+  let parent_dir = parent_rel.parent_dir();
   for attr in &item_mod.attrs {
     if attr.path().is_ident("path")
       && let Ok(nv) = attr.meta.require_name_value()
       && let syn::Expr::Lit(el) = &nv.value
       && let syn::Lit::Str(s) = &el.lit
     {
-      let candidate = resolve_posix_join(&parent_dir, &s.value());
-      return vfs.is_file(&candidate).then_some(candidate);
+      let candidate = resolve_posix_join(parent_dir, &s.value());
+      return vfs.find_file(&candidate).cloned();
     }
   }
   let child = item_mod.ident.to_string();
-  let stem = Path::new(parent_rel).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+  let stem = parent_rel.file_stem();
   let search_dir = if is_crate_root || stem == "mod" {
-    parent_dir
+    parent_dir.to_owned()
   } else if parent_dir.is_empty() {
     stem.to_owned()
   } else {
@@ -361,15 +378,15 @@ fn resolve_child_mod_file(
   };
   let direct =
     if search_dir.is_empty() { format!("{child}.rs") } else { format!("{search_dir}/{child}.rs") };
-  if vfs.is_file(&direct) {
-    return Some(direct);
+  if let Some(path) = vfs.find_file(&direct) {
+    return Some(path.clone());
   }
   let nested = if search_dir.is_empty() {
     format!("{child}/mod.rs")
   } else {
     format!("{search_dir}/{child}/mod.rs")
   };
-  vfs.is_file(&nested).then_some(nested)
+  vfs.find_file(&nested).cloned()
 }
 
 fn collect_prod_idents_in_file(parsed: &syn::File) -> BTreeSet<String> {

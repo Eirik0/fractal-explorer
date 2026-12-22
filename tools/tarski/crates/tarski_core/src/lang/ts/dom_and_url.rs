@@ -20,7 +20,7 @@ use super::queries::{
   ts_diag,
   unwrap_chain_ident,
 };
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 
 const STYLE_RULE: &str = "ts-no-inline-style-attribute";
 const URL_RULE: &str = "ts-safe-url-sink";
@@ -33,13 +33,18 @@ const OPEN_RECEIVERS: &[&str] = &["globalThis", "self", "window"];
 const SAFE_LITERAL_SCHEMES: &[&str] = &["https://", "http://", "blob:", "#", "./", "../"];
 
 /// Run `ts-no-inline-style-attribute` and `ts-safe-url-sink` across `program`.
-pub(super) fn check(rel: &str, source: &str, program: &Program<'_>, diags: &mut Vec<Diagnostic>) {
+pub(super) fn check(
+  rel: &RepoPath,
+  source: &str,
+  program: &Program<'_>,
+  diags: &mut Vec<Diagnostic>,
+) {
   let mut visitor = DomAndUrlVisitor { rel, source, diags };
   visitor.visit_program(program);
 }
 
 struct DomAndUrlVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   diags: &'a mut Vec<Diagnostic>,
 }

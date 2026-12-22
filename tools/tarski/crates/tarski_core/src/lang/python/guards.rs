@@ -6,7 +6,13 @@ use ruff_python_ast::visitor::{Visitor, walk_stmt};
 use ruff_python_ast::{Decorator, Expr, Number, Parameters, Stmt, StmtClassDef};
 
 use super::syntax::{is_docstring_stmt, line_and_span, parse_python_315, tail_attr_name};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
+use crate::rules::{
+  RULE_NO_AMBIGUOUS_BOOL_PARAMS,
+  RULE_NO_NESTED_NAMED_FNS,
+  RULE_PROP_CASE_BOUND,
+  RULE_TEST_PROP_TAIL_BAND,
+};
 
 const AMBIGUOUS_BOOL_PARAM_MIN: usize = 2;
 const MAX_TIER1_HYPOTHESIS_EXAMPLES: u64 = 60;
@@ -40,7 +46,7 @@ pub(crate) fn python_file_has_executable_code(source: &str) -> bool {
 }
 
 pub(super) fn check_python_signatures_and_bodies(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   body: &[Stmt],
   diags: &mut Vec<Diagnostic>,
@@ -56,7 +62,7 @@ pub(super) fn check_python_signatures_and_bodies(
             Diagnostic::error(
               rel,
               line,
-              "no-ambiguous-bool-params",
+              RULE_NO_AMBIGUOUS_BOOL_PARAMS,
               format!(
                 "Public function '{}' has {bool_count} positional `bool` parameters; use keyword-only `*` flags or an enum/dataclass.",
                 fn_def.name
@@ -83,7 +89,7 @@ pub(super) fn check_python_signatures_and_bodies(
               Diagnostic::error(
                 rel,
                 line,
-                "no-ambiguous-bool-params",
+                RULE_NO_AMBIGUOUS_BOOL_PARAMS,
                 format!(
                   "Public method '{}.{}' has {bool_count} positional `bool` parameters; use keyword-only `*` flags or an enum/dataclass.",
                   cls_def.name, method.name
@@ -107,7 +113,7 @@ pub(super) fn check_python_signatures_and_bodies(
 }
 
 pub(super) fn check_python_test_properties(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   body: &[Stmt],
   diags: &mut Vec<Diagnostic>,
@@ -120,7 +126,7 @@ pub(super) fn check_python_test_properties(
 }
 
 fn check_test_stmt_sequence<'a>(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   stmts: &'a [Stmt],
   first_prop: &mut Option<(&'a str, usize)>,
@@ -144,7 +150,7 @@ fn check_test_stmt_sequence<'a>(
               Diagnostic::error(
                 rel,
                 line,
-                "prop-case-bound",
+                RULE_PROP_CASE_BOUND,
                 format!(
                   "Hypothesis property test '{name}' must declare `@settings(max_examples=1..{MAX_TIER1_HYPOTHESIS_EXAMPLES})`."
                 ),
@@ -159,7 +165,7 @@ fn check_test_stmt_sequence<'a>(
             Diagnostic::error(
               rel,
               line,
-              "test-prop-tail-band",
+              RULE_TEST_PROP_TAIL_BAND,
               format!(
                 "Deterministic test '{name}' appears after Hypothesis `@given` test '{prop_name}' (line {prop_line}); keep property tests in a contiguous tail band."
               ),
@@ -202,7 +208,7 @@ fn is_bool_annotation(expr: &Expr) -> bool {
 }
 
 struct NestedDefVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   fn_depth: usize,
   diags: &'a mut Vec<Diagnostic>,
@@ -217,7 +223,7 @@ impl<'a> Visitor<'a> for NestedDefVisitor<'_> {
           Diagnostic::error(
             self.rel,
             line,
-            "no-nested-named-fns",
+            RULE_NO_NESTED_NAMED_FNS,
             format!(
               "Nested named `def {}` inside a function or method body is forbidden; lift to a module/class `_helper` or use a lambda.",
               fn_def.name

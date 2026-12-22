@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
-use super::check_target_dag_and_portability;
+use super::{check_target_dag_and_portability, check_target_dag_and_portability_file};
 use crate::config::{GeneralConfig, ProjectIdentityConfig, Stratum, TargetSpec, TarskiConfig};
+use crate::diagnostics::RepoPath;
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
@@ -54,7 +55,7 @@ demo_widget_allowed_in_exempt_dictionary
 
   let cfg = TarskiConfig {
     general: GeneralConfig {
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: RepoPath::new("project.toml"),
       ..GeneralConfig::default()
     },
     project: ProjectIdentityConfig {
@@ -99,9 +100,8 @@ demo_widget_allowed_in_exempt_dictionary
     ..TarskiConfig::default()
   };
 
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
   let mut diags = Vec::new();
-  check_target_dag_and_portability(&vfs, &cfg, &file_set, &mut diags).expect("dag check");
+  check_target_dag_and_portability(&vfs, &cfg, &mut diags).expect("dag check");
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
 
   assert!(
@@ -136,4 +136,60 @@ demo_widget_allowed_in_exempt_dictionary
     1,
     "expected portability hit only on tools/a/helper.py (not exempt dictionary): {diags:?}"
   );
+}
+
+#[test]
+fn emits_target_dag_paths_without_panicking_on_empty_escaping_or_trailing_slash_cargo_manifest() {
+  let vfs = RepoVfs::from_utf8_memory([
+    ("project.toml", ""),
+    ("crates/app_core/Cargo.toml", "[package]\nname = \"app_core\"\nversion = \"0.1.0\"\n"),
+    ("crates/app_core/src/lib.rs", "pub fn ok() {}\n"),
+  ]);
+  let project_path = RepoPath::new("project.toml");
+  let cfg = TarskiConfig {
+    general: GeneralConfig {
+      project_manifest_path: project_path.clone(),
+      ..GeneralConfig::default()
+    },
+    targets: vec![
+      TargetSpec {
+        cargo_manifest: Some(String::new()),
+        id: "empty-manifest".to_owned(),
+        paths: vec!["project.toml".to_owned()],
+        stratum: Stratum::S0,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        cargo_manifest: Some("../escape/Cargo.toml".to_owned()),
+        id: "escaping-manifest".to_owned(),
+        paths: vec!["project.toml".to_owned()],
+        stratum: Stratum::S0,
+        ..TargetSpec::default()
+      },
+      TargetSpec {
+        cargo_manifest: Some("crates/app_core/Cargo.toml/".to_owned()),
+        cargo_package: Some("app_core".to_owned()),
+        id: "trailing-slash-manifest".to_owned(),
+        paths: vec!["crates/app_core/**".to_owned()],
+        stratum: Stratum::S1,
+        ..TargetSpec::default()
+      },
+    ],
+    ..TarskiConfig::default()
+  };
+
+  let mut batch_diags = Vec::new();
+  check_target_dag_and_portability(&vfs, &cfg, &mut batch_diags).expect("batch dag check");
+  let mut single_diags = Vec::new();
+  check_target_dag_and_portability_file(&vfs, &cfg, &project_path, &mut single_diags)
+    .expect("single-file dag check");
+
+  for diags in [&batch_diags, &single_diags] {
+    for target_id in ["empty-manifest", "escaping-manifest", "trailing-slash-manifest"] {
+      assert!(
+        diags.iter().any(|d| d.rule == "target-dag-paths" && d.message.contains(target_id)),
+        "expected target-dag-paths diagnostic for {target_id}: {diags:?}"
+      );
+    }
+  }
 }

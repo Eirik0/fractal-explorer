@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use super::check_doc_command_parity;
 use crate::config::TarskiConfig;
 use crate::testing::txtar::parse_txtar;
@@ -46,21 +44,29 @@ let msg = "just ignored_in_rust_fence";
 Live recipe `just check-mutants` passes, while unknown `just nonexistent-style-cmd` must fail.
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let file_set: BTreeSet<&str> = vfs.files().iter().map(String::as_str).collect();
   let mut diags = Vec::new();
   let cfg = TarskiConfig::default();
-  check_doc_command_parity(&vfs, &cfg, &file_set, &mut diags).expect("doc parity");
+  check_doc_command_parity(&vfs, &cfg, &mut diags).expect("doc parity");
 
   let flagged: Vec<(&str, &str)> =
     diags.iter().map(|d| (d.file.as_str(), d.message.as_str())).collect();
   assert_eq!(diags.len(), 4, "{flagged:?}");
   assert!(diags.iter().all(|d| d.rule == "doc-command-parity"));
-  assert!(diags.iter().any(|d| d.file == "AGENTS.md" && d.message.contains("just missing-cmd")));
-  assert!(diags.iter().any(|d| d.file == "AGENTS.md" && d.message.contains("just check-s0-fast")));
   assert!(
-    diags.iter().any(|d| d.file == "README.md" && d.message.contains("just stale-shell-cmd"))
+    diags.iter().any(|d| d.file.as_str() == "AGENTS.md" && d.message.contains("just missing-cmd"))
+  );
+  assert!(
+    diags
+      .iter()
+      .any(|d| d.file.as_str() == "AGENTS.md" && d.message.contains("just check-s0-fast"))
+  );
+  assert!(
+    diags
+      .iter()
+      .any(|d| d.file.as_str() == "README.md" && d.message.contains("just stale-shell-cmd"))
   );
   assert!(diags.iter().any(|d| {
-    d.file == "docs/style/02_testing.md" && d.message.contains("just nonexistent-style-cmd")
+    d.file.as_str() == "docs/style/02_testing.md"
+      && d.message.contains("just nonexistent-style-cmd")
   }));
 }

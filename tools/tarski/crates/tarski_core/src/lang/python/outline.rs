@@ -8,7 +8,7 @@ use ruff_python_ast::{CmpOp, Expr, ExprContext, Stmt, StmtClassDef, StmtFunction
 use ruff_text_size::Ranged;
 
 use super::syntax::{is_docstring_stmt, line_and_span, tail_attr_name};
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 use crate::rules::ordering::{BandEntry, check_monotonic_bands};
 use crate::rules::stepdown::{StepdownNode, check_tiered_call_dag_stepdown};
 
@@ -18,7 +18,7 @@ const CLASS_TIER_PUBLIC: u8 = 2;
 const CLASS_TIER_PRIVATE: u8 = 3;
 
 pub(super) fn check_python_module_and_classes(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   body: &[Stmt],
   diags: &mut Vec<Diagnostic>,
@@ -33,7 +33,7 @@ pub(super) fn check_python_module_and_classes(
 }
 
 fn check_module_import_band_and_tail_main(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   body: &[Stmt],
   diags: &mut Vec<Diagnostic>,
@@ -86,7 +86,7 @@ struct ModuleDefEntry<'a> {
 }
 
 fn check_module_public_first_and_stepdown(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   body: &[Stmt],
   diags: &mut Vec<Diagnostic>,
@@ -176,7 +176,7 @@ fn check_module_public_first_and_stepdown(
 }
 
 fn check_class_outline(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   cls_def: &StmtClassDef,
   diags: &mut Vec<Diagnostic>,

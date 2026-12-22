@@ -1,12 +1,19 @@
 use super::check_rust_item_spacing;
-use crate::diagnostics::{ByteSpan, Diagnostic, apply_text_edits, select_non_overlapping_edits};
+use crate::diagnostics::{
+  ByteSpan,
+  Diagnostic,
+  RepoPath,
+  apply_text_edits,
+  select_non_overlapping_edits,
+};
 use crate::rules::comments::scan_rust_comment_spans;
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 
 fn run_spacing(rel: &str, src: &str) -> Vec<Diagnostic> {
   let parsed = syn::parse_file(src).expect("parse rust");
   let lines = LineIndex::new(src);
-  let ctx = SourceLineCtx { rel, source: src, lines: &lines };
+  let path = RepoPath::new(rel);
+  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
   let comments: Vec<ByteSpan> = scan_rust_comment_spans(src).into_iter().map(|c| c.span).collect();
   let mut diags = Vec::new();
   check_rust_item_spacing(&ctx, &comments, &parsed, &mut diags);
@@ -72,7 +79,11 @@ impl Holder {
   let lines: Vec<usize> = bad_diags.iter().map(|d| d.line).collect();
   assert_eq!(lines, vec![5, 10, 13]);
 
-  let edits = select_non_overlapping_edits(missing, "crates/demo/src/missing_gaps.rs", &bad_diags);
+  let edits = select_non_overlapping_edits(
+    missing,
+    &RepoPath::new("crates/demo/src/missing_gaps.rs"),
+    &bad_diags,
+  );
   let fixed = apply_text_edits(missing, &edits).unwrap();
   assert!(
     fixed.contains("  pub fn one() {}\n\n  // Comment without a blank line above it still lacks a blank separator.\n  pub fn two() {}"),

@@ -2,6 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use tarski_core::diagnostics::RepoPath;
+
 use super::{check_symbols, inspect_artifact_bytes, is_software_fma_symbol};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -61,14 +63,16 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
     0x03, b'e', b'n', b'v', 0x03, b'f', b'm', b'a', 0x00, 0x00, // env.fma
     0x03, b'e', b'n', b'v', 0x08, b'a', b'v', b'x', b'2', b'_', b'f', b'm', b'a', 0x00, 0x00,
   ];
-  let hits = inspect_artifact_bytes("test.wasm", wasm_with_fma).expect("valid wasm");
+  let hits =
+    inspect_artifact_bytes(&RepoPath::new("test.wasm"), wasm_with_fma).expect("valid wasm");
   assert_eq!(hits, vec!["env::fma".to_owned()]);
 
   let clean_wasm: &[u8] = &[
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x02, 0x10,
     0x01, 0x03, b'e', b'n', b'v', 0x08, b'a', b'v', b'x', b'2', b'_', b'f', b'm', b'a', 0x00, 0x00,
   ];
-  let clean_hits = inspect_artifact_bytes("clean.wasm", clean_wasm).expect("valid clean wasm");
+  let clean_hits =
+    inspect_artifact_bytes(&RepoPath::new("clean.wasm"), clean_wasm).expect("valid clean wasm");
   assert_eq!(clean_hits, Vec::<String>::new());
 
   let mut rlib_archive = b"!<arch>\n".to_vec();
@@ -86,8 +90,8 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
   if rlib_archive.len() % 2 == 1 {
     rlib_archive.push(b'\n');
   }
-  let rlib_hits =
-    inspect_artifact_bytes("lib_compute_engine.rlib", &rlib_archive).expect("valid wasm rlib");
+  let rlib_hits = inspect_artifact_bytes(&RepoPath::new("lib_compute_engine.rlib"), &rlib_archive)
+    .expect("valid wasm rlib");
   assert_eq!(rlib_hits, vec!["env::fma".to_owned()]);
 
   // Stripped Wasm module with 1 defined function body (Code section) and no `name` section fails.
@@ -97,7 +101,8 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
     0x03, 0x02, 0x01, 0x00, // function section: 1 func of type 0
     0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b, // code section: 1 empty body
   ];
-  let err = inspect_artifact_bytes("stripped.wasm", stripped_wasm).expect_err("must reject strip");
+  let err = inspect_artifact_bytes(&RepoPath::new("stripped.wasm"), stripped_wasm)
+    .expect_err("must reject strip");
   assert!(err.to_string().contains("stripped wasm binary"));
 
   // Relocatable Wasm object with Code section and `linking` WASM_SYMBOL_TABLE defining `fma`
@@ -112,8 +117,8 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
     0x00, 0x00, 0x00, // SYMTAB_FUNCTION (0), flags = 0, index = 0
     0x03, b'f', b'm', b'a', // function symbol name "fma"
   ]);
-  let linking_hits =
-    inspect_artifact_bytes("linking_fma.o", &linking_with_fma).expect("valid linking symbol table");
+  let linking_hits = inspect_artifact_bytes(&RepoPath::new("linking_fma.o"), &linking_with_fma)
+    .expect("valid linking symbol table");
   assert_eq!(linking_hits, vec!["fma".to_owned()]);
 
   // Empty `linking` section (0 function symbols) with Code bodies must fail closed.
@@ -123,8 +128,8 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
     0x07, b'l', b'i', b'n', b'k', b'i', b'n', b'g', // section name "linking"
     0x02, // linking metadata version 2, 0 subsections
   ]);
-  let empty_err =
-    inspect_artifact_bytes("empty_linking.o", &empty_linking).expect_err("must reject empty table");
+  let empty_err = inspect_artifact_bytes(&RepoPath::new("empty_linking.o"), &empty_linking)
+    .expect_err("must reject empty table");
   assert!(empty_err.to_string().contains("stripped wasm binary"));
 
   // Malformed `linking` custom section (missing version / truncated subsection) must fail closed.
@@ -133,5 +138,5 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
     0x00, 0x08, // custom section, payload len = 8
     0x07, b'l', b'i', b'n', b'k', b'i', b'n', b'g', // section name "linking", missing version
   ]);
-  inspect_artifact_bytes("malformed_linking.o", &malformed_linking).unwrap_err();
+  inspect_artifact_bytes(&RepoPath::new("malformed_linking.o"), &malformed_linking).unwrap_err();
 }

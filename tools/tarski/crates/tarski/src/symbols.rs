@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use object::read::archive::ArchiveFile;
 use object::{Object, ObjectSymbol};
-use tarski_core::diagnostics::{Diagnostic, LintError, normalize_rel_path};
+use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath};
 use wasmparser::{KnownCustom, Linking, Name, Parser, Payload, SymbolInfo};
 
 const ARCHIVE_MAGIC: &[u8; 8] = b"!<arch>\n";
@@ -25,14 +25,11 @@ pub(crate) fn check_symbols(
     let raw_full = if artifact.is_absolute() { artifact.clone() } else { repo_root.join(artifact) };
     let full = resolve_artifact_path(raw_full);
     let bytes = fs::read(&full).map_err(|source| LintError::Io { path: full.clone(), source })?;
-    let display = full.strip_prefix(repo_root).map_or_else(
-      |_| full.to_string_lossy().into_owned(),
-      |p| normalize_rel_path(&p.to_string_lossy()),
-    );
+    let display = artifact_display_path(repo_root, &full);
     let forbidden = inspect_artifact_bytes(&display, &bytes)?;
     for sym in forbidden {
       diags.push(Diagnostic::error(
-        display.clone(),
+        &display,
         1,
         "forbidden-fma-symbol",
         format!("Forbidden software FMA symbol '{sym}' linked in release artifact."),
@@ -40,6 +37,19 @@ pub(crate) fn check_symbols(
     }
   }
   Ok(diags)
+}
+
+fn artifact_display_path(repo_root: &Path, full: &Path) -> RepoPath {
+  if let Ok(rel) = full.strip_prefix(repo_root)
+    && let Ok(repo_path) = RepoPath::try_new(&rel.to_string_lossy())
+  {
+    return repo_path;
+  }
+  full
+    .file_name()
+    .and_then(|name| name.to_str())
+    .and_then(|name| RepoPath::try_new(name).ok())
+    .unwrap_or_else(|| RepoPath::new("artifact"))
 }
 
 fn resolve_artifact_path(path: PathBuf) -> PathBuf {
@@ -52,7 +62,7 @@ fn resolve_artifact_path(path: PathBuf) -> PathBuf {
   path
 }
 
-fn inspect_artifact_bytes(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintError> {
+fn inspect_artifact_bytes(label: &RepoPath, bytes: &[u8]) -> Result<Vec<String>, LintError> {
   let mut hits = if bytes.starts_with(WASM_MAGIC) {
     inspect_wasm_symbols(label, bytes)?
   } else if bytes.starts_with(ARCHIVE_MAGIC) {
@@ -65,16 +75,16 @@ fn inspect_artifact_bytes(label: &str, bytes: &[u8]) -> Result<Vec<String>, Lint
   Ok(hits)
 }
 
-fn inspect_archive_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintError> {
+fn inspect_archive_symbols(label: &RepoPath, bytes: &[u8]) -> Result<Vec<String>, LintError> {
   let archive = ArchiveFile::parse(bytes).map_err(|err| LintError::Parse {
-    path: label.to_owned(),
+    path: label.clone(),
     message: format!("invalid archive: {err}"),
   })?;
   let mut hits = Vec::new();
   let mut inspected_members = 0usize;
   for member_res in archive.members() {
     let member = member_res.map_err(|err| LintError::Parse {
-      path: label.to_owned(),
+      path: label.clone(),
       message: format!("invalid archive member header: {err}"),
     })?;
     let name = String::from_utf8_lossy(member.name());
@@ -82,33 +92,43 @@ fn inspect_archive_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String>, Lin
       continue;
     }
     let data = member.data(bytes).map_err(|err| LintError::Parse {
-      path: label.to_owned(),
+      path: label.clone(),
       message: format!("invalid archive member '{name}': {err}"),
     })?;
     if data.starts_with(WASM_MAGIC) {
       inspected_members += 1;
-      hits.extend(inspect_wasm_symbols(&format!("{label}({name})"), data)?);
+      hits.extend(inspect_wasm_symbols(label, data).map_err(|err| match err {
+        LintError::Parse { path, message } => {
+          LintError::Parse { path, message: format!("archive member '{name}': {message}") }
+        }
+        other => other,
+      })?);
     } else if object::File::parse(data).is_ok() {
       inspected_members += 1;
-      hits.extend(inspect_native_object_symbols(&format!("{label}({name})"), data)?);
+      hits.extend(inspect_native_object_symbols(label, data).map_err(|err| match err {
+        LintError::Parse { path, message } => {
+          LintError::Parse { path, message: format!("archive member '{name}': {message}") }
+        }
+        other => other,
+      })?);
     }
   }
   if inspected_members == 0 {
     return Err(LintError::Parse {
-      path: label.to_owned(),
+      path: label.clone(),
       message: "archive contains zero symbol-bearing object or wasm members".to_owned(),
     });
   }
   Ok(hits)
 }
 
-fn inspect_wasm_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintError> {
+fn inspect_wasm_symbols(label: &RepoPath, bytes: &[u8]) -> Result<Vec<String>, LintError> {
   let mut hits = Vec::new();
   let mut code_body_count = 0u32;
   let mut saw_symbol_metadata = false;
   for payload in Parser::new(0).parse_all(bytes) {
     let payload = payload.map_err(|err| LintError::Parse {
-      path: label.to_owned(),
+      path: label.clone(),
       message: format!("invalid wasm binary: {err}"),
     })?;
     match payload {
@@ -118,7 +138,7 @@ fn inspect_wasm_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintEr
       Payload::ImportSection(reader) => {
         for import_res in reader.into_imports() {
           let import = import_res.map_err(|err| LintError::Parse {
-            path: label.to_owned(),
+            path: label.clone(),
             message: format!("invalid wasm import: {err}"),
           })?;
           if is_software_fma_symbol(import.name) {
@@ -139,7 +159,7 @@ fn inspect_wasm_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintEr
         }
         _ if reader.name() == "linking" => {
           return Err(LintError::Parse {
-            path: label.to_owned(),
+            path: label.clone(),
             message: "malformed wasm `linking` custom section".to_owned(),
           });
         }
@@ -150,7 +170,7 @@ fn inspect_wasm_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintEr
   }
   if code_body_count > 0 && !saw_symbol_metadata {
     return Err(LintError::Parse {
-      path: label.to_owned(),
+      path: label.clone(),
       message: "stripped wasm binary lacks `name` or `linking` symbol sections".to_owned(),
     });
   }
@@ -158,20 +178,20 @@ fn inspect_wasm_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintEr
 }
 
 fn collect_wasm_linking_symbols(
-  label: &str,
+  label: &RepoPath,
   linking_reader: &wasmparser::LinkingSectionReader<'_>,
   hits: &mut Vec<String>,
 ) -> Result<bool, LintError> {
   let mut saw_function_symbols = false;
   for subsection_res in linking_reader.subsections() {
     let subsection = subsection_res.map_err(|err| LintError::Parse {
-      path: label.to_owned(),
+      path: label.clone(),
       message: format!("invalid wasm linking subsection: {err}"),
     })?;
     if let Linking::SymbolTable(map) = subsection {
       for sym_res in map {
         let sym = sym_res.map_err(|err| LintError::Parse {
-          path: label.to_owned(),
+          path: label.clone(),
           message: format!("invalid wasm symbol table entry: {err}"),
         })?;
         if let SymbolInfo::Func { name: Some(name), .. } = sym {
@@ -204,9 +224,9 @@ fn collect_wasm_function_names(
   saw_function_names
 }
 
-fn inspect_native_object_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String>, LintError> {
+fn inspect_native_object_symbols(label: &RepoPath, bytes: &[u8]) -> Result<Vec<String>, LintError> {
   let obj = object::File::parse(bytes).map_err(|err| LintError::Parse {
-    path: label.to_owned(),
+    path: label.clone(),
     message: format!("unsupported binary object format: {err}"),
   })?;
   let mut hits = Vec::new();
@@ -233,7 +253,7 @@ fn inspect_native_object_symbols(label: &str, bytes: &[u8]) -> Result<Vec<String
   }
   if total_entries == 0 {
     return Err(LintError::Parse {
-      path: label.to_owned(),
+      path: label.clone(),
       message: "stripped binary object has zero symbol or import entries".to_owned(),
     });
   }

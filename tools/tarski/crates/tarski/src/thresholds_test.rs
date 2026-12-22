@@ -11,6 +11,7 @@ use tarski_core::config::{
   ThresholdSpec,
   TopologyConfig,
 };
+use tarski_core::diagnostics::RepoPath;
 
 use super::check_thresholds;
 use crate::repo_io::run_git_stdout;
@@ -48,7 +49,7 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
 
   let mut cfg = sample_config();
   cfg.topology.allowed_suppression_paths =
-    BTreeSet::from(["crates/core/src/lib.rs".to_owned(), "web-ui/src/cast.ts".to_owned()]);
+    BTreeSet::from([RepoPath::new("crates/core/src/lib.rs"), RepoPath::new("web-ui/src/cast.ts")]);
   let diags = check_thresholds(&temp, &cfg, Some("main")).expect("threshold check");
   let files: BTreeSet<&str> = diags.iter().map(|d| d.file.as_str()).collect();
 
@@ -61,7 +62,7 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
   );
   assert!(files.contains("tarski.toml"), "expected tarski.toml rejection: {diags:?}");
   assert!(
-    diags.iter().any(|d| d.file == "tarski.toml" && d.message.contains("max_file_lines")),
+    diags.iter().any(|d| d.file.as_str() == "tarski.toml" && d.message.contains("max_file_lines")),
     "expected non-positive threshold rejection for max_file_lines = 0: {diags:?}"
   );
   assert!(files.contains("project.toml"), "expected project.toml suppression path: {diags:?}");
@@ -69,7 +70,7 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
 }
 
 #[test]
-fn detects_untracked_s1_edits_and_recreated_baseline_while_allowing_s0_only_changes() {
+fn detects_untracked_s1_edits_and_recreated_waivers_while_allowing_s0_only_changes() {
   let temp = make_temp_dir("thresholds_untracked");
   git(&temp, &["init", "--template=", "-b", "main"]);
 
@@ -90,7 +91,7 @@ fn detects_untracked_s1_edits_and_recreated_baseline_while_allowing_s0_only_chan
     temp.join("tarski_waivers.toml"),
     "[entries]\n\"crates/core/src/new_untracked.rs\" = [\"colocated-test\"]\n",
   )
-  .expect("recreate baseline");
+  .expect("recreate waivers");
 
   let diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("untracked s1 check");
   let files: BTreeSet<&str> = diags.iter().map(|d| d.file.as_str()).collect();
@@ -136,7 +137,7 @@ fn rejects_extra_waiver_rule_added_onto_renamed_path() {
   let cfg = sample_config();
   let extra_rule_diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("extra rule check");
   assert_eq!(extra_rule_diags.len(), 1);
-  assert_eq!(extra_rule_diags[0].file, "tarski_waivers.toml");
+  assert_eq!(extra_rule_diags[0].file.as_str(), "tarski_waivers.toml");
   drop(fs::remove_dir_all(&temp));
 }
 
@@ -195,21 +196,21 @@ fn preserves_allowed_suppression_path_across_git_mv_and_rejects_duplicates() {
 
   let mut renamed_cfg = sample_config();
   renamed_cfg.topology.allowed_suppression_paths = BTreeSet::from([
-    "tools/ci/decoders.py".to_owned(),
-    "web-ui/src/new_dir/transport.ts".to_owned(),
+    RepoPath::new("tools/ci/decoders.py"),
+    RepoPath::new("web-ui/src/new_dir/transport.ts"),
   ]);
   let diags = check_thresholds(&temp, &renamed_cfg, Some("HEAD")).expect("rename check");
   assert!(diags.is_empty(), "1-for-1 git mv suppression carry must pass: {diags:?}");
 
   let mut dup_cfg = sample_config();
   dup_cfg.topology.allowed_suppression_paths = BTreeSet::from([
-    "tools/ci/decoders.py".to_owned(),
-    "web-ui/src/old_dir/transport.ts".to_owned(),
-    "web-ui/src/new_dir/transport.ts".to_owned(),
+    RepoPath::new("tools/ci/decoders.py"),
+    RepoPath::new("web-ui/src/old_dir/transport.ts"),
+    RepoPath::new("web-ui/src/new_dir/transport.ts"),
   ]);
   let dup_diags = check_thresholds(&temp, &dup_cfg, Some("HEAD")).expect("dup check");
   assert_eq!(dup_diags.len(), 1);
-  assert_eq!(dup_diags[0].file, "project.toml");
+  assert_eq!(dup_diags[0].file.as_str(), "project.toml");
   drop(fs::remove_dir_all(&temp));
 }
 
@@ -255,7 +256,7 @@ fn populate_base_repo(temp: &Path) {
     temp.join("tarski_waivers.toml"),
     "[entries]\n\"tools/old.py\" = [\"py-call-stepdown\"]\n",
   )
-  .expect("write baseline");
+  .expect("write waivers");
   fs::write(temp.join("tarski.toml"), sample_tarski_toml()).expect("write tarski");
   git(temp, &["add", "."]);
   git_commit(temp, "base");
@@ -283,11 +284,11 @@ agents_md_soft_max_bytes = 15000
 banned_barrel_filenames = ["index.ts"]
 banned_extensions = [".js"]
 banned_hub_stems = ["utils"]
-baseline_path = "tarski_waivers.toml"
 max_directory_stems = 12
 max_doc_fence_columns = 100
 max_file_bytes = 46080
 max_file_lines = 800
+waivers_path = "tarski_waivers.toml"
 
 [topology]
 allowed_suppression_paths = ["tools/ci/decoders.py"]
@@ -303,17 +304,17 @@ fn sample_config() -> TarskiConfig {
   TarskiConfig {
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
-      agents_md_path: "AGENTS.md".to_owned(),
+      agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
-      baseline_path: "tarski_waivers.toml".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: RepoPath::new("project.toml"),
+      waivers_path: RepoPath::new("tarski_waivers.toml"),
     },
     targets: vec![
       TargetSpec {
@@ -343,22 +344,22 @@ fn sample_config() -> TarskiConfig {
       },
     ],
     topology: TopologyConfig {
-      allowed_suppression_paths: BTreeSet::from(["tools/ci/decoders.py".to_owned()]),
+      allowed_suppression_paths: BTreeSet::from([RepoPath::new("tools/ci/decoders.py")]),
       ..TopologyConfig::default()
     },
     thresholds: vec![
       ThresholdSpec {
-        file: ".clippy.toml".to_owned(),
+        file: RepoPath::new(".clippy.toml"),
         format: "toml".to_owned(),
         keys: vec!["too-many-lines-threshold".to_owned()],
       },
       ThresholdSpec {
-        file: ".oxlintrc.json".to_owned(),
+        file: RepoPath::new(".oxlintrc.json"),
         format: "json".to_owned(),
         keys: vec!["rules.eslint/complexity.1.max".to_owned()],
       },
       ThresholdSpec {
-        file: "tarski.toml".to_owned(),
+        file: RepoPath::new("tarski.toml"),
         format: "toml".to_owned(),
         keys: vec!["general.max_file_lines".to_owned()],
       },

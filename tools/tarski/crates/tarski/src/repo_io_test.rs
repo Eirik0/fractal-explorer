@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::fs;
 
+use tarski_core::diagnostics::RepoPath;
+
 use super::{
   discover_repo_files,
   discover_workspace_crate_names,
@@ -45,10 +47,10 @@ fn discovers_non_git_workspace_files_crate_names_and_git_binary() {
   let discovered = discover_repo_files(&temp).expect("discover files");
   assert_eq!(
     discovered,
-    vec![
-      "Cargo.toml".to_owned(),
-      "crates/app-core/Cargo.toml".to_owned(),
-      "crates/app-core/src/lib.rs".to_owned(),
+    [
+      RepoPath::new("Cargo.toml"),
+      RepoPath::new("crates/app-core/Cargo.toml"),
+      RepoPath::new("crates/app-core/src/lib.rs"),
     ]
   );
   assert_eq!(discover_workspace_crate_names(&temp), BTreeSet::from(["app_core".to_owned()]));

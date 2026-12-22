@@ -14,10 +14,19 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`, with
 dependencies run optimized):
 
 - **`tarski_core` (`tools/tarski/crates/tarski_core/`):** Pure, zero-Git, zero-symbol-parser
-  verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots (`check_vfs`,
-  `check_vfs_raw`, `check_vfs_domains` over `CheckDomain`, `check_file`, `fix_vfs_domains`,
-  `fix_file_in_vfs`, and `resolve_proof_links_in_file`), returning `Diagnostic` records with
-  optional UTF-8 `ByteSpan` highlights and non-overlapping `TextEdit` records.
+  verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots keyed by non-empty,
+  repo-contained `RepoPath(Arc<str>)` paths (`RepoPath::try_new` + `#[serde(try_from = "String")]`
+  reject empty paths and `..` escapes, assert-backed `RepoPath::new` serves statically valid
+  literals, POSIX `file_name`/`file_stem`/`extension`/`has_ext` accessors eliminate `Path::new`
+  across analyzers, zero `Deref`/blanket `From<&str>`/`PartialEq<str>`, `is_file`/`read_bytes`/
+  `read_utf8` and single-file entrypoints `check_file`, `fix_file_in_vfs`,
+  `resolve_proof_links_in_file`, and `select_non_overlapping_edits` take `&RepoPath` directly, and
+  `find_file(&str) -> Option<&RepoPath>` resolves raw repo-relative probes without allocating),
+  `config/waivers.rs` (`waivers_path` / `stale-waiver` / `WaiverMap`),
+  `TarskiConfig::{is_policy_manifest, is_policy_or_waiver_manifest}`, semantic `WatchedInputs`
+  (`watched_inputs`), and sole public verification entrypoints (`check_vfs`, `check_vfs_raw`,
+  `check_vfs_domains`, `check_file`, `fix_vfs_domains`, `fix_file_in_vfs`) returning `Diagnostic`
+  records with optional UTF-8 `ByteSpan` highlights and non-overlapping `TextEdit` records.
 - **`tarski_lsp` (`tools/tarski/crates/tarski_lsp/`):** Zero-dependency JSON-RPC 2.0
   `Content-Length` `stdio` Language Server (`LspServer`, `transport`, `uri`, and `WorkspaceSession`)
   combining `RepoVfs::with_overlay(...)`, exact UTF-8 <-> UTF-16 range translation,
@@ -25,8 +34,9 @@ dependencies run optimized):
   TypeScript, Python, CSS, HTML, TOML, JSON/JSONC, Markdown, and dictionaries synchronously on
   `didOpen`/`didChange`/`didSave` with zero `.venv` or subprocess dependency, patching tracked files
   `O(1)` in memory on `didSave` while refreshing peer open buffers, and advertising
-  `TarskiConfig`-derived `experimental.watchGlobs`), `quickfix` + `source.fixAll.tarski`
-  CodeActions, and clickable `<id>#<slug>` `proof-ref:` `DocumentLink`s.
+  `tarski_core::watched_inputs`-derived `experimental.watchGlobs` + `experimental.ignoredDirs` at
+  `initialize`), `quickfix` + `source.fixAll.tarski` CodeActions, and clickable `<id>#<slug>`
+  `proof-ref:` `DocumentLink`s.
 - **`tarski` (`tools/tarski/crates/tarski/`):** Single `[[bin]]` host exposing `check`
   (`--domain=<all|topology|proofs|rust|ts|python|css|html>[,...]`,
   `--format=human|agent-jsonl|github` with automatic `github` annotation output under
@@ -62,20 +72,27 @@ dependencies run optimized):
      `**Symbols:**` parity, and `DocumentLink` resolution), `text_fix` (`LineIndex`, trivia
      attachment, and slot permutation), and `rust_cfg` (`#[cfg(test)]` predicates).
    - **Hoisted crate/manifest graphs (`crate::rust_graph`, `crate::toml_scan`) & `topology/`:**
-     `crate::rust_graph` (`rust_graph/{scan,visibility,deps}.rs`) provides the shared
+     `crate::rust_graph` (`rust_graph/{scan,visibility,deps}.rs`) provides the single-pass
      macro-token-aware production crate scanner powering `rust-mod-cycle`, `rust-test-only-pub`
      (top-level `pub(crate)`/`pub(super)` items with zero production callers outside the defining
      module and zero transitive signature exposure), and `rust-test-only-dep` (`Cargo.toml`
-     `[dependencies]`/`[build-dependencies]` with zero production references), sharing
-     `crate::toml_scan` with `topology/`. `topology/` enforces directory-level stem budgets in batch
-     `check_vfs_raw`, plus file-scoped strata isolation, file budgets, `doc-path-parity` (verifying
-     repo-rooted inline-code paths across `AGENTS.md`, `README.md`, `.agents/`, and `docs/`),
-     `knip-contract-parity` (`knip.json` `!` production entry parity), `prod-test-exclusion`
-     (`tsconfig.json` and `knip.json` `!` production `*_test.ts` / `**/testing/**` / `**/*_test/**`
-     exclusion parity plus `#[cfg(test)]` enforcement on production Rust `mod` mounts targeting test
-     paths), `test-helper-in-testing-dir` / `duplicate-test-layout` / `testing-dir-flat`, and
-     `review-specialist-overlap` (pairwise disjointness across `[[review.specialists]]`) in both
-     `check_vfs_raw` and `check_file`.
+     `[dependencies]`/`[build-dependencies]` with zero production references) across both
+     `check_vfs_domains` and `check_file`, sharing `crate::toml_scan` with `lang/` and `topology/`.
+     `topology/` (`naming_and_budgets`, `strata_and_deps` + `strata_and_deps/python`, `target_dag`,
+     `manifest_freshness`, `test_layout`, `prop_tests`, `toolchain_parity`, `doc_parity`,
+     `config_sort`, `cspell`) enforces directory-level stem budgets in batch `check_vfs_raw`, plus
+     file-scoped strata isolation, file budgets, `doc-path-parity` (verifying repo-rooted
+     inline-code paths across `AGENTS.md`, `README.md`, `.agents/`, and `docs/`),
+     `duplicate-crate-sync` / `toolchain-parity` across all peer manifests (`.clippy.toml`,
+     `deny.toml`, `mise.toml`, `.github/ci.toml`, `rust-toolchain.toml`,
+     `.github/workflows/release.yaml`), `knip-contract-parity` (`knip.json` `!` production entry
+     parity), `prod-test-exclusion` (`tsconfig.json` and `knip.json` `!` production `*_test.ts` /
+     `**/testing/**` / `**/*_test/**` exclusion parity plus `#[cfg(test)]` enforcement on production
+     Rust `mod` mounts targeting test paths), `test-helper-in-testing-dir` / `duplicate-test-layout`
+     / `testing-dir-flat`, `cspell-dictionary-format` / `cspell-dictionary-parity` (`.cspell.json`
+     <-> `tools/dictionaries/*.txt` lowercase `[a-z]+` format, sorting, and global-attachment
+     parity), and `review-specialist-overlap` (pairwise disjointness across
+     `[[review.specialists]]`) in both `check_vfs_raw` and `check_file`.
    - **Uniform language analyzers (`lang/`):** `lang.rs` dispatches each file once to its language
      analyzer (`css`, `html`, `markdown`, `python`, `rust`, `ts`), parsing `.rs`, `.ts`, `.py`,
      `.css`, and `.html` at most once per `check_vfs_raw` or `check_file` call. Adding a rule to any

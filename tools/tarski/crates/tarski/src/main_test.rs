@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use tarski_core::CheckDomain;
-use tarski_core::diagnostics::{Diagnostic, TextEdit};
+use tarski_core::diagnostics::{Diagnostic, RepoPath, TextEdit};
 
 use super::{OutputFormat, Subcommand, emit_diagnostics, parse_cli, run_cli};
 
@@ -94,10 +94,15 @@ fn parse_cli_handles_domain_lists_and_default_format_override() {
 fn github_format_emits_escaped_workflow_command_annotations() {
   let mut out = Vec::new();
   let mut err = Vec::new();
-  let mut warning = Diagnostic::error("docs/guide.md", 4, "doc-note", "advisory");
+  let mut warning = Diagnostic::error(&RepoPath::new("docs/guide.md"), 4, "doc-note", "advisory");
   warning.severity = "warning".to_owned();
   let diags = vec![
-    Diagnostic::error("ui/a,b:c.css", 12, "css-no-important", "100% forbidden\r\n next line"),
+    Diagnostic::error(
+      &RepoPath::new("ui/a,b:c.css"),
+      12,
+      "css-no-important",
+      "100% forbidden\r\n next line",
+    ),
     warning,
   ];
   emit_diagnostics(&diags, OutputFormat::Github, false, &mut out, &mut err);
@@ -114,9 +119,10 @@ fn github_format_emits_escaped_workflow_command_annotations() {
 
 #[test]
 fn agent_jsonl_and_human_outputs_surface_fixable_hints() {
-  let fixable = Diagnostic::error("ui/a.css", 2, "css-property-order", "unsorted")
-    .with_edit(TextEdit::new("ui/a.css", 0, 4, "top: 0;"));
-  let non_fixable = Diagnostic::error("ui/a.css", 5, "css-no-important", "forbidden");
+  let css_path = RepoPath::new("ui/a.css");
+  let fixable = Diagnostic::error(&css_path, 2, "css-property-order", "unsorted")
+    .with_edit(TextEdit::new(&css_path, 0, 4, "top: 0;"));
+  let non_fixable = Diagnostic::error(&css_path, 5, "css-no-important", "forbidden");
   let mixed = vec![fixable, non_fixable.clone()];
 
   let mut jsonl_out = Vec::new();
@@ -151,9 +157,8 @@ fn agent_jsonl_and_human_outputs_surface_fixable_hints() {
 }
 
 #[test]
-fn topology_domain_sweeps_complement_domains_for_stale_baseline_without_leaking_other_errors() {
-  let root =
-    std::env::temp_dir().join(format!("tarski_stale_baseline_test_{}", std::process::id()));
+fn topology_domain_sweeps_complement_domains_for_stale_waiver_without_leaking_other_errors() {
+  let root = std::env::temp_dir().join(format!("tarski_stale_waiver_test_{}", std::process::id()));
   drop(std::fs::remove_dir_all(&root));
   std::fs::create_dir_all(root.join("ui")).expect("create ui dir");
   std::fs::write(
@@ -163,9 +168,9 @@ fn topology_domain_sweeps_complement_domains_for_stale_baseline_without_leaking_
       "agents_md_hard_max_bytes = 22000\n",
       "agents_md_path = \"AGENTS.md\"\n",
       "agents_md_soft_max_bytes = 15000\n",
-      "baseline_path = \"tarski_waivers.toml\"\n",
       "max_directory_stems = 12\n",
       "max_doc_fence_columns = 100\n",
+      "waivers_path = \"tarski_waivers.toml\"\n",
     ),
   )
   .expect("write policy");
@@ -194,7 +199,7 @@ fn topology_domain_sweeps_complement_domains_for_stale_baseline_without_leaking_
   ];
   assert_eq!(run_cli(&topology_args, OutputFormat::Human, false, &mut out, &mut err), 1);
   let topology_out = String::from_utf8(out).expect("utf8 jsonl");
-  assert!(topology_out.contains("\"rule\":\"stale-baseline\""), "{topology_out}");
+  assert!(topology_out.contains("\"rule\":\"stale-waiver\""), "{topology_out}");
   assert!(topology_out.contains("\"file\":\"ui/clean.ts\""), "{topology_out}");
   assert!(
     !topology_out.contains("ui/a.css"),
@@ -218,7 +223,7 @@ fn topology_domain_sweeps_complement_domains_for_stale_baseline_without_leaking_
   let css_text = String::from_utf8(css_out).expect("utf8 css jsonl");
   assert!(css_text.contains("ui/b.css"), "{css_text}");
   assert!(!css_text.contains("ui/a.css"), "waived CSS rule must stay suppressed: {css_text}");
-  assert!(!css_text.contains("stale-baseline"), "{css_text}");
+  assert!(!css_text.contains("stale-waiver"), "{css_text}");
 
   drop(std::fs::remove_dir_all(&root));
 }

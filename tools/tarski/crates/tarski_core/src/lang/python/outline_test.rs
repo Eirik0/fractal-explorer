@@ -1,13 +1,18 @@
 use ruff_python_ast::PySourceType;
 
 use super::check_python_module_and_classes;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 
 fn run_outline(src: &str) -> Vec<Diagnostic> {
   let parsed = ruff_python_parser::parse_unchecked_source(src, PySourceType::Python);
   assert!(parsed.has_no_syntax_errors(), "{:?}", parsed.errors());
   let mut diags = Vec::new();
-  check_python_module_and_classes("tools/sample.py", src, &parsed.syntax().body, &mut diags);
+  check_python_module_and_classes(
+    &RepoPath::new("tools/sample.py"),
+    src,
+    &parsed.syntax().body,
+    &mut diags,
+  );
   diags
 }
 

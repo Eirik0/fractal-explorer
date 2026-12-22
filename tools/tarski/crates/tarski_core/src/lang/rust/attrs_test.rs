@@ -1,4 +1,5 @@
 use super::check_rust_item_attributes;
+use crate::diagnostics::RepoPath;
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 
 #[test]
@@ -38,7 +39,8 @@ fn helper_vec(x: f64) -> f64 {
 "#;
   let parsed = syn::parse_file(valid).expect("parse valid");
   let lines = LineIndex::new(valid);
-  let ctx = SourceLineCtx { rel: "crates/demo/src/simd.rs", source: valid, lines: &lines };
+  let path = RepoPath::new("crates/demo/src/simd.rs");
+  let ctx = SourceLineCtx { rel: &path, source: valid, lines: &lines };
   let mut diags = Vec::new();
   check_rust_item_attributes(&ctx, &parsed, &mut diags);
   assert_eq!(diags, Vec::new());
@@ -99,7 +101,8 @@ fn helper_missing_inline(x: f64) -> f64 {
 "#;
   let parsed = syn::parse_file(bad).expect("parse bad");
   let lines = LineIndex::new(bad);
-  let ctx = SourceLineCtx { rel: "crates/demo/src/simd.rs", source: bad, lines: &lines };
+  let path = RepoPath::new("crates/demo/src/simd.rs");
+  let ctx = SourceLineCtx { rel: &path, source: bad, lines: &lines };
   let mut diags = Vec::new();
   check_rust_item_attributes(&ctx, &parsed, &mut diags);
   assert_eq!(diags.iter().filter(|d| d.rule == "rust-drop-must-use").count(), 3, "{diags:?}");

@@ -1,14 +1,15 @@
 use super::check_ts_file;
 use crate::config::TarskiConfig;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::proof_symbols::ProofCorpus;
 use crate::rules::proofs::ProofRefTracker;
 
-fn run_ts_file(rel: &str, src: &str) -> Vec<crate::diagnostics::Diagnostic> {
+fn run_ts_file(rel: &str, src: &str) -> Vec<Diagnostic> {
   let cfg = TarskiConfig::default();
   let corpus = ProofCorpus::default();
   let mut tracker = ProofRefTracker::new(&corpus, &cfg.proofs);
   let mut diags = Vec::new();
-  check_ts_file(rel, src, &cfg, Some(&mut tracker), &mut diags);
+  check_ts_file(&RepoPath::new(rel), src, &cfg, Some(&mut tracker), &mut diags);
   diags
 }
 

@@ -9,6 +9,7 @@ use tarski_core::config::{
   TarskiConfig,
   TopologyConfig,
 };
+use tarski_core::diagnostics::RepoPath;
 
 use super::run_metrics;
 
@@ -40,18 +41,18 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
   let cfg = TarskiConfig {
     contracts: vec![ContractSpec {
       constants: Vec::new(),
-      output: "crates/demo/src/protocol_api.ts".to_owned(),
+      output: RepoPath::new("crates/demo/src/protocol_api.ts"),
       sources: Vec::new(),
       types: Vec::new(),
     }],
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
-      agents_md_path: "AGENTS.md".to_owned(),
+      agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
-      baseline_path: "custom_waivers.toml".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: RepoPath::new("project.toml"),
+      waivers_path: RepoPath::new("custom_waivers.toml"),
       ..GeneralConfig::default()
     },
     targets: vec![
@@ -69,8 +70,8 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
       },
     ],
     topology: TopologyConfig {
-      allowed_suppression_paths: BTreeSet::from(["tools/ci/decoders.py".to_owned()]),
-      checked_dir_roots: BTreeSet::from(["tools".to_owned()]),
+      allowed_suppression_paths: BTreeSet::from([RepoPath::new("tools/ci/decoders.py")]),
+      checked_dir_roots: BTreeSet::from([RepoPath::new("tools")]),
       ..TopologyConfig::default()
     },
     ..TarskiConfig::default()

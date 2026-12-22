@@ -17,13 +17,24 @@ mod toml_scan;
 use std::collections::{BTreeMap, BTreeSet};
 
 use self::config::{
+  ContractSpec,
   DEFAULT_CONFIG_NAME,
+  GOVERNED_MARKDOWN_DIRS,
+  GOVERNED_MARKDOWN_ROOT_FILES,
+  GeneralConfig,
+  ProjectIdentityConfig,
+  ProofsConfig,
+  TargetSpec,
   TarskiConfig,
-  filter_and_check_baseline,
-  filter_file_baseline,
-  load_baseline_from_vfs,
+  ThresholdSpec,
+  TopologyConfig,
+  WaiverMap,
+  filter_and_check_waivers,
+  filter_file_waivers,
   load_config_from_vfs,
+  load_waivers_from_vfs,
 };
+pub use self::diagnostics::RepoPath;
 use self::diagnostics::{
   Diagnostic,
   LintError,
@@ -33,14 +44,29 @@ use self::diagnostics::{
   select_non_overlapping_edits,
 };
 pub use self::rules::{CheckDomain, ProofRefLink};
-use self::vfs::RepoVfs;
+use self::vfs::{IGNORED_WALK_DIRS, RepoVfs};
 
 /// Result of bounded fixed-point `TextEdit` convergence across a `RepoVfs` snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FixReport {
-  pub updated_files: BTreeMap<String, String>,
+  pub updated_files: BTreeMap<RepoPath, String>,
   pub remaining_diagnostics: Vec<Diagnostic>,
   pub passes: usize,
+}
+
+/// Semantic inventory of repository inputs inspected by `tarski_core` analyzers, derived
+/// exhaustively from `TarskiConfig` and leaf-owned analyzer constants.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WatchedInputs {
+  pub exact_files: BTreeSet<RepoPath>,
+  pub markdown_dirs: BTreeSet<RepoPath>,
+  pub flat_dir_extensions: BTreeSet<(RepoPath, &'static str)>,
+  pub tree_roots: BTreeSet<RepoPath>,
+  pub workspace_wide_trees: bool,
+  pub target_path_globs: BTreeSet<String>,
+  pub tree_filenames: &'static [&'static str],
+  pub tree_extensions: Vec<&'static str>,
+  pub ignored_dirs: &'static [&'static str],
 }
 
 /// Converge deterministic `Diagnostic::edits` across `domains` in `vfs` up to `MAX_FIX_PASSES`
@@ -54,7 +80,7 @@ pub fn fix_vfs_domains(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
   domains: &BTreeSet<CheckDomain>,
-  baseline: &BTreeMap<String, BTreeSet<String>>,
+  waivers: &WaiverMap,
 ) -> Result<FixReport, LintError> {
   let mut working_vfs = vfs.clone();
   let mut active_cfg = cfg.clone();
@@ -63,9 +89,9 @@ pub fn fix_vfs_domains(
 
   while passes < MAX_FIX_PASSES {
     let raw_diags = check_vfs_domains(&working_vfs, &active_cfg, domains)?;
-    let active_diags = filter_file_baseline(raw_diags, baseline);
+    let active_diags = filter_file_waivers(raw_diags, waivers);
 
-    let mut by_file: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
+    let mut by_file: BTreeMap<RepoPath, Vec<Diagnostic>> = BTreeMap::new();
     for diag in &active_diags {
       if !diag.edits.is_empty() {
         by_file.entry(diag.file.clone()).or_default().push(diag.clone());
@@ -82,7 +108,7 @@ pub fn fix_vfs_domains(
       }
       let next_src = apply_text_edits(current_src, &batch)?;
       if next_src != current_src {
-        if file == DEFAULT_CONFIG_NAME || *file == active_cfg.general.project_manifest_path {
+        if active_cfg.is_policy_manifest(file) {
           manifest_changed = true;
         }
         working_vfs = working_vfs.with_overlay(file, next_src.as_bytes().to_vec());
@@ -101,39 +127,37 @@ pub fn fix_vfs_domains(
   }
 
   let final_raw = check_vfs_domains(&working_vfs, &active_cfg, domains)?;
-  let remaining_diagnostics = filter_file_baseline(final_raw, baseline);
+  let remaining_diagnostics = filter_file_waivers(final_raw, waivers);
   Ok(FixReport { updated_files, remaining_diagnostics, passes })
 }
 
-/// Converge deterministic `Diagnostic::edits` for a single file `rel_path` inside `vfs` up to
+/// Converge deterministic `Diagnostic::edits` for a single file `path` inside `vfs` up to
 /// `MAX_FIX_PASSES` passes in `O(single_file)`.
 ///
 /// # Errors
 ///
-/// Returns `LintError` if `rel_path` fails UTF-8 decoding, manifest parsing, or edit application.
+/// Returns `LintError` if `path` fails UTF-8 decoding, manifest parsing, or edit application.
 pub fn fix_file_in_vfs(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  rel_path: &str,
-  baseline: &BTreeMap<String, BTreeSet<String>>,
+  path: &RepoPath,
+  waivers: &WaiverMap,
 ) -> Result<(String, Vec<Diagnostic>), LintError> {
-  let norm = normalize_rel_path(rel_path);
-  if !vfs.is_file(&norm) {
+  if !vfs.is_file(path) {
     return Ok((String::new(), Vec::new()));
   }
   let mut working_vfs = vfs.clone();
   let mut active_cfg = cfg.clone();
-  let is_manifest = norm == DEFAULT_CONFIG_NAME || norm == active_cfg.general.project_manifest_path;
+  let is_manifest = active_cfg.is_policy_manifest(path);
   if is_manifest && let Ok(reloaded) = load_config_from_vfs(&working_vfs) {
     active_cfg = reloaded;
   }
 
-  let mut current_src = working_vfs.read_utf8(&norm)?.to_owned();
+  let mut current_src = working_vfs.read_utf8(path)?.to_owned();
   let mut passes = 0usize;
   while passes < MAX_FIX_PASSES {
-    let active_diags =
-      filter_file_baseline(check_file(&working_vfs, &active_cfg, &norm)?, baseline);
-    let batch = select_non_overlapping_edits(&current_src, &norm, &active_diags);
+    let active_diags = filter_file_waivers(check_file(&working_vfs, &active_cfg, path)?, waivers);
+    let batch = select_non_overlapping_edits(&current_src, path, &active_diags);
     if batch.is_empty() {
       return Ok((current_src, active_diags));
     }
@@ -142,14 +166,14 @@ pub fn fix_file_in_vfs(
       return Ok((current_src, active_diags));
     }
     current_src = next_src;
-    working_vfs = working_vfs.with_overlay(&norm, current_src.as_bytes().to_vec());
+    working_vfs = working_vfs.with_overlay(path, current_src.as_bytes().to_vec());
     if is_manifest && let Ok(reloaded) = load_config_from_vfs(&working_vfs) {
       active_cfg = reloaded;
     }
     passes += 1;
   }
 
-  let remaining = filter_file_baseline(check_file(&working_vfs, &active_cfg, &norm)?, baseline);
+  let remaining = filter_file_waivers(check_file(&working_vfs, &active_cfg, path)?, waivers);
   Ok((current_src, remaining))
 }
 
@@ -160,9 +184,9 @@ pub fn fix_file_in_vfs(
 /// Returns `LintError` if policy/waiver manifests or repository files fail decoding.
 pub fn check_vfs(vfs: &RepoVfs) -> Result<Vec<Diagnostic>, LintError> {
   let cfg = load_config_from_vfs(vfs)?;
-  let baseline = load_baseline_from_vfs(vfs, &cfg.general.baseline_path)?;
+  let waivers = load_waivers_from_vfs(vfs, &cfg.general.waivers_path)?;
   let raw_diags = check_vfs_raw(vfs, &cfg)?;
-  Ok(filter_and_check_baseline(raw_diags, &baseline, &cfg.general.baseline_path))
+  Ok(filter_and_check_waivers(raw_diags, &waivers, &cfg.general.waivers_path))
 }
 
 /// Execute all pure `S0` analyzers against `vfs` using an already-parsed `TarskiConfig`.
@@ -184,53 +208,281 @@ pub fn check_vfs_domains(
   cfg: &TarskiConfig,
   domains: &BTreeSet<CheckDomain>,
 ) -> Result<Vec<Diagnostic>, LintError> {
+  let run_topology = domains.contains(&CheckDomain::Topology);
+  let run_rust = domains.contains(&CheckDomain::Rust);
   let mut raw_diags = Vec::new();
-  if domains.contains(&CheckDomain::Topology) {
-    raw_diags.extend(topology::check_topology(vfs, cfg)?);
+  if run_topology {
+    raw_diags.extend(topology::check_topology_non_rust(vfs, cfg)?);
   }
-  if domains.contains(&CheckDomain::Rust) {
-    rust_graph::check_rust_crate_visibility_and_deps(vfs, &mut raw_diags)?;
+  if run_topology || run_rust {
+    rust_graph::check_rust_packages(
+      vfs,
+      rust_graph::RustGraphChecks { mod_cycles: run_topology, visibility_and_deps: run_rust },
+      &mut raw_diags,
+    )?;
   }
   raw_diags.extend(lang::check_languages_for_domains(vfs, cfg, domains)?);
   Ok(raw_diags)
 }
 
-/// Execute file-scoped `S0` checks (`topology` and `lang`) for a single normalized `rel_path`
-/// inside `vfs` without re-scanning unrelated repository files.
+/// Execute file-scoped `S0` checks (`topology` and `lang`) for a single canonical `path` inside
+/// `vfs` without re-scanning unrelated repository files.
 ///
 /// # Errors
 ///
-/// Returns `LintError` if `rel_path` or its enclosing crate/proof manifests fail decoding.
+/// Returns `LintError` if `path` or its enclosing crate/proof manifests fail decoding.
 pub fn check_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  rel_path: &str,
+  path: &RepoPath,
 ) -> Result<Vec<Diagnostic>, LintError> {
-  let norm = normalize_rel_path(rel_path);
-  if !vfs.is_file(&norm) {
+  if !vfs.is_file(path) {
     return Ok(Vec::new());
   }
-  let mut diags = topology::check_topology_file(vfs, cfg, &norm)?;
-  rust_graph::check_rust_crate_visibility_and_deps_file(vfs, &norm, &mut diags)?;
-  diags.extend(lang::check_language_file(vfs, cfg, &norm)?);
-  diags.retain(|diag| diag.file == norm);
-  diags.sort();
-  diags.dedup();
-  Ok(diags)
+  let mut diagnostics = topology::check_topology_file(vfs, cfg, path)?;
+  rust_graph::check_rust_package_file(vfs, path, &mut diagnostics)?;
+  diagnostics.extend(lang::check_language_file(vfs, cfg, path)?);
+  diagnostics.retain(|diagnostic| &diagnostic.file == path);
+  diagnostics.sort();
+  diagnostics.dedup();
+  Ok(diagnostics)
 }
 
-/// Resolve all valid `<id>#<slug>` `proof-ref:` links inside `rel_path` to their target proof
-/// Markdown file and 1-based `##` theorem heading line.
+/// Resolve all valid `<id>#<slug>` `proof-ref:` links inside `path` to their target proof Markdown
+/// file and 1-based `##` theorem heading line.
 ///
 /// # Errors
 ///
-/// Returns `LintError` if `rel_path` or a proof corpus document fails UTF-8 decoding.
+/// Returns `LintError` if `path` or a proof corpus document fails UTF-8 decoding.
 pub fn resolve_proof_links_in_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  rel_path: &str,
+  path: &RepoPath,
 ) -> Result<Vec<ProofRefLink>, LintError> {
-  rules::proof_links::resolve_proof_links_in_file(vfs, cfg, rel_path)
+  rules::proof_links::resolve_proof_links_in_file(vfs, cfg, path)
+}
+
+/// Derive the semantic set of repository inputs inspected by `tarski_core` analyzers for `cfg`.
+#[must_use]
+pub fn watched_inputs(cfg: &TarskiConfig) -> WatchedInputs {
+  let TarskiConfig {
+    general,
+    proofs,
+    project,
+    portable_roots,
+    topology,
+    targets,
+    thresholds,
+    contracts,
+  } = cfg;
+  let ProjectIdentityConfig {
+    banned_project_identifiers: _,
+    portable_exempt_paths: _,
+    ui_bundle_dir: _,
+  } = project;
+
+  let mut exact_files = collect_watched_exact_files(general, topology, thresholds, contracts);
+  let markdown_dirs = collect_watched_markdown_dirs(proofs);
+  let flat_dir_extensions = BTreeSet::from([(
+    RepoPath::new(topology::DICTIONARIES_DIR_PREFIX.trim_end_matches('/')),
+    topology::DICTIONARY_FILE_EXT,
+  )]);
+  let (workspace_wide_trees, tree_roots, target_path_globs) =
+    collect_watched_trees(topology, portable_roots, targets, &mut exact_files);
+
+  let mut tree_extensions: Vec<&'static str> = lang::ANALYZED_SOURCE_EXTENSIONS
+    .iter()
+    .chain(topology::TREE_WATCHED_EXTRA_EXTENSIONS.iter())
+    .copied()
+    .collect();
+  tree_extensions.sort_unstable();
+  tree_extensions.dedup();
+
+  WatchedInputs {
+    exact_files,
+    markdown_dirs,
+    flat_dir_extensions,
+    tree_roots,
+    workspace_wide_trees,
+    target_path_globs,
+    tree_filenames: topology::TREE_WATCHED_FILENAMES,
+    tree_extensions,
+    ignored_dirs: IGNORED_WALK_DIRS,
+  }
+}
+
+fn collect_watched_exact_files(
+  general: &GeneralConfig,
+  topology: &TopologyConfig,
+  thresholds: &[ThresholdSpec],
+  contracts: &[ContractSpec],
+) -> BTreeSet<RepoPath> {
+  let GeneralConfig {
+    agents_md_hard_max_bytes: _,
+    agents_md_path,
+    agents_md_soft_max_bytes: _,
+    banned_barrel_filenames: _,
+    banned_extensions: _,
+    banned_hub_stems: _,
+    max_directory_stems: _,
+    max_doc_fence_columns: _,
+    max_file_bytes: _,
+    max_file_lines: _,
+    project_manifest_path,
+    waivers_path,
+  } = general;
+  let TopologyConfig {
+    allowed_suppression_paths,
+    checked_dir_roots: _,
+    host_packages: _,
+    peer_family_dirs: _,
+    production_tsconfigs,
+    s1_crate_allowed_deps: _,
+    shell_entrypoints,
+    zero_dep_npm_packages,
+  } = topology;
+
+  let mut exact_files = BTreeSet::new();
+  exact_files.insert(RepoPath::new(DEFAULT_CONFIG_NAME));
+  for &file in GOVERNED_MARKDOWN_ROOT_FILES {
+    exact_files.insert(RepoPath::new(file));
+  }
+  for &file in topology::ROOT_PARITY_FILES {
+    exact_files.insert(RepoPath::new(file));
+  }
+  exact_files.insert(agents_md_path.clone());
+  exact_files.insert(project_manifest_path.clone());
+  exact_files.insert(waivers_path.clone());
+  exact_files.extend(allowed_suppression_paths.iter().cloned());
+  exact_files.extend(production_tsconfigs.iter().cloned());
+  exact_files.extend(shell_entrypoints.iter().cloned());
+  exact_files.extend(zero_dep_npm_packages.iter().cloned());
+
+  for ThresholdSpec { file, format: _, keys: _ } in thresholds {
+    exact_files.insert(file.clone());
+  }
+  for ContractSpec { constants: _, output, sources, types: _ } in contracts {
+    exact_files.insert(output.clone());
+    exact_files.extend(sources.iter().cloned());
+  }
+  exact_files
+}
+
+fn collect_watched_markdown_dirs(proofs: &ProofsConfig) -> BTreeSet<RepoPath> {
+  let ProofsConfig { dir: _, prefix: _ } = proofs;
+  let mut markdown_dirs = BTreeSet::new();
+  for &dir in GOVERNED_MARKDOWN_DIRS {
+    markdown_dirs.insert(RepoPath::new(dir));
+  }
+  if let Ok(proofs_dir) = RepoPath::try_new(&proofs.normalized_dir()) {
+    markdown_dirs.insert(proofs_dir);
+  }
+  prune_covered_dirs(&mut markdown_dirs);
+  markdown_dirs
+}
+
+fn collect_watched_trees(
+  topology: &TopologyConfig,
+  portable_roots: &[String],
+  targets: &[TargetSpec],
+  exact_files: &mut BTreeSet<RepoPath>,
+) -> (bool, BTreeSet<RepoPath>, BTreeSet<String>) {
+  let TopologyConfig {
+    allowed_suppression_paths: _,
+    checked_dir_roots,
+    host_packages,
+    peer_family_dirs,
+    production_tsconfigs: _,
+    s1_crate_allowed_deps: _,
+    shell_entrypoints: _,
+    zero_dep_npm_packages: _,
+  } = topology;
+
+  let mut workspace_wide_trees = targets.is_empty();
+  let mut tree_roots = BTreeSet::new();
+  let mut target_path_globs = BTreeSet::new();
+
+  if !workspace_wide_trees {
+    tree_roots.extend(checked_dir_roots.iter().cloned());
+    tree_roots.extend(host_packages.iter().cloned());
+    tree_roots.extend(peer_family_dirs.iter().cloned());
+    for root_pat in portable_roots {
+      classify_watch_pattern(
+        root_pat,
+        &mut workspace_wide_trees,
+        &mut tree_roots,
+        &mut target_path_globs,
+      );
+    }
+    for TargetSpec {
+      artifact_deps: _,
+      cargo_manifest,
+      cargo_package: _,
+      deps: _,
+      exclude_paths: _,
+      id: _,
+      paths,
+      stratum: _,
+    } in targets
+    {
+      if let Some(manifest) = cargo_manifest
+        && let Ok(rel) = RepoPath::try_new(manifest)
+      {
+        exact_files.insert(rel);
+      }
+      for pat in paths {
+        classify_watch_pattern(
+          pat,
+          &mut workspace_wide_trees,
+          &mut tree_roots,
+          &mut target_path_globs,
+        );
+      }
+    }
+  }
+
+  if workspace_wide_trees {
+    tree_roots.clear();
+    target_path_globs.clear();
+  } else {
+    prune_covered_dirs(&mut tree_roots);
+  }
+  (workspace_wide_trees, tree_roots, target_path_globs)
+}
+
+fn classify_watch_pattern(
+  pat: &str,
+  workspace_wide_trees: &mut bool,
+  tree_roots: &mut BTreeSet<RepoPath>,
+  target_path_globs: &mut BTreeSet<String>,
+) {
+  let norm = normalize_rel_path(pat);
+  let trimmed = norm.trim_matches('/');
+  if trimmed.is_empty() || trimmed == ".*" {
+    return;
+  }
+  if matches!(trimmed, "**" | "**/*") {
+    *workspace_wide_trees = true;
+  } else if let Some(prefix) = trimmed.strip_suffix("/**") {
+    if let Ok(root) = RepoPath::try_new(prefix) {
+      tree_roots.insert(root);
+    }
+  } else {
+    target_path_globs.insert(trimmed.to_owned());
+  }
+}
+
+fn prune_covered_dirs(dirs: &mut BTreeSet<RepoPath>) {
+  let snapshot: Vec<RepoPath> = dirs.iter().cloned().collect();
+  dirs.retain(|dir| {
+    let dir_str = dir.as_str();
+    !snapshot.iter().any(|ancestor| {
+      let anc = ancestor.as_str();
+      anc.len() < dir_str.len()
+        && dir_str.starts_with(anc)
+        && dir_str.as_bytes().get(anc.len()) == Some(&b'/')
+    })
+  });
 }
 
 #[cfg(test)]

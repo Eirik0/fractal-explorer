@@ -2,6 +2,10 @@
 
 use crate::diagnostics::ByteSpan;
 
+pub(super) const RULE_HTML_DOCTYPE: &str = "html-doctype";
+pub(super) const RULE_HTML_SYNTAX_ERROR: &str = "html-syntax-error";
+pub(super) const RULE_HTML_TAG_BALANCE: &str = "html-tag-balance";
+
 const VOID_ELEMENTS: &[&str] = &[
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
   "track", "wbr",
@@ -60,11 +64,6 @@ pub(super) struct HtmlDocument {
   pub(super) errors: Vec<HtmlParseError>,
 }
 
-struct OpenFrame {
-  element: HtmlElement,
-  in_svg: bool,
-}
-
 /// Parse an HTML document into a strict element tree with structural balance diagnostics.
 #[must_use]
 pub(super) fn parse_html(source: &str) -> HtmlDocument {
@@ -95,7 +94,7 @@ struct HtmlParser<'a> {
   doctype: Option<HtmlDoctype>,
   doctype_preceded_by_content: bool,
   seen_non_comment_content: bool,
-  stack: Vec<OpenFrame>,
+  stack: Vec<HtmlElement>,
   roots: Vec<HtmlElement>,
   errors: Vec<HtmlParseError>,
 }
@@ -120,13 +119,13 @@ impl HtmlParser<'_> {
       }
     }
 
-    while let Some(frame) = self.stack.pop() {
+    while let Some(element) = self.stack.pop() {
       self.errors.push(HtmlParseError {
-        rule: "html-tag-balance",
-        span: frame.element.tag_span,
-        message: format!("Unclosed HTML element `<{}>`.", frame.element.tag),
+        rule: RULE_HTML_TAG_BALANCE,
+        span: element.tag_span,
+        message: format!("Unclosed HTML element `<{}>`.", element.tag),
       });
-      self.attach_element(frame.element);
+      self.attach_element(element);
     }
   }
 
@@ -138,7 +137,7 @@ impl HtmlParser<'_> {
     } else {
       self.pos = self.bytes.len();
       self.errors.push(HtmlParseError {
-        rule: "html-syntax-error",
+        rule: RULE_HTML_SYNTAX_ERROR,
         span: ByteSpan::new(start, self.pos),
         message: "Unclosed HTML comment `<!--`.".to_owned(),
       });
@@ -150,7 +149,7 @@ impl HtmlParser<'_> {
     let Some(rel_end) = self.source[start..].find('>') else {
       self.pos = self.bytes.len();
       self.errors.push(HtmlParseError {
-        rule: "html-syntax-error",
+        rule: RULE_HTML_SYNTAX_ERROR,
         span: ByteSpan::new(start, self.pos),
         message: "Unclosed `<!doctype>` declaration.".to_owned(),
       });
@@ -160,7 +159,7 @@ impl HtmlParser<'_> {
     self.pos = end;
     if self.doctype.is_some() {
       self.errors.push(HtmlParseError {
-        rule: "html-doctype",
+        rule: RULE_HTML_DOCTYPE,
         span: ByteSpan::new(start, end),
         message: "Duplicate `<!doctype>` declaration.".to_owned(),
       });
@@ -186,11 +185,11 @@ impl HtmlParser<'_> {
     let raw_tag = &self.source[name_start..name_end];
     let tag_span = ByteSpan::new(name_start, name_end);
     let tag_lower = raw_tag.to_ascii_lowercase();
-    let in_svg = self.stack.last().is_some_and(|frame| frame.in_svg) || tag_lower == "svg";
+    let in_svg = self.stack.last().is_some_and(|el| el.in_svg) || tag_lower == "svg";
 
     if !in_svg && raw_tag.bytes().any(|b| b.is_ascii_uppercase()) {
       self.errors.push(HtmlParseError {
-        rule: "html-tag-balance",
+        rule: RULE_HTML_TAG_BALANCE,
         span: tag_span,
         message: format!("HTML tag `<{raw_tag}>` must be lowercase (`<{tag_lower}>`)."),
       });
@@ -199,7 +198,7 @@ impl HtmlParser<'_> {
     let (attrs, self_closing, closed) = self.scan_attributes();
     if !closed {
       self.errors.push(HtmlParseError {
-        rule: "html-syntax-error",
+        rule: RULE_HTML_SYNTAX_ERROR,
         span: ByteSpan::new(tag_open_pos, self.pos),
         message: format!("Unclosed start tag `<{raw_tag}`."),
       });
@@ -222,7 +221,7 @@ impl HtmlParser<'_> {
     if self_closing {
       if !in_svg {
         self.errors.push(HtmlParseError {
-          rule: "html-tag-balance",
+          rule: RULE_HTML_TAG_BALANCE,
           span: tag_span,
           message: format!("Non-void HTML element `<{tag_lower}>` must not be self-closing."),
         });
@@ -235,7 +234,7 @@ impl HtmlParser<'_> {
       self.attach_element(element);
       return;
     }
-    self.stack.push(OpenFrame { element, in_svg });
+    self.stack.push(element);
   }
 
   fn scan_attributes(&mut self) -> (Vec<HtmlAttr>, bool, bool) {
@@ -306,7 +305,7 @@ impl HtmlParser<'_> {
         self.pos += 1;
       } else {
         self.errors.push(HtmlParseError {
-          rule: "html-syntax-error",
+          rule: RULE_HTML_SYNTAX_ERROR,
           span: ByteSpan::new(quote_start, self.pos),
           message: "Unclosed quoted HTML attribute value.".to_owned(),
         });
@@ -360,7 +359,7 @@ impl HtmlParser<'_> {
     }
 
     self.errors.push(HtmlParseError {
-      rule: "html-tag-balance",
+      rule: RULE_HTML_TAG_BALANCE,
       span: open_span,
       message: format!("Unclosed `<{tag_lower}>` element."),
     });
@@ -386,7 +385,7 @@ impl HtmlParser<'_> {
       self.pos += 1;
     } else {
       self.errors.push(HtmlParseError {
-        rule: "html-syntax-error",
+        rule: RULE_HTML_SYNTAX_ERROR,
         span: ByteSpan::new(start, self.pos),
         message: format!("Unclosed closing tag `</{raw_name}`."),
       });
@@ -394,7 +393,7 @@ impl HtmlParser<'_> {
 
     if is_void_element(&tag_lower) {
       self.errors.push(HtmlParseError {
-        rule: "html-tag-balance",
+        rule: RULE_HTML_TAG_BALANCE,
         span,
         message: format!("Void HTML element `<{tag_lower}>` must not have a closing tag."),
       });
@@ -402,10 +401,10 @@ impl HtmlParser<'_> {
     }
 
     let Some((match_idx, _)) =
-      self.stack.iter().enumerate().rev().find(|(_, frame)| frame.element.tag == tag_lower)
+      self.stack.iter().enumerate().rev().find(|(_, el)| el.tag == tag_lower)
     else {
       self.errors.push(HtmlParseError {
-        rule: "html-tag-balance",
+        rule: RULE_HTML_TAG_BALANCE,
         span,
         message: format!("Unexpected closing tag `</{tag_lower}>` without matching start tag."),
       });
@@ -415,18 +414,15 @@ impl HtmlParser<'_> {
     while self.stack.len() > match_idx + 1 {
       if let Some(unclosed) = self.stack.pop() {
         self.errors.push(HtmlParseError {
-          rule: "html-tag-balance",
-          span: unclosed.element.tag_span,
-          message: format!(
-            "Element `<{}>` was not closed before `</{tag_lower}>`.",
-            unclosed.element.tag
-          ),
+          rule: RULE_HTML_TAG_BALANCE,
+          span: unclosed.tag_span,
+          message: format!("Element `<{}>` was not closed before `</{tag_lower}>`.", unclosed.tag),
         });
-        self.attach_element(unclosed.element);
+        self.attach_element(unclosed);
       }
     }
     if let Some(matched) = self.stack.pop() {
-      self.attach_element(matched.element);
+      self.attach_element(matched);
     }
   }
 
@@ -438,14 +434,14 @@ impl HtmlParser<'_> {
       self.seen_non_comment_content = true;
     }
     if let Some(top) = self.stack.last_mut() {
-      top.element.text_content.push(ch);
+      top.text_content.push(ch);
     }
     self.pos += ch.len_utf8();
   }
 
   fn attach_element(&mut self, element: HtmlElement) {
     if let Some(parent) = self.stack.last_mut() {
-      parent.element.children.push(element);
+      parent.children.push(element);
     } else {
       self.roots.push(element);
     }

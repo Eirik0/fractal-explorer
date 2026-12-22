@@ -15,10 +15,9 @@ use tarski_core::config::{
   TarskiConfig,
   classify_stratum,
   collect_directory_stems,
-  has_ext,
-  parse_baseline_waiver_set,
+  parse_waiver_set,
 };
-use tarski_core::diagnostics::{LintError, normalize_rel_path};
+use tarski_core::diagnostics::{LintError, RepoPath, normalize_rel_path};
 use tarski_core::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
 use tarski_core::topology::collect_static_import_pairs;
 use tarski_core::vfs::RepoVfs;
@@ -32,20 +31,20 @@ const MIN_CO_CHANGE_COMMITS: usize = 3;
 const MAX_CO_CHANGE_COMMIT_FILES: usize = 25;
 const TOP_REPORT_LIMIT: usize = 8;
 
-type LargeModuleRow = (usize, String);
-type CoChangeRow = (usize, String, String);
+type LargeModuleRow = (usize, RepoPath);
+type CoChangeRow = (usize, RepoPath, RepoPath);
 
 pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String, LintError> {
   let files = discover_repo_files(repo_root)?;
-  let vfs = RepoVfs::from_disk_paths(repo_root, &files, Vec::new())?;
-  let live_files: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+  let vfs = RepoVfs::from_disk_paths(repo_root, &files)?;
+  let live_files: BTreeSet<&RepoPath> = files.iter().collect();
   let static_pairs = collect_static_import_pairs(&vfs);
   let ignored_revs = load_blame_ignore_revs(repo_root);
   let co_change =
     compute_git_co_change_and_locality(repo_root, &live_files, &ignored_revs, &static_pairs);
   let top_stems = compute_top_directory_stems(&files, cfg);
   let code_metrics = collect_code_metrics(&vfs)?;
-  let baseline_total = read_baseline_count(&vfs, &cfg.general.baseline_path)?;
+  let waivers_total = read_waiver_count(&vfs, &cfg.general.waivers_path)?;
   let bundle_dir = cfg.project.ui_bundle_dir.as_deref();
   let bundle_lines = collect_ui_bundle_sizes(repo_root, bundle_dir);
   let large_s1 = collect_s1_large_prod_modules(&vfs, cfg)?;
@@ -94,8 +93,8 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String
     "  allowed_suppression_paths:   {}",
     cfg.topology.allowed_suppression_paths.len()
   ));
-  let baseline_label = format!("{}:", cfg.general.baseline_path);
-  lines.push(format!("  {baseline_label:<28} {baseline_total}"));
+  let waivers_label = format!("{}:", cfg.general.waivers_path);
+  lines.push(format!("  {waivers_label:<28} {waivers_total}"));
 
   let bundle_header = match bundle_dir {
     Some(dir) if !dir.is_empty() => format!("\n[5] Production UI Bundle Byte Sizes ({dir}):"),
@@ -124,9 +123,9 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String
 
 #[must_use]
 pub(crate) fn collect_near_ceiling_directories(
-  files: &[String],
+  files: &[RepoPath],
   cfg: &TarskiConfig,
-) -> Vec<(usize, String)> {
+) -> Vec<(usize, RepoPath)> {
   let cap = cfg.general.max_directory_stems;
   if cap == 0 {
     return Vec::new();
@@ -153,13 +152,14 @@ pub(crate) fn collect_s0_s2_large_modules(
 }
 
 #[must_use]
-pub(crate) fn is_s1_radar_candidate(cfg: &TarskiConfig, rel: &str) -> bool {
-  classify_stratum(&cfg.targets, rel) == Some(Stratum::S1) && is_radar_source_file(cfg, rel)
+pub(crate) fn is_s1_radar_candidate(cfg: &TarskiConfig, rel: &RepoPath) -> bool {
+  classify_stratum(&cfg.targets, rel.as_str()) == Some(Stratum::S1)
+    && is_radar_source_file(cfg, rel)
 }
 
 #[must_use]
-pub(crate) fn is_s0_s2_radar_candidate(cfg: &TarskiConfig, rel: &str) -> bool {
-  matches!(classify_stratum(&cfg.targets, rel), Some(Stratum::S0 | Stratum::S2))
+pub(crate) fn is_s0_s2_radar_candidate(cfg: &TarskiConfig, rel: &RepoPath) -> bool {
+  matches!(classify_stratum(&cfg.targets, rel.as_str()), Some(Stratum::S0 | Stratum::S2))
     && is_radar_source_file(cfg, rel)
 }
 
@@ -187,7 +187,7 @@ fn collect_large_modules(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
   threshold: usize,
-  predicate: fn(&TarskiConfig, &str) -> bool,
+  predicate: fn(&TarskiConfig, &RepoPath) -> bool,
 ) -> Result<Vec<LargeModuleRow>, LintError> {
   let mut rows = Vec::new();
   for rel in vfs.files() {
@@ -195,7 +195,7 @@ fn collect_large_modules(
       let src = vfs.read_utf8(rel)?;
       let line_count = src.lines().count();
       if line_count > threshold {
-        rows.push((line_count, rel.to_owned()));
+        rows.push((line_count, rel.clone()));
       }
     }
   }
@@ -203,10 +203,10 @@ fn collect_large_modules(
   Ok(rows)
 }
 
-fn is_radar_source_file(cfg: &TarskiConfig, rel: &str) -> bool {
-  !is_test_like_path(rel)
-    && !cfg.contracts.iter().any(|c| c.output == rel)
-    && ["rs", "ts", "py", "css", "html", "wgsl"].iter().any(|ext| has_ext(rel, ext))
+fn is_radar_source_file(cfg: &TarskiConfig, rel: &RepoPath) -> bool {
+  !is_test_like_path(rel.as_str())
+    && !cfg.contracts.iter().any(|c| &c.output == rel)
+    && ["rs", "ts", "py", "css", "html", "wgsl"].iter().any(|ext| rel.has_ext(ext))
 }
 
 struct CoChangeSummary {
@@ -240,9 +240,9 @@ fn load_blame_ignore_revs(repo_root: &Path) -> BTreeSet<String> {
 
 fn compute_git_co_change_and_locality(
   repo_root: &Path,
-  live_files: &BTreeSet<&str>,
+  live_files: &BTreeSet<&RepoPath>,
   ignored_revs: &BTreeSet<String>,
-  static_pairs: &BTreeSet<(String, String)>,
+  static_pairs: &BTreeSet<(RepoPath, RepoPath)>,
 ) -> CoChangeSummary {
   let Ok(raw_log) = run_git_stdout(
     repo_root,
@@ -259,14 +259,14 @@ fn compute_git_co_change_and_locality(
   #[expect(clippy::cast_precision_loss, reason = "diagnostic commit-count telemetry display only")]
   let avg = (total_files as f64) / (commits.len() as f64);
 
-  let mut pair_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+  let mut pair_counts: BTreeMap<(RepoPath, RepoPath), usize> = BTreeMap::new();
   for file_set in &commits {
-    let code_files: Vec<&String> = file_set
+    let code_files: Vec<&RepoPath> = file_set
       .iter()
       .filter(|f| {
-        live_files.contains(f.as_str())
-          && !is_test_like_path(f)
-          && (has_ext(f, "rs") || has_ext(f, "ts") || has_ext(f, "py"))
+        live_files.contains(f)
+          && !is_test_like_path(f.as_str())
+          && (f.has_ext("rs") || f.has_ext("ts") || f.has_ext("py"))
       })
       .collect();
     if code_files.len() > MAX_CO_CHANGE_COMMIT_FILES {
@@ -291,7 +291,10 @@ fn compute_git_co_change_and_locality(
   CoChangeSummary { rows, avg_files_per_commit: avg, total_commits: commits.len() }
 }
 
-fn parse_commit_file_sets(raw_log: &str, ignored_revs: &BTreeSet<String>) -> Vec<BTreeSet<String>> {
+fn parse_commit_file_sets(
+  raw_log: &str,
+  ignored_revs: &BTreeSet<String>,
+) -> Vec<BTreeSet<RepoPath>> {
   let mut out = Vec::new();
   let mut skip_current = false;
   let mut current = BTreeSet::new();
@@ -304,8 +307,8 @@ fn parse_commit_file_sets(raw_log: &str, ignored_revs: &BTreeSet<String>) -> Vec
         current.clear();
       }
       skip_current = ignored_revs.contains(sha.trim());
-    } else if !skip_current && !trimmed.is_empty() {
-      current.insert(normalize_rel_path(trimmed));
+    } else if !skip_current && let Ok(repo_path) = RepoPath::try_new(trimmed) {
+      current.insert(repo_path);
     }
   }
   if !skip_current && !current.is_empty() {
@@ -314,8 +317,8 @@ fn parse_commit_file_sets(raw_log: &str, ignored_revs: &BTreeSet<String>) -> Vec
   out
 }
 
-fn compute_top_directory_stems(files: &[String], cfg: &TarskiConfig) -> Vec<(usize, String)> {
-  let mut rows: Vec<(usize, String)> =
+fn compute_top_directory_stems(files: &[RepoPath], cfg: &TarskiConfig) -> Vec<(usize, RepoPath)> {
+  let mut rows: Vec<(usize, RepoPath)> =
     collect_directory_stems(files, cfg).into_iter().map(|(dir, set)| (set.len(), dir)).collect();
   rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
   rows
@@ -324,8 +327,8 @@ fn compute_top_directory_stems(files: &[String], cfg: &TarskiConfig) -> Vec<(usi
 fn collect_code_metrics(vfs: &RepoVfs) -> Result<CodeMetricsTotals, LintError> {
   let mut totals = CodeMetricsTotals::default();
   for rel in vfs.files() {
-    let is_test = is_test_like_path(rel);
-    if has_ext(rel, "rs") {
+    let is_test = is_test_like_path(rel.as_str());
+    if rel.has_ext("rs") {
       let src = vfs.read_utf8(rel)?;
       if let Ok(parsed) = syn::parse_file(src) {
         let mut visitor = ExpectCounter { count: 0 };
@@ -336,9 +339,9 @@ fn collect_code_metrics(vfs: &RepoVfs) -> Result<CodeMetricsTotals, LintError> {
           totals.rust_cfg_test_prod_fns += count_cfg_test_fns_in_items(&parsed.items);
         }
       }
-    } else if !is_test && has_ext(rel, "ts") {
+    } else if !is_test && rel.has_ext("ts") {
       let src = vfs.read_utf8(rel)?;
-      count_ts_surface(rel, src, &mut totals);
+      count_ts_surface(rel.as_str(), src, &mut totals);
     }
   }
   Ok(totals)
@@ -432,12 +435,11 @@ fn count_cfg_test_fns_in_items(items: &[Item]) -> usize {
   count
 }
 
-fn read_baseline_count(vfs: &RepoVfs, baseline_rel: &str) -> Result<usize, LintError> {
-  let norm = normalize_rel_path(baseline_rel);
-  if !vfs.is_file(&norm) {
+fn read_waiver_count(vfs: &RepoVfs, waivers_path: &RepoPath) -> Result<usize, LintError> {
+  if !vfs.is_file(waivers_path) {
     return Ok(0);
   }
-  parse_baseline_waiver_set(vfs.read_utf8(&norm)?, baseline_rel).map(|set| set.len())
+  parse_waiver_set(vfs.read_utf8(waivers_path)?, waivers_path).map(|set| set.len())
 }
 
 fn collect_ui_bundle_sizes(repo_root: &Path, bundle_dir: Option<&str>) -> Vec<String> {

@@ -7,7 +7,7 @@ name = "fractal-explorer"
 portable_exempt_paths = [
   ".agents/skills/ui-architecture-and-ux/**",
   ".agents/skills/wire-protocol-and-fractals/**",
-  "tools/dictionaries/**",
+  "tools/dictionaries/fractals-and-math.txt",
 ]
 ui_bundle_dir = "target/ui-dist"
 

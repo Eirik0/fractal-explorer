@@ -137,7 +137,7 @@ launch:
 | `just check`                           | Run incremental content-addressed DAG checks across CI sync, spelling, format, `S0`, types, lints, `cargo-deny`, tests, and embed (`--all`, `--explain`, `-j N`)   |
 | `just check-tarski`                    | Compile, `clippy`-lint, `rustdoc`-check, unit-test, and build the isolated Stratum `S0` `tarski` verifier                                                          |
 | `just check-architecture`              | Run `tarski` repository topology, file/directory budgets, `*_api.ts` contract parity, and `proof-ref:` verification                                                |
-| `just check-thresholds`                | Reject lint-ceiling relaxations or reintroduced baseline waivers on changes touching Stratum `S1`                                                                  |
+| `just check-thresholds`                | Reject lint-ceiling relaxations or reintroduced rule waivers on changes touching Stratum `S1`                                                                      |
 | `just metrics`                         | Report non-blocking Git co-change, stem-count, `> 500`-line `S1` radar, surface, waiver, and bundle telemetry                                                      |
 | `just check-deep`                      | Run incremental parallel Tier-2 Miri checks, release numerical oracles, and `release-symbols` FMA audits (`--all`, `--explain`, `-j N`)                            |
 | `just check-mutants`                   | Run local offline Tier-3 diff-scoped `cargo-mutants` audit against `origin/main` over changed workspace Rust crates                                                |
@@ -188,8 +188,8 @@ launch:
   `.venv`-safe cleanup helper (`clean.py`), diff-scoped `cargo-mutants` runner (`mutants.py`), and
   deterministic Python `zipfile` `.vsix` packager (`package_vsix.py`) with co-located `*_test.py`
   suites.
-- `tools/dictionaries/` — Scoped project spelling dictionaries (`fractals-and-math.txt`,
-  `rust-and-os.txt`, `theory-and-citations.txt`, `tooling.txt`) referenced by `.cspell.json`.
+- `tools/dictionaries/` — Global domain spelling dictionaries (`fractals-and-math.txt`,
+  `systems-and-languages.txt`, `tooling-and-ci.txt`) verified by `tarski` and `.cspell.json`.
 - `tools/launcher/` — Standard-library Python supervisor for local server and page lifecycle
   management (`dev.py` for `fractal_explorer` + Vite, `page.py` for browser PWA preview/HMR,
   supporting `--no-open` / `--help`).

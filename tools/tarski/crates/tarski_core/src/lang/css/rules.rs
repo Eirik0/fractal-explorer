@@ -8,7 +8,7 @@ use super::lexer::{CssToken, CssTokenKind};
 use super::order::{is_known_css_property, recess_rank};
 use super::parser::{CssDeclaration, CssNode, CssStylesheet};
 use crate::config::line_number_at_offset;
-use crate::diagnostics::{ByteSpan, Diagnostic, TextEdit};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath, TextEdit};
 use crate::rules::text_fix::{
   LineIndex,
   claim_spanned_comment_start_line,
@@ -29,7 +29,7 @@ pub(super) struct CssVarUsage {
 }
 
 struct CssRuleCtx<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   lines: LineIndex,
   has_syntax_errors: bool,
@@ -53,7 +53,7 @@ impl CssRuleCtx<'_> {
 /// Analyze a parsed CSS stylesheet, pushing single-file diagnostics and returning `var(--*)` usage.
 #[must_use]
 pub(super) fn analyze_stylesheet(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   sheet: &CssStylesheet,
   diags: &mut Vec<Diagnostic>,
@@ -80,7 +80,7 @@ pub(super) fn collect_defined_vars(sheet: &CssStylesheet, out: &mut BTreeSet<Str
 
 /// Verify that every `var(--*)` reference resolves to a custom property defined in `all_defined`.
 pub(super) fn check_var_parity(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   references: &[(String, ByteSpan)],
   all_defined: &BTreeSet<String>,
@@ -355,7 +355,7 @@ fn build_css_recess_edits(
 }
 
 fn permute_same_line_css_decls(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   ranked: &[RankedCssDecl<'_>],
   order: &[usize],

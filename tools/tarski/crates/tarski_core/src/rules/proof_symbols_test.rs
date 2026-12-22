@@ -1,5 +1,6 @@
 use super::{check_proof_document_symbols_file, load_proof_corpus, slugify_gfm};
 use crate::config::ProofsConfig;
+use crate::diagnostics::RepoPath;
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
@@ -28,7 +29,7 @@ pub fn present_fn() {}
     &vfs,
     &corpus,
     &cfg,
-    "docs/proofs/math_01_bounds.md",
+    &RepoPath::new("docs/proofs/math_01_bounds.md"),
     &mut diags,
   )
   .expect("check single proof doc");

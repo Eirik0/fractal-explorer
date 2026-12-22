@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use tarski_core::diagnostics::{Diagnostic, LintError, TextEdit};
+use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath, TextEdit};
 use tarski_core::vfs::RepoVfs;
 
 use crate::session::{
@@ -43,7 +43,7 @@ pub trait VfsLoader {
 }
 
 struct OpenDocState {
-  rel_path: String,
+  rel_path: RepoPath,
   version: Option<i64>,
   text: String,
   raw_diags: Vec<Diagnostic>,
@@ -51,7 +51,7 @@ struct OpenDocState {
 }
 
 struct DocSnapshot {
-  rel_path: String,
+  rel_path: RepoPath,
   text: String,
   raw_diags: Vec<Diagnostic>,
 }
@@ -160,6 +160,7 @@ impl LspServer {
     let initial_vfs = self.vfs_loader.load_vfs(&self.repo_root).unwrap_or_default();
     self.session = WorkspaceSession::from_vfs_resilient(initial_vfs);
     self.initialized = true;
+    let watch_config = self.session.watch_config();
     json_rpc_result(
       id,
       json!({
@@ -181,7 +182,8 @@ impl LspServer {
             "resolveProvider": false
           },
           "experimental": {
-            "watchGlobs": self.session.watch_globs()
+            "ignoredDirs": watch_config.ignored_dirs,
+            "watchGlobs": watch_config.watch_globs
           }
         },
         "serverInfo": {
@@ -256,7 +258,7 @@ impl LspServer {
     Some(DocSnapshot { rel_path, text, raw_diags: analyzed.raw_diagnostics })
   }
 
-  fn lookup_document_text(&self, uri: &str) -> Option<(String, String)> {
+  fn lookup_document_text(&self, uri: &str) -> Option<(RepoPath, String)> {
     if let Some(open) = self.open_docs.get(uri) {
       return Some((open.rel_path.clone(), open.text.clone()));
     }
@@ -265,7 +267,7 @@ impl LspServer {
     Some((rel_path, text))
   }
 
-  fn build_fix_all_action(&self, uri: &str, rel_path: &str, text: &str) -> Option<Value> {
+  fn build_fix_all_action(&self, uri: &str, rel_path: &RepoPath, text: &str) -> Option<Value> {
     let lsp_edit = self.session.compute_fix_all_edit(rel_path, text).ok().flatten()?;
     Some(json!({
       "title": "Fix all auto-fixable tarski issues",
@@ -426,7 +428,7 @@ impl LspServer {
     }
   }
 
-  fn evaluate_s0(&self, rel_path: &str, text: &str) -> (Vec<Diagnostic>, Vec<LspDiagnostic>) {
+  fn evaluate_s0(&self, rel_path: &RepoPath, text: &str) -> (Vec<Diagnostic>, Vec<LspDiagnostic>) {
     match self.session.analyze_open_document_full(rel_path, text) {
       Ok(analyzed) => (analyzed.raw_diagnostics, analyzed.lsp_diagnostics),
       Err(LintError::Parse { message, .. }) => {
@@ -447,7 +449,7 @@ impl LspServer {
 
 fn build_quickfix_actions(
   uri: &str,
-  rel_path: &str,
+  rel_path: &RepoPath,
   text: &str,
   raw_diags: &[Diagnostic],
   query_range: LspRange,
@@ -456,7 +458,7 @@ fn build_quickfix_actions(
   let mut seen_batches: BTreeSet<(String, Vec<TextEdit>)> = BTreeSet::new();
 
   for diag in raw_diags {
-    if diag.edits.is_empty() || diag.edits.iter().any(|edit| edit.path != rel_path) {
+    if diag.edits.is_empty() || diag.edits.iter().any(|edit| &edit.path != rel_path) {
       continue;
     }
     let lsp_diag = diagnostic_to_lsp(Some(text), diag);

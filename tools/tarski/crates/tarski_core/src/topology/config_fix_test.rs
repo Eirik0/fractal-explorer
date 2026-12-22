@@ -1,5 +1,5 @@
-use super::{build_dictionary_sort_edits, build_toml_string_array_edits};
-use crate::diagnostics::apply_text_edits;
+use super::{JsoncSortableItem, build_jsonc_container_sort_edits, build_toml_string_array_edits};
+use crate::diagnostics::{ByteSpan, RepoPath, apply_text_edits};
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 use crate::toml_scan::find_toml_key_array_span;
 
@@ -10,18 +10,19 @@ fn sorts_multiline_toml_string_arrays_with_attached_comments_and_bails_on_banner
 checked_dir_roots = [
   # UI package
   \"web-ui/src\", # frontend
-  \"crates\"
+  \"crates\" # backend
 ]
 ";
+  let project_path = RepoPath::new("project.toml");
   let lines = LineIndex::new(src);
-  let ctx = SourceLineCtx { rel: "project.toml", source: src, lines: &lines };
+  let ctx = SourceLineCtx { rel: &project_path, source: src, lines: &lines };
   let span = find_toml_key_array_span(src, &lines, (2, 7), "checked_dir_roots").unwrap();
   let edits = build_toml_string_array_edits(&ctx, span, &["web-ui/src", "crates"]);
   let fixed = apply_text_edits(src, &edits).unwrap();
   let expected = "\
 [topology]
 checked_dir_roots = [
-  \"crates\",
+  \"crates\", # backend
   # UI package
   \"web-ui/src\" # frontend
 ]
@@ -39,7 +40,7 @@ checked_dir_roots = [
 ]
 ";
   let b_lines = LineIndex::new(with_banner);
-  let b_ctx = SourceLineCtx { rel: "project.toml", source: with_banner, lines: &b_lines };
+  let b_ctx = SourceLineCtx { rel: &project_path, source: with_banner, lines: &b_lines };
   let b_span =
     find_toml_key_array_span(with_banner, &b_lines, (2, 9), "checked_dir_roots").unwrap();
   let b_edits = build_toml_string_array_edits(&b_ctx, b_span, &["web-ui/src", "crates"]);
@@ -47,9 +48,89 @@ checked_dir_roots = [
 }
 
 #[test]
-fn sorts_and_deduplicates_dictionaries_while_preserving_header_comments() {
-  let dict = "# Tooling words\r\nzebra\r\nalpha\r\nalpha\r\n";
-  let edits = build_dictionary_sort_edits("tools/dictionaries/tooling.txt", dict);
-  let fixed = apply_text_edits(dict, &edits).unwrap();
-  assert_eq!(fixed, "# Tooling words\r\nalpha\r\nzebra\r\n");
+fn sorts_single_line_jsonc_arrays_containing_glob_and_url_literals_while_bailing_on_ast_comments() {
+  let src = "{\"ignorePaths\": [\"uv.lock\", \"target/*\", \".git\"]}\n";
+  let cspell_path = RepoPath::new(".cspell.json");
+  let lines = LineIndex::new(src);
+  let ctx = SourceLineCtx { rel: &cspell_path, source: src, lines: &lines };
+  let array_start = src.find('[').unwrap();
+  let array_end = src.find(']').unwrap() + 1;
+  let array_span = ByteSpan::new(array_start, array_end);
+  let items = [("uv.lock", "\"uv.lock\""), ("target/*", "\"target/*\""), (".git", "\".git\"")].map(
+    |(value, token)| {
+      let start = src.find(token).unwrap();
+      JsoncSortableItem {
+        sort_key: value.to_owned(),
+        span: ByteSpan::new(start, start + token.len()),
+      }
+    },
+  );
+
+  let edits = build_jsonc_container_sort_edits(&ctx, array_span, &items, &[]);
+  let fixed = apply_text_edits(src, &edits).unwrap();
+  assert_eq!(fixed, "{\"ignorePaths\": [\".git\", \"target/*\", \"uv.lock\"]}\n");
+
+  let intersecting_comment = [ByteSpan::new(array_start + 1, array_start + 5)];
+  assert_eq!(
+    build_jsonc_container_sort_edits(&ctx, array_span, &items, &intersecting_comment),
+    Vec::new()
+  );
+}
+
+#[test]
+fn preserves_whitespace_before_inline_comments_on_comma_less_last_jsonc_elements() {
+  let cspell_path = RepoPath::new(".cspell.json");
+
+  let moves_earlier = "\
+{
+  \"dictionaries\": [
+    \"zeta\",
+    \"alpha\" // moves up
+  ]
+}
+";
+  let lines = LineIndex::new(moves_earlier);
+  let ctx = SourceLineCtx { rel: &cspell_path, source: moves_earlier, lines: &lines };
+  let span = ByteSpan::new(moves_earlier.find('[').unwrap(), moves_earlier.find(']').unwrap() + 1);
+  let items = [("zeta", "\"zeta\""), ("alpha", "\"alpha\"")].map(|(key, tok)| {
+    let start = moves_earlier.find(tok).unwrap();
+    JsoncSortableItem { sort_key: key.to_owned(), span: ByteSpan::new(start, start + tok.len()) }
+  });
+  let comment_start = moves_earlier.find("// moves up").unwrap();
+  let comments = [ByteSpan::new(comment_start, comment_start + "// moves up".len())];
+  let edits = build_jsonc_container_sort_edits(&ctx, span, &items, &comments);
+  assert_eq!(
+    apply_text_edits(moves_earlier, &edits).unwrap(),
+    "{\n  \"dictionaries\": [\n    \"alpha\", // moves up\n    \"zeta\"\n  ]\n}\n"
+  );
+
+  let stays_last = "\
+{
+  \"dictionaries\": [
+    \"beta\",
+    \"alpha\",
+    \"zeta\" // stays last
+  ]
+}
+";
+  let s_lines = LineIndex::new(stays_last);
+  let s_ctx = SourceLineCtx { rel: &cspell_path, source: stays_last, lines: &s_lines };
+  let s_span = ByteSpan::new(stays_last.find('[').unwrap(), stays_last.find(']').unwrap() + 1);
+  let s_items =
+    [("beta", "\"beta\""), ("alpha", "\"alpha\""), ("zeta", "\"zeta\"")].map(|(key, tok)| {
+      let start = stays_last.find(tok).unwrap();
+      JsoncSortableItem { sort_key: key.to_owned(), span: ByteSpan::new(start, start + tok.len()) }
+    });
+  let s_comment_start = stays_last.find("// stays last").unwrap();
+  let s_comments = [ByteSpan::new(s_comment_start, s_comment_start + "// stays last".len())];
+  let s_edits = build_jsonc_container_sort_edits(&s_ctx, s_span, &s_items, &s_comments);
+  assert_eq!(
+    s_edits.len(),
+    2,
+    "unmoved comma-less last element must not emit a spurious edit: {s_edits:?}"
+  );
+  assert_eq!(
+    apply_text_edits(stays_last, &s_edits).unwrap(),
+    "{\n  \"dictionaries\": [\n    \"alpha\",\n    \"beta\",\n    \"zeta\" // stays last\n  ]\n}\n"
+  );
 }

@@ -1,4 +1,0 @@
-goodhart
-ousterhout
-parnas
-sterbenz

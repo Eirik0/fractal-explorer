@@ -1,10 +1,16 @@
 use std::collections::BTreeSet;
 
-use super::{check_language_file, check_languages};
+use super::{check_language_file, check_languages_for_domains};
+use crate::CheckDomain;
 use crate::config::{GeneralConfig, Stratum, TargetSpec, TarskiConfig, TopologyConfig};
+use crate::diagnostics::{Diagnostic, LintError, RepoPath};
 use crate::rules::proofs::gfm_heading_slugs;
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
+
+fn check_all_languages(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnostic>, LintError> {
+  check_languages_for_domains(vfs, cfg, &CheckDomain::all_set())
+}
 
 #[test]
 fn verifies_doc_fence_widths_and_proof_ref_anchors() {
@@ -39,7 +45,7 @@ pub fn valid() {}
 
   let mut cfg = sample_config();
   cfg.general.max_doc_fence_columns = 80;
-  let diags = check_languages(&vfs, &cfg).expect("languages");
+  let diags = check_all_languages(&vfs, &cfg).expect("languages");
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("md-fence-width"));
   assert!(rules.contains("proof-ref-anchor"));
@@ -88,7 +94,7 @@ pub fn unclosed( {
 export const missingValue = ;
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let diags = check_languages(&vfs, &sample_config()).expect("language check");
+  let diags = check_all_languages(&vfs, &sample_config()).expect("language check");
   let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
 
   assert!(rules.contains("comment-hygiene"));
@@ -158,7 +164,7 @@ fn host_package_test_may_bind_loopback() {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let diags = check_languages(&vfs, &sample_config()).expect("language check");
+  let diags = check_all_languages(&vfs, &sample_config()).expect("language check");
   assert_eq!(
     diags.iter().filter(|d| d.rule == "rust-no-library-test-hooks").count(),
     2,
@@ -267,7 +273,7 @@ fn resolves_target_cfg_deps_and_own_lib_linkage_for_cli_and_check_language_file(
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(CARGO_LINKAGE_ARCHIVE));
   let cfg = sample_config();
 
-  let all_diags = check_languages(&vfs, &cfg).expect("languages");
+  let all_diags = check_all_languages(&vfs, &cfg).expect("languages");
   let checked_files = [
     "crates/my-demo/src/lib.rs",
     "crates/my-demo/src/main.rs",
@@ -280,9 +286,13 @@ fn resolves_target_cfg_deps_and_own_lib_linkage_for_cli_and_check_language_file(
     "crates/bin-only/src/bin/extra.rs",
   ];
   for rel in checked_files {
-    let cli_prefix: Vec<_> =
-      all_diags.iter().filter(|d| d.file == rel && d.rule == "rust-use-prefix").cloned().collect();
-    let lsp_prefix: Vec<_> = check_language_file(&vfs, &cfg, rel)
+    let repo_rel = RepoPath::new(rel);
+    let cli_prefix: Vec<_> = all_diags
+      .iter()
+      .filter(|d| d.file == repo_rel && d.rule == "rust-use-prefix")
+      .cloned()
+      .collect();
+    let lsp_prefix: Vec<_> = check_language_file(&vfs, &cfg, &repo_rel)
       .expect("check_language_file")
       .into_iter()
       .filter(|d| d.rule == "rust-use-prefix")
@@ -348,38 +358,44 @@ export function suiteCase(): number {
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
   let cfg = sample_config();
-  let diags = check_languages(&vfs, &cfg).expect("check_languages");
+  let diags = check_all_languages(&vfs, &cfg).expect("check_languages");
 
   assert!(
-    diags
-      .iter()
-      .any(|d| d.file == "crates/demo/src/testing/fake_clock.rs" && d.rule == "rust-public-first"),
+    diags.iter().any(|d| {
+      d.file.as_str() == "crates/demo/src/testing/fake_clock.rs" && d.rule == "rust-public-first"
+    }),
     "{diags:?}"
   );
   for expected_rule in ["rust-no-inline-tests", "no-nested-named-fns", "no-ambiguous-bool-params"] {
     assert!(
-      diags
-        .iter()
-        .any(|d| d.file == "crates/demo/src/testing/fake_clock.rs" && d.rule == expected_rule),
+      diags.iter().any(|d| {
+        d.file.as_str() == "crates/demo/src/testing/fake_clock.rs" && d.rule == expected_rule
+      }),
       "missing {expected_rule} on testing/*.rs: {diags:?}"
     );
   }
   assert!(
-    diags.iter().any(|d| d.file == "web-ui/src/testing/fake_dom.ts" && d.rule == "ts-public-first"),
-    "{diags:?}"
-  );
-  assert!(
-    !diags.iter().any(|d| d.file == "web-ui/src/testing/fake_dom.ts" && d.rule == "no-suppression"),
-    "testing/*.ts fakes must retain `as unknown as T` allowance: {diags:?}"
-  );
-  assert!(
-    diags.iter().any(|d| d.file == "tools/testing/git_repo.py" && d.rule == "py-public-first"),
+    diags
+      .iter()
+      .any(|d| d.file.as_str() == "web-ui/src/testing/fake_dom.ts" && d.rule == "ts-public-first"),
     "{diags:?}"
   );
   assert!(
     !diags
       .iter()
-      .any(|d| d.file == "web-ui/src/testing/fake_dom_test.ts" && d.rule == "ts-public-first"),
+      .any(|d| d.file.as_str() == "web-ui/src/testing/fake_dom.ts" && d.rule == "no-suppression"),
+    "testing/*.ts fakes must retain `as unknown as T` allowance: {diags:?}"
+  );
+  assert!(
+    diags
+      .iter()
+      .any(|d| d.file.as_str() == "tools/testing/git_repo.py" && d.rule == "py-public-first"),
+    "{diags:?}"
+  );
+  assert!(
+    !diags.iter().any(|d| {
+      d.file.as_str() == "web-ui/src/testing/fake_dom_test.ts" && d.rule == "ts-public-first"
+    }),
     "*_test.ts suites inside testing/ must relax outline ordering: {diags:?}"
   );
 }
@@ -388,17 +404,17 @@ fn sample_config() -> TarskiConfig {
   TarskiConfig {
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
-      agents_md_path: "AGENTS.md".to_owned(),
+      agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
-      baseline_path: "tarski_waivers.toml".to_owned(),
       max_directory_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,
-      project_manifest_path: "project.toml".to_owned(),
+      project_manifest_path: RepoPath::new("project.toml"),
+      waivers_path: RepoPath::new("tarski_waivers.toml"),
     },
     targets: vec![
       TargetSpec {
@@ -421,10 +437,10 @@ fn sample_config() -> TarskiConfig {
       },
     ],
     topology: TopologyConfig {
-      allowed_suppression_paths: BTreeSet::from([
-        "web-ui/src/worker/worker_transport.ts".to_owned()
-      ]),
-      host_packages: BTreeSet::from(["crates/app_server".to_owned()]),
+      allowed_suppression_paths: BTreeSet::from([RepoPath::new(
+        "web-ui/src/worker/worker_transport.ts",
+      )]),
+      host_packages: BTreeSet::from([RepoPath::new("crates/app_server")]),
       ..TopologyConfig::default()
     },
     ..TarskiConfig::default()

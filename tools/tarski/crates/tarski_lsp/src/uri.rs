@@ -2,7 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use tarski_core::diagnostics::normalize_rel_path;
+use tarski_core::diagnostics::RepoPath;
 
 const UPPER_HEX: &[u8; 16] = b"0123456789ABCDEF";
 
@@ -23,7 +23,7 @@ pub fn normalize_workspace_root(path: &Path) -> PathBuf {
 /// Map a `file://` URI onto a normalized repository-relative POSIX path inside `repo_root`,
 /// returning `None` for URIs outside `repo_root`.
 #[must_use]
-pub fn uri_to_repo_rel_path(repo_root: &Path, uri: &str) -> Option<String> {
+pub fn uri_to_repo_rel_path(repo_root: &Path, uri: &str) -> Option<RepoPath> {
   let doc_path = file_uri_to_path(uri)?;
   strip_root_to_rel(repo_root, &doc_path).or_else(|| {
     let canon_root = repo_root.canonicalize().ok()?;
@@ -131,15 +131,15 @@ fn strip_verbatim_and_normalize_drive(path: &Path) -> PathBuf {
   PathBuf::from(stripped)
 }
 
-fn strip_root_to_rel(root: &Path, target: &Path) -> Option<String> {
+fn strip_root_to_rel(root: &Path, target: &Path) -> Option<RepoPath> {
   let root_parts = lexical_normalized_parts(root)?;
   let target_parts = lexical_normalized_parts(target)?;
   if target_parts.len() <= root_parts.len() {
     return None;
   }
-  for (idx, root_seg) in root_parts.iter().enumerate() {
-    let target_seg = &target_parts[idx];
-    let matches = if cfg!(windows) || (idx == 0 && is_drive_token(root_seg)) {
+  for (i, root_seg) in root_parts.iter().enumerate() {
+    let target_seg = &target_parts[i];
+    let matches = if cfg!(windows) || (i == 0 && is_drive_token(root_seg)) {
       root_seg.eq_ignore_ascii_case(target_seg)
     } else {
       root_seg == target_seg
@@ -149,7 +149,7 @@ fn strip_root_to_rel(root: &Path, target: &Path) -> Option<String> {
     }
   }
   let rel = target_parts[root_parts.len()..].join("/");
-  (!rel.is_empty()).then(|| normalize_rel_path(&rel))
+  RepoPath::try_new(&rel).ok()
 }
 
 fn lexical_normalized_parts(path: &Path) -> Option<Vec<String>> {

@@ -1,27 +1,26 @@
 //! Deterministic `config-sorted` gate across Cargo lint tables, `.clippy.toml`, `.oxlintrc.json`,
-//! `tarski.toml`, `project.toml`, and `tools/dictionaries/*.txt`.
+//! `tarski.toml`, and `project.toml`.
 
-use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
-
-use oxc_allocator::Allocator;
-use oxc_ast::Comment;
-use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, PropertyKey, Statement};
-use oxc_parser::Parser as OxcParser;
-use oxc_span::{GetSpan, SourceType};
+use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
+use oxc_span::GetSpan;
 
 use super::config_fix::{
   CargoLintEntry,
-  JsoncPropSpan,
+  JsoncSortableItem,
   TomlTableBlock,
   build_cargo_section_edits,
-  build_dictionary_sort_edits,
-  build_jsonc_object_sort_edits,
+  build_jsonc_container_sort_edits,
   build_toml_string_array_edits,
   build_toml_table_array_edits,
+  emit_pending_violations,
+  extract_prop_key_name,
+  find_object_prop,
+  shift_oxc_span,
+  with_parsed_jsonc_root_object,
 };
-use crate::config::{DEFAULT_CONFIG_NAME, TarskiConfig, has_ext, line_number_at_offset};
-use crate::diagnostics::{ByteSpan, Diagnostic, LintError, TextEdit};
+use super::toolchain_parity::CLIPPY_CONFIG_NAME;
+use crate::config::{DEFAULT_CONFIG_NAME, TarskiConfig, line_number_at_offset};
+use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath, TextEdit};
 use crate::rules::text_fix::{LineIndex, PendingViolation, SourceLineCtx};
 use crate::toml_scan::{
   find_toml_key_array_span,
@@ -31,70 +30,63 @@ use crate::toml_scan::{
 };
 use crate::vfs::RepoVfs;
 
+pub(super) const CARGO_MANIFEST_NAME: &str = "Cargo.toml";
+pub(super) const OXLINTRC_CONFIG_NAME: &str = ".oxlintrc.json";
+
 pub(super) fn check_config_sorting(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  file_set: &BTreeSet<&str>,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   for rel in vfs.files() {
-    if rel == "Cargo.toml" || rel.ends_with("/Cargo.toml") {
+    if rel.as_str() == CARGO_MANIFEST_NAME || rel.as_str().ends_with("/Cargo.toml") {
       let raw = vfs.read_utf8(rel)?;
       check_cargo_lint_tables(rel, raw, diags)?;
     }
   }
-  if file_set.contains(".clippy.toml") {
-    let raw = vfs.read_utf8(".clippy.toml")?;
-    check_clippy_toml(raw, diags)?;
+  if let Some(path) = vfs.find_file(CLIPPY_CONFIG_NAME) {
+    check_clippy_toml(path, vfs.read_utf8(path)?, diags)?;
   }
-  if file_set.contains(".oxlintrc.json") {
-    let raw = vfs.read_utf8(".oxlintrc.json")?;
-    check_oxlintrc_json(raw, diags)?;
+  if let Some(path) = vfs.find_file(OXLINTRC_CONFIG_NAME) {
+    check_oxlintrc_json(path, vfs.read_utf8(path)?, diags)?;
   }
-  if file_set.contains(DEFAULT_CONFIG_NAME) {
-    let raw = vfs.read_utf8(DEFAULT_CONFIG_NAME)?;
-    check_tarski_toml(DEFAULT_CONFIG_NAME, raw, diags)?;
+  if let Some(path) = vfs.find_file(DEFAULT_CONFIG_NAME) {
+    check_tarski_toml(path, vfs.read_utf8(path)?, diags)?;
   }
-  let proj_rel = cfg.general.project_manifest_path.as_str();
-  if !proj_rel.is_empty() && file_set.contains(proj_rel) {
-    let raw = vfs.read_utf8(proj_rel)?;
-    check_project_toml_topology(proj_rel, raw, diags)?;
+  let proj_path = &cfg.general.project_manifest_path;
+  if vfs.is_file(proj_path) {
+    check_project_toml_topology(proj_path, vfs.read_utf8(proj_path)?, diags)?;
   }
-  check_spelling_dictionaries(vfs, diags)?;
   Ok(())
 }
 
 pub(super) fn check_config_sorting_file(
   vfs: &RepoVfs,
   cfg: &TarskiConfig,
-  rel: &str,
+  rel: &RepoPath,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
-  if rel == "Cargo.toml" || rel.ends_with("/Cargo.toml") {
+  if rel.as_str() == CARGO_MANIFEST_NAME || rel.as_str().ends_with("/Cargo.toml") {
     check_cargo_lint_tables(rel, vfs.read_utf8(rel)?, diags)?;
-  } else if rel == ".clippy.toml" {
-    check_clippy_toml(vfs.read_utf8(rel)?, diags)?;
-  } else if rel == ".oxlintrc.json" {
-    check_oxlintrc_json(vfs.read_utf8(rel)?, diags)?;
-  } else if rel == DEFAULT_CONFIG_NAME {
+  } else if rel.as_str() == CLIPPY_CONFIG_NAME {
+    check_clippy_toml(rel, vfs.read_utf8(rel)?, diags)?;
+  } else if rel.as_str() == OXLINTRC_CONFIG_NAME {
+    check_oxlintrc_json(rel, vfs.read_utf8(rel)?, diags)?;
+  } else if rel.as_str() == DEFAULT_CONFIG_NAME {
     check_tarski_toml(rel, vfs.read_utf8(rel)?, diags)?;
-  } else if !cfg.general.project_manifest_path.is_empty()
-    && rel == cfg.general.project_manifest_path
-  {
+  } else if rel == &cfg.general.project_manifest_path {
     check_project_toml_topology(rel, vfs.read_utf8(rel)?, diags)?;
-  } else if rel.starts_with("tools/dictionaries/") && has_ext(rel, "txt") {
-    check_spelling_dictionaries(vfs, diags)?;
   }
   Ok(())
 }
 
 fn check_cargo_lint_tables(
-  rel: &str,
+  rel: &RepoPath,
   raw: &str,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let parsed: toml::Value = toml::from_str(raw)
-    .map_err(|err| LintError::Parse { path: rel.to_owned(), message: err.to_string() })?;
+    .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
   let lines = LineIndex::new(raw);
   let ctx = SourceLineCtx { rel, source: raw, lines: &lines };
   let section_keys = scan_toml_sections_detailed(raw, &lines);
@@ -169,16 +161,18 @@ fn check_cargo_lint_tables(
   Ok(())
 }
 
-fn check_clippy_toml(raw: &str, diags: &mut Vec<Diagnostic>) -> Result<(), LintError> {
-  let parsed: toml::Value = toml::from_str(raw).map_err(|err| LintError::Parse {
-    path: ".clippy.toml".to_owned(),
-    message: err.to_string(),
-  })?;
+fn check_clippy_toml(
+  rel: &RepoPath,
+  raw: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  let parsed: toml::Value = toml::from_str(raw)
+    .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
   let Some(tbl) = parsed.as_table() else {
     return Ok(());
   };
   let lines = LineIndex::new(raw);
-  let ctx = SourceLineCtx { rel: ".clippy.toml", source: raw, lines: &lines };
+  let ctx = SourceLineCtx { rel, source: raw, lines: &lines };
   let tables = scan_toml_table_array_blocks(raw, &lines);
 
   for (key, val) in tbl {
@@ -227,55 +221,45 @@ fn check_clippy_toml(raw: &str, diags: &mut Vec<Diagnostic>) -> Result<(), LintE
         } else {
           Vec::new()
         };
-        emit_pending_violations(".clippy.toml", violations, &edits, diags);
+        emit_pending_violations(rel, violations, &edits, diags);
       }
     }
   }
   Ok(())
 }
 
-const OXLINT_WRAP_PREFIX: &str = "const _cfg = ";
-
-fn check_oxlintrc_json(raw: &str, diags: &mut Vec<Diagnostic>) -> Result<(), LintError> {
-  let wrapped = format!("{OXLINT_WRAP_PREFIX}{raw}\n;");
-  let allocator = Allocator::default();
-  let parsed = OxcParser::new(&allocator, &wrapped, SourceType::ts()).parse();
-  if let Some(err) = parsed.diagnostics.first() {
-    return Err(LintError::Parse { path: ".oxlintrc.json".to_owned(), message: err.to_string() });
-  }
-  let Some(Statement::VariableDeclaration(var_decl)) = parsed.program.body.first() else {
-    return Ok(());
-  };
-  let Some(Expression::ObjectExpression(root_obj)) =
-    var_decl.declarations.first().and_then(|d| d.init.as_ref())
-  else {
-    return Ok(());
-  };
-
-  let lines = LineIndex::new(raw);
-  let ctx = SourceLineCtx { rel: ".oxlintrc.json", source: raw, lines: &lines };
-  let comments = shift_oxlint_comments(raw, &parsed.program.comments);
-
-  if let Some(Expression::ObjectExpression(rules_obj)) = find_object_prop(root_obj, "rules") {
-    check_json_object_keys_sorted(&ctx, rules_obj, "rules", &comments, diags);
-  }
-  if let Some(Expression::ArrayExpression(overrides_arr)) = find_object_prop(root_obj, "overrides")
-  {
-    for (idx, elem) in overrides_arr.elements.iter().enumerate() {
-      if let Some(Expression::ObjectExpression(ov_obj)) = elem.as_expression()
-        && let Some(Expression::ObjectExpression(ov_rules)) = find_object_prop(ov_obj, "rules")
-      {
-        let label = format!("overrides[{idx}].rules");
-        check_json_object_keys_sorted(&ctx, ov_rules, &label, &comments, diags);
+fn check_oxlintrc_json(
+  rel: &RepoPath,
+  raw: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
+  with_parsed_jsonc_root_object(rel, raw, |ctx, root_obj, comments| {
+    if let Some(Expression::ObjectExpression(rules_obj)) = find_object_prop(root_obj, "rules") {
+      check_json_object_keys_sorted(ctx, rules_obj, "rules", comments, diags);
+    }
+    if let Some(Expression::ArrayExpression(overrides_arr)) =
+      find_object_prop(root_obj, "overrides")
+    {
+      for (idx, elem) in overrides_arr.elements.iter().enumerate() {
+        if let Some(Expression::ObjectExpression(ov_obj)) = elem.as_expression()
+          && let Some(Expression::ObjectExpression(ov_rules)) = find_object_prop(ov_obj, "rules")
+        {
+          let label = format!("overrides[{idx}].rules");
+          check_json_object_keys_sorted(ctx, ov_rules, &label, comments, diags);
+        }
       }
     }
-  }
-  Ok(())
+    Ok(())
+  })
 }
 
-fn check_tarski_toml(rel: &str, raw: &str, diags: &mut Vec<Diagnostic>) -> Result<(), LintError> {
+fn check_tarski_toml(
+  rel: &RepoPath,
+  raw: &str,
+  diags: &mut Vec<Diagnostic>,
+) -> Result<(), LintError> {
   let parsed: toml::Value = toml::from_str(raw)
-    .map_err(|err| LintError::Parse { path: rel.to_owned(), message: err.to_string() })?;
+    .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
   let Some(arr) = parsed.get("thresholds").and_then(toml::Value::as_array) else {
     return Ok(());
   };
@@ -340,12 +324,12 @@ fn check_tarski_toml(rel: &str, raw: &str, diags: &mut Vec<Diagnostic>) -> Resul
 }
 
 fn check_project_toml_topology(
-  rel: &str,
+  rel: &RepoPath,
   raw: &str,
   diags: &mut Vec<Diagnostic>,
 ) -> Result<(), LintError> {
   let parsed: toml::Value = toml::from_str(raw)
-    .map_err(|err| LintError::Parse { path: rel.to_owned(), message: err.to_string() })?;
+    .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
   let Some(topology) = parsed.get("topology").and_then(toml::Value::as_table) else {
     return Ok(());
   };
@@ -374,91 +358,6 @@ fn check_project_toml_topology(
     }
   }
   Ok(())
-}
-
-fn check_spelling_dictionaries(
-  vfs: &RepoVfs,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  let mut seen_across_dicts: BTreeMap<String, String> = BTreeMap::new();
-  for rel in vfs.files() {
-    if rel.starts_with("tools/dictionaries/") && has_ext(rel, "txt") {
-      let raw = vfs.read_utf8(rel)?;
-      check_single_dictionary_file(rel, raw, &mut seen_across_dicts, diags);
-    }
-  }
-  Ok(())
-}
-
-fn check_single_dictionary_file(
-  rel: &str,
-  raw: &str,
-  seen_across_dicts: &mut BTreeMap<String, String>,
-  diags: &mut Vec<Diagnostic>,
-) {
-  let lines = LineIndex::new(raw);
-  let mut prev: Option<(&str, usize)> = None;
-  let mut intra_violations: Vec<PendingViolation> = Vec::new();
-
-  for line_no in 1..=lines.line_count() {
-    let line_text = lines.line_text(raw, line_no);
-    let word = line_text.trim();
-    if word.is_empty() || word.starts_with('#') {
-      continue;
-    }
-    let lead_ws = line_text.len() - line_text.trim_start().len();
-    let word_start = lines.line_start(line_no) + lead_ws;
-    let word_span = ByteSpan::new(word_start, word_start + word.len());
-
-    if let Some((prev_word, prev_line)) = prev {
-      match word.cmp(prev_word) {
-        Ordering::Equal => {
-          intra_violations.push(PendingViolation {
-            line: line_no,
-            span: Some(word_span),
-            message: format!(
-              "Duplicate dictionary entry '{word}' after line {prev_line} in `{rel}`."
-            ),
-          });
-        }
-        Ordering::Less => {
-          intra_violations.push(PendingViolation {
-            line: line_no,
-            span: Some(word_span),
-            message: format!(
-              "Unsorted dictionary entry '{word}' after '{prev_word}' (line {prev_line}) in `{rel}`; sort dictionary words alphabetically."
-            ),
-          });
-        }
-        Ordering::Greater => {
-          prev = Some((word, line_no));
-        }
-      }
-    } else {
-      prev = Some((word, line_no));
-    }
-
-    if let Some(first_rel) = seen_across_dicts.get(word) {
-      if first_rel != rel {
-        diags.push(
-          Diagnostic::error(
-            rel,
-            line_no,
-            "config-sorted",
-            format!("Duplicate dictionary entry '{word}' already declared in `{first_rel}`."),
-          )
-          .with_span(word_span),
-        );
-      }
-    } else {
-      seen_across_dicts.insert(word.to_owned(), rel.to_owned());
-    }
-  }
-
-  if !intra_violations.is_empty() {
-    let edits = build_dictionary_sort_edits(rel, raw);
-    emit_pending_violations(rel, intra_violations, &edits, diags);
-  }
 }
 
 fn check_toml_string_array_sorted(
@@ -496,20 +395,6 @@ fn check_toml_string_array_sorted(
   let edits: Vec<TextEdit> =
     array_span.map_or_else(Vec::new, |sp| build_toml_string_array_edits(ctx, sp, &decoded));
   emit_pending_violations(ctx.rel, violations, &edits, diags);
-}
-
-fn find_object_prop<'a, 'b>(
-  obj: &'b ObjectExpression<'a>,
-  target: &str,
-) -> Option<&'b Expression<'a>> {
-  for prop_kind in &obj.properties {
-    if let ObjectPropertyKind::ObjectProperty(prop) = prop_kind
-      && extract_prop_key_name(&prop.key).as_deref() == Some(target)
-    {
-      return Some(&prop.value);
-    }
-  }
-  None
 }
 
 fn check_json_object_keys_sorted(
@@ -554,56 +439,18 @@ fn check_json_object_keys_sorted(
     } else {
       prev = Some((key.clone(), line));
     }
-    props.push(JsoncPropSpan { key, prop_span });
+    props.push(JsoncSortableItem { sort_key: key, span: prop_span });
   }
 
   if violations.is_empty() {
     return;
   }
   let edits = if can_fix {
-    build_jsonc_object_sort_edits(ctx, obj_span, &props, comments)
+    build_jsonc_container_sort_edits(ctx, obj_span, &props, comments)
   } else {
     Vec::new()
   };
   emit_pending_violations(ctx.rel, violations, &edits, diags);
-}
-
-fn emit_pending_violations(
-  rel: &str,
-  violations: Vec<PendingViolation>,
-  edits: &[TextEdit],
-  diags: &mut Vec<Diagnostic>,
-) {
-  for v in violations {
-    let mut diag =
-      Diagnostic::error(rel, v.line, "config-sorted", v.message).with_edits(edits.to_vec());
-    if let Some(sp) = v.span {
-      diag = diag.with_span(sp);
-    }
-    diags.push(diag);
-  }
-}
-
-fn shift_oxlint_comments(raw: &str, comments: &[Comment]) -> Vec<ByteSpan> {
-  comments.iter().filter_map(|c| shift_oxc_span(raw, c.span)).collect()
-}
-
-fn shift_oxc_span(raw: &str, span: oxc_span::Span) -> Option<ByteSpan> {
-  let prefix_len = u32::try_from(OXLINT_WRAP_PREFIX.len()).ok()?;
-  let start = usize::try_from(span.start.checked_sub(prefix_len)?).ok()?;
-  let end = usize::try_from(span.end.checked_sub(prefix_len)?).ok()?;
-  if start <= end && end <= raw.len() && raw.is_char_boundary(start) && raw.is_char_boundary(end) {
-    Some(ByteSpan::new(start, end))
-  } else {
-    None
-  }
-}
-
-fn extract_prop_key_name(key: &PropertyKey<'_>) -> Option<String> {
-  key
-    .static_name()
-    .and_then(oxc_ast::StaticPropertyName::into_cow_str)
-    .map(std::borrow::Cow::into_owned)
 }
 
 fn find_literal_in_optional_span(

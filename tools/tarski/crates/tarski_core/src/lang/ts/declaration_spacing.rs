@@ -20,7 +20,7 @@ use oxc_span::{GetSpan, Span};
 
 use super::queries::{property_key_name, ts_diag, unwrap_type_expr};
 use crate::config::line_number_at_offset;
-use crate::diagnostics::{ByteSpan, Diagnostic};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 use crate::rules::text_fix::{LineIndex, SourceLineCtx, blank_line_insertion_edit};
 
 const RULE: &str = "ts-declaration-spacing";
@@ -42,7 +42,12 @@ struct ClassifiedSibling {
 }
 
 /// Run `ts-declaration-spacing` across `program`.
-pub(super) fn check(rel: &str, source: &str, program: &Program<'_>, diags: &mut Vec<Diagnostic>) {
+pub(super) fn check(
+  rel: &RepoPath,
+  source: &str,
+  program: &Program<'_>,
+  diags: &mut Vec<Diagnostic>,
+) {
   let line_index = LineIndex::new(source);
   let comment_spans: Vec<ByteSpan> = program
     .comments
@@ -64,7 +69,7 @@ pub(super) fn check(rel: &str, source: &str, program: &Program<'_>, diags: &mut 
 }
 
 struct DeclarationSpacingVisitor<'a> {
-  rel: &'a str,
+  rel: &'a RepoPath,
   source: &'a str,
   line_index: &'a LineIndex,
   comment_spans: &'a [ByteSpan],

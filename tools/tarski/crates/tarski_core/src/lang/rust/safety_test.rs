@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::check_rust_safety;
 use crate::config::{Stratum, TargetSpec, TarskiConfig};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::text_fix::{LineIndex, SourceLineCtx};
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
@@ -11,7 +11,8 @@ use crate::{check_file, check_vfs_raw};
 fn run_safety(rel: &str, src: &str) -> Vec<Diagnostic> {
   let parsed = syn::parse_file(src).expect("parse rust");
   let lines = LineIndex::new(src);
-  let ctx = SourceLineCtx { rel, source: src, lines: &lines };
+  let path = RepoPath::new(rel);
+  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
   let mut diags = Vec::new();
   check_rust_safety(&ctx, &parsed, &mut diags);
   diags
@@ -398,12 +399,13 @@ fn test_parse() -> Result<(), String> {
     BTreeSet::from(["rust-extern-c-no-panic", "rust-no-string-error", "rust-redact-debug-secrets"]);
 
   for target in ["tools/pkg/src/lib.rs", "crates/pkg/src/lib.rs", "crates/pkg/src/lib_test.rs"] {
+    let target_path = RepoPath::new(target);
     let cli_for_file: Vec<Diagnostic> = all_diags
       .iter()
-      .filter(|d| d.file == target && safety_rules.contains(d.rule.as_str()))
+      .filter(|d| d.file == target_path && safety_rules.contains(d.rule.as_str()))
       .cloned()
       .collect();
-    let lsp_for_file: Vec<Diagnostic> = check_file(&vfs, &cfg, target)
+    let lsp_for_file: Vec<Diagnostic> = check_file(&vfs, &cfg, &target_path)
       .expect("check_file")
       .into_iter()
       .filter(|d| safety_rules.contains(d.rule.as_str()))
@@ -413,7 +415,7 @@ fn test_parse() -> Result<(), String> {
 
   let s0_rules: BTreeSet<&str> = all_diags
     .iter()
-    .filter(|d| d.file == "tools/pkg/src/lib.rs")
+    .filter(|d| d.file.as_str() == "tools/pkg/src/lib.rs")
     .map(|d| d.rule.as_str())
     .collect();
   assert!(s0_rules.contains("rust-redact-debug-secrets"), "{all_diags:?}");
@@ -421,14 +423,16 @@ fn test_parse() -> Result<(), String> {
 
   let s1_rules: BTreeSet<&str> = all_diags
     .iter()
-    .filter(|d| d.file == "crates/pkg/src/lib.rs")
+    .filter(|d| d.file.as_str() == "crates/pkg/src/lib.rs")
     .map(|d| d.rule.as_str())
     .collect();
   assert!(s1_rules.contains("rust-extern-c-no-panic"), "{all_diags:?}");
 
   let test_safety: Vec<&Diagnostic> = all_diags
     .iter()
-    .filter(|d| d.file == "crates/pkg/src/lib_test.rs" && safety_rules.contains(d.rule.as_str()))
+    .filter(|d| {
+      d.file.as_str() == "crates/pkg/src/lib_test.rs" && safety_rules.contains(d.rule.as_str())
+    })
     .collect();
   assert!(test_safety.is_empty(), "{test_safety:?}");
 }

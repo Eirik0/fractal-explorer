@@ -5,14 +5,14 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 
 use super::check_ts_outline;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 
 fn run_outline(rel: &str, src: &str) -> Vec<Diagnostic> {
   let allocator = Allocator::default();
   let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
   assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
   let mut diags = Vec::new();
-  check_ts_outline(rel, src, &parsed.program, &mut diags);
+  check_ts_outline(&RepoPath::new(rel), src, &parsed.program, &mut diags);
   diags
 }
 

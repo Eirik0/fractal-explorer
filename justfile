@@ -98,7 +98,7 @@ check-tarski:
 check-architecture:
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=topology,proofs
 
-# Reject threshold or baseline relaxations on changes touching Stratum S1
+# Reject threshold or waiver relaxations on changes touching Stratum S1
 check-thresholds:
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-thresholds
 
@@ -183,7 +183,7 @@ fix-lint-tarski:
 
 # Check repository spelling
 check-spelling:
-  npx cspell "**" --no-progress --cache --cache-location .cache/cspell
+  npx cspell "**" --no-progress --show-suggestions --cache --cache-location .cache/cspell
 
 # Check oxfmt formatting
 check-format-oxfmt:

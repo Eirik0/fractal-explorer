@@ -13,8 +13,9 @@ def test_python_ast_signatures_constants_and_boundary_decoder_suppressions(tmp_p
   (repo / "AGENTS.md").write_text("# AGENTS.md\n", encoding="utf-8")
   (repo / "tarski.toml").write_text(
     '[general]\nagents_md_path = "AGENTS.md"\nagents_md_soft_max_bytes = 15000\n'
-    'agents_md_hard_max_bytes = 22000\nbaseline_path = "tarski_waivers.toml"\n'
-    "max_directory_stems = 12\nmax_doc_fence_columns = 100\n\n"
+    "agents_md_hard_max_bytes = 22000\n"
+    "max_directory_stems = 12\nmax_doc_fence_columns = 100\n"
+    'waivers_path = "tarski_waivers.toml"\n\n'
     '[framework_topology]\nallowed_suppression_paths = ["tools/ci/decoders.py"]\n',
     encoding="utf-8",
   )

@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{CrateMountMap, RustFileTestKind, RustHygieneContext, check_rust_ast_hygiene};
 use crate::config::{Stratum, TargetSpec, TarskiConfig};
+use crate::diagnostics::RepoPath;
 use crate::rules::has_cfg_test_attrs;
 
 #[test]
@@ -71,7 +72,13 @@ async fn bare_prod_test_with_sleep() {
   let mut mounts = CrateMountMap::new();
   let mut diags = Vec::new();
   let s1_parsed = syn::parse_file(s1_bad).expect("parse s1_bad");
-  check_rust_ast_hygiene("crates/lib_a/src/lib.rs", &s1_parsed, &ctx, &mut mounts, &mut diags);
+  check_rust_ast_hygiene(
+    &RepoPath::new("crates/lib_a/src/lib.rs"),
+    &s1_parsed,
+    &ctx,
+    &mut mounts,
+    &mut diags,
+  );
 
   assert_eq!(
     diags.iter().filter(|d| d.rule == "rust-no-library-test-hooks").count(),
@@ -116,7 +123,7 @@ fn private_helper(a: bool, b: bool) {
   let mut valid_diags = Vec::new();
   let valid_parsed = syn::parse_file(valid).expect("parse valid");
   check_rust_ast_hygiene(
-    "crates/lib_a/src/lib.rs",
+    &RepoPath::new("crates/lib_a/src/lib.rs"),
     &valid_parsed,
     &ctx,
     &mut mounts,
@@ -145,7 +152,13 @@ pub fn top_level(a: bool, b: bool) {
 "#;
   let mut bad_diags = Vec::new();
   let bad_parsed = syn::parse_file(invalid).expect("parse invalid");
-  check_rust_ast_hygiene("crates/lib_a/src/bad.rs", &bad_parsed, &ctx, &mut mounts, &mut bad_diags);
+  check_rust_ast_hygiene(
+    &RepoPath::new("crates/lib_a/src/bad.rs"),
+    &bad_parsed,
+    &ctx,
+    &mut mounts,
+    &mut bad_diags,
+  );
   assert_eq!(
     bad_diags.iter().filter(|d| d.rule == "no-ambiguous-bool-params").count(),
     3,
@@ -180,7 +193,13 @@ mod tests;
   let parsed = syn::parse_file(unguarded).expect("parse unguarded");
   let mut mounts = CrateMountMap::new();
   let mut diags = Vec::new();
-  check_rust_ast_hygiene("crates/lib_a/src/lib.rs", &parsed, &prod_ctx, &mut mounts, &mut diags);
+  check_rust_ast_hygiene(
+    &RepoPath::new("crates/lib_a/src/lib.rs"),
+    &parsed,
+    &prod_ctx,
+    &mut mounts,
+    &mut diags,
+  );
   assert_eq!(diags.iter().filter(|d| d.rule == "prod-test-exclusion").count(), 3, "{diags:?}");
 
   let helper_ctx =
@@ -188,7 +207,7 @@ mod tests;
   let router = syn::parse_file("pub(crate) mod txtar;\n").expect("parse router");
   let mut router_diags = Vec::new();
   check_rust_ast_hygiene(
-    "crates/lib_a/src/testing.rs",
+    &RepoPath::new("crates/lib_a/src/testing.rs"),
     &router,
     &helper_ctx,
     &mut CrateMountMap::new(),
@@ -199,7 +218,7 @@ mod tests;
   let inner_cfg_file = syn::parse_file("#![cfg(test)]\nmod testing;\n").expect("parse inner cfg");
   let mut inner_diags = Vec::new();
   check_rust_ast_hygiene(
-    "crates/lib_a/src/harness.rs",
+    &RepoPath::new("crates/lib_a/src/harness.rs"),
     &inner_cfg_file,
     &prod_ctx,
     &mut CrateMountMap::new(),

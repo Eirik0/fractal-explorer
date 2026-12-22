@@ -5,7 +5,8 @@ use ruff_python_ast::token::{TokenKind, Tokens};
 use ruff_text_size::Ranged;
 
 use super::syntax::{line_and_span, parse_python_315};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
+use crate::rules::RULE_NO_SUPPRESSION;
 use crate::rules::comments::check_comment_text_with_span;
 
 const PYRIGHT_MODE_DIRECTIVES: &[&str] = &["basic", "off", "standard", "strict"];
@@ -38,7 +39,7 @@ pub fn count_python_suppressions(source: &str, allow_report_any: bool) -> (usize
 }
 
 pub(super) fn check_python_comments_and_suppressions(
-  rel: &str,
+  rel: &RepoPath,
   source: &str,
   tokens: &Tokens,
   allow_report_any: bool,
@@ -56,7 +57,7 @@ pub(super) fn check_python_comments_and_suppressions(
         Diagnostic::error(
           rel,
           line,
-          "no-suppression",
+          RULE_NO_SUPPRESSION,
           "Naked Python lint/type suppression comment is forbidden.",
         )
         .with_span(span),

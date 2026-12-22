@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use syn::spanned::Spanned;
 use syn::{Expr, Item, ItemFn, UseTree};
 
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, RepoPath};
 
 const RUST_PRELUDE_AND_PRIMITIVES: &[&str] = &[
   "AsMut",
@@ -62,7 +62,11 @@ const RUST_PRELUDE_AND_PRIMITIVES: &[&str] = &[
   "usize",
 ];
 
-pub(super) fn check_inner_doc_symbols(rel: &str, file: &syn::File, diags: &mut Vec<Diagnostic>) {
+pub(super) fn check_inner_doc_symbols(
+  rel: &RepoPath,
+  file: &syn::File,
+  diags: &mut Vec<Diagnostic>,
+) {
   let doc_lines: Vec<(usize, String)> = file
     .attrs
     .iter()
