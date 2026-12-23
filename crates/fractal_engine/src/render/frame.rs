@@ -46,25 +46,38 @@ pub struct FrameUpdate {
   pub tiles: Vec<Rect<u32>>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum FrameWatermarkState {
+  #[default]
+  Empty,
+  Idle {
+    render_id: u32,
+    acknowledged_seq: u32,
+  },
+  Active {
+    render_id: u32,
+    acknowledged_seq: u32,
+    pass_index: u32,
+  },
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct FrameWatermark {
-  idle_state: Option<(u32, u32)>,
-  active_state: Option<(u32, u32, u32)>,
+  state: FrameWatermarkState,
   active_workers: Vec<ActiveWorker>,
 }
 
 impl FrameWatermark {
   const fn new() -> Self {
-    Self { idle_state: None, active_state: None, active_workers: Vec::new() }
+    Self { state: FrameWatermarkState::Empty, active_workers: Vec::new() }
   }
 
   fn matches_idle(&self, render_id: u32, acknowledged_seq: u32) -> bool {
-    self.idle_state == Some((render_id, acknowledged_seq))
+    self.state == FrameWatermarkState::Idle { render_id, acknowledged_seq }
   }
 
   fn record_idle(&mut self, render_id: u32, acknowledged_seq: u32) {
-    self.idle_state = Some((render_id, acknowledged_seq));
-    self.active_state = None;
+    self.state = FrameWatermarkState::Idle { render_id, acknowledged_seq };
     self.active_workers.clear();
   }
 
@@ -75,7 +88,7 @@ impl FrameWatermark {
     pass_index: u32,
     workers: &[ActiveWorker],
   ) -> bool {
-    self.active_state == Some((render_id, acknowledged_seq, pass_index))
+    self.state == FrameWatermarkState::Active { render_id, acknowledged_seq, pass_index }
       && self.active_workers == workers
   }
 
@@ -86,8 +99,7 @@ impl FrameWatermark {
     pass_index: u32,
     workers: &[ActiveWorker],
   ) {
-    self.idle_state = None;
-    self.active_state = Some((render_id, acknowledged_seq, pass_index));
+    self.state = FrameWatermarkState::Active { render_id, acknowledged_seq, pass_index };
     self.active_workers.clear();
     self.active_workers.extend_from_slice(workers);
   }

@@ -139,17 +139,70 @@ fn origin_deep_zoom_and_extreme_zoom_out_preserve_valid_bounds() {
   zoom_out.set_image_size(Size::new(64, 64));
   assert!(zoom_out.is_valid());
 
-  // Near f64::MAX where `max_scale < min_scale` on growth, resize clamps center inward instead of
-  // overflowing.
+  // Near f64::MAX (both positive and negative quadrants) where `max_scale < min_scale` on growth,
+  // resize clamps center inward while preserving quadrant signs instead of overflowing.
   let near_max_scale = (f64::MAX * MIN_PIXEL_RELATIVE_STEP) * 2.0;
+  let near_max_coord = f64::MAX - 8.0 * near_max_scale;
   let mut near_max = CartesianSpace::from_center_and_scale(
     Size::new(8, 8),
-    Point::new(f64::MAX - 8.0 * near_max_scale, 0.0),
+    Point::new(near_max_coord, near_max_coord),
     near_max_scale,
   );
   assert!(near_max.is_valid());
   near_max.set_image_size(Size::new(3_840, 2_160));
   assert!(near_max.is_valid());
+  assert!(near_max.transform_x(1_920.0) > 0.0);
+  assert!(near_max.transform_y(1_080.0) > 0.0);
+
+  let mut near_min = CartesianSpace::from_center_and_scale(
+    Size::new(8, 8),
+    Point::new(-near_max_coord, -near_max_coord),
+    near_max_scale,
+  );
+  assert!(near_min.is_valid());
+  near_min.set_image_size(Size::new(3_840, 2_160));
+  assert!(near_min.is_valid());
+  assert!(near_min.transform_x(1_920.0) < 0.0);
+  assert!(near_min.transform_y(1_080.0) < 0.0);
+}
+
+#[test]
+fn is_valid_rejects_any_single_non_finite_endpoint() {
+  let bad_origin_x = CartesianSpace {
+    image_size: Size::new(4, 4),
+    origin: Point::new(f64::NAN, 0.0),
+    scale_inv: 1.0,
+  };
+  assert!(!bad_origin_x.is_valid());
+
+  let bad_origin_y = CartesianSpace {
+    image_size: Size::new(4, 4),
+    origin: Point::new(0.0, f64::NAN),
+    scale_inv: 1.0,
+  };
+  assert!(!bad_origin_y.is_valid());
+
+  let bad_end_x = CartesianSpace {
+    image_size: Size::new(4, 1),
+    origin: Point::new(f64::MAX * 0.75, 0.0),
+    scale_inv: f64::MAX * 0.25,
+  };
+  assert!(bad_end_x.origin.x.is_finite());
+  assert!(bad_end_x.origin.y.is_finite());
+  assert!(bad_end_x.transform_y(1.0).is_finite());
+  assert!(!bad_end_x.transform_x(4.0).is_finite());
+  assert!(!bad_end_x.is_valid());
+
+  let bad_end_y = CartesianSpace {
+    image_size: Size::new(1, 4),
+    origin: Point::new(0.0, -f64::MAX * 0.75),
+    scale_inv: f64::MAX * 0.25,
+  };
+  assert!(bad_end_y.origin.x.is_finite());
+  assert!(bad_end_y.origin.y.is_finite());
+  assert!(bad_end_y.transform_x(1.0).is_finite());
+  assert!(!bad_end_y.transform_y(4.0).is_finite());
+  assert!(!bad_end_y.is_valid());
 }
 
 #[test]
