@@ -235,29 +235,30 @@ export class OverlayRenderer {
     this.#context.globalAlpha = 1;
 
     for (let i = 0; i < workers.length; i += ACTIVE_WORKER_WORDS) {
-      const rw = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsWidth) * viewport.scaleX;
-      const rh =
+      const regionWidth =
+        readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsWidth) * viewport.scaleX;
+      const regionHeight =
         readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsHeight) * viewport.scaleY;
-      if (rh < minHeight) {
+      if (regionHeight < minHeight) {
         continue;
       }
       const packed = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.packed);
       const label = formatWorkerBadge(unpackWorkerId(packed), unpackPassIndex(packed));
       const textMaxWidth = Math.ceil(label.length * fontSize * BADGE_CHAR_WIDTH_RATIO);
       const pillWidth = textMaxWidth + padX * 2;
-      if (pillWidth + margin * 2 > rw) {
+      if (pillWidth + margin * 2 > regionWidth) {
         continue;
       }
-      const rx =
+      const badgeX =
         readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsX) * viewport.scaleX + margin;
-      const ry =
+      const badgeY =
         readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsY) * viewport.scaleY + margin;
       this.#context.beginPath();
-      this.#context.rect(rx, ry, pillWidth, pillHeight);
+      this.#context.rect(badgeX, badgeY, pillWidth, pillHeight);
       this.#context.fillStyle = BADGE_BACKGROUND_STYLE;
       this.#context.fill();
       this.#context.fillStyle = resolveOverlayStyle(packed, this.#indicators.colorMode);
-      this.#context.fillText(label, rx + padX, ry + padY, textMaxWidth);
+      this.#context.fillText(label, badgeX + padX, badgeY + padY, textMaxWidth);
     }
   }
 

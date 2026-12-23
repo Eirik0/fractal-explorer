@@ -12,25 +12,27 @@ const SAMPLES_FLUSH_STRIDE: u32 = 64;
 /// Cooperative time-slice deadline backed by a host-injected monotonic microsecond clock.
 #[derive(Clone, Copy)]
 pub struct YieldBudget<'a> {
-  now_us: &'a dyn Fn() -> u64,
-  deadline_us: u64,
+  now_micros: &'a dyn Fn() -> u64,
+  deadline_micros: u64,
 }
 
 impl<'a> YieldBudget<'a> {
   #[must_use]
-  pub const fn new(deadline_us: u64, now_us: &'a dyn Fn() -> u64) -> Self {
-    Self { now_us, deadline_us }
+  pub const fn new(deadline_micros: u64, now_micros: &'a dyn Fn() -> u64) -> Self {
+    Self { now_micros, deadline_micros }
   }
 
   #[inline]
   fn is_expired(&self) -> bool {
-    (self.now_us)() >= self.deadline_us
+    (self.now_micros)() >= self.deadline_micros
   }
 }
 
 impl fmt::Debug for YieldBudget<'_> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.debug_struct("YieldBudget").field("deadline_us", &self.deadline_us).finish_non_exhaustive()
+    f.debug_struct("YieldBudget")
+      .field("deadline_micros", &self.deadline_micros)
+      .finish_non_exhaustive()
   }
 }
 

@@ -26,7 +26,7 @@ export interface FrameSlotPointers {
   readonly tilesPtr: number;
 }
 
-export interface ConsumedSlotMeta {
+export interface ConsumedFrameMetadata {
   readonly acknowledgedSeq: number;
   readonly completedPasses: number;
   readonly enabledPasses: number;
@@ -47,7 +47,7 @@ export class WasmFrameSlot {
     this.#notifyDoorbell = notifyDoorbell;
   }
 
-  public consumeInto(presenter: FramePresenter): ConsumedSlotMeta | undefined {
+  public consumeInto(presenter: FramePresenter): ConsumedFrameMetadata | undefined {
     const control = this.#views.u32();
     const stateIndex = this.#controlWord + FRAME_SLOT_CONTROL_STATE_INDEX;
     if (
@@ -73,25 +73,25 @@ export class WasmFrameSlot {
     this.#notifyDoorbell();
   }
 
-  #blitActiveSlot(presenter: FramePresenter): ConsumedSlotMeta {
+  #blitActiveSlot(presenter: FramePresenter): ConsumedFrameMetadata {
     const u32 = this.#views.u32();
-    const h = this.#headerWord;
-    const frameSeq = readWord(u32, h);
-    const renderId = readWord(u32, h + 1);
-    const acknowledgedSeq = readWord(u32, h + 2);
-    const completedPasses = readWord(u32, h + 4);
-    const enabledPasses = readWord(u32, h + 5);
-    const width = readWord(u32, h + 6);
-    const height = readWord(u32, h + 7);
-    const workerCount = readWord(u32, h + 8);
-    const splitCount = readWord(u32, h + 9);
-    const completedCount = readWord(u32, h + 10);
-    const tileCount = readWord(u32, h + 11);
-    const pixelsByteOffset = readWord(u32, h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD);
-    const stridePixels = readWord(u32, h + FRAME_SLOT_STRIDE_PIXELS_WORD);
-    const workersByteOffset = readWord(u32, h + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD);
-    const splitsByteOffset = readWord(u32, h + FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD);
-    const completedByteOffset = readWord(u32, h + FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD);
+    const headerWord = this.#headerWord;
+    const frameSeq = readWord(u32, headerWord);
+    const renderId = readWord(u32, headerWord + 1);
+    const acknowledgedSeq = readWord(u32, headerWord + 2);
+    const completedPasses = readWord(u32, headerWord + 4);
+    const enabledPasses = readWord(u32, headerWord + 5);
+    const width = readWord(u32, headerWord + 6);
+    const height = readWord(u32, headerWord + 7);
+    const workerCount = readWord(u32, headerWord + 8);
+    const splitCount = readWord(u32, headerWord + 9);
+    const completedCount = readWord(u32, headerWord + 10);
+    const tileCount = readWord(u32, headerWord + 11);
+    const pixelsByteOffset = readWord(u32, headerWord + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD);
+    const stridePixels = readWord(u32, headerWord + FRAME_SLOT_STRIDE_PIXELS_WORD);
+    const workersByteOffset = readWord(u32, headerWord + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD);
+    const splitsByteOffset = readWord(u32, headerWord + FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD);
+    const completedByteOffset = readWord(u32, headerWord + FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD);
 
     const workers = copyOptionalSlice(
       u32,

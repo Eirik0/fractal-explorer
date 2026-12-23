@@ -348,9 +348,9 @@ function pruneExpiredTrails(
 function pruneSingleTrailRing(ring: MutableWorkerTrailRing, now: number, fadeMs: number): void {
   while (ring.length > 0) {
     if (ring.length === 1) {
-      const headTs = ring.timestamps[ring.head];
-      assert(headTs !== undefined, "Trail head timestamp out of bounds");
-      if (now - headTs < fadeMs) {
+      const headTimestamp = ring.timestamps[ring.head];
+      assert(headTimestamp !== undefined, "Trail head timestamp out of bounds");
+      if (now - headTimestamp < fadeMs) {
         ring.breakBefore[ring.head] = 0;
         return;
       }
@@ -360,9 +360,12 @@ function pruneSingleTrailRing(ring: MutableWorkerTrailRing, now: number, fadeMs:
     }
     const nextIndex = (ring.head + 1) % MAX_TRAIL_SAMPLES;
     const nextBreak = ring.breakBefore[nextIndex];
-    const nextTs = ring.timestamps[nextIndex];
-    assert(nextBreak !== undefined && nextTs !== undefined, "Trail next sample out of bounds");
-    if (nextBreak === 0 && now - nextTs < fadeMs) {
+    const nextTimestamp = ring.timestamps[nextIndex];
+    assert(
+      nextBreak !== undefined && nextTimestamp !== undefined,
+      "Trail next sample out of bounds",
+    );
+    if (nextBreak === 0 && now - nextTimestamp < fadeMs) {
       return;
     }
     ring.head = nextIndex;

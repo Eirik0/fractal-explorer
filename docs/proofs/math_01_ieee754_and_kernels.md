@@ -53,7 +53,7 @@ subnormal floats without collapsing adjacent pixel steps).
 
 ## Exponential Zoom Anchor Invariance
 
-**Symbols:** `MAX_ZOOM_FACTOR`, `MAX_ZOOM_STEPS`, `MIN_ZOOM_FACTOR`,
+**Symbols:** `MAX_ZOOM_STEP`, `MAX_ZOOM_STEPS`, `MIN_ZOOM_STEP`,
 `CartesianSpace::{apply_zoom_step, zoom}` in `crates/fractal_core/src/cartesian_space.rs`.
 
 Larger command factors (clamped to $[-4.0, 4.0]$) decompose into at most $8$ sequential steps $z \in

@@ -14,7 +14,7 @@ pub(crate) struct FutexWord {
   #[cfg(not(target_arch = "wasm32"))]
   lock: Mutex<()>,
   #[cfg(not(target_arch = "wasm32"))]
-  cvar: Condvar,
+  condvar: Condvar,
 }
 
 impl FutexWord {
@@ -25,7 +25,7 @@ impl FutexWord {
       #[cfg(not(target_arch = "wasm32"))]
       lock: Mutex::new(()),
       #[cfg(not(target_arch = "wasm32"))]
-      cvar: Condvar::new(),
+      condvar: Condvar::new(),
     }
   }
 
@@ -83,12 +83,12 @@ impl FutexWord {
     {
       let guard = self.lock.lock().expect("futex mutex not poisoned");
       if self.load() == expected {
-        if let Some(dur) = timeout {
+        if let Some(duration) = timeout {
           let (next_guard, _) =
-            self.cvar.wait_timeout(guard, dur).expect("futex condvar wait_timeout");
+            self.condvar.wait_timeout(guard, duration).expect("futex condvar wait_timeout");
           drop(next_guard);
         } else {
-          let next_guard = self.cvar.wait(guard).expect("futex condvar wait");
+          let next_guard = self.condvar.wait(guard).expect("futex condvar wait");
           drop(next_guard);
         }
       } else {
@@ -126,9 +126,9 @@ impl FutexWord {
     #[cfg(not(target_arch = "wasm32"))]
     {
       // Acquire and release `self.lock` so a concurrent waiter between its `self.load()` recheck
-      // and `self.cvar.wait(guard)` cannot miss `notify_one`.
+      // and `self.condvar.wait(guard)` cannot miss `notify_one`.
       drop(self.lock.lock().expect("futex mutex not poisoned"));
-      self.cvar.notify_one();
+      self.condvar.notify_one();
     }
   }
 
@@ -151,14 +151,14 @@ impl FutexWord {
     #[cfg(not(target_arch = "wasm32"))]
     {
       drop(self.lock.lock().expect("futex mutex not poisoned"));
-      self.cvar.notify_all();
+      self.condvar.notify_all();
     }
   }
 }
 
 #[cfg(any(test, all(target_arch = "wasm32", target_feature = "atomics")))]
 fn encode_wait_timeout_ns(timeout: Option<Duration>) -> i64 {
-  timeout.and_then(|dur| i64::try_from(dur.as_nanos()).ok()).unwrap_or(-1_i64)
+  timeout.and_then(|duration| i64::try_from(duration.as_nanos()).ok()).unwrap_or(-1_i64)
 }
 
 #[cfg(test)]

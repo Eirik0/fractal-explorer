@@ -35,7 +35,7 @@ const MAX_FFI_ALLOC_BYTES: usize = 16_777_216;
 static RUNTIME: OnceLock<WasmRuntime> = OnceLock::new();
 
 #[cfg(not(target_arch = "wasm32"))]
-static FALLBACK_CLOCK_US: AtomicU64 = AtomicU64::new(0);
+static FALLBACK_CLOCK_MICROS: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
 #[link(wasm_import_module = "env")]
@@ -246,7 +246,7 @@ pub extern "C" fn step_cooperative_slice(budget_micros: u32) -> u32 {
   let Some(runtime) = RUNTIME.get() else {
     return 0;
   };
-  runtime.step_cooperative_slice(budget_micros, &read_slice_clock_us) as u32
+  runtime.step_cooperative_slice(budget_micros, &read_slice_clock_micros) as u32
 }
 
 /// Records `acked_seq` from single-threaded `rAF` presentation and flushes any held pending frame
@@ -269,7 +269,7 @@ pub extern "C" fn request_shutdown() {
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
-fn read_slice_clock_us() -> u64 {
+fn read_slice_clock_micros() -> u64 {
   #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
   {
     #[expect(
@@ -286,7 +286,7 @@ fn read_slice_clock_us() -> u64 {
   {
     // Deterministic 500 us synthetic tick per clock poll on native test targets so FFI unit tests
     // yield deterministically without depending on wall-clock jitter or Miri clock shims.
-    FALLBACK_CLOCK_US.fetch_add(500, Ordering::Relaxed)
+    FALLBACK_CLOCK_MICROS.fetch_add(500, Ordering::Relaxed)
   }
 }
 
