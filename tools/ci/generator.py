@@ -207,7 +207,7 @@ def _audit_job_permissions(
   job_permissions, job_error = _extract_yaml_permissions(job_lines, 4)
   if job_error is not None:
     return [f"{job_id}: {job_error}"]
-  eff = top_permissions if job_permissions is None else job_permissions
+  effective = top_permissions if job_permissions is None else job_permissions
   uses_set = {
     target.split("@", 1)[0]
     for line in job_lines
@@ -219,37 +219,38 @@ def _audit_job_permissions(
     attest="actions/attest-build-provenance" in uses_set,
     mut_git="gh release create" in body or "git/refs" in body,
   )
-  errors = _required_job_permission_errors(job_id, eff, uses_set, flags)
-  errors.extend(_unexpected_job_write_errors(job_id, eff, flags))
+  errors = _required_job_permission_errors(job_id, effective, uses_set, flags)
+  errors.extend(_unexpected_job_write_errors(job_id, effective, flags))
   return errors
 
 
 def _required_job_permission_errors(
   job_id: str,
-  eff: dict[str, str],
+  effective: dict[str, str],
   uses_set: set[str],
   flags: _JobPrivilegeFlags,
 ) -> list[str]:
   checks = (
     (
-      "actions/configure-pages" in uses_set and eff.get("pages") not in {"read", "write"},
+      "actions/configure-pages" in uses_set and effective.get("pages") not in {"read", "write"},
       "configure-pages needs pages: read",
     ),
     (
-      flags.deploy and (eff.get("pages") != "write" or eff.get("id-token") != "write"),
+      flags.deploy and (effective.get("pages") != "write" or effective.get("id-token") != "write"),
       "deploy-pages needs pages+id-token write",
     ),
     (
-      flags.attest and (eff.get("attestations") != "write" or eff.get("id-token") != "write"),
+      flags.attest
+      and (effective.get("attestations") != "write" or effective.get("id-token") != "write"),
       "attest needs attestations+id-token write",
     ),
     (
       "actions/upload-pages-artifact" in uses_set
-      and (eff.get("pages") == "write" or eff.get("contents") == "write"),
+      and (effective.get("pages") == "write" or effective.get("contents") == "write"),
       "upload-pages-artifact must stay read-only",
     ),
     (
-      flags.mut_git and eff.get("contents") != "write",
+      flags.mut_git and effective.get("contents") != "write",
       "release/tag mutation needs contents: write",
     ),
   )
@@ -258,7 +259,7 @@ def _required_job_permission_errors(
 
 def _unexpected_job_write_errors(
   job_id: str,
-  eff: dict[str, str],
+  effective: dict[str, str],
   flags: _JobPrivilegeFlags,
 ) -> list[str]:
   allowed_writes: set[str] = set()
@@ -270,7 +271,7 @@ def _unexpected_job_write_errors(
     allowed_writes.add("contents")
   return [
     f"{job_id}: unexpected {scope}: write"
-    for scope, level in sorted(eff.items())
+    for scope, level in sorted(effective.items())
     if level == "write" and scope not in allowed_writes
   ]
 

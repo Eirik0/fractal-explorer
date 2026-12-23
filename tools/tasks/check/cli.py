@@ -116,14 +116,22 @@ def parse_cli_args(
   parser.add_argument("-j", "--jobs", default=default_jobs)
   parser.add_argument("--root", default=None)
   try:
-    ns = parser.parse_args(raw_args, namespace=_ParsedNs())
+    parsed_args = parser.parse_args(raw_args, namespace=_ParsedArgs())
   except SystemExit:
     return None
-  valid_jobs = ns.jobs.isascii() and ns.jobs.isdigit() and int(ns.jobs) >= 1
-  if ns.mode not in {"check", "deep", "fix", "fix-lint-rust"} or not valid_jobs or ns.root == "":
+  valid_jobs = (
+    parsed_args.jobs.isascii() and parsed_args.jobs.isdigit() and int(parsed_args.jobs) >= 1
+  )
+  if (
+    parsed_args.mode not in {"check", "deep", "fix", "fix-lint-rust"}
+    or not valid_jobs
+    or parsed_args.root == ""
+  ):
     return None
-  root = Path(ns.root).resolve() if ns.root else resolved_default
-  return CliOptions(ns.mode, ns.run_all, ns.explain, int(ns.jobs), root)
+  root = Path(parsed_args.root).resolve() if parsed_args.root else resolved_default
+  return CliOptions(
+    parsed_args.mode, parsed_args.run_all, parsed_args.explain, int(parsed_args.jobs), root
+  )
 
 
 def run_process(
@@ -159,7 +167,7 @@ def run_process(
   return CommandResult(completed.returncode, completed.stdout, completed.stderr)
 
 
-class _ParsedNs(argparse.Namespace):
+class _ParsedArgs(argparse.Namespace):
   mode: str = ""
   run_all: bool = False
   explain: bool = False

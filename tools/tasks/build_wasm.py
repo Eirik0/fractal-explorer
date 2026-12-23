@@ -297,9 +297,9 @@ def _parse_args(
   parser.add_argument("--stage-dir", default=None)
   parser.add_argument("-h", "--help", action="store_true")
 
-  ns = _CliArgs()
+  parsed_args = _CliArgs()
   try:
-    known, extras = parser.parse_known_args(list(argv), namespace=ns)
+    known, extras = parser.parse_known_args(list(argv), namespace=parsed_args)
   except SystemExit:
     stderr.write(f"{USAGE}\n")
     return None
@@ -597,26 +597,35 @@ def _rustflags_config_arg(config: WasmBuildConfig, mode: WasmMode) -> str:
   return f"target.{WASM_TARGET_TRIPLE}.rustflags=[{serialized}]"
 
 
-def _validate_memory_bounds(initial_mem: int, max_mem: int, stack_bytes: int) -> None:
-  if initial_mem <= 0 or initial_mem % WASM_PAGE_BYTES != 0:
+def _validate_memory_bounds(
+  initial_memory_bytes: int,
+  max_memory_bytes: int,
+  stack_bytes: int,
+) -> None:
+  if initial_memory_bytes <= 0 or initial_memory_bytes % WASM_PAGE_BYTES != 0:
     message = (
-      f"initial_memory_bytes ({initial_mem}) must be a positive multiple of {WASM_PAGE_BYTES}"
+      f"initial_memory_bytes ({initial_memory_bytes}) must be a positive multiple of "
+      f"{WASM_PAGE_BYTES}"
     )
     raise ValueError(message)
   if (
-    max_mem < initial_mem
-    or max_mem > WASM_MAX_ADDRESS_SPACE_BYTES
-    or max_mem % WASM_PAGE_BYTES != 0
+    max_memory_bytes < initial_memory_bytes
+    or max_memory_bytes > WASM_MAX_ADDRESS_SPACE_BYTES
+    or max_memory_bytes % WASM_PAGE_BYTES != 0
   ):
     message = (
-      f"max_memory_bytes ({max_mem}) must be a multiple of {WASM_PAGE_BYTES} "
-      f"within {initial_mem}..={WASM_MAX_ADDRESS_SPACE_BYTES}"
+      f"max_memory_bytes ({max_memory_bytes}) must be a multiple of {WASM_PAGE_BYTES} "
+      f"within {initial_memory_bytes}..={WASM_MAX_ADDRESS_SPACE_BYTES}"
     )
     raise ValueError(message)
-  if stack_bytes <= 0 or stack_bytes % WASM_STACK_ALIGNMENT != 0 or stack_bytes >= initial_mem:
+  if (
+    stack_bytes <= 0
+    or stack_bytes % WASM_STACK_ALIGNMENT != 0
+    or stack_bytes >= initial_memory_bytes
+  ):
     message = (
       f"stack_size_bytes ({stack_bytes}) must be a positive multiple of {WASM_STACK_ALIGNMENT} "
-      f"strictly less than initial_memory_bytes ({initial_mem})"
+      f"strictly less than initial_memory_bytes ({initial_memory_bytes})"
     )
     raise ValueError(message)
 

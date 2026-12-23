@@ -7,6 +7,7 @@ import {
   WASM_INITIAL_MEMORY_BYTES,
   WASM_MAX_MEMORY_BYTES,
   WASM_PAGE_BYTES,
+  WASM_STACK_ALIGNMENT,
   WASM_STACK_BYTES,
 } from "./wasm_abi_api.ts";
 import { type WorkerMemorySlab } from "./web_worker_api.ts";
@@ -19,7 +20,6 @@ export const MEMORY_MAX_PAGES_LADDER: readonly number[] = [
   MAX_WASM_PAGES >>> 2,
   MAX_WASM_PAGES >>> 3,
 ];
-const STACK_ALIGNMENT_BYTES = 16;
 
 export interface NegotiatedWasmMemory {
   readonly memory: WebAssembly.Memory;
@@ -135,9 +135,9 @@ export function initPrimaryWorkerTls(exports: WasmThreadedExports): void {
 }
 
 export function allocateWorkerSlab(exports: WasmThreadedExports): WorkerMemorySlab {
-  const stackBase = exports.allocAligned(WASM_STACK_BYTES, STACK_ALIGNMENT_BYTES);
+  const stackBase = exports.allocAligned(WASM_STACK_BYTES, WASM_STACK_ALIGNMENT);
   assert(stackBase !== 0, "Failed to allocate worker Wasm stack");
-  const stackTop = (stackBase + WASM_STACK_BYTES) & -STACK_ALIGNMENT_BYTES;
+  const stackTop = (stackBase + WASM_STACK_BYTES) & -WASM_STACK_ALIGNMENT;
 
   const tlsSize = exports.tlsSize.value >>> 0;
   const tlsAlign = Math.max(1, exports.tlsAlign.value >>> 0);

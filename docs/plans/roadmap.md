@@ -166,17 +166,18 @@ Phase 4–10's expanding math, shading, and formula surfaces.
 - [x] **Historical synonym-dodge sweep, narrow identifier hygiene, & `[[contracts]]` numeric-bound
       migration:**
   - Activated single-tier `[naming]` AST, filename, and folder subword verification in `tarski.toml`
-    and monotonic `[[naming.scoped]]` in `project.toml`, synced `docs/style/*.md` to prefer accurate
-    domain morphology over synonym dodging, normalized `S0`/`S1`/`S2` identifiers (plus a focused
-    `S1` clarity sweep renaming `MIN_ZOOM_FACTOR`/`MAX_ZOOM_FACTOR` ->
-    `MIN_ZOOM_STEP`/`MAX_ZOOM_STEP` in `cartesian_space.rs` + `math_01`, `futex.rs`
-    `condvar`/`duration`, `*_micros` units, and overlay/frame-slot locals), and mirrored
-    `"crates/**/*_test/**/*.rs"` into root `.cargo/mutants.toml`.
-  - Extended `tarski emit-contracts` and `manifest_freshness` with repo-agnostic
-    `manifest_constants` projection (plus `build_wasm.py` `env.memory` page-limit verification) and
-    migrated remaining duplicated numeric bounds (`PASS_COUNT`, `MIN_ITERATIONS`, `MIN_COLOR_STEPS`,
-    `WASM_PAGE_BYTES`, `WASM_INITIAL_MEMORY_BYTES`, `WASM_MAX_MEMORY_BYTES`, and `WASM_STACK_BYTES`)
-    into `project.toml` `[[contracts]]` while keeping UI-only `MAX_WHEEL_ZOOM_FACTOR` local in
+    (including `cvar`/`dur`/`fut`/`perm` families) and monotonic `[[naming.scoped]]` in
+    `project.toml`, synced `docs/style/*.md` to prefer accurate domain morphology over synonym
+    dodging, normalized `S0`/`S1`/`S2` identifiers (plus a focused `S1` clarity sweep renaming
+    `MIN_ZOOM_FACTOR`/`MAX_ZOOM_FACTOR` -> `MIN_ZOOM_STEP`/`MAX_ZOOM_STEP` in `cartesian_space.rs` +
+    `math_01`, `futex.rs` `condvar`/`duration`, `*_micros` units, and overlay/frame-slot locals),
+    and mirrored `"crates/**/*_test/**/*.rs"` into root `.cargo/mutants.toml`.
+  - Extended `tarski emit-contracts`, `manifest_freshness`, and `config-sorted` with repo-agnostic
+    `manifest_constants` projection and `[[contracts]]` sorting (plus `build_wasm.py` `env.memory`
+    page-limit verification), and migrated remaining duplicated numeric bounds (`PASS_COUNT`,
+    `MIN_ITERATIONS`, `MIN_COLOR_STEPS`, `WASM_PAGE_BYTES`, `WASM_STACK_ALIGNMENT`,
+    `WASM_INITIAL_MEMORY_BYTES`, `WASM_MAX_MEMORY_BYTES`, and `WASM_STACK_BYTES`) into
+    `project.toml` `[[contracts]]` while keeping UI-only `MAX_WHEEL_ZOOM_FACTOR` local in
     `mouse_controller.ts`.
 
 ---

@@ -502,8 +502,13 @@ constants = [
   "FRAME_SLOT_STRIDE_PIXELS_WORD",
   "FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD",
   "WASM_PAGE_BYTES",
+  "WASM_STACK_ALIGNMENT",
 ]
-manifest_constants = { WASM_INITIAL_MEMORY_BYTES = "wasm.initial_memory_bytes", WASM_MAX_MEMORY_BYTES = "wasm.max_memory_bytes", WASM_STACK_BYTES = "wasm.stack_size_bytes" }
 output = "fractal-explorer-ui/src/web/runtime/wasm_abi_api.ts"
 sources = ["crates/fractal_wasm/src/abi.rs"]
 types = []
+
+[contracts.manifest_constants]
+WASM_INITIAL_MEMORY_BYTES = "wasm.initial_memory_bytes"
+WASM_MAX_MEMORY_BYTES = "wasm.max_memory_bytes"
+WASM_STACK_BYTES = "wasm.stack_size_bytes"
