@@ -187,8 +187,8 @@ def build_wasm_artifacts(
         pool.submit(_run_single_build, repo_root, cargo_exe, spec, active_runner): spec.mode
         for spec in specs
       }
-      for fut in concurrent.futures.as_completed(future_map):
-        built_artifacts[future_map[fut]] = fut.result()
+      for future in concurrent.futures.as_completed(future_map):
+        built_artifacts[future_map[future]] = future.result()
   else:
     for spec in specs:
       built_artifacts[spec.mode] = _run_single_build(repo_root, cargo_exe, spec, active_runner)

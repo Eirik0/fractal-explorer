@@ -123,19 +123,19 @@ def audit_workflow_permissions(workflow_text: str) -> list[str]:
   header, separator, jobs_body = workflow_text.partition("\njobs:\n")
   if not separator:
     return ["missing jobs block"]
-  top_perms, top_error = _extract_yaml_perms(header.splitlines(), 0)
+  top_permissions, top_error = _extract_yaml_permissions(header.splitlines(), 0)
   if top_error is not None:
     return [f"top-level: {top_error}"]
-  if top_perms is None:
+  if top_permissions is None:
     return ["missing top-level permissions block"]
 
   errors = [
     f"top-level: unexpected {scope}: write"
-    for scope, level in sorted(top_perms.items())
+    for scope, level in sorted(top_permissions.items())
     if level == "write"
   ]
   for job_id, job_lines in _split_workflow_job_blocks(jobs_body).items():
-    errors.extend(_audit_job_permissions(job_id, job_lines, top_perms))
+    errors.extend(_audit_job_permissions(job_id, job_lines, top_permissions))
   return errors
 
 
@@ -202,12 +202,12 @@ class _JobPrivilegeFlags:
 def _audit_job_permissions(
   job_id: str,
   job_lines: list[str],
-  top_perms: dict[str, str],
+  top_permissions: dict[str, str],
 ) -> list[str]:
-  job_perms, job_error = _extract_yaml_perms(job_lines, 4)
+  job_permissions, job_error = _extract_yaml_permissions(job_lines, 4)
   if job_error is not None:
     return [f"{job_id}: {job_error}"]
-  eff = top_perms if job_perms is None else job_perms
+  eff = top_permissions if job_permissions is None else job_permissions
   uses_set = {
     target.split("@", 1)[0]
     for line in job_lines
@@ -275,7 +275,7 @@ def _unexpected_job_write_errors(
   ]
 
 
-def _extract_yaml_perms(
+def _extract_yaml_permissions(
   lines: list[str],
   key_indent: int,
 ) -> tuple[dict[str, str] | None, str | None]:
@@ -289,15 +289,15 @@ def _extract_yaml_perms(
       return {}, None
     if rhs:
       return None, f"disallowed or non-block permissions value '{rhs}'"
-    return _parse_yaml_perm_block(lines[i + 1 :], f"{prefix}  ")
+    return _parse_yaml_permission_block(lines[i + 1 :], f"{prefix}  ")
   return None, None
 
 
-def _parse_yaml_perm_block(
+def _parse_yaml_permission_block(
   sub_lines: list[str],
   entry_prefix: str,
 ) -> tuple[dict[str, str] | None, str | None]:
-  perms: dict[str, str] = {}
+  permissions: dict[str, str] = {}
   for sub_line in sub_lines:
     cleaned = sub_line.split("#", 1)[0]
     if not cleaned.strip():
@@ -309,8 +309,8 @@ def _parse_yaml_perm_block(
     clean_value = value.strip().strip("\"'")
     if not separator or not clean_key or not clean_value:
       return None, f"malformed permissions entry '{sub_line.strip()}'"
-    perms[clean_key] = clean_value
-  return perms, None
+    permissions[clean_key] = clean_value
+  return permissions, None
 
 
 def _split_workflow_job_blocks(jobs_body: str) -> dict[str, list[str]]:

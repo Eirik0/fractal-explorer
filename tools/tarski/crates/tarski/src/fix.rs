@@ -39,7 +39,7 @@ pub(crate) fn run_fix_domains(
 
 fn write_utf8_atomic(target: &Path, contents: &str) -> Result<(), TarskiError> {
   let parent = target.parent().unwrap_or_else(|| Path::new("."));
-  let existing_perms = fs::metadata(target).ok().map(|meta| meta.permissions());
+  let existing_permissions = fs::metadata(target).ok().map(|meta| meta.permissions());
   let tmp_path = next_temp_sibling_path(parent, target);
 
   let write_result = (|| -> std::io::Result<()> {
@@ -47,8 +47,8 @@ fn write_utf8_atomic(target: &Path, contents: &str) -> Result<(), TarskiError> {
     file.write_all(contents.as_bytes())?;
     file.sync_all()?;
     drop(file);
-    if let Some(perms) = existing_perms {
-      drop(fs::set_permissions(&tmp_path, perms));
+    if let Some(permissions) = existing_permissions {
+      drop(fs::set_permissions(&tmp_path, permissions));
     }
     rename_with_windows_retry(&tmp_path, target)
   })();
