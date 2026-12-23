@@ -92,6 +92,7 @@ check-tarski:
   cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
   cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
   cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
+  cargo test --doc --locked --manifest-path tools/tarski/Cargo.toml --workspace
   cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
 
 # Verify repository topology, file budgets, config sorting, wire contracts, and proof-ref parity
