@@ -17,26 +17,29 @@ dependencies run optimized):
   verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots keyed by non-empty,
   repo-contained `RepoPath(Arc<str>)` paths (`RepoPath::try_new` + `#[serde(try_from = "String")]`
   reject empty paths and `..` escapes, assert-backed `RepoPath::new` serves statically valid
-  literals, POSIX `file_name`/`file_stem`/`extension`/`has_ext` accessors eliminate `Path::new`
-  across analyzers, zero `Deref`/blanket `From<&str>`/`PartialEq<str>`, `is_file`/`read_bytes`/
-  `read_utf8` and single-file entrypoints `check_file`, `fix_file_in_vfs`,
+  literals, POSIX `file_name`/`file_stem`/`extension`/`has_extension` accessors eliminate
+  `Path::new` across analyzers, zero `Deref`/blanket `From<&str>`/`PartialEq<str>`, `is_file`/
+  `read_bytes`/`read_utf8` and single-file entrypoints `check_file`, `fix_file_in_vfs`,
   `resolve_proof_links_in_file`, and `select_non_overlapping_edits` take `&RepoPath` directly, and
   `find_file(&str) -> Option<&RepoPath>` resolves raw repo-relative probes without allocating),
-  `config/waivers.rs` (`waivers_path` / `stale-waiver` / `WaiverMap`),
-  `TarskiConfig::{is_policy_manifest, is_policy_or_waiver_manifest}`, semantic `WatchedInputs`
-  (`watched_inputs`), and sole public verification entrypoints (`check_vfs`, `check_vfs_raw`,
-  `check_vfs_domains`, `check_file`, `fix_vfs_domains`, `fix_file_in_vfs`) returning `Diagnostic`
-  records with optional UTF-8 `ByteSpan` highlights and non-overlapping `TextEdit` records.
+  `TarskiError`, `config/naming.rs` (single-tier `[naming]` with `allowed_compounds`,
+  `allowed_directories`, and monotonic additive `[[naming.scoped]]` validated against
+  `string | string[]` replacement hints), `config/waivers.rs` (`waivers_path` / `stale-waiver` /
+  `WaiverMap`), `TarskiConfig::{is_policy_manifest, is_policy_or_waiver_manifest}`, semantic
+  `WatchedInputs` (`watched_inputs`), and sole public verification entrypoints (`check_vfs`,
+  `check_vfs_raw`, `check_vfs_domains`, `check_file`, `fix_vfs_domains`, `fix_file_in_vfs`)
+  returning `Diagnostic` records with optional UTF-8 `ByteSpan` highlights and non-overlapping
+  `TextEdit` records.
 - **`tarski_lsp` (`tools/tarski/crates/tarski_lsp/`):** Zero-dependency JSON-RPC 2.0
-  `Content-Length` `stdio` Language Server (`LspServer`, `transport`, `uri`, and `WorkspaceSession`)
-  combining `RepoVfs::with_overlay(...)`, exact UTF-8 <-> UTF-16 range translation,
-  `publishDiagnostics` (scoping open-document diagnostics strictly to `open_docs`, evaluating Rust,
-  TypeScript, Python, CSS, HTML, TOML, JSON/JSONC, Markdown, and dictionaries synchronously on
-  `didOpen`/`didChange`/`didSave` with zero `.venv` or subprocess dependency, patching tracked files
-  `O(1)` in memory on `didSave` while refreshing peer open buffers, and advertising
-  `tarski_core::watched_inputs`-derived `experimental.watchGlobs` + `experimental.ignoredDirs` at
-  `initialize`), `quickfix` + `source.fixAll.tarski` CodeActions, and clickable `<id>#<slug>`
-  `proof-ref:` `DocumentLink`s.
+  `Content-Length` `stdio` Language Server (`LspServer`, `transport`, `uri`, `WorkspaceSession`,
+  `OpenDocumentState`, and `DocumentSnapshot`) combining `RepoVfs::with_overlay(...)`, exact UTF-8
+  <-> UTF-16 range translation, `publishDiagnostics` (scoping open-document diagnostics strictly to
+  `open_documents`, evaluating Rust, TypeScript, Python, CSS, HTML, TOML, JSON/JSONC, Markdown, and
+  dictionaries synchronously on `didOpen`/`didChange`/`didSave` with zero `.venv` or subprocess
+  dependency, patching tracked files `O(1)` in memory on `didSave` while refreshing peer open
+  buffers, and advertising `tarski_core::watched_inputs`-derived `experimental.watchGlobs` +
+  `experimental.ignoredDirs` at `initialize`), `quickfix` + `source.fixAll.tarski` CodeActions, and
+  clickable `<id>#<slug>` `proof-ref:` `DocumentLink`s.
 - **`tarski` (`tools/tarski/crates/tarski/`):** Single `[[bin]]` host exposing `check`
   (`--domain=<all|topology|proofs|rust|ts|python|css|html>[,...]`,
   `--format=human|agent-jsonl|github` with automatic `github` annotation output under
@@ -59,18 +62,22 @@ dependencies run optimized):
 2. **Exact `ByteSpan` & non-overlapping `TextEdit` discipline:** Populate `Diagnostic::span` with
    exact half-open UTF-8 `ByteSpan` ranges (`start <= end`, valid UTF-8 boundaries) so LSP squiggles
    highlight the offending token rather than defaulting to column `0`. Attach `Diagnostic::edits`
-   strictly to mechanical, semantics-preserving rules (`rust-derive-sorted`, `rust-attr-order`,
+   strictly to mechanical, semantics-preserving rules (`rust-derive-sorted`, `rust-attribute-order`,
    `rust-mod-sorted`, `rust-item-spacing`, `ts-declaration-spacing`, `html-attr-sorted`,
    `css-property-order`, and `config-sorted`, preserving attached comments and leaving mid-list
-   blank-line banners or duplicate-key blocks diagnostic-only); keep semantic rules diagnostic-only.
+   blank-line banners or duplicate-key blocks diagnostic-only); keep semantic rules (including
+   `identifier-subword` and `filename-reserved-test-segment`) diagnostic-only.
 3. **Single-parse per-language & cross-file graph architecture (`rules/`, `lang/`, `rust_graph/`,
    `toml_scan`, & `topology/`):**
    - **Shared rule engines (`rules/`):** Language-agnostic primitives with zero downward dependency
      on `lang/` or `topology/`: `comments` (comment scanning, banners/`TODO`, `is_test_like_path`),
-     `ordering` (`ByteSpan`-aware monotonic visibility/constructor band checker), `stepdown`
-     (`Ord`-tiered Tarjan Call-DAG Stepdown), `proofs`/`proof_symbols`/`proof_links` (`proof-ref:`,
-     `**Symbols:**` parity, and `DocumentLink` resolution), `text_fix` (`LineIndex`, trivia
-     attachment, and slot permutation), and `rust_cfg` (`#[cfg(test)]` predicates).
+     `naming` (zero-regex 2-stage subword tokenizer, `allowed_compounds` masking, monotonic
+     `CompiledNamingPolicy` overlay, and diagnostic-only `identifier-subword` for AST identifiers,
+     directory segments, code stems, and repo-owned non-code filenames), `ordering`
+     (`ByteSpan`-aware monotonic visibility/constructor band checker), `stepdown` (`Ord`-tiered
+     Tarjan Call-DAG Stepdown), `proofs`/`proof_symbols`/`proof_links` (`proof-ref:`, `**Symbols:**`
+     parity, and `DocumentLink` resolution), `text_fix` (`LineIndex`, trivia attachment, and slot
+     permutation), and `test_attributes` (`#[cfg(test)]` predicates).
    - **Hoisted crate/manifest graphs (`crate::rust_graph`, `crate::toml_scan`) & `topology/`:**
      `crate::rust_graph` (`rust_graph/{scan,visibility,deps}.rs`) provides the single-pass
      macro-token-aware production crate scanner powering `rust-mod-cycle`, `rust-test-only-pub`
@@ -79,9 +86,11 @@ dependencies run optimized):
      `[dependencies]`/`[build-dependencies]` with zero production references) across both
      `check_vfs_domains` and `check_file`, sharing `crate::toml_scan` with `lang/` and `topology/`.
      `topology/` (`naming_and_budgets`, `strata_and_deps` + `strata_and_deps/python`, `target_dag`,
-     `manifest_freshness`, `test_layout`, `prop_tests`, `toolchain_parity`, `doc_parity`,
-     `config_sort`, `cspell`) enforces directory-level stem budgets in batch `check_vfs_raw`, plus
-     file-scoped strata isolation, file budgets, `doc-path-parity` (verifying repo-rooted
+     `manifest_freshness`, `test_layout`, `prop_hygiene`, `toolchain_parity`, `doc_parity`,
+     `config_sort`, `cspell`) enforces `max_dir_stems` (`dir-stems`) and `no-empty-dir` in batch
+     `check_vfs_raw`, plus file-scoped strata isolation, file budgets, code/non-code filename and
+     directory-segment `identifier-subword` (with `allowed_directories` and ancestor waiver-target
+     parity) and `filename-reserved-test-segment` checks, `doc-path-parity` (verifying repo-rooted
      inline-code paths across `AGENTS.md`, `README.md`, `.agents/`, and `docs/`),
      `duplicate-crate-sync` / `toolchain-parity` across all peer manifests (`.clippy.toml`,
      `deny.toml`, `mise.toml`, `.github/ci.toml`, `rust-toolchain.toml`,
@@ -111,13 +120,14 @@ dependencies run optimized):
      `html-a11y` (explicit `<button type>` + labeled `<input>`/`<select>`/`<textarea>`),
      `html-require-sri`, and `html-tab-target-parity` (`data-tab-target="#id"`).
    - **Rust, TypeScript, & Python (`lang/rust*`, `lang/ts*`, `lang/python*`):** Single
-     `syn::parse_file` per `.rs` file (`attr_order`, `attrs`, `derives`, `docs`, `hygiene`,
-     `imports`, `outline`, `safety` — enforcing `rust-extern-c-no-panic`, `rust-no-string-error`,
-     and `rust-redact-debug-secrets` (named struct/enum fields) across production `S0`/`S1` code —
-     and `spacing`), single `oxc_parser::Parser` per `.ts` file (`outline`, `declaration_spacing`,
-     `hygiene`, `class_encapsulation`, `identifier_case`, `dom_and_url`, `no_side_effect_assert`,
-     `pure_api_contract`), and single `ruff_python_parser` Python 3.15 parse per `.py` file
-     (`syntax`, `outline`, `guards`, `hygiene`), sharing `rules::comments`, `rules::ordering`, and
+     `syn::parse_file` per `.rs` file (`attribute_order`, `attributes`, `derives`, `docs`,
+     `hygiene`, `imports`, `naming`, `outline`, `safety` — enforcing `rust-extern-c-no-panic`,
+     `rust-no-string-error`, and `rust-redact-debug-secrets` (named struct/enum fields) across
+     production `S0`/`S1` code — and `spacing`), single `oxc_parser::Parser` per `.ts` file
+     (`outline`, `declaration_spacing`, `hygiene`, `class_encapsulation`, `identifier_case`,
+     `naming`, `dom_and_url`, `no_side_effect_assert`, `pure_api_contract`), and single
+     `ruff_python_parser` Python 3.15 parse per `.py` file (`syntax`, `outline`, `guards`,
+     `hygiene`, `naming`), sharing `rules::comments`, `rules::naming`, `rules::ordering`, and
      `rules::stepdown` with symmetric non-test-suite outline scopes.
 4. **Portability & directory-stem hygiene:** Keep `tools/tarski/**` and `tarski.toml` `100%`
    project-agnostic (`project-portability`), keep directories under `<= 12` logical stems (grouping

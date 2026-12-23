@@ -32,7 +32,11 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `fractal-explorer-ui/src/server/{connection_controller.ts,main.ts,workers/**}`,
   `fractal-explorer-ui/src/web/{coi_bootstrap.ts,runtime/**,workers/**}`,
   `fractal-explorer-ui/src/core_dom/status_pill_dom.ts`, and
-  `fractal-explorer-ui/src/core_dom/settings/*.ts`.
+  `fractal-explorer-ui/src/core_dom/settings/*.ts`. Do not spend review findings on subjective
+  identifier-naming nitpicks that are already governed mechanically by Stratum `S0` `[naming]`
+  (`identifier-subword`, `filename-reserved-test-segment`) and `.cspell.json` (`minWordLength: 3`);
+  restrict naming findings strictly to genuine wire/contract mismatches or misleading semantic
+  inversions.
 
 ## systems-concurrency-math
 
@@ -48,8 +52,8 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `main.rs` / `RenderHandle` / `Renderer` / `RenderCoordinator` / `FrameState` / `SafeImage` /
   `Viewport` / `AppStateStore` / `server/workers/client.ts` / `web/workers/presenter.ts`, explicit
   `CloseFrame(4000)` multi-tab preemption in `fractal_server` (draining `&mut receiver` up to
-  `WS_CLOSE_HANDSHAKE_TIMEOUT` so Windows/POSIX TCP `RST` cannot wipe `CloseFrame(4000)` under
-  in-flight client commands) paired with visibility/focus-gated backoff reconnect and cached
+  `WEBSOCKET_CLOSE_HANDSHAKE_TIMEOUT` so Windows/POSIX TCP `RST` cannot wipe `CloseFrame(4000)`
+  under in-flight client commands) paired with visibility/focus-gated backoff reconnect and cached
   `CLIENT_RESIZE` replay in `src/server/workers/client.ts`, ascending lowest-slot worker allocation
   in `RenderCoordinator` paired with lazy high-water compute-worker spawning
   (`WEB_SPAWN_COMPUTE_WORKERS`) in `src/web/`, dual-host `fractal_wasm` shared-memory
@@ -82,5 +86,8 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `fractal-explorer-ui/src/core_worker/**/*.ts`, `fractal-explorer-ui/src/server/workers/**/*.ts`,
   and `fractal-explorer-ui/src/web/{runtime/**/*.ts,workers/**/*.ts}`, and native `tarski_core` TS
   AST rules (`ts-identifier-case` object keys on `*.config.*`, `ts-pure-api-contract` `"contract"`
-  on `*_api.ts` and `"consumer"` on other non-test/non-config modules) free of project-specific
-  paths.
+  on `*_api.ts` and `"consumer"` on other non-test/non-config modules, plus `[naming]`
+  `identifier-subword` (AST identifiers, directory segments, and repo filenames) and
+  `filename-reserved-test-segment`) free of project-specific paths (project-subtree
+  `[[naming.scoped]]` rules live strictly in `project.toml`). Skip subjective naming nitpicks
+  already enforced mechanically by `S0` `[naming]` + `cspell`.

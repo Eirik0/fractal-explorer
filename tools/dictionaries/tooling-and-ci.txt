@@ -20,6 +20,7 @@ fsmonitor
 gfm
 gitdir
 hermeticity
+jdx
 knip
 lightningcss
 llm
@@ -32,6 +33,7 @@ norecursedirs
 numstat
 onexc
 opc
+plr
 proptest
 pyproject
 pyrightconfig
