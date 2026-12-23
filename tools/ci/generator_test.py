@@ -74,9 +74,10 @@ def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path)
   assert "check-tarski-windows: ${{ steps.detect.outputs.check-tarski-windows }}\n" in rendered_yaml
   assert "needs.determine-which-jobs.outputs.check-tarski-windows == 'true'" in rendered_yaml
   assert rendered_yaml.count("timeout-minutes:") == len(legs) + 2
-  assert "\n  check-mutants:\n" in rendered_yaml
-  assert "\n  check-mutants-windows:\n" not in rendered_yaml
-  assert "\n  check-mutants-macos:\n" not in rendered_yaml
+  for mutants_id in ("check-mutants", "check-mutants-tarski"):
+    assert f"\n  {mutants_id}:\n" in rendered_yaml
+    assert f"\n  {mutants_id}-windows:\n" not in rendered_yaml
+    assert f"\n  {mutants_id}-macos:\n" not in rendered_yaml
   assert "CI_DISPATCH_SCOPE" not in rendered_yaml
   assert "  workflow_dispatch:\n" in rendered_yaml
 
@@ -246,6 +247,10 @@ def _extract_just_recipes(
 
 def _normalize_just_command_for_ci(recipe_name: str, command: str, job: config.JobSpec) -> str:
   normalized = command.replace(" --offline ", " ") if recipe_name == "check-deny" else command
+  if (
+    recipe_name == "check-mutants" and normalized == "uv run --locked python -m tools.tasks.mutants"
+  ):
+    return f"{normalized} --manifest-path Cargo.toml"
   if "tarski" in job.tool_deps and normalized.startswith(TARSKI_CARGO_RUN_PREFIX):
     return f"{TARSKI_PREBUILT_COMMAND_PREFIX}{normalized.removeprefix(TARSKI_CARGO_RUN_PREFIX)}"
   return normalized
@@ -344,8 +349,10 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
     merged_env = {k: v for target in targets for k, v in recipe_envs[target].items()}
     ci_env = {k: v for k, v in job.env.items() if k not in CI_ONLY_JOB_ENV_KEYS}
     assert ci_env == merged_env, f"justfile [env(...)] drift for CI job '{job.id}'"
-  mutants_job = next(job for job in live_config.jobs if job.id == "check-mutants")
-  assert mutants_job.env == {"CARGO_MUTANTS_JOBS": "2"}
+  for mutants_id in ("check-mutants", "check-mutants-tarski"):
+    assert next(job for job in live_config.jobs if job.id == mutants_id).env == {
+      "CARGO_MUTANTS_JOBS": "2"
+    }
 
   covered_domains: set[str] = set()
   for job in live_config.jobs:

@@ -39,6 +39,7 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
   assert "check-deep-native" not in by_id
   assert "check-deep-wasm" not in by_id
   assert "check-mutants" not in by_id
+  assert "check-mutants-tarski" not in by_id
 
   for node in nodes:
     assert set(node.needs) <= set(by_id)

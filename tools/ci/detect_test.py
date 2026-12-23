@@ -78,6 +78,9 @@ def test_change_detection_modes_target_dag_propagation_and_git_diff(
   dispatch_plan = detect.evaluate_changes(live_config, "workflow_dispatch", ())
   assert all(item.run == (not item.job.pr_only) for item in dispatch_plan.decisions)
   assert not next(item for item in dispatch_plan.decisions if item.job.id == "check-mutants").run
+  assert not next(
+    item for item in dispatch_plan.decisions if item.job.id == "check-mutants-tarski"
+  ).run
 
   infra_plan = detect.evaluate_changes(live_config, "pull_request", (".github/ci.toml",))
   assert all(item.run for item in infra_plan.decisions)
@@ -353,6 +356,7 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
   assert {
     "check-miri",
     "check-mutants",
+    "check-mutants-tarski",
     "check-lint-rust",
     "check-tests-rust",
     "build-release",
@@ -461,6 +465,50 @@ def test_ci_and_justfile_cover_all_workspace_crates_tsconfigs_tests_and_hooks() 
   assert py_scripts
   for relative_script in py_scripts:
     assert (hooks_path.parent / relative_script).is_file()
+
+
+@pytest.mark.live_repo
+def test_mutants_jobs_isolate_s0_and_s1_rust_triggers() -> None:
+  live_config = config.load_config()
+
+  s0_rs_jobs = {
+    item.job.id
+    for item in detect.evaluate_changes(
+      live_config, "pull_request", ("tools/tarski/crates/tarski_core/src/lib.rs",)
+    ).decisions
+    if item.run
+  }
+  assert {"check-tarski", "check-mutants-tarski"} <= s0_rs_jobs
+  assert "check-mutants" not in s0_rs_jobs
+
+  s0_mutants_config_jobs = {
+    item.job.id
+    for item in detect.evaluate_changes(
+      live_config, "pull_request", ("tools/tarski/.cargo/mutants.toml",)
+    ).decisions
+    if item.run
+  }
+  assert "check-mutants-tarski" in s0_mutants_config_jobs
+  assert "check-mutants" not in s0_mutants_config_jobs
+
+  s0_cargo_config_jobs = {
+    item.job.id
+    for item in detect.evaluate_changes(
+      live_config, "pull_request", ("tools/tarski/.cargo/config.toml",)
+    ).decisions
+    if item.run
+  }
+  assert {"check-tarski", "check-mutants-tarski"} <= s0_cargo_config_jobs
+  assert "check-mutants" not in s0_cargo_config_jobs
+
+  runner_jobs = {
+    item.job.id
+    for item in detect.evaluate_changes(
+      live_config, "pull_request", ("tools/tasks/mutants.py",)
+    ).decisions
+    if item.run
+  }
+  assert {"check-mutants", "check-mutants-tarski"} <= runner_jobs
 
 
 @pytest.mark.live_repo

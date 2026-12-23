@@ -76,21 +76,24 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `tools/launcher/dev.py` while keeping `check-*`/`fix-*` without aliases, incremental
   content-addressed `check *args` / `check-deep *args` / `fix *args` / `fix-lint-rust *args` via
   `tools/tasks/check/` with tool caches consolidated under `.cache/`, `check-tarski` running
-  `tarski` clippy, rustdoc, nextest, and `cargo build --bin tarski` under `CLIPPY_CONF_DIR="."`,
-  `check-architecture` running `tarski check --domain=topology,proofs`, `check-thresholds` with
-  `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
+  `tarski` clippy, rustdoc, nextest, `--doc` doctests, and `cargo build --bin tarski` under
+  `CLIPPY_CONF_DIR="."`, `check-architecture` running `tarski check --domain=topology,proofs`,
+  `check-thresholds` with `fetch_depth = 0`, `check-format-*`, `check-lint-*` (with
   `check-lint-{css,html,ts,python,rust-ast}` running `tarski check --domain=<domain>` and
   `check-lint-rust` scoping Clippy strictly to `--workspace` `S1` crates), `check-types-*`,
   `check-tests-{python,rust,ui,vsix}`, `package-vsix` / `install-vsix` (assembling and locally
   installing deterministic `.vsix` archives via standard-library `tools/tasks/package_vsix.py`),
   parallel Tier-2 `check-miri` (with `-D warnings`) / `check-deep-native` / `check-deep-wasm`
   (`tier = "deep"` on `[[jobs]]` in `.github/ci.toml`, defaulting to `"check"`, and driven locally
-  via incremental `just check-deep`), Tier-3 diff-scoped `check-mutants` (`tier = "mutants"`,
-  `pr_only = true`, Linux-only CI on `crates/**/*.rs` PRs plus local `just check-mutants` invoking
-  `tools/tasks/mutants.py`), `check-embed` scoped to the host server crate, dual-lockfile
-  `check-deny`, and local telemetry `just metrics`), verified via `just --dump --dump-format json`
-  in `tools/ci/generator_test.py` and `tools/ci/detect_test.py` plus `doc-command-parity` across
-  `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and `docs/style/**`.
+  via incremental `just check-deep`), isolated Tier-3 diff-scoped `check-mutants` (`crates/**/*.rs`,
+  `--manifest-path Cargo.toml`) and `check-mutants-tarski` (`tools/tarski/crates/**/*.rs`,
+  `--manifest-path tools/tarski/Cargo.toml`, `needs = ["check-tarski"]`) (`tier = "mutants"`,
+  `pr_only = true`, Linux-only PR CI jobs plus unified local `just check-mutants` and scoped
+  `just check-mutants-tarski` invoking `tools/tasks/mutants.py`), `check-embed` scoped to the host
+  server crate, dual-lockfile `check-deny`, and local telemetry `just metrics`), verified via
+  `just --dump --dump-format json` in `tools/ci/generator_test.py` and `tools/ci/detect_test.py`
+  plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and
+  `docs/style/**`.
 - **Isolated Stratum `S0` `tools/tarski` & dual-lockfile `cargo-deny`:** Keep `tools/tarski` in root
   `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and `tools/tarski/deny.toml`
   (`multiple-versions = "allow"`), cached separately via `Swatinem/rust-cache` `workspaces` in

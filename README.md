@@ -135,12 +135,13 @@ launch:
 | `just build-page-dev`                  | Compile debug dual-mode Wasm binaries staged into `target/wasm-stage` for Vite HMR                                                                                 |
 | `just install`                         | Install locked Node.js, Python (`.venv` via `uv sync --locked`), `cargo-deny` DB, and Cargo crate deps                                                             |
 | `just check`                           | Run incremental content-addressed DAG checks across CI sync, spelling, format, `S0`, types, lints, `cargo-deny`, tests, and embed (`--all`, `--explain`, `-j N`)   |
-| `just check-tarski`                    | Compile, `clippy`-lint, `rustdoc`-check, unit-test, and build the isolated Stratum `S0` `tarski` verifier                                                          |
+| `just check-tarski`                    | Compile, `clippy`-lint, `rustdoc`-check, nextest + `--doc` test, and build the isolated Stratum `S0` `tarski` verifier                                             |
 | `just check-architecture`              | Run `tarski` repository topology, file/directory budgets, `*_api.ts` contract parity, and `proof-ref:` verification                                                |
 | `just check-thresholds`                | Reject lint-ceiling relaxations or reintroduced rule waivers on changes touching Stratum `S1`                                                                      |
 | `just metrics`                         | Report non-blocking Git co-change, stem-count, `> 500`-line `S1` radar, surface, waiver, and bundle telemetry                                                      |
 | `just check-deep`                      | Run incremental parallel Tier-2 Miri checks, release numerical oracles, and `release-symbols` FMA audits (`--all`, `--explain`, `-j N`)                            |
-| `just check-mutants`                   | Run local offline Tier-3 diff-scoped `cargo-mutants` audit against `origin/main` over changed workspace Rust crates                                                |
+| `just check-mutants`                   | Run Tier-3 diff-scoped `cargo-mutants` audit against `origin/main` across all changed Rust workspaces (`Cargo.toml` and `tools/tarski/Cargo.toml`)                 |
+| `just check-mutants-tarski`            | Run Tier-3 diff-scoped `cargo-mutants` audit against `origin/main` scoped to `tools/tarski/Cargo.toml`                                                             |
 | `just check-embed`                     | Build the production UI bundle, run the bundle smoke test, and verify Rust `embed-assets`                                                                          |
 | `just package-vsix`                    | Compile the zero-dependency VS Code LSP client and assemble `target/vscode-tarski/vscode-tarski-<version>.vsix`                                                    |
 | `just install-vsix`                    | Compile, verify, and install `vscode-tarski-<version>.vsix` into the local VS Code-compatible editor (`*args` forwarded)                                           |

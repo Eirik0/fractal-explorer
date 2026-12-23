@@ -61,12 +61,13 @@ small, `just check`-green commits synced cleanly against upstream `origin/main`.
 Every commit in a branch must independently pass `just fix` and `just check` across the entire Cargo
 workspace (`crates/**`) and frontend (plus `just check-deep` before committing changes touching
 atomics, `unsafe` SIMD/FFI dispatch, or numerical kernels, and mandatory local Tier-3 diff-scoped
-`just check-mutants` **before** Round-1 `review-loop` on branches modifying non-trivial numerical,
-concurrency, kernel, or wire-validation logic under `crates/`). Write self-contained commit subjects
-and bodies explaining what changed and why in standalone technical terms for `git log` and
-`git blame`—never reference ephemeral roadmap phases (`Phase 1`, `Phase 2a`), checklist step IDs, or
-temporary planning artifacts. Under `-D warnings`, never commit uncalled `dead_code` scaffolding or
-half-wired Rust/TS protocol changes.
+`just check-mutants` (or `just check-mutants-tarski` for `tools/tarski/`-only changes) **before**
+Round-1 `review-loop` on branches modifying non-trivial numerical, concurrency, kernel,
+wire-validation, or verifier logic under `crates/` or `tools/tarski/crates/`). Write self-contained
+commit subjects and bodies explaining what changed and why in standalone technical terms for
+`git log` and `git blame`—never reference ephemeral roadmap phases (`Phase 1`, `Phase 2a`),
+checklist step IDs, or temporary planning artifacts. Under `-D warnings`, never commit uncalled
+`dead_code` scaffolding or half-wired Rust/TS protocol changes.
 
 Split multi-step projects strictly along three valid seams:
 

@@ -115,8 +115,9 @@ isolated, and executed across Rust, TypeScript, and Python.
    alongside `.cache/{cspell,pytest,ruff,rumdl}`) to run only stale formatters, linters, parallel
    prebuilt `tarski check --domain=...` verifiers, check-first `cargo clippy --fix`, dual
    `cargo-deny`, contract freshness, pure-crate `wasm32-unknown-unknown` library checks (omitting
-   `--all-targets` because test harnesses spawn OS threads), parallel unit + `--doc` tests, and
-   production UI bundle and `check-embed` checks concurrently in topological order.
+   `--all-targets` because test harnesses spawn OS threads), `check-tarski` clippy/rustdoc/nextest +
+   `--doc` checks, parallel workspace unit + `--doc` tests, and production UI bundle and
+   `check-embed` checks concurrently in topological order.
    - _Static environment isolation:_ `.cargo/config.toml` and `.config/nextest.toml` set static
      hermetic `[env]` (`GIT_CONFIG_GLOBAL = ""`, `GIT_CONFIG_NOSYSTEM = "1"`,
      `PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"`, `2 s` slow-timeout), and Python `conftest.py`
@@ -133,12 +134,20 @@ isolated, and executed across Rust, TypeScript, and Python.
    prove `0` software `libm::fma`/`fmaf` linkage, and `release-symbols --features deep-tests`
    numerical, metamorphic, stateful-trace, and parser-totality oracles. Run locally before
    committing changes to `crates/`.
-3. **Tier 3 — Offline Diff-Scoped Mutation Audit (`just check-mutants`):** Runs
-   `cargo mutants --in-diff` locally via `tools/tasks/mutants.py` over the workspace Rust diff
-   against `origin/main` (`.cargo/mutants.toml` setting `gitignore = true`, `test_tool = "nextest"`,
-   `additional_cargo_args = ["--locked"]`, `target_arch = "wasm32"` SIMD module exclusion, and
-   principled non-behavioral exclusions (`Display` impls and `target_arch = "wasm32"`-only
-   linear-memory pointer helpers whose native host stub returns `0`)). Kept offline-only (omitted
-   from `ci.yaml` so routine PRs carry zero skipped mutation rows) and run locally before final
-   handoff on branches modifying non-trivial numerical, concurrency, kernel, or wire-validation
-   logic under `crates/`.
+3. **Tier 3 — Diff-Scoped Mutation Audits (`just check-mutants` / `just check-mutants-tarski`):**
+   Runs `cargo mutants --in-diff` via `tools/tasks/mutants.py` over changed workspace Rust files
+   against `origin/main` (enforcing `cargo-mutants` version parity with `.github/ci.toml` and
+   auto-creating each workspace's configured `output` directory). Locally, `just check-mutants`
+   discovers and audits both configured Rust workspaces (`Cargo.toml` and `tools/tarski/Cargo.toml`)
+   and skips any workspace with an empty Rust diff, while `just check-mutants-tarski` scopes
+   strictly to `tools/tarski/Cargo.toml` (`--manifest-path`, `cwd`-local `.cargo/mutants.toml`, and
+   `git diff --relative=<workspace>`). On Linux PR CI (`pr_only = true`, `CARGO_MUTANTS_JOBS = "2"`,
+   skipped on `workflow_dispatch`), `check-mutants` (`crates/**/*.rs`, `.cargo/mutants.toml`,
+   `--manifest-path Cargo.toml`) and `check-mutants-tarski` (`tools/tarski/crates/**/*.rs`,
+   `tools/tarski/.cargo/mutants.toml`, `--manifest-path tools/tarski/Cargo.toml`) run as isolated
+   jobs so `S0` and `S1` mutation audits remain decoupled; both `.cargo/mutants.toml` configs keep
+   `gitignore = true`, `test_tool = "nextest"`, `additional_cargo_args = ["--locked"]`, and strictly
+   principled non-behavioral exclusions (`impl fmt::Display for `, plus `S1` cross-arch SIMD modules
+   and proven equivalent/bootstrap guards). Run locally before Round-1 `review-loop` on branches
+   modifying non-trivial numerical, concurrency, kernel, wire-validation, or verifier logic under
+   `crates/` or `tools/tarski/crates/`.

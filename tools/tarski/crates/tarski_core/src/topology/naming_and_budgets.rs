@@ -327,8 +327,13 @@ fn validate_dir_segment(vfs: &RepoVfs, dir_path: &str) -> Option<String> {
     return None;
   }
 
-  let candidate =
-    if ancestors.is_none() { segment.strip_prefix('.').unwrap_or(segment) } else { segment };
+  let is_cargo_workspace_dot_dir = segment == ".cargo"
+    && ancestors.is_some_and(|parent| vfs.find_file(&format!("{parent}/Cargo.toml")).is_some());
+  let candidate = if ancestors.is_none() || is_cargo_workspace_dot_dir {
+    segment.strip_prefix('.').unwrap_or(segment)
+  } else {
+    segment
+  };
   if !is_kebab_dir_segment(candidate) {
     return Some(format!(
       "Directory '{dir_path}' must use `kebab-case` segment '{segment}' outside Cargo/Python packages and `src/`/`tests/` trees."

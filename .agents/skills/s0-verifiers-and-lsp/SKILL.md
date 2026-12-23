@@ -9,9 +9,9 @@ description: >-
 # Stratum `S0` Verifiers & Language Server (`tarski_core` / `tarski_lsp`)
 
 Repository-wide static verification lives natively in the isolated 3-crate `tools/tarski/` Rust
-workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock` and `deny.toml`, with
-`[profile.dev.package."*"] opt-level = 2` in `tools/tarski/Cargo.toml` so dev AST parser
-dependencies run optimized):
+workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock`, `deny.toml`, and
+`tools/tarski/.cargo/{config,mutants}.toml`, with `[profile.dev.package."*"] opt-level = 2` in
+`tools/tarski/Cargo.toml` so dev AST parser dependencies run optimized):
 
 - **`tarski_core` (`tools/tarski/crates/tarski_core/`):** Pure, zero-Git, zero-symbol-parser
   verification kernel operating strictly over `Arc<[u8]>` `RepoVfs` snapshots keyed by non-empty,
@@ -144,4 +144,7 @@ dependencies run optimized):
 
 1. Fast iteration: `just check-tarski` plus `just check-architecture` / `just check-lint` and
    `just metrics` (or incremental `just check --explain`).
-2. Final gate: `just fix`, `just check`, and `just check-thresholds`.
+2. Final gate: `just fix`, `just check`, and `just check-thresholds` (plus local Tier-3
+   `just check-mutants-tarski` or `just check-mutants` before Round-1 `review-loop` when modifying
+   non-trivial logic under `tools/tarski/crates/`, matching the Linux PR CI `check-mutants-tarski`
+   gate).

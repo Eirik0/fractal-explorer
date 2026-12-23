@@ -100,6 +100,7 @@ paths = [
   "rust-toolchain.toml",
   "tools/__init__.py",
   "tools/dictionaries/**",
+  "tools/tarski/.cargo/**",
   "tsconfig.base.json",
   "uv.lock",
 ]
