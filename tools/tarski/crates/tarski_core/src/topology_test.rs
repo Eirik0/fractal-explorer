@@ -693,6 +693,7 @@ types = []
 [[contracts]]
 constants = []
 manifest_constants.BAD_FLOAT = \"build.missing\"
+# Indented to pin leading-whitespace ByteSpan offset math in find_toml_key_entry.
   manifest_constants.lowerDotted = \"build.ok\"
 output = \"ui/b_api.ts\"
 sources = [\"crates/a.rs\"]

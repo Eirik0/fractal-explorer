@@ -32,6 +32,21 @@ pub(crate) struct ScannedArrayTables {
   pub(crate) by_name: BTreeMap<String, Vec<ScannedArrayBlock>>,
 }
 
+impl ScannedArrayTables {
+  pub(crate) fn find_attached_sub_table<'a>(
+    &self,
+    sections: &'a [ScannedSection],
+    entry_header_line: usize,
+    sub_table_name: &str,
+  ) -> Option<&'a ScannedSection> {
+    let start = self.all_header_lines.partition_point(|&line| line <= entry_header_line);
+    let next_header = *self.all_header_lines.get(start)?;
+    sections
+      .iter()
+      .find(|section| section.header_line == next_header && section.name == sub_table_name)
+  }
+}
+
 pub(crate) struct ScannedInlineTableEntry {
   pub(crate) key: String,
   pub(crate) key_span: ByteSpan,

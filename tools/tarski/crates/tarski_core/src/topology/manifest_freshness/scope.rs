@@ -120,19 +120,6 @@ impl<'a> ManifestContext<'a> {
       .map(|block| (block.header_line + 1, block.body_end_line))
   }
 
-  pub(super) fn contract_manifest_sub_table(
-    &self,
-    contract_index: usize,
-  ) -> Option<ScannedSection> {
-    let block = self.array_tables.by_name.get("contracts")?.get(contract_index)?;
-    let start =
-      self.array_tables.all_header_lines.partition_point(|&line| line <= block.header_line);
-    let next_header = *self.array_tables.all_header_lines.get(start)?;
-    scan_toml_sections_list(self.raw, &self.lines).into_iter().find(|section| {
-      section.header_line == next_header && section.name == "contracts.manifest_constants"
-    })
-  }
-
   pub(super) fn string_entries_in_range<'b>(
     &self,
     array: &'b [toml::Value],
@@ -220,28 +207,9 @@ impl<'context, 'a> SectionScope<'context, 'a> {
       self.table.get("constants").and_then(toml::Value::as_array).map_or_default(|array| {
         array.iter().filter_map(toml::Value::as_str).map(str::to_owned).collect()
       });
-    let inline_spans: BTreeMap<String, (ByteSpan, ByteSpan)> = self
-      .range
-      .and_then(|r| {
-        find_toml_key_inline_table_span(
-          self.context.raw,
-          &self.context.lines,
-          r,
-          "manifest_constants",
-        )
-      })
-      .map_or_default(|table_span| {
-        scan_toml_inline_table_entries(self.context.raw, table_span)
-          .into_iter()
-          .map(|entry| (entry.key, (entry.key_span, entry.value_span)))
-          .collect()
-      });
-    let sub_table_section = if inline_spans.is_empty() {
-      self.context.contract_manifest_sub_table(contract_index)
-    } else {
-      None
-    };
-    let fallback_site = self.scalar_site("output");
+    let mut inline_spans = None;
+    let mut scanned_sections = None;
+    let mut fallback_site = None;
     for (const_name, raw_value) in entries {
       let Some(dotted_path) = raw_value.as_str() else {
         continue;
@@ -249,16 +217,35 @@ impl<'context, 'a> SectionScope<'context, 'a> {
       if let Err(error) =
         format_manifest_constant_literal(const_name, dotted_path, parsed, &rust_constants)
       {
-        let span = self.resolve_manifest_constant_span(
-          const_name,
-          error.targets_name(),
-          &inline_spans,
-          sub_table_section.as_ref(),
+        let inline = inline_spans.get_or_insert_with(|| self.manifest_constant_inline_spans());
+        let sub_table = if inline.is_empty() {
+          let sections = scanned_sections
+            .get_or_insert_with(|| scan_toml_sections_list(self.context.raw, &self.context.lines));
+          self
+            .context
+            .array_tables
+            .by_name
+            .get("contracts")
+            .and_then(|blocks| blocks.get(contract_index))
+            .and_then(|block| {
+              self.context.array_tables.find_attached_sub_table(
+                sections,
+                block.header_line,
+                "contracts.manifest_constants",
+              )
+            })
+        } else {
+          None
+        };
+        let span =
+          self.resolve_manifest_constant_span(const_name, error.targets_name(), inline, sub_table);
+        let site = span.map_or_else(
+          || *fallback_site.get_or_insert_with(|| self.scalar_site("output")),
+          |byte_span| DiagnosticSite {
+            line: line_number_at_offset(self.context.raw, byte_span.start()),
+            span: Some(byte_span),
+          },
         );
-        let site = span.map_or(fallback_site, |byte_span| DiagnosticSite {
-          line: line_number_at_offset(self.context.raw, byte_span.start()),
-          span: Some(byte_span),
-        });
         let value = if error.targets_name() { const_name.as_str() } else { dotted_path };
         let entry = SpannedStr { value, site };
         let key_label = format!("manifest_constants.{const_name}");
@@ -508,11 +495,30 @@ impl<'context, 'a> SectionScope<'context, 'a> {
     );
   }
 
+  fn manifest_constant_inline_spans(&self) -> InlineConstantSpans {
+    self
+      .range
+      .and_then(|r| {
+        find_toml_key_inline_table_span(
+          self.context.raw,
+          &self.context.lines,
+          r,
+          "manifest_constants",
+        )
+      })
+      .map_or_default(|table_span| {
+        scan_toml_inline_table_entries(self.context.raw, table_span)
+          .into_iter()
+          .map(|entry| (entry.key, (entry.key_span, entry.value_span)))
+          .collect()
+      })
+  }
+
   fn resolve_manifest_constant_span(
     &self,
     const_name: &str,
     target_name: bool,
-    inline_spans: &BTreeMap<String, (ByteSpan, ByteSpan)>,
+    inline_spans: &InlineConstantSpans,
     sub_table: Option<&ScannedSection>,
   ) -> Option<ByteSpan> {
     if let Some(&(key_span, value_span)) = inline_spans.get(const_name) {
@@ -638,6 +644,8 @@ impl CargoIndex {
     }
   }
 }
+
+type InlineConstantSpans = BTreeMap<String, (ByteSpan, ByteSpan)>;
 
 enum RootWorkspaceFilter {
   AllManifests,

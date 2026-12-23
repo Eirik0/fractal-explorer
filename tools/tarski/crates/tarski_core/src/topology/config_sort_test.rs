@@ -317,6 +317,144 @@ buf = ["scratch", "buffer"]
   );
 }
 
+const CONTRACTS_SORT_ARCHIVE: &str = r#"
+-- tarski.toml --
+[general]
+agents_md_hard_max_bytes = 22000
+agents_md_path = "AGENTS.md"
+agents_md_soft_max_bytes = 15000
+max_dir_stems = 12
+max_doc_fence_columns = 100
+project_manifest_path = "project.toml"
+waivers_path = "tarski_waivers.toml"
+-- project.toml --
+[build]
+alpha = 1
+zeta = 2
+
+[[contracts]]
+constants = ["Z_CONST", "A_CONST"]
+manifest_constants = { Z_KEY = "build.zeta", A_KEY = "build.alpha" }
+output = "ui/a_api.ts"
+sources = ["crates/b.rs", "crates/a.rs"]
+types = ["ZType", "AType"]
+
+[[contracts]]
+constants = ["A_ONLY"]
+output = "ui/b_api.ts"
+sources = ["crates/a.rs"]
+types = []
+
+[contracts.manifest_constants]
+A_SUB = "build.alpha"
+Z_SUB = "build.zeta"
+
+[[contracts]]
+constants = []
+output = "ui/c_api.ts"
+sources = ["crates/a.rs"]
+types = []
+
+[contracts.manifest_constants]
+Z_SECOND = "build.zeta"
+A_SECOND = "build.alpha"
+"#;
+
+#[test]
+fn sorts_and_auto_fixes_project_contracts_arrays_and_manifest_constants_with_check_file_parity() {
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(CONTRACTS_SORT_ARCHIVE));
+  let config = crate::config::load_config_from_vfs(&vfs).unwrap();
+  let project_path = RepoPath::new("project.toml");
+
+  let mut batch_diagnostics = Vec::new();
+  check_config_sorting(&vfs, &config, &mut batch_diagnostics).expect("batch contracts sort");
+  let mut file_diagnostics = Vec::new();
+  super::check_config_sorting_file(&vfs, &config, &project_path, &mut file_diagnostics)
+    .expect("file contracts sort");
+  assert_eq!(file_diagnostics, batch_diagnostics);
+
+  assert_eq!(batch_diagnostics.len(), 5, "{batch_diagnostics:?}");
+  let project_source = vfs.read_utf8(&project_path).unwrap();
+  for (expected, snippet) in [
+    ("[[contracts]] (0) constants", "\"A_CONST\""),
+    ("[[contracts]] (0) sources", "\"crates/a.rs\""),
+    ("[[contracts]] (0) types", "\"AType\""),
+    ("[[contracts]] (0) manifest_constants", "A_KEY"),
+    ("[[contracts]] (2) manifest_constants", "A_SECOND"),
+  ] {
+    let diagnostic = batch_diagnostics
+      .iter()
+      .find(|d| d.message.contains(expected))
+      .unwrap_or_else(|| panic!("missing diagnostic for {expected}: {batch_diagnostics:?}"));
+    let span = diagnostic.span.expect("exact diagnostic span");
+    assert_eq!(&project_source[span.start()..span.end()], snippet, "wrong span for {expected}");
+    assert!(diagnostic.line > 1, "expected multi-line offset for {expected}: {diagnostic:?}");
+  }
+  assert!(
+    batch_diagnostics.iter().all(|d| !d.message.contains("[[contracts]] (1)")),
+    "sorted contract (1) must not emit diagnostics: {batch_diagnostics:?}"
+  );
+
+  let domains = BTreeSet::from([CheckDomain::Topology]);
+  let report = fix_vfs_domains(&vfs, &config, &domains, &BTreeMap::new()).unwrap();
+  let fixed_project = report.updated_files.get("project.toml").expect("updated project.toml");
+  assert!(fixed_project.contains("constants = [\"A_CONST\", \"Z_CONST\"]"), "{fixed_project}");
+  assert!(
+    fixed_project.contains("sources = [\"crates/a.rs\", \"crates/b.rs\"]"),
+    "{fixed_project}"
+  );
+  assert!(fixed_project.contains("types = [\"AType\", \"ZType\"]"), "{fixed_project}");
+  assert!(
+    fixed_project
+      .contains("manifest_constants = { A_KEY = \"build.alpha\", Z_KEY = \"build.zeta\" }"),
+    "{fixed_project}"
+  );
+  assert!(
+    fixed_project.contains("A_SECOND = \"build.alpha\"\nZ_SECOND = \"build.zeta\""),
+    "{fixed_project}"
+  );
+  assert!(
+    report.remaining_diagnostics.iter().all(|d| d.rule != "config-sorted"),
+    "expected zero remaining config-sorted diagnostics: {:?}",
+    report.remaining_diagnostics
+  );
+}
+
+#[test]
+fn config_sorted_allows_equal_adjacent_entries_and_resolves_fallback_literal_lines() {
+  let tarski_raw = "\
+[[thresholds]]
+file = \".clippy.toml\"
+format = \"toml\"
+keys = [\"alpha\", \"alpha\"]
+
+[[thresholds]]
+file = \".clippy.toml\"
+format = \"toml\"
+keys = [\"beta\"]
+";
+  let project_raw = "\
+# Line 1 comment
+# Line 2 comment
+topology.checked_dir_roots = [\"z-dir\", \"a-dir\"]
+";
+  let vfs = RepoVfs::from_utf8_memory([("tarski.toml", tarski_raw), ("project.toml", project_raw)]);
+  let config = TarskiConfig {
+    general: GeneralConfig {
+      project_manifest_path: RepoPath::new("project.toml"),
+      ..GeneralConfig::default()
+    },
+    ..TarskiConfig::default()
+  };
+  let mut diagnostics = Vec::new();
+  check_config_sorting(&vfs, &config, &mut diagnostics).expect("sort check");
+
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].file.as_str(), "project.toml");
+  assert_eq!(diagnostics[0].line, 3);
+  assert_eq!(diagnostics[0].span, None);
+}
+
 #[test]
 fn flags_duplicate_oxlintrc_keys_and_suppresses_sort_edits_with_check_file_parity() {
   let raw_oxlintrc = r#"{
