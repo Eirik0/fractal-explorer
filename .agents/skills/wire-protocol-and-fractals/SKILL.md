@@ -21,11 +21,12 @@ frame words stay aligned.
    - **Generated Rust <-> TS contracts (`src/core_protocol/protocol_api.ts`,
      `src/core_worker/frame_api.ts`, `src/web/runtime/wasm_abi_api.ts`):** Never hand-edit generated
      `*_api.ts` files (`linguist-generated=true`). Define `#[serde]` DTOs and `pub const` bounds in
-     `crates/fractal_state/src/wire.rs`, `crates/fractal_state/src/frame_codec.rs`, or
-     `crates/fractal_wasm/src/abi.rs` (listed in `project.toml` `[[contracts]]`) and run
-     `just fix-contracts` (or `just fix`); `tarski check` enforces zero-drift parity, and
-     `ts-pure-api-contract` (`"contract"` mode) enforces `100%` runtime-free deep-`readonly` types
-     and primitive-literal `UPPER_CASE` constants.
+     `crates/fractal_engine/src/render/{config,pass}.rs`, `crates/fractal_state/src/wire.rs`,
+     `crates/fractal_state/src/frame_codec.rs`, or `crates/fractal_wasm/src/abi.rs` (or project
+     scalar `project.toml` keys via `manifest_constants`, such as `[wasm]` memory/stack sizes) in
+     `project.toml` `[[contracts]]` and run `just fix-contracts` (or `just fix`); `tarski check`
+     enforces zero-drift parity, and `ts-pure-api-contract` (`"contract"` mode) enforces `100%`
+     runtime-free deep-`readonly` types and primitive-literal `UPPER_CASE` constants.
    - **Wasm FFI entrypoint alignment:** Export Rust Wasm FFI entrypoints with
      `#[unsafe(export_name = "strictCamelCase")]` and type callable `WebAssembly.Instance.exports`
      or transport interfaces (`RenderTransport`, Wasm bridges) in non-`*_api.ts` transport modules

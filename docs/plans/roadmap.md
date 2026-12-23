@@ -156,20 +156,28 @@ Phase 4–10's expanding math, shading, and formula surfaces.
     `tools/tasks/mutants.py`, plus a Linux-only `pr_only = true` diff-scoped `check-mutants` CI job
     with `CARGO_MUTANTS_JOBS = "2"` triggered on `crates/**/*.rs` PRs (`cargo-mutants@27.1.0`
     exact-pinned via `taiki-e/install-action` in `.github/ci.toml`, keeping 4-OS `mise.lock` clean).
-- [ ] **Dictionary reorganization & morphological completeness (`tools/dictionaries/`):**
-  - Audit all files under `tools/dictionaries/` and `.cspell.json`, separate project-domain
-    terminology cleanly from shared Rust/TypeScript/Python/tooling vocabulary, and consolidate
-    complete morphological families (e.g. `rect`/`rects`, `blit`/`blits`/`blitted`/`blitting`,
-    `ack`/`acked`) so future code never dodges `cspell` with awkward synonyms.
-- [ ] **Historical synonym-dodge sweep, narrow identifier hygiene, & `[[contracts]]` numeric-bound
+- [x] **Dictionary reorganization & morphological completeness (`tools/dictionaries/`):**
+  - Audited all files under `tools/dictionaries/` and `.cspell.json`, separated project-domain
+    terminology (`fractals-and-math.txt`) from shared systems/languages
+    (`systems-and-languages.txt`) and tooling (`tooling-and-ci.txt`) vocabulary attached globally
+    with `tarski` `cspell-dictionary-format`/`cspell-dictionary-parity` enforcement, consolidated
+    complete morphological families (`rect`/`rects`, `blit`/`blits`/`blitted`/`blitting`,
+    `ack`/`acked`), and pruned stale zero-hit entries.
+- [x] **Historical synonym-dodge sweep, narrow identifier hygiene, & `[[contracts]]` numeric-bound
       migration:**
-  - Audit recent commits, identifiers, filenames, and docs for terms warped to avoid spellcheck or
-    generic placeholder names, normalize them to crisp domain terms, document preferring accurate
-    domain morphology over synonym dodging, and evaluate narrow `tarski_core` AST naming rules if
-    warranted.
-  - Migrate remaining duplicated Rust <-> TypeScript numeric bounds (`MAX_ZOOM_FACTOR`,
-    `MIN_ZOOM_FACTOR`, `PASS_COUNT`, `MIN_WASM_PAGES`, `WASM_PAGE_BYTES`, `MAX_WASM_WORKERS`, etc.)
-    into `project.toml` `[[contracts]]` once `S1` is actively touched (Phase 3d / early Phase 4).
+  - Activated single-tier `[naming]` AST, filename, and folder subword verification in `tarski.toml`
+    and monotonic `[[naming.scoped]]` in `project.toml`, synced `docs/style/*.md` to prefer accurate
+    domain morphology over synonym dodging, normalized `S0`/`S1`/`S2` identifiers (plus a focused
+    `S1` clarity sweep renaming `MIN_ZOOM_FACTOR`/`MAX_ZOOM_FACTOR` ->
+    `MIN_ZOOM_STEP`/`MAX_ZOOM_STEP` in `cartesian_space.rs` + `math_01`, `futex.rs`
+    `condvar`/`duration`, `*_micros` units, and overlay/frame-slot locals), and mirrored
+    `"crates/**/*_test/**/*.rs"` into root `.cargo/mutants.toml`.
+  - Extended `tarski emit-contracts` and `manifest_freshness` with repo-agnostic
+    `manifest_constants` projection (plus `build_wasm.py` `env.memory` page-limit verification) and
+    migrated remaining duplicated numeric bounds (`PASS_COUNT`, `MIN_ITERATIONS`, `MIN_COLOR_STEPS`,
+    `WASM_PAGE_BYTES`, `WASM_INITIAL_MEMORY_BYTES`, `WASM_MAX_MEMORY_BYTES`, and `WASM_STACK_BYTES`)
+    into `project.toml` `[[contracts]]` while keeping UI-only `MAX_WHEEL_ZOOM_FACTOR` local in
+    `mouse_controller.ts`.
 
 ---
 
