@@ -15,7 +15,7 @@ import host_bridge
 from review_loop.arbiter.arbitrate import ARBITER_ROLE_TITLE
 from review_loop.arbiter.macro import MACRO_ROLE_TITLE
 from review_loop.decoders import load_json_value
-from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_cmd
+from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_command
 
 
 def test_host_bridge_gating_short_circuits_empty_diff_and_queries_ask_trajectory(
@@ -37,7 +37,7 @@ def test_host_bridge_gating_short_circuits_empty_diff_and_queries_ask_trajectory
       {"args": "malformed", "output": None},
     )
 
-  def fake_invoke(_cmd: str, payload: Mapping[str, object], _root: Path) -> dict[str, object]:
+  def fake_invoke(_command: str, payload: Mapping[str, object], _root: Path) -> dict[str, object]:
     captured_payloads.append(payload)
     return {"done": True, "report": {"status": "clean", "auto_fix": []}}
 
@@ -83,7 +83,9 @@ def test_host_bridge_gating_short_circuits_empty_diff_and_queries_ask_trajectory
   monkeypatch.setattr(
     host_bridge.subprocess,
     "run",
-    lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, "", "ValueError: Unknown git base"),
+    lambda command, **_kw: subprocess.CompletedProcess(
+      command, 1, "", "ValueError: Unknown git base"
+    ),
   )
   with pytest.raises(RuntimeError, match="Unknown git base"):
     host_bridge._invoke_workflow_cli("prepare", {}, tmp_path)
@@ -93,29 +95,29 @@ def test_resolve_uv_executable_skips_cwd_handles_oserror_and_quoted_windows_path
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-  cwd_dir = tmp_path / "cwd_dir"
-  cwd_dir.mkdir()
+  cwd = tmp_path / "cwd_dir"
+  cwd.mkdir()
   bin_dir = tmp_path / "bin_dir"
   bin_dir.mkdir()
   bad_dir = tmp_path / "bad_dir"
 
   exe_name = "uv.exe" if os.name == "nt" else "uv"
-  for folder in (cwd_dir, bin_dir):
+  for folder in (cwd, bin_dir):
     candidate = folder / exe_name
     candidate.write_bytes(b"#!/bin/sh\n")
     candidate.chmod(0o755)
 
-  monkeypatch.chdir(cwd_dir)
-  orig_resolve = Path.resolve
+  monkeypatch.chdir(cwd)
+  original_resolve = Path.resolve
 
   def guarded_resolve(self: Path, strict: bool = False) -> Path:
     if self == bad_dir:
       raise OSError
-    return orig_resolve(self, strict=strict)
+    return original_resolve(self, strict=strict)
 
   monkeypatch.setattr(Path, "resolve", guarded_resolve)
   bin_entry = f'"{bin_dir}"' if os.name == "nt" else str(bin_dir)
-  raw_path = os.pathsep.join([str(cwd_dir), str(bad_dir), bin_entry])
+  raw_path = os.pathsep.join([str(cwd), str(bad_dir), bin_entry])
   resolved = host_bridge.resolve_uv_executable(env={"PATH": raw_path, "LOCALAPPDATA": ""})
   assert Path(resolved).parent == bin_dir
 
@@ -127,13 +129,13 @@ def test_host_bridge_executes_prepare_aggregate_and_arbitrate_via_uv_python315(
 ) -> None:
   repo = init_git_repo(tmp_path)
   (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
-  src_dir = repo / "crates" / "app_core" / "src"
-  src_dir.mkdir(parents=True)
-  (src_dir / "space.rs").write_text("pub struct Space;\n", encoding="utf-8")
+  source_dir = repo / "crates" / "app_core" / "src"
+  source_dir.mkdir(parents=True)
+  (source_dir / "space.rs").write_text("pub struct Space;\n", encoding="utf-8")
   git_commit_all(repo, "init")
 
-  run_git_cmd(repo, "switch", "-c", "bridge-check")
-  (src_dir / "space.rs").write_text("pub struct Space;\npub fn step() {}\n", encoding="utf-8")
+  run_git_command(repo, "switch", "-c", "bridge-check")
+  (source_dir / "space.rs").write_text("pub struct Space;\npub fn step() {}\n", encoding="utf-8")
 
   spawned_roles: list[str] = []
 

@@ -57,7 +57,7 @@ ARBITER_SCHEMA: dict[str, object] = schema.object_schema(
       schema.object_schema(
         {
           "source_ids": schema.array_field(schema.STR_FIELD, min_items=1),
-          "depends_on": schema.array_field(schema.POS_INT_FIELD),
+          "depends_on": schema.array_field(schema.POSITIVE_INT_FIELD),
           "resolution_mode": schema.enum_field(_RESOLUTION_MODES),
           "severity": schema.SEVERITY_FIELD,
           "file": schema.STR_FIELD,
@@ -226,19 +226,21 @@ def apply_arbitration(
     arbiter_result.get("decisions"), candidates, vetoed_set, repo_root
   )
   kept_entries = decision_entries[:_MAX_ARBITER_DECISIONS]
-  raw_to_kept_pos = {raw_idx: pos for pos, (raw_idx, _, _) in enumerate(kept_entries, start=1)}
+  raw_to_kept_position = {
+    raw_index: position for position, (raw_index, _, _) in enumerate(kept_entries, start=1)
+  }
   absorbed_ids: set[str] = {sid for _, sources, _ in kept_entries for sid in sources}
   capped_decisions: list[dict[str, object]] = []
-  for pos, (_, _, dec) in enumerate(kept_entries, start=1):
-    raw_deps = dec.pop("_raw_depends_on", ())
+  for position, (_, _, decision) in enumerate(kept_entries, start=1):
+    raw_deps = decision.pop("_raw_depends_on", ())
     capped_decisions.append(
-      {**dec, "depends_on": _remap_depends_on(raw_deps, raw_to_kept_pos, pos)}
+      {**decision, "depends_on": _remap_depends_on(raw_deps, raw_to_kept_position, position)}
     )
 
   surviving_auto = [
     dict(item)
-    for idx, item in enumerate(stage1.auto_fix, 1)
-    if f"A{idx}" not in vetoed_set and f"A{idx}" not in absorbed_ids
+    for i, item in enumerate(stage1.auto_fix, 1)
+    if f"A{i}" not in vetoed_set and f"A{i}" not in absorbed_ids
   ]
   promoted_auto = _extract_promoted_auto_fixes(
     arbiter_result.get("promoted_auto_fixes"),
@@ -261,12 +263,12 @@ def apply_arbitration(
 def index_stage1_candidates(stage1: Stage1Candidates) -> dict[str, dict[str, object]]:
   """Assign deterministic A*, D*, and M* candidate IDs across Stage-1 findings."""
   indexed: dict[str, dict[str, object]] = {}
-  for idx, item in enumerate(stage1.auto_fix, 1):
-    indexed[f"A{idx}"] = {"id": f"A{idx}", "tier": "tactical_auto_fix", **item}
-  for idx, item in enumerate(stage1.needs_decision, 1):
-    indexed[f"D{idx}"] = {"id": f"D{idx}", "tier": "tactical_needs_decision", **item}
-  for idx, item in enumerate(stage1.macro_challenges, 1):
-    indexed[f"M{idx}"] = {"id": f"M{idx}", "tier": "macro_challenge", **item}
+  for i, item in enumerate(stage1.auto_fix, 1):
+    indexed[f"A{i}"] = {"id": f"A{i}", "tier": "tactical_auto_fix", **item}
+  for i, item in enumerate(stage1.needs_decision, 1):
+    indexed[f"D{i}"] = {"id": f"D{i}", "tier": "tactical_needs_decision", **item}
+  for i, item in enumerate(stage1.macro_challenges, 1):
+    indexed[f"M{i}"] = {"id": f"M{i}", "tier": "macro_challenge", **item}
   return indexed
 
 
@@ -295,11 +297,11 @@ def _collect_valid_decisions(
   if not isinstance(raw_decisions, Sequence) or isinstance(raw_decisions, str):
     return []
   decision_entries: list[tuple[int, list[str], dict[str, object]]] = []
-  for raw_idx, item in enumerate(cast("Sequence[object]", raw_decisions), start=1):
+  for raw_index, item in enumerate(cast("Sequence[object]", raw_decisions), start=1):
     if not isinstance(item, Mapping):
       continue
-    dec_map = cast("Mapping[str, object]", item)
-    raw_sources = dec_map.get("source_ids")
+    decision_map = cast("Mapping[str, object]", item)
+    raw_sources = decision_map.get("source_ids")
     valid_sources = (
       [
         str(s).strip()
@@ -311,49 +313,49 @@ def _collect_valid_decisions(
     )
     if not valid_sources:
       continue
-    normalized = _normalize_decision(dec_map, valid_sources, candidates, repo_root)
+    normalized = _normalize_decision(decision_map, valid_sources, candidates, repo_root)
     if normalized is not None:
-      decision_entries.append((raw_idx, valid_sources, normalized))
+      decision_entries.append((raw_index, valid_sources, normalized))
   return decision_entries
 
 
 def _normalize_decision(
-  raw_dec: Mapping[str, object],
+  raw_decision: Mapping[str, object],
   valid_sources: Sequence[str],
   candidates: Mapping[str, Mapping[str, object]],
   repo_root: Path,
 ) -> dict[str, object] | None:
-  parsed_opts = _parse_decision_options(raw_dec.get("options"))
-  if not parsed_opts:
+  parsed_options = _parse_decision_options(raw_decision.get("options"))
+  if not parsed_options:
     return None
-  rec = f"{RECOMMENDED_CANONICAL}{parsed_opts[0].body}"
-  alts, used_fallback = _resolve_alternatives(parsed_opts, valid_sources, candidates)
+  rec = f"{RECOMMENDED_CANONICAL}{parsed_options[0].body}"
+  alts, used_fallback = _resolve_alternatives(parsed_options, valid_sources, candidates)
   if not alts:
     return None
 
-  file_key = normalize_repo_path(str(raw_dec.get("file", "")), repo_root)
-  related = _normalize_related_files(raw_dec.get("related_files"), file_key, repo_root)
+  file_key = normalize_repo_path(str(raw_decision.get("file", "")), repo_root)
+  related = _normalize_related_files(raw_decision.get("related_files"), file_key, repo_root)
   reviewers = _collect_reviewers(valid_sources, candidates)
   line_start, line_end, inherited_symbol = _inherit_tactical_location(
     file_key, valid_sources, candidates, repo_root
   )
-  symbol = str(raw_dec.get("symbol", "")).strip() or inherited_symbol
-  title = " ".join(str(raw_dec.get("title", "")).split())
-  question = _clean_question(str(raw_dec.get("question", "")), title, file_key)
+  symbol = str(raw_decision.get("symbol", "")).strip() or inherited_symbol
+  title = " ".join(str(raw_decision.get("title", "")).split())
+  question = _clean_question(str(raw_decision.get("question", "")), title, file_key)
   tradeoffs_complete = not used_fallback and all(
-    opt.has_complete_tradeoffs() for opt in parsed_opts
+    option.has_complete_tradeoffs() for option in parsed_options
   )
   option_tradeoffs = [
     {
-      "option": rec if idx == 0 else opt.body,
-      "mechanics": opt.mechanics,
-      "pros": opt.pros,
-      "cons": opt.cons,
+      "option": rec if i == 0 else option.body,
+      "mechanics": option.mechanics,
+      "pros": option.pros,
+      "cons": option.cons,
     }
-    for idx, opt in enumerate(parsed_opts)
-    if opt.has_complete_tradeoffs()
+    for i, option in enumerate(parsed_options)
+    if option.has_complete_tradeoffs()
   ]
-  raw_mode = str(raw_dec.get("resolution_mode", "single_axis_commit")).strip()
+  raw_mode = str(raw_decision.get("resolution_mode", "single_axis_commit")).strip()
   resolution_mode = (
     "single_axis_commit"
     if (
@@ -363,12 +365,12 @@ def _normalize_decision(
     )
     else "open_frame"
   )
-  promote = str(raw_dec.get("promote_to", "none"))
+  promote = str(raw_decision.get("promote_to", "none"))
   return {
-    "_raw_depends_on": raw_dec.get("depends_on"),
+    "_raw_depends_on": raw_decision.get("depends_on"),
     "disposition": "needs_decision",
     "resolution_mode": resolution_mode,
-    "severity": str(raw_dec.get("severity", "medium")),
+    "severity": str(raw_decision.get("severity", "medium")),
     "file": file_key,
     "related_files": related,
     "line_start": line_start,
@@ -376,9 +378,9 @@ def _normalize_decision(
     "symbol": symbol,
     "title": title,
     "question": question,
-    "reachability": str(raw_dec.get("invariant_or_reachability", "")).strip(),
-    "why": str(raw_dec.get("why", "")).strip(),
-    "specimen": str(raw_dec.get("specimen", "")).strip(),
+    "reachability": str(raw_decision.get("invariant_or_reachability", "")).strip(),
+    "why": str(raw_decision.get("why", "")).strip(),
+    "specimen": str(raw_decision.get("specimen", "")).strip(),
     "option_tradeoffs": option_tradeoffs,
     "recommendation": rec,
     "alternatives": alts,
@@ -421,15 +423,15 @@ def _parse_decision_options(raw_options: object) -> list[_ParsedOption]:
 
 
 def _resolve_alternatives(
-  parsed_opts: Sequence[_ParsedOption],
+  parsed_options: Sequence[_ParsedOption],
   valid_sources: Sequence[str],
   candidates: Mapping[str, Mapping[str, object]],
 ) -> tuple[list[str], bool]:
-  primary = [opt.body for opt in parsed_opts[1:]]
+  primary = [option.body for option in parsed_options[1:]]
   if primary:
     return primary, False
 
-  seen_folded: set[str] = {parsed_opts[0].folded}
+  seen_folded: set[str] = {parsed_options[0].folded}
   fallback: list[str] = []
   for sid in valid_sources:
     source_alts = candidates[sid].get("alternatives")
@@ -496,26 +498,26 @@ def _extract_promoted_auto_fixes(
       or not sid.startswith(("D", "M"))
     ):
       continue
-    src = candidates.get(sid)
-    if src is None:
+    source = candidates.get(sid)
+    if source is None:
       continue
     seen_sources.add(sid)
-    raw_file = str(item.get("file", "")).strip() or _candidate_primary_file(src)
+    raw_file = str(item.get("file", "")).strip() or _candidate_primary_file(source)
     file_key = normalize_repo_path(raw_file, repo_root)
     line_start, line_end, symbol = _inherit_tactical_location(
       file_key, (sid,), candidates, repo_root
     )
-    reach = str(src.get("reachability") or "").strip()
-    why = str(src.get("why") or src.get("invariant_or_phase_collision") or "").strip()
+    reach = str(source.get("reachability") or "").strip()
+    why = str(source.get("why") or source.get("invariant_or_phase_collision") or "").strip()
     promoted.append(
       {
         "disposition": "auto_fix",
-        "severity": str(src.get("severity", "medium")),
+        "severity": str(source.get("severity", "medium")),
         "file": file_key,
         "line_start": line_start,
         "line_end": line_end,
         "symbol": symbol,
-        "title": str(src.get("title", "")).strip(),
+        "title": str(source.get("title", "")).strip(),
         "reachability": reach,
         "why": why,
         "recommendation": fix,
@@ -541,9 +543,9 @@ def _collect_reviewers(
 ) -> list[str]:
   reviewers: list[str] = [ARBITER_ROLE_TITLE]
   for sid in valid_sources:
-    src_revs = candidates[sid].get("reviewers")
-    if isinstance(src_revs, Sequence) and not isinstance(src_revs, str):
-      for rev in cast("Sequence[object]", src_revs):
+    source_reviewers = candidates[sid].get("reviewers")
+    if isinstance(source_reviewers, Sequence) and not isinstance(source_reviewers, str):
+      for rev in cast("Sequence[object]", source_reviewers):
         if str(rev) not in reviewers:
           reviewers.append(str(rev))
     elif sid.startswith("M") and MACRO_ROLE_TITLE not in reviewers:
@@ -552,15 +554,15 @@ def _collect_reviewers(
 
 
 def _remap_depends_on(
-  raw_depends: object, raw_to_kept_pos: Mapping[int, int], decision_pos: int
+  raw_depends: object, raw_to_kept_position: Mapping[int, int], decision_position: int
 ) -> list[int]:
   if not isinstance(raw_depends, Sequence) or isinstance(raw_depends, (str, bytes)):
     return []
   deps: list[int] = []
-  for val in cast("Sequence[object]", raw_depends):
-    if isinstance(val, int) and not isinstance(val, bool):
-      mapped = raw_to_kept_pos.get(val)
-      if mapped is not None and 1 <= mapped < decision_pos and mapped not in deps:
+  for value in cast("Sequence[object]", raw_depends):
+    if isinstance(value, int) and not isinstance(value, bool):
+      mapped = raw_to_kept_position.get(value)
+      if mapped is not None and 1 <= mapped < decision_position and mapped not in deps:
         deps.append(mapped)
   return deps
 

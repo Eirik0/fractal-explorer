@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath, TextEdit};
+use tarski_core::diagnostics::{Diagnostic, RepoPath, TarskiError, TextEdit};
 use tarski_core::vfs::RepoVfs;
 
 use crate::session::{
@@ -20,7 +20,7 @@ use crate::session::{
   text_edit_to_lsp,
 };
 use crate::transport::{TransportError, read_rpc_message, write_rpc_message};
-use crate::uri::{file_uri_to_path, normalize_workspace_root, uri_to_repo_rel_path};
+use crate::uri::{file_uri_to_path, normalize_workspace_root, uri_to_repo_relative_path};
 
 const CODE_ACTION_QUICKFIX: &str = "quickfix";
 const CODE_ACTION_FIX_ALL: &str = "source.fixAll";
@@ -38,22 +38,22 @@ pub trait VfsLoader {
   ///
   /// # Errors
   ///
-  /// Returns `LintError` when repository scanning or UTF-8 file loading fails.
-  fn load_vfs(&mut self, repo_root: &Path) -> Result<RepoVfs, LintError>;
+  /// Returns `TarskiError` when repository scanning or UTF-8 file loading fails.
+  fn load_vfs(&mut self, repo_root: &Path) -> Result<RepoVfs, TarskiError>;
 }
 
-struct OpenDocState {
-  rel_path: RepoPath,
+struct OpenDocumentState {
+  path: RepoPath,
   version: Option<i64>,
   text: String,
-  raw_diags: Vec<Diagnostic>,
-  lsp_diags: Vec<LspDiagnostic>,
+  raw_diagnostics: Vec<Diagnostic>,
+  lsp_diagnostics: Vec<LspDiagnostic>,
 }
 
-struct DocSnapshot {
-  rel_path: RepoPath,
+struct DocumentSnapshot {
+  path: RepoPath,
   text: String,
-  raw_diags: Vec<Diagnostic>,
+  raw_diagnostics: Vec<Diagnostic>,
 }
 
 /// Stateful JSON-RPC 2.0 LSP server driving `WorkspaceSession` diagnostics, Quick Fixes,
@@ -62,7 +62,7 @@ pub struct LspServer {
   repo_root: PathBuf,
   session: WorkspaceSession,
   vfs_loader: Box<dyn VfsLoader>,
-  open_docs: BTreeMap<String, OpenDocState>,
+  open_documents: BTreeMap<String, OpenDocumentState>,
   initialized: bool,
   shutdown_requested: bool,
 }
@@ -74,7 +74,7 @@ impl LspServer {
       repo_root: normalize_workspace_root(repo_root),
       session: WorkspaceSession::empty(),
       vfs_loader,
-      open_docs: BTreeMap::new(),
+      open_documents: BTreeMap::new(),
       initialized: false,
       shutdown_requested: false,
     }
@@ -92,11 +92,11 @@ impl LspServer {
     writer: &mut dyn Write,
   ) -> Result<u8, TransportError> {
     let mut outbound = Vec::new();
-    while let Some(msg) = read_rpc_message(reader)? {
+    while let Some(message) = read_rpc_message(reader)? {
       outbound.clear();
-      let maybe_exit = self.handle_message(&msg, &mut outbound);
-      for out_msg in &outbound {
-        write_rpc_message(writer, out_msg)?;
+      let maybe_exit = self.handle_message(&message, &mut outbound);
+      for outbound_message in &outbound {
+        write_rpc_message(writer, outbound_message)?;
       }
       if let Some(code) = maybe_exit {
         return Ok(code);
@@ -107,20 +107,20 @@ impl LspServer {
 
   /// Process a single decoded JSON-RPC message, appending outbound responses/notifications to
   /// `out` and returning `Some(exit_code)` only on an `"exit"` notification.
-  pub fn handle_message(&mut self, msg: &Value, out: &mut Vec<Value>) -> Option<u8> {
-    let Some(obj) = msg.as_object() else {
+  pub fn handle_message(&mut self, message: &Value, out: &mut Vec<Value>) -> Option<u8> {
+    let Some(object) = message.as_object() else {
       out.push(json_rpc_error(&Value::Null, RPC_INVALID_REQUEST, "expected JSON-RPC object"));
       return None;
     };
-    let has_id = obj.contains_key("id");
-    let id = obj.get("id").unwrap_or(&Value::Null);
-    let Some(method) = obj.get("method").and_then(Value::as_str) else {
+    let has_id = object.contains_key("id");
+    let id = object.get("id").unwrap_or(&Value::Null);
+    let Some(method) = object.get("method").and_then(Value::as_str) else {
       if has_id {
         out.push(json_rpc_error(id, RPC_INVALID_REQUEST, "missing JSON-RPC method"));
       }
       return None;
     };
-    let params = obj.get("params").unwrap_or(&Value::Null);
+    let params = object.get("params").unwrap_or(&Value::Null);
 
     if has_id {
       out.push(self.handle_request(id, method, params));
@@ -206,9 +206,9 @@ impl LspServer {
     let only_filter: Option<Vec<String>> = params
       .pointer("/context/only")
       .and_then(Value::as_array)
-      .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+      .map(|array| array.iter().filter_map(Value::as_str).map(str::to_owned).collect());
 
-    let Some(snap) = self.lookup_document_snapshot(uri) else {
+    let Some(snapshot) = self.lookup_document_snapshot(uri) else {
       return json_rpc_result(id, Value::Array(Vec::new()));
     };
 
@@ -216,14 +216,14 @@ impl LspServer {
     if code_action_kind_allowed(only_filter.as_deref(), CODE_ACTION_QUICKFIX) {
       actions.extend(build_quickfix_actions(
         uri,
-        &snap.rel_path,
-        &snap.text,
-        &snap.raw_diags,
+        &snapshot.path,
+        &snapshot.text,
+        &snapshot.raw_diagnostics,
         query_range,
       ));
     }
     if code_action_kind_allowed(only_filter.as_deref(), CODE_ACTION_FIX_ALL_TARSKI)
-      && let Some(fix_all) = self.build_fix_all_action(uri, &snap.rel_path, &snap.text)
+      && let Some(fix_all) = self.build_fix_all_action(uri, &snapshot.path, &snapshot.text)
     {
       actions.push(fix_all);
     }
@@ -235,40 +235,40 @@ impl LspServer {
     let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) else {
       return json_rpc_error(id, RPC_INVALID_PARAMS, "missing textDocument.uri");
     };
-    let Some((rel_path, text)) = self.lookup_document_text(uri) else {
+    let Some((path, text)) = self.lookup_document_text(uri) else {
       return json_rpc_result(id, Value::Array(Vec::new()));
     };
     let links =
-      self.session.resolve_document_links(&self.repo_root, &rel_path, &text).unwrap_or_default();
-    let val = serde_json::to_value(links).unwrap_or_else(|_| Value::Array(Vec::new()));
-    json_rpc_result(id, val)
+      self.session.resolve_document_links(&self.repo_root, &path, &text).unwrap_or_default();
+    let value = serde_json::to_value(links).unwrap_or_else(|_| Value::Array(Vec::new()));
+    json_rpc_result(id, value)
   }
 
-  fn lookup_document_snapshot(&self, uri: &str) -> Option<DocSnapshot> {
-    if let Some(open) = self.open_docs.get(uri) {
-      return Some(DocSnapshot {
-        rel_path: open.rel_path.clone(),
+  fn lookup_document_snapshot(&self, uri: &str) -> Option<DocumentSnapshot> {
+    if let Some(open) = self.open_documents.get(uri) {
+      return Some(DocumentSnapshot {
+        path: open.path.clone(),
         text: open.text.clone(),
-        raw_diags: open.raw_diags.clone(),
+        raw_diagnostics: open.raw_diagnostics.clone(),
       });
     }
-    let rel_path = uri_to_repo_rel_path(&self.repo_root, uri)?;
-    let text = self.session.base_vfs().read_utf8(&rel_path).ok()?.to_owned();
-    let analyzed = self.session.analyze_open_document_full(&rel_path, &text).ok()?;
-    Some(DocSnapshot { rel_path, text, raw_diags: analyzed.raw_diagnostics })
+    let path = uri_to_repo_relative_path(&self.repo_root, uri)?;
+    let text = self.session.base_vfs().read_utf8(&path).ok()?.to_owned();
+    let analyzed = self.session.analyze_open_document_full(&path, &text).ok()?;
+    Some(DocumentSnapshot { path, text, raw_diagnostics: analyzed.raw_diagnostics })
   }
 
   fn lookup_document_text(&self, uri: &str) -> Option<(RepoPath, String)> {
-    if let Some(open) = self.open_docs.get(uri) {
-      return Some((open.rel_path.clone(), open.text.clone()));
+    if let Some(open) = self.open_documents.get(uri) {
+      return Some((open.path.clone(), open.text.clone()));
     }
-    let rel_path = uri_to_repo_rel_path(&self.repo_root, uri)?;
-    let text = self.session.base_vfs().read_utf8(&rel_path).ok()?.to_owned();
-    Some((rel_path, text))
+    let path = uri_to_repo_relative_path(&self.repo_root, uri)?;
+    let text = self.session.base_vfs().read_utf8(&path).ok()?.to_owned();
+    Some((path, text))
   }
 
-  fn build_fix_all_action(&self, uri: &str, rel_path: &RepoPath, text: &str) -> Option<Value> {
-    let lsp_edit = self.session.compute_fix_all_edit(rel_path, text).ok().flatten()?;
+  fn build_fix_all_action(&self, uri: &str, path: &RepoPath, text: &str) -> Option<Value> {
+    let lsp_edit = self.session.compute_fix_all_edit(path, text).ok().flatten()?;
     Some(json!({
       "title": "Fix all auto-fixable tarski issues",
       "kind": CODE_ACTION_FIX_ALL_TARSKI,
@@ -312,14 +312,15 @@ impl LspServer {
       return;
     };
     let version = params.pointer("/textDocument/version").and_then(Value::as_i64);
-    let Some(rel_path) = uri_to_repo_rel_path(&self.repo_root, uri) else {
+    let Some(path) = uri_to_repo_relative_path(&self.repo_root, uri) else {
       return;
     };
 
-    let (raw_diags, lsp_diags) = self.evaluate_s0(&rel_path, text);
-    let doc = OpenDocState { rel_path, version, text: text.to_owned(), raw_diags, lsp_diags };
-    out.push(publish_doc_diagnostics(uri, &doc));
-    self.open_docs.insert(uri.to_owned(), doc);
+    let (raw_diagnostics, lsp_diagnostics) = self.evaluate_s0(&path, text);
+    let document =
+      OpenDocumentState { path, version, text: text.to_owned(), raw_diagnostics, lsp_diagnostics };
+    out.push(publish_document_diagnostics(uri, &document));
+    self.open_documents.insert(uri.to_owned(), document);
   }
 
   fn handle_did_change(&mut self, params: &Value, out: &mut Vec<Value>) {
@@ -330,13 +331,13 @@ impl LspServer {
     let Some(changes) = params.get("contentChanges").and_then(Value::as_array) else {
       return;
     };
-    let Some((rel_path, prev_text)) =
-      self.open_docs.get(uri).map(|d| (d.rel_path.clone(), d.text.clone()))
+    let Some((path, previous_text)) =
+      self.open_documents.get(uri).map(|d| (d.path.clone(), d.text.clone()))
     else {
       return;
     };
 
-    let mut updated_text = prev_text;
+    let mut updated_text = previous_text;
     for change in changes {
       let Some(new_piece) = change.get("text").and_then(Value::as_str) else {
         continue;
@@ -346,13 +347,13 @@ impl LspServer {
       updated_text = apply_content_change(&updated_text, range, new_piece);
     }
 
-    let (raw_diags, lsp_diags) = self.evaluate_s0(&rel_path, &updated_text);
-    if let Some(doc) = self.open_docs.get_mut(uri) {
-      doc.version = version;
-      doc.text = updated_text;
-      doc.raw_diags = raw_diags;
-      doc.lsp_diags = lsp_diags;
-      out.push(publish_doc_diagnostics(uri, doc));
+    let (raw_diagnostics, lsp_diagnostics) = self.evaluate_s0(&path, &updated_text);
+    if let Some(document) = self.open_documents.get_mut(uri) {
+      document.version = version;
+      document.text = updated_text;
+      document.raw_diagnostics = raw_diagnostics;
+      document.lsp_diagnostics = lsp_diagnostics;
+      out.push(publish_document_diagnostics(uri, document));
     }
   }
 
@@ -361,46 +362,43 @@ impl LspServer {
       return;
     };
     let saved_text_param = params.get("text").and_then(Value::as_str).map(str::to_owned);
-    let Some((rel_path, current_text)) = self
-      .open_docs
+    let Some((path, current_text)) = self
+      .open_documents
       .get(uri)
-      .map(|d| (d.rel_path.clone(), saved_text_param.clone().unwrap_or_else(|| d.text.clone())))
+      .map(|d| (d.path.clone(), saved_text_param.clone().unwrap_or_else(|| d.text.clone())))
       .or_else(|| {
-        let rel = uri_to_repo_rel_path(&self.repo_root, uri)?;
-        let txt = saved_text_param?;
-        Some((rel, txt))
+        let resolved_path = uri_to_repo_relative_path(&self.repo_root, uri)?;
+        let text = saved_text_param?;
+        Some((resolved_path, text))
       })
     else {
       return;
     };
 
-    let is_open = self.open_docs.contains_key(uri);
-    if !self.session.patch_tracked_file(&rel_path, current_text.as_bytes().to_vec())
+    let is_open = self.open_documents.contains_key(uri);
+    if !self.session.patch_tracked_file(&path, current_text.as_bytes().to_vec())
       && let Ok(loaded) = self.vfs_loader.load_vfs(&self.repo_root)
     {
-      let synced = if is_open {
-        loaded.with_overlay(&rel_path, current_text.as_bytes().to_vec())
-      } else {
-        loaded
-      };
+      let synced =
+        if is_open { loaded.with_overlay(&path, current_text.as_bytes().to_vec()) } else { loaded };
       self.session.update_base_vfs_resilient(synced);
     }
 
-    let (raw_diags, lsp_diags) = self.evaluate_s0(&rel_path, &current_text);
-    if let Some(doc) = self.open_docs.get_mut(uri) {
-      doc.text = current_text;
-      doc.raw_diags = raw_diags;
-      doc.lsp_diags = lsp_diags;
-      out.push(publish_doc_diagnostics(uri, doc));
+    let (raw_diagnostics, lsp_diagnostics) = self.evaluate_s0(&path, &current_text);
+    if let Some(document) = self.open_documents.get_mut(uri) {
+      document.text = current_text;
+      document.raw_diagnostics = raw_diagnostics;
+      document.lsp_diagnostics = lsp_diagnostics;
+      out.push(publish_document_diagnostics(uri, document));
     }
-    self.refresh_open_docs_s0(Some(uri), out);
+    self.refresh_open_documents_s0(Some(uri), out);
   }
 
   fn handle_did_close(&mut self, params: &Value, out: &mut Vec<Value>) {
     let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) else {
       return;
     };
-    self.open_docs.remove(uri);
+    self.open_documents.remove(uri);
     out.push(publish_raw_diagnostics(uri, None, &[]));
   }
 
@@ -408,30 +406,30 @@ impl LspServer {
     if let Ok(fresh_vfs) = self.vfs_loader.load_vfs(&self.repo_root) {
       self.session.update_base_vfs_resilient(fresh_vfs);
     }
-    self.refresh_open_docs_s0(None, out);
+    self.refresh_open_documents_s0(None, out);
   }
 
-  fn refresh_open_docs_s0(&mut self, skip_uri: Option<&str>, out: &mut Vec<Value>) {
+  fn refresh_open_documents_s0(&mut self, skip_uri: Option<&str>, out: &mut Vec<Value>) {
     let uris: Vec<String> =
-      self.open_docs.keys().filter(|uri| skip_uri != Some(uri.as_str())).cloned().collect();
+      self.open_documents.keys().filter(|uri| skip_uri != Some(uri.as_str())).cloned().collect();
     for uri in uris {
-      if let Some((rel_path, text)) =
-        self.open_docs.get(&uri).map(|d| (d.rel_path.clone(), d.text.clone()))
+      if let Some((path, text)) =
+        self.open_documents.get(&uri).map(|d| (d.path.clone(), d.text.clone()))
       {
-        let (raw_diags, lsp_diags) = self.evaluate_s0(&rel_path, &text);
-        if let Some(doc) = self.open_docs.get_mut(&uri) {
-          doc.raw_diags = raw_diags;
-          doc.lsp_diags = lsp_diags;
-          out.push(publish_doc_diagnostics(&uri, doc));
+        let (raw_diagnostics, lsp_diagnostics) = self.evaluate_s0(&path, &text);
+        if let Some(document) = self.open_documents.get_mut(&uri) {
+          document.raw_diagnostics = raw_diagnostics;
+          document.lsp_diagnostics = lsp_diagnostics;
+          out.push(publish_document_diagnostics(&uri, document));
         }
       }
     }
   }
 
-  fn evaluate_s0(&self, rel_path: &RepoPath, text: &str) -> (Vec<Diagnostic>, Vec<LspDiagnostic>) {
-    match self.session.analyze_open_document_full(rel_path, text) {
+  fn evaluate_s0(&self, path: &RepoPath, text: &str) -> (Vec<Diagnostic>, Vec<LspDiagnostic>) {
+    match self.session.analyze_open_document_full(path, text) {
       Ok(analyzed) => (analyzed.raw_diagnostics, analyzed.lsp_diagnostics),
-      Err(LintError::Parse { message, .. }) => {
+      Err(TarskiError::Parse { message, .. }) => {
         let zero = LspPosition { line: 0, character: 0 };
         let lsp = LspDiagnostic {
           range: LspRange { start: zero, end: zero },
@@ -449,31 +447,32 @@ impl LspServer {
 
 fn build_quickfix_actions(
   uri: &str,
-  rel_path: &RepoPath,
+  path: &RepoPath,
   text: &str,
-  raw_diags: &[Diagnostic],
+  raw_diagnostics: &[Diagnostic],
   query_range: LspRange,
 ) -> Vec<Value> {
   let mut actions = Vec::new();
   let mut seen_batches: BTreeSet<(String, Vec<TextEdit>)> = BTreeSet::new();
 
-  for diag in raw_diags {
-    if diag.edits.is_empty() || diag.edits.iter().any(|edit| &edit.path != rel_path) {
+  for diagnostic in raw_diagnostics {
+    if diagnostic.edits.is_empty() || diagnostic.edits.iter().any(|edit| &edit.path != path) {
       continue;
     }
-    let lsp_diag = diagnostic_to_lsp(Some(text), diag);
-    if !ranges_intersect(query_range, lsp_diag.range) {
+    let lsp_diagnostic = diagnostic_to_lsp(Some(text), diagnostic);
+    if !ranges_intersect(query_range, lsp_diagnostic.range) {
       continue;
     }
-    if !seen_batches.insert((diag.rule.clone(), diag.edits.clone())) {
+    if !seen_batches.insert((diagnostic.rule.clone(), diagnostic.edits.clone())) {
       continue;
     }
-    let lsp_edits: Vec<_> = diag.edits.iter().map(|edit| text_edit_to_lsp(text, edit)).collect();
+    let lsp_edits: Vec<_> =
+      diagnostic.edits.iter().map(|edit| text_edit_to_lsp(text, edit)).collect();
     actions.push(json!({
-      "title": format!("Fix `{}` (tarski)", diag.rule),
+      "title": format!("Fix `{}` (tarski)", diagnostic.rule),
       "kind": CODE_ACTION_QUICKFIX,
       "isPreferred": true,
-      "diagnostics": [lsp_diag],
+      "diagnostics": [lsp_diagnostic],
       "edit": {
         "changes": {
           uri: lsp_edits
@@ -484,8 +483,8 @@ fn build_quickfix_actions(
   actions
 }
 
-fn publish_doc_diagnostics(uri: &str, doc: &OpenDocState) -> Value {
-  publish_raw_diagnostics(uri, doc.version, &doc.lsp_diags)
+fn publish_document_diagnostics(uri: &str, document: &OpenDocumentState) -> Value {
+  publish_raw_diagnostics(uri, document.version, &document.lsp_diagnostics)
 }
 
 fn publish_raw_diagnostics(
@@ -495,8 +494,8 @@ fn publish_raw_diagnostics(
 ) -> Value {
   let mut params = serde_json::Map::new();
   params.insert("uri".to_owned(), Value::String(uri.to_owned()));
-  if let Some(ver) = version {
-    params.insert("version".to_owned(), Value::from(ver));
+  if let Some(version) = version {
+    params.insert("version".to_owned(), Value::from(version));
   }
   params.insert(
     "diagnostics".to_owned(),
@@ -526,8 +525,9 @@ fn code_action_kind_allowed(only_filter: Option<&[String]>, action_kind: &str) -
   let Some(filters) = only_filter else {
     return true;
   };
-  filters.iter().any(|req| {
-    action_kind == req || action_kind.strip_prefix(req).is_some_and(|rest| rest.starts_with('.'))
+  filters.iter().any(|requested| {
+    action_kind == requested
+      || action_kind.strip_prefix(requested).is_some_and(|rest| rest.starts_with('.'))
   })
 }
 

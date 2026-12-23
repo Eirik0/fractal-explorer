@@ -37,7 +37,7 @@ def _decode_decision(raw_json: str) -> dict[str, str]:
 
 
 def test_fast_path_allows_non_git_commands_and_readonly_gh_queries(tmp_path: Path) -> None:
-  for cmd in (
+  for command in (
     "just check",
     "cargo nextest run --locked --workspace",
     "uv run --locked ruff check .agents/skills/git-workflow/scripts/open_pr.py",
@@ -56,7 +56,7 @@ def test_fast_path_allows_non_git_commands_and_readonly_gh_queries(tmp_path: Pat
     "git rev-parse v0.2.0^{commit}",
     "git log origin/main@{upstream}..HEAD",
   ):
-    assert git_guard.evaluate_command(cmd, tmp_path).decision == "allow"
+    assert git_guard.evaluate_command(command, tmp_path).decision == "allow"
   assert git_guard._parse_command_statements("git show HEAD@{1} v0.2.0^{commit}") == [
     ["git", "show", "HEAD@{1}", "v0.2.0^{commit}"]
   ]
@@ -244,31 +244,31 @@ def test_run_hook_is_exception_total_after_stdin_and_live_hooks_json_executes_cl
   hooks_raw = cast(
     "dict[str, object]", git_guard.decode_json_value(hooks_path.read_text(encoding="utf-8"))
   )
-  guard_cfg = cast("dict[str, object]", hooks_raw["git-hygiene-guard"])
-  pre_list = cast("list[dict[str, object]]", guard_cfg["PreToolUse"])
+  guard_config = cast("dict[str, object]", hooks_raw["git-hygiene-guard"])
+  pre_list = cast("list[dict[str, object]]", guard_config["PreToolUse"])
   hook_entries = cast("list[dict[str, object]]", pre_list[0]["hooks"])
   command = str(hook_entries[0]["command"])
 
-  shell_cmd = ["cmd", "/c", command] if os.name == "nt" else ["sh", "-c", command]
-  proc = subprocess.run(
-    shell_cmd,
+  shell_command = ["cmd", "/c", command] if os.name == "nt" else ["sh", "-c", command]
+  process = subprocess.run(
+    shell_command,
     cwd=str(hooks_path.parent),
     env={**os.environ, "PYTHONUTF8": "0"},
     input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
     capture_output=True,
     check=False,
   )
-  assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
-  assert _decode_decision(proc.stdout.decode("utf-8"))["decision"] == "deny"
+  assert process.returncode == 0, process.stderr.decode("utf-8", errors="replace")
+  assert _decode_decision(process.stdout.decode("utf-8"))["decision"] == "deny"
 
-  def raise_os_error(_cmd: str, _cwd: Path) -> git_guard.GuardDecision:
-    msg = "simulated broken junction"
-    raise OSError(msg)
+  def raise_os_error(_command: str, _cwd: Path) -> git_guard.GuardDecision:
+    message = "simulated broken junction"
+    raise OSError(message)
 
   monkeypatch.setattr(git_guard, "evaluate_command", raise_os_error)
-  err_out = io.StringIO()
-  assert git_guard.run_hook(io.StringIO(json.dumps(payload)), err_out) == 0
-  assert _decode_decision(err_out.getvalue())["decision"] == "force_ask"
+  error_out = io.StringIO()
+  assert git_guard.run_hook(io.StringIO(json.dumps(payload)), error_out) == 0
+  assert _decode_decision(error_out.getvalue())["decision"] == "force_ask"
 
 
 @pytest.mark.live_repo
@@ -278,17 +278,17 @@ def test_hooks_json_commands_invoke_pinned_python_3_15_via_uv_without_shell_chai
     "dict[str, object]", git_guard.decode_json_value(hooks_path.read_text(encoding="utf-8"))
   )
   commands: list[str] = []
-  for guard_obj in hooks_raw.values():
-    guard_map = cast("dict[str, object]", guard_obj)
+  for guard_object in hooks_raw.values():
+    guard_map = cast("dict[str, object]", guard_object)
     for event_list in guard_map.values():
       for matcher_entry in cast("list[dict[str, object]]", event_list):
         hooks = cast("list[dict[str, object]]", matcher_entry["hooks"])
         commands.extend(str(hook["command"]) for hook in hooks)
   assert len(commands) >= 2
-  for cmd in commands:
-    assert cmd.startswith("uv run --no-project --python 3.15 python -S ")
-    assert "||" not in cmd
-    assert "&&" not in cmd
+  for command in commands:
+    assert command.startswith("uv run --no-project --python 3.15 python -S ")
+    assert "||" not in command
+    assert "&&" not in command
 
 
 _COMMAND_TOKENS = st.sampled_from(
@@ -327,11 +327,11 @@ _ARBITRARY_COMMAND_STRATEGY = st.one_of(
 
 
 @settings(max_examples=40)
-@given(raw_cmd=_ARBITRARY_COMMAND_STRATEGY)
+@given(raw_command=_ARBITRARY_COMMAND_STRATEGY)
 def test_command_parser_and_evaluator_are_exception_total_on_arbitrary_strings(
-  raw_cmd: str,
+  raw_command: str,
 ) -> None:
   probe_cwd = Path(tempfile.gettempdir()) / "fe-non-repo-totality-probe"
-  for candidate in (raw_cmd, "git -C \x00 status", "cd \x00; git commit -m nul"):
+  for candidate in (raw_command, "git -C \x00 status", "cd \x00; git commit -m nul"):
     verdict = git_guard.evaluate_command(candidate, probe_cwd)
     assert verdict.decision in {"allow", "deny", "force_ask"}

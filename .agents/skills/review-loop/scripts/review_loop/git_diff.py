@@ -32,8 +32,8 @@ TARSKI_DIGEST_TIMEOUT_SECONDS = 60
 LOCKFILE_NAMES = frozenset({"Cargo.lock", "mise.lock", "package-lock.json", "uv.lock"})
 SAFE_BASE_REF_SYMBOLS = frozenset("_.~^/@{}-")
 DIFF_GIT_HEADER_PREFIX = "diff --git "
-DIFF_SRC_HEADER_PREFIX = "diff --git a/"
-PASS1_CACHE_REL_POSIX = ".cache/review_loop_pass1.json"
+DIFF_SOURCE_HEADER_PREFIX = "diff --git a/"
+PASS1_CACHE_POSIX_PATH = ".cache/review_loop_pass1.json"
 MIN_HEX_SHA_LEN = 7
 _HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 
@@ -93,8 +93,8 @@ def run_tarski_digest(request_json: str, *, repo_root: Path = DEFAULT_REPO_ROOT)
   if completed.returncode != 0:
     detail = completed.stderr.strip() or completed.stdout.strip()
     suffix = f": {detail}" if detail else ""
-    msg = f"tarski digest failed with exit code {completed.returncode}{suffix}"
-    raise RuntimeError(msg)
+    message = f"tarski digest failed with exit code {completed.returncode}{suffix}"
+    raise RuntimeError(message)
   return completed.stdout
 
 
@@ -128,8 +128,8 @@ def resolve_tarski_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
   ]
   crate_manifests = [p for root in source_roots for p in root.rglob("Cargo.toml")]
   sources = [lint_dir / "Cargo.toml", lint_dir / "Cargo.lock", *crate_manifests, *rs_sources]
-  newest_src = max((p.stat().st_mtime for p in sources if p.is_file()), default=0.0)
-  if compiled.is_file() and compiled.stat().st_mtime >= newest_src:
+  newest_source = max((p.stat().st_mtime for p in sources if p.is_file()), default=0.0)
+  if compiled.is_file() and compiled.stat().st_mtime >= newest_source:
     return compiled
 
   build = subprocess.run(
@@ -154,11 +154,11 @@ def resolve_tarski_binary(repo_root: Path = DEFAULT_REPO_ROOT) -> Path:
   if build.returncode != 0:
     detail = build.stderr.strip() or build.stdout.strip()
     suffix = f": {detail}" if detail else ""
-    msg = f"cargo build for tarski failed with exit code {build.returncode}{suffix}"
-    raise RuntimeError(msg)
+    message = f"cargo build for tarski failed with exit code {build.returncode}{suffix}"
+    raise RuntimeError(message)
   if not compiled.is_file():
-    msg = f"cargo build completed without producing {compiled}"
-    raise FileNotFoundError(msg)
+    message = f"cargo build completed without producing {compiled}"
+    raise FileNotFoundError(message)
   return compiled
 
 
@@ -199,11 +199,11 @@ def collect_changes_from_trees(
 ) -> DiffBundle:
   """Collect exact tracked + untracked diff between two worktree tree snapshots."""
   if not is_valid_git_tree(repo_root, base_tree_sha):
-    msg = f"Invalid or unavailable base git tree '{base_tree_sha}'"
-    raise ValueError(msg)
+    message = f"Invalid or unavailable base git tree '{base_tree_sha}'"
+    raise ValueError(message)
   if not is_valid_git_tree(repo_root, target_tree_sha):
-    msg = f"Invalid or unavailable target git tree '{target_tree_sha}'"
-    raise ValueError(msg)
+    message = f"Invalid or unavailable target git tree '{target_tree_sha}'"
+    raise ValueError(message)
 
   changed_files, file_labels, raw_chunks = _collect_tracked_diff_chunks(
     repo_root,
@@ -231,8 +231,8 @@ def collect_changes_from_trees(
 
 def capture_worktree_tree_sha(repo_root: Path = DEFAULT_REPO_ROOT) -> str:
   """Write a bounded worktree tree SHA using a seeded temp GIT_INDEX_FILE (zero index mutation)."""
-  with tempfile.TemporaryDirectory(prefix="review_loop_idx_") as tmp_dir:
-    temp_index = Path(tmp_dir) / "index"
+  with tempfile.TemporaryDirectory(prefix="review_loop_index_") as temp_dir:
+    temp_index = Path(temp_dir) / "index"
     _seed_temp_index(repo_root, temp_index)
     _run_git_with_temp_index(repo_root, temp_index, "add", "-u")
     _stage_bounded_untracked_into_temp_index(repo_root, temp_index)
@@ -244,18 +244,18 @@ def capture_worktree_tree_sha(repo_root: Path = DEFAULT_REPO_ROOT) -> str:
       "--ignore-unmatch",
       "--quiet",
       "--",
-      PASS1_CACHE_REL_POSIX,
+      PASS1_CACHE_POSIX_PATH,
     )
     tree_sha = _run_git_with_temp_index(repo_root, temp_index, "write-tree").strip()
   if not tree_sha:
-    msg = "git write-tree returned an empty tree SHA"
-    raise RuntimeError(msg)
+    message = "git write-tree returned an empty tree SHA"
+    raise RuntimeError(message)
   return tree_sha
 
 
 def is_valid_git_tree(repo_root: Path, tree_sha: str) -> bool:
   """Return whether tree_sha is a syntactically valid hex SHA resolving to a git tree object."""
-  if len(tree_sha) < MIN_HEX_SHA_LEN or not all(ch in _HEX_CHARS for ch in tree_sha):
+  if len(tree_sha) < MIN_HEX_SHA_LEN or not all(char in _HEX_CHARS for char in tree_sha):
     return False
   probe = run_git_process(repo_root, "cat-file", "-t", "--end-of-options", tree_sha)
   return probe.returncode == 0 and probe.stdout.strip() == "tree"
@@ -285,14 +285,14 @@ def pack_diff_chunks(
 def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
   """Validate base and resolve its effective git diff target and commit chain."""
   if not base or base.startswith("-") or not _is_safe_base_ref(base):
-    msg = f"Invalid git base revision '{base}'"
-    raise ValueError(msg)
+    message = f"Invalid git base revision '{base}'"
+    raise ValueError(message)
 
   if base.endswith("..."):
     upstream = base.removesuffix("...")
     if not upstream or ".." in upstream:
-      msg = f"Invalid git base revision '{base}'"
-      raise ValueError(msg)
+      message = f"Invalid git base revision '{base}'"
+      raise ValueError(message)
     _verify_commit(repo_root, upstream, base)
     _verify_commit(repo_root, "HEAD", base)
     merge_base = run_git(repo_root, "merge-base", "--end-of-options", upstream, "HEAD").strip()
@@ -306,16 +306,16 @@ def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
     )
 
   if ".." in base:
-    sep = "..." if "..." in base else ".."
-    left, _, right = base.partition(sep)
+    separator = "..." if "..." in base else ".."
+    left, _, right = base.partition(separator)
     if not left or not right or ".." in left or ".." in right:
-      msg = f"Invalid git base revision '{base}'"
-      raise ValueError(msg)
+      message = f"Invalid git base revision '{base}'"
+      raise ValueError(message)
     left_sha = _verify_commit(repo_root, left, base)
     right_sha = _verify_commit(repo_root, right, base)
     eff_base = (
       run_git(repo_root, "merge-base", "--end-of-options", left_sha, right_sha).strip()
-      if sep == "..."
+      if separator == "..."
       else left_sha
     )
     commit_range = f"{eff_base}..{right_sha}"
@@ -332,21 +332,21 @@ def resolve_base(repo_root: Path, base: str) -> ResolvedBase:
   return ResolvedBase(diff_target=base, targets_worktree=True, base_rev=base_sha)
 
 
-def read_target_blob(bundle: DiffBundle, repo_root: Path, rel_path: str) -> bytes | None:
+def read_target_blob(bundle: DiffBundle, repo_root: Path, relative_path: str) -> bytes | None:
   """Read target file bytes from the live worktree or committed target_rev on range reviews."""
   if bundle.targets_worktree:
-    full = repo_root / rel_path
+    full = repo_root / relative_path
     return full.read_bytes() if full.is_file() else None
   if not bundle.target_rev:
     return None
-  return _read_git_blob(repo_root, bundle.target_rev, rel_path)
+  return _read_git_blob(repo_root, bundle.target_rev, relative_path)
 
 
-def read_base_blob(bundle: DiffBundle, repo_root: Path, rel_path: str) -> bytes | None:
+def read_base_blob(bundle: DiffBundle, repo_root: Path, relative_path: str) -> bytes | None:
   """Read base file bytes from bundle.base_rev."""
   if not bundle.base_rev:
     return None
-  return _read_git_blob(repo_root, bundle.base_rev, rel_path)
+  return _read_git_blob(repo_root, bundle.base_rev, relative_path)
 
 
 def read_symbolic_branch_name(repo_root: Path) -> str | None:
@@ -383,16 +383,16 @@ def run_git(repo_root: Path, *git_args: str) -> str:
   return git_check_output(repo_root, *git_args)
 
 
-def is_test_path(rel_path: str) -> bool:
-  """Return whether rel_path is a test or testing-directory module across supported conventions."""
-  norm = rel_path.replace("\\", "/")
+def is_test_path(relative_path: str) -> bool:
+  """Return whether relative_path is a test or testing-directory module across conventions."""
+  norm = relative_path.replace("\\", "/")
   wrapped = f"/{norm}"
   parent_segments = norm.rsplit("/", 1)[0].split("/") if "/" in norm else []
   return (
     "/tests/" in wrapped
     or "/testing/" in wrapped
     or wrapped.endswith(("/testing.rs", "/conftest.py"))
-    or any(seg.endswith("_test") and len(seg) > len("_test") for seg in parent_segments)
+    or any(segment.endswith("_test") and len(segment) > len("_test") for segment in parent_segments)
     or norm.endswith(("_test.rs", "_test.ts", "_test.py"))
   )
 
@@ -407,8 +407,8 @@ def _resolve_override_binary(raw_override: str, repo_root: Path, effective_root:
       candidate = base_dir / override_path
       if candidate.is_file():
         return candidate
-  msg = f"TARSKI_BIN points to missing executable: {override_path}"
-  raise FileNotFoundError(msg)
+  message = f"TARSKI_BIN points to missing executable: {override_path}"
+  raise FileNotFoundError(message)
 
 
 def _collect_tracked_diff_chunks(
@@ -493,27 +493,27 @@ def _build_tracked_chunks(
     chunk = raw_chunk.strip()
     if not chunk:
       continue
-    rel_path = _extract_chunk_path(chunk, known_paths)
-    if Path(rel_path).name not in LOCKFILE_NAMES:
+    relative_path = _extract_chunk_path(chunk, known_paths)
+    if Path(relative_path).name not in LOCKFILE_NAMES:
       can_omit = _can_omit_tracked_chunk(
-        repo_root, rel_path, chunk, deleted_files, targets_worktree=targets_worktree
+        repo_root, relative_path, chunk, deleted_files, targets_worktree=targets_worktree
       )
-      per_file_chunks.append(DiffFileChunk(path=rel_path, text=chunk, can_omit=can_omit))
+      per_file_chunks.append(DiffFileChunk(path=relative_path, text=chunk, can_omit=can_omit))
   return per_file_chunks
 
 
 def _can_omit_tracked_chunk(
   repo_root: Path,
-  rel_path: str,
+  relative_path: str,
   chunk: str,
   deleted_files: set[str],
   *,
   targets_worktree: bool,
 ) -> bool:
-  if not rel_path or rel_path in deleted_files or _is_binary_chunk(chunk):
+  if not relative_path or relative_path in deleted_files or _is_binary_chunk(chunk):
     return False
   if targets_worktree:
-    return _is_readable_text_file(repo_root, rel_path)
+    return _is_readable_text_file(repo_root, relative_path)
   return True
 
 
@@ -533,8 +533,8 @@ def _normalize_oversized_worktree_chunk(repo_root: Path, chunk: DiffFileChunk) -
   return _oversized_diff_chunk(repo_root, chunk.path, size)
 
 
-def _is_untracked_worktree_path(repo_root: Path, rel_path: str) -> bool:
-  probe = run_git_process(repo_root, "ls-files", "--error-unmatch", "--", rel_path)
+def _is_untracked_worktree_path(repo_root: Path, relative_path: str) -> bool:
+  probe = run_git_process(repo_root, "ls-files", "--error-unmatch", "--", relative_path)
   return probe.returncode != 0
 
 
@@ -544,11 +544,11 @@ def _collect_untracked(
   file_labels: list[str],
   per_file_chunks: list[DiffFileChunk],
 ) -> None:
-  for rel_path in _list_untracked_paths(repo_root):
-    if rel_path not in changed_files:
-      changed_files.append(rel_path)
-      file_labels.append(f"{rel_path} (untracked)")
-    chunk = _format_untracked_chunk(repo_root, rel_path)
+  for relative_path in _list_untracked_paths(repo_root):
+    if relative_path not in changed_files:
+      changed_files.append(relative_path)
+      file_labels.append(f"{relative_path} (untracked)")
+    chunk = _format_untracked_chunk(repo_root, relative_path)
     if chunk is not None:
       per_file_chunks.append(chunk)
 
@@ -567,17 +567,17 @@ def _seed_temp_index(repo_root: Path, temp_index: Path) -> None:
 def _stage_bounded_untracked_into_temp_index(repo_root: Path, temp_index: Path) -> None:
   bounded: list[str] = []
   oversized_lines: list[str] = []
-  for rel_path in _list_untracked_paths(repo_root):
-    full_path = repo_root / rel_path
+  for relative_path in _list_untracked_paths(repo_root):
+    full_path = repo_root / relative_path
     st = full_path.stat()
     if st.st_size <= MAX_UNTRACKED_FILE_BYTES:
-      bounded.append(rel_path)
+      bounded.append(relative_path)
     else:
-      stub = _oversized_untracked_stub(full_path, rel_path, st.st_size, st.st_mtime_ns)
+      stub = _oversized_untracked_stub(full_path, relative_path, st.st_size, st.st_mtime_ns)
       blob_sha = _run_git_with_temp_index(
         repo_root, temp_index, "hash-object", "-w", "--stdin", stdin_text=stub
       ).strip()
-      oversized_lines.append(f"100644 blob {blob_sha}\t{rel_path}\0")
+      oversized_lines.append(f"100644 blob {blob_sha}\t{relative_path}\0")
 
   for start in range(0, len(bounded), UNTRACKED_STAGE_BATCH_SIZE):
     batch = bounded[start : start + UNTRACKED_STAGE_BATCH_SIZE]
@@ -594,7 +594,7 @@ def _stage_bounded_untracked_into_temp_index(repo_root: Path, temp_index: Path) 
     )
 
 
-def _oversized_untracked_stub(full_path: Path, rel_path: str, size: int, mtime_ns: int) -> str:
+def _oversized_untracked_stub(full_path: Path, relative_path: str, size: int, mtime_ns: int) -> str:
   hasher = hashlib.blake2s(digest_size=8)
   remaining = MAX_OVERSIZED_DIGEST_BYTES
   with full_path.open("rb") as handle:
@@ -606,64 +606,64 @@ def _oversized_untracked_stub(full_path: Path, rel_path: str, size: int, mtime_n
       remaining -= len(block)
   if size > MAX_OVERSIZED_DIGEST_BYTES:
     hasher.update(f":{mtime_ns}".encode("ascii"))
-  return f"oversized untracked {rel_path} ({size} bytes, {hasher.hexdigest()})\n"
+  return f"oversized untracked {relative_path} ({size} bytes, {hasher.hexdigest()})\n"
 
 
 def _list_untracked_paths(repo_root: Path) -> list[str]:
   raw_untracked = run_git(repo_root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
   return [
-    rel_path
-    for rel_path in raw_untracked
-    if rel_path
-    and rel_path != PASS1_CACHE_REL_POSIX
-    and Path(rel_path).name not in LOCKFILE_NAMES
-    and (repo_root / rel_path).is_file()
+    relative_path
+    for relative_path in raw_untracked
+    if relative_path
+    and relative_path != PASS1_CACHE_POSIX_PATH
+    and Path(relative_path).name not in LOCKFILE_NAMES
+    and (repo_root / relative_path).is_file()
   ]
 
 
-def _format_untracked_chunk(repo_root: Path, rel_path: str) -> DiffFileChunk | None:
-  path = repo_root / rel_path
+def _format_untracked_chunk(repo_root: Path, relative_path: str) -> DiffFileChunk | None:
+  path = repo_root / relative_path
   if not path.is_file() or path.name in LOCKFILE_NAMES:
     return None
 
   size = path.stat().st_size
   if size > MAX_UNTRACKED_FILE_BYTES:
-    return _oversized_diff_chunk(repo_root, rel_path, size)
+    return _oversized_diff_chunk(repo_root, relative_path, size)
 
   raw = path.read_bytes()
   if b"\x00" in raw[:BINARY_PROBE_BYTES]:
     return DiffFileChunk(
-      path=rel_path,
-      text=f"diff --git a/{rel_path} b/{rel_path}\nnew binary file ({len(raw)} bytes)",
+      path=relative_path,
+      text=f"diff --git a/{relative_path} b/{relative_path}\nnew binary file ({len(raw)} bytes)",
       can_omit=False,
     )
 
   lines = raw.decode("utf-8", errors="replace").splitlines()
   if not lines:
     return DiffFileChunk(
-      path=rel_path,
-      text=f"diff --git a/{rel_path} b/{rel_path}\nnew empty file",
+      path=relative_path,
+      text=f"diff --git a/{relative_path} b/{relative_path}\nnew empty file",
     )
 
   numbered = "\n".join(f"+{line}" for line in lines)
   header = (
-    f"diff --git a/{rel_path} b/{rel_path}\nnew file\n"
-    f"--- /dev/null\n+++ b/{rel_path}\n@@ -0,0 +1,{len(lines)} @@\n"
+    f"diff --git a/{relative_path} b/{relative_path}\nnew file\n"
+    f"--- /dev/null\n+++ b/{relative_path}\n@@ -0,0 +1,{len(lines)} @@\n"
   )
-  return DiffFileChunk(path=rel_path, text=f"{header}{numbered}")
+  return DiffFileChunk(path=relative_path, text=f"{header}{numbered}")
 
 
-def _oversized_diff_chunk(repo_root: Path, rel_path: str, size: int) -> DiffFileChunk:
+def _oversized_diff_chunk(repo_root: Path, relative_path: str, size: int) -> DiffFileChunk:
   note = (
-    f"diff --git a/{rel_path} b/{rel_path}\n"
+    f"diff --git a/{relative_path} b/{relative_path}\n"
     f"new file ({size} bytes > {MAX_UNTRACKED_FILE_BYTES}; inspect via read_file)"
   )
-  readable = _is_readable_text_file(repo_root, rel_path)
-  return DiffFileChunk(path=rel_path, text=note, can_omit=readable, pre_omitted=readable)
+  readable = _is_readable_text_file(repo_root, relative_path)
+  return DiffFileChunk(path=relative_path, text=note, can_omit=readable, pre_omitted=readable)
 
 
-def _is_readable_text_file(repo_root: Path, rel_path: str) -> bool:
-  path = repo_root / rel_path
+def _is_readable_text_file(repo_root: Path, relative_path: str) -> bool:
+  path = repo_root / relative_path
   if path.name in LOCKFILE_NAMES or not path.is_file():
     return False
   with path.open("rb") as handle:
@@ -690,27 +690,27 @@ def _extract_chunk_path(chunk: str, known_paths: Sequence[str]) -> str:
   for candidate in known_paths:
     if first_line.endswith(f" b/{candidate}"):
       return candidate
-  if first_line.startswith(DIFF_SRC_HEADER_PREFIX):
-    _, sep, rhs = first_line.removeprefix(DIFF_SRC_HEADER_PREFIX).partition(" b/")
-    if sep:
+  if first_line.startswith(DIFF_SOURCE_HEADER_PREFIX):
+    _, separator, rhs = first_line.removeprefix(DIFF_SOURCE_HEADER_PREFIX).partition(" b/")
+    if separator:
       return rhs
   return ""
 
 
 def _diff_sort_key(item: DiffFileChunk) -> tuple[int, int, str]:
-  rel_path = item.path
-  if rel_path.endswith((".md", ".yaml", ".yml", ".toml", ".json")):
+  relative_path = item.path
+  if relative_path.endswith((".md", ".yaml", ".yml", ".toml", ".json")):
     tier = 2
-  elif is_test_path(rel_path):
+  elif is_test_path(relative_path):
     tier = 1
   else:
     tier = 0
-  return (tier, len(item.text), rel_path)
+  return (tier, len(item.text), relative_path)
 
 
 def _is_safe_base_ref(value: str) -> bool:
   return bool(value) and all(
-    ch.isascii() and (ch.isalnum() or ch in SAFE_BASE_REF_SYMBOLS) for ch in value
+    char.isascii() and (char.isalnum() or char in SAFE_BASE_REF_SYMBOLS) for char in value
   )
 
 
@@ -729,27 +729,27 @@ def _verify_commit(repo_root: Path, rev: str, base: str) -> str:
     f"{rev}^{{commit}}",
   )
   if result.returncode != 0:
-    msg = f"Unknown git commit revision '{rev}' in base '{base}'"
-    raise ValueError(msg)
+    message = f"Unknown git commit revision '{rev}' in base '{base}'"
+    raise ValueError(message)
   return result.stdout.strip()
 
 
-def _read_git_blob(repo_root: Path, rev: str, rel_path: str) -> bytes | None:
-  res = subprocess.run(
+def _read_git_blob(repo_root: Path, rev: str, relative_path: str) -> bytes | None:
+  result = subprocess.run(
     [
       resolve_executable("git"),
       "-C",
       str(repo_root),
       "show",
       "--end-of-options",
-      f"{rev}:{rel_path}",
+      f"{rev}:{relative_path}",
     ],
     env=_clean_git_env(),
     check=False,
     capture_output=True,
     timeout=GIT_COMMAND_TIMEOUT_SECONDS,
   )
-  return res.stdout if res.returncode == 0 else None
+  return result.stdout if result.returncode == 0 else None
 
 
 def _run_git_with_temp_index(
@@ -761,7 +761,7 @@ def _run_git_with_temp_index(
   base_env = _clean_git_env()
   env = dict(os.environ if base_env is None else base_env)
   if os.name == "nt":
-    env = {key: val for key, val in env.items() if val != ""}
+    env = {key: value for key, value in env.items() if value != ""}
   env["GIT_INDEX_FILE"] = str(temp_index)
   completed = subprocess.run(
     [resolve_executable("git"), "-C", str(repo_root), "-c", "core.quotePath=false", *git_args],
@@ -777,8 +777,8 @@ def _run_git_with_temp_index(
   if completed.returncode != 0:
     detail = completed.stderr.strip() or completed.stdout.strip()
     suffix = f": {detail}" if detail else ""
-    msg = f"git {' '.join(git_args)} failed with exit code {completed.returncode}{suffix}"
-    raise RuntimeError(msg)
+    message = f"git {' '.join(git_args)} failed with exit code {completed.returncode}{suffix}"
+    raise RuntimeError(message)
   return completed.stdout
 
 
@@ -786,7 +786,7 @@ def _clean_git_env() -> dict[str, str] | None:
   if not (os.environ.keys() & GIT_REPO_ENV_VARS):
     return None
   return {
-    key: val
-    for key, val in os.environ.items()
-    if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and val == "")
+    key: value
+    for key, value in os.environ.items()
+    if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and value == "")
   }

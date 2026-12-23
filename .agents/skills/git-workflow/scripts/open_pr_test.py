@@ -67,9 +67,9 @@ def test_parse_remote_url_supports_ssh_scp_https_and_rejects_local_paths() -> No
 
   for invalid in (
     "",
-    "/srv/local-repo",
-    "C:/srv/local-repo",
-    r"C:\srv\local-repo",
+    "/local/repo",
+    "C:/local/repo",
+    r"C:\local\repo",
     "https://github.com/only-owner",
     "https://github.com/a/b/c",
     "git@github.com:..",
@@ -134,10 +134,10 @@ def test_resolve_pr_context_handles_unset_remote_head_across_default_branches(
 
   body_file = tmp_path / "body.md"
   body_file.write_text("## Summary\n- Custom default branch.\n", encoding="utf-8")
-  orig_try_resolve = open_pr.try_resolve_executable
+  original_try_resolve = open_pr.try_resolve_executable
 
   def fake_no_gh(name: str) -> str | None:
-    return None if name == "gh" else orig_try_resolve(name)
+    return None if name == "gh" else original_try_resolve(name)
 
   monkeypatch.setattr(open_pr, "try_resolve_executable", fake_no_gh)
   with pytest.raises(ValueError, match="--base"):
@@ -160,18 +160,18 @@ def test_run_open_pr_url_fallback_utf16_rejection_and_gh_flows(
   body_file.write_text("## Summary\n- Clean cross-platform helper.\n", encoding="utf-8")
 
   out = io.StringIO()
-  err = io.StringIO()
-  orig_try_resolve = open_pr.try_resolve_executable
+  error = io.StringIO()
+  original_try_resolve = open_pr.try_resolve_executable
 
   def fake_no_gh(name: str) -> str | None:
-    return None if name == "gh" else orig_try_resolve(name)
+    return None if name == "gh" else original_try_resolve(name)
 
   def fake_usr_bin_gh(name: str) -> str | None:
-    return "/usr/bin/gh" if name == "gh" else orig_try_resolve(name)
+    return "/usr/bin/gh" if name == "gh" else original_try_resolve(name)
 
   monkeypatch.setattr(open_pr, "try_resolve_executable", fake_no_gh)
-  assert open_pr.run_open_pr("Add PR helper", body_file, repo_root=work, streams=(out, err)) == 0
-  assert "gh CLI not found" in err.getvalue()
+  assert open_pr.run_open_pr("Add PR helper", body_file, repo_root=work, streams=(out, error)) == 0
+  assert "gh CLI not found" in error.getvalue()
   assert (
     out.getvalue().strip()
     == "https://github.com/ExampleOrg/widget/compare/main...feat/pr-helper?expand=1&title=Add%20PR%20helper"
@@ -222,32 +222,37 @@ def test_run_open_pr_url_fallback_utf16_rejection_and_gh_flows(
 
   unauthenticated = subprocess.CompletedProcess(["gh", "auth", "status"], 1, "", "not logged in")
   monkeypatch.setattr(open_pr, "_run_gh", lambda *_a: unauthenticated)
-  out_unauth = io.StringIO()
-  err_unauth = io.StringIO()
+  out_unauthenticated = io.StringIO()
+  error_unauthenticated = io.StringIO()
   assert (
-    open_pr.run_open_pr("GH Fallback", body_file, repo_root=work, streams=(out_unauth, err_unauth))
+    open_pr.run_open_pr(
+      "GH Fallback",
+      body_file,
+      repo_root=work,
+      streams=(out_unauthenticated, error_unauthenticated),
+    )
     == 0
   )
-  assert "gh CLI not authenticated for github.com" in err_unauth.getvalue()
-  assert "compare/main...feat/pr-helper?expand=1&title=" in out_unauth.getvalue()
+  assert "gh CLI not authenticated for github.com" in error_unauthenticated.getvalue()
+  assert "compare/main...feat/pr-helper?expand=1&title=" in out_unauthenticated.getvalue()
 
 
 def test_cli_main_returns_expected_exit_codes(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
   missing = tmp_path / "missing.md"
-  err = io.StringIO()
-  monkeypatch.setattr(open_pr.sys, "stderr", err)
+  error = io.StringIO()
+  monkeypatch.setattr(open_pr.sys, "stderr", error)
   assert open_pr.main(["--title", "   ", "--body-file", str(missing)]) == 1
-  assert "Error:" in err.getvalue()
+  assert "Error:" in error.getvalue()
 
   valid_body = tmp_path / "body.md"
   valid_body.write_text("## Summary\n- Ready.\n", encoding="utf-8")
   monkeypatch.setenv("PATH", "")
-  no_git_err = io.StringIO()
-  monkeypatch.setattr(open_pr.sys, "stderr", no_git_err)
+  no_git_error = io.StringIO()
+  monkeypatch.setattr(open_pr.sys, "stderr", no_git_error)
   assert open_pr.main(["--title", "Valid Title", "--body-file", str(valid_body)]) == 1
-  assert "git" in no_git_err.getvalue()
+  assert "git" in no_git_error.getvalue()
 
   with pytest.raises(SystemExit) as exc_info:
     open_pr.main(["--unknown-flag"])

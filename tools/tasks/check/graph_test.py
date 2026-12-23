@@ -17,17 +17,17 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
 ) -> None:
   monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
   monkeypatch.delenv("TARSKI_BIN", raising=False)
-  live_cfg = config.load_config()
+  live_config = config.load_config()
   all_files, dir_digest = cache.walk_repo_tree(config.REPO_ROOT)
-  ext_tarski = tmp_path / "custom dir" / "tarski-bin"
-  ext_tarski.parent.mkdir(parents=True)
-  ext_tarski.write_text("prebuilt", encoding="utf-8")
+  external_tarski = tmp_path / "custom dir" / "tarski-bin"
+  external_tarski.parent.mkdir(parents=True)
+  external_tarski.write_text("prebuilt", encoding="utf-8")
 
   nodes = graph.build_check_nodes(
-    live_cfg,
+    live_config,
     config.REPO_ROOT,
     all_files,
-    ext_tarski,
+    external_tarski,
     dir_digest=dir_digest,
   )
   by_id = {n.id: n for n in nodes}
@@ -45,20 +45,24 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
 
   cargo_tarski = graph.resolve_cargo_tarski_path(config.REPO_ROOT)
   assert cargo_tarski in by_id["check-tarski"].expected_outputs
-  assert ext_tarski not in by_id["check-tarski"].expected_outputs
-  assert any(tok.startswith("tarski_bin=") for tok in by_id["check-lint-ts"].extra_tokens)
-  assert not any(tok.startswith("tarski_bin=") for tok in by_id["check-lint-markdown"].extra_tokens)
-  assert (config.REPO_ROOT / graph.VSIX_ENTRY_REL) in by_id["check-types-ts"].expected_outputs
-  assert (config.REPO_ROOT / graph.VSIX_BUILD_INFO_REL) in by_id["check-types-ts"].expected_outputs
+  assert external_tarski not in by_id["check-tarski"].expected_outputs
+  assert any(token.startswith("tarski_bin=") for token in by_id["check-lint-ts"].extra_tokens)
+  assert not any(
+    token.startswith("tarski_bin=") for token in by_id["check-lint-markdown"].extra_tokens
+  )
+  assert (config.REPO_ROOT / graph.VSIX_ENTRY_PATH) in by_id["check-types-ts"].expected_outputs
+  assert (config.REPO_ROOT / graph.VSIX_BUILD_INFO_PATH) in by_id["check-types-ts"].expected_outputs
   assert any(p.suffix == ".vsix" for p in by_id["check-tests-vsix"].expected_outputs)
   assert by_id["check-tests-vsix"].skip_vsix_tsc_if_built is True
 
   embed = by_id["check-embed"]
-  assert not any(cmd.startswith("cargo build ") and " --release " in cmd for cmd in embed.commands)
+  assert not any(
+    command.startswith("cargo build ") and " --release " in command for command in embed.commands
+  )
   assert any(p.name == "index.html" for p in embed.expected_outputs)
 
   deny = by_id["check-deny"]
-  assert all(" --offline " in cmd for cmd in deny.commands)
+  assert all(" --offline " in command for command in deny.commands)
 
   lint_ts = by_id["check-lint-ts"]
   assert lint_ts.commands[:3] == ("npx oxlint .", "npx knip", "npx knip --production")
@@ -69,7 +73,7 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
   arch = by_id["check-architecture"]
   assert len(arch.commands) == 1
   assert arch.commands[0].endswith(" check --domain=topology,proofs")
-  assert any(tok.startswith("dir=") for tok in arch.extra_tokens)
+  assert any(token.startswith("dir=") for token in arch.extra_tokens)
 
 
 @pytest.mark.live_repo
@@ -79,21 +83,21 @@ def test_build_deep_nodes_selects_tier2_jobs_and_marks_tarski_consumers(
 ) -> None:
   monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
   monkeypatch.delenv("TARSKI_BIN", raising=False)
-  live_cfg = config.load_config()
+  live_config = config.load_config()
   all_files, dir_digest = cache.walk_repo_tree(config.REPO_ROOT)
-  ext_tarski = tmp_path / "custom dir" / "tarski-bin"
-  ext_tarski.parent.mkdir(parents=True)
-  ext_tarski.write_text("prebuilt", encoding="utf-8")
+  external_tarski = tmp_path / "custom dir" / "tarski-bin"
+  external_tarski.parent.mkdir(parents=True)
+  external_tarski.write_text("prebuilt", encoding="utf-8")
 
   deep_nodes = graph.build_deep_nodes(
-    live_cfg,
+    live_config,
     config.REPO_ROOT,
     all_files,
-    ext_tarski,
+    external_tarski,
     dir_digest=dir_digest,
   )
   deep_by_id = {n.id: n for n in deep_nodes}
-  declared_deep_ids = {j.id for j in live_cfg.jobs if j.tier == "deep"}
+  declared_deep_ids = {j.id for j in live_config.jobs if j.tier == "deep"}
   assert set(deep_by_id) == declared_deep_ids
   assert declared_deep_ids == {"check-miri", "check-deep-native", "check-deep-wasm"}
   assert deep_by_id["check-miri"].uses_tarski is False
@@ -107,11 +111,11 @@ def test_build_deep_nodes_selects_tier2_jobs_and_marks_tarski_consumers(
 def test_build_fix_stages_orders_four_stages_and_ignores_commented_contracts(
   tmp_path: Path,
 ) -> None:
-  live_cfg = config.load_config()
+  live_config = config.load_config()
   all_files, _ = cache.walk_repo_tree(config.REPO_ROOT)
   tarski_bin = graph.resolve_cargo_tarski_path(config.REPO_ROOT)
 
-  stages = graph.build_fix_stages(live_cfg, config.REPO_ROOT, all_files, tarski_bin)
+  stages = graph.build_fix_stages(live_config, config.REPO_ROOT, all_files, tarski_bin)
   assert len(stages) == 4
   s1_ids = {n.id for n in stages[0]}
   s2_ids = {n.id for n in stages[1]}
@@ -140,11 +144,11 @@ def test_build_fix_stages_orders_four_stages_and_ignores_commented_contracts(
   comment_only = tmp_path / "comment_repo"
   comment_only.mkdir()
   (comment_only / "project.toml").write_text("# [[contracts]] commented out\n", encoding="utf-8")
-  no_contract_stages = graph.build_fix_stages(live_cfg, comment_only, all_files, tarski_bin)
+  no_contract_stages = graph.build_fix_stages(live_config, comment_only, all_files, tarski_bin)
   assert {n.id for n in no_contract_stages[0]} == {"fix-ci"}
 
   rust_only = graph.build_fix_stages(
-    live_cfg, config.REPO_ROOT, all_files, tarski_bin, rust_only=True
+    live_config, config.REPO_ROOT, all_files, tarski_bin, rust_only=True
   )
   assert len(rust_only) == 1
   rust_map = {n.id: n for n in rust_only[0]}
@@ -152,7 +156,7 @@ def test_build_fix_stages_orders_four_stages_and_ignores_commented_contracts(
   assert rust_map["fix-lint-rust-s1"].clippy_fix is not None
   assert rust_map["fix-lint-rust-s1"].clippy_fix[0] is None
   assert "--features" in rust_map["fix-lint-rust-s1"].clippy_fix[1]
-  assert rust_map["fix-lint-rust-s0"].clippy_fix == (graph.TARSKI_MANIFEST_REL, ())
+  assert rust_map["fix-lint-rust-s0"].clippy_fix == (graph.TARSKI_MANIFEST_PATH, ())
 
 
 def test_parse_machine_applicable_packages_and_feature_scoping(tmp_path: Path) -> None:
@@ -211,8 +215,8 @@ def test_parse_machine_applicable_packages_and_feature_scoping(tmp_path: Path) -
       }
     ),
   ]
-  pkgs, rendered = graph.parse_machine_applicable_packages("\n".join(records))
-  assert pkgs == ("alpha_pkg", "manifest_pkg", "same_dir_pkg")
+  packages, rendered = graph.parse_machine_applicable_packages("\n".join(records))
+  assert packages == ("alpha_pkg", "manifest_pkg", "same_dir_pkg")
   assert rendered == (
     "warning: collapsible if",
     "warning: cargo 1.77 package_id",
@@ -220,8 +224,8 @@ def test_parse_machine_applicable_packages_and_feature_scoping(tmp_path: Path) -
     "error: non-machine lint",
   )
 
-  feats = ("--features", "engine_pkg/deep-tests,shared_flag", "--features=other_pkg/extra")
-  assert graph.scope_clippy_features_for_package(feats, "leaf_pkg") == (
+  features = ("--features", "engine_pkg/deep-tests,shared_flag", "--features=other_pkg/extra")
+  assert graph.scope_clippy_features_for_package(features, "leaf_pkg") == (
     "--features",
     "shared_flag",
   )

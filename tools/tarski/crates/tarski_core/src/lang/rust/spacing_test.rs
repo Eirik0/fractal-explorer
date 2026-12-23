@@ -7,17 +7,18 @@ use crate::diagnostics::{
   select_non_overlapping_edits,
 };
 use crate::rules::comments::scan_rust_comment_spans;
-use crate::rules::text_fix::{LineIndex, SourceLineCtx};
+use crate::rules::text_fix::{LineIndex, SourceLineContext};
 
-fn run_spacing(rel: &str, src: &str) -> Vec<Diagnostic> {
-  let parsed = syn::parse_file(src).expect("parse rust");
-  let lines = LineIndex::new(src);
-  let path = RepoPath::new(rel);
-  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
-  let comments: Vec<ByteSpan> = scan_rust_comment_spans(src).into_iter().map(|c| c.span).collect();
-  let mut diags = Vec::new();
-  check_rust_item_spacing(&ctx, &comments, &parsed, &mut diags);
-  diags
+fn run_spacing(file_path: &str, source: &str) -> Vec<Diagnostic> {
+  let parsed = syn::parse_file(source).expect("parse rust");
+  let lines = LineIndex::new(source);
+  let path = RepoPath::new(file_path);
+  let context = SourceLineContext { path: &path, source, lines: &lines };
+  let comments: Vec<ByteSpan> =
+    scan_rust_comment_spans(source).into_iter().map(|c| c.span).collect();
+  let mut diagnostics = Vec::new();
+  check_rust_item_spacing(&context, &comments, &parsed, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
@@ -75,14 +76,14 @@ impl Holder {
   pub fn two() {}
 }
 ";
-  let bad_diags = run_spacing("crates/demo/src/missing_gaps.rs", missing);
-  let lines: Vec<usize> = bad_diags.iter().map(|d| d.line).collect();
+  let bad_diagnostics = run_spacing("crates/demo/src/missing_gaps.rs", missing);
+  let lines: Vec<usize> = bad_diagnostics.iter().map(|d| d.line).collect();
   assert_eq!(lines, vec![5, 10, 13]);
 
   let edits = select_non_overlapping_edits(
     missing,
     &RepoPath::new("crates/demo/src/missing_gaps.rs"),
-    &bad_diags,
+    &bad_diagnostics,
   );
   let fixed = apply_text_edits(missing, &edits).unwrap();
   assert!(

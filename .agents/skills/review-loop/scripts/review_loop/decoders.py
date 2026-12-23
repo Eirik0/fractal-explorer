@@ -73,11 +73,11 @@ def load_project_review_config(repo_root: Path) -> ProjectReviewConfig:
   manifest_path = repo_root / "project.toml"
   if not manifest_path.is_file():
     return DEFAULT_PROJECT_REVIEW_CONFIG
-  doc = load_toml_object(manifest_path.read_text(encoding="utf-8"))
-  project_table = _as_mapping(doc.get("project"))
-  review_table = _as_mapping(doc.get("review"))
+  document = load_toml_object(manifest_path.read_text(encoding="utf-8"))
+  project_table = _as_mapping(document.get("project"))
+  review_table = _as_mapping(document.get("review"))
   prefixes, tooling_rank, api_rank = _derive_reading_order(
-    doc.get("targets"),
+    document.get("targets"),
     _read_str_tuple(review_table.get("reading_sub_paths")),
   )
   roadmaps = _parse_roadmaps(review_table.get("roadmaps"))
@@ -91,10 +91,10 @@ def load_project_review_config(repo_root: Path) -> ProjectReviewConfig:
     roadmaps=roadmaps or DEFAULT_PROJECT_REVIEW_CONFIG.roadmaps,
     specialists=_parse_specialists(review_table.get("specialists")),
     peer_constant_dirs=_normalize_dir_prefixes(review_table.get("peer_constant_dirs")),
-    contracts=_parse_contracts(doc.get("contracts")),
+    contracts=_parse_contracts(document.get("contracts")),
     constant_buckets=buckets,
     structural_triggers=_read_str_tuple(review_table.get("structural_triggers")),
-    workspace_crates=_collect_workspace_crates(doc),
+    workspace_crates=_collect_workspace_crates(document),
   )
 
 
@@ -120,18 +120,20 @@ def _derive_reading_order(
     *_topological_order_prefixes(s1_cargo),
     *_topological_order_prefixes(s1_other),
   ]
-  norm_subs = [p if p.endswith("/") else f"{p}/" for p in sub_paths if p]
+  normalized_sub_paths = [p if p.endswith("/") else f"{p}/" for p in sub_paths if p]
   ranked: list[tuple[str, int]] = []
   rank = 0
   first_non_cargo_rank: int | None = None
   cargo_prefix_set = {pair[0] for pair in s1_cargo.values()}
   for prefix in ordered_prefixes:
     is_non_cargo = prefix not in cargo_prefix_set
-    matching_subs = [sub for sub in norm_subs if sub.startswith(prefix)]
+    matching_sub_paths = [
+      sub_path for sub_path in normalized_sub_paths if sub_path.startswith(prefix)
+    ]
     if is_non_cargo and first_non_cargo_rank is None:
       first_non_cargo_rank = rank
-    for sub in matching_subs:
-      ranked.append((sub, rank))
+    for sub_path in matching_sub_paths:
+      ranked.append((sub_path, rank))
       rank += 1
     ranked.append((prefix, rank))
     rank += 1
@@ -154,13 +156,13 @@ def _partition_s1_targets(
   for entry in _iter_mappings(raw_targets):
     if str(entry.get("stratum", "")).lower() != "s1":
       continue
-    tid = str(entry.get("id", "")).strip()
+    target_id = str(entry.get("id", "")).strip()
     prefix = _first_dir_prefix(_read_str_tuple(entry.get("paths")))
-    if not tid or not prefix:
+    if not target_id or not prefix:
       continue
     deps = _read_str_tuple(entry.get("deps"))
     target_bucket = s1_cargo if "cargo_manifest" in entry else s1_other
-    target_bucket[tid] = (prefix, deps)
+    target_bucket[target_id] = (prefix, deps)
   return s1_cargo, s1_other
 
 
@@ -168,12 +170,14 @@ def _topological_order_prefixes(
   entries: Mapping[str, tuple[str, tuple[str, ...]]],
 ) -> list[str]:
   known = set(entries)
-  graph = {tid: {dep for dep in deps if dep in known} for tid, (_, deps) in entries.items()}
+  graph = {
+    target_id: {dep for dep in deps if dep in known} for target_id, (_, deps) in entries.items()
+  }
   try:
     ordered_ids = list(graphlib.TopologicalSorter(graph).static_order())
   except graphlib.CycleError:
     ordered_ids = sorted(entries)
-  return [entries[tid][0] for tid in ordered_ids if tid in entries]
+  return [entries[target_id][0] for target_id in ordered_ids if target_id in entries]
 
 
 def _collect_non_s1_prefixes(raw_targets: object) -> tuple[str, ...]:
@@ -181,32 +185,32 @@ def _collect_non_s1_prefixes(raw_targets: object) -> tuple[str, ...]:
   for entry in _iter_mappings(raw_targets):
     if str(entry.get("stratum", "")).lower() not in {"s0", "s2"}:
       continue
-    for pat in _read_str_tuple(entry.get("paths")):
-      prefix = _first_dir_prefix((pat,))
+    for pattern in _read_str_tuple(entry.get("paths")):
+      prefix = _first_dir_prefix((pattern,))
       if prefix and prefix not in prefixes:
         prefixes.append(prefix)
   return tuple(prefixes)
 
 
 def _first_dir_prefix(patterns: tuple[str, ...]) -> str:
-  for pat in patterns:
+  for pattern in patterns:
     parts: list[str] = []
-    for seg in pat.split("/"):
-      if "*" in seg or "?" in seg:
+    for segment in pattern.split("/"):
+      if "*" in segment or "?" in segment:
         break
-      if seg:
-        parts.append(seg)
+      if segment:
+        parts.append(segment)
     if parts:
       return "/".join(parts) + "/"
   return ""
 
 
-def _collect_workspace_crates(doc: Mapping[str, object]) -> tuple[str, ...]:
+def _collect_workspace_crates(document: Mapping[str, object]) -> tuple[str, ...]:
   crates: set[str] = set()
-  for entry in _iter_mappings(doc.get("targets")):
-    pkg = str(entry.get("cargo_package", "")).strip()
-    if pkg:
-      crates.add(pkg.replace("-", "_"))
+  for entry in _iter_mappings(document.get("targets")):
+    package = str(entry.get("cargo_package", "")).strip()
+    if package:
+      crates.add(package.replace("-", "_"))
       continue
     manifest = str(entry.get("cargo_manifest", "")).strip()
     if manifest:
@@ -214,7 +218,7 @@ def _collect_workspace_crates(doc: Mapping[str, object]) -> tuple[str, ...]:
       if parent_name:
         crates.add(parent_name.replace("-", "_"))
   if not crates:
-    topology = _as_mapping(doc.get("topology"))
+    topology = _as_mapping(document.get("topology"))
     allowed = _as_mapping(topology.get("s1_crate_allowed_deps"))
     crates.update(str(k).strip().replace("-", "_") for k in allowed if str(k).strip())
   return tuple(sorted(crates))
@@ -266,11 +270,13 @@ def _iter_mappings(raw_seq: object) -> list[Mapping[str, object]]:
   ]
 
 
-def _as_mapping(raw_val: object) -> Mapping[str, object]:
-  return cast("Mapping[str, object]", raw_val) if isinstance(raw_val, Mapping) else {}
+def _as_mapping(raw_value: object) -> Mapping[str, object]:
+  return cast("Mapping[str, object]", raw_value) if isinstance(raw_value, Mapping) else {}
 
 
-def _read_str_tuple(raw_val: object) -> tuple[str, ...]:
-  if not isinstance(raw_val, Sequence) or isinstance(raw_val, (str, bytes)):
+def _read_str_tuple(raw_value: object) -> tuple[str, ...]:
+  if not isinstance(raw_value, Sequence) or isinstance(raw_value, (str, bytes)):
     return ()
-  return tuple(str(item).strip() for item in cast("Sequence[object]", raw_val) if str(item).strip())
+  return tuple(
+    str(item).strip() for item in cast("Sequence[object]", raw_value) if str(item).strip()
+  )

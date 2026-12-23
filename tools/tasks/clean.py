@@ -17,7 +17,7 @@ from tools.ci.decoders import load_json_object
 
 
 SKIP_TSBUILDINFO_DIRS = frozenset({".cache", ".git", ".venv", "node_modules", "target"})
-CLEAN_ALL_STATIC_REL_PATHS = (
+CLEAN_ALL_STATIC_PATHS = (
   ".cache",
   ".cargo-tools",
   ".hypothesis",
@@ -39,13 +39,13 @@ def main() -> None:
   sys.exit(run_cli())
 
 
-def run_cli(argv: Sequence[str] | None = None, *, err_stream: TextIO | None = None) -> int:
+def run_cli(argv: Sequence[str] | None = None, *, error_stream: TextIO | None = None) -> int:
   """Execute CLI cleanup command and return 0 on success, 1 on OS failure, or 2 on usage error."""
-  err = sys.stderr if err_stream is None else err_stream
+  stderr = sys.stderr if error_stream is None else error_stream
   raw_args = list(sys.argv[1:] if argv is None else argv)
   parsed = _parse_args(raw_args)
   if parsed is None:
-    err.write(f"{USAGE}\n")
+    stderr.write(f"{USAGE}\n")
     return 2
   mode, repo_root = parsed
   if mode == "all":
@@ -58,7 +58,7 @@ def run_cli(argv: Sequence[str] | None = None, *, err_stream: TextIO | None = No
     else:
       clean_all_artifacts(repo_root)
   except OSError as exc:
-    err.write(f"clean ({mode}) failed: {exc}\n")
+    stderr.write(f"clean ({mode}) failed: {exc}\n")
     return 1
   return 0
 
@@ -67,9 +67,9 @@ def clean_all_artifacts(repo_root: Path | None = None) -> list[Path]:
   """Remove incremental build artifacts, tool caches, and local dependency directories."""
   resolved_root = config.REPO_ROOT if repo_root is None else repo_root
   removed = clean_build_artifacts(resolved_root)
-  rel_paths = (*_discover_workspace_node_modules(resolved_root), *CLEAN_ALL_STATIC_REL_PATHS)
-  for rel in rel_paths:
-    target = resolved_root / rel
+  relative_paths = (*_discover_workspace_node_modules(resolved_root), *CLEAN_ALL_STATIC_PATHS)
+  for relative_path in relative_paths:
+    target = resolved_root / relative_path
     if target.exists() or target.is_symlink():
       _remove_path(target)
       removed.append(target)
@@ -91,11 +91,11 @@ def clean_build_artifacts(repo_root: Path | None = None) -> list[Path]:
 
 
 def _discover_workspace_node_modules(repo_root: Path) -> tuple[str, ...]:
-  pkg_path = repo_root / "package.json"
-  if not pkg_path.is_file():
+  package_path = repo_root / "package.json"
+  if not package_path.is_file():
     return ()
-  pkg_data = load_json_object(pkg_path.read_text(encoding="utf-8"))
-  raw_workspaces = pkg_data.get("workspaces")
+  package_data = load_json_object(package_path.read_text(encoding="utf-8"))
+  raw_workspaces = package_data.get("workspaces")
   if not isinstance(raw_workspaces, Sequence) or isinstance(raw_workspaces, (str, bytes)):
     return ()
   entries: list[str] = []
@@ -186,13 +186,13 @@ def _remove_path(target: Path) -> None:
 
 
 def _handle_remove_readonly(
-  func: Callable[[str], object], path_str: str, exc: BaseException
+  function: Callable[[str], object], path_str: str, exc: BaseException
 ) -> None:
   if isinstance(exc, PermissionError):
     path = Path(path_str)
     if not path.is_symlink() and path.exists() and not path.is_dir():
       path.chmod(stat.S_IWRITE)
-      func(path_str)
+      function(path_str)
       return
   raise exc
 

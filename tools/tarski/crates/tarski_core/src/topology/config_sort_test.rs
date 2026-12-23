@@ -148,7 +148,7 @@ tombi
 
 #[test]
 fn enforces_sorted_cargo_lints_clippy_oxlint_thresholds_and_topology_while_allowing_dag_targets() {
-  let cfg = TarskiConfig {
+  let config = TarskiConfig {
     general: GeneralConfig {
       project_manifest_path: RepoPath::new("project.toml"),
       ..GeneralConfig::default()
@@ -156,22 +156,25 @@ fn enforces_sorted_cargo_lints_clippy_oxlint_thresholds_and_topology_while_allow
     ..TarskiConfig::default()
   };
 
-  let ok_diags = run_archive_sort_check(VALID_CONFIG_ARCHIVE, &cfg);
-  assert!(ok_diags.is_empty(), "expected clean config sorting: {ok_diags:?}");
+  let ok_diagnostics = run_archive_sort_check(VALID_CONFIG_ARCHIVE, &config);
+  assert!(ok_diagnostics.is_empty(), "expected clean config sorting: {ok_diagnostics:?}");
 
-  let bad_diags = run_archive_sort_check(BAD_CONFIG_ARCHIVE, &cfg);
-  assert_eq!(bad_diags.len(), 14, "{bad_diags:?}");
-  assert!(bad_diags.iter().all(|d| d.rule == "config-sorted"));
-  let eq_diag = bad_diags
+  let bad_diagnostics = run_archive_sort_check(BAD_CONFIG_ARCHIVE, &config);
+  assert_eq!(bad_diagnostics.len(), 14, "{bad_diagnostics:?}");
+  assert!(bad_diagnostics.iter().all(|d| d.rule == "config-sorted"));
+  let eq_diagnostic = bad_diagnostics
     .iter()
     .find(|d| d.file.as_str() == ".oxlintrc.json" && d.message.contains("eslint/eqeqeq"))
     .expect("eslint/eqeqeq diagnostic");
-  assert_eq!(eq_diag.line, 6, "JSONC comments must preserve exact raw line offsets: {eq_diag:?}");
+  assert_eq!(
+    eq_diagnostic.line, 6,
+    "JSONC comments must preserve exact raw line offsets: {eq_diagnostic:?}"
+  );
 }
 
 #[test]
-fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_duplicate() {
-  let cfg = TarskiConfig {
+fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dictionary_duplicate() {
+  let config = TarskiConfig {
     general: GeneralConfig {
       project_manifest_path: RepoPath::new("project.toml"),
       ..GeneralConfig::default()
@@ -182,7 +185,7 @@ fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_dupli
   let waivers = BTreeMap::new();
   let domains = BTreeSet::from([CheckDomain::Topology]);
 
-  let report = fix_vfs_domains(&vfs, &cfg, &domains, &waivers).unwrap();
+  let report = fix_vfs_domains(&vfs, &config, &domains, &waivers).unwrap();
   assert!(report.passes >= 2, "expected multi-pass thresholds+keys convergence: {report:?}");
 
   let remaining_sort: Vec<_> =
@@ -210,14 +213,14 @@ fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_dupli
   for (path, text) in &report.updated_files {
     converged_vfs = converged_vfs.with_overlay(path, text.as_bytes().to_vec());
   }
-  let second_pass = fix_vfs_domains(&converged_vfs, &cfg, &domains, &waivers).unwrap();
+  let second_pass = fix_vfs_domains(&converged_vfs, &config, &domains, &waivers).unwrap();
   assert!(second_pass.updated_files.is_empty(), "config-sorted fix must be idempotent");
 }
 
-fn run_archive_sort_check(archive: &str, cfg: &TarskiConfig) -> Vec<Diagnostic> {
+fn run_archive_sort_check(archive: &str, config: &TarskiConfig) -> Vec<Diagnostic> {
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let mut diags = Vec::new();
-  check_config_sorting(&vfs, cfg, &mut diags).expect("sort check");
-  check_cspell_and_dictionaries(&vfs, &mut diags).expect("cspell check");
-  diags
+  let mut diagnostics = Vec::new();
+  check_config_sorting(&vfs, config, &mut diagnostics).expect("sort check");
+  check_cspell_and_dictionaries(&vfs, &mut diagnostics).expect("cspell check");
+  diagnostics
 }

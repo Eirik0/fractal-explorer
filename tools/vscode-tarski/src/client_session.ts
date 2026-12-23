@@ -108,7 +108,12 @@ export class TarskiClientSession
     token: vscode.CancellationToken,
   ): Promise<vscode.CodeAction[]> {
     const active = this.#transport;
-    if (!active || active.isClosed() || token.isCancellationRequested || !isFileDoc(document)) {
+    if (
+      !active
+      || active.isClosed()
+      || token.isCancellationRequested
+      || !isFileDocument(document)
+    ) {
       return [];
     }
     const onlyFilter = context.only ? [context.only.value] : undefined;
@@ -132,7 +137,12 @@ export class TarskiClientSession
     token: vscode.CancellationToken,
   ): Promise<vscode.DocumentLink[]> {
     const active = this.#transport;
-    if (!active || active.isClosed() || token.isCancellationRequested || !isFileDoc(document)) {
+    if (
+      !active
+      || active.isClosed()
+      || token.isCancellationRequested
+      || !isFileDocument(document)
+    ) {
       return [];
     }
     try {
@@ -159,8 +169,8 @@ export class TarskiClientSession
       return;
     }
     this.#disposed = true;
-    for (const sub of this.#subscriptions) {
-      sub.dispose();
+    for (const subscription of this.#subscriptions) {
+      subscription.dispose();
     }
     this.#subscriptions.length = 0;
     void this.#stopActiveTransport();
@@ -181,20 +191,20 @@ export class TarskiClientSession
         providedCodeActionKinds: [this.#host.quickFixKind, fixAllKind],
       }),
       this.#host.languages.registerDocumentLinkProvider(selector, this),
-      this.#host.workspace.onDidOpenTextDocument(doc => {
-        this.#sendDidOpen(doc);
+      this.#host.workspace.onDidOpenTextDocument(document => {
+        this.#sendDidOpen(document);
       }),
-      this.#host.workspace.onDidChangeTextDocument(ev => {
-        this.#sendDidChange(ev);
+      this.#host.workspace.onDidChangeTextDocument(event => {
+        this.#sendDidChange(event);
       }),
-      this.#host.workspace.onDidSaveTextDocument(doc => {
-        this.#handleDocumentSaved(doc);
+      this.#host.workspace.onDidSaveTextDocument(document => {
+        this.#handleDocumentSaved(document);
       }),
-      this.#host.workspace.onDidCloseTextDocument(doc => {
-        this.#sendDidClose(doc);
+      this.#host.workspace.onDidCloseTextDocument(document => {
+        this.#sendDidClose(document);
       }),
-      this.#host.workspace.onDidChangeConfiguration(ev => {
-        if (ev.affectsConfiguration("tarski", this.#workspaceFolder?.uri)) {
+      this.#host.workspace.onDidChangeConfiguration(event => {
+        if (event.affectsConfiguration("tarski", this.#workspaceFolder?.uri)) {
           void this.restart();
         }
       }),
@@ -280,12 +290,12 @@ export class TarskiClientSession
       this.#replaceWorkspaceWatchers(folder, decodeInitializeWatchConfig(initResult));
       pendingTransport.sendNotification("initialized", {});
       this.#enterRunningStatus(resolved.sourcePath);
-      for (const doc of this.#host.workspace.textDocuments) {
-        this.#sendDidOpen(doc);
+      for (const document of this.#host.workspace.textDocuments) {
+        this.#sendDidOpen(document);
       }
-    } catch (err) {
+    } catch (error) {
       pendingTransport?.close("initialize failed");
-      this.#logInitFailure(err);
+      this.#logInitFailure(error);
       await this.#stopActiveTransport();
     }
   }
@@ -296,9 +306,9 @@ export class TarskiClientSession
 
   #attachChildTransport(child: SpawnedLspProcess, traceEnabled: boolean): JsonRpcStreamTransport {
     child.stderr.on("data", (chunk: Buffer | string) => {
-      const msg = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      if (!this.#disposed && msg.trim().length > 0) {
-        this.#output.appendLine(msg.trimEnd());
+      const message = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (!this.#disposed && message.trim().length > 0) {
+        this.#output.appendLine(message.trimEnd());
       }
     });
     const transport = new JsonRpcStreamTransport({
@@ -317,8 +327,8 @@ export class TarskiClientSession
           }
         : {}),
     });
-    child.onExit((_code, spawnErr) => {
-      transport.close(spawnErr ? spawnErr.message : "tarski lsp process exited");
+    child.onExit((_code, spawnError) => {
+      transport.close(spawnError ? spawnError.message : "tarski lsp process exited");
     });
     return transport;
   }
@@ -334,22 +344,22 @@ export class TarskiClientSession
       isInsideIgnoredDir(workspaceRoot, uri.fsPath, ignoredDirs, this.#platform);
 
     for (const glob of watchConfig.watchGlobs) {
-      const wsWatcher = this.#host.workspace.createFileSystemWatcher(
+      const workspaceWatcher = this.#host.workspace.createFileSystemWatcher(
         this.#host.createRelativePattern(folder, glob),
       );
       this.#dynamicWatchSubscriptions.push(
-        wsWatcher,
-        wsWatcher.onDidCreate(uri => {
+        workspaceWatcher,
+        workspaceWatcher.onDidCreate(uri => {
           if (!isIgnored(uri)) {
             this.#scheduleWatchedFilesNotification();
           }
         }),
-        wsWatcher.onDidChange(uri => {
+        workspaceWatcher.onDidChange(uri => {
           if (!isIgnored(uri) && !this.#wasRecentlySavedInEditor(uri.toString())) {
             this.#scheduleWatchedFilesNotification();
           }
         }),
-        wsWatcher.onDidDelete(uri => {
+        workspaceWatcher.onDidDelete(uri => {
           if (!isIgnored(uri)) {
             this.#scheduleWatchedFilesNotification();
           }
@@ -380,11 +390,11 @@ export class TarskiClientSession
     }, WATCHER_DEBOUNCE_MS);
   }
 
-  #logInitFailure(err: unknown): void {
+  #logInitFailure(error: unknown): void {
     if (this.#disposed) {
       return;
     }
-    const detail = err instanceof Error ? err.message : String(err);
+    const detail = error instanceof Error ? error.message : String(error);
     this.#output.appendLine(`[tarski] Failed to initialize tarski lsp: ${detail}`);
   }
 
@@ -409,8 +419,8 @@ export class TarskiClientSession
       this.#watchDebounceTimer = undefined;
     }
     this.#recentSavedAtByUri.clear();
-    for (const sub of this.#dynamicWatchSubscriptions) {
-      sub.dispose();
+    for (const subscription of this.#dynamicWatchSubscriptions) {
+      subscription.dispose();
     }
     this.#dynamicWatchSubscriptions.length = 0;
   }
@@ -446,7 +456,7 @@ export class TarskiClientSession
     this.#statusBar.show();
   }
 
-  #handleDocumentSaved(doc: vscode.TextDocument): void {
+  #handleDocumentSaved(document: vscode.TextDocument): void {
     if (!this.#isExtensionEnabled()) {
       return;
     }
@@ -455,10 +465,10 @@ export class TarskiClientSession
       void this.restart();
       return;
     }
-    if (!isFileDoc(doc) || !this.#transport || this.#transport.isClosed()) {
+    if (!isFileDocument(document) || !this.#transport || this.#transport.isClosed()) {
       return;
     }
-    const uriText = doc.uri.toString();
+    const uriText = document.uri.toString();
     this.#recordRecentEditorSave(uriText);
     this.#transport.sendNotification("textDocument/didSave", {
       textDocument: { uri: uriText },
@@ -484,58 +494,58 @@ export class TarskiClientSession
   }
 
   #isExtensionEnabled(): boolean {
-    return this.#configuration().get<boolean>("enable", true);
+    return this.#config().get<boolean>("enable", true);
   }
 
   #configuredServerPath(): string {
-    return this.#configuration().get<string>("serverPath", "");
+    return this.#config().get<string>("serverPath", "");
   }
 
   #isTraceEnabled(): boolean {
-    return this.#configuration().get<string>("trace", "off") === "messages";
+    return this.#config().get<string>("trace", "off") === "messages";
   }
 
-  #configuration(): vscode.WorkspaceConfiguration {
+  #config(): vscode.WorkspaceConfiguration {
     return this.#host.workspace.getConfiguration("tarski", this.#workspaceFolder?.uri);
   }
 
-  #sendDidOpen(doc: vscode.TextDocument): void {
-    if (!isFileDoc(doc)) {
+  #sendDidOpen(document: vscode.TextDocument): void {
+    if (!isFileDocument(document)) {
       return;
     }
     this.#transport?.sendNotification("textDocument/didOpen", {
       textDocument: {
-        uri: doc.uri.toString(),
-        languageId: doc.languageId,
-        version: doc.version,
-        text: doc.getText(),
+        uri: document.uri.toString(),
+        languageId: document.languageId,
+        version: document.version,
+        text: document.getText(),
       },
     });
   }
 
-  #sendDidChange(ev: vscode.TextDocumentChangeEvent): void {
-    if (!isFileDoc(ev.document) || ev.contentChanges.length === 0) {
+  #sendDidChange(event: vscode.TextDocumentChangeEvent): void {
+    if (!isFileDocument(event.document) || event.contentChanges.length === 0) {
       return;
     }
     this.#transport?.sendNotification("textDocument/didChange", {
       textDocument: {
-        uri: ev.document.uri.toString(),
-        version: ev.document.version,
+        uri: event.document.uri.toString(),
+        version: event.document.version,
       },
-      contentChanges: ev.contentChanges.map(change => ({
+      contentChanges: event.contentChanges.map(change => ({
         range: toLspRange(change.range),
         text: change.text,
       })),
     });
   }
 
-  #sendDidClose(doc: vscode.TextDocument): void {
-    if (!isFileDoc(doc)) {
+  #sendDidClose(document: vscode.TextDocument): void {
+    if (!isFileDocument(document)) {
       return;
     }
-    this.#diagnostics.delete(doc.uri);
+    this.#diagnostics.delete(document.uri);
     this.#transport?.sendNotification("textDocument/didClose", {
-      textDocument: { uri: doc.uri.toString() },
+      textDocument: { uri: document.uri.toString() },
     });
   }
 
@@ -548,7 +558,7 @@ export class TarskiClientSession
       return;
     }
     const uri = this.#host.parseUri(decoded.uri, true);
-    const converted = decoded.diagnostics.map(diag => this.#toDiagnostic(diag));
+    const converted = decoded.diagnostics.map(diagnostic => this.#toDiagnostic(diagnostic));
     this.#diagnostics.set(uri, converted);
   }
 
@@ -562,14 +572,14 @@ export class TarskiClientSession
       action.diagnostics = item.diagnostics.map(d => this.#toDiagnostic(d));
     }
     if (item.edit !== undefined) {
-      const wsEdit = this.#host.createWorkspaceEdit();
+      const workspaceEdit = this.#host.createWorkspaceEdit();
       for (const [targetUri, edits] of Object.entries(item.edit.changes)) {
         const parsedUri = this.#host.parseUri(targetUri, true);
         for (const edit of edits) {
-          wsEdit.replace(parsedUri, this.#toRange(edit.range), edit.newText);
+          workspaceEdit.replace(parsedUri, this.#toRange(edit.range), edit.newText);
         }
       }
-      action.edit = wsEdit;
+      action.edit = workspaceEdit;
     }
     return action;
   }
@@ -584,14 +594,18 @@ export class TarskiClientSession
     return this.#host.sourceFixAllKind;
   }
 
-  #toDiagnostic(diag: LspDiagnostic): vscode.Diagnostic {
+  #toDiagnostic(diagnostic: LspDiagnostic): vscode.Diagnostic {
     const severity =
-      diag.severity === LSP_SEVERITY_WARNING
+      diagnostic.severity === LSP_SEVERITY_WARNING
         ? this.#host.severityWarning
         : this.#host.severityError;
-    const item = this.#host.createDiagnostic(this.#toRange(diag.range), diag.message, severity);
-    item.code = diag.code;
-    item.source = diag.source;
+    const item = this.#host.createDiagnostic(
+      this.#toRange(diagnostic.range),
+      diagnostic.message,
+      severity,
+    );
+    item.code = diagnostic.code;
+    item.source = diagnostic.source;
     return item;
   }
 
@@ -629,8 +643,8 @@ function defaultSpawnLspProcess(
     }
   };
 
-  child.on("error", err => {
-    notifyOnce(undefined, err);
+  child.on("error", error => {
+    notifyOnce(undefined, error);
   });
   child.on("exit", code => {
     notifyOnce(typeof code === "number" ? code : undefined);
@@ -664,11 +678,11 @@ function isInsideIgnoredDir(
   if (ignoredDirs.size === 0 || filePath.length === 0) {
     return false;
   }
-  const rel = computeWorkspaceRelativePosix(workspaceRoot, filePath, platform);
-  if (rel === undefined) {
+  const relativePath = computeWorkspaceRelativePosix(workspaceRoot, filePath, platform);
+  if (relativePath === undefined) {
     return false;
   }
-  return rel.split("/").some(seg => ignoredDirs.has(seg));
+  return relativePath.split("/").some(segment => ignoredDirs.has(segment));
 }
 
 function computeWorkspaceRelativePosix(
@@ -695,8 +709,8 @@ function computeWorkspaceRelativePosix(
   return undefined;
 }
 
-function isFileDoc(doc: vscode.TextDocument): boolean {
-  return doc.uri.scheme === "file";
+function isFileDocument(document: vscode.TextDocument): boolean {
+  return document.uri.scheme === "file";
 }
 
 function toLspRange(range: vscode.Range): LspRange {

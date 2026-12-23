@@ -8,10 +8,10 @@ use super::{OutputFormat, Subcommand, emit_diagnostics, parse_cli, run_cli};
 #[test]
 fn cli_returns_exit_code_two_on_unknown_flags_and_emits_jsonl_on_digest() {
   let mut out = Vec::new();
-  let mut err = Vec::new();
+  let mut stderr = Vec::new();
   let bad_args = vec!["--unknown-flag".to_owned()];
-  assert_eq!(run_cli(&bad_args, OutputFormat::Human, false, &mut out, &mut err), 2);
-  assert!(String::from_utf8_lossy(&err).contains("Usage:"));
+  assert_eq!(run_cli(&bad_args, OutputFormat::Human, false, &mut out, &mut stderr), 2);
+  assert!(String::from_utf8_lossy(&stderr).contains("Usage:"));
 
   for bad_domain in [
     vec!["check".to_owned(), "--domain=nonexistent".to_owned()],
@@ -21,19 +21,23 @@ fn cli_returns_exit_code_two_on_unknown_flags_and_emits_jsonl_on_digest() {
     vec!["check".to_owned(), "--dry-run".to_owned()],
     vec!["check".to_owned(), "--request-file".to_owned(), "unused.json".to_owned()],
   ] {
-    assert_eq!(run_cli(&bad_domain, OutputFormat::Human, false, &mut out, &mut err), 2);
+    assert_eq!(run_cli(&bad_domain, OutputFormat::Human, false, &mut out, &mut stderr), 2);
   }
 
-  let temp_req = std::env::temp_dir().join(format!("tarski_cli_req_{}.json", std::process::id()));
-  std::fs::write(&temp_req, "{}").expect("write empty digest request");
+  let temp_request =
+    std::env::temp_dir().join(format!("tarski_cli_req_{}.json", std::process::id()));
+  std::fs::write(&temp_request, "{}").expect("write empty digest request");
   out.clear();
-  err.clear();
-  let digest_args =
-    vec!["digest".to_owned(), "--request-file".to_owned(), temp_req.to_string_lossy().into_owned()];
-  assert_eq!(run_cli(&digest_args, OutputFormat::Human, false, &mut out, &mut err), 0);
+  stderr.clear();
+  let digest_args = vec![
+    "digest".to_owned(),
+    "--request-file".to_owned(),
+    temp_request.to_string_lossy().into_owned(),
+  ];
+  assert_eq!(run_cli(&digest_args, OutputFormat::Human, false, &mut out, &mut stderr), 0);
   let rendered = String::from_utf8(out).expect("utf8 json");
   assert!(rendered.contains("\"signature_deltas\":[]"));
-  drop(std::fs::remove_file(temp_req));
+  drop(std::fs::remove_file(temp_request));
 }
 
 #[test]
@@ -93,10 +97,10 @@ fn parse_cli_handles_domain_lists_and_default_format_override() {
 #[test]
 fn github_format_emits_escaped_workflow_command_annotations() {
   let mut out = Vec::new();
-  let mut err = Vec::new();
+  let mut stderr = Vec::new();
   let mut warning = Diagnostic::error(&RepoPath::new("docs/guide.md"), 4, "doc-note", "advisory");
   warning.severity = "warning".to_owned();
-  let diags = vec![
+  let diagnostics = vec![
     Diagnostic::error(
       &RepoPath::new("ui/a,b:c.css"),
       12,
@@ -105,7 +109,7 @@ fn github_format_emits_escaped_workflow_command_annotations() {
     ),
     warning,
   ];
-  emit_diagnostics(&diags, OutputFormat::Github, false, &mut out, &mut err);
+  emit_diagnostics(&diagnostics, OutputFormat::Github, false, &mut out, &mut stderr);
   let rendered = String::from_utf8(out).expect("utf8 github");
   assert_eq!(
     rendered,
@@ -114,7 +118,7 @@ fn github_format_emits_escaped_workflow_command_annotations() {
       "::warning file=docs/guide.md,line=4,title=doc-note::advisory\n",
     )
   );
-  assert!(String::from_utf8_lossy(&err).contains("2 violation(s) found."));
+  assert!(String::from_utf8_lossy(&stderr).contains("2 violation(s) found."));
 }
 
 #[test]
@@ -126,8 +130,8 @@ fn agent_jsonl_and_human_outputs_surface_fixable_hints() {
   let mixed = vec![fixable, non_fixable.clone()];
 
   let mut jsonl_out = Vec::new();
-  let mut jsonl_err = Vec::new();
-  emit_diagnostics(&mixed, OutputFormat::AgentJsonl, false, &mut jsonl_out, &mut jsonl_err);
+  let mut jsonl_stderr = Vec::new();
+  emit_diagnostics(&mixed, OutputFormat::AgentJsonl, false, &mut jsonl_out, &mut jsonl_stderr);
   let lines: Vec<serde_json::Value> = String::from_utf8(jsonl_out)
     .expect("utf8 jsonl")
     .lines()
@@ -140,18 +144,24 @@ fn agent_jsonl_and_human_outputs_surface_fixable_hints() {
   assert_eq!(lines[1]["fixable"], false);
 
   let mut human_out = Vec::new();
-  let mut human_err = Vec::new();
-  emit_diagnostics(&mixed, OutputFormat::Human, false, &mut human_out, &mut human_err);
-  let mixed_summary = String::from_utf8(human_err).expect("utf8 human err");
+  let mut human_stderr = Vec::new();
+  emit_diagnostics(&mixed, OutputFormat::Human, false, &mut human_out, &mut human_stderr);
+  let mixed_summary = String::from_utf8(human_stderr).expect("utf8 human err");
   assert!(
     mixed_summary.contains("2 violation(s) found (1 auto-fixable with `tarski fix` / `just fix`)."),
     "{mixed_summary}"
   );
 
   let mut non_fix_out = Vec::new();
-  let mut non_fix_err = Vec::new();
-  emit_diagnostics(&[non_fixable], OutputFormat::Human, false, &mut non_fix_out, &mut non_fix_err);
-  let plain_summary = String::from_utf8(non_fix_err).expect("utf8 plain err");
+  let mut non_fix_stderr = Vec::new();
+  emit_diagnostics(
+    &[non_fixable],
+    OutputFormat::Human,
+    false,
+    &mut non_fix_out,
+    &mut non_fix_stderr,
+  );
+  let plain_summary = String::from_utf8(non_fix_stderr).expect("utf8 plain err");
   assert!(plain_summary.contains("tarski: 1 violation(s) found.\n"), "{plain_summary}");
   assert!(!plain_summary.contains("auto-fixable"), "{plain_summary}");
 }
@@ -168,7 +178,7 @@ fn topology_domain_sweeps_complement_domains_for_stale_waiver_without_leaking_ot
       "agents_md_hard_max_bytes = 22000\n",
       "agents_md_path = \"AGENTS.md\"\n",
       "agents_md_soft_max_bytes = 15000\n",
-      "max_directory_stems = 12\n",
+      "max_dir_stems = 12\n",
       "max_doc_fence_columns = 100\n",
       "waivers_path = \"tarski_waivers.toml\"\n",
     ),
@@ -189,7 +199,7 @@ fn topology_domain_sweeps_complement_domains_for_stale_waiver_without_leaking_ot
 
   let root_str = root.to_string_lossy().into_owned();
   let mut out = Vec::new();
-  let mut err = Vec::new();
+  let mut stderr = Vec::new();
   let topology_args = vec![
     "check".to_owned(),
     "--root".to_owned(),
@@ -197,7 +207,7 @@ fn topology_domain_sweeps_complement_domains_for_stale_waiver_without_leaking_ot
     "--domain=topology,proofs".to_owned(),
     "--format=agent-jsonl".to_owned(),
   ];
-  assert_eq!(run_cli(&topology_args, OutputFormat::Human, false, &mut out, &mut err), 1);
+  assert_eq!(run_cli(&topology_args, OutputFormat::Human, false, &mut out, &mut stderr), 1);
   let topology_out = String::from_utf8(out).expect("utf8 jsonl");
   assert!(topology_out.contains("\"rule\":\"stale-waiver\""), "{topology_out}");
   assert!(topology_out.contains("\"file\":\"ui/clean.ts\""), "{topology_out}");
@@ -211,7 +221,7 @@ fn topology_domain_sweeps_complement_domains_for_stale_waiver_without_leaking_ot
   );
 
   let mut css_out = Vec::new();
-  let mut css_err = Vec::new();
+  let mut css_stderr = Vec::new();
   let css_args = vec![
     "check".to_owned(),
     "--root".to_owned(),
@@ -219,7 +229,7 @@ fn topology_domain_sweeps_complement_domains_for_stale_waiver_without_leaking_ot
     "--domain=css".to_owned(),
     "--format=agent-jsonl".to_owned(),
   ];
-  assert_eq!(run_cli(&css_args, OutputFormat::Human, false, &mut css_out, &mut css_err), 1);
+  assert_eq!(run_cli(&css_args, OutputFormat::Human, false, &mut css_out, &mut css_stderr), 1);
   let css_text = String::from_utf8(css_out).expect("utf8 css jsonl");
   assert!(css_text.contains("ui/b.css"), "{css_text}");
   assert!(!css_text.contains("ui/a.css"), "waived CSS rule must stay suppressed: {css_text}");

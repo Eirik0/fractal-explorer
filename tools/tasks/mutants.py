@@ -36,11 +36,11 @@ def run_cli(
   *,
   repo_root: Path | None = None,
   out_stream: TextIO | None = None,
-  err_stream: TextIO | None = None,
+  error_stream: TextIO | None = None,
 ) -> int:
   """Run diff-scoped cargo-mutants audit; return 0 on pass/empty diff, 1 on failure, 2 on usage."""
   stdout = sys.stdout if out_stream is None else out_stream
-  stderr = sys.stderr if err_stream is None else err_stream
+  stderr = sys.stderr if error_stream is None else error_stream
   resolved_root = config.REPO_ROOT if repo_root is None else repo_root
   parsed = _parse_args(sys.argv[1:] if argv is None else argv, stderr)
   if parsed is None:
@@ -55,22 +55,22 @@ def run_cli(
         f"check-mutants: no workspace Rust diff against '{base_ref}'; skipping mutation audit.\n"
       )
       return 0
-    return run_cargo_mutants(resolved_root, diff_text, jobs=jobs, err_stream=stderr)
-  except FileNotFoundError as err:
-    stderr.write(f"check-mutants error: {err}\n")
-    if "cargo-mutants" in str(err):
+    return run_cargo_mutants(resolved_root, diff_text, jobs=jobs, error_stream=stderr)
+  except FileNotFoundError as error:
+    stderr.write(f"check-mutants error: {error}\n")
+    if "cargo-mutants" in str(error):
       pinned = read_pinned_mutants_version(resolved_root)
-      install_cmd = (
+      install_command = (
         f"cargo install --locked cargo-mutants --version {pinned}"
         if pinned is not None
         else "cargo install --locked cargo-mutants"
       )
       stderr.write(
-        f"Install cargo-mutants locally (`{install_cmd}`) to run `just check-mutants`.\n"
+        f"Install cargo-mutants locally (`{install_command}`) to run `just check-mutants`.\n"
       )
     return 1
-  except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as err:
-    stderr.write(f"check-mutants error: {err}\n")
+  except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+    stderr.write(f"check-mutants error: {error}\n")
     return 1
 
 
@@ -87,8 +87,8 @@ def resolve_base_ref(
     gh_base = source_env.get("GITHUB_BASE_REF", "").strip()
     candidate = f"origin/{gh_base}" if gh_base else DEFAULT_BASE_REF
   if not candidate or candidate.startswith("-") or not _is_safe_ref(candidate):
-    msg = f"Invalid base Git ref '{candidate}'"
-    raise ValueError(msg)
+    message = f"Invalid base Git ref '{candidate}'"
+    raise ValueError(message)
   return candidate
 
 
@@ -118,20 +118,20 @@ def run_cargo_mutants(
   diff_text: str,
   *,
   jobs: int | None = None,
-  err_stream: TextIO | None = None,
+  error_stream: TextIO | None = None,
   timeout: float = MUTANTS_TIMEOUT_SECONDS,
 ) -> int:
   """Invoke cargo-mutants --in-diff with adaptive parallelism and map exit status to 0 or 1."""
-  stderr = sys.stderr if err_stream is None else err_stream
+  stderr = sys.stderr if error_stream is None else error_stream
   resolved_jobs = resolve_jobs() if jobs is None else _parse_positive_jobs(jobs, "jobs")
   cargo_exe = git_cli.resolve_executable("cargo")
   _ = git_cli.resolve_executable("cargo-mutants")
   _verify_mutants_version(cargo_exe, repo_root)
 
-  with tempfile.TemporaryDirectory(prefix="repo_mutants_") as tmp_dir:
-    diff_path = Path(tmp_dir) / "branch.diff"
+  with tempfile.TemporaryDirectory(prefix="repo_mutants_") as temp_dir:
+    diff_path = Path(temp_dir) / "branch.diff"
     diff_path.write_text(diff_text, encoding="utf-8", newline="\n")
-    proc = subprocess.run(
+    process = subprocess.run(
       [
         cargo_exe,
         "mutants",
@@ -145,8 +145,8 @@ def run_cargo_mutants(
       check=False,
       timeout=timeout,
     )
-  if proc.returncode != 0:
-    stderr.write(f"check-mutants: cargo-mutants exited with code {proc.returncode}.\n")
+  if process.returncode != 0:
+    stderr.write(f"check-mutants: cargo-mutants exited with code {process.returncode}.\n")
     return 1
   return 0
 
@@ -174,13 +174,13 @@ def read_pinned_mutants_version(repo_root: Path) -> str | None:
   ci_toml = repo_root / ".github" / "ci.toml"
   if not ci_toml.is_file():
     return None
-  cur: object = decoders.load_toml_object(ci_toml.read_text(encoding="utf-8"))
+  current: object = decoders.load_toml_object(ci_toml.read_text(encoding="utf-8"))
   for key in ("toolchains", "cargo-mutants", "with", "tool"):
-    if not isinstance(cur, Mapping):
+    if not isinstance(current, Mapping):
       return None
-    cur = cast("Mapping[str, object]", cur).get(key)
-  if isinstance(cur, str) and "@" in cur:
-    version = cur.split("@", 1)[1].strip()
+    current = cast("Mapping[str, object]", current).get(key)
+  if isinstance(current, str) and "@" in current:
+    version = current.split("@", 1)[1].strip()
     return version or None
   return None
 
@@ -189,7 +189,7 @@ def _verify_mutants_version(cargo_exe: str, repo_root: Path) -> None:
   expected = read_pinned_mutants_version(repo_root)
   if expected is None:
     return
-  proc = subprocess.run(
+  process = subprocess.run(
     [cargo_exe, "mutants", "--version"],
     cwd=repo_root,
     check=False,
@@ -197,32 +197,32 @@ def _verify_mutants_version(cargo_exe: str, repo_root: Path) -> None:
     text=True,
     timeout=VERSION_CHECK_TIMEOUT_SECONDS,
   )
-  if proc.returncode != 0:
-    detail = proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
-    msg = f"Failed to query local cargo-mutants version: {detail}"
-    raise RuntimeError(msg)
-  tokens = proc.stdout.strip().split()
+  if process.returncode != 0:
+    detail = process.stderr.strip() or process.stdout.strip() or f"exit code {process.returncode}"
+    message = f"Failed to query local cargo-mutants version: {detail}"
+    raise RuntimeError(message)
+  tokens = process.stdout.strip().split()
   actual = tokens[-1] if tokens else ""
   if actual != expected:
-    msg = (
+    message = (
       f"cargo-mutants version mismatch: local '{actual}' != pinned '{expected}' in "
       f".github/ci.toml; run `cargo install --locked cargo-mutants --version {expected}`."
     )
-    raise RuntimeError(msg)
+    raise RuntimeError(message)
 
 
 def _parse_positive_jobs(raw: str | int, source: str) -> int:
   if isinstance(raw, bool):
-    msg = f"Invalid {source} value '{raw}': expected a positive integer"
-    raise TypeError(msg)
+    message = f"Invalid {source} value '{raw}': expected a positive integer"
+    raise TypeError(message)
   try:
     parsed = int(raw) if isinstance(raw, int) else int(raw.strip())
-  except ValueError as err:
-    msg = f"Invalid {source} value '{raw}': expected a positive integer"
-    raise ValueError(msg) from err
+  except ValueError as error:
+    message = f"Invalid {source} value '{raw}': expected a positive integer"
+    raise ValueError(message) from error
   if parsed < 1:
-    msg = f"Invalid {source} value '{raw}': expected >= 1"
-    raise ValueError(msg)
+    message = f"Invalid {source} value '{raw}': expected >= 1"
+    raise ValueError(message)
   return parsed
 
 
@@ -230,8 +230,8 @@ def _workspace_rust_path_specs(repo_root: Path) -> tuple[str, ...]:
   manifest = repo_root / "Cargo.toml"
   if not manifest.is_file():
     return ("*.rs",)
-  doc = decoders.load_toml_object(manifest.read_text(encoding="utf-8"))
-  workspace = doc.get("workspace")
+  document = decoders.load_toml_object(manifest.read_text(encoding="utf-8"))
+  workspace = document.get("workspace")
   if not isinstance(workspace, Mapping):
     return ("*.rs",)
   raw_members = cast("Mapping[str, object]", workspace).get("members")
@@ -257,7 +257,9 @@ def _parse_args(argv: Sequence[str], stderr: TextIO) -> _MutantsArgs | None:
 
 
 def _is_safe_ref(value: str) -> bool:
-  return bool(value) and all(ch.isascii() and (ch.isalnum() or ch in "_./-~^") for ch in value)
+  return bool(value) and all(
+    char.isascii() and (char.isalnum() or char in "_./-~^") for char in value
+  )
 
 
 if __name__ == "__main__":

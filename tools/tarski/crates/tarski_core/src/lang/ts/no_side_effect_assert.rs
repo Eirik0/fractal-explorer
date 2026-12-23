@@ -23,7 +23,7 @@ use oxc_ast::ast::{
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::Span;
 
-use super::queries::{as_member_expr, ts_diag, unwrap_chain_ident};
+use super::queries::{as_member_expression, ts_diagnostic, unwrap_chain_identifier};
 use crate::diagnostics::{Diagnostic, RepoPath};
 
 const RULE: &str = "ts-no-side-effect-assert";
@@ -39,41 +39,43 @@ const PURE_STATIC_PREDICATES: &[&str] = &[
 
 /// Run `ts-no-side-effect-assert` across `program`.
 pub(super) fn check(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
   program: &Program<'_>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let mut assert_names = BTreeSet::from(["assert".to_owned()]);
   let mut assert_namespaces = BTreeSet::new();
 
-  for stmt in &program.body {
-    if let Some(ModuleDeclaration::ImportDeclaration(imp)) = stmt.as_module_declaration() {
-      track_assert_import(imp, &mut assert_names, &mut assert_namespaces);
+  for statement in &program.body {
+    if let Some(ModuleDeclaration::ImportDeclaration(import_declaration)) =
+      statement.as_module_declaration()
+    {
+      track_assert_import(import_declaration, &mut assert_names, &mut assert_namespaces);
     }
   }
 
-  let mut visitor = AssertVisitor { rel, source, assert_names, assert_namespaces, diags };
+  let mut visitor = AssertVisitor { path, source, assert_names, assert_namespaces, diagnostics };
   visitor.visit_program(program);
 }
 
 fn track_assert_import(
-  imp: &ImportDeclaration<'_>,
+  import_declaration: &ImportDeclaration<'_>,
   assert_names: &mut BTreeSet<String>,
   assert_namespaces: &mut BTreeSet<String>,
 ) {
-  let Some(src) = imp.source.value.as_str() else {
+  let Some(source) = import_declaration.source.value.as_str() else {
     return;
   };
-  let is_project_assert = src == "assert.ts" || src.ends_with("/assert.ts");
-  let Some(specifiers) = &imp.specifiers else {
+  let is_project_assert = source == "assert.ts" || source.ends_with("/assert.ts");
+  let Some(specifiers) = &import_declaration.specifiers else {
     return;
   };
   for spec in specifiers {
     match spec {
-      ImportDeclarationSpecifier::ImportDefaultSpecifier(def) => {
+      ImportDeclarationSpecifier::ImportDefaultSpecifier(default_specifier) => {
         if !is_project_assert {
-          assert_names.remove(def.local.name.as_str());
+          assert_names.remove(default_specifier.local.name.as_str());
         }
       }
       ImportDeclarationSpecifier::ImportNamespaceSpecifier(ns) => {
@@ -95,11 +97,11 @@ fn track_assert_import(
 }
 
 struct AssertVisitor<'a> {
-  rel: &'a RepoPath,
+  path: &'a RepoPath,
   source: &'a str,
   assert_names: BTreeSet<String>,
   assert_namespaces: BTreeSet<String>,
-  diags: &'a mut Vec<Diagnostic>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl<'a> Visit<'a> for AssertVisitor<'_> {
@@ -109,8 +111,8 @@ impl<'a> Visit<'a> for AssertVisitor<'_> {
         let mut finder = SideEffectFinder { found: None };
         finder.visit_argument(arg);
         if let Some(span) = finder.found {
-          self.diags.push(ts_diag(
-            self.rel,
+          self.diagnostics.push(ts_diagnostic(
+            self.path,
             self.source,
             span,
             RULE,
@@ -125,13 +127,13 @@ impl<'a> Visit<'a> for AssertVisitor<'_> {
 
 impl AssertVisitor<'_> {
   fn is_assert_call(&self, callee: &Expression<'_>) -> bool {
-    if let Some(ident) = unwrap_chain_ident(callee) {
-      return self.assert_names.contains(ident);
+    if let Some(identifier) = unwrap_chain_identifier(callee) {
+      return self.assert_names.contains(identifier);
     }
-    if let Some(MemberExpression::StaticMemberExpression(static_m)) = as_member_expr(callee)
-      && let Some(obj) = unwrap_chain_ident(&static_m.object)
+    if let Some(MemberExpression::StaticMemberExpression(static_m)) = as_member_expression(callee)
+      && let Some(object_name) = unwrap_chain_identifier(&static_m.object)
     {
-      return self.assert_namespaces.contains(obj) && static_m.property.name == "assert";
+      return self.assert_namespaces.contains(object_name) && static_m.property.name == "assert";
     }
     false
   }
@@ -196,13 +198,14 @@ impl SideEffectFinder {
 }
 
 fn is_pure_static_predicate_call(call: &CallExpression<'_>) -> bool {
-  let Some(MemberExpression::StaticMemberExpression(member)) = as_member_expr(&call.callee) else {
+  let Some(MemberExpression::StaticMemberExpression(member)) = as_member_expression(&call.callee)
+  else {
     return false;
   };
-  let Expression::Identifier(obj) = &member.object else {
+  let Expression::Identifier(object_identifier) = &member.object else {
     return false;
   };
-  let qualified = format!("{}.{}", obj.name, member.property.name);
+  let qualified = format!("{}.{}", object_identifier.name, member.property.name);
   PURE_STATIC_PREDICATES.binary_search(&qualified.as_str()).is_ok()
 }
 

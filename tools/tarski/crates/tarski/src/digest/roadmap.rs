@@ -42,36 +42,39 @@ fn find_heading_section_ranges(
   heading_prefix: &str,
 ) -> Vec<(usize, usize)> {
   let mut starts: Vec<(usize, bool)> = Vec::new();
-  let mut cur_start: Option<(usize, u8)> = None;
-  let mut cur_text = String::new();
+  let mut current_start: Option<(usize, u8)> = None;
+  let mut current_text = String::new();
 
   for (event, range) in MdParser::new_ext(markdown, Options::ENABLE_TASKLISTS).into_offset_iter() {
     match event {
-      Event::Start(Tag::Heading { level, .. }) if heading_level_num(level) <= target_level => {
-        cur_start = Some((range.start, heading_level_num(level)));
-        cur_text.clear();
+      Event::Start(Tag::Heading { level, .. }) if heading_level_number(level) <= target_level => {
+        current_start = Some((range.start, heading_level_number(level)));
+        current_text.clear();
       }
-      Event::End(TagEnd::Heading(level)) if heading_level_num(level) <= target_level => {
-        if let Some((s, lvl)) = cur_start.take() {
-          starts.push((s, lvl == target_level && cur_text.trim().starts_with(heading_prefix)));
+      Event::End(TagEnd::Heading(level)) if heading_level_number(level) <= target_level => {
+        if let Some((s, start_level)) = current_start.take() {
+          starts.push((
+            s,
+            start_level == target_level && current_text.trim().starts_with(heading_prefix),
+          ));
         }
       }
-      Event::Text(t) | Event::Code(t) if cur_start.is_some() => cur_text.push_str(&t),
+      Event::Text(t) | Event::Code(t) if current_start.is_some() => current_text.push_str(&t),
       _ => {}
     }
   }
 
   let mut out = Vec::new();
-  for (idx, &(start, matches_prefix)) in starts.iter().enumerate() {
+  for (i, &(start, matches_prefix)) in starts.iter().enumerate() {
     if matches_prefix {
-      let end = starts.get(idx + 1).map_or(markdown.len(), |(next_s, _)| *next_s);
+      let end = starts.get(i + 1).map_or(markdown.len(), |(next_s, _)| *next_s);
       out.push((start, end));
     }
   }
   out
 }
 
-const fn heading_level_num(level: HeadingLevel) -> u8 {
+const fn heading_level_number(level: HeadingLevel) -> u8 {
   match level {
     HeadingLevel::H1 => 1,
     HeadingLevel::H2 => 2,
@@ -98,9 +101,9 @@ fn filter_active_phase_lines(section: &str) -> Vec<String> {
   }
 
   let mut kept = Vec::new();
-  for (sub_idx, sub) in subsections.iter().enumerate() {
+  for (sub_index, sub) in subsections.iter().enumerate() {
     let sub_text = sub.join("\n");
-    if sub_idx > 0 && !section_has_unchecked_task(&sub_text) {
+    if sub_index > 0 && !section_has_unchecked_task(&sub_text) {
       continue;
     }
     let mut skip_indent: Option<usize> = None;
@@ -111,7 +114,7 @@ fn filter_active_phase_lines(section: &str) -> Vec<String> {
       }
       let indent = raw_line.len() - stripped.len();
       if stripped.starts_with("- [x] ") || stripped.starts_with("- [X] ") {
-        skip_indent = Some(skip_indent.map_or(indent, |prev| prev.min(indent)));
+        skip_indent = Some(skip_indent.map_or(indent, |previous| previous.min(indent)));
         continue;
       }
       if let Some(limit) = skip_indent
@@ -131,7 +134,7 @@ fn filter_active_phase_lines(section: &str) -> Vec<String> {
 
 fn section_has_unchecked_task(section: &str) -> bool {
   MdParser::new_ext(section, Options::ENABLE_TASKLISTS)
-    .any(|ev| matches!(ev, Event::TaskListMarker(false)))
+    .any(|event| matches!(event, Event::TaskListMarker(false)))
 }
 
 fn close_unbalanced_inline_markdown(text: &str) -> String {

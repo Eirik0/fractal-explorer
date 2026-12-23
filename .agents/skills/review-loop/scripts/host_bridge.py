@@ -40,18 +40,18 @@ async def run_review_via_uv(
 
   phase("Collect Diff & Structural Digest")
   ask_steps = await _collect_ask_trajectory(runtime)
-  prep_payload: dict[str, object] = {
+  prepared_payload: dict[str, object] = {
     "args": runtime.get("args"),
   }
   if ask_steps:
-    prep_payload["ask_steps"] = ask_steps
-  prep = _invoke_workflow_cli("prepare", prep_payload, repo_root)
-  if bool(prep.get("done")):
-    _emit_report(cast("Mapping[str, object]", prep["report"]))
+    prepared_payload["ask_steps"] = ask_steps
+  prepared = _invoke_workflow_cli("prepare", prepared_payload, repo_root)
+  if bool(prepared.get("done")):
+    _emit_report(cast("Mapping[str, object]", prepared["report"]))
     return
 
-  log(str(prep["summary_log"]))
-  tasks = cast("list[Mapping[str, object]]", prep["tasks"])
+  log(str(prepared["summary_log"]))
+  tasks = cast("list[Mapping[str, object]]", prepared["tasks"])
 
   phase("Parallel Fresh-Context Reviews")
   results = await parallel(
@@ -66,12 +66,16 @@ async def run_review_via_uv(
   )
 
   phase("Aggregate & Arbitrate Findings")
-  agg = _invoke_workflow_cli(
+  aggregate = _invoke_workflow_cli(
     "aggregate",
-    {"state": prep["state"], "stage1_results": results},
+    {"state": prepared["state"], "stage1_results": results},
     repo_root,
   )
-  final = agg if bool(agg.get("done")) else await _run_stage2_arbiter(agent, agg, repo_root)
+  final = (
+    aggregate
+    if bool(aggregate.get("done"))
+    else await _run_stage2_arbiter(agent, aggregate, repo_root)
+  )
   log(str(final["final_log"]))
   _emit_report(cast("Mapping[str, object]", final["report"]))
 
@@ -80,22 +84,22 @@ def resolve_uv_executable(*, env: Mapping[str, str] | None = None) -> str:
   """Resolve an absolute CWD-excluding uv executable from PATH or mise shim directories."""
   source_env = os.environ if env is None else env
   cwd_resolved = _try_resolve_dir(Path.cwd())
-  for directory in _iter_uv_search_dirs(source_env):
-    resolved = _try_resolve_dir(directory)
+  for search_dir in _iter_uv_search_dirs(source_env):
+    resolved = _try_resolve_dir(search_dir)
     if resolved is None or resolved == cwd_resolved:
       continue
-    found = shutil.which(str(directory / "uv"))
+    found = shutil.which(str(search_dir / "uv"))
     if found is not None:
       return found
-  msg = "Executable 'uv' not found in absolute PATH or mise shim directories"
-  raise FileNotFoundError(msg)
+  message = "Executable 'uv' not found in absolute PATH or mise shim directories"
+  raise FileNotFoundError(message)
 
 
 async def _collect_ask_trajectory(runtime: Mapping[str, object]) -> list[dict[str, object]]:
-  trajectory_obj = runtime.get("trajectory")
-  if not callable(trajectory_obj):
+  trajectory_object = runtime.get("trajectory")
+  if not callable(trajectory_object):
     return []
-  trajectory_fn = cast("_TrajectoryFn", trajectory_obj)
+  trajectory_fn = cast("_TrajectoryFn", trajectory_object)
   steps = await trajectory_fn(tools=["ask_question"], last=ASK_TRAJECTORY_LIMIT)
   extracted: list[dict[str, object]] = []
   for step in steps:
@@ -126,20 +130,20 @@ def _sanitize_ask_step(step: Mapping[str, object]) -> dict[str, object] | None:
 
 async def _run_stage2_arbiter(
   agent: _AgentFn,
-  agg: Mapping[str, object],
+  aggregate: Mapping[str, object],
   repo_root: Path,
 ) -> dict[str, object]:
-  arb_task = cast("Mapping[str, object]", agg["arbiter_task"])
-  arb_raw = await agent(
-    str(arb_task["prompt"]),
-    schema=cast("Mapping[str, object]", arb_task["schema"]),
-    role=str(arb_task["role_title"]),
+  arbiter_task = cast("Mapping[str, object]", aggregate["arbiter_task"])
+  arbiter_raw = await agent(
+    str(arbiter_task["prompt"]),
+    schema=cast("Mapping[str, object]", arbiter_task["schema"]),
+    role=str(arbiter_task["role_title"]),
     type_name="research",
-    model=str(arb_task["model"]),
+    model=str(arbiter_task["model"]),
   )
   return _invoke_workflow_cli(
     "arbitrate",
-    {"arbiter_state": agg["arbiter_state"], "arbiter_result": arb_raw},
+    {"arbiter_state": aggregate["arbiter_state"], "arbiter_result": arbiter_raw},
     repo_root,
   )
 
@@ -176,12 +180,14 @@ def _invoke_workflow_cli(
   if completed.returncode != 0:
     detail = completed.stderr.strip() or completed.stdout.strip()
     suffix = f": {detail}" if detail else ""
-    msg = f"review_loop.workflow {subcommand} failed with exit code {completed.returncode}{suffix}"
-    raise RuntimeError(msg)
+    message = (
+      f"review_loop.workflow {subcommand} failed with exit code {completed.returncode}{suffix}"
+    )
+    raise RuntimeError(message)
   parsed = _decode_json_value(completed.stdout)
   if not isinstance(parsed, Mapping):
-    msg = f"Expected JSON object from review_loop.workflow {subcommand}"
-    raise TypeError(msg)
+    message = f"Expected JSON object from review_loop.workflow {subcommand}"
+    raise TypeError(message)
   return {str(k): v for k, v in cast("Mapping[object, object]", parsed).items()}
 
 
@@ -199,12 +205,12 @@ def _iter_uv_search_dirs(env: Mapping[str, str]) -> list[Path]:
   if local_app_data:
     dirs.append(Path(local_app_data) / "mise" / "shims")
   dirs.append(Path.home() / ".local" / "share" / "mise" / "shims")
-  return [directory for directory in dirs if directory.is_absolute()]
+  return [search_dir for search_dir in dirs if search_dir.is_absolute()]
 
 
-def _try_resolve_dir(directory: Path) -> Path | None:
+def _try_resolve_dir(target_dir: Path) -> Path | None:
   try:
-    return directory.resolve()
+    return target_dir.resolve()
   except OSError:
     return None
 

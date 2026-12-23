@@ -16,7 +16,7 @@ from tools.ci.decoders import load_json_object
 
 
 CACHE_SCHEMA_VERSION = 2
-DEFAULT_CACHE_DIR_REL = ".cache/check"
+DEFAULT_CACHE_DIR_PATH = ".cache/check"
 FILES_CACHE_FILENAME = "_files.json"
 IGNORED_WALK_DIRS = frozenset(
   {
@@ -74,8 +74,8 @@ class FileHashCache:
       raw_files = raw.get("files")
       if raw.get("schema_version") == CACHE_SCHEMA_VERSION and isinstance(raw_files, dict):
         entries: dict[str, tuple[int, int, str]] = {}
-        for rel, raw_item in cast("dict[object, object]", raw_files).items():
-          if isinstance(rel, str) and isinstance(raw_item, list):
+        for relative_path, raw_item in cast("dict[object, object]", raw_files).items():
+          if isinstance(relative_path, str) and isinstance(raw_item, list):
             item = cast("list[object]", raw_item)
             if (
               len(item) == STAT_TRIPLE_LEN
@@ -83,23 +83,23 @@ class FileHashCache:
               and type(item[1]) is int
               and isinstance(item[2], str)
             ):
-              entries[rel] = (item[0], item[1], item[2])
+              entries[relative_path] = (item[0], item[1], item[2])
         return cls(cache_path, entries)
     return cls(cache_path, {})
 
   def hash_files(
     self,
     repo_root: Path,
-    rel_paths: Sequence[str],
+    relative_paths: Sequence[str],
     *,
     force_rehash: bool = False,
   ) -> dict[str, str]:
-    """Return canonical rel_path -> sha256 hashes, reusing stat-matching cache entries."""
+    """Return canonical relative_path -> sha256 hashes, reusing stat-matching cache entries."""
     result: dict[str, str] = {}
-    for rel in sorted(set(rel_paths)):
-      sha = self._hash_one(rel, repo_root / rel, force_rehash=force_rehash)
+    for relative_path in sorted(set(relative_paths)):
+      sha = self._hash_one(relative_path, repo_root / relative_path, force_rehash=force_rehash)
       if sha is not None:
-        result[rel] = sha
+        result[relative_path] = sha
     return result
 
   def hash_paths(
@@ -131,7 +131,10 @@ class FileHashCache:
     with self._lock:
       if not self._dirty:
         return
-      payload = {rel: [sz, mt, sha] for rel, (sz, mt, sha) in sorted(self._entries.items())}
+      payload = {
+        relative_path: [sz, mt, sha]
+        for relative_path, (sz, mt, sha) in sorted(self._entries.items())
+      }
       self._dirty = False
     write_json_atomic(self._cache_path, {"schema_version": CACHE_SCHEMA_VERSION, "files": payload})
 
@@ -161,19 +164,22 @@ def walk_repo_tree(repo_root: Path) -> tuple[tuple[str, ...], str]:
   files: list[str] = []
   dirs_seen: list[str] = []
   for root_str, dirs, names in os.walk(repo_root):
-    cur = Path(root_str)
-    cur_rel = "" if cur == repo_root else cur.relative_to(repo_root).as_posix()
+    current_dir = Path(root_str)
+    current_relative = (
+      "" if current_dir == repo_root else current_dir.relative_to(repo_root).as_posix()
+    )
     dirs[:] = sorted(
       d
       for d in dirs
-      if d not in IGNORED_WALK_DIRS and (f"{cur_rel}/{d}" if cur_rel else d) not in ignored_dirs
+      if d not in IGNORED_WALK_DIRS
+      and (f"{current_relative}/{d}" if current_relative else d) not in ignored_dirs
     )
-    if cur_rel:
-      dirs_seen.append(cur_rel)
+    if current_relative:
+      dirs_seen.append(current_relative)
     for name in sorted(names):
-      rel = f"{cur_rel}/{name}" if cur_rel else name
-      if rel not in ignored_files:
-        files.append(rel)
+      relative_path = f"{current_relative}/{name}" if current_relative else name
+      if relative_path not in ignored_files:
+        files.append(relative_path)
   files.sort()
   dirs_seen.sort()
   return tuple(files), hash_tokens((*files, "", *dirs_seen))
@@ -276,8 +282,8 @@ def display_output_path(path: Path, repo_root: Path) -> str:
 def hash_tokens(tokens: Sequence[str]) -> str:
   """Compute canonical null-delimited SHA-256 hex digest over UTF-8 tokens."""
   hasher = hashlib.sha256()
-  for tok in tokens:
-    hasher.update(tok.encode("utf-8"))
+  for token in tokens:
+    hasher.update(token.encode("utf-8"))
     hasher.update(b"\0")
   return hasher.hexdigest()
 
@@ -285,14 +291,14 @@ def hash_tokens(tokens: Sequence[str]) -> str:
 def write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
   """Write compact sorted JSON to a sibling temp file and atomically replace target."""
   path.parent.mkdir(parents=True, exist_ok=True)
-  tmp = path.parent / f".{path.name}.tmp.{uuid.uuid4().hex}"
+  temp_path = path.parent / f".{path.name}.tmp.{uuid.uuid4().hex}"
   encoded = (json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
   try:
-    tmp.write_bytes(encoded)
-    tmp.replace(path)
+    temp_path.write_bytes(encoded)
+    temp_path.replace(path)
   except BaseException:
     with contextlib.suppress(OSError):
-      tmp.unlink(missing_ok=True)
+      temp_path.unlink(missing_ok=True)
     raise
 
 
@@ -300,13 +306,13 @@ def _query_git_ignored(repo_root: Path) -> tuple[frozenset[str], frozenset[str]]
   if not (repo_root / ".git").exists():
     return frozenset(), frozenset()
   with contextlib.suppress(OSError, RuntimeError, ValueError):
-    res = git_cli.run_git(
+    result = git_cli.run_git(
       repo_root, "ls-files", "--others", "-i", "--exclude-standard", "--directory", "-z"
     )
-    if res.returncode == 0:
+    if result.returncode == 0:
       ig_dirs: set[str] = set()
       ig_files: set[str] = set()
-      for entry in res.stdout.split("\0"):
+      for entry in result.stdout.split("\0"):
         if not entry:
           continue
         if entry.endswith("/"):

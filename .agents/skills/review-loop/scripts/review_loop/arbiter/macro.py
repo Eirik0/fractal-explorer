@@ -92,8 +92,8 @@ def resolve_review_scope(
   """Resolve 'holistic' vs 'step' scope without conflating single-commit HEAD reviews with steps."""
   if raw_scope:
     if raw_scope not in VALID_SCOPES:
-      msg = f"Invalid scope '{raw_scope}'; expected one of {sorted(VALID_SCOPES)}"
-      raise ValueError(msg)
+      message = f"Invalid scope '{raw_scope}'; expected one of {sorted(VALID_SCOPES)}"
+      raise ValueError(message)
     return raw_scope
   if not prior_fixes and base_ref == "HEAD" and (model in FAST_STEP_MODELS or has_branch_commits):
     return "step"
@@ -126,7 +126,7 @@ def should_run_macro_critic(
     *load_project_review_config(repo_root).structural_triggers,
   )
   touches_structural_path = any(
-    any(PurePosixPath(fd.path).full_match(pat) for pat in trigger_patterns)
+    any(PurePosixPath(fd.path).full_match(pattern) for pattern in trigger_patterns)
     for fd in digest.file_deltas
   )
   return (

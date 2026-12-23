@@ -1,15 +1,15 @@
 use super::check_rust_derives;
 use crate::diagnostics::{Diagnostic, RepoPath, apply_text_edits, select_non_overlapping_edits};
-use crate::rules::text_fix::{LineIndex, SourceLineCtx};
+use crate::rules::text_fix::{LineIndex, SourceLineContext};
 
-fn run_derives(src: &str) -> Vec<Diagnostic> {
-  let parsed = syn::parse_file(src).expect("parse rust");
-  let lines = LineIndex::new(src);
+fn run_derives(source: &str) -> Vec<Diagnostic> {
+  let parsed = syn::parse_file(source).expect("parse rust");
+  let lines = LineIndex::new(source);
   let path = RepoPath::new("crates/demo/src/packet.rs");
-  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
-  let mut diags = Vec::new();
-  check_rust_derives(&ctx, &parsed, &mut diags);
-  diags
+  let context = SourceLineContext { path: &path, source, lines: &lines };
+  let mut diagnostics = Vec::new();
+  check_rust_derives(&context, &parsed, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
@@ -23,12 +23,12 @@ fn sorts_single_and_multiline_derives_and_bails_on_multiline_block_comments() {
 )]
 pub struct WireMsg;
 ";
-  let diags = run_derives(multiline_derive);
-  assert_eq!(diags.len(), 1);
+  let diagnostics = run_derives(multiline_derive);
+  assert_eq!(diagnostics.len(), 1);
   let edits = select_non_overlapping_edits(
     multiline_derive,
     &RepoPath::new("crates/demo/src/packet.rs"),
-    &diags,
+    &diagnostics,
   );
   let fixed = apply_text_edits(multiline_derive, &edits).unwrap();
   let expected = "\
@@ -52,10 +52,10 @@ pub struct WireMsg;
 )]
 pub struct BlockCommented;
 ";
-  let block_diags = run_derives(block_comment_derive);
-  assert_eq!(block_diags.len(), 1);
+  let block_diagnostics = run_derives(block_comment_derive);
+  assert_eq!(block_diagnostics.len(), 1);
   assert!(
-    block_diags[0].edits.is_empty(),
+    block_diagnostics[0].edits.is_empty(),
     "multi-line block comment inside derive must stay diagnostic-only"
   );
 }

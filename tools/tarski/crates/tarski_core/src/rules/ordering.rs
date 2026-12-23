@@ -10,7 +10,7 @@ pub(crate) struct BandEntry<'a, T> {
   pub(crate) span: Option<ByteSpan>,
 }
 
-/// Inspect `entries` in source order and push `on_inversion(entry, prev_max)` whenever an item
+/// Inspect `entries` in source order and push `on_inversion(entry, previous_max)` whenever an item
 /// has a strictly lower `tier` than the highest tier already observed.
 ///
 /// Tracks the earliest occurrence of the highest tier seen so far so inversion diagnostics cite
@@ -18,17 +18,17 @@ pub(crate) struct BandEntry<'a, T> {
 pub(crate) fn check_monotonic_bands<T, F>(
   entries: &[BandEntry<'_, T>],
   mut on_inversion: F,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) where
   T: Copy + Ord,
   F: FnMut(&BandEntry<'_, T>, &BandEntry<'_, T>) -> Diagnostic,
 {
   let mut max_seen: Option<&BandEntry<'_, T>> = None;
   for entry in entries {
-    if let Some(prev) = max_seen {
-      if entry.tier < prev.tier {
-        diags.push(on_inversion(entry, prev));
-      } else if entry.tier > prev.tier {
+    if let Some(previous) = max_seen {
+      if entry.tier < previous.tier {
+        diagnostics.push(on_inversion(entry, previous));
+      } else if entry.tier > previous.tier {
         max_seen = Some(entry);
       }
     } else {

@@ -42,9 +42,9 @@ class _FakeGetConsoleMode:
 
   def __call__(self, _handle: int | None, mode_ref: object, /) -> int:
     # Write directly to the c_uint32 passed via ctypes.byref without ctypes.POINTER.
-    obj = getattr(mode_ref, "_obj", None)
-    if isinstance(obj, ctypes.c_uint32):
-      obj.value = self.initial_mode
+    mode_object = getattr(mode_ref, "_obj", None)
+    if isinstance(mode_object, ctypes.c_uint32):
+      mode_object.value = self.initial_mode
     return 1
 
 

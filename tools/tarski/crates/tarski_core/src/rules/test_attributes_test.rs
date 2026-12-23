@@ -1,4 +1,4 @@
-use super::{has_cfg_test_attrs, item_is_cfg_test};
+use super::{has_cfg_test_attributes, item_is_cfg_test};
 
 #[test]
 fn detects_plain_and_compound_cfg_test_attributes() {
@@ -24,5 +24,5 @@ fn e() {}
 
   let flags: Vec<bool> = file.items.iter().map(item_is_cfg_test).collect();
   assert_eq!(flags, vec![true, true, true, false, false]);
-  assert!(!has_cfg_test_attrs(&[]));
+  assert!(!has_cfg_test_attributes(&[]));
 }

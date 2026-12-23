@@ -6,12 +6,12 @@ use std::collections::BTreeSet;
 use syn::spanned::Spanned;
 use syn::{AttrStyle, Attribute, Item, ItemMod, UseTree, Visibility};
 
-use super::attr_order::is_plain_rust_comment_line;
+use super::attribute_order::is_plain_rust_comment_line;
 use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath, TextEdit};
-use crate::rules::has_cfg_test_attrs;
+use crate::rules::has_cfg_test_attributes;
 use crate::rules::text_fix::{
   PendingViolation,
-  SourceLineCtx,
+  SourceLineContext,
   claim_attached_comment_start_line,
   gap_has_unattached_comment,
   permutation_crosses_barrier,
@@ -19,30 +19,31 @@ use crate::rules::text_fix::{
 };
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum VisTier {
+pub(super) enum VisibilityTier {
   Public = 0,
   CrateRestricted = 1,
   Private = 2,
 }
 
 pub(super) fn check_import_band_use_prefixes_and_tail_tests(
-  ctx: &SourceLineCtx<'_>,
-  inner_attrs: &[Attribute],
+  context: &SourceLineContext<'_>,
+  inner_attributes: &[Attribute],
   items: &[Item],
   external_crates: Option<&BTreeSet<String>>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let rel = ctx.rel;
+  let path = context.path;
   let mut seen_declaration = false;
   let mut mod_entries = Vec::new();
-  for (idx, item) in items.iter().enumerate() {
+  for (index, item) in items.iter().enumerate() {
     match item {
       Item::Mod(item_mod) if is_cfg_test_mod(item_mod) => {
-        let has_non_test_after =
-          items[idx + 1..].iter().any(|later| !matches!(later, Item::Mod(m) if is_cfg_test_mod(m)));
+        let has_non_test_after = items[index + 1..]
+          .iter()
+          .any(|later| !matches!(later, Item::Mod(m) if is_cfg_test_mod(m)));
         if has_non_test_after {
-          diags.push(Diagnostic::error(
-            rel,
+          diagnostics.push(Diagnostic::error(
+            path,
             item_mod.ident.span().start().line,
             "rust-tail-tests",
             "`#[cfg(test)] mod` declarations must stay in a contiguous tail band at the end of the file.",
@@ -52,33 +53,33 @@ pub(super) fn check_import_band_use_prefixes_and_tail_tests(
       Item::Mod(item_mod) => {
         let line = item_mod.ident.span().start().line;
         if seen_declaration {
-          diags.push(Diagnostic::error(
-            rel,
+          diagnostics.push(Diagnostic::error(
+            path,
             line,
             "rust-import-band",
             "`mod` declarations must stay in the top module/import band.",
           ));
         }
         mod_entries.push(ModSortEntry {
-          item_idx: idx,
+          item_index: index,
           item_mod,
-          tier: classify_vis(&item_mod.vis),
+          tier: classify_visibility(&item_mod.vis),
           name: item_mod.ident.to_string(),
           line,
         });
       }
       Item::Use(item_use) => {
         let line = item_use.span().start().line;
-        if seen_declaration && !has_cfg_test_attrs(&item_use.attrs) {
-          diags.push(Diagnostic::error(
-            rel,
+        if seen_declaration && !has_cfg_test_attributes(&item_use.attrs) {
+          diagnostics.push(Diagnostic::error(
+            path,
             line,
             "rust-import-band",
             "`use` statements must stay in the top module/import band.",
           ));
         }
-        if let Some(ext_set) = external_crates {
-          check_use_tree_roots(rel, line, &item_use.tree, ext_set, diags);
+        if let Some(external_set) = external_crates {
+          check_use_tree_roots(path, line, &item_use.tree, external_set, diagnostics);
         }
       }
       Item::Macro(item_macro) if item_macro.ident.is_some() && !seen_declaration => {}
@@ -89,80 +90,80 @@ pub(super) fn check_import_band_use_prefixes_and_tail_tests(
     }
   }
 
-  validate_mod_sequence_sorted(ctx, inner_attrs, items, &mod_entries, diags);
+  validate_mod_sequence_sorted(context, inner_attributes, items, &mod_entries, diagnostics);
   for entry in &mod_entries {
     if let Some((_, inner_items)) = &entry.item_mod.content {
-      check_nested_mod_sorting(ctx, &entry.item_mod.attrs, inner_items, diags);
+      check_nested_mod_sorting(context, &entry.item_mod.attrs, inner_items, diagnostics);
     }
   }
 }
 
-pub(super) fn classify_vis(vis: &Visibility) -> VisTier {
-  match vis {
-    Visibility::Public(_) => VisTier::Public,
-    Visibility::Restricted(res) => {
-      if res.path.is_ident("self") && res.in_token.is_none() {
-        VisTier::Private
+pub(super) fn classify_visibility(visibility: &Visibility) -> VisibilityTier {
+  match visibility {
+    Visibility::Public(_) => VisibilityTier::Public,
+    Visibility::Restricted(restricted) => {
+      if restricted.path.is_ident("self") && restricted.in_token.is_none() {
+        VisibilityTier::Private
       } else {
-        VisTier::CrateRestricted
+        VisibilityTier::CrateRestricted
       }
     }
-    Visibility::Inherited => VisTier::Private,
+    Visibility::Inherited => VisibilityTier::Private,
   }
 }
 
 struct ModSortEntry<'a> {
-  item_idx: usize,
+  item_index: usize,
   item_mod: &'a ItemMod,
-  tier: VisTier,
+  tier: VisibilityTier,
   name: String,
   line: usize,
 }
 
 fn check_nested_mod_sorting(
-  ctx: &SourceLineCtx<'_>,
-  mod_attrs: &[Attribute],
+  context: &SourceLineContext<'_>,
+  mod_attributes: &[Attribute],
   items: &[Item],
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let mut mod_entries = Vec::new();
-  for (idx, item) in items.iter().enumerate() {
+  for (index, item) in items.iter().enumerate() {
     if let Item::Mod(item_mod) = item
       && !is_cfg_test_mod(item_mod)
     {
       mod_entries.push(ModSortEntry {
-        item_idx: idx,
+        item_index: index,
         item_mod,
-        tier: classify_vis(&item_mod.vis),
+        tier: classify_visibility(&item_mod.vis),
         name: item_mod.ident.to_string(),
         line: item_mod.ident.span().start().line,
       });
     }
   }
-  validate_mod_sequence_sorted(ctx, mod_attrs, items, &mod_entries, diags);
+  validate_mod_sequence_sorted(context, mod_attributes, items, &mod_entries, diagnostics);
   for entry in &mod_entries {
     if let Some((_, inner_items)) = &entry.item_mod.content {
-      check_nested_mod_sorting(ctx, &entry.item_mod.attrs, inner_items, diags);
+      check_nested_mod_sorting(context, &entry.item_mod.attrs, inner_items, diagnostics);
     }
   }
 }
 
 fn validate_mod_sequence_sorted(
-  ctx: &SourceLineCtx<'_>,
-  enclosing_attrs: &[Attribute],
+  context: &SourceLineContext<'_>,
+  enclosing_attributes: &[Attribute],
   items: &[Item],
   mod_entries: &[ModSortEntry<'_>],
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   if mod_entries.len() < 2 {
     return;
   }
-  let source = ctx.source;
-  let mut prev_mod: Option<(VisTier, &str, usize)> = None;
+  let source = context.source;
+  let mut previous_mod: Option<(VisibilityTier, &str, usize)> = None;
   let mut violations: Vec<PendingViolation> = Vec::new();
   for entry in mod_entries {
-    if let Some((prev_tier, prev_name, prev_line)) = prev_mod
-      && (entry.tier, entry.name.as_str()) < (prev_tier, prev_name)
+    if let Some((previous_tier, previous_name, previous_line)) = previous_mod
+      && (entry.tier, entry.name.as_str()) < (previous_tier, previous_name)
     {
       let id_range = entry.item_mod.ident.span().byte_range();
       let span = (id_range.start <= id_range.end
@@ -174,37 +175,38 @@ fn validate_mod_sequence_sorted(
         line: entry.line,
         span,
         message: format!(
-          "Out-of-order `mod {}` after `mod {prev_name}` (line {prev_line}); sort non-test `mod` declarations by visibility (`pub` -> `pub(crate)`/`pub(super)` -> private) and alphabetically.",
+          "Out-of-order `mod {}` after `mod {previous_name}` (line {previous_line}); sort non-test `mod` declarations by visibility (`pub` -> `pub(crate)`/`pub(super)` -> private) and alphabetically.",
           entry.name
         ),
       });
     } else {
-      prev_mod = Some((entry.tier, entry.name.as_str(), entry.line));
+      previous_mod = Some((entry.tier, entry.name.as_str(), entry.line));
     }
   }
   if violations.is_empty() {
     return;
   }
 
-  let edits = build_mod_sort_edits(ctx, enclosing_attrs, items, mod_entries);
+  let edits = build_mod_sort_edits(context, enclosing_attributes, items, mod_entries);
   for violation in violations {
-    let mut diag = Diagnostic::error(ctx.rel, violation.line, "rust-mod-sorted", violation.message)
-      .with_edits(edits.clone());
-    if let Some(sp) = violation.span {
-      diag = diag.with_span(sp);
+    let mut diagnostic =
+      Diagnostic::error(context.path, violation.line, "rust-mod-sorted", violation.message)
+        .with_edits(edits.clone());
+    if let Some(span) = violation.span {
+      diagnostic = diagnostic.with_span(span);
     }
-    diags.push(diag);
+    diagnostics.push(diagnostic);
   }
 }
 
 fn build_mod_sort_edits(
-  ctx: &SourceLineCtx<'_>,
-  enclosing_attrs: &[Attribute],
+  context: &SourceLineContext<'_>,
+  enclosing_attributes: &[Attribute],
   items: &[Item],
   mod_entries: &[ModSortEntry<'_>],
 ) -> Vec<TextEdit> {
-  let source = ctx.source;
-  let lines = ctx.lines;
+  let source = context.source;
+  let lines = context.lines;
   let mut mod_spans = Vec::with_capacity(mod_entries.len());
   let mut line_bounds = Vec::with_capacity(mod_entries.len());
   for entry in mod_entries {
@@ -232,44 +234,44 @@ fn build_mod_sort_edits(
   });
 
   let line_distinct = line_bounds.windows(2).all(|w| w[0].1 < w[1].0)
-    && mod_spans.iter().zip(&line_bounds).all(|(sp, &(s_line, e_line))| {
-      let ls = lines.line_start(s_line);
-      let le = lines.line_content_end(source, e_line);
-      let lead_ok = source[ls..sp.start()].bytes().all(|b| b == b' ' || b == b'\t');
-      let tail = source[sp.end().min(le)..le].trim();
+    && mod_spans.iter().zip(&line_bounds).all(|(span, &(start_line, end_line))| {
+      let line_start = lines.line_start(start_line);
+      let line_end = lines.line_content_end(source, end_line);
+      let lead_ok = source[line_start..span.start()].bytes().all(|b| b == b' ' || b == b'\t');
+      let tail = source[span.end().min(line_end)..line_end].trim();
       lead_ok && (tail.is_empty() || is_plain_rust_comment_line(tail))
     });
 
   if !line_distinct {
-    return permute_same_line_mods(ctx, &mod_spans, &order);
+    return permute_same_line_mods(context, &mod_spans, &order);
   }
 
-  let initial_floor = inner_attr_floor_line(ctx, enclosing_attrs);
-  permute_line_distinct_mods(ctx, (items, initial_floor), mod_entries, &line_bounds, &order)
+  let initial_floor = inner_attribute_floor_line(context, enclosing_attributes);
+  permute_line_distinct_mods(context, (items, initial_floor), mod_entries, &line_bounds, &order)
 }
 
 fn permute_line_distinct_mods(
-  ctx: &SourceLineCtx<'_>,
+  context: &SourceLineContext<'_>,
   (items, initial_floor): (&[Item], usize),
   mod_entries: &[ModSortEntry<'_>],
   line_bounds: &[(usize, usize)],
   order: &[usize],
 ) -> Vec<TextEdit> {
-  let source = ctx.source;
-  let lines = ctx.lines;
+  let source = context.source;
+  let lines = context.lines;
   let mut slots = Vec::with_capacity(mod_entries.len());
   for (k, entry) in mod_entries.iter().enumerate() {
-    let (s_line, e_line) = line_bounds[k];
-    let floor_line = if entry.item_idx == 0 {
+    let (start_line, end_line) = line_bounds[k];
+    let floor_line = if entry.item_index == 0 {
       initial_floor
     } else {
-      let prev_end = items[entry.item_idx - 1].span().byte_range().end.min(source.len());
-      lines.line_at_offset(prev_end.saturating_sub(1)) + 1
+      let previous_end = items[entry.item_index - 1].span().byte_range().end.min(source.len());
+      lines.line_at_offset(previous_end.saturating_sub(1)) + 1
     };
     let unit_start_line = claim_attached_comment_start_line(
       lines,
       source,
-      s_line,
+      start_line,
       floor_line,
       is_plain_rust_comment_line,
     );
@@ -291,10 +293,10 @@ fn permute_line_distinct_mods(
         unit_start_line.saturating_sub(1),
         is_plain_rust_comment_line,
       ) || has_interleaved_unattached_comment(
-        ctx,
+        context,
         items,
-        mod_entries[k - 1].item_idx,
-        entry.item_idx,
+        mod_entries[k - 1].item_index,
+        entry.item_index,
       );
       if has_banner && permutation_crosses_barrier(order, k - 1) {
         return Vec::new();
@@ -302,27 +304,29 @@ fn permute_line_distinct_mods(
     }
     slots.push(ByteSpan::new(
       lines.line_start(unit_start_line),
-      lines.line_content_end(source, e_line),
+      lines.line_content_end(source, end_line),
     ));
   }
 
-  let sorted_texts: Vec<String> =
-    order.iter().map(|&orig| source[slots[orig].start()..slots[orig].end()].to_owned()).collect();
-  permute_slots(ctx.rel, source, &slots, &sorted_texts)
+  let sorted_texts: Vec<String> = order
+    .iter()
+    .map(|&origin| source[slots[origin].start()..slots[origin].end()].to_owned())
+    .collect();
+  permute_slots(context.path, source, &slots, &sorted_texts)
 }
 
 fn has_interleaved_unattached_comment(
-  ctx: &SourceLineCtx<'_>,
+  context: &SourceLineContext<'_>,
   items: &[Item],
-  prev_item_idx: usize,
-  curr_item_idx: usize,
+  previous_item_index: usize,
+  current_item_index: usize,
 ) -> bool {
-  let source = ctx.source;
-  let lines = ctx.lines;
-  for mid_idx in (prev_item_idx + 1)..curr_item_idx {
-    let prev_end = items[mid_idx - 1].span().byte_range().end.min(source.len());
-    let mid_floor = lines.line_at_offset(prev_end.saturating_sub(1)) + 1;
-    let mid_start = items[mid_idx].span().byte_range().start.min(source.len());
+  let source = context.source;
+  let lines = context.lines;
+  for mid_index in (previous_item_index + 1)..current_item_index {
+    let previous_end = items[mid_index - 1].span().byte_range().end.min(source.len());
+    let mid_floor = lines.line_at_offset(previous_end.saturating_sub(1)) + 1;
+    let mid_start = items[mid_index].span().byte_range().start.min(source.len());
     let mid_start_line = lines.line_at_offset(mid_start);
     let mid_claimed = claim_attached_comment_start_line(
       lines,
@@ -332,8 +336,8 @@ fn has_interleaved_unattached_comment(
       is_plain_rust_comment_line,
     );
     let mut saw_non_blank = false;
-    for line_no in mid_floor..mid_claimed {
-      if lines.is_blank_line(source, line_no) {
+    for line_number in mid_floor..mid_claimed {
+      if lines.is_blank_line(source, line_number) {
         if saw_non_blank {
           return true;
         }
@@ -345,17 +349,17 @@ fn has_interleaved_unattached_comment(
   false
 }
 
-fn inner_attr_floor_line(ctx: &SourceLineCtx<'_>, attrs: &[Attribute]) -> usize {
+fn inner_attribute_floor_line(context: &SourceLineContext<'_>, attributes: &[Attribute]) -> usize {
   let mut floor = 1usize;
-  for attr in attrs {
-    if matches!(attr.style, AttrStyle::Inner(_)) {
-      let mut end = attr.span().byte_range().end.min(ctx.source.len());
-      let bytes = ctx.source.as_bytes();
+  for attribute in attributes {
+    if matches!(attribute.style, AttrStyle::Inner(_)) {
+      let mut end = attribute.span().byte_range().end.min(context.source.len());
+      let bytes = context.source.as_bytes();
       while end > 0 && matches!(bytes[end - 1], b'\r' | b'\n') {
         end -= 1;
       }
       if end > 0 {
-        floor = floor.max(ctx.lines.line_at_offset(end - 1) + 1);
+        floor = floor.max(context.lines.line_at_offset(end - 1) + 1);
       }
     }
   }
@@ -363,37 +367,37 @@ fn inner_attr_floor_line(ctx: &SourceLineCtx<'_>, attrs: &[Attribute]) -> usize 
 }
 
 fn permute_same_line_mods(
-  ctx: &SourceLineCtx<'_>,
+  context: &SourceLineContext<'_>,
   mod_spans: &[ByteSpan],
   order: &[usize],
 ) -> Vec<TextEdit> {
   let first_start = mod_spans[0].start();
   let last_end = mod_spans[mod_spans.len() - 1].end();
-  if ctx.source[first_start..last_end].contains("//")
-    || ctx.source[first_start..last_end].contains("/*")
+  if context.source[first_start..last_end].contains("//")
+    || context.source[first_start..last_end].contains("/*")
   {
     return Vec::new();
   }
   let sorted_texts: Vec<String> = order
     .iter()
-    .map(|&idx| ctx.source[mod_spans[idx].start()..mod_spans[idx].end()].to_owned())
+    .map(|&i| context.source[mod_spans[i].start()..mod_spans[i].end()].to_owned())
     .collect();
-  permute_slots(ctx.rel, ctx.source, mod_spans, &sorted_texts)
+  permute_slots(context.path, context.source, mod_spans, &sorted_texts)
 }
 
 fn check_use_tree_roots(
-  rel: &RepoPath,
+  path: &RepoPath,
   line: usize,
   tree: &UseTree,
   external_crates: &BTreeSet<String>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   match tree {
-    UseTree::Path(path) => {
-      let root = path.ident.to_string();
+    UseTree::Path(use_path) => {
+      let root = use_path.ident.to_string();
       if !matches!(root.as_str(), "crate" | "self" | "super") && !external_crates.contains(&root) {
-        diags.push(Diagnostic::error(
-          rel,
+        diagnostics.push(Diagnostic::error(
+          path,
           line,
           "rust-use-prefix",
           format!(
@@ -404,7 +408,7 @@ fn check_use_tree_roots(
     }
     UseTree::Group(group) => {
       for child in &group.items {
-        check_use_tree_roots(rel, line, child, external_crates, diags);
+        check_use_tree_roots(path, line, child, external_crates, diagnostics);
       }
     }
     _ => {}
@@ -412,7 +416,7 @@ fn check_use_tree_roots(
 }
 
 fn is_cfg_test_mod(item_mod: &ItemMod) -> bool {
-  has_cfg_test_attrs(&item_mod.attrs)
+  has_cfg_test_attributes(&item_mod.attrs)
 }
 
 #[cfg(test)]

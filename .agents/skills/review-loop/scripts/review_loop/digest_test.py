@@ -5,7 +5,7 @@ from typing import cast
 
 from review_loop.digest import DigestSnapshot, build_structural_digest
 from review_loop.git_diff import MAX_INLINE_DIFF_CHARS, collect_changes
-from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_cmd
+from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_command
 
 
 def _seed_digest_repo(repo: Path) -> None:
@@ -42,12 +42,12 @@ def _seed_digest_repo(repo: Path) -> None:
     "  - Expanded TOML inline tables\n- [ ] SG-2b docs and tarski\n",
     encoding="utf-8",
   )
-  wf_dir = repo / ".github" / "workflows"
-  wf_dir.mkdir(parents=True)
-  (wf_dir / "ci.yaml").write_text(
+  workflows_dir = repo / ".github" / "workflows"
+  workflows_dir.mkdir(parents=True)
+  (workflows_dir / "ci.yaml").write_text(
     "name: CI\non:\n  pull_request:\n  workflow_dispatch:\n", encoding="utf-8"
   )
-  (wf_dir / "release.yaml").write_text(
+  (workflows_dir / "release.yaml").write_text(
     "name: Release\non:\n  push:\njobs:\n  b:\n    steps:\n      - run: cargo build --release\n",
     encoding="utf-8",
   )
@@ -57,19 +57,19 @@ def _seed_digest_repo(repo: Path) -> None:
   ui_set = repo / "web-ui" / "src" / "settings"
   ui_set.mkdir(parents=True)
   (ui_set / "color.settings.ts").write_text("const MAX_COLOR_STEPS = 1000;\n", encoding="utf-8")
-  for idx in range(6):
-    base_body = "\n".join(f"pub fn keep_{idx}_{j}() -> u32 {{ {j} }}" for j in range(16))
-    (repo / f"m{idx}.rs").write_text(f"{base_body}\n", encoding="utf-8")
+  for i in range(6):
+    base_body = "\n".join(f"pub fn keep_{i}_{j}() -> u32 {{ {j} }}" for j in range(16))
+    (repo / f"m{i}.rs").write_text(f"{base_body}\n", encoding="utf-8")
   git_commit_all(repo, "initial")
 
-  run_git_cmd(repo, "switch", "-c", "feature-branch")
+  run_git_command(repo, "switch", "-c", "feature-branch")
   sub = repo / "crates" / "app_core" / "src"
   sub.mkdir(parents=True)
-  for idx in range(6):
-    run_git_cmd(repo, "mv", f"m{idx}.rs", f"crates/app_core/src/m{idx}.rs")
-    base_body = "\n".join(f"pub fn keep_{idx}_{j}() -> u32 {{ {j} }}" for j in range(16))
-    extra = "\n".join(f"pub fn extra_{idx}_{k}(&mut self) {{}}" for k in range(10))
-    (sub / f"m{idx}.rs").write_text(
+  for i in range(6):
+    run_git_command(repo, "mv", f"m{i}.rs", f"crates/app_core/src/m{i}.rs")
+    base_body = "\n".join(f"pub fn keep_{i}_{j}() -> u32 {{ {j} }}" for j in range(16))
+    extra = "\n".join(f"pub fn extra_{i}_{k}(&mut self) {{}}" for k in range(10))
+    (sub / f"m{i}.rs").write_text(
       f'#[expect(clippy::suboptimal_flops, reason = "ok")]\n{base_body}\n{extra}\n',
       encoding="utf-8",
     )
@@ -88,7 +88,7 @@ def _seed_digest_repo(repo: Path) -> None:
   (repo / "tools_ci_test.py").write_text(
     f"from tools import helper\n{big_test_body}\n", encoding="utf-8"
   )
-  (wf_dir / "ci.yaml").write_text("name: CI\non:\n  pull_request:\n", encoding="utf-8")
+  (workflows_dir / "ci.yaml").write_text("name: CI\non:\n  pull_request:\n", encoding="utf-8")
   git_commit_all(repo, "Update wire, workflows, and large test")
 
 
@@ -103,8 +103,8 @@ def test_digest_covers_omitted_files_seams_review_map_and_roadmap(tmp_path: Path
   assert "tools_ci_test.py" in digest.omitted_summaries
   assert "test" in digest.omitted_summaries["tools_ci_test.py"]
   assert any(row.mixed_move_and_edit for row in digest.commit_seams)
-  assert any("[&mut self]" in sig for sig in digest.pub_signature_deltas)
-  assert any("[callback]" in sig for sig in digest.pub_signature_deltas)
+  assert any("[&mut self]" in signature for signature in digest.pub_signature_deltas)
+  assert any("[callback]" in signature for signature in digest.pub_signature_deltas)
   assert any("MAX_COLOR_STEPS = 4096" in c for c in digest.peer_constants)
   assert any("MAX_COLOR_STEPS = 1000" in c for c in digest.peer_constants)
   assert any(
@@ -146,7 +146,7 @@ def test_pass2_snapshot_delta_detects_new_public_signatures_and_suppressions(
   state_dir.mkdir(parents=True)
   (state_dir / "wire.rs").write_text("pub fn existing() {}\n", encoding="utf-8")
   git_commit_all(repo, "init")
-  run_git_cmd(repo, "switch", "-c", "delta-branch")
+  run_git_command(repo, "switch", "-c", "delta-branch")
   (state_dir / "wire.rs").write_text(
     '#[expect(clippy::suboptimal_flops, reason = "ok")]\npub fn existing() {}\n',
     encoding="utf-8",
@@ -186,14 +186,14 @@ def test_pass2_snapshot_delta_detects_new_public_signatures_and_suppressions(
     incremental_head=False,
   )
   assert mismatch_off.pass2_delta_markdown == ""
-  mismatch_inc = build_structural_digest(
+  mismatch_increased = build_structural_digest(
     collect_changes("HEAD", repo_root=repo),
     repo_root=repo,
     prior_snapshot=mismatched_prior,
     incremental_head=True,
   )
-  assert "pub const fn image_size" in mismatch_inc.pass2_delta_markdown
-  assert "`rust_expect`: `+1`" in mismatch_inc.pass2_delta_markdown
+  assert "pub const fn image_size" in mismatch_increased.pass2_delta_markdown
+  assert "`rust_expect`: `+1`" in mismatch_increased.pass2_delta_markdown
 
 
 def test_committed_range_reads_target_revision_loc_instead_of_dirty_worktree(
@@ -231,7 +231,7 @@ def test_file_fingerprints_detect_topology_changes_without_tripping_on_in_place_
   repo = init_git_repo(tmp_path)
   (repo / "lib.rs").write_text("pub const LIMIT: u32 = 1;\n", encoding="utf-8")
   git_commit_all(repo, "init")
-  run_git_cmd(repo, "switch", "-c", "in-place-fix")
+  run_git_command(repo, "switch", "-c", "in-place-fix")
   (repo / "lib.rs").write_text("pub const LIMIT: u32 = 4;\n", encoding="utf-8")
   git_commit_all(repo, "r1")
 

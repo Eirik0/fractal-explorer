@@ -6,14 +6,14 @@ use tarski_core::diagnostics::RepoPath;
 use super::{
   discover_repo_files,
   discover_workspace_crate_names,
-  is_same_directory,
+  is_same_dir,
   read_utf8,
   resolve_git_binary,
   unwrap_git_for_windows_shim,
 };
 
 #[test]
-fn canonical_directory_comparison_catches_dot_and_separator_aliases() {
+fn canonical_dir_comparison_catches_dot_and_separator_aliases() {
   let base = std::env::temp_dir().join(format!("tarski_cwd_canon_{}", std::process::id()));
   let other = std::env::temp_dir().join(format!("tarski_other_canon_{}", std::process::id()));
   fs::create_dir_all(&base).expect("create base");
@@ -21,8 +21,8 @@ fn canonical_directory_comparison_catches_dot_and_separator_aliases() {
 
   let canon = fs::canonicalize(&base).expect("canonicalize base");
   let dot_alias = base.join(".");
-  assert!(is_same_directory(&dot_alias, Some(&base), Some(&canon)));
-  assert!(!is_same_directory(&other, Some(&base), Some(&canon)));
+  assert!(is_same_dir(&dot_alias, Some(&base), Some(&canon)));
+  assert!(!is_same_dir(&other, Some(&base), Some(&canon)));
 
   drop(fs::remove_dir_all(&base));
   drop(fs::remove_dir_all(&other));

@@ -22,28 +22,28 @@ pub fn count_python_suppressions(source: &str, allow_report_any: bool) -> (usize
     return (0, 0);
   }
   let parsed = parse_python_315(source);
-  let mut boundary_sup = 0usize;
-  let mut other_sup = 0usize;
+  let mut boundary_suppressions = 0usize;
+  let mut other_suppressions = 0usize;
   for token in parsed.tokens() {
     if token.kind() != TokenKind::Comment {
       continue;
     }
     let end = token.range().end().to_usize().min(source.len());
     let start = token.range().start().to_usize().min(end);
-    let (is_boundary, is_unauth) =
+    let (is_boundary, is_unauthorized) =
       classify_comment_suppression(&source[start..end], allow_report_any);
-    boundary_sup += usize::from(is_boundary);
-    other_sup += usize::from(is_unauth);
+    boundary_suppressions += usize::from(is_boundary);
+    other_suppressions += usize::from(is_unauthorized);
   }
-  (boundary_sup, other_sup)
+  (boundary_suppressions, other_suppressions)
 }
 
 pub(super) fn check_python_comments_and_suppressions(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
   tokens: &Tokens,
   allow_report_any: bool,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   for token in tokens {
     if token.kind() != TokenKind::Comment {
@@ -53,9 +53,9 @@ pub(super) fn check_python_comments_and_suppressions(
     let text = &source[span.start()..span.end()];
     let (_, is_unauthorized) = classify_comment_suppression(text, allow_report_any);
     if is_unauthorized {
-      diags.push(
+      diagnostics.push(
         Diagnostic::error(
-          rel,
+          path,
           line,
           RULE_NO_SUPPRESSION,
           "Naked Python lint/type suppression comment is forbidden.",
@@ -63,7 +63,7 @@ pub(super) fn check_python_comments_and_suppressions(
         .with_span(span),
       );
     }
-    check_comment_text_with_span(rel, line, Some(span), text, diags);
+    check_comment_text_with_span(path, line, Some(span), text, diagnostics);
   }
 }
 
@@ -76,12 +76,12 @@ fn classify_comment_suppression(comment_text: &str, allow_report_any: bool) -> (
   let mut pyright_ignore_count = 0usize;
   let mut all_pyright_ignores_exact_report_any = true;
 
-  for (pos, &byte) in bytes.iter().enumerate() {
-    if byte != b'#' || (pos > 0 && !matches!(bytes[pos - 1], b' ' | b'#')) {
+  for (offset, &byte) in bytes.iter().enumerate() {
+    if byte != b'#' || (offset > 0 && !matches!(bytes[offset - 1], b' ' | b'#')) {
       continue;
     }
-    let single_hash_boundary = pos == 0 || bytes[pos - 1] == b' ';
-    let tail = &normalized[pos + 1..];
+    let single_hash_boundary = offset == 0 || bytes[offset - 1] == b' ';
+    let tail = &normalized[offset + 1..];
     let after_hash = tail.strip_prefix(' ').unwrap_or(tail);
 
     if matches_type_ignore(after_hash) {
@@ -97,10 +97,11 @@ fn classify_comment_suppression(comment_text: &str, allow_report_any: bool) -> (
       }
       if starts_with_word_ci(segment, "ignore") {
         pyright_ignore_count += 1;
-        let seg_end =
-          normalized[pos + 1..].find('#').map_or(normalized.len(), |rel_hash| pos + 1 + rel_hash);
-        let full_seg = normalized[pos..seg_end].trim();
-        if !single_hash_boundary || !is_exact_pyright_report_any(full_seg) {
+        let segment_end = normalized[offset + 1..]
+          .find('#')
+          .map_or(normalized.len(), |relative_hash| offset + 1 + relative_hash);
+        let full_segment = normalized[offset..segment_end].trim();
+        if !single_hash_boundary || !is_exact_pyright_report_any(full_segment) {
           all_pyright_ignores_exact_report_any = false;
         }
       }
@@ -141,13 +142,13 @@ fn matches_noqa_tail(s: &str) -> bool {
 }
 
 fn has_pyright_mode_or_rule_directive(segment: &str) -> bool {
-  for raw_tok in segment.split(',') {
-    let tok = raw_tok.trim();
-    if PYRIGHT_MODE_DIRECTIVES.iter().any(|mode| tok.eq_ignore_ascii_case(mode)) {
+  for raw_token in segment.split(',') {
+    let token = raw_token.trim();
+    if PYRIGHT_MODE_DIRECTIVES.iter().any(|mode| token.eq_ignore_ascii_case(mode)) {
       return true;
     }
-    if let Some((lhs, _)) = tok.split_once('=')
-      && strip_prefix_ci(lhs.trim(), "report").is_some()
+    if let Some((left, _)) = token.split_once('=')
+      && strip_prefix_ci(left.trim(), "report").is_some()
     {
       return true;
     }
@@ -167,8 +168,8 @@ fn is_exact_pyright_report_any(segment: &str) -> bool {
 
 fn strip_tag_colon<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
   let after_tag = strip_prefix_ci(s, tag)?;
-  let after_opt_space = after_tag.strip_prefix(' ').unwrap_or(after_tag);
-  let after_colon = after_opt_space.strip_prefix(':')?;
+  let after_optional_space = after_tag.strip_prefix(' ').unwrap_or(after_tag);
+  let after_colon = after_optional_space.strip_prefix(':')?;
   Some(after_colon.strip_prefix(' ').unwrap_or(after_colon))
 }
 
@@ -185,11 +186,14 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix_ascii_lower: &str) -> Option<&'a str> 
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle_ascii_lower: &str) -> bool {
-  let n_bytes = needle_ascii_lower.as_bytes();
-  if n_bytes.is_empty() {
+  let needle_bytes = needle_ascii_lower.as_bytes();
+  if needle_bytes.is_empty() {
     return true;
   }
-  haystack.as_bytes().windows(n_bytes.len()).any(|win| win.eq_ignore_ascii_case(n_bytes))
+  haystack
+    .as_bytes()
+    .windows(needle_bytes.len())
+    .any(|window| window.eq_ignore_ascii_case(needle_bytes))
 }
 
 fn collapse_ascii_whitespace(raw: &str) -> String {

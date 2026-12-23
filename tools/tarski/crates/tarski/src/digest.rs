@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use tarski_core::config::{DEFAULT_CONFIG_NAME, TarskiConfig, has_ext, parse_config};
-use tarski_core::diagnostics::{LintError, RepoPath, normalize_rel_path};
+use tarski_core::config::{DEFAULT_CONFIG_NAME, TarskiConfig, has_extension, parse_config};
+use tarski_core::diagnostics::{RepoPath, TarskiError, normalize_relative_path};
 use tarski_core::vfs::RepoVfs;
 
 use self::constants::{ExtractedConstant, extract_rust_constants, extract_ts_constants};
@@ -20,7 +20,7 @@ use self::surface::{analyze_rust_surface, analyze_ts_surface};
 use crate::metrics::{
   S0_S2_RADAR_LINE_THRESHOLD,
   S1_PROD_RADAR_LINE_THRESHOLD,
-  collect_near_ceiling_directories,
+  collect_near_ceiling_dirs,
   collect_s0_s2_large_modules,
   collect_s1_large_prod_modules,
   is_s0_s2_radar_candidate,
@@ -40,7 +40,7 @@ const MINIMAL_DIGEST_POLICY_TOML: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-max_directory_stems = 12
+max_dir_stems = 12
 max_doc_fence_columns = 100
 waivers_path = \"tarski_waivers.toml\"
 ";
@@ -91,14 +91,14 @@ struct DigestResponse {
   constants: Vec<ExtractedConstant>,
   roadmap_horizon: String,
   s1_large_prod_modules: Vec<String>,
-  near_ceiling_directories: Vec<String>,
+  near_ceiling_dirs: Vec<String>,
   s0_s2_large_modules: Vec<String>,
 }
 
 #[derive(Default)]
 struct DigestRadars {
   s1_large_prod_modules: Vec<String>,
-  near_ceiling_directories: Vec<String>,
+  near_ceiling_dirs: Vec<String>,
   s0_s2_large_modules: Vec<String>,
 }
 
@@ -106,57 +106,64 @@ pub(crate) fn run_digest_json(
   repo_root: &Path,
   request_json: &str,
   repo_workspace_crates: &BTreeSet<String>,
-) -> Result<String, LintError> {
-  let mut req: DigestRequest = serde_json::from_str(request_json).map_err(|err| {
-    LintError::Parse { path: RepoPath::new("digest-request.json"), message: err.to_string() }
+) -> Result<String, TarskiError> {
+  let mut request: DigestRequest = serde_json::from_str(request_json).map_err(|error| {
+    TarskiError::Parse { path: RepoPath::new("digest-request.json"), message: error.to_string() }
   })?;
-  req.workspace_crates = req
+  request.workspace_crates = request
     .workspace_crates
     .into_iter()
     .map(|name| name.replace('-', "_"))
     .chain(repo_workspace_crates.iter().map(|name| name.replace('-', "_")))
     .collect();
-  let repo_cfg = load_digest_repo_config(repo_root);
+  let repo_config = load_digest_repo_config(repo_root);
   let empty_allowed = BTreeSet::new();
-  let allowed_suppressions =
-    repo_cfg.as_ref().map_or(&empty_allowed, |cfg| &cfg.topology.allowed_suppression_paths);
-  let mut resp = evaluate_digest(&req, allowed_suppressions);
-  let radars = collect_digest_radars(repo_root, repo_cfg.as_ref(), &req);
-  resp.s1_large_prod_modules = radars.s1_large_prod_modules;
-  resp.near_ceiling_directories = radars.near_ceiling_directories;
-  resp.s0_s2_large_modules = radars.s0_s2_large_modules;
-  serde_json::to_string(&resp).map_err(|err| LintError::Parse {
+  let allowed_suppressions = repo_config
+    .as_ref()
+    .map_or(&empty_allowed, |config| &config.topology.allowed_suppression_paths);
+  let mut response = evaluate_digest(&request, allowed_suppressions);
+  let radars = collect_digest_radars(repo_root, repo_config.as_ref(), &request);
+  response.s1_large_prod_modules = radars.s1_large_prod_modules;
+  response.near_ceiling_dirs = radars.near_ceiling_dirs;
+  response.s0_s2_large_modules = radars.s0_s2_large_modules;
+  serde_json::to_string(&response).map_err(|error| TarskiError::Parse {
     path: RepoPath::new("digest-response.json"),
-    message: err.to_string(),
+    message: error.to_string(),
   })
 }
 
 fn evaluate_digest(
-  req: &DigestRequest,
+  request: &DigestRequest,
   allowed_suppression_paths: &BTreeSet<RepoPath>,
 ) -> DigestResponse {
-  let mut acc = DigestAccumulator::default();
+  let mut accumulator = DigestAccumulator::default();
 
-  for pair in &req.file_pairs {
-    let norm = normalize_rel_path(&pair.path);
-    process_file_pair(&norm, pair, &req.workspace_crates, allowed_suppression_paths, &mut acc);
+  for pair in &request.file_pairs {
+    let norm = normalize_relative_path(&pair.path);
+    process_file_pair(
+      &norm,
+      pair,
+      &request.workspace_crates,
+      allowed_suppression_paths,
+      &mut accumulator,
+    );
   }
 
-  acc.gov_totals.retain(|_, delta| *delta != 0);
+  accumulator.governance_totals.retain(|_, delta| *delta != 0);
   let mut constants = Vec::new();
-  for cf in &req.constant_files {
-    let norm = normalize_rel_path(&cf.path);
-    if has_ext(&norm, "rs") {
+  for cf in &request.constant_files {
+    let norm = normalize_relative_path(&cf.path);
+    if has_extension(&norm, "rs") {
       constants.extend(extract_rust_constants(&norm, &cf.text));
-    } else if has_ext(&norm, "ts") {
+    } else if has_extension(&norm, "ts") {
       constants.extend(extract_ts_constants(&norm, &cf.text));
-    } else if has_ext(&norm, "py") {
+    } else if has_extension(&norm, "py") {
       constants.extend(extract_python_constants(&norm, &cf.text));
     }
   }
 
   let mut roadmap_blocks = Vec::new();
-  for rf in &req.roadmap_files {
+  for rf in &request.roadmap_files {
     roadmap_blocks.extend(extract_active_roadmap_sections(
       &rf.text,
       rf.heading_level,
@@ -165,52 +172,54 @@ fn evaluate_digest(
   }
 
   DigestResponse {
-    signature_deltas: acc.sig_deltas,
-    added_signatures: acc.added_sigs,
-    added_imports: acc.added_imports,
-    governance_delta: acc.gov_totals,
+    signature_deltas: accumulator.signature_deltas,
+    added_signatures: accumulator.added_signatures,
+    added_imports: accumulator.added_imports,
+    governance_delta: accumulator.governance_totals,
     constants,
     roadmap_horizon: roadmap_blocks.join("\n\n"),
     s1_large_prod_modules: Vec::new(),
-    near_ceiling_directories: Vec::new(),
+    near_ceiling_dirs: Vec::new(),
     s0_s2_large_modules: Vec::new(),
   }
 }
 
 fn collect_digest_radars(
   repo_root: &Path,
-  repo_cfg: Option<&TarskiConfig>,
-  req: &DigestRequest,
+  repo_config: Option<&TarskiConfig>,
+  request: &DigestRequest,
 ) -> DigestRadars {
-  let Some(cfg) = repo_cfg else {
+  let Some(config) = repo_config else {
     return DigestRadars::default();
   };
   let mut s1_counts: BTreeMap<RepoPath, usize> = BTreeMap::new();
   let mut s0_s2_counts: BTreeMap<RepoPath, usize> = BTreeMap::new();
   let mut all_files: BTreeSet<RepoPath> = BTreeSet::new();
 
-  if req.target_rev.is_empty() {
+  if request.target_rev.is_empty() {
     if let Ok(files) = discover_repo_files(repo_root) {
       all_files.extend(files.iter().cloned());
       let radar_files: Vec<_> = files
         .iter()
-        .filter(|rel| is_s1_radar_candidate(cfg, rel) || is_s0_s2_radar_candidate(cfg, rel))
+        .filter(|path| {
+          is_s1_radar_candidate(config, path) || is_s0_s2_radar_candidate(config, path)
+        })
         .cloned()
         .collect();
       if let Ok(vfs) = RepoVfs::from_disk_paths(repo_root, &radar_files) {
-        if let Ok(on_disk) = collect_s1_large_prod_modules(&vfs, cfg) {
-          for (lines, rel) in on_disk {
-            s1_counts.insert(rel, lines);
+        if let Ok(on_disk) = collect_s1_large_prod_modules(&vfs, config) {
+          for (lines, path) in on_disk {
+            s1_counts.insert(path, lines);
           }
         }
-        if let Ok(on_disk) = collect_s0_s2_large_modules(&vfs, cfg) {
-          for (lines, rel) in on_disk {
-            s0_s2_counts.insert(rel, lines);
+        if let Ok(on_disk) = collect_s0_s2_large_modules(&vfs, config) {
+          for (lines, path) in on_disk {
+            s0_s2_counts.insert(path, lines);
           }
         }
       }
     }
-    for pair in &req.file_pairs {
+    for pair in &request.file_pairs {
       let Ok(path) = RepoPath::try_new(&pair.path) else {
         continue;
       };
@@ -218,15 +227,15 @@ fn collect_digest_radars(
         all_files.insert(path.clone());
       }
       let lines = pair.target_text.lines().count();
-      if is_s1_radar_candidate(cfg, &path) {
+      if is_s1_radar_candidate(config, &path) {
         update_radar_count(&mut s1_counts, &path, lines, S1_PROD_RADAR_LINE_THRESHOLD);
       }
-      if is_s0_s2_radar_candidate(cfg, &path) {
+      if is_s0_s2_radar_candidate(config, &path) {
         update_radar_count(&mut s0_s2_counts, &path, lines, S0_S2_RADAR_LINE_THRESHOLD);
       }
     }
   } else if let Some((rev_files, rev_s1, rev_s0_s2)) =
-    collect_radars_at_git_rev(repo_root, cfg, &req.target_rev)
+    collect_radars_at_git_rev(repo_root, config, &request.target_rev)
   {
     all_files.extend(rev_files);
     s1_counts = rev_s1;
@@ -234,44 +243,44 @@ fn collect_digest_radars(
   }
 
   let file_vec: Vec<RepoPath> = all_files.into_iter().collect();
-  let cap = cfg.general.max_directory_stems;
-  let near_ceiling_directories = collect_near_ceiling_directories(&file_vec, cfg)
+  let cap = config.general.max_dir_stems;
+  let near_ceiling_dirs = collect_near_ceiling_dirs(&file_vec, config)
     .into_iter()
     .map(|(count, dir)| format!("{dir} ({count}/{cap} stems)"))
     .collect();
 
   DigestRadars {
     s1_large_prod_modules: format_large_module_rows(s1_counts),
-    near_ceiling_directories,
+    near_ceiling_dirs,
     s0_s2_large_modules: format_large_module_rows(s0_s2_counts),
   }
 }
 
 fn update_radar_count(
   counts: &mut BTreeMap<RepoPath, usize>,
-  rel: &RepoPath,
+  path: &RepoPath,
   lines: usize,
   threshold: usize,
 ) {
   if lines > threshold {
-    counts.insert(rel.clone(), lines);
+    counts.insert(path.clone(), lines);
   } else {
-    counts.remove(rel);
+    counts.remove(path);
   }
 }
 
 fn format_large_module_rows(counts: BTreeMap<RepoPath, usize>) -> Vec<String> {
   let mut rows: Vec<(usize, RepoPath)> =
-    counts.into_iter().map(|(rel, lines)| (lines, rel)).collect();
+    counts.into_iter().map(|(path, lines)| (lines, path)).collect();
   rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-  rows.into_iter().map(|(lines, rel)| format!("{rel} ({lines} lines)")).collect()
+  rows.into_iter().map(|(lines, path)| format!("{path} ({lines} lines)")).collect()
 }
 
 type RevRadarData = (Vec<RepoPath>, BTreeMap<RepoPath, usize>, BTreeMap<RepoPath, usize>);
 
 fn collect_radars_at_git_rev(
   repo_root: &Path,
-  cfg: &TarskiConfig,
+  config: &TarskiConfig,
   target_rev: &str,
 ) -> Option<RevRadarData> {
   validate_git_ref(target_rev).ok()?;
@@ -281,18 +290,18 @@ fn collect_radars_at_git_rev(
     raw_tree.split('\0').filter_map(|entry| RepoPath::try_new(entry).ok()).collect();
   let candidates: Vec<RepoPath> = rev_files
     .iter()
-    .filter(|rel| is_s1_radar_candidate(cfg, rel) || is_s0_s2_radar_candidate(cfg, rel))
+    .filter(|path| is_s1_radar_candidate(config, path) || is_s0_s2_radar_candidate(config, path))
     .cloned()
     .collect();
   let blobs = read_git_blobs_at_rev(repo_root, target_rev, &candidates).ok()?;
   let mut s1_counts = BTreeMap::new();
   let mut s0_s2_counts = BTreeMap::new();
-  for (rel, text) in blobs {
+  for (path, text) in blobs {
     let lines = text.lines().count();
-    if is_s1_radar_candidate(cfg, &rel) && lines > S1_PROD_RADAR_LINE_THRESHOLD {
-      s1_counts.insert(rel, lines);
-    } else if is_s0_s2_radar_candidate(cfg, &rel) && lines > S0_S2_RADAR_LINE_THRESHOLD {
-      s0_s2_counts.insert(rel, lines);
+    if is_s1_radar_candidate(config, &path) && lines > S1_PROD_RADAR_LINE_THRESHOLD {
+      s1_counts.insert(path, lines);
+    } else if is_s0_s2_radar_candidate(config, &path) && lines > S0_S2_RADAR_LINE_THRESHOLD {
+      s0_s2_counts.insert(path, lines);
     }
   }
   Some((rev_files, s1_counts, s0_s2_counts))
@@ -317,10 +326,10 @@ fn load_digest_repo_config(repo_root: &Path) -> Option<TarskiConfig> {
 
 #[derive(Default)]
 struct DigestAccumulator {
-  sig_deltas: Vec<String>,
-  added_sigs: Vec<String>,
+  signature_deltas: Vec<String>,
+  added_signatures: Vec<String>,
   added_imports: Vec<String>,
-  gov_totals: BTreeMap<String, i64>,
+  governance_totals: BTreeMap<String, i64>,
 }
 
 fn process_file_pair(
@@ -328,76 +337,94 @@ fn process_file_pair(
   pair: &FilePairInput,
   workspace_crates: &BTreeSet<String>,
   allowed_suppression_paths: &BTreeSet<RepoPath>,
-  acc: &mut DigestAccumulator,
+  accumulator: &mut DigestAccumulator,
 ) {
-  let include_sigs = pair.role == "prod";
-  let include_imps = matches!(pair.role.as_str(), "prod" | "test");
-  let include_gov = matches!(pair.role.as_str(), "prod" | "config") && !has_ext(norm, "md");
+  let include_signatures = pair.role == "prod";
+  let include_imports = matches!(pair.role.as_str(), "prod" | "test");
+  let include_governance =
+    matches!(pair.role.as_str(), "prod" | "config") && !has_extension(norm, "md");
 
-  if has_ext(norm, "rs") {
-    let base = analyze_rust_surface(&pair.base_text, include_sigs, workspace_crates);
-    let target = analyze_rust_surface(&pair.target_text, include_sigs, workspace_crates);
+  if has_extension(norm, "rs") {
+    let base = analyze_rust_surface(&pair.base_text, include_signatures, workspace_crates);
+    let target = analyze_rust_surface(&pair.target_text, include_signatures, workspace_crates);
     record_set_deltas(
-      (norm, &pair.role, include_imps),
-      (&base.sigs, &target.sigs),
+      (norm, &pair.role, include_imports),
+      (&base.signatures, &target.signatures),
       (&base.imports, &target.imports),
-      acc,
+      accumulator,
     );
-    if include_gov {
-      merge_gov_delta(&mut acc.gov_totals, &base.gov, &target.gov);
+    if include_governance {
+      merge_governance_delta(
+        &mut accumulator.governance_totals,
+        &base.governance,
+        &target.governance,
+      );
     }
-  } else if has_ext(norm, "ts") {
-    let base = analyze_ts_surface(norm, &pair.base_text, include_sigs);
-    let target = analyze_ts_surface(norm, &pair.target_text, include_sigs);
+  } else if has_extension(norm, "ts") {
+    let base = analyze_ts_surface(norm, &pair.base_text, include_signatures);
+    let target = analyze_ts_surface(norm, &pair.target_text, include_signatures);
     record_set_deltas(
-      (norm, &pair.role, include_imps),
-      (&base.sigs, &target.sigs),
+      (norm, &pair.role, include_imports),
+      (&base.signatures, &target.signatures),
       (&base.imports, &target.imports),
-      acc,
+      accumulator,
     );
-    if include_gov {
-      merge_gov_delta(&mut acc.gov_totals, &base.gov, &target.gov);
+    if include_governance {
+      merge_governance_delta(
+        &mut accumulator.governance_totals,
+        &base.governance,
+        &target.governance,
+      );
     }
-  } else if has_ext(norm, "py") {
+  } else if has_extension(norm, "py") {
     let allow_report_any = allowed_suppression_paths.contains(norm);
     let base = analyze_python_surface(&pair.base_text, &pair.role, allow_report_any);
     let target = analyze_python_surface(&pair.target_text, &pair.role, allow_report_any);
     record_set_deltas(
-      (norm, &pair.role, include_imps),
-      (&base.sigs, &target.sigs),
+      (norm, &pair.role, include_imports),
+      (&base.signatures, &target.signatures),
       (&base.imports, &target.imports),
-      acc,
+      accumulator,
     );
-    if include_imps {
-      merge_gov_delta(&mut acc.gov_totals, &base.gov, &target.gov);
+    if include_imports {
+      merge_governance_delta(
+        &mut accumulator.governance_totals,
+        &base.governance,
+        &target.governance,
+      );
     }
-  } else if include_gov {
-    update_config_governance(norm, &pair.base_text, &pair.target_text, &mut acc.gov_totals);
+  } else if include_governance {
+    update_config_governance(
+      norm,
+      &pair.base_text,
+      &pair.target_text,
+      &mut accumulator.governance_totals,
+    );
   }
 }
 
 fn record_set_deltas(
   meta: (&str, &str, bool),
-  sigs: (&BTreeSet<String>, &BTreeSet<String>),
-  imps: (&BTreeSet<String>, &BTreeSet<String>),
-  acc: &mut DigestAccumulator,
+  signatures: (&BTreeSet<String>, &BTreeSet<String>),
+  imports: (&BTreeSet<String>, &BTreeSet<String>),
+  accumulator: &mut DigestAccumulator,
 ) {
-  let (norm, role, include_imps) = meta;
-  for removed in sigs.0.difference(sigs.1) {
-    acc.sig_deltas.push(format!("- {norm} :: {removed}"));
+  let (norm, role, include_imports) = meta;
+  for removed in signatures.0.difference(signatures.1) {
+    accumulator.signature_deltas.push(format!("- {norm} :: {removed}"));
   }
-  for added in sigs.1.difference(sigs.0) {
-    acc.sig_deltas.push(format!("+ {norm} :: {added}"));
-    acc.added_sigs.push(format!("{norm} :: {added}"));
+  for added in signatures.1.difference(signatures.0) {
+    accumulator.signature_deltas.push(format!("+ {norm} :: {added}"));
+    accumulator.added_signatures.push(format!("{norm} :: {added}"));
   }
-  if include_imps {
-    for imp in imps.1.difference(imps.0) {
-      acc.added_imports.push(format!("[{role}] {norm} -> {imp}"));
+  if include_imports {
+    for import in imports.1.difference(imports.0) {
+      accumulator.added_imports.push(format!("[{role}] {norm} -> {import}"));
     }
   }
 }
 
-fn merge_gov_delta(
+fn merge_governance_delta(
   totals: &mut BTreeMap<String, i64>,
   base: &BTreeMap<String, i64>,
   target: &BTreeMap<String, i64>,
@@ -415,17 +442,17 @@ fn update_config_governance(
   norm: &str,
   base_text: &str,
   target_text: &str,
-  gov_totals: &mut BTreeMap<String, i64>,
+  governance_totals: &mut BTreeMap<String, i64>,
 ) {
   if norm.ends_with("mutants.toml") {
     let delta = count_mutants_exclusions(target_text) - count_mutants_exclusions(base_text);
     if delta != 0 {
-      *gov_totals.entry("mutants_exclusions".to_owned()).or_insert(0) += delta;
+      *governance_totals.entry("mutants_exclusions".to_owned()).or_insert(0) += delta;
     }
-  } else if norm.starts_with("tools/dictionaries/") && has_ext(norm, "txt") {
+  } else if norm.starts_with("tools/dictionaries/") && has_extension(norm, "txt") {
     let delta = count_nonempty_lines(target_text) - count_nonempty_lines(base_text);
     if delta != 0 {
-      *gov_totals.entry("dictionary_entries".to_owned()).or_insert(0) += delta;
+      *governance_totals.entry("dictionary_entries".to_owned()).or_insert(0) += delta;
     }
   }
 }
@@ -434,16 +461,16 @@ fn count_mutants_exclusions(raw: &str) -> i64 {
   if raw.trim().is_empty() {
     return 0;
   }
-  let Ok(val) = toml::from_str::<toml::Value>(raw) else {
+  let Ok(value) = toml::from_str::<toml::Value>(raw) else {
     return 0;
   };
-  let Some(table) = val.as_table() else {
+  let Some(table) = value.as_table() else {
     return 0;
   };
   table
     .iter()
     .filter(|(k, _)| k.starts_with("exclude_"))
-    .map(|(_, v)| v.as_array().map_or(1, |arr| i64::try_from(arr.len()).unwrap_or(0)))
+    .map(|(_, v)| v.as_array().map_or(1, |array| i64::try_from(array.len()).unwrap_or(0)))
     .sum()
 }
 

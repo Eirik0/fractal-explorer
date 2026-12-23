@@ -8,16 +8,16 @@ mod cspell;
 mod doc_parity;
 mod manifest_freshness;
 mod naming_and_budgets;
-mod prop_tests;
+mod prop_hygiene;
 mod strata_and_deps;
 mod target_dag;
 mod test_layout;
 mod toolchain_parity;
 
-pub(crate) use self::cspell::{DICTIONARIES_DIR_PREFIX, DICTIONARY_FILE_EXT};
+pub(crate) use self::cspell::{DICTIONARIES_DIR_PREFIX, DICTIONARY_FILE_EXTENSION};
 pub use self::strata_and_deps::collect_static_import_pairs;
 use crate::config::TarskiConfig;
-use crate::diagnostics::{Diagnostic, LintError, RepoPath};
+use crate::diagnostics::{Diagnostic, RepoPath, TarskiError};
 use crate::vfs::RepoVfs;
 
 pub(crate) const ROOT_PARITY_FILES: &[&str] = &[
@@ -36,61 +36,61 @@ pub(crate) const ROOT_PARITY_FILES: &[&str] = &[
 pub(crate) const TREE_WATCHED_FILENAMES: &[&str] =
   &[config_sort::CARGO_MANIFEST_NAME, "package.json", "tsconfig*.json"];
 pub(crate) const TREE_WATCHED_EXTRA_EXTENSIONS: &[&str] =
-  &["json", "toml", DICTIONARY_FILE_EXT, "yaml", "yml"];
+  &["json", "toml", DICTIONARY_FILE_EXTENSION, "yaml", "yml"];
 
 pub(crate) fn check_topology_non_rust(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
-) -> Result<Vec<Diagnostic>, LintError> {
+  config: &TarskiConfig,
+) -> Result<Vec<Diagnostic>, TarskiError> {
   let files = vfs.files();
-  let mut diags = Vec::new();
+  let mut diagnostics = Vec::new();
 
-  naming_and_budgets::check_filenames_barrels_and_extensions(cfg, files, &mut diags);
-  naming_and_budgets::check_file_budgets(vfs, cfg, &mut diags);
-  naming_and_budgets::check_directory_stems_and_empty_dirs(vfs, cfg, &mut diags);
-  naming_and_budgets::check_directory_naming(vfs, &mut diags);
-  strata_and_deps::check_stratum_import_isolation(vfs, cfg, &mut diags)?;
-  strata_and_deps::check_s1_dependency_bounds(vfs, cfg, None, &mut diags)?;
-  target_dag::check_target_dag_and_portability(vfs, cfg, &mut diags)?;
-  manifest_freshness::check_manifest_freshness(vfs, cfg, &mut diags)?;
-  test_layout::check_colocated_tests_and_it_roots(vfs, cfg, &mut diags)?;
-  test_layout::check_prod_tsconfig_test_exclusions(vfs, cfg, &mut diags)?;
-  prop_tests::check_property_test_hygiene(vfs, &mut diags)?;
-  toolchain_parity::check_toolchain_and_duplicate_crate_parity(vfs, &mut diags)?;
-  doc_parity::check_agents_md_budget(vfs, cfg, &mut diags);
-  doc_parity::check_markdown_links(vfs, cfg, &mut diags)?;
-  doc_parity::check_doc_path_parity(vfs, cfg, &mut diags)?;
-  doc_parity::check_doc_command_parity(vfs, cfg, &mut diags)?;
-  config_sort::check_config_sorting(vfs, cfg, &mut diags)?;
-  cspell::check_cspell_and_dictionaries(vfs, &mut diags)?;
+  naming_and_budgets::check_filenames_barrels_and_extensions(config, files, &mut diagnostics);
+  naming_and_budgets::check_file_budgets(vfs, config, &mut diagnostics);
+  naming_and_budgets::check_dir_stems_and_empty_dirs(vfs, config, &mut diagnostics);
+  naming_and_budgets::check_dir_naming(vfs, &mut diagnostics);
+  strata_and_deps::check_stratum_import_isolation(vfs, config, &mut diagnostics)?;
+  strata_and_deps::check_s1_dependency_bounds(vfs, config, None, &mut diagnostics)?;
+  target_dag::check_target_dag_and_portability(vfs, config, &mut diagnostics)?;
+  manifest_freshness::check_manifest_freshness(vfs, config, &mut diagnostics)?;
+  test_layout::check_colocated_tests_and_it_roots(vfs, config, &mut diagnostics)?;
+  test_layout::check_prod_tsconfig_test_exclusions(vfs, config, &mut diagnostics)?;
+  prop_hygiene::check_property_test_hygiene(vfs, &mut diagnostics)?;
+  toolchain_parity::check_toolchain_and_duplicate_crate_parity(vfs, &mut diagnostics)?;
+  doc_parity::check_agents_md_budget(vfs, config, &mut diagnostics);
+  doc_parity::check_markdown_links(vfs, config, &mut diagnostics)?;
+  doc_parity::check_doc_path_parity(vfs, config, &mut diagnostics)?;
+  doc_parity::check_doc_command_parity(vfs, config, &mut diagnostics)?;
+  config_sort::check_config_sorting(vfs, config, &mut diagnostics)?;
+  cspell::check_cspell_and_dictionaries(vfs, &mut diagnostics)?;
 
-  Ok(diags)
+  Ok(diagnostics)
 }
 
 pub(crate) fn check_topology_file(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
+  config: &TarskiConfig,
   path: &RepoPath,
-) -> Result<Vec<Diagnostic>, LintError> {
-  let mut diags = Vec::new();
+) -> Result<Vec<Diagnostic>, TarskiError> {
+  let mut diagnostics = Vec::new();
   naming_and_budgets::check_filenames_barrels_and_extensions(
-    cfg,
+    config,
     std::slice::from_ref(path),
-    &mut diags,
+    &mut diagnostics,
   );
-  naming_and_budgets::check_directory_naming_for_file(vfs, path, &mut diags);
-  naming_and_budgets::check_single_file_budget(vfs, cfg, path, &mut diags);
-  strata_and_deps::check_single_stratum_import_file(vfs, cfg, path, &mut diags)?;
-  strata_and_deps::check_s1_dependency_bounds(vfs, cfg, Some(path), &mut diags)?;
-  target_dag::check_target_dag_and_portability_file(vfs, cfg, path, &mut diags)?;
-  manifest_freshness::check_manifest_freshness_file(vfs, cfg, path, &mut diags)?;
-  test_layout::check_test_layout_file(vfs, cfg, path, &mut diags)?;
-  prop_tests::check_property_test_hygiene_file(vfs, path, &mut diags)?;
-  toolchain_parity::check_toolchain_parity_file(vfs, path, &mut diags)?;
-  doc_parity::check_doc_parity_file(vfs, cfg, path, &mut diags)?;
-  config_sort::check_config_sorting_file(vfs, cfg, path, &mut diags)?;
-  cspell::check_cspell_and_dictionaries_file(vfs, path, &mut diags)?;
-  Ok(diags)
+  naming_and_budgets::check_dir_naming_for_file(vfs, path, &mut diagnostics);
+  naming_and_budgets::check_single_file_budget(vfs, config, path, &mut diagnostics);
+  strata_and_deps::check_single_stratum_import_file(vfs, config, path, &mut diagnostics)?;
+  strata_and_deps::check_s1_dependency_bounds(vfs, config, Some(path), &mut diagnostics)?;
+  target_dag::check_target_dag_and_portability_file(vfs, config, path, &mut diagnostics)?;
+  manifest_freshness::check_manifest_freshness_file(vfs, config, path, &mut diagnostics)?;
+  test_layout::check_test_layout_file(vfs, config, path, &mut diagnostics)?;
+  prop_hygiene::check_property_test_hygiene_file(vfs, path, &mut diagnostics)?;
+  toolchain_parity::check_toolchain_parity_file(vfs, path, &mut diagnostics)?;
+  doc_parity::check_doc_parity_file(vfs, config, path, &mut diagnostics)?;
+  config_sort::check_config_sorting_file(vfs, config, path, &mut diagnostics)?;
+  cspell::check_cspell_and_dictionaries_file(vfs, path, &mut diagnostics)?;
+  Ok(diagnostics)
 }
 
 #[cfg(test)]

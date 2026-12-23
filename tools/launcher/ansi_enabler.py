@@ -54,10 +54,10 @@ def enable_on_win32(
 
   resolved_kernel32 = kernel32
   if resolved_kernel32 is None:
-    windll_obj: object = getattr(ctypes, "windll", None)
-    if windll_obj is None:
+    windll_object: object = getattr(ctypes, "windll", None)
+    if windll_object is None:
       return False
-    resolved_kernel32 = cast("_WinDllLoader", windll_obj).kernel32
+    resolved_kernel32 = cast("_WinDllLoader", windll_object).kernel32
 
   get_std_handle = resolved_kernel32.GetStdHandle
   get_std_handle.argtypes = [ctypes.c_int32]

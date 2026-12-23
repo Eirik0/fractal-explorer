@@ -1,14 +1,14 @@
 use syn::Item;
 
-use super::{collect_prod_idents_in_file, scan_package_targets, span_to_byte_span};
+use super::{collect_prod_identifiers_in_file, scan_package_targets, span_to_byte_span};
 use crate::config::TarskiConfig;
 use crate::rules::text_fix::LineIndex;
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 #[test]
-fn collects_macro_attr_and_serde_string_path_idents_while_skipping_cfg_test_items() {
-  let src = "\
+fn collects_macro_attribute_and_serde_string_path_identifiers_while_skipping_cfg_test_items() {
+  let source = "\
 // π prefix comment
 #[derive(serde::Serialize)]
 #[serde(default = \"crate::defaults::default_port\", with = \"serde_bytes\")]
@@ -23,27 +23,27 @@ fn only_in_tests() {
   let _ = test_only_crate::probe();
 }
 ";
-  let parsed = syn::parse_file(src).expect("parse rust");
-  let idents = collect_prod_idents_in_file(&parsed);
-  assert!(idents.contains("serde"));
-  assert!(idents.contains("Serialize"));
-  assert!(idents.contains("defaults"));
-  assert!(idents.contains("default_port"));
-  assert!(idents.contains("serde_bytes"));
-  assert!(idents.contains("custom_macro"));
-  assert!(idents.contains("inner_token"));
-  assert!(idents.contains("VALUE"));
-  assert!(!idents.contains("ignored_cfg_token"));
-  assert!(!idents.contains("test_only_crate"));
-  assert!(!idents.contains("probe"));
+  let parsed = syn::parse_file(source).expect("parse rust");
+  let identifiers = collect_prod_identifiers_in_file(&parsed);
+  assert!(identifiers.contains("serde"));
+  assert!(identifiers.contains("Serialize"));
+  assert!(identifiers.contains("defaults"));
+  assert!(identifiers.contains("default_port"));
+  assert!(identifiers.contains("serde_bytes"));
+  assert!(identifiers.contains("custom_macro"));
+  assert!(identifiers.contains("inner_token"));
+  assert!(identifiers.contains("VALUE"));
+  assert!(!identifiers.contains("ignored_cfg_token"));
+  assert!(!identifiers.contains("test_only_crate"));
+  assert!(!identifiers.contains("probe"));
 
-  let lines = LineIndex::new(src);
+  let lines = LineIndex::new(source);
   let Item::Fn(live_fn) = &parsed.items[0] else {
     panic!("expected Item::Fn");
   };
-  let (line, span) = span_to_byte_span(src, &lines, live_fn.sig.ident.span()).expect("span");
+  let (line, span) = span_to_byte_span(source, &lines, live_fn.sig.ident.span()).expect("span");
   assert_eq!(line, 6);
-  assert_eq!(&src[span.start()..span.end()], "live");
+  assert_eq!(&source[span.start()..span.end()], "live");
 }
 
 #[test]
@@ -86,24 +86,28 @@ pub(crate) fn two() -> u32 {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let pkg = scan_package_targets(&vfs, &crate::diagnostics::RepoPath::new("Cargo.toml"))
+  let package = scan_package_targets(&vfs, &crate::diagnostics::RepoPath::new("Cargo.toml"))
     .expect("scan")
     .expect("package");
-  assert_eq!(pkg.code_targets.len(), 1);
+  assert_eq!(package.code_targets.len(), 1);
   let files: Vec<&str> =
-    pkg.code_targets[0].mod_files.values().map(crate::diagnostics::RepoPath::as_str).collect();
+    package.code_targets[0].mod_files.values().map(crate::diagnostics::RepoPath::as_str).collect();
   assert!(files.contains(&"src/bin/cli.rs"), "{files:?}");
   assert!(files.contains(&"src/bin/alpha.rs"), "{files:?}");
   assert!(files.contains(&"src/bin/beta.rs"), "{files:?}");
-  assert!(pkg.build_script_idents.contains("build_dep"), "{:?}", pkg.build_script_idents);
-  assert!(pkg.code_targets[0].mod_files.values().all(|p| !p.as_str().starts_with('/')));
+  assert!(
+    package.build_script_identifiers.contains("build_dep"),
+    "{:?}",
+    package.build_script_identifiers
+  );
+  assert!(package.code_targets[0].mod_files.values().all(|p| !p.as_str().starts_with('/')));
 
-  let diags: Vec<_> = crate::check_vfs_raw(&vfs, &TarskiConfig::default())
+  let diagnostics: Vec<_> = crate::check_vfs_raw(&vfs, &TarskiConfig::default())
     .expect("check_vfs_raw")
     .into_iter()
     .filter(|d| d.rule == "rust-mod-cycle")
     .collect();
-  assert_eq!(diags.len(), 1, "bin target module cycle must be detected: {diags:?}");
+  assert_eq!(diagnostics.len(), 1, "bin target module cycle must be detected: {diagnostics:?}");
 }
 
 #[test]
@@ -127,12 +131,12 @@ mod beta;
 mod back_to_alpha;
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let pkg = scan_package_targets(&vfs, &crate::diagnostics::RepoPath::new("Cargo.toml"))
+  let package = scan_package_targets(&vfs, &crate::diagnostics::RepoPath::new("Cargo.toml"))
     .expect("cyclic #[path] must terminate cleanly")
     .expect("package");
-  assert_eq!(pkg.code_targets.len(), 1);
+  assert_eq!(package.code_targets.len(), 1);
   let files: Vec<&str> =
-    pkg.code_targets[0].mod_files.values().map(crate::diagnostics::RepoPath::as_str).collect();
+    package.code_targets[0].mod_files.values().map(crate::diagnostics::RepoPath::as_str).collect();
   assert!(files.contains(&"src/lib.rs"), "{files:?}");
   assert!(files.contains(&"src/alpha.rs"), "{files:?}");
   assert!(files.contains(&"src/beta.rs"), "{files:?}");

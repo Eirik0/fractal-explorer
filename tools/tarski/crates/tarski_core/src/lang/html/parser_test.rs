@@ -2,7 +2,7 @@ use super::{QuoteStyle, is_void_element, parse_html};
 
 #[test]
 fn parses_valid_html5_document_tree_and_void_elements() {
-  let src = "\
+  let source = "\
 <!doctype html>
 <html lang=\"en\">
   <head>
@@ -16,18 +16,18 @@ fn parses_valid_html5_document_tree_and_void_elements() {
   </body>
 </html>
 ";
-  let doc = parse_html(src);
-  assert_eq!(doc.errors.len(), 0, "unexpected parse errors: {:?}", doc.errors);
-  assert_eq!(doc.doctype.as_ref().unwrap().raw, "<!doctype html>");
-  assert!(!doc.doctype_preceded_by_content);
-  assert_eq!(doc.roots.len(), 1);
-  assert_eq!(doc.roots[0].tag, "html");
-  let body = &doc.roots[0].children[1];
-  let main_el = &body.children[0];
-  let btn = &main_el.children[0];
-  assert_eq!(btn.attrs.len(), 3);
-  assert_eq!(btn.attrs[0].value.as_ref().unwrap().quote, QuoteStyle::Double);
-  assert!(btn.attrs[2].value.is_none());
+  let document = parse_html(source);
+  assert_eq!(document.errors.len(), 0, "unexpected parse errors: {:?}", document.errors);
+  assert_eq!(document.doctype.as_ref().unwrap().raw, "<!doctype html>");
+  assert!(!document.doctype_preceded_by_content);
+  assert_eq!(document.roots.len(), 1);
+  assert_eq!(document.roots[0].tag, "html");
+  let body = &document.roots[0].children[1];
+  let main_element = &body.children[0];
+  let button = &main_element.children[0];
+  assert_eq!(button.attributes.len(), 3);
+  assert_eq!(button.attributes[0].value.as_ref().unwrap().quote, QuoteStyle::Double);
+  assert!(button.attributes[2].value.is_none());
   assert!(is_void_element("meta"));
   assert!(!is_void_element("main"));
 }
@@ -46,31 +46,31 @@ fn reports_mismatched_closing_tag_void_end_tag_and_self_closing_non_void() {
 
 #[test]
 fn preserves_raw_script_body_with_angle_brackets() {
-  let src = "<script>const ok = a < b && c > d;</script>";
-  let doc = parse_html(src);
-  assert_eq!(doc.errors.len(), 0);
-  assert_eq!(doc.roots[0].tag, "script");
-  assert_eq!(doc.roots[0].text_content, "const ok = a < b && c > d;");
+  let source = "<script>const ok = a < b && c > d;</script>";
+  let document = parse_html(source);
+  assert_eq!(document.errors.len(), 0);
+  assert_eq!(document.roots[0].tag, "script");
+  assert_eq!(document.roots[0].text_content, "const ok = a < b && c > d;");
 }
 
 fn assert_element_spans_valid(source: &str, elements: &[super::HtmlElement]) {
-  for el in elements {
-    assert!(el.tag_span.end() <= source.len());
-    assert!(source.is_char_boundary(el.tag_span.start()));
-    assert!(source.is_char_boundary(el.tag_span.end()));
-    for attr in &el.attrs {
-      assert!(attr.span.end() <= source.len());
-      assert!(source.is_char_boundary(attr.span.start()));
-      assert!(source.is_char_boundary(attr.span.end()));
-      assert!(source.is_char_boundary(attr.name_span.start()));
-      assert!(source.is_char_boundary(attr.name_span.end()));
-      if let Some(val) = &attr.value {
-        assert!(val.span.end() <= source.len());
-        assert!(source.is_char_boundary(val.span.start()));
-        assert!(source.is_char_boundary(val.span.end()));
+  for element in elements {
+    assert!(element.tag_span.end() <= source.len());
+    assert!(source.is_char_boundary(element.tag_span.start()));
+    assert!(source.is_char_boundary(element.tag_span.end()));
+    for attribute in &element.attributes {
+      assert!(attribute.span.end() <= source.len());
+      assert!(source.is_char_boundary(attribute.span.start()));
+      assert!(source.is_char_boundary(attribute.span.end()));
+      assert!(source.is_char_boundary(attribute.name_span.start()));
+      assert!(source.is_char_boundary(attribute.name_span.end()));
+      if let Some(value) = &attribute.value {
+        assert!(value.span.end() <= source.len());
+        assert!(source.is_char_boundary(value.span.start()));
+        assert!(source.is_char_boundary(value.span.end()));
       }
     }
-    assert_element_spans_valid(source, &el.children);
+    assert_element_spans_valid(source, &element.children);
   }
 }
 
@@ -85,20 +85,20 @@ fn parser_is_total_on_utf8_prefixes_and_malformed_html_svg_fragments() {
     "</> < <div />",
   ];
   for sample in corpus {
-    for (idx, _) in sample.char_indices() {
-      let prefix = &sample[..idx];
-      let doc = parse_html(prefix);
-      if let Some(dt) = &doc.doctype {
-        assert!(dt.span.end() <= prefix.len());
-        assert!(prefix.is_char_boundary(dt.span.start()));
-        assert!(prefix.is_char_boundary(dt.span.end()));
+    for (offset, _) in sample.char_indices() {
+      let prefix = &sample[..offset];
+      let document = parse_html(prefix);
+      if let Some(doctype) = &document.doctype {
+        assert!(doctype.span.end() <= prefix.len());
+        assert!(prefix.is_char_boundary(doctype.span.start()));
+        assert!(prefix.is_char_boundary(doctype.span.end()));
       }
-      for err in &doc.errors {
-        assert!(err.span.end() <= prefix.len());
-        assert!(prefix.is_char_boundary(err.span.start()));
-        assert!(prefix.is_char_boundary(err.span.end()));
+      for error in &document.errors {
+        assert!(error.span.end() <= prefix.len());
+        assert!(prefix.is_char_boundary(error.span.start()));
+        assert!(prefix.is_char_boundary(error.span.end()));
       }
-      assert_element_spans_valid(prefix, &doc.roots);
+      assert_element_spans_valid(prefix, &document.roots);
     }
   }
 }

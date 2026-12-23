@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 STR_FIELD: dict[str, object] = {"type": "string"}
 STR_LIST_FIELD: dict[str, object] = {"type": "array", "items": STR_FIELD}
 SEVERITY_FIELD: dict[str, object] = {"type": "string", "enum": ["high", "medium", "low"]}
-POS_INT_FIELD: dict[str, object] = {"type": "integer", "minimum": 1}
+POSITIVE_INT_FIELD: dict[str, object] = {"type": "integer", "minimum": 1}
 
 
 def string_field(

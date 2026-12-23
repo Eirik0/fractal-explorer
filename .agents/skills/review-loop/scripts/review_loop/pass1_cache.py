@@ -12,7 +12,7 @@ from review_loop.decoders import load_json_value
 from review_loop.digest import StructuralDigest
 from review_loop.git_diff import (
   DEFAULT_REPO_ROOT,
-  PASS1_CACHE_REL_POSIX,
+  PASS1_CACHE_POSIX_PATH,
   DiffBundle,
   capture_worktree_tree_sha,
   collect_changes_from_trees,
@@ -22,7 +22,7 @@ from review_loop.git_diff import (
 from review_loop.rubric import UNIVERSAL_LENS_IDS, select_active_lens_ids
 
 
-PASS1_CACHE_REL_PATH = Path(PASS1_CACHE_REL_POSIX)
+PASS1_CACHE_PATH = Path(PASS1_CACHE_POSIX_PATH)
 MAX_PASS1_CACHE_ENTRIES = 4
 
 
@@ -41,7 +41,7 @@ class Pass2Resolution:
   """Resolved review diff bundle, restored Pass-1 snapshot, and exact-delta flag."""
 
   review_bundle: DiffBundle
-  prior_snap: Mapping[str, object] | None
+  prior_snapshot: Mapping[str, object] | None
   exact_delta: bool
 
 
@@ -54,14 +54,14 @@ def resolve_pass2_inputs(
 ) -> Pass2Resolution:
   """Restore Pass-1 cache on Round 2 and diff pass1_tree_sha -> worktree when valid."""
   if not prior_fixes:
-    return Pass2Resolution(review_bundle=full_bundle, prior_snap=None, exact_delta=False)
+    return Pass2Resolution(review_bundle=full_bundle, prior_snapshot=None, exact_delta=False)
 
   cached: Pass1CacheEntry | None = None
   if full_bundle.targets_worktree and full_bundle.base_rev:
     branch = read_symbolic_branch_name(repo_root) or ""
     cached = _read_pass1_cache(repo_root, branch=branch, base_rev=full_bundle.base_rev)
 
-  prior_snap = (
+  prior_snapshot = (
     prior_digest
     if prior_digest is not None
     else (cached.digest_snapshot if cached is not None else None)
@@ -74,8 +74,12 @@ def resolve_pass2_inputs(
       repo_root=repo_root,
       full_bundle=full_bundle,
     )
-    return Pass2Resolution(review_bundle=delta_bundle, prior_snap=prior_snap, exact_delta=True)
-  return Pass2Resolution(review_bundle=full_bundle, prior_snap=prior_snap, exact_delta=False)
+    return Pass2Resolution(
+      review_bundle=delta_bundle, prior_snapshot=prior_snapshot, exact_delta=True
+    )
+  return Pass2Resolution(
+    review_bundle=full_bundle, prior_snapshot=prior_snapshot, exact_delta=False
+  )
 
 
 def maybe_short_circuit_round2(
@@ -140,8 +144,10 @@ def refresh_pass1_cache_after_arbiter(
   if not tree_sha or not base_rev:
     return
   report = cast("Mapping[str, object]", final_payload.get("report", {}))
-  raw_snap = report.get("digest_snapshot")
-  snap_dict = dict(cast("Mapping[str, object]", raw_snap)) if isinstance(raw_snap, Mapping) else {}
+  raw_snapshot = report.get("digest_snapshot")
+  snapshot_dict = (
+    dict(cast("Mapping[str, object]", raw_snapshot)) if isinstance(raw_snapshot, Mapping) else {}
+  )
   raw_map = report.get("review_map")
   raw_notes = (
     cast("Mapping[str, object]", raw_map).get("architectural_notes")
@@ -150,27 +156,29 @@ def refresh_pass1_cache_after_arbiter(
   )
   notes = extract_clean_strings(raw_notes)
   if notes:
-    snap_dict["architectural_notes"] = list(notes)
+    snapshot_dict["architectural_notes"] = list(notes)
   _upsert_pass1_cache(
     repo_root,
     Pass1CacheEntry(
       branch=str(meta.get("branch", "")),
       base_rev=base_rev,
       pass1_tree_sha=tree_sha,
-      digest_snapshot=snap_dict,
+      digest_snapshot=snapshot_dict,
     ),
   )
 
 
-def extract_clean_strings(raw_val: object) -> tuple[str, ...]:
+def extract_clean_strings(raw_value: object) -> tuple[str, ...]:
   """Extract non-empty stripped strings from a JSON sequence value."""
-  if not isinstance(raw_val, Sequence) or isinstance(raw_val, (str, bytes)):
+  if not isinstance(raw_value, Sequence) or isinstance(raw_value, (str, bytes)):
     return ()
-  return tuple(str(item).strip() for item in cast("Sequence[object]", raw_val) if str(item).strip())
+  return tuple(
+    str(item).strip() for item in cast("Sequence[object]", raw_value) if str(item).strip()
+  )
 
 
-def _is_doc_or_dictionary_path(rel_path: str) -> bool:
-  norm = rel_path.replace("\\", "/").removeprefix("./").lstrip("/")
+def _is_doc_or_dictionary_path(relative_path: str) -> bool:
+  norm = relative_path.replace("\\", "/").removeprefix("./").lstrip("/")
   if Path(norm).name.lower() == "agents.md":
     return False
   return norm.endswith(".md") or norm.startswith(("docs/", "tools/dictionaries/"))
@@ -221,7 +229,7 @@ def _upsert_pass1_cache(repo_root: Path, entry: Pass1CacheEntry) -> None:
   retained.append(entry)
   capped = retained[-MAX_PASS1_CACHE_ENTRIES:]
 
-  cache_path = repo_root / PASS1_CACHE_REL_PATH
+  cache_path = repo_root / PASS1_CACHE_PATH
   cache_path.parent.mkdir(parents=True, exist_ok=True)
   payload = {
     "entries": [
@@ -257,7 +265,7 @@ def _upsert_pass1_cache(repo_root: Path, entry: Pass1CacheEntry) -> None:
 
 
 def _load_pass1_entries(repo_root: Path) -> list[Pass1CacheEntry]:
-  cache_path = repo_root / PASS1_CACHE_REL_PATH
+  cache_path = repo_root / PASS1_CACHE_PATH
   if not cache_path.is_file():
     return []
   try:
@@ -266,8 +274,8 @@ def _load_pass1_entries(repo_root: Path) -> list[Pass1CacheEntry]:
     return []
   if not isinstance(decoded, Mapping):
     return []
-  doc = cast("Mapping[str, object]", decoded)
-  raw_entries = doc.get("entries")
+  document = cast("Mapping[str, object]", decoded)
+  raw_entries = document.get("entries")
   if not isinstance(raw_entries, Sequence) or isinstance(raw_entries, (str, bytes)):
     return []
   parsed: list[Pass1CacheEntry] = []
@@ -279,17 +287,19 @@ def _load_pass1_entries(repo_root: Path) -> list[Pass1CacheEntry]:
   return parsed
 
 
-def _parse_cache_entry(doc: Mapping[str, object]) -> Pass1CacheEntry | None:
-  cached_branch = str(doc.get("branch", ""))
-  cached_base = str(doc.get("base_rev", "")).strip()
-  tree_sha = str(doc.get("pass1_tree_sha", "")).strip()
+def _parse_cache_entry(document: Mapping[str, object]) -> Pass1CacheEntry | None:
+  cached_branch = str(document.get("branch", ""))
+  cached_base = str(document.get("base_rev", "")).strip()
+  tree_sha = str(document.get("pass1_tree_sha", "")).strip()
   if not cached_base or not tree_sha:
     return None
-  raw_snap = doc.get("digest_snapshot")
-  snap_dict = dict(cast("Mapping[str, object]", raw_snap)) if isinstance(raw_snap, Mapping) else {}
+  raw_snapshot = document.get("digest_snapshot")
+  snapshot_dict = (
+    dict(cast("Mapping[str, object]", raw_snapshot)) if isinstance(raw_snapshot, Mapping) else {}
+  )
   return Pass1CacheEntry(
     branch=cached_branch,
     base_rev=cached_base,
     pass1_tree_sha=tree_sha,
-    digest_snapshot=snap_dict,
+    digest_snapshot=snapshot_dict,
   )

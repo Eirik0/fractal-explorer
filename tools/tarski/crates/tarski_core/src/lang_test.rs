@@ -3,13 +3,16 @@ use std::collections::BTreeSet;
 use super::{check_language_file, check_languages_for_domains};
 use crate::CheckDomain;
 use crate::config::{GeneralConfig, Stratum, TargetSpec, TarskiConfig, TopologyConfig};
-use crate::diagnostics::{Diagnostic, LintError, RepoPath};
+use crate::diagnostics::{Diagnostic, RepoPath, TarskiError};
 use crate::rules::proofs::gfm_heading_slugs;
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
-fn check_all_languages(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnostic>, LintError> {
-  check_languages_for_domains(vfs, cfg, &CheckDomain::all_set())
+fn check_all_languages(
+  vfs: &RepoVfs,
+  config: &TarskiConfig,
+) -> Result<Vec<Diagnostic>, TarskiError> {
+  check_languages_for_domains(vfs, config, &CheckDomain::all_set())
 }
 
 #[test]
@@ -43,14 +46,18 @@ pub fn valid() {}
   assert!(slugs.contains("nan-safe-escape-time-bailout-polarities"));
   let vfs = RepoVfs::from_utf8_memory(files);
 
-  let mut cfg = sample_config();
-  cfg.general.max_doc_fence_columns = 80;
-  let diags = check_all_languages(&vfs, &cfg).expect("languages");
-  let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
+  let mut config = sample_config();
+  config.general.max_doc_fence_columns = 80;
+  let diagnostics = check_all_languages(&vfs, &config).expect("languages");
+  let rules: BTreeSet<&str> = diagnostics.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("md-fence-width"));
   assert!(rules.contains("proof-ref-anchor"));
-  assert_eq!(diags.iter().filter(|d| d.rule == "proof-ref-anchor").count(), 4, "{diags:?}");
-  assert_eq!(diags.len(), 5, "{diags:?}");
+  assert_eq!(
+    diagnostics.iter().filter(|d| d.rule == "proof-ref-anchor").count(),
+    4,
+    "{diagnostics:?}"
+  );
+  assert_eq!(diagnostics.len(), 5, "{diagnostics:?}");
 }
 
 #[test]
@@ -94,8 +101,8 @@ pub fn unclosed( {
 export const missingValue = ;
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let diags = check_all_languages(&vfs, &sample_config()).expect("language check");
-  let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
+  let diagnostics = check_all_languages(&vfs, &sample_config()).expect("language check");
+  let rules: BTreeSet<&str> = diagnostics.iter().map(|d| d.rule.as_str()).collect();
 
   assert!(rules.contains("comment-hygiene"));
   assert!(rules.contains("rust-no-inline-tests"));
@@ -106,18 +113,18 @@ export const missingValue = ;
   assert!(rules.contains("rust-syntax-error"));
   assert!(rules.contains("ts-syntax-error"));
   assert_eq!(
-    diags.iter().filter(|d| d.rule == "ts-no-homogeneous-tuple").count(),
+    diagnostics.iter().filter(|d| d.rule == "ts-no-homogeneous-tuple").count(),
     2,
-    "expected both export function and arrow helper tuple returns to fire: {diags:?}"
+    "expected both export function and arrow helper tuple returns to fire: {diagnostics:?}"
   );
   assert_eq!(
-    diags.iter().filter(|d| d.rule == "no-suppression").count(),
+    diagnostics.iter().filter(|d| d.rule == "no-suppression").count(),
     7,
-    "expected @ts-nocheck, unauthorized helper directive, helper cast, and 4 malformed worker_transport directives to fire while valid boundary directive passes: {diags:?}"
+    "expected @ts-nocheck, unauthorized helper directive, helper cast, and 4 malformed worker_transport directives to fire while valid boundary directive passes: {diagnostics:?}"
   );
   assert!(
-    diags.iter().filter(|d| d.rule == "rust-hermetic-test").count() >= 3,
-    "expected std::net, use tokio::time::sleep, and time::sleep to fire: {diags:?}"
+    diagnostics.iter().filter(|d| d.rule == "rust-hermetic-test").count() >= 3,
+    "expected std::net, use tokio::time::sleep, and time::sleep to fire: {diagnostics:?}"
   );
 }
 
@@ -164,13 +171,13 @@ fn host_package_test_may_bind_loopback() {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let diags = check_all_languages(&vfs, &sample_config()).expect("language check");
+  let diagnostics = check_all_languages(&vfs, &sample_config()).expect("language check");
   assert_eq!(
-    diags.iter().filter(|d| d.rule == "rust-no-library-test-hooks").count(),
+    diagnostics.iter().filter(|d| d.rule == "rust-no-library-test-hooks").count(),
     2,
-    "expected S1 library impl hook and free fn hook to fire while host_packages hook passes: {diags:?}"
+    "expected S1 library impl hook and free fn hook to fire while host_packages hook passes: {diagnostics:?}"
   );
-  assert_eq!(diags.len(), 2, "{diags:?}");
+  assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
 }
 
 const CARGO_LINKAGE_ARCHIVE: &str = r#"
@@ -269,11 +276,11 @@ fn main() {
 "#;
 
 #[test]
-fn resolves_target_cfg_deps_and_own_lib_linkage_for_cli_and_check_language_file() {
+fn resolves_target_config_deps_and_own_lib_linkage_for_cli_and_check_language_file() {
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(CARGO_LINKAGE_ARCHIVE));
-  let cfg = sample_config();
+  let config = sample_config();
 
-  let all_diags = check_all_languages(&vfs, &cfg).expect("languages");
+  let all_diagnostics = check_all_languages(&vfs, &config).expect("languages");
   let checked_files = [
     "crates/my-demo/src/lib.rs",
     "crates/my-demo/src/main.rs",
@@ -285,29 +292,32 @@ fn resolves_target_cfg_deps_and_own_lib_linkage_for_cli_and_check_language_file(
     "crates/custom-pkg/examples/wrong_pkg_name.rs",
     "crates/bin-only/src/bin/extra.rs",
   ];
-  for rel in checked_files {
-    let repo_rel = RepoPath::new(rel);
-    let cli_prefix: Vec<_> = all_diags
+  for raw_path in checked_files {
+    let repo_path = RepoPath::new(raw_path);
+    let cli_prefix: Vec<_> = all_diagnostics
       .iter()
-      .filter(|d| d.file == repo_rel && d.rule == "rust-use-prefix")
+      .filter(|d| d.file == repo_path && d.rule == "rust-use-prefix")
       .cloned()
       .collect();
-    let lsp_prefix: Vec<_> = check_language_file(&vfs, &cfg, &repo_rel)
+    let lsp_prefix: Vec<_> = check_language_file(&vfs, &config, &repo_path)
       .expect("check_language_file")
       .into_iter()
       .filter(|d| d.rule == "rust-use-prefix")
       .collect();
-    assert_eq!(cli_prefix, lsp_prefix, "CLI vs LSP mismatch for {rel}");
+    assert_eq!(cli_prefix, lsp_prefix, "CLI vs LSP mismatch for {raw_path}");
   }
 
-  let flagged_files: BTreeSet<&str> =
-    all_diags.iter().filter(|d| d.rule == "rust-use-prefix").map(|d| d.file.as_str()).collect();
+  let flagged_files: BTreeSet<&str> = all_diagnostics
+    .iter()
+    .filter(|d| d.rule == "rust-use-prefix")
+    .map(|d| d.file.as_str())
+    .collect();
   let expected_flagged = BTreeSet::from([
     "crates/bin-only/src/bin/extra.rs",
     "crates/custom-pkg/examples/wrong_pkg_name.rs",
     "crates/my-demo/src/helper.rs",
   ]);
-  assert_eq!(flagged_files, expected_flagged, "{all_diags:?}");
+  assert_eq!(flagged_files, expected_flagged, "{all_diagnostics:?}");
 }
 
 #[test]
@@ -357,46 +367,46 @@ export function suiteCase(): number {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let cfg = sample_config();
-  let diags = check_all_languages(&vfs, &cfg).expect("check_languages");
+  let config = sample_config();
+  let diagnostics = check_all_languages(&vfs, &config).expect("check_languages");
 
   assert!(
-    diags.iter().any(|d| {
+    diagnostics.iter().any(|d| {
       d.file.as_str() == "crates/demo/src/testing/fake_clock.rs" && d.rule == "rust-public-first"
     }),
-    "{diags:?}"
+    "{diagnostics:?}"
   );
   for expected_rule in ["rust-no-inline-tests", "no-nested-named-fns", "no-ambiguous-bool-params"] {
     assert!(
-      diags.iter().any(|d| {
+      diagnostics.iter().any(|d| {
         d.file.as_str() == "crates/demo/src/testing/fake_clock.rs" && d.rule == expected_rule
       }),
-      "missing {expected_rule} on testing/*.rs: {diags:?}"
+      "missing {expected_rule} on testing/*.rs: {diagnostics:?}"
     );
   }
   assert!(
-    diags
+    diagnostics
       .iter()
       .any(|d| d.file.as_str() == "web-ui/src/testing/fake_dom.ts" && d.rule == "ts-public-first"),
-    "{diags:?}"
+    "{diagnostics:?}"
   );
   assert!(
-    !diags
+    !diagnostics
       .iter()
       .any(|d| d.file.as_str() == "web-ui/src/testing/fake_dom.ts" && d.rule == "no-suppression"),
-    "testing/*.ts fakes must retain `as unknown as T` allowance: {diags:?}"
+    "testing/*.ts fakes must retain `as unknown as T` allowance: {diagnostics:?}"
   );
   assert!(
-    diags
+    diagnostics
       .iter()
       .any(|d| d.file.as_str() == "tools/testing/git_repo.py" && d.rule == "py-public-first"),
-    "{diags:?}"
+    "{diagnostics:?}"
   );
   assert!(
-    !diags.iter().any(|d| {
+    !diagnostics.iter().any(|d| {
       d.file.as_str() == "web-ui/src/testing/fake_dom_test.ts" && d.rule == "ts-public-first"
     }),
-    "*_test.ts suites inside testing/ must relax outline ordering: {diags:?}"
+    "*_test.ts suites inside testing/ must relax outline ordering: {diagnostics:?}"
   );
 }
 
@@ -409,7 +419,7 @@ fn sample_config() -> TarskiConfig {
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
-      max_directory_stems: 12,
+      max_dir_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,

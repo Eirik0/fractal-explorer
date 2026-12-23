@@ -7,30 +7,30 @@ use super::{
 };
 use crate::diagnostics::{Diagnostic, RepoPath};
 
-fn run_guards(src: &str) -> Vec<Diagnostic> {
-  let parsed = ruff_python_parser::parse_unchecked_source(src, PySourceType::Python);
+fn run_guards(source: &str) -> Vec<Diagnostic> {
+  let parsed = ruff_python_parser::parse_unchecked_source(source, PySourceType::Python);
   assert!(parsed.has_no_syntax_errors(), "{:?}", parsed.errors());
-  let mut diags = Vec::new();
+  let mut diagnostics = Vec::new();
   check_python_signatures_and_bodies(
     &RepoPath::new("tools/sample.py"),
-    src,
+    source,
     &parsed.syntax().body,
-    &mut diags,
+    &mut diagnostics,
   );
-  diags
+  diagnostics
 }
 
-fn run_test_props(src: &str) -> Vec<Diagnostic> {
-  let parsed = ruff_python_parser::parse_unchecked_source(src, PySourceType::Python);
+fn run_test_properties(source: &str) -> Vec<Diagnostic> {
+  let parsed = ruff_python_parser::parse_unchecked_source(source, PySourceType::Python);
   assert!(parsed.has_no_syntax_errors(), "{:?}", parsed.errors());
-  let mut diags = Vec::new();
+  let mut diagnostics = Vec::new();
   check_python_test_properties(
     &RepoPath::new("tools/sample_test.py"),
-    src,
+    source,
     &parsed.syntax().body,
-    &mut diags,
+    &mut diagnostics,
   );
-  diags
+  diagnostics
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn distinguishes_executable_modules_from_protocols_stubs_and_data_only_files() {
 }
 
 #[test]
-fn enforces_keyword_only_bools_and_flat_named_defs_exhaustively() {
+fn enforces_keyword_only_bools_and_flat_named_definitions_exhaustively() {
   let valid = "\
 def configure(name: str, *, fast: bool = False, strict: bool = True) -> bool:
   return _combine(fast, strict) and bool(name)
@@ -80,9 +80,9 @@ class Service:
       return None
     inner()
 ";
-  let diags = run_guards(invalid);
-  assert!(diags.iter().all(|d| d.span.is_some()), "{diags:?}");
-  let rules: Vec<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
+  let diagnostics = run_guards(invalid);
+  assert!(diagnostics.iter().all(|d| d.span.is_some()), "{diagnostics:?}");
+  let rules: Vec<&str> = diagnostics.iter().map(|d| d.rule.as_str()).collect();
   assert_eq!(
     rules,
     vec![
@@ -97,14 +97,15 @@ class Service:
     for keyword_only in [false, true] {
       let params: Vec<String> = (0..bool_count).map(|i| format!("flag_{i}: bool")).collect();
       let joined = params.join(", ");
-      let sig = if keyword_only && !joined.is_empty() { format!("*, {joined}") } else { joined };
-      let src = format!("def entry({sig}) -> None:\n  return None\n");
-      let check = run_guards(&src);
+      let signature =
+        if keyword_only && !joined.is_empty() { format!("*, {joined}") } else { joined };
+      let source = format!("def entry({signature}) -> None:\n  return None\n");
+      let check = run_guards(&source);
       if !keyword_only && bool_count >= 2 {
-        assert_eq!(check.len(), 1, "{src}");
+        assert_eq!(check.len(), 1, "{source}");
         assert_eq!(check[0].rule, "no-ambiguous-bool-params");
       } else {
-        assert!(check.is_empty(), "{src} -> {check:?}");
+        assert!(check.is_empty(), "{source} -> {check:?}");
       }
     }
   }
@@ -123,7 +124,7 @@ def test_point_case() -> None:
 def test_prop_case(x: int) -> None:
   assert x == x
 ";
-  assert_eq!(run_test_props(valid), Vec::new());
+  assert_eq!(run_test_properties(valid), Vec::new());
 
   let invalid = "\
 from hypothesis import given, settings, strategies as st
@@ -144,9 +145,9 @@ class TestTrailingSuite:
   def test_class_unit_after_prop(self) -> None:
     assert True
 ";
-  let diags = run_test_props(invalid);
-  assert!(diags.iter().all(|d| d.span.is_some()), "{diags:?}");
-  let rules: Vec<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
+  let diagnostics = run_test_properties(invalid);
+  assert!(diagnostics.iter().all(|d| d.span.is_some()), "{diagnostics:?}");
+  let rules: Vec<&str> = diagnostics.iter().map(|d| d.rule.as_str()).collect();
   assert_eq!(
     rules,
     vec!["prop-case-bound", "prop-case-bound", "test-prop-tail-band", "test-prop-tail-band"]

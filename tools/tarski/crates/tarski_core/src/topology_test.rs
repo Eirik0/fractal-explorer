@@ -9,17 +9,20 @@ use crate::config::{
   TargetSpec,
   TarskiConfig,
   TopologyConfig,
-  collect_directory_stems,
+  collect_dir_stems,
 };
-use crate::diagnostics::{Diagnostic, LintError, RepoPath};
+use crate::diagnostics::{Diagnostic, RepoPath, TarskiError};
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
-fn check_topology_domain(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnostic>, LintError> {
-  crate::check_vfs_domains(vfs, cfg, &BTreeSet::from([CheckDomain::Topology]))
+fn check_topology_domain(
+  vfs: &RepoVfs,
+  config: &TarskiConfig,
+) -> Result<Vec<Diagnostic>, TarskiError> {
+  crate::check_vfs_domains(vfs, config, &BTreeSet::from([CheckDomain::Topology]))
 }
 
-const EXT_TOPOLOGY_ARCHIVE: &str = r#"
+const EXTENDED_TOPOLOGY_ARCHIVE: &str = r#"
 -- mystery_root_file.txt --
 unclassified
 -- Cargo.toml --
@@ -154,7 +157,7 @@ export const cleanDomainFake = 1;
   let mut allowed_deps = BTreeMap::new();
   allowed_deps.insert("core".to_owned(), BTreeSet::new());
 
-  let cfg = TarskiConfig {
+  let config = TarskiConfig {
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: RepoPath::new("AGENTS.md"),
@@ -162,7 +165,7 @@ export const cleanDomainFake = 1;
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["helper".to_owned(), "support".to_owned(), "utils".to_owned()],
-      max_directory_stems: 12,
+      max_dir_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,
@@ -206,21 +209,21 @@ export const cleanDomainFake = 1;
     ..TarskiConfig::default()
   };
 
-  let diags = check_topology_domain(&vfs, &cfg).expect("topology");
-  let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
+  let diagnostics = check_topology_domain(&vfs, &config).expect("topology");
+  let rules: BTreeSet<&str> = diagnostics.iter().map(|d| d.rule.as_str()).collect();
 
   assert!(rules.contains("banned-extension"));
   assert!(rules.contains("banned-barrel"));
   assert!(rules.contains("banned-hub-stem"));
   assert!(
-    diags
+    diagnostics
       .iter()
       .any(|d| d.rule == "banned-hub-stem" && d.file.as_str().ends_with("/dom_test_support.ts")),
-    "any *_support.ts stem must trigger banned-hub-stem: {diags:?}"
+    "any *_support.ts stem must trigger banned-hub-stem: {diagnostics:?}"
   );
   assert!(
-    !diags.iter().any(|d| d.file.as_str().ends_with("/testing/fake_dom.ts")),
-    "domain-named testing/ module must pass: {diags:?}"
+    !diagnostics.iter().any(|d| d.file.as_str().ends_with("/testing/fake_dom.ts")),
+    "domain-named testing/ module must pass: {diagnostics:?}"
   );
   assert!(rules.contains("stratum-isolation"));
   assert!(rules.contains("rust-mod-cycle"));
@@ -228,7 +231,7 @@ export const cleanDomainFake = 1;
   assert!(rules.contains("colocated-test"));
   assert!(rules.contains("markdown-links"));
   let link_files: BTreeSet<&str> =
-    diags.iter().filter(|d| d.rule == "markdown-links").map(|d| d.file.as_str()).collect();
+    diagnostics.iter().filter(|d| d.rule == "markdown-links").map(|d| d.file.as_str()).collect();
   assert!(link_files.contains("AGENTS.md"));
   assert!(link_files.contains("README.md"));
   assert!(link_files.contains(".agents/review_overlay.md"));
@@ -236,21 +239,24 @@ export const cleanDomainFake = 1;
 
 #[test]
 fn enforces_unclassified_strata_named_facades_tsconfig_exclusions_and_semver_parity() {
-  let vfs = RepoVfs::from_utf8_memory(parse_txtar(EXT_TOPOLOGY_ARCHIVE));
-  let cfg = sample_ext_topology_config();
-  let diags = check_topology_domain(&vfs, &cfg).expect("topology");
-  let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(EXTENDED_TOPOLOGY_ARCHIVE));
+  let config = sample_extended_topology_config();
+  let diagnostics = check_topology_domain(&vfs, &config).expect("topology");
+  let rules: BTreeSet<&str> = diagnostics.iter().map(|d| d.rule.as_str()).collect();
 
-  assert!(rules.contains("target-dag-unowned"), "missing target-dag-unowned: {diags:?}");
-  assert!(rules.contains("stratum-isolation"), "missing root exclude isolation: {diags:?}");
-  assert!(rules.contains("s1-dependency-bound"), "missing target dep bound: {diags:?}");
+  assert!(rules.contains("target-dag-unowned"), "missing target-dag-unowned: {diagnostics:?}");
+  assert!(rules.contains("stratum-isolation"), "missing root exclude isolation: {diagnostics:?}");
+  assert!(rules.contains("s1-dependency-bound"), "missing target dep bound: {diagnostics:?}");
   assert!(
-    !diags.iter().any(|d| d.rule == "s1-dependency-bound" && d.message.contains("'base'")),
-    "internal S1 crate `base` declared via [[targets]].deps must be allowed without s1_crate_allowed_deps: {diags:?}"
+    !diagnostics.iter().any(|d| d.rule == "s1-dependency-bound" && d.message.contains("'base'")),
+    "internal S1 crate `base` declared via [[targets]].deps must be allowed without s1_crate_allowed_deps: {diagnostics:?}"
   );
-  assert!(rules.contains("prod-test-exclusion"), "missing *_test.ts leak: {diags:?}");
-  assert!(rules.contains("toolchain-parity"), "missing semver parity: {diags:?}");
-  assert!(!rules.contains("rust-mod-cycle"), "named pure facade falsely reported cycle: {diags:?}");
+  assert!(rules.contains("prod-test-exclusion"), "missing *_test.ts leak: {diagnostics:?}");
+  assert!(rules.contains("toolchain-parity"), "missing semver parity: {diagnostics:?}");
+  assert!(
+    !rules.contains("rust-mod-cycle"),
+    "named pure facade falsely reported cycle: {diagnostics:?}"
+  );
 }
 
 #[test]
@@ -273,7 +279,7 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
   ];
   let vfs = RepoVfs::from_utf8_memory(fixtures);
 
-  let cfg = TarskiConfig {
+  let config = TarskiConfig {
     contracts: vec![ContractSpec {
       constants: Vec::new(),
       output: RepoPath::new("web-ui/src/protocol_api.ts"),
@@ -284,7 +290,7 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
-      max_directory_stems: 2,
+      max_dir_stems: 2,
       max_doc_fence_columns: 100,
       max_file_bytes: Some(180),
       max_file_lines: Some(10),
@@ -299,7 +305,7 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
     ..TarskiConfig::default()
   };
 
-  let stems = collect_directory_stems(vfs.files(), &cfg);
+  let stems = collect_dir_stems(vfs.files(), &config);
   assert_eq!(
     stems.get("crates/core/src"),
     Some(&BTreeSet::from(["big".to_owned(), "engine".to_owned()])),
@@ -307,39 +313,47 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
   );
   assert!(!stems.contains_key("crates/core/src/engine_test"));
 
-  let diags = check_topology_domain(&vfs, &cfg).expect("topology");
+  let diagnostics = check_topology_domain(&vfs, &config).expect("topology");
   let budget_files: Vec<&str> =
-    diags.iter().filter(|d| d.rule == "file-budget").map(|d| d.file.as_str()).collect();
-  assert_eq!(budget_files, vec!["crates/core/src/big.rs", "crates/core/src/big.rs"], "{diags:?}");
+    diagnostics.iter().filter(|d| d.rule == "file-budget").map(|d| d.file.as_str()).collect();
+  assert_eq!(
+    budget_files,
+    vec!["crates/core/src/big.rs", "crates/core/src/big.rs"],
+    "{diagnostics:?}"
+  );
   assert!(
-    !diags
+    !diagnostics
       .iter()
       .any(|d| d.rule == "colocated-test" && d.file.as_str() == "crates/core/src/engine.rs"),
-    "`engine_test/*.rs` must satisfy `colocated-test` for `engine.rs`: {diags:?}"
+    "`engine_test/*.rs` must satisfy `colocated-test` for `engine.rs`: {diagnostics:?}"
   );
   assert!(
-    diags.iter().any(|d| d.rule == "colocated-test" && d.file.as_str() == "web-ui/src/view.ts"),
-    "TS `<stem>_test/` with only non-`*_test.ts` helper must NOT satisfy `colocated-test`: {diags:?}"
+    diagnostics
+      .iter()
+      .any(|d| d.rule == "colocated-test" && d.file.as_str() == "web-ui/src/view.ts"),
+    "TS `<stem>_test/` with only non-`*_test.ts` helper must NOT satisfy `colocated-test`: {diagnostics:?}"
   );
   assert!(
-    diags.iter().any(|d| {
+    diagnostics.iter().any(|d| {
       d.rule == "test-helper-in-testing-dir"
         && d.file.as_str() == "web-ui/src/view_test/fixtures.ts"
     }),
-    "non-test helper directly inside `<stem>_test/` must trigger `test-helper-in-testing-dir`: {diags:?}"
+    "non-test helper directly inside `<stem>_test/` must trigger `test-helper-in-testing-dir`: {diagnostics:?}"
   );
   assert!(
-    !diags.iter().any(|d| d.rule == "colocated-test" && d.file.as_str() == "web-ui/src/panel.ts"),
-    "TS `<stem>_test/*_test.ts` must satisfy `colocated-test`: {diags:?}"
+    !diagnostics
+      .iter()
+      .any(|d| d.rule == "colocated-test" && d.file.as_str() == "web-ui/src/panel.ts"),
+    "TS `<stem>_test/*_test.ts` must satisfy `colocated-test`: {diagnostics:?}"
   );
   let orphan_files: Vec<&str> =
-    diags.iter().filter(|d| d.rule == "orphan-test").map(|d| d.file.as_str()).collect();
-  assert_eq!(orphan_files, vec!["crates/core/src/dangling_test/orphan_test.rs"], "{diags:?}");
-  assert!(!diags.iter().any(|d| d.rule == "directory-stems"), "{diags:?}");
+    diagnostics.iter().filter(|d| d.rule == "orphan-test").map(|d| d.file.as_str()).collect();
+  assert_eq!(orphan_files, vec!["crates/core/src/dangling_test/orphan_test.rs"], "{diagnostics:?}");
+  assert!(!diagnostics.iter().any(|d| d.rule == "dir-stems"), "{diagnostics:?}");
 }
 
 #[test]
-fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
+fn enforces_snake_case_and_kebab_case_dir_naming_boundaries() {
   let vfs = RepoVfs::from_utf8_memory([
     (".agents/skills/git-workflow/SKILL.md", "# Skill\n"),
     (".agents/skills/bad_skill/SKILL.md", "# Bad\n"),
@@ -355,10 +369,10 @@ fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
     ("tools/vscode-client/src/core-dom/view.ts", "export const B = 1;\n"),
     ("web-ui/src/panel_test/cases_test.ts", "export const T = 1;\n"),
   ]);
-  let cfg = TarskiConfig::default();
-  let diags = check_topology_domain(&vfs, &cfg).expect("topology");
+  let config = TarskiConfig::default();
+  let diagnostics = check_topology_domain(&vfs, &config).expect("topology");
   let bad_dirs: Vec<&str> =
-    diags.iter().filter(|d| d.rule == "dir-naming").map(|d| d.file.as_str()).collect();
+    diagnostics.iter().filter(|d| d.rule == "dir-naming").map(|d| d.file.as_str()).collect();
   assert_eq!(
     bad_dirs,
     vec![
@@ -367,11 +381,11 @@ fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
       "crates/my_crate/src/bad-mod",
       "tools/vscode-client/src/core-dom",
     ],
-    "unexpected dir-naming diagnostics: {diags:?}"
+    "unexpected dir-naming diagnostics: {diagnostics:?}"
   );
 
   let view_path = RepoPath::new("tools/vscode-client/src/core-dom/view.ts");
-  let single = super::check_topology_file(&vfs, &cfg, &view_path).expect("single file topology");
+  let single = super::check_topology_file(&vfs, &config, &view_path).expect("single file topology");
   assert!(single.iter().any(|d| d.rule == "dir-naming" && d.file == view_path), "{single:?}");
 
   let waivers = BTreeMap::from([(
@@ -386,16 +400,16 @@ fn enforces_snake_case_and_kebab_case_directory_naming_boundaries() {
 
   let nested_path = RepoPath::new("tools/vscode-client/src/core-dom/BadSub/view.ts");
   let nested_vfs = vfs.with_overlay(&nested_path, b"export const N = 1;\n".to_vec());
-  let nested_raw = super::check_topology_file(&nested_vfs, &cfg, &nested_path)
+  let nested_raw = super::check_topology_file(&nested_vfs, &config, &nested_path)
     .expect("nested single file topology");
   let nested_filtered = crate::config::filter_file_waivers(nested_raw, &waivers);
-  let dir_diags: Vec<_> = nested_filtered.iter().filter(|d| d.rule == "dir-naming").collect();
+  let dir_diagnostics: Vec<_> = nested_filtered.iter().filter(|d| d.rule == "dir-naming").collect();
   assert_eq!(
-    dir_diags.len(),
+    dir_diagnostics.len(),
     1,
-    "waiving parent must not mask non-waived nested child: {dir_diags:?}"
+    "waiving parent must not mask non-waived nested child: {dir_diagnostics:?}"
   );
-  assert!(dir_diags[0].message.contains("BadSub"));
+  assert!(dir_diagnostics[0].message.contains("BadSub"));
 }
 
 #[test]
@@ -405,19 +419,19 @@ fn check_file_scopes_s1_dependency_bounds_to_focused_manifest() {
     ("crates/core/Cargo.toml", "[package\nbroken = "),
     ("web-ui/package.json", r#"{"name":"web-ui","dependencies":{"left-pad":"1.0.0"}}"#),
   ]);
-  let mut cfg = sample_ext_topology_config();
-  cfg.topology.zero_dep_npm_packages = vec![RepoPath::new("web-ui/package.json")];
+  let mut config = sample_extended_topology_config();
+  config.topology.zero_dep_npm_packages = vec![RepoPath::new("web-ui/package.json")];
 
-  let pkg_path = RepoPath::new("web-ui/package.json");
-  let diags = crate::check_file(&vfs, &cfg, &pkg_path)
+  let package_path = RepoPath::new("web-ui/package.json");
+  let diagnostics = crate::check_file(&vfs, &config, &package_path)
     .expect("broken workspace Cargo.toml must not abort check_file on package.json");
   assert!(
-    diags.iter().any(|d| d.rule == "s1-dependency-bound" && d.file == pkg_path),
-    "expected s1-dependency-bound on package.json: {diags:?}"
+    diagnostics.iter().any(|d| d.rule == "s1-dependency-bound" && d.file == package_path),
+    "expected s1-dependency-bound on package.json: {diagnostics:?}"
   );
 }
 
-fn sample_ext_topology_config() -> TarskiConfig {
+fn sample_extended_topology_config() -> TarskiConfig {
   let mut allowed_deps = BTreeMap::new();
   allowed_deps.insert("base".to_owned(), BTreeSet::new());
   allowed_deps.insert("facade".to_owned(), BTreeSet::new());
@@ -429,7 +443,7 @@ fn sample_ext_topology_config() -> TarskiConfig {
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["helper".to_owned(), "support".to_owned(), "utils".to_owned()],
-      max_directory_stems: 12,
+      max_dir_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,

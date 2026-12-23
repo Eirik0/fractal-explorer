@@ -19,7 +19,9 @@ from review_loop.digest import DigestSnapshot, FileDelta, StructuralDigest
 from review_loop.git_diff import DiffBundle
 
 
-def _sample_digest(*, source_count: int = 1, pub_sigs: tuple[str, ...] = ()) -> StructuralDigest:
+def _sample_digest(
+  *, source_count: int = 1, pub_signatures: tuple[str, ...] = ()
+) -> StructuralDigest:
   deltas = tuple(
     FileDelta(
       path=f"crates/app_core/src/f{i}.rs",
@@ -36,7 +38,7 @@ def _sample_digest(*, source_count: int = 1, pub_sigs: tuple[str, ...] = ()) -> 
     file_deltas=deltas,
     omitted_summaries={},
     commit_seams=(),
-    pub_signature_deltas=pub_sigs,
+    pub_signature_deltas=pub_signatures,
     import_edges=(),
     peer_constants=(),
     workflow_triggers=(),
@@ -95,7 +97,7 @@ def test_scope_resolution_and_macro_trigger_predicates(tmp_path: Path) -> None:
   assert should_run_macro_critic(
     small_bundle,
     _sample_digest(
-      source_count=1, pub_sigs=("+ crates/app_core/src/f0.rs :: pub fn image_size(&self)",)
+      source_count=1, pub_signatures=("+ crates/app_core/src/f0.rs :: pub fn image_size(&self)",)
     ),
     scope="holistic",
     prior_fixes="",
@@ -115,44 +117,44 @@ def test_scope_resolution_and_macro_trigger_predicates(tmp_path: Path) -> None:
     prior_fixes="Fixed R1",
     repo_root=tmp_path,
   )
-  escalated_r2_digest = dataclasses.replace(
+  escalated_round_2_digest = dataclasses.replace(
     _sample_digest(source_count=4),
     pass2_delta_markdown="## Pass 1 -> Pass 2 Structural & Governance Delta\n- New export",
     pass2_macro_trigger=True,
   )
   assert should_run_macro_critic(
     small_bundle,
-    escalated_r2_digest,
+    escalated_round_2_digest,
     scope="holistic",
     prior_fixes="Refactored module surface in R1",
     repo_root=tmp_path,
   )
   assert not should_run_macro_critic(
     small_bundle,
-    escalated_r2_digest,
+    escalated_round_2_digest,
     scope="step",
     prior_fixes="Refactored module surface in R1",
     repo_root=tmp_path,
   )
-  arb_r2_prompt = build_arbiter_prompt(
+  arbiter_round_2_prompt = build_arbiter_prompt(
     {},
-    escalated_r2_digest,
+    escalated_round_2_digest,
     user_goal="Verify Round 2 context",
     approved_decisions="- Chosen: Keep pure core",
     prior_fixes="Extracted helper module.",
   )
-  assert "Round 2 Convergence Context" in arb_r2_prompt
-  assert "Extracted helper module." in arb_r2_prompt
-  assert "Pass 1 -> Pass 2 Structural & Governance Delta" in arb_r2_prompt
-  macro_r2_prompt = build_macro_prompt(
-    escalated_r2_digest,
+  assert "Round 2 Convergence Context" in arbiter_round_2_prompt
+  assert "Extracted helper module." in arbiter_round_2_prompt
+  assert "Pass 1 -> Pass 2 Structural & Governance Delta" in arbiter_round_2_prompt
+  macro_round_2_prompt = build_macro_prompt(
+    escalated_round_2_digest,
     user_goal="Verify Round 2 macro",
     approved_decisions="- Chosen: Keep pure core",
     prior_fixes="Extracted helper module.",
   )
-  assert "Round 2 Convergence Context" in macro_r2_prompt
-  assert "Pass 1 -> Pass 2 Structural & Governance Delta" in macro_r2_prompt
-  assert "generated contract files" in macro_r2_prompt
+  assert "Round 2 Convergence Context" in macro_round_2_prompt
+  assert "Pass 1 -> Pass 2 Structural & Governance Delta" in macro_round_2_prompt
+  assert "generated contract files" in macro_round_2_prompt
   assert not should_run_macro_critic(
     small_bundle,
     _sample_digest(source_count=4),
@@ -192,8 +194,10 @@ def test_scope_resolution_and_macro_trigger_predicates(tmp_path: Path) -> None:
   )
 
   auto_only = Stage1Candidates(auto_fix=[{"file": "a.rs"}], needs_decision=[], macro_challenges=[])
-  dec_only = Stage1Candidates(auto_fix=[], needs_decision=[{"file": "a.rs"}], macro_challenges=[])
+  decision_only = Stage1Candidates(
+    auto_fix=[], needs_decision=[{"file": "a.rs"}], macro_challenges=[]
+  )
   assert not should_run_arbiter(auto_only, macro_active=False)
   assert should_run_arbiter(auto_only, macro_active=True)
-  assert should_run_arbiter(dec_only, macro_active=False)
-  assert should_run_arbiter(dec_only, macro_active=True)
+  assert should_run_arbiter(decision_only, macro_active=False)
+  assert should_run_arbiter(decision_only, macro_active=True)

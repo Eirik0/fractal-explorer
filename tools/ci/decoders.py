@@ -14,9 +14,9 @@ def load_json_object(raw: str) -> dict[str, object]:
   """Decode JSON text and require a top-level JSON object."""
   parsed = load_json_value(raw)
   if not isinstance(parsed, dict):
-    msg = f"Expected top-level JSON object, got {type(parsed).__name__}"
-    raise TypeError(msg)
-  return {str(key): val for key, val in cast("dict[object, object]", parsed).items()}
+    message = f"Expected top-level JSON object, got {type(parsed).__name__}"
+    raise TypeError(message)
+  return {str(key): value for key, value in cast("dict[object, object]", parsed).items()}
 
 
 def load_json_value(raw: str) -> object:
@@ -26,8 +26,8 @@ def load_json_value(raw: str) -> object:
 
 def raw_decode_json_value(raw: str, index: int = 0) -> tuple[object, int]:
   """Decode one JSON value starting at index without leaking Any."""
-  value, end_idx = json.JSONDecoder().raw_decode(raw, index)  # pyright: ignore[reportAny]
-  return cast("object", value), end_idx
+  value, end_index = json.JSONDecoder().raw_decode(raw, index)  # pyright: ignore[reportAny]
+  return cast("object", value), end_index
 
 
 def load_toml_object(raw: str) -> dict[str, object]:
@@ -37,34 +37,36 @@ def load_toml_object(raw: str) -> dict[str, object]:
 
 def _strip_jsonc_comments(raw: str) -> str:
   out: list[str] = []
-  idx = 0
+  i = 0
   length = len(raw)
-  while idx < length:
-    if raw[idx] == '"':
-      literal, idx = _consume_json_string(raw, idx)
+  while i < length:
+    if raw[i] == '"':
+      literal, i = _consume_json_string(raw, i)
       out.append(literal)
-    elif raw.startswith("//", idx):
-      stops = [pos for pos in (raw.find("\n", idx + 2), raw.find("\r", idx + 2)) if pos != -1]
-      idx = min(stops) if stops else length
-    elif raw.startswith("/*", idx):
-      end_block = raw.find("*/", idx + 2)
-      end_idx = length if end_block == -1 else end_block + 2
-      out.extend("\n" for ch in raw[idx:end_idx] if ch == "\n")
-      idx = end_idx
+    elif raw.startswith("//", i):
+      stops = [
+        position for position in (raw.find("\n", i + 2), raw.find("\r", i + 2)) if position != -1
+      ]
+      i = min(stops) if stops else length
+    elif raw.startswith("/*", i):
+      end_block = raw.find("*/", i + 2)
+      end_index = length if end_block == -1 else end_block + 2
+      out.extend("\n" for char in raw[i:end_index] if char == "\n")
+      i = end_index
     else:
-      out.append(raw[idx])
-      idx += 1
+      out.append(raw[i])
+      i += 1
   return "".join(out)
 
 
 def _consume_json_string(raw: str, start: int) -> tuple[str, int]:
-  idx = start + 1
+  i = start + 1
   length = len(raw)
-  while idx < length:
-    if raw[idx] == "\\":
-      idx += 2
+  while i < length:
+    if raw[i] == "\\":
+      i += 2
       continue
-    if raw[idx] == '"':
-      return raw[start : idx + 1], idx + 1
-    idx += 1
+    if raw[i] == '"':
+      return raw[start : i + 1], i + 1
+    i += 1
   return raw[start:], length

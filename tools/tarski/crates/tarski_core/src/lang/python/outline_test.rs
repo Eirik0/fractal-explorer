@@ -3,17 +3,17 @@ use ruff_python_ast::PySourceType;
 use super::check_python_module_and_classes;
 use crate::diagnostics::{Diagnostic, RepoPath};
 
-fn run_outline(src: &str) -> Vec<Diagnostic> {
-  let parsed = ruff_python_parser::parse_unchecked_source(src, PySourceType::Python);
+fn run_outline(source: &str) -> Vec<Diagnostic> {
+  let parsed = ruff_python_parser::parse_unchecked_source(source, PySourceType::Python);
   assert!(parsed.has_no_syntax_errors(), "{:?}", parsed.errors());
-  let mut diags = Vec::new();
+  let mut diagnostics = Vec::new();
   check_python_module_and_classes(
     &RepoPath::new("tools/sample.py"),
-    src,
+    source,
     &parsed.syntax().body,
-    &mut diags,
+    &mut diagnostics,
   );
-  diags
+  diagnostics
 }
 
 #[test]
@@ -52,13 +52,13 @@ def _beta(n: int) -> int:
 if __name__ == \"__main__\":
   run()
 ";
-  let diags = run_outline(valid);
-  assert!(diags.is_empty(), "{diags:?}");
+  let diagnostics = run_outline(valid);
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]
 fn flags_module_and_class_public_first_import_band_tail_main_and_stepdown_with_spans() {
-  let bad_mod = "\
+  let bad_module = "\
 def _helper() -> int:
   return 1
 
@@ -73,11 +73,11 @@ def leaf_pub() -> int:
 def entry_pub() -> int:
   return leaf_pub() + len(sys.argv)
 ";
-  let mod_diags = run_outline(bad_mod);
-  assert!(mod_diags.iter().all(|d| d.span.is_some()), "{mod_diags:?}");
-  let mod_rules: Vec<&str> = mod_diags.iter().map(|d| d.rule.as_str()).collect();
+  let module_diagnostics = run_outline(bad_module);
+  assert!(module_diagnostics.iter().all(|d| d.span.is_some()), "{module_diagnostics:?}");
+  let module_rules: Vec<&str> = module_diagnostics.iter().map(|d| d.rule.as_str()).collect();
   assert_eq!(
-    mod_rules,
+    module_rules,
     vec![
       "py-tail-main",
       "py-import-band",
@@ -87,7 +87,7 @@ def entry_pub() -> int:
     ]
   );
 
-  let bad_cls = "\
+  let bad_class = "\
 class Worker:
   def _leaf(self) -> int:
     return 1
@@ -98,15 +98,15 @@ class Worker:
   def start(self) -> int:
     return self._root()
 ";
-  let cls_diags = run_outline(bad_cls);
-  assert!(cls_diags.iter().all(|d| d.span.is_some()), "{cls_diags:?}");
-  let cls_rules: Vec<&str> = cls_diags.iter().map(|d| d.rule.as_str()).collect();
-  assert_eq!(cls_rules, vec!["py-public-first", "py-call-stepdown"]);
+  let class_diagnostics = run_outline(bad_class);
+  assert!(class_diagnostics.iter().all(|d| d.span.is_some()), "{class_diagnostics:?}");
+  let class_rules: Vec<&str> = class_diagnostics.iter().map(|d| d.rule.as_str()).collect();
+  assert_eq!(class_rules, vec!["py-public-first", "py-call-stepdown"]);
 }
 
 #[test]
 fn enforces_py_constructor_first_and_classmethod_stepdown() {
-  let valid_cls = "\
+  let valid_class = "\
 class Snapshot:
   def __new__(cls) -> 'Snapshot':
     return super().__new__(cls)
@@ -129,9 +129,9 @@ class Snapshot:
   def _normalize(self) -> int:
     return self.value
 ";
-  assert_eq!(run_outline(valid_cls), Vec::new());
+  assert_eq!(run_outline(valid_class), Vec::new());
 
-  let bad_cls = "\
+  let bad_class = "\
 class BadSnapshot:
   def to_dict(self) -> dict[str, int]:
     return {}
@@ -147,9 +147,9 @@ class BadSnapshot:
   def __init__(self) -> None:
     self.x = 1
 ";
-  let bad_diags = run_outline(bad_cls);
-  assert!(bad_diags.iter().all(|d| d.span.is_some()), "{bad_diags:?}");
-  let bad_rules: Vec<&str> = bad_diags.iter().map(|d| d.rule.as_str()).collect();
+  let bad_diagnostics = run_outline(bad_class);
+  assert!(bad_diagnostics.iter().all(|d| d.span.is_some()), "{bad_diagnostics:?}");
+  let bad_rules: Vec<&str> = bad_diagnostics.iter().map(|d| d.rule.as_str()).collect();
   assert_eq!(
     bad_rules,
     vec![

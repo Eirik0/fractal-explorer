@@ -30,20 +30,20 @@ RUST_NIGHTLY_TOOLCHAIN = "nightly-2026-12-03"
 
 def test_build_cargo_command_isolates_threaded_and_single_flags(tmp_path: Path) -> None:
   _write_fixture_repo(tmp_path)
-  cfg = build_wasm.load_wasm_build_config(tmp_path / "project.toml")
+  config = build_wasm.load_wasm_build_config(tmp_path / "project.toml")
   pin = build_wasm.load_nightly_toolchain(tmp_path / ".github" / "ci.toml")
   assert pin == "nightly-2026-12-03"
 
-  threaded_cmd = build_wasm.build_cargo_command(
+  threaded_command = build_wasm.build_cargo_command(
     "cargo",
     build_wasm.WasmBuildSpec(
-      config=cfg,
+      config=config,
       nightly_toolchain=pin,
       mode="threaded",
       profile="release-symbols",
     ),
   )
-  assert threaded_cmd[:8] == (
+  assert threaded_command[:8] == (
     "cargo",
     "+nightly-2026-12-03",
     "build",
@@ -53,46 +53,46 @@ def test_build_cargo_command_isolates_threaded_and_single_flags(tmp_path: Path) 
     "--target",
     "wasm32-unknown-unknown",
   )
-  assert "target/wasm-threaded" in threaded_cmd
-  assert "--profile" in threaded_cmd
-  assert "release-symbols" in threaded_cmd
-  threaded_cfg = threaded_cmd[threaded_cmd.index("--config") + 1]
-  assert "'-D','warnings'" in threaded_cfg
-  assert "+atomics,+bulk-memory,+mutable-globals,+simd128" in threaded_cfg
-  assert "--shared-memory" in threaded_cfg
-  assert "--import-memory" in threaded_cfg
-  assert "--initial-memory=16777216" in threaded_cfg
-  assert "--max-memory=2147483648" in threaded_cfg
-  assert "--export=__wasm_init_tls" in threaded_cfg
-  assert "--export=__stack_pointer" in threaded_cfg
-  assert "-zstack-size=1048576" in threaded_cfg
+  assert "target/wasm-threaded" in threaded_command
+  assert "--profile" in threaded_command
+  assert "release-symbols" in threaded_command
+  threaded_config = threaded_command[threaded_command.index("--config") + 1]
+  assert "'-D','warnings'" in threaded_config
+  assert "+atomics,+bulk-memory,+mutable-globals,+simd128" in threaded_config
+  assert "--shared-memory" in threaded_config
+  assert "--import-memory" in threaded_config
+  assert "--initial-memory=16777216" in threaded_config
+  assert "--max-memory=2147483648" in threaded_config
+  assert "--export=__wasm_init_tls" in threaded_config
+  assert "--export=__stack_pointer" in threaded_config
+  assert "-zstack-size=1048576" in threaded_config
 
-  single_cmd = build_wasm.build_cargo_command(
+  single_command = build_wasm.build_cargo_command(
     "cargo",
     build_wasm.WasmBuildSpec(
-      config=cfg,
+      config=config,
       nightly_toolchain=pin,
       mode="single",
       profile="release",
     ),
   )
-  assert "target/wasm-single" in single_cmd
-  assert "--release" in single_cmd
-  single_cfg = single_cmd[single_cmd.index("--config") + 1]
-  assert "+atomics" not in single_cfg
-  assert "--shared-memory" not in single_cfg
-  assert "--export=__wasm_init_tls" not in single_cfg
-  assert "+bulk-memory,+mutable-globals,+simd128" in single_cfg
-  assert "--import-memory" in single_cfg
+  assert "target/wasm-single" in single_command
+  assert "--release" in single_command
+  single_config = single_command[single_command.index("--config") + 1]
+  assert "+atomics" not in single_config
+  assert "--shared-memory" not in single_config
+  assert "--export=__wasm_init_tls" not in single_config
+  assert "+bulk-memory,+mutable-globals,+simd128" in single_config
+  assert "--import-memory" in single_config
 
 
 def test_run_cli_stages_dual_artifacts_and_handles_exit_codes(tmp_path: Path) -> None:
   _write_fixture_repo(tmp_path)
-  err = io.StringIO()
-  assert build_wasm.run_cli(["--profile", "invalid"], repo_root=tmp_path, err_stream=err) == 2
-  assert build_wasm.run_cli(["--mode", "invalid"], repo_root=tmp_path, err_stream=err) == 2
-  assert build_wasm.run_cli(["--unknown"], repo_root=tmp_path, err_stream=err) == 2
-  assert build_wasm.run_cli(["--help"], repo_root=tmp_path, err_stream=err) == 2
+  error = io.StringIO()
+  assert build_wasm.run_cli(["--profile", "invalid"], repo_root=tmp_path, error_stream=error) == 2
+  assert build_wasm.run_cli(["--mode", "invalid"], repo_root=tmp_path, error_stream=error) == 2
+  assert build_wasm.run_cli(["--unknown"], repo_root=tmp_path, error_stream=error) == 2
+  assert build_wasm.run_cli(["--help"], repo_root=tmp_path, error_stream=error) == 2
 
   fake = _FakeCargoRunner(barrier=threading.Barrier(2, timeout=5.0))
   out = io.StringIO()
@@ -101,7 +101,7 @@ def test_run_cli_stages_dual_artifacts_and_handles_exit_codes(tmp_path: Path) ->
     repo_root=tmp_path,
     runner=fake,
     out_stream=out,
-    err_stream=io.StringIO(),
+    error_stream=io.StringIO(),
   )
   assert code == 0
   assert len(fake.calls) == 2
@@ -113,18 +113,18 @@ def test_run_cli_stages_dual_artifacts_and_handles_exit_codes(tmp_path: Path) ->
   assert "compute_host_single.wasm" in out_lines[1]
 
   failing = _FakeCargoRunner(exit_code=101)
-  fail_err = io.StringIO()
+  fail_error = io.StringIO()
   assert (
     build_wasm.run_cli(
       ["--mode", "single"],
       repo_root=tmp_path,
       runner=failing,
       out_stream=io.StringIO(),
-      err_stream=fail_err,
+      error_stream=fail_error,
     )
     == 1
   )
-  assert "exit code 101" in fail_err.getvalue()
+  assert "exit code 101" in fail_error.getvalue()
 
   corrupt = _FakeCargoRunner(override_bytes=b"BAD!")
   assert (
@@ -133,7 +133,7 @@ def test_run_cli_stages_dual_artifacts_and_handles_exit_codes(tmp_path: Path) ->
       repo_root=tmp_path,
       runner=corrupt,
       out_stream=io.StringIO(),
-      err_stream=io.StringIO(),
+      error_stream=io.StringIO(),
     )
     == 1
   )
@@ -198,17 +198,17 @@ def test_verify_wasm_binary_enforces_mode_specific_imports_and_exports(tmp_path:
     ),
   )
 
-  for mode, wasm_bytes, expected_err in bad_cases:
-    err_buf = io.StringIO()
+  for mode, wasm_bytes, expected_error in bad_cases:
+    error_buffer = io.StringIO()
     code = build_wasm.run_cli(
       ["--mode", mode],
       repo_root=tmp_path,
       runner=_FakeCargoRunner(override_bytes=wasm_bytes),
       out_stream=io.StringIO(),
-      err_stream=err_buf,
+      error_stream=error_buffer,
     )
     assert code == 1
-    assert expected_err in err_buf.getvalue()
+    assert expected_error in error_buffer.getvalue()
 
 
 def test_default_cargo_runner_scrubs_ambient_rustflags(
@@ -273,16 +273,16 @@ class _FakeCargoRunner:
     if self._exit_code != 0:
       return self._exit_code
     target_dir = args[args.index("--target-dir") + 1]
-    pkg = args[args.index("-p") + 1]
-    cfg_arg = args[args.index("--config") + 1]
-    is_threaded = "--shared-memory" in cfg_arg
+    package = args[args.index("-p") + 1]
+    config_arg = args[args.index("--config") + 1]
+    is_threaded = "--shared-memory" in config_arg
     if "--release" in args:
       out_subdir = "release"
     elif "--profile" in args:
       out_subdir = args[args.index("--profile") + 1]
     else:
       out_subdir = "debug"
-    out_file = cwd / target_dir / "wasm32-unknown-unknown" / out_subdir / f"{pkg}.wasm"
+    out_file = cwd / target_dir / "wasm32-unknown-unknown" / out_subdir / f"{package}.wasm"
     out_file.parent.mkdir(parents=True, exist_ok=True)
     if self._override_bytes is not None:
       payload = self._override_bytes
@@ -359,8 +359,7 @@ def _encode_stub_wasm(
   import_payload = _encode_leb128_u32(len(imports_entries)) + b"".join(imports_entries)
 
   export_entries = [
-    _encode_name(symbol) + bytes([0x00]) + _encode_leb128_u32(idx)
-    for idx, symbol in enumerate(exports)
+    _encode_name(symbol) + bytes([0x00]) + _encode_leb128_u32(i) for i, symbol in enumerate(exports)
   ]
   export_payload = _encode_leb128_u32(len(export_entries)) + b"".join(export_entries)
 

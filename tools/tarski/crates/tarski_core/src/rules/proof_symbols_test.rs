@@ -21,18 +21,18 @@ Proof text.
 pub fn present_fn() {}
 ";
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let cfg = ProofsConfig::default();
-  let mut diags = Vec::new();
-  let corpus = load_proof_corpus(&vfs, &cfg, &mut diags).expect("corpus");
-  assert!(diags.is_empty(), "{diags:?}");
+  let config = ProofsConfig::default();
+  let mut diagnostics = Vec::new();
+  let corpus = load_proof_corpus(&vfs, &config, &mut diagnostics).expect("corpus");
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
   check_proof_document_symbols_file(
     &vfs,
     &corpus,
-    &cfg,
+    &config,
     &RepoPath::new("docs/proofs/math_01_bounds.md"),
-    &mut diags,
+    &mut diagnostics,
   )
   .expect("check single proof doc");
-  assert_eq!(diags.len(), 1, "{diags:?}");
-  assert_eq!(diags[0].rule, "proof-symbol-parity");
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].rule, "proof-symbol-parity");
 }

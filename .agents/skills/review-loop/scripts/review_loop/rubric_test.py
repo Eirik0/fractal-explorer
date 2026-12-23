@@ -15,7 +15,7 @@ from review_loop.git_diff import (
 from review_loop.rubric import (
   ALL_LENS_IDS,
   BASE_TACTICAL_READ_BUDGET,
-  CHECKLIST_REL_PATH,
+  CHECKLIST_PATH,
   SPECIALIST_LENS_IDS,
   SUBTRACTIVE_BASE_READ_BUDGET,
   ReviewContext,
@@ -36,7 +36,7 @@ TRACKED_SAMPLE = [
   ".github/workflows/ci.yaml",
   ".agents/review_overlay.md",
   ".agents/skills/review-loop/SKILL.md",
-  CHECKLIST_REL_PATH,
+  CHECKLIST_PATH,
   "crates/app_core/src/cartesian_space.rs",
   "crates/app_core/src/cartesian_space_test.rs",
   "crates/app_engine/src/render.rs",
@@ -243,14 +243,14 @@ def test_live_repo_specialist_rules_have_zero_pairwise_path_overlap(tmp_path: Pa
   ui_configs = [
     path for path in tracked if path.endswith(("-ui/package.json", "-ui/tsconfig.json"))
   ]
-  for cfg_path in (
+  for config_path in (
     "tsconfig.base.json",
     ".oxlintrc.json",
     ".ruff.toml",
     ".clippy.toml",
     *ui_configs,
   ):
-    assert select_active_lens_ids([cfg_path], repo_root=DEFAULT_REPO_ROOT) == [
+    assert select_active_lens_ids([config_path], repo_root=DEFAULT_REPO_ROOT) == [
       "core-correctness-and-verification",
       "subtractive-simplification",
       "ci-build-packaging",
@@ -336,7 +336,7 @@ def test_live_checklist_slicing_overlay_merge_and_scoped_neighborhood(tmp_path: 
   assert f"Hard `read_file` budget: `<= {BASE_TACTICAL_READ_BUDGET}` calls" in ui_prompt
   assert "Batch independent `read_file` calls in parallel" in ui_prompt
   assert "Keep `search_web` <= 3 calls" in ui_prompt
-  assert f"NEVER call `read_file` on `{CHECKLIST_REL_PATH}`" in ui_prompt
+  assert f"NEVER call `read_file` on `{CHECKLIST_PATH}`" in ui_prompt
   assert ".agents/review_overlay.md" not in ui_prompt.split("## Scoped Neighborhood Files")[1]
   assert "- web-ui/src/core_dom/settings/controller.ts" in ui_prompt
   assert "out-of-domain touched paths (2):" in ui_prompt
@@ -426,8 +426,8 @@ def test_per_lens_65kb_domain_partitioning_and_uncapped_read_budget_scaling(
 
   # Large single-domain refactor: 25 omitted files -> read_file <= 45 (and 12 + 25 = 37 on sub).
   overflow_chunks = tuple(
-    DiffFileChunk(f"crates/f{idx:02d}.rs", f"diff --git a/crates/f{idx:02d}.rs\n+" + ("x" * 10_000))
-    for idx in range(31)
+    DiffFileChunk(f"crates/f{i:02d}.rs", f"diff --git a/crates/f{i:02d}.rs\n+" + ("x" * 10_000))
+    for i in range(31)
   )
   big_domain_bundle = DiffBundle(
     changed_files=[chunk.path for chunk in overflow_chunks],
@@ -443,16 +443,16 @@ def test_per_lens_65kb_domain_partitioning_and_uncapped_read_budget_scaling(
   sys_spec = big_specs["systems-concurrency-math"]
   sys_slice = partition_diff_for_lens(sys_spec, big_domain_bundle, repo_root=tmp_path)
   assert len(sys_slice.omitted_files) == 25
-  empty_ctx = ReviewContext(
+  empty_context = ReviewContext(
     diff_bundle=big_domain_bundle,
     tracked_files=[],
     user_goal="Refactor crate.",
     prior_fixes="",
   )
-  sys_prompt = build_prompt(sys_spec, empty_ctx, repo_root=tmp_path)
+  sys_prompt = build_prompt(sys_spec, empty_context, repo_root=tmp_path)
   assert f"Hard `read_file` budget: `<= {BASE_TACTICAL_READ_BUDGET + 25}` calls" in sys_prompt
   sub_big_prompt = build_prompt(
-    big_specs["subtractive-simplification"], empty_ctx, repo_root=tmp_path
+    big_specs["subtractive-simplification"], empty_context, repo_root=tmp_path
   )
   assert (
     f"Hard `read_file` budget: `<= {SUBTRACTIVE_BASE_READ_BUDGET + 25}` calls" in sub_big_prompt

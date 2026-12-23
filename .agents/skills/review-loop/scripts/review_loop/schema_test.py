@@ -7,7 +7,7 @@ def test_schema_builders_construct_expected_json_schema_nodes() -> None:
   assert schema.STR_FIELD == {"type": "string"}
   assert schema.STR_LIST_FIELD == {"type": "array", "items": {"type": "string"}}
   assert schema.SEVERITY_FIELD == {"type": "string", "enum": ["high", "medium", "low"]}
-  assert schema.POS_INT_FIELD == {"type": "integer", "minimum": 1}
+  assert schema.POSITIVE_INT_FIELD == {"type": "integer", "minimum": 1}
 
   assert schema.string_field(min_length=3, max_length=20) == {
     "type": "string",

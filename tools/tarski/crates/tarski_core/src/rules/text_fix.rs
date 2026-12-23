@@ -3,8 +3,8 @@
 
 use crate::diagnostics::{ByteSpan, RepoPath, TextEdit};
 
-pub(crate) struct SourceLineCtx<'a> {
-  pub(crate) rel: &'a RepoPath,
+pub(crate) struct SourceLineContext<'a> {
+  pub(crate) path: &'a RepoPath,
   pub(crate) source: &'a str,
   pub(crate) lines: &'a LineIndex,
 }
@@ -24,9 +24,9 @@ impl LineIndex {
   #[must_use]
   pub(crate) fn new(source: &str) -> Self {
     let mut starts = vec![0usize];
-    for (idx, byte) in source.bytes().enumerate() {
+    for (i, byte) in source.bytes().enumerate() {
       if byte == b'\n' {
-        starts.push(idx + 1);
+        starts.push(i + 1);
       }
     }
     Self { starts, source_len: source.len() }
@@ -47,14 +47,14 @@ impl LineIndex {
   pub(crate) fn has_blank_line_between(
     &self,
     source: &str,
-    prev_end_line: usize,
-    curr_start_line: usize,
+    previous_end_line: usize,
+    current_start_line: usize,
   ) -> bool {
-    if curr_start_line <= prev_end_line + 1 || prev_end_line >= self.starts.len() {
+    if current_start_line <= previous_end_line + 1 || previous_end_line >= self.starts.len() {
       return false;
     }
-    let end_line = (curr_start_line - 1).min(self.starts.len());
-    ((prev_end_line + 1)..=end_line).any(|line_1| self.is_blank_line(source, line_1))
+    let end_line = (current_start_line - 1).min(self.starts.len());
+    ((previous_end_line + 1)..=end_line).any(|line_1| self.is_blank_line(source, line_1))
   }
 
   #[must_use]
@@ -98,48 +98,54 @@ impl LineIndex {
 
 #[must_use]
 pub(crate) fn blank_line_insertion_edit(
-  ctx: &SourceLineCtx<'_>,
-  prev_end: usize,
-  curr_start: usize,
+  context: &SourceLineContext<'_>,
+  previous_end: usize,
+  current_start: usize,
   comment_spans: &[ByteSpan],
 ) -> TextEdit {
-  let source = ctx.source;
-  let lines = ctx.lines;
-  let nl = detect_newline(source);
-  let prev_last = if prev_end > 0 { source.floor_char_boundary(prev_end - 1) } else { 0 };
-  let prev_end_line = lines.line_at_offset(prev_last);
-  let curr_start_line = lines.line_at_offset(curr_start);
+  let source = context.source;
+  let lines = context.lines;
+  let newline = detect_newline(source);
+  let previous_last =
+    if previous_end > 0 { source.floor_char_boundary(previous_end - 1) } else { 0 };
+  let previous_end_line = lines.line_at_offset(previous_last);
+  let current_start_line = lines.line_at_offset(current_start);
 
-  if curr_start_line <= prev_end_line {
-    let indent = lines.line_indent(source, curr_start_line);
-    let mut gap_start = curr_start;
-    while gap_start > prev_end && matches!(source.as_bytes()[gap_start - 1], b' ' | b'\t') {
+  if current_start_line <= previous_end_line {
+    let indent = lines.line_indent(source, current_start_line);
+    let mut gap_start = current_start;
+    while gap_start > previous_end && matches!(source.as_bytes()[gap_start - 1], b' ' | b'\t') {
       gap_start -= 1;
     }
-    return TextEdit::new(ctx.rel, gap_start, curr_start, format!("{nl}{nl}{indent}"));
+    return TextEdit::new(
+      context.path,
+      gap_start,
+      current_start,
+      format!("{newline}{newline}{indent}"),
+    );
   }
 
-  let mut insert_line = prev_end_line + 1;
+  let mut insert_line = previous_end_line + 1;
   for c_span in comment_spans {
-    if c_span.start() >= prev_end && lines.line_at_offset(c_span.start()) == prev_end_line {
+    if c_span.start() >= previous_end && lines.line_at_offset(c_span.start()) == previous_end_line {
       let c_last = if c_span.end() > c_span.start() { c_span.end() - 1 } else { c_span.start() };
       let c_end_line = lines.line_at_offset(c_last);
-      if c_end_line < curr_start_line {
+      if c_end_line < current_start_line {
         insert_line = insert_line.max(c_end_line + 1);
       }
     }
   }
 
   let insert_offset = lines.line_start(insert_line);
-  TextEdit::new(ctx.rel, insert_offset, insert_offset, nl)
+  TextEdit::new(context.path, insert_offset, insert_offset, newline)
 }
 
 #[must_use]
 pub(crate) fn detect_newline(source: &str) -> &'static str {
   let bytes = source.as_bytes();
-  if let Some(pos) = bytes.iter().position(|&b| b == b'\n')
-    && pos > 0
-    && bytes[pos - 1] == b'\r'
+  if let Some(offset) = bytes.iter().position(|&b| b == b'\n')
+    && offset > 0
+    && bytes[offset - 1] == b'\r'
   {
     return "\r\n";
   }
@@ -196,13 +202,15 @@ where
 
 #[must_use]
 pub(crate) fn permutation_crosses_barrier(
-  sorted_orig_indices: &[usize],
+  sorted_original_indices: &[usize],
   barrier_after_slot: usize,
 ) -> bool {
-  if barrier_after_slot + 1 >= sorted_orig_indices.len() {
+  if barrier_after_slot + 1 >= sorted_original_indices.len() {
     return false;
   }
-  sorted_orig_indices[..=barrier_after_slot].iter().any(|&orig| orig > barrier_after_slot)
+  sorted_original_indices[..=barrier_after_slot]
+    .iter()
+    .any(|&original| original > barrier_after_slot)
 }
 
 #[must_use]
@@ -219,8 +227,8 @@ pub(crate) fn claim_spanned_comment_start_line(
     if lines.is_blank_line(source, candidate) {
       break;
     }
-    let matched = comment_spans.iter().find(|sp| {
-      let end_last = sp.end().saturating_sub(1).max(sp.start());
+    let matched = comment_spans.iter().find(|span| {
+      let end_last = span.end().saturating_sub(1).max(span.start());
       lines.line_at_offset(end_last) == candidate
     });
     let Some(comment) = matched else {
@@ -242,31 +250,31 @@ pub(crate) fn claim_spanned_comment_start_line(
 
 #[must_use]
 pub(crate) fn permute_comma_normalized_slots(
-  ctx: &SourceLineCtx<'_>,
+  context: &SourceLineContext<'_>,
   slots: &[ByteSpan],
   parts: &[(String, bool, String)],
   order: &[usize],
 ) -> Vec<TextEdit> {
   let last_had_comma = parts.last().is_some_and(|p| p.1);
-  let last_pos = order.len() - 1;
+  let last_index = order.len() - 1;
   let sorted_texts: Vec<String> = order
     .iter()
     .enumerate()
-    .map(|(slot_idx, &orig)| {
-      let (prefix, _, suffix) = &parts[orig];
-      if slot_idx < last_pos || last_had_comma {
+    .map(|(slot_index, &original)| {
+      let (prefix, _, suffix) = &parts[original];
+      if slot_index < last_index || last_had_comma {
         format!("{prefix},{suffix}")
       } else {
         format!("{prefix}{suffix}")
       }
     })
     .collect();
-  permute_slots(ctx.rel, ctx.source, slots, &sorted_texts)
+  permute_slots(context.path, context.source, slots, &sorted_texts)
 }
 
 #[must_use]
 pub(crate) fn permute_slots(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
   slots: &[ByteSpan],
   sorted_texts: &[String],
@@ -275,7 +283,7 @@ pub(crate) fn permute_slots(
   let mut edits = Vec::new();
   for (slot, replacement) in slots.iter().zip(sorted_texts) {
     if &source[slot.start()..slot.end()] != replacement {
-      edits.push(TextEdit::new(rel, slot.start(), slot.end(), replacement.clone()));
+      edits.push(TextEdit::new(path, slot.start(), slot.end(), replacement.clone()));
     }
   }
   edits

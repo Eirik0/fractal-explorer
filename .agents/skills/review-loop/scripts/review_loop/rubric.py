@@ -32,7 +32,7 @@ MIN_FENCE_LENGTH = 3
 LENS_HEADING_PREFIX = "## Lens ["
 OVERLAY_SECTION_PREFIX = "## "
 
-CHECKLIST_REL_PATH = ".agents/skills/review-loop/references/checklist.md"
+CHECKLIST_PATH = ".agents/skills/review-loop/references/checklist.md"
 DEFAULT_CHECKLIST_PATH = SKILL_DIR / "references" / "checklist.md"
 
 
@@ -127,11 +127,17 @@ def build_prompt(
   repo_root: Path = DEFAULT_REPO_ROOT,
 ) -> str:
   """Construct the self-contained prompt with domain-partitioned diff and hard read budget."""
-  proj_cfg = load_project_review_config(repo_root)
-  repo_label = f"`{proj_cfg.project_name}`" if proj_cfg.project_name else "this repository"
-  overlay_rel = _normalize_path(proj_cfg.overlay_path) if proj_cfg.overlay_path else ""
+  project_config = load_project_review_config(repo_root)
+  repo_label = (
+    f"`{project_config.project_name}`" if project_config.project_name else "this repository"
+  )
+  overlay_relative_path = (
+    _normalize_path(project_config.overlay_path) if project_config.overlay_path else ""
+  )
   isolated_docs = (
-    f"`{CHECKLIST_REL_PATH}` or `{overlay_rel}`" if overlay_rel else f"`{CHECKLIST_REL_PATH}`"
+    f"`{CHECKLIST_PATH}` or `{overlay_relative_path}`"
+    if overlay_relative_path
+    else f"`{CHECKLIST_PATH}`"
   )
 
   bundle = context.diff_bundle
@@ -144,7 +150,7 @@ def build_prompt(
   )
   read_budget = base_reads + domain_omitted_count
   files_block = "\n".join(f"- {label}" for label in bundle.file_labels)
-  neighborhood = _scoped_neighborhood(spec, context, repo_root, overlay_rel)
+  neighborhood = _scoped_neighborhood(spec, context, repo_root, overlay_relative_path)
   neighborhood_section = ""
   if neighborhood:
     neighborhood_block = "\n".join(f"- {path}" for path in neighborhood)
@@ -251,9 +257,11 @@ class _PathRule:
 
   def matches(self, norm_path: str) -> bool:
     posix = PurePosixPath(norm_path)
-    if self.exclude_patterns and any(posix.full_match(pat) for pat in self.exclude_patterns):
+    if self.exclude_patterns and any(
+      posix.full_match(pattern) for pattern in self.exclude_patterns
+    ):
       return False
-    return any(posix.full_match(pat) for pat in self.patterns)
+    return any(posix.full_match(pattern) for pattern in self.patterns)
 
 
 DEFAULT_SPECIALIST_RULES: dict[str, _PathRule] = {
@@ -357,7 +365,7 @@ def _scoped_neighborhood(
   spec: LensSpec,
   context: ReviewContext,
   repo_root: Path,
-  overlay_rel: str,
+  overlay_relative_path: str,
 ) -> list[str]:
   changed_norm = {_normalize_path(path) for path in context.diff_bundle.changed_files}
   is_sub = spec.lens_id == SUBTRACTIVE_LENS_ID
@@ -371,7 +379,7 @@ def _scoped_neighborhood(
       else changed_norm
     )
   )
-  excluded_paths = changed_norm | ({CHECKLIST_REL_PATH, overlay_rel} - {""})
+  excluded_paths = changed_norm | ({CHECKLIST_PATH, overlay_relative_path} - {""})
   anchor_parents: set[str] = set()
   watched_dirs: set[str] = set()
   for path in anchor_paths:
@@ -416,11 +424,11 @@ def _is_subtractive_target(norm_path: str) -> bool:
 
 def _effective_specialist_rules(repo_root: Path) -> dict[str, _PathRule]:
   rules = dict(DEFAULT_SPECIALIST_RULES)
-  proj_cfg = load_project_review_config(repo_root)
-  for spec_id, spec in proj_cfg.specialists.items():
+  project_config = load_project_review_config(repo_root)
+  for spec_id, spec in project_config.specialists.items():
     if spec_id not in SPECIALIST_LENS_IDS:
-      msg = f"Unknown specialist id '{spec_id}' in project.toml [[review.specialists]]"
-      raise ValueError(msg)
+      message = f"Unknown specialist id '{spec_id}' in project.toml [[review.specialists]]"
+      raise ValueError(message)
     rules[spec_id] = _PathRule(patterns=spec.patterns, exclude_patterns=spec.exclude_patterns)
   return rules
 
@@ -436,18 +444,18 @@ def _parse_checklist(checklist_path: Path) -> tuple[str, dict[str, tuple[str, st
     first_line = body.splitlines()[0].strip()
     parsed = _parse_lens_header(first_line)
     if parsed is None or parsed[0] not in ALL_LENS_IDS:
-      msg = f"Unregistered or malformed lens heading in checklist.md: '{first_line}'"
-      raise ValueError(msg)
+      message = f"Unregistered or malformed lens heading in checklist.md: '{first_line}'"
+      raise ValueError(message)
     lens_id, lens_title = parsed
     if lens_id in lenses:
-      msg = f"Duplicate lens heading '{lens_id}' in checklist.md"
-      raise ValueError(msg)
+      message = f"Duplicate lens heading '{lens_id}' in checklist.md"
+      raise ValueError(message)
     lenses[lens_id] = (lens_title, body)
 
   missing = [lens_id for lens_id in ALL_LENS_IDS if lens_id not in lenses]
   if missing:
-    msg = f"Missing required lens sections in checklist.md: {', '.join(missing)}"
-    raise ValueError(msg)
+    message = f"Missing required lens sections in checklist.md: {', '.join(missing)}"
+    raise ValueError(message)
   return shared_contract, lenses
 
 
@@ -469,7 +477,7 @@ def _parse_lens_header(first_line: str) -> tuple[str, str] | None:
     return None
   lens_id, bracket, rest = first_line.removeprefix(LENS_HEADING_PREFIX).partition("]")
   valid_id = bool(bracket and lens_id) and all(
-    ch.isascii() and (ch.islower() or ch.isdigit() or ch == "-") for ch in lens_id
+    char.isascii() and (char.islower() or char.isdigit() or char == "-") for char in lens_id
   )
   if not valid_id or not rest[:1].isspace():
     return None
@@ -487,9 +495,9 @@ def _resolve_overlay_sections(
 ) -> dict[str, str]:
   resolved = overlay_path
   if resolved is None and checklist_path == DEFAULT_CHECKLIST_PATH:
-    proj_cfg = load_project_review_config(repo_root)
-    if proj_cfg.overlay_path:
-      resolved = repo_root / proj_cfg.overlay_path
+    project_config = load_project_review_config(repo_root)
+    if project_config.overlay_path:
+      resolved = repo_root / project_config.overlay_path
   if resolved is None or not resolved.is_file():
     return {}
   return _parse_overlay_file(resolved)
@@ -505,18 +513,18 @@ def _parse_overlay_file(overlay_path: Path) -> dict[str, str]:
         overlays[current_id] = "\n".join(current_lines).strip()
       section_id = line.removeprefix(OVERLAY_SECTION_PREFIX).strip()
       if section_id not in ALL_LENS_IDS:
-        msg = f"Unknown lens section '{section_id}' in {overlay_path}"
-        raise ValueError(msg)
+        message = f"Unknown lens section '{section_id}' in {overlay_path}"
+        raise ValueError(message)
       if section_id in overlays:
-        msg = f"Duplicate lens section '{section_id}' in {overlay_path}"
-        raise ValueError(msg)
+        message = f"Duplicate lens section '{section_id}' in {overlay_path}"
+        raise ValueError(message)
       current_id = section_id
       current_lines = []
     elif current_id is not None:
       current_lines.append(line)
   if current_id is not None:
     overlays[current_id] = "\n".join(current_lines).strip()
-  return {key: val for key, val in overlays.items() if val}
+  return {key: value for key, value in overlays.items() if value}
 
 
 def _format_diff_notes(context: ReviewContext, lens_diff: LensDiffSlice) -> str:
@@ -612,8 +620,8 @@ def _format_commits_section(bundle: DiffBundle) -> str:
 def _longest_backtick_run(text: str) -> int:
   longest = 0
   current = 0
-  for ch in text:
-    if ch == "`":
+  for char in text:
+    if char == "`":
       current += 1
       longest = max(longest, current)
     else:

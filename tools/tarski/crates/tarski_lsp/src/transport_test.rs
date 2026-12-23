@@ -31,18 +31,18 @@ fn round_trips_crlf_and_lf_frames_with_multi_byte_utf8_and_clean_eof() {
 #[test]
 fn rejects_oversized_missing_conflicting_and_truncated_frames() {
   let oversized = format!("Content-Length: {}\r\n\r\n{{}}", MAX_LSP_BODY_BYTES + 1);
-  let err = read_rpc_message(&mut Cursor::new(oversized.into_bytes())).unwrap_err();
-  assert!(matches!(err, TransportError::BodyTooLarge { .. }), "{err}");
+  let error = read_rpc_message(&mut Cursor::new(oversized.into_bytes())).unwrap_err();
+  assert!(matches!(error, TransportError::BodyTooLarge { .. }), "{error}");
 
   let missing = b"Content-Type: application/json\r\n\r\n{}".to_vec();
-  let missing_err = read_rpc_message(&mut Cursor::new(missing)).unwrap_err();
-  assert!(matches!(missing_err, TransportError::MissingContentLength), "{missing_err}");
+  let missing_error = read_rpc_message(&mut Cursor::new(missing)).unwrap_err();
+  assert!(matches!(missing_error, TransportError::MissingContentLength), "{missing_error}");
 
   let conflicting = b"Content-Length: 2\r\nContent-Length: 4\r\n\r\n{}".to_vec();
-  let conf_err = read_rpc_message(&mut Cursor::new(conflicting)).unwrap_err();
-  assert!(matches!(conf_err, TransportError::InvalidHeader { .. }), "{conf_err}");
+  let conflicting_error = read_rpc_message(&mut Cursor::new(conflicting)).unwrap_err();
+  assert!(matches!(conflicting_error, TransportError::InvalidHeader { .. }), "{conflicting_error}");
 
   let truncated = b"Content-Length: 10\r\n\r\n{}".to_vec();
-  let trunc_err = read_rpc_message(&mut Cursor::new(truncated)).unwrap_err();
-  assert!(matches!(trunc_err, TransportError::Io { .. }), "{trunc_err}");
+  let truncated_error = read_rpc_message(&mut Cursor::new(truncated)).unwrap_err();
+  assert!(matches!(truncated_error, TransportError::Io { .. }), "{truncated_error}");
 }

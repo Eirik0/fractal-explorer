@@ -61,11 +61,11 @@ export class JsonRpcStreamTransport {
     this.#input.on("end", () => {
       this.close("LSP stdout stream ended");
     });
-    this.#input.on("error", (err: Error) => {
-      this.close(`LSP stdout error: ${err.message}`);
+    this.#input.on("error", (error: Error) => {
+      this.close(`LSP stdout error: ${error.message}`);
     });
-    this.#output.on("error", (err: Error) => {
-      this.close(`LSP stdin error: ${err.message}`);
+    this.#output.on("error", (error: Error) => {
+      this.close(`LSP stdin error: ${error.message}`);
     });
   }
 
@@ -95,7 +95,7 @@ export class JsonRpcStreamTransport {
     }
     const id = this.#nextId;
     this.#nextId += 1;
-    const msg: JsonRpcRequestMessage =
+    const message: JsonRpcRequestMessage =
       params !== undefined
         ? { jsonrpc: "2.0", id, method, params }
         : { jsonrpc: "2.0", id, method };
@@ -106,7 +106,7 @@ export class JsonRpcStreamTransport {
         reject(new Error(`LSP request '${method}' (id=${String(id)}) timed out`));
       }, this.#timeoutMs);
       this.#pending.set(id, { timer, resolve, reject });
-      this.#writeOutgoing(msg);
+      this.#writeOutgoing(message);
     });
   }
 
@@ -114,9 +114,9 @@ export class JsonRpcStreamTransport {
     if (this.#closed) {
       return;
     }
-    const msg: JsonRpcNotificationMessage =
+    const message: JsonRpcNotificationMessage =
       params !== undefined ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", method };
-    this.#writeOutgoing(msg);
+    this.#writeOutgoing(message);
   }
 
   public close(reason: string = "LSP transport closed"): void {
@@ -159,11 +159,11 @@ export class JsonRpcStreamTransport {
 
   #drainFrames(): void {
     while (!this.#closed && this.#buffer.byteLength > 0) {
-      const delim = findHeaderDelimiter(this.#buffer);
-      if (!delim) {
+      const delimiter = findHeaderDelimiter(this.#buffer);
+      if (!delimiter) {
         return;
       }
-      const parsed = parseNextFrameHeader(this.#buffer, delim);
+      const parsed = parseNextFrameHeader(this.#buffer, delimiter);
       if (!parsed) {
         this.close("Malformed or oversized Content-Length header from LSP server");
         return;
@@ -187,16 +187,16 @@ export class JsonRpcStreamTransport {
   }
 
   #dispatchPayload(rawPayload: unknown): void {
-    const obj = asRecord(rawPayload);
-    if (!obj) {
+    const record = asRecord(rawPayload);
+    if (!record) {
       return;
     }
-    if (typeof obj["id"] === "number" && !("method" in obj)) {
-      this.#handleResponse(obj["id"], obj["error"], obj["result"]);
+    if (typeof record["id"] === "number" && !("method" in record)) {
+      this.#handleResponse(record["id"], record["error"], record["result"]);
       return;
     }
-    if (typeof obj["method"] === "string") {
-      this.#onNotification(obj["method"], obj["params"]);
+    if (typeof record["method"] === "string") {
+      this.#onNotification(record["method"], record["params"]);
     }
   }
 
@@ -208,10 +208,11 @@ export class JsonRpcStreamTransport {
     this.#pending.delete(id);
     clearTimeout(pending.timer);
 
-    const errObj = asRecord(errorRaw);
-    if (errObj) {
-      const msg = typeof errObj["message"] === "string" ? errObj["message"] : "LSP error";
-      pending.reject(new Error(msg));
+    const errorObject = asRecord(errorRaw);
+    if (errorObject) {
+      const message =
+        typeof errorObject["message"] === "string" ? errorObject["message"] : "LSP error";
+      pending.reject(new Error(message));
       return;
     }
     pending.resolve(result);
@@ -219,28 +220,28 @@ export class JsonRpcStreamTransport {
 }
 
 function findHeaderDelimiter(buffer: Buffer): HeaderDelimiter | undefined {
-  const crlfIdx = buffer.indexOf("\r\n\r\n");
-  const lfIdx = buffer.indexOf("\n\n");
-  if (crlfIdx >= 0 && (lfIdx < 0 || crlfIdx < lfIdx)) {
-    return { index: crlfIdx, length: 4 };
+  const crlfIndex = buffer.indexOf("\r\n\r\n");
+  const lfIndex = buffer.indexOf("\n\n");
+  if (crlfIndex >= 0 && (lfIndex < 0 || crlfIndex < lfIndex)) {
+    return { index: crlfIndex, length: 4 };
   }
-  if (lfIdx >= 0) {
-    return { index: lfIdx, length: 2 };
+  if (lfIndex >= 0) {
+    return { index: lfIndex, length: 2 };
   }
   return undefined;
 }
 
 function parseNextFrameHeader(
   buffer: Buffer,
-  delim: HeaderDelimiter,
+  delimiter: HeaderDelimiter,
 ): ParsedFrameHeader | undefined {
-  const headerText = buffer.subarray(0, delim.index).toString("ascii");
+  const headerText = buffer.subarray(0, delimiter.index).toString("ascii");
   const contentLength = extractContentLength(headerText);
   if (contentLength === undefined || contentLength > MAX_LSP_FRAME_BYTES) {
     return undefined;
   }
   return {
-    bodyOffset: delim.index + delim.length,
+    bodyOffset: delimiter.index + delimiter.length,
     contentLength,
   };
 }
@@ -253,12 +254,12 @@ function extractContentLength(headerBlock: string): number | undefined {
       return undefined;
     }
     const name = rawLine.slice(0, colon).trim().toLowerCase();
-    const val = rawLine.slice(colon + 1).trim();
+    const value = rawLine.slice(colon + 1).trim();
     if (name === "content-length") {
-      if (!/^\d+$/u.test(val)) {
+      if (!/^\d+$/u.test(value)) {
         return undefined;
       }
-      const parsed = Number.parseInt(val, 10);
+      const parsed = Number.parseInt(value, 10);
       if (!Number.isSafeInteger(parsed) || parsed < 0) {
         return undefined;
       }

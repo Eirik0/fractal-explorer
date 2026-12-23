@@ -9,58 +9,64 @@ use crate::diagnostics::{ByteSpan, Diagnostic};
 use crate::rules::text_fix::LineIndex;
 use crate::toml_scan::{collect_cargo_dep_tables, scan_toml_sections_detailed};
 
-pub(super) fn check_package_deps(pkg: &ScannedPackage, diags: &mut Vec<Diagnostic>) {
-  let feature_forwarded = collect_feature_forwarded_optional_deps(&pkg.parsed_manifest);
-  let lines = LineIndex::new(&pkg.manifest_raw);
-  let detailed = scan_toml_sections_detailed(&pkg.manifest_raw, &lines);
+pub(super) fn check_package_deps(package: &ScannedPackage, diagnostics: &mut Vec<Diagnostic>) {
+  let feature_forwarded = collect_feature_forwarded_optional_deps(&package.parsed_manifest);
+  let lines = LineIndex::new(&package.manifest_raw);
+  let detailed = scan_toml_sections_detailed(&package.manifest_raw, &lines);
 
-  for (sec_name, table) in collect_cargo_dep_tables(&pkg.parsed_manifest, false) {
-    let is_build_sec =
-      sec_name == "build-dependencies" || sec_name.ends_with(".build-dependencies");
+  for (section_name, table) in collect_cargo_dep_tables(&package.parsed_manifest, false) {
+    let is_build_section =
+      section_name == "build-dependencies" || section_name.ends_with(".build-dependencies");
     let key_spans: BTreeMap<&str, (usize, ByteSpan)> =
-      detailed.get(&sec_name).map_or_else(BTreeMap::new, |(_, entries)| {
+      detailed.get(&section_name).map_or_else(BTreeMap::new, |(_, entries)| {
         entries
           .iter()
           .map(|entry| (entry.key.as_str(), (entry.start_line, entry.key_span)))
           .collect()
       });
 
-    for (dep_key, dep_val) in table {
-      if is_optional_feature_forwarder(dep_key, dep_val, &feature_forwarded) {
+    for (dep_key, dep_value) in table {
+      if is_optional_feature_forwarder(dep_key, dep_value, &feature_forwarded) {
         continue;
       }
-      let crate_ident = dep_key.replace('-', "_");
-      if package_uses_ident(pkg, is_build_sec, &crate_ident) {
+      let crate_identifier = dep_key.replace('-', "_");
+      if package_uses_identifier(package, is_build_section, &crate_identifier) {
         continue;
       }
-      let (line, span) =
-        key_spans.get(dep_key.as_str()).copied().map_or((1, None), |(ln, sp)| (ln, Some(sp)));
-      let mut diag = Diagnostic::error(
-        &pkg.manifest_rel,
+      let (line, span) = key_spans
+        .get(dep_key.as_str())
+        .copied()
+        .map_or((1, None), |(line_no, byte_span)| (line_no, Some(byte_span)));
+      let mut diagnostic = Diagnostic::error(
+        &package.manifest_path,
         line,
         "rust-test-only-dep",
         format!(
-          "`[{sec_name}]` entry '{dep_key}' has zero production references in `{}`; move test-only dependencies to `[dev-dependencies]` or remove them.",
-          pkg.manifest_rel
+          "`[{section_name}]` entry '{dep_key}' has zero production references in `{}`; move test-only dependencies to `[dev-dependencies]` or remove them.",
+          package.manifest_path
         ),
       );
-      if let Some(sp) = span {
-        diag = diag.with_span(sp);
+      if let Some(byte_span) = span {
+        diagnostic = diagnostic.with_span(byte_span);
       }
-      diags.push(diag);
+      diagnostics.push(diagnostic);
     }
   }
 }
 
-fn package_uses_ident(pkg: &ScannedPackage, is_build_sec: bool, crate_ident: &str) -> bool {
-  if is_build_sec {
-    return pkg.build_script_idents.contains(crate_ident);
+fn package_uses_identifier(
+  package: &ScannedPackage,
+  is_build_section: bool,
+  crate_identifier: &str,
+) -> bool {
+  if is_build_section {
+    return package.build_script_identifiers.contains(crate_identifier);
   }
-  pkg
+  package
     .code_targets
     .iter()
-    .flat_map(|target| target.prod_idents_by_file.values())
-    .any(|idents| idents.contains(crate_ident))
+    .flat_map(|target| target.prod_identifiers_by_file.values())
+    .any(|identifiers| identifiers.contains(crate_identifier))
 }
 
 fn collect_feature_forwarded_optional_deps(parsed: &toml::Value) -> BTreeSet<String> {
@@ -68,13 +74,13 @@ fn collect_feature_forwarded_optional_deps(parsed: &toml::Value) -> BTreeSet<Str
   let Some(features) = parsed.get("features").and_then(toml::Value::as_table) else {
     return forwarded;
   };
-  for val in features.values() {
-    let Some(arr) = val.as_array() else {
+  for value in features.values() {
+    let Some(array) = value.as_array() else {
       continue;
     };
-    for entry in arr {
+    for entry in array {
       if let Some(spec) = entry.as_str()
-        && let Some((dep, _feat)) = spec.split_once('/')
+        && let Some((dep, _feature)) = spec.split_once('/')
       {
         let clean = dep.trim_end_matches('?');
         if !clean.is_empty() {
@@ -88,10 +94,10 @@ fn collect_feature_forwarded_optional_deps(parsed: &toml::Value) -> BTreeSet<Str
 
 fn is_optional_feature_forwarder(
   dep_key: &str,
-  dep_val: &toml::Value,
+  dep_value: &toml::Value,
   forwarded: &BTreeSet<String>,
 ) -> bool {
-  dep_val.get("optional").and_then(toml::Value::as_bool) == Some(true)
+  dep_value.get("optional").and_then(toml::Value::as_bool) == Some(true)
     && forwarded.contains(dep_key)
 }
 

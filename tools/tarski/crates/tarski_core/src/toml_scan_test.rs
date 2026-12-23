@@ -25,8 +25,8 @@ keys = [\"max_width\", \"comment_width\"]
 ";
   let lines = LineIndex::new(raw);
   let sections = scan_toml_sections_detailed(raw, &lines);
-  let (hdr_line, keys) = sections.get("workspace.lints.clippy").unwrap();
-  assert_eq!(*hdr_line, 1);
+  let (header_line, keys) = sections.get("workspace.lints.clippy").unwrap();
+  assert_eq!(*header_line, 1);
   assert_eq!(keys.len(), 2);
   assert_eq!(keys[0].start_line, 2);
   assert_eq!(keys[0].end_line, 5);
@@ -41,8 +41,8 @@ keys = [\"max_width\", \"comment_width\"]
   assert_eq!(thresh[0].header_line, 8);
   assert_eq!(thresh[0].body_end_line, 10);
 
-  let arr_span = find_toml_key_array_span(raw, &lines, (9, 10), "keys").unwrap();
-  let tokens = scan_toml_array_string_tokens(raw, arr_span);
+  let array_span = find_toml_key_array_span(raw, &lines, (9, 10), "keys").unwrap();
+  let tokens = scan_toml_array_string_tokens(raw, array_span);
   assert_eq!(tokens.len(), 2);
   assert_eq!(&raw[tokens[0].start()..tokens[0].end()], "\"max_width\"");
   assert_eq!(&raw[tokens[1].start()..tokens[1].end()], "\"comment_width\"");
@@ -80,7 +80,7 @@ cc = \"1.0\"
 
   let parsed: toml::Value = toml::from_str(raw).unwrap();
   let prod_sections: Vec<String> =
-    collect_cargo_dep_tables(&parsed, false).into_iter().map(|(sec, _)| sec).collect();
+    collect_cargo_dep_tables(&parsed, false).into_iter().map(|(section, _)| section).collect();
   assert_eq!(
     prod_sections,
     vec![
@@ -90,6 +90,6 @@ cc = \"1.0\"
     ]
   );
   let all_sections: Vec<String> =
-    collect_cargo_dep_tables(&parsed, true).into_iter().map(|(sec, _)| sec).collect();
+    collect_cargo_dep_tables(&parsed, true).into_iter().map(|(section, _)| section).collect();
   assert!(all_sections.contains(&"dev-dependencies".to_owned()), "{all_sections:?}");
 }

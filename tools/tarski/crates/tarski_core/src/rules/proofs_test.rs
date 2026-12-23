@@ -2,12 +2,15 @@ use std::collections::BTreeSet;
 
 use crate::CheckDomain;
 use crate::config::{GeneralConfig, Stratum, TargetSpec, TarskiConfig};
-use crate::diagnostics::{Diagnostic, LintError};
+use crate::diagnostics::{Diagnostic, TarskiError};
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
-fn check_proofs_domain(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Vec<Diagnostic>, LintError> {
-  crate::check_vfs_domains(vfs, cfg, &BTreeSet::from([CheckDomain::Proofs]))
+fn check_proofs_domain(
+  vfs: &RepoVfs,
+  config: &TarskiConfig,
+) -> Result<Vec<Diagnostic>, TarskiError> {
+  crate::check_vfs_domains(vfs, config, &BTreeSet::from([CheckDomain::Proofs]))
 }
 
 const VALID_PROOF_PARITY_ARCHIVE: &str = r##"
@@ -114,46 +117,54 @@ impl Space {
 #[test]
 fn enforces_unique_short_proof_ids_doc_vs_plain_grammar_and_bidirectional_symbol_parity() {
   let valid_vfs = RepoVfs::from_utf8_memory(parse_txtar(VALID_PROOF_PARITY_ARCHIVE));
-  let valid_diags = check_proofs_domain(&valid_vfs, &sample_outline_cfg()).expect("ok");
-  assert!(valid_diags.is_empty(), "{valid_diags:?}");
+  let valid_diagnostics = check_proofs_domain(&valid_vfs, &sample_outline_config()).expect("ok");
+  assert!(valid_diagnostics.is_empty(), "{valid_diagnostics:?}");
 
   let bad_vfs = RepoVfs::from_utf8_memory(parse_txtar(INVALID_PROOF_PARITY_ARCHIVE));
-  let bad_diags = check_proofs_domain(&bad_vfs, &sample_outline_cfg()).expect("bad");
+  let bad_diagnostics = check_proofs_domain(&bad_vfs, &sample_outline_config()).expect("bad");
 
-  assert_eq!(bad_diags.iter().filter(|d| d.rule == "proof-id").count(), 2, "{bad_diags:?}");
-  assert_eq!(bad_diags.iter().filter(|d| d.rule == "proof-ref-anchor").count(), 5, "{bad_diags:?}");
   assert_eq!(
-    bad_diags.iter().filter(|d| d.rule == "proof-symbol-parity").count(),
-    7,
-    "{bad_diags:?}"
+    bad_diagnostics.iter().filter(|d| d.rule == "proof-id").count(),
+    2,
+    "{bad_diagnostics:?}"
   );
-  let py_diag = bad_diags
+  assert_eq!(
+    bad_diagnostics.iter().filter(|d| d.rule == "proof-ref-anchor").count(),
+    5,
+    "{bad_diagnostics:?}"
+  );
+  assert_eq!(
+    bad_diagnostics.iter().filter(|d| d.rule == "proof-symbol-parity").count(),
+    7,
+    "{bad_diagnostics:?}"
+  );
+  let python_diagnostic = bad_diagnostics
     .iter()
     .find(|d| d.file.as_str() == "tools/helper.py" && d.rule == "proof-ref-anchor")
     .expect("python h3 proof-ref diagnostic");
   assert_eq!(
-    py_diag.line, 3,
-    "backslash-continued Python string must keep exact line number: {py_diag:?}"
+    python_diagnostic.line, 3,
+    "backslash-continued Python string must keep exact line number: {python_diagnostic:?}"
   );
   assert!(
-    bad_diags
+    bad_diagnostics
       .iter()
       .any(|d| d.rule == "proof-symbol-parity" && d.message.contains("unsupported extension")),
-    "expected explicit unsupported-extension diagnostic for .py target: {bad_diags:?}"
+    "expected explicit unsupported-extension diagnostic for .py target: {bad_diagnostics:?}"
   );
   assert!(
-    bad_diags
+    bad_diagnostics
       .iter()
       .any(|d| d.rule == "proof-symbol-parity" && d.message.contains("Duplicate `**Symbols:**`")),
-    "expected duplicate Symbols paragraph diagnostic: {bad_diags:?}"
+    "expected duplicate Symbols paragraph diagnostic: {bad_diagnostics:?}"
   );
   assert!(
-    bad_diags
+    bad_diagnostics
       .iter()
       .any(|d| d.rule == "proof-symbol-parity" && d.message.contains("Duplicate heading anchor")),
-    "expected duplicate heading slug diagnostic: {bad_diags:?}"
+    "expected duplicate heading slug diagnostic: {bad_diagnostics:?}"
   );
-  let rules: BTreeSet<&str> = bad_diags.iter().map(|d| d.rule.as_str()).collect();
+  let rules: BTreeSet<&str> = bad_diagnostics.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("proof-id"));
   assert!(rules.contains("proof-ref-anchor"));
   assert!(rules.contains("proof-symbol-parity"));
@@ -177,34 +188,35 @@ Proof body.
 pub fn encode() {}
 ";
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let mut cfg = sample_outline_cfg();
-  cfg.proofs = crate::config::ProofsConfig {
+  let mut config = sample_outline_config();
+  config.proofs = crate::config::ProofsConfig {
     dir: "specs/invariants".to_owned(),
     prefix: "spec-ref".to_owned(),
   };
-  let diags = check_proofs_domain(&vfs, &cfg).expect("custom proofs config");
-  assert!(diags.is_empty(), "unexpected diagnostics for custom [proofs]: {diags:?}");
+  let diagnostics = check_proofs_domain(&vfs, &config).expect("custom proofs config");
+  assert!(diagnostics.is_empty(), "unexpected diagnostics for custom [proofs]: {diagnostics:?}");
 
   let broken_vfs = vfs.with_overlay(
     &crate::diagnostics::RepoPath::new("specs/invariants/net_01_protocol.md"),
     b"# Protocol Invariants\n\n## Frame Header Alignment\n\n**Symbols:** `encode` in `crates/core/src/frame.rs`.\n\nBroken `spec-ref: net_01#missing-anchor`.\n".to_vec(),
   );
-  let broken_diags = check_proofs_domain(&broken_vfs, &cfg).expect("custom proofs broken ref");
+  let broken_diagnostics =
+    check_proofs_domain(&broken_vfs, &config).expect("custom proofs broken ref");
   assert!(
-    broken_diags.iter().any(|d| {
+    broken_diagnostics.iter().any(|d| {
       d.rule == "proof-ref-anchor" && d.file.as_str() == "specs/invariants/net_01_protocol.md"
     }),
-    "custom [proofs].dir must still validate markdown proof-ref anchors: {broken_diags:?}"
+    "custom [proofs].dir must still validate markdown proof-ref anchors: {broken_diagnostics:?}"
   );
 }
 
-fn sample_outline_cfg() -> TarskiConfig {
+fn sample_outline_config() -> TarskiConfig {
   TarskiConfig {
     general: GeneralConfig {
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: crate::diagnostics::RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
-      max_directory_stems: 12,
+      max_dir_stems: 12,
       max_doc_fence_columns: 100,
       project_manifest_path: crate::diagnostics::RepoPath::new("project.toml"),
       waivers_path: crate::diagnostics::RepoPath::new("tarski_waivers.toml"),

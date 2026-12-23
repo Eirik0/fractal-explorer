@@ -4,7 +4,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use serde_json::{Value, json};
-use tarski_core::diagnostics::LintError;
+use tarski_core::diagnostics::TarskiError;
 use tarski_core::vfs::RepoVfs;
 
 use super::{CODE_ACTION_FIX_ALL_TARSKI, CODE_ACTION_QUICKFIX, LspServer, VfsLoader};
@@ -15,7 +15,7 @@ const POLICY: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-max_directory_stems = 12
+max_dir_stems = 12
 max_doc_fence_columns = 100
 waivers_path = \"tarski_waivers.toml\"
 ";
@@ -33,7 +33,7 @@ impl StaticVfsLoader {
 }
 
 impl VfsLoader for StaticVfsLoader {
-  fn load_vfs(&mut self, _repo_root: &Path) -> Result<RepoVfs, LintError> {
+  fn load_vfs(&mut self, _repo_root: &Path) -> Result<RepoVfs, TarskiError> {
     self.loads.set(self.loads.get() + 1);
     Ok(self.vfs.clone())
   }
@@ -144,9 +144,9 @@ fn serves_s0_diagnostics_quickfix_fix_all_document_links_and_clears_on_did_close
     &mut out,
   );
   assert_eq!(out.len(), 1);
-  let pub_diags = out[0]["params"]["diagnostics"].as_array().unwrap();
-  assert!(pub_diags.iter().any(|d| d["code"] == "rust-derive-sorted"));
-  assert!(pub_diags.iter().any(|d| d["code"] == "rust-item-spacing"));
+  let published_diagnostics = out[0]["params"]["diagnostics"].as_array().unwrap();
+  assert!(published_diagnostics.iter().any(|d| d["code"] == "rust-derive-sorted"));
+  assert!(published_diagnostics.iter().any(|d| d["code"] == "rust-item-spacing"));
   out.clear();
 
   server.handle_message(
@@ -235,8 +235,8 @@ fn did_close_clears_published_diagnostics_even_when_disk_file_has_errors() {
     }),
     &mut out,
   );
-  let closed_diags = out[0]["params"]["diagnostics"].as_array().unwrap();
-  assert!(closed_diags.is_empty(), "didClose must clear diagnostics for closed documents");
+  let closed_diagnostics = out[0]["params"]["diagnostics"].as_array().unwrap();
+  assert!(closed_diagnostics.is_empty(), "didClose must clear diagnostics for closed documents");
 }
 
 #[test]
@@ -259,14 +259,14 @@ fn publishes_live_python_diagnostics_across_did_open_did_change_and_did_save() {
     }),
     &mut out,
   );
-  let py_open_diags = out[0]["params"]["diagnostics"].as_array().unwrap();
-  let pub_first = py_open_diags
+  let py_open_diagnostics = out[0]["params"]["diagnostics"].as_array().unwrap();
+  let pub_first = py_open_diagnostics
     .iter()
     .find(|d| d["code"] == "py-public-first")
     .expect("expected py-public-first on didOpen");
   assert_eq!(pub_first["range"]["start"], json!({ "line": 3, "character": 4 }));
   assert_eq!(pub_first["range"]["end"], json!({ "line": 3, "character": 16 }));
-  assert!(py_open_diags.iter().any(|d| d["code"] == "proof-ref-anchor"));
+  assert!(py_open_diagnostics.iter().any(|d| d["code"] == "proof-ref-anchor"));
   out.clear();
 
   let py_changed = "# TODO: live unsaved edit\ndef public_first() -> int:\n  return _private_after()\n\ndef _private_after() -> int:\n  return 1\n";
@@ -281,12 +281,12 @@ fn publishes_live_python_diagnostics_across_did_open_did_change_and_did_save() {
     }),
     &mut out,
   );
-  let py_dirty_diags = out[0]["params"]["diagnostics"].as_array().unwrap();
+  let py_dirty_diagnostics = out[0]["params"]["diagnostics"].as_array().unwrap();
   assert!(
-    !py_dirty_diags.iter().any(|d| d["code"] == "py-public-first"),
-    "reordering functions in unsaved buffer must clear py-public-first immediately: {py_dirty_diags:?}"
+    !py_dirty_diagnostics.iter().any(|d| d["code"] == "py-public-first"),
+    "reordering functions in unsaved buffer must clear py-public-first immediately: {py_dirty_diagnostics:?}"
   );
-  let hygiene = py_dirty_diags
+  let hygiene = py_dirty_diagnostics
     .iter()
     .find(|d| d["code"] == "comment-hygiene")
     .expect("unsaved didChange must emit synchronous Python comment-hygiene diagnostic");
@@ -302,11 +302,11 @@ fn publishes_live_python_diagnostics_across_did_open_did_change_and_did_save() {
     }),
     &mut out,
   );
-  let py_saved_diags = out[0]["params"]["diagnostics"].as_array().unwrap();
-  assert!(py_saved_diags.iter().any(|d| d["code"] == "comment-hygiene"));
+  let py_saved_diagnostics = out[0]["params"]["diagnostics"].as_array().unwrap();
+  assert!(py_saved_diagnostics.iter().any(|d| d["code"] == "comment-hygiene"));
 }
 
-fn make_did_open_msg(uri: &str, text: &str) -> Value {
+fn make_did_open_message(uri: &str, text: &str) -> Value {
   json!({
     "jsonrpc": "2.0",
     "method": "textDocument/didOpen",
@@ -315,7 +315,7 @@ fn make_did_open_msg(uri: &str, text: &str) -> Value {
 }
 
 #[test]
-fn did_save_patches_tracked_files_without_disk_reload_and_refreshes_peer_open_docs() {
+fn did_save_patches_tracked_files_without_disk_reload_and_refreshes_peer_open_documents() {
   let (mut server, loads) = sample_server();
   let mut out = Vec::new();
   server.handle_message(
@@ -328,7 +328,7 @@ fn did_save_patches_tracked_files_without_disk_reload_and_refreshes_peer_open_do
   let rs_uri = "file:///C:/repo/src/lib.rs";
   let proof_uri = "file:///C:/repo/docs/proofs/math_01_demo.md";
   server.handle_message(
-    &make_did_open_msg(
+    &make_did_open_message(
       rs_uri,
       "/// Alpha.\n///\n/// `proof-ref: math_01#alpha-theorem`\npub fn alpha() {}\n",
     ),
@@ -338,7 +338,7 @@ fn did_save_patches_tracked_files_without_disk_reload_and_refreshes_peer_open_do
   out.clear();
 
   server.handle_message(
-    &make_did_open_msg(
+    &make_did_open_message(
       proof_uri,
       "# Demo\n\n## Renamed Theorem\n\n**Symbols:** `alpha` in `src/lib.rs`.\n\nBody.\n",
     ),
@@ -353,7 +353,7 @@ fn did_save_patches_tracked_files_without_disk_reload_and_refreshes_peer_open_do
   assert_eq!(loads.get(), 1, "saving tracked file must patch base_vfs in O(1) without load_vfs");
   let peer_notice = out
     .iter()
-    .find(|msg| msg["params"]["uri"] == rs_uri)
+    .find(|message| message["params"]["uri"] == rs_uri)
     .expect("saving proof doc must refresh peer open Rust doc");
   assert!(
     peer_notice["params"]["diagnostics"]
@@ -365,7 +365,7 @@ fn did_save_patches_tracked_files_without_disk_reload_and_refreshes_peer_open_do
   out.clear();
 
   let new_uri = "file:///C:/repo/src/brand_new.rs";
-  server.handle_message(&make_did_open_msg(new_uri, "pub fn fresh() {}\n"), &mut out);
+  server.handle_message(&make_did_open_message(new_uri, "pub fn fresh() {}\n"), &mut out);
   out.clear();
   server.handle_message(
     &json!({ "jsonrpc": "2.0", "method": "textDocument/didSave", "params": { "textDocument": { "uri": new_uri } } }),

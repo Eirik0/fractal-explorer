@@ -58,8 +58,8 @@ def test_strip_leading_recommended_tag_and_qualified_recommended_prefixes() -> N
   )
 
   q = "Which representation should this module use?"
-  opts = ["(Recommended \u2014 zero deps) Use flat slice", "Use boxed trait"]
-  assert single_axis.is_single_axis_modal_ready(q, opts)
+  options = ["(Recommended \u2014 zero deps) Use flat slice", "Use boxed trait"]
+  assert single_axis.is_single_axis_modal_ready(q, options)
   assert single_axis.validate_question_text(42) == "Question text must be a non-empty string."
   assert single_axis.validate_options("not-a-list") is not None
 
@@ -79,9 +79,9 @@ def test_meta_proceed_and_confirm_leading_phrases_are_denied_without_blocking_mi
     "Confirm the target directory before editing?",
   )
   for question in denied_questions:
-    err = single_axis.validate_question_text(question)
-    assert err is not None, f"expected meta/proceed denial for {question!r}"
-    assert "meta 'what next / how to proceed / confirm'" in err
+    error = single_axis.validate_question_text(question)
+    assert error is not None, f"expected meta/proceed denial for {question!r}"
+    assert "meta 'what next / how to proceed / confirm'" in error
 
   allowed_questions = (
     "Should the UI confirm destructive resets before clearing cached tiles?",

@@ -260,10 +260,10 @@ def test_same_file_containment_clusters_empty_symbol_multi_hunk_duplicates_only(
     {"findings": []},
   ]
 
-  sym_auto, sym_decisions = aggregate_findings(LENSES, distinct_symbol_results)
-  assert sym_decisions == []
-  assert len(sym_auto) == 2
-  assert {item["symbol"] for item in sym_auto} == {"foo", "bar"}
+  symbol_auto, symbol_decisions = aggregate_findings(LENSES, distinct_symbol_results)
+  assert symbol_decisions == []
+  assert len(symbol_auto) == 2
+  assert {item["symbol"] for item in symbol_auto} == {"foo", "bar"}
 
   # Empty-symbol finding in Lens 0 must never bridge distinct non-empty symbols in Lens 1 & Lens 2.
   bridged_results: list[Mapping[str, object]] = [
@@ -420,9 +420,9 @@ def test_preserves_same_lens_and_adjacent_symbols_while_fusing_helper_and_macro(
       ]
     },
   ]
-  sl_auto, sl_dec = aggregate_findings(LENSES, same_lens_results)
-  assert len(sl_auto) == 1
-  assert len(sl_dec) == 1
+  same_lens_auto, same_lens_decisions = aggregate_findings(LENSES, same_lens_results)
+  assert len(same_lens_auto) == 1
+  assert len(same_lens_decisions) == 1
 
   # 2. Adjacent distinct functions (gap == 2) with 1 shared word never merge across lenses.
   adjacent_distinct: list[Mapping[str, object]] = [
@@ -499,9 +499,9 @@ def test_preserves_same_lens_and_adjacent_symbols_while_fusing_helper_and_macro(
     },
     {"findings": []},
   ]
-  ch_auto, _ = aggregate_findings(LENSES, caller_helper)
-  assert len(ch_auto) == 1
-  assert len(cast("list[str]", ch_auto[0]["reviewers"])) == 2
+  caller_helper_auto, _ = aggregate_findings(LENSES, caller_helper)
+  assert len(caller_helper_auto) == 1
+  assert len(cast("list[str]", caller_helper_auto[0]["reviewers"])) == 2
 
   # 4. Promoted Macro M* auto_fix (symbol="") fuses into matching tactical A* while preserving span.
   surviving = [

@@ -7,13 +7,13 @@ use oxc_span::SourceType;
 use super::check_ts_outline;
 use crate::diagnostics::{Diagnostic, RepoPath};
 
-fn run_outline(rel: &str, src: &str) -> Vec<Diagnostic> {
+fn run_outline(path: &str, source: &str) -> Vec<Diagnostic> {
   let allocator = Allocator::default();
-  let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
+  let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
   assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
-  let mut diags = Vec::new();
-  check_ts_outline(&RepoPath::new(rel), src, &parsed.program, &mut diags);
-  diags
+  let mut diagnostics = Vec::new();
+  check_ts_outline(&RepoPath::new(path), source, &parsed.program, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
@@ -69,8 +69,8 @@ function leafHelper(): number {
   return 1;
 }
 "#;
-  let diags = run_outline("src/controller.ts", valid);
-  assert!(diags.is_empty(), "unexpected TS outline diagnostics: {diags:?}");
+  let diagnostics = run_outline("src/controller.ts", valid);
+  assert!(diagnostics.is_empty(), "unexpected TS outline diagnostics: {diagnostics:?}");
 }
 
 #[test]
@@ -90,12 +90,12 @@ export function firstExport(x: Late): number {
   return secondExport(x);
 }
 "#;
-  let diags = run_outline("src/bad.ts", bad);
-  let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
+  let diagnostics = run_outline("src/bad.ts", bad);
+  let rules: BTreeSet<&str> = diagnostics.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("ts-import-band"));
   assert!(rules.contains("ts-public-first"));
   assert!(rules.contains("ts-call-stepdown"));
-  assert!(diags.iter().all(|d| d.span.is_some()), "{diags:?}");
+  assert!(diagnostics.iter().all(|d| d.span.is_some()), "{diagnostics:?}");
 
   let bad_export_const_only = r"
 function earlyVisitorHelper(): number {
@@ -108,8 +108,8 @@ export const standaloneRule = {
   },
 };
 ";
-  let const_diags = run_outline("src/rule.ts", bad_export_const_only);
-  assert!(const_diags.iter().any(|d| d.rule == "ts-public-first"));
+  let const_diagnostics = run_outline("src/rule.ts", bad_export_const_only);
+  assert!(const_diagnostics.iter().any(|d| d.rule == "ts-public-first"));
 
   let bad_lambda_stepdown = r"
 const earlyLambdaHelper = (): number => 1;
@@ -118,8 +118,8 @@ export const secondLambdaExport = (): number => earlyLambdaHelper();
 
 export const firstLambdaExport = (): number => secondLambdaExport();
 ";
-  let lambda_diags = run_outline("src/lambdas.ts", bad_lambda_stepdown);
-  let lambda_rules: BTreeSet<&str> = lambda_diags.iter().map(|d| d.rule.as_str()).collect();
+  let lambda_diagnostics = run_outline("src/lambdas.ts", bad_lambda_stepdown);
+  let lambda_rules: BTreeSet<&str> = lambda_diagnostics.iter().map(|d| d.rule.as_str()).collect();
   assert!(lambda_rules.contains("ts-public-first"));
   assert!(lambda_rules.contains("ts-call-stepdown"));
 }
@@ -150,8 +150,8 @@ export class Token {
   #finishBoot(): void {}
 }
 ";
-  let ok_diags = run_outline("src/token.ts", valid_cls);
-  assert!(ok_diags.is_empty(), "expected clean class outline: {ok_diags:?}");
+  let ok_diagnostics = run_outline("src/token.ts", valid_cls);
+  assert!(ok_diagnostics.is_empty(), "expected clean class outline: {ok_diagnostics:?}");
 
   let bad_cls = r"
 export class BadClass {
@@ -176,10 +176,10 @@ export function buildNested(): unknown {
   return new NestedBad();
 }
 ";
-  let bad_diags = run_outline("src/bad_class.ts", bad_cls);
-  let rules: BTreeSet<&str> = bad_diags.iter().map(|d| d.rule.as_str()).collect();
-  assert!(rules.contains("ts-constructor-first"), "{bad_diags:?}");
-  assert!(rules.contains("ts-public-first"), "{bad_diags:?}");
-  assert!(rules.contains("ts-call-stepdown"), "{bad_diags:?}");
-  assert!(bad_diags.iter().all(|d| d.span.is_some()), "{bad_diags:?}");
+  let bad_diagnostics = run_outline("src/bad_class.ts", bad_cls);
+  let rules: BTreeSet<&str> = bad_diagnostics.iter().map(|d| d.rule.as_str()).collect();
+  assert!(rules.contains("ts-constructor-first"), "{bad_diagnostics:?}");
+  assert!(rules.contains("ts-public-first"), "{bad_diagnostics:?}");
+  assert!(rules.contains("ts-call-stepdown"), "{bad_diagnostics:?}");
+  assert!(bad_diagnostics.iter().all(|d| d.span.is_some()), "{bad_diagnostics:?}");
 }

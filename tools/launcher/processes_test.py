@@ -45,7 +45,7 @@ class _FakePopen:
     self.waited.append(timeout)
     if self._timeout_once:
       self._timeout_once = False
-      raise subprocess.TimeoutExpired(cmd="srv", timeout=timeout or 5)
+      raise subprocess.TimeoutExpired(cmd="server", timeout=timeout or 5)
     return 0
 
 
@@ -87,12 +87,12 @@ def test_processes_start_dev_with_port_no_open_and_shared_dev_token(
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
   recorded: list[tuple[list[str], dict[str, str], Path]] = []
-  cfg = processes.load_launcher_config()
+  config = processes.load_launcher_config()
 
   def fake_popen(
-    cmd: list[str], *, env: dict[str, str], cwd: Path, **_kw: object
+    command: list[str], *, env: dict[str, str], cwd: Path, **_kw: object
   ) -> subprocess.Popen[str]:
-    recorded.append((cmd, env, cwd))
+    recorded.append((command, env, cwd))
     return _as_popen(_FakePopen([0]))
 
   def fake_resolve(name: str) -> str:
@@ -102,35 +102,35 @@ def test_processes_start_dev_with_port_no_open_and_shared_dev_token(
   monkeypatch.setattr(processes, "resolve_executable", fake_resolve)
 
   _ = processes.start_backend_dev("secret-dev-token")
-  dev_cmd, dev_env, dev_cwd = recorded[0]
-  assert Path(dev_cmd[0]).parent == processes.REPO_ROOT / "target" / "debug"
-  assert Path(dev_cmd[0]).stem == cfg.backend_bin
-  assert dev_cmd[1:] == ["--port", str(cfg.backend_port), "--no-open"]
-  assert dev_env[cfg.dev_auth_env] == "secret-dev-token"
+  dev_command, dev_env, dev_cwd = recorded[0]
+  assert Path(dev_command[0]).parent == processes.REPO_ROOT / "target" / "debug"
+  assert Path(dev_command[0]).stem == config.backend_bin
+  assert dev_command[1:] == ["--port", str(config.backend_port), "--no-open"]
+  assert dev_env[config.dev_auth_env] == "secret-dev-token"
   assert dev_cwd == processes.REPO_ROOT
 
   _ = processes.start_vite_server("secret-dev-token")
-  vite_cmd, vite_env, vite_cwd = recorded[1]
-  assert Path(vite_cmd[0]).is_absolute()
-  assert "--config" in vite_cmd
-  assert f"./{cfg.frontend_dir}/vite.config.ts" in vite_cmd
-  assert str(cfg.frontend_port) in vite_cmd
-  assert vite_env[cfg.dev_auth_env] == "secret-dev-token"
+  vite_command, vite_env, vite_cwd = recorded[1]
+  assert Path(vite_command[0]).is_absolute()
+  assert "--config" in vite_command
+  assert f"./{config.frontend_dir}/vite.config.ts" in vite_command
+  assert str(config.frontend_port) in vite_command
+  assert vite_env[config.dev_auth_env] == "secret-dev-token"
   assert vite_cwd == processes.REPO_ROOT
 
   _ = processes.start_vite_page_server(preview=True)
-  preview_cmd, preview_env, preview_cwd = recorded[2]
-  assert "preview" in preview_cmd
-  assert "--config" in preview_cmd
-  assert f"./{cfg.page_dir}/vite.config.ts" in preview_cmd
-  assert str(cfg.page_preview_port) in preview_cmd
+  preview_command, preview_env, preview_cwd = recorded[2]
+  assert "preview" in preview_command
+  assert "--config" in preview_command
+  assert f"./{config.page_dir}/vite.config.ts" in preview_command
+  assert str(config.page_preview_port) in preview_command
   assert "PAGE_NO_COI" not in preview_env
   assert preview_cwd == processes.REPO_ROOT
 
   _ = processes.start_vite_page_server(preview=False, no_coi=True)
-  page_dev_cmd, page_dev_env, _ = recorded[3]
-  assert "preview" not in page_dev_cmd
-  assert "--config" in page_dev_cmd
-  assert f"./{cfg.page_dir}/vite.config.ts" in page_dev_cmd
-  assert str(cfg.page_dev_port) in page_dev_cmd
+  page_dev_command, page_dev_env, _ = recorded[3]
+  assert "preview" not in page_dev_command
+  assert "--config" in page_dev_command
+  assert f"./{config.page_dir}/vite.config.ts" in page_dev_command
+  assert str(config.page_dev_port) in page_dev_command
   assert page_dev_env["PAGE_NO_COI"] == "1"

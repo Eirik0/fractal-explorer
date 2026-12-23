@@ -183,10 +183,10 @@ def test_denies_compound_interrogatives_paired_markers_semicolons_and_matrices()
     ),
   )
   for item, expected_substr in invalid_cases:
-    res = ask_guard.evaluate_questions([item])
-    assert res.decision == "deny"
-    assert expected_substr in res.reason
-    assert res.reason.startswith("RETRY REQUIRED")
+    result = ask_guard.evaluate_questions([item])
+    assert result.decision == "deny"
+    assert expected_substr in result.reason
+    assert result.reason.startswith("RETRY REQUIRED")
 
 
 def test_denies_option_prefix_uniqueness_triviality_and_length_violations() -> None:
@@ -263,14 +263,14 @@ def test_denies_option_prefix_uniqueness_triviality_and_length_violations() -> N
     ),
   )
   for item, expected_substr in invalid_cases:
-    res = ask_guard.evaluate_questions([item])
-    assert res.decision == "deny"
-    assert expected_substr in res.reason
+    result = ask_guard.evaluate_questions([item])
+    assert result.decision == "deny"
+    assert expected_substr in result.reason
     if expected_substr in {"Yes/No", "meta 'what next / how to proceed / confirm'"}:
-      assert res.reason.startswith("DO NOT RE-CALL ask_question:")
-      assert "RETRY REQUIRED" not in res.reason
+      assert result.reason.startswith("DO NOT RE-CALL ask_question:")
+      assert "RETRY REQUIRED" not in result.reason
     else:
-      assert res.reason.startswith("RETRY REQUIRED")
+      assert result.reason.startswith("RETRY REQUIRED")
 
 
 @pytest.mark.live_repo
@@ -278,13 +278,13 @@ def test_run_hook_is_exception_total_utf8_safe_and_wired_in_hooks_json(
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
   non_ask_out = io.StringIO()
-  rc_other = ask_guard.run_hook(
+  exit_code_other = ask_guard.run_hook(
     io.StringIO(
       json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}})
     ),
     non_ask_out,
   )
-  assert rc_other == 0
+  assert exit_code_other == 0
   assert _decode_decision(non_ask_out.getvalue())["decision"] == "allow"
 
   bad_payload = {
@@ -310,42 +310,46 @@ def test_run_hook_is_exception_total_utf8_safe_and_wired_in_hooks_json(
   hooks_raw = cast(
     "dict[str, object]", ask_guard.decode_json_value(hooks_path.read_text(encoding="utf-8"))
   )
-  guard_cfg = cast("dict[str, object]", hooks_raw["ask-question-guard"])
-  pre_list = cast("list[dict[str, object]]", guard_cfg["PreToolUse"])
+  guard_config = cast("dict[str, object]", hooks_raw["ask-question-guard"])
+  pre_list = cast("list[dict[str, object]]", guard_config["PreToolUse"])
   assert pre_list[0]["matcher"] == "ask_question"
   hook_entries = cast("list[dict[str, object]]", pre_list[0]["hooks"])
   command = str(hook_entries[0]["command"])
 
-  shell_cmd = ["cmd", "/c", command] if os.name == "nt" else ["sh", "-c", command]
-  proc = subprocess.run(
-    shell_cmd,
+  shell_command = ["cmd", "/c", command] if os.name == "nt" else ["sh", "-c", command]
+  process = subprocess.run(
+    shell_command,
     cwd=str(hooks_path.parent),
     env={**os.environ, "PYTHONUTF8": "0"},
     input=json.dumps(bad_payload, ensure_ascii=False).encode("utf-8"),
     capture_output=True,
     check=False,
   )
-  assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
-  parsed_out = _decode_decision(proc.stdout.decode("ascii"))
+  assert process.returncode == 0, process.stderr.decode("utf-8", errors="replace")
+  parsed_out = _decode_decision(process.stdout.decode("ascii"))
   assert parsed_out["decision"] == "deny"
   assert "received 2 questions" in parsed_out["reason"]
 
   def raise_runtime_error(_q: Sequence[object]) -> ask_guard.GuardDecision:
-    msg = "unexpected schema fault"
-    raise RuntimeError(msg)
+    message = "unexpected schema fault"
+    raise RuntimeError(message)
 
   monkeypatch.setattr(ask_guard, "evaluate_questions", raise_runtime_error)
-  err_out = io.StringIO()
-  assert ask_guard.run_hook(io.StringIO(json.dumps(bad_payload)), err_out) == 0
-  assert _decode_decision(err_out.getvalue())["decision"] == "allow"
+  error_out = io.StringIO()
+  assert ask_guard.run_hook(io.StringIO(json.dumps(bad_payload)), error_out) == 0
+  assert _decode_decision(error_out.getvalue())["decision"] == "allow"
 
 
 @settings(max_examples=40)
-@given(question=st.text(max_size=280), opt_a=st.text(max_size=140), opt_b=st.text(max_size=140))
+@given(
+  question=st.text(max_size=280),
+  option_a=st.text(max_size=140),
+  option_b=st.text(max_size=140),
+)
 def test_evaluate_questions_is_exception_total_over_arbitrary_question_and_option_strings(
   question: str,
-  opt_a: str,
-  opt_b: str,
+  option_a: str,
+  option_b: str,
 ) -> None:
-  verdict = ask_guard.evaluate_questions([{"question": question, "options": [opt_a, opt_b]}])
+  verdict = ask_guard.evaluate_questions([{"question": question, "options": [option_a, option_b]}])
   assert verdict.decision in {"allow", "deny"}

@@ -23,7 +23,13 @@ use oxc_ast::ast::{
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::Span;
 
-use super::queries::{as_call_expr, as_member_expr, property_key_name, ts_diag, unwrap_type_expr};
+use super::queries::{
+  as_call_expression,
+  as_member_expression,
+  property_key_name,
+  ts_diagnostic,
+  unwrap_type_expression,
+};
 use crate::diagnostics::{Diagnostic, RepoPath};
 
 const RULE: &str = "ts-class-encapsulation";
@@ -49,19 +55,19 @@ struct ClassFieldSpec<'a> {
 
 /// Run `ts-class-encapsulation` across `program`.
 pub(super) fn check(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
   program: &Program<'_>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let mut visitor = ClassEncapsulationVisitor { rel, source, diags };
+  let mut visitor = ClassEncapsulationVisitor { path, source, diagnostics };
   visitor.visit_program(program);
 }
 
 struct ClassEncapsulationVisitor<'a> {
-  rel: &'a RepoPath,
+  path: &'a RepoPath,
   source: &'a str,
-  diags: &'a mut Vec<Diagnostic>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl<'a> Visit<'a> for ClassEncapsulationVisitor<'_> {
@@ -72,8 +78,8 @@ impl<'a> Visit<'a> for ClassEncapsulationVisitor<'_> {
 
   fn visit_formal_parameter(&mut self, it: &FormalParameter<'a>) {
     if it.has_modifier() {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         it.span,
         RULE,
@@ -91,8 +97,8 @@ impl ClassEncapsulationVisitor<'_> {
     for element in &body.body {
       match element {
         ClassElement::StaticBlock(block) => {
-          self.diags.push(ts_diag(
-            self.rel,
+          self.diagnostics.push(ts_diagnostic(
+            self.path,
             self.source,
             block.span,
             RULE,
@@ -100,16 +106,16 @@ impl ClassEncapsulationVisitor<'_> {
               .to_owned(),
           ));
         }
-        ClassElement::PropertyDefinition(prop) => {
-          self.check_accessibility(prop.accessibility, false, &prop.key, prop.span);
-          if !prop.r#type.is_abstract() {
-            self.check_property_field(prop, &mut state);
+        ClassElement::PropertyDefinition(property) => {
+          self.check_accessibility(property.accessibility, false, &property.key, property.span);
+          if !property.r#type.is_abstract() {
+            self.check_property_field(property, &mut state);
           }
         }
-        ClassElement::AccessorProperty(acc) => {
-          self.check_accessibility(acc.accessibility, false, &acc.key, acc.span);
-          if !acc.r#type.is_abstract() {
-            self.check_accessor_field(acc, &mut state);
+        ClassElement::AccessorProperty(accessor) => {
+          self.check_accessibility(accessor.accessibility, false, &accessor.key, accessor.span);
+          if !accessor.r#type.is_abstract() {
+            self.check_accessor_field(accessor, &mut state);
           }
         }
         ClassElement::MethodDefinition(method) => {
@@ -131,61 +137,65 @@ impl ClassEncapsulationVisitor<'_> {
     key: &PropertyKey<'_>,
     fallback_span: Span,
   ) {
-    let Some(acc) = accessibility else {
+    let Some(modifier) = accessibility else {
       return;
     };
-    if !matches!(acc, TSAccessibility::Private | TSAccessibility::Protected) {
+    if !matches!(modifier, TSAccessibility::Private | TSAccessibility::Protected) {
       return;
     }
-    if is_constructor && acc == TSAccessibility::Private {
+    if is_constructor && modifier == TSAccessibility::Private {
       return;
     }
-    let acc_name = if acc == TSAccessibility::Private { "private" } else { "protected" };
+    let modifier_name = if modifier == TSAccessibility::Private { "private" } else { "protected" };
     let (label, target_span) =
       property_key_name(key).unwrap_or_else(|| ("<member>".to_owned(), fallback_span));
-    self.diags.push(ts_diag(
-      self.rel,
+    self.diagnostics.push(ts_diagnostic(
+      self.path,
       self.source,
       target_span,
       RULE,
       format!(
-        "TypeScript '{acc_name}' modifier on '{label}' is forbidden; use native ES2022 '#private' fields and methods for runtime slot encapsulation."
+        "TypeScript '{modifier_name}' modifier on '{label}' is forbidden; use native ES2022 '#private' fields and methods for runtime slot encapsulation."
       ),
     ));
   }
 
-  fn check_property_field(&mut self, prop: &PropertyDefinition<'_>, state: &mut ClassOrderState) {
+  fn check_property_field(
+    &mut self,
+    property: &PropertyDefinition<'_>,
+    state: &mut ClassOrderState,
+  ) {
     let (label, target_span) =
-      property_key_name(&prop.key).unwrap_or_else(|| ("<field>".to_owned(), prop.span));
+      property_key_name(&property.key).unwrap_or_else(|| ("<field>".to_owned(), property.span));
     let spec = ClassFieldSpec {
       label,
       target_span,
-      is_static: prop.r#static,
-      is_readonly: prop.readonly,
-      is_private: is_private_field(&prop.key, prop.accessibility),
-      value: prop.value.as_ref(),
+      is_static: property.r#static,
+      is_readonly: property.readonly,
+      is_private: is_private_field(&property.key, property.accessibility),
+      value: property.value.as_ref(),
     };
     self.check_field(&spec, state);
   }
 
-  fn check_accessor_field(&mut self, acc: &AccessorProperty<'_>, state: &mut ClassOrderState) {
+  fn check_accessor_field(&mut self, accessor: &AccessorProperty<'_>, state: &mut ClassOrderState) {
     let (label, target_span) =
-      property_key_name(&acc.key).unwrap_or_else(|| ("<field>".to_owned(), acc.span));
+      property_key_name(&accessor.key).unwrap_or_else(|| ("<field>".to_owned(), accessor.span));
     let spec = ClassFieldSpec {
       label,
       target_span,
-      is_static: acc.r#static,
+      is_static: accessor.r#static,
       is_readonly: false,
-      is_private: is_private_field(&acc.key, acc.accessibility),
-      value: acc.value.as_ref(),
+      is_private: is_private_field(&accessor.key, accessor.accessibility),
+      value: accessor.value.as_ref(),
     };
     self.check_field(&spec, state);
   }
 
   fn check_field(&mut self, spec: &ClassFieldSpec<'_>, state: &mut ClassOrderState) {
     if spec.is_static {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         spec.target_span,
         RULE,
@@ -197,8 +207,8 @@ impl ClassEncapsulationVisitor<'_> {
       return;
     }
     if state.seen_method_or_constructor {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         spec.target_span,
         RULE,
@@ -215,8 +225,8 @@ impl ClassEncapsulationVisitor<'_> {
 
     let band = classify_field_band(spec.is_readonly, spec.is_private);
     if band < state.max_field_band {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         spec.target_span,
         RULE,
@@ -233,15 +243,15 @@ impl ClassEncapsulationVisitor<'_> {
     target_span: Span,
     label: &str,
   ) {
-    let init = unwrap_type_expr(raw_init);
+    let init = unwrap_type_expression(raw_init);
     let invalid = match init {
       Expression::FunctionExpression(_) => true,
       Expression::ArrowFunctionExpression(arrow) => !is_single_this_method_forwarder(arrow),
       _ => false,
     };
     if invalid {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         target_span,
         RULE,
@@ -291,8 +301,10 @@ fn is_single_this_method_forwarder(arrow: &ArrowFunctionExpression<'_>) -> bool 
         return false;
       }
       match &body.statements[0] {
-        Statement::ExpressionStatement(stmt) => is_this_method_call(&stmt.expression),
-        Statement::ReturnStatement(ret) => ret.argument.as_ref().is_some_and(is_this_method_call),
+        Statement::ExpressionStatement(statement) => is_this_method_call(&statement.expression),
+        Statement::ReturnStatement(return_statement) => {
+          return_statement.argument.as_ref().is_some_and(is_this_method_call)
+        }
         _ => false,
       }
     }
@@ -300,11 +312,11 @@ fn is_single_this_method_forwarder(arrow: &ArrowFunctionExpression<'_>) -> bool 
   }
 }
 
-fn is_this_method_call(expr: &Expression<'_>) -> bool {
-  let Some(call) = as_call_expr(unwrap_type_expr(expr)) else {
+fn is_this_method_call(expression: &Expression<'_>) -> bool {
+  let Some(call) = as_call_expression(unwrap_type_expression(expression)) else {
     return false;
   };
-  let Some(member) = as_member_expr(&call.callee) else {
+  let Some(member) = as_member_expression(&call.callee) else {
     return false;
   };
   matches!(member.object(), Expression::ThisExpression(_))

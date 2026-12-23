@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::diagnostics::{Diagnostic, LintError, RepoPath};
+use crate::diagnostics::{Diagnostic, RepoPath, TarskiError};
 use crate::vfs::RepoVfs;
 
 pub const STALE_WAIVER_RULE: &str = "stale-waiver";
@@ -18,11 +18,11 @@ pub type WaiverSet = BTreeSet<(RepoPath, String)>;
 ///
 /// # Errors
 ///
-/// Returns `LintError` when an existing waiver file is unreadable or invalid TOML.
+/// Returns `TarskiError` when an existing waiver file is unreadable or invalid TOML.
 pub fn load_waivers_from_vfs(
   vfs: &RepoVfs,
   waivers_path: &RepoPath,
-) -> Result<WaiverMap, LintError> {
+) -> Result<WaiverMap, TarskiError> {
   if !vfs.is_file(waivers_path) {
     return Ok(BTreeMap::new());
   }
@@ -34,8 +34,8 @@ pub fn load_waivers_from_vfs(
 ///
 /// # Errors
 ///
-/// Returns `LintError::Parse` when the waiver file is invalid TOML or contains an invalid path.
-pub fn parse_waiver_set(raw_toml: &str, waivers_path: &RepoPath) -> Result<WaiverSet, LintError> {
+/// Returns `TarskiError::Parse` when the waiver file is invalid TOML or contains an invalid path.
+pub fn parse_waiver_set(raw_toml: &str, waivers_path: &RepoPath) -> Result<WaiverSet, TarskiError> {
   let map = parse_waivers(raw_toml, waivers_path)?;
   let mut set = BTreeSet::new();
   for (path, rules) in map {
@@ -50,14 +50,18 @@ pub fn parse_waiver_set(raw_toml: &str, waivers_path: &RepoPath) -> Result<Waive
 ///
 /// # Errors
 ///
-/// Returns `LintError::Parse` when the waiver file is invalid TOML or contains an invalid path.
-pub fn parse_waivers(raw: &str, waivers_path: &RepoPath) -> Result<WaiverMap, LintError> {
-  let doc: WaiverDocument = toml::from_str(raw)
-    .map_err(|err| LintError::Parse { path: waivers_path.clone(), message: err.to_string() })?;
+/// Returns `TarskiError::Parse` when the waiver file is invalid TOML or contains an invalid path.
+pub fn parse_waivers(raw: &str, waivers_path: &RepoPath) -> Result<WaiverMap, TarskiError> {
+  let document: WaiverDocument = toml::from_str(raw).map_err(|error| TarskiError::Parse {
+    path: waivers_path.clone(),
+    message: error.to_string(),
+  })?;
   let mut normalized: WaiverMap = BTreeMap::new();
-  for (file, rules) in doc.entries {
-    let path = RepoPath::try_new(&file)
-      .map_err(|err| LintError::Parse { path: waivers_path.clone(), message: err.to_string() })?;
+  for (file, rules) in document.entries {
+    let path = RepoPath::try_new(&file).map_err(|error| TarskiError::Parse {
+      path: waivers_path.clone(),
+      message: error.to_string(),
+    })?;
     if !rules.is_empty() {
       normalized.entry(path).or_default().extend(rules);
     }
@@ -67,18 +71,18 @@ pub fn parse_waivers(raw: &str, waivers_path: &RepoPath) -> Result<WaiverMap, Li
 
 #[must_use]
 pub fn filter_and_check_waivers(
-  raw_diags: Vec<Diagnostic>,
+  raw_diagnostics: Vec<Diagnostic>,
   waivers: &WaiverMap,
   waivers_path: &RepoPath,
 ) -> Vec<Diagnostic> {
   let mut fired_by_target: BTreeMap<RepoPath, BTreeSet<String>> = BTreeMap::new();
   let mut active = Vec::new();
-  for diag in raw_diags {
-    let target = diag.waiver_key();
-    fired_by_target.entry(target.clone()).or_default().insert(diag.rule.clone());
-    let is_waived = waivers.get(target).is_some_and(|rules| rules.contains(&diag.rule));
+  for diagnostic in raw_diagnostics {
+    let target = diagnostic.waiver_key();
+    fired_by_target.entry(target.clone()).or_default().insert(diagnostic.rule.clone());
+    let is_waived = waivers.get(target).is_some_and(|rules| rules.contains(&diagnostic.rule));
     if !is_waived {
-      active.push(diag);
+      active.push(diagnostic);
     }
   }
   for (file, waived_rules) in waivers {
@@ -100,10 +104,15 @@ pub fn filter_and_check_waivers(
 }
 
 #[must_use]
-pub fn filter_file_waivers(raw_diags: Vec<Diagnostic>, waivers: &WaiverMap) -> Vec<Diagnostic> {
-  let mut active: Vec<Diagnostic> = raw_diags
+pub fn filter_file_waivers(
+  raw_diagnostics: Vec<Diagnostic>,
+  waivers: &WaiverMap,
+) -> Vec<Diagnostic> {
+  let mut active: Vec<Diagnostic> = raw_diagnostics
     .into_iter()
-    .filter(|diag| !waivers.get(diag.waiver_key()).is_some_and(|rules| rules.contains(&diag.rule)))
+    .filter(|diagnostic| {
+      !waivers.get(diagnostic.waiver_key()).is_some_and(|rules| rules.contains(&diagnostic.rule))
+    })
     .collect();
   active.sort();
   active.dedup();

@@ -2,16 +2,20 @@ use std::collections::BTreeSet;
 
 use super::check_rust_outline;
 use crate::diagnostics::{Diagnostic, RepoPath};
-use crate::rules::text_fix::{LineIndex, SourceLineCtx};
+use crate::rules::text_fix::{LineIndex, SourceLineContext};
 
-fn run_outline(rel: &str, src: &str, ext: Option<&BTreeSet<String>>) -> Vec<Diagnostic> {
-  let parsed = syn::parse_file(src).expect("parse rust");
-  let lines = LineIndex::new(src);
-  let path = RepoPath::new(rel);
-  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
-  let mut diags = Vec::new();
-  check_rust_outline(&ctx, &parsed, ext, &mut diags);
-  diags
+fn run_outline(
+  file_path: &str,
+  source: &str,
+  external_crates: Option<&BTreeSet<String>>,
+) -> Vec<Diagnostic> {
+  let parsed = syn::parse_file(source).expect("parse rust");
+  let lines = LineIndex::new(source);
+  let path = RepoPath::new(file_path);
+  let context = SourceLineContext { path: &path, source, lines: &lines };
+  let mut diagnostics = Vec::new();
+  check_rust_outline(&context, &parsed, external_crates, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
@@ -96,9 +100,9 @@ fn odd(n: u32) -> u32 {
 #[path = "widget_test.rs"]
 mod tests;
 "#;
-  let ext = BTreeSet::from(["std".to_owned()]);
-  let diags = run_outline("crates/demo/src/widget.rs", valid, Some(&ext));
-  assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+  let external_crates = BTreeSet::from(["std".to_owned()]);
+  let diagnostics = run_outline("crates/demo/src/widget.rs", valid, Some(&external_crates));
+  assert!(diagnostics.is_empty(), "unexpected diagnostics: {diagnostics:?}");
 }
 
 #[test]
@@ -132,9 +136,9 @@ fn helper_second() -> u32 {
 "#;
   let mut bad_stepdown = String::from(bad);
   bad_stepdown.push_str("\nfn caller_below() -> u32 { helper_second() }\n");
-  let ext = BTreeSet::from(["std".to_owned()]);
-  let diags = run_outline("crates/demo/src/bad.rs", &bad_stepdown, Some(&ext));
-  let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
+  let external_crates = BTreeSet::from(["std".to_owned()]);
+  let diagnostics = run_outline("crates/demo/src/bad.rs", &bad_stepdown, Some(&external_crates));
+  let rules: BTreeSet<&str> = diagnostics.iter().map(|d| d.rule.as_str()).collect();
   assert!(rules.contains("rust-doc-symbol"));
   assert!(rules.contains("rust-use-prefix"));
   assert!(rules.contains("rust-derive-sorted"));
@@ -193,7 +197,7 @@ impl Grid {
   }
 }
 ";
-  let bad_ctor_stepdown = r"
+  let bad_constructor_stepdown = r"
 pub struct Grid(u32);
 
 impl Grid {
@@ -211,14 +215,21 @@ impl Grid {
 }
 ";
 
-  for bad_src in [bad_new_below_try_new, bad_order] {
-    let diags = run_outline("crates/demo/src/grid.rs", bad_src, None);
-    assert!(diags.iter().any(|d| d.rule == "rust-constructor-first"), "{diags:?}");
+  for bad_source in [bad_new_below_try_new, bad_order] {
+    let diagnostics = run_outline("crates/demo/src/grid.rs", bad_source, None);
+    assert!(diagnostics.iter().any(|d| d.rule == "rust-constructor-first"), "{diagnostics:?}");
   }
 
-  let diags_bad_step = run_outline("crates/demo/src/grid.rs", bad_ctor_stepdown, None);
-  assert!(diags_bad_step.iter().any(|d| d.rule == "rust-call-stepdown"), "{diags_bad_step:?}");
+  let bad_stepdown_diagnostics =
+    run_outline("crates/demo/src/grid.rs", bad_constructor_stepdown, None);
+  assert!(
+    bad_stepdown_diagnostics.iter().any(|d| d.rule == "rust-call-stepdown"),
+    "{bad_stepdown_diagnostics:?}"
+  );
 
-  let diags_ok = run_outline("crates/demo/src/grid.rs", valid_primary_new_first, None);
-  assert!(diags_ok.is_empty(), "expected valid constructor-first layout: {diags_ok:?}");
+  let valid_diagnostics = run_outline("crates/demo/src/grid.rs", valid_primary_new_first, None);
+  assert!(
+    valid_diagnostics.is_empty(),
+    "expected valid constructor-first layout: {valid_diagnostics:?}"
+  );
 }

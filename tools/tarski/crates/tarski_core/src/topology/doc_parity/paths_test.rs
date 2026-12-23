@@ -39,40 +39,43 @@ Valid `tools/ci/config.py`, invalid `docs/plans/nonexistent.md`.
 Valid `crates/core/src/lib.rs`, invalid `.agents/skills/demo/missing_helper.py`.
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let cfg = TarskiConfig::default();
+  let config = TarskiConfig::default();
 
-  let vfs_diags: Vec<_> = crate::check_vfs_raw(&vfs, &cfg)
+  let vfs_diagnostics: Vec<_> = crate::check_vfs_raw(&vfs, &config)
     .expect("check_vfs_raw")
     .into_iter()
     .filter(|d| d.rule == "doc-path-parity")
     .collect();
-  assert_eq!(vfs_diags.len(), 6, "{vfs_diags:?}");
-  assert!(vfs_diags.iter().all(|d| d.span.is_some()), "every diagnostic must have a ByteSpan");
+  assert_eq!(vfs_diagnostics.len(), 6, "{vfs_diagnostics:?}");
+  assert!(
+    vfs_diagnostics.iter().all(|d| d.span.is_some()),
+    "every diagnostic must have a ByteSpan"
+  );
 
-  assert!(vfs_diags.iter().any(|d| {
+  assert!(vfs_diagnostics.iter().any(|d| {
     d.file.as_str() == "docs/plans/roadmap.md" && d.message.contains("crates/core/src/deleted.rs")
   }));
   assert!(
-    vfs_diags
+    vfs_diagnostics
       .iter()
       .any(|d| d.file.as_str() == "AGENTS.md" && d.message.contains("tools/ci/ghost.py"))
   );
   assert!(
-    vfs_diags
+    vfs_diagnostics
       .iter()
       .any(|d| d.file.as_str() == "AGENTS.md" && d.message.contains("tools/ghost_dir/"))
   );
   assert!(
-    vfs_diags
+    vfs_diagnostics
       .iter()
       .any(|d| d.file.as_str() == "AGENTS.md" && d.message.contains("tools/ghost_brace/"))
   );
   assert!(
-    vfs_diags
+    vfs_diagnostics
       .iter()
       .any(|d| d.file.as_str() == "README.md" && d.message.contains("docs/plans/nonexistent.md"))
   );
-  assert!(vfs_diags.iter().any(|d| {
+  assert!(vfs_diagnostics.iter().any(|d| {
     d.file.as_str() == ".agents/skills/demo/SKILL.md"
       && d.message.contains(".agents/skills/demo/missing_helper.py")
   }));
@@ -80,11 +83,11 @@ Valid `crates/core/src/lib.rs`, invalid `.agents/skills/demo/missing_helper.py`.
   // Verify exact ByteSpan points to the offending path token and check_file matches check_vfs_raw.
   let agents_raw =
     vfs.read_utf8(&crate::diagnostics::RepoPath::new("AGENTS.md")).expect("AGENTS.md");
-  let ghost_diag = vfs_diags
+  let ghost_diagnostic = vfs_diagnostics
     .iter()
     .find(|d| d.file.as_str() == "AGENTS.md" && d.message.contains("tools/ci/ghost.py"))
     .expect("ghost.py diagnostic");
-  let span = ghost_diag.span.expect("span");
+  let span = ghost_diagnostic.span.expect("span");
   assert_eq!(&agents_raw[span.start()..span.end()], "tools/ci/ghost.py");
 
   for target in [
@@ -95,8 +98,9 @@ Valid `crates/core/src/lib.rs`, invalid `.agents/skills/demo/missing_helper.py`.
     "docs/plans/backlog.md",
   ] {
     let target_path = crate::diagnostics::RepoPath::new(target);
-    let expected: Vec<_> = vfs_diags.iter().filter(|d| d.file == target_path).cloned().collect();
-    let actual: Vec<_> = crate::check_file(&vfs, &cfg, &target_path)
+    let expected: Vec<_> =
+      vfs_diagnostics.iter().filter(|d| d.file == target_path).cloned().collect();
+    let actual: Vec<_> = crate::check_file(&vfs, &config, &target_path)
       .expect("check_file")
       .into_iter()
       .filter(|d| d.rule == "doc-path-parity")
@@ -118,11 +122,11 @@ Read `crates/core/src/lib.rs` and `tools/tasks/run.py`.
 See `crates/core/src/lib.rs#L1` and `tools/tasks/`.
 ";
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let cfg = TarskiConfig::default();
-  let diags: Vec<_> = crate::check_vfs_raw(&vfs, &cfg)
+  let config = TarskiConfig::default();
+  let diagnostics: Vec<_> = crate::check_vfs_raw(&vfs, &config)
     .expect("check_vfs_raw")
     .into_iter()
     .filter(|d| d.rule == "doc-path-parity")
     .collect();
-  assert!(diags.is_empty(), "expected zero diagnostics, got: {diags:?}");
+  assert!(diagnostics.is_empty(), "expected zero diagnostics, got: {diagnostics:?}");
 }

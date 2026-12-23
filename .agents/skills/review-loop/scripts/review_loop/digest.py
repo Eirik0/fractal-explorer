@@ -13,7 +13,7 @@ from review_loop.digest_scanners import (
   extract_s0_digest_bundle,
   import_sort_key,
   path_stratum_rank,
-  sig_delta_sort_key,
+  signature_delta_sort_key,
 )
 from review_loop.git_diff import (
   BINARY_PROBE_BYTES,
@@ -70,13 +70,16 @@ class DigestSnapshot:
   def from_mapping(cls, raw: Mapping[str, object]) -> Self:
     """Rehydrate a snapshot from Pass 1's JSON output or workflow Args."""
     raw_base = str(raw.get("base_rev", "")).strip()
-    sigs = _extract_snapshot_strings(raw.get("pub_signatures"))
-    imps = _extract_snapshot_strings(raw.get("cross_module_imports"))
+    signatures = _extract_snapshot_strings(raw.get("pub_signatures"))
+    imports = _extract_snapshot_strings(raw.get("cross_module_imports"))
     notes = _extract_snapshot_strings(raw.get("architectural_notes"), strip_empty=True)
-    raw_sup = raw.get("suppressions")
-    sup = (
-      {str(k): int(cast("int", v)) for k, v in cast("Mapping[str, object]", raw_sup).items()}
-      if isinstance(raw_sup, Mapping)
+    raw_suppressions = raw.get("suppressions")
+    suppressions = (
+      {
+        str(k): int(cast("int", v))
+        for k, v in cast("Mapping[str, object]", raw_suppressions).items()
+      }
+      if isinstance(raw_suppressions, Mapping)
       else {}
     )
     raw_fps = raw.get("file_fingerprints")
@@ -87,9 +90,9 @@ class DigestSnapshot:
     )
     return cls(
       base_rev=raw_base,
-      pub_signatures=sigs,
-      suppressions=sup,
-      cross_module_imports=imps,
+      pub_signatures=signatures,
+      suppressions=suppressions,
+      cross_module_imports=imports,
       architectural_notes=notes,
       file_fingerprints=fps,
     )
@@ -125,7 +128,7 @@ class StructuralDigest:
   markdown: str
   pass2_macro_trigger: bool = False
   s1_large_prod_modules: tuple[str, ...] = ()
-  near_ceiling_directories: tuple[str, ...] = ()
+  near_ceiling_dirs: tuple[str, ...] = ()
   s0_s2_large_modules: tuple[str, ...] = ()
 
 
@@ -145,14 +148,14 @@ def build_structural_digest(
   parts = _DigestParts(
     file_deltas=file_deltas,
     commit_seams=commit_seams,
-    pub_sigs=s0_scan.pub_signatures,
+    pub_signatures=s0_scan.pub_signatures,
     imports=s0_scan.imports,
     constants=s0_scan.constants,
     workflows=collect_workflow_triggers(changed_norm, repo_root),
     governance=s0_scan.governance,
     roadmap=s0_scan.roadmap,
     s1_large_prod=s0_scan.s1_large_prod_modules,
-    near_ceiling_dirs=s0_scan.near_ceiling_directories,
+    near_ceiling_dirs=s0_scan.near_ceiling_dirs,
     s0_s2_large=s0_scan.s0_s2_large_modules,
   )
 
@@ -181,8 +184,8 @@ def build_structural_digest(
     if parsed_prior is not None
     else ("", False)
   )
-  proj_cfg = load_project_review_config(repo_root)
-  review_map = _build_review_map(parts, proj_cfg, architectural_notes=prior_notes)
+  project_config = load_project_review_config(repo_root)
+  review_map = _build_review_map(parts, project_config, architectural_notes=prior_notes)
   markdown = _render_digest_markdown(parts)
 
   return StructuralDigest(
@@ -201,7 +204,7 @@ def build_structural_digest(
     markdown=markdown,
     pass2_macro_trigger=pass2_macro,
     s1_large_prod_modules=s0_scan.s1_large_prod_modules,
-    near_ceiling_directories=s0_scan.near_ceiling_directories,
+    near_ceiling_dirs=s0_scan.near_ceiling_dirs,
     s0_s2_large_modules=s0_scan.s0_s2_large_modules,
   )
 
@@ -210,7 +213,7 @@ def build_structural_digest(
 class _DigestParts:
   file_deltas: tuple[FileDelta, ...]
   commit_seams: tuple[CommitSeamRow, ...]
-  pub_sigs: tuple[str, ...]
+  pub_signatures: tuple[str, ...]
   imports: tuple[str, ...]
   constants: tuple[str, ...]
   workflows: tuple[str, ...]
@@ -229,31 +232,33 @@ def _analyze_pass2_delta(
 ) -> tuple[str, bool]:
   same_base = not current.base_rev or not prior.base_rev or current.base_rev == prior.base_rev
   if same_base:
-    new_sigs = sorted(
-      set(current.pub_signatures) - set(prior.pub_signatures), key=sig_delta_sort_key
+    new_signatures = sorted(
+      set(current.pub_signatures) - set(prior.pub_signatures), key=signature_delta_sort_key
     )
-    new_imps = sorted(
+    new_imports = sorted(
       set(current.cross_module_imports) - set(prior.cross_module_imports), key=import_sort_key
     )
     all_keys = sorted(set(current.suppressions) | set(prior.suppressions))
-    inc_sup = {
+    increased_suppressions = {
       key: delta
       for key in all_keys
       if (delta := current.suppressions.get(key, 0) - prior.suppressions.get(key, 0)) > 0
     }
     topology_changed = _has_topology_change(current.file_fingerprints, prior.file_fingerprints)
   elif incremental_head:
-    new_sigs = sorted(set(current.pub_signatures), key=sig_delta_sort_key)
-    new_imps = sorted(set(current.cross_module_imports), key=import_sort_key)
-    inc_sup = {key: val for key, val in sorted(current.suppressions.items()) if val > 0}
+    new_signatures = sorted(set(current.pub_signatures), key=signature_delta_sort_key)
+    new_imports = sorted(set(current.cross_module_imports), key=import_sort_key)
+    increased_suppressions = {
+      key: value for key, value in sorted(current.suppressions.items()) if value > 0
+    }
     topology_changed = any(
       _is_source_topology_fingerprint(fp) for fp in current.file_fingerprints.values()
     )
   else:
     return "", False
 
-  macro_trigger = bool(new_sigs or inc_sup or topology_changed)
-  markdown = _render_pass2_delta_markdown(new_sigs, new_imps, inc_sup)
+  macro_trigger = bool(new_signatures or increased_suppressions or topology_changed)
+  markdown = _render_pass2_delta_markdown(new_signatures, new_imports, increased_suppressions)
   return markdown, macro_trigger
 
 
@@ -264,13 +269,15 @@ def _has_topology_change(
   if not prior_fps:
     return False
   for path in set(current_fps) | set(prior_fps):
-    cur_fp = current_fps.get(path)
+    current_fp = current_fps.get(path)
     old_fp = prior_fps.get(path)
-    if cur_fp == old_fp:
+    if current_fp == old_fp:
       continue
-    cur_role, cur_label = _split_fp_role_and_label(cur_fp)
+    current_role, current_label = _split_fp_role_and_label(current_fp)
     old_role, old_label = _split_fp_role_and_label(old_fp)
-    if (cur_role in {"prod", "test"} or old_role in {"prod", "test"}) and cur_label != old_label:
+    if (
+      current_role in {"prod", "test"} or old_role in {"prod", "test"}
+    ) and current_label != old_label:
       return True
   return False
 
@@ -287,30 +294,31 @@ def _is_source_topology_fingerprint(fp: str) -> bool:
 def _split_fp_role_and_label(fp: str | None) -> tuple[str, str]:
   if not fp:
     return "", ""
-  role, sep, rest = fp.partition("|")
-  return (role, rest.partition("|")[0]) if sep else ("", "")
+  role, separator, rest = fp.partition("|")
+  return (role, rest.partition("|")[0]) if separator else ("", "")
 
 
 def _render_pass2_delta_markdown(
-  new_sigs: Sequence[str],
-  new_imps: Sequence[str],
-  inc_sup: Mapping[str, int],
+  new_signatures: Sequence[str],
+  new_imports: Sequence[str],
+  increased_suppressions: Mapping[str, int],
 ) -> str:
-  if not new_sigs and not new_imps and not inc_sup:
+  if not new_signatures and not new_imports and not increased_suppressions:
     return ""
-  sig_lines = _format_capped_bullets(new_sigs, prefix="New public/exported signature: ")
-  imp_lines = _format_capped_bullets(new_imps, prefix="New cross-module import: ")
+  signature_lines = _format_capped_bullets(new_signatures, prefix="New public/exported signature: ")
+  import_lines = _format_capped_bullets(new_imports, prefix="New cross-module import: ")
   lines = [
     "## Pass 1 -> Pass 2 Structural & Governance Delta (Verify Zero Regression)",
     (
       "Audit every item added during Pass-1 fix application against `AGENTS.md` single-authority "
       "and zero-bloat laws:"
     ),
-    *sig_lines,
+    *signature_lines,
     *(
-      f"- Increased governance token `{key}`: `+{delta}`" for key, delta in sorted(inc_sup.items())
+      f"- Increased governance token `{key}`: `+{delta}`"
+      for key, delta in sorted(increased_suppressions.items())
     ),
-    *imp_lines,
+    *import_lines,
   ]
   return "\n".join(lines)
 
@@ -355,30 +363,30 @@ def _collect_file_deltas(
 def _parse_numstat_nul(raw_numstat: str) -> dict[str, tuple[int, int]]:
   stats: dict[str, tuple[int, int]] = {}
   tokens = raw_numstat.split("\0")
-  idx = 0
-  while idx < len(tokens):
-    entry = tokens[idx]
+  i = 0
+  while i < len(tokens):
+    entry = tokens[i]
     if not entry:
-      idx += 1
+      i += 1
       continue
     parts = entry.split("\t", 2)
     if len(parts) < NUMSTAT_FIELD_COUNT:
-      idx += 1
+      i += 1
       continue
     add_s, del_s, path_field = parts
     added = int(add_s) if add_s.isdigit() else 0
     deleted = int(del_s) if del_s.isdigit() else 0
-    if not path_field and idx + 2 < len(tokens):
-      stats[_normalize(tokens[idx + 2])] = (added, deleted)
-      idx += 3
+    if not path_field and i + 2 < len(tokens):
+      stats[_normalize(tokens[i + 2])] = (added, deleted)
+      i += 3
     else:
       stats[_normalize(path_field)] = (added, deleted)
-      idx += 1
+      i += 1
   return stats
 
 
-def _stat_target_file_loc(bundle: DiffBundle, repo_root: Path, rel_path: str) -> int:
-  raw = read_target_blob(bundle, repo_root, rel_path)
+def _stat_target_file_loc(bundle: DiffBundle, repo_root: Path, relative_path: str) -> int:
+  raw = read_target_blob(bundle, repo_root, relative_path)
   if raw is None or b"\x00" in raw[:BINARY_PROBE_BYTES]:
     return 0
   return len(raw.decode("utf-8", errors="replace").splitlines())
@@ -397,7 +405,7 @@ def _collect_commit_seams(bundle: DiffBundle, repo_root: Path) -> tuple[CommitSe
     bundle.commit_range,
   )
   rows: list[CommitSeamRow] = []
-  cur_label = ""
+  current_label = ""
   renamed = 0
   modified = 0
   added = 0
@@ -405,8 +413,8 @@ def _collect_commit_seams(bundle: DiffBundle, repo_root: Path) -> tuple[CommitSe
 
   for line in raw.splitlines():
     if line.startswith("COMMIT:"):
-      _append_commit_seam_row(rows, cur_label, (renamed, modified, added, deleted))
-      cur_label = line.removeprefix("COMMIT:").strip()
+      _append_commit_seam_row(rows, current_label, (renamed, modified, added, deleted))
+      current_label = line.removeprefix("COMMIT:").strip()
       renamed = modified = added = deleted = 0
       continue
     parts = line.split("\t", 2)
@@ -417,7 +425,7 @@ def _collect_commit_seams(bundle: DiffBundle, repo_root: Path) -> tuple[CommitSe
         renamed += 1
       else:
         modified += 1
-  _append_commit_seam_row(rows, cur_label, (renamed, modified, added, deleted))
+  _append_commit_seam_row(rows, current_label, (renamed, modified, added, deleted))
   return tuple(rows)
 
 
@@ -433,16 +441,16 @@ def _append_commit_seam_row(
   rows.append(CommitSeamRow(label, renamed, modified, added, deleted, mixed))
 
 
-def _extract_snapshot_strings(raw_val: object, *, strip_empty: bool = False) -> tuple[str, ...]:
-  if not isinstance(raw_val, Sequence) or isinstance(raw_val, (str, bytes)):
+def _extract_snapshot_strings(raw_value: object, *, strip_empty: bool = False) -> tuple[str, ...]:
+  if not isinstance(raw_value, Sequence) or isinstance(raw_value, (str, bytes)):
     return ()
-  items = (str(x).strip() if strip_empty else str(x) for x in cast("Sequence[object]", raw_val))
+  items = (str(x).strip() if strip_empty else str(x) for x in cast("Sequence[object]", raw_value))
   return tuple(item for item in items if not strip_empty or item)
 
 
 def _build_review_map(
   parts: _DigestParts,
-  proj_cfg: ProjectReviewConfig,
+  project_config: ProjectReviewConfig,
   *,
   architectural_notes: Sequence[str] = (),
 ) -> dict[str, object]:
@@ -451,7 +459,7 @@ def _build_review_map(
       f"{fd.path} ({fd.role}, +{fd.added_lines}/-{fd.deleted_lines}, "
       f"{fd.before_loc}->{fd.after_loc} LoC)"
     )
-    for fd in sorted(parts.file_deltas, key=lambda fd: _reading_order_rank(fd, proj_cfg))
+    for fd in sorted(parts.file_deltas, key=lambda fd: _reading_order_rank(fd, project_config))
   ]
   seam_ledger = [
     f"{row.label}: renames={row.renamed_files}, edits={row.modified_files}, "
@@ -467,17 +475,17 @@ def _build_review_map(
       "workflow_triggers": list(parts.workflows),
       "governance_delta": dict(parts.governance),
       "s1_large_prod_modules": list(parts.s1_large_prod),
-      "near_ceiling_directories": list(parts.near_ceiling_dirs),
+      "near_ceiling_dirs": list(parts.near_ceiling_dirs),
       "s0_s2_large_modules": list(parts.s0_s2_large),
     },
     "architectural_notes": list(architectural_notes),
   }
 
 
-def _reading_order_rank(fd: FileDelta, proj_cfg: ProjectReviewConfig) -> tuple[int, str]:
+def _reading_order_rank(fd: FileDelta, project_config: ProjectReviewConfig) -> tuple[int, str]:
   if fd.role == "test":
-    return (proj_cfg.tooling_rank + 2, fd.path)
-  return (path_stratum_rank(fd.path, proj_cfg), fd.path)
+    return (project_config.tooling_rank + 2, fd.path)
+  return (path_stratum_rank(fd.path, project_config), fd.path)
 
 
 def _render_digest_markdown(parts: _DigestParts) -> str:
@@ -497,9 +505,10 @@ def _render_digest_markdown(parts: _DigestParts) -> str:
       for r in parts.commit_seams
     ]
     sections.append("### Commit-Seam Purity Matrix\n" + "\n".join(seam_lines))
-  if parts.pub_sigs:
+  if parts.pub_signatures:
     sections.append(
-      "### Public / Exported Signature Deltas\n" + "\n".join(_format_capped_bullets(parts.pub_sigs))
+      "### Public / Exported Signature Deltas\n"
+      + "\n".join(_format_capped_bullets(parts.pub_signatures))
     )
   if parts.imports:
     sections.append(
@@ -514,8 +523,8 @@ def _render_digest_markdown(parts: _DigestParts) -> str:
       "### Aggregate GitHub Workflow Triggers\n" + "\n".join(f"- `{w}`" for w in parts.workflows)
     )
   if parts.governance:
-    gov_lines = [f"- `{k}`: `{v:+d}`" for k, v in parts.governance.items()]
-    sections.append("### Non-Blocking Governance & Attribute Delta\n" + "\n".join(gov_lines))
+    governance_lines = [f"- `{k}`: `{v:+d}`" for k, v in parts.governance.items()]
+    sections.append("### Non-Blocking Governance & Attribute Delta\n" + "\n".join(governance_lines))
   for title, items in (
     ("S1 Production Modules > 500 Lines", parts.s1_large_prod),
     ("Near-Ceiling Directory Stems", parts.near_ceiling_dirs),

@@ -43,8 +43,8 @@ use super::queries::{
   is_type_parameter_pascal_case,
   is_upper_case,
   property_key_name,
-  ts_diag,
-  unwrap_type_expr,
+  ts_diagnostic,
+  unwrap_type_expression,
 };
 use crate::diagnostics::{Diagnostic, RepoPath};
 
@@ -60,44 +60,49 @@ enum DeclaratorKind {
 
 /// Run `ts-identifier-case` across `program`.
 pub(super) fn check(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
   program: &Program<'_>,
   allow_object_property_keys: bool,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let mut top_level_const_spans = std::collections::BTreeSet::new();
-  for stmt in &program.body {
-    let var_decl = match stmt.as_module_declaration() {
+  for statement in &program.body {
+    let variable_declaration = match statement.as_module_declaration() {
       Some(ModuleDeclaration::ExportDeclaration(exp)) => match &exp.declaration {
         Declaration::VariableDeclaration(v) => Some(v.as_ref()),
         _ => None,
       },
-      _ => match stmt.as_declaration() {
+      _ => match statement.as_declaration() {
         Some(Declaration::VariableDeclaration(v)) => Some(v.as_ref()),
         _ => None,
       },
     };
-    if let Some(v) = var_decl
+    if let Some(v) = variable_declaration
       && v.kind == VariableDeclarationKind::Const
     {
-      for decl in &v.declarations {
-        top_level_const_spans.insert(decl.span);
+      for declarator in &v.declarations {
+        top_level_const_spans.insert(declarator.span);
       }
     }
   }
 
-  let mut visitor =
-    IdentifierCaseVisitor { rel, source, allow_object_property_keys, top_level_const_spans, diags };
+  let mut visitor = IdentifierCaseVisitor {
+    path,
+    source,
+    allow_object_property_keys,
+    top_level_const_spans,
+    diagnostics,
+  };
   visitor.visit_program(program);
 }
 
 struct IdentifierCaseVisitor<'a> {
-  rel: &'a RepoPath,
+  path: &'a RepoPath,
   source: &'a str,
   allow_object_property_keys: bool,
   top_level_const_spans: std::collections::BTreeSet<Span>,
-  diags: &'a mut Vec<Diagnostic>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl<'a> Visit<'a> for IdentifierCaseVisitor<'_> {
@@ -121,8 +126,8 @@ impl<'a> Visit<'a> for IdentifierCaseVisitor<'_> {
   fn visit_ts_type_parameter(&mut self, it: &TSTypeParameter<'a>) {
     let name = it.name.name.as_str();
     if !is_type_parameter_pascal_case(name) {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         it.name.span,
         RULE,
@@ -136,8 +141,8 @@ impl<'a> Visit<'a> for IdentifierCaseVisitor<'_> {
     let local = it.local();
     let name = local.name.as_str();
     if !is_strict_camel_case(name) && !is_strict_pascal_case(name) && !is_upper_case(name) {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         local.span,
         RULE,
@@ -151,8 +156,8 @@ impl<'a> Visit<'a> for IdentifierCaseVisitor<'_> {
     if let Some(id) = &it.id
       && !is_strict_camel_case(id.name.as_str())
     {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         id.span,
         RULE,
@@ -240,8 +245,8 @@ impl<'a> Visit<'a> for IdentifierCaseVisitor<'_> {
   }
 
   fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
-    for decl in &it.declarations {
-      self.check_declarator(decl);
+    for declarator in &it.declarations {
+      self.check_declarator(declarator);
     }
     walk::walk_variable_declaration(self, it);
   }
@@ -250,8 +255,8 @@ impl<'a> Visit<'a> for IdentifierCaseVisitor<'_> {
 impl IdentifierCaseVisitor<'_> {
   fn check_type_like(&mut self, name: &str, span: Span) {
     if !is_strict_pascal_case(name) {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         span,
         RULE,
@@ -280,8 +285,8 @@ impl IdentifierCaseVisitor<'_> {
       }
       let stripped = raw_name.strip_prefix('_').unwrap_or(raw_name);
       if !is_strict_camel_case(stripped) {
-        self.diags.push(ts_diag(
-          self.rel,
+        self.diagnostics.push(ts_diagnostic(
+          self.path,
           self.source,
           span,
           RULE,
@@ -298,8 +303,8 @@ impl IdentifierCaseVisitor<'_> {
       return;
     };
     if !is_strict_camel_case(&raw_name) {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         span,
         RULE,
@@ -308,35 +313,35 @@ impl IdentifierCaseVisitor<'_> {
     }
   }
 
-  fn check_declarator(&mut self, decl: &VariableDeclarator<'_>) {
-    let is_top_const = self.top_level_const_spans.contains(&decl.span);
-    let kind = classify_declarator(decl, is_top_const);
+  fn check_declarator(&mut self, declarator: &VariableDeclarator<'_>) {
+    let is_top_const = self.top_level_const_spans.contains(&declarator.span);
+    let kind = classify_declarator(declarator, is_top_const);
     let mut names = Vec::new();
-    collect_binding_identifiers(&decl.id, &mut names);
+    collect_binding_identifiers(&declarator.id, &mut names);
     for (raw_name, span) in names {
       if raw_name == "_" {
         continue;
       }
       let stripped = raw_name.strip_prefix('_').unwrap_or(raw_name);
-      if let Some(msg) = declarator_violation_message(raw_name, stripped, kind) {
-        self.diags.push(ts_diag(self.rel, self.source, span, RULE, msg));
+      if let Some(message) = declarator_violation_message(raw_name, stripped, kind) {
+        self.diagnostics.push(ts_diagnostic(self.path, self.source, span, RULE, message));
       }
     }
   }
 }
 
-fn classify_declarator(decl: &VariableDeclarator<'_>, is_top_const: bool) -> DeclaratorKind {
+fn classify_declarator(declarator: &VariableDeclarator<'_>, is_top_const: bool) -> DeclaratorKind {
   if !is_top_const {
     return DeclaratorKind::Variable;
   }
-  if matches!(decl.id, oxc_ast::ast::BindingPattern::BindingIdentifier(_))
-    && decl.init.as_ref().is_some_and(is_primitive_literal_initializer)
+  if matches!(declarator.id, oxc_ast::ast::BindingPattern::BindingIdentifier(_))
+    && declarator.init.as_ref().is_some_and(is_primitive_literal_initializer)
   {
     return DeclaratorKind::PrimitiveConst;
   }
-  if let Some(init) = &decl.init
+  if let Some(init) = &declarator.init
     && matches!(
-      unwrap_type_expr(init),
+      unwrap_type_expression(init),
       Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)
     )
   {

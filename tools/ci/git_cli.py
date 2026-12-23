@@ -31,8 +31,8 @@ def git_check_output(
   if result.returncode != 0:
     detail = result.stderr.strip()
     suffix = f": {detail}" if detail else ""
-    msg = f"git {' '.join(args)} failed with exit code {result.returncode}{suffix}"
-    raise RuntimeError(msg)
+    message = f"git {' '.join(args)} failed with exit code {result.returncode}{suffix}"
+    raise RuntimeError(message)
   return result.stdout
 
 
@@ -46,9 +46,9 @@ def run_git(
   git_exe = resolve_executable("git")
   run_env = (
     {
-      key: val
-      for key, val in os.environ.items()
-      if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and val == "")
+      key: value
+      for key, value in os.environ.items()
+      if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and value == "")
     }
     if (strip_repo_env and (os.environ.keys() & GIT_REPO_ENV_VARS))
     else None
@@ -68,8 +68,8 @@ def run_git(
 def resolve_executable(name: str, *, env: Mapping[str, str] | None = None) -> str:
   """Resolve a bare executable basename from absolute PATH entries without dereferencing shims."""
   if not name or name in {".", ".."} or Path(name).name != name:
-    msg = f"Executable lookup requires a bare basename, got '{name}'"
-    raise ValueError(msg)
+    message = f"Executable lookup requires a bare basename, got '{name}'"
+    raise ValueError(message)
   cwd = _try_resolve_path(Path.cwd())
   source_env = os.environ if env is None else env
   raw_path = source_env.get("PATH", "")
@@ -86,8 +86,8 @@ def resolve_executable(name: str, *, env: Mapping[str, str] | None = None) -> st
     found = shutil.which(str(dir_path / name))
     if found is not None:
       return found
-  msg = f"Required executable '{name}' was not found in absolute PATH directories"
-  raise FileNotFoundError(msg)
+  message = f"Required executable '{name}' was not found in absolute PATH directories"
+  raise FileNotFoundError(message)
 
 
 def _try_resolve_path(path: Path) -> Path | None:

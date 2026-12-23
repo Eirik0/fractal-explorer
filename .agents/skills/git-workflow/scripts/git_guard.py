@@ -91,8 +91,8 @@ def run_hook(in_stream: TextIO | None = None, out_stream: TextIO | None = None) 
       if isinstance(parsed, Mapping):
         extracted = _extract_payload_inputs(cast("Mapping[str, object]", parsed))
         if extracted is not None:
-          cmd_line, target_cwd = extracted
-          decision = evaluate_command(cmd_line, target_cwd)
+          command_line, target_cwd = extracted
+          decision = evaluate_command(command_line, target_cwd)
   except json.JSONDecodeError:
     decision = GuardDecision("allow")
   except Exception:
@@ -174,21 +174,21 @@ class _SimState:
 @dataclasses.dataclass
 class _Lexer:
   statements: list[list[str]] = dataclasses.field(default_factory=list[list[str]])
-  stmt: list[str] = dataclasses.field(default_factory=list[str])
-  buf: list[str] = dataclasses.field(default_factory=list[str])
+  statement: list[str] = dataclasses.field(default_factory=list[str])
+  buffer: list[str] = dataclasses.field(default_factory=list[str])
   started: bool = False
   token_brace_depth: int = 0
 
   def flush_statement(self) -> None:
     self.flush_token()
-    if self.stmt:
-      self.statements.append(list(self.stmt))
-      self.stmt.clear()
+    if self.statement:
+      self.statements.append(list(self.statement))
+      self.statement.clear()
 
   def flush_token(self) -> None:
     if self.started:
-      self.stmt.append("".join(self.buf))
-      self.buf.clear()
+      self.statement.append("".join(self.buffer))
+      self.buffer.clear()
       self.started = False
     self.token_brace_depth = 0
 
@@ -204,24 +204,24 @@ def _extract_payload_inputs(payload: Mapping[str, object]) -> tuple[str, Path] |
   if not isinstance(tool_call, Mapping):
     return None
   tool_map = cast("Mapping[str, object]", tool_call)
-  args_obj = tool_map.get("args")
-  if str(tool_map.get("name", "")) != "run_command" or not isinstance(args_obj, Mapping):
+  args_object = tool_map.get("args")
+  if str(tool_map.get("name", "")) != "run_command" or not isinstance(args_object, Mapping):
     return None
-  cmd_val = cast("Mapping[str, object]", args_obj).get("CommandLine")
-  if not isinstance(cmd_val, str) or not cmd_val.strip():
+  command_value = cast("Mapping[str, object]", args_object).get("CommandLine")
+  if not isinstance(command_value, str) or not command_value.strip():
     return None
-  return cmd_val, _resolve_payload_cwd(payload)
+  return command_value, _resolve_payload_cwd(payload)
 
 
 def _resolve_payload_cwd(payload: Mapping[str, object]) -> Path:
   raw_cwd = payload.get("cwd")
   if isinstance(raw_cwd, str) and raw_cwd.strip():
     return Path(raw_cwd)
-  raw_ws = payload.get("workspacePaths")
-  if isinstance(raw_ws, Sequence) and not isinstance(raw_ws, str):
-    ws_items = cast("Sequence[object]", raw_ws)
-    if ws_items and isinstance(ws_items[0], str) and ws_items[0].strip():
-      return Path(ws_items[0])
+  raw_workspaces = payload.get("workspacePaths")
+  if isinstance(raw_workspaces, Sequence) and not isinstance(raw_workspaces, str):
+    workspace_items = cast("Sequence[object]", raw_workspaces)
+    if workspace_items and isinstance(workspace_items[0], str) and workspace_items[0].strip():
+      return Path(workspace_items[0])
   return Path.cwd()
 
 
@@ -249,11 +249,11 @@ def _step_statement(state: _SimState, exe: str, rest: Sequence[str]) -> GuardDec
 
 
 def _evaluate_git_statement(state: _SimState, args: Sequence[str]) -> GuardDecision | None:
-  cmd_cwd, subcommand, sub_args = _extract_git_subcommand(state.cwd, args)
-  if not subcommand or any(tok in HELP_FLAGS for tok in sub_args):
+  command_cwd, subcommand, sub_args = _extract_git_subcommand(state.cwd, args)
+  if not subcommand or any(token in HELP_FLAGS for token in sub_args):
     return None
 
-  _repo_root, repo_state = _repo_state_for(state, cmd_cwd)
+  _repo_root, repo_state = _repo_state_for(state, command_cwd)
   decision: GuardDecision | None = None
   if subcommand == "commit":
     if repo_state is not None and repo_state.branch == PROTECTED_BRANCH:
@@ -267,8 +267,8 @@ def _evaluate_git_statement(state: _SimState, args: Sequence[str]) -> GuardDecis
     if action in STASH_CLEAN_ACTIONS and repo_state is not None:
       repo_state.tree_stashed = True
   elif subcommand in {"switch", "checkout"}:
-    decision = _handle_branch_transition(state, cmd_cwd, subcommand, sub_args)
-  elif subcommand == "push" and not any(tok in PUSH_DRY_RUN_FLAGS for tok in sub_args):
+    decision = _handle_branch_transition(state, command_cwd, subcommand, sub_args)
+  elif subcommand == "push" and not any(token in PUSH_DRY_RUN_FLAGS for token in sub_args):
     state.force_ask_reasons.append(
       "git push mutates remote repository state and requires explicit per-turn user approval."
     )
@@ -276,38 +276,38 @@ def _evaluate_git_statement(state: _SimState, args: Sequence[str]) -> GuardDecis
 
 
 def _extract_git_subcommand(base_cwd: Path, args: Sequence[str]) -> tuple[Path, str, list[str]]:
-  cmd_cwd = base_cwd
-  idx = 0
-  while idx < len(args):
-    tok = args[idx]
-    if tok == "-C" and idx + 1 < len(args):
-      cmd_cwd = _safe_resolve(cmd_cwd / args[idx + 1])
-      idx += 2
-    elif tok.startswith("-C") and len(tok) >= MIN_ATTACHED_C_FLAG_LEN:
-      cmd_cwd = _safe_resolve(cmd_cwd / tok[2:])
-      idx += 1
-    elif tok in GIT_ARG_FLAGS and idx + 1 < len(args):
-      idx += 2
-    elif tok.startswith("-"):
-      idx += 1
+  command_cwd = base_cwd
+  i = 0
+  while i < len(args):
+    arg = args[i]
+    if arg == "-C" and i + 1 < len(args):
+      command_cwd = _safe_resolve(command_cwd / args[i + 1])
+      i += 2
+    elif arg.startswith("-C") and len(arg) >= MIN_ATTACHED_C_FLAG_LEN:
+      command_cwd = _safe_resolve(command_cwd / arg[2:])
+      i += 1
+    elif arg in GIT_ARG_FLAGS and i + 1 < len(args):
+      i += 2
+    elif arg.startswith("-"):
+      i += 1
     else:
-      return cmd_cwd, tok.lower(), list(args[idx + 1 :])
-  return cmd_cwd, "", []
+      return command_cwd, arg.lower(), list(args[i + 1 :])
+  return command_cwd, "", []
 
 
 def _handle_branch_transition(
   state: _SimState,
-  cmd_cwd: Path,
+  command_cwd: Path,
   subcommand: str,
   sub_args: Sequence[str],
 ) -> GuardDecision | None:
-  repo_root, repo_state = _repo_state_for(state, cmd_cwd)
+  repo_root, repo_state = _repo_state_for(state, command_cwd)
   pre_dash = list(sub_args[: sub_args.index("--")]) if "--" in sub_args else list(sub_args)
   create_flags = SWITCH_CREATE_FLAGS if subcommand == "switch" else CHECKOUT_CREATE_FLAGS
   created_branch = _find_flag_arg(pre_dash, create_flags)
 
   if created_branch is not None:
-    discard = any(tok in DISCARD_FLAGS for tok in pre_dash)
+    discard = any(token in DISCARD_FLAGS for token in pre_dash)
     stashed = repo_state.tree_stashed if repo_state is not None else False
     if repo_root is not None and not discard and not stashed:
       dirty = _has_dirty_tracked_files(repo_root)
@@ -325,14 +325,14 @@ def _handle_branch_transition(
       repo_state.branch = created_branch
     return None
 
-  if any(tok in DETACH_FLAGS for tok in pre_dash):
+  if any(token in DETACH_FLAGS for token in pre_dash):
     if repo_state is not None:
       repo_state.branch = None
     return None
 
   target = _first_positional(pre_dash)
   is_branch_switch = subcommand == "switch" or (
-    "--" not in sub_args and target is not None and not _safe_exists(cmd_cwd / target)
+    "--" not in sub_args and target is not None and not _safe_exists(command_cwd / target)
   )
   if target is not None and repo_state is not None and is_branch_switch:
     repo_state.branch = target
@@ -357,14 +357,14 @@ def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
       return None
     run_env = (
       {
-        key: val
-        for key, val in os.environ.items()
-        if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and val == "")
+        key: value
+        for key, value in os.environ.items()
+        if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and value == "")
       }
       if (os.environ.keys() & GIT_REPO_ENV_VARS)
       else None
     )
-    res = subprocess.run(
+    result = subprocess.run(
       [
         git_exe,
         "--no-optional-locks",
@@ -384,9 +384,9 @@ def _has_dirty_tracked_files(repo_dir: Path) -> bool | None:
     )
   except _GIT_STATUS_ERRORS:
     return None
-  if res.returncode != 0:
+  if result.returncode != 0:
     return None
-  return bool(res.stdout.strip())
+  return bool(result.stdout.strip())
 
 
 def _resolve_git_executable() -> str | None:
@@ -408,19 +408,19 @@ def _resolve_git_executable() -> str | None:
 
 
 def _evaluate_gh_statement(state: _SimState, args: Sequence[str]) -> None:
-  if any(tok in GH_SAFE_FLAGS for tok in args):
+  if any(token in GH_SAFE_FLAGS for token in args):
     return
   positionals: list[str] = []
-  idx = 0
-  while idx < len(args) and len(positionals) < MIN_GH_POSITIONALS:
-    tok = args[idx]
-    if tok in GH_ARG_FLAGS and idx + 1 < len(args):
-      idx += 2
-    elif tok.startswith("-"):
-      idx += 1
+  i = 0
+  while i < len(args) and len(positionals) < MIN_GH_POSITIONALS:
+    token = args[i]
+    if token in GH_ARG_FLAGS and i + 1 < len(args):
+      i += 2
+    elif token.startswith("-"):
+      i += 1
     else:
-      positionals.append(tok.lower())
-      idx += 1
+      positionals.append(token.lower())
+      i += 1
   if not positionals:
     return
   noun = positionals[0]
@@ -447,42 +447,42 @@ def _invokes_open_pr_script(exe: str, args: Sequence[str]) -> bool:
 
 
 def _find_uv_run_start(args: Sequence[str]) -> int | None:
-  idx = 0
-  while idx < len(args):
-    tok = args[idx]
-    if tok in UV_ARG_FLAGS and idx + 1 < len(args):
-      idx += 2
-    elif tok.startswith("-"):
-      idx += 1
+  i = 0
+  while i < len(args):
+    token = args[i]
+    if token in UV_ARG_FLAGS and i + 1 < len(args):
+      i += 2
+    elif token.startswith("-"):
+      i += 1
     else:
-      return idx + 1 if tok.lower() == "run" else None
+      return i + 1 if token.lower() == "run" else None
   return None
 
 
 def _scan_python_args_for_open_pr(
-  args: Sequence[str], start_idx: int, *, allow_uv_flags: bool = False
+  args: Sequence[str], start_index: int, *, allow_uv_flags: bool = False
 ) -> bool:
-  idx = start_idx
+  index = start_index
   can_consume_python = allow_uv_flags
-  while idx < len(args):
-    tok = args[idx]
-    if tok == "-c":
+  while index < len(args):
+    arg = args[index]
+    if arg == "-c":
       return False
-    if tok == "-m":
-      mod_name = args[idx + 1].lower() if idx + 1 < len(args) else ""
+    if arg == "-m":
+      mod_name = args[index + 1].lower() if index + 1 < len(args) else ""
       return mod_name == "open_pr" or mod_name.endswith(".open_pr")
     arg_flags = PYTHON_ARG_FLAGS | UV_ARG_FLAGS if can_consume_python else PYTHON_ARG_FLAGS
-    if tok in arg_flags and idx + 1 < len(args):
-      idx += 2
-    elif tok.startswith("-"):
-      idx += 1
+    if arg in arg_flags and index + 1 < len(args):
+      index += 2
+    elif arg.startswith("-"):
+      index += 1
     elif can_consume_python and (
-      _exe_basename(tok).startswith("python") or _exe_basename(tok) == "py"
+      _exe_basename(arg).startswith("python") or _exe_basename(arg) == "py"
     ):
       can_consume_python = False
-      idx += 1
+      index += 1
     else:
-      return Path(tok.replace("\\", "/")).name.lower() == "open_pr.py"
+      return Path(arg.replace("\\", "/")).name.lower() == "open_pr.py"
   return False
 
 
@@ -493,93 +493,95 @@ def _strip_shell_escapes(text: str) -> str:
 def _parse_command_statements(command_line: str) -> list[list[str]]:
   lex = _Lexer()
   quote: str | None = None
-  idx = 0
+  i = 0
 
-  while idx < len(command_line):
+  while i < len(command_line):
     if quote is not None:
-      idx, quote = _consume_quoted_char(command_line, idx, quote, lex.buf)
+      i, quote = _consume_quoted_char(command_line, i, quote, lex.buffer)
     else:
-      idx, quote = _consume_unquoted_char(command_line, idx, lex)
+      i, quote = _consume_unquoted_char(command_line, i, lex)
 
   lex.flush_statement()
   return lex.statements
 
 
-def _consume_unquoted_char(text: str, idx: int, lex: _Lexer) -> tuple[int, str | None]:
-  ch = text[idx]
-  if ch == "#" and not lex.started:
-    return _skip_comment_line(text, idx), None
-  if ch in {"'", '"'}:
+def _consume_unquoted_char(text: str, index: int, lex: _Lexer) -> tuple[int, str | None]:
+  char = text[index]
+  if char == "#" and not lex.started:
+    return _skip_comment_line(text, index), None
+  if char in {"'", '"'}:
     lex.started = True
-    return idx + 1, ch
-  if ch == "`":
-    return _consume_unquoted_backtick(text, idx, lex), None
-  if ch in {"{", "}"}:
-    _consume_brace_char(ch, lex)
-  elif ch in STATEMENT_SEPARATORS:
+    return index + 1, char
+  if char == "`":
+    return _consume_unquoted_backtick(text, index, lex), None
+  if char in {"{", "}"}:
+    _consume_brace_char(char, lex)
+  elif char in STATEMENT_SEPARATORS:
     lex.flush_statement()
-  elif ch.isspace():
+  elif char.isspace():
     lex.flush_token()
   else:
     lex.started = True
-    lex.buf.append(ch)
-  return idx + 1, None
+    lex.buffer.append(char)
+  return index + 1, None
 
 
-def _consume_brace_char(ch: str, lex: _Lexer) -> None:
-  in_arg_brace = bool(lex.stmt) and (
-    lex.token_brace_depth > 0 or (bool(lex.buf) and lex.buf[-1] in {"@", "^", "/"})
+def _consume_brace_char(char: str, lex: _Lexer) -> None:
+  in_arg_brace = bool(lex.statement) and (
+    lex.token_brace_depth > 0 or (bool(lex.buffer) and lex.buffer[-1] in {"@", "^", "/"})
   )
-  if ch == "{" and in_arg_brace:
+  if char == "{" and in_arg_brace:
     lex.token_brace_depth += 1
-    lex.buf.append(ch)
-  elif ch == "}" and lex.token_brace_depth > 0:
+    lex.buffer.append(char)
+  elif char == "}" and lex.token_brace_depth > 0:
     lex.token_brace_depth -= 1
-    lex.buf.append(ch)
+    lex.buffer.append(char)
   else:
     lex.flush_statement()
 
 
-def _consume_unquoted_backtick(text: str, idx: int, lex: _Lexer) -> int:
-  next_ch = text[idx + 1] if idx + 1 < len(text) else ""
-  if not next_ch:
-    return idx + 1
-  if next_ch == "\r" and idx + 2 < len(text) and text[idx + 2] == "\n":
+def _consume_unquoted_backtick(text: str, index: int, lex: _Lexer) -> int:
+  next_char = text[index + 1] if index + 1 < len(text) else ""
+  if not next_char:
+    return index + 1
+  if next_char == "\r" and index + 2 < len(text) and text[index + 2] == "\n":
     lex.flush_token()
-    return idx + 3
-  if next_ch in {"\n", "\r"}:
+    return index + 3
+  if next_char in {"\n", "\r"}:
     lex.flush_token()
-    return idx + 2
+    return index + 2
   lex.started = True
-  lex.buf.append(next_ch)
-  return idx + 2
+  lex.buffer.append(next_char)
+  return index + 2
 
 
-def _consume_quoted_char(text: str, idx: int, quote: str, buf: list[str]) -> tuple[int, str | None]:
-  ch = text[idx]
-  next_ch = text[idx + 1] if idx + 1 < len(text) else ""
+def _consume_quoted_char(
+  text: str, index: int, quote: str, buffer: list[str]
+) -> tuple[int, str | None]:
+  char = text[index]
+  next_char = text[index + 1] if index + 1 < len(text) else ""
 
   if quote == "'":
-    if ch == "'" and next_ch == "'":
-      buf.append("'")
-      return idx + 2, quote
-    if ch == "'":
-      return idx + 1, None
+    if char == "'" and next_char == "'":
+      buffer.append("'")
+      return index + 2, quote
+    if char == "'":
+      return index + 1, None
   else:
-    if (ch == "`" and next_ch in {'"', "`"}) or (ch == "\\" and next_ch in {'"', "\\"}):
-      buf.append(next_ch)
-      return idx + 2, quote
-    if ch == '"':
-      return idx + 1, None
+    if (char == "`" and next_char in {'"', "`"}) or (char == "\\" and next_char in {'"', "\\"}):
+      buffer.append(next_char)
+      return index + 2, quote
+    if char == '"':
+      return index + 1, None
 
-  buf.append(ch)
-  return idx + 1, quote
+  buffer.append(char)
+  return index + 1, quote
 
 
-def _skip_comment_line(text: str, idx: int) -> int:
-  while idx < len(text) and text[idx] not in {"\n", "\r"}:
-    idx += 1
-  return idx
+def _skip_comment_line(text: str, index: int) -> int:
+  while index < len(text) and text[index] not in {"\n", "\r"}:
+    index += 1
+  return index
 
 
 def _strip_env_prefix(tokens: Sequence[str]) -> list[str]:
@@ -592,8 +594,8 @@ def _strip_env_prefix(tokens: Sequence[str]) -> list[str]:
     if _is_powershell_var(head) and len(rem) > 1 and rem[1] == "=":
       rem = rem[2:]
       continue
-    lhs, sep, rhs = head.partition("=")
-    if sep and _is_powershell_var(lhs):
+    lhs, separator, rhs = head.partition("=")
+    if separator and _is_powershell_var(lhs):
       rem = [rhs, *rem[1:]] if rhs else rem[1:]
       continue
     break
@@ -601,8 +603,8 @@ def _strip_env_prefix(tokens: Sequence[str]) -> list[str]:
 
 
 def _is_env_assignment(token: str) -> bool:
-  key, sep, _ = token.partition("=")
-  return bool(sep) and key.isascii() and key.isidentifier()
+  key, separator, _ = token.partition("=")
+  return bool(separator) and key.isascii() and key.isidentifier()
 
 
 def _is_powershell_var(token: str) -> bool:
@@ -617,28 +619,28 @@ def _exe_basename(token: str) -> str:
 
 
 def _find_flag_arg(args: Sequence[str], flags: frozenset[str]) -> str | None:
-  for idx, tok in enumerate(args):
-    if tok in flags and idx + 1 < len(args):
-      return args[idx + 1]
+  for i, token in enumerate(args):
+    if token in flags and i + 1 < len(args):
+      return args[i + 1]
     for flag in flags:
-      if flag.startswith("--") and tok.startswith(f"{flag}="):
-        return tok.partition("=")[2]
+      if flag.startswith("--") and token.startswith(f"{flag}="):
+        return token.partition("=")[2]
       if (
         len(flag) == SHORT_FLAG_LEN
         and not flag.startswith("--")
-        and len(tok) > SHORT_FLAG_LEN
-        and tok.startswith(flag)
+        and len(token) > SHORT_FLAG_LEN
+        and token.startswith(flag)
       ):
-        return tok[SHORT_FLAG_LEN:]
+        return token[SHORT_FLAG_LEN:]
   return None
 
 
 def _first_positional(args: Sequence[str]) -> str | None:
-  for tok in args:
-    if tok == "--":
+  for arg in args:
+    if arg == "--":
       return None
-    if not tok.startswith("-"):
-      return tok
+    if not arg.startswith("-"):
+      return arg
   return None
 
 

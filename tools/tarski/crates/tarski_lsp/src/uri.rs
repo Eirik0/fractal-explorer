@@ -23,12 +23,13 @@ pub fn normalize_workspace_root(path: &Path) -> PathBuf {
 /// Map a `file://` URI onto a normalized repository-relative POSIX path inside `repo_root`,
 /// returning `None` for URIs outside `repo_root`.
 #[must_use]
-pub fn uri_to_repo_rel_path(repo_root: &Path, uri: &str) -> Option<RepoPath> {
-  let doc_path = file_uri_to_path(uri)?;
-  strip_root_to_rel(repo_root, &doc_path).or_else(|| {
-    let canon_root = repo_root.canonicalize().ok()?;
-    let canon_doc = canonicalize_with_virtual_tail(&doc_path).unwrap_or(doc_path);
-    strip_root_to_rel(&canon_root, &canon_doc)
+pub fn uri_to_repo_relative_path(repo_root: &Path, uri: &str) -> Option<RepoPath> {
+  let document_path = file_uri_to_path(uri)?;
+  strip_root_to_relative(repo_root, &document_path).or_else(|| {
+    let canonical_root = repo_root.canonicalize().ok()?;
+    let canonical_document =
+      canonicalize_with_virtual_tail(&document_path).unwrap_or(document_path);
+    strip_root_to_relative(&canonical_root, &canonical_document)
   })
 }
 
@@ -39,14 +40,14 @@ pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     return None;
   }
   let without_scheme = &uri[7..];
-  let end_idx = without_scheme.find(['?', '#']).unwrap_or(without_scheme.len());
-  let authority_and_path = &without_scheme[..end_idx];
+  let end_index = without_scheme.find(['?', '#']).unwrap_or(without_scheme.len());
+  let authority_and_path = &without_scheme[..end_index];
 
   let (authority, raw_path) = if authority_and_path.starts_with('/') {
     ("", authority_and_path)
   } else {
-    let slash_pos = authority_and_path.find('/')?;
-    (&authority_and_path[..slash_pos], &authority_and_path[slash_pos..])
+    let slash_offset = authority_and_path.find('/')?;
+    (&authority_and_path[..slash_offset], &authority_and_path[slash_offset..])
   };
 
   let is_local_authority = authority.is_empty() || authority.eq_ignore_ascii_case("localhost");
@@ -131,25 +132,25 @@ fn strip_verbatim_and_normalize_drive(path: &Path) -> PathBuf {
   PathBuf::from(stripped)
 }
 
-fn strip_root_to_rel(root: &Path, target: &Path) -> Option<RepoPath> {
+fn strip_root_to_relative(root: &Path, target: &Path) -> Option<RepoPath> {
   let root_parts = lexical_normalized_parts(root)?;
   let target_parts = lexical_normalized_parts(target)?;
   if target_parts.len() <= root_parts.len() {
     return None;
   }
-  for (i, root_seg) in root_parts.iter().enumerate() {
-    let target_seg = &target_parts[i];
-    let matches = if cfg!(windows) || (i == 0 && is_drive_token(root_seg)) {
-      root_seg.eq_ignore_ascii_case(target_seg)
+  for (i, root_segment) in root_parts.iter().enumerate() {
+    let target_segment = &target_parts[i];
+    let matches = if cfg!(windows) || (i == 0 && is_drive_token(root_segment)) {
+      root_segment.eq_ignore_ascii_case(target_segment)
     } else {
-      root_seg == target_seg
+      root_segment == target_segment
     };
     if !matches {
       return None;
     }
   }
-  let rel = target_parts[root_parts.len()..].join("/");
-  RepoPath::try_new(&rel).ok()
+  let relative = target_parts[root_parts.len()..].join("/");
+  RepoPath::try_new(&relative).ok()
 }
 
 fn lexical_normalized_parts(path: &Path) -> Option<Vec<String>> {
@@ -160,8 +161,8 @@ fn lexical_normalized_parts(path: &Path) -> Option<Vec<String>> {
   let mut out: Vec<String> = Vec::new();
   if is_bare_windows_drive_path(&slash) {
     out.push(slash[..2].to_ascii_uppercase());
-    for seg in slash[2..].split('/') {
-      push_lexical_segment(&mut out, 1, seg)?;
+    for segment in slash[2..].split('/') {
+      push_lexical_segment(&mut out, 1, segment)?;
     }
     return Some(out);
   }
@@ -187,24 +188,24 @@ fn lexical_normalized_parts(path: &Path) -> Option<Vec<String>> {
         }
         out.pop();
       }
-      Component::Normal(seg) => out.push(seg.to_str()?.to_owned()),
+      Component::Normal(segment) => out.push(segment.to_str()?.to_owned()),
     }
   }
   (!out.is_empty()).then_some(out)
 }
 
-fn push_lexical_segment(out: &mut Vec<String>, floor: usize, seg: &str) -> Option<()> {
-  if seg.is_empty() || seg == "." {
+fn push_lexical_segment(out: &mut Vec<String>, floor: usize, segment: &str) -> Option<()> {
+  if segment.is_empty() || segment == "." {
     return Some(());
   }
-  if seg == ".." {
+  if segment == ".." {
     if out.len() <= floor {
       return None;
     }
     out.pop();
     return Some(());
   }
-  out.push(seg.to_owned());
+  out.push(segment.to_owned());
   Some(())
 }
 
@@ -218,8 +219,8 @@ fn canonicalize_with_virtual_tail(path: &Path) -> Option<PathBuf> {
     tail.push(name.to_os_string());
     cursor = cursor.parent()?;
     if let Ok(mut base) = cursor.canonicalize() {
-      for seg in tail.into_iter().rev() {
-        base.push(seg);
+      for segment in tail.into_iter().rev() {
+        base.push(segment);
       }
       return Some(base);
     }
@@ -228,14 +229,14 @@ fn canonicalize_with_virtual_tail(path: &Path) -> Option<PathBuf> {
 }
 
 fn append_encoded_segments(out: &mut String, slash_path: &str) {
-  for (idx, seg) in slash_path.split('/').enumerate() {
-    if (idx > 0 || slash_path.starts_with('/')) && !out.ends_with('/') {
+  for (index, segment) in slash_path.split('/').enumerate() {
+    if (index > 0 || slash_path.starts_with('/')) && !out.ends_with('/') {
       out.push('/');
     }
-    if seg.is_empty() {
+    if segment.is_empty() {
       continue;
     }
-    for &byte in seg.as_bytes() {
+    for &byte in segment.as_bytes() {
       if is_unreserved_uri_byte(byte) {
         out.push(char::from(byte));
       } else {
@@ -254,20 +255,20 @@ const fn is_unreserved_uri_byte(byte: u8) -> bool {
 fn percent_decode_utf8(input: &str) -> Option<String> {
   let bytes = input.as_bytes();
   let mut out = Vec::with_capacity(bytes.len());
-  let mut idx = 0usize;
-  while idx < bytes.len() {
-    if bytes[idx] == b'%' {
-      let hi = decode_hex_nibble(*bytes.get(idx + 1)?)?;
-      let lo = decode_hex_nibble(*bytes.get(idx + 2)?)?;
-      let decoded = (hi << 4) | lo;
+  let mut index = 0usize;
+  while index < bytes.len() {
+    if bytes[index] == b'%' {
+      let high_nibble = decode_hex_nibble(*bytes.get(index + 1)?)?;
+      let low_nibble = decode_hex_nibble(*bytes.get(index + 2)?)?;
+      let decoded = (high_nibble << 4) | low_nibble;
       if decoded == 0 {
         return None;
       }
       out.push(decoded);
-      idx += 3;
+      index += 3;
     } else {
-      out.push(bytes[idx]);
-      idx += 1;
+      out.push(bytes[index]);
+      index += 1;
     }
   }
   String::from_utf8(out).ok()
@@ -296,8 +297,8 @@ const fn is_bare_windows_drive_path(path: &str) -> bool {
   b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'/')
 }
 
-const fn is_drive_token(seg: &str) -> bool {
-  let b = seg.as_bytes();
+const fn is_drive_token(segment: &str) -> bool {
+  let b = segment.as_bytes();
   b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
 }
 

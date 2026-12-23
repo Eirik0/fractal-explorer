@@ -9,8 +9,8 @@ use crate::diagnostics::ByteSpan;
 
 #[must_use]
 pub(crate) fn parse_python_315(source: &str) -> Parsed<ModModule> {
-  let opts = ParseOptions::from(PySourceType::Python).with_target_version(PythonVersion::PY315);
-  ruff_python_parser::parse_unchecked(source, opts)
+  let options = ParseOptions::from(PySourceType::Python).with_target_version(PythonVersion::PY315);
+  ruff_python_parser::parse_unchecked(source, options)
     .try_into_module()
     .expect("PySourceType::Python always parses into ModModule")
 }
@@ -30,17 +30,17 @@ pub(super) fn range_to_span(range: TextRange, source_len: usize) -> ByteSpan {
 }
 
 #[must_use]
-pub(super) fn tail_attr_name(expr: &Expr) -> &str {
-  match expr {
+pub(super) fn tail_attribute_name(expression: &Expr) -> &str {
+  match expression {
     Expr::Name(name) => name.id.as_str(),
-    Expr::Attribute(attr) => attr.attr.as_str(),
+    Expr::Attribute(attribute) => attribute.attr.as_str(),
     _ => "",
   }
 }
 
 #[must_use]
-pub(super) fn is_docstring_stmt(stmt: &Stmt) -> bool {
-  matches!(stmt, Stmt::Expr(expr_stmt) if matches!(&*expr_stmt.value, Expr::StringLiteral(_)))
+pub(super) fn is_docstring_statement(statement: &Stmt) -> bool {
+  matches!(statement, Stmt::Expr(inner) if matches!(&*inner.value, Expr::StringLiteral(_)))
 }
 
 #[cfg(test)]

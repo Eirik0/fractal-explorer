@@ -52,11 +52,11 @@ def run_cli(
   argv: Sequence[str] | None = None,
   *,
   out_stream: TextIO | None = None,
-  err_stream: TextIO | None = None,
+  error_stream: TextIO | None = None,
 ) -> int:
   """Evaluate PR changes, write GitHub outputs and summary, and return 0/1/2 exit code."""
   stdout = sys.stdout if out_stream is None else out_stream
-  stderr = sys.stderr if err_stream is None else err_stream
+  stderr = sys.stderr if error_stream is None else error_stream
   raw_args = sys.argv[1:] if argv is None else argv
   if raw_args:
     stderr.write(f"{USAGE}\n")
@@ -69,8 +69,8 @@ def run_cli(
     changed = collect_pr_changed_files(REPO_ROOT, base_ref) if event_name == "pull_request" else ()
     plan = evaluate_changes(config, event_name, changed)
     _write_github_outputs_and_summary(config, plan, stdout)
-  except (OSError, RuntimeError, ValueError) as err:
-    stderr.write(f"CI change detection failed: {err}\n")
+  except (OSError, RuntimeError, ValueError) as error:
+    stderr.write(f"CI change detection failed: {error}\n")
     return 1
   return 0
 
@@ -78,8 +78,8 @@ def run_cli(
 def collect_pr_changed_files(repo_root: Path, base_ref: str) -> tuple[str, ...]:
   """Return sorted POSIX paths changed between origin/<base_ref> and HEAD."""
   if not base_ref or base_ref.startswith("-") or not _is_safe_ref(base_ref):
-    msg = f"Invalid GITHUB_BASE_REF '{base_ref}'"
-    raise ValueError(msg)
+    message = f"Invalid GITHUB_BASE_REF '{base_ref}'"
+    raise ValueError(message)
   raw = git_cli.git_check_output(
     repo_root,
     "diff",
@@ -128,7 +128,7 @@ def evaluate_changes(
     return DetectionPlan(reason, changed_files, decisions)
 
   target_state = _compute_target_dirty_state(config.targets, changed_files)
-  owned = {path for files in target_state.direct_files.values() for path in files}
+  owned = {file_path for files in target_state.direct_files.values() for file_path in files}
   unowned = tuple(path for path in changed_files if path not in owned)
   if unowned:
     preview = _format_file_list(unowned)
@@ -201,7 +201,7 @@ def resolve_job_inputs_map(
 ) -> dict[str, tuple[str, ...]]:
   """Resolve sorted matched input files per configured job across a full repository file list."""
   state = _compute_target_dirty_state(config.targets, all_files)
-  owned = {path for files in state.direct_files.values() for path in files}
+  owned = {file_path for files in state.direct_files.values() for file_path in files}
   unowned = tuple(path for path in all_files if path not in owned)
   mise_pins = _match_files(("mise.toml", "mise.lock"), all_files)
   tarski_configs = _match_files(("project.toml", "tarski.toml"), all_files)
@@ -233,15 +233,19 @@ def _compute_target_dirty_state(
   targets: dict[str, TargetNode],
   changed_files: tuple[str, ...],
 ) -> _TargetDirtyState:
-  direct = {tid: _match_target_files(node, changed_files) for tid, node in targets.items()}
+  direct = {
+    target_id: _match_target_files(node, changed_files) for target_id, node in targets.items()
+  }
   transitive: dict[str, tuple[str, ...]] = {}
   transitive_art: dict[str, tuple[str, ...]] = {}
-  for tid in targets:
-    dep_anc = _collect_target_dep_ancestors(tid, targets, include_artifacts=False)
-    transitive[tid] = _merge_unique_files(direct[tid], *(direct[anc] for anc in sorted(dep_anc)))
-    art_anc = _collect_target_dep_ancestors(tid, targets, include_artifacts=True)
-    transitive_art[tid] = _merge_unique_files(
-      direct[tid], *(direct[anc] for anc in sorted(art_anc))
+  for target_id in targets:
+    dep_ancestors = _collect_target_dep_ancestors(target_id, targets, include_artifacts=False)
+    transitive[target_id] = _merge_unique_files(
+      direct[target_id], *(direct[ancestor] for ancestor in sorted(dep_ancestors))
+    )
+    artifact_ancestors = _collect_target_dep_ancestors(target_id, targets, include_artifacts=True)
+    transitive_art[target_id] = _merge_unique_files(
+      direct[target_id], *(direct[ancestor] for ancestor in sorted(artifact_ancestors))
     )
   return _TargetDirtyState(
     direct_files=direct,
@@ -268,13 +272,13 @@ def _collect_target_dep_ancestors(
   start = targets[start_id]
   stack = [*start.deps, *(start.artifact_deps if include_artifacts else ())]
   while stack:
-    cur = stack.pop()
-    if cur not in visited and cur in targets:
-      visited.add(cur)
-      cur_node = targets[cur]
-      stack.extend(cur_node.deps)
+    current = stack.pop()
+    if current not in visited and current in targets:
+      visited.add(current)
+      current_node = targets[current]
+      stack.extend(current_node.deps)
       if include_artifacts:
-        stack.extend(cur_node.artifact_deps)
+        stack.extend(current_node.artifact_deps)
   return visited
 
 
@@ -287,8 +291,8 @@ def _evaluate_job_triggers(
   dep_map = (
     state.transitive_artifact_files if job.include_artifact_deps else state.transitive_dep_files
   )
-  for tid in job.targets:
-    target_files = dep_map.get(tid, ())
+  for target_id in job.targets:
+    target_files = dep_map.get(target_id, ())
     if job.filter_globs:
       chunks.append(_match_files(job.filter_globs, target_files))
     else:
@@ -346,7 +350,7 @@ def _match_files(patterns: tuple[str, ...], changed_files: tuple[str, ...]) -> t
       or (prefixes and path.startswith(prefixes))
       or (suffixes and path.endswith(suffixes))
       or (basenames and path.rsplit("/", 1)[-1] in basenames)
-      or (general and any(_cached_posix_path(path).full_match(pat) for pat in general))
+      or (general and any(_cached_posix_path(path).full_match(pattern) for pattern in general))
     )
   )
 
@@ -360,25 +364,27 @@ def _classify_glob_patterns(
   suffixes: list[str] = []
   basenames: set[str] = set()
   general: list[str] = []
-  for pat in patterns:
-    if not any(ch in pat for ch in "*?["):
-      literals.add(pat)
+  for pattern in patterns:
+    if not any(char in pattern for char in "*?["):
+      literals.add(pattern)
     elif (
-      pat.endswith("/**")
-      and (stem := pat.removesuffix("/**"))
-      and not any(ch in stem for ch in "*?[")
+      pattern.endswith("/**")
+      and (stem := pattern.removesuffix("/**"))
+      and not any(char in stem for char in "*?[")
     ):
       prefixes.append(f"{stem}/")
-    elif pat.startswith("**/*.") and not any(ch in pat.removeprefix("**/*.") for ch in "*?[/"):
-      suffixes.append(pat.removeprefix("**/*"))
+    elif pattern.startswith("**/*.") and not any(
+      char in pattern.removeprefix("**/*.") for char in "*?[/"
+    ):
+      suffixes.append(pattern.removeprefix("**/*"))
     elif (
-      pat.startswith("**/")
-      and (tail := pat.removeprefix("**/"))
-      and not any(ch in tail for ch in "*?[/")
+      pattern.startswith("**/")
+      and (tail := pattern.removeprefix("**/"))
+      and not any(char in tail for char in "*?[/")
     ):
       basenames.add(tail)
     else:
-      general.append(pat)
+      general.append(pattern)
   return (
     frozenset(literals),
     tuple(prefixes),
@@ -396,13 +402,15 @@ def _cached_posix_path(path: str) -> PurePosixPath:
 def _format_file_list(files: tuple[str, ...]) -> str:
   if not files:
     return "—"
-  shown = ", ".join(f"`{path}`" for path in files[:MAX_TRIGGER_PREVIEW])
+  shown = ", ".join(f"`{file_path}`" for file_path in files[:MAX_TRIGGER_PREVIEW])
   extra = len(files) - MAX_TRIGGER_PREVIEW
   return f"{shown} (+{extra} more)" if extra > 0 else shown
 
 
 def _is_safe_ref(value: str) -> bool:
-  return bool(value) and all(ch.isascii() and (ch.isalnum() or ch in "_./-") for ch in value)
+  return bool(value) and all(
+    char.isascii() and (char.isalnum() or char in "_./-") for char in value
+  )
 
 
 def _write_github_outputs_and_summary(

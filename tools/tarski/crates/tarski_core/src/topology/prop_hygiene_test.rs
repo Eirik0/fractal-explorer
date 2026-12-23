@@ -105,11 +105,11 @@ void describe("package smoke property", () => {
 
 #[test]
 fn enforces_property_case_bounds_tail_bands_and_regression_file_bans() {
-  let ok_diags = run_prop_archive(VALID_PROP_ARCHIVE);
-  assert!(ok_diags.is_empty(), "expected clean property suites: {ok_diags:?}");
+  let ok_diagnostics = run_prop_archive(VALID_PROP_ARCHIVE);
+  assert!(ok_diagnostics.is_empty(), "expected clean property suites: {ok_diagnostics:?}");
 
-  let bad_diags = run_prop_archive(INVALID_PROP_ARCHIVE);
-  let rules: Vec<&str> = bad_diags.iter().map(|d| d.rule.as_str()).collect();
+  let bad_diagnostics = run_prop_archive(INVALID_PROP_ARCHIVE);
+  let rules: Vec<&str> = bad_diagnostics.iter().map(|d| d.rule.as_str()).collect();
   assert_eq!(
     rules,
     vec![
@@ -122,13 +122,13 @@ fn enforces_property_case_bounds_tail_bands_and_regression_file_bans() {
       "test-prop-tail-band",
       "prop-case-bound",
     ],
-    "{bad_diags:?}"
+    "{bad_diagnostics:?}"
   );
 }
 
 fn run_prop_archive(archive: &str) -> Vec<Diagnostic> {
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let mut diags = Vec::new();
-  check_property_test_hygiene(&vfs, &mut diags).expect("prop check");
-  diags
+  let mut diagnostics = Vec::new();
+  check_property_test_hygiene(&vfs, &mut diagnostics).expect("prop check");
+  diagnostics
 }

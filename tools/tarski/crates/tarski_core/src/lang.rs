@@ -25,7 +25,7 @@ pub use self::ts::is_allowed_ts_boundary_suppression;
 pub(crate) use self::ts::ts_file_uses_allowed_suppression;
 use self::ts::{check_ts_file, check_ts_proof_refs};
 use crate::config::TarskiConfig;
-use crate::diagnostics::{Diagnostic, LintError, RepoPath};
+use crate::diagnostics::{Diagnostic, RepoPath, TarskiError};
 use crate::rules::CheckDomain;
 use crate::rules::comments::is_test_like_path;
 use crate::rules::proof_symbols::{
@@ -42,9 +42,9 @@ pub(crate) const ANALYZED_SOURCE_EXTENSIONS: &[&str] = &["css", "html", "md", "p
 
 pub(crate) fn check_languages_for_domains(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
+  config: &TarskiConfig,
   domains: &BTreeSet<CheckDomain>,
-) -> Result<Vec<Diagnostic>, LintError> {
+) -> Result<Vec<Diagnostic>, TarskiError> {
   let run_topology = domains.contains(&CheckDomain::Topology);
   let run_proofs = domains.contains(&CheckDomain::Proofs);
   let run_rust = domains.contains(&CheckDomain::Rust);
@@ -55,174 +55,189 @@ pub(crate) fn check_languages_for_domains(
   let needs_file_loop = run_topology || run_proofs || run_rust || run_ts || run_python || run_html;
 
   let files = vfs.files();
-  let mut diags = Vec::new();
+  let mut diagnostics = Vec::new();
   let proof_corpus = if run_proofs {
-    load_proof_corpus(vfs, &cfg.proofs, &mut diags)?
+    load_proof_corpus(vfs, &config.proofs, &mut diagnostics)?
   } else {
     ProofCorpus::default()
   };
 
   if needs_file_loop {
     let crate_roots = if run_rust { collect_crate_roots(files) } else { BTreeSet::new() };
-    let crate_ext_deps =
+    let crate_external_deps =
       if run_rust { load_all_crate_external_deps(vfs)? } else { BTreeMap::new() };
     let mut pass = LanguagePass {
-      cfg,
+      config,
       crate_roots: &crate_roots,
       domains,
       mounted_paths_by_crate: CrateMountMap::new(),
-      proof_tracker: ProofRefTracker::new(&proof_corpus, &cfg.proofs),
-      diags,
+      proof_tracker: ProofRefTracker::new(&proof_corpus, &config.proofs),
+      diagnostics,
     };
 
-    for rel in files {
-      let ext_crates =
-        if run_rust { lookup_external_crates(rel.as_str(), &crate_ext_deps) } else { None };
-      pass.dispatch_file(vfs, rel, ext_crates)?;
+    for file_path in files {
+      let external_crates = if run_rust {
+        lookup_external_crates(file_path.as_str(), &crate_external_deps)
+      } else {
+        None
+      };
+      pass.dispatch_file(vfs, file_path, external_crates)?;
     }
 
-    diags = pass.diags;
+    diagnostics = pass.diagnostics;
     if run_proofs {
       let cited_theorems = pass.proof_tracker.into_cited();
-      check_proof_symbol_parity(vfs, &proof_corpus, &cfg.proofs, &cited_theorems, &mut diags)?;
+      check_proof_symbol_parity(
+        vfs,
+        &proof_corpus,
+        &config.proofs,
+        &cited_theorems,
+        &mut diagnostics,
+      )?;
     }
   }
 
   if run_css {
-    check_css_vfs(vfs, &mut diags)?;
+    check_css_vfs(vfs, &mut diagnostics)?;
   }
-  Ok(diags)
+  Ok(diagnostics)
 }
 
 pub(crate) fn check_language_file(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
+  config: &TarskiConfig,
   path: &RepoPath,
-) -> Result<Vec<Diagnostic>, LintError> {
+) -> Result<Vec<Diagnostic>, TarskiError> {
   if !vfs.is_file(path) {
     return Ok(Vec::new());
   }
-  let proofs_prefix = cfg.proofs.dir_prefix();
-  let is_proof_doc = path.as_str().starts_with(&proofs_prefix) && path.has_ext("md");
-  let marker = cfg.proofs.marker();
-  let needs_proof_corpus = is_proof_doc
+  let proofs_prefix = config.proofs.dir_prefix();
+  let is_proof_document = path.as_str().starts_with(&proofs_prefix) && path.has_extension("md");
+  let marker = config.proofs.marker();
+  let needs_proof_corpus = is_proof_document
     || vfs
       .read_bytes(path)
       .and_then(|bytes| std::str::from_utf8(bytes).ok())
-      .is_some_and(|src| src.contains(&marker));
+      .is_some_and(|source| source.contains(&marker));
 
-  let mut diags = Vec::new();
+  let mut diagnostics = Vec::new();
   let proof_corpus = if needs_proof_corpus {
-    let loaded = load_proof_corpus(vfs, &cfg.proofs, &mut diags)?;
-    diags.retain(|diag| &diag.file == path);
+    let loaded = load_proof_corpus(vfs, &config.proofs, &mut diagnostics)?;
+    diagnostics.retain(|diagnostic| &diagnostic.file == path);
     loaded
   } else {
     ProofCorpus::default()
   };
 
   let crate_roots = collect_crate_roots(vfs.files());
-  let ext_crates = load_enclosing_crate_external_deps(vfs, path)?;
+  let external_crates = load_enclosing_crate_external_deps(vfs, path)?;
   let all_domains = CheckDomain::all_set();
   let mut pass = LanguagePass {
-    cfg,
+    config,
     crate_roots: &crate_roots,
     domains: &all_domains,
     mounted_paths_by_crate: CrateMountMap::new(),
-    proof_tracker: ProofRefTracker::new(&proof_corpus, &cfg.proofs),
-    diags,
+    proof_tracker: ProofRefTracker::new(&proof_corpus, &config.proofs),
+    diagnostics,
   };
-  pass.dispatch_file(vfs, path, ext_crates.as_ref())?;
-  check_css_file(vfs, path, &mut pass.diags)?;
-  if is_proof_doc {
-    check_proof_document_symbols_file(vfs, &proof_corpus, &cfg.proofs, path, &mut pass.diags)?;
+  pass.dispatch_file(vfs, path, external_crates.as_ref())?;
+  check_css_file(vfs, path, &mut pass.diagnostics)?;
+  if is_proof_document {
+    check_proof_document_symbols_file(
+      vfs,
+      &proof_corpus,
+      &config.proofs,
+      path,
+      &mut pass.diagnostics,
+    )?;
   }
-  Ok(pass.diags)
+  Ok(pass.diagnostics)
 }
 
 struct LanguagePass<'a> {
-  cfg: &'a TarskiConfig,
+  config: &'a TarskiConfig,
   crate_roots: &'a BTreeSet<String>,
   domains: &'a BTreeSet<CheckDomain>,
   mounted_paths_by_crate: CrateMountMap,
   proof_tracker: ProofRefTracker<'a>,
-  diags: Vec<Diagnostic>,
+  diagnostics: Vec<Diagnostic>,
 }
 
 impl LanguagePass<'_> {
   fn dispatch_file(
     &mut self,
     vfs: &RepoVfs,
-    rel: &RepoPath,
+    path: &RepoPath,
     external_crates: Option<&BTreeSet<String>>,
-  ) -> Result<(), LintError> {
-    let ext = rel.extension().unwrap_or_default();
+  ) -> Result<(), TarskiError> {
+    let extension = path.extension().unwrap_or_default();
     let run_proofs = self.domains.contains(&CheckDomain::Proofs);
-    if ext.eq_ignore_ascii_case("rs") {
+    if extension.eq_ignore_ascii_case("rs") {
       let run_rust = self.domains.contains(&CheckDomain::Rust);
       if run_rust {
-        let content = vfs.read_utf8(rel)?;
-        let rust_ctx =
-          RustFileContext { cfg: self.cfg, crate_roots: self.crate_roots, external_crates };
+        let content = vfs.read_utf8(path)?;
+        let rust_context =
+          RustFileContext { config: self.config, crate_roots: self.crate_roots, external_crates };
         check_rust_file(
-          (rel, content),
-          &rust_ctx,
+          (path, content),
+          &rust_context,
           &mut self.mounted_paths_by_crate,
           run_proofs.then_some(&mut self.proof_tracker),
-          &mut self.diags,
+          &mut self.diagnostics,
         );
       } else if run_proofs {
-        let content = vfs.read_utf8(rel)?;
+        let content = vfs.read_utf8(path)?;
         if content.contains(self.proof_tracker.marker()) {
-          check_rust_proof_refs((rel, content), &mut self.proof_tracker, &mut self.diags);
+          check_rust_proof_refs((path, content), &mut self.proof_tracker, &mut self.diagnostics);
         }
       }
-    } else if ext.eq_ignore_ascii_case("ts") {
+    } else if extension.eq_ignore_ascii_case("ts") {
       let run_ts = self.domains.contains(&CheckDomain::Ts);
       if run_ts {
-        let content = vfs.read_utf8(rel)?;
+        let content = vfs.read_utf8(path)?;
         check_ts_file(
-          rel,
+          path,
           content,
-          self.cfg,
+          self.config,
           run_proofs.then_some(&mut self.proof_tracker),
-          &mut self.diags,
+          &mut self.diagnostics,
         );
       } else if run_proofs {
-        let content = vfs.read_utf8(rel)?;
+        let content = vfs.read_utf8(path)?;
         if content.contains(self.proof_tracker.marker()) {
-          check_ts_proof_refs(rel, content, &mut self.proof_tracker, &mut self.diags);
+          check_ts_proof_refs(path, content, &mut self.proof_tracker, &mut self.diagnostics);
         }
       }
-    } else if ext.eq_ignore_ascii_case("html") && self.domains.contains(&CheckDomain::Html) {
-      let content = vfs.read_utf8(rel)?;
-      check_html_hygiene(rel, content, &mut self.diags);
-    } else if ext.eq_ignore_ascii_case("py") {
+    } else if extension.eq_ignore_ascii_case("html") && self.domains.contains(&CheckDomain::Html) {
+      let content = vfs.read_utf8(path)?;
+      check_html_hygiene(path, content, &mut self.diagnostics);
+    } else if extension.eq_ignore_ascii_case("py") {
       let run_python = self.domains.contains(&CheckDomain::Python);
       if run_python {
-        let content = vfs.read_utf8(rel)?;
+        let content = vfs.read_utf8(path)?;
         check_python_file(
-          rel,
+          path,
           content,
-          self.cfg,
+          self.config,
           run_proofs.then_some(&mut self.proof_tracker),
-          &mut self.diags,
+          &mut self.diagnostics,
         );
       } else if run_proofs {
-        let content = vfs.read_utf8(rel)?;
+        let content = vfs.read_utf8(path)?;
         if content.contains(self.proof_tracker.marker()) {
-          check_python_proof_refs(rel, content, &mut self.proof_tracker, &mut self.diags);
+          check_python_proof_refs(path, content, &mut self.proof_tracker, &mut self.diagnostics);
         }
       }
-    } else if ext.eq_ignore_ascii_case("md") {
+    } else if extension.eq_ignore_ascii_case("md") {
       let run_topology = self.domains.contains(&CheckDomain::Topology);
       if run_topology || run_proofs {
-        let content = vfs.read_utf8(rel)?;
+        let content = vfs.read_utf8(path)?;
         check_markdown_file(
-          (rel, content),
-          self.cfg,
+          (path, content),
+          self.config,
           run_topology,
           run_proofs.then_some(&self.proof_tracker),
-          &mut self.diags,
+          &mut self.diagnostics,
         );
       }
     }
@@ -236,8 +251,8 @@ struct CrateExternalDeps {
 }
 
 impl CrateExternalDeps {
-  fn for_file(&self, crate_dir: &str, rel_rs: &str) -> &BTreeSet<String> {
-    if is_external_crate_target_path(crate_dir, rel_rs)
+  fn for_file(&self, crate_dir: &str, rs_path: &str) -> &BTreeSet<String> {
+    if is_external_crate_target_path(crate_dir, rs_path)
       && let Some(with_lib) = &self.with_own_lib
     {
       return with_lib;
@@ -249,18 +264,18 @@ impl CrateExternalDeps {
 fn collect_crate_roots(files: &[RepoPath]) -> BTreeSet<String> {
   files
     .iter()
-    .filter_map(|rel| rel.as_str().strip_suffix("/Cargo.toml"))
+    .filter_map(|path| path.as_str().strip_suffix("/Cargo.toml"))
     .map(str::to_owned)
     .collect()
 }
 
 fn load_all_crate_external_deps(
   vfs: &RepoVfs,
-) -> Result<BTreeMap<String, CrateExternalDeps>, LintError> {
+) -> Result<BTreeMap<String, CrateExternalDeps>, TarskiError> {
   let mut map = BTreeMap::new();
-  for rel in vfs.files() {
-    if let Some(dir) = rel.as_str().strip_suffix("/Cargo.toml") {
-      let deps = parse_crate_external_deps(vfs, dir, rel)?;
+  for path in vfs.files() {
+    if let Some(dir) = path.as_str().strip_suffix("/Cargo.toml") {
+      let deps = parse_crate_external_deps(vfs, dir, path)?;
       map.insert(dir.to_owned(), deps);
     }
   }
@@ -269,25 +284,27 @@ fn load_all_crate_external_deps(
 
 fn load_enclosing_crate_external_deps(
   vfs: &RepoVfs,
-  rel_rs: &RepoPath,
-) -> Result<Option<BTreeSet<String>>, LintError> {
-  let is_prod_rs = rel_rs.has_ext("rs") && !is_test_like_path(rel_rs.as_str());
+  rs_path: &RepoPath,
+) -> Result<Option<BTreeSet<String>>, TarskiError> {
+  let is_prod_rs = rs_path.has_extension("rs") && !is_test_like_path(rs_path.as_str());
   if !is_prod_rs {
     return Ok(None);
   }
-  let rel_str = rel_rs.as_str();
+  let rs_path_str = rs_path.as_str();
   let enclosing = vfs
     .files()
     .iter()
-    .filter_map(|rel| rel.as_str().strip_suffix("/Cargo.toml").map(|dir| (dir, rel)))
-    .filter(|(dir, _)| rel_str.starts_with(&format!("{dir}/")))
+    .filter_map(|candidate| {
+      candidate.as_str().strip_suffix("/Cargo.toml").map(|dir| (dir, candidate))
+    })
+    .filter(|(dir, _)| rs_path_str.starts_with(&format!("{dir}/")))
     .max_by_key(|(dir, _)| dir.len());
   match enclosing {
-    Some((crate_dir, manifest_rel)) => {
-      match parse_crate_external_deps(vfs, crate_dir, manifest_rel) {
-        Ok(crate_deps) => Ok(Some(crate_deps.for_file(crate_dir, rel_str).clone())),
-        Err(LintError::Parse { ref path, .. }) if path != rel_rs => Ok(None),
-        Err(err) => Err(err),
+    Some((crate_dir, manifest_path)) => {
+      match parse_crate_external_deps(vfs, crate_dir, manifest_path) {
+        Ok(crate_deps) => Ok(Some(crate_deps.for_file(crate_dir, rs_path_str).clone())),
+        Err(TarskiError::Parse { ref path, .. }) if path != rs_path => Ok(None),
+        Err(error) => Err(error),
       }
     }
     None => Ok(None),
@@ -295,24 +312,26 @@ fn load_enclosing_crate_external_deps(
 }
 
 fn lookup_external_crates<'a>(
-  rel_rs: &str,
+  rs_path: &str,
   by_dir: &'a BTreeMap<String, CrateExternalDeps>,
 ) -> Option<&'a BTreeSet<String>> {
   by_dir
     .iter()
-    .filter(|(dir, _)| rel_rs.starts_with(&format!("{dir}/")))
+    .filter(|(dir, _)| rs_path.starts_with(&format!("{dir}/")))
     .max_by_key(|(dir, _)| dir.len())
-    .map(|(dir, deps)| deps.for_file(dir, rel_rs))
+    .map(|(dir, deps)| deps.for_file(dir, rs_path))
 }
 
 fn parse_crate_external_deps(
   vfs: &RepoVfs,
   crate_dir: &str,
-  manifest_rel: &RepoPath,
-) -> Result<CrateExternalDeps, LintError> {
-  let raw = vfs.read_utf8(manifest_rel)?;
-  let parsed: toml::Value = toml::from_str(raw)
-    .map_err(|err| LintError::Parse { path: manifest_rel.clone(), message: err.to_string() })?;
+  manifest_path: &RepoPath,
+) -> Result<CrateExternalDeps, TarskiError> {
+  let raw = vfs.read_utf8(manifest_path)?;
+  let parsed: toml::Value = toml::from_str(raw).map_err(|error| TarskiError::Parse {
+    path: manifest_path.clone(),
+    message: error.to_string(),
+  })?;
   let mut base = BTreeSet::from([
     "alloc".to_owned(),
     "core".to_owned(),
@@ -344,14 +363,14 @@ fn own_lib_crate_name(vfs: &RepoVfs, crate_dir: &str, parsed: &toml::Value) -> O
       parsed
         .get("package")
         .and_then(toml::Value::as_table)
-        .and_then(|pkg| pkg.get("name"))
+        .and_then(|package| package.get("name"))
         .and_then(toml::Value::as_str)
     })
     .map(|name| name.replace('-', "_"))
 }
 
-fn is_external_crate_target_path(crate_dir: &str, rel_rs: &str) -> bool {
-  let Some(sub) = rel_rs.strip_prefix(crate_dir).and_then(|rest| rest.strip_prefix('/')) else {
+fn is_external_crate_target_path(crate_dir: &str, rs_path: &str) -> bool {
+  let Some(sub) = rs_path.strip_prefix(crate_dir).and_then(|rest| rest.strip_prefix('/')) else {
     return false;
   };
   sub == "src/main.rs"

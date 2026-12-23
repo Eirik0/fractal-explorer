@@ -56,7 +56,7 @@ impl std::error::Error for TransportError {
 /// Returns `TransportError` on malformed headers, oversized frames, truncated bodies, invalid
 /// UTF-8, or malformed JSON payloads.
 pub fn read_rpc_message(reader: &mut dyn BufRead) -> Result<Option<Value>, TransportError> {
-  let mut line_buf = Vec::with_capacity(128);
+  let mut line_buffer = Vec::with_capacity(128);
   let mut content_length: Option<usize> = None;
   let mut header_count = 0usize;
 
@@ -66,7 +66,7 @@ pub fn read_rpc_message(reader: &mut dyn BufRead) -> Result<Option<Value>, Trans
         detail: format!("LSP frame exceeded {MAX_HEADER_LINES} header lines"),
       });
     }
-    let read_len = read_bounded_header_line(reader, &mut line_buf)?;
+    let read_len = read_bounded_header_line(reader, &mut line_buffer)?;
     if read_len == 0 {
       if header_count == 0 {
         return Ok(None);
@@ -77,8 +77,8 @@ pub fn read_rpc_message(reader: &mut dyn BufRead) -> Result<Option<Value>, Trans
     }
     header_count += 1;
 
-    let raw_line = std::str::from_utf8(&line_buf).map_err(|err| TransportError::InvalidHeader {
-      detail: format!("non-UTF-8 LSP header line: {err}"),
+    let raw_line = std::str::from_utf8(&line_buffer).map_err(|error| {
+      TransportError::InvalidHeader { detail: format!("non-UTF-8 LSP header line: {error}") }
     })?;
     let trimmed = raw_line
       .strip_suffix("\r\n")
@@ -104,11 +104,11 @@ pub fn read_rpc_message(reader: &mut dyn BufRead) -> Result<Option<Value>, Trans
       if parsed_len > MAX_LSP_BODY_BYTES {
         return Err(TransportError::BodyTooLarge { length: parsed_len, max: MAX_LSP_BODY_BYTES });
       }
-      if let Some(prev) = content_length
-        && prev != parsed_len
+      if let Some(previous) = content_length
+        && previous != parsed_len
       {
         return Err(TransportError::InvalidHeader {
-          detail: format!("conflicting Content-Length headers ({prev} vs {parsed_len})"),
+          detail: format!("conflicting Content-Length headers ({previous} vs {parsed_len})"),
         });
       }
       content_length = Some(parsed_len);
@@ -144,32 +144,32 @@ pub fn write_rpc_message(writer: &mut dyn Write, payload: &Value) -> Result<(), 
 
 fn read_bounded_header_line(
   reader: &mut dyn BufRead,
-  buf: &mut Vec<u8>,
+  buffer: &mut Vec<u8>,
 ) -> Result<usize, TransportError> {
-  buf.clear();
+  buffer.clear();
   loop {
     let available = reader.fill_buf().map_err(|source| TransportError::Io { source })?;
     if available.is_empty() {
-      return Ok(buf.len());
+      return Ok(buffer.len());
     }
-    if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
-      let take = nl_pos + 1;
-      if buf.len() + take > MAX_HEADER_LINE_BYTES {
+    if let Some(newline_offset) = available.iter().position(|&b| b == b'\n') {
+      let take = newline_offset + 1;
+      if buffer.len() + take > MAX_HEADER_LINE_BYTES {
         return Err(TransportError::HeaderLimitExceeded {
           detail: format!("LSP header line exceeds {MAX_HEADER_LINE_BYTES} bytes"),
         });
       }
-      buf.extend_from_slice(&available[..take]);
+      buffer.extend_from_slice(&available[..take]);
       reader.consume(take);
-      return Ok(buf.len());
+      return Ok(buffer.len());
     }
     let take = available.len();
-    if buf.len() + take > MAX_HEADER_LINE_BYTES {
+    if buffer.len() + take > MAX_HEADER_LINE_BYTES {
       return Err(TransportError::HeaderLimitExceeded {
         detail: format!("LSP header line exceeds {MAX_HEADER_LINE_BYTES} bytes"),
       });
     }
-    buf.extend_from_slice(available);
+    buffer.extend_from_slice(available);
     reader.consume(take);
   }
 }

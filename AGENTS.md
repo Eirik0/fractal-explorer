@@ -127,8 +127,8 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   headers -> `1–3` line math/ordering notes (short `<id>#<slug>` `proof-ref:` pills/comments paired
   with `**Symbols:**` theorem headers) -> bulleted `// SAFETY:` proofs.
 - **Rust ([`03_rust.md`](docs/style/03_rust.md)):** Rust 2024, zero `mod.rs` (`crate::`/`self::`/
-  `super::` imports, `rust-mod-sorted`, `rust-attr-order`), Public-First + `PrimaryNew` (`fn new`
-  first) Stepdown, struct enum variants, `const fn`, `#![forbid(unsafe_code)]` outside
+  `super::` imports, `rust-mod-sorted`, `rust-attribute-order`), Public-First + `PrimaryNew`
+  (`fn new` first) Stepdown, struct enum variants, `const fn`, `#![forbid(unsafe_code)]` outside
   `fractals/simd.rs` (`#[expect(unsafe_code)]` + `// SAFETY:`, zero panics across `extern "C"`),
   `#[must_use]`, and zero production `.unwrap()`/`dbg!`/`todo!`.
 - **TypeScript ([`04_typescript_html_css.md`](docs/style/04_typescript_html_css.md),

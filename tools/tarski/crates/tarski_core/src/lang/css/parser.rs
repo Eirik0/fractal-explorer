@@ -8,7 +8,7 @@ use crate::diagnostics::ByteSpan;
 pub(super) struct CssDeclaration {
   pub(super) name: String,
   pub(super) name_span: ByteSpan,
-  pub(super) decl_span: ByteSpan,
+  pub(super) declaration_span: ByteSpan,
   pub(super) has_semicolon: bool,
   pub(super) value_tokens: Vec<CssToken>,
   pub(super) important_span: Option<ByteSpan>,
@@ -67,13 +67,13 @@ impl DelimiterDepth {
     self.parens == 0 && self.brackets == 0
   }
 
-  fn track(&mut self, tok: &CssToken, context: &str, errors: &mut Vec<CssSyntaxError>) {
-    match tok.kind {
+  fn track(&mut self, token: &CssToken, context: &str, errors: &mut Vec<CssSyntaxError>) {
+    match token.kind {
       CssTokenKind::LParen | CssTokenKind::Function(_) => self.parens += 1,
       CssTokenKind::RParen => {
         if self.parens == 0 {
           errors.push(CssSyntaxError {
-            span: tok.span,
+            span: token.span,
             message: format!("Unexpected closing `)` in {context}."),
           });
         } else {
@@ -84,7 +84,7 @@ impl DelimiterDepth {
       CssTokenKind::RBracket => {
         if self.brackets == 0 {
           errors.push(CssSyntaxError {
-            span: tok.span,
+            span: token.span,
             message: format!("Unexpected closing `]` in {context}."),
           });
         } else {
@@ -115,18 +115,18 @@ fn parse_node_list(
 ) -> Vec<CssNode> {
   let mut items = Vec::new();
   while *cursor < tokens.len() {
-    skip_ws_and_semicolons(tokens, cursor);
-    let Some(tok) = tokens.get(*cursor) else {
+    skip_whitespace_and_semicolons(tokens, cursor);
+    let Some(token) = tokens.get(*cursor) else {
       break;
     };
-    match &tok.kind {
+    match &token.kind {
       CssTokenKind::RBrace => {
         if stop_at_rbrace {
           *cursor += 1;
           return items;
         }
         errors.push(CssSyntaxError {
-          span: tok.span,
+          span: token.span,
           message: "Unexpected closing `}` in stylesheet.".to_owned(),
         });
         *cursor += 1;
@@ -170,23 +170,23 @@ fn parse_at_rule(
 
   let mut prelude = Vec::new();
   let mut depth = DelimiterDepth::default();
-  while let Some(tok) = tokens.get(*cursor) {
+  while let Some(token) = tokens.get(*cursor) {
     if depth.is_top_level() {
-      match tok.kind {
+      match token.kind {
         CssTokenKind::Semicolon => {
-          let semi_end = tok.span.end();
+          let semicolon_end = token.span.end();
           *cursor += 1;
           return Some(CssAtRule {
             name,
             prelude,
-            span: ByteSpan::new(at_start, semi_end),
+            span: ByteSpan::new(at_start, semicolon_end),
             block_open_end: None,
             declarations: Vec::new(),
             items: Vec::new(),
           });
         }
         CssTokenKind::LBrace => {
-          let brace_end = tok.span.end();
+          let brace_end = token.span.end();
           *cursor += 1;
           return Some(parse_at_rule_body(
             source,
@@ -210,8 +210,8 @@ fn parse_at_rule(
         _ => {}
       }
     }
-    depth.track(tok, "at-rule prelude", errors);
-    prelude.push(tok.clone());
+    depth.track(token, "at-rule prelude", errors);
+    prelude.push(token.clone());
     *cursor += 1;
   }
   if !depth.is_top_level() {
@@ -239,11 +239,11 @@ fn parse_at_rule_body(
   errors: &mut Vec<CssSyntaxError>,
 ) -> CssAtRule {
   let (name, prelude, at_start, brace_end, in_style_rule) = header;
-  let is_decl_only = matches!(
+  let is_declaration_only = matches!(
     name.as_str(),
     "font-face" | "property" | "page" | "counter-style" | "font-palette-values"
   );
-  if is_decl_only || in_style_rule {
+  if is_declaration_only || in_style_rule {
     let (declarations, items, close_end) = parse_block_contents(source, tokens, cursor, errors);
     CssAtRule {
       name,
@@ -273,16 +273,16 @@ fn parse_qualified_rule(
   cursor: &mut usize,
   errors: &mut Vec<CssSyntaxError>,
 ) -> Option<CssRule> {
-  let start_idx = *cursor;
+  let start_index = *cursor;
   let mut depth = DelimiterDepth::default();
-  let mut selector_end_idx = start_idx;
+  let mut selector_end_index = start_index;
 
-  while let Some(tok) = tokens.get(*cursor) {
+  while let Some(token) = tokens.get(*cursor) {
     if depth.is_top_level() {
-      if tok.kind == CssTokenKind::LBrace {
-        let brace_end = tok.span.end();
+      if token.kind == CssTokenKind::LBrace {
+        let brace_end = token.span.end();
         let (selector, selector_span) =
-          extract_trimmed_span(source, &tokens[start_idx..selector_end_idx], tok.span);
+          extract_trimmed_span(source, &tokens[start_index..selector_end_index], token.span);
         *cursor += 1;
         let (declarations, nested, close_end) =
           parse_block_contents(source, tokens, cursor, errors);
@@ -295,9 +295,9 @@ fn parse_qualified_rule(
           nested,
         });
       }
-      if tok.kind == CssTokenKind::RBrace {
+      if token.kind == CssTokenKind::RBrace {
         let (_, bad_span) =
-          extract_trimmed_span(source, &tokens[start_idx..selector_end_idx], tok.span);
+          extract_trimmed_span(source, &tokens[start_index..selector_end_index], token.span);
         errors.push(CssSyntaxError {
           span: bad_span,
           message: "Unexpected `}` before rule `{` block.".to_owned(),
@@ -305,18 +305,18 @@ fn parse_qualified_rule(
         return None;
       }
     }
-    depth.track(tok, "CSS selector", errors);
+    depth.track(token, "CSS selector", errors);
     *cursor += 1;
-    selector_end_idx = *cursor;
+    selector_end_index = *cursor;
   }
 
-  let (_, eof_span) = extract_trimmed_span(
+  let (_, end_span) = extract_trimmed_span(
     source,
-    &tokens[start_idx..selector_end_idx],
+    &tokens[start_index..selector_end_index],
     ByteSpan::new(source.len(), source.len()),
   );
   errors.push(CssSyntaxError {
-    span: eof_span,
+    span: end_span,
     message: "Expected `{` to open CSS rule block.".to_owned(),
   });
   None
@@ -332,16 +332,16 @@ fn parse_block_contents(
   let mut nested = Vec::new();
 
   while *cursor < tokens.len() {
-    skip_ws_and_semicolons(tokens, cursor);
-    let Some(tok) = tokens.get(*cursor) else {
+    skip_whitespace_and_semicolons(tokens, cursor);
+    let Some(token) = tokens.get(*cursor) else {
       break;
     };
-    if tok.kind == CssTokenKind::RBrace {
-      let close_end = tok.span.end();
+    if token.kind == CssTokenKind::RBrace {
+      let close_end = token.span.end();
       *cursor += 1;
       return (declarations, nested, close_end);
     }
-    if matches!(tok.kind, CssTokenKind::AtKeyword(_)) {
+    if matches!(token.kind, CssTokenKind::AtKeyword(_)) {
       if let Some(at_rule) = parse_at_rule(source, tokens, cursor, true, errors) {
         nested.push(CssNode::AtRule(at_rule));
       }
@@ -353,8 +353,8 @@ fn parse_block_contents(
       }
       continue;
     }
-    if let Some(decl) = parse_declaration(source, tokens, cursor, errors) {
-      declarations.push(decl);
+    if let Some(declaration) = parse_declaration(source, tokens, cursor, errors) {
+      declarations.push(declaration);
     }
   }
 
@@ -367,12 +367,12 @@ fn parse_block_contents(
 }
 
 fn looks_like_nested_rule(tokens: &[CssToken], start: usize) -> bool {
-  let mut idx = start;
+  let mut index = start;
   let mut paren_depth = 0usize;
   let mut bracket_depth = 0usize;
 
-  while let Some(tok) = tokens.get(idx) {
-    match tok.kind {
+  while let Some(token) = tokens.get(index) {
+    match token.kind {
       CssTokenKind::LParen | CssTokenKind::Function(_) => paren_depth += 1,
       CssTokenKind::RParen => paren_depth = paren_depth.saturating_sub(1),
       CssTokenKind::LBracket => bracket_depth += 1,
@@ -383,7 +383,7 @@ fn looks_like_nested_rule(tokens: &[CssToken], start: usize) -> bool {
       CssTokenKind::LBrace if paren_depth == 0 && bracket_depth == 0 => return true,
       _ => {}
     }
-    idx += 1;
+    index += 1;
   }
   false
 }
@@ -395,7 +395,7 @@ fn parse_declaration(
   errors: &mut Vec<CssSyntaxError>,
 ) -> Option<CssDeclaration> {
   let first = tokens.get(*cursor)?;
-  let CssTokenKind::Ident(name) = &first.kind else {
+  let CssTokenKind::Identifier(name) = &first.kind else {
     errors.push(CssSyntaxError {
       span: first.span,
       message: "Expected CSS property name in declaration block.".to_owned(),
@@ -407,11 +407,11 @@ fn parse_declaration(
   let name_span = first.span;
   *cursor += 1;
 
-  skip_ws(tokens, cursor);
+  skip_whitespace(tokens, cursor);
   if !matches!(tokens.get(*cursor).map(|t| &t.kind), Some(CssTokenKind::Colon)) {
-    let err_span = tokens.get(*cursor).map_or(name_span, |t| t.span);
+    let error_span = tokens.get(*cursor).map_or(name_span, |t| t.span);
     errors.push(CssSyntaxError {
-      span: err_span,
+      span: error_span,
       message: format!("Expected `:` after CSS property `{name}`."),
     });
     advance_to_declaration_end(tokens, cursor);
@@ -423,22 +423,22 @@ fn parse_declaration(
   let mut value_tokens = Vec::new();
   let mut depth = DelimiterDepth::default();
   let mut has_semicolon = false;
-  let mut semi_end: Option<usize> = None;
-  let value_ctx = format!("value of `{name}`");
-  while let Some(tok) = tokens.get(*cursor) {
+  let mut semicolon_end: Option<usize> = None;
+  let value_context = format!("value of `{name}`");
+  while let Some(token) = tokens.get(*cursor) {
     if depth.is_top_level() {
-      if tok.kind == CssTokenKind::Semicolon {
+      if token.kind == CssTokenKind::Semicolon {
         has_semicolon = true;
-        semi_end = Some(tok.span.end());
+        semicolon_end = Some(token.span.end());
         *cursor += 1;
         break;
       }
-      if tok.kind == CssTokenKind::RBrace {
+      if token.kind == CssTokenKind::RBrace {
         break;
       }
     }
-    depth.track(tok, &value_ctx, errors);
-    value_tokens.push(tok.clone());
+    depth.track(token, &value_context, errors);
+    value_tokens.push(token.clone());
     *cursor += 1;
   }
 
@@ -450,38 +450,45 @@ fn parse_declaration(
     });
   }
 
-  let last_non_ws_end = value_tokens
+  let last_non_whitespace_end = value_tokens
     .iter()
     .rev()
     .find(|t| t.kind != CssTokenKind::Whitespace)
     .map_or(colon_end, |t| t.span.end());
-  let decl_end = semi_end.unwrap_or(last_non_ws_end);
-  let decl_span = ByteSpan::new(name_span.start(), decl_end.max(name_span.start()));
+  let declaration_end = semicolon_end.unwrap_or(last_non_whitespace_end);
+  let declaration_span = ByteSpan::new(name_span.start(), declaration_end.max(name_span.start()));
   let important_span = extract_important_span(&mut value_tokens);
-  Some(CssDeclaration { name, name_span, decl_span, has_semicolon, value_tokens, important_span })
+  Some(CssDeclaration {
+    name,
+    name_span,
+    declaration_span,
+    has_semicolon,
+    value_tokens,
+    important_span,
+  })
 }
 
 fn extract_important_span(value_tokens: &mut Vec<CssToken>) -> Option<ByteSpan> {
   while matches!(value_tokens.last().map(|t| &t.kind), Some(CssTokenKind::Whitespace)) {
     value_tokens.pop();
   }
-  let last_idx = value_tokens.len().checked_sub(1)?;
-  let is_important_ident = matches!(
-    &value_tokens[last_idx].kind,
-    CssTokenKind::Ident(ident) if ident.eq_ignore_ascii_case("important")
+  let last_index = value_tokens.len().checked_sub(1)?;
+  let is_important_identifier = matches!(
+    &value_tokens[last_index].kind,
+    CssTokenKind::Identifier(identifier) if identifier.eq_ignore_ascii_case("important")
   );
-  if !is_important_ident {
+  if !is_important_identifier {
     return None;
   }
-  let mut bang_idx = last_idx;
-  while bang_idx > 0 {
-    bang_idx -= 1;
-    match value_tokens[bang_idx].kind {
+  let mut bang_index = last_index;
+  while bang_index > 0 {
+    bang_index -= 1;
+    match value_tokens[bang_index].kind {
       CssTokenKind::Whitespace => {}
-      CssTokenKind::Delim('!') => {
+      CssTokenKind::Delimiter('!') => {
         let span =
-          ByteSpan::new(value_tokens[bang_idx].span.start(), value_tokens[last_idx].span.end());
-        value_tokens.truncate(bang_idx);
+          ByteSpan::new(value_tokens[bang_index].span.start(), value_tokens[last_index].span.end());
+        value_tokens.truncate(bang_index);
         return Some(span);
       }
       _ => return None,
@@ -491,8 +498,8 @@ fn extract_important_span(value_tokens: &mut Vec<CssToken>) -> Option<ByteSpan> 
 }
 
 fn advance_to_declaration_end(tokens: &[CssToken], cursor: &mut usize) {
-  while let Some(tok) = tokens.get(*cursor) {
-    match tok.kind {
+  while let Some(token) = tokens.get(*cursor) {
+    match token.kind {
       CssTokenKind::Semicolon => {
         *cursor += 1;
         return;
@@ -518,13 +525,13 @@ fn extract_trimmed_span(
   (source[start..end].to_owned(), ByteSpan::new(start, end))
 }
 
-fn skip_ws(tokens: &[CssToken], cursor: &mut usize) {
+fn skip_whitespace(tokens: &[CssToken], cursor: &mut usize) {
   while matches!(tokens.get(*cursor).map(|t| &t.kind), Some(CssTokenKind::Whitespace)) {
     *cursor += 1;
   }
 }
 
-fn skip_ws_and_semicolons(tokens: &[CssToken], cursor: &mut usize) {
+fn skip_whitespace_and_semicolons(tokens: &[CssToken], cursor: &mut usize) {
   while matches!(
     tokens.get(*cursor).map(|t| &t.kind),
     Some(CssTokenKind::Whitespace | CssTokenKind::Semicolon)

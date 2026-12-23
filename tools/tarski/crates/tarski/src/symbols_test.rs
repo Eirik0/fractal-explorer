@@ -19,9 +19,9 @@ fn check_symbols_resolves_bare_binary_path_to_windows_exe_artifact() {
   ];
   fs::write(dir.join("server_bin.exe"), clean_wasm).unwrap();
 
-  let diags = check_symbols(&dir, &[PathBuf::from("server_bin")]).unwrap();
+  let diagnostics = check_symbols(&dir, &[PathBuf::from("server_bin")]).unwrap();
   drop(fs::remove_dir_all(&dir));
-  assert_eq!(diags, []);
+  assert_eq!(diagnostics, []);
 }
 
 #[test]
@@ -101,9 +101,9 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
     0x03, 0x02, 0x01, 0x00, // function section: 1 func of type 0
     0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b, // code section: 1 empty body
   ];
-  let err = inspect_artifact_bytes(&RepoPath::new("stripped.wasm"), stripped_wasm)
+  let error = inspect_artifact_bytes(&RepoPath::new("stripped.wasm"), stripped_wasm)
     .expect_err("must reject strip");
-  assert!(err.to_string().contains("stripped wasm binary"));
+  assert!(error.to_string().contains("stripped wasm binary"));
 
   // Relocatable Wasm object with Code section and `linking` WASM_SYMBOL_TABLE defining `fma`
   // (no ImportSection and no `name` section) must detect the software-FMA function symbol.
@@ -128,9 +128,9 @@ fn inspects_wasm_imports_and_name_sections_for_software_fma() {
     0x07, b'l', b'i', b'n', b'k', b'i', b'n', b'g', // section name "linking"
     0x02, // linking metadata version 2, 0 subsections
   ]);
-  let empty_err = inspect_artifact_bytes(&RepoPath::new("empty_linking.o"), &empty_linking)
+  let empty_error = inspect_artifact_bytes(&RepoPath::new("empty_linking.o"), &empty_linking)
     .expect_err("must reject empty table");
-  assert!(empty_err.to_string().contains("stripped wasm binary"));
+  assert!(empty_error.to_string().contains("stripped wasm binary"));
 
   // Malformed `linking` custom section (missing version / truncated subsection) must fail closed.
   let mut malformed_linking = stripped_wasm.to_vec();

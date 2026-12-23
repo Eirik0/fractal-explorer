@@ -40,10 +40,10 @@ import audit
 from tools.ci import helper
 ";
   let runner_path = RepoPath::new("tools/ci/runner.py");
-  let mut diags = Vec::new();
-  index.check_file(&runner_path, Stratum::S0, bad_s0, &mut diags);
-  assert_eq!(diags.len(), 3, "{diags:?}");
-  assert!(diags.iter().all(|d| d.rule == "stratum-isolation" && d.span.is_some()));
+  let mut diagnostics = Vec::new();
+  index.check_file(&runner_path, Stratum::S0, bad_s0, &mut diagnostics);
+  assert_eq!(diagnostics.len(), 3, "{diagnostics:?}");
+  assert!(diagnostics.iter().all(|d| d.rule == "stratum-isolation" && d.span.is_some()));
 
   let clean_s0 = "\
 import pathlib
@@ -51,7 +51,7 @@ from typing import git_guard
 from tools.ci import arbiter, helper
 import arbiter
 ";
-  let mut clean_diags = Vec::new();
-  index.check_file(&runner_path, Stratum::S0, clean_s0, &mut clean_diags);
-  assert_eq!(clean_diags, Vec::new(), "{clean_diags:?}");
+  let mut clean_diagnostics = Vec::new();
+  index.check_file(&runner_path, Stratum::S0, clean_s0, &mut clean_diagnostics);
+  assert_eq!(clean_diagnostics, Vec::new(), "{clean_diagnostics:?}");
 }

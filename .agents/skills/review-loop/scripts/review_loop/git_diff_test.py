@@ -17,12 +17,12 @@ from review_loop.git_diff import (
   resolve_base,
   resolve_tarski_binary,
 )
-from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_cmd
+from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_command
 
 
 def test_collect_changes_handles_renames_spaces_lockfiles_and_untracked(tmp_path: Path) -> None:
   repo = init_git_repo(tmp_path)
-  run_git_cmd(repo, "config", "diff.mnemonicPrefix", "true")
+  run_git_command(repo, "config", "diff.mnemonicPrefix", "true")
 
   original = (
     "pub fn alpha() -> u32 {\n  let x = 10;\n  let y = 20;\n  let z = 30;\n  x + y + z\n}\n"
@@ -35,7 +35,7 @@ def test_collect_changes_handles_renames_spaces_lockfiles_and_untracked(tmp_path
   git_commit_all(repo, "initial")
 
   (repo / "new b").mkdir()
-  run_git_cmd(repo, "mv", "old name.rs", "new b/name.rs")
+  run_git_command(repo, "mv", "old name.rs", "new b/name.rs")
   (repo / "new b/name.rs").write_bytes(updated.encode("utf-8"))
   (repo / "name.rs").write_text("pub fn root_name() { let _ = 1; }\n", encoding="utf-8")
   (repo / "Cargo.lock").write_bytes(b"lock-v2\n")
@@ -67,18 +67,18 @@ def test_merge_base_worktree_mode_isolates_upstream_bumps_and_includes_dirty_fix
   (repo / "lib.rs").write_text("pub fn v0() {}\n", encoding="utf-8")
   git_commit_all(repo, "Initial main")
 
-  run_git_cmd(repo, "switch", "-c", "add-feature")
+  run_git_command(repo, "switch", "-c", "add-feature")
   (repo / "lib.rs").write_text("pub fn step1() {}\n", encoding="utf-8")
   git_commit_all(repo, "Add step one")
   (repo / "step2.rs").write_text("pub fn step2() {}\n", encoding="utf-8")
   git_commit_all(repo, "Add step two")
 
-  run_git_cmd(repo, "switch", "main")
+  run_git_command(repo, "switch", "main")
   (repo / "Cargo.toml").write_text('[package]\nversion = "0.2.0"\n', encoding="utf-8")
   (repo / "upstream.rs").write_text("pub fn upstream_only() {}\n", encoding="utf-8")
   git_commit_all(repo, "Bump version to 0.2.0 in CI")
 
-  run_git_cmd(repo, "switch", "add-feature")
+  run_git_command(repo, "switch", "add-feature")
   (repo / "lib.rs").write_text("pub fn step1_refined() {}\n", encoding="utf-8")
   (repo / "round1_test.rs").write_text("pub fn added_in_round1() {}\n", encoding="utf-8")
 
@@ -133,21 +133,21 @@ def test_resolve_tarski_binary_handoff_and_relative_override(
   assert resolve_tarski_binary(tmp_path) == prebuilt
 
   host_root = tmp_path / "host_checkout"
-  rel_bin_subpath = Path("tools") / "tarski" / "target" / "debug" / "tarski_stub"
-  host_bin = host_root / rel_bin_subpath
+  relative_bin_subpath = Path("tools") / "tarski" / "target" / "debug" / "tarski_stub"
+  host_bin = host_root / relative_bin_subpath
   host_bin.parent.mkdir(parents=True, exist_ok=True)
   host_bin.write_bytes(b"ci-prebuilt")
   isolated_repo = tmp_path / "isolated_target_repo"
   isolated_repo.mkdir()
   monkeypatch.setattr(git_diff, "DEFAULT_REPO_ROOT", host_root)
-  monkeypatch.setenv("TARSKI_BIN", rel_bin_subpath.as_posix())
+  monkeypatch.setenv("TARSKI_BIN", relative_bin_subpath.as_posix())
   assert resolve_tarski_binary(isolated_repo) == host_bin
 
   digest_calls: list[list[str]] = []
 
-  def fake_digest(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-    digest_calls.append(cmd)
-    return subprocess.CompletedProcess(cmd, 0, '{"ok":true}', "")
+  def fake_digest(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    digest_calls.append(command)
+    return subprocess.CompletedProcess(command, 0, '{"ok":true}', "")
 
   monkeypatch.setattr(git_diff.subprocess, "run", fake_digest)
   assert git_diff.run_tarski_digest("{}", repo_root=isolated_repo) == '{"ok":true}'
@@ -182,21 +182,23 @@ def test_resolve_tarski_binary_warm_reuse_and_auto_build(
   monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
   lint_dir = tmp_path / "tools" / "tarski"
   (lint_dir / "src").mkdir(parents=True)
-  src_file = lint_dir / "src" / "main.rs"
-  src_file.write_text("fn main() {}\n", encoding="utf-8")
+  source_file = lint_dir / "src" / "main.rs"
+  source_file.write_text("fn main() {}\n", encoding="utf-8")
   (lint_dir / "Cargo.toml").write_text('[package]\nname = "tarski"\n', encoding="utf-8")
 
   exe_name = "tarski.exe" if os.name == "nt" else "tarski"
   compiled = lint_dir / "target" / "debug" / exe_name
   cargo_calls: list[tuple[list[str], object]] = []
 
-  def fake_build(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-    cargo_calls.append((cmd, kwargs.get("cwd")))
+  def fake_build(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    cargo_calls.append((command, kwargs.get("cwd")))
     compiled.parent.mkdir(parents=True, exist_ok=True)
     compiled.write_bytes(b"built")
-    now_ns = max(src_file.stat().st_mtime_ns, (lint_dir / "Cargo.toml").stat().st_mtime_ns) + 1_000
+    now_ns = (
+      max(source_file.stat().st_mtime_ns, (lint_dir / "Cargo.toml").stat().st_mtime_ns) + 1_000
+    )
     os.utime(compiled, ns=(now_ns, now_ns))
-    return subprocess.CompletedProcess(cmd, 0, "", "")
+    return subprocess.CompletedProcess(command, 0, "", "")
 
   monkeypatch.setattr(git_diff, "resolve_executable", lambda name: f"/usr/bin/{name}")
   monkeypatch.setattr(git_diff.subprocess, "run", fake_build)
@@ -219,7 +221,7 @@ def test_resolve_tarski_binary_warm_reuse_and_auto_build(
   monkeypatch.setattr(
     git_diff.subprocess,
     "run",
-    lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, "", "digest parse failure"),
+    lambda command, **_kw: subprocess.CompletedProcess(command, 1, "", "digest parse failure"),
   )
   with pytest.raises(RuntimeError, match="digest parse failure"):
     git_diff.run_tarski_digest("{}", repo_root=tmp_path)
@@ -232,10 +234,10 @@ def test_resolve_tarski_binary_tracks_workspace_core_and_ignores_lsp(
   monkeypatch.delenv("TARSKI_BIN", raising=False)
   monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
   lint_dir = tmp_path / "tools" / "tarski"
-  bin_src = lint_dir / "crates" / "tarski" / "src" / "main.rs"
-  core_src = lint_dir / "crates" / "tarski_core" / "src" / "lib.rs"
-  lsp_src = lint_dir / "crates" / "tarski_lsp" / "src" / "lib.rs"
-  for path in (bin_src, core_src, lsp_src):
+  bin_source = lint_dir / "crates" / "tarski" / "src" / "main.rs"
+  core_source = lint_dir / "crates" / "tarski_core" / "src" / "lib.rs"
+  lsp_source = lint_dir / "crates" / "tarski_lsp" / "src" / "lib.rs"
+  for path in (bin_source, core_source, lsp_source):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("pub fn ok() {}\n", encoding="utf-8")
   (lint_dir / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
@@ -249,13 +251,13 @@ def test_resolve_tarski_binary_tracks_workspace_core_and_ignores_lsp(
   compiled = lint_dir / "target" / "debug" / exe_name
   cargo_calls: list[list[str]] = []
 
-  def fake_build(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-    cargo_calls.append(cmd)
+  def fake_build(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    cargo_calls.append(command)
     compiled.parent.mkdir(parents=True, exist_ok=True)
     compiled.write_bytes(b"built")
-    newest = max(p.stat().st_mtime_ns for p in (bin_src, core_src, core_manifest)) + 1_000_000
+    newest = max(p.stat().st_mtime_ns for p in (bin_source, core_source, core_manifest)) + 1_000_000
     os.utime(compiled, ns=(newest, newest))
-    return subprocess.CompletedProcess(cmd, 0, "", "")
+    return subprocess.CompletedProcess(command, 0, "", "")
 
   monkeypatch.setattr(git_diff, "resolve_executable", lambda name: f"/usr/bin/{name}")
   monkeypatch.setattr(git_diff.subprocess, "run", fake_build)
@@ -265,11 +267,11 @@ def test_resolve_tarski_binary_tracks_workspace_core_and_ignores_lsp(
   assert cargo_calls[0][-2:] == ["--bin", "tarski"]
 
   future_ns = compiled.stat().st_mtime_ns + 10_000_000
-  os.utime(lsp_src, ns=(future_ns, future_ns))
+  os.utime(lsp_source, ns=(future_ns, future_ns))
   assert resolve_tarski_binary(tmp_path) == compiled
   assert len(cargo_calls) == 1
 
-  os.utime(core_src, ns=(future_ns + 10_000_000, future_ns + 10_000_000))
+  os.utime(core_source, ns=(future_ns + 10_000_000, future_ns + 10_000_000))
   assert resolve_tarski_binary(tmp_path) == compiled
   assert len(cargo_calls) == 2
 
@@ -282,7 +284,7 @@ def test_collect_changes_preserves_tracked_marker_text_and_commit_range_omission
   (repo / "gone.rs").write_text("pub const GONE: u32 = 1;\n" * 2_500, encoding="utf-8")
   git_commit_all(repo, "init")
 
-  run_git_cmd(repo, "switch", "-c", "typed-chunks")
+  run_git_command(repo, "switch", "-c", "typed-chunks")
   (repo / "keep.rs").write_text(
     'pub const MSG: &str = "foo; inspect via read_file)";\n' + ("pub const X: u32 = 1;\n" * 20),
     encoding="utf-8",
@@ -307,7 +309,7 @@ def test_capture_worktree_tree_sha_and_tree_diff_isolate_index_and_untracked_fil
   git_commit_all(repo, "init")
 
   (repo / "tracked.rs").write_text("pub fn v1() -> u32 { 1 }\n", encoding="utf-8")
-  run_git_cmd(repo, "add", "tracked.rs")
+  run_git_command(repo, "add", "tracked.rs")
   (repo / "tracked.rs").write_text("pub fn v1_unstaged() -> u32 { 2 }\n", encoding="utf-8")
   (repo / "untracked_stable.rs").write_text("pub const STABLE: u32 = 1;\n", encoding="utf-8")
   (repo / "untracked_edited.rs").write_text("pub const VAL: u32 = 1;\n", encoding="utf-8")
@@ -353,9 +355,9 @@ def test_capture_worktree_tree_sha_preserves_tracked_ignored_files_and_bounds_ov
   repo = init_git_repo(tmp_path)
   (repo / ".gitignore").write_text(".cache/\nignored_tracked.rs\n", encoding="utf-8")
   (repo / "ignored_tracked.rs").write_text("pub const IGN: u32 = 1;\n", encoding="utf-8")
-  run_git_cmd(repo, "add", ".gitignore")
-  run_git_cmd(repo, "add", "-f", "ignored_tracked.rs")
-  run_git_cmd(repo, "commit", "--no-gpg-sign", "-m", "track ignored fixture")
+  run_git_command(repo, "add", ".gitignore")
+  run_git_command(repo, "add", "-f", "ignored_tracked.rs")
+  run_git_command(repo, "commit", "--no-gpg-sign", "-m", "track ignored fixture")
   (repo / "huge_dump.txt").write_text("d" * (MAX_UNTRACKED_FILE_BYTES + 1_024), encoding="utf-8")
 
   ignored_p1 = capture_worktree_tree_sha(repo)
@@ -411,7 +413,7 @@ def test_is_test_path_recognizes_testing_dirs_and_rejects_legacy_suffixes() -> N
   assert git_diff.is_test_path("crates/core/src/view_test/cases_test.rs")
   assert git_diff.is_test_path("tools/conftest.py")
   assert not git_diff.is_test_path("tools/tarski/crates/tarski_core/src/topology/test_layout.rs")
-  assert not git_diff.is_test_path("tools/tarski/crates/tarski_core/src/topology/prop_tests.rs")
+  assert not git_diff.is_test_path("tools/tarski/crates/tarski_core/src/topology/prop_hygiene.rs")
   assert not git_diff.is_test_path("crates/core/src/attesting.rs")
   assert not git_diff.is_test_path("tools/dom_test_support.ts")
   assert not git_diff.is_test_path("ui/src/probe.test.ts")

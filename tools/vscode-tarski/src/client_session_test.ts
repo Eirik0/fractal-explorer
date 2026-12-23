@@ -26,12 +26,12 @@ interface FakeHarness {
   readonly diagnosticsByUri: Map<string, readonly vscode.Diagnostic[]>;
   readonly watchers: FakeWatcher[];
   setEnabled(enabled: boolean): void;
-  fireSave(doc: vscode.TextDocument): void;
+  fireSave(document: vscode.TextDocument): void;
   codeActionProvider(): vscode.CodeActionProvider | undefined;
   linkProvider(): vscode.DocumentLinkProvider | undefined;
 }
 
-function noopDisp(): vscode.Disposable {
+function noopDisposable(): vscode.Disposable {
   return { dispose(): void {} };
 }
 
@@ -59,14 +59,14 @@ function makeKind(value: string): vscode.CodeActionKind {
 function createFakeHarness(
   workspaceRoot: string,
   storageDir: string,
-  docs: vscode.TextDocument[],
+  documents: vscode.TextDocument[],
   initialEnabled: boolean = true,
 ): FakeHarness {
   const outputLines: string[] = [];
   const diagnosticsByUri = new Map<string, readonly vscode.Diagnostic[]>();
   const watchers: FakeWatcher[] = [];
-  const saveListeners: Array<(doc: vscode.TextDocument) => void> = [];
-  const configListeners: Array<(ev: vscode.ConfigurationChangeEvent) => void> = [];
+  const saveListeners: Array<(document: vscode.TextDocument) => void> = [];
+  const configListeners: Array<(event: vscode.ConfigurationChangeEvent) => void> = [];
   let extensionEnabled: boolean = initialEnabled;
   let registeredActionProvider: vscode.CodeActionProvider | undefined = undefined;
   let registeredLinkProvider: vscode.DocumentLinkProvider | undefined = undefined;
@@ -114,7 +114,7 @@ function createFakeHarness(
     },
     workspace: {
       workspaceFolders: [{ uri: folderUri, name: "repo" }],
-      textDocuments: docs,
+      textDocuments: documents,
       isTrusted: true,
       getConfiguration(section?: string, scope?: vscode.Uri) {
         return {
@@ -139,15 +139,15 @@ function createFakeHarness(
           pattern,
           onDidCreate(fn) {
             creates.push(fn);
-            return noopDisp();
+            return noopDisposable();
           },
           onDidChange(fn) {
             changes.push(fn);
-            return noopDisp();
+            return noopDisposable();
           },
           onDidDelete(fn) {
             deletes.push(fn);
-            return noopDisp();
+            return noopDisposable();
           },
           fireCreate(uri: vscode.Uri): void {
             for (const fn of creates) {
@@ -169,23 +169,23 @@ function createFakeHarness(
         watchers.push(watcher);
         return watcher;
       },
-      onDidOpenTextDocument: () => noopDisp(),
-      onDidChangeTextDocument: () => noopDisp(),
+      onDidOpenTextDocument: () => noopDisposable(),
+      onDidChangeTextDocument: () => noopDisposable(),
       onDidSaveTextDocument(fn) {
         saveListeners.push(fn);
-        return noopDisp();
+        return noopDisposable();
       },
-      onDidCloseTextDocument: () => noopDisp(),
+      onDidCloseTextDocument: () => noopDisposable(),
       onDidChangeConfiguration(fn) {
         configListeners.push(fn);
-        return noopDisp();
+        return noopDisposable();
       },
     },
     languages: {
       createDiagnosticCollection() {
         return {
-          set(uri, diags): void {
-            diagnosticsByUri.set(uri.toString(), diags ?? []);
+          set(uri, diagnostics): void {
+            diagnosticsByUri.set(uri.toString(), diagnostics ?? []);
           },
           delete(uri): void {
             diagnosticsByUri.delete(uri.toString());
@@ -196,20 +196,20 @@ function createFakeHarness(
           dispose(): void {},
         };
       },
-      registerCodeActionsProvider(_sel, provider) {
+      registerCodeActionsProvider(_selector, provider) {
         registeredActionProvider = provider;
-        return noopDisp();
+        return noopDisposable();
       },
-      registerDocumentLinkProvider(_sel, provider) {
+      registerDocumentLinkProvider(_selector, provider) {
         registeredLinkProvider = provider;
-        return noopDisp();
+        return noopDisposable();
       },
     },
     window: {
       createOutputChannel() {
         return {
-          appendLine(val: string): void {
-            outputLines.push(val);
+          appendLine(value: string): void {
+            outputLines.push(value);
           },
           show(): void {},
           dispose(): void {},
@@ -220,7 +220,7 @@ function createFakeHarness(
       },
     },
     commands: {
-      registerCommand: () => noopDisp(),
+      registerCommand: () => noopDisposable(),
     },
   };
 
@@ -245,9 +245,9 @@ function createFakeHarness(
         });
       }
     },
-    fireSave(doc: vscode.TextDocument): void {
+    fireSave(document: vscode.TextDocument): void {
       for (const fn of saveListeners) {
-        fn(doc);
+        fn(document);
       }
     },
     codeActionProvider: () => registeredActionProvider,
@@ -255,9 +255,9 @@ function createFakeHarness(
   };
 }
 
-function replyFakeLspMessage(msg: NarrowedRecord, sendFrame: (payload: unknown) => void): void {
-  const id = msg["id"];
-  const method = msg["method"];
+function replyFakeLspMessage(message: NarrowedRecord, sendFrame: (payload: unknown) => void): void {
+  const id = message["id"];
+  const method = message["method"];
   if (method === "initialize" && typeof id === "number") {
     sendFrame({
       jsonrpc: "2.0",
@@ -342,24 +342,26 @@ function drainFakeServerBuffer(
 ): Buffer {
   let cursor = incoming;
   while (cursor.byteLength > 0) {
-    const sep = cursor.indexOf("\r\n\r\n");
-    if (sep < 0) {
+    const separator = cursor.indexOf("\r\n\r\n");
+    if (separator < 0) {
       break;
     }
-    const header = cursor.subarray(0, sep).toString("ascii");
+    const header = cursor.subarray(0, separator).toString("ascii");
     const match = /content-length:\s*(\d+)/iu.exec(header);
-    const len = Number.parseInt(match?.[1] ?? "0", 10);
-    if (cursor.byteLength < sep + 4 + len) {
+    const length = Number.parseInt(match?.[1] ?? "0", 10);
+    if (cursor.byteLength < separator + 4 + length) {
       break;
     }
-    const msgRaw: unknown = JSON.parse(cursor.subarray(sep + 4, sep + 4 + len).toString("utf8"));
-    cursor = cursor.subarray(sep + 4 + len);
-    const msg = asRecord(msgRaw);
-    if (msg) {
-      if (typeof msg["method"] === "string") {
-        seenMethods?.push(msg["method"]);
+    const rawMessage: unknown = JSON.parse(
+      cursor.subarray(separator + 4, separator + 4 + length).toString("utf8"),
+    );
+    cursor = cursor.subarray(separator + 4 + length);
+    const message = asRecord(rawMessage);
+    if (message) {
+      if (typeof message["method"] === "string") {
+        seenMethods?.push(message["method"]);
       }
-      replyFakeLspMessage(msg, sendFrame);
+      replyFakeLspMessage(message, sendFrame);
     }
   }
   return cursor;
@@ -397,18 +399,18 @@ function spawnFakeLspServer(
 }
 
 void test("stands by quietly when unbuilt, auto-starts on build, hot-reloads shadow copies, and serves actions/links", async () => {
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-session-"));
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-session-"));
   try {
-    const storageDir = path.join(tmpRoot, "global-storage");
-    const docUri = makeUri("file:///repo/src/lib.rs", path.join(tmpRoot, "src", "lib.rs"));
-    const openDoc: vscode.TextDocument = {
-      uri: docUri,
+    const storageDir = path.join(tempRoot, "global-storage");
+    const documentUri = makeUri("file:///repo/src/lib.rs", path.join(tempRoot, "src", "lib.rs"));
+    const openDocument: vscode.TextDocument = {
+      uri: documentUri,
       languageId: "rust",
       version: 1,
       getText: () => "#[derive(Debug, Clone)]\npub struct S;\n",
     };
 
-    const harness = createFakeHarness(tmpRoot, storageDir, [openDoc]);
+    const harness = createFakeHarness(tempRoot, storageDir, [openDocument]);
     const spawnedPaths: string[] = [];
 
     const session = new TarskiClientSession({
@@ -422,7 +424,7 @@ void test("stands by quietly when unbuilt, auto-starts on build, hot-reloads sha
     assert.equal(spawnedPaths.length, 0);
     assert.ok(harness.statusBar.text.includes("unbuilt"));
 
-    const debugDir = path.join(tmpRoot, "tools", "tarski", "target", "debug");
+    const debugDir = path.join(tempRoot, "tools", "tarski", "target", "debug");
     fs.mkdirSync(debugDir, { recursive: true });
     const builtBin = path.join(debugDir, "tarski");
     fs.writeFileSync(builtBin, "elf-v1");
@@ -445,7 +447,7 @@ void test("stands by quietly when unbuilt, auto-starts on build, hot-reloads sha
     const actionProvider = harness.codeActionProvider();
     assert.ok(actionProvider);
     const actions = await actionProvider.provideCodeActions(
-      openDoc,
+      openDocument,
       zeroRange,
       { diagnostics: [], only: undefined },
       { isCancellationRequested: false },
@@ -455,7 +457,7 @@ void test("stands by quietly when unbuilt, auto-starts on build, hot-reloads sha
 
     const linkProvider = harness.linkProvider();
     assert.ok(linkProvider);
-    const links = await linkProvider.provideDocumentLinks(openDoc, {
+    const links = await linkProvider.provideDocumentLinks(openDocument, {
       isCancellationRequested: false,
     });
     assert.equal(links.length, 1);
@@ -470,20 +472,20 @@ void test("stands by quietly when unbuilt, auto-starts on build, hot-reloads sha
 
     session.dispose();
   } finally {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
 
 void test("recovers from transient spawn error and guards concurrent dispose during initialize", async () => {
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-race-"));
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-race-"));
   try {
-    const storageDir = path.join(tmpRoot, "global-storage");
-    const debugDir = path.join(tmpRoot, "tools", "tarski", "target", "debug");
+    const storageDir = path.join(tempRoot, "global-storage");
+    const debugDir = path.join(tempRoot, "tools", "tarski", "target", "debug");
     fs.mkdirSync(debugDir, { recursive: true });
     const builtBin = path.join(debugDir, "tarski");
     fs.writeFileSync(builtBin, "elf-v1");
 
-    const harness = createFakeHarness(tmpRoot, storageDir, []);
+    const harness = createFakeHarness(tempRoot, storageDir, []);
     let attempt = 0;
     const session = new TarskiClientSession({
       context: harness.context,
@@ -516,31 +518,31 @@ void test("recovers from transient spawn error and guards concurrent dispose dur
     assert.ok(harness.statusBar.text.includes("$(check)"));
     session.dispose();
   } finally {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
 
 void test("registers server-advertised watchGlobs, suppresses same-URI didSave watcher echo, and debounces external bursts", async () => {
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-watch-"));
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-watch-"));
   try {
-    const storageDir = path.join(tmpRoot, "global-storage");
-    const debugDir = path.join(tmpRoot, "tools", "tarski", "target", "debug");
+    const storageDir = path.join(tempRoot, "global-storage");
+    const debugDir = path.join(tempRoot, "tools", "tarski", "target", "debug");
     fs.mkdirSync(debugDir, { recursive: true });
     const builtBin = path.join(debugDir, "tarski");
     fs.writeFileSync(builtBin, "elf-v1");
 
     const proofUri = makeUri(
       "file:///repo/docs/proofs/math_01.md",
-      path.join(tmpRoot, "docs", "proofs", "math_01.md"),
+      path.join(tempRoot, "docs", "proofs", "math_01.md"),
     );
-    const proofDoc: vscode.TextDocument = {
+    const proofDocument: vscode.TextDocument = {
       uri: proofUri,
       languageId: "markdown",
       version: 1,
       getText: () => "# Proof\n",
     };
 
-    const harness = createFakeHarness(tmpRoot, storageDir, [proofDoc]);
+    const harness = createFakeHarness(tempRoot, storageDir, [proofDocument]);
     const seenMethods: string[] = [];
     const session = new TarskiClientSession({
       context: harness.context,
@@ -556,7 +558,7 @@ void test("registers server-advertised watchGlobs, suppresses same-URI didSave w
 
     const proofWatcher = harness.watchers.find(w => w.pattern === "docs/proofs/**/*.md");
     assert.ok(proofWatcher);
-    harness.fireSave(proofDoc);
+    harness.fireSave(proofDocument);
     proofWatcher.fireChange(proofUri);
 
     await new Promise<void>(resolve => {
@@ -567,7 +569,7 @@ void test("registers server-advertised watchGlobs, suppresses same-URI didSave w
 
     const externalUri = makeUri(
       "file:///repo/docs/proofs/other.md",
-      path.join(tmpRoot, "docs", "proofs", "other.md"),
+      path.join(tempRoot, "docs", "proofs", "other.md"),
     );
     proofWatcher.fireChange(externalUri);
     proofWatcher.fireChange(externalUri);
@@ -579,28 +581,28 @@ void test("registers server-advertised watchGlobs, suppresses same-URI didSave w
 
     session.dispose();
   } finally {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
 
 void test("honors tarski.enable setting across startup and live configuration toggles", async () => {
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-enable-"));
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-enable-"));
   try {
-    const storageDir = path.join(tmpRoot, "global-storage");
-    const debugDir = path.join(tmpRoot, "tools", "tarski", "target", "debug");
+    const storageDir = path.join(tempRoot, "global-storage");
+    const debugDir = path.join(tempRoot, "tools", "tarski", "target", "debug");
     fs.mkdirSync(debugDir, { recursive: true });
     const builtBin = path.join(debugDir, "tarski");
     fs.writeFileSync(builtBin, "elf-v1");
 
-    const docUri = makeUri("file:///repo/src/lib.rs", path.join(tmpRoot, "src", "lib.rs"));
-    const openDoc: vscode.TextDocument = {
-      uri: docUri,
+    const documentUri = makeUri("file:///repo/src/lib.rs", path.join(tempRoot, "src", "lib.rs"));
+    const openDocument: vscode.TextDocument = {
+      uri: documentUri,
       languageId: "rust",
       version: 1,
       getText: () => "#[derive(Debug, Clone)]\npub struct S;\n",
     };
 
-    const harness = createFakeHarness(tmpRoot, storageDir, [openDoc], false);
+    const harness = createFakeHarness(tempRoot, storageDir, [openDocument], false);
     const spawnedPaths: string[] = [];
     const session = new TarskiClientSession({
       context: harness.context,
@@ -629,16 +631,16 @@ void test("honors tarski.enable setting across startup and live configuration to
 
     session.dispose();
   } finally {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
 
 void test("ignores watcher events traversing experimental.ignoredDirs while forwarding non-ignored paths", async () => {
-  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-ignored-"));
-  const workspaceRoot = path.join(tmpBase, "target", "repo");
+  const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-ignored-"));
+  const workspaceRoot = path.join(tempBase, "target", "repo");
   try {
     fs.mkdirSync(workspaceRoot, { recursive: true });
-    const storageDir = path.join(tmpBase, "global-storage");
+    const storageDir = path.join(tempBase, "global-storage");
     const debugDir = path.join(workspaceRoot, "tools", "tarski", "target", "debug");
     fs.mkdirSync(debugDir, { recursive: true });
     const builtBin = path.join(debugDir, "tarski");
@@ -711,6 +713,6 @@ void test("ignores watcher events traversing experimental.ignoredDirs while forw
 
     session.dispose();
   } finally {
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    fs.rmSync(tempBase, { recursive: true, force: true });
   }
 });

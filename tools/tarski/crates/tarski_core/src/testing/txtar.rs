@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::diagnostics::normalize_rel_path;
+use crate::diagnostics::normalize_relative_path;
 
 #[must_use]
 pub(crate) fn parse_txtar(archive: &str) -> BTreeMap<String, String> {
@@ -11,11 +11,11 @@ pub(crate) fn parse_txtar(archive: &str) -> BTreeMap<String, String> {
   let mut current_lines: Vec<&str> = Vec::new();
   for line in archive.lines() {
     if let Some(name) = parse_txtar_header(line) {
-      if let Some(prev_name) = current_name.take() {
-        files.insert(prev_name, format_txtar_body(&current_lines));
+      if let Some(previous_name) = current_name.take() {
+        files.insert(previous_name, format_txtar_body(&current_lines));
         current_lines.clear();
       }
-      current_name = Some(normalize_rel_path(name));
+      current_name = Some(normalize_relative_path(name));
     } else if current_name.is_some() {
       current_lines.push(line);
     }
