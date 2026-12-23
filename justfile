@@ -133,9 +133,13 @@ check-deep-wasm:
   uv run --locked python -m tools.tasks.build_wasm --profile release-symbols
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-symbols target/wasm-audit/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm-audit/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
 
-# Run local Tier-3 diff-scoped Rust mutation audit against origin/main
+# Run local Tier-3 diff-scoped Rust mutation audit across all workspaces against origin/main
 check-mutants:
   uv run --locked python -m tools.tasks.mutants
+
+# Run local Tier-3 diff-scoped Rust mutation audit for tools/tarski against origin/main
+check-mutants-tarski:
+  uv run --locked python -m tools.tasks.mutants --manifest-path tools/tarski/Cargo.toml
 
 # Audit S1 and S0 Rust dependency graphs and advisories offline
 check-deny:

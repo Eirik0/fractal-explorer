@@ -249,6 +249,7 @@ paths = [
   ".clippy.toml",
   ".config/nextest.toml",
   "rust-toolchain.toml",
+  "tools/tarski/.cargo/config.toml",
 ]
 step_name = "🏛️ Verify and build Stratum S0 (tarski)"
 run = [
@@ -666,7 +667,31 @@ paths = [
   "tools/tasks/mutants.py",
 ]
 step_name = "🧬 Run diff-scoped Rust mutation audit (cargo-mutants)"
-run = ["uv run --locked python -m tools.tasks.mutants"]
+run = ["uv run --locked python -m tools.tasks.mutants --manifest-path Cargo.toml"]
+
+[[jobs]]
+id = "check-mutants-tarski"
+emoji = "🧬"
+tier = "mutants"
+pr_only = true
+toolchains = ["python", "rust", "cargo-nextest", "cargo-mutants"]
+needs = ["check-tarski"]
+fetch_depth = 0
+timeout_minutes = 30
+env = { CARGO_MUTANTS_JOBS = "2" }
+targets = [
+  "tarski",
+  "tarski-core",
+  "tarski-lsp",
+]
+filter_globs = ["tools/tarski/crates/**/*.rs"]
+paths = [
+  "tools/tarski/.cargo/config.toml",
+  "tools/tarski/.cargo/mutants.toml",
+  "tools/tasks/mutants.py",
+]
+step_name = "🧬 Run diff-scoped S0 Rust mutation audit (cargo-mutants)"
+run = ["uv run --locked python -m tools.tasks.mutants --manifest-path tools/tarski/Cargo.toml"]
 
 [[jobs]]
 id = "check-tests-ui"

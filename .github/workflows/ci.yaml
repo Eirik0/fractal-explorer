@@ -72,6 +72,7 @@ jobs:
       check-deep-native-macos: ${{ steps.detect.outputs.check-deep-native-macos }}
       check-deep-wasm: ${{ steps.detect.outputs.check-deep-wasm }}
       check-mutants: ${{ steps.detect.outputs.check-mutants }}
+      check-mutants-tarski: ${{ steps.detect.outputs.check-mutants-tarski }}
       check-tests-ui: ${{ steps.detect.outputs.check-tests-ui }}
       check-tests-ui-windows: ${{ steps.detect.outputs.check-tests-ui-windows }}
       check-tests-ui-macos: ${{ steps.detect.outputs.check-tests-ui-macos }}
@@ -1358,7 +1359,50 @@ jobs:
           tool: cargo-mutants@27.1.0
       - name: 🧬 Run diff-scoped Rust mutation audit (cargo-mutants)
         run: |
-          uv run --locked python -m tools.tasks.mutants
+          uv run --locked python -m tools.tasks.mutants --manifest-path Cargo.toml
+
+  check-mutants-tarski:
+    name: 🧬 check-mutants-tarski / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+      - check-format-toml
+      - check-tarski
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-mutants-tarski == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
+      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
+      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true')
+    env:
+      CARGO_MUTANTS_JOBS: "2"
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 🐍 Set up Python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: 🦀 Set up Rust stable
+        uses: $/.github/actions/setup-rust
+      - name: 🧪 Set up cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: 🧬 Set up cargo-mutants
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: 🧬 Run diff-scoped S0 Rust mutation audit (cargo-mutants)
+        run: |
+          uv run --locked python -m tools.tasks.mutants --manifest-path tools/tarski/Cargo.toml
 
   check-tests-ui:
     name: 🧪 check-tests-ui / 🐧 ubuntu
@@ -1792,6 +1836,7 @@ jobs:
       - check-deep-native-macos
       - check-deep-wasm
       - check-mutants
+      - check-mutants-tarski
       - check-tests-ui
       - check-tests-ui-windows
       - check-tests-ui-macos

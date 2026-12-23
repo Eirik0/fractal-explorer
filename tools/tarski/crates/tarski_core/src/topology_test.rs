@@ -528,6 +528,10 @@ fn enforces_snake_case_and_kebab_case_dir_naming_boundaries() {
     ("tools/__init__.py", ""),
     ("tools/py_pkg/__init__.py", ""),
     ("tools/py_pkg/mod_a.py", "X = 1\n"),
+    ("tools/sub_ws/Cargo.toml", "[workspace]\nmembers = []\n"),
+    ("tools/sub_ws/.cargo/mutants.toml", "gitignore = true\n"),
+    ("tools/sub_ws/.other/file.toml", "ok = true\n"),
+    ("tools/no-manifest/.cargo/mutants.toml", "gitignore = true\n"),
     ("tools/vscode-client/package.json", "{}\n"),
     ("tools/vscode-client/src/core_dom/view.ts", "export const V = 1;\n"),
     ("tools/vscode-client/src/core-dom/view.ts", "export const B = 1;\n"),
@@ -543,9 +547,19 @@ fn enforces_snake_case_and_kebab_case_dir_naming_boundaries() {
       ".agents/skills/bad_skill",
       "crates/bad-crate",
       "crates/my_crate/src/bad-mod",
+      "tools/no-manifest/.cargo",
+      "tools/sub_ws/.other",
       "tools/vscode-client/src/core-dom",
     ],
     "unexpected dir-naming diagnostics: {diagnostics:?}"
+  );
+
+  let nested_cargo_path = RepoPath::new("tools/sub_ws/.cargo/mutants.toml");
+  let nested_cargo_single =
+    super::check_topology_file(&vfs, &config, &nested_cargo_path).expect("single nested .cargo");
+  assert!(
+    !nested_cargo_single.iter().any(|d| d.rule == "dir-naming"),
+    "nested Cargo workspace .cargo must pass check_file: {nested_cargo_single:?}"
   );
 
   let view_path = RepoPath::new("tools/vscode-client/src/core-dom/view.ts");
