@@ -93,6 +93,11 @@ roadmap only when ready to schedule implementation.
     banning `shell=True` outside declared shell-boundary modules).
   - **Test assertion quality guard:** Add `test-must-assert` across Rust, TypeScript, and Python
     (flagging tests with zero assertions or `assert_*`/`verify_*`/`check_*` helper calls).
+- **Bounded `proptest` invariant suites for `tarski_core`:**
+  - If/when adding `proptest` to `tools/tarski` dev-dependencies is desired later, add bounded
+    (`ProptestConfig::with_cases(1..=64)`) property suites covering the subword tokenizer,
+    `ByteSpan` UTF-8 boundary slicing, `RepoPath` normalization/validation, and `tarski fix`
+    fixed-point idempotency (parked to keep zero extra crates in `tools/tarski/Cargo.lock`).
 - **On-demand lockfile release-age cooldown verifier (`tools/tasks/check_cooldown.py`):**
   - Add a standalone helper script (invoked on demand during `dependency-upkeep` upgrades, outside
     offline `just check`) that queries crates.io, npm, and PyPI release timestamps against modified

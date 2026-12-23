@@ -63,9 +63,10 @@ pre-code seam alignment, `S2 <-> S3` decision resolution, fixup folding, and loc
 
 ## Review Trigger & Pre-Review Gates
 
-- **Mandatory Tier-3 mutation gate on `crates/` logic changes:** Whenever a branch modifies
-  non-trivial numerical, concurrency, kernel, or wire-validation logic under `crates/`, run local
-  diff-scoped `just check-mutants` **before** Round-1 `review-loop`.
+- **Mandatory Tier-3 mutation gate on Rust logic changes:** Whenever a branch modifies non-trivial
+  numerical, concurrency, kernel, wire-validation, or verifier logic under `crates/` or
+  `tools/tarski/crates/`, run local diff-scoped `just check-mutants` (or `just check-mutants-tarski`
+  for `tools/tarski/`-only branches) **before** Round-1 `review-loop`.
 - **Single-commit risky changes:** Run after `just fix` and `just check` (plus `just check-mutants`
   when triggered) on concurrency, numerical/math, wire-protocol, CI/tooling, custom-linter,
   public/exported contract, or `>= 4`-source-file edits, or whenever requested by the user.
