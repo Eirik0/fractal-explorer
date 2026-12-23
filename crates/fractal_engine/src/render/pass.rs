@@ -1,10 +1,10 @@
 use fractal_core::{DirtyTileBatch, Point, Rect, Rgb, SafeImageView, Size};
 
-const NUM_PASSES: usize = 12;
-const ALL_PASS_BITS: u16 = (1 << NUM_PASSES) - 1;
+const PASS_COUNT: usize = 12;
+const ALL_PASS_BITS: u16 = (1 << PASS_COUNT) - 1;
 const DEFAULT_PASS_COUNT: usize = 9;
 
-pub(super) const PASSES: [RenderPass; NUM_PASSES] = [
+pub(super) const PASSES: [RenderPass; PASS_COUNT] = [
   RenderPass { step: 64, samples: 1 },
   RenderPass { step: 16, samples: 1 },
   RenderPass { step: 8, samples: 1 },
@@ -20,8 +20,8 @@ pub(super) const PASSES: [RenderPass; NUM_PASSES] = [
 ];
 
 const _: () = {
-  // Strict `<` ensures `1_u16 << NUM_PASSES` cannot overflow in mask shifts.
-  assert!(NUM_PASSES < u16::BITS as usize);
+  // Strict `<` ensures `1_u16 << PASS_COUNT` cannot overflow in mask shifts.
+  assert!(PASS_COUNT < u16::BITS as usize);
   let mut index = 0;
   while index < PASSES.len() {
     assert!(PASSES[index].step > 0);
@@ -66,18 +66,18 @@ impl PassMask {
   }
 
   pub(super) const fn next_pass(self, current: usize) -> Option<usize> {
-    assert!(current < NUM_PASSES, "pass index out of bounds");
+    assert!(current < PASS_COUNT, "pass index out of bounds");
     let remaining = self.bits & !((1_u16 << (current + 1)) - 1);
     if remaining == 0 { None } else { Some(remaining.trailing_zeros() as usize) }
   }
 
   pub(super) const fn iter_from(self, start: usize) -> PassIter {
-    assert!(start < NUM_PASSES, "pass index out of bounds");
+    assert!(start < PASS_COUNT, "pass index out of bounds");
     PassIter { remaining: self.bits & !((1_u16 << start) - 1) }
   }
 
   pub(super) const fn iter_after(self, current: usize) -> PassIter {
-    assert!(current < NUM_PASSES, "pass index out of bounds");
+    assert!(current < PASS_COUNT, "pass index out of bounds");
     PassIter { remaining: self.bits & !((1_u16 << (current + 1)) - 1) }
   }
 }

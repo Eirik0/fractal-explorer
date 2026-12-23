@@ -3,7 +3,7 @@ import {
   CLIENT_RESIZE,
   type ClientEnvelope,
   type ServerInit,
-  WS_CLOSE_SUPERSEDED,
+  WEBSOCKET_CLOSE_SUPERSEDED,
 } from "../../core_protocol/protocol_api.ts";
 import { decodeFrame, encodeFrameAck } from "../../core_worker/frame_decoder.ts";
 import { FramePresenter } from "../../core_worker/frame_presenter.ts";
@@ -260,7 +260,7 @@ export class FractalClientSession {
     this.#presenter.clearOverlay();
     this.#ensureRaf();
 
-    if (event.code === WS_CLOSE_SUPERSEDED) {
+    if (event.code === WEBSOCKET_CLOSE_SUPERSEDED) {
       this.#superseded = true;
       this.#retryAttempt = 0;
       this.#clearRetryTimer();
@@ -329,17 +329,17 @@ export class FractalClientSession {
   }
 
   #sendFrameAck(frameSeq: number): void {
-    const ws = this.#socket;
-    if (ws && ws === this.#pendingAckSocket && ws.readyState === WebSocket.OPEN) {
+    const socket = this.#socket;
+    if (socket && socket === this.#pendingAckSocket && socket.readyState === WebSocket.OPEN) {
       this.#pendingAckSocket = undefined;
-      ws.send(encodeFrameAck(frameSeq));
+      socket.send(encodeFrameAck(frameSeq));
     }
   }
 
   #sendClientEnvelope(envelope: ClientEnvelope): void {
-    const ws = this.#socket;
-    if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(envelope));
+    const socket = this.#socket;
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(envelope));
     }
   }
 }
@@ -387,8 +387,8 @@ if (isDedicatedWorkerScope(globalThis)) {
       scope.clearTimeout(id);
     },
     buildSocketUrl: () => {
-      const wsScheme = scope.location.protocol === "https:" ? "wss" : "ws";
-      return `${wsScheme}://${scope.location.host}/ws/stream_fractal`;
+      const websocketScheme = scope.location.protocol === "https:" ? "wss" : "ws";
+      return `${websocketScheme}://${scope.location.host}/ws/stream_fractal`;
     },
   });
   scope.addEventListener("message", (event: MessageEvent<unknown>) => {

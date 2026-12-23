@@ -43,11 +43,11 @@ struct BenchRow {
   name: &'static str,
   strategy_label: &'static str,
   render_ms: f64,
-  megapixels_per_sec: f64,
+  megapixels_per_second: f64,
   iterations_millions: Option<f64>,
   nanos_per_iter: Option<f64>,
   encode_ms: f64,
-  encode_gib_per_sec: f64,
+  encode_gib_per_second: f64,
 }
 
 fn main() {
@@ -149,7 +149,7 @@ fn run_scene_benchmark(size: Size<u32>, scene: SceneSpec, frame_buffer: &mut Vec
   let total_iterations = count_pure_escape_iterations(size, space, &config);
 
   let image = Arc::new(SafeImage::new(size));
-  let ((), render_secs) = measure_seconds(|| {
+  let ((), render_seconds) = measure_seconds(|| {
     let work = RenderWork::new(image.as_view(), config.strategy, config.passes);
     let remaining = work.count_remaining_samples(config.passes);
     let control = Arc::new(TaskControl::new(remaining, work.current_pass(), false));
@@ -158,13 +158,14 @@ fn run_scene_benchmark(size: Size<u32>, scene: SceneSpec, frame_buffer: &mut Vec
     assert!(matches!(result, RenderResult::Complete), "single-worker benchmark must complete");
   });
 
-  let (encoded_bytes, encode_secs) = encode_dirty_frame(&image, space, scene.passes, frame_buffer);
+  let (encoded_bytes, encode_seconds) =
+    encode_dirty_frame(&image, space, scene.passes, frame_buffer);
   build_bench_row(
     scene.name,
     scene.strategy_label,
     size,
-    (render_secs, total_iterations),
-    (encode_secs, encoded_bytes),
+    (render_seconds, total_iterations),
+    (encode_seconds, encoded_bytes),
   )
 }
 
@@ -177,7 +178,7 @@ fn run_progressive_benchmark(size: Size<u32>, frame_buffer: &mut Vec<u8>) -> Ben
 
   let mut coordinator = RenderCoordinator::new(config);
   let mut frame_state = FrameState::new();
-  let ((), render_secs) = measure_seconds(|| {
+  let ((), render_seconds) = measure_seconds(|| {
     let BeginCommand::Drain { batch } =
       coordinator.begin_command(1, RenderCommand::SetSize { size })
     else {
@@ -193,14 +194,14 @@ fn run_progressive_benchmark(size: Size<u32>, frame_buffer: &mut Vec<u8>) -> Ben
   frame_state.begin_session();
   let mut cursor = FrameCursor::new();
   let frame = cursor.poll(&mut frame_state, size).expect("completed render produces frame");
-  let (encoded_bytes, encode_secs) = measure_encode_repeats(&frame, frame_buffer);
+  let (encoded_bytes, encode_seconds) = measure_encode_repeats(&frame, frame_buffer);
 
   build_bench_row(
     "progressive_flood",
     "FloodFill 4x",
     size,
-    (render_secs, None),
-    (encode_secs, encoded_bytes),
+    (render_seconds, None),
+    (encode_seconds, encoded_bytes),
   )
 }
 
@@ -260,14 +261,14 @@ fn encode_dirty_frame(
 
 fn measure_encode_repeats(frame: &FrameUpdate, frame_buffer: &mut Vec<u8>) -> (u32, f64) {
   fractal_state::frame_codec::encode_frame_into(1, frame, frame_buffer);
-  let (bytes_per_frame, total_secs) = measure_seconds(|| {
+  let (bytes_per_frame, total_seconds) = measure_seconds(|| {
     for seq in 0..ENCODE_REPEATS {
       fractal_state::frame_codec::encode_frame_into(seq, black_box(frame), frame_buffer);
       black_box(frame_buffer.as_slice());
     }
     u32::try_from(frame_buffer.len()).expect("encoded frame byte length fits in u32")
   });
-  (bytes_per_frame, total_secs / f64::from(ENCODE_REPEATS))
+  (bytes_per_frame, total_seconds / f64::from(ENCODE_REPEATS))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -286,34 +287,35 @@ fn build_bench_row(
   name: &'static str,
   strategy_label: &'static str,
   size: Size<u32>,
-  (render_secs, total_iterations): (f64, Option<f64>),
-  (encode_secs, encoded_bytes): (f64, u32),
+  (render_seconds, total_iterations): (f64, Option<f64>),
+  (encode_seconds, encoded_bytes): (f64, u32),
 ) -> BenchRow {
   let pixels = f64::from(size.width) * f64::from(size.height);
   BenchRow {
     name,
     strategy_label,
-    render_ms: render_secs * 1_000.0,
-    megapixels_per_sec: (pixels / 1_000_000.0) / render_secs,
+    render_ms: render_seconds * 1_000.0,
+    megapixels_per_second: (pixels / 1_000_000.0) / render_seconds,
     iterations_millions: total_iterations.map(|iters| iters / 1_000_000.0),
-    nanos_per_iter: total_iterations.map(|iters| (render_secs * 1_000_000_000.0) / iters),
-    encode_ms: encode_secs * 1_000.0,
-    encode_gib_per_sec: (f64::from(encoded_bytes) / BYTES_PER_GIB) / encode_secs,
+    nanos_per_iter: total_iterations.map(|iters| (render_seconds * 1_000_000_000.0) / iters),
+    encode_ms: encode_seconds * 1_000.0,
+    encode_gib_per_second: (f64::from(encoded_bytes) / BYTES_PER_GIB) / encode_seconds,
   }
 }
 
 fn print_row(row: BenchRow) {
-  let iters_col = row.iterations_millions.map_or_else(|| "—".to_owned(), |v| format!("{v:.2}"));
-  let ns_col = row.nanos_per_iter.map_or_else(|| "—".to_owned(), |v| format!("{v:.3}"));
+  let iterations_column =
+    row.iterations_millions.map_or_else(|| "—".to_owned(), |v| format!("{v:.2}"));
+  let nanos_column = row.nanos_per_iter.map_or_else(|| "—".to_owned(), |v| format!("{v:.3}"));
   println!(
     "{:<20} {:<14} {:>11.2} {:>10.2} {:>11} {:>10} {:>11.3} {:>12.2}",
     row.name,
     row.strategy_label,
     row.render_ms,
-    row.megapixels_per_sec,
-    iters_col,
-    ns_col,
+    row.megapixels_per_second,
+    iterations_column,
+    nanos_column,
     row.encode_ms,
-    row.encode_gib_per_sec
+    row.encode_gib_per_second
   );
 }

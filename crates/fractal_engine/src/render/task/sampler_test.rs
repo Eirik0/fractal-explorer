@@ -22,29 +22,32 @@ fn pass_sampler_escape_time_propagates_split_cancel_and_yield_interrupts() {
 
   let split_control = TaskControl::new(1, 5, true);
   split_control.request_split();
-  let split_ctx = TaskContext::new(&config, cartesian_space, &split_control, None);
-  let split_sampler = PassSampler::new(&split_ctx, &view, 5, RenderPass { step: 1, samples: 1 });
+  let split_context = TaskContext::new(&config, cartesian_space, &split_control, None);
+  let split_sampler =
+    PassSampler::new(&split_context, &view, 5, RenderPass { step: 1, samples: 1 });
   assert_eq!(split_sampler.escape_time(cusp), Err(Interrupt::Split));
 
   let cancel_control = TaskControl::new(1, 5, true);
   cancel_control.request_cancel();
-  let cancel_ctx = TaskContext::new(&config, cartesian_space, &cancel_control, None);
-  let cancel_sampler = PassSampler::new(&cancel_ctx, &view, 5, RenderPass { step: 1, samples: 1 });
+  let cancel_context = TaskContext::new(&config, cartesian_space, &cancel_control, None);
+  let cancel_sampler =
+    PassSampler::new(&cancel_context, &view, 5, RenderPass { step: 1, samples: 1 });
   assert_eq!(cancel_sampler.escape_time(cusp), Err(Interrupt::Cancel));
 
   let yield_control = TaskControl::new(2, 5, true);
   let expired_clock = || 10_000_u64;
-  let yield_ctx = TaskContext::new(
+  let yield_context = TaskContext::new(
     &config,
     cartesian_space,
     &yield_control,
     Some(YieldBudget::new(10_000, &expired_clock)),
   );
-  let yield_sampler = PassSampler::new(&yield_ctx, &view, 5, RenderPass { step: 1, samples: 1 });
+  let yield_sampler =
+    PassSampler::new(&yield_context, &view, 5, RenderPass { step: 1, samples: 1 });
   // Before any progress is recorded, an expired budget must not stall pixel 0.
   assert_eq!(yield_sampler.escape_time(cusp), Ok(5_000));
   // Once progress has been made in the slice, an expired budget triggers a cooperative yield.
-  assert!(!yield_ctx.record_samples(1, 1));
+  assert!(!yield_context.record_samples(1, 1));
   assert_eq!(yield_sampler.escape_time(cusp), Err(Interrupt::Yield));
 }
 
@@ -64,8 +67,8 @@ fn supersample_rounds_power_of_two_channel_averages() {
 
   let control = TaskControl::new(4, 6, false);
   {
-    let ctx = TaskContext::new(&config, cartesian_space, &control, None);
-    let sampler = PassSampler::new(&ctx, &view, 6, RenderPass { step: 1, samples: 2 });
+    let context = TaskContext::new(&config, cartesian_space, &control, None);
+    let sampler = PassSampler::new(&context, &view, 6, RenderPass { step: 1, samples: 2 });
     let row = sampler.prepare_row(0);
     assert_eq!(sampler.sample_row_pixel(Point::new(0, 0), row), Ok(true));
   }
@@ -91,8 +94,8 @@ proptest! {
     let space = CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
     let config = RenderConfig::new(NonZeroU32::MIN);
     let control = TaskControl::new(u64::from(total), 6, false);
-    let ctx = TaskContext::new(&config, space, &control, None);
-    let sampler = PassSampler::new(&ctx, &view, 6, RenderPass { step: 1, samples });
+    let context = TaskContext::new(&config, space, &control, None);
+    let sampler = PassSampler::new(&context, &view, 6, RenderPass { step: 1, samples });
 
     prop_assert_eq!(sampler.sample_shift, 2 * k);
     prop_assert_eq!((sampler.sub_step * f64::from(samples)).to_bits(), 1.0_f64.to_bits());
@@ -104,8 +107,8 @@ proptest! {
     // Repeat the generated channel pattern to fill all S^2 sub-samples and verify shift rounding
     // matches exact integer round-half-up arithmetic.
     let mut sum = 0_u32;
-    for idx in 0..usize::try_from(total).unwrap() {
-      sum += u32::from(channel_values[idx % channel_values.len()]);
+    for i in 0..usize::try_from(total).unwrap() {
+      sum += u32::from(channel_values[i % channel_values.len()]);
     }
     let half = 1_u32 << (sampler.sample_shift - 1);
     let shifted = (sum + half) >> sampler.sample_shift;

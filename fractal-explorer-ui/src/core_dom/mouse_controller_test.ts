@@ -319,14 +319,14 @@ function withControllerHarness(scale: number, run: (harness: ControllerHarness) 
 
   const rafCallbacks = new Map<number, FrameRequestCallback>();
   let nextRafId = 1;
-  const origRaf = globalThis.requestAnimationFrame;
-  const origCancelRaf = globalThis.cancelAnimationFrame;
-  const origInnerHeight = globalThis.innerHeight;
+  const originalRaf = globalThis.requestAnimationFrame;
+  const originalCancelRaf = globalThis.cancelAnimationFrame;
+  const originalInnerHeight = globalThis.innerHeight;
   Object.defineProperty(globalThis, "requestAnimationFrame", {
-    value: (cb: FrameRequestCallback): number => {
+    value: (callback: FrameRequestCallback): number => {
       const id = nextRafId;
       nextRafId += 1;
-      rafCallbacks.set(id, cb);
+      rafCallbacks.set(id, callback);
       return id;
     },
     configurable: true,
@@ -365,15 +365,15 @@ function withControllerHarness(scale: number, run: (harness: ControllerHarness) 
   } finally {
     dispose();
     Object.defineProperty(globalThis, "requestAnimationFrame", {
-      value: origRaf,
+      value: originalRaf,
       configurable: true,
     });
     Object.defineProperty(globalThis, "cancelAnimationFrame", {
-      value: origCancelRaf,
+      value: originalCancelRaf,
       configurable: true,
     });
     Object.defineProperty(globalThis, "innerHeight", {
-      value: origInnerHeight,
+      value: originalInnerHeight,
       configurable: true,
     });
   }

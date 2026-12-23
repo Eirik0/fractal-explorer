@@ -47,7 +47,7 @@ void describe("color.settings helpers", () => {
       { numRuns: 100 },
     );
 
-    const stopArb = fc.tuple(
+    const stopArbitrary = fc.tuple(
       fc
         .tuple(
           fc.integer({ min: 0, max: 255 }),
@@ -58,10 +58,10 @@ void describe("color.settings helpers", () => {
       fc.integer({ min: 1, max: 4_096 }),
     );
     fc.assert(
-      fc.property(fc.array(stopArb, { minLength: 2, maxLength: 8 }), stops => {
-        const bg = formatPaletteBackground(stops);
-        assert.ok(bg.startsWith("linear-gradient(to right, "));
-        assert.ok(bg.endsWith(" 100%)"));
+      fc.property(fc.array(stopArbitrary, { minLength: 2, maxLength: 8 }), stops => {
+        const background = formatPaletteBackground(stops);
+        assert.ok(background.startsWith("linear-gradient(to right, "));
+        assert.ok(background.endsWith(" 100%)"));
       }),
       { numRuns: 100 },
     );

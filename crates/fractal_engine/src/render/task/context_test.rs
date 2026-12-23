@@ -25,8 +25,8 @@ fn sample_counter_batches_relaxed_stores_flushes_large_batches_and_flushes_on_co
     CartesianSpace::new(Size::new(1, 1), Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
   let drop_control = TaskControl::new(10, 0, false);
   {
-    let ctx = TaskContext::new(&config, cartesian_space, &drop_control, None);
-    assert!(!ctx.record_samples(1, 1));
+    let context = TaskContext::new(&config, cartesian_space, &drop_control, None);
+    assert!(!context.record_samples(1, 1));
     assert_eq!(drop_control.samples_remaining(), 10);
   }
   assert_eq!(drop_control.samples_remaining(), 9);

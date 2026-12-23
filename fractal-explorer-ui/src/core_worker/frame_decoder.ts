@@ -20,8 +20,8 @@ export const ACTIVE_WORKER_OFFSET: {
   readonly cursorY: 3;
   readonly boundsX: 4;
   readonly boundsY: 5;
-  readonly boundsW: 6;
-  readonly boundsH: 7;
+  readonly boundsWidth: 6;
+  readonly boundsHeight: 7;
 } = {
   packed: 0,
   taskId: 1,
@@ -29,8 +29,8 @@ export const ACTIVE_WORKER_OFFSET: {
   cursorY: 3,
   boundsX: 4,
   boundsY: 5,
-  boundsW: 6,
-  boundsH: 7,
+  boundsWidth: 6,
+  boundsHeight: 7,
 };
 
 export const OVERLAY_RECT_OFFSET: {

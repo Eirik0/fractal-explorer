@@ -170,8 +170,8 @@ void describe("decodeFrame and FrameAck golden contract", () => {
       assert.equal(decoded.completed === EMPTY_WORDS, testCase.completed.length === 0);
 
       assert.equal(decoded.tiles.length, testCase.tiles.length, testCase.name);
-      for (const [idx, expectedTile] of testCase.tiles.entries()) {
-        const actualTile = decoded.tiles[idx];
+      for (const [index, expectedTile] of testCase.tiles.entries()) {
+        const actualTile = decoded.tiles[index];
         assert.ok(actualTile);
         assert.equal(actualTile.x, expectedTile.x);
         assert.equal(actualTile.y, expectedTile.y);
@@ -251,12 +251,12 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         ACTIVE_WORKER_OFFSET.cursorY,
         ACTIVE_WORKER_OFFSET.boundsX,
         ACTIVE_WORKER_OFFSET.boundsY,
-        ACTIVE_WORKER_OFFSET.boundsW,
-        ACTIVE_WORKER_OFFSET.boundsH,
+        ACTIVE_WORKER_OFFSET.boundsWidth,
+        ACTIVE_WORKER_OFFSET.boundsHeight,
       ],
       [0, 1, 2, 3, 4, 5, 6, 7],
     );
-    assert.equal(ACTIVE_WORKER_OFFSET.boundsH + 1, ACTIVE_WORKER_WORDS);
+    assert.equal(ACTIVE_WORKER_OFFSET.boundsHeight + 1, ACTIVE_WORKER_WORDS);
     assert.deepEqual(
       [
         OVERLAY_RECT_OFFSET.packed,
@@ -277,11 +277,11 @@ void describe("decodeFrame and FrameAck golden contract", () => {
   });
 
   void it("round-trips arbitrary valid multi-tile binary frames and acknowledgments", () => {
-    const u32Arb = fc.integer({ min: 0, max: 0xffff_ffff });
-    const frameArb = fc.record({
-      frameSeq: u32Arb,
-      renderId: u32Arb,
-      acknowledgedSeq: u32Arb,
+    const u32Arbitrary = fc.integer({ min: 0, max: 0xffff_ffff });
+    const frameArbitrary = fc.record({
+      frameSeq: u32Arbitrary,
+      renderId: u32Arbitrary,
+      acknowledgedSeq: u32Arbitrary,
       passIndex: fc.integer({ min: 0, max: 11 }),
       enabledPasses: fc.integer({ min: 1, max: 0x0fff }),
       width: fc.integer({ min: 4, max: 16 }),
@@ -289,26 +289,41 @@ void describe("decodeFrame and FrameAck golden contract", () => {
       originX: fc.double({ min: -100, max: 100, noNaN: true }),
       originY: fc.double({ min: -100, max: 100, noNaN: true }),
       scaleInv: fc.double({ min: 1e-12, max: 10, noNaN: true }),
-      workers: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb, u32Arb, u32Arb, u32Arb, u32Arb), {
-        maxLength: 3,
-      }),
-      splits: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb, u32Arb), { maxLength: 3 }),
-      completed: fc.array(fc.tuple(u32Arb, u32Arb, u32Arb, u32Arb, u32Arb), { maxLength: 3 }),
+      workers: fc.array(
+        fc.tuple(
+          u32Arbitrary,
+          u32Arbitrary,
+          u32Arbitrary,
+          u32Arbitrary,
+          u32Arbitrary,
+          u32Arbitrary,
+          u32Arbitrary,
+          u32Arbitrary,
+        ),
+        {
+          maxLength: 3,
+        },
+      ),
+      splits: fc.array(
+        fc.tuple(u32Arbitrary, u32Arbitrary, u32Arbitrary, u32Arbitrary, u32Arbitrary),
+        { maxLength: 3 },
+      ),
+      completed: fc.array(
+        fc.tuple(u32Arbitrary, u32Arbitrary, u32Arbitrary, u32Arbitrary, u32Arbitrary),
+        { maxLength: 3 },
+      ),
       tileCount: fc.integer({ min: 0, max: 3 }),
     });
 
     fc.assert(
-      fc.property(frameArb, spec => {
+      fc.property(frameArbitrary, spec => {
         const tiles: GoldenTile[] = [];
         for (let t = 0; t < spec.tileCount; t += 1) {
           const w = Math.min(2, spec.width);
           const h = Math.min(2, spec.height);
           const x = t % (spec.width - w + 1);
           const y = t % (spec.height - h + 1);
-          const pixels = Array.from(
-            { length: w * h },
-            (_, idx) => (0xff00_0000 | (t * 8 + idx)) >>> 0,
-          );
+          const pixels = Array.from({ length: w * h }, (_, i) => (0xff00_0000 | (t * 8 + i)) >>> 0);
           tiles.push({ x, y, width: w, height: h, pixels });
         }
 

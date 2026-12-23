@@ -159,7 +159,7 @@ async fn unauthorized_http_response_returns_forbidden_hint_and_no_store() {
 }
 
 #[test]
-fn http_and_ws_host_origin_and_cookie_validation() {
+fn http_and_websocket_host_origin_and_cookie_validation() {
   let auth = ServerAuth::new_for_test(3000);
   let cookie = format!("{}={}", auth.cookie_name, auth.session_token);
 
@@ -188,36 +188,37 @@ fn http_and_ws_host_origin_and_cookie_validation() {
     ("cookie", &cookie),
   ])));
 
-  let valid_ws = headers_with(&[
+  let valid_websocket = headers_with(&[
     ("host", "127.0.0.1:3000"),
     ("origin", "http://127.0.0.1:3000"),
     ("cookie", &cookie),
   ]);
-  assert!(auth.is_authorized_ws(&valid_ws));
+  assert!(auth.is_authorized_websocket(&valid_websocket));
 
   assert!(
-    !auth.is_authorized_ws(&headers_with(&[("host", "127.0.0.1:3000"), ("cookie", &cookie)]))
+    !auth
+      .is_authorized_websocket(&headers_with(&[("host", "127.0.0.1:3000"), ("cookie", &cookie)]))
   );
-  assert!(!auth.is_authorized_ws(&headers_with(&[
+  assert!(!auth.is_authorized_websocket(&headers_with(&[
     ("host", "127.0.0.1:3000"),
     ("origin", "http://evil.example"),
     ("cookie", &cookie),
   ])));
-  assert!(!auth.is_authorized_ws(&headers_with(&[
+  assert!(!auth.is_authorized_websocket(&headers_with(&[
     ("host", "127.0.0.1:3000"),
     ("origin", "http://127.0.0.1:8080"),
     ("cookie", &cookie),
   ])));
-  assert!(!auth.is_authorized_ws(&headers_with(&[
+  assert!(!auth.is_authorized_websocket(&headers_with(&[
     ("host", "127.0.0.1:3001"),
     ("origin", "http://127.0.0.1:3000"),
     ("cookie", &cookie),
   ])));
-  assert!(!auth.is_authorized_ws(&headers_with(&[
+  assert!(!auth.is_authorized_websocket(&headers_with(&[
     ("host", "127.0.0.1:3000"),
     ("origin", "http://127.0.0.1:3000")
   ])));
-  assert!(!auth.is_authorized_ws(&headers_with(&[
+  assert!(!auth.is_authorized_websocket(&headers_with(&[
     ("host", "127.0.0.1:3000"),
     ("origin", "http://127.0.0.1:3000"),
     ("cookie", "fractal_token_3000=deadbeef"),
@@ -228,7 +229,7 @@ fn http_and_ws_host_origin_and_cookie_validation() {
 #[test]
 fn dev_proxy_origin_and_token_validation_in_debug_builds() {
   let no_dev_token = ServerAuth::new_for_test(3000);
-  assert!(!no_dev_token.is_authorized_ws(&headers_with(&[
+  assert!(!no_dev_token.is_authorized_websocket(&headers_with(&[
     ("host", "127.0.0.1:3000"),
     ("origin", DEV_PROXY_ORIGIN),
     ("x-fractal-dev-token", "any-token"),
@@ -236,26 +237,26 @@ fn dev_proxy_origin_and_token_validation_in_debug_builds() {
 
   let auth = ServerAuth::new_for_test(3000).with_dev_token("dev-secret-token".to_owned());
 
-  assert!(auth.is_authorized_ws(&headers_with(&[
+  assert!(auth.is_authorized_websocket(&headers_with(&[
     ("host", "127.0.0.1:3000"),
     ("origin", DEV_PROXY_ORIGIN),
     ("x-fractal-dev-token", "dev-secret-token"),
   ])));
-  assert!(
-    !auth
-      .is_authorized_ws(&headers_with(&[("host", "127.0.0.1:3000"), ("origin", DEV_PROXY_ORIGIN)]))
-  );
-  assert!(!auth.is_authorized_ws(&headers_with(&[
+  assert!(!auth.is_authorized_websocket(&headers_with(&[
+    ("host", "127.0.0.1:3000"),
+    ("origin", DEV_PROXY_ORIGIN)
+  ])));
+  assert!(!auth.is_authorized_websocket(&headers_with(&[
     ("host", "127.0.0.1:3000"),
     ("origin", DEV_PROXY_ORIGIN),
     ("x-fractal-dev-token", "wrong-token"),
   ])));
-  assert!(!auth.is_authorized_ws(&headers_with(&[
+  assert!(!auth.is_authorized_websocket(&headers_with(&[
     ("host", "127.0.0.1:3000"),
     ("origin", "http://127.0.0.1:3000"),
     ("x-fractal-dev-token", "dev-secret-token"),
   ])));
-  assert!(!auth.is_authorized_ws(&headers_with(&[
+  assert!(!auth.is_authorized_websocket(&headers_with(&[
     ("host", "127.0.0.1:3000"),
     ("origin", "http://evil.example"),
     ("x-fractal-dev-token", "dev-secret-token"),

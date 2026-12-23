@@ -247,8 +247,8 @@ fn write_dirty_tiles(frame: &FrameUpdate, mut out_words: &mut [[u8; 4]]) {
     header_words[3] = rect.size.height.to_le_bytes();
 
     let area = usize::try_from(rect.size.area()).expect("tile area fits in usize");
-    let (dst_pixels, rest) = after_header.split_at_mut(area);
-    frame.image.copy_rect_le_bytes(rect, dst_pixels);
+    let (destination_pixels, rest) = after_header.split_at_mut(area);
+    frame.image.copy_rect_le_bytes(rect, destination_pixels);
     out_words = rest;
   }
   assert!(out_words.is_empty(), "all pre-sized frame words must be populated");

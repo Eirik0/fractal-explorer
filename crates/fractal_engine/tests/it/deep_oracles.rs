@@ -29,11 +29,11 @@ fn render_complete(
     work.current_pass(),
     size.area() > 1,
   ));
-  let mut cfg = config.clone();
-  cfg.strategy = strategy;
+  let mut task_config = config.clone();
+  task_config.strategy = strategy;
 
   let result =
-    RenderTask { config: cfg, work, cartesian_space, control: Arc::clone(&control) }.run();
+    RenderTask { config: task_config, work, cartesian_space, control: Arc::clone(&control) }.run();
   assert!(matches!(result, RenderResult::Complete));
   assert_eq!(control.samples_remaining(), 0);
   image.pixels().collect()
@@ -126,11 +126,11 @@ fn render_via_cooperative_yields(
   let image = Arc::new(SafeImage::new(size));
   let cartesian_space = CartesianSpace::new(size, bounds);
   let mut work = RenderWork::new(image.as_view(), strategy, config.passes);
-  let mut cfg = config.clone();
-  cfg.strategy = strategy;
+  let mut task_config = config.clone();
+  task_config.strategy = strategy;
 
-  let mut prev_remaining = work.count_remaining_samples(config.passes);
-  assert!(prev_remaining > 0);
+  let mut previous_remaining = work.count_remaining_samples(config.passes);
+  assert!(previous_remaining > 0);
 
   let ticks = Cell::new(0_u64);
   let expired_clock = || {
@@ -140,10 +140,14 @@ fn render_via_cooperative_yields(
   };
 
   loop {
-    let control = Arc::new(TaskControl::new(prev_remaining, work.current_pass(), false));
-    let result =
-      RenderTask { config: cfg.clone(), work, cartesian_space, control: Arc::clone(&control) }
-        .run_with_budget(YieldBudget::new(1, &expired_clock));
+    let control = Arc::new(TaskControl::new(previous_remaining, work.current_pass(), false));
+    let result = RenderTask {
+      config: task_config.clone(),
+      work,
+      cartesian_space,
+      control: Arc::clone(&control),
+    }
+    .run_with_budget(YieldBudget::new(1, &expired_clock));
     match result {
       RenderResult::Complete => {
         assert_eq!(control.samples_remaining(), 0);
@@ -152,10 +156,10 @@ fn render_via_cooperative_yields(
       RenderResult::Yield { work: next_work } => {
         let next_remaining = next_work.count_remaining_samples(config.passes);
         assert!(
-          next_remaining < prev_remaining,
-          "cooperative yield must decrease remaining work strictly monotonically ({next_remaining} < {prev_remaining})"
+          next_remaining < previous_remaining,
+          "cooperative yield must decrease remaining work strictly monotonically ({next_remaining} < {previous_remaining})"
         );
-        prev_remaining = next_remaining;
+        previous_remaining = next_remaining;
         work = *next_work;
       }
       RenderResult::Cancelled | RenderResult::Split { .. } => {
@@ -174,9 +178,9 @@ fn perimeter_8_connected_escape_mask(size: Size<u32>, scanline: &[u32]) -> Vec<b
   for y in 0..h {
     for x in 0..w {
       if x == 0 || x + 1 == w || y == 0 || y + 1 == h {
-        let idx = y * w + x;
-        visited[idx] = true;
-        if scanline[idx] != black {
+        let index = y * w + x;
+        visited[index] = true;
+        if scanline[index] != black {
           queue.push_back((x, y));
         }
       }
@@ -194,10 +198,10 @@ fn perimeter_8_connected_escape_mask(size: Size<u32>, scanline: &[u32]) -> Vec<b
           && nx < w
           && ny < h
         {
-          let next_idx = ny * w + nx;
-          if !visited[next_idx] {
-            visited[next_idx] = true;
-            if scanline[next_idx] != black {
+          let next_index = ny * w + nx;
+          if !visited[next_index] {
+            visited[next_index] = true;
+            if scanline[next_index] != black {
               queue.push_back((nx, ny));
             }
           }
@@ -249,10 +253,10 @@ proptest! {
     // (unvisited interior pockets enclosed by sub-grid-pinched trapped rings fill as BLACK per
     // math_01#holomorphic-open-mapping-interior-skipping).
     let expected_visited = perimeter_8_connected_escape_mask(size, &scanline);
-    for (idx, ((&scan_px, &bfs_px), &ms_px)) in
+    for (index, ((&scan_px, &bfs_px), &ms_px)) in
       scanline.iter().zip(bfs.iter()).zip(ms.iter()).enumerate()
     {
-      let expected_bfs = if expected_visited[idx] { scan_px } else { black };
+      let expected_bfs = if expected_visited[index] { scan_px } else { black };
       prop_assert_eq!(bfs_px, expected_bfs);
       if scan_px == black {
         prop_assert_eq!(ms_px, black);
@@ -269,7 +273,7 @@ proptest! {
     origin_x in -1.8_f64..=0.3,
     origin_y in -1.0_f64..=0.3,
     extent in 0.2_f64..=2.0,
-    strategy_idx in 0_usize..4,
+    strategy_index in 0_usize..4,
   ) {
     let strategies = [
       RenderStrategy::Scanline,
@@ -277,7 +281,7 @@ proptest! {
       RenderStrategy::FloodFillDepthFirst,
       RenderStrategy::MarianiSilver,
     ];
-    let strategy = strategies[strategy_idx];
+    let strategy = strategies[strategy_index];
     let size = Size::new(width, height);
     let bounds = Rect::new(Point::new(origin_x, origin_y), Size::new(extent, extent));
     let mut config = RenderConfig::new(NonZeroU32::MIN);

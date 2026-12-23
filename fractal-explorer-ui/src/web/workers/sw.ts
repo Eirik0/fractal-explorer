@@ -81,7 +81,7 @@ if (isServiceWorkerScope(runtimeScope)) {
     const responsePromise = handleServiceWorkerFetch(
       event.request,
       sw.location.origin,
-      (req: Request) => sw.fetch(req),
+      (request: Request) => sw.fetch(request),
     );
     if (responsePromise !== undefined) {
       event.respondWith(responsePromise);

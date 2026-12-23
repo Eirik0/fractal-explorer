@@ -50,8 +50,8 @@ fn cropped_regions_partitions_outer_minus_inner_without_overlap() {
   for rect in strips.into_iter().chain(std::iter::once(inner)) {
     for y in rect.origin.y..(rect.origin.y + rect.size.height) {
       for x in rect.origin.x..(rect.origin.x + rect.size.width) {
-        let idx = ((y - outer.origin.y) * outer.size.width + (x - outer.origin.x)) as usize;
-        coverage[idx] += 1;
+        let index = ((y - outer.origin.y) * outer.size.width + (x - outer.origin.x)) as usize;
+        coverage[index] += 1;
       }
     }
   }

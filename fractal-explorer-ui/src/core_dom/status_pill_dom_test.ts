@@ -82,7 +82,7 @@ class FakePillElement {
 }
 
 function withFakeDocument<T>(run: () => T): T {
-  const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const previousDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", {
     configurable: true,
     writable: true,
@@ -93,8 +93,8 @@ function withFakeDocument<T>(run: () => T): T {
   try {
     return run();
   } finally {
-    if (prevDescriptor) {
-      Object.defineProperty(globalThis, "document", prevDescriptor);
+    if (previousDescriptor) {
+      Object.defineProperty(globalThis, "document", previousDescriptor);
     } else {
       Reflect.deleteProperty(globalThis, "document");
     }
@@ -120,10 +120,10 @@ void describe("status_pill_dom", () => {
       assert.equal(textSpan.attributes.get("role"), "status");
       assert.equal(textSpan.textContent, "Single-threaded mode");
 
-      const [dismissBtn] = pill.findAllByTag("button");
-      assert.ok(dismissBtn);
-      assert.equal(dismissBtn.type, "button");
-      dismissBtn.dispatch("click");
+      const [dismissButton] = pill.findAllByTag("button");
+      assert.ok(dismissButton);
+      assert.equal(dismissButton.type, "button");
+      dismissButton.dispatch("click");
       assert.equal(pill.removed, true);
     });
   });
@@ -152,12 +152,12 @@ void describe("status_pill_dom", () => {
       assert.equal(visualPill.classList.has("hidden"), false);
       assert.equal(liveRegion.textContent, "Paused — active in another tab");
       const [, visualLabel] = visualPill.findAllByTag("span");
-      const [actionBtn] = visualPill.findAllByTag("button");
-      assert.ok(visualLabel && actionBtn);
+      const [actionButton] = visualPill.findAllByTag("button");
+      assert.ok(visualLabel && actionButton);
       assert.equal(visualLabel.textContent, "Paused — active in another tab");
-      assert.equal(actionBtn.textContent, "Reconnect");
+      assert.equal(actionButton.textContent, "Reconnect");
 
-      actionBtn.dispatch("click");
+      actionButton.dispatch("click");
       assert.equal(clicks, 1);
 
       actionPill.hide();
@@ -165,7 +165,7 @@ void describe("status_pill_dom", () => {
       assert.equal(liveRegion.textContent, "");
 
       abort.abort();
-      actionBtn.dispatch("click");
+      actionButton.dispatch("click");
       assert.equal(clicks, 1);
     });
   });

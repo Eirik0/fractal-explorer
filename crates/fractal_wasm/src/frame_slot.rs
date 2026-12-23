@@ -198,69 +198,71 @@ impl SharedFrameSlot {
       (workers_offset, splits_offset, completed_offset)
     };
 
-    let hdr = &self.header.0;
-    hdr[0].store(frame_seq, Ordering::Relaxed);
-    hdr[1].store(frame.render_id, Ordering::Relaxed);
-    hdr[2].store(frame.acknowledged_seq, Ordering::Relaxed);
-    hdr[3].store(frame.pass_index, Ordering::Relaxed);
-    hdr[4].store(frame.completed_passes, Ordering::Relaxed);
-    hdr[5].store(frame.enabled_passes, Ordering::Relaxed);
-    hdr[6].store(image_size.width, Ordering::Relaxed);
-    hdr[7].store(image_size.height, Ordering::Relaxed);
-    hdr[8].store(worker_count, Ordering::Relaxed);
-    hdr[9].store(split_count, Ordering::Relaxed);
-    hdr[10].store(completed_count, Ordering::Relaxed);
-    hdr[11].store(tile_count, Ordering::Relaxed);
-    write_pose_words(&hdr[FRAME_POSE_OFFSET_WORDS..FRAME_HEADER_WORDS], frame.viewport_pose);
-    hdr[FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD].store(pixels_byte_offset, Ordering::Relaxed);
-    hdr[FRAME_SLOT_STRIDE_PIXELS_WORD].store(image_size.width, Ordering::Relaxed);
-    hdr[FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD].store(workers_byte_offset, Ordering::Relaxed);
-    hdr[FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD].store(splits_byte_offset, Ordering::Relaxed);
-    hdr[FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD].store(completed_byte_offset, Ordering::Relaxed);
+    let header = &self.header.0;
+    header[0].store(frame_seq, Ordering::Relaxed);
+    header[1].store(frame.render_id, Ordering::Relaxed);
+    header[2].store(frame.acknowledged_seq, Ordering::Relaxed);
+    header[3].store(frame.pass_index, Ordering::Relaxed);
+    header[4].store(frame.completed_passes, Ordering::Relaxed);
+    header[5].store(frame.enabled_passes, Ordering::Relaxed);
+    header[6].store(image_size.width, Ordering::Relaxed);
+    header[7].store(image_size.height, Ordering::Relaxed);
+    header[8].store(worker_count, Ordering::Relaxed);
+    header[9].store(split_count, Ordering::Relaxed);
+    header[10].store(completed_count, Ordering::Relaxed);
+    header[11].store(tile_count, Ordering::Relaxed);
+    write_pose_words(&header[FRAME_POSE_OFFSET_WORDS..FRAME_HEADER_WORDS], frame.viewport_pose);
+    header[FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD].store(pixels_byte_offset, Ordering::Relaxed);
+    header[FRAME_SLOT_STRIDE_PIXELS_WORD].store(image_size.width, Ordering::Relaxed);
+    header[FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD].store(workers_byte_offset, Ordering::Relaxed);
+    header[FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD].store(splits_byte_offset, Ordering::Relaxed);
+    header[FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD].store(completed_byte_offset, Ordering::Relaxed);
 
     self.control[FRAME_SLOT_CONTROL_SENT_SEQ_INDEX].store(frame_seq, Ordering::Release);
     self.control[FRAME_SLOT_CONTROL_STATE_INDEX].store(FRAME_SLOT_READY, Ordering::Release);
   }
 }
 
-fn write_active_workers(dst: &mut Vec<AtomicU32>, workers: &[ActiveWorker]) -> u32 {
+fn write_active_workers(destination: &mut Vec<AtomicU32>, workers: &[ActiveWorker]) -> u32 {
   if workers.is_empty() {
     return 0;
   }
   let needed =
     workers.len().checked_mul(ACTIVE_WORKER_WORDS).expect("active worker words fit in usize");
-  ensure_atomic_len(dst, needed);
-  for (chunk, worker) in dst[..needed].as_chunks::<ACTIVE_WORKER_WORDS>().0.iter().zip(workers) {
+  ensure_atomic_len(destination, needed);
+  for (chunk, worker) in
+    destination[..needed].as_chunks::<ACTIVE_WORKER_WORDS>().0.iter().zip(workers)
+  {
     for (slot, word) in chunk.iter().zip(encode_active_worker_words(worker)) {
       slot.store(word, Ordering::Relaxed);
     }
   }
-  linear_slice_byte_offset(&dst[..needed])
+  linear_slice_byte_offset(&destination[..needed])
 }
 
-fn write_overlay_rects(dst: &mut Vec<AtomicU32>, rects: &[OverlayRect]) -> u32 {
+fn write_overlay_rects(destination: &mut Vec<AtomicU32>, rects: &[OverlayRect]) -> u32 {
   if rects.is_empty() {
     return 0;
   }
   let needed =
     rects.len().checked_mul(OVERLAY_RECT_WORDS).expect("overlay rect words fit in usize");
-  ensure_atomic_len(dst, needed);
-  for (chunk, rect) in dst[..needed].as_chunks::<OVERLAY_RECT_WORDS>().0.iter().zip(rects) {
+  ensure_atomic_len(destination, needed);
+  for (chunk, rect) in destination[..needed].as_chunks::<OVERLAY_RECT_WORDS>().0.iter().zip(rects) {
     for (slot, word) in chunk.iter().zip(encode_overlay_rect_words(rect)) {
       slot.store(word, Ordering::Relaxed);
     }
   }
-  linear_slice_byte_offset(&dst[..needed])
+  linear_slice_byte_offset(&destination[..needed])
 }
 
-fn ensure_atomic_len(buf: &mut Vec<AtomicU32>, needed: usize) {
-  buf.resize_with(buf.len().max(needed), || AtomicU32::new(0));
+fn ensure_atomic_len(buffer: &mut Vec<AtomicU32>, needed: usize) {
+  buffer.resize_with(buffer.len().max(needed), || AtomicU32::new(0));
 }
 
-fn trim_oversized_buffer(buf: &mut Vec<AtomicU32>) {
-  if buf.capacity() > TELEMETRY_SHRINK_THRESHOLD_WORDS {
-    buf.truncate(TELEMETRY_RETAIN_WORDS);
-    buf.shrink_to(TELEMETRY_RETAIN_WORDS);
+fn trim_oversized_buffer(buffer: &mut Vec<AtomicU32>) {
+  if buffer.capacity() > TELEMETRY_SHRINK_THRESHOLD_WORDS {
+    buffer.truncate(TELEMETRY_RETAIN_WORDS);
+    buffer.shrink_to(TELEMETRY_RETAIN_WORDS);
   }
 }
 
@@ -295,13 +297,13 @@ fn write_pose_words(words: &[AtomicU32], pose: ViewportPose) {
   write_f64_pair(&words[4..6], pose.scale_inv);
 }
 
-fn write_f64_pair(words: &[AtomicU32], val: f64) {
-  let bits = val.to_bits();
+fn write_f64_pair(words: &[AtomicU32], value: f64) {
+  let bits = value.to_bits();
   #[expect(clippy::cast_possible_truncation, reason = "extracting low 32 bits of IEEE-754 u64")]
-  let lo = bits as u32;
-  let hi = (bits >> 32) as u32;
-  words[0].store(lo, Ordering::Relaxed);
-  words[1].store(hi, Ordering::Relaxed);
+  let low = bits as u32;
+  let high = (bits >> 32) as u32;
+  words[0].store(low, Ordering::Relaxed);
+  words[1].store(high, Ordering::Relaxed);
 }
 
 #[cfg(test)]

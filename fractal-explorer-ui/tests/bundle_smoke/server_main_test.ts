@@ -116,7 +116,8 @@ void describe("Oxc production server main smoke tests", () => {
         firstCheckbox.dispatch("change");
 
         const indicatorMessage = worker.postedMessages.find(
-          (msg): msg is WorkerIndicatorSettings => msg.type === WORKER_INDICATOR_SETTINGS,
+          (message): message is WorkerIndicatorSettings =>
+            message.type === WORKER_INDICATOR_SETTINGS,
         );
         assert.ok(indicatorMessage);
         assert.equal(typeof indicatorMessage.renderIndicator, "boolean");

@@ -275,8 +275,9 @@ impl WasmRuntime {
           CommandPop::Empty => return ControlFlow::Continue(()),
           CommandPop::RejectedInvalid => None,
           CommandPop::Command { sequenced } => {
-            if let Some(render_cmd) = self.lower_client_command(&mut engine, sequenced.command) {
-              match engine.coordinator.begin_command(sequenced.seq, render_cmd) {
+            if let Some(render_command) = self.lower_client_command(&mut engine, sequenced.command)
+            {
+              match engine.coordinator.begin_command(sequenced.seq, render_command) {
                 BeginCommand::AcknowledgeNoOp { seq } => {
                   engine.frame_state.acknowledge_seq(seq);
                   None
@@ -368,10 +369,10 @@ impl WasmRuntime {
         CommandPop::Empty => break,
         CommandPop::RejectedInvalid => {}
         CommandPop::Command { sequenced } => {
-          let Some(render_cmd) = self.lower_client_command(engine, sequenced.command) else {
+          let Some(render_command) = self.lower_client_command(engine, sequenced.command) else {
             continue;
           };
-          match engine.coordinator.begin_command(sequenced.seq, render_cmd) {
+          match engine.coordinator.begin_command(sequenced.seq, render_command) {
             BeginCommand::AcknowledgeNoOp { seq } => {
               engine.frame_state.acknowledge_seq(seq);
             }
@@ -403,8 +404,8 @@ impl WasmRuntime {
         CommandPop::Empty => break,
         CommandPop::RejectedInvalid => {}
         CommandPop::Command { sequenced } => {
-          if let Some(render_cmd) = self.lower_client_command(engine, sequenced.command) {
-            engine.coordinator.apply_queued_command(batch, sequenced.seq, render_cmd);
+          if let Some(render_command) = self.lower_client_command(engine, sequenced.command) {
+            engine.coordinator.apply_queued_command(batch, sequenced.seq, render_command);
           }
         }
       }

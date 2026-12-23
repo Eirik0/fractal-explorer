@@ -197,9 +197,9 @@ void describe("FramePresenter", () => {
     // Dense update (8 of 16 tiles == 50%) falls back to one bounding-box upload.
     fractalCanvas.context.putCalls.length = 0;
     const denseTiles = [];
-    for (let ty = 0; ty < 2; ty += 1) {
-      for (let tx = 0; tx < 4; tx += 1) {
-        denseTiles.push(solidTile(tx * 64, ty * 64, 64, 64, 0xff00_00dd));
+    for (let tileY = 0; tileY < 2; tileY += 1) {
+      for (let tileX = 0; tileX < 4; tileX += 1) {
+        denseTiles.push(solidTile(tileX * 64, tileY * 64, 64, 64, 0xff00_00dd));
       }
     }
     presenter.applyFrame(
@@ -277,8 +277,8 @@ void describe("FramePresenter", () => {
       },
     });
 
-    const sab = new SharedArrayBuffer((16 + 256 * 256) * 4);
-    const linearWords = new Uint32Array(sab);
+    const sharedArrayBuffer = new SharedArrayBuffer((16 + 256 * 256) * 4);
+    const linearWords = new Uint32Array(sharedArrayBuffer);
     const pixelWordOffset = 16;
     // Paint pixel (1, 2) inside tile (0, 0, 64, 64) and pixel (200, 200) inside tile (192, 192, 64, 64).
     linearWords[pixelWordOffset + 2 * 256 + 1] = 0xff11_2233;
@@ -313,12 +313,12 @@ void describe("FramePresenter", () => {
 
     // Resize clears canvas dimensions to 0 before allocating replacement backing store.
     const widthTransitions: number[] = [];
-    let currentW = fractalCanvas.width;
+    let currentWidth = fractalCanvas.width;
     Object.defineProperty(fractalCanvas, "width", {
-      get: () => currentW,
+      get: () => currentWidth,
       set: (next: number) => {
         widthTransitions.push(next);
-        currentW = next;
+        currentWidth = next;
       },
       configurable: true,
     });

@@ -91,15 +91,22 @@ impl MarianiSilverState {
 
   fn subdivide(&mut self, rect: Rect<u32>) {
     let Rect { origin: Point { x, y }, size: Size { width, height } } = rect;
-    let half_w = width / 2;
-    let half_h = height / 2;
-    let rem_w = width - half_w;
-    let rem_h = height - half_h;
+    let half_width = width / 2;
+    let half_height = height / 2;
+    let remaining_width = width - half_width;
+    let remaining_height = height - half_height;
 
-    self.rectangles.push(Rect::new(Point::new(x + half_w, y + half_h), Size::new(rem_w, rem_h)));
-    self.rectangles.push(Rect::new(Point::new(x, y + half_h), Size::new(half_w, rem_h)));
-    self.rectangles.push(Rect::new(Point::new(x + half_w, y), Size::new(rem_w, half_h)));
-    self.rectangles.push(Rect::new(Point::new(x, y), Size::new(half_w, half_h)));
+    self.rectangles.push(Rect::new(
+      Point::new(x + half_width, y + half_height),
+      Size::new(remaining_width, remaining_height),
+    ));
+    self
+      .rectangles
+      .push(Rect::new(Point::new(x, y + half_height), Size::new(half_width, remaining_height)));
+    self
+      .rectangles
+      .push(Rect::new(Point::new(x + half_width, y), Size::new(remaining_width, half_height)));
+    self.rectangles.push(Rect::new(Point::new(x, y), Size::new(half_width, half_height)));
   }
 
   fn inspect_cell(
@@ -107,13 +114,13 @@ impl MarianiSilverState {
     sampler: &PassSampler<'_>,
     cell: Point<u32>,
   ) -> Result<bool, Interrupt> {
-    let idx = self.cells.index(cell.x, cell.y);
-    match self.cells.get(idx) {
+    let index = self.cells.index(cell.x, cell.y);
+    match self.cells.get(index) {
       CellState::Escaped => Ok(true),
       CellState::Trapped => Ok(false),
       CellState::Unvisited => {
         let escaped = sampler.evaluate_grid_cell(cell)?;
-        self.cells.set(idx, if escaped { CellState::Escaped } else { CellState::Trapped });
+        self.cells.set(index, if escaped { CellState::Escaped } else { CellState::Trapped });
         Ok(escaped)
       }
       CellState::Enqueued => unreachable!("mariani-silver never marks cells enqueued"),
@@ -209,15 +216,15 @@ impl MarianiSilverWork {
     )
   }
 
-  pub(super) fn run(mut self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
+  pub(super) fn run(mut self, context: &TaskContext<'_>) -> StepOutcome<Self> {
     let size = self.image.bounds().size;
-    let passes = ctx.passes();
+    let passes = context.passes();
 
     for (pass_index, pass) in passes.iter_from(self.pass_index) {
       let grid_size = pass.grid_size(size);
       let mut state =
         self.state.take().map_or_else(|| MarianiSilverState::new(grid_size), |boxed| *boxed);
-      let sampler = PassSampler::new(ctx, &self.image, pass_index, pass);
+      let sampler = PassSampler::new(context, &self.image, pass_index, pass);
 
       while let Some(rect) = state.rectangles.pop() {
         match state.process_rect(&sampler, rect) {

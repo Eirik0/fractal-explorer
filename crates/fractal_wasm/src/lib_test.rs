@@ -78,19 +78,21 @@ fn assert_post_init_pointer_alignments() {
 }
 
 fn assert_cooperative_ffi_yield_and_completion() {
-  let rt = RUNTIME.get().unwrap();
-  assert!(rt.command_ring().try_push_bytes(
+  let runtime = RUNTIME.get().unwrap();
+  assert!(runtime.command_ring().try_push_bytes(
     br#"{"seq":1,"command":{"type":"4","maxIterations":8,"strategy":"0","passMask":32}}"#
   ));
   assert!(
-    rt.command_ring().try_push_bytes(br#"{"seq":2,"command":{"type":"0","width":16,"height":16}}"#)
+    runtime
+      .command_ring()
+      .try_push_bytes(br#"{"seq":2,"command":{"type":"0","width":16,"height":16}}"#)
   );
 
   // Small budget (500 us == 1 fallback tick) forces cooperative yield (PublishedRunning == 3).
   assert_eq!(step_cooperative_slice(500), 3);
-  assert!(rt.frame_slot().try_acquire_read());
-  let first_seq = rt.frame_slot().header_word(0);
-  rt.frame_slot().release_read(rt.doorbell());
+  assert!(runtime.frame_slot().try_acquire_read());
+  let first_seq = runtime.frame_slot().header_word(0);
+  runtime.frame_slot().release_read(runtime.doorbell());
 
   // Complete remaining slices while holding first_seq unacknowledged, then flush via FFI
   // ackCooperativeFrame.
@@ -100,33 +102,34 @@ fn assert_cooperative_ffi_yield_and_completion() {
     }
   }
   assert_eq!(ack_cooperative_frame(first_seq), 1);
-  assert!(rt.frame_slot().try_acquire_read());
-  let final_seq = rt.frame_slot().header_word(0);
-  rt.frame_slot().release_read(rt.doorbell());
+  assert!(runtime.frame_slot().try_acquire_read());
+  let final_seq = runtime.frame_slot().header_word(0);
+  runtime.frame_slot().release_read(runtime.doorbell());
   assert_eq!(ack_cooperative_frame(final_seq), 0);
 }
 
 fn assert_blocking_ffi_loops() {
-  let rt = RUNTIME.get().unwrap();
+  let runtime = RUNTIME.get().unwrap();
   run_worker_loop(99);
   thread::scope(|scope| {
     let coord = scope.spawn(|| run_coordinator_loop());
     let worker = scope.spawn(|| run_worker_loop(0));
 
     assert!(
-      rt.command_ring()
+      runtime
+        .command_ring()
         .try_push_bytes(br#"{"seq":10,"command":{"type":"0","width":2,"height":2}}"#)
     );
-    rt.doorbell().bump_and_wake_one();
+    runtime.doorbell().bump_and_wake_one();
 
     loop {
-      if rt.frame_slot().try_acquire_read() {
-        let frame_seq = rt.frame_slot().header_word(0);
-        let ack_seq = rt.frame_slot().header_word(2);
-        let completed = rt.frame_slot().header_word(4);
-        let enabled = rt.frame_slot().header_word(5);
-        rt.frame_slot().release_read(rt.doorbell());
-        rt.frame_slot().record_ack(frame_seq, rt.doorbell());
+      if runtime.frame_slot().try_acquire_read() {
+        let frame_seq = runtime.frame_slot().header_word(0);
+        let ack_seq = runtime.frame_slot().header_word(2);
+        let completed = runtime.frame_slot().header_word(4);
+        let enabled = runtime.frame_slot().header_word(5);
+        runtime.frame_slot().release_read(runtime.doorbell());
+        runtime.frame_slot().record_ack(frame_seq, runtime.doorbell());
         if ack_seq == 10 && completed == enabled && enabled != 0 {
           break;
         }

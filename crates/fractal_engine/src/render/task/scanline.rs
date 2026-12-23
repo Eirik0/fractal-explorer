@@ -33,10 +33,10 @@ impl ScanlineWork {
         .sum::<u64>()
   }
 
-  pub(super) fn run(self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
-    let passes = ctx.passes();
+  pub(super) fn run(self, context: &TaskContext<'_>) -> StepOutcome<Self> {
+    let passes = context.passes();
     for (pass_index, pass) in passes.iter_from(self.pass_index) {
-      let sampler = PassSampler::new(ctx, &self.image, pass_index, pass);
+      let sampler = PassSampler::new(context, &self.image, pass_index, pass);
       let start = if pass_index == self.pass_index { self.start } else { Point::new(0, 0) };
       let pass_result = self.run_pass(&sampler, pass.step, pass.samples == 1, start);
       drop(sampler);

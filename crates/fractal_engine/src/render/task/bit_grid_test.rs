@@ -7,11 +7,11 @@ fn packed_cell_grid_get_set_fill_and_word_boundaries() {
   assert_eq!(grid.words.len(), 7);
 
   let states = [CellState::Unvisited, CellState::Enqueued, CellState::Escaped, CellState::Trapped];
-  for idx in 0..210 {
-    grid.set(idx, states[idx % states.len()]);
+  for i in 0..210 {
+    grid.set(i, states[i % states.len()]);
   }
-  for idx in 0..210 {
-    assert_eq!(grid.get(idx), states[idx % states.len()]);
+  for i in 0..210 {
+    assert_eq!(grid.get(i), states[i % states.len()]);
   }
   // 210 = 52 * 4 + 2, so indices 0,1 mod 4 give 53 * 2 = 106 pending cells.
   assert_eq!(grid.count_pending(), 106);
@@ -53,8 +53,8 @@ fn packed_cell_grid_active_bounds_and_slice() {
   assert_eq!(sub.get(sub.index(1, 1)), CellState::Escaped);
   assert_eq!(sub.count_pending(), 2);
 
-  // Multi-row cells within word 0 with inverted x ordering: (10, 0) at idx 10 and (1, 1) at idx
-  // 12.
+  // Multi-row cells within word 0 with inverted x ordering: (10, 0) at index 10 and (1, 1) at
+  // index 12.
   grid.set(p1, CellState::Escaped);
   grid.set(p2, CellState::Escaped);
   let top_right = grid.index(10, 0);

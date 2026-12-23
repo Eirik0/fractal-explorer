@@ -55,9 +55,9 @@ fn render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
           let h = rect.size.height as usize;
           tile_words.resize(w * h, [0_u8; 4]);
           frame.image.copy_rect_le_bytes(rect, &mut tile_words);
-          for (row, src_row) in tile_words.chunks_exact(w).enumerate() {
-            let dst = (rect.origin.y as usize + row) * stride + rect.origin.x as usize;
-            for (pixel, &bytes) in canvas[dst..dst + w].iter_mut().zip(src_row) {
+          for (row, source_row) in tile_words.chunks_exact(w).enumerate() {
+            let destination = (rect.origin.y as usize + row) * stride + rect.origin.x as usize;
+            for (pixel, &bytes) in canvas[destination..destination + w].iter_mut().zip(source_row) {
               *pixel = u32::from_le_bytes(bytes);
             }
           }

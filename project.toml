@@ -431,7 +431,7 @@ constants = [
   "MAX_IMAGE_PIXELS",
   "MAX_ITERATIONS",
   "MAX_PALETTE_STOPS",
-  "WS_CLOSE_SUPERSEDED",
+  "WEBSOCKET_CLOSE_SUPERSEDED",
 ]
 output = "fractal-explorer-ui/src/core_protocol/protocol_api.ts"
 sources = [

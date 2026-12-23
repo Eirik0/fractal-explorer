@@ -349,17 +349,20 @@ proptest! {
       Size::new(640, 480),
       Rect::new(Point::new(-2.0, -1.5), Size::new(3.0, 3.0)),
     );
-    let mut cur_size = Size::new(640, 480);
+    let mut current_size = Size::new(640, 480);
 
     for op in ops {
       match op {
         ViewportOp::Pan { dx, dy } => space.translate(Point::new(dx, dy)),
         ViewportOp::Resize { width, height } => {
-          cur_size = Size::new(width, height);
-          space.set_image_size(cur_size);
+          current_size = Size::new(width, height);
+          space.set_image_size(current_size);
         }
         ViewportOp::Zoom { factor, ux, uy } => {
-          space.zoom(Point::new(ux * f64::from(cur_size.width), uy * f64::from(cur_size.height)), factor);
+          space.zoom(
+            Point::new(ux * f64::from(current_size.width), uy * f64::from(current_size.height)),
+            factor,
+          );
         }
       }
       prop_assert!(space.is_valid());

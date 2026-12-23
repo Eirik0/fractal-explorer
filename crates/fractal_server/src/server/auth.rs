@@ -147,7 +147,7 @@ impl ServerAuth {
   }
 
   #[must_use]
-  pub(crate) fn is_authorized_ws(&self, headers: &HeaderMap) -> bool {
+  pub(crate) fn is_authorized_websocket(&self, headers: &HeaderMap) -> bool {
     if !self.is_valid_host(headers) {
       return false;
     }

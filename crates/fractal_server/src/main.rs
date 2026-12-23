@@ -27,7 +27,7 @@ use fractal_state::frame_codec::{decode_frame_ack, encode_frame, next_frame_seq}
 use fractal_state::wire::{
   MAX_IMAGE_PIXELS,
   ServerMessage,
-  WS_CLOSE_SUPERSEDED,
+  WEBSOCKET_CLOSE_SUPERSEDED,
   encode_server_message,
   parse_client_command,
 };
@@ -56,12 +56,12 @@ use self::server::{
 const DEFAULT_MAX_THREADS: u32 = 8;
 const MAX_THREADS_CAP: u32 = 128;
 const ACTIVE_PROGRESS_INTERVAL: Duration = Duration::from_millis(8);
-const MAX_WS_FRAME_SIZE: usize = 256 * 1024;
-const MAX_WS_MESSAGE_SIZE: usize = 256 * 1024;
-const WS_WRITE_BUFFER_SIZE: usize = 128 * 1024;
-const WS_CLOSE_SUPERSEDED_REASON: &str = "Superseded by another tab";
-const WS_CLOSE_HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(200);
-const MAX_WS_WRITE_BUFFER_SIZE: usize = 136 * 1024 * 1024;
+const MAX_WEBSOCKET_FRAME_SIZE: usize = 256 * 1024;
+const MAX_WEBSOCKET_MESSAGE_SIZE: usize = 256 * 1024;
+const WEBSOCKET_WRITE_BUFFER_SIZE: usize = 128 * 1024;
+const WEBSOCKET_CLOSE_SUPERSEDED_REASON: &str = "Superseded by another tab";
+const WEBSOCKET_CLOSE_HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(200);
+const MAX_WEBSOCKET_WRITE_BUFFER_SIZE: usize = 136 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StreamExit {
@@ -69,7 +69,8 @@ enum StreamExit {
   Closed,
 }
 
-const _: () = assert!((MAX_WS_WRITE_BUFFER_SIZE as u64) >= MAX_IMAGE_PIXELS * 4 + 4 * 1024 * 1024);
+const _: () =
+  assert!((MAX_WEBSOCKET_WRITE_BUFFER_SIZE as u64) >= MAX_IMAGE_PIXELS * 4 + 4 * 1024 * 1024);
 
 /// `1`-in-flight `rAF`-locked acknowledgment gate backed by `tokio::sync::watch`.
 struct FrameAckGate {
@@ -113,8 +114,8 @@ fn main() -> ExitCode {
       return ExitCode::SUCCESS;
     }
     Ok(CliAction::Run { options }) => options,
-    Err(err) => {
-      eprintln!("Error: {err}");
+    Err(error) => {
+      eprintln!("Error: {error}");
       return ExitCode::from(2);
     }
   };
@@ -129,8 +130,8 @@ fn main() -> ExitCode {
 async fn run_server(options: ServerCliOptions) -> ExitCode {
   let acquisition = match acquire_instance(options).await {
     Ok(acquisition) => acquisition,
-    Err(err) => {
-      eprintln!("Error: failed to bind TCP listener: {err}");
+    Err(error) => {
+      eprintln!("Error: failed to bind TCP listener: {error}");
       return ExitCode::FAILURE;
     }
   };
@@ -165,8 +166,8 @@ async fn run_server(options: ServerCliOptions) -> ExitCode {
   };
   drop(guard);
 
-  if let Err(err) = serve_result {
-    eprintln!("Error: server exited unexpectedly: {err}");
+  if let Err(error) = serve_result {
+    eprintln!("Error: server exited unexpectedly: {error}");
     return ExitCode::FAILURE;
   }
   ExitCode::SUCCESS
@@ -176,7 +177,7 @@ fn build_router(app_state: Arc<AppState>) -> Router {
   Router::new()
     .route("/api/health", get(health_handler))
     .route("/launch", get(launch_handler))
-    .route("/ws/stream_fractal", get(ws_handler))
+    .route("/ws/stream_fractal", get(websocket_handler))
     .fallback(authenticated_static_handler)
     .layer(middleware::map_response(apply_security_headers))
     .with_state(app_state)
@@ -241,12 +242,12 @@ async fn authenticated_static_handler(
   static_handler(uri).await.into_response()
 }
 
-async fn ws_handler(
+async fn websocket_handler(
   headers: HeaderMap,
   State(app_state): State<Arc<AppState>>,
-  ws_upgrade: WebSocketUpgrade,
+  websocket_upgrade: WebSocketUpgrade,
 ) -> Response {
-  if !app_state.auth().is_authorized_ws(&headers) {
+  if !app_state.auth().is_authorized_websocket(&headers) {
     return StatusCode::FORBIDDEN.into_response();
   }
   if !app_state.try_touch_activity() {
@@ -254,11 +255,11 @@ async fn ws_handler(
   }
   println!("Connecting to /ws/stream_fractal ...");
 
-  ws_upgrade
-    .max_frame_size(MAX_WS_FRAME_SIZE)
-    .max_message_size(MAX_WS_MESSAGE_SIZE)
-    .write_buffer_size(WS_WRITE_BUFFER_SIZE)
-    .max_write_buffer_size(MAX_WS_WRITE_BUFFER_SIZE)
+  websocket_upgrade
+    .max_frame_size(MAX_WEBSOCKET_FRAME_SIZE)
+    .max_message_size(MAX_WEBSOCKET_MESSAGE_SIZE)
+    .write_buffer_size(WEBSOCKET_WRITE_BUFFER_SIZE)
+    .max_write_buffer_size(MAX_WEBSOCKET_WRITE_BUFFER_SIZE)
     .on_upgrade(move |socket| async move {
       stream_fractal(socket, &app_state).await;
       println!("Disconnecting from /ws/stream_fractal");
@@ -289,8 +290,8 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
     if exit == StreamExit::Superseded
       && sender
         .send(Message::Close(Some(CloseFrame {
-          code: WS_CLOSE_SUPERSEDED,
-          reason: WS_CLOSE_SUPERSEDED_REASON.into(),
+          code: WEBSOCKET_CLOSE_SUPERSEDED,
+          reason: WEBSOCKET_CLOSE_SUPERSEDED_REASON.into(),
         })))
         .await
         .is_ok()
@@ -298,9 +299,9 @@ async fn stream_fractal(socket: WebSocket, app_state: &AppState) {
       // Drain unread in-flight frames until the peer echoes Close or EOF so closing the TCP socket
       // sends a clean FIN rather than a kernel RST that wipes CloseFrame(4000) on the client.
       drop(
-        tokio::time::timeout(WS_CLOSE_HANDSHAKE_TIMEOUT, async {
-          while let Some(Ok(msg)) = receiver.next().await {
-            if matches!(msg, Message::Close(_)) {
+        tokio::time::timeout(WEBSOCKET_CLOSE_HANDSHAKE_TIMEOUT, async {
+          while let Some(Ok(message)) = receiver.next().await {
+            if matches!(message, Message::Close(_)) {
               break;
             }
           }

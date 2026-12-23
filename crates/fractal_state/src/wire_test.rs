@@ -400,12 +400,12 @@ proptest! {
 
   #[test]
   fn prop_invalid_render_and_resize_bounds_are_always_rejected(
-    bad_dim in (MAX_IMAGE_DIMENSION + 1)..=u32::MAX,
+    bad_dimension in (MAX_IMAGE_DIMENSION + 1)..=u32::MAX,
     bad_iter in (MAX_ITERATIONS + 1)..=u32::MAX,
     bad_mask in 0x1000_u16..=u16::MAX,
   ) {
-    let bad_w = ClientCommand::try_from(ClientMessage::Resize { width: bad_dim, height: 1 });
-    let bad_h = ClientCommand::try_from(ClientMessage::Resize { width: 1, height: bad_dim });
+    let bad_width = ClientCommand::try_from(ClientMessage::Resize { width: bad_dimension, height: 1 });
+    let bad_height = ClientCommand::try_from(ClientMessage::Resize { width: 1, height: bad_dimension });
     let bad_iters = ClientCommand::try_from(ClientMessage::RenderSettings {
       max_iterations: bad_iter,
       strategy: RenderStrategyDescriptor::Scanline,
@@ -416,8 +416,8 @@ proptest! {
       strategy: RenderStrategyDescriptor::Scanline,
       pass_mask: bad_mask,
     });
-    prop_assert!(bad_w.is_err());
-    prop_assert!(bad_h.is_err());
+    prop_assert!(bad_width.is_err());
+    prop_assert!(bad_height.is_err());
     prop_assert!(bad_iters.is_err());
     prop_assert!(bad_passes.is_err());
   }

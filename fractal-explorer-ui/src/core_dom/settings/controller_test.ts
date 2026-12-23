@@ -159,10 +159,10 @@ function withControllerHarness(
   run: (harness: ControllerTestHarness) => void,
 ): void {
   const root = new FakeNode("body");
-  const settingsBtn = new FakeNode("button");
-  settingsBtn.id = "settings-button";
-  const resetBtn = new FakeNode("button");
-  resetBtn.id = "reset-view-button";
+  const settingsButton = new FakeNode("button");
+  settingsButton.id = "settings-button";
+  const resetButton = new FakeNode("button");
+  resetButton.id = "reset-view-button";
   const pane = new FakeNode("div");
   pane.id = "settings-pane";
   for (const id of [
@@ -179,11 +179,11 @@ function withControllerHarness(
     section.id = id;
     pane.append(section);
   }
-  root.append(settingsBtn, resetBtn, pane);
+  root.append(settingsButton, resetButton, pane);
 
   const reducedMotionQuery = new FakeMediaQueryList(reducedMotion);
-  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
-  const prevMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const previousMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
   Object.defineProperty(globalThis, "document", {
     configurable: true,
     writable: true,
@@ -224,9 +224,9 @@ function withControllerHarness(
     run({ store, emittedIndicators, reducedMotionQuery, overlayCheckboxes, dispose });
   } finally {
     dispose();
-    if (prevDoc) Object.defineProperty(globalThis, "document", prevDoc);
+    if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
     else Reflect.deleteProperty(globalThis, "document");
-    if (prevMatchMedia) Object.defineProperty(globalThis, "matchMedia", prevMatchMedia);
+    if (previousMatchMedia) Object.defineProperty(globalThis, "matchMedia", previousMatchMedia);
     else Reflect.deleteProperty(globalThis, "matchMedia");
   }
 }

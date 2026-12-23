@@ -7,18 +7,18 @@ fn flood_fill_skips_enclosed_trapped_interior_and_preserves_distinct_orders() {
 
   let mut bfs_state = FloodFillState::new(grid_size, FloodFillOrder::BreadthFirst);
   let mut bfs_visited = Vec::new();
-  while let Some(idx) = bfs_state.pop_next() {
-    let cell = bfs_state.coords(idx);
+  while let Some(index) = bfs_state.pop_next() {
+    let cell = bfs_state.coords(index);
     bfs_visited.push(cell);
-    bfs_state.mark_evaluated(idx, cell, is_escaped(cell));
+    bfs_state.mark_evaluated(index, cell, is_escaped(cell));
   }
 
   let mut dfs_state = FloodFillState::new(grid_size, FloodFillOrder::DepthFirst);
   let mut dfs_visited = Vec::new();
-  while let Some(idx) = dfs_state.pop_next() {
-    let cell = dfs_state.coords(idx);
+  while let Some(index) = dfs_state.pop_next() {
+    let cell = dfs_state.coords(index);
     dfs_visited.push(cell);
-    dfs_state.mark_evaluated(idx, cell, is_escaped(cell));
+    dfs_state.mark_evaluated(index, cell, is_escaped(cell));
   }
 
   // Breadth-first starts clockwise at (0, 0) -> (1, 0), whereas depth-first pops (7, 6) from the

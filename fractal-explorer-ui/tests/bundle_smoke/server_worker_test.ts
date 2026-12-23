@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { CLIENT_RESIZE, WS_CLOSE_SUPERSEDED } from "../../src/core_protocol/protocol_api.ts";
+import { CLIENT_RESIZE, WEBSOCKET_CLOSE_SUPERSEDED } from "../../src/core_protocol/protocol_api.ts";
 import {
   DEFAULT_OVERLAY_FADE_MS,
   OVERLAY_COLOR_MONOCHROME,
@@ -155,13 +155,13 @@ void describe("Oxc production server worker smoke tests", () => {
         assert.equal(drawn.dirtyWidth, 1);
         assert.equal(drawn.dirtyHeight, 1);
         assert.equal(socket.sentBinaryPayloads.length, 1);
-        const ackBuf = socket.sentBinaryPayloads[0];
-        assert.ok(ackBuf);
-        assert.equal(new DataView(ackBuf).getUint32(0, true), 7);
+        const ackBuffer = socket.sentBinaryPayloads[0];
+        assert.ok(ackBuffer);
+        assert.equal(new DataView(ackBuffer).getUint32(0, true), 7);
 
         // Superseded close (4000) notifies main thread without auto-reconnect; forced reconnect
         // opens a fresh socket and replays cached CLIENT_RESIZE on ServerInit.
-        socket.emitClose(WS_CLOSE_SUPERSEDED);
+        socket.emitClose(WEBSOCKET_CLOSE_SUPERSEDED);
         assert.deepEqual(postedToMain.at(-1), {
           type: SERVER_CONNECTION_STATUS,
           status: CONNECTION_SUPERSEDED,

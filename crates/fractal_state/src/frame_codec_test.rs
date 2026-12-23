@@ -102,11 +102,11 @@ fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
     for tile in &case.tiles {
       tiles.push(Rect::new(Point::new(tile.x, tile.y), Size::new(tile.width, tile.height)));
       for row in 0..tile.height {
-        for col in 0..tile.width {
-          let word = tile.pixels[(row * tile.width + col) as usize];
+        for column in 0..tile.width {
+          let word = tile.pixels[(row * tile.width + column) as usize];
           let [r, g, b, alpha] = word.to_le_bytes();
           assert_eq!(alpha, 255, "golden pixel alpha must be 255 in case {}", case.name);
-          view.set_pixel(Point::new(tile.x + col, tile.y + row), Rgb::new(r, g, b), &batch);
+          view.set_pixel(Point::new(tile.x + column, tile.y + row), Rgb::new(r, g, b), &batch);
         }
       }
     }
@@ -145,9 +145,9 @@ fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
 #[test]
 fn decode_frame_ack_rejects_non_four_byte_payloads() {
   for bad_len in [0_usize, 1, 3, 5, 8, 64] {
-    let err = decode_frame_ack(&vec![0_u8; bad_len]).unwrap_err();
-    assert_eq!(err, FrameAckDecodeError { actual_len: bad_len });
-    assert!(err.to_string().contains("4-byte FrameAck"));
+    let error = decode_frame_ack(&vec![0_u8; bad_len]).unwrap_err();
+    assert_eq!(error, FrameAckDecodeError { actual_len: bad_len });
+    assert!(error.to_string().contains("4-byte FrameAck"));
   }
 }
 

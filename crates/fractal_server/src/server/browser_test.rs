@@ -41,13 +41,13 @@ fn linux_browser_commands_resolves_absolute_path_entries_and_ignores_relative_se
   let root = std::env::temp_dir()
     .join(format!("fractal_explorer_browser_test_{}_{unique}", std::process::id()));
   let abs_bin_dir = root.join("usr_bin");
-  let rel_trap_dir = root.join("rel_trap");
+  let relative_trap_dir = root.join("rel_trap");
   fs::create_dir_all(&abs_bin_dir).unwrap();
-  fs::create_dir_all(&rel_trap_dir).unwrap();
+  fs::create_dir_all(&relative_trap_dir).unwrap();
 
   let xdg_open = write_executable(&abs_bin_dir, "xdg-open");
   let wslview = write_executable(&abs_bin_dir, "wslview");
-  let _trap = write_executable(&rel_trap_dir, "xdg-open");
+  let _trap = write_executable(&relative_trap_dir, "xdg-open");
 
   let path_env = std::env::join_paths([
     Path::new(""),
@@ -100,10 +100,10 @@ fn linux_browser_commands_resolves_absolute_path_entries_and_ignores_relative_se
     wsl_distro: Some(OsString::from("Ubuntu")),
     ..LinuxBrowserEnv::default()
   };
-  let wsl_cmds = linux_browser_commands(url, &wsl_env);
-  assert_eq!(wsl_cmds.len(), 2);
-  assert_eq!(wsl_cmds[0].program, wslview.into_os_string());
-  assert_eq!(wsl_cmds[1].program, OsString::from("/mnt/c/Windows/System32/rundll32.exe"));
+  let wsl_commands = linux_browser_commands(url, &wsl_env);
+  assert_eq!(wsl_commands.len(), 2);
+  assert_eq!(wsl_commands[0].program, wslview.into_os_string());
+  assert_eq!(wsl_commands[1].program, OsString::from("/mnt/c/Windows/System32/rundll32.exe"));
 
   drop(fs::remove_dir_all(&root));
 }

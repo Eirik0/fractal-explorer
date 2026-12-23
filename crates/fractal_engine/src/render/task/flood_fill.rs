@@ -43,37 +43,37 @@ impl FloodFillState {
     }
   }
 
-  fn restore_interrupted(&mut self, idx: u32) {
+  fn restore_interrupted(&mut self, index: u32) {
     match self.order {
-      FloodFillOrder::BreadthFirst => self.frontier.push_front(idx),
-      FloodFillOrder::DepthFirst => self.frontier.push_back(idx),
+      FloodFillOrder::BreadthFirst => self.frontier.push_front(index),
+      FloodFillOrder::DepthFirst => self.frontier.push_back(index),
     }
   }
 
-  fn mark_evaluated(&mut self, idx: u32, cell: Point<u32>, escaped: bool) {
-    self.cells.set(idx as usize, if escaped { CellState::Escaped } else { CellState::Trapped });
+  fn mark_evaluated(&mut self, index: u32, cell: Point<u32>, escaped: bool) {
+    self.cells.set(index as usize, if escaped { CellState::Escaped } else { CellState::Trapped });
 
     if !escaped {
       return;
     }
 
     match self.order {
-      FloodFillOrder::BreadthFirst => self.enqueue_neighbors_clockwise(idx, cell),
-      FloodFillOrder::DepthFirst => self.enqueue_neighbors_row_major(idx, cell),
+      FloodFillOrder::BreadthFirst => self.enqueue_neighbors_clockwise(index, cell),
+      FloodFillOrder::DepthFirst => self.enqueue_neighbors_row_major(index, cell),
     }
   }
 
   fn fill_unvisited_as_trapped(&self, sampler: &PassSampler<'_>) {
     let Size { width, height } = self.cells.size();
     let mut skipped_cells = 0_u64;
-    let mut idx = 0_usize;
+    let mut index = 0_usize;
     for gy in 0..height {
       for gx in 0..width {
-        if self.cells.get(idx) == CellState::Unvisited {
+        if self.cells.get(index) == CellState::Unvisited {
           sampler.fill_trapped_cell(Point::new(gx, gy));
           skipped_cells += 1;
         }
-        idx += 1;
+        index += 1;
       }
     }
     sampler.record_skipped_cells(skipped_cells);
@@ -118,17 +118,17 @@ impl FloodFillState {
     }
   }
 
-  fn enqueue_neighbors_clockwise(&mut self, idx: u32, Point { x, y }: Point<u32>) {
+  fn enqueue_neighbors_clockwise(&mut self, index: u32, Point { x, y }: Point<u32>) {
     let Size { width, height } = self.cells.size();
     if x > 0 && x + 1 < width && y > 0 && y + 1 < height {
-      self.enqueue_index(idx - width);
-      self.enqueue_index(idx - width + 1);
-      self.enqueue_index(idx + 1);
-      self.enqueue_index(idx + width + 1);
-      self.enqueue_index(idx + width);
-      self.enqueue_index(idx + width - 1);
-      self.enqueue_index(idx - 1);
-      self.enqueue_index(idx - width - 1);
+      self.enqueue_index(index - width);
+      self.enqueue_index(index - width + 1);
+      self.enqueue_index(index + 1);
+      self.enqueue_index(index + width + 1);
+      self.enqueue_index(index + width);
+      self.enqueue_index(index + width - 1);
+      self.enqueue_index(index - 1);
+      self.enqueue_index(index - width - 1);
       return;
     }
 
@@ -143,17 +143,17 @@ impl FloodFillState {
     }
   }
 
-  fn enqueue_neighbors_row_major(&mut self, idx: u32, Point { x, y }: Point<u32>) {
+  fn enqueue_neighbors_row_major(&mut self, index: u32, Point { x, y }: Point<u32>) {
     let Size { width, height } = self.cells.size();
     if x > 0 && x + 1 < width && y > 0 && y + 1 < height {
-      self.enqueue_index(idx - width - 1);
-      self.enqueue_index(idx - width);
-      self.enqueue_index(idx - width + 1);
-      self.enqueue_index(idx - 1);
-      self.enqueue_index(idx + 1);
-      self.enqueue_index(idx + width - 1);
-      self.enqueue_index(idx + width);
-      self.enqueue_index(idx + width + 1);
+      self.enqueue_index(index - width - 1);
+      self.enqueue_index(index - width);
+      self.enqueue_index(index - width + 1);
+      self.enqueue_index(index - 1);
+      self.enqueue_index(index + 1);
+      self.enqueue_index(index + width - 1);
+      self.enqueue_index(index + width);
+      self.enqueue_index(index + width + 1);
       return;
     }
 
@@ -174,17 +174,17 @@ impl FloodFillState {
   }
 
   #[inline]
-  fn enqueue_index(&mut self, idx: u32) {
-    if self.cells.get(idx as usize) == CellState::Unvisited {
-      self.cells.set(idx as usize, CellState::Enqueued);
-      self.frontier.push_back(idx);
+  fn enqueue_index(&mut self, index: u32) {
+    if self.cells.get(index as usize) == CellState::Unvisited {
+      self.cells.set(index as usize, CellState::Enqueued);
+      self.frontier.push_back(index);
     }
   }
 
   #[inline]
-  const fn coords(&self, idx: u32) -> Point<u32> {
+  const fn coords(&self, index: u32) -> Point<u32> {
     let width = self.cells.size().width;
-    Point::new(idx % width, idx / width)
+    Point::new(index % width, index / width)
   }
 }
 
@@ -213,9 +213,9 @@ impl GridState for FloodFillState {
       .frontier
       .iter()
       .copied()
-      .filter_map(|idx| {
-        let px = idx % parent_width;
-        let py = idx / parent_width;
+      .filter_map(|index| {
+        let px = index % parent_width;
+        let py = index / parent_width;
         (px >= ox && px < end_x && py >= oy && py < end_y)
           .then(|| (py - oy) * sub_width + (px - ox))
       })
@@ -260,31 +260,31 @@ impl FloodFillWork {
     )
   }
 
-  pub(super) fn run(mut self, ctx: &TaskContext<'_>) -> StepOutcome<Self> {
+  pub(super) fn run(mut self, context: &TaskContext<'_>) -> StepOutcome<Self> {
     let size = self.image.bounds().size;
     let order = self.order;
-    let passes = ctx.passes();
+    let passes = context.passes();
 
     for (pass_index, pass) in passes.iter_from(self.pass_index) {
       let grid_size = pass.grid_size(size);
       let mut state =
         self.state.take().map_or_else(|| FloodFillState::new(grid_size, order), |boxed| *boxed);
-      let sampler = PassSampler::new(ctx, &self.image, pass_index, pass);
+      let sampler = PassSampler::new(context, &self.image, pass_index, pass);
 
-      while let Some(idx) = state.pop_next() {
-        let cell = state.coords(idx);
+      while let Some(index) = state.pop_next() {
+        let cell = state.coords(index);
         match sampler.evaluate_grid_cell(cell) {
-          Ok(escaped) => state.mark_evaluated(idx, cell, escaped),
+          Ok(escaped) => state.mark_evaluated(index, cell, escaped),
           Err(Interrupt::Cancel) => return StepOutcome::Cancelled,
           Err(Interrupt::Split) => {
             drop(sampler);
-            state.restore_interrupted(idx);
+            state.restore_interrupted(index);
             let (left, right) = Self::split_active(self.image, order, pass_index, passes, state);
             return StepOutcome::Split { left, right };
           }
           Err(Interrupt::Yield) => {
             drop(sampler);
-            state.restore_interrupted(idx);
+            state.restore_interrupted(index);
             return StepOutcome::Yield {
               work: Self { image: self.image, order, pass_index, state: Some(Box::new(state)) },
             };

@@ -22,18 +22,18 @@ impl CommandRing {
     if payload.is_empty() || payload.len() > COMMAND_SLOT_MAX_BYTES {
       return false;
     }
-    let write_idx = self.header[COMMAND_RING_WRITE_INDEX].load(Ordering::Relaxed);
-    let read_idx = self.header[COMMAND_RING_READ_INDEX].load(Ordering::Acquire);
+    let write_index = self.header[COMMAND_RING_WRITE_INDEX].load(Ordering::Relaxed);
+    let read_index = self.header[COMMAND_RING_READ_INDEX].load(Ordering::Acquire);
     #[expect(clippy::cast_possible_truncation, reason = "COMMAND_RING_CAPACITY == 64 fits in u32")]
     let capacity_u32 = COMMAND_RING_CAPACITY as u32;
-    if write_idx.wrapping_sub(read_idx) >= capacity_u32 {
+    if write_index.wrapping_sub(read_index) >= capacity_u32 {
       return false;
     }
 
-    let slot = (write_idx as usize) & COMMAND_RING_MASK;
+    let slot = (write_index as usize) & COMMAND_RING_MASK;
     let slot_bytes = &self.bytes.as_chunks::<COMMAND_SLOT_MAX_BYTES>().0[slot];
-    for (dst, &byte) in slot_bytes[..payload.len()].iter().zip(payload) {
-      dst.store(byte, Ordering::Relaxed);
+    for (destination, &byte) in slot_bytes[..payload.len()].iter().zip(payload) {
+      destination.store(byte, Ordering::Relaxed);
     }
     #[expect(
       clippy::cast_possible_truncation,
@@ -41,7 +41,7 @@ impl CommandRing {
     )]
     let len_u32 = payload.len() as u32;
     self.lengths[slot].store(len_u32, Ordering::Relaxed);
-    self.header[COMMAND_RING_WRITE_INDEX].store(write_idx.wrapping_add(1), Ordering::Release);
+    self.header[COMMAND_RING_WRITE_INDEX].store(write_index.wrapping_add(1), Ordering::Release);
     true
   }
 }

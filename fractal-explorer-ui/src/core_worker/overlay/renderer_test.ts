@@ -398,7 +398,7 @@ void describe("OverlayRenderer", () => {
         assert.notEqual(context.strokes[i + 1]?.strokeStyle, styleExcluded);
       }
       const coreStyles = new Set(
-        context.strokes.filter((_, idx) => idx % 2 === 1).map(s => s.strokeStyle),
+        context.strokes.filter((_, i) => i % 2 === 1).map(s => s.strokeStyle),
       );
       assert.ok(coreStyles.has(styleA) && coreStyles.has(styleB));
       assert.equal(coreStyles.has(styleExcluded), false);
@@ -543,7 +543,7 @@ void describe("OverlayRenderer", () => {
     );
 
     assert.equal(renderer.render(250, 100, 100), true);
-    const coreStrokes = context.strokes.filter((_, idx) => idx % 2 === 1);
+    const coreStrokes = context.strokes.filter((_, i) => i % 2 === 1);
     assert.deepEqual(
       coreStrokes.map(stroke => ({ style: stroke.strokeStyle, ops: stroke.ops })),
       [

@@ -84,8 +84,8 @@ export class WebPresenterSession {
 
   constructor(
     postMessage: (message: PresenterOutgoingMessage) => void,
-    scheduleRaf: (callback: (now: number) => void) => void = cb => {
-      globalThis.requestAnimationFrame(cb);
+    scheduleRaf: (callback: (now: number) => void) => void = callback => {
+      globalThis.requestAnimationFrame(callback);
     },
     createSingleMemory?: WasmMemoryFactory,
   ) {
@@ -387,7 +387,7 @@ function allocateComputeSlabs(
   count: number,
 ): readonly WorkerMemorySlab[] {
   const slabs: WorkerMemorySlab[] = [];
-  for (let idx = 0; idx < count; idx += 1) {
+  for (let i = 0; i < count; i += 1) {
     slabs.push(allocateWorkerSlab(exports));
   }
   return slabs;

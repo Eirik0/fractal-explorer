@@ -359,8 +359,8 @@ fn concurrent_dirty_tile_batching_and_drain_preserve_all_pixels() {
       for y in tile.origin.y..(tile.origin.y + tile.size.height) {
         let row = (y as usize) * stride;
         for x in tile.origin.x..(tile.origin.x + tile.size.width) {
-          let idx = row + (x as usize);
-          mirrored[idx] = image.buffer[idx].load(Ordering::Relaxed);
+          let index = row + (x as usize);
+          mirrored[index] = image.buffer[index].load(Ordering::Relaxed);
         }
       }
     });
@@ -394,11 +394,12 @@ proptest! {
     let image = Arc::new(SafeImage::new(size));
     let mut views = vec![image.as_view()];
     while views.len() < target_tiles {
-      let (idx, _) = views.iter().enumerate().max_by_key(|(_, v)| v.bounds().size.area()).unwrap();
-      if views[idx].bounds().size.area() <= 1 {
+      let (index, _) =
+        views.iter().enumerate().max_by_key(|(_, v)| v.bounds().size.area()).unwrap();
+      if views[index].bounds().size.area() <= 1 {
         break;
       }
-      let view = views.remove(idx);
+      let view = views.remove(index);
       let (first, second) = view.split_longest_axis();
       views.push(first);
       views.push(second);
@@ -413,8 +414,8 @@ proptest! {
       let b = view.bounds();
       for y in b.origin.y..(b.origin.y + b.size.height) {
         for x in b.origin.x..(b.origin.x + b.size.width) {
-          let idx = (y * width + x) as usize;
-          touched[idx] += 1;
+          let index = (y * width + x) as usize;
+          touched[index] += 1;
         }
       }
       let local_x = probe_x % b.size.width;

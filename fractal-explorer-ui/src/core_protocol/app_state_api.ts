@@ -7,8 +7,8 @@ import {
 import { type IndicatorSettings } from "./transport_api.ts";
 
 export const DEFAULT_PANEL_OPACITY = 40;
-export const DEFAULT_PANEL_BG_COLOR = "#1e1e1e";
-export const DEFAULT_PANEL_FG_COLOR = "#ffffff";
+export const DEFAULT_PANEL_BACKGROUND_COLOR = "#1e1e1e";
+export const DEFAULT_PANEL_FOREGROUND_COLOR = "#ffffff";
 export const DEFAULT_JULIA_CX = -0.8;
 export const DEFAULT_JULIA_CY = 0.156;
 

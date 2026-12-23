@@ -141,9 +141,9 @@ export function readServerInitJson(
   exports: WasmCommonExports,
 ): ServerInit {
   const ptr = exports.serverInitJsonPtr();
-  const len = exports.serverInitJsonLen();
-  assert(ptr !== 0 && len > 0, "Wasm runtime must expose non-empty ServerInit JSON");
-  const bytes = views.u8().slice(ptr, ptr + len);
+  const length = exports.serverInitJsonLen();
+  assert(ptr !== 0 && length > 0, "Wasm runtime must expose non-empty ServerInit JSON");
+  const bytes = views.u8().slice(ptr, ptr + length);
   const json = new TextDecoder().decode(bytes);
   return parseServerMessage(json);
 }
@@ -157,11 +157,11 @@ export class LinearMemoryViews {
 
   constructor(memory: WebAssembly.Memory) {
     this.#memory = memory;
-    const buf = memory.buffer;
-    this.#buffer = buf;
-    this.#u8 = new Uint8Array(buf);
-    this.#u32 = new Uint32Array(buf);
-    this.#i32 = new Int32Array(buf);
+    const buffer = memory.buffer;
+    this.#buffer = buffer;
+    this.#u8 = new Uint8Array(buffer);
+    this.#u32 = new Uint32Array(buffer);
+    this.#i32 = new Int32Array(buffer);
   }
 
   public u8(): Uint8Array {
@@ -227,25 +227,25 @@ export class WasmCommandRing {
       "Encoded command envelope exceeds Wasm command ring slot capacity",
     );
     const u32 = this.#views.u32();
-    const writeIdx = Atomics.load(u32, this.#headerWord + COMMAND_RING_WRITE_INDEX) >>> 0;
-    const readIdx = Atomics.load(u32, this.#headerWord + COMMAND_RING_READ_INDEX) >>> 0;
-    const inFlight = (writeIdx - readIdx) >>> 0;
+    const writeIndex = Atomics.load(u32, this.#headerWord + COMMAND_RING_WRITE_INDEX) >>> 0;
+    const readIndex = Atomics.load(u32, this.#headerWord + COMMAND_RING_READ_INDEX) >>> 0;
+    const inFlight = (writeIndex - readIndex) >>> 0;
     if (inFlight >= this.#capacity) {
       return false;
     }
-    const slot = writeIdx & this.#capacityMask;
+    const slot = writeIndex & this.#capacityMask;
     this.#views.u8().set(encoded, this.#bytesPtr + slot * this.#slotMaxBytes);
     u32[this.#lengthsWord + slot] = encoded.byteLength;
-    Atomics.store(u32, this.#headerWord + COMMAND_RING_WRITE_INDEX, (writeIdx + 1) >>> 0);
+    Atomics.store(u32, this.#headerWord + COMMAND_RING_WRITE_INDEX, (writeIndex + 1) >>> 0);
     this.notifyDoorbell();
     return true;
   }
 
   public hasPending(): boolean {
     const u32 = this.#views.u32();
-    const writeIdx = Atomics.load(u32, this.#headerWord + COMMAND_RING_WRITE_INDEX) >>> 0;
-    const readIdx = Atomics.load(u32, this.#headerWord + COMMAND_RING_READ_INDEX) >>> 0;
-    return writeIdx !== readIdx;
+    const writeIndex = Atomics.load(u32, this.#headerWord + COMMAND_RING_WRITE_INDEX) >>> 0;
+    const readIndex = Atomics.load(u32, this.#headerWord + COMMAND_RING_READ_INDEX) >>> 0;
+    return writeIndex !== readIndex;
   }
 
   public notifyDoorbell(): void {
