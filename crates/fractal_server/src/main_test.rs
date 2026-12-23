@@ -617,3 +617,11 @@ async fn health_endpoint_returns_service_unavailable_once_idle_shutdown_commits(
 
   server_task.abort();
 }
+
+#[test]
+fn websocket_buffer_constants_match_documented_limits() {
+  assert_eq!(MAX_WEBSOCKET_FRAME_SIZE, 262_144);
+  assert_eq!(MAX_WEBSOCKET_MESSAGE_SIZE, 262_144);
+  assert_eq!(WEBSOCKET_WRITE_BUFFER_SIZE, 131_072);
+  assert_eq!(MAX_WEBSOCKET_WRITE_BUFFER_SIZE, 142_606_336);
+}

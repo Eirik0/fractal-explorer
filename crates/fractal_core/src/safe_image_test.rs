@@ -233,6 +233,17 @@ fn dirty_tile_bitmask_tracks_clipped_tiles_and_drains_cleanly() {
   image.drain_dirty_tiles(|tile| drained.push(tile));
   assert_eq!(drained.len(), 6);
   assert_eq!(drained[5], Rect::new(Point::new(128, 64), Size::new(2, 6)));
+
+  // Exact 64-px tile-aligned rect must mark only tile (0, 0) without spilling into tile (1, 0).
+  let aligned_image = Arc::new(SafeImage::new(Size::new(128, 128)));
+  let aligned_view = aligned_image.as_view();
+  {
+    let batch = aligned_view.dirty_batch();
+    aligned_view.fill_rect(Rect::new(Point::new(0, 0), Size::new(64, 64)), RED, &batch);
+  }
+  drained.clear();
+  aligned_image.drain_dirty_tiles(|tile| drained.push(tile));
+  assert_eq!(drained, vec![Rect::new(Point::new(0, 0), Size::new(64, 64))]);
 }
 
 #[test]

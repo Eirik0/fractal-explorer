@@ -4,16 +4,31 @@ additional_cargo_args = ["--locked"]
 exclude_globs = [
   "crates/**/*_test.rs",
   "crates/**/examples/**/*.rs",
+  # `target_arch = "aarch64"` SIMD module is not compiled on `x86_64` Linux `cargo nextest` runs
+  # and is verified on macOS `arm64` `check-tests-rust`.
+  "crates/**/simd/neon.rs",
   # `target_arch = "wasm32"` SIMD module is excluded from native host `cargo nextest` builds and
   # verified via `wasm32` `check-symbols` and real Wasm execution.
   "crates/**/simd/wasm_simd128.rs",
   "crates/**/tests/**/*.rs",
 ]
-# Principled exclusions strictly limited to non-behavioral human formatting impls and
-# `target_arch = "wasm32"`-only linear-memory pointer helpers whose native host stub returns `0`
-# (secret-redacting `fmt::Debug` impls remain audited).
+# Principled exclusions strictly limited to:
+# - non-behavioral human formatting impls and `wasm32`-only native host stubs (secret-redacting
+#   `fmt::Debug` impls remain audited),
+# - thin binary process bootstrap entrypoints (`main`/`run_server`) and OS-level transient
+#   `PermissionDenied`/`AddrInUse` retry/fallback guards, and
+# - mathematically equivalent boundary/fast-path guards whose fallback loops compute identical
+#   results (`CartesianSpace::set_image_size` `max_scale == min_scale`, `FloodFillState` interior
+#   bounds-check hoist, `PackedCellGrid::fill_row_range` word-alignment prologue, and
+#   `PassSampler::sample_row_4` clamped width delta where `width - x > 3 * step >= step`).
 exclude_re = [
   "impl fmt::Display for ",
+  "in (write_metadata_atomic|read_metadata|bind_preferred_or_ephemeral)$",
+  "replace & with \\| in PackedCellGrid::fill_row_range$",
+  "replace (main|run_server) -> ExitCode",
+  "replace - with \\+ in PassSampler<'a>::sample_row_4$",
+  "replace < with <= in CartesianSpace::set_image_size$",
+  "replace [<>] with [<>] in FloodFillState::enqueue_neighbors_(clockwise|row_major)$",
   "replace linear_slice_byte_offset -> u32",
 ]
 gitignore = true

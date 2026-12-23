@@ -23,14 +23,13 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
     (`identifier-subword` on repo-owned declarations, `#private` fields, bindings, aliased
     imports/exports, directory segments outside `allowed_directories`, `.ts` stems, and repo-owned
     non-code filenames; `filename-reserved-test-segment` banning `_test`/`_tests` in non-test
-    filenames) plus monotonic `[[naming.scoped]]` in `project.toml` banning
-    `dir`/`dirs`/`directory`/`directories` -> `direction`/`directions` across
-    `fractal-explorer-ui/src/**`. Standardize on `config`, `context`, `temp`, `error`, `message`,
-    `buffer`, `source`, `destination`, `previous`, and `current`, keep `doc`/`docs` (documentation)
-    distinct from `document`/`documents` (parsed files) and `seq` (monotonic counter) distinct from
-    `sequence` (ordered collection), and add accurate domain morphology to
-    `tools/dictionaries/*.txt` rather than dodging `.cspell.json` (`minWordLength: 3`) with awkward
-    synonyms.
+    filenames) plus monotonic `[[naming.scoped]]` in `project.toml` banning `dir`/`dirs` ->
+    `direction`/`directions` across `fractal-explorer-ui/src/**`. Standardize on `config`,
+    `context`, `temp`, `error`, `message`, `buffer`, `source`, `destination`, `previous`, and
+    `current`, keep `doc`/`docs` (documentation) distinct from `document`/`documents` (parsed files)
+    and `seq` (monotonic counter) distinct from `sequence` (ordered collection), and add accurate
+    domain morphology to `tools/dictionaries/*.txt` rather than dodging `.cspell.json`
+    (`minWordLength: 3`) with awkward synonyms.
   - Prefer `undefined` over `null` (`unicorn/no-null`); wrap unavoidable DOM/Web API `null` returns
     immediately with `?? undefined`.
   - Return named `readonly` objects

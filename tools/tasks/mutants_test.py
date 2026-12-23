@@ -119,6 +119,9 @@ def test_collect_rust_diff_and_run_cargo_mutants_pass_temp_diff_and_map_exit_cod
     '[workspace]\nmembers = ["crates/core", "crates/engine"]\n',
     encoding="utf-8",
   )
+  cargo_dir = tmp_path / ".cargo"
+  cargo_dir.mkdir(parents=True)
+  (cargo_dir / "mutants.toml").write_text('output = "target/mutants.out"\n', encoding="utf-8")
   monkeypatch.setattr(git_cli, "git_check_output", fake_git_output)
   diff_text = mutants.collect_rust_diff(tmp_path, "origin/main")
   assert "+pub fn x() {}" in diff_text
@@ -146,6 +149,7 @@ def test_collect_rust_diff_and_run_cargo_mutants_pass_temp_diff_and_map_exit_cod
     return f"/opt/bin/{name}"
 
   def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    assert (tmp_path / "target" / "mutants.out").is_dir()
     captured_commands.append(command)
     diff_file = Path(command[command.index("--in-diff") + 1])
     raw_bytes = diff_file.read_bytes()

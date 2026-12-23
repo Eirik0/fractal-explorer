@@ -57,10 +57,10 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
     `identifier-subword` (diagnostic-only with `0` `TextEdit`s), plus
     `filename-reserved-test-segment` (banning `_test`/`_tests` segments inside non-test code
     filenames while keeping leading `test_*` allowed). Root `project.toml` layers monotonic additive
-    `[[naming.scoped]]` rules (never removing root bans), banning
-    `dir`/`dirs`/`directory`/`directories` -> `direction`/`directions` across I/O-free `S1` math,
-    engine, state, Wasm, and UI trees while allowing canonical Rust `dir`/`dirs` and full
-    `directory`/`directories` for filesystem paths at root.
+    `[[naming.scoped]]` rules (never removing root bans), banning `dir`/`dirs` ->
+    `direction`/`directions` across I/O-free `S1` math, engine, state, Wasm, and UI trees while
+    allowing canonical Rust `dir`/`dirs` and full `directory`/`directories` for filesystem paths at
+    root.
   - Ban genuinely ambiguous/cryptic truncations and split-brain twins (`config` over `cfg`, `temp`
     over `tmp`, `context`, `error`, `message`, `buffer`, `source`, `destination`, `previous`,
     `current`, `signature`, `governance`, `pattern`, `object`, `definition`, `process`, `column`,

@@ -127,6 +127,7 @@ def run_cargo_mutants(
   cargo_exe = git_cli.resolve_executable("cargo")
   _ = git_cli.resolve_executable("cargo-mutants")
   _verify_mutants_version(cargo_exe, repo_root)
+  _ensure_output_dir(repo_root)
 
   with tempfile.TemporaryDirectory(prefix="repo_mutants_") as temp_dir:
     diff_path = Path(temp_dir) / "branch.diff"
@@ -183,6 +184,20 @@ def read_pinned_mutants_version(repo_root: Path) -> str | None:
     version = current.split("@", 1)[1].strip()
     return version or None
   return None
+
+
+def _ensure_output_dir(repo_root: Path) -> None:
+  mutants_toml = repo_root / ".cargo" / "mutants.toml"
+  if not mutants_toml.is_file():
+    return
+  document = decoders.load_toml_object(mutants_toml.read_text(encoding="utf-8"))
+  raw_output = document.get("output")
+  if not isinstance(raw_output, str) or not raw_output.strip():
+    return
+  output_path = Path(raw_output.strip())
+  if output_path.is_absolute() or ".." in output_path.parts:
+    return
+  (repo_root / output_path).mkdir(parents=True, exist_ok=True)
 
 
 def _verify_mutants_version(cargo_exe: str, repo_root: Path) -> None:

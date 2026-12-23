@@ -145,3 +145,19 @@ fn mariani_silver_handles_cancel_split_and_yield_resumption() {
   assert!(matches!(work.run(&finish_context), StepOutcome::Complete));
   assert_eq!(yield_image.pixels().collect::<Vec<_>>(), expected);
 }
+
+#[test]
+fn subdivide_splits_rectangle_into_balanced_quadrants() {
+  let mut state =
+    MarianiSilverState { cells: PackedCellGrid::new(Size::new(8, 6)), rectangles: Vec::new() };
+  state.subdivide(Rect::new(Point::new(0, 0), Size::new(8, 6)));
+  assert_eq!(
+    state.rectangles,
+    vec![
+      Rect::new(Point::new(4, 3), Size::new(4, 3)),
+      Rect::new(Point::new(0, 3), Size::new(4, 3)),
+      Rect::new(Point::new(4, 0), Size::new(4, 3)),
+      Rect::new(Point::new(0, 0), Size::new(4, 3)),
+    ]
+  );
+}

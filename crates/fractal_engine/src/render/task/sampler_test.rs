@@ -78,6 +78,61 @@ fn supersample_rounds_power_of_two_channel_averages() {
   assert_eq!(image.pixels().collect::<Vec<_>>(), vec![Rgb::new(128, 128, 128).to_u32()]);
 }
 
+#[test]
+fn pass_sampler_centers_progress_indicators_and_ignores_zero_skipped_cells() {
+  // Split a 32x32 image horizontally then vertically to get a non-zero-origin sub-view at (16, 16)
+  // with size 16x16.
+  let image = Arc::new(SafeImage::new(Size::new(32, 32)));
+  let (_, right_half) = image.as_view().split_longest_axis();
+  let (_, bottom_right) = right_half.split_longest_axis();
+  assert_eq!(bottom_right.bounds(), Rect::new(Point::new(16, 16), Size::new(16, 16)));
+
+  let space =
+    CartesianSpace::new(Size::new(32, 32), Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+  let mut config = RenderConfig::new(NonZeroU32::MIN);
+  config.max_iterations = 8;
+
+  let control = TaskControl::new(256, 3, false);
+  let context = TaskContext::new(&config, space, &control, None);
+  let sampler = PassSampler::new(&context, &bottom_right, 3, RenderPass { step: 4, samples: 1 });
+
+  let interior_row = sampler.prepare_row(4);
+  assert_eq!(interior_row.render_y, 22.0);
+  assert_eq!(interior_row.indicator_y, 22);
+  let clipped_row = sampler.prepare_row(14);
+  assert_eq!(clipped_row.render_y, 32.0);
+  assert_eq!(clipped_row.indicator_y, 31);
+
+  sampler.sample_row_pixel(Point::new(4, 4), interior_row).unwrap();
+  assert_eq!(control.current_pixel(), Some(Point::new(22, 22)));
+  sampler.sample_row_pixel(Point::new(14, 14), clipped_row).unwrap();
+  assert_eq!(control.current_pixel(), Some(Point::new(31, 31)));
+
+  sampler.sample_row_4(Point::new(0, 4), interior_row).unwrap();
+  assert_eq!(control.current_pixel(), Some(Point::new(18, 22)));
+
+  let step_two_sampler =
+    PassSampler::new(&context, &bottom_right, 4, RenderPass { step: 2, samples: 1 });
+  let step_two_row = step_two_sampler.prepare_row(4);
+  step_two_sampler.sample_row_4(Point::new(4, 4), step_two_row).unwrap();
+  assert_eq!(control.current_pixel(), Some(Point::new(21, 21)));
+
+  // Zero skipped cells must not count as samples or prematurely flush dirty tiles.
+  let flush_image = Arc::new(SafeImage::new(Size::new(8, 8)));
+  let flush_view = flush_image.as_view();
+  let flush_control = TaskControl::new(100, 5, false);
+  let flush_context = TaskContext::new(&config, space, &flush_control, None);
+  let flush_sampler =
+    PassSampler::new(&flush_context, &flush_view, 5, RenderPass { step: 1, samples: 1 });
+  flush_sampler.fill_trapped_cell(Point::new(0, 0));
+  for _ in 0..128 {
+    flush_sampler.record_skipped_cells(0);
+  }
+  let mut drained = Vec::new();
+  flush_image.drain_dirty_tiles(|tile| drained.push(tile));
+  assert!(drained.is_empty(), "zero skipped cells must not flush dirty batch: {drained:?}");
+}
+
 proptest! {
   #![proptest_config(ProptestConfig::with_cases(32))]
 

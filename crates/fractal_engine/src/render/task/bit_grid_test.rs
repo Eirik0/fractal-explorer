@@ -71,3 +71,22 @@ fn packed_cell_grid_active_bounds_and_slice() {
   grid.set(trailing, CellState::Unvisited);
   assert_eq!(grid.active_bounds(), Some(Rect::new(Point::new(9, 6), Size::new(1, 1))));
 }
+
+#[test]
+fn packed_cell_grid_fill_row_range_respects_origin_and_word_alignment_edges() {
+  // Starting at index 0 with end < 32 must not spill into trailing cells of word 0.
+  let mut short_grid = PackedCellGrid::new(Size::new(64, 1));
+  short_grid.fill_row_range(0, 0, 10, CellState::Trapped);
+  for x in 0..64 {
+    let expected = if x < 10 { CellState::Trapped } else { CellState::Unvisited };
+    assert_eq!(short_grid.get(x), expected);
+  }
+
+  // Starting at index 31 (`0b11111`) must align to word 1 (32) rather than overwriting word 0.
+  let mut edge_grid = PackedCellGrid::new(Size::new(64, 1));
+  edge_grid.fill_row_range(0, 31, 64, CellState::Escaped);
+  for x in 0..64 {
+    let expected = if x >= 31 { CellState::Escaped } else { CellState::Unvisited };
+    assert_eq!(edge_grid.get(x), expected);
+  }
+}

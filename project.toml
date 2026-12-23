@@ -12,7 +12,7 @@ portable_exempt_paths = [
 ui_bundle_dir = "target/ui-dist"
 
 [[naming.scoped]]
-banned_subwords = { dir = "direction", directories = "directions", directory = "direction", dirs = "directions" }
+banned_subwords = { dir = "direction", dirs = "directions" }
 exclude_paths = ["**/vite.config.ts"]
 paths = [
   "crates/fractal_core/**",
