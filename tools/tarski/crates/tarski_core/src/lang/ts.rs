@@ -6,6 +6,7 @@ mod declaration_spacing;
 mod dom_and_url;
 mod hygiene;
 mod identifier_case;
+mod naming;
 mod no_side_effect_assert;
 mod outline;
 mod pure_api_contract;
@@ -83,6 +84,7 @@ pub(super) fn check_ts_file(
   if !is_ambient_dts {
     class_encapsulation::check(path, content, &parsed.program, diagnostics);
     identifier_case::check(path, content, &parsed.program, is_config, diagnostics);
+    naming::check(path, content, &parsed.program, config, diagnostics);
   }
   declaration_spacing::check(path, content, &parsed.program, diagnostics);
 

@@ -15,10 +15,10 @@ pub(crate) struct ScannedSectionKey {
   pub(crate) end_line: usize,
 }
 
-struct ScannedSection {
-  name: String,
-  header_line: usize,
-  keys: Vec<ScannedSectionKey>,
+pub(crate) struct ScannedSection {
+  pub(crate) name: String,
+  pub(crate) header_line: usize,
+  pub(crate) keys: Vec<ScannedSectionKey>,
 }
 
 pub(crate) struct ScannedArrayBlock {
@@ -30,6 +30,13 @@ pub(crate) struct ScannedArrayBlock {
 pub(crate) struct ScannedArrayTables {
   pub(crate) all_header_lines: Vec<usize>,
   pub(crate) by_name: BTreeMap<String, Vec<ScannedArrayBlock>>,
+}
+
+pub(crate) struct ScannedInlineTableEntry {
+  pub(crate) key: String,
+  pub(crate) key_span: ByteSpan,
+  pub(crate) value_span: ByteSpan,
+  pub(crate) entry_span: ByteSpan,
 }
 
 pub(crate) type DetailedSectionMap = BTreeMap<String, (usize, Vec<ScannedSectionKey>)>;
@@ -68,6 +75,57 @@ pub(crate) fn scan_toml_sections_detailed(raw: &str, lines: &LineIndex) -> Detai
     entry.1.extend(section.keys);
   }
   map
+}
+
+pub(crate) fn scan_toml_sections_list(raw: &str, lines: &LineIndex) -> Vec<ScannedSection> {
+  let mut sections: Vec<ScannedSection> = Vec::new();
+  let mut active_section: Option<usize> = None;
+  let mut nesting_depth = 0usize;
+
+  for line_no in 1..=lines.line_count() {
+    let raw_line = lines.line_text(raw, line_no);
+    let stripped_raw = strip_toml_line_comment(raw_line);
+    let stripped = stripped_raw.trim();
+    if stripped.is_empty() {
+      continue;
+    }
+    if nesting_depth > 0 {
+      nesting_depth = update_toml_nesting(nesting_depth, stripped);
+      if let Some(section_index) = active_section
+        && let Some(last) = sections[section_index].keys.last_mut()
+      {
+        last.end_line = line_no;
+      }
+      continue;
+    }
+    if stripped.starts_with("[[") {
+      active_section = None;
+      continue;
+    }
+    if stripped.starts_with('[') && stripped.ends_with(']') && stripped.len() > 2 {
+      let inner = &stripped[1..stripped.len() - 1];
+      let name = split_toml_dotted_header(inner).join(".");
+      sections.push(ScannedSection { name, header_line: line_no, keys: Vec::new() });
+      active_section = Some(sections.len() - 1);
+      continue;
+    }
+    if let Some((raw_key, rhs)) = split_toml_key_value(stripped_raw) {
+      let key_trim = raw_key.trim();
+      let lead = raw_key.len() - raw_key.trim_start().len();
+      let key_start = lines.line_start(line_no) + lead;
+      let key_span = ByteSpan::new(key_start, key_start + key_trim.len());
+      if let Some(section_index) = active_section {
+        sections[section_index].keys.push(ScannedSectionKey {
+          key: unquote_toml_key(key_trim).to_owned(),
+          key_span,
+          start_line: line_no,
+          end_line: line_no,
+        });
+      }
+      nesting_depth = update_toml_nesting(0, rhs);
+    }
+  }
+  sections
 }
 
 pub(crate) fn scan_toml_table_array_blocks(raw: &str, lines: &LineIndex) -> ScannedArrayTables {
@@ -163,6 +221,52 @@ pub(crate) fn find_toml_key_array_span(
   find_toml_key_delimited_span(raw, lines, line_range, target_key, (b'[', b']'))
 }
 
+pub(crate) fn find_toml_key_inline_table_span(
+  raw: &str,
+  lines: &LineIndex,
+  line_range: (usize, usize),
+  target_key: &str,
+) -> Option<ByteSpan> {
+  find_toml_key_delimited_span(raw, lines, line_range, target_key, (b'{', b'}'))
+}
+
+pub(crate) fn scan_toml_inline_table_entries(
+  raw: &str,
+  table_span: ByteSpan,
+) -> Vec<ScannedInlineTableEntry> {
+  let bytes = raw.as_bytes();
+  let start = (table_span.start() + 1).min(bytes.len());
+  let limit = table_span.end().saturating_sub(1).min(bytes.len());
+  let mut entries = Vec::new();
+  let mut cursor = start;
+  let mut entry_start = start;
+  let mut depth = 0usize;
+  let mut quotes = QuoteState::new();
+
+  while cursor <= limit {
+    let at_end = cursor == limit;
+    let is_comma = !at_end && quotes.is_unquoted() && depth == 0 && bytes[cursor] == b',';
+    if at_end || is_comma {
+      if let Some(entry) = parse_inline_table_entry(raw, entry_start, cursor) {
+        entries.push(entry);
+      }
+      entry_start = cursor + 1;
+      cursor += 1;
+      continue;
+    }
+    let byte = bytes[cursor];
+    if quotes.step(byte) {
+      if matches!(byte, b'[' | b'{') {
+        depth += 1;
+      } else if matches!(byte, b']' | b'}') {
+        depth = depth.saturating_sub(1);
+      }
+    }
+    cursor += 1;
+  }
+  entries
+}
+
 pub(crate) fn scan_toml_array_string_tokens(raw: &str, array_span: ByteSpan) -> Vec<ByteSpan> {
   let bytes = raw.as_bytes();
   let mut index = (array_span.start() + 1).min(bytes.len());
@@ -241,57 +345,6 @@ struct RawTomlHeader {
   is_array: bool,
   header_line: usize,
   header_span: ByteSpan,
-}
-
-fn scan_toml_sections_list(raw: &str, lines: &LineIndex) -> Vec<ScannedSection> {
-  let mut sections: Vec<ScannedSection> = Vec::new();
-  let mut active_section: Option<usize> = None;
-  let mut nesting_depth = 0usize;
-
-  for line_no in 1..=lines.line_count() {
-    let raw_line = lines.line_text(raw, line_no);
-    let stripped_raw = strip_toml_line_comment(raw_line);
-    let stripped = stripped_raw.trim();
-    if stripped.is_empty() {
-      continue;
-    }
-    if nesting_depth > 0 {
-      nesting_depth = update_toml_nesting(nesting_depth, stripped);
-      if let Some(section_index) = active_section
-        && let Some(last) = sections[section_index].keys.last_mut()
-      {
-        last.end_line = line_no;
-      }
-      continue;
-    }
-    if stripped.starts_with("[[") {
-      active_section = None;
-      continue;
-    }
-    if stripped.starts_with('[') && stripped.ends_with(']') && stripped.len() > 2 {
-      let inner = &stripped[1..stripped.len() - 1];
-      let name = split_toml_dotted_header(inner).join(".");
-      sections.push(ScannedSection { name, header_line: line_no, keys: Vec::new() });
-      active_section = Some(sections.len() - 1);
-      continue;
-    }
-    if let Some((raw_key, rhs)) = split_toml_key_value(stripped_raw) {
-      let key_trim = raw_key.trim();
-      let lead = raw_key.len() - raw_key.trim_start().len();
-      let key_start = lines.line_start(line_no) + lead;
-      let key_span = ByteSpan::new(key_start, key_start + key_trim.len());
-      if let Some(section_index) = active_section {
-        sections[section_index].keys.push(ScannedSectionKey {
-          key: unquote_toml_key(key_trim).to_owned(),
-          key_span,
-          start_line: line_no,
-          end_line: line_no,
-        });
-      }
-      nesting_depth = update_toml_nesting(0, rhs);
-    }
-  }
-  sections
 }
 
 fn find_toml_key_delimited_span(
@@ -402,6 +455,32 @@ fn strip_toml_line_comment(line: &str) -> &str {
     }
   }
   line
+}
+
+fn parse_inline_table_entry(
+  raw: &str,
+  start: usize,
+  end: usize,
+) -> Option<ScannedInlineTableEntry> {
+  let fragment = &raw[start..end];
+  let lead = fragment.len() - fragment.trim_start().len();
+  let trimmed = fragment.trim();
+  if trimmed.is_empty() {
+    return None;
+  }
+  let entry_start = start + lead;
+  let entry_end = entry_start + trimmed.len();
+  let (raw_key, raw_value) = split_toml_key_value(trimmed)?;
+  let key_trim = raw_key.trim();
+  let value_trim = raw_value.trim();
+  let value_lead = raw_value.len() - raw_value.trim_start().len();
+  let value_start = entry_start + raw_key.len() + 1 + value_lead;
+  Some(ScannedInlineTableEntry {
+    key: unquote_toml_key(key_trim).to_owned(),
+    key_span: ByteSpan::new(entry_start, entry_start + key_trim.len()),
+    value_span: ByteSpan::new(value_start, value_start + value_trim.len()),
+    entry_span: ByteSpan::new(entry_start, entry_end),
+  })
 }
 
 fn split_toml_key_value(line: &str) -> Option<(&str, &str)> {

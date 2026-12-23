@@ -3,6 +3,8 @@
 
 use crate::config::{TarskiConfig, collect_dir_stems, has_extension};
 use crate::diagnostics::{Diagnostic, RepoPath};
+use crate::rules::comments::is_test_case_filename;
+use crate::rules::naming::CompiledNamingPolicy;
 use crate::vfs::RepoVfs;
 
 pub(super) fn check_filenames_barrels_and_extensions(
@@ -48,6 +50,36 @@ pub(super) fn check_filenames_barrels_and_extensions(
         "filename-snake-case",
         format!("Code filename '{file_name}' must use a `snake_case` stem."),
       ));
+    }
+    if is_code_file(file_name)
+      && !is_test_case_filename(file_path.as_str())
+      && has_reserved_test_segment(file_name)
+    {
+      diagnostics.push(Diagnostic::error(
+        file_path,
+        1,
+        "filename-reserved-test-segment",
+        format!(
+          "Non-test code filename '{file_name}' must not contain `_test` or `_tests` segments; reserve them for `<stem>_test.*` test suites."
+        ),
+      ));
+    }
+    if is_code_file(file_name)
+      && let Some(stem) = naming_checked_code_stem(file_name)
+      && let Some(policy) = CompiledNamingPolicy::for_path(&config.naming, file_path)
+    {
+      let checked_stem = if is_test_case_filename(file_path.as_str()) {
+        stem.strip_suffix("_test").unwrap_or(stem)
+      } else {
+        stem
+      };
+      if !checked_stem.is_empty() {
+        policy.check_identifier(1, None, checked_stem, diagnostics);
+      }
+    } else if let Some(stem) = naming_checked_non_code_stem(file_name)
+      && let Some(policy) = CompiledNamingPolicy::for_path(&config.naming, file_path)
+    {
+      policy.check_path_segment(file_path, None, stem, diagnostics);
     }
   }
 }
@@ -148,16 +180,22 @@ pub(super) fn check_dir_stems_and_empty_dirs(
   }
 }
 
-pub(super) fn check_dir_naming(vfs: &RepoVfs, diagnostics: &mut Vec<Diagnostic>) {
+pub(super) fn check_dir_naming(
+  vfs: &RepoVfs,
+  config: &TarskiConfig,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
   for dir in vfs.dirs() {
     if let Some(message) = validate_dir_segment(vfs, dir.as_str()) {
       diagnostics.push(Diagnostic::error(dir, 1, "dir-naming", message));
     }
+    check_dir_segment_naming(config, dir, dir, None, diagnostics);
   }
 }
 
 pub(super) fn check_dir_naming_for_file(
   vfs: &RepoVfs,
+  config: &TarskiConfig,
   path: &RepoPath,
   diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -175,6 +213,30 @@ pub(super) fn check_dir_naming_for_file(
       diagnostics
         .push(Diagnostic::error(path, 1, "dir-naming", message).with_waiver_target(&dir_path));
     }
+    check_dir_segment_naming(config, path, &dir_path, Some(&dir_path), diagnostics);
+  }
+}
+
+fn check_dir_segment_naming(
+  config: &TarskiConfig,
+  report_file: &RepoPath,
+  dir_path: &RepoPath,
+  waiver_target: Option<&RepoPath>,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  let segment = dir_path.as_str().rsplit_once('/').map_or(dir_path.as_str(), |(_, leaf)| leaf);
+  if segment.starts_with('.') || config.naming.allowed_directories.contains(segment) {
+    return;
+  }
+  let checked_segment = if segment.len() > "_test".len() {
+    segment.strip_suffix("_test").unwrap_or(segment)
+  } else {
+    segment
+  };
+  if !checked_segment.is_empty()
+    && let Some(policy) = CompiledNamingPolicy::for_path(&config.naming, dir_path)
+  {
+    policy.check_path_segment(report_file, waiver_target, checked_segment, diagnostics);
   }
 }
 
@@ -201,6 +263,33 @@ fn is_valid_code_filename(file_name: &str) -> bool {
     && stem.chars().all(|character| {
       character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
     })
+}
+
+fn has_reserved_test_segment(file_name: &str) -> bool {
+  let Some(stem) = naming_checked_code_stem(file_name) else {
+    return false;
+  };
+  stem.split('_').skip(1).any(|segment| matches!(segment, "test" | "tests"))
+}
+
+fn naming_checked_code_stem(file_name: &str) -> Option<&str> {
+  if matches!(file_name, "__init__.py" | "__main__.py") || file_name.ends_with(".d.ts") {
+    return None;
+  }
+  let without_extension = strip_known_code_extension(file_name);
+  let stem = without_extension.strip_suffix(".config").unwrap_or(without_extension);
+  (!stem.is_empty()).then_some(stem)
+}
+
+fn naming_checked_non_code_stem(file_name: &str) -> Option<&str> {
+  if file_name.starts_with('.') {
+    return None;
+  }
+  let (stem, extension) = file_name.rsplit_once('.')?;
+  if !matches!(extension, "css" | "html" | "md" | "svg" | "txt" | "yaml" | "yml") {
+    return None;
+  }
+  (!stem.is_empty()).then_some(stem)
 }
 
 fn strip_known_code_extension(file_name: &str) -> &str {

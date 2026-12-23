@@ -22,8 +22,10 @@ use self::config::{
   GOVERNED_MARKDOWN_DIRS,
   GOVERNED_MARKDOWN_ROOT_FILES,
   GeneralConfig,
+  NamingConfig,
   ProjectIdentityConfig,
   ProofsConfig,
+  ScopedNamingRule,
   TargetSpec,
   TarskiConfig,
   ThresholdSpec,
@@ -268,6 +270,7 @@ pub fn resolve_proof_links_in_file(
 pub fn watched_inputs(config: &TarskiConfig) -> WatchedInputs {
   let TarskiConfig {
     general,
+    naming,
     proofs,
     project,
     portable_roots,
@@ -276,6 +279,8 @@ pub fn watched_inputs(config: &TarskiConfig) -> WatchedInputs {
     thresholds,
     contracts,
   } = config;
+  let NamingConfig { allowed_compounds: _, allowed_directories: _, banned_subwords: _, scoped } =
+    naming;
   let ProjectIdentityConfig {
     banned_project_identifiers: _,
     portable_exempt_paths: _,
@@ -289,7 +294,7 @@ pub fn watched_inputs(config: &TarskiConfig) -> WatchedInputs {
     topology::DICTIONARY_FILE_EXTENSION,
   )]);
   let (workspace_wide_trees, tree_roots, target_path_globs) =
-    collect_watched_trees(topology, portable_roots, targets, &mut exact_files);
+    collect_watched_trees(topology, portable_roots, targets, scoped, &mut exact_files);
 
   let mut tree_extensions: Vec<&'static str> = lang::ANALYZED_SOURCE_EXTENSIONS
     .iter()
@@ -386,6 +391,7 @@ fn collect_watched_trees(
   topology: &TopologyConfig,
   portable_roots: &[String],
   targets: &[TargetSpec],
+  scoped_naming: &[ScopedNamingRule],
   exact_files: &mut BTreeSet<RepoPath>,
 ) -> (bool, BTreeSet<RepoPath>, BTreeSet<String>) {
   let TopologyConfig {
@@ -414,6 +420,16 @@ fn collect_watched_trees(
         &mut tree_roots,
         &mut target_path_globs,
       );
+    }
+    for ScopedNamingRule { banned_subwords: _, exclude_paths: _, paths } in scoped_naming {
+      for pattern in paths {
+        classify_watch_pattern(
+          pattern,
+          &mut workspace_wide_trees,
+          &mut tree_roots,
+          &mut target_path_globs,
+        );
+      }
     }
     for TargetSpec {
       artifact_deps: _,

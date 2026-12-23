@@ -13,6 +13,7 @@ pub(crate) use self::word_lists::{DICTIONARIES_DIR_PREFIX, DICTIONARY_FILE_EXTEN
 use self::word_lists::{check_dictionary_word_lists, is_dictionary_file};
 use super::config_fix::{
   RULE_CONFIG_SORTED,
+  check_jsonc_duplicate_keys,
   check_jsonc_string_array_sorted,
   find_object_property,
   find_object_property_with_key_span,
@@ -97,6 +98,7 @@ fn check_cspell_config(
   with_parsed_jsonc_root_object(config_path, raw, |source_context, root_object, comments| {
     let config_context = CspellConfigContext { source_context, comments };
 
+    check_jsonc_duplicate_keys(source_context, root_object, diagnostics);
     check_forbidden_inline_word_lists(config_path, raw, root_object, "root", diagnostics);
     for root_array_key in ["dictionaries", "flagWords", "ignorePaths", "ignoreRegExpList"] {
       if let Some(Expression::ArrayExpression(array_expression)) =

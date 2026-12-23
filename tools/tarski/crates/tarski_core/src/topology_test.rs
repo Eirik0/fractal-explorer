@@ -5,15 +5,178 @@ use crate::CheckDomain;
 use crate::config::{
   ContractSpec,
   GeneralConfig,
+  NamingConfig,
+  ReplacementHints,
   Stratum,
   TargetSpec,
   TarskiConfig,
   TopologyConfig,
   collect_dir_stems,
+  tokenize_subwords,
 };
 use crate::diagnostics::{Diagnostic, RepoPath, TarskiError};
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
+
+#[test]
+fn strips_test_suite_suffix_before_checking_filename_identifier_subwords() {
+  let vfs = RepoVfs::from_utf8_memory([
+    ("crates/core/tests/it/cfg_test.rs", "#[test]\nfn ok() {}\n"),
+    ("crates/core/src/render_cfg_test.rs", "#[test]\nfn ok() {}\n"),
+    ("crates/core/src/render_cfg.rs", "pub fn ok() {}\n"),
+    ("crates/core/src/test_attributes.rs", "pub fn ok() {}\n"),
+    ("crates/core/src/test_attributes_test.rs", "#[test]\nfn ok() {}\n"),
+  ]);
+  let config = TarskiConfig {
+    naming: NamingConfig {
+      allowed_compounds: vec![tokenize_subwords("cfg_test")],
+      allowed_directories: BTreeSet::from(["src".to_owned()]),
+      banned_subwords: BTreeMap::from([(
+        "cfg".to_owned(),
+        ReplacementHints::new(vec!["config".to_owned()]),
+      )]),
+      scoped: Vec::new(),
+    },
+    ..TarskiConfig::default()
+  };
+
+  let batch: Vec<String> = check_topology_domain(&vfs, &config)
+    .expect("batch topology")
+    .into_iter()
+    .filter(|d| d.rule == "identifier-subword")
+    .map(|d| d.file.as_str().to_owned())
+    .collect();
+  assert_eq!(
+    batch,
+    vec![
+      "crates/core/src/render_cfg.rs",
+      "crates/core/src/render_cfg_test.rs",
+      "crates/core/tests/it/cfg_test.rs",
+    ]
+  );
+
+  for expected_path in ["crates/core/src/render_cfg_test.rs", "crates/core/tests/it/cfg_test.rs"] {
+    let repo_path = RepoPath::new(expected_path);
+    let naming_count = crate::check_file(&vfs, &config, &repo_path)
+      .expect("check_file")
+      .into_iter()
+      .filter(|d| d.rule == "identifier-subword")
+      .count();
+    assert_eq!(naming_count, 1, "expected identifier-subword on {expected_path}");
+  }
+}
+
+#[test]
+fn checks_directory_segments_and_non_code_filenames_with_allowed_directories_and_check_file_parity()
+{
+  let vfs = RepoVfs::from_utf8_memory([
+    (".github/workflows/ci.yaml", "name: ci\n"),
+    ("crates/core/src/lib.rs", "pub fn ok() {}\n"),
+    ("crates/core/src/my_cfg/item.rs", "pub fn ok() {}\n"),
+    ("crates/core/src/render_cfg_test/cases_test.rs", "#[test]\nfn ok() {}\n"),
+    ("crates/core/src/dir_math/item.rs", "pub fn ok() {}\n"),
+    ("docs/ws-notes.md", "# Notes\n"),
+    ("docs/opt-in.md", "# Opt In\n"),
+    ("tools/my-msg-tool/style.css", "body { color: #000; }\n"),
+  ]);
+  let config = TarskiConfig {
+    naming: NamingConfig {
+      allowed_compounds: vec![tokenize_subwords("cfg_test"), tokenize_subwords("opt_in")],
+      allowed_directories: BTreeSet::from(["src".to_owned()]),
+      banned_subwords: BTreeMap::from([
+        ("cfg".to_owned(), ReplacementHints::new(vec!["config".to_owned()])),
+        ("msg".to_owned(), ReplacementHints::new(vec!["message".to_owned()])),
+        ("opt".to_owned(), ReplacementHints::new(vec!["option".to_owned(), "options".to_owned()])),
+        ("src".to_owned(), ReplacementHints::new(vec!["source".to_owned()])),
+        (
+          "ws".to_owned(),
+          ReplacementHints::new(vec![
+            "websocket".to_owned(),
+            "whitespace".to_owned(),
+            "workspace".to_owned(),
+          ]),
+        ),
+      ]),
+      scoped: vec![crate::config::ScopedNamingRule {
+        banned_subwords: BTreeMap::from([(
+          "dir".to_owned(),
+          ReplacementHints::new(vec!["direction".to_owned()]),
+        )]),
+        exclude_paths: Vec::new(),
+        paths: vec!["crates/core/**".to_owned()],
+      }],
+    },
+    ..TarskiConfig::default()
+  };
+
+  let batch: Vec<(String, String)> = check_topology_domain(&vfs, &config)
+    .expect("batch topology")
+    .into_iter()
+    .filter(|d| d.rule == "identifier-subword")
+    .map(|d| (d.file.as_str().to_owned(), d.message))
+    .collect();
+  assert_eq!(
+    batch,
+    vec![
+      (
+        "docs/ws-notes.md".to_owned(),
+        "Subword 'ws' in 'ws-notes' is banned; use 'websocket', 'whitespace', or 'workspace'."
+          .to_owned(),
+      ),
+      (
+        "crates/core/src/dir_math".to_owned(),
+        "Subword 'dir' in 'dir_math' is banned; use 'direction'.".to_owned(),
+      ),
+      (
+        "crates/core/src/my_cfg".to_owned(),
+        "Subword 'cfg' in 'my_cfg' is banned; use 'config'.".to_owned(),
+      ),
+      (
+        "crates/core/src/render_cfg_test".to_owned(),
+        "Subword 'cfg' in 'render_cfg' is banned; use 'config'.".to_owned(),
+      ),
+      (
+        "tools/my-msg-tool".to_owned(),
+        "Subword 'msg' in 'my-msg-tool' is banned; use 'message'.".to_owned(),
+      ),
+    ]
+  );
+
+  // `check_file` parity: ancestor directory subword diagnostics attach the directory waiver target.
+  let config_file = RepoPath::new("crates/core/src/my_cfg/item.rs");
+  let config_diagnostics: Vec<Diagnostic> = crate::check_file(&vfs, &config, &config_file)
+    .expect("check_file")
+    .into_iter()
+    .filter(|d| d.rule == "identifier-subword")
+    .collect();
+  assert_eq!(config_diagnostics.len(), 1, "{config_diagnostics:?}");
+  assert_eq!(config_diagnostics[0].file, config_file);
+  assert_eq!(
+    config_diagnostics[0].waiver_target.as_ref().map(RepoPath::as_str),
+    Some("crates/core/src/my_cfg")
+  );
+
+  let suite_file = RepoPath::new("crates/core/src/render_cfg_test/cases_test.rs");
+  let suite_diagnostics: Vec<Diagnostic> = crate::check_file(&vfs, &config, &suite_file)
+    .expect("check_file suite")
+    .into_iter()
+    .filter(|d| d.rule == "identifier-subword")
+    .collect();
+  assert_eq!(suite_diagnostics.len(), 1, "{suite_diagnostics:?}");
+  assert_eq!(suite_diagnostics[0].file, suite_file);
+  assert_eq!(
+    suite_diagnostics[0].waiver_target.as_ref().map(RepoPath::as_str),
+    Some("crates/core/src/render_cfg_test")
+  );
+
+  let ok_file = RepoPath::new("docs/opt-in.md");
+  let ok_diagnostics: Vec<Diagnostic> = crate::check_file(&vfs, &config, &ok_file)
+    .expect("check_file opt-in")
+    .into_iter()
+    .filter(|d| d.rule == "identifier-subword")
+    .collect();
+  assert!(ok_diagnostics.is_empty(), "{ok_diagnostics:?}");
+}
 
 fn check_topology_domain(
   vfs: &RepoVfs,
@@ -215,6 +378,7 @@ export const cleanDomainFake = 1;
   assert!(rules.contains("banned-extension"));
   assert!(rules.contains("banned-barrel"));
   assert!(rules.contains("banned-hub-stem"));
+  assert!(rules.contains("filename-reserved-test-segment"));
   assert!(
     diagnostics
       .iter()

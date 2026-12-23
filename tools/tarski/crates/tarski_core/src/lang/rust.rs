@@ -7,6 +7,7 @@ mod derives;
 mod docs;
 mod hygiene;
 mod imports;
+mod naming;
 mod outline;
 mod safety;
 mod spacing;
@@ -67,6 +68,7 @@ pub(super) fn check_rust_file(
   let source_context = SourceLineContext { path, source, lines: &line_index };
   let comment_spans: Vec<ByteSpan> = spanned_comments.iter().map(|c| c.span).collect();
   spacing::check_rust_item_spacing(&source_context, &comment_spans, &parsed, diagnostics);
+  naming::check_rust_naming(path, source, &parsed, context.config, diagnostics);
   if is_test_suite {
     attribute_order::check_rust_attribute_order(&source_context, &parsed, diagnostics);
     derives::check_rust_derives(&source_context, &parsed, diagnostics);

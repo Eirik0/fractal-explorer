@@ -36,7 +36,7 @@ pub(crate) const ROOT_PARITY_FILES: &[&str] = &[
 pub(crate) const TREE_WATCHED_FILENAMES: &[&str] =
   &[config_sort::CARGO_MANIFEST_NAME, "package.json", "tsconfig*.json"];
 pub(crate) const TREE_WATCHED_EXTRA_EXTENSIONS: &[&str] =
-  &["json", "toml", DICTIONARY_FILE_EXTENSION, "yaml", "yml"];
+  &["json", "svg", "toml", DICTIONARY_FILE_EXTENSION, "yaml", "yml"];
 
 pub(crate) fn check_topology_non_rust(
   vfs: &RepoVfs,
@@ -48,7 +48,7 @@ pub(crate) fn check_topology_non_rust(
   naming_and_budgets::check_filenames_barrels_and_extensions(config, files, &mut diagnostics);
   naming_and_budgets::check_file_budgets(vfs, config, &mut diagnostics);
   naming_and_budgets::check_dir_stems_and_empty_dirs(vfs, config, &mut diagnostics);
-  naming_and_budgets::check_dir_naming(vfs, &mut diagnostics);
+  naming_and_budgets::check_dir_naming(vfs, config, &mut diagnostics);
   strata_and_deps::check_stratum_import_isolation(vfs, config, &mut diagnostics)?;
   strata_and_deps::check_s1_dependency_bounds(vfs, config, None, &mut diagnostics)?;
   target_dag::check_target_dag_and_portability(vfs, config, &mut diagnostics)?;
@@ -78,7 +78,7 @@ pub(crate) fn check_topology_file(
     std::slice::from_ref(path),
     &mut diagnostics,
   );
-  naming_and_budgets::check_dir_naming_for_file(vfs, path, &mut diagnostics);
+  naming_and_budgets::check_dir_naming_for_file(vfs, config, path, &mut diagnostics);
   naming_and_budgets::check_single_file_budget(vfs, config, path, &mut diagnostics);
   strata_and_deps::check_single_stratum_import_file(vfs, config, path, &mut diagnostics)?;
   strata_and_deps::check_s1_dependency_bounds(vfs, config, Some(path), &mut diagnostics)?;

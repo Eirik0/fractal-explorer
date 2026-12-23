@@ -3,6 +3,7 @@
 
 mod guards;
 mod hygiene;
+mod naming;
 mod outline;
 mod syntax;
 
@@ -78,6 +79,7 @@ pub(super) fn check_python_file(
   }
 
   let body = &parsed.syntax().body;
+  naming::check_python_naming(path, content, body, config, diagnostics);
   if is_test_suite {
     check_python_test_properties(path, content, body, diagnostics);
   } else {

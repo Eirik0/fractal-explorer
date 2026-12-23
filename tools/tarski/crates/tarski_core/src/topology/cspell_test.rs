@@ -331,3 +331,39 @@ tombi
   check_cspell_and_dictionaries(&trailing_comment_vfs, &mut ok_diagnostics)
     .expect("trailing comment on single root object must parse cleanly");
 }
+
+#[test]
+fn detects_duplicate_jsonc_keys_and_checks_last_key_wins_in_batch_and_check_file() {
+  let raw_cspell = r##"{
+  "version": "0.2",
+  "minWordLength": 3,
+  "ignoreRegExpList": ["#[0-9a-fA-F]{3,8}\\b", "0x[0-9a-fA-F_]+"],
+  "minWordLength": 3,
+  "ignoreRegExpList": ["0x[0-9a-fA-F_]+", "#[0-9a-fA-F]{3,8}\\b"]
+}
+"##;
+  let vfs = RepoVfs::from_utf8_memory([(".cspell.json", raw_cspell)]);
+  let cspell_path = RepoPath::new(".cspell.json");
+  let mut batch_diagnostics = Vec::new();
+  check_cspell_and_dictionaries(&vfs, &mut batch_diagnostics).expect("batch cspell");
+  let mut file_diagnostics = Vec::new();
+  check_cspell_and_dictionaries_file(&vfs, &cspell_path, &mut file_diagnostics)
+    .expect("file cspell");
+
+  assert_eq!(file_diagnostics, batch_diagnostics);
+  let duplicate_keys: Vec<&str> = batch_diagnostics
+    .iter()
+    .filter(|d| d.rule == "config-sorted" && d.message.contains("Duplicate JSONC key"))
+    .map(|d| {
+      let span = d.span.expect("duplicate key span");
+      &raw_cspell[span.start()..span.end()]
+    })
+    .collect();
+  assert_eq!(duplicate_keys, vec!["\"minWordLength\"", "\"ignoreRegExpList\""]);
+  assert!(
+    batch_diagnostics
+      .iter()
+      .any(|d| d.rule == "config-sorted" && d.message.contains("Unsorted entry")),
+    "last-key-wins must still catch unsorted trailing ignoreRegExpList: {batch_diagnostics:?}"
+  );
+}

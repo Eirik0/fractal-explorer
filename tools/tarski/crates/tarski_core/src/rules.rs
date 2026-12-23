@@ -2,6 +2,7 @@
 //! `#[cfg(test)]` AST predicates, and Tarjan Call-DAG Stepdown).
 
 pub(crate) mod comments;
+pub(crate) mod naming;
 pub(crate) mod ordering;
 pub(crate) mod proof_links;
 pub(crate) mod proof_symbols;

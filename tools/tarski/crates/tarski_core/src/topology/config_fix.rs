@@ -31,7 +31,12 @@ use crate::rules::text_fix::{
   permute_comma_normalized_slots,
   permute_slots,
 };
-use crate::toml_scan::{is_toml_comment_line, scan_toml_array_string_tokens};
+use crate::toml_scan::{
+  ScannedInlineTableEntry,
+  ScannedSectionKey,
+  is_toml_comment_line,
+  scan_toml_array_string_tokens,
+};
 
 pub(super) const RULE_CONFIG_SORTED: &str = "config-sorted";
 const JSONC_WRAP_PREFIX: &str = "const _cfg = ";
@@ -154,6 +159,59 @@ pub(super) fn build_cargo_section_edits(
     return Vec::new();
   }
   vec![TextEdit::new(context.path, full_start, full_end, replacement)]
+}
+
+pub(super) fn build_toml_section_key_sort_edits(
+  context: &SourceLineContext<'_>,
+  header_line: usize,
+  entries: &[ScannedSectionKey],
+) -> Vec<TextEdit> {
+  if entries.len() < 2 {
+    return Vec::new();
+  }
+  let raw = context.source;
+  let mut order: Vec<usize> = (0..entries.len()).collect();
+  order.sort_by(|&a, &b| entries[a].key.cmp(&entries[b].key));
+
+  let line_ranges: Vec<(usize, usize)> =
+    entries.iter().map(|entry| (entry.start_line, entry.end_line)).collect();
+  let Some((slots, _)) = collect_toml_section_slots(context, header_line, &line_ranges, &order)
+  else {
+    return Vec::new();
+  };
+
+  let sorted_texts: Vec<String> = order
+    .iter()
+    .map(|&original| raw[slots[original].start()..slots[original].end()].to_owned())
+    .collect();
+  permute_slots(context.path, raw, &slots, &sorted_texts)
+}
+
+pub(super) fn build_toml_inline_table_sort_edits(
+  context: &SourceLineContext<'_>,
+  table_span: ByteSpan,
+  entries: &[ScannedInlineTableEntry],
+) -> Vec<TextEdit> {
+  if entries.len() < 2 || context.source[table_span.start()..table_span.end()].contains('#') {
+    return Vec::new();
+  }
+  let open_line = context.lines.line_at_offset(table_span.start());
+  let close_line =
+    context.lines.line_at_offset(table_span.end().saturating_sub(1).max(table_span.start()));
+  if open_line != close_line {
+    return Vec::new();
+  }
+  let mut order: Vec<usize> = (0..entries.len()).collect();
+  order.sort_by(|&a, &b| entries[a].key.cmp(&entries[b].key));
+  let slots: Vec<ByteSpan> = entries.iter().map(|entry| entry.entry_span).collect();
+  let sorted_texts: Vec<String> = order
+    .iter()
+    .map(|&original| {
+      let span = entries[original].entry_span;
+      context.source[span.start()..span.end()].to_owned()
+    })
+    .collect();
+  permute_slots(context.path, context.source, &slots, &sorted_texts)
 }
 
 pub(super) fn build_toml_table_array_edits(
@@ -372,6 +430,14 @@ pub(super) fn emit_pending_violations(
   }
 }
 
+pub(super) fn check_jsonc_duplicate_keys(
+  context: &SourceLineContext<'_>,
+  root_object: &ObjectExpression<'_>,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  check_jsonc_object_duplicate_keys(context, root_object, diagnostics);
+}
+
 pub(super) fn find_object_property<'a, 'b>(
   object: &'b ObjectExpression<'a>,
   target: &str,
@@ -452,6 +518,59 @@ fn collect_toml_section_slots(
     slots.push(ByteSpan::new(lines.line_start(unit_start), lines.line_content_end(raw, end_line)));
   }
   Some((slots, has_any_unattached_comment))
+}
+
+fn check_jsonc_object_duplicate_keys(
+  context: &SourceLineContext<'_>,
+  object: &ObjectExpression<'_>,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+  for property_kind in &object.properties {
+    let ObjectPropertyKind::ObjectProperty(property) = property_kind else {
+      continue;
+    };
+    if let Some(key) = extract_property_key_name(&property.key) {
+      let (line, span) = line_at_oxc_span(context.source, property.key.span());
+      if let Some(&first_line) = seen.get(&key) {
+        let mut diagnostic = Diagnostic::error(
+          context.path,
+          line,
+          RULE_CONFIG_SORTED,
+          format!(
+            "Duplicate JSONC key '{key}' after line {first_line}; remove the duplicate property."
+          ),
+        );
+        if let Some(key_span) = span {
+          diagnostic = diagnostic.with_span(key_span);
+        }
+        diagnostics.push(diagnostic);
+      } else {
+        seen.insert(key, line);
+      }
+    }
+    check_jsonc_expression_duplicate_keys(context, &property.value, diagnostics);
+  }
+}
+
+fn check_jsonc_expression_duplicate_keys(
+  context: &SourceLineContext<'_>,
+  expression: &Expression<'_>,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  match expression {
+    Expression::ObjectExpression(nested_object) => {
+      check_jsonc_object_duplicate_keys(context, nested_object, diagnostics);
+    }
+    Expression::ArrayExpression(array_expression) => {
+      for element in &array_expression.elements {
+        if let Some(item_expression) = element.as_expression() {
+          check_jsonc_expression_duplicate_keys(context, item_expression, diagnostics);
+        }
+      }
+    }
+    _ => {}
+  }
 }
 
 fn permute_multiline_toml_array(

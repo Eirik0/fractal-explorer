@@ -1,8 +1,10 @@
 use super::{
   collect_cargo_dep_tables,
   find_toml_key_array_span,
+  find_toml_key_inline_table_span,
   find_toml_key_string_span,
   scan_toml_array_string_tokens,
+  scan_toml_inline_table_entries,
   scan_toml_sections_detailed,
   scan_toml_single_section_ranges,
   scan_toml_table_array_blocks,
@@ -92,4 +94,24 @@ cc = \"1.0\"
   let all_sections: Vec<String> =
     collect_cargo_dep_tables(&parsed, true).into_iter().map(|(section, _)| section).collect();
   assert!(all_sections.contains(&"dev-dependencies".to_owned()), "{all_sections:?}");
+}
+
+#[test]
+fn scans_inline_table_entries_including_nested_string_arrays() {
+  let raw = "\
+[[naming.scoped]]
+banned_subwords = { dir = \"direction\", ws = [\"websocket\", \"whitespace\", \"workspace\"] }
+paths = [\"crates/**\"]
+";
+  let lines = LineIndex::new(raw);
+  let span = find_toml_key_inline_table_span(raw, &lines, (2, 3), "banned_subwords").unwrap();
+  let entries = scan_toml_inline_table_entries(raw, span);
+  assert_eq!(entries.len(), 2);
+  assert_eq!(entries[0].key, "dir");
+  assert_eq!(&raw[entries[0].value_span.start()..entries[0].value_span.end()], "\"direction\"");
+  assert_eq!(entries[1].key, "ws");
+  assert_eq!(
+    &raw[entries[1].value_span.start()..entries[1].value_span.end()],
+    "[\"websocket\", \"whitespace\", \"workspace\"]"
+  );
 }

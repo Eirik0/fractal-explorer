@@ -345,3 +345,81 @@ fn diagnostics_and_edits_share_vfs_repo_path_arc_across_analyzers() {
     assert!(checked_files.contains(expected), "missing ptr_eq check for `{expected}`");
   }
 }
+
+#[test]
+fn check_file_and_check_vfs_enforce_identifier_subword_across_filenames_and_all_languages() {
+  let policy = format!(
+    "{MINIMAL_POLICY}\n[naming]\nallowed_compounds = [\"cfg_test\", \"tmp_path\"]\n\n[naming.banned_subwords]\nbuf = \"buffer\"\ncfg = \"config\"\n"
+  );
+  let project = "\
+[[naming.scoped]]
+banned_subwords = { dir = \"direction\" }
+exclude_paths = [\"**/build.config.ts\"]
+paths = [\"crates/core/**\"]
+";
+  let vfs = RepoVfs::from_utf8_memory([
+    ("tarski.toml", policy.as_str()),
+    ("project.toml", project),
+    (
+      "crates/core/src/bad_buf.rs",
+      "pub fn light_dir() -> u32 {\n  let raw_cfg = 1;\n  raw_cfg\n}\n",
+    ),
+    ("crates/core/src/bad_buf_test.rs", "#[test]\nfn light_dir_works() {}\n"),
+    ("crates/core/src/ambient.d.ts", "export declare const rawBuf: number;\n"),
+    ("crates/core/build.config.ts", "export const outDir = \"dist\";\n"),
+    ("ui/src/view.ts", "export function readBuf(): number {\n  return 1;\n}\n"),
+    ("ui/src/view_test.ts", "export const ok = 1;\n"),
+    ("tools/check.py", "def read_cfg(tmp_path: str) -> str:\n  return tmp_path\n"),
+    ("tools/check_test.py", "def test_ok() -> None:\n  pass\n"),
+    ("tools/bad_test_module.py", "X = 1\n"),
+    ("tools/prop_tests.rs", "pub const X: u32 = 1;\n"),
+  ]);
+  let config = load_config_from_vfs(&vfs).unwrap();
+
+  let rust_file = check_file(&vfs, &config, &RepoPath::new("crates/core/src/bad_buf.rs")).unwrap();
+  assert!(
+    rust_file.iter().any(|d| d.rule == "identifier-subword" && d.message.contains("'buf'")),
+    "expected filename subword diagnostic: {rust_file:?}"
+  );
+  assert!(
+    rust_file.iter().any(|d| d.rule == "identifier-subword" && d.message.contains("'dir'")),
+    "expected scoped dir diagnostic: {rust_file:?}"
+  );
+  assert!(
+    rust_file.iter().any(|d| d.rule == "identifier-subword" && d.message.contains("'cfg'")),
+    "expected root cfg diagnostic: {rust_file:?}"
+  );
+
+  let ambient = check_file(&vfs, &config, &RepoPath::new("crates/core/src/ambient.d.ts")).unwrap();
+  assert!(!ambient.iter().any(|d| d.rule == "identifier-subword"), "{ambient:?}");
+
+  let build = check_file(&vfs, &config, &RepoPath::new("crates/core/build.config.ts")).unwrap();
+  assert!(!build.iter().any(|d| d.rule == "identifier-subword"), "{build:?}");
+
+  let ts_file = check_file(&vfs, &config, &RepoPath::new("ui/src/view.ts")).unwrap();
+  assert!(
+    ts_file.iter().any(|d| d.rule == "identifier-subword" && d.message.contains("readBuf")),
+    "{ts_file:?}"
+  );
+
+  let py_file = check_file(&vfs, &config, &RepoPath::new("tools/check.py")).unwrap();
+  assert!(
+    py_file.iter().any(|d| d.rule == "identifier-subword" && d.message.contains("read_cfg")),
+    "{py_file:?}"
+  );
+  assert!(
+    !py_file.iter().any(|d| d.message.contains("tmp_path")),
+    "tmp_path compound must stay allowed: {py_file:?}"
+  );
+
+  let reserved_py = check_file(&vfs, &config, &RepoPath::new("tools/bad_test_module.py")).unwrap();
+  assert!(
+    reserved_py.iter().any(|d| d.rule == "filename-reserved-test-segment"),
+    "{reserved_py:?}"
+  );
+  let reserved_rs = check_file(&vfs, &config, &RepoPath::new("tools/prop_tests.rs")).unwrap();
+  assert!(
+    reserved_rs.iter().any(|d| d.rule == "filename-reserved-test-segment"),
+    "{reserved_rs:?}"
+  );
+}

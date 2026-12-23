@@ -12,8 +12,11 @@ use super::config_fix::{
   TomlTableBlock,
   build_cargo_section_edits,
   build_jsonc_container_sort_edits,
+  build_toml_inline_table_sort_edits,
+  build_toml_section_key_sort_edits,
   build_toml_string_array_edits,
   build_toml_table_array_edits,
+  check_jsonc_duplicate_keys,
   emit_pending_violations,
   extract_property_key_name,
   find_object_property,
@@ -25,8 +28,12 @@ use crate::config::{DEFAULT_CONFIG_NAME, TarskiConfig, line_number_at_offset};
 use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath, TarskiError, TextEdit};
 use crate::rules::text_fix::{LineIndex, PendingViolation, SourceLineContext};
 use crate::toml_scan::{
+  ScannedSection,
   find_toml_key_array_span,
+  find_toml_key_inline_table_span,
+  scan_toml_inline_table_entries,
   scan_toml_sections_detailed,
+  scan_toml_sections_list,
   scan_toml_single_section_ranges,
   scan_toml_table_array_blocks,
 };
@@ -237,6 +244,7 @@ fn check_oxlintrc_json(
   diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(), TarskiError> {
   with_parsed_jsonc_root_object(path, raw, |context, root_object, comments| {
+    check_jsonc_duplicate_keys(context, root_object, diagnostics);
     if let Some(Expression::ObjectExpression(rules_object)) =
       find_object_property(root_object, "rules")
     {
@@ -268,6 +276,7 @@ fn check_tarski_toml(
     .map_err(|error| TarskiError::Parse { path: path.clone(), message: error.to_string() })?;
   let lines = LineIndex::new(raw);
   let context = SourceLineContext { path, source: raw, lines: &lines };
+  check_tarski_naming_sorting(&context, &parsed, diagnostics);
 
   let Some(array) = parsed.get("thresholds").and_then(toml::Value::as_array) else {
     return Ok(());
@@ -339,6 +348,7 @@ fn check_project_toml_topology(
     .map_err(|error| TarskiError::Parse { path: path.clone(), message: error.to_string() })?;
   let lines = LineIndex::new(raw);
   let context = SourceLineContext { path, source: raw, lines: &lines };
+  check_project_naming_scoped_sorting(&context, &parsed, diagnostics);
 
   let Some(topology) = parsed.get("topology").and_then(toml::Value::as_table) else {
     return Ok(());
@@ -366,6 +376,212 @@ fn check_project_toml_topology(
     }
   }
   Ok(())
+}
+
+fn check_tarski_naming_sorting(
+  context: &SourceLineContext<'_>,
+  parsed: &toml::Value,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  let Some(naming) = parsed.get("naming").and_then(toml::Value::as_table) else {
+    return;
+  };
+  let section_ranges = scan_toml_single_section_ranges(context.source, context.lines);
+  for array_key in ["allowed_compounds", "allowed_directories"] {
+    if let Some(entries) = naming.get(array_key).and_then(toml::Value::as_array) {
+      let array_span = section_ranges.get("naming").and_then(|&(start, end)| {
+        find_toml_key_array_span(context.source, context.lines, (start + 1, end), array_key)
+      });
+      let label = format!("[naming].{array_key}");
+      check_toml_string_array_sorted(context, entries, array_span, &label, diagnostics);
+    }
+  }
+  if let Some(banned) = naming.get("banned_subwords").and_then(toml::Value::as_table) {
+    let sections = scan_toml_sections_list(context.source, context.lines);
+    if let Some(section) = sections.iter().find(|item| item.name == "naming.banned_subwords") {
+      check_banned_subwords_section(
+        context,
+        section,
+        banned,
+        "[naming.banned_subwords]",
+        diagnostics,
+      );
+    } else if let Some(&(start, end)) = section_ranges.get("naming")
+      && let Some(inline_span) = find_toml_key_inline_table_span(
+        context.source,
+        context.lines,
+        (start + 1, end),
+        "banned_subwords",
+      )
+    {
+      check_toml_inline_table_sorted(
+        context,
+        inline_span,
+        banned,
+        "[naming].banned_subwords",
+        diagnostics,
+      );
+    }
+  }
+}
+
+fn check_project_naming_scoped_sorting(
+  context: &SourceLineContext<'_>,
+  parsed: &toml::Value,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  let Some(scoped) =
+    parsed.get("naming").and_then(|table| table.get("scoped")).and_then(toml::Value::as_array)
+  else {
+    return;
+  };
+  let tables = scan_toml_table_array_blocks(context.source, context.lines);
+  let sections = scan_toml_sections_list(context.source, context.lines);
+  let scanned = tables.by_name.get("naming.scoped").map_or(&[][..], Vec::as_slice);
+  for (i, item) in scoped.iter().enumerate() {
+    let Some(table) = item.as_table() else {
+      continue;
+    };
+    let block = scanned.get(i);
+    let range = block.map(|entry| (entry.header_line + 1, entry.body_end_line));
+    for array_key in ["exclude_paths", "paths"] {
+      if let Some(array) = table.get(array_key).and_then(toml::Value::as_array) {
+        let array_span = range.and_then(|line_range| {
+          find_toml_key_array_span(context.source, context.lines, line_range, array_key)
+        });
+        let label = format!("[[naming.scoped]] ({i}) {array_key}");
+        check_toml_string_array_sorted(context, array, array_span, &label, diagnostics);
+      }
+    }
+    if let Some(banned) = table.get("banned_subwords").and_then(toml::Value::as_table)
+      && let Some(entry) = block
+    {
+      let line_range = (entry.header_line + 1, entry.body_end_line);
+      let label = format!("[[naming.scoped]] ({i}) banned_subwords");
+      if let Some(inline_span) = find_toml_key_inline_table_span(
+        context.source,
+        context.lines,
+        line_range,
+        "banned_subwords",
+      ) {
+        check_toml_inline_table_sorted(context, inline_span, banned, &label, diagnostics);
+      } else {
+        let next_boundary = tables
+          .all_header_lines
+          .iter()
+          .copied()
+          .find(|&header_line| {
+            header_line > entry.header_line
+              && !sections.iter().any(|section| {
+                section.header_line == header_line && section.name.starts_with("naming.scoped.")
+              })
+          })
+          .unwrap_or_else(|| context.lines.line_count() + 1);
+        if let Some(sub_table) = sections.iter().find(|section| {
+          section.name == "naming.scoped.banned_subwords"
+            && section.header_line > entry.header_line
+            && section.header_line < next_boundary
+        }) {
+          check_banned_subwords_section(context, sub_table, banned, &label, diagnostics);
+        }
+      }
+    }
+  }
+}
+
+fn check_banned_subwords_section(
+  context: &SourceLineContext<'_>,
+  section: &ScannedSection,
+  parsed_banned: &toml::map::Map<String, toml::Value>,
+  label: &str,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  check_toml_section_keys_sorted(context, section.header_line, &section.keys, label, diagnostics);
+  for entry in &section.keys {
+    if let Some(hint_array) = parsed_banned.get(&entry.key).and_then(toml::Value::as_array) {
+      let array_span = find_toml_key_array_span(
+        context.source,
+        context.lines,
+        (entry.start_line, entry.end_line),
+        &entry.key,
+      );
+      let entry_label = format!("{label}.{}", entry.key);
+      check_toml_string_array_sorted(context, hint_array, array_span, &entry_label, diagnostics);
+    }
+  }
+}
+
+fn check_toml_section_keys_sorted(
+  context: &SourceLineContext<'_>,
+  header_line: usize,
+  ordered: &[crate::toml_scan::ScannedSectionKey],
+  label: &str,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  let mut previous: Option<(&str, usize)> = None;
+  let mut violations = Vec::new();
+  for entry in ordered {
+    if let Some((previous_key, previous_line)) = previous
+      && entry.key.as_str() < previous_key
+    {
+      violations.push(PendingViolation {
+        line: entry.start_line,
+        span: Some(entry.key_span),
+        message: format!(
+          "Unsorted key '{}' after '{previous_key}' (line {previous_line}) in `{label}`; sort keys alphabetically.",
+          entry.key
+        ),
+      });
+    } else {
+      previous = Some((entry.key.as_str(), entry.start_line));
+    }
+  }
+  if !violations.is_empty() {
+    let edits = build_toml_section_key_sort_edits(context, header_line, ordered);
+    emit_pending_violations(context.path, violations, &edits, diagnostics);
+  }
+}
+
+fn check_toml_inline_table_sorted(
+  context: &SourceLineContext<'_>,
+  table_span: ByteSpan,
+  parsed_table: &toml::map::Map<String, toml::Value>,
+  label: &str,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  let entries = scan_toml_inline_table_entries(context.source, table_span);
+  let mut previous: Option<&str> = None;
+  let mut violations = Vec::new();
+  for entry in &entries {
+    if let Some(previous_key) = previous
+      && entry.key.as_str() < previous_key
+    {
+      violations.push(PendingViolation {
+        line: line_number_at_offset(context.source, entry.key_span.start()),
+        span: Some(entry.key_span),
+        message: format!(
+          "Unsorted key '{}' after '{previous_key}' in `{label}`; sort inline table keys alphabetically.",
+          entry.key
+        ),
+      });
+    } else {
+      previous = Some(entry.key.as_str());
+    }
+    if let Some(hint_array) = parsed_table.get(&entry.key).and_then(toml::Value::as_array) {
+      let array_label = format!("{label}.{}", entry.key);
+      check_toml_string_array_sorted(
+        context,
+        hint_array,
+        Some(entry.value_span),
+        &array_label,
+        diagnostics,
+      );
+    }
+  }
+  if !violations.is_empty() {
+    let edits = build_toml_inline_table_sort_edits(context, table_span, &entries);
+    emit_pending_violations(context.path, violations, &edits, diagnostics);
+  }
 }
 
 fn check_toml_string_array_sorted(

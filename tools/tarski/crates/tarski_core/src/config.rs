@@ -1,6 +1,7 @@
 //! Declarative `tarski.toml` policy, `project.toml` Target-DAG, rule waiver filtering,
 //! stratum classification, and POSIX globbing.
 
+mod naming;
 mod waivers;
 
 use std::borrow::Cow;
@@ -8,6 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+pub use self::naming::{NamingConfig, ReplacementHints, ScopedNamingRule};
+use self::naming::{RawPolicyNamingManifest, RawProjectNamingManifest, validate_and_build_naming};
+pub(crate) use self::naming::{mask_allowed_compounds, tokenize_subwords};
 use self::waivers::DEFAULT_WAIVERS_PATH;
 pub use self::waivers::{
   STALE_WAIVER_RULE,
@@ -49,6 +53,7 @@ pub enum Stratum {
 #[derive(Clone, Debug, Default)]
 pub struct TarskiConfig {
   pub general: GeneralConfig,
+  pub naming: NamingConfig,
   pub proofs: ProofsConfig,
   pub project: ProjectIdentityConfig,
   pub portable_roots: Vec<String>,
@@ -243,6 +248,8 @@ struct PolicyManifest {
   #[serde(default)]
   framework_topology: FrameworkTopologyManifest,
   #[serde(default)]
+  naming: RawPolicyNamingManifest,
+  #[serde(default)]
   proofs: ProofsConfig,
   #[serde(default)]
   thresholds: Vec<ThresholdSpec>,
@@ -250,6 +257,8 @@ struct PolicyManifest {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 struct ProjectManifest {
+  #[serde(default)]
+  naming: RawProjectNamingManifest,
   #[serde(default)]
   project: ProjectIdentityConfig,
   #[serde(default)]
@@ -293,7 +302,7 @@ where
     Some(raw) => Some(parse_project_manifest(&policy.general.project_manifest_path, &raw)?),
     None => None,
   };
-  Ok(merge_manifests(policy, project))
+  merge_manifests(policy, project)
 }
 
 /// Parse `tarski.toml` policy text and optional `project.toml` manifest text.
@@ -310,7 +319,7 @@ pub fn parse_config(
     Some((project_path, raw)) => Some(parse_project_manifest(project_path, raw)?),
     None => None,
   };
-  Ok(merge_manifests(policy, project))
+  merge_manifests(policy, project)
 }
 
 #[must_use]
@@ -502,16 +511,24 @@ fn default_proofs_prefix() -> String {
   DEFAULT_PROOFS_PREFIX.to_owned()
 }
 
-fn merge_manifests(policy: PolicyManifest, project: Option<ProjectManifest>) -> TarskiConfig {
+fn merge_manifests(
+  policy: PolicyManifest,
+  project: Option<ProjectManifest>,
+) -> Result<TarskiConfig, TarskiError> {
+  let policy_path = RepoPath::new(DEFAULT_CONFIG_NAME);
+  let project_path = policy.general.project_manifest_path.clone();
   let project_manifest = project.unwrap_or_default();
+  let naming =
+    validate_and_build_naming(&policy_path, policy.naming, &project_path, project_manifest.naming)?;
   let mut topology = project_manifest.topology;
   topology.allowed_suppression_paths.extend(policy.framework_topology.allowed_suppression_paths);
   topology.checked_dir_roots.extend(policy.framework_topology.checked_dir_roots);
   topology.peer_family_dirs.extend(policy.framework_topology.peer_family_dirs);
   topology.shell_entrypoints.extend(policy.framework_topology.shell_entrypoints);
 
-  TarskiConfig {
+  Ok(TarskiConfig {
     general: policy.general,
+    naming,
     proofs: ProofsConfig {
       dir: policy.proofs.normalized_dir(),
       prefix: policy.proofs.normalized_prefix().to_owned(),
@@ -527,7 +544,7 @@ fn merge_manifests(policy: PolicyManifest, project: Option<ProjectManifest>) -> 
     targets: project_manifest.targets,
     thresholds: policy.thresholds,
     contracts: project_manifest.contracts,
-  }
+  })
 }
 
 fn is_general_stem_dir(dir: &str, config: &TarskiConfig) -> bool {
