@@ -12,7 +12,7 @@ const MINIMAL_TARSKI_TOML: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-max_directory_stems = 12
+max_dir_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"project.toml\"
 waivers_path = \"tarski_waivers.toml\"
@@ -42,7 +42,7 @@ shell_entrypoints = [
     ("crates/core/src/simd/avx.rs", "pub fn eval() -> u32 {\n  2\n}\n"),
     ("crates/core/src/simd_test.rs", "#[test]\nfn eval_ok() {}\n"),
   ]);
-  let cfg = load_config_from_vfs(&vfs).unwrap();
+  let config = load_config_from_vfs(&vfs).unwrap();
 
   assert_eq!(stale_shell_entrypoint_reason(&vfs, "web-ui/src/live_shell.ts").unwrap(), None);
   assert_eq!(
@@ -70,22 +70,22 @@ shell_entrypoints = [
     Some("already has a covering test")
   );
 
-  let mut full_diags = Vec::new();
-  check_colocated_tests_and_it_roots(&vfs, &cfg, &mut full_diags).unwrap();
+  let mut full_diagnostics = Vec::new();
+  check_colocated_tests_and_it_roots(&vfs, &config, &mut full_diagnostics).unwrap();
   assert!(
-    full_diags.is_empty(),
-    "active shell entrypoint and covered modules must pass colocated-test: {full_diags:?}"
+    full_diagnostics.is_empty(),
+    "active shell entrypoint and covered modules must pass colocated-test: {full_diagnostics:?}"
   );
 
-  let mut file_diags = Vec::new();
+  let mut file_diagnostics = Vec::new();
   check_test_layout_file(
     &vfs,
-    &cfg,
+    &config,
     &crate::diagnostics::RepoPath::new("web-ui/src/live_shell.ts"),
-    &mut file_diags,
+    &mut file_diagnostics,
   )
   .unwrap();
-  assert!(file_diags.is_empty(), "{file_diags:?}");
+  assert!(file_diagnostics.is_empty(), "{file_diagnostics:?}");
 }
 
 #[test]
@@ -124,26 +124,26 @@ stratum = \"s1\"
     ("web-ui/src/testing/fake_dom_test/part_test.ts", "export const badNested = 1;\n"),
     ("web-ui/tests/bundle_smoke/testing/nested/sub_fake.ts", "export const badSub = 1;\n"),
   ]);
-  let cfg = load_config_from_vfs(&vfs).unwrap();
-  let mut diags = Vec::new();
-  check_colocated_tests_and_it_roots(&vfs, &cfg, &mut diags).unwrap();
+  let config = load_config_from_vfs(&vfs).unwrap();
+  let mut diagnostics = Vec::new();
+  check_colocated_tests_and_it_roots(&vfs, &config, &mut diagnostics).unwrap();
 
   assert!(
-    diags.iter().any(|d| {
+    diagnostics.iter().any(|d| {
       d.rule == "duplicate-test-layout" && d.file.as_str() == "web-ui/src/panel_test/extra_test.ts"
     }),
-    "{diags:?}"
+    "{diagnostics:?}"
   );
   assert!(
-    diags.iter().any(|d| d.rule == "duplicate-test-layout"
+    diagnostics.iter().any(|d| d.rule == "duplicate-test-layout"
       && d.file.as_str() == "web-ui/src/panel_test/testing/fake_dom.ts"),
-    "<stem>_test/testing/* must also flag duplicate-test-layout against <stem>_test.*: {diags:?}"
+    "<stem>_test/testing/* must also flag duplicate-test-layout against <stem>_test.*: {diagnostics:?}"
   );
   assert!(
-    !diags.iter().any(|d| d.file.as_str().starts_with("crates/core/src/parser")
+    !diagnostics.iter().any(|d| d.file.as_str().starts_with("crates/core/src/parser")
       || d.file.as_str() == "tests/it/main.rs"
       || d.file.as_str() == "tools/cli/tests/it/cli_test.rs"),
-    "Rust 2024 <stem>_test/testing.rs router and Cargo tests/it/** suites must pass: {diags:?}"
+    "Rust 2024 <stem>_test/testing.rs router and Cargo tests/it/** suites must pass: {diagnostics:?}"
   );
   for bad_router in [
     "crates/core/src/bare_test/testing.rs",
@@ -151,69 +151,72 @@ stratum = \"s1\"
     "crates/impure/src/testing.rs",
   ] {
     assert!(
-      diags.iter().any(|d| d.rule == "test-helper-in-testing-dir" && d.file.as_str() == bad_router),
-      "expected test-helper-in-testing-dir on {bad_router}: {diags:?}"
+      diagnostics
+        .iter()
+        .any(|d| d.rule == "test-helper-in-testing-dir" && d.file.as_str() == bad_router),
+      "expected test-helper-in-testing-dir on {bad_router}: {diagnostics:?}"
     );
   }
   assert!(
-    diags.iter().any(|d| d.rule == "testing-dir-flat"
+    diagnostics.iter().any(|d| d.rule == "testing-dir-flat"
       && d.file.as_str() == "crates/core/tests/it/testing/nested/helper.rs"),
-    "S1 tests/it/testing/** must still enforce testing-dir-flat: {diags:?}"
+    "S1 tests/it/testing/** must still enforce testing-dir-flat: {diagnostics:?}"
   );
   assert!(
-    diags
+    diagnostics
       .iter()
       .any(|d| d.rule == "colocated-test" && d.file.as_str() == "web-ui/src/only_fake.ts"),
-    "helper test inside testing/ must not count as owner module's covering test: {diags:?}"
+    "helper test inside testing/ must not count as owner module's covering test: {diagnostics:?}"
   );
   assert!(
-    diags.iter().any(|d| d.rule == "test-helper-in-testing-dir"
+    diagnostics.iter().any(|d| d.rule == "test-helper-in-testing-dir"
       && d.file.as_str() == "web-ui/tests/bundle_smoke/flat_helper.ts"),
-    "{diags:?}"
+    "{diagnostics:?}"
   );
   assert!(
-    diags.iter().any(|d| d.rule == "orphan-test"
+    diagnostics.iter().any(|d| d.rule == "orphan-test"
       && d.file.as_str() == "web-ui/tests/bundle_smoke/testing/orphan_fake_test.ts"),
-    "{diags:?}"
+    "{diagnostics:?}"
   );
   for nested_path in [
     "web-ui/src/testing/fake_dom_test/part_test.ts",
     "web-ui/tests/bundle_smoke/testing/nested/sub_fake.ts",
   ] {
-    let nested_diags: Vec<_> = diags.iter().filter(|d| d.file.as_str() == nested_path).collect();
+    let nested_diagnostics: Vec<_> =
+      diagnostics.iter().filter(|d| d.file.as_str() == nested_path).collect();
     assert_eq!(
-      nested_diags.len(),
+      nested_diagnostics.len(),
       1,
-      "expected only testing-dir-flat for {nested_path}: {diags:?}"
+      "expected only testing-dir-flat for {nested_path}: {diagnostics:?}"
     );
-    assert_eq!(nested_diags[0].rule, "testing-dir-flat");
+    assert_eq!(nested_diagnostics[0].rule, "testing-dir-flat");
   }
 
-  let mut single_diags = Vec::new();
+  let mut single_diagnostics = Vec::new();
   check_test_layout_file(
     &vfs,
-    &cfg,
+    &config,
     &crate::diagnostics::RepoPath::new("web-ui/tests/bundle_smoke/flat_helper.ts"),
-    &mut single_diags,
+    &mut single_diagnostics,
   )
   .unwrap();
-  assert_eq!(single_diags.len(), 1);
-  assert_eq!(single_diags[0].rule, "test-helper-in-testing-dir");
+  assert_eq!(single_diagnostics.len(), 1);
+  assert_eq!(single_diagnostics[0].rule, "test-helper-in-testing-dir");
 
-  let mut nested_single_diags = Vec::new();
+  let mut nested_single_diagnostics = Vec::new();
   check_test_layout_file(
     &vfs,
-    &cfg,
+    &config,
     &crate::diagnostics::RepoPath::new("web-ui/src/testing/fake_dom_test/part_test.ts"),
-    &mut nested_single_diags,
+    &mut nested_single_diagnostics,
   )
   .unwrap();
-  assert_eq!(nested_single_diags.len(), 1);
-  assert_eq!(nested_single_diags[0].rule, "testing-dir-flat");
+  assert_eq!(nested_single_diagnostics.len(), 1);
+  assert_eq!(nested_single_diagnostics[0].rule, "testing-dir-flat");
 }
 
 #[test]
-fn probes_root_relative_and_flat_tsconfig_globs_without_fabricating_src_prefix() {
+fn probes_root_relative_and_flat_tsconfig_globs_without_fabricating_source_prefix() {
   let project_toml = "\
 [topology]
 production_tsconfigs = [
@@ -237,13 +240,13 @@ production_tsconfigs = [
     ("pkg-c/tsconfig.json", "{\"include\":[\"*.ts\"],\"exclude\":[\"unrelated.ts\"]}\n"),
     ("pkg-d/tsconfig.json", "{\"include\":[\"*.ts\"],\"exclude\":[\"*_test.ts\"]}\n"),
   ]);
-  let cfg = load_config_from_vfs(&vfs).unwrap();
-  let mut diags = Vec::new();
-  check_prod_tsconfig_test_exclusions(&vfs, &cfg, &mut diags).unwrap();
-  let flagged: Vec<&str> = diags.iter().map(|d| d.file.as_str()).collect();
+  let config = load_config_from_vfs(&vfs).unwrap();
+  let mut diagnostics = Vec::new();
+  check_prod_tsconfig_test_exclusions(&vfs, &config, &mut diagnostics).unwrap();
+  let flagged: Vec<&str> = diagnostics.iter().map(|d| d.file.as_str()).collect();
   assert_eq!(
     flagged,
     vec!["pkg-a/tsconfig.json", "pkg-b/tsconfig.json", "pkg-c/tsconfig.json"],
-    "{diags:?}"
+    "{diagnostics:?}"
   );
 }

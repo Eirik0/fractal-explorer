@@ -33,7 +33,7 @@ FORBIDDEN_SHELL_SNIPPETS = (
 LOCKED_CARGO_SUBCOMMANDS = frozenset({"build", "clippy", "doc", "fetch", "install", "run", "test"})
 LOCKED_CARGO_COMPOUND_SUBCOMMANDS = frozenset({("miri", "test"), ("nextest", "run")})
 TARSKI_CARGO_RUN_PREFIX = "cargo run --locked --manifest-path tools/tarski/Cargo.toml -- "
-TARSKI_PREBUILT_CMD_PREFIX = "./tools/tarski/target/debug/tarski "
+TARSKI_PREBUILT_COMMAND_PREFIX = "./tools/tarski/target/debug/tarski "
 
 MINIMAL_TOML_HEADER = """
 name = "Test CI"
@@ -57,9 +57,9 @@ os = "ubuntu-latest"
 
 @pytest.mark.live_repo
 def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path) -> None:
-  live_cfg = config.load_config()
-  legs = config.expand_job_legs(live_cfg)
-  rendered_yaml = generator.render_workflow(live_cfg)
+  live_config = config.load_config()
+  legs = config.expand_job_legs(live_config)
+  rendered_yaml = generator.render_workflow(live_config)
   assert "\n  push:\n" not in rendered_yaml
   assert "\n    strategy:\n" not in rendered_yaml
   assert "fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}" in rendered_yaml
@@ -86,9 +86,9 @@ def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path)
   (tmp_path / ".github" / "actions" / "setup-node" / "action.yaml").write_text(
     "name: node\n", encoding="utf-8"
   )
-  wf_path = tmp_path / ".github" / "workflows" / "ci.yaml"
-  cfg_path = tmp_path / ".github" / "ci.toml"
-  cfg_path.write_text(
+  workflow_path = tmp_path / ".github" / "workflows" / "ci.yaml"
+  config_path = tmp_path / ".github" / "ci.toml"
+  config_path.write_text(
     MINIMAL_TOML_HEADER
     + """
 [[jobs]]
@@ -105,20 +105,21 @@ run = ["npx knip"]
   )
 
   assert "does not exist" in (
-    generator.check_or_write_workflow(True, cfg_path, wf_path, tmp_path) or ""
+    generator.check_or_write_workflow(True, config_path, workflow_path, tmp_path) or ""
   )
-  assert generator.check_or_write_workflow(False, cfg_path, wf_path, tmp_path) is None
-  assert generator.check_or_write_workflow(True, cfg_path, wf_path, tmp_path) is None
+  assert generator.check_or_write_workflow(False, config_path, workflow_path, tmp_path) is None
+  assert generator.check_or_write_workflow(True, config_path, workflow_path, tmp_path) is None
 
-  wf_text = wf_path.read_text(encoding="utf-8")
-  assert '    env:\n      CUSTOM_FLAG: "1"\n' in wf_text
-  assert "CI_DISPATCH_SCOPE" not in wf_text
-  assert "CI_BASE_REF" not in wf_text
+  workflow_text = workflow_path.read_text(encoding="utf-8")
+  assert '    env:\n      CUSTOM_FLAG: "1"\n' in workflow_text
+  assert "CI_DISPATCH_SCOPE" not in workflow_text
+  assert "CI_BASE_REF" not in workflow_text
   assert (
-    "        with:\n          fetch-depth: 0\n          persist-credentials: false\n" in wf_text
+    "        with:\n          fetch-depth: 0\n          persist-credentials: false\n"
+    in workflow_text
   )
 
-  assert generator.run_cli(["--invalid"], err_stream=io.StringIO()) == 2
+  assert generator.run_cli(["--invalid"], error_stream=io.StringIO()) == 2
   assert generator.run_cli(["--check"], out_stream=io.StringIO()) == 0
 
   dumped = generator.dump_yaml(
@@ -138,8 +139,8 @@ run = ["npx knip"]
 
 @pytest.mark.live_repo
 def test_swimlane_affinity_keeps_primary_chained_matrix_legs_off_tarski_windows() -> None:
-  live_cfg = config.load_config()
-  rendered_yaml = generator.render_workflow(live_cfg)
+  live_config = config.load_config()
+  rendered_yaml = generator.render_workflow(live_config)
   for non_tarski_win_job in (
     "build-release-windows",
     "check-tests-ui-windows",
@@ -155,12 +156,12 @@ def test_swimlane_affinity_keeps_primary_chained_matrix_legs_off_tarski_windows(
   miri_win_block = rendered_yaml.split("\n  check-miri-windows:\n", 1)[1].split("\n\n  ", 1)[0]
   assert "check-tarski" not in miri_win_block
 
-  transitive_tool_cfg = config.CiConfig(
-    name=live_cfg.name,
-    env=live_cfg.env,
-    always_trigger_paths=live_cfg.always_trigger_paths,
-    matrix_os=live_cfg.matrix_os,
-    targets=live_cfg.targets,
+  transitive_tool_config = config.CiConfig(
+    name=live_config.name,
+    env=live_config.env,
+    always_trigger_paths=live_config.always_trigger_paths,
+    matrix_os=live_config.matrix_os,
+    targets=live_config.targets,
     jobs=tuple(
       config.JobSpec(
         id=job.id,
@@ -183,10 +184,10 @@ def test_swimlane_affinity_keeps_primary_chained_matrix_legs_off_tarski_windows(
       )
       if job.id == "check-tests-python"
       else job
-      for job in live_cfg.jobs
+      for job in live_config.jobs
     ),
   )
-  transitive_yaml = generator.render_workflow(transitive_tool_cfg)
+  transitive_yaml = generator.render_workflow(transitive_tool_config)
   py_win_block = transitive_yaml.split("\n  check-tests-python-windows:\n", 1)[1].split(
     "\n\n  ", 1
   )[0]
@@ -233,20 +234,20 @@ def _extract_just_recipes(
     commands[name] = tuple(lines)
     raw_deps = cast("list[dict[str, object]]", entry["dependencies"])
     deps[name] = tuple(str(dep["recipe"]) for dep in raw_deps)
-    raw_attrs = cast("list[object]", entry["attributes"])
+    raw_attributes = cast("list[object]", entry["attributes"])
     recipe_env: dict[str, str] = {}
-    for attr in raw_attrs:
-      if isinstance(attr, dict) and "env" in attr:
-        pair = cast("list[str]", cast("dict[str, object]", attr)["env"])
+    for attribute in raw_attributes:
+      if isinstance(attribute, dict) and "env" in attribute:
+        pair = cast("list[str]", cast("dict[str, object]", attribute)["env"])
         recipe_env[pair[0]] = pair[1]
     envs[name] = recipe_env
   return commands, deps, envs
 
 
-def _normalize_just_cmd_for_ci(recipe_name: str, cmd: str, job: config.JobSpec) -> str:
-  normalized = cmd.replace(" --offline ", " ") if recipe_name == "check-deny" else cmd
+def _normalize_just_command_for_ci(recipe_name: str, command: str, job: config.JobSpec) -> str:
+  normalized = command.replace(" --offline ", " ") if recipe_name == "check-deny" else command
   if "tarski" in job.tool_deps and normalized.startswith(TARSKI_CARGO_RUN_PREFIX):
-    return f"{TARSKI_PREBUILT_CMD_PREFIX}{normalized.removeprefix(TARSKI_CARGO_RUN_PREFIX)}"
+    return f"{TARSKI_PREBUILT_COMMAND_PREFIX}{normalized.removeprefix(TARSKI_CARGO_RUN_PREFIX)}"
   return normalized
 
 
@@ -259,8 +260,8 @@ def _is_nightly_pin(pin: str) -> bool:
   )
 
 
-def _is_cargo_locked_target_cmd(cmd: str) -> bool:
-  tokens = cmd.split()
+def _is_cargo_locked_target_command(command: str) -> bool:
+  tokens = command.split()
   if not tokens:
     return False
   if tokens[0] == "cargo-deny":
@@ -275,7 +276,7 @@ def _is_cargo_locked_target_cmd(cmd: str) -> bool:
 
 @pytest.mark.live_repo
 def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
-  live_cfg = config.load_config()
+  live_config = config.load_config()
   assert generator.check_or_write_workflow(check_only=True) is None
   assert not (config.REPO_ROOT / "Makefile").exists()
   assert not (config.REPO_ROOT / "requirements-dev.txt").exists()
@@ -321,40 +322,44 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
     "uv run --no-project --python 3.15 python -S -m tools.tasks.check fix-lint-rust {{args}}",
   )
 
-  for recipe_name, cmds in recipes.items():
-    for cmd in cmds:
-      assert cmd.split(" ", 1)[0] in ALLOWED_JUST_BINARIES, (
-        f"Non-binary command in '{recipe_name}': {cmd}"
+  for recipe_name, commands in recipes.items():
+    for command in commands:
+      assert command.split(" ", 1)[0] in ALLOWED_JUST_BINARIES, (
+        f"Non-binary command in '{recipe_name}': {command}"
       )
       for bad in FORBIDDEN_SHELL_SNIPPETS:
-        assert bad not in cmd, f"Forbidden shell construct '{bad}' in '{recipe_name}': {cmd}"
-      assert "'*" not in cmd, f"Single-quoted glob in '{recipe_name}': {cmd}"
+        assert bad not in command, (
+          f"Forbidden shell construct '{bad}' in '{recipe_name}': {command}"
+        )
+      assert "'*" not in command, f"Single-quoted glob in '{recipe_name}': {command}"
 
-  for job in live_cfg.jobs:
+  for job in live_config.jobs:
     targets = COMPOSITE_JOB_TARGETS.get(job.id, (job.id,))
     expected_run = tuple(
-      _normalize_just_cmd_for_ci(target, cmd, job) for target in targets for cmd in recipes[target]
+      _normalize_just_command_for_ci(target, command, job)
+      for target in targets
+      for command in recipes[target]
     )
     assert job.run == expected_run, f"justfile command drift for CI job '{job.id}'"
     merged_env = {k: v for target in targets for k, v in recipe_envs[target].items()}
     ci_env = {k: v for k, v in job.env.items() if k not in CI_ONLY_JOB_ENV_KEYS}
     assert ci_env == merged_env, f"justfile [env(...)] drift for CI job '{job.id}'"
-  mutants_job = next(job for job in live_cfg.jobs if job.id == "check-mutants")
+  mutants_job = next(job for job in live_config.jobs if job.id == "check-mutants")
   assert mutants_job.env == {"CARGO_MUTANTS_JOBS": "2"}
 
   covered_domains: set[str] = set()
-  for job in live_cfg.jobs:
-    for cmd in job.run:
-      if "--domain=" in cmd:
-        spec = cmd.split("--domain=", 1)[1].split()[0]
+  for job in live_config.jobs:
+    for command in job.run:
+      if "--domain=" in command:
+        spec = command.split("--domain=", 1)[1].split()[0]
         covered_domains.update(part.strip() for part in spec.split(",") if part.strip())
   assert covered_domains == {"topology", "proofs", "rust", "ts", "python", "css", "html"}
 
 
 @pytest.mark.live_repo
 def test_nightly_pin_and_locked_flags() -> None:
-  live_cfg = config.load_config()
-  ci_nightly = live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"]
+  live_config = config.load_config()
+  ci_nightly = live_config.env["RUST_NIGHTLY_TOOLCHAIN"]
   assert _is_nightly_pin(ci_nightly)
 
   vscode_settings = decoders.load_jsonc_object(
@@ -364,15 +369,21 @@ def test_nightly_pin_and_locked_flags() -> None:
 
   recipes, _, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
   assert recipes["check-format-rust"][0].startswith(f"cargo +{ci_nightly} fmt ")
-  locked_recipe_cmds = [
-    cmd for cmds in recipes.values() for cmd in cmds if _is_cargo_locked_target_cmd(cmd)
+  locked_recipe_commands = [
+    command
+    for commands in recipes.values()
+    for command in commands
+    if _is_cargo_locked_target_command(command)
   ]
-  assert all("--locked" in cmd for cmd in locked_recipe_cmds)
+  assert all("--locked" in command for command in locked_recipe_commands)
 
-  locked_ci_cmds = [
-    cmd for job in live_cfg.jobs for cmd in job.run if _is_cargo_locked_target_cmd(cmd)
+  locked_ci_commands = [
+    command
+    for job in live_config.jobs
+    for command in job.run
+    if _is_cargo_locked_target_command(command)
   ]
-  assert all("--locked" in cmd for cmd in locked_ci_cmds)
+  assert all("--locked" in command for command in locked_ci_commands)
 
 
 def test_audit_workflow_permissions_enforces_least_privilege_and_blocks_bypasses(
@@ -439,8 +450,8 @@ def test_audit_workflow_permissions_enforces_least_privilege_and_blocks_bypasses
     ),
   )
   for sample, expected in bad_cases:
-    errs = generator.audit_workflow_permissions(sample)
-    assert any(expected in err for err in errs), (expected, errs)
+    errors = generator.audit_workflow_permissions(sample)
+    assert any(expected in error for error in errors), (expected, errors)
 
   (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
   (tmp_path / ".github" / "workflows").mkdir(parents=True)
@@ -448,9 +459,9 @@ def test_audit_workflow_permissions_enforces_least_privilege_and_blocks_bypasses
   (tmp_path / ".github" / "actions" / "setup-node" / "action.yaml").write_text(
     "name: node\n", encoding="utf-8"
   )
-  cfg_path = tmp_path / ".github" / "ci.toml"
-  wf_path = tmp_path / ".github" / "workflows" / "ci.yaml"
-  cfg_path.write_text(
+  config_path = tmp_path / ".github" / "ci.toml"
+  workflow_path = tmp_path / ".github" / "workflows" / "ci.yaml"
+  config_path.write_text(
     MINIMAL_TOML_HEADER
     + """
 [[jobs]]
@@ -463,15 +474,15 @@ run = ["echo ok"]
 """,
     encoding="utf-8",
   )
-  assert generator.check_or_write_workflow(False, cfg_path, wf_path, tmp_path) is None
+  assert generator.check_or_write_workflow(False, config_path, workflow_path, tmp_path) is None
   (tmp_path / ".github" / "workflows" / "deploy.yml").write_text(
     "permissions: {}\njobs:\n  d:\n    permissions: write-all\n    steps:\n      - run: echo\n",
     encoding="utf-8",
   )
-  err = generator.check_or_write_workflow(True, cfg_path, wf_path, tmp_path)
-  assert err is not None
-  assert "deploy.yml" in err
-  assert "write-all" in err
+  error = generator.check_or_write_workflow(True, config_path, workflow_path, tmp_path)
+  assert error is not None
+  assert "deploy.yml" in error
+  assert "write-all" in error
 
 
 @settings(max_examples=40)

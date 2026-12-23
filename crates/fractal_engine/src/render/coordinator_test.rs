@@ -8,13 +8,13 @@ use super::*;
 use crate::render::task::SplitWork;
 use crate::render::{FrameCursor, FrameUpdate, PassMask, RenderStrategy};
 
-fn nz(value: u32) -> NonZeroU32 {
+fn non_zero(value: u32) -> NonZeroU32 {
   NonZeroU32::new(value).unwrap()
 }
 
 fn test_coordinator(max_threads: u32, thread_count: u32) -> RenderCoordinator {
-  let mut config = RenderConfig::new(nz(max_threads));
-  config.set_thread_count(nz(thread_count));
+  let mut config = RenderConfig::new(non_zero(max_threads));
+  config.set_thread_count(non_zero(thread_count));
   let mut coordinator = RenderCoordinator::new(config);
   let mut viewport = ViewportState::new_space_only(Size::new(16, 16));
   drop(viewport.acquire_writable_image());
@@ -97,10 +97,12 @@ fn apply_frame_update_tiles(
     let h = rect.size.height as usize;
     tile_words.resize(w * h, [0_u8; 4]);
     update.image.copy_rect_le_bytes(rect, &mut tile_words);
-    for (row, src_row) in tile_words.chunks_exact(w).enumerate() {
-      let dst_offset = (rect.origin.y as usize + row) * stride + rect.origin.x as usize;
-      for (dst, &bytes) in canvas[dst_offset..dst_offset + w].iter_mut().zip(src_row) {
-        *dst = u32::from_le_bytes(bytes);
+    for (row, source_row) in tile_words.chunks_exact(w).enumerate() {
+      let destination_offset = (rect.origin.y as usize + row) * stride + rect.origin.x as usize;
+      for (destination, &bytes) in
+        canvas[destination_offset..destination_offset + w].iter_mut().zip(source_row)
+      {
+        *destination = u32::from_le_bytes(bytes);
       }
     }
   }
@@ -264,7 +266,7 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
 
 #[test]
 fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
-  let mut base_config = RenderConfig::new(nz(2));
+  let mut base_config = RenderConfig::new(non_zero(2));
   let mut coordinator = RenderCoordinator::new(base_config.clone());
   let mut frame_state = FrameState::new();
   let pre_pan_size = Size::new(20, 12);
@@ -489,7 +491,7 @@ proptest! {
     max_threads in 1_u32..=4,
     ops in proptest::collection::vec(coord_trace_op_strategy(), 1..=16),
   ) {
-    let mut base_config = RenderConfig::new(nz(max_threads));
+    let mut base_config = RenderConfig::new(non_zero(max_threads));
     base_config.max_iterations = 8;
     base_config.strategy = RenderStrategy::Scanline;
     base_config.passes = PassMask::try_new(1 << 5).unwrap();
@@ -619,10 +621,10 @@ proptest! {
         ref_work.current_pass(),
         false,
       ));
-      let mut ref_cfg = coordinator.config.clone();
-      ref_cfg.strategy = RenderStrategy::Scanline;
+      let mut ref_config = coordinator.config.clone();
+      ref_config.strategy = RenderStrategy::Scanline;
       let ref_result = RenderTask {
-        config: ref_cfg,
+        config: ref_config,
         work: ref_work,
         cartesian_space: viewport.cartesian_space(),
         control: ref_control,

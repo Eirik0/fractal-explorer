@@ -2,19 +2,20 @@
 //! `#[cfg(test)]` AST predicates, and Tarjan Call-DAG Stepdown).
 
 pub(crate) mod comments;
+pub(crate) mod naming;
 pub(crate) mod ordering;
 pub(crate) mod proof_links;
 pub(crate) mod proof_symbols;
 pub(crate) mod proofs;
-pub(crate) mod rust_cfg;
 pub(crate) mod stepdown;
+pub(crate) mod test_attributes;
 pub(crate) mod text_fix;
 
 use std::collections::BTreeSet;
 
 pub use self::comments::is_test_like_path;
 pub use self::proof_links::ProofRefLink;
-pub use self::rust_cfg::{has_cfg_test_attrs, item_is_cfg_test};
+pub use self::test_attributes::{has_cfg_test_attributes, item_is_cfg_test};
 
 pub(crate) const RULE_NO_AMBIGUOUS_BOOL_PARAMS: &str = "no-ambiguous-bool-params";
 pub(crate) const RULE_NO_NESTED_NAMED_FNS: &str = "no-nested-named-fns";

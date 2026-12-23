@@ -26,14 +26,14 @@ proptest! {
 
   #[test]
   fn prop_governed_max_pixels_stays_monotonic_and_within_wire_ceiling(
-    lo_pages in 1_u32..=65_536,
+    low_pages in 1_u32..=65_536,
     delta in 0_u32..=65_536,
   ) {
-    let hi_pages = lo_pages.saturating_add(delta);
-    let lo_budget = governed_max_pixels(lo_pages);
-    let hi_budget = governed_max_pixels(hi_pages);
-    prop_assert!(lo_budget >= PIXELS_PER_WASM_PAGE);
-    prop_assert!(hi_budget >= lo_budget);
-    prop_assert!(hi_budget <= MAX_IMAGE_PIXELS);
+    let high_pages = low_pages.saturating_add(delta);
+    let low_budget = governed_max_pixels(low_pages);
+    let high_budget = governed_max_pixels(high_pages);
+    prop_assert!(low_budget >= PIXELS_PER_WASM_PAGE);
+    prop_assert!(high_budget >= low_budget);
+    prop_assert!(high_budget <= MAX_IMAGE_PIXELS);
   }
 }

@@ -65,49 +65,51 @@ fn checks_helpers() {
 #[test]
 fn flags_test_only_pub_items_while_allowing_macro_callers_and_signature_exposed_types() {
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(TEST_ONLY_PUB_ARCHIVE));
-  let cfg = TarskiConfig::default();
+  let config = TarskiConfig::default();
 
-  let vfs_diags: Vec<_> = crate::check_vfs_raw(&vfs, &cfg)
+  let vfs_diagnostics: Vec<_> = crate::check_vfs_raw(&vfs, &config)
     .expect("check_vfs_raw")
     .into_iter()
     .filter(|d| d.rule == "rust-test-only-pub")
     .collect();
-  assert_eq!(vfs_diags.len(), 2, "{vfs_diags:?}");
+  assert_eq!(vfs_diagnostics.len(), 2, "{vfs_diagnostics:?}");
   assert!(
-    vfs_diags.iter().all(|d| d.file.as_str() == "crates/demo/src/helpers.rs" && d.span.is_some())
+    vfs_diagnostics
+      .iter()
+      .all(|d| d.file.as_str() == "crates/demo/src/helpers.rs" && d.span.is_some())
   );
-  assert!(vfs_diags.iter().any(|d| d.message.contains("`test_only_helper`")));
-  assert!(vfs_diags.iter().any(|d| d.message.contains("`TEST_ONLY_CONST`")));
+  assert!(vfs_diagnostics.iter().any(|d| d.message.contains("`test_only_helper`")));
+  assert!(vfs_diagnostics.iter().any(|d| d.message.contains("`TEST_ONLY_CONST`")));
 
   let helpers_path = RepoPath::new("crates/demo/src/helpers.rs");
-  let helpers_src = vfs.read_utf8(&helpers_path).expect("helpers.rs");
-  let sp = vfs_diags
+  let helpers_source = vfs.read_utf8(&helpers_path).expect("helpers.rs");
+  let span = vfs_diagnostics
     .iter()
     .find(|d| d.message.contains("`test_only_helper`"))
-    .expect("diag")
+    .expect("diagnostic")
     .span
     .expect("span");
-  assert_eq!(&helpers_src[sp.start()..sp.end()], "test_only_helper");
+  assert_eq!(&helpers_source[span.start()..span.end()], "test_only_helper");
 
-  let file_diags: Vec<_> = crate::check_file(&vfs, &cfg, &helpers_path)
+  let file_diagnostics: Vec<_> = crate::check_file(&vfs, &config, &helpers_path)
     .expect("check_file")
     .into_iter()
     .filter(|d| d.rule == "rust-test-only-pub")
     .collect();
-  assert_eq!(file_diags, vfs_diags);
+  assert_eq!(file_diagnostics, vfs_diagnostics);
 
-  for clean_rel in ["crates/demo/src/caller.rs", "crates/demo/src/helpers_test.rs"] {
-    let clean_diags: Vec<_> = crate::check_file(&vfs, &cfg, &RepoPath::new(clean_rel))
+  for clean_path in ["crates/demo/src/caller.rs", "crates/demo/src/helpers_test.rs"] {
+    let clean_diagnostics: Vec<_> = crate::check_file(&vfs, &config, &RepoPath::new(clean_path))
       .expect("check_file clean")
       .into_iter()
       .filter(|d| d.rule == "rust-test-only-pub")
       .collect();
-    assert!(clean_diags.is_empty(), "{clean_rel}: {clean_diags:?}");
+    assert!(clean_diagnostics.is_empty(), "{clean_path}: {clean_diagnostics:?}");
   }
 }
 
 #[test]
-fn handles_grouped_reexports_enum_globs_trait_impl_assoc_types_and_inherent_bounds() {
+fn handles_grouped_reexports_enum_globs_trait_impl_associated_types_and_inherent_bounds() {
   let archive = r#"
 -- crates/demo/Cargo.toml --
 [package]
@@ -167,20 +169,26 @@ pub(super) fn test_only_reexport() -> u32 {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let cfg = TarskiConfig::default();
+  let config = TarskiConfig::default();
 
-  let diags: Vec<_> = crate::check_vfs_raw(&vfs, &cfg)
+  let diagnostics: Vec<_> = crate::check_vfs_raw(&vfs, &config)
     .expect("check_vfs_raw")
     .into_iter()
     .filter(|d| d.rule == "rust-test-only-pub")
     .collect();
-  assert_eq!(diags.len(), 2, "{diags:?}");
+  assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
   assert!(
-    diags.iter().all(|d| d.file.as_str() == "crates/demo/src/facade.rs"),
-    "enc.rs LocalOut and Bound must stay live; only facade.rs dead items flagged: {diags:?}"
+    diagnostics.iter().all(|d| d.file.as_str() == "crates/demo/src/facade.rs"),
+    "enc.rs LocalOut and Bound must stay live; only facade.rs dead items flagged: {diagnostics:?}"
   );
-  assert!(diags.iter().any(|d| d.message.contains("`test_only_reexport`")), "{diags:?}");
-  assert!(diags.iter().any(|d| d.message.contains("`test_only_after_enum_glob`")), "{diags:?}");
+  assert!(
+    diagnostics.iter().any(|d| d.message.contains("`test_only_reexport`")),
+    "{diagnostics:?}"
+  );
+  assert!(
+    diagnostics.iter().any(|d| d.message.contains("`test_only_after_enum_glob`")),
+    "{diagnostics:?}"
+  );
 }
 
 #[test]
@@ -221,14 +229,14 @@ impl Display for DeadErr {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let cfg = TarskiConfig::default();
+  let config = TarskiConfig::default();
 
-  let diags: Vec<_> = crate::check_vfs_raw(&vfs, &cfg)
+  let diagnostics: Vec<_> = crate::check_vfs_raw(&vfs, &config)
     .expect("check_vfs_raw")
     .into_iter()
     .filter(|d| d.rule == "rust-test-only-pub")
     .collect();
-  assert_eq!(diags.len(), 2, "{diags:?}");
-  assert!(diags.iter().any(|d| d.message.contains("`DeadFixture`")), "{diags:?}");
-  assert!(diags.iter().any(|d| d.message.contains("`DeadErr`")), "{diags:?}");
+  assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+  assert!(diagnostics.iter().any(|d| d.message.contains("`DeadFixture`")), "{diagnostics:?}");
+  assert!(diagnostics.iter().any(|d| d.message.contains("`DeadErr`")), "{diagnostics:?}");
 }

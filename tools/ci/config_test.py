@@ -49,8 +49,8 @@ def _extract_top_level_yaml_env(workflow_path: Path) -> dict[str, str]:
       continue
     if not line.startswith("  "):
       break
-    key, _, raw_val = line.strip().partition(":")
-    env_map[key.strip()] = raw_val.strip().strip('"')
+    key, _, raw_value = line.strip().partition(":")
+    env_map[key.strip()] = raw_value.strip().strip('"')
   return env_map
 
 
@@ -60,11 +60,11 @@ def _is_exact_semver(version: str) -> bool:
 
 
 def _is_exact_py_dep(spec: str) -> bool:
-  name, sep, version = spec.partition("==")
+  name, separator, version = spec.partition("==")
   valid_name = bool(name) and all(
-    ch.isascii() and (ch.islower() or ch.isdigit() or ch == "-") for ch in name
+    char.isascii() and (char.islower() or char.isdigit() or char == "-") for char in name
   )
-  return bool(sep) and valid_name and _is_exact_semver(version)
+  return bool(separator) and valid_name and _is_exact_semver(version)
 
 
 def _extract_uses_target(line: str) -> str | None:
@@ -83,7 +83,7 @@ def _is_pinned_action(target: str) -> bool:
   return (
     bool(at and slash and owner and action and "@" not in action)
     and len(sha) == SHA1_HEX_LENGTH
-    and all(ch in HEX_LOWER_CHARS for ch in sha)
+    and all(char in HEX_LOWER_CHARS for char in sha)
   )
 
 
@@ -96,9 +96,9 @@ def _write_minimal_repo(root: Path, ci_toml_body: str) -> Path:
     "name: node\n", encoding="utf-8"
   )
   (root / ".github" / "workflows" / "ci.yaml").write_text("", encoding="utf-8")
-  cfg_path = root / ".github" / "ci.toml"
-  cfg_path.write_text(ci_toml_body, encoding="utf-8")
-  return cfg_path
+  config_path = root / ".github" / "ci.toml"
+  config_path.write_text(ci_toml_body, encoding="utf-8")
+  return config_path
 
 
 def _parse_semver(version: str) -> tuple[int, int, int]:
@@ -119,12 +119,12 @@ def _find_bash_binary() -> str | None:
   git_exe = shutil.which("git")
   if git_exe is not None:
     roots.extend(Path(git_exe).resolve().parents)
-  exec_proc = subprocess.run(["git", "--exec-path"], check=False, capture_output=True, text=True)
-  if exec_proc.returncode == 0 and exec_proc.stdout.strip():
-    roots.extend(Path(exec_proc.stdout.strip()).resolve().parents)
+  exec_process = subprocess.run(["git", "--exec-path"], check=False, capture_output=True, text=True)
+  if exec_process.returncode == 0 and exec_process.stdout.strip():
+    roots.extend(Path(exec_process.stdout.strip()).resolve().parents)
   for parent in roots:
-    for rel in ("bin/bash.exe", "usr/bin/bash.exe"):
-      candidate = parent / rel
+    for relative_path in ("bin/bash.exe", "usr/bin/bash.exe"):
+      candidate = parent / relative_path
       if candidate.is_file():
         return str(candidate)
   return None
@@ -153,14 +153,14 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
   )
   script = _extract_setup_rust_resolve_script(action_text)
 
-  rust_tc = decoders.load_toml_object(
+  rust_toolchain = decoders.load_toml_object(
     (config.REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
   )
-  tc_table = cast("dict[str, object]", rust_tc["toolchain"])
-  expected_channel = str(tc_table["channel"])
+  toolchain_table = cast("dict[str, object]", rust_toolchain["toolchain"])
+  expected_channel = str(toolchain_table["channel"])
 
   live_out = tmp_path / "live_out.txt"
-  res_live = subprocess.run(
+  live_result = subprocess.run(
     [bash_bin, "-c", script],
     cwd=config.REPO_ROOT,
     env={
@@ -174,7 +174,7 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
     capture_output=True,
     text=True,
   )
-  assert res_live.returncode == 0, res_live.stderr
+  assert live_result.returncode == 0, live_result.stderr
   assert live_out.read_text(encoding="utf-8").splitlines() == [
     f"toolchain={expected_channel}",
     "components=rustfmt,clippy",
@@ -182,7 +182,7 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
   ]
 
   nightly_out = tmp_path / "nightly_out.txt"
-  res_nightly = subprocess.run(
+  nightly_result = subprocess.run(
     [bash_bin, "-c", script],
     cwd=config.REPO_ROOT,
     env={
@@ -196,7 +196,7 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
     capture_output=True,
     text=True,
   )
-  assert res_nightly.returncode == 0, res_nightly.stderr
+  assert nightly_result.returncode == 0, nightly_result.stderr
   assert nightly_out.read_text(encoding="utf-8").splitlines() == [
     "toolchain=nightly-2026-12-03",
     "components=miri,rust-src",
@@ -211,7 +211,7 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
     encoding="utf-8",
   )
   multi_out = tmp_path / "multi_out.txt"
-  res_multi = subprocess.run(
+  multi_result = subprocess.run(
     [bash_bin, "-c", script],
     cwd=multi_dir,
     env={
@@ -225,7 +225,7 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
     capture_output=True,
     text=True,
   )
-  assert res_multi.returncode == 0, res_multi.stderr
+  assert multi_result.returncode == 0, multi_result.stderr
   assert multi_out.read_text(encoding="utf-8").splitlines() == [
     "toolchain=1.100.1",
     "components=clippy,miri",
@@ -235,13 +235,13 @@ def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
 
 @pytest.mark.live_repo
 def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
-  live_cfg = config.load_config()
-  rust_tc = decoders.load_toml_object(
+  live_config = config.load_config()
+  rust_toolchain = decoders.load_toml_object(
     (config.REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
   )
-  tc_table = cast("dict[str, object]", rust_tc["toolchain"])
-  assert _is_exact_semver(str(tc_table["channel"]))
-  assert "wasm32-unknown-unknown" in cast("list[str]", tc_table["targets"])
+  toolchain_table = cast("dict[str, object]", rust_toolchain["toolchain"])
+  assert _is_exact_semver(str(toolchain_table["channel"]))
+  assert "wasm32-unknown-unknown" in cast("list[str]", toolchain_table["targets"])
 
   setup_rust_text = (
     config.REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yaml"
@@ -257,24 +257,26 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   assert "components: ${{ steps.resolve.outputs.components }}" in setup_rust_text
   assert "targets: ${{ steps.resolve.outputs.targets }}" in setup_rust_text
 
-  mise_cfg = decoders.load_toml_object((config.REPO_ROOT / "mise.toml").read_text(encoding="utf-8"))
-  mise_settings = cast("dict[str, object]", mise_cfg["settings"])
+  mise_config = decoders.load_toml_object(
+    (config.REPO_ROOT / "mise.toml").read_text(encoding="utf-8")
+  )
+  mise_settings = cast("dict[str, object]", mise_config["settings"])
   assert mise_settings["lockfile"] is True
   assert (
     tuple(sorted(cast("list[str]", mise_settings["lockfile_platforms"]))) == REQUIRED_MISE_PLATFORMS
   )
   assert cast("dict[str, object]", mise_settings["python"])["compile"] is False
 
-  mise_tools = cast("dict[str, str]", mise_cfg["tools"])
+  mise_tools = cast("dict[str, str]", mise_config["tools"])
   for tool_id, version in mise_tools.items():
     assert _is_exact_semver(version), f"Non-exact semver for '{tool_id}': {version}"
   assert _parse_semver(mise_tools["aqua:casey/just"]) >= MIN_JUST_VERSION
 
   lock_by_backend = _index_mise_lock(config.REPO_ROOT / "mise.lock")
   assert set(lock_by_backend) == set(mise_tools)
-  for backend, expected_ver in mise_tools.items():
+  for backend, expected_version in mise_tools.items():
     locked_entry = lock_by_backend[backend]
-    assert locked_entry["version"] == expected_ver
+    assert locked_entry["version"] == expected_version
     for platform in REQUIRED_MISE_PLATFORMS:
       plat_table = cast("dict[str, str]", locked_entry[f"platforms.{platform}"])
       assert plat_table["checksum"].startswith("sha256:")
@@ -283,18 +285,18 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   release_env = _extract_top_level_yaml_env(
     config.REPO_ROOT / ".github" / "workflows" / "release.yaml"
   )
-  assert live_cfg.env["NODE_VERSION"] == mise_tools["core:node"] == release_env["NODE_VERSION"]
+  assert live_config.env["NODE_VERSION"] == mise_tools["core:node"] == release_env["NODE_VERSION"]
   assert (
-    live_cfg.env["PYTHON_VERSION"] == mise_tools["core:python"] == release_env["PYTHON_VERSION"]
+    live_config.env["PYTHON_VERSION"] == mise_tools["core:python"] == release_env["PYTHON_VERSION"]
   )
-  assert live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"] == release_env["RUST_NIGHTLY_TOOLCHAIN"]
-  assert live_cfg.env["UV_VERSION"] == mise_tools["aqua:astral-sh/uv"]
+  assert live_config.env["RUST_NIGHTLY_TOOLCHAIN"] == release_env["RUST_NIGHTLY_TOOLCHAIN"]
+  assert live_config.env["UV_VERSION"] == mise_tools["aqua:astral-sh/uv"]
 
   installed_tools = {
-    tc.with_args["tool"].split("@", 1)[0]: tc.with_args["tool"].split("@", 1)[1]
-    for job in live_cfg.jobs
-    for tc in job.toolchains
-    if "@" in tc.with_args.get("tool", "")
+    toolchain.with_args["tool"].split("@", 1)[0]: toolchain.with_args["tool"].split("@", 1)[1]
+    for job in live_config.jobs
+    for toolchain in job.toolchains
+    if "@" in toolchain.with_args.get("tool", "")
   }
   assert set(installed_tools) == {"cargo-deny", "cargo-mutants", "cargo-nextest", "just"}
   assert installed_tools["cargo-deny"] == mise_tools["aqua:EmbarkStudios/cargo-deny"]
@@ -312,26 +314,26 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
   tarski_cargo = decoders.load_toml_object(
     (config.REPO_ROOT / "tools" / "tarski" / "Cargo.toml").read_text(encoding="utf-8")
   )
-  tarski_ver = str(
+  tarski_version = str(
     cast("dict[str, object]", cast("dict[str, object]", tarski_cargo["workspace"])["package"])[
       "version"
     ]
   )
-  vscode_pkg = decoders.load_json_object(
+  vscode_package = decoders.load_json_object(
     (config.REPO_ROOT / "tools" / "vscode-tarski" / "package.json").read_text(encoding="utf-8")
   )
-  assert _is_exact_semver(tarski_ver)
-  assert vscode_pkg["version"] == tarski_ver
+  assert _is_exact_semver(tarski_version)
+  assert vscode_package["version"] == tarski_version
 
 
 @pytest.mark.live_repo
 def test_action_sha_pinning_and_timeouts() -> None:
-  live_cfg = config.load_config()
-  for job in live_cfg.jobs:
+  live_config = config.load_config()
+  for job in live_config.jobs:
     assert job.timeout_minutes >= 1
-    for tc in job.toolchains:
-      if not tc.uses.startswith("$/"):
-        assert _is_pinned_action(tc.uses)
+    for toolchain in job.toolchains:
+      if not toolchain.uses.startswith("$/"):
+        assert _is_pinned_action(toolchain.uses)
 
   for action_yaml in sorted((config.REPO_ROOT / ".github" / "actions").glob("*/action.yaml")):
     for line in action_yaml.read_text(encoding="utf-8").splitlines():
@@ -421,10 +423,10 @@ def test_config_rejects_invalid_dags_paths_timeouts_fetch_depth_and_env(tmp_path
       "without depending on its producer job",
     ),
   )
-  for body, expected_err in cases:
-    cfg_file = _write_minimal_repo(tmp_path, MINIMAL_TOML_HEADER + body)
-    with pytest.raises(ValueError, match=expected_err):
-      config.load_config(cfg_file, tmp_path)
+  for body, expected_error in cases:
+    config_file = _write_minimal_repo(tmp_path, MINIMAL_TOML_HEADER + body)
+    with pytest.raises(ValueError, match=expected_error):
+      config.load_config(config_file, tmp_path)
 
 
 def test_target_dag_validation_and_zero_toolchain_prebuilt_handoff(tmp_path: Path) -> None:
@@ -543,7 +545,7 @@ run = ["echo bad"]
   with pytest.raises(ValueError, match="unsupported produces_tool 'other-bin'"):
     config.parse_config(unsupported_tool_ci, repo_root=tmp_path, project_toml=project_toml)
 
-  dup_producer_ci = (
+  duplicate_producer_ci = (
     valid_ci
     + """
 [[jobs]]
@@ -557,7 +559,7 @@ run = ["echo dup"]
 """
   )
   with pytest.raises(ValueError, match="Duplicate produces_tool 'tarski'"):
-    config.parse_config(dup_producer_ci, repo_root=tmp_path, project_toml=project_toml)
+    config.parse_config(duplicate_producer_ci, repo_root=tmp_path, project_toml=project_toml)
 
   matrix_mismatch_ci = valid_ci.replace(
     'id = "check-thresholds"\n', 'id = "check-thresholds"\nos_matrix = true\n'
@@ -585,7 +587,7 @@ run = ["echo nightly"]
 
 
 def test_root_linter_config_and_threshold_trigger_validation(tmp_path: Path) -> None:
-  base_cfg = _write_minimal_repo(tmp_path, MINIMAL_TOML_HEADER)
+  base_config = _write_minimal_repo(tmp_path, MINIMAL_TOML_HEADER)
   (tmp_path / ".cspell.json").write_text("{}\n", encoding="utf-8")
   missing_cspell = (
     MINIMAL_TOML_HEADER
@@ -599,9 +601,9 @@ step_name = "Spell"
 run = ["npx cspell"]
 """
   )
-  base_cfg.write_text(missing_cspell, encoding="utf-8")
+  base_config.write_text(missing_cspell, encoding="utf-8")
   with pytest.raises(ValueError, match=r"'\.cspell\.json'.*'check-spelling\.paths'"):
-    config.load_config(base_cfg, tmp_path)
+    config.load_config(base_config, tmp_path)
 
   (tmp_path / ".tombi.toml").write_text("line-width = 100\n", encoding="utf-8")
   missing_tombi = (
@@ -624,9 +626,9 @@ step_name = "Toml"
 run = ["tombi lint"]
 """
   )
-  base_cfg.write_text(missing_tombi, encoding="utf-8")
+  base_config.write_text(missing_tombi, encoding="utf-8")
   with pytest.raises(ValueError, match=r"'\.tombi\.toml'.*'check-lint-toml\.paths'"):
-    config.load_config(base_cfg, tmp_path)
+    config.load_config(base_config, tmp_path)
 
   (tmp_path / ".custom.toml").write_text("k = 1\n", encoding="utf-8")
   (tmp_path / "tarski.toml").write_text(
@@ -653,9 +655,9 @@ step_name = "Toml"
 run = ["tombi lint"]
 """
   )
-  base_cfg.write_text(valid_linters_missing_threshold, encoding="utf-8")
+  base_config.write_text(valid_linters_missing_threshold, encoding="utf-8")
   with pytest.raises(ValueError, match=r"Threshold config '\.custom\.toml'"):
-    config.load_config(base_cfg, tmp_path)
+    config.load_config(base_config, tmp_path)
 
   (tmp_path / "knip.json").write_text("{}\n", encoding="utf-8")
   missing_knip_arch = (
@@ -678,9 +680,9 @@ step_name = "Arch"
 run = ["echo arch"]
 """
   )
-  base_cfg.write_text(missing_knip_arch, encoding="utf-8")
+  base_config.write_text(missing_knip_arch, encoding="utf-8")
   with pytest.raises(ValueError, match=r"'knip\.json'.*'check-architecture\.paths'"):
-    config.load_config(base_cfg, tmp_path)
+    config.load_config(base_config, tmp_path)
 
   missing_threshold_owner = (
     valid_linters_missing_threshold
@@ -702,15 +704,15 @@ step_name = "Thresholds"
 run = ["echo thresholds"]
 """
   )
-  base_cfg.write_text(missing_threshold_owner, encoding="utf-8")
+  base_config.write_text(missing_threshold_owner, encoding="utf-8")
   with pytest.raises(ValueError, match=r"'\.custom\.toml'.*'check-thresholds\.paths'"):
-    config.load_config(base_cfg, tmp_path)
+    config.load_config(base_config, tmp_path)
 
 
 @pytest.mark.live_repo
 def test_cspell_config_triggers_spelling_without_ts_lint() -> None:
-  live_cfg = config.load_config()
-  plan = detect.evaluate_changes(live_cfg, "pull_request", (".cspell.json",))
+  live_config = config.load_config()
+  plan = detect.evaluate_changes(live_config, "pull_request", (".cspell.json",))
   by_id = {item.job.id: item.run for item in plan.decisions}
   assert by_id["check-spelling"] is True
   assert by_id["check-architecture"] is True
@@ -718,14 +720,14 @@ def test_cspell_config_triggers_spelling_without_ts_lint() -> None:
 
   knip_by_id = {
     item.job.id: item.run
-    for item in detect.evaluate_changes(live_cfg, "pull_request", ("knip.json",)).decisions
+    for item in detect.evaluate_changes(live_config, "pull_request", ("knip.json",)).decisions
   }
   assert knip_by_id["check-lint-ts"] is True
   assert knip_by_id["check-architecture"] is True
 
   clippy_by_id = {
     item.job.id: item.run
-    for item in detect.evaluate_changes(live_cfg, "pull_request", (".clippy.toml",)).decisions
+    for item in detect.evaluate_changes(live_config, "pull_request", (".clippy.toml",)).decisions
   }
   assert clippy_by_id["check-thresholds"] is True
 
@@ -738,9 +740,9 @@ def test_conftest_isolates_unmarked_tests_from_live_repo_root() -> None:
   with pytest.raises(FileNotFoundError):
     config.load_config()
 
-  rel_tarski = "tools/tarski/target/debug/tarski"
+  relative_tarski = "tools/tarski/target/debug/tarski"
   if os.environ.get("_TARSKI_REL_PROBE") == "1":
-    assert os.environ["TARSKI_BIN"] == str(real_root / rel_tarski)
+    assert os.environ["TARSKI_BIN"] == str(real_root / relative_tarski)
     return
 
   probe = subprocess.run(
@@ -756,7 +758,7 @@ def test_conftest_isolates_unmarked_tests_from_live_repo_root() -> None:
       str(Path(__file__).resolve()),
     ],
     cwd=real_root,
-    env={**os.environ, "TARSKI_BIN": rel_tarski, "_TARSKI_REL_PROBE": "1"},
+    env={**os.environ, "TARSKI_BIN": relative_tarski, "_TARSKI_REL_PROBE": "1"},
     check=False,
     capture_output=True,
     text=True,
@@ -766,7 +768,7 @@ def test_conftest_isolates_unmarked_tests_from_live_repo_root() -> None:
 
 @settings(max_examples=40)
 @given(
-  bad_pat=st.one_of(
+  bad_pattern=st.one_of(
     st.just(""),
     st.text(min_size=1, max_size=12, alphabet="abc/_-").map(lambda s: f"./{s}"),
     st.text(min_size=1, max_size=12, alphabet="abc/_-").map(lambda s: f"/{s}"),
@@ -775,26 +777,14 @@ def test_conftest_isolates_unmarked_tests_from_live_repo_root() -> None:
     st.text(min_size=1, max_size=12, alphabet="abc_-").map(lambda s: f"src/*.{{{s},ts}}"),
   )
 )
-def test_validate_pattern_rejects_non_canonical_or_brace_globs(bad_pat: str) -> None:
-  escaped_pat = bad_pat.replace("\\", "\\\\")
+def test_validate_pattern_rejects_non_canonical_or_brace_globs(bad_pattern: str) -> None:
+  escaped_pattern = bad_pattern.replace("\\", "\\\\")
   raw_toml = (
-    'name = "CI"\n'
-    f'always_trigger_paths = ["{escaped_pat}"]\n'
-    "[env]\n"
-    'K = "1"\n'
-    "[toolchains.node]\n"
-    'name = "Node"\n'
-    'uses = "actions/checkout@v7"\n'
-    "[[matrix_os]]\n"
-    'name = "Linux"\n'
-    'os = "ubuntu-latest"\n'
-    "[[jobs]]\n"
-    'id = "j"\n'
-    'emoji = "x"\n'
-    'toolchains = ["node"]\n'
-    'paths = ["justfile"]\n'
-    'step_name = "Run"\n'
-    'run = ["echo ok"]\n'
+    f'name = "CI"\nalways_trigger_paths = ["{escaped_pattern}"]\n[env]\nK = "1"\n'
+    '[toolchains.node]\nname = "Node"\nuses = "actions/checkout@v7"\n'
+    '[[matrix_os]]\nname = "Linux"\nos = "ubuntu-latest"\n[[jobs]]\nid = "j"\n'
+    'emoji = "x"\ntoolchains = ["node"]\npaths = ["justfile"]\n'
+    'step_name = "Run"\nrun = ["echo ok"]\n'
   )
   with pytest.raises(ValueError, match=r"(Non-canonical CI path|Unsupported glob syntax)"):
     config.parse_config(raw_toml, repo_root=Path.cwd(), project_toml="")

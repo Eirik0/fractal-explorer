@@ -27,19 +27,19 @@ class _RecordingLauncher:
 
 def test_dev_cli_help_and_invalid_flag_exit_codes() -> None:
   out = io.StringIO()
-  err = io.StringIO()
-  assert dev.run_cli(["--help"], out_stream=out, err_stream=err) == 0
+  error = io.StringIO()
+  assert dev.run_cli(["--help"], out_stream=out, error_stream=error) == 0
   assert "--no-open" in out.getvalue()
-  assert err.getvalue() == ""
+  assert error.getvalue() == ""
 
   bad_out = io.StringIO()
-  bad_err = io.StringIO()
-  assert dev.run_cli(["--unknown-flag"], out_stream=bad_out, err_stream=bad_err) == 2
-  assert "--unknown-flag" in bad_err.getvalue()
+  bad_error = io.StringIO()
+  assert dev.run_cli(["--unknown-flag"], out_stream=bad_out, error_stream=bad_error) == 2
+  assert "--unknown-flag" in bad_error.getvalue()
 
 
 def test_dev_cli_forwards_no_open_into_launcher(monkeypatch: pytest.MonkeyPatch) -> None:
-  fake_cfg = processes.LauncherConfig(
+  fake_config = processes.LauncherConfig(
     backend_bin="demo_bin",
     backend_port=3000,
     dev_auth_env="DEMO_DEV_TOKEN",
@@ -49,7 +49,7 @@ def test_dev_cli_forwards_no_open_into_launcher(monkeypatch: pytest.MonkeyPatch)
   )
   recorded_calls: list[tuple[str, list[Server], bool | Callable[[str], bool]]] = []
   monkeypatch.setattr(_RecordingLauncher, "recorded", recorded_calls)
-  monkeypatch.setattr(processes, "load_launcher_config", lambda: fake_cfg)
+  monkeypatch.setattr(processes, "load_launcher_config", lambda: fake_config)
   monkeypatch.setattr(dev, "Launcher", _RecordingLauncher)
 
   assert dev.run_cli([]) == 0

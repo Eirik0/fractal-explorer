@@ -7,7 +7,7 @@ use fractal_core::{ColorStep, Palette, Rect, Rgb, SafeImage, Size};
 use super::*;
 use crate::fractals::{Fractal, Julia};
 
-fn nz(value: u32) -> NonZeroU32 {
+fn non_zero(value: u32) -> NonZeroU32 {
   NonZeroU32::new(value).unwrap()
 }
 
@@ -29,11 +29,11 @@ fn render_complete_with_strategy(
     work.current_pass(),
     size.area() > 1,
   ));
-  let mut cfg = config.clone();
-  cfg.strategy = strategy;
+  let mut task_config = config.clone();
+  task_config.strategy = strategy;
 
   let result =
-    RenderTask { config: cfg, work, cartesian_space, control: Arc::clone(&control) }.run();
+    RenderTask { config: task_config, work, cartesian_space, control: Arc::clone(&control) }.run();
   assert!(matches!(result, RenderResult::Complete));
   assert_eq!(control.samples_remaining(), 0);
   image.pixels().collect()
@@ -113,7 +113,7 @@ fn flood_fill_and_mariani_silver_match_scanline_across_fractals_and_black_palett
 
 #[test]
 fn flood_fill_mid_pass_splits_preserve_exact_pixels() {
-  let mut config = RenderConfig::new(nz(4));
+  let mut config = RenderConfig::new(non_zero(4));
   config.max_iterations = 48;
   let size = Size::new(20, 14);
   let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
@@ -164,7 +164,7 @@ fn flood_fill_mid_pass_splits_preserve_exact_pixels() {
 
 #[test]
 fn mariani_silver_mid_pass_splits_and_final_pass_crop_preserve_exact_pixels() {
-  let mut config = RenderConfig::new(nz(4));
+  let mut config = RenderConfig::new(non_zero(4));
   config.max_iterations = 48;
   let size = Size::new(20, 14);
   let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
@@ -221,7 +221,7 @@ fn custom_pass_masks_and_4096x_pass_match_scanline_under_splits() {
     (Size::new(12, 10), mask((1 << 2) | (1 << 6))),
   ] {
     let cartesian_space = CartesianSpace::new(size, bounds);
-    let mut config = RenderConfig::new(nz(4));
+    let mut config = RenderConfig::new(non_zero(4));
     config.max_iterations = 32;
     config.passes = passes;
     let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
@@ -354,49 +354,65 @@ fn cooperative_yield_makes_forward_progress_when_single_pixel_exceeds_slice() {
     assert!(slices > 1, "expected multi-slice yielding for {strategy:?}");
     assert_eq!(image.pixels().collect::<Vec<_>>(), expected);
   }
+}
 
+#[test]
+fn cooperative_yield_resumes_mid_supersample_rows_cleanly() {
   // 64x supersampling (factor = 8) with max_iterations <= 4096 exercises mid-supersample sub_y
   // yielding on pixel 1.
-  let ss_size = Size::new(4, 2);
-  let mut ss_config = RenderConfig::new(NonZeroU32::MIN);
-  ss_config.max_iterations = 64;
-  ss_config.passes = mask(1 << 8);
-  let ss_expected =
-    render_complete_with_strategy(ss_size, bounds, &ss_config, RenderStrategy::Scanline);
-  let ss_space = CartesianSpace::new(ss_size, bounds);
-  let ss_image = Arc::new(SafeImage::new(ss_size));
-  let mut ss_work = RenderWork::new(ss_image.as_view(), RenderStrategy::Scanline, ss_config.passes);
-  let ss_ticks = Cell::new(0_u64);
-  let ss_clock = || {
-    let next = ss_ticks.get() + 1;
-    ss_ticks.set(next);
+  let bounds = Rect::new(Point::new(-1.0e-6, -1.0e-6), Size::new(2.0e-6, 2.0e-6));
+  let supersample_size = Size::new(4, 2);
+  let mut supersample_config = RenderConfig::new(NonZeroU32::MIN);
+  supersample_config.max_iterations = 64;
+  supersample_config.passes = mask(1 << 8);
+  let supersample_expected = render_complete_with_strategy(
+    supersample_size,
+    bounds,
+    &supersample_config,
+    RenderStrategy::Scanline,
+  );
+  let supersample_space = CartesianSpace::new(supersample_size, bounds);
+  let supersample_image = Arc::new(SafeImage::new(supersample_size));
+  let mut supersample_work = RenderWork::new(
+    supersample_image.as_view(),
+    RenderStrategy::Scanline,
+    supersample_config.passes,
+  );
+  let supersample_ticks = Cell::new(0_u64);
+  let supersample_clock = || {
+    let next = supersample_ticks.get() + 1;
+    supersample_ticks.set(next);
     next
   };
-  let mut ss_slices = 0_u32;
+  let mut supersample_slices = 0_u32;
   loop {
-    ss_slices += 1;
-    assert!(ss_slices <= 16, "supersample cooperative yield stalled");
+    supersample_slices += 1;
+    assert!(supersample_slices <= 16, "supersample cooperative yield stalled");
     let control = Arc::new(TaskControl::new(
-      ss_work.count_remaining_samples(ss_config.passes),
-      ss_work.current_pass(),
+      supersample_work.count_remaining_samples(supersample_config.passes),
+      supersample_work.current_pass(),
       false,
     ));
     // Pixel 0's record_samples observes tick 1 < 4; pixel 1's sub_y rows observe ticks 2, 3, 4
     // and yield at sub_y = 2.
-    let deadline = ss_ticks.get() + 4;
-    let task =
-      RenderTask { config: ss_config.clone(), work: ss_work, cartesian_space: ss_space, control };
-    match task.run_with_budget(YieldBudget::new(deadline, &ss_clock)) {
+    let deadline = supersample_ticks.get() + 4;
+    let task = RenderTask {
+      config: supersample_config.clone(),
+      work: supersample_work,
+      cartesian_space: supersample_space,
+      control,
+    };
+    match task.run_with_budget(YieldBudget::new(deadline, &supersample_clock)) {
       RenderResult::Complete => break,
-      RenderResult::Yield { work: remaining } => ss_work = *remaining,
+      RenderResult::Yield { work: remaining } => supersample_work = *remaining,
       RenderResult::Split { .. } | RenderResult::Cancelled => {
         panic!("unexpected non-yield interrupt")
       }
     }
   }
-  assert_eq!(ss_slices, 8);
+  assert_eq!(supersample_slices, 8);
   // 7 slices yield mid-supersample on pixel 1 (4 ticks each = 28) + final pixel's record_samples
   // (1 tick) = 29 ticks.
-  assert_eq!(ss_ticks.get(), 29);
-  assert_eq!(ss_image.pixels().collect::<Vec<_>>(), ss_expected);
+  assert_eq!(supersample_ticks.get(), 29);
+  assert_eq!(supersample_image.pixels().collect::<Vec<_>>(), supersample_expected);
 }

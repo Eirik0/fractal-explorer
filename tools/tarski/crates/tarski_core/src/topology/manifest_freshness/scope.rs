@@ -8,11 +8,11 @@ use crate::config::{
   TarskiConfig,
   classify_stratum,
   glob_matches,
-  has_ext,
+  has_extension,
   line_number_at_offset,
   resolve_posix_join,
 };
-use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath, normalize_rel_path};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath, TarskiError, normalize_relative_path};
 use crate::lang::{count_python_suppressions, ts_file_uses_allowed_suppression};
 use crate::rules::comments::is_test_like_path;
 use crate::rules::text_fix::LineIndex;
@@ -59,76 +59,76 @@ impl StaleRule {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct DiagSite {
+pub(super) struct DiagnosticSite {
   pub(super) line: usize,
   pub(super) span: Option<ByteSpan>,
 }
 
 pub(super) struct SpannedStr<'a> {
   pub(super) value: &'a str,
-  pub(super) site: DiagSite,
+  pub(super) site: DiagnosticSite,
 }
 
-pub(super) struct ManifestCtx<'a> {
+pub(super) struct ManifestContext<'a> {
   pub(super) vfs: &'a RepoVfs,
-  pub(super) cfg: &'a TarskiConfig,
-  pub(super) manifest_rel: &'a RepoPath,
+  pub(super) config: &'a TarskiConfig,
+  pub(super) manifest_path: &'a RepoPath,
   pub(super) raw: &'a str,
   pub(super) lines: LineIndex,
   section_ranges: BTreeMap<String, (usize, usize)>,
   array_tables: ScannedArrayTables,
 }
 
-impl<'a> ManifestCtx<'a> {
+impl<'a> ManifestContext<'a> {
   pub(super) fn new(
     vfs: &'a RepoVfs,
-    cfg: &'a TarskiConfig,
-    manifest_rel: &'a RepoPath,
+    config: &'a TarskiConfig,
+    manifest_path: &'a RepoPath,
     raw: &'a str,
   ) -> Self {
     let lines = LineIndex::new(raw);
     let section_ranges = scan_toml_single_section_ranges(raw, &lines);
     let array_tables = scan_toml_table_array_blocks(raw, &lines);
-    Self { vfs, cfg, manifest_rel, raw, lines, section_ranges, array_tables }
+    Self { vfs, config, manifest_path, raw, lines, section_ranges, array_tables }
   }
 
   pub(super) const fn scope<'b>(
     &'b self,
-    tbl: &'b toml::map::Map<String, toml::Value>,
+    table: &'b toml::map::Map<String, toml::Value>,
     range: Option<(usize, usize)>,
     owner: &'b str,
   ) -> SectionScope<'a, 'b> {
-    SectionScope { ctx: self, tbl, range, owner }
+    SectionScope { context: self, table, range, owner }
   }
 
   pub(super) fn section_body_range(&self, section: &str) -> Option<(usize, usize)> {
     self.section_ranges.get(section).map(|&(start, end)| (start + 1, end))
   }
 
-  pub(super) fn array_block_range(&self, table_name: &str, idx: usize) -> Option<(usize, usize)> {
+  pub(super) fn array_block_range(&self, table_name: &str, index: usize) -> Option<(usize, usize)> {
     self
       .array_tables
       .by_name
       .get(table_name)
-      .and_then(|blocks| blocks.get(idx))
+      .and_then(|blocks| blocks.get(index))
       .map(|block| (block.header_line + 1, block.body_end_line))
   }
 
   pub(super) fn string_entries_in_range<'b>(
     &self,
-    arr: &'b [toml::Value],
+    array: &'b [toml::Value],
     range: Option<(usize, usize)>,
     key: &str,
   ) -> Vec<SpannedStr<'b>> {
     let tokens = range
       .and_then(|r| find_toml_key_array_span(self.raw, &self.lines, r, key))
       .map_or_else(Vec::new, |span| scan_toml_array_string_tokens(self.raw, span));
-    let mut out = Vec::with_capacity(arr.len());
-    for (idx, item) in arr.iter().enumerate() {
+    let mut out = Vec::with_capacity(array.len());
+    for (i, item) in array.iter().enumerate() {
       if let Some(value) = item.as_str() {
-        let span = (tokens.len() == arr.len()).then(|| tokens[idx]);
-        let line = span.map_or(1, |sp| line_number_at_offset(self.raw, sp.start()));
-        out.push(SpannedStr { value, site: DiagSite { line, span } });
+        let span = (tokens.len() == array.len()).then(|| tokens[i]);
+        let line = span.map_or(1, |byte_span| line_number_at_offset(self.raw, byte_span.start()));
+        out.push(SpannedStr { value, site: DiagnosticSite { line, span } });
       }
     }
     out
@@ -145,54 +145,54 @@ impl<'a> ManifestCtx<'a> {
       return None;
     }
     let span = range.and_then(|r| find_toml_key_string_span(self.raw, &self.lines, r, key));
-    let line = span.map_or(1, |sp| line_number_at_offset(self.raw, sp.start()));
-    Some(SpannedStr { value, site: DiagSite { line, span } })
+    let line = span.map_or(1, |byte_span| line_number_at_offset(self.raw, byte_span.start()));
+    Some(SpannedStr { value, site: DiagnosticSite { line, span } })
   }
 
-  pub(super) fn push_diag(
+  pub(super) fn push_diagnostic(
     &self,
-    site: DiagSite,
+    site: DiagnosticSite,
     rule: StaleRule,
     message: String,
-    diags: &mut Vec<Diagnostic>,
+    diagnostics: &mut Vec<Diagnostic>,
   ) {
-    let mut diag = Diagnostic::error(self.manifest_rel, site.line, rule.as_str(), message);
-    if let Some(sp) = site.span {
-      diag = diag.with_span(sp);
+    let mut diagnostic = Diagnostic::error(self.manifest_path, site.line, rule.as_str(), message);
+    if let Some(span) = site.span {
+      diagnostic = diagnostic.with_span(span);
     }
-    diags.push(diag);
+    diagnostics.push(diagnostic);
   }
 }
 
-pub(super) struct SectionScope<'ctx, 'a> {
-  ctx: &'a ManifestCtx<'ctx>,
-  tbl: &'a toml::map::Map<String, toml::Value>,
+pub(super) struct SectionScope<'context, 'a> {
+  context: &'a ManifestContext<'context>,
+  table: &'a toml::map::Map<String, toml::Value>,
   range: Option<(usize, usize)>,
   owner: &'a str,
 }
 
-impl<'ctx, 'a> SectionScope<'ctx, 'a> {
-  pub(super) fn check_file_scalar(&self, key: &str, diags: &mut Vec<Diagnostic>) {
-    if let Some(entry) = self.ctx.scalar_string_in_range(self.tbl, self.range, key)
-      && self.ctx.vfs.find_file(entry.value).is_none()
+impl<'context, 'a> SectionScope<'context, 'a> {
+  pub(super) fn check_file_scalar(&self, key: &str, diagnostics: &mut Vec<Diagnostic>) {
+    if let Some(entry) = self.context.scalar_string_in_range(self.table, self.range, key)
+      && self.context.vfs.find_file(entry.value).is_none()
     {
-      self.push_stale(&entry, key, "does not exist in the repository", diags);
+      self.push_stale(&entry, key, "does not exist in the repository", diagnostics);
     }
   }
 
-  pub(super) fn check_file_array(&self, key: &str, diags: &mut Vec<Diagnostic>) {
+  pub(super) fn check_file_array(&self, key: &str, diagnostics: &mut Vec<Diagnostic>) {
     for entry in self.string_array(key) {
-      if self.ctx.vfs.find_file(entry.value).is_none() {
-        self.push_stale(&entry, key, "does not exist in the repository", diags);
+      if self.context.vfs.find_file(entry.value).is_none() {
+        self.push_stale(&entry, key, "does not exist in the repository", diagnostics);
       }
     }
   }
 
-  pub(super) fn check_dir_scalar(&self, key: &str, diags: &mut Vec<Diagnostic>) {
-    if let Some(entry) = self.ctx.scalar_string_in_range(self.tbl, self.range, key)
-      && !dir_has_tracked_files(self.ctx.vfs, entry.value, EmptyDirPolicy::RequireTrackedFile)
+  pub(super) fn check_dir_scalar(&self, key: &str, diagnostics: &mut Vec<Diagnostic>) {
+    if let Some(entry) = self.context.scalar_string_in_range(self.table, self.range, key)
+      && !dir_has_tracked_files(self.context.vfs, entry.value, EmptyDirPolicy::RequireTrackedFile)
     {
-      self.push_stale(&entry, key, "matches zero repository files", diags);
+      self.push_stale(&entry, key, "matches zero repository files", diagnostics);
     }
   }
 
@@ -200,20 +200,20 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
     &self,
     key: &str,
     policy: EmptyDirPolicy,
-    diags: &mut Vec<Diagnostic>,
+    diagnostics: &mut Vec<Diagnostic>,
   ) {
     for entry in self.string_array(key) {
-      if !dir_has_tracked_files(self.ctx.vfs, entry.value, policy) {
-        self.push_stale(&entry, key, "matches zero repository files", diags);
+      if !dir_has_tracked_files(self.context.vfs, entry.value, policy) {
+        self.push_stale(&entry, key, "matches zero repository files", diagnostics);
       }
     }
   }
 
-  pub(super) fn check_glob_array(&self, key: &str, diags: &mut Vec<Diagnostic>) {
+  pub(super) fn check_glob_array(&self, key: &str, diagnostics: &mut Vec<Diagnostic>) {
     for entry in self.string_array(key) {
-      let norm = normalize_rel_path(entry.value);
-      if !self.ctx.vfs.files().iter().any(|rel| glob_matches(&norm, rel.as_str())) {
-        self.push_stale(&entry, key, "matches zero repository files", diags);
+      let norm = normalize_relative_path(entry.value);
+      if !self.context.vfs.files().iter().any(|path| glob_matches(&norm, path.as_str())) {
+        self.push_stale(&entry, key, "matches zero repository files", diagnostics);
       }
     }
   }
@@ -221,11 +221,16 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
   pub(super) fn check_target_refs(
     &self,
     valid_targets: &BTreeSet<&str>,
-    diags: &mut Vec<Diagnostic>,
+    diagnostics: &mut Vec<Diagnostic>,
   ) {
     for entry in self.string_array("trigger_targets") {
       if !valid_targets.contains(entry.value) {
-        self.push_stale(&entry, "trigger_targets", "does not match any `[[targets]].id`", diags);
+        self.push_stale(
+          &entry,
+          "trigger_targets",
+          "does not match any `[[targets]].id`",
+          diagnostics,
+        );
       }
     }
   }
@@ -233,62 +238,62 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
   pub(super) fn check_positive_and_exclude(
     &self,
     keys: (&str, &str),
-    diags: &mut Vec<Diagnostic>,
-  ) -> BTreeSet<&'ctx str> {
-    let (pos_key, ex_key) = keys;
-    let mut matched: BTreeSet<&'ctx str> = BTreeSet::new();
-    for entry in self.string_array(pos_key) {
-      let norm = normalize_rel_path(entry.value);
+    diagnostics: &mut Vec<Diagnostic>,
+  ) -> BTreeSet<&'context str> {
+    let (positive_key, ex_key) = keys;
+    let mut matched: BTreeSet<&'context str> = BTreeSet::new();
+    for entry in self.string_array(positive_key) {
+      let norm = normalize_relative_path(entry.value);
       let mut hit_any = false;
-      for rel in self.ctx.vfs.files() {
-        if glob_matches(&norm, rel.as_str()) {
+      for path in self.context.vfs.files() {
+        if glob_matches(&norm, path.as_str()) {
           hit_any = true;
-          matched.insert(rel.as_str());
+          matched.insert(path.as_str());
         }
       }
       if !hit_any {
-        self.push_stale(&entry, pos_key, "matches zero repository files", diags);
+        self.push_stale(&entry, positive_key, "matches zero repository files", diagnostics);
       }
     }
-    let detail = format!("excludes zero files matched by `{pos_key}`");
-    let mut excluded: BTreeSet<&'ctx str> = BTreeSet::new();
+    let detail = format!("excludes zero files matched by `{positive_key}`");
+    let mut excluded: BTreeSet<&'context str> = BTreeSet::new();
     for entry in self.string_array(ex_key) {
-      let norm = normalize_rel_path(entry.value);
+      let norm = normalize_relative_path(entry.value);
       let mut hit_any = false;
-      for &rel in &matched {
-        if glob_matches(&norm, rel) {
+      for &path in &matched {
+        if glob_matches(&norm, path) {
           hit_any = true;
-          excluded.insert(rel);
+          excluded.insert(path);
         }
       }
       if !hit_any {
-        self.push_stale(&entry, ex_key, &detail, diags);
+        self.push_stale(&entry, ex_key, &detail, diagnostics);
       }
     }
-    for rel in excluded {
-      matched.remove(rel);
+    for path in excluded {
+      matched.remove(path);
     }
     matched
   }
 
-  pub(super) fn scalar_site(&self, key: &str) -> DiagSite {
+  pub(super) fn scalar_site(&self, key: &str) -> DiagnosticSite {
     self
-      .ctx
-      .scalar_string_in_range(self.tbl, self.range, key)
-      .map_or(DiagSite { line: 1, span: None }, |entry| entry.site)
+      .context
+      .scalar_string_in_range(self.table, self.range, key)
+      .map_or(DiagnosticSite { line: 1, span: None }, |entry| entry.site)
   }
 
   pub(super) fn check_shell_entrypoints(
     &self,
-    diags: &mut Vec<Diagnostic>,
-  ) -> Result<(), LintError> {
+    diagnostics: &mut Vec<Diagnostic>,
+  ) -> Result<(), TarskiError> {
     for entry in self.string_array("shell_entrypoints") {
-      if let Some(reason) = stale_shell_entrypoint_reason(self.ctx.vfs, entry.value)? {
+      if let Some(reason) = stale_shell_entrypoint_reason(self.context.vfs, entry.value)? {
         self.push_stale_rule(
           &entry,
           StaleRule::ShellEntrypoint,
           ("shell_entrypoints", reason),
-          diags,
+          diagnostics,
         );
       }
     }
@@ -297,24 +302,24 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
 
   pub(super) fn check_suppression_paths(
     &self,
-    diags: &mut Vec<Diagnostic>,
-  ) -> Result<(), LintError> {
+    diagnostics: &mut Vec<Diagnostic>,
+  ) -> Result<(), TarskiError> {
     for entry in self.string_array("allowed_suppression_paths") {
-      let Some(target_path) = self.ctx.vfs.find_file(entry.value) else {
+      let Some(target_path) = self.context.vfs.find_file(entry.value) else {
         self.push_stale(
           &entry,
           "allowed_suppression_paths",
           "does not exist in the repository",
-          diags,
+          diagnostics,
         );
         continue;
       };
-      let reason = if has_ext(target_path.as_str(), "py") {
-        (count_python_suppressions(self.ctx.vfs.read_utf8(target_path)?, true).0 == 0)
+      let reason = if has_extension(target_path.as_str(), "py") {
+        (count_python_suppressions(self.context.vfs.read_utf8(target_path)?, true).0 == 0)
           .then_some("contains no allowed Python boundary suppression")
-      } else if has_ext(target_path.as_str(), "ts") {
-        let src = self.ctx.vfs.read_utf8(target_path)?;
-        (!ts_file_uses_allowed_suppression(target_path, src)).then_some(
+      } else if has_extension(target_path.as_str(), "ts") {
+        let source = self.context.vfs.read_utf8(target_path)?;
+        (!ts_file_uses_allowed_suppression(target_path, source)).then_some(
           if is_test_like_path(target_path.as_str()) {
             "is a test path with no allowed TypeScript boundary suppression"
           } else {
@@ -329,7 +334,7 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
           &entry,
           StaleRule::SuppressionExemption,
           ("allowed_suppression_paths", why),
-          diags,
+          diagnostics,
         );
       }
     }
@@ -340,33 +345,38 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
     &self,
     key: &str,
     declared: &BTreeSet<String>,
-    diags: &mut Vec<Diagnostic>,
+    diagnostics: &mut Vec<Diagnostic>,
   ) {
-    if let Some(entry) = self.ctx.scalar_string_in_range(self.tbl, self.range, key)
+    if let Some(entry) = self.context.scalar_string_in_range(self.table, self.range, key)
       && !declared.contains(entry.value)
     {
       self.push_stale(
         &entry,
         key,
         "is not declared by any root workspace Cargo.toml in the repository",
-        diags,
+        diagnostics,
       );
     }
   }
 
-  pub(super) fn check_target_cargo_package(&self, cargo: &CargoIndex, diags: &mut Vec<Diagnostic>) {
-    let Some(entry) = self.ctx.scalar_string_in_range(self.tbl, self.range, "cargo_package") else {
+  pub(super) fn check_target_cargo_package(
+    &self,
+    cargo: &CargoIndex,
+    diagnostics: &mut Vec<Diagnostic>,
+  ) {
+    let Some(entry) = self.context.scalar_string_in_range(self.table, self.range, "cargo_package")
+    else {
       return;
     };
-    if let Some(raw_manifest) = self.tbl.get("cargo_manifest").and_then(toml::Value::as_str) {
-      let norm_manifest = normalize_rel_path(raw_manifest);
-      if let Some(actual_pkg) = cargo.manifest_to_package.get(norm_manifest.as_str()) {
-        if entry.value != actual_pkg {
+    if let Some(raw_manifest) = self.table.get("cargo_manifest").and_then(toml::Value::as_str) {
+      let norm_manifest = normalize_relative_path(raw_manifest);
+      if let Some(actual_package) = cargo.manifest_to_package.get(norm_manifest.as_str()) {
+        if entry.value != actual_package {
           self.push_stale(
             &entry,
             "cargo_package",
-            &format!("does not match `[package].name` '{actual_pkg}' in `{norm_manifest}`"),
-            diags,
+            &format!("does not match `[package].name` '{actual_package}' in `{norm_manifest}`"),
+            diagnostics,
           );
         }
         return;
@@ -377,17 +387,17 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
         &entry,
         "cargo_package",
         "is not declared by any Cargo.toml in the repository",
-        diags,
+        diagnostics,
       );
     }
   }
 
   pub(super) fn string_array(&self, key: &str) -> Vec<SpannedStr<'a>> {
     self
-      .tbl
+      .table
       .get(key)
       .and_then(toml::Value::as_array)
-      .map_or_else(Vec::new, |arr| self.ctx.string_entries_in_range(arr, self.range, key))
+      .map_or_else(Vec::new, |array| self.context.string_entries_in_range(array, self.range, key))
   }
 
   pub(super) fn push_stale(
@@ -395,9 +405,9 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
     entry: &SpannedStr<'_>,
     key: &str,
     detail: &str,
-    diags: &mut Vec<Diagnostic>,
+    diagnostics: &mut Vec<Diagnostic>,
   ) {
-    self.push_stale_rule(entry, StaleRule::Path, (key, detail), diags);
+    self.push_stale_rule(entry, StaleRule::Path, (key, detail), diagnostics);
   }
 
   pub(super) fn push_stale_rule(
@@ -405,17 +415,17 @@ impl<'ctx, 'a> SectionScope<'ctx, 'a> {
     entry: &SpannedStr<'_>,
     rule: StaleRule,
     key_detail: (&str, &str),
-    diags: &mut Vec<Diagnostic>,
+    diagnostics: &mut Vec<Diagnostic>,
   ) {
     let (key, detail) = key_detail;
-    self.ctx.push_diag(
+    self.context.push_diagnostic(
       entry.site,
       rule,
       format!(
         "Stale `{}.{key}` entry '{}' {detail}; update or remove it in `{}`.",
-        self.owner, entry.value, self.ctx.manifest_rel
+        self.owner, entry.value, self.context.manifest_path
       ),
-      diags,
+      diagnostics,
     );
   }
 }
@@ -430,35 +440,35 @@ pub(super) struct CargoIndex {
 }
 
 impl CargoIndex {
-  pub(super) fn build(vfs: &RepoVfs, cfg: &TarskiConfig) -> Result<Self, LintError> {
+  pub(super) fn build(vfs: &RepoVfs, config: &TarskiConfig) -> Result<Self, TarskiError> {
     let workspace_filter = RootWorkspaceFilter::from_vfs(vfs)?;
     let mut index = Self::default();
-    for rel in vfs.files() {
-      if rel.as_str() != "Cargo.toml" && !rel.as_str().ends_with("/Cargo.toml") {
+    for path in vfs.files() {
+      if path.as_str() != "Cargo.toml" && !path.as_str().ends_with("/Cargo.toml") {
         continue;
       }
-      let parsed: toml::Value = toml::from_str(vfs.read_utf8(rel)?)
-        .map_err(|err| LintError::Parse { path: rel.clone(), message: err.to_string() })?;
-      let Some(pkg_name) =
+      let parsed: toml::Value = toml::from_str(vfs.read_utf8(path)?)
+        .map_err(|error| TarskiError::Parse { path: path.clone(), message: error.to_string() })?;
+      let Some(package_name) =
         parsed.get("package").and_then(|p| p.get("name")).and_then(toml::Value::as_str)
       else {
         continue;
       };
-      index.all_packages.insert(pkg_name.to_owned());
-      index.manifest_to_package.insert(rel.clone(), pkg_name.to_owned());
-      if workspace_filter.includes_manifest(rel) {
-        index.packages.insert(pkg_name.to_owned());
-        index.collect_binaries(rel, pkg_name, &parsed, vfs);
+      index.all_packages.insert(package_name.to_owned());
+      index.manifest_to_package.insert(path.clone(), package_name.to_owned());
+      if workspace_filter.includes_manifest(path) {
+        index.packages.insert(package_name.to_owned());
+        index.collect_binaries(path, package_name, &parsed, vfs);
       }
 
-      if rel.as_str() != "Cargo.toml"
-        && classify_stratum(&cfg.targets, rel.as_str()) == Some(Stratum::S1)
+      if path.as_str() != "Cargo.toml"
+        && classify_stratum(&config.targets, path.as_str()) == Some(Stratum::S1)
       {
         let deps = collect_cargo_dep_tables(&parsed, false)
           .into_iter()
           .flat_map(|(_, table)| table.keys().cloned())
           .collect();
-        index.s1_crate_deps.insert(pkg_name.to_owned(), deps);
+        index.s1_crate_deps.insert(package_name.to_owned(), deps);
       }
     }
     Ok(index)
@@ -466,15 +476,15 @@ impl CargoIndex {
 
   fn collect_binaries(
     &mut self,
-    manifest_rel: &RepoPath,
-    pkg_name: &str,
+    manifest_path: &RepoPath,
+    package_name: &str,
     parsed: &toml::Value,
     vfs: &RepoVfs,
   ) {
-    let crate_dir = manifest_rel.parent_dir();
+    let crate_dir = manifest_path.parent_dir();
     let mut claimed_paths: BTreeSet<String> = BTreeSet::new();
-    if let Some(arr) = parsed.get("bin").and_then(toml::Value::as_array) {
-      for bin_entry in arr {
+    if let Some(array) = parsed.get("bin").and_then(toml::Value::as_array) {
+      for bin_entry in array {
         if let Some(name) = bin_entry.get("name").and_then(toml::Value::as_str)
           && !name.is_empty()
         {
@@ -493,19 +503,19 @@ impl CargoIndex {
     if !autobins {
       return;
     }
-    let main_rel = if crate_dir.is_empty() {
+    let main_path = if crate_dir.is_empty() {
       "src/main.rs".to_owned()
     } else {
       format!("{crate_dir}/src/main.rs")
     };
-    if vfs.find_file(&main_rel).is_some() && !claimed_paths.contains(&main_rel) {
-      self.bins.insert(pkg_name.to_owned());
+    if vfs.find_file(&main_path).is_some() && !claimed_paths.contains(&main_path) {
+      self.bins.insert(package_name.to_owned());
     }
     let bin_prefix =
       if crate_dir.is_empty() { "src/bin/".to_owned() } else { format!("{crate_dir}/src/bin/") };
-    for rel in vfs.files() {
-      if !claimed_paths.contains(rel.as_str())
-        && let Some(tail) = rel.as_str().strip_prefix(&bin_prefix)
+    for path in vfs.files() {
+      if !claimed_paths.contains(path.as_str())
+        && let Some(tail) = path.as_str().strip_prefix(&bin_prefix)
         && let Some(stem) = tail.strip_suffix("/main.rs").or_else(|| tail.strip_suffix(".rs"))
         && !stem.contains('/')
       {
@@ -522,21 +532,22 @@ enum RootWorkspaceFilter {
 }
 
 impl RootWorkspaceFilter {
-  fn from_vfs(vfs: &RepoVfs) -> Result<Self, LintError> {
+  fn from_vfs(vfs: &RepoVfs) -> Result<Self, TarskiError> {
     let Some(cargo_path) = vfs.find_file("Cargo.toml") else {
       return Ok(Self::AllManifests);
     };
-    let parsed: toml::Value = toml::from_str(vfs.read_utf8(cargo_path)?)
-      .map_err(|err| LintError::Parse { path: cargo_path.clone(), message: err.to_string() })?;
-    let Some(ws) = parsed.get("workspace").and_then(toml::Value::as_table) else {
+    let parsed: toml::Value = toml::from_str(vfs.read_utf8(cargo_path)?).map_err(|error| {
+      TarskiError::Parse { path: cargo_path.clone(), message: error.to_string() }
+    })?;
+    let Some(workspace) = parsed.get("workspace").and_then(toml::Value::as_table) else {
       return Ok(Self::RootPackageOnly);
     };
     let collect_patterns = |key: &str| -> Vec<String> {
-      ws.get(key).and_then(toml::Value::as_array).map_or_else(Vec::new, |arr| {
-        arr
+      workspace.get(key).and_then(toml::Value::as_array).map_or_else(Vec::new, |array| {
+        array
           .iter()
           .filter_map(toml::Value::as_str)
-          .map(|p| normalize_rel_path(p).trim_end_matches('/').to_owned())
+          .map(|p| normalize_relative_path(p).trim_end_matches('/').to_owned())
           .filter(|p| !p.is_empty())
           .collect()
       })
@@ -547,15 +558,15 @@ impl RootWorkspaceFilter {
     })
   }
 
-  fn includes_manifest(&self, manifest_rel: &RepoPath) -> bool {
+  fn includes_manifest(&self, manifest_path: &RepoPath) -> bool {
     match self {
       Self::AllManifests => true,
-      Self::RootPackageOnly => manifest_rel.as_str() == "Cargo.toml",
+      Self::RootPackageOnly => manifest_path.as_str() == "Cargo.toml",
       Self::Workspace { members, exclude } => {
-        if manifest_rel.as_str() == "Cargo.toml" {
+        if manifest_path.as_str() == "Cargo.toml" {
           return true;
         }
-        let trimmed = manifest_rel.parent_dir().trim_end_matches('/');
+        let trimmed = manifest_path.parent_dir().trim_end_matches('/');
         let is_excluded = exclude.iter().any(|ex| {
           trimmed == ex || trimmed.starts_with(&format!("{ex}/")) || glob_matches(ex, trimmed)
         });
@@ -566,13 +577,13 @@ impl RootWorkspaceFilter {
 }
 
 fn dir_has_tracked_files(vfs: &RepoVfs, raw_dir: &str, policy: EmptyDirPolicy) -> bool {
-  let norm = normalize_rel_path(raw_dir);
+  let norm = normalize_relative_path(raw_dir);
   let trimmed = norm.trim_end_matches('/');
   if trimmed.is_empty() {
     return !vfs.files().is_empty();
   }
   let prefix = format!("{trimmed}/");
-  if vfs.files().iter().any(|rel| rel.as_str().starts_with(&prefix)) {
+  if vfs.files().iter().any(|path| path.as_str().starts_with(&prefix)) {
     return true;
   }
   matches!(policy, EmptyDirPolicy::AllowEmptyDir)

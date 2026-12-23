@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 const MOCK_VSCODE_SOURCE: string = `
 const makeKind = (value) => ({ value, append: (p) => makeKind(value + "." + p) });
-const noopDisp = () => ({ dispose() {} });
+const noopDisposable = () => ({ dispose() {} });
 export const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3 };
 export const StatusBarAlignment = { Left: 1, Right: 2 };
 export const CodeActionKind = { QuickFix: makeKind("quickfix"), SourceFixAll: makeKind("source.fixAll") };
@@ -27,23 +27,23 @@ export const workspace = {
   textDocuments: [],
   isTrusted: true,
   getConfiguration: () => ({ get: (_k, d) => d }),
-  createFileSystemWatcher: () => ({ onDidCreate: noopDisp, onDidChange: noopDisp, onDidDelete: noopDisp, dispose() {} }),
-  onDidOpenTextDocument: noopDisp,
-  onDidChangeTextDocument: noopDisp,
-  onDidSaveTextDocument: noopDisp,
-  onDidCloseTextDocument: noopDisp,
-  onDidChangeConfiguration: noopDisp,
+  createFileSystemWatcher: () => ({ onDidCreate: noopDisposable, onDidChange: noopDisposable, onDidDelete: noopDisposable, dispose() {} }),
+  onDidOpenTextDocument: noopDisposable,
+  onDidChangeTextDocument: noopDisposable,
+  onDidSaveTextDocument: noopDisposable,
+  onDidCloseTextDocument: noopDisposable,
+  onDidChangeConfiguration: noopDisposable,
 };
 export const languages = {
   createDiagnosticCollection: () => ({ set() {}, delete() {}, clear() {}, dispose() {} }),
-  registerCodeActionsProvider: noopDisp,
-  registerDocumentLinkProvider: noopDisp,
+  registerCodeActionsProvider: noopDisposable,
+  registerDocumentLinkProvider: noopDisposable,
 };
 export const window = {
   createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
   createStatusBarItem: () => ({ text: "", tooltip: undefined, command: undefined, show() {}, hide() {}, dispose() {} }),
 };
-export const commands = { registerCommand: noopDisp };
+export const commands = { registerCommand: noopDisposable };
 `;
 
 registerHooks({
@@ -69,21 +69,21 @@ registerHooks({
 });
 
 void test("activate and deactivate manage extension subscription lifecycle cleanly", async () => {
-  const ext = await import("./extension.ts");
-  const tmpStorage = fs.mkdtempSync(path.join(os.tmpdir(), "tarski-ext-test-"));
+  const extension = await import("./extension.ts");
+  const tempStorage = fs.mkdtempSync(path.join(os.tmpdir(), "tarski-ext-test-"));
   try {
     const context = {
       subscriptions: [] as Array<{ dispose(): void }>,
       globalStorageUri: {
         scheme: "file",
-        fsPath: tmpStorage,
-        toString: () => `file:///${tmpStorage}`,
+        fsPath: tempStorage,
+        toString: () => `file:///${tempStorage}`,
       },
     };
-    await ext.activate(context);
+    await extension.activate(context);
     assert.equal(context.subscriptions.length, 1);
-    ext.deactivate();
+    extension.deactivate();
   } finally {
-    fs.rmSync(tmpStorage, { recursive: true, force: true });
+    fs.rmSync(tempStorage, { recursive: true, force: true });
   }
 });

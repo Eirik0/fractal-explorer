@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{check_cspell_and_dictionaries, check_cspell_and_dictionaries_file};
 use crate::config::TarskiConfig;
-use crate::diagnostics::{Diagnostic, LintError, RepoPath, apply_text_edits};
+use crate::diagnostics::{Diagnostic, RepoPath, TarskiError, apply_text_edits};
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 use crate::{CheckDomain, check_file, check_vfs_raw, fix_vfs_domains};
@@ -55,7 +55,7 @@ tombi
 "#;
 
 #[test]
-fn accepts_valid_global_cspell_configuration_and_lowercase_sorted_dictionaries() {
+fn accepts_valid_global_cspell_config_and_lowercase_sorted_dictionaries() {
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(VALID_CSPELL_ARCHIVE));
   let mut diagnostics = Vec::new();
   check_cspell_and_dictionaries(&vfs, &mut diagnostics).expect("valid cspell");
@@ -108,8 +108,8 @@ futex
 #[test]
 fn enforces_format_parity_global_attachment_and_symmetric_single_file_isolation() {
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(BAD_CSPELL_ARCHIVE));
-  let cfg = TarskiConfig::default();
-  let all_diagnostics = check_vfs_raw(&vfs, &cfg).expect("batch vfs check");
+  let config = TarskiConfig::default();
+  let all_diagnostics = check_vfs_raw(&vfs, &config).expect("batch vfs check");
 
   for target in [
     ".cspell.json",
@@ -117,7 +117,7 @@ fn enforces_format_parity_global_attachment_and_symmetric_single_file_isolation(
     "tools/dictionaries/tooling-and-ci.txt",
   ] {
     let target_path = RepoPath::new(target);
-    let single = check_file(&vfs, &cfg, &target_path).expect("single-file check");
+    let single = check_file(&vfs, &config, &target_path).expect("single-file check");
     assert!(
       single.iter().all(|diagnostic| diagnostic.file == target_path),
       "neighbor diagnostics leaked into check_file({target}): {single:?}"
@@ -153,38 +153,38 @@ fn enforces_format_parity_global_attachment_and_symmetric_single_file_isolation(
   assert!(messages.iter().any(|m| m.contains("Unsorted `dictionaryDefinitions` entry")));
   assert!(messages.iter().any(|m| m.contains("Unsorted `languageSettings` entry")));
 
-  let non_adj_dup = cspell_only
+  let non_adjacent_duplicate = cspell_only
     .iter()
     .find(|d| d.rule == "config-sorted" && d.message.contains("in `.cspell.json` `ignorePaths`"))
     .expect("non-adjacent duplicate ignorePaths diagnostic");
   assert!(
-    non_adj_dup.edits.is_empty(),
-    "non-adjacent duplicate array must remain diagnostic-only without broken sort edits: {non_adj_dup:?}"
+    non_adjacent_duplicate.edits.is_empty(),
+    "non-adjacent duplicate array must remain diagnostic-only without broken sort edits: {non_adjacent_duplicate:?}"
   );
 
-  let mut earlier_dict_diags = Vec::new();
+  let mut earlier_dictionary_diagnostics = Vec::new();
   let systems_path = RepoPath::new("tools/dictionaries/systems-and-languages.txt");
-  check_cspell_and_dictionaries_file(&vfs, &systems_path, &mut earlier_dict_diags)
-    .expect("earlier dict check");
+  check_cspell_and_dictionaries_file(&vfs, &systems_path, &mut earlier_dictionary_diagnostics)
+    .expect("earlier dictionary check");
   assert!(
-    earlier_dict_diags.iter().any(|d| d.rule == "config-sorted"
+    earlier_dictionary_diagnostics.iter().any(|d| d.rule == "config-sorted"
       && d.message.contains("also declared in `tools/dictionaries/tooling-and-ci.txt`")),
-    "alphabetically earlier dictionary must see cross-dictionary duplicates in check_file: {earlier_dict_diags:?}"
+    "alphabetically earlier dictionary must see cross-dictionary duplicates in check_file: {earlier_dictionary_diagnostics:?}"
   );
 
-  let mut later_dict_diags = Vec::new();
+  let mut later_dictionary_diagnostics = Vec::new();
   let tooling_path = RepoPath::new("tools/dictionaries/tooling-and-ci.txt");
-  check_cspell_and_dictionaries_file(&vfs, &tooling_path, &mut later_dict_diags)
-    .expect("tooling dict check");
+  check_cspell_and_dictionaries_file(&vfs, &tooling_path, &mut later_dictionary_diagnostics)
+    .expect("tooling dictionary check");
   assert_eq!(
-    later_dict_diags.iter().filter(|d| d.rule == "cspell-dictionary-format").count(),
+    later_dictionary_diagnostics.iter().filter(|d| d.rule == "cspell-dictionary-format").count(),
     2,
-    "{later_dict_diags:?}"
+    "{later_dictionary_diagnostics:?}"
   );
   assert!(
-    later_dict_diags.iter().any(|d| d.rule == "config-sorted"
+    later_dictionary_diagnostics.iter().any(|d| d.rule == "config-sorted"
       && d.message.contains("also declared in `tools/dictionaries/systems-and-languages.txt`")),
-    "{later_dict_diags:?}"
+    "{later_dictionary_diagnostics:?}"
   );
 }
 
@@ -217,11 +217,11 @@ condvar
 "#;
 
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(fixable_archive));
-  let cfg = TarskiConfig::default();
+  let config = TarskiConfig::default();
   let domains = BTreeSet::from([CheckDomain::Topology]);
   let waivers = BTreeMap::new();
 
-  let report = fix_vfs_domains(&vfs, &cfg, &domains, &waivers).expect("fix cspell");
+  let report = fix_vfs_domains(&vfs, &config, &domains, &waivers).expect("fix cspell");
   let cspell_remaining: Vec<_> = report
     .remaining_diagnostics
     .iter()
@@ -240,28 +240,31 @@ condvar
     "\"ignoreRegExpList\": [\"/\\\\b0x[0-9a-f]+\\\\b/gi\", \"/https?:\\\\/\\\\/\\\\S+/g\"]"
   ));
 
-  let fixed_dict = report
+  let fixed_dictionary = report
     .updated_files
     .get("tools/dictionaries/systems-and-languages.txt")
     .expect("updated dictionary");
-  assert_eq!(fixed_dict, "condvar\nfutex\n");
+  assert_eq!(fixed_dictionary, "condvar\nfutex\n");
 }
 
 #[test]
 fn sorts_validated_dictionaries_preserving_crlf_and_lf_line_endings() {
-  let dict_path = "tools/dictionaries/tooling-and-ci.txt";
-  let dict_crlf = "zebra\r\nalpha\r\nalpha\r\n";
-  let crlf_vfs = RepoVfs::from_utf8_memory([(dict_path, dict_crlf)]);
-  let mut diags = Vec::new();
-  check_cspell_and_dictionaries(&crlf_vfs, &mut diags).expect("crlf dict check");
-  assert!(!diags.is_empty() && !diags[0].edits.is_empty(), "expected sort edits: {diags:?}");
-  let fixed = apply_text_edits(dict_crlf, &diags[0].edits).unwrap();
+  let dictionary_path = "tools/dictionaries/tooling-and-ci.txt";
+  let dictionary_crlf = "zebra\r\nalpha\r\nalpha\r\n";
+  let crlf_vfs = RepoVfs::from_utf8_memory([(dictionary_path, dictionary_crlf)]);
+  let mut diagnostics = Vec::new();
+  check_cspell_and_dictionaries(&crlf_vfs, &mut diagnostics).expect("crlf dictionary check");
+  assert!(
+    !diagnostics.is_empty() && !diagnostics[0].edits.is_empty(),
+    "expected sort edits: {diagnostics:?}"
+  );
+  let fixed = apply_text_edits(dictionary_crlf, &diagnostics[0].edits).unwrap();
   assert_eq!(fixed, "alpha\r\nzebra\r\n");
 
-  let lf_vfs = RepoVfs::from_utf8_memory([(dict_path, "alpha\nzebra\n")]);
-  let mut lf_diags = Vec::new();
-  check_cspell_and_dictionaries(&lf_vfs, &mut lf_diags).expect("sorted lf dict check");
-  assert!(lf_diags.is_empty(), "expected zero diagnostics: {lf_diags:?}");
+  let lf_vfs = RepoVfs::from_utf8_memory([(dictionary_path, "alpha\nzebra\n")]);
+  let mut lf_diagnostics = Vec::new();
+  check_cspell_and_dictionaries(&lf_vfs, &mut lf_diagnostics).expect("sorted lf dictionary check");
+  assert!(lf_diagnostics.is_empty(), "expected zero diagnostics: {lf_diagnostics:?}");
 }
 
 #[test]
@@ -314,14 +317,53 @@ tombi
 
   for invalid_root in ["[]\n", "null\n", "{}\nextra\n"] {
     let bad_vfs = RepoVfs::from_utf8_memory([(".cspell.json", invalid_root)]);
-    let mut bad_diags = Vec::new();
-    let err = check_cspell_and_dictionaries(&bad_vfs, &mut bad_diags)
+    let mut bad_diagnostics = Vec::new();
+    let error = check_cspell_and_dictionaries(&bad_vfs, &mut bad_diagnostics)
       .expect_err("non-object or trailing-statement .cspell.json must fail parse");
-    assert!(matches!(err, LintError::Parse { .. }), "expected LintError::Parse, got {err:?}");
+    assert!(
+      matches!(error, TarskiError::Parse { .. }),
+      "expected TarskiError::Parse, got {error:?}"
+    );
   }
 
   let trailing_comment_vfs = RepoVfs::from_utf8_memory([(".cspell.json", "{} // trailing")]);
-  let mut ok_diags = Vec::new();
-  check_cspell_and_dictionaries(&trailing_comment_vfs, &mut ok_diags)
+  let mut ok_diagnostics = Vec::new();
+  check_cspell_and_dictionaries(&trailing_comment_vfs, &mut ok_diagnostics)
     .expect("trailing comment on single root object must parse cleanly");
+}
+
+#[test]
+fn detects_duplicate_jsonc_keys_and_checks_last_key_wins_in_batch_and_check_file() {
+  let raw_cspell = r##"{
+  "version": "0.2",
+  "minWordLength": 3,
+  "ignoreRegExpList": ["#[0-9a-fA-F]{3,8}\\b", "0x[0-9a-fA-F_]+"],
+  "minWordLength": 3,
+  "ignoreRegExpList": ["0x[0-9a-fA-F_]+", "#[0-9a-fA-F]{3,8}\\b"]
+}
+"##;
+  let vfs = RepoVfs::from_utf8_memory([(".cspell.json", raw_cspell)]);
+  let cspell_path = RepoPath::new(".cspell.json");
+  let mut batch_diagnostics = Vec::new();
+  check_cspell_and_dictionaries(&vfs, &mut batch_diagnostics).expect("batch cspell");
+  let mut file_diagnostics = Vec::new();
+  check_cspell_and_dictionaries_file(&vfs, &cspell_path, &mut file_diagnostics)
+    .expect("file cspell");
+
+  assert_eq!(file_diagnostics, batch_diagnostics);
+  let duplicate_keys: Vec<&str> = batch_diagnostics
+    .iter()
+    .filter(|d| d.rule == "config-sorted" && d.message.contains("Duplicate JSONC key"))
+    .map(|d| {
+      let span = d.span.expect("duplicate key span");
+      &raw_cspell[span.start()..span.end()]
+    })
+    .collect();
+  assert_eq!(duplicate_keys, vec!["\"minWordLength\"", "\"ignoreRegExpList\""]);
+  assert!(
+    batch_diagnostics
+      .iter()
+      .any(|d| d.rule == "config-sorted" && d.message.contains("Unsorted entry")),
+    "last-key-wins must still catch unsorted trailing ignoreRegExpList: {batch_diagnostics:?}"
+  );
 }

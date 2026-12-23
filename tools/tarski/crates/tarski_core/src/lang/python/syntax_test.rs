@@ -2,7 +2,7 @@ use super::parse_python_315;
 
 #[test]
 fn parses_python_315_type_aliases_and_unparenthesized_multi_except_without_errors() {
-  let src = "\
+  let source = "\
 type JsonScalar = str | int | float | bool | None
 
 def probe(raw: str) -> int:
@@ -11,7 +11,7 @@ def probe(raw: str) -> int:
   except ValueError, TypeError:
     return 0
 ";
-  let parsed = parse_python_315(src);
+  let parsed = parse_python_315(source);
   assert!(
     parsed.has_no_syntax_errors(),
     "{:?} {:?}",

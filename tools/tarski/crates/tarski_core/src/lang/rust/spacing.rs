@@ -4,12 +4,12 @@ use syn::spanned::Spanned;
 use syn::{ImplItem, Item, Stmt, TraitItem};
 
 use crate::diagnostics::{ByteSpan, Diagnostic};
-use crate::rules::text_fix::{SourceLineCtx, blank_line_insertion_edit};
+use crate::rules::text_fix::{SourceLineContext, blank_line_insertion_edit};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum CompactRustGroup {
   Use,
-  ModDecl,
+  ModDeclaration,
   ConstOrStatic,
   TypeAlias,
   TraitSignature,
@@ -25,41 +25,44 @@ struct SpannedRustItem {
   compact_group: Option<CompactRustGroup>,
 }
 
-struct SpacingCtx<'a> {
-  src: &'a SourceLineCtx<'a>,
+struct SpacingContext<'a> {
+  source: &'a SourceLineContext<'a>,
   comment_spans: &'a [ByteSpan],
-  diags: &'a mut Vec<Diagnostic>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 pub(super) fn check_rust_item_spacing(
-  src: &SourceLineCtx<'_>,
+  source: &SourceLineContext<'_>,
   comment_spans: &[ByteSpan],
   parsed: &syn::File,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let mut ctx = SpacingCtx { src, comment_spans, diags };
-  check_module_items_spacing(&mut ctx, &parsed.items);
+  let mut context = SpacingContext { source, comment_spans, diagnostics };
+  check_module_items_spacing(&mut context, &parsed.items);
 }
 
-fn check_module_items_spacing(ctx: &mut SpacingCtx<'_>, items: &[Item]) {
+fn check_module_items_spacing(context: &mut SpacingContext<'_>, items: &[Item]) {
   let entries: Vec<SpannedRustItem> =
-    items.iter().map(|it| classify_module_item_spacing(ctx.src.source, it)).collect();
-  check_spanned_sequence(ctx, &entries);
+    items.iter().map(|it| classify_module_item_spacing(context.source.source, it)).collect();
+  check_spanned_sequence(context, &entries);
 
   for item in items {
     match item {
       Item::Mod(item_mod) => {
         if let Some((_, inner_items)) = &item_mod.content {
-          check_module_items_spacing(ctx, inner_items);
+          check_module_items_spacing(context, inner_items);
         }
       }
       Item::Impl(item_impl) => {
-        let impl_entries: Vec<SpannedRustItem> =
-          item_impl.items.iter().map(|it| classify_impl_item_spacing(ctx.src.source, it)).collect();
-        check_spanned_sequence(ctx, &impl_entries);
+        let impl_entries: Vec<SpannedRustItem> = item_impl
+          .items
+          .iter()
+          .map(|it| classify_impl_item_spacing(context.source.source, it))
+          .collect();
+        check_spanned_sequence(context, &impl_entries);
         for impl_item in &item_impl.items {
           if let ImplItem::Fn(method) = impl_item {
-            check_block_items_spacing(ctx, &method.block);
+            check_block_items_spacing(context, &method.block);
           }
         }
       }
@@ -67,19 +70,19 @@ fn check_module_items_spacing(ctx: &mut SpacingCtx<'_>, items: &[Item]) {
         let trait_entries: Vec<SpannedRustItem> = item_trait
           .items
           .iter()
-          .map(|it| classify_trait_item_spacing(ctx.src.source, it))
+          .map(|it| classify_trait_item_spacing(context.source.source, it))
           .collect();
-        check_spanned_sequence(ctx, &trait_entries);
+        check_spanned_sequence(context, &trait_entries);
         for trait_item in &item_trait.items {
           if let TraitItem::Fn(method) = trait_item
             && let Some(block) = &method.default
           {
-            check_block_items_spacing(ctx, block);
+            check_block_items_spacing(context, block);
           }
         }
       }
       Item::Fn(item_fn) => {
-        check_block_items_spacing(ctx, &item_fn.block);
+        check_block_items_spacing(context, &item_fn.block);
       }
       _ => {}
     }
@@ -94,7 +97,7 @@ fn classify_module_item_spacing(source: &str, item: &Item) -> SpannedRustItem {
   let single_line = start_line == end_line;
   let (report_span_raw, compact_group) = match item {
     Item::Use(_) => (span, Some(CompactRustGroup::Use)),
-    Item::Mod(m) if m.content.is_none() => (m.ident.span(), Some(CompactRustGroup::ModDecl)),
+    Item::Mod(m) if m.content.is_none() => (m.ident.span(), Some(CompactRustGroup::ModDeclaration)),
     Item::Const(c) => (c.ident.span(), Some(CompactRustGroup::ConstOrStatic)),
     Item::Static(s) => (s.ident.span(), Some(CompactRustGroup::ConstOrStatic)),
     Item::Type(t) => (t.ident.span(), single_line.then_some(CompactRustGroup::TypeAlias)),
@@ -105,14 +108,14 @@ fn classify_module_item_spacing(source: &str, item: &Item) -> SpannedRustItem {
     Item::Mod(m) => (m.ident.span(), None),
     _ => (span, None),
   };
-  let (rep_start, rep_end) = clamp_range(source, report_span_raw.byte_range());
+  let (report_start, report_end) = clamp_range(source, report_span_raw.byte_range());
   SpannedRustItem {
     start_line,
     end_line,
     start_offset,
     end_offset,
     report_line: report_span_raw.start().line,
-    report_span: ByteSpan::new(rep_start, rep_end),
+    report_span: ByteSpan::new(report_start, report_end),
     compact_group,
   }
 }
@@ -129,14 +132,14 @@ fn classify_impl_item_spacing(source: &str, item: &ImplItem) -> SpannedRustItem 
     ImplItem::Fn(f) => (f.sig.ident.span(), None),
     _ => (span, None),
   };
-  let (rep_start, rep_end) = clamp_range(source, report_span_raw.byte_range());
+  let (report_start, report_end) = clamp_range(source, report_span_raw.byte_range());
   SpannedRustItem {
     start_line,
     end_line,
     start_offset,
     end_offset,
     report_line: report_span_raw.start().line,
-    report_span: ByteSpan::new(rep_start, rep_end),
+    report_span: ByteSpan::new(report_start, report_end),
     compact_group,
   }
 }
@@ -158,70 +161,88 @@ fn classify_trait_item_spacing(source: &str, item: &TraitItem) -> SpannedRustIte
     ),
     _ => (span, None),
   };
-  let (rep_start, rep_end) = clamp_range(source, report_span_raw.byte_range());
+  let (report_start, report_end) = clamp_range(source, report_span_raw.byte_range());
   SpannedRustItem {
     start_line,
     end_line,
     start_offset,
     end_offset,
     report_line: report_span_raw.start().line,
-    report_span: ByteSpan::new(rep_start, rep_end),
+    report_span: ByteSpan::new(report_start, report_end),
     compact_group,
   }
 }
 
-fn check_block_items_spacing(ctx: &mut SpacingCtx<'_>, block: &syn::Block) {
-  let mut prev_fn: Option<(usize, usize)> = None;
-  for stmt in &block.stmts {
-    if let Stmt::Item(Item::Fn(inner_fn)) = stmt {
+fn check_block_items_spacing(context: &mut SpacingContext<'_>, block: &syn::Block) {
+  let mut previous_fn: Option<(usize, usize)> = None;
+  for statement in &block.stmts {
+    if let Stmt::Item(Item::Fn(inner_fn)) = statement {
       let span = inner_fn.span();
       let start_line = span.start().line;
       let end_line = span.end().line;
-      let (start_offset, end_offset) = clamp_range(ctx.src.source, span.byte_range());
+      let (start_offset, end_offset) = clamp_range(context.source.source, span.byte_range());
       let report_line = inner_fn.sig.ident.span().start().line;
-      let (rep_s, rep_e) = clamp_range(ctx.src.source, inner_fn.sig.ident.span().byte_range());
-      if let Some((prev_end_line, prev_end_off)) = prev_fn
-        && !ctx.src.lines.has_blank_line_between(ctx.src.source, prev_end_line, start_line)
+      let (report_start, report_end) =
+        clamp_range(context.source.source, inner_fn.sig.ident.span().byte_range());
+      if let Some((previous_end_line, previous_end_offset)) = previous_fn
+        && !context.source.lines.has_blank_line_between(
+          context.source.source,
+          previous_end_line,
+          start_line,
+        )
       {
-        let edit =
-          blank_line_insertion_edit(ctx.src, prev_end_off, start_offset, ctx.comment_spans);
-        ctx.diags.push(
+        let edit = blank_line_insertion_edit(
+          context.source,
+          previous_end_offset,
+          start_offset,
+          context.comment_spans,
+        );
+        context.diagnostics.push(
           Diagnostic::error(
-            ctx.src.rel,
+            context.source.path,
             report_line,
             "rust-item-spacing",
             "Separate adjacent Rust functions and items with a blank line.",
           )
-          .with_span(ByteSpan::new(rep_s, rep_e))
+          .with_span(ByteSpan::new(report_start, report_end))
           .with_edit(edit),
         );
       }
-      prev_fn = Some((end_line, end_offset));
-      check_block_items_spacing(ctx, &inner_fn.block);
+      previous_fn = Some((end_line, end_offset));
+      check_block_items_spacing(context, &inner_fn.block);
     } else {
-      prev_fn = None;
+      previous_fn = None;
     }
   }
 }
 
-fn check_spanned_sequence(ctx: &mut SpacingCtx<'_>, entries: &[SpannedRustItem]) {
+fn check_spanned_sequence(context: &mut SpacingContext<'_>, entries: &[SpannedRustItem]) {
   for pair in entries.windows(2) {
-    let prev = &pair[0];
-    let curr = &pair[1];
-    let allow_compact = prev.compact_group.is_some() && prev.compact_group == curr.compact_group;
+    let previous = &pair[0];
+    let current = &pair[1];
+    let allow_compact =
+      previous.compact_group.is_some() && previous.compact_group == current.compact_group;
     if !allow_compact
-      && !ctx.src.lines.has_blank_line_between(ctx.src.source, prev.end_line, curr.start_line)
+      && !context.source.lines.has_blank_line_between(
+        context.source.source,
+        previous.end_line,
+        current.start_line,
+      )
     {
-      let edit =
-        blank_line_insertion_edit(ctx.src, prev.end_offset, curr.start_offset, ctx.comment_spans);
-      ctx.diags.push(
+      let edit = blank_line_insertion_edit(
+        context.source,
+        previous.end_offset,
+        current.start_offset,
+        context.comment_spans,
+      );
+      context.diagnostics.push(
         Diagnostic::error(
-          ctx.src.rel,
-          curr.report_line,
+          context.source.path,
+          current.report_line,
           "rust-item-spacing",
           "Separate adjacent Rust functions and items with a blank line.",
         )
-        .with_span(curr.report_span)
+        .with_span(current.report_span)
         .with_edit(edit),
       );
     }

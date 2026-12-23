@@ -116,25 +116,27 @@ impl RenderResult {
 
 impl RenderTask {
   pub fn run(self) -> RenderResult {
-    let ctx = TaskContext::new(&self.config, self.cartesian_space, &self.control, None);
-    Self::execute(self.work, &ctx)
+    let context = TaskContext::new(&self.config, self.cartesian_space, &self.control, None);
+    Self::execute(self.work, &context)
   }
 
   /// Executes this render task cooperatively, yielding back resumable work once `budget` expires.
   pub fn run_with_budget(self, budget: YieldBudget<'_>) -> RenderResult {
-    let ctx = TaskContext::new(&self.config, self.cartesian_space, &self.control, Some(budget));
-    Self::execute(self.work, &ctx)
+    let context = TaskContext::new(&self.config, self.cartesian_space, &self.control, Some(budget));
+    Self::execute(self.work, &context)
   }
 
-  fn execute(work: RenderWork, ctx: &TaskContext<'_>) -> RenderResult {
+  fn execute(work: RenderWork, context: &TaskContext<'_>) -> RenderResult {
     match work.0 {
-      RenderWorkKind::FloodFill { work } => RenderResult::from_outcome(work.run(ctx), |w| {
+      RenderWorkKind::FloodFill { work } => RenderResult::from_outcome(work.run(context), |w| {
         RenderWork(RenderWorkKind::FloodFill { work: w })
       }),
-      RenderWorkKind::MarianiSilver { work } => RenderResult::from_outcome(work.run(ctx), |w| {
-        RenderWork(RenderWorkKind::MarianiSilver { work: w })
-      }),
-      RenderWorkKind::Scanline { work } => RenderResult::from_outcome(work.run(ctx), |w| {
+      RenderWorkKind::MarianiSilver { work } => {
+        RenderResult::from_outcome(work.run(context), |w| {
+          RenderWork(RenderWorkKind::MarianiSilver { work: w })
+        })
+      }
+      RenderWorkKind::Scanline { work } => RenderResult::from_outcome(work.run(context), |w| {
         RenderWork(RenderWorkKind::Scanline { work: w })
       }),
     }

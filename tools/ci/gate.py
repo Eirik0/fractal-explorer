@@ -55,11 +55,11 @@ def run_cli(
   argv: Sequence[str] | None = None,
   *,
   out_stream: TextIO | None = None,
-  err_stream: TextIO | None = None,
+  error_stream: TextIO | None = None,
 ) -> int:
   """Evaluate NEEDS_JSON and return 0 when all checks pass, 1 on failure, or 2 on usage error."""
   stdout = sys.stdout if out_stream is None else out_stream
-  stderr = sys.stderr if err_stream is None else err_stream
+  stderr = sys.stderr if error_stream is None else error_stream
   raw_args = sys.argv[1:] if argv is None else argv
   if raw_args:
     stderr.write(f"{USAGE}\n")
@@ -79,8 +79,8 @@ def run_cli(
     if github_summary:
       with Path(github_summary).open("a", encoding="utf-8") as handle:
         handle.write(summary_md)
-  except (OSError, TypeError, ValueError) as err:
-    stderr.write(f"CI gate evaluation failed: {err}\n")
+  except (OSError, TypeError, ValueError) as error:
+    stderr.write(f"CI gate evaluation failed: {error}\n")
     return 1
 
   stdout.write(summary_md)

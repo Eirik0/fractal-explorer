@@ -47,25 +47,30 @@ fn rejects_ceiling_increase_key_removal_off_severity_and_equal_count_waiver_swap
   git(&temp, &["add", "."]);
   git_commit(&temp, "attempt anti-ratchet bypasses");
 
-  let mut cfg = sample_config();
-  cfg.topology.allowed_suppression_paths =
+  let mut config = sample_config();
+  config.topology.allowed_suppression_paths =
     BTreeSet::from([RepoPath::new("crates/core/src/lib.rs"), RepoPath::new("web-ui/src/cast.ts")]);
-  let diags = check_thresholds(&temp, &cfg, Some("main")).expect("threshold check");
-  let files: BTreeSet<&str> = diags.iter().map(|d| d.file.as_str()).collect();
+  let diagnostics = check_thresholds(&temp, &config, Some("main")).expect("threshold check");
+  let files: BTreeSet<&str> = diagnostics.iter().map(|d| d.file.as_str()).collect();
 
-  assert!(diags.iter().all(|d| d.rule == "threshold-relaxation"));
-  assert!(files.contains(".clippy.toml"), "expected deleted key rejection: {diags:?}");
-  assert!(files.contains(".oxlintrc.json"), "expected disabled rule rejection: {diags:?}");
+  assert!(diagnostics.iter().all(|d| d.rule == "threshold-relaxation"));
+  assert!(files.contains(".clippy.toml"), "expected deleted key rejection: {diagnostics:?}");
+  assert!(files.contains(".oxlintrc.json"), "expected disabled rule rejection: {diagnostics:?}");
   assert!(
     files.contains("tarski_waivers.toml"),
-    "expected 1-for-1 waiver swap rejection: {diags:?}"
+    "expected 1-for-1 waiver swap rejection: {diagnostics:?}"
   );
-  assert!(files.contains("tarski.toml"), "expected tarski.toml rejection: {diags:?}");
+  assert!(files.contains("tarski.toml"), "expected tarski.toml rejection: {diagnostics:?}");
   assert!(
-    diags.iter().any(|d| d.file.as_str() == "tarski.toml" && d.message.contains("max_file_lines")),
-    "expected non-positive threshold rejection for max_file_lines = 0: {diags:?}"
+    diagnostics
+      .iter()
+      .any(|d| d.file.as_str() == "tarski.toml" && d.message.contains("max_file_lines")),
+    "expected non-positive threshold rejection for max_file_lines = 0: {diagnostics:?}"
   );
-  assert!(files.contains("project.toml"), "expected project.toml suppression path: {diags:?}");
+  assert!(
+    files.contains("project.toml"),
+    "expected project.toml suppression path: {diagnostics:?}"
+  );
   drop(fs::remove_dir_all(&temp));
 }
 
@@ -80,8 +85,8 @@ fn detects_untracked_s1_edits_and_recreated_waivers_while_allowing_s0_only_chang
   git_commit(&temp, "base without waivers.toml");
 
   fs::write(temp.join(".clippy.toml"), "too-many-lines-threshold = 120\n").expect("relax in s0");
-  let cfg = sample_config();
-  let s0_only = check_thresholds(&temp, &cfg, Some("HEAD")).expect("s0-only check");
+  let config = sample_config();
+  let s0_only = check_thresholds(&temp, &config, Some("HEAD")).expect("s0-only check");
   assert!(s0_only.is_empty(), "S0-only branch may tune thresholds: {s0_only:?}");
 
   fs::create_dir_all(temp.join("crates/core/src")).expect("mkdir s1");
@@ -93,8 +98,8 @@ fn detects_untracked_s1_edits_and_recreated_waivers_while_allowing_s0_only_chang
   )
   .expect("recreate waivers");
 
-  let diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("untracked s1 check");
-  let files: BTreeSet<&str> = diags.iter().map(|d| d.file.as_str()).collect();
+  let diagnostics = check_thresholds(&temp, &config, Some("HEAD")).expect("untracked s1 check");
+  let files: BTreeSet<&str> = diagnostics.iter().map(|d| d.file.as_str()).collect();
   assert!(files.contains(".clippy.toml"));
   assert!(files.contains("tarski_waivers.toml"));
   drop(fs::remove_dir_all(&temp));
@@ -114,9 +119,13 @@ fn preserves_existing_waivers_across_staged_git_mv_renames() {
   )
   .expect("carry waiver to renamed path");
 
-  let cfg = sample_config();
-  let staged_diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("staged rename check");
-  assert!(staged_diags.is_empty(), "staged git mv waiver carry must pass: {staged_diags:?}");
+  let config = sample_config();
+  let staged_diagnostics =
+    check_thresholds(&temp, &config, Some("HEAD")).expect("staged rename check");
+  assert!(
+    staged_diagnostics.is_empty(),
+    "staged git mv waiver carry must pass: {staged_diagnostics:?}"
+  );
   drop(fs::remove_dir_all(&temp));
 }
 
@@ -134,10 +143,11 @@ fn rejects_extra_waiver_rule_added_onto_renamed_path() {
   )
   .expect("sneak extra rule onto renamed path");
 
-  let cfg = sample_config();
-  let extra_rule_diags = check_thresholds(&temp, &cfg, Some("HEAD")).expect("extra rule check");
-  assert_eq!(extra_rule_diags.len(), 1);
-  assert_eq!(extra_rule_diags[0].file.as_str(), "tarski_waivers.toml");
+  let config = sample_config();
+  let extra_rule_diagnostics =
+    check_thresholds(&temp, &config, Some("HEAD")).expect("extra rule check");
+  assert_eq!(extra_rule_diagnostics.len(), 1);
+  assert_eq!(extra_rule_diagnostics[0].file.as_str(), "tarski_waivers.toml");
   drop(fs::remove_dir_all(&temp));
 }
 
@@ -157,12 +167,12 @@ fn preserves_existing_waivers_across_committed_git_mv_renames() {
   git(&temp, &["add", "."]);
   git_commit(&temp, "pure rename commit");
 
-  let cfg = sample_config();
-  let committed_diags =
-    check_thresholds(&temp, &cfg, Some("HEAD~1")).expect("committed rename check");
+  let config = sample_config();
+  let committed_diagnostics =
+    check_thresholds(&temp, &config, Some("HEAD~1")).expect("committed rename check");
   assert!(
-    committed_diags.is_empty(),
-    "committed git mv waiver carry must pass: {committed_diags:?}"
+    committed_diagnostics.is_empty(),
+    "committed git mv waiver carry must pass: {committed_diagnostics:?}"
   );
   drop(fs::remove_dir_all(&temp));
 }
@@ -194,29 +204,30 @@ fn preserves_allowed_suppression_path_across_git_mv_and_rejects_duplicates() {
   )
   .expect("update project.toml for rename");
 
-  let mut renamed_cfg = sample_config();
-  renamed_cfg.topology.allowed_suppression_paths = BTreeSet::from([
+  let mut renamed_config = sample_config();
+  renamed_config.topology.allowed_suppression_paths = BTreeSet::from([
     RepoPath::new("tools/ci/decoders.py"),
     RepoPath::new("web-ui/src/new_dir/transport.ts"),
   ]);
-  let diags = check_thresholds(&temp, &renamed_cfg, Some("HEAD")).expect("rename check");
-  assert!(diags.is_empty(), "1-for-1 git mv suppression carry must pass: {diags:?}");
+  let diagnostics = check_thresholds(&temp, &renamed_config, Some("HEAD")).expect("rename check");
+  assert!(diagnostics.is_empty(), "1-for-1 git mv suppression carry must pass: {diagnostics:?}");
 
-  let mut dup_cfg = sample_config();
-  dup_cfg.topology.allowed_suppression_paths = BTreeSet::from([
+  let mut duplicate_config = sample_config();
+  duplicate_config.topology.allowed_suppression_paths = BTreeSet::from([
     RepoPath::new("tools/ci/decoders.py"),
     RepoPath::new("web-ui/src/old_dir/transport.ts"),
     RepoPath::new("web-ui/src/new_dir/transport.ts"),
   ]);
-  let dup_diags = check_thresholds(&temp, &dup_cfg, Some("HEAD")).expect("dup check");
-  assert_eq!(dup_diags.len(), 1);
-  assert_eq!(dup_diags[0].file.as_str(), "project.toml");
+  let duplicate_diagnostics =
+    check_thresholds(&temp, &duplicate_config, Some("HEAD")).expect("dup check");
+  assert_eq!(duplicate_diagnostics.len(), 1);
+  assert_eq!(duplicate_diagnostics[0].file.as_str(), "project.toml");
   drop(fs::remove_dir_all(&temp));
 }
 
 struct SnapshotFile {
   bytes: Vec<u8>,
-  rel: PathBuf,
+  relative_path: PathBuf,
 }
 
 static BASE_REPO_SNAPSHOT: OnceLock<Vec<SnapshotFile>> = OnceLock::new();
@@ -231,11 +242,11 @@ fn init_base_repo(temp: &Path) {
     files
   });
   for entry in snapshot {
-    let dest = temp.join(&entry.rel);
-    if let Some(parent) = dest.parent() {
+    let destination = temp.join(&entry.relative_path);
+    if let Some(parent) = destination.parent() {
       fs::create_dir_all(parent).expect("create snapshot parent");
     }
-    fs::write(dest, &entry.bytes).expect("write snapshot file");
+    fs::write(destination, &entry.bytes).expect("write snapshot file");
   }
 }
 
@@ -269,9 +280,9 @@ fn snapshot_dir_files(root: &Path, current: &Path, out: &mut Vec<SnapshotFile>) 
     if path.is_dir() {
       snapshot_dir_files(root, &path, out);
     } else if path.is_file() {
-      let rel = path.strip_prefix(root).expect("seed relative path").to_path_buf();
+      let relative_path = path.strip_prefix(root).expect("seed relative path").to_path_buf();
       let bytes = fs::read(&path).expect("read seed file");
-      out.push(SnapshotFile { bytes, rel });
+      out.push(SnapshotFile { bytes, relative_path });
     }
   }
 }
@@ -284,7 +295,7 @@ agents_md_soft_max_bytes = 15000
 banned_barrel_filenames = ["index.ts"]
 banned_extensions = [".js"]
 banned_hub_stems = ["utils"]
-max_directory_stems = 12
+max_dir_stems = 12
 max_doc_fence_columns = 100
 max_file_bytes = 46080
 max_file_lines = 800
@@ -309,7 +320,7 @@ fn sample_config() -> TarskiConfig {
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
-      max_directory_stems: 12,
+      max_dir_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,
       max_file_lines: None,

@@ -28,17 +28,17 @@ def run_cli(
   argv: Sequence[str] | None = None,
   *,
   out_stream: TextIO | None = None,
-  err_stream: TextIO | None = None,
+  error_stream: TextIO | None = None,
 ) -> int:
   """Launch supervised dev servers; return 0 on clean exit, 1 on server failure, or 2 on usage."""
   stdout = sys.stdout if out_stream is None else out_stream
-  stderr = sys.stderr if err_stream is None else err_stream
+  stderr = sys.stderr if error_stream is None else error_stream
   raw_args = list(sys.argv[1:] if argv is None else argv)
   parser = _build_parser()
   try:
     args, unknown = parser.parse_known_args(raw_args, namespace=_DevArgs())
-  except argparse.ArgumentError as err:
-    stderr.write(f"{parser.format_usage()}{parser.prog}: error: {err}\n")
+  except argparse.ArgumentError as error:
+    stderr.write(f"{parser.format_usage()}{parser.prog}: error: {error}\n")
     return 2
   if unknown:
     joined = " ".join(unknown)
@@ -49,22 +49,22 @@ def run_cli(
     return 0
 
   logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-  cfg = processes.load_launcher_config()
-  backend_url = f"http://127.0.0.1:{cfg.backend_port}"
-  ready_marker = f"{cfg.ready_marker_prefix} {backend_url}/"
-  vite_url = f"http://127.0.0.1:{cfg.frontend_port}/"
+  config = processes.load_launcher_config()
+  backend_url = f"http://127.0.0.1:{config.backend_port}"
+  ready_marker = f"{config.ready_marker_prefix} {backend_url}/"
+  vite_url = f"http://127.0.0.1:{config.frontend_port}/"
   dev_token = secrets.token_hex(DEV_TOKEN_BYTES)
   servers = [
     Server(
-      cfg.backend_bin,
+      config.backend_bin,
       backend_url,
-      lambda: processes.start_backend_dev(dev_token, cfg),
+      lambda: processes.start_backend_dev(dev_token, config),
       ready_marker=ready_marker,
     ),
     Server(
       "vite_server",
       vite_url,
-      lambda: processes.start_vite_server(dev_token, cfg),
+      lambda: processes.start_vite_server(dev_token, config),
       ready_marker=vite_url,
     ),
   ]

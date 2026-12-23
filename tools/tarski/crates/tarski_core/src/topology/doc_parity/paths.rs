@@ -6,22 +6,22 @@ use std::collections::BTreeSet;
 use pulldown_cmark::{Event, Options, Parser as MdParser, Tag, TagEnd};
 
 use crate::config::{TarskiConfig, is_governed_markdown, line_number_at_offset};
-use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath};
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath, TarskiError};
 use crate::vfs::{IGNORED_WALK_DIRS, RepoVfs};
 
 pub(super) fn check_doc_path_parity(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
+  config: &TarskiConfig,
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
   let top_dirs = collect_repo_top_dirs(vfs);
   if top_dirs.is_empty() {
     return Ok(());
   }
-  let proofs_prefix = cfg.proofs.dir_prefix();
-  for rel in vfs.files() {
-    if is_doc_path_checked_markdown(rel, &cfg.general.agents_md_path, &proofs_prefix) {
-      check_single_markdown_paths(vfs, rel, &top_dirs, diags)?;
+  let proofs_prefix = config.proofs.dir_prefix();
+  for path in vfs.files() {
+    if is_doc_path_checked_markdown(path, &config.general.agents_md_path, &proofs_prefix) {
+      check_single_markdown_paths(vfs, path, &top_dirs, diagnostics)?;
     }
   }
   Ok(())
@@ -29,25 +29,25 @@ pub(super) fn check_doc_path_parity(
 
 pub(super) fn check_doc_path_parity_file(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
-  rel: &RepoPath,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  let proofs_prefix = cfg.proofs.dir_prefix();
-  if !is_doc_path_checked_markdown(rel, &cfg.general.agents_md_path, &proofs_prefix) {
+  config: &TarskiConfig,
+  path: &RepoPath,
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
+  let proofs_prefix = config.proofs.dir_prefix();
+  if !is_doc_path_checked_markdown(path, &config.general.agents_md_path, &proofs_prefix) {
     return Ok(());
   }
   let top_dirs = collect_repo_top_dirs(vfs);
   if top_dirs.is_empty() {
     return Ok(());
   }
-  check_single_markdown_paths(vfs, rel, &top_dirs, diags)
+  check_single_markdown_paths(vfs, path, &top_dirs, diagnostics)
 }
 
 fn collect_repo_top_dirs(vfs: &RepoVfs) -> BTreeSet<&str> {
   let mut roots = BTreeSet::new();
-  for rel in vfs.files() {
-    if let Some((first, _)) = rel.as_str().split_once('/')
+  for path in vfs.files() {
+    if let Some((first, _)) = path.as_str().split_once('/')
       && !first.is_empty()
     {
       roots.insert(first);
@@ -57,24 +57,24 @@ fn collect_repo_top_dirs(vfs: &RepoVfs) -> BTreeSet<&str> {
 }
 
 fn is_doc_path_checked_markdown(
-  rel: &RepoPath,
+  path: &RepoPath,
   agents_md_path: &RepoPath,
   proofs_prefix: &str,
 ) -> bool {
-  if rel.file_name() == "backlog.md" {
+  if path.file_name() == "backlog.md" {
     return false;
   }
-  rel == agents_md_path || is_governed_markdown(rel.as_str(), proofs_prefix)
+  path == agents_md_path || is_governed_markdown(path.as_str(), proofs_prefix)
 }
 
 fn check_single_markdown_paths(
   vfs: &RepoVfs,
-  rel: &RepoPath,
+  path: &RepoPath,
   top_dirs: &BTreeSet<&str>,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  let content = vfs.read_utf8(rel)?;
-  let is_roadmap = rel.file_name() == "roadmap.md";
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
+  let content = vfs.read_utf8(path)?;
+  let is_roadmap = path.file_name() == "roadmap.md";
   let mut in_code_block = false;
   let mut unchecked_stack: Vec<bool> = Vec::new();
 
@@ -95,7 +95,7 @@ fn check_single_markdown_paths(
         if is_roadmap && unchecked_stack.iter().any(|&u| u) {
           continue;
         }
-        check_inline_code_span(vfs, (rel, content), range, top_dirs, diags);
+        check_inline_code_span(vfs, (path, content), range, top_dirs, diagnostics);
       }
       _ => {}
     }
@@ -105,22 +105,23 @@ fn check_single_markdown_paths(
 
 fn check_inline_code_span(
   vfs: &RepoVfs,
-  doc: (&RepoPath, &str),
+  document: (&RepoPath, &str),
   raw_range: std::ops::Range<usize>,
   top_dirs: &BTreeSet<&str>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let (rel, content) = doc;
+  let (path, content) = document;
   let Some((inner_start, inner_text)) = unwrap_backtick_slice(content, raw_range) else {
     return;
   };
-  for (tok_rel_start, tok_rel_end) in split_code_tokens(inner_text) {
-    let raw_tok = &inner_text[tok_rel_start..tok_rel_end];
-    let Some((trim_rel_start, trim_rel_end, cleaned)) = trim_token_delimiters(raw_tok) else {
+  for (token_relative_start, token_relative_end) in split_code_tokens(inner_text) {
+    let raw_token = &inner_text[token_relative_start..token_relative_end];
+    let Some((trim_relative_start, trim_relative_end, cleaned)) = trim_token_delimiters(raw_token)
+    else {
       continue;
     };
-    let abs_start = inner_start + tok_rel_start + trim_rel_start;
-    let abs_end = inner_start + tok_rel_start + trim_rel_end;
+    let abs_start = inner_start + token_relative_start + trim_relative_start;
+    let abs_end = inner_start + token_relative_start + trim_relative_end;
     let Some(candidate) = normalize_repo_path_candidate(cleaned, top_dirs) else {
       continue;
     };
@@ -131,8 +132,8 @@ fn check_inline_code_span(
       }
       if !vfs.exists(trimmed) {
         let line = line_number_at_offset(content, abs_start);
-        let diag = Diagnostic::error(
-          rel,
+        let diagnostic = Diagnostic::error(
+          path,
           line,
           "doc-path-parity",
           format!(
@@ -140,7 +141,7 @@ fn check_inline_code_span(
           ),
         )
         .with_span(ByteSpan::new(abs_start, abs_end));
-        diags.push(diag);
+        diagnostics.push(diagnostic);
       }
     }
   }
@@ -165,38 +166,38 @@ fn unwrap_backtick_slice(
 fn split_code_tokens(text: &str) -> Vec<(usize, usize)> {
   let mut tokens = Vec::new();
   let mut brace_depth = 0usize;
-  let mut tok_start: Option<usize> = None;
+  let mut token_start: Option<usize> = None;
 
-  for (idx, ch) in text.char_indices() {
-    match ch {
+  for (index, character) in text.char_indices() {
+    match character {
       '{' => {
-        if tok_start.is_none() {
-          tok_start = Some(idx);
+        if token_start.is_none() {
+          token_start = Some(index);
         }
         brace_depth += 1;
       }
       '}' => {
         brace_depth = brace_depth.saturating_sub(1);
-        if tok_start.is_none() {
-          tok_start = Some(idx);
+        if token_start.is_none() {
+          token_start = Some(index);
         }
       }
       c if brace_depth == 0
         && (c.is_whitespace()
           || matches!(c, '(' | ')' | '[' | ']' | '"' | '\'' | ',' | ';' | '|')) =>
       {
-        if let Some(start) = tok_start.take() {
-          tokens.push((start, idx));
+        if let Some(start) = token_start.take() {
+          tokens.push((start, index));
         }
       }
       _ => {
-        if tok_start.is_none() {
-          tok_start = Some(idx);
+        if token_start.is_none() {
+          token_start = Some(index);
         }
       }
     }
   }
-  if let Some(start) = tok_start {
+  if let Some(start) = token_start {
     tokens.push((start, text.len()));
   }
   tokens
@@ -206,17 +207,17 @@ fn trim_token_delimiters(raw: &str) -> Option<(usize, usize, &str)> {
   let mut start = 0usize;
   let mut end = raw.len();
   while start < end {
-    let ch = raw[start..end].chars().next()?;
-    if ch == '<' {
-      start += ch.len_utf8();
+    let character = raw[start..end].chars().next()?;
+    if character == '<' {
+      start += character.len_utf8();
     } else {
       break;
     }
   }
   while start < end {
-    let ch = raw[start..end].chars().next_back()?;
-    if matches!(ch, '>' | ':') || (ch == '.' && !raw[start..end].ends_with("..")) {
-      end -= ch.len_utf8();
+    let character = raw[start..end].chars().next_back()?;
+    if matches!(character, '>' | ':') || (character == '.' && !raw[start..end].ends_with("..")) {
+      end -= character.len_utf8();
     } else {
       break;
     }
@@ -241,8 +242,8 @@ fn normalize_repo_path_candidate<'a>(raw: &'a str, top_dirs: &BTreeSet<&str>) ->
     return None;
   }
   let without_anchor = without_self_repo.split('#').next().unwrap_or(without_self_repo);
-  let without_sym = without_anchor.split("::").next().unwrap_or(without_anchor);
-  let stripped = strip_line_col_suffix(without_sym);
+  let without_symbol = without_anchor.split("::").next().unwrap_or(without_anchor);
+  let stripped = strip_line_column_suffix(without_symbol);
   let (first, rest) = stripped.split_once('/')?;
   if rest.is_empty() || !top_dirs.contains(first) {
     return None;
@@ -250,7 +251,7 @@ fn normalize_repo_path_candidate<'a>(raw: &'a str, top_dirs: &BTreeSet<&str>) ->
   Some(stripped)
 }
 
-fn strip_line_col_suffix(candidate: &str) -> &str {
+fn strip_line_column_suffix(candidate: &str) -> &str {
   let mut current = candidate;
   while let Some((prefix, suffix)) = current.rsplit_once(':') {
     let is_line_or_range = !suffix.is_empty()
@@ -269,10 +270,10 @@ fn expand_single_brace_group(candidate: &str) -> Vec<String> {
   let Some(open) = candidate.find('{') else {
     return if candidate.contains('}') { Vec::new() } else { vec![candidate.to_owned()] };
   };
-  let Some(rel_close) = candidate[open + 1..].find('}') else {
+  let Some(relative_close) = candidate[open + 1..].find('}') else {
     return Vec::new();
   };
-  let close = open + 1 + rel_close;
+  let close = open + 1 + relative_close;
   let prefix = &candidate[..open];
   let middle = &candidate[open + 1..close];
   let suffix = &candidate[close + 1..];
@@ -288,7 +289,7 @@ fn expand_single_brace_group(candidate: &str) -> Vec<String> {
 }
 
 fn contains_ignored_or_empty_segment(path: &str) -> bool {
-  path.split('/').any(|seg| seg.is_empty() || IGNORED_WALK_DIRS.contains(&seg))
+  path.split('/').any(|segment| segment.is_empty() || IGNORED_WALK_DIRS.contains(&segment))
 }
 
 #[cfg(test)]

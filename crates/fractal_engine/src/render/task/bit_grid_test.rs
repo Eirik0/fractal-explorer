@@ -7,11 +7,11 @@ fn packed_cell_grid_get_set_fill_and_word_boundaries() {
   assert_eq!(grid.words.len(), 7);
 
   let states = [CellState::Unvisited, CellState::Enqueued, CellState::Escaped, CellState::Trapped];
-  for idx in 0..210 {
-    grid.set(idx, states[idx % states.len()]);
+  for i in 0..210 {
+    grid.set(i, states[i % states.len()]);
   }
-  for idx in 0..210 {
-    assert_eq!(grid.get(idx), states[idx % states.len()]);
+  for i in 0..210 {
+    assert_eq!(grid.get(i), states[i % states.len()]);
   }
   // 210 = 52 * 4 + 2, so indices 0,1 mod 4 give 53 * 2 = 106 pending cells.
   assert_eq!(grid.count_pending(), 106);
@@ -53,8 +53,8 @@ fn packed_cell_grid_active_bounds_and_slice() {
   assert_eq!(sub.get(sub.index(1, 1)), CellState::Escaped);
   assert_eq!(sub.count_pending(), 2);
 
-  // Multi-row cells within word 0 with inverted x ordering: (10, 0) at idx 10 and (1, 1) at idx
-  // 12.
+  // Multi-row cells within word 0 with inverted x ordering: (10, 0) at index 10 and (1, 1) at
+  // index 12.
   grid.set(p1, CellState::Escaped);
   grid.set(p2, CellState::Escaped);
   let top_right = grid.index(10, 0);
@@ -70,4 +70,23 @@ fn packed_cell_grid_active_bounds_and_slice() {
   let trailing = grid.index(9, 6);
   grid.set(trailing, CellState::Unvisited);
   assert_eq!(grid.active_bounds(), Some(Rect::new(Point::new(9, 6), Size::new(1, 1))));
+}
+
+#[test]
+fn packed_cell_grid_fill_row_range_respects_origin_and_word_alignment_edges() {
+  // Starting at index 0 with end < 32 must not spill into trailing cells of word 0.
+  let mut short_grid = PackedCellGrid::new(Size::new(64, 1));
+  short_grid.fill_row_range(0, 0, 10, CellState::Trapped);
+  for x in 0..64 {
+    let expected = if x < 10 { CellState::Trapped } else { CellState::Unvisited };
+    assert_eq!(short_grid.get(x), expected);
+  }
+
+  // Starting at index 31 (`0b11111`) must align to word 1 (32) rather than overwriting word 0.
+  let mut edge_grid = PackedCellGrid::new(Size::new(64, 1));
+  edge_grid.fill_row_range(0, 31, 64, CellState::Escaped);
+  for x in 0..64 {
+    let expected = if x >= 31 { CellState::Escaped } else { CellState::Unvisited };
+    assert_eq!(edge_grid.get(x), expected);
+  }
 }

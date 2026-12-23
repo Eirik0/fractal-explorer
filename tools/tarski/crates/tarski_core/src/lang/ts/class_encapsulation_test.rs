@@ -5,21 +5,21 @@ use oxc_span::SourceType;
 use super::check;
 use crate::diagnostics::{Diagnostic, RepoPath};
 
-fn run_rule(src: &str) -> Vec<Diagnostic> {
+fn run_rule(source: &str) -> Vec<Diagnostic> {
   let allocator = Allocator::default();
-  let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
+  let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
   assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
-  let mut diags = Vec::new();
-  check(&RepoPath::new("src/demo.ts"), src, &parsed.program, &mut diags);
-  diags
+  let mut diagnostics = Vec::new();
+  check(&RepoPath::new("src/demo.ts"), source, &parsed.program, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
 fn accepts_four_band_private_fields_arrow_forwarder_and_private_ctor_factory() {
-  let src = "\
+  let source = "\
 export class Controller {
   public readonly id: string;
-  readonly #ctx: number;
+  readonly #context: number;
   readonly #onTick = (): void => {
     this.#render();
   };
@@ -30,9 +30,9 @@ export class Controller {
     return new Controller('a', 1);
   }
 
-  private constructor(id: string, ctx: number) {
+  private constructor(id: string, context: number) {
     this.id = id;
-    this.#ctx = ctx;
+    this.#context = context;
   }
 
   public start(): void {
@@ -40,16 +40,16 @@ export class Controller {
   }
 
   #render(): void {
-    this.#pending = this.#ctx > 0;
+    this.#pending = this.#context > 0;
   }
 }
 ";
-  assert_eq!(run_rule(src).len(), 0);
+  assert_eq!(run_rule(source).len(), 0);
 }
 
 #[test]
-fn rejects_ts_private_protected_param_props_static_state_and_bad_callable_fields() {
-  let src = "\
+fn rejects_ts_private_protected_param_properties_static_state_and_bad_callable_fields() {
+  let source = "\
 export class Bad {
   static shared = 1;
   static { console.log(1); }
@@ -66,19 +66,19 @@ export class Bad {
   #run(_a: number): void {}
 }
 ";
-  let diags = run_rule(src);
-  assert!(diags.iter().all(|d| d.rule == "ts-class-encapsulation" && d.span.is_some()));
-  assert!(diags.iter().any(|d| d.message.contains("Static field")));
-  assert!(diags.iter().any(|d| d.message.contains("static {}")));
-  assert!(diags.iter().any(|d| d.message.contains("'private' modifier")));
-  assert!(diags.iter().any(|d| d.message.contains("'protected' modifier")));
-  assert!(diags.iter().any(|d| d.message.contains("single-statement forwarder")));
-  assert!(diags.iter().any(|d| d.message.contains("parameter properties")));
+  let diagnostics = run_rule(source);
+  assert!(diagnostics.iter().all(|d| d.rule == "ts-class-encapsulation" && d.span.is_some()));
+  assert!(diagnostics.iter().any(|d| d.message.contains("Static field")));
+  assert!(diagnostics.iter().any(|d| d.message.contains("static {}")));
+  assert!(diagnostics.iter().any(|d| d.message.contains("'private' modifier")));
+  assert!(diagnostics.iter().any(|d| d.message.contains("'protected' modifier")));
+  assert!(diagnostics.iter().any(|d| d.message.contains("single-statement forwarder")));
+  assert!(diagnostics.iter().any(|d| d.message.contains("parameter properties")));
 }
 
 #[test]
 fn rejects_field_band_inversions_and_fields_after_methods() {
-  let src = "\
+  let source = "\
 export class Inverted {
   #privMut = 1;
   public pubMut = 2;
@@ -89,8 +89,8 @@ export class Inverted {
   #after = 5;
 }
 ";
-  let diags = run_rule(src);
-  assert!(diags.iter().any(|d| d.message.contains("Public mutable field")));
-  assert!(diags.iter().any(|d| d.message.contains("Readonly field")));
-  assert!(diags.iter().any(|d| d.message.contains("above constructor()")));
+  let diagnostics = run_rule(source);
+  assert!(diagnostics.iter().any(|d| d.message.contains("Public mutable field")));
+  assert!(diagnostics.iter().any(|d| d.message.contains("Readonly field")));
+  assert!(diagnostics.iter().any(|d| d.message.contains("above constructor()")));
 }

@@ -20,13 +20,13 @@ interface TrailPoint {
 function readRing(ring: ReadonlyWorkerTrailRing): TrailPoint[] {
   const out: TrailPoint[] = [];
   for (let offset = 0; offset < ring.length; offset += 1) {
-    const idx = (ring.head + offset) % MAX_TRAIL_SAMPLES;
+    const index = (ring.head + offset) % MAX_TRAIL_SAMPLES;
     out.push({
-      x: ring.x[idx] ?? 0,
-      y: ring.y[idx] ?? 0,
-      packed: ring.packed[idx] ?? 0,
-      timestamp: ring.timestamps[idx] ?? 0,
-      breakBefore: ring.breakBefore[idx] === 1,
+      x: ring.x[index] ?? 0,
+      y: ring.y[index] ?? 0,
+      packed: ring.packed[index] ?? 0,
+      timestamp: ring.timestamps[index] ?? 0,
+      breakBefore: ring.breakBefore[index] === 1,
     });
   }
   return out;

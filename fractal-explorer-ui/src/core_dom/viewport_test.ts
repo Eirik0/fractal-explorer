@@ -115,8 +115,8 @@ void describe("computeViewportSizes", () => {
 
     try {
       const fakeTransport: RenderTransport = {
-        sendClientMessage: msg => {
-          posted.push(msg);
+        sendClientMessage: message => {
+          posted.push(message);
         },
         sendOverlayResize: resize => {
           posted.push(resize);
@@ -148,10 +148,10 @@ void describe("computeViewportSizes", () => {
           cssWidth: fc.integer({ min: 1, max: 40_000 }),
           cssHeight: fc.integer({ min: 1, max: 40_000 }),
           pixelRatio: fc.double({ min: 0.5, max: 4, noNaN: true }),
-          useHiDpi: fc.boolean(),
+          useHighDpi: fc.boolean(),
         }),
-        ({ cssWidth, cssHeight, pixelRatio, useHiDpi }) => {
-          const sizes = computeViewportSizes(cssWidth, cssHeight, pixelRatio, useHiDpi);
+        ({ cssWidth, cssHeight, pixelRatio, useHighDpi }) => {
+          const sizes = computeViewportSizes(cssWidth, cssHeight, pixelRatio, useHighDpi);
           assert.ok(sizes);
           assert.ok(Number.isInteger(sizes.width) && sizes.width >= 1);
           assert.ok(Number.isInteger(sizes.height) && sizes.height >= 1);

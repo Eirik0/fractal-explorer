@@ -11,6 +11,17 @@ portable_exempt_paths = [
 ]
 ui_bundle_dir = "target/ui-dist"
 
+[[naming.scoped]]
+banned_subwords = { dir = "direction", dirs = "directions" }
+exclude_paths = ["**/vite.config.ts"]
+paths = [
+  "crates/fractal_core/**",
+  "crates/fractal_engine/**",
+  "crates/fractal_state/**",
+  "crates/fractal_wasm/**",
+  "fractal-explorer-ui/src/**",
+]
+
 [topology]
 allowed_suppression_paths = ["fractal-explorer-ui/src/core_worker/worker_transport.ts"]
 checked_dir_roots = [
@@ -431,7 +442,7 @@ constants = [
   "MAX_IMAGE_PIXELS",
   "MAX_ITERATIONS",
   "MAX_PALETTE_STOPS",
-  "WS_CLOSE_SUPERSEDED",
+  "WEBSOCKET_CLOSE_SUPERSEDED",
 ]
 output = "fractal-explorer-ui/src/core_protocol/protocol_api.ts"
 sources = [

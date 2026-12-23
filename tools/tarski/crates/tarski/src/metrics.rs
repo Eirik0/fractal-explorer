@@ -14,11 +14,11 @@ use tarski_core::config::{
   Stratum,
   TarskiConfig,
   classify_stratum,
-  collect_directory_stems,
+  collect_dir_stems,
   parse_waiver_set,
 };
-use tarski_core::diagnostics::{LintError, RepoPath, normalize_rel_path};
-use tarski_core::rules::{has_cfg_test_attrs, is_test_like_path, item_is_cfg_test};
+use tarski_core::diagnostics::{RepoPath, TarskiError, normalize_relative_path};
+use tarski_core::rules::{has_cfg_test_attributes, is_test_like_path, item_is_cfg_test};
 use tarski_core::topology::collect_static_import_pairs;
 use tarski_core::vfs::RepoVfs;
 
@@ -34,7 +34,7 @@ const TOP_REPORT_LIMIT: usize = 8;
 type LargeModuleRow = (usize, RepoPath);
 type CoChangeRow = (usize, RepoPath, RepoPath);
 
-pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String, LintError> {
+pub(crate) fn run_metrics(repo_root: &Path, config: &TarskiConfig) -> Result<String, TarskiError> {
   let files = discover_repo_files(repo_root)?;
   let vfs = RepoVfs::from_disk_paths(repo_root, &files)?;
   let live_files: BTreeSet<&RepoPath> = files.iter().collect();
@@ -42,14 +42,14 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String
   let ignored_revs = load_blame_ignore_revs(repo_root);
   let co_change =
     compute_git_co_change_and_locality(repo_root, &live_files, &ignored_revs, &static_pairs);
-  let top_stems = compute_top_directory_stems(&files, cfg);
+  let top_stems = compute_top_dir_stems(&files, config);
   let code_metrics = collect_code_metrics(&vfs)?;
-  let waivers_total = read_waiver_count(&vfs, &cfg.general.waivers_path)?;
-  let bundle_dir = cfg.project.ui_bundle_dir.as_deref();
+  let waivers_total = read_waiver_count(&vfs, &config.general.waivers_path)?;
+  let bundle_dir = config.project.ui_bundle_dir.as_deref();
   let bundle_lines = collect_ui_bundle_sizes(repo_root, bundle_dir);
-  let large_s1 = collect_s1_large_prod_modules(&vfs, cfg)?;
-  let large_s0_s2 = collect_s0_s2_large_modules(&vfs, cfg)?;
-  let cap = cfg.general.max_directory_stems;
+  let large_s1 = collect_s1_large_prod_modules(&vfs, config)?;
+  let large_s0_s2 = collect_s0_s2_large_modules(&vfs, config)?;
+  let cap = config.general.max_dir_stems;
   let near_threshold = near_ceiling_stem_threshold(cap);
 
   let mut lines = vec![
@@ -79,11 +79,11 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String
   lines.push("\n[3] Production Public vs. Private Callable/Type Surface:".to_owned());
   lines.push(format!(
     "  Rust:       {} pub/restricted vs. {} private",
-    code_metrics.rust_pub, code_metrics.rust_priv
+    code_metrics.rust_pub, code_metrics.rust_private
   ));
   lines.push(format!(
     "  TypeScript: {} exported vs. {} private",
-    code_metrics.ts_pub, code_metrics.ts_priv
+    code_metrics.ts_pub, code_metrics.ts_private
   ));
 
   lines.push("\n[4] Active Suppression & Waiver Inventory:".to_owned());
@@ -91,9 +91,9 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String
   lines.push(format!("  Rust #[cfg(test)] prod fns:  {}", code_metrics.rust_cfg_test_prod_fns));
   lines.push(format!(
     "  allowed_suppression_paths:   {}",
-    cfg.topology.allowed_suppression_paths.len()
+    config.topology.allowed_suppression_paths.len()
   ));
-  let waivers_label = format!("{}:", cfg.general.waivers_path);
+  let waivers_label = format!("{}:", config.general.waivers_path);
   lines.push(format!("  {waivers_label:<28} {waivers_total}"));
 
   let bundle_header = match bundle_dir {
@@ -122,16 +122,16 @@ pub(crate) fn run_metrics(repo_root: &Path, cfg: &TarskiConfig) -> Result<String
 }
 
 #[must_use]
-pub(crate) fn collect_near_ceiling_directories(
+pub(crate) fn collect_near_ceiling_dirs(
   files: &[RepoPath],
-  cfg: &TarskiConfig,
+  config: &TarskiConfig,
 ) -> Vec<(usize, RepoPath)> {
-  let cap = cfg.general.max_directory_stems;
+  let cap = config.general.max_dir_stems;
   if cap == 0 {
     return Vec::new();
   }
   let threshold = near_ceiling_stem_threshold(cap);
-  compute_top_directory_stems(files, cfg)
+  compute_top_dir_stems(files, config)
     .into_iter()
     .filter(|(count, _)| *count >= threshold)
     .collect()
@@ -139,28 +139,28 @@ pub(crate) fn collect_near_ceiling_directories(
 
 pub(crate) fn collect_s1_large_prod_modules(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
-) -> Result<Vec<LargeModuleRow>, LintError> {
-  collect_large_modules(vfs, cfg, S1_PROD_RADAR_LINE_THRESHOLD, is_s1_radar_candidate)
+  config: &TarskiConfig,
+) -> Result<Vec<LargeModuleRow>, TarskiError> {
+  collect_large_modules(vfs, config, S1_PROD_RADAR_LINE_THRESHOLD, is_s1_radar_candidate)
 }
 
 pub(crate) fn collect_s0_s2_large_modules(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
-) -> Result<Vec<LargeModuleRow>, LintError> {
-  collect_large_modules(vfs, cfg, S0_S2_RADAR_LINE_THRESHOLD, is_s0_s2_radar_candidate)
+  config: &TarskiConfig,
+) -> Result<Vec<LargeModuleRow>, TarskiError> {
+  collect_large_modules(vfs, config, S0_S2_RADAR_LINE_THRESHOLD, is_s0_s2_radar_candidate)
 }
 
 #[must_use]
-pub(crate) fn is_s1_radar_candidate(cfg: &TarskiConfig, rel: &RepoPath) -> bool {
-  classify_stratum(&cfg.targets, rel.as_str()) == Some(Stratum::S1)
-    && is_radar_source_file(cfg, rel)
+pub(crate) fn is_s1_radar_candidate(config: &TarskiConfig, path: &RepoPath) -> bool {
+  classify_stratum(&config.targets, path.as_str()) == Some(Stratum::S1)
+    && is_radar_source_file(config, path)
 }
 
 #[must_use]
-pub(crate) fn is_s0_s2_radar_candidate(cfg: &TarskiConfig, rel: &RepoPath) -> bool {
-  matches!(classify_stratum(&cfg.targets, rel.as_str()), Some(Stratum::S0 | Stratum::S2))
-    && is_radar_source_file(cfg, rel)
+pub(crate) fn is_s0_s2_radar_candidate(config: &TarskiConfig, path: &RepoPath) -> bool {
+  matches!(classify_stratum(&config.targets, path.as_str()), Some(Stratum::S0 | Stratum::S2))
+    && is_radar_source_file(config, path)
 }
 
 const fn near_ceiling_stem_threshold(ceiling: usize) -> usize {
@@ -177,25 +177,25 @@ fn push_large_module_section(
   if rows.is_empty() {
     lines.push(format!("  (none > {threshold} lines)"));
   } else {
-    for (line_count, rel) in rows {
-      lines.push(format!("  {line_count:>4} lines  {rel}"));
+    for (line_count, path) in rows {
+      lines.push(format!("  {line_count:>4} lines  {path}"));
     }
   }
 }
 
 fn collect_large_modules(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
+  config: &TarskiConfig,
   threshold: usize,
   predicate: fn(&TarskiConfig, &RepoPath) -> bool,
-) -> Result<Vec<LargeModuleRow>, LintError> {
+) -> Result<Vec<LargeModuleRow>, TarskiError> {
   let mut rows = Vec::new();
-  for rel in vfs.files() {
-    if predicate(cfg, rel) {
-      let src = vfs.read_utf8(rel)?;
-      let line_count = src.lines().count();
+  for path in vfs.files() {
+    if predicate(config, path) {
+      let source = vfs.read_utf8(path)?;
+      let line_count = source.lines().count();
       if line_count > threshold {
-        rows.push((line_count, rel.clone()));
+        rows.push((line_count, path.clone()));
       }
     }
   }
@@ -203,10 +203,12 @@ fn collect_large_modules(
   Ok(rows)
 }
 
-fn is_radar_source_file(cfg: &TarskiConfig, rel: &RepoPath) -> bool {
-  !is_test_like_path(rel.as_str())
-    && !cfg.contracts.iter().any(|c| &c.output == rel)
-    && ["rs", "ts", "py", "css", "html", "wgsl"].iter().any(|ext| rel.has_ext(ext))
+fn is_radar_source_file(config: &TarskiConfig, path: &RepoPath) -> bool {
+  !is_test_like_path(path.as_str())
+    && !config.contracts.iter().any(|c| &c.output == path)
+    && ["rs", "ts", "py", "css", "html", "wgsl"]
+      .iter()
+      .any(|extension| path.has_extension(extension))
 }
 
 struct CoChangeSummary {
@@ -218,9 +220,9 @@ struct CoChangeSummary {
 #[derive(Default)]
 struct CodeMetricsTotals {
   rust_pub: usize,
-  rust_priv: usize,
+  rust_private: usize,
   ts_pub: usize,
-  ts_priv: usize,
+  ts_private: usize,
   rust_expects: usize,
   rust_cfg_test_prod_fns: usize,
 }
@@ -266,14 +268,14 @@ fn compute_git_co_change_and_locality(
       .filter(|f| {
         live_files.contains(f)
           && !is_test_like_path(f.as_str())
-          && (f.has_ext("rs") || f.has_ext("ts") || f.has_ext("py"))
+          && (f.has_extension("rs") || f.has_extension("ts") || f.has_extension("py"))
       })
       .collect();
     if code_files.len() > MAX_CO_CHANGE_COMMIT_FILES {
       continue;
     }
-    for (idx, &left) in code_files.iter().enumerate() {
-      for &right in &code_files[idx + 1..] {
+    for (i, &left) in code_files.iter().enumerate() {
+      for &right in &code_files[i + 1..] {
         let key = (left.clone(), right.clone());
         if !static_pairs.contains(&key) {
           *pair_counts.entry(key).or_insert(0) += 1;
@@ -317,20 +319,20 @@ fn parse_commit_file_sets(
   out
 }
 
-fn compute_top_directory_stems(files: &[RepoPath], cfg: &TarskiConfig) -> Vec<(usize, RepoPath)> {
+fn compute_top_dir_stems(files: &[RepoPath], config: &TarskiConfig) -> Vec<(usize, RepoPath)> {
   let mut rows: Vec<(usize, RepoPath)> =
-    collect_directory_stems(files, cfg).into_iter().map(|(dir, set)| (set.len(), dir)).collect();
+    collect_dir_stems(files, config).into_iter().map(|(dir, set)| (set.len(), dir)).collect();
   rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
   rows
 }
 
-fn collect_code_metrics(vfs: &RepoVfs) -> Result<CodeMetricsTotals, LintError> {
+fn collect_code_metrics(vfs: &RepoVfs) -> Result<CodeMetricsTotals, TarskiError> {
   let mut totals = CodeMetricsTotals::default();
-  for rel in vfs.files() {
-    let is_test = is_test_like_path(rel.as_str());
-    if rel.has_ext("rs") {
-      let src = vfs.read_utf8(rel)?;
-      if let Ok(parsed) = syn::parse_file(src) {
+  for path in vfs.files() {
+    let is_test = is_test_like_path(path.as_str());
+    if path.has_extension("rs") {
+      let source = vfs.read_utf8(path)?;
+      if let Ok(parsed) = syn::parse_file(source) {
         let mut visitor = ExpectCounter { count: 0 };
         visitor.visit_file(&parsed);
         totals.rust_expects += visitor.count;
@@ -339,9 +341,9 @@ fn collect_code_metrics(vfs: &RepoVfs) -> Result<CodeMetricsTotals, LintError> {
           totals.rust_cfg_test_prod_fns += count_cfg_test_fns_in_items(&parsed.items);
         }
       }
-    } else if !is_test && rel.has_ext("ts") {
-      let src = vfs.read_utf8(rel)?;
-      count_ts_surface(rel.as_str(), src, &mut totals);
+    } else if !is_test && path.has_extension("ts") {
+      let source = vfs.read_utf8(path)?;
+      count_ts_surface(path.as_str(), source, &mut totals);
     }
   }
   Ok(totals)
@@ -352,7 +354,7 @@ fn count_rust_surface(items: &[Item], totals: &mut CodeMetricsTotals) {
     if item_is_cfg_test(item) {
       continue;
     }
-    let vis = match item {
+    let visibility = match item {
       Item::Fn(i) => Some(&i.vis),
       Item::Struct(i) => Some(&i.vis),
       Item::Enum(i) => Some(&i.vis),
@@ -360,9 +362,9 @@ fn count_rust_surface(items: &[Item], totals: &mut CodeMetricsTotals) {
       Item::Type(i) => Some(&i.vis),
       _ => None,
     };
-    if let Some(v) = vis {
+    if let Some(v) = visibility {
       if matches!(v, Visibility::Inherited) {
-        totals.rust_priv += 1;
+        totals.rust_private += 1;
       } else {
         totals.rust_pub += 1;
       }
@@ -370,28 +372,28 @@ fn count_rust_surface(items: &[Item], totals: &mut CodeMetricsTotals) {
   }
 }
 
-fn count_ts_surface(rel: &str, source: &str, totals: &mut CodeMetricsTotals) {
+fn count_ts_surface(path: &str, source: &str, totals: &mut CodeMetricsTotals) {
   let allocator = Allocator::default();
-  let Ok(source_type) = SourceType::from_path(rel) else {
+  let Ok(source_type) = SourceType::from_path(path) else {
     return;
   };
   let parsed = Parser::new(&allocator, source, source_type).parse();
-  for stmt in &parsed.program.body {
-    if let Some(ModuleDeclaration::ExportDeclaration(exp)) = stmt.as_module_declaration() {
-      if is_countable_ts_decl(&exp.declaration) {
+  for statement in &parsed.program.body {
+    if let Some(ModuleDeclaration::ExportDeclaration(exp)) = statement.as_module_declaration() {
+      if is_countable_ts_declaration(&exp.declaration) {
         totals.ts_pub += 1;
       }
-    } else if let Some(decl) = stmt.as_declaration()
-      && is_countable_ts_decl(decl)
+    } else if let Some(declaration) = statement.as_declaration()
+      && is_countable_ts_declaration(declaration)
     {
-      totals.ts_priv += 1;
+      totals.ts_private += 1;
     }
   }
 }
 
-const fn is_countable_ts_decl(decl: &Declaration<'_>) -> bool {
+const fn is_countable_ts_declaration(declaration: &Declaration<'_>) -> bool {
   matches!(
-    decl,
+    declaration,
     Declaration::FunctionDeclaration(_)
       | Declaration::ClassDeclaration(_)
       | Declaration::TSInterfaceDeclaration(_)
@@ -404,11 +406,11 @@ struct ExpectCounter {
 }
 
 impl<'ast> Visit<'ast> for ExpectCounter {
-  fn visit_attribute(&mut self, attr: &'ast Attribute) {
-    if attr.path().is_ident("expect") {
+  fn visit_attribute(&mut self, attribute: &'ast Attribute) {
+    if attribute.path().is_ident("expect") {
       self.count += 1;
     }
-    syn::visit::visit_attribute(self, attr);
+    syn::visit::visit_attribute(self, attribute);
   }
 }
 
@@ -416,14 +418,14 @@ fn count_cfg_test_fns_in_items(items: &[Item]) -> usize {
   let mut count = 0usize;
   for item in items {
     match item {
-      Item::Fn(item_fn) if has_cfg_test_attrs(&item_fn.attrs) => {
+      Item::Fn(item_fn) if has_cfg_test_attributes(&item_fn.attrs) => {
         count += 1;
       }
       Item::Impl(item_impl) => {
-        let impl_is_test = has_cfg_test_attrs(&item_impl.attrs);
+        let impl_is_test = has_cfg_test_attributes(&item_impl.attrs);
         for impl_item in &item_impl.items {
           if let ImplItem::Fn(method) = impl_item
-            && (impl_is_test || has_cfg_test_attrs(&method.attrs))
+            && (impl_is_test || has_cfg_test_attributes(&method.attrs))
           {
             count += 1;
           }
@@ -435,7 +437,7 @@ fn count_cfg_test_fns_in_items(items: &[Item]) -> usize {
   count
 }
 
-fn read_waiver_count(vfs: &RepoVfs, waivers_path: &RepoPath) -> Result<usize, LintError> {
+fn read_waiver_count(vfs: &RepoVfs, waivers_path: &RepoPath) -> Result<usize, TarskiError> {
   if !vfs.is_file(waivers_path) {
     return Ok(0);
   }
@@ -443,39 +445,39 @@ fn read_waiver_count(vfs: &RepoVfs, waivers_path: &RepoPath) -> Result<usize, Li
 }
 
 fn collect_ui_bundle_sizes(repo_root: &Path, bundle_dir: Option<&str>) -> Vec<String> {
-  let Some(dir_rel) = bundle_dir.filter(|dir| !dir.is_empty()) else {
+  let Some(dir_path) = bundle_dir.filter(|dir| !dir.is_empty()) else {
     return vec!["(ui_bundle_dir not configured)".to_owned()];
   };
-  let dist = repo_root.join(dir_rel);
+  let dist = repo_root.join(dir_path);
   if !dist.is_dir() {
-    return vec![format!("({dir_rel} not built; build UI bundle to measure asset sizes)")];
+    return vec![format!("({dir_path} not built; build UI bundle to measure asset sizes)")];
   }
   let mut entries = Vec::new();
   collect_bundle_files_rec(&dist, &dist, &mut entries);
   entries.sort();
   if entries.is_empty() {
-    vec![format!("(no .js or .css assets found in {dir_rel})")]
+    vec![format!("(no .js or .css assets found in {dir_path})")]
   } else {
     entries
   }
 }
 
-fn collect_bundle_files_rec(root: &Path, cur: &Path, out: &mut Vec<String>) {
-  let Ok(read_dir) = fs::read_dir(cur) else {
+fn collect_bundle_files_rec(root: &Path, current: &Path, out: &mut Vec<String>) {
+  let Ok(read_dir) = fs::read_dir(current) else {
     return;
   };
   for entry in read_dir.flatten() {
     let path = entry.path();
     if path.is_dir() {
       collect_bundle_files_rec(root, &path, out);
-    } else if let Some(ext) = path.extension().and_then(|e| e.to_str())
-      && matches!(ext, "js" | "css")
+    } else if let Some(extension) = path.extension().and_then(|e| e.to_str())
+      && matches!(extension, "js" | "css")
       && let Ok(meta) = path.metadata()
-      && let Ok(rel) = path.strip_prefix(root)
+      && let Ok(relative) = path.strip_prefix(root)
     {
       out.push(format!(
         "{:<40} {:>8} bytes",
-        normalize_rel_path(&rel.to_string_lossy()),
+        normalize_relative_path(&relative.to_string_lossy()),
         meta.len()
       ));
     }

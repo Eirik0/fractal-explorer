@@ -33,7 +33,7 @@ impl Drop for TempDirGuard {
 
 #[tokio::test]
 async fn bind_preferred_falls_back_to_ephemeral_when_port_is_busy() {
-  let blocker = TcpListener::bind(loopback_addr(0)).await.unwrap();
+  let blocker = TcpListener::bind(loopback_address(0)).await.unwrap();
   let busy_port = blocker.local_addr().unwrap().port();
 
   let fallback = bind_preferred_or_ephemeral(busy_port).await.unwrap();

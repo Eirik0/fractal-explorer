@@ -567,16 +567,17 @@ const RECESS_PROPERTY_ORDER: &[&str] = &[
 const EXTRA_CSS_DESCRIPTORS: &[&str] =
   &["bleed", "inherits", "initial-value", "interpolate-size", "marks", "size", "syntax"];
 
-/// Return `true` when `prop_lower` is a curated standard CSS property or at-rule descriptor.
+/// Return `true` when `property_lower` is a curated standard CSS property or at-rule descriptor.
 #[must_use]
-pub(super) fn is_known_css_property(prop_lower: &str) -> bool {
-  recess_rank(prop_lower).is_some() || EXTRA_CSS_DESCRIPTORS.binary_search(&prop_lower).is_ok()
+pub(super) fn is_known_css_property(property_lower: &str) -> bool {
+  recess_rank(property_lower).is_some()
+    || EXTRA_CSS_DESCRIPTORS.binary_search(&property_lower).is_ok()
 }
 
 /// Return the canonical Recess order index for an ASCII-lowercased standard CSS property.
 #[must_use]
-pub(super) fn recess_rank(prop_lower: &str) -> Option<usize> {
-  RECESS_PROPERTY_ORDER.iter().position(|&candidate| candidate == prop_lower)
+pub(super) fn recess_rank(property_lower: &str) -> Option<usize> {
+  RECESS_PROPERTY_ORDER.iter().position(|&candidate| candidate == property_lower)
 }
 
 #[cfg(test)]

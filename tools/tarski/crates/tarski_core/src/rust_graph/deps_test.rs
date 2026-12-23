@@ -3,7 +3,7 @@ use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
 #[test]
-fn flags_test_only_prod_dependencies_while_allowing_macro_attr_and_example_usage() {
+fn flags_test_only_prod_dependencies_while_allowing_macro_attribute_and_example_usage() {
   let archive = r#"
 -- crates/demo/Cargo.toml --
 [package]
@@ -41,28 +41,28 @@ fn main() {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let cfg = TarskiConfig::default();
+  let config = TarskiConfig::default();
 
-  let vfs_diags: Vec<_> = crate::check_vfs_raw(&vfs, &cfg)
+  let vfs_diagnostics: Vec<_> = crate::check_vfs_raw(&vfs, &config)
     .expect("check_vfs_raw")
     .into_iter()
     .filter(|d| d.rule == "rust-test-only-dep")
     .collect();
-  assert_eq!(vfs_diags.len(), 1, "{vfs_diags:?}");
-  assert_eq!(vfs_diags[0].file.as_str(), "crates/demo/Cargo.toml");
-  assert!(vfs_diags[0].message.contains("'test-only-crate'"));
+  assert_eq!(vfs_diagnostics.len(), 1, "{vfs_diagnostics:?}");
+  assert_eq!(vfs_diagnostics[0].file.as_str(), "crates/demo/Cargo.toml");
+  assert!(vfs_diagnostics[0].message.contains("'test-only-crate'"));
 
   let cargo_path = crate::diagnostics::RepoPath::new("crates/demo/Cargo.toml");
   let raw = vfs.read_utf8(&cargo_path).expect("Cargo.toml");
-  let sp = vfs_diags[0].span.expect("span");
-  assert_eq!(&raw[sp.start()..sp.end()], "test-only-crate");
+  let span = vfs_diagnostics[0].span.expect("span");
+  assert_eq!(&raw[span.start()..span.end()], "test-only-crate");
 
-  let file_diags: Vec<_> = crate::check_file(&vfs, &cfg, &cargo_path)
+  let file_diagnostics: Vec<_> = crate::check_file(&vfs, &config, &cargo_path)
     .expect("check_file")
     .into_iter()
     .filter(|d| d.rule == "rust-test-only-dep")
     .collect();
-  assert_eq!(file_diags, vfs_diags);
+  assert_eq!(file_diagnostics, vfs_diagnostics);
 }
 
 #[test]
@@ -114,14 +114,14 @@ pub(crate) fn run() {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let cfg = TarskiConfig::default();
+  let config = TarskiConfig::default();
 
-  let diags: Vec<_> = crate::check_vfs_raw(&vfs, &cfg)
+  let diagnostics: Vec<_> = crate::check_vfs_raw(&vfs, &config)
     .expect("check_vfs_raw")
     .into_iter()
     .filter(|d| d.rule == "rust-test-only-dep")
     .collect();
-  assert_eq!(diags.len(), 1, "{diags:?}");
-  assert_eq!(diags[0].file.as_str(), "crates/orphan/Cargo.toml");
-  assert!(diags[0].message.contains("'dead-build-dep'"), "{diags:?}");
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].file.as_str(), "crates/orphan/Cargo.toml");
+  assert!(diagnostics[0].message.contains("'dead-build-dep'"), "{diagnostics:?}");
 }

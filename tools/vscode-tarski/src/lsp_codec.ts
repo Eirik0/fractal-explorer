@@ -21,22 +21,22 @@ export interface InitializeWatchConfig {
 }
 
 export function decodePublishDiagnostics(raw: unknown): LspPublishDiagnosticsParams | undefined {
-  const obj = asRecord(raw);
-  if (!obj || typeof obj["uri"] !== "string" || !Array.isArray(obj["diagnostics"])) {
+  const record = asRecord(raw);
+  if (!record || typeof record["uri"] !== "string" || !Array.isArray(record["diagnostics"])) {
     return undefined;
   }
   const diagnostics: LspDiagnostic[] = [];
-  for (const item of obj["diagnostics"]) {
+  for (const item of record["diagnostics"]) {
     const parsed = decodeDiagnostic(item);
     if (parsed) {
       diagnostics.push(parsed);
     }
   }
-  const version = typeof obj["version"] === "number" ? obj["version"] : undefined;
+  const version = typeof record["version"] === "number" ? record["version"] : undefined;
   if (version !== undefined) {
-    return { uri: obj["uri"], version, diagnostics };
+    return { uri: record["uri"], version, diagnostics };
   }
-  return { uri: obj["uri"], diagnostics };
+  return { uri: record["uri"], diagnostics };
 }
 
 export function decodeCodeActionList(raw: unknown): readonly LspCodeAction[] {
@@ -59,19 +59,19 @@ export function decodeDocumentLinkList(raw: unknown): readonly LspDocumentLink[]
   }
   const links: LspDocumentLink[] = [];
   for (const entry of raw) {
-    const obj = asRecord(entry);
-    if (!obj || typeof obj["target"] !== "string") {
+    const record = asRecord(entry);
+    if (!record || typeof record["target"] !== "string") {
       continue;
     }
-    const range = decodeRange(obj["range"]);
+    const range = decodeRange(record["range"]);
     if (!range) {
       continue;
     }
-    const tooltip = typeof obj["tooltip"] === "string" ? obj["tooltip"] : undefined;
+    const tooltip = typeof record["tooltip"] === "string" ? record["tooltip"] : undefined;
     links.push(
       tooltip !== undefined
-        ? { range, target: obj["target"], tooltip }
-        : { range, target: obj["target"] },
+        ? { range, target: record["target"], tooltip }
+        : { range, target: record["target"] },
     );
   }
   return links;
@@ -108,19 +108,20 @@ function decodeNonEmptyStringArray(raw: unknown): readonly string[] {
 }
 
 function decodeSingleCodeAction(raw: unknown): LspCodeAction | undefined {
-  const obj = asRecord(raw);
-  if (!obj || typeof obj["title"] !== "string" || typeof obj["kind"] !== "string") {
+  const record = asRecord(raw);
+  if (!record || typeof record["title"] !== "string" || typeof record["kind"] !== "string") {
     return undefined;
   }
-  const edit = obj["edit"] !== undefined ? decodeWorkspaceEdit(obj["edit"]) : undefined;
-  const isPreferred = typeof obj["isPreferred"] === "boolean" ? obj["isPreferred"] : undefined;
-  const diagnostics = Array.isArray(obj["diagnostics"])
-    ? decodeDiagnosticArray(obj["diagnostics"])
+  const edit = record["edit"] !== undefined ? decodeWorkspaceEdit(record["edit"]) : undefined;
+  const isPreferred =
+    typeof record["isPreferred"] === "boolean" ? record["isPreferred"] : undefined;
+  const diagnostics = Array.isArray(record["diagnostics"])
+    ? decodeDiagnosticArray(record["diagnostics"])
     : undefined;
 
   return {
-    title: obj["title"],
-    kind: obj["kind"],
+    title: record["title"],
+    kind: record["kind"],
     ...(isPreferred !== undefined ? { isPreferred } : {}),
     ...(diagnostics !== undefined ? { diagnostics } : {}),
     ...(edit !== undefined ? { edit } : {}),
@@ -128,13 +129,13 @@ function decodeSingleCodeAction(raw: unknown): LspCodeAction | undefined {
 }
 
 function decodeWorkspaceEdit(raw: unknown): LspWorkspaceEdit | undefined {
-  const obj = asRecord(raw);
-  const changesObj = obj ? asRecord(obj["changes"]) : undefined;
-  if (!changesObj) {
+  const record = asRecord(raw);
+  const changesRecord = record ? asRecord(record["changes"]) : undefined;
+  if (!changesRecord) {
     return undefined;
   }
   const changes: Record<string, readonly LspTextEdit[]> = {};
-  for (const [uri, rawEdits] of Object.entries(changesObj)) {
+  for (const [uri, rawEdits] of Object.entries(changesRecord)) {
     if (!Array.isArray(rawEdits)) {
       continue;
     }
@@ -151,54 +152,54 @@ function decodeWorkspaceEdit(raw: unknown): LspWorkspaceEdit | undefined {
 }
 
 function decodeTextEdit(raw: unknown): LspTextEdit | undefined {
-  const obj = asRecord(raw);
-  if (!obj || typeof obj["newText"] !== "string") {
+  const record = asRecord(raw);
+  if (!record || typeof record["newText"] !== "string") {
     return undefined;
   }
-  const range = decodeRange(obj["range"]);
-  return range ? { range, newText: obj["newText"] } : undefined;
+  const range = decodeRange(record["range"]);
+  return range ? { range, newText: record["newText"] } : undefined;
 }
 
 function decodeDiagnosticArray(items: readonly unknown[]): readonly LspDiagnostic[] {
   const out: LspDiagnostic[] = [];
   for (const item of items) {
-    const diag = decodeDiagnostic(item);
-    if (diag) {
-      out.push(diag);
+    const diagnostic = decodeDiagnostic(item);
+    if (diagnostic) {
+      out.push(diagnostic);
     }
   }
   return out;
 }
 
 function decodeDiagnostic(raw: unknown): LspDiagnostic | undefined {
-  const obj = asRecord(raw);
-  if (!obj || typeof obj["message"] !== "string") {
+  const record = asRecord(raw);
+  if (!record || typeof record["message"] !== "string") {
     return undefined;
   }
-  const range = decodeRange(obj["range"]);
+  const range = decodeRange(record["range"]);
   if (!range) {
     return undefined;
   }
-  const severity = typeof obj["severity"] === "number" ? obj["severity"] : 1;
-  const code = typeof obj["code"] === "string" ? obj["code"] : "tarski";
-  const source = typeof obj["source"] === "string" ? obj["source"] : "tarski";
-  return { range, severity, code, source, message: obj["message"] };
+  const severity = typeof record["severity"] === "number" ? record["severity"] : 1;
+  const code = typeof record["code"] === "string" ? record["code"] : "tarski";
+  const source = typeof record["source"] === "string" ? record["source"] : "tarski";
+  return { range, severity, code, source, message: record["message"] };
 }
 
 function decodeRange(raw: unknown): LspRange | undefined {
-  const obj = asRecord(raw);
-  if (!obj) {
+  const record = asRecord(raw);
+  if (!record) {
     return undefined;
   }
-  const start = decodePosition(obj["start"]);
-  const end = decodePosition(obj["end"]);
+  const start = decodePosition(record["start"]);
+  const end = decodePosition(record["end"]);
   return start && end ? { start, end } : undefined;
 }
 
 function decodePosition(raw: unknown): LspPosition | undefined {
-  const obj = asRecord(raw);
-  if (!obj || typeof obj["line"] !== "number" || typeof obj["character"] !== "number") {
+  const record = asRecord(raw);
+  if (!record || typeof record["line"] !== "number" || typeof record["character"] !== "number") {
     return undefined;
   }
-  return { line: obj["line"], character: obj["character"] };
+  return { line: record["line"], character: record["character"] };
 }

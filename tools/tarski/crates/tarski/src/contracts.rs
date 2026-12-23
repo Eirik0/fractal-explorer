@@ -21,7 +21,7 @@ use syn::{
   Visibility,
 };
 use tarski_core::config::{ContractSpec, TarskiConfig};
-use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath};
+use tarski_core::diagnostics::{Diagnostic, RepoPath, TarskiError};
 
 use crate::repo_io::read_utf8;
 
@@ -32,26 +32,26 @@ const BANNED_DTO_INTS: &[&str] = &["i64", "i128", "isize", "u64", "u128", "usize
 
 pub(crate) fn emit_contracts(
   repo_root: &Path,
-  cfg: &TarskiConfig,
+  config: &TarskiConfig,
   check_only: bool,
-) -> Result<Vec<Diagnostic>, LintError> {
-  let mut diags = Vec::new();
-  for spec in &cfg.contracts {
+) -> Result<Vec<Diagnostic>, TarskiError> {
+  let mut diagnostics = Vec::new();
+  for spec in &config.contracts {
     let mut sources = Vec::with_capacity(spec.sources.len());
-    for repo_rel in &spec.sources {
-      let content = read_utf8(&repo_root.join(repo_rel))?;
-      sources.push((repo_rel.clone(), content));
+    for source_path in &spec.sources {
+      let content = read_utf8(&repo_root.join(source_path))?;
+      sources.push((source_path.clone(), content));
     }
     let rendered = generate_contract_ts(spec, &sources)?;
     let out_path = repo_root.join(&spec.output);
     if check_only {
       let actual = match fs::read_to_string(&out_path) {
         Ok(content) => content,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(source) => return Err(LintError::Io { path: out_path, source }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(source) => return Err(TarskiError::Io { path: out_path, source }),
       };
       if actual != rendered {
-        diags.push(Diagnostic::error(
+        diagnostics.push(Diagnostic::error(
           &spec.output,
           1,
           "contract-drift",
@@ -64,23 +64,23 @@ pub(crate) fn emit_contracts(
     } else {
       if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent)
-          .map_err(|source| LintError::Io { path: parent.to_path_buf(), source })?;
+          .map_err(|source| TarskiError::Io { path: parent.to_path_buf(), source })?;
       }
       fs::write(&out_path, rendered.as_bytes())
-        .map_err(|source| LintError::Io { path: out_path, source })?;
+        .map_err(|source| TarskiError::Io { path: out_path, source })?;
     }
   }
-  Ok(diags)
+  Ok(diagnostics)
 }
 
 fn generate_contract_ts(
   spec: &ContractSpec,
   sources: &[(RepoPath, String)],
-) -> Result<String, LintError> {
+) -> Result<String, TarskiError> {
   let index = parse_rust_items(sources)?;
   let mut const_lines = Vec::new();
   for const_name in &spec.constants {
-    let (file, item) = index.consts.get(const_name).ok_or_else(|| LintError::Config {
+    let (file, item) = index.consts.get(const_name).ok_or_else(|| TarskiError::Config {
       message: format!("contract constant '{const_name}' not found in {:?}", spec.sources),
     })?;
     const_lines.push(render_pub_const(file, item)?);
@@ -131,11 +131,11 @@ struct SerdeFieldMeta {
   has_skip_serializing_if: bool,
 }
 
-fn parse_rust_items(sources: &[(RepoPath, String)]) -> Result<SourceIndex, LintError> {
+fn parse_rust_items(sources: &[(RepoPath, String)]) -> Result<SourceIndex, TarskiError> {
   let mut index = SourceIndex::default();
   for (path, content) in sources {
     let parsed = syn::parse_file(content)
-      .map_err(|err| LintError::Parse { path: path.clone(), message: err.to_string() })?;
+      .map_err(|error| TarskiError::Parse { path: path.clone(), message: error.to_string() })?;
     for item in parsed.items {
       match item {
         Item::Const(c) => {
@@ -154,37 +154,41 @@ fn parse_rust_items(sources: &[(RepoPath, String)]) -> Result<SourceIndex, LintE
   Ok(index)
 }
 
-fn render_pub_const(file: &RepoPath, item: &ItemConst) -> Result<String, LintError> {
+fn render_pub_const(file: &RepoPath, item: &ItemConst) -> Result<String, TarskiError> {
   if !matches!(item.vis, Visibility::Public(_)) {
-    return Err(LintError::Parse {
+    return Err(TarskiError::Parse {
       path: file.clone(),
       message: format!("contract constant '{}' must be `pub const`", item.ident),
     });
   }
-  let value_lit = eval_const_literal(file, &item.ident.to_string(), &item.expr)?;
-  Ok(format!("export const {} = {value_lit};", item.ident))
+  let value_literal = eval_const_literal(file, &item.ident.to_string(), &item.expr)?;
+  Ok(format!("export const {} = {value_literal};", item.ident))
 }
 
-fn eval_const_literal(file: &RepoPath, name: &str, expr: &Expr) -> Result<String, LintError> {
-  match expr {
-    Expr::Lit(expr_lit) => match &expr_lit.lit {
-      Lit::Int(int_lit) => {
-        let val = int_lit.base10_parse::<u128>().map_err(|err| LintError::Parse {
+fn eval_const_literal(
+  file: &RepoPath,
+  name: &str,
+  expression: &Expr,
+) -> Result<String, TarskiError> {
+  match expression {
+    Expr::Lit(literal_expression) => match &literal_expression.lit {
+      Lit::Int(int_literal) => {
+        let value = int_literal.base10_parse::<u128>().map_err(|error| TarskiError::Parse {
           path: file.clone(),
-          message: format!("constant '{name}' integer parse error: {err}"),
+          message: format!("constant '{name}' integer parse error: {error}"),
         })?;
-        if val > MAX_SAFE_JS_INTEGER {
-          return Err(LintError::Parse {
+        if value > MAX_SAFE_JS_INTEGER {
+          return Err(TarskiError::Parse {
             path: file.clone(),
-            message: format!("constant '{name}' value {val} exceeds IEEE-754 2^53 - 1"),
+            message: format!("constant '{name}' value {value} exceeds IEEE-754 2^53 - 1"),
           });
         }
-        Ok(val.to_string())
+        Ok(value.to_string())
       }
-      Lit::Float(float_lit) => Ok(float_lit.base10_digits().to_owned()),
-      Lit::Str(str_lit) => Ok(format!("{:?}", str_lit.value())),
-      Lit::Bool(bool_lit) => Ok(bool_lit.value.to_string()),
-      _ => Err(LintError::Parse {
+      Lit::Float(float_literal) => Ok(float_literal.base10_digits().to_owned()),
+      Lit::Str(string_literal) => Ok(format!("{:?}", string_literal.value())),
+      Lit::Bool(bool_literal) => Ok(bool_literal.value.to_string()),
+      _ => Err(TarskiError::Parse {
         path: file.clone(),
         message: format!("unsupported literal kind on contract constant '{name}'"),
       }),
@@ -192,14 +196,14 @@ fn eval_const_literal(file: &RepoPath, name: &str, expr: &Expr) -> Result<String
     Expr::Unary(unary) if matches!(unary.op, UnOp::Neg(_)) => {
       let inner = eval_const_literal(file, name, &unary.expr)?;
       if inner.starts_with('"') || matches!(inner.as_str(), "true" | "false") {
-        return Err(LintError::Parse {
+        return Err(TarskiError::Parse {
           path: file.clone(),
           message: format!("invalid unary negation on non-numeric contract constant '{name}'"),
         });
       }
       Ok(format!("-{inner}"))
     }
-    _ => Err(LintError::Parse {
+    _ => Err(TarskiError::Parse {
       path: file.clone(),
       message: format!("contract constant '{name}' must use a direct literal initializer"),
     }),
@@ -209,7 +213,7 @@ fn eval_const_literal(file: &RepoPath, name: &str, expr: &Expr) -> Result<String
 fn collect_reachable_types(
   roots: &[String],
   index: &SourceIndex,
-) -> Result<Vec<String>, LintError> {
+) -> Result<Vec<String>, TarskiError> {
   let mut visited = BTreeSet::new();
   let mut ordered = Vec::new();
   for root in roots {
@@ -223,7 +227,7 @@ fn visit_type_deps(
   index: &SourceIndex,
   visited: &mut BTreeSet<String>,
   ordered: &mut Vec<String>,
-) -> Result<(), LintError> {
+) -> Result<(), TarskiError> {
   if !visited.insert(name.to_owned()) {
     return Ok(());
   }
@@ -235,7 +239,7 @@ fn visit_type_deps(
       collect_fields_custom_types(&variant.fields, &mut referenced);
     }
   } else {
-    return Err(LintError::Config {
+    return Err(TarskiError::Config {
       message: format!("contract DTO type '{name}' not found in configured sources"),
     });
   }
@@ -254,12 +258,12 @@ fn collect_fields_custom_types(fields: &Fields, out: &mut Vec<String>) {
   }
 }
 
-fn collect_type_identifiers(ty: &Type, out: &mut Vec<String>) {
-  match ty {
+fn collect_type_identifiers(rust_type: &Type, out: &mut Vec<String>) {
+  match rust_type {
     Type::Path(type_path) => {
-      if let Some(seg) = type_path.path.segments.last() {
-        out.push(seg.ident.to_string());
-        if let PathArguments::AngleBracketed(args) = &seg.arguments {
+      if let Some(segment) = type_path.path.segments.last() {
+        out.push(segment.ident.to_string());
+        if let PathArguments::AngleBracketed(args) = &segment.arguments {
           for arg in &args.args {
             if let GenericArgument::Type(inner) = arg {
               collect_type_identifiers(inner, out);
@@ -268,7 +272,7 @@ fn collect_type_identifiers(ty: &Type, out: &mut Vec<String>) {
         }
       }
     }
-    Type::Array(arr) => collect_type_identifiers(&arr.elem, out),
+    Type::Array(array) => collect_type_identifiers(&array.elem, out),
     Type::Slice(slice) => collect_type_identifiers(&slice.elem, out),
     _ => {}
   }
@@ -278,31 +282,31 @@ fn render_struct_interface(
   file: &RepoPath,
   item: &ItemStruct,
   index: &SourceIndex,
-) -> Result<String, LintError> {
+) -> Result<String, TarskiError> {
   let meta = parse_container_serde(file, &item.attrs)?;
   let Fields::Named(named) = &item.fields else {
-    return Err(LintError::Parse {
+    return Err(TarskiError::Parse {
       path: file.clone(),
       message: format!("DTO struct '{}' must use named fields", item.ident),
     });
   };
-  let prop_lines =
+  let property_lines =
     render_named_fields(file, &item.ident.to_string(), named, meta.rename_all_camel, index)?;
-  Ok(format_interface(&item.ident.to_string(), &prop_lines))
+  Ok(format_interface(&item.ident.to_string(), &property_lines))
 }
 
 fn render_enum_types(
   file: &RepoPath,
   item: &ItemEnum,
   index: &SourceIndex,
-) -> Result<(Vec<String>, String), LintError> {
+) -> Result<(Vec<String>, String), TarskiError> {
   let meta = parse_container_serde(file, &item.attrs)?;
   let all_unit = item.variants.iter().all(|variant| matches!(variant.fields, Fields::Unit));
   if meta.tag.is_none() && all_unit {
     return render_unit_string_enum(file, item, &meta);
   }
   let Some(tag_key) = meta.tag.as_deref() else {
-    return Err(LintError::Parse {
+    return Err(TarskiError::Parse {
       path: file.clone(),
       message: format!(
         "DTO enum '{}' with payload variants must declare `#[serde(tag = \"...\")]`",
@@ -317,20 +321,23 @@ fn render_unit_string_enum(
   file: &RepoPath,
   item: &ItemEnum,
   meta: &SerdeContainerMeta,
-) -> Result<(Vec<String>, String), LintError> {
+) -> Result<(Vec<String>, String), TarskiError> {
   let enum_name = item.ident.to_string();
   let prefix = strip_dto_suffix(&enum_name);
   let mut const_lines = Vec::with_capacity(item.variants.len());
   let mut members = Vec::with_capacity(item.variants.len());
   for variant in &item.variants {
-    let v_meta = parse_variant_or_field_serde(file, &variant.attrs)?;
-    let v_ident = variant.ident.to_string();
-    let qualified =
-      if v_ident.starts_with(prefix) { v_ident.clone() } else { format!("{prefix}{v_ident}") };
+    let variant_meta = parse_variant_or_field_serde(file, &variant.attrs)?;
+    let variant_name = variant.ident.to_string();
+    let qualified = if variant_name.starts_with(prefix) {
+      variant_name.clone()
+    } else {
+      format!("{prefix}{variant_name}")
+    };
     let const_name = pascal_to_screaming_snake(&qualified);
-    let wire_name = v_meta
-      .rename
-      .unwrap_or_else(|| if meta.rename_all_camel { pascal_to_camel(&v_ident) } else { v_ident });
+    let wire_name = variant_meta.rename.unwrap_or_else(|| {
+      if meta.rename_all_camel { pascal_to_camel(&variant_name) } else { variant_name }
+    });
     const_lines.push(format!("export const {const_name} = \"{wire_name}\";"));
     members.push(format!("typeof {const_name}"));
   }
@@ -343,7 +350,7 @@ fn render_tagged_enum(
   tag_key: &str,
   meta: &SerdeContainerMeta,
   index: &SourceIndex,
-) -> Result<(Vec<String>, String), LintError> {
+) -> Result<(Vec<String>, String), TarskiError> {
   let enum_name = item.ident.to_string();
   let prefix = strip_dto_suffix(&enum_name);
   let mut const_lines = Vec::new();
@@ -351,32 +358,37 @@ fn render_tagged_enum(
   let mut variant_type_names = Vec::new();
 
   for variant in &item.variants {
-    let v_container = parse_container_serde(file, &variant.attrs)?;
-    let v_field = parse_variant_or_field_serde(file, &variant.attrs)?;
-    let v_ident = variant.ident.to_string();
-    let interface_name =
-      if v_ident.starts_with(prefix) { v_ident.clone() } else { format!("{prefix}{v_ident}") };
-    let wire_tag = v_field.rename.unwrap_or_else(|| {
-      if meta.rename_all_camel { pascal_to_camel(&v_ident) } else { v_ident.clone() }
+    let variant_container = parse_container_serde(file, &variant.attrs)?;
+    let variant_field = parse_variant_or_field_serde(file, &variant.attrs)?;
+    let variant_name = variant.ident.to_string();
+    let interface_name = if variant_name.starts_with(prefix) {
+      variant_name.clone()
+    } else {
+      format!("{prefix}{variant_name}")
+    };
+    let wire_tag = variant_field.rename.unwrap_or_else(|| {
+      if meta.rename_all_camel { pascal_to_camel(&variant_name) } else { variant_name.clone() }
     });
     let const_name = pascal_to_screaming_snake(&interface_name);
     const_lines.push(format!("export const {const_name} = \"{wire_tag}\";"));
 
-    let mut props = vec![format!("  readonly {tag_key}: typeof {const_name};")];
+    let mut properties = vec![format!("  readonly {tag_key}: typeof {const_name};")];
     match &variant.fields {
       Fields::Unit => {}
       Fields::Named(named) => {
-        let use_camel = meta.rename_all_fields_camel || v_container.rename_all_camel;
-        props.extend(render_named_fields(file, &interface_name, named, use_camel, index)?);
+        let use_camel = meta.rename_all_fields_camel || variant_container.rename_all_camel;
+        properties.extend(render_named_fields(file, &interface_name, named, use_camel, index)?);
       }
       Fields::Unnamed(_) => {
-        return Err(LintError::Parse {
+        return Err(TarskiError::Parse {
           path: file.clone(),
-          message: format!("tuple enum variant '{enum_name}::{v_ident}' is not supported in DTOs"),
+          message: format!(
+            "tuple enum variant '{enum_name}::{variant_name}' is not supported in DTOs"
+          ),
         });
       }
     }
-    interfaces.push(format_interface(&interface_name, &props));
+    interfaces.push(format_interface(&interface_name, &properties));
     variant_type_names.push(interface_name);
   }
 
@@ -390,34 +402,34 @@ fn render_named_fields(
   named: &syn::FieldsNamed,
   rename_all_camel: bool,
   index: &SourceIndex,
-) -> Result<Vec<String>, LintError> {
+) -> Result<Vec<String>, TarskiError> {
   let mut lines = Vec::with_capacity(named.named.len());
   for field in &named.named {
-    let f_meta = parse_variant_or_field_serde(file, &field.attrs)?;
+    let field_meta = parse_variant_or_field_serde(file, &field.attrs)?;
     let rust_name = field.ident.as_ref().map_or_else(String::new, ToString::to_string);
-    if rust_name.contains('_') && !rename_all_camel && f_meta.rename.is_none() {
-      return Err(LintError::Parse {
+    if rust_name.contains('_') && !rename_all_camel && field_meta.rename.is_none() {
+      return Err(TarskiError::Parse {
         path: file.clone(),
         message: format!(
           "multi-word DTO field '{owner}.{rust_name}' requires `rename_all = \"camelCase\"` or `rename`"
         ),
       });
     }
-    let ts_name = f_meta.rename.unwrap_or_else(|| {
+    let ts_name = field_meta.rename.unwrap_or_else(|| {
       if rename_all_camel { snake_to_camel(&rust_name) } else { rust_name.clone() }
     });
-    let (is_opt, inner_ty) = unwrap_option_type(&field.ty);
-    if is_opt && !f_meta.has_skip_serializing_if {
-      return Err(LintError::Parse {
+    let (is_optional, inner_type) = unwrap_option_type(&field.ty);
+    if is_optional && !field_meta.has_skip_serializing_if {
+      return Err(TarskiError::Parse {
         path: file.clone(),
         message: format!(
           "optional DTO field '{owner}.{rust_name}' must specify `#[serde(skip_serializing_if = ...)]`"
         ),
       });
     }
-    let ts_ty = lower_rust_type(file, owner, &rust_name, inner_ty, index)?;
-    let opt_mark = if is_opt { "?" } else { "" };
-    lines.push(format!("  readonly {ts_name}{opt_mark}: {ts_ty};"));
+    let ts_type = lower_rust_type(file, owner, &rust_name, inner_type, index)?;
+    let optional_mark = if is_optional { "?" } else { "" };
+    lines.push(format!("  readonly {ts_name}{optional_mark}: {ts_type};"));
   }
   Ok(lines)
 }
@@ -426,39 +438,39 @@ fn lower_rust_type(
   file: &RepoPath,
   owner: &str,
   field: &str,
-  ty: &Type,
+  rust_type: &Type,
   index: &SourceIndex,
-) -> Result<String, LintError> {
-  match ty {
+) -> Result<String, TarskiError> {
+  match rust_type {
     Type::Path(type_path) => {
-      let seg = type_path.path.segments.last().ok_or_else(|| LintError::Parse {
+      let segment = type_path.path.segments.last().ok_or_else(|| TarskiError::Parse {
         path: file.clone(),
         message: format!("empty type path on '{owner}.{field}'"),
       })?;
-      let ident = seg.ident.to_string();
-      if BANNED_DTO_INTS.contains(&ident.as_str()) {
-        return Err(LintError::Parse {
+      let identifier = segment.ident.to_string();
+      if BANNED_DTO_INTS.contains(&identifier.as_str()) {
+        return Err(TarskiError::Parse {
           path: file.clone(),
           message: format!(
-            "64-bit/pointer-sized integer '{ident}' on '{owner}.{field}' is banned in wire DTOs"
+            "64-bit/pointer-sized integer '{identifier}' on '{owner}.{field}' is banned in wire DTOs"
           ),
         });
       }
-      match ident.as_str() {
+      match identifier.as_str() {
         "bool" => Ok("boolean".to_owned()),
         "String" | "str" => Ok("string".to_owned()),
         "f32" | "f64" | "i8" | "i16" | "i32" | "u8" | "u16" | "u32" | "NonZeroU32" => {
           Ok("number".to_owned())
         }
         "Vec" => {
-          let elem = single_generic_type(file, owner, field, &seg.arguments)?;
-          let inner = lower_rust_type(file, owner, field, elem, index)?;
+          let element = single_generic_type(file, owner, field, &segment.arguments)?;
+          let inner = lower_rust_type(file, owner, field, element, index)?;
           Ok(format_readonly_array(&inner))
         }
         other if index.structs.contains_key(other) || index.enums.contains_key(other) => {
           Ok(other.to_owned())
         }
-        other => Err(LintError::Parse {
+        other => Err(TarskiError::Parse {
           path: file.clone(),
           message: format!(
             "unmapped or nested-Option type '{other}' on '{owner}.{field}' is not a known DTO"
@@ -466,11 +478,11 @@ fn lower_rust_type(
         }),
       }
     }
-    Type::Array(arr) => {
-      let inner = lower_rust_type(file, owner, field, &arr.elem, index)?;
+    Type::Array(array) => {
+      let inner = lower_rust_type(file, owner, field, &array.elem, index)?;
       Ok(format_readonly_array(&inner))
     }
-    _ => Err(LintError::Parse {
+    _ => Err(TarskiError::Parse {
       path: file.clone(),
       message: format!("unsupported DTO field type on '{owner}.{field}'"),
     }),
@@ -490,44 +502,44 @@ fn single_generic_type<'a>(
   owner: &str,
   field: &str,
   args: &'a PathArguments,
-) -> Result<&'a Type, LintError> {
+) -> Result<&'a Type, TarskiError> {
   if let PathArguments::AngleBracketed(angle) = args
     && angle.args.len() == 1
     && let Some(GenericArgument::Type(inner)) = angle.args.first()
   {
     return Ok(inner);
   }
-  Err(LintError::Parse {
+  Err(TarskiError::Parse {
     path: file.clone(),
     message: format!("expected single generic type parameter on '{owner}.{field}'"),
   })
 }
 
-fn unwrap_option_type(ty: &Type) -> (bool, &Type) {
-  if let Type::Path(type_path) = ty
-    && let Some(seg) = type_path.path.segments.last()
-    && seg.ident == "Option"
-    && let PathArguments::AngleBracketed(angle) = &seg.arguments
+fn unwrap_option_type(rust_type: &Type) -> (bool, &Type) {
+  if let Type::Path(type_path) = rust_type
+    && let Some(segment) = type_path.path.segments.last()
+    && segment.ident == "Option"
+    && let PathArguments::AngleBracketed(angle) = &segment.arguments
     && angle.args.len() == 1
     && let Some(GenericArgument::Type(inner)) = angle.args.first()
   {
     return (true, inner);
   }
-  (false, ty)
+  (false, rust_type)
 }
 
 fn parse_container_serde(
   file: &RepoPath,
-  attrs: &[Attribute],
-) -> Result<SerdeContainerMeta, LintError> {
+  attributes: &[Attribute],
+) -> Result<SerdeContainerMeta, TarskiError> {
   let mut out = SerdeContainerMeta::default();
-  for attr in attrs {
-    if !attr.path().is_ident("serde") {
+  for attribute in attributes {
+    if !attribute.path().is_ident("serde") {
       continue;
     }
-    attr
+    attribute
       .parse_nested_meta(|meta| apply_container_serde_item(&mut out, &meta))
-      .map_err(|err| LintError::Parse { path: file.clone(), message: err.to_string() })?;
+      .map_err(|error| TarskiError::Parse { path: file.clone(), message: error.to_string() })?;
   }
   Ok(out)
 }
@@ -540,15 +552,15 @@ fn apply_container_serde_item(
     return Err(meta.error("`#[serde(untagged)]` and `#[serde(flatten)]` are banned in wire DTOs"));
   }
   if meta.path.is_ident("tag") {
-    let lit: Lit = meta.value()?.parse()?;
-    if let Lit::Str(s) = lit {
+    let literal: Lit = meta.value()?.parse()?;
+    if let Lit::Str(s) = literal {
       out.tag = Some(s.value());
       return Ok(());
     }
   }
   if meta.path.is_ident("rename_all") {
-    let lit: Lit = meta.value()?.parse()?;
-    if let Lit::Str(s) = lit
+    let literal: Lit = meta.value()?.parse()?;
+    if let Lit::Str(s) = literal
       && s.value() == "camelCase"
     {
       out.rename_all_camel = true;
@@ -557,8 +569,8 @@ fn apply_container_serde_item(
     return Err(meta.error("only `rename_all = \"camelCase\"` is supported in wire DTOs"));
   }
   if meta.path.is_ident("rename_all_fields") {
-    let lit: Lit = meta.value()?.parse()?;
-    if let Lit::Str(s) = lit
+    let literal: Lit = meta.value()?.parse()?;
+    if let Lit::Str(s) = literal
       && s.value() == "camelCase"
     {
       out.rename_all_fields_camel = true;
@@ -577,16 +589,16 @@ fn apply_container_serde_item(
 
 fn parse_variant_or_field_serde(
   file: &RepoPath,
-  attrs: &[Attribute],
-) -> Result<SerdeFieldMeta, LintError> {
+  attributes: &[Attribute],
+) -> Result<SerdeFieldMeta, TarskiError> {
   let mut out = SerdeFieldMeta::default();
-  for attr in attrs {
-    if !attr.path().is_ident("serde") {
+  for attribute in attributes {
+    if !attribute.path().is_ident("serde") {
       continue;
     }
-    attr
+    attribute
       .parse_nested_meta(|meta| apply_field_serde_item(&mut out, &meta))
-      .map_err(|err| LintError::Parse { path: file.clone(), message: err.to_string() })?;
+      .map_err(|error| TarskiError::Parse { path: file.clone(), message: error.to_string() })?;
   }
   Ok(out)
 }
@@ -596,31 +608,31 @@ fn apply_field_serde_item(out: &mut SerdeFieldMeta, meta: &ParseNestedMeta<'_>) 
     return Err(meta.error("`#[serde(flatten)]` and `#[serde(untagged)]` are banned in wire DTOs"));
   }
   if meta.path.is_ident("rename") {
-    let lit: Lit = meta.value()?.parse()?;
-    if let Lit::Str(s) = lit {
+    let literal: Lit = meta.value()?.parse()?;
+    if let Lit::Str(s) = literal {
       out.rename = Some(s.value());
       return Ok(());
     }
   }
   if meta.path.is_ident("skip_serializing_if") {
-    let _lit: Lit = meta.value()?.parse()?;
+    let _ignored: Lit = meta.value()?.parse()?;
     out.has_skip_serializing_if = true;
     return Ok(());
   }
   if meta.path.is_ident("rename_all") || meta.path.is_ident("default") {
     if meta.input.peek(syn::Token![=]) {
-      let _lit: Lit = meta.value()?.parse()?;
+      let _ignored: Lit = meta.value()?.parse()?;
     }
     return Ok(());
   }
   Err(meta.error("unrecognized `#[serde(...)]` field/variant attribute"))
 }
 
-fn format_interface(name: &str, prop_lines: &[String]) -> String {
-  if prop_lines.is_empty() {
+fn format_interface(name: &str, property_lines: &[String]) -> String {
+  if property_lines.is_empty() {
     format!("export interface {name} {{}}")
   } else {
-    format!("export interface {name} {{\n{}\n}}", prop_lines.join("\n"))
+    format!("export interface {name} {{\n{}\n}}", property_lines.join("\n"))
   }
 }
 
@@ -640,14 +652,14 @@ fn strip_dto_suffix(name: &str) -> &str {
 fn snake_to_camel(snake: &str) -> String {
   let mut out = String::with_capacity(snake.len());
   let mut upper_next = false;
-  for ch in snake.chars() {
-    if ch == '_' {
+  for character in snake.chars() {
+    if character == '_' {
       upper_next = true;
     } else if upper_next {
-      out.extend(ch.to_uppercase());
+      out.extend(character.to_uppercase());
       upper_next = false;
     } else {
-      out.push(ch);
+      out.push(character);
     }
   }
   out
@@ -665,13 +677,13 @@ fn pascal_to_camel(pascal: &str) -> String {
 
 fn pascal_to_screaming_snake(pascal: &str) -> String {
   let mut out = String::with_capacity(pascal.len() + 4);
-  let mut prev_lower_or_digit = false;
-  for ch in pascal.chars() {
-    if ch.is_ascii_uppercase() && prev_lower_or_digit {
+  let mut previous_lower_or_digit = false;
+  for character in pascal.chars() {
+    if character.is_ascii_uppercase() && previous_lower_or_digit {
       out.push('_');
     }
-    out.push(ch.to_ascii_uppercase());
-    prev_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+    out.push(character.to_ascii_uppercase());
+    previous_lower_or_digit = character.is_ascii_lowercase() || character.is_ascii_digit();
   }
   out
 }

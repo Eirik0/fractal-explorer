@@ -87,9 +87,9 @@ def validate_options(raw_options: object) -> str | None:
   if len(items) < MIN_OPTIONS or len(items) > MAX_OPTIONS:
     return f"Provide {MIN_OPTIONS} to {MAX_OPTIONS} options (received {len(items)})."
 
-  extracted, parse_err = _extract_option_list(items)
-  if parse_err is not None:
-    return parse_err
+  extracted, parse_error = _extract_option_list(items)
+  if parse_error is not None:
+    return parse_error
   return (
     _check_option_uniqueness_and_non_triviality(extracted)
     or _check_option_prefixes_and_bounds(extracted)
@@ -149,17 +149,17 @@ def _extract_option_label(entry: object) -> str | None:
   if isinstance(entry, Mapping):
     entry_map = cast("Mapping[str, object]", entry)
     for key in ("text", "label"):
-      val = entry_map.get(key)
-      if isinstance(val, str):
-        return val
+      value = entry_map.get(key)
+      if isinstance(value, str):
+        return value
   return None
 
 
 def _check_option_uniqueness_and_non_triviality(options: Sequence[str]) -> str | None:
   normalized_bodies: list[str] = []
-  for idx, opt in enumerate(options):
-    first_body = _split_recommended_body(opt) if idx == 0 else None
-    body = first_body if first_body is not None else opt.strip()
+  for i, option in enumerate(options):
+    first_body = _split_recommended_body(option) if i == 0 else None
+    body = first_body if first_body is not None else option.strip()
     folded = " ".join(body.lower().split())
     if folded == "other" or folded.startswith(("other:", "other (")):
       return "Omit manual 'Other' options; the Antigravity UI appends 'Other' automatically."
@@ -187,36 +187,36 @@ def _check_option_prefixes_and_bounds(options: Sequence[str]) -> str | None:
       f"(got {len(options[0])})."
     )
 
-  for idx, opt in enumerate(options[1:], start=2):
-    if opt.lstrip().lower().startswith(RECOMMENDED_TAG_LOWER):
-      return f"Only options[0] may carry a leading '(Recommended)' prefix (found on option {idx})."
-    if len(opt) < MIN_OPTION_CHARS or len(opt) > MAX_OPTION_CHARS:
+  for i, option in enumerate(options[1:], start=2):
+    if option.lstrip().lower().startswith(RECOMMENDED_TAG_LOWER):
+      return f"Only options[0] may carry a leading '(Recommended)' prefix (found on option {i})."
+    if len(option) < MIN_OPTION_CHARS or len(option) > MAX_OPTION_CHARS:
       return (
-        f"Keep option {idx} between {MIN_OPTION_CHARS} and {MAX_OPTION_CHARS} chars "
-        f"(got {len(opt)})."
+        f"Keep option {i} between {MIN_OPTION_CHARS} and {MAX_OPTION_CHARS} chars "
+        f"(got {len(option)})."
       )
   return None
 
 
 def _check_option_single_axis_purity(options: Sequence[str]) -> str | None:
   bodies: list[str] = []
-  for idx, opt in enumerate(options):
-    first_body = _split_recommended_body(opt) if idx == 0 else None
-    bodies.append(first_body if first_body is not None else opt.strip())
+  for i, option in enumerate(options):
+    first_body = _split_recommended_body(option) if i == 0 else None
+    bodies.append(first_body if first_body is not None else option.strip())
 
-  for idx, body in enumerate(bodies, start=1):
+  for i, body in enumerate(bodies, start=1):
     no_code = _strip_backtick_spans(body)
     if _count_interrogatives(no_code) > 0:
-      return f"Option {idx} contains an embedded '?' question; keep options declarative."
+      return f"Option {i} contains an embedded '?' question; keep options declarative."
     paired = _find_paired_bundling_violation(no_code)
     if paired is not None:
       return paired
-    semi_err = _check_top_level_semicolon(body, subject=f"option {idx}")
-    if semi_err is not None:
-      return semi_err
+    semicolon_error = _check_top_level_semicolon(body, subject=f"option {i}")
+    if semicolon_error is not None:
+      return semicolon_error
 
-  top_opts = [_strip_code_and_groups(body) for body in bodies]
-  return _check_cartesian_option_matrix(top_opts)
+  top_options = [_strip_code_and_groups(body) for body in bodies]
+  return _check_cartesian_option_matrix(top_options)
 
 
 def _split_recommended_body(option: str) -> str | None:
@@ -243,18 +243,18 @@ def _check_top_level_semicolon(raw_text: str, *, subject: str) -> str | None:
   return None
 
 
-def _check_cartesian_option_matrix(top_opts: Sequence[str]) -> str | None:
-  if len(top_opts) < MIN_CARTESIAN_OPTIONS:
+def _check_cartesian_option_matrix(top_options: Sequence[str]) -> str | None:
+  if len(top_options) < MIN_CARTESIAN_OPTIONS:
     return None
-  for delim in CARTESIAN_DELIMITERS:
-    if not all(delim in opt for opt in top_opts):
+  for delimiter in CARTESIAN_DELIMITERS:
+    if not all(delimiter in option for option in top_options):
       continue
-    parts = [opt.split(delim, 1) for opt in top_opts]
+    parts = [option.split(delimiter, 1) for option in top_options]
     heads = {part[0].strip().lower() for part in parts if part[0].strip()}
     tails = {part[1].strip().lower() for part in parts if part[1].strip()}
-    if MIN_CARTESIAN_AXES <= len(heads) < len(top_opts) and MIN_CARTESIAN_AXES <= len(tails) < len(
-      top_opts
-    ):
+    if MIN_CARTESIAN_AXES <= len(heads) < len(top_options) and MIN_CARTESIAN_AXES <= len(
+      tails
+    ) < len(top_options):
       return (
         "Unbundle 2x2 Cartesian option matrices into sequential 1-axis ask_question calls "
         "so each axis is decided independently."
@@ -264,51 +264,51 @@ def _check_cartesian_option_matrix(top_opts: Sequence[str]) -> str | None:
 
 def _strip_code_and_groups(text: str) -> str:
   out: list[str] = []
-  idx = 0
+  i = 0
   length = len(text)
   group_depth = 0
-  while idx < length:
-    ch = text[idx]
-    if ch == "`":
-      idx = _advance_past_backtick_span(text, idx, out)
+  while i < length:
+    char = text[i]
+    if char == "`":
+      i = _advance_past_backtick_span(text, i, out)
       continue
-    if ch in {"(", "["}:
+    if char in {"(", "["}:
       group_depth += 1
       out.append(" ")
-    elif ch in {")", "]"} and group_depth > 0:
+    elif char in {")", "]"} and group_depth > 0:
       group_depth -= 1
       out.append(" ")
     else:
-      out.append(" " if group_depth > 0 else ch)
-    idx += 1
+      out.append(" " if group_depth > 0 else char)
+    i += 1
   return " ".join("".join(out).split())
 
 
 def _strip_backtick_spans(text: str) -> str:
   out: list[str] = []
-  idx = 0
+  i = 0
   length = len(text)
-  while idx < length:
-    if text[idx] != "`":
-      out.append(text[idx])
-      idx += 1
+  while i < length:
+    if text[i] != "`":
+      out.append(text[i])
+      i += 1
     else:
-      idx = _advance_past_backtick_span(text, idx, out)
+      i = _advance_past_backtick_span(text, i, out)
   return "".join(out)
 
 
-def _advance_past_backtick_span(text: str, idx: int, out: list[str]) -> int:
+def _advance_past_backtick_span(text: str, index: int, out: list[str]) -> int:
   length = len(text)
-  tick_end = idx
+  tick_end = index
   while tick_end < length and text[tick_end] == "`":
     tick_end += 1
-  fence = text[idx:tick_end]
-  close_idx = text.find(fence, tick_end)
-  if close_idx < 0:
+  fence = text[index:tick_end]
+  close_index = text.find(fence, tick_end)
+  if close_index < 0:
     out.append(fence)
     return tick_end
   out.append(" ")
-  return close_idx + len(fence)
+  return close_index + len(fence)
 
 
 def _count_interrogatives(prose: str) -> int:

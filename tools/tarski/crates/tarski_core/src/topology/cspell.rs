@@ -9,18 +9,19 @@ use std::collections::BTreeSet;
 use oxc_ast::ast::{Expression, ObjectExpression};
 use oxc_span::GetSpan;
 
-pub(crate) use self::word_lists::{DICTIONARIES_DIR_PREFIX, DICTIONARY_FILE_EXT};
+pub(crate) use self::word_lists::{DICTIONARIES_DIR_PREFIX, DICTIONARY_FILE_EXTENSION};
 use self::word_lists::{check_dictionary_word_lists, is_dictionary_file};
 use super::config_fix::{
   RULE_CONFIG_SORTED,
+  check_jsonc_duplicate_keys,
   check_jsonc_string_array_sorted,
-  find_object_prop,
-  find_object_prop_with_key_span,
+  find_object_property,
+  find_object_property_with_key_span,
   line_at_oxc_span,
   with_parsed_jsonc_root_object,
 };
-use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath};
-use crate::rules::text_fix::SourceLineCtx;
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath, TarskiError};
+use crate::rules::text_fix::SourceLineContext;
 use crate::vfs::RepoVfs;
 
 pub(super) const CSPELL_CONFIG_NAME: &str = ".cspell.json";
@@ -28,27 +29,27 @@ pub(super) const CSPELL_CONFIG_NAME: &str = ".cspell.json";
 pub(super) fn check_cspell_and_dictionaries(
   vfs: &RepoVfs,
   diagnostics: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
+) -> Result<(), TarskiError> {
   run_cspell_checks(vfs, None, diagnostics)
 }
 
 pub(super) fn check_cspell_and_dictionaries_file(
   vfs: &RepoVfs,
-  rel: &RepoPath,
+  path: &RepoPath,
   diagnostics: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  if rel.as_str() != CSPELL_CONFIG_NAME && !is_dictionary_file(rel.as_str()) {
+) -> Result<(), TarskiError> {
+  if path.as_str() != CSPELL_CONFIG_NAME && !is_dictionary_file(path.as_str()) {
     return Ok(());
   }
-  run_cspell_checks(vfs, Some(rel), diagnostics)
+  run_cspell_checks(vfs, Some(path), diagnostics)
 }
 
-struct CspellConfigCtx<'a> {
-  source_ctx: &'a SourceLineCtx<'a>,
+struct CspellConfigContext<'a> {
+  source_context: &'a SourceLineContext<'a>,
   comments: &'a [ByteSpan],
 }
 
-struct DictionaryDefInfo<'a> {
+struct DictionaryDefinitionInfo<'a> {
   name: String,
   name_span: Option<ByteSpan>,
   name_line: usize,
@@ -56,22 +57,22 @@ struct DictionaryDefInfo<'a> {
 }
 
 #[derive(Default)]
-struct DictionaryDefTracker<'a> {
-  prev_name: Option<(String, usize)>,
+struct DictionaryDefinitionTracker<'a> {
+  previous_name: Option<(String, usize)>,
   seen_names: BTreeSet<String>,
   seen_paths: BTreeSet<&'a RepoPath>,
-  defs: Vec<DictionaryDefInfo<'a>>,
+  definitions: Vec<DictionaryDefinitionInfo<'a>>,
 }
 
 fn run_cspell_checks(
   vfs: &RepoVfs,
   target_file: Option<&RepoPath>,
   diagnostics: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
+) -> Result<(), TarskiError> {
   let dictionary_files: Vec<&RepoPath> = vfs
     .files_with_prefix(DICTIONARIES_DIR_PREFIX)
     .iter()
-    .filter(|rel| is_dictionary_file(rel.as_str()))
+    .filter(|path| is_dictionary_file(path.as_str()))
     .collect();
 
   if target_file.is_none_or(|target| is_dictionary_file(target.as_str())) {
@@ -93,63 +94,76 @@ fn check_cspell_config(
   vfs: &RepoVfs,
   dictionary_files: &[&RepoPath],
   diagnostics: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  with_parsed_jsonc_root_object(config_path, raw, |source_ctx, root_obj, comments| {
-    let cfg_ctx = CspellConfigCtx { source_ctx, comments };
+) -> Result<(), TarskiError> {
+  with_parsed_jsonc_root_object(config_path, raw, |source_context, root_object, comments| {
+    let config_context = CspellConfigContext { source_context, comments };
 
-    check_forbidden_inline_word_lists(config_path, raw, root_obj, "root", diagnostics);
+    check_jsonc_duplicate_keys(source_context, root_object, diagnostics);
+    check_forbidden_inline_word_lists(config_path, raw, root_object, "root", diagnostics);
     for root_array_key in ["dictionaries", "flagWords", "ignorePaths", "ignoreRegExpList"] {
-      if let Some(Expression::ArrayExpression(array_expr)) =
-        find_object_prop(root_obj, root_array_key)
+      if let Some(Expression::ArrayExpression(array_expression)) =
+        find_object_property(root_object, root_array_key)
       {
         let label = format!(".cspell.json` `{root_array_key}");
-        check_jsonc_string_array_sorted(source_ctx, comments, array_expr, &label, diagnostics);
+        check_jsonc_string_array_sorted(
+          source_context,
+          comments,
+          array_expression,
+          &label,
+          diagnostics,
+        );
       }
     }
 
-    let (defs, custom_names) = collect_and_check_dictionary_definitions(
-      &cfg_ctx,
-      root_obj,
+    let (definitions, custom_names) = collect_and_check_dictionary_definitions(
+      &config_context,
+      root_object,
       vfs,
       dictionary_files,
       diagnostics,
     );
 
-    check_global_dictionary_attachment(&cfg_ctx, root_obj, &defs, &custom_names, diagnostics);
-    check_scoped_settings_and_overrides(&cfg_ctx, root_obj, &custom_names, diagnostics);
+    check_global_dictionary_attachment(
+      &config_context,
+      root_object,
+      &definitions,
+      &custom_names,
+      diagnostics,
+    );
+    check_scoped_settings_and_overrides(&config_context, root_object, &custom_names, diagnostics);
     Ok(())
   })
 }
 
 fn collect_and_check_dictionary_definitions<'a>(
-  cfg_ctx: &CspellConfigCtx<'_>,
-  root_obj: &ObjectExpression<'_>,
+  config_context: &CspellConfigContext<'_>,
+  root_object: &ObjectExpression<'_>,
   vfs: &'a RepoVfs,
   dictionary_files: &[&'a RepoPath],
   diagnostics: &mut Vec<Diagnostic>,
-) -> (Vec<DictionaryDefInfo<'a>>, BTreeSet<String>) {
-  let config_path = cfg_ctx.source_ctx.rel;
-  let raw = cfg_ctx.source_ctx.source;
-  let Some((defs_key_span, defs_expr)) =
-    find_object_prop_with_key_span(root_obj, "dictionaryDefinitions")
+) -> (Vec<DictionaryDefinitionInfo<'a>>, BTreeSet<String>) {
+  let config_path = config_context.source_context.path;
+  let raw = config_context.source_context.source;
+  let Some((definitions_key_span, definitions_expression)) =
+    find_object_property_with_key_span(root_object, "dictionaryDefinitions")
   else {
-    for &dict_rel in dictionary_files {
+    for &dictionary_path in dictionary_files {
       diagnostics.push(Diagnostic::error(
         config_path,
         1,
         "cspell-dictionary-parity",
         format!(
-          "Unregistered dictionary file `{dict_rel}` is missing from `.cspell.json` `dictionaryDefinitions`."
+          "Unregistered dictionary file `{dictionary_path}` is missing from `.cspell.json` `dictionaryDefinitions`."
         ),
       ));
     }
     return (Vec::new(), BTreeSet::new());
   };
-  let defs_site = line_at_oxc_span(raw, defs_key_span);
-  let Expression::ArrayExpression(defs_array) = defs_expr else {
+  let definitions_site = line_at_oxc_span(raw, definitions_key_span);
+  let Expression::ArrayExpression(definitions_array) = definitions_expression else {
     push_spanned_diagnostic(
       config_path,
-      defs_site,
+      definitions_site,
       "cspell-dictionary-parity",
       "`dictionaryDefinitions` in `.cspell.json` must be an array of `{ name, path }` objects."
         .to_owned(),
@@ -158,10 +172,10 @@ fn collect_and_check_dictionary_definitions<'a>(
     return (Vec::new(), BTreeSet::new());
   };
 
-  let mut tracker = DictionaryDefTracker::default();
+  let mut tracker = DictionaryDefinitionTracker::default();
 
-  for member in &defs_array.elements {
-    let Some(Expression::ObjectExpression(def_obj)) = member.as_expression() else {
+  for member in &definitions_array.elements {
+    let Some(Expression::ObjectExpression(definition_object)) = member.as_expression() else {
       push_spanned_diagnostic(
         config_path,
         line_at_oxc_span(raw, member.span()),
@@ -172,40 +186,47 @@ fn collect_and_check_dictionary_definitions<'a>(
       );
       continue;
     };
-    if let Some(info) = parse_single_dictionary_def(config_path, raw, def_obj, vfs, diagnostics) {
-      record_dictionary_def(config_path, info, &mut tracker, diagnostics);
+    if let Some(info) =
+      parse_single_dictionary_definition(config_path, raw, definition_object, vfs, diagnostics)
+    {
+      record_dictionary_definition(config_path, info, &mut tracker, diagnostics);
     }
   }
 
-  for &dict_rel in dictionary_files {
-    if !tracker.seen_paths.contains(dict_rel) {
+  for &dictionary_path in dictionary_files {
+    if !tracker.seen_paths.contains(dictionary_path) {
       push_spanned_diagnostic(
         config_path,
-        defs_site,
+        definitions_site,
         "cspell-dictionary-parity",
         format!(
-          "Unregistered dictionary file `{dict_rel}` is missing from `.cspell.json` `dictionaryDefinitions`."
+          "Unregistered dictionary file `{dictionary_path}` is missing from `.cspell.json` `dictionaryDefinitions`."
         ),
         diagnostics,
       );
     }
   }
-  (tracker.defs, tracker.seen_names)
+  (tracker.definitions, tracker.seen_names)
 }
 
-fn parse_single_dictionary_def<'a>(
+fn parse_single_dictionary_definition<'a>(
   config_path: &RepoPath,
   raw: &str,
-  def_obj: &ObjectExpression<'_>,
+  definition_object: &ObjectExpression<'_>,
   vfs: &'a RepoVfs,
   diagnostics: &mut Vec<Diagnostic>,
-) -> Option<DictionaryDefInfo<'a>> {
-  let (Some(Expression::StringLiteral(name_lit)), Some(Expression::StringLiteral(path_lit))) =
-    (find_object_prop(def_obj, "name"), find_object_prop(def_obj, "path"))
+) -> Option<DictionaryDefinitionInfo<'a>> {
+  let (
+    Some(Expression::StringLiteral(name_literal)),
+    Some(Expression::StringLiteral(path_literal)),
+  ) = (
+    find_object_property(definition_object, "name"),
+    find_object_property(definition_object, "path"),
+  )
   else {
     push_spanned_diagnostic(
       config_path,
-      line_at_oxc_span(raw, def_obj.span),
+      line_at_oxc_span(raw, definition_object.span),
       "cspell-dictionary-parity",
       "Each `.cspell.json` `dictionaryDefinitions` object must declare string `name` and `path`."
         .to_owned(),
@@ -214,8 +235,8 @@ fn parse_single_dictionary_def<'a>(
     return None;
   };
 
-  let raw_name = name_lit.value.as_str()?;
-  let (name_line, name_span) = line_at_oxc_span(raw, name_lit.span);
+  let raw_name = name_literal.value.as_str()?;
+  let (name_line, name_span) = line_at_oxc_span(raw, name_literal.span);
   if raw_name.is_empty() || raw_name.trim() != raw_name {
     push_spanned_diagnostic(
       config_path,
@@ -230,7 +251,7 @@ fn parse_single_dictionary_def<'a>(
   }
 
   let name = raw_name.to_owned();
-  let raw_path = path_lit.value.as_str()?;
+  let raw_path = path_literal.value.as_str()?;
   let has_bad_syntax = raw_path.starts_with('/') || raw_path.contains('\\');
   let resolved_path = if has_bad_syntax {
     None
@@ -240,7 +261,7 @@ fn parse_single_dictionary_def<'a>(
   if resolved_path.is_none() {
     push_spanned_diagnostic(
       config_path,
-      line_at_oxc_span(raw, path_lit.span),
+      line_at_oxc_span(raw, path_literal.span),
       "cspell-dictionary-parity",
       format!(
         "Dictionary definition '{name}' points to missing or non-standard path '{raw_path}'; expected an existing relative POSIX `tools/dictionaries/*.txt` file."
@@ -248,31 +269,31 @@ fn parse_single_dictionary_def<'a>(
       diagnostics,
     );
   }
-  Some(DictionaryDefInfo { name, name_span, name_line, resolved_path })
+  Some(DictionaryDefinitionInfo { name, name_span, name_line, resolved_path })
 }
 
-fn record_dictionary_def<'a>(
+fn record_dictionary_definition<'a>(
   config_path: &RepoPath,
-  info: DictionaryDefInfo<'a>,
-  tracker: &mut DictionaryDefTracker<'a>,
+  info: DictionaryDefinitionInfo<'a>,
+  tracker: &mut DictionaryDefinitionTracker<'a>,
   diagnostics: &mut Vec<Diagnostic>,
 ) {
   let site = (info.name_line, info.name_span);
-  if let Some((prev, prev_line)) = &tracker.prev_name
-    && info.name < *prev
+  if let Some((previous, previous_line)) = &tracker.previous_name
+    && info.name < *previous
   {
     push_spanned_diagnostic(
       config_path,
       site,
       RULE_CONFIG_SORTED,
       format!(
-        "Unsorted `dictionaryDefinitions` entry '{}' after '{prev}' (line {prev_line}); sort definitions alphabetically by `name`.",
+        "Unsorted `dictionaryDefinitions` entry '{}' after '{previous}' (line {previous_line}); sort definitions alphabetically by `name`.",
         info.name
       ),
       diagnostics,
     );
   } else {
-    tracker.prev_name = Some((info.name.clone(), info.name_line));
+    tracker.previous_name = Some((info.name.clone(), info.name_line));
   }
   if !tracker.seen_names.insert(info.name.clone()) {
     push_spanned_diagnostic(
@@ -299,53 +320,54 @@ fn record_dictionary_def<'a>(
       diagnostics,
     );
   }
-  tracker.defs.push(info);
+  tracker.definitions.push(info);
 }
 
 fn check_global_dictionary_attachment(
-  cfg_ctx: &CspellConfigCtx<'_>,
-  root_obj: &ObjectExpression<'_>,
-  defs: &[DictionaryDefInfo<'_>],
+  config_context: &CspellConfigContext<'_>,
+  root_object: &ObjectExpression<'_>,
+  definitions: &[DictionaryDefinitionInfo<'_>],
   custom_names: &BTreeSet<String>,
   diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let config_path = cfg_ctx.source_ctx.rel;
-  let raw = cfg_ctx.source_ctx.source;
-  let mut root_dicts = BTreeSet::new();
-  if let Some(Expression::ArrayExpression(array_expr)) = find_object_prop(root_obj, "dictionaries")
+  let config_path = config_context.source_context.path;
+  let raw = config_context.source_context.source;
+  let mut root_dictionaries = BTreeSet::new();
+  if let Some(Expression::ArrayExpression(array_expression)) =
+    find_object_property(root_object, "dictionaries")
   {
-    for member in &array_expr.elements {
-      if let Some(Expression::StringLiteral(lit)) = member.as_expression()
-        && let Some(dict_name) = lit.value.as_str()
+    for member in &array_expression.elements {
+      if let Some(Expression::StringLiteral(literal)) = member.as_expression()
+        && let Some(dictionary_name) = literal.value.as_str()
       {
-        if let Some(negated) = dict_name.strip_prefix('!') {
+        if let Some(negated) = dictionary_name.strip_prefix('!') {
           let target_name = negated.trim_start_matches('!');
           if !target_name.is_empty() && custom_names.contains(target_name) {
             push_spanned_diagnostic(
               config_path,
-              line_at_oxc_span(raw, lit.span),
+              line_at_oxc_span(raw, literal.span),
               "cspell-dictionary-parity",
               format!(
-                "Custom dictionary '{target_name}' must be attached globally in root `.cspell.json` `dictionaries`, not negated ('{dict_name}')."
+                "Custom dictionary '{target_name}' must be attached globally in root `.cspell.json` `dictionaries`, not negated ('{dictionary_name}')."
               ),
               diagnostics,
             );
           }
         } else {
-          root_dicts.insert(dict_name);
+          root_dictionaries.insert(dictionary_name);
         }
       }
     }
   }
-  for def in defs {
-    if !root_dicts.contains(def.name.as_str()) {
+  for definition in definitions {
+    if !root_dictionaries.contains(definition.name.as_str()) {
       push_spanned_diagnostic(
         config_path,
-        (def.name_line, def.name_span),
+        (definition.name_line, definition.name_span),
         "cspell-dictionary-parity",
         format!(
           "Custom dictionary '{}' must be attached globally in root `.cspell.json` `dictionaries`.",
-          def.name
+          definition.name
         ),
         diagnostics,
       );
@@ -354,95 +376,121 @@ fn check_global_dictionary_attachment(
 }
 
 fn check_scoped_settings_and_overrides(
-  cfg_ctx: &CspellConfigCtx<'_>,
-  root_obj: &ObjectExpression<'_>,
+  config_context: &CspellConfigContext<'_>,
+  root_object: &ObjectExpression<'_>,
   custom_names: &BTreeSet<String>,
   diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let config_path = cfg_ctx.source_ctx.rel;
-  let source = cfg_ctx.source_ctx.source;
+  let config_path = config_context.source_context.path;
+  let source = config_context.source_context.source;
   if let Some(Expression::ArrayExpression(lang_array)) =
-    find_object_prop(root_obj, "languageSettings")
+    find_object_property(root_object, "languageSettings")
   {
-    let mut prev_lang_id: Option<(String, usize)> = None;
+    let mut previous_lang_id: Option<(String, usize)> = None;
     for (i, member) in lang_array.elements.iter().enumerate() {
-      let Some(Expression::ObjectExpression(entry_obj)) = member.as_expression() else {
+      let Some(Expression::ObjectExpression(entry_object)) = member.as_expression() else {
         continue;
       };
       let scope_label = format!("languageSettings[{i}]");
-      check_forbidden_inline_word_lists(config_path, source, entry_obj, &scope_label, diagnostics);
-      if let Some(Expression::StringLiteral(lang_lit)) = find_object_prop(entry_obj, "languageId")
-        && let Some(raw_lang_id) = lang_lit.value.as_str()
+      check_forbidden_inline_word_lists(
+        config_path,
+        source,
+        entry_object,
+        &scope_label,
+        diagnostics,
+      );
+      if let Some(Expression::StringLiteral(lang_literal)) =
+        find_object_property(entry_object, "languageId")
+        && let Some(raw_lang_id) = lang_literal.value.as_str()
       {
         let lang_id = raw_lang_id.to_owned();
-        let site = line_at_oxc_span(source, lang_lit.span);
-        if let Some((prev, prev_line)) = &prev_lang_id
-          && lang_id < *prev
+        let site = line_at_oxc_span(source, lang_literal.span);
+        if let Some((previous, previous_line)) = &previous_lang_id
+          && lang_id < *previous
         {
           push_spanned_diagnostic(
             config_path,
             site,
             RULE_CONFIG_SORTED,
             format!(
-              "Unsorted `languageSettings` entry '{lang_id}' after '{prev}' (line {prev_line}); sort entries alphabetically by `languageId`."
+              "Unsorted `languageSettings` entry '{lang_id}' after '{previous}' (line {previous_line}); sort entries alphabetically by `languageId`."
             ),
             diagnostics,
           );
         } else {
-          prev_lang_id = Some((lang_id, site.0));
+          previous_lang_id = Some((lang_id, site.0));
         }
       }
-      check_scoped_dictionaries_prop(cfg_ctx, entry_obj, &scope_label, custom_names, diagnostics);
+      check_scoped_dictionaries_property(
+        config_context,
+        entry_object,
+        &scope_label,
+        custom_names,
+        diagnostics,
+      );
     }
   }
 
   if let Some(Expression::ArrayExpression(overrides_array)) =
-    find_object_prop(root_obj, "overrides")
+    find_object_property(root_object, "overrides")
   {
     for (i, member) in overrides_array.elements.iter().enumerate() {
-      let Some(Expression::ObjectExpression(entry_obj)) = member.as_expression() else {
+      let Some(Expression::ObjectExpression(entry_object)) = member.as_expression() else {
         continue;
       };
       let scope_label = format!("overrides[{i}]");
-      check_forbidden_inline_word_lists(config_path, source, entry_obj, &scope_label, diagnostics);
-      check_scoped_dictionaries_prop(cfg_ctx, entry_obj, &scope_label, custom_names, diagnostics);
+      check_forbidden_inline_word_lists(
+        config_path,
+        source,
+        entry_object,
+        &scope_label,
+        diagnostics,
+      );
+      check_scoped_dictionaries_property(
+        config_context,
+        entry_object,
+        &scope_label,
+        custom_names,
+        diagnostics,
+      );
     }
   }
 }
 
-fn check_scoped_dictionaries_prop(
-  cfg_ctx: &CspellConfigCtx<'_>,
-  entry_obj: &ObjectExpression<'_>,
+fn check_scoped_dictionaries_property(
+  config_context: &CspellConfigContext<'_>,
+  entry_object: &ObjectExpression<'_>,
   scope_label: &str,
   custom_names: &BTreeSet<String>,
   diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let Some(Expression::ArrayExpression(dict_array)) = find_object_prop(entry_obj, "dictionaries")
+  let Some(Expression::ArrayExpression(dictionary_array)) =
+    find_object_property(entry_object, "dictionaries")
   else {
     return;
   };
   let array_label = format!("{scope_label}.dictionaries");
   let full_label = format!(".cspell.json` `{array_label}");
   check_jsonc_string_array_sorted(
-    cfg_ctx.source_ctx,
-    cfg_ctx.comments,
-    dict_array,
+    config_context.source_context,
+    config_context.comments,
+    dictionary_array,
     &full_label,
     diagnostics,
   );
 
-  for member in &dict_array.elements {
-    let Some(Expression::StringLiteral(lit)) = member.as_expression() else {
+  for member in &dictionary_array.elements {
+    let Some(Expression::StringLiteral(literal)) = member.as_expression() else {
       continue;
     };
-    let Some(entry_name) = lit.value.as_str() else {
+    let Some(entry_name) = literal.value.as_str() else {
       continue;
     };
     let target_name = entry_name.trim_start_matches('!');
     if !target_name.is_empty() && custom_names.contains(target_name) {
       push_spanned_diagnostic(
-        cfg_ctx.source_ctx.rel,
-        line_at_oxc_span(cfg_ctx.source_ctx.source, lit.span),
+        config_context.source_context.path,
+        line_at_oxc_span(config_context.source_context.source, literal.span),
         "cspell-dictionary-parity",
         format!(
           "Custom dictionary '{target_name}' must be attached globally in root `dictionaries`, not scoped or negated ('{entry_name}') inside `{array_label}`."
@@ -456,12 +504,12 @@ fn check_scoped_dictionaries_prop(
 fn check_forbidden_inline_word_lists(
   config_path: &RepoPath,
   raw: &str,
-  obj: &ObjectExpression<'_>,
+  object: &ObjectExpression<'_>,
   scope_label: &str,
   diagnostics: &mut Vec<Diagnostic>,
 ) {
   for forbidden in ["words", "ignoreWords"] {
-    if let Some((key_span, _)) = find_object_prop_with_key_span(obj, forbidden) {
+    if let Some((key_span, _)) = find_object_property_with_key_span(object, forbidden) {
       push_spanned_diagnostic(
         config_path,
         line_at_oxc_span(raw, key_span),

@@ -18,9 +18,9 @@ def test_clean_preserves_tarski_target_and_unlinks_symlinks_safely(tmp_path: Pat
   tsbuild.parent.mkdir(parents=True)
   tsbuild.write_text("{}", encoding="utf-8")
   (repo_dir / "package.json").write_text('{"workspaces": ["web-ui"]}\n', encoding="utf-8")
-  ws_mod = repo_dir / "web-ui" / "node_modules" / "pkg" / "index.js"
-  ws_mod.parent.mkdir(parents=True)
-  ws_mod.write_text("export {};\n", encoding="utf-8")
+  workspace_module = repo_dir / "web-ui" / "node_modules" / "pkg" / "index.js"
+  workspace_module.parent.mkdir(parents=True)
+  workspace_module.write_text("export {};\n", encoding="utf-8")
   tarski_bin = repo_dir / "tools" / "tarski" / "target" / "release" / "tarski"
   tarski_bin.parent.mkdir(parents=True)
   tarski_bin.write_text("bin", encoding="utf-8")
@@ -28,14 +28,14 @@ def test_clean_preserves_tarski_target_and_unlinks_symlinks_safely(tmp_path: Pat
   cache_stamp.parent.mkdir(parents=True)
   cache_stamp.write_text("{}\n", encoding="utf-8")
 
-  err_buf = io.StringIO()
-  assert clean.run_cli([], err_stream=err_buf) == 2
-  assert clean.USAGE in err_buf.getvalue()
-  assert clean.run_cli(["invalid"], err_stream=io.StringIO()) == 2
-  assert clean.run_cli(["build", "--bad-flag"], err_stream=io.StringIO()) == 2
-  assert clean.run_cli(["build", "--repo-root", str(repo_dir)], err_stream=io.StringIO()) == 0
+  error_buffer = io.StringIO()
+  assert clean.run_cli([], error_stream=error_buffer) == 2
+  assert clean.USAGE in error_buffer.getvalue()
+  assert clean.run_cli(["invalid"], error_stream=io.StringIO()) == 2
+  assert clean.run_cli(["build", "--bad-flag"], error_stream=io.StringIO()) == 2
+  assert clean.run_cli(["build", "--repo-root", str(repo_dir)], error_stream=io.StringIO()) == 0
   assert not tsbuild.exists()
-  assert ws_mod.exists()
+  assert workspace_module.exists()
   assert tarski_bin.exists()
   assert cache_stamp.exists()
 
@@ -48,7 +48,7 @@ def test_clean_preserves_tarski_target_and_unlinks_symlinks_safely(tmp_path: Pat
   except OSError:
     return
 
-  assert clean.run_cli(["all", "--repo-root", str(repo_dir)], err_stream=io.StringIO()) == 0
+  assert clean.run_cli(["all", "--repo-root", str(repo_dir)], error_stream=io.StringIO()) == 0
   assert not (repo_dir / "web-ui" / "node_modules").exists()
   assert not (repo_dir / "node_modules").is_symlink()
   assert not (repo_dir / ".ruff_cache").is_symlink()
@@ -77,9 +77,9 @@ def test_clean_all_self_deletes_active_venv_and_sweeps_stubs(tmp_path: Path) -> 
     stale_stub.write_bytes(b"stale")
 
   venv_py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-  child_env = {key: val for key, val in os.environ.items() if key != "PYTHONPATH"}
+  child_env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
   try:
-    res = subprocess.run(
+    result = subprocess.run(
       [str(venv_py), "-m", "tools.tasks.clean", "all", "--repo-root", str(repo_dir)],
       cwd=tmp_path,
       env=child_env,
@@ -87,7 +87,7 @@ def test_clean_all_self_deletes_active_venv_and_sweeps_stubs(tmp_path: Path) -> 
       capture_output=True,
       text=True,
     )
-    assert res.returncode == 0, res.stderr
+    assert result.returncode == 0, result.stderr
     assert not venv_dir.exists()
     assert not tarski_bin.exists()
     if os.name == "nt":

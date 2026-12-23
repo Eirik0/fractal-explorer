@@ -102,11 +102,11 @@ def run_cli(
   argv: Sequence[str] | None = None,
   *,
   out_stream: TextIO | None = None,
-  err_stream: TextIO | None = None,
+  error_stream: TextIO | None = None,
 ) -> int:
   """Run release CLI subcommand; return 0 on success, 1 on runtime error, or 2 on usage error."""
   stdout = sys.stdout if out_stream is None else out_stream
-  stderr = sys.stderr if err_stream is None else err_stream
+  stderr = sys.stderr if error_stream is None else error_stream
   raw_args = list(sys.argv[1:] if argv is None else argv)
   try:
     match raw_args:
@@ -118,8 +118,8 @@ def run_cli(
         stdout.write(f"{plan.tag} (should_release={plan.should_release})\n")
         if pages_plan is not None:
           stdout.write(f"pages: {pages_plan.tag} (should_deploy={pages_plan.should_deploy})\n")
-        for sub in subprojects:
-          stdout.write(f"{sub.id}: {sub.tag} (should_tag={sub.should_tag})\n")
+        for subproject in subprojects:
+          stdout.write(f"{subproject.id}: {subproject.tag} (should_tag={subproject.should_tag})\n")
       case ["package", version, target, out_dir]:
         bin_stem, _ = read_release_names(config.REPO_ROOT)
         exe_name = f"{bin_stem}.exe" if target.startswith("windows") else bin_stem
@@ -144,8 +144,8 @@ def run_cli(
       case _:
         stderr.write(f"{USAGE}\n")
         return 2
-  except (OSError, RuntimeError, TypeError, ValueError) as err:
-    stderr.write(f"Release helper failed: {err}\n")
+  except (OSError, RuntimeError, TypeError, ValueError) as error:
+    stderr.write(f"Release helper failed: {error}\n")
     return 1
   return 0
 
@@ -156,7 +156,7 @@ def compute_release_plan(repo_root: Path | None = None) -> ReleasePlan:
   bundle = load_project_release_bundle(resolved_root)
   decision = _compute_scoped_tag_decision(
     repo_root=resolved_root,
-    manifest_rel="Cargo.toml",
+    manifest_path="Cargo.toml",
     tag_prefix="v",
     scope=bundle.primary_scope,
     targets=bundle.targets,
@@ -182,7 +182,7 @@ def compute_subproject_tag_plans(
   for spec in bundle.subprojects:
     decision = _compute_scoped_tag_decision(
       repo_root=resolved_root,
-      manifest_rel=spec.manifest_path,
+      manifest_path=spec.manifest_path,
       tag_prefix=spec.tag_prefix,
       scope=spec.scope,
       targets=bundle.targets,
@@ -209,7 +209,7 @@ def compute_pages_release_plan(repo_root: Path | None = None) -> PagesReleasePla
     return None
   decision = _compute_scoped_tag_decision(
     repo_root=resolved_root,
-    manifest_rel=bundle.pages.manifest_path,
+    manifest_path=bundle.pages.manifest_path,
     tag_prefix=bundle.pages.tag_prefix,
     scope=bundle.pages.scope,
     targets=bundle.targets,
@@ -245,8 +245,8 @@ def render_release_notes(
     rev_range,
   )
   if result.returncode != 0:
-    msg = f"git log failed: {result.stderr.strip()}"
-    raise RuntimeError(msg)
+    message = f"git log failed: {result.stderr.strip()}"
+    raise RuntimeError(message)
 
   bullets: list[str] = []
   for record in result.stdout.split("\x1e"):
@@ -303,11 +303,11 @@ def verify_binary_version(
   expected_output = f"{resolved_name} {expected_version}"
   actual_output = result.stdout.strip()
   if result.returncode != 0 or actual_output != expected_output:
-    msg = (
+    message = (
       f"Expected '{expected_output}' from {binary_path} --version, "
       f"got exit={result.returncode} stdout='{actual_output}'"
     )
-    raise RuntimeError(msg)
+    raise RuntimeError(message)
 
 
 def package_release_archive(
@@ -332,16 +332,16 @@ def package_release_archive(
   if target.startswith("windows"):
     archive_path = output_dir / f"{stem}.zip"
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-      for src, arc_name, _ in files:
-        archive.write(src, f"{stem}/{arc_name}")
+      for source, arc_name, _ in files:
+        archive.write(source, f"{stem}/{arc_name}")
     return archive_path
 
   archive_path = output_dir / f"{stem}.tar.gz"
   with tarfile.open(archive_path, "w:gz") as archive:
-    for src, arc_name, is_exec in files:
-      info = archive.gettarinfo(src, f"{stem}/{arc_name}")
+    for source, arc_name, is_exec in files:
+      info = archive.gettarinfo(source, f"{stem}/{arc_name}")
       info.mode = 0o755 if is_exec else 0o644
-      with src.open("rb") as handle:
+      with source.open("rb") as handle:
         archive.addfile(info, handle)
   return archive_path
 
@@ -353,8 +353,8 @@ def write_sha256_checksums(dist_dir: Path) -> Path:
     path for path in dist_dir.iterdir() if path.is_file() and path.name != checksum_path.name
   )
   if not archives:
-    msg = f"No release archives found in {dist_dir}"
-    raise ValueError(msg)
+    message = f"No release archives found in {dist_dir}"
+    raise ValueError(message)
 
   lines: list[str] = []
   for archive in archives:
@@ -371,12 +371,12 @@ def write_sha256_checksums(dist_dir: Path) -> Path:
 def _compute_scoped_tag_decision(
   *,
   repo_root: Path,
-  manifest_rel: str,
+  manifest_path: str,
   tag_prefix: str,
   scope: ReleaseScope,
   targets: Mapping[str, TargetNode],
 ) -> _TagDecision:
-  major, minor = read_manifest_base_version(repo_root, manifest_rel)
+  major, minor = read_manifest_base_version(repo_root, manifest_path)
   head_sha = _git_output(repo_root, "rev-parse", "HEAD")
   latest = _find_latest_tag(repo_root, tag_prefix=tag_prefix)
 
@@ -398,15 +398,17 @@ def _compute_scoped_tag_decision(
     repo_root, "merge-base", "--is-ancestor", "--end-of-options", f"{last_tag}^{{commit}}", "HEAD"
   )
   if ancestor_check.returncode != 0:
-    msg = (
+    message = (
       f"Latest release tag '{last_tag}' is not an ancestor of HEAD ({head_sha[:12]}); "
       "refusing out-of-order release"
     )
-    raise ValueError(msg)
+    raise ValueError(message)
 
   if (major, minor) < (last_major, last_minor):
-    msg = f"Manifest base version {major}.{minor} regressed below latest release tag '{last_tag}'"
-    raise ValueError(msg)
+    message = (
+      f"Manifest base version {major}.{minor} regressed below latest release tag '{last_tag}'"
+    )
+    raise ValueError(message)
 
   last_tag_sha = _git_output(
     repo_root, "rev-parse", "--verify", "--end-of-options", f"{last_tag}^{{commit}}"
@@ -473,7 +475,7 @@ def _write_github_outputs(
   subprojects: tuple[SubprojectTagPlan, ...] = (),
   pages_plan: PagesReleasePlan | None = None,
 ) -> None:
-  active_sub_tags = [sub.tag for sub in subprojects if sub.should_tag]
+  active_sub_tags = [subproject.tag for subproject in subprojects if subproject.should_tag]
   output_file = os.environ.get("GITHUB_OUTPUT")
   if output_file:
     with Path(output_file).open("a", encoding="utf-8") as handle:
@@ -509,10 +511,12 @@ def _write_github_outputs(
       summary_lines.extend(["", "### Pages Deployment", "", f"- **Pages:** {pages_status}"])
     if subprojects:
       summary_lines.extend(["", "### Subproject Tags", ""])
-      for sub in subprojects:
-        sub_skip = sub.skip_reason or f"`HEAD` already tagged as `{sub.tag}`"
-        sub_status = f"Tagging `{sub.tag}`" if sub.should_tag else f"Skipping ({sub_skip})"
-        summary_lines.append(f"- **`{sub.id}`:** {sub_status}")
+      for subproject in subprojects:
+        sub_skip = subproject.skip_reason or f"`HEAD` already tagged as `{subproject.tag}`"
+        sub_status = (
+          f"Tagging `{subproject.tag}`" if subproject.should_tag else f"Skipping ({sub_skip})"
+        )
+        summary_lines.append(f"- **`{subproject.id}`:** {sub_status}")
     summary_lines.append("")
     with Path(summary_file).open("a", encoding="utf-8") as handle:
       handle.write("\n".join(summary_lines))
@@ -528,9 +532,9 @@ def _find_latest_tag(
   for line in raw_tags.splitlines():
     tag = line.strip()
     if tag.startswith(tag_prefix):
-      ver = parse_exact_semver(tag.removeprefix(tag_prefix))
-      if ver is not None:
-        parsed.append((ver, tag))
+      version = parse_exact_semver(tag.removeprefix(tag_prefix))
+      if version is not None:
+        parsed.append((version, tag))
   if not parsed:
     return None
   version_tuple, latest_tag = max(parsed, key=lambda item: item[0])
@@ -598,8 +602,8 @@ def _format_non_primary_tag_suffix(repo_root: Path, commit_sha: str) -> str:
 def _extract_merge_pr_number(subject: str) -> str | None:
   if not subject.startswith(MERGE_PR_PREFIX):
     return None
-  number, sep, _ = subject.removeprefix(MERGE_PR_PREFIX).partition(" from ")
-  return number if sep and number.isascii() and number.isdigit() else None
+  number, separator, _ = subject.removeprefix(MERGE_PR_PREFIX).partition(" from ")
+  return number if separator and number.isascii() and number.isdigit() else None
 
 
 def _list_pr_commit_subjects(repo_root: Path, first_parent: str, second_parent: str) -> list[str]:
@@ -618,8 +622,8 @@ def _list_pr_commit_subjects(repo_root: Path, first_parent: str, second_parent: 
 def _git_output(repo_root: Path, *args: str) -> str:
   result = _run_git(repo_root, *args)
   if result.returncode != 0:
-    msg = f"git {' '.join(args)} failed: {result.stderr.strip()}"
-    raise RuntimeError(msg)
+    message = f"git {' '.join(args)} failed: {result.stderr.strip()}"
+    raise RuntimeError(message)
   return result.stdout.strip()
 
 

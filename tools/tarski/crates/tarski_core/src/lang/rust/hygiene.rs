@@ -27,12 +27,12 @@ use syn::{
 
 use crate::config::{Stratum, TarskiConfig, classify_stratum, resolve_posix_join};
 use crate::diagnostics::{Diagnostic, RepoPath};
-use crate::rules::rust_cfg::has_test_attr;
+use crate::rules::test_attributes::has_test_attribute;
 use crate::rules::{
   RULE_NO_AMBIGUOUS_BOOL_PARAMS,
   RULE_NO_NESTED_NAMED_FNS,
   RULE_PROD_TEST_EXCLUSION,
-  has_cfg_test_attrs,
+  has_cfg_test_attributes,
   is_test_like_path,
   item_is_cfg_test,
 };
@@ -47,7 +47,7 @@ pub(super) enum RustFileTestKind {
 }
 
 pub(super) struct RustHygieneContext<'a> {
-  pub(super) cfg: &'a TarskiConfig,
+  pub(super) config: &'a TarskiConfig,
   pub(super) crate_roots: &'a BTreeSet<String>,
   pub(super) test_kind: RustFileTestKind,
 }
@@ -81,51 +81,55 @@ impl FileRole {
 }
 
 pub(super) fn check_rust_ast_hygiene(
-  rel: &RepoPath,
+  path: &RepoPath,
   parsed: &syn::File,
-  ctx: &RustHygieneContext<'_>,
+  context: &RustHygieneContext<'_>,
   mounted_paths_by_crate: &mut CrateMountMap,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let is_host_pkg =
-    ctx.cfg.topology.host_packages.iter().any(|pkg| rel.as_str().starts_with(&format!("{pkg}/")));
-  let role = match (is_host_pkg, ctx.test_kind) {
+  let is_host_package = context
+    .config
+    .topology
+    .host_packages
+    .iter()
+    .any(|package| path.as_str().starts_with(&format!("{package}/")));
+  let role = match (is_host_package, context.test_kind) {
     (true, RustFileTestKind::TestSuite) => FileRole::HostTestSuite,
     (true, RustFileTestKind::TestHelper) => FileRole::HostTestHelper,
     (true, RustFileTestKind::Prod) => FileRole::HostProd,
     (false, RustFileTestKind::TestSuite) => FileRole::NonHostTestSuite,
     (false, RustFileTestKind::TestHelper) => FileRole::NonHostTestHelper,
     (false, RustFileTestKind::Prod)
-      if classify_stratum(&ctx.cfg.targets, rel.as_str()) == Some(Stratum::S1) =>
+      if classify_stratum(&context.config.targets, path.as_str()) == Some(Stratum::S1) =>
     {
       FileRole::S1LibProd
     }
     (false, RustFileTestKind::Prod) => FileRole::OtherProd,
   };
-  let crate_key = crate_root_prefix(rel.as_str(), ctx.crate_roots);
+  let crate_key = crate_root_prefix(path.as_str(), context.crate_roots);
 
   let mut visitor = RustHygieneVisitor {
-    rel,
+    path,
     role,
-    in_cfg_test_item: has_cfg_test_attrs(&parsed.attrs),
+    in_cfg_test_item: has_cfg_test_attributes(&parsed.attrs),
     in_inline_test_mod: false,
     fn_body_depth: 0,
     crate_key: &crate_key,
     mounted_paths_by_crate,
-    diags,
+    diagnostics,
   };
   visitor.visit_file(parsed);
 }
 
 struct RustHygieneVisitor<'a> {
-  rel: &'a RepoPath,
+  path: &'a RepoPath,
   role: FileRole,
   in_cfg_test_item: bool,
   in_inline_test_mod: bool,
   fn_body_depth: usize,
   crate_key: &'a str,
   mounted_paths_by_crate: &'a mut CrateMountMap,
-  diags: &'a mut Vec<Diagnostic>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl RustHygieneVisitor<'_> {
@@ -140,12 +144,12 @@ impl RustHygieneVisitor<'_> {
 
 impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
   fn visit_item_mod(&mut self, node: &'ast ItemMod) {
-    let has_cfg_test = has_cfg_test_attrs(&node.attrs);
+    let has_cfg_test = has_cfg_test_attributes(&node.attrs);
     let is_inline_test_mod = has_cfg_test && node.content.is_some();
     let line = node.ident.span().start().line;
     if !self.role.is_test_suite() && is_inline_test_mod {
-      self.diags.push(Diagnostic::error(
-        self.rel,
+      self.diagnostics.push(Diagnostic::error(
+        self.path,
         line,
         "rust-no-inline-tests",
         format!(
@@ -154,18 +158,18 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         ),
       ));
     }
-    let parent_dir = self.rel.parent_dir();
-    if let Some(path_val) = extract_path_attr(&node.attrs) {
-      let resolved = resolve_posix_join(parent_dir, &path_val);
+    let parent_dir = self.path.parent_dir();
+    if let Some(path_value) = extract_path_attribute(&node.attrs) {
+      let resolved = resolve_posix_join(parent_dir, &path_value);
       if !self.in_test_scope() && !has_cfg_test && node.content.is_none() {
-        check_prod_test_mod_mount(self.rel, line, &node.ident, &resolved, self.diags);
+        check_prod_test_mod_mount(self.path, line, &node.ident, &resolved, self.diagnostics);
       }
       let crate_mounts = self.mounted_paths_by_crate.entry(self.crate_key.to_owned()).or_default();
       if let Some((first_file, first_line)) =
-        crate_mounts.insert(resolved.clone(), (self.rel.clone(), line))
+        crate_mounts.insert(resolved.clone(), (self.path.clone(), line))
       {
-        self.diags.push(Diagnostic::error(
-          self.rel,
+        self.diagnostics.push(Diagnostic::error(
+          self.path,
           line,
           "rust-duplicate-path-mount",
           format!(
@@ -174,26 +178,26 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
         ));
       }
     } else if !self.in_test_scope() && !has_cfg_test && node.content.is_none() {
-      let resolved = resolve_unattributed_mod_path(self.rel, parent_dir, &node.ident);
-      check_prod_test_mod_mount(self.rel, line, &node.ident, &resolved, self.diags);
+      let resolved = resolve_unattributed_mod_path(self.path, parent_dir, &node.ident);
+      check_prod_test_mod_mount(self.path, line, &node.ident, &resolved, self.diagnostics);
     }
-    let prev_cfg = self.in_cfg_test_item;
-    let prev_inline = self.in_inline_test_mod;
+    let previous_in_cfg_test = self.in_cfg_test_item;
+    let previous_in_inline = self.in_inline_test_mod;
     self.in_cfg_test_item = self.in_cfg_test_item || has_cfg_test;
     self.in_inline_test_mod = self.in_inline_test_mod || is_inline_test_mod;
     syn::visit::visit_item_mod(self, node);
-    self.in_cfg_test_item = prev_cfg;
-    self.in_inline_test_mod = prev_inline;
+    self.in_cfg_test_item = previous_in_cfg_test;
+    self.in_inline_test_mod = previous_in_inline;
   }
 
   fn visit_item_fn(&mut self, node: &'ast ItemFn) {
     let name = node.sig.ident.to_string();
     let line = node.sig.ident.span().start().line;
-    let is_test_fn = has_test_attr(&node.attrs);
-    let has_cfg_test = has_cfg_test_attrs(&node.attrs);
+    let is_test_fn = has_test_attribute(&node.attrs);
+    let has_cfg_test = has_cfg_test_attributes(&node.attrs);
     if !self.role.is_test_suite() && !self.in_inline_test_mod && is_test_fn {
-      self.diags.push(Diagnostic::error(
-        self.rel,
+      self.diagnostics.push(Diagnostic::error(
+        self.path,
         line,
         "rust-no-inline-tests",
         format!(
@@ -202,8 +206,8 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
       ));
     }
     if is_test_fn && name.starts_with("test_") {
-      self.diags.push(Diagnostic::error(
-        self.rel,
+      self.diagnostics.push(Diagnostic::error(
+        self.path,
         line,
         "rust-test-name-prefix",
         format!("Redundant `test_` prefix on `#[test] fn {name}`; use `<subject>_<behavior>`."),
@@ -211,37 +215,37 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
     }
     if !self.in_suite_scope() && !is_test_fn && !has_cfg_test {
       if self.fn_body_depth > 0 {
-        self.diags.push(Diagnostic::error(
-          self.rel,
+        self.diagnostics.push(Diagnostic::error(
+          self.path,
           line,
           RULE_NO_NESTED_NAMED_FNS,
           format!(
             "Nested named `fn {name}` inside a function or method body is forbidden; lift to a private helper or use a closure."
           ),
         ));
-      } else if is_module_public_vis(&node.vis) {
-        check_rust_bool_params(self.rel, line, &name, &node.sig, self.diags);
+      } else if is_module_public_visibility(&node.vis) {
+        check_rust_bool_params(self.path, line, &name, &node.sig, self.diagnostics);
       }
     }
-    let prev_cfg = self.in_cfg_test_item;
+    let previous_in_cfg_test = self.in_cfg_test_item;
     self.in_cfg_test_item = self.in_cfg_test_item || has_cfg_test || is_test_fn;
     self.fn_body_depth += 1;
     syn::visit::visit_item_fn(self, node);
     self.fn_body_depth -= 1;
-    self.in_cfg_test_item = prev_cfg;
+    self.in_cfg_test_item = previous_in_cfg_test;
   }
 
   fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
-    let has_cfg_test = has_cfg_test_attrs(&node.attrs);
+    let has_cfg_test = has_cfg_test_attributes(&node.attrs);
     if self.role == FileRole::S1LibProd && !self.in_test_scope() && !has_cfg_test {
       for impl_item in &node.items {
-        if let Some((line, kind_desc)) = cfg_test_impl_item_info(impl_item) {
-          self.diags.push(Diagnostic::error(
-            self.rel,
+        if let Some((line, kind_label)) = cfg_test_impl_item_info(impl_item) {
+          self.diagnostics.push(Diagnostic::error(
+            self.path,
             line,
             "rust-no-library-test-hooks",
             format!(
-              "`#[cfg(test)]` {kind_desc} in non-host S1 library `impl`; move test helpers into `<stem>_test.rs` or exercise production APIs."
+              "`#[cfg(test)]` {kind_label} in non-host S1 library `impl`; move test helpers into `<stem>_test.rs` or exercise production APIs."
             ),
           ));
         }
@@ -250,64 +254,66 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
     if !self.in_suite_scope() && !has_cfg_test && node.trait_.is_none() {
       for impl_item in &node.items {
         if let ImplItem::Fn(method) = impl_item
-          && !has_cfg_test_attrs(&method.attrs)
-          && is_module_public_vis(&method.vis)
+          && !has_cfg_test_attributes(&method.attrs)
+          && is_module_public_visibility(&method.vis)
         {
           let line = method.sig.ident.span().start().line;
           check_rust_bool_params(
-            self.rel,
+            self.path,
             line,
             &method.sig.ident.to_string(),
             &method.sig,
-            self.diags,
+            self.diagnostics,
           );
         }
       }
     }
-    let prev_cfg = self.in_cfg_test_item;
+    let previous_in_cfg_test = self.in_cfg_test_item;
     self.in_cfg_test_item = self.in_cfg_test_item || has_cfg_test;
     syn::visit::visit_item_impl(self, node);
-    self.in_cfg_test_item = prev_cfg;
+    self.in_cfg_test_item = previous_in_cfg_test;
   }
 
   fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
-    let has_cfg_test = has_cfg_test_attrs(&node.attrs);
-    if !self.in_suite_scope() && !has_cfg_test && is_module_public_vis(&node.vis) {
+    let has_cfg_test = has_cfg_test_attributes(&node.attrs);
+    if !self.in_suite_scope() && !has_cfg_test && is_module_public_visibility(&node.vis) {
       for item in &node.items {
         if let TraitItem::Fn(method) = item
-          && !has_cfg_test_attrs(&method.attrs)
+          && !has_cfg_test_attributes(&method.attrs)
         {
           let line = method.sig.ident.span().start().line;
           check_rust_bool_params(
-            self.rel,
+            self.path,
             line,
             &format!("{}::{}", node.ident, method.sig.ident),
             &method.sig,
-            self.diags,
+            self.diagnostics,
           );
         }
       }
     }
-    let prev_cfg = self.in_cfg_test_item;
+    let previous_in_cfg_test = self.in_cfg_test_item;
     self.in_cfg_test_item = self.in_cfg_test_item || has_cfg_test;
     syn::visit::visit_item_trait(self, node);
-    self.in_cfg_test_item = prev_cfg;
+    self.in_cfg_test_item = previous_in_cfg_test;
   }
 
   fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
-    let prev_cfg = self.in_cfg_test_item;
-    self.in_cfg_test_item =
-      self.in_cfg_test_item || has_cfg_test_attrs(&node.attrs) || has_test_attr(&node.attrs);
+    let previous_in_cfg_test = self.in_cfg_test_item;
+    self.in_cfg_test_item = self.in_cfg_test_item
+      || has_cfg_test_attributes(&node.attrs)
+      || has_test_attribute(&node.attrs);
     self.fn_body_depth += 1;
     syn::visit::visit_impl_item_fn(self, node);
     self.fn_body_depth -= 1;
-    self.in_cfg_test_item = prev_cfg;
+    self.in_cfg_test_item = previous_in_cfg_test;
   }
 
   fn visit_trait_item_fn(&mut self, node: &'ast TraitItemFn) {
-    let prev_cfg = self.in_cfg_test_item;
-    self.in_cfg_test_item =
-      self.in_cfg_test_item || has_cfg_test_attrs(&node.attrs) || has_test_attr(&node.attrs);
+    let previous_in_cfg_test = self.in_cfg_test_item;
+    self.in_cfg_test_item = self.in_cfg_test_item
+      || has_cfg_test_attributes(&node.attrs)
+      || has_test_attribute(&node.attrs);
     if node.default.is_some() {
       self.fn_body_depth += 1;
       syn::visit::visit_trait_item_fn(self, node);
@@ -315,14 +321,16 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
     } else {
       syn::visit::visit_trait_item_fn(self, node);
     }
-    self.in_cfg_test_item = prev_cfg;
+    self.in_cfg_test_item = previous_in_cfg_test;
   }
 
   fn visit_field(&mut self, node: &'ast Field) {
-    if self.role == FileRole::S1LibProd && !self.in_test_scope() && has_cfg_test_attrs(&node.attrs)
+    if self.role == FileRole::S1LibProd
+      && !self.in_test_scope()
+      && has_cfg_test_attributes(&node.attrs)
     {
-      self.diags.push(Diagnostic::error(
-        self.rel,
+      self.diagnostics.push(Diagnostic::error(
+        self.path,
         node.span().start().line,
         "rust-no-library-test-hooks",
         "`#[cfg(test)]` field in non-host S1 library type; move test state into `<stem>_test.rs`.",
@@ -332,10 +340,12 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
   }
 
   fn visit_variant(&mut self, node: &'ast Variant) {
-    if self.role == FileRole::S1LibProd && !self.in_test_scope() && has_cfg_test_attrs(&node.attrs)
+    if self.role == FileRole::S1LibProd
+      && !self.in_test_scope()
+      && has_cfg_test_attributes(&node.attrs)
     {
-      self.diags.push(Diagnostic::error(
-        self.rel,
+      self.diagnostics.push(Diagnostic::error(
+        self.path,
         node.ident.span().start().line,
         "rust-no-library-test-hooks",
         "`#[cfg(test)]` enum variant in non-host S1 library type; move test state into `<stem>_test.rs`.",
@@ -347,8 +357,8 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
   fn visit_path(&mut self, node: &'ast syn::Path) {
     if self.in_test_scope() && !self.role.is_host() && is_non_hermetic_rust_path(node) {
       let line = node.span().start().line;
-      self.diags.push(Diagnostic::error(
-        self.rel,
+      self.diagnostics.push(Diagnostic::error(
+        self.path,
         line,
         "rust-hermetic-test",
         "Non-hermetic network or thread-sleep call in library test outside `host_packages`.",
@@ -364,8 +374,8 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
       && !matches!(node, Item::Mod(_))
       && is_cfg_test
     {
-      self.diags.push(Diagnostic::error(
-        self.rel,
+      self.diagnostics.push(Diagnostic::error(
+        self.path,
         node.span().start().line,
         "rust-no-library-test-hooks",
         "`#[cfg(test)]` item in non-host S1 library module; move test helpers into `<stem>_test.rs` or exercise production APIs.",
@@ -376,44 +386,44 @@ impl<'ast> Visit<'ast> for RustHygieneVisitor<'_> {
       && !self.role.is_host()
       && use_tree_has_non_hermetic(&item_use.tree)
     {
-      self.diags.push(Diagnostic::error(
-        self.rel,
+      self.diagnostics.push(Diagnostic::error(
+        self.path,
         item_use.span().start().line,
         "rust-hermetic-test",
         "Non-hermetic `net` or `thread::sleep` import in library test outside `host_packages`.",
       ));
     }
-    let prev_cfg = self.in_cfg_test_item;
+    let previous_in_cfg_test = self.in_cfg_test_item;
     self.in_cfg_test_item = self.in_cfg_test_item || is_cfg_test;
     syn::visit::visit_item(self, node);
-    self.in_cfg_test_item = prev_cfg;
+    self.in_cfg_test_item = previous_in_cfg_test;
   }
 }
 
 fn cfg_test_impl_item_info(impl_item: &ImplItem) -> Option<(usize, String)> {
   match impl_item {
-    ImplItem::Fn(m) if has_cfg_test_attrs(&m.attrs) => {
+    ImplItem::Fn(m) if has_cfg_test_attributes(&m.attrs) => {
       Some((m.sig.ident.span().start().line, format!("method '{}'", m.sig.ident)))
     }
-    ImplItem::Const(c) if has_cfg_test_attrs(&c.attrs) => {
+    ImplItem::Const(c) if has_cfg_test_attributes(&c.attrs) => {
       Some((c.ident.span().start().line, format!("const '{}'", c.ident)))
     }
-    ImplItem::Type(t) if has_cfg_test_attrs(&t.attrs) => {
+    ImplItem::Type(t) if has_cfg_test_attributes(&t.attrs) => {
       Some((t.ident.span().start().line, format!("type '{}'", t.ident)))
     }
-    ImplItem::Macro(m) if has_cfg_test_attrs(&m.attrs) => {
+    ImplItem::Macro(m) if has_cfg_test_attributes(&m.attrs) => {
       Some((m.span().start().line, "macro".to_owned()))
     }
     _ => None,
   }
 }
 
-fn extract_path_attr(attrs: &[Attribute]) -> Option<String> {
-  for attr in attrs {
-    if attr.path().is_ident("path")
-      && let Ok(nv) = attr.meta.require_name_value()
-      && let Expr::Lit(expr_lit) = &nv.value
-      && let syn::Lit::Str(s) = &expr_lit.lit
+fn extract_path_attribute(attributes: &[Attribute]) -> Option<String> {
+  for attribute in attributes {
+    if attribute.path().is_ident("path")
+      && let Ok(name_value) = attribute.meta.require_name_value()
+      && let Expr::Lit(expression_literal) = &name_value.value
+      && let syn::Lit::Str(s) = &expression_literal.lit
     {
       return Some(s.value());
     }
@@ -421,47 +431,51 @@ fn extract_path_attr(attrs: &[Attribute]) -> Option<String> {
   None
 }
 
-fn resolve_unattributed_mod_path(rel: &RepoPath, parent_dir: &str, ident: &syn::Ident) -> String {
-  let raw_ident = ident.to_string();
-  let clean_ident = raw_ident.strip_prefix("r#").unwrap_or(&raw_ident);
-  if matches!(rel.file_name(), "lib.rs" | "main.rs" | "mod.rs") {
-    resolve_posix_join(parent_dir, &format!("{clean_ident}.rs"))
+fn resolve_unattributed_mod_path(
+  path: &RepoPath,
+  parent_dir: &str,
+  identifier: &syn::Ident,
+) -> String {
+  let raw_identifier = identifier.to_string();
+  let clean_identifier = raw_identifier.strip_prefix("r#").unwrap_or(&raw_identifier);
+  if matches!(path.file_name(), "lib.rs" | "main.rs" | "mod.rs") {
+    resolve_posix_join(parent_dir, &format!("{clean_identifier}.rs"))
   } else {
-    let stem_path = rel.as_str().strip_suffix(".rs").unwrap_or(rel.as_str());
-    format!("{stem_path}/{clean_ident}.rs")
+    let stem_path = path.as_str().strip_suffix(".rs").unwrap_or(path.as_str());
+    format!("{stem_path}/{clean_identifier}.rs")
   }
 }
 
 fn check_prod_test_mod_mount(
-  rel: &RepoPath,
+  path: &RepoPath,
   line: usize,
-  ident: &syn::Ident,
+  identifier: &syn::Ident,
   resolved: &str,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   if is_test_like_path(resolved) {
-    diags.push(Diagnostic::error(
-      rel,
+    diagnostics.push(Diagnostic::error(
+      path,
       line,
       RULE_PROD_TEST_EXCLUSION,
       format!(
-        "Production module mounts test path '{resolved}' via `mod {ident}` without `#[cfg(test)]`."
+        "Production module mounts test path '{resolved}' via `mod {identifier}` without `#[cfg(test)]`."
       ),
     ));
   }
 }
 
-fn crate_root_prefix(rel: &str, crate_roots: &BTreeSet<String>) -> String {
+fn crate_root_prefix(path: &str, crate_roots: &BTreeSet<String>) -> String {
   crate_roots
     .iter()
-    .filter(|dir| rel.starts_with(&format!("{dir}/")))
+    .filter(|dir| path.starts_with(&format!("{dir}/")))
     .max_by_key(|dir| dir.len())
     .cloned()
     .unwrap_or_default()
 }
 
 fn is_non_hermetic_rust_path(path: &syn::Path) -> bool {
-  let names: Vec<String> = path.segments.iter().map(|seg| seg.ident.to_string()).collect();
+  let names: Vec<String> = path.segments.iter().map(|segment| segment.ident.to_string()).collect();
   names.windows(2).any(|window| {
     (matches!(window[0].as_str(), "std" | "tokio") && window[1] == "net")
       || (matches!(window[0].as_str(), "thread" | "time") && window[1] == "sleep")
@@ -505,8 +519,8 @@ fn prefix_is_non_hermetic(segments: &[String]) -> bool {
   })
 }
 
-fn is_module_public_vis(vis: &Visibility) -> bool {
-  match vis {
+fn is_module_public_visibility(visibility: &Visibility) -> bool {
+  match visibility {
     Visibility::Public(_) => true,
     Visibility::Restricted(r) => !(r.path.is_ident("self") && r.in_token.is_none()),
     Visibility::Inherited => false,
@@ -514,20 +528,20 @@ fn is_module_public_vis(vis: &Visibility) -> bool {
 }
 
 fn check_rust_bool_params(
-  rel: &RepoPath,
+  path: &RepoPath,
   line: usize,
   name: &str,
-  sig: &Signature,
-  diags: &mut Vec<Diagnostic>,
+  signature: &Signature,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let bool_count = sig
+  let bool_count = signature
     .inputs
     .iter()
-    .filter(|arg| matches!(arg, FnArg::Typed(pat_ty) if is_bare_bool_type(&pat_ty.ty)))
+    .filter(|arg| matches!(arg, FnArg::Typed(pat_type) if is_bare_bool_type(&pat_type.ty)))
     .count();
   if bool_count >= 2 {
-    diags.push(Diagnostic::error(
-      rel,
+    diagnostics.push(Diagnostic::error(
+      path,
       line,
       RULE_NO_AMBIGUOUS_BOOL_PARAMS,
       format!(
@@ -537,8 +551,8 @@ fn check_rust_bool_params(
   }
 }
 
-fn is_bare_bool_type(ty: &Type) -> bool {
-  match ty {
+fn is_bare_bool_type(rust_type: &Type) -> bool {
+  match rust_type {
     Type::Paren(paren) => is_bare_bool_type(&paren.elem),
     Type::Group(group) => is_bare_bool_type(&group.elem),
     Type::Path(type_path) => type_path.to_token_stream().to_string() == "bool",

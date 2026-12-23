@@ -1,4 +1,4 @@
-use crate::diagnostics::{LintError, RepoPath};
+use crate::diagnostics::{RepoPath, TarskiError};
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 
@@ -7,7 +7,7 @@ const MINIMAL_POLICY: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-max_directory_stems = 12
+max_dir_stems = 12
 max_doc_fence_columns = 100
 waivers_path = \"tarski_waivers.toml\"
 ";
@@ -20,7 +20,7 @@ fn check_file_surfaces_duplicate_crate_and_toolchain_drift_on_peer_manifests() {
 agents_md_hard_max_bytes = 22000
 agents_md_path = "AGENTS.md"
 agents_md_soft_max_bytes = 15000
-max_directory_stems = 12
+max_dir_stems = 12
 max_doc_fence_columns = 100
 waivers_path = "tarski_waivers.toml"
 -- .clippy.toml --
@@ -53,7 +53,7 @@ env:
   PYTHON_VERSION: "3.14.0"
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let cfg = crate::config::load_config_from_vfs(&vfs).expect("load cfg");
+  let config = crate::config::load_config_from_vfs(&vfs).expect("load cfg");
 
   let clippy_path = RepoPath::new(".clippy.toml");
   let deny_path = RepoPath::new("deny.toml");
@@ -61,35 +61,40 @@ env:
   let ci_path = RepoPath::new(".github/ci.toml");
   let release_path = RepoPath::new(".github/workflows/release.yaml");
 
-  let clippy_diags = crate::check_file(&vfs, &cfg, &clippy_path).expect("clippy check_file");
-  let clippy_sync = clippy_diags
-    .iter()
-    .find(|d| d.rule == "duplicate-crate-sync")
-    .unwrap_or_else(|| panic!("expected duplicate-crate-sync on .clippy.toml: {clippy_diags:?}"));
+  let clippy_diagnostics =
+    crate::check_file(&vfs, &config, &clippy_path).expect("clippy check_file");
+  let clippy_sync =
+    clippy_diagnostics.iter().find(|d| d.rule == "duplicate-crate-sync").unwrap_or_else(|| {
+      panic!("expected duplicate-crate-sync on .clippy.toml: {clippy_diagnostics:?}")
+    });
   assert_eq!(clippy_sync.file, clippy_path);
   assert_eq!(clippy_sync.waiver_target.as_ref(), Some(&deny_path));
 
-  let release_diags = crate::check_file(&vfs, &cfg, &release_path).expect("release check_file");
-  let release_tc: Vec<_> = release_diags.iter().filter(|d| d.rule == "toolchain-parity").collect();
-  assert_eq!(release_tc.len(), 1, "only PYTHON_VERSION drifted in release.yaml: {release_diags:?}");
-  assert!(release_tc[0].message.contains("PYTHON_VERSION"));
-  assert_eq!(release_tc[0].waiver_target.as_ref(), Some(&mise_path));
+  let release_diagnostics =
+    crate::check_file(&vfs, &config, &release_path).expect("release check_file");
+  let release_toolchain: Vec<_> =
+    release_diagnostics.iter().filter(|d| d.rule == "toolchain-parity").collect();
+  assert_eq!(release_toolchain.len(), 1, "only PYTHON_VERSION drifted: {release_diagnostics:?}");
+  assert!(release_toolchain[0].message.contains("PYTHON_VERSION"));
+  assert_eq!(release_toolchain[0].waiver_target.as_ref(), Some(&mise_path));
 
-  let ci_diags = crate::check_file(&vfs, &cfg, &ci_path).expect("ci check_file");
+  let ci_diagnostics = crate::check_file(&vfs, &config, &ci_path).expect("ci check_file");
   assert!(
-    ci_diags.iter().any(|d| d.rule == "toolchain-parity" && d.message.contains("NODE_VERSION")),
-    "expected NODE_VERSION drift on .github/ci.toml: {ci_diags:?}"
+    ci_diagnostics
+      .iter()
+      .any(|d| d.rule == "toolchain-parity" && d.message.contains("NODE_VERSION")),
+    "expected NODE_VERSION drift on .github/ci.toml: {ci_diagnostics:?}"
   );
   assert!(
-    ci_diags.iter().any(|d| d.rule == "toolchain-parity" && d.message.contains("'just'")),
-    "expected just drift on .github/ci.toml: {ci_diags:?}"
+    ci_diagnostics.iter().any(|d| d.rule == "toolchain-parity" && d.message.contains("'just'")),
+    "expected just drift on .github/ci.toml: {ci_diagnostics:?}"
   );
 
-  let mise_diags = crate::check_file(&vfs, &cfg, &mise_path).expect("mise check_file");
-  let mise_just = mise_diags
+  let mise_diagnostics = crate::check_file(&vfs, &config, &mise_path).expect("mise check_file");
+  let mise_just = mise_diagnostics
     .iter()
     .find(|d| d.rule == "toolchain-parity" && d.message.contains("'just'"))
-    .unwrap_or_else(|| panic!("expected just drift on mise.toml: {mise_diags:?}"));
+    .unwrap_or_else(|| panic!("expected just drift on mise.toml: {mise_diagnostics:?}"));
   assert_eq!(mise_just.waiver_target.as_ref(), Some(&ci_path));
 }
 
@@ -106,41 +111,41 @@ fn isolates_peer_toml_parse_errors_in_check_file_while_preserving_focus_and_batc
     (".github/ci.toml", "[env]\nNODE_VERSION = \"24.14.0\"\n"),
     (".github/workflows/release.yaml", "env:\n  NODE_VERSION: \"24.14.0\"\n"),
   ]);
-  let cfg = crate::config::load_config_from_vfs(&vfs).expect("load cfg");
+  let config = crate::config::load_config_from_vfs(&vfs).expect("load cfg");
 
   let clippy_path = RepoPath::new(".clippy.toml");
   let deny_path = RepoPath::new("deny.toml");
   let release_path = RepoPath::new(".github/workflows/release.yaml");
   let mise_path = RepoPath::new("mise.toml");
 
-  let clippy_diags = crate::check_file(&vfs, &cfg, &clippy_path)
+  let clippy_diagnostics = crate::check_file(&vfs, &config, &clippy_path)
     .expect("broken peer deny.toml must not abort .clippy.toml checks");
   assert!(
-    clippy_diags.iter().any(|d| d.rule == "config-sorted"),
-    "expected .clippy.toml config-sorted to still fire: {clippy_diags:?}"
+    clippy_diagnostics.iter().any(|d| d.rule == "config-sorted"),
+    "expected .clippy.toml config-sorted to still fire: {clippy_diagnostics:?}"
   );
 
-  let release_diags = crate::check_file(&vfs, &cfg, &release_path)
+  let release_diagnostics = crate::check_file(&vfs, &config, &release_path)
     .expect("broken peer mise.toml must not abort release.yaml checks");
-  assert!(release_diags.is_empty(), "{release_diags:?}");
+  assert!(release_diagnostics.is_empty(), "{release_diagnostics:?}");
 
   assert!(
     matches!(
-      crate::check_file(&vfs, &cfg, &deny_path),
-      Err(LintError::Parse { ref path, .. }) if path == &deny_path
+      crate::check_file(&vfs, &config, &deny_path),
+      Err(TarskiError::Parse { ref path, .. }) if path == &deny_path
     ),
-    "focused malformed deny.toml must still return LintError::Parse"
+    "focused malformed deny.toml must still return TarskiError::Parse"
   );
   assert!(
     matches!(
-      crate::check_file(&vfs, &cfg, &mise_path),
-      Err(LintError::Parse { ref path, .. }) if path == &mise_path
+      crate::check_file(&vfs, &config, &mise_path),
+      Err(TarskiError::Parse { ref path, .. }) if path == &mise_path
     ),
-    "focused malformed mise.toml must still return LintError::Parse"
+    "focused malformed mise.toml must still return TarskiError::Parse"
   );
   assert!(
-    matches!(crate::check_vfs_raw(&vfs, &cfg), Err(LintError::Parse { .. })),
-    "batch check_vfs_raw must still return LintError::Parse on malformed TOML"
+    matches!(crate::check_vfs_raw(&vfs, &config), Err(TarskiError::Parse { .. })),
+    "batch check_vfs_raw must still return TarskiError::Parse on malformed TOML"
   );
 }
 
@@ -150,15 +155,15 @@ fn standalone_rust_toolchain_toml_has_batch_and_check_file_parity() {
     ("tarski.toml", MINIMAL_POLICY),
     ("rust-toolchain.toml", "[toolchain]\nchannel = \"stable\"\n"),
   ]);
-  let cfg = crate::config::load_config_from_vfs(&vfs).expect("load cfg");
+  let config = crate::config::load_config_from_vfs(&vfs).expect("load cfg");
   let toolchain_path = RepoPath::new("rust-toolchain.toml");
 
-  let batch: Vec<_> = crate::check_vfs_raw(&vfs, &cfg)
+  let batch: Vec<_> = crate::check_vfs_raw(&vfs, &config)
     .expect("batch")
     .into_iter()
     .filter(|d| d.file == toolchain_path)
     .collect();
-  let single = crate::check_file(&vfs, &cfg, &toolchain_path).expect("single");
+  let single = crate::check_file(&vfs, &config, &toolchain_path).expect("single");
 
   assert_eq!(batch.len(), 1, "standalone rust-toolchain.toml must fail in batch mode: {batch:?}");
   assert_eq!(batch[0].rule, "toolchain-parity");

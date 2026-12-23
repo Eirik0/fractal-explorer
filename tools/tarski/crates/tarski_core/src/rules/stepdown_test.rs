@@ -24,7 +24,7 @@ fn condenses_sccs_and_preserves_overload_last_index_in_shared_stepdown() {
       body: &["late_caller"][..],
     },
   ];
-  let mut diags = Vec::new();
+  let mut diagnostics = Vec::new();
   check_tiered_call_dag_stepdown(
     &RepoPath::new("src/sample.ts"),
     "ts-call-stepdown",
@@ -32,13 +32,13 @@ fn condenses_sccs_and_preserves_overload_last_index_in_shared_stepdown() {
     |callees, tier_names| {
       callees.iter().copied().filter(|name| tier_names.contains(name)).map(str::to_owned).collect()
     },
-    &mut diags,
+    &mut diagnostics,
   );
 
-  assert_eq!(diags.len(), 1);
-  assert_eq!(diags[0].rule, "ts-call-stepdown");
-  assert_eq!(diags[0].line, 60);
-  assert_eq!(diags[0].span, Some(ByteSpan::new(100, 113)));
-  assert!(diags[0].message.contains("bottom_caller"));
-  assert!(diags[0].message.contains("late_caller"));
+  assert_eq!(diagnostics.len(), 1);
+  assert_eq!(diagnostics[0].rule, "ts-call-stepdown");
+  assert_eq!(diagnostics[0].line, 60);
+  assert_eq!(diagnostics[0].span, Some(ByteSpan::new(100, 113)));
+  assert!(diagnostics[0].message.contains("bottom_caller"));
+  assert!(diagnostics[0].message.contains("late_caller"));
 }

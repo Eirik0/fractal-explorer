@@ -22,25 +22,25 @@ const MINIMAL_POLICY: &str = "\
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-max_directory_stems = 12
+max_dir_stems = 12
 max_doc_fence_columns = 100
 waivers_path = \"tarski_waivers.toml\"
 ";
 
 #[test]
 fn utf8_and_utf16_positions_round_trip_across_ascii_bmp_and_surrogate_pairs() {
-  let src = "let a = 1;\nlet 🚀 = \"é\";\nend";
-  for (byte_idx, ch) in src.char_indices() {
-    let pos = byte_offset_to_utf16_position(src, byte_idx);
-    let back = utf16_position_to_byte_offset(src, pos);
-    assert_eq!(back, byte_idx, "mismatch at char {ch:?} (byte {byte_idx})");
+  let source = "let a = 1;\nlet 🚀 = \"é\";\nend";
+  for (byte_index, character) in source.char_indices() {
+    let position = byte_offset_to_utf16_position(source, byte_index);
+    let back = utf16_position_to_byte_offset(source, position);
+    assert_eq!(back, byte_index, "mismatch at char {character:?} (byte {byte_index})");
   }
-  let rocket_start = src.find('🚀').unwrap();
+  let rocket_start = source.find('🚀').unwrap();
   let after_rocket = rocket_start + '🚀'.len_utf8();
-  let pos_before = byte_offset_to_utf16_position(src, rocket_start);
-  let pos_after = byte_offset_to_utf16_position(src, after_rocket);
-  assert_eq!(pos_before, LspPosition { line: 1, character: 4 });
-  assert_eq!(pos_after, LspPosition { line: 1, character: 6 });
+  let position_before = byte_offset_to_utf16_position(source, rocket_start);
+  let position_after = byte_offset_to_utf16_position(source, after_rocket);
+  assert_eq!(position_before, LspPosition { line: 1, character: 4 });
+  assert_eq!(position_after, LspPosition { line: 1, character: 6 });
 
   let crlf = "ab🚀\r\ncd\r\n";
   let cr_offset = crlf.find('\r').unwrap();
@@ -57,12 +57,12 @@ fn utf8_and_utf16_positions_round_trip_across_ascii_bmp_and_surrogate_pairs() {
 
 #[test]
 fn text_edit_and_diagnostic_decouple_highlight_span_from_fix_edits() {
-  let src = "fn alpha() {}\nfn beta() {}\n";
+  let source = "fn alpha() {}\nfn beta() {}\n";
   let sample_path = RepoPath::new("src/sample.rs");
   let other_path = RepoPath::new("src/other.rs");
-  let beta_start = src.find("beta").unwrap();
+  let beta_start = source.find("beta").unwrap();
   let edit = TextEdit::new(&sample_path, beta_start, beta_start + 4, "gamma");
-  let lsp_edit = text_edit_to_lsp(src, &edit);
+  let lsp_edit = text_edit_to_lsp(source, &edit);
   assert_eq!(lsp_edit.range.start, LspPosition { line: 1, character: 3 });
   assert_eq!(lsp_edit.range.end, LspPosition { line: 1, character: 7 });
   assert_eq!(lsp_edit.new_text, "gamma");
@@ -70,7 +70,7 @@ fn text_edit_and_diagnostic_decouple_highlight_span_from_fix_edits() {
   let cross_file_edit = TextEdit::new(&other_path, 20, 25, "ignored");
   let no_span =
     Diagnostic::error(&sample_path, 2, "sample-rule", "fix name").with_edit(cross_file_edit);
-  let no_span_lsp = diagnostic_to_lsp(Some(src), &no_span);
+  let no_span_lsp = diagnostic_to_lsp(Some(source), &no_span);
   assert_eq!(no_span_lsp.source, LSP_DIAGNOSTIC_SOURCE);
   assert_eq!(no_span_lsp.range.start, LspPosition { line: 1, character: 0 });
   assert_eq!(no_span_lsp.range.end, LspPosition { line: 1, character: 0 });
@@ -78,7 +78,7 @@ fn text_edit_and_diagnostic_decouple_highlight_span_from_fix_edits() {
   let spanned = Diagnostic::error(&sample_path, 2, "sample-rule", "fix name")
     .with_span(ByteSpan::new(beta_start, beta_start + 4))
     .with_edit(TextEdit::new(&sample_path, 0, 0, "// header\n"));
-  let spanned_lsp = diagnostic_to_lsp(Some(src), &spanned);
+  let spanned_lsp = diagnostic_to_lsp(Some(source), &spanned);
   assert_eq!(spanned_lsp.range.start, LspPosition { line: 1, character: 3 });
   assert_eq!(spanned_lsp.range.end, LspPosition { line: 1, character: 7 });
   let encoded = serde_json::to_string(&spanned_lsp).unwrap();
@@ -188,7 +188,7 @@ fn workspace_session_analyzes_fixes_and_resolves_proof_links_with_cached_policy(
   let unsorted_manifest = session
     .analyze_open_document_full(
       &tarski_path,
-      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nmax_directory_stems = 12\nmax_doc_fence_columns = 100\nwaivers_path = \"tarski_waivers.toml\"\n\n[[thresholds]]\nfile = \"z.toml\"\nformat = \"toml\"\nkeys = [\"k\"]\n\n[[thresholds]]\nfile = \"a.toml\"\nformat = \"toml\"\nkeys = [\"k\"]\n",
+      "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nmax_dir_stems = 12\nmax_doc_fence_columns = 100\nwaivers_path = \"tarski_waivers.toml\"\n\n[[thresholds]]\nfile = \"z.toml\"\nformat = \"toml\"\nkeys = [\"k\"]\n\n[[thresholds]]\nfile = \"a.toml\"\nformat = \"toml\"\nkeys = [\"k\"]\n",
     )
     .unwrap()
     .lsp_diagnostics;
@@ -266,7 +266,7 @@ production_tsconfigs = [\"web-ui/tsconfig.json\"]
 zero_dep_npm_packages = [\"web-ui/package.json\"]
 
 [[contracts]]
-constants = [\"VER\"]
+constants = [\"VERSION\"]
 output = \"web-ui/src/protocol_api.ts\"
 sources = [\"crates/state/src/wire.rs\"]
 types = []
@@ -322,7 +322,7 @@ fn dot_prefixed_manifest_paths_stay_canonical_for_live_lsp_reload() {
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"./AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-max_directory_stems = 12
+max_dir_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"./project.toml\"
 waivers_path = \"./tarski_waivers.toml\"
@@ -350,10 +350,10 @@ fn expand_brace_glob(pattern: &str) -> Vec<String> {
   let Some(open) = pattern.find('{') else {
     return vec![pattern.to_owned()];
   };
-  let Some(rel_close) = pattern[open + 1..].find('}') else {
+  let Some(relative_close) = pattern[open + 1..].find('}') else {
     return vec![pattern.to_owned()];
   };
-  let close = open + 1 + rel_close;
+  let close = open + 1 + relative_close;
   let prefix = &pattern[..open];
   let suffix = &pattern[close + 1..];
   pattern[open + 1..close]
@@ -370,22 +370,22 @@ fn glob_matches_path(pattern: &str, path: &str) -> bool {
   })
 }
 
-fn match_glob_segments(pat: &[&str], path: &[&str]) -> bool {
-  if pat.is_empty() {
+fn match_glob_segments(pattern: &[&str], path: &[&str]) -> bool {
+  if pattern.is_empty() {
     return path.is_empty();
   }
-  if pat[0] == "**" {
-    return match_glob_segments(&pat[1..], path)
-      || (!path.is_empty() && match_glob_segments(pat, &path[1..]));
+  if pattern[0] == "**" {
+    return match_glob_segments(&pattern[1..], path)
+      || (!path.is_empty() && match_glob_segments(pattern, &path[1..]));
   }
   if path.is_empty() {
     return false;
   }
-  match_segment_wildcard(pat[0], path[0]) && match_glob_segments(&pat[1..], &path[1..])
+  match_segment_wildcard(pattern[0], path[0]) && match_glob_segments(&pattern[1..], &path[1..])
 }
 
-fn match_segment_wildcard(pat: &str, text: &str) -> bool {
-  let (p, t) = (pat.as_bytes(), text.as_bytes());
+fn match_segment_wildcard(pattern: &str, text: &str) -> bool {
+  let (p, t) = (pattern.as_bytes(), text.as_bytes());
   let (mut pi, mut ti) = (0usize, 0usize);
   let (mut star, mut matched) = (None, 0usize);
   while ti < t.len() {
@@ -416,7 +416,7 @@ fn watch_coverage_fixture_vfs() -> RepoVfs {
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-max_directory_stems = 12
+max_dir_stems = 12
 max_doc_fence_columns = 100
 waivers_path = \"tarski_waivers.toml\"
 
@@ -441,7 +441,7 @@ shell_entrypoints = [\"web-ui/src/main.ts\"]
 zero_dep_npm_packages = [\"web-ui/package.json\"]
 
 [[contracts]]
-constants = [\"VER\"]
+constants = [\"VERSION\"]
 output = \"web-ui/src/protocol_api.ts\"
 sources = [\"crates/state/src/wire.rs\"]
 types = []
@@ -503,7 +503,7 @@ stratum = \"s2\"
 fn watch_globs_cover_every_file_category_inspected_by_check_file() {
   let vfs = watch_coverage_fixture_vfs();
   let session = WorkspaceSession::from_vfs_resilient(vfs.clone());
-  let cfg = tarski_core::config::load_config_from_vfs(&vfs).expect("load cfg");
+  let config = tarski_core::config::load_config_from_vfs(&vfs).expect("load config");
   let watch_config = session.watch_config();
   let globs = &watch_config.watch_globs;
 
@@ -566,7 +566,8 @@ fn watch_globs_cover_every_file_category_inspected_by_check_file() {
     "web-ui/index.html",
     "tools/script.py",
   ] {
-    let diags = tarski_core::check_file(&vfs, &cfg, &RepoPath::new(probe)).expect("check_file");
-    assert!(!diags.is_empty(), "expected check_file to inspect '{probe}'");
+    let diagnostics =
+      tarski_core::check_file(&vfs, &config, &RepoPath::new(probe)).expect("check_file");
+    assert!(!diagnostics.is_empty(), "expected check_file to inspect '{probe}'");
   }
 }

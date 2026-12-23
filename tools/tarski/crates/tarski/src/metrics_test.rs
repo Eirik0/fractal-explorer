@@ -28,8 +28,8 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
   fs::write(temp.join("crates/demo/src/protocol_api.ts"), "export type X = 1;\n".repeat(520))
     .expect("write");
   fs::create_dir_all(temp.join("tools/crowded")).expect("mkdir tools");
-  for idx in 0..10 {
-    fs::write(temp.join(format!("tools/crowded/mod_{idx}.py")), "X = 1\n").expect("write mod");
+  for i in 0..10 {
+    fs::write(temp.join(format!("tools/crowded/mod_{i}.py")), "X = 1\n").expect("write mod");
   }
   fs::write(temp.join("tools/crowded/large_tool.py"), "X = 1\n".repeat(605)).expect("write tool");
   fs::write(
@@ -38,7 +38,7 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
   )
   .expect("write waivers");
 
-  let cfg = TarskiConfig {
+  let config = TarskiConfig {
     contracts: vec![ContractSpec {
       constants: Vec::new(),
       output: RepoPath::new("crates/demo/src/protocol_api.ts"),
@@ -49,7 +49,7 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
-      max_directory_stems: 12,
+      max_dir_stems: 12,
       max_doc_fence_columns: 100,
       project_manifest_path: RepoPath::new("project.toml"),
       waivers_path: RepoPath::new("custom_waivers.toml"),
@@ -77,7 +77,7 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
     ..TarskiConfig::default()
   };
 
-  let report = run_metrics(&temp, &cfg).expect("metrics");
+  let report = run_metrics(&temp, &config).expect("metrics");
   assert!(report.contains("Rust #[expect(...)]:         1"));
   assert!(report.contains("Rust #[cfg(test)] prod fns:  1"));
   assert!(report.contains("allowed_suppression_paths:   1"));

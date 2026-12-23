@@ -5,20 +5,20 @@ use super::{
   RepoPath,
   TextEdit,
   apply_text_edits,
-  normalize_rel_path,
+  normalize_relative_path,
   select_non_overlapping_edits,
 };
 
 #[test]
 fn apply_text_edits_handles_unsorted_non_overlapping_replacements_and_insertions() {
-  let src = "alpha beta gamma";
+  let source = "alpha beta gamma";
   let path = RepoPath::new("a.txt");
   let edits = vec![
     TextEdit::new(&path, 11, 16, "GAMMA"),
     TextEdit::new(&path, 0, 5, "ALPHA"),
     TextEdit::new(&path, 10, 10, "!"),
   ];
-  let updated = apply_text_edits(src, &edits).unwrap();
+  let updated = apply_text_edits(source, &edits).unwrap();
   assert_eq!(updated, "ALPHA beta! GAMMA");
 }
 
@@ -28,9 +28,9 @@ fn apply_text_edits_rejects_overlapping_and_duplicate_point_inserts() {
   let overlap = vec![TextEdit::new(&path, 0, 4, "x"), TextEdit::new(&path, 3, 6, "y")];
   assert!(matches!(apply_text_edits("abcdef", &overlap), Err(EditError::OverlappingEdits { .. })));
 
-  let dup_insert = vec![TextEdit::new(&path, 2, 2, "x"), TextEdit::new(&path, 2, 2, "y")];
+  let duplicate_insert = vec![TextEdit::new(&path, 2, 2, "x"), TextEdit::new(&path, 2, 2, "y")];
   assert!(matches!(
-    apply_text_edits("abcdef", &dup_insert),
+    apply_text_edits("abcdef", &duplicate_insert),
     Err(EditError::OverlappingEdits { .. })
   ));
 }
@@ -79,11 +79,11 @@ fn byte_span_new_rejects_reversed_offsets() {
 
 #[test]
 fn select_non_overlapping_edits_deduplicates_sibling_batches_and_defers_conflicts() {
-  let src = "alpha beta gamma";
+  let source = "alpha beta gamma";
   let path = RepoPath::new("a.txt");
-  let dup_a =
+  let duplicate_a =
     Diagnostic::error(&path, 1, "r1", "m1").with_edit(TextEdit::new(&path, 0, 5, "ALPHA"));
-  let dup_b =
+  let duplicate_b =
     Diagnostic::error(&path, 2, "r1", "m2").with_edit(TextEdit::new(&path, 0, 5, "ALPHA"));
   let overlapping =
     Diagnostic::error(&path, 1, "r2", "m3").with_edit(TextEdit::new(&path, 3, 10, "CONFLICT"));
@@ -91,15 +91,15 @@ fn select_non_overlapping_edits_deduplicates_sibling_batches_and_defers_conflict
     Diagnostic::error(&path, 3, "r3", "m4").with_edit(TextEdit::new(&path, 11, 16, "GAMMA"));
 
   let selected = select_non_overlapping_edits(
-    src,
+    source,
     &RepoPath::new("./a.txt"),
-    &[dup_a, dup_b, overlapping, disjoint],
+    &[duplicate_a, duplicate_b, overlapping, disjoint],
   );
   assert_eq!(
     selected,
     vec![TextEdit::new(&path, 0, 5, "ALPHA"), TextEdit::new(&path, 11, 16, "GAMMA")]
   );
-  assert_eq!(apply_text_edits(src, &selected).unwrap(), "ALPHA beta GAMMA");
+  assert_eq!(apply_text_edits(source, &selected).unwrap(), "ALPHA beta GAMMA");
 }
 
 #[test]
@@ -110,8 +110,8 @@ fn repo_path_enforces_non_empty_repo_contained_normal_form_and_shares_arc_storag
   assert_eq!(path.file_name(), "cspell.rs");
   assert_eq!(path.file_stem(), "cspell");
   assert_eq!(path.extension(), Some("rs"));
-  assert!(path.has_ext("RS"));
-  assert!(!path.has_ext("ts"));
+  assert!(path.has_extension("RS"));
+  assert!(!path.has_extension("ts"));
   assert_eq!(RepoPath::new("Cargo.toml").parent_dir(), "");
   assert_eq!(RepoPath::new("Cargo.toml").file_name(), "Cargo.toml");
 
@@ -119,21 +119,21 @@ fn repo_path_enforces_non_empty_repo_contained_normal_form_and_shares_arc_storag
   assert_eq!(dotfile.file_name(), ".gitignore");
   assert_eq!(dotfile.file_stem(), ".gitignore");
   assert_eq!(dotfile.extension(), None);
-  assert!(!dotfile.has_ext("gitignore"));
+  assert!(!dotfile.has_extension("gitignore"));
 
   let dot_config = RepoPath::new("dir/.cspell.json");
   assert_eq!(dot_config.file_name(), ".cspell.json");
   assert_eq!(dot_config.file_stem(), ".cspell");
   assert_eq!(dot_config.extension(), Some("json"));
-  assert!(dot_config.has_ext("json"));
+  assert!(dot_config.has_extension("json"));
 
-  let multi_ext = RepoPath::new("ui/types.d.ts");
-  assert_eq!(multi_ext.file_stem(), "types.d");
-  assert_eq!(multi_ext.extension(), Some("ts"));
+  let multi_extension = RepoPath::new("ui/types.d.ts");
+  assert_eq!(multi_extension.file_stem(), "types.d");
+  assert_eq!(multi_extension.extension(), Some("ts"));
 
-  let no_ext = RepoPath::new("Makefile");
-  assert_eq!(no_ext.file_stem(), "Makefile");
-  assert_eq!(no_ext.extension(), None);
+  let no_extension = RepoPath::new("Makefile");
+  assert_eq!(no_extension.file_stem(), "Makefile");
+  assert_eq!(no_extension.extension(), None);
 
   let trailing_dot = RepoPath::new("a.");
   assert_eq!(trailing_dot.file_stem(), "a");
@@ -151,16 +151,16 @@ fn repo_path_enforces_non_empty_repo_contained_normal_form_and_shares_arc_storag
 
   for invalid in ["", ".", "./", "/", "\\", "a/..", "../outside/file.rs", "a/../../outside.rs"] {
     assert!(RepoPath::try_new(invalid).is_err(), "expected try_new to reject '{invalid}'");
-    let json_val = serde_json::to_string(invalid).unwrap();
+    let json_value = serde_json::to_string(invalid).unwrap();
     assert!(
-      serde_json::from_str::<RepoPath>(&json_val).is_err(),
+      serde_json::from_str::<RepoPath>(&json_value).is_err(),
       "expected serde Deserialize to reject '{invalid}'"
     );
   }
 
-  assert_eq!(normalize_rel_path("tools/./ci/"), "tools/ci/");
-  assert_eq!(normalize_rel_path("tools/dictionaries/../ci/"), "tools/ci/");
-  assert_eq!(normalize_rel_path("./"), "");
+  assert_eq!(normalize_relative_path("tools/./ci/"), "tools/ci/");
+  assert_eq!(normalize_relative_path("tools/dictionaries/../ci/"), "tools/ci/");
+  assert_eq!(normalize_relative_path("./"), "");
 
   let diagnostic = Diagnostic::error(&path, 4, "sample", "ok")
     .with_edit(TextEdit::new(&path, 0, 1, "x"))

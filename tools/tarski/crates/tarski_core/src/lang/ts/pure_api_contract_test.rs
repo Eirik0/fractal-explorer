@@ -5,13 +5,13 @@ use oxc_span::SourceType;
 use super::check;
 use crate::diagnostics::{Diagnostic, RepoPath};
 
-fn run_api(src: &str, is_contract: bool) -> Vec<Diagnostic> {
+fn run_api(source: &str, is_contract: bool) -> Vec<Diagnostic> {
   let allocator = Allocator::default();
-  let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
+  let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
   assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
-  let mut diags = Vec::new();
-  check(&RepoPath::new("src/demo_api.ts"), src, &parsed.program, is_contract, &mut diags);
-  diags
+  let mut diagnostics = Vec::new();
+  check(&RepoPath::new("src/demo_api.ts"), source, &parsed.program, is_contract, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
@@ -53,15 +53,18 @@ export interface Bad {
   [k: string]: unknown;
 }
 ";
-  let diags = run_api(bad_contract, true);
-  assert!(diags.iter().all(|d| d.rule == "ts-pure-api-contract" && d.span.is_some()));
-  assert!(diags.len() >= 10, "expected contract + re-export diagnostics, got: {diags:?}");
+  let diagnostics = run_api(bad_contract, true);
+  assert!(diagnostics.iter().all(|d| d.rule == "ts-pure-api-contract" && d.span.is_some()));
+  assert!(
+    diagnostics.len() >= 10,
+    "expected contract + re-export diagnostics, got: {diagnostics:?}"
+  );
 
   let bad_consumer = "\
 worker.postMessage({ kind: 1 });
 structuredClone({ kind: 2 });
 JSON.stringify({ kind: 3 });
 ";
-  let consumer_diags = run_api(bad_consumer, false);
-  assert_eq!(consumer_diags.len(), 3, "got: {consumer_diags:?}");
+  let consumer_diagnostics = run_api(bad_consumer, false);
+  assert_eq!(consumer_diagnostics.len(), 3, "got: {consumer_diagnostics:?}");
 }

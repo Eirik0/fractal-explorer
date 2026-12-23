@@ -17,6 +17,19 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
     top-level function-valued `const` bindings), variables, parameters, and properties, word-cased
     `PascalCase` types (`Rgb`, `WebGpu`, `Canvas2D`), and `UPPER_CASE` primitive constants. Prefix
     unused parameters with `_` (or bare `_`).
+  - Follow **Scope-Proportional Semantic Compression** (full canonical words at module, class,
+    field, parameter, and wide-scope boundaries; compact `i`/`j`/algebraic names in `<= 15`-line
+    tight loops and math kernels), enforced mechanically via single-tier `[naming]` in `tarski.toml`
+    (`identifier-subword` on repo-owned declarations, `#private` fields, bindings, aliased
+    imports/exports, directory segments outside `allowed_directories`, `.ts` stems, and repo-owned
+    non-code filenames; `filename-reserved-test-segment` banning `_test`/`_tests` in non-test
+    filenames) plus monotonic `[[naming.scoped]]` in `project.toml` banning `dir`/`dirs` ->
+    `direction`/`directions` across `fractal-explorer-ui/src/**`. Standardize on `config`,
+    `context`, `temp`, `error`, `message`, `buffer`, `source`, `destination`, `previous`, and
+    `current`, keep `doc`/`docs` (documentation) distinct from `document`/`documents` (parsed files)
+    and `seq` (monotonic counter) distinct from `sequence` (ordered collection), and add accurate
+    domain morphology to `tools/dictionaries/*.txt` rather than dodging `.cspell.json`
+    (`minWordLength: 3`) with awkward synonyms.
   - Prefer `undefined` over `null` (`unicorn/no-null`); wrap unavoidable DOM/Web API `null` returns
     immediately with `?? undefined`.
   - Return named `readonly` objects
@@ -53,7 +66,7 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 
     ```ts
     export class OverlayRenderer {
-      readonly #ctx: OffscreenCanvasRenderingContext2D;
+      readonly #context: OffscreenCanvasRenderingContext2D;
 
       readonly #drawTick = (): void => {
         this.#paintFrame();
@@ -61,8 +74,8 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 
       #pendingFrameId: number | undefined;
 
-      constructor(ctx: OffscreenCanvasRenderingContext2D) {
-        this.#ctx = ctx;
+      constructor(context: OffscreenCanvasRenderingContext2D) {
+        this.#context = context;
       }
 
       public schedule(): void {
@@ -71,7 +84,7 @@ This guide covers TypeScript 7 compiler settings, ES2022 `#private` class layout
 
       #paintFrame(): void {
         this.#pendingFrameId = undefined;
-        this.#ctx.clearRect(0, 0, 64, 64);
+        this.#context.clearRect(0, 0, 64, 64);
       }
     }
     ```

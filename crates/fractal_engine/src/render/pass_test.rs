@@ -82,8 +82,8 @@ fn pass_mask_navigation_and_iteration() {
 #[test]
 fn pass_mask_try_new_bounds() {
   assert_eq!(PassMask::try_new(0), None);
-  assert_eq!(PassMask::try_new(1 << NUM_PASSES), None);
-  assert_eq!(PassMask::try_new(ALL_PASS_BITS | (1 << NUM_PASSES)), None);
+  assert_eq!(PassMask::try_new(1 << PASS_COUNT), None);
+  assert_eq!(PassMask::try_new(ALL_PASS_BITS | (1 << PASS_COUNT)), None);
   assert_eq!(PassMask::try_new(1).map(PassMask::bits), Some(1));
   assert_eq!(PassMask::try_new(ALL_PASS_BITS).map(PassMask::bits), Some(ALL_PASS_BITS));
 }
@@ -93,7 +93,7 @@ proptest! {
 
   #[test]
   fn prop_samples_remaining_matches_exact_loop_step_count(
-    pass_index in 0_usize..NUM_PASSES,
+    pass_index in 0_usize..PASS_COUNT,
     width in 1_u32..=96,
     height in 1_u32..=96,
     start_x in 0_u32..=100,
@@ -120,7 +120,7 @@ proptest! {
     prop_assert_eq!(parsed.is_some(), valid);
     if let Some(mask) = parsed {
       prop_assert_eq!(mask.bits(), bits);
-      let indices: Vec<usize> = mask.iter_from(mask.first_pass()).map(|(idx, _)| idx).collect();
+      let indices: Vec<usize> = mask.iter_from(mask.first_pass()).map(|(index, _)| index).collect();
       prop_assert_eq!(*indices.first().unwrap(), mask.first_pass());
       prop_assert_eq!(*indices.last().unwrap(), mask.last_pass());
       prop_assert!(indices.windows(2).all(|w| w[0] < w[1]));

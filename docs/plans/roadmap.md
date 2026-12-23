@@ -168,7 +168,7 @@ Phase 4–10's expanding math, shading, and formula surfaces.
     domain morphology over synonym dodging, and evaluate narrow `tarski_core` AST naming rules if
     warranted.
   - Migrate remaining duplicated Rust <-> TypeScript numeric bounds (`MAX_ZOOM_FACTOR`,
-    `MIN_ZOOM_FACTOR`, `NUM_PASSES`, `MIN_WASM_PAGES`, `WASM_PAGE_BYTES`, `MAX_WASM_WORKERS`, etc.)
+    `MIN_ZOOM_FACTOR`, `PASS_COUNT`, `MIN_WASM_PAGES`, `WASM_PAGE_BYTES`, `MAX_WASM_WORKERS`, etc.)
     into `project.toml` `[[contracts]]` once `S1` is actively touched (Phase 3d / early Phase 4).
 
 ---

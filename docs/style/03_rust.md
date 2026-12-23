@@ -18,7 +18,7 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
     unambiguous and sorted deterministically by `rustfmt`.
   - Order non-`#[cfg(test)]` `mod` declarations monotonically by `(visibility, mod_name)` (`pub mod`
     -> `pub(crate)`/`pub(super) mod` -> `mod`, alphabetical within each tier; `rust-mod-sorted`).
-  - Order outer attributes vertically across all Rust items (`rust-attr-order`): `///` doc ->
+  - Order outer attributes vertically across all Rust items (`rust-attribute-order`): `///` doc ->
     `#[cfg]` -> `#[repr]` -> `#[derive]` (sorted alphabetically, followed by derive/proc-macro
     helpers such as `#[serde]`) -> `#[must_use]` -> `#[inline]` -> `#[target_feature]` ->
     `#[expect]`, where `#[cfg_attr(pred, inner)]` inherits `inner`'s rank.
@@ -46,6 +46,31 @@ hygiene, hot-path register rules, and hardware FMA / `unsafe` SIMD invariants ac
 
 ## 2. Types, Errors, Determinism, & `#[must_use]` Hygiene
 
+- **Scope-Proportional Semantic Compression & Mechanical `[naming]` Hygiene:**
+  - Use full canonical words at module, type, field, parameter, and wide-scope boundaries while
+    allowing compact algebraic/index symbols (`i`, `j`, `x`, `y`, `c`, `z`) inside tight
+    `<= 15`-line loops and math kernels.
+  - `tarski.toml` enforces one flat subword tier (`[naming]` `allowed_compounds` +
+    `allowed_directories` + `banned_subwords` with `string | string[]` replacement hints) across
+    Rust, TypeScript, and Python AST declarations/bindings, directory segments, code file stems, and
+    repo-owned non-code filenames (`.md`, `.css`, `.html`, `.svg`, `.yaml`, `.yml`, `.txt`) via
+    `identifier-subword` (diagnostic-only with `0` `TextEdit`s), plus
+    `filename-reserved-test-segment` (banning `_test`/`_tests` segments inside non-test code
+    filenames while keeping leading `test_*` allowed). Root `project.toml` layers monotonic additive
+    `[[naming.scoped]]` rules (never removing root bans), banning `dir`/`dirs` ->
+    `direction`/`directions` across I/O-free `S1` math, engine, state, Wasm, and UI trees while
+    allowing canonical Rust `dir`/`dirs` and full `directory`/`directories` for filesystem paths at
+    root.
+  - Ban genuinely ambiguous/cryptic truncations and split-brain twins (`config` over `cfg`, `temp`
+    over `tmp`, `context`, `error`, `message`, `buffer`, `source`, `destination`, `previous`,
+    `current`, `signature`, `governance`, `pattern`, `object`, `definition`, `process`, `column`,
+    `address`, etc.) without banning full English words (`configuration`, `temporary`, `directory`),
+    real English/web homographs (`dim`, `snap`, `lit`, `rem`), or universal host-language idioms
+    (`dir`/`dirs`, `doc`/`docs` for documentation vs. `document`/`documents` for parsed files, `seq`
+    vs. `sequence`, `cap` vs. `capacity`, `len` vs. `length`, `cwd`, Python `dict`). Prefer accurate
+    domain morphology in `tools/dictionaries/*.txt` over synonym dodging (`.cspell.json` enforces
+    English/domain orthography at `minWordLength: 3` with `0x[0-9a-fA-F_]+` hex-literal ignoring
+    only—zero code-abbreviation `flagWords`).
 - **Lexical & Type Idioms:**
   - Prefer named-field struct enum variants over positional multi-field tuple variants whenever
     field roles are not self-evident, ban `>= 2` positional `bool` parameters on `pub` /

@@ -22,7 +22,7 @@ _ISOLATED_ENV_KEYS = (
   "GITHUB_SERVER_URL",
   "GITHUB_STEP_SUMMARY",
 )
-_STATIC_RESOURCE_ATTRS = frozenset(
+_STATIC_RESOURCE_ATTRIBUTES = frozenset(
   {
     "DEFAULT_CHECKLIST_PATH",
     "DEFAULT_TEMPLATE_PATH",
@@ -70,13 +70,17 @@ def _isolate_live_repo_root(
     resolved_file = Path(mod_file).resolve()
     if resolved_file == self_file or not _is_repo_source_module(resolved_file, real_root):
       continue
-    for attr, val in list(cast("dict[str, object]", vars(mod)).items()):
-      if attr in _STATIC_RESOURCE_ATTRS or not isinstance(val, Path) or not val.is_absolute():
+    for attribute, value in list(cast("dict[str, object]", vars(mod)).items()):
+      if (
+        attribute in _STATIC_RESOURCE_ATTRIBUTES
+        or not isinstance(value, Path)
+        or not value.is_absolute()
+      ):
         continue
-      resolved_val = val.resolve()
-      if resolved_val.is_relative_to(real_root):
-        rel = resolved_val.relative_to(real_root)
-        monkeypatch.setattr(mod, attr, sentinel_root / rel)
+      resolved_value = value.resolve()
+      if resolved_value.is_relative_to(real_root):
+        relative_path = resolved_value.relative_to(real_root)
+        monkeypatch.setattr(mod, attribute, sentinel_root / relative_path)
 
 
 def _normalize_tarski_bin_for_isolation(

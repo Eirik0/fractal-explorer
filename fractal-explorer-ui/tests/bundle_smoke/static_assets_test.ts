@@ -64,12 +64,12 @@ void describe("Oxc production bundle static assets", () => {
     assert.match(webHtml, /href="\.\/assets\/main-[^"]+\.css"/);
     assert.match(webHtml, /src="\.\/assets\/main-[^"]+\.js"/);
 
-    const swJs = readFileSync(new URL("sw.js", WEB_DIST_DIR_URL), "utf8");
-    assert.match(swJs, /Cross-Origin-Opener-Policy/);
-    assert.match(swJs, /Cross-Origin-Embedder-Policy/);
-    assert.match(swJs, /Cross-Origin-Resource-Policy/);
-    assert.match(swJs, /only-if-cached/);
-    assert.equal(swJs.includes("blob:"), false);
+    const serviceWorkerJs = readFileSync(new URL("sw.js", WEB_DIST_DIR_URL), "utf8");
+    assert.match(serviceWorkerJs, /Cross-Origin-Opener-Policy/);
+    assert.match(serviceWorkerJs, /Cross-Origin-Embedder-Policy/);
+    assert.match(serviceWorkerJs, /Cross-Origin-Resource-Policy/);
+    assert.match(serviceWorkerJs, /only-if-cached/);
+    assert.equal(serviceWorkerJs.includes("blob:"), false);
 
     const webAssets = readdirSync(WEB_ASSETS_DIR_URL);
     const mainFile = webAssets.find(name => name.startsWith("main-") && name.endsWith(".js"));

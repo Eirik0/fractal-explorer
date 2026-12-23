@@ -3,19 +3,19 @@ use std::collections::BTreeSet;
 use super::check_rust_safety;
 use crate::config::{Stratum, TargetSpec, TarskiConfig};
 use crate::diagnostics::{Diagnostic, RepoPath};
-use crate::rules::text_fix::{LineIndex, SourceLineCtx};
+use crate::rules::text_fix::{LineIndex, SourceLineContext};
 use crate::testing::txtar::parse_txtar;
 use crate::vfs::RepoVfs;
 use crate::{check_file, check_vfs_raw};
 
-fn run_safety(rel: &str, src: &str) -> Vec<Diagnostic> {
-  let parsed = syn::parse_file(src).expect("parse rust");
-  let lines = LineIndex::new(src);
-  let path = RepoPath::new(rel);
-  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
-  let mut diags = Vec::new();
-  check_rust_safety(&ctx, &parsed, &mut diags);
-  diags
+fn run_safety(file_path: &str, source: &str) -> Vec<Diagnostic> {
+  let parsed = syn::parse_file(source).expect("parse rust");
+  let lines = LineIndex::new(source);
+  let path = RepoPath::new(file_path);
+  let context = SourceLineContext { path: &path, source, lines: &lines };
+  let mut diagnostics = Vec::new();
+  check_rust_safety(&context, &parsed, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
@@ -58,14 +58,14 @@ pub trait FfiHook {
   }
 }
 "#;
-  let diags = run_safety("crates/demo/src/ffi.rs", invalid);
-  assert_eq!(diags.len(), 13, "{diags:?}");
-  assert!(diags.iter().all(|d| d.rule == "rust-extern-c-no-panic"), "{diags:?}");
-  let highlighted: Vec<&str> = diags
+  let diagnostics = run_safety("crates/demo/src/ffi.rs", invalid);
+  assert_eq!(diagnostics.len(), 13, "{diagnostics:?}");
+  assert!(diagnostics.iter().all(|d| d.rule == "rust-extern-c-no-panic"), "{diagnostics:?}");
+  let highlighted: Vec<&str> = diagnostics
     .iter()
     .map(|d| {
-      let sp = d.span.expect("span");
-      &invalid[sp.start()..sp.end()]
+      let span = d.span.expect("span");
+      &invalid[span.start()..span.end()]
     })
     .collect();
   assert!(highlighted.contains(&"assert"), "{highlighted:?}");
@@ -118,8 +118,8 @@ extern "C" fn test_only_extern() {
   panic!("ignored under cfg(test)");
 }
 "#;
-  let diags = run_safety("crates/demo/src/ffi.rs", valid);
-  assert!(diags.is_empty(), "{diags:?}");
+  let diagnostics = run_safety("crates/demo/src/ffi.rs", valid);
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]
@@ -180,12 +180,12 @@ impl TryFrom<u64> for Value {
   }
 }
 ";
-  let diags = run_safety("crates/demo/src/parse.rs", invalid);
-  assert_eq!(diags.len(), 11, "{diags:?}");
-  assert!(diags.iter().all(|d| d.rule == "rust-no-string-error"), "{diags:?}");
-  for diag in &diags {
-    let sp = diag.span.expect("span");
-    let text = &invalid[sp.start()..sp.end()];
+  let diagnostics = run_safety("crates/demo/src/parse.rs", invalid);
+  assert_eq!(diagnostics.len(), 11, "{diagnostics:?}");
+  assert!(diagnostics.iter().all(|d| d.rule == "rust-no-string-error"), "{diagnostics:?}");
+  for diagnostic in &diagnostics {
+    let span = diagnostic.span.expect("span");
+    let text = &invalid[span.start()..span.end()];
     assert!(text.contains("String") || text.contains("str"), "unexpected span text: {text:?}");
   }
 }
@@ -235,8 +235,8 @@ fn test_helper() -> Result<(), String> {
   Ok(())
 }
 ";
-  let diags = run_safety("crates/demo/src/parse.rs", valid);
-  assert!(diags.is_empty(), "{diags:?}");
+  let diagnostics = run_safety("crates/demo/src/parse.rs", valid);
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]
@@ -272,14 +272,14 @@ pub enum AuthEvent {
   Issued { session_token: String, request_id: u64 },
 }
 ";
-  let diags = run_safety("crates/demo/src/auth.rs", invalid);
-  assert_eq!(diags.len(), 22, "{diags:?}");
-  assert!(diags.iter().all(|d| d.rule == "rust-redact-debug-secrets"), "{diags:?}");
-  let fields: BTreeSet<&str> = diags
+  let diagnostics = run_safety("crates/demo/src/auth.rs", invalid);
+  assert_eq!(diagnostics.len(), 22, "{diagnostics:?}");
+  assert!(diagnostics.iter().all(|d| d.rule == "rust-redact-debug-secrets"), "{diagnostics:?}");
+  let fields: BTreeSet<&str> = diagnostics
     .iter()
     .map(|d| {
-      let sp = d.span.expect("span");
-      &invalid[sp.start()..sp.end()]
+      let span = d.span.expect("span");
+      &invalid[span.start()..span.end()]
     })
     .collect();
   assert!(fields.contains("client_secret"), "{fields:?}");
@@ -339,8 +339,8 @@ pub enum AuthError {
   Bearer,
 }
 "#;
-  let diags = run_safety("crates/demo/src/lexer.rs", valid);
-  assert!(diags.is_empty(), "{diags:?}");
+  let diagnostics = run_safety("crates/demo/src/lexer.rs", valid);
+  assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]
@@ -376,7 +376,7 @@ fn test_parse() -> Result<(), String> {
 }
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let cfg = TarskiConfig {
+  let config = TarskiConfig {
     targets: vec![
       TargetSpec {
         id: "s0".to_owned(),
@@ -394,18 +394,18 @@ fn test_parse() -> Result<(), String> {
     ..TarskiConfig::default()
   };
 
-  let all_diags = check_vfs_raw(&vfs, &cfg).expect("vfs check");
+  let all_diagnostics = check_vfs_raw(&vfs, &config).expect("vfs check");
   let safety_rules: BTreeSet<&str> =
     BTreeSet::from(["rust-extern-c-no-panic", "rust-no-string-error", "rust-redact-debug-secrets"]);
 
   for target in ["tools/pkg/src/lib.rs", "crates/pkg/src/lib.rs", "crates/pkg/src/lib_test.rs"] {
     let target_path = RepoPath::new(target);
-    let cli_for_file: Vec<Diagnostic> = all_diags
+    let cli_for_file: Vec<Diagnostic> = all_diagnostics
       .iter()
       .filter(|d| d.file == target_path && safety_rules.contains(d.rule.as_str()))
       .cloned()
       .collect();
-    let lsp_for_file: Vec<Diagnostic> = check_file(&vfs, &cfg, &target_path)
+    let lsp_for_file: Vec<Diagnostic> = check_file(&vfs, &config, &target_path)
       .expect("check_file")
       .into_iter()
       .filter(|d| safety_rules.contains(d.rule.as_str()))
@@ -413,22 +413,22 @@ fn test_parse() -> Result<(), String> {
     assert_eq!(cli_for_file, lsp_for_file, "CLI vs check_file mismatch for {target}");
   }
 
-  let s0_rules: BTreeSet<&str> = all_diags
+  let s0_rules: BTreeSet<&str> = all_diagnostics
     .iter()
     .filter(|d| d.file.as_str() == "tools/pkg/src/lib.rs")
     .map(|d| d.rule.as_str())
     .collect();
-  assert!(s0_rules.contains("rust-redact-debug-secrets"), "{all_diags:?}");
-  assert!(s0_rules.contains("rust-no-string-error"), "{all_diags:?}");
+  assert!(s0_rules.contains("rust-redact-debug-secrets"), "{all_diagnostics:?}");
+  assert!(s0_rules.contains("rust-no-string-error"), "{all_diagnostics:?}");
 
-  let s1_rules: BTreeSet<&str> = all_diags
+  let s1_rules: BTreeSet<&str> = all_diagnostics
     .iter()
     .filter(|d| d.file.as_str() == "crates/pkg/src/lib.rs")
     .map(|d| d.rule.as_str())
     .collect();
-  assert!(s1_rules.contains("rust-extern-c-no-panic"), "{all_diags:?}");
+  assert!(s1_rules.contains("rust-extern-c-no-panic"), "{all_diagnostics:?}");
 
-  let test_safety: Vec<&Diagnostic> = all_diags
+  let test_safety: Vec<&Diagnostic> = all_diagnostics
     .iter()
     .filter(|d| {
       d.file.as_str() == "crates/pkg/src/lib_test.rs" && safety_rules.contains(d.rule.as_str())

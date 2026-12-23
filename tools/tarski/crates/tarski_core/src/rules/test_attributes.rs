@@ -8,26 +8,28 @@ use syn::{Attribute, Item, Meta, Token};
 /// containing `test` or `any(...)` where every branch requires `test`).
 #[must_use]
 pub fn item_is_cfg_test(item: &Item) -> bool {
-  item_attrs(item).is_some_and(has_cfg_test_attrs)
+  item_attributes(item).is_some_and(has_cfg_test_attributes)
 }
 
-/// Return `true` when any attribute in `attrs` is a `#[cfg(...)]` predicate requiring `test`.
+/// Return `true` when any attribute in `attributes` is a `#[cfg(...)]` predicate requiring `test`.
 #[must_use]
-pub fn has_cfg_test_attrs(attrs: &[Attribute]) -> bool {
-  attrs.iter().any(|attr| {
-    attr.path().is_ident("cfg")
-      && attr
+pub fn has_cfg_test_attributes(attributes: &[Attribute]) -> bool {
+  attributes.iter().any(|attribute| {
+    attribute.path().is_ident("cfg")
+      && attribute
         .meta
         .require_list()
         .is_ok_and(|list| list.parse_args::<Meta>().is_ok_and(|meta| cfg_meta_requires_test(&meta)))
   })
 }
 
-/// Return `true` when any attribute in `attrs` is a test attribute (such as `#[test]` or
+/// Return `true` when any attribute in `attributes` is a test attribute (such as `#[test]` or
 /// `#[tokio::test]`).
 #[must_use]
-pub(crate) fn has_test_attr(attrs: &[Attribute]) -> bool {
-  attrs.iter().any(|attr| attr.path().segments.last().is_some_and(|seg| seg.ident == "test"))
+pub(crate) fn has_test_attribute(attributes: &[Attribute]) -> bool {
+  attributes.iter().any(|attribute| {
+    attribute.path().segments.last().is_some_and(|segment| segment.ident == "test")
+  })
 }
 
 /// Return `true` when a parsed `#[cfg(...)]` predicate requires `test` to be active.
@@ -45,7 +47,7 @@ pub(crate) fn cfg_meta_requires_test(meta: &Meta) -> bool {
   }
 }
 
-fn item_attrs(item: &Item) -> Option<&[Attribute]> {
+fn item_attributes(item: &Item) -> Option<&[Attribute]> {
   match item {
     Item::Const(i) => Some(&i.attrs),
     Item::Enum(i) => Some(&i.attrs),
@@ -67,5 +69,5 @@ fn item_attrs(item: &Item) -> Option<&[Attribute]> {
 }
 
 #[cfg(test)]
-#[path = "rust_cfg_test.rs"]
+#[path = "test_attributes_test.rs"]
 mod tests;

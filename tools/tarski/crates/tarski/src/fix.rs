@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use tarski_core::CheckDomain;
-use tarski_core::diagnostics::{LintError, RepoPath};
+use tarski_core::diagnostics::{RepoPath, TarskiError};
 
 use crate::repo_io::{LoadedRepoSnapshot, load_repo_snapshot};
 
@@ -22,27 +22,27 @@ pub(crate) fn run_fix_domains(
   repo_root: &Path,
   domains: &BTreeSet<CheckDomain>,
   dry_run: bool,
-) -> Result<Vec<RepoPath>, LintError> {
-  let LoadedRepoSnapshot { vfs, cfg, waivers } =
+) -> Result<Vec<RepoPath>, TarskiError> {
+  let LoadedRepoSnapshot { vfs, config, waivers } =
     load_repo_snapshot(repo_root, domains.contains(&CheckDomain::Topology))?;
 
-  let report = tarski_core::fix_vfs_domains(&vfs, &cfg, domains, &waivers)?;
+  let report = tarski_core::fix_vfs_domains(&vfs, &config, domains, &waivers)?;
   let modified_paths: Vec<RepoPath> = report.updated_files.keys().cloned().collect();
 
   if !dry_run {
-    for (rel_path, updated_text) in &report.updated_files {
-      write_utf8_atomic(&repo_root.join(rel_path), updated_text)?;
+    for (path, updated_text) in &report.updated_files {
+      write_utf8_atomic(&repo_root.join(path), updated_text)?;
     }
   }
   Ok(modified_paths)
 }
 
-fn write_utf8_atomic(target: &Path, contents: &str) -> Result<(), LintError> {
+fn write_utf8_atomic(target: &Path, contents: &str) -> Result<(), TarskiError> {
   let parent = target.parent().unwrap_or_else(|| Path::new("."));
   let existing_perms = fs::metadata(target).ok().map(|meta| meta.permissions());
   let tmp_path = next_temp_sibling_path(parent, target);
 
-  let write_res = (|| -> std::io::Result<()> {
+  let write_result = (|| -> std::io::Result<()> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp_path)?;
     file.write_all(contents.as_bytes())?;
     file.sync_all()?;
@@ -53,9 +53,9 @@ fn write_utf8_atomic(target: &Path, contents: &str) -> Result<(), LintError> {
     rename_with_windows_retry(&tmp_path, target)
   })();
 
-  if let Err(source) = write_res {
+  if let Err(source) = write_result {
     drop(fs::remove_file(&tmp_path));
-    return Err(LintError::Io { path: target.to_path_buf(), source });
+    return Err(TarskiError::Io { path: target.to_path_buf(), source });
   }
   Ok(())
 }
@@ -68,13 +68,13 @@ fn next_temp_sibling_path(parent: &Path, target: &Path) -> PathBuf {
 }
 
 fn rename_with_windows_retry(from: &Path, to: &Path) -> std::io::Result<()> {
-  let mut last_err: Option<std::io::Error> = None;
+  let mut last_error: Option<std::io::Error> = None;
   for attempt in 0..RENAME_MAX_ATTEMPTS {
     match fs::rename(from, to) {
       Ok(()) => return Ok(()),
-      Err(err) => {
-        let retryable = cfg!(windows) && err.kind() == std::io::ErrorKind::PermissionDenied;
-        last_err = Some(err);
+      Err(error) => {
+        let retryable = cfg!(windows) && error.kind() == std::io::ErrorKind::PermissionDenied;
+        last_error = Some(error);
         if !retryable || attempt + 1 == RENAME_MAX_ATTEMPTS {
           break;
         }
@@ -82,7 +82,7 @@ fn rename_with_windows_retry(from: &Path, to: &Path) -> std::io::Result<()> {
       }
     }
   }
-  Err(last_err.unwrap_or_else(|| std::io::Error::other("atomic rename failed")))
+  Err(last_error.unwrap_or_else(|| std::io::Error::other("atomic rename failed")))
 }
 
 #[cfg(test)]

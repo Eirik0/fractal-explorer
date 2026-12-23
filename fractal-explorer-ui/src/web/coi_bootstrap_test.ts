@@ -3,14 +3,14 @@ import { describe, it } from "node:test";
 
 import {
   COI_RELOAD_STORAGE_KEY,
-  COI_SW_URL,
+  COI_SERVICE_WORKER_URL,
   type CoiBootstrapEnv,
   type CoiServiceWorkerLike,
   type CoiStorageLike,
   FALLBACK_REASON_BYPASSED,
-  FALLBACK_REASON_NO_SAB,
-  FALLBACK_REASON_NO_SW,
-  FALLBACK_REASON_SW_FAILED,
+  FALLBACK_REASON_NO_SERVICE_WORKER,
+  FALLBACK_REASON_NO_SHARED_ARRAY_BUFFER,
+  FALLBACK_REASON_SERVICE_WORKER_FAILED,
   bootstrapCrossOriginIsolation,
 } from "./coi_bootstrap.ts";
 import { WEB_MODE_SINGLE, WEB_MODE_THREADED } from "./runtime/web_worker_api.ts";
@@ -107,7 +107,7 @@ void describe("bootstrapCrossOriginIsolation", () => {
     const first = await bootstrapCrossOriginIsolation(env);
     assert.equal(first.reloading, true);
     assert.equal(reloadCount, 1);
-    assert.deepEqual(registeredUrls, [COI_SW_URL]);
+    assert.deepEqual(registeredUrls, [COI_SERVICE_WORKER_URL]);
     assert.equal(storage.getItem(COI_RELOAD_STORAGE_KEY), "1");
 
     // Second attempt in the same session does not reload again; reports activation failure and
@@ -115,7 +115,7 @@ void describe("bootstrapCrossOriginIsolation", () => {
     const second = await bootstrapCrossOriginIsolation(env);
     assert.equal(second.reloading, false);
     assert.equal(second.mode, WEB_MODE_SINGLE);
-    assert.equal(second.fallbackReason, FALLBACK_REASON_SW_FAILED);
+    assert.equal(second.fallbackReason, FALLBACK_REASON_SERVICE_WORKER_FAILED);
     assert.equal(storage.getItem(COI_RELOAD_STORAGE_KEY), undefined);
     assert.equal(reloadCount, 1);
   });
@@ -170,7 +170,7 @@ void describe("bootstrapCrossOriginIsolation", () => {
   });
 
   void it("falls back cleanly when SharedArrayBuffer, Service Workers, or registration fail", async () => {
-    const noSab = await bootstrapCrossOriginIsolation({
+    const noSharedArrayBuffer = await bootstrapCrossOriginIsolation({
       crossOriginIsolated: true,
       hasSharedArrayBuffer: false,
       navigationType: "navigate",
@@ -178,9 +178,9 @@ void describe("bootstrapCrossOriginIsolation", () => {
       storage: new FakeStorage(),
       reload: () => {},
     });
-    assert.equal(noSab.fallbackReason, FALLBACK_REASON_NO_SAB);
+    assert.equal(noSharedArrayBuffer.fallbackReason, FALLBACK_REASON_NO_SHARED_ARRAY_BUFFER);
 
-    const noSw = await bootstrapCrossOriginIsolation({
+    const noServiceWorker = await bootstrapCrossOriginIsolation({
       crossOriginIsolated: false,
       hasSharedArrayBuffer: true,
       navigationType: "navigate",
@@ -188,7 +188,7 @@ void describe("bootstrapCrossOriginIsolation", () => {
       storage: new FakeStorage(),
       reload: () => {},
     });
-    assert.equal(noSw.fallbackReason, FALLBACK_REASON_NO_SW);
+    assert.equal(noServiceWorker.fallbackReason, FALLBACK_REASON_NO_SERVICE_WORKER);
 
     const rejected = await bootstrapCrossOriginIsolation({
       crossOriginIsolated: false,
@@ -201,7 +201,7 @@ void describe("bootstrapCrossOriginIsolation", () => {
       storage: new FakeStorage(),
       reload: () => {},
     });
-    assert.equal(rejected.fallbackReason, FALLBACK_REASON_SW_FAILED);
+    assert.equal(rejected.fallbackReason, FALLBACK_REASON_SERVICE_WORKER_FAILED);
 
     let blockedStorageReloads = 0;
     const blockedStorage = await bootstrapCrossOriginIsolation({
@@ -217,7 +217,7 @@ void describe("bootstrapCrossOriginIsolation", () => {
         blockedStorageReloads += 1;
       },
     });
-    assert.equal(blockedStorage.fallbackReason, FALLBACK_REASON_SW_FAILED);
+    assert.equal(blockedStorage.fallbackReason, FALLBACK_REASON_SERVICE_WORKER_FAILED);
     assert.equal(blockedStorageReloads, 0);
   });
 });

@@ -202,11 +202,11 @@ export const workspace: {
   readonly isTrusted: boolean;
   getConfiguration(section?: string, scope?: Uri): WorkspaceConfiguration;
   createFileSystemWatcher(globPattern: RelativePattern | string): FileSystemWatcher;
-  onDidOpenTextDocument(listener: (doc: TextDocument) => void): Disposable;
-  onDidChangeTextDocument(listener: (ev: TextDocumentChangeEvent) => void): Disposable;
-  onDidSaveTextDocument(listener: (doc: TextDocument) => void): Disposable;
-  onDidCloseTextDocument(listener: (doc: TextDocument) => void): Disposable;
-  onDidChangeConfiguration(listener: (ev: ConfigurationChangeEvent) => void): Disposable;
+  onDidOpenTextDocument(listener: (document: TextDocument) => void): Disposable;
+  onDidChangeTextDocument(listener: (event: TextDocumentChangeEvent) => void): Disposable;
+  onDidSaveTextDocument(listener: (document: TextDocument) => void): Disposable;
+  onDidCloseTextDocument(listener: (document: TextDocument) => void): Disposable;
+  onDidChangeConfiguration(listener: (event: ConfigurationChangeEvent) => void): Disposable;
 };
 
 export const languages: {

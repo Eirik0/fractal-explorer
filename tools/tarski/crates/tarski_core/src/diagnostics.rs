@@ -44,7 +44,7 @@ impl RepoPath {
   pub fn new(raw: &str) -> Self {
     match Self::try_new(raw) {
       Ok(path) => path,
-      Err(err) => panic!("{err}"),
+      Err(error) => panic!("{error}"),
     }
   }
 
@@ -73,8 +73,8 @@ impl RepoPath {
   }
 
   #[must_use]
-  pub fn has_ext(&self, expected: &str) -> bool {
-    self.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
+  pub fn has_extension(&self, expected: &str) -> bool {
+    self.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
   }
 
   #[must_use]
@@ -142,7 +142,7 @@ impl Serialize for RepoPath {
 }
 
 #[derive(Debug)]
-pub enum LintError {
+pub enum TarskiError {
   Config { message: String },
   Edit { source: EditError },
   Git { message: String },
@@ -150,7 +150,7 @@ pub enum LintError {
   Parse { path: RepoPath, message: String },
 }
 
-impl fmt::Display for LintError {
+impl fmt::Display for TarskiError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Config { message } | Self::Git { message } => write!(f, "{message}"),
@@ -161,7 +161,7 @@ impl fmt::Display for LintError {
   }
 }
 
-impl std::error::Error for LintError {
+impl std::error::Error for TarskiError {
   fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
     match self {
       Self::Edit { source } => Some(source),
@@ -171,7 +171,7 @@ impl std::error::Error for LintError {
   }
 }
 
-impl From<EditError> for LintError {
+impl From<EditError> for TarskiError {
   fn from(source: EditError) -> Self {
     Self::Edit { source }
   }
@@ -425,8 +425,8 @@ pub fn select_non_overlapping_edits(
 
 /// Normalize a repository-relative path or directory prefix to POSIX form, preserving trailing `/`.
 #[must_use]
-pub fn normalize_rel_path(raw: &str) -> String {
-  if is_canonical_rel_prefix(raw) {
+pub fn normalize_relative_path(raw: &str) -> String {
+  if is_canonical_relative_prefix(raw) {
     return raw.to_owned();
   }
   let keep_trailing_slash = raw.ends_with('/') || raw.ends_with('\\');
@@ -444,8 +444,8 @@ pub fn normalize_rel_path(raw: &str) -> String {
 /// Borrow `raw` directly when already in canonical repository-relative form, allocating a
 /// normalized `String` only on non-canonical input.
 #[must_use]
-pub(crate) fn canonical_rel_cow(raw: &str) -> Cow<'_, str> {
-  if is_canonical_rel_path(raw) {
+pub(crate) fn canonical_relative_cow(raw: &str) -> Cow<'_, str> {
+  if is_canonical_relative_path(raw) {
     Cow::Borrowed(raw)
   } else {
     Cow::Owned(collect_normalized_segments(raw).join("/"))
@@ -455,8 +455,8 @@ pub(crate) fn canonical_rel_cow(raw: &str) -> Cow<'_, str> {
 /// Return the POSIX parent directory slice of an already-normalized repository-relative path in
 /// `O(1)` without `Path` / `OsStr` conversions or heap allocations.
 #[must_use]
-pub(crate) fn posix_parent_dir(norm_rel: &str) -> &str {
-  norm_rel.rsplit_once('/').map_or("", |(parent, _)| parent)
+pub(crate) fn posix_parent_dir(normalized_path: &str) -> &str {
+  normalized_path.rsplit_once('/').map_or("", |(parent, _)| parent)
 }
 
 /// Return the final POSIX/Windows filename component of `path` without allocating.
@@ -536,12 +536,12 @@ fn try_canonicalize_repo_path(raw: &str) -> Result<String, InvalidRepoPathError>
   Ok(stack.join("/"))
 }
 
-fn is_canonical_rel_prefix(raw: &str) -> bool {
-  is_canonical_rel_path(raw)
+fn is_canonical_relative_prefix(raw: &str) -> bool {
+  is_canonical_relative_path(raw)
     || raw.strip_suffix('/').is_some_and(|stem| !stem.is_empty() && is_canonical_repo_path(stem))
 }
 
-fn is_canonical_rel_path(raw: &str) -> bool {
+fn is_canonical_relative_path(raw: &str) -> bool {
   raw.is_empty() || is_canonical_repo_path(raw)
 }
 
@@ -559,7 +559,7 @@ fn collect_normalized_segments(raw: &str) -> Vec<&str> {
       continue;
     }
     if segment == ".." {
-      if stack.last().is_some_and(|&prev| prev != "..") {
+      if stack.last().is_some_and(|&previous| previous != "..") {
         stack.pop();
       } else {
         stack.push("..");

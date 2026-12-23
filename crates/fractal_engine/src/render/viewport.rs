@@ -70,7 +70,7 @@ pub(super) fn partition_viewport(
     let (index, _) = sub_images
       .iter()
       .enumerate()
-      .max_by_key(|(_, img)| img.bounds().size.area())
+      .max_by_key(|(_, view)| view.bounds().size.area())
       .expect("images vector is empty");
     if sub_images[index].bounds().size.area() <= 1 {
       break;

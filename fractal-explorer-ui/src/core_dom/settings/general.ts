@@ -56,7 +56,7 @@ function mountPanelThemeSettings(
     },
     signal,
   );
-  const bgColorControl = createColorSettingRow(
+  const backgroundColorControl = createColorSettingRow(
     "Background:",
     initial.background,
     background => {
@@ -64,7 +64,7 @@ function mountPanelThemeSettings(
     },
     signal,
   );
-  const fgColorControl = createColorSettingRow(
+  const foregroundColorControl = createColorSettingRow(
     "Text:",
     initial.foreground,
     foreground => {
@@ -72,7 +72,11 @@ function mountPanelThemeSettings(
     },
     signal,
   );
-  container.append(opacityControl.element, bgColorControl.element, fgColorControl.element);
+  container.append(
+    opacityControl.element,
+    backgroundColorControl.element,
+    foregroundColorControl.element,
+  );
 
   let appliedOpacity: number | undefined = undefined;
   let appliedBackground: string | undefined = undefined;
@@ -80,8 +84,8 @@ function mountPanelThemeSettings(
 
   return (theme: PanelThemeState): void => {
     opacityControl.sync(theme.opacity);
-    bgColorControl.sync(theme.background);
-    fgColorControl.sync(theme.foreground);
+    backgroundColorControl.sync(theme.background);
+    foregroundColorControl.sync(theme.foreground);
     if (appliedOpacity !== theme.opacity) {
       appliedOpacity = theme.opacity;
       document.documentElement.style.setProperty(

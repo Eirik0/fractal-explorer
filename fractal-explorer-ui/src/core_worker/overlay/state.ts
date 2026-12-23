@@ -242,9 +242,9 @@ function acquireTrailRing(pool: MutableWorkerTrailRing[], taskId: number): Mutab
 function isOutsideWorkerBounds(workers: Uint32Array, base: number, x: number, y: number): boolean {
   const boundsX = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.boundsX);
   const boundsY = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.boundsY);
-  const boundsW = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.boundsW);
-  const boundsH = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.boundsH);
-  return x < boundsX || x >= boundsX + boundsW || y < boundsY || y >= boundsY + boundsH;
+  const boundsWidth = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.boundsWidth);
+  const boundsHeight = readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.boundsHeight);
+  return x < boundsX || x >= boundsX + boundsWidth || y < boundsY || y >= boundsY + boundsHeight;
 }
 
 function isScanlineWrap(lastX: number, lastY: number, cursorX: number, cursorY: number): boolean {
@@ -358,14 +358,14 @@ function pruneSingleTrailRing(ring: MutableWorkerTrailRing, now: number, fadeMs:
       ring.length -= 1;
       continue;
     }
-    const nextIdx = (ring.head + 1) % MAX_TRAIL_SAMPLES;
-    const nextBreak = ring.breakBefore[nextIdx];
-    const nextTs = ring.timestamps[nextIdx];
+    const nextIndex = (ring.head + 1) % MAX_TRAIL_SAMPLES;
+    const nextBreak = ring.breakBefore[nextIndex];
+    const nextTs = ring.timestamps[nextIndex];
     assert(nextBreak !== undefined && nextTs !== undefined, "Trail next sample out of bounds");
     if (nextBreak === 0 && now - nextTs < fadeMs) {
       return;
     }
-    ring.head = nextIdx;
+    ring.head = nextIndex;
     ring.length -= 1;
   }
 }

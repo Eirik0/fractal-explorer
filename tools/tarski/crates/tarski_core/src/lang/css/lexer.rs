@@ -7,11 +7,11 @@ pub(super) enum CssTokenKind {
   AtKeyword(String),
   Colon,
   Comma,
-  Delim(char),
+  Delimiter(char),
   Dimension { number: String, unit: String },
   Function(String),
   Hash(String),
-  Ident(String),
+  Identifier(String),
   LBrace,
   LBracket,
   LParen,
@@ -21,7 +21,7 @@ pub(super) enum CssTokenKind {
   RBracket,
   RParen,
   Semicolon,
-  StringLit,
+  StringLiteral,
   Whitespace,
 }
 
@@ -42,64 +42,68 @@ pub(super) struct CssSyntaxError {
 pub(super) fn tokenize_css(source: &str, errors: &mut Vec<CssSyntaxError>) -> Vec<CssToken> {
   let bytes = source.as_bytes();
   let mut tokens = Vec::new();
-  let mut idx = 0usize;
+  let mut index = 0usize;
 
-  while idx < bytes.len() {
-    let ch = bytes[idx];
-    if ch.is_ascii_whitespace() {
-      let start = idx;
-      while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
-        idx += 1;
+  while index < bytes.len() {
+    let byte = bytes[index];
+    if byte.is_ascii_whitespace() {
+      let start = index;
+      while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+        index += 1;
       }
-      tokens.push(CssToken { kind: CssTokenKind::Whitespace, span: ByteSpan::new(start, idx) });
-    } else if ch == b'/' && bytes.get(idx + 1) == Some(&b'*') {
-      idx = skip_comment(source, idx, errors);
-    } else if ch == b'"' || ch == b'\'' {
-      let start = idx;
-      idx = scan_string(source, idx, ch, errors);
-      tokens.push(CssToken { kind: CssTokenKind::StringLit, span: ByteSpan::new(start, idx) });
-    } else if ch == b'@' {
-      let start = idx;
-      let next = idx + 1;
-      if is_ident_start(source, next) {
-        let (name, end) = scan_ident(source, next);
-        idx = end;
+      tokens.push(CssToken { kind: CssTokenKind::Whitespace, span: ByteSpan::new(start, index) });
+    } else if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+      index = skip_comment(source, index, errors);
+    } else if byte == b'"' || byte == b'\'' {
+      let start = index;
+      index = scan_string(source, index, byte, errors);
+      tokens
+        .push(CssToken { kind: CssTokenKind::StringLiteral, span: ByteSpan::new(start, index) });
+    } else if byte == b'@' {
+      let start = index;
+      let next = index + 1;
+      if is_identifier_start(source, next) {
+        let (name, end) = scan_identifier(source, next);
+        index = end;
         tokens
           .push(CssToken { kind: CssTokenKind::AtKeyword(name), span: ByteSpan::new(start, end) });
       } else {
-        idx += 1;
-        tokens.push(CssToken { kind: CssTokenKind::Delim('@'), span: ByteSpan::new(start, idx) });
+        index += 1;
+        tokens
+          .push(CssToken { kind: CssTokenKind::Delimiter('@'), span: ByteSpan::new(start, index) });
       }
-    } else if ch == b'#' {
-      let start = idx;
-      let next = idx + 1;
-      if is_ident_char_at(source, next) {
-        let (name, end) = scan_ident(source, next);
-        idx = end;
+    } else if byte == b'#' {
+      let start = index;
+      let next = index + 1;
+      if is_identifier_char_at(source, next) {
+        let (name, end) = scan_identifier(source, next);
+        index = end;
         tokens.push(CssToken { kind: CssTokenKind::Hash(name), span: ByteSpan::new(start, end) });
       } else {
-        idx += 1;
-        tokens.push(CssToken { kind: CssTokenKind::Delim('#'), span: ByteSpan::new(start, idx) });
-      }
-    } else if is_number_start(bytes, idx) {
-      let (tok, end) = scan_numeric_token(source, idx);
-      idx = end;
-      tokens.push(tok);
-    } else if is_ident_start(source, idx) {
-      let start = idx;
-      let (name, end) = scan_ident(source, idx);
-      if bytes.get(end) == Some(&b'(') {
-        idx = end + 1;
+        index += 1;
         tokens
-          .push(CssToken { kind: CssTokenKind::Function(name), span: ByteSpan::new(start, idx) });
+          .push(CssToken { kind: CssTokenKind::Delimiter('#'), span: ByteSpan::new(start, index) });
+      }
+    } else if is_number_start(bytes, index) {
+      let (token, end) = scan_numeric_token(source, index);
+      index = end;
+      tokens.push(token);
+    } else if is_identifier_start(source, index) {
+      let start = index;
+      let (name, end) = scan_identifier(source, index);
+      if bytes.get(end) == Some(&b'(') {
+        index = end + 1;
+        tokens
+          .push(CssToken { kind: CssTokenKind::Function(name), span: ByteSpan::new(start, index) });
       } else {
-        idx = end;
-        tokens.push(CssToken { kind: CssTokenKind::Ident(name), span: ByteSpan::new(start, end) });
+        index = end;
+        tokens
+          .push(CssToken { kind: CssTokenKind::Identifier(name), span: ByteSpan::new(start, end) });
       }
     } else {
-      let (tok, end) = scan_punctuation_token(source, idx);
-      idx = end;
-      tokens.push(tok);
+      let (token, end) = scan_punctuation_token(source, index);
+      index = end;
+      tokens.push(token);
     }
   }
   tokens
@@ -107,12 +111,12 @@ pub(super) fn tokenize_css(source: &str, errors: &mut Vec<CssSyntaxError>) -> Ve
 
 fn skip_comment(source: &str, start: usize, errors: &mut Vec<CssSyntaxError>) -> usize {
   let bytes = source.as_bytes();
-  let mut idx = start + 2;
-  while idx + 1 < bytes.len() {
-    if bytes[idx] == b'*' && bytes[idx + 1] == b'/' {
-      return idx + 2;
+  let mut index = start + 2;
+  while index + 1 < bytes.len() {
+    if bytes[index] == b'*' && bytes[index + 1] == b'/' {
+      return index + 2;
     }
-    idx += 1;
+    index += 1;
   }
   errors.push(CssSyntaxError {
     span: ByteSpan::new(start, source.len()),
@@ -123,27 +127,27 @@ fn skip_comment(source: &str, start: usize, errors: &mut Vec<CssSyntaxError>) ->
 
 fn scan_string(source: &str, start: usize, quote: u8, errors: &mut Vec<CssSyntaxError>) -> usize {
   let bytes = source.as_bytes();
-  let mut idx = start + 1;
-  while idx < bytes.len() {
-    if bytes[idx] == b'\\' {
-      idx += 1;
-      if let Some(ch) = source[idx..].chars().next() {
-        idx += ch.len_utf8();
+  let mut index = start + 1;
+  while index < bytes.len() {
+    if bytes[index] == b'\\' {
+      index += 1;
+      if let Some(character) = source[index..].chars().next() {
+        index += character.len_utf8();
       }
       continue;
     }
-    if bytes[idx] == quote {
-      return idx + 1;
+    if bytes[index] == quote {
+      return index + 1;
     }
-    if bytes[idx] == b'\n' {
+    if bytes[index] == b'\n' {
       errors.push(CssSyntaxError {
-        span: ByteSpan::new(start, idx),
+        span: ByteSpan::new(start, index),
         message: "Unclosed CSS string literal.".to_owned(),
       });
-      return idx;
+      return index;
     }
-    let ch = source[idx..].chars().next().unwrap_or(' ');
-    idx += ch.len_utf8();
+    let character = source[index..].chars().next().unwrap_or(' ');
+    index += character.len_utf8();
   }
   errors.push(CssSyntaxError {
     span: ByteSpan::new(start, source.len()),
@@ -152,20 +156,20 @@ fn scan_string(source: &str, start: usize, quote: u8, errors: &mut Vec<CssSyntax
   source.len()
 }
 
-fn is_number_start(bytes: &[u8], idx: usize) -> bool {
-  let Some(&b) = bytes.get(idx) else {
+fn is_number_start(bytes: &[u8], index: usize) -> bool {
+  let Some(&b) = bytes.get(index) else {
     return false;
   };
   if b.is_ascii_digit() {
     return true;
   }
   if b == b'.' {
-    return bytes.get(idx + 1).is_some_and(u8::is_ascii_digit);
+    return bytes.get(index + 1).is_some_and(u8::is_ascii_digit);
   }
   if b == b'+' || b == b'-' {
-    return match bytes.get(idx + 1) {
+    return match bytes.get(index + 1) {
       Some(&d) if d.is_ascii_digit() => true,
-      Some(b'.') => bytes.get(idx + 2).is_some_and(u8::is_ascii_digit),
+      Some(b'.') => bytes.get(index + 2).is_some_and(u8::is_ascii_digit),
       _ => false,
     };
   }
@@ -174,54 +178,54 @@ fn is_number_start(bytes: &[u8], idx: usize) -> bool {
 
 fn scan_numeric_token(source: &str, start: usize) -> (CssToken, usize) {
   let bytes = source.as_bytes();
-  let mut idx = start;
-  if matches!(bytes.get(idx), Some(b'+' | b'-')) {
-    idx += 1;
+  let mut index = start;
+  if matches!(bytes.get(index), Some(b'+' | b'-')) {
+    index += 1;
   }
-  while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
-    idx += 1;
+  while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+    index += 1;
   }
-  if bytes.get(idx) == Some(&b'.') && bytes.get(idx + 1).is_some_and(u8::is_ascii_digit) {
-    idx += 1;
-    while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
-      idx += 1;
+  if bytes.get(index) == Some(&b'.') && bytes.get(index + 1).is_some_and(u8::is_ascii_digit) {
+    index += 1;
+    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+      index += 1;
     }
   }
-  if matches!(bytes.get(idx), Some(b'e' | b'E')) {
-    let exp_start = idx;
-    idx += 1;
-    if matches!(bytes.get(idx), Some(b'+' | b'-')) {
-      idx += 1;
+  if matches!(bytes.get(index), Some(b'e' | b'E')) {
+    let exponent_start = index;
+    index += 1;
+    if matches!(bytes.get(index), Some(b'+' | b'-')) {
+      index += 1;
     }
-    let digits_start = idx;
-    while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
-      idx += 1;
+    let digits_start = index;
+    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
+      index += 1;
     }
-    if idx == digits_start {
-      idx = exp_start;
+    if index == digits_start {
+      index = exponent_start;
     }
   }
-  let number = source[start..idx].to_owned();
-  if bytes.get(idx) == Some(&b'%') {
-    let end = idx + 1;
+  let number = source[start..index].to_owned();
+  if bytes.get(index) == Some(&b'%') {
+    let end = index + 1;
     return (
       CssToken { kind: CssTokenKind::Percentage(number), span: ByteSpan::new(start, end) },
       end,
     );
   }
-  if is_ident_start(source, idx) {
-    let (unit, end) = scan_ident(source, idx);
+  if is_identifier_start(source, index) {
+    let (unit, end) = scan_identifier(source, index);
     return (
       CssToken { kind: CssTokenKind::Dimension { number, unit }, span: ByteSpan::new(start, end) },
       end,
     );
   }
-  (CssToken { kind: CssTokenKind::Number(number), span: ByteSpan::new(start, idx) }, idx)
+  (CssToken { kind: CssTokenKind::Number(number), span: ByteSpan::new(start, index) }, index)
 }
 
-fn is_ident_start(source: &str, idx: usize) -> bool {
+fn is_identifier_start(source: &str, index: usize) -> bool {
   let bytes = source.as_bytes();
-  let Some(&b) = bytes.get(idx) else {
+  let Some(&b) = bytes.get(index) else {
     return false;
   };
   if b.is_ascii_alphabetic() || b == b'_' || !b.is_ascii() {
@@ -229,38 +233,45 @@ fn is_ident_start(source: &str, idx: usize) -> bool {
   }
   if b == b'-' {
     return matches!(
-      bytes.get(idx + 1),
+      bytes.get(index + 1),
       Some(&next) if next.is_ascii_alphabetic() || next == b'_' || next == b'-' || !next.is_ascii()
     );
   }
   false
 }
 
-fn is_ident_char_at(source: &str, idx: usize) -> bool {
+fn is_identifier_char_at(source: &str, index: usize) -> bool {
   source
     .as_bytes()
-    .get(idx)
+    .get(index)
     .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || !b.is_ascii())
 }
 
-fn scan_ident(source: &str, start: usize) -> (String, usize) {
-  let mut idx = start;
-  for (offset, ch) in source[start..].char_indices() {
-    if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || !ch.is_ascii() {
-      idx = start + offset + ch.len_utf8();
+fn scan_identifier(source: &str, start: usize) -> (String, usize) {
+  let mut index = start;
+  for (offset, character) in source[start..].char_indices() {
+    if character.is_ascii_alphanumeric()
+      || character == '-'
+      || character == '_'
+      || !character.is_ascii()
+    {
+      index = start + offset + character.len_utf8();
     } else {
       break;
     }
   }
-  (source[start..idx].to_owned(), idx)
+  (source[start..index].to_owned(), index)
 }
 
 fn scan_punctuation_token(source: &str, start: usize) -> (CssToken, usize) {
-  let Some(ch) = source[start..].chars().next() else {
-    return (CssToken { kind: CssTokenKind::Delim(' '), span: ByteSpan::new(start, start) }, start);
+  let Some(character) = source[start..].chars().next() else {
+    return (
+      CssToken { kind: CssTokenKind::Delimiter(' '), span: ByteSpan::new(start, start) },
+      start,
+    );
   };
-  let end = start + ch.len_utf8();
-  let kind = match ch {
+  let end = start + character.len_utf8();
+  let kind = match character {
     ':' => CssTokenKind::Colon,
     ';' => CssTokenKind::Semicolon,
     ',' => CssTokenKind::Comma,
@@ -270,7 +281,7 @@ fn scan_punctuation_token(source: &str, start: usize) -> (CssToken, usize) {
     ')' => CssTokenKind::RParen,
     '[' => CssTokenKind::LBracket,
     ']' => CssTokenKind::RBracket,
-    other => CssTokenKind::Delim(other),
+    other => CssTokenKind::Delimiter(other),
   };
   (CssToken { kind, span: ByteSpan::new(start, end) }, end)
 }

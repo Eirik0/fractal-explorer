@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use tarski_core::config::load_config_from_vfs;
-use tarski_core::diagnostics::LintError;
+use tarski_core::diagnostics::TarskiError;
 use tarski_core::vfs::{RepoVfs, scan_empty_dirs_on_disk};
 use tarski_lsp::server::{LspServer, VfsLoader};
 
@@ -15,24 +15,24 @@ pub(crate) fn run_lsp_stdio(
   repo_root: &Path,
   reader: &mut dyn BufRead,
   writer: &mut dyn Write,
-) -> Result<u8, LintError> {
+) -> Result<u8, TarskiError> {
   let mut server = LspServer::new(repo_root, Box::new(DiskVfsLoader));
-  server.run_stdio(reader, writer).map_err(|err| LintError::Io {
+  server.run_stdio(reader, writer).map_err(|error| TarskiError::Io {
     path: PathBuf::from("lsp-stdio"),
-    source: std::io::Error::other(err.to_string()),
+    source: std::io::Error::other(error.to_string()),
   })
 }
 
 struct DiskVfsLoader;
 
 impl VfsLoader for DiskVfsLoader {
-  fn load_vfs(&mut self, repo_root: &Path) -> Result<RepoVfs, LintError> {
+  fn load_vfs(&mut self, repo_root: &Path) -> Result<RepoVfs, TarskiError> {
     let files = discover_repo_files(repo_root)?;
     let vfs = RepoVfs::from_disk_paths(repo_root, &files)?;
     let empty_dirs = match load_config_from_vfs(&vfs) {
-      Ok(cfg) => scan_empty_dirs_on_disk(repo_root, &cfg.topology.checked_dir_roots)?,
-      Err(LintError::Parse { .. }) => Vec::new(),
-      Err(err) => return Err(err),
+      Ok(config) => scan_empty_dirs_on_disk(repo_root, &config.topology.checked_dir_roots)?,
+      Err(TarskiError::Parse { .. }) => Vec::new(),
+      Err(error) => return Err(error),
     };
     Ok(vfs.with_empty_dirs(empty_dirs))
   }

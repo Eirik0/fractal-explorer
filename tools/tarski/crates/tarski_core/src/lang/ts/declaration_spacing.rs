@@ -18,10 +18,10 @@ use oxc_ast::ast::{
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
 
-use super::queries::{property_key_name, ts_diag, unwrap_type_expr};
+use super::queries::{property_key_name, ts_diagnostic, unwrap_type_expression};
 use crate::config::line_number_at_offset;
 use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
-use crate::rules::text_fix::{LineIndex, SourceLineCtx, blank_line_insertion_edit};
+use crate::rules::text_fix::{LineIndex, SourceLineContext, blank_line_insertion_edit};
 
 const RULE: &str = "ts-declaration-spacing";
 
@@ -43,10 +43,10 @@ struct ClassifiedSibling {
 
 /// Run `ts-declaration-spacing` across `program`.
 pub(super) fn check(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
   program: &Program<'_>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let line_index = LineIndex::new(source);
   let comment_spans: Vec<ByteSpan> = program
@@ -59,27 +59,27 @@ pub(super) fn check(
     })
     .collect();
   let mut visitor = DeclarationSpacingVisitor {
-    rel,
+    path,
     source,
     line_index: &line_index,
     comment_spans: &comment_spans,
-    diags,
+    diagnostics,
   };
   visitor.visit_program(program);
 }
 
 struct DeclarationSpacingVisitor<'a> {
-  rel: &'a RepoPath,
+  path: &'a RepoPath,
   source: &'a str,
   line_index: &'a LineIndex,
   comment_spans: &'a [ByteSpan],
-  diags: &'a mut Vec<Diagnostic>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl<'a> Visit<'a> for DeclarationSpacingVisitor<'_> {
   fn visit_program(&mut self, it: &Program<'a>) {
     let items: Vec<ClassifiedSibling> =
-      it.body.iter().map(|stmt| classify_program_stmt(self.source, stmt)).collect();
+      it.body.iter().map(|statement| classify_program_statement(self.source, statement)).collect();
     self.check_siblings(
       &items,
       "Separate top-level declarations, functions, and lambdas with a blank line.",
@@ -89,7 +89,7 @@ impl<'a> Visit<'a> for DeclarationSpacingVisitor<'_> {
 
   fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
     let items: Vec<ClassifiedSibling> =
-      it.body.iter().map(|stmt| classify_block_stmt(self.source, stmt)).collect();
+      it.body.iter().map(|statement| classify_block_statement(self.source, statement)).collect();
     self.check_siblings(
       &items,
       "Separate local function and multi-line lambda declarations with a blank line.",
@@ -98,8 +98,11 @@ impl<'a> Visit<'a> for DeclarationSpacingVisitor<'_> {
   }
 
   fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
-    let items: Vec<ClassifiedSibling> =
-      it.statements.iter().map(|stmt| classify_block_stmt(self.source, stmt)).collect();
+    let items: Vec<ClassifiedSibling> = it
+      .statements
+      .iter()
+      .map(|statement| classify_block_statement(self.source, statement))
+      .collect();
     self.check_siblings(
       &items,
       "Separate local function and multi-line lambda declarations with a blank line.",
@@ -109,7 +112,7 @@ impl<'a> Visit<'a> for DeclarationSpacingVisitor<'_> {
 
   fn visit_class_body(&mut self, it: &ClassBody<'a>) {
     let items: Vec<ClassifiedSibling> =
-      it.body.iter().map(|elem| classify_class_elem(self.source, elem)).collect();
+      it.body.iter().map(|element| classify_class_element(self.source, element)).collect();
     self.check_siblings(
       &items,
       "Separate class methods, constructor(), multi-line fields, and lambda fields with a blank line.",
@@ -121,42 +124,53 @@ impl<'a> Visit<'a> for DeclarationSpacingVisitor<'_> {
 impl DeclarationSpacingVisitor<'_> {
   fn check_siblings(&mut self, items: &[ClassifiedSibling], message: &str) {
     for pair in items.windows(2) {
-      let prev = &pair[0];
-      let curr = &pair[1];
-      if requires_blank_line(prev, curr)
-        && !self.line_index.has_blank_line_between(self.source, prev.end_line, curr.start_line)
+      let previous = &pair[0];
+      let current = &pair[1];
+      if requires_blank_line(previous, current)
+        && !self.line_index.has_blank_line_between(
+          self.source,
+          previous.end_line,
+          current.start_line,
+        )
       {
-        let prev_end = usize::try_from(prev.span.end).unwrap_or(0).min(self.source.len());
-        let curr_start = usize::try_from(curr.span.start).unwrap_or(0).min(self.source.len());
-        let src_ctx = SourceLineCtx { rel: self.rel, source: self.source, lines: self.line_index };
-        let edit = blank_line_insertion_edit(&src_ctx, prev_end, curr_start, self.comment_spans);
-        self.diags.push(
-          ts_diag(self.rel, self.source, curr.span, RULE, message.to_owned()).with_edit(edit),
+        let previous_end = usize::try_from(previous.span.end).unwrap_or(0).min(self.source.len());
+        let current_start = usize::try_from(current.span.start).unwrap_or(0).min(self.source.len());
+        let source_context =
+          SourceLineContext { path: self.path, source: self.source, lines: self.line_index };
+        let edit = blank_line_insertion_edit(
+          &source_context,
+          previous_end,
+          current_start,
+          self.comment_spans,
+        );
+        self.diagnostics.push(
+          ts_diagnostic(self.path, self.source, current.span, RULE, message.to_owned())
+            .with_edit(edit),
         );
       }
     }
   }
 }
 
-fn requires_blank_line(prev: &ClassifiedSibling, curr: &ClassifiedSibling) -> bool {
-  if prev.tier == SiblingTier::Import && curr.tier == SiblingTier::Import {
+fn requires_blank_line(previous: &ClassifiedSibling, current: &ClassifiedSibling) -> bool {
+  if previous.tier == SiblingTier::Import && current.tier == SiblingTier::Import {
     return false;
   }
-  if prev.tier == SiblingTier::Overload
-    && prev.overload_key.is_some()
-    && prev.overload_key == curr.overload_key
+  if previous.tier == SiblingTier::Overload
+    && previous.overload_key.is_some()
+    && previous.overload_key == current.overload_key
   {
     return false;
   }
-  prev.tier != SiblingTier::Compact || curr.tier != SiblingTier::Compact
+  previous.tier != SiblingTier::Compact || current.tier != SiblingTier::Compact
 }
 
-fn classify_program_stmt(source: &str, stmt: &Statement<'_>) -> ClassifiedSibling {
-  let span = stmt.span();
+fn classify_program_statement(source: &str, statement: &Statement<'_>) -> ClassifiedSibling {
+  let span = statement.span();
   let (start_line, end_line) = span_lines(source, span);
 
-  if let Some(mod_decl) = stmt.as_module_declaration() {
-    match mod_decl {
+  if let Some(module_declaration) = statement.as_module_declaration() {
+    match module_declaration {
       ModuleDeclaration::ImportDeclaration(_) => {
         return ClassifiedSibling {
           span,
@@ -167,15 +181,15 @@ fn classify_program_stmt(source: &str, stmt: &Statement<'_>) -> ClassifiedSiblin
         };
       }
       ModuleDeclaration::ExportDeclaration(exp) => {
-        let (tier, key) = classify_top_level_decl(&exp.declaration, start_line, end_line);
+        let (tier, key) = classify_top_level_declaration(&exp.declaration, start_line, end_line);
         return ClassifiedSibling { span, start_line, end_line, tier, overload_key: key };
       }
-      ModuleDeclaration::ExportDefaultDeclaration(def_exp) => {
-        let (tier, key) = match &def_exp.declaration {
-          ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
-            let key = func.id.as_ref().map(|id| id.name.to_string());
+      ModuleDeclaration::ExportDefaultDeclaration(default_export) => {
+        let (tier, key) = match &default_export.declaration {
+          ExportDefaultDeclarationKind::FunctionDeclaration(function) => {
+            let key = function.id.as_ref().map(|id| id.name.to_string());
             let tier =
-              if func.body.is_none() { SiblingTier::Overload } else { SiblingTier::Spaced };
+              if function.body.is_none() { SiblingTier::Overload } else { SiblingTier::Spaced };
             (tier, key)
           }
           ExportDefaultDeclarationKind::ClassDeclaration(_) => (SiblingTier::Spaced, None),
@@ -194,26 +208,27 @@ fn classify_program_stmt(source: &str, stmt: &Statement<'_>) -> ClassifiedSiblin
     };
   }
 
-  let (tier, key) = stmt.as_declaration().map_or((SiblingTier::Compact, None), |decl| {
-    classify_top_level_decl(decl, start_line, end_line)
-  });
+  let (tier, key) =
+    statement.as_declaration().map_or((SiblingTier::Compact, None), |declaration| {
+      classify_top_level_declaration(declaration, start_line, end_line)
+    });
   ClassifiedSibling { span, start_line, end_line, tier, overload_key: key }
 }
 
-fn classify_top_level_decl(
-  decl: &Declaration<'_>,
+fn classify_top_level_declaration(
+  declaration: &Declaration<'_>,
   start_line: usize,
   end_line: usize,
 ) -> (SiblingTier, Option<String>) {
-  match decl {
-    Declaration::FunctionDeclaration(func) => {
-      let key = func.id.as_ref().map(|id| id.name.to_string());
-      let tier = if func.body.is_none() { SiblingTier::Overload } else { SiblingTier::Spaced };
+  match declaration {
+    Declaration::FunctionDeclaration(function) => {
+      let key = function.id.as_ref().map(|id| id.name.to_string());
+      let tier = if function.body.is_none() { SiblingTier::Overload } else { SiblingTier::Spaced };
       (tier, key)
     }
     Declaration::ClassDeclaration(_) => (SiblingTier::Spaced, None),
-    Declaration::VariableDeclaration(var_decl) => {
-      let tier = if has_callable_declarator(var_decl, false) {
+    Declaration::VariableDeclaration(variable_declaration) => {
+      let tier = if has_callable_declarator(variable_declaration, false) {
         SiblingTier::Spaced
       } else {
         SiblingTier::Compact
@@ -228,17 +243,19 @@ fn classify_top_level_decl(
   }
 }
 
-fn classify_block_stmt(source: &str, stmt: &Statement<'_>) -> ClassifiedSibling {
-  let span = stmt.span();
+fn classify_block_statement(source: &str, statement: &Statement<'_>) -> ClassifiedSibling {
+  let span = statement.span();
   let (start_line, end_line) = span_lines(source, span);
-  let (tier, key) = match stmt {
-    Statement::FunctionDeclaration(func) => {
-      let key = func.id.as_ref().map(|id| id.name.to_string());
-      let tier = if func.body.is_none() { SiblingTier::Overload } else { SiblingTier::Spaced };
+  let (tier, key) = match statement {
+    Statement::FunctionDeclaration(function) => {
+      let key = function.id.as_ref().map(|id| id.name.to_string());
+      let tier = if function.body.is_none() { SiblingTier::Overload } else { SiblingTier::Spaced };
       (tier, key)
     }
     Statement::ClassDeclaration(_) => (SiblingTier::Spaced, None),
-    Statement::VariableDeclaration(var_decl) if has_callable_declarator(var_decl, true) => {
+    Statement::VariableDeclaration(variable_declaration)
+      if has_callable_declarator(variable_declaration, true) =>
+    {
       (SiblingTier::Spaced, None)
     }
     _ => (SiblingTier::Compact, None),
@@ -246,10 +263,10 @@ fn classify_block_stmt(source: &str, stmt: &Statement<'_>) -> ClassifiedSibling 
   ClassifiedSibling { span, start_line, end_line, tier, overload_key: key }
 }
 
-fn classify_class_elem(source: &str, elem: &ClassElement<'_>) -> ClassifiedSibling {
-  let span = elem.span();
+fn classify_class_element(source: &str, element: &ClassElement<'_>) -> ClassifiedSibling {
+  let span = element.span();
   let (start_line, end_line) = span_lines(source, span);
-  match elem {
+  match element {
     ClassElement::MethodDefinition(method) => {
       let key = property_key_name(&method.key).map(|(name, _)| name);
       let is_overload = method.value.body.is_none();
@@ -268,9 +285,9 @@ fn classify_class_elem(source: &str, elem: &ClassElement<'_>) -> ClassifiedSibli
       tier: SiblingTier::Spaced,
       overload_key: None,
     },
-    ClassElement::PropertyDefinition(prop) => {
+    ClassElement::PropertyDefinition(property) => {
       let spaced = start_line != end_line
-        || prop.value.as_ref().is_some_and(|v| is_callable_initializer(v, false));
+        || property.value.as_ref().is_some_and(|v| is_callable_initializer(v, false));
       ClassifiedSibling {
         span,
         start_line,
@@ -279,9 +296,9 @@ fn classify_class_elem(source: &str, elem: &ClassElement<'_>) -> ClassifiedSibli
         overload_key: None,
       }
     }
-    ClassElement::AccessorProperty(acc) => {
+    ClassElement::AccessorProperty(accessor) => {
       let spaced = start_line != end_line
-        || acc.value.as_ref().is_some_and(|v| is_callable_initializer(v, false));
+        || accessor.value.as_ref().is_some_and(|v| is_callable_initializer(v, false));
       ClassifiedSibling {
         span,
         start_line,
@@ -300,15 +317,18 @@ fn classify_class_elem(source: &str, elem: &ClassElement<'_>) -> ClassifiedSibli
   }
 }
 
-fn has_callable_declarator(var_decl: &VariableDeclaration<'_>, require_block_body: bool) -> bool {
-  var_decl
+fn has_callable_declarator(
+  variable_declaration: &VariableDeclaration<'_>,
+  require_block_body: bool,
+) -> bool {
+  variable_declaration
     .declarations
     .iter()
     .any(|d| d.init.as_ref().is_some_and(|init| is_callable_initializer(init, require_block_body)))
 }
 
 fn is_callable_initializer(raw_init: &Expression<'_>, require_block_body: bool) -> bool {
-  match unwrap_type_expr(raw_init) {
+  match unwrap_type_expression(raw_init) {
     Expression::FunctionExpression(_) => true,
     Expression::ArrowFunctionExpression(arrow) => {
       !require_block_body || matches!(arrow.body, ArrowFunctionBody::FunctionBody(_))

@@ -37,10 +37,10 @@ impl SharedFrameSlot {
 
   #[must_use]
   pub(crate) fn read_pose(&self) -> ViewportPose {
-    let hdr = &self.header.0[FRAME_POSE_OFFSET_WORDS..FRAME_HEADER_WORDS];
+    let header = &self.header.0[FRAME_POSE_OFFSET_WORDS..FRAME_HEADER_WORDS];
     ViewportPose {
-      origin: Point::new(read_f64_pair(&hdr[0..2]), read_f64_pair(&hdr[2..4])),
-      scale_inv: read_f64_pair(&hdr[4..6]),
+      origin: Point::new(read_f64_pair(&header[0..2]), read_f64_pair(&header[2..4])),
+      scale_inv: read_f64_pair(&header[4..6]),
     }
   }
 
@@ -89,9 +89,9 @@ impl SharedFrameSlot {
 }
 
 fn read_f64_pair(words: &[AtomicU32]) -> f64 {
-  let lo = u64::from(words[0].load(Ordering::Relaxed));
-  let hi = u64::from(words[1].load(Ordering::Relaxed));
-  f64::from_bits(lo | (hi << 32))
+  let low = u64::from(words[0].load(Ordering::Relaxed));
+  let high = u64::from(words[1].load(Ordering::Relaxed));
+  f64::from_bits(low | (high << 32))
 }
 
 fn sample_frame(image: Arc<SafeImage>, ack_seq: u32) -> FrameUpdate {
@@ -197,8 +197,8 @@ fn frame_slot_grows_uncapped_telemetry_bursts_without_truncation() {
   let image = Arc::new(SafeImage::new(Size::new(4, 4)));
   let burst_count = if cfg!(miri) { 32 } else { 700 };
   let splits: Vec<OverlayRect> = (0..burst_count)
-    .map(|idx| {
-      let id = u32::try_from(idx % 64).unwrap();
+    .map(|index| {
+      let id = u32::try_from(index % 64).unwrap();
       OverlayRect::new(id, 4, Rect::new(Point::new(0, 0), Size::new(2, 2)))
     })
     .collect();
@@ -239,18 +239,18 @@ fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() 
   // retained without shrinking, while strictly exceeding the threshold trims back on reclaim.
   let exact_threshold_workers: Vec<ActiveWorker> = (0..(TELEMETRY_SHRINK_THRESHOLD_WORDS
     / ACTIVE_WORKER_WORDS))
-    .map(|idx| ActiveWorker {
-      worker_id: u32::try_from(idx % 64).unwrap(),
+    .map(|index| ActiveWorker {
+      worker_id: u32::try_from(index % 64).unwrap(),
       pass_index: 5,
-      task_id: u32::try_from(idx + 1).unwrap(),
+      task_id: u32::try_from(index + 1).unwrap(),
       bounds: Rect::new(Point::new(0, 0), Size::new(2, 2)),
       cursor: None,
     })
     .collect();
   let burst_count = 3_400;
   let splits: Vec<OverlayRect> = (0..burst_count)
-    .map(|idx| {
-      let id = u32::try_from(idx % 64).unwrap();
+    .map(|index| {
+      let id = u32::try_from(index % 64).unwrap();
       OverlayRect::new(id, 4, Rect::new(Point::new(0, 0), Size::new(2, 2)))
     })
     .collect();

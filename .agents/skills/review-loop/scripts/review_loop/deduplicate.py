@@ -18,8 +18,8 @@ FINDING_SCHEMA: dict[str, object] = schema.object_schema(
           "disposition": schema.enum_field(("auto_fix", "needs_decision")),
           "severity": schema.SEVERITY_FIELD,
           "file": schema.STR_FIELD,
-          "line_start": schema.POS_INT_FIELD,
-          "line_end": schema.POS_INT_FIELD,
+          "line_start": schema.POSITIVE_INT_FIELD,
+          "line_end": schema.POSITIVE_INT_FIELD,
           "symbol": schema.STR_FIELD,
           "title": schema.STR_FIELD,
           "reachability": schema.STR_FIELD,
@@ -53,7 +53,7 @@ MIN_TOKEN_LENGTH = 2
 MAX_TRAILING_LOC_SEGMENTS = 2
 MIN_CONTAINMENT_SHARED_TOKENS = 4
 MIN_CROSS_SYMBOL_TITLE_TOKENS = 6
-MIN_SYM_MENTION_DEFECT_TOKENS = 2
+MIN_SYMBOL_MENTION_DEFECT_TOKENS = 2
 CONTAINMENT_NUMERATOR = 3
 CONTAINMENT_DENOMINATOR = 5
 
@@ -105,15 +105,15 @@ def aggregate_findings(
   root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
   clusters: list[list[_IndexedFinding]] = []
 
-  for lens_idx, (lens_spec, res) in enumerate(zip(lenses, results, strict=True)):
-    raw_findings = res.get("findings")
+  for lens_index, (lens_spec, result) in enumerate(zip(lenses, results, strict=True)):
+    raw_findings = result.get("findings")
     if not isinstance(raw_findings, list):
       continue
     for raw_item in cast("list[object]", raw_findings):
       if not isinstance(raw_item, Mapping):
         continue
       indexed = _index_finding(
-        lens_idx,
+        lens_index,
         lens_spec.role_title,
         cast("Mapping[str, object]", raw_item),
         root_prefix,
@@ -151,11 +151,11 @@ def merge_promoted_auto_fixes(
   root_prefix = f"{repo_root.resolve().as_posix().rstrip('/')}/"
   surviving_count = len(surviving_auto)
   clusters: list[list[_IndexedFinding]] = [
-    [_index_finding(idx - surviving_count, "", item, root_prefix, stage_tier=0)]
-    for idx, item in enumerate(surviving_auto)
+    [_index_finding(i - surviving_count, "", item, root_prefix, stage_tier=0)]
+    for i, item in enumerate(surviving_auto)
   ]
-  for prom_idx, prom_item in enumerate(promoted_auto):
-    indexed = _index_finding(prom_idx, "", prom_item, root_prefix, stage_tier=1)
+  for promoted_index, prom_item in enumerate(promoted_auto):
+    indexed = _index_finding(promoted_index, "", prom_item, root_prefix, stage_tier=1)
     matched_cluster = next((c for c in clusters if _can_join_cluster(c, indexed)), None)
     if matched_cluster is None:
       clusters.append([indexed])
@@ -181,7 +181,7 @@ class _IndexedFinding:
   line_start: int
   line_end: int
   norm_symbol: str
-  sym_tokens: frozenset[str]
+  symbol_tokens: frozenset[str]
   norm_title: str
   title_tokens: frozenset[str]
   defect_tokens: frozenset[str]
@@ -205,8 +205,8 @@ def _index_finding(
   symbol = str(finding.get("symbol", "")).strip()
   norm_symbol = symbol.rsplit("::", 1)[-1].rsplit(".", 1)[-1].rstrip("_").lower()
   file_tokens = _tokenize(file_key)
-  sym_tokens = _tokenize(symbol) - file_tokens
-  excluded = file_tokens | sym_tokens
+  symbol_tokens = _tokenize(symbol) - file_tokens
+  excluded = file_tokens | symbol_tokens
 
   title = str(finding.get("title", "")).strip()
   title_tokens = _tokenize(title) - file_tokens
@@ -222,7 +222,7 @@ def _index_finding(
     line_start=line_start,
     line_end=line_end,
     norm_symbol=norm_symbol,
-    sym_tokens=sym_tokens,
+    symbol_tokens=symbol_tokens,
     norm_title=title.lower(),
     title_tokens=title_tokens,
     defect_tokens=defect_tokens,
@@ -231,17 +231,17 @@ def _index_finding(
 
 
 def _normalize_file_key(raw_file: str, root_prefix: str) -> str:
-  cleaned = _strip_line_col_suffix(raw_file.strip().replace("\\", "/"))
+  cleaned = _strip_line_column_suffix(raw_file.strip().replace("\\", "/"))
   if cleaned.lower().startswith(root_prefix.lower()):
     cleaned = cleaned[len(root_prefix) :]
   return cleaned.removeprefix("./").lstrip("/")
 
 
-def _strip_line_col_suffix(value: str) -> str:
+def _strip_line_column_suffix(value: str) -> str:
   result = value
   for _ in range(MAX_TRAILING_LOC_SEGMENTS):
-    head, sep, tail = result.rpartition(":")
-    if sep and head and tail.isascii() and tail.isdigit():
+    head, separator, tail = result.rpartition(":")
+    if separator and head and tail.isascii() and tail.isdigit():
       result = head
     else:
       break
@@ -250,27 +250,27 @@ def _strip_line_col_suffix(value: str) -> str:
 
 def _tokenize(text: str) -> frozenset[str]:
   tokens: set[str] = set()
-  buf: list[str] = []
-  prev = ""
-  for ch in text:
-    if not (ch.isascii() and ch.isalnum()):
-      _emit_token(buf, tokens)
-      prev = ""
+  buffer: list[str] = []
+  previous = ""
+  for char in text:
+    if not (char.isascii() and char.isalnum()):
+      _emit_token(buffer, tokens)
+      previous = ""
       continue
-    if prev and (prev.islower() or prev.isdigit()) and ch.isupper():
-      _emit_token(buf, tokens)
-    buf.append(ch.lower())
-    prev = ch
-  _emit_token(buf, tokens)
+    if previous and (previous.islower() or previous.isdigit()) and char.isupper():
+      _emit_token(buffer, tokens)
+    buffer.append(char.lower())
+    previous = char
+  _emit_token(buffer, tokens)
   return frozenset(tokens)
 
 
-def _emit_token(buf: list[str], tokens: set[str]) -> None:
-  if len(buf) >= MIN_TOKEN_LENGTH:
-    word = "".join(buf)
+def _emit_token(buffer: list[str], tokens: set[str]) -> None:
+  if len(buffer) >= MIN_TOKEN_LENGTH:
+    word = "".join(buffer)
     if word not in STOP_WORDS:
       tokens.add(word)
-  buf.clear()
+  buffer.clear()
 
 
 def _can_join_cluster(
@@ -330,15 +330,15 @@ def _mentions_specific_symbol(left: _IndexedFinding, right: _IndexedFinding) -> 
   non_empty = left if left.norm_symbol else right
   empty = right if left.norm_symbol else left
   return (
-    bool(non_empty.sym_tokens)
-    and non_empty.sym_tokens <= empty.title_tokens
-    and len(left.defect_tokens & right.defect_tokens) >= MIN_SYM_MENTION_DEFECT_TOKENS
+    bool(non_empty.symbol_tokens)
+    and non_empty.symbol_tokens <= empty.title_tokens
+    and len(left.defect_tokens & right.defect_tokens) >= MIN_SYMBOL_MENTION_DEFECT_TOKENS
   )
 
 
 def _are_direct_duplicates(left: _IndexedFinding, right: _IndexedFinding) -> bool:
   min_shared = (
-    MIN_SYM_MENTION_DEFECT_TOKENS
+    MIN_SYMBOL_MENTION_DEFECT_TOKENS
     if left.raw.get("disposition") != right.raw.get("disposition")
     else 1
   )
@@ -428,7 +428,7 @@ def _resolve_cluster_location(
   cluster: Sequence[_IndexedFinding],
   best: _IndexedFinding,
 ) -> tuple[int, int, str]:
-  raw_best_sym = str(best.raw.get("symbol", "")).strip()
+  raw_best_symbol = str(best.raw.get("symbol", "")).strip()
   anchor = (
     best
     if best.norm_symbol
@@ -438,7 +438,7 @@ def _resolve_cluster_location(
       default=best,
     )
   )
-  symbol = raw_best_sym or str(anchor.raw.get("symbol", "")).strip()
+  symbol = raw_best_symbol or str(anchor.raw.get("symbol", "")).strip()
   located = [m for m in cluster if m.norm_symbol] if anchor.norm_symbol else list(cluster)
   min_start = min(m.line_start for m in located)
   max_end = max(m.line_end for m in located)
@@ -480,9 +480,9 @@ def _resolve_cluster_recommendation(
 
 def _representative_priority(item: _IndexedFinding) -> tuple[int, int, int, int]:
   is_decision = 1 if item.raw.get("disposition") == "needs_decision" else 0
-  sev_score = -SEVERITY_RANK.get(str(item.raw.get("severity", "low")), 3)
+  severity_score = -SEVERITY_RANK.get(str(item.raw.get("severity", "low")), 3)
   detail_len = len(str(item.raw.get("reachability", ""))) + len(str(item.raw.get("why", "")))
-  return (is_decision, sev_score, detail_len, -item.lens_index)
+  return (is_decision, severity_score, detail_len, -item.lens_index)
 
 
 def _finding_sort_key(entry: Mapping[str, object]) -> tuple[int, str, int, str]:

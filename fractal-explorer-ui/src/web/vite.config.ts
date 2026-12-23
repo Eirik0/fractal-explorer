@@ -127,16 +127,16 @@ function attachWebDevMiddleware(
   stageDir: string,
   coiHeaders: boolean,
 ): void {
-  server.middlewares.use((req: IncomingMessage, res: ServerResponse, next) => {
-    const urlPath = req.url?.split("?", 1)[0];
+  server.middlewares.use((request: IncomingMessage, response: ServerResponse, next) => {
+    const urlPath = request.url?.split("?", 1)[0];
     if (urlPath === `/${THREADED_WASM_NAME}` || urlPath === `/${SINGLE_WASM_NAME}`) {
       const filePath = resolve(stageDir, urlPath.slice(1));
       if (existsSync(filePath)) {
         if (coiHeaders) {
-          writeCoiHeaders(res);
+          writeCoiHeaders(response);
         }
-        res.setHeader("Content-Type", "application/wasm");
-        res.end(readFileSync(filePath));
+        response.setHeader("Content-Type", "application/wasm");
+        response.end(readFileSync(filePath));
         return;
       }
     }
@@ -144,8 +144,8 @@ function attachWebDevMiddleware(
   });
 }
 
-function writeCoiHeaders(res: ServerResponse): void {
+function writeCoiHeaders(response: ServerResponse): void {
   for (const [headerName, headerValue] of Object.entries(CROSS_ORIGIN_ISOLATION_HEADERS)) {
-    res.setHeader(headerName, headerValue);
+    response.setHeader(headerName, headerValue);
   }
 }

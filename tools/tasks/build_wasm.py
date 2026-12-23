@@ -25,7 +25,7 @@ WASM_STACK_ALIGNMENT = 16
 WASM_HEADER_V1 = b"\x00asm\x01\x00\x00\x00"
 WASM_SECTION_IMPORT = 2
 WASM_SECTION_EXPORT = 7
-WASM_IMPORT_KIND_FUNC = 0x00
+WASM_IMPORT_KIND_FUNCTION = 0x00
 WASM_IMPORT_KIND_TABLE = 0x01
 WASM_IMPORT_KIND_MEMORY = 0x02
 WASM_IMPORT_KIND_GLOBAL = 0x03
@@ -110,11 +110,11 @@ def run_cli(
   repo_root: Path = REPO_ROOT,
   runner: CargoRunner | None = None,
   out_stream: TextIO | None = None,
-  err_stream: TextIO | None = None,
+  error_stream: TextIO | None = None,
 ) -> int:
   """Parse CLI arguments, compile requested `.wasm` targets, and return `0`, `1`, or `2`."""
   stdout = sys.stdout if out_stream is None else out_stream
-  stderr = sys.stderr if err_stream is None else err_stream
+  stderr = sys.stderr if error_stream is None else error_stream
   parsed = _parse_args(sys.argv[1:] if argv is None else argv, stderr)
   if parsed is None:
     return 2
@@ -135,17 +135,17 @@ def run_cli(
     TypeError,
     ValueError,
     subprocess.TimeoutExpired,
-  ) as err:
-    stderr.write(f"build-wasm error: {err}\n")
+  ) as error:
+    stderr.write(f"build-wasm error: {error}\n")
     return 1
 
   for mode, artifact_path in built.items():
-    rel = (
+    relative_path = (
       artifact_path.relative_to(repo_root).as_posix()
       if artifact_path.is_relative_to(repo_root)
       else artifact_path.as_posix()
     )
-    stdout.write(f"build-wasm ({mode}, {profile}): {rel}\n")
+    stdout.write(f"build-wasm ({mode}, {profile}): {relative_path}\n")
   return 0
 
 
@@ -158,7 +158,7 @@ def build_wasm_artifacts(
   runner: CargoRunner | None = None,
 ) -> dict[WasmMode, Path]:
   """Compile isolated threaded and/or single-threaded `.wasm` artifacts and verify magic headers."""
-  wasm_cfg = load_wasm_build_config(repo_root / "project.toml")
+  wasm_config = load_wasm_build_config(repo_root / "project.toml")
   nightly = load_nightly_toolchain(repo_root / ".github" / "ci.toml")
   cargo_exe = "cargo" if runner is not None else git_cli.resolve_executable("cargo")
   active_runner = _default_cargo_runner if runner is None else runner
@@ -173,7 +173,7 @@ def build_wasm_artifacts(
 
   specs = tuple(
     WasmBuildSpec(
-      config=wasm_cfg,
+      config=wasm_config,
       nightly_toolchain=nightly,
       mode=mode,
       profile=profile,
@@ -197,7 +197,7 @@ def build_wasm_artifacts(
   for mode in modes:
     artifact = built_artifacts[mode]
     if resolved_stage is not None:
-      staged = resolved_stage / f"{wasm_cfg.artifact_name}_{mode}.wasm"
+      staged = resolved_stage / f"{wasm_config.artifact_name}_{mode}.wasm"
       shutil.copy2(artifact, staged)
       outputs[mode] = staged
     else:
@@ -208,13 +208,13 @@ def build_wasm_artifacts(
 def load_wasm_build_config(project_toml_path: Path) -> WasmBuildConfig:
   """Read and validate the declarative `[wasm]` table from `project.toml`."""
   if not project_toml_path.is_file():
-    msg = f"Missing project manifest '{project_toml_path}'"
-    raise FileNotFoundError(msg)
-  doc = decoders.load_toml_object(project_toml_path.read_text(encoding="utf-8"))
-  raw_wasm = doc.get("wasm")
+    message = f"Missing project manifest '{project_toml_path}'"
+    raise FileNotFoundError(message)
+  document = decoders.load_toml_object(project_toml_path.read_text(encoding="utf-8"))
+  raw_wasm = document.get("wasm")
   if not isinstance(raw_wasm, Mapping):
-    msg = f"Missing [wasm] table in '{project_toml_path}'"
-    raise TypeError(msg)
+    message = f"Missing [wasm] table in '{project_toml_path}'"
+    raise TypeError(message)
   table = cast("Mapping[str, object]", raw_wasm)
 
   package = _require_str(table, "package")
@@ -222,8 +222,8 @@ def load_wasm_build_config(project_toml_path: Path) -> WasmBuildConfig:
   threaded_dir = _require_str(table, "threaded_target_dir")
   single_dir = _require_str(table, "single_target_dir")
   if threaded_dir == single_dir:
-    msg = "threaded_target_dir and single_target_dir must be isolated directories"
-    raise ValueError(msg)
+    message = "threaded_target_dir and single_target_dir must be isolated directories"
+    raise ValueError(message)
 
   initial_mem = _require_int(table, "initial_memory_bytes")
   max_mem = _require_int(table, "max_memory_bytes")
@@ -244,17 +244,17 @@ def load_wasm_build_config(project_toml_path: Path) -> WasmBuildConfig:
 def load_nightly_toolchain(ci_toml_path: Path) -> str:
   """Read `RUST_NIGHTLY_TOOLCHAIN` from `.github/ci.toml`."""
   if not ci_toml_path.is_file():
-    msg = f"Missing CI manifest '{ci_toml_path}'"
-    raise FileNotFoundError(msg)
-  doc = decoders.load_toml_object(ci_toml_path.read_text(encoding="utf-8"))
-  raw_env = doc.get("env")
+    message = f"Missing CI manifest '{ci_toml_path}'"
+    raise FileNotFoundError(message)
+  document = decoders.load_toml_object(ci_toml_path.read_text(encoding="utf-8"))
+  raw_env = document.get("env")
   if not isinstance(raw_env, Mapping):
-    msg = f"Missing [env] table in '{ci_toml_path}'"
-    raise TypeError(msg)
+    message = f"Missing [env] table in '{ci_toml_path}'"
+    raise TypeError(message)
   pin = _require_str(cast("Mapping[str, object]", raw_env), "RUST_NIGHTLY_TOOLCHAIN")
   if not pin.startswith("nightly-"):
-    msg = f"RUST_NIGHTLY_TOOLCHAIN must start with 'nightly-', got '{pin}'"
-    raise ValueError(msg)
+    message = f"RUST_NIGHTLY_TOOLCHAIN must start with 'nightly-', got '{pin}'"
+    raise ValueError(message)
   return pin
 
 
@@ -334,11 +334,11 @@ def _run_single_build(
   spec: WasmBuildSpec,
   runner: CargoRunner,
 ) -> Path:
-  cmd = build_cargo_command(cargo_exe, spec)
-  code = runner(cmd, repo_root)
+  command = build_cargo_command(cargo_exe, spec)
+  code = runner(command, repo_root)
   if code != 0:
-    msg = f"cargo build ({spec.mode}, {spec.profile}) failed with exit code {code}"
-    raise RuntimeError(msg)
+    message = f"cargo build ({spec.mode}, {spec.profile}) failed with exit code {code}"
+    raise RuntimeError(message)
 
   target_dir = (
     spec.config.threaded_target_dir if spec.mode == "threaded" else spec.config.single_target_dir
@@ -355,88 +355,88 @@ def _default_cargo_runner(argv: Sequence[str], cwd: Path) -> int:
   clean_env = {
     key: value for key, value in os.environ.items() if key not in SCRUBBED_CARGO_ENV_KEYS
   }
-  proc = subprocess.run(
+  process = subprocess.run(
     list(argv),
     cwd=cwd,
     env=clean_env,
     check=False,
     timeout=BUILD_TIMEOUT_SECONDS,
   )
-  return proc.returncode
+  return process.returncode
 
 
 @dataclasses.dataclass(frozen=True)
 class _WasmAbiSummary:
   memory_imports: dict[tuple[str, str], int]
-  func_imports: set[tuple[str, str]]
+  function_imports: set[tuple[str, str]]
   exports: set[str]
 
 
 def _verify_wasm_binary(artifact: Path, mode: WasmMode) -> None:
   if not artifact.is_file():
-    msg = f"Expected WebAssembly artifact '{artifact}' was not produced"
-    raise FileNotFoundError(msg)
+    message = f"Expected WebAssembly artifact '{artifact}' was not produced"
+    raise FileNotFoundError(message)
   summary = _scan_wasm_abi_sections(artifact.read_bytes(), artifact)
   memory_flags = summary.memory_imports.get(ENV_MEMORY_IMPORT)
   expected_flags = (
     WASM_LIMITS_SHARED_BOUNDED if mode == "threaded" else WASM_LIMITS_UNSHARED_BOUNDED
   )
   if memory_flags != expected_flags:
-    msg = (
+    message = (
       f"Artifact '{artifact}' ({mode}) expected env.memory limits flags "
       f"0x{expected_flags:02x}, got {memory_flags!r}"
     )
-    raise ValueError(msg)
+    raise ValueError(message)
 
-  has_clock = SINGLE_CLOCK_IMPORT in summary.func_imports
+  has_clock = SINGLE_CLOCK_IMPORT in summary.function_imports
   if mode == "threaded" and has_clock:
-    msg = f"Threaded artifact '{artifact}' must not import env.nowMicros"
-    raise ValueError(msg)
+    message = f"Threaded artifact '{artifact}' must not import env.nowMicros"
+    raise ValueError(message)
   if mode == "single" and not has_clock:
-    msg = f"Single-threaded artifact '{artifact}' is missing required env.nowMicros import"
-    raise ValueError(msg)
+    message = f"Single-threaded artifact '{artifact}' is missing required env.nowMicros import"
+    raise ValueError(message)
 
   if mode == "threaded":
-    missing_tls = [sym for sym in THREADED_TLS_EXPORTS if sym not in summary.exports]
+    missing_tls = [symbol for symbol in THREADED_TLS_EXPORTS if symbol not in summary.exports]
     if missing_tls:
-      msg = f"Threaded artifact '{artifact}' is missing required TLS exports: {missing_tls}"
-      raise ValueError(msg)
+      message = f"Threaded artifact '{artifact}' is missing required TLS exports: {missing_tls}"
+      raise ValueError(message)
   else:
-    leaked_tls = [sym for sym in THREADED_TLS_EXPORTS if sym in summary.exports]
+    leaked_tls = [symbol for symbol in THREADED_TLS_EXPORTS if symbol in summary.exports]
     if leaked_tls:
-      msg = f"Single-threaded artifact '{artifact}' leaked threaded TLS exports: {leaked_tls}"
-      raise ValueError(msg)
+      message = f"Single-threaded artifact '{artifact}' leaked threaded TLS exports: {leaked_tls}"
+      raise ValueError(message)
 
 
 def _scan_wasm_abi_sections(data: bytes, artifact: Path) -> _WasmAbiSummary:
   if not data.startswith(WASM_HEADER_V1):
-    msg = f"Artifact '{artifact}' does not start with WebAssembly v1 header"
-    raise ValueError(msg)
+    message = f"Artifact '{artifact}' does not start with WebAssembly v1 header"
+    raise ValueError(message)
 
   memory_imports: dict[tuple[str, str], int] = {}
-  func_imports: set[tuple[str, str]] = set()
+  function_imports: set[tuple[str, str]] = set()
   exports: set[str] = set()
 
-  pos = len(WASM_HEADER_V1)
-  while pos < len(data):
-    section_id = data[pos]
-    section_len, payload_start = _read_leb128_u32(data, pos + 1)
+  offset = len(WASM_HEADER_V1)
+  while offset < len(data):
+    section_id = data[offset]
+    section_len, payload_start = _read_leb128_u32(data, offset + 1)
     section_end = payload_start + section_len
     if section_end > len(data):
-      msg = f"Truncated WebAssembly section {section_id} in '{artifact}'"
-      raise ValueError(msg)
+      message = f"Truncated WebAssembly section {section_id} in '{artifact}'"
+      raise ValueError(message)
     payload = data[payload_start:section_end]
     if section_id == WASM_SECTION_IMPORT:
-      sec_memories, sec_functions = _parse_import_section(payload)
-      memory_imports.update(sec_memories)
-      func_imports.update(sec_functions)
+      section_memories, section_functions = _parse_import_section(payload)
+      memory_imports.update(section_memories)
+      function_imports.update(section_functions)
     elif section_id == WASM_SECTION_EXPORT:
       exports.update(_parse_export_section(payload))
-    pos = section_end
+    offset = section_end
 
   return _WasmAbiSummary(
     memory_imports=memory_imports,
-    func_imports=func_imports,
+    function_imports=function_imports,
     exports=exports,
   )
 
@@ -445,98 +445,98 @@ def _parse_import_section(
   payload: bytes,
 ) -> tuple[dict[tuple[str, str], int], set[tuple[str, str]]]:
   memory_imports: dict[tuple[str, str], int] = {}
-  func_imports: set[tuple[str, str]] = set()
-  count, pos = _read_leb128_u32(payload, 0)
+  function_imports: set[tuple[str, str]] = set()
+  count, offset = _read_leb128_u32(payload, 0)
   for _ in range(count):
-    module_name, pos = _read_wasm_name(payload, pos)
-    field_name, pos = _read_wasm_name(payload, pos)
-    kind, flags, pos = _read_import_descriptor(payload, pos)
+    module_name, offset = _read_wasm_name(payload, offset)
+    field_name, offset = _read_wasm_name(payload, offset)
+    kind, flags, offset = _read_import_descriptor(payload, offset)
     if kind == WASM_IMPORT_KIND_MEMORY:
       memory_imports[(module_name, field_name)] = flags
-    elif kind == WASM_IMPORT_KIND_FUNC:
-      func_imports.add((module_name, field_name))
-  if pos != len(payload):
-    msg = "Trailing bytes in WebAssembly Import section"
-    raise ValueError(msg)
-  return memory_imports, func_imports
+    elif kind == WASM_IMPORT_KIND_FUNCTION:
+      function_imports.add((module_name, field_name))
+  if offset != len(payload):
+    message = "Trailing bytes in WebAssembly Import section"
+    raise ValueError(message)
+  return memory_imports, function_imports
 
 
 def _parse_export_section(payload: bytes) -> set[str]:
   exports: set[str] = set()
-  count, pos = _read_leb128_u32(payload, 0)
+  count, offset = _read_leb128_u32(payload, 0)
   for _ in range(count):
-    export_name, pos = _read_wasm_name(payload, pos)
-    if pos >= len(payload):
-      msg = "Truncated WebAssembly export descriptor"
-      raise ValueError(msg)
-    _, pos = _read_leb128_u32(payload, pos + 1)
+    export_name, offset = _read_wasm_name(payload, offset)
+    if offset >= len(payload):
+      message = "Truncated WebAssembly export descriptor"
+      raise ValueError(message)
+    _, offset = _read_leb128_u32(payload, offset + 1)
     exports.add(export_name)
-  if pos != len(payload):
-    msg = "Trailing bytes in WebAssembly Export section"
-    raise ValueError(msg)
+  if offset != len(payload):
+    message = "Trailing bytes in WebAssembly Export section"
+    raise ValueError(message)
   return exports
 
 
-def _read_import_descriptor(payload: bytes, pos: int) -> tuple[int, int, int]:
-  if pos >= len(payload):
-    msg = "Truncated WebAssembly import descriptor"
-    raise ValueError(msg)
-  kind = payload[pos]
-  pos += 1
-  if kind == WASM_IMPORT_KIND_FUNC:
-    _, pos = _read_leb128_u32(payload, pos)
-    return kind, 0, pos
+def _read_import_descriptor(payload: bytes, offset: int) -> tuple[int, int, int]:
+  if offset >= len(payload):
+    message = "Truncated WebAssembly import descriptor"
+    raise ValueError(message)
+  kind = payload[offset]
+  offset += 1
+  if kind == WASM_IMPORT_KIND_FUNCTION:
+    _, offset = _read_leb128_u32(payload, offset)
+    return kind, 0, offset
   if kind == WASM_IMPORT_KIND_MEMORY:
-    flags, pos = _skip_wasm_limits(payload, pos)
-    return kind, flags, pos
+    flags, offset = _skip_wasm_limits(payload, offset)
+    return kind, flags, offset
   if kind == WASM_IMPORT_KIND_TABLE:
-    if pos >= len(payload):
-      msg = "Truncated WebAssembly table import"
-      raise ValueError(msg)
-    _, pos = _skip_wasm_limits(payload, pos + 1)
-    return kind, 0, pos
+    if offset >= len(payload):
+      message = "Truncated WebAssembly table import"
+      raise ValueError(message)
+    _, offset = _skip_wasm_limits(payload, offset + 1)
+    return kind, 0, offset
   if kind == WASM_IMPORT_KIND_GLOBAL:
-    next_pos = pos + WASM_GLOBAL_TYPE_BYTES
-    if next_pos > len(payload):
-      msg = "Truncated WebAssembly global import"
-      raise ValueError(msg)
-    return kind, 0, next_pos
-  msg = f"Unsupported WebAssembly import descriptor kind {kind}"
-  raise ValueError(msg)
+    next_offset = offset + WASM_GLOBAL_TYPE_BYTES
+    if next_offset > len(payload):
+      message = "Truncated WebAssembly global import"
+      raise ValueError(message)
+    return kind, 0, next_offset
+  message = f"Unsupported WebAssembly import descriptor kind {kind}"
+  raise ValueError(message)
 
 
-def _skip_wasm_limits(payload: bytes, pos: int) -> tuple[int, int]:
-  flags, pos = _read_leb128_u32(payload, pos)
-  _, pos = _read_leb128_u32(payload, pos)
+def _skip_wasm_limits(payload: bytes, offset: int) -> tuple[int, int]:
+  flags, offset = _read_leb128_u32(payload, offset)
+  _, offset = _read_leb128_u32(payload, offset)
   if (flags & WASM_LIMITS_HAS_MAX_BIT) != 0:
-    _, pos = _read_leb128_u32(payload, pos)
-  return flags, pos
+    _, offset = _read_leb128_u32(payload, offset)
+  return flags, offset
 
 
-def _read_wasm_name(data: bytes, pos: int) -> tuple[str, int]:
-  length, pos = _read_leb128_u32(data, pos)
-  end = pos + length
+def _read_wasm_name(data: bytes, offset: int) -> tuple[str, int]:
+  length, offset = _read_leb128_u32(data, offset)
+  end = offset + length
   if end > len(data):
-    msg = "Truncated WebAssembly UTF-8 name"
-    raise ValueError(msg)
-  return data[pos:end].decode("utf-8"), end
+    message = "Truncated WebAssembly UTF-8 name"
+    raise ValueError(message)
+  return data[offset:end].decode("utf-8"), end
 
 
-def _read_leb128_u32(data: bytes, pos: int) -> tuple[int, int]:
+def _read_leb128_u32(data: bytes, offset: int) -> tuple[int, int]:
   result = 0
   shift = 0
   for _ in range(LEB128_MAX_BYTES_U32):
-    if pos >= len(data):
-      msg = "Truncated WebAssembly LEB128 integer"
-      raise ValueError(msg)
-    byte = data[pos]
-    pos += 1
+    if offset >= len(data):
+      message = "Truncated WebAssembly LEB128 integer"
+      raise ValueError(message)
+    byte = data[offset]
+    offset += 1
     result |= (byte & LEB128_VALUE_MASK) << shift
     if (byte & LEB128_CONTINUATION_BIT) == 0:
-      return result, pos
+      return result, offset
     shift += LEB128_SHIFT_BITS
-  msg = "Overlong WebAssembly u32 LEB128 integer"
-  raise ValueError(msg)
+  message = "Overlong WebAssembly u32 LEB128 integer"
+  raise ValueError(message)
 
 
 def _rustflags_config_arg(config: WasmBuildConfig, mode: WasmMode) -> str:
@@ -574,39 +574,41 @@ def _rustflags_config_arg(config: WasmBuildConfig, mode: WasmMode) -> str:
 
 def _validate_memory_bounds(initial_mem: int, max_mem: int, stack_bytes: int) -> None:
   if initial_mem <= 0 or initial_mem % WASM_PAGE_BYTES != 0:
-    msg = f"initial_memory_bytes ({initial_mem}) must be a positive multiple of {WASM_PAGE_BYTES}"
-    raise ValueError(msg)
+    message = (
+      f"initial_memory_bytes ({initial_mem}) must be a positive multiple of {WASM_PAGE_BYTES}"
+    )
+    raise ValueError(message)
   if (
     max_mem < initial_mem
     or max_mem > WASM_MAX_ADDRESS_SPACE_BYTES
     or max_mem % WASM_PAGE_BYTES != 0
   ):
-    msg = (
+    message = (
       f"max_memory_bytes ({max_mem}) must be a multiple of {WASM_PAGE_BYTES} "
       f"within {initial_mem}..={WASM_MAX_ADDRESS_SPACE_BYTES}"
     )
-    raise ValueError(msg)
+    raise ValueError(message)
   if stack_bytes <= 0 or stack_bytes % WASM_STACK_ALIGNMENT != 0 or stack_bytes >= initial_mem:
-    msg = (
+    message = (
       f"stack_size_bytes ({stack_bytes}) must be a positive multiple of {WASM_STACK_ALIGNMENT} "
       f"strictly less than initial_memory_bytes ({initial_mem})"
     )
-    raise ValueError(msg)
+    raise ValueError(message)
 
 
 def _require_str(table: Mapping[str, object], key: str) -> str:
   raw = table.get(key)
   if not isinstance(raw, str) or not raw.strip():
-    msg = f"Expected non-empty string for '{key}'"
-    raise ValueError(msg)
+    message = f"Expected non-empty string for '{key}'"
+    raise ValueError(message)
   return raw.strip()
 
 
 def _require_int(table: Mapping[str, object], key: str) -> int:
   raw = table.get(key)
   if isinstance(raw, bool) or not isinstance(raw, int):
-    msg = f"Expected integer for '{key}'"
-    raise TypeError(msg)
+    message = f"Expected integer for '{key}'"
+    raise TypeError(message)
   return raw
 
 

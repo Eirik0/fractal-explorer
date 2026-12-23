@@ -10,22 +10,26 @@ fn check_monotonic_bands_preserves_earliest_high_tier_and_propagates_spans() {
     BandEntry { name: "run", tier: 1u8, line: 12, span: Some(ByteSpan::new(40, 43)) },
   ];
   let app_path = RepoPath::new("src/app.ts");
-  let mut diags = Vec::new();
+  let mut diagnostics = Vec::new();
   check_monotonic_bands(
     &entries,
-    |entry, prev| {
-      let msg = format!("{} after {} (line {})", entry.name, prev.name, prev.line);
-      let diag = Diagnostic::error(&app_path, entry.line, "band", msg);
+    |entry, previous| {
+      let message = format!("{} after {} (line {})", entry.name, previous.name, previous.line);
+      let diagnostic = Diagnostic::error(&app_path, entry.line, "band", message);
       match entry.span {
-        Some(span) => diag.with_span(span),
-        None => diag,
+        Some(span) => diagnostic.with_span(span),
+        None => diagnostic,
       }
     },
-    &mut diags,
+    &mut diagnostics,
   );
 
-  assert_eq!(diags.len(), 1);
-  assert_eq!(diags[0].line, 12);
-  assert_eq!(diags[0].span, Some(ByteSpan::new(40, 43)));
-  assert!(diags[0].message.contains("run after helperA (line 5)"), "{}", diags[0].message);
+  assert_eq!(diagnostics.len(), 1);
+  assert_eq!(diagnostics[0].line, 12);
+  assert_eq!(diagnostics[0].span, Some(ByteSpan::new(40, 43)));
+  assert!(
+    diagnostics[0].message.contains("run after helperA (line 5)"),
+    "{}",
+    diagnostics[0].message
+  );
 }

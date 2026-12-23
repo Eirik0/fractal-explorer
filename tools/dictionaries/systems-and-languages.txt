@@ -4,6 +4,7 @@ acking
 acks
 acq
 asi
+asname
 asyncness
 autobins
 autoexamples
@@ -52,6 +53,7 @@ dvh
 dvw
 dyn
 elems
+elts
 embedder
 env
 ffi

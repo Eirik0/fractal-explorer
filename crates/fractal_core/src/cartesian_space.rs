@@ -116,13 +116,13 @@ impl CartesianSpace {
     }
 
     let max_center = center.x.abs().max(center.y.abs());
-    let max_dim = f64::from(image_size.width.max(image_size.height));
+    let max_dimension = f64::from(image_size.width.max(image_size.height));
     let min_scale = ((max_center * MIN_PIXEL_RELATIVE_STEP)
-      / (1.0 - max_dim * MIN_PIXEL_RELATIVE_STEP))
+      / (1.0 - max_dimension * MIN_PIXEL_RELATIVE_STEP))
       .max(f64::MIN_POSITIVE);
-    let max_scale = ((f64::MAX - max_center) * 0.5) / max_dim;
+    let max_scale = ((f64::MAX - max_center) * 0.5) / max_dimension;
     let (fallback_center, clamped_scale) = if max_scale < min_scale {
-      let max_allowed = f64::MAX - max_dim * min_scale;
+      let max_allowed = f64::MAX - max_dimension * min_scale;
       (
         Point::new(
           center.x.clamp(-max_allowed, max_allowed),

@@ -33,7 +33,7 @@ def _is_pinned_action(target: str) -> bool:
   return (
     bool(at and slash and owner and action and "@" not in action)
     and len(sha) == SHA1_HEX_LENGTH
-    and all(ch in HEX_LOWER_CHARS for ch in sha)
+    and all(char in HEX_LOWER_CHARS for char in sha)
   )
 
 
@@ -72,24 +72,31 @@ def _init_repo(repo: Path) -> None:
 
 
 def _read_live_host_metadata() -> tuple[str, str, str, tuple[Path, ...]]:
-  cargo_doc = decoders.load_toml_object(
+  cargo_document = decoders.load_toml_object(
     (config.REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
   )
-  ws_pkg = cast("dict[str, object]", cast("dict[str, object]", cargo_doc["workspace"])["package"])
-  repo_url = str(ws_pkg["repository"]).rstrip("/")
+  workspace_package = cast(
+    "dict[str, object]", cast("dict[str, object]", cargo_document["workspace"])["package"]
+  )
+  repo_url = str(workspace_package["repository"]).rstrip("/")
 
-  proj_doc = decoders.load_toml_object(
+  project_document = decoders.load_toml_object(
     (config.REPO_ROOT / "project.toml").read_text(encoding="utf-8")
   )
-  proj_name = str(cast("dict[str, object]", proj_doc["project"])["name"])
-  version_env = f"{proj_name.upper().replace('-', '_')}_VERSION"
-  host_pkgs = cast("list[str]", cast("dict[str, object]", proj_doc["topology"])["host_packages"])
-  host_crate = Path(host_pkgs[0]).name
+  project_name = str(cast("dict[str, object]", project_document["project"])["name"])
+  version_env = f"{project_name.upper().replace('-', '_')}_VERSION"
+  host_packages = cast(
+    "list[str]", cast("dict[str, object]", project_document["topology"])["host_packages"]
+  )
+  host_crate = Path(host_packages[0]).name
 
-  root_pkg = config.REPO_ROOT / "package.json"
-  root_pkg_doc = decoders.load_json_object(root_pkg.read_text(encoding="utf-8"))
-  workspaces = cast("list[str]", root_pkg_doc.get("workspaces", []))
-  npm_manifests = (root_pkg, *(config.REPO_ROOT / ws / "package.json" for ws in workspaces))
+  root_package = config.REPO_ROOT / "package.json"
+  root_package_document = decoders.load_json_object(root_package.read_text(encoding="utf-8"))
+  workspaces = cast("list[str]", root_package_document.get("workspaces", []))
+  npm_manifests = (
+    root_package,
+    *(config.REPO_ROOT / workspace / "package.json" for workspace in workspaces),
+  )
   return repo_url, version_env, host_crate, npm_manifests
 
 
@@ -101,26 +108,26 @@ def test_manifest_versions_and_release_workflow_invariants() -> None:
 
   for crate_manifest in sorted((config.REPO_ROOT / "crates").glob("*/Cargo.toml")):
     crate_data = decoders.load_toml_object(crate_manifest.read_text(encoding="utf-8"))
-    pkg = cast("dict[str, object]", crate_data["package"])
-    assert pkg.get("version") == {"workspace": True}
+    package = cast("dict[str, object]", crate_data["package"])
+    assert package.get("version") == {"workspace": True}
 
   bundle = release_scope.load_project_release_bundle(config.REPO_ROOT)
   assert bundle.primary_scope.is_scoped()
   assert bundle.pages is not None and bundle.pages.scope.is_scoped()
-  for sub in bundle.subprojects:
+  for subproject in bundle.subprojects:
     sub_major, sub_minor = release_scope.read_manifest_base_version(
-      config.REPO_ROOT, sub.manifest_path
+      config.REPO_ROOT, subproject.manifest_path
     )
     assert sub_major >= 0
     assert sub_minor >= 0
-    sub_manifest = config.REPO_ROOT / sub.manifest_path
+    sub_manifest = config.REPO_ROOT / subproject.manifest_path
     if sub_manifest.name == "Cargo.toml":
-      sub_doc = decoders.load_toml_object(sub_manifest.read_text(encoding="utf-8"))
-      if isinstance(sub_doc.get("workspace"), dict):
+      subproject_document = decoders.load_toml_object(sub_manifest.read_text(encoding="utf-8"))
+      if isinstance(subproject_document.get("workspace"), dict):
         for member_manifest in sorted((sub_manifest.parent / "crates").glob("*/Cargo.toml")):
-          member_doc = decoders.load_toml_object(member_manifest.read_text(encoding="utf-8"))
-          member_pkg = cast("dict[str, object]", member_doc["package"])
-          assert member_pkg.get("version") == {"workspace": True}
+          member_document = decoders.load_toml_object(member_manifest.read_text(encoding="utf-8"))
+          member_package = cast("dict[str, object]", member_document["package"])
+          assert member_package.get("version") == {"workspace": True}
 
   repo_url, version_env, host_crate, npm_manifests = _read_live_host_metadata()
   for npm_manifest in npm_manifests:
@@ -132,7 +139,7 @@ def test_manifest_versions_and_release_workflow_invariants() -> None:
   )
   assert f"{repo_url}/compare/HEAD...v0.1.1" in notes
 
-  live_cfg = config.load_config()
+  live_config = config.load_config()
   workflow_text = (config.REPO_ROOT / ".github" / "workflows" / "release.yaml").read_text(
     encoding="utf-8"
   )
@@ -155,9 +162,9 @@ def test_manifest_versions_and_release_workflow_invariants() -> None:
       f"{version_env}:",
       f"cargo test --locked -p {host_crate} --features embed-assets",
       f"cargo build --locked -p {host_crate} --release --features embed-assets",
-      f'NODE_VERSION: "{live_cfg.env["NODE_VERSION"]}"',
-      f'PYTHON_VERSION: "{live_cfg.env["PYTHON_VERSION"]}"',
-      f'RUST_NIGHTLY_TOOLCHAIN: "{live_cfg.env["RUST_NIGHTLY_TOOLCHAIN"]}"',
+      f'NODE_VERSION: "{live_config.env["NODE_VERSION"]}"',
+      f'PYTHON_VERSION: "{live_config.env["PYTHON_VERSION"]}"',
+      f'RUST_NIGHTLY_TOOLCHAIN: "{live_config.env["RUST_NIGHTLY_TOOLCHAIN"]}"',
       "--notes-file release-notes.md",
     )
   )
@@ -175,13 +182,13 @@ def test_workflows_partition_main_push_native_release_builds() -> None:
   _, _, host_crate, _ = _read_live_host_metadata()
   workflows_dir = config.REPO_ROOT / ".github" / "workflows"
   main_push_native_release_workflows = [
-    wf_path.name
-    for wf_path in sorted(workflows_dir.glob("*.yaml"))
-    for wf_text in (wf_path.read_text(encoding="utf-8"),)
-    if any(ln.rstrip() == "  push:" for ln in wf_text.splitlines())
-    and "cargo build" in wf_text
-    and host_crate in wf_text
-    and "--release" in wf_text
+    workflow_path.name
+    for workflow_path in sorted(workflows_dir.glob("*.yaml"))
+    for workflow_text in (workflow_path.read_text(encoding="utf-8"),)
+    if any(ln.rstrip() == "  push:" for ln in workflow_text.splitlines())
+    and "cargo build" in workflow_text
+    and host_crate in workflow_text
+    and "--release" in workflow_text
   ]
   assert main_push_native_release_workflows == ["release.yaml"]
 
@@ -213,9 +220,9 @@ def test_release_version_planning_first_parent_and_minor_reset(tmp_path: Path) -
   assert skip_plan.tag == "v0.1.0"
 
   _run_test_git(tmp_path, "switch", "-c", "feature")
-  for idx in range(3):
-    (tmp_path / f"f{idx}.txt").write_text(f"{idx}\n", encoding="utf-8")
-    _commit_all(tmp_path, f"feat {idx}")
+  for i in range(3):
+    (tmp_path / f"f{i}.txt").write_text(f"{i}\n", encoding="utf-8")
+    _commit_all(tmp_path, f"feat {i}")
   _run_test_git(tmp_path, "switch", "main")
   _run_test_git(tmp_path, "merge", "--no-ff", "--no-gpg-sign", "feature", "-m", "merge feature")
   (tmp_path / "extra.txt").write_text("extra\n", encoding="utf-8")
@@ -314,23 +321,23 @@ def test_release_archive_packaging_and_sha256_checksums(tmp_path: Path) -> None:
 
 
 def test_release_verify_binary_version(monkeypatch: pytest.MonkeyPatch) -> None:
-  current_proc = subprocess.CompletedProcess(
+  current_process = subprocess.CompletedProcess(
     args=[], returncode=0, stdout="demo_app 0.1.151\n", stderr=""
   )
 
   def fake_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
-    return current_proc
+    return current_process
 
   monkeypatch.setattr(release.subprocess, "run", fake_run)
   release.verify_binary_version(Path("demo_app"), "0.1.151")
 
-  current_proc = subprocess.CompletedProcess(
+  current_process = subprocess.CompletedProcess(
     args=[], returncode=0, stdout="demo_app 0.1.0\n", stderr=""
   )
   with pytest.raises(RuntimeError, match=r"Expected 'demo_app 0\.1\.151'"):
     release.verify_binary_version(Path("demo_app"), "0.1.151")
 
-  current_proc = subprocess.CompletedProcess(args=[], returncode=2, stdout="", stderr="failed")
+  current_process = subprocess.CompletedProcess(args=[], returncode=2, stdout="", stderr="failed")
   with pytest.raises(RuntimeError, match="exit=2"):
     release.verify_binary_version(Path("demo_app"), "0.1.151")
 
@@ -385,10 +392,10 @@ def test_release_cli_exit_codes(
     '[release]\narchive_prefix = "demo_app"\nbinary_name = "demo_app"\n',
     encoding="utf-8",
   )
-  rel_dir = tmp_path / "target" / "release"
-  rel_dir.mkdir(parents=True)
-  (rel_dir / "demo_app.exe").write_bytes(b"MZ")
-  (rel_dir / "demo_app").write_bytes(b"ELF")
+  release_dir = tmp_path / "target" / "release"
+  release_dir.mkdir(parents=True)
+  (release_dir / "demo_app.exe").write_bytes(b"MZ")
+  (release_dir / "demo_app").write_bytes(b"ELF")
   dist_dir = tmp_path / "dist"
   verified: list[tuple[Path, str]] = []
 
@@ -409,8 +416,8 @@ def test_release_cli_exit_codes(
     == 0
   )
   assert verified == [
-    (rel_dir / "demo_app.exe", "0.1.151"),
-    (rel_dir / "demo_app", "0.1.151"),
+    (release_dir / "demo_app.exe", "0.1.151"),
+    (release_dir / "demo_app", "0.1.151"),
   ]
   assert release.run_cli(["checksums", str(dist_dir)], out_stream=io.StringIO()) == 0
   assert (dist_dir / "SHA256SUMS.txt").is_file()
@@ -427,8 +434,10 @@ def test_release_cli_exit_codes(
   )
   assert notes_file.read_bytes() == b"# v0.1.152 (v0.1.151)\n"
 
-  assert release.run_cli(["invalid"], err_stream=io.StringIO()) == 2
-  assert release.run_cli(["checksums", str(tmp_path / "empty_dist")], err_stream=io.StringIO()) == 1
+  assert release.run_cli(["invalid"], error_stream=io.StringIO()) == 2
+  assert (
+    release.run_cli(["checksums", str(tmp_path / "empty_dist")], error_stream=io.StringIO()) == 1
+  )
 
 
 def test_render_release_notes_formats_prs_commits_and_changelog(
@@ -603,8 +612,8 @@ def test_scoped_release_gate_and_subproject_tag_plans(
   assert skipped_primary.tag == "v0.2.0"
   assert skipped_primary.skip_reason is not None
 
-  subs_after_lint = release.compute_subproject_tag_plans(tmp_path)
-  assert [(s.id, s.should_tag, s.tag) for s in subs_after_lint] == [
+  subprojects_after_lint = release.compute_subproject_tag_plans(tmp_path)
+  assert [(s.id, s.should_tag, s.tag) for s in subprojects_after_lint] == [
     ("tarski", True, "tarski/v0.1.1"),
     ("vscode-ext", False, "vscode-ext/v0.1.0"),
   ]
@@ -616,8 +625,8 @@ def test_scoped_release_gate_and_subproject_tag_plans(
   ui_release = release.compute_release_plan(tmp_path)
   assert ui_release.should_release is True
   assert ui_release.tag == "v0.2.1"
-  subs_after_ui = release.compute_subproject_tag_plans(tmp_path)
-  assert all(not sub.should_tag for sub in subs_after_ui)
+  subprojects_after_ui = release.compute_subproject_tag_plans(tmp_path)
+  assert all(not subproject.should_tag for subproject in subprojects_after_ui)
 
   # Minor bump in subproject manifest resets patch to .0.
   (tmp_path / "tools" / "tarski" / "Cargo.toml").write_text(
@@ -625,9 +634,9 @@ def test_scoped_release_gate_and_subproject_tag_plans(
     encoding="utf-8",
   )
   _commit_all(tmp_path, "bump tarski minor floor")
-  subs_after_minor = release.compute_subproject_tag_plans(tmp_path)
-  assert subs_after_minor[0].should_tag is True
-  assert subs_after_minor[0].tag == "tarski/v0.2.0"
+  subprojects_after_minor = release.compute_subproject_tag_plans(tmp_path)
+  assert subprojects_after_minor[0].should_tag is True
+  assert subprojects_after_minor[0].tag == "tarski/v0.2.0"
 
   # CLI plan writes both release and subproject outputs cleanly.
   gh_output = tmp_path / "gh_output.txt"
@@ -636,7 +645,7 @@ def test_scoped_release_gate_and_subproject_tag_plans(
   monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(gh_summary))
   monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
   stdout = io.StringIO()
-  assert release.run_cli(["plan"], out_stream=stdout, err_stream=io.StringIO()) == 0
+  assert release.run_cli(["plan"], out_stream=stdout, error_stream=io.StringIO()) == 0
   out_text = gh_output.read_text(encoding="utf-8")
   assert "should_release=true\n" in out_text
   assert "has_subproject_tags=true\n" in out_text

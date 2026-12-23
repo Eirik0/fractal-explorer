@@ -1,12 +1,13 @@
 //! Single-parse Rust language frontend combining comments, `proof-ref:`, spacing, outline,
 //! attributes, doc-link, and AST hygiene checks in one `syn::parse_file` pass.
 
-mod attr_order;
-mod attrs;
+mod attribute_order;
+mod attributes;
 mod derives;
 mod docs;
 mod hygiene;
 mod imports;
+mod naming;
 mod outline;
 mod safety;
 mod spacing;
@@ -24,57 +25,58 @@ use crate::rules::comments::{
   scan_rust_comment_spans,
 };
 use crate::rules::proofs::ProofRefTracker;
-use crate::rules::text_fix::{LineIndex, SourceLineCtx};
+use crate::rules::text_fix::{LineIndex, SourceLineContext};
 
 pub(super) struct RustFileContext<'a> {
-  pub(super) cfg: &'a TarskiConfig,
+  pub(super) config: &'a TarskiConfig,
   pub(super) crate_roots: &'a BTreeSet<String>,
   pub(super) external_crates: Option<&'a BTreeSet<String>>,
 }
 
 pub(super) fn check_rust_file(
   file: (&RepoPath, &str),
-  ctx: &RustFileContext<'_>,
+  context: &RustFileContext<'_>,
   mounted_paths_by_crate: &mut CrateMountMap,
   proof_tracker: Option<&mut ProofRefTracker<'_>>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let (rel, content) = file;
-  let is_test = is_test_like_path(rel.as_str());
-  let is_test_suite = is_test_suite_path(rel.as_str());
-  let spanned_comments = scan_rust_comment_spans(content);
+  let (path, source) = file;
+  let is_test = is_test_like_path(path.as_str());
+  let is_test_suite = is_test_suite_path(path.as_str());
+  let spanned_comments = scan_rust_comment_spans(source);
   for entry in &spanned_comments {
-    check_comment_text(rel, entry.line, &entry.text, diags);
+    check_comment_text(path, entry.line, &entry.text, diagnostics);
   }
   if let Some(tracker) = proof_tracker {
-    tracker.check_rust_comments((rel, content), &spanned_comments, !is_test, diags);
+    tracker.check_rust_comments((path, source), &spanned_comments, !is_test, diagnostics);
   }
 
-  let parsed = match syn::parse_file(content) {
+  let parsed = match syn::parse_file(source) {
     Ok(file) => file,
-    Err(err) => {
-      diags.push(Diagnostic::error(
-        rel,
-        err.span().start().line.max(1),
+    Err(error) => {
+      diagnostics.push(Diagnostic::error(
+        path,
+        error.span().start().line.max(1),
         "rust-syntax-error",
-        format!("Rust syntax error: {err}"),
+        format!("Rust syntax error: {error}"),
       ));
       return;
     }
   };
 
-  let line_index = LineIndex::new(content);
-  let src_ctx = SourceLineCtx { rel, source: content, lines: &line_index };
+  let line_index = LineIndex::new(source);
+  let source_context = SourceLineContext { path, source, lines: &line_index };
   let comment_spans: Vec<ByteSpan> = spanned_comments.iter().map(|c| c.span).collect();
-  spacing::check_rust_item_spacing(&src_ctx, &comment_spans, &parsed, diags);
+  spacing::check_rust_item_spacing(&source_context, &comment_spans, &parsed, diagnostics);
+  naming::check_rust_naming(path, source, &parsed, context.config, diagnostics);
   if is_test_suite {
-    attr_order::check_rust_attr_order(&src_ctx, &parsed, diags);
-    derives::check_rust_derives(&src_ctx, &parsed, diags);
+    attribute_order::check_rust_attribute_order(&source_context, &parsed, diagnostics);
+    derives::check_rust_derives(&source_context, &parsed, diagnostics);
   } else {
-    outline::check_rust_outline(&src_ctx, &parsed, ctx.external_crates, diags);
+    outline::check_rust_outline(&source_context, &parsed, context.external_crates, diagnostics);
   }
   if !is_test {
-    safety::check_rust_safety(&src_ctx, &parsed, diags);
+    safety::check_rust_safety(&source_context, &parsed, diagnostics);
   }
   let test_kind = if is_test_suite {
     RustFileTestKind::TestSuite
@@ -83,22 +85,29 @@ pub(super) fn check_rust_file(
   } else {
     RustFileTestKind::Prod
   };
-  let hygiene_ctx = RustHygieneContext { cfg: ctx.cfg, crate_roots: ctx.crate_roots, test_kind };
-  hygiene::check_rust_ast_hygiene(rel, &parsed, &hygiene_ctx, mounted_paths_by_crate, diags);
+  let hygiene_context =
+    RustHygieneContext { config: context.config, crate_roots: context.crate_roots, test_kind };
+  hygiene::check_rust_ast_hygiene(
+    path,
+    &parsed,
+    &hygiene_context,
+    mounted_paths_by_crate,
+    diagnostics,
+  );
 }
 
 pub(super) fn check_rust_proof_refs(
   file: (&RepoPath, &str),
   proof_tracker: &mut ProofRefTracker<'_>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let (rel, content) = file;
+  let (path, content) = file;
   let comments = scan_rust_comment_spans(content);
   proof_tracker.check_rust_comments(
-    (rel, content),
+    (path, content),
     &comments,
-    !is_test_like_path(rel.as_str()),
-    diags,
+    !is_test_like_path(path.as_str()),
+    diagnostics,
   );
 }
 

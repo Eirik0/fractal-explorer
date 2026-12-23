@@ -7,30 +7,30 @@ const MIN_BANNER_REPEAT: usize = 5;
 const BANNER_CHARS: &[char] = &['=', '-', '*', '~', '_'];
 
 #[must_use]
-pub fn is_test_like_path(rel: &str) -> bool {
-  let wrapped = format!("/{rel}");
-  let parent_dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
+pub fn is_test_like_path(path: &str) -> bool {
+  let wrapped = format!("/{path}");
+  let parent_dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
   wrapped.contains("/tests/")
     || wrapped.contains("/testing/")
     || wrapped.ends_with("/testing.rs")
     || wrapped.ends_with("/conftest.py")
     || has_test_suite_dir_segment(parent_dir)
-    || is_test_case_filename(rel)
+    || is_test_case_filename(path)
 }
 
 #[must_use]
-pub(crate) fn is_test_suite_path(rel: &str) -> bool {
-  let wrapped = format!("/{rel}");
+pub(crate) fn is_test_suite_path(path: &str) -> bool {
+  let wrapped = format!("/{path}");
   if wrapped.ends_with("/testing.rs")
-    || (wrapped.contains("/testing/") && !is_test_case_filename(rel))
+    || (wrapped.contains("/testing/") && !is_test_case_filename(path))
   {
     return false;
   }
-  is_test_like_path(rel)
+  is_test_like_path(path)
 }
 
-pub(crate) fn is_test_case_filename(rel: &str) -> bool {
-  rel.ends_with("_test.rs") || rel.ends_with("_test.ts") || rel.ends_with("_test.py")
+pub(crate) fn is_test_case_filename(path: &str) -> bool {
+  path.ends_with("_test.rs") || path.ends_with("_test.ts") || path.ends_with("_test.py")
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -44,64 +44,64 @@ pub(crate) struct SpannedComment {
 pub(crate) fn scan_rust_comment_spans(source: &str) -> Vec<SpannedComment> {
   let bytes = source.as_bytes();
   let mut comments = Vec::new();
-  let mut idx = 0;
+  let mut index = 0;
   let mut line = 1;
-  while idx < bytes.len() {
-    if bytes[idx] == b'\n' {
+  while index < bytes.len() {
+    if bytes[index] == b'\n' {
       line += 1;
-      idx += 1;
-    } else if bytes[idx..].starts_with(b"//") {
-      let start = idx;
-      while idx < bytes.len() && bytes[idx] != b'\n' {
-        idx += 1;
+      index += 1;
+    } else if bytes[index..].starts_with(b"//") {
+      let start = index;
+      while index < bytes.len() && bytes[index] != b'\n' {
+        index += 1;
       }
-      let end = if idx > start && bytes[idx - 1] == b'\r' { idx - 1 } else { idx };
+      let end = if index > start && bytes[index - 1] == b'\r' { index - 1 } else { index };
       comments.push(SpannedComment {
         line,
         span: ByteSpan::new(start, end),
-        text: source[start..idx].to_owned(),
+        text: source[start..index].to_owned(),
       });
-    } else if bytes[idx..].starts_with(b"/*") {
+    } else if bytes[index..].starts_with(b"/*") {
       let start_line = line;
-      let (end_idx, next_line) = consume_rust_block_comment(bytes, idx, line);
+      let (end_index, next_line) = consume_rust_block_comment(bytes, index, line);
       comments.push(SpannedComment {
         line: start_line,
-        span: ByteSpan::new(idx, end_idx),
-        text: source[idx..end_idx].to_owned(),
+        span: ByteSpan::new(index, end_index),
+        text: source[index..end_index].to_owned(),
       });
-      idx = end_idx;
+      index = end_index;
       line = next_line;
-    } else if let Some(end_raw) = try_consume_raw_string(bytes, idx) {
-      line += source[idx..end_raw].matches('\n').count();
-      idx = end_raw;
-    } else if let Some(end_char) = try_consume_char_or_byte_char_literal(source, bytes, idx) {
-      idx = end_char;
-    } else if bytes[idx] == b'"' {
-      let end_str = consume_double_quoted_string(bytes, idx + 1);
-      line += source[idx..end_str].matches('\n').count();
-      idx = end_str;
+    } else if let Some(end_raw) = try_consume_raw_string(bytes, index) {
+      line += source[index..end_raw].matches('\n').count();
+      index = end_raw;
+    } else if let Some(end_char) = try_consume_char_or_byte_char_literal(source, bytes, index) {
+      index = end_char;
+    } else if bytes[index] == b'"' {
+      let end_str = consume_double_quoted_string(bytes, index + 1);
+      line += source[index..end_str].matches('\n').count();
+      index = end_str;
     } else {
-      idx += 1;
+      index += 1;
     }
   }
   comments
 }
 
 pub(crate) fn check_comment_text(
-  rel: &RepoPath,
+  path: &RepoPath,
   line: usize,
   comment: &str,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  check_comment_text_with_span(rel, line, None, comment, diags);
+  check_comment_text_with_span(path, line, None, comment, diagnostics);
 }
 
 pub(crate) fn check_comment_text_with_span(
-  rel: &RepoPath,
+  path: &RepoPath,
   line: usize,
   span: Option<ByteSpan>,
   comment: &str,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let stripped = if comment.starts_with('#') {
     comment.trim_start_matches('#').trim()
@@ -109,36 +109,40 @@ pub(crate) fn check_comment_text_with_span(
     comment.trim_start_matches("//").trim_start_matches("/*").trim_end_matches("*/").trim()
   };
   if stripped.len() >= MIN_BANNER_REPEAT
-    && BANNER_CHARS.iter().any(|&ch| {
-      let pat: String = std::iter::repeat_n(ch, MIN_BANNER_REPEAT).collect();
-      stripped.contains(&pat)
+    && BANNER_CHARS.iter().any(|&character| {
+      let pattern: String = std::iter::repeat_n(character, MIN_BANNER_REPEAT).collect();
+      stripped.contains(&pattern)
     })
   {
-    let diag =
-      Diagnostic::error(rel, line, "comment-hygiene", "ASCII divider banner comment is forbidden.");
-    diags.push(match span {
-      Some(s) => diag.with_span(s),
-      None => diag,
+    let diagnostic = Diagnostic::error(
+      path,
+      line,
+      "comment-hygiene",
+      "ASCII divider banner comment is forbidden.",
+    );
+    diagnostics.push(match span {
+      Some(s) => diagnostic.with_span(s),
+      None => diagnostic,
     });
   }
   for marker in ["TODO", "FIXME"] {
-    let found = stripped.match_indices(marker).any(|(idx, _)| {
-      let before_ok = idx == 0 || !stripped.as_bytes()[idx - 1].is_ascii_alphanumeric();
-      let after_idx = idx + marker.len();
-      let after_ok =
-        after_idx == stripped.len() || matches!(stripped.as_bytes()[after_idx], b':' | b' ' | b'(');
+    let found = stripped.match_indices(marker).any(|(index, _)| {
+      let before_ok = index == 0 || !stripped.as_bytes()[index - 1].is_ascii_alphanumeric();
+      let after_index = index + marker.len();
+      let after_ok = after_index == stripped.len()
+        || matches!(stripped.as_bytes()[after_index], b':' | b' ' | b'(');
       before_ok && after_ok
     });
     if found {
-      let diag = Diagnostic::error(
-        rel,
+      let diagnostic = Diagnostic::error(
+        path,
         line,
         "comment-hygiene",
         format!("Untracked `{marker}` comment is forbidden; track items under `docs/plans/`."),
       );
-      diags.push(match span {
-        Some(s) => diag.with_span(s),
-        None => diag,
+      diagnostics.push(match span {
+        Some(s) => diagnostic.with_span(s),
+        None => diagnostic,
       });
       break;
     }
@@ -146,55 +150,55 @@ pub(crate) fn check_comment_text_with_span(
 }
 
 fn consume_rust_block_comment(bytes: &[u8], start: usize, start_line: usize) -> (usize, usize) {
-  let mut idx = start + 2;
+  let mut index = start + 2;
   let mut depth = 1usize;
   let mut line = start_line;
-  while idx < bytes.len() && depth > 0 {
-    if bytes[idx] == b'\n' {
+  while index < bytes.len() && depth > 0 {
+    if bytes[index] == b'\n' {
       line += 1;
-      idx += 1;
-    } else if bytes[idx..].starts_with(b"/*") {
+      index += 1;
+    } else if bytes[index..].starts_with(b"/*") {
       depth += 1;
-      idx += 2;
-    } else if bytes[idx..].starts_with(b"*/") {
+      index += 2;
+    } else if bytes[index..].starts_with(b"*/") {
       depth -= 1;
-      idx += 2;
+      index += 2;
     } else {
-      idx += 1;
+      index += 1;
     }
   }
-  (idx, line)
+  (index, line)
 }
 
 fn try_consume_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
-  if start > 0 && is_rust_ident_continue(bytes[start - 1]) {
+  if start > 0 && is_rust_identifier_continue(bytes[start - 1]) {
     return None;
   }
-  let mut idx = start;
-  if matches!(bytes.get(idx), Some(b'b' | b'c')) {
-    idx += 1;
+  let mut index = start;
+  if matches!(bytes.get(index), Some(b'b' | b'c')) {
+    index += 1;
   }
-  if bytes.get(idx) != Some(&b'r') {
+  if bytes.get(index) != Some(&b'r') {
     return None;
   }
-  idx += 1;
+  index += 1;
   let mut hashes = 0usize;
-  while bytes.get(idx) == Some(&b'#') {
+  while bytes.get(index) == Some(&b'#') {
     hashes += 1;
-    idx += 1;
+    index += 1;
   }
-  if bytes.get(idx) != Some(&b'"') {
+  if bytes.get(index) != Some(&b'"') {
     return None;
   }
-  idx += 1;
-  while idx < bytes.len() {
-    if bytes[idx] == b'"'
-      && idx + hashes < bytes.len()
-      && bytes[idx + 1..=idx + hashes].iter().all(|&b| b == b'#')
+  index += 1;
+  while index < bytes.len() {
+    if bytes[index] == b'"'
+      && index + hashes < bytes.len()
+      && bytes[index + 1..=index + hashes].iter().all(|&b| b == b'#')
     {
-      return Some(idx + hashes + 1);
+      return Some(index + hashes + 1);
     }
-    idx += 1;
+    index += 1;
   }
   Some(bytes.len())
 }
@@ -204,9 +208,9 @@ fn try_consume_char_or_byte_char_literal(
   bytes: &[u8],
   start: usize,
 ) -> Option<usize> {
-  let (is_byte, quote_idx) = if bytes.get(start) == Some(&b'b')
+  let (is_byte, quote_index) = if bytes.get(start) == Some(&b'b')
     && bytes.get(start + 1) == Some(&b'\'')
-    && (start == 0 || !is_rust_ident_continue(bytes[start - 1]))
+    && (start == 0 || !is_rust_identifier_continue(bytes[start - 1]))
   {
     (true, start + 1)
   } else if bytes.get(start) == Some(&b'\'') {
@@ -214,18 +218,18 @@ fn try_consume_char_or_byte_char_literal(
   } else {
     return None;
   };
-  let body_start = quote_idx + 1;
+  let body_start = quote_index + 1;
   let first = *bytes.get(body_start)?;
   if first == b'\n' || first == b'\'' {
     return None;
   }
   if first == b'\\' {
-    let mut idx = (body_start + 2).min(bytes.len());
-    while idx < bytes.len() && idx <= body_start + 12 && bytes[idx] != b'\n' {
-      if bytes[idx] == b'\'' {
-        return Some(idx + 1);
+    let mut index = (body_start + 2).min(bytes.len());
+    while index < bytes.len() && index <= body_start + 12 && bytes[index] != b'\n' {
+      if bytes[index] == b'\'' {
+        return Some(index + 1);
       }
-      idx += 1;
+      index += 1;
     }
     return None;
   }
@@ -233,23 +237,23 @@ fn try_consume_char_or_byte_char_literal(
     return (first.is_ascii() && bytes.get(body_start + 1) == Some(&b'\''))
       .then_some(body_start + 2);
   }
-  let ch = source.get(body_start..)?.chars().next()?;
-  let close_idx = body_start + ch.len_utf8();
-  (bytes.get(close_idx) == Some(&b'\'')).then_some(close_idx + 1)
+  let character = source.get(body_start..)?.chars().next()?;
+  let close_index = body_start + character.len_utf8();
+  (bytes.get(close_index) == Some(&b'\'')).then_some(close_index + 1)
 }
 
-const fn is_rust_ident_continue(byte: u8) -> bool {
+const fn is_rust_identifier_continue(byte: u8) -> bool {
   byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-fn consume_double_quoted_string(bytes: &[u8], mut idx: usize) -> usize {
-  while idx < bytes.len() {
-    if bytes[idx] == b'\\' {
-      idx = (idx + 2).min(bytes.len());
-    } else if bytes[idx] == b'"' {
-      return idx + 1;
+fn consume_double_quoted_string(bytes: &[u8], mut index: usize) -> usize {
+  while index < bytes.len() {
+    if bytes[index] == b'\\' {
+      index = (index + 2).min(bytes.len());
+    } else if bytes[index] == b'"' {
+      return index + 1;
     } else {
-      idx += 1;
+      index += 1;
     }
   }
   bytes.len()

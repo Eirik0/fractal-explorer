@@ -1,8 +1,10 @@
 use super::{
   collect_cargo_dep_tables,
   find_toml_key_array_span,
+  find_toml_key_inline_table_span,
   find_toml_key_string_span,
   scan_toml_array_string_tokens,
+  scan_toml_inline_table_entries,
   scan_toml_sections_detailed,
   scan_toml_single_section_ranges,
   scan_toml_table_array_blocks,
@@ -25,8 +27,8 @@ keys = [\"max_width\", \"comment_width\"]
 ";
   let lines = LineIndex::new(raw);
   let sections = scan_toml_sections_detailed(raw, &lines);
-  let (hdr_line, keys) = sections.get("workspace.lints.clippy").unwrap();
-  assert_eq!(*hdr_line, 1);
+  let (header_line, keys) = sections.get("workspace.lints.clippy").unwrap();
+  assert_eq!(*header_line, 1);
   assert_eq!(keys.len(), 2);
   assert_eq!(keys[0].start_line, 2);
   assert_eq!(keys[0].end_line, 5);
@@ -41,8 +43,8 @@ keys = [\"max_width\", \"comment_width\"]
   assert_eq!(thresh[0].header_line, 8);
   assert_eq!(thresh[0].body_end_line, 10);
 
-  let arr_span = find_toml_key_array_span(raw, &lines, (9, 10), "keys").unwrap();
-  let tokens = scan_toml_array_string_tokens(raw, arr_span);
+  let array_span = find_toml_key_array_span(raw, &lines, (9, 10), "keys").unwrap();
+  let tokens = scan_toml_array_string_tokens(raw, array_span);
   assert_eq!(tokens.len(), 2);
   assert_eq!(&raw[tokens[0].start()..tokens[0].end()], "\"max_width\"");
   assert_eq!(&raw[tokens[1].start()..tokens[1].end()], "\"comment_width\"");
@@ -80,7 +82,7 @@ cc = \"1.0\"
 
   let parsed: toml::Value = toml::from_str(raw).unwrap();
   let prod_sections: Vec<String> =
-    collect_cargo_dep_tables(&parsed, false).into_iter().map(|(sec, _)| sec).collect();
+    collect_cargo_dep_tables(&parsed, false).into_iter().map(|(section, _)| section).collect();
   assert_eq!(
     prod_sections,
     vec![
@@ -90,6 +92,26 @@ cc = \"1.0\"
     ]
   );
   let all_sections: Vec<String> =
-    collect_cargo_dep_tables(&parsed, true).into_iter().map(|(sec, _)| sec).collect();
+    collect_cargo_dep_tables(&parsed, true).into_iter().map(|(section, _)| section).collect();
   assert!(all_sections.contains(&"dev-dependencies".to_owned()), "{all_sections:?}");
+}
+
+#[test]
+fn scans_inline_table_entries_including_nested_string_arrays() {
+  let raw = "\
+[[naming.scoped]]
+banned_subwords = { dir = \"direction\", ws = [\"websocket\", \"whitespace\", \"workspace\"] }
+paths = [\"crates/**\"]
+";
+  let lines = LineIndex::new(raw);
+  let span = find_toml_key_inline_table_span(raw, &lines, (2, 3), "banned_subwords").unwrap();
+  let entries = scan_toml_inline_table_entries(raw, span);
+  assert_eq!(entries.len(), 2);
+  assert_eq!(entries[0].key, "dir");
+  assert_eq!(&raw[entries[0].value_span.start()..entries[0].value_span.end()], "\"direction\"");
+  assert_eq!(entries[1].key, "ws");
+  assert_eq!(
+    &raw[entries[1].value_span.start()..entries[1].value_span.end()],
+    "[\"websocket\", \"whitespace\", \"workspace\"]"
+  );
 }

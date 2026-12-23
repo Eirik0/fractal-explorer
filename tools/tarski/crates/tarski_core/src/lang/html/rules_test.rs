@@ -2,16 +2,16 @@ use super::super::parser::parse_html;
 use super::analyze_html;
 use crate::diagnostics::{Diagnostic, RepoPath, apply_text_edits, select_non_overlapping_edits};
 
-fn lint_html(src: &str) -> Vec<Diagnostic> {
-  let doc = parse_html(src);
-  let mut diags = Vec::new();
-  analyze_html(&RepoPath::new("ui/index.html"), src, &doc, &mut diags);
-  diags
+fn lint_html(source: &str) -> Vec<Diagnostic> {
+  let document = parse_html(source);
+  let mut diagnostics = Vec::new();
+  analyze_html(&RepoPath::new("ui/index.html"), source, &document, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
 fn valid_strict_html_document_passes_with_zero_diagnostics() {
-  let src = "\
+  let source = "\
 <!doctype html>
 <html lang=\"en\">
   <head>
@@ -33,36 +33,36 @@ fn valid_strict_html_document_passes_with_zero_diagnostics() {
   </body>
 </html>
 ";
-  let diags = lint_html(src);
-  assert_eq!(diags.len(), 0, "unexpected diagnostics: {diags:?}");
+  let diagnostics = lint_html(source);
+  assert_eq!(diagnostics.len(), 0, "unexpected diagnostics: {diagnostics:?}");
 }
 
 #[test]
-fn flags_doctype_attr_quotes_attr_order_kebab_case_and_duplicate_id() {
-  let src = "\
+fn flags_doctype_attribute_quotes_attribute_order_kebab_case_and_duplicate_id() {
+  let source = "\
 <!DOCTYPE html>
 <html lang=\"en\">
   <head><title>Bad</title></head>
   <body>
     <main>
       <div id='Bad_Id' class=\"ok-cls BadClass\" data-z=\"1\" data-a=\"2\"></div>
-      <div id=\"dup-id\"></div>
-      <div id=\"dup-id\"></div>
+      <div id=\"duplicate-id\"></div>
+      <div id=\"duplicate-id\"></div>
     </main>
   </body>
 </html>
 ";
-  let diags = lint_html(src);
-  assert!(diags.iter().any(|d| d.rule == "html-doctype" && d.span.is_some()));
-  assert!(diags.iter().any(|d| d.rule == "html-attr-quotes" && d.span.is_some()));
-  assert!(diags.iter().any(|d| d.rule == "html-attr-sorted" && d.span.is_some()));
-  assert!(diags.iter().any(|d| d.rule == "html-kebab-case" && d.span.is_some()));
-  assert!(diags.iter().any(|d| d.rule == "html-duplicate-id" && d.span.is_some()));
+  let diagnostics = lint_html(source);
+  assert!(diagnostics.iter().any(|d| d.rule == "html-doctype" && d.span.is_some()));
+  assert!(diagnostics.iter().any(|d| d.rule == "html-attr-quotes" && d.span.is_some()));
+  assert!(diagnostics.iter().any(|d| d.rule == "html-attr-sorted" && d.span.is_some()));
+  assert!(diagnostics.iter().any(|d| d.rule == "html-kebab-case" && d.span.is_some()));
+  assert!(diagnostics.iter().any(|d| d.rule == "html-duplicate-id" && d.span.is_some()));
 }
 
 #[test]
 fn flags_inline_script_inline_style_missing_main_a11y_sri_and_tab_target() {
-  let src = "\
+  let source = "\
 <!doctype html>
 <html lang=\"en\">
   <head>
@@ -78,19 +78,19 @@ fn flags_inline_script_inline_style_missing_main_a11y_sri_and_tab_target() {
   </body>
 </html>
 ";
-  let diags = lint_html(src);
-  assert!(diags.iter().any(|d| d.rule == "html-no-inline-script"));
-  assert!(diags.iter().any(|d| d.rule == "html-no-inline-style"));
-  assert!(diags.iter().any(|d| d.rule == "html-require-main"));
-  assert!(diags.iter().any(|d| d.rule == "html-require-sri"));
-  assert!(diags.iter().any(|d| d.rule == "html-tab-target-parity"));
-  let a11y_count = diags.iter().filter(|d| d.rule == "html-a11y").count();
-  assert_eq!(a11y_count, 2, "expected button type + input label diagnostics: {diags:?}");
+  let diagnostics = lint_html(source);
+  assert!(diagnostics.iter().any(|d| d.rule == "html-no-inline-script"));
+  assert!(diagnostics.iter().any(|d| d.rule == "html-no-inline-style"));
+  assert!(diagnostics.iter().any(|d| d.rule == "html-require-main"));
+  assert!(diagnostics.iter().any(|d| d.rule == "html-require-sri"));
+  assert!(diagnostics.iter().any(|d| d.rule == "html-tab-target-parity"));
+  let a11y_count = diagnostics.iter().filter(|d| d.rule == "html-a11y").count();
+  assert_eq!(a11y_count, 2, "expected button type + input label diagnostics: {diagnostics:?}");
 }
 
 #[test]
-fn allows_inline_svg_camelcase_attrs_and_flags_missing_html_root_or_unlabeled_select_textarea() {
-  let svg_src = "\
+fn allows_svg_camelcase_attributes_and_flags_missing_html_root_or_unlabeled_controls() {
+  let svg_source = "\
 <!doctype html>
 <html lang=\"en\">
   <head><title>Icons</title></head>
@@ -101,19 +101,24 @@ fn allows_inline_svg_camelcase_attrs_and_flags_missing_html_root_or_unlabeled_se
   </body>
 </html>
 ";
-  assert_eq!(lint_html(svg_src).len(), 0, "unexpected SVG diags: {:?}", lint_html(svg_src));
+  assert_eq!(
+    lint_html(svg_source).len(),
+    0,
+    "unexpected SVG diagnostics: {:?}",
+    lint_html(svg_source)
+  );
 
   let missing_html =
     "<!doctype html><main><select id=\"mode\"></select><textarea></textarea></main>";
-  let diags = lint_html(missing_html);
-  assert!(diags.iter().any(|d| d.rule == "html-doctype"), "{diags:?}");
-  let a11y_count = diags.iter().filter(|d| d.rule == "html-a11y").count();
-  assert_eq!(a11y_count, 2, "expected select + textarea label diagnostics: {diags:?}");
+  let diagnostics = lint_html(missing_html);
+  assert!(diagnostics.iter().any(|d| d.rule == "html-doctype"), "{diagnostics:?}");
+  let a11y_count = diagnostics.iter().filter(|d| d.rule == "html-a11y").count();
+  assert_eq!(a11y_count, 2, "expected select + textarea label diagnostics: {diagnostics:?}");
 }
 
 #[test]
-fn html_attr_sorted_emits_idempotent_multiline_and_svg_preserving_edits_and_skips_duplicates() {
-  let src = "\
+fn html_attribute_sorted_emits_idempotent_multiline_and_svg_edits_and_skips_duplicates() {
+  let source = "\
 <!doctype html>
 <html lang=\"en\">
   <head><title>Fix</title></head>
@@ -131,10 +136,13 @@ fn html_attr_sorted_emits_idempotent_multiline_and_svg_preserving_edits_and_skip
   </body>
 </html>
 ";
-  let diags = lint_html(src);
-  assert!(diags.iter().all(|d| d.rule == "html-attr-sorted" && !d.edits.is_empty()), "{diags:?}");
-  let edits = select_non_overlapping_edits(src, &RepoPath::new("ui/index.html"), &diags);
-  let fixed = apply_text_edits(src, &edits).unwrap();
+  let diagnostics = lint_html(source);
+  assert!(
+    diagnostics.iter().all(|d| d.rule == "html-attr-sorted" && !d.edits.is_empty()),
+    "{diagnostics:?}"
+  );
+  let edits = select_non_overlapping_edits(source, &RepoPath::new("ui/index.html"), &diagnostics);
+  let fixed = apply_text_edits(source, &edits).unwrap();
   let expected = "\
 <!doctype html>
 <html lang=\"en\">
@@ -156,28 +164,32 @@ fn html_attr_sorted_emits_idempotent_multiline_and_svg_preserving_edits_and_skip
   assert_eq!(fixed, expected);
   assert!(lint_html(&fixed).is_empty(), "idempotency check failed: {:?}", lint_html(&fixed));
 
-  let dup_src = "\
+  let duplicate_source = "\
 <!doctype html>
 <html lang=\"en\">
-  <head><title>Dup</title></head>
+  <head><title>Duplicate</title></head>
   <body><main><div id=\"a\" class=\"c\" id=\"b\"></div></main></body>
 </html>
 ";
-  let dup_diags = lint_html(dup_src);
-  let sort_diag = dup_diags.iter().find(|d| d.rule == "html-attr-sorted").unwrap();
-  assert!(sort_diag.edits.is_empty(), "duplicate attrs must stay diagnostic-only: {sort_diag:?}");
+  let duplicate_diagnostics = lint_html(duplicate_source);
+  let sort_diagnostic =
+    duplicate_diagnostics.iter().find(|d| d.rule == "html-attr-sorted").unwrap();
+  assert!(
+    sort_diagnostic.edits.is_empty(),
+    "duplicate attributes must stay diagnostic-only: {sort_diagnostic:?}"
+  );
 
-  let unquoted_src = "\
+  let unquoted_source = "\
 <!doctype html>
 <html lang=\"en\">
   <head><title>Unquoted</title></head>
   <body><main><div data-x=\"1\" class=></div></main></body>
 </html>
 ";
-  let unquoted_diags = lint_html(unquoted_src);
-  let unquoted_sort = unquoted_diags.iter().find(|d| d.rule == "html-attr-sorted").unwrap();
+  let unquoted_diagnostics = lint_html(unquoted_source);
+  let unquoted_sort = unquoted_diagnostics.iter().find(|d| d.rule == "html-attr-sorted").unwrap();
   assert!(
     unquoted_sort.edits.is_empty(),
-    "unquoted/incomplete attrs must stay diagnostic-only: {unquoted_sort:?}"
+    "unquoted/incomplete attributes must stay diagnostic-only: {unquoted_sort:?}"
   );
 }

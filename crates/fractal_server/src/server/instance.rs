@@ -106,7 +106,7 @@ pub(crate) async fn acquire_instance(options: ServerCliOptions) -> io::Result<In
 
 async fn bind_loopback_listener(explicit_port: Option<u16>) -> io::Result<TcpListener> {
   match explicit_port {
-    Some(port) => TcpListener::bind(loopback_addr(port)).await,
+    Some(port) => TcpListener::bind(loopback_address(port)).await,
     None => bind_preferred_or_ephemeral(DEFAULT_PORT).await,
   }
 }
@@ -117,8 +117,8 @@ async fn acquire_instance_in_dir(
 ) -> io::Result<InstanceAcquisition> {
   let lock_file = match open_lock_file(dir) {
     Ok(file) => file,
-    Err(err) => {
-      eprintln!("Warning: could not open single-instance lock file in {}: {err}", dir.display());
+    Err(error) => {
+      eprintln!("Warning: could not open single-instance lock file in {}: {error}", dir.display());
       return bind_unlocked_primary(preferred_port).await;
     }
   };
@@ -135,8 +135,8 @@ async fn acquire_instance_in_dir(
           tokio::time::sleep(HANDOFF_RETRY_DELAY).await;
         }
       }
-      Err(TryLockError::Error(err)) => {
-        eprintln!("Warning: file locking unavailable in {}: {err}", dir.display());
+      Err(TryLockError::Error(error)) => {
+        eprintln!("Warning: file locking unavailable in {}: {error}", dir.display());
         return bind_unlocked_primary(preferred_port).await;
       }
     }
@@ -157,8 +157,8 @@ async fn start_locked_primary(
   let port = listener.local_addr()?.port();
   let auth = ServerAuth::new(port);
   let metadata = InstanceMetadata { port, health_token: auth.health_token().to_owned() };
-  if let Err(err) = write_metadata_atomic(&metadata_path, &metadata) {
-    eprintln!("Warning: failed to write instance metadata {}: {err}", metadata_path.display());
+  if let Err(error) = write_metadata_atomic(&metadata_path, &metadata) {
+    eprintln!("Warning: failed to write instance metadata {}: {error}", metadata_path.display());
   }
   let guard = InstanceLockGuard { _lock_file: lock_file, metadata_path };
   Ok(InstanceAcquisition::Primary { guard: Some(guard), listener, auth: Box::new(auth) })
@@ -171,14 +171,14 @@ async fn bind_unlocked_primary(preferred_port: u16) -> io::Result<InstanceAcquis
 }
 
 async fn bind_preferred_or_ephemeral(preferred_port: u16) -> io::Result<TcpListener> {
-  match TcpListener::bind(loopback_addr(preferred_port)).await {
+  match TcpListener::bind(loopback_address(preferred_port)).await {
     Ok(listener) => Ok(listener),
-    Err(err)
-      if matches!(err.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied) =>
+    Err(error)
+      if matches!(error.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied) =>
     {
-      TcpListener::bind(loopback_addr(0)).await
+      TcpListener::bind(loopback_address(0)).await
     }
-    Err(err) => Err(err),
+    Err(error) => Err(error),
   }
 }
 
@@ -215,24 +215,24 @@ fn write_metadata_atomic(metadata_path: &Path, metadata: &InstanceMetadata) -> i
     options.mode(0o600);
   }
   let mut file = options.open(&temp_path)?;
-  if let Err(err) = file.write_all(&payload).and_then(|()| file.sync_all()) {
+  if let Err(error) = file.write_all(&payload).and_then(|()| file.sync_all()) {
     drop(file);
     drop(fs::remove_file(&temp_path));
-    return Err(err);
+    return Err(error);
   }
   drop(file);
 
   for attempt in 0..METADATA_IO_RETRIES {
     match fs::rename(&temp_path, metadata_path) {
       Ok(()) => return Ok(()),
-      Err(err)
-        if attempt + 1 < METADATA_IO_RETRIES && err.kind() == io::ErrorKind::PermissionDenied =>
+      Err(error)
+        if attempt + 1 < METADATA_IO_RETRIES && error.kind() == io::ErrorKind::PermissionDenied =>
       {
         std::thread::sleep(METADATA_IO_RETRY_DELAY);
       }
-      Err(err) => {
+      Err(error) => {
         drop(fs::remove_file(&temp_path));
-        return Err(err);
+        return Err(error);
       }
     }
   }
@@ -248,8 +248,8 @@ fn read_metadata(metadata_path: &Path) -> Option<InstanceMetadata> {
   for attempt in 0..METADATA_IO_RETRIES {
     match fs::read(metadata_path) {
       Ok(bytes) => return serde_json::from_slice(&bytes).ok(),
-      Err(err)
-        if attempt + 1 < METADATA_IO_RETRIES && err.kind() == io::ErrorKind::PermissionDenied =>
+      Err(error)
+        if attempt + 1 < METADATA_IO_RETRIES && error.kind() == io::ErrorKind::PermissionDenied =>
       {
         std::thread::sleep(METADATA_IO_RETRY_DELAY);
       }
@@ -263,16 +263,16 @@ async fn probe_existing_instance(port: u16, health_token: &str) -> Option<String
   if port == 0 || !is_valid_token(health_token) {
     return None;
   }
-  let addr = loopback_addr(port);
+  let address = loopback_address(port);
   let request = format!(
     "GET /api/health HTTP/1.1\r\n\
-     Host: {addr}\r\n\
+     Host: {address}\r\n\
      {HEALTH_TOKEN_HEADER_NAME}: {health_token}\r\n\
      Connection: close\r\n\r\n"
   );
 
   let raw_response = tokio::time::timeout(HEALTH_PROBE_TIMEOUT, async {
-    let mut stream = TcpStream::connect(addr).await.ok()?;
+    let mut stream = TcpStream::connect(address).await.ok()?;
     stream.write_all(request.as_bytes()).await.ok()?;
     let mut response = Vec::with_capacity(512);
     let read_limit =
@@ -291,15 +291,15 @@ fn parse_health_response(raw_response: &[u8], expected_port: u16) -> Option<Stri
   if raw_response.len() > MAX_HEALTH_RESPONSE_BYTES {
     return None;
   }
-  let split_pos = raw_response.windows(4).position(|window| window == b"\r\n\r\n")?;
-  let head = std::str::from_utf8(&raw_response[..split_pos]).ok()?;
+  let split_offset = raw_response.windows(4).position(|window| window == b"\r\n\r\n")?;
+  let head = std::str::from_utf8(&raw_response[..split_offset]).ok()?;
   let status_line = head.lines().next()?;
   let mut status_parts = status_line.split_whitespace();
   if status_parts.next()? != "HTTP/1.1" || status_parts.next()? != "200" {
     return None;
   }
 
-  let body = &raw_response[split_pos + 4..];
+  let body = &raw_response[split_offset + 4..];
   let parsed: HealthResponse = serde_json::from_slice(body).ok()?;
   let expected_prefix = format!("http://127.0.0.1:{expected_port}/launch?token=");
   let token = parsed.launch_url.strip_prefix(&expected_prefix)?;
@@ -309,7 +309,7 @@ fn parse_health_response(raw_response: &[u8], expected_port: u16) -> Option<Stri
   Some(parsed.launch_url)
 }
 
-const fn loopback_addr(port: u16) -> SocketAddr {
+const fn loopback_address(port: u16) -> SocketAddr {
   SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
 }
 

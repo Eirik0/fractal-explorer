@@ -14,7 +14,7 @@ use tarski_core::config::{
   load_config_from_vfs,
   load_waivers_from_vfs,
 };
-use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath, TextEdit};
+use tarski_core::diagnostics::{Diagnostic, RepoPath, TarskiError, TextEdit};
 use tarski_core::vfs::RepoVfs;
 
 use crate::uri::path_to_file_uri_with_line;
@@ -76,8 +76,8 @@ pub struct WatchConfig {
 
 #[derive(Clone, Debug)]
 enum SessionPolicyState {
-  Ready { cfg: TarskiConfig, waivers: WaiverMap },
-  ManifestError { manifest_rel: RepoPath, last_known_cfg: TarskiConfig },
+  Ready { config: TarskiConfig, waivers: WaiverMap },
+  ManifestError { manifest_path: RepoPath, last_known_config: TarskiConfig },
 }
 
 /// Cached LSP workspace session holding an `Arc<[u8]>`-backed `RepoVfs` plus pre-parsed
@@ -94,7 +94,10 @@ impl WorkspaceSession {
   pub fn empty() -> Self {
     Self {
       base_vfs: RepoVfs::default(),
-      policy: SessionPolicyState::Ready { cfg: TarskiConfig::default(), waivers: BTreeMap::new() },
+      policy: SessionPolicyState::Ready {
+        config: TarskiConfig::default(),
+        waivers: BTreeMap::new(),
+      },
     }
   }
 
@@ -127,11 +130,11 @@ impl WorkspaceSession {
     true
   }
 
-  /// Replace `base_vfs` resiliently, retaining `last_known_cfg` and entering degraded
+  /// Replace `base_vfs` resiliently, retaining `last_known_config` and entering degraded
   /// manifest-error state if an on-disk policy or waiver manifest currently fails decoding.
   pub fn update_base_vfs_resilient(&mut self, base_vfs: RepoVfs) {
-    let fallback_cfg = self.active_config().clone();
-    self.policy = build_resilient_policy_state(&base_vfs, fallback_cfg);
+    let fallback_config = self.active_config().clone();
+    self.policy = build_resilient_policy_state(&base_vfs, fallback_config);
     self.base_vfs = base_vfs;
   }
 
@@ -148,41 +151,41 @@ impl WorkspaceSession {
   ///
   /// # Errors
   ///
-  /// Returns `LintError` if `path` or an edited policy/waiver manifest fails decoding.
+  /// Returns `TarskiError` if `path` or an edited policy/waiver manifest fails decoding.
   pub fn analyze_open_document_full(
     &self,
     path: &RepoPath,
     text: &str,
-  ) -> Result<AnalyzedDocument, LintError> {
+  ) -> Result<AnalyzedDocument, TarskiError> {
     let overlaid = self.base_vfs.with_overlay(path, text.as_bytes().to_vec());
     let raw_diagnostics = if self.is_policy_or_waiver_manifest(path) {
-      let live_cfg = match load_config_from_vfs(&overlaid) {
-        Ok(cfg) => cfg,
-        Err(LintError::Parse { path: err_path, message }) => {
-          if &err_path == path {
-            return Err(LintError::Parse { path: err_path, message });
+      let live_config = match load_config_from_vfs(&overlaid) {
+        Ok(config) => config,
+        Err(TarskiError::Parse { path: error_path, message }) => {
+          if &error_path == path {
+            return Err(TarskiError::Parse { path: error_path, message });
           }
           return Ok(AnalyzedDocument { raw_diagnostics: Vec::new(), lsp_diagnostics: Vec::new() });
         }
-        Err(err) => return Err(err),
+        Err(error) => return Err(error),
       };
-      let live_waivers = match load_waivers_from_vfs(&overlaid, &live_cfg.general.waivers_path) {
+      let live_waivers = match load_waivers_from_vfs(&overlaid, &live_config.general.waivers_path) {
         Ok(waivers) => waivers,
-        Err(LintError::Parse { path: err_path, message }) => {
-          if &err_path == path {
-            return Err(LintError::Parse { path: err_path, message });
+        Err(TarskiError::Parse { path: error_path, message }) => {
+          if &error_path == path {
+            return Err(TarskiError::Parse { path: error_path, message });
           }
           return Ok(AnalyzedDocument { raw_diagnostics: Vec::new(), lsp_diagnostics: Vec::new() });
         }
-        Err(err) => return Err(err),
+        Err(error) => return Err(error),
       };
-      let diagnostics = tarski_core::check_file(&overlaid, &live_cfg, path)?;
+      let diagnostics = tarski_core::check_file(&overlaid, &live_config, path)?;
       filter_file_waivers(diagnostics, &live_waivers)
     } else {
-      let SessionPolicyState::Ready { cfg, waivers } = &self.policy else {
+      let SessionPolicyState::Ready { config, waivers } = &self.policy else {
         return Ok(AnalyzedDocument { raw_diagnostics: Vec::new(), lsp_diagnostics: Vec::new() });
       };
-      let diagnostics = tarski_core::check_file(&overlaid, cfg, path)?;
+      let diagnostics = tarski_core::check_file(&overlaid, config, path)?;
       filter_file_waivers(diagnostics, waivers)
     };
     let lsp_diagnostics =
@@ -195,25 +198,25 @@ impl WorkspaceSession {
   ///
   /// # Errors
   ///
-  /// Returns `LintError` if `path` fails decoding or edit application.
+  /// Returns `TarskiError` if `path` fails decoding or edit application.
   pub fn compute_fix_all_edit(
     &self,
     path: &RepoPath,
     text: &str,
-  ) -> Result<Option<LspTextEdit>, LintError> {
+  ) -> Result<Option<LspTextEdit>, TarskiError> {
     let overlaid = self.base_vfs.with_overlay(path, text.as_bytes().to_vec());
-    let (active_cfg, active_waivers) = if self.is_policy_or_waiver_manifest(path) {
-      let live_cfg = load_config_from_vfs(&overlaid)?;
-      let live_waivers = load_waivers_from_vfs(&overlaid, &live_cfg.general.waivers_path)?;
-      (live_cfg, live_waivers)
+    let (active_config, active_waivers) = if self.is_policy_or_waiver_manifest(path) {
+      let live_config = load_config_from_vfs(&overlaid)?;
+      let live_waivers = load_waivers_from_vfs(&overlaid, &live_config.general.waivers_path)?;
+      (live_config, live_waivers)
     } else {
-      let SessionPolicyState::Ready { cfg, waivers } = &self.policy else {
+      let SessionPolicyState::Ready { config, waivers } = &self.policy else {
         return Ok(None);
       };
-      (cfg.clone(), waivers.clone())
+      (config.clone(), waivers.clone())
     };
     let (fixed_text, _) =
-      tarski_core::fix_file_in_vfs(&overlaid, &active_cfg, path, &active_waivers)?;
+      tarski_core::fix_file_in_vfs(&overlaid, &active_config, path, &active_waivers)?;
     Ok(minimal_diff_text_edit(text, &fixed_text))
   }
 
@@ -221,13 +224,13 @@ impl WorkspaceSession {
   ///
   /// # Errors
   ///
-  /// Returns `LintError` if `path` or a proof corpus document fails UTF-8 decoding.
+  /// Returns `TarskiError` if `path` or a proof corpus document fails UTF-8 decoding.
   pub fn resolve_document_links(
     &self,
     repo_root: &Path,
     path: &RepoPath,
     text: &str,
-  ) -> Result<Vec<LspDocumentLink>, LintError> {
+  ) -> Result<Vec<LspDocumentLink>, TarskiError> {
     let overlaid = self.base_vfs.with_overlay(path, text.as_bytes().to_vec());
     let raw_links =
       tarski_core::resolve_proof_links_in_file(&overlaid, self.active_config(), path)?;
@@ -255,38 +258,39 @@ impl WorkspaceSession {
   fn is_policy_or_waiver_manifest(&self, path: &RepoPath) -> bool {
     let broken_match = matches!(
       &self.policy,
-      SessionPolicyState::ManifestError { manifest_rel, .. } if manifest_rel == path
+      SessionPolicyState::ManifestError { manifest_path, .. } if manifest_path == path
     );
     broken_match || self.active_config().is_policy_or_waiver_manifest(path)
   }
 
   const fn active_config(&self) -> &TarskiConfig {
     match &self.policy {
-      SessionPolicyState::Ready { cfg, .. } => cfg,
-      SessionPolicyState::ManifestError { last_known_cfg, .. } => last_known_cfg,
+      SessionPolicyState::Ready { config, .. } => config,
+      SessionPolicyState::ManifestError { last_known_config, .. } => last_known_config,
     }
   }
 }
 
 /// Convert a `tarski_core::Diagnostic` into an LSP diagnostic payload, deriving highlight
-/// ranges strictly from `diag.span` (never `diag.edits`).
+/// ranges strictly from `diagnostic.span` (never `diagnostic.edits`).
 #[must_use]
-pub fn diagnostic_to_lsp(source: Option<&str>, diag: &Diagnostic) -> LspDiagnostic {
-  let range = diag.span.and_then(|span| {
-    source.map(|src| LspRange {
-      start: byte_offset_to_utf16_position(src, span.start()),
-      end: byte_offset_to_utf16_position(src, span.end()),
+pub fn diagnostic_to_lsp(source: Option<&str>, diagnostic: &Diagnostic) -> LspDiagnostic {
+  let range = diagnostic.span.and_then(|span| {
+    source.map(|text| LspRange {
+      start: byte_offset_to_utf16_position(text, span.start()),
+      end: byte_offset_to_utf16_position(text, span.end()),
     })
   });
-  let fallback_line = u32::try_from(diag.line.saturating_sub(1)).unwrap_or(u32::MAX);
-  let fallback_pos = LspPosition { line: fallback_line, character: 0 };
-  let severity = if diag.severity == "warning" { LSP_SEVERITY_WARNING } else { LSP_SEVERITY_ERROR };
+  let fallback_line = u32::try_from(diagnostic.line.saturating_sub(1)).unwrap_or(u32::MAX);
+  let fallback_position = LspPosition { line: fallback_line, character: 0 };
+  let severity =
+    if diagnostic.severity == "warning" { LSP_SEVERITY_WARNING } else { LSP_SEVERITY_ERROR };
   LspDiagnostic {
-    range: range.unwrap_or(LspRange { start: fallback_pos, end: fallback_pos }),
+    range: range.unwrap_or(LspRange { start: fallback_position, end: fallback_position }),
     severity,
-    code: diag.rule.clone(),
+    code: diagnostic.rule.clone(),
     source: LSP_DIAGNOSTIC_SOURCE.to_owned(),
-    message: diag.message.clone(),
+    message: diagnostic.message.clone(),
   }
 }
 
@@ -345,15 +349,15 @@ pub fn apply_content_change(current: &str, range: Option<LspRange>, replacement:
   updated
 }
 
-/// Check whether a code-action request `query` range intersects `diag_range` (including zero-width
-/// line-start diagnostics when the cursor is on that line).
+/// Check whether a code-action request `query` range intersects `diagnostic_range` (including
+/// zero-width line-start diagnostics when the cursor is on that line).
 #[must_use]
-pub fn ranges_intersect(query: LspRange, diag_range: LspRange) -> bool {
-  if diag_range.start == diag_range.end && diag_range.start.character == 0 {
-    let diag_line = diag_range.start.line;
-    return query.start.line <= diag_line && diag_line <= query.end.line;
+pub fn ranges_intersect(query: LspRange, diagnostic_range: LspRange) -> bool {
+  if diagnostic_range.start == diagnostic_range.end && diagnostic_range.start.character == 0 {
+    let diagnostic_line = diagnostic_range.start.line;
+    return query.start.line <= diagnostic_line && diagnostic_line <= query.end.line;
   }
-  query.start <= diag_range.end && diag_range.start <= query.end
+  query.start <= diagnostic_range.end && diagnostic_range.start <= query.end
 }
 
 /// Convert a UTF-8 byte offset inside `source` into a 0-based UTF-16 `LspPosition`.
@@ -362,12 +366,12 @@ pub fn byte_offset_to_utf16_position(source: &str, byte_offset: usize) -> LspPos
   let clamped = source.floor_char_boundary(byte_offset);
   let mut line = 0u32;
   let mut character = 0u32;
-  for ch in source[..clamped].chars() {
-    if ch == '\n' {
+  for unicode_char in source[..clamped].chars() {
+    if unicode_char == '\n' {
       line = line.saturating_add(1);
       character = 0;
-    } else if ch != '\r' {
-      let units = u32::try_from(ch.len_utf16()).unwrap_or(1);
+    } else if unicode_char != '\r' {
+      let units = u32::try_from(unicode_char.len_utf16()).unwrap_or(1);
       character = character.saturating_add(units);
     }
   }
@@ -376,24 +380,27 @@ pub fn byte_offset_to_utf16_position(source: &str, byte_offset: usize) -> LspPos
 
 /// Convert a 0-based UTF-16 `LspPosition` back into a clamped UTF-8 byte offset inside `source`.
 #[must_use]
-pub fn utf16_position_to_byte_offset(source: &str, pos: LspPosition) -> usize {
+pub fn utf16_position_to_byte_offset(source: &str, position: LspPosition) -> usize {
   let mut line = 0u32;
   let mut character = 0u32;
-  for (byte_idx, ch) in source.char_indices() {
-    if line == pos.line && character >= pos.character {
-      return byte_idx;
+  for (byte_index, unicode_char) in source.char_indices() {
+    if line == position.line && character >= position.character {
+      return byte_index;
     }
-    if ch == '\r' && line == pos.line && source.as_bytes().get(byte_idx + 1) == Some(&b'\n') {
-      return byte_idx;
+    if unicode_char == '\r'
+      && line == position.line
+      && source.as_bytes().get(byte_index + 1) == Some(&b'\n')
+    {
+      return byte_index;
     }
-    if ch == '\n' {
-      if line == pos.line {
-        return byte_idx;
+    if unicode_char == '\n' {
+      if line == position.line {
+        return byte_index;
       }
       line = line.saturating_add(1);
       character = 0;
-    } else if ch != '\r' {
-      let units = u32::try_from(ch.len_utf16()).unwrap_or(1);
+    } else if unicode_char != '\r' {
+      let units = u32::try_from(unicode_char.len_utf16()).unwrap_or(1);
       character = character.saturating_add(units);
     }
   }
@@ -402,25 +409,25 @@ pub fn utf16_position_to_byte_offset(source: &str, pos: LspPosition) -> usize {
 
 fn build_resilient_policy_state(
   base_vfs: &RepoVfs,
-  fallback_cfg: TarskiConfig,
+  fallback_config: TarskiConfig,
 ) -> SessionPolicyState {
   match load_config_from_vfs(base_vfs) {
-    Ok(cfg) => match load_waivers_from_vfs(base_vfs, &cfg.general.waivers_path) {
-      Ok(waivers) => SessionPolicyState::Ready { cfg, waivers },
-      Err(LintError::Parse { path, .. }) => {
-        SessionPolicyState::ManifestError { manifest_rel: path, last_known_cfg: cfg }
+    Ok(config) => match load_waivers_from_vfs(base_vfs, &config.general.waivers_path) {
+      Ok(waivers) => SessionPolicyState::Ready { config, waivers },
+      Err(TarskiError::Parse { path, .. }) => {
+        SessionPolicyState::ManifestError { manifest_path: path, last_known_config: config }
       }
       Err(_) => SessionPolicyState::ManifestError {
-        manifest_rel: cfg.general.waivers_path.clone(),
-        last_known_cfg: cfg,
+        manifest_path: config.general.waivers_path.clone(),
+        last_known_config: config,
       },
     },
-    Err(LintError::Parse { path, .. }) => {
-      SessionPolicyState::ManifestError { manifest_rel: path, last_known_cfg: fallback_cfg }
+    Err(TarskiError::Parse { path, .. }) => {
+      SessionPolicyState::ManifestError { manifest_path: path, last_known_config: fallback_config }
     }
     Err(_) => SessionPolicyState::ManifestError {
-      manifest_rel: RepoPath::new(DEFAULT_CONFIG_NAME),
-      last_known_cfg: fallback_cfg,
+      manifest_path: RepoPath::new(DEFAULT_CONFIG_NAME),
+      last_known_config: fallback_config,
     },
   }
 }
@@ -433,8 +440,8 @@ fn render_watch_globs(inputs: &WatchedInputs) -> Vec<String> {
   for dir in &inputs.markdown_dirs {
     globs.insert(format!("{dir}/**/*.md"));
   }
-  for (dir, ext) in &inputs.flat_dir_extensions {
-    globs.insert(format!("{dir}/*.{ext}"));
+  for (dir, extension) in &inputs.flat_dir_extensions {
+    globs.insert(format!("{dir}/*.{extension}"));
   }
 
   let tree_suffix = render_tree_suffix(inputs.tree_filenames, &inputs.tree_extensions);
@@ -444,8 +451,8 @@ fn render_watch_globs(inputs: &WatchedInputs) -> Vec<String> {
     for root in &inputs.tree_roots {
       globs.insert(format!("{root}/**/{tree_suffix}"));
     }
-    for pat in &inputs.target_path_globs {
-      globs.insert(pat.clone());
+    for pattern in &inputs.target_path_globs {
+      globs.insert(pattern.clone());
     }
   }
   globs.into_iter().collect()
@@ -456,8 +463,8 @@ fn render_tree_suffix(filenames: &[&str], extensions: &[&str]) -> String {
   for &name in filenames {
     parts.push(name.to_owned());
   }
-  for &ext in extensions {
-    parts.push(format!("*.{ext}"));
+  for &extension in extensions {
+    parts.push(format!("*.{extension}"));
   }
   format!("{{{}}}", parts.join(","))
 }

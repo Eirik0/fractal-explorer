@@ -92,12 +92,12 @@ impl SafeImage {
   /// clipped pixel rectangle.
   pub fn drain_dirty_tiles(&self, mut visit: impl FnMut(Rect<u32>)) {
     let tiles_x = self.tiles_x;
-    for (word_idx, word) in self.dirty_tiles.iter().enumerate() {
+    for (word_index, word) in self.dirty_tiles.iter().enumerate() {
       let mut bits = word.swap(0, Ordering::Acquire);
       if bits == 0 {
         continue;
       }
-      let base = word_idx * (u64::BITS as usize);
+      let base = word_index * (u64::BITS as usize);
       while bits != 0 {
         let bit = bits.trailing_zeros() as usize;
         bits &= bits - 1;
@@ -106,10 +106,10 @@ impl SafeImage {
           reason = "tile index fits in u32 for valid image dimensions"
         )]
         let tile_index = (base + bit) as u32;
-        let tx = tile_index % tiles_x;
-        let ty = tile_index / tiles_x;
-        let x = tx * DIRTY_TILE_SIZE;
-        let y = ty * DIRTY_TILE_SIZE;
+        let tile_column = tile_index % tiles_x;
+        let tile_row = tile_index / tiles_x;
+        let x = tile_column * DIRTY_TILE_SIZE;
+        let y = tile_row * DIRTY_TILE_SIZE;
         let width = (self.size.width - x).min(DIRTY_TILE_SIZE);
         let height = (self.size.height - y).min(DIRTY_TILE_SIZE);
         visit(Rect::new(Point::new(x, y), Size::new(width, height)));
@@ -119,7 +119,7 @@ impl SafeImage {
 
   /// Copies row-major RGBA pixels inside `rect` directly into little-endian 4-byte wire words
   /// (`Ordering::Relaxed`).
-  pub fn copy_rect_le_bytes(&self, rect: Rect<u32>, dst: &mut [[u8; 4]]) {
+  pub fn copy_rect_le_bytes(&self, rect: Rect<u32>, destination: &mut [[u8; 4]]) {
     assert!(rect.size.width > 0, "copy rect width must be non-zero");
     assert!(rect.size.height > 0, "copy rect height must be non-zero");
     assert!(
@@ -131,13 +131,13 @@ impl SafeImage {
       "copy rect exceeds image height"
     );
     let area = usize::try_from(rect.size.area()).expect("copy rect area fits in usize");
-    assert_eq!(dst.len(), area, "destination word slice must match copy rect area");
+    assert_eq!(destination.len(), area, "destination word slice must match copy rect area");
 
     let width = rect.size.width as usize;
     let stride = self.size.width as usize;
     let mut offset = (rect.origin.y as usize) * stride + (rect.origin.x as usize);
-    for dst_row in dst.chunks_exact_mut(width) {
-      for (pixel, out) in self.buffer[offset..offset + width].iter().zip(dst_row) {
+    for destination_row in destination.chunks_exact_mut(width) {
+      for (pixel, out) in self.buffer[offset..offset + width].iter().zip(destination_row) {
         *out = pixel.load(Ordering::Relaxed).to_le_bytes();
       }
       offset += stride;
@@ -156,8 +156,8 @@ impl SafeImage {
   }
 
   #[inline]
-  const fn dirty_tile_bit(&self, tx: u32, ty: u32) -> (usize, u64) {
-    let tile_index = (ty as usize) * (self.tiles_x as usize) + (tx as usize);
+  const fn dirty_tile_bit(&self, tile_column: u32, tile_row: u32) -> (usize, u64) {
+    let tile_index = (tile_row as usize) * (self.tiles_x as usize) + (tile_column as usize);
     (tile_index >> 6, 1_u64 << (tile_index & 63))
   }
 }
@@ -196,29 +196,29 @@ impl<'a> DirtyTileBatch<'a> {
 
   #[inline]
   fn record_rect(&self, rect: Rect<u32>) {
-    let col_start = rect.origin.x >> DIRTY_TILE_SHIFT;
-    let col_end = (rect.origin.x + rect.size.width - 1) >> DIRTY_TILE_SHIFT;
+    let column_start = rect.origin.x >> DIRTY_TILE_SHIFT;
+    let column_end = (rect.origin.x + rect.size.width - 1) >> DIRTY_TILE_SHIFT;
     let row_start = rect.origin.y >> DIRTY_TILE_SHIFT;
     let row_end = (rect.origin.y + rect.size.height - 1) >> DIRTY_TILE_SHIFT;
     for row in row_start..=row_end {
-      for col in col_start..=col_end {
-        self.record_tile(col, row);
+      for column in column_start..=column_end {
+        self.record_tile(column, row);
       }
     }
   }
 
   #[inline]
-  fn record_tile(&self, tx: u32, ty: u32) {
-    let (word_idx, bit) = self.image.dirty_tile_bit(tx, ty);
+  fn record_tile(&self, tile_column: u32, tile_row: u32) {
+    let (word_index, bit) = self.image.dirty_tile_bit(tile_column, tile_row);
     let current_mask = self.mask.get();
-    if self.word_index.get() == word_idx {
+    if self.word_index.get() == word_index {
       self.mask.set(current_mask | bit);
       return;
     }
     if current_mask != 0 {
       self.image.dirty_tiles[self.word_index.get()].fetch_or(current_mask, Ordering::Release);
     }
-    self.word_index.set(word_idx);
+    self.word_index.set(word_index);
     self.mask.set(bit);
   }
 }
@@ -285,12 +285,12 @@ impl SafeImageView {
     }
     let width = clipped_width as usize;
     let height = clipped_height as usize;
-    let color_val = color.to_u32();
+    let color_value = color.to_u32();
 
     let mut offset = self.start_offset + (y as usize) * self.stride + (x as usize);
     for _ in 0..height {
       for pixel in &self.image.buffer[offset..offset + width] {
-        pixel.store(color_val, Ordering::Relaxed);
+        pixel.store(color_value, Ordering::Relaxed);
       }
       offset += self.stride;
     }

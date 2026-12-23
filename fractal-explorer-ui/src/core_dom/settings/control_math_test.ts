@@ -66,11 +66,11 @@ void describe("control_math helpers", () => {
         fc.double({ min: -1e6, max: 1e6, noNaN: true }),
         fc.double({ min: -1e5, max: 1e5, noNaN: true }),
         fc.double({ min: 0, max: 1e5, noNaN: true }),
-        (value, minVal, span) => {
-          const maxVal = minVal + span;
-          const clamped = clampNumber(value, minVal, maxVal);
-          assert.ok(clamped >= minVal && clamped <= maxVal);
-          assert.equal(clampNumber(clamped, minVal, maxVal), clamped);
+        (value, minValue, span) => {
+          const maxValue = minValue + span;
+          const clamped = clampNumber(value, minValue, maxValue);
+          assert.ok(clamped >= minValue && clamped <= maxValue);
+          assert.equal(clampNumber(clamped, minValue, maxValue), clamped);
         },
       ),
       { numRuns: 100 },
@@ -82,12 +82,12 @@ void describe("control_math helpers", () => {
         fc.integer({ min: -500, max: 500 }),
         fc.integer({ min: 0, max: 5000 }),
         fc.integer({ min: 1, max: 200 }),
-        (raw, minVal, span, step) => {
-          const maxVal = minVal + span;
-          const quantized = quantizeIntegerStep(raw, minVal, maxVal, step);
-          assert.ok(quantized >= minVal && quantized <= maxVal);
-          assert.equal((quantized - minVal) % step, 0);
-          assert.equal(quantizeIntegerStep(quantized, minVal, maxVal, step), quantized);
+        (raw, minValue, span, step) => {
+          const maxValue = minValue + span;
+          const quantized = quantizeIntegerStep(raw, minValue, maxValue, step);
+          assert.ok(quantized >= minValue && quantized <= maxValue);
+          assert.equal((quantized - minValue) % step, 0);
+          assert.equal(quantizeIntegerStep(quantized, minValue, maxValue, step), quantized);
         },
       ),
       { numRuns: 100 },

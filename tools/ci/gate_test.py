@@ -11,8 +11,8 @@ from tools.ci import config, gate
 
 @pytest.mark.live_repo
 def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() -> None:
-  live_cfg = config.load_config()
-  legs = config.expand_job_legs(live_cfg)
+  live_config = config.load_config()
+  legs = config.expand_job_legs(live_config)
   outputs = {
     leg.yaml_id: ("true" if leg.job.id in {"check-format-rust", "check-tarski"} else "false")
     for leg in legs
@@ -27,7 +27,7 @@ def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() ->
       for leg in legs
     },
   }
-  pass_report = gate.evaluate_gate(live_cfg, passing_needs)
+  pass_report = gate.evaluate_gate(live_config, passing_needs)
   assert pass_report.passed
   assert len(pass_report.rows) == len(legs)
   assert "✅ All Checks Passed" in gate.render_gate_summary(pass_report)
@@ -43,7 +43,7 @@ def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() ->
     "check-tarski-windows": {"result": "skipped"},
     "check-tarski-macos": {"result": "skipped"},
   }
-  primary_only_report = gate.evaluate_gate(live_cfg, primary_only_needs)
+  primary_only_report = gate.evaluate_gate(live_config, primary_only_needs)
   assert primary_only_report.passed
   win_skipped_row = next(
     row for row in primary_only_report.rows if row.yaml_id == "check-tarski-windows"
@@ -55,7 +55,7 @@ def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() ->
     **passing_needs,
     "check-tarski-windows": {"result": "failure"},
   }
-  win_fail_report = gate.evaluate_gate(live_cfg, win_leg_fail_needs)
+  win_fail_report = gate.evaluate_gate(live_config, win_leg_fail_needs)
   assert not win_fail_report.passed
   assert "❌ CI Gate Failed" in gate.render_gate_summary(win_fail_report)
   ubuntu_row = next(row for row in win_fail_report.rows if row.yaml_id == "check-tarski")
@@ -71,7 +71,7 @@ def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() ->
     "check-tarski": {"result": "failure"},
     "check-thresholds": {"result": "skipped"},
   }
-  blocked_report = gate.evaluate_gate(live_cfg, blocked_needs)
+  blocked_report = gate.evaluate_gate(live_config, blocked_needs)
   assert not blocked_report.passed
   thresh_row = next(row for row in blocked_report.rows if row.yaml_id == "check-thresholds")
   assert "Blocked" in thresh_row.badge
@@ -80,13 +80,13 @@ def test_gate_evaluates_per_os_legs_skips_and_non_leaf_or_upstream_failures() ->
     **passing_needs,
     "check-format-rust": {"result": "cancelled"},
   }
-  cancelled_report = gate.evaluate_gate(live_cfg, cancelled_needs)
+  cancelled_report = gate.evaluate_gate(live_config, cancelled_needs)
   assert not cancelled_report.passed
   rustfmt_row = next(row for row in cancelled_report.rows if row.yaml_id == "check-format-rust")
   assert "Cancelled" in rustfmt_row.badge
 
   det_fail_report = gate.evaluate_gate(
-    live_cfg, {"determine-which-jobs": {"result": "failure", "outputs": {}}}
+    live_config, {"determine-which-jobs": {"result": "failure", "outputs": {}}}
   )
   assert not det_fail_report.passed
   assert "| — | 🚫 Blocked" in gate.render_gate_summary(det_fail_report)
@@ -97,17 +97,17 @@ def test_gate_cli_writes_summary_and_returns_expected_exit_codes(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-  err = io.StringIO()
-  assert gate.run_cli(["--bad"], err_stream=err) == 2
-  assert "Usage:" in err.getvalue()
+  error = io.StringIO()
+  assert gate.run_cli(["--bad"], error_stream=error) == 2
+  assert "Usage:" in error.getvalue()
 
   monkeypatch.delenv("NEEDS_JSON", raising=False)
-  missing_err = io.StringIO()
-  assert gate.run_cli([], err_stream=missing_err) == 1
-  assert "NEEDS_JSON" in missing_err.getvalue()
+  missing_error = io.StringIO()
+  assert gate.run_cli([], error_stream=missing_error) == 1
+  assert "NEEDS_JSON" in missing_error.getvalue()
 
-  live_cfg = config.load_config()
-  legs = config.expand_job_legs(live_cfg)
+  live_config = config.load_config()
+  legs = config.expand_job_legs(live_config)
   gate_sum = tmp_path / "gate_summary.md"
   needs_payload = {
     "determine-which-jobs": {

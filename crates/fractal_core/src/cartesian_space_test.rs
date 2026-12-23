@@ -238,6 +238,20 @@ fn translate_across_exponent_boundary_preserves_precision_and_zoom_out() {
   assert!(space.is_valid());
 }
 
+#[test]
+fn extreme_aspect_resize_near_f64_max_clamps_to_exact_max_scale() {
+  let center = Point::new(2.0_f64.powi(1022), 0.0);
+  let initial_scale = 2.0_f64.powi(1013);
+  let mut space = CartesianSpace::from_center_and_scale(Size::new(256, 256), center, initial_scale);
+  assert!(space.is_valid());
+
+  space.set_image_size(Size::new(1_024, 4));
+  assert!(space.is_valid());
+  let expected_max_scale = ((f64::MAX - center.x) * 0.5) / 1_024.0;
+  assert_eq!(space.scale_inv.to_bits(), expected_max_scale.to_bits());
+  assert!(ulp_distance(space.transform_x(512.0), center.x) <= 1);
+}
+
 fn ulp_distance(a: f64, b: f64) -> u64 {
   assert!(a.is_finite());
   assert!(b.is_finite());
@@ -349,17 +363,20 @@ proptest! {
       Size::new(640, 480),
       Rect::new(Point::new(-2.0, -1.5), Size::new(3.0, 3.0)),
     );
-    let mut cur_size = Size::new(640, 480);
+    let mut current_size = Size::new(640, 480);
 
     for op in ops {
       match op {
         ViewportOp::Pan { dx, dy } => space.translate(Point::new(dx, dy)),
         ViewportOp::Resize { width, height } => {
-          cur_size = Size::new(width, height);
-          space.set_image_size(cur_size);
+          current_size = Size::new(width, height);
+          space.set_image_size(current_size);
         }
         ViewportOp::Zoom { factor, ux, uy } => {
-          space.zoom(Point::new(ux * f64::from(cur_size.width), uy * f64::from(cur_size.height)), factor);
+          space.zoom(
+            Point::new(ux * f64::from(current_size.width), uy * f64::from(current_size.height)),
+            factor,
+          );
         }
       }
       prop_assert!(space.is_valid());

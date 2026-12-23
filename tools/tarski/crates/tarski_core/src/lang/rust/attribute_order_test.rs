@@ -1,15 +1,15 @@
-use super::check_rust_attr_order;
+use super::check_rust_attribute_order;
 use crate::diagnostics::{Diagnostic, RepoPath, apply_text_edits, select_non_overlapping_edits};
-use crate::rules::text_fix::{LineIndex, SourceLineCtx};
+use crate::rules::text_fix::{LineIndex, SourceLineContext};
 
-fn run_checks(src: &str) -> Vec<Diagnostic> {
-  let parsed = syn::parse_file(src).expect("parse rust");
-  let lines = LineIndex::new(src);
+fn run_checks(source: &str) -> Vec<Diagnostic> {
+  let parsed = syn::parse_file(source).expect("parse rust");
+  let lines = LineIndex::new(source);
   let path = RepoPath::new("crates/demo/src/packet.rs");
-  let ctx = SourceLineCtx { rel: &path, source: src, lines: &lines };
-  let mut diags = Vec::new();
-  check_rust_attr_order(&ctx, &parsed, &mut diags);
-  diags
+  let context = SourceLineContext { path: &path, source, lines: &lines };
+  let mut diagnostics = Vec::new();
+  check_rust_attribute_order(&context, &parsed, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
@@ -47,7 +47,7 @@ impl Packet {
 pub struct Inverted(pub u32);
 ";
   let pass1 = run_checks(bad);
-  assert!(pass1.iter().any(|d| d.rule == "rust-attr-order" && !d.edits.is_empty()));
+  assert!(pass1.iter().any(|d| d.rule == "rust-attribute-order" && !d.edits.is_empty()));
 
   let edits1 =
     select_non_overlapping_edits(bad, &RepoPath::new("crates/demo/src/packet.rs"), &pass1);
@@ -76,48 +76,54 @@ fn bails_on_rank_straddling_cfg_attr_or_mid_stack_banners() {
 /// Doc comment below banner.
 pub fn demo() -> u32 { 1 }
 ";
-  let banner_diags = run_checks(with_banner);
-  assert_eq!(banner_diags.len(), 1);
-  assert!(banner_diags[0].edits.is_empty(), "mid-stack banner comment must stay diagnostic-only");
+  let banner_diagnostics = run_checks(with_banner);
+  assert_eq!(banner_diagnostics.len(), 1);
+  assert!(
+    banner_diagnostics[0].edits.is_empty(),
+    "mid-stack banner comment must stay diagnostic-only"
+  );
 
   let straddling = r#"
 #[cfg_attr(feature = "x", derive(Clone), must_use)]
 #[serde(transparent)]
 pub struct Straddled(pub u32);
 "#;
-  let straddle_diags = run_checks(straddling);
-  assert_eq!(straddle_diags.len(), 1);
-  assert!(straddle_diags[0].edits.is_empty(), "rank-straddling cfg_attr must stay diagnostic-only");
+  let straddle_diagnostics = run_checks(straddling);
+  assert_eq!(straddle_diagnostics.len(), 1);
+  assert!(
+    straddle_diagnostics[0].edits.is_empty(),
+    "rank-straddling cfg_attr must stay diagnostic-only"
+  );
 
-  let multiline_first_attr = "\
+  let multiline_first_attribute = "\
 /* Multi-line note
    attached to must_use */
 #[must_use]
 /// Doc comment.
 pub struct MultiLineAbove;
 ";
-  let multiline_diags = run_checks(multiline_first_attr);
-  assert_eq!(multiline_diags.len(), 1);
+  let multiline_diagnostics = run_checks(multiline_first_attribute);
+  assert_eq!(multiline_diagnostics.len(), 1);
   assert!(
-    multiline_diags[0].edits.is_empty(),
+    multiline_diagnostics[0].edits.is_empty(),
     "multi-line block comment attached above first outer attr must stay diagnostic-only"
   );
 
-  let trailing_prev_item = "\
+  let trailing_previous_item = "\
 pub struct Prev {} /* single-line trailing comment */
 #[must_use]
 /// Doc comment.
 pub struct Next;
 ";
-  let prev_diags = run_checks(trailing_prev_item);
-  let prev_edits = select_non_overlapping_edits(
-    trailing_prev_item,
+  let previous_diagnostics = run_checks(trailing_previous_item);
+  let previous_edits = select_non_overlapping_edits(
+    trailing_previous_item,
     &RepoPath::new("crates/demo/src/packet.rs"),
-    &prev_diags,
+    &previous_diagnostics,
   );
-  let prev_fixed = apply_text_edits(trailing_prev_item, &prev_edits).unwrap();
+  let previous_fixed = apply_text_edits(trailing_previous_item, &previous_edits).unwrap();
   assert_eq!(
-    prev_fixed,
+    previous_fixed,
     "pub struct Prev {} /* single-line trailing comment */\n/// Doc comment.\n#[must_use]\npub struct Next;\n"
   );
 }

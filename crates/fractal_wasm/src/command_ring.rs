@@ -76,23 +76,23 @@ impl CommandRing {
   /// Pops and validates one command slot into `scratch`, advancing `read_index` even on malformed
   /// UTF-8 or out-of-range wire payloads so invalid commands never wedge the Coordinator loop.
   pub(crate) fn pop_next(&self, scratch: &mut Vec<u8>) -> CommandPop {
-    let read_idx = self.header[COMMAND_RING_READ_INDEX].load(Ordering::Relaxed);
-    let write_idx = self.header[COMMAND_RING_WRITE_INDEX].load(Ordering::Acquire);
-    if read_idx == write_idx {
+    let read_index = self.header[COMMAND_RING_READ_INDEX].load(Ordering::Relaxed);
+    let write_index = self.header[COMMAND_RING_WRITE_INDEX].load(Ordering::Acquire);
+    if read_index == write_index {
       return CommandPop::Empty;
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "COMMAND_RING_CAPACITY == 64 fits in u32")]
     let capacity_u32 = COMMAND_RING_CAPACITY as u32;
     assert!(
-      write_idx.wrapping_sub(read_idx) <= capacity_u32,
+      write_index.wrapping_sub(read_index) <= capacity_u32,
       "SPSC command ring write_index exceeded ring capacity"
     );
 
-    let slot = (read_idx as usize) & COMMAND_RING_MASK;
+    let slot = (read_index as usize) & COMMAND_RING_MASK;
     let raw_len = self.lengths[slot].load(Ordering::Relaxed) as usize;
     if raw_len == 0 || raw_len > COMMAND_SLOT_MAX_BYTES {
-      self.header[COMMAND_RING_READ_INDEX].store(read_idx.wrapping_add(1), Ordering::Release);
+      self.header[COMMAND_RING_READ_INDEX].store(read_index.wrapping_add(1), Ordering::Release);
       self.header[COMMAND_RING_INVALID_COUNT_INDEX].fetch_add(1, Ordering::Relaxed);
       return CommandPop::RejectedInvalid;
     }
@@ -103,7 +103,7 @@ impl CommandRing {
     for atom in &slot_bytes[..raw_len] {
       scratch.push(atom.load(Ordering::Relaxed));
     }
-    self.header[COMMAND_RING_READ_INDEX].store(read_idx.wrapping_add(1), Ordering::Release);
+    self.header[COMMAND_RING_READ_INDEX].store(read_index.wrapping_add(1), Ordering::Release);
 
     let Ok(json_str) = std::str::from_utf8(scratch) else {
       self.header[COMMAND_RING_INVALID_COUNT_INDEX].fetch_add(1, Ordering::Relaxed);

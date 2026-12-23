@@ -38,9 +38,9 @@ pub(super) fn mandelbrot_4(
   max_iterations: u32,
   mut should_interrupt: impl FnMut() -> bool,
 ) -> Option<[u32; 4]> {
-  let lo = mandelbrot_2([points[0], points[1]], max_iterations, &mut should_interrupt)?;
-  let hi = mandelbrot_2([points[2], points[3]], max_iterations, &mut should_interrupt)?;
-  Some([lo[0], lo[1], hi[0], hi[1]])
+  let low = mandelbrot_2([points[0], points[1]], max_iterations, &mut should_interrupt)?;
+  let high = mandelbrot_2([points[2], points[3]], max_iterations, &mut should_interrupt)?;
+  Some([low[0], low[1], high[0], high[1]])
 }
 
 #[target_feature(enable = "neon")]
@@ -50,9 +50,9 @@ pub(super) fn julia_4(
   max_iterations: u32,
   mut should_interrupt: impl FnMut() -> bool,
 ) -> Option<[u32; 4]> {
-  let lo = julia_2(julia, [points[0], points[1]], max_iterations, &mut should_interrupt)?;
-  let hi = julia_2(julia, [points[2], points[3]], max_iterations, &mut should_interrupt)?;
-  Some([lo[0], lo[1], hi[0], hi[1]])
+  let low = julia_2(julia, [points[0], points[1]], max_iterations, &mut should_interrupt)?;
+  let high = julia_2(julia, [points[2], points[3]], max_iterations, &mut should_interrupt)?;
+  Some([low[0], low[1], high[0], high[1]])
 }
 
 #[inline]
@@ -173,6 +173,6 @@ fn lane_mask(cmp: uint64x2_t) -> u32 {
 
 #[inline]
 #[target_feature(enable = "neon")]
-fn pack_pair(lo: f64, hi: f64) -> float64x2_t {
-  vsetq_lane_f64::<1>(hi, vdupq_n_f64(lo))
+fn pack_pair(low: f64, high: f64) -> float64x2_t {
+  vsetq_lane_f64::<1>(high, vdupq_n_f64(low))
 }

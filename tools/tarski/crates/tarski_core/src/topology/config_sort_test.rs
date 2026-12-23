@@ -148,7 +148,7 @@ tombi
 
 #[test]
 fn enforces_sorted_cargo_lints_clippy_oxlint_thresholds_and_topology_while_allowing_dag_targets() {
-  let cfg = TarskiConfig {
+  let config = TarskiConfig {
     general: GeneralConfig {
       project_manifest_path: RepoPath::new("project.toml"),
       ..GeneralConfig::default()
@@ -156,22 +156,25 @@ fn enforces_sorted_cargo_lints_clippy_oxlint_thresholds_and_topology_while_allow
     ..TarskiConfig::default()
   };
 
-  let ok_diags = run_archive_sort_check(VALID_CONFIG_ARCHIVE, &cfg);
-  assert!(ok_diags.is_empty(), "expected clean config sorting: {ok_diags:?}");
+  let ok_diagnostics = run_archive_sort_check(VALID_CONFIG_ARCHIVE, &config);
+  assert!(ok_diagnostics.is_empty(), "expected clean config sorting: {ok_diagnostics:?}");
 
-  let bad_diags = run_archive_sort_check(BAD_CONFIG_ARCHIVE, &cfg);
-  assert_eq!(bad_diags.len(), 14, "{bad_diags:?}");
-  assert!(bad_diags.iter().all(|d| d.rule == "config-sorted"));
-  let eq_diag = bad_diags
+  let bad_diagnostics = run_archive_sort_check(BAD_CONFIG_ARCHIVE, &config);
+  assert_eq!(bad_diagnostics.len(), 14, "{bad_diagnostics:?}");
+  assert!(bad_diagnostics.iter().all(|d| d.rule == "config-sorted"));
+  let eq_diagnostic = bad_diagnostics
     .iter()
     .find(|d| d.file.as_str() == ".oxlintrc.json" && d.message.contains("eslint/eqeqeq"))
     .expect("eslint/eqeqeq diagnostic");
-  assert_eq!(eq_diag.line, 6, "JSONC comments must preserve exact raw line offsets: {eq_diag:?}");
+  assert_eq!(
+    eq_diagnostic.line, 6,
+    "JSONC comments must preserve exact raw line offsets: {eq_diagnostic:?}"
+  );
 }
 
 #[test]
-fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_duplicate() {
-  let cfg = TarskiConfig {
+fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dictionary_duplicate() {
+  let config = TarskiConfig {
     general: GeneralConfig {
       project_manifest_path: RepoPath::new("project.toml"),
       ..GeneralConfig::default()
@@ -182,7 +185,7 @@ fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_dupli
   let waivers = BTreeMap::new();
   let domains = BTreeSet::from([CheckDomain::Topology]);
 
-  let report = fix_vfs_domains(&vfs, &cfg, &domains, &waivers).unwrap();
+  let report = fix_vfs_domains(&vfs, &config, &domains, &waivers).unwrap();
   assert!(report.passes >= 2, "expected multi-pass thresholds+keys convergence: {report:?}");
 
   let remaining_sort: Vec<_> =
@@ -210,14 +213,148 @@ fn fix_vfs_domains_converges_all_config_targets_and_leaves_only_cross_dict_dupli
   for (path, text) in &report.updated_files {
     converged_vfs = converged_vfs.with_overlay(path, text.as_bytes().to_vec());
   }
-  let second_pass = fix_vfs_domains(&converged_vfs, &cfg, &domains, &waivers).unwrap();
+  let second_pass = fix_vfs_domains(&converged_vfs, &config, &domains, &waivers).unwrap();
   assert!(second_pass.updated_files.is_empty(), "config-sorted fix must be idempotent");
 }
 
-fn run_archive_sort_check(archive: &str, cfg: &TarskiConfig) -> Vec<Diagnostic> {
+#[test]
+fn sorts_and_auto_fixes_tarski_naming_and_project_scoped_naming_tables() {
+  let archive = r#"
+-- tarski.toml --
+[general]
+agents_md_hard_max_bytes = 22000
+agents_md_path = "AGENTS.md"
+agents_md_soft_max_bytes = 15000
+max_dir_stems = 12
+max_doc_fence_columns = 100
+project_manifest_path = "project.toml"
+waivers_path = "tarski_waivers.toml"
+
+[naming]
+allowed_compounds = ["tmp_path", "cfg_test"]
+
+[naming.banned_subwords]
+ws = ["workspace", "websocket", "whitespace"]
+buf = "buffer"
+-- project.toml --
+[[naming.scoped]]
+banned_subwords = { dirs = "directions", dir = "direction" }
+exclude_paths = ["z.ts", "a.ts"]
+paths = ["ui/**", "crates/**"]
+"#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
-  let mut diags = Vec::new();
-  check_config_sorting(&vfs, cfg, &mut diags).expect("sort check");
-  check_cspell_and_dictionaries(&vfs, &mut diags).expect("cspell check");
-  diags
+  let config = crate::config::load_config_from_vfs(&vfs).unwrap();
+  let domains = BTreeSet::from([CheckDomain::Topology]);
+  let report = fix_vfs_domains(&vfs, &config, &domains, &BTreeMap::new()).unwrap();
+
+  let fixed_tarski = report.updated_files.get("tarski.toml").unwrap();
+  assert!(
+    fixed_tarski.contains("allowed_compounds = [\"cfg_test\", \"tmp_path\"]"),
+    "{fixed_tarski}"
+  );
+  assert!(
+    fixed_tarski.contains(concat!(
+      "buf = \"buffer\"\n",
+      "ws = [\"websocket\", \"whitespace\", \"workspace\"]"
+    )),
+    "{fixed_tarski}"
+  );
+
+  let fixed_project = report.updated_files.get("project.toml").unwrap();
+  assert!(
+    fixed_project.contains("banned_subwords = { dir = \"direction\", dirs = \"directions\" }"),
+    "{fixed_project}"
+  );
+  assert!(fixed_project.contains("exclude_paths = [\"a.ts\", \"z.ts\"]"), "{fixed_project}");
+  assert!(fixed_project.contains("paths = [\"crates/**\", \"ui/**\"]"), "{fixed_project}");
+}
+
+#[test]
+fn sorts_and_auto_fixes_multiple_project_scoped_naming_sub_tables() {
+  let archive = r#"
+-- tarski.toml --
+[general]
+agents_md_hard_max_bytes = 22000
+agents_md_path = "AGENTS.md"
+agents_md_soft_max_bytes = 15000
+max_dir_stems = 12
+max_doc_fence_columns = 100
+project_manifest_path = "project.toml"
+waivers_path = "tarski_waivers.toml"
+-- project.toml --
+[[naming.scoped]]
+paths = ["crates/a/**"]
+
+[naming.scoped.banned_subwords]
+ws = ["workspace", "websocket"]
+dir = "direction"
+
+[[naming.scoped]]
+paths = ["crates/b/**"]
+
+[naming.scoped.banned_subwords]
+tmp = "temp"
+buf = ["scratch", "buffer"]
+"#;
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
+  let config = crate::config::load_config_from_vfs(&vfs).unwrap();
+  let domains = BTreeSet::from([CheckDomain::Topology]);
+  let report = fix_vfs_domains(&vfs, &config, &domains, &BTreeMap::new()).unwrap();
+
+  let fixed_project = report.updated_files.get("project.toml").expect("updated project.toml");
+  assert!(
+    fixed_project.contains(concat!("dir = \"direction\"\n", "ws = [\"websocket\", \"workspace\"]")),
+    "{fixed_project}"
+  );
+  assert!(
+    fixed_project.contains("buf = [\"buffer\", \"scratch\"]\ntmp = \"temp\""),
+    "{fixed_project}"
+  );
+  assert!(
+    report.remaining_diagnostics.iter().all(|d| d.rule != "config-sorted"),
+    "expected zero remaining config-sorted diagnostics: {:?}",
+    report.remaining_diagnostics
+  );
+}
+
+#[test]
+fn flags_duplicate_oxlintrc_keys_and_suppresses_sort_edits_with_check_file_parity() {
+  let raw_oxlintrc = r#"{
+  "rules": {
+    "z-rule": "error",
+    "a-rule": "warn",
+    "a-rule": "error"
+  },
+  "overrides": []
+}
+"#;
+  let vfs = RepoVfs::from_utf8_memory([(".oxlintrc.json", raw_oxlintrc)]);
+  let path = RepoPath::new(".oxlintrc.json");
+  let config = TarskiConfig::default();
+
+  let mut batch_diagnostics = Vec::new();
+  check_config_sorting(&vfs, &config, &mut batch_diagnostics).expect("batch oxlintrc");
+  let mut file_diagnostics = Vec::new();
+  super::check_config_sorting_file(&vfs, &config, &path, &mut file_diagnostics)
+    .expect("file oxlintrc");
+
+  assert_eq!(file_diagnostics, batch_diagnostics);
+  let duplicate = batch_diagnostics
+    .iter()
+    .find(|d| d.rule == "config-sorted" && d.message.contains("Duplicate JSONC key 'a-rule'"))
+    .unwrap_or_else(|| panic!("expected duplicate key diagnostic: {batch_diagnostics:?}"));
+  let duplicate_span = duplicate.span.expect("duplicate key span");
+  assert_eq!(&raw_oxlintrc[duplicate_span.start()..duplicate_span.end()], "\"a-rule\"");
+  assert!(
+    batch_diagnostics.iter().all(|d| d.edits.is_empty()),
+    "duplicate keys must suppress sort TextEdits: {batch_diagnostics:?}"
+  );
+}
+
+fn run_archive_sort_check(archive: &str, config: &TarskiConfig) -> Vec<Diagnostic> {
+  let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
+  let mut diagnostics = Vec::new();
+  check_config_sorting(&vfs, config, &mut diagnostics).expect("sort check");
+  check_cspell_and_dictionaries(&vfs, &mut diagnostics).expect("cspell check");
+  diagnostics
 }

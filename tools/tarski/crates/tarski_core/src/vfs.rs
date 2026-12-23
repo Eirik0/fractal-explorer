@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
-use crate::diagnostics::{LintError, RepoPath, canonical_rel_cow, normalize_rel_path};
+use crate::diagnostics::{RepoPath, TarskiError, canonical_relative_cow, normalize_relative_path};
 
 pub(crate) const IGNORED_WALK_DIRS: &[&str] = &[
   ".cache",
@@ -33,23 +33,23 @@ impl RepoVfs {
   ///
   /// # Errors
   ///
-  /// Returns `LintError::Io` when directory traversal or file reads fail.
-  pub fn from_disk(repo_root: &Path) -> Result<Self, LintError> {
-    let rel_files = walk_repo_files(repo_root)?;
-    Self::from_disk_paths(repo_root, &rel_files)
+  /// Returns `TarskiError::Io` when directory traversal or file reads fail.
+  pub fn from_disk(repo_root: &Path) -> Result<Self, TarskiError> {
+    let repo_files = walk_repo_files(repo_root)?;
+    Self::from_disk_paths(repo_root, &repo_files)
   }
 
   /// Snapshot an explicit list of repo-relative files from disk.
   ///
   /// # Errors
   ///
-  /// Returns `LintError::Io` when reading any listed file fails.
-  pub fn from_disk_paths(repo_root: &Path, files: &[RepoPath]) -> Result<Self, LintError> {
+  /// Returns `TarskiError::Io` when reading any listed file fails.
+  pub fn from_disk_paths(repo_root: &Path, files: &[RepoPath]) -> Result<Self, TarskiError> {
     let mut map: BTreeMap<RepoPath, Arc<[u8]>> = BTreeMap::new();
-    for path in files {
-      let full = repo_root.join(path);
-      let bytes = fs::read(&full).map_err(|source| LintError::Io { path: full, source })?;
-      map.insert(path.clone(), Arc::from(bytes));
+    for file_path in files {
+      let full = repo_root.join(file_path);
+      let bytes = fs::read(&full).map_err(|source| TarskiError::Io { path: full, source })?;
+      map.insert(file_path.clone(), Arc::from(bytes));
     }
     Ok(Self::from_normalized(map))
   }
@@ -111,7 +111,7 @@ impl RepoVfs {
     if raw_repo_path.ends_with('/') || raw_repo_path.ends_with('\\') {
       return None;
     }
-    let norm = canonical_rel_cow(raw_repo_path);
+    let norm = canonical_relative_cow(raw_repo_path);
     self.files.get_key_value(norm.as_ref()).map(|(key, _)| key)
   }
 
@@ -122,7 +122,7 @@ impl RepoVfs {
 
   #[must_use]
   pub fn is_dir(&self, raw_repo_dir: &str) -> bool {
-    let norm = canonical_rel_cow(raw_repo_dir);
+    let norm = canonical_relative_cow(raw_repo_dir);
     norm.is_empty() || self.dirs.contains(norm.as_ref())
   }
 
@@ -140,18 +140,18 @@ impl RepoVfs {
   ///
   /// # Errors
   ///
-  /// Returns `LintError::Io` if `path` is absent or `LintError::Parse` if its bytes are not valid
-  /// UTF-8.
-  pub fn read_utf8(&self, path: &RepoPath) -> Result<&str, LintError> {
+  /// Returns `TarskiError::Io` if `path` is absent or `TarskiError::Parse` if its bytes are not
+  /// valid UTF-8.
+  pub fn read_utf8(&self, path: &RepoPath) -> Result<&str, TarskiError> {
     let Some(bytes) = self.files.get(path) else {
-      return Err(LintError::Io {
+      return Err(TarskiError::Io {
         path: PathBuf::from(path.as_str()),
         source: io::Error::new(io::ErrorKind::NotFound, "file not present in RepoVfs snapshot"),
       });
     };
-    std::str::from_utf8(bytes).map_err(|err| LintError::Parse {
+    std::str::from_utf8(bytes).map_err(|error| TarskiError::Parse {
       path: path.clone(),
-      message: format!("invalid UTF-8: {err}"),
+      message: format!("invalid UTF-8: {error}"),
     })
   }
 
@@ -167,7 +167,7 @@ impl RepoVfs {
 
   #[must_use]
   pub(crate) fn files_with_prefix(&self, prefix: &str) -> &[RepoPath] {
-    let norm = normalize_rel_path(prefix);
+    let norm = normalize_relative_path(prefix);
     if norm.is_empty() {
       return &self.file_list;
     }
@@ -188,13 +188,13 @@ impl RepoVfs {
 ///
 /// # Errors
 ///
-/// Returns `LintError::Io` when directory traversal fails.
-pub fn walk_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, LintError> {
-  let mut rel_files = Vec::new();
-  walk_dir_recursive(repo_root, repo_root, &mut rel_files)?;
-  rel_files.sort();
-  rel_files.dedup();
-  Ok(rel_files)
+/// Returns `TarskiError::Io` when directory traversal fails.
+pub fn walk_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, TarskiError> {
+  let mut repo_files = Vec::new();
+  walk_dir_recursive(repo_root, repo_root, &mut repo_files)?;
+  repo_files.sort();
+  repo_files.dedup();
+  Ok(repo_files)
 }
 
 /// Scan watched directory roots on disk for empty directories without leaking `std::fs` into
@@ -202,11 +202,11 @@ pub fn walk_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, LintError> {
 ///
 /// # Errors
 ///
-/// Returns `LintError::Io` when reading any watched directory fails.
+/// Returns `TarskiError::Io` when reading any watched directory fails.
 pub fn scan_empty_dirs_on_disk(
   repo_root: &Path,
   checked_dir_roots: &BTreeSet<RepoPath>,
-) -> Result<Vec<RepoPath>, LintError> {
+) -> Result<Vec<RepoPath>, TarskiError> {
   let mut empty = Vec::new();
   for watch in checked_dir_roots {
     let root_dir = repo_root.join(watch);
@@ -219,14 +219,14 @@ pub fn scan_empty_dirs_on_disk(
   Ok(empty)
 }
 
-fn is_same_or_ancestor_dir(dir: &str, file_rel: &str) -> bool {
-  file_rel == dir || file_rel.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
+fn is_same_or_ancestor_dir(dir: &str, file_path: &str) -> bool {
+  file_path == dir || file_path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
 }
 
 fn derive_ancestor_dirs(files: &[RepoPath]) -> BTreeSet<RepoPath> {
   let mut dirs = BTreeSet::new();
-  for rel in files {
-    let parent = rel.parent_dir();
+  for file_path in files {
+    let parent = file_path.parent_dir();
     if !parent.is_empty() {
       insert_dir_and_ancestors(&mut dirs, parent);
     }
@@ -259,12 +259,12 @@ fn walk_dir_recursive(
   root: &Path,
   current: &Path,
   out: &mut Vec<RepoPath>,
-) -> Result<(), LintError> {
+) -> Result<(), TarskiError> {
   let entries = fs::read_dir(current)
-    .map_err(|source| LintError::Io { path: current.to_path_buf(), source })?;
+    .map_err(|source| TarskiError::Io { path: current.to_path_buf(), source })?;
   let mut children: Vec<PathBuf> = Vec::new();
   for entry in entries {
-    let entry = entry.map_err(|source| LintError::Io { path: current.to_path_buf(), source })?;
+    let entry = entry.map_err(|source| TarskiError::Io { path: current.to_path_buf(), source })?;
     children.push(entry.path());
   }
   children.sort();
@@ -277,8 +277,8 @@ fn walk_dir_recursive(
         walk_dir_recursive(root, &path, out)?;
       }
     } else if path.is_file()
-      && let Ok(rel) = path.strip_prefix(root)
-      && let Ok(repo_path) = RepoPath::try_new(&rel.to_string_lossy())
+      && let Ok(relative) = path.strip_prefix(root)
+      && let Ok(repo_path) = RepoPath::try_new(&relative.to_string_lossy())
     {
       out.push(repo_path);
     }
@@ -290,13 +290,13 @@ fn collect_empty_dirs_recursive(
   repo_root: &Path,
   dir: &Path,
   empty_dirs: &mut Vec<RepoPath>,
-) -> Result<bool, LintError> {
+) -> Result<bool, TarskiError> {
   let entries =
-    fs::read_dir(dir).map_err(|source| LintError::Io { path: dir.to_path_buf(), source })?;
+    fs::read_dir(dir).map_err(|source| TarskiError::Io { path: dir.to_path_buf(), source })?;
   let mut has_any_content = false;
   let mut child_dirs = Vec::new();
   for entry in entries {
-    let entry = entry.map_err(|source| LintError::Io { path: dir.to_path_buf(), source })?;
+    let entry = entry.map_err(|source| TarskiError::Io { path: dir.to_path_buf(), source })?;
     let name = entry.file_name().to_string_lossy().into_owned();
     if IGNORED_WALK_DIRS.contains(&name.as_str()) {
       has_any_content = true;
@@ -316,8 +316,8 @@ fn collect_empty_dirs_recursive(
     }
   }
   if !has_any_content
-    && let Ok(rel) = dir.strip_prefix(repo_root)
-    && let Ok(repo_dir) = RepoPath::try_new(&rel.to_string_lossy())
+    && let Ok(relative) = dir.strip_prefix(repo_root)
+    && let Ok(repo_dir) = RepoPath::try_new(&relative.to_string_lossy())
   {
     empty_dirs.push(repo_dir);
   }

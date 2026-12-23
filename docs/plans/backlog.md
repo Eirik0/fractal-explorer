@@ -37,6 +37,17 @@ roadmap only when ready to schedule implementation.
     and port the content-addressed incremental Target-DAG executor (`tools/tasks/check/`) into
     `tarski run` (`check` / `fix`) for `< 20 ms` zero-Python startup and single-`RepoVfs` in-process
     `S0` domain execution.
+  - **Hierarchical Subproject Manifests (`<subdir>/project.toml`):** Once `tarski_ci` unifies Python
+    Stage-0 CI and Rust `tarski_core` manifest parsing into a single Rust reader, co-locate
+    subproject-owned directory-relative `[[targets]]`, `[[contracts]]`, `[release]` metadata, and
+    local `[naming]` rules into `<subdir>/project.toml` (for example under `tools/tarski/`,
+    `tools/vscode-tarski/`, and `fractal-explorer-ui/`) to shrink root `project.toml` and keep
+    subprojects self-contained for framework extraction. Enforce **strict root-owned anti-ratchet
+    governance**: child `project.toml` manifests may declare local targets/contracts and add or
+    contextually remap non-empty `[naming]` rules (migrating root `[[naming.scoped]]` blocks
+    verbatim), while structural ceilings (`max_file_lines`, `max_file_bytes`, `max_dir_stems`,
+    `[[thresholds]]`), `tarski_waivers.toml`, and `[topology.s1_crate_allowed_deps]` remain strictly
+    root-owned so subdirectories can never self-waive.
 - **Conflict-free hybrid semantic IDE highlighting (`tarski` + `vscode-tarski`):**
   - Layer three zero-conflict highlighting tiers inside the VS Code extension without overriding
     `rust-analyzer`, TypeScript, or Pylance type-aware coloring (since VS Code picks only one

@@ -8,12 +8,12 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser as MdParser, Tag, Tag
 
 use crate::config::{
   TarskiConfig,
-  has_ext,
+  has_extension,
   is_governed_markdown,
   line_number_at_offset,
   resolve_posix_join,
 };
-use crate::diagnostics::{Diagnostic, LintError, RepoPath};
+use crate::diagnostics::{Diagnostic, RepoPath, TarskiError};
 use crate::rules::proofs::gfm_heading_slugs;
 use crate::vfs::RepoVfs;
 
@@ -21,44 +21,44 @@ pub(super) const JUSTFILE_NAME: &str = "justfile";
 
 pub(super) fn check_doc_parity_file(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
-  rel: &RepoPath,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  if rel == &cfg.general.agents_md_path {
-    check_agents_md_budget(vfs, cfg, diags);
+  config: &TarskiConfig,
+  path: &RepoPath,
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
+  if path == &config.general.agents_md_path {
+    check_agents_md_budget(vfs, config, diagnostics);
   }
-  let proofs_prefix = cfg.proofs.dir_prefix();
-  if is_governed_markdown(rel.as_str(), &proofs_prefix) {
+  let proofs_prefix = config.proofs.dir_prefix();
+  if is_governed_markdown(path.as_str(), &proofs_prefix) {
     let mut slug_cache = BTreeMap::new();
-    check_single_markdown_links(vfs, rel, &mut slug_cache, diags)?;
+    check_single_markdown_links(vfs, path, &mut slug_cache, diagnostics)?;
   }
-  if is_doc_command_checked_markdown(rel.as_str(), &proofs_prefix)
+  if is_doc_command_checked_markdown(path.as_str(), &proofs_prefix)
     && let Some(justfile_path) = vfs.find_file(JUSTFILE_NAME)
   {
     let live_commands = parse_justfile_public_commands(vfs.read_utf8(justfile_path)?);
-    verify_markdown_just_commands(rel, vfs.read_utf8(rel)?, &live_commands, diags);
+    verify_markdown_just_commands(path, vfs.read_utf8(path)?, &live_commands, diagnostics);
   }
-  paths::check_doc_path_parity_file(vfs, cfg, rel, diags)?;
+  paths::check_doc_path_parity_file(vfs, config, path, diagnostics)?;
   Ok(())
 }
 
 pub(super) fn check_agents_md_budget(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
-  diags: &mut Vec<Diagnostic>,
+  config: &TarskiConfig,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let hard = cfg.general.agents_md_hard_max_bytes;
-  let soft = cfg.general.agents_md_soft_max_bytes;
+  let hard = config.general.agents_md_hard_max_bytes;
+  let soft = config.general.agents_md_soft_max_bytes;
   if hard == 0 && soft == 0 {
     return;
   }
-  let path = &cfg.general.agents_md_path;
+  let path = &config.general.agents_md_path;
   let Some(bytes) = vfs.read_bytes(path) else {
     return;
   };
   if bytes.contains(&b'\r') {
-    diags.push(Diagnostic::error(
+    diagnostics.push(Diagnostic::error(
       path,
       1,
       "agents-md-budget",
@@ -68,7 +68,7 @@ pub(super) fn check_agents_md_budget(
   let len = bytes.len();
   if len >= hard || len >= soft {
     let limit = soft.min(hard);
-    diags.push(Diagnostic::error(
+    diagnostics.push(Diagnostic::error(
       path,
       1,
       "agents-md-budget",
@@ -79,14 +79,14 @@ pub(super) fn check_agents_md_budget(
 
 pub(super) fn check_markdown_links(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  let proofs_prefix = cfg.proofs.dir_prefix();
+  config: &TarskiConfig,
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
+  let proofs_prefix = config.proofs.dir_prefix();
   let mut slug_cache: BTreeMap<RepoPath, BTreeSet<String>> = BTreeMap::new();
-  for rel in vfs.files() {
-    if is_governed_markdown(rel.as_str(), &proofs_prefix) {
-      check_single_markdown_links(vfs, rel, &mut slug_cache, diags)?;
+  for path in vfs.files() {
+    if is_governed_markdown(path.as_str(), &proofs_prefix) {
+      check_single_markdown_links(vfs, path, &mut slug_cache, diagnostics)?;
     }
   }
   Ok(())
@@ -94,87 +94,92 @@ pub(super) fn check_markdown_links(
 
 pub(super) fn check_doc_path_parity(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  paths::check_doc_path_parity(vfs, cfg, diags)
+  config: &TarskiConfig,
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
+  paths::check_doc_path_parity(vfs, config, diagnostics)
 }
 
 pub(super) fn check_doc_command_parity(
   vfs: &RepoVfs,
-  cfg: &TarskiConfig,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
+  config: &TarskiConfig,
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
   let Some(justfile_path) = vfs.find_file(JUSTFILE_NAME) else {
     return Ok(());
   };
-  let proofs_prefix = cfg.proofs.dir_prefix();
+  let proofs_prefix = config.proofs.dir_prefix();
   let justfile_raw = vfs.read_utf8(justfile_path)?;
   let live_commands = parse_justfile_public_commands(justfile_raw);
 
-  for rel in vfs.files() {
-    if !is_doc_command_checked_markdown(rel.as_str(), &proofs_prefix) {
+  for path in vfs.files() {
+    if !is_doc_command_checked_markdown(path.as_str(), &proofs_prefix) {
       continue;
     }
-    let content = vfs.read_utf8(rel)?;
-    verify_markdown_just_commands(rel, content, &live_commands, diags);
+    let content = vfs.read_utf8(path)?;
+    verify_markdown_just_commands(path, content, &live_commands, diagnostics);
   }
   Ok(())
 }
 
 fn check_single_markdown_links(
   vfs: &RepoVfs,
-  rel: &RepoPath,
+  path: &RepoPath,
   slug_cache: &mut BTreeMap<RepoPath, BTreeSet<String>>,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  let content = vfs.read_utf8(rel)?;
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
+  let content = vfs.read_utf8(path)?;
   for (event, range) in MdParser::new_ext(content, Options::all()).into_offset_iter() {
-    if let Event::Start(Tag::Link { dest_url, .. }) = event {
+    if let Event::Start(Tag::Link { dest_url: destination_url, .. }) = event {
       let line = line_number_at_offset(content, range.start);
-      validate_markdown_link_dest(vfs, (rel, line, &dest_url), slug_cache, diags)?;
+      validate_markdown_link_destination(
+        vfs,
+        (path, line, &destination_url),
+        slug_cache,
+        diagnostics,
+      )?;
     }
   }
   Ok(())
 }
 
-fn validate_markdown_link_dest(
+fn validate_markdown_link_destination(
   vfs: &RepoVfs,
   site: (&RepoPath, usize, &str),
   slug_cache: &mut BTreeMap<RepoPath, BTreeSet<String>>,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  let (rel, line, dest) = site;
-  if dest.is_empty()
-    || dest.contains("://")
-    || dest.starts_with("mailto:")
-    || dest.contains('<')
-    || dest.contains('{')
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
+  let (path, line, destination) = site;
+  if destination.is_empty()
+    || destination.contains("://")
+    || destination.starts_with("mailto:")
+    || destination.contains('<')
+    || destination.contains('{')
   {
     return Ok(());
   }
-  let (raw_path, opt_anchor) = match dest.split_once('#') {
+  let (raw_path, optional_anchor) = match destination.split_once('#') {
     Some((p, a)) => (p, Some(a)),
-    None => (dest, None),
+    None => (destination, None),
   };
-  let target_rel = if raw_path.is_empty() {
-    rel.as_str().to_owned()
+  let target_relative = if raw_path.is_empty() {
+    path.as_str().to_owned()
   } else {
-    resolve_posix_join(rel.parent_dir(), raw_path)
+    resolve_posix_join(path.parent_dir(), raw_path)
   };
-  if !vfs.exists(&target_rel) {
-    diags.push(Diagnostic::error(
-      rel,
+  if !vfs.exists(&target_relative) {
+    diagnostics.push(Diagnostic::error(
+      path,
       line,
       "markdown-links",
-      format!("Broken Markdown link '{dest}' -> '{target_rel}' does not exist."),
+      format!("Broken Markdown link '{destination}' -> '{target_relative}' does not exist."),
     ));
     return Ok(());
   }
-  if let Some(anchor) = opt_anchor
+  if let Some(anchor) = optional_anchor
     && !anchor.is_empty()
-    && has_ext(&target_rel, "md")
-    && let Some(target_path) = vfs.find_file(&target_rel)
+    && has_extension(&target_relative, "md")
+    && let Some(target_path) = vfs.find_file(&target_relative)
   {
     let slugs = match slug_cache.entry(target_path.clone()) {
       std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -184,8 +189,8 @@ fn validate_markdown_link_dest(
       }
     };
     if !slugs.contains(anchor) {
-      diags.push(Diagnostic::error(
-        rel,
+      diagnostics.push(Diagnostic::error(
+        path,
         line,
         "markdown-links",
         format!("Broken Markdown heading anchor '#{anchor}' in '{target_path}'."),
@@ -195,12 +200,12 @@ fn validate_markdown_link_dest(
   Ok(())
 }
 
-fn is_doc_command_checked_markdown(rel: &str, proofs_prefix: &str) -> bool {
-  matches!(rel, "AGENTS.md" | "README.md")
-    || ((rel.starts_with(".agents/")
-      || rel.starts_with(proofs_prefix)
-      || rel.starts_with("docs/style/"))
-      && has_ext(rel, "md"))
+fn is_doc_command_checked_markdown(path: &str, proofs_prefix: &str) -> bool {
+  matches!(path, "AGENTS.md" | "README.md")
+    || ((path.starts_with(".agents/")
+      || path.starts_with(proofs_prefix)
+      || path.starts_with("docs/style/"))
+      && has_extension(path, "md"))
 }
 
 fn parse_justfile_public_commands(raw: &str) -> BTreeSet<String> {
@@ -216,8 +221,8 @@ fn parse_justfile_public_commands(raw: &str) -> BTreeSet<String> {
     if trimmed.is_empty() {
       continue;
     }
-    if let Some(attr_inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-      if attr_inner.split(',').any(|part| part.trim() == "private") {
+    if let Some(attribute_inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+      if attribute_inner.split(',').any(|part| part.trim() == "private") {
         pending_private = true;
       }
       continue;
@@ -255,27 +260,32 @@ fn parse_justfile_public_commands(raw: &str) -> BTreeSet<String> {
 
 fn is_just_identifier(candidate: &str) -> bool {
   !candidate.is_empty()
-    && candidate.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
-    && candidate.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+    && candidate
+      .chars()
+      .next()
+      .is_some_and(|character| character.is_ascii_alphabetic() || character == '_')
+    && candidate
+      .chars()
+      .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
 }
 
 fn verify_markdown_just_commands(
-  rel: &RepoPath,
+  path: &RepoPath,
   content: &str,
   live_commands: &BTreeSet<String>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let mut in_code_block = false;
   let mut is_shell_fence = false;
   let mut fence_offset = 0usize;
-  let mut fence_buf = String::new();
+  let mut fence_buffer = String::new();
 
   for (event, range) in MdParser::new_ext(content, Options::all()).into_offset_iter() {
     match event {
       Event::Start(Tag::CodeBlock(kind)) => {
         in_code_block = true;
         fence_offset = range.start;
-        fence_buf.clear();
+        fence_buffer.clear();
         is_shell_fence = match kind {
           CodeBlockKind::Fenced(info) => is_shell_fence_info(&info),
           CodeBlockKind::Indented => false,
@@ -284,24 +294,24 @@ fn verify_markdown_just_commands(
       Event::End(TagEnd::CodeBlock) => {
         if is_shell_fence {
           let base_line = line_number_at_offset(content, fence_offset);
-          for (idx, line) in fence_buf.lines().enumerate() {
+          for (i, line) in fence_buffer.lines().enumerate() {
             let uncommented = line.split('#').next().unwrap_or_default();
             report_unknown_just_recipes(
-              rel,
-              base_line + idx + 1,
+              path,
+              base_line + i + 1,
               uncommented,
               live_commands,
-              diags,
+              diagnostics,
             );
           }
         }
         in_code_block = false;
         is_shell_fence = false;
       }
-      Event::Text(text) if in_code_block && is_shell_fence => fence_buf.push_str(&text),
+      Event::Text(text) if in_code_block && is_shell_fence => fence_buffer.push_str(&text),
       Event::Code(code_span) if !in_code_block => {
         let line = line_number_at_offset(content, range.start);
-        report_unknown_just_recipes(rel, line, &code_span, live_commands, diags);
+        report_unknown_just_recipes(path, line, &code_span, live_commands, diagnostics);
       }
       _ => {}
     }
@@ -317,16 +327,16 @@ fn is_shell_fence_info(info: &str) -> bool {
 }
 
 fn report_unknown_just_recipes(
-  rel: &RepoPath,
+  path: &RepoPath,
   line: usize,
   snippet: &str,
   live_commands: &BTreeSet<String>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   for recipe in extract_just_recipe_invocations(snippet) {
     if !live_commands.contains(&recipe) {
-      diags.push(Diagnostic::error(
-        rel,
+      diagnostics.push(Diagnostic::error(
+        path,
         line,
         "doc-command-parity",
         format!(
@@ -340,34 +350,34 @@ fn report_unknown_just_recipes(
 fn extract_just_recipe_invocations(snippet: &str) -> Vec<String> {
   let tokens: Vec<&str> = snippet.split_whitespace().collect();
   let mut out = Vec::new();
-  let mut idx = 0usize;
-  let mut at_cmd_start = true;
+  let mut index = 0usize;
+  let mut at_command_start = true;
 
-  while idx < tokens.len() {
-    let raw = tokens[idx];
+  while index < tokens.len() {
+    let raw = tokens[index];
     if matches!(raw, "$" | ">" | "{" | "(" | "then" | "else" | "do") {
-      at_cmd_start = true;
-      idx += 1;
+      at_command_start = true;
+      index += 1;
       continue;
     }
     let ends_clause = raw.ends_with([';', '|', '&', ')']) || matches!(raw, ";" | "|" | "||" | "&&");
     let cleaned = trim_command_token(raw);
-    if at_cmd_start && cleaned == "just" && !ends_clause {
-      if let Some(&raw_next) = tokens.get(idx + 1) {
+    if at_command_start && cleaned == "just" && !ends_clause {
+      if let Some(&raw_next) = tokens.get(index + 1) {
         let next_ends =
           raw_next.ends_with([';', '|', '&', ')']) || matches!(raw_next, ";" | "|" | "||" | "&&");
         let candidate = trim_command_token(raw_next);
         if should_validate_just_target(candidate) {
           out.push(candidate.to_owned());
         }
-        at_cmd_start = next_ends;
-        idx += 2;
+        at_command_start = next_ends;
+        index += 2;
         continue;
       }
       break;
     }
-    at_cmd_start = ends_clause;
-    idx += 1;
+    at_command_start = ends_clause;
+    index += 1;
   }
   out
 }

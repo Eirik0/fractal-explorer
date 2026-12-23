@@ -5,18 +5,18 @@ use oxc_span::SourceType;
 use super::check;
 use crate::diagnostics::{Diagnostic, RepoPath};
 
-fn run_rule(src: &str) -> Vec<Diagnostic> {
+fn run_rule(source: &str) -> Vec<Diagnostic> {
   let allocator = Allocator::default();
-  let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
+  let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
   assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
-  let mut diags = Vec::new();
-  check(&RepoPath::new("src/demo.ts"), src, &parsed.program, &mut diags);
-  diags
+  let mut diagnostics = Vec::new();
+  check(&RepoPath::new("src/demo.ts"), source, &parsed.program, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
 fn allows_cssom_style_properties_and_allowlisted_url_sinks() {
-  let src = "\
+  let source = "\
 el.style.backgroundColor = 'black';
 el.style.setProperty('--color-fg', 'white');
 el.setAttribute('aria-label', 'Settings');
@@ -29,12 +29,12 @@ window.open(toSafeUrl(raw), '_blank');
 Object.assign(target, source);
 text.replace('a', 'b');
 ";
-  assert_eq!(run_rule(src).len(), 0);
+  assert_eq!(run_rule(source).len(), 0);
 }
 
 #[test]
 fn rejects_inline_style_css_text_set_attribute_srcdoc_and_unsafe_url_sinks() {
-  let src = "\
+  let source = "\
 el.style.cssText = 'color: red';
 el['style']['cssText'] = 'color: blue';
 el.setAttribute('STYLE', 'color: red');
@@ -48,10 +48,10 @@ window.location = userUrl;
 location.assign(userUrl);
 window.open(userUrl);
 ";
-  let diags = run_rule(src);
-  assert!(diags.iter().all(|d| d.span.is_some()));
-  let style_count = diags.iter().filter(|d| d.rule == "ts-no-inline-style-attribute").count();
-  let url_count = diags.iter().filter(|d| d.rule == "ts-safe-url-sink").count();
-  assert_eq!(style_count, 4, "got: {diags:?}");
-  assert_eq!(url_count, 8, "got: {diags:?}");
+  let diagnostics = run_rule(source);
+  assert!(diagnostics.iter().all(|d| d.span.is_some()));
+  let style_count = diagnostics.iter().filter(|d| d.rule == "ts-no-inline-style-attribute").count();
+  let url_count = diagnostics.iter().filter(|d| d.rule == "ts-safe-url-sink").count();
+  assert_eq!(style_count, 4, "got: {diagnostics:?}");
+  assert_eq!(url_count, 8, "got: {diagnostics:?}");
 }

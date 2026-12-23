@@ -91,8 +91,8 @@ export class FramePresenter {
       frame.tiles.length >= frame.tileCount * TILE_HEADER_WORDS,
       "Strided frame tile metadata truncated",
     );
-    for (let idx = 0; idx < frame.tileCount; idx += 1) {
-      const base = idx * TILE_HEADER_WORDS;
+    for (let i = 0; i < frame.tileCount; i += 1) {
+      const base = i * TILE_HEADER_WORDS;
       const tileX = frame.tiles[base] ?? 0;
       const tileY = frame.tiles[base + 1] ?? 0;
       const tileWidth = frame.tiles[base + 2] ?? 0;
@@ -185,9 +185,9 @@ export class FramePresenter {
       return;
     }
     for (let row = 0; row < tile.height; row += 1) {
-      const srcStart = row * tile.width;
-      const dstOffset = (tile.y + row) * canvasWidth + tile.x;
-      buffer.set(tile.pixels.subarray(srcStart, srcStart + tile.width), dstOffset);
+      const sourceStart = row * tile.width;
+      const destinationOffset = (tile.y + row) * canvasWidth + tile.x;
+      buffer.set(tile.pixels.subarray(sourceStart, sourceStart + tile.width), destinationOffset);
     }
   }
 
@@ -203,17 +203,17 @@ export class FramePresenter {
     const canvasWidth = frame.width;
     const { pixels, pixelsWordOffset, stridePixels } = frame;
     if (tileX === 0 && tileWidth === canvasWidth && stridePixels === canvasWidth) {
-      const srcStart = pixelsWordOffset + tileY * stridePixels;
+      const sourceStart = pixelsWordOffset + tileY * stridePixels;
       buffer.set(
-        pixels.subarray(srcStart, srcStart + tileHeight * canvasWidth),
+        pixels.subarray(sourceStart, sourceStart + tileHeight * canvasWidth),
         tileY * canvasWidth,
       );
       return;
     }
     for (let row = 0; row < tileHeight; row += 1) {
-      const srcStart = pixelsWordOffset + (tileY + row) * stridePixels + tileX;
-      const dstOffset = (tileY + row) * canvasWidth + tileX;
-      buffer.set(pixels.subarray(srcStart, srcStart + tileWidth), dstOffset);
+      const sourceStart = pixelsWordOffset + (tileY + row) * stridePixels + tileX;
+      const destinationOffset = (tileY + row) * canvasWidth + tileX;
+      buffer.set(pixels.subarray(sourceStart, sourceStart + tileWidth), destinationOffset);
     }
   }
 
@@ -232,14 +232,14 @@ export class FramePresenter {
       this.#dirtyMaxY = Math.max(this.#dirtyMaxY, endY);
     }
 
-    const colStart = tileX >>> DIRTY_TILE_SHIFT;
-    const colEnd = (endX - 1) >>> DIRTY_TILE_SHIFT;
+    const columnStart = tileX >>> DIRTY_TILE_SHIFT;
+    const columnEnd = (endX - 1) >>> DIRTY_TILE_SHIFT;
     const rowStart = tileY >>> DIRTY_TILE_SHIFT;
     const rowEnd = (endY - 1) >>> DIRTY_TILE_SHIFT;
-    for (let ty = rowStart; ty <= rowEnd; ty += 1) {
-      const rowOffset = ty * this.#tilesX;
-      for (let tx = colStart; tx <= colEnd; tx += 1) {
-        const index = rowOffset + tx;
+    for (let row = rowStart; row <= rowEnd; row += 1) {
+      const rowOffset = row * this.#tilesX;
+      for (let column = columnStart; column <= columnEnd; column += 1) {
+        const index = rowOffset + column;
         if (this.#dirtyTileGrid[index] === 0) {
           this.#dirtyTileGrid[index] = 1;
           this.#dirtyTileCount += 1;
@@ -274,23 +274,23 @@ export class FramePresenter {
   #flushHorizontalDirtyStrips(imageData: ImageData): void {
     const canvasWidth = this.#fractalCanvas.width;
     const canvasHeight = this.#fractalCanvas.height;
-    for (let ty = 0; ty < this.#tilesY; ty += 1) {
-      const rowOffset = ty * this.#tilesX;
-      const stripY = ty << DIRTY_TILE_SHIFT;
+    for (let tileY = 0; tileY < this.#tilesY; tileY += 1) {
+      const rowOffset = tileY * this.#tilesX;
+      const stripY = tileY << DIRTY_TILE_SHIFT;
       const stripHeight = Math.min(DIRTY_TILE_SIZE, canvasHeight - stripY);
-      let tx = 0;
-      while (tx < this.#tilesX) {
-        if (this.#dirtyTileGrid[rowOffset + tx] === 0) {
-          tx += 1;
+      let tileX = 0;
+      while (tileX < this.#tilesX) {
+        if (this.#dirtyTileGrid[rowOffset + tileX] === 0) {
+          tileX += 1;
           continue;
         }
-        const runStart = tx;
-        while (tx < this.#tilesX && this.#dirtyTileGrid[rowOffset + tx] !== 0) {
-          this.#dirtyTileGrid[rowOffset + tx] = 0;
-          tx += 1;
+        const runStart = tileX;
+        while (tileX < this.#tilesX && this.#dirtyTileGrid[rowOffset + tileX] !== 0) {
+          this.#dirtyTileGrid[rowOffset + tileX] = 0;
+          tileX += 1;
         }
         const stripX = runStart << DIRTY_TILE_SHIFT;
-        const stripEndX = Math.min(canvasWidth, tx << DIRTY_TILE_SHIFT);
+        const stripEndX = Math.min(canvasWidth, tileX << DIRTY_TILE_SHIFT);
         this.#fractalContext.putImageData(
           imageData,
           0,

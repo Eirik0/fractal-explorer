@@ -34,9 +34,9 @@ export class ShadowBinaryManager {
     this.#sweepStaleShadows();
 
     this.#sequence += 1;
-    const ext = this.#platform === "win32" ? ".exe" : "";
+    const extension = this.#platform === "win32" ? ".exe" : "";
     const stamp = Math.trunc(source.mtimeMs);
-    const fileName = `${SHADOW_FILE_PREFIX}${String(process.pid)}_${String(stamp)}_${String(this.#sequence)}${ext}`;
+    const fileName = `${SHADOW_FILE_PREFIX}${String(process.pid)}_${String(stamp)}_${String(this.#sequence)}${extension}`;
     const shadowPath = path.join(this.#shadowDir, fileName);
 
     fs.copyFileSync(source.sourcePath, shadowPath);
@@ -63,10 +63,10 @@ export class ShadowBinaryManager {
   }
 
   public releaseActiveShadow(): void {
-    const prev = this.#activeShadow;
+    const previous = this.#activeShadow;
     this.#activeShadow = undefined;
-    if (prev) {
-      tryUnlink(prev.shadowPath);
+    if (previous) {
+      tryUnlink(previous.shadowPath);
     }
   }
 

@@ -61,6 +61,21 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     diffs—use `S0` AST/format parsers `ast`, `tokenize`, `tomllib`, `just --dump`, and
     `tools/tarski`), permitting anchored linear-time standard-library `re` patterns strictly on
     pre-tokenized leaf strings in `S0`/`S2`.
+- **Canonical Identifier Vocabulary (`tarski` `[naming]` & `cspell` `minWordLength: 3`):**
+  - Follow **Scope-Proportional Semantic Compression** (full canonical words at module, class,
+    field, parameter, and wide-scope boundaries; compact `i`/`j` indices in `<= 15`-line tight
+    loops), enforced mechanically by single-tier `[naming]` in `tarski.toml` (`identifier-subword`
+    across Python classes, functions, parameters, type parameters, type aliases, bindings, aliased
+    imports, directory segments outside `allowed_directories`, `.py` stems, and repo-owned non-code
+    filenames, preserving framework compounds like `tmp_path` and `opt_in`/`opt_out` via
+    `allowed_compounds`, plus `filename-reserved-test-segment` banning `_test`/`_tests` in non-test
+    filenames while keeping leading `test_*` allowed).
+  - Standardize on `config`, `context`, `temp`, `error`, `message`, `buffer`, `source`,
+    `destination`, `previous`, `current`, and host idioms (`dir`/`dirs` or `directory`/`directories`
+    for filesystem paths—distinct from `direction` in I/O-free math/UI subtrees via
+    `[[naming.scoped]]`—plus `cwd`, Python built-in `dict`, `doc`/`docs` for documentation vs.
+    `document`/`documents` for parsed files, and `seq` vs. `sequence`), and register accurate domain
+    morphology in `tools/dictionaries/*.txt` rather than synonym-dodging `.cspell.json`.
 
 ## 3. CLI Streams, `NO_COLOR`, Exit Codes, & `pytest` Isolation
 

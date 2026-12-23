@@ -7,8 +7,11 @@ import { JsonRpcStreamTransport } from "./jsonrpc_transport.ts";
 
 function frameJson(payload: unknown, lfOnly: boolean = false): Buffer {
   const body = Buffer.from(JSON.stringify(payload), "utf8");
-  const sep = lfOnly ? "\n" : "\r\n";
-  const header = Buffer.from(`Content-Length: ${String(body.byteLength)}${sep}${sep}`, "ascii");
+  const separator = lfOnly ? "\n" : "\r\n";
+  const header = Buffer.from(
+    `Content-Length: ${String(body.byteLength)}${separator}${separator}`,
+    "ascii",
+  );
   return Buffer.concat([header, body]);
 }
 
@@ -35,7 +38,7 @@ void test("handles fragmented multi-byte frames, notifications, request correlat
     outboundChunks.push(chunk);
   });
 
-  const reqPromise = transport.sendRequest("initialize", { note: "🚀é" });
+  const requestPromise = transport.sendRequest("initialize", { note: "🚀é" });
   transport.sendNotification("initialized", {});
 
   const combined = Buffer.concat([
@@ -52,7 +55,7 @@ void test("handles fragmented multi-byte frames, notifications, request correlat
     serverToClient.write(combined.subarray(offset, offset + 7));
   }
 
-  const initResult = await reqPromise;
+  const initResult = await requestPromise;
   assert.deepEqual(initResult, { capabilities: { ok: "🚀" } });
   assert.equal(notifications.length, 1);
   assert.equal(notifications[0]?.method, "textDocument/publishDiagnostics");
@@ -75,7 +78,7 @@ void test("rejects pending requests on server error response or malformed header
     timeoutMs: 2_000,
   });
 
-  const failingReq = transport.sendRequest("unknown/method");
+  const failingRequest = transport.sendRequest("unknown/method");
   serverToClient.write(
     frameJson({
       jsonrpc: "2.0",
@@ -83,10 +86,10 @@ void test("rejects pending requests on server error response or malformed header
       error: { code: -32601, message: "method not found" },
     }),
   );
-  await assert.rejects(failingReq, /method not found/u);
+  await assert.rejects(failingRequest, /method not found/u);
 
-  const abortedReq = transport.sendRequest("textDocument/documentLink");
+  const abortedRequest = transport.sendRequest("textDocument/documentLink");
   serverToClient.write(Buffer.from("Malformed-Header-Without-Colon\r\n\r\n{}", "ascii"));
-  await assert.rejects(abortedReq, /Malformed/u);
+  await assert.rejects(abortedRequest, /Malformed/u);
   assert.equal(transport.isClosed(), true);
 });

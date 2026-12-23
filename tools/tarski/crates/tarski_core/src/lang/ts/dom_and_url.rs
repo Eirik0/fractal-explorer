@@ -13,12 +13,12 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
 
 use super::queries::{
-  as_call_expr,
-  as_member_expr,
+  as_call_expression,
+  as_member_expression,
   member_property_name,
-  static_string_expr,
-  ts_diag,
-  unwrap_chain_ident,
+  static_string_expression,
+  ts_diagnostic,
+  unwrap_chain_identifier,
 };
 use crate::diagnostics::{Diagnostic, RepoPath};
 
@@ -34,19 +34,19 @@ const SAFE_LITERAL_SCHEMES: &[&str] = &["https://", "http://", "blob:", "#", "./
 
 /// Run `ts-no-inline-style-attribute` and `ts-safe-url-sink` across `program`.
 pub(super) fn check(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
   program: &Program<'_>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let mut visitor = DomAndUrlVisitor { rel, source, diags };
+  let mut visitor = DomAndUrlVisitor { path, source, diagnostics };
   visitor.visit_program(program);
 }
 
 struct DomAndUrlVisitor<'a> {
-  rel: &'a RepoPath,
+  path: &'a RepoPath,
   source: &'a str,
-  diags: &'a mut Vec<Diagnostic>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl<'a> Visit<'a> for DomAndUrlVisitor<'_> {
@@ -66,8 +66,8 @@ impl<'a> Visit<'a> for DomAndUrlVisitor<'_> {
 impl DomAndUrlVisitor<'_> {
   fn check_style_assignment(&mut self, assign: &AssignmentExpression<'_>) {
     if is_style_css_text_target(&assign.left) {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         assign.span,
         STYLE_RULE,
@@ -77,20 +77,20 @@ impl DomAndUrlVisitor<'_> {
   }
 
   fn check_style_call(&mut self, call: &CallExpression<'_>) {
-    let Some(method) = as_member_expr(&call.callee).and_then(member_property_name) else {
+    let Some(method) = as_member_expression(&call.callee).and_then(member_property_name) else {
       return;
     };
-    let attr_arg = match method {
+    let attribute_arg = match method {
       "setAttribute" => call.arguments.first(),
       "setAttributeNS" => call.arguments.get(1),
       _ => None,
     };
-    if let Some(arg) = attr_arg
-      && let Some(expr) = arg.as_expression()
-      && static_string_expr(expr).is_some_and(|s| s.eq_ignore_ascii_case("style"))
+    if let Some(arg) = attribute_arg
+      && let Some(expression) = arg.as_expression()
+      && static_string_expression(expression).is_some_and(|s| s.eq_ignore_ascii_case("style"))
     {
-      self.diags.push(ts_diag(
-        self.rel,
+      self.diagnostics.push(ts_diagnostic(
+        self.path,
         self.source,
         call.span,
         STYLE_RULE,
@@ -101,19 +101,19 @@ impl DomAndUrlVisitor<'_> {
 
   fn check_url_assignment(&mut self, assign: &AssignmentExpression<'_>) {
     match &assign.left {
-      AssignmentTarget::AssignmentTargetIdentifier(ident) if ident.name == "location" => {
+      AssignmentTarget::AssignmentTargetIdentifier(identifier) if identifier.name == "location" => {
         self.report_if_unsafe_url(assign.right.span(), Some(&assign.right), "location");
       }
       _ => {
         let Some(member) = assign.left.as_member_expression() else {
           return;
         };
-        let Some(prop) = member_property_name(member) else {
+        let Some(property) = member_property_name(member) else {
           return;
         };
-        if prop.eq_ignore_ascii_case("srcdoc") {
-          self.diags.push(ts_diag(
-            self.rel,
+        if property.eq_ignore_ascii_case("srcdoc") {
+          self.diagnostics.push(ts_diagnostic(
+            self.path,
             self.source,
             assign.span,
             URL_RULE,
@@ -121,25 +121,29 @@ impl DomAndUrlVisitor<'_> {
           ));
           return;
         }
-        if prop == "location" && is_global_receiver(member.object()) {
+        if property == "location" && is_global_receiver(member.object()) {
           self.report_if_unsafe_url(assign.right.span(), Some(&assign.right), "location");
           return;
         }
-        if URL_PROPERTIES.binary_search(&prop).is_ok() {
-          self.report_if_unsafe_url(assign.right.span(), Some(&assign.right), &format!(".{prop}"));
+        if URL_PROPERTIES.binary_search(&property).is_ok() {
+          self.report_if_unsafe_url(
+            assign.right.span(),
+            Some(&assign.right),
+            &format!(".{property}"),
+          );
         }
       }
     }
   }
 
   fn check_url_call(&mut self, call: &CallExpression<'_>) {
-    if unwrap_chain_ident(&call.callee) == Some("open") {
+    if unwrap_chain_identifier(&call.callee) == Some("open") {
       if let Some(arg0) = call.arguments.first() {
         self.report_if_unsafe_url_arg(call.span, Some(arg0), "open()");
       }
       return;
     }
-    let Some(callee_member) = as_member_expr(&call.callee) else {
+    let Some(callee_member) = as_member_expression(&call.callee) else {
       return;
     };
     let Some(method) = member_property_name(callee_member) else {
@@ -163,20 +167,20 @@ impl DomAndUrlVisitor<'_> {
         }
       }
       "setAttribute" | "setAttributeNS" => {
-        let (attr_arg, val_arg) = if method == "setAttribute" {
+        let (attribute_arg, value_arg) = if method == "setAttribute" {
           (call.arguments.first(), call.arguments.get(1))
         } else {
           (call.arguments.get(1), call.arguments.get(2))
         };
-        let Some(attr_name) =
-          attr_arg.and_then(Argument::as_expression).and_then(static_string_expr)
+        let Some(attribute_name) =
+          attribute_arg.and_then(Argument::as_expression).and_then(static_string_expression)
         else {
           return;
         };
-        let lower = attr_name.to_ascii_lowercase();
+        let lower = attribute_name.to_ascii_lowercase();
         if lower == "srcdoc" {
-          self.diags.push(ts_diag(
-            self.rel,
+          self.diagnostics.push(ts_diagnostic(
+            self.path,
             self.source,
             call.span,
             URL_RULE,
@@ -185,7 +189,7 @@ impl DomAndUrlVisitor<'_> {
             ),
           ));
         } else if URL_ATTRIBUTES.binary_search(&lower.as_str()).is_ok() {
-          self.report_if_unsafe_url_arg(call.span, val_arg, &format!("{method}('{lower}')"));
+          self.report_if_unsafe_url_arg(call.span, value_arg, &format!("{method}('{lower}')"));
         }
       }
       _ => {}
@@ -205,14 +209,14 @@ impl DomAndUrlVisitor<'_> {
   fn report_if_unsafe_url(
     &mut self,
     highlight: Span,
-    value_expr: Option<&Expression<'_>>,
+    value_expression: Option<&Expression<'_>>,
     sink_label: &str,
   ) {
-    if value_expr.is_some_and(is_allowed_url_expr) {
+    if value_expression.is_some_and(is_allowed_url_expression) {
       return;
     }
-    self.diags.push(ts_diag(
-      self.rel,
+    self.diagnostics.push(ts_diagnostic(
+      self.path,
       self.source,
       highlight,
       URL_RULE,
@@ -230,20 +234,22 @@ fn is_style_css_text_target(left: &AssignmentTarget<'_>) -> bool {
   if member_property_name(member) != Some("cssText") {
     return false;
   }
-  as_member_expr(member.object()).and_then(member_property_name).is_some_and(|prop| prop == "style")
+  as_member_expression(member.object())
+    .and_then(member_property_name)
+    .is_some_and(|property| property == "style")
 }
 
-fn is_allowed_url_expr(expr: &Expression<'_>) -> bool {
-  if let Some(static_text) = static_string_expr(expr) {
+fn is_allowed_url_expression(expression: &Expression<'_>) -> bool {
+  if let Some(static_text) = static_string_expression(expression) {
     return is_safe_static_url(static_text);
   }
-  let Some(call) = as_call_expr(expr) else {
+  let Some(call) = as_call_expression(expression) else {
     return false;
   };
-  if let Some(name) = unwrap_chain_ident(&call.callee) {
+  if let Some(name) = unwrap_chain_identifier(&call.callee) {
     return DEFAULT_VALIDATORS.contains(&name);
   }
-  as_member_expr(&call.callee).is_some_and(is_create_object_url_call)
+  as_member_expression(&call.callee).is_some_and(is_create_object_url_call)
 }
 
 fn is_safe_static_url(raw: &str) -> bool {
@@ -258,27 +264,29 @@ fn is_create_object_url_call(callee: &MemberExpression<'_>) -> bool {
   if member_property_name(callee) != Some("createObjectURL") {
     return false;
   }
-  if unwrap_chain_ident(callee.object()) == Some("URL") {
+  if unwrap_chain_identifier(callee.object()) == Some("URL") {
     return true;
   }
-  as_member_expr(callee.object())
+  as_member_expression(callee.object())
     .is_some_and(|m| is_open_receiver(m.object()) && member_property_name(m) == Some("URL"))
 }
 
-fn is_location_object(expr: &Expression<'_>) -> bool {
-  if unwrap_chain_ident(expr) == Some("location") {
+fn is_location_object(expression: &Expression<'_>) -> bool {
+  if unwrap_chain_identifier(expression) == Some("location") {
     return true;
   }
-  as_member_expr(expr)
+  as_member_expression(expression)
     .is_some_and(|m| member_property_name(m) == Some("location") && is_global_receiver(m.object()))
 }
 
-fn is_global_receiver(expr: &Expression<'_>) -> bool {
-  unwrap_chain_ident(expr).is_some_and(|name| GLOBAL_RECEIVERS.binary_search(&name).is_ok())
+fn is_global_receiver(expression: &Expression<'_>) -> bool {
+  unwrap_chain_identifier(expression)
+    .is_some_and(|name| GLOBAL_RECEIVERS.binary_search(&name).is_ok())
 }
 
-fn is_open_receiver(expr: &Expression<'_>) -> bool {
-  unwrap_chain_ident(expr).is_some_and(|name| OPEN_RECEIVERS.binary_search(&name).is_ok())
+fn is_open_receiver(expression: &Expression<'_>) -> bool {
+  unwrap_chain_identifier(expression)
+    .is_some_and(|name| OPEN_RECEIVERS.binary_search(&name).is_ok())
 }
 
 #[cfg(test)]

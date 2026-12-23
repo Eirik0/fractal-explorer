@@ -10,9 +10,9 @@ use pulldown_cmark::{Event, HeadingLevel, Options, Parser as MdParser, Tag, TagE
 use syn::{Fields, ImplItem, Item, ItemImpl, ItemTrait, TraitItem, Type};
 
 use super::comments::is_test_like_path;
-use super::rust_cfg::{has_cfg_test_attrs, item_is_cfg_test};
-use crate::config::{ProofsConfig, has_ext, line_number_at_offset};
-use crate::diagnostics::{Diagnostic, LintError, RepoPath, normalize_rel_path};
+use super::test_attributes::{has_cfg_test_attributes, item_is_cfg_test};
+use crate::config::{ProofsConfig, has_extension, line_number_at_offset};
+use crate::diagnostics::{Diagnostic, RepoPath, TarskiError, normalize_relative_path};
 use crate::vfs::RepoVfs;
 
 pub(super) type TheoremKeySet = BTreeSet<(String, String)>;
@@ -28,14 +28,14 @@ impl ProofCorpus {
     proof_id: &str,
     slug: &str,
   ) -> Option<(&RepoPath, usize, &str)> {
-    let doc = self.by_id.get(proof_id)?;
-    let theorem = doc.theorems.iter().find(|t| t.slug == slug)?;
-    Some((&doc.rel_path, theorem.heading_line, &theorem.title))
+    let document = self.by_id.get(proof_id)?;
+    let theorem = document.theorems.iter().find(|t| t.slug == slug)?;
+    Some((&document.path, theorem.heading_line, &theorem.title))
   }
 }
 
 pub(super) struct ProofDocument {
-  pub(super) rel_path: RepoPath,
+  pub(super) path: RepoPath,
   pub(super) id: String,
   pub(super) theorem_slugs: BTreeSet<String>,
   pub(super) theorems: Vec<TheoremSection>,
@@ -51,12 +51,12 @@ pub(super) struct TheoremSection {
 }
 
 struct SymbolBinding {
-  target_rel: String,
+  target_path: String,
   line: usize,
   raw_selectors: Vec<(String, usize)>,
 }
 
-enum ParaToken {
+enum ParagraphToken {
   Code(String, usize),
   Strong(String),
   Text(String),
@@ -82,44 +82,44 @@ struct SymbolVerifier<'a> {
 pub(crate) fn load_proof_corpus(
   vfs: &RepoVfs,
   proofs: &ProofsConfig,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<ProofCorpus, LintError> {
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<ProofCorpus, TarskiError> {
   let proofs_dir = proofs.normalized_dir();
   let proofs_prefix = proofs.dir_prefix();
   let mut by_id: BTreeMap<String, ProofDocument> = BTreeMap::new();
-  for rel in vfs.files() {
-    let Some(rest) = rel.as_str().strip_prefix(&proofs_prefix) else {
+  for path in vfs.files() {
+    let Some(rest) = path.as_str().strip_prefix(&proofs_prefix) else {
       continue;
     };
-    if !has_ext(rest, "md") {
+    if !has_extension(rest, "md") {
       continue;
     }
-    let Some(proof_id) = parse_proof_id_from_rel_name(rest) else {
-      diags.push(Diagnostic::error(
-        rel,
+    let Some(proof_id) = parse_proof_id_from_relative_name(rest) else {
+      diagnostics.push(Diagnostic::error(
+        path,
         1,
         "proof-id",
         format!(
-          "Proof filename '{rel}' must live at `{proofs_dir}/<domain>_<NN>_<slug>.md` with a 2+ digit ID."
+          "Proof filename '{path}' must live at `{proofs_dir}/<domain>_<NN>_<slug>.md` with a 2+ digit ID."
         ),
       ));
       continue;
     };
     if let Some(existing) = by_id.get(&proof_id) {
-      diags.push(Diagnostic::error(
-        rel,
+      diagnostics.push(Diagnostic::error(
+        path,
         1,
         "proof-id",
-        format!("Duplicate proof ID '{proof_id}' shared by '{}' and '{rel}'.", existing.rel_path),
+        format!("Duplicate proof ID '{proof_id}' shared by '{}' and '{path}'.", existing.path),
       ));
       continue;
     }
-    let content = vfs.read_utf8(rel)?;
-    let theorems = parse_proof_theorems(rel, content, diags);
+    let content = vfs.read_utf8(path)?;
+    let theorems = parse_proof_theorems(path, content, diagnostics);
     let theorem_slugs = theorems.iter().map(|t| t.slug.clone()).collect();
     by_id.insert(
       proof_id.clone(),
-      ProofDocument { rel_path: rel.clone(), id: proof_id, theorem_slugs, theorems },
+      ProofDocument { path: path.clone(), id: proof_id, theorem_slugs, theorems },
     );
   }
   Ok(ProofCorpus { by_id })
@@ -130,24 +130,24 @@ pub(crate) fn check_proof_symbol_parity(
   corpus: &ProofCorpus,
   proofs: &ProofsConfig,
   cited: &TheoremKeySet,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
   let marker = proofs.marker();
   let mut verifier = SymbolVerifier { vfs, proofs, cache: BTreeMap::new() };
-  for doc in corpus.by_id.values() {
-    for theorem in &doc.theorems {
-      if !cited.contains(&(doc.id.clone(), theorem.slug.clone())) {
-        diags.push(Diagnostic::error(
-          &doc.rel_path,
+  for document in corpus.by_id.values() {
+    for theorem in &document.theorems {
+      if !cited.contains(&(document.id.clone(), theorem.slug.clone())) {
+        diagnostics.push(Diagnostic::error(
+          &document.path,
           theorem.heading_line,
           "proof-symbol-parity",
           format!(
             "Theorem '## {}' (`{}#{}`) has 0 live `{marker}` citations in non-test source files.",
-            theorem.title, doc.id, theorem.slug
+            theorem.title, document.id, theorem.slug
           ),
         ));
       }
-      verifier.verify_theorem(&doc.rel_path, theorem, diags)?;
+      verifier.verify_theorem(&document.path, theorem, diagnostics)?;
     }
   }
   Ok(())
@@ -157,13 +157,13 @@ pub(crate) fn check_proof_document_symbols_file(
   vfs: &RepoVfs,
   corpus: &ProofCorpus,
   proofs: &ProofsConfig,
-  rel_path: &RepoPath,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
+  path: &RepoPath,
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
   let mut verifier = SymbolVerifier { vfs, proofs, cache: BTreeMap::new() };
-  for doc in corpus.by_id.values().filter(|doc| &doc.rel_path == rel_path) {
-    for theorem in &doc.theorems {
-      verifier.verify_theorem(&doc.rel_path, theorem, diags)?;
+  for document in corpus.by_id.values().filter(|document| &document.path == path) {
+    for theorem in &document.theorems {
+      verifier.verify_theorem(&document.path, theorem, diagnostics)?;
     }
   }
   Ok(())
@@ -171,10 +171,10 @@ pub(crate) fn check_proof_document_symbols_file(
 
 pub(super) fn slugify_gfm(heading: &str) -> String {
   let mut out = String::with_capacity(heading.len());
-  for ch in heading.chars() {
-    if ch.is_alphanumeric() || ch == '_' {
-      out.extend(ch.to_lowercase());
-    } else if ch == ' ' || ch == '-' {
+  for character in heading.chars() {
+    if character.is_alphanumeric() || character == '_' {
+      out.extend(character.to_lowercase());
+    } else if character == ' ' || character == '-' {
       out.push('-');
     }
   }
@@ -184,39 +184,44 @@ pub(super) fn slugify_gfm(heading: &str) -> String {
 impl SymbolVerifier<'_> {
   fn verify_theorem(
     &mut self,
-    proof_rel: &RepoPath,
+    proof_path: &RepoPath,
     theorem: &TheoremSection,
-    diags: &mut Vec<Diagnostic>,
-  ) -> Result<(), LintError> {
+    diagnostics: &mut Vec<Diagnostic>,
+  ) -> Result<(), TarskiError> {
     if !theorem.symbols_seen {
-      diags.push(Diagnostic::error(
-        proof_rel,
+      diagnostics.push(Diagnostic::error(
+        proof_path,
         theorem.heading_line,
         "proof-symbol-parity",
         format!("Theorem '## {}' is missing a standardized `**Symbols:**` header.", theorem.title),
       ));
       return Ok(());
     }
-    for (line, msg) in &theorem.parse_errors {
-      diags.push(Diagnostic::error(proof_rel, *line, "proof-symbol-parity", msg.clone()));
+    for (line, message) in &theorem.parse_errors {
+      diagnostics.push(Diagnostic::error(
+        proof_path,
+        *line,
+        "proof-symbol-parity",
+        message.clone(),
+      ));
     }
 
     for binding in &theorem.bindings {
-      let Some(target_path) = self.vfs.find_file(&binding.target_rel) else {
-        diags.push(Diagnostic::error(
-          proof_rel,
+      let Some(target_path) = self.vfs.find_file(&binding.target_path) else {
+        diagnostics.push(Diagnostic::error(
+          proof_path,
           binding.line,
           "proof-symbol-parity",
           format!(
             "`**Symbols:**` target file '{}' does not exist in the repository.",
-            binding.target_rel
+            binding.target_path
           ),
         ));
         continue;
       };
       if is_test_like_path(target_path.as_str()) {
-        diags.push(Diagnostic::error(
-          proof_rel,
+        diagnostics.push(Diagnostic::error(
+          proof_path,
           binding.line,
           "proof-symbol-parity",
           format!(
@@ -225,10 +230,10 @@ impl SymbolVerifier<'_> {
         ));
         continue;
       }
-      if !has_ext(target_path.as_str(), "rs") && !has_ext(target_path.as_str(), "ts") {
+      if !has_extension(target_path.as_str(), "rs") && !has_extension(target_path.as_str(), "ts") {
         let plain_prefix = self.proofs.plain_prefix();
-        diags.push(Diagnostic::error(
-          proof_rel,
+        diagnostics.push(Diagnostic::error(
+          proof_path,
           binding.line,
           "proof-symbol-parity",
           format!(
@@ -242,8 +247,14 @@ impl SymbolVerifier<'_> {
         self.cache.insert(target_path.clone(), index);
       }
       if let Some(index) = self.cache.get(target_path) {
-        for (raw_sel, sel_line) in &binding.raw_selectors {
-          check_selector((proof_rel, *sel_line), raw_sel, target_path.as_str(), index, diags);
+        for (raw_selector, selector_line) in &binding.raw_selectors {
+          check_selector(
+            (proof_path, *selector_line),
+            raw_selector,
+            target_path.as_str(),
+            index,
+            diagnostics,
+          );
         }
       }
     }
@@ -251,7 +262,7 @@ impl SymbolVerifier<'_> {
   }
 }
 
-fn parse_proof_id_from_rel_name(rest: &str) -> Option<String> {
+fn parse_proof_id_from_relative_name(rest: &str) -> Option<String> {
   if rest.contains('/') {
     return None;
   }
@@ -273,17 +284,17 @@ struct ProofParserState {
   heading_level: Option<HeadingLevel>,
   heading_line: usize,
   heading_text: String,
-  in_para: bool,
-  para_line: usize,
+  in_paragraph: bool,
+  paragraph_line: usize,
   in_strong: bool,
-  strong_buf: String,
-  para_tokens: Vec<ParaToken>,
+  strong_buffer: String,
+  paragraph_tokens: Vec<ParagraphToken>,
 }
 
 fn parse_proof_theorems(
-  rel: &RepoPath,
+  path: &RepoPath,
   markdown: &str,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<TheoremSection> {
   let mut state = ProofParserState::default();
   for (event, range) in MdParser::new_ext(markdown, Options::all()).into_offset_iter() {
@@ -293,42 +304,44 @@ fn parse_proof_theorems(
         state.heading_line = line_number_at_offset(markdown, range.start);
         state.heading_text.clear();
       }
-      Event::End(TagEnd::Heading(_)) => finish_proof_heading(rel, &mut state, diags),
+      Event::End(TagEnd::Heading(_)) => finish_proof_heading(path, &mut state, diagnostics),
       Event::Text(t) | Event::Code(t) if state.heading_level.is_some() => {
         state.heading_text.push_str(&t);
       }
       Event::Start(Tag::Paragraph) if !state.theorems.is_empty() => {
-        state.in_para = true;
-        state.para_line = line_number_at_offset(markdown, range.start);
-        state.para_tokens.clear();
+        state.in_paragraph = true;
+        state.paragraph_line = line_number_at_offset(markdown, range.start);
+        state.paragraph_tokens.clear();
       }
-      Event::End(TagEnd::Paragraph) if state.in_para => {
-        state.in_para = false;
+      Event::End(TagEnd::Paragraph) if state.in_paragraph => {
+        state.in_paragraph = false;
         if let Some(current) = state.theorems.last_mut() {
-          try_consume_symbols_paragraph(current, state.para_line, &state.para_tokens);
+          try_consume_symbols_paragraph(current, state.paragraph_line, &state.paragraph_tokens);
         }
       }
-      Event::Start(Tag::Strong) if state.in_para => {
+      Event::Start(Tag::Strong) if state.in_paragraph => {
         state.in_strong = true;
-        state.strong_buf.clear();
+        state.strong_buffer.clear();
       }
-      Event::End(TagEnd::Strong) if state.in_para && state.in_strong => {
+      Event::End(TagEnd::Strong) if state.in_paragraph && state.in_strong => {
         state.in_strong = false;
-        state.para_tokens.push(ParaToken::Strong(std::mem::take(&mut state.strong_buf)));
+        state
+          .paragraph_tokens
+          .push(ParagraphToken::Strong(std::mem::take(&mut state.strong_buffer)));
       }
-      Event::Text(t) if state.in_para => {
+      Event::Text(t) if state.in_paragraph => {
         if state.in_strong {
-          state.strong_buf.push_str(&t);
+          state.strong_buffer.push_str(&t);
         } else {
-          state.para_tokens.push(ParaToken::Text(t.into_string()));
+          state.paragraph_tokens.push(ParagraphToken::Text(t.into_string()));
         }
       }
-      Event::SoftBreak | Event::HardBreak if state.in_para => {
-        state.para_tokens.push(ParaToken::Text(" ".to_owned()));
+      Event::SoftBreak | Event::HardBreak if state.in_paragraph => {
+        state.paragraph_tokens.push(ParagraphToken::Text(" ".to_owned()));
       }
-      Event::Code(c) if state.in_para => {
+      Event::Code(c) if state.in_paragraph => {
         let code_line = line_number_at_offset(markdown, range.start);
-        state.para_tokens.push(ParaToken::Code(c.into_string(), code_line));
+        state.paragraph_tokens.push(ParagraphToken::Code(c.into_string(), code_line));
       }
       _ => {}
     }
@@ -336,18 +349,22 @@ fn parse_proof_theorems(
   state.theorems
 }
 
-fn finish_proof_heading(rel: &RepoPath, state: &mut ProofParserState, diags: &mut Vec<Diagnostic>) {
+fn finish_proof_heading(
+  path: &RepoPath,
+  state: &mut ProofParserState,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
   let Some(level) = state.heading_level.take() else {
     return;
   };
   let title = state.heading_text.trim().to_owned();
   let slug = slugify_gfm(&title);
   if !slug.is_empty() && !state.seen_slugs.insert(slug.clone()) {
-    diags.push(Diagnostic::error(
-      rel,
+    diagnostics.push(Diagnostic::error(
+      path,
       state.heading_line,
       "proof-symbol-parity",
-      format!("Duplicate heading anchor '#{slug}' in '{rel}'; theorem headings must be unique."),
+      format!("Duplicate heading anchor '#{slug}' in '{path}'; theorem headings must be unique."),
     ));
   }
   if level == HeadingLevel::H2 {
@@ -364,10 +381,10 @@ fn finish_proof_heading(rel: &RepoPath, state: &mut ProofParserState, diags: &mu
 
 fn try_consume_symbols_paragraph(
   theorem: &mut TheoremSection,
-  para_line: usize,
-  tokens: &[ParaToken],
+  paragraph_line: usize,
+  tokens: &[ParagraphToken],
 ) {
-  let Some(ParaToken::Strong(lead)) = tokens.first() else {
+  let Some(ParagraphToken::Strong(lead)) = tokens.first() else {
     return;
   };
   if lead.trim() != "Symbols:" && lead.trim() != "Symbols" {
@@ -375,7 +392,7 @@ fn try_consume_symbols_paragraph(
   }
   if theorem.symbols_seen {
     theorem.parse_errors.push((
-      para_line,
+      paragraph_line,
       format!(
         "Duplicate `**Symbols:**` paragraph in theorem '## {}'; consolidate all symbol bindings into one header.",
         theorem.title
@@ -387,12 +404,12 @@ fn try_consume_symbols_paragraph(
 
   let mut pending_selectors: Vec<(String, usize)> = Vec::new();
   let mut between_text = String::new();
-  for tok in &tokens[1..] {
-    match tok {
-      ParaToken::Text(t) | ParaToken::Strong(t) => between_text.push_str(t),
-      ParaToken::Code(code, code_line) => {
-        let sep = between_text.trim().trim_start_matches(':').trim();
-        if sep == "in" || sep.ends_with(" in") {
+  for token in &tokens[1..] {
+    match token {
+      ParagraphToken::Text(t) | ParagraphToken::Strong(t) => between_text.push_str(t),
+      ParagraphToken::Code(code, code_line) => {
+        let separator = between_text.trim().trim_start_matches(':').trim();
+        if separator == "in" || separator.ends_with(" in") {
           if pending_selectors.is_empty() {
             theorem.parse_errors.push((
               *code_line,
@@ -400,7 +417,7 @@ fn try_consume_symbols_paragraph(
             ));
           } else {
             theorem.bindings.push(SymbolBinding {
-              target_rel: normalize_rel_path(code),
+              target_path: normalize_relative_path(code),
               line: *code_line,
               raw_selectors: std::mem::take(&mut pending_selectors),
             });
@@ -423,7 +440,7 @@ fn try_consume_symbols_paragraph(
   if !pending_selectors.is_empty() {
     let names: Vec<&str> = pending_selectors.iter().map(|(s, _)| s.as_str()).collect();
     theorem.parse_errors.push((
-      para_line,
+      paragraph_line,
       format!(
         "Unbound symbol selector(s) `{}` in `**Symbols:**`; follow every symbol group with `in \\`<repo-rel-path>\\``.",
         names.join("`, `")
@@ -431,27 +448,27 @@ fn try_consume_symbols_paragraph(
     ));
   } else if theorem.bindings.is_empty() && theorem.parse_errors.is_empty() {
     theorem.parse_errors.push((
-      para_line,
+      paragraph_line,
       "Empty `**Symbols:**` header; declare `<Selector> in \\`<repo-rel-path>\\``.".to_owned(),
     ));
   }
 }
 
 fn looks_like_file_path_token(code: &str) -> bool {
-  code.contains('/') || has_ext(code, "rs") || has_ext(code, "ts")
+  code.contains('/') || has_extension(code, "rs") || has_extension(code, "ts")
 }
 
 fn check_selector(
-  loc: (&RepoPath, usize),
+  location: (&RepoPath, usize),
   raw_selector: &str,
-  target_rel: &str,
+  target_path: &str,
   index: &FileSymbolIndex,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let (proof_rel, line) = loc;
+  let (proof_path, line) = location;
   let Some(expanded) = expand_symbol_selector(raw_selector) else {
-    diags.push(Diagnostic::error(
-      proof_rel,
+    diagnostics.push(Diagnostic::error(
+      proof_path,
       line,
       "proof-symbol-parity",
       format!(
@@ -460,15 +477,15 @@ fn check_selector(
     ));
     return;
   };
-  for sel in expanded {
-    match sel {
+  for selector in expanded {
+    match selector {
       ExpandedSelector::Item(name) => {
         if !index.top_items.contains(&name) {
-          diags.push(Diagnostic::error(
-            proof_rel,
+          diagnostics.push(Diagnostic::error(
+            proof_path,
             line,
             "proof-symbol-parity",
-            format!("Symbol `{name}` was not found as an AST item in `{target_rel}`."),
+            format!("Symbol `{name}` was not found as an AST item in `{target_path}`."),
           ));
         }
       }
@@ -476,11 +493,11 @@ fn check_selector(
         let found =
           index.members_by_type.get(&owner).is_some_and(|members| members.contains(&member));
         if !found {
-          diags.push(Diagnostic::error(
-            proof_rel,
+          diagnostics.push(Diagnostic::error(
+            proof_path,
             line,
             "proof-symbol-parity",
-            format!("Member `{owner}::{member}` was not found in `{target_rel}`."),
+            format!("Member `{owner}::{member}` was not found in `{target_path}`."),
           ));
         }
       }
@@ -491,14 +508,14 @@ fn check_selector(
 fn expand_symbol_selector(raw: &str) -> Option<Vec<ExpandedSelector>> {
   let trimmed = raw.trim();
   if let Some((owner, tail)) = trimmed.split_once("::").or_else(|| trimmed.split_once('.')) {
-    if !is_valid_symbol_ident(owner) {
+    if !is_valid_symbol_identifier(owner) {
       return None;
     }
     if let Some(brace_inner) = tail.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
       let mut out = Vec::new();
       for part in brace_inner.split(',') {
         let member = part.trim().trim_start_matches('#');
-        if !is_valid_symbol_ident(member) {
+        if !is_valid_symbol_identifier(member) {
           return None;
         }
         out.push(ExpandedSelector::Member { owner: owner.to_owned(), member: member.to_owned() });
@@ -506,111 +523,114 @@ fn expand_symbol_selector(raw: &str) -> Option<Vec<ExpandedSelector>> {
       return (!out.is_empty()).then_some(out);
     }
     let member = tail.trim_start_matches('#');
-    return is_valid_symbol_ident(member).then(|| {
+    return is_valid_symbol_identifier(member).then(|| {
       vec![ExpandedSelector::Member { owner: owner.to_owned(), member: member.to_owned() }]
     });
   }
-  is_valid_symbol_ident(trimmed).then(|| vec![ExpandedSelector::Item(trimmed.to_owned())])
+  is_valid_symbol_identifier(trimmed).then(|| vec![ExpandedSelector::Item(trimmed.to_owned())])
 }
 
-fn is_valid_symbol_ident(ident: &str) -> bool {
-  !ident.is_empty()
-    && ident.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
-    && ident.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+fn is_valid_symbol_identifier(identifier: &str) -> bool {
+  !identifier.is_empty()
+    && identifier
+      .chars()
+      .next()
+      .is_some_and(|character| character.is_ascii_alphabetic() || character == '_')
+    && identifier.chars().all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
 fn build_file_symbol_index(
   vfs: &RepoVfs,
-  target_rel: &RepoPath,
-) -> Result<FileSymbolIndex, LintError> {
-  let source = vfs.read_utf8(target_rel)?;
-  if has_ext(target_rel.as_str(), "rs") {
+  target_path: &RepoPath,
+) -> Result<FileSymbolIndex, TarskiError> {
+  let source = vfs.read_utf8(target_path)?;
+  if has_extension(target_path.as_str(), "rs") {
     Ok(index_rust_symbols(source))
-  } else if has_ext(target_rel.as_str(), "ts") {
-    Ok(index_ts_symbols(target_rel.as_str(), source))
+  } else if has_extension(target_path.as_str(), "ts") {
+    Ok(index_ts_symbols(target_path.as_str(), source))
   } else {
     Ok(FileSymbolIndex::default())
   }
 }
 
 fn index_rust_symbols(source: &str) -> FileSymbolIndex {
-  let mut idx = FileSymbolIndex::default();
+  let mut index = FileSymbolIndex::default();
   if let Ok(parsed) = syn::parse_file(source) {
-    collect_rust_items(&parsed.items, &mut idx);
+    collect_rust_items(&parsed.items, &mut index);
   }
-  idx
+  index
 }
 
-fn collect_rust_items(items: &[Item], idx: &mut FileSymbolIndex) {
+fn collect_rust_items(items: &[Item], index: &mut FileSymbolIndex) {
   for item in items {
     if item_is_cfg_test(item) {
       continue;
     }
     match item {
       Item::Const(i) => {
-        idx.top_items.insert(i.ident.to_string());
+        index.top_items.insert(i.ident.to_string());
       }
       Item::Static(i) => {
-        idx.top_items.insert(i.ident.to_string());
+        index.top_items.insert(i.ident.to_string());
       }
       Item::Fn(i) => {
-        idx.top_items.insert(i.sig.ident.to_string());
+        index.top_items.insert(i.sig.ident.to_string());
       }
       Item::Macro(i) => {
-        if let Some(ident) = &i.ident {
-          idx.top_items.insert(ident.to_string());
+        if let Some(identifier) = &i.ident {
+          index.top_items.insert(identifier.to_string());
         }
       }
       Item::Type(i) => {
-        idx.top_items.insert(i.ident.to_string());
+        index.top_items.insert(i.ident.to_string());
       }
       Item::TraitAlias(i) => {
-        idx.top_items.insert(i.ident.to_string());
+        index.top_items.insert(i.ident.to_string());
       }
       Item::Mod(i) => {
-        idx.top_items.insert(i.ident.to_string());
+        index.top_items.insert(i.ident.to_string());
         if let Some((_, inner)) = &i.content {
-          collect_rust_items(inner, idx);
+          collect_rust_items(inner, index);
         }
       }
-      Item::Struct(i) => index_rust_struct(i, idx),
-      Item::Enum(i) => index_rust_enum(i, idx),
-      Item::Trait(i) => index_rust_trait(i, idx),
-      Item::Impl(imp) => index_rust_impl(imp, idx),
+      Item::Struct(i) => index_rust_struct(i, index),
+      Item::Enum(i) => index_rust_enum(i, index),
+      Item::Trait(i) => index_rust_trait(i, index),
+      Item::Impl(item_impl) => index_rust_impl(item_impl, index),
       _ => {}
     }
   }
 }
 
-fn index_rust_struct(item: &syn::ItemStruct, idx: &mut FileSymbolIndex) {
+fn index_rust_struct(item: &syn::ItemStruct, index: &mut FileSymbolIndex) {
   let owner = item.ident.to_string();
-  idx.top_items.insert(owner.clone());
+  index.top_items.insert(owner.clone());
   if let Fields::Named(named) = &item.fields {
-    let entry = idx.members_by_type.entry(owner).or_default();
+    let entry = index.members_by_type.entry(owner).or_default();
     for field in &named.named {
-      if let Some(fid) = &field.ident {
-        entry.insert(fid.to_string());
+      if let Some(field_name) = &field.ident {
+        entry.insert(field_name.to_string());
       }
     }
   }
 }
 
-fn index_rust_enum(item: &syn::ItemEnum, idx: &mut FileSymbolIndex) {
+fn index_rust_enum(item: &syn::ItemEnum, index: &mut FileSymbolIndex) {
   let owner = item.ident.to_string();
-  idx.top_items.insert(owner.clone());
-  let entry = idx.members_by_type.entry(owner).or_default();
+  index.top_items.insert(owner.clone());
+  let entry = index.members_by_type.entry(owner).or_default();
   for variant in &item.variants {
     entry.insert(variant.ident.to_string());
   }
 }
 
-fn index_rust_trait(item: &ItemTrait, idx: &mut FileSymbolIndex) {
+fn index_rust_trait(item: &ItemTrait, index: &mut FileSymbolIndex) {
   let owner = item.ident.to_string();
-  idx.top_items.insert(owner.clone());
-  let entry = idx.members_by_type.entry(owner).or_default();
+  index.top_items.insert(owner.clone());
+  let entry = index.members_by_type.entry(owner).or_default();
   for ti in &item.items {
     match ti {
-      TraitItem::Fn(m) if !has_cfg_test_attrs(&m.attrs) => {
+      TraitItem::Fn(m) if !has_cfg_test_attributes(&m.attrs) => {
         entry.insert(m.sig.ident.to_string());
       }
       TraitItem::Const(c) => {
@@ -624,14 +644,14 @@ fn index_rust_trait(item: &ItemTrait, idx: &mut FileSymbolIndex) {
   }
 }
 
-fn index_rust_impl(imp: &ItemImpl, idx: &mut FileSymbolIndex) {
-  let Some(owner) = extract_impl_base_ident(&imp.self_ty) else {
+fn index_rust_impl(item_impl: &ItemImpl, index: &mut FileSymbolIndex) {
+  let Some(owner) = extract_impl_base_identifier(&item_impl.self_ty) else {
     return;
   };
-  let entry = idx.members_by_type.entry(owner).or_default();
-  for ii in &imp.items {
+  let entry = index.members_by_type.entry(owner).or_default();
+  for ii in &item_impl.items {
     match ii {
-      ImplItem::Fn(m) if !has_cfg_test_attrs(&m.attrs) => {
+      ImplItem::Fn(m) if !has_cfg_test_attributes(&m.attrs) => {
         entry.insert(m.sig.ident.to_string());
       }
       ImplItem::Const(c) => {
@@ -645,57 +665,57 @@ fn index_rust_impl(imp: &ItemImpl, idx: &mut FileSymbolIndex) {
   }
 }
 
-fn extract_impl_base_ident(ty: &Type) -> Option<String> {
-  match ty {
+fn extract_impl_base_identifier(rust_type: &Type) -> Option<String> {
+  match rust_type {
     Type::Path(type_path) => type_path.path.segments.last().map(|s| s.ident.to_string()),
-    Type::Paren(paren) => extract_impl_base_ident(&paren.elem),
-    Type::Group(group) => extract_impl_base_ident(&group.elem),
+    Type::Paren(paren) => extract_impl_base_identifier(&paren.elem),
+    Type::Group(group) => extract_impl_base_identifier(&group.elem),
     _ => None,
   }
 }
 
-fn index_ts_symbols(rel: &str, source: &str) -> FileSymbolIndex {
-  let mut idx = FileSymbolIndex::default();
+fn index_ts_symbols(path: &str, source: &str) -> FileSymbolIndex {
+  let mut index = FileSymbolIndex::default();
   let allocator = Allocator::default();
-  let Ok(source_type) = SourceType::from_path(rel) else {
-    return idx;
+  let Ok(source_type) = SourceType::from_path(path) else {
+    return index;
   };
   let parsed = OxcParser::new(&allocator, source, source_type).parse();
-  for stmt in &parsed.program.body {
-    if let Some(decl) = extract_ts_decl(stmt) {
-      index_single_ts_decl(decl, &mut idx);
+  for statement in &parsed.program.body {
+    if let Some(declaration) = extract_ts_declaration(statement) {
+      index_single_ts_declaration(declaration, &mut index);
     }
   }
-  idx
+  index
 }
 
-fn extract_ts_decl<'a, 'b>(stmt: &'b Statement<'a>) -> Option<&'b Declaration<'a>> {
-  if let Some(ModuleDeclaration::ExportDeclaration(exp)) = stmt.as_module_declaration() {
-    Some(&exp.declaration)
+fn extract_ts_declaration<'a, 'b>(statement: &'b Statement<'a>) -> Option<&'b Declaration<'a>> {
+  if let Some(ModuleDeclaration::ExportDeclaration(export)) = statement.as_module_declaration() {
+    Some(&export.declaration)
   } else {
-    stmt.as_declaration()
+    statement.as_declaration()
   }
 }
 
-fn index_single_ts_decl(decl: &Declaration<'_>, idx: &mut FileSymbolIndex) {
-  match decl {
+fn index_single_ts_declaration(declaration: &Declaration<'_>, index: &mut FileSymbolIndex) {
+  match declaration {
     Declaration::FunctionDeclaration(f) => {
       if let Some(id) = &f.id {
-        idx.top_items.insert(id.name.to_string());
+        index.top_items.insert(id.name.to_string());
       }
     }
     Declaration::ClassDeclaration(cls) => {
       if let Some(id) = &cls.id {
         let owner = id.name.to_string();
-        idx.top_items.insert(owner.clone());
-        let entry = idx.members_by_type.entry(owner).or_default();
-        for elem in &cls.body.body {
-          let opt_key = match elem {
+        index.top_items.insert(owner.clone());
+        let entry = index.members_by_type.entry(owner).or_default();
+        for element in &cls.body.body {
+          let property_key = match element {
             ClassElement::MethodDefinition(m) => Some(&m.key),
             ClassElement::PropertyDefinition(p) => Some(&p.key),
             _ => None,
           };
-          if let Some(name) = opt_key
+          if let Some(name) = property_key
             .and_then(oxc_ast::ast::PropertyKey::static_name)
             .and_then(oxc_ast::StaticPropertyName::into_cow_str)
           {
@@ -704,17 +724,17 @@ fn index_single_ts_decl(decl: &Declaration<'_>, idx: &mut FileSymbolIndex) {
         }
       }
     }
-    Declaration::TSInterfaceDeclaration(interface_decl) => {
-      let owner = interface_decl.id.name.to_string();
-      idx.top_items.insert(owner.clone());
-      let entry = idx.members_by_type.entry(owner).or_default();
-      for sig in &interface_decl.body.body {
-        let opt_key = match sig {
+    Declaration::TSInterfaceDeclaration(interface_declaration) => {
+      let owner = interface_declaration.id.name.to_string();
+      index.top_items.insert(owner.clone());
+      let entry = index.members_by_type.entry(owner).or_default();
+      for signature in &interface_declaration.body.body {
+        let property_key = match signature {
           TSSignature::TSPropertySignature(p) => Some(&p.key),
           TSSignature::TSMethodSignature(m) => Some(&m.key),
           _ => None,
         };
-        if let Some(name) = opt_key
+        if let Some(name) = property_key
           .and_then(oxc_ast::ast::PropertyKey::static_name)
           .and_then(oxc_ast::StaticPropertyName::into_cow_str)
         {
@@ -723,12 +743,12 @@ fn index_single_ts_decl(decl: &Declaration<'_>, idx: &mut FileSymbolIndex) {
       }
     }
     Declaration::TSTypeAliasDeclaration(t) => {
-      idx.top_items.insert(t.id.name.to_string());
+      index.top_items.insert(t.id.name.to_string());
     }
     Declaration::VariableDeclaration(v) => {
       for declarator in &v.declarations {
         if let Some(id) = declarator.id.get_binding_identifier() {
-          idx.top_items.insert(id.name.to_string());
+          index.top_items.insert(id.name.to_string());
         }
       }
     }

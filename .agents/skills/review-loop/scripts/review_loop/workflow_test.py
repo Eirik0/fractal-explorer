@@ -11,7 +11,7 @@ from review_loop.arbiter.arbitrate import ARBITER_ROLE_TITLE
 from review_loop.arbiter.macro import MACRO_LENS_ID, MACRO_ROLE_TITLE
 from review_loop.decoders import load_json_value
 from review_loop.git_diff import is_valid_git_tree, run_git
-from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_cmd
+from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_command
 
 
 type _ResponderFn = Callable[[str, str], Mapping[str, object]]
@@ -20,24 +20,24 @@ type _ResponderFn = Callable[[str, str], Mapping[str, object]]
 def test_workflow_cli_rejects_bad_usage_and_drives_prepare_aggregate_arbitrate(
   tmp_path: Path,
 ) -> None:
-  err = io.StringIO()
-  assert workflow.run_cli(["--bad"], err_stream=err) == 2
-  assert "Usage:" in err.getvalue()
+  error = io.StringIO()
+  assert workflow.run_cli(["--bad"], error_stream=error) == 2
+  assert "Usage:" in error.getvalue()
 
-  missing_root_err = io.StringIO()
-  assert workflow.run_cli(["prepare", "--root"], err_stream=missing_root_err) == 2
+  missing_root_error = io.StringIO()
+  assert workflow.run_cli(["prepare", "--root"], error_stream=missing_root_error) == 2
 
-  bad_json_err = io.StringIO()
+  bad_json_error = io.StringIO()
   assert (
     workflow.run_cli(
       ["prepare"],
       in_stream=io.StringIO("[1, 2]"),
       out_stream=io.StringIO(),
-      err_stream=bad_json_err,
+      error_stream=bad_json_error,
     )
     == 2
   )
-  assert "JSON object" in bad_json_err.getvalue()
+  assert "JSON object" in bad_json_error.getvalue()
 
   repo = init_git_repo(tmp_path)
   (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
@@ -45,21 +45,21 @@ def test_workflow_cli_rejects_bad_usage_and_drives_prepare_aggregate_arbitrate(
   core_dir.mkdir(parents=True)
   (core_dir / "space.rs").write_text("pub struct Space;\n", encoding="utf-8")
   git_commit_all(repo, "init")
-  run_git_cmd(repo, "switch", "-c", "cli-subcommands")
+  run_git_command(repo, "switch", "-c", "cli-subcommands")
   (core_dir / "space.rs").write_text("pub struct Space;\npub fn step() {}\n", encoding="utf-8")
 
-  prep_out = io.StringIO()
+  prepared_out = io.StringIO()
   assert (
     workflow.run_cli(
       ["prepare", "--root", str(repo)],
       in_stream=io.StringIO(json.dumps({"args": {"base": "HEAD", "model": "flash"}})),
-      out_stream=prep_out,
+      out_stream=prepared_out,
     )
     == 0
   )
-  prep = cast("dict[str, object]", load_json_value(prep_out.getvalue()))
-  assert prep["done"] is False
-  tasks = cast("list[Mapping[str, object]]", prep["tasks"])
+  prepared = cast("dict[str, object]", load_json_value(prepared_out.getvalue()))
+  assert prepared["done"] is False
+  tasks = cast("list[Mapping[str, object]]", prepared["tasks"])
 
   stage1_results: list[Mapping[str, object]] = [
     {
@@ -82,26 +82,28 @@ def test_workflow_cli_rejects_bad_usage_and_drives_prepare_aggregate_arbitrate(
     else {"findings": []}
     for task in tasks
   ]
-  agg_out = io.StringIO()
+  aggregate_out = io.StringIO()
   assert (
     workflow.run_cli(
       ["aggregate", "--root", str(repo)],
-      in_stream=io.StringIO(json.dumps({"state": prep["state"], "stage1_results": stage1_results})),
-      out_stream=agg_out,
+      in_stream=io.StringIO(
+        json.dumps({"state": prepared["state"], "stage1_results": stage1_results})
+      ),
+      out_stream=aggregate_out,
     )
     == 0
   )
-  agg = cast("dict[str, object]", load_json_value(agg_out.getvalue()))
-  assert agg["done"] is False
+  aggregate = cast("dict[str, object]", load_json_value(aggregate_out.getvalue()))
+  assert aggregate["done"] is False
 
-  arb_out = io.StringIO()
+  arbiter_out = io.StringIO()
   assert (
     workflow.run_cli(
       ["arbitrate", "--root", str(repo)],
       in_stream=io.StringIO(
         json.dumps(
           {
-            "arbiter_state": agg["arbiter_state"],
+            "arbiter_state": aggregate["arbiter_state"],
             "arbiter_result": {
               "vetoed_ids": ["D1"],
               "promoted_auto_fixes": [],
@@ -111,24 +113,24 @@ def test_workflow_cli_rejects_bad_usage_and_drives_prepare_aggregate_arbitrate(
           }
         )
       ),
-      out_stream=arb_out,
+      out_stream=arbiter_out,
     )
     == 0
   )
-  final = cast("dict[str, object]", load_json_value(arb_out.getvalue()))
+  final = cast("dict[str, object]", load_json_value(arbiter_out.getvalue()))
   report = cast("dict[str, object]", final["report"])
   assert report["status"] == "clean"
   assert report["vetoed_count"] == 1
 
-  cache_doc = cast(
+  cache_document = cast(
     "dict[str, object]",
-    load_json_value((repo / workflow.PASS1_CACHE_REL_PATH).read_text(encoding="utf-8")),
+    load_json_value((repo / workflow.PASS1_CACHE_PATH).read_text(encoding="utf-8")),
   )
-  entries = cast("list[dict[str, object]]", cache_doc["entries"])
+  entries = cast("list[dict[str, object]]", cache_document["entries"])
   assert entries[0]["branch"] == "cli-subcommands"
   assert is_valid_git_tree(repo, str(entries[0]["pass1_tree_sha"]))
-  snap = cast("dict[str, object]", entries[0]["digest_snapshot"])
-  assert snap["architectural_notes"] == ["CLI arbitration clean."]
+  snapshot = cast("dict[str, object]", entries[0]["digest_snapshot"])
+  assert snapshot["architectural_notes"] == ["CLI arbitration clean."]
 
 
 def test_pass1_cache_drives_exact_pass2_tree_diff_compact_ask_transcript_and_macro_trigger(
@@ -139,7 +141,7 @@ def test_pass1_cache_drives_exact_pass2_tree_diff_compact_ask_transcript_and_mac
   (repo / "Cargo.lock").write_text("v1\n", encoding="utf-8")
   git_commit_all(repo, "init")
 
-  run_git_cmd(repo, "switch", "-c", "update-ci-and-ui")
+  run_git_command(repo, "switch", "-c", "update-ci-and-ui")
   (repo / "Cargo.lock").write_text("v2\n", encoding="utf-8")
   lock_report, lock_calls = _run_mock_review(repo, {"base": "HEAD", "user_goal": "Lockfile update"})
   assert lock_report["status"] == "clean"
@@ -225,7 +227,7 @@ def test_round2_stage0_short_circuit_and_force_round2_override(tmp_path: Path) -
   (core_dir / "space.rs").write_text("pub struct Space;\n", encoding="utf-8")
   git_commit_all(repo, "init")
 
-  run_git_cmd(repo, "switch", "-c", "short-circuit-r2")
+  run_git_command(repo, "switch", "-c", "short-circuit-r2")
   (core_dir / "space.rs").write_text("pub struct Space;\npub fn step() {}\n", encoding="utf-8")
   git_commit_all(repo, "add step")
 
@@ -278,9 +280,9 @@ def test_round2_stage0_short_circuit_and_force_round2_override(tmp_path: Path) -
 
   # Non-proof docs + dictionary edits -> non_logic_pass2_delta short-circuit.
   (repo / "README.md").write_text("# Updated docs\n", encoding="utf-8")
-  dict_dir = repo / "tools" / "dictionaries"
-  dict_dir.mkdir(parents=True)
-  (dict_dir / "domain.txt").write_text("subpixel\n", encoding="utf-8")
+  dictionary_dir = repo / "tools" / "dictionaries"
+  dictionary_dir.mkdir(parents=True)
+  (dictionary_dir / "domain.txt").write_text("subpixel\n", encoding="utf-8")
   doc_r2, doc_calls = _run_mock_review(
     repo, {"base": "main...", "prior_fixes": "Updated README and dictionary."}
   )
@@ -300,19 +302,19 @@ def test_round2_stage0_short_circuit_and_force_round2_override(tmp_path: Path) -
   assert len(forced_calls) > 0
 
   # Specialist-owned markdown (docs/proofs/**, .agents/**) and test files never short-circuit.
-  for rel_path, content in (
+  for relative_path, content in (
     ("docs/proofs/math_01.md", "# Proof\n"),
     (".agents/review_overlay.md", "# Overlay\n"),
     ("crates/app_core/src/space_test.rs", "#[test]\nfn ok() {}\n"),
   ):
-    probe_file = repo / rel_path
+    probe_file = repo / relative_path
     probe_file.parent.mkdir(parents=True, exist_ok=True)
     probe_file.write_text(content, encoding="utf-8")
     probe_r2, probe_calls = _run_mock_review(
-      repo, {"base": "main...", "prior_fixes": f"Updated {rel_path}."}
+      repo, {"base": "main...", "prior_fixes": f"Updated {relative_path}."}
     )
-    assert "skipped_reason" not in probe_r2, rel_path
-    assert len(probe_calls) > 0, rel_path
+    assert "skipped_reason" not in probe_r2, relative_path
+    assert len(probe_calls) > 0, relative_path
     probe_file.unlink()
 
 
@@ -326,7 +328,7 @@ def test_round2_gracefully_falls_back_when_cache_missing_mismatched_or_gc_invali
   (core_dir / "space.rs").write_text("pub struct Space;\n", encoding="utf-8")
   git_commit_all(repo, "init")
 
-  run_git_cmd(repo, "switch", "-c", "fallback-check")
+  run_git_command(repo, "switch", "-c", "fallback-check")
   (core_dir / "space.rs").write_text("pub struct Space;\npub fn step() {}\n", encoding="utf-8")
   git_commit_all(repo, "add step")
 
@@ -339,7 +341,7 @@ def test_round2_gracefully_falls_back_when_cache_missing_mismatched_or_gc_invali
 
   # Invalid / GC'd pass1_tree_sha falls back cleanly while still restoring digest_snapshot notes.
   base_rev = run_git(repo, "merge-base", "main", "HEAD").strip()
-  cache_path = repo / workflow.PASS1_CACHE_REL_PATH
+  cache_path = repo / workflow.PASS1_CACHE_PATH
   cache_path.parent.mkdir(parents=True, exist_ok=True)
   cache_path.write_text(
     json.dumps(
@@ -391,7 +393,7 @@ def test_round2_exact_delta_populates_scoped_neighborhood_with_one_hop_untouched
   (unrelated_dir / "unrelated.rs").write_text("pub fn noop() {}\n", encoding="utf-8")
   git_commit_all(repo, "init")
 
-  run_git_cmd(repo, "switch", "-c", "round2-neighborhood")
+  run_git_command(repo, "switch", "-c", "round2-neighborhood")
   (sub_dir / "module_a.rs").write_text("pub fn compute() -> u32 { 2 }\n", encoding="utf-8")
   (sub_dir / "module_b.rs").write_text(
     "use super::module_a::compute;\npub fn caller() -> u32 { compute() + 1 }\n",
@@ -433,15 +435,15 @@ def test_lockfile_edits_never_spawn_empty_diff_specialists(tmp_path: Path) -> No
   repo = init_git_repo(tmp_path)
   (repo / "AGENTS.md").write_bytes(b"# AGENTS.md\n")
   git_commit_all(repo, "init")
-  run_git_cmd(repo, "switch", "-c", "lockfile-routing")
+  run_git_command(repo, "switch", "-c", "lockfile-routing")
 
   tarski_dir = repo / "tools" / "tarski"
   tarski_dir.mkdir(parents=True)
   (tarski_dir / "Cargo.lock").write_text("v1\n", encoding="utf-8")
   (repo / "mise.lock").write_text("v1\n", encoding="utf-8")
-  src_dir = repo / "crates" / "app_core" / "src"
-  src_dir.mkdir(parents=True)
-  (src_dir / "lock_check.rs").write_text("pub const X: u32 = 1;\n", encoding="utf-8")
+  source_dir = repo / "crates" / "app_core" / "src"
+  source_dir.mkdir(parents=True)
+  (source_dir / "lock_check.rs").write_text("pub const X: u32 = 1;\n", encoding="utf-8")
 
   report, _ = _run_mock_review(
     repo, {"base": "HEAD", "model": "flash", "user_goal": "Core edit with lockfiles"}
@@ -462,11 +464,11 @@ def _run_mock_review(
 ) -> tuple[dict[str, object], list[tuple[str, str]]]:
   active_responder = _default_responder if responder is None else responder
   spawned: list[tuple[str, str]] = []
-  prep = workflow.prepare_stage1(args, repo_root=repo, ask_steps=ask_steps)
-  if bool(prep.get("done")):
-    return cast("dict[str, object]", prep["report"]), spawned
+  prepared = workflow.prepare_stage1(args, repo_root=repo, ask_steps=ask_steps)
+  if bool(prepared.get("done")):
+    return cast("dict[str, object]", prepared["report"]), spawned
 
-  raw_tasks = cast("Sequence[Mapping[str, object]]", prep["tasks"])
+  raw_tasks = cast("Sequence[Mapping[str, object]]", prepared["tasks"])
   results: list[Mapping[str, object]] = []
   for task in raw_tasks:
     role = str(task["role_title"])
@@ -474,22 +476,22 @@ def _run_mock_review(
     spawned.append((role, prompt))
     results.append(active_responder(role, prompt))
 
-  agg = workflow.aggregate_stage1(
-    cast("Mapping[str, object]", prep["state"]),
+  aggregate = workflow.aggregate_stage1(
+    cast("Mapping[str, object]", prepared["state"]),
     results,
     repo_root=repo,
   )
-  if bool(agg.get("done")):
-    final = agg
+  if bool(aggregate.get("done")):
+    final = aggregate
   else:
-    arb_task = cast("Mapping[str, object]", agg["arbiter_task"])
-    arb_role = str(arb_task["role_title"])
-    arb_prompt = str(arb_task["prompt"])
-    spawned.append((arb_role, arb_prompt))
-    arb_res = active_responder(arb_role, arb_prompt)
+    arbiter_task = cast("Mapping[str, object]", aggregate["arbiter_task"])
+    arbiter_role = str(arbiter_task["role_title"])
+    arbiter_prompt = str(arbiter_task["prompt"])
+    spawned.append((arbiter_role, arbiter_prompt))
+    arbiter_result = active_responder(arbiter_role, arbiter_prompt)
     final = workflow.finalize_arbitration(
-      cast("Mapping[str, object]", agg["arbiter_state"]),
-      arb_res,
+      cast("Mapping[str, object]", aggregate["arbiter_state"]),
+      arbiter_result,
       repo_root=repo,
     )
   return cast("dict[str, object]", final["report"]), spawned

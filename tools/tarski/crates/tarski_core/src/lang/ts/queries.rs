@@ -15,8 +15,8 @@ use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 
 /// Build a TypeScript rule diagnostic with a `ByteSpan` derived from `span`.
 #[must_use]
-pub(super) fn ts_diag(
-  rel: &RepoPath,
+pub(super) fn ts_diagnostic(
+  path: &RepoPath,
   source: &str,
   span: Span,
   rule: &str,
@@ -24,7 +24,7 @@ pub(super) fn ts_diag(
 ) -> Diagnostic {
   let byte_span = span_to_byte_span(span, source.len());
   let line = line_number_at_offset(source, byte_span.start());
-  Diagnostic::error(rel, line, rule, message).with_span(byte_span)
+  Diagnostic::error(path, line, rule, message).with_span(byte_span)
 }
 
 /// Convert an `oxc_span::Span` into a clamped half-open `ByteSpan`.
@@ -89,13 +89,15 @@ pub(super) fn is_strict_pascal_case(name: &str) -> bool {
 
 /// Strip `ParenthesizedExpression`, `TSAsExpression`, and `TSSatisfiesExpression` wrappers.
 #[must_use]
-pub(super) fn unwrap_type_expr<'a, 'b>(mut expr: &'b Expression<'a>) -> &'b Expression<'a> {
+pub(super) fn unwrap_type_expression<'a, 'b>(
+  mut expression: &'b Expression<'a>,
+) -> &'b Expression<'a> {
   loop {
-    match expr {
-      Expression::ParenthesizedExpression(paren) => expr = &paren.expression,
-      Expression::TSAsExpression(ts_as) => expr = &ts_as.expression,
-      Expression::TSSatisfiesExpression(ts_sat) => expr = &ts_sat.expression,
-      _ => return expr,
+    match expression {
+      Expression::ParenthesizedExpression(paren) => expression = &paren.expression,
+      Expression::TSAsExpression(ts_as) => expression = &ts_as.expression,
+      Expression::TSSatisfiesExpression(ts_sat) => expression = &ts_sat.expression,
+      _ => return expression,
     }
   }
 }
@@ -104,16 +106,20 @@ pub(super) fn unwrap_type_expr<'a, 'b>(mut expr: &'b Expression<'a>) -> &'b Expr
 #[must_use]
 pub(super) fn property_key_name(key: &PropertyKey<'_>) -> Option<(String, Span)> {
   match key {
-    PropertyKey::StaticIdentifier(ident) => Some((ident.name.to_string(), ident.span)),
-    PropertyKey::PrivateIdentifier(ident) => Some((ident.name.to_string(), ident.span)),
-    PropertyKey::StaticStringLiteral(lit) => {
-      let text = lit.value.as_str()?;
-      is_unquoted_identifier(text).then(|| (text.to_owned(), lit.span))
+    PropertyKey::StaticIdentifier(identifier) => {
+      Some((identifier.name.to_string(), identifier.span))
+    }
+    PropertyKey::PrivateIdentifier(identifier) => {
+      Some((identifier.name.to_string(), identifier.span))
+    }
+    PropertyKey::StaticStringLiteral(literal) => {
+      let text = literal.value.as_str()?;
+      is_unquoted_identifier(text).then(|| (text.to_owned(), literal.span))
     }
     PropertyKey::StaticNumericLiteral(_) | PropertyKey::StaticBigIntLiteral(_) => None,
     _ => {
-      let expr = key.as_expression()?;
-      let text = static_string_expr(expr)?;
+      let expression = key.as_expression()?;
+      let text = static_string_expression(expression)?;
       is_unquoted_identifier(text).then(|| (text.to_owned(), key.span()))
     }
   }
@@ -124,16 +130,16 @@ pub(super) fn property_key_name(key: &PropertyKey<'_>) -> Option<(String, Span)>
 pub(super) fn member_property_name<'a>(member: &'a MemberExpression<'a>) -> Option<&'a str> {
   match member {
     MemberExpression::StaticMemberExpression(static_m) => Some(static_m.property.name.as_str()),
-    MemberExpression::ComputedMemberExpression(comp) => static_string_expr(&comp.expression),
+    MemberExpression::ComputedMemberExpression(comp) => static_string_expression(&comp.expression),
     MemberExpression::PrivateFieldExpression(_) => None,
   }
 }
 
 /// Extract static string content from a `StringLiteral` or 0-expression `TemplateLiteral`.
 #[must_use]
-pub(super) fn static_string_expr<'a>(expr: &'a Expression<'a>) -> Option<&'a str> {
-  match expr {
-    Expression::StringLiteral(lit) => lit.value.as_str(),
+pub(super) fn static_string_expression<'a>(expression: &'a Expression<'a>) -> Option<&'a str> {
+  match expression {
+    Expression::StringLiteral(literal) => literal.value.as_str(),
     Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => {
       tpl.quasis.first().and_then(|q| q.value.cooked.as_ref().and_then(|s| s.as_str()))
     }
@@ -144,20 +150,22 @@ pub(super) fn static_string_expr<'a>(expr: &'a Expression<'a>) -> Option<&'a str
 /// Unwrap an expression that may be wrapped in a `ChainExpression` to get its inner
 /// `MemberExpression`.
 #[must_use]
-pub(super) fn as_member_expr<'a, 'b>(expr: &'b Expression<'a>) -> Option<&'b MemberExpression<'a>> {
-  match expr {
+pub(super) fn as_member_expression<'a, 'b>(
+  expression: &'b Expression<'a>,
+) -> Option<&'b MemberExpression<'a>> {
+  match expression {
     Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
-    _ => expr.as_member_expression(),
+    _ => expression.as_member_expression(),
   }
 }
 
 /// Unwrap an expression that may be wrapped in a `ChainExpression` to get its inner
 /// `CallExpression`.
 #[must_use]
-pub(super) fn as_call_expr<'a, 'b>(
-  expr: &'b Expression<'a>,
+pub(super) fn as_call_expression<'a, 'b>(
+  expression: &'b Expression<'a>,
 ) -> Option<&'b oxc_ast::ast::CallExpression<'a>> {
-  match expr {
+  match expression {
     Expression::CallExpression(call) => Some(call),
     Expression::ChainExpression(chain) => match &chain.expression {
       ChainElement::CallExpression(call) => Some(call),
@@ -169,10 +177,10 @@ pub(super) fn as_call_expr<'a, 'b>(
 
 /// Unwrap parenthesized identifier expressions to their identifier name.
 #[must_use]
-pub(super) fn unwrap_chain_ident<'a>(expr: &'a Expression<'a>) -> Option<&'a str> {
-  match expr {
-    Expression::Identifier(ident) => Some(ident.name.as_str()),
-    Expression::ParenthesizedExpression(paren) => unwrap_chain_ident(&paren.expression),
+pub(super) fn unwrap_chain_identifier<'a>(expression: &'a Expression<'a>) -> Option<&'a str> {
+  match expression {
+    Expression::Identifier(identifier) => Some(identifier.name.as_str()),
+    Expression::ParenthesizedExpression(paren) => unwrap_chain_identifier(&paren.expression),
     _ => None,
   }
 }
@@ -183,39 +191,41 @@ pub(super) fn collect_binding_identifiers<'a>(
   out: &mut Vec<(&'a str, Span)>,
 ) {
   match pattern {
-    BindingPattern::BindingIdentifier(ident) => out.push((ident.name.as_str(), ident.span)),
+    BindingPattern::BindingIdentifier(identifier) => {
+      out.push((identifier.name.as_str(), identifier.span));
+    }
     BindingPattern::AssignmentPattern(assign) => collect_binding_identifiers(&assign.left, out),
     BindingPattern::ArrayPattern(array) => {
-      for elem in array.elements.iter().flatten() {
-        collect_binding_identifiers(elem, out);
+      for element in array.elements.iter().flatten() {
+        collect_binding_identifiers(element, out);
       }
       if let Some(rest) = &array.rest {
         collect_binding_identifiers(&rest.argument, out);
       }
     }
-    BindingPattern::ObjectPattern(obj) => {
-      for prop in &obj.properties {
-        collect_binding_identifiers(&prop.value, out);
+    BindingPattern::ObjectPattern(object_pattern) => {
+      for property in &object_pattern.properties {
+        collect_binding_identifiers(&property.value, out);
       }
-      if let Some(rest) = &obj.rest {
+      if let Some(rest) = &object_pattern.rest {
         collect_binding_identifiers(&rest.argument, out);
       }
     }
   }
 }
 
-/// Return `true` when `expr` is a compile-time primitive literal expression (including `Math.PI`,
-/// unary/binary compositions, template literals without expressions, and `as const`).
+/// Return `true` when `expression` is a compile-time primitive literal expression (including
+/// `Math.PI`, unary/binary compositions, template literals without expressions, and `as const`).
 #[must_use]
-pub(super) fn is_primitive_literal_initializer(expr: &Expression<'_>) -> bool {
-  match expr {
+pub(super) fn is_primitive_literal_initializer(expression: &Expression<'_>) -> bool {
+  match expression {
     Expression::BooleanLiteral(_)
     | Expression::NumericLiteral(_)
     | Expression::StringLiteral(_)
     | Expression::BigIntLiteral(_) => true,
     Expression::TemplateLiteral(tpl) => tpl.expressions.is_empty(),
     Expression::StaticMemberExpression(member) => {
-      matches!(&member.object, Expression::Identifier(obj) if obj.name == "Math")
+      matches!(&member.object, Expression::Identifier(object_identifier) if object_identifier.name == "Math")
         && is_upper_case(member.property.name.as_str())
     }
     Expression::UnaryExpression(unary) => {
@@ -248,20 +258,20 @@ pub(super) fn is_upper_case(name: &str) -> bool {
   if !first.is_ascii_uppercase() {
     return false;
   }
-  let mut prev_underscore = false;
+  let mut previous_underscore = false;
   for &b in &bytes[1..] {
     if b == b'_' {
-      if prev_underscore {
+      if previous_underscore {
         return false;
       }
-      prev_underscore = true;
+      previous_underscore = true;
     } else if b.is_ascii_uppercase() || b.is_ascii_digit() {
-      prev_underscore = false;
+      previous_underscore = false;
     } else {
       return false;
     }
   }
-  !prev_underscore
+  !previous_underscore
 }
 
 fn is_unquoted_identifier(raw: &str) -> bool {
@@ -276,25 +286,25 @@ fn is_unquoted_identifier(raw: &str) -> bool {
 fn normalize_dimension_tokens(name: &str) -> String {
   let bytes = name.as_bytes();
   let mut out = String::with_capacity(name.len());
-  let mut idx = 0usize;
-  while idx < bytes.len() {
-    let prev_lower = idx > 0 && bytes[idx - 1].is_ascii_lowercase();
-    let is_dim_digit = matches!(bytes[idx], b'2' | b'3' | b'4');
-    let next_is_d = bytes.get(idx + 1) == Some(&b'D');
-    let valid_after = match (bytes.get(idx + 2), bytes.get(idx + 3)) {
+  let mut index = 0usize;
+  while index < bytes.len() {
+    let previous_lower = index > 0 && bytes[index - 1].is_ascii_lowercase();
+    let is_dimension_digit = matches!(bytes[index], b'2' | b'3' | b'4');
+    let next_is_d = bytes.get(index + 1) == Some(&b'D');
+    let valid_after = match (bytes.get(index + 2), bytes.get(index + 3)) {
       (None, _) => true,
       (Some(&a), Some(&b)) if a.is_ascii_uppercase() && b.is_ascii_lowercase() => true,
       _ => false,
     };
-    if prev_lower && is_dim_digit && next_is_d && valid_after {
-      out.push(char::from(bytes[idx]));
+    if previous_lower && is_dimension_digit && next_is_d && valid_after {
+      out.push(char::from(bytes[index]));
       out.push('d');
-      idx += 2;
+      index += 2;
       continue;
     }
-    let ch = name[idx..].chars().next().unwrap_or(' ');
-    out.push(ch);
-    idx += ch.len_utf8();
+    let character = name[index..].chars().next().unwrap_or(' ');
+    out.push(character);
+    index += character.len_utf8();
   }
   out
 }

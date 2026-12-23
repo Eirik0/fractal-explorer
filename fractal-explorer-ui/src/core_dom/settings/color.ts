@@ -164,9 +164,9 @@ class ColorSettingsView implements AppStateView {
     }
   }
 
-  #updateActiveSwatch(prevIndex: number | undefined, nextIndex: number | undefined): void {
-    if (prevIndex !== undefined) {
-      this.#swatches[prevIndex]?.classList.toggle("active", false);
+  #updateActiveSwatch(previousIndex: number | undefined, nextIndex: number | undefined): void {
+    if (previousIndex !== undefined) {
+      this.#swatches[previousIndex]?.classList.toggle("active", false);
     }
     if (nextIndex !== undefined) {
       this.#swatches[nextIndex]?.classList.toggle("active", true);

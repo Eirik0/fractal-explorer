@@ -18,8 +18,8 @@ use self::scan::{
   resolve_mod_target,
   scan_package_targets,
 };
-use crate::diagnostics::{Diagnostic, LintError, RepoPath};
-use crate::rules::{has_cfg_test_attrs, item_is_cfg_test};
+use crate::diagnostics::{Diagnostic, RepoPath, TarskiError};
+use crate::rules::{has_cfg_test_attributes, item_is_cfg_test};
 use crate::tarjan::{find_cycles, insert_undirected_pair};
 use crate::vfs::RepoVfs;
 
@@ -32,21 +32,21 @@ pub(crate) struct RustGraphChecks {
 pub(crate) fn check_rust_packages(
   vfs: &RepoVfs,
   checks: RustGraphChecks,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
   if !checks.mod_cycles && !checks.visibility_and_deps {
     return Ok(());
   }
-  for manifest_rel in collect_package_manifests(vfs) {
-    let Some(pkg) = scan_package_targets(vfs, &manifest_rel)? else {
+  for manifest_path in collect_package_manifests(vfs) {
+    let Some(package) = scan_package_targets(vfs, &manifest_path)? else {
       continue;
     };
     if checks.mod_cycles {
-      check_package_mod_cycles(&manifest_rel, &pkg, None, diags);
+      check_package_mod_cycles(&manifest_path, &package, None, diagnostics);
     }
     if checks.visibility_and_deps {
-      visibility::check_package_visibility(vfs, &pkg, None, diags)?;
-      deps::check_package_deps(&pkg, diags);
+      visibility::check_package_visibility(vfs, &package, None, diagnostics)?;
+      deps::check_package_deps(&package, diagnostics);
     }
   }
   Ok(())
@@ -54,27 +54,27 @@ pub(crate) fn check_rust_packages(
 
 pub(crate) fn check_rust_package_file(
   vfs: &RepoVfs,
-  rel: &RepoPath,
-  diags: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
-  let is_cargo = rel.as_str() == "Cargo.toml" || rel.as_str().ends_with("/Cargo.toml");
-  if !is_cargo && !rel.has_ext("rs") {
+  file_path: &RepoPath,
+  diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), TarskiError> {
+  let is_cargo = file_path.as_str() == "Cargo.toml" || file_path.as_str().ends_with("/Cargo.toml");
+  if !is_cargo && !file_path.has_extension("rs") {
     return Ok(());
   }
-  let Some(manifest_rel) = find_enclosing_package_manifest(vfs, rel) else {
+  let Some(manifest_path) = find_enclosing_package_manifest(vfs, file_path) else {
     return Ok(());
   };
-  let pkg = match scan_package_targets(vfs, &manifest_rel) {
-    Ok(Some(pkg)) => pkg,
+  let package = match scan_package_targets(vfs, &manifest_path) {
+    Ok(Some(package)) => package,
     Ok(None) => return Ok(()),
-    Err(LintError::Parse { ref path, .. }) if path != rel => return Ok(()),
-    Err(err) => return Err(err),
+    Err(TarskiError::Parse { ref path, .. }) if path != file_path => return Ok(()),
+    Err(error) => return Err(error),
   };
   if is_cargo {
-    deps::check_package_deps(&pkg, diags);
+    deps::check_package_deps(&package, diagnostics);
   } else {
-    check_package_mod_cycles(&manifest_rel, &pkg, Some(rel), diags);
-    visibility::check_package_visibility(vfs, &pkg, Some(rel), diags)?;
+    check_package_mod_cycles(&manifest_path, &package, Some(file_path), diagnostics);
+    visibility::check_package_visibility(vfs, &package, Some(file_path), diagnostics)?;
   }
   Ok(())
 }
@@ -83,9 +83,9 @@ pub(crate) fn collect_rust_mod_import_pairs(
   vfs: &RepoVfs,
   pairs: &mut BTreeSet<(RepoPath, RepoPath)>,
 ) {
-  for manifest_rel in collect_package_manifests(vfs) {
-    if let Ok(Some(pkg)) = scan_package_targets(vfs, &manifest_rel) {
-      for target in &pkg.code_targets {
+  for manifest_path in collect_package_manifests(vfs) {
+    if let Ok(Some(package)) = scan_package_targets(vfs, &manifest_path) {
+      for target in &package.code_targets {
         let edges = build_target_mod_edges(target);
         for (from_mod, targets) in &edges {
           if let Some(from_file) = target.mod_files.get(from_mod) {
@@ -102,15 +102,15 @@ pub(crate) fn collect_rust_mod_import_pairs(
 }
 
 fn check_package_mod_cycles(
-  manifest_rel: &RepoPath,
-  pkg: &ScannedPackage,
+  manifest_path: &RepoPath,
+  package: &ScannedPackage,
   focus_file: Option<&RepoPath>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let crate_label = manifest_rel.as_str().strip_suffix("/Cargo.toml").unwrap_or(".");
+  let crate_label = manifest_path.as_str().strip_suffix("/Cargo.toml").unwrap_or(".");
   let mut seen_cycles: BTreeSet<(RepoPath, Vec<String>)> = BTreeSet::new();
 
-  for target in &pkg.code_targets {
+  for target in &package.code_targets {
     if focus_file.is_some_and(|focused| !target.mod_files.values().any(|f| f == focused)) {
       continue;
     }
@@ -128,7 +128,7 @@ fn check_package_mod_cycles(
       let anchor_file = cycle
         .first()
         .and_then(|first| mod_name_to_file.get(first).copied())
-        .unwrap_or(manifest_rel);
+        .unwrap_or(manifest_path);
       let emit_file = match focus_file {
         None => anchor_file,
         Some(focused) => {
@@ -138,16 +138,16 @@ fn check_package_mod_cycles(
         }
       };
       if seen_cycles.insert((emit_file.clone(), cycle.clone())) {
-        let mut diag = Diagnostic::error(
+        let mut diagnostic = Diagnostic::error(
           emit_file,
           1,
           "rust-mod-cycle",
           format!("Intra-crate Rust module cycle in '{crate_label}': {}.", cycle.join(" <-> ")),
         );
         if emit_file != anchor_file {
-          diag = diag.with_waiver_target(anchor_file);
+          diagnostic = diagnostic.with_waiver_target(anchor_file);
         }
-        diags.push(diag);
+        diagnostics.push(diagnostic);
       }
     }
   }
@@ -168,7 +168,7 @@ fn format_mod_path(segments: &[String]) -> String {
 }
 
 fn collect_mod_dependencies(
-  cur_mod: &[String],
+  current_mod: &[String],
   items: &[Item],
   known_mods: &BTreeSet<Vec<String>>,
 ) -> BTreeSet<Vec<String>> {
@@ -176,17 +176,19 @@ fn collect_mod_dependencies(
   let mut deps = BTreeSet::new();
   for item in items {
     match item {
-      Item::Mod(item_mod) if !has_cfg_test_attrs(&item_mod.attrs) && item_mod.content.is_none() => {
+      Item::Mod(item_mod)
+        if !has_cfg_test_attributes(&item_mod.attrs) && item_mod.content.is_none() =>
+      {
         let name = item_mod.ident.to_string();
         if !facade_children.contains(&name) {
-          let mut child = cur_mod.to_vec();
+          let mut child = current_mod.to_vec();
           child.push(name);
           if known_mods.contains(&child) {
             deps.insert(child);
           }
         }
       }
-      Item::Use(item_use) if !has_cfg_test_attrs(&item_use.attrs) => {
+      Item::Use(item_use) if !has_cfg_test_attributes(&item_use.attrs) => {
         if is_pure_self_reexport(item_use, &facade_children) {
           continue;
         }
@@ -194,8 +196,8 @@ fn collect_mod_dependencies(
         collect_use_path_prefixes(&item_use.tree, &mut Vec::new(), &mut prefixes);
         for segments in prefixes {
           if let Some(target) =
-            resolve_mod_target(cur_mod, &segments, known_mods, ModMatchMode::LongestPrefix)
-            && target != cur_mod
+            resolve_mod_target(current_mod, &segments, known_mods, ModMatchMode::LongestPrefix)
+            && target != current_mod
           {
             deps.insert(target);
           }
@@ -205,7 +207,7 @@ fn collect_mod_dependencies(
     }
   }
 
-  let mut path_visitor = AstPathModCollector { cur_mod, known_mods, deps: &mut deps };
+  let mut path_visitor = AstPathModCollector { current_mod, known_mods, deps: &mut deps };
   for item in items {
     if !item_is_cfg_test(item) && !matches!(item, Item::Use(_) | Item::Mod(_)) {
       syn::visit::Visit::visit_item(&mut path_visitor, item);
@@ -215,26 +217,26 @@ fn collect_mod_dependencies(
 }
 
 struct AstPathModCollector<'a> {
-  cur_mod: &'a [String],
+  current_mod: &'a [String],
   known_mods: &'a BTreeSet<Vec<String>>,
   deps: &'a mut BTreeSet<Vec<String>>,
 }
 
 impl<'ast> syn::visit::Visit<'ast> for AstPathModCollector<'_> {
   fn visit_item_mod(&mut self, node: &'ast ItemMod) {
-    if !has_cfg_test_attrs(&node.attrs) {
+    if !has_cfg_test_attributes(&node.attrs) {
       syn::visit::visit_item_mod(self, node);
     }
   }
 
   fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
-    if !has_cfg_test_attrs(&node.attrs) {
+    if !has_cfg_test_attributes(&node.attrs) {
       syn::visit::visit_item_fn(self, node);
     }
   }
 
   fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
-    if !has_cfg_test_attrs(&node.attrs) {
+    if !has_cfg_test_attributes(&node.attrs) {
       syn::visit::visit_impl_item_fn(self, node);
     }
   }
@@ -242,9 +244,13 @@ impl<'ast> syn::visit::Visit<'ast> for AstPathModCollector<'_> {
   fn visit_path(&mut self, node: &'ast syn::Path) {
     let segments: Vec<String> = node.segments.iter().map(|s| s.ident.to_string()).collect();
     if segments.len() >= 2
-      && let Some(target) =
-        resolve_mod_target(self.cur_mod, &segments, self.known_mods, ModMatchMode::LongestPrefix)
-      && target != self.cur_mod
+      && let Some(target) = resolve_mod_target(
+        self.current_mod,
+        &segments,
+        self.known_mods,
+        ModMatchMode::LongestPrefix,
+      )
+      && target != self.current_mod
     {
       self.deps.insert(target);
     }
@@ -262,7 +268,7 @@ fn find_pure_facade_children(items: &[Item]) -> BTreeSet<String> {
   let mut reexported = BTreeSet::new();
   for item in items {
     if let Item::Use(item_use) = item
-      && !has_cfg_test_attrs(&item_use.attrs)
+      && !has_cfg_test_attributes(&item_use.attrs)
       && !matches!(item_use.vis, Visibility::Inherited)
       && let Some(children) = extract_self_reexport_children(&item_use.tree)
     {
@@ -311,27 +317,31 @@ fn collect_use_child_heads(tree: &UseTree, children: &mut BTreeSet<String>) -> b
   }
 }
 
-fn collect_use_path_prefixes(tree: &UseTree, cur: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+fn collect_use_path_prefixes(
+  tree: &UseTree,
+  current: &mut Vec<String>,
+  out: &mut Vec<Vec<String>>,
+) {
   match tree {
     UseTree::Path(p) => {
-      cur.push(p.ident.to_string());
-      collect_use_path_prefixes(&p.tree, cur, out);
-      cur.pop();
+      current.push(p.ident.to_string());
+      collect_use_path_prefixes(&p.tree, current, out);
+      current.pop();
     }
     UseTree::Name(n) => {
-      cur.push(n.ident.to_string());
-      out.push(cur.clone());
-      cur.pop();
+      current.push(n.ident.to_string());
+      out.push(current.clone());
+      current.pop();
     }
     UseTree::Rename(r) => {
-      cur.push(r.ident.to_string());
-      out.push(cur.clone());
-      cur.pop();
+      current.push(r.ident.to_string());
+      out.push(current.clone());
+      current.pop();
     }
-    UseTree::Glob(_) => out.push(cur.clone()),
+    UseTree::Glob(_) => out.push(current.clone()),
     UseTree::Group(g) => {
       for child in &g.items {
-        collect_use_path_prefixes(child, cur, out);
+        collect_use_path_prefixes(child, current, out);
       }
     }
   }

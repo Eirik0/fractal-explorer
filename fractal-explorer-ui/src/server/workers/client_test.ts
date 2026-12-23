@@ -7,7 +7,7 @@ import {
   RENDER_STRATEGY_SCANLINE,
   SERVER_INIT,
   type ServerInit,
-  WS_CLOSE_SUPERSEDED,
+  WEBSOCKET_CLOSE_SUPERSEDED,
 } from "../../core_protocol/protocol_api.ts";
 import { WORKER_CLIENT_MESSAGE, WORKER_INIT } from "../../core_worker/worker_api.ts";
 import { type ClientWebSocket, FractalClientSession } from "./client.ts";
@@ -200,7 +200,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
     assert.equal(first.sent.length, 1);
 
     // Preemption (4000) while still visible must NOT schedule a retry timer (prevents dual-monitor loops).
-    first.emitClose(WS_CLOSE_SUPERSEDED);
+    first.emitClose(WEBSOCKET_CLOSE_SUPERSEDED);
     assert.equal(timers.length, 0);
     assert.deepEqual(posted.at(-1), {
       type: SERVER_CONNECTION_STATUS,
@@ -225,7 +225,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
 
     // Tab hidden -> superseded -> tab visible reclaims automatically.
     session.handleMessage({ type: SERVER_WORKER_VISIBILITY, visible: false });
-    second.emitClose(WS_CLOSE_SUPERSEDED);
+    second.emitClose(WEBSOCKET_CLOSE_SUPERSEDED);
     assert.equal(sockets.length, 2);
     session.handleMessage({ type: SERVER_WORKER_VISIBILITY, visible: true });
     assert.equal(sockets.length, 3);
@@ -238,8 +238,8 @@ void describe("FractalClientSession reconnect and preemption", () => {
     first.emitText(JSON.stringify(SAMPLE_INIT));
 
     const expectedDelays = [500, 1_000, 2_000, 4_000, 8_000];
-    for (const [idx, expectedDelay] of expectedDelays.entries()) {
-      const current = sockets[idx];
+    for (const [i, expectedDelay] of expectedDelays.entries()) {
+      const current = sockets[i];
       assert.ok(current);
       current.emitClose(1006);
       assert.deepEqual(posted.at(-1), {
@@ -304,7 +304,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
     first.emitBinary(frameWords.buffer);
 
     // Close socket 1 and reconnect socket 2 before the queued rAF tick fires.
-    first.emitClose(WS_CLOSE_SUPERSEDED);
+    first.emitClose(WEBSOCKET_CLOSE_SUPERSEDED);
     session.handleMessage({ type: SERVER_WORKER_RECONNECT, force: true });
     const second = sockets[1];
     assert.ok(second);

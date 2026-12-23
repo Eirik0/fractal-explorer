@@ -91,9 +91,9 @@ def evaluate_questions(questions: Sequence[object]) -> GuardDecision:
 
 def _read_raw_stdin(in_stream: TextIO | None) -> str:
   stream = in_stream if in_stream is not None else sys.stdin
-  buf = getattr(stream, "buffer", None)
-  if buf is not None:
-    raw_bytes = cast("bytes", buf.read())
+  buffer = getattr(stream, "buffer", None)
+  if buffer is not None:
+    raw_bytes = cast("bytes", buffer.read())
     return raw_bytes.decode("utf-8", errors="replace")
   return stream.read()
 
@@ -105,12 +105,12 @@ def _extract_ask_questions(payload: Mapping[str, object]) -> Sequence[object] | 
   tool_map = cast("Mapping[str, object]", tool_call)
   if str(tool_map.get("name", "")) != "ask_question":
     return None
-  args_obj = tool_map.get("args")
-  if isinstance(args_obj, str):
-    args_obj = decode_json_value(args_obj)
-  if not isinstance(args_obj, Mapping):
+  args_object = tool_map.get("args")
+  if isinstance(args_object, str):
+    args_object = decode_json_value(args_object)
+  if not isinstance(args_object, Mapping):
     return None
-  raw_questions = cast("Mapping[str, object]", args_obj).get("questions")
+  raw_questions = cast("Mapping[str, object]", args_object).get("questions")
   if isinstance(raw_questions, str):
     raw_questions = decode_json_value(raw_questions)
   if not isinstance(raw_questions, Sequence) or isinstance(raw_questions, (str, bytes)):

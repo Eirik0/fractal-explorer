@@ -13,8 +13,8 @@ import {
 import {
   DEFAULT_JULIA_CX,
   DEFAULT_JULIA_CY,
-  DEFAULT_PANEL_BG_COLOR,
-  DEFAULT_PANEL_FG_COLOR,
+  DEFAULT_PANEL_BACKGROUND_COLOR,
+  DEFAULT_PANEL_FOREGROUND_COLOR,
   DEFAULT_PANEL_OPACITY,
 } from "./app_state_api.ts";
 import {
@@ -61,8 +61,8 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     const initial = store.getSnapshot();
     assert.deepEqual(initial.panelTheme, {
       opacity: DEFAULT_PANEL_OPACITY,
-      background: DEFAULT_PANEL_BG_COLOR,
-      foreground: DEFAULT_PANEL_FG_COLOR,
+      background: DEFAULT_PANEL_BACKGROUND_COLOR,
+      foreground: DEFAULT_PANEL_FOREGROUND_COLOR,
     });
     assert.equal(initial.highDpi, true);
     assert.deepEqual(initial.lastJulia, { cx: DEFAULT_JULIA_CX, cy: DEFAULT_JULIA_CY });
@@ -80,7 +80,7 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     store.selectColorIndex(0);
 
     const sources: AppStateSource[] = [];
-    const unsubscribe = store.subscribe((_next, _prev, source) => {
+    const unsubscribe = store.subscribe((_next, _previous, source) => {
       sources.push(source);
     });
 
@@ -154,8 +154,8 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     const clientMessages: ClientMessage[] = [];
     const indicatorMessages: IndicatorSettings[] = [];
     const transport: RenderTransport = {
-      sendClientMessage: msg => {
-        clientMessages.push(msg);
+      sendClientMessage: message => {
+        clientMessages.push(message);
       },
       sendOverlayResize: () => {},
       sendIndicatorSettings: indicators => {

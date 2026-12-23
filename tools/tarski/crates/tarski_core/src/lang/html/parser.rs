@@ -19,17 +19,17 @@ pub(super) enum QuoteStyle {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct HtmlAttrValue {
+pub(super) struct HtmlAttributeValue {
   pub(super) text: String,
   pub(super) quote: QuoteStyle,
   pub(super) span: ByteSpan,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct HtmlAttr {
+pub(super) struct HtmlAttribute {
   pub(super) name: String,
   pub(super) name_span: ByteSpan,
-  pub(super) value: Option<HtmlAttrValue>,
+  pub(super) value: Option<HtmlAttributeValue>,
   pub(super) span: ByteSpan,
 }
 
@@ -51,7 +51,7 @@ pub(super) struct HtmlElement {
   pub(super) tag: String,
   pub(super) tag_span: ByteSpan,
   pub(super) in_svg: bool,
-  pub(super) attrs: Vec<HtmlAttr>,
+  pub(super) attributes: Vec<HtmlAttribute>,
   pub(super) text_content: String,
   pub(super) children: Vec<Self>,
 }
@@ -70,7 +70,7 @@ pub(super) fn parse_html(source: &str) -> HtmlDocument {
   let mut parser = HtmlParser {
     source,
     bytes: source.as_bytes(),
-    pos: 0,
+    offset: 0,
     doctype: None,
     doctype_preceded_by_content: false,
     seen_non_comment_content: false,
@@ -90,7 +90,7 @@ pub(super) fn parse_html(source: &str) -> HtmlDocument {
 struct HtmlParser<'a> {
   source: &'a str,
   bytes: &'a [u8],
-  pos: usize,
+  offset: usize,
   doctype: Option<HtmlDoctype>,
   doctype_preceded_by_content: bool,
   seen_non_comment_content: bool,
@@ -101,15 +101,15 @@ struct HtmlParser<'a> {
 
 impl HtmlParser<'_> {
   fn parse(&mut self) {
-    while self.pos < self.bytes.len() {
-      if self.bytes[self.pos] == b'<' {
+    while self.offset < self.bytes.len() {
+      if self.bytes[self.offset] == b'<' {
         if self.starts_with_bytes(b"<!--") {
           self.scan_comment();
         } else if self.starts_with_ascii_ci(b"<!doctype") {
           self.scan_doctype();
-        } else if self.bytes.get(self.pos + 1) == Some(&b'/') {
+        } else if self.bytes.get(self.offset + 1) == Some(&b'/') {
           self.scan_close_tag();
-        } else if self.bytes.get(self.pos + 1).is_some_and(u8::is_ascii_alphabetic) {
+        } else if self.bytes.get(self.offset + 1).is_some_and(u8::is_ascii_alphabetic) {
           self.scan_open_tag();
         } else {
           self.push_text_char();
@@ -130,33 +130,33 @@ impl HtmlParser<'_> {
   }
 
   fn scan_comment(&mut self) {
-    let start = self.pos;
-    self.pos += 4;
-    if let Some(rel_end) = self.source[self.pos..].find("-->") {
-      self.pos += rel_end + 3;
+    let start = self.offset;
+    self.offset += 4;
+    if let Some(relative_end) = self.source[self.offset..].find("-->") {
+      self.offset += relative_end + 3;
     } else {
-      self.pos = self.bytes.len();
+      self.offset = self.bytes.len();
       self.errors.push(HtmlParseError {
         rule: RULE_HTML_SYNTAX_ERROR,
-        span: ByteSpan::new(start, self.pos),
+        span: ByteSpan::new(start, self.offset),
         message: "Unclosed HTML comment `<!--`.".to_owned(),
       });
     }
   }
 
   fn scan_doctype(&mut self) {
-    let start = self.pos;
-    let Some(rel_end) = self.source[start..].find('>') else {
-      self.pos = self.bytes.len();
+    let start = self.offset;
+    let Some(relative_end) = self.source[start..].find('>') else {
+      self.offset = self.bytes.len();
       self.errors.push(HtmlParseError {
         rule: RULE_HTML_SYNTAX_ERROR,
-        span: ByteSpan::new(start, self.pos),
+        span: ByteSpan::new(start, self.offset),
         message: "Unclosed `<!doctype>` declaration.".to_owned(),
       });
       return;
     };
-    let end = start + rel_end + 1;
-    self.pos = end;
+    let end = start + relative_end + 1;
+    self.offset = end;
     if self.doctype.is_some() {
       self.errors.push(HtmlParseError {
         rule: RULE_HTML_DOCTYPE,
@@ -175,17 +175,17 @@ impl HtmlParser<'_> {
 
   fn scan_open_tag(&mut self) {
     self.seen_non_comment_content = true;
-    let tag_open_pos = self.pos;
-    self.pos += 1;
-    let name_start = self.pos;
-    while self.pos < self.bytes.len() && is_tag_name_byte(self.bytes[self.pos]) {
-      self.pos += 1;
+    let tag_open_offset = self.offset;
+    self.offset += 1;
+    let name_start = self.offset;
+    while self.offset < self.bytes.len() && is_tag_name_byte(self.bytes[self.offset]) {
+      self.offset += 1;
     }
-    let name_end = self.pos;
+    let name_end = self.offset;
     let raw_tag = &self.source[name_start..name_end];
     let tag_span = ByteSpan::new(name_start, name_end);
     let tag_lower = raw_tag.to_ascii_lowercase();
-    let in_svg = self.stack.last().is_some_and(|el| el.in_svg) || tag_lower == "svg";
+    let in_svg = self.stack.last().is_some_and(|element| element.in_svg) || tag_lower == "svg";
 
     if !in_svg && raw_tag.bytes().any(|b| b.is_ascii_uppercase()) {
       self.errors.push(HtmlParseError {
@@ -195,11 +195,11 @@ impl HtmlParser<'_> {
       });
     }
 
-    let (attrs, self_closing, closed) = self.scan_attributes();
+    let (attributes, self_closing, closed) = self.scan_attributes();
     if !closed {
       self.errors.push(HtmlParseError {
         rule: RULE_HTML_SYNTAX_ERROR,
-        span: ByteSpan::new(tag_open_pos, self.pos),
+        span: ByteSpan::new(tag_open_offset, self.offset),
         message: format!("Unclosed start tag `<{raw_tag}`."),
       });
       return;
@@ -209,7 +209,7 @@ impl HtmlParser<'_> {
       tag: tag_lower.clone(),
       tag_span,
       in_svg,
-      attrs,
+      attributes,
       text_content: String::new(),
       children: Vec::new(),
     };
@@ -237,125 +237,130 @@ impl HtmlParser<'_> {
     self.stack.push(element);
   }
 
-  fn scan_attributes(&mut self) -> (Vec<HtmlAttr>, bool, bool) {
-    let mut attrs = Vec::new();
-    while self.pos < self.bytes.len() {
-      self.skip_ws();
-      if self.pos >= self.bytes.len() {
-        return (attrs, false, false);
+  fn scan_attributes(&mut self) -> (Vec<HtmlAttribute>, bool, bool) {
+    let mut attributes = Vec::new();
+    while self.offset < self.bytes.len() {
+      self.skip_whitespace();
+      if self.offset >= self.bytes.len() {
+        return (attributes, false, false);
       }
-      if self.bytes[self.pos] == b'>' {
-        self.pos += 1;
-        return (attrs, false, true);
+      if self.bytes[self.offset] == b'>' {
+        self.offset += 1;
+        return (attributes, false, true);
       }
-      if self.bytes[self.pos] == b'/' && self.bytes.get(self.pos + 1) == Some(&b'>') {
-        self.pos += 2;
-        return (attrs, true, true);
+      if self.bytes[self.offset] == b'/' && self.bytes.get(self.offset + 1) == Some(&b'>') {
+        self.offset += 2;
+        return (attributes, true, true);
       }
-      if let Some(attr) = self.scan_single_attribute() {
-        attrs.push(attr);
+      if let Some(attribute) = self.scan_single_attribute() {
+        attributes.push(attribute);
       } else {
-        let step = self.source[self.pos..].chars().next().map_or(1, char::len_utf8);
-        self.pos += step;
+        let step = self.source[self.offset..].chars().next().map_or(1, char::len_utf8);
+        self.offset += step;
       }
     }
-    (attrs, false, false)
+    (attributes, false, false)
   }
 
-  fn scan_single_attribute(&mut self) -> Option<HtmlAttr> {
-    let name_start = self.pos;
-    while self.pos < self.bytes.len() && is_attr_name_byte(self.bytes[self.pos]) {
-      self.pos += 1;
+  fn scan_single_attribute(&mut self) -> Option<HtmlAttribute> {
+    let name_start = self.offset;
+    while self.offset < self.bytes.len() && is_attribute_name_byte(self.bytes[self.offset]) {
+      self.offset += 1;
     }
-    if self.pos == name_start {
+    if self.offset == name_start {
       return None;
     }
-    let name_end = self.pos;
+    let name_end = self.offset;
     let raw_name = self.source[name_start..name_end].to_owned();
     let name_span = ByteSpan::new(name_start, name_end);
-    let mut attr_end = name_end;
+    let mut attribute_end = name_end;
 
-    self.skip_ws();
-    let value = if self.bytes.get(self.pos) == Some(&b'=') {
-      self.pos += 1;
-      self.skip_ws();
-      let parsed = self.scan_attr_value();
-      if let Some(val) = &parsed {
-        attr_end = val.span.end();
+    self.skip_whitespace();
+    let value = if self.bytes.get(self.offset) == Some(&b'=') {
+      self.offset += 1;
+      self.skip_whitespace();
+      let parsed = self.scan_attribute_value();
+      if let Some(value) = &parsed {
+        attribute_end = value.span.end();
       }
       parsed
     } else {
       None
     };
 
-    Some(HtmlAttr { name: raw_name, name_span, value, span: ByteSpan::new(name_start, attr_end) })
+    Some(HtmlAttribute {
+      name: raw_name,
+      name_span,
+      value,
+      span: ByteSpan::new(name_start, attribute_end),
+    })
   }
 
-  fn scan_attr_value(&mut self) -> Option<HtmlAttrValue> {
-    let &first = self.bytes.get(self.pos)?;
+  fn scan_attribute_value(&mut self) -> Option<HtmlAttributeValue> {
+    let &first = self.bytes.get(self.offset)?;
     if first == b'"' || first == b'\'' {
-      let quote_start = self.pos;
-      self.pos += 1;
-      let text_start = self.pos;
-      while self.pos < self.bytes.len() && self.bytes[self.pos] != first {
-        self.pos += 1;
+      let quote_start = self.offset;
+      self.offset += 1;
+      let text_start = self.offset;
+      while self.offset < self.bytes.len() && self.bytes[self.offset] != first {
+        self.offset += 1;
       }
-      let text_end = self.pos;
-      if self.pos < self.bytes.len() {
-        self.pos += 1;
+      let text_end = self.offset;
+      if self.offset < self.bytes.len() {
+        self.offset += 1;
       } else {
         self.errors.push(HtmlParseError {
           rule: RULE_HTML_SYNTAX_ERROR,
-          span: ByteSpan::new(quote_start, self.pos),
+          span: ByteSpan::new(quote_start, self.offset),
           message: "Unclosed quoted HTML attribute value.".to_owned(),
         });
       }
       let quote = if first == b'"' { QuoteStyle::Double } else { QuoteStyle::Single };
-      return Some(HtmlAttrValue {
+      return Some(HtmlAttributeValue {
         text: self.source[text_start..text_end].to_owned(),
         quote,
-        span: ByteSpan::new(quote_start, self.pos),
+        span: ByteSpan::new(quote_start, self.offset),
       });
     }
 
-    let start = self.pos;
-    while self.pos < self.bytes.len()
-      && !self.bytes[self.pos].is_ascii_whitespace()
-      && !matches!(self.bytes[self.pos], b'>' | b'"' | b'\'')
+    let start = self.offset;
+    while self.offset < self.bytes.len()
+      && !self.bytes[self.offset].is_ascii_whitespace()
+      && !matches!(self.bytes[self.offset], b'>' | b'"' | b'\'')
     {
-      if self.bytes[self.pos] == b'/' && self.bytes.get(self.pos + 1) == Some(&b'>') {
+      if self.bytes[self.offset] == b'/' && self.bytes.get(self.offset + 1) == Some(&b'>') {
         break;
       }
-      self.pos += 1;
+      self.offset += 1;
     }
-    Some(HtmlAttrValue {
-      text: self.source[start..self.pos].to_owned(),
+    Some(HtmlAttributeValue {
+      text: self.source[start..self.offset].to_owned(),
       quote: QuoteStyle::Unquoted,
-      span: ByteSpan::new(start, self.pos),
+      span: ByteSpan::new(start, self.offset),
     })
   }
 
   fn scan_raw_text_body(&mut self, tag_lower: &str, open_span: ByteSpan) -> String {
-    let body_start = self.pos;
+    let body_start = self.offset;
     let needle = format!("</{tag_lower}");
     let needle_bytes = needle.as_bytes();
 
-    while self.pos < self.bytes.len() {
+    while self.offset < self.bytes.len() {
       if self.starts_with_ascii_ci(needle_bytes) {
-        let after = self.pos + needle_bytes.len();
+        let after = self.offset + needle_bytes.len();
         if self.bytes.get(after).is_some_and(|&b| b.is_ascii_whitespace() || b == b'>') {
-          let body = self.source[body_start..self.pos].to_owned();
-          self.pos = after;
-          while self.pos < self.bytes.len() && self.bytes[self.pos] != b'>' {
-            self.pos += 1;
+          let body = self.source[body_start..self.offset].to_owned();
+          self.offset = after;
+          while self.offset < self.bytes.len() && self.bytes[self.offset] != b'>' {
+            self.offset += 1;
           }
-          if self.pos < self.bytes.len() {
-            self.pos += 1;
+          if self.offset < self.bytes.len() {
+            self.offset += 1;
           }
           return body;
         }
       }
-      self.pos += 1;
+      self.offset += 1;
     }
 
     self.errors.push(HtmlParseError {
@@ -367,26 +372,26 @@ impl HtmlParser<'_> {
   }
 
   fn scan_close_tag(&mut self) {
-    let start = self.pos;
-    self.pos += 2;
-    let name_start = self.pos;
-    while self.pos < self.bytes.len() && is_tag_name_byte(self.bytes[self.pos]) {
-      self.pos += 1;
+    let start = self.offset;
+    self.offset += 2;
+    let name_start = self.offset;
+    while self.offset < self.bytes.len() && is_tag_name_byte(self.bytes[self.offset]) {
+      self.offset += 1;
     }
-    let name_end = self.pos;
+    let name_end = self.offset;
     let raw_name = &self.source[name_start..name_end];
     let tag_lower = raw_name.to_ascii_lowercase();
     let span = ByteSpan::new(start, name_end);
 
-    while self.pos < self.bytes.len() && self.bytes[self.pos] != b'>' {
-      self.pos += 1;
+    while self.offset < self.bytes.len() && self.bytes[self.offset] != b'>' {
+      self.offset += 1;
     }
-    if self.pos < self.bytes.len() {
-      self.pos += 1;
+    if self.offset < self.bytes.len() {
+      self.offset += 1;
     } else {
       self.errors.push(HtmlParseError {
         rule: RULE_HTML_SYNTAX_ERROR,
-        span: ByteSpan::new(start, self.pos),
+        span: ByteSpan::new(start, self.offset),
         message: format!("Unclosed closing tag `</{raw_name}`."),
       });
     }
@@ -400,8 +405,8 @@ impl HtmlParser<'_> {
       return;
     }
 
-    let Some((match_idx, _)) =
-      self.stack.iter().enumerate().rev().find(|(_, el)| el.tag == tag_lower)
+    let Some((match_index, _)) =
+      self.stack.iter().enumerate().rev().find(|(_, element)| element.tag == tag_lower)
     else {
       self.errors.push(HtmlParseError {
         rule: RULE_HTML_TAG_BALANCE,
@@ -411,7 +416,7 @@ impl HtmlParser<'_> {
       return;
     };
 
-    while self.stack.len() > match_idx + 1 {
+    while self.stack.len() > match_index + 1 {
       if let Some(unclosed) = self.stack.pop() {
         self.errors.push(HtmlParseError {
           rule: RULE_HTML_TAG_BALANCE,
@@ -427,16 +432,16 @@ impl HtmlParser<'_> {
   }
 
   fn push_text_char(&mut self) {
-    let Some(ch) = self.source[self.pos..].chars().next() else {
+    let Some(character) = self.source[self.offset..].chars().next() else {
       return;
     };
-    if !ch.is_ascii_whitespace() {
+    if !character.is_ascii_whitespace() {
       self.seen_non_comment_content = true;
     }
     if let Some(top) = self.stack.last_mut() {
-      top.text_content.push(ch);
+      top.text_content.push(character);
     }
-    self.pos += ch.len_utf8();
+    self.offset += character.len_utf8();
   }
 
   fn attach_element(&mut self, element: HtmlElement) {
@@ -447,20 +452,20 @@ impl HtmlParser<'_> {
     }
   }
 
-  const fn skip_ws(&mut self) {
-    while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
-      self.pos += 1;
+  const fn skip_whitespace(&mut self) {
+    while self.offset < self.bytes.len() && self.bytes[self.offset].is_ascii_whitespace() {
+      self.offset += 1;
     }
   }
 
   fn starts_with_bytes(&self, prefix: &[u8]) -> bool {
-    self.bytes.get(self.pos..self.pos + prefix.len()) == Some(prefix)
+    self.bytes.get(self.offset..self.offset + prefix.len()) == Some(prefix)
   }
 
   fn starts_with_ascii_ci(&self, prefix: &[u8]) -> bool {
     self
       .bytes
-      .get(self.pos..self.pos + prefix.len())
+      .get(self.offset..self.offset + prefix.len())
       .is_some_and(|slice| slice.eq_ignore_ascii_case(prefix))
   }
 }
@@ -473,7 +478,7 @@ const fn is_tag_name_byte(b: u8) -> bool {
   b.is_ascii_alphanumeric() || b == b'-' || b == b':'
 }
 
-const fn is_attr_name_byte(b: u8) -> bool {
+const fn is_attribute_name_byte(b: u8) -> bool {
   !b.is_ascii_whitespace() && !matches!(b, b'=' | b'>' | b'/' | b'"' | b'\'' | b'<')
 }
 

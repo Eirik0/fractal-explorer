@@ -240,7 +240,7 @@ void describe("WebPresenterSession", () => {
     threadedExports["__tls_base"] = tlsBaseGlobal;
     threadedExports["__stack_pointer"] = new WebAssembly.Global({ value: "i32", mutable: true }, 0);
 
-    const origInstantiate = WebAssembly.instantiate;
+    const originalInstantiate = WebAssembly.instantiate;
     WebAssembly.instantiate = (() =>
       Promise.resolve({ exports: threadedExports })) as unknown as typeof WebAssembly.instantiate;
 
@@ -250,11 +250,11 @@ void describe("WebPresenterSession", () => {
       const fractalCanvas = new FakeCanvas(4, 4);
       const overlayCanvas = new FakeCanvas(4, 4);
       const session = new WebPresenterSession(
-        msg => {
-          posted.push(msg);
+        message => {
+          posted.push(message);
         },
-        cb => {
-          rafQueue.push(cb);
+        callback => {
+          rafQueue.push(callback);
         },
       );
 
@@ -358,7 +358,7 @@ void describe("WebPresenterSession", () => {
       session.handleMessage({ type: WEB_WORKER_SHUTDOWN });
       assert.equal(shutdownCalls, 1);
     } finally {
-      WebAssembly.instantiate = origInstantiate;
+      WebAssembly.instantiate = originalInstantiate;
     }
   });
 
@@ -379,7 +379,7 @@ void describe("WebPresenterSession", () => {
     };
     let stepCalls = 0;
     const acknowledgedFrames: number[] = [];
-    const origInstantiate = WebAssembly.instantiate;
+    const originalInstantiate = WebAssembly.instantiate;
     WebAssembly.instantiate = (() =>
       Promise.resolve({
         exports: {
@@ -423,11 +423,11 @@ void describe("WebPresenterSession", () => {
       const fractalCanvas = new FakeCanvas(4, 4);
       const overlayCanvas = new FakeCanvas(4, 4);
       const session = new WebPresenterSession(
-        msg => {
-          posted.push(msg);
+        message => {
+          posted.push(message);
         },
-        cb => {
-          rafQueue.push(cb);
+        callback => {
+          rafQueue.push(callback);
         },
         () => memory,
       );
@@ -481,7 +481,7 @@ void describe("WebPresenterSession", () => {
       assert.equal(fractalCanvas.context.puts[1]?.pixel0, 0xff22_2222);
       assert.equal(rafQueue.length, 0);
     } finally {
-      WebAssembly.instantiate = origInstantiate;
+      WebAssembly.instantiate = originalInstantiate;
     }
   });
 
@@ -489,14 +489,14 @@ void describe("WebPresenterSession", () => {
     const memory = new WebAssembly.Memory({ initial: 1, maximum: 2 });
     const deferred = Promise.withResolvers<unknown>();
     let initCalls = 0;
-    const origInstantiate = WebAssembly.instantiate;
+    const originalInstantiate = WebAssembly.instantiate;
     WebAssembly.instantiate = (() => deferred.promise) as unknown as typeof WebAssembly.instantiate;
 
     try {
       const posted: PresenterOutgoingMessage[] = [];
       const session = new WebPresenterSession(
-        msg => {
-          posted.push(msg);
+        message => {
+          posted.push(message);
         },
         undefined,
         () => memory,
@@ -526,7 +526,7 @@ void describe("WebPresenterSession", () => {
       assert.equal(initCalls, 0);
       assert.equal(posted.length, 0);
     } finally {
-      WebAssembly.instantiate = origInstantiate;
+      WebAssembly.instantiate = originalInstantiate;
     }
   });
 });

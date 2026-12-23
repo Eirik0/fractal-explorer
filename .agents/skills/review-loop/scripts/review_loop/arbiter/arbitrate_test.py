@@ -136,12 +136,12 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
       }
     ],
   )
-  arb_prompt = build_arbiter_prompt(
+  arbiter_prompt = build_arbiter_prompt(
     index_stage1_candidates(stage1), digest, user_goal="Split crates", approved_decisions=""
   )
-  assert '"A1"' in arb_prompt
-  assert '"M1"' in arb_prompt
-  assert "for this repository." in arb_prompt
+  assert '"A1"' in arbiter_prompt
+  assert '"M1"' in arbiter_prompt
+  assert "for this repository." in arbiter_prompt
 
   arbiter_output: dict[str, object] = {
     "vetoed_ids": ["A1", "INVENTED_99"],
@@ -252,28 +252,28 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
   assert outcome.auto_fix[1]["symbol"] == "redact_debug"
   assert len(outcome.needs_decision) == 3
 
-  d_ws = outcome.needs_decision[0]
-  assert d_ws["depends_on"] == []
-  assert d_ws["resolution_mode"] == "single_axis_commit"
-  assert d_ws["recommendation"] == "(Recommended) Cap WS frame size."
-  assert d_ws["line_start"] == 42
-  assert d_ws["line_end"] == 48
-  assert d_ws["symbol"] == "serve_app"
-  assert d_ws["related_files"] == []
-  assert len(cast("list[str]", d_ws["alternatives"])) == 3
-  tradeoffs_out = cast("list[dict[str, str]]", d_ws["option_tradeoffs"])
+  websocket_decision = outcome.needs_decision[0]
+  assert websocket_decision["depends_on"] == []
+  assert websocket_decision["resolution_mode"] == "single_axis_commit"
+  assert websocket_decision["recommendation"] == "(Recommended) Cap WS frame size."
+  assert websocket_decision["line_start"] == 42
+  assert websocket_decision["line_end"] == 48
+  assert websocket_decision["symbol"] == "serve_app"
+  assert websocket_decision["related_files"] == []
+  assert len(cast("list[str]", websocket_decision["alternatives"])) == 3
+  tradeoffs_out = cast("list[dict[str, str]]", websocket_decision["option_tradeoffs"])
   assert len(tradeoffs_out) == 4
   assert tradeoffs_out[0]["option"] == "(Recommended) Cap WS frame size."
-  assert "recommendation_sacrifice" not in d_ws
+  assert "recommendation_sacrifice" not in websocket_decision
 
-  dec = outcome.needs_decision[1]
-  assert dec["depends_on"] == [1]
-  assert dec["resolution_mode"] == "single_axis_commit"
-  assert dec["specimen"] == ""
-  assert str(dec["recommendation"]).startswith("(Recommended) ")
-  assert dec["alternatives"] == ["Defer extraction until Phase 3"]
-  assert dec["related_files"] == ["crates/app_engine/src/render.rs"]
-  assert dec["promote_to"] == "struct_or_skill_invariant"
+  decision = outcome.needs_decision[1]
+  assert decision["depends_on"] == [1]
+  assert decision["resolution_mode"] == "single_axis_commit"
+  assert decision["specimen"] == ""
+  assert str(decision["recommendation"]).startswith("(Recommended) ")
+  assert decision["alternatives"] == ["Defer extraction until Phase 3"]
+  assert decision["related_files"] == ["crates/app_engine/src/render.rs"]
+  assert decision["promote_to"] == "struct_or_skill_invariant"
 
   assert outcome.needs_decision[2]["depends_on"] == [1, 2]
   assert outcome.needs_decision[2]["resolution_mode"] == "open_frame"

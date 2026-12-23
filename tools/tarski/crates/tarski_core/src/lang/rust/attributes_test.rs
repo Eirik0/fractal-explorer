@@ -1,6 +1,6 @@
 use super::check_rust_item_attributes;
 use crate::diagnostics::RepoPath;
-use crate::rules::text_fix::{LineIndex, SourceLineCtx};
+use crate::rules::text_fix::{LineIndex, SourceLineContext};
 
 #[test]
 fn accepts_must_use_drop_types_and_valid_target_feature_inline_contracts() {
@@ -40,10 +40,10 @@ fn helper_vec(x: f64) -> f64 {
   let parsed = syn::parse_file(valid).expect("parse valid");
   let lines = LineIndex::new(valid);
   let path = RepoPath::new("crates/demo/src/simd.rs");
-  let ctx = SourceLineCtx { rel: &path, source: valid, lines: &lines };
-  let mut diags = Vec::new();
-  check_rust_item_attributes(&ctx, &parsed, &mut diags);
-  assert_eq!(diags, Vec::new());
+  let context = SourceLineContext { path: &path, source: valid, lines: &lines };
+  let mut diagnostics = Vec::new();
+  check_rust_item_attributes(&context, &parsed, &mut diagnostics);
+  assert_eq!(diagnostics, Vec::new());
 }
 
 #[test]
@@ -102,17 +102,26 @@ fn helper_missing_inline(x: f64) -> f64 {
   let parsed = syn::parse_file(bad).expect("parse bad");
   let lines = LineIndex::new(bad);
   let path = RepoPath::new("crates/demo/src/simd.rs");
-  let ctx = SourceLineCtx { rel: &path, source: bad, lines: &lines };
-  let mut diags = Vec::new();
-  check_rust_item_attributes(&ctx, &parsed, &mut diags);
-  assert_eq!(diags.iter().filter(|d| d.rule == "rust-drop-must-use").count(), 3, "{diags:?}");
-  assert!(diags.iter().filter(|d| d.rule == "rust-drop-must-use").all(|d| d.edits.is_empty()));
+  let context = SourceLineContext { path: &path, source: bad, lines: &lines };
+  let mut diagnostics = Vec::new();
+  check_rust_item_attributes(&context, &parsed, &mut diagnostics);
   assert_eq!(
-    diags.iter().filter(|d| d.rule == "rust-target-feature-inline").count(),
-    5,
-    "{diags:?}"
+    diagnostics.iter().filter(|d| d.rule == "rust-drop-must-use").count(),
+    3,
+    "{diagnostics:?}"
   );
   assert!(
-    diags.iter().filter(|d| d.rule == "rust-target-feature-inline").all(|d| d.edits.is_empty())
+    diagnostics.iter().filter(|d| d.rule == "rust-drop-must-use").all(|d| d.edits.is_empty())
+  );
+  assert_eq!(
+    diagnostics.iter().filter(|d| d.rule == "rust-target-feature-inline").count(),
+    5,
+    "{diagnostics:?}"
+  );
+  assert!(
+    diagnostics
+      .iter()
+      .filter(|d| d.rule == "rust-target-feature-inline")
+      .all(|d| d.edits.is_empty())
   );
 }

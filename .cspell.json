@@ -1,6 +1,8 @@
 {
   "version": "0.2",
   "language": "en",
+  "minWordLength": 3,
+  "ignoreRegExpList": ["0x[0-9a-fA-F_]+"],
   "dictionaryDefinitions": [
     {
       "name": "project-math",

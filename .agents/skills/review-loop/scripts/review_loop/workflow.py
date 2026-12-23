@@ -37,7 +37,7 @@ from review_loop.git_diff import (
   run_git,
 )
 from review_loop.pass1_cache import (
-  PASS1_CACHE_REL_PATH,
+  PASS1_CACHE_PATH,
   Pass2Resolution,
   extract_clean_strings,
   maybe_short_circuit_round2,
@@ -53,7 +53,7 @@ CLI_USAGE = "Usage: python -m review_loop.workflow <prepare|aggregate|arbitrate>
 MIN_ANSWER_PREFIX_LEN = 2
 
 __all__ = [
-  "PASS1_CACHE_REL_PATH",
+  "PASS1_CACHE_PATH",
   "ReviewTask",
   "aggregate_stage1",
   "finalize_arbitration",
@@ -84,12 +84,12 @@ def run_cli(
   *,
   in_stream: TextIO | None = None,
   out_stream: TextIO | None = None,
-  err_stream: TextIO | None = None,
+  error_stream: TextIO | None = None,
   repo_root: Path = DEFAULT_REPO_ROOT,
 ) -> int:
   """Execute prepare, aggregate, or arbitrate over stdin/stdout JSON in Python 3.15+."""
   args_list = list(sys.argv[1:] if argv is None else argv)
-  stderr = sys.stderr if err_stream is None else err_stream
+  stderr = sys.stderr if error_stream is None else error_stream
   parsed_cli = _parse_cli_args(args_list, default_root=repo_root)
   if parsed_cli is None:
     stderr.write(f"{CLI_USAGE}\n")
@@ -113,9 +113,9 @@ def run_cli(
     raw_results = cast("Sequence[Mapping[str, object]]", payload.get("stage1_results", ()))
     response = aggregate_stage1(state, raw_results, repo_root=target_root)
   else:
-    arb_state = cast("Mapping[str, object]", payload.get("arbiter_state", {}))
-    arb_res = cast("Mapping[str, object]", payload.get("arbiter_result", {}))
-    response = finalize_arbitration(arb_state, arb_res, repo_root=target_root)
+    arbiter_state = cast("Mapping[str, object]", payload.get("arbiter_state", {}))
+    arbiter_result = cast("Mapping[str, object]", payload.get("arbiter_result", {}))
+    response = finalize_arbitration(arbiter_state, arbiter_result, repo_root=target_root)
 
   _write_json_line(response, writer)
   return 0
@@ -147,7 +147,7 @@ def prepare_stage1(
   digest = build_structural_digest(
     full_bundle,
     repo_root=repo_root,
-    prior_snapshot=pass2.prior_snap,
+    prior_snapshot=pass2.prior_snapshot,
     incremental_head=incremental_head,
   )
   if pass2.exact_delta:
@@ -258,7 +258,7 @@ def aggregate_stage1(
     markdown=str(state.get("digest_markdown", "")),
     pass2_delta_markdown=str(state.get("pass2_delta_markdown", "")),
   )
-  arb_prompt = build_arbiter_prompt(
+  arbiter_prompt = build_arbiter_prompt(
     index_stage1_candidates(stage1),
     digest_view,
     user_goal=str(state.get("user_goal", "")),
@@ -269,7 +269,7 @@ def aggregate_stage1(
     "done": False,
     "arbiter_task": {
       "role_title": ARBITER_ROLE_TITLE,
-      "prompt": arb_prompt,
+      "prompt": arbiter_prompt,
       "schema": ARBITER_SCHEMA,
       "model": arbiter_model,
     },
@@ -335,19 +335,19 @@ def _parse_cli_args(
 ) -> tuple[str, Path] | None:
   root = default_root
   subcommands: list[str] = []
-  idx = 0
-  while idx < len(args_list):
-    arg = args_list[idx]
+  i = 0
+  while i < len(args_list):
+    arg = args_list[i]
     if arg == "--root":
-      if idx + 1 >= len(args_list):
+      if i + 1 >= len(args_list):
         return None
-      root = Path(args_list[idx + 1])
-      idx += 2
+      root = Path(args_list[i + 1])
+      i += 2
       continue
     if arg.startswith("-"):
       return None
     subcommands.append(arg)
-    idx += 1
+    i += 1
   if len(subcommands) != 1 or subcommands[0] not in {"prepare", "aggregate", "arbitrate"}:
     return None
   return subcommands[0], root
@@ -358,8 +358,8 @@ def _parse_args(raw_args: object) -> _ParsedArgs:
   macro_model = _read_string_arg(raw_args, "macro_model", default="inherit")
   for label, chosen in (("model", model), ("macro_model", macro_model)):
     if chosen not in VALID_MODELS:
-      msg = f"Invalid {label} '{chosen}'; expected one of {sorted(VALID_MODELS)}"
-      raise ValueError(msg)
+      message = f"Invalid {label} '{chosen}'; expected one of {sorted(VALID_MODELS)}"
+      raise ValueError(message)
   return _ParsedArgs(
     base_ref=_read_string_arg(raw_args, "base", default="HEAD"),
     user_goal=_read_string_arg(raw_args, "user_goal"),
@@ -451,8 +451,13 @@ def _format_ask_step_line(step: Mapping[str, object]) -> str | None:
 
 
 def _strip_answer_prefix(line: str) -> str:
-  head, sep, tail = line.partition(":")
-  if sep and len(head) >= MIN_ANSWER_PREFIX_LEN and head[0] in {"A", "a"} and head[1:].isdigit():
+  head, separator, tail = line.partition(":")
+  if (
+    separator
+    and len(head) >= MIN_ANSWER_PREFIX_LEN
+    and head[0] in {"A", "a"}
+    and head[1:].isdigit()
+  ):
     return tail.strip()
   return line
 
@@ -561,10 +566,10 @@ def _compose_final_payload(
     f"needs_decision={len(outcome.needs_decision)}"
   )
   persisted_notes = extract_clean_strings(outcome.review_map.get("architectural_notes"))
-  base_snap = DigestSnapshot.from_mapping(
+  base_snapshot = DigestSnapshot.from_mapping(
     cast("Mapping[str, object]", state.get("digest_snapshot", {}))
   )
-  snapshot_out = dataclasses.replace(base_snap, architectural_notes=persisted_notes)
+  snapshot_out = dataclasses.replace(base_snapshot, architectural_notes=persisted_notes)
   return {
     "done": True,
     "final_log": final_log,

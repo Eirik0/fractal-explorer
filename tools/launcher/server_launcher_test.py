@@ -41,7 +41,7 @@ class _FakeProcess:
     return 0
 
 
-def _make_proc(
+def _make_process(
   poll_values: list[int | None] | Callable[[], int | None],
   lines: list[str] | None = None,
 ) -> subprocess.Popen[str]:
@@ -75,13 +75,13 @@ def test_launcher_rejects_occupied_foreign_port_before_spawning(
 
   def fake_start() -> subprocess.Popen[str]:
     started.append("spawned")
-    return _make_proc([0])
+    return _make_process([0])
 
-  srv = Server(
+  server = Server(
     "rust", "http://127.0.0.1:3000", fake_start, ready_marker="Listening on http://127.0.0.1:3000/"
   )
   launcher = Launcher(
-    "http://127.0.0.1:5173/", [srv], open_browser=lambda url: (opened.append(url), True)[1]
+    "http://127.0.0.1:5173/", [server], open_browser=lambda url: (opened.append(url), True)[1]
   )
 
   monkeypatch.setattr(ansi_enabler, "enable_on_win32", _no_win32_ansi)
@@ -99,16 +99,16 @@ def test_launcher_rejects_occupied_foreign_port_before_spawning(
 def test_launcher_ignores_foreign_listener_until_child_emits_ready_marker(
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-  proc = _make_proc([None, None, 1, 1], ["Error: address in use\n"])
+  process = _make_process([None, None, 1, 1], ["Error: address in use\n"])
   opened: list[str] = []
-  srv = Server(
+  server = Server(
     "rust",
     "http://127.0.0.1:3000",
-    lambda: proc,
+    lambda: process,
     ready_marker="Listening on http://127.0.0.1:3000/",
   )
   launcher = Launcher(
-    "http://127.0.0.1:5173/", [srv], open_browser=lambda url: (opened.append(url), True)[1]
+    "http://127.0.0.1:5173/", [server], open_browser=lambda url: (opened.append(url), True)[1]
   )
 
   connect_calls = 0
@@ -117,8 +117,8 @@ def test_launcher_ignores_foreign_listener_until_child_emits_ready_marker(
     nonlocal connect_calls
     connect_calls += 1
     if connect_calls == 1:
-      msg = "free"
-      raise OSError(msg)
+      message = "free"
+      raise OSError(message)
     return io.BytesIO()
 
   monkeypatch.setattr(ansi_enabler, "enable_on_win32", _no_win32_ansi)
@@ -135,15 +135,15 @@ def test_launcher_strips_ansi_for_ready_marker_and_normalizes_sigint_exit(
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
   opened: list[str] = []
-  proc = _make_proc(
+  process = _make_process(
     lambda: -signal.SIGINT if opened else None,
     ["\x1b[2K\x1b[1G  Local:   http://127.0.0.1:\x1b[1m5173\x1b[22m/\x1b[?25h\n"],
   )
-  srv = Server(
-    "vite", "http://127.0.0.1:5173/", lambda: proc, ready_marker="http://127.0.0.1:5173/"
+  server = Server(
+    "vite", "http://127.0.0.1:5173/", lambda: process, ready_marker="http://127.0.0.1:5173/"
   )
   launcher = Launcher(
-    "http://127.0.0.1:5173/", [srv], open_browser=lambda url: (opened.append(url), True)[1]
+    "http://127.0.0.1:5173/", [server], open_browser=lambda url: (opened.append(url), True)[1]
   )
 
   attempts = 0
@@ -152,8 +152,8 @@ def test_launcher_strips_ansi_for_ready_marker_and_normalizes_sigint_exit(
     nonlocal attempts
     attempts += 1
     if attempts == 1:
-      msg = "free"
-      raise OSError(msg)
+      message = "free"
+      raise OSError(message)
     return io.BytesIO()
 
   monkeypatch.setattr(ansi_enabler, "enable_on_win32", _no_win32_ansi)
@@ -179,18 +179,18 @@ def test_launcher_skips_browser_open_when_disabled(
     post_ready_polls += 1
     return -signal.SIGINT if post_ready_polls >= 2 else None
 
-  proc = _make_proc(poll_after_ready, ["  Local:   http://127.0.0.1:5173/\n"])
-  srv = Server(
-    "vite", "http://127.0.0.1:5173/", lambda: proc, ready_marker="http://127.0.0.1:5173/"
+  process = _make_process(poll_after_ready, ["  Local:   http://127.0.0.1:5173/\n"])
+  server = Server(
+    "vite", "http://127.0.0.1:5173/", lambda: process, ready_marker="http://127.0.0.1:5173/"
   )
-  launcher = Launcher("http://127.0.0.1:5173/", [srv], open_browser=False)
+  launcher = Launcher("http://127.0.0.1:5173/", [server], open_browser=False)
 
   def fake_connect(*_a: object, **_kw: object) -> io.BytesIO:
     nonlocal attempts
     attempts += 1
     if attempts == 1:
-      msg = "free"
-      raise OSError(msg)
+      message = "free"
+      raise OSError(message)
     return io.BytesIO()
 
   def fake_open(url: str, **_kw: object) -> bool:
@@ -213,35 +213,35 @@ def test_launcher_handles_premature_exit_timeout_and_startup_failure(
   caplog: pytest.LogCaptureFixture,
 ) -> None:
   def always_refused(*_a: object, **_kw: object) -> io.BytesIO:
-    msg = "refused"
-    raise OSError(msg)
+    message = "refused"
+    raise OSError(message)
 
   monkeypatch.setattr(ansi_enabler, "enable_on_win32", _no_win32_ansi)
   monkeypatch.setattr(server_launcher.socket, "create_connection", always_refused)
   monkeypatch.setattr(server_launcher.time, "sleep", _no_sleep)
 
-  zero_srv = Server(
-    "rust", "http://127.0.0.1:3000", lambda: _make_proc([0, 0]), ready_marker="ready"
+  zero_server = Server(
+    "rust", "http://127.0.0.1:3000", lambda: _make_process([0, 0]), ready_marker="ready"
   )
   monkeypatch.setattr(server_launcher.processes.sys, "stdout", io.StringIO())
   assert (
     Launcher(
-      "http://127.0.0.1:3000", [zero_srv], open_browser=lambda _u: True
+      "http://127.0.0.1:3000", [zero_server], open_browser=lambda _u: True
     ).start_servers_and_launch_browser()
     == 1
   )
 
   captured = io.StringIO()
   monkeypatch.setattr(server_launcher.processes.sys, "stdout", captured)
-  crash_srv = Server(
+  crash_server = Server(
     "rust",
     "http://127.0.0.1:3000",
-    lambda: _make_proc([3, 3], ["panic: bind failed\n"]),
+    lambda: _make_process([3, 3], ["panic: bind failed\n"]),
     ready_marker="ok",
   )
   assert (
     Launcher(
-      "http://127.0.0.1:3000", [crash_srv], open_browser=lambda _u: True
+      "http://127.0.0.1:3000", [crash_server], open_browser=lambda _u: True
     ).start_servers_and_launch_browser()
     == 3
   )
@@ -249,16 +249,16 @@ def test_launcher_handles_premature_exit_timeout_and_startup_failure(
 
   ticks = iter([0.0, 1.0, 20.0])
   monkeypatch.setattr(server_launcher.time, "monotonic", lambda: next(ticks))
-  slow_srv = Server(
+  slow_server = Server(
     "rust",
     "http://127.0.0.1:3000",
-    lambda: _make_proc([None, None, 0], ["booting...\n"]),
+    lambda: _make_process([None, None, 0], ["booting...\n"]),
     ready_marker="ok",
   )
   with caplog.at_level(logging.ERROR, logger=server_launcher.__name__):
     assert (
       Launcher(
-        "http://127.0.0.1:3000", [slow_srv], open_browser=lambda _u: True
+        "http://127.0.0.1:3000", [slow_server], open_browser=lambda _u: True
       ).start_servers_and_launch_browser()
       == 1
     )

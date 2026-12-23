@@ -47,7 +47,7 @@ const BADGE_CHAR_WIDTH_RATIO = 0.62;
 const BADGE_PAD_X_PX = 4;
 const BADGE_PAD_Y_PX = 2;
 const BADGE_MARGIN_PX = 3;
-const BADGE_BG_STYLE = "rgb(0 0 0 / 70%)";
+const BADGE_BACKGROUND_STYLE = "rgb(0 0 0 / 70%)";
 
 const COMPLETION_FILL_MAX_ALPHA = 0.22;
 const COMPLETION_HALO_WIDTH_PX = 2;
@@ -166,20 +166,20 @@ export class OverlayRenderer {
     };
   }
 
-  #draw(now: number, vp: DrawViewport, layers: LayerVisibility): void {
+  #draw(now: number, viewport: DrawViewport, layers: LayerVisibility): void {
     this.#context.clearRect(0, 0, this.#canvas.width, this.#canvas.height);
-    if (layers.completions) this.#drawCompletions(now, vp);
-    if (layers.activeRegions) this.#drawActiveRegions(vp);
-    if (layers.splits) this.#drawSplits(now, vp);
-    if (layers.trails) this.#drawTrails(now, vp);
-    if (layers.cursors) this.#drawCursors(vp);
+    if (layers.completions) this.#drawCompletions(now, viewport);
+    if (layers.activeRegions) this.#drawActiveRegions(viewport);
+    if (layers.splits) this.#drawSplits(now, viewport);
+    if (layers.trails) this.#drawTrails(now, viewport);
+    if (layers.cursors) this.#drawCursors(viewport);
     this.#context.globalAlpha = 1;
   }
 
-  #drawCompletions(now: number, vp: DrawViewport): void {
+  #drawCompletions(now: number, viewport: DrawViewport): void {
     const fadeMs = this.#indicators.fadeDurationMs;
-    const haloWidth = COMPLETION_HALO_WIDTH_PX * vp.pixelRatio;
-    const borderWidth = COMPLETION_BORDER_WIDTH_PX * vp.pixelRatio;
+    const haloWidth = COMPLETION_HALO_WIDTH_PX * viewport.pixelRatio;
+    const borderWidth = COMPLETION_BORDER_WIDTH_PX * viewport.pixelRatio;
 
     for (const batch of this.#state.completionBatches) {
       const fade = computeFade(now, batch.createdAt, fadeMs);
@@ -188,68 +188,83 @@ export class OverlayRenderer {
       this.#bucketOverlayRects(batch.coords);
       for (const style of this.#activeStyles) {
         const offsets = this.#requireBucket(style);
-        this.#traceIndexedFillRects(batch.coords, offsets, vp);
+        this.#traceIndexedFillRects(batch.coords, offsets, viewport);
         this.#context.fillStyle = style;
         this.#context.globalAlpha = COMPLETION_FILL_MAX_ALPHA * fade;
         this.#context.fill();
-        this.#traceIndexedInsetRects(batch.coords, offsets, OVERLAY_RECT_OFFSET.x, vp, haloWidth);
+        this.#traceIndexedInsetRects(
+          batch.coords,
+          offsets,
+          OVERLAY_RECT_OFFSET.x,
+          viewport,
+          haloWidth,
+        );
         this.#strokeHaloAndCore(style, haloWidth, borderWidth, haloAlpha, borderAlpha);
       }
     }
   }
 
-  #drawActiveRegions(vp: DrawViewport): void {
-    const haloWidth = ACTIVE_HALO_WIDTH_PX * vp.pixelRatio;
-    const coreWidth = ACTIVE_CORE_WIDTH_PX * vp.pixelRatio;
+  #drawActiveRegions(viewport: DrawViewport): void {
+    const haloWidth = ACTIVE_HALO_WIDTH_PX * viewport.pixelRatio;
+    const coreWidth = ACTIVE_CORE_WIDTH_PX * viewport.pixelRatio;
     const workers = this.#state.workers;
     this.#bucketActiveWorkers(workers, false);
     for (const style of this.#activeStyles) {
       const offsets = this.#requireBucket(style);
-      this.#traceIndexedInsetRects(workers, offsets, ACTIVE_WORKER_OFFSET.boundsX, vp, haloWidth);
+      this.#traceIndexedInsetRects(
+        workers,
+        offsets,
+        ACTIVE_WORKER_OFFSET.boundsX,
+        viewport,
+        haloWidth,
+      );
       this.#strokeHaloAndCore(style, haloWidth, coreWidth, ACTIVE_HALO_ALPHA, ACTIVE_CORE_ALPHA);
     }
-    this.#drawActiveRegionBadges(workers, vp);
+    this.#drawActiveRegionBadges(workers, viewport);
   }
 
-  #drawActiveRegionBadges(workers: Uint32Array, vp: DrawViewport): void {
-    const minH = BADGE_MIN_HEIGHT_PX * vp.pixelRatio;
-    const fontSize = Math.round(BADGE_FONT_SIZE_PX * vp.pixelRatio);
-    const padX = BADGE_PAD_X_PX * vp.pixelRatio;
-    const padY = BADGE_PAD_Y_PX * vp.pixelRatio;
-    const margin = BADGE_MARGIN_PX * vp.pixelRatio;
-    const pillH = fontSize + padY * 2;
+  #drawActiveRegionBadges(workers: Uint32Array, viewport: DrawViewport): void {
+    const minHeight = BADGE_MIN_HEIGHT_PX * viewport.pixelRatio;
+    const fontSize = Math.round(BADGE_FONT_SIZE_PX * viewport.pixelRatio);
+    const padX = BADGE_PAD_X_PX * viewport.pixelRatio;
+    const padY = BADGE_PAD_Y_PX * viewport.pixelRatio;
+    const margin = BADGE_MARGIN_PX * viewport.pixelRatio;
+    const pillHeight = fontSize + padY * 2;
     this.#context.font = `600 ${fontSize.toString()}px ui-monospace, monospace`;
     this.#context.textBaseline = "top";
     this.#context.globalAlpha = 1;
 
     for (let i = 0; i < workers.length; i += ACTIVE_WORKER_WORDS) {
-      const rw = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsW) * vp.scaleX;
-      const rh = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsH) * vp.scaleY;
-      if (rh < minH) {
+      const rw = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsWidth) * viewport.scaleX;
+      const rh =
+        readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsHeight) * viewport.scaleY;
+      if (rh < minHeight) {
         continue;
       }
       const packed = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.packed);
       const label = formatWorkerBadge(unpackWorkerId(packed), unpackPassIndex(packed));
-      const textMaxW = Math.ceil(label.length * fontSize * BADGE_CHAR_WIDTH_RATIO);
-      const pillW = textMaxW + padX * 2;
-      if (pillW + margin * 2 > rw) {
+      const textMaxWidth = Math.ceil(label.length * fontSize * BADGE_CHAR_WIDTH_RATIO);
+      const pillWidth = textMaxWidth + padX * 2;
+      if (pillWidth + margin * 2 > rw) {
         continue;
       }
-      const rx = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsX) * vp.scaleX + margin;
-      const ry = readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsY) * vp.scaleY + margin;
+      const rx =
+        readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsX) * viewport.scaleX + margin;
+      const ry =
+        readTelemetryWord(workers, i + ACTIVE_WORKER_OFFSET.boundsY) * viewport.scaleY + margin;
       this.#context.beginPath();
-      this.#context.rect(rx, ry, pillW, pillH);
-      this.#context.fillStyle = BADGE_BG_STYLE;
+      this.#context.rect(rx, ry, pillWidth, pillHeight);
+      this.#context.fillStyle = BADGE_BACKGROUND_STYLE;
       this.#context.fill();
       this.#context.fillStyle = resolveOverlayStyle(packed, this.#indicators.colorMode);
-      this.#context.fillText(label, rx + padX, ry + padY, textMaxW);
+      this.#context.fillText(label, rx + padX, ry + padY, textMaxWidth);
     }
   }
 
-  #drawSplits(now: number, vp: DrawViewport): void {
+  #drawSplits(now: number, viewport: DrawViewport): void {
     const fadeMs = this.#indicators.fadeDurationMs;
-    const haloWidth = SPLIT_HALO_WIDTH_PX * vp.pixelRatio;
-    const coreWidth = SPLIT_CORE_WIDTH_PX * vp.pixelRatio;
+    const haloWidth = SPLIT_HALO_WIDTH_PX * viewport.pixelRatio;
+    const coreWidth = SPLIT_CORE_WIDTH_PX * viewport.pixelRatio;
 
     for (const batch of this.#state.splitBatches) {
       const fade = computeFade(now, batch.createdAt, fadeMs);
@@ -258,23 +273,29 @@ export class OverlayRenderer {
       this.#bucketOverlayRects(batch.coords);
       for (const style of this.#activeStyles) {
         const offsets = this.#requireBucket(style);
-        this.#traceIndexedInsetRects(batch.coords, offsets, OVERLAY_RECT_OFFSET.x, vp, haloWidth);
+        this.#traceIndexedInsetRects(
+          batch.coords,
+          offsets,
+          OVERLAY_RECT_OFFSET.x,
+          viewport,
+          haloWidth,
+        );
         this.#strokeHaloAndCore(style, haloWidth, coreWidth, haloAlpha, coreAlpha);
       }
     }
   }
 
-  #drawTrails(now: number, vp: DrawViewport): void {
+  #drawTrails(now: number, viewport: DrawViewport): void {
     const fadeMs = this.#indicators.fadeDurationMs;
     this.#context.lineCap = "round";
     this.#activeTrailStyles.length = 0;
     for (const ring of this.#state.trails.values()) {
-      this.#collectRingTrailSegments(ring, now, fadeMs, vp);
+      this.#collectRingTrailSegments(ring, now, fadeMs, viewport);
     }
     for (const style of this.#activeTrailStyles) {
       const entry = this.#trailStyleBands.get(style);
       assert(entry !== undefined, "Active trail style bucket missing");
-      this.#flushTrailBands(entry.bands, style, vp.pixelRatio);
+      this.#flushTrailBands(entry.bands, style, viewport.pixelRatio);
       entry.active = false;
     }
     this.#activeTrailStyles.length = 0;
@@ -284,31 +305,31 @@ export class OverlayRenderer {
     ring: ReadonlyWorkerTrailRing,
     now: number,
     fadeMs: number,
-    vp: DrawViewport,
+    viewport: DrawViewport,
   ): void {
     if (ring.length < 2) {
       return;
     }
     const colorMode = this.#indicators.colorMode;
     const count = ring.length - 1;
-    let prevIdx = ring.head;
+    let previousIndex = ring.head;
     for (let offset = 1; offset < ring.length; offset += 1) {
-      const currIdx = (ring.head + offset) % MAX_TRAIL_SAMPLES;
-      if (ring.breakBefore[currIdx] === 0) {
-        const createdAt = ring.timestamps[currIdx];
+      const currentIndex = (ring.head + offset) % MAX_TRAIL_SAMPLES;
+      if (ring.breakBefore[currentIndex] === 0) {
+        const createdAt = ring.timestamps[currentIndex];
         assert(createdAt !== undefined, "Trail sample timestamp out of bounds");
         const intensity = computeFade(now, createdAt, fadeMs) * (offset / count);
         const bandIndex = Math.min(TRAIL_BAND_COUNT - 1, Math.floor(intensity * TRAIL_BAND_COUNT));
-        const style = resolveOverlayStyle(readTelemetryWord(ring.packed, currIdx), colorMode);
+        const style = resolveOverlayStyle(readTelemetryWord(ring.packed, currentIndex), colorMode);
         const band = this.#acquireTrailBand(style, bandIndex);
         band.push(
-          (readTelemetryWord(ring.x, prevIdx) + 0.5) * vp.scaleX,
-          (readTelemetryWord(ring.y, prevIdx) + 0.5) * vp.scaleY,
-          (readTelemetryWord(ring.x, currIdx) + 0.5) * vp.scaleX,
-          (readTelemetryWord(ring.y, currIdx) + 0.5) * vp.scaleY,
+          (readTelemetryWord(ring.x, previousIndex) + 0.5) * viewport.scaleX,
+          (readTelemetryWord(ring.y, previousIndex) + 0.5) * viewport.scaleY,
+          (readTelemetryWord(ring.x, currentIndex) + 0.5) * viewport.scaleX,
+          (readTelemetryWord(ring.y, currentIndex) + 0.5) * viewport.scaleY,
         );
       }
-      prevIdx = currIdx;
+      previousIndex = currentIndex;
     }
   }
 
@@ -353,19 +374,19 @@ export class OverlayRenderer {
     }
   }
 
-  #drawCursors(vp: DrawViewport): void {
-    const radius = CURSOR_RADIUS_PX * vp.pixelRatio;
-    const haloWidth = CURSOR_HALO_WIDTH_PX * vp.pixelRatio;
-    const ringWidth = CURSOR_RING_WIDTH_PX * vp.pixelRatio;
+  #drawCursors(viewport: DrawViewport): void {
+    const radius = CURSOR_RADIUS_PX * viewport.pixelRatio;
+    const haloWidth = CURSOR_HALO_WIDTH_PX * viewport.pixelRatio;
+    const ringWidth = CURSOR_RING_WIDTH_PX * viewport.pixelRatio;
     const workers = this.#state.workers;
     this.#bucketActiveWorkers(workers, true);
     for (const style of this.#activeStyles) {
       this.#context.beginPath();
       for (const base of this.#requireBucket(style)) {
         const centerX =
-          (readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.cursorX) + 0.5) * vp.scaleX;
+          (readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.cursorX) + 0.5) * viewport.scaleX;
         const centerY =
-          (readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.cursorY) + 0.5) * vp.scaleY;
+          (readTelemetryWord(workers, base + ACTIVE_WORKER_OFFSET.cursorY) + 0.5) * viewport.scaleY;
         this.#context.moveTo(centerX + radius, centerY);
         this.#context.arc(centerX, centerY, radius, 0, FULL_CIRCLE_RADIANS);
       }
@@ -449,14 +470,18 @@ export class OverlayRenderer {
     return bucket;
   }
 
-  #traceIndexedFillRects(coords: Uint32Array, offsets: readonly number[], vp: DrawViewport): void {
+  #traceIndexedFillRects(
+    coords: Uint32Array,
+    offsets: readonly number[],
+    viewport: DrawViewport,
+  ): void {
     this.#context.beginPath();
     for (const base of offsets) {
       this.#context.rect(
-        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.x) * vp.scaleX,
-        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.y) * vp.scaleY,
-        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.width) * vp.scaleX,
-        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.height) * vp.scaleY,
+        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.x) * viewport.scaleX,
+        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.y) * viewport.scaleY,
+        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.width) * viewport.scaleX,
+        readTelemetryWord(coords, base + OVERLAY_RECT_OFFSET.height) * viewport.scaleY,
       );
     }
   }
@@ -465,16 +490,16 @@ export class OverlayRenderer {
     words: Uint32Array,
     offsets: readonly number[],
     rectFieldOffset: number,
-    vp: DrawViewport,
+    viewport: DrawViewport,
     haloWidth: number,
   ): void {
     this.#context.beginPath();
     for (const base of offsets) {
       const rectBase = base + rectFieldOffset;
-      const x = readTelemetryWord(words, rectBase) * vp.scaleX;
-      const y = readTelemetryWord(words, rectBase + 1) * vp.scaleY;
-      const width = readTelemetryWord(words, rectBase + 2) * vp.scaleX;
-      const height = readTelemetryWord(words, rectBase + 3) * vp.scaleY;
+      const x = readTelemetryWord(words, rectBase) * viewport.scaleX;
+      const y = readTelemetryWord(words, rectBase + 1) * viewport.scaleY;
+      const width = readTelemetryWord(words, rectBase + 2) * viewport.scaleX;
+      const height = readTelemetryWord(words, rectBase + 3) * viewport.scaleY;
       const insetX = width > haloWidth ? haloWidth * 0.5 : 0;
       const insetY = height > haloWidth ? haloWidth * 0.5 : 0;
       this.#context.rect(x + insetX, y + insetY, width - insetX * 2, height - insetY * 2);

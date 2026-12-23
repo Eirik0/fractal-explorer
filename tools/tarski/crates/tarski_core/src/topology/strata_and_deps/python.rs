@@ -15,7 +15,7 @@ use crate::vfs::RepoVfs;
 pub(super) const RULE_STRATUM_ISOLATION: &str = "stratum-isolation";
 
 pub(crate) struct ResolvedPythonImport<'a> {
-  pub(crate) target_rel: &'a RepoPath,
+  pub(crate) target_path: &'a RepoPath,
   pub(crate) line: usize,
   pub(crate) span: ByteSpan,
 }
@@ -28,14 +28,15 @@ pub(super) struct PythonStratumIndex<'a> {
 
 impl<'a> PythonStratumIndex<'a> {
   pub(super) fn new(all_files: &'a [RepoPath], targets: &'a [TargetSpec]) -> Self {
-    let py_files: Vec<&'a RepoPath> = all_files.iter().filter(|rel| rel.has_ext("py")).collect();
+    let py_files: Vec<&'a RepoPath> =
+      all_files.iter().filter(|path| path.has_extension("py")).collect();
     let module_to_file = build_python_module_index(&py_files);
     let mut s2_roots = BTreeSet::new();
-    for rel in &py_files {
-      if classify_stratum(targets, rel.as_str()) != Some(Stratum::S2) {
+    for path in &py_files {
+      if classify_stratum(targets, path.as_str()) != Some(Stratum::S2) {
         continue;
       }
-      if let Some(root) = extract_s2_root_name(rel)
+      if let Some(root) = extract_s2_root_name(path)
         && !root.is_empty()
       {
         s2_roots.insert(root.to_owned());
@@ -46,18 +47,18 @@ impl<'a> PythonStratumIndex<'a> {
 
   pub(super) fn check_file(
     &self,
-    rel: &RepoPath,
+    path: &RepoPath,
     from_stratum: Stratum,
     source: &str,
-    diags: &mut Vec<Diagnostic>,
+    diagnostics: &mut Vec<Diagnostic>,
   ) {
     if !source.contains("import") || source.contains('\0') {
       return;
     }
     let parsed = parse_python_315(source);
-    let mut visitor = PythonStratumVisitor { rel, from_stratum, source, index: self, diags };
-    for stmt in &parsed.syntax().body {
-      visitor.visit_stmt(stmt);
+    let mut visitor = PythonStratumVisitor { path, from_stratum, source, index: self, diagnostics };
+    for statement in &parsed.syntax().body {
+      visitor.visit_stmt(statement);
     }
   }
 }
@@ -66,15 +67,16 @@ pub(super) fn collect_python_import_pairs(
   vfs: &RepoVfs,
   pairs: &mut BTreeSet<(RepoPath, RepoPath)>,
 ) {
-  let py_files: Vec<&RepoPath> = vfs.files().iter().filter(|rel| rel.has_ext("py")).collect();
+  let py_files: Vec<&RepoPath> =
+    vfs.files().iter().filter(|path| path.has_extension("py")).collect();
   if py_files.is_empty() {
     return;
   }
   let module_to_file = build_python_module_index(&py_files);
-  for rel in py_files {
-    if let Ok(src) = vfs.read_utf8(rel) {
-      for resolved in resolve_python_file_imports(rel.as_str(), src, &module_to_file) {
-        insert_undirected_pair(pairs, rel, resolved.target_rel);
+  for path in py_files {
+    if let Ok(source) = vfs.read_utf8(path) {
+      for resolved in resolve_python_file_imports(path.as_str(), source, &module_to_file) {
+        insert_undirected_pair(pairs, path, resolved.target_path);
       }
     }
   }
@@ -84,26 +86,26 @@ pub(crate) fn build_python_module_index<'a>(
   py_files: &[&'a RepoPath],
 ) -> BTreeMap<String, &'a RepoPath> {
   let mut index = BTreeMap::new();
-  for &rel in py_files {
-    let rel_str = rel.as_str();
-    let without_py = rel_str.strip_suffix(".py").unwrap_or(rel_str);
+  for &path in py_files {
+    let raw_path = path.as_str();
+    let without_py = raw_path.strip_suffix(".py").unwrap_or(raw_path);
     if without_py != "__init__" {
-      let mod_rel = without_py.strip_suffix("/__init__").unwrap_or(without_py);
-      index.insert(mod_rel.replace('/', "."), rel);
+      let module_path = without_py.strip_suffix("/__init__").unwrap_or(without_py);
+      index.insert(module_path.replace('/', "."), path);
     }
     if let Some((_, after_scripts)) = without_py.rsplit_once("/scripts/")
       && after_scripts != "__init__"
     {
       let script_mod =
         after_scripts.strip_suffix("/__init__").unwrap_or(after_scripts).replace('/', ".");
-      index.entry(script_mod).or_insert(rel);
+      index.entry(script_mod).or_insert(path);
     }
   }
   index
 }
 
 pub(crate) fn resolve_python_file_imports<'a>(
-  rel: &str,
+  path: &str,
   source: &str,
   module_to_file: &BTreeMap<String, &'a RepoPath>,
 ) -> Vec<ResolvedPythonImport<'a>> {
@@ -111,40 +113,40 @@ pub(crate) fn resolve_python_file_imports<'a>(
     return Vec::new();
   }
   let parsed = parse_python_315(source);
-  let mut collector = PythonImportCollector { rel, source, module_to_file, resolved: Vec::new() };
-  for stmt in &parsed.syntax().body {
-    collector.visit_stmt(stmt);
+  let mut collector = PythonImportCollector { path, source, module_to_file, resolved: Vec::new() };
+  for statement in &parsed.syntax().body {
+    collector.visit_stmt(statement);
   }
   collector.resolved
 }
 
 struct PythonImportCollector<'a, 'b> {
-  rel: &'a str,
+  path: &'a str,
   source: &'a str,
   module_to_file: &'a BTreeMap<String, &'b RepoPath>,
   resolved: Vec<ResolvedPythonImport<'b>>,
 }
 
 impl<'a> Visitor<'a> for PythonImportCollector<'_, '_> {
-  fn visit_stmt(&mut self, stmt: &'a Stmt) {
-    match stmt {
-      Stmt::Import(imp) => {
-        for alias in &imp.names {
-          if let Some(target_rel) = lookup_module_file(alias.name.as_str(), self.module_to_file) {
+  fn visit_stmt(&mut self, statement: &'a Stmt) {
+    match statement {
+      Stmt::Import(import_statement) => {
+        for alias in &import_statement.names {
+          if let Some(target_path) = lookup_module_file(alias.name.as_str(), self.module_to_file) {
             let span = range_to_span(alias.name.range, self.source.len());
             let line = line_number_at_offset(self.source, span.start());
-            self.resolved.push(ResolvedPythonImport { target_rel, line, span });
+            self.resolved.push(ResolvedPythonImport { target_path, line, span });
           }
         }
       }
-      Stmt::ImportFrom(imp_from) => {
-        let Some(base_module) = resolve_from_base_module(self.rel, imp_from) else {
-          walk_stmt(self, stmt);
+      Stmt::ImportFrom(import_from) => {
+        let Some(base_module) = resolve_from_base_module(self.path, import_from) else {
+          walk_stmt(self, statement);
           return;
         };
-        let span = range_to_span(imp_from.range, self.source.len());
+        let span = range_to_span(import_from.range, self.source.len());
         let line = line_number_at_offset(self.source, span.start());
-        for alias in &imp_from.names {
+        for alias in &import_from.names {
           let alias_name = alias.name.as_str();
           let candidate = if alias_name == "*" || base_module.is_empty() {
             if alias_name == "*" { base_module.clone() } else { alias_name.to_owned() }
@@ -152,53 +154,53 @@ impl<'a> Visitor<'a> for PythonImportCollector<'_, '_> {
             format!("{base_module}.{alias_name}")
           };
           if !candidate.is_empty()
-            && let Some(target_rel) = lookup_module_file(&candidate, self.module_to_file)
+            && let Some(target_path) = lookup_module_file(&candidate, self.module_to_file)
           {
-            self.resolved.push(ResolvedPythonImport { target_rel, line, span });
+            self.resolved.push(ResolvedPythonImport { target_path, line, span });
           }
         }
       }
       _ => {}
     }
-    walk_stmt(self, stmt);
+    walk_stmt(self, statement);
   }
 }
 
 struct PythonStratumVisitor<'a, 'b> {
-  rel: &'a RepoPath,
+  path: &'a RepoPath,
   from_stratum: Stratum,
   source: &'a str,
   index: &'a PythonStratumIndex<'b>,
-  diags: &'a mut Vec<Diagnostic>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl<'a> Visitor<'a> for PythonStratumVisitor<'_, '_> {
-  fn visit_stmt(&mut self, stmt: &'a Stmt) {
-    match stmt {
-      Stmt::Import(imp) => self.check_import(imp),
-      Stmt::ImportFrom(imp_from) => self.check_import_from(imp_from),
+  fn visit_stmt(&mut self, statement: &'a Stmt) {
+    match statement {
+      Stmt::Import(import_statement) => self.check_import(import_statement),
+      Stmt::ImportFrom(import_from) => self.check_import_from(import_from),
       _ => {}
     }
-    walk_stmt(self, stmt);
+    walk_stmt(self, statement);
   }
 }
 
 impl PythonStratumVisitor<'_, '_> {
-  fn check_import(&mut self, imp: &StmtImport) {
-    for alias in &imp.names {
+  fn check_import(&mut self, import_statement: &StmtImport) {
+    for alias in &import_statement.names {
       let mod_name = alias.name.as_str();
       let span = range_to_span(alias.name.range, self.source.len());
       let line = line_number_at_offset(self.source, span.start());
-      if let Some((target_rel, to_stratum)) = self.resolve_module_stratum(mod_name) {
+      if let Some((target_path, to_stratum)) = self.resolve_module_stratum(mod_name) {
         if to_stratum != self.from_stratum {
-          self.diags.push(
+          self.diagnostics.push(
             Diagnostic::error(
-              self.rel,
+              self.path,
               line,
               RULE_STRATUM_ISOLATION,
               format!(
-                "Stratum {:?} Python module '{}' cannot import {:?} module '{target_rel}'.",
-                self.from_stratum, self.rel, to_stratum
+                "Stratum {:?} Python module '{}' cannot import {:?} module '{target_path}'.",
+                self.from_stratum, self.path, to_stratum
               ),
             )
             .with_span(span),
@@ -207,14 +209,14 @@ impl PythonStratumVisitor<'_, '_> {
       } else if self.from_stratum == Stratum::S0 {
         let root = mod_name.split('.').next().unwrap_or("");
         if self.index.s2_roots.contains(root) {
-          self.diags.push(
+          self.diagnostics.push(
             Diagnostic::error(
-              self.rel,
+              self.path,
               line,
               RULE_STRATUM_ISOLATION,
               format!(
                 "Stratum S0 Python module '{}' cannot import Stratum S2 module '{mod_name}'.",
-                self.rel
+                self.path
               ),
             )
             .with_span(span),
@@ -224,15 +226,15 @@ impl PythonStratumVisitor<'_, '_> {
     }
   }
 
-  fn check_import_from(&mut self, imp_from: &StmtImportFrom) {
-    let span = range_to_span(imp_from.range, self.source.len());
+  fn check_import_from(&mut self, import_from: &StmtImportFrom) {
+    let span = range_to_span(import_from.range, self.source.len());
     let line = line_number_at_offset(self.source, span.start());
-    let Some(base_module) = resolve_from_base_module(self.rel.as_str(), imp_from) else {
+    let Some(base_module) = resolve_from_base_module(self.path.as_str(), import_from) else {
       return;
     };
 
     let mut resolved_any = false;
-    for alias in &imp_from.names {
+    for alias in &import_from.names {
       let alias_name = alias.name.as_str();
       let candidate = if alias_name == "*" || base_module.is_empty() {
         if alias_name == "*" { base_module.clone() } else { alias_name.to_owned() }
@@ -240,18 +242,18 @@ impl PythonStratumVisitor<'_, '_> {
         format!("{base_module}.{alias_name}")
       };
       if !candidate.is_empty()
-        && let Some((target_rel, to_stratum)) = self.resolve_module_stratum(&candidate)
+        && let Some((target_path, to_stratum)) = self.resolve_module_stratum(&candidate)
       {
         resolved_any = true;
         if to_stratum != self.from_stratum {
-          self.diags.push(
+          self.diagnostics.push(
             Diagnostic::error(
-              self.rel,
+              self.path,
               line,
               RULE_STRATUM_ISOLATION,
               format!(
-                "Stratum {:?} Python module '{}' cannot import {:?} module '{target_rel}'.",
-                self.from_stratum, self.rel, to_stratum
+                "Stratum {:?} Python module '{}' cannot import {:?} module '{target_path}'.",
+                self.from_stratum, self.path, to_stratum
               ),
             )
             .with_span(span),
@@ -264,17 +266,17 @@ impl PythonStratumVisitor<'_, '_> {
       return;
     }
 
-    if self.from_stratum == Stratum::S0 && imp_from.level == 0 && !base_module.is_empty() {
+    if self.from_stratum == Stratum::S0 && import_from.level == 0 && !base_module.is_empty() {
       let root = base_module.split('.').next().unwrap_or("");
       if self.index.s2_roots.contains(root) {
-        self.diags.push(
+        self.diagnostics.push(
           Diagnostic::error(
-            self.rel,
+            self.path,
             line,
             RULE_STRATUM_ISOLATION,
             format!(
               "Stratum S0 Python module '{}' cannot import Stratum S2 module '{base_module}'.",
-              self.rel
+              self.path
             ),
           )
           .with_span(span),
@@ -284,9 +286,9 @@ impl PythonStratumVisitor<'_, '_> {
   }
 
   fn resolve_module_stratum(&self, module_dot: &str) -> Option<(&RepoPath, Stratum)> {
-    let target_rel = lookup_module_file(module_dot, &self.index.module_to_file)?;
-    let to_stratum = classify_stratum(self.index.targets, target_rel.as_str())?;
-    Some((target_rel, to_stratum))
+    let target_path = lookup_module_file(module_dot, &self.index.module_to_file)?;
+    let to_stratum = classify_stratum(self.index.targets, target_path.as_str())?;
+    Some((target_path, to_stratum))
   }
 }
 
@@ -296,20 +298,20 @@ fn lookup_module_file<'a>(
 ) -> Option<&'a RepoPath> {
   let mut probe = module_dot;
   loop {
-    if let Some(&target_rel) = module_to_file.get(probe) {
-      return Some(target_rel);
+    if let Some(&target_path) = module_to_file.get(probe) {
+      return Some(target_path);
     }
     let (parent, _) = probe.rsplit_once('.')?;
     probe = parent;
   }
 }
 
-fn resolve_from_base_module(rel: &str, imp_from: &StmtImportFrom) -> Option<String> {
-  if imp_from.level == 0 {
-    return imp_from.module.as_ref().map(|m| m.as_str().to_owned());
+fn resolve_from_base_module(path: &str, import_from: &StmtImportFrom) -> Option<String> {
+  if import_from.level == 0 {
+    return import_from.module.as_ref().map(|m| m.as_str().to_owned());
   }
-  let level = usize::try_from(imp_from.level).ok()?;
-  let parent_dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
+  let level = usize::try_from(import_from.level).ok()?;
+  let parent_dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
   let mut parts: Vec<&str> =
     if parent_dir.is_empty() { Vec::new() } else { parent_dir.split('/').collect() };
   let pops = level.saturating_sub(1);
@@ -317,26 +319,26 @@ fn resolve_from_base_module(rel: &str, imp_from: &StmtImportFrom) -> Option<Stri
     return None;
   }
   parts.truncate(parts.len() - pops);
-  if let Some(mod_tail) = &imp_from.module {
+  if let Some(mod_tail) = &import_from.module {
     parts.extend(mod_tail.as_str().split('.'));
   }
   Some(parts.join("."))
 }
 
-fn extract_s2_root_name(rel: &RepoPath) -> Option<&str> {
-  let raw = rel.as_str();
+fn extract_s2_root_name(path: &RepoPath) -> Option<&str> {
+  let raw = path.as_str();
   if let Some(after_scripts) =
     raw.rsplit_once("/scripts/").map(|(_, tail)| tail).or_else(|| raw.strip_prefix("scripts/"))
   {
-    let top_seg = after_scripts.split('/').next().unwrap_or("");
-    let stem = top_seg.strip_suffix(".py").unwrap_or(top_seg);
+    let top_segment = after_scripts.split('/').next().unwrap_or("");
+    let stem = top_segment.strip_suffix(".py").unwrap_or(top_segment);
     return (!stem.is_empty() && stem != "__init__").then_some(stem);
   }
-  if rel.file_name() == "__init__.py" {
-    let parent = rel.parent_dir();
+  if path.file_name() == "__init__.py" {
+    let parent = path.parent_dir();
     return (!parent.is_empty()).then(|| parent.rsplit_once('/').map_or(parent, |(_, leaf)| leaf));
   }
-  let stem = rel.file_stem();
+  let stem = path.file_stem();
   (stem != "__init__").then_some(stem)
 }
 

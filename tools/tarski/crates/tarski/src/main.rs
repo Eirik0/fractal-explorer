@@ -19,7 +19,7 @@ use std::process::ExitCode;
 use serde::Serialize;
 use tarski_core::CheckDomain;
 use tarski_core::config::{STALE_WAIVER_RULE, filter_and_check_waivers, filter_file_waivers};
-use tarski_core::diagnostics::{Diagnostic, LintError, RepoPath};
+use tarski_core::diagnostics::{Diagnostic, RepoPath, TarskiError};
 
 use self::repo_io::{
   LoadedRepoSnapshot,
@@ -74,8 +74,8 @@ fn run_cli(
       emit_diagnostics(&outcome.diagnostics, parsed.format, use_stderr_color, stdout, stderr);
       u8::from(outcome.failed || !outcome.diagnostics.is_empty())
     }
-    Err(err) => {
-      drop(writeln!(stderr, "tarski error: {err}"));
+    Err(error) => {
+      drop(writeln!(stderr, "tarski error: {error}"));
       1
     }
   }
@@ -114,7 +114,7 @@ fn execute_command(
   cli: &ParsedCli,
   stdout: &mut dyn Write,
   stderr: &mut dyn Write,
-) -> Result<CommandOutcome, LintError> {
+) -> Result<CommandOutcome, TarskiError> {
   match &cli.subcommand {
     Subcommand::Check { domains } => {
       Ok(CommandOutcome { diagnostics: run_check_domains(&cli.root, domains)?, failed: false })
@@ -137,9 +137,9 @@ fn execute_command(
       Ok(CommandOutcome { diagnostics: Vec::new(), failed: dry_run_dirty })
     }
     Subcommand::CheckThresholds { base } => {
-      let cfg = load_config(&cli.root)?;
+      let config = load_config(&cli.root)?;
       Ok(CommandOutcome {
-        diagnostics: thresholds::check_thresholds(&cli.root, &cfg, base.as_deref())?,
+        diagnostics: thresholds::check_thresholds(&cli.root, &config, base.as_deref())?,
         failed: false,
       })
     }
@@ -148,9 +148,9 @@ fn execute_command(
       failed: false,
     }),
     Subcommand::EmitContracts { check_only } => {
-      let cfg = load_config(&cli.root)?;
+      let config = load_config(&cli.root)?;
       Ok(CommandOutcome {
-        diagnostics: contracts::emit_contracts(&cli.root, &cfg, *check_only)?,
+        diagnostics: contracts::emit_contracts(&cli.root, &config, *check_only)?,
         failed: false,
       })
     }
@@ -159,24 +159,24 @@ fn execute_command(
       Ok(CommandOutcome { diagnostics: Vec::new(), failed: exit_code != 0 })
     }
     Subcommand::Metrics => {
-      let cfg = load_config(&cli.root)?;
-      let report = metrics::run_metrics(&cli.root, &cfg)?;
+      let config = load_config(&cli.root)?;
+      let report = metrics::run_metrics(&cli.root, &config)?;
       stdout
         .write_all(report.as_bytes())
-        .map_err(|source| LintError::Io { path: PathBuf::from("stdout"), source })?;
+        .map_err(|source| TarskiError::Io { path: PathBuf::from("stdout"), source })?;
       Ok(CommandOutcome { diagnostics: Vec::new(), failed: false })
     }
     Subcommand::Digest { request_file } => {
-      let req_json = match request_file {
+      let request_json = match request_file {
         Some(path) => read_utf8(path)?,
         None => read_stdin_utf8()?,
       };
       let workspace_crates = discover_workspace_crate_names(&cli.root);
-      let out_json = digest::run_digest_json(&cli.root, &req_json, &workspace_crates)?;
+      let out_json = digest::run_digest_json(&cli.root, &request_json, &workspace_crates)?;
       stdout
         .write_all(out_json.as_bytes())
         .and_then(|()| stdout.write_all(b"\n"))
-        .map_err(|source| LintError::Io { path: PathBuf::from("stdout"), source })?;
+        .map_err(|source| TarskiError::Io { path: PathBuf::from("stdout"), source })?;
       Ok(CommandOutcome { diagnostics: Vec::new(), failed: false })
     }
   }
@@ -185,32 +185,32 @@ fn execute_command(
 fn run_check_domains(
   repo_root: &Path,
   domains: &BTreeSet<CheckDomain>,
-) -> Result<Vec<Diagnostic>, LintError> {
-  let LoadedRepoSnapshot { vfs, cfg, waivers } =
+) -> Result<Vec<Diagnostic>, TarskiError> {
+  let LoadedRepoSnapshot { vfs, config, waivers } =
     load_repo_snapshot(repo_root, domains.contains(&CheckDomain::Topology))?;
 
-  let mut raw_diags = tarski_core::check_vfs_domains(&vfs, &cfg, domains)?;
+  let mut raw_diagnostics = tarski_core::check_vfs_domains(&vfs, &config, domains)?;
   if domains.contains(&CheckDomain::Topology) {
-    raw_diags.extend(contracts::emit_contracts(repo_root, &cfg, true)?);
+    raw_diagnostics.extend(contracts::emit_contracts(repo_root, &config, true)?);
   }
 
   let is_full_check = domains.len() == CheckDomain::ALL.len();
   if is_full_check {
-    return Ok(filter_and_check_waivers(raw_diags, &waivers, &cfg.general.waivers_path));
+    return Ok(filter_and_check_waivers(raw_diagnostics, &waivers, &config.general.waivers_path));
   }
 
   if !domains.contains(&CheckDomain::Topology) || waivers.is_empty() {
-    return Ok(filter_file_waivers(raw_diags, &waivers));
+    return Ok(filter_file_waivers(raw_diagnostics, &waivers));
   }
 
-  let mut active = filter_file_waivers(raw_diags.clone(), &waivers);
+  let mut active = filter_file_waivers(raw_diagnostics.clone(), &waivers);
   let missing: BTreeSet<CheckDomain> =
     CheckDomain::ALL.into_iter().filter(|d| !domains.contains(d)).collect();
-  raw_diags.extend(tarski_core::check_vfs_domains(&vfs, &cfg, &missing)?);
+  raw_diagnostics.extend(tarski_core::check_vfs_domains(&vfs, &config, &missing)?);
   active.extend(
-    filter_and_check_waivers(raw_diags, &waivers, &cfg.general.waivers_path)
+    filter_and_check_waivers(raw_diagnostics, &waivers, &config.general.waivers_path)
       .into_iter()
-      .filter(|diag| diag.rule == STALE_WAIVER_RULE),
+      .filter(|diagnostic| diagnostic.rule == STALE_WAIVER_RULE),
   );
   active.sort();
   active.dedup();
@@ -227,27 +227,27 @@ fn parse_cli(args: &[String], default_format: OutputFormat) -> Option<ParsedCli>
   let mut domain_specs: Vec<String> = Vec::new();
   let mut positional: Vec<String> = Vec::new();
 
-  let mut idx = 0;
-  while idx < args.len() {
-    let arg = &args[idx];
-    if let Some(fmt_val) = arg.strip_prefix("--format=") {
-      format = parse_format(fmt_val)?;
+  let mut index = 0;
+  while index < args.len() {
+    let arg = &args[index];
+    if let Some(format_value) = arg.strip_prefix("--format=") {
+      format = parse_format(format_value)?;
     } else if arg == "--domain" {
-      idx += 1;
-      domain_specs.push(args.get(idx)?.clone());
-    } else if let Some(dom_val) = arg.strip_prefix("--domain=") {
-      domain_specs.push(dom_val.to_owned());
+      index += 1;
+      domain_specs.push(args.get(index)?.clone());
+    } else if let Some(domain_value) = arg.strip_prefix("--domain=") {
+      domain_specs.push(domain_value.to_owned());
     } else if arg == "--root" {
-      idx += 1;
-      root = PathBuf::from(args.get(idx)?);
+      index += 1;
+      root = PathBuf::from(args.get(index)?);
     } else if arg == "--base" {
-      idx += 1;
-      base = Some(args.get(idx)?.clone());
+      index += 1;
+      base = Some(args.get(index)?.clone());
     } else if let Some(b) = arg.strip_prefix("--base=") {
       base = Some(b.to_owned());
     } else if arg == "--request-file" {
-      idx += 1;
-      request_file = Some(PathBuf::from(args.get(idx)?));
+      index += 1;
+      request_file = Some(PathBuf::from(args.get(index)?));
     } else if arg == "--check" {
       check_only = true;
     } else if arg == "--dry-run" {
@@ -257,7 +257,7 @@ fn parse_cli(args: &[String], default_format: OutputFormat) -> Option<ParsedCli>
     } else {
       positional.push(arg.clone());
     }
-    idx += 1;
+    index += 1;
   }
 
   let flags = CliFlags { check_only, dry_run, base, request_file, domain_specs };
@@ -285,8 +285,8 @@ impl CliFlags {
 
 fn build_subcommand(positional: &[String], flags: CliFlags) -> Option<Subcommand> {
   let no_domains = flags.domain_specs.is_empty();
-  let cmd_name = positional.first().map_or("check", String::as_str);
-  match cmd_name {
+  let command_name = positional.first().map_or("check", String::as_str);
+  match command_name {
     "check"
       if positional.len() <= 1
         && !flags.check_only
@@ -375,12 +375,12 @@ fn parse_format(raw: &str) -> Option<OutputFormat> {
 #[derive(Serialize)]
 struct AgentJsonlDiagnostic<'a> {
   #[serde(flatten)]
-  diag: &'a Diagnostic,
+  diagnostic: &'a Diagnostic,
   fixable: bool,
 }
 
 fn emit_diagnostics(
-  diags: &[Diagnostic],
+  diagnostics: &[Diagnostic],
   format: OutputFormat,
   use_stderr_color: bool,
   stdout: &mut dyn Write,
@@ -388,51 +388,59 @@ fn emit_diagnostics(
 ) {
   match format {
     OutputFormat::AgentJsonl => {
-      for diag in diags {
-        let record = AgentJsonlDiagnostic { diag, fixable: !diag.edits.is_empty() };
+      for diagnostic in diagnostics {
+        let record = AgentJsonlDiagnostic { diagnostic, fixable: !diagnostic.edits.is_empty() };
         if let Ok(line) = serde_json::to_string(&record) {
           drop(writeln!(stdout, "{line}"));
         }
       }
     }
     OutputFormat::Github => {
-      for diag in diags {
-        let level = if diag.severity == "error" { "error" } else { "warning" };
-        let file = escape_github_property(diag.file.as_str());
-        let title = escape_github_property(&diag.rule);
-        let msg = escape_github_message(&diag.message);
-        drop(writeln!(stdout, "::{level} file={file},line={},title={title}::{msg}", diag.line));
+      for diagnostic in diagnostics {
+        let level = if diagnostic.severity == "error" { "error" } else { "warning" };
+        let file = escape_github_property(diagnostic.file.as_str());
+        let title = escape_github_property(&diagnostic.rule);
+        let message = escape_github_message(&diagnostic.message);
+        drop(writeln!(
+          stdout,
+          "::{level} file={file},line={},title={title}::{message}",
+          diagnostic.line
+        ));
       }
-      if !diags.is_empty() {
-        drop(writeln!(stderr, "{}", format_violation_summary(diags)));
+      if !diagnostics.is_empty() {
+        drop(writeln!(stderr, "{}", format_violation_summary(diagnostics)));
       }
     }
     OutputFormat::Human => {
       let (red, bold, reset) =
         if use_stderr_color { ("\x1b[31m", "\x1b[1m", "\x1b[0m") } else { ("", "", "") };
-      for diag in diags {
+      for diagnostic in diagnostics {
         drop(writeln!(
           stderr,
           "{red}{}{reset}[{bold}{}{reset}] {}:{}: {}",
-          diag.severity, diag.rule, diag.file, diag.line, diag.message
+          diagnostic.severity,
+          diagnostic.rule,
+          diagnostic.file,
+          diagnostic.line,
+          diagnostic.message
         ));
       }
-      if !diags.is_empty() {
-        drop(writeln!(stderr, "{}", format_violation_summary(diags)));
+      if !diagnostics.is_empty() {
+        drop(writeln!(stderr, "{}", format_violation_summary(diagnostics)));
       }
     }
   }
 }
 
-fn format_violation_summary(diags: &[Diagnostic]) -> String {
-  let fixable_count = diags.iter().filter(|diag| !diag.edits.is_empty()).count();
+fn format_violation_summary(diagnostics: &[Diagnostic]) -> String {
+  let fixable_count = diagnostics.iter().filter(|diagnostic| !diagnostic.edits.is_empty()).count();
   if fixable_count > 0 {
     format!(
       "tarski: {} violation(s) found ({fixable_count} auto-fixable with `tarski fix` / `just fix`).",
-      diags.len()
+      diagnostics.len()
     )
   } else {
-    format!("tarski: {} violation(s) found.", diags.len())
+    format!("tarski: {} violation(s) found.", diagnostics.len())
   }
 }
 
@@ -456,12 +464,12 @@ fn should_use_stderr_color() -> bool {
   std::io::stderr().is_terminal()
 }
 
-fn read_stdin_utf8() -> Result<String, LintError> {
-  let mut buf = String::new();
+fn read_stdin_utf8() -> Result<String, TarskiError> {
+  let mut buffer = String::new();
   std::io::stdin()
-    .read_to_string(&mut buf)
-    .map_err(|source| LintError::Io { path: PathBuf::from("stdin"), source })?;
-  Ok(buf)
+    .read_to_string(&mut buffer)
+    .map_err(|source| TarskiError::Io { path: PathBuf::from("stdin"), source })?;
+  Ok(buffer)
 }
 
 #[cfg(test)]

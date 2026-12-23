@@ -67,15 +67,15 @@ fn parse_config_normalizes_manifest_paths_and_rejects_escapes() {
 agents_md_hard_max_bytes = 22000
 agents_md_path = \"./AGENTS.md\"
 agents_md_soft_max_bytes = 15000
-max_directory_stems = 12
+max_dir_stems = 12
 max_doc_fence_columns = 100
 project_manifest_path = \"./project.toml\"
 waivers_path = \"./tarski_waivers.toml\"
 ";
-  let parsed_cfg = parse_config(dotted_policy, None).expect("dotted manifest paths");
-  assert_eq!(parsed_cfg.general.agents_md_path.as_str(), "AGENTS.md");
-  assert_eq!(parsed_cfg.general.waivers_path.as_str(), "tarski_waivers.toml");
-  assert_eq!(parsed_cfg.general.project_manifest_path.as_str(), "project.toml");
+  let parsed_config = parse_config(dotted_policy, None).expect("dotted manifest paths");
+  assert_eq!(parsed_config.general.agents_md_path.as_str(), "AGENTS.md");
+  assert_eq!(parsed_config.general.waivers_path.as_str(), "tarski_waivers.toml");
+  assert_eq!(parsed_config.general.project_manifest_path.as_str(), "project.toml");
 
   let escaping_policy = dotted_policy.replace("./project.toml", "../outside.toml");
   parse_config(&escaping_policy, None).unwrap_err();

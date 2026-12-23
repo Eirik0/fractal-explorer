@@ -44,8 +44,8 @@ fn memory_vfs_handles_binary_bytes_and_rejects_invalid_utf8_reads() {
   let vfs = RepoVfs::default().with_overlay(&bin, vec![0xff, 0xfe]);
   let missing = RepoPath::new("missing.txt");
   assert_eq!(vfs.read_bytes(&bin), Some(&[0xff_u8, 0xfe_u8][..]));
-  assert!(matches!(vfs.read_utf8(&bin), Err(crate::diagnostics::LintError::Parse { .. })));
-  assert!(matches!(vfs.read_utf8(&missing), Err(crate::diagnostics::LintError::Io { .. })));
+  assert!(matches!(vfs.read_utf8(&bin), Err(crate::diagnostics::TarskiError::Parse { .. })));
+  assert!(matches!(vfs.read_utf8(&missing), Err(crate::diagnostics::TarskiError::Io { .. })));
 }
 
 #[test]

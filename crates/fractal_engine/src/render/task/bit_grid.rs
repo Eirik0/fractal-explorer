@@ -61,20 +61,20 @@ impl PackedCellGrid {
     if start_x >= end_x {
       return;
     }
-    let mut idx = self.index(start_x, y);
-    let end = idx + (end_x - start_x) as usize;
-    while idx < end && (idx & (CELLS_PER_WORD - 1)) != 0 {
-      self.set(idx, state);
-      idx += 1;
+    let mut index = self.index(start_x, y);
+    let end = index + (end_x - start_x) as usize;
+    while index < end && (index & (CELLS_PER_WORD - 1)) != 0 {
+      self.set(index, state);
+      index += 1;
     }
     let pattern = u64::from(state as u8) * REPEAT_2BIT_MULTIPLIER;
-    while idx + CELLS_PER_WORD <= end {
-      self.words[idx >> 5] = pattern;
-      idx += CELLS_PER_WORD;
+    while index + CELLS_PER_WORD <= end {
+      self.words[index >> 5] = pattern;
+      index += CELLS_PER_WORD;
     }
-    while idx < end {
-      self.set(idx, state);
-      idx += 1;
+    while index < end {
+      self.set(index, state);
+      index += 1;
     }
   }
 
@@ -92,12 +92,12 @@ impl PackedCellGrid {
     let (mut max_x, mut max_y) = (0_u32, 0_u32);
     let mut found = false;
 
-    for (word_idx, &word) in self.words.iter().enumerate() {
+    for (word_index, &word) in self.words.iter().enumerate() {
       let mut pending_high_bits = (!word) & EVALUATED_HIGH_BITS;
       if pending_high_bits == 0 {
         continue;
       }
-      let base = word_idx * CELLS_PER_WORD;
+      let base = word_index * CELLS_PER_WORD;
       let valid_in_word = (self.len - base).min(CELLS_PER_WORD);
       if valid_in_word < CELLS_PER_WORD {
         pending_high_bits &= (1_u64 << (valid_in_word * 2)) - 1;
@@ -107,11 +107,11 @@ impl PackedCellGrid {
       }
 
       #[expect(clippy::cast_possible_truncation, reason = "grid area is validated to fit in u32")]
-      let first_idx = (base + ((pending_high_bits.trailing_zeros() as usize) >> 1)) as u32;
+      let first_index = (base + ((pending_high_bits.trailing_zeros() as usize) >> 1)) as u32;
       #[expect(clippy::cast_possible_truncation, reason = "grid area is validated to fit in u32")]
-      let last_idx = (base + ((pending_high_bits.ilog2() as usize) >> 1)) as u32;
-      let first_row = first_idx / width;
-      let last_row = last_idx / width;
+      let last_index = (base + ((pending_high_bits.ilog2() as usize) >> 1)) as u32;
+      let first_row = first_index / width;
+      let last_row = last_index / width;
       if !found {
         min_y = first_row;
         found = true;
@@ -119,8 +119,8 @@ impl PackedCellGrid {
       max_y = last_row;
 
       if first_row == last_row {
-        min_x = min_x.min(first_idx - first_row * width);
-        max_x = max_x.max(last_idx - last_row * width);
+        min_x = min_x.min(first_index - first_row * width);
+        max_x = max_x.max(last_index - last_row * width);
       } else {
         while pending_high_bits != 0 {
           let bit = pending_high_bits.trailing_zeros() as usize;
@@ -129,8 +129,8 @@ impl PackedCellGrid {
             clippy::cast_possible_truncation,
             reason = "grid area is validated to fit in u32"
           )]
-          let idx = (base + (bit >> 1)) as u32;
-          let gx = idx % width;
+          let cell_index = (base + (bit >> 1)) as u32;
+          let gx = cell_index % width;
           min_x = min_x.min(gx);
           max_x = max_x.max(gx);
         }
@@ -153,12 +153,12 @@ impl PackedCellGrid {
       "sub-grid rect y range must lie within parent grid bounds"
     );
     let mut sliced = Self::new(size);
-    let mut dst_idx = 0_usize;
+    let mut destination_index = 0_usize;
     for row in oy..(oy + size.height) {
-      let src_row_start = self.index(ox, row);
-      for col in 0..(size.width as usize) {
-        sliced.set(dst_idx, self.get(src_row_start + col));
-        dst_idx += 1;
+      let source_row_start = self.index(ox, row);
+      for column in 0..(size.width as usize) {
+        sliced.set(destination_index, self.get(source_row_start + column));
+        destination_index += 1;
       }
     }
     sliced
@@ -170,18 +170,18 @@ impl PackedCellGrid {
   }
 
   #[inline]
-  pub(super) fn get(&self, idx: usize) -> CellState {
-    debug_assert!(idx < self.len, "cell index out of bounds");
-    let shift = (idx & (CELLS_PER_WORD - 1)) << 1;
-    let bits = ((self.words[idx >> 5] >> shift) & 0b11) as u8;
+  pub(super) fn get(&self, index: usize) -> CellState {
+    debug_assert!(index < self.len, "cell index out of bounds");
+    let shift = (index & (CELLS_PER_WORD - 1)) << 1;
+    let bits = ((self.words[index >> 5] >> shift) & 0b11) as u8;
     CellState::from_bits(bits)
   }
 
   #[inline]
-  pub(super) fn set(&mut self, idx: usize, state: CellState) {
-    debug_assert!(idx < self.len, "cell index out of bounds");
-    let word = &mut self.words[idx >> 5];
-    let shift = (idx & (CELLS_PER_WORD - 1)) << 1;
+  pub(super) fn set(&mut self, index: usize, state: CellState) {
+    debug_assert!(index < self.len, "cell index out of bounds");
+    let word = &mut self.words[index >> 5];
+    let shift = (index & (CELLS_PER_WORD - 1)) << 1;
     *word = (*word & !(0b11_u64 << shift)) | (u64::from(state as u8) << shift);
   }
 }

@@ -7,22 +7,22 @@ fn scan_rust_comments(source: &str) -> Vec<(usize, String)> {
 
 #[test]
 fn scans_rust_comments_ignoring_string_literals_and_flags_banners_and_todos() {
-  let src = "\
+  let source = "\
 let a = \"// not a comment\";
 let b = r#\"/* raw */\"#;
 /* outer /* inner */ end */
 // TODO: tracked
 ";
-  let comments = scan_rust_comments(src);
+  let comments = scan_rust_comments(source);
   assert_eq!(comments.len(), 2);
   assert_eq!(comments[0].0, 3);
   assert_eq!(comments[1].0, 4);
 
-  let mut diags = Vec::new();
+  let mut diagnostics = Vec::new();
   let lib_path = RepoPath::new("crates/demo/src/lib.rs");
-  check_comment_text(&lib_path, 1, "// ===== Section =====", &mut diags);
-  check_comment_text(&lib_path, 2, &comments[1].1, &mut diags);
-  assert_eq!(diags.len(), 2);
+  check_comment_text(&lib_path, 1, "// ===== Section =====", &mut diagnostics);
+  check_comment_text(&lib_path, 2, &comments[1].1, &mut diagnostics);
+  assert_eq!(diagnostics.len(), 2);
   assert!(is_test_like_path("crates/demo/src/foo_test.rs"));
   assert!(is_test_suite_path("crates/demo/src/foo_test.rs"));
   assert!(is_test_like_path("crates/demo/src/testing/fake_dom.ts"));
@@ -41,7 +41,7 @@ let b = r#\"/* raw */\"#;
 
 #[test]
 fn preserves_comment_scanning_across_char_byte_char_c_raw_strings_and_lifetimes() {
-  let src = "\
+  let source = "\
 fn parse<'a>(s: &'a str, ch: char, byte: u8) -> &'static str {
   let is_quote = ch == '\"' || byte == b'\"' || ch == '\\'' || byte == b'\\'' || ch == '\\u{2014}';
   let cstr = cr#\"// not a c-string comment\"#;
@@ -51,6 +51,6 @@ fn parse<'a>(s: &'a str, ch: char, byte: u8) -> &'static str {
   \"ok\"
 }
 ";
-  let comments = scan_rust_comments(src);
+  let comments = scan_rust_comments(source);
   assert_eq!(comments, vec![(5, "// proof-ref: math_01#real-comment".to_owned())]);
 }

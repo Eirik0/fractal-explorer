@@ -21,33 +21,33 @@ use oxc_ast::ast::{
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::GetSpan;
 
-use super::queries::{property_key_name, span_to_byte_span, ts_diag};
+use super::queries::{property_key_name, span_to_byte_span, ts_diagnostic};
 use crate::config::line_number_at_offset;
 use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath};
 use crate::rules::ordering::{BandEntry, check_monotonic_bands};
 use crate::rules::stepdown::{StepdownNode, check_tiered_call_dag_stepdown};
 
 pub(super) fn check_ts_outline(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
   program: &Program<'_>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  check_ts_import_band(rel, source, &program.body, diags);
-  check_ts_module_stepdown(rel, source, &program.body, diags);
-  let mut class_visitor = TsClassOutlineVisitor { rel, source, diags };
+  check_ts_import_band(path, source, &program.body, diagnostics);
+  check_ts_module_stepdown(path, source, &program.body, diagnostics);
+  let mut class_visitor = TsClassOutlineVisitor { path, source, diagnostics };
   class_visitor.visit_program(program);
 }
 
 struct TsClassOutlineVisitor<'a> {
-  rel: &'a RepoPath,
+  path: &'a RepoPath,
   source: &'a str,
-  diags: &'a mut Vec<Diagnostic>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl<'a> Visit<'a> for TsClassOutlineVisitor<'_> {
   fn visit_class(&mut self, it: &Class<'a>) {
-    check_ts_class_stepdown(self.rel, self.source, it, self.diags);
+    check_ts_class_stepdown(self.path, self.source, it, self.diagnostics);
     walk::walk_class(self, it);
   }
 }
@@ -58,7 +58,7 @@ enum TsCallableBody<'a, 'b> {
   Arrow(&'b ArrowFunctionExpression<'a>),
 }
 
-struct TopLevelDef<'a, 'b> {
+struct TopLevelDefinition<'a, 'b> {
   name: String,
   is_public: bool,
   line: usize,
@@ -66,8 +66,8 @@ struct TopLevelDef<'a, 'b> {
   callable: Option<TsCallableBody<'a, 'b>>,
 }
 
-struct DefOrderEntry {
-  stmt_idx: usize,
+struct DefinitionOrderEntry {
+  statement_index: usize,
   name: String,
   is_public: bool,
   line: usize,
@@ -83,19 +83,21 @@ struct TsFnItem<'a, 'b> {
 }
 
 fn check_ts_import_band(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
-  stmts: &[Statement<'_>],
-  diags: &mut Vec<Diagnostic>,
+  statements: &[Statement<'_>],
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let mut seen_non_import = false;
-  for stmt in stmts {
-    if let Some(ModuleDeclaration::ImportDeclaration(imp)) = stmt.as_module_declaration() {
+  for statement in statements {
+    if let Some(ModuleDeclaration::ImportDeclaration(import_declaration)) =
+      statement.as_module_declaration()
+    {
       if seen_non_import {
-        diags.push(ts_diag(
-          rel,
+        diagnostics.push(ts_diagnostic(
+          path,
           source,
-          imp.span,
+          import_declaration.span,
           "ts-import-band",
           "Import declarations must stay in the top module import band.".to_owned(),
         ));
@@ -107,19 +109,19 @@ fn check_ts_import_band(
 }
 
 fn check_ts_module_stepdown(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
-  stmts: &[Statement<'_>],
-  diags: &mut Vec<Diagnostic>,
+  statements: &[Statement<'_>],
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let mut defs: Vec<DefOrderEntry> = Vec::new();
+  let mut definitions: Vec<DefinitionOrderEntry> = Vec::new();
   let mut fn_items: Vec<TsFnItem<'_, '_>> = Vec::new();
   let mut private_fn_map: BTreeMap<String, TsCallableBody<'_, '_>> = BTreeMap::new();
 
-  for (idx, stmt) in stmts.iter().enumerate() {
-    for top in classify_top_level_defs(source, stmt) {
-      defs.push(DefOrderEntry {
-        stmt_idx: idx,
+  for (index, statement) in statements.iter().enumerate() {
+    for top in classify_top_level_definitions(source, statement) {
+      definitions.push(DefinitionOrderEntry {
+        statement_index: index,
         name: top.name.clone(),
         is_public: top.is_public,
         line: top.line,
@@ -139,63 +141,66 @@ fn check_ts_module_stepdown(
       }
     }
   }
-  if defs.is_empty() {
+  if definitions.is_empty() {
     return;
   }
 
-  let candidate_names: BTreeSet<String> = defs.iter().map(|d| d.name.clone()).collect();
-  let load_exempt = compute_tdz_exempt_privates(stmts, &defs, &candidate_names, &private_fn_map);
-  let mut first_call_time_priv: Option<(String, usize)> = None;
-  for def in &defs {
-    if !def.is_public {
-      if !load_exempt.contains(&def.name) && first_call_time_priv.is_none() {
-        first_call_time_priv = Some((def.name.clone(), def.line));
+  let candidate_names: BTreeSet<String> = definitions.iter().map(|d| d.name.clone()).collect();
+  let load_exempt =
+    compute_tdz_exempt_privates(statements, &definitions, &candidate_names, &private_fn_map);
+  let mut first_call_time_private: Option<(String, usize)> = None;
+  for definition in &definitions {
+    if !definition.is_public {
+      if !load_exempt.contains(&definition.name) && first_call_time_private.is_none() {
+        first_call_time_private = Some((definition.name.clone(), definition.line));
       }
-    } else if let Some((priv_name, priv_line)) = &first_call_time_priv {
-      diags.push(
+    } else if let Some((private_name, private_line)) = &first_call_time_private {
+      diagnostics.push(
         Diagnostic::error(
-          rel,
-          def.line,
+          path,
+          definition.line,
           "ts-public-first",
           format!(
-            "Exported item '{}' appears after call-time private helper '{priv_name}' (line {priv_line}).",
-            def.name
+            "Exported item '{}' appears after call-time private helper '{private_name}' (line {private_line}).",
+            definition.name
           ),
         )
-        .with_span(def.span),
+        .with_span(definition.span),
       );
     }
   }
 
-  check_ts_fn_tiers(rel, &fn_items, diags);
+  check_ts_fn_tiers(path, &fn_items, diagnostics);
 }
 
 fn compute_tdz_exempt_privates<'a>(
-  stmts: &[Statement<'a>],
-  defs: &[DefOrderEntry],
+  statements: &[Statement<'a>],
+  definitions: &[DefinitionOrderEntry],
   candidates: &BTreeSet<String>,
   private_fns: &BTreeMap<String, TsCallableBody<'a, '_>>,
 ) -> BTreeSet<String> {
-  let Some(last_pub_idx) = defs.iter().filter(|d| d.is_public).map(|d| d.stmt_idx).max() else {
+  let Some(last_pub_index) =
+    definitions.iter().filter(|d| d.is_public).map(|d| d.statement_index).max()
+  else {
     return BTreeSet::new();
   };
 
   let mut tdz = TdzCollector { candidates, refs: BTreeSet::new(), calls: BTreeSet::new() };
-  for (idx, stmt) in stmts.iter().enumerate() {
-    let is_callable_or_class = is_function_or_class_stmt(stmt);
-    if idx <= last_pub_idx || !is_callable_or_class {
-      collect_stmt_tdz(stmt, &mut tdz);
+  for (index, statement) in statements.iter().enumerate() {
+    let is_callable_or_class = is_function_or_class_statement(statement);
+    if index <= last_pub_index || !is_callable_or_class {
+      collect_statement_tdz(statement, &mut tdz);
     }
   }
 
   let mut exempt = tdz.refs;
   let mut worklist: Vec<String> =
     tdz.calls.into_iter().filter(|name| private_fns.contains_key(name)).collect();
-  let priv_names: BTreeSet<&str> = private_fns.keys().map(String::as_str).collect();
-  while let Some(cur) = worklist.pop() {
-    exempt.insert(cur.clone());
-    if let Some(callable) = private_fns.get(&cur) {
-      for callee in collect_ts_body_refs(*callable, &priv_names, false) {
+  let private_names: BTreeSet<&str> = private_fns.keys().map(String::as_str).collect();
+  while let Some(current) = worklist.pop() {
+    exempt.insert(current.clone());
+    if let Some(callable) = private_fns.get(&current) {
+      for callee in collect_ts_body_refs(*callable, &private_names, false) {
         if exempt.insert(callee.clone()) {
           worklist.push(callee);
         }
@@ -205,53 +210,59 @@ fn compute_tdz_exempt_privates<'a>(
   exempt
 }
 
-fn classify_top_level_defs<'a, 'b>(
+fn classify_top_level_definitions<'a, 'b>(
   source: &str,
-  stmt: &'b Statement<'a>,
-) -> Vec<TopLevelDef<'a, 'b>> {
-  if let Some(mod_decl) = stmt.as_module_declaration() {
-    return match mod_decl {
+  statement: &'b Statement<'a>,
+) -> Vec<TopLevelDefinition<'a, 'b>> {
+  if let Some(module_declaration) = statement.as_module_declaration() {
+    return match module_declaration {
       ModuleDeclaration::ExportDeclaration(exp) => {
-        extract_decl_infos(source, &exp.declaration, true)
+        extract_declaration_infos(source, &exp.declaration, true)
       }
-      ModuleDeclaration::ExportDefaultDeclaration(def_exp) => {
-        let span = span_to_byte_span(def_exp.span, source.len());
+      ModuleDeclaration::ExportDefaultDeclaration(default_export) => {
+        let span = span_to_byte_span(default_export.span, source.len());
         let line = line_number_at_offset(source, span.start());
-        let callable = match &def_exp.declaration {
+        let callable = match &default_export.declaration {
           oxc_ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(f) => {
             Some(TsCallableBody::Function(f.as_ref()))
           }
-          _ => def_exp.declaration.as_expression().and_then(extract_callable_expr),
+          _ => default_export.declaration.as_expression().and_then(extract_callable_expression),
         };
-        vec![TopLevelDef { name: "default".to_owned(), is_public: true, line, span, callable }]
+        vec![TopLevelDefinition {
+          name: "default".to_owned(),
+          is_public: true,
+          line,
+          span,
+          callable,
+        }]
       }
       _ => Vec::new(),
     };
   }
-  if let Some(decl) = stmt.as_declaration() {
-    return extract_decl_infos(source, decl, false);
+  if let Some(declaration) = statement.as_declaration() {
+    return extract_declaration_infos(source, declaration, false);
   }
   Vec::new()
 }
 
-fn extract_decl_infos<'a, 'b>(
+fn extract_declaration_infos<'a, 'b>(
   source: &str,
-  decl: &'b Declaration<'a>,
+  declaration: &'b Declaration<'a>,
   is_exported: bool,
-) -> Vec<TopLevelDef<'a, 'b>> {
-  match decl {
-    Declaration::FunctionDeclaration(func) => func
+) -> Vec<TopLevelDefinition<'a, 'b>> {
+  match declaration {
+    Declaration::FunctionDeclaration(function) => function
       .id
       .as_ref()
       .map(|id| {
         let span = span_to_byte_span(id.span, source.len());
         let line = line_number_at_offset(source, span.start());
-        TopLevelDef {
+        TopLevelDefinition {
           name: id.name.to_string(),
           is_public: is_exported,
           line,
           span,
-          callable: Some(TsCallableBody::Function(func)),
+          callable: Some(TsCallableBody::Function(function)),
         }
       })
       .into_iter()
@@ -262,7 +273,7 @@ fn extract_decl_infos<'a, 'b>(
       .map(|id| {
         let span = span_to_byte_span(id.span, source.len());
         let line = line_number_at_offset(source, span.start());
-        TopLevelDef {
+        TopLevelDefinition {
           name: id.name.to_string(),
           is_public: is_exported,
           line,
@@ -272,18 +283,18 @@ fn extract_decl_infos<'a, 'b>(
       })
       .into_iter()
       .collect(),
-    Declaration::VariableDeclaration(var_decl) => var_decl
+    Declaration::VariableDeclaration(variable_declaration) => variable_declaration
       .declarations
       .iter()
       .filter_map(|declarator| {
         let id = declarator.id.get_binding_identifier()?;
-        let callable = declarator.init.as_ref().and_then(extract_callable_expr);
+        let callable = declarator.init.as_ref().and_then(extract_callable_expression);
         if !is_exported && callable.is_none() {
           return None;
         }
         let span = span_to_byte_span(id.span, source.len());
         let line = line_number_at_offset(source, span.start());
-        Some(TopLevelDef {
+        Some(TopLevelDefinition {
           name: id.name.to_string(),
           is_public: is_exported,
           line,
@@ -296,65 +307,70 @@ fn extract_decl_infos<'a, 'b>(
   }
 }
 
-fn is_function_or_class_stmt(stmt: &Statement<'_>) -> bool {
-  let decl = if let Some(ModuleDeclaration::ExportDeclaration(exp)) = stmt.as_module_declaration() {
-    Some(&exp.declaration)
-  } else {
-    stmt.as_declaration()
-  };
-  match decl {
+fn is_function_or_class_statement(statement: &Statement<'_>) -> bool {
+  let declaration =
+    if let Some(ModuleDeclaration::ExportDeclaration(exp)) = statement.as_module_declaration() {
+      Some(&exp.declaration)
+    } else {
+      statement.as_declaration()
+    };
+  match declaration {
     Some(Declaration::FunctionDeclaration(_) | Declaration::ClassDeclaration(_)) => true,
-    Some(Declaration::VariableDeclaration(var_decl)) => is_all_callable_variable_decl(var_decl),
+    Some(Declaration::VariableDeclaration(variable_declaration)) => {
+      is_all_callable_variable_declaration(variable_declaration)
+    }
     _ => false,
   }
 }
 
-fn is_all_callable_variable_decl(var_decl: &VariableDeclaration<'_>) -> bool {
-  !var_decl.declarations.is_empty()
-    && var_decl
+fn is_all_callable_variable_declaration(variable_declaration: &VariableDeclaration<'_>) -> bool {
+  !variable_declaration.declarations.is_empty()
+    && variable_declaration
       .declarations
       .iter()
-      .all(|d| d.init.as_ref().is_some_and(|e| extract_callable_expr(e).is_some()))
+      .all(|d| d.init.as_ref().is_some_and(|e| extract_callable_expression(e).is_some()))
 }
 
-fn extract_callable_expr<'a, 'b>(expr: &'b Expression<'a>) -> Option<TsCallableBody<'a, 'b>> {
-  match expr {
+fn extract_callable_expression<'a, 'b>(
+  expression: &'b Expression<'a>,
+) -> Option<TsCallableBody<'a, 'b>> {
+  match expression {
     Expression::ArrowFunctionExpression(arrow) => Some(TsCallableBody::Arrow(arrow)),
-    Expression::FunctionExpression(func) => Some(TsCallableBody::Function(func)),
-    Expression::ParenthesizedExpression(paren) => extract_callable_expr(&paren.expression),
-    Expression::TSAsExpression(ts_as) => extract_callable_expr(&ts_as.expression),
-    Expression::TSSatisfiesExpression(ts_sat) => extract_callable_expr(&ts_sat.expression),
+    Expression::FunctionExpression(function) => Some(TsCallableBody::Function(function)),
+    Expression::ParenthesizedExpression(paren) => extract_callable_expression(&paren.expression),
+    Expression::TSAsExpression(ts_as) => extract_callable_expression(&ts_as.expression),
+    Expression::TSSatisfiesExpression(ts_sat) => extract_callable_expression(&ts_sat.expression),
     _ => None,
   }
 }
 
-fn collect_stmt_tdz(stmt: &Statement<'_>, collector: &mut TdzCollector<'_>) {
-  if let Some(ModuleDeclaration::ExportDeclaration(exp)) = stmt.as_module_declaration() {
-    collect_decl_tdz(&exp.declaration, collector);
-  } else if let Some(decl) = stmt.as_declaration() {
-    collect_decl_tdz(decl, collector);
+fn collect_statement_tdz(statement: &Statement<'_>, collector: &mut TdzCollector<'_>) {
+  if let Some(ModuleDeclaration::ExportDeclaration(exp)) = statement.as_module_declaration() {
+    collect_declaration_tdz(&exp.declaration, collector);
+  } else if let Some(declaration) = statement.as_declaration() {
+    collect_declaration_tdz(declaration, collector);
   } else {
-    collector.visit_statement(stmt);
+    collector.visit_statement(statement);
   }
 }
 
-fn collect_decl_tdz(decl: &Declaration<'_>, collector: &mut TdzCollector<'_>) {
-  match decl {
+fn collect_declaration_tdz(declaration: &Declaration<'_>, collector: &mut TdzCollector<'_>) {
+  match declaration {
     Declaration::FunctionDeclaration(_)
     | Declaration::TSInterfaceDeclaration(_)
     | Declaration::TSTypeAliasDeclaration(_) => {}
     Declaration::ClassDeclaration(cls) => {
-      for dec in &cls.decorators {
-        collector.visit_decorator(dec);
+      for decorator in &cls.decorators {
+        collector.visit_decorator(decorator);
       }
       if let Some(heritage) = &cls.heritage {
         collector.visit_class_heritage(heritage);
       }
     }
-    Declaration::VariableDeclaration(var_decl) => {
-      collector.visit_variable_declaration(var_decl);
+    Declaration::VariableDeclaration(variable_declaration) => {
+      collector.visit_variable_declaration(variable_declaration);
     }
-    _ => collector.visit_declaration(decl),
+    _ => collector.visit_declaration(declaration),
   }
 }
 
@@ -403,16 +419,16 @@ struct TsClassMethod<'a, 'b> {
 }
 
 fn check_ts_class_stepdown(
-  rel: &RepoPath,
+  path: &RepoPath,
   source: &str,
   cls: &Class<'_>,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let cls_name = cls.id.as_ref().map_or_else(|| "<anonymous>".to_owned(), |id| id.name.to_string());
   let mut methods: Vec<TsClassMethod<'_, '_>> = Vec::new();
 
-  for elem in &cls.body.body {
-    if let ClassElement::MethodDefinition(method) = elem
+  for element in &cls.body.body {
+    if let ClassElement::MethodDefinition(method) = element
       && !method.r#type.is_abstract()
     {
       let Some((name, tier, target_span)) = classify_class_method(method) else {
@@ -441,15 +457,15 @@ fn check_ts_class_stepdown(
     .collect();
   check_monotonic_bands(
     &bands,
-    |entry, prev| {
-      let (rule, msg) = if prev.tier == ClassMethodTier::Private
+    |entry, previous| {
+      let (rule, message) = if previous.tier == ClassMethodTier::Private
         && entry.tier == ClassMethodTier::Public
       {
         (
           "ts-public-first",
           format!(
             "Public method '{cls_name}.{}' appears after private method '{}' (line {}).",
-            entry.name, prev.name, prev.line
+            entry.name, previous.name, previous.line
           ),
         )
       } else {
@@ -457,19 +473,19 @@ fn check_ts_class_stepdown(
           "ts-constructor-first",
           format!(
             "Out-of-order callable '{cls_name}.{}' after '{}' (line {}); order class methods as `static` factories -> `constructor()` -> `public` methods -> `#private` methods.",
-            entry.name, prev.name, prev.line
+            entry.name, previous.name, previous.line
           ),
         )
       };
-      let diag = Diagnostic::error(rel, entry.line, rule, msg);
+      let diagnostic = Diagnostic::error(path, entry.line, rule, message);
       match entry.span {
-        Some(span) => diag.with_span(span),
-        None => diag,
+        Some(span) => diagnostic.with_span(span),
+        None => diagnostic,
       }
     },
-    diags,
+    diagnostics,
   );
-  check_ts_class_method_dag(rel, &methods, diags);
+  check_ts_class_method_dag(path, &methods, diagnostics);
 }
 
 fn classify_class_method(
@@ -479,13 +495,15 @@ fn classify_class_method(
     return Some(("constructor".to_owned(), ClassMethodTier::Constructor, method.key.span()));
   }
   match &method.key {
-    PropertyKey::PrivateIdentifier(priv_id) => {
-      Some((format!("#{}", priv_id.name), ClassMethodTier::Private, priv_id.span))
-    }
+    PropertyKey::PrivateIdentifier(private_identifier) => Some((
+      format!("#{}", private_identifier.name),
+      ClassMethodTier::Private,
+      private_identifier.span,
+    )),
     _ => property_key_name(&method.key).map(|(name, span)| {
-      let is_priv =
+      let is_private =
         matches!(method.accessibility, Some(TSAccessibility::Private | TSAccessibility::Protected));
-      let tier = if is_priv {
+      let tier = if is_private {
         ClassMethodTier::Private
       } else if method.r#static {
         ClassMethodTier::Static
@@ -498,9 +516,9 @@ fn classify_class_method(
 }
 
 fn check_ts_class_method_dag(
-  rel: &RepoPath,
+  path: &RepoPath,
   methods: &[TsClassMethod<'_, '_>],
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let nodes: Vec<StepdownNode<'_, u8, TsCallableBody<'_, '_>>> = methods
     .iter()
@@ -521,15 +539,19 @@ fn check_ts_class_method_dag(
     })
     .collect();
   check_tiered_call_dag_stepdown(
-    rel,
+    path,
     "ts-call-stepdown",
     &nodes,
     |callable, tier_names| collect_ts_body_refs(callable, tier_names, true),
-    diags,
+    diagnostics,
   );
 }
 
-fn check_ts_fn_tiers(rel: &RepoPath, items: &[TsFnItem<'_, '_>], diags: &mut Vec<Diagnostic>) {
+fn check_ts_fn_tiers(
+  path: &RepoPath,
+  items: &[TsFnItem<'_, '_>],
+  diagnostics: &mut Vec<Diagnostic>,
+) {
   let nodes: Vec<StepdownNode<'_, u8, TsCallableBody<'_, '_>>> = items
     .iter()
     .map(|item| StepdownNode {
@@ -541,11 +563,11 @@ fn check_ts_fn_tiers(rel: &RepoPath, items: &[TsFnItem<'_, '_>], diags: &mut Vec
     })
     .collect();
   check_tiered_call_dag_stepdown(
-    rel,
+    path,
     "ts-call-stepdown",
     &nodes,
     |callable, tier_names| collect_ts_body_refs(callable, tier_names, false),
-    diags,
+    diagnostics,
   );
 }
 
@@ -556,8 +578,8 @@ fn collect_ts_body_refs(
 ) -> BTreeSet<String> {
   let mut visitor = TsRefCollector { tier_names, same_receiver_only, found: BTreeSet::new() };
   match callable {
-    TsCallableBody::Function(func) => {
-      if let Some(body) = &func.body {
+    TsCallableBody::Function(function) => {
+      if let Some(body) = &function.body {
         visitor.visit_function_body(body);
       }
     }

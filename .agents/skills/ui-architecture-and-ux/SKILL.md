@@ -37,7 +37,7 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   (`createWorkerRenderTransport`, idempotent `ServerInit` reconciliation, initial visibility sync,
   and live contextual `.status-pill` via `createActionStatusPill`), and `workers/client.ts`
   (`workers/tsconfig.json`, `FractalClientSession` WebSocket + `OffscreenCanvas` worker handling
-  `WS_CLOSE_SUPERSEDED` (`4000`) preemption, bounded visible-only backoff, and `seq: 0`
+  `WEBSOCKET_CLOSE_SUPERSEDED` (`4000`) preemption, bounded visible-only backoff, and `seq: 0`
   `CLIENT_RESIZE` replay).
 
 Keep client-only preferences strictly off the WebSocket wire protocol and server render lifecycle:

@@ -22,44 +22,44 @@ fn detects_single_and_multi_hash_suppressions_while_allowing_decoder_report_any(
   ];
   for specimen in rejected {
     let parsed = ruff_python_parser::parse_unchecked_source(specimen, PySourceType::Python);
-    let mut diags = Vec::new();
+    let mut diagnostics = Vec::new();
     check_python_comments_and_suppressions(
       &decoders_path,
       specimen,
       parsed.tokens(),
       true,
-      &mut diags,
+      &mut diagnostics,
     );
     assert!(
-      diags.iter().any(|d| d.rule == "no-suppression" && d.span.is_some()),
-      "expected no-suppression for `{specimen}`, got {diags:?}"
+      diagnostics.iter().any(|d| d.rule == "no-suppression" && d.span.is_some()),
+      "expected no-suppression for `{specimen}`, got {diagnostics:?}"
     );
     assert_eq!(count_python_suppressions(specimen, true), (0, 1), "{specimen}");
   }
 
-  let allowed = "val = decode()  # pyright: ignore[reportAny]\n";
+  let allowed = "value = decode()  # pyright: ignore[reportAny]\n";
   let parsed_ok = ruff_python_parser::parse_unchecked_source(allowed, PySourceType::Python);
-  let mut allowed_diags = Vec::new();
+  let mut allowed_diagnostics = Vec::new();
   check_python_comments_and_suppressions(
     &decoders_path,
     allowed,
     parsed_ok.tokens(),
     true,
-    &mut allowed_diags,
+    &mut allowed_diagnostics,
   );
-  assert!(allowed_diags.is_empty(), "{allowed_diags:?}");
+  assert!(allowed_diagnostics.is_empty(), "{allowed_diagnostics:?}");
   assert_eq!(count_python_suppressions(allowed, true), (1, 0));
 
-  let mut unauth_diags = Vec::new();
+  let mut unauthorized_diagnostics = Vec::new();
   check_python_comments_and_suppressions(
     &other_path,
     allowed,
     parsed_ok.tokens(),
     false,
-    &mut unauth_diags,
+    &mut unauthorized_diagnostics,
   );
-  assert_eq!(unauth_diags.len(), 1);
-  assert_eq!(unauth_diags[0].rule, "no-suppression");
+  assert_eq!(unauthorized_diagnostics.len(), 1);
+  assert_eq!(unauthorized_diagnostics[0].rule, "no-suppression");
   assert_eq!(count_python_suppressions(allowed, false), (0, 1));
 }
 
@@ -73,27 +73,27 @@ fn flags_banners_and_untracked_todos_without_docstrings_or_mid_word_false_positi
 value = \"# type: ignore\"
 ";
   let parsed_clean = ruff_python_parser::parse_unchecked_source(clean, PySourceType::Python);
-  let mut clean_diags = Vec::new();
+  let mut clean_diagnostics = Vec::new();
   check_python_comments_and_suppressions(
     &RepoPath::new("tools/clean.py"),
     clean,
     parsed_clean.tokens(),
     false,
-    &mut clean_diags,
+    &mut clean_diagnostics,
   );
-  assert!(clean_diags.is_empty(), "{clean_diags:?}");
+  assert!(clean_diagnostics.is_empty(), "{clean_diagnostics:?}");
   assert_eq!(count_python_suppressions(clean, false), (0, 0));
 
   let noisy = "# ----- Section -----\n# AUTODOC_TODO_NOTE and FIXME: tighten bound\n";
   let parsed_noisy = ruff_python_parser::parse_unchecked_source(noisy, PySourceType::Python);
-  let mut noisy_diags = Vec::new();
+  let mut noisy_diagnostics = Vec::new();
   check_python_comments_and_suppressions(
     &RepoPath::new("tools/noisy.py"),
     noisy,
     parsed_noisy.tokens(),
     false,
-    &mut noisy_diags,
+    &mut noisy_diagnostics,
   );
-  assert_eq!(noisy_diags.len(), 2, "{noisy_diags:?}");
-  assert!(noisy_diags.iter().all(|d| d.rule == "comment-hygiene" && d.span.is_some()));
+  assert_eq!(noisy_diagnostics.len(), 2, "{noisy_diagnostics:?}");
+  assert!(noisy_diagnostics.iter().all(|d| d.rule == "comment-hygiene" && d.span.is_some()));
 }

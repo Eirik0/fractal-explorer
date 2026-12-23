@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use syn::spanned::Spanned;
-use syn::{Expr, Item, ItemFn, UseTree};
+use syn::{Expr, Item, UseTree};
 
 use crate::diagnostics::{Diagnostic, RepoPath};
 
@@ -63,20 +63,20 @@ const RUST_PRELUDE_AND_PRIMITIVES: &[&str] = &[
 ];
 
 pub(super) fn check_inner_doc_symbols(
-  rel: &RepoPath,
+  path: &RepoPath,
   file: &syn::File,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let doc_lines: Vec<(usize, String)> = file
     .attrs
     .iter()
-    .filter_map(|attr| {
-      if attr.path().is_ident("doc")
-        && let Ok(nv) = attr.meta.require_name_value()
-        && let Expr::Lit(expr_lit) = &nv.value
-        && let syn::Lit::Str(s) = &expr_lit.lit
+    .filter_map(|attribute| {
+      if attribute.path().is_ident("doc")
+        && let Ok(name_value) = attribute.meta.require_name_value()
+        && let Expr::Lit(expression_literal) = &name_value.value
+        && let syn::Lit::Str(s) = &expression_literal.lit
       {
-        Some((attr.span().start().line, s.value()))
+        Some((attribute.span().start().line, s.value()))
       } else {
         None
       }
@@ -87,14 +87,14 @@ pub(super) fn check_inner_doc_symbols(
   }
   let known = collect_declared_and_imported_symbols(&file.items);
   for (line, doc) in doc_lines {
-    for sym in extract_intra_doc_brackets(&doc) {
-      let root = sym.split("::").next().unwrap_or(&sym);
+    for symbol in extract_intra_doc_brackets(&doc) {
+      let root = symbol.split("::").next().unwrap_or(&symbol);
       if !root.is_empty() && !known.contains(root) {
-        diags.push(Diagnostic::error(
-          rel,
+        diagnostics.push(Diagnostic::error(
+          path,
           line,
           "rust-doc-symbol",
-          format!("Module doc reference `[{sym}]` does not match any symbol in `{rel}`."),
+          format!("Module doc reference `[{symbol}]` does not match any symbol in `{path}`."),
         ));
       }
     }
@@ -112,12 +112,12 @@ fn collect_declared_and_imported_symbols(items: &[Item]) -> BTreeSet<String> {
       Item::Enum(e) => {
         names.insert(e.ident.to_string());
       }
-      Item::Fn(ItemFn { sig, .. }) => {
-        names.insert(sig.ident.to_string());
+      Item::Fn(item_fn) => {
+        names.insert(item_fn.sig.ident.to_string());
       }
       Item::Macro(m) => {
-        if let Some(ident) = &m.ident {
-          names.insert(ident.to_string());
+        if let Some(identifier) = &m.ident {
+          names.insert(identifier.to_string());
         }
       }
       Item::Mod(m) => {
@@ -163,29 +163,29 @@ fn collect_use_leaf_names(tree: &UseTree, out: &mut BTreeSet<String>) {
 fn extract_intra_doc_brackets(line: &str) -> Vec<String> {
   let bytes = line.as_bytes();
   let mut out = Vec::new();
-  let mut idx = 0;
+  let mut index = 0;
   let mut in_backticks = false;
-  while idx < bytes.len() {
-    if bytes[idx] == b'`' {
+  while index < bytes.len() {
+    if bytes[index] == b'`' {
       in_backticks = !in_backticks;
-      idx += 1;
+      index += 1;
       continue;
     }
     if !in_backticks
-      && bytes[idx] == b'['
-      && (idx == 0 || bytes[idx - 1] != b'#')
-      && let Some(rel_end) = line[idx + 1..].find(']')
+      && bytes[index] == b'['
+      && (index == 0 || bytes[index - 1] != b'#')
+      && let Some(relative_end) = line[index + 1..].find(']')
     {
-      let close = idx + 1 + rel_end;
+      let close = index + 1 + relative_end;
       let next = bytes.get(close + 1).copied();
-      let raw_inner = line[idx + 1..close].trim().trim_matches('`');
+      let raw_inner = line[index + 1..close].trim().trim_matches('`');
       if !matches!(next, Some(b'(' | b':' | b'[')) && is_plausible_rust_symbol(raw_inner) {
         out.push(raw_inner.trim_end_matches("()").to_owned());
       }
-      idx = close + 1;
+      index = close + 1;
       continue;
     }
-    idx += 1;
+    index += 1;
   }
   out
 }
@@ -195,8 +195,13 @@ fn is_plausible_rust_symbol(raw: &str) -> bool {
   !cleaned.is_empty()
     && !matches!(cleaned, "x" | "X")
     && !cleaned.starts_with('!')
-    && cleaned.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
-    && cleaned.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == ':')
+    && cleaned
+      .chars()
+      .next()
+      .is_some_and(|character| character.is_ascii_alphabetic() || character == '_')
+    && cleaned
+      .chars()
+      .all(|character| character.is_ascii_alphanumeric() || character == '_' || character == ':')
 }
 
 #[cfg(test)]

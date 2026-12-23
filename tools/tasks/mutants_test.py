@@ -41,13 +41,13 @@ def test_cli_skips_empty_rust_diff_and_reports_usage_or_missing_binary(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-  err = io.StringIO()
-  assert mutants.run_cli(["--unknown"], repo_root=tmp_path, err_stream=err) == 2
-  assert "Usage:" in err.getvalue()
+  error = io.StringIO()
+  assert mutants.run_cli(["--unknown"], repo_root=tmp_path, error_stream=error) == 2
+  assert "Usage:" in error.getvalue()
 
-  bad_jobs_err = io.StringIO()
-  assert mutants.run_cli(["--jobs", "0"], repo_root=tmp_path, err_stream=bad_jobs_err) == 1
-  assert "Invalid --jobs value" in bad_jobs_err.getvalue()
+  bad_jobs_error = io.StringIO()
+  assert mutants.run_cli(["--jobs", "0"], repo_root=tmp_path, error_stream=bad_jobs_error) == 1
+  assert "Invalid --jobs value" in bad_jobs_error.getvalue()
 
   def fake_empty_diff(_repo: Path, _base: str) -> str:
     return ""
@@ -62,16 +62,18 @@ def test_cli_skips_empty_rust_diff_and_reports_usage_or_missing_binary(
 
   def fake_missing_exe(name: str, **_kwargs: object) -> str:
     if name == "cargo-mutants":
-      msg = "missing cargo-mutants"
-      raise FileNotFoundError(msg)
+      message = "missing cargo-mutants"
+      raise FileNotFoundError(message)
     return "/usr/bin/cargo"
 
   monkeypatch.setattr(mutants, "collect_rust_diff", fake_non_empty_diff)
   monkeypatch.setattr(git_cli, "resolve_executable", fake_missing_exe)
-  missing_err = io.StringIO()
-  assert mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, err_stream=missing_err) == 1
-  assert "Install cargo-mutants locally" in missing_err.getvalue()
-  assert "--version" not in missing_err.getvalue()
+  missing_error = io.StringIO()
+  assert (
+    mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, error_stream=missing_error) == 1
+  )
+  assert "Install cargo-mutants locally" in missing_error.getvalue()
+  assert "--version" not in missing_error.getvalue()
 
   ci_dir = tmp_path / ".github"
   ci_dir.mkdir(parents=True, exist_ok=True)
@@ -79,24 +81,26 @@ def test_cli_skips_empty_rust_diff_and_reports_usage_or_missing_binary(
     '[toolchains.cargo-mutants]\nwith = { tool = "cargo-mutants@27.1.0" }\n',
     encoding="utf-8",
   )
-  pinned_missing_err = io.StringIO()
+  pinned_missing_error = io.StringIO()
   assert (
-    mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, err_stream=pinned_missing_err)
+    mutants.run_cli(
+      ["--base", "origin/main"], repo_root=tmp_path, error_stream=pinned_missing_error
+    )
     == 1
   )
-  assert "cargo install --locked cargo-mutants --version 27.1.0" in pinned_missing_err.getvalue()
+  assert "cargo install --locked cargo-mutants --version 27.1.0" in pinned_missing_error.getvalue()
 
   def fake_missing_cargo(name: str, **_kwargs: object) -> str:
-    msg = f"Required executable '{name}' was not found in absolute PATH directories"
-    raise FileNotFoundError(msg)
+    message = f"Required executable '{name}' was not found in absolute PATH directories"
+    raise FileNotFoundError(message)
 
   monkeypatch.setattr(git_cli, "resolve_executable", fake_missing_cargo)
-  missing_cargo_err = io.StringIO()
+  missing_cargo_error = io.StringIO()
   assert (
-    mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, err_stream=missing_cargo_err)
+    mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, error_stream=missing_cargo_error)
     == 1
   )
-  assert "Install cargo-mutants locally" not in missing_cargo_err.getvalue()
+  assert "Install cargo-mutants locally" not in missing_cargo_error.getvalue()
 
 
 def test_collect_rust_diff_and_run_cargo_mutants_pass_temp_diff_and_map_exit_codes(
@@ -115,6 +119,9 @@ def test_collect_rust_diff_and_run_cargo_mutants_pass_temp_diff_and_map_exit_cod
     '[workspace]\nmembers = ["crates/core", "crates/engine"]\n',
     encoding="utf-8",
   )
+  cargo_dir = tmp_path / ".cargo"
+  cargo_dir.mkdir(parents=True)
+  (cargo_dir / "mutants.toml").write_text('output = "target/mutants.out"\n', encoding="utf-8")
   monkeypatch.setattr(git_cli, "git_check_output", fake_git_output)
   diff_text = mutants.collect_rust_diff(tmp_path, "origin/main")
   assert "+pub fn x() {}" in diff_text
@@ -134,33 +141,34 @@ def test_collect_rust_diff_and_run_cargo_mutants_pass_temp_diff_and_map_exit_cod
     ),
   ]
 
-  captured_cmds: list[list[str]] = []
+  captured_commands: list[list[str]] = []
   captured_diffs: list[str] = []
   next_exit = 0
 
   def fake_resolve(name: str, **_kwargs: object) -> str:
     return f"/opt/bin/{name}"
 
-  def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-    captured_cmds.append(cmd)
-    diff_file = Path(cmd[cmd.index("--in-diff") + 1])
+  def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    assert (tmp_path / "target" / "mutants.out").is_dir()
+    captured_commands.append(command)
+    diff_file = Path(command[command.index("--in-diff") + 1])
     raw_bytes = diff_file.read_bytes()
     assert b"\r\n" not in raw_bytes
     captured_diffs.append(raw_bytes.decode("utf-8"))
-    return subprocess.CompletedProcess(cmd, next_exit)
+    return subprocess.CompletedProcess(command, next_exit)
 
   monkeypatch.setattr(git_cli, "resolve_executable", fake_resolve)
   monkeypatch.setattr(mutants.subprocess, "run", fake_run)
 
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=4, err_stream=io.StringIO()) == 0
-  assert captured_cmds[0][:3] == ["/opt/bin/cargo", "mutants", "--in-diff"]
-  assert captured_cmds[0][4:] == ["-j", "4", "--jobserver=true"]
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=4, error_stream=io.StringIO()) == 0
+  assert captured_commands[0][:3] == ["/opt/bin/cargo", "mutants", "--in-diff"]
+  assert captured_commands[0][4:] == ["-j", "4", "--jobserver=true"]
   assert captured_diffs == [diff_text]
 
   next_exit = 2
-  fail_err = io.StringIO()
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2, err_stream=fail_err) == 1
-  assert "exited with code 2" in fail_err.getvalue()
+  fail_error = io.StringIO()
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2, error_stream=fail_error) == 1
+  assert "exited with code 2" in fail_error.getvalue()
 
 
 def test_run_cargo_mutants_enforces_pinned_version_parity_with_ci_toml(
@@ -176,31 +184,31 @@ def test_run_cargo_mutants_enforces_pinned_version_parity_with_ci_toml(
   assert mutants.read_pinned_mutants_version(tmp_path) == "27.1.0"
 
   reported_version = "cargo-mutants 27.1.0\n"
-  invoked_cmds: list[list[str]] = []
+  invoked_commands: list[list[str]] = []
 
   def fake_resolve(name: str, **_kwargs: object) -> str:
     return f"/opt/bin/{name}"
 
-  def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-    invoked_cmds.append(cmd)
-    if "--version" in cmd:
-      return subprocess.CompletedProcess(cmd, 0, stdout=reported_version, stderr="")
-    return subprocess.CompletedProcess(cmd, 0)
+  def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    invoked_commands.append(command)
+    if "--version" in command:
+      return subprocess.CompletedProcess(command, 0, stdout=reported_version, stderr="")
+    return subprocess.CompletedProcess(command, 0)
 
   monkeypatch.setattr(git_cli, "resolve_executable", fake_resolve)
   monkeypatch.setattr(mutants.subprocess, "run", fake_run)
 
   diff_text = "diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs\n"
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2, err_stream=io.StringIO()) == 0
-  assert invoked_cmds[0] == ["/opt/bin/cargo", "mutants", "--version"]
-  assert "--in-diff" in invoked_cmds[1]
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2, error_stream=io.StringIO()) == 0
+  assert invoked_commands[0] == ["/opt/bin/cargo", "mutants", "--version"]
+  assert "--in-diff" in invoked_commands[1]
 
   reported_version = "cargo-mutants 26.0.0\n"
   with pytest.raises(
     RuntimeError,
     match=r"local '26\.0\.0' != pinned '27\.1\.0'.*--version 27\.1\.0",
   ):
-    mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2, err_stream=io.StringIO())
+    mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2, error_stream=io.StringIO())
 
 
 @pytest.mark.live_repo

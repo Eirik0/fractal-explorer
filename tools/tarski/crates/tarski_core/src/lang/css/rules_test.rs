@@ -2,18 +2,18 @@ use super::super::parser::parse_stylesheet;
 use super::{analyze_stylesheet, check_var_parity};
 use crate::diagnostics::{Diagnostic, RepoPath, apply_text_edits, select_non_overlapping_edits};
 
-fn lint_css(src: &str) -> Vec<Diagnostic> {
+fn lint_css(source: &str) -> Vec<Diagnostic> {
   let path = RepoPath::new("src/app.css");
-  let sheet = parse_stylesheet(src);
-  let mut diags = Vec::new();
-  let usage = analyze_stylesheet(&path, src, &sheet, &mut diags);
-  check_var_parity(&path, src, &usage.references, &usage.defined, &mut diags);
-  diags
+  let sheet = parse_stylesheet(source);
+  let mut diagnostics = Vec::new();
+  let usage = analyze_stylesheet(&path, source, &sheet, &mut diagnostics);
+  check_var_parity(&path, source, &usage.references, &usage.defined, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
 fn valid_modern_css_passes_with_zero_diagnostics() {
-  let src = "\
+  let source = "\
 :root {
   color-scheme: dark;
   --fg: #fff;
@@ -44,22 +44,22 @@ fn valid_modern_css_passes_with_zero_diagnostics() {
   }
 }
 ";
-  assert!(lint_css(src).is_empty(), "unexpected diagnostics: {:?}", lint_css(src));
+  assert!(lint_css(source).is_empty(), "unexpected diagnostics: {:?}", lint_css(source));
 }
 
 #[test]
 fn flags_important_with_exact_byte_span() {
-  let src = ".btn { color: red !important; }\n";
-  let diags = lint_css(src);
-  assert_eq!(diags.len(), 1);
-  assert_eq!(diags[0].rule, "css-no-important");
-  let span = diags[0].span.unwrap();
-  assert_eq!(&src[span.start()..span.end()], "!important");
+  let source = ".btn { color: red !important; }\n";
+  let diagnostics = lint_css(source);
+  assert_eq!(diagnostics.len(), 1);
+  assert_eq!(diagnostics[0].rule, "css-no-important");
+  let span = diagnostics[0].span.unwrap();
+  assert_eq!(&source[span.start()..span.end()], "!important");
 }
 
 #[test]
 fn flags_duplicate_property_and_duplicate_selector_in_same_scope() {
-  let src = "\
+  let source = "\
 .card {
   color: white;
   color: black;
@@ -68,28 +68,28 @@ fn flags_duplicate_property_and_duplicate_selector_in_same_scope() {
   display: block;
 }
 ";
-  let diags = lint_css(src);
-  assert!(diags.iter().any(|d| d.rule == "css-duplicate-property"));
-  assert!(diags.iter().any(|d| d.rule == "css-duplicate-selector"));
+  let diagnostics = lint_css(source);
+  assert!(diagnostics.iter().any(|d| d.rule == "css-duplicate-property"));
+  assert!(diagnostics.iter().any(|d| d.rule == "css-duplicate-selector"));
 }
 
 #[test]
 fn flags_unknown_property_and_recess_order_violation() {
-  let src = "\
+  let source = "\
 .box {
   color: white;
   display: flex;
   bogus-prop: 1;
 }
 ";
-  let diags = lint_css(src);
-  assert!(diags.iter().any(|d| d.rule == "css-property-order"));
-  assert!(diags.iter().any(|d| d.rule == "css-unknown-property"));
+  let diagnostics = lint_css(source);
+  assert!(diagnostics.iter().any(|d| d.rule == "css-property-order"));
+  assert!(diagnostics.iter().any(|d| d.rule == "css-unknown-property"));
 }
 
 #[test]
 fn flags_legacy_colors_zero_lengths_uppercase_and_collapsible_hex() {
-  let src = "\
+  let source = "\
 .bad {
   margin: 0px;
   color: #FFF;
@@ -98,24 +98,25 @@ fn flags_legacy_colors_zero_lengths_uppercase_and_collapsible_hex() {
   outline-color: rgb(1, 2, 3);
 }
 ";
-  let diags = lint_css(src);
-  let value_diags: Vec<_> = diags.iter().filter(|d| d.rule == "css-value-hygiene").collect();
-  assert_eq!(value_diags.len(), 5, "got: {value_diags:?}");
+  let diagnostics = lint_css(source);
+  let value_diagnostics: Vec<_> =
+    diagnostics.iter().filter(|d| d.rule == "css-value-hygiene").collect();
+  assert_eq!(value_diagnostics.len(), 5, "got: {value_diagnostics:?}");
 }
 
 #[test]
 fn flags_undefined_var_reference_including_nested_calc() {
-  let src = ".x { width: calc(var(--missing-width) / 2); }\n";
-  let diags = lint_css(src);
-  assert_eq!(diags.len(), 1);
-  assert_eq!(diags[0].rule, "css-var-parity");
-  let span = diags[0].span.unwrap();
-  assert_eq!(&src[span.start()..span.end()], "--missing-width");
+  let source = ".x { width: calc(var(--missing-width) / 2); }\n";
+  let diagnostics = lint_css(source);
+  assert_eq!(diagnostics.len(), 1);
+  assert_eq!(diagnostics[0].rule, "css-var-parity");
+  let span = diagnostics[0].span.unwrap();
+  assert_eq!(&source[span.start()..span.end()], "--missing-width");
 }
 
 #[test]
-fn css_property_order_slot_permutes_around_custom_props_comments_and_missing_semicolons() {
-  let src = "\
+fn css_property_order_slot_permutes_around_custom_properties_comments_and_missing_semicolons() {
+  let source = "\
 .card {
   /* Foreground token */
   color: white; /* fg note */
@@ -129,10 +130,13 @@ fn css_property_order_slot_permutes_around_custom_props_comments_and_missing_sem
   display: flex
 }
 ";
-  let diags = lint_css(src);
-  assert!(diags.iter().all(|d| d.rule == "css-property-order" && !d.edits.is_empty()), "{diags:?}");
-  let edits = select_non_overlapping_edits(src, &RepoPath::new("src/app.css"), &diags);
-  let fixed = apply_text_edits(src, &edits).unwrap();
+  let diagnostics = lint_css(source);
+  assert!(
+    diagnostics.iter().all(|d| d.rule == "css-property-order" && !d.edits.is_empty()),
+    "{diagnostics:?}"
+  );
+  let edits = select_non_overlapping_edits(source, &RepoPath::new("src/app.css"), &diagnostics);
+  let fixed = apply_text_edits(source, &edits).unwrap();
   let expected = "\
 .card {
   display: flex;
@@ -159,7 +163,7 @@ fn css_property_order_slot_permutes_around_custom_props_comments_and_missing_sem
   display: flex;
 }
 ";
-  let banner_diags = lint_css(with_banner);
-  assert_eq!(banner_diags.len(), 1);
-  assert!(banner_diags[0].edits.is_empty(), "mid-block banner must stay diagnostic-only");
+  let banner_diagnostics = lint_css(with_banner);
+  assert_eq!(banner_diagnostics.len(), 1);
+  assert!(banner_diagnostics[0].edits.is_empty(), "mid-block banner must stay diagnostic-only");
 }

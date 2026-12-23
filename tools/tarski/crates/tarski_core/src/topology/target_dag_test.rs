@@ -53,7 +53,7 @@ demo_widget_allowed_in_exempt_dictionary
 "#;
   let vfs = RepoVfs::from_utf8_memory(parse_txtar(archive));
 
-  let cfg = TarskiConfig {
+  let config = TarskiConfig {
     general: GeneralConfig {
       project_manifest_path: RepoPath::new("project.toml"),
       ..GeneralConfig::default()
@@ -100,41 +100,51 @@ demo_widget_allowed_in_exempt_dictionary
     ..TarskiConfig::default()
   };
 
-  let mut diags = Vec::new();
-  check_target_dag_and_portability(&vfs, &cfg, &mut diags).expect("dag check");
-  let rules: BTreeSet<&str> = diags.iter().map(|d| d.rule.as_str()).collect();
+  let mut diagnostics = Vec::new();
+  check_target_dag_and_portability(&vfs, &config, &mut diagnostics).expect("dag check");
+  let rules: BTreeSet<&str> = diagnostics.iter().map(|d| d.rule.as_str()).collect();
 
   assert!(
     rules.contains("target-dag-cycle"),
-    "expected cycle across deps + artifact_deps in tool-a <-> tool-b: {diags:?}"
+    "expected cycle across deps + artifact_deps in tool-a <-> tool-b: {diagnostics:?}"
   );
-  assert!(rules.contains("target-dag-stratum"), "expected S1 -> S0 deps stratum error: {diags:?}");
-  assert!(rules.contains("target-dag-unowned"), "expected unowned root Cargo.toml hit: {diags:?}");
+  assert!(
+    rules.contains("target-dag-stratum"),
+    "expected S1 -> S0 deps stratum error: {diagnostics:?}"
+  );
+  assert!(
+    rules.contains("target-dag-unowned"),
+    "expected unowned root Cargo.toml hit: {diagnostics:?}"
+  );
   assert_eq!(
-    diags
+    diagnostics
       .iter()
       .filter(|d| d.rule == "target-dag-unowned")
       .map(|d| d.file.as_str())
       .collect::<Vec<_>>(),
     vec!["Cargo.toml"],
-    "expected only Cargo.toml to be unowned: {diags:?}"
+    "expected only Cargo.toml to be unowned: {diagnostics:?}"
   );
   assert!(
-    diags.iter().any(|d| d.rule == "target-dag-cargo-sync" && d.message.contains("app-engine")),
-    "expected missing app-engine -> app-core deps edge: {diags:?}"
+    diagnostics
+      .iter()
+      .any(|d| d.rule == "target-dag-cargo-sync" && d.message.contains("app-engine")),
+    "expected missing app-engine -> app-core deps edge: {diagnostics:?}"
   );
   assert!(
-    diags.iter().any(|d| d.rule == "target-dag-cargo-sync" && d.message.contains("stray_tool")),
-    "expected unregistered S0 crate stray_tool to trigger target-dag-cargo-sync: {diags:?}"
+    diagnostics
+      .iter()
+      .any(|d| d.rule == "target-dag-cargo-sync" && d.message.contains("stray_tool")),
+    "expected unregistered S0 crate stray_tool to trigger target-dag-cargo-sync: {diagnostics:?}"
   );
   assert!(
-    diags.iter().any(|d| d.rule == "target-dag-python-sync" && d.span.is_some()),
-    "expected spanned missing tool-b -> tool-a deps edge (even after PEP 701 nested-quote f-string): {diags:?}"
+    diagnostics.iter().any(|d| d.rule == "target-dag-python-sync" && d.span.is_some()),
+    "expected spanned missing tool-b -> tool-a deps edge (even after PEP 701 nested-quote f-string): {diagnostics:?}"
   );
   assert_eq!(
-    diags.iter().filter(|d| d.rule == "project-portability").count(),
+    diagnostics.iter().filter(|d| d.rule == "project-portability").count(),
     1,
-    "expected portability hit only on tools/a/helper.py (not exempt dictionary): {diags:?}"
+    "expected portability hit only on tools/a/helper.py (not exempt dictionary): {diagnostics:?}"
   );
 }
 
@@ -146,7 +156,7 @@ fn emits_target_dag_paths_without_panicking_on_empty_escaping_or_trailing_slash_
     ("crates/app_core/src/lib.rs", "pub fn ok() {}\n"),
   ]);
   let project_path = RepoPath::new("project.toml");
-  let cfg = TarskiConfig {
+  let config = TarskiConfig {
     general: GeneralConfig {
       project_manifest_path: project_path.clone(),
       ..GeneralConfig::default()
@@ -178,17 +188,17 @@ fn emits_target_dag_paths_without_panicking_on_empty_escaping_or_trailing_slash_
     ..TarskiConfig::default()
   };
 
-  let mut batch_diags = Vec::new();
-  check_target_dag_and_portability(&vfs, &cfg, &mut batch_diags).expect("batch dag check");
-  let mut single_diags = Vec::new();
-  check_target_dag_and_portability_file(&vfs, &cfg, &project_path, &mut single_diags)
+  let mut batch_diagnostics = Vec::new();
+  check_target_dag_and_portability(&vfs, &config, &mut batch_diagnostics).expect("batch dag check");
+  let mut single_diagnostics = Vec::new();
+  check_target_dag_and_portability_file(&vfs, &config, &project_path, &mut single_diagnostics)
     .expect("single-file dag check");
 
-  for diags in [&batch_diags, &single_diags] {
+  for diagnostics in [&batch_diagnostics, &single_diagnostics] {
     for target_id in ["empty-manifest", "escaping-manifest", "trailing-slash-manifest"] {
       assert!(
-        diags.iter().any(|d| d.rule == "target-dag-paths" && d.message.contains(target_id)),
-        "expected target-dag-paths diagnostic for {target_id}: {diags:?}"
+        diagnostics.iter().any(|d| d.rule == "target-dag-paths" && d.message.contains(target_id)),
+        "expected target-dag-paths diagnostic for {target_id}: {diagnostics:?}"
       );
     }
   }

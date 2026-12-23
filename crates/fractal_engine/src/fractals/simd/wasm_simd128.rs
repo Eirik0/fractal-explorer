@@ -34,9 +34,9 @@ pub(super) fn mandelbrot_4(
   max_iterations: u32,
   mut should_interrupt: impl FnMut() -> bool,
 ) -> Option<[u32; 4]> {
-  let lo = mandelbrot_2([points[0], points[1]], max_iterations, &mut should_interrupt)?;
-  let hi = mandelbrot_2([points[2], points[3]], max_iterations, &mut should_interrupt)?;
-  Some([lo[0], lo[1], hi[0], hi[1]])
+  let low = mandelbrot_2([points[0], points[1]], max_iterations, &mut should_interrupt)?;
+  let high = mandelbrot_2([points[2], points[3]], max_iterations, &mut should_interrupt)?;
+  Some([low[0], low[1], high[0], high[1]])
 }
 
 #[target_feature(enable = "simd128")]
@@ -46,9 +46,9 @@ pub(super) fn julia_4(
   max_iterations: u32,
   mut should_interrupt: impl FnMut() -> bool,
 ) -> Option<[u32; 4]> {
-  let lo = julia_2(julia, [points[0], points[1]], max_iterations, &mut should_interrupt)?;
-  let hi = julia_2(julia, [points[2], points[3]], max_iterations, &mut should_interrupt)?;
-  Some([lo[0], lo[1], hi[0], hi[1]])
+  let low = julia_2(julia, [points[0], points[1]], max_iterations, &mut should_interrupt)?;
+  let high = julia_2(julia, [points[2], points[3]], max_iterations, &mut should_interrupt)?;
+  Some([low[0], low[1], high[0], high[1]])
 }
 
 #[inline]

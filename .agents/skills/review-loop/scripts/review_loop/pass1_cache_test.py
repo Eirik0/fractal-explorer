@@ -7,13 +7,13 @@ from typing import cast
 from review_loop.digest import build_structural_digest
 from review_loop.git_diff import collect_changes, is_valid_git_tree, run_git
 from review_loop.pass1_cache import (
-  PASS1_CACHE_REL_PATH,
+  PASS1_CACHE_PATH,
   maybe_short_circuit_round2,
   persist_pass1_cache,
   refresh_pass1_cache_after_arbiter,
   resolve_pass2_inputs,
 )
-from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_cmd
+from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_command
 
 
 def test_pass1_cache_round_trips_tree_sha_notes_and_short_circuits_non_logic_deltas(
@@ -37,17 +37,17 @@ def test_pass1_cache_round_trips_tree_sha_notes_and_short_circuits_non_logic_del
     },
   )
 
-  res_same = resolve_pass2_inputs(
+  same_result = resolve_pass2_inputs(
     full_bundle, prior_fixes="No edits yet.", prior_digest=None, repo_root=repo
   )
-  assert res_same.exact_delta is True
-  assert res_same.prior_snap is not None
-  assert res_same.prior_snap["architectural_notes"] == ["Keep Space pure."]
+  assert same_result.exact_delta is True
+  assert same_result.prior_snapshot is not None
+  assert same_result.prior_snapshot["architectural_notes"] == ["Keep Space pure."]
   pass2_digest = build_structural_digest(
-    full_bundle, repo_root=repo, prior_snapshot=res_same.prior_snap
+    full_bundle, repo_root=repo, prior_snapshot=same_result.prior_snapshot
   )
   empty_report = maybe_short_circuit_round2(
-    res_same.review_bundle, pass2_digest, force_round2=False
+    same_result.review_bundle, pass2_digest, force_round2=False
   )
   assert empty_report is not None
   assert empty_report["skipped_reason"] == "empty_pass2_delta"
@@ -56,24 +56,24 @@ def test_pass1_cache_round_trips_tree_sha_notes_and_short_circuits_non_logic_del
   ]
 
   (repo / "README.md").write_text("# Docs\n", encoding="utf-8")
-  dict_dir = repo / "tools" / "dictionaries"
-  dict_dir.mkdir(parents=True)
-  (dict_dir / "domain.txt").write_text("subpixel\n", encoding="utf-8")
-  res_docs = resolve_pass2_inputs(
+  dictionary_dir = repo / "tools" / "dictionaries"
+  dictionary_dir.mkdir(parents=True)
+  (dictionary_dir / "domain.txt").write_text("subpixel\n", encoding="utf-8")
+  docs_result = resolve_pass2_inputs(
     collect_changes("main...", repo_root=repo),
     prior_fixes="Doc edits.",
     prior_digest=None,
     repo_root=repo,
   )
-  assert res_docs.exact_delta is True
+  assert docs_result.exact_delta is True
   doc_report = maybe_short_circuit_round2(
-    res_docs.review_bundle, pass2_digest, force_round2=False, repo_root=repo
+    docs_result.review_bundle, pass2_digest, force_round2=False, repo_root=repo
   )
   assert doc_report is not None
   assert doc_report["skipped_reason"] == "non_logic_pass2_delta"
   assert (
     maybe_short_circuit_round2(
-      res_docs.review_bundle, pass2_digest, force_round2=True, repo_root=repo
+      docs_result.review_bundle, pass2_digest, force_round2=True, repo_root=repo
     )
     is None
   )
@@ -82,7 +82,7 @@ def test_pass1_cache_round_trips_tree_sha_notes_and_short_circuits_non_logic_del
   proofs_dir = repo / "docs" / "proofs"
   proofs_dir.mkdir(parents=True)
   (proofs_dir / "math_01.md").write_text("# Proof\n", encoding="utf-8")
-  res_proof = resolve_pass2_inputs(
+  proof_result = resolve_pass2_inputs(
     collect_changes("main...", repo_root=repo),
     prior_fixes="Proof edit.",
     prior_digest=None,
@@ -90,7 +90,7 @@ def test_pass1_cache_round_trips_tree_sha_notes_and_short_circuits_non_logic_del
   )
   assert (
     maybe_short_circuit_round2(
-      res_proof.review_bundle, pass2_digest, force_round2=False, repo_root=repo
+      proof_result.review_bundle, pass2_digest, force_round2=False, repo_root=repo
     )
     is None
   )
@@ -99,7 +99,7 @@ def test_pass1_cache_round_trips_tree_sha_notes_and_short_circuits_non_logic_del
   agents_dir = repo / ".agents" / "skills" / "review-loop"
   agents_dir.mkdir(parents=True)
   (agents_dir / "SKILL.md").write_text("# Skill\n", encoding="utf-8")
-  res_skill = resolve_pass2_inputs(
+  skill_result = resolve_pass2_inputs(
     collect_changes("main...", repo_root=repo),
     prior_fixes="Skill edit.",
     prior_digest=None,
@@ -107,14 +107,14 @@ def test_pass1_cache_round_trips_tree_sha_notes_and_short_circuits_non_logic_del
   )
   assert (
     maybe_short_circuit_round2(
-      res_skill.review_bundle, pass2_digest, force_round2=False, repo_root=repo
+      skill_result.review_bundle, pass2_digest, force_round2=False, repo_root=repo
     )
     is None
   )
 
   (agents_dir / "SKILL.md").unlink()
   (core_dir / "space_test.rs").write_text("#[test]\nfn ok() {}\n", encoding="utf-8")
-  res_test = resolve_pass2_inputs(
+  test_result = resolve_pass2_inputs(
     collect_changes("main...", repo_root=repo),
     prior_fixes="Added test.",
     prior_digest=None,
@@ -122,7 +122,7 @@ def test_pass1_cache_round_trips_tree_sha_notes_and_short_circuits_non_logic_del
   )
   assert (
     maybe_short_circuit_round2(
-      res_test.review_bundle, pass2_digest, force_round2=False, repo_root=repo
+      test_result.review_bundle, pass2_digest, force_round2=False, repo_root=repo
     )
     is None
   )
@@ -151,18 +151,18 @@ def test_pass1_cache_retains_multi_slot_baselines_and_never_short_circuits_agent
   persist_pass1_cache(repo, head_bundle, build_structural_digest(head_bundle, repo_root=repo))
 
   (repo / "AGENTS.md").write_text("# Constitutional Rules\n", encoding="utf-8")
-  res_agents_md = resolve_pass2_inputs(
+  agents_md_result = resolve_pass2_inputs(
     collect_changes("main...", repo_root=repo),
     prior_fixes="Updated AGENTS.md.",
     prior_digest=None,
     repo_root=repo,
   )
-  assert res_agents_md.exact_delta is True
-  assert res_agents_md.prior_snap is not None
-  assert res_agents_md.prior_snap["architectural_notes"] == ["Keep Space pure."]
+  assert agents_md_result.exact_delta is True
+  assert agents_md_result.prior_snapshot is not None
+  assert agents_md_result.prior_snapshot["architectural_notes"] == ["Keep Space pure."]
   assert (
     maybe_short_circuit_round2(
-      res_agents_md.review_bundle, digest, force_round2=False, repo_root=repo
+      agents_md_result.review_bundle, digest, force_round2=False, repo_root=repo
     )
     is None
   )
@@ -174,13 +174,13 @@ def test_pass1_cache_falls_back_on_corruption_or_branch_mismatch(tmp_path: Path)
   digest = build_structural_digest(full_bundle, repo_root=repo)
   meta = persist_pass1_cache(repo, full_bundle, digest)
 
-  cache_path = repo / PASS1_CACHE_REL_PATH
+  cache_path = repo / PASS1_CACHE_PATH
   cache_path.write_text("{corrupt", encoding="utf-8")
-  res_corrupt = resolve_pass2_inputs(
+  corrupt_result = resolve_pass2_inputs(
     full_bundle, prior_fixes="Retry.", prior_digest=None, repo_root=repo
   )
-  assert res_corrupt.exact_delta is False
-  assert res_corrupt.prior_snap is None
+  assert corrupt_result.exact_delta is False
+  assert corrupt_result.prior_snapshot is None
 
   base_rev = run_git(repo, "merge-base", "main", "HEAD").strip()
   cache_path.write_text(
@@ -198,11 +198,11 @@ def test_pass1_cache_falls_back_on_corruption_or_branch_mismatch(tmp_path: Path)
     ),
     encoding="utf-8",
   )
-  res_other_branch = resolve_pass2_inputs(
+  other_branch_result = resolve_pass2_inputs(
     full_bundle, prior_fixes="Retry.", prior_digest=None, repo_root=repo
   )
-  assert res_other_branch.exact_delta is False
-  assert res_other_branch.prior_snap is None
+  assert other_branch_result.exact_delta is False
+  assert other_branch_result.prior_snapshot is None
 
 
 def _seed_feature_repo(tmp_path: Path) -> tuple[Path, Path]:
@@ -211,7 +211,7 @@ def _seed_feature_repo(tmp_path: Path) -> tuple[Path, Path]:
   core_dir.mkdir(parents=True)
   (core_dir / "space.rs").write_text("pub struct Space;\n", encoding="utf-8")
   git_commit_all(repo, "init")
-  run_git_cmd(repo, "switch", "-c", "cache-branch")
+  run_git_command(repo, "switch", "-c", "cache-branch")
   (core_dir / "space.rs").write_text("pub struct Space;\npub fn step() {}\n", encoding="utf-8")
   git_commit_all(repo, "add step")
   return repo, core_dir

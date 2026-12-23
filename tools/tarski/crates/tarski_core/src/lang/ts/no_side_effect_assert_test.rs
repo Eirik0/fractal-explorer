@@ -5,13 +5,13 @@ use oxc_span::SourceType;
 use super::check;
 use crate::diagnostics::{Diagnostic, RepoPath};
 
-fn run_assert(src: &str) -> Vec<Diagnostic> {
+fn run_assert(source: &str) -> Vec<Diagnostic> {
   let allocator = Allocator::default();
-  let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
+  let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
   assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
-  let mut diags = Vec::new();
-  check(&RepoPath::new("src/demo.ts"), src, &parsed.program, &mut diags);
-  diags
+  let mut diagnostics = Vec::new();
+  check(&RepoPath::new("src/demo.ts"), source, &parsed.program, &mut diagnostics);
+  diagnostics
 }
 
 #[test]
@@ -39,7 +39,7 @@ assert(Number.isFinite(computeNextValue()), 'nested call');
 invariant(count++ > 0, 'update');
 checks.assert((x = 1) === 1, 'assign');
 ";
-  let diags = run_assert(bad);
-  assert_eq!(diags.len(), 4, "got: {diags:?}");
-  assert!(diags.iter().all(|d| d.rule == "ts-no-side-effect-assert" && d.span.is_some()));
+  let diagnostics = run_assert(bad);
+  assert_eq!(diagnostics.len(), 4, "got: {diagnostics:?}");
+  assert!(diagnostics.iter().all(|d| d.rule == "ts-no-side-effect-assert" && d.span.is_some()));
 }

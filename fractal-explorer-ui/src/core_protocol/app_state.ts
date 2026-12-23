@@ -2,8 +2,8 @@ import {
   type AppStateSnapshot,
   DEFAULT_JULIA_CX,
   DEFAULT_JULIA_CY,
-  DEFAULT_PANEL_BG_COLOR,
-  DEFAULT_PANEL_FG_COLOR,
+  DEFAULT_PANEL_BACKGROUND_COLOR,
+  DEFAULT_PANEL_FOREGROUND_COLOR,
   DEFAULT_PANEL_OPACITY,
   type JuliaParams,
   type PanelThemeState,
@@ -31,7 +31,7 @@ export type AppStateSource = "local" | "server";
 
 export type AppStateListener = (
   next: AppStateSnapshot,
-  prev: AppStateSnapshot,
+  previous: AppStateSnapshot,
   source: AppStateSource,
 ) => void;
 
@@ -70,8 +70,8 @@ export function createInitialAppState(init: ServerInit): AppStateSnapshot {
   return {
     panelTheme: {
       opacity: DEFAULT_PANEL_OPACITY,
-      background: DEFAULT_PANEL_BG_COLOR,
-      foreground: DEFAULT_PANEL_FG_COLOR,
+      background: DEFAULT_PANEL_BACKGROUND_COLOR,
+      foreground: DEFAULT_PANEL_FOREGROUND_COLOR,
     },
     highDpi: true,
     indicators: DEFAULT_INDICATOR_SETTINGS,
@@ -113,18 +113,18 @@ export function reconcileServerInit(current: AppStateSnapshot, init: ServerInit)
 }
 
 export function bindTransportSync(store: AppStateStore, transport: RenderTransport): () => void {
-  return store.subscribe((next, prev, source) => {
+  return store.subscribe((next, previous, source) => {
     if (source !== "local") return;
-    if (next.fractal !== prev.fractal) {
+    if (next.fractal !== previous.fractal) {
       transport.sendClientMessage({
         type: CLIENT_FRACTAL_SETTINGS,
         fractal: next.fractal,
       });
     }
     if (
-      next.maxIterations !== prev.maxIterations
-      || next.strategy !== prev.strategy
-      || next.passMask !== prev.passMask
+      next.maxIterations !== previous.maxIterations
+      || next.strategy !== previous.strategy
+      || next.passMask !== previous.passMask
     ) {
       transport.sendClientMessage({
         type: CLIENT_RENDER_SETTINGS,
@@ -133,19 +133,19 @@ export function bindTransportSync(store: AppStateStore, transport: RenderTranspo
         passMask: next.passMask,
       });
     }
-    if (next.threads.threadCount !== prev.threads.threadCount) {
+    if (next.threads.threadCount !== previous.threads.threadCount) {
       transport.sendClientMessage({
         type: CLIENT_THREAD_SETTINGS,
         threadCount: next.threads.threadCount,
       });
     }
-    if (next.palette !== prev.palette) {
+    if (next.palette !== previous.palette) {
       transport.sendClientMessage({
         type: CLIENT_COLOR_SETTINGS,
         palette: next.palette,
       });
     }
-    if (next.indicators !== prev.indicators) {
+    if (next.indicators !== previous.indicators) {
       transport.sendIndicatorSettings(next.indicators);
     }
   });
@@ -308,10 +308,10 @@ export class AppStateStore {
   }
 
   #commit(next: AppStateSnapshot, source: AppStateSource): void {
-    const prev = this.#state;
+    const previous = this.#state;
     this.#state = next;
     for (const listener of this.#listeners) {
-      listener(next, prev, source);
+      listener(next, previous, source);
     }
   }
 }

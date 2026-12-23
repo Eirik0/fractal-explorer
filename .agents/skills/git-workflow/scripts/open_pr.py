@@ -72,26 +72,26 @@ def run_open_pr(
   streams: tuple[TextIO, TextIO] | None = None,
 ) -> int:
   """Validate inputs, create a pull request via gh when available, or print a compare URL."""
-  out_stream, err_stream = streams if streams is not None else (sys.stdout, sys.stderr)
+  out_stream, error_stream = streams if streams is not None else (sys.stdout, sys.stderr)
   cleaned_title = title.strip()
   if not cleaned_title:
-    msg = "Pull request --title must not be empty"
-    raise ValueError(msg)
+    message = "Pull request --title must not be empty"
+    raise ValueError(message)
   _read_body_file(body_file)
 
   effective_root = repo_root if repo_root is not None else Path.cwd()
   context = resolve_pr_context(effective_root, base_override=base_override)
-  gh_result = _try_gh_cli(context, cleaned_title, body_file, err_stream)
+  gh_result = _try_gh_cli(context, cleaned_title, body_file, error_stream)
   if gh_result is not None:
     out_stream.write(f"{gh_result}\n")
     return 0
 
   if context.base is None:
-    msg = (
+    message = (
       "Unable to determine remote default branch; "
       "run 'git remote set-head origin --auto' or pass '--base <branch>'"
     )
-    raise ValueError(msg)
+    raise ValueError(message)
 
   url = build_compare_url(context.repo_ref, context.base, context.head, cleaned_title)
   out_stream.write(f"{url}\n")
@@ -103,17 +103,19 @@ def resolve_pr_context(
   base_override: str | None = None,
 ) -> PrContext:
   """Resolve origin metadata, base/head branches, and verify HEAD is pushed to origin."""
-  remote_res = _run_git(repo_root, "remote", "get-url", DEFAULT_REMOTE)
-  if remote_res.returncode != 0:
-    msg = f"Unable to read URL for Git remote '{DEFAULT_REMOTE}'"
-    raise ValueError(msg)
-  repo_ref = parse_remote_url(remote_res.stdout)
+  remote_result = _run_git(repo_root, "remote", "get-url", DEFAULT_REMOTE)
+  if remote_result.returncode != 0:
+    message = f"Unable to read URL for Git remote '{DEFAULT_REMOTE}'"
+    raise ValueError(message)
+  repo_ref = parse_remote_url(remote_result.stdout)
 
-  head_res = _run_git(repo_root, "symbolic-ref", "--quiet", "--short", "--end-of-options", "HEAD")
-  raw_head = head_res.stdout.strip()
-  if head_res.returncode != 0 or not raw_head:
-    msg = "Detached HEAD; switch to a feature branch before opening a pull request"
-    raise ValueError(msg)
+  head_result = _run_git(
+    repo_root, "symbolic-ref", "--quiet", "--short", "--end-of-options", "HEAD"
+  )
+  raw_head = head_result.stdout.strip()
+  if head_result.returncode != 0 or not raw_head:
+    message = "Detached HEAD; switch to a feature branch before opening a pull request"
+    raise ValueError(message)
   head = _validate_git_name(raw_head, "HEAD branch")
 
   base = (
@@ -122,8 +124,10 @@ def resolve_pr_context(
     else _detect_remote_base(repo_root, DEFAULT_REMOTE)
   )
   if base is not None and head == base:
-    msg = f"Current branch '{head}' matches base branch '{base}'; switch to a feature branch first"
-    raise ValueError(msg)
+    message = (
+      f"Current branch '{head}' matches base branch '{base}'; switch to a feature branch first"
+    )
+    raise ValueError(message)
 
   local_sha = _run_git(
     repo_root, "rev-parse", "--verify", "--end-of-options", "HEAD"
@@ -138,11 +142,11 @@ def resolve_pr_context(
   )
   remote_sha = remote_ref.stdout.strip()
   if remote_ref.returncode != 0 or remote_sha != local_sha:
-    msg = (
+    message = (
       f"Branch '{head}' is not synced with '{DEFAULT_REMOTE}/{head}'; "
       f"run 'git push -u {DEFAULT_REMOTE} HEAD' first"
     )
-    raise ValueError(msg)
+    raise ValueError(message)
 
   return PrContext(repo_ref=repo_ref, base=base, head=head)
 
@@ -156,12 +160,12 @@ def parse_remote_url(remote_url: str) -> RepoRef:
     raw_path = parsed.path
   else:
     if "\\" in trimmed or _has_windows_drive_prefix(trimmed):
-      msg = f"Local filesystem path is not a GitHub remote URL: '{remote_url}'"
-      raise ValueError(msg)
+      message = f"Local filesystem path is not a GitHub remote URL: '{remote_url}'"
+      raise ValueError(message)
     scp_parsed = _parse_scp_remote(trimmed)
     if scp_parsed is None:
-      msg = f"Unsupported Git remote URL format: '{remote_url}'"
-      raise ValueError(msg)
+      message = f"Unsupported Git remote URL format: '{remote_url}'"
+      raise ValueError(message)
     host, raw_path = scp_parsed
 
   normalized_host = host.lower()
@@ -174,10 +178,12 @@ def parse_remote_url(remote_url: str) -> RepoRef:
   if (
     not normalized_host
     or len(parts) != EXPECTED_REPO_PARTS
-    or any(not part or part in {".", ".."} or any(ch.isspace() for ch in part) for part in parts)
+    or any(
+      not part or part in {".", ".."} or any(char.isspace() for char in part) for part in parts
+    )
   ):
-    msg = f"Expected '<host>/<owner>/<repo>' in Git remote URL: '{remote_url}'"
-    raise ValueError(msg)
+    message = f"Expected '<host>/<owner>/<repo>' in Git remote URL: '{remote_url}'"
+    raise ValueError(message)
 
   return RepoRef(host=normalized_host, owner=parts[0], repo=parts[1])
 
@@ -241,12 +247,12 @@ def _read_body_file(body_file: Path) -> str:
   try:
     raw = body_file.read_text(encoding="utf-8")
   except (OSError, UnicodeDecodeError) as exc:
-    msg = f"Unable to read UTF-8 pull request --body-file '{body_file}': {exc}"
-    raise ValueError(msg) from exc
+    message = f"Unable to read UTF-8 pull request --body-file '{body_file}': {exc}"
+    raise ValueError(message) from exc
   body = raw.strip()
   if not body:
-    msg = f"Pull request --body-file is empty: '{body_file}'"
-    raise ValueError(msg)
+    message = f"Pull request --body-file is empty: '{body_file}'"
+    raise ValueError(message)
   return body
 
 
@@ -321,7 +327,7 @@ def _run_gh(gh_bin: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _detect_remote_base(repo_root: Path, remote: str) -> str | None:
-  sym_res = _run_git(
+  symbolic_result = _run_git(
     repo_root,
     "symbolic-ref",
     "--quiet",
@@ -329,10 +335,10 @@ def _detect_remote_base(repo_root: Path, remote: str) -> str | None:
     "--end-of-options",
     f"refs/remotes/{remote}/HEAD",
   )
-  sym_ref = sym_res.stdout.strip()
+  symbolic_ref = symbolic_result.stdout.strip()
   prefix = f"{remote}/"
-  if sym_res.returncode == 0 and sym_ref.startswith(prefix):
-    return _validate_git_name(sym_ref.removeprefix(prefix), "remote default branch")
+  if symbolic_result.returncode == 0 and symbolic_ref.startswith(prefix):
+    return _validate_git_name(symbolic_ref.removeprefix(prefix), "remote default branch")
 
   for candidate in FALLBACK_BASE_BRANCHES:
     if (
@@ -353,9 +359,9 @@ def _detect_remote_base(repo_root: Path, remote: str) -> str | None:
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
   run_env = (
     {
-      key: val
-      for key, val in os.environ.items()
-      if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and val == "")
+      key: value
+      for key, value in os.environ.items()
+      if key not in GIT_REPO_ENV_VARS and not (os.name == "nt" and value == "")
     }
     if (os.environ.keys() & GIT_REPO_ENV_VARS)
     else None
@@ -382,21 +388,23 @@ def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def _resolve_required_executable(name: str) -> str:
   resolved = try_resolve_executable(name)
   if resolved is None:
-    msg = f"Required executable '{name}' was not found in absolute PATH directories"
-    raise FileNotFoundError(msg)
+    message = f"Required executable '{name}' was not found in absolute PATH directories"
+    raise FileNotFoundError(message)
   return resolved
 
 
 def _validate_git_name(value: str, label: str) -> str:
   cleaned = value.strip()
   if not cleaned or cleaned.startswith("-") or ".." in cleaned or not _is_safe_git_name(cleaned):
-    msg = f"Invalid git {label}: '{value}'"
-    raise ValueError(msg)
+    message = f"Invalid git {label}: '{value}'"
+    raise ValueError(message)
   return cleaned
 
 
 def _is_safe_git_name(value: str) -> bool:
-  return bool(value) and all(ch.isascii() and (ch.isalnum() or ch in "_./-") for ch in value)
+  return bool(value) and all(
+    char.isascii() and (char.isalnum() or char in "_./-") for char in value
+  )
 
 
 def _has_windows_drive_prefix(value: str) -> bool:
@@ -410,14 +418,14 @@ def _has_windows_drive_prefix(value: str) -> bool:
 
 
 def _parse_scp_remote(value: str) -> tuple[str, str] | None:
-  left, sep, raw_path = value.partition(":")
+  left, separator, raw_path = value.partition(":")
   if (
-    not sep
+    not separator
     or not left
     or not raw_path
     or "/" in left
-    or any(ch.isspace() for ch in left)
-    or any(ch in "\r\n" for ch in raw_path)
+    or any(char.isspace() for char in left)
+    or any(char in "\r\n" for char in raw_path)
   ):
     return None
   if "@" not in left:

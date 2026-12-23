@@ -31,9 +31,9 @@ fn parse_args_defaults_and_flags() {
 
 #[test]
 fn cli_option_mode_predicates() {
-  let default_opts = ServerCliOptions { port: None, no_open: false };
-  assert!(default_opts.uses_single_instance());
-  assert!(default_opts.uses_idle_exit());
+  let default_options = ServerCliOptions { port: None, no_open: false };
+  assert!(default_options.uses_single_instance());
+  assert!(default_options.uses_idle_exit());
 
   let explicit_port = ServerCliOptions { port: Some(4000), no_open: false };
   assert!(!explicit_port.uses_single_instance());

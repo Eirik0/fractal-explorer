@@ -5,7 +5,7 @@ from pathlib import Path
 from review_loop.digest import build_structural_digest
 from review_loop.digest_scanners import collect_workflow_triggers
 from review_loop.git_diff import collect_changes
-from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_cmd
+from review_loop.testing.git_repo import git_commit_all, init_git_repo, run_git_command
 
 
 def test_python_ast_signatures_constants_and_boundary_decoder_suppressions(tmp_path: Path) -> None:
@@ -14,23 +14,23 @@ def test_python_ast_signatures_constants_and_boundary_decoder_suppressions(tmp_p
   (repo / "tarski.toml").write_text(
     '[general]\nagents_md_path = "AGENTS.md"\nagents_md_soft_max_bytes = 15000\n'
     "agents_md_hard_max_bytes = 22000\n"
-    "max_directory_stems = 12\nmax_doc_fence_columns = 100\n"
+    "max_dir_stems = 12\nmax_doc_fence_columns = 100\n"
     'waivers_path = "tarski_waivers.toml"\n\n'
     '[framework_topology]\nallowed_suppression_paths = ["tools/ci/decoders.py"]\n',
     encoding="utf-8",
   )
-  wf_dir = repo / ".github" / "workflows"
-  wf_dir.mkdir(parents=True)
-  (wf_dir / "ci.yaml").write_text("name: CI\non:\n  pull_request:\n", encoding="utf-8")
+  workflows_dir = repo / ".github" / "workflows"
+  workflows_dir.mkdir(parents=True)
+  (workflows_dir / "ci.yaml").write_text("name: CI\non:\n  pull_request:\n", encoding="utf-8")
   git_commit_all(repo, "init")
 
-  run_git_cmd(repo, "switch", "-c", "scan-python")
+  run_git_command(repo, "switch", "-c", "scan-python")
   (repo / "AGENTS.md").write_text(
     "Mention #[expect(foo)] and oxlint-disable in prose only.\n", encoding="utf-8"
   )
-  dec_dir = repo / "tools" / "ci"
-  dec_dir.mkdir(parents=True)
-  (dec_dir / "decoders.py").write_text(
+  decoders_dir = repo / "tools" / "ci"
+  decoders_dir.mkdir(parents=True)
+  (decoders_dir / "decoders.py").write_text(
     "import json\ndef load_json(raw: str) -> object:\n"
     "  _ = raw  # pyright: ignore[reportAny, reportGeneralTypeIssues]\n"
     "  return json.loads(raw)  # pyright: ignore[reportAny]\n",

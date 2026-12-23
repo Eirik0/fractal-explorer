@@ -7,19 +7,19 @@ use crate::config::TarskiConfig;
 use crate::diagnostics::{Diagnostic, RepoPath};
 use crate::rules::comments::{is_test_like_path, is_test_suite_path};
 
-fn run_hygiene(rel: &str, src: &str) -> Vec<Diagnostic> {
+fn run_hygiene(path: &str, source: &str) -> Vec<Diagnostic> {
   let allocator = Allocator::default();
-  let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
+  let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
   assert_eq!(parsed.diagnostics.len(), 0, "parse failed: {:?}", parsed.diagnostics);
-  let mut diags = Vec::new();
+  let mut diagnostics = Vec::new();
   check_ts_ast_hygiene(
-    (&RepoPath::new(rel), src),
+    (&RepoPath::new(path), source),
     &parsed.program,
     &TarskiConfig::default(),
-    TsHygieneScope { is_test: is_test_like_path(rel), is_test_suite: is_test_suite_path(rel) },
-    &mut diags,
+    TsHygieneScope { is_test: is_test_like_path(path), is_test_suite: is_test_suite_path(path) },
+    &mut diagnostics,
   );
-  diags
+  diagnostics
 }
 
 #[test]
@@ -31,7 +31,7 @@ fn validates_narrow_boundary_directive_and_flags_named_vs_positional_homogeneous
     "// oxlint-disable-next-line typescript/no-explicit-any -- wrong rule"
   ));
 
-  let src = r"
+  let source = r"
 export function namedTuple(): [x: number, y: number] {
   return [1, 2];
 }
@@ -40,9 +40,9 @@ export function positionalTuple(): [number, number] {
   return [1, 2];
 }
 ";
-  let diags = run_hygiene("web-ui/src/coords.ts", src);
-  assert_eq!(diags.len(), 1, "{diags:?}");
-  assert_eq!(diags[0].rule, "ts-no-homogeneous-tuple");
+  let diagnostics = run_hygiene("web-ui/src/coords.ts", source);
+  assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+  assert_eq!(diagnostics[0].rule, "ts-no-homogeneous-tuple");
 }
 
 #[test]
@@ -71,8 +71,8 @@ function modulePrivate(a: boolean, b: boolean): boolean {
 
 export const useFlags = (flags: Flags): boolean => modulePrivate(flags.render, flags.split);
 ";
-  let valid_diags = run_hygiene("web-ui/src/overlay.ts", valid);
-  assert!(valid_diags.is_empty(), "{valid_diags:?}");
+  let valid_diagnostics = run_hygiene("web-ui/src/overlay.ts", valid);
+  assert!(valid_diagnostics.is_empty(), "{valid_diagnostics:?}");
 
   let invalid = r"
 export function setModes(fast: boolean, strict: boolean): void {
@@ -100,18 +100,18 @@ export class Controller {
   }
 }
 ";
-  let bad_diags = run_hygiene("web-ui/src/bad.ts", invalid);
+  let bad_diagnostics = run_hygiene("web-ui/src/bad.ts", invalid);
   assert_eq!(
-    bad_diags.iter().filter(|d| d.rule == "no-ambiguous-bool-params").count(),
+    bad_diagnostics.iter().filter(|d| d.rule == "no-ambiguous-bool-params").count(),
     3,
-    "{bad_diags:?}"
+    "{bad_diagnostics:?}"
   );
   assert_eq!(
-    bad_diags.iter().filter(|d| d.rule == "no-nested-named-fns").count(),
+    bad_diagnostics.iter().filter(|d| d.rule == "no-nested-named-fns").count(),
     2,
-    "{bad_diags:?}"
+    "{bad_diagnostics:?}"
   );
 
-  let test_diags = run_hygiene("web-ui/src/bad_test.ts", invalid);
-  assert!(test_diags.is_empty(), "{test_diags:?}");
+  let test_diagnostics = run_hygiene("web-ui/src/bad_test.ts", invalid);
+  assert!(test_diagnostics.is_empty(), "{test_diagnostics:?}");
 }

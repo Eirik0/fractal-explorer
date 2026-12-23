@@ -5,16 +5,16 @@ import {
 } from "./runtime/web_worker_api.ts";
 
 export const COI_RELOAD_STORAGE_KEY = "fractal-explorer:coi-reloaded";
-export const COI_SW_URL = "./sw.js";
-const SW_READY_TIMEOUT_MS = 4_000;
+export const COI_SERVICE_WORKER_URL = "./sw.js";
+const SERVICE_WORKER_READY_TIMEOUT_MS = 4_000;
 
-export const FALLBACK_REASON_NO_SAB =
+export const FALLBACK_REASON_NO_SHARED_ARRAY_BUFFER =
   "Single-threaded mode: SharedArrayBuffer is unavailable in this browser.";
-export const FALLBACK_REASON_NO_SW =
+export const FALLBACK_REASON_NO_SERVICE_WORKER =
   "Single-threaded mode: Service Workers are unavailable (private browsing or restricted context).";
 export const FALLBACK_REASON_BYPASSED =
   "Single-threaded mode: cross-origin isolation was bypassed (reload normally to enable multi-threading).";
-export const FALLBACK_REASON_SW_FAILED =
+export const FALLBACK_REASON_SERVICE_WORKER_FAILED =
   "Single-threaded mode: cross-origin isolation did not activate (reload to retry, or exit private/restricted mode).";
 
 export interface CoiStorageLike {
@@ -65,7 +65,7 @@ export async function bootstrapCrossOriginIsolation(
       return {
         mode: WEB_MODE_SINGLE,
         reloading: false,
-        fallbackReason: FALLBACK_REASON_NO_SAB,
+        fallbackReason: FALLBACK_REASON_NO_SHARED_ARRAY_BUFFER,
       };
     }
     return { mode: WEB_MODE_THREADED, reloading: false };
@@ -77,7 +77,7 @@ export async function bootstrapCrossOriginIsolation(
     return {
       mode: WEB_MODE_SINGLE,
       reloading: false,
-      fallbackReason: FALLBACK_REASON_NO_SW,
+      fallbackReason: FALLBACK_REASON_NO_SERVICE_WORKER,
     };
   }
 
@@ -90,12 +90,12 @@ async function registerAndReloadOnce(
 ): Promise<CoiBootstrapResult> {
   let registration: CoiServiceWorkerRegistrationLike;
   try {
-    registration = await serviceWorker.register(COI_SW_URL);
+    registration = await serviceWorker.register(COI_SERVICE_WORKER_URL);
   } catch {
     return {
       mode: WEB_MODE_SINGLE,
       reloading: false,
-      fallbackReason: FALLBACK_REASON_SW_FAILED,
+      fallbackReason: FALLBACK_REASON_SERVICE_WORKER_FAILED,
     };
   }
 
@@ -122,16 +122,19 @@ async function registerAndReloadOnce(
     return {
       mode: WEB_MODE_SINGLE,
       reloading: false,
-      fallbackReason: FALLBACK_REASON_SW_FAILED,
+      fallbackReason: FALLBACK_REASON_SERVICE_WORKER_FAILED,
     };
   }
 
-  const activated = await waitForActivation(registration, env.timeoutMs ?? SW_READY_TIMEOUT_MS);
+  const activated = await waitForActivation(
+    registration,
+    env.timeoutMs ?? SERVICE_WORKER_READY_TIMEOUT_MS,
+  );
   if (!activated || !writeReloadMarker(env.storage)) {
     return {
       mode: WEB_MODE_SINGLE,
       reloading: false,
-      fallbackReason: FALLBACK_REASON_SW_FAILED,
+      fallbackReason: FALLBACK_REASON_SERVICE_WORKER_FAILED,
     };
   }
 

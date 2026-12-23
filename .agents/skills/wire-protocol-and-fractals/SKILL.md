@@ -85,19 +85,19 @@ frame words stay aligned.
      `NonZeroU32` thread counts), and HTTP/WS glue (`1`-in-flight `rAF`-locked `FrameAckGate` backed
      by `tokio::sync::watch`) in `fractal_server`.
    - Preserve `WebSocketUpgrade` DoS limits (`256 KiB` `max_frame_size` and `max_message_size`,
-     bounded write buffers), explicit `CloseFrame(WS_CLOSE_SUPERSEDED, "Superseded by another tab")`
-     preemption in `crates/fractal_server/src/main.rs` (`stream_fractal` /
-     `handle_incoming_messages` / `send_frames` via `WS_CLOSE_SUPERSEDED` emitted from `wire.rs`
-     `[[contracts]]`, draining `&mut receiver` up to `WS_CLOSE_HANDSHAKE_TIMEOUT` (`200 ms`) until
-     client `Close` echo or EOF so unread client commands never trigger TCP `RST` that wipes
-     `CloseFrame(4000)`), visibility/focus-gated reconnect with `seq: 0` cached `CLIENT_RESIZE`
-     replay in `src/server/{connection_controller,main}.ts` and
-     `src/server/workers/{client,client_api}.ts` (using integer `10..12` worker-local control tags
-     disjoint from Rust string `ServerMessage` tags), and `ServerAuth`
-     (`crates/fractal_server/src/server/auth.rs`): 256-bit `getrandom` launch/session tokens,
-     one-time `GET /launch?token=<hex>` -> `303` to `/` setting port-scoped `fractal_token_<port>`
-     (`HttpOnly; SameSite=Strict; Path=/`), strict `Host == 127.0.0.1:<port>` and
-     `Origin == http://127.0.0.1:<port>` validation (with `#[cfg(debug_assertions)]`-only Vite
+     bounded write buffers), explicit
+     `CloseFrame(WEBSOCKET_CLOSE_SUPERSEDED, "Superseded by another tab")` preemption in
+     `crates/fractal_server/src/main.rs` (`stream_fractal` / `handle_incoming_messages` /
+     `send_frames` via `WEBSOCKET_CLOSE_SUPERSEDED` emitted from `wire.rs` `[[contracts]]`, draining
+     `&mut receiver` up to `WEBSOCKET_CLOSE_HANDSHAKE_TIMEOUT` (`200 ms`) until client `Close` echo
+     or EOF so unread client commands never trigger TCP `RST` that wipes `CloseFrame(4000)`),
+     visibility/focus-gated reconnect with `seq: 0` cached `CLIENT_RESIZE` replay in
+     `src/server/{connection_controller,main}.ts` and `src/server/workers/{client,client_api}.ts`
+     (using integer `10..12` worker-local control tags disjoint from Rust string `ServerMessage`
+     tags), and `ServerAuth` (`crates/fractal_server/src/server/auth.rs`): 256-bit `getrandom`
+     launch/session tokens, one-time `GET /launch?token=<hex>` -> `303` to `/` setting port-scoped
+     `fractal_token_<port>` (`HttpOnly; SameSite=Strict; Path=/`), strict `Host == 127.0.0.1:<port>`
+     and `Origin == http://127.0.0.1:<port>` validation (with `#[cfg(debug_assertions)]`-only Vite
      dev-proxy `Origin == http://127.0.0.1:5173` + `x-fractal-dev-token`), and strict HTTP
      security + COOP/COEP/CORP headers via `apply_security_headers`.
 5. **Dual-host `fractal_wasm` & `src/web/` invariants (`crates/fractal_wasm/src/` &

@@ -139,7 +139,7 @@ pub extern "C" fn init_runtime(max_threads: u32, max_pages: u32) -> u32 {
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI ServerInit UTF-8 buffer pointer")]
 pub extern "C" fn server_init_json_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.server_init_json().as_ptr() as usize)
+  RUNTIME.get().map_or(0, |runtime| runtime.server_init_json().as_ptr() as usize)
 }
 
 /// Returns the byte length of the serialized `ServerMessage::Init` UTF-8 JSON buffer (`0` before
@@ -148,7 +148,7 @@ pub extern "C" fn server_init_json_ptr() -> usize {
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI ServerInit UTF-8 buffer length")]
 pub extern "C" fn server_init_json_len() -> u32 {
-  RUNTIME.get().map_or(0, |rt| u32::try_from(rt.server_init_json().len()).unwrap_or(0))
+  RUNTIME.get().map_or(0, |runtime| u32::try_from(runtime.server_init_json().len()).unwrap_or(0))
 }
 
 /// Returns the 4-byte-aligned linear-memory offset of the `i32` Coordinator futex doorbell (`0`
@@ -157,16 +157,16 @@ pub extern "C" fn server_init_json_len() -> u32 {
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI Coordinator futex doorbell pointer")]
 pub extern "C" fn doorbell_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.doorbell().as_i32_ptr() as usize)
+  RUNTIME.get().map_or(0, |runtime| runtime.doorbell().as_i32_ptr() as usize)
 }
 
-/// Returns the 4-byte-aligned linear-memory offset of `CommandRing`'s `[write_idx, read_idx,
+/// Returns the 4-byte-aligned linear-memory offset of `CommandRing`'s `[write_index, read_index,
 /// invalid_count]` `u32[3]` header (`0` before `initRuntime`).
 #[unsafe(export_name = "commandRingHeaderPtr")]
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI CommandRing header pointer")]
 pub extern "C" fn command_ring_header_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.command_ring().header_ptr() as usize)
+  RUNTIME.get().map_or(0, |runtime| runtime.command_ring().header_ptr() as usize)
 }
 
 /// Returns the 4-byte-aligned linear-memory offset of `CommandRing`'s per-slot byte-length `u32`
@@ -175,7 +175,7 @@ pub extern "C" fn command_ring_header_ptr() -> usize {
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI CommandRing lengths pointer")]
 pub extern "C" fn command_ring_lengths_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.command_ring().lengths_ptr() as usize)
+  RUNTIME.get().map_or(0, |runtime| runtime.command_ring().lengths_ptr() as usize)
 }
 
 /// Returns the linear-memory offset of `CommandRing`'s contiguous UTF-8 slot payload arena (`0`
@@ -184,7 +184,7 @@ pub extern "C" fn command_ring_lengths_ptr() -> usize {
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI CommandRing payload arena pointer")]
 pub extern "C" fn command_ring_bytes_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.command_ring().bytes_ptr() as usize)
+  RUNTIME.get().map_or(0, |runtime| runtime.command_ring().bytes_ptr() as usize)
 }
 
 /// Returns the 4-byte-aligned linear-memory offset of `SharedFrameSlot`'s `[state, sent_seq,
@@ -193,7 +193,7 @@ pub extern "C" fn command_ring_bytes_ptr() -> usize {
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI SharedFrameSlot control pointer")]
 pub extern "C" fn frame_slot_control_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.frame_slot().control_ptr() as usize)
+  RUNTIME.get().map_or(0, |runtime| runtime.frame_slot().control_ptr() as usize)
 }
 
 /// Returns the 8-byte-aligned linear-memory offset of `SharedFrameSlot`'s `u32[23]` descriptor
@@ -202,7 +202,7 @@ pub extern "C" fn frame_slot_control_ptr() -> usize {
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI SharedFrameSlot descriptor header pointer")]
 pub extern "C" fn frame_slot_header_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.frame_slot().header_ptr() as usize)
+  RUNTIME.get().map_or(0, |runtime| runtime.frame_slot().header_ptr() as usize)
 }
 
 /// Returns the 4-byte-aligned linear-memory offset of `SharedFrameSlot`'s dirty-tile `u32` quads
@@ -211,7 +211,7 @@ pub extern "C" fn frame_slot_header_ptr() -> usize {
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI SharedFrameSlot dirty-tiles pointer")]
 pub extern "C" fn frame_slot_tiles_ptr() -> usize {
-  RUNTIME.get().map_or(0, |rt| rt.frame_slot().tiles_ptr() as usize)
+  RUNTIME.get().map_or(0, |runtime| runtime.frame_slot().tiles_ptr() as usize)
 }
 
 /// Runs the blocking Coordinator loop on the Coordinator Web Worker until `requestShutdown`.
@@ -219,8 +219,8 @@ pub extern "C" fn frame_slot_tiles_ptr() -> usize {
 #[unsafe(export_name = "runCoordinatorLoop")]
 #[expect(unsafe_code, reason = "exports C ABI blocking Coordinator Web Worker loop")]
 pub extern "C" fn run_coordinator_loop() {
-  if let Some(rt) = RUNTIME.get() {
-    rt.run_coordinator_loop();
+  if let Some(runtime) = RUNTIME.get() {
+    runtime.run_coordinator_loop();
   }
 }
 
@@ -229,10 +229,10 @@ pub extern "C" fn run_coordinator_loop() {
 #[unsafe(export_name = "runWorkerLoop")]
 #[expect(unsafe_code, reason = "exports C ABI blocking Compute Web Worker loop")]
 pub extern "C" fn run_worker_loop(worker_id: u32) {
-  if let Some(rt) = RUNTIME.get()
+  if let Some(runtime) = RUNTIME.get()
     && let Ok(id) = usize::try_from(worker_id)
   {
-    rt.run_worker_loop(id);
+    runtime.run_worker_loop(id);
   }
 }
 
@@ -243,10 +243,10 @@ pub extern "C" fn run_worker_loop(worker_id: u32) {
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI single-threaded cooperative render step")]
 pub extern "C" fn step_cooperative_slice(budget_micros: u32) -> u32 {
-  let Some(rt) = RUNTIME.get() else {
+  let Some(runtime) = RUNTIME.get() else {
     return 0;
   };
-  rt.step_cooperative_slice(budget_micros, &read_slice_clock_us) as u32
+  runtime.step_cooperative_slice(budget_micros, &read_slice_clock_us) as u32
 }
 
 /// Records `acked_seq` from single-threaded `rAF` presentation and flushes any held pending frame
@@ -256,15 +256,15 @@ pub extern "C" fn step_cooperative_slice(budget_micros: u32) -> u32 {
 #[must_use]
 #[expect(unsafe_code, reason = "exports C ABI single-threaded rAF frame-ack and flush step")]
 pub extern "C" fn ack_cooperative_frame(acked_seq: u32) -> u32 {
-  RUNTIME.get().map_or(0, |rt| u32::from(rt.ack_cooperative_frame(acked_seq)))
+  RUNTIME.get().map_or(0, |runtime| u32::from(runtime.ack_cooperative_frame(acked_seq)))
 }
 
 /// Signals the Coordinator and all Compute Workers to exit cleanly without `worker.terminate()`.
 #[unsafe(export_name = "requestShutdown")]
 #[expect(unsafe_code, reason = "exports C ABI graceful worker-pool shutdown trigger")]
 pub extern "C" fn request_shutdown() {
-  if let Some(rt) = RUNTIME.get() {
-    rt.request_shutdown();
+  if let Some(runtime) = RUNTIME.get() {
+    runtime.request_shutdown();
   }
 }
 

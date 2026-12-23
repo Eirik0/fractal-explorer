@@ -10,9 +10,23 @@ use super::{
   run_digest_json,
 };
 
+const SAMPLE_ROADMAP: &str = "\
+# Roadmap
+
+## Phase 1 — Done
+- [x] Shipped
+
+## Phase 2 — Active
+### Phase 2a — Done
+- [x] Workspace
+  detail
+### Phase 2b — Active
+- [ ] Split UI
+";
+
 #[test]
 fn extracts_rust_and_ts_ast_signatures_imports_constants_governance_and_roadmaps() {
-  let req = DigestRequest {
+  let request = DigestRequest {
     file_pairs: vec![
       FilePairInput {
         path: "crates/app_state/src/wire.rs".to_owned(),
@@ -66,41 +80,30 @@ export const decode = (v: unknown): Foo => v as Foo;
     roadmap_files: vec![RoadmapFileInput {
       heading_level: 2,
       heading_prefix: "Phase ".to_owned(),
-      text: "\
-# Roadmap
-
-## Phase 1 — Done
-- [x] Shipped
-
-## Phase 2 — Active
-### Phase 2a — Done
-- [x] Workspace
-  detail
-### Phase 2b — Active
-- [ ] Split UI
-"
-      .to_owned(),
+      text: SAMPLE_ROADMAP.to_owned(),
     }],
     target_rev: String::new(),
     workspace_crates: BTreeSet::from(["app_core".to_owned()]),
   };
 
-  let resp = evaluate_digest(&req, &BTreeSet::new());
-  assert_eq!(resp.governance_delta.get("rust_expect"), Some(&1));
-  assert_eq!(resp.governance_delta.get("ts_boundary_suppressions"), Some(&1));
-  assert_eq!(resp.governance_delta.get("dictionary_entries"), Some(&2));
-  assert!(resp.signature_deltas.iter().any(|s| s.contains("[&mut self | lifetime | callback]")));
-  assert!(resp.signature_deltas.iter().any(|s| s.contains("export function send")));
-  assert!(resp.added_imports.iter().any(|i| i.contains("use app_core::Point")));
-  assert!(resp.constants.iter().any(|c| c.rendered.contains("MAX_COLOR_STEPS = 4096")));
-  assert!(resp.constants.iter().any(|c| c.rendered.contains("MAX_COLOR_STEPS = 1000")));
-  assert!(resp.roadmap_horizon.contains("### Phase 2b — Active"));
-  assert!(!resp.roadmap_horizon.contains("Phase 2a"));
+  let response = evaluate_digest(&request, &BTreeSet::new());
+  assert_eq!(response.governance_delta.get("rust_expect"), Some(&1));
+  assert_eq!(response.governance_delta.get("ts_boundary_suppressions"), Some(&1));
+  assert_eq!(response.governance_delta.get("dictionary_entries"), Some(&2));
+  assert!(
+    response.signature_deltas.iter().any(|s| s.contains("[&mut self | lifetime | callback]"))
+  );
+  assert!(response.signature_deltas.iter().any(|s| s.contains("export function send")));
+  assert!(response.added_imports.iter().any(|i| i.contains("use app_core::Point")));
+  assert!(response.constants.iter().any(|c| c.rendered.contains("MAX_COLOR_STEPS = 4096")));
+  assert!(response.constants.iter().any(|c| c.rendered.contains("MAX_COLOR_STEPS = 1000")));
+  assert!(response.roadmap_horizon.contains("### Phase 2b — Active"));
+  assert!(!response.roadmap_horizon.contains("Phase 2a"));
 }
 
 #[test]
 fn extracts_python_ast_signatures_imports_constants_and_boundary_decoders() {
-  let req = DigestRequest {
+  let request = DigestRequest {
     file_pairs: vec![FilePairInput {
       path: "tools/ci/decoders.py".to_owned(),
       role: "prod".to_owned(),
@@ -122,11 +125,13 @@ def load_json(raw: str) -> object:
   };
 
   let allowed = BTreeSet::from([tarski_core::diagnostics::RepoPath::new("tools/ci/decoders.py")]);
-  let resp = evaluate_digest(&req, &allowed);
-  assert_eq!(resp.governance_delta.get("python_boundary_decoders"), Some(&1));
-  assert!(resp.signature_deltas.iter().any(|s| s.contains("def load_json(raw: str) -> object")));
-  assert!(resp.added_imports.iter().any(|i| i.contains("import json")));
-  assert!(resp.constants.iter().any(|c| c.rendered.contains("MAX_JOB_TIMEOUT = 30")));
+  let response = evaluate_digest(&request, &allowed);
+  assert_eq!(response.governance_delta.get("python_boundary_decoders"), Some(&1));
+  assert!(
+    response.signature_deltas.iter().any(|s| s.contains("def load_json(raw: str) -> object"))
+  );
+  assert!(response.added_imports.iter().any(|i| i.contains("import json")));
+  assert!(response.constants.iter().any(|c| c.rendered.contains("MAX_JOB_TIMEOUT = 30")));
 }
 
 #[test]
@@ -135,8 +140,8 @@ fn surfaces_large_s1_prod_modules_in_digest_radar() {
   drop(fs::remove_dir_all(&temp));
   fs::create_dir_all(temp.join("crates/app_state/src")).expect("mkdir");
   fs::create_dir_all(temp.join("tools/busy")).expect("mkdir tools");
-  for idx in 0..10 {
-    fs::write(temp.join(format!("tools/busy/m_{idx}.py")), "X = 1\n").expect("write mod");
+  for i in 0..10 {
+    fs::write(temp.join(format!("tools/busy/m_{i}.py")), "X = 1\n").expect("write mod");
   }
   fs::write(
     temp.join("project.toml"),
@@ -147,7 +152,7 @@ fn surfaces_large_s1_prod_modules_in_digest_radar() {
   .expect("write");
   let large_rust = "pub const A: u32 = 1;\n".repeat(504);
   let large_tool = "X = 1\n".repeat(605);
-  let req_json = serde_json::json!({
+  let request_json = serde_json::json!({
     "file_pairs": [
       {
         "path": "crates/app_state/src/wire.rs",
@@ -164,10 +169,10 @@ fn surfaces_large_s1_prod_modules_in_digest_radar() {
     ]
   })
   .to_string();
-  let raw_out = run_digest_json(&temp, &req_json, &BTreeSet::new()).expect("digest json");
+  let raw_out = run_digest_json(&temp, &request_json, &BTreeSet::new()).expect("digest json");
   assert!(raw_out.contains("crates/app_state/src/wire.rs (504 lines)"), "{raw_out}");
   assert!(raw_out.contains("tools/busy/huge.py (605 lines)"), "{raw_out}");
-  assert!(raw_out.contains("tools/busy (11/12 stems)"), "{raw_out}");
+  assert!(raw_out.contains("\"near_ceiling_dirs\":[\"tools/busy (11/12 stems)\"]"), "{raw_out}");
 
   let rev_repo = std::env::temp_dir().join(format!("tarski_digest_rev_{}", std::process::id()));
   drop(fs::remove_dir_all(&rev_repo));
@@ -192,14 +197,14 @@ fn surfaces_large_s1_prod_modules_in_digest_radar() {
     .trim()
     .to_owned();
   fs::write(rev_repo.join("web-ui/src/style.css"), &small_css).expect("dirty worktree");
-  let rev_req = serde_json::json!({ "target_rev": c1_sha }).to_string();
-  let rev_out = run_digest_json(&rev_repo, &rev_req, &BTreeSet::new()).expect("rev digest");
+  let rev_request = serde_json::json!({ "target_rev": c1_sha }).to_string();
+  let rev_out = run_digest_json(&rev_repo, &rev_request, &BTreeSet::new()).expect("rev digest");
   assert!(
     rev_out.contains("web-ui/src/style.css (505 lines)"),
     "target_rev digest must read committed revision rather than dirty worktree: {rev_out}"
   );
-  let flag_req = serde_json::json!({ "target_rev": "--flag-injection" }).to_string();
-  let flag_out = run_digest_json(&rev_repo, &flag_req, &BTreeSet::new()).expect("invalid rev");
+  let flag_request = serde_json::json!({ "target_rev": "--flag-injection" }).to_string();
+  let flag_out = run_digest_json(&rev_repo, &flag_request, &BTreeSet::new()).expect("invalid rev");
   assert!(
     flag_out.contains("\"s1_large_prod_modules\":[]"),
     "flag-like target_rev must be rejected cleanly: {flag_out}"

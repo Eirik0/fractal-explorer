@@ -55,13 +55,15 @@ def start_backend_dev(
   config: LauncherConfig | None = None,
 ) -> subprocess.Popen[str]:
   """Start the debug backend binary on 127.0.0.1:<backend_port> with --no-open and dev token."""
-  cfg = load_launcher_config() if config is None else config
-  binary_name = f"{cfg.backend_bin}.exe" if sys.platform == "win32" else cfg.backend_bin
+  resolved_config = load_launcher_config() if config is None else config
+  binary_name = (
+    f"{resolved_config.backend_bin}.exe" if sys.platform == "win32" else resolved_config.backend_bin
+  )
   binary_path = str(REPO_ROOT / "target" / "debug" / binary_name)
   return subprocess.Popen(
-    [binary_path, "--port", str(cfg.backend_port), "--no-open"],
+    [binary_path, "--port", str(resolved_config.backend_port), "--no-open"],
     cwd=REPO_ROOT,
-    env=_env_with_dev_token(cfg.dev_auth_env, dev_token),
+    env=_env_with_dev_token(resolved_config.dev_auth_env, dev_token),
     **PROCESS_CONFIG,
   )
 
@@ -71,21 +73,21 @@ def start_vite_server(
   config: LauncherConfig | None = None,
 ) -> subprocess.Popen[str]:
   """Start Vite directly via node on 127.0.0.1:<frontend_port> without port fallback."""
-  cfg = load_launcher_config() if config is None else config
+  resolved_config = load_launcher_config() if config is None else config
   return subprocess.Popen(
     [
       resolve_executable("node"),
       "./node_modules/vite/bin/vite.js",
       "--config",
-      f"./{cfg.frontend_dir}/vite.config.ts",
+      f"./{resolved_config.frontend_dir}/vite.config.ts",
       "--host",
       "127.0.0.1",
       "--port",
-      str(cfg.frontend_port),
+      str(resolved_config.frontend_port),
       "--strictPort",
     ],
     cwd=REPO_ROOT,
-    env=_env_with_dev_token(cfg.dev_auth_env, dev_token),
+    env=_env_with_dev_token(resolved_config.dev_auth_env, dev_token),
     **PROCESS_CONFIG,
   )
 
@@ -97,8 +99,8 @@ def start_vite_page_server(
   config: LauncherConfig | None = None,
 ) -> subprocess.Popen[str]:
   """Start Vite dev or static preview server for the browser page target without port fallback."""
-  cfg = load_launcher_config() if config is None else config
-  port = cfg.page_preview_port if preview else cfg.page_dev_port
+  resolved_config = load_launcher_config() if config is None else config
+  port = resolved_config.page_preview_port if preview else resolved_config.page_dev_port
   subcommand = ["preview"] if preview else []
   env = dict(os.environ)
   if no_coi:
@@ -111,7 +113,7 @@ def start_vite_page_server(
       "./node_modules/vite/bin/vite.js",
       *subcommand,
       "--config",
-      f"./{cfg.page_dir}/vite.config.ts",
+      f"./{resolved_config.page_dir}/vite.config.ts",
       "--host",
       "127.0.0.1",
       "--port",
@@ -128,11 +130,11 @@ def load_launcher_config(repo_root: Path | None = None) -> LauncherConfig:
   """Read and validate [launcher] settings from project.toml."""
   resolved_root = REPO_ROOT if repo_root is None else repo_root
   manifest_path = resolved_root / "project.toml"
-  doc = load_toml_object(manifest_path.read_text(encoding="utf-8"))
-  raw_launcher = doc.get("launcher")
+  document = load_toml_object(manifest_path.read_text(encoding="utf-8"))
+  raw_launcher = document.get("launcher")
   if not isinstance(raw_launcher, Mapping):
-    msg = f"Missing [launcher] table in {manifest_path}"
-    raise TypeError(msg)
+    message = f"Missing [launcher] table in {manifest_path}"
+    raise TypeError(message)
   table = cast("Mapping[str, object]", raw_launcher)
   return LauncherConfig(
     backend_bin=str(table["backend_bin"]),

@@ -9,17 +9,17 @@ fn cross_file_var_parity_resolves_in_vfs_and_check_file() {
     ("ui/app.css", ".btn { color: var(--accent); background: var(--ghost); }\n"),
   ]);
 
-  let mut full_diags = Vec::new();
-  check_css_vfs(&vfs, &mut full_diags).unwrap();
-  assert_eq!(full_diags.len(), 1);
-  assert_eq!(full_diags[0].file.as_str(), "ui/app.css");
-  assert_eq!(full_diags[0].rule, "css-var-parity");
-  assert!(full_diags[0].message.contains("--ghost"));
-  assert!(full_diags[0].span.is_some());
+  let mut full_diagnostics = Vec::new();
+  check_css_vfs(&vfs, &mut full_diagnostics).unwrap();
+  assert_eq!(full_diagnostics.len(), 1);
+  assert_eq!(full_diagnostics[0].file.as_str(), "ui/app.css");
+  assert_eq!(full_diagnostics[0].rule, "css-var-parity");
+  assert!(full_diagnostics[0].message.contains("--ghost"));
+  assert!(full_diagnostics[0].span.is_some());
 
-  let mut single_diags = Vec::new();
-  check_css_file(&vfs, &RepoPath::new("ui/app.css"), &mut single_diags).unwrap();
-  assert_eq!(single_diags, full_diags);
+  let mut single_diagnostics = Vec::new();
+  check_css_file(&vfs, &RepoPath::new("ui/app.css"), &mut single_diagnostics).unwrap();
+  assert_eq!(single_diagnostics, full_diagnostics);
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn check_file_skips_neighbor_css_errors_while_preserving_cross_file_tokens() {
     ("ui/app.css", ".btn { color: var(--accent); }\n"),
   ]);
 
-  let mut single_diags = Vec::new();
-  check_css_file(&vfs, &RepoPath::new("ui/app.css"), &mut single_diags).unwrap();
-  assert!(single_diags.is_empty(), "unexpected diagnostics: {single_diags:?}");
+  let mut single_diagnostics = Vec::new();
+  check_css_file(&vfs, &RepoPath::new("ui/app.css"), &mut single_diagnostics).unwrap();
+  assert!(single_diagnostics.is_empty(), "unexpected diagnostics: {single_diagnostics:?}");
 }

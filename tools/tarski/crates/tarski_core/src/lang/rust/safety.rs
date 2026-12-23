@@ -31,11 +31,11 @@ use syn::{
   TypePath,
 };
 
-use super::attr_order::valid_byte_span;
+use super::attribute_order::valid_byte_span;
 use crate::diagnostics::Diagnostic;
-use crate::rules::rust_cfg::{cfg_meta_requires_test, has_test_attr};
-use crate::rules::text_fix::SourceLineCtx;
-use crate::rules::{has_cfg_test_attrs, item_is_cfg_test};
+use crate::rules::test_attributes::{cfg_meta_requires_test, has_test_attribute};
+use crate::rules::text_fix::SourceLineContext;
+use crate::rules::{has_cfg_test_attributes, item_is_cfg_test};
 
 const SECRET_SINGLE_SEGMENTS: &[&str] = &[
   "bearer",
@@ -56,61 +56,61 @@ const SECRET_TOKEN_PREFIXES: &[&str] =
   &["access", "auth", "bearer", "csrf", "dev", "health", "id", "launch", "refresh", "session"];
 
 pub(super) fn check_rust_safety(
-  ctx: &SourceLineCtx<'_>,
+  context: &SourceLineContext<'_>,
   parsed: &syn::File,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let mut visitor =
-    RustSafetyVisitor { ctx, in_test_scope: false, in_extern_no_panic: false, diags };
+    RustSafetyVisitor { context, in_test_scope: false, in_extern_no_panic: false, diagnostics };
   visitor.visit_file(parsed);
 }
 
 struct RustSafetyVisitor<'a> {
-  ctx: &'a SourceLineCtx<'a>,
+  context: &'a SourceLineContext<'a>,
   in_test_scope: bool,
   in_extern_no_panic: bool,
-  diags: &'a mut Vec<Diagnostic>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl RustSafetyVisitor<'_> {
   fn visit_fn_like(
     &mut self,
-    attrs: &[Attribute],
-    sig: &Signature,
+    attributes: &[Attribute],
+    signature: &Signature,
     has_body: bool,
     walk: impl FnOnce(&mut Self),
   ) {
-    let prev_scope = self.in_test_scope;
-    let prev_extern = self.in_extern_no_panic;
-    let is_test = has_cfg_test_attrs(attrs) || has_test_attr(attrs);
+    let previous_scope = self.in_test_scope;
+    let previous_extern = self.in_extern_no_panic;
+    let is_test = has_cfg_test_attributes(attributes) || has_test_attribute(attributes);
     self.in_test_scope = self.in_test_scope || is_test;
     if !self.in_test_scope {
-      check_return_type_for_string_error(self.ctx, &sig.output, self.diags);
+      check_return_type_for_string_error(self.context, &signature.output, self.diagnostics);
     }
     self.in_extern_no_panic =
-      !self.in_test_scope && has_body && is_non_unwinding_extern_abi(sig.abi.as_ref());
+      !self.in_test_scope && has_body && is_non_unwinding_extern_abi(signature.abi.as_ref());
     walk(self);
-    self.in_test_scope = prev_scope;
-    self.in_extern_no_panic = prev_extern;
+    self.in_test_scope = previous_scope;
+    self.in_extern_no_panic = previous_extern;
   }
 }
 
 impl<'ast> Visit<'ast> for RustSafetyVisitor<'_> {
   fn visit_item(&mut self, node: &'ast Item) {
-    let prev_scope = self.in_test_scope;
+    let previous_scope = self.in_test_scope;
     self.in_test_scope = self.in_test_scope || item_is_cfg_test(node);
     syn::visit::visit_item(self, node);
-    self.in_test_scope = prev_scope;
+    self.in_test_scope = previous_scope;
   }
 
   fn visit_item_mod(&mut self, node: &'ast ItemMod) {
-    let prev_scope = self.in_test_scope;
-    let prev_extern = self.in_extern_no_panic;
-    self.in_test_scope = self.in_test_scope || has_cfg_test_attrs(&node.attrs);
+    let previous_scope = self.in_test_scope;
+    let previous_extern = self.in_extern_no_panic;
+    self.in_test_scope = self.in_test_scope || has_cfg_test_attributes(&node.attrs);
     self.in_extern_no_panic = false;
     syn::visit::visit_item_mod(self, node);
-    self.in_test_scope = prev_scope;
-    self.in_extern_no_panic = prev_extern;
+    self.in_test_scope = previous_scope;
+    self.in_extern_no_panic = previous_extern;
   }
 
   fn visit_item_fn(&mut self, node: &'ast ItemFn) {
@@ -133,43 +133,62 @@ impl<'ast> Visit<'ast> for RustSafetyVisitor<'_> {
 
   fn visit_impl_item_type(&mut self, node: &'ast ImplItemType) {
     if !self.in_test_scope
-      && !has_cfg_test_attrs(&node.attrs)
+      && !has_cfg_test_attributes(&node.attrs)
       && node.ident == "Error"
       && is_string_or_str_ref(&node.ty)
     {
-      emit_string_error_diag(self.ctx, &node.ty, "associated `type Error`", self.diags);
+      emit_string_error_diagnostic(
+        self.context,
+        &node.ty,
+        "associated `type Error`",
+        self.diagnostics,
+      );
     }
     syn::visit::visit_impl_item_type(self, node);
   }
 
   fn visit_trait_item_type(&mut self, node: &'ast TraitItemType) {
     if !self.in_test_scope
-      && !has_cfg_test_attrs(&node.attrs)
+      && !has_cfg_test_attributes(&node.attrs)
       && node.ident == "Error"
-      && let Some((_, ty)) = &node.default
-      && is_string_or_str_ref(ty)
+      && let Some((_, default_type)) = &node.default
+      && is_string_or_str_ref(default_type)
     {
-      emit_string_error_diag(self.ctx, ty, "associated `type Error`", self.diags);
+      emit_string_error_diagnostic(
+        self.context,
+        default_type,
+        "associated `type Error`",
+        self.diagnostics,
+      );
     }
     syn::visit::visit_trait_item_type(self, node);
   }
 
   fn visit_item_struct(&mut self, node: &'ast ItemStruct) {
-    if !self.in_test_scope && !has_cfg_test_attrs(&node.attrs) && has_prod_debug_derive(&node.attrs)
+    if !self.in_test_scope
+      && !has_cfg_test_attributes(&node.attrs)
+      && has_prod_debug_derive(&node.attrs)
     {
-      check_fields_for_debug_secrets(self.ctx, &node.ident.to_string(), &node.fields, self.diags);
+      check_fields_for_debug_secrets(
+        self.context,
+        &node.ident.to_string(),
+        &node.fields,
+        self.diagnostics,
+      );
     }
     syn::visit::visit_item_struct(self, node);
   }
 
   fn visit_item_enum(&mut self, node: &'ast ItemEnum) {
-    if !self.in_test_scope && !has_cfg_test_attrs(&node.attrs) && has_prod_debug_derive(&node.attrs)
+    if !self.in_test_scope
+      && !has_cfg_test_attributes(&node.attrs)
+      && has_prod_debug_derive(&node.attrs)
     {
       let enum_name = node.ident.to_string();
       for variant in &node.variants {
-        if !has_cfg_test_attrs(&variant.attrs) {
+        if !has_cfg_test_attributes(&variant.attrs) {
           let label = format!("{enum_name}::{}", variant.ident);
-          check_fields_for_debug_secrets(self.ctx, &label, &variant.fields, self.diags);
+          check_fields_for_debug_secrets(self.context, &label, &variant.fields, self.diagnostics);
         }
       }
     }
@@ -180,18 +199,18 @@ impl<'ast> Visit<'ast> for RustSafetyVisitor<'_> {
     if self.in_extern_no_panic && !self.in_test_scope && is_panicking_macro_path(&node.path) {
       let macro_name = path_display(&node.path);
       let line = node.path.span().start().line.max(1);
-      let mut diag = Diagnostic::error(
-        self.ctx.rel,
+      let mut diagnostic = Diagnostic::error(
+        self.context.path,
         line,
         "rust-extern-c-no-panic",
         format!(
           "Panicking macro `{macro_name}!` is forbidden inside non-unwinding `extern` function bodies."
         ),
       );
-      if let Some(sp) = valid_byte_span(self.ctx.source, node.path.span().byte_range()) {
-        diag = diag.with_span(sp);
+      if let Some(span) = valid_byte_span(self.context.source, node.path.span().byte_range()) {
+        diagnostic = diagnostic.with_span(span);
       }
-      self.diags.push(diag);
+      self.diagnostics.push(diagnostic);
     }
     syn::visit::visit_macro(self, node);
   }
@@ -201,18 +220,18 @@ impl<'ast> Visit<'ast> for RustSafetyVisitor<'_> {
       let method = node.method.to_string();
       if matches!(method.as_str(), "unwrap" | "expect" | "unwrap_err" | "expect_err") {
         let line = node.method.span().start().line.max(1);
-        let mut diag = Diagnostic::error(
-          self.ctx.rel,
+        let mut diagnostic = Diagnostic::error(
+          self.context.path,
           line,
           "rust-extern-c-no-panic",
           format!(
             "Panicking call `.{method}()` is forbidden inside non-unwinding `extern` function bodies."
           ),
         );
-        if let Some(sp) = valid_byte_span(self.ctx.source, node.method.span().byte_range()) {
-          diag = diag.with_span(sp);
+        if let Some(span) = valid_byte_span(self.context.source, node.method.span().byte_range()) {
+          diagnostic = diagnostic.with_span(span);
         }
-        self.diags.push(diag);
+        self.diagnostics.push(diagnostic);
       }
     }
     syn::visit::visit_expr_method_call(self, node);
@@ -220,29 +239,34 @@ impl<'ast> Visit<'ast> for RustSafetyVisitor<'_> {
 }
 
 struct ReturnTypeStringErrorVisitor<'a> {
-  ctx: &'a SourceLineCtx<'a>,
-  diags: &'a mut Vec<Diagnostic>,
+  context: &'a SourceLineContext<'a>,
+  diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl<'ast> Visit<'ast> for ReturnTypeStringErrorVisitor<'_> {
   fn visit_type_path(&mut self, node: &'ast TypePath) {
     if node.qself.is_none()
-      && let Some(err_ty) = extract_string_error_from_result_path(&node.path)
+      && let Some(error_type) = extract_string_error_from_result_path(&node.path)
     {
-      emit_string_error_diag(self.ctx, err_ty, "`Result` error type", self.diags);
+      emit_string_error_diagnostic(
+        self.context,
+        error_type,
+        "`Result` error type",
+        self.diagnostics,
+      );
     }
     syn::visit::visit_type_path(self, node);
   }
 }
 
 fn check_return_type_for_string_error(
-  ctx: &SourceLineCtx<'_>,
+  context: &SourceLineContext<'_>,
   output: &ReturnType,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  if let ReturnType::Type(_, ty) = output {
-    let mut visitor = ReturnTypeStringErrorVisitor { ctx, diags };
-    visitor.visit_type(ty);
+  if let ReturnType::Type(_, return_type) = output {
+    let mut visitor = ReturnTypeStringErrorVisitor { context, diagnostics };
+    visitor.visit_type(return_type);
   }
 }
 
@@ -255,15 +279,15 @@ fn extract_string_error_from_result_path(path: &Path) -> Option<&Type> {
     return None;
   };
   let mut type_args = angle.args.iter().filter_map(|arg| match arg {
-    GenericArgument::Type(ty) => Some(ty),
+    GenericArgument::Type(arg_type) => Some(arg_type),
     _ => None,
   });
-  let _ok_ty = type_args.next()?;
-  let err_ty = type_args.next()?;
+  let _ok_type = type_args.next()?;
+  let error_type = type_args.next()?;
   if type_args.next().is_some() {
     return None;
   }
-  is_string_or_str_ref(err_ty).then_some(err_ty)
+  is_string_or_str_ref(error_type).then_some(error_type)
 }
 
 fn is_result_path(path: &Path) -> bool {
@@ -276,10 +300,10 @@ fn is_result_path(path: &Path) -> bool {
     )
 }
 
-fn is_string_or_str_ref(ty: &Type) -> bool {
-  match unwrap_type_parens(ty) {
+fn is_string_or_str_ref(rust_type: &Type) -> bool {
+  match unwrap_type_parens(rust_type) {
     Type::Path(type_path) if type_path.qself.is_none() => is_string_path(&type_path.path),
-    Type::Reference(ty_ref) if ty_ref.mutability.is_none() => is_str_type(&ty_ref.elem),
+    Type::Reference(type_ref) if type_ref.mutability.is_none() => is_str_type(&type_ref.elem),
     _ => false,
   }
 }
@@ -294,86 +318,86 @@ fn is_string_path(path: &Path) -> bool {
     )
 }
 
-fn is_str_type(ty: &Type) -> bool {
+fn is_str_type(rust_type: &Type) -> bool {
   matches!(
-    unwrap_type_parens(ty),
+    unwrap_type_parens(rust_type),
     Type::Path(type_path) if type_path.qself.is_none() && type_path.path.is_ident("str")
   )
 }
 
-fn unwrap_type_parens(mut ty: &Type) -> &Type {
+fn unwrap_type_parens(mut rust_type: &Type) -> &Type {
   loop {
-    match ty {
-      Type::Paren(paren) => ty = &paren.elem,
-      Type::Group(group) => ty = &group.elem,
-      _ => return ty,
+    match rust_type {
+      Type::Paren(paren) => rust_type = &paren.elem,
+      Type::Group(group) => rust_type = &group.elem,
+      _ => return rust_type,
     }
   }
 }
 
-fn emit_string_error_diag(
-  ctx: &SourceLineCtx<'_>,
-  err_ty: &Type,
+fn emit_string_error_diagnostic(
+  context: &SourceLineContext<'_>,
+  error_type: &Type,
   context_label: &str,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
-  let line = err_ty.span().start().line.max(1);
-  let mut diag = Diagnostic::error(
-    ctx.rel,
+  let line = error_type.span().start().line.max(1);
+  let mut diagnostic = Diagnostic::error(
+    context.path,
     line,
     "rust-no-string-error",
     format!(
       "String-typed {context_label} (`String` / `&str`) is forbidden in production Rust; define a structured error enum implementing `Display` and `Error`."
     ),
   );
-  if let Some(sp) = valid_byte_span(ctx.source, err_ty.span().byte_range()) {
-    diag = diag.with_span(sp);
+  if let Some(span) = valid_byte_span(context.source, error_type.span().byte_range()) {
+    diagnostic = diagnostic.with_span(span);
   }
-  diags.push(diag);
+  diagnostics.push(diagnostic);
 }
 
 fn check_fields_for_debug_secrets(
-  ctx: &SourceLineCtx<'_>,
+  context: &SourceLineContext<'_>,
   owner_label: &str,
   fields: &Fields,
-  diags: &mut Vec<Diagnostic>,
+  diagnostics: &mut Vec<Diagnostic>,
 ) {
   let Fields::Named(named) = fields else {
     return;
   };
   for field in &named.named {
-    if has_cfg_test_attrs(&field.attrs) {
+    if has_cfg_test_attributes(&field.attrs) {
       continue;
     }
-    let Some(ident) = &field.ident else {
+    let Some(identifier) = &field.ident else {
       continue;
     };
-    let field_name = ident.to_string();
+    let field_name = identifier.to_string();
     if is_secret_field_name(&field_name) {
-      let line = ident.span().start().line.max(1);
-      let mut diag = Diagnostic::error(
-        ctx.rel,
+      let line = identifier.span().start().line.max(1);
+      let mut diagnostic = Diagnostic::error(
+        context.path,
         line,
         "rust-redact-debug-secrets",
         format!(
           "Derived `Debug` on `{owner_label}` exposes secret-like field `{field_name}`; implement manual `fmt::Debug` redacting sensitive fields as `\"<redacted>\"`."
         ),
       );
-      if let Some(sp) = valid_byte_span(ctx.source, ident.span().byte_range()) {
-        diag = diag.with_span(sp);
+      if let Some(span) = valid_byte_span(context.source, identifier.span().byte_range()) {
+        diagnostic = diagnostic.with_span(span);
       }
-      diags.push(diag);
+      diagnostics.push(diagnostic);
     }
   }
 }
 
-fn has_prod_debug_derive(attrs: &[Attribute]) -> bool {
+fn has_prod_debug_derive(attributes: &[Attribute]) -> bool {
   let mut found = false;
-  for attr in attrs {
-    if !matches!(attr.style, AttrStyle::Outer) {
+  for attribute in attributes {
+    if !matches!(attribute.style, AttrStyle::Outer) {
       continue;
     }
-    visit_prod_effective_meta(&attr.meta, &mut |meta| {
+    visit_prod_effective_meta(&attribute.meta, &mut |meta| {
       if !found && meta_is_debug_derive(meta) {
         found = true;
       }
@@ -421,10 +445,10 @@ fn is_debug_derive_path(path: &Path) -> bool {
     )
 }
 
-fn is_secret_field_name(raw_ident: &str) -> bool {
-  let normalized = raw_ident.strip_prefix("r#").unwrap_or(raw_ident).to_ascii_lowercase();
-  let segments: Vec<&str> = normalized.split('_').filter(|seg| !seg.is_empty()).collect();
-  if segments.iter().any(|seg| SECRET_SINGLE_SEGMENTS.contains(seg)) {
+fn is_secret_field_name(raw_identifier: &str) -> bool {
+  let normalized = raw_identifier.strip_prefix("r#").unwrap_or(raw_identifier).to_ascii_lowercase();
+  let segments: Vec<&str> = normalized.split('_').filter(|segment| !segment.is_empty()).collect();
+  if segments.iter().any(|segment| SECRET_SINGLE_SEGMENTS.contains(segment)) {
     return true;
   }
   segments.windows(2).any(|pair| {
@@ -438,8 +462,8 @@ fn is_non_unwinding_extern_abi(abi: Option<&Abi>) -> bool {
   let Some(abi) = abi else {
     return false;
   };
-  abi.name.as_ref().is_none_or(|lit| {
-    let name = lit.value();
+  abi.name.as_ref().is_none_or(|literal| {
+    let name = literal.value();
     name != "Rust" && !name.ends_with("-unwind")
   })
 }
@@ -459,7 +483,7 @@ fn is_panicking_macro_path(path: &Path) -> bool {
 }
 
 fn path_display(path: &Path) -> String {
-  path.segments.iter().map(|seg| seg.ident.to_string()).collect::<Vec<_>>().join("::")
+  path.segments.iter().map(|segment| segment.ident.to_string()).collect::<Vec<_>>().join("::")
 }
 
 #[cfg(test)]

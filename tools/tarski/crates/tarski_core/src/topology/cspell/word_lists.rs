@@ -5,16 +5,16 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::config_fix::{RULE_CONFIG_SORTED, emit_pending_violations};
-use crate::config::has_ext;
-use crate::diagnostics::{ByteSpan, Diagnostic, LintError, RepoPath, TextEdit};
-use crate::rules::text_fix::{LineIndex, PendingViolation, SourceLineCtx, detect_newline};
+use crate::config::has_extension;
+use crate::diagnostics::{ByteSpan, Diagnostic, RepoPath, TarskiError, TextEdit};
+use crate::rules::text_fix::{LineIndex, PendingViolation, SourceLineContext, detect_newline};
 use crate::vfs::RepoVfs;
 
 pub(crate) const DICTIONARIES_DIR_PREFIX: &str = "tools/dictionaries/";
-pub(crate) const DICTIONARY_FILE_EXT: &str = "txt";
+pub(crate) const DICTIONARY_FILE_EXTENSION: &str = "txt";
 
-pub(super) fn is_dictionary_file(rel: &str) -> bool {
-  rel.starts_with(DICTIONARIES_DIR_PREFIX) && has_ext(rel, DICTIONARY_FILE_EXT)
+pub(super) fn is_dictionary_file(path: &str) -> bool {
+  path.starts_with(DICTIONARIES_DIR_PREFIX) && has_extension(path, DICTIONARY_FILE_EXTENSION)
 }
 
 pub(super) fn check_dictionary_word_lists(
@@ -22,27 +22,27 @@ pub(super) fn check_dictionary_word_lists(
   dictionary_files: &[&RepoPath],
   target_file: Option<&RepoPath>,
   diagnostics: &mut Vec<Diagnostic>,
-) -> Result<(), LintError> {
+) -> Result<(), TarskiError> {
   let mut decoded_files: Vec<(&RepoPath, &str)> = Vec::with_capacity(dictionary_files.len());
   let mut word_owners: BTreeMap<&str, WordOwners<'_>> = BTreeMap::new();
 
-  for &rel in dictionary_files {
-    let raw = vfs.read_utf8(rel)?;
-    decoded_files.push((rel, raw));
+  for &path in dictionary_files {
+    let raw = vfs.read_utf8(path)?;
+    decoded_files.push((path, raw));
     for line in raw.lines() {
       if is_lowercase_ascii_word(line) {
-        record_word_owner(&mut word_owners, line, rel);
+        record_word_owner(&mut word_owners, line, path);
       }
     }
   }
 
   if let Some(target) = target_file {
-    if let Some(&(_, raw)) = decoded_files.iter().find(|&&(rel, _)| rel == target) {
+    if let Some(&(_, raw)) = decoded_files.iter().find(|&&(path, _)| path == target) {
       check_single_dictionary_file(target, raw, &word_owners, diagnostics);
     }
   } else {
-    for &(rel, raw) in &decoded_files {
-      check_single_dictionary_file(rel, raw, &word_owners, diagnostics);
+    for &(path, raw) in &decoded_files {
+      check_single_dictionary_file(path, raw, &word_owners, diagnostics);
     }
   }
   Ok(())
@@ -56,18 +56,18 @@ enum WordOwners<'a> {
 fn record_word_owner<'a>(
   word_owners: &mut BTreeMap<&'a str, WordOwners<'a>>,
   word: &'a str,
-  rel: &'a RepoPath,
+  path: &'a RepoPath,
 ) {
   match word_owners.get_mut(word) {
     None => {
-      word_owners.insert(word, WordOwners::Single(rel));
+      word_owners.insert(word, WordOwners::Single(path));
     }
     Some(entry) => match entry {
-      WordOwners::Single(first) if *first != rel => {
-        *entry = WordOwners::Multiple(vec![*first, rel]);
+      WordOwners::Single(first) if *first != path => {
+        *entry = WordOwners::Multiple(vec![*first, path]);
       }
-      WordOwners::Multiple(owners) if owners.last().copied() != Some(rel) => {
-        owners.push(rel);
+      WordOwners::Multiple(owners) if owners.last().copied() != Some(path) => {
+        owners.push(path);
       }
       WordOwners::Single(_) | WordOwners::Multiple(_) => {}
     },
@@ -75,14 +75,14 @@ fn record_word_owner<'a>(
 }
 
 fn check_single_dictionary_file(
-  rel: &RepoPath,
+  path: &RepoPath,
   raw: &str,
   word_owners: &BTreeMap<&str, WordOwners<'_>>,
   diagnostics: &mut Vec<Diagnostic>,
 ) {
   let lines = LineIndex::new(raw);
-  let ctx = SourceLineCtx { rel, source: raw, lines: &lines };
-  let mut prev: Option<(&str, usize)> = None;
+  let context = SourceLineContext { path, source: raw, lines: &lines };
+  let mut previous: Option<(&str, usize)> = None;
   let mut valid_words: BTreeSet<&str> = BTreeSet::new();
   let mut intra_violations: Vec<PendingViolation> = Vec::new();
   let mut has_format_error = false;
@@ -91,26 +91,26 @@ fn check_single_dictionary_file(
     if line_no == lines.line_count() && lines.line_start(line_no) == raw.len() {
       continue;
     }
-    let Some((word, word_span)) = validate_dictionary_line(&ctx, line_no, diagnostics) else {
+    let Some((word, word_span)) = validate_dictionary_line(&context, line_no, diagnostics) else {
       has_format_error = true;
       continue;
     };
 
     valid_words.insert(word);
     record_intra_dictionary_order(
-      rel.as_str(),
+      path.as_str(),
       (word, line_no, word_span),
-      &mut prev,
+      &mut previous,
       &mut intra_violations,
     );
 
     if let Some(WordOwners::Multiple(owners)) = word_owners.get(word) {
       let peers: Vec<String> =
-        owners.iter().copied().filter(|&owner| owner != rel).map(|p| format!("`{p}`")).collect();
+        owners.iter().copied().filter(|&owner| owner != path).map(|p| format!("`{p}`")).collect();
       if !peers.is_empty() {
         diagnostics.push(
           Diagnostic::error(
-            rel,
+            path,
             line_no,
             RULE_CONFIG_SORTED,
             format!("Duplicate dictionary entry '{word}' also declared in {}.", peers.join(", ")),
@@ -125,30 +125,32 @@ fn check_single_dictionary_file(
     let edits = if has_format_error {
       Vec::new()
     } else {
-      build_dictionary_sort_edits(rel, raw, &valid_words)
+      build_dictionary_sort_edits(path, raw, &valid_words)
     };
-    emit_pending_violations(rel, intra_violations, &edits, diagnostics);
+    emit_pending_violations(path, intra_violations, &edits, diagnostics);
   }
 }
 
 fn validate_dictionary_line<'a>(
-  ctx: &SourceLineCtx<'a>,
+  context: &SourceLineContext<'a>,
   line_no: usize,
   diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<(&'a str, ByteSpan)> {
-  let line_text = ctx.lines.line_text(ctx.source, line_no);
+  let line_text = context.lines.line_text(context.source, line_no);
   let trimmed = line_text.trim();
-  let full_span =
-    ByteSpan::new(ctx.lines.line_start(line_no), ctx.lines.line_content_end(ctx.source, line_no));
+  let full_span = ByteSpan::new(
+    context.lines.line_start(line_no),
+    context.lines.line_content_end(context.source, line_no),
+  );
   if trimmed.is_empty() {
     diagnostics.push(
       Diagnostic::error(
-        ctx.rel,
+        context.path,
         line_no,
         "cspell-dictionary-format",
         format!(
           "Blank line in `{}`; dictionary files must list one `[a-z]+` word per line.",
-          ctx.rel
+          context.path
         ),
       )
       .with_span(full_span),
@@ -158,12 +160,12 @@ fn validate_dictionary_line<'a>(
   if line_text != trimmed || !is_lowercase_ascii_word(trimmed) {
     diagnostics.push(
       Diagnostic::error(
-        ctx.rel,
+        context.path,
         line_no,
         "cspell-dictionary-format",
         format!(
           "Invalid dictionary entry '{trimmed}' in `{}`; entries must be single lowercase `[a-z]+` words without whitespace, comments, digits, or punctuation.",
-          ctx.rel
+          context.path
         ),
       )
       .with_span(full_span),
@@ -174,20 +176,20 @@ fn validate_dictionary_line<'a>(
 }
 
 fn record_intra_dictionary_order<'a>(
-  rel: &str,
+  path: &str,
   entry: (&'a str, usize, ByteSpan),
-  prev: &mut Option<(&'a str, usize)>,
+  previous: &mut Option<(&'a str, usize)>,
   intra_violations: &mut Vec<PendingViolation>,
 ) {
   let (word, line_no, word_span) = entry;
-  if let Some((prev_word, prev_line)) = *prev {
-    match word.cmp(prev_word) {
+  if let Some((previous_word, previous_line)) = *previous {
+    match word.cmp(previous_word) {
       Ordering::Equal => {
         intra_violations.push(PendingViolation {
           line: line_no,
           span: Some(word_span),
           message: format!(
-            "Duplicate dictionary entry '{word}' after line {prev_line} in `{rel}`."
+            "Duplicate dictionary entry '{word}' after line {previous_line} in `{path}`."
           ),
         });
       }
@@ -196,16 +198,16 @@ fn record_intra_dictionary_order<'a>(
           line: line_no,
           span: Some(word_span),
           message: format!(
-            "Unsorted dictionary entry '{word}' after '{prev_word}' (line {prev_line}) in `{rel}`; sort dictionary words alphabetically."
+            "Unsorted dictionary entry '{word}' after '{previous_word}' (line {previous_line}) in `{path}`; sort dictionary words alphabetically."
           ),
         });
       }
       Ordering::Greater => {
-        *prev = Some((word, line_no));
+        *previous = Some((word, line_no));
       }
     }
   } else {
-    *prev = Some((word, line_no));
+    *previous = Some((word, line_no));
   }
 }
 
@@ -213,23 +215,27 @@ fn is_lowercase_ascii_word(word: &str) -> bool {
   !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase())
 }
 
-fn build_dictionary_sort_edits(rel: &RepoPath, raw: &str, words: &BTreeSet<&str>) -> Vec<TextEdit> {
+fn build_dictionary_sort_edits(
+  path: &RepoPath,
+  raw: &str,
+  words: &BTreeSet<&str>,
+) -> Vec<TextEdit> {
   if words.is_empty() {
     return Vec::new();
   }
-  let nl = detect_newline(raw);
+  let newline = detect_newline(raw);
   let mut sorted = String::with_capacity(raw.len());
   for (i, word) in words.iter().enumerate() {
     if i > 0 {
-      sorted.push_str(nl);
+      sorted.push_str(newline);
     }
     sorted.push_str(word);
   }
   if raw.ends_with('\n') {
-    sorted.push_str(nl);
+    sorted.push_str(newline);
   }
   if raw == sorted {
     return Vec::new();
   }
-  vec![TextEdit::new(rel, 0, raw.len(), sorted)]
+  vec![TextEdit::new(path, 0, raw.len(), sorted)]
 }

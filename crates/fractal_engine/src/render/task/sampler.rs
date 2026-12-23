@@ -12,7 +12,7 @@ pub(super) struct RowContext {
 
 #[derive(Debug)]
 pub(super) struct PassSampler<'a> {
-  ctx: &'a TaskContext<'a>,
+  context: &'a TaskContext<'a>,
   image: &'a SafeImageView,
   dirty_batch: DirtyTileBatch<'a>,
   bounds: Rect<u32>,
@@ -30,16 +30,16 @@ impl<'a> PassSampler<'a> {
   // dropped.
   // proof-ref: math_01#dyadic-subsample-exactness-and-shift-rounding
   pub(super) fn new(
-    ctx: &'a TaskContext<'a>,
+    context: &'a TaskContext<'a>,
     image: &'a SafeImageView,
     pass_index: usize,
     pass: RenderPass,
   ) -> Self {
     assert!(pass.samples.is_power_of_two(), "pass samples must be a power of two");
-    ctx.control().set_current_pass(u8::try_from(pass_index).expect("pass index fits in u8"));
+    context.control().set_current_pass(u8::try_from(pass_index).expect("pass index fits in u8"));
     let sub_step = 1.0 / f64::from(pass.samples);
     Self {
-      ctx,
+      context,
       image,
       dirty_batch: image.dirty_batch(),
       bounds: image.bounds(),
@@ -60,7 +60,7 @@ impl<'a> PassSampler<'a> {
 
   pub(super) fn prepare_row(&self, view_y: u32) -> RowContext {
     let render_y = f64::from(self.bounds.origin.y + view_y) + self.half_step;
-    let cy = self.ctx.cartesian_space().transform_y(render_y);
+    let cy = self.context.cartesian_space().transform_y(render_y);
     let indicator_y =
       self.bounds.origin.y + view_y + (self.bounds.size.height - view_y).min(self.pass.step) / 2;
     RowContext { render_y, cy, indicator_y }
@@ -71,12 +71,12 @@ impl<'a> PassSampler<'a> {
     view_pixel: Point<u32>,
     row: RowContext,
   ) -> Result<bool, Interrupt> {
-    self.ctx.control().check_interrupt()?;
+    self.context.control().check_interrupt()?;
 
     let indicator_x = self.bounds.origin.x
       + view_pixel.x
       + (self.bounds.size.width - view_pixel.x).min(self.pass.step) / 2;
-    self.ctx.control().set_current_pixel(Point::new(indicator_x, row.indicator_y));
+    self.context.control().set_current_pixel(Point::new(indicator_x, row.indicator_y));
 
     let render_x = f64::from(self.bounds.origin.x + view_pixel.x) + self.half_step;
     let (color, escaped) = if self.pass.samples == 1 {
@@ -86,7 +86,7 @@ impl<'a> PassSampler<'a> {
     };
 
     self.pass.draw_pixel(self.image, view_pixel, color, &self.dirty_batch);
-    if self.ctx.record_samples(1, self.samples_per_pixel) {
+    if self.context.record_samples(1, self.samples_per_pixel) {
       self.dirty_batch.flush();
     }
     Ok(escaped)
@@ -100,14 +100,14 @@ impl<'a> PassSampler<'a> {
     row: RowContext,
   ) -> Result<(), Interrupt> {
     debug_assert_eq!(self.pass.samples, 1, "sample_row_4 only handles single-sample passes");
-    self.ctx.control().check_interrupt()?;
+    self.context.control().check_interrupt()?;
 
     let step = self.pass.step;
     let indicator_x =
       self.bounds.origin.x + view_pixel.x + (self.bounds.size.width - view_pixel.x).min(step) / 2;
-    self.ctx.control().set_current_pixel(Point::new(indicator_x, row.indicator_y));
+    self.context.control().set_current_pixel(Point::new(indicator_x, row.indicator_y));
 
-    let space = self.ctx.cartesian_space();
+    let space = self.context.cartesian_space();
     let base_x = self.bounds.origin.x + view_pixel.x;
     let points = [
       Point::new(space.transform_x(f64::from(base_x) + self.half_step), row.cy),
@@ -117,7 +117,7 @@ impl<'a> PassSampler<'a> {
     ];
     let iterations = self.escape_time_4(points)?;
 
-    let config = self.ctx.config();
+    let config = self.context.config();
     for (lane, iter_count) in iterations.into_iter().enumerate() {
       #[expect(clippy::cast_possible_truncation, reason = "lane index is bounded to 0..4")]
       let lane_x = view_pixel.x + (lane as u32) * step;
@@ -125,7 +125,7 @@ impl<'a> PassSampler<'a> {
       self.pass.draw_pixel(self.image, Point::new(lane_x, view_pixel.y), color, &self.dirty_batch);
     }
 
-    if self.ctx.record_samples(4, 4) {
+    if self.context.record_samples(4, 4) {
       self.dirty_batch.flush();
     }
     Ok(())
@@ -154,14 +154,14 @@ impl<'a> PassSampler<'a> {
   }
 
   pub(super) fn record_skipped_cells(&self, skipped_cells: u64) {
-    if skipped_cells > 0 && self.ctx.record_samples(1, skipped_cells * self.samples_per_pixel) {
+    if skipped_cells > 0 && self.context.record_samples(1, skipped_cells * self.samples_per_pixel) {
       self.dirty_batch.flush();
     }
   }
 
   fn sample_single(&self, render_x: f64, cy: f64) -> Result<(Rgb, bool), Interrupt> {
-    let config = self.ctx.config();
-    let point = Point::new(self.ctx.cartesian_space().transform_x(render_x), cy);
+    let config = self.context.config();
+    let point = Point::new(self.context.cartesian_space().transform_x(render_x), cy);
     let iterations = self.escape_time(point)?;
     let color = config.palette.color(iterations, config.max_iterations);
     Ok((color, iterations < config.max_iterations))
@@ -169,7 +169,7 @@ impl<'a> PassSampler<'a> {
 
   #[expect(clippy::cast_possible_truncation, reason = "shifted channel sum is bounded to 0..=255")]
   fn supersample(&self, render_point: Point<f64>) -> Result<(Rgb, bool), Interrupt> {
-    let space = self.ctx.cartesian_space();
+    let space = self.context.cartesian_space();
     let factor = self.pass.samples;
     let (start_x, start_y) =
       (render_point.x + self.sub_start_offset, render_point.y + self.sub_start_offset);
@@ -188,10 +188,10 @@ impl<'a> PassSampler<'a> {
       )?;
     } else {
       for sub_y in 0..factor {
-        if factor >= 8 && self.ctx.check_or_trigger_interrupt() {
+        if factor >= 8 && self.context.check_or_trigger_interrupt() {
           return Err(
             self
-              .ctx
+              .context
               .control()
               .check_interrupt()
               .expect_err("interrupted supersample must have interrupt flag set"),
@@ -229,8 +229,8 @@ impl<'a> PassSampler<'a> {
     sums: &mut (u32, u32, u32),
     any_escaped: &mut bool,
   ) -> Result<(), Interrupt> {
-    self.ctx.control().check_interrupt()?;
-    let config = self.ctx.config();
+    self.context.control().check_interrupt()?;
+    let config = self.context.config();
     for iterations in self.escape_time_4(points)? {
       *any_escaped |= iterations < config.max_iterations;
       let color = config.palette.color(iterations, config.max_iterations);
@@ -242,16 +242,16 @@ impl<'a> PassSampler<'a> {
   }
 
   fn escape_time(&self, point: Point<f64>) -> Result<u32, Interrupt> {
-    let config = self.ctx.config();
+    let config = self.context.config();
     self
-      .ctx
+      .context
       .dispatch()
       .eval_1(config.fractal, point, config.max_iterations, || {
-        self.ctx.check_or_trigger_interrupt()
+        self.context.check_or_trigger_interrupt()
       })
       .ok_or_else(|| {
         self
-          .ctx
+          .context
           .control()
           .check_interrupt()
           .expect_err("interrupted escape_time must have interrupt flag set")
@@ -259,16 +259,16 @@ impl<'a> PassSampler<'a> {
   }
 
   fn escape_time_4(&self, points: [Point<f64>; 4]) -> Result<[u32; 4], Interrupt> {
-    let config = self.ctx.config();
+    let config = self.context.config();
     self
-      .ctx
+      .context
       .dispatch()
       .eval_4(config.fractal, points, config.max_iterations, || {
-        self.ctx.check_or_trigger_interrupt()
+        self.context.check_or_trigger_interrupt()
       })
       .ok_or_else(|| {
         self
-          .ctx
+          .context
           .control()
           .check_interrupt()
           .expect_err("interrupted escape_time_4 must have interrupt flag set")

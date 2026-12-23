@@ -17,7 +17,7 @@ from tools.ci.config import (
 )
 
 
-WORKFLOW_REL_PATH = Path(".github") / "workflows" / "ci.yaml"
+WORKFLOW_PATH = Path(".github") / "workflows" / "ci.yaml"
 DEFAULT_TEMPLATE_PATH = Path(__file__).resolve().parent / "template.yaml"
 
 HEADER = (
@@ -68,11 +68,11 @@ def run_cli(
   argv: Sequence[str] | None = None,
   *,
   out_stream: TextIO | None = None,
-  err_stream: TextIO | None = None,
+  error_stream: TextIO | None = None,
 ) -> int:
   """Generate or verify CI workflow YAML; return 0 on success, 1 on drift/error, or 2 on usage."""
   stdout = sys.stdout if out_stream is None else out_stream
-  stderr = sys.stderr if err_stream is None else err_stream
+  stderr = sys.stderr if error_stream is None else error_stream
   args = list(sys.argv[1:] if argv is None else argv)
   if args not in ([], ["--check"]):
     stderr.write("Usage: python -m tools.ci.generator [--check]\n")
@@ -80,14 +80,14 @@ def run_cli(
   check_only = args == ["--check"]
   try:
     error = check_or_write_workflow(check_only=check_only)
-  except (OSError, ValueError) as err:
-    stderr.write(f"{err}\n")
+  except (OSError, ValueError) as exc:
+    stderr.write(f"{exc}\n")
     return 1
   if error is not None:
     stderr.write(f"{error}\n")
     return 1
   action = "verified" if check_only else "generated"
-  stdout.write(f"CI workflow {action}: {WORKFLOW_REL_PATH.as_posix()}\n")
+  stdout.write(f"CI workflow {action}: {WORKFLOW_PATH.as_posix()}\n")
   return 0
 
 
@@ -100,7 +100,7 @@ def check_or_write_workflow(
   """Verify or regenerate ci.yaml and audit workflow permissions."""
   resolved_root = ci_config.REPO_ROOT if repo_root is None else repo_root
   resolved_config = ci_config.DEFAULT_CONFIG_PATH if config_path is None else config_path
-  resolved_workflow = resolved_root / WORKFLOW_REL_PATH if workflow_path is None else workflow_path
+  resolved_workflow = resolved_root / WORKFLOW_PATH if workflow_path is None else workflow_path
   config = load_config(resolved_config, resolved_root)
   expected = render_workflow(config).encode("utf-8")
   if check_only:
@@ -120,12 +120,12 @@ def check_or_write_workflow(
 
 def audit_workflow_permissions(workflow_text: str) -> list[str]:
   """Audit least-privilege GitHub Actions permissions against action usage in a workflow."""
-  header, sep, jobs_body = workflow_text.partition("\njobs:\n")
-  if not sep:
+  header, separator, jobs_body = workflow_text.partition("\njobs:\n")
+  if not separator:
     return ["missing jobs block"]
-  top_perms, top_err = _extract_yaml_perms(header.splitlines(), 0)
-  if top_err is not None:
-    return [f"top-level: {top_err}"]
+  top_perms, top_error = _extract_yaml_perms(header.splitlines(), 0)
+  if top_error is not None:
+    return [f"top-level: {top_error}"]
   if top_perms is None:
     return ["missing top-level permissions block"]
 
@@ -179,14 +179,14 @@ def dump_yaml(node: dict[str, YamlValue] | list[YamlItem], indent: int = 0) -> l
 
 
 def _audit_repo_workflows(repo_root: Path) -> str | None:
-  wf_dir = repo_root / ".github" / "workflows"
-  if not wf_dir.is_dir():
+  workflows_dir = repo_root / ".github" / "workflows"
+  if not workflows_dir.is_dir():
     return None
   failures: list[str] = []
-  wf_paths = sorted((*wf_dir.glob("*.yaml"), *wf_dir.glob("*.yml")))
-  for wf_path in wf_paths:
-    wf_errors = audit_workflow_permissions(wf_path.read_text(encoding="utf-8"))
-    failures.extend(f"{wf_path.name}: {err}" for err in wf_errors)
+  workflow_paths = sorted((*workflows_dir.glob("*.yaml"), *workflows_dir.glob("*.yml")))
+  for workflow_path in workflow_paths:
+    workflow_errors = audit_workflow_permissions(workflow_path.read_text(encoding="utf-8"))
+    failures.extend(f"{workflow_path.name}: {error}" for error in workflow_errors)
   if failures:
     return "Workflow permission audit failed:\n" + "\n".join(f"  - {item}" for item in failures)
   return None
@@ -204,9 +204,9 @@ def _audit_job_permissions(
   job_lines: list[str],
   top_perms: dict[str, str],
 ) -> list[str]:
-  job_perms, job_err = _extract_yaml_perms(job_lines, 4)
-  if job_err is not None:
-    return [f"{job_id}: {job_err}"]
+  job_perms, job_error = _extract_yaml_perms(job_lines, 4)
+  if job_error is not None:
+    return [f"{job_id}: {job_error}"]
   eff = top_perms if job_perms is None else job_perms
   uses_set = {
     target.split("@", 1)[0]
@@ -253,7 +253,7 @@ def _required_job_permission_errors(
       "release/tag mutation needs contents: write",
     ),
   )
-  return [f"{job_id}: {msg}" for failed, msg in checks if failed]
+  return [f"{job_id}: {message}" for failed, message in checks if failed]
 
 
 def _unexpected_job_write_errors(
@@ -281,7 +281,7 @@ def _extract_yaml_perms(
 ) -> tuple[dict[str, str] | None, str | None]:
   prefix = " " * key_indent
   header_prefix = f"{prefix}permissions:"
-  for idx, raw in enumerate(lines):
+  for i, raw in enumerate(lines):
     if not raw.startswith(header_prefix):
       continue
     rhs = raw.removeprefix(header_prefix).split("#", 1)[0].strip()
@@ -289,7 +289,7 @@ def _extract_yaml_perms(
       return {}, None
     if rhs:
       return None, f"disallowed or non-block permissions value '{rhs}'"
-    return _parse_yaml_perm_block(lines[idx + 1 :], f"{prefix}  ")
+    return _parse_yaml_perm_block(lines[i + 1 :], f"{prefix}  ")
   return None, None
 
 
@@ -298,34 +298,34 @@ def _parse_yaml_perm_block(
   entry_prefix: str,
 ) -> tuple[dict[str, str] | None, str | None]:
   perms: dict[str, str] = {}
-  for sub in sub_lines:
-    cleaned = sub.split("#", 1)[0]
+  for sub_line in sub_lines:
+    cleaned = sub_line.split("#", 1)[0]
     if not cleaned.strip():
       continue
-    if not sub.startswith(entry_prefix):
+    if not sub_line.startswith(entry_prefix):
       break
-    key, sep, val = cleaned.strip().partition(":")
+    key, separator, value = cleaned.strip().partition(":")
     clean_key = key.strip()
-    clean_val = val.strip().strip("\"'")
-    if not sep or not clean_key or not clean_val:
-      return None, f"malformed permissions entry '{sub.strip()}'"
-    perms[clean_key] = clean_val
+    clean_value = value.strip().strip("\"'")
+    if not separator or not clean_key or not clean_value:
+      return None, f"malformed permissions entry '{sub_line.strip()}'"
+    perms[clean_key] = clean_value
   return perms, None
 
 
 def _split_workflow_job_blocks(jobs_body: str) -> dict[str, list[str]]:
   blocks: dict[str, list[str]] = {}
-  cur: str | None = None
+  current: str | None = None
   for raw in jobs_body.splitlines():
     cleaned = raw.split("#", 1)[0].rstrip()
     if cleaned and not cleaned.startswith(" "):
-      cur = None
+      current = None
       continue
     if cleaned.startswith("  ") and not cleaned.startswith("   ") and cleaned.endswith(":"):
-      cur = cleaned.strip()[:-1]
-      blocks[cur] = []
-    elif cur is not None:
-      blocks[cur].append(raw)
+      current = cleaned.strip()[:-1]
+      blocks[current] = []
+    elif current is not None:
+      blocks[current].append(raw)
   return blocks
 
 
@@ -341,13 +341,13 @@ def _extract_uses_target(line: str) -> str | None:
 
 def _build_leg_dict(leg: ExpandedJobLeg, jobs_by_id: dict[str, JobSpec]) -> dict[str, YamlValue]:
   job = leg.job
-  needs, if_expr = _build_needs_and_if(leg, jobs_by_id)
+  needs, if_expression = _build_needs_and_if(leg, jobs_by_id)
   spec: dict[str, YamlValue] = {
     "name": f"{job.emoji} {job.id} / {leg.runner.name}",
     "runs-on": leg.runner.os,
     "timeout-minutes": job.timeout_minutes,
     "needs": needs,
-    "if": if_expr,
+    "if": if_expression,
   }
   leg_env = _build_leg_env(leg)
   if leg_env:
@@ -363,11 +363,15 @@ def _build_leg_dict(leg: ExpandedJobLeg, jobs_by_id: dict[str, JobSpec]) -> dict
     *_build_tool_dep_steps(leg),
     *(
       {
-        "name": tc.name,
-        "uses": CommentedScalar(tc.uses, tc.comment) if tc.comment is not None else tc.uses,
-        **({"with": dict[str, YamlValue](tc.with_args)} if tc.with_args else {}),
+        "name": toolchain.name,
+        "uses": (
+          CommentedScalar(toolchain.uses, toolchain.comment)
+          if toolchain.comment is not None
+          else toolchain.uses
+        ),
+        **({"with": dict[str, YamlValue](toolchain.with_args)} if toolchain.with_args else {}),
       }
-      for tc in job.toolchains
+      for toolchain in job.toolchains
     ),
     {"name": job.step_name, "run": BlockScalar("\n".join(job.run))},
     *_build_upload_tool_steps(leg),
@@ -395,15 +399,15 @@ def _build_needs_and_if(
     f"needs.determine-which-jobs.outputs.{leg.yaml_id} == 'true'",
   ]
 
-  for anc, use_leg_swimlane in ancestors:
-    anc_yaml_id = f"{anc.id}-{leg.runner.id}" if use_leg_swimlane else anc.id
-    needs_yaml.append(anc_yaml_id)
-    if anc.produces_tool is not None and anc.produces_tool in required_tools:
-      conditions.append(f"needs.{anc_yaml_id}.result == 'success'")
+  for ancestor, use_leg_swimlane in ancestors:
+    ancestor_yaml_id = f"{ancestor.id}-{leg.runner.id}" if use_leg_swimlane else ancestor.id
+    needs_yaml.append(ancestor_yaml_id)
+    if ancestor.produces_tool is not None and ancestor.produces_tool in required_tools:
+      conditions.append(f"needs.{ancestor_yaml_id}.result == 'success'")
     else:
       conditions.append(
-        f"(needs.{anc_yaml_id}.result == 'success' || "
-        f"needs.determine-which-jobs.outputs.{anc_yaml_id} != 'true')"
+        f"(needs.{ancestor_yaml_id}.result == 'success' || "
+        f"needs.determine-which-jobs.outputs.{ancestor_yaml_id} != 'true')"
       )
   return needs_yaml, BlockScalar(" &&\n".join(conditions))
 
@@ -431,7 +435,9 @@ def _ordered_transitive_ancestors(
   )
   for direct_id in job.needs:
     _visit_transitive_ancestor(direct_id, state, use_leg_swimlane=not is_primary)
-  return [(jobs_by_id[anc_id], state.swimlane_by_id[anc_id]) for anc_id in state.order]
+  return [
+    (jobs_by_id[ancestor_id], state.swimlane_by_id[ancestor_id]) for ancestor_id in state.order
+  ]
 
 
 def _visit_transitive_ancestor(
@@ -445,16 +451,16 @@ def _visit_transitive_ancestor(
     dep_job.produces_tool is not None and dep_job.produces_tool in state.swimlane_tools
   )
   dep_uses_swimlane = dep_job.os_matrix and (use_leg_swimlane or produces_required)
-  prev = state.swimlane_by_id.get(dep_id)
-  if prev is not None:
-    if prev or not dep_uses_swimlane:
+  previous = state.swimlane_by_id.get(dep_id)
+  if previous is not None:
+    if previous or not dep_uses_swimlane:
       return
     state.swimlane_by_id[dep_id] = True
   else:
     state.swimlane_by_id[dep_id] = dep_uses_swimlane
   for parent_id in dep_job.needs:
     _visit_transitive_ancestor(parent_id, state, use_leg_swimlane=dep_uses_swimlane)
-  if prev is None:
+  if previous is None:
     state.order.append(dep_id)
 
 
@@ -514,23 +520,23 @@ def _dump_sequence(items: list[YamlItem], indent: int) -> list[str]:
 def _dump_mapping(mapping: dict[str, YamlValue], indent: int) -> list[str]:
   pad = " " * indent
   lines: list[str] = []
-  for key, val in mapping.items():
+  for key, value in mapping.items():
     prefix = f"{pad}{key}:"
-    if isinstance(val, bool):
-      lines.append(f"{prefix} {'true' if val else 'false'}")
-    elif isinstance(val, int):
-      lines.append(f"{prefix} {val}")
-    elif isinstance(val, str):
-      lines.append(f"{prefix} {_format_scalar(val)}")
-    elif isinstance(val, CommentedScalar):
-      lines.append(f"{prefix} {_format_scalar(val.value)} # {val.comment}")
-    elif isinstance(val, BlockScalar):
+    if isinstance(value, bool):
+      lines.append(f"{prefix} {'true' if value else 'false'}")
+    elif isinstance(value, int):
+      lines.append(f"{prefix} {value}")
+    elif isinstance(value, str):
+      lines.append(f"{prefix} {_format_scalar(value)}")
+    elif isinstance(value, CommentedScalar):
+      lines.append(f"{prefix} {_format_scalar(value.value)} # {value.comment}")
+    elif isinstance(value, BlockScalar):
       lines.append(f"{prefix} |")
       child_pad = " " * (indent + 2)
-      lines.extend(f"{child_pad}{line}" for line in val.text.split("\n"))
+      lines.extend(f"{child_pad}{line}" for line in value.text.split("\n"))
     else:
       lines.append(prefix)
-      lines.extend(dump_yaml(val, indent + 2))
+      lines.extend(dump_yaml(value, indent + 2))
   return lines
 
 

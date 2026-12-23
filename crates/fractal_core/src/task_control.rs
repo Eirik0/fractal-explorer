@@ -105,7 +105,7 @@ impl TaskControl {
   /// `proof-ref: concurrency_01#cooperative-time-slice-monotonic-progress`
   #[inline]
   pub fn request_yield(&self) {
-    let _prev = self.interrupt_flag.compare_exchange(
+    let _previous = self.interrupt_flag.compare_exchange(
       INTERRUPT_NONE,
       INTERRUPT_YIELD,
       Ordering::Relaxed,

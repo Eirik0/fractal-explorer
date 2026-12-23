@@ -15,6 +15,12 @@ pub(crate) struct ScannedSectionKey {
   pub(crate) end_line: usize,
 }
 
+pub(crate) struct ScannedSection {
+  pub(crate) name: String,
+  pub(crate) header_line: usize,
+  pub(crate) keys: Vec<ScannedSectionKey>,
+}
+
 pub(crate) struct ScannedArrayBlock {
   pub(crate) header_line: usize,
   pub(crate) header_span: ByteSpan,
@@ -24,6 +30,13 @@ pub(crate) struct ScannedArrayBlock {
 pub(crate) struct ScannedArrayTables {
   pub(crate) all_header_lines: Vec<usize>,
   pub(crate) by_name: BTreeMap<String, Vec<ScannedArrayBlock>>,
+}
+
+pub(crate) struct ScannedInlineTableEntry {
+  pub(crate) key: String,
+  pub(crate) key_span: ByteSpan,
+  pub(crate) value_span: ByteSpan,
+  pub(crate) entry_span: ByteSpan,
 }
 
 pub(crate) type DetailedSectionMap = BTreeMap<String, (usize, Vec<ScannedSectionKey>)>;
@@ -38,16 +51,16 @@ pub(crate) fn collect_cargo_dep_tables(
     &["dependencies", "build-dependencies"]
   };
   let mut out = Vec::new();
-  for &sec in sections {
-    if let Some(table) = parsed.get(sec).and_then(toml::Value::as_table) {
-      out.push((sec.to_owned(), table));
+  for &section in sections {
+    if let Some(table) = parsed.get(section).and_then(toml::Value::as_table) {
+      out.push((section.to_owned(), table));
     }
   }
   if let Some(targets) = parsed.get("target").and_then(toml::Value::as_table) {
-    for (triple, target_val) in targets {
-      for &sec in sections {
-        if let Some(table) = target_val.get(sec).and_then(toml::Value::as_table) {
-          out.push((format!("target.{triple}.{sec}"), table));
+    for (triple, target_value) in targets {
+      for &section in sections {
+        if let Some(table) = target_value.get(section).and_then(toml::Value::as_table) {
+          out.push((format!("target.{triple}.{section}"), table));
         }
       }
     }
@@ -57,7 +70,16 @@ pub(crate) fn collect_cargo_dep_tables(
 
 pub(crate) fn scan_toml_sections_detailed(raw: &str, lines: &LineIndex) -> DetailedSectionMap {
   let mut map = DetailedSectionMap::new();
-  let mut current_section: Option<String> = None;
+  for section in scan_toml_sections_list(raw, lines) {
+    let entry = map.entry(section.name).or_insert_with(|| (section.header_line, Vec::new()));
+    entry.1.extend(section.keys);
+  }
+  map
+}
+
+pub(crate) fn scan_toml_sections_list(raw: &str, lines: &LineIndex) -> Vec<ScannedSection> {
+  let mut sections: Vec<ScannedSection> = Vec::new();
+  let mut active_section: Option<usize> = None;
   let mut nesting_depth = 0usize;
 
   for line_no in 1..=lines.line_count() {
@@ -69,23 +91,22 @@ pub(crate) fn scan_toml_sections_detailed(raw: &str, lines: &LineIndex) -> Detai
     }
     if nesting_depth > 0 {
       nesting_depth = update_toml_nesting(nesting_depth, stripped);
-      if let Some(sec) = &current_section
-        && let Some((_, vec)) = map.get_mut(sec)
-        && let Some(last) = vec.last_mut()
+      if let Some(section_index) = active_section
+        && let Some(last) = sections[section_index].keys.last_mut()
       {
         last.end_line = line_no;
       }
       continue;
     }
     if stripped.starts_with("[[") {
-      current_section = None;
+      active_section = None;
       continue;
     }
     if stripped.starts_with('[') && stripped.ends_with(']') && stripped.len() > 2 {
       let inner = &stripped[1..stripped.len() - 1];
-      let sec_name = split_toml_dotted_header(inner).join(".");
-      map.entry(sec_name.clone()).or_insert_with(|| (line_no, Vec::new()));
-      current_section = Some(sec_name);
+      let name = split_toml_dotted_header(inner).join(".");
+      sections.push(ScannedSection { name, header_line: line_no, keys: Vec::new() });
+      active_section = Some(sections.len() - 1);
       continue;
     }
     if let Some((raw_key, rhs)) = split_toml_key_value(stripped_raw) {
@@ -93,10 +114,8 @@ pub(crate) fn scan_toml_sections_detailed(raw: &str, lines: &LineIndex) -> Detai
       let lead = raw_key.len() - raw_key.trim_start().len();
       let key_start = lines.line_start(line_no) + lead;
       let key_span = ByteSpan::new(key_start, key_start + key_trim.len());
-      if let Some(sec) = &current_section
-        && let Some((_, entries)) = map.get_mut(sec)
-      {
-        entries.push(ScannedSectionKey {
+      if let Some(section_index) = active_section {
+        sections[section_index].keys.push(ScannedSectionKey {
           key: unquote_toml_key(key_trim).to_owned(),
           key_span,
           start_line: line_no,
@@ -106,7 +125,7 @@ pub(crate) fn scan_toml_sections_detailed(raw: &str, lines: &LineIndex) -> Detai
       nesting_depth = update_toml_nesting(0, rhs);
     }
   }
-  map
+  sections
 }
 
 pub(crate) fn scan_toml_table_array_blocks(raw: &str, lines: &LineIndex) -> ScannedArrayTables {
@@ -114,39 +133,39 @@ pub(crate) fn scan_toml_table_array_blocks(raw: &str, lines: &LineIndex) -> Scan
   let all_header_lines: Vec<usize> = headers.iter().map(|h| h.header_line).collect();
   let mut by_name: BTreeMap<String, Vec<ScannedArrayBlock>> = BTreeMap::new();
 
-  for (idx, hdr) in headers.iter().enumerate() {
-    if !hdr.is_array {
+  for (index, header) in headers.iter().enumerate() {
+    if !header.is_array {
       continue;
     }
-    let next_bound = headers.get(idx + 1).map_or_else(
+    let next_bound = headers.get(index + 1).map_or_else(
       || lines.line_count() + 1,
       |next| {
         claim_attached_comment_start_line(
           lines,
           raw,
           next.header_line,
-          hdr.header_line + 1,
+          header.header_line + 1,
           is_toml_comment_line,
         )
       },
     );
 
-    let mut body_end_line = hdr.header_line;
-    let mut seen_blank_after_kv = false;
-    for line_no in (hdr.header_line + 1)..next_bound {
+    let mut body_end_line = header.header_line;
+    let mut seen_blank_after_key_value = false;
+    for line_no in (header.header_line + 1)..next_bound {
       if lines.is_blank_line(raw, line_no) {
-        seen_blank_after_kv = true;
+        seen_blank_after_key_value = true;
       } else if !is_toml_comment_line(lines.line_text(raw, line_no)) {
         body_end_line = line_no;
-        seen_blank_after_kv = false;
-      } else if !seen_blank_after_kv {
+        seen_blank_after_key_value = false;
+      } else if !seen_blank_after_key_value {
         body_end_line = line_no;
       }
     }
 
-    by_name.entry(hdr.name.clone()).or_default().push(ScannedArrayBlock {
-      header_line: hdr.header_line,
-      header_span: hdr.header_span,
+    by_name.entry(header.name.clone()).or_default().push(ScannedArrayBlock {
+      header_line: header.header_line,
+      header_span: header.header_span,
       body_end_line,
     });
   }
@@ -163,12 +182,12 @@ pub(crate) fn scan_toml_single_section_ranges(
 ) -> BTreeMap<String, (usize, usize)> {
   let headers = collect_top_level_toml_headers(raw, lines);
   let mut ranges = BTreeMap::new();
-  for (idx, hdr) in headers.iter().enumerate() {
-    if !hdr.is_array {
+  for (index, header) in headers.iter().enumerate() {
+    if !header.is_array {
       let end_line = headers
-        .get(idx + 1)
+        .get(index + 1)
         .map_or_else(|| lines.line_count(), |next| next.header_line.saturating_sub(1));
-      ranges.insert(hdr.name.clone(), (hdr.header_line, end_line));
+      ranges.insert(header.name.clone(), (header.header_line, end_line));
     }
   }
   ranges
@@ -199,44 +218,86 @@ pub(crate) fn find_toml_key_array_span(
   line_range: (usize, usize),
   target_key: &str,
 ) -> Option<ByteSpan> {
-  let (rhs_offset, rhs) = find_toml_key_rhs(raw, lines, line_range, target_key)?;
-  let rel_open = find_first_unquoted_bracket(rhs)?;
-  let open_idx = rhs_offset + rel_open;
-  let close_idx = find_matching_close_bracket(raw, open_idx)?;
-  Some(ByteSpan::new(open_idx, close_idx + 1))
+  find_toml_key_delimited_span(raw, lines, line_range, target_key, (b'[', b']'))
+}
+
+pub(crate) fn find_toml_key_inline_table_span(
+  raw: &str,
+  lines: &LineIndex,
+  line_range: (usize, usize),
+  target_key: &str,
+) -> Option<ByteSpan> {
+  find_toml_key_delimited_span(raw, lines, line_range, target_key, (b'{', b'}'))
+}
+
+pub(crate) fn scan_toml_inline_table_entries(
+  raw: &str,
+  table_span: ByteSpan,
+) -> Vec<ScannedInlineTableEntry> {
+  let bytes = raw.as_bytes();
+  let start = (table_span.start() + 1).min(bytes.len());
+  let limit = table_span.end().saturating_sub(1).min(bytes.len());
+  let mut entries = Vec::new();
+  let mut cursor = start;
+  let mut entry_start = start;
+  let mut depth = 0usize;
+  let mut quotes = QuoteState::new();
+
+  while cursor <= limit {
+    let at_end = cursor == limit;
+    let is_comma = !at_end && quotes.is_unquoted() && depth == 0 && bytes[cursor] == b',';
+    if at_end || is_comma {
+      if let Some(entry) = parse_inline_table_entry(raw, entry_start, cursor) {
+        entries.push(entry);
+      }
+      entry_start = cursor + 1;
+      cursor += 1;
+      continue;
+    }
+    let byte = bytes[cursor];
+    if quotes.step(byte) {
+      if matches!(byte, b'[' | b'{') {
+        depth += 1;
+      } else if matches!(byte, b']' | b'}') {
+        depth = depth.saturating_sub(1);
+      }
+    }
+    cursor += 1;
+  }
+  entries
 }
 
 pub(crate) fn scan_toml_array_string_tokens(raw: &str, array_span: ByteSpan) -> Vec<ByteSpan> {
   let bytes = raw.as_bytes();
-  let mut idx = (array_span.start() + 1).min(bytes.len());
+  let mut index = (array_span.start() + 1).min(bytes.len());
   let limit = array_span.end().saturating_sub(1).min(bytes.len());
   let mut tokens = Vec::new();
 
-  while idx < limit {
-    let b = bytes[idx];
+  while index < limit {
+    let b = bytes[index];
     if b.is_ascii_whitespace() || b == b',' {
-      idx += 1;
+      index += 1;
     } else if b == b'#' {
-      while idx < limit && bytes[idx] != b'\n' {
-        idx += 1;
+      while index < limit && bytes[index] != b'\n' {
+        index += 1;
       }
     } else if b == b'"' || b == b'\'' {
-      let start = idx;
-      if idx + 2 < limit && bytes[idx + 1] == b && bytes[idx + 2] == b {
+      let start = index;
+      if index + 2 < limit && bytes[index + 1] == b && bytes[index + 2] == b {
         return Vec::new();
       }
-      idx += 1;
-      while idx < limit {
-        if b == b'"' && bytes[idx] == b'\\' {
-          idx = (idx + 2).min(limit);
-        } else if bytes[idx] == b {
-          idx += 1;
+      index += 1;
+      while index < limit {
+        if b == b'"' && bytes[index] == b'\\' {
+          index = (index + 2).min(limit);
+        } else if bytes[index] == b {
+          index += 1;
           break;
         } else {
-          idx += 1;
+          index += 1;
         }
       }
-      tokens.push(ByteSpan::new(start, idx));
+      tokens.push(ByteSpan::new(start, index));
     } else {
       return Vec::new();
     }
@@ -244,11 +305,60 @@ pub(crate) fn scan_toml_array_string_tokens(raw: &str, array_span: ByteSpan) -> 
   tokens
 }
 
+struct QuoteState {
+  in_quote: Option<u8>,
+  escaped: bool,
+}
+
+impl QuoteState {
+  const fn new() -> Self {
+    Self { in_quote: None, escaped: false }
+  }
+
+  /// Advance past `byte`, returning `true` when `byte` is outside quotes and not a quote opener.
+  const fn step(&mut self, byte: u8) -> bool {
+    if let Some(quote) = self.in_quote {
+      if quote == b'"' && byte == b'\\' && !self.escaped {
+        self.escaped = true;
+        return false;
+      }
+      if byte == quote && !self.escaped {
+        self.in_quote = None;
+      }
+      self.escaped = false;
+      false
+    } else if matches!(byte, b'"' | b'\'') {
+      self.in_quote = Some(byte);
+      false
+    } else {
+      true
+    }
+  }
+
+  const fn is_unquoted(&self) -> bool {
+    self.in_quote.is_none()
+  }
+}
+
 struct RawTomlHeader {
   name: String,
   is_array: bool,
   header_line: usize,
   header_span: ByteSpan,
+}
+
+fn find_toml_key_delimited_span(
+  raw: &str,
+  lines: &LineIndex,
+  line_range: (usize, usize),
+  target_key: &str,
+  delimiters: (u8, u8),
+) -> Option<ByteSpan> {
+  let (rhs_offset, rhs) = find_toml_key_rhs(raw, lines, line_range, target_key)?;
+  let relative_open = find_first_unquoted_delimiter(rhs, delimiters.0)?;
+  let open_index = rhs_offset + relative_open;
+  let close_index = find_matching_close_delimiter(raw, open_index, delimiters)?;
+  Some(ByteSpan::new(open_index, close_index + 1))
 }
 
 fn find_toml_key_rhs<'a>(
@@ -275,7 +385,7 @@ fn find_toml_key_rhs<'a>(
       if unquote_toml_key(raw_key.trim()) == target_key {
         return Some((line_start + raw_key.len() + 1, rhs));
       }
-      depth = update_nesting_after_rhs(rhs);
+      depth = update_toml_nesting(0, rhs);
     }
   }
   None
@@ -317,84 +427,67 @@ fn collect_top_level_toml_headers(raw: &str, lines: &LineIndex) -> Vec<RawTomlHe
         header_span: ByteSpan::new(span_start, span_start + stripped.len()),
       });
     } else if let Some((_, rhs)) = split_toml_key_value(stripped) {
-      depth = update_nesting_after_rhs(rhs);
+      depth = update_toml_nesting(0, rhs);
     }
   }
   headers
 }
 
 fn split_toml_dotted_header(inner: &str) -> Vec<&str> {
-  let bytes = inner.as_bytes();
   let mut parts = Vec::new();
   let mut start = 0usize;
-  let mut in_quote: Option<u8> = None;
-  let mut escaped = false;
-  for (idx, &b) in bytes.iter().enumerate() {
-    if let Some(q) = in_quote {
-      if q == b'"' && b == b'\\' && !escaped {
-        escaped = true;
-        continue;
-      }
-      if b == q && !escaped {
-        in_quote = None;
-      }
-      escaped = false;
-    } else if matches!(b, b'"' | b'\'') {
-      in_quote = Some(b);
-    } else if b == b'.' {
-      parts.push(unquote_toml_key(inner[start..idx].trim()));
-      start = idx + 1;
+  let mut quotes = QuoteState::new();
+  for (index, &byte) in inner.as_bytes().iter().enumerate() {
+    if quotes.step(byte) && byte == b'.' {
+      parts.push(unquote_toml_key(inner[start..index].trim()));
+      start = index + 1;
     }
   }
   parts.push(unquote_toml_key(inner[start..].trim()));
   parts
 }
 
-const fn update_nesting_after_rhs(rhs: &str) -> usize {
-  update_toml_nesting(0, rhs)
-}
-
 fn strip_toml_line_comment(line: &str) -> &str {
-  let bytes = line.as_bytes();
-  let mut in_quote: Option<u8> = None;
-  let mut escaped = false;
-  for (idx, &b) in bytes.iter().enumerate() {
-    if let Some(q) = in_quote {
-      if q == b'"' && b == b'\\' && !escaped {
-        escaped = true;
-        continue;
-      }
-      if b == q && !escaped {
-        in_quote = None;
-      }
-      escaped = false;
-    } else if matches!(b, b'"' | b'\'') {
-      in_quote = Some(b);
-    } else if b == b'#' {
-      return &line[..idx];
+  let mut quotes = QuoteState::new();
+  for (index, &byte) in line.as_bytes().iter().enumerate() {
+    if quotes.step(byte) && byte == b'#' {
+      return &line[..index];
     }
   }
   line
 }
 
+fn parse_inline_table_entry(
+  raw: &str,
+  start: usize,
+  end: usize,
+) -> Option<ScannedInlineTableEntry> {
+  let fragment = &raw[start..end];
+  let lead = fragment.len() - fragment.trim_start().len();
+  let trimmed = fragment.trim();
+  if trimmed.is_empty() {
+    return None;
+  }
+  let entry_start = start + lead;
+  let entry_end = entry_start + trimmed.len();
+  let (raw_key, raw_value) = split_toml_key_value(trimmed)?;
+  let key_trim = raw_key.trim();
+  let value_trim = raw_value.trim();
+  let value_lead = raw_value.len() - raw_value.trim_start().len();
+  let value_start = entry_start + raw_key.len() + 1 + value_lead;
+  Some(ScannedInlineTableEntry {
+    key: unquote_toml_key(key_trim).to_owned(),
+    key_span: ByteSpan::new(entry_start, entry_start + key_trim.len()),
+    value_span: ByteSpan::new(value_start, value_start + value_trim.len()),
+    entry_span: ByteSpan::new(entry_start, entry_end),
+  })
+}
+
 fn split_toml_key_value(line: &str) -> Option<(&str, &str)> {
-  let bytes = line.as_bytes();
-  let mut in_quote: Option<u8> = None;
-  let mut escaped = false;
-  for (idx, &b) in bytes.iter().enumerate() {
-    if let Some(q) = in_quote {
-      if q == b'"' && b == b'\\' && !escaped {
-        escaped = true;
-        continue;
-      }
-      if b == q && !escaped {
-        in_quote = None;
-      }
-      escaped = false;
-    } else if matches!(b, b'"' | b'\'') {
-      in_quote = Some(b);
-    } else if b == b'=' {
-      return Some((&line[..idx], &line[idx + 1..]));
+  let mut quotes = QuoteState::new();
+  for (index, &byte) in line.as_bytes().iter().enumerate() {
+    if quotes.step(byte) && byte == b'=' {
+      return Some((&line[..index], &line[index + 1..]));
     }
   }
   None
@@ -402,29 +495,18 @@ fn split_toml_key_value(line: &str) -> Option<(&str, &str)> {
 
 const fn update_toml_nesting(mut depth: usize, fragment: &str) -> usize {
   let bytes = fragment.as_bytes();
-  let mut idx = 0;
-  let mut in_quote: Option<u8> = None;
-  let mut escaped = false;
-  while idx < bytes.len() {
-    let b = bytes[idx];
-    if let Some(q) = in_quote {
-      if q == b'"' && b == b'\\' && !escaped {
-        escaped = true;
-        idx += 1;
-        continue;
+  let mut index = 0;
+  let mut quotes = QuoteState::new();
+  while index < bytes.len() {
+    let byte = bytes[index];
+    if quotes.step(byte) {
+      if matches!(byte, b'[' | b'{') {
+        depth += 1;
+      } else if matches!(byte, b']' | b'}') {
+        depth = depth.saturating_sub(1);
       }
-      if b == q && !escaped {
-        in_quote = None;
-      }
-      escaped = false;
-    } else if matches!(b, b'"' | b'\'') {
-      in_quote = Some(b);
-    } else if matches!(b, b'[' | b'{') {
-      depth += 1;
-    } else if matches!(b, b']' | b'}') {
-      depth = depth.saturating_sub(1);
     }
-    idx += 1;
+    index += 1;
   }
   depth
 }
@@ -440,68 +522,50 @@ fn unquote_toml_key(raw: &str) -> &str {
   }
 }
 
-const fn find_first_unquoted_bracket(fragment: &str) -> Option<usize> {
+const fn find_first_unquoted_delimiter(fragment: &str, delimiter: u8) -> Option<usize> {
   let bytes = fragment.as_bytes();
-  let mut idx = 0;
-  let mut in_quote: Option<u8> = None;
-  let mut escaped = false;
-  while idx < bytes.len() {
-    let b = bytes[idx];
-    if let Some(q) = in_quote {
-      if q == b'"' && b == b'\\' && !escaped {
-        escaped = true;
-        idx += 1;
-        continue;
-      }
-      if b == q && !escaped {
-        in_quote = None;
-      }
-      escaped = false;
-    } else if matches!(b, b'"' | b'\'') {
-      in_quote = Some(b);
-    } else if b == b'[' {
-      return Some(idx);
+  let mut index = 0;
+  let mut quotes = QuoteState::new();
+  while index < bytes.len() {
+    let byte = bytes[index];
+    if quotes.step(byte) && byte == delimiter {
+      return Some(index);
     }
-    idx += 1;
+    index += 1;
   }
   None
 }
 
-const fn find_matching_close_bracket(raw: &str, open_idx: usize) -> Option<usize> {
+const fn find_matching_close_delimiter(
+  raw: &str,
+  open_index: usize,
+  delimiters: (u8, u8),
+) -> Option<usize> {
+  let (open_byte, close_byte) = delimiters;
   let bytes = raw.as_bytes();
-  let mut idx = open_idx;
+  let mut index = open_index;
   let mut depth = 0usize;
-  let mut in_quote: Option<u8> = None;
-  let mut escaped = false;
+  let mut quotes = QuoteState::new();
 
-  while idx < bytes.len() {
-    let b = bytes[idx];
-    if let Some(q) = in_quote {
-      if q == b'"' && b == b'\\' && !escaped {
-        escaped = true;
-        idx += 1;
-        continue;
-      }
-      if b == q && !escaped {
-        in_quote = None;
-      }
-      escaped = false;
-    } else if b == b'#' {
-      while idx < bytes.len() && bytes[idx] != b'\n' {
-        idx += 1;
+  while index < bytes.len() {
+    let byte = bytes[index];
+    if quotes.is_unquoted() && byte == b'#' {
+      while index < bytes.len() && bytes[index] != b'\n' {
+        index += 1;
       }
       continue;
-    } else if matches!(b, b'"' | b'\'') {
-      in_quote = Some(b);
-    } else if b == b'[' {
-      depth += 1;
-    } else if b == b']' {
-      depth = depth.saturating_sub(1);
-      if depth == 0 {
-        return Some(idx);
+    }
+    if quotes.step(byte) {
+      if byte == open_byte {
+        depth += 1;
+      } else if byte == close_byte {
+        depth = depth.saturating_sub(1);
+        if depth == 0 {
+          return Some(index);
+        }
       }
     }
-    idx += 1;
+    index += 1;
   }
   None
 }

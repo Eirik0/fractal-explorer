@@ -3,3 +3,9 @@
 
 # Enforce uniform 100-column print width across formatters and docs
 fd7283dfabb45aebd443c93b17400c0ea5e8c804
+
+# Normalize S0 and S2 identifiers, filenames, and rule IDs
+abec5b0956151ade5405110310327483d774ac28
+
+# Normalize S1 identifiers to canonical subword vocabulary
+6109dbf1feec3ee9e4fd23d6daf7e24f95fc87fa
