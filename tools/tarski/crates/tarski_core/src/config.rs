@@ -6,6 +6,7 @@ mod waivers;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +35,7 @@ use crate::diagnostics::{
 use crate::vfs::RepoVfs;
 
 pub const DEFAULT_CONFIG_NAME: &str = "tarski.toml";
+pub const MAX_SAFE_JS_INTEGER: u128 = 9_007_199_254_740_991;
 const DEFAULT_AGENTS_MD_PATH: &str = "AGENTS.md";
 const DEFAULT_PROJECT_MANIFEST: &str = "project.toml";
 const DEFAULT_PROOFS_DIR: &str = "docs/proofs";
@@ -222,11 +224,54 @@ pub struct ThresholdSpec {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ContractSpec {
+  #[serde(default)]
   pub constants: Vec<String>,
+  #[serde(default)]
+  pub manifest_constants: BTreeMap<String, String>,
   pub output: RepoPath,
+  #[serde(default)]
   pub sources: Vec<RepoPath>,
+  #[serde(default)]
   pub types: Vec<String>,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ManifestConstantError {
+  InvalidName,
+  DuplicateConstant,
+  MissingKey,
+  UnsupportedKind,
+  UnsafeInteger { value: i64 },
+  NonFiniteFloat,
+}
+
+impl ManifestConstantError {
+  #[must_use]
+  pub const fn targets_name(&self) -> bool {
+    matches!(self, Self::InvalidName | Self::DuplicateConstant)
+  }
+}
+
+impl fmt::Display for ManifestConstantError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::InvalidName => f.write_str("must be a valid UPPER_CASE identifier"),
+      Self::DuplicateConstant => {
+        f.write_str("duplicates a constant already declared in `constants`")
+      }
+      Self::MissingKey => f.write_str("does not resolve to any key in the project manifest"),
+      Self::UnsupportedKind => {
+        f.write_str("must resolve to a scalar integer, float, string, or boolean")
+      }
+      Self::UnsafeInteger { value } => {
+        write!(f, "resolves to {value}, which exceeds IEEE-754 2^53 - 1")
+      }
+      Self::NonFiniteFloat => f.write_str("must resolve to a finite float"),
+    }
+  }
+}
+
+impl std::error::Error for ManifestConstantError {}
 
 #[derive(Clone, Debug, Default, Deserialize)]
 struct FrameworkTopologyManifest {
@@ -378,6 +423,46 @@ pub fn collect_dir_stems(
   stems_by_dir
 }
 
+/// Validate a `[[contracts]].manifest_constants` entry and render its TypeScript scalar literal.
+///
+/// # Errors
+///
+/// Returns [`ManifestConstantError`] when `const_name` is not `UPPER_CASE`, collides with
+/// `rust_constants`, fails dotted-key lookup in `manifest`, or resolves to a non-scalar,
+/// non-finite, or out-of-range integer value.
+pub fn format_manifest_constant_literal(
+  const_name: &str,
+  key_path: &str,
+  manifest: &toml::Value,
+  rust_constants: &[String],
+) -> Result<String, ManifestConstantError> {
+  if !is_valid_upper_const_name(const_name) {
+    return Err(ManifestConstantError::InvalidName);
+  }
+  if rust_constants.iter().any(|existing| existing == const_name) {
+    return Err(ManifestConstantError::DuplicateConstant);
+  }
+  let value =
+    resolve_manifest_dotted_key(manifest, key_path).ok_or(ManifestConstantError::MissingKey)?;
+  match value {
+    toml::Value::Integer(int_value) => {
+      if u128::from(int_value.unsigned_abs()) > MAX_SAFE_JS_INTEGER {
+        return Err(ManifestConstantError::UnsafeInteger { value: *int_value });
+      }
+      Ok(int_value.to_string())
+    }
+    toml::Value::Float(float_value) => {
+      if !float_value.is_finite() {
+        return Err(ManifestConstantError::NonFiniteFloat);
+      }
+      Ok(float_value.to_string())
+    }
+    toml::Value::String(string_value) => Ok(format!("{string_value:?}")),
+    toml::Value::Boolean(bool_value) => Ok(bool_value.to_string()),
+    _ => Err(ManifestConstantError::UnsupportedKind),
+  }
+}
+
 #[must_use]
 pub fn strip_jsonc_comments(raw: &str) -> String {
   let mut out = String::with_capacity(raw.len());
@@ -482,6 +567,26 @@ pub(crate) fn is_governed_markdown(path: &str, proofs_prefix: &str) -> bool {
         || GOVERNED_MARKDOWN_DIRS
           .iter()
           .any(|dir| path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/')))))
+}
+
+fn is_valid_upper_const_name(name: &str) -> bool {
+  let mut chars = name.chars();
+  chars.next().is_some_and(|first| first.is_ascii_uppercase())
+    && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn resolve_manifest_dotted_key<'a>(
+  root: &'a toml::Value,
+  dotted_path: &str,
+) -> Option<&'a toml::Value> {
+  let mut current = root;
+  for segment in dotted_path.split('.') {
+    if segment.is_empty() {
+      return None;
+    }
+    current = current.as_table()?.get(segment)?;
+  }
+  Some(current)
 }
 
 fn parse_policy_manifest(policy_raw: &str) -> Result<PolicyManifest, TarskiError> {

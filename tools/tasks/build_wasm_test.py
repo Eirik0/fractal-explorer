@@ -196,6 +196,26 @@ def test_verify_wasm_binary_enforces_mode_specific_imports_and_exports(tmp_path:
       ),
       "leaked threaded TLS exports",
     ),
+    (
+      "threaded",
+      _encode_stub_wasm(
+        memory_flags=0x03,
+        include_clock_import=False,
+        exports=build_wasm.THREADED_TLS_EXPORTS,
+        initial_pages=128,
+      ),
+      "env.memory page limits (256, 32768), got (128, 32768)",
+    ),
+    (
+      "single",
+      _encode_stub_wasm(
+        memory_flags=0x01,
+        include_clock_import=True,
+        exports=(),
+        max_pages=16_384,
+      ),
+      "env.memory page limits (256, 32768), got (256, 16384)",
+    ),
   )
 
   for mode, wasm_bytes, expected_error in bad_cases:
@@ -343,15 +363,19 @@ def _encode_stub_wasm(
   memory_flags: int,
   include_clock_import: bool,
   exports: Sequence[str],
+  initial_pages: int = 256,
+  max_pages: int | None = 32_768,
 ) -> bytes:
-  imports_entries: list[bytes] = [
+  memory_entry = (
     _encode_name("env")
     + _encode_name("memory")
     + bytes([0x02])
     + _encode_leb128_u32(memory_flags)
-    + _encode_leb128_u32(256)
-    + _encode_leb128_u32(32768)
-  ]
+    + _encode_leb128_u32(initial_pages)
+  )
+  if max_pages is not None and (memory_flags & 0x01) != 0:
+    memory_entry += _encode_leb128_u32(max_pages)
+  imports_entries: list[bytes] = [memory_entry]
   if include_clock_import:
     imports_entries.append(
       _encode_name("env") + _encode_name("nowMicros") + bytes([0x00]) + _encode_leb128_u32(0)

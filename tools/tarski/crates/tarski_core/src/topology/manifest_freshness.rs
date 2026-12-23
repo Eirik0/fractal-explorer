@@ -322,6 +322,7 @@ fn check_targets_and_contracts(
           context.scope(table, context.array_block_range("contracts", i), "[[contracts]]");
         scope.check_file_array("sources", diagnostics);
         scope.check_file_scalar("output", diagnostics);
+        scope.check_manifest_constants(parsed, i, diagnostics);
       }
     }
   }

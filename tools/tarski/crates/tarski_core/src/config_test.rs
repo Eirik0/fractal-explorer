@@ -1,10 +1,13 @@
 use super::{
+  ManifestConstantError,
   Stratum,
   TargetSpec,
   classify_stratum,
+  format_manifest_constant_literal,
   glob_matches,
   line_number_at_offset,
   parse_config,
+  resolve_manifest_dotted_key,
   strip_jsonc_comments,
 };
 use crate::testing::txtar::parse_txtar;
@@ -90,4 +93,91 @@ fn jsonc_stripper_and_offset_line_numbers_preserve_utf8_strings_and_strip_block_
   assert!(!stripped.contains("header"));
   assert!(!stripped.contains("block comment"));
   assert_eq!(line_number_at_offset("a\nb\nc", 3), 2);
+}
+
+#[test]
+fn resolve_manifest_dotted_key_walks_nested_tables_and_rejects_malformed_paths() {
+  let parsed: toml::Value = toml::from_str(
+    "top = \"ok\"\n[wasm]\ninitial_memory_bytes = 16777216\n[wasm.nested]\nflag = true\n",
+  )
+  .unwrap();
+  assert_eq!(resolve_manifest_dotted_key(&parsed, "top").and_then(toml::Value::as_str), Some("ok"));
+  assert_eq!(
+    resolve_manifest_dotted_key(&parsed, "wasm.initial_memory_bytes")
+      .and_then(toml::Value::as_integer),
+    Some(16_777_216)
+  );
+  assert_eq!(
+    resolve_manifest_dotted_key(&parsed, "wasm.nested.flag").and_then(toml::Value::as_bool),
+    Some(true)
+  );
+  assert_eq!(resolve_manifest_dotted_key(&parsed, ""), None);
+  assert_eq!(resolve_manifest_dotted_key(&parsed, ".wasm"), None);
+  assert_eq!(resolve_manifest_dotted_key(&parsed, "wasm."), None);
+  assert_eq!(resolve_manifest_dotted_key(&parsed, "wasm..initial_memory_bytes"), None);
+  assert_eq!(resolve_manifest_dotted_key(&parsed, "wasm.missing"), None);
+  assert_eq!(resolve_manifest_dotted_key(&parsed, "top.child"), None);
+}
+
+#[test]
+fn format_manifest_constant_literal_validates_all_six_invariants() {
+  let parsed: toml::Value = toml::from_str(
+    r#"
+[build]
+enabled = true
+label = "worker"
+max_bytes = 2147483648
+scale = 0.25
+safe_max = 9007199254740991
+safe_min = -9007199254740991
+too_big = 9007199254740992
+too_small = -9007199254740992
+bad_float = nan
+inf_float = inf
+list = [1, 2]
+"#,
+  )
+  .unwrap();
+  let rust_constants = vec!["EXISTING".to_owned()];
+
+  for (name, key, expected) in [
+    ("BUILD_ENABLED", "build.enabled", "true"),
+    ("BUILD_LABEL", "build.label", "\"worker\""),
+    ("BUILD_SAFE_MAX", "build.safe_max", "9007199254740991"),
+    ("BUILD_SAFE_MIN", "build.safe_min", "-9007199254740991"),
+    ("BUILD_SCALE", "build.scale", "0.25"),
+  ] {
+    assert_eq!(
+      format_manifest_constant_literal(name, key, &parsed, &rust_constants),
+      Ok(expected.to_owned())
+    );
+  }
+
+  for (name, key, expected, targets_name) in [
+    ("lowerCase", "build.max_bytes", ManifestConstantError::InvalidName, true),
+    ("9BAD", "build.max_bytes", ManifestConstantError::InvalidName, true),
+    ("BAD-DASH", "build.max_bytes", ManifestConstantError::InvalidName, true),
+    ("EXISTING", "build.max_bytes", ManifestConstantError::DuplicateConstant, true),
+    ("MISSING", "build.nope", ManifestConstantError::MissingKey, false),
+    (
+      "TOO_BIG",
+      "build.too_big",
+      ManifestConstantError::UnsafeInteger { value: 9_007_199_254_740_992 },
+      false,
+    ),
+    (
+      "TOO_SMALL",
+      "build.too_small",
+      ManifestConstantError::UnsafeInteger { value: -9_007_199_254_740_992 },
+      false,
+    ),
+    ("BAD_FLOAT", "build.bad_float", ManifestConstantError::NonFiniteFloat, false),
+    ("INF_FLOAT", "build.inf_float", ManifestConstantError::NonFiniteFloat, false),
+    ("LIST_VAL", "build.list", ManifestConstantError::UnsupportedKind, false),
+    ("TABLE_VAL", "build", ManifestConstantError::UnsupportedKind, false),
+  ] {
+    let error = format_manifest_constant_literal(name, key, &parsed, &rust_constants).unwrap_err();
+    assert_eq!(error, expected);
+    assert_eq!(error.targets_name(), targets_name);
+  }
 }
