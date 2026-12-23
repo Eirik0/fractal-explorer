@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { PASS_LABELS } from "../../core_protocol/pass_labels.ts";
+import { PASS_COUNT } from "../../core_protocol/protocol_api.ts";
 import {
   OVERLAY_COLOR_MONOCHROME,
   OVERLAY_COLOR_PASS,
@@ -11,7 +12,7 @@ import { formatWorkerBadge, resolveOverlayStyle } from "./palette.ts";
 
 void describe("overlay/palette", () => {
   void it("formats corner badges from the shared PASS_LABELS schedule", () => {
-    assert.equal(PASS_LABELS.length, 12);
+    assert.equal(PASS_LABELS.length, PASS_COUNT);
     assert.equal(formatWorkerBadge(0, 5), "T0 · 1x");
     assert.equal(formatWorkerBadge(13, 7), "T13 · 16x");
     assert.equal(formatWorkerBadge(2, 0), "T2 · 1/4096");

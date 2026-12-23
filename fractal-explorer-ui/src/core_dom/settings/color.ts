@@ -5,6 +5,7 @@ import {
   type ColorStep,
   MAX_COLOR_STEPS,
   MAX_PALETTE_STOPS,
+  MIN_COLOR_STEPS,
 } from "../../core_protocol/protocol_api.ts";
 import {
   type ColorControl,
@@ -16,7 +17,6 @@ import {
   createSwatchButton,
 } from "./controls_dom.ts";
 
-const MIN_COLOR_STEPS = 1;
 const MIN_RANDOM_STEPS = 8;
 const MAX_RANDOM_STEPS = 64;
 const FALLBACK_EDITOR_COLOR = "#ffffff";

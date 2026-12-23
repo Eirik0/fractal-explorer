@@ -5,7 +5,8 @@
 
 use fractal_state::wire::MAX_IMAGE_PIXELS;
 
-const WASM_PAGE_BYTES: u64 = 65_536;
+use crate::abi::WASM_PAGE_BYTES;
+
 const BYTES_PER_GOVERNED_PIXEL: u64 = 32;
 const PIXELS_PER_WASM_PAGE: u64 = WASM_PAGE_BYTES / BYTES_PER_GOVERNED_PIXEL;
 const MIN_WASM_PAGES: u32 = 256;

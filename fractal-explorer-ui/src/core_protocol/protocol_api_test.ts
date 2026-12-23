@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { PASS_LABELS } from "./pass_labels.ts";
 import {
   CLIENT_COLOR_SETTINGS,
   CLIENT_FRACTAL_SETTINGS,
@@ -14,6 +15,11 @@ import {
   type ClientEnvelope,
   FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
+  MAX_COLOR_STEPS,
+  MAX_ITERATIONS,
+  MIN_COLOR_STEPS,
+  MIN_ITERATIONS,
+  PASS_COUNT,
   RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
   RENDER_STRATEGY_FLOOD_FILL_DEPTH_FIRST,
   RENDER_STRATEGY_SCANLINE,
@@ -97,5 +103,13 @@ void describe("Emitted protocol_api golden wire contract", () => {
 
     const roundTripped = JSON.parse(JSON.stringify(messages)) as unknown[];
     assert.deepEqual(roundTripped, expected);
+  });
+
+  void it("preserves emitted wire numeric bounds and pass schedule count", () => {
+    assert.equal(PASS_LABELS.length, PASS_COUNT);
+    assert.equal(MIN_ITERATIONS, 1);
+    assert.equal(MAX_ITERATIONS, 1_000_000);
+    assert.equal(MIN_COLOR_STEPS, 1);
+    assert.equal(MAX_COLOR_STEPS, 4_096);
   });
 });

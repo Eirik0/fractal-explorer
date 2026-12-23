@@ -9,6 +9,7 @@ use fractal_core::{self, Palette, Point, Rgb, Size};
 use fractal_engine::fractals::{Fractal, Julia};
 use fractal_engine::render::{
   MAX_ITERATIONS,
+  MIN_ITERATIONS,
   PassMask,
   RenderCommand,
   RenderConfig,
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
 pub const MAX_IMAGE_PIXELS: u64 = 33_554_432;
 pub const MAX_PALETTE_STOPS: usize = 256;
+pub const MIN_COLOR_STEPS: u32 = 1;
 pub const MAX_COLOR_STEPS: u32 = 4_096;
 pub const WEBSOCKET_CLOSE_SUPERSEDED: u16 = 4_000;
 
@@ -43,14 +45,14 @@ impl fmt::Display for WireValidationError {
         write!(f, "image size {width}x{height} ({area} px) exceeds {MAX_IMAGE_PIXELS} px cap")
       }
       Self::InvalidMaxIterations { max_iterations } => {
-        write!(f, "maxIterations {max_iterations} outside 1..={MAX_ITERATIONS}")
+        write!(f, "maxIterations {max_iterations} outside {MIN_ITERATIONS}..={MAX_ITERATIONS}")
       }
       Self::InvalidPassMask { pass_mask } => write!(f, "invalid passMask {pass_mask:#x}"),
       Self::TooManyPaletteStops { count } => {
         write!(f, "palette length {count} exceeds {MAX_PALETTE_STOPS}")
       }
       Self::InvalidColorStepCount { steps } => {
-        write!(f, "color step count {steps} outside 1..={MAX_COLOR_STEPS}")
+        write!(f, "color step count {steps} outside {MIN_COLOR_STEPS}..={MAX_COLOR_STEPS}")
       }
       Self::InvalidThreadCount { thread_count } => {
         write!(f, "threadCount {thread_count} must be >= 1")
@@ -158,7 +160,7 @@ const fn validate_render_settings(
   max_iterations: u32,
   pass_mask: u16,
 ) -> Result<PassMask, WireValidationError> {
-  if max_iterations < 1 || max_iterations > MAX_ITERATIONS {
+  if max_iterations < MIN_ITERATIONS || max_iterations > MAX_ITERATIONS {
     return Err(WireValidationError::InvalidMaxIterations { max_iterations });
   }
   let Some(passes) = PassMask::try_new(pass_mask) else {
@@ -240,7 +242,7 @@ impl TryFrom<ColorStep> for fractal_core::ColorStep {
   type Error = WireValidationError;
 
   fn try_from(value: ColorStep) -> Result<Self, Self::Error> {
-    if !(1..=MAX_COLOR_STEPS).contains(&value.steps) {
+    if !(MIN_COLOR_STEPS..=MAX_COLOR_STEPS).contains(&value.steps) {
       return Err(WireValidationError::InvalidColorStepCount { steps: value.steps });
     }
     Ok(Self { color: Rgb::new(value.r, value.g, value.b), steps: value.steps })

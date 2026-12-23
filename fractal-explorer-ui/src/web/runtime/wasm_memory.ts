@@ -1,10 +1,24 @@
 import { assert } from "../../core_protocol/assert.ts";
 import { type ClientEnvelope, type ServerInit } from "../../core_protocol/protocol_api.ts";
 import { parseServerMessage } from "../../core_worker/worker_transport.ts";
-import { COMMAND_RING_READ_INDEX, COMMAND_RING_WRITE_INDEX } from "./wasm_abi_api.ts";
-import { INITIAL_WASM_PAGES, WASM_STACK_BYTES, type WorkerMemorySlab } from "./web_worker_api.ts";
+import {
+  COMMAND_RING_READ_INDEX,
+  COMMAND_RING_WRITE_INDEX,
+  WASM_INITIAL_MEMORY_BYTES,
+  WASM_MAX_MEMORY_BYTES,
+  WASM_PAGE_BYTES,
+  WASM_STACK_BYTES,
+} from "./wasm_abi_api.ts";
+import { type WorkerMemorySlab } from "./web_worker_api.ts";
 
-export const MEMORY_MAX_PAGES_LADDER: readonly number[] = [32_768, 16_384, 8_192, 4_096];
+const INITIAL_WASM_PAGES = WASM_INITIAL_MEMORY_BYTES / WASM_PAGE_BYTES;
+const MAX_WASM_PAGES = WASM_MAX_MEMORY_BYTES / WASM_PAGE_BYTES;
+export const MEMORY_MAX_PAGES_LADDER: readonly number[] = [
+  MAX_WASM_PAGES,
+  MAX_WASM_PAGES >>> 1,
+  MAX_WASM_PAGES >>> 2,
+  MAX_WASM_PAGES >>> 3,
+];
 const STACK_ALIGNMENT_BYTES = 16;
 
 export interface NegotiatedWasmMemory {
@@ -62,6 +76,14 @@ export function negotiateWasmMemory(
   shared: boolean,
   createMemory: WasmMemoryFactory = descriptor => new WebAssembly.Memory(descriptor),
 ): NegotiatedWasmMemory {
+  assert(
+    Number.isInteger(INITIAL_WASM_PAGES) && INITIAL_WASM_PAGES > 0,
+    "INITIAL_WASM_PAGES must be a positive integer page count",
+  );
+  assert(
+    Number.isInteger(MAX_WASM_PAGES) && MAX_WASM_PAGES >= INITIAL_WASM_PAGES,
+    "MAX_WASM_PAGES must be an integer page count >= INITIAL_WASM_PAGES",
+  );
   for (const maxPages of MEMORY_MAX_PAGES_LADDER) {
     try {
       const memory = createMemory({
