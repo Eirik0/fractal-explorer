@@ -25,12 +25,15 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   (`encode_frame_into`/`decodeFrame`, `encode_frame_ack`/`decode_frame_ack`/`encodeFrameAck`,
   `binary-frames.golden.json`, `seq`/`acknowledged_seq`/`acknowledgedSeq`, `pass_index`/`passIndex`,
   `completed_passes`/`completedPasses`, `enabled_passes`/`enabledPasses`,
-  `viewport_pose`/`originX`/`originY`/`scaleInv`, `max_iterations`/`maxIterations`,
-  `pass_mask`/`passMask`, `render_id`/`renderId`, `workers`, `splits`, `completed`, `tiles`,
-  `ACTIVE_WORKER_WORDS`/`OVERLAY_RECT_WORDS`/`NO_CURSOR_COORD`) across `wire.rs`, `frame_codec.rs`,
-  `crates/fractal_wasm/src/abi.rs`, `render/config.rs`, `*_api.ts`, `worker_transport.ts`,
+  `viewport_pose`/`centerX`/`centerY`/`scaleInv`/`rotation`, `TransformView` (`pan?`/`anchored?`)/
+  `SetView`, `max_iterations`/`maxIterations`, `pass_mask`/`passMask`, `render_id`/`renderId`,
+  `workers`, `splits`, `completed`, `tiles`, `FRAME_HEADER_WORDS` (`20`), `FRAME_SLOT_HEADER_WORDS`
+  (`25`), `ACTIVE_WORKER_WORDS`/`OVERLAY_RECT_WORDS`/`NO_CURSOR_COORD`) across `wire.rs`,
+  `frame_codec.rs`, `crates/fractal_wasm/src/abi.rs`, `render/config.rs`, `*_api.ts`,
+  `worker_transport.ts`,
   `fractal-explorer-ui/src/server/{connection_controller.ts,main.ts,workers/**}`,
   `fractal-explorer-ui/src/web/{coi_bootstrap.ts,runtime/**,workers/**}`,
+  `fractal-explorer-ui/src/core_dom/input/**`,
   `fractal-explorer-ui/src/core_dom/status_pill_dom.ts`, and
   `fractal-explorer-ui/src/core_dom/settings/*.ts`. Do not spend review findings on subjective
   identifier-naming nitpicks that are already governed mechanically by Stratum `S0` `[naming]`
@@ -44,8 +47,8 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `supersample`, border-trace loops, `DirtyTileBatch` pixel writes, `PackedCellGrid` 2-bit packing,
   `RenderWork::split` (`area > 1`), `YieldBudget` / `StepOutcome::Yield`,
   `RenderPass::samples_remaining`, `fractal_state/src/frame_codec.rs` <->
-  `core_worker/{frame_decoder,frame_presenter}.ts` 72-byte pose-and-pass-mask header, `64x64`
-  dirty-tile word strides, `FrameCursor::poll` serialized bitmask draining with lock-free
+  `core_worker/{frame_decoder,frame_presenter}.ts` 80-byte rotational pose-and-pass-mask header,
+  `64x64` dirty-tile word strides, `FrameCursor::poll` serialized bitmask draining with lock-free
   single-copy `SafeImage::copy_rect_le_bytes` encoding outside `Mutex<SharedFrameState>`,
   copy-on-contention `ViewportState::acquire_writable_image`, `EMPTY_WORDS` reuse, and `1`-in-flight
   `rAF`-locked `tokio::sync::watch` `FrameAckGate` back-pressure, single state ownership across
@@ -58,21 +61,40 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   in `RenderCoordinator` paired with lazy high-water compute-worker spawning
   (`WEB_SPAWN_COMPUTE_WORKERS`) in `src/web/`, dual-host `fractal_wasm` shared-memory
   `WasmCommandRing`, `SharedFrameSlot` (`READY -> READING -> EMPTY`, uncapped growable
-  `Vec<AtomicU32>` telemetry slices via `FRAME_SLOT_HEADER_WORDS = 23` dynamic linear-memory byte
-  offsets, `FramePresenter.applyStridedFrame` zero-staging blits, and drop-before-allocate resize),
+  `Vec<AtomicU32>` telemetry slices via `FRAME_SLOT_HEADER_WORDS = 25` dynamic linear-memory byte
+  offsets, `FramePresenter.applyStridedFrame` zero-staging blits, and direct single-surface
+  `BYTES_PER_GOVERNED_PIXEL = 32` deferred zero-black resize waiting for the first matching-size
+  pixel frame before drop-before-allocate `ImageData` replacement and `#flushDirtyTiles()` canvas
+  resize right before `putImageData` while still acknowledging discarded stale-size frames),
   `initSecondaryWorkerTls` (`__stack_pointer` + `__wasm_init_tls` before Rust `extern "C"` calls,
   zero `worker.terminate()`), `LinearMemoryViews` refresh across `memory.grow`, `256 MiB`
   `governedMaxPixels` negotiation, `stepCooperativeSlice` + `ackCooperativeFrame` cooperative
-  fallback, `CartesianSpace` square-pixel, upward `+Im(c)`, resize, translate, and `f64` ULP-floor
-  math, and require Tier-3 diff-scoped `just check-mutants` before Round-1 `review-loop` when
-  non-trivial numerical, concurrency, kernel, or wire-validation logic changes under `crates/`.
+  fallback, `CartesianSpace` Tell-Don't-Ask mutation surface
+  (`transform_view`/`set_view`/`set_bounds`/`set_image_size`, with `set_view` and `set_image_size`
+  sharing `scale_envelope` clamping so representable centers survive cross-DPR poses), opaque
+  `RotatedRow` scanline hoisting (keeping unrotated `rotation == 0.0` on the row-hoisted `cy` SIMD
+  fast path and rotated views on plain `*`/`+` with zero software `libm::fma`), square-pixel, upward
+  `+Im(c)`, resize, and 4-corner `f64` ULP-floor math, and require Tier-3 diff-scoped
+  `just check-mutants` before Round-1 `review-loop` when non-trivial numerical, concurrency, kernel,
+  or wire-validation logic changes under `crates/`.
 
 ## ui-layout-css-a11y
 
-- **5-tab fractal settings drawer:** Keep the `General`, `Fractal`, `Render`, `Overlay`, and
-  `Colors` tabs layout-stable when adding/removing palette stops or switching Mandelbrot/Julia
-  parameters, keeping client-only theme/overlay toggles out of `fractal_state` wire messages and
-  isolating `fractal-explorer-ui/src/core_worker/`, `fractal-explorer-ui/src/server/workers/**`, and
+- **Viewport stage, rich navigation, & 5-tab settings drawer:** Keep `#viewport-stage`
+  (`tabindex="0"`) wrapping `#fractal-canvas` (`object-fit: cover`), `#overlay-canvas`, and
+  `.marquee-overlay` (`--z-marquee`, CSP-safe `--marquee-*` custom properties in
+  `core_dom/input/marquee_dom.ts`, with pure wheel/pinch/rotation/marquee math and `MarqueeRect` in
+  `core_dom/input/gesture_math.ts`, `Ctrl+Drag` center-anchored rotation suppressing `contextmenu`
+  strictly when `event.ctrlKey` is true so physical right-click stays untouched, and shared input
+  test shims in `core_dom/input/testing/fake_dom.ts`), keep `Viewport` minimal (zero unnecessary
+  getters/setters; derive stage metrics from `#viewport-stage` + `Viewport.getScale()`), keep
+  keyboard shortcuts focus-scoped in two tiers (block all shortcuts including `R` on editable form
+  controls `INPUT`/`SELECT`/`TEXTAREA`/`contentEditable`, and additionally block canvas navigation
+  `Arrows`, `+`/`-`, `[`/`]`, and `Home` when focus is on `<button>`, `<a>`, or inside
+  `#settings-pane`), keep the `General`, `Fractal`, `Render`, `Overlay`, and `Colors` tabs
+  layout-stable when adding/removing palette stops or switching Mandelbrot/Julia parameters, keeping
+  client-only theme/overlay toggles out of `fractal_state` wire messages and isolating
+  `fractal-explorer-ui/src/core_worker/`, `fractal-explorer-ui/src/server/workers/**`, and
   `fractal-explorer-ui/src/web/{runtime/**,workers/**}` from DOM globals while keeping
   `prefers-reduced-motion` `fadeDurationMs: 0` overlay defaults, live contextual reconnect
   `.status-pill` feedback on `src/server/`, and `Threads: 1` fallback sliders disabled with inline +

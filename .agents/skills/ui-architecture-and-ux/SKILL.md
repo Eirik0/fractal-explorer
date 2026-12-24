@@ -20,9 +20,16 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   (`AppStateSnapshot`), and `app_state.ts` (`AppStateStore`, `AppStateView`).
 - **`src/core_dom/` (`DOM`, refs `core_protocol` only):** `style.css`, `status_pill_dom.ts`
   (viewport-level floating `.status-pill` factories with isolated ARIA `role="status"` live
-  regions), `viewport.ts`, `input/` (`pointer_controller.ts`, `keyboard_controller.ts`), and
-  `settings/` tabs reconciled idempotently from `AppStateStore` without touching `Worker` or
-  `core_worker/`.
+  regions), `viewport.ts` (minimal surface exposing `getScale`, `setHighDpi`, and `dispose`—derive
+  stage geometry from `#viewport-stage` plus `viewport.getScale()` rather than widening `Viewport`),
+  `input/` (`gesture_math.ts` pure DOM-free wheel/pinch/rotation/marquee math and `MarqueeRect`;
+  `pointer_controller.ts` for rAF-coalesced pan, `Ctrl+Drag` center-anchored rotation with
+  `ctrlKey`-only `contextmenu` suppression leaving physical right-click untouched, two-finger
+  pinch+pan+rotate, `ctrlKey` touchpad-pinch vs. mouse-wheel zoom, `dblclick`/`Alt+dblclick`, and
+  `Shift+Drag` marquee zoom; `marquee_dom.ts` for the CSP-safe dual selection + aspect-ratio-matched
+  prediction overlay inside `#viewport-stage`; and `keyboard_controller.ts` for focus-scoped
+  `Arrows`, `+`/`-`, `[`/`]`, and `R`/`Home`), and `settings/` tabs reconciled idempotently from
+  `AppStateStore` without touching `Worker` or `core_worker/`.
 - **`src/core_worker/` (`WebWorker`, refs `core_protocol` only):** Generated `frame_api.ts`,
   `frame_decoder.ts`, `frame_presenter.ts`, `overlay/` (`palette.ts`, pure Canvas-free temporal
   fade/trail ring `state.ts`, `renderer.ts`), `worker_api.ts`, `worker_render_transport.ts`, and
@@ -68,9 +75,11 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   intra-setting gap) inside a `<fieldset class="settings-group"><legend>...</legend></fieldset>`
   (`14px` inter-setting gap via `.settings-group` / `.settings-group-body`). Never add ad-hoc inner
   borders or per-setting margin hacks to distinguish controls.
-- **Symmetrical grids, `--z-*` tokens, & clean CSS sections:** Keep multi-toggle grids balanced
-  (e.g., `4x3` sampling checkboxes), centralize stacking layers on `:root` (`--z-overlay`,
-  `--z-chrome` with `isolation: isolate` on `body`), and place rules in their owning section of
+- **Symmetrical grids, `--z-*` tokens, & clean CSS sections:** Keep `#viewport-stage` wrapping
+  `#fractal-canvas` (`object-fit: cover` for zero-black deferred resizes), `#overlay-canvas`, and
+  `.marquee-overlay`, keep multi-toggle grids balanced (e.g., `4x3` sampling checkboxes), centralize
+  stacking layers on `:root` (`--z-overlay`, `--z-marquee`, `--z-status`, `--z-chrome` with
+  `isolation: isolate` on `body`), and place rules in their owning section of
   `src/core_dom/style.css` following Recess property order (`css-property-order`) without
   `!important`.
 
@@ -103,20 +112,24 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 
 ## Accessibility, User-Preference Media Queries, & Strict CSP
 
-- **Controls, keyboard hygiene, & media queries:** Set explicit `type="button"` on non-submit
-  buttons, `aria-label` on icon-only and swatch buttons, theme-reactive `:focus-visible` outlines
-  via `var(--color-fg)`, ignore canvas keyboard shortcuts whenever an `INPUT`, `SELECT`, or
-  `TEXTAREA` is focused, and honor `prefers-reduced-motion`, `prefers-reduced-transparency`
-  (overriding `--color-bg: var(--color-bg-base)` and `backdrop-filter: none`), and `forced-colors`
-  in `src/core_dom/style.css`.
+- **Controls, keyboard hygiene, & media queries:** Keep `#viewport-stage` keyboard-focusable via
+  `role="region"`, `tabindex="0"`, and `aria-label="Fractal viewport"` with inset `:focus-visible`
+  styling, set explicit `type="button"` on non-submit buttons, `aria-label` on icon-only and swatch
+  buttons, theme-reactive `:focus-visible` outlines via `var(--color-fg)`, scope canvas keyboard
+  shortcuts so `INPUT`/`SELECT`/`TEXTAREA` and `contentEditable` block all shortcuts while
+  `#settings-pane`, `<button>`, and `<a>` focus blocks canvas navigation (`Arrows`, `+`/`-`,
+  `[`/`]`, `Home`) without hijacking `Ctrl`/`Meta`/`Alt` browser chords, and honor
+  `prefers-reduced-motion`, `prefers-reduced-transparency` (overriding
+  `--color-bg: var(--color-bg-base)` and `backdrop-filter: none`), and `forced-colors` (including
+  `.marquee-frame` and `.marquee-selection`) in `src/core_dom/style.css`.
 - **Strict CSP & sink isolation:** The server enforces `Content-Security-Policy`
   (`default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`,
   `style-src 'self'`), `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`. Inline
   `<style>`, HTML `style="..."` attributes, `setAttribute("style", ...)`, `style.cssText`, and
   untrusted dynamic URL sinks (`ts-safe-url-sink`) are forbidden; only use CSP-safe CSSOM `.style`
   mutations (`style.setProperty`, `style.backgroundColor`, `style.background`) for dynamic user
-  colors/gradients or `:root` `--color-*` variables, and never put side effects inside `assert(...)`
-  (`ts-no-side-effect-assert`).
+  colors/gradients, `:root` `--color-*` variables, or `.marquee-overlay` `--marquee-*` coordinates,
+  and never put side effects inside `assert(...)` (`ts-no-side-effect-assert`).
 
 ## Verification
 

@@ -4,6 +4,11 @@ Unscheduled feature ideas, exploratory enhancements, and agentic workflow concep
 [`roadmap.md`](roadmap.md) so active milestone phases stay focused. Promote items into an active
 roadmap only when ready to schedule implementation.
 
+**Documentation lifecycle:** Git commits and PR descriptions own historical "what/why";
+`docs/style/`, `.agents/skills/`, and `.agents/review_overlay.md` own living invariants;
+[`roadmap.md`](roadmap.md) owns upcoming work, 1-line `[x]` completed phases, and downstream
+divergence notes only; `backlog.md` deletes items on promote, ship, or obsolescence.
+
 ---
 
 ## Feature & Numerical Ideas
@@ -64,7 +69,7 @@ roadmap only when ready to schedule implementation.
        workspace-aware semantic tokens for `project.toml`, `tarski.toml`, `.github/ci.toml`,
        `tarski_waivers.toml` (rule IDs and target references inside `deps = [...]`), `.css` (local
        vs. cross-file vs. undefined `var(--*)`, Recess properties), `.html`, and `.md`.
-- **Native `tarski_core` verifier expansions (post-`Phase 2b-4b`):**
+- **Native `tarski_core` verifier expansions:**
   - **Semantic Markdown linter (`MD*` rules, retiring `rumdl`):** Implement the `18–20`
     non-formatter semantic Markdown checks (heading hierarchy, duplicate/invalid heading anchors,
     fenced code language tags, empty links/images, and table column counts) natively in
@@ -104,13 +109,12 @@ roadmap only when ready to schedule implementation.
     `Cargo.lock`, `package-lock.json`, and `uv.lock` entries to verify the `>= 7`-day cooldown
     mechanically.
 - **Standalone drop-in polyglot monorepo framework extraction (`tarski`):**
-  - Once `Phase 2b-4a` (native `lang::python` unification) and `Phase 2b-4b` (`tarski` rename) land
-    and battle-test across `fractal-explorer`, package the zero-dependency `S0` static verification,
-    LSP, `.vsix`, and CI Target-DAG engine (`tools/tarski`, `tools/vscode-tarski`, `tools/ci`,
-    `tools/tasks`), `S2` agentic skills/hooks/`review-loop`, and root linter configurations as a
-    drop-in baseline monorepo template (or standalone `tarski` repository) for complex sibling
-    projects (such as board-game engine and game-template rewrites) requiring only a project-local
-    declarative `project.toml` manifest.
+  - Once the `S0` static verification, LSP, `.vsix`, and CI Target-DAG engine (`tools/tarski`,
+    `tools/vscode-tarski`, `tools/ci`, `tools/tasks`) has battle-tested further across
+    `fractal-explorer`, package it alongside the `S2` agentic skills/hooks/`review-loop` and root
+    linter configurations as a drop-in baseline monorepo template (or standalone `tarski`
+    repository) for complex sibling projects (such as board-game engine and game-template rewrites)
+    requiring only a project-local declarative `project.toml` manifest.
 - **Multi-agent host adapter (`Antigravity`, `Claude Code`, & multi-host CLI agents):**
   - Decouple the four `S2` Antigravity host seams so the verification and alignment workflow runs
     natively across Claude Code and CLI coding agents from a single `.agents/` source of truth:
