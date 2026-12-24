@@ -101,7 +101,7 @@ max-statements = 45
 "tools/ci/git_cli.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell tools.ci git boundary)
 ]
-"tools/ci/release.py" = [
+"tools/ci/release/cli.py" = [
   "S603",  # subprocess-without-shell-equals-true (Imperative-Shell release binary --version probe)
 ]
 "tools/launcher/processes.py" = [

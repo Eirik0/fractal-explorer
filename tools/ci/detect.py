@@ -14,10 +14,10 @@ from tools.ci.config import (
   REPO_ROOT,
   CiConfig,
   JobSpec,
-  TargetNode,
   expand_job_legs,
   load_config,
 )
+from tools.ci.targets import TargetNode
 
 
 MAX_TRIGGER_PREVIEW = 2

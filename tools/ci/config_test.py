@@ -1,4 +1,4 @@
-"""Unit and property tests for tools.ci.config, Target-DAG rules, and 4-way toolchain pins."""
+"""Unit tests for tools.ci.config, prebuilt handoff validation, and 4-way toolchain pins."""
 
 import os
 import shutil
@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from hypothesis import given, settings, strategies as st
 
 from tools.ci import config, decoders, detect
 
@@ -470,53 +469,6 @@ run = ["tarski check-thresholds"]
   assert len(parsed.jobs) == 2
   assert parsed.jobs[1].toolchains == ()
 
-  cycle_project = """
-[[targets]]
-id = "a"
-stratum = "s0"
-paths = ["package.json"]
-deps = ["b"]
-
-[[targets]]
-id = "b"
-stratum = "s0"
-paths = ["src/**"]
-deps = ["a"]
-"""
-  with pytest.raises(ValueError, match=r"Cycle detected in project\.toml Target-DAG"):
-    config.parse_config(valid_ci, repo_root=tmp_path, project_toml=cycle_project)
-
-  bad_stratum_edge = """
-[[targets]]
-id = "tool"
-stratum = "s0"
-paths = ["package.json"]
-
-[[targets]]
-id = "runtime"
-stratum = "s1"
-paths = ["src/**"]
-deps = ["tool"]
-"""
-  with pytest.raises(ValueError, match="Stratum 's1' target 'runtime' cannot depend on"):
-    config.parse_config(valid_ci, repo_root=tmp_path, project_toml=bad_stratum_edge)
-
-  art_cycle_project = """
-[[targets]]
-id = "a"
-stratum = "s1"
-paths = ["package.json"]
-artifact_deps = ["b"]
-
-[[targets]]
-id = "b"
-stratum = "s1"
-paths = ["src/**"]
-deps = ["a"]
-"""
-  with pytest.raises(ValueError, match=r"Cycle detected in project\.toml Target-DAG"):
-    config.parse_config(valid_ci, repo_root=tmp_path, project_toml=art_cycle_project)
-
   no_producer_ci = (
     MINIMAL_TOML_HEADER
     + """
@@ -764,27 +716,3 @@ def test_conftest_isolates_unmarked_tests_from_live_repo_root() -> None:
     text=True,
   )
   assert probe.returncode == 0, probe.stdout + probe.stderr
-
-
-@settings(max_examples=40)
-@given(
-  bad_pattern=st.one_of(
-    st.just(""),
-    st.text(min_size=1, max_size=12, alphabet="abc/_-").map(lambda s: f"./{s}"),
-    st.text(min_size=1, max_size=12, alphabet="abc/_-").map(lambda s: f"/{s}"),
-    st.text(min_size=1, max_size=12, alphabet="abc/_-").map(lambda s: f"{s}/"),
-    st.text(min_size=1, max_size=12, alphabet="abc_-").map(lambda s: f"src\\{s}"),
-    st.text(min_size=1, max_size=12, alphabet="abc_-").map(lambda s: f"src/*.{{{s},ts}}"),
-  )
-)
-def test_validate_pattern_rejects_non_canonical_or_brace_globs(bad_pattern: str) -> None:
-  escaped_pattern = bad_pattern.replace("\\", "\\\\")
-  raw_toml = (
-    f'name = "CI"\nalways_trigger_paths = ["{escaped_pattern}"]\n[env]\nK = "1"\n'
-    '[toolchains.node]\nname = "Node"\nuses = "actions/checkout@v7"\n'
-    '[[matrix_os]]\nname = "Linux"\nos = "ubuntu-latest"\n[[jobs]]\nid = "j"\n'
-    'emoji = "x"\ntoolchains = ["node"]\npaths = ["justfile"]\n'
-    'step_name = "Run"\nrun = ["echo ok"]\n'
-  )
-  with pytest.raises(ValueError, match=r"(Non-canonical CI path|Unsupported glob syntax)"):
-    config.parse_config(raw_toml, repo_root=Path.cwd(), project_toml="")

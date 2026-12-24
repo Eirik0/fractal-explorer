@@ -11,7 +11,7 @@ from typing import cast
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from tools.ci import config, decoders, detect, git_cli
+from tools.ci import config, decoders, detect, git_cli, targets
 
 
 IGNORED_SCAN_DIRS = frozenset(
@@ -210,8 +210,8 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   synthetic_config = dataclasses.replace(
     live_config,
     targets={
-      "upstream": config.TargetNode(id="upstream", stratum="s1", paths=("packages/up/**",)),
-      "downstream": config.TargetNode(
+      "upstream": targets.TargetNode(id="upstream", stratum="s1", paths=("packages/up/**",)),
+      "downstream": targets.TargetNode(
         id="downstream",
         stratum="s1",
         paths=("packages/down/**",),

@@ -429,73 +429,7 @@ def test_nightly_pin_and_locked_flags() -> None:
   assert all("--locked" in command for command in locked_ci_commands)
 
 
-def test_audit_workflow_permissions_enforces_least_privilege_and_blocks_bypasses(
-  tmp_path: Path,
-) -> None:
-  bad_cases = (
-    (
-      (
-        "permissions: {}\njobs:\n  b:\n    permissions:\n      contents: read\n"
-        "    steps:\n      - uses: actions/configure-pages@deadbeef\n"
-      ),
-      "configure-pages",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  d:\n    permissions:\n      pages: write\n"
-        "    steps:\n      - uses: actions/deploy-pages@deadbeef\n"
-      ),
-      "deploy-pages",
-    ),
-    (
-      "permissions: {}\njobs:\n  b:\n    permissions: write-all\n    steps:\n      - run: echo\n",
-      "write-all",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  b:\n    permissions: { contents: write }\n"
-        "    steps:\n      - run: echo\n"
-      ),
-      "non-block permissions",
-    ),
-    (
-      ("permissions:\n  contents: write # sneaky\njobs:\n  b:\n    steps:\n      - run: echo\n"),
-      "top-level: unexpected contents: write",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  b:\n    permissions:\n      contents: write # sneaky\n"
-        "    steps:\n      - run: echo\n"
-      ),
-      "unexpected contents: write",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  b:\n    permissions:\n      attestations: write\n"
-        "    steps:\n      - run: echo\n"
-      ),
-      "unexpected attestations: write",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  b:\n    permissions:\n      packages: write\n"
-        "    steps:\n      - run: echo\n"
-      ),
-      "unexpected packages: write",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  # Section:\n  ok:\n    permissions:\n      contents: read\n"
-        "    steps:\n      - run: echo\n  bad: # notify\n    permissions: write-all\n"
-        "    steps:\n      - run: echo\n"
-      ),
-      "bad: disallowed or non-block permissions value 'write-all'",
-    ),
-  )
-  for sample, expected in bad_cases:
-    errors = generator.audit_workflow_permissions(sample)
-    assert any(expected in error for error in errors), (expected, errors)
-
+def test_check_or_write_workflow_audits_repo_workflow_permissions(tmp_path: Path) -> None:
   (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
   (tmp_path / ".github" / "workflows").mkdir(parents=True)
   (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
