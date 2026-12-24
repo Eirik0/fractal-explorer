@@ -1,5 +1,5 @@
-const MIN_ZOOM_FACTOR: f64 = -0.5;
-const MAX_ZOOM_FACTOR: f64 = 0.5;
+const MIN_ZOOM_STEP: f64 = -0.5;
+const MAX_ZOOM_STEP: f64 = 0.5;
 const MAX_ZOOM_STEPS: usize = 8;
 // Ensures adjacent pixels remain >= 2 ULPs apart across IEEE-754 exponent boundaries.
 // proof-ref: math_01#per-pixel-mantissa-ulp-floor-and-subnormal-guard
@@ -164,7 +164,7 @@ impl CartesianSpace {
       if remaining == 0.0 {
         break;
       }
-      let step = remaining.clamp(MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
+      let step = remaining.clamp(MIN_ZOOM_STEP, MAX_ZOOM_STEP);
       if !self.apply_zoom_step(center, step) {
         break;
       }

@@ -10,8 +10,6 @@ export const WEB_SPAWN_COMPUTE_WORKERS = 14;
 export const WEB_MODE_THREADED = 0;
 export const WEB_MODE_SINGLE = 1;
 
-export const INITIAL_WASM_PAGES = 256;
-export const WASM_STACK_BYTES = 1_048_576;
 export const COOP_SLICE_BUDGET_MICROS = 8_000;
 
 export const WASM_THREADED_URL = "./fractal_wasm_threaded.wasm";

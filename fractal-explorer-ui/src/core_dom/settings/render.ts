@@ -4,6 +4,7 @@ import { assert } from "../../core_protocol/assert.ts";
 import { PASS_LABELS } from "../../core_protocol/pass_labels.ts";
 import {
   MAX_ITERATIONS,
+  MIN_ITERATIONS,
   RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
   RENDER_STRATEGY_FLOOD_FILL_DEPTH_FIRST,
   RENDER_STRATEGY_MARIANI_SILVER,
@@ -22,7 +23,6 @@ const LABEL_FLOOD_FILL_BREADTH_FIRST = "Flood Fill (Breadth-First)";
 const LABEL_FLOOD_FILL_DEPTH_FIRST = "Flood Fill (Depth-First)";
 const LABEL_MARIANI_SILVER = "Mariani-Silver (Quadtree)";
 const LABEL_SCANLINE = "Scanline";
-const MIN_ITERATIONS = 1;
 
 const STRATEGY_OPTIONS: readonly (readonly [RenderStrategyDescriptor, string])[] = [
   [RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST, LABEL_FLOOD_FILL_BREADTH_FIRST],

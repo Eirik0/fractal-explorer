@@ -187,8 +187,8 @@ def build_wasm_artifacts(
         pool.submit(_run_single_build, repo_root, cargo_exe, spec, active_runner): spec.mode
         for spec in specs
       }
-      for fut in concurrent.futures.as_completed(future_map):
-        built_artifacts[future_map[fut]] = fut.result()
+      for future in concurrent.futures.as_completed(future_map):
+        built_artifacts[future_map[future]] = future.result()
   else:
     for spec in specs:
       built_artifacts[spec.mode] = _run_single_build(repo_root, cargo_exe, spec, active_runner)
@@ -297,9 +297,9 @@ def _parse_args(
   parser.add_argument("--stage-dir", default=None)
   parser.add_argument("-h", "--help", action="store_true")
 
-  ns = _CliArgs()
+  parsed_args = _CliArgs()
   try:
-    known, extras = parser.parse_known_args(list(argv), namespace=ns)
+    known, extras = parser.parse_known_args(list(argv), namespace=parsed_args)
   except SystemExit:
     stderr.write(f"{USAGE}\n")
     return None
@@ -347,7 +347,7 @@ def _run_single_build(
   artifact = (
     repo_root / target_dir / WASM_TARGET_TRIPLE / out_subdir / f"{spec.config.artifact_name}.wasm"
   )
-  _verify_wasm_binary(artifact, spec.mode)
+  _verify_wasm_binary(artifact, spec.config, spec.mode)
   return artifact
 
 
@@ -366,25 +366,46 @@ def _default_cargo_runner(argv: Sequence[str], cwd: Path) -> int:
 
 
 @dataclasses.dataclass(frozen=True)
+class _WasmMemoryLimits:
+  flags: int
+  initial_pages: int
+  max_pages: int | None
+
+
+@dataclasses.dataclass(frozen=True)
 class _WasmAbiSummary:
-  memory_imports: dict[tuple[str, str], int]
+  memory_imports: dict[tuple[str, str], _WasmMemoryLimits]
   function_imports: set[tuple[str, str]]
   exports: set[str]
 
 
-def _verify_wasm_binary(artifact: Path, mode: WasmMode) -> None:
+def _verify_wasm_binary(artifact: Path, config: WasmBuildConfig, mode: WasmMode) -> None:
   if not artifact.is_file():
     message = f"Expected WebAssembly artifact '{artifact}' was not produced"
     raise FileNotFoundError(message)
   summary = _scan_wasm_abi_sections(artifact.read_bytes(), artifact)
-  memory_flags = summary.memory_imports.get(ENV_MEMORY_IMPORT)
+  memory_limits = summary.memory_imports.get(ENV_MEMORY_IMPORT)
   expected_flags = (
     WASM_LIMITS_SHARED_BOUNDED if mode == "threaded" else WASM_LIMITS_UNSHARED_BOUNDED
   )
-  if memory_flags != expected_flags:
+  if memory_limits is None or memory_limits.flags != expected_flags:
+    actual_flags = None if memory_limits is None else memory_limits.flags
     message = (
       f"Artifact '{artifact}' ({mode}) expected env.memory limits flags "
-      f"0x{expected_flags:02x}, got {memory_flags!r}"
+      f"0x{expected_flags:02x}, got {actual_flags!r}"
+    )
+    raise ValueError(message)
+
+  expected_initial_pages = config.initial_memory_bytes // WASM_PAGE_BYTES
+  expected_max_pages = config.max_memory_bytes // WASM_PAGE_BYTES
+  if (
+    memory_limits.initial_pages != expected_initial_pages
+    or memory_limits.max_pages != expected_max_pages
+  ):
+    message = (
+      f"Artifact '{artifact}' ({mode}) expected env.memory page limits "
+      f"({expected_initial_pages}, {expected_max_pages}), "
+      f"got ({memory_limits.initial_pages}, {memory_limits.max_pages!r})"
     )
     raise ValueError(message)
 
@@ -413,7 +434,7 @@ def _scan_wasm_abi_sections(data: bytes, artifact: Path) -> _WasmAbiSummary:
     message = f"Artifact '{artifact}' does not start with WebAssembly v1 header"
     raise ValueError(message)
 
-  memory_imports: dict[tuple[str, str], int] = {}
+  memory_imports: dict[tuple[str, str], _WasmMemoryLimits] = {}
   function_imports: set[tuple[str, str]] = set()
   exports: set[str] = set()
 
@@ -443,17 +464,17 @@ def _scan_wasm_abi_sections(data: bytes, artifact: Path) -> _WasmAbiSummary:
 
 def _parse_import_section(
   payload: bytes,
-) -> tuple[dict[tuple[str, str], int], set[tuple[str, str]]]:
-  memory_imports: dict[tuple[str, str], int] = {}
+) -> tuple[dict[tuple[str, str], _WasmMemoryLimits], set[tuple[str, str]]]:
+  memory_imports: dict[tuple[str, str], _WasmMemoryLimits] = {}
   function_imports: set[tuple[str, str]] = set()
   count, offset = _read_leb128_u32(payload, 0)
   for _ in range(count):
     module_name, offset = _read_wasm_name(payload, offset)
     field_name, offset = _read_wasm_name(payload, offset)
-    kind, flags, offset = _read_import_descriptor(payload, offset)
-    if kind == WASM_IMPORT_KIND_MEMORY:
-      memory_imports[(module_name, field_name)] = flags
-    elif kind == WASM_IMPORT_KIND_FUNCTION:
+    descriptor, offset = _read_import_descriptor(payload, offset)
+    if isinstance(descriptor, _WasmMemoryLimits):
+      memory_imports[(module_name, field_name)] = descriptor
+    elif descriptor == "function":
       function_imports.add((module_name, field_name))
   if offset != len(payload):
     message = "Trailing bytes in WebAssembly Import section"
@@ -477,7 +498,10 @@ def _parse_export_section(payload: bytes) -> set[str]:
   return exports
 
 
-def _read_import_descriptor(payload: bytes, offset: int) -> tuple[int, int, int]:
+def _read_import_descriptor(
+  payload: bytes,
+  offset: int,
+) -> tuple[_WasmMemoryLimits | Literal["function"] | None, int]:
   if offset >= len(payload):
     message = "Truncated WebAssembly import descriptor"
     raise ValueError(message)
@@ -485,32 +509,33 @@ def _read_import_descriptor(payload: bytes, offset: int) -> tuple[int, int, int]
   offset += 1
   if kind == WASM_IMPORT_KIND_FUNCTION:
     _, offset = _read_leb128_u32(payload, offset)
-    return kind, 0, offset
+    return "function", offset
   if kind == WASM_IMPORT_KIND_MEMORY:
-    flags, offset = _skip_wasm_limits(payload, offset)
-    return kind, flags, offset
+    limits, offset = _read_wasm_limits(payload, offset)
+    return limits, offset
   if kind == WASM_IMPORT_KIND_TABLE:
     if offset >= len(payload):
       message = "Truncated WebAssembly table import"
       raise ValueError(message)
-    _, offset = _skip_wasm_limits(payload, offset + 1)
-    return kind, 0, offset
+    _, offset = _read_wasm_limits(payload, offset + 1)
+    return None, offset
   if kind == WASM_IMPORT_KIND_GLOBAL:
     next_offset = offset + WASM_GLOBAL_TYPE_BYTES
     if next_offset > len(payload):
       message = "Truncated WebAssembly global import"
       raise ValueError(message)
-    return kind, 0, next_offset
+    return None, next_offset
   message = f"Unsupported WebAssembly import descriptor kind {kind}"
   raise ValueError(message)
 
 
-def _skip_wasm_limits(payload: bytes, offset: int) -> tuple[int, int]:
+def _read_wasm_limits(payload: bytes, offset: int) -> tuple[_WasmMemoryLimits, int]:
   flags, offset = _read_leb128_u32(payload, offset)
-  _, offset = _read_leb128_u32(payload, offset)
+  initial_pages, offset = _read_leb128_u32(payload, offset)
+  max_pages: int | None = None
   if (flags & WASM_LIMITS_HAS_MAX_BIT) != 0:
-    _, offset = _read_leb128_u32(payload, offset)
-  return flags, offset
+    max_pages, offset = _read_leb128_u32(payload, offset)
+  return _WasmMemoryLimits(flags=flags, initial_pages=initial_pages, max_pages=max_pages), offset
 
 
 def _read_wasm_name(data: bytes, offset: int) -> tuple[str, int]:
@@ -572,26 +597,35 @@ def _rustflags_config_arg(config: WasmBuildConfig, mode: WasmMode) -> str:
   return f"target.{WASM_TARGET_TRIPLE}.rustflags=[{serialized}]"
 
 
-def _validate_memory_bounds(initial_mem: int, max_mem: int, stack_bytes: int) -> None:
-  if initial_mem <= 0 or initial_mem % WASM_PAGE_BYTES != 0:
+def _validate_memory_bounds(
+  initial_memory_bytes: int,
+  max_memory_bytes: int,
+  stack_bytes: int,
+) -> None:
+  if initial_memory_bytes <= 0 or initial_memory_bytes % WASM_PAGE_BYTES != 0:
     message = (
-      f"initial_memory_bytes ({initial_mem}) must be a positive multiple of {WASM_PAGE_BYTES}"
+      f"initial_memory_bytes ({initial_memory_bytes}) must be a positive multiple of "
+      f"{WASM_PAGE_BYTES}"
     )
     raise ValueError(message)
   if (
-    max_mem < initial_mem
-    or max_mem > WASM_MAX_ADDRESS_SPACE_BYTES
-    or max_mem % WASM_PAGE_BYTES != 0
+    max_memory_bytes < initial_memory_bytes
+    or max_memory_bytes > WASM_MAX_ADDRESS_SPACE_BYTES
+    or max_memory_bytes % WASM_PAGE_BYTES != 0
   ):
     message = (
-      f"max_memory_bytes ({max_mem}) must be a multiple of {WASM_PAGE_BYTES} "
-      f"within {initial_mem}..={WASM_MAX_ADDRESS_SPACE_BYTES}"
+      f"max_memory_bytes ({max_memory_bytes}) must be a multiple of {WASM_PAGE_BYTES} "
+      f"within {initial_memory_bytes}..={WASM_MAX_ADDRESS_SPACE_BYTES}"
     )
     raise ValueError(message)
-  if stack_bytes <= 0 or stack_bytes % WASM_STACK_ALIGNMENT != 0 or stack_bytes >= initial_mem:
+  if (
+    stack_bytes <= 0
+    or stack_bytes % WASM_STACK_ALIGNMENT != 0
+    or stack_bytes >= initial_memory_bytes
+  ):
     message = (
       f"stack_size_bytes ({stack_bytes}) must be a positive multiple of {WASM_STACK_ALIGNMENT} "
-      f"strictly less than initial_memory_bytes ({initial_mem})"
+      f"strictly less than initial_memory_bytes ({initial_memory_bytes})"
     )
     raise ValueError(message)
 

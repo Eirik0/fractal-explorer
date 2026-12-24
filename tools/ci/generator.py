@@ -123,19 +123,19 @@ def audit_workflow_permissions(workflow_text: str) -> list[str]:
   header, separator, jobs_body = workflow_text.partition("\njobs:\n")
   if not separator:
     return ["missing jobs block"]
-  top_perms, top_error = _extract_yaml_perms(header.splitlines(), 0)
+  top_permissions, top_error = _extract_yaml_permissions(header.splitlines(), 0)
   if top_error is not None:
     return [f"top-level: {top_error}"]
-  if top_perms is None:
+  if top_permissions is None:
     return ["missing top-level permissions block"]
 
   errors = [
     f"top-level: unexpected {scope}: write"
-    for scope, level in sorted(top_perms.items())
+    for scope, level in sorted(top_permissions.items())
     if level == "write"
   ]
   for job_id, job_lines in _split_workflow_job_blocks(jobs_body).items():
-    errors.extend(_audit_job_permissions(job_id, job_lines, top_perms))
+    errors.extend(_audit_job_permissions(job_id, job_lines, top_permissions))
   return errors
 
 
@@ -202,12 +202,12 @@ class _JobPrivilegeFlags:
 def _audit_job_permissions(
   job_id: str,
   job_lines: list[str],
-  top_perms: dict[str, str],
+  top_permissions: dict[str, str],
 ) -> list[str]:
-  job_perms, job_error = _extract_yaml_perms(job_lines, 4)
+  job_permissions, job_error = _extract_yaml_permissions(job_lines, 4)
   if job_error is not None:
     return [f"{job_id}: {job_error}"]
-  eff = top_perms if job_perms is None else job_perms
+  effective = top_permissions if job_permissions is None else job_permissions
   uses_set = {
     target.split("@", 1)[0]
     for line in job_lines
@@ -219,37 +219,38 @@ def _audit_job_permissions(
     attest="actions/attest-build-provenance" in uses_set,
     mut_git="gh release create" in body or "git/refs" in body,
   )
-  errors = _required_job_permission_errors(job_id, eff, uses_set, flags)
-  errors.extend(_unexpected_job_write_errors(job_id, eff, flags))
+  errors = _required_job_permission_errors(job_id, effective, uses_set, flags)
+  errors.extend(_unexpected_job_write_errors(job_id, effective, flags))
   return errors
 
 
 def _required_job_permission_errors(
   job_id: str,
-  eff: dict[str, str],
+  effective: dict[str, str],
   uses_set: set[str],
   flags: _JobPrivilegeFlags,
 ) -> list[str]:
   checks = (
     (
-      "actions/configure-pages" in uses_set and eff.get("pages") not in {"read", "write"},
+      "actions/configure-pages" in uses_set and effective.get("pages") not in {"read", "write"},
       "configure-pages needs pages: read",
     ),
     (
-      flags.deploy and (eff.get("pages") != "write" or eff.get("id-token") != "write"),
+      flags.deploy and (effective.get("pages") != "write" or effective.get("id-token") != "write"),
       "deploy-pages needs pages+id-token write",
     ),
     (
-      flags.attest and (eff.get("attestations") != "write" or eff.get("id-token") != "write"),
+      flags.attest
+      and (effective.get("attestations") != "write" or effective.get("id-token") != "write"),
       "attest needs attestations+id-token write",
     ),
     (
       "actions/upload-pages-artifact" in uses_set
-      and (eff.get("pages") == "write" or eff.get("contents") == "write"),
+      and (effective.get("pages") == "write" or effective.get("contents") == "write"),
       "upload-pages-artifact must stay read-only",
     ),
     (
-      flags.mut_git and eff.get("contents") != "write",
+      flags.mut_git and effective.get("contents") != "write",
       "release/tag mutation needs contents: write",
     ),
   )
@@ -258,7 +259,7 @@ def _required_job_permission_errors(
 
 def _unexpected_job_write_errors(
   job_id: str,
-  eff: dict[str, str],
+  effective: dict[str, str],
   flags: _JobPrivilegeFlags,
 ) -> list[str]:
   allowed_writes: set[str] = set()
@@ -270,12 +271,12 @@ def _unexpected_job_write_errors(
     allowed_writes.add("contents")
   return [
     f"{job_id}: unexpected {scope}: write"
-    for scope, level in sorted(eff.items())
+    for scope, level in sorted(effective.items())
     if level == "write" and scope not in allowed_writes
   ]
 
 
-def _extract_yaml_perms(
+def _extract_yaml_permissions(
   lines: list[str],
   key_indent: int,
 ) -> tuple[dict[str, str] | None, str | None]:
@@ -289,15 +290,15 @@ def _extract_yaml_perms(
       return {}, None
     if rhs:
       return None, f"disallowed or non-block permissions value '{rhs}'"
-    return _parse_yaml_perm_block(lines[i + 1 :], f"{prefix}  ")
+    return _parse_yaml_permission_block(lines[i + 1 :], f"{prefix}  ")
   return None, None
 
 
-def _parse_yaml_perm_block(
+def _parse_yaml_permission_block(
   sub_lines: list[str],
   entry_prefix: str,
 ) -> tuple[dict[str, str] | None, str | None]:
-  perms: dict[str, str] = {}
+  permissions: dict[str, str] = {}
   for sub_line in sub_lines:
     cleaned = sub_line.split("#", 1)[0]
     if not cleaned.strip():
@@ -309,8 +310,8 @@ def _parse_yaml_perm_block(
     clean_value = value.strip().strip("\"'")
     if not separator or not clean_key or not clean_value:
       return None, f"malformed permissions entry '{sub_line.strip()}'"
-    perms[clean_key] = clean_value
-  return perms, None
+    permissions[clean_key] = clean_value
+  return permissions, None
 
 
 def _split_workflow_job_blocks(jobs_body: str) -> dict[str, list[str]]:

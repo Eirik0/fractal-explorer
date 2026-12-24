@@ -45,7 +45,9 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock`, `deny.toml`, and
   `--format=human|agent-jsonl|github` with automatic `github` annotation output under
   `GITHUB_ACTIONS=true`), `fix` (`--domain=<list>`, `--dry-run`, atomic CRLF/LF-preserving writes
   wired into `just fix`), `lsp` (`--root <dir>`), `check-thresholds`, `check-symbols`,
-  `emit-contracts`, `metrics`, and `digest`.
+  `emit-contracts` (emitting Rust `#[serde]` DTOs, `pub const` literals, and optional
+  `manifest_constants` scalar dotted keys validated by `manifest_freshness`), `metrics`, and
+  `digest`.
 - **`tools/vscode-tarski/` & `tools/tasks/package_vsix.py`:** Zero-dependency VS Code client
   (`vscode.d.ts` + `editor_host.ts` `EditorHost` seam, `tarski.enable` / `serverPath` / `trace`)
   spawning an isolated shadow copy of the prebuilt `tarski` binary (preventing Windows `LNK1104`

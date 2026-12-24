@@ -367,7 +367,7 @@ fn collect_watched_exact_files(
   for ThresholdSpec { file, format: _, keys: _ } in thresholds {
     exact_files.insert(file.clone());
   }
-  for ContractSpec { constants: _, output, sources, types: _ } in contracts {
+  for ContractSpec { constants: _, manifest_constants: _, output, sources, types: _ } in contracts {
     exact_files.insert(output.clone());
     exact_files.extend(sources.iter().cloned());
   }

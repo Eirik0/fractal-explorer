@@ -155,8 +155,9 @@ export function createSliderSetting(
       : normalize(raw);
   const initialValue = normalize(value);
 
-  const valueInput = createInput("number", [min, currentMax, step], initialValue);
-  const slider = createInput("range", [min, currentMax, step], initialValue);
+  const inputBounds = { min, max: currentMax, step };
+  const valueInput = createInput("number", inputBounds, initialValue);
+  const slider = createInput("range", inputBounds, initialValue);
 
   const syncLockedState = (): void => {
     const locked = currentMax <= min;
@@ -208,8 +209,12 @@ export function createLogSliderSetting(
   const logMin = Math.log10(min);
   const logMax = Math.log10(max);
 
-  const valueInput = createInput("number", [min, max, 1], initialValue);
-  const slider = createInput("range", [logMin, logMax, 0.01], Math.log10(initialValue));
+  const valueInput = createInput("number", { min, max, step: 1 }, initialValue);
+  const slider = createInput(
+    "range",
+    { min: logMin, max: logMax, step: 0.01 },
+    Math.log10(initialValue),
+  );
 
   return bindNumberAndSlider({
     labelText,
@@ -510,10 +515,10 @@ function createSelect<T extends string>(
 
 function createInput(
   type: "number" | "range",
-  bounds: readonly [number, number, number],
+  bounds: SliderBounds,
   value: number,
 ): HTMLInputElement {
-  const [min, max, step] = bounds;
+  const { min, max, step } = bounds;
   const input = document.createElement("input");
   input.classList.add("ui-interactive");
   input.type = type;

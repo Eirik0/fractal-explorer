@@ -186,8 +186,8 @@ impl WasmRuntime {
   #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
   pub(crate) fn step_cooperative_slice(
     &self,
-    budget_us: u32,
-    now_us: &dyn Fn() -> u64,
+    budget_micros: u32,
+    now_micros: &dyn Fn() -> u64,
   ) -> CooperativeStep {
     if self.max_threads.get() != 1 || self.shutdown_requested.load(Ordering::Acquire) {
       return CooperativeStep::Idle;
@@ -198,9 +198,9 @@ impl WasmRuntime {
     self.drain_commands_cooperative(&mut engine);
 
     if let Some(task) = engine.cooperative_task.take() {
-      let clamped_budget = u64::from(budget_us.max(1));
-      let deadline_us = now_us().saturating_add(clamped_budget);
-      let result = task.run_with_budget(YieldBudget::new(deadline_us, now_us));
+      let clamped_budget = u64::from(budget_micros.max(1));
+      let deadline_micros = now_micros().saturating_add(clamped_budget);
+      let result = task.run_with_budget(YieldBudget::new(deadline_micros, now_micros));
       let state = &mut *engine;
       let mut assignments = state.coordinator.complete_worker(0, result, &mut state.frame_state);
       if let Some(assignment) = assignments.pop() {

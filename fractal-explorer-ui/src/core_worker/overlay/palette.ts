@@ -1,5 +1,6 @@
 import { assert } from "../../core_protocol/assert.ts";
 import { PASS_LABELS } from "../../core_protocol/pass_labels.ts";
+import { PASS_COUNT } from "../../core_protocol/protocol_api.ts";
 import {
   OVERLAY_COLOR_MONOCHROME,
   OVERLAY_COLOR_PASS,
@@ -28,6 +29,8 @@ const PASS_STYLES: readonly string[] = [
   "hsl(304 88% 68%)",
 ];
 
+assert(PASS_STYLES.length === PASS_COUNT, "PASS_STYLES must match Rust PASS_COUNT");
+
 const THREAD_STYLES: readonly string[] = Array.from({ length: PRECOMPUTED_THREAD_COUNT }, (_, id) =>
   computeThreadStyle(id),
 );
@@ -42,10 +45,6 @@ export function resolveOverlayStyle(packed: number, colorMode: OverlayColorMode)
       return THREAD_STYLES[workerId] ?? computeThreadStyle(workerId);
     }
     case OVERLAY_COLOR_PASS: {
-      assert(
-        PASS_STYLES.length === PASS_LABELS.length,
-        "Overlay pass styles must match PASS_LABELS length",
-      );
       const passIndex = unpackPassIndex(packed);
       const style = PASS_STYLES[passIndex];
       assert(style !== undefined, "Overlay pass index out of bounds");

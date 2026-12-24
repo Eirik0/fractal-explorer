@@ -79,6 +79,61 @@ fn supersample_rounds_power_of_two_channel_averages() {
 }
 
 #[test]
+fn supersample_8x8_matches_unbatched_reference_grid() {
+  let size = Size::new(4, 4);
+  let image = Arc::new(SafeImage::new(size));
+  let view = image.as_view();
+  let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
+  let space = CartesianSpace::new(size, bounds);
+  let mut config = RenderConfig::new(NonZeroU32::MIN);
+  config.max_iterations = 32;
+
+  let pass = RenderPass { step: 1, samples: 8 };
+  let control = TaskControl::new(16 * 64, 8, false);
+  {
+    let context = TaskContext::new(&config, space, &control, None);
+    let sampler = PassSampler::new(&context, &view, 8, pass);
+    for py in 0..size.height {
+      let row = sampler.prepare_row(py);
+      for px in 0..size.width {
+        sampler.sample_row_pixel(Point::new(px, py), row).unwrap();
+      }
+    }
+  }
+  assert_eq!(control.samples_remaining(), 0);
+
+  let mut expected = Vec::with_capacity(16);
+  for py in 0..size.height {
+    for px in 0..size.width {
+      let mut sum_r = 0_u32;
+      let mut sum_g = 0_u32;
+      let mut sum_b = 0_u32;
+      for sub_y in 0..8_u32 {
+        let cy = space.transform_y(f64::from(py) + (f64::from(sub_y) + 0.5) / 8.0);
+        for sub_x in 0..8_u32 {
+          let cx = space.transform_x(f64::from(px) + (f64::from(sub_x) + 0.5) / 8.0);
+          let iters = config
+            .fractal
+            .escape_time(Point::new(cx, cy), config.max_iterations, || false)
+            .unwrap();
+          let color = config.palette.color(iters, config.max_iterations);
+          sum_r += u32::from(color.r);
+          sum_g += u32::from(color.g);
+          sum_b += u32::from(color.b);
+        }
+      }
+      let rgb = Rgb::new(
+        u8::try_from((sum_r + 32) >> 6).unwrap(),
+        u8::try_from((sum_g + 32) >> 6).unwrap(),
+        u8::try_from((sum_b + 32) >> 6).unwrap(),
+      );
+      expected.push(rgb.to_u32());
+    }
+  }
+  assert_eq!(image.pixels().collect::<Vec<_>>(), expected);
+}
+
+#[test]
 fn pass_sampler_centers_progress_indicators_and_ignores_zero_skipped_cells() {
   // Split a 32x32 image horizontally then vertically to get a non-zero-origin sub-view at (16, 16)
   // with size 16x16.

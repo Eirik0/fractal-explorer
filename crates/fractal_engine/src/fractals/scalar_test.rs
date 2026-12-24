@@ -36,6 +36,40 @@ fn julia_interior_cycles_and_exterior_escape() {
   assert_eq!(julia_uninterrupted(period_two_julia, Point::new(0.0, 0.0), 50_000), 50_000);
 }
 
+#[test]
+fn cardioid_and_period_two_bulb_shortcuts_bypass_iteration_without_polling_interrupts() {
+  // Strictly inside the main cardioid (`mu = 0.9999 * e^{i}`, > 300k steps to converge without
+  // the shortcut) and strictly inside the period-2 bulb (`radius = 0.2499 < 0.25`, > 90k steps to
+  // converge without the shortcut). Both must short-circuit before the first 4,096-step poll.
+  let cardioid_near_boundary = Point::new(0.374_07, 0.193_55);
+  let period_two_near_boundary = Point::new(-0.865_0, 0.210_3);
+  let dispatch = crate::fractals::simd::KernelDispatch::detect();
+
+  for point in [cardioid_near_boundary, period_two_near_boundary] {
+    let mut plain_polls = 0_u32;
+    assert_eq!(
+      mandelbrot_plain(point, 10_000, || {
+        plain_polls += 1;
+        true
+      }),
+      Some(10_000),
+      "mandelbrot_plain must short-circuit interior shortcut for {point:?}"
+    );
+    assert_eq!(plain_polls, 0);
+
+    let mut dispatch_polls = 0_u32;
+    assert_eq!(
+      dispatch.eval_1(crate::fractals::model::Fractal::Mandelbrot, point, 10_000, || {
+        dispatch_polls += 1;
+        true
+      }),
+      Some(10_000),
+      "active dispatch must short-circuit interior shortcut for {point:?}"
+    );
+    assert_eq!(dispatch_polls, 0);
+  }
+}
+
 fn any_weird_f64() -> impl Strategy<Value = f64> {
   prop_oneof![
     -3.0_f64..=3.0,

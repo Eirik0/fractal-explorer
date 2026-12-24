@@ -29,5 +29,9 @@ fn sample_counter_batches_relaxed_stores_flushes_large_batches_and_flushes_on_co
     assert!(!context.record_samples(1, 1));
     assert_eq!(drop_control.samples_remaining(), 10);
   }
+  let budget = YieldBudget::new(42, &|| 0);
+  let debug_output = format!("{budget:?}");
+  assert!(debug_output.contains("YieldBudget"), "{debug_output}");
+  assert!(debug_output.contains("deadline_micros: 42"), "{debug_output}");
   assert_eq!(drop_control.samples_remaining(), 9);
 }

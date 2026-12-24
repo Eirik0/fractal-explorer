@@ -5,6 +5,9 @@
 
 use fractal_state::frame_codec::FRAME_HEADER_WORDS;
 
+pub const WASM_PAGE_BYTES: u64 = 65_536;
+pub const WASM_STACK_ALIGNMENT: u32 = 16;
+
 pub const COMMAND_RING_HEADER_WORDS: usize = 3;
 pub const COMMAND_RING_WRITE_INDEX: usize = 0;
 pub const COMMAND_RING_READ_INDEX: usize = 1;
@@ -32,6 +35,8 @@ pub const COOP_STEP_RUNNING_BIT: u32 = 2;
 pub const COOP_STEP_PUBLISHED_RUNNING: u32 = 3;
 
 const _: () = {
+  assert!(WASM_PAGE_BYTES.is_power_of_two());
+  assert!(WASM_STACK_ALIGNMENT.is_power_of_two());
   assert!(COMMAND_RING_WRITE_INDEX < COMMAND_RING_HEADER_WORDS);
   assert!(COMMAND_RING_READ_INDEX < COMMAND_RING_HEADER_WORDS);
   assert!(COMMAND_RING_INVALID_COUNT_INDEX < COMMAND_RING_HEADER_WORDS);

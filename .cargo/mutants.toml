@@ -3,6 +3,7 @@
 additional_cargo_args = ["--locked"]
 exclude_globs = [
   "crates/**/*_test.rs",
+  "crates/**/*_test/**/*.rs",
   "crates/**/examples/**/*.rs",
   # `target_arch = "aarch64"` SIMD module is not compiled on `x86_64` Linux `cargo nextest` runs
   # and is verified on macOS `arm64` `check-tests-rust`.

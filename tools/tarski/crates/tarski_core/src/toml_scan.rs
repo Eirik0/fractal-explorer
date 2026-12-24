@@ -32,6 +32,21 @@ pub(crate) struct ScannedArrayTables {
   pub(crate) by_name: BTreeMap<String, Vec<ScannedArrayBlock>>,
 }
 
+impl ScannedArrayTables {
+  pub(crate) fn find_attached_sub_table<'a>(
+    &self,
+    sections: &'a [ScannedSection],
+    entry_header_line: usize,
+    sub_table_name: &str,
+  ) -> Option<&'a ScannedSection> {
+    let start = self.all_header_lines.partition_point(|&line| line <= entry_header_line);
+    let next_header = *self.all_header_lines.get(start)?;
+    sections
+      .iter()
+      .find(|section| section.header_line == next_header && section.name == sub_table_name)
+  }
+}
+
 pub(crate) struct ScannedInlineTableEntry {
   pub(crate) key: String,
   pub(crate) key_span: ByteSpan,
@@ -193,13 +208,22 @@ pub(crate) fn scan_toml_single_section_ranges(
   ranges
 }
 
+pub(crate) fn find_toml_key_span(
+  raw: &str,
+  lines: &LineIndex,
+  line_range: (usize, usize),
+  target_key: &str,
+) -> Option<ByteSpan> {
+  find_toml_key_entry(raw, lines, line_range, target_key).map(|(key_span, _, _)| key_span)
+}
+
 pub(crate) fn find_toml_key_string_span(
   raw: &str,
   lines: &LineIndex,
   line_range: (usize, usize),
   target_key: &str,
 ) -> Option<ByteSpan> {
-  let (rhs_offset, rhs) = find_toml_key_rhs(raw, lines, line_range, target_key)?;
+  let (_, rhs_offset, rhs) = find_toml_key_entry(raw, lines, line_range, target_key)?;
   let rhs_trim = rhs.trim();
   if rhs_trim.len() >= 2
     && ((rhs_trim.starts_with('"') && rhs_trim.ends_with('"'))
@@ -354,19 +378,19 @@ fn find_toml_key_delimited_span(
   target_key: &str,
   delimiters: (u8, u8),
 ) -> Option<ByteSpan> {
-  let (rhs_offset, rhs) = find_toml_key_rhs(raw, lines, line_range, target_key)?;
+  let (_, rhs_offset, rhs) = find_toml_key_entry(raw, lines, line_range, target_key)?;
   let relative_open = find_first_unquoted_delimiter(rhs, delimiters.0)?;
   let open_index = rhs_offset + relative_open;
   let close_index = find_matching_close_delimiter(raw, open_index, delimiters)?;
   Some(ByteSpan::new(open_index, close_index + 1))
 }
 
-fn find_toml_key_rhs<'a>(
+fn find_toml_key_entry<'a>(
   raw: &'a str,
   lines: &LineIndex,
   line_range: (usize, usize),
   target_key: &str,
-) -> Option<(usize, &'a str)> {
+) -> Option<(ByteSpan, usize, &'a str)> {
   let (start_line, end_line) = line_range;
   let mut depth = 0usize;
   for line_no in start_line..=end_line.min(lines.line_count()) {
@@ -382,8 +406,12 @@ fn find_toml_key_rhs<'a>(
       continue;
     }
     if let Some((raw_key, rhs)) = split_toml_key_value(stripped) {
-      if unquote_toml_key(raw_key.trim()) == target_key {
-        return Some((line_start + raw_key.len() + 1, rhs));
+      let key_trim = raw_key.trim();
+      if unquote_toml_key(key_trim) == target_key {
+        let lead = raw_key.len() - raw_key.trim_start().len();
+        let key_start = line_start + lead;
+        let key_span = ByteSpan::new(key_start, key_start + key_trim.len());
+        return Some((key_span, line_start + raw_key.len() + 1, rhs));
       }
       depth = update_toml_nesting(0, rhs);
     }

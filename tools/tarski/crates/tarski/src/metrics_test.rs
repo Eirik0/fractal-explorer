@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use tarski_core::config::{
@@ -41,6 +41,7 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
   let config = TarskiConfig {
     contracts: vec![ContractSpec {
       constants: Vec::new(),
+      manifest_constants: BTreeMap::new(),
       output: RepoPath::new("crates/demo/src/protocol_api.ts"),
       sources: Vec::new(),
       types: Vec::new(),

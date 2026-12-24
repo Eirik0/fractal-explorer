@@ -443,11 +443,15 @@ constants = [
   "MAX_IMAGE_PIXELS",
   "MAX_ITERATIONS",
   "MAX_PALETTE_STOPS",
+  "MIN_COLOR_STEPS",
+  "MIN_ITERATIONS",
+  "PASS_COUNT",
   "WEBSOCKET_CLOSE_SUPERSEDED",
 ]
 output = "fractal-explorer-ui/src/core_protocol/protocol_api.ts"
 sources = [
   "crates/fractal_engine/src/render/config.rs",
+  "crates/fractal_engine/src/render/pass.rs",
   "crates/fractal_state/src/wire.rs",
 ]
 types = [
@@ -492,12 +496,19 @@ constants = [
   "FRAME_SLOT_EMPTY",
   "FRAME_SLOT_HEADER_WORDS",
   "FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD",
-  "FRAME_SLOT_READY",
   "FRAME_SLOT_READING",
+  "FRAME_SLOT_READY",
   "FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD",
   "FRAME_SLOT_STRIDE_PIXELS_WORD",
   "FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD",
+  "WASM_PAGE_BYTES",
+  "WASM_STACK_ALIGNMENT",
 ]
 output = "fractal-explorer-ui/src/web/runtime/wasm_abi_api.ts"
 sources = ["crates/fractal_wasm/src/abi.rs"]
 types = []
+
+[contracts.manifest_constants]
+WASM_INITIAL_MEMORY_BYTES = "wasm.initial_memory_bytes"
+WASM_MAX_MEMORY_BYTES = "wasm.max_memory_bytes"
+WASM_STACK_BYTES = "wasm.stack_size_bytes"

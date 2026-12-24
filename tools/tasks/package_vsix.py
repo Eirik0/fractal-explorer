@@ -118,10 +118,10 @@ def package_vsix(
   """Assemble a deterministic .vsix ZIP archive from extension sources and compiled dist output."""
   extension_root = (repo_root / DEFAULT_EXTENSION_PATH) if extension_dir is None else extension_dir
   compiled_dist = (repo_root / DEFAULT_DIST_PATH) if dist_dir is None else dist_dir
-  meta = load_extension_metadata(repo_root, extension_dir=extension_root)
+  metadata = load_extension_metadata(repo_root, extension_dir=extension_root)
 
   target_vsix = (
-    (repo_root / DEFAULT_OUTPUT_DIR_PATH / f"{meta.name}-{meta.version}.vsix")
+    (repo_root / DEFAULT_OUTPUT_DIR_PATH / f"{metadata.name}-{metadata.version}.vsix")
     if output_path is None
     else output_path
   )
@@ -138,10 +138,10 @@ def package_vsix(
   (compiled_dist / "package.json").write_text('{\n  "type": "commonjs"\n}\n', encoding="utf-8")
   archive_entries: list[tuple[str, bytes]] = [
     ("[Content_Types].xml", render_content_types_xml().encode("utf-8")),
-    ("extension.vsixmanifest", render_vsix_manifest(meta).encode("utf-8")),
+    ("extension.vsixmanifest", render_vsix_manifest(metadata).encode("utf-8")),
     ("extension/LICENSE", _normalize_lf_bytes(license_path.read_bytes())),
     ("extension/README.md", _normalize_lf_bytes(readme_path.read_bytes())),
-    ("extension/package.json", meta.packaged_manifest_json.encode("utf-8")),
+    ("extension/package.json", metadata.packaged_manifest_json.encode("utf-8")),
     *dist_entries,
   ]
   archive_entries.sort(key=lambda pair: pair[0])
@@ -149,39 +149,39 @@ def package_vsix(
   target_vsix.parent.mkdir(parents=True, exist_ok=True)
   staging_path = target_vsix.parent / f".{target_vsix.name}.tmp.{uuid.uuid4().hex}"
   try:
-    with zipfile.ZipFile(staging_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-      for arc_path, payload in archive_entries:
-        _write_deterministic_zip_entry(zf, arc_path, payload)
+    with zipfile.ZipFile(staging_path, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+      for archive_path, payload in archive_entries:
+        _write_deterministic_zip_entry(archive, archive_path, payload)
     staging_path.replace(target_vsix)
   except BaseException:
     staging_path.unlink(missing_ok=True)
     raise
 
   if verify:
-    verify_vsix_archive(target_vsix, expected_meta=meta, repo_root=repo_root)
+    verify_vsix_archive(target_vsix, expected_metadata=metadata, repo_root=repo_root)
   return target_vsix
 
 
 def verify_vsix_archive(
   vsix_path: Path,
   *,
-  expected_meta: ExtensionMetadata | None = None,
+  expected_metadata: ExtensionMetadata | None = None,
   repo_root: Path = REPO_ROOT,
 ) -> None:
   """Validate .vsix ZIP integrity, OPC manifests, entry hygiene, and project portability."""
-  meta = load_extension_metadata(repo_root) if expected_meta is None else expected_meta
+  metadata = load_extension_metadata(repo_root) if expected_metadata is None else expected_metadata
   if not vsix_path.is_file():
     message = f"VSIX archive does not exist: {vsix_path}"
     raise ValueError(message)
 
   banned_words = _load_banned_project_identifiers(repo_root)
-  with zipfile.ZipFile(vsix_path, mode="r") as zf:
-    corrupt_entry = zf.testzip()
+  with zipfile.ZipFile(vsix_path, mode="r") as archive:
+    corrupt_entry = archive.testzip()
     if corrupt_entry is not None:
       message = f"Corrupt ZIP entry '{corrupt_entry}' inside {vsix_path}"
       raise ValueError(message)
 
-    names = zf.namelist()
+    names = archive.namelist()
     if len(names) != len(set(names)):
       message = f"Duplicate archive paths inside {vsix_path}"
       raise ValueError(message)
@@ -199,18 +199,20 @@ def verify_vsix_archive(
       message = f"Missing required VSIX entries: {', '.join(missing)}"
       raise ValueError(message)
 
-    _verify_archive_entries(zf, banned_words)
-    if zf.read("[Content_Types].xml").decode("utf-8") != render_content_types_xml():
+    _verify_archive_entries(archive, banned_words)
+    if archive.read("[Content_Types].xml").decode("utf-8") != render_content_types_xml():
       message = "[Content_Types].xml inside VSIX drifted from canonical OPC schema"
       raise ValueError(message)
-    if zf.read("extension.vsixmanifest").decode("utf-8") != render_vsix_manifest(meta):
+    if archive.read("extension.vsixmanifest").decode("utf-8") != render_vsix_manifest(metadata):
       message = "extension.vsixmanifest inside VSIX drifted from extension metadata"
       raise ValueError(message)
-    package_in_zip = load_json_object(zf.read("extension/package.json").decode("utf-8"))
+    package_in_zip = load_json_object(archive.read("extension/package.json").decode("utf-8"))
     if package_in_zip.get("main") != "./dist/extension.js":
       message = "Packaged extension/package.json must point main to './dist/extension.js'"
       raise ValueError(message)
-    if package_in_zip.get("type") != "commonjs" or package_in_zip.get("version") != meta.version:
+    if (
+      package_in_zip.get("type") != "commonjs" or package_in_zip.get("version") != metadata.version
+    ):
       message = (
         "Packaged extension/package.json must declare CommonJS runtime type and exact version"
       )
@@ -331,15 +333,15 @@ def render_content_types_xml() -> str:
   )
 
 
-def render_vsix_manifest(meta: ExtensionMetadata) -> str:
+def render_vsix_manifest(metadata: ExtensionMetadata) -> str:
   """Render a deterministic Visual Studio Code 2.0.0 extension.vsixmanifest XML payload."""
-  escaped_id = html.escape(meta.name, quote=True)
-  escaped_version = html.escape(meta.version, quote=True)
-  escaped_publisher = html.escape(meta.publisher, quote=True)
-  escaped_title = html.escape(meta.display_name, quote=True)
-  escaped_description = html.escape(meta.description, quote=True)
-  escaped_engine = html.escape(meta.vscode_engine, quote=True)
-  escaped_categories = html.escape(",".join(meta.categories), quote=True)
+  escaped_id = html.escape(metadata.name, quote=True)
+  escaped_version = html.escape(metadata.version, quote=True)
+  escaped_publisher = html.escape(metadata.publisher, quote=True)
+  escaped_title = html.escape(metadata.display_name, quote=True)
+  escaped_description = html.escape(metadata.description, quote=True)
+  escaped_engine = html.escape(metadata.vscode_engine, quote=True)
+  escaped_categories = html.escape(",".join(metadata.categories), quote=True)
 
   return (
     '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -459,14 +461,14 @@ def _collect_dist_assets(compiled_dist: Path) -> list[tuple[str, bytes]]:
     if not file_path.is_file():
       continue
     relative_posix = file_path.relative_to(compiled_dist).as_posix()
-    arc_path = f"extension/dist/{relative_posix}"
-    if any(bad in f"/{arc_path}" for bad in FORBIDDEN_ARCHIVE_SUBSTRINGS):
+    archive_path = f"extension/dist/{relative_posix}"
+    if any(bad in f"/{archive_path}" for bad in FORBIDDEN_ARCHIVE_SUBSTRINGS):
       continue
     if not relative_posix.endswith(".js"):
       continue
     if relative_posix == "extension.js":
       has_entry_js = True
-    entries.append((arc_path, _normalize_lf_bytes(file_path.read_bytes())))
+    entries.append((archive_path, _normalize_lf_bytes(file_path.read_bytes())))
 
   if not has_entry_js:
     message = f"Compiled entrypoint 'extension.js' missing from {compiled_dist}"
@@ -474,12 +476,16 @@ def _collect_dist_assets(compiled_dist: Path) -> list[tuple[str, bytes]]:
   return entries
 
 
-def _write_deterministic_zip_entry(zf: zipfile.ZipFile, arc_path: str, payload: bytes) -> None:
-  info = zipfile.ZipInfo(filename=arc_path, date_time=DETERMINISTIC_ZIP_TIMESTAMP)
+def _write_deterministic_zip_entry(
+  archive: zipfile.ZipFile,
+  archive_path: str,
+  payload: bytes,
+) -> None:
+  info = zipfile.ZipInfo(filename=archive_path, date_time=DETERMINISTIC_ZIP_TIMESTAMP)
   info.compress_type = zipfile.ZIP_DEFLATED
   info.create_system = 3
   info.external_attr = ZIP_REGULAR_FILE_EXTERNAL_ATTRIBUTE
-  zf.writestr(info, payload)
+  archive.writestr(info, payload)
 
 
 def _normalize_lf_bytes(raw: bytes) -> bytes:
@@ -514,12 +520,12 @@ def _read_tarski_version(repo_root: Path) -> str | None:
   return None
 
 
-def _verify_archive_entries(zf: zipfile.ZipFile, banned_words: tuple[str, ...]) -> None:
-  for entry_name in zf.namelist():
+def _verify_archive_entries(archive: zipfile.ZipFile, banned_words: tuple[str, ...]) -> None:
+  for entry_name in archive.namelist():
     if any(bad in f"/{entry_name}" for bad in FORBIDDEN_ARCHIVE_SUBSTRINGS):
       message = f"Forbidden test or build artifact '{entry_name}' leaked into VSIX"
       raise ValueError(message)
-    lowered = zf.read(entry_name).decode("utf-8").lower()
+    lowered = archive.read(entry_name).decode("utf-8").lower()
     for banned in banned_words:
       if banned in lowered:
         message = f"Banned project identifier '{banned}' leaked into VSIX entry '{entry_name}'"

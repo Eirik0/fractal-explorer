@@ -43,13 +43,13 @@ void describe("WasmFrameSlot", () => {
     u32.set([0, 0, 4, 4], tilesPtr >>> 2);
     u32.fill(0xff11_2233, pixelsPtr >>> 2, (pixelsPtr >>> 2) + 16);
 
-    const h = headerPtr >>> 2;
-    u32.set([9, 3, 4, 5, 0b11111, 0b111111, 4, 4, 1, 1, 1, 1], h);
-    u32[h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = pixelsPtr;
-    u32[h + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
-    u32[h + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = workersPtr;
-    u32[h + FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD] = splitsPtr;
-    u32[h + FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD] = completedPtr;
+    const headerWord = headerPtr >>> 2;
+    u32.set([9, 3, 4, 5, 0b11111, 0b111111, 4, 4, 1, 1, 1, 1], headerWord);
+    u32[headerWord + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = pixelsPtr;
+    u32[headerWord + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
+    u32[headerWord + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = workersPtr;
+    u32[headerWord + FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD] = splitsPtr;
+    u32[headerWord + FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD] = completedPtr;
     Atomics.store(u32, (controlPtr >>> 2) + FRAME_SLOT_CONTROL_STATE_INDEX, FRAME_SLOT_READY);
 
     let doorbellCount = 0;
@@ -64,8 +64,8 @@ void describe("WasmFrameSlot", () => {
       },
     } as unknown as FramePresenter;
 
-    const meta = slot.consumeInto(fakePresenter);
-    assert.deepEqual(meta, {
+    const metadata = slot.consumeInto(fakePresenter);
+    assert.deepEqual(metadata, {
       acknowledgedSeq: 4,
       completedPasses: 0b11111,
       enabledPasses: 0b111111,
@@ -98,12 +98,12 @@ void describe("WasmFrameSlot", () => {
     const headerPtr = 128;
     const tilesPtr = 256;
     const u32 = new Uint32Array(memory.buffer);
-    const h = headerPtr >>> 2;
-    u32.set([1, 1, 1, 5, 32, 32, 4, 4, 1, 0, 0, 0], h);
-    u32[h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = 1_024;
-    u32[h + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
+    const headerWord = headerPtr >>> 2;
+    u32.set([1, 1, 1, 5, 32, 32, 4, 4, 1, 0, 0, 0], headerWord);
+    u32[headerWord + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = 1_024;
+    u32[headerWord + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
     // Out-of-bounds byte offset past the 64 KiB single page.
-    u32[h + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = memory.buffer.byteLength;
+    u32[headerWord + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = memory.buffer.byteLength;
     Atomics.store(u32, (controlPtr >>> 2) + FRAME_SLOT_CONTROL_STATE_INDEX, FRAME_SLOT_READY);
 
     let doorbellCount = 0;

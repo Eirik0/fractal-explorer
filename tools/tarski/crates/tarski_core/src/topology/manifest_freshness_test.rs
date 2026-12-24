@@ -230,6 +230,7 @@ stratum = \"s1\"
 
 [[contracts]]
 constants = [\"VERSION\"]
+manifest_constants = { LIVE_KEY = \"wasm.package\", MISSING_KEY = \"wasm.missing\", TABLE_KEY = \"wasm\" }
 output = \"web-ui/src/missing_api.ts\"
 sources = [\"crates/app_core/src/missing.rs\"]
 types = []
@@ -370,6 +371,8 @@ keys = [\"k\"]
     ("stale-manifest-path", "ghost_target_pkg", "\"ghost_target_pkg\""),
     ("stale-manifest-path", "web-ui/src/missing_api.ts", "\"web-ui/src/missing_api.ts\""),
     ("stale-manifest-path", "crates/app_core/src/missing.rs", "\"crates/app_core/src/missing.rs\""),
+    ("stale-manifest-path", "manifest_constants.MISSING_KEY", "\"wasm.missing\""),
+    ("stale-manifest-path", "manifest_constants.TABLE_KEY", "\"wasm\""),
     ("stale-manifest-path", "[launcher].backend_bin", "\"tool_cli\""),
     ("stale-manifest-path", "web-ui/missing_dir", "\"web-ui/missing_dir\""),
     ("stale-manifest-path", "[wasm].package", "\"tool_cli\""),

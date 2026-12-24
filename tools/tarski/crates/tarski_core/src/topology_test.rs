@@ -446,6 +446,7 @@ fn enforces_file_budgets_with_exemptions_and_allows_multi_file_test_suite_dirs()
   let config = TarskiConfig {
     contracts: vec![ContractSpec {
       constants: Vec::new(),
+      manifest_constants: BTreeMap::new(),
       output: RepoPath::new("web-ui/src/protocol_api.ts"),
       sources: Vec::new(),
       types: Vec::new(),
@@ -670,5 +671,90 @@ fn sample_extended_topology_config() -> TarskiConfig {
       ..TopologyConfig::default()
     },
     ..TarskiConfig::default()
+  }
+}
+
+#[test]
+fn manifest_constants_freshness_matches_all_six_invariants_across_toml_forms_and_check_file() {
+  let policy = "[general]\nagents_md_hard_max_bytes = 22000\nagents_md_path = \"AGENTS.md\"\nagents_md_soft_max_bytes = 15000\nmax_dir_stems = 12\nmax_doc_fence_columns = 100\nproject_manifest_path = \"project.toml\"\nwaivers_path = \"tarski_waivers.toml\"\n";
+  let project = "\
+[build]
+bad_float = nan
+ok = 1024
+too_big = 9007199254740992
+
+[[contracts]]
+constants = [\"DUP_INLINE\"]
+manifest_constants = { DUP_INLINE = \"build.ok\", lowerInline = \"build.ok\" }
+output = \"ui/a_api.ts\"
+sources = [\"crates/a.rs\"]
+types = []
+
+[[contracts]]
+constants = []
+manifest_constants.BAD_FLOAT = \"build.missing\"
+# Indented to pin leading-whitespace ByteSpan offset math in find_toml_key_entry.
+  manifest_constants.lowerDotted = \"build.ok\"
+output = \"ui/b_api.ts\"
+sources = [\"crates/a.rs\"]
+types = []
+
+[[contracts]]
+constants = [\"DUP_SUB\"]
+output = \"ui/c_api.ts\"
+sources = [\"crates/a.rs\"]
+types = []
+
+[contracts.manifest_constants]
+BAD_FLOAT = \"build.bad_float\"
+DUP_SUB = \"build.ok\"
+LIVE_OK = \"build.ok\"
+TOO_BIG = \"build.too_big\"
+lowerSub = \"build.ok\"
+
+[after]
+value = 1
+";
+  let vfs = RepoVfs::from_utf8_memory([
+    ("tarski.toml", policy),
+    ("project.toml", project),
+    ("crates/a.rs", "pub const X: u32 = 1;\n"),
+    ("ui/a_api.ts", "export const X = 1;\n"),
+    ("ui/b_api.ts", "export const X = 1;\n"),
+    ("ui/c_api.ts", "export const X = 1;\n"),
+  ]);
+  let config = crate::config::load_config_from_vfs(&vfs).unwrap();
+  let project_path = RepoPath::new("project.toml");
+  let vfs_diagnostics: Vec<_> =
+    crate::check_vfs_domains(&vfs, &config, &BTreeSet::from([CheckDomain::Topology]))
+      .unwrap()
+      .into_iter()
+      .filter(|d| d.file == project_path && d.rule == "stale-manifest-path")
+      .collect();
+  let file_diagnostics: Vec<_> = crate::check_file(&vfs, &config, &project_path)
+    .unwrap()
+    .into_iter()
+    .filter(|d| d.rule == "stale-manifest-path")
+    .collect();
+  assert_eq!(file_diagnostics, vfs_diagnostics);
+
+  let expected: &[(&str, &str)] = &[
+    ("manifest_constants.DUP_INLINE", "DUP_INLINE"),
+    ("manifest_constants.lowerInline", "lowerInline"),
+    ("does not resolve to any key", "\"build.missing\""),
+    ("manifest_constants.lowerDotted", "lowerDotted"),
+    ("must resolve to a finite float", "\"build.bad_float\""),
+    ("manifest_constants.DUP_SUB", "DUP_SUB"),
+    ("manifest_constants.TOO_BIG", "\"build.too_big\""),
+    ("manifest_constants.lowerSub", "lowerSub"),
+  ];
+  assert_eq!(file_diagnostics.len(), expected.len(), "{file_diagnostics:?}");
+  for &(needle, snippet) in expected {
+    let diagnostic = file_diagnostics
+      .iter()
+      .find(|d| d.message.contains(needle))
+      .unwrap_or_else(|| panic!("missing diagnostic for {needle}: {file_diagnostics:?}"));
+    let span = diagnostic.span.expect("exact span");
+    assert_eq!(&project[span.start()..span.end()], snippet, "wrong span for {needle}");
   }
 }

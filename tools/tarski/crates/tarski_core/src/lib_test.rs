@@ -11,6 +11,7 @@ use super::{
   check_vfs_raw,
   fix_file_in_vfs,
   fix_vfs_domains,
+  watched_inputs,
 };
 
 const MINIMAL_POLICY: &str = "\
@@ -422,4 +423,32 @@ paths = [\"crates/core/**\"]
     reserved_rs.iter().any(|d| d.rule == "filename-reserved-test-segment"),
     "{reserved_rs:?}"
   );
+}
+
+#[test]
+fn watched_inputs_includes_policy_threshold_and_contract_exact_files() {
+  let project = "\
+[[contracts]]
+constants = [\"PAGE_BYTES\"]
+manifest_constants = { STACK_BYTES = \"wasm.stack_size_bytes\" }
+output = \"ui/src/abi_api.ts\"
+sources = [\"crates/demo/src/abi.rs\"]
+types = []
+";
+  let vfs = RepoVfs::from_utf8_memory([("tarski.toml", MINIMAL_POLICY), ("project.toml", project)]);
+  let config = load_config_from_vfs(&vfs).unwrap();
+  let watched = watched_inputs(&config);
+  for expected in [
+    "tarski.toml",
+    "project.toml",
+    "tarski_waivers.toml",
+    "ui/src/abi_api.ts",
+    "crates/demo/src/abi.rs",
+  ] {
+    assert!(
+      watched.exact_files.contains(expected),
+      "expected `{expected}` in watched exact_files: {:?}",
+      watched.exact_files
+    );
+  }
 }

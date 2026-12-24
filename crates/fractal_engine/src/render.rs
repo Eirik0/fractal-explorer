@@ -7,7 +7,7 @@ mod pass;
 mod task;
 mod viewport;
 
-pub use self::config::{MAX_ITERATIONS, RenderConfig, RenderStrategy};
+pub use self::config::{MAX_ITERATIONS, MIN_ITERATIONS, RenderConfig, RenderStrategy};
 pub use self::coordinator::{
   BeginCommand,
   PendingBatch,
@@ -16,5 +16,5 @@ pub use self::coordinator::{
   WorkerAssignment,
 };
 pub use self::frame::{ActiveWorker, FrameCursor, FrameState, FrameUpdate, OverlayRect};
-pub use self::pass::PassMask;
+pub use self::pass::{PASS_COUNT, PassMask};
 pub use self::task::{RenderResult, RenderTask, RenderWork, SplitWork, YieldBudget};

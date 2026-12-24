@@ -2,8 +2,6 @@ addopts
 agy
 autosquash
 basedpyright
-baselined
-baselining
 bdd
 caplog
 ccp
@@ -51,7 +49,6 @@ testpaths
 tombi
 tsgolint
 txtar
-unbaselined
 unbuilt
 unmatch
 vfs

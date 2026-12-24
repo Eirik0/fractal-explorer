@@ -141,10 +141,10 @@ fn threaded_coordinator_cancels_active_workers_and_drains_unread_frame_on_shutdo
 #[test]
 fn cooperative_single_thread_slices_yield_preserve_noops_and_flush_held_final_frames_on_ack() {
   let runtime = WasmRuntime::new(NonZeroU32::MIN, 1);
-  let clock_us = Cell::new(0_u64);
+  let clock_micros = Cell::new(0_u64);
   let tick_clock = || {
-    let current = clock_us.get();
-    clock_us.set(current + 1_000);
+    let current = clock_micros.get();
+    clock_micros.set(current + 1_000);
     current
   };
 

@@ -22,6 +22,10 @@ import {
   FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD,
   FRAME_SLOT_STRIDE_PIXELS_WORD,
   FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD,
+  WASM_INITIAL_MEMORY_BYTES,
+  WASM_MAX_MEMORY_BYTES,
+  WASM_PAGE_BYTES,
+  WASM_STACK_BYTES,
 } from "./wasm_abi_api.ts";
 import {
   LinearMemoryViews,
@@ -34,15 +38,12 @@ import {
   initSecondaryWorkerTls,
   negotiateWasmMemory,
 } from "./wasm_memory.ts";
-import { INITIAL_WASM_PAGES, WASM_STACK_BYTES } from "./web_worker_api.ts";
-
-const WASM_PAGE_BYTES = 65_536;
 
 void describe("wasm_memory", () => {
   void it("negotiates WebAssembly.Memory down the 2 GiB -> 1 GiB -> 512 MiB -> 256 MiB ladder", () => {
     const attempted: number[] = [];
     const result = negotiateWasmMemory(true, descriptor => {
-      assert.equal(descriptor.initial, INITIAL_WASM_PAGES);
+      assert.equal(descriptor.initial, WASM_INITIAL_MEMORY_BYTES / WASM_PAGE_BYTES);
       assert.equal(descriptor.shared, true);
       const maxPages = descriptor.maximum ?? 0;
       attempted.push(maxPages);
@@ -216,5 +217,10 @@ void describe("wasm_memory", () => {
     assert.equal(FRAME_SLOT_HEADER_WORDS, FRAME_HEADER_WORDS + 5);
     assert.equal(COOP_STEP_IDLE, 0);
     assert.equal(COOP_STEP_PUBLISHED_BIT | COOP_STEP_RUNNING_BIT, COOP_STEP_PUBLISHED_RUNNING);
+    assert.equal(WASM_INITIAL_MEMORY_BYTES % WASM_PAGE_BYTES, 0);
+    assert.equal(WASM_MAX_MEMORY_BYTES % WASM_PAGE_BYTES, 0);
+    assert.equal(WASM_INITIAL_MEMORY_BYTES / WASM_PAGE_BYTES, 256);
+    assert.deepEqual([...MEMORY_MAX_PAGES_LADDER], [32_768, 16_384, 8_192, 4_096]);
+    assert.equal(WASM_STACK_BYTES % 16, 0);
   });
 });

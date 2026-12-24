@@ -1,6 +1,6 @@
 use fractal_core::{DirtyTileBatch, Point, Rect, Rgb, SafeImageView, Size};
 
-const PASS_COUNT: usize = 12;
+pub const PASS_COUNT: usize = 12;
 const ALL_PASS_BITS: u16 = (1 << PASS_COUNT) - 1;
 const DEFAULT_PASS_COUNT: usize = 9;
 
