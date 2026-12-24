@@ -1,11 +1,11 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use fractal_core::{CartesianSpace, ColorStep, SafeImage, TaskControl};
+use fractal_core::{CartesianSpace, ColorStep, SafeImage, TaskControl, ViewTransform};
 use proptest::prelude::*;
 
 use super::*;
-use crate::fractals::{Fractal, Julia};
+use crate::fractals::{Fractal, Julia, KernelDispatch};
 use crate::render::config::RenderConfig;
 use crate::render::task::context::YieldBudget;
 
@@ -76,6 +76,21 @@ fn supersample_rounds_power_of_two_channel_averages() {
 
   // (2 * 255 + 2) >> 2 == 128 rather than truncating 510 >> 2 == 127.
   assert_eq!(image.pixels().collect::<Vec<_>>(), vec![Rgb::new(128, 128, 128).to_u32()]);
+
+  // Asymmetric vertical split (`y` in [1.5, 2.5]): top 2 sub-samples escape (y = 2.25 -> |z| > 2),
+  // bottom 2 stay trapped (y = 1.75 -> |z| < 2), verifying `cy1 = transform_y(sub_step + start.y)`.
+  let vertical_image = Arc::new(SafeImage::new(size));
+  let vertical_view = vertical_image.as_view();
+  let vertical_space =
+    CartesianSpace::new(size, Rect::new(Point::new(-0.5, 1.5), Size::new(1.0, 1.0)));
+  let vertical_control = TaskControl::new(4, 6, false);
+  {
+    let context = TaskContext::new(&config, vertical_space, &vertical_control, None);
+    let sampler = PassSampler::new(&context, &vertical_view, 6, RenderPass { step: 1, samples: 2 });
+    let row = sampler.prepare_row(0);
+    assert_eq!(sampler.sample_row_pixel(Point::new(0, 0), row), Ok(true));
+  }
+  assert_eq!(vertical_image.pixels().collect::<Vec<_>>(), vec![Rgb::new(128, 128, 128).to_u32()]);
 }
 
 #[test]
@@ -186,6 +201,150 @@ fn pass_sampler_centers_progress_indicators_and_ignores_zero_skipped_cells() {
   let mut drained = Vec::new();
   flush_image.drain_dirty_tiles(|tile| drained.push(tile));
   assert!(drained.is_empty(), "zero skipped cells must not flush dirty batch: {drained:?}");
+}
+
+#[test]
+fn rotated_sampler_preserves_zero_ulp_tile_split_and_scalar_oracle_parity() {
+  let size = Size::new(12, 8);
+  let mut space = CartesianSpace::new(size, Rect::new(Point::new(-1.6, -1.2), Size::new(2.8, 2.4)));
+  space.transform_view(ViewTransform {
+    anchor: Point::new(6.0, 4.0),
+    delta_rotation: 0.73,
+    ..ViewTransform::default()
+  });
+  assert!(space.is_rotated());
+
+  let mut config = RenderConfig::new(NonZeroU32::MIN);
+  config.max_iterations = 48;
+
+  for (pass, test_size) in [
+    (RenderPass { step: 1, samples: 1 }, size),
+    (RenderPass { step: 1, samples: 2 }, size),
+    (RenderPass { step: 1, samples: 4 }, size),
+    (RenderPass { step: 1, samples: 8 }, Size::new(4, 4)),
+  ] {
+    let mut pass_space = space;
+    pass_space.set_image_size(test_size);
+    let whole_pixels = render_whole_pass(&config, pass_space, test_size, pass);
+    let split_pixels = render_quad_split_pass(&config, pass_space, test_size, pass);
+    assert_eq!(whole_pixels, split_pixels, "rotated tile-split mismatch on pass {pass:?}");
+    let oracle_pixels = render_scalar_oracle(&config, pass_space, test_size, pass.samples);
+    assert_eq!(whole_pixels, oracle_pixels, "rotated scalar oracle mismatch on pass {pass:?}");
+  }
+}
+
+#[test]
+fn rotated_supersample_polls_cooperative_yield_budget_at_8x8() {
+  let size = Size::new(1, 1);
+  let image = Arc::new(SafeImage::new(size));
+  let view = image.as_view();
+  let mut space = CartesianSpace::new(size, Rect::new(Point::new(-1.6, -1.2), Size::new(2.8, 2.4)));
+  space.transform_view(ViewTransform {
+    anchor: Point::new(0.5, 0.5),
+    delta_rotation: 0.73,
+    ..ViewTransform::default()
+  });
+  let mut config = RenderConfig::new(NonZeroU32::MIN);
+  config.max_iterations = 4;
+
+  let control = TaskControl::new(64, 8, true);
+  let expired_clock = || 10_000_u64;
+  let context =
+    TaskContext::new(&config, space, &control, Some(YieldBudget::new(10_000, &expired_clock)));
+  assert!(!context.record_samples(1, 1));
+  let sampler = PassSampler::new(&context, &view, 8, RenderPass { step: 1, samples: 8 });
+  let row = sampler.prepare_row(0);
+  assert_eq!(sampler.sample_row_pixel(Point::new(0, 0), row), Err(Interrupt::Yield));
+}
+
+fn render_whole_pass(
+  config: &RenderConfig,
+  space: CartesianSpace,
+  size: Size<u32>,
+  pass: RenderPass,
+) -> Vec<u32> {
+  let image = Arc::new(SafeImage::new(size));
+  let view = image.as_view();
+  let control = TaskControl::new(100_000, 5, false);
+  let context = TaskContext::new(config, space, &control, None);
+  let sampler = PassSampler::new(&context, &view, 5, pass);
+  for py in 0..size.height {
+    let row = sampler.prepare_row(py);
+    if pass.samples == 1 {
+      for px in (0..size.width).step_by(4) {
+        sampler.sample_row_4(Point::new(px, py), row).unwrap();
+      }
+    } else {
+      for px in 0..size.width {
+        sampler.sample_row_pixel(Point::new(px, py), row).unwrap();
+      }
+    }
+  }
+  image.pixels().collect()
+}
+
+fn render_quad_split_pass(
+  config: &RenderConfig,
+  space: CartesianSpace,
+  size: Size<u32>,
+  pass: RenderPass,
+) -> Vec<u32> {
+  let image = Arc::new(SafeImage::new(size));
+  let (left, right) = image.as_view().split_vertically();
+  let (top_left, bottom_left) = left.split_horizontally();
+  let (top_right, bottom_right) = right.split_horizontally();
+  for sub_view in [top_left, bottom_left, top_right, bottom_right] {
+    let sub_bounds = sub_view.bounds();
+    let control = TaskControl::new(100_000, 5, false);
+    let context = TaskContext::new(config, space, &control, None);
+    let sampler = PassSampler::new(&context, &sub_view, 5, pass);
+    for vy in 0..sub_bounds.size.height {
+      let row = sampler.prepare_row(vy);
+      for vx in 0..sub_bounds.size.width {
+        sampler.sample_row_pixel(Point::new(vx, vy), row).unwrap();
+      }
+    }
+  }
+  image.pixels().collect()
+}
+
+fn render_scalar_oracle(
+  config: &RenderConfig,
+  space: CartesianSpace,
+  size: Size<u32>,
+  samples: u32,
+) -> Vec<u32> {
+  let dispatch = KernelDispatch::detect();
+  let shift = samples.trailing_zeros() * 2;
+  let half = if shift == 0 { 0 } else { 1_u32 << (shift - 1) };
+  let mut expected = Vec::with_capacity((size.width * size.height) as usize);
+  for py in 0..size.height {
+    for px in 0..size.width {
+      let mut sum_r = 0_u32;
+      let mut sum_g = 0_u32;
+      let mut sum_b = 0_u32;
+      for sub_y in 0..samples {
+        let sy = f64::from(py) + (f64::from(sub_y) + 0.5) / f64::from(samples);
+        for sub_x in 0..samples {
+          let sx = f64::from(px) + (f64::from(sub_x) + 0.5) / f64::from(samples);
+          let point = space.rotated_row(sy).transform_x(sx);
+          let iters =
+            dispatch.eval_1(config.fractal, point, config.max_iterations, || false).unwrap();
+          let color = config.palette.color(iters, config.max_iterations);
+          sum_r += u32::from(color.r);
+          sum_g += u32::from(color.g);
+          sum_b += u32::from(color.b);
+        }
+      }
+      let rgb = Rgb::new(
+        u8::try_from((sum_r + half) >> shift).unwrap(),
+        u8::try_from((sum_g + half) >> shift).unwrap(),
+        u8::try_from((sum_b + half) >> shift).unwrap(),
+      );
+      expected.push(rgb.to_u32());
+    }
+  }
+  expected
 }
 
 proptest! {

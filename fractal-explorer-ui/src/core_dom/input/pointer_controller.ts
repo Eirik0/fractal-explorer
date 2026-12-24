@@ -1,5 +1,5 @@
 import { assert } from "../../core_protocol/assert.ts";
-import { CLIENT_PAN, CLIENT_ZOOM } from "../../core_protocol/protocol_api.ts";
+import { CLIENT_TRANSFORM_VIEW } from "../../core_protocol/protocol_api.ts";
 import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { type Viewport } from "../viewport.ts";
 
@@ -173,10 +173,12 @@ class PointerGestureController {
     this.#flush();
     const scale = this.#viewport.getScale();
     this.#transport.sendClientMessage({
-      type: CLIENT_ZOOM,
-      x: event.clientX * scale,
-      y: event.clientY * scale,
-      factor,
+      type: CLIENT_TRANSFORM_VIEW,
+      anchored: {
+        anchorX: event.clientX * scale,
+        anchorY: event.clientY * scale,
+        logScale: factor,
+      },
     });
   }
 
@@ -203,7 +205,10 @@ class PointerGestureController {
     const dy = this.#pendingDy;
     this.#pendingDx = 0;
     this.#pendingDy = 0;
-    this.#transport.sendClientMessage({ type: CLIENT_PAN, dx, dy });
+    this.#transport.sendClientMessage({
+      type: CLIENT_TRANSFORM_VIEW,
+      pan: { dx, dy },
+    });
   }
 
   #flushPinch(anchor: PinchMetrics): void {
@@ -213,19 +218,25 @@ class PointerGestureController {
     const scale = this.#viewport.getScale();
     const panDx = (current.midX - anchor.midX) * scale;
     const panDy = (current.midY - anchor.midY) * scale;
-    if (panDx !== 0 || panDy !== 0) {
-      this.#transport.sendClientMessage({ type: CLIENT_PAN, dx: panDx, dy: panDy });
+    const logScale = computePinchZoomFactor(anchor.distance, current.distance);
+    const hasPan = panDx !== 0 || panDy !== 0;
+    const hasZoom = logScale !== 0;
+    if (!hasPan && !hasZoom) {
+      return;
     }
-
-    const factor = computePinchZoomFactor(anchor.distance, current.distance);
-    if (factor !== 0) {
-      this.#transport.sendClientMessage({
-        type: CLIENT_ZOOM,
-        x: current.midX * scale,
-        y: current.midY * scale,
-        factor,
-      });
-    }
+    this.#transport.sendClientMessage({
+      type: CLIENT_TRANSFORM_VIEW,
+      ...(hasPan ? { pan: { dx: panDx, dy: panDy } } : {}),
+      ...(hasZoom
+        ? {
+            anchored: {
+              anchorX: current.midX * scale,
+              anchorY: current.midY * scale,
+              logScale,
+            },
+          }
+        : {}),
+    });
   }
 
   #cancelScheduledFlush(): void {

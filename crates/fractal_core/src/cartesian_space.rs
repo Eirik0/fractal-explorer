@@ -1,86 +1,75 @@
+use crate::geometry::{Point, Rect, Size};
+
 const MIN_ZOOM_STEP: f64 = -0.5;
 const MAX_ZOOM_STEP: f64 = 0.5;
-const MAX_ZOOM_STEPS: usize = 8;
+const MAX_ZOOM_STEPS: usize = 20;
 // Ensures adjacent pixels remain >= 2 ULPs apart across IEEE-754 exponent boundaries.
 // proof-ref: math_01#per-pixel-mantissa-ulp-floor-and-subnormal-guard
 const MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * 4.0;
+const ROTATED_MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * 8.0;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Point<T> {
-  pub x: T,
-  pub y: T,
-}
-
-impl<T> Point<T> {
-  #[must_use]
-  pub const fn new(x: T, y: T) -> Self {
-    Self { x, y }
-  }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Size<T> {
-  pub width: T,
-  pub height: T,
-}
-
-impl<T> Size<T> {
-  #[must_use]
-  pub const fn new(width: T, height: T) -> Self {
-    Self { width, height }
-  }
-}
-
-impl Size<u32> {
-  #[must_use]
-  #[inline]
-  pub fn area(self) -> u64 {
-    u64::from(self.width) * u64::from(self.height)
-  }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Rect<T> {
-  pub origin: Point<T>,
-  pub size: Size<T>,
-}
-
-impl<T> Rect<T> {
-  #[must_use]
-  pub const fn new(origin: Point<T>, size: Size<T>) -> Self {
-    Self { origin, size }
-  }
-}
-
-/// Authoritative top-left complex-plane origin (`+Im` upward) and complex-units-per-pixel scale of
-/// a rendered frame, anchoring client-side gesture reprojection.
+/// Authoritative complex-plane viewport center, pixel scale, and orientation angle `(-PI, PI]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewportPose {
-  pub origin: Point<f64>,
+  pub center: Point<f64>,
   pub scale_inv: f64,
+  pub rotation: f64,
 }
 
 impl ViewportPose {
   #[must_use]
-  pub const fn new(origin: Point<f64>, scale_inv: f64) -> Self {
-    Self { origin, scale_inv }
+  pub const fn new(center: Point<f64>, scale_inv: f64, rotation: f64) -> Self {
+    Self { center, scale_inv, rotation }
+  }
+}
+
+/// Atomic screen-space 2D similarity camera delta applied in `(offset -> zoom -> rotate)` order:
+/// 1. pan by `offset` backing pixels (`translate(-offset)`),
+/// 2. zoom exponentially around `anchor` by `log_scale`,
+/// 3. rotate camera orientation around `anchor` by `delta_rotation` radians.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ViewTransform {
+  pub offset: Point<f64>,
+  pub anchor: Point<f64>,
+  pub log_scale: f64,
+  pub delta_rotation: f64,
+}
+
+/// Opaque row-hoisted affine projector for evaluating complex coordinates along a single
+/// horizontal scanline of a rotated [`CartesianSpace`] using plain `*` and `+` (`0` software
+/// `fma`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotatedRow {
+  origin: Point<f64>,
+  step_cos: f64,
+  step_sin: f64,
+}
+
+impl RotatedRow {
+  #[must_use]
+  #[inline]
+  pub const fn transform_x(self, image_x: f64) -> Point<f64> {
+    Point::new(self.origin.x + image_x * self.step_cos, self.origin.y + image_x * self.step_sin)
   }
 }
 
 /// Maps pixel coordinates (`+y` downward) to the mathematical complex plane (`+Im` upward).
 ///
-/// Stores `origin` at the top-left corner `(left_re, top_im)` and keeps target pixel dimensions
-/// private solely to preserve square-pixel aspect-ratio invariants (`SafeImage` is the sole public
-/// authority on framebuffer dimensions).
+/// Caches rotated top-left `origin` and per-pixel basis components `(step_cos, step_sin)` once per
+/// command so unrotated (`rotation == 0.0`) rows stay on the 1D row-hoisted `cy` fast path while
+/// rotated views evaluate global pixel coordinates with plain `*` and `+` (`0` software `fma`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CartesianSpace {
   image_size: Size<u32>,
   origin: Point<f64>,
   scale_inv: f64,
+  rotation: f64,
+  step_cos: f64,
+  step_sin: f64,
 }
 
 impl CartesianSpace {
-  /// Creates a new `CartesianSpace`, expanding `bounds` to match the aspect ratio of `image_size`.
+  /// Creates a new upright `CartesianSpace`, expanding `bounds` to match `image_size`.
   #[must_use]
   pub fn new(image_size: Size<u32>, bounds: Rect<f64>) -> Self {
     assert!(image_size.width > 0, "image dimensions must be non-zero (width == 0)");
@@ -88,40 +77,77 @@ impl CartesianSpace {
     Self::from_bounds(image_size, bounds)
   }
 
-  /// Resets the Cartesian viewport to `bounds`, expanding to match the current image aspect ratio.
+  /// Resets the Cartesian viewport to upright `bounds`, expanding to match the current aspect
+  /// ratio.
   pub fn set_bounds(&mut self, bounds: Rect<f64>) {
     *self = Self::from_bounds(self.image_size, bounds);
   }
 
-  /// Updates the target image dimensions while preserving the Cartesian viewport center, area, and
-  /// square pixels.
+  /// Sets the viewport to an explicit resolution- and DPR-invariant `(center, area_span, rotation)`
+  /// pose where `area_span = scale_inv * sqrt(width * height)`.
+  ///
+  /// Ignores non-finite or non-positive inputs and unrepresentable centers
+  /// (`max_scale < min_scale`), clamping out-of-envelope `scale_inv` into `[min_scale, max_scale]`
+  /// so saved poses preserve `(center, rotation)` across DPR and window-size differences.
+  pub fn set_view(&mut self, center: Point<f64>, area_span: f64, rotation: f64) {
+    if !center.x.is_finite()
+      || !center.y.is_finite()
+      || !area_span.is_finite()
+      || area_span <= 0.0
+      || !rotation.is_finite()
+    {
+      return;
+    }
+    let area_pixels = f64::from(self.image_size.width) * f64::from(self.image_size.height);
+    let target_scale = area_span / area_pixels.sqrt();
+    let normalized_rotation = normalize_rotation(rotation);
+    let candidate = Self::from_center_scale_and_rotation(
+      self.image_size,
+      center,
+      target_scale,
+      normalized_rotation,
+    );
+    if candidate.is_valid() {
+      *self = candidate;
+      return;
+    }
+    let (min_scale, max_scale) = Self::scale_envelope(self.image_size, center, normalized_rotation);
+    if max_scale < min_scale {
+      return;
+    }
+    let clamped = Self::from_center_scale_and_rotation(
+      self.image_size,
+      center,
+      target_scale.clamp(min_scale, max_scale),
+      normalized_rotation,
+    );
+    assert!(clamped.is_valid(), "clamped set_view must produce valid f64 precision");
+    *self = clamped;
+  }
+
+  /// Updates the target image dimensions while preserving the complex viewport center, area,
+  /// rotation, and square pixels.
   pub fn set_image_size(&mut self, image_size: Size<u32>) {
     assert!(image_size.width > 0, "image dimensions must be non-zero (width == 0)");
     assert!(image_size.height > 0, "image dimensions must be non-zero (height == 0)");
     if self.image_size == image_size {
       return;
     }
-    let center = Point::new(
-      self.transform_x(f64::from(self.image_size.width) * 0.5),
-      self.transform_y(f64::from(self.image_size.height) * 0.5),
-    );
+    let center = self.center();
     let old_pixels = f64::from(self.image_size.width) * f64::from(self.image_size.height);
     let new_pixels = f64::from(image_size.width) * f64::from(image_size.height);
     let target_scale = self.scale_inv * (old_pixels / new_pixels).sqrt();
 
-    let candidate = Self::from_center_and_scale(image_size, center, target_scale);
+    let candidate =
+      Self::from_center_scale_and_rotation(image_size, center, target_scale, self.rotation);
     if candidate.is_valid() {
       *self = candidate;
       return;
     }
 
-    let max_center = center.x.abs().max(center.y.abs());
-    let max_dimension = f64::from(image_size.width.max(image_size.height));
-    let min_scale = ((max_center * MIN_PIXEL_RELATIVE_STEP)
-      / (1.0 - max_dimension * MIN_PIXEL_RELATIVE_STEP))
-      .max(f64::MIN_POSITIVE);
-    let max_scale = ((f64::MAX - max_center) * 0.5) / max_dimension;
+    let (min_scale, max_scale) = Self::scale_envelope(image_size, center, self.rotation);
     let (fallback_center, clamped_scale) = if max_scale < min_scale {
+      let max_dimension = f64::from(image_size.width.max(image_size.height));
       let max_allowed = f64::MAX - max_dimension * min_scale;
       (
         Point::new(
@@ -130,52 +156,42 @@ impl CartesianSpace {
         ),
         min_scale,
       )
-    } else if target_scale < min_scale {
-      (center, min_scale)
     } else {
-      (center, max_scale)
+      (center, target_scale.clamp(min_scale, max_scale))
     };
-    let fallback = Self::from_center_and_scale(image_size, fallback_center, clamped_scale);
+    let fallback = Self::from_center_scale_and_rotation(
+      image_size,
+      fallback_center,
+      clamped_scale,
+      self.rotation,
+    );
     assert!(fallback.is_valid(), "clamped resize must produce valid f64 precision");
     *self = fallback;
   }
 
-  pub fn translate(&mut self, offset: Point<f64>) {
-    let candidate = Self {
-      image_size: self.image_size,
-      origin: Point::new(self.transform_x(offset.x), self.transform_y(offset.y)),
-      scale_inv: self.scale_inv,
-    };
-    if candidate.is_valid() {
-      *self = candidate;
+  /// Applies an atomic screen-space similarity transform (`pan -> zoom -> rotate`).
+  pub fn transform_view(&mut self, transform: ViewTransform) {
+    if transform.offset.x != 0.0 || transform.offset.y != 0.0 {
+      self.translate(Point::new(-transform.offset.x, -transform.offset.y));
     }
-  }
-
-  /// Zooms centered on a specific pixel coordinate.
-  ///
-  /// Uses exponential scaling (`new_scale = old_scale * (-zoom_factor).exp()`), clamping each call
-  /// to `[-4.0, 4.0]` and applying it in exact-difference `[-0.5, 0.5]` steps while stopping
-  /// cleanly at the `f64` per-pixel precision floor or finite overflow ceiling.
-  ///
-  /// `proof-ref: math_01#exponential-zoom-anchor-invariance`
-  pub fn zoom(&mut self, center: Point<f64>, zoom_factor: f64) {
-    let mut remaining = zoom_factor;
-    for _ in 0..MAX_ZOOM_STEPS {
-      if remaining == 0.0 {
-        break;
-      }
-      let step = remaining.clamp(MIN_ZOOM_STEP, MAX_ZOOM_STEP);
-      if !self.apply_zoom_step(center, step) {
-        break;
-      }
-      remaining -= step;
+    if transform.log_scale != 0.0 {
+      self.zoom(transform.anchor, transform.log_scale);
+    }
+    if transform.delta_rotation != 0.0 {
+      self.rotate(transform.anchor, transform.delta_rotation);
     }
   }
 
   #[must_use]
   #[inline]
   pub const fn pose(&self) -> ViewportPose {
-    ViewportPose::new(self.origin, self.scale_inv)
+    ViewportPose::new(self.center(), self.scale_inv, self.rotation)
+  }
+
+  #[must_use]
+  #[inline]
+  pub const fn is_rotated(&self) -> bool {
+    self.rotation != 0.0
   }
 
   #[must_use]
@@ -188,6 +204,20 @@ impl CartesianSpace {
   #[inline]
   pub const fn transform_y(&self, image_y: f64) -> f64 {
     self.origin.y - image_y * self.scale_inv
+  }
+
+  /// Hoists the row-constant `image_y` terms for sampling along a rotated scanline.
+  #[must_use]
+  #[inline]
+  pub const fn rotated_row(&self, image_y: f64) -> RotatedRow {
+    RotatedRow {
+      origin: Point::new(
+        self.origin.x + image_y * self.step_sin,
+        self.origin.y - image_y * self.step_cos,
+      ),
+      step_cos: self.step_cos,
+      step_sin: self.step_sin,
+    }
   }
 
   fn from_bounds(image_size: Size<u32>, bounds: Rect<f64>) -> Self {
@@ -207,26 +237,114 @@ impl CartesianSpace {
   }
 
   fn from_center_and_scale(image_size: Size<u32>, center: Point<f64>, scale_inv: f64) -> Self {
-    Self {
-      image_size,
-      origin: Point::new(
-        center.x - 0.5 * f64::from(image_size.width) * scale_inv,
-        center.y + 0.5 * f64::from(image_size.height) * scale_inv,
-      ),
-      scale_inv,
+    Self::from_center_scale_and_rotation(image_size, center, scale_inv, 0.0)
+  }
+
+  fn from_center_scale_and_rotation(
+    image_size: Size<u32>,
+    center: Point<f64>,
+    scale_inv: f64,
+    rotation: f64,
+  ) -> Self {
+    let half_w = 0.5 * f64::from(image_size.width);
+    let half_h = 0.5 * f64::from(image_size.height);
+    if rotation == 0.0 {
+      return Self {
+        image_size,
+        origin: Point::new(center.x - half_w * scale_inv, center.y + half_h * scale_inv),
+        scale_inv,
+        rotation: 0.0,
+        step_cos: scale_inv,
+        step_sin: 0.0,
+      };
+    }
+    let (cos_rotation, sin_rotation) = trig_for_rotation(rotation);
+    let step_cos = scale_inv * cos_rotation;
+    let step_sin = scale_inv * sin_rotation;
+    let origin = Point::new(
+      center.x - (half_w * step_cos + half_h * step_sin),
+      center.y - (half_w * step_sin - half_h * step_cos),
+    );
+    Self { image_size, origin, scale_inv, rotation, step_cos, step_sin }
+  }
+
+  fn scale_envelope(image_size: Size<u32>, center: Point<f64>, rotation: f64) -> (f64, f64) {
+    let relative_step =
+      if rotation == 0.0 { MIN_PIXEL_RELATIVE_STEP } else { ROTATED_MIN_PIXEL_RELATIVE_STEP };
+    let (cos_rotation, sin_rotation) = trig_for_rotation(rotation);
+    let dominant_trig = cos_rotation.abs().max(sin_rotation.abs());
+    let max_center = center.x.abs().max(center.y.abs());
+    let max_dimension = f64::from(image_size.width.max(image_size.height));
+    let min_normal = (f64::MIN_POSITIVE / dominant_trig).next_up();
+    let min_scale = ((max_center * relative_step)
+      / (dominant_trig - max_dimension * relative_step))
+      .max(min_normal);
+    let max_scale = ((f64::MAX - max_center) * 0.5) / max_dimension;
+    (min_scale, max_scale)
+  }
+
+  fn translate(&mut self, offset: Point<f64>) {
+    let candidate = Self {
+      image_size: self.image_size,
+      origin: self.transform_point(offset),
+      scale_inv: self.scale_inv,
+      rotation: self.rotation,
+      step_cos: self.step_cos,
+      step_sin: self.step_sin,
+    };
+    if candidate.is_valid() {
+      *self = candidate;
     }
   }
 
-  fn apply_zoom_step(&mut self, center: Point<f64>, step: f64) -> bool {
+  /// Zooms centered on a specific pixel coordinate.
+  ///
+  /// Uses exponential scaling (`new_scale = old_scale * (-zoom_factor).exp()`), clamping each call
+  /// to `[-10.0, 10.0]` (`20` exact-difference `[-0.5, 0.5]` steps) while stopping cleanly at the
+  /// `f64` per-pixel precision floor or finite overflow ceiling.
+  ///
+  /// `proof-ref: math_01#exponential-zoom-anchor-invariance`
+  fn zoom(&mut self, center: Point<f64>, zoom_factor: f64) {
+    if !zoom_factor.is_finite() {
+      return;
+    }
+    let (cos_rotation, sin_rotation) = trig_for_rotation(self.rotation);
+    let mut remaining = zoom_factor;
+    for _ in 0..MAX_ZOOM_STEPS {
+      if remaining == 0.0 {
+        break;
+      }
+      let step = remaining.clamp(MIN_ZOOM_STEP, MAX_ZOOM_STEP);
+      if !self.apply_zoom_step(center, step, cos_rotation, sin_rotation) {
+        break;
+      }
+      remaining -= step;
+    }
+  }
+
+  fn apply_zoom_step(
+    &mut self,
+    center: Point<f64>,
+    step: f64,
+    cos_rotation: f64,
+    sin_rotation: f64,
+  ) -> bool {
     let scale_inv = self.scale_inv * (-step).exp();
     let scale_delta = self.scale_inv - scale_inv;
+    let origin = if self.is_rotated() {
+      let rotated_x = center.x * cos_rotation + center.y * sin_rotation;
+      let rotated_y = center.x * sin_rotation - center.y * cos_rotation;
+      Point::new(self.origin.x + rotated_x * scale_delta, self.origin.y + rotated_y * scale_delta)
+    } else {
+      Point::new(self.origin.x + center.x * scale_delta, self.origin.y - center.y * scale_delta)
+    };
     let candidate = Self {
       image_size: self.image_size,
-      origin: Point::new(
-        self.origin.x + center.x * scale_delta,
-        self.origin.y - center.y * scale_delta,
-      ),
+      origin,
       scale_inv,
+      rotation: self.rotation,
+      step_cos: if self.is_rotated() { scale_inv * cos_rotation } else { scale_inv },
+      step_sin: if self.is_rotated() { scale_inv * sin_rotation } else { 0.0 },
     };
     if !candidate.is_valid() {
       return false;
@@ -235,32 +353,108 @@ impl CartesianSpace {
     true
   }
 
-  fn is_valid(&self) -> bool {
-    if !self.scale_inv.is_finite() || self.scale_inv < f64::MIN_POSITIVE {
-      return false;
+  /// Rotates the camera orientation in the complex plane around screen pixel `anchor` by
+  /// `delta_rotation` radians (`> 0` twists the rendered image clockwise on screen).
+  fn rotate(&mut self, anchor: Point<f64>, delta_rotation: f64) {
+    let anchor_complex = self.transform_point(anchor);
+    let rotation = normalize_rotation(self.rotation + delta_rotation);
+    let (cos_rotation, sin_rotation) = trig_for_rotation(rotation);
+    let step_cos = self.scale_inv * cos_rotation;
+    let step_sin = self.scale_inv * sin_rotation;
+    let origin = Point::new(
+      anchor_complex.x - (anchor.x * step_cos + anchor.y * step_sin),
+      anchor_complex.y - (anchor.x * step_sin - anchor.y * step_cos),
+    );
+    let candidate = Self {
+      image_size: self.image_size,
+      origin,
+      scale_inv: self.scale_inv,
+      rotation,
+      step_cos,
+      step_sin,
+    };
+    if candidate.is_valid() {
+      *self = candidate;
     }
-    let end_x = self.transform_x(f64::from(self.image_size.width));
-    let end_y = self.transform_y(f64::from(self.image_size.height));
-    if !self.origin.x.is_finite()
-      || !self.origin.y.is_finite()
-      || !end_x.is_finite()
-      || !end_y.is_finite()
+  }
+
+  const fn center(&self) -> Point<f64> {
+    self.transform_point(Point::new(
+      (self.image_size.width as f64) * 0.5,
+      (self.image_size.height as f64) * 0.5,
+    ))
+  }
+
+  fn is_valid(&self) -> bool {
+    if !self.scale_inv.is_finite()
+      || self.scale_inv < f64::MIN_POSITIVE
+      || !self.rotation.is_finite()
     {
       return false;
     }
-    let max_coord = self.origin.x.abs().max(end_x.abs()).max(self.origin.y.abs()).max(end_y.abs());
-    let min_scale = (max_coord * MIN_PIXEL_RELATIVE_STEP).max(f64::MIN_POSITIVE);
-    self.scale_inv >= min_scale && self.origin.x < end_x && self.origin.y > end_y
+    let width = f64::from(self.image_size.width);
+    let height = f64::from(self.image_size.height);
+    if !self.is_rotated() {
+      let mut max_coord = 0.0_f64;
+      for coord in [self.origin.x, self.origin.y, self.transform_x(width), self.transform_y(height)]
+      {
+        if !coord.is_finite() {
+          return false;
+        }
+        max_coord = max_coord.max(coord.abs());
+      }
+      let min_scale = (max_coord * MIN_PIXEL_RELATIVE_STEP).max(f64::MIN_POSITIVE);
+      return self.scale_inv >= min_scale;
+    }
+
+    let corners = [
+      self.origin,
+      self.transform_point(Point::new(width, 0.0)),
+      self.transform_point(Point::new(0.0, height)),
+      self.transform_point(Point::new(width, height)),
+    ];
+    let mut max_coord = 0.0_f64;
+    for corner in corners {
+      for coord in [corner.x, corner.y] {
+        if !coord.is_finite() {
+          return false;
+        }
+        max_coord = max_coord.max(coord.abs());
+      }
+    }
+    let min_dominant_step = (max_coord * ROTATED_MIN_PIXEL_RELATIVE_STEP).max(f64::MIN_POSITIVE);
+    self.step_cos.abs().max(self.step_sin.abs()) >= min_dominant_step
   }
+
+  #[inline]
+  const fn transform_point(&self, pixel: Point<f64>) -> Point<f64> {
+    if !self.is_rotated() {
+      return Point::new(self.transform_x(pixel.x), self.transform_y(pixel.y));
+    }
+    self.rotated_row(pixel.y).transform_x(pixel.x)
+  }
+}
+
+/// Normalizes a finite angle in radians into `(-PI, PI]`, mapping `-0.0` and multiples of `TAU` to
+/// exact `+0.0`.
+fn normalize_rotation(radians: f64) -> f64 {
+  let wrapped = radians.rem_euclid(std::f64::consts::TAU);
+  let signed =
+    if wrapped > std::f64::consts::PI { wrapped - std::f64::consts::TAU } else { wrapped };
+  if signed == 0.0 { 0.0 } else { signed }
+}
+
+fn trig_for_rotation(rotation: f64) -> (f64, f64) {
+  if rotation == 0.0 { (1.0, 0.0) } else { (rotation.cos(), rotation.sin()) }
 }
 
 const _: () = {
   const fn assert_send_sync<T: Send + Sync>() {}
-  assert_send_sync::<Point<f64>>();
-  assert_send_sync::<Size<u32>>();
-  assert_send_sync::<Rect<u32>>();
   assert_send_sync::<ViewportPose>();
+  assert_send_sync::<ViewTransform>();
+  assert_send_sync::<RotatedRow>();
   assert_send_sync::<CartesianSpace>();
+  assert!(size_of::<CartesianSpace>() <= 64);
 };
 
 #[cfg(test)]

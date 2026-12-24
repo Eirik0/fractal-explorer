@@ -87,7 +87,7 @@ function makeDecodedFrame(
     enabledPasses: 32,
     width: 4,
     height: 4,
-    viewportPose: { originX: -2, originY: 2, scaleInv: 1 },
+    viewportPose: { centerX: 0, centerY: 0, scaleInv: 1, rotation: 0 },
     workers: EMPTY_WORDS,
     splits: EMPTY_WORDS,
     completed: EMPTY_WORDS,

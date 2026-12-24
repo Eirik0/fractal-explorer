@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import * as fc from "fast-check";
 
-import { CLIENT_PAN, CLIENT_ZOOM, type ClientMessage } from "../../core_protocol/protocol_api.ts";
+import { CLIENT_TRANSFORM_VIEW, type ClientMessage } from "../../core_protocol/protocol_api.ts";
 import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { type Viewport } from "../viewport.ts";
 import {
@@ -72,7 +72,7 @@ void describe("pointer_controller", () => {
 
       // One rAF tick flushes the summed Pan delta ((3+5)*2 = 16, (5-2)*2 = 6).
       harness.flushNextRaf();
-      assert.deepEqual(harness.sent, [{ type: CLIENT_PAN, dx: 16, dy: 6 }]);
+      assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 16, dy: 6 } }]);
 
       // Wheel flushes any pending Pan delta immediately before sending Zoom.
       harness.emit("pointermove", { pointerId: 1, clientX: 20, clientY: 23 });
@@ -86,15 +86,18 @@ void describe("pointer_controller", () => {
       });
       assert.equal(harness.pendingRafCount(), 0);
       assert.deepEqual(harness.sent, [
-        { type: CLIENT_PAN, dx: 16, dy: 6 },
-        { type: CLIENT_PAN, dx: 4, dy: 0 },
-        { type: CLIENT_ZOOM, x: 100, y: 120, factor: 0.1 },
+        { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 16, dy: 6 } },
+        { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 4, dy: 0 } },
+        {
+          type: CLIENT_TRANSFORM_VIEW,
+          anchored: { anchorX: 100, anchorY: 120, logScale: 0.1 },
+        },
       ]);
 
       // Pointerup flushes trailing Pan immediately.
       harness.emit("pointermove", { pointerId: 1, clientX: 21, clientY: 24 });
       harness.emit("pointerup", { pointerId: 1 });
-      assert.deepEqual(harness.sent.at(-1), { type: CLIENT_PAN, dx: 2, dy: 2 });
+      assert.deepEqual(harness.sent.at(-1), { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 2, dy: 2 } });
 
       // Safari gesture events on the stage must call preventDefault to block native page zoom.
       let gesturePrevented = 0;
@@ -117,7 +120,7 @@ void describe("pointer_controller", () => {
     });
   });
 
-  void it("coalesces two-finger pinch zoom and midpoint pan 1:1 in a single ClientZoom", () => {
+  void it("coalesces two-finger pinch zoom and midpoint pan 1:1 in a single TransformView", () => {
     withControllerHarness(2, harness => {
       // Start two fingers at (100, 100) and (200, 100) -> mid (150, 100), dist 100.
       harness.emit("pointerdown", { pointerId: 10, button: 0, clientX: 100, clientY: 100 });
@@ -131,14 +134,13 @@ void describe("pointer_controller", () => {
       assert.equal(harness.pendingRafCount(), 1);
 
       harness.flushNextRaf();
-      assert.equal(harness.sent.length, 2);
-      assert.deepEqual(harness.sent[0], { type: CLIENT_PAN, dx: 40, dy: -30 });
-      assert.deepEqual(harness.sent[1], {
-        type: CLIENT_ZOOM,
-        x: 340,
-        y: 170,
-        factor: Math.LN2,
-      });
+      assert.deepEqual(harness.sent, [
+        {
+          type: CLIENT_TRANSFORM_VIEW,
+          pan: { dx: 40, dy: -30 },
+          anchored: { anchorX: 340, anchorY: 170, logScale: Math.LN2 },
+        },
+      ]);
 
       // Verify exact 1:1 complex-plane finger anchoring under CartesianSpace::translate/zoom.
       const space: SimulatedSpace = { originX: -2, originY: 2, scaleInv: 0.005 };
@@ -163,7 +165,7 @@ void describe("pointer_controller", () => {
       harness.emit("pointermove", { pointerId: 10, clientX: 80, clientY: 95 });
       harness.emit("pointermove", { pointerId: 20, clientX: 280, clientY: 95 });
       harness.flushNextRaf();
-      assert.deepEqual(harness.sent, [{ type: CLIENT_PAN, dx: 20, dy: 20 }]);
+      assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 20, dy: 20 } }]);
     });
   });
 
@@ -175,7 +177,10 @@ void describe("pointer_controller", () => {
       assert.equal(harness.sent.length, 0);
 
       harness.emit("pointerdown", { pointerId: 2, button: 0, clientX: 125, clientY: 30 });
-      assert.deepEqual(harness.sent, [{ type: CLIENT_PAN, dx: 15, dy: 10 }]);
+      assert.deepEqual(
+        [...harness.sent],
+        [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 15, dy: 10 } }],
+      );
 
       // Accidental 3rd finger must neither be captured nor disrupt active pinch tracking.
       harness.emit("pointerdown", { pointerId: 3, button: 0, clientX: 400, clientY: 400 });
@@ -183,26 +188,28 @@ void describe("pointer_controller", () => {
       harness.emit("pointermove", { pointerId: 3, clientX: 450, clientY: 450 });
       assert.equal(harness.pendingRafCount(), 0);
 
-      // Move finger 2 and lift it before rAF: trailing pinch flushes, then finger 1 pans smoothly
-      // from (25, 30) with zero jump.
+      // Move finger 2 and lift it before rAF: trailing pinch flushes in 1 atomic message, then
+      // finger 1 pans smoothly from (25, 30) with zero jump.
       harness.sent.length = 0;
       harness.emit("pointermove", { pointerId: 2, clientX: 145, clientY: 30 });
       harness.emit("pointercancel", { pointerId: 2 });
-      assert.equal(harness.sent.length, 2);
-      assert.deepEqual(harness.sent[0], { type: CLIENT_PAN, dx: 10, dy: 0 });
-      assert.equal(harness.sent[1]?.type, CLIENT_ZOOM);
+      assert.equal(harness.sent.length, 1);
+      const pinchCommand = harness.sent[0];
+      assert.ok(pinchCommand?.type === CLIENT_TRANSFORM_VIEW);
+      assert.deepEqual(pinchCommand.pan, { dx: 10, dy: 0 });
+      assert.ok((pinchCommand.anchored?.logScale ?? 0) > 0);
 
       harness.sent.length = 0;
       harness.emit("pointermove", { pointerId: 1, clientX: 30, clientY: 38 });
       harness.flushNextRaf();
-      assert.deepEqual(harness.sent, [{ type: CLIENT_PAN, dx: 5, dy: 8 }]);
+      assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 5, dy: 8 } }]);
 
       // Pinching two fingers to identical coordinates emits midpoint pan without zoom.
       harness.sent.length = 0;
       harness.emit("pointerdown", { pointerId: 4, button: 0, clientX: 50, clientY: 38 });
       harness.emit("pointermove", { pointerId: 4, clientX: 30, clientY: 38 });
       harness.flushNextRaf();
-      assert.deepEqual(harness.sent, [{ type: CLIENT_PAN, dx: -10, dy: 0 }]);
+      assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: -10, dy: 0 } }]);
     });
   });
 
@@ -277,7 +284,10 @@ function assertPinchGestureInvariants(sample: PinchCase): void {
       applyMessageToSpace(space, message);
     }
 
-    const clampedLogRatio = Math.max(-4, Math.min(4, Math.log(sample.endDist / sample.startDist)));
+    const clampedLogRatio = Math.max(
+      -10,
+      Math.min(10, Math.log(sample.endDist / sample.startDist)),
+    );
     const expectedScale = 0.005 * Math.exp(-clampedLogRatio);
     assert.ok(Math.abs(space.scaleInv - expectedScale) <= 1e-11 * expectedScale);
     assert.ok(
@@ -380,21 +390,25 @@ function withControllerHarness(scale: number, run: (harness: ControllerHarness) 
 }
 
 function applyMessageToSpace(space: SimulatedSpace, message: ClientMessage): void {
-  if (message.type === CLIENT_PAN) {
-    space.originX += -message.dx * space.scaleInv;
-    space.originY -= -message.dy * space.scaleInv;
+  if (message.type !== CLIENT_TRANSFORM_VIEW) {
     return;
   }
-  if (message.type === CLIENT_ZOOM) {
-    let remaining = Math.max(-4, Math.min(4, message.factor));
-    for (let step = 0; step < 8 && remaining !== 0; step += 1) {
-      const clampedStep = Math.max(-0.5, Math.min(0.5, remaining));
-      const nextScale = space.scaleInv * Math.exp(-clampedStep);
-      const scaleDelta = space.scaleInv - nextScale;
-      space.originX += message.x * scaleDelta;
-      space.originY -= message.y * scaleDelta;
-      space.scaleInv = nextScale;
-      remaining -= clampedStep;
-    }
+  if (message.pan !== undefined && (message.pan.dx !== 0 || message.pan.dy !== 0)) {
+    space.originX += -message.pan.dx * space.scaleInv;
+    space.originY -= -message.pan.dy * space.scaleInv;
+  }
+  const { anchored } = message;
+  if (anchored === undefined) {
+    return;
+  }
+  let remaining = Math.max(-10, Math.min(10, anchored.logScale ?? 0));
+  for (let step = 0; step < 20 && remaining !== 0; step += 1) {
+    const clampedStep = Math.max(-0.5, Math.min(0.5, remaining));
+    const nextScale = space.scaleInv * Math.exp(-clampedStep);
+    const scaleDelta = space.scaleInv - nextScale;
+    space.originX += anchored.anchorX * scaleDelta;
+    space.originY -= anchored.anchorY * scaleDelta;
+    space.scaleInv = nextScale;
+    remaining -= clampedStep;
   }
 }

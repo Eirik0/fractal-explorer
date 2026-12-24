@@ -131,15 +131,16 @@ void describe("Oxc production server worker smoke tests", () => {
         });
 
         // Header: [frameSeq=7, renderId=1, ackSeq=10, passIndex=5, completed=32, enabled=32, w=1,
-        // h=1, cursors=0, splits=0, completedRects=0, tiles=1, originX=-2.0, originY=2.0,
-        // scaleInv=1.0] + tile [0, 0, 1, 1, pixel].
-        const frameWords = new Uint32Array(23);
+        // h=1, cursors=0, splits=0, completedRects=0, tiles=1, centerX=0.0, centerY=0.0,
+        // scaleInv=1.0, rotation=0.0] + tile [0, 0, 1, 1, pixel].
+        const frameWords = new Uint32Array(25);
         frameWords.set([7, 1, 10, 5, 32, 32, 1, 1, 0, 0, 0, 1], 0);
-        const poseView = new DataView(frameWords.buffer, 48, 24);
-        poseView.setFloat64(0, -2, true);
-        poseView.setFloat64(8, 2, true);
+        const poseView = new DataView(frameWords.buffer, 48, 32);
+        poseView.setFloat64(0, 0, true);
+        poseView.setFloat64(8, 0, true);
         poseView.setFloat64(16, 1, true);
-        frameWords.set([0, 0, 1, 1, 0xff1e_140a], 18);
+        poseView.setFloat64(24, 0, true);
+        frameWords.set([0, 0, 1, 1, 0xff1e_140a], 20);
         socket.emitMessage(frameWords.buffer);
         while (rafQueue.length > 0) {
           const nextFrame = rafQueue.shift();

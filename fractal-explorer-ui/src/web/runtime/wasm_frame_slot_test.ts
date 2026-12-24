@@ -78,6 +78,11 @@ void describe("WasmFrameSlot", () => {
     assert.equal(applied.length, 1);
     const frame = applied[0];
     assert.ok(frame);
+    assert.equal(frame.frameSeq, 9);
+    assert.equal(frame.renderId, 3);
+    assert.equal(frame.width, 4);
+    assert.equal(frame.height, 4);
+    assert.equal(frame.tileCount, 1);
     assert.deepEqual([...frame.workers], workerWords);
     assert.deepEqual([...frame.splits], splitWords);
     assert.deepEqual([...frame.completed], completedWords);

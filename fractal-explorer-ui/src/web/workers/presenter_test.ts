@@ -154,6 +154,7 @@ function writeSlotFrame(
   u32[h] = frameSeq;
   u32[h + 1] = 1;
   u32[h + 2] = acknowledgedSeq;
+  u32[h + 3] = 5;
   u32[h + 4] = 0b111111;
   u32[h + 5] = 0b111111;
   u32[h + 6] = 4;
@@ -162,6 +163,7 @@ function writeSlotFrame(
   u32[h + 9] = hasTelemetry ? 1 : 0;
   u32[h + 10] = hasTelemetry ? 1 : 0;
   u32[h + 11] = 1;
+  new DataView(memory.buffer, (h + 12) * 4, 32).setFloat64(16, 1, true);
   u32[h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = offsets.pixelsPtr;
   u32[h + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
   if (hasTelemetry) {

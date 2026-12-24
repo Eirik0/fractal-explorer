@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use fractal_core::{CartesianSpace, Point, Rect, Size, TaskControl};
+use fractal_core::{CartesianSpace, Point, Rect, Size, TaskControl, ViewTransform};
 
 use super::config::RenderConfig;
 use super::frame::{
@@ -18,8 +18,8 @@ use super::viewport::{INITIAL_BOUNDS, ViewportState, partition_viewport};
 #[derive(Clone, Debug)]
 pub enum RenderCommand {
   SetSize { size: Size<u32> },
-  Pan { offset: Point<f64> },
-  Zoom { center: Point<f64>, factor: f64 },
+  TransformView { transform: ViewTransform },
+  SetView { center: Point<f64>, span: f64, rotation: f64 },
   ResetView,
   SetConfig { config: RenderConfig },
 }
@@ -160,8 +160,8 @@ impl RenderCoordinator {
         self.apply_non_size_command(RenderCommand::SetConfig { config });
         batch.should_render = true;
       }
-      command @ (RenderCommand::Pan { .. }
-      | RenderCommand::Zoom { .. }
+      command @ (RenderCommand::TransformView { .. }
+      | RenderCommand::SetView { .. }
       | RenderCommand::ResetView) => {
         if let Some(size) = batch.pending_space_size.take() {
           self.sync_viewport_space_size(size);
@@ -320,11 +320,11 @@ impl RenderCoordinator {
       RenderCommand::SetSize { .. } => {
         unreachable!("SetSize is handled in begin_command and apply_queued_command")
       }
-      RenderCommand::Pan { offset } => {
-        self.update_viewport_space(|space| space.translate(Point::new(-offset.x, -offset.y)))
+      RenderCommand::TransformView { transform } => {
+        self.update_viewport_space(|space| space.transform_view(transform))
       }
-      RenderCommand::Zoom { center, factor } => {
-        self.update_viewport_space(|space| space.zoom(center, factor))
+      RenderCommand::SetView { center, span, rotation } => {
+        self.update_viewport_space(|space| space.set_view(center, span, rotation))
       }
       RenderCommand::ResetView => {
         self.update_viewport_space(|space| space.set_bounds(INITIAL_BOUNDS))

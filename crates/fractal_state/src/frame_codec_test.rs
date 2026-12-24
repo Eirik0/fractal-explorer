@@ -9,9 +9,10 @@ use super::*;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GoldenPose {
-  origin_x: f64,
-  origin_y: f64,
+  center_x: f64,
+  center_y: f64,
   scale_inv: f64,
+  rotation: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -119,8 +120,9 @@ fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
       completed_passes: case.completed_passes,
       enabled_passes: case.enabled_passes,
       viewport_pose: ViewportPose::new(
-        Point::new(case.viewport_pose.origin_x, case.viewport_pose.origin_y),
+        Point::new(case.viewport_pose.center_x, case.viewport_pose.center_y),
         case.viewport_pose.scale_inv,
+        case.viewport_pose.rotation,
       ),
       image,
       workers,
@@ -181,7 +183,7 @@ fn encode_frame_rejects_out_of_bounds_overlay_rect() {
     pass_index: 5,
     completed_passes: 0,
     enabled_passes: 1 << 5,
-    viewport_pose: ViewportPose::new(Point::new(-2.0, 2.0), 1.0),
+    viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0),
     image: Arc::new(SafeImage::new(Size::new(4, 4))),
     workers: Vec::new(),
     splits: vec![OverlayRect::new(0, 5, Rect::new(Point::new(2, 0), Size::new(4, 2)))],

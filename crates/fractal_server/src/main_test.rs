@@ -195,10 +195,16 @@ async fn websocket_enforces_frame_ack_back_pressure() {
 
   // With 1 unacknowledged frame in flight (`rAF`-locked), subsequent renders must stay
   // back-pressured on the server until a matching binary FrameAck(1) arrives.
-  let pan1 =
-    encode_masked_client_frame(true, 1, br#"{"seq":3,"command":{"type":"1","dx":1.0,"dy":0.0}}"#);
-  let pan2 =
-    encode_masked_client_frame(true, 1, br#"{"seq":4,"command":{"type":"1","dx":1.0,"dy":0.0}}"#);
+  let pan1 = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":3,"command":{"type":"1","pan":{"dx":1.0,"dy":0.0}}}"#,
+  );
+  let pan2 = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":4,"command":{"type":"1","pan":{"dx":1.0,"dy":0.0}}}"#,
+  );
   stream.write_all(&pan1).await.unwrap();
   stream.write_all(&pan2).await.unwrap();
   let wrong_ack =
@@ -303,8 +309,11 @@ async fn websocket_superseded_client_sending_command_still_receives_close_4000()
   // `handle_incoming_messages` can observe `!handle_command_if_active` before `wait_until_stale`
   // wins `select!`, verifying both exit paths flush CloseFrame(4000).
   let mut stream2 = connect_websocket(address, app_state.auth()).await;
-  let pan =
-    encode_masked_client_frame(true, 1, br#"{"seq":1,"command":{"type":"1","dx":4.0,"dy":0.0}}"#);
+  let pan = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":1,"command":{"type":"1","pan":{"dx":4.0,"dy":0.0}}}"#,
+  );
   drop(stream1.write_all(&pan).await);
   drop(read_server_websocket_frame(&mut stream2).await.unwrap());
 

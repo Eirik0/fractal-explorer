@@ -63,7 +63,7 @@ fn threaded_coordinator_coalesces_bursts_rejects_over_budget_resizes_and_realloc
     );
     push_command(&runtime, &valid_resize_command);
     push_command(&runtime, r#"{"seq":4,"command":{"type":"0","width":65,"height":32}}"#);
-    push_command(&runtime, r#"{"seq":5,"command":{"type":"1","dx":0.05,"dy":-0.05}}"#);
+    push_command(&runtime, r#"{"seq":5,"command":{"type":"1","pan":{"dx":0.05,"dy":-0.05}}}"#);
 
     let (first_frame_seq, rendered_width, rendered_height) = wait_for_completed_frame(&runtime, 5);
     assert!(first_frame_seq >= 1);
@@ -177,7 +177,7 @@ fn cooperative_single_thread_slices_yield_preserve_noops_and_flush_held_final_fr
   }
 
   // Mid-render Pan + ResetView burst (seq 5..6) preempts and coalesces cleanly.
-  push_command(&runtime, r#"{"seq":5,"command":{"type":"1","dx":0.25,"dy":0.25}}"#);
+  push_command(&runtime, r#"{"seq":5,"command":{"type":"1","pan":{"dx":0.25,"dy":0.25}}}"#);
   push_command(&runtime, r#"{"seq":6,"command":{"type":"7"}}"#);
 
   // Consume only the read lock (release_read) WITHOUT acknowledging the first progressive frame so
@@ -214,7 +214,7 @@ fn cooperative_single_thread_slices_yield_preserve_noops_and_flush_held_final_fr
 
   // Held back-pressured frames and queued commands after request_shutdown must be ignored by
   // cooperative entrypoints.
-  push_command(&runtime, r#"{"seq":7,"command":{"type":"1","dx":0.02,"dy":0.02}}"#);
+  push_command(&runtime, r#"{"seq":7,"command":{"type":"1","pan":{"dx":0.02,"dy":0.02}}}"#);
   let pre_shutdown = runtime.step_cooperative_slice(1_000, &tick_clock);
   assert_eq!(pre_shutdown, CooperativeStep::PublishedRunning);
   assert!(runtime.frame_slot().try_acquire_read());

@@ -39,8 +39,9 @@ impl SharedFrameSlot {
   pub(crate) fn read_pose(&self) -> ViewportPose {
     let header = &self.header.0[FRAME_POSE_OFFSET_WORDS..FRAME_HEADER_WORDS];
     ViewportPose {
-      origin: Point::new(read_f64_pair(&header[0..2]), read_f64_pair(&header[2..4])),
+      center: Point::new(read_f64_pair(&header[0..2]), read_f64_pair(&header[2..4])),
       scale_inv: read_f64_pair(&header[4..6]),
+      rotation: read_f64_pair(&header[6..8]),
     }
   }
 
@@ -104,7 +105,11 @@ fn sample_frame(image: Arc<SafeImage>, ack_seq: u32) -> FrameUpdate {
     pass_index: 5,
     completed_passes: 0b0010_0000,
     enabled_passes: 0b0011_1111,
-    viewport_pose: ViewportPose { origin: Point::new(-2.0, 1.5), scale_inv: 0.0125 },
+    viewport_pose: ViewportPose {
+      center: Point::new(-0.5, 0.25),
+      scale_inv: 0.0125,
+      rotation: 0.5,
+    },
     image,
     workers: vec![ActiveWorker {
       worker_id: 0,
@@ -143,8 +148,8 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
 
   assert!(slot.try_acquire_read());
   assert!(!slot.try_acquire_read());
-  assert_eq!(FRAME_SLOT_HEADER_WORDS, 23);
-  assert_eq!(FRAME_SLOT_STRIDE_PIXELS_WORD, 19);
+  assert_eq!(FRAME_SLOT_HEADER_WORDS, 25);
+  assert_eq!(FRAME_SLOT_STRIDE_PIXELS_WORD, 21);
   assert_eq!(slot.header_word(0), 1);
   assert_eq!(slot.header_word(1), 3);
   assert_eq!(slot.header_word(2), 9);
@@ -155,8 +160,11 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
   assert_eq!(slot.header_word(9), 2);
   assert_eq!(slot.header_word(10), 1);
   assert_eq!(slot.header_word(11), 1);
-  assert_eq!(slot.header_word(19), 4);
-  assert_eq!(slot.read_pose(), ViewportPose { origin: Point::new(-2.0, 1.5), scale_inv: 0.0125 });
+  assert_eq!(slot.header_word(21), 4);
+  assert_eq!(
+    slot.read_pose(),
+    ViewportPose { center: Point::new(-0.5, 0.25), scale_inv: 0.0125, rotation: 0.5 }
+  );
   assert_eq!(slot.tile_rect(0), Rect::new(Point::new(0, 0), Size::new(4, 4)));
   let snapshot = slot.snapshot_telemetry();
   assert_eq!(snapshot.workers, vec![pack_worker_pass(0, 5), 7, 1, 0, 0, 0, 4, 2]);
@@ -212,7 +220,7 @@ fn frame_slot_grows_uncapped_telemetry_bursts_without_truncation() {
       pass_index: 4,
       completed_passes: 0b1111,
       enabled_passes: 0b1_1111,
-      viewport_pose: ViewportPose { origin: Point::new(-2.0, 2.0), scale_inv: 1.0 },
+      viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
       image,
       workers: Vec::new(),
       splits,
@@ -264,7 +272,7 @@ fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() 
       pass_index: 4,
       completed_passes: 0b1111,
       enabled_passes: 0b1_1111,
-      viewport_pose: ViewportPose { origin: Point::new(-2.0, 2.0), scale_inv: 1.0 },
+      viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
       image: Arc::new(SafeImage::new(Size::new(4, 4))),
       workers: exact_threshold_workers,
       splits,
@@ -296,7 +304,7 @@ fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() 
       pass_index: 5,
       completed_passes: 0b1_1111,
       enabled_passes: 0b11_1111,
-      viewport_pose: ViewportPose { origin: Point::new(-2.0, 2.0), scale_inv: 1.0 },
+      viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
       image: Arc::new(SafeImage::new(Size::new(4, 4))),
       workers: Vec::new(),
       splits: vec![small_rect],

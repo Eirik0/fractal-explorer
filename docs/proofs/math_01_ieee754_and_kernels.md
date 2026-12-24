@@ -9,27 +9,29 @@ publication and cooperative interrupt proofs).
 
 ## Per-Pixel Mantissa ULP Floor and Subnormal Guard
 
-**Symbols:** `MIN_PIXEL_RELATIVE_STEP`,
-`CartesianSpace::{is_valid, set_image_size, transform_x, transform_y}` in
+**Symbols:** `MIN_PIXEL_RELATIVE_STEP`, `ROTATED_MIN_PIXEL_RELATIVE_STEP`,
+`CartesianSpace::{is_valid, rotated_row, set_image_size, transform_point, transform_x}`,
+`CartesianSpace::transform_y`, `RotatedRow::transform_x` in
 `crates/fractal_core/src/cartesian_space.rs`.
 
 `CartesianSpace` maps screen coordinates $(i, j) \in [0, W) \times [0, H)$ (screen $+y$ downward)
 onto complex coordinates $c = x + i y$ ($+\operatorname{Im}(c)$ upward) from top-left origin $(x_0,
-y_0)$ and pixel step $s = \text{scale\_inv} > 0$:
+y_0)$, pixel step $s = \text{scale\_inv} > 0$, and orientation angle $\theta \in (-\pi, \pi]$:
 
 $$
-x(i) = x_0 + i \cdot s, \qquad y(j) = y_0 - j \cdot s.
+x(i, j) = (x_0 + j s \sin\theta) + i s \cos\theta, \qquad y(i, j) = (y_0 - j s \cos\theta) + i s
+\sin\theta.
 $$
 
 **Claim:** Let $\varepsilon = 2^{-52}$ (`f64::EPSILON`), $\eta = 4\varepsilon = 2^{-50}$
-(`MIN_PIXEL_RELATIVE_STEP`), and $M = \max(|x_0|, |x_0 + W s|, |y_0|, |y_0 - H s|)$. Enforcing
-
-$$s \ge s_{\min} = \max(M \cdot \eta,\; 2^{-1022})$$
-
-keeps the pixel step $s$ and adjacent-pixel separation normal ($\ge 2^{-1022}$) and maps adjacent
-integer pixels ($W, H < 2^{32}$) to strictly distinct finite binary64 floats separated by at least
-$2$ ULPs across the entire viewport (individual coordinates straddling $0$ may evaluate to `0.0` or
-subnormal floats without collapsing adjacent pixel steps).
+(`MIN_PIXEL_RELATIVE_STEP`), $\eta_{\text{rot}} = 8\varepsilon = 2^{-49}$
+(`ROTATED_MIN_PIXEL_RELATIVE_STEP`), and $M = \max_{k \in \{00, 10, 01, 11\}} \max(\lvert C_k.x
+\rvert, \lvert C_k.y \rvert)$ across all four corners of $[0, W] \times [0, H]$. Enforcing $s \ge
+\max(M \cdot \eta,\; 2^{-1022})$ when $\theta = 0$ and $s \max(\lvert \cos\theta \rvert, \lvert
+\sin\theta \rvert) \ge \max(M \cdot \eta_{\text{rot}},\; 2^{-1022})$ when $\theta \ne 0$ keeps the
+dominant pixel step normal ($\ge 2^{-1022}$) and maps adjacent horizontal and vertical integer
+pixels ($W, H < 2^{32}$) to strictly distinct finite binary64 points separated by at least $2$ ULPs
+across the entire viewport.
 
 **Proof:**
 
@@ -47,35 +49,46 @@ subnormal floats without collapsing adjacent pixel steps).
    \operatorname{ulp}(v)$ (and $\ge 3 \operatorname{ulp}(v)$ on the discrete binary64 lattice),
    ensuring $\hat{x}(i + 1) > \hat{x}(i)$ and $\hat{y}(j + 1) < \hat{y}(j)$ without pixel staircase
    collapse.
-3. Near $(0, 0)$ where $M \cdot \eta < 2^{-1022}$, clamping $s_{\min} \ge 2^{-1022}$
-   (`f64::MIN_POSITIVE`) keeps the step $s$ and adjacent-pixel delta strictly in the normal binary64
-   range, preventing subnormal step underflow. $\square$
+3. When $\theta \ne 0$, affine linearity of $c(i, j)$ over the convex rectangle $[0, W] \times [0,
+   H]$ guarantees that $|x(i, j)|$ and $|y(i, j)|$ remain $\le M$ at every interior point and row
+   anchor $(x_0 + j s \sin\theta,\; y_0 - j s \cos\theta)$. Because
+   $\max(|\cos\theta|, |\sin\theta|) \ge 2^{-1/2}$, each endpoint evaluation performs two products
+   bounded by $2^{32} s$ and two additions bounded by $M$ (losing at most $(1 + 2^{-20})
+   \operatorname{ulp}(v)$ per endpoint, or $(2 + 2^{-19}) \operatorname{ulp}(v)$ across a pair),
+   leaving dominant-component separation $\ge (8 - 2 - 2^{-19})\operatorname{ulp}(v) > 5
+   \operatorname{ulp}(v) > 2 \operatorname{ulp}(v)$.
+4. Near $(0, 0)$ where $M \cdot \eta < 2^{-1022}$, clamping the dominant step $\ge 2^{-1022}$
+   (`f64::MIN_POSITIVE`) keeps adjacent-pixel deltas strictly in the normal binary64 range,
+   preventing subnormal step underflow. $\square$
 
 ## Exponential Zoom Anchor Invariance
 
 **Symbols:** `MAX_ZOOM_STEP`, `MAX_ZOOM_STEPS`, `MIN_ZOOM_STEP`,
 `CartesianSpace::{apply_zoom_step, zoom}` in `crates/fractal_core/src/cartesian_space.rs`.
 
-Larger command factors (clamped to $[-4.0, 4.0]$) decompose into at most $8$ sequential steps $z \in
-[-0.5, 0.5]$. For each clamped zoom step $z \in [-0.5, 0.5]$ and normalized screen anchor $(u_x,
-u_y)$ expressed in pixel units $(p_x, p_y) = (u_x W, u_y H)$, `zoom` updates:
+Larger command factors (clamped to $[-10.0, 10.0]$) decompose into at most $20$ sequential steps $z
+\in [-0.5, 0.5]$. For each clamped zoom step $z \in [-0.5, 0.5]$ and screen anchor $(p_x, p_y)$ with
+rotated unit offset $(r_x, r_y) = (p_x \cos\theta + p_y \sin\theta,\; p_x \sin\theta - p_y
+\cos\theta)$, `zoom` updates:
 
 $$
-s' = s \cdot e^{-z}, \qquad \Delta s = s - s', \qquad x_0' = x_0 + p_x \Delta s, \qquad y_0' =
-y_0 - p_y \Delta s.
+s' = s \cdot e^{-z}, \qquad \Delta s = s - s', \qquad x_0' = x_0 + r_x \Delta s, \qquad y_0' =
+y_0 + r_y \Delta s.
 $$
 
-**Claim:** The complex anchor $c_{\text{anchor}} = (x_0 + p_x s,\; y_0 - p_y s)$ is algebraically
-invariant under `zoom`, and applying $+z$ followed by $-z$ restores $s$ within $\le 4$ ULPs on a
-faithful ($\le 1$-ULP) host `libm::exp` ($\le 3$ ULPs under correctly rounded $\le 0.5$-ULP `exp`).
+**Claim:** The rotated complex anchor $c_{\text{anchor}} = (x_0 + r_x s,\; y_0 + r_y s)$ (which
+reduces to $(x_0 + p_x s,\; y_0 - p_y s)$ when $\theta = 0$) is algebraically invariant under
+`zoom`, and applying $+z$ followed by $-z$ restores $s$ within $\le 4$ ULPs on a faithful ($\le
+1$-ULP) host `libm::exp` ($\le 3$ ULPs under correctly rounded $\le 0.5$-ULP `exp`).
 
 **Proof:**
 
-1. Substituting $(x_0', y_0', s')$ at $(p_x, p_y)$ yields $x_0' + p_x s' = x_0 + p_x(s - s') + p_x
-   s' = x_0 + p_x s$ and $y_0' - p_y s' = y_0 - p_y(s - s') - p_y s' = y_0 - p_y s$. Because $\Delta
-   s = s - s'$ is exact by Sterbenz's Lemma whenever $s' \in [s/2, 2s]$ (which holds across all $z
-   \in [-0.5, 0.5]$ since $e^{-0.5} \approx 0.6065 > 0.5$ and $e^{0.5} \approx 1.6487 < 2$), only a
-   single multiply-add rounding ($\le 1.5$ ULPs) occurs in $x_0'$ and $y_0'$.
+1. Substituting $(x_0', y_0', s')$ at $(p_x, p_y)$ yields $x_0' + r_x s' = x_0 + r_x(s - s') + r_x
+   s' = x_0 + r_x s$ and $y_0' + r_y s' = y_0 + r_y(s - s') + r_y s' = y_0 + r_y s$ (for $\theta =
+   0$, $(r_x, r_y) = (p_x, -p_y)$). Because $\Delta s = s - s'$ is exact by Sterbenz's Lemma
+   whenever $s' \in [s/2, 2s]$ (which holds across all $z \in [-0.5, 0.5]$ since $e^{-0.5} \approx
+   0.6065 > 0.5$ and $e^{0.5} \approx 1.6487 < 2$), only a single multiply-add rounding ($\le 1.5$
+   ULPs) occurs in $x_0'$ and $y_0'$.
 2. Unlike linear magnification $s(1 - z)$ (where $(1 - z)(1 + z) = 1 - z^2 \ne 1$ drifts
    systematically on back-and-forth wheel ticks), $e^{-z} \cdot e^{z} = 1$ identically. Even when
    the intermediate scale $s' = \operatorname{fl}(s \cdot \operatorname{fl}(e^{-z}))$ crosses upward
