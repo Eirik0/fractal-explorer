@@ -99,13 +99,22 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
 
 - **Shell & `S2 <-> S3` alignment ([`socratic-qa`](.agents/skills/socratic-qa/SKILL.md)):** Chain
   PowerShell 5.1 commands via `; if ($LastExitCode -eq 0) { ... }` (never `&&`). Verify `S0` facts
-  on disk first, auto-execute strictly `S0..S2`-dominated mechanical fixes (reporting a 1-sentence
-  aggregate summary and calling out only non-obvious behavioral/contract fixes), and pause locally
-  after `just check`; on architectural, UX, scope, or contract trade-offs, follow
-  [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) (print problem-first framing, concrete
-  specimen, and honest Pareto trade-off tables right above each 1-axis `ask_question` via the `3s`
-  wakeup bridge, pausing modal-free on `SPEC_CONFLICT`s, open questions, or ambiguous optimization
-  criteria).
+  on disk first (`< 5s` live empirical probe before citing tool/CI/perf defaults, or label
+  `Unverified assumption`), auto-execute strictly `S0..S2`-dominated mechanical fixes (reporting a
+  1-sentence aggregate summary and calling out only non-obvious behavioral/contract fixes), and
+  pause locally after `just check`; on architectural, UX, scope, or contract trade-offs, follow
+  [`socratic-qa`](.agents/skills/socratic-qa/SKILL.md) (problem-first framing, concrete specimen /
+  "In Practice" trace, honest Pareto trade-offs with auditable `S0`-only numbers, and 1-line
+  `Conviction` + `Flip Condition` using `(Toss-Up — Default)` on 50/50 ties right above each 1-axis
+  `ask_question` via the `3s` wakeup bridge, pausing modal-free on `SPEC_CONFLICT`s, open questions,
+  or ambiguous optimization criteria).
+- **Standing `S3` decision priors & 3-bucket compounding:** Prefer `S0` mechanical enforcement and
+  concept deletion over prose rules or extra docs, keep `S1` zero-bloat with strict `S0`/`S2`
+  portability and steady-state simplicity over one-time edit size, and route reusable lessons before
+  stopping locally: drop if already test/`S0`-enforced (Bucket 1), inline `S1` invariants and
+  `S1`-coupled domain skills/`review_overlay.md` in the active PR (Bucket 2), and auto-queue `S0`
+  and portable `S2` work into `## Next S0 / S2 Maintenance PR` in
+  [`roadmap.md`](docs/plans/roadmap.md) (omitted when empty; Bucket 3).
 - **Git, CI, & upkeep ([`git-workflow`](.agents/skills/git-workflow/SKILL.md),
   [`ci-and-build-tooling`](.agents/skills/ci-and-build-tooling/SKILL.md),
   [`dependency-upkeep`](.agents/skills/dependency-upkeep/SKILL.md)):** Sync `origin/main`

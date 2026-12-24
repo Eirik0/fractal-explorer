@@ -6,7 +6,7 @@ from typing import cast
 
 
 RECOMMENDED_CANONICAL = "(Recommended) "
-RECOMMENDED_TAG_LOWER = "(recommended"
+TOSS_UP_CANONICAL = "(Toss-Up \u2014 Default) "
 MODAL_PROHIBITED_PREFIX = "Do not use ask_question "
 
 MIN_OPTIONS = 2
@@ -19,7 +19,10 @@ MIN_QUESTION_CHARS = 12
 MAX_QUESTION_CHARS = 260
 MIN_OPTION_CHARS = 3
 MAX_OPTION_CHARS = 240
-MAX_OPTION_LABEL_CHARS = MAX_OPTION_CHARS - len(RECOMMENDED_CANONICAL)
+MAX_OPTION_LABEL_CHARS = MAX_OPTION_CHARS - max(
+  len(RECOMMENDED_CANONICAL),
+  len(TOSS_UP_CANONICAL),
+)
 MAX_QUESTION_INTERROGATIVES = 1
 
 TRIVIAL_BINARY_ANSWERS = frozenset({"yes", "no"})
@@ -30,10 +33,19 @@ PAIRED_BUNDLING_MARKERS: tuple[tuple[str, str], ...] = (
   ("[1]", "[2]"),
 )
 CARTESIAN_DELIMITERS: tuple[str, ...] = (" + ", " / ", " \u2014 ", " - ", " | ")
-_CANONICAL_RECOMMENDED_PREFIX_RE = re.compile(r"^\(Recommended(?:\)| [^\n()]*\)) ")
+_CANONICAL_RECOMMENDED_PREFIX_RE = re.compile(
+  r"^(?:\(Recommended(?:\)| [^\n()]*\))|\(Toss-Up (?:\u2014|-) Default\)) "
+)
+_DISALLOWED_NON_FIRST_PREFIX_RE = re.compile(
+  r"^\(\s*(?:recommended|toss-up)",
+  re.IGNORECASE,
+)
 _INTERROGATIVE_RE = re.compile(r"(?<!\?)\?(?=$|\s|[)\]'\"])")
 _LEADING_RECOMMENDED_TAG_RE = re.compile(
-  r"^(?:\(\s*recommended[^()]*\)\s*[:\-\u2014]*\s*|recommended:\s*)",
+  r"^(?:"
+  r"\(\s*(?:recommended|toss-up)[^()]*\)\s*[:\-\u2014]*\s*"
+  r"|(?:recommended|toss-up(?:\s*[\-\u2014]\s*default)?):\s*"
+  r")",
   re.IGNORECASE,
 )
 _META_PROCEED_RE = re.compile(
@@ -98,7 +110,7 @@ def validate_options(raw_options: object) -> str | None:
 
 
 def strip_leading_recommended_tag(text: str) -> str:
-  """Strip any leading '(Recommended...)' or 'Recommended:' prefix from a candidate option label."""
+  """Strip any leading '(Recommended...)', '(Toss-Up...)', or label prefix from an option."""
   current = text.strip()
   while match := _LEADING_RECOMMENDED_TAG_RE.match(current):
     current = current[match.end() :].strip()
@@ -179,7 +191,8 @@ def _check_option_prefixes_and_bounds(options: Sequence[str]) -> str | None:
   first_body = _split_recommended_body(options[0])
   if first_body is None:
     return (
-      f"Prefix options[0] with '{RECOMMENDED_CANONICAL}' after multi-angle critical falsification."
+      f"Prefix options[0] with '{RECOMMENDED_CANONICAL}' (or '{TOSS_UP_CANONICAL}' for true "
+      "50/50 ties) after multi-angle critical falsification."
     )
   if len(first_body) < MIN_OPTION_CHARS or len(options[0]) > MAX_OPTION_CHARS:
     return (
@@ -188,8 +201,11 @@ def _check_option_prefixes_and_bounds(options: Sequence[str]) -> str | None:
     )
 
   for i, option in enumerate(options[1:], start=2):
-    if option.lstrip().lower().startswith(RECOMMENDED_TAG_LOWER):
-      return f"Only options[0] may carry a leading '(Recommended)' prefix (found on option {i})."
+    if _DISALLOWED_NON_FIRST_PREFIX_RE.match(option.lstrip()) is not None:
+      return (
+        f"Only options[0] may carry a leading '(Recommended)' or '(Toss-Up \u2014 Default)' "
+        f"prefix (found on option {i})."
+      )
     if len(option) < MIN_OPTION_CHARS or len(option) > MAX_OPTION_CHARS:
       return (
         f"Keep option {i} between {MIN_OPTION_CHARS} and {MAX_OPTION_CHARS} chars "

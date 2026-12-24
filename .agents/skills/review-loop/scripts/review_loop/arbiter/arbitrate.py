@@ -19,12 +19,14 @@ from single_axis import (
   MIN_OPTION_CHARS,
   MIN_QUESTION_CHARS,
   RECOMMENDED_CANONICAL,
+  TOSS_UP_CANONICAL,
   is_single_axis_modal_ready,
   strip_leading_recommended_tag,
 )
 
 
 ARBITER_ROLE_TITLE = "Chief-Architect Arbiter: Cross-Tier Precedence & Materiality"
+_CONVICTION_LEVELS = ("strong", "lean", "toss_up")
 _PROMOTE_TARGETS = ("none", "S0_test_or_lint", "struct_or_skill_invariant")
 _RESOLUTION_MODES = ("single_axis_commit", "open_frame")
 _MAX_ARBITER_DECISIONS = 3
@@ -59,6 +61,7 @@ ARBITER_SCHEMA: dict[str, object] = schema.object_schema(
           "source_ids": schema.array_field(schema.STR_FIELD, min_items=1),
           "depends_on": schema.array_field(schema.POSITIVE_INT_FIELD),
           "resolution_mode": schema.enum_field(_RESOLUTION_MODES),
+          "conviction": schema.enum_field(_CONVICTION_LEVELS),
           "severity": schema.SEVERITY_FIELD,
           "file": schema.STR_FIELD,
           "related_files": schema.STR_LIST_FIELD,
@@ -79,6 +82,7 @@ ARBITER_SCHEMA: dict[str, object] = schema.object_schema(
           "source_ids",
           "depends_on",
           "resolution_mode",
+          "conviction",
           "severity",
           "file",
           "title",
@@ -193,8 +197,10 @@ def build_arbiter_prompt(
     "(`<= 220` chars, without `'Other'`), concrete operational `mechanics`, substantive `pros`, "
     "and substantive `cons` (evaluating steady-state simplicity rather than one-time diff size, "
     "and placing whichever candidate wins at `options[0]` with its real trade-off stated "
-    "directly in `options[0].cons`), plus a `2-6` line verbatim `specimen` when code/config "
-    'syntax clarifies the fork (`""` on commit-seam or whole-branch forks), and `promote_to`.\n'
+    "directly in `options[0].cons`), set `conviction` to `'strong'`, `'lean'`, or `'toss_up'` "
+    "(use `'toss_up'` strictly for genuine 50/50 ties where `options[0]` is only a default), "
+    "plus a `2-6` line verbatim `specimen` when code/config syntax clarifies the fork "
+    '(`""` on commit-seam or whole-branch forks), and `promote_to`.\n'
     "3. **Synthesize `architectural_notes`:** Provide 1-3 concise bullets summarizing accepted "
     "design trade-offs or explicit roadmap deferrals for the human PR diff walkthrough.\n"
     f"{goal_block}"
@@ -328,7 +334,10 @@ def _normalize_decision(
   parsed_options = _parse_decision_options(raw_decision.get("options"))
   if not parsed_options:
     return None
-  rec = f"{RECOMMENDED_CANONICAL}{parsed_options[0].body}"
+  raw_conviction = str(raw_decision.get("conviction", "lean")).strip().lower()
+  conviction = raw_conviction if raw_conviction in _CONVICTION_LEVELS else "lean"
+  leading_prefix = TOSS_UP_CANONICAL if conviction == "toss_up" else RECOMMENDED_CANONICAL
+  rec = f"{leading_prefix}{parsed_options[0].body}"
   alts, used_fallback = _resolve_alternatives(parsed_options, valid_sources, candidates)
   if not alts:
     return None
@@ -370,6 +379,7 @@ def _normalize_decision(
     "_raw_depends_on": raw_decision.get("depends_on"),
     "disposition": "needs_decision",
     "resolution_mode": resolution_mode,
+    "conviction": conviction,
     "severity": str(raw_decision.get("severity", "medium")),
     "file": file_key,
     "related_files": related,

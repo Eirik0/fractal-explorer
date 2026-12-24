@@ -53,10 +53,10 @@ three-stage pipeline:
    vetoes cross-tier regressions, reclassifies `S0..S2`-dominated `D*`/`M*` items into
    `promoted_auto_fixes` (fusing duplicates into surviving tactical `A*` items via
    `deduplicate.py`), orders `needs_decision <= 3` causally with schema-validated Decision Brief
-   packets (`resolution_mode` `'open_frame' | 'single_axis_commit'`, `question`, optional `2–6` line
-   `specimen` [`""` on commit-seam/whole-branch forks], unified `options` projecting
-   `option_tradeoffs` with `mechanics`/`pros`/`cons`, `depends_on`, and `promote_to`), and enriches
-   `review_map`.
+   packets (`resolution_mode` `'open_frame' | 'single_axis_commit'`, `conviction`
+   `'strong' | 'lean' | 'toss_up'`, `question`, optional `2–6` line `specimen` [`""` on
+   commit-seam/whole-branch forks], unified `options` projecting `option_tradeoffs` with
+   `mechanics`/`pros`/`cons`, `depends_on`, and `promote_to`), and enriches `review_map`.
 
 Pair with `.agents/skills/git-workflow/SKILL.md` and `.agents/skills/socratic-qa/SKILL.md` for
 pre-code seam alignment, `S2 <-> S3` decision resolution, fixup folding, and local PR handoff.
@@ -127,8 +127,12 @@ Invoke `run_workflow` only after `just fix` and `just check` pass:
   Problem-First briefing from `specimen` (when non-empty) and `option_tradeoffs` (with Option 1's
   trade-off in `Downsides`), decomposing `"open_frame"` items into sequential 1-axis steps,
   auto-opening Decision 1's `ask_question` dialog, pruning moot children, appending settled choices
-  to `approved_decisions`, and noting any reusable `promote_to != "none"` invariant as a `1–2` line
-  **Compounding Candidate** at the final local stop.
+  to `approved_decisions`, and routing any reusable `promote_to != "none"` invariant via the
+  deterministic 3-bucket Compounding Candidate rule in `.agents/skills/socratic-qa/SKILL.md` before
+  stopping locally (Bucket 1: drop if already test/`S0`-enforced; Bucket 2: inline `S1` invariants
+  and `S1`-coupled domain skills / `.agents/review_overlay.md` into the active PR; Bucket 3:
+  auto-queue `S0` and portable `S2` work into `## Next S0 / S2 Maintenance PR` in
+  `docs/plans/roadmap.md`, strictly omitted when empty).
 - **Round-2 convergence & `review_map` handoff:** Run Round 2 (`prior_fixes`) when Round-1 fixes
   modify tests, proofs, `.agents/**`, or non-trivial code/CI/contracts (passive doc/dictionary
   deltas short-circuit at Stage 0). At the local stop, present a concise architectural handoff
