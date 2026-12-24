@@ -1,7 +1,7 @@
-import { assert } from "../core_protocol/assert.ts";
-import { CLIENT_PAN, CLIENT_ZOOM } from "../core_protocol/protocol_api.ts";
-import { type RenderTransport } from "../core_protocol/render_transport.ts";
-import { type Viewport } from "./viewport.ts";
+import { assert } from "../../core_protocol/assert.ts";
+import { CLIENT_PAN, CLIENT_ZOOM } from "../../core_protocol/protocol_api.ts";
+import { type RenderTransport } from "../../core_protocol/render_transport.ts";
+import { type Viewport } from "../viewport.ts";
 
 const DOM_DELTA_LINE = 1;
 const DOM_DELTA_PAGE = 2;
@@ -21,12 +21,12 @@ interface PinchMetrics {
   readonly distance: number;
 }
 
-export function initializeMouseController(
+export function initializePointerController(
   transport: RenderTransport,
-  canvas: HTMLCanvasElement,
+  stage: HTMLElement,
   viewport: Viewport,
 ): () => void {
-  const controller = new PointerGestureController(transport, canvas, viewport);
+  const controller = new PointerGestureController(transport, stage, viewport);
   return (): void => {
     controller.dispose();
   };
@@ -58,7 +58,7 @@ export function computePinchZoomFactor(previousDistance: number, currentDistance
 
 class PointerGestureController {
   readonly #transport: RenderTransport;
-  readonly #canvas: HTMLCanvasElement;
+  readonly #stage: HTMLElement;
   readonly #viewport: Viewport;
   readonly #abort = new AbortController();
   readonly #pointers = new Map<number, PointerPoint>();
@@ -67,20 +67,20 @@ class PointerGestureController {
   #pendingDy = 0;
   #rafId: number | undefined = undefined;
 
-  constructor(transport: RenderTransport, canvas: HTMLCanvasElement, viewport: Viewport) {
+  constructor(transport: RenderTransport, stage: HTMLElement, viewport: Viewport) {
     this.#transport = transport;
-    this.#canvas = canvas;
+    this.#stage = stage;
     this.#viewport = viewport;
     const { signal } = this.#abort;
 
-    canvas.addEventListener(
+    stage.addEventListener(
       "pointerdown",
       (event: PointerEvent) => {
         this.#handlePointerDown(event);
       },
       { signal },
     );
-    canvas.addEventListener(
+    stage.addEventListener(
       "pointermove",
       (event: PointerEvent) => {
         this.#handlePointerMove(event);
@@ -92,10 +92,10 @@ class PointerGestureController {
       this.#handlePointerEnd(event);
     };
 
-    canvas.addEventListener("pointerup", onPointerEnd, { signal });
-    canvas.addEventListener("pointercancel", onPointerEnd, { signal });
-    canvas.addEventListener("lostpointercapture", onPointerEnd, { signal });
-    canvas.addEventListener(
+    stage.addEventListener("pointerup", onPointerEnd, { signal });
+    stage.addEventListener("pointercancel", onPointerEnd, { signal });
+    stage.addEventListener("lostpointercapture", onPointerEnd, { signal });
+    stage.addEventListener(
       "wheel",
       (event: WheelEvent) => {
         this.#handleWheel(event);
@@ -103,9 +103,9 @@ class PointerGestureController {
       { passive: false, signal },
     );
 
-    // Prevent Safari's non-standard gesture events on the canvas from triggering page pinch-zoom.
-    canvas.addEventListener("gesturestart", preventGesture, { passive: false, signal });
-    canvas.addEventListener("gesturechange", preventGesture, { passive: false, signal });
+    // Prevent Safari's non-standard gesture events on the stage from triggering page pinch-zoom.
+    stage.addEventListener("gesturestart", preventGesture, { passive: false, signal });
+    stage.addEventListener("gesturechange", preventGesture, { passive: false, signal });
   }
 
   public dispose(): void {
@@ -124,7 +124,7 @@ class PointerGestureController {
     if (this.#pointers.size === 1) {
       this.#flush();
     }
-    this.#canvas.setPointerCapture(event.pointerId);
+    this.#stage.setPointerCapture(event.pointerId);
     this.#pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (this.#pointers.size === 2) {
       this.#pinchAnchor = this.#readPinchMetrics();

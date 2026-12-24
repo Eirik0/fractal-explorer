@@ -20,8 +20,9 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   (`AppStateSnapshot`), and `app_state.ts` (`AppStateStore`, `AppStateView`).
 - **`src/core_dom/` (`DOM`, refs `core_protocol` only):** `style.css`, `status_pill_dom.ts`
   (viewport-level floating `.status-pill` factories with isolated ARIA `role="status"` live
-  regions), `viewport.ts`, `mouse_controller.ts`, `keyboard_controller.ts`, and `settings/` tabs
-  reconciled idempotently from `AppStateStore` without touching `Worker` or `core_worker/`.
+  regions), `viewport.ts`, `input/` (`pointer_controller.ts`, `keyboard_controller.ts`), and
+  `settings/` tabs reconciled idempotently from `AppStateStore` without touching `Worker` or
+  `core_worker/`.
 - **`src/core_worker/` (`WebWorker`, refs `core_protocol` only):** Generated `frame_api.ts`,
   `frame_decoder.ts`, `frame_presenter.ts`, `overlay/` (`palette.ts`, pure Canvas-free temporal
   fade/trail ring `state.ts`, `renderer.ts`), `worker_api.ts`, `worker_render_transport.ts`, and

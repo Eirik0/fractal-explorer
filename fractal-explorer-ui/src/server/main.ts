@@ -1,5 +1,5 @@
-import { initializeKeyboardController } from "../core_dom/keyboard_controller.ts";
-import { initializeMouseController } from "../core_dom/mouse_controller.ts";
+import { initializeKeyboardController } from "../core_dom/input/keyboard_controller.ts";
+import { initializePointerController } from "../core_dom/input/pointer_controller.ts";
 import { initializeSettingsController } from "../core_dom/settings/controller.ts";
 import { createActionStatusPill } from "../core_dom/status_pill_dom.ts";
 import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "../core_dom/viewport.ts";
@@ -15,10 +15,14 @@ import {
   parseConnectionStatus,
 } from "./connection_controller.ts";
 
+const viewportStage = document.querySelector<HTMLDivElement>("#viewport-stage");
 const fractalCanvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
 const overlayCanvas = document.querySelector<HTMLCanvasElement>("#overlay-canvas");
 const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
-assert(fractalCanvas && overlayCanvas && settingsPane, "Required canvas elements not found");
+assert(
+  viewportStage && fractalCanvas && overlayCanvas && settingsPane,
+  "Required canvas elements not found",
+);
 
 const initialPixelRatio = getDevicePixelRatio();
 const { width: initialWidth, height: initialHeight } = getInitialCanvasSize(initialPixelRatio);
@@ -64,7 +68,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (store === undefined) {
     store = new AppStateStore(createInitialAppState(message));
     const viewport = new Viewport(transport);
-    initializeMouseController(transport, fractalCanvas, viewport);
+    initializePointerController(transport, viewportStage, viewport);
     initializeKeyboardController(transport);
     initializeSettingsController(store, transport, viewport);
     return;

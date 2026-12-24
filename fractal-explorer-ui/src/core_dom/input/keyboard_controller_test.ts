@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { type RenderTransport } from "../core_protocol/render_transport.ts";
+import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { initializeKeyboardController, isResetViewShortcut } from "./keyboard_controller.ts";
 
 void describe("isResetViewShortcut", () => {

@@ -49,7 +49,7 @@ frame words stay aligned.
      `ServerInit`, `core_protocol/app_state*.ts`, and `core_dom/settings/*.ts`.
 2. **Worker & UI dispatch (`fractal-explorer-ui/src/`):**
    - Normalize, clamp, and deduplicate user inputs **once** at the UI source (`Viewport`,
-     `core_dom/mouse_controller.ts`, `core_dom/settings/control_math.ts`,
+     `core_dom/input/pointer_controller.ts`, `core_dom/settings/control_math.ts`,
      `core_dom/settings/controls_dom.ts`); settings views mutate `AppStateStore` (`"local"`
      commits), while `bindTransportSync(store, transport)` in `core_protocol/app_state.ts`
      dispatches changed wire/indicator payloads and suppresses echoes on `"server"`

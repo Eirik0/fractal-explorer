@@ -3,14 +3,14 @@ import { describe, it } from "node:test";
 
 import * as fc from "fast-check";
 
-import { CLIENT_PAN, CLIENT_ZOOM, type ClientMessage } from "../core_protocol/protocol_api.ts";
-import { type RenderTransport } from "../core_protocol/render_transport.ts";
+import { CLIENT_PAN, CLIENT_ZOOM, type ClientMessage } from "../../core_protocol/protocol_api.ts";
+import { type RenderTransport } from "../../core_protocol/render_transport.ts";
+import { type Viewport } from "../viewport.ts";
 import {
   computePinchZoomFactor,
   computeWheelZoomFactor,
-  initializeMouseController,
-} from "./mouse_controller.ts";
-import { type Viewport } from "./viewport.ts";
+  initializePointerController,
+} from "./pointer_controller.ts";
 
 type EventListenerFn = (event: unknown) => void;
 
@@ -42,7 +42,7 @@ interface PinchCase {
   readonly thirdDist: number;
 }
 
-void describe("mouse_controller", () => {
+void describe("pointer_controller", () => {
   void it("converts pixel, line, and page wheel deltas to clamped log-scale zoom factors", () => {
     assert.equal(computeWheelZoomFactor(-120, 0, 900), 0.12);
     assert.equal(computeWheelZoomFactor(3, 1, 900), -0.096);
@@ -96,7 +96,7 @@ void describe("mouse_controller", () => {
       harness.emit("pointerup", { pointerId: 1 });
       assert.deepEqual(harness.sent.at(-1), { type: CLIENT_PAN, dx: 2, dy: 2 });
 
-      // Safari gesture events on the canvas must call preventDefault to block native page zoom.
+      // Safari gesture events on the stage must call preventDefault to block native page zoom.
       let gesturePrevented = 0;
       const gestureEvent = {
         preventDefault: (): void => {
@@ -292,7 +292,7 @@ function assertPinchGestureInvariants(sample: PinchCase): void {
 function withControllerHarness(scale: number, run: (harness: ControllerHarness) => void): void {
   const listeners = new Map<string, EventListenerFn>();
   const capturedPointers: number[] = [];
-  const fakeCanvas = {
+  const fakeStage = {
     setPointerCapture: (pointerId: number): void => {
       capturedPointers.push(pointerId);
     },
@@ -306,7 +306,7 @@ function withControllerHarness(scale: number, run: (harness: ControllerHarness) 
         listeners.delete(type);
       });
     },
-  } as unknown as HTMLCanvasElement;
+  } as unknown as HTMLElement;
 
   const sent: ClientMessage[] = [];
   const transport: RenderTransport = {
@@ -339,7 +339,7 @@ function withControllerHarness(scale: number, run: (harness: ControllerHarness) 
   });
   Object.defineProperty(globalThis, "innerHeight", { value: 800, configurable: true });
 
-  const dispose = initializeMouseController(transport, fakeCanvas, {
+  const dispose = initializePointerController(transport, fakeStage, {
     getScale: () => scale,
   } as unknown as Viewport);
 

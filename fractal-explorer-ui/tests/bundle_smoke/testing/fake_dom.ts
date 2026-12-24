@@ -152,9 +152,13 @@ export function buildMinimalDom(): {
   const documentRoot = new FakeElement("main");
   const byId = new Map<string, FakeElement>();
 
-  documentRoot.append(
+  const viewportStage = registerElement(byId, "div", "viewport-stage");
+  viewportStage.append(
     registerElement(byId, "canvas", "fractal-canvas"),
     registerElement(byId, "canvas", "overlay-canvas"),
+  );
+  documentRoot.append(
+    viewportStage,
     registerElement(byId, "button", "settings-button"),
     registerElement(byId, "button", "reset-view-button"),
   );

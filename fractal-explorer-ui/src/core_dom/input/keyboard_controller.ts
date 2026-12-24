@@ -1,5 +1,5 @@
-import { CLIENT_RESET_VIEW } from "../core_protocol/protocol_api.ts";
-import { type RenderTransport } from "../core_protocol/render_transport.ts";
+import { CLIENT_RESET_VIEW } from "../../core_protocol/protocol_api.ts";
+import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 
 export interface ShortcutEventInfo {
   readonly key: string;
