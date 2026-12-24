@@ -251,6 +251,12 @@ def _normalize_just_command_for_ci(recipe_name: str, command: str, job: config.J
     recipe_name == "check-mutants" and normalized == "uv run --locked python -m tools.tasks.mutants"
   ):
     return f"{normalized} --manifest-path Cargo.toml"
+  if (
+    recipe_name == "check-mutants-tarski"
+    and normalized
+    == "uv run --locked python -m tools.tasks.mutants --manifest-path tools/tarski/Cargo.toml"
+  ):
+    return f"{normalized} --in-place"
   if "tarski" in job.tool_deps and normalized.startswith(TARSKI_CARGO_RUN_PREFIX):
     return f"{TARSKI_PREBUILT_COMMAND_PREFIX}{normalized.removeprefix(TARSKI_CARGO_RUN_PREFIX)}"
   return normalized
@@ -349,10 +355,10 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
     merged_env = {k: v for target in targets for k, v in recipe_envs[target].items()}
     ci_env = {k: v for k, v in job.env.items() if k not in CI_ONLY_JOB_ENV_KEYS}
     assert ci_env == merged_env, f"justfile [env(...)] drift for CI job '{job.id}'"
-  for mutants_id in ("check-mutants", "check-mutants-tarski"):
-    assert next(job for job in live_config.jobs if job.id == mutants_id).env == {
-      "CARGO_MUTANTS_JOBS": "2"
-    }
+  assert next(job for job in live_config.jobs if job.id == "check-mutants").env == {
+    "CARGO_MUTANTS_JOBS": "2"
+  }
+  assert next(job for job in live_config.jobs if job.id == "check-mutants-tarski").env == {}
 
   covered_domains: set[str] = set()
   for job in live_config.jobs:
@@ -361,6 +367,36 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
         spec = command.split("--domain=", 1)[1].split()[0]
         covered_domains.update(part.strip() for part in spec.split(",") if part.strip())
   assert covered_domains == {"topology", "proofs", "rust", "ts", "python", "css", "html"}
+
+
+@pytest.mark.live_repo
+def test_mutants_ci_cache_sharing_and_setup_rust_inputs() -> None:
+  live_config = config.load_config()
+  setup_rust_text = (
+    config.REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yaml"
+  ).read_text(encoding="utf-8")
+  assert "shared-key: ${{ inputs.cache-shared-key }}" in setup_rust_text
+  assert "save-if: ${{ inputs.cache-save }}" in setup_rust_text
+  assert "workspaces: ${{ inputs.cache-workspaces }}" in setup_rust_text
+
+  rust_with_by_job = {
+    job.id: next(
+      toolchain.with_args
+      for toolchain in job.toolchains
+      if toolchain.uses == "$/.github/actions/setup-rust"
+    )
+    for job in live_config.jobs
+    if job.id in {"check-tarski", "check-lint-rust", "check-mutants", "check-mutants-tarski"}
+  }
+  assert rust_with_by_job["check-tarski"].get("cache-shared-key") == "tarski-debug"
+  assert rust_with_by_job["check-tarski"].get("cache-workspaces") == "tools/tarski -> target"
+  assert "cache-workspaces" not in rust_with_by_job["check-lint-rust"]
+  assert rust_with_by_job["check-mutants"].get("cache") == "false"
+  assert rust_with_by_job["check-mutants-tarski"] == {
+    "cache-shared-key": "tarski-debug",
+    "cache-save": "false",
+    "cache-workspaces": "tools/tarski -> target",
+  }
 
 
 @pytest.mark.live_repo

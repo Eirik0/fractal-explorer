@@ -11,6 +11,10 @@ _ADVERSARIAL_FRAGMENTS: tuple[str, ...] = (
   "(Recommended \u2014 fast) ",
   "(recommended \u2014 ",
   "(Recommended: fast) ",
+  "(Toss-Up \u2014 Default) ",
+  "(Toss-Up - Default) ",
+  "(Toss-Up) ",
+  "(toss-up \u2014 ",
   "part 1",
   "part 2",
   "(1)",
@@ -56,12 +60,65 @@ def test_strip_leading_recommended_tag_and_qualified_recommended_prefixes() -> N
     single_axis.strip_leading_recommended_tag("(Recommended \u2014 unclosed (fast)")
     == "(Recommended \u2014 unclosed (fast)"
   )
+  assert (
+    single_axis.strip_leading_recommended_tag("(Toss-Up \u2014 Default) Keep compact")
+    == "Keep compact"
+  )
+  assert (
+    single_axis.strip_leading_recommended_tag("(Toss-Up - Default) Keep compact") == "Keep compact"
+  )
+  assert (
+    single_axis.strip_leading_recommended_tag("Toss-Up \u2014 Default: Keep compact")
+    == "Keep compact"
+  )
+  assert single_axis.strip_leading_recommended_tag("Toss-Up: Keep compact") == "Keep compact"
+  assert (
+    single_axis.strip_leading_recommended_tag("(Toss-Up \u2014 unclosed (fast)")
+    == "(Toss-Up \u2014 unclosed (fast)"
+  )
 
   q = "Which representation should this module use?"
   options = ["(Recommended \u2014 zero deps) Use flat slice", "Use boxed trait"]
   assert single_axis.is_single_axis_modal_ready(q, options)
   assert single_axis.validate_question_text(42) == "Question text must be a non-empty string."
   assert single_axis.validate_options("not-a-list") is not None
+
+
+def test_toss_up_default_prefix_allowed_only_on_first_option_with_ask_guard_parity() -> None:
+  question = "Which naming style should the secondary badge use?"
+  for prefix in ("(Toss-Up \u2014 Default) ", "(Toss-Up - Default) "):
+    valid_options = [f"{prefix}Compact pill label", "Full sentence label"]
+    assert single_axis.is_single_axis_modal_ready(question, valid_options)
+    verdict = ask_guard.evaluate_questions(
+      [{"question": question, "options": valid_options, "is_multi_select": False}]
+    )
+    assert verdict.decision == "allow", verdict.reason
+
+  invalid_option_lists = (
+    ["(Toss-Up) Compact pill label", "Full sentence label"],
+    ["(toss-up \u2014 default) Compact pill label", "Full sentence label"],
+    ["(Toss-Up \u2014 Default) Compact pill label", "Compact pill label"],
+    ["(Toss-Up \u2014 Default) Yes", "No"],
+    ["(Recommended) Compact pill label", "(Toss-Up \u2014 Default) Full sentence label"],
+    ["(Recommended) Compact pill label", "(Toss-Up - Default) Full sentence label"],
+    ["(Recommended) Compact pill label", "(Toss-Up) Full sentence label"],
+    ["(Toss-Up \u2014 Default) Compact pill label", "(Recommended) Full sentence label"],
+  )
+  for bad_options in invalid_option_lists:
+    assert not single_axis.is_single_axis_modal_ready(question, bad_options), bad_options
+    verdict = ask_guard.evaluate_questions(
+      [{"question": question, "options": bad_options, "is_multi_select": False}]
+    )
+    assert verdict.decision == "deny", bad_options
+
+  assert single_axis.MAX_OPTION_LABEL_CHARS == 220
+  exact_body = "x" * single_axis.MAX_OPTION_LABEL_CHARS
+  for prefix in (single_axis.RECOMMENDED_CANONICAL, single_axis.TOSS_UP_CANONICAL):
+    assert single_axis.is_single_axis_modal_ready(question, [f"{prefix}{exact_body}", "Keep"])
+  assert not single_axis.is_single_axis_modal_ready(
+    question,
+    [f"{single_axis.TOSS_UP_CANONICAL}{exact_body}y", "Keep"],
+  )
 
 
 def test_meta_proceed_and_confirm_leading_phrases_are_denied_without_blocking_mid_sentence() -> (

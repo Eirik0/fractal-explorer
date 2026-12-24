@@ -82,9 +82,8 @@ Split multi-step projects strictly along three valid seams:
 ### Upfront 5-Point Seam & Trajectory Gate (Multi-Commit / Cross-Boundary Work)
 
 Before aligning on upfront design choices (following `.agents/skills/socratic-qa/SKILL.md`,
-including its gated 1-agent **Pre-Code Zero-Base Challenger** on plans spanning `>= 3` commits or a
-new `S0`/`S1`/`S2` subsystem) or editing code on multi-commit or cross-boundary work, verify these
-five checks:
+including its gated 1-agent **Blind Challenger** on structurally significant plans or forks) or
+editing code on multi-commit or cross-boundary work, verify these five checks:
 
 1. **Cohesion & production-module PR cap:** Propose splitting into stacked PRs whenever a plan
    exceeds `~20–25` non-generated production modules (excluding co-located `*_test.*` siblings and
@@ -135,6 +134,14 @@ chain and give feedback first.
   incorporating feedback, ask whether the user prefers **folding into the owning commit(s)** (pushed
   later via `git push --force-with-lease` once asked to push) or **appending a separate follow-up
   commit**.
+- **Compounding routing & 2-stage roadmap pruning (before local stop):** Route reusable lessons
+  deterministically per `.agents/skills/socratic-qa/SKILL.md` (drop if already test/`S0`-enforced;
+  inline `S1` invariants and `S1`-coupled domain skills / `.agents/review_overlay.md` in the active
+  PR; auto-queue `S0` and portable `S2` items into `## Next S0 / S2 Maintenance PR` above active
+  `## Phase N` in `docs/plans/roadmap.md`, strictly omitted when empty). Keep
+  `docs/plans/roadmap.md` compact via 2-stage pruning: collapse each completed sub-PR to `1` `[x]`
+  line (relocating deferrals to their target phase), and merge all sub-phases of a completed integer
+  `Phase N` into `1` `[x]` line under `## Completed Phases`.
 - **Human `review_map` handoff briefing:** When stopping locally after `review-loop`, present a
   concise architectural handoff summary in chat from `"review_map"` (`reading_order`,
   `commit_seam_ledger`, `parity_and_governance`, `architectural_notes`); write a standalone

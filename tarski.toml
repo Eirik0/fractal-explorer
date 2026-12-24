@@ -43,6 +43,7 @@ allowed_compounds = [
   "cfg_attr",
   "cfg_meta",
   "cfg_test",
+  "ctrl_key",
   "opt_in",
   "opt_out",
   "tmp_path",

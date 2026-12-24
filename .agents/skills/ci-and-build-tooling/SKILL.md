@@ -96,11 +96,12 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `docs/style/**`.
 - **Isolated Stratum `S0` `tools/tarski` & dual-lockfile `cargo-deny`:** Keep `tools/tarski` in root
   `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and `tools/tarski/deny.toml`
-  (`multiple-versions = "allow"`), cached separately via `Swatinem/rust-cache` `workspaces` in
-  `.github/actions/setup-rust/action.yaml` (`. -> target` and `tools/tarski -> target`) and
-  registered in `.vscode/settings.json` `rust-analyzer.linkedProjects`. Keep root `deny.toml` (`S1`)
-  at `multiple-versions = "deny"` with `[[bans.skip]]` synchronized 1:1 with `.clippy.toml`
-  `allowed-duplicate-crates` (enforced by `tarski` and `.agents/skills/dependency-upkeep/SKILL.md`).
+  (`multiple-versions = "allow"`), cached in isolation via `Swatinem/rust-cache` `cache-workspaces`
+  in `.github/actions/setup-rust/action.yaml` (defaulting to `. -> target` for `S1` jobs and
+  `tools/tarski -> target` on `tarski` jobs) and registered in `.vscode/settings.json`
+  `rust-analyzer.linkedProjects`. Keep root `deny.toml` (`S1`) at `multiple-versions = "deny"` with
+  `[[bans.skip]]` synchronized 1:1 with `.clippy.toml` `allowed-duplicate-crates` (enforced by
+  `tarski` and `.agents/skills/dependency-upkeep/SKILL.md`).
 - **`.venv`-safe Windows cleanup & PowerShell chaining:** Route `clean` / `clean-all` through
   `uv run --no-project --python 3.15 python -m tools.tasks.clean ...` (which discovers workspace
   `node_modules` from root `package.json`, parks `.venv\Scripts\python.exe` on the same volume,

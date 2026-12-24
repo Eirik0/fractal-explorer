@@ -53,6 +53,7 @@ dunders
 dvh
 dvw
 dyn
+egui
 elems
 elts
 embedder
@@ -129,6 +130,7 @@ rundll
 rustdocflags
 rustflags
 sandboxed
+sdf
 spsc
 stdarch
 stmts
@@ -164,6 +166,7 @@ webp
 wgpu
 wgsl
 winget
+winit
 worklist
 worklists
 worksteal

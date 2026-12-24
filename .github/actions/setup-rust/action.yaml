@@ -18,6 +18,18 @@ inputs:
     description: Whether to enable Swatinem/rust-cache
     required: false
     default: "true"
+  cache-shared-key:
+    description: Optional shared cache key passed to Swatinem/rust-cache (empty uses per-job key)
+    required: false
+    default: ""
+  cache-save:
+    description: Whether Swatinem/rust-cache saves updated artifacts after the job
+    required: false
+    default: "true"
+  cache-workspaces:
+    description: Newline-separated Cargo workspace -> target mappings passed to Swatinem/rust-cache
+    required: false
+    default: ". -> target"
 
 runs:
   using: "composite"
@@ -109,6 +121,6 @@ runs:
       if: inputs.cache == 'true'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        workspaces: |
-          . -> target
-          tools/tarski -> target
+        shared-key: ${{ inputs.cache-shared-key }}
+        save-if: ${{ inputs.cache-save }}
+        workspaces: ${{ inputs.cache-workspaces }}

@@ -11,8 +11,12 @@ concepts live in [`backlog.md`](backlog.md).
 
 **Documentation lifecycle:** Git commits and PR descriptions own historical "what/why";
 `docs/style/`, `.agents/skills/`, and `.agents/review_overlay.md` own living invariants;
-`roadmap.md` owns upcoming work, 1-line `[x]` completed phases, and downstream divergence notes
-only; [`backlog.md`](backlog.md) deletes items on promote, ship, or obsolescence.
+`roadmap.md` owns upcoming work, downstream divergence notes, a transient
+`## Next S0 / S2 Maintenance PR` H2 above the active `## Phase N` (strictly omitted when empty,
+populated by Bucket-3 `S0`/`S2` compounding items), and 2-stage pruned completions (each completed
+sub-PR collapses to `1` `[x]` line with deferrals relocated to their target phase; each completed
+integer `Phase N` merges all sub-phases into `1` `[x]` line under `## Completed Phases`);
+[`backlog.md`](backlog.md) deletes items on promote, ship, or obsolescence.
 
 ---
 
@@ -21,12 +25,32 @@ only; [`backlog.md`](backlog.md) deletes items on promote, ship, or obsolescence
 - [x] **Phase 1 — Live Bug Fixes, Build Hygiene, Localhost Security, & Automated Releases**
 - [x] **Phase 2 — Multilayer Cargo Workspace, Hardware SIMD/FMA Dispatch, Two-Tier Tests, `tarski`
       `S0` Verifiers/LSP, Composite `tsc -b` UI Split, & `AppStateSnapshot` Reconciliation**
-- [x] **Phase 3 — `fractal_wasm` GitHub Pages PWA, `64x64` Dirty-Tile + `rAF` Frame-Ack Streaming, &
-      Release Benchmarks / FMA Symbol Checks**
-- [x] **Phase 3c — Uncapped Worker Overlay Telemetry, Idempotent `CloseFrame(4000)` Desktop
-      Reconnect, & Lazy High-Water Browser Worker Scaling**
-- [x] **Phase 3d — Pre-3d `S0` Verification & CI Hardening, Dictionary Consolidation, Identifier
-      Hygiene, & `[[contracts]]` Constant Migration**
+- [x] **Phase 3 — `fractal_wasm` GitHub Pages PWA, `64x64` Dirty-Tile + `rAF` Streaming, Uncapped
+      Overlay Telemetry / `CloseFrame(4000)` Reconnect, `S0` Identifier Hygiene, & `[[contracts]]`
+      Constant Migration**
+
+---
+
+## Next S0 / S2 Maintenance PR
+
+- [ ] **Lane-packed GitHub Actions CI overhaul (Dedicated Pure-`S0` PR — zero `S1` runtime edits):**
+  - Decouple fine-grained check definitions (`[[jobs]]`, preserving granular content-addressed
+    `.cache/check/` nodes in local `just check`) from coarse GitHub Actions VM scheduling
+    (`[[lanes]]` in `.github/ci.toml` and `tools/ci/{config,detect,generator,gate}.py`) so CI
+    compiles from ~50 micro-VMs / 7 serial hops down to ~10–12 parallel toolchain-aligned lanes with
+    per-check `determine-which-jobs` step gating and zero `format -> lint -> types -> tests` VM
+    barriers.
+  - Run `check-architecture`, `check-thresholds`, and all `tarski check --domain=*` checks inside
+    the `s0-tarski` Ubuntu lane (eliminating 5 Ubuntu VMs, Ubuntu artifact upload/download, and
+    `tarski`'s critical-path block on Node/Python/TS/UI checks), pack fast Node
+    (`cspell`/`oxfmt`/`oxlint`/`knip`/`tsc`/UI/VSIX) and Python
+    (`ruff`/`basedpyright`/`tombi`/`rumdl`/`zizmor`/Ubuntu `pytest`) checks onto single warm
+    toolchain VMs, and unify per-OS Rust `clippy` + `nextest` + `doctest` onto one warm Cargo VM per
+    OS.
+  - Trim redundant cross-OS matrix legs (keep `rustfmt`, `wasm32` Clippy, `rustdoc`, `cargo-deny`,
+    and pure-Node UI tests Ubuntu-only; drop redundant Windows Miri), enable caching for nightly
+    `-Z build-std` Wasm and Miri sysroots, and cache prebuilt `tarski` binaries by `tools/tarski/**`
+    - `rust-toolchain.toml` hash so non-`tarski` PRs skip cross-OS `tarski` builds.
 
 ---
 
@@ -40,16 +64,6 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       `ViewportPose`/`RotatedRow`, grouped optional `TransformView`/`SetView`, direct single-surface
       deferred zero-black resize, and `#viewport-stage` pinch/wheel/marquee/`Ctrl+Drag`/keyboard
       controls.
-- [ ] **Post-`4a` `S0` verification & CI polish (Dedicated Pure-`S0` PR — zero `S1` runtime
-      edits):**
-  - Add `test-no-cross-test-import` across Rust, TypeScript, and Python in `tarski_core` (banning
-    `*_test.* -> *_test.*` imports and routing shared fixtures into `testing/`).
-  - Add `"ctrl_key"` to `allowed_compounds` in `tarski.toml` (keeping uniform blocking enforcement,
-    the 140-word `[naming.banned_subwords]` list, `seq`, and `isolatedDeclarations` everywhere
-    intact).
-  - Land the `check-mutants-tarski` CI speed optimization from PR #42 (CI-only target reuse from
-    `Swatinem/rust-cache`, Linux `lld` linker, and `CARGO_MUTANTS_JOBS` tuning on 4-vCPU
-    `ubuntu-latest`).
 - [ ] **Mandelbrot-to-Julia picker, curated Preset Gallery, & `?` shortcut cheat-sheet (`4b`):**
   - Add an isolated-preview **Mandelbrot-to-Julia picker** (supporting tap/reticle selection on
     touchscreens plus string coordinate inputs), a curated **Preset Gallery** backed by
@@ -121,7 +135,7 @@ midpoints, and 1-LSB LUT drift.
   - Replace redundant independent `4x`/`16x`/`64x` regular supersampling grids with a static-LUT
     progressive **2D low-discrepancy sequence (2D Sobol or Golden-Ratio R2)** backed by an on-demand
     memory-governed linear-RGB accumulator so every AA pass strictly appends new samples (~33% less
-    AA compute, zero 8-bit rounding drift, zero regular-grid aliasing, and identical Phase 10 WebGPU
+    AA compute, zero 8-bit rounding drift, zero regular-grid aliasing, and identical Phase 11 WebGPU
     lowering).
 - [ ] **Mode-specialized smooth escape, `FloatExp` derivatives, `Oklab` gamut clamping, & 12-bit
       round-trip-exact LUTs:**
@@ -143,9 +157,10 @@ midpoints, and 1-LSB LUT drift.
 
 ## Phase 5b — `tarski_core` Single-Parse `FileFacts` IR, Fused Rules, & Parallel Execution
 
-Pure-`S0` maintenance interlude ahead of Phases 6–10's multi-crate Rust expansion (`schema.rs`,
-expanded kernels, `fractal_math`, `fractal_formula`, `fractal_gpu`), reclaiming `tarski_core/src/`
-directory-stem headroom and eliminating cross-domain AST re-parsing across CLI and LSP.
+Pure-`S0` maintenance interlude ahead of Phases 6–11's multi-crate Rust expansion (`schema.rs`,
+`fractal_runtime`, `fractal_desktop`, expanded kernels, `fractal_math`, `fractal_formula`,
+`fractal_gpu`), reclaiming `tarski_core/src/` directory-stem headroom and eliminating cross-domain
+AST re-parsing across CLI and LSP.
 
 - [ ] **Single-parse `FileFacts` IR, fused `Rule` dispatcher, & parallel `RepoVfs` execution
       (`tools/tarski/`):**
@@ -166,6 +181,14 @@ directory-stem headroom and eliminating cross-domain AST re-parsing across CLI a
     `Arc<FileFacts>` in `tarski_lsp`'s `WorkspaceSession` so cross-file checks (`css-var-parity`,
     `proof-symbol-parity`, import graphs, `rust-test-only-pub`) update incrementally on single-file
     edits.
+  - **Unified `test-support-dag` & `test-no-cross-test-import` (Rust, TypeScript, & Python):**
+    Consume `FileFacts.imports` directly (deferred from post-`4a` to avoid a disposable
+    pre-`FileFacts` import scanner) to ban cross-test `*_test.* -> *_test.*` imports across Rust,
+    TypeScript, and Python (routing shared fixtures into `testing/`), forbid production imports of
+    `*_test.*` / `*_test/**` / `**/tests/**` / `**/testing/**` and `testing/*_test.* -> testing/*`
+    chains (bounding helper-test depth to `<= 1`), and verify Least-Common-Ancestor `testing/`
+    scoping (`dir/testing/*` outside `*_test/` and `tests/` imported by `>= 2` distinct sibling test
+    owners) across both CLI and live LSP diagnostics.
 
 ---
 
@@ -197,10 +220,11 @@ platforms, and stream multi-gigapixel exports without RAM blowups or premature s
     hostile PNG, URL, and file-export parsers land.
 - [ ] **Direct-to-disk server PNG exports & decoupled Save-Only Mode:**
   - Keep `fractal_engine` producing pure raw RGB pixel strips (`3 B/px`), using the small
-    `#![forbid(unsafe_code)]` pure-Rust `png` crate in native host crates (`fractal_server` and
-    Phase 10 CLI `fractal_gpu`, verified by exact Rust PNG round-trip decode tests in `just check`)
-    and native browser `CompressionStream("deflate")` / `OffscreenCanvas.convertToBlob` on
-    `fractal_wasm`.
+    `#![forbid(unsafe_code)]` pure-Rust `png` crate in native host crates (`fractal_server`, Phase 7
+    `fractal_desktop`, and Phase 11 CLI `fractal_gpu`—keeping OS persistence and streamed PNG export
+    helpers Tokio-free for shared reuse, verified by exact Rust PNG round-trip decode tests in
+    `just check`) and native browser `CompressionStream("deflate")` /
+    `OffscreenCanvas.convertToBlob` on `fractal_wasm`.
   - On `fractal_server`, stream Save-Only exports **directly to disk** inside a dedicated export
     directory (`--output-dir` CLI override, accepting only sanitized `[A-Za-z0-9_-]` filename stems
     over WebSocket via `.png.part` + `sync_all` + atomic rename and incrementing the server's
@@ -215,14 +239,51 @@ platforms, and stream multi-gigapixel exports without RAM blowups or premature s
 
 ---
 
-## Phase 7 — Expanded Built-In Fractals, `FloatExp` $2\times 2$ Real Jacobians, & Smith Division
+## Phase 7 — Native Rust Desktop App (`fractal_desktop`), `fractal_runtime`, & Headless CLI
+
+Ship a pure-Rust native desktop host once Phase 5's 5-tab layout/Shading cache and Phase 6's OS
+persistence/PNG exports settle—completing the four host archetypes (`page`, `server`, `desktop`, and
+headless `cli`) so Phases 8–11 enforce pure-Rust state seams and land across all hosts
+incrementally.
+
+- [ ] **Shared Tokio-free `fractal_runtime`, event-driven `winit` + `wgpu` shell, & headless CLI:**
+  - Extract `RenderHandle`, `Renderer`, and `ThreadWorker` out of `crates/fractal_server` (replacing
+    `tokio::sync::Notify` with a generic wake callback) into a small zero-async `fractal_runtime`
+    crate shared across `fractal_server`, `fractal_desktop`, and headless CLI.
+  - Build `fractal_desktop` inside an isolated `[workspace] exclude` native workspace (preserving
+    root `Cargo.lock` and `fractal_server` minimalism, with `release.yaml` desktop archives gated on
+    feature parity) on `winit` + `wgpu` with an event-driven `winit::event_loop::ControlFlow::Wait`
+    main loop (`0%` idle CPU/GPU; waking only on OS input, background `Renderer` dirty-tile events,
+    or active overlay/palette animations—generalizing cleanly to separate-thread fixed-timestep
+    physics for future `game-template` rewrites), uploading `SafeImage`'s `64x64` dirty tiles
+    directly via `queue.write_texture(...)` onto a persistent `GPUTexture` with zero
+    WebSocket/JS/WebView overhead, plus a headless CLI batch-export mode reusing Phase 6's streamed
+    `png` exporter.
+- [ ] **Shared-device native Rust GUI, pure-Rust state/design-token contracts, & host-parity sync:**
+  - Composite the native desktop UI on the **same `wgpu::Device` + `wgpu::Queue`** (eliminating GPU
+    contention when Phase 11 plugs `< 16 ms` time-sliced `wgpu` compute into the same persistent
+    `GPUTexture`), choosing between **`egui` (`egui-wgpu` + `egui::Painter` custom overlays)** for
+    full studio parity (rich text editing for Phase 9 `BigFloat` inputs & Phase 10 Formula Editor,
+    scroll panes, `AccessKit`) and a minimal hand-rolled WGSL instanced SDF 2D widget layer (closest
+    to `game-template`'s custom canvas widgets), while keeping `fractal-explorer-ui`'s lean zero-dep
+    HTML/CSS/TS UI intact for `page` and `server`.
+  - Keep authoritative commands, presets, undo/redo, persistence (`fractal_state::schema`), and
+    validation in pure Rust `fractal_state`, project a compact shared design-token contract
+    (`tarski emit-contracts` -> CSS variables + Rust `Theme` struct) instead of building a custom
+    CSS engine, wire desktop checks into `just` and CI, and update
+    `wire-protocol-and-fractals/SKILL.md` and `.agents/review_overlay.md` so Phases 8–11 land across
+    `page`, `server`, and `desktop` simultaneously.
+
+---
+
+## Phase 8 — Expanded Built-In Fractals, `FloatExp` $2\times 2$ Real Jacobians, & Smith Division
 
 Expand register-resident native kernels across non-holomorphic folding and convergent root-finding
 families ahead of deep-zoom perturbation and the general formula compiler.
 
 - [ ] **Escape-time & non-holomorphic folding kernels:** Add **Burning Ship** (using the upright
       conjugated recurrence `(|Re(z)| - i|Im(z)|)^2 + c` so it renders mast-up with bow on the left
-      at $\theta = 0$ under upward `+Im(c)`, while Phase 9 supports either sign), **Tricorn /
+      at $\theta = 0$ under upward `+Im(c)`, while Phase 10 supports either sign), **Tricorn /
       Mandelbar**, **Celtic**, and integer-power **Multibrot**—forcing `Scanline`
       (`effectiveStrategy`) across **Burning Ship, Tricorn, Celtic, and Newton** alike, and
       propagating a **shared-exponent `FloatExpJacobian` (`[f64; 4] + i32`)** for $2\times 2$ real
@@ -237,7 +298,7 @@ families ahead of deep-zoom perturbation and the general formula compiler.
 
 ---
 
-## Phase 8 — `fractal_math`, Pinned-Window BLA, Dual-Orbit Julia Rebasing, & Deep Zoom
+## Phase 9 — `fractal_math`, Pinned-Window BLA, Dual-Orbit Julia Rebasing, & Deep Zoom
 
 Extract a dedicated zero-dependency `fractal_math` crate and break past the `f64` precision floor
 (~`10^-15`) using Bilinear Approximation (BLA), critical-point dynamic rebasing, and memory-bounded
@@ -281,11 +342,11 @@ checkpoint orbit windows.
 
 ---
 
-## Phase 9 — `fractal_formula`, $O(M)$ Forward-Mode AD, Soundness Analysis, & CPU Bytecode VM
+## Phase 10 — `fractal_formula`, $O(M)$ Forward-Mode AD, Soundness Analysis, & CPU Bytecode VM
 
 Add a dedicated `fractal_formula` crate compiling user equations via $O(M)$ Forward-Mode Automatic
 Differentiation to a register/SIMD CPU Bytecode VM (keeping 100% of GPU shader emission deferred to
-Phase 10), paired with a wide Formula Drawer.
+Phase 11), paired with a wide Formula Drawer.
 
 - [ ] **Depth- & degree-bounded Pratt parser + $O(M)$ Forward-Mode AD over CSE/SSA DAG IR:**
   - Parse formulas with strict AST recursion, node, **and propagated total polynomial degree
@@ -315,20 +376,22 @@ Phase 10), paired with a wide Formula Drawer.
 
 ---
 
-## Phase 10 — Co-Located Browser WebGPU, `fractal_formula` Shader Code Generation, & Opt-In `fractal_gpu`
+## Phase 11 — Browser WebGPU, Native Desktop `wgpu` Compute, Shader Codegen, & `fractal_gpu`
 
 Consolidate 100% of GPU work at the end—accelerating built-in fractals, deep-zoom perturbation, `1x`
-re-shading, and `fractal_formula` SSA DAGs via browser WebGPU without WebSocket VRAM round-trips,
-`128 MiB` overflows, or TDR driver resets.
+re-shading, and `fractal_formula` SSA DAGs across browser WebGPU and Phase 7's native `wgpu` desktop
+host without WebSocket VRAM round-trips, `128 MiB` overflows, or TDR driver resets.
 
-- [ ] **Co-located uniform browser WebGPU, native desktop `BigFloat` orbit assist, & safe canvas
-      switching:**
-  - Run interactive GPU pixel rendering **100% uniformly in browser WebGPU** across both `src/web/`
-    and `src/server/` (eliminating `48`-bit `df64` vs. `53`-bit `f64` seams and PCIe/WebSocket
-    read-backs; on `src/server/`, `fractal_server` computes fast native 64-bit `BigFloat`
-    `ReferenceOrbit` and BLA windows and streams those compact `~4 MiB` tables to browser WebGPU),
-    while placing opt-in native `wgpu` in `[workspace] exclude` `fractal_gpu` strictly for headless
-    CLI, multi-gigapixel exports, and `just check-deep` shader parity CI tests.
+- [ ] **Co-located uniform browser WebGPU, native desktop `wgpu` compute, `BigFloat` orbit assist, &
+      safe canvas switching:**
+  - Run interactive browser GPU pixel rendering **100% uniformly in browser WebGPU** across both
+    `src/web/` and `src/server/` (eliminating `48`-bit `df64` vs. `53`-bit `f64` seams and
+    PCIe/WebSocket read-backs; on `src/server/`, `fractal_server` computes fast native 64-bit
+    `BigFloat` `ReferenceOrbit` and BLA windows and streams those compact `~4 MiB` tables to browser
+    WebGPU), while sharing the `[workspace] exclude` `fractal_gpu` native `wgpu` compute pipelines
+    directly inside Phase 7's `fractal_desktop` (on its existing `wgpu::Device` + persistent
+    `GPUTexture` without browser `128 MiB` storage-buffer caps) alongside headless CLI,
+    multi-gigapixel exports, and `just check-deep` shader parity CI tests.
   - Present via a persistent 8-bit RGBA `GPUTexture` and UV-reprojection blit shader (2D display
     reprojection stays deliberately deferred from `4a` to this WebGPU blit shader, consuming the
     80-byte frame header's `ack_seq` + `ViewportPose` `3x3` affine matrix for 120–240 Hz gestures

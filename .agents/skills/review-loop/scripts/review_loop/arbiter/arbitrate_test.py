@@ -162,6 +162,7 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
         "source_ids": ["D1"],
         "depends_on": [0, 1, 2, 9],
         "resolution_mode": "single_axis_commit",
+        "conviction": "strong",
         "severity": "medium",
         "file": "crates/app_server/src/main.rs:42",
         "related_files": ["crates/app_server/src/main.rs:48"],
@@ -255,6 +256,7 @@ def test_arbiter_vetoes_local_dry_regressions_projects_unified_options_and_caps_
   websocket_decision = outcome.needs_decision[0]
   assert websocket_decision["depends_on"] == []
   assert websocket_decision["resolution_mode"] == "single_axis_commit"
+  assert websocket_decision["conviction"] == "strong"
   assert websocket_decision["recommendation"] == "(Recommended) Cap WS frame size."
   assert websocket_decision["line_start"] == 42
   assert websocket_decision["line_end"] == 48
@@ -517,26 +519,31 @@ def test_unclosed_recommended_tags_multiline_files_and_label_bounds_keep_parity(
         "source_ids": ["D1"],
         "depends_on": [],
         "resolution_mode": "single_axis_commit",
+        "conviction": "toss_up",
         "severity": "medium",
         "file": "crates/app_core/\nsrc/a.rs",
-        "title": "Short fallback question with exact 226-char label",
+        "title": "Short fallback question with exact 220-char toss-up label",
         "question": "   Why?      ",
         "invariant_or_reachability": "Reachable",
-        "why": "Multi-line file key + exact schema max label",
+        "why": "Multi-line file key + exact schema max label under Toss-Up prefix",
         "specimen": "fn f() {}",
-        "options": _sample_options(exact_max_label, "Keep flat vector"),
+        "options": _sample_options(
+          f"(Toss-Up \u2014 Default) {exact_max_label}",
+          "Keep flat vector",
+        ),
         "promote_to": "none",
       },
       {
         "source_ids": ["D1"],
         "depends_on": [],
         "resolution_mode": "single_axis_commit",
+        "conviction": "toss_up",
         "severity": "medium",
         "file": "crates/app_core/src/a.rs",
-        "title": "227-char unprefixed label exceeds post-prefix 240-char cap",
+        "title": "221-char unprefixed label exceeds post-prefix 240-char cap under Toss-Up",
         "question": "Which approach should this module use?",
         "invariant_or_reachability": "Reachable",
-        "why": "227 + 14 == 241 > 240",
+        "why": "221 + 20 == 241 > 240",
         "specimen": "fn f() {}",
         "options": _sample_options(over_max_label, "Keep flat vector"),
         "promote_to": "none",
@@ -553,7 +560,11 @@ def test_unclosed_recommended_tags_multiline_files_and_label_bounds_keep_parity(
 
   exact_bound = outcome.needs_decision[1]
   assert "\n" not in str(exact_bound["question"])
+  assert exact_bound["conviction"] == "toss_up"
+  assert str(exact_bound["recommendation"]).startswith("(Toss-Up \u2014 Default) ")
   assert len(str(exact_bound["recommendation"])) == MAX_OPTION_CHARS
+  tradeoffs = cast("list[dict[str, str]]", exact_bound["option_tradeoffs"])
+  assert tradeoffs[0]["option"] == exact_bound["recommendation"]
   assert exact_bound["resolution_mode"] == "single_axis_commit"
   verdict = ask_guard.evaluate_questions(
     [
@@ -567,7 +578,9 @@ def test_unclosed_recommended_tags_multiline_files_and_label_bounds_keep_parity(
   assert verdict.decision == "allow", verdict.reason
 
   over_bound = outcome.needs_decision[2]
+  assert over_bound["conviction"] == "toss_up"
   assert over_bound["resolution_mode"] == "open_frame"
+  assert outcome.needs_decision[0]["conviction"] == "lean"
 
 
 def test_promoted_macro_auto_fixes_avoid_duplicated_reachability_and_fuse_with_tactical() -> None:
