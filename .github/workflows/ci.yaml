@@ -28,7 +28,7 @@ env:
   UV_VERSION: 0.13.13
 
 jobs:
-  # Determine which jobs need to run and verify ci.yaml matches ci.toml
+  # Determine which jobs need to run and verify generated workflows match ci.toml
   determine-which-jobs:
     name: 🔮 determine-which-jobs / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -40,18 +40,18 @@ jobs:
       check-format-rust: ${{ steps.detect.outputs.check-format-rust }}
       check-format-toml: ${{ steps.detect.outputs.check-format-toml }}
       check-tarski: ${{ steps.detect.outputs.check-tarski }}
-      check-tarski-windows: ${{ steps.detect.outputs.check-tarski-windows }}
-      check-tarski-macos: ${{ steps.detect.outputs.check-tarski-macos }}
       check-architecture: ${{ steps.detect.outputs.check-architecture }}
       check-thresholds: ${{ steps.detect.outputs.check-thresholds }}
       check-lint-css: ${{ steps.detect.outputs.check-lint-css }}
       check-lint-html: ${{ steps.detect.outputs.check-lint-html }}
       check-lint-ts: ${{ steps.detect.outputs.check-lint-ts }}
+      check-lint-ts-ast: ${{ steps.detect.outputs.check-lint-ts-ast }}
       check-lint-markdown: ${{ steps.detect.outputs.check-lint-markdown }}
       check-lint-python: ${{ steps.detect.outputs.check-lint-python }}
+      check-lint-python-ast: ${{ steps.detect.outputs.check-lint-python-ast }}
       check-lint-rust: ${{ steps.detect.outputs.check-lint-rust }}
-      check-lint-rust-windows: ${{ steps.detect.outputs.check-lint-rust-windows }}
-      check-lint-rust-macos: ${{ steps.detect.outputs.check-lint-rust-macos }}
+      check-lint-wasm: ${{ steps.detect.outputs.check-lint-wasm }}
+      check-doc-rust: ${{ steps.detect.outputs.check-doc-rust }}
       check-lint-rust-ast: ${{ steps.detect.outputs.check-lint-rust-ast }}
       check-lint-toml: ${{ steps.detect.outputs.check-lint-toml }}
       check-lint-workflows: ${{ steps.detect.outputs.check-lint-workflows }}
@@ -59,29 +59,39 @@ jobs:
       check-types-python: ${{ steps.detect.outputs.check-types-python }}
       check-types-ts: ${{ steps.detect.outputs.check-types-ts }}
       check-tests-python: ${{ steps.detect.outputs.check-tests-python }}
-      check-tests-python-windows: ${{ steps.detect.outputs.check-tests-python-windows }}
-      check-tests-python-macos: ${{ steps.detect.outputs.check-tests-python-macos }}
       check-tests-rust: ${{ steps.detect.outputs.check-tests-rust }}
-      check-tests-rust-windows: ${{ steps.detect.outputs.check-tests-rust-windows }}
-      check-tests-rust-macos: ${{ steps.detect.outputs.check-tests-rust-macos }}
       check-miri: ${{ steps.detect.outputs.check-miri }}
-      check-miri-windows: ${{ steps.detect.outputs.check-miri-windows }}
-      check-miri-macos: ${{ steps.detect.outputs.check-miri-macos }}
       check-deep-native: ${{ steps.detect.outputs.check-deep-native }}
-      check-deep-native-windows: ${{ steps.detect.outputs.check-deep-native-windows }}
-      check-deep-native-macos: ${{ steps.detect.outputs.check-deep-native-macos }}
       check-deep-wasm: ${{ steps.detect.outputs.check-deep-wasm }}
       check-mutants: ${{ steps.detect.outputs.check-mutants }}
       check-mutants-tarski: ${{ steps.detect.outputs.check-mutants-tarski }}
       check-tests-ui: ${{ steps.detect.outputs.check-tests-ui }}
-      check-tests-ui-windows: ${{ steps.detect.outputs.check-tests-ui-windows }}
-      check-tests-ui-macos: ${{ steps.detect.outputs.check-tests-ui-macos }}
       check-tests-vsix: ${{ steps.detect.outputs.check-tests-vsix }}
-      check-tests-vsix-windows: ${{ steps.detect.outputs.check-tests-vsix-windows }}
-      check-tests-vsix-macos: ${{ steps.detect.outputs.check-tests-vsix-macos }}
-      build-release: ${{ steps.detect.outputs.build-release }}
-      build-release-windows: ${{ steps.detect.outputs.build-release-windows }}
-      build-release-macos: ${{ steps.detect.outputs.build-release-macos }}
+      check-bundle: ${{ steps.detect.outputs.check-bundle }}
+      lane-s0-tarski: ${{ steps.detect.outputs.lane-s0-tarski }}
+      lane-s0-tarski-windows: ${{ steps.detect.outputs.lane-s0-tarski-windows }}
+      lane-s0-tarski-macos: ${{ steps.detect.outputs.lane-s0-tarski-macos }}
+      lane-tarski: ${{ steps.detect.outputs.lane-tarski }}
+      lane-node: ${{ steps.detect.outputs.lane-node }}
+      lane-vsix-windows: ${{ steps.detect.outputs.lane-vsix-windows }}
+      lane-vsix-macos: ${{ steps.detect.outputs.lane-vsix-macos }}
+      lane-python: ${{ steps.detect.outputs.lane-python }}
+      lane-pytest: ${{ steps.detect.outputs.lane-pytest }}
+      lane-pytest-windows: ${{ steps.detect.outputs.lane-pytest-windows }}
+      lane-pytest-macos: ${{ steps.detect.outputs.lane-pytest-macos }}
+      lane-rust: ${{ steps.detect.outputs.lane-rust }}
+      lane-rust-windows: ${{ steps.detect.outputs.lane-rust-windows }}
+      lane-rust-macos: ${{ steps.detect.outputs.lane-rust-macos }}
+      lane-deep-native: ${{ steps.detect.outputs.lane-deep-native }}
+      lane-deep-native-windows: ${{ steps.detect.outputs.lane-deep-native-windows }}
+      lane-deep-native-macos: ${{ steps.detect.outputs.lane-deep-native-macos }}
+      lane-deep-wasm: ${{ steps.detect.outputs.lane-deep-wasm }}
+      lane-miri: ${{ steps.detect.outputs.lane-miri }}
+      lane-bundle: ${{ steps.detect.outputs.lane-bundle }}
+      lane-bundle-windows: ${{ steps.detect.outputs.lane-bundle-windows }}
+      lane-bundle-macos: ${{ steps.detect.outputs.lane-bundle-macos }}
+      lane-mutants: ${{ steps.detect.outputs.lane-mutants }}
+      lane-s0-mutants: ${{ steps.detect.outputs.lane-s0-mutants }}
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,7 +103,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           install-deps: "false"
-      - name: 🔒 Verify ci.yaml matches ci.toml
+      - name: 🔒 Verify generated workflows match ci.toml
         run: |
           python -m tools.ci.generator --check
       - name: 🔮 Detect changed dependencies
@@ -101,770 +111,882 @@ jobs:
         run: |
           python -m tools.ci.detect
 
-  check-spelling:
-    name: 📖 check-spelling / 🐧 ubuntu
+  s0-tarski:
+    name: 🥞 s0-tarski / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-s0-tarski == 'true'
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable (tarski cache)
+        id: setup-rust-tarski
+        uses: $/.github/actions/setup-rust
+        with:
+          cache-shared-key: tarski-debug
+          cache-workspaces: tools/tarski -> target
+      - name: 🧪 Set up cargo-nextest
+        id: setup-cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: 🥞 Verify and build Stratum S0 (tarski)
+        id: check-tarski
+        env:
+          CLIPPY_CONF_DIR: .
+        run: |
+          cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
+          cargo test --doc --locked --manifest-path tools/tarski/Cargo.toml --workspace
+          cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
+      - name: 💾 Cache prebuilt tarski binary
+        id: save-tarski
+        if: steps.check-tarski.outcome == 'success'
+        uses: $/.github/actions/setup-tarski
+        with:
+          mode: save
+
+  s0-tarski-windows:
+    name: 🥞 s0-tarski / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-s0-tarski-windows == 'true'
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable (tarski cache)
+        id: setup-rust-tarski
+        uses: $/.github/actions/setup-rust
+        with:
+          cache-shared-key: tarski-debug
+          cache-workspaces: tools/tarski -> target
+      - name: 🧪 Set up cargo-nextest
+        id: setup-cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: 🥞 Verify and build Stratum S0 (tarski)
+        id: check-tarski
+        env:
+          CLIPPY_CONF_DIR: .
+        run: |
+          cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
+          cargo test --doc --locked --manifest-path tools/tarski/Cargo.toml --workspace
+          cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
+      - name: 💾 Cache prebuilt tarski binary
+        id: save-tarski
+        if: steps.check-tarski.outcome == 'success'
+        uses: $/.github/actions/setup-tarski
+        with:
+          mode: save
+
+  s0-tarski-macos:
+    name: 🥞 s0-tarski / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 20
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-s0-tarski-macos == 'true'
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust stable (tarski cache)
+        id: setup-rust-tarski
+        uses: $/.github/actions/setup-rust
+        with:
+          cache-shared-key: tarski-debug
+          cache-workspaces: tools/tarski -> target
+      - name: 🧪 Set up cargo-nextest
+        id: setup-cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: 🥞 Verify and build Stratum S0 (tarski)
+        id: check-tarski
+        env:
+          CLIPPY_CONF_DIR: .
+        run: |
+          cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
+          cargo test --doc --locked --manifest-path tools/tarski/Cargo.toml --workspace
+          cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
+      - name: 💾 Cache prebuilt tarski binary
+        id: save-tarski
+        if: steps.check-tarski.outcome == 'success'
+        uses: $/.github/actions/setup-tarski
+        with:
+          mode: save
+
+  tarski:
+    name: 🏛️ tarski / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - s0-tarski
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.lane-tarski == 'true' &&
+      (needs.s0-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true')
+    env:
+      TARSKI_BIN: tools/tarski/target/debug/tarski
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt tarski
+        id: setup-tarski
+        uses: $/.github/actions/setup-tarski
+      - name: 🧭 Verify topology, contracts, and proof-ref parity (tarski)
+        id: check-architecture
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-architecture == 'true' &&
+          steps.setup-tarski.outcome == 'success'
+        run: |
+          ./tools/tarski/target/debug/tarski check --domain=topology,proofs
+      - name: 📏 Check S1 threshold ceilings (tarski)
+        id: check-thresholds
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-thresholds == 'true' &&
+          steps.setup-tarski.outcome == 'success'
+        run: |
+          ./tools/tarski/target/debug/tarski check-thresholds
+      - name: ✨ Check lint (S0 CSS)
+        id: check-lint-css
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-css == 'true' &&
+          steps.setup-tarski.outcome == 'success'
+        run: |
+          ./tools/tarski/target/debug/tarski check --domain=css
+      - name: ✨ Check lint (S0 strict HTML)
+        id: check-lint-html
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-html == 'true' &&
+          steps.setup-tarski.outcome == 'success'
+        run: |
+          ./tools/tarski/target/debug/tarski check --domain=html
+      - name: ✨ Check lint (S0 TS AST)
+        id: check-lint-ts-ast
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-ts-ast == 'true' &&
+          steps.setup-tarski.outcome == 'success'
+        run: |
+          ./tools/tarski/target/debug/tarski check --domain=ts
+      - name: ✨ Check lint (S0 Python AST)
+        id: check-lint-python-ast
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-python-ast == 'true' &&
+          steps.setup-tarski.outcome == 'success'
+        run: |
+          ./tools/tarski/target/debug/tarski check --domain=python
+      - name: ✨ Check lint (S0 Rust outline & hygiene)
+        id: check-lint-rust-ast
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-rust-ast == 'true' &&
+          steps.setup-tarski.outcome == 'success'
+        run: |
+          ./tools/tarski/target/debug/tarski check --domain=rust
+      - name: 📋 Summarize lane checks
+        if: always()
+        env:
+          OUTCOME_CHECK_ARCHITECTURE: ${{ steps.check-architecture.outcome }}
+          OUTCOME_CHECK_THRESHOLDS: ${{ steps.check-thresholds.outcome }}
+          OUTCOME_CHECK_LINT_CSS: ${{ steps.check-lint-css.outcome }}
+          OUTCOME_CHECK_LINT_HTML: ${{ steps.check-lint-html.outcome }}
+          OUTCOME_CHECK_LINT_TS_AST: ${{ steps.check-lint-ts-ast.outcome }}
+          OUTCOME_CHECK_LINT_PYTHON_AST: ${{ steps.check-lint-python-ast.outcome }}
+          OUTCOME_CHECK_LINT_RUST_AST: ${{ steps.check-lint-rust-ast.outcome }}
+        run: |
+          _badge() {
+            if [ "$1" = "success" ]; then printf '✅ Passed'
+            elif [ "$1" = "failure" ]; then printf '❌ Failed'
+            elif [ "$1" = "cancelled" ]; then printf '⏹️ Cancelled'
+            else printf '⏭️ Skipped'
+            fi
+          }
+          {
+            printf '### %s `%s` / %s\n' '🏛️' tarski '🐧 ubuntu'
+            echo ""
+            echo "| Check | Outcome |"
+            echo "| :--- | :--- |"
+            printf '| %s `%s` | %s |\n' '🧭' check-architecture "$(_badge "${OUTCOME_CHECK_ARCHITECTURE:-skipped}")"
+            printf '| %s `%s` | %s |\n' '📏' check-thresholds "$(_badge "${OUTCOME_CHECK_THRESHOLDS:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🎨' check-lint-css "$(_badge "${OUTCOME_CHECK_LINT_CSS:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🌐' check-lint-html "$(_badge "${OUTCOME_CHECK_LINT_HTML:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🧱' check-lint-ts-ast "$(_badge "${OUTCOME_CHECK_LINT_TS_AST:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🐍' check-lint-python-ast "$(_badge "${OUTCOME_CHECK_LINT_PYTHON_AST:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🦴' check-lint-rust-ast "$(_badge "${OUTCOME_CHECK_LINT_RUST_AST:-skipped}")"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  node:
+    name: 🐸 node / 🐧 ubuntu
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: determine-which-jobs
-    if: needs.determine-which-jobs.outputs.check-spelling == 'true'
+    if: needs.determine-which-jobs.outputs.lane-node == 'true'
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: 🐸 Set up Node.js
+        id: setup-node
         uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
+      - name: 🐍 Set up Python
+        id: setup-python
+        if: needs.determine-which-jobs.outputs.check-tests-vsix == 'true'
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
       - name: 📖 Check spelling (cspell)
+        id: check-spelling
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-spelling == 'true' &&
+          steps.setup-node.outcome == 'success'
         run: |
           npx cspell "**" --no-progress --show-suggestions --cache --cache-location .cache/cspell
+      - name: 🧹 Check format (oxfmt)
+        id: check-format-oxfmt
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-format-oxfmt == 'true' &&
+          steps.setup-node.outcome == 'success'
+        run: |
+          npx oxfmt . --check
+      - name: ✨ Check lint (oxlint & knip)
+        id: check-lint-ts
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-ts == 'true' &&
+          steps.setup-node.outcome == 'success'
+        run: |
+          npx oxlint .
+          npx knip
+          npx knip --production
+      - name: 🗿 Check types (tsc)
+        id: check-types-ts
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-types-ts == 'true' &&
+          steps.setup-node.outcome == 'success'
+        run: |
+          npx tsc -b fractal-explorer-ui/tsconfig.json tools/vscode-tarski/tsconfig.json
+      - name: ⚗️ Run UI unit tests
+        id: check-tests-ui
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
+          steps.setup-node.outcome == 'success'
+        run: |
+          node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"
+      - name: ⚗️ Run VS Code extension and VSIX packaging tests
+        id: check-tests-vsix
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-tests-vsix == 'true' &&
+          steps.setup-node.outcome == 'success' &&
+          steps.setup-python.outcome == 'success'
+        run: |
+          npx tsc -b tools/vscode-tarski/tsconfig.json
+          node --test "tools/vscode-tarski/src/**/*_test.ts"
+          uv run --locked python -m tools.tasks.package_vsix --verify
+      - name: 📋 Summarize lane checks
+        if: always()
+        env:
+          OUTCOME_CHECK_SPELLING: ${{ steps.check-spelling.outcome }}
+          OUTCOME_CHECK_FORMAT_OXFMT: ${{ steps.check-format-oxfmt.outcome }}
+          OUTCOME_CHECK_LINT_TS: ${{ steps.check-lint-ts.outcome }}
+          OUTCOME_CHECK_TYPES_TS: ${{ steps.check-types-ts.outcome }}
+          OUTCOME_CHECK_TESTS_UI: ${{ steps.check-tests-ui.outcome }}
+          OUTCOME_CHECK_TESTS_VSIX: ${{ steps.check-tests-vsix.outcome }}
+        run: |
+          _badge() {
+            if [ "$1" = "success" ]; then printf '✅ Passed'
+            elif [ "$1" = "failure" ]; then printf '❌ Failed'
+            elif [ "$1" = "cancelled" ]; then printf '⏹️ Cancelled'
+            else printf '⏭️ Skipped'
+            fi
+          }
+          {
+            printf '### %s `%s` / %s\n' '🐸' node '🐧 ubuntu'
+            echo ""
+            echo "| Check | Outcome |"
+            echo "| :--- | :--- |"
+            printf '| %s `%s` | %s |\n' '📖' check-spelling "$(_badge "${OUTCOME_CHECK_SPELLING:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🐂' check-format-oxfmt "$(_badge "${OUTCOME_CHECK_FORMAT_OXFMT:-skipped}")"
+            printf '| %s `%s` | %s |\n' '⚡' check-lint-ts "$(_badge "${OUTCOME_CHECK_LINT_TS:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🔷' check-types-ts "$(_badge "${OUTCOME_CHECK_TYPES_TS:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🧪' check-tests-ui "$(_badge "${OUTCOME_CHECK_TESTS_UI:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🧩' check-tests-vsix "$(_badge "${OUTCOME_CHECK_TESTS_VSIX:-skipped}")"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
-  check-format-oxfmt:
-    name: 🧚 check-format-oxfmt / 🐧 ubuntu
-    runs-on: ubuntu-latest
+  vsix-windows:
+    name: 🧩 vsix / 🖼️ windows
+    runs-on: windows-latest
     timeout-minutes: 15
     needs: determine-which-jobs
-    if: needs.determine-which-jobs.outputs.check-format-oxfmt == 'true'
+    if: needs.determine-which-jobs.outputs.lane-vsix-windows == 'true'
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: 🐸 Set up Node.js
+        id: setup-node
         uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: 🧹 Check format (oxfmt)
+      - name: 🐍 Set up Python
+        id: setup-python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚗️ Run VS Code extension and VSIX packaging tests
         run: |
-          npx oxfmt . --check
+          npx tsc -b tools/vscode-tarski/tsconfig.json
+          node --test "tools/vscode-tarski/src/**/*_test.ts"
+          uv run --locked python -m tools.tasks.package_vsix --verify
 
-  check-format-python:
-    name: 🐍 check-format-python / 🐧 ubuntu
+  vsix-macos:
+    name: 🧩 vsix / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-vsix-macos == 'true'
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        id: setup-node
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🐍 Set up Python
+        id: setup-python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚗️ Run VS Code extension and VSIX packaging tests
+        run: |
+          npx tsc -b tools/vscode-tarski/tsconfig.json
+          node --test "tools/vscode-tarski/src/**/*_test.ts"
+          uv run --locked python -m tools.tasks.package_vsix --verify
+
+  python:
+    name: 🐍 python / 🐧 ubuntu
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: determine-which-jobs
-    if: needs.determine-which-jobs.outputs.check-format-python == 'true'
+    if: needs.determine-which-jobs.outputs.lane-python == 'true'
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: 🐍 Set up Python
+        id: setup-python
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
       - name: 🧹 Check format (ruff)
+        id: check-format-python
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-format-python == 'true' &&
+          steps.setup-python.outcome == 'success'
         run: |
           uv run --locked ruff format . --check
+      - name: ✨ Check lint (ruff)
+        id: check-lint-python
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-python == 'true' &&
+          steps.setup-python.outcome == 'success'
+        run: |
+          uv run --locked ruff check .
+      - name: 🗿 Check types (basedpyright)
+        id: check-types-python
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-types-python == 'true' &&
+          steps.setup-python.outcome == 'success'
+        run: |
+          uv run --locked basedpyright
+      - name: 🧹 Check format (tombi)
+        id: check-format-toml
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-format-toml == 'true' &&
+          steps.setup-python.outcome == 'success'
+        run: |
+          uv run --locked tombi format --check
+      - name: ✨ Check lint (tombi)
+        id: check-lint-toml
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-toml == 'true' &&
+          steps.setup-python.outcome == 'success'
+        run: |
+          uv run --locked tombi lint --error-on-warnings
+      - name: ✨ Check lint (rumdl)
+        id: check-lint-markdown
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-markdown == 'true' &&
+          steps.setup-python.outcome == 'success'
+        run: |
+          uv run --locked rumdl check . --deny-config-warnings
+      - name: 🔒 Check lint (zizmor)
+        id: check-lint-workflows
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-workflows == 'true' &&
+          steps.setup-python.outcome == 'success'
+        run: |
+          uv run --locked zizmor --offline .github
+      - name: 📋 Summarize lane checks
+        if: always()
+        env:
+          OUTCOME_CHECK_FORMAT_PYTHON: ${{ steps.check-format-python.outcome }}
+          OUTCOME_CHECK_LINT_PYTHON: ${{ steps.check-lint-python.outcome }}
+          OUTCOME_CHECK_TYPES_PYTHON: ${{ steps.check-types-python.outcome }}
+          OUTCOME_CHECK_FORMAT_TOML: ${{ steps.check-format-toml.outcome }}
+          OUTCOME_CHECK_LINT_TOML: ${{ steps.check-lint-toml.outcome }}
+          OUTCOME_CHECK_LINT_MARKDOWN: ${{ steps.check-lint-markdown.outcome }}
+          OUTCOME_CHECK_LINT_WORKFLOWS: ${{ steps.check-lint-workflows.outcome }}
+        run: |
+          _badge() {
+            if [ "$1" = "success" ]; then printf '✅ Passed'
+            elif [ "$1" = "failure" ]; then printf '❌ Failed'
+            elif [ "$1" = "cancelled" ]; then printf '⏹️ Cancelled'
+            else printf '⏭️ Skipped'
+            fi
+          }
+          {
+            printf '### %s `%s` / %s\n' '🐍' python '🐧 ubuntu'
+            echo ""
+            echo "| Check | Outcome |"
+            echo "| :--- | :--- |"
+            printf '| %s `%s` | %s |\n' '🧹' check-format-python "$(_badge "${OUTCOME_CHECK_FORMAT_PYTHON:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🤵' check-lint-python "$(_badge "${OUTCOME_CHECK_LINT_PYTHON:-skipped}")"
+            printf '| %s `%s` | %s |\n' '⌨️' check-types-python "$(_badge "${OUTCOME_CHECK_TYPES_PYTHON:-skipped}")"
+            printf '| %s `%s` | %s |\n' '📐' check-format-toml "$(_badge "${OUTCOME_CHECK_FORMAT_TOML:-skipped}")"
+            printf '| %s `%s` | %s |\n' '👷' check-lint-toml "$(_badge "${OUTCOME_CHECK_LINT_TOML:-skipped}")"
+            printf '| %s `%s` | %s |\n' '👩‍💼' check-lint-markdown "$(_badge "${OUTCOME_CHECK_LINT_MARKDOWN:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🔒' check-lint-workflows "$(_badge "${OUTCOME_CHECK_LINT_WORKFLOWS:-skipped}")"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
-  check-format-rust:
-    name: 🦀 check-format-rust / 🐧 ubuntu
+  pytest:
+    name: 🧫 pytest / 🐧 ubuntu
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - s0-tarski
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.lane-pytest == 'true' &&
+      (needs.s0-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true')
+    env:
+      TARSKI_BIN: tools/tarski/target/debug/tarski
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt tarski
+        id: setup-tarski
+        uses: $/.github/actions/setup-tarski
+      - name: 🐍 Set up Python
+        id: setup-python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚡ Set up just
+        id: setup-just
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: just@1.59.0
+      - name: ⚗️ Run Python unit tests
+        run: |
+          uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
+
+  pytest-windows:
+    name: 🧫 pytest / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - s0-tarski-windows
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.lane-pytest-windows == 'true' &&
+      (needs.s0-tarski-windows.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true')
+    env:
+      TARSKI_BIN: tools/tarski/target/debug/tarski.exe
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt tarski
+        id: setup-tarski
+        uses: $/.github/actions/setup-tarski
+      - name: 🐍 Set up Python
+        id: setup-python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚡ Set up just
+        id: setup-just
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: just@1.59.0
+      - name: ⚗️ Run Python unit tests
+        run: |
+          uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
+
+  pytest-macos:
+    name: 🧫 pytest / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs:
+      - determine-which-jobs
+      - s0-tarski-macos
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.lane-pytest-macos == 'true' &&
+      (needs.s0-tarski-macos.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true')
+    env:
+      TARSKI_BIN: tools/tarski/target/debug/tarski
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🏛️ Set up prebuilt tarski
+        id: setup-tarski
+        uses: $/.github/actions/setup-tarski
+      - name: 🐍 Set up Python
+        id: setup-python
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          uv-version: ${{ env.UV_VERSION }}
+      - name: ⚡ Set up just
+        id: setup-just
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: just@1.59.0
+      - name: ⚗️ Run Python unit tests
+        run: |
+          uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
+
+  rust:
+    name: 🦀 rust / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: determine-which-jobs
-    if: needs.determine-which-jobs.outputs.check-format-rust == 'true'
+    if: needs.determine-which-jobs.outputs.lane-rust == 'true'
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: 🦀 Set up Rust nightly rustfmt
+        id: setup-rust-fmt
+        if: needs.determine-which-jobs.outputs.check-format-rust == 'true'
         uses: $/.github/actions/setup-rust
         with:
           toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
           components: rustfmt
           cache: "false"
-      - name: 🧹 Check format (rustfmt)
-        run: |
-          cargo +nightly-2026-12-03 fmt -- --check
-          cargo +nightly-2026-12-03 fmt --manifest-path tools/tarski/Cargo.toml -- --check
-
-  check-format-toml:
-    name: 📐 check-format-toml / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs: determine-which-jobs
-    if: needs.determine-which-jobs.outputs.check-format-toml == 'true'
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: 🧹 Check format (tombi)
-        run: |
-          uv run --locked tombi format --check
-
-  check-tarski:
-    name: 🏛️ check-tarski / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tarski == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
-    env:
-      CLIPPY_CONF_DIR: .
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust stable clippy (tarski cache)
-        uses: $/.github/actions/setup-rust
-        with:
-          components: clippy
-          cache-shared-key: tarski-debug
-          cache-workspaces: tools/tarski -> target
-      - name: 🧪 Set up cargo-nextest
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: 🏛️ Verify and build Stratum S0 (tarski)
-        run: |
-          cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
-          cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
-          cargo test --doc --locked --manifest-path tools/tarski/Cargo.toml --workspace
-          cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
-      - name: ⬆️ Upload prebuilt tarski binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tarski-ubuntu-latest
-          path: tools/tarski/target/debug/tarski
-          if-no-files-found: error
-          retention-days: 1
-
-  check-tarski-windows:
-    name: 🏛️ check-tarski / 🖼️ windows
-    runs-on: windows-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tarski-windows == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
-    env:
-      CLIPPY_CONF_DIR: .
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust stable clippy (tarski cache)
-        uses: $/.github/actions/setup-rust
-        with:
-          components: clippy
-          cache-shared-key: tarski-debug
-          cache-workspaces: tools/tarski -> target
-      - name: 🧪 Set up cargo-nextest
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: 🏛️ Verify and build Stratum S0 (tarski)
-        run: |
-          cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
-          cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
-          cargo test --doc --locked --manifest-path tools/tarski/Cargo.toml --workspace
-          cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
-      - name: ⬆️ Upload prebuilt tarski binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tarski-windows-latest
-          path: tools/tarski/target/debug/tarski.exe
-          if-no-files-found: error
-          retention-days: 1
-
-  check-tarski-macos:
-    name: 🏛️ check-tarski / 🍏 macos
-    runs-on: macos-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tarski-macos == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
-    env:
-      CLIPPY_CONF_DIR: .
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust stable clippy (tarski cache)
-        uses: $/.github/actions/setup-rust
-        with:
-          components: clippy
-          cache-shared-key: tarski-debug
-          cache-workspaces: tools/tarski -> target
-      - name: 🧪 Set up cargo-nextest
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: 🏛️ Verify and build Stratum S0 (tarski)
-        run: |
-          cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings
-          cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-          cargo nextest run --locked --config-file .config/nextest.toml --manifest-path tools/tarski/Cargo.toml --workspace
-          cargo test --doc --locked --manifest-path tools/tarski/Cargo.toml --workspace
-          cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
-      - name: ⬆️ Upload prebuilt tarski binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tarski-macos-latest
-          path: tools/tarski/target/debug/tarski
-          if-no-files-found: error
-          retention-days: 1
-
-  check-architecture:
-    name: 🧭 check-architecture / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-architecture == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski.result == 'success'
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-ubuntu-latest
-      - name: 🧭 Verify topology, contracts, and proof-ref parity (tarski)
-        run: |
-          ./tools/tarski/target/debug/tarski check --domain=topology,proofs
-
-  check-thresholds:
-    name: 📏 check-thresholds / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-thresholds == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski.result == 'success'
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-ubuntu-latest
-      - name: 📏 Check S1 threshold ceilings (tarski)
-        run: |
-          ./tools/tarski/target/debug/tarski check-thresholds
-
-  check-lint-css:
-    name: 🎨 check-lint-css / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-css == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski.result == 'success'
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-ubuntu-latest
-      - name: ✨ Check lint (S0 CSS)
-        run: |
-          ./tools/tarski/target/debug/tarski check --domain=css
-
-  check-lint-html:
-    name: 🌐 check-lint-html / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-html == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski.result == 'success'
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-ubuntu-latest
-      - name: ✨ Check lint (S0 strict HTML)
-        run: |
-          ./tools/tarski/target/debug/tarski check --domain=html
-
-  check-lint-ts:
-    name: ⚡ check-lint-ts / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-ts == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski.result == 'success'
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-ubuntu-latest
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ✨ Check lint (oxlint, knip, & S0 TS AST)
-        run: |
-          npx oxlint .
-          npx knip
-          npx knip --production
-          ./tools/tarski/target/debug/tarski check --domain=ts
-
-  check-lint-markdown:
-    name: 👩‍💼 check-lint-markdown / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-markdown == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: ✨ Check lint (rumdl)
-        run: |
-          uv run --locked rumdl check . --deny-config-warnings
-
-  check-lint-python:
-    name: 🤵 check-lint-python / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-python
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-python == 'true' &&
-      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski.result == 'success'
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-ubuntu-latest
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: ✨ Check lint (ruff & S0 Python AST)
-        run: |
-          uv run --locked ruff check .
-          ./tools/tarski/target/debug/tarski check --domain=python
-
-  check-lint-rust:
-    name: 🔎 check-lint-rust / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
-    env:
-      CLIPPY_CONF_DIR: .
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust stable clippy
-        uses: $/.github/actions/setup-rust
-        with:
-          components: clippy
-      - name: ✨ Check lint (clippy & rustdoc)
-        run: |
-          cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -p fractal_wasm --lib --examples -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown --config "target.wasm32-unknown-unknown.rustflags=['-C','target-feature=+simd128']" -p fractal_engine -p fractal_wasm --lib -- -D warnings
-          cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-
-  check-lint-rust-windows:
-    name: 🔎 check-lint-rust / 🖼️ windows
-    runs-on: windows-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-rust-windows == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
-    env:
-      CLIPPY_CONF_DIR: .
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust stable clippy
-        uses: $/.github/actions/setup-rust
-        with:
-          components: clippy
-      - name: ✨ Check lint (clippy & rustdoc)
-        run: |
-          cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -p fractal_wasm --lib --examples -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown --config "target.wasm32-unknown-unknown.rustflags=['-C','target-feature=+simd128']" -p fractal_engine -p fractal_wasm --lib -- -D warnings
-          cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-
-  check-lint-rust-macos:
-    name: 🔎 check-lint-rust / 🍏 macos
-    runs-on: macos-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-rust-macos == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
-    env:
-      CLIPPY_CONF_DIR: .
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust stable clippy
-        uses: $/.github/actions/setup-rust
-        with:
-          components: clippy
-      - name: ✨ Check lint (clippy & rustdoc)
-        run: |
-          cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -p fractal_wasm --lib --examples -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown --config "target.wasm32-unknown-unknown.rustflags=['-C','target-feature=+simd128']" -p fractal_engine -p fractal_wasm --lib -- -D warnings
-          cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
-
-  check-lint-rust-ast:
-    name: 📐 check-lint-rust-ast / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-rust-ast == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski.result == 'success'
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-ubuntu-latest
-      - name: ✨ Check lint (S0 Rust outline & hygiene)
-        run: |
-          ./tools/tarski/target/debug/tarski check --domain=rust
-
-  check-lint-toml:
-    name: 👷 check-lint-toml / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-toml
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-toml == 'true' &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: ✨ Check lint (tombi)
-        run: |
-          uv run --locked tombi lint --error-on-warnings
-
-  check-lint-workflows:
-    name: 🔒 check-lint-workflows / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-lint-workflows == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: 🔒 Check lint (zizmor)
-        run: |
-          uv run --locked zizmor --offline .github
-
-  check-deny:
-    name: 🛡️ check-deny / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-toml
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-deny == 'true' &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: 🦀 Set up Rust stable
+        id: setup-rust
+        if: |
+          needs.determine-which-jobs.outputs.check-deny == 'true' ||
+          needs.determine-which-jobs.outputs.check-lint-rust == 'true' ||
+          needs.determine-which-jobs.outputs.check-lint-wasm == 'true' ||
+          needs.determine-which-jobs.outputs.check-doc-rust == 'true' ||
+          needs.determine-which-jobs.outputs.check-tests-rust == 'true'
         uses: $/.github/actions/setup-rust
-        with:
-          cache: "false"
       - name: 🛡️ Set up cargo-deny
+        id: setup-cargo-deny
+        if: needs.determine-which-jobs.outputs.check-deny == 'true'
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-deny@0.22.3
+      - name: 🧪 Set up cargo-nextest
+        id: setup-cargo-nextest
+        if: needs.determine-which-jobs.outputs.check-tests-rust == 'true'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: 🧹 Check format (rustfmt)
+        id: check-format-rust
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-format-rust == 'true' &&
+          steps.setup-rust-fmt.outcome == 'success'
+        run: |
+          cargo +nightly-2026-12-03 fmt -- --check
+          cargo +nightly-2026-12-03 fmt --manifest-path tools/tarski/Cargo.toml -- --check
       - name: 🛡️ Check Rust dependencies (cargo-deny)
+        id: check-deny
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-deny == 'true' &&
+          steps.setup-rust.outcome == 'success' &&
+          steps.setup-cargo-deny.outcome == 'success'
         run: |
           cargo-deny --locked check
           cargo-deny --manifest-path tools/tarski/Cargo.toml --locked check
+      - name: ✨ Check lint (native clippy)
+        id: check-lint-rust
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
+          steps.setup-rust.outcome == 'success'
+        env:
+          CLIPPY_CONF_DIR: .
+        run: |
+          cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+      - name: ✨ Check lint (wasm32 clippy)
+        id: check-lint-wasm
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-wasm == 'true' &&
+          steps.setup-rust.outcome == 'success'
+        env:
+          CLIPPY_CONF_DIR: .
+        run: |
+          cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -p fractal_wasm --lib --examples -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown --config "target.wasm32-unknown-unknown.rustflags=['-C','target-feature=+simd128']" -p fractal_engine -p fractal_wasm --lib -- -D warnings
+      - name: 📚 Check docs (rustdoc)
+        id: check-doc-rust
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-doc-rust == 'true' &&
+          steps.setup-rust.outcome == 'success'
+        run: |
+          cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
+      - name: ⚗️ Run Rust unit and doc tests
+        id: check-tests-rust
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
+          steps.setup-rust.outcome == 'success' &&
+          steps.setup-cargo-nextest.outcome == 'success'
+        run: |
+          cargo nextest run --locked --workspace
+          cargo test --doc --locked --workspace
+      - name: 📋 Summarize lane checks
+        if: always()
+        env:
+          OUTCOME_CHECK_FORMAT_RUST: ${{ steps.check-format-rust.outcome }}
+          OUTCOME_CHECK_DENY: ${{ steps.check-deny.outcome }}
+          OUTCOME_CHECK_LINT_RUST: ${{ steps.check-lint-rust.outcome }}
+          OUTCOME_CHECK_LINT_WASM: ${{ steps.check-lint-wasm.outcome }}
+          OUTCOME_CHECK_DOC_RUST: ${{ steps.check-doc-rust.outcome }}
+          OUTCOME_CHECK_TESTS_RUST: ${{ steps.check-tests-rust.outcome }}
+        run: |
+          _badge() {
+            if [ "$1" = "success" ]; then printf '✅ Passed'
+            elif [ "$1" = "failure" ]; then printf '❌ Failed'
+            elif [ "$1" = "cancelled" ]; then printf '⏹️ Cancelled'
+            else printf '⏭️ Skipped'
+            fi
+          }
+          {
+            printf '### %s `%s` / %s\n' '🦀' rust '🐧 ubuntu'
+            echo ""
+            echo "| Check | Outcome |"
+            echo "| :--- | :--- |"
+            printf '| %s `%s` | %s |\n' '🧼' check-format-rust "$(_badge "${OUTCOME_CHECK_FORMAT_RUST:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🛡️' check-deny "$(_badge "${OUTCOME_CHECK_DENY:-skipped}")"
+            printf '| %s `%s` | %s |\n' '📎' check-lint-rust "$(_badge "${OUTCOME_CHECK_LINT_RUST:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🕷️' check-lint-wasm "$(_badge "${OUTCOME_CHECK_LINT_WASM:-skipped}")"
+            printf '| %s `%s` | %s |\n' '📚' check-doc-rust "$(_badge "${OUTCOME_CHECK_DOC_RUST:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🦀' check-tests-rust "$(_badge "${OUTCOME_CHECK_TESTS_RUST:-skipped}")"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
-  check-types-python:
-    name: ⌨️ check-types-python / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-python
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-python
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-types-python == 'true' &&
-      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true')
+  rust-windows:
+    name: 🦀 rust / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-rust-windows == 'true'
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
+      - name: 🦀 Set up Rust stable
+        id: setup-rust
+        uses: $/.github/actions/setup-rust
+      - name: 🧪 Set up cargo-nextest
+        id: setup-cargo-nextest
+        if: needs.determine-which-jobs.outputs.check-tests-rust == 'true'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: 🗿 Check types (basedpyright)
+          tool: cargo-nextest@0.9.152
+      - name: ✨ Check lint (native clippy)
+        id: check-lint-rust
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
+          steps.setup-rust.outcome == 'success'
+        env:
+          CLIPPY_CONF_DIR: .
         run: |
-          uv run --locked basedpyright
+          cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+      - name: ⚗️ Run Rust unit and doc tests
+        id: check-tests-rust
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
+          steps.setup-rust.outcome == 'success' &&
+          steps.setup-cargo-nextest.outcome == 'success'
+        run: |
+          cargo nextest run --locked --workspace
+          cargo test --doc --locked --workspace
+      - name: 📋 Summarize lane checks
+        if: always()
+        env:
+          OUTCOME_CHECK_LINT_RUST: ${{ steps.check-lint-rust.outcome }}
+          OUTCOME_CHECK_TESTS_RUST: ${{ steps.check-tests-rust.outcome }}
+        run: |
+          _badge() {
+            if [ "$1" = "success" ]; then printf '✅ Passed'
+            elif [ "$1" = "failure" ]; then printf '❌ Failed'
+            elif [ "$1" = "cancelled" ]; then printf '⏹️ Cancelled'
+            else printf '⏭️ Skipped'
+            fi
+          }
+          {
+            printf '### %s `%s` / %s\n' '🦀' rust-windows '🖼️ windows'
+            echo ""
+            echo "| Check | Outcome |"
+            echo "| :--- | :--- |"
+            printf '| %s `%s` | %s |\n' '📎' check-lint-rust "$(_badge "${OUTCOME_CHECK_LINT_RUST:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🦀' check-tests-rust "$(_badge "${OUTCOME_CHECK_TESTS_RUST:-skipped}")"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
-  check-types-ts:
-    name: 🔷 check-types-ts / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-ts
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-types-ts == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true')
+  rust-macos:
+    name: 🦀 rust / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 20
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-rust-macos == 'true'
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
+      - name: 🦀 Set up Rust stable
+        id: setup-rust
+        uses: $/.github/actions/setup-rust
+      - name: 🧪 Set up cargo-nextest
+        id: setup-cargo-nextest
+        if: needs.determine-which-jobs.outputs.check-tests-rust == 'true'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: 🗿 Check types (tsc)
+          tool: cargo-nextest@0.9.152
+      - name: ✨ Check lint (native clippy)
+        id: check-lint-rust
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-lint-rust == 'true' &&
+          steps.setup-rust.outcome == 'success'
+        env:
+          CLIPPY_CONF_DIR: .
         run: |
-          npx tsc -b fractal-explorer-ui/tsconfig.json tools/vscode-tarski/tsconfig.json
+          cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+      - name: ⚗️ Run Rust unit and doc tests
+        id: check-tests-rust
+        if: |
+          !cancelled() &&
+          needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
+          steps.setup-rust.outcome == 'success' &&
+          steps.setup-cargo-nextest.outcome == 'success'
+        run: |
+          cargo nextest run --locked --workspace
+          cargo test --doc --locked --workspace
+      - name: 📋 Summarize lane checks
+        if: always()
+        env:
+          OUTCOME_CHECK_LINT_RUST: ${{ steps.check-lint-rust.outcome }}
+          OUTCOME_CHECK_TESTS_RUST: ${{ steps.check-tests-rust.outcome }}
+        run: |
+          _badge() {
+            if [ "$1" = "success" ]; then printf '✅ Passed'
+            elif [ "$1" = "failure" ]; then printf '❌ Failed'
+            elif [ "$1" = "cancelled" ]; then printf '⏹️ Cancelled'
+            else printf '⏭️ Skipped'
+            fi
+          }
+          {
+            printf '### %s `%s` / %s\n' '🦀' rust-macos '🍏 macos'
+            echo ""
+            echo "| Check | Outcome |"
+            echo "| :--- | :--- |"
+            printf '| %s `%s` | %s |\n' '📎' check-lint-rust "$(_badge "${OUTCOME_CHECK_LINT_RUST:-skipped}")"
+            printf '| %s `%s` | %s |\n' '🦀' check-tests-rust "$(_badge "${OUTCOME_CHECK_TESTS_RUST:-skipped}")"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
-  check-tests-python:
-    name: 🐍 check-tests-python / 🐧 ubuntu
+  deep-native:
+    name: 🔬 deep-native / 🐧 ubuntu
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     needs:
       - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-format-python
-      - check-lint-python
-      - check-types-python
+      - s0-tarski
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-python == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski.result == 'success' &&
-      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
-      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
-      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
+      needs.determine-which-jobs.outputs.lane-deep-native == 'true' &&
+      (needs.s0-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true')
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -873,44 +995,29 @@ jobs:
         with:
           persist-credentials: false
       - name: 🏛️ Set up prebuilt tarski
+        id: setup-tarski
         uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-ubuntu-latest
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: ⚡ Set up just
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: just@1.59.0
-      - name: ⚗️ Run Python unit tests
+      - name: 🦀 Set up Rust stable
+        id: setup-rust
+        uses: $/.github/actions/setup-rust
+      - name: 🔬 Run release numerical deep oracles and native symbol audits
         run: |
-          uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
+          cargo test --locked --profile release-symbols -p fractal_engine --test it --features deep-tests
+          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server --bin fractal_explorer -p fractal_state --example bench_render
+          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render
 
-  check-tests-python-windows:
-    name: 🐍 check-tests-python / 🖼️ windows
+  deep-native-windows:
+    name: 🔬 deep-native / 🖼️ windows
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     needs:
       - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski-windows
-      - check-format-python
-      - check-lint-python
-      - check-types-python
+      - s0-tarski-windows
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-python-windows == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski-windows.result == 'success' &&
-      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
-      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
-      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
+      needs.determine-which-jobs.outputs.lane-deep-native-windows == 'true' &&
+      (needs.s0-tarski-windows.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true')
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski.exe
     steps:
@@ -919,281 +1026,10 @@ jobs:
         with:
           persist-credentials: false
       - name: 🏛️ Set up prebuilt tarski
+        id: setup-tarski
         uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-windows-latest
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: ⚡ Set up just
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: just@1.59.0
-      - name: ⚗️ Run Python unit tests
-        run: |
-          uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
-
-  check-tests-python-macos:
-    name: 🐍 check-tests-python / 🍏 macos
-    runs-on: macos-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski-macos
-      - check-format-python
-      - check-lint-python
-      - check-types-python
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-python-macos == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski-macos.result == 'success' &&
-      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
-      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
-      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-macos-latest
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: ⚡ Set up just
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: just@1.59.0
-      - name: ⚗️ Run Python unit tests
-        run: |
-          uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal
-
-  check-tests-rust:
-    name: 🦀 check-tests-rust / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-lint-rust
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-rust == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: 🦀 Set up Rust stable
-        uses: $/.github/actions/setup-rust
-      - name: 🧪 Set up cargo-nextest
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: ⚗️ Run Rust unit and doc tests
-        run: |
-          cargo nextest run --locked --workspace
-          cargo test --doc --locked --workspace
-
-  check-tests-rust-windows:
-    name: 🦀 check-tests-rust / 🖼️ windows
-    runs-on: windows-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-lint-rust-windows
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-rust-windows == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-windows != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust stable
-        uses: $/.github/actions/setup-rust
-      - name: 🧪 Set up cargo-nextest
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: ⚗️ Run Rust unit and doc tests
-        run: |
-          cargo nextest run --locked --workspace
-          cargo test --doc --locked --workspace
-
-  check-tests-rust-macos:
-    name: 🦀 check-tests-rust / 🍏 macos
-    runs-on: macos-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-lint-rust-macos
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-rust-macos == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-macos != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust stable
-        uses: $/.github/actions/setup-rust
-      - name: 🧪 Set up cargo-nextest
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: ⚗️ Run Rust unit and doc tests
-        run: |
-          cargo nextest run --locked --workspace
-          cargo test --doc --locked --workspace
-
-  check-miri:
-    name: 🔍 check-miri / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-lint-rust
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-miri == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust nightly miri
-        uses: $/.github/actions/setup-rust
-        with:
-          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
-          components: miri,rust-src
-          cache: "false"
-      - name: 🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks
-        run: |
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_core -- safe_image:: task_control::
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_wasm
-
-  check-miri-windows:
-    name: 🔍 check-miri / 🖼️ windows
-    runs-on: windows-latest
-    timeout-minutes: 20
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-lint-rust-windows
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-miri-windows == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-windows != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust nightly miri
-        uses: $/.github/actions/setup-rust
-        with:
-          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
-          components: miri,rust-src
-          cache: "false"
-      - name: 🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks
-        run: |
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_core -- safe_image:: task_control::
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_wasm
-
-  check-miri-macos:
-    name: 🔍 check-miri / 🍏 macos
-    runs-on: macos-latest
-    timeout-minutes: 20
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-lint-rust-macos
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-miri-macos == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-macos != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🦀 Set up Rust nightly miri
-        uses: $/.github/actions/setup-rust
-        with:
-          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
-          components: miri,rust-src
-          cache: "false"
-      - name: 🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks
-        run: |
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_core -- safe_image:: task_control::
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
-          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_wasm
-
-  check-deep-native:
-    name: 🔬 check-deep-native / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-rust
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-deep-native == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski.result == 'success' &&
-      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-ubuntu-latest
-      - name: 🦀 Set up Rust stable
+        id: setup-rust
         uses: $/.github/actions/setup-rust
       - name: 🔬 Run release numerical deep oracles and native symbol audits
         run: |
@@ -1201,61 +1037,18 @@ jobs:
           cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server --bin fractal_explorer -p fractal_state --example bench_render
           ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render
 
-  check-deep-native-windows:
-    name: 🔬 check-deep-native / 🖼️ windows
-    runs-on: windows-latest
-    timeout-minutes: 20
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski-windows
-      - check-lint-rust-windows
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-deep-native-windows == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski-windows.result == 'success' &&
-      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-windows != 'true')
-    env:
-      TARSKI_BIN: tools/tarski/target/debug/tarski.exe
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🏛️ Set up prebuilt tarski
-        uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-windows-latest
-      - name: 🦀 Set up Rust stable
-        uses: $/.github/actions/setup-rust
-      - name: 🔬 Run release numerical deep oracles and native symbol audits
-        run: |
-          cargo test --locked --profile release-symbols -p fractal_engine --test it --features deep-tests
-          cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server --bin fractal_explorer -p fractal_state --example bench_render
-          ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render
-
-  check-deep-native-macos:
-    name: 🔬 check-deep-native / 🍏 macos
+  deep-native-macos:
+    name: 🔬 deep-native / 🍏 macos
     runs-on: macos-latest
     timeout-minutes: 20
     needs:
       - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski-macos
-      - check-lint-rust-macos
+      - s0-tarski-macos
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-deep-native-macos == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski-macos.result == 'success' &&
-      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-macos != 'true')
+      needs.determine-which-jobs.outputs.lane-deep-native-macos == 'true' &&
+      (needs.s0-tarski-macos.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true')
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -1264,10 +1057,10 @@ jobs:
         with:
           persist-credentials: false
       - name: 🏛️ Set up prebuilt tarski
+        id: setup-tarski
         uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-macos-latest
       - name: 🦀 Set up Rust stable
+        id: setup-rust
         uses: $/.github/actions/setup-rust
       - name: 🔬 Run release numerical deep oracles and native symbol audits
         run: |
@@ -1275,24 +1068,18 @@ jobs:
           cargo build --locked --profile release-symbols --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=-fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=-fma']" -p fractal_server --bin fractal_explorer -p fractal_state --example bench_render
           ./tools/tarski/target/debug/tarski check-symbols target/release-symbols/fractal_explorer target/release-symbols/examples/bench_render
 
-  check-deep-wasm:
-    name: 🕸️ check-deep-wasm / 🐧 ubuntu
+  deep-wasm:
+    name: 🕸️ deep-wasm / 🐧 ubuntu
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs:
       - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-rust
+      - s0-tarski
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-deep-wasm == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      needs.check-tarski.result == 'success' &&
-      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
+      needs.determine-which-jobs.outputs.lane-deep-wasm == 'true' &&
+      (needs.s0-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true')
     env:
       TARSKI_BIN: tools/tarski/target/debug/tarski
     steps:
@@ -1301,47 +1088,166 @@ jobs:
         with:
           persist-credentials: false
       - name: 🏛️ Set up prebuilt tarski
+        id: setup-tarski
         uses: $/.github/actions/setup-tarski
-        with:
-          artifact-name: tarski-ubuntu-latest
       - name: 🐍 Set up Python
+        id: setup-python
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
       - name: 🦀 Set up Rust nightly for Wasm
+        id: setup-rust-wasm
         uses: $/.github/actions/setup-rust
         with:
           toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
           components: rust-src
           targets: wasm32-unknown-unknown
           cache: "false"
-      - name: 🦀 Set up Rust stable
+      - name: 🗄️ Cache Wasm -Z build-std artifacts
+        id: setup-cache-wasm-build-std
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/wasm-threaded
+            target/wasm-single
+          key: |-
+            wasm-build-std-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'project.toml', 'tools/tasks/build_wasm.py') }}
+      - name: 🦀 Set up Rust stable (Wasm audit cache)
+        id: setup-rust-wasm-audit
         uses: $/.github/actions/setup-rust
+        with:
+          cache-workspaces: . -> target/wasm-audit
       - name: 🕸️ Run WebAssembly release-symbols audits
         run: |
           cargo build --locked --profile release-symbols --target wasm32-unknown-unknown --target-dir target/wasm-audit -p fractal_engine --lib -p fractal_state --example bench_render
           uv run --locked python -m tools.tasks.build_wasm --profile release-symbols
           ./tools/tarski/target/debug/tarski check-symbols target/wasm-audit/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm-audit/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
 
-  check-mutants:
-    name: 🧬 check-mutants / 🐧 ubuntu
+  miri:
+    name: 👻 miri / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-miri == 'true'
+    env:
+      MIRI_SYSROOT: ${{ github.workspace }}/.cache/miri-sysroot
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🦀 Set up Rust nightly miri
+        id: setup-rust-miri
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+          components: miri,rust-src
+          cache-shared-key: miri-deps
+      - name: 🗄️ Cache Miri sysroot
+        id: setup-cache-miri-sysroot
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/miri-sysroot
+          key: |-
+            miri-sysroot-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+      - name: 👻 Run Miri atomic, SIMD, and Wasm shared-memory checks
+        run: |
+          cargo +nightly-2026-12-03 miri setup
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_core -- safe_image:: task_control::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
+          cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_wasm
+
+  bundle:
+    name: 🛍️ bundle / 🐧 ubuntu
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs:
-      - determine-which-jobs
-      - check-format-rust
-      - check-lint-rust
-      - check-tests-rust
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-mutants == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true') &&
-      (needs.check-tests-rust.result == 'success' || needs.determine-which-jobs.outputs.check-tests-rust != 'true')
-    env:
-      CARGO_MUTANTS_JOBS: "2"
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-bundle == 'true'
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        id: setup-node
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🦀 Set up Rust stable
+        id: setup-rust
+        uses: $/.github/actions/setup-rust
+      - name: 📦 Build production UI and embedded release server
+        run: |
+          npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
+          npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
+          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
+          cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
+          cargo test --locked -p fractal_server --features embed-assets
+          cargo build --locked -p fractal_server --release --features embed-assets
+
+  bundle-windows:
+    name: 🛍️ bundle / 🖼️ windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-bundle-windows == 'true'
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        id: setup-node
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🦀 Set up Rust stable
+        id: setup-rust
+        uses: $/.github/actions/setup-rust
+      - name: 📦 Build production UI and embedded release server
+        run: |
+          npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
+          npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
+          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
+          cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
+          cargo test --locked -p fractal_server --features embed-assets
+          cargo build --locked -p fractal_server --release --features embed-assets
+
+  bundle-macos:
+    name: 🛍️ bundle / 🍏 macos
+    runs-on: macos-latest
+    timeout-minutes: 30
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-bundle-macos == 'true'
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        id: setup-node
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🦀 Set up Rust stable
+        id: setup-rust
+        uses: $/.github/actions/setup-rust
+      - name: 📦 Build production UI and embedded release server
+        run: |
+          npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
+          npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
+          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
+          cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
+          cargo test --locked -p fractal_server --features embed-assets
+          cargo build --locked -p fractal_server --release --features embed-assets
+
+  mutants:
+    name: 🧟 mutants / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: determine-which-jobs
+    if: needs.determine-which-jobs.outputs.lane-mutants == 'true'
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1349,42 +1255,44 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: 🐍 Set up Python
+        id: setup-python
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
-      - name: 🦀 Set up Rust stable
+      - name: 🦀 Set up Rust stable (no cache)
+        id: setup-rust-base
         uses: $/.github/actions/setup-rust
         with:
           cache: "false"
       - name: 🧪 Set up cargo-nextest
+        id: setup-cargo-nextest
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
       - name: 🧬 Set up cargo-mutants
+        id: setup-cargo-mutants
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-mutants@27.1.0
-      - name: 🧬 Run diff-scoped Rust mutation audit (cargo-mutants)
+      - name: 🧟 Run diff-scoped Rust mutation audit (cargo-mutants)
+        env:
+          CARGO_MUTANTS_JOBS: "2"
         run: |
           uv run --locked python -m tools.tasks.mutants --manifest-path Cargo.toml
 
-  check-mutants-tarski:
-    name: 🧬 check-mutants-tarski / 🐧 ubuntu
+  s0-mutants:
+    name: 🧬 s0-mutants / 🐧 ubuntu
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs:
       - determine-which-jobs
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
+      - s0-tarski
     if: |
       always() &&
       !cancelled() &&
-      needs.determine-which-jobs.outputs.check-mutants-tarski == 'true' &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true')
+      needs.determine-which-jobs.outputs.lane-s0-mutants == 'true' &&
+      (needs.s0-tarski.result == 'success' || needs.determine-which-jobs.outputs.lane-s0-tarski != 'true')
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1392,414 +1300,31 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: 🐍 Set up Python
+        id: setup-python
         uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
       - name: 🦀 Set up Rust stable (restore tarski cache)
+        id: setup-rust-tarski-restore
         uses: $/.github/actions/setup-rust
         with:
           cache-shared-key: tarski-debug
           cache-save: "false"
           cache-workspaces: tools/tarski -> target
       - name: 🧪 Set up cargo-nextest
+        id: setup-cargo-nextest
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
       - name: 🧬 Set up cargo-mutants
+        id: setup-cargo-mutants
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-mutants@27.1.0
       - name: 🧬 Run diff-scoped S0 Rust mutation audit (cargo-mutants)
         run: |
           uv run --locked python -m tools.tasks.mutants --manifest-path tools/tarski/Cargo.toml --in-place
-
-  check-tests-ui:
-    name: 🧪 check-tests-ui / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-ts
-      - check-types-ts
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-ui == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ⚗️ Run UI unit tests
-        run: |
-          node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"
-
-  check-tests-ui-windows:
-    name: 🧪 check-tests-ui / 🖼️ windows
-    runs-on: windows-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-ts
-      - check-types-ts
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-ui-windows == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ⚗️ Run UI unit tests
-        run: |
-          node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"
-
-  check-tests-ui-macos:
-    name: 🧪 check-tests-ui / 🍏 macos
-    runs-on: macos-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-ts
-      - check-types-ts
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-ui-macos == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: ⚗️ Run UI unit tests
-        run: |
-          node --test "fractal-explorer-ui/src/**/*_test.ts" "fractal-explorer-ui/vite_config_test.ts"
-
-  check-tests-vsix:
-    name: 🧩 check-tests-vsix / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-ts
-      - check-types-ts
-      - check-format-python
-      - check-lint-python
-      - check-types-python
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-vsix == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
-      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
-      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
-      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: ⚗️ Run VS Code extension and VSIX packaging tests
-        run: |
-          npx tsc -b tools/vscode-tarski/tsconfig.json
-          node --test "tools/vscode-tarski/src/**/*_test.ts"
-          uv run --locked python -m tools.tasks.package_vsix --verify
-
-  check-tests-vsix-windows:
-    name: 🧩 check-tests-vsix / 🖼️ windows
-    runs-on: windows-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-ts
-      - check-types-ts
-      - check-format-python
-      - check-lint-python
-      - check-types-python
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-vsix-windows == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
-      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
-      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
-      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: ⚗️ Run VS Code extension and VSIX packaging tests
-        run: |
-          npx tsc -b tools/vscode-tarski/tsconfig.json
-          node --test "tools/vscode-tarski/src/**/*_test.ts"
-          uv run --locked python -m tools.tasks.package_vsix --verify
-
-  check-tests-vsix-macos:
-    name: 🧩 check-tests-vsix / 🍏 macos
-    runs-on: macos-latest
-    timeout-minutes: 15
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-ts
-      - check-types-ts
-      - check-format-python
-      - check-lint-python
-      - check-types-python
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.check-tests-vsix-macos == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
-      (needs.check-format-python.result == 'success' || needs.determine-which-jobs.outputs.check-format-python != 'true') &&
-      (needs.check-lint-python.result == 'success' || needs.determine-which-jobs.outputs.check-lint-python != 'true') &&
-      (needs.check-types-python.result == 'success' || needs.determine-which-jobs.outputs.check-types-python != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: 🐍 Set up Python
-        uses: $/.github/actions/setup-python
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-      - name: ⚗️ Run VS Code extension and VSIX packaging tests
-        run: |
-          npx tsc -b tools/vscode-tarski/tsconfig.json
-          node --test "tools/vscode-tarski/src/**/*_test.ts"
-          uv run --locked python -m tools.tasks.package_vsix --verify
-
-  build-release:
-    name: 📦 build-release / 🐧 ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-ts
-      - check-types-ts
-      - check-lint-rust
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.build-release == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
-      (needs.check-lint-rust.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: 🦀 Set up Rust stable clippy
-        uses: $/.github/actions/setup-rust
-        with:
-          components: clippy
-      - name: 🏗️ Build production UI and embedded release server
-        run: |
-          npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
-          npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
-          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
-          cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
-          cargo test --locked -p fractal_server --features embed-assets
-          cargo build --locked -p fractal_server --release --features embed-assets
-
-  build-release-windows:
-    name: 📦 build-release / 🖼️ windows
-    runs-on: windows-latest
-    timeout-minutes: 30
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-ts
-      - check-types-ts
-      - check-lint-rust-windows
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.build-release-windows == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
-      (needs.check-lint-rust-windows.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-windows != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: 🦀 Set up Rust stable clippy
-        uses: $/.github/actions/setup-rust
-        with:
-          components: clippy
-      - name: 🏗️ Build production UI and embedded release server
-        run: |
-          npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
-          npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
-          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
-          cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
-          cargo test --locked -p fractal_server --features embed-assets
-          cargo build --locked -p fractal_server --release --features embed-assets
-
-  build-release-macos:
-    name: 📦 build-release / 🍏 macos
-    runs-on: macos-latest
-    timeout-minutes: 30
-    needs:
-      - determine-which-jobs
-      - check-format-oxfmt
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-lint-ts
-      - check-types-ts
-      - check-lint-rust-macos
-    if: |
-      always() &&
-      !cancelled() &&
-      needs.determine-which-jobs.outputs.build-release-macos == 'true' &&
-      (needs.check-format-oxfmt.result == 'success' || needs.determine-which-jobs.outputs.check-format-oxfmt != 'true') &&
-      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true') &&
-      (needs.check-format-toml.result == 'success' || needs.determine-which-jobs.outputs.check-format-toml != 'true') &&
-      (needs.check-tarski.result == 'success' || needs.determine-which-jobs.outputs.check-tarski != 'true') &&
-      (needs.check-lint-ts.result == 'success' || needs.determine-which-jobs.outputs.check-lint-ts != 'true') &&
-      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
-      (needs.check-lint-rust-macos.result == 'success' || needs.determine-which-jobs.outputs.check-lint-rust-macos != 'true')
-    steps:
-      - name: 🛒 Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: 🐸 Set up Node.js
-        uses: $/.github/actions/setup-node
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: 🦀 Set up Rust stable clippy
-        uses: $/.github/actions/setup-rust
-        with:
-          components: clippy
-      - name: 🏗️ Build production UI and embedded release server
-        run: |
-          npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
-          npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
-          node --test "fractal-explorer-ui/tests/bundle_smoke/**/*_test.ts"
-          cargo clippy --locked -p fractal_server --all-targets --features embed-assets -- -D warnings
-          cargo test --locked -p fractal_server --features embed-assets
-          cargo build --locked -p fractal_server --release --features embed-assets
 
   # Single required status gate and workflow scorecard
   ci-gate:
@@ -1808,54 +1333,30 @@ jobs:
     timeout-minutes: 10
     needs:
       - determine-which-jobs
-      - check-spelling
-      - check-format-oxfmt
-      - check-format-python
-      - check-format-rust
-      - check-format-toml
-      - check-tarski
-      - check-tarski-windows
-      - check-tarski-macos
-      - check-architecture
-      - check-thresholds
-      - check-lint-css
-      - check-lint-html
-      - check-lint-ts
-      - check-lint-markdown
-      - check-lint-python
-      - check-lint-rust
-      - check-lint-rust-windows
-      - check-lint-rust-macos
-      - check-lint-rust-ast
-      - check-lint-toml
-      - check-lint-workflows
-      - check-deny
-      - check-types-python
-      - check-types-ts
-      - check-tests-python
-      - check-tests-python-windows
-      - check-tests-python-macos
-      - check-tests-rust
-      - check-tests-rust-windows
-      - check-tests-rust-macos
-      - check-miri
-      - check-miri-windows
-      - check-miri-macos
-      - check-deep-native
-      - check-deep-native-windows
-      - check-deep-native-macos
-      - check-deep-wasm
-      - check-mutants
-      - check-mutants-tarski
-      - check-tests-ui
-      - check-tests-ui-windows
-      - check-tests-ui-macos
-      - check-tests-vsix
-      - check-tests-vsix-windows
-      - check-tests-vsix-macos
-      - build-release
-      - build-release-windows
-      - build-release-macos
+      - s0-tarski
+      - s0-tarski-windows
+      - s0-tarski-macos
+      - tarski
+      - node
+      - vsix-windows
+      - vsix-macos
+      - python
+      - pytest
+      - pytest-windows
+      - pytest-macos
+      - rust
+      - rust-windows
+      - rust-macos
+      - deep-native
+      - deep-native-windows
+      - deep-native-macos
+      - deep-wasm
+      - miri
+      - bundle
+      - bundle-windows
+      - bundle-macos
+      - mutants
+      - s0-mutants
     if: always()
     steps:
       - name: 🛒 Checkout repo

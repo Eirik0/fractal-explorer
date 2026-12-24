@@ -1,32 +1,86 @@
 name: 🏛️ Setup Prebuilt tarski
-description: Download prebuilt Stratum S0 tarski binary into tools/tarski/target/debug
+description: Restore or save exact-hash cached Stratum S0 tarski binary with fast-build fallback
 
 inputs:
-  artifact-name:
-    description: Name of the uploaded per-OS tarski binary artifact
-    required: true
+  mode:
+    description:
+      Operation mode ("restore" to restore/build binary, "save" to cache freshly built binary)
+    required: false
+    default: "restore"
+  save-cargo-cache:
+    description:
+      Whether to save the tarski-debug Cargo cache on a fallback build (enabled by cache-warm)
+    required: false
+    default: "false"
 
 runs:
   using: "composite"
   steps:
-    - name: ⬇️ Download prebuilt tarski binary
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        name: ${{ inputs.artifact-name }}
-        path: tools/tarski/target/debug
-    - name: 🔑 Verify executable permissions on prebuilt tarski
+    - name: 🔍 Resolve tarski binary path and cache key
+      id: meta
       shell: bash
       env:
         RUNNER_OS_KIND: ${{ runner.os }}
+        RUNNER_ARCH_KIND: ${{ runner.arch }}
+        TARSKI_INPUT_HASH:
+          ${{ hashFiles('tools/tarski/Cargo.toml', 'tools/tarski/Cargo.lock',
+          'tools/tarski/.cargo/config.toml', 'tools/tarski/crates/**', 'rust-toolchain.toml') }}
       run: |
         set -u
         if [[ "$RUNNER_OS_KIND" == "Windows" ]]; then
           bin_path="tools/tarski/target/debug/tarski.exe"
         else
           bin_path="tools/tarski/target/debug/tarski"
-          chmod +x "$bin_path"
         fi
-        if [[ ! -f "$bin_path" ]]; then
-          echo "::error::Prebuilt tarski binary missing at $bin_path" >&2
+        {
+          echo "bin_path=$bin_path"
+          echo "cache_key=tarski-bin-${RUNNER_OS_KIND}-${RUNNER_ARCH_KIND}-${TARSKI_INPUT_HASH}"
+        } >> "$GITHUB_OUTPUT"
+    - name: 🗄️ Restore exact-hash tarski binary cache
+      if: inputs.mode == 'restore'
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.meta.outputs.bin_path }}
+        key: ${{ steps.meta.outputs.cache_key }}
+    - name: 🦀 Set up Rust stable for tarski fallback build
+      if: inputs.mode == 'restore' && steps.restore.outputs.cache-hit != 'true'
+      uses: $/.github/actions/setup-rust
+      with:
+        cache-shared-key: tarski-debug
+        cache-save: ${{ inputs.save-cargo-cache }}
+        cache-workspaces: tools/tarski -> target
+    - name: 🔨 Build prebuilt tarski binary (cache miss fallback)
+      if: inputs.mode == 'restore' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
+    - name: 🔎 Probe existing tarski binary cache entry
+      if: inputs.mode == 'save'
+      id: probe
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.meta.outputs.bin_path }}
+        key: ${{ steps.meta.outputs.cache_key }}
+        lookup-only: "true"
+    - name: 🔑 Verify executable permissions on prebuilt tarski
+      shell: bash
+      env:
+        RUNNER_OS_KIND: ${{ runner.os }}
+        TARSKI_BIN_PATH: ${{ steps.meta.outputs.bin_path }}
+      run: |
+        set -u
+        if [[ ! -f "$TARSKI_BIN_PATH" ]]; then
+          echo "::error::Prebuilt tarski binary missing at $TARSKI_BIN_PATH" >&2
           exit 1
         fi
+        if [[ "$RUNNER_OS_KIND" != "Windows" ]]; then
+          chmod +x "$TARSKI_BIN_PATH"
+        fi
+    - name: 💾 Save exact-hash tarski binary cache
+      if:
+        (inputs.mode == 'restore' && steps.restore.outputs.cache-hit != 'true') || (inputs.mode ==
+        'save' && steps.probe.outputs.cache-hit != 'true')
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.meta.outputs.bin_path }}
+        key: ${{ steps.meta.outputs.cache_key }}

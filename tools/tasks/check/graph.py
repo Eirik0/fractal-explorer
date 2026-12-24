@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import cast
 
 from tools.ci import detect, git_cli
-from tools.ci.config import CiConfig, JobSpec
 from tools.ci.decoders import load_json_object, load_toml_object
+from tools.ci.schema import CiConfig, JobSpec
 from tools.tasks.check.cache import hash_tokens
 
 
@@ -240,7 +240,7 @@ def _make_check_node(
   base_inputs: tuple[str, ...],
   info: _CheckBuildInfo,
 ) -> NodeSpec:
-  node_id = "check-embed" if job.id == "build-release" else job.id
+  node_id = "check-embed" if job.id == "check-bundle" else job.id
   commands = _adapt_commands(job.run, node_id, info.tarski_str)
   inputs = (
     tuple(
@@ -264,17 +264,26 @@ def _make_check_node(
   extra_tokens, always = _node_extra_tokens(node_id, repo_root, info.file_digest, info.dir_digest)
   if info.external_tarski_token and "tarski" in job.tool_deps:
     extra_tokens = (*extra_tokens, info.external_tarski_token)
+  producers = {j.produces_tool: j.id for j in config.jobs if j.produces_tool is not None}
+  has_types_ts = any(j.id == "check-types-ts" for j in config.jobs)
+  derived_needs: list[str] = []
+  if is_vsix and info.has_vsix and has_types_ts:
+    derived_needs.append("check-types-ts")
+  for tool_id in job.tool_deps:
+    producer_id = producers.get(tool_id)
+    if producer_id is not None and producer_id != node_id and producer_id not in derived_needs:
+      derived_needs.append(producer_id)
   return NodeSpec(
     id=node_id,
     commands=commands,
     env={**config.env, **job.env},
     input_files=inputs,
-    needs=job.needs,
+    needs=tuple(derived_needs),
     expected_outputs=tuple(outs),
     require_vsix_archive=is_vsix and info.has_vsix and info.vsix_archive is None,
     extra_tokens=extra_tokens,
     always_run=always,
-    skip_vsix_tsc_if_built=is_vsix and "check-types-ts" in job.needs,
+    skip_vsix_tsc_if_built=is_vsix and "check-types-ts" in derived_needs,
   )
 
 

@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import TextIO
 
 from tools.ci import config, git_cli
-from tools.ci.config import CiConfig, load_config
+from tools.ci.config import load_config
+from tools.ci.schema import CiConfig
 from tools.tasks.check.cache import (
   DEFAULT_CACHE_DIR_PATH,
   FILES_CACHE_FILENAME,

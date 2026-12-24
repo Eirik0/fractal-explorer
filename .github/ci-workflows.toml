@@ -1,0 +1,180 @@
+# GitHub Actions workflow topology included by .github/ci.toml.
+# Defines coarse runner lanes (.github/workflows/ci.yaml) and main-branch cache warmers
+# (.github/workflows/cache-warm.yaml). Run `just fix` to regenerate workflows.
+
+# --- Coarse GitHub Actions Runner Lanes ---
+
+[[lanes]]
+id = "s0-tarski"
+emoji = "🥞"
+runners = ["ubuntu", "windows", "macos"]
+timeout_minutes = 20
+checks = ["check-tarski"]
+
+[[lanes]]
+id = "tarski"
+emoji = "🏛️"
+runners = ["ubuntu"]
+checks = [
+  "check-architecture",
+  "check-thresholds",
+  "check-lint-css",
+  "check-lint-html",
+  "check-lint-ts-ast",
+  "check-lint-python-ast",
+  "check-lint-rust-ast",
+]
+
+[[lanes]]
+id = "node"
+emoji = "🐸"
+runners = ["ubuntu"]
+checks = [
+  "check-spelling",
+  "check-format-oxfmt",
+  "check-lint-ts",
+  "check-types-ts",
+  "check-tests-ui",
+  "check-tests-vsix",
+]
+
+[[lanes]]
+id = "vsix"
+emoji = "🧩"
+runners = ["windows", "macos"]
+checks = ["check-tests-vsix"]
+
+[[lanes]]
+id = "python"
+emoji = "🐍"
+runners = ["ubuntu"]
+checks = [
+  "check-format-python",
+  "check-lint-python",
+  "check-types-python",
+  "check-format-toml",
+  "check-lint-toml",
+  "check-lint-markdown",
+  "check-lint-workflows",
+]
+
+[[lanes]]
+id = "pytest"
+emoji = "🧫"
+runners = ["ubuntu", "windows", "macos"]
+checks = ["check-tests-python"]
+
+[[lanes]]
+id = "rust"
+emoji = "🦀"
+runners = ["ubuntu"]
+timeout_minutes = 20
+checks = [
+  "check-format-rust",
+  "check-deny",
+  "check-lint-rust",
+  "check-lint-wasm",
+  "check-doc-rust",
+  "check-tests-rust",
+]
+
+[[lanes]]
+id = "rust"
+emoji = "🦀"
+runners = ["windows", "macos"]
+timeout_minutes = 20
+checks = ["check-lint-rust", "check-tests-rust"]
+
+[[lanes]]
+id = "deep-native"
+emoji = "🔬"
+runners = ["ubuntu", "windows", "macos"]
+timeout_minutes = 20
+checks = ["check-deep-native"]
+
+[[lanes]]
+id = "deep-wasm"
+emoji = "🕸️"
+runners = ["ubuntu"]
+timeout_minutes = 20
+checks = ["check-deep-wasm"]
+
+[[lanes]]
+id = "miri"
+emoji = "👻"
+runners = ["ubuntu"]
+timeout_minutes = 20
+env = { MIRI_SYSROOT = "${{ github.workspace }}/.cache/miri-sysroot" }
+checks = ["check-miri"]
+
+[[lanes]]
+id = "bundle"
+emoji = "🛍️"
+runners = ["ubuntu", "windows", "macos"]
+timeout_minutes = 30
+checks = ["check-bundle"]
+
+[[lanes]]
+id = "mutants"
+emoji = "🧟"
+runners = ["ubuntu"]
+timeout_minutes = 30
+pr_only = true
+checks = ["check-mutants"]
+
+[[lanes]]
+id = "s0-mutants"
+emoji = "🧬"
+runners = ["ubuntu"]
+needs = ["s0-tarski"]
+timeout_minutes = 30
+pr_only = true
+checks = ["check-mutants-tarski"]
+
+# --- Main-Branch Cache Warmer (.github/workflows/cache-warm.yaml) ---
+
+[cache_warm]
+name = "🔥 Cache Warm"
+branches = ["main"]
+env = ["CARGO_TERM_COLOR", "PYTHON_VERSION", "RUST_NIGHTLY_TOOLCHAIN"]
+paths = [
+  ".github/actions/setup-rust/**",
+  ".github/actions/setup-tarski/**",
+  ".github/ci-workflows.toml",
+  ".github/ci.toml",
+  ".github/workflows/cache-warm.yaml",
+  "Cargo.lock",
+  "Cargo.toml",
+  "project.toml",
+  "rust-toolchain.toml",
+  "tools/tarski/**",
+  "tools/tasks/build_wasm.py",
+]
+
+[[cache_warm.jobs]]
+id = "warm-tarski"
+emoji = "🍳"
+runners = ["ubuntu", "windows", "macos"]
+timeout_minutes = 20
+toolchains = ["warm-tarski"]
+
+[[cache_warm.jobs]]
+id = "warm-nightly"
+emoji = "🌙"
+runners = ["ubuntu"]
+timeout_minutes = 20
+
+[[cache_warm.jobs.caches]]
+id = "miri-cache"
+toolchain = "cache-miri-sysroot"
+setup_toolchains = ["rust-miri-no-cache"]
+step_name = "👻 Build Miri sysroot"
+env = { MIRI_SYSROOT = "${{ github.workspace }}/.cache/miri-sysroot" }
+run = ['cargo +"$RUST_NIGHTLY_TOOLCHAIN" miri setup']
+
+[[cache_warm.jobs.caches]]
+id = "wasm-cache"
+toolchain = "cache-wasm-build-std"
+setup_toolchains = ["python-base", "rust-wasm"]
+step_name = "🕸️ Build Wasm -Z build-std release-symbols artifacts"
+run = ["python -m tools.tasks.build_wasm --profile release-symbols"]

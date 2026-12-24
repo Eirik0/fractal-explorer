@@ -1,0 +1,119 @@
+# GENERATED FROM .github/ci.toml - DO NOT EDIT MANUALLY.
+# Run `just fix` to regenerate and `just check-ci` to verify.
+
+name: 🔥 Cache Warm
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/actions/setup-rust/**
+      - .github/actions/setup-tarski/**
+      - .github/ci-workflows.toml
+      - .github/ci.toml
+      - .github/workflows/cache-warm.yaml
+      - Cargo.lock
+      - Cargo.toml
+      - project.toml
+      - rust-toolchain.toml
+      - tools/tarski/**
+      - tools/tasks/build_wasm.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-warm
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHON_VERSION: 3.15.3
+  RUST_NIGHTLY_TOOLCHAIN: nightly-2026-12-03
+
+jobs:
+  warm-tarski:
+    name: 🍳 warm-tarski / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 🐧 ubuntu
+            os: ubuntu-latest
+          - name: 🖼️ windows
+            os: windows-latest
+          - name: 🍏 macos
+            os: macos-latest
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🍳 Warm exact-hash tarski binary and Cargo cache
+        uses: $/.github/actions/setup-tarski
+        with:
+          save-cargo-cache: "true"
+
+  warm-nightly:
+    name: 🌙 warm-nightly / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🗄️ Cache Miri sysroot
+        id: miri-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/miri-sysroot
+          key: |-
+            miri-sysroot-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+      - name: 🦀 Set up Rust nightly miri
+        if: steps.miri-cache.outputs.cache-hit != 'true'
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+          components: miri,rust-src
+          cache: "false"
+      - name: 👻 Build Miri sysroot
+        if: steps.miri-cache.outputs.cache-hit != 'true'
+        env:
+          MIRI_SYSROOT: ${{ github.workspace }}/.cache/miri-sysroot
+        run: |
+          cargo +"$RUST_NIGHTLY_TOOLCHAIN" miri setup
+      - name: 🗄️ Cache Wasm -Z build-std artifacts
+        id: wasm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/wasm-threaded
+            target/wasm-single
+          key: |-
+            wasm-build-std-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'project.toml', 'tools/tasks/build_wasm.py') }}
+      - name: 🐍 Set up Python
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: $/.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          install-deps: "false"
+      - name: 🦀 Set up Rust nightly for Wasm
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
+          components: rust-src
+          targets: wasm32-unknown-unknown
+          cache: "false"
+      - name: 🕸️ Build Wasm -Z build-std release-symbols artifacts
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m tools.tasks.build_wasm --profile release-symbols

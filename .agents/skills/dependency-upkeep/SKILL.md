@@ -38,16 +38,17 @@ on-demand upkeep sweeps governed by strict supply-chain cooldowns and stratum se
 
 Host tools use exact `X.Y.Z` semver pins (never floating `"stable"`, `"latest"`, or `"3.15"`).
 Whenever upgrading `node`, `python`, `uv`, `just`, `cargo-deny`, `cargo-nextest`, or stable Rust,
-update all four surfaces in lockstep in a single commit (`tools/ci/config_test.py` and `tarski`
-reject any drift):
+update all four surfaces in lockstep in a single commit (`tools/ci/config_test/parity_test.py` and
+`tarski` reject any drift):
 
 1. **`mise.toml` & 4-OS `mise.lock`:** Update the exact `X.Y.Z` version in `mise.toml` and run
    `mise lock` so SHA-256 digests refresh across `linux-x64`, `linux-arm64`, `macos-arm64`, and
    `windows-x64` (`cargo-mutants` stays out of `mise.toml` because upstream omits `linux-arm64` and
    `macos-arm64` binaries; its exact `X.Y.Z` pin lives in `.github/ci.toml`
    `[toolchains.cargo-mutants]` via `taiki-e/install-action` for Linux-only PR CI and is enforced by
-   `tools/ci/config_test.py` plus local `cargo-mutants --version` parity in `tools/tasks/mutants.py`
-   (install locally via `cargo install --locked cargo-mutants --version <pinned>`).
+   `tools/ci/config_test/parity_test.py` plus local `cargo-mutants --version` parity in
+   `tools/tasks/mutants.py` (install locally via
+   `cargo install --locked cargo-mutants --version <pinned>`).
 2. **`rust-toolchain.toml`:** Update `channel = "X.Y.Z"` (keeping `components = ["clippy"]` and
    `targets = ["wasm32-unknown-unknown"]`). `.github/actions/setup-rust/action.yaml` defaults
    `inputs.toolchain` to `""` so `ci.yaml` and `release.yaml` inherit `rust-toolchain.toml`

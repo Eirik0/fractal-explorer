@@ -107,7 +107,7 @@ check-thresholds:
 metrics:
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- metrics
 
-# Verify generated .github/workflows/ci.yaml matches .github/ci.toml
+# Verify generated GitHub Actions workflows match .github/ci.toml
 check-ci:
   uv run --locked python -m tools.ci.generator --check
 
@@ -117,6 +117,7 @@ check-deep *args:
 
 # Run nightly Miri atomic, SIMD, and Wasm shared-memory verification
 check-miri:
+  cargo +nightly-2026-12-03 miri setup
   cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_core -- safe_image:: task_control::
   cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" --config "target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']" --config "target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']" -p fractal_engine -- fractals::simd::
   cargo +nightly-2026-12-03 miri test --locked --lib --config "target.'cfg(all())'.rustflags=['-D','warnings']" -p fractal_wasm
@@ -158,8 +159,8 @@ check-format: check-format-oxfmt check-format-python check-format-rust check-for
 # Check static types across Python and TypeScript
 check-types: check-types-python check-types-ts
 
-# Run all linters across CSS, HTML, TypeScript, Markdown, Python, Rust, TOML, and workflows
-check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-rust-ast check-lint-toml check-lint-workflows
+# Run all linters across CSS, HTML, TypeScript, Markdown, Python, Rust, Wasm, docs, TOML, and workflows
+check-lint: check-lint-css check-lint-html check-lint-ts check-lint-ts-ast check-lint-markdown check-lint-python check-lint-python-ast check-lint-rust check-lint-wasm check-doc-rust check-lint-rust-ast check-lint-toml check-lint-workflows
 
 # Run all unit and doc test suites
 check-tests: check-tests-python check-tests-rust check-tests-ui check-tests-vsix
@@ -172,7 +173,7 @@ fix *args:
 fix-contracts:
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- emit-contracts
 
-# Regenerate .github/workflows/ci.yaml from .github/ci.toml
+# Regenerate GitHub Actions workflows from .github/ci.toml
 fix-ci:
   uv run --locked python -m tools.ci.generator
 
@@ -240,11 +241,14 @@ check-lint-css:
 check-lint-html:
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=html
 
-# Lint TypeScript with oxlint, knip, and S0 TypeScript AST rules
+# Lint TypeScript with oxlint and knip
 check-lint-ts:
   npx oxlint .
   npx knip
   npx knip --production
+
+# Lint TypeScript source files with S0 TypeScript AST rules
+check-lint-ts-ast:
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=ts
 
 # Auto-fix TypeScript lint issues
@@ -259,21 +263,31 @@ check-lint-markdown:
 fix-lint-markdown:
   uv run --locked rumdl check . --fix --deny-config-warnings
 
-# Lint Python files with ruff and S0 Python AST analyzer
+# Lint Python files with ruff
 check-lint-python:
   uv run --locked ruff check .
+
+# Lint Python source files with S0 Python AST analyzer
+check-lint-python-ast:
   cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check --domain=python
 
 # Auto-fix Python lint issues
 fix-lint-python:
   uv run --locked ruff check . --fix
 
-# Lint Stratum S1 workspace crates with clippy and verify rustdoc links
+# Lint native Stratum S1 workspace crates with clippy
 [env("CLIPPY_CONF_DIR", ".")]
 check-lint-rust:
   cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings
+
+# Lint WebAssembly Stratum S1 crates with clippy (baseline and simd128)
+[env("CLIPPY_CONF_DIR", ".")]
+check-lint-wasm:
   cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -p fractal_wasm --lib --examples -- -D warnings
   cargo clippy --locked --target wasm32-unknown-unknown --config "target.wasm32-unknown-unknown.rustflags=['-C','target-feature=+simd128']" -p fractal_engine -p fractal_wasm --lib -- -D warnings
+
+# Verify Stratum S1 workspace rustdoc links and warnings
+check-doc-rust:
   cargo doc --locked --workspace --no-deps --config "build.rustdocflags=['-D','warnings']"
 
 # Lint Rust source files with S0 Rust outline and hygiene rules

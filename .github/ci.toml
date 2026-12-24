@@ -1,10 +1,12 @@
-# Declarative specification for .github/workflows/ci.yaml.
-# Edit this file and run `just fix` to regenerate the workflow.
+# Declarative specification for .github/workflows/ci.yaml and .github/workflows/cache-warm.yaml.
+# Edit this file (and included .github/ci-workflows.toml) and run `just fix` to regenerate.
 
 name = "🌀 CI"
+includes = ["ci-workflows.toml"]
 
 always_trigger_paths = [
   ".github/actions/**",
+  ".github/ci-workflows.toml",
   ".github/ci.toml",
   ".github/workflows/ci.yaml",
   "justfile",
@@ -30,19 +32,17 @@ with = { node-version = "${{ env.NODE_VERSION }}" }
 [toolchains.python]
 name = "🐍 Set up Python"
 uses = "$/.github/actions/setup-python"
+with = { python-version = "${{ env.PYTHON_VERSION }}", uv-version = "${{ env.UV_VERSION }}" }
 
-[toolchains.python.with]
-python-version = "${{ env.PYTHON_VERSION }}"
-uv-version = "${{ env.UV_VERSION }}"
+[toolchains.python-base]
+name = "🐍 Set up Python"
+uses = "$/.github/actions/setup-python"
+with = { python-version = "${{ env.PYTHON_VERSION }}", install-deps = "false" }
 
 [toolchains.rust-fmt]
 name = "🦀 Set up Rust nightly rustfmt"
 uses = "$/.github/actions/setup-rust"
-
-[toolchains.rust-fmt.with]
-toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}"
-components = "rustfmt"
-cache = "false"
+with = { toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}", components = "rustfmt", cache = "false" }
 
 [toolchains.rust-miri]
 name = "🦀 Set up Rust nightly miri"
@@ -51,7 +51,25 @@ uses = "$/.github/actions/setup-rust"
 [toolchains.rust-miri.with]
 toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}"
 components = "miri,rust-src"
+cache-shared-key = "miri-deps"
+
+[toolchains.rust-miri-no-cache]
+name = "🦀 Set up Rust nightly miri"
+uses = "$/.github/actions/setup-rust"
+
+[toolchains.rust-miri-no-cache.with]
+toolchain = "${{ env.RUST_NIGHTLY_TOOLCHAIN }}"
+components = "miri,rust-src"
 cache = "false"
+
+[toolchains.cache-miri-sysroot]
+name = "🗄️ Cache Miri sysroot"
+uses = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+comment = "v6.1.0"
+
+[toolchains.cache-miri-sysroot.with]
+path = ".cache/miri-sysroot"
+key = "miri-sysroot-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY_TOOLCHAIN }}"
 
 [toolchains.rust-wasm]
 name = "🦀 Set up Rust nightly for Wasm"
@@ -63,19 +81,24 @@ components = "rust-src"
 targets = "wasm32-unknown-unknown"
 cache = "false"
 
-[toolchains.rust-clippy]
-name = "🦀 Set up Rust stable clippy"
-uses = "$/.github/actions/setup-rust"
-with = { components = "clippy" }
+[toolchains.cache-wasm-build-std]
+name = "🗄️ Cache Wasm -Z build-std artifacts"
+uses = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+comment = "v6.1.0"
 
-[toolchains.rust-clippy-tarski]
-name = "🦀 Set up Rust stable clippy (tarski cache)"
-uses = "$/.github/actions/setup-rust"
+[toolchains.cache-wasm-build-std.with]
+path = "target/wasm-threaded\ntarget/wasm-single"
+key = "wasm-build-std-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'project.toml', 'tools/tasks/build_wasm.py') }}"
 
-[toolchains.rust-clippy-tarski.with]
-components = "clippy"
-cache-shared-key = "tarski-debug"
-cache-workspaces = "tools/tarski -> target"
+[toolchains.rust-wasm-audit]
+name = "🦀 Set up Rust stable (Wasm audit cache)"
+uses = "$/.github/actions/setup-rust"
+with = { cache-workspaces = ". -> target/wasm-audit" }
+
+[toolchains.rust-tarski]
+name = "🦀 Set up Rust stable (tarski cache)"
+uses = "$/.github/actions/setup-rust"
+with = { cache-shared-key = "tarski-debug", cache-workspaces = "tools/tarski -> target" }
 
 [toolchains.rust-tarski-restore]
 name = "🦀 Set up Rust stable (restore tarski cache)"
@@ -86,12 +109,17 @@ cache-shared-key = "tarski-debug"
 cache-save = "false"
 cache-workspaces = "tools/tarski -> target"
 
+[toolchains.warm-tarski]
+name = "🍳 Warm exact-hash tarski binary and Cargo cache"
+uses = "$/.github/actions/setup-tarski"
+with = { save-cargo-cache = "true" }
+
 [toolchains.rust]
 name = "🦀 Set up Rust stable"
 uses = "$/.github/actions/setup-rust"
 
 [toolchains.rust-base]
-name = "🦀 Set up Rust stable"
+name = "🦀 Set up Rust stable (no cache)"
 uses = "$/.github/actions/setup-rust"
 with = { cache = "false" }
 
@@ -127,31 +155,17 @@ node = [
   "package.json",
   "tools/vscode-tarski/package.json",
 ]
-python = [
-  "pyproject.toml",
-  "uv.lock",
-]
+python = ["pyproject.toml", "uv.lock"]
 rust = [
   ".cargo/config.toml",
   "Cargo.lock",
   "Cargo.toml",
   "crates/*/Cargo.toml",
-  "rust-toolchain.toml",
+  "rust-toolchain.toml"
 ]
 ts-configs = [
-  "fractal-explorer-ui/src/core_dom/tsconfig.json",
-  "fractal-explorer-ui/src/core_protocol/tsconfig.json",
-  "fractal-explorer-ui/src/core_worker/tsconfig.json",
-  "fractal-explorer-ui/src/server/tsconfig.json",
-  "fractal-explorer-ui/src/server/workers/tsconfig.json",
-  "fractal-explorer-ui/src/web/runtime/tsconfig.json",
-  "fractal-explorer-ui/src/web/tsconfig.json",
-  "fractal-explorer-ui/src/web/workers/tsconfig.json",
-  "fractal-explorer-ui/tsconfig.json",
-  "fractal-explorer-ui/tsconfig.node.json",
-  "tools/vscode-tarski/tsconfig.build.json",
-  "tools/vscode-tarski/tsconfig.json",
-  "tools/vscode-tarski/tsconfig.test.json",
+  "fractal-explorer-ui/**/tsconfig*.json",
+  "tools/vscode-tarski/tsconfig*.json",
   "tsconfig.base.json",
 ]
 
@@ -167,7 +181,7 @@ os = "windows-latest"
 name = "🍏 macos"
 os = "macos-latest"
 
-# --- Spelling & Formatting ---
+# --- Fine-Grained Check Definitions (Shared with Local `just check`) ---
 
 [[jobs]]
 id = "check-spelling"
@@ -180,7 +194,7 @@ run = ['npx cspell "**" --no-progress --show-suggestions --cache --cache-locatio
 
 [[jobs]]
 id = "check-format-oxfmt"
-emoji = "🧚"
+emoji = "🐂"
 toolchains = ["node"]
 targets = ["*"]
 filter_globs = [
@@ -190,47 +204,29 @@ filter_globs = [
   "**/*.jsonc",
   "**/*.md",
   "**/*.ts",
-  "**/*.yaml",
+  "**/*.yaml"
 ]
-paths = [
-  ".editorconfig",
-  ".gitattributes",
-  ".gitignore",
-  ".oxfmtrc.json",
-  "@node",
-]
+paths = [".editorconfig", ".gitattributes", ".gitignore", ".oxfmtrc.json", "@node"]
 step_name = "🧹 Check format (oxfmt)"
 run = ["npx oxfmt . --check"]
 
 [[jobs]]
 id = "check-format-python"
-emoji = "🐍"
+emoji = "🧹"
 toolchains = ["python"]
 targets = ["*"]
 filter_globs = ["**/*.py"]
-paths = [
-  ".gitattributes",
-  ".gitignore",
-  ".ruff.toml",
-  "@python",
-]
+paths = [".gitattributes", ".gitignore", ".ruff.toml", "@python"]
 step_name = "🧹 Check format (ruff)"
 run = ["uv run --locked ruff format . --check"]
 
 [[jobs]]
 id = "check-format-rust"
-emoji = "🦀"
+emoji = "🧼"
 toolchains = ["rust-fmt"]
 targets = ["*"]
-filter_globs = [
-  "**/*.rs",
-  "**/Cargo.toml",
-]
-paths = [
-  ".gitattributes",
-  ".rustfmt.toml",
-  "@rust",
-]
+filter_globs = ["**/*.rs", "**/Cargo.toml"]
+paths = [".gitattributes", ".rustfmt.toml", "@rust"]
 step_name = "🧹 Check format (rustfmt)"
 run = [
   "cargo +nightly-2026-12-03 fmt -- --check",
@@ -243,33 +239,24 @@ emoji = "📐"
 toolchains = ["python"]
 targets = ["*"]
 filter_globs = ["**/*.toml"]
-paths = [
-  ".gitattributes",
-  ".gitignore",
-  ".tombi.toml",
-  "@python",
-]
+paths = [".gitattributes", ".gitignore", ".tombi.toml", "@python"]
 step_name = "🧹 Check format (tombi)"
 run = ["uv run --locked tombi format --check"]
 
-# --- Stratum S0 Self-Verification Barriers ---
-
 [[jobs]]
 id = "check-tarski"
-emoji = "🏛️"
-toolchains = ["rust-clippy-tarski", "cargo-nextest"]
+emoji = "🥞"
+toolchains = ["rust-tarski", "cargo-nextest"]
 produces_tool = "tarski"
-needs = ["check-format-rust", "check-format-toml"]
-os_matrix = true
 env = { CLIPPY_CONF_DIR = "." }
 targets = ["tarski", "tarski-core", "tarski-lsp"]
 paths = [
   ".clippy.toml",
   ".config/nextest.toml",
   "rust-toolchain.toml",
-  "tools/tarski/.cargo/config.toml",
+  "tools/tarski/.cargo/config.toml"
 ]
-step_name = "🏛️ Verify and build Stratum S0 (tarski)"
+step_name = "🥞 Verify and build Stratum S0 (tarski)"
 run = [
   "cargo clippy --locked --manifest-path tools/tarski/Cargo.toml --workspace --all-targets -- -D warnings",
   "cargo doc --locked --manifest-path tools/tarski/Cargo.toml --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
@@ -281,23 +268,16 @@ run = [
 [[jobs]]
 id = "check-architecture"
 emoji = "🧭"
-toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-tarski"]
 targets = ["*"]
-paths = [
-  ".cspell.json",
-  "knip.json",
-]
+paths = [".cspell.json", "knip.json"]
 step_name = "🧭 Verify topology, contracts, and proof-ref parity (tarski)"
 run = ["./tools/tarski/target/debug/tarski check --domain=topology,proofs"]
 
 [[jobs]]
 id = "check-thresholds"
 emoji = "📏"
-toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-tarski"]
 fetch_depth = 0
 targets = ["*"]
 paths = [
@@ -312,14 +292,10 @@ paths = [
 step_name = "📏 Check S1 threshold ceilings (tarski)"
 run = ["./tools/tarski/target/debug/tarski check-thresholds"]
 
-# --- Language Linting & Dependency Audits ---
-
 [[jobs]]
 id = "check-lint-css"
 emoji = "🎨"
-toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-format-oxfmt", "check-tarski"]
 targets = ["*"]
 filter_globs = ["**/*.css"]
 step_name = "✨ Check lint (S0 CSS)"
@@ -328,9 +304,7 @@ run = ["./tools/tarski/target/debug/tarski check --domain=css"]
 [[jobs]]
 id = "check-lint-html"
 emoji = "🌐"
-toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-format-oxfmt", "check-tarski"]
 targets = ["*"]
 filter_globs = ["**/*.html"]
 step_name = "✨ Check lint (S0 strict HTML)"
@@ -340,8 +314,6 @@ run = ["./tools/tarski/target/debug/tarski check --domain=html"]
 id = "check-lint-ts"
 emoji = "⚡"
 toolchains = ["node"]
-tool_deps = ["tarski"]
-needs = ["check-format-oxfmt", "check-tarski"]
 targets = ["*"]
 filter_globs = [
   "**/*.cjs",
@@ -351,37 +323,38 @@ filter_globs = [
   "**/*.mjs",
   "**/*.mts",
   "**/*.ts",
-  "**/*.tsx",
+  "**/*.tsx"
 ]
-paths = [
-  ".gitignore",
-  ".oxfmtrc.json",
-  ".oxlintrc.json",
-  "knip.json",
-  "@node",
-  "@ts-configs",
+paths = [".gitignore", ".oxfmtrc.json", ".oxlintrc.json", "knip.json", "@node", "@ts-configs"]
+step_name = "✨ Check lint (oxlint & knip)"
+run = ["npx oxlint .", "npx knip", "npx knip --production"]
+
+[[jobs]]
+id = "check-lint-ts-ast"
+emoji = "🧱"
+tool_deps = ["tarski"]
+targets = ["*"]
+filter_globs = [
+  "**/*.cjs",
+  "**/*.cts",
+  "**/*.js",
+  "**/*.jsx",
+  "**/*.mjs",
+  "**/*.mts",
+  "**/*.ts",
+  "**/*.tsx"
 ]
-step_name = "✨ Check lint (oxlint, knip, & S0 TS AST)"
-run = [
-  "npx oxlint .",
-  "npx knip",
-  "npx knip --production",
-  "./tools/tarski/target/debug/tarski check --domain=ts",
-]
+paths = [".gitignore", "@ts-configs"]
+step_name = "✨ Check lint (S0 TS AST)"
+run = ["./tools/tarski/target/debug/tarski check --domain=ts"]
 
 [[jobs]]
 id = "check-lint-markdown"
 emoji = "👩‍💼"
 toolchains = ["python"]
-needs = ["check-format-oxfmt"]
 targets = ["*"]
 filter_globs = ["**/*.md"]
-paths = [
-  ".gitattributes",
-  ".gitignore",
-  ".rumdl.toml",
-  "@python",
-]
+paths = [".gitattributes", ".gitignore", ".rumdl.toml", "@python"]
 step_name = "✨ Check lint (rumdl)"
 run = ["uv run --locked rumdl check . --deny-config-warnings"]
 
@@ -389,58 +362,62 @@ run = ["uv run --locked rumdl check . --deny-config-warnings"]
 id = "check-lint-python"
 emoji = "🤵"
 toolchains = ["python"]
-tool_deps = ["tarski"]
-needs = ["check-format-python", "check-tarski"]
 targets = ["*"]
 filter_globs = ["**/*.py"]
-paths = [
-  ".gitignore",
-  ".ruff.toml",
-  "@python",
-]
-step_name = "✨ Check lint (ruff & S0 Python AST)"
-run = [
-  "uv run --locked ruff check .",
-  "./tools/tarski/target/debug/tarski check --domain=python",
-]
+paths = [".gitignore", ".ruff.toml", "@python"]
+step_name = "✨ Check lint (ruff)"
+run = ["uv run --locked ruff check ."]
+
+[[jobs]]
+id = "check-lint-python-ast"
+emoji = "🐍"
+tool_deps = ["tarski"]
+targets = ["*"]
+filter_globs = ["**/*.py"]
+paths = [".gitignore"]
+step_name = "✨ Check lint (S0 Python AST)"
+run = ["./tools/tarski/target/debug/tarski check --domain=python"]
 
 [[jobs]]
 id = "check-lint-rust"
-emoji = "🔎"
-toolchains = ["rust-clippy"]
-needs = ["check-format-rust"]
-os_matrix = true
+emoji = "📎"
+toolchains = ["rust"]
 env = { CLIPPY_CONF_DIR = "." }
-targets = [
-  "fractal-core",
-  "fractal-engine",
-  "fractal-server",
-  "fractal-state",
-  "fractal-wasm",
-]
-paths = [
-  ".clippy.toml",
-  "@rust",
-]
-step_name = "✨ Check lint (clippy & rustdoc)"
+targets = ["fractal-core", "fractal-engine", "fractal-server", "fractal-state", "fractal-wasm"]
+paths = [".clippy.toml", "@rust"]
+step_name = "✨ Check lint (native clippy)"
 run = [
-  "cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings",
-  "cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -p fractal_wasm --lib --examples -- -D warnings",
-  "cargo clippy --locked --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['-C','target-feature=+simd128']\" -p fractal_engine -p fractal_wasm --lib -- -D warnings",
-  "cargo doc --locked --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\"",
+  "cargo clippy --locked --workspace --all-targets --features fractal_engine/deep-tests -- -D warnings"
 ]
 
 [[jobs]]
-id = "check-lint-rust-ast"
-emoji = "📐"
-toolchains = []
-tool_deps = ["tarski"]
-needs = ["check-format-rust", "check-tarski"]
-targets = ["*"]
-filter_globs = [
-  "**/Cargo.toml",
-  "**/*.rs",
+id = "check-lint-wasm"
+emoji = "🕷️"
+toolchains = ["rust"]
+env = { CLIPPY_CONF_DIR = "." }
+targets = ["fractal-core", "fractal-engine", "fractal-state", "fractal-wasm"]
+paths = [".clippy.toml", "@rust"]
+step_name = "✨ Check lint (wasm32 clippy)"
+run = [
+  "cargo clippy --locked --target wasm32-unknown-unknown -p fractal_core -p fractal_engine -p fractal_state -p fractal_wasm --lib --examples -- -D warnings",
+  "cargo clippy --locked --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['-C','target-feature=+simd128']\" -p fractal_engine -p fractal_wasm --lib -- -D warnings",
 ]
+
+[[jobs]]
+id = "check-doc-rust"
+emoji = "📚"
+toolchains = ["rust"]
+targets = ["fractal-core", "fractal-engine", "fractal-server", "fractal-state", "fractal-wasm"]
+paths = ["@rust"]
+step_name = "📚 Check docs (rustdoc)"
+run = ["cargo doc --locked --workspace --no-deps --config \"build.rustdocflags=['-D','warnings']\""]
+
+[[jobs]]
+id = "check-lint-rust-ast"
+emoji = "🦴"
+tool_deps = ["tarski"]
+targets = ["*"]
+filter_globs = ["**/Cargo.toml", "**/*.rs"]
 step_name = "✨ Check lint (S0 Rust outline & hygiene)"
 run = ["./tools/tarski/target/debug/tarski check --domain=rust"]
 
@@ -448,14 +425,9 @@ run = ["./tools/tarski/target/debug/tarski check --domain=rust"]
 id = "check-lint-toml"
 emoji = "👷"
 toolchains = ["python"]
-needs = ["check-format-toml"]
 targets = ["*"]
 filter_globs = ["**/*.toml"]
-paths = [
-  ".gitignore",
-  ".tombi.toml",
-  "@python",
-]
+paths = [".gitignore", ".tombi.toml", "@python"]
 step_name = "✨ Check lint (tombi)"
 run = ["uv run --locked tombi lint --error-on-warnings"]
 
@@ -463,52 +435,27 @@ run = ["uv run --locked tombi lint --error-on-warnings"]
 id = "check-lint-workflows"
 emoji = "🔒"
 toolchains = ["python"]
-needs = ["check-format-oxfmt"]
-paths = [
-  ".github/actions/**",
-  ".github/workflows/**",
-  "@python",
-]
+paths = [".github/actions/**", ".github/workflows/**", "@python"]
 step_name = "🔒 Check lint (zizmor)"
 run = ["uv run --locked zizmor --offline .github"]
 
 [[jobs]]
 id = "check-deny"
 emoji = "🛡️"
-toolchains = ["rust-base", "cargo-deny"]
-needs = ["check-format-toml"]
-targets = [
-  "fractal-core",
-  "fractal-engine",
-  "fractal-server",
-  "fractal-state",
-  "fractal-wasm",
-  "tarski",
-  "tarski-core",
-  "tarski-lsp",
-]
-filter_globs = [
-  "**/Cargo.lock",
-  "**/Cargo.toml",
-  "**/deny.toml",
-]
-paths = [
-  "deny.toml",
-  "@rust",
-]
+toolchains = ["rust", "cargo-deny"]
+targets = ["*"]
+filter_globs = ["**/Cargo.lock", "**/Cargo.toml", "**/deny.toml"]
+paths = ["deny.toml", "@rust"]
 step_name = "🛡️ Check Rust dependencies (cargo-deny)"
 run = [
   "cargo-deny --locked check",
   "cargo-deny --manifest-path tools/tarski/Cargo.toml --locked check",
 ]
 
-# --- Static Type Checking ---
-
 [[jobs]]
 id = "check-types-python"
 emoji = "⌨️"
 toolchains = ["python"]
-needs = ["check-lint-python"]
 targets = ["*"]
 filter_globs = ["**/*.py"]
 paths = ["@python"]
@@ -519,30 +466,17 @@ run = ["uv run --locked basedpyright"]
 id = "check-types-ts"
 emoji = "🔷"
 toolchains = ["node"]
-needs = ["check-lint-ts"]
 targets = ["*"]
-filter_globs = [
-  "**/*.ts",
-  "**/tsconfig*.json",
-]
-paths = [
-  "@node",
-  "@ts-configs",
-]
+filter_globs = ["**/*.ts", "**/tsconfig*.json"]
+paths = ["@node", "@ts-configs"]
 step_name = "🗿 Check types (tsc)"
-run = [
-  "npx tsc -b fractal-explorer-ui/tsconfig.json tools/vscode-tarski/tsconfig.json",
-]
-
-# --- Cross-OS Unit Tests & Embedded Release Build ---
+run = ["npx tsc -b fractal-explorer-ui/tsconfig.json tools/vscode-tarski/tsconfig.json"]
 
 [[jobs]]
 id = "check-tests-python"
-emoji = "🐍"
+emoji = "🧫"
 toolchains = ["python", "just"]
 tool_deps = ["tarski"]
-needs = ["check-tarski", "check-types-python"]
-os_matrix = true
 targets = ["agent-scripts", "ci-tools", "dev-launcher", "repo-tasks"]
 paths = [
   ".config/nextest.toml",
@@ -565,45 +499,21 @@ run = ["uv run --locked pytest -n auto --maxprocesses=8 --dist worksteal"]
 id = "check-tests-rust"
 emoji = "🦀"
 toolchains = ["rust", "cargo-nextest"]
-needs = ["check-lint-rust"]
-os_matrix = true
-targets = [
-  "fractal-core",
-  "fractal-engine",
-  "fractal-server",
-  "fractal-state",
-  "fractal-wasm",
-]
-paths = [
-  ".config/nextest.toml",
-  ".gitattributes",
-  "@rust",
-]
+targets = ["fractal-core", "fractal-engine", "fractal-server", "fractal-state", "fractal-wasm"]
+paths = [".config/nextest.toml", ".gitattributes", "@rust"]
 step_name = "⚗️ Run Rust unit and doc tests"
-run = [
-  "cargo nextest run --locked --workspace",
-  "cargo test --doc --locked --workspace",
-]
+run = ["cargo nextest run --locked --workspace", "cargo test --doc --locked --workspace"]
 
 [[jobs]]
 id = "check-miri"
-emoji = "🔍"
+emoji = "👻"
 tier = "deep"
-toolchains = ["rust-miri"]
-needs = ["check-lint-rust"]
-os_matrix = true
-timeout_minutes = 20
-targets = [
-  "fractal-core",
-  "fractal-engine",
-  "fractal-wasm",
-]
-paths = [
-  ".gitattributes",
-  "@rust",
-]
-step_name = "🔍 Run Miri atomic, SIMD, and Wasm shared-memory checks"
+toolchains = ["rust-miri", "cache-miri-sysroot"]
+targets = ["fractal-core", "fractal-engine", "fractal-wasm"]
+paths = [".gitattributes", "@rust"]
+step_name = "👻 Run Miri atomic, SIMD, and Wasm shared-memory checks"
 run = [
+  "cargo +nightly-2026-12-03 miri setup",
   "cargo +nightly-2026-12-03 miri test --locked --lib --config \"target.'cfg(all())'.rustflags=['-D','warnings']\" -p fractal_core -- safe_image:: task_control::",
   "cargo +nightly-2026-12-03 miri test --locked --lib --config \"target.'cfg(all())'.rustflags=['-D','warnings']\" --config \"target.x86_64-unknown-linux-gnu.rustflags=['-C','target-feature=+avx2,+fma']\" --config \"target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+avx2,+fma']\" --config \"target.x86_64-apple-darwin.rustflags=['-C','target-feature=+avx2,+fma']\" -p fractal_engine -- fractals::simd::",
   "cargo +nightly-2026-12-03 miri test --locked --lib --config \"target.'cfg(all())'.rustflags=['-D','warnings']\" -p fractal_wasm",
@@ -615,19 +525,8 @@ emoji = "🔬"
 tier = "deep"
 toolchains = ["rust"]
 tool_deps = ["tarski"]
-needs = ["check-tarski", "check-lint-rust"]
-os_matrix = true
-timeout_minutes = 20
-targets = [
-  "fractal-core",
-  "fractal-engine",
-  "fractal-server",
-  "fractal-state",
-]
-paths = [
-  ".gitattributes",
-  "@rust",
-]
+targets = ["fractal-core", "fractal-engine", "fractal-server", "fractal-state"]
+paths = [".gitattributes", "@rust"]
 step_name = "🔬 Run release numerical deep oracles and native symbol audits"
 run = [
   "cargo test --locked --profile release-symbols -p fractal_engine --test it --features deep-tests",
@@ -639,22 +538,10 @@ run = [
 id = "check-deep-wasm"
 emoji = "🕸️"
 tier = "deep"
-toolchains = ["python", "rust-wasm", "rust"]
+toolchains = ["python", "rust-wasm", "cache-wasm-build-std", "rust-wasm-audit"]
 tool_deps = ["tarski"]
-needs = ["check-tarski", "check-lint-rust"]
-timeout_minutes = 20
-targets = [
-  "fractal-core",
-  "fractal-engine",
-  "fractal-state",
-  "fractal-wasm",
-  "repo-tasks",
-]
-paths = [
-  ".gitattributes",
-  "@python",
-  "@rust",
-]
+targets = ["fractal-core", "fractal-engine", "fractal-state", "fractal-wasm", "repo-tasks"]
+paths = [".gitattributes", "@python", "@rust"]
 step_name = "🕸️ Run WebAssembly release-symbols audits"
 run = [
   "cargo build --locked --profile release-symbols --target wasm32-unknown-unknown --target-dir target/wasm-audit -p fractal_engine --lib -p fractal_state --example bench_render",
@@ -664,60 +551,39 @@ run = [
 
 [[jobs]]
 id = "check-mutants"
-emoji = "🧬"
+emoji = "🧟"
 tier = "mutants"
-pr_only = true
 toolchains = ["python", "rust-base", "cargo-nextest", "cargo-mutants"]
-needs = ["check-tests-rust"]
 fetch_depth = 0
-timeout_minutes = 30
 env = { CARGO_MUTANTS_JOBS = "2" }
-targets = [
-  "fractal-core",
-  "fractal-engine",
-  "fractal-server",
-  "fractal-state",
-  "fractal-wasm",
-]
+targets = ["fractal-core", "fractal-engine", "fractal-server", "fractal-state", "fractal-wasm"]
 filter_globs = ["crates/**/*.rs"]
-paths = [
-  ".cargo/mutants.toml",
-  "tools/tasks/mutants.py",
-]
-step_name = "🧬 Run diff-scoped Rust mutation audit (cargo-mutants)"
+paths = [".cargo/mutants.toml", "tools/tasks/mutants.py"]
+step_name = "🧟 Run diff-scoped Rust mutation audit (cargo-mutants)"
 run = ["uv run --locked python -m tools.tasks.mutants --manifest-path Cargo.toml"]
 
 [[jobs]]
 id = "check-mutants-tarski"
 emoji = "🧬"
 tier = "mutants"
-pr_only = true
 toolchains = ["python", "rust-tarski-restore", "cargo-nextest", "cargo-mutants"]
-needs = ["check-tarski"]
 fetch_depth = 0
-timeout_minutes = 30
-targets = [
-  "tarski",
-  "tarski-core",
-  "tarski-lsp",
-]
+targets = ["tarski", "tarski-core", "tarski-lsp"]
 filter_globs = ["tools/tarski/crates/**/*.rs"]
 paths = [
   "tools/tarski/.cargo/config.toml",
   "tools/tarski/.cargo/mutants.toml",
-  "tools/tasks/mutants.py",
+  "tools/tasks/mutants.py"
 ]
 step_name = "🧬 Run diff-scoped S0 Rust mutation audit (cargo-mutants)"
 run = [
-  "uv run --locked python -m tools.tasks.mutants --manifest-path tools/tarski/Cargo.toml --in-place",
+  "uv run --locked python -m tools.tasks.mutants --manifest-path tools/tarski/Cargo.toml --in-place"
 ]
 
 [[jobs]]
 id = "check-tests-ui"
 emoji = "🧪"
 toolchains = ["node"]
-needs = ["check-types-ts"]
-os_matrix = true
 targets = ["core-dom", "core-protocol", "core-worker", "ui-config", "ui-server", "ui-web"]
 filter_globs = [
   "fractal-explorer-ui/src/**/*.ts",
@@ -725,9 +591,7 @@ filter_globs = [
   "fractal-explorer-ui/**/tsconfig*.json",
 ]
 paths = [
-  "crates/fractal_state/src/binary-frames.golden.json",
-  "crates/fractal_state/src/client-messages.golden.json",
-  "crates/fractal_state/src/server-messages.golden.json",
+  "crates/fractal_state/src/*.golden.json",
   ".gitattributes",
   "tsconfig.base.json",
   "@node",
@@ -741,8 +605,6 @@ run = [
 id = "check-tests-vsix"
 emoji = "🧩"
 toolchains = ["node", "python"]
-needs = ["check-types-ts", "check-types-python"]
-os_matrix = true
 targets = ["repo-tasks", "vscode-tarski"]
 paths = [
   ".gitattributes",
@@ -750,7 +612,7 @@ paths = [
   "tools/tarski/Cargo.toml",
   "tsconfig.base.json",
   "@node",
-  "@python",
+  "@python"
 ]
 step_name = "⚗️ Run VS Code extension and VSIX packaging tests"
 run = [
@@ -760,24 +622,13 @@ run = [
 ]
 
 [[jobs]]
-id = "build-release"
-emoji = "📦"
-toolchains = ["node", "rust-clippy"]
-needs = [
-  "check-types-ts",
-  "check-lint-rust",
-]
-os_matrix = true
-timeout_minutes = 30
+id = "check-bundle"
+emoji = "🛍️"
+toolchains = ["node", "rust"]
 include_artifact_deps = true
 targets = ["fractal-server", "ui-smoke"]
-paths = [
-  ".clippy.toml",
-  "tsconfig.base.json",
-  "@node",
-  "@rust",
-]
-step_name = "🏗️ Build production UI and embedded release server"
+paths = [".clippy.toml", "tsconfig.base.json", "@node", "@rust"]
+step_name = "📦 Build production UI and embedded release server"
 run = [
   "npx vite build --config fractal-explorer-ui/src/server/vite.config.ts",
   "npx vite build --config fractal-explorer-ui/src/web/vite.config.ts",

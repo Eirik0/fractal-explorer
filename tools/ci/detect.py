@@ -1,4 +1,4 @@
-"""Evaluate changed files against project.toml Target-DAG and .github/ci.toml."""
+"""Evaluate changed files against project.toml Target-DAG and lane-packed .github/ci.toml."""
 
 import dataclasses
 import functools
@@ -9,14 +9,8 @@ from pathlib import Path, PurePosixPath
 from typing import TextIO
 
 from tools.ci import git_cli
-from tools.ci.config import (
-  DEFAULT_CONFIG_PATH,
-  REPO_ROOT,
-  CiConfig,
-  JobSpec,
-  expand_job_legs,
-  load_config,
-)
+from tools.ci.config import DEFAULT_CONFIG_PATH, REPO_ROOT, load_config
+from tools.ci.schema import CiConfig, ExpandedLaneLeg, JobSpec, expand_lane_legs
 from tools.ci.targets import TargetNode
 
 
@@ -26,21 +20,34 @@ USAGE = "Usage: python -m tools.ci.detect"
 
 @dataclasses.dataclass(frozen=True)
 class JobDecision:
-  """Scheduling decision and matched file triggers for a single logical CI job."""
+  """Scheduling decision and matched file triggers for a single fine-grained check."""
 
   job: JobSpec
   run: bool
   matched_files: tuple[str, ...]
-  matrix_run: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class LaneDecision:
+  """Scheduling decision and active checks for a single expanded per-OS lane leg."""
+
+  leg: ExpandedLaneLeg
+  scheduled_checks: tuple[str, ...]
+
+  @property
+  def run(self) -> bool:
+    """Return whether at least one check is scheduled for this lane leg."""
+    return bool(self.scheduled_checks)
 
 
 @dataclasses.dataclass(frozen=True)
 class DetectionPlan:
-  """Full change-detection evaluation across all configured CI jobs."""
+  """Full change-detection evaluation across all configured checks and runner lanes."""
 
   unconditional_reason: str | None
   changed_files: tuple[str, ...]
   decisions: tuple[JobDecision, ...]
+  lane_decisions: tuple[LaneDecision, ...]
 
 
 def main() -> None:
@@ -68,7 +75,7 @@ def run_cli(
     config = load_config(DEFAULT_CONFIG_PATH, REPO_ROOT)
     changed = collect_pr_changed_files(REPO_ROOT, base_ref) if event_name == "pull_request" else ()
     plan = evaluate_changes(config, event_name, changed)
-    _write_github_outputs_and_summary(config, plan, stdout)
+    _write_github_outputs_and_summary(plan, stdout)
   except (OSError, RuntimeError, ValueError) as error:
     stderr.write(f"CI change detection failed: {error}\n")
     return 1
@@ -98,92 +105,106 @@ def evaluate_changes(
   event_name: str,
   changed_files: tuple[str, ...],
 ) -> DetectionPlan:
-  """Determine which CI jobs must run using Target-DAG reverse dependencies and producer closure."""
+  """Determine scheduled fine-grained checks and per-OS lanes using Target-DAG propagation."""
+  unconditional_reason: str | None = None
   if event_name != "pull_request":
-    reason = f"Event is `{event_name}`; running all non-PR-only jobs unconditionally."
+    pr_only_jobs = _collect_pr_only_job_ids(config)
+    unconditional_reason = (
+      f"Event is `{event_name}`; running all non-PR-only checks and lanes unconditionally."
+    )
     decisions = tuple(
-      JobDecision(
-        job=job,
-        run=not job.pr_only,
-        matched_files=(),
-        matrix_run=job.os_matrix and not job.pr_only,
+      JobDecision(job=job, run=job.id not in pr_only_jobs, matched_files=()) for job in config.jobs
+    )
+  else:
+    infra_matches = _match_files(config.always_trigger_paths, changed_files)
+    if infra_matches:
+      preview = _format_file_list(infra_matches)
+      unconditional_reason = (
+        f"CI infrastructure changed ({preview}); running all PR checks and lanes."
       )
-      for job in config.jobs
-    )
-    return DetectionPlan(reason, changed_files, decisions)
-
-  infra_matches = _match_files(config.always_trigger_paths, changed_files)
-  if infra_matches:
-    preview = _format_file_list(infra_matches)
-    reason = f"CI infrastructure changed ({preview}); running all PR jobs."
-    decisions = tuple(
-      JobDecision(
-        job=job,
-        run=True,
-        matched_files=infra_matches,
-        matrix_run=job.os_matrix,
+      decisions = tuple(
+        JobDecision(job=job, run=True, matched_files=infra_matches) for job in config.jobs
       )
-      for job in config.jobs
-    )
-    return DetectionPlan(reason, changed_files, decisions)
+    else:
+      target_state = _compute_target_dirty_state(config.targets, changed_files)
+      owned = {file_path for files in target_state.direct_files.values() for file_path in files}
+      unowned = tuple(path for path in changed_files if path not in owned)
+      if unowned:
+        preview = _format_file_list(unowned)
+        unconditional_reason = (
+          f"Unowned paths outside `[[targets]]` ({preview}); running all PR checks and lanes."
+        )
+        decisions = tuple(
+          JobDecision(job=job, run=True, matched_files=unowned) for job in config.jobs
+        )
+      else:
+        decisions = tuple(
+          JobDecision(
+            job=job,
+            run=bool(matched),
+            matched_files=matched,
+          )
+          for job in config.jobs
+          for matched in (_evaluate_job_triggers(job, target_state, changed_files),)
+        )
 
-  target_state = _compute_target_dirty_state(config.targets, changed_files)
-  owned = {file_path for files in target_state.direct_files.values() for file_path in files}
-  unowned = tuple(path for path in changed_files if path not in owned)
-  if unowned:
-    preview = _format_file_list(unowned)
-    reason = f"Unowned paths outside `[[targets]]` ({preview}); running all PR jobs."
-    decisions = tuple(
-      JobDecision(
-        job=job,
-        run=True,
-        matched_files=unowned,
-        matrix_run=job.os_matrix,
-      )
-      for job in config.jobs
-    )
-    return DetectionPlan(reason, changed_files, decisions)
-
-  matched_by_job = {
-    job.id: _evaluate_job_triggers(job, target_state, changed_files) for job in config.jobs
-  }
-  matrix_by_job = {job.id: job.os_matrix and bool(matched_by_job[job.id]) for job in config.jobs}
-  _apply_producer_closure(config.jobs, matched_by_job, matrix_by_job)
-
-  decisions = tuple(
-    JobDecision(
-      job=job,
-      run=bool(matched_by_job[job.id]),
-      matched_files=matched_by_job[job.id],
-      matrix_run=matrix_by_job[job.id],
-    )
-    for job in config.jobs
-  )
-  return DetectionPlan(None, changed_files, decisions)
+  lane_decisions = _evaluate_lane_decisions(config, event_name, decisions)
+  return DetectionPlan(unconditional_reason, changed_files, decisions, lane_decisions)
 
 
 def render_detection_summary(plan: DetectionPlan) -> str:
-  """Render a GitHub Step Summary Markdown table for change detection."""
-  scheduled_count = sum(1 for item in plan.decisions if item.run)
-  total_count = len(plan.decisions)
+  """Render a GitHub Step Summary Markdown report for lane and check scheduling."""
+  scheduled_checks = sum(1 for item in plan.decisions if item.run)
+  total_checks = len(plan.decisions)
+  scheduled_lanes = sum(1 for item in plan.lane_decisions if item.run)
+  total_lanes = len(plan.lane_decisions)
   lines = ["## 🔮 CI Change Detection", ""]
   if plan.unconditional_reason is not None:
     lines.append(
       f"**Mode:** {plan.unconditional_reason} "
-      f"(**{scheduled_count} / {total_count}** jobs scheduled)"
+      f"(**{scheduled_checks} / {total_checks}** checks · "
+      f"**{scheduled_lanes} / {total_lanes}** lanes scheduled)"
     )
   else:
     file_count = len(plan.changed_files)
     lines.append(
       f"**Pull Request Diff:** `{file_count}` changed file(s) · "
-      f"**{scheduled_count} / {total_count}** jobs scheduled"
+      f"**{scheduled_checks} / {total_checks}** checks · "
+      f"**{scheduled_lanes} / {total_lanes}** lanes scheduled"
     )
-  lines.extend(["", "| Job | Decision | Matched Trigger |", "| :--- | :--- | :--- |"])
+
+  lines.extend(
+    [
+      "",
+      "### 🚀 Scheduled Lanes",
+      "",
+      "| Lane | Runner | Decision | Scheduled Checks |",
+      "| :--- | :--- | :--- | :--- |",
+    ]
+  )
+  for lane_item in plan.lane_decisions:
+    status = "▶️ Run" if lane_item.run else "⏭️ Skip"
+    checks_text = (
+      ", ".join(f"`{check_id}`" for check_id in lane_item.scheduled_checks)
+      if lane_item.scheduled_checks
+      else "—"
+    )
+    lines.append(
+      f"| {lane_item.leg.lane.emoji} `{lane_item.leg.yaml_id}` | "
+      f"{lane_item.leg.runner.name} | {status} | {checks_text} |"
+    )
+
+  lines.extend(
+    [
+      "",
+      "### 🔎 Check Triggers",
+      "",
+      "| Check | Decision | Matched Trigger |",
+      "| :--- | :--- | :--- |",
+    ]
+  )
   for item in plan.decisions:
-    if item.run and item.job.os_matrix and not item.matrix_run:
-      status = "▶️ Run (primary OS)"
-    else:
-      status = "▶️ Run" if item.run else "⏭️ Skip"
+    status = "▶️ Run" if item.run else "⏭️ Skip"
     if item.run and not item.matched_files and plan.unconditional_reason is not None:
       trigger = "*(dispatch)*"
     else:
@@ -229,6 +250,30 @@ class _TargetDirtyState:
   transitive_artifact_files: dict[str, tuple[str, ...]]
 
 
+def _collect_pr_only_job_ids(config: CiConfig) -> frozenset[str]:
+  owning_pr_flags: dict[str, list[bool]] = {}
+  for lane in config.lanes:
+    for check_id in lane.checks:
+      owning_pr_flags.setdefault(check_id, []).append(lane.pr_only)
+  return frozenset(check_id for check_id, flags in owning_pr_flags.items() if flags and all(flags))
+
+
+def _evaluate_lane_decisions(
+  config: CiConfig,
+  event_name: str,
+  decisions: tuple[JobDecision, ...],
+) -> tuple[LaneDecision, ...]:
+  run_by_id = {item.job.id: item.run for item in decisions}
+  lane_decisions: list[LaneDecision] = []
+  for leg in expand_lane_legs(config):
+    if leg.lane.pr_only and event_name != "pull_request":
+      scheduled: tuple[str, ...] = ()
+    else:
+      scheduled = tuple(check_id for check_id in leg.lane.checks if run_by_id.get(check_id, False))
+    lane_decisions.append(LaneDecision(leg=leg, scheduled_checks=scheduled))
+  return tuple(lane_decisions)
+
+
 def _compute_target_dirty_state(
   targets: dict[str, TargetNode],
   changed_files: tuple[str, ...],
@@ -237,20 +282,20 @@ def _compute_target_dirty_state(
     target_id: _match_target_files(node, changed_files) for target_id, node in targets.items()
   }
   transitive: dict[str, tuple[str, ...]] = {}
-  transitive_art: dict[str, tuple[str, ...]] = {}
+  transitive_artifact: dict[str, tuple[str, ...]] = {}
   for target_id in targets:
     dep_ancestors = _collect_target_dep_ancestors(target_id, targets, include_artifacts=False)
     transitive[target_id] = _merge_unique_files(
       direct[target_id], *(direct[ancestor] for ancestor in sorted(dep_ancestors))
     )
     artifact_ancestors = _collect_target_dep_ancestors(target_id, targets, include_artifacts=True)
-    transitive_art[target_id] = _merge_unique_files(
+    transitive_artifact[target_id] = _merge_unique_files(
       direct[target_id], *(direct[ancestor] for ancestor in sorted(artifact_ancestors))
     )
   return _TargetDirtyState(
     direct_files=direct,
     transitive_dep_files=transitive,
-    transitive_artifact_files=transitive_art,
+    transitive_artifact_files=transitive_artifact,
   )
 
 
@@ -299,32 +344,6 @@ def _evaluate_job_triggers(
       chunks.append(target_files)
   chunks.extend(state.transitive_dep_files.get(tool_id, ()) for tool_id in job.tool_deps)
   return _merge_unique_files(*chunks)
-
-
-def _apply_producer_closure(
-  jobs: tuple[JobSpec, ...],
-  matched_by_job: dict[str, tuple[str, ...]],
-  matrix_by_job: dict[str, bool],
-) -> None:
-  producers = {job.produces_tool: job.id for job in jobs if job.produces_tool is not None}
-  changed = True
-  while changed:
-    changed = False
-    for job in jobs:
-      triggers = matched_by_job[job.id]
-      if not triggers:
-        continue
-      needs_matrix = matrix_by_job[job.id]
-      for tool_id in job.tool_deps:
-        producer_id = producers.get(tool_id)
-        if producer_id is None:
-          continue
-        if not matched_by_job[producer_id]:
-          matched_by_job[producer_id] = triggers
-          changed = True
-        if needs_matrix and not matrix_by_job[producer_id]:
-          matrix_by_job[producer_id] = True
-          changed = True
 
 
 def _merge_unique_files(*groups: tuple[str, ...]) -> tuple[str, ...]:
@@ -413,17 +432,14 @@ def _is_safe_ref(value: str) -> bool:
   )
 
 
-def _write_github_outputs_and_summary(
-  config: CiConfig,
-  plan: DetectionPlan,
-  stdout: TextIO,
-) -> None:
-  decision_by_id = {item.job.id: item for item in plan.decisions}
-  lines: list[str] = []
-  for leg in expand_job_legs(config):
-    decision = decision_by_id[leg.job.id]
-    enabled = decision.run if leg.is_primary else decision.matrix_run
-    lines.append(f"{leg.yaml_id}={'true' if enabled else 'false'}\n")
+def _write_github_outputs_and_summary(plan: DetectionPlan, stdout: TextIO) -> None:
+  lines = [
+    *(f"{item.job.id}={'true' if item.run else 'false'}\n" for item in plan.decisions),
+    *(
+      f"lane-{lane_item.leg.yaml_id}={'true' if lane_item.run else 'false'}\n"
+      for lane_item in plan.lane_decisions
+    ),
+  ]
   output_lines = "".join(lines)
   github_output = os.environ.get("GITHUB_OUTPUT")
   if github_output:

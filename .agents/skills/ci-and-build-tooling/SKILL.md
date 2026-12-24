@@ -66,7 +66,8 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `windows-x64`), (2) `rust-toolchain.toml` (`clippy` + `wasm32-unknown-unknown`, with
   `.github/actions/setup-rust/action.yaml` defaulting `toolchain` to `""`), (3) `.github/ci.toml`,
   and (4) `.github/workflows/release.yaml` (plus locked Python dev tools in `pyproject.toml` +
-  `uv.lock`). `tools/ci/config_test.py` and `tarski` `toolchain-parity` reject any drift.
+  `uv.lock`). `tools/ci/config_test/parity_test.py` and `tarski` `toolchain-parity` reject any
+  drift.
 - **Binary-only `justfile` & `just --dump` CI parity:** Keep
   `[windows] set shell := ["cmd.exe", "/d", "/c"]` (`just >= 1.57.0`) and restrict every recipe
   command line to an unquoted binary name with double-quoted glob/config arguments (zero shell
