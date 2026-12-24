@@ -1,6 +1,7 @@
 """Cross-OS diff-scoped Tier-3 Rust mutation audit runner (`just check-mutants`)."""
 
 import argparse
+import dataclasses
 import os
 import subprocess
 import sys
@@ -22,7 +23,7 @@ WINDOWS_DRIVE_PREFIX_LEN = 2
 JOBS_ENV_VAR = "CARGO_MUTANTS_JOBS"
 USAGE = (
   "Usage: python -m tools.tasks.mutants "
-  "[--base <git-ref>] [--jobs <count>] [--manifest-path <Cargo.toml>]"
+  "[--base <git-ref>] [--jobs <count>] [--manifest-path <Cargo.toml>] [--in-place]"
 )
 
 
@@ -30,6 +31,7 @@ class _MutantsArgs(argparse.Namespace):
   base: str | None = None
   jobs: str | None = None
   manifest_path: str | None = None
+  in_place: bool = False
 
 
 def main() -> None:
@@ -54,13 +56,17 @@ def run_cli(
 
   try:
     base_ref = resolve_base_ref(parsed.base)
-    jobs = resolve_jobs(parsed.jobs)
+    jobs = _resolve_mode_jobs(parsed.jobs, in_place=parsed.in_place, jobs_label="--jobs")
     manifests = (
       (resolve_manifest_path(resolved_root, parsed.manifest_path),)
       if parsed.manifest_path is not None
       else discover_workspace_manifests(resolved_root)
     )
-    return _audit_workspaces(resolved_root, manifests, base_ref, jobs, (stdout, stderr))
+    options = _AuditOptions(base_ref=base_ref, jobs=jobs)
+    return _audit_workspaces(resolved_root, manifests, options, (stdout, stderr))
+  except _UsageError as error:
+    stderr.write(f"check-mutants error: {error}\n")
+    return 2
   except FileNotFoundError as error:
     _report_missing_binary(resolved_root, error, stderr)
     return 1
@@ -155,20 +161,22 @@ def run_cargo_mutants(
   *,
   manifest_path: str = DEFAULT_MANIFEST_PATH,
   jobs: int | None = None,
-  error_stream: TextIO | None = None,
+  in_place: bool = False,
 ) -> int:
-  """Invoke cargo-mutants --in-diff for a Cargo workspace and map exit status to 0 or 1."""
-  stderr = sys.stderr if error_stream is None else error_stream
+  """Invoke cargo-mutants --in-diff for a Cargo workspace and return its exit code."""
   normalized_manifest = _normalize_manifest_path(manifest_path)
   workspace_root = (repo_root / normalized_manifest).parent
-  resolved_jobs = resolve_jobs() if jobs is None else _parse_positive_jobs(jobs, "jobs")
+  resolved_jobs = _resolve_mode_jobs(jobs, in_place=in_place, jobs_label="jobs")
+  parallel_args: tuple[str, ...] = (
+    ("--in-place",) if resolved_jobs is None else ("-j", str(resolved_jobs))
+  )
   cargo_exe = git_cli.resolve_executable("cargo")
   _ = git_cli.resolve_executable("cargo-mutants")
   _verify_mutants_version(cargo_exe, repo_root)
   mutants_config = _load_mutants_config(workspace_root)
   _ensure_output_dir(workspace_root, mutants_config)
-  nextest_args = _nextest_config_args(repo_root, workspace_root, mutants_config)
-  run_env = _build_mutants_env()
+  nextest_args = _nextest_args(repo_root, workspace_root, mutants_config)
+  run_env = _build_mutants_env(in_place=in_place)
 
   with tempfile.TemporaryDirectory(prefix="repo_mutants_") as temp_dir:
     diff_path = Path(temp_dir) / "branch.diff"
@@ -179,8 +187,7 @@ def run_cargo_mutants(
         "mutants",
         "--in-diff",
         str(diff_path),
-        "-j",
-        str(resolved_jobs),
+        *parallel_args,
         "--jobserver=true",
         *nextest_args,
       ],
@@ -189,13 +196,7 @@ def run_cargo_mutants(
       check=False,
       timeout=MUTANTS_TIMEOUT_SECONDS,
     )
-  if process.returncode != 0:
-    stderr.write(
-      f"check-mutants ({normalized_manifest}): "
-      f"cargo-mutants exited with code {process.returncode}.\n"
-    )
-    return 1
-  return 0
+  return process.returncode
 
 
 def resolve_jobs(
@@ -232,19 +233,44 @@ def read_pinned_mutants_version(repo_root: Path) -> str | None:
   return None
 
 
+class _UsageError(ValueError):
+  pass
+
+
+@dataclasses.dataclass(frozen=True)
+class _AuditOptions:
+  base_ref: str
+  jobs: int | None
+
+
+def _resolve_mode_jobs(
+  raw_jobs: str | int | None,
+  *,
+  in_place: bool,
+  jobs_label: str,
+) -> int | None:
+  if in_place:
+    if raw_jobs is not None and _parse_positive_jobs(raw_jobs, jobs_label) > 1:
+      message = f"--in-place cannot be combined with {jobs_label} > 1"
+      raise _UsageError(message)
+    return None
+  if raw_jobs is None:
+    return resolve_jobs()
+  return _parse_positive_jobs(raw_jobs, jobs_label)
+
+
 def _audit_workspaces(
   repo_root: Path,
   manifests: Sequence[str],
-  base_ref: str,
-  jobs: int,
+  options: _AuditOptions,
   streams: tuple[TextIO, TextIO],
 ) -> int:
   stdout, stderr = streams
   for manifest in manifests:
-    diff_text = collect_rust_diff(repo_root, base_ref, manifest_path=manifest)
+    diff_text = collect_rust_diff(repo_root, options.base_ref, manifest_path=manifest)
     if not diff_text.strip():
       stdout.write(
-        f"check-mutants ({manifest}): no workspace Rust diff against '{base_ref}'; "
+        f"check-mutants ({manifest}): no workspace Rust diff against '{options.base_ref}'; "
         "skipping mutation audit.\n"
       )
       stdout.flush()
@@ -253,11 +279,12 @@ def _audit_workspaces(
       repo_root,
       diff_text,
       manifest_path=manifest,
-      jobs=jobs,
-      error_stream=stderr,
+      jobs=options.jobs,
+      in_place=options.jobs is None,
     )
     if status != 0:
-      return status
+      stderr.write(f"check-mutants ({manifest}): cargo-mutants exited with code {status}.\n")
+      return 1
   return 0
 
 
@@ -396,21 +423,23 @@ def _ensure_output_dir(
   (workspace_root / normalized_output).mkdir(parents=True, exist_ok=True)
 
 
-def _nextest_config_args(
+def _nextest_args(
   repo_root: Path,
   workspace_root: Path,
   mutants_config: Mapping[str, object] | None,
 ) -> tuple[str, ...]:
-  if workspace_root.resolve() == repo_root.resolve():
-    return ()
-  if (workspace_root / ".config" / "nextest.toml").is_file():
-    return ()
-  root_nextest = repo_root / ".config" / "nextest.toml"
-  if not root_nextest.is_file():
-    return ()
   if mutants_config is None or mutants_config.get("test_tool") != "nextest":
     return ()
-  return ("--cargo-test-arg=--config-file", f"--cargo-test-arg={root_nextest.resolve()}")
+  args: list[str] = []
+  if (
+    workspace_root.resolve() != repo_root.resolve()
+    and not (workspace_root / ".config" / "nextest.toml").is_file()
+  ):
+    root_nextest = repo_root / ".config" / "nextest.toml"
+    if root_nextest.is_file():
+      args.extend(("--cargo-test-arg=--config-file", f"--cargo-test-arg={root_nextest.resolve()}"))
+  args.append("--cargo-test-arg=--fail-fast")
+  return tuple(args)
 
 
 def _verify_mutants_version(cargo_exe: str, repo_root: Path) -> None:
@@ -439,11 +468,13 @@ def _verify_mutants_version(cargo_exe: str, repo_root: Path) -> None:
     raise RuntimeError(message)
 
 
-def _build_mutants_env() -> dict[str, str]:
+def _build_mutants_env(*, in_place: bool = False) -> dict[str, str]:
   env = {
     key: value
     for key, value in os.environ.items()
-    if key not in git_cli.GIT_REPO_ENV_VARS and not (os.name == "nt" and value == "")
+    if key not in git_cli.GIT_REPO_ENV_VARS
+    and not (in_place and key == JOBS_ENV_VAR)
+    and not (os.name == "nt" and value == "")
   }
   env["GIT_CONFIG_GLOBAL"] = os.devnull
   env["GIT_CONFIG_NOSYSTEM"] = "1"
@@ -522,6 +553,7 @@ def _parse_args(argv: Sequence[str], stderr: TextIO) -> _MutantsArgs | None:
   parser.add_argument("--base", default=None)
   parser.add_argument("--jobs", default=None)
   parser.add_argument("--manifest-path", default=None)
+  parser.add_argument("--in-place", action="store_true", default=False)
   try:
     return parser.parse_args(argv, namespace=_MutantsArgs())
   except SystemExit:

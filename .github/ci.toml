@@ -68,6 +68,24 @@ name = "🦀 Set up Rust stable clippy"
 uses = "$/.github/actions/setup-rust"
 with = { components = "clippy" }
 
+[toolchains.rust-clippy-tarski]
+name = "🦀 Set up Rust stable clippy (tarski cache)"
+uses = "$/.github/actions/setup-rust"
+
+[toolchains.rust-clippy-tarski.with]
+components = "clippy"
+cache-shared-key = "tarski-debug"
+cache-workspaces = "tools/tarski -> target"
+
+[toolchains.rust-tarski-restore]
+name = "🦀 Set up Rust stable (restore tarski cache)"
+uses = "$/.github/actions/setup-rust"
+
+[toolchains.rust-tarski-restore.with]
+cache-shared-key = "tarski-debug"
+cache-save = "false"
+cache-workspaces = "tools/tarski -> target"
+
 [toolchains.rust]
 name = "🦀 Set up Rust stable"
 uses = "$/.github/actions/setup-rust"
@@ -239,7 +257,7 @@ run = ["uv run --locked tombi format --check"]
 [[jobs]]
 id = "check-tarski"
 emoji = "🏛️"
-toolchains = ["rust-clippy", "cargo-nextest"]
+toolchains = ["rust-clippy-tarski", "cargo-nextest"]
 produces_tool = "tarski"
 needs = ["check-format-rust", "check-format-toml"]
 os_matrix = true
@@ -649,7 +667,7 @@ id = "check-mutants"
 emoji = "🧬"
 tier = "mutants"
 pr_only = true
-toolchains = ["python", "rust", "cargo-nextest", "cargo-mutants"]
+toolchains = ["python", "rust-base", "cargo-nextest", "cargo-mutants"]
 needs = ["check-tests-rust"]
 fetch_depth = 0
 timeout_minutes = 30
@@ -674,11 +692,10 @@ id = "check-mutants-tarski"
 emoji = "🧬"
 tier = "mutants"
 pr_only = true
-toolchains = ["python", "rust", "cargo-nextest", "cargo-mutants"]
+toolchains = ["python", "rust-tarski-restore", "cargo-nextest", "cargo-mutants"]
 needs = ["check-tarski"]
 fetch_depth = 0
 timeout_minutes = 30
-env = { CARGO_MUTANTS_JOBS = "2" }
 targets = [
   "tarski",
   "tarski-core",
@@ -691,7 +708,9 @@ paths = [
   "tools/tasks/mutants.py",
 ]
 step_name = "🧬 Run diff-scoped S0 Rust mutation audit (cargo-mutants)"
-run = ["uv run --locked python -m tools.tasks.mutants --manifest-path tools/tarski/Cargo.toml"]
+run = [
+  "uv run --locked python -m tools.tasks.mutants --manifest-path tools/tarski/Cargo.toml --in-place",
+]
 
 [[jobs]]
 id = "check-tests-ui"
