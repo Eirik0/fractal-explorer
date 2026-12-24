@@ -25,7 +25,7 @@ roadmap only when ready to schedule implementation.
 - **Extreme deep zoom past `10^-20,000` (overflow-safe 64-bit NTT `BigFloat`):**
   - Extend `fractal_math::BigFloat` with pure-integer 64-bit Number-Theoretic Transform (NTT)
     multiplication ($p = 2^{64} - 2^{32} + 1$ over 16-bit split words up to $N = 65,536$, or 3-prime
-    CRT)—pairing with Phase 8's pinned-Window-0 and checkpoint orbits, BLA skip tables, and
+    CRT)—pairing with Phase 9's pinned-Window-0 and checkpoint orbits, BLA skip tables, and
     hex/base64url share payloads to scale past `10^-20,000`–`10^-100,000`.
 - **Meromorphic rational AST deep-zoom perturbation:**
   - Extend `fractal_formula` with cancellation-free rational quotient cross-differences ($P(z, c) /
