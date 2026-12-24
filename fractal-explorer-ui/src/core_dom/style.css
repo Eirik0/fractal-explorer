@@ -16,6 +16,7 @@
   --thumb-size: 14px;
   --ui-transition: background 0.2s ease;
   --z-overlay: 1;
+  --z-marquee: 2;
   --z-status: 5;
   --z-chrome: 10;
 }
@@ -49,6 +50,15 @@ body {
   user-select: none;
 }
 
+#viewport-stage:focus {
+  outline: none;
+}
+
+#viewport-stage:focus-visible {
+  outline: 2px solid var(--color-fg);
+  outline-offset: -2px;
+}
+
 #fractal-canvas,
 #overlay-canvas {
   display: block;
@@ -66,6 +76,49 @@ body {
   top: 0;
   left: 0;
   z-index: var(--z-overlay);
+}
+
+.marquee-overlay {
+  --marquee-frame-height: 0px;
+  --marquee-frame-left: 0px;
+  --marquee-frame-top: 0px;
+  --marquee-frame-width: 0px;
+  --marquee-selection-height: 0px;
+  --marquee-selection-left: 0px;
+  --marquee-selection-top: 0px;
+  --marquee-selection-width: 0px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--z-marquee);
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.marquee-frame,
+.marquee-selection {
+  position: absolute;
+  pointer-events: none;
+}
+
+.marquee-frame {
+  top: var(--marquee-frame-top);
+  left: var(--marquee-frame-left);
+  width: var(--marquee-frame-width);
+  height: var(--marquee-frame-height);
+  border: 1px dashed rgb(255 255 255 / 80%);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%);
+}
+
+.marquee-selection {
+  top: var(--marquee-selection-top);
+  left: var(--marquee-selection-left);
+  width: var(--marquee-selection-width);
+  height: var(--marquee-selection-height);
+  background: rgb(255 255 255 / 12%);
+  border: 1px solid rgb(255 255 255 / 95%);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 70%);
 }
 
 #canvas-controls {
@@ -520,6 +573,17 @@ input[type="range"].ui-interactive:not(:disabled)::-moz-range-thumb:hover {
     border-color: ButtonBorder;
   }
 
+  .marquee-frame {
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+
+  .marquee-selection {
+    background: none;
+    border-color: Highlight;
+    box-shadow: none;
+  }
+
   .tab-button.active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
@@ -534,6 +598,7 @@ input[type="range"].ui-interactive:not(:disabled)::-moz-range-thumb:hover {
     border-color: Highlight;
   }
 
+  #viewport-stage:focus-visible,
   .ui-interactive:focus-visible,
   .status-pill > .status-pill-dismiss:focus-visible,
   .status-pill > .status-pill-action:focus-visible,

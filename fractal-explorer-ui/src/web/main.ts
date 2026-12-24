@@ -140,7 +140,7 @@ function bindPresenterLifecycle(options: {
     const store = new AppStateStore(createInitialAppState(ready.init));
     const viewport = new Viewport(transport, ready.maxPixels);
     initializePointerController(transport, options.viewportStage, viewport);
-    initializeKeyboardController(transport);
+    initializeKeyboardController(transport, options.viewportStage, viewport);
     initializeSettingsController(
       store,
       transport,

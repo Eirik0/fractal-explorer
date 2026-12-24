@@ -69,7 +69,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     store = new AppStateStore(createInitialAppState(message));
     const viewport = new Viewport(transport);
     initializePointerController(transport, viewportStage, viewport);
-    initializeKeyboardController(transport);
+    initializeKeyboardController(transport, viewportStage, viewport);
     initializeSettingsController(store, transport, viewport);
     return;
   }
