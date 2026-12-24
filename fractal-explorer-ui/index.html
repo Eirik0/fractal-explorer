@@ -14,8 +14,10 @@
   </head>
   <body>
     <main>
-      <canvas id="fractal-canvas"></canvas>
-      <canvas id="overlay-canvas" aria-hidden="true"></canvas>
+      <div id="viewport-stage" role="region" aria-label="Fractal viewport" tabindex="0">
+        <canvas id="fractal-canvas"></canvas>
+        <canvas id="overlay-canvas" aria-hidden="true"></canvas>
+      </div>
       <div id="canvas-controls">
         <button
           class="ui-interactive"

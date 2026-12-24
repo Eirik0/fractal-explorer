@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
-use crate::cartesian_space::Point;
+use crate::geometry::Point;
 
 const NO_PIXEL: u64 = u64::MAX;
 const INTERRUPT_NONE: u8 = 0;

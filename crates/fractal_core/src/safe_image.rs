@@ -3,7 +3,7 @@ use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::cartesian_space::{Point, Rect, Size};
+use crate::geometry::{Point, Rect, Size};
 use crate::palette::Rgb;
 
 pub const DIRTY_TILE_SIZE: u32 = 64;

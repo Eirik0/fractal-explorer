@@ -6,12 +6,12 @@ import { PASS_LABELS } from "./pass_labels.ts";
 import {
   CLIENT_COLOR_SETTINGS,
   CLIENT_FRACTAL_SETTINGS,
-  CLIENT_PAN,
   CLIENT_RENDER_SETTINGS,
   CLIENT_RESET_VIEW,
   CLIENT_RESIZE,
+  CLIENT_SET_VIEW,
   CLIENT_THREAD_SETTINGS,
-  CLIENT_ZOOM,
+  CLIENT_TRANSFORM_VIEW,
   type ClientEnvelope,
   FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
@@ -41,8 +41,29 @@ void describe("Emitted protocol_api golden wire contract", () => {
     const expected = JSON.parse(readFileSync(GOLDEN_CLIENT_MESSAGES_URL, "utf8")) as unknown[];
     const envelopes: readonly ClientEnvelope[] = [
       { seq: 1, command: { type: CLIENT_RESIZE, width: 1920, height: 1080 } },
-      { seq: 2, command: { type: CLIENT_PAN, dx: 12.5, dy: -4.25 } },
-      { seq: 3, command: { type: CLIENT_ZOOM, x: 400.5, y: 300.25, factor: 0.125 } },
+      {
+        seq: 2,
+        command: {
+          type: CLIENT_TRANSFORM_VIEW,
+          pan: { dx: 12.5, dy: -4.25 },
+          anchored: {
+            anchorX: 400.5,
+            anchorY: 300.25,
+            logScale: 0.125,
+            deltaRotation: -0.25,
+          },
+        },
+      },
+      {
+        seq: 3,
+        command: {
+          type: CLIENT_SET_VIEW,
+          centerX: -0.75,
+          centerY: 0.125,
+          span: 2.5,
+          rotation: 0.5,
+        },
+      },
       {
         seq: 4,
         command: { type: CLIENT_FRACTAL_SETTINGS, fractal: { fractal: FRACTAL_MANDELBROT } },

@@ -49,11 +49,17 @@ frame words stay aligned.
      `ServerInit`, `core_protocol/app_state*.ts`, and `core_dom/settings/*.ts`.
 2. **Worker & UI dispatch (`fractal-explorer-ui/src/`):**
    - Normalize, clamp, and deduplicate user inputs **once** at the UI source (`Viewport`,
-     `core_dom/mouse_controller.ts`, `core_dom/settings/control_math.ts`,
-     `core_dom/settings/controls_dom.ts`); settings views mutate `AppStateStore` (`"local"`
-     commits), while `bindTransportSync(store, transport)` in `core_protocol/app_state.ts`
-     dispatches changed wire/indicator payloads and suppresses echoes on `"server"`
-     (`applyServerInit`) commits.
+     `core_dom/input/{gesture_math,pointer_controller,keyboard_controller}.ts`,
+     `core_dom/settings/control_math.ts`, `core_dom/settings/controls_dom.ts`); pointer, wheel,
+     marquee, `Ctrl+Drag`, and keyboard navigation emit atomic `CLIENT_TRANSFORM_VIEW`
+     (`pan?: { dx, dy }`, `anchored?: { anchorX, anchorY, logScale?, deltaRotation? }`) or
+     `CLIENT_RESET_VIEW` commands (plus resize-invariant `CLIENT_SET_VIEW` with
+     `(centerX, centerY, span, rotation)`, where `CartesianSpace::set_view` clamps out-of-envelope
+     `scale_inv` into `[min_scale, max_scale]` for representable centers and ignores
+     non-finite/non-positive inputs or unrepresentable centers `max_scale < min_scale`), while
+     settings views mutate `AppStateStore` (`"local"` commits) and
+     `bindTransportSync(store, transport)` in `core_protocol/app_state.ts` dispatches changed
+     wire/indicator payloads and suppresses echoes on `"server"` (`applyServerInit`) commits.
    - In `src/server/main.ts`, wrap `Worker` via `createWorkerRenderTransport(worker)` from
      `src/core_worker/worker_render_transport.ts` (or bind `const message: WorkerMessage = { ... };`
      before `postMessage`, enforced by `ts-pure-api-contract` `"consumer"` mode). Keep zero-cost
@@ -66,9 +72,9 @@ frame words stay aligned.
    - Map private `ClientEnvelope { seq, command: ClientMessage }` into validated
      `SequencedClientCommand { seq, command: ClientCommand }` via `TryFrom` and
      `parse_client_command` (enforcing untrusted WebSocket input bounds once at the `wire.rs`
-     boundary: `1 <= width, height <= MAX_IMAGE_DIMENSION` with `<= MAX_IMAGE_PIXELS` area,
-     `1 <= max_iterations <= MAX_ITERATIONS`, `PassMask::try_new`,
-     `palette.len() <= MAX_PALETTE_STOPS` with `1 <= steps <= MAX_COLOR_STEPS`,
+     boundary: `1 <= width, height <= MAX_IMAGE_DIMENSION` with `<= MAX_IMAGE_PIXELS` area, finite
+     `SetView` `span >= f64::MIN_POSITIVE`, `1 <= max_iterations <= MAX_ITERATIONS`,
+     `PassMask::try_new`, `palette.len() <= MAX_PALETTE_STOPS` with `1 <= steps <= MAX_COLOR_STEPS`,
      `NonZeroU32::new(thread_count)`), and **update
      `crates/fractal_state/src/client-messages.golden.json`,
      `crates/fractal_state/src/server-messages.golden.json`,
@@ -126,7 +132,7 @@ frame words stay aligned.
      after `memory.grow`, `WasmFrameSlot` (`src/web/runtime/wasm_frame_slot.ts`) driving direct
      zero-staging `FramePresenter.applyStridedFrame` dirty-tile blits
      (`FRAME_SLOT_READY -> FRAME_SLOT_READING -> FRAME_SLOT_EMPTY`) paired with uncapped reusable
-     `Vec<AtomicU32>` telemetry slices exposed via `FRAME_SLOT_HEADER_WORDS` (`23`) dynamic byte
+     `Vec<AtomicU32>` telemetry slices exposed via `FRAME_SLOT_HEADER_WORDS` (`25`) dynamic byte
      offsets (`FRAME_SLOT_{WORKERS,SPLITS,COMPLETED}_BYTE_OFFSET_WORD`), and Vite-emitted root
      `./sw.js` (`src/web/workers/sw.ts`).
 
@@ -134,21 +140,22 @@ frame words stay aligned.
 
 1. **Server packing, dirty tiles, & word-stride constants (`crates/fractal_core/src/safe_image.rs`,
    `crates/fractal_state/src/frame_codec.rs`, & `crates/fractal_engine/src/render/frame.rs`):**
-   - Keep `DIRTY_TILE_SIZE` (`64`) in `fractal_core::safe_image` and `FRAME_HEADER_WORDS` (`18`),
+   - Keep `DIRTY_TILE_SIZE` (`64`) in `fractal_core::safe_image` and `FRAME_HEADER_WORDS` (`20`),
      `FRAME_POSE_OFFSET_WORDS` (`12`, 8-byte-aligned byte offset `48`), `ACTIVE_WORKER_WORDS` (`8`),
      `OVERLAY_RECT_WORDS` (`5`), `NO_CURSOR_COORD` (`4_294_967_295`), `TILE_HEADER_WORDS` (`4`), and
      `FRAME_ACK_WORDS` (`1`) as `pub const` in `fractal_state::frame_codec` (emitted to
      `src/core_worker/frame_api.ts`), packing `(pass_index << 16) | worker_id` via
      `pack_worker_pass`.
-   - Pack the 72-byte little-endian header (`frame_seq`, `render_id`, `acknowledged_seq`,
+   - Pack the 80-byte little-endian header (`frame_seq`, `render_id`, `acknowledged_seq`,
      `pass_index`, `completed_passes`, `enabled_passes`, `width`, `height`, `worker_count`,
-     `split_count`, `completed_count`, `tile_count` followed by `f64[3]`
-     `[origin_x, origin_y, scale_inv]`), variable uncapped overlay telemetry (`...workers`,
-     `...splits`, `...completed`), and modified `64x64` dirty tiles (`[x, y, width, height]` +
-     row-major RGBA `u32` words whose `<= 1 KiB` bitmask is drained under `Mutex<SharedFrameState>`
-     via `FrameCursor::poll` and whose pixels are streamed lock-free outside the mutex in a single
-     pass via `SafeImage::copy_rect_le_bytes`) using `encode_frame` / `encode_frame_into`, paired
-     with 4-byte binary `FrameAck` (`encode_frame_ack` / `decode_frame_ack`).
+     `split_count`, `completed_count`, `tile_count` followed by `f64[4]`
+     `[center_x, center_y, scale_inv, rotation]`), variable uncapped overlay telemetry
+     (`...workers`, `...splits`, `...completed`), and modified `64x64` dirty tiles
+     (`[x, y, width, height]` + row-major RGBA `u32` words whose `<= 1 KiB` bitmask is drained under
+     `Mutex<SharedFrameState>` via `FrameCursor::poll` and whose pixels are streamed lock-free
+     outside the mutex in a single pass via `SafeImage::copy_rect_le_bytes`) using `encode_frame` /
+     `encode_frame_into`, paired with 4-byte binary `FrameAck` (`encode_frame_ack` /
+     `decode_frame_ack`).
    - Update `crates/fractal_state/src/binary-frames.golden.json` and unit tests in
      `crates/fractal_state/src/frame_codec_test.rs` (plus `.github/ci.toml` `check-tests-ui` `paths`
      if golden fixture paths change).
@@ -158,11 +165,14 @@ frame words stay aligned.
      and tile-bounds invariants in `decodeFrame` (`workers`, `splits`, and `completed` reuse
      `EMPTY_WORDS` when count is `0` and copy via `.slice(...)` when non-empty; each dirty tile's
      `pixels` uses zero-copy `.subarray(...)`), paired with `encodeFrameAck(frameSeq)`.
-   - Keep `FramePresenter` (`src/core_worker/frame_presenter.ts`) merging sparse dirty tiles into
-     horizontal `putImageData` strips (falling back to a single bounding-box upload at `>= 50%`
-     dirty tiles), stamping queued overlay telemetry on the unified `rAF` clock, and acknowledging
-     `frameSeq` values (including stale-dimension frames across resizes so `FrameAckGate` never
-     deadlocks), while keeping
+   - Keep `FramePresenter` (`src/core_worker/frame_presenter.ts`) as a direct single-surface
+     presenter (`BYTES_PER_GOVERNED_PIXEL = 32`, zero extra backing canvases) merging sparse dirty
+     tiles into horizontal `putImageData` strips (falling back to a single bounding-box upload at
+     `>= 50%` dirty tiles), deferring `resizeFractal` `ImageData` drop until the first matching-size
+     pixel frame arrives and deferring `OffscreenCanvas` zero-dimension reallocation to
+     `#flushDirtyTiles()` immediately before `putImageData` (clearing stale dirty/overlay state
+     immediately while continuing to acknowledge discarded stale-size frames so `FrameAckGate` never
+     deadlocks), stamping queued overlay telemetry on the unified `rAF` clock, and keeping
      `if (!(event.data instanceof ArrayBuffer)) { throw new TypeError(...); }` in
      `src/server/workers/client.ts`.
    - Update `node:test` unit tests in `src/core_worker/frame_decoder_test.ts` (verifying

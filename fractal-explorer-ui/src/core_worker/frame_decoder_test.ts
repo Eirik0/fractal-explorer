@@ -41,9 +41,10 @@ interface GoldenBinaryFrame {
   readonly width: number;
   readonly height: number;
   readonly viewportPose: {
-    readonly originX: number;
-    readonly originY: number;
+    readonly centerX: number;
+    readonly centerY: number;
     readonly scaleInv: number;
+    readonly rotation: number;
   };
   readonly workers: readonly number[];
   readonly splits: readonly number[];
@@ -67,9 +68,10 @@ function buildTestFrameBuffer(params: {
   readonly enabledPasses?: number;
   readonly width: number;
   readonly height: number;
-  readonly originX: number;
-  readonly originY: number;
+  readonly centerX: number;
+  readonly centerY: number;
   readonly scaleInv: number;
+  readonly rotation?: number;
   readonly workers?: readonly number[];
   readonly splits?: readonly number[];
   readonly completed?: readonly number[];
@@ -105,10 +107,11 @@ function buildTestFrameBuffer(params: {
     0,
   );
 
-  const poseView = new DataView(words.buffer, FRAME_POSE_OFFSET_WORDS * 4, 24);
-  poseView.setFloat64(0, params.originX, true);
-  poseView.setFloat64(8, params.originY, true);
+  const poseView = new DataView(words.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32);
+  poseView.setFloat64(0, params.centerX, true);
+  poseView.setFloat64(8, params.centerY, true);
   poseView.setFloat64(16, params.scaleInv, true);
+  poseView.setFloat64(24, params.rotation ?? 0, true);
 
   let offset = FRAME_HEADER_WORDS;
   words.set(workers, offset);
@@ -148,17 +151,22 @@ void describe("decodeFrame and FrameAck golden contract", () => {
       assert.equal(decoded.width, testCase.width, testCase.name);
       assert.equal(decoded.height, testCase.height, testCase.name);
       assert.equal(
-        Object.is(decoded.viewportPose.originX, testCase.viewportPose.originX),
+        Object.is(decoded.viewportPose.centerX, testCase.viewportPose.centerX),
         true,
         testCase.name,
       );
       assert.equal(
-        Object.is(decoded.viewportPose.originY, testCase.viewportPose.originY),
+        Object.is(decoded.viewportPose.centerY, testCase.viewportPose.centerY),
         true,
         testCase.name,
       );
       assert.equal(
         Object.is(decoded.viewportPose.scaleInv, testCase.viewportPose.scaleInv),
+        true,
+        testCase.name,
+      );
+      assert.equal(
+        Object.is(decoded.viewportPose.rotation, testCase.viewportPose.rotation),
         true,
         testCase.name,
       );
@@ -199,8 +207,8 @@ void describe("decodeFrame and FrameAck golden contract", () => {
           passIndex: 0,
           width: 4,
           height: 4,
-          originX: 0,
-          originY: 0,
+          centerX: 0,
+          centerY: 0,
           scaleInv: 0,
         }),
       ),
@@ -214,8 +222,8 @@ void describe("decodeFrame and FrameAck golden contract", () => {
           passIndex: 0,
           width: 4,
           height: 4,
-          originX: -2,
-          originY: 2,
+          centerX: -2,
+          centerY: 2,
           scaleInv: 0.5,
           tiles: [{ x: 3, y: 0, width: 2, height: 1, pixels: [0xff00_0000, 0xff00_0000] }],
         }),
@@ -232,8 +240,8 @@ void describe("decodeFrame and FrameAck golden contract", () => {
           enabledPasses: 0x03,
           width: 4,
           height: 4,
-          originX: -2,
-          originY: 2,
+          centerX: -2,
+          centerY: 2,
           scaleInv: 0.5,
         }),
       ),
@@ -286,9 +294,10 @@ void describe("decodeFrame and FrameAck golden contract", () => {
       enabledPasses: fc.integer({ min: 1, max: 0x0fff }),
       width: fc.integer({ min: 4, max: 16 }),
       height: fc.integer({ min: 4, max: 16 }),
-      originX: fc.double({ min: -100, max: 100, noNaN: true }),
-      originY: fc.double({ min: -100, max: 100, noNaN: true }),
+      centerX: fc.double({ min: -100, max: 100, noNaN: true }),
+      centerY: fc.double({ min: -100, max: 100, noNaN: true }),
       scaleInv: fc.double({ min: 1e-12, max: 10, noNaN: true }),
+      rotation: fc.double({ min: -Math.PI, max: Math.PI, noNaN: true }),
       workers: fc.array(
         fc.tuple(
           u32Arbitrary,
@@ -337,9 +346,10 @@ void describe("decodeFrame and FrameAck golden contract", () => {
           enabledPasses: spec.enabledPasses,
           width: spec.width,
           height: spec.height,
-          originX: spec.originX,
-          originY: spec.originY,
+          centerX: spec.centerX,
+          centerY: spec.centerY,
           scaleInv: spec.scaleInv,
+          rotation: spec.rotation,
           workers: spec.workers.flat(),
           splits: spec.splits.flat(),
           completed: spec.completed.flat(),
@@ -353,9 +363,10 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         assert.equal(decoded.passIndex, spec.passIndex);
         assert.equal(decoded.completedPasses, completedPasses);
         assert.equal(decoded.enabledPasses, spec.enabledPasses);
-        assert.equal(Object.is(decoded.viewportPose.originX, spec.originX), true);
-        assert.equal(Object.is(decoded.viewportPose.originY, spec.originY), true);
+        assert.equal(Object.is(decoded.viewportPose.centerX, spec.centerX), true);
+        assert.equal(Object.is(decoded.viewportPose.centerY, spec.centerY), true);
         assert.equal(Object.is(decoded.viewportPose.scaleInv, spec.scaleInv), true);
+        assert.equal(Object.is(decoded.viewportPose.rotation, spec.rotation), true);
         assert.deepEqual([...decoded.workers], spec.workers.flat());
         assert.deepEqual([...decoded.splits], spec.splits.flat());
         assert.deepEqual([...decoded.completed], spec.completed.flat());

@@ -1,12 +1,28 @@
-use fractal_core::{DirtyTileBatch, Interrupt, Palette, Point, Rect, Rgb, SafeImageView, Size};
+use fractal_core::{
+  DirtyTileBatch,
+  Interrupt,
+  Palette,
+  Point,
+  Rect,
+  Rgb,
+  RotatedRow,
+  SafeImageView,
+  Size,
+};
 
 use super::super::pass::RenderPass;
 use super::context::TaskContext;
 
 #[derive(Clone, Copy, Debug)]
+enum RowBasis {
+  Unrotated { cy: f64 },
+  Rotated { row: RotatedRow },
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(super) struct RowContext {
   render_y: f64,
-  cy: f64,
+  basis: RowBasis,
   indicator_y: u32,
 }
 
@@ -60,10 +76,15 @@ impl<'a> PassSampler<'a> {
 
   pub(super) fn prepare_row(&self, view_y: u32) -> RowContext {
     let render_y = f64::from(self.bounds.origin.y + view_y) + self.half_step;
-    let cy = self.context.cartesian_space().transform_y(render_y);
+    let space = self.context.cartesian_space();
+    let basis = if space.is_rotated() {
+      RowBasis::Rotated { row: space.rotated_row(render_y) }
+    } else {
+      RowBasis::Unrotated { cy: space.transform_y(render_y) }
+    };
     let indicator_y =
       self.bounds.origin.y + view_y + (self.bounds.size.height - view_y).min(self.pass.step) / 2;
-    RowContext { render_y, cy, indicator_y }
+    RowContext { render_y, basis, indicator_y }
   }
 
   pub(super) fn sample_row_pixel(
@@ -80,7 +101,7 @@ impl<'a> PassSampler<'a> {
 
     let render_x = f64::from(self.bounds.origin.x + view_pixel.x) + self.half_step;
     let (color, escaped) = if self.pass.samples == 1 {
-      self.sample_single(render_x, row.cy)?
+      self.sample_single(render_x, row)?
     } else {
       self.supersample(Point::new(render_x, row.render_y))?
     };
@@ -109,12 +130,24 @@ impl<'a> PassSampler<'a> {
 
     let space = self.context.cartesian_space();
     let base_x = self.bounds.origin.x + view_pixel.x;
-    let points = [
-      Point::new(space.transform_x(f64::from(base_x) + self.half_step), row.cy),
-      Point::new(space.transform_x(f64::from(base_x + step) + self.half_step), row.cy),
-      Point::new(space.transform_x(f64::from(base_x + step * 2) + self.half_step), row.cy),
-      Point::new(space.transform_x(f64::from(base_x + step * 3) + self.half_step), row.cy),
-    ];
+    let x0 = f64::from(base_x) + self.half_step;
+    let x1 = f64::from(base_x + step) + self.half_step;
+    let x2 = f64::from(base_x + step * 2) + self.half_step;
+    let x3 = f64::from(base_x + step * 3) + self.half_step;
+    let points = match row.basis {
+      RowBasis::Unrotated { cy } => [
+        Point::new(space.transform_x(x0), cy),
+        Point::new(space.transform_x(x1), cy),
+        Point::new(space.transform_x(x2), cy),
+        Point::new(space.transform_x(x3), cy),
+      ],
+      RowBasis::Rotated { row: rotated } => [
+        rotated.transform_x(x0),
+        rotated.transform_x(x1),
+        rotated.transform_x(x2),
+        rotated.transform_x(x3),
+      ],
+    };
     let iterations = self.escape_time_4(points)?;
 
     let config = self.context.config();
@@ -159,9 +192,13 @@ impl<'a> PassSampler<'a> {
     }
   }
 
-  fn sample_single(&self, render_x: f64, cy: f64) -> Result<(Rgb, bool), Interrupt> {
+  fn sample_single(&self, render_x: f64, row: RowContext) -> Result<(Rgb, bool), Interrupt> {
     let config = self.context.config();
-    let point = Point::new(self.context.cartesian_space().transform_x(render_x), cy);
+    let space = self.context.cartesian_space();
+    let point = match row.basis {
+      RowBasis::Unrotated { cy } => Point::new(space.transform_x(render_x), cy),
+      RowBasis::Rotated { row: rotated } => rotated.transform_x(render_x),
+    };
     let iterations = self.escape_time(point)?;
     let color = config.palette.color(iterations, config.max_iterations);
     Ok((color, iterations < config.max_iterations))
@@ -170,45 +207,15 @@ impl<'a> PassSampler<'a> {
   #[expect(clippy::cast_possible_truncation, reason = "shifted channel sum is bounded to 0..=255")]
   fn supersample(&self, render_point: Point<f64>) -> Result<(Rgb, bool), Interrupt> {
     let space = self.context.cartesian_space();
-    let factor = self.pass.samples;
-    let (start_x, start_y) =
-      (render_point.x + self.sub_start_offset, render_point.y + self.sub_start_offset);
+    let start =
+      Point::new(render_point.x + self.sub_start_offset, render_point.y + self.sub_start_offset);
     let mut sums = (0u32, 0u32, 0u32);
     let mut any_escaped = false;
 
-    if factor == 2 {
-      let cx0 = space.transform_x(start_x);
-      let cx1 = space.transform_x(self.sub_step + start_x);
-      let cy0 = space.transform_y(start_y);
-      let cy1 = space.transform_y(self.sub_step + start_y);
-      self.accumulate_batch(
-        [Point::new(cx0, cy0), Point::new(cx1, cy0), Point::new(cx0, cy1), Point::new(cx1, cy1)],
-        &mut sums,
-        &mut any_escaped,
-      )?;
+    if space.is_rotated() {
+      self.supersample_rotated(start, &mut sums, &mut any_escaped)?;
     } else {
-      for sub_y in 0..factor {
-        if factor >= 8 && self.context.check_or_trigger_interrupt() {
-          return Err(
-            self
-              .context
-              .control()
-              .check_interrupt()
-              .expect_err("interrupted supersample must have interrupt flag set"),
-          );
-        }
-        let cy = space.transform_y(f64::from(sub_y) * self.sub_step + start_y);
-        for sub_x in (0..factor).step_by(4) {
-          let base_x = f64::from(sub_x);
-          let points = [
-            Point::new(space.transform_x(base_x * self.sub_step + start_x), cy),
-            Point::new(space.transform_x((base_x + 1.0) * self.sub_step + start_x), cy),
-            Point::new(space.transform_x((base_x + 2.0) * self.sub_step + start_x), cy),
-            Point::new(space.transform_x((base_x + 3.0) * self.sub_step + start_x), cy),
-          ];
-          self.accumulate_batch(points, &mut sums, &mut any_escaped)?;
-        }
-      }
+      self.supersample_unrotated(start, &mut sums, &mut any_escaped)?;
     }
 
     let shift = self.sample_shift;
@@ -221,6 +228,100 @@ impl<'a> PassSampler<'a> {
       ),
       any_escaped,
     ))
+  }
+
+  #[inline]
+  fn supersample_unrotated(
+    &self,
+    start: Point<f64>,
+    sums: &mut (u32, u32, u32),
+    any_escaped: &mut bool,
+  ) -> Result<(), Interrupt> {
+    let space = self.context.cartesian_space();
+    let factor = self.pass.samples;
+    if factor == 2 {
+      let cx0 = space.transform_x(start.x);
+      let cx1 = space.transform_x(self.sub_step + start.x);
+      let cy0 = space.transform_y(start.y);
+      let cy1 = space.transform_y(self.sub_step + start.y);
+      return self.accumulate_batch(
+        [Point::new(cx0, cy0), Point::new(cx1, cy0), Point::new(cx0, cy1), Point::new(cx1, cy1)],
+        sums,
+        any_escaped,
+      );
+    }
+    for sub_y in 0..factor {
+      if factor >= 8 && self.context.check_or_trigger_interrupt() {
+        return Err(
+          self
+            .context
+            .control()
+            .check_interrupt()
+            .expect_err("interrupted supersample must have interrupt flag set"),
+        );
+      }
+      let cy = space.transform_y(f64::from(sub_y) * self.sub_step + start.y);
+      for sub_x in (0..factor).step_by(4) {
+        let base_x = f64::from(sub_x);
+        let points = [
+          Point::new(space.transform_x(base_x * self.sub_step + start.x), cy),
+          Point::new(space.transform_x((base_x + 1.0) * self.sub_step + start.x), cy),
+          Point::new(space.transform_x((base_x + 2.0) * self.sub_step + start.x), cy),
+          Point::new(space.transform_x((base_x + 3.0) * self.sub_step + start.x), cy),
+        ];
+        self.accumulate_batch(points, sums, any_escaped)?;
+      }
+    }
+    Ok(())
+  }
+
+  #[inline]
+  fn supersample_rotated(
+    &self,
+    start: Point<f64>,
+    sums: &mut (u32, u32, u32),
+    any_escaped: &mut bool,
+  ) -> Result<(), Interrupt> {
+    let space = self.context.cartesian_space();
+    let factor = self.pass.samples;
+    if factor == 2 {
+      let row0 = space.rotated_row(start.y);
+      let row1 = space.rotated_row(self.sub_step + start.y);
+      let x1 = self.sub_step + start.x;
+      return self.accumulate_batch(
+        [
+          row0.transform_x(start.x),
+          row0.transform_x(x1),
+          row1.transform_x(start.x),
+          row1.transform_x(x1),
+        ],
+        sums,
+        any_escaped,
+      );
+    }
+    for sub_y in 0..factor {
+      if factor >= 8 && self.context.check_or_trigger_interrupt() {
+        return Err(
+          self
+            .context
+            .control()
+            .check_interrupt()
+            .expect_err("interrupted supersample must have interrupt flag set"),
+        );
+      }
+      let sub_row = space.rotated_row(f64::from(sub_y) * self.sub_step + start.y);
+      for sub_x in (0..factor).step_by(4) {
+        let base_x = f64::from(sub_x);
+        let points = [
+          sub_row.transform_x(base_x * self.sub_step + start.x),
+          sub_row.transform_x((base_x + 1.0) * self.sub_step + start.x),
+          sub_row.transform_x((base_x + 2.0) * self.sub_step + start.x),
+          sub_row.transform_x((base_x + 3.0) * self.sub_step + start.x),
+        ];
+        self.accumulate_batch(points, sums, any_escaped)?;
+      }
+    }
+    Ok(())
   }
 
   fn accumulate_batch(

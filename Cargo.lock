@@ -194,14 +194,14 @@ dependencies = [
 
 [[package]]
 name = "fractal_core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "fractal_engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "fractal_core",
  "proptest",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "fractal_server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "fractal_core",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "fractal_state"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "fractal_core",
  "fractal_engine",
@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "fractal_wasm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "fractal_core",
  "fractal_engine",

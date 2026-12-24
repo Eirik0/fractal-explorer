@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 use std::thread;
 
-use fractal_core::{Point, Size};
+use fractal_core::{Point, Size, ViewTransform};
 use fractal_engine::render::{FrameCursor, FrameUpdate};
 
 use super::*;
@@ -45,7 +45,12 @@ fn renderer_drains_queued_channel_bursts_and_shuts_down_cleanly() {
     .send(Message::Render { seq: 2, command: RenderCommand::SetConfig { config: updated_config } })
     .unwrap();
   sender
-    .send(Message::Render { seq: 3, command: RenderCommand::Pan { offset: Point::new(2.0, 0.0) } })
+    .send(Message::Render {
+      seq: 3,
+      command: RenderCommand::TransformView {
+        transform: ViewTransform { offset: Point::new(2.0, 0.0), ..ViewTransform::default() },
+      },
+    })
     .unwrap();
 
   assert!(renderer.handle_command(1, RenderCommand::SetSize { size }).is_continue());
@@ -58,7 +63,14 @@ fn renderer_drains_queued_channel_bursts_and_shuts_down_cleanly() {
   // `PendingBatch::reset_acknowledged_seq` must zero out the prior client's sequence number.
   sender.send(Message::BeginSession { client_id: 8 }).unwrap();
   assert!(
-    renderer.handle_command(99, RenderCommand::Pan { offset: Point::new(1.0, 0.0) }).is_continue()
+    renderer
+      .handle_command(
+        99,
+        RenderCommand::TransformView {
+          transform: ViewTransform { offset: Point::new(1.0, 0.0), ..ViewTransform::default() },
+        },
+      )
+      .is_continue()
   );
   let mut handoff_cursor = FrameCursor::new();
   let handoff_frame = poll_coherent_frame(&frame_state, &mut handoff_cursor, 8, size);

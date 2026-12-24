@@ -7,7 +7,7 @@ use fractal_core::{Rect, Size};
 use fractal_engine::render::{ActiveWorker, FrameUpdate, OverlayRect};
 
 pub const FRAME_ACK_WORDS: usize = 1;
-pub const FRAME_HEADER_WORDS: usize = 18;
+pub const FRAME_HEADER_WORDS: usize = 20;
 pub const FRAME_POSE_OFFSET_WORDS: usize = 12;
 pub const ACTIVE_WORKER_WORDS: usize = 8;
 pub const OVERLAY_RECT_WORDS: usize = 5;
@@ -16,7 +16,7 @@ pub const NO_CURSOR_COORD: u32 = 4_294_967_295;
 
 const _: () = {
   assert!(FRAME_POSE_OFFSET_WORDS.is_multiple_of(2));
-  assert!(FRAME_POSE_OFFSET_WORDS + 6 == FRAME_HEADER_WORDS);
+  assert!(FRAME_POSE_OFFSET_WORDS + 8 == FRAME_HEADER_WORDS);
   assert!(NO_CURSOR_COORD == u32::MAX);
 };
 
@@ -78,7 +78,7 @@ pub fn encode_frame(frame_seq: u32, frame: &FrameUpdate) -> Vec<u8> {
 /// dirty tile pixels directly from `frame.image`:
 /// - `u32[0..12]`: `[frame_seq, render_id, acknowledged_seq, pass_index, completed_passes,
 ///   enabled_passes, width, height, worker_count, split_count, completed_count, tile_count]`
-/// - `f64[0..3]` (offset `48` B, 8-byte aligned): `[origin_x, origin_y, scale_inv]`
+/// - `f64[0..4]` (offset `48` B, 8-byte aligned): `[center_x, center_y, scale_inv, rotation]`
 /// - variable payload: `workers` (`8w`: `[packed_worker_pass, task_id, cursor_x, cursor_y,
 ///   bounds_x, bounds_y, bounds_w, bounds_h]`), `splits` (`5w`: `[packed_worker_pass, x, y, width,
 ///   height]`), `completed` (`5w`: `[packed_worker_pass, x, y, width, height]`), and `tiles` (`4w`
@@ -118,9 +118,12 @@ pub fn encode_frame_into(frame_seq: u32, frame: &FrameUpdate, frame_data: &mut V
   write_u32(completed_count);
   write_u32(tile_count);
 
-  for value in
-    [frame.viewport_pose.origin.x, frame.viewport_pose.origin.y, frame.viewport_pose.scale_inv]
-  {
+  for value in [
+    frame.viewport_pose.center.x,
+    frame.viewport_pose.center.y,
+    frame.viewport_pose.scale_inv,
+    frame.viewport_pose.rotation,
+  ] {
     let bytes = value.to_le_bytes();
     write_u32(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
     write_u32(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]));
@@ -191,10 +194,11 @@ fn validate_and_measure_frame(frame: &FrameUpdate) -> usize {
   let size = frame.image.size();
   assert!(size.width > 0, "frame width must be non-zero");
   assert!(size.height > 0, "frame height must be non-zero");
-  assert!(frame.viewport_pose.origin.x.is_finite(), "frame origin_x must be finite");
-  assert!(frame.viewport_pose.origin.y.is_finite(), "frame origin_y must be finite");
+  assert!(frame.viewport_pose.center.x.is_finite(), "frame center_x must be finite");
+  assert!(frame.viewport_pose.center.y.is_finite(), "frame center_y must be finite");
   assert!(frame.viewport_pose.scale_inv.is_finite(), "frame scale_inv must be finite");
   assert!(frame.viewport_pose.scale_inv > 0.0, "frame scale_inv must be positive");
+  assert!(frame.viewport_pose.rotation.is_finite(), "frame rotation must be finite");
   assert_eq!(
     frame.completed_passes & !frame.enabled_passes,
     0,

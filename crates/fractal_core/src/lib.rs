@@ -5,11 +5,13 @@
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
 mod cartesian_space;
+mod geometry;
 mod palette;
 mod safe_image;
 mod task_control;
 
-pub use self::cartesian_space::{CartesianSpace, Point, Rect, Size, ViewportPose};
+pub use self::cartesian_space::{CartesianSpace, RotatedRow, ViewTransform, ViewportPose};
+pub use self::geometry::{Point, Rect, Size};
 pub use self::palette::{ColorStep, Palette, Rgb};
 pub use self::safe_image::{DIRTY_TILE_SIZE, DirtyTileBatch, SafeImage, SafeImageView};
 pub use self::task_control::{Interrupt, TaskControl};

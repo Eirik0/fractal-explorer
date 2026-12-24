@@ -9,6 +9,11 @@ mechanical sympathy on hot paths, zero unnecessary dependencies, strict unidirec
 always-on deterministic verification. Unscheduled feature ideas, exploratory roadmaps, and workflow
 concepts live in [`backlog.md`](backlog.md).
 
+**Documentation lifecycle:** Git commits and PR descriptions own historical "what/why";
+`docs/style/`, `.agents/skills/`, and `.agents/review_overlay.md` own living invariants;
+`roadmap.md` owns upcoming work, 1-line `[x]` completed phases, and downstream divergence notes
+only; [`backlog.md`](backlog.md) deletes items on promote, ship, or obsolescence.
+
 ---
 
 ## Completed Phases
@@ -16,208 +21,41 @@ concepts live in [`backlog.md`](backlog.md).
 - [x] **Phase 1 — Live Bug Fixes, Build Hygiene, Localhost Security, & Automated Releases**
 - [x] **Phase 2 — Multilayer Cargo Workspace, Hardware SIMD/FMA Dispatch, Two-Tier Tests, `tarski`
       `S0` Verifiers/LSP, Composite `tsc -b` UI Split, & `AppStateSnapshot` Reconciliation**
+- [x] **Phase 3 — `fractal_wasm` GitHub Pages PWA, `64x64` Dirty-Tile + `rAF` Frame-Ack Streaming, &
+      Release Benchmarks / FMA Symbol Checks**
+- [x] **Phase 3c — Uncapped Worker Overlay Telemetry, Idempotent `CloseFrame(4000)` Desktop
+      Reconnect, & Lazy High-Water Browser Worker Scaling**
+- [x] **Phase 3d — Pre-3d `S0` Verification & CI Hardening, Dictionary Consolidation, Identifier
+      Hygiene, & `[[contracts]]` Constant Migration**
 
 ---
 
-## Phase 3 — `fractal_wasm` GitHub Pages App, Dirty-Tile + Frame-Ack Streaming, & Benchmarks
+## Phase 4 — Rotational Camera, Rich Navigation, HUD/Status Bars, & Cost Stealing
 
-Ship `fractal_wasm` on GitHub Pages early—so every phase from Phase 4 onward lands on desktop and
-web simultaneously—while keeping `fractal_server`'s WebSocket transport lean via atomic dirty-tile
-bitmasks and client frame-ack back-pressure.
+Deliver rotational camera control (`ViewportPose` / `TransformView` / `SetView`), zero-black
+deferred resize, multi-touch/marquee/keyboard navigation, a Preset Gallery, scalable top/bottom HUD
+chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and web.
 
-- [x] **Shared-memory `fractal_wasm` & GitHub Pages PWA (`src/web/`):**
-  - Compile `fractal_wasm` (`wasm32-unknown-unknown` via pinned `nightly-YYYY-MM-DD`
-    `-Z build-std=std,panic_abort`) using per-invocation target feature flags and isolated target
-    directories for **both** the threaded `+atomics,+bulk-memory,+mutable-globals,+simd128` `.wasm`
-    and the cooperative time-sliced (`StepOutcome::Yield` every ~`8–12 ms`) single-worker non-atomic
-    `.wasm` fallback (active on first-visit pre-SW loads, `Shift+Reload`, Firefox Private Browsing,
-    and restricted WebViews, with a clear UI status note when `Threads` is locked to `1`).
-  - Serve Safari-compatible cross-origin isolation headers (`same-origin` opener and `require-corp`
-    isolation) in `fractal_server`, `vite.config.ts`, and a root-scope `./sw.js` compiled from
-    `sw.ts` (`ServiceWorkerGlobalScope`, network pass-through, guarding
-    `request.cache === "only-if-cached" && request.mode !== "same-origin"` for DevTools and
-    `Shift+Reload` loops).
-  - Drive the blocking `Coordinator Worker` (reusing `fractal_engine::render::RenderCoordinator` for
-    identical work stealing and burst coalescing) via a shared-memory command ring and
-    `Atomics.notify` (never starving JS `onmessage`), initialize raw Wasm worker `__stack_pointer`
-    and `__wasm_init_tls` _before_ calling any Rust `extern "C"` entrypoint (using static `.js`
-    worker assets for `worker-src 'self'` CSP and never calling `worker.terminate()`), refresh
-    `Uint32Array(memory.buffer)` views after `memory.grow`, negotiate `WebAssembly.Memory`
-    (`2 GiB -> 1 GiB -> 512 MiB -> 256 MiB`) paired with a **dynamic Wasm memory governor** (capping
-    default backing-store pixels/DPR and dropping old buffers _before_ allocating replacements on
-    `Resize` so `256 MiB` iOS Safari never OOM-aborts), wire `build-page-release` /
-    `build-page-dev`, `run-page-release *args` (`alias page := run-page-release`), and
-    `run-page-dev *args` (`alias page-dev := run-page-dev`) in `justfile`, and publish serialized
-    GitHub Pages releases (handling initial zero-tag deployments).
-- [x] **Shared binary frame golden vector + `64x64` dirty-tile bitmask & frame-ack streaming
-      (`fractal_server` <-> `src/server/`):**
-  - Commit a shared deterministic binary frame fixture verified by
-    `fractal_state/src/frame_codec.rs` and `frame_decoder.ts` in `just check`, and embed
-    `(acknowledged_seq, pass_index, viewport_pose)` in the frame header to anchor Phase 4
-    reprojection.
-  - Stream **only modified `64x64` pixel tiles** tracked by `SafeImage`'s `1 KiB` atomic dirty
-    bitmask (**skipping RLE and per-connection `prev_pixels` shadow-buffer bloat**), replace blind
-    `33 ms` polling with **`1`-in-flight client `rAF` frame-ack back-pressure** (scaling smoothly up
-    to 120–240 Hz while auto-throttling 4K/8K transfers cleanly), and merge sparse dirty tiles into
-    horizontal `putImageData` strips (falling back to a bounding-box upload when `>= 50%` of tiles
-    are dirty).
-- [x] **Zero-dependency Rust release benchmark (`examples/bench_render.rs`), automated symbol
-      checks, & dual-host skill sync:**
-  - Time canonical exterior, boundary, and interior scenes with `std::time::Instant` outside
-    `just check` to track `ms`, `Mpx/s`, `ns/iter`, and dirty-tile encode throughput, extending
-    automated unstripped release-symbol checks (`CARGO_PROFILE_RELEASE_STRIP=none`) across baseline
-    non-FMA `x86_64` and unstripped `wasm32-unknown-unknown` `.wasm` function symbols to confirm
-    zero software `libm::fma` linkage.
-  - Update `wire-protocol-and-fractals/SKILL.md` and `.agents/review_overlay.md` so every new
-    fractal or setting wires across **both** `fractal_server` (dirty-tile/frame-ack WS) and
-    `fractal_wasm` (shared-memory command ring, `__stack_pointer` / `__wasm_init_tls` init order,
-    zero `worker.terminate()`, `StepOutcome::Yield`, and `256 MiB` memory governing).
-
----
-
-## Phase 3c — Pre-Phase 4 Consolidation: Overlays, Reconnect, & Web Worker Scaling
-
-Upgrade render telemetry, stabilize desktop reconnect, and tune browser worker startup ahead of
-Phase 4's double-buffered reprojection and HUD overhaul.
-
-- [x] **Uncapped worker-attributed overlay telemetry & rich Overlay controls:**
-  - Replaced `SplitLine` and fixed `MAX_FRAME_*` truncation caps with `ActiveWorker` (`worker_id`,
-    `pass_index`, `task_id`, `bounds`, `cursor`) and `OverlayRect` (`worker_id`, `pass_index`,
-    `bounds`) across `FrameState` (`render/frame.rs`), `RenderCoordinator`, `frame_codec.rs`
-    (`ACTIVE_WORKER_WORDS = 8`, `OVERLAY_RECT_WORDS = 5`, `pack_worker_pass`), and
-    `fractal_wasm::frame_slot` (`SharedFrameSlot` reusable growable `Vec<AtomicU32>` telemetry
-    buffers exposed via dynamic linear-memory byte offsets in `FRAME_SLOT_HEADER_WORDS = 23` under
-    `#![forbid(unsafe_code)]`).
-  - Upgraded `OverlayRenderer` (`core_worker/overlay/{state,renderer,palette}.ts`) and the `Overlay`
-    tab (`core_dom/settings/overlay.ts`) with Active Regions (auto-hiding `T# · Pass` corner
-    badges), discrete child-rect Splits, Completions, scanline-wrap-aware & `task_id`-gated tapered
-    Cursor Trails, `Monochrome` / `By Thread` / `By Pass` color modes, and a `0–2000 ms` Fade
-    Duration slider (defaulting to `0 ms` under `prefers-reduced-motion: reduce`, with classic
-    monochrome defaults on launch).
-- [x] **Idempotent desktop reconnect, `CloseFrame(4000)` preemption, & live status pill:**
-  - Updated `fractal_server` to flush explicit `CloseFrame(4000, "Superseded by another tab")` when
-    a newer tab preempts an active session, and refactored
-    `src/server/{connection_controller,main}.ts` and `src/server/workers/{client,client_api}.ts` so
-    superseded tabs pause immediately and reclaim on window focus, `hidden -> visible`, or click,
-    while unexpected closes run bounded visible-only exponential backoff and replay the cached
-    `CLIENT_RESIZE` on `ServerInit` reconciliation without DOM duplication.
-  - Added a live contextual bottom-left `.status-pill` (`createActionStatusPill` in
-    `core_dom/status_pill_dom.ts`) with distinct paused/reconnecting/disconnected states, inline
-    Reconnect/Retry actions, `300 ms` flash-debounce on transient disconnects, and auto-hide on
-    `ServerInit`.
-- [x] **Browser active worker-count benchmark & lazy high-water compute worker spawning:**
-  - Benchmarked `fractal_wasm_threaded.wasm` across `8..64` workers on a 64-core V8 host, confirming
-    `3/4 * maxThreads` (`48` threads) delivers ~`2x` faster heavy renders and crosses `< 16.6 ms` 60
-    Hz on 720p FloodFill (falsifying a `16`-thread cap).
-  - Kept the `3/4 * maxThreads` active default while switching `RenderCoordinator` to ascending
-    lowest-slot (`0..thread_count - 1`) worker allocation and booting `src/web/` with only
-    `initialThreadCount` compute slabs/workers—lazily allocating and spawning delta compute workers
-    (`WEB_SPAWN_COMPUTE_WORKERS`) only when the user raises the `Threads` slider past the current
-    high-water mark.
-
----
-
-## Phase 3d — Pre-3d `S0` Hardening, Ubiquitous Domain Language, & Identifier Hygiene
-
-Land the pure-`S0` verification and CI hardening follow-up PR ahead of `S1` domain sweeps, then
-establish a clean, accurate domain vocabulary across code, docs, and `cspell` dictionaries ahead of
-Phase 4–10's expanding math, shading, and formula surfaces.
-
-- [x] **Pre-Phase 3d `S0` Verification & CI Hardening (Dedicated Pure-`S0` PR — zero `S1` runtime
+- [x] **Rotational camera, zero-black deferred resize, & rich canvas navigation (`4a`):**
+      `ViewportPose`/`RotatedRow`, grouped optional `TransformView`/`SetView`, direct single-surface
+      deferred zero-black resize, and `#viewport-stage` pinch/wheel/marquee/`Ctrl+Drag`/keyboard
+      controls.
+- [ ] **Post-`4a` `S0` verification & CI polish (Dedicated Pure-`S0` PR — zero `S1` runtime
       edits):**
-  - **Portable `doc-path-parity` (`tarski_core`):** Verified repo-rooted inline-code file paths in
-    `AGENTS.md`, `README.md`, `.agents/`, and `docs/` against `RepoVfs` in both `check_vfs_raw` and
-    `check_file` (exempting `backlog.md`, unchecked `- [ ]` roadmap items, globs/placeholders,
-    ignored build directories, and code blocks), plus native `review-specialist-overlap` pairwise
-    disjointness checks in `manifest_freshness.rs`.
-  - **Production TS dead-export detection (`check-lint-ts` + `tarski_core`):** Enabled
-    `npx knip --production` alongside `npx knip` with `!` production entry markers, native
-    `knip-contract-parity` enforcement in `manifest_freshness.rs` + `tarski_lsp`, and
-    `"ignoreExportsUsedInFile": true`.
-  - **Rust test-only visibility & dependency checks (`tarski_core`):** Added `rust-test-only-pub`
-    (flagging top-level `pub(crate)`/`pub(super)` items with zero production callers outside the
-    defining module and zero transitive signature exposure via a shared macro-token-aware scanner
-    under `rust_graph/scan.rs`, unified with `rust-mod-cycle`) and `rust-test-only-dep` across `S0`
-    and `S1` `Cargo.toml` `[dependencies]` and `[build-dependencies]`.
-  - **CI permission & linter-config trigger parity (`tools/ci/{config,generator}.py`):** Enforced
-    GitHub workflow action-permission parity (`configure-pages` -> `pages: read`, `deploy-pages` ->
-    `pages: write` and `id-token: write`, least-privilege read-only legs, and release/tag mutations)
-    in `tools/ci/generator.py` and exact root linter-config trigger parity (including `.tombi.toml`
-    and `.cspell.json` -> `check-spelling`) in `tools/ci/config.py`.
-  - **Hermetic `pytest` isolation (`pyproject.toml` + `conftest.py`):** Registered strict
-    `@pytest.mark.live_repo` (`--strict-markers`) and added an autouse `REPO_ROOT`/`cwd` sentinel
-    isolation fixture in `conftest.py` with relative `TARSKI_BIN` normalization and dynamic module
-    rebasing.
-  - **Strict Miri warnings (`justfile` + `.github/ci.toml`):** Enforced `-D warnings` inside all
-    three `check-miri` invocations.
-  - **Parallel & Linux-CI diff-scoped mutation audits (`tools/tasks/mutants.py`,
-    `.github/ci.toml`):** Added adaptive `-j min(8, max(1, cpu_count // 4)) --jobserver=true`
-    parallelism (overridable via `--jobs` / `CARGO_MUTANTS_JOBS`) and `GITHUB_BASE_REF` fallback in
-    `tools/tasks/mutants.py`, plus a Linux-only `pr_only = true` diff-scoped `check-mutants` CI job
-    with `CARGO_MUTANTS_JOBS = "2"` triggered on `crates/**/*.rs` PRs (`cargo-mutants@27.1.0`
-    exact-pinned via `taiki-e/install-action` in `.github/ci.toml`, keeping 4-OS `mise.lock` clean).
-- [x] **Dictionary reorganization & morphological completeness (`tools/dictionaries/`):**
-  - Audited all files under `tools/dictionaries/` and `.cspell.json`, separated project-domain
-    terminology (`fractals-and-math.txt`) from shared systems/languages
-    (`systems-and-languages.txt`) and tooling (`tooling-and-ci.txt`) vocabulary attached globally
-    with `tarski` `cspell-dictionary-format`/`cspell-dictionary-parity` enforcement, consolidated
-    complete morphological families (`rect`/`rects`, `blit`/`blits`/`blitted`/`blitting`,
-    `ack`/`acked`), and pruned stale zero-hit entries.
-- [x] **Historical synonym-dodge sweep, narrow identifier hygiene, & `[[contracts]]` numeric-bound
-      migration:**
-  - Activated single-tier `[naming]` AST, filename, and folder subword verification in `tarski.toml`
-    (including `cvar`/`dur`/`fut`/`perm` families) and monotonic `[[naming.scoped]]` in
-    `project.toml`, synced `docs/style/*.md` to prefer accurate domain morphology over synonym
-    dodging, normalized `S0`/`S1`/`S2` identifiers (plus a focused `S1` clarity sweep renaming
-    `MIN_ZOOM_FACTOR`/`MAX_ZOOM_FACTOR` -> `MIN_ZOOM_STEP`/`MAX_ZOOM_STEP` in `cartesian_space.rs` +
-    `math_01`, `futex.rs` `condvar`/`duration`, `*_micros` units, and overlay/frame-slot locals),
-    and mirrored `"crates/**/*_test/**/*.rs"` into root `.cargo/mutants.toml`.
-  - Extended `tarski emit-contracts`, `manifest_freshness`, and `config-sorted` with repo-agnostic
-    `manifest_constants` projection and `[[contracts]]` sorting (plus `build_wasm.py` `env.memory`
-    page-limit verification), and migrated remaining duplicated numeric bounds (`PASS_COUNT`,
-    `MIN_ITERATIONS`, `MIN_COLOR_STEPS`, `WASM_PAGE_BYTES`, `WASM_STACK_ALIGNMENT`,
-    `WASM_INITIAL_MEMORY_BYTES`, `WASM_MAX_MEMORY_BYTES`, and `WASM_STACK_BYTES`) into
-    `project.toml` `[[contracts]]` while keeping UI-only `MAX_WHEEL_ZOOM_FACTOR` local in
-    `mouse_controller.ts`.
-
----
-
-## Phase 4 — 120–240 Hz Gesture Reprojection, Rich Navigation, HUD/Status Bars, & Cost Stealing
-
-Deliver rubber-band-free 120–240 Hz gesture reprojection, multi-touch/keyboard/rotation controls, a
-Preset Gallery, scalable top/bottom HUD chrome, AA accessibility, and `u64` cost-aware work stealing
-across desktop and web.
-
-- [ ] **120–240 Hz `ack_seq`-anchored transient reprojection & rich canvas navigation:**
-  - Wrap canvases in a permanent `<div id="viewport-stage">` owning all pointer/wheel/touch
-    listeners (preserving scaled bitmaps across window resize instead of flashing black, and
-    enabling seamless 2D <-> WebGPU `<canvas>` swapping in Phase 10).
-  - Double-buffer committed frames in the Worker and apply only the **unacknowledged gesture
-    residual** $T_{\text{current}} \circ T_{\text{ack}}^{-1}$ from the frame header's
-    `(acknowledged_seq, pass_index, viewport_pose)`, compositing coarse `1/4096` blocks _under_
-    sharp `1x` reprojection bitmaps during active drags to eliminate rubber-banding and
-    resolution-shock flicker.
-  - Add **integer-pixel pan compute reuse** (quantizing pan deltas to exact backing pixels while
-    retaining sub-pixel pointer remainder in `PointerGestureController`): shift `SafeImage` pixels
-    in-place (and Phase 5's `16 B/px` `1x` cache alongside it), translate and intersect a single
-    `valid_rect` tracking already-completed viewport coverage, and dispatch **only the 1–2 newly
-    exposed L-shaped edge strips** through `RenderCoordinator` before resuming higher AA passes on
-    the preserved interior—keeping panning razor-sharp at `1x` even across throttled drags while
-    leaving zoom to 120–240 Hz display reprojection and Phase 8 orbit/BLA reuse.
-  - Replace `PointerGestureController.#flushPinch`'s sequential `CLIENT_PAN` + `CLIENT_ZOOM`
-    dispatch with a single atomic similarity-transform wire command (`dx`, `dy`, anchor, `logScale`,
-    rotation $\theta$) ahead of `ack_seq` residual reprojection and `valid_rect` pan-shift reuse,
-    coalesce pointer/wheel/slider inputs per `rAF`, separate touchpad-pinch (`ctrlKey` wheel) vs.
-    mouse-wheel sensitivity, and add two-finger pinch+pan+rotate, keyboard pan/zoom (`Arrows`,
-    `+`/`-`, single-pointer non-drag alternatives, and `range` slider focus scoping), double-click
-    zoom, `Shift+Drag` marquee zoom, an isolated-preview **Mandelbrot-to-Julia picker** (supporting
-    tap/reticle selection on touchscreens plus string coordinate inputs), a curated **Preset
-    Gallery** and `?` shortcut cheat-sheet, and **viewport rotation ($\theta$)**—keeping $\theta =
-    0$ on the row-hoisted `cy` fast path and evaluating $\theta \neq 0$ from global pixel origins
-    via CPU `(cos_theta, sin_theta)` and plain `*`/`+` for tile-split bit-exactness without software
-    `libm::fma`.
+  - Add `test-no-cross-test-import` across Rust, TypeScript, and Python in `tarski_core` (banning
+    `*_test.* -> *_test.*` imports and routing shared fixtures into `testing/`).
+  - Add `"ctrl_key"` to `allowed_compounds` in `tarski.toml` (keeping uniform blocking enforcement,
+    the 140-word `[naming.banned_subwords]` list, `seq`, and `isolatedDeclarations` everywhere
+    intact).
+  - Land the `check-mutants-tarski` CI speed optimization from PR #42 (CI-only target reuse from
+    `Swatinem/rust-cache`, Linux `lld` linker, and `CARGO_MUTANTS_JOBS` tuning on 4-vCPU
+    `ubuntu-latest`).
+- [ ] **Mandelbrot-to-Julia picker, curated Preset Gallery, & `?` shortcut cheat-sheet (`4b`):**
+  - Add an isolated-preview **Mandelbrot-to-Julia picker** (supporting tap/reticle selection on
+    touchscreens plus string coordinate inputs), a curated **Preset Gallery** backed by
+    resize-invariant `SetView`, and a `?` shortcut cheat-sheet.
 - [ ] **Scalable top HUD bar, bottom status bar, `Ctrl+Z` Undo/Redo, & AA accessibility / mobile
-      polish:**
+      polish (`4c`):**
   - Split chrome into a compact **top-left HUD action bar** (`Settings`, `Presets`, `Undo`/`Redo` on
     coalesced settle checkpoints—decoupled from browser `history.pushState`—`Reset`, `Julia Pick`,
     `Nucleus Find`, `Share`, `Save`, collapsing secondary actions into `"More"` on narrow screens)
@@ -233,17 +71,20 @@ across desktop and web.
     borders), scroll-isolated `.tab-content` (removing `resize: both` inline style lock-in),
     `>= 24–44px` coarse-pointer hit targets, and a ~45%-height mobile peek-sheet that leaves the
     fractal visible while adjusting controls.
-- [ ] **4K `fractal_server` streaming & `FramePresenter` hot-path optimization:** Profile 4K
-      rendering/streaming end-to-end and land server `encode_frame_into` buffer reuse, `#blitTile`
-      zero-subarray cleanup, and empirical `putImageData` / coarse-pass optimizations alongside
-      Phase 4's double-buffered `FramePresenter` reprojection upgrade.
-- [ ] **Deterministic headless browser E2E smoke suite (Tier-2 `just check-deep` + Linux CI):**
+- [ ] **4K `fractal_server` streaming & `FramePresenter` hot-path optimization (`4d`):** Profile 4K
+      and mobile Native-DPI rendering/streaming end-to-end; land server `encode_frame_into` buffer
+      reuse, `#blitTile` zero-subarray cleanup, profile-led resolution-matched coarse-pass rendering
+      (`64x64..2x2` across mobile Native-DPI and 4K), and empirical `putImageData` optimizations on
+      the direct single-surface `FramePresenter`, keeping flat `Box<[AtomicU32]>` `SafeImage` while
+      profiling fast-pan `strong_count > 1` contention before adding any bounded 2-slot pool.
+- [ ] **Deterministic headless browser E2E smoke suite (Tier-2 `just check-deep` + Linux CI)
+      (`4e`):**
   - Add a deterministic headless browser E2E smoke test suite covering live canvas boot, Worker /
     Service Worker / cross-origin isolation handshake, interactive pan/zoom/settings transitions,
     and console/page-error assertions—wired into Tier-2 `just check-deep` and Linux CI on UI/Wasm
     PRs with zero `S1` runtime dependencies and zero mandatory agentic `browser` subagent gates.
-- [ ] **Palette ergonomics, `1x` interior mask reuse, & `u64` summed-area cost-aware work
-      stealing:**
+- [ ] **Palette ergonomics, `1x` interior mask reuse, & `u64` summed-area cost-aware work stealing
+      (`4f`):**
   - Add gradient-bar stop selection/reordering and cyclic phase offset/animation, reuse `1x`
     interior masks to skip interior allocation/traversal on `4x`–`4096x`, and guide `Renderer` work
     stealing and ETA with a **`u64` summed-area table** (`128 x 64 = 64 KiB`, immune to `u32`
@@ -272,7 +113,8 @@ midpoints, and 1-LSB LUT drift.
     pixel floods, **skip directly to `4x`–`4096x` AA refinement** on drag release without
     recomputing `1/4096`..`1x` orbits, and fold `Overlay` toggles into `General`/`Render` so
     `Shading` fits cleanly as the 5th tab within `310px`.
-- [ ] **Progressive pass sample reuse (top-left coarse alignment & 2D Sobol / R2 AA):**
+- [ ] **Progressive pass sample reuse (top-left coarse alignment & 2D Sobol / R2 AA; CPU cross-pan
+      pixel reuse stays deliberately deferred from `4a` in favor of progressive sample reuse):**
   - Align coarse passes (`1/4096`..`1/4`) to top-left pixel centers (`origin + 0.5`) so coarse
     evaluations populate the `16 B/px` `1x` cache directly and `1x` skips already-evaluated
     coordinates (using stride-2 SIMD on even rows, cutting `1/4096`..`1x` compute by ~25%).
@@ -487,11 +329,12 @@ re-shading, and `fractal_formula` SSA DAGs via browser WebGPU without WebSocket 
     `ReferenceOrbit` and BLA windows and streams those compact `~4 MiB` tables to browser WebGPU),
     while placing opt-in native `wgpu` in `[workspace] exclude` `fractal_gpu` strictly for headless
     CLI, multi-gigapixel exports, and `just check-deep` shader parity CI tests.
-  - Present via a persistent 8-bit RGBA `GPUTexture` and UV-reprojection blit shader (sharing Phase
-    4's `ack_seq` `3x3` affine matrix for 120–240 Hz gestures and 32-bit integer **2D storage
-    textures** for 120 FPS `1x` re-shading, exempt from `128 MiB` storage-buffer caps), swapping
-    dedicated 2D / WebGPU `<canvas>` elements inside `<div id="viewport-stage">` for seamless GPU
-    toggling and `device.lost` CPU fallback.
+  - Present via a persistent 8-bit RGBA `GPUTexture` and UV-reprojection blit shader (2D display
+    reprojection stays deliberately deferred from `4a` to this WebGPU blit shader, consuming the
+    80-byte frame header's `ack_seq` + `ViewportPose` `3x3` affine matrix for 120–240 Hz gestures
+    and 32-bit integer **2D storage textures** for 120 FPS `1x` re-shading, exempt from `128 MiB`
+    storage-buffer caps), swapping dedicated 2D / WebGPU `<canvas>` elements inside
+    `<div id="viewport-stage">` for seamless GPU toggling and `device.lost` CPU fallback.
 - [ ] **Spatial `512x512` + `< 16 ms` TDR-paced slicing, uniform-XOR Veltkamp `df64`, `FloatExp32`
       deltas, & shader emitter:**
   - Outer-slice **spatially (`<= 512 x 512` x `1..4` sub-samples = `16–64 MiB` constant VRAM,

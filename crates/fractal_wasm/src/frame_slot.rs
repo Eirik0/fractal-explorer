@@ -292,9 +292,10 @@ fn alloc_atomic_words(len: usize) -> Box<[AtomicU32]> {
 }
 
 fn write_pose_words(words: &[AtomicU32], pose: ViewportPose) {
-  write_f64_pair(&words[0..2], pose.origin.x);
-  write_f64_pair(&words[2..4], pose.origin.y);
+  write_f64_pair(&words[0..2], pose.center.x);
+  write_f64_pair(&words[2..4], pose.center.y);
   write_f64_pair(&words[4..6], pose.scale_inv);
+  write_f64_pair(&words[6..8], pose.rotation);
 }
 
 fn write_f64_pair(words: &[AtomicU32], value: f64) {

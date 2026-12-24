@@ -1,5 +1,5 @@
-import { initializeKeyboardController } from "../core_dom/keyboard_controller.ts";
-import { initializeMouseController } from "../core_dom/mouse_controller.ts";
+import { initializeKeyboardController } from "../core_dom/input/keyboard_controller.ts";
+import { initializePointerController } from "../core_dom/input/pointer_controller.ts";
 import { initializeSettingsController } from "../core_dom/settings/controller.ts";
 import { Viewport, getDevicePixelRatio } from "../core_dom/viewport.ts";
 import { AppStateStore, createInitialAppState } from "../core_protocol/app_state.ts";
@@ -33,9 +33,10 @@ async function bootWebApp(): Promise<void> {
     return;
   }
 
+  const viewportStage = document.querySelector<HTMLDivElement>("#viewport-stage");
   const fractalCanvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
   const overlayCanvas = document.querySelector<HTMLCanvasElement>("#overlay-canvas");
-  assert(fractalCanvas && overlayCanvas, "Required canvas elements not found");
+  assert(viewportStage && fractalCanvas && overlayCanvas, "Required canvas elements not found");
 
   const isThreaded = coi.mode === WEB_MODE_THREADED;
   // Only SharedArrayBuffer-backed WebAssembly.Memory can cross Worker postMessage; single-threaded
@@ -59,7 +60,7 @@ async function bootWebApp(): Promise<void> {
 
   bindPresenterLifecycle({
     presenter,
-    fractalCanvas,
+    viewportStage,
     module,
     memory: negotiated?.memory,
     fallbackReason: coi.fallbackReason,
@@ -107,7 +108,7 @@ async function compileWasmModule(relativePath: string): Promise<WebAssembly.Modu
 
 function bindPresenterLifecycle(options: {
   readonly presenter: Worker;
-  readonly fractalCanvas: HTMLCanvasElement;
+  readonly viewportStage: HTMLElement;
   readonly module: WebAssembly.Module;
   readonly memory: WebAssembly.Memory | undefined;
   readonly fallbackReason: string | undefined;
@@ -138,8 +139,8 @@ function bindPresenterLifecycle(options: {
     }
     const store = new AppStateStore(createInitialAppState(ready.init));
     const viewport = new Viewport(transport, ready.maxPixels);
-    initializeMouseController(transport, options.fractalCanvas, viewport);
-    initializeKeyboardController(transport);
+    initializePointerController(transport, options.viewportStage, viewport);
+    initializeKeyboardController(transport, options.viewportStage, viewport);
     initializeSettingsController(
       store,
       transport,

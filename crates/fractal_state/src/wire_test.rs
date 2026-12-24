@@ -14,10 +14,26 @@ fn golden_client_messages_round_trip() {
     decoded,
     vec![
       ClientEnvelope { seq: 1, command: ClientMessage::Resize { width: 1_920, height: 1_080 } },
-      ClientEnvelope { seq: 2, command: ClientMessage::Pan { dx: 12.5, dy: -4.25 } },
+      ClientEnvelope {
+        seq: 2,
+        command: ClientMessage::TransformView {
+          pan: Some(PanDelta { dx: 12.5, dy: -4.25 }),
+          anchored: Some(AnchoredTransform {
+            anchor_x: 400.5,
+            anchor_y: 300.25,
+            log_scale: Some(0.125),
+            delta_rotation: Some(-0.25),
+          }),
+        },
+      },
       ClientEnvelope {
         seq: 3,
-        command: ClientMessage::Zoom { x: 400.5, y: 300.25, factor: 0.125 },
+        command: ClientMessage::SetView {
+          center_x: -0.75,
+          center_y: 0.125,
+          span: 2.5,
+          rotation: 0.5,
+        },
       },
       ClientEnvelope {
         seq: 4,
@@ -137,25 +153,38 @@ fn domain_conversions_and_serialize_server_init() {
   config.palette =
     Arc::new(validate_palette(&[ColorStep { r: 0, g: 7, b: 100, steps: 32 }]).unwrap());
 
-  let init = ServerMessage::from(config.clone());
+  let init = ServerMessage::from(config);
   let serialized = encode_server_message(&init);
   assert_eq!(
     serialized,
     r#"{"type":"0","threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","passMask":511,"palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
   );
+}
 
+#[test]
+fn client_command_into_render_command_lowers_all_variants() {
+  let mut config = RenderConfig::new(NonZeroU32::new(8).unwrap());
   assert!(matches!(
     ClientCommand::Resize { size: Size::new(320, 200) }.into_render_command(&mut config),
     RenderCommand::SetSize { size } if size == Size::new(320, 200)
   ));
+  let sample_transform = ViewTransform {
+    offset: Point::new(1.5, -2.5),
+    anchor: Point::new(10.0, 20.0),
+    log_scale: 0.25,
+    delta_rotation: -0.5,
+  };
   assert!(matches!(
-    ClientCommand::Pan { offset: Point::new(1.5, -2.5) }.into_render_command(&mut config),
-    RenderCommand::Pan { offset } if offset == Point::new(1.5, -2.5)
+    ClientCommand::TransformView { transform: sample_transform }.into_render_command(&mut config),
+    RenderCommand::TransformView { transform } if transform == sample_transform
   ));
   assert!(matches!(
-    ClientCommand::Zoom { center: Point::new(10.0, 20.0), factor: 0.25 }
+    ClientCommand::SetView { center: Point::new(-0.5, 0.25), span: 3.0, rotation: 0.5 }
       .into_render_command(&mut config),
-    RenderCommand::Zoom { center, factor } if center == Point::new(10.0, 20.0) && (factor - 0.25).abs() < f64::EPSILON
+    RenderCommand::SetView { center, span, rotation }
+      if center == Point::new(-0.5, 0.25)
+        && (span - 3.0).abs() < f64::EPSILON
+        && (rotation - 0.5).abs() < f64::EPSILON
   ));
   assert!(matches!(
     ClientCommand::ResetView.into_render_command(&mut config),
@@ -335,6 +364,90 @@ fn parse_client_command_rejects_malformed_json_and_out_of_range_payloads() {
     parse_client_command(r#"{"seq":42,"command":{"type":"7"}}"#).unwrap(),
     SequencedClientCommand { seq: 42, command: ClientCommand::ResetView }
   );
+  assert_eq!(
+    ClientCommand::try_from(ClientMessage::SetView {
+      center_x: 0.0,
+      center_y: 0.0,
+      span: 0.0,
+      rotation: 0.0,
+    }),
+    Err(WireValidationError::InvalidViewSpan { span: 0.0 })
+  );
+  assert_eq!(
+    ClientCommand::try_from(ClientMessage::SetView {
+      center_x: 0.0,
+      center_y: 0.0,
+      span: f64::MIN_POSITIVE,
+      rotation: 0.0,
+    }),
+    Ok(ClientCommand::SetView {
+      center: Point::new(0.0, 0.0),
+      span: f64::MIN_POSITIVE,
+      rotation: 0.0,
+    })
+  );
+  assert_eq!(
+    ClientCommand::try_from(ClientMessage::SetView {
+      center_x: 0.0,
+      center_y: 0.0,
+      span: -1.0,
+      rotation: 0.0,
+    }),
+    Err(WireValidationError::InvalidViewSpan { span: -1.0 })
+  );
+}
+
+#[test]
+fn parse_client_command_handles_optional_transform_view_groups() {
+  assert_eq!(
+    parse_client_command(r#"{"seq":43,"command":{"type":"1"}}"#).unwrap(),
+    SequencedClientCommand {
+      seq: 43,
+      command: ClientCommand::TransformView { transform: ViewTransform::default() },
+    }
+  );
+  assert_eq!(
+    parse_client_command(r#"{"seq":44,"command":{"type":"1","pan":{"dx":6.5,"dy":-3.25}}}"#)
+      .unwrap(),
+    SequencedClientCommand {
+      seq: 44,
+      command: ClientCommand::TransformView {
+        transform: ViewTransform { offset: Point::new(6.5, -3.25), ..ViewTransform::default() },
+      },
+    }
+  );
+  assert_eq!(
+    parse_client_command(
+      r#"{"seq":45,"command":{"type":"1","anchored":{"anchorX":120,"anchorY":80,"logScale":0.5}}}"#
+    )
+    .unwrap(),
+    SequencedClientCommand {
+      seq: 45,
+      command: ClientCommand::TransformView {
+        transform: ViewTransform {
+          anchor: Point::new(120.0, 80.0),
+          log_scale: 0.5,
+          ..ViewTransform::default()
+        },
+      },
+    }
+  );
+  assert_eq!(
+    parse_client_command(
+      r#"{"seq":46,"command":{"type":"1","anchored":{"anchorX":120,"anchorY":80,"deltaRotation":-0.75}}}"#
+    )
+    .unwrap(),
+    SequencedClientCommand {
+      seq: 46,
+      command: ClientCommand::TransformView {
+        transform: ViewTransform {
+          anchor: Point::new(120.0, 80.0),
+          delta_rotation: -0.75,
+          ..ViewTransform::default()
+        },
+      },
+    }
+  );
 }
 
 fn valid_client_envelope_strategy() -> impl Strategy<Value = ClientEnvelope> {
@@ -343,10 +456,37 @@ fn valid_client_envelope_strategy() -> impl Strategy<Value = ClientEnvelope> {
   let resize = (1_u32..=MAX_IMAGE_DIMENSION, 1_u32..=MAX_IMAGE_DIMENSION)
     .prop_filter("area within limit", |(w, h)| u64::from(*w) * u64::from(*h) <= MAX_IMAGE_PIXELS)
     .prop_map(|(width, height)| ClientMessage::Resize { width, height });
-  let pan =
-    (exact_float.clone(), exact_float.clone()).prop_map(|(dx, dy)| ClientMessage::Pan { dx, dy });
-  let zoom = (exact_float.clone(), exact_float.clone(), exact_float)
-    .prop_map(|(x, y, factor)| ClientMessage::Zoom { x, y, factor });
+  let pan = proptest::option::of(
+    (exact_float.clone(), exact_float.clone()).prop_map(|(dx, dy)| PanDelta { dx, dy }),
+  );
+  let anchored = proptest::option::of(
+    (
+      exact_float.clone(),
+      exact_float.clone(),
+      proptest::option::of(exact_float.clone()),
+      proptest::option::of(exact_float.clone()),
+    )
+      .prop_map(|(anchor_x, anchor_y, log_scale, delta_rotation)| AnchoredTransform {
+        anchor_x,
+        anchor_y,
+        log_scale,
+        delta_rotation,
+      }),
+  );
+  let transform_view =
+    (pan, anchored).prop_map(|(pan, anchored)| ClientMessage::TransformView { pan, anchored });
+  let set_view = (
+    exact_float.clone(),
+    exact_float.clone(),
+    (1_i32..=40_000).prop_map(|n| f64::from(n) * 0.25),
+    exact_float,
+  )
+    .prop_map(|(center_x, center_y, span, rotation)| ClientMessage::SetView {
+      center_x,
+      center_y,
+      span,
+      rotation,
+    });
   let fractal = prop_oneof![
     Just(FractalDescriptor::Mandelbrot),
     (julia_coord.clone(), julia_coord).prop_map(|(cx, cy)| FractalDescriptor::Julia { cx, cy }),
@@ -376,7 +516,10 @@ fn valid_client_envelope_strategy() -> impl Strategy<Value = ClientEnvelope> {
   let threads =
     (1_u32..=512).prop_map(|thread_count| ClientMessage::ThreadSettings { thread_count });
   let reset = Just(ClientMessage::ResetView);
-  (any::<u32>(), prop_oneof![resize, pan, zoom, fractal, render, color, threads, reset])
+  (
+    any::<u32>(),
+    prop_oneof![resize, transform_view, set_view, fractal, render, color, threads, reset],
+  )
     .prop_map(|(seq, command)| ClientEnvelope { seq, command })
 }
 

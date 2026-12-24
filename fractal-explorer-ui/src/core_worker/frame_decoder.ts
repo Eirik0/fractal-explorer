@@ -8,8 +8,8 @@ import {
   TILE_HEADER_WORDS,
 } from "./frame_api.ts";
 
-const POSE_BYTE_OFFSET = FRAME_POSE_OFFSET_WORDS * Uint32Array.BYTES_PER_ELEMENT;
-const POSE_BYTE_LENGTH = 3 * Float64Array.BYTES_PER_ELEMENT;
+const POSE_WORD_COUNT = 8;
+const POSE_BYTE_LENGTH = 4 * Float64Array.BYTES_PER_ELEMENT;
 const FRAME_ACK_BYTE_LENGTH = FRAME_ACK_WORDS * Uint32Array.BYTES_PER_ELEMENT;
 const MAX_U32 = 0xffff_ffff;
 
@@ -51,9 +51,10 @@ export const EMPTY_WORDS: Uint32Array = new Uint32Array(0);
 const EMPTY_TILES: readonly DecodedTile[] = [];
 
 export interface ViewportPose {
-  readonly originX: number;
-  readonly originY: number;
+  readonly centerX: number;
+  readonly centerY: number;
   readonly scaleInv: number;
+  readonly rotation: number;
 }
 
 export interface DecodedTile {
@@ -109,7 +110,7 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
     "Frame completedPasses must be a subset of enabledPasses",
   );
 
-  const viewportPose = decodeViewportPose(data);
+  const viewportPose = decodeViewportPoseFromWords(words, FRAME_POSE_OFFSET_WORDS);
   const splitOffset = FRAME_HEADER_WORDS + workerCount * ACTIVE_WORKER_WORDS;
   const completedOffset = splitOffset + splitCount * OVERLAY_RECT_WORDS;
   const tileOffset = completedOffset + completedCount * OVERLAY_RECT_WORDS;
@@ -158,19 +159,23 @@ export function unpackPassIndex(packed: number): number {
   return packed >>> 16;
 }
 
-function decodeViewportPose(data: ArrayBuffer): ViewportPose {
-  const view = new DataView(data, POSE_BYTE_OFFSET, POSE_BYTE_LENGTH);
-  const originX = view.getFloat64(0, true);
-  const originY = view.getFloat64(8, true);
+function decodeViewportPoseFromWords(words: Uint32Array, wordOffset: number): ViewportPose {
+  assert(wordOffset + POSE_WORD_COUNT <= words.length, "ViewportPose word slice out of bounds");
+  const byteOffset = words.byteOffset + wordOffset * Uint32Array.BYTES_PER_ELEMENT;
+  const view = new DataView(words.buffer, byteOffset, POSE_BYTE_LENGTH);
+  const centerX = view.getFloat64(0, true);
+  const centerY = view.getFloat64(8, true);
   const scaleInv = view.getFloat64(16, true);
+  const rotation = view.getFloat64(24, true);
   assert(
-    Number.isFinite(originX)
-      && Number.isFinite(originY)
+    Number.isFinite(centerX)
+      && Number.isFinite(centerY)
       && Number.isFinite(scaleInv)
-      && scaleInv > 0,
-    "Frame viewportPose must contain finite coordinates and positive scaleInv",
+      && scaleInv > 0
+      && Number.isFinite(rotation),
+    "Frame viewportPose must contain finite coordinates, positive scaleInv, and finite rotation",
   );
-  return { originX, originY, scaleInv };
+  return { centerX, centerY, scaleInv, rotation };
 }
 
 function decodeTiles(

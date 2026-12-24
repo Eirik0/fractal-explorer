@@ -16,14 +16,26 @@ export const RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST = "1";
 export const RENDER_STRATEGY_FLOOD_FILL_DEPTH_FIRST = "2";
 export const RENDER_STRATEGY_MARIANI_SILVER = "3";
 export const CLIENT_RESIZE = "0";
-export const CLIENT_PAN = "1";
-export const CLIENT_ZOOM = "2";
+export const CLIENT_TRANSFORM_VIEW = "1";
+export const CLIENT_SET_VIEW = "2";
 export const CLIENT_FRACTAL_SETTINGS = "3";
 export const CLIENT_RENDER_SETTINGS = "4";
 export const CLIENT_COLOR_SETTINGS = "5";
 export const CLIENT_THREAD_SETTINGS = "6";
 export const CLIENT_RESET_VIEW = "7";
 export const SERVER_INIT = "0";
+
+export interface PanDelta {
+  readonly dx: number;
+  readonly dy: number;
+}
+
+export interface AnchoredTransform {
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly logScale?: number;
+  readonly deltaRotation?: number;
+}
 
 export interface FractalJulia {
   readonly fractal: typeof FRACTAL_JULIA;
@@ -56,17 +68,18 @@ export interface ClientResize {
   readonly height: number;
 }
 
-export interface ClientPan {
-  readonly type: typeof CLIENT_PAN;
-  readonly dx: number;
-  readonly dy: number;
+export interface ClientTransformView {
+  readonly type: typeof CLIENT_TRANSFORM_VIEW;
+  readonly pan?: PanDelta;
+  readonly anchored?: AnchoredTransform;
 }
 
-export interface ClientZoom {
-  readonly type: typeof CLIENT_ZOOM;
-  readonly x: number;
-  readonly y: number;
-  readonly factor: number;
+export interface ClientSetView {
+  readonly type: typeof CLIENT_SET_VIEW;
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly span: number;
+  readonly rotation: number;
 }
 
 export interface ClientFractalSettings {
@@ -97,8 +110,8 @@ export interface ClientResetView {
 
 export type ClientMessage =
   | ClientResize
-  | ClientPan
-  | ClientZoom
+  | ClientTransformView
+  | ClientSetView
   | ClientFractalSettings
   | ClientRenderSettings
   | ClientColorSettings

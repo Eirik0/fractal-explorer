@@ -294,13 +294,14 @@ void describe("FractalClientSession reconnect and preemption", () => {
     });
 
     // Deliver binary frame seq=1 on socket 1 without firing rAF yet.
-    const frameWords = new Uint32Array(23);
+    const frameWords = new Uint32Array(25);
     frameWords.set([1, 1, 1, 5, 32, 32, 1, 1, 0, 0, 0, 1], 0);
-    const poseView = new DataView(frameWords.buffer, 48, 24);
-    poseView.setFloat64(0, -2, true);
-    poseView.setFloat64(8, 2, true);
+    const poseView = new DataView(frameWords.buffer, 48, 32);
+    poseView.setFloat64(0, 0, true);
+    poseView.setFloat64(8, 0, true);
     poseView.setFloat64(16, 1, true);
-    frameWords.set([0, 0, 1, 1, 0xff11_2233], 18);
+    poseView.setFloat64(24, 0, true);
+    frameWords.set([0, 0, 1, 1, 0xff11_2233], 20);
     first.emitBinary(frameWords.buffer);
 
     // Close socket 1 and reconnect socket 2 before the queued rAF tick fires.

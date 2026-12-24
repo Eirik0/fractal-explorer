@@ -77,7 +77,7 @@ fn entry(
 fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
   let size = Size::new(16, 16);
   let image = Arc::new(SafeImage::new(size));
-  let pose = ViewportPose::new(Point::new(-2.0, 2.0), 0.25);
+  let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
   let mut state = FrameState::new();
   let mut cursor = FrameCursor::default();
 
@@ -162,7 +162,7 @@ fn frame_state_begin_session_clears_unpolled_overlays_mid_render() {
   let size = Size::new(16, 16);
   let left = Rect::new(Point::new(0, 0), Size::new(8, 16));
   let image = Arc::new(SafeImage::new(size));
-  let pose = ViewportPose::new(Point::new(-2.0, 2.0), 0.25);
+  let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
   let worker = Arc::new(TaskControl::new(500, 5, true));
   let mut state = FrameState::new();
   state.start_render(
@@ -195,7 +195,7 @@ fn frame_state_begin_session_clears_unpolled_overlays_mid_render() {
 fn frame_watermark_invalidates_when_active_worker_bounds_change_without_dirty_tiles() {
   let size = Size::new(16, 16);
   let image = Arc::new(SafeImage::new(size));
-  let pose = ViewportPose::new(Point::new(-2.0, 2.0), 0.25);
+  let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
   let mut state = FrameState::new();
   let mut cursor = FrameCursor::new();
   let worker = Arc::new(TaskControl::new(500, 5, true));
@@ -226,7 +226,7 @@ fn frame_watermark_invalidates_when_active_worker_bounds_change_without_dirty_ti
 fn frame_state_idle_ack_reconnect_refresh_and_abort() {
   let size = Size::new(16, 16);
   let image = Arc::new(SafeImage::new(size));
-  let pose = ViewportPose::new(Point::new(-2.0, 2.0), 0.25);
+  let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
   let mut state = FrameState::new();
   let mut cursor = FrameCursor::new();
   let worker = Arc::new(TaskControl::new(500, 5, true));
@@ -294,7 +294,7 @@ fn frame_cursor_holds_partial_coarse_first_pass_until_full_coverage_and_streams_
   let size = Size::new(16, 16);
   let bounds = Rect::new(Point::new(0, 0), size);
   let image = Arc::new(SafeImage::new(size));
-  let pose = ViewportPose::new(Point::new(-2.0, 2.0), 0.25);
+  let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
   let mut state = FrameState::new();
   let mut cursor = FrameCursor::new();
 

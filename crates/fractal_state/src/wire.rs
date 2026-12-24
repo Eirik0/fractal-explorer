@@ -5,7 +5,7 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use fractal_core::{self, Palette, Point, Rgb, Size};
+use fractal_core::{self, Palette, Point, Rgb, Size, ViewTransform};
 use fractal_engine::fractals::{Fractal, Julia};
 use fractal_engine::render::{
   MAX_ITERATIONS,
@@ -24,10 +24,11 @@ pub const MIN_COLOR_STEPS: u32 = 1;
 pub const MAX_COLOR_STEPS: u32 = 4_096;
 pub const WEBSOCKET_CLOSE_SUPERSEDED: u16 = 4_000;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WireValidationError {
   InvalidSize { width: u32, height: u32 },
   PixelAreaExceeded { width: u32, height: u32, area: u64 },
+  InvalidViewSpan { span: f64 },
   InvalidMaxIterations { max_iterations: u32 },
   InvalidPassMask { pass_mask: u16 },
   TooManyPaletteStops { count: usize },
@@ -43,6 +44,9 @@ impl fmt::Display for WireValidationError {
       }
       Self::PixelAreaExceeded { width, height, area } => {
         write!(f, "image size {width}x{height} ({area} px) exceeds {MAX_IMAGE_PIXELS} px cap")
+      }
+      Self::InvalidViewSpan { span } => {
+        write!(f, "setView span {span} must be >= {:e}", f64::MIN_POSITIVE)
       }
       Self::InvalidMaxIterations { max_iterations } => {
         write!(f, "maxIterations {max_iterations} outside {MIN_ITERATIONS}..={MAX_ITERATIONS}")
@@ -90,8 +94,8 @@ impl Error for ClientMessageError {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClientCommand {
   Resize { size: Size<u32> },
-  Pan { offset: Point<f64> },
-  Zoom { center: Point<f64>, factor: f64 },
+  TransformView { transform: ViewTransform },
+  SetView { center: Point<f64>, span: f64, rotation: f64 },
   FractalSettings { fractal: Fractal },
   RenderSettings { max_iterations: u32, strategy: RenderStrategy, passes: PassMask },
   ColorSettings { palette: Palette },
@@ -106,8 +110,8 @@ impl ClientCommand {
   pub fn into_render_command(self, config: &mut RenderConfig) -> RenderCommand {
     match self {
       Self::Resize { size } => RenderCommand::SetSize { size },
-      Self::Pan { offset } => RenderCommand::Pan { offset },
-      Self::Zoom { center, factor } => RenderCommand::Zoom { center, factor },
+      Self::TransformView { transform } => RenderCommand::TransformView { transform },
+      Self::SetView { center, span, rotation } => RenderCommand::SetView { center, span, rotation },
       Self::ResetView => RenderCommand::ResetView,
       Self::FractalSettings { fractal } => {
         config.fractal = fractal;
@@ -264,6 +268,25 @@ fn validate_palette(value: &[ColorStep]) -> Result<Palette, WireValidationError>
   Ok(Palette::new(&steps))
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(Serialize))]
+struct PanDelta {
+  dx: f64,
+  dy: f64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(Serialize))]
+#[serde(rename_all = "camelCase")]
+struct AnchoredTransform {
+  anchor_x: f64,
+  anchor_y: f64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  log_scale: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  delta_rotation: Option<f64>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[cfg_attr(test, derive(Serialize))]
 #[serde(tag = "type")]
@@ -271,9 +294,14 @@ enum ClientMessage {
   #[serde(rename = "0")]
   Resize { width: u32, height: u32 },
   #[serde(rename = "1")]
-  Pan { dx: f64, dy: f64 },
-  #[serde(rename = "2")]
-  Zoom { x: f64, y: f64, factor: f64 },
+  TransformView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pan: Option<PanDelta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchored: Option<AnchoredTransform>,
+  },
+  #[serde(rename = "2", rename_all = "camelCase")]
+  SetView { center_x: f64, center_y: f64, span: f64, rotation: f64 },
   #[serde(rename = "3")]
   FractalSettings { fractal: FractalDescriptor },
   #[serde(rename = "4", rename_all = "camelCase")]
@@ -311,8 +339,24 @@ impl TryFrom<ClientMessage> for ClientCommand {
         }
         Ok(Self::Resize { size })
       }
-      ClientMessage::Pan { dx, dy } => Ok(Self::Pan { offset: Point::new(dx, dy) }),
-      ClientMessage::Zoom { x, y, factor } => Ok(Self::Zoom { center: Point::new(x, y), factor }),
+      ClientMessage::TransformView { pan, anchored } => {
+        let mut transform = ViewTransform::default();
+        if let Some(delta) = pan {
+          transform.offset = Point::new(delta.dx, delta.dy);
+        }
+        if let Some(anchored) = anchored {
+          transform.anchor = Point::new(anchored.anchor_x, anchored.anchor_y);
+          transform.log_scale = anchored.log_scale.unwrap_or(0.0);
+          transform.delta_rotation = anchored.delta_rotation.unwrap_or(0.0);
+        }
+        Ok(Self::TransformView { transform })
+      }
+      ClientMessage::SetView { center_x, center_y, span, rotation } => {
+        if span < f64::MIN_POSITIVE {
+          return Err(WireValidationError::InvalidViewSpan { span });
+        }
+        Ok(Self::SetView { center: Point::new(center_x, center_y), span, rotation })
+      }
       ClientMessage::FractalSettings { fractal } => {
         Ok(Self::FractalSettings { fractal: fractal.into() })
       }

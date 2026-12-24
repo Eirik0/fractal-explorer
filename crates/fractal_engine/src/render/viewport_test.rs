@@ -1,3 +1,5 @@
+use fractal_core::ViewTransform;
+
 use super::*;
 
 fn non_zero(value: u32) -> NonZeroU32 {
@@ -37,8 +39,13 @@ fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
   assert!(viewport.cartesian_space().transform_x(32.0).abs() < 1e-12);
   assert!(viewport.cartesian_space().transform_y(24.0).abs() < 1e-12);
 
-  assert!(!viewport.update_space(|space| space.translate(Point::new(0.0, 0.0))));
-  assert!(viewport.update_space(|space| space.translate(Point::new(4.0, -2.0))));
+  assert!(!viewport.update_space(|space| {
+    space.transform_view(ViewTransform::default());
+  }));
+  assert!(viewport.update_space(|space| {
+    space
+      .transform_view(ViewTransform { offset: Point::new(-4.0, 2.0), ..ViewTransform::default() });
+  }));
 
   let reallocated = viewport.acquire_writable_image();
   assert_eq!(reallocated.size(), resized);

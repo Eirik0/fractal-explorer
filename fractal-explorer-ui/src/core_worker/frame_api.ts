@@ -3,7 +3,7 @@
 export const ACTIVE_WORKER_WORDS = 8;
 export const DIRTY_TILE_SIZE = 64;
 export const FRAME_ACK_WORDS = 1;
-export const FRAME_HEADER_WORDS = 18;
+export const FRAME_HEADER_WORDS = 20;
 export const FRAME_POSE_OFFSET_WORDS = 12;
 export const NO_CURSOR_COORD = 4294967295;
 export const OVERLAY_RECT_WORDS = 5;

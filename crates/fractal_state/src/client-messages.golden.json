@@ -1,7 +1,22 @@
 [
   { "seq": 1, "command": { "type": "0", "width": 1920, "height": 1080 } },
-  { "seq": 2, "command": { "type": "1", "dx": 12.5, "dy": -4.25 } },
-  { "seq": 3, "command": { "type": "2", "x": 400.5, "y": 300.25, "factor": 0.125 } },
+  {
+    "seq": 2,
+    "command": {
+      "type": "1",
+      "pan": { "dx": 12.5, "dy": -4.25 },
+      "anchored": {
+        "anchorX": 400.5,
+        "anchorY": 300.25,
+        "logScale": 0.125,
+        "deltaRotation": -0.25
+      }
+    }
+  },
+  {
+    "seq": 3,
+    "command": { "type": "2", "centerX": -0.75, "centerY": 0.125, "span": 2.5, "rotation": 0.5 }
+  },
   { "seq": 4, "command": { "type": "3", "fractal": { "fractal": "1" } } },
   { "seq": 5, "command": { "type": "3", "fractal": { "fractal": "0", "cx": -0.8, "cy": 0.156 } } },
   {

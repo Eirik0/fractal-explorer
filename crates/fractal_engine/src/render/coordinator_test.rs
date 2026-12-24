@@ -64,6 +64,23 @@ fn exec_command(
   }
 }
 
+fn apply_trace_command(
+  coordinator: &mut RenderCoordinator,
+  frame_state: &mut FrameState,
+  queue: &mut VecDeque<WorkerAssignment>,
+  seq: u32,
+  command: RenderCommand,
+) {
+  match coordinator.begin_command(seq, command) {
+    BeginCommand::Drain { batch } => {
+      queue.clear();
+      drain_active_workers(coordinator);
+      queue.extend(coordinator.finish_batch(batch, frame_state));
+    }
+    BeginCommand::AcknowledgeNoOp { seq } => frame_state.acknowledge_seq(seq),
+  }
+}
+
 fn exec_pause(coordinator: &mut RenderCoordinator, frame_state: &mut FrameState) {
   let Some(batch) = coordinator.begin_pause() else {
     return;
@@ -187,7 +204,9 @@ fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
     &mut coordinator,
     &mut frame_state,
     8,
-    RenderCommand::Pan { offset: Point::new(1.0, 0.0) },
+    RenderCommand::TransformView {
+      transform: ViewTransform { offset: Point::new(1.0, 0.0), ..ViewTransform::default() },
+    },
   );
   assert_eq!(reused_tasks.len(), 4);
   advance_first_pass(&reused_tasks);
@@ -252,16 +271,80 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
   assert_eq!(refreshed.acknowledged_seq, 0);
 
   for _ in 0..80 {
-    coordinator
-      .apply_non_size_command(RenderCommand::Zoom { center: Point::new(4.0, 4.0), factor: 0.5 });
+    coordinator.apply_non_size_command(RenderCommand::TransformView {
+      transform: ViewTransform {
+        anchor: Point::new(4.0, 4.0),
+        log_scale: 0.5,
+        ..ViewTransform::default()
+      },
+    });
   }
-  assert!(
-    !coordinator
-      .apply_non_size_command(RenderCommand::Zoom { center: Point::new(4.0, 4.0), factor: 0.5 })
+  assert!(!coordinator.apply_non_size_command(RenderCommand::TransformView {
+    transform: ViewTransform {
+      anchor: Point::new(4.0, 4.0),
+      log_scale: 0.5,
+      ..ViewTransform::default()
+    },
+  }));
+  assert!(!coordinator.apply_non_size_command(RenderCommand::TransformView {
+    transform: ViewTransform { offset: Point::new(1.0e16, 0.0), ..ViewTransform::default() },
+  }));
+}
+
+#[test]
+fn set_view_publishes_rotated_pose_acknowledges_noop_and_syncs_pending_size() {
+  let mut coordinator = test_coordinator(2, 2);
+  let mut frame_state = FrameState::new();
+  let mut cursor = FrameCursor::new();
+  let initial_size = Size::new(16, 16);
+  let resized = Size::new(20, 12);
+  let target_center = Point::new(-0.75, 0.1);
+  let target_span = 1.5;
+  let target_rotation = 0.65;
+
+  let initial = exec_command(
+    &mut coordinator,
+    &mut frame_state,
+    1,
+    RenderCommand::SetSize { size: initial_size },
   );
-  assert!(
-    !coordinator.apply_non_size_command(RenderCommand::Pan { offset: Point::new(1.0e16, 0.0) })
+  for assignment in initial {
+    coordinator.reclaim_worker(assignment.worker_id);
+  }
+
+  let view_command =
+    RenderCommand::SetView { center: target_center, span: target_span, rotation: target_rotation };
+  let rotated = exec_command(&mut coordinator, &mut frame_state, 2, view_command.clone());
+  assert_eq!(rotated.len(), 2);
+  assert!(matches!(
+    coordinator.begin_command(3, view_command),
+    BeginCommand::AcknowledgeNoOp { seq: 3 }
+  ));
+  advance_first_pass(&rotated);
+  let update = cursor.poll(&mut frame_state, initial_size).expect("rotated set_view frame");
+  assert!((update.viewport_pose.center.x - target_center.x).abs() < 1e-12);
+  assert!((update.viewport_pose.center.y - target_center.y).abs() < 1e-12);
+  assert!((update.viewport_pose.rotation - target_rotation).abs() < 1e-12);
+
+  // Queued SetView after a pending SetSize in the same drain batch must sync pending_space_size
+  // before setting the view so span computes against `resized`, not `initial_size`.
+  let BeginCommand::Drain { mut batch } =
+    coordinator.begin_command(4, RenderCommand::SetSize { size: resized })
+  else {
+    panic!("changed size must drain");
+  };
+  coordinator.apply_queued_command(
+    &mut batch,
+    5,
+    RenderCommand::SetView { center: Point::new(0.25, -0.25), span: 2.0, rotation: -0.4 },
   );
+  drain_active_workers(&mut coordinator);
+  let assignments = coordinator.finish_batch(batch, &mut frame_state);
+  assert_eq!(assignments.len(), 2);
+
+  let mut expected_space = CartesianSpace::new(resized, INITIAL_BOUNDS);
+  expected_space.set_view(Point::new(0.25, -0.25), 2.0, -0.4);
+  assert_eq!(coordinator.viewport.as_ref().unwrap().cartesian_space(), expected_space);
 }
 
 #[test]
@@ -323,11 +406,8 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
     RenderCommand::SetConfig { config: base_config.clone() },
   );
   coordinator.apply_queued_command(&mut batch, 13, RenderCommand::SetSize { size: pre_pan_size });
-  coordinator.apply_queued_command(
-    &mut batch,
-    14,
-    RenderCommand::Pan { offset: Point::new(4.0, -2.0) },
-  );
+  let pan = ViewTransform { offset: Point::new(4.0, -2.0), ..ViewTransform::default() };
+  coordinator.apply_queued_command(&mut batch, 14, RenderCommand::TransformView { transform: pan });
   assert_eq!(coordinator.viewport.as_ref().and_then(ViewportState::allocated_image_size), None);
   coordinator.apply_queued_command(
     &mut batch,
@@ -349,7 +429,7 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
 
   let mut expected_space = CartesianSpace::new(Size::new(16, 16), INITIAL_BOUNDS);
   expected_space.set_image_size(pre_pan_size);
-  expected_space.translate(Point::new(-4.0, 2.0));
+  expected_space.transform_view(pan);
   expected_space.set_image_size(final_size);
   assert_eq!(viewport.cartesian_space(), expected_space);
 
@@ -385,7 +465,7 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
       image: Arc::clone(&image),
       acknowledged_seq: 1,
       passes: coordinator.config.passes,
-      viewport_pose: ViewportPose::new(Point::new(-2.0, 2.0), 0.4),
+      viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 0.4, 0.0),
     },
     coordinator.active_worker_entries(),
     Vec::new(),
@@ -467,7 +547,9 @@ enum CoordTraceOp {
   Pan { dx: f64, dy: f64 },
   Pause,
   ResetView,
+  Rotate { delta_rotation: f64 },
   SetSize { width: u32, height: u32 },
+  SetView { center_x: f64, center_y: f64, span: f64, rotation: f64 },
   StepWorker { force_yield: bool },
   Zoom { factor: f64 },
 }
@@ -477,6 +559,14 @@ fn coord_trace_op_strategy() -> impl Strategy<Value = CoordTraceOp> {
     (4_u32..=12, 4_u32..=12).prop_map(|(width, height)| CoordTraceOp::SetSize { width, height }),
     (-10.0_f64..=10.0, -10.0_f64..=10.0).prop_map(|(dx, dy)| CoordTraceOp::Pan { dx, dy }),
     (-0.5_f64..=0.5).prop_map(|factor| CoordTraceOp::Zoom { factor }),
+    (-1.5_f64..=1.5).prop_map(|delta_rotation| CoordTraceOp::Rotate { delta_rotation }),
+    (-1.0_f64..=1.0, -1.0_f64..=1.0, 0.5_f64..=4.0, -std::f64::consts::PI..=std::f64::consts::PI,)
+      .prop_map(|(center_x, center_y, span, rotation)| CoordTraceOp::SetView {
+        center_x,
+        center_y,
+        span,
+        rotation,
+      }),
     Just(CoordTraceOp::ResetView),
     Just(CoordTraceOp::Pause),
     any::<bool>().prop_map(|force_yield| CoordTraceOp::StepWorker { force_yield }),
@@ -509,53 +599,77 @@ proptest! {
       match op {
         CoordTraceOp::SetSize { width, height } => {
           next_seq += 1;
-          match coordinator
-            .begin_command(next_seq, RenderCommand::SetSize { size: Size::new(width, height) })
-          {
-            BeginCommand::Drain { batch } => {
-              queue.clear();
-              drain_active_workers(&mut coordinator);
-              queue.extend(coordinator.finish_batch(batch, &mut frame_state));
-            }
-            BeginCommand::AcknowledgeNoOp { seq } => frame_state.acknowledge_seq(seq),
-          }
+          apply_trace_command(
+            &mut coordinator,
+            &mut frame_state,
+            &mut queue,
+            next_seq,
+            RenderCommand::SetSize { size: Size::new(width, height) },
+          );
         }
         CoordTraceOp::Pan { dx, dy } => {
           next_seq += 1;
-          match coordinator
-            .begin_command(next_seq, RenderCommand::Pan { offset: Point::new(dx, dy) })
-          {
-            BeginCommand::Drain { batch } => {
-              queue.clear();
-              drain_active_workers(&mut coordinator);
-              queue.extend(coordinator.finish_batch(batch, &mut frame_state));
-            }
-            BeginCommand::AcknowledgeNoOp { seq } => frame_state.acknowledge_seq(seq),
-          }
+          apply_trace_command(
+            &mut coordinator,
+            &mut frame_state,
+            &mut queue,
+            next_seq,
+            RenderCommand::TransformView {
+              transform: ViewTransform { offset: Point::new(dx, dy), ..ViewTransform::default() },
+            },
+          );
         }
         CoordTraceOp::Zoom { factor } => {
           next_seq += 1;
-          match coordinator
-            .begin_command(next_seq, RenderCommand::Zoom { center: Point::new(2.0, 2.0), factor })
-          {
-            BeginCommand::Drain { batch } => {
-              queue.clear();
-              drain_active_workers(&mut coordinator);
-              queue.extend(coordinator.finish_batch(batch, &mut frame_state));
-            }
-            BeginCommand::AcknowledgeNoOp { seq } => frame_state.acknowledge_seq(seq),
-          }
+          apply_trace_command(
+            &mut coordinator,
+            &mut frame_state,
+            &mut queue,
+            next_seq,
+            RenderCommand::TransformView {
+              transform: ViewTransform {
+                anchor: Point::new(2.0, 2.0),
+                log_scale: factor,
+                ..ViewTransform::default()
+              },
+            },
+          );
+        }
+        CoordTraceOp::Rotate { delta_rotation } => {
+          next_seq += 1;
+          apply_trace_command(
+            &mut coordinator,
+            &mut frame_state,
+            &mut queue,
+            next_seq,
+            RenderCommand::TransformView {
+              transform: ViewTransform {
+                anchor: Point::new(2.0, 2.0),
+                delta_rotation,
+                ..ViewTransform::default()
+              },
+            },
+          );
+        }
+        CoordTraceOp::SetView { center_x, center_y, span, rotation } => {
+          next_seq += 1;
+          apply_trace_command(
+            &mut coordinator,
+            &mut frame_state,
+            &mut queue,
+            next_seq,
+            RenderCommand::SetView { center: Point::new(center_x, center_y), span, rotation },
+          );
         }
         CoordTraceOp::ResetView => {
           next_seq += 1;
-          match coordinator.begin_command(next_seq, RenderCommand::ResetView) {
-            BeginCommand::Drain { batch } => {
-              queue.clear();
-              drain_active_workers(&mut coordinator);
-              queue.extend(coordinator.finish_batch(batch, &mut frame_state));
-            }
-            BeginCommand::AcknowledgeNoOp { seq } => frame_state.acknowledge_seq(seq),
-          }
+          apply_trace_command(
+            &mut coordinator,
+            &mut frame_state,
+            &mut queue,
+            next_seq,
+            RenderCommand::ResetView,
+          );
         }
         CoordTraceOp::Pause => {
           if let Some(batch) = coordinator.begin_pause() {

@@ -250,7 +250,7 @@ impl FrameState {
       render_id: 0,
       acknowledged_seq: 0,
       passes: PassMask::DEFAULT,
-      viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0),
+      viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0),
       active_workers: Vec::new(),
       splits: Vec::new(),
       completed: Vec::new(),
