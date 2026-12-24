@@ -6,8 +6,9 @@ roadmap only when ready to schedule implementation.
 
 **Documentation lifecycle:** Git commits and PR descriptions own historical "what/why";
 `docs/style/`, `.agents/skills/`, and `.agents/review_overlay.md` own living invariants;
-[`roadmap.md`](roadmap.md) owns upcoming work, 1-line `[x]` completed phases, and downstream
-divergence notes only; `backlog.md` deletes items on promote, ship, or obsolescence.
+[`roadmap.md`](roadmap.md) owns upcoming work, downstream divergence notes, the transient
+`## Next S0 / S2 Maintenance PR` queue (omitted when empty), and 2-stage pruned `[x]` completions;
+`backlog.md` deletes items on promote, ship, or obsolescence.
 
 ---
 
@@ -81,14 +82,12 @@ divergence notes only; `backlog.md` deletes items on promote, ship, or obsolesce
     checks (`display`, `position`, `flex-direction`, `overflow`, `box-sizing`, `visibility`,
     `pointer-events`, `user-select`, `text-align`, `white-space`) in zero-dep Rust without building
     a full W3C shorthand value-grammar or specificity engine.
-  - **Polyglot cross-file import-cycle & `testing/` DAG parity (`py-import-cycle`, `ts-mod-cycle`,
-    `test-support-dag`):** Reuse `tarjan.rs` and Phase 5b's single-parse `FileFacts.imports` over
-    Python, TypeScript, and Rust static imports (honoring `TYPE_CHECKING` and `#[cfg(test)]` guards)
-    so all three languages enforce zero-cycle module graphs, forbid production imports of `*_test.*`
-    / `*_test/**` / `**/tests/**` / `**/testing/**`, forbid `testing/*_test.*` leaf suites from
-    importing other `testing/*` modules (bounding helper-test depth to `<= 1`), and verify
-    Least-Common-Ancestor `testing/` scoping (`dir/testing/*` outside `*_test/` and `tests/` must be
-    imported by `>= 2` distinct sibling test owners) natively and in real-time LSP diagnostics.
+  - **Polyglot cross-file import-cycle parity (`py-import-cycle`, `ts-mod-cycle`):** Reuse
+    `tarjan.rs` and Phase 5b's single-parse `FileFacts.imports` over Python and TypeScript static
+    imports (honoring `TYPE_CHECKING` guards) so all three languages enforce zero-cycle module
+    graphs natively and in real-time LSP diagnostics (`test-support-dag` and
+    `test-no-cross-test-import` across Rust, TypeScript, and Python are scheduled in
+    [`roadmap.md`](roadmap.md) Phase 5b).
   - **Rust back-pressure guard:** Add `rust-no-unbounded-channel` (banning unbounded
     `mpsc::channel()` / `unbounded_channel()` in production code) into `lang/rust/safety.rs`.
   - **Functional-Core purity & subprocess quarantine:** Add declarative `tarski.toml` path-glob

@@ -11,8 +11,12 @@ concepts live in [`backlog.md`](backlog.md).
 
 **Documentation lifecycle:** Git commits and PR descriptions own historical "what/why";
 `docs/style/`, `.agents/skills/`, and `.agents/review_overlay.md` own living invariants;
-`roadmap.md` owns upcoming work, 1-line `[x]` completed phases, and downstream divergence notes
-only; [`backlog.md`](backlog.md) deletes items on promote, ship, or obsolescence.
+`roadmap.md` owns upcoming work, downstream divergence notes, a transient
+`## Next S0 / S2 Maintenance PR` H2 above the active `## Phase N` (strictly omitted when empty,
+populated by Bucket-3 `S0`/`S2` compounding items), and 2-stage pruned completions (each completed
+sub-PR collapses to `1` `[x]` line with deferrals relocated to their target phase; each completed
+integer `Phase N` merges all sub-phases into `1` `[x]` line under `## Completed Phases`);
+[`backlog.md`](backlog.md) deletes items on promote, ship, or obsolescence.
 
 ---
 
@@ -21,12 +25,9 @@ only; [`backlog.md`](backlog.md) deletes items on promote, ship, or obsolescence
 - [x] **Phase 1 — Live Bug Fixes, Build Hygiene, Localhost Security, & Automated Releases**
 - [x] **Phase 2 — Multilayer Cargo Workspace, Hardware SIMD/FMA Dispatch, Two-Tier Tests, `tarski`
       `S0` Verifiers/LSP, Composite `tsc -b` UI Split, & `AppStateSnapshot` Reconciliation**
-- [x] **Phase 3 — `fractal_wasm` GitHub Pages PWA, `64x64` Dirty-Tile + `rAF` Frame-Ack Streaming, &
-      Release Benchmarks / FMA Symbol Checks**
-- [x] **Phase 3c — Uncapped Worker Overlay Telemetry, Idempotent `CloseFrame(4000)` Desktop
-      Reconnect, & Lazy High-Water Browser Worker Scaling**
-- [x] **Phase 3d — Pre-3d `S0` Verification & CI Hardening, Dictionary Consolidation, Identifier
-      Hygiene, & `[[contracts]]` Constant Migration**
+- [x] **Phase 3 — `fractal_wasm` GitHub Pages PWA, `64x64` Dirty-Tile + `rAF` Streaming, Uncapped
+      Overlay Telemetry / `CloseFrame(4000)` Reconnect, `S0` Identifier Hygiene, & `[[contracts]]`
+      Constant Migration**
 
 ---
 
@@ -40,16 +41,6 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       `ViewportPose`/`RotatedRow`, grouped optional `TransformView`/`SetView`, direct single-surface
       deferred zero-black resize, and `#viewport-stage` pinch/wheel/marquee/`Ctrl+Drag`/keyboard
       controls.
-- [ ] **Post-`4a` `S0` verification & CI polish (Dedicated Pure-`S0` PR — zero `S1` runtime
-      edits):**
-  - Add `test-no-cross-test-import` across Rust, TypeScript, and Python in `tarski_core` (banning
-    `*_test.* -> *_test.*` imports and routing shared fixtures into `testing/`).
-  - Add `"ctrl_key"` to `allowed_compounds` in `tarski.toml` (keeping uniform blocking enforcement,
-    the 140-word `[naming.banned_subwords]` list, `seq`, and `isolatedDeclarations` everywhere
-    intact).
-  - Land the `check-mutants-tarski` CI speed optimization from PR #42 (CI-only target reuse from
-    `Swatinem/rust-cache`, Linux `lld` linker, and `CARGO_MUTANTS_JOBS` tuning on 4-vCPU
-    `ubuntu-latest`).
 - [ ] **Mandelbrot-to-Julia picker, curated Preset Gallery, & `?` shortcut cheat-sheet (`4b`):**
   - Add an isolated-preview **Mandelbrot-to-Julia picker** (supporting tap/reticle selection on
     touchscreens plus string coordinate inputs), a curated **Preset Gallery** backed by
@@ -166,6 +157,14 @@ directory-stem headroom and eliminating cross-domain AST re-parsing across CLI a
     `Arc<FileFacts>` in `tarski_lsp`'s `WorkspaceSession` so cross-file checks (`css-var-parity`,
     `proof-symbol-parity`, import graphs, `rust-test-only-pub`) update incrementally on single-file
     edits.
+  - **Unified `test-support-dag` & `test-no-cross-test-import` (Rust, TypeScript, & Python):**
+    Consume `FileFacts.imports` directly (deferred from post-`4a` to avoid a disposable
+    pre-`FileFacts` import scanner) to ban cross-test `*_test.* -> *_test.*` imports across Rust,
+    TypeScript, and Python (routing shared fixtures into `testing/`), forbid production imports of
+    `*_test.*` / `*_test/**` / `**/tests/**` / `**/testing/**` and `testing/*_test.* -> testing/*`
+    chains (bounding helper-test depth to `<= 1`), and verify Least-Common-Ancestor `testing/`
+    scoping (`dir/testing/*` outside `*_test/` and `tests/` imported by `>= 2` distinct sibling test
+    owners) across both CLI and live LSP diagnostics.
 
 ---
 
