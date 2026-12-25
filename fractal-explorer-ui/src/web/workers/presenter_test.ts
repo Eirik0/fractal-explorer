@@ -14,7 +14,11 @@ import {
   DEFAULT_OVERLAY_FADE_MS,
   OVERLAY_COLOR_MONOCHROME,
 } from "../../core_protocol/transport_api.ts";
-import { WORKER_CLIENT_MESSAGE, WORKER_INDICATOR_SETTINGS } from "../../core_worker/worker_api.ts";
+import {
+  WORKER_CLIENT_MESSAGE,
+  WORKER_INDICATOR_SETTINGS,
+  WORKER_RENDER_ACTIVITY,
+} from "../../core_worker/worker_api.ts";
 import {
   COMMAND_RING_READ_INDEX,
   COOP_STEP_PUBLISHED_BIT,
@@ -288,7 +292,8 @@ void describe("WebPresenterSession", () => {
       assert.ok(ready.coordinatorSlab);
       assert.equal(ready.computeSlabs.length, 6);
 
-      // Lowering or re-requesting within the initial high-water mark spawns zero extra workers.
+      // Lowering or re-requesting within the initial high-water mark spawns zero extra workers
+      // while emitting a single active-render notification.
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
         payload: { seq: 1, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 4 } },
@@ -297,17 +302,24 @@ void describe("WebPresenterSession", () => {
         type: WORKER_CLIENT_MESSAGE,
         payload: { seq: 2, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 6 } },
       });
-      assert.equal(posted.length, 1);
+      assert.deepEqual(
+        posted.filter(message => message.type === WEB_SPAWN_COMPUTE_WORKERS),
+        [],
+      );
+      assert.deepEqual(
+        posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
+        [{ type: WORKER_RENDER_ACTIVITY, active: true }],
+      );
 
       // Raising above the high-water mark clamps to maxThreads and spawns only the delta slots.
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
         payload: { seq: 3, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 12 } },
       });
-      assert.equal(posted.length, 2);
-      const spawn = posted[1];
+      const spawnMessages = posted.filter(message => message.type === WEB_SPAWN_COMPUTE_WORKERS);
+      assert.equal(spawnMessages.length, 1);
+      const spawn = spawnMessages[0];
       assert.ok(spawn);
-      assert.equal(spawn.type, WEB_SPAWN_COMPUTE_WORKERS);
       assert.equal(spawn.startWorkerId, 6);
       assert.equal(spawn.slabs.length, 2);
 
@@ -316,7 +328,7 @@ void describe("WebPresenterSession", () => {
         type: WORKER_CLIENT_MESSAGE,
         payload: { seq: 4, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 8 } },
       });
-      assert.equal(posted.length, 2);
+      assert.equal(posted.filter(message => message.type === WEB_SPAWN_COMPUTE_WORKERS).length, 1);
 
       // Enable split indicator so threaded frame telemetry draws and fades on the overlay canvas.
       session.handleMessage({
@@ -359,6 +371,13 @@ void describe("WebPresenterSession", () => {
       );
       rafQueue.shift()?.(16);
       assert.ok(overlayCanvas.context.strokes > 0);
+      assert.deepEqual(
+        posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
+        [
+          { type: WORKER_RENDER_ACTIVITY, active: true },
+          { type: WORKER_RENDER_ACTIVITY, active: false },
+        ],
+      );
       // Advance past default 550 ms fade so OverlayRenderer stops requesting animation frames.
       rafQueue.shift()?.(1_000);
 
@@ -418,8 +437,11 @@ void describe("WebPresenterSession", () => {
           stepCooperativeSlice: () => {
             stepCalls += 1;
             if (stepCalls === 1) {
+              return COOP_STEP_RUNNING_BIT;
+            }
+            if (stepCalls === 2) {
               writeSlotFrame(memory, offsets, 1, 0xff11_1111);
-              return COOP_STEP_PUBLISHED_BIT | COOP_STEP_RUNNING_BIT;
+              return COOP_STEP_PUBLISHED_BIT;
             }
             return 0;
           },
@@ -489,16 +511,36 @@ void describe("WebPresenterSession", () => {
         payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 4, height: 4 } },
       });
 
-      // Tick 1: publishes frame 1, blits, paints, calls ackCooperativeFrame(1) -> flushes frame 2.
+      // Tick 1: slice yields while still running without publishing a frame.
+      rafQueue.shift()?.(8);
+      assert.deepEqual(acknowledgedFrames, []);
+      assert.deepEqual(
+        posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
+        [{ type: WORKER_RENDER_ACTIVITY, active: true }],
+      );
+
+      // Tick 2: final slice publishes frame 1 (RUNNING_BIT === 0) while ackCooperativeFrame(1)
+      // flushes held frame 2; syncing once after paint() avoids a spurious false -> true bounce.
       rafQueue.shift()?.(16);
       assert.deepEqual(acknowledgedFrames, [1]);
       assert.equal(fractalCanvas.context.puts[0]?.pixel0, 0xff11_1111);
+      assert.deepEqual(
+        posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
+        [{ type: WORKER_RENDER_ACTIVITY, active: true }],
+      );
 
-      // Tick 2: consumes frame 2 flushed by ackCooperativeFrame(1), acknowledges frame 2, and goes idle.
+      // Tick 3: consumes frame 2 flushed by ackCooperativeFrame(1), acknowledges frame 2, and goes idle.
       rafQueue.shift()?.(32);
       assert.deepEqual(acknowledgedFrames, [1, 2]);
       assert.equal(fractalCanvas.context.puts[1]?.pixel0, 0xff22_2222);
       assert.equal(rafQueue.length, 0);
+      assert.deepEqual(
+        posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
+        [
+          { type: WORKER_RENDER_ACTIVITY, active: true },
+          { type: WORKER_RENDER_ACTIVITY, active: false },
+        ],
+      );
     } finally {
       WebAssembly.instantiate = originalInstantiate;
     }

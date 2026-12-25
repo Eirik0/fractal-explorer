@@ -5,6 +5,7 @@ export const WORKER_INIT = 0;
 export const WORKER_OVERLAY_RESIZE = 1;
 export const WORKER_INDICATOR_SETTINGS = 2;
 export const WORKER_CLIENT_MESSAGE = 3;
+export const WORKER_RENDER_ACTIVITY = 4;
 
 export interface WorkerInit {
   readonly type: typeof WORKER_INIT;
@@ -24,6 +25,11 @@ export interface WorkerIndicatorSettings extends IndicatorSettings {
 export interface WorkerClientEnvelope {
   readonly type: typeof WORKER_CLIENT_MESSAGE;
   readonly payload: ClientEnvelope;
+}
+
+export interface WorkerRenderActivity {
+  readonly type: typeof WORKER_RENDER_ACTIVITY;
+  readonly active: boolean;
 }
 
 export type WorkerMessage =

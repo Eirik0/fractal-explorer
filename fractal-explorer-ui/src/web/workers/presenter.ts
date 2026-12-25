@@ -4,11 +4,14 @@ import {
   CLIENT_THREAD_SETTINGS,
   type ClientEnvelope,
 } from "../../core_protocol/protocol_api.ts";
+import { isFrameSettled } from "../../core_worker/frame_decoder.ts";
 import { FramePresenter } from "../../core_worker/frame_presenter.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
   WORKER_OVERLAY_RESIZE,
+  WORKER_RENDER_ACTIVITY,
+  type WorkerRenderActivity,
 } from "../../core_worker/worker_api.ts";
 import { COOP_STEP_PUBLISHED_BIT, COOP_STEP_RUNNING_BIT } from "../runtime/wasm_abi_api.ts";
 import { WasmFrameSlot } from "../runtime/wasm_frame_slot.ts";
@@ -79,6 +82,7 @@ export class WebPresenterSession {
   #allocatedComputeWorkers = 0;
   #rafScheduled = false;
   #renderActive = false;
+  #lastReportedRenderActive = false;
   #lastSubmittedSeq = 0;
   #shutdown = false;
 
@@ -101,8 +105,9 @@ export class WebPresenterSession {
         break;
       }
       case WEB_WORKER_SHUTDOWN: {
-        this.#shutdown = true;
         this.#renderActive = false;
+        this.#syncRenderActivity();
+        this.#shutdown = true;
         this.#runtime?.commonExports.requestShutdown();
         break;
       }
@@ -246,6 +251,7 @@ export class WebPresenterSession {
     this.#pendingCommands.push(envelope);
     this.#flushCommandQueue(runtime);
     this.#renderActive = true;
+    this.#syncRenderActivity();
     this.#ensureRaf();
   }
 
@@ -285,6 +291,7 @@ export class WebPresenterSession {
     }
 
     const keepAnimating = runtime.presenter.paint(now);
+    this.#syncRenderActivity();
 
     if (this.#shouldKeepPolling(runtime, keepAnimating)) {
       this.#ensureRaf();
@@ -318,8 +325,7 @@ export class WebPresenterSession {
     const consumed = runtime.frameSlot.consumeInto(runtime.presenter);
     if (consumed && runtime.isThreaded) {
       this.#renderActive =
-        consumed.acknowledgedSeq !== this.#lastSubmittedSeq
-        || consumed.completedPasses !== consumed.enabledPasses
+        !isFrameSettled(consumed, this.#lastSubmittedSeq)
         || this.#pendingCommands.length > 0
         || runtime.commandRing.hasPending();
     }
@@ -337,6 +343,18 @@ export class WebPresenterSession {
     if (single.ackCooperativeFrame(frameSeq) === 1) {
       this.#renderActive = true;
     }
+  }
+
+  #syncRenderActivity(): void {
+    if (this.#renderActive === this.#lastReportedRenderActive) {
+      return;
+    }
+    this.#lastReportedRenderActive = this.#renderActive;
+    const message: WorkerRenderActivity = {
+      type: WORKER_RENDER_ACTIVITY,
+      active: this.#renderActive,
+    };
+    this.#postMessage(message);
   }
 
   #shouldKeepPolling(runtime: PresenterRuntime, keepAnimating: boolean): boolean {

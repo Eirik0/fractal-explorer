@@ -4,7 +4,7 @@ import {
   OVERLAY_RECT_WORDS,
   TILE_HEADER_WORDS,
 } from "../../core_worker/frame_api.ts";
-import { EMPTY_WORDS } from "../../core_worker/frame_decoder.ts";
+import { EMPTY_WORDS, type FrameSettlementState } from "../../core_worker/frame_decoder.ts";
 import { type FramePresenter } from "../../core_worker/frame_presenter.ts";
 import {
   FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD,
@@ -26,12 +26,6 @@ export interface FrameSlotPointers {
   readonly tilesPtr: number;
 }
 
-export interface ConsumedFrameMetadata {
-  readonly acknowledgedSeq: number;
-  readonly completedPasses: number;
-  readonly enabledPasses: number;
-}
-
 export class WasmFrameSlot {
   readonly #views: LinearMemoryViews;
   readonly #controlWord: number;
@@ -47,7 +41,7 @@ export class WasmFrameSlot {
     this.#notifyDoorbell = notifyDoorbell;
   }
 
-  public consumeInto(presenter: FramePresenter): ConsumedFrameMetadata | undefined {
+  public consumeInto(presenter: FramePresenter): FrameSettlementState | undefined {
     const control = this.#views.u32();
     const stateIndex = this.#controlWord + FRAME_SLOT_CONTROL_STATE_INDEX;
     if (
@@ -73,7 +67,7 @@ export class WasmFrameSlot {
     this.#notifyDoorbell();
   }
 
-  #blitActiveSlot(presenter: FramePresenter): ConsumedFrameMetadata {
+  #blitActiveSlot(presenter: FramePresenter): FrameSettlementState {
     const u32 = this.#views.u32();
     const headerWord = this.#headerWord;
     const frameSeq = readWord(u32, headerWord);

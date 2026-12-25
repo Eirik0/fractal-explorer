@@ -3,11 +3,12 @@ import { initializePointerController } from "../core_dom/input/pointer_controlle
 import { initializeSettingsController } from "../core_dom/settings/controller.ts";
 import { createActionStatusPill } from "../core_dom/status_pill_dom.ts";
 import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "../core_dom/viewport.ts";
+import { createWakeLockController } from "../core_dom/wake_lock.ts";
 import { AppStateStore, createInitialAppState } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
 import { WORKER_INIT, type WorkerMessage } from "../core_worker/worker_api.ts";
 import { createWorkerRenderTransport } from "../core_worker/worker_render_transport.ts";
-import { readServerMessage } from "../core_worker/worker_transport.ts";
+import { parseWorkerRenderActivity, readServerMessage } from "../core_worker/worker_transport.ts";
 import {
   ServerConnectionController,
   createReconnectMessage,
@@ -36,6 +37,7 @@ const offscreenOverlay = overlayCanvas.transferControlToOffscreen();
 
 const worker = new Worker(new URL("workers/client.ts", import.meta.url), { type: "module" });
 const transport = createWorkerRenderTransport(worker);
+const wakeLock = createWakeLockController();
 let store: AppStateStore | undefined = undefined;
 
 const connectionPill = createActionStatusPill(() => {
@@ -58,6 +60,11 @@ const connectionController = new ServerConnectionController({
 });
 
 worker.addEventListener("message", (event: MessageEvent<unknown>) => {
+  const activityMessage = parseWorkerRenderActivity(event.data);
+  if (activityMessage) {
+    wakeLock.setActive(activityMessage.active);
+    return;
+  }
   const statusMessage = parseConnectionStatus(event.data);
   if (statusMessage) {
     connectionController.applyStatus(statusMessage.status);

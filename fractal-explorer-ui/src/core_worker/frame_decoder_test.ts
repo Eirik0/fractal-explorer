@@ -17,6 +17,7 @@ import {
   OVERLAY_RECT_OFFSET,
   decodeFrame,
   encodeFrameAck,
+  isFrameSettled,
   readTelemetryWord,
   unpackPassIndex,
   unpackWorkerId,
@@ -282,6 +283,19 @@ void describe("decodeFrame and FrameAck golden contract", () => {
     assert.equal(unpackWorkerId(readTelemetryWord(words, 1)), 13);
     assert.equal(unpackPassIndex(readTelemetryWord(words, 1)), 7);
     assert.throws(() => readTelemetryWord(words, 2));
+
+    assert.equal(
+      isFrameSettled({ acknowledgedSeq: 5, completedPasses: 48, enabledPasses: 48 }, 5),
+      true,
+    );
+    assert.equal(
+      isFrameSettled({ acknowledgedSeq: 4, completedPasses: 48, enabledPasses: 48 }, 5),
+      false,
+    );
+    assert.equal(
+      isFrameSettled({ acknowledgedSeq: 5, completedPasses: 16, enabledPasses: 48 }, 5),
+      false,
+    );
   });
 
   void it("round-trips arbitrary valid multi-tile binary frames and acknowledgments", () => {
