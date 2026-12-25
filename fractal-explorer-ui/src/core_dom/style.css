@@ -141,6 +141,10 @@ body {
   backdrop-filter: blur(2px);
 }
 
+#settings-button.active {
+  background: var(--color-border);
+}
+
 :where(#settings-pane) {
   position: absolute;
   top: calc(70px + var(--safe-top));
@@ -251,8 +255,15 @@ body {
 }
 
 /* Buttons, Selects, and Text/Number Inputs */
-.ui-interactive:not([type="range"], [type="checkbox"]) {
+.ui-interactive:not([type="range"], [type="checkbox"], [type="color"]) {
   padding: 4px 8px;
+  border-radius: 4px;
+}
+
+input[type="color"].ui-interactive {
+  width: 44px;
+  height: 28px;
+  padding: 2px;
   border-radius: 4px;
 }
 
@@ -578,7 +589,7 @@ input[type="range"].ui-interactive:not(:disabled)::-moz-range-thumb:hover {
     border-color: Highlight;
   }
 
-  .tab-button.active {
+  .ui-interactive.active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -634,6 +645,15 @@ input[type="range"].ui-interactive:not(:disabled)::-moz-range-thumb:hover {
   input[type="checkbox"].ui-interactive {
     width: 22px;
     height: 22px;
+  }
+
+  input[type="color"].ui-interactive {
+    width: 52px;
+    height: 36px;
+  }
+
+  input[type="number"].ui-interactive {
+    width: 124px;
   }
 
   .color-swatch {

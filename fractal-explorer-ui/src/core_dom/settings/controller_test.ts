@@ -74,6 +74,8 @@ class FakeNode {
   };
 
   public readonly children: (FakeNode | string)[] = [];
+  public readonly attributes = new Map<string, string>();
+  readonly #listeners = new Map<string, (() => void)[]>();
   public id = "";
   public type = "";
   public value = "";
@@ -99,11 +101,23 @@ class FakeNode {
 
   public remove(): void {}
 
-  public setAttribute(): void {}
+  public setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+  }
 
   public scrollIntoView(): void {}
 
-  public addEventListener(): void {}
+  public addEventListener(type: string, listener: () => void): void {
+    const list = this.#listeners.get(type) ?? [];
+    list.push(listener);
+    this.#listeners.set(type, list);
+  }
+
+  public dispatch(type: string): void {
+    for (const listener of this.#listeners.get(type) ?? []) {
+      listener();
+    }
+  }
 
   public querySelector(selector: string): FakeNode | undefined {
     return this.querySelectorAll(selector)[0];
@@ -140,6 +154,9 @@ interface ControllerTestHarness {
   readonly store: AppStateStore;
   readonly emittedIndicators: readonly IndicatorSettings[];
   readonly reducedMotionQuery: FakeMediaQueryList;
+  readonly settingsButton: FakeNode;
+  readonly settingsPane: FakeNode;
+  readonly removeColorButton: FakeNode;
   readonly liveOverlayCheckboxes: readonly FakeNode[];
   readonly fadeOverlayCheckboxes: readonly FakeNode[];
   readonly overlayColorModeSelect: FakeNode;
@@ -167,6 +184,7 @@ function withControllerHarness(
   resetButton.id = "reset-view-button";
   const pane = new FakeNode("div");
   pane.id = "settings-pane";
+  pane.classList.add("hidden");
   for (const id of [
     "panel-theme-settings",
     "display-settings",
@@ -227,13 +245,21 @@ function withControllerHarness(
     .findAllByTag("input")
     .filter(input => input.type === "checkbox");
   const overlayColorModeSelect = overlaySection.findAllByTag("select")[0];
-  assert.ok(overlayColorModeSelect);
+  const paletteOverview = root.querySelector("#palette-overview");
+  assert.ok(overlayColorModeSelect && paletteOverview);
+  const removeColorButton = paletteOverview
+    .findAllByTag("button")
+    .find(button => button.textContent === "Remove Color");
+  assert.ok(removeColorButton);
 
   try {
     run({
       store,
       emittedIndicators,
       reducedMotionQuery,
+      settingsButton,
+      settingsPane: pane,
+      removeColorButton,
       liveOverlayCheckboxes,
       fadeOverlayCheckboxes,
       overlayColorModeSelect,
@@ -368,5 +394,33 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
         assert.equal(store.getSnapshot().indicators.fadeDurationMs, 3_600);
       },
     );
+  });
+
+  void it("locks Remove Color at one stop and toggles active state on the settings button", () => {
+    withControllerHarness(false, ({ store, settingsButton, settingsPane, removeColorButton }) => {
+      assert.equal(settingsButton.classList.has("active"), false);
+      assert.equal(settingsPane.classList.has("hidden"), true);
+      settingsButton.dispatch("click");
+      assert.equal(settingsButton.classList.has("active"), true);
+      assert.equal(settingsButton.attributes.get("aria-expanded"), "true");
+      assert.equal(settingsPane.classList.has("hidden"), false);
+      settingsButton.dispatch("click");
+      assert.equal(settingsButton.classList.has("active"), false);
+      assert.equal(settingsButton.attributes.get("aria-expanded"), "false");
+      assert.equal(settingsPane.classList.has("hidden"), true);
+
+      // SAMPLE_INIT starts with a single color stop, so Remove Color must be disabled.
+      assert.equal(removeColorButton.disabled, true);
+      store.setPalette(
+        [
+          { r: 10, g: 20, b: 30, steps: 16 },
+          { r: 40, g: 50, b: 60, steps: 16 },
+        ],
+        1,
+      );
+      assert.equal(removeColorButton.disabled, false);
+      store.setPalette([{ r: 10, g: 20, b: 30, steps: 16 }], 0);
+      assert.equal(removeColorButton.disabled, true);
+    });
   });
 });

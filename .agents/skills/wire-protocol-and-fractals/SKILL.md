@@ -11,7 +11,7 @@ description: >-
 
 Follow these lockstep checklists whenever modifying Worker/WebSocket contracts, binary frame
 streaming, or fractal types so Rust `serde` DTOs, `tarski emit-contracts` `*_api.ts` contracts,
-integer-tagged (`0..3`) `WorkerMessage` envelopes, `AppStateSnapshot` reconciliation, and `u32`
+integer-tagged (`0..4`) `worker_api.ts` envelopes, `AppStateSnapshot` reconciliation, and `u32`
 frame words stay aligned.
 
 ## Adding or Modifying a JSON Wire or Worker Message
@@ -34,9 +34,10 @@ frame words stay aligned.
    - **Worker-only messages (`src/core_worker/worker_api.ts`):** Tag main-to-worker envelopes with
      compact integer discriminants (`0..3`: `WORKER_INIT = 0`, `WORKER_OVERLAY_RESIZE = 1`,
      `WORKER_INDICATOR_SETTINGS = 2`, `WORKER_CLIENT_MESSAGE = 3` wrapping
-     `{ readonly payload: ClientEnvelope }`; never use a TypeScript `enum`), keeping
-     `OffscreenCanvas` transfer types strictly out of pure `ESNext` `core_protocol/`. For
-     worker-only messages, add to `WorkerMessage` in `src/core_worker/worker_api.ts` (and
+     `{ readonly payload: ClientEnvelope }`; and shared worker-to-main `WORKER_RENDER_ACTIVITY = 4`
+     decoded via `parseWorkerRenderActivity` in `core_worker/worker_transport.ts`; never use a
+     TypeScript `enum`), keeping `OffscreenCanvas` transfer types strictly out of pure `ESNext`
+     `core_protocol/`. For worker-only messages, add to `src/core_worker/worker_api.ts` (and
      `core_protocol/transport_api.ts` + `render_transport.ts` if dispatched by `core_dom/`) **only**
      (omit Steps 3–4).
    - **Client-to-server & server-to-client messages (`ClientEnvelope` / `ClientMessage` /

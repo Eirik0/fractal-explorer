@@ -61,7 +61,7 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
   `ESNext` `src/core_protocol/` (`protocol_api.ts`, `app_state_api.ts`, `AppStateStore`,
   `RenderTransport`) <- `DOM` `src/core_dom/` (`*_dom.ts` owning `document.createElement`, zero raw
   HTML/inline-style/untrusted-URL sinks, idempotent `sync(state)` settings views) and `WebWorker`
-  `src/core_worker/` (`frame_api.ts`, `decodeFrame`, `OverlayRenderer`, integer-tagged `0..3`
+  `src/core_worker/` (`frame_api.ts`, `decodeFrame`, `OverlayRenderer`, integer-tagged `0..4`
   `worker_api.ts`, `worker_transport.ts`, zero DOM globals) <- shared `index.html` Vite root with
   `src/server/` (`main.ts`, `workers/client.ts`) and `src/web/` (`main.ts`, `workers/*`)
   ([`wire-protocol-and-fractals`](.agents/skills/wire-protocol-and-fractals/SKILL.md),
