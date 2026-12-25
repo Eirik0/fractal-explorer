@@ -10,7 +10,11 @@ import {
   SERVER_INIT,
   type ServerInit,
 } from "../../core_protocol/protocol_api.ts";
-import { WORKER_CLIENT_MESSAGE } from "../../core_worker/worker_api.ts";
+import {
+  DEFAULT_OVERLAY_FADE_MS,
+  OVERLAY_COLOR_MONOCHROME,
+} from "../../core_protocol/transport_api.ts";
+import { WORKER_CLIENT_MESSAGE, WORKER_INDICATOR_SETTINGS } from "../../core_worker/worker_api.ts";
 import {
   COMMAND_RING_READ_INDEX,
   COOP_STEP_PUBLISHED_BIT,
@@ -313,6 +317,19 @@ void describe("WebPresenterSession", () => {
         payload: { seq: 4, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 8 } },
       });
       assert.equal(posted.length, 2);
+
+      // Enable split indicator so threaded frame telemetry draws and fades on the overlay canvas.
+      session.handleMessage({
+        type: WORKER_INDICATOR_SETTINGS,
+        highContrast: false,
+        renderIndicator: false,
+        cursorTrails: false,
+        activeRegions: false,
+        splitIndicator: true,
+        completionIndicator: false,
+        colorMode: OVERLAY_COLOR_MONOCHROME,
+        fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
+      });
 
       // Simulate a command followed by Coordinator publishing a stale frame (ackSeq 0 < seq 5),
       // verifying polling stays active until a frame acknowledging seq 5 arrives.

@@ -140,7 +140,9 @@ interface ControllerTestHarness {
   readonly store: AppStateStore;
   readonly emittedIndicators: readonly IndicatorSettings[];
   readonly reducedMotionQuery: FakeMediaQueryList;
-  readonly overlayCheckboxes: readonly FakeNode[];
+  readonly liveOverlayCheckboxes: readonly FakeNode[];
+  readonly fadeOverlayCheckboxes: readonly FakeNode[];
+  readonly overlayColorModeSelect: FakeNode;
   readonly dispose: () => void;
 }
 
@@ -171,6 +173,7 @@ function withControllerHarness(
     "fractal-settings",
     "render-settings",
     "overlay-settings",
+    "overlay-fade-settings",
     "palette-overview",
     "color-editor",
     "color-editor-controls",
@@ -215,13 +218,27 @@ function withControllerHarness(
   const fakeViewport = { setHighDpi: (): void => {} } as unknown as Viewport;
   const dispose = initializeSettingsController(store, transport, fakeViewport);
   const overlaySection = root.querySelector("#overlay-settings");
-  assert.ok(overlaySection);
-  const overlayCheckboxes = overlaySection
+  const fadeSection = root.querySelector("#overlay-fade-settings");
+  assert.ok(overlaySection && fadeSection);
+  const liveOverlayCheckboxes = overlaySection
     .findAllByTag("input")
     .filter(input => input.type === "checkbox");
+  const fadeOverlayCheckboxes = fadeSection
+    .findAllByTag("input")
+    .filter(input => input.type === "checkbox");
+  const overlayColorModeSelect = overlaySection.findAllByTag("select")[0];
+  assert.ok(overlayColorModeSelect);
 
   try {
-    run({ store, emittedIndicators, reducedMotionQuery, overlayCheckboxes, dispose });
+    run({
+      store,
+      emittedIndicators,
+      reducedMotionQuery,
+      liveOverlayCheckboxes,
+      fadeOverlayCheckboxes,
+      overlayColorModeSelect,
+      dispose,
+    });
   } finally {
     dispose();
     if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
@@ -232,45 +249,89 @@ function withControllerHarness(
 }
 
 void describe("initializeSettingsController reduced-motion and overlay fade sync", () => {
-  void it("initializes fadeDurationMs to 0 under reduced motion and disables only fade-dependent checkboxes", () => {
-    withControllerHarness(true, ({ store, emittedIndicators, overlayCheckboxes }) => {
-      assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
-      assert.equal(emittedIndicators.length, 1);
-      assert.equal(emittedIndicators[0]?.fadeDurationMs, 0);
+  void it("groups fade-dependent overlays in #overlay-fade-settings, keeps Color Mode always enabled, and clamps fade under reduced motion", () => {
+    withControllerHarness(
+      true,
+      ({
+        store,
+        emittedIndicators,
+        liveOverlayCheckboxes,
+        fadeOverlayCheckboxes,
+        overlayColorModeSelect,
+      }) => {
+        assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
+        assert.equal(emittedIndicators.length, 1);
+        assert.equal(emittedIndicators[0]?.fadeDurationMs, 0);
 
-      // Order: renderIndicator, cursorTrails, activeRegions, splitIndicator, completionIndicator.
-      assert.deepEqual(
-        overlayCheckboxes.map(box => box.disabled),
-        [false, true, false, true, true],
-      );
-      // Saved boolean preferences remain intact while disabled at 0 ms.
-      assert.deepEqual(
-        overlayCheckboxes.map(box => box.checked),
-        [true, false, false, true, true],
-      );
+        // #overlay-settings hosts highContrast, renderIndicator, and activeRegions;
+        // #overlay-fade-settings hosts cursorTrails, splitIndicator, and completionIndicator.
+        assert.deepEqual(
+          liveOverlayCheckboxes.map(box => box.disabled),
+          [false, false, false],
+        );
+        assert.deepEqual(
+          fadeOverlayCheckboxes.map(box => box.disabled),
+          [true, true, true],
+        );
+        // High Contrast and all 5 overlay toggles start off by default, while Color Mode stays enabled.
+        assert.deepEqual(
+          liveOverlayCheckboxes.map(box => box.checked),
+          [false, false, false],
+        );
+        assert.deepEqual(
+          fadeOverlayCheckboxes.map(box => box.checked),
+          [false, false, false],
+        );
+        assert.equal(overlayColorModeSelect.disabled, false);
 
-      // Raising fadeDurationMs re-enables the 3 fade-dependent checkboxes with saved checks intact.
-      store.setIndicators({ fadeDurationMs: 250 });
-      assert.deepEqual(
-        overlayCheckboxes.map(box => box.disabled),
-        [false, false, false, false, false],
-      );
-      assert.deepEqual(
-        overlayCheckboxes.map(box => box.checked),
-        [true, false, false, true, true],
-      );
-    });
+        // Toggling High Contrast updates store state while fade toggles remain disabled at 0 ms.
+        const highContrastBox = liveOverlayCheckboxes[0];
+        assert.ok(highContrastBox);
+        highContrastBox.checked = true;
+        highContrastBox.dispatch("change");
+        assert.equal(store.getSnapshot().indicators.highContrast, true);
+        assert.equal(emittedIndicators.at(-1)?.highContrast, true);
+        assert.equal(overlayColorModeSelect.disabled, false);
+
+        // Raising fadeDurationMs enables the fade toggles and preserves checked state.
+        store.setIndicators({ splitIndicator: true, fadeDurationMs: 3_500 });
+        assert.equal(overlayColorModeSelect.disabled, false);
+        assert.deepEqual(
+          fadeOverlayCheckboxes.map(box => box.disabled),
+          [false, false, false],
+        );
+        assert.deepEqual(
+          fadeOverlayCheckboxes.map(box => box.checked),
+          [false, true, false],
+        );
+
+        // Turning all overlays off keeps Color Mode enabled.
+        store.setIndicators({ highContrast: false, splitIndicator: false });
+        assert.equal(overlayColorModeSelect.disabled, false);
+      },
+    );
   });
 
   void it("subscribes live to prefers-reduced-motion changes, preserves manual values, and detaches on dispose", () => {
     withControllerHarness(
       false,
-      ({ store, emittedIndicators, reducedMotionQuery, overlayCheckboxes, dispose }) => {
+      ({
+        store,
+        emittedIndicators,
+        reducedMotionQuery,
+        liveOverlayCheckboxes,
+        fadeOverlayCheckboxes,
+        dispose,
+      }) => {
         assert.equal(store.getSnapshot().indicators.fadeDurationMs, DEFAULT_OVERLAY_FADE_MS);
         assert.equal(emittedIndicators.length, 0);
         assert.deepEqual(
-          overlayCheckboxes.map(box => box.disabled),
-          [false, false, false, false, false],
+          liveOverlayCheckboxes.map(box => box.disabled),
+          [false, false, false],
+        );
+        assert.deepEqual(
+          fadeOverlayCheckboxes.map(box => box.disabled),
+          [false, false, false],
         );
 
         // Enabling reduced motion mid-session drops fadeDurationMs to 0 and disables fade toggles.
@@ -278,29 +339,33 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
         assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
         assert.equal(emittedIndicators.at(-1)?.fadeDurationMs, 0);
         assert.deepEqual(
-          overlayCheckboxes.map(box => box.disabled),
-          [false, true, false, true, true],
+          liveOverlayCheckboxes.map(box => box.disabled),
+          [false, false, false],
+        );
+        assert.deepEqual(
+          fadeOverlayCheckboxes.map(box => box.disabled),
+          [true, true, true],
         );
 
         // Disabling reduced motion restores the prior fade duration and re-enables fade toggles.
         reducedMotionQuery.emitChange(false);
         assert.equal(store.getSnapshot().indicators.fadeDurationMs, DEFAULT_OVERLAY_FADE_MS);
         assert.deepEqual(
-          overlayCheckboxes.map(box => box.disabled),
-          [false, false, false, false, false],
+          fadeOverlayCheckboxes.map(box => box.disabled),
+          [false, false, false],
         );
 
-        // A user's custom fade duration round-trips cleanly across reduced-motion ON -> OFF.
-        store.setIndicators({ fadeDurationMs: 1_200 });
+        // A user's custom fade duration up to 4000 ms round-trips across reduced-motion ON -> OFF.
+        store.setIndicators({ fadeDurationMs: 3_600 });
         reducedMotionQuery.emitChange(true);
         assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
         reducedMotionQuery.emitChange(false);
-        assert.equal(store.getSnapshot().indicators.fadeDurationMs, 1_200);
+        assert.equal(store.getSnapshot().indicators.fadeDurationMs, 3_600);
 
         // After dispose(), MediaQueryList change events are detached.
         dispose();
         reducedMotionQuery.emitChange(true);
-        assert.equal(store.getSnapshot().indicators.fadeDurationMs, 1_200);
+        assert.equal(store.getSnapshot().indicators.fadeDurationMs, 3_600);
       },
     );
   });

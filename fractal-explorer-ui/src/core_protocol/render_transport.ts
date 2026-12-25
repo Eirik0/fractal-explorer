@@ -10,11 +10,12 @@ import {
 } from "./transport_api.ts";
 
 export const DEFAULT_INDICATOR_SETTINGS: IndicatorSettings = {
-  renderIndicator: true,
+  highContrast: false,
+  renderIndicator: false,
   cursorTrails: false,
   activeRegions: false,
-  splitIndicator: true,
-  completionIndicator: true,
+  splitIndicator: false,
+  completionIndicator: false,
   colorMode: OVERLAY_COLOR_MONOCHROME,
   fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
 };

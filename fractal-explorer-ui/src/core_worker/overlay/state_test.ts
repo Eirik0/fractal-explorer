@@ -4,10 +4,15 @@ import { describe, it } from "node:test";
 import { NO_CURSOR_COORD } from "../frame_api.ts";
 import {
   MAX_TRAIL_SAMPLES,
+  type OverlayRecordFlags,
   OverlayState,
   type ReadonlyWorkerTrailRing,
   computeFade,
 } from "./state.ts";
+
+const RECORD_ALL: OverlayRecordFlags = { trails: true, splits: true, completions: true };
+const RECORD_NONE: OverlayRecordFlags = { trails: false, splits: false, completions: false };
+const RECORD_TRAILS_ONLY: OverlayRecordFlags = { trails: true, splits: false, completions: false };
 
 interface TrailPoint {
   readonly x: number;
@@ -33,38 +38,45 @@ function readRing(ring: ReadonlyWorkerTrailRing): TrailPoint[] {
 }
 
 void describe("OverlayState", () => {
-  void it("gates trail recording on recordTrails and tracks cursor presence without Canvas mocks", () => {
+  void it("gates trail, split, and completion retention on record flags without Canvas mocks", () => {
     const state = new OverlayState();
     const empty = new Uint32Array(0);
+    const rectBatch = new Uint32Array([0, 0, 0, 50, 50]);
 
     state.update(
       {
         renderId: 1,
         workers: new Uint32Array([0, 1, 10, 10, 0, 0, 100, 100]),
-        splits: empty,
-        completed: empty,
+        splits: rectBatch,
+        completed: rectBatch,
       },
       100,
       550,
-      false,
+      RECORD_NONE,
     );
     assert.equal(state.hasAnyCursor, true);
     assert.equal(state.trails.size, 0);
     assert.equal(state.hasDrawableTrails, false);
+    assert.equal(state.splitBatches.length, 0);
+    assert.equal(state.completionBatches.length, 0);
 
     state.update(
       {
         renderId: 1,
         workers: new Uint32Array([0, 1, NO_CURSOR_COORD, NO_CURSOR_COORD, 0, 0, 100, 100]),
-        splits: empty,
+        splits: rectBatch,
         completed: empty,
       },
       120,
       550,
-      true,
+      RECORD_ALL,
     );
     assert.equal(state.hasAnyCursor, false);
     assert.equal(state.trails.size, 0);
+    assert.equal(state.splitBatches.length, 1);
+    assert.equal(state.completionBatches.length, 0);
+    state.clearSplits();
+    assert.equal(state.splitBatches.length, 0);
   });
 
   void it("records per-sample packed passes, breaks on wraps/splits/steals, and pools TypedArrays in place", () => {
@@ -82,7 +94,7 @@ void describe("OverlayState", () => {
       },
       100,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     const initialRing = state.trails.get(2);
     assert.ok(initialRing);
@@ -99,7 +111,7 @@ void describe("OverlayState", () => {
       },
       120,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     assert.equal(state.hasDrawableTrails, true);
 
@@ -113,7 +125,7 @@ void describe("OverlayState", () => {
       },
       140,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     state.update(
       {
@@ -124,7 +136,7 @@ void describe("OverlayState", () => {
       },
       150,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     // Pass transition preserves pass0 on earlier samples and tags new sample with pass1 + break.
     state.update(
@@ -136,7 +148,7 @@ void describe("OverlayState", () => {
       },
       160,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     // Split shrinks bounds to [0..50): previous sample (70, 5) lies outside -> breakBefore = true.
     state.update(
@@ -148,7 +160,7 @@ void describe("OverlayState", () => {
       },
       180,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     state.update(
       {
@@ -159,7 +171,7 @@ void describe("OverlayState", () => {
       },
       200,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     // Consecutive break on task_id switch overwrites the unattached tail anchor (10, 5) in place
     // instead of stranding dead breakBefore = 1 entries, and stalling refreshes that anchor's clock.
@@ -172,7 +184,7 @@ void describe("OverlayState", () => {
       },
       220,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     state.update(
       {
@@ -183,7 +195,7 @@ void describe("OverlayState", () => {
       },
       260,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
 
     const ring = state.trails.get(2);
@@ -221,7 +233,7 @@ void describe("OverlayState", () => {
       },
       240,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     const reusedRing = state.trails.get(2);
     assert.ok(reusedRing);
@@ -245,7 +257,7 @@ void describe("OverlayState", () => {
       },
       100,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     state.update(
       {
@@ -256,7 +268,7 @@ void describe("OverlayState", () => {
       },
       400,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     assert.equal(state.trails.get(0)?.timestamps[0], 400);
     assert.equal(state.hasDrawableTrails, false);
@@ -271,7 +283,7 @@ void describe("OverlayState", () => {
       },
       1_200,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     assert.equal(state.hasDrawableTrails, true);
 
@@ -286,7 +298,7 @@ void describe("OverlayState", () => {
       },
       1_500,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     const ring = state.trails.get(0);
     assert.ok(ring);
@@ -315,7 +327,7 @@ void describe("OverlayState", () => {
         },
         step * 10,
         1_000,
-        true,
+        RECORD_TRAILS_ONLY,
       );
     }
     const ring = state.trails.get(0);
@@ -342,7 +354,7 @@ void describe("OverlayState", () => {
       },
       2_100,
       1_000,
-      true,
+      RECORD_TRAILS_ONLY,
     );
     assert.equal(state.trails.get(0)?.y, pooledY);
 

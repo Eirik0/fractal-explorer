@@ -25,26 +25,15 @@ interface StrokeRecord {
   readonly ops: readonly string[];
 }
 
-interface TextRecord {
-  readonly text: string;
-  readonly x: number;
-  readonly y: number;
-  readonly maxWidth: number | undefined;
-  readonly fillStyle: string;
-}
-
 class FakeContext2D {
   public readonly clearCalls: [number, number, number, number][] = [];
   public readonly fills: FillRecord[] = [];
   public readonly strokes: StrokeRecord[] = [];
-  public readonly texts: TextRecord[] = [];
   public globalAlpha = 1;
   public fillStyle = "#000000";
   public strokeStyle = "#000000";
   public lineWidth = 1;
   public lineCap = "butt";
-  public font = "";
-  public textBaseline = "alphabetic";
   #currentPathOps: string[] = [];
 
   public clearRect(x: number, y: number, width: number, height: number): void {
@@ -89,10 +78,6 @@ class FakeContext2D {
       ops: [...this.#currentPathOps],
     });
   }
-
-  public fillText(text: string, x: number, y: number, maxWidth?: number): void {
-    this.texts.push({ text, x, y, maxWidth, fillStyle: this.fillStyle });
-  }
 }
 
 interface FakeOverlayHarness {
@@ -102,6 +87,7 @@ interface FakeOverlayHarness {
 
 function indicators(overrides?: Partial<IndicatorSettings>): IndicatorSettings {
   return {
+    highContrast: false,
     renderIndicator: true,
     cursorTrails: false,
     activeRegions: false,
@@ -130,8 +116,27 @@ function createHarness(width = 200, height = 100, pixelRatio = 2): FakeOverlayHa
 }
 
 void describe("OverlayRenderer", () => {
-  void it("renders monochrome completions, discrete split rects, and cursor rings in halo-before-core order with DPI scaling", () => {
+  void it("starts with all overlays disabled by default and skips canvas work until opted in", () => {
     const { renderer, context } = createHarness(200, 100, 2);
+    renderer.updateTelemetry(
+      {
+        renderId: 1,
+        workers: new Uint32Array([0, 1, 10, 5, 0, 0, 50, 50]),
+        splits: new Uint32Array([0, 0, 0, 50, 25]),
+        completed: new Uint32Array([0, 0, 0, 50, 25]),
+      },
+      1000,
+    );
+
+    assert.equal(renderer.render(1000, 100, 50), false);
+    assert.equal(context.clearCalls.length, 0);
+    assert.equal(context.fills.length, 0);
+    assert.equal(context.strokes.length, 0);
+  });
+
+  void it("renders halo-free 1 CSS px flush-snapped boxes, thin-rect fills, and cursor rings with DPI scaling", () => {
+    const { renderer, context } = createHarness(200, 100, 2);
+    renderer.setIndicators(indicators());
     renderer.updateTelemetry(
       {
         renderId: 1,
@@ -162,61 +167,133 @@ void describe("OverlayRenderer", () => {
     const keepAnimating = renderer.render(1000, 100, 50);
     assert.equal(keepAnimating, true);
     assert.equal(context.clearCalls.length, 1);
-    assert.equal(context.fills.length, 1);
-    assert.equal(context.strokes.length, 6);
+    // 2 fills: completion translucent fill (both rects) + thin 2x50 completion border fill fallback.
+    assert.equal(context.fills.length, 2);
+    // 3 strokes: completion border + split border + halo-free 3.5 CSS px cursor ring.
+    assert.equal(context.strokes.length, 3);
 
     const completionFill = context.fills.at(0);
-    const completionHalo = context.strokes.at(0);
-    const completionBorder = context.strokes.at(1);
-    const splitHalo = context.strokes.at(2);
-    const splitCore = context.strokes.at(3);
-    const cursorHalo = context.strokes.at(4);
-    const cursorRing = context.strokes.at(5);
+    const completionThinBorder = context.fills.at(1);
+    const completionBorder = context.strokes.at(0);
+    const splitBorder = context.strokes.at(1);
+    const cursorRing = context.strokes.at(2);
     assert.ok(
-      completionFill
-        && completionHalo
-        && completionBorder
-        && splitHalo
-        && splitCore
-        && cursorHalo
-        && cursorRing,
+      completionFill && completionThinBorder && completionBorder && splitBorder && cursorRing,
     );
 
     assert.equal(completionFill.fillStyle, "rgb(255 255 255)");
     assert.equal(completionFill.globalAlpha, 0.22);
     assert.deepEqual(completionFill.ops, ["R(0,0,100,50)", "R(198,0,2,50)"]);
 
-    assert.equal(completionHalo.strokeStyle, "rgb(0 0 0)");
-    assert.equal(completionHalo.lineWidth, 4);
-    assert.deepEqual(completionHalo.ops, ["R(2,2,96,46)", "R(198,2,2,46)"]);
-
+    // 1 CSS px at dpr = 2 -> strokeWidth = 2 backing px; [0,100)x[0,50) insets by 1 to R(1,1,98,48).
     assert.equal(completionBorder.strokeStyle, "rgb(255 255 255)");
     assert.equal(completionBorder.lineWidth, 2);
-    assert.ok(completionBorder.globalAlpha > completionHalo.globalAlpha);
+    assert.equal(completionBorder.globalAlpha, 0.8);
+    assert.deepEqual(completionBorder.ops, ["R(1,1,98,48)"]);
 
-    assert.equal(splitHalo.strokeStyle, "rgb(0 0 0)");
-    assert.equal(splitHalo.lineWidth, 6);
-    assert.deepEqual(splitHalo.ops, ["R(3,3,94,44)", "R(103,3,94,44)"]);
+    // 2px-wide strip [198,200)x[0,50) is narrower than 2 * strokeWidth (4), so border fills flush.
+    assert.equal(completionThinBorder.fillStyle, "rgb(255 255 255)");
+    assert.equal(completionThinBorder.globalAlpha, 0.8);
+    assert.deepEqual(completionThinBorder.ops, ["R(198,0,2,50)"]);
 
-    assert.equal(splitCore.strokeStyle, "rgb(255 255 255)");
-    assert.equal(splitCore.lineWidth, 2.5);
-    assert.ok(splitCore.globalAlpha > splitHalo.globalAlpha);
+    // Adjacent split children [0,100) and [100,200) touch pixel-for-pixel at x = 100 with zero gap.
+    assert.equal(splitBorder.strokeStyle, "rgb(255 255 255)");
+    assert.equal(splitBorder.lineWidth, 2);
+    assert.equal(splitBorder.globalAlpha, 0.95);
+    assert.deepEqual(splitBorder.ops, ["R(1,1,98,48)", "R(101,1,98,48)"]);
 
-    assert.equal(cursorHalo.strokeStyle, "rgb(0 0 0)");
-    assert.equal(cursorHalo.lineWidth, 4);
-    assert.equal(cursorHalo.globalAlpha, 0.75);
-    assert.deepEqual(cursorHalo.ops, ["M(31,11)", "A(21,11,10)"]);
-
+    // 3.5 CSS px cursor ring at dpr = 2 -> radius = 7 backing px around (21, 11), halo-free.
     assert.equal(cursorRing.strokeStyle, "rgb(255 255 255)");
     assert.equal(cursorRing.lineWidth, 2);
     assert.equal(cursorRing.globalAlpha, 0.95);
+    assert.deepEqual(cursorRing.ops, ["M(28,11)", "A(21,11,7)"]);
     assert.equal(context.globalAlpha, 1);
   });
 
-  void it("renders active regions with auto-hiding T# · Pass corner badges and By Thread / By Pass colors", () => {
+  void it("adds strictly inward dark inner borders on boxes >= 4 CSS px and 3x dark backdrops on trails and cursors in High Contrast mode", () => {
+    const { renderer, context } = createHarness(200, 100, 2);
+    renderer.setIndicators(
+      indicators({
+        highContrast: true,
+        renderIndicator: true,
+        cursorTrails: true,
+        activeRegions: true,
+        splitIndicator: true,
+        completionIndicator: true,
+        fadeDurationMs: 1_000,
+      }),
+    );
+
+    // Worker 0 moves (10,5)->(20,5) inside a [0,50)x[0,50) active tile (100x100 backing px).
+    // Completions cover a large tile [0,50)x[0,25) (100x50), a narrow sliver [90,93)x[0,25) (6x50,
+    // < 4*w = 8 so inner border is skipped), and a thin strip [99,100)x[0,25) (2x50, < 2*w = 4).
+    renderer.updateTelemetry(
+      {
+        renderId: 1,
+        workers: new Uint32Array([0, 1, 10, 5, 0, 0, 50, 50]),
+        splits: new Uint32Array([0, 0, 0, 50, 25]),
+        completed: new Uint32Array([0, 0, 0, 50, 25, 0, 90, 0, 3, 25, 0, 99, 0, 1, 25]),
+      },
+      1_000,
+    );
+    renderer.updateTelemetry(
+      {
+        renderId: 1,
+        workers: new Uint32Array([0, 1, 20, 5, 0, 0, 50, 50]),
+        splits: new Uint32Array(0),
+        completed: new Uint32Array(0),
+      },
+      1_500,
+    );
+
+    // At t = 1500, t = 1000 batches are halfway through 1000 ms (quadratic fade = 0.5^2 = 0.25).
+    assert.equal(renderer.render(1_500, 100, 50), true);
+    // 2 fills: completion translucent fill + thin 2x50 strip border fill (at 1.0 * 0.25 = 0.25).
+    assert.equal(context.fills.length, 2);
+    assert.deepEqual(context.fills[1], {
+      fillStyle: "rgb(255 255 255)",
+      globalAlpha: 0.25,
+      ops: ["R(198,0,2,50)"],
+    });
+
+    // 10 strokes: completion (outer + inner, skipping 6x50 sliver), active region, split, trail, cursor.
+    assert.deepEqual(context.strokes, [
+      {
+        strokeStyle: "rgb(255 255 255)",
+        lineWidth: 2,
+        globalAlpha: 0.25,
+        ops: ["R(1,1,98,48)", "R(181,1,4,48)"],
+      },
+      { strokeStyle: "rgb(0 0 0)", lineWidth: 2, globalAlpha: 0.2, ops: ["R(3,3,94,44)"] },
+      { strokeStyle: "rgb(255 255 255)", lineWidth: 2, globalAlpha: 1, ops: ["R(1,1,98,98)"] },
+      { strokeStyle: "rgb(0 0 0)", lineWidth: 2, globalAlpha: 0.8, ops: ["R(3,3,94,94)"] },
+      { strokeStyle: "rgb(255 255 255)", lineWidth: 2, globalAlpha: 0.25, ops: ["R(1,1,98,48)"] },
+      { strokeStyle: "rgb(0 0 0)", lineWidth: 2, globalAlpha: 0.2, ops: ["R(3,3,94,44)"] },
+      { strokeStyle: "rgb(0 0 0)", lineWidth: 6, globalAlpha: 0.8, ops: ["M(21,11)", "L(41,11)"] },
+      {
+        strokeStyle: "rgb(255 255 255)",
+        lineWidth: 2,
+        globalAlpha: 1,
+        ops: ["M(21,11)", "L(41,11)"],
+      },
+      {
+        strokeStyle: "rgb(0 0 0)",
+        lineWidth: 6,
+        globalAlpha: 0.8,
+        ops: ["M(48,11)", "A(41,11,7)"],
+      },
+      {
+        strokeStyle: "rgb(255 255 255)",
+        lineWidth: 2,
+        globalAlpha: 1,
+        ops: ["M(48,11)", "A(41,11,7)"],
+      },
+    ]);
+  });
+
+  void it("renders active regions as clean half-pixel-snapped 1 CSS px boxes without text badges under By Thread and By Pass", () => {
     const { renderer, context } = createHarness(200, 100, 1);
     const largePacked = (6 << 16) | 2;
-    const narrowPacked = (0 << 16) | 12;
     const tinyPacked = (5 << 16) | 3;
 
     renderer.setIndicators(
@@ -240,15 +317,6 @@ void describe("OverlayRenderer", () => {
           0,
           100,
           50,
-          // Narrow 70x40 region: "T12 · 1/4096" needs ~89 px so badge must auto-hide cleanly.
-          narrowPacked,
-          2,
-          110,
-          10,
-          100,
-          0,
-          70,
-          40,
           tinyPacked,
           3,
           180,
@@ -265,19 +333,21 @@ void describe("OverlayRenderer", () => {
     );
 
     assert.equal(renderer.render(100, 200, 100), false);
-    assert.equal(context.texts.length, 1);
-    const threadBadge = context.texts.at(0);
-    assert.ok(threadBadge);
-    assert.equal(threadBadge.text, "T2 · 4x");
-    assert.ok(threadBadge.maxWidth !== undefined && threadBadge.maxWidth > 0);
-    assert.equal(threadBadge.fillStyle, resolveOverlayStyle(largePacked, OVERLAY_COLOR_THREAD));
-    assert.ok(
-      context.strokes.some(
-        stroke => stroke.strokeStyle === resolveOverlayStyle(tinyPacked, OVERLAY_COLOR_THREAD),
-      ),
-    );
+    assert.equal(context.fills.length, 0);
+    assert.equal(context.strokes.length, 2);
+    assert.deepEqual(context.strokes[0], {
+      strokeStyle: resolveOverlayStyle(largePacked, OVERLAY_COLOR_THREAD),
+      lineWidth: 1,
+      globalAlpha: 0.75,
+      ops: ["R(0.5,0.5,99,49)"],
+    });
+    assert.deepEqual(context.strokes[1], {
+      strokeStyle: resolveOverlayStyle(tinyPacked, OVERLAY_COLOR_THREAD),
+      lineWidth: 1,
+      globalAlpha: 0.75,
+      ops: ["R(170.5,0.5,19,14)"],
+    });
 
-    context.texts.length = 0;
     context.strokes.length = 0;
     renderer.setIndicators(
       indicators({
@@ -289,9 +359,9 @@ void describe("OverlayRenderer", () => {
       }),
     );
     assert.equal(renderer.render(100, 200, 100), false);
-    const passBadge = context.texts.at(0);
-    assert.ok(passBadge);
-    assert.equal(passBadge.fillStyle, resolveOverlayStyle(largePacked, OVERLAY_COLOR_PASS));
+    const passStroke = context.strokes.at(0);
+    assert.ok(passStroke);
+    assert.equal(passStroke.strokeStyle, resolveOverlayStyle(largePacked, OVERLAY_COLOR_PASS));
   });
 
   void it("buckets completions, splits, trails, and cursors per style under By Thread and By Pass while skipping NO_CURSOR_COORD", () => {
@@ -390,22 +460,16 @@ void describe("OverlayRenderer", () => {
         context.fills.map(fill => fill.fillStyle),
         [styleA, styleB],
       );
-      // Each of the 4 stroked layers (completions, splits, trails, cursors) emits halo -> core
-      // per active style (2 styles * 4 layers * 2 strokes = 16 strokes) and excludes NO_CURSOR_COORD.
-      assert.equal(context.strokes.length, 16);
-      for (let i = 0; i < context.strokes.length; i += 2) {
-        assert.equal(context.strokes[i]?.strokeStyle, "rgb(0 0 0)");
-        assert.notEqual(context.strokes[i + 1]?.strokeStyle, styleExcluded);
-      }
-      const coreStyles = new Set(
-        context.strokes.filter((_, i) => i % 2 === 1).map(s => s.strokeStyle),
-      );
-      assert.ok(coreStyles.has(styleA) && coreStyles.has(styleB));
-      assert.equal(coreStyles.has(styleExcluded), false);
+      // Completions (2), splits (2), trails (2), and halo-free cursors (2) -> 8 strokes.
+      assert.equal(context.strokes.length, 8);
+      const renderedStyles = new Set(context.strokes.map(s => s.strokeStyle));
+      assert.ok(renderedStyles.has(styleA) && renderedStyles.has(styleB));
+      assert.equal(renderedStyles.has(styleExcluded), false);
+      assert.equal(renderedStyles.has("rgb(0 0 0)"), false);
     }
   });
 
-  void it("draws tapered cursor trails, breaks on scanline wraps and task_id changes, and honors fadeDurationMs", () => {
+  void it("draws constant 1 CSS px alpha-fading cursor trails, breaks on scanline wraps and task_id changes, and honors fadeDurationMs", () => {
     const { renderer, context } = createHarness(100, 100, 1);
     renderer.setIndicators(
       indicators({
@@ -447,10 +511,13 @@ void describe("OverlayRenderer", () => {
     );
 
     assert.equal(renderer.render(200, 100, 100), true);
-    // Only the continuous (10,10)->(20,10) segment should draw (halo + core = 2 strokes);
+    // Only the continuous (10,10)->(20,10) segment draws (single 1 px stroke, no halo);
     // the scanline wrap (20,10)->(2,11) must not slash back across the region.
-    assert.equal(context.strokes.length, 2);
-    assert.deepEqual(context.strokes[0]?.ops, ["M(10.5,10.5)", "L(20.5,10.5)"]);
+    assert.equal(context.strokes.length, 1);
+    const trailStroke = context.strokes.at(0);
+    assert.ok(trailStroke);
+    assert.equal(trailStroke.lineWidth, 1);
+    assert.deepEqual(trailStroke.ops, ["M(10.5,10.5)", "L(20.5,10.5)"]);
 
     // Changing task_id keeps older segments fading smoothly without connecting across regions.
     context.strokes.length = 0;
@@ -464,7 +531,7 @@ void describe("OverlayRenderer", () => {
       250,
     );
     assert.equal(renderer.render(250, 100, 100), true);
-    assert.equal(context.strokes.length, 2);
+    assert.equal(context.strokes.length, 1);
     const strokeAfterSteal = context.strokes.at(0);
     assert.ok(strokeAfterSteal);
     assert.deepEqual(strokeAfterSteal.ops, ["M(10.5,10.5)", "L(20.5,10.5)"]);
@@ -543,9 +610,8 @@ void describe("OverlayRenderer", () => {
     );
 
     assert.equal(renderer.render(250, 100, 100), true);
-    const coreStrokes = context.strokes.filter((_, i) => i % 2 === 1);
     assert.deepEqual(
-      coreStrokes.map(stroke => ({ style: stroke.strokeStyle, ops: stroke.ops })),
+      context.strokes.map(stroke => ({ style: stroke.strokeStyle, ops: stroke.ops })),
       [
         { style: style0, ops: ["M(10.5,10.5)", "L(20.5,10.5)"] },
         { style: style1, ops: ["M(30.5,20.5)", "L(40.5,20.5)"] },
@@ -553,7 +619,7 @@ void describe("OverlayRenderer", () => {
     );
   });
 
-  void it("batches multi-worker trails into bounded quantized stroke bands instead of per-segment calls", () => {
+  void it("batches multi-worker trails into bounded 1 CSS px quantized stroke bands instead of per-segment calls", () => {
     const { renderer, context } = createHarness(200, 200, 1);
     renderer.setIndicators(
       indicators({
@@ -565,7 +631,7 @@ void describe("OverlayRenderer", () => {
       }),
     );
 
-    // Record 24 continuous steps for 4 workers (92 segments -> would be 184 strokes unbatched).
+    // Record 24 continuous steps for 4 workers (92 segments -> bounded to <= 8 single-stroke bands).
     for (let step = 0; step < 24; step += 1) {
       renderer.updateTelemetry(
         {
@@ -612,12 +678,13 @@ void describe("OverlayRenderer", () => {
     }
 
     assert.equal(renderer.render(460, 200, 200), true);
-    // Bounded to at most 8 quantized bands * 2 (halo + core) = 16 strokes in Monochrome.
-    assert.ok(context.strokes.length >= 2 && context.strokes.length <= 16);
+    assert.ok(context.strokes.length >= 1 && context.strokes.length <= 8);
+    assert.ok(context.strokes.every(stroke => stroke.lineWidth === 1));
   });
 
-  void it("respects custom fadeDurationMs including 0ms instant mode and clears once when empty", () => {
+  void it("respects custom fadeDurationMs up to 4000ms including 0ms instant mode and clears once when empty", () => {
     const { renderer, context } = createHarness(100, 100, 1);
+    renderer.setIndicators(indicators({ fadeDurationMs: 4_000 }));
     renderer.updateTelemetry(
       {
         renderId: 3,
@@ -628,21 +695,21 @@ void describe("OverlayRenderer", () => {
       100,
     );
 
-    assert.equal(renderer.render(375, 100, 100), true);
+    assert.equal(renderer.render(2_100, 100, 100), true);
     const midFillAlpha = context.fills.at(0)?.globalAlpha ?? 0;
-    const midSplitAlpha = context.strokes.at(3)?.globalAlpha ?? 0;
+    const midSplitAlpha = context.strokes.at(1)?.globalAlpha ?? 0;
     assert.ok(midFillAlpha > 0 && midFillAlpha < 0.22);
-    assert.ok(midSplitAlpha > 0 && midSplitAlpha < 0.9);
+    assert.ok(midSplitAlpha > 0 && midSplitAlpha < 0.95);
 
     context.clearCalls.length = 0;
     context.fills.length = 0;
     context.strokes.length = 0;
 
-    assert.equal(renderer.render(650, 100, 100), false);
+    assert.equal(renderer.render(4_100, 100, 100), false);
     assert.equal(context.fills.length, 0);
     assert.equal(context.strokes.length, 0);
     assert.equal(context.clearCalls.length, 1);
-    assert.equal(renderer.render(700, 100, 100), false);
+    assert.equal(renderer.render(4_200, 100, 100), false);
     assert.equal(context.clearCalls.length, 1);
 
     // 0ms fade duration suppresses all fade persistence and post-idle animation.
@@ -654,13 +721,14 @@ void describe("OverlayRenderer", () => {
         splits: new Uint32Array([0, 0, 0, 50, 50]),
         completed: new Uint32Array([0, 0, 0, 50, 50]),
       },
-      800,
+      4_300,
     );
-    assert.equal(renderer.render(800, 100, 100), false);
+    assert.equal(renderer.render(4_300, 100, 100), false);
   });
 
-  void it("discards previous batches on renderId change and respects resize, toggles, and clear", () => {
+  void it("discards previous batches on renderId change and clears disabled fade layers cleanly", () => {
     const { renderer, context } = createHarness(100, 100, 1);
+    renderer.setIndicators(indicators());
     assert.equal(renderer.resize(100, 100, 1), false);
     assert.equal(renderer.resize(100, 100, 2), true);
     assert.equal(renderer.resize(160, 90, 2), true);
@@ -685,6 +753,7 @@ void describe("OverlayRenderer", () => {
     );
     assert.equal(renderer.render(120, 80, 45), true);
 
+    // Disabling split/completion clears retained batches so re-enabling does not resurrect stale boxes.
     context.clearCalls.length = 0;
     renderer.setIndicators(
       indicators({
@@ -697,7 +766,7 @@ void describe("OverlayRenderer", () => {
     assert.equal(context.clearCalls.length, 1);
 
     renderer.setIndicators(indicators());
-    assert.equal(renderer.render(135, 80, 45), true);
+    assert.equal(renderer.render(135, 80, 45), false);
 
     context.clearCalls.length = 0;
     renderer.clear();

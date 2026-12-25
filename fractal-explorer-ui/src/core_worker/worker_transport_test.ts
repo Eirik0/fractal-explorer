@@ -30,6 +30,7 @@ void describe("worker_transport boundary helpers", () => {
 
     const sampleWorker: WorkerMessage = {
       type: WORKER_INDICATOR_SETTINGS,
+      highContrast: false,
       renderIndicator: true,
       cursorTrails: false,
       activeRegions: false,

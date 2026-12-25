@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import {
+  DEFAULT_OVERLAY_FADE_MS,
+  OVERLAY_COLOR_MONOCHROME,
+} from "../core_protocol/transport_api.ts";
 import { EMPTY_WORDS, type DecodedFrame } from "./frame_decoder.ts";
 import { FramePresenter } from "./frame_presenter.ts";
 
@@ -232,6 +236,17 @@ void describe("FramePresenter", () => {
       onFramePainted: seq => {
         acknowledged.push(seq);
       },
+    });
+
+    presenter.setIndicators({
+      highContrast: false,
+      renderIndicator: false,
+      cursorTrails: false,
+      activeRegions: false,
+      splitIndicator: true,
+      completionIndicator: false,
+      colorMode: OVERLAY_COLOR_MONOCHROME,
+      fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
     });
 
     // Queue split telemetry and advance rAF timestamps explicitly to verify unified rAF fade clock.

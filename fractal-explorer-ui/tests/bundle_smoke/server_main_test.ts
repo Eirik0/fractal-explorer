@@ -110,26 +110,28 @@ void describe("Oxc production server main smoke tests", () => {
 
         // Toggle an overlay checkbox to verify Oxc did not rewrite booleans to integers (1/0).
         const checkboxes = overlaySettings.querySelectorAll("input");
-        const firstCheckbox = checkboxes[0];
-        assert.ok(firstCheckbox);
-        firstCheckbox.checked = false;
-        firstCheckbox.dispatch("change");
+        const renderIndicatorCheckbox = checkboxes[1];
+        assert.ok(renderIndicatorCheckbox);
+        renderIndicatorCheckbox.checked = true;
+        renderIndicatorCheckbox.dispatch("change");
 
         const indicatorMessage = worker.postedMessages.find(
           (message): message is WorkerIndicatorSettings =>
             message.type === WORKER_INDICATOR_SETTINGS,
         );
         assert.ok(indicatorMessage);
+        assert.equal(typeof indicatorMessage.highContrast, "boolean");
         assert.equal(typeof indicatorMessage.renderIndicator, "boolean");
         assert.equal(typeof indicatorMessage.splitIndicator, "boolean");
         assert.equal(typeof indicatorMessage.completionIndicator, "boolean");
-        assert.equal(indicatorMessage.renderIndicator, false);
-        assert.equal(indicatorMessage.splitIndicator, true);
-        assert.equal(indicatorMessage.completionIndicator, true);
+        assert.equal(indicatorMessage.highContrast, false);
+        assert.equal(indicatorMessage.renderIndicator, true);
+        assert.equal(indicatorMessage.splitIndicator, false);
+        assert.equal(indicatorMessage.completionIndicator, false);
 
         // A subsequent SERVER_INIT must preserve client-local overlay preferences.
         worker.emitMessage(sampleInit);
-        assert.equal(firstCheckbox.checked, false);
+        assert.equal(renderIndicatorCheckbox.checked, true);
         assert.equal(fractalSelect.value, FRACTAL_MANDELBROT);
 
         // Connection status pill reveals on tab takeover and hides cleanly on reconnect ServerInit.

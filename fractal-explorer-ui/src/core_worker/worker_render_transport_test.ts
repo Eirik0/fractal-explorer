@@ -26,6 +26,7 @@ void describe("createWorkerRenderTransport", () => {
     });
     transport.sendOverlayResize({ width: 1200, height: 800, pixelRatio: 2 });
     transport.sendIndicatorSettings({
+      highContrast: true,
       renderIndicator: true,
       cursorTrails: true,
       activeRegions: false,
@@ -57,6 +58,7 @@ void describe("createWorkerRenderTransport", () => {
       },
       {
         type: WORKER_INDICATOR_SETTINGS,
+        highContrast: true,
         renderIndicator: true,
         cursorTrails: true,
         activeRegions: false,
