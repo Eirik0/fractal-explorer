@@ -45,6 +45,7 @@
     },
     "editor.defaultFormatter": "charliermarsh.ruff"
   },
+  "basedpyright.importStrategy": "fromEnvironment",
   "python.languageServer": "None",
   // rust
   "[rust]": {

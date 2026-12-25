@@ -37,6 +37,8 @@ pythonPlatform = "All"
 pythonVersion = "3.15"
 reportAny = "error"
 typeCheckingMode = "strict"
+venv = ".venv"
+venvPath = "."
 
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib", "--strict-markers"]
