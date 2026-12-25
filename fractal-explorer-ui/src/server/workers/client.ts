@@ -5,13 +5,14 @@ import {
   type ServerInit,
   WEBSOCKET_CLOSE_SUPERSEDED,
 } from "../../core_protocol/protocol_api.ts";
-import { decodeFrame, encodeFrameAck } from "../../core_worker/frame_decoder.ts";
+import { decodeFrame, encodeFrameAck, isFrameSettled } from "../../core_worker/frame_decoder.ts";
 import { FramePresenter } from "../../core_worker/frame_presenter.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
   WORKER_INIT,
   WORKER_OVERLAY_RESIZE,
+  WORKER_RENDER_ACTIVITY,
 } from "../../core_worker/worker_api.ts";
 import { parseServerMessage, readWorkerMessage } from "../../core_worker/worker_transport.ts";
 import {
@@ -77,6 +78,8 @@ export class FractalClientSession {
   #lastViewportSize: ViewportDimensions | undefined = undefined;
   #retryTimer: number | undefined = undefined;
   #rafScheduled = false;
+  #renderActive = false;
+  #lastSubmittedSeq = 0;
   #visible = true;
   #superseded = false;
   #retryAttempt = 0;
@@ -144,6 +147,8 @@ export class FractalClientSession {
       },
     });
     this.#lastViewportSize = undefined;
+    this.#lastSubmittedSeq = 0;
+    this.#setRenderActive(false);
     this.#superseded = false;
     this.#retryAttempt = 0;
     this.#connect();
@@ -226,14 +231,17 @@ export class FractalClientSession {
       throw new TypeError("Expected binary ArrayBuffer frame on WebSocket");
     }
     assert(this.#presenter, "handleSocketMessage called before initialization");
+    const frame = decodeFrame(event.data);
     this.#pendingAckSocket = socket;
-    this.#presenter.applyFrame(decodeFrame(event.data));
+    this.#presenter.applyFrame(frame);
+    this.#setRenderActive(!isFrameSettled(frame, this.#lastSubmittedSeq));
     this.#ensureRaf();
   }
 
   #handleServerInit(message: ServerInit): void {
     this.#superseded = false;
     this.#retryAttempt = 0;
+    this.#lastSubmittedSeq = 0;
     this.#clearRetryTimer();
     this.#deps.postMessage(message);
     // On reconnect, immediately replay cached viewport dimensions with seq 0 (aligning with
@@ -257,6 +265,7 @@ export class FractalClientSession {
     }
     assert(this.#presenter, "handleSocketClose called before initialization");
     this.#teardownSocket();
+    this.#setRenderActive(false);
     this.#presenter.clearOverlay();
     this.#ensureRaf();
 
@@ -339,8 +348,19 @@ export class FractalClientSession {
   #sendClientEnvelope(envelope: ClientEnvelope): void {
     const socket = this.#socket;
     if (socket?.readyState === WebSocket.OPEN) {
+      this.#lastSubmittedSeq = envelope.seq;
+      this.#setRenderActive(true);
       socket.send(JSON.stringify(envelope));
     }
+  }
+
+  #setRenderActive(active: boolean): void {
+    if (this.#renderActive === active) {
+      return;
+    }
+    this.#renderActive = active;
+    const message: ServerWorkerOutgoingMessage = { type: WORKER_RENDER_ACTIVITY, active };
+    this.#deps.postMessage(message);
   }
 }
 

@@ -39,7 +39,10 @@ export function initializeSettingsController(
   settingsButton.addEventListener(
     "click",
     () => {
-      settingsPane.classList.toggle("hidden");
+      const hidden = settingsPane.classList.toggle("hidden");
+      const expanded = !hidden;
+      settingsButton.classList.toggle("active", expanded);
+      settingsButton.setAttribute("aria-expanded", String(expanded));
     },
     { signal },
   );

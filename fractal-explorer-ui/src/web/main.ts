@@ -2,9 +2,11 @@ import { initializeKeyboardController } from "../core_dom/input/keyboard_control
 import { initializePointerController } from "../core_dom/input/pointer_controller.ts";
 import { initializeSettingsController } from "../core_dom/settings/controller.ts";
 import { Viewport, getDevicePixelRatio } from "../core_dom/viewport.ts";
+import { createWakeLockController } from "../core_dom/wake_lock.ts";
 import { AppStateStore, createInitialAppState } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
 import { createWorkerRenderTransport } from "../core_worker/worker_render_transport.ts";
+import { parseWorkerRenderActivity } from "../core_worker/worker_transport.ts";
 import { bootstrapCrossOriginIsolation } from "./coi_bootstrap.ts";
 import { negotiateWasmMemory } from "./runtime/wasm_memory.ts";
 import {
@@ -114,9 +116,15 @@ function bindPresenterLifecycle(options: {
   readonly fallbackReason: string | undefined;
 }): void {
   const transport = createWorkerRenderTransport(options.presenter);
+  const wakeLock = createWakeLockController();
   let initialized = false;
 
   options.presenter.addEventListener("message", (event: MessageEvent<unknown>) => {
+    const activityMessage = parseWorkerRenderActivity(event.data);
+    if (activityMessage) {
+      wakeLock.setActive(activityMessage.active);
+      return;
+    }
     if (isWebSpawnComputeWorkersMessage(event.data)) {
       if (options.memory) {
         spawnComputeWorkers(

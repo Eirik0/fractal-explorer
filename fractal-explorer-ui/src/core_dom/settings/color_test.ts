@@ -21,11 +21,46 @@ void describe("color.settings helpers", () => {
     assert.equal(formatPaletteBackground([["#102030", 64]]), "#102030");
   });
 
-  void it("formats cyclic linear-gradient stops proportional to step counts", () => {
+  void it("formats discrete hard-stop bands for low-step segments and smooth stops for dense segments", () => {
+    // Two colors with 1 step each match Rust Palette::new -> two flat 50% bands with zero gray.
     assert.equal(
       formatPaletteBackground([
-        ["#000000", 25],
-        ["#ff8000", 75],
+        ["#000000", 1],
+        ["#ffffff", 1],
+      ]),
+      "linear-gradient(to right, #000000 0.00% 50.00%, #ffffff 50.00% 100%)",
+    );
+
+    // Two colors with 2 steps each -> four exact discrete bands matching fade_to_color rounding.
+    assert.equal(
+      formatPaletteBackground([
+        ["#000000", 2],
+        ["#ffffff", 2],
+      ]),
+      "linear-gradient(to right, #000000 0.00% 25.00%, #808080 25.00% 50.00%, #ffffff 50.00% 75.00%, #808080 75.00% 100%)",
+    );
+
+    // Mixed low-step and dense segments keep sharp boundaries around the 1-step slice.
+    assert.equal(
+      formatPaletteBackground([
+        ["#000000", 1],
+        ["#ffffff", 99],
+      ]),
+      "linear-gradient(to right, #000000 0.00% 1.00%, #ffffff 1.00%, #000000 100%)",
+    );
+    assert.equal(
+      formatPaletteBackground([
+        ["#000000", 99],
+        ["#ffffff", 1],
+      ]),
+      "linear-gradient(to right, #000000 0.00%, #ffffff 99.00%, #ffffff 99.00% 100%)",
+    );
+
+    // Dense segments (> 32 steps) stay compact smooth CSS stops.
+    assert.equal(
+      formatPaletteBackground([
+        ["#000000", 64],
+        ["#ff8000", 192],
       ]),
       "linear-gradient(to right, #000000 0.00%, #ff8000 25.00%, #000000 100%)",
     );

@@ -9,7 +9,11 @@ import {
   type ServerInit,
   WEBSOCKET_CLOSE_SUPERSEDED,
 } from "../../core_protocol/protocol_api.ts";
-import { WORKER_CLIENT_MESSAGE, WORKER_INIT } from "../../core_worker/worker_api.ts";
+import {
+  WORKER_CLIENT_MESSAGE,
+  WORKER_INIT,
+  WORKER_RENDER_ACTIVITY,
+} from "../../core_worker/worker_api.ts";
 import { type ClientWebSocket, FractalClientSession } from "./client.ts";
 import {
   CONNECTION_DISCONNECTED,
@@ -316,5 +320,54 @@ void describe("FractalClientSession reconnect and preemption", () => {
       rafQueue.shift()?.(16);
     }
     assert.equal(second.sent.length, sentBeforeRaf);
+  });
+
+  void it("tracks render activity across commands, in-progress frames, completion, and disconnect", () => {
+    const { session, posted, sockets } = createHarness();
+    const socket = sockets[0];
+    assert.ok(socket);
+    socket.emitText(JSON.stringify(SAMPLE_INIT));
+
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 1, height: 1 } },
+    });
+    assert.deepEqual(
+      posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
+      [{ type: WORKER_RENDER_ACTIVITY, active: true }],
+    );
+
+    // Partial pass frame (completedPasses 16 is a strict subset of enabledPasses 48) stays active.
+    const partialFrame = new Uint32Array(25);
+    partialFrame.set([1, 1, 1, 4, 16, 48, 1, 1, 0, 0, 0, 1], 0);
+    new DataView(partialFrame.buffer, 48, 32).setFloat64(16, 1, true);
+    partialFrame.set([0, 0, 1, 1, 0xff11_2233], 20);
+    socket.emitBinary(partialFrame.buffer);
+    assert.equal(posted.filter(message => message.type === WORKER_RENDER_ACTIVITY).length, 1);
+
+    // Final completed frame matching seq=1 clears render activity to false.
+    const completeFrame = new Uint32Array(25);
+    completeFrame.set([2, 1, 1, 5, 48, 48, 1, 1, 0, 0, 0, 1], 0);
+    new DataView(completeFrame.buffer, 48, 32).setFloat64(16, 1, true);
+    completeFrame.set([0, 0, 1, 1, 0xff11_2233], 20);
+    socket.emitBinary(completeFrame.buffer);
+    assert.deepEqual(
+      posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
+      [
+        { type: WORKER_RENDER_ACTIVITY, active: true },
+        { type: WORKER_RENDER_ACTIVITY, active: false },
+      ],
+    );
+
+    // Sending another command then disconnecting clears render activity before posting status.
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      payload: { seq: 2, command: { type: CLIENT_RESIZE, width: 2, height: 2 } },
+    });
+    socket.emitClose(WEBSOCKET_CLOSE_SUPERSEDED);
+    assert.deepEqual(posted.slice(-2), [
+      { type: WORKER_RENDER_ACTIVITY, active: false },
+      { type: SERVER_CONNECTION_STATUS, status: CONNECTION_SUPERSEDED },
+    ]);
   });
 });

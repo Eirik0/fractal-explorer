@@ -46,6 +46,7 @@ export interface PanelThemePatch {
 }
 
 export interface IndicatorSettingsPatch {
+  readonly highContrast?: boolean | undefined;
   readonly renderIndicator?: boolean | undefined;
   readonly cursorTrails?: boolean | undefined;
   readonly activeRegions?: boolean | undefined;
@@ -323,6 +324,7 @@ function mergeIndicators(
   const fadeDurationMs = patch.fadeDurationMs ?? current.fadeDurationMs;
   assertValidFadeDurationMs(fadeDurationMs);
   return {
+    highContrast: patch.highContrast ?? current.highContrast,
     renderIndicator: patch.renderIndicator ?? current.renderIndicator,
     cursorTrails: patch.cursorTrails ?? current.cursorTrails,
     activeRegions: patch.activeRegions ?? current.activeRegions,
@@ -335,7 +337,8 @@ function mergeIndicators(
 
 function indicatorsEqual(a: IndicatorSettings, b: IndicatorSettings): boolean {
   return (
-    a.renderIndicator === b.renderIndicator
+    a.highContrast === b.highContrast
+    && a.renderIndicator === b.renderIndicator
     && a.cursorTrails === b.cursorTrails
     && a.activeRegions === b.activeRegions
     && a.splitIndicator === b.splitIndicator

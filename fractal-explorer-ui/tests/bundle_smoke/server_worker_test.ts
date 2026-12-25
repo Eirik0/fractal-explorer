@@ -120,6 +120,7 @@ void describe("Oxc production server worker smoke tests", () => {
         dispatchWorker({
           data: {
             type: WORKER_INDICATOR_SETTINGS,
+            highContrast: false,
             renderIndicator: true,
             cursorTrails: false,
             activeRegions: false,

@@ -20,6 +20,10 @@ import {
 const MIN_RANDOM_STEPS = 8;
 const MAX_RANDOM_STEPS = 64;
 const FALLBACK_EDITOR_COLOR = "#ffffff";
+const ALWAYS_DISCRETE_SEGMENT_STEPS = 8;
+const MAX_DISCRETE_SEGMENT_STEPS = 32;
+const MAX_DISCRETE_TOTAL_STEPS = 128;
+const MAX_TOTAL_DISCRETE_BANDS = 256;
 
 export interface RgbColor {
   readonly r: number;
@@ -45,13 +49,34 @@ export function formatPaletteBackground(stops: readonly (readonly [string, numbe
     totalSteps += steps;
   }
 
+  const discreteFlags = selectDiscreteSegments(stops, totalSteps);
+  const gradientStops: string[] = [];
   let cumulativeSteps = 0;
-  const gradientStops = stops.map(([color, steps]) => {
-    const percent = (cumulativeSteps / totalSteps) * 100;
-    cumulativeSteps += steps;
-    return `${color} ${percent.toFixed(2)}%`;
-  });
-  gradientStops.push(`${firstStop[0]} 100%`);
+
+  for (let i = 0; i < stops.length; i += 1) {
+    const current = stops[i];
+    const next = stops[(i + 1) % stops.length];
+    assert(current && next, "Palette stop index out of bounds");
+    const [currentHex, steps] = current;
+    const [nextHex] = next;
+    const endStep = cumulativeSteps + steps;
+
+    if (discreteFlags[i]) {
+      appendDiscreteSegmentStops(gradientStops, {
+        currentHex,
+        nextHex,
+        steps,
+        startStep: cumulativeSteps,
+        totalSteps,
+      });
+    } else {
+      gradientStops.push(`${currentHex} ${formatPercent(cumulativeSteps, totalSteps)}`);
+      if (i === stops.length - 1 || discreteFlags[i + 1]) {
+        gradientStops.push(`${nextHex} ${formatPercent(endStep, totalSteps)}`);
+      }
+    }
+    cumulativeSteps = endStep;
+  }
 
   return `linear-gradient(to right, ${gradientStops.join(", ")})`;
 }
@@ -155,7 +180,7 @@ class ColorSettingsView implements AppStateView {
 
     const selectedStep =
       state.selectedColorIndex === undefined ? undefined : state.palette[state.selectedColorIndex];
-    this.#syncSelectedEditor(selectedStep);
+    this.#syncSelectedEditor(selectedStep, state.palette.length);
     if (selectionChanged) {
       this.#lastSelectedIndex = state.selectedColorIndex;
       if (state.selectedColorIndex !== undefined) {
@@ -173,8 +198,8 @@ class ColorSettingsView implements AppStateView {
     }
   }
 
-  #syncSelectedEditor(selectedStep: ColorStep | undefined): void {
-    this.#removeButton.disabled = selectedStep === undefined;
+  #syncSelectedEditor(selectedStep: ColorStep | undefined, paletteLength: number): void {
+    this.#removeButton.disabled = selectedStep === undefined || paletteLength <= 1;
     this.#colorEditor.classList.toggle("hidden", selectedStep === undefined);
     if (!selectedStep) return;
     this.#colorControl.sync(rgbToHex(selectedStep.r, selectedStep.g, selectedStep.b));
@@ -233,12 +258,11 @@ class ColorSettingsView implements AppStateView {
     const snapshot = this.#store.getSnapshot();
     const index = snapshot.selectedColorIndex;
     assert(
-      index !== undefined && index < snapshot.palette.length,
-      "Remove Color button must be disabled when no color stop is selected",
+      index !== undefined && index < snapshot.palette.length && snapshot.palette.length > 1,
+      "Remove Color button must be disabled when one or fewer color stops remain",
     );
     const nextPalette = [...snapshot.palette.slice(0, index), ...snapshot.palette.slice(index + 1)];
-    const nextSelected =
-      nextPalette.length > 0 ? Math.min(index, nextPalette.length - 1) : undefined;
+    const nextSelected = Math.min(index, nextPalette.length - 1);
     this.#store.setPalette(nextPalette, nextSelected);
   }
 
@@ -266,6 +290,58 @@ class ColorSettingsView implements AppStateView {
     );
     this.#store.setPalette(nextPalette, index);
   }
+}
+
+function selectDiscreteSegments(
+  stops: readonly (readonly [string, number])[],
+  totalSteps: number,
+): readonly boolean[] {
+  let remainingBudget = MAX_TOTAL_DISCRETE_BANDS;
+  return stops.map(([, steps]) => {
+    const eligible =
+      steps <= ALWAYS_DISCRETE_SEGMENT_STEPS
+      || (steps <= MAX_DISCRETE_SEGMENT_STEPS && totalSteps <= MAX_DISCRETE_TOTAL_STEPS);
+    if (!eligible || steps > remainingBudget) {
+      return false;
+    }
+    remainingBudget -= steps;
+    return true;
+  });
+}
+
+function appendDiscreteSegmentStops(
+  output: string[],
+  segment: {
+    readonly currentHex: string;
+    readonly nextHex: string;
+    readonly steps: number;
+    readonly startStep: number;
+    readonly totalSteps: number;
+  },
+): void {
+  const currentRgb = hexToRgb(segment.currentHex);
+  const nextRgb = hexToRgb(segment.nextHex);
+  for (let step = 0; step < segment.steps; step += 1) {
+    const ratio = step / segment.steps;
+    const color =
+      step === 0
+        ? segment.currentHex
+        : rgbToHex(
+            Math.round(ratio * (nextRgb.r - currentRgb.r) + currentRgb.r),
+            Math.round(ratio * (nextRgb.g - currentRgb.g) + currentRgb.g),
+            Math.round(ratio * (nextRgb.b - currentRgb.b) + currentRgb.b),
+          );
+    const bandStart = formatPercent(segment.startStep + step, segment.totalSteps);
+    const bandEnd = formatPercent(segment.startStep + step + 1, segment.totalSteps);
+    output.push(`${color} ${bandStart} ${bandEnd}`);
+  }
+}
+
+function formatPercent(step: number, totalSteps: number): string {
+  if (step === totalSteps) {
+    return "100%";
+  }
+  return `${((step / totalSteps) * 100).toFixed(2)}%`;
 }
 
 function randomInt(min: number, max: number): number {

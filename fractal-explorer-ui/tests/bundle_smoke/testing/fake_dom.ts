@@ -176,7 +176,7 @@ export function buildMinimalDom(): {
     ["general-tab", ["panel-theme-settings", "display-settings"]],
     ["fractal-tab", ["fractal-settings"]],
     ["render-tab", ["render-settings"]],
-    ["overlay-tab", ["overlay-settings"]],
+    ["overlay-tab", ["overlay-settings", "overlay-fade-settings"]],
     ["colors-tab", ["palette-overview", "color-editor", "color-editor-controls"]],
   ];
   for (const [tabId, childIds] of groups) {

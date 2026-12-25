@@ -12,7 +12,6 @@ conftest
 cse
 detachhead
 dtolnay
-eirik
 embarkstudios
 fsmonitor
 gfm

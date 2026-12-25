@@ -72,12 +72,15 @@ export interface FrameTelemetry {
   readonly completed: Uint32Array;
 }
 
-export interface DecodedFrame extends FrameTelemetry {
-  readonly frameSeq: number;
+export interface FrameSettlementState {
   readonly acknowledgedSeq: number;
-  readonly passIndex: number;
   readonly completedPasses: number;
   readonly enabledPasses: number;
+}
+
+export interface DecodedFrame extends FrameTelemetry, FrameSettlementState {
+  readonly frameSeq: number;
+  readonly passIndex: number;
   readonly width: number;
   readonly height: number;
   readonly viewportPose: ViewportPose;
@@ -133,6 +136,10 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
     completed: sliceWords(words, completedOffset, tileOffset),
     tiles,
   };
+}
+
+export function isFrameSettled(frame: FrameSettlementState, expectedSeq: number): boolean {
+  return frame.acknowledgedSeq === expectedSeq && frame.completedPasses === frame.enabledPasses;
 }
 
 export function encodeFrameAck(frameSeq: number): ArrayBuffer {

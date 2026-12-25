@@ -8,8 +8,20 @@ import {
   type ServerMessage,
 } from "../core_protocol/protocol_api.ts";
 import { OVERLAY_COLOR_MONOCHROME } from "../core_protocol/transport_api.ts";
-import { WORKER_INDICATOR_SETTINGS, type WorkerMessage } from "./worker_api.ts";
-import { parseServerMessage, readServerMessage, readWorkerMessage } from "./worker_transport.ts";
+import {
+  WORKER_CLIENT_MESSAGE,
+  WORKER_INDICATOR_SETTINGS,
+  WORKER_INIT,
+  WORKER_OVERLAY_RESIZE,
+  WORKER_RENDER_ACTIVITY,
+  type WorkerMessage,
+} from "./worker_api.ts";
+import {
+  parseServerMessage,
+  parseWorkerRenderActivity,
+  readServerMessage,
+  readWorkerMessage,
+} from "./worker_transport.ts";
 
 void describe("worker_transport boundary helpers", () => {
   void it("narrows ServerMessage JSON strings and MessageEvent payloads", () => {
@@ -30,6 +42,7 @@ void describe("worker_transport boundary helpers", () => {
 
     const sampleWorker: WorkerMessage = {
       type: WORKER_INDICATOR_SETTINGS,
+      highContrast: false,
       renderIndicator: true,
       cursorTrails: false,
       activeRegions: false,
@@ -42,5 +55,40 @@ void describe("worker_transport boundary helpers", () => {
       readWorkerMessage({ data: sampleWorker } as MessageEvent<unknown>),
       sampleWorker,
     );
+  });
+
+  void it("parses shared WORKER_RENDER_ACTIVITY payloads and rejects disjoint tags and malformed values", () => {
+    assert.deepEqual(parseWorkerRenderActivity({ type: WORKER_RENDER_ACTIVITY, active: true }), {
+      type: WORKER_RENDER_ACTIVITY,
+      active: true,
+    });
+    assert.deepEqual(parseWorkerRenderActivity({ type: WORKER_RENDER_ACTIVITY, active: false }), {
+      type: WORKER_RENDER_ACTIVITY,
+      active: false,
+    });
+
+    for (const disjointTag of [
+      WORKER_INIT,
+      WORKER_OVERLAY_RESIZE,
+      WORKER_INDICATOR_SETTINGS,
+      WORKER_CLIENT_MESSAGE,
+      10,
+      12,
+      SERVER_INIT,
+    ]) {
+      assert.equal(parseWorkerRenderActivity({ type: disjointTag, active: true }), undefined);
+    }
+
+    for (const malformed of [
+      undefined,
+      "4",
+      4,
+      {},
+      { type: WORKER_RENDER_ACTIVITY },
+      { type: WORKER_RENDER_ACTIVITY, active: 1 },
+      { type: WORKER_RENDER_ACTIVITY, active: "true" },
+    ]) {
+      assert.equal(parseWorkerRenderActivity(malformed), undefined);
+    }
   });
 });

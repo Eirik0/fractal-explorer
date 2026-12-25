@@ -22,18 +22,24 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   (viewport-level floating `.status-pill` factories with isolated ARIA `role="status"` live
   regions), `viewport.ts` (minimal surface exposing `getScale`, `setHighDpi`, and `dispose`—derive
   stage geometry from `#viewport-stage` plus `viewport.getScale()` rather than widening `Viewport`),
-  `input/` (`gesture_math.ts` pure DOM-free wheel/pinch/rotation/marquee math and `MarqueeRect`;
-  `pointer_controller.ts` for rAF-coalesced pan, `Ctrl+Drag` center-anchored rotation with
-  `ctrlKey`-only `contextmenu` suppression leaving physical right-click untouched, two-finger
-  pinch+pan+rotate, `ctrlKey` touchpad-pinch vs. mouse-wheel zoom, `dblclick`/`Alt+dblclick`, and
-  `Shift+Drag` marquee zoom; `marquee_dom.ts` for the CSP-safe dual selection + aspect-ratio-matched
-  prediction overlay inside `#viewport-stage`; and `keyboard_controller.ts` for focus-scoped
-  `Arrows`, `+`/`-`, `[`/`]`, and `R`/`Home`), and `settings/` tabs reconciled idempotently from
-  `AppStateStore` without touching `Worker` or `core_worker/`.
+  `wake_lock.ts` (`WakeLockController` 4-state delayed-arm foreground Screen Wake Lock owning
+  `visibilitychange`/`pagehide`/`pageshow` back-forward cache lifecycle), `input/`
+  (`gesture_math.ts` pure stateless wheel/pinch/rotation/marquee math and `MarqueeRect`;
+  `touch_gesture.ts` pure DOM-free `TouchGestureController` unifying touch pan-slop, pinch/handoff,
+  and tap-zoom timing; `pointer_controller.ts` for rAF-coalesced pan, `Ctrl+Drag` center-anchored
+  rotation with `ctrlKey`-only `contextmenu` suppression leaving physical right-click untouched,
+  two-finger pinch+pan+rotate, `ctrlKey` touchpad-pinch vs. mouse-wheel zoom, `dblclick`/
+  `Alt+dblclick`, touch double-tap `2x` zoom in / two-finger single-tap `0.5x` zoom out, and
+  `Shift+Drag` marquee zoom hidden below the `8 px` threshold; `marquee_dom.ts` for the CSP-safe
+  `1 px` dashed red selection + `1 px` solid green aspect-ratio-matched prediction overlay inside
+  `#viewport-stage`; and `keyboard_controller.ts` for focus-scoped `Arrows`, `+`/`-`, `[`/`]`, and
+  `R`/`Home`), and `settings/` tabs reconciled idempotently from `AppStateStore` without touching
+  `Worker` or `core_worker/`.
 - **`src/core_worker/` (`WebWorker`, refs `core_protocol` only):** Generated `frame_api.ts`,
-  `frame_decoder.ts`, `frame_presenter.ts`, `overlay/` (`palette.ts`, pure Canvas-free temporal
-  fade/trail ring `state.ts`, `renderer.ts`), `worker_api.ts`, `worker_render_transport.ts`, and
-  `worker_transport.ts`.
+  `frame_decoder.ts` (`decodeFrame`, `isFrameSettled`), `frame_presenter.ts`, `overlay/`
+  (`palette.ts`, pure Canvas-free temporal fade/trail ring `state.ts`, `renderer.ts`),
+  `worker_api.ts` (integer-tagged `0..3` main->worker + `4` `WORKER_RENDER_ACTIVITY` worker->main),
+  `worker_render_transport.ts`, and `worker_transport.ts` (`parseWorkerRenderActivity`).
 - **`fractal-explorer-ui/index.html` + `src/server/` (`target/ui-dist`) & `src/web/`
   (`target/web-dist`):** One canonical shared `index.html` at the UI package root (linking
   `./src/core_dom/favicon.svg` and `./src/core_dom/style.css` directly with
@@ -56,13 +62,17 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   parameter sliders (`CLIENT_FRACTAL_SETTINGS`, preserving `lastJulia` across switches).
 - **Render** (`core_dom/settings/render.ts`): server-owned Render Strategy, Max Iterations, Threads
   (with dynamic `maxThreads` bounds), and 12-pass Sampling ladder (`4x3` checkbox grid).
-- **Overlay** (`core_dom/settings/overlay.ts`): client-only Render, Cursor Trails, Active Regions
-  (with auto-hiding `T# · Pass` badges), Splits, Completions, Color Mode (`Monochrome` / `By Thread`
-  / `By Pass`), and Fade Duration (`0–2000 ms`, defaulting to `0 ms` under
-  `prefers-reduced-motion: reduce`) dispatched via `RenderTransport.sendIndicatorSettings` without
-  cancelling active renders.
-- **Colors** (`core_dom/settings/color.ts`): server-owned palette stops, gradient bar, in-place
-  reconciled swatches, and persistent `Color`/`Steps` editor controls (`CLIENT_COLOR_SETTINGS`).
+- **Overlay** (`core_dom/settings/overlay.ts`): client-only `Overlays` (`Color Mode` — always
+  enabled — `High Contrast`, `Render Indicator`, `Active Regions`) and `Fading Overlays`
+  (`Cursor Trails`, `Split Indicator`, `Completion Indicator`, and `Fade Duration` `0–4000 ms`,
+  defaulting to `0 ms` under `prefers-reduced-motion: reduce`), with `High Contrast` and all 5
+  overlay toggles off by default (rendering halo-free `1 CSS px` flush boxes, trails, and
+  `3.5 CSS px` cursor rings; `High Contrast` adds strictly inward `1 CSS px` dark inner box borders
+  on regions `>= 4 CSS px` and `3 CSS px` dark backdrops behind trails and cursor rings) dispatched
+  via `RenderTransport.sendIndicatorSettings` without cancelling active renders.
+- **Colors** (`core_dom/settings/color.ts`): server-owned palette stops, hybrid discrete/smooth
+  gradient bar matching `Palette::new` step quantization, in-place reconciled swatches, last-stop
+  `Remove Color` lock, and persistent `Color`/`Steps` editor controls (`CLIENT_COLOR_SETTINGS`).
 
 ## Layout Stability & Visual Hierarchy
 

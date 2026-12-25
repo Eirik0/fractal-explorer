@@ -1,5 +1,9 @@
 import { type ServerInit } from "../../core_protocol/protocol_api.ts";
-import { type WorkerInit, type WorkerMessage } from "../../core_worker/worker_api.ts";
+import {
+  type WorkerInit,
+  type WorkerMessage,
+  type WorkerRenderActivity,
+} from "../../core_worker/worker_api.ts";
 
 export const WEB_WORKER_BOOT = 10;
 export const WEB_WORKER_SHUTDOWN = 11;
@@ -72,7 +76,10 @@ export interface WebSpawnComputeWorkersMessage {
   readonly slabs: readonly WorkerMemorySlab[];
 }
 
-export type PresenterOutgoingMessage = WebHostReadyMessage | WebSpawnComputeWorkersMessage;
+export type PresenterOutgoingMessage =
+  | WebHostReadyMessage
+  | WebSpawnComputeWorkersMessage
+  | WorkerRenderActivity;
 
 export type PresenterIncomingMessage =
   | Exclude<WorkerMessage, WorkerInit>

@@ -35,6 +35,7 @@ export function createWorkerRenderTransport(target: WorkerMessageTarget): Render
     sendIndicatorSettings: (indicators: IndicatorSettings): void => {
       const message: WorkerMessage = {
         type: WORKER_INDICATOR_SETTINGS,
+        highContrast: indicators.highContrast,
         renderIndicator: indicators.renderIndicator,
         cursorTrails: indicators.cursorTrails,
         activeRegions: indicators.activeRegions,

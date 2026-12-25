@@ -1,5 +1,4 @@
 import { assert } from "../../core_protocol/assert.ts";
-import { PASS_LABELS } from "../../core_protocol/pass_labels.ts";
 import { PASS_COUNT } from "../../core_protocol/protocol_api.ts";
 import {
   OVERLAY_COLOR_MONOCHROME,
@@ -51,12 +50,6 @@ export function resolveOverlayStyle(packed: number, colorMode: OverlayColorMode)
       return style;
     }
   }
-}
-
-export function formatWorkerBadge(workerId: number, passIndex: number): string {
-  const passLabel = PASS_LABELS[passIndex];
-  assert(passLabel !== undefined, "Worker pass index out of bounds");
-  return `T${workerId.toString()} · ${passLabel}`;
 }
 
 function computeThreadStyle(workerId: number): string {

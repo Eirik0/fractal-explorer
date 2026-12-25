@@ -21,10 +21,11 @@ occupied) to an `OffscreenCanvas` inside a Web Worker:
   `Scanline`).
 - **Responsive browser frontend:** Uses Pointer Events with pointer capture for panning, `Ctrl+Drag`
   center-anchored rotation, two-finger pinch pan/zoom/rotation, `Shift+Drag` marquee zoom,
-  double-click (`2x`) and `Alt+dblclick` (`0.5x`) zoom, cursor-centered scroll-wheel and
-  touchpad-pinch zooming, keyboard navigation (`Arrows`, `+`/`-`, `[`/`]`, `R`/`Home`), optional
-  native HiDPI (`devicePixelRatio`) rendering, and live settings for fractal parameters, thread
-  count, iterations, UI theme, and cyclic RGB color palettes.
+  double-click / touch double-tap (`2x` in) and `Alt+dblclick` / two-finger single-tap (`0.5x` out)
+  zoom, cursor-centered scroll-wheel and touchpad-pinch zooming, keyboard navigation (`Arrows`,
+  `+`/`-`, `[`/`]`, `R`/`Home`), optional native HiDPI (`devicePixelRatio`) rendering, and live
+  settings for fractal parameters, thread count, iterations, UI theme, and cyclic RGB color
+  palettes.
 
 ## Prerequisites
 
@@ -108,9 +109,9 @@ launch:
 ## Controls
 
 - **Pan:** Primary-button drag, one-finger touch drag, or `Arrow` keys.
-- **Zoom:** Scroll wheel or touchpad pinch over the canvas (cursor-centered), double-click (`2x` in)
-  or `Alt+dblclick` (`0.5x` out), `Shift+Drag` marquee zoom (`Escape` to cancel), `+`/`-` keys, or
-  two-finger pinch on touchscreens.
+- **Zoom:** Scroll wheel or touchpad pinch over the canvas (cursor-centered), double-click / touch
+  double-tap (`2x` in) or `Alt+dblclick` / two-finger single-tap (`0.5x` out), `Shift+Drag` marquee
+  zoom (`Escape` to cancel), `+`/`-` keys, or two-finger pinch on touchscreens.
 - **Rotate:** `Ctrl+Drag` around the canvas center, two-finger twist on touchscreens (simultaneous
   pan, zoom, and rotation), or `[`/`]` keys.
 - **Reset View (`↺`, `R`, or `Home`):** Recenter and reset zoom and rotation to default bounds.
@@ -121,9 +122,11 @@ launch:
   - **Render:** Strategy (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`,
     `Mariani-Silver (Quadtree)`, or `Scanline`), maximum iterations (`1` to `1,000,000`), per-pass
     sampling toggles (`1/4096` through `4096x`), and active worker thread count.
-  - **Overlay:** Render cursor, cursor trails, active worker regions (with auto-hiding `T# · Pass`
-    badges), work-stealing splits, and section completion toggles, Color Mode (`Monochrome`,
-    `By Thread`, `By Pass`), and Fade Duration (`0–2000 ms`).
+  - **Overlay:** Color Mode (`Monochrome`, `By Thread`, `By Pass`), High Contrast (adds a strictly
+    inward `1 CSS px` dark inner border on boxes and dark backdrops behind trails and cursor rings),
+    render cursor, active worker regions, cursor trails, work-stealing splits, and section
+    completion toggles (all off by default, rendered as crisp `1 CSS px` overlays), and Fade
+    Duration (`0–4000 ms`).
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
 
 ## Just Recipes

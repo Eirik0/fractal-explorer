@@ -21,16 +21,18 @@ void describe("RenderTransport helpers and overlay defaults", () => {
     assert.equal(nextClientSeq(0xffff_ffff), 1);
   });
 
-  void it("exports classic monochrome indicator defaults and validates fadeDurationMs bounds", () => {
+  void it("exports off-by-default monochrome indicator defaults and validates fadeDurationMs bounds", () => {
     assert.deepEqual(DEFAULT_INDICATOR_SETTINGS, {
-      renderIndicator: true,
+      highContrast: false,
+      renderIndicator: false,
       cursorTrails: false,
       activeRegions: false,
-      splitIndicator: true,
-      completionIndicator: true,
+      splitIndicator: false,
+      completionIndicator: false,
       colorMode: OVERLAY_COLOR_MONOCHROME,
       fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
     });
+    assert.equal(MAX_OVERLAY_FADE_MS, 4000);
 
     assert.doesNotThrow(() => {
       assertValidFadeDurationMs(MIN_OVERLAY_FADE_MS);

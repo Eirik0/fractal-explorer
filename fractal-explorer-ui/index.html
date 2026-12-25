@@ -24,6 +24,8 @@
           id="settings-button"
           type="button"
           title="Settings"
+          aria-controls="settings-pane"
+          aria-expanded="false"
           aria-label="Settings"
         >
           ⚙
@@ -81,6 +83,9 @@
         <div class="tab-content hidden" id="overlay-tab">
           <fieldset class="settings-group" id="overlay-settings">
             <legend>Overlays</legend>
+          </fieldset>
+          <fieldset class="settings-group" id="overlay-fade-settings">
+            <legend>Fading Overlays</legend>
           </fieldset>
         </div>
         <div class="tab-content hidden" id="colors-tab">

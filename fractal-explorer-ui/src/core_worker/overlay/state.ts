@@ -16,6 +16,12 @@ export interface OverlayBatch {
   readonly createdAt: number;
 }
 
+export interface OverlayRecordFlags {
+  readonly trails: boolean;
+  readonly splits: boolean;
+  readonly completions: boolean;
+}
+
 export interface ReadonlyWorkerTrailRing {
   readonly x: Uint32Array;
   readonly y: Uint32Array;
@@ -86,7 +92,7 @@ export class OverlayState {
     telemetry: FrameTelemetry,
     now: number,
     fadeMs: number,
-    recordTrails: boolean,
+    record: OverlayRecordFlags,
   ): void {
     if (telemetry.renderId !== this.#lastRenderId) {
       this.#lastRenderId = telemetry.renderId;
@@ -99,13 +105,13 @@ export class OverlayState {
     if (fadeMs === 0) {
       return;
     }
-    if (recordTrails) {
+    if (record.trails) {
       this.#recordTrails(telemetry.workers, now);
     }
-    if (telemetry.splits.length > 0) {
+    if (record.splits && telemetry.splits.length > 0) {
       this.#splitBatches.push({ coords: telemetry.splits, createdAt: now });
     }
-    if (telemetry.completed.length > 0) {
+    if (record.completions && telemetry.completed.length > 0) {
       this.#completionBatches.push({ coords: telemetry.completed, createdAt: now });
     }
   }
@@ -121,9 +127,17 @@ export class OverlayState {
   }
 
   public clearFades(): void {
-    this.#splitBatches.length = 0;
-    this.#completionBatches.length = 0;
+    this.clearSplits();
+    this.clearCompletions();
     this.clearTrails();
+  }
+
+  public clearSplits(): void {
+    this.#splitBatches.length = 0;
+  }
+
+  public clearCompletions(): void {
+    this.#completionBatches.length = 0;
   }
 
   public clearTrails(): void {

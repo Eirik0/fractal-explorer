@@ -107,8 +107,7 @@ body {
   left: var(--marquee-frame-left);
   width: var(--marquee-frame-width);
   height: var(--marquee-frame-height);
-  border: 1px dashed rgb(255 255 255 / 80%);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%);
+  border: 1px solid rgb(0 255 0);
 }
 
 .marquee-selection {
@@ -116,9 +115,7 @@ body {
   left: var(--marquee-selection-left);
   width: var(--marquee-selection-width);
   height: var(--marquee-selection-height);
-  background: rgb(255 255 255 / 12%);
-  border: 1px solid rgb(255 255 255 / 95%);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 70%);
+  border: 1px dashed rgb(255 0 0);
 }
 
 #canvas-controls {
@@ -142,6 +139,10 @@ body {
   font-size: 1.5rem;
   line-height: 1;
   backdrop-filter: blur(2px);
+}
+
+#settings-button.active {
+  background: var(--color-border);
 }
 
 :where(#settings-pane) {
@@ -254,8 +255,15 @@ body {
 }
 
 /* Buttons, Selects, and Text/Number Inputs */
-.ui-interactive:not([type="range"], [type="checkbox"]) {
+.ui-interactive:not([type="range"], [type="checkbox"], [type="color"]) {
   padding: 4px 8px;
+  border-radius: 4px;
+}
+
+input[type="color"].ui-interactive {
+  width: 44px;
+  height: 28px;
+  padding: 2px;
   border-radius: 4px;
 }
 
@@ -575,16 +583,13 @@ input[type="range"].ui-interactive:not(:disabled)::-moz-range-thumb:hover {
 
   .marquee-frame {
     border-color: CanvasText;
-    box-shadow: none;
   }
 
   .marquee-selection {
-    background: none;
     border-color: Highlight;
-    box-shadow: none;
   }
 
-  .tab-button.active {
+  .ui-interactive.active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -640,6 +645,15 @@ input[type="range"].ui-interactive:not(:disabled)::-moz-range-thumb:hover {
   input[type="checkbox"].ui-interactive {
     width: 22px;
     height: 22px;
+  }
+
+  input[type="color"].ui-interactive {
+    width: 52px;
+    height: 36px;
+  }
+
+  input[type="number"].ui-interactive {
+    width: 124px;
   }
 
   .color-swatch {
