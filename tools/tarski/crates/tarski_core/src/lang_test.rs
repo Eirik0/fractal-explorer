@@ -424,6 +424,7 @@ fn sample_config() -> TarskiConfig {
       max_file_bytes: None,
       max_file_lines: None,
       project_manifest_path: RepoPath::new("project.toml"),
+      use_gitignore: true,
       waivers_path: RepoPath::new("tarski_waivers.toml"),
     },
     targets: vec![

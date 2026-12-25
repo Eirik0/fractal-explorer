@@ -17,9 +17,16 @@ use tarski_core::config::{
   load_config_from_vfs,
   load_config_with,
   load_waivers_from_vfs,
+  peek_ignore_policy,
 };
 use tarski_core::diagnostics::{RepoPath, TarskiError, normalize_relative_path};
-use tarski_core::vfs::{RepoVfs, scan_empty_dirs_on_disk, walk_repo_files};
+use tarski_core::vfs::{
+  IgnorePolicy,
+  RepoVfs,
+  is_ignored_walk_path,
+  scan_empty_dirs_on_disk,
+  walk_repo_files,
+};
 
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const GIT_POLL_INITIAL: Duration = Duration::from_micros(200);
@@ -60,24 +67,38 @@ pub(crate) fn load_repo_snapshot(
   repo_root: &Path,
   include_empty_dirs: bool,
 ) -> Result<LoadedRepoSnapshot, TarskiError> {
-  let files = discover_repo_files(repo_root)?;
+  let ignore_policy = peek_ignore_policy_on_disk(repo_root);
+  let files = discover_repo_files(repo_root, ignore_policy)?;
   let mut vfs = RepoVfs::from_disk_paths(repo_root, &files)?;
   let config = load_config_from_vfs(&vfs)?;
   let waivers = load_waivers_from_vfs(&vfs, &config.general.waivers_path)?;
   if include_empty_dirs {
-    let empty_dirs = scan_empty_dirs_on_disk(repo_root, &config.topology.checked_dir_roots)?;
+    let empty_dirs = scan_empty_dirs_on_disk(
+      repo_root,
+      &config.topology.checked_dir_roots,
+      IgnorePolicy::from_use_gitignore(config.general.use_gitignore),
+    )?;
     vfs = vfs.with_empty_dirs(empty_dirs);
   }
   Ok(LoadedRepoSnapshot { vfs, config, waivers })
 }
 
-pub(crate) fn discover_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, TarskiError> {
-  if repo_root.join(".git").exists()
+pub(crate) fn peek_ignore_policy_on_disk(repo_root: &Path) -> IgnorePolicy {
+  fs::read_to_string(repo_root.join(DEFAULT_CONFIG_NAME))
+    .map_or(IgnorePolicy::RespectGitignore, |raw| peek_ignore_policy(&raw))
+}
+
+pub(crate) fn discover_repo_files(
+  repo_root: &Path,
+  ignore_policy: IgnorePolicy,
+) -> Result<Vec<RepoPath>, TarskiError> {
+  if ignore_policy.uses_gitignore()
+    && repo_root.join(".git").exists()
     && let Ok(git_files) = discover_via_git(repo_root)
   {
     return Ok(git_files);
   }
-  walk_repo_files(repo_root)
+  walk_repo_files(repo_root, ignore_policy)
 }
 
 #[must_use]
@@ -270,7 +291,7 @@ fn discover_via_git(repo_root: &Path) -> Result<Vec<RepoPath>, TarskiError> {
   let mut paths: Vec<RepoPath> = raw
     .split('\0')
     .filter_map(|entry| RepoPath::try_new(entry).ok())
-    .filter(|path| repo_root.join(path).is_file())
+    .filter(|path| !is_ignored_walk_path(path) && repo_root.join(path).is_file())
     .collect();
   paths.sort();
   paths.dedup();

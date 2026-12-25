@@ -11,7 +11,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use tarski_core::config::{DEFAULT_CONFIG_NAME, TarskiConfig, has_extension, parse_config};
 use tarski_core::diagnostics::{RepoPath, TarskiError, normalize_relative_path};
-use tarski_core::vfs::RepoVfs;
+use tarski_core::vfs::{IgnorePolicy, RepoVfs};
 
 use self::constants::{ExtractedConstant, extract_rust_constants, extract_ts_constants};
 use self::python::{analyze_python_surface, extract_python_constants};
@@ -197,7 +197,8 @@ fn collect_digest_radars(
   let mut all_files: BTreeSet<RepoPath> = BTreeSet::new();
 
   if request.target_rev.is_empty() {
-    if let Ok(files) = discover_repo_files(repo_root) {
+    let ignore_policy = IgnorePolicy::from_use_gitignore(config.general.use_gitignore);
+    if let Ok(files) = discover_repo_files(repo_root, ignore_policy) {
       all_files.extend(files.iter().cloned());
       let radar_files: Vec<_> = files
         .iter()

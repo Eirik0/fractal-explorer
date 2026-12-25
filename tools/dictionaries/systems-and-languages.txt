@@ -3,6 +3,7 @@ acked
 acking
 acks
 acq
+alnum
 asi
 asname
 asyncness
@@ -22,6 +23,7 @@ cjs
 classlist
 cli
 cls
+cntrl
 codegen
 coep
 coi
@@ -69,6 +71,7 @@ futexes
 gesturechange
 gesturestart
 gpg
+hexdigit
 hmr
 hsl
 ilog
@@ -93,6 +96,7 @@ lvh
 lvw
 maxprocesses
 miri
+mklink
 msvc
 mts
 newtype
@@ -104,6 +108,7 @@ oob
 oom
 oop
 openxmlformats
+peekable
 pkgs
 posonlyargs
 pth
@@ -174,4 +179,5 @@ wsl
 wslview
 xattr
 xdg
+xdigit
 zstack

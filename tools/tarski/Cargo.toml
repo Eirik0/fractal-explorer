@@ -25,6 +25,7 @@ oxc_parser = "=0.161.0"
 oxc_span = "=0.161.0"
 oxc_syntax = "=0.161.0"
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 quote = { version = "1.0.47", default-features = false }
 ruff_python_ast = { version = "=0.0.23", default-features = false }

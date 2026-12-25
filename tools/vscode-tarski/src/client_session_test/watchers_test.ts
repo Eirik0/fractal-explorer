@@ -13,7 +13,7 @@ import {
   spawnFakeLspServer,
 } from "./testing/harness.ts";
 
-void test("registers server-advertised watchGlobs, suppresses same-URI didSave watcher echo, and debounces external changes", async () => {
+void test("registers server-advertised watchGlobs, suppresses same-URI didSave watcher echo, and forwards debounced FileEvents", async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-client-watch-"));
   try {
     const storageDir = path.join(tempRoot, "global-storage");
@@ -61,20 +61,48 @@ void test("registers server-advertised watchGlobs, suppresses same-URI didSave w
       0,
     );
 
-    const externalUri = makeUri(
-      "file:///repo/docs/proofs/other.md",
-      path.join(tempRoot, "docs", "proofs", "other.md"),
+    const createdUri = makeUri(
+      "file:///repo/docs/proofs/created.md",
+      path.join(tempRoot, "docs", "proofs", "created.md"),
     );
-    proofWatcher.fireChange(externalUri);
-    proofWatcher.fireChange(externalUri);
-    proofWatcher.fireChange(externalUri);
+    const deletedUri = makeUri(
+      "file:///repo/docs/proofs/deleted.md",
+      path.join(tempRoot, "docs", "proofs", "deleted.md"),
+    );
+    proofWatcher.fireCreate(createdUri);
+    proofWatcher.fireChange(createdUri);
+    proofWatcher.fireDelete(deletedUri);
     await new Promise<void>(resolve => {
       setTimeout(resolve, 210);
     });
-    assert.equal(
-      seenNotifications.filter(n => n.method === "workspace/didChangeWatchedFiles").length,
-      1,
+
+    const watchedNotices = seenNotifications.filter(
+      n => n.method === "workspace/didChangeWatchedFiles",
     );
+    assert.equal(watchedNotices.length, 1);
+    assert.deepEqual(watchedNotices[0]?.params, {
+      changes: [
+        { uri: "file:///repo/docs/proofs/created.md", type: 2 },
+        { uri: "file:///repo/docs/proofs/deleted.md", type: 3 },
+      ],
+    });
+
+    for (let index = 0; index < 70; index += 1) {
+      const burstUri = makeUri(
+        `file:///repo/docs/proofs/burst_${String(index)}.md`,
+        path.join(tempRoot, "docs", "proofs", `burst_${String(index)}.md`),
+      );
+      proofWatcher.fireCreate(burstUri);
+    }
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, 210);
+    });
+
+    const afterOverflow = seenNotifications.filter(
+      n => n.method === "workspace/didChangeWatchedFiles",
+    );
+    assert.equal(afterOverflow.length, 2);
+    assert.deepEqual(afterOverflow[1]?.params, { changes: [] });
 
     session.dispose();
   } finally {
@@ -152,11 +180,91 @@ void test("ignores watcher events traversing experimental.ignoredDirs while forw
     await new Promise<void>(resolve => {
       setTimeout(resolve, 210);
     });
+    const forwarded = seenNotifications.filter(n => n.method === "workspace/didChangeWatchedFiles");
     assert.equal(
-      seenNotifications.filter(n => n.method === "workspace/didChangeWatchedFiles").length,
+      forwarded.length,
       1,
       "segment prefix match like target_dag.rs (even under a parent 'target' dir outside workspace root) must still trigger",
     );
+    assert.deepEqual(forwarded[0]?.params, {
+      changes: [{ uri: liveSourceUri.toString(), type: 2 }],
+    });
+
+    const venvPath = path.join(
+      workspaceRoot,
+      ".venv",
+      "Lib",
+      "site-packages",
+      "basedpyright",
+      "package.json",
+    );
+    const venvDocument: vscode.TextDocument = {
+      uri: makeUri(`file:///${venvPath.replace(/\\/gu, "/")}`, venvPath),
+      languageId: "json",
+      version: 1,
+      getText: () => '{"name":"basedpyright"}\n',
+    };
+    const zeroRange = harness.host.createRange(
+      harness.host.createPosition(0, 0),
+      harness.host.createPosition(0, 0),
+    );
+    const beforeIgnoredCount = seenNotifications.length;
+    harness.fireOpen(venvDocument);
+    harness.fireChange({
+      document: venvDocument,
+      contentChanges: [{ range: zeroRange, text: "{}" }],
+    });
+    harness.fireSave(venvDocument);
+    harness.fireClose(venvDocument);
+    const actionProvider = harness.codeActionProvider();
+    assert.ok(actionProvider);
+    const actions = await actionProvider.provideCodeActions(
+      venvDocument,
+      zeroRange,
+      { diagnostics: [], only: undefined },
+      { isCancellationRequested: false },
+    );
+    const linkProvider = harness.linkProvider();
+    assert.ok(linkProvider);
+    const links = await linkProvider.provideDocumentLinks(venvDocument, {
+      isCancellationRequested: false,
+    });
+    assert.deepEqual(actions, []);
+    assert.deepEqual(links, []);
+    assert.equal(
+      seenNotifications.length,
+      beforeIgnoredCount,
+      "ignored .venv documents must never emit open/change/save/close/codeAction/documentLink RPCs",
+    );
+
+    const plainTargetPath = path.join(workspaceRoot, "docs", "target");
+    const plainTargetDocument: vscode.TextDocument = {
+      uri: makeUri(`file:///${plainTargetPath.replace(/\\/gu, "/")}`, plainTargetPath),
+      languageId: "plaintext",
+      version: 1,
+      getText: () => "notes\n",
+    };
+    const dotGitFilePath = path.join(workspaceRoot, ".git");
+    const dotGitDocument: vscode.TextDocument = {
+      uri: makeUri(`file:///${dotGitFilePath.replace(/\\/gu, "/")}`, dotGitFilePath),
+      languageId: "plaintext",
+      version: 1,
+      getText: () => "gitdir: ../.git/worktrees/demo\n",
+    };
+    const beforeLeafCount = seenNotifications.length;
+    harness.fireOpen(dotGitDocument);
+    assert.equal(
+      seenNotifications.length,
+      beforeLeafCount,
+      "leaf .git worktree file must stay ignored",
+    );
+    harness.fireOpen(plainTargetDocument);
+    assert.equal(
+      seenNotifications.length,
+      beforeLeafCount + 1,
+      "plain file named 'target' must remain forwarded to match tarski_core",
+    );
+    assert.equal(seenNotifications[seenNotifications.length - 1]?.method, "textDocument/didOpen");
 
     session.dispose();
   } finally {

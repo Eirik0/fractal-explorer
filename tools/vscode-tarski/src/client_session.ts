@@ -30,6 +30,10 @@ const SHOW_OUTPUT_COMMAND_ID: string = "tarski.showOutput";
 const BINARY_WATCH_GLOB: string = "tools/tarski/target/{debug,release}/tarski*";
 const WATCHER_DEBOUNCE_MS: number = 150;
 const DID_SAVE_SUPPRESS_TTL_MS: number = 750;
+const MAX_PENDING_WATCH_EVENTS: number = 64;
+const FILE_CHANGE_CREATED: number = 1;
+const FILE_CHANGE_CHANGED: number = 2;
+const FILE_CHANGE_DELETED: number = 3;
 
 export interface SpawnedLspProcess {
   readonly stdin: Writable;
@@ -66,9 +70,12 @@ export class TarskiClientSession
   readonly #subscriptions: vscode.Disposable[] = [];
   readonly #dynamicWatchSubscriptions: vscode.Disposable[] = [];
   readonly #recentSavedAtByUri: Map<string, number> = new Map<string, number>();
+  readonly #pendingWatchChanges: Map<string, number> = new Map<string, number>();
+  #ignoredDirs: ReadonlySet<string> = new Set<string>();
   #transport: JsonRpcStreamTransport | undefined = undefined;
   #process: SpawnedLspProcess | undefined = undefined;
   #watchDebounceTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  #pendingWatchOverflow: boolean = false;
   #disposed: boolean = false;
   #unbuiltNoticeLogged: boolean = false;
   #transitionChain: Promise<void> = Promise.resolve();
@@ -113,6 +120,7 @@ export class TarskiClientSession
       || active.isClosed()
       || token.isCancellationRequested
       || !isFileDocument(document)
+      || this.#isIgnoredDocumentPath(document.uri.fsPath)
     ) {
       return [];
     }
@@ -142,6 +150,7 @@ export class TarskiClientSession
       || active.isClosed()
       || token.isCancellationRequested
       || !isFileDocument(document)
+      || this.#isIgnoredDocumentPath(document.uri.fsPath)
     ) {
       return [];
     }
@@ -287,7 +296,8 @@ export class TarskiClientSession
         return;
       }
       this.#transport = pendingTransport;
-      this.#replaceWorkspaceWatchers(folder, decodeInitializeWatchConfig(initResult));
+      const watchConfig = decodeInitializeWatchConfig(initResult);
+      this.#replaceWorkspaceWatchers(folder, watchConfig);
       pendingTransport.sendNotification("initialized", {});
       this.#enterRunningStatus(resolved.sourcePath);
       for (const document of this.#host.workspace.textDocuments) {
@@ -338,10 +348,7 @@ export class TarskiClientSession
     watchConfig: InitializeWatchConfig,
   ): void {
     this.#clearWorkspaceWatchers();
-    const ignoredDirs = new Set(watchConfig.ignoredDirs);
-    const workspaceRoot = folder.uri.fsPath;
-    const isIgnored = (uri: vscode.Uri): boolean =>
-      isInsideIgnoredDir(workspaceRoot, uri.fsPath, ignoredDirs, this.#platform);
+    this.#ignoredDirs = new Set(watchConfig.ignoredDirs);
 
     for (const glob of watchConfig.watchGlobs) {
       const workspaceWatcher = this.#host.workspace.createFileSystemWatcher(
@@ -350,18 +357,21 @@ export class TarskiClientSession
       this.#dynamicWatchSubscriptions.push(
         workspaceWatcher,
         workspaceWatcher.onDidCreate(uri => {
-          if (!isIgnored(uri)) {
-            this.#scheduleWatchedFilesNotification();
+          if (!this.#isIgnoredWatchPath(uri.fsPath)) {
+            this.#scheduleWatchedFilesNotification(uri.toString(), FILE_CHANGE_CREATED);
           }
         }),
         workspaceWatcher.onDidChange(uri => {
-          if (!isIgnored(uri) && !this.#wasRecentlySavedInEditor(uri.toString())) {
-            this.#scheduleWatchedFilesNotification();
+          if (
+            !this.#isIgnoredWatchPath(uri.fsPath)
+            && !this.#wasRecentlySavedInEditor(uri.toString())
+          ) {
+            this.#scheduleWatchedFilesNotification(uri.toString(), FILE_CHANGE_CHANGED);
           }
         }),
         workspaceWatcher.onDidDelete(uri => {
-          if (!isIgnored(uri)) {
-            this.#scheduleWatchedFilesNotification();
+          if (!this.#isIgnoredWatchPath(uri.fsPath)) {
+            this.#scheduleWatchedFilesNotification(uri.toString(), FILE_CHANGE_DELETED);
           }
         }),
       );
@@ -380,13 +390,29 @@ export class TarskiClientSession
     return true;
   }
 
-  #scheduleWatchedFilesNotification(): void {
+  #scheduleWatchedFilesNotification(uri: string, changeType: number): void {
+    if (!this.#pendingWatchOverflow) {
+      if (
+        this.#pendingWatchChanges.has(uri)
+        || this.#pendingWatchChanges.size < MAX_PENDING_WATCH_EVENTS
+      ) {
+        this.#pendingWatchChanges.set(uri, changeType);
+      } else {
+        this.#pendingWatchOverflow = true;
+        this.#pendingWatchChanges.clear();
+      }
+    }
     if (this.#watchDebounceTimer !== undefined) {
       clearTimeout(this.#watchDebounceTimer);
     }
     this.#watchDebounceTimer = setTimeout(() => {
       this.#watchDebounceTimer = undefined;
-      this.#transport?.sendNotification("workspace/didChangeWatchedFiles", { changes: [] });
+      const changes = this.#pendingWatchOverflow
+        ? []
+        : Array.from(this.#pendingWatchChanges, ([eventUri, type]) => ({ uri: eventUri, type }));
+      this.#pendingWatchChanges.clear();
+      this.#pendingWatchOverflow = false;
+      this.#transport?.sendNotification("workspace/didChangeWatchedFiles", { changes });
     }, WATCHER_DEBOUNCE_MS);
   }
 
@@ -418,7 +444,10 @@ export class TarskiClientSession
       clearTimeout(this.#watchDebounceTimer);
       this.#watchDebounceTimer = undefined;
     }
+    this.#pendingWatchChanges.clear();
+    this.#pendingWatchOverflow = false;
     this.#recentSavedAtByUri.clear();
+    this.#ignoredDirs = new Set<string>();
     for (const subscription of this.#dynamicWatchSubscriptions) {
       subscription.dispose();
     }
@@ -465,7 +494,12 @@ export class TarskiClientSession
       void this.restart();
       return;
     }
-    if (!isFileDocument(document) || !this.#transport || this.#transport.isClosed()) {
+    if (
+      !isFileDocument(document)
+      || this.#isIgnoredDocumentPath(document.uri.fsPath)
+      || !this.#transport
+      || this.#transport.isClosed()
+    ) {
       return;
     }
     const uriText = document.uri.toString();
@@ -510,7 +544,7 @@ export class TarskiClientSession
   }
 
   #sendDidOpen(document: vscode.TextDocument): void {
-    if (!isFileDocument(document)) {
+    if (!isFileDocument(document) || this.#isIgnoredDocumentPath(document.uri.fsPath)) {
       return;
     }
     this.#transport?.sendNotification("textDocument/didOpen", {
@@ -524,7 +558,11 @@ export class TarskiClientSession
   }
 
   #sendDidChange(event: vscode.TextDocumentChangeEvent): void {
-    if (!isFileDocument(event.document) || event.contentChanges.length === 0) {
+    if (
+      !isFileDocument(event.document)
+      || this.#isIgnoredDocumentPath(event.document.uri.fsPath)
+      || event.contentChanges.length === 0
+    ) {
       return;
     }
     this.#transport?.sendNotification("textDocument/didChange", {
@@ -540,13 +578,33 @@ export class TarskiClientSession
   }
 
   #sendDidClose(document: vscode.TextDocument): void {
-    if (!isFileDocument(document)) {
+    if (!isFileDocument(document) || this.#isIgnoredDocumentPath(document.uri.fsPath)) {
       return;
     }
     this.#diagnostics.delete(document.uri);
     this.#transport?.sendNotification("textDocument/didClose", {
       textDocument: { uri: document.uri.toString() },
     });
+  }
+
+  #isIgnoredDocumentPath(filePath: string): boolean {
+    return this.#matchesIgnoredDir(filePath, false);
+  }
+
+  #isIgnoredWatchPath(filePath: string): boolean {
+    return this.#matchesIgnoredDir(filePath, true);
+  }
+
+  #matchesIgnoredDir(filePath: string, matchLeafSegment: boolean): boolean {
+    const folder = this.#workspaceFolder;
+    if (!folder || this.#ignoredDirs.size === 0 || filePath.length === 0) {
+      return false;
+    }
+    const relativePath = computeWorkspaceRelativePosix(folder.uri.fsPath, filePath, this.#platform);
+    if (relativePath === undefined) {
+      return false;
+    }
+    return hasIgnoredWalkSegment(relativePath, this.#ignoredDirs, matchLeafSegment);
   }
 
   #handleServerNotification(method: string, params: unknown): void {
@@ -669,20 +727,19 @@ function defaultSpawnLspProcess(
   };
 }
 
-function isInsideIgnoredDir(
-  workspaceRoot: string,
-  filePath: string,
+function hasIgnoredWalkSegment(
+  relativePath: string,
   ignoredDirs: ReadonlySet<string>,
-  platform: NodeJS.Platform,
+  matchLeafSegment: boolean,
 ): boolean {
-  if (ignoredDirs.size === 0 || filePath.length === 0) {
-    return false;
-  }
-  const relativePath = computeWorkspaceRelativePosix(workspaceRoot, filePath, platform);
-  if (relativePath === undefined) {
-    return false;
-  }
-  return relativePath.split("/").some(segment => ignoredDirs.has(segment));
+  const segments = relativePath.split("/");
+  const lastIndex = segments.length - 1;
+  return segments.some((segment, index) => {
+    if (segment === ".git") {
+      return true;
+    }
+    return (matchLeafSegment || index < lastIndex) && ignoredDirs.has(segment);
+  });
 }
 
 function computeWorkspaceRelativePosix(

@@ -509,6 +509,8 @@ fn watch_globs_cover_every_file_category_inspected_by_check_file() {
 
   let must_watch_paths = [
     "tarski.toml",
+    ".gitignore",
+    "crates/core/.gitignore",
     "project.toml",
     "tarski_waivers.toml",
     ".ruff.toml",
@@ -570,4 +572,74 @@ fn watch_globs_cover_every_file_category_inspected_by_check_file() {
       tarski_core::check_file(&vfs, &config, &RepoPath::new(probe)).expect("check_file");
     assert!(!diagnostics.is_empty(), "expected check_file to inspect '{probe}'");
   }
+}
+
+#[test]
+fn workspace_session_short_circuits_ignored_paths_without_overlaying_or_mutating_vfs() {
+  let dirty_rust = "/// `proof-ref: math_01#alpha-bound`\n#[derive(Serialize, Clone)]\npub struct Item;\n// TODO: fix\n";
+  let tracked_gen = RepoPath::new("generated/tracked.rs");
+  let base = sample_base_vfs()
+    .with_overlay(&RepoPath::new(".gitignore"), b"generated/\n*.gen.rs\n".to_vec())
+    .with_overlay(&tracked_gen, dirty_rust.as_bytes().to_vec());
+  let mut session = WorkspaceSession::from_vfs_resilient(base);
+  let ignored_venv = RepoPath::new(".venv/Lib/site-packages/basedpyright/package.json");
+  let ignored_gen = RepoPath::new("generated/dirty.rs");
+
+  for path in [&ignored_venv, &ignored_gen] {
+    assert!(session.is_ignored_path(path), "{path}");
+    let analyzed = session.analyze_open_document_full(path, dirty_rust).unwrap();
+    assert!(analyzed.raw_diagnostics.is_empty(), "{path}");
+    assert!(analyzed.lsp_diagnostics.is_empty(), "{path}");
+    assert_eq!(session.compute_fix_all_edit(path, dirty_rust).unwrap(), None);
+    assert_eq!(
+      session.resolve_document_links(Path::new(r"C:\repo"), path, dirty_rust).unwrap(),
+      Vec::new()
+    );
+    assert!(!session.patch_tracked_file(path, dirty_rust.as_bytes().to_vec()));
+    assert!(!session.base_vfs().is_file(path));
+  }
+
+  assert!(
+    !session.is_ignored_path(&tracked_gen),
+    "Git-tracked file already in base_vfs must remain checked despite matching .gitignore"
+  );
+  let tracked_analyzed = session.analyze_open_document_full(&tracked_gen, dirty_rust).unwrap();
+  assert_ne!(tracked_analyzed.raw_diagnostics, Vec::new());
+  assert!(session.patch_tracked_file(&tracked_gen, b"pub struct Clean;\n".to_vec()));
+
+  assert!(session.requires_full_reload_on_save(&RepoPath::new(".gitignore"), "*.log\n"));
+  assert!(session.requires_full_reload_on_save(&RepoPath::new("sub/.gitignore"), "*.log\n"));
+  assert!(!session.requires_full_reload_on_save(&RepoPath::new(".venv/.gitignore"), "*.log\n"));
+  assert!(session.requires_full_reload_on_save(
+    &RepoPath::new("tarski.toml"),
+    "[general]\nuse_gitignore = false\n"
+  ));
+  assert!(!session.requires_full_reload_on_save(&RepoPath::new("tarski.toml"), MINIMAL_POLICY));
+  assert!(
+    !session.requires_full_reload_on_save(&RepoPath::new("src/sample.rs"), "pub fn a() {}\n")
+  );
+
+  let disabled_policy = format!("{MINIMAL_POLICY}use_gitignore = false\n");
+  let mut recovering = WorkspaceSession::from_vfs_resilient(
+    sample_base_vfs()
+      .with_overlay(&RepoPath::new("tarski.toml"), disabled_policy.as_bytes().to_vec()),
+  );
+  assert_eq!(recovering.ignore_matcher.policy(), tarski_core::vfs::IgnorePolicy::SkipGitignore);
+  assert!(
+    !recovering.requires_full_reload_on_save(&RepoPath::new(".gitignore"), "*.log\n"),
+    "saving .gitignore under SkipGitignore must not force full workspace reload"
+  );
+  recovering.update_base_vfs_resilient(
+    sample_base_vfs().with_overlay(&RepoPath::new("tarski.toml"), b"[general\nbroken = ".to_vec()),
+  );
+  assert_eq!(recovering.ignore_matcher.policy(), tarski_core::vfs::IgnorePolicy::RespectGitignore);
+  assert!(
+    recovering.requires_full_reload_on_save(&RepoPath::new("tarski.toml"), &disabled_policy),
+    "recovering broken tarski.toml back to use_gitignore = false must trigger full reload"
+  );
+  assert!(!session.should_reload_on_watched_path(&ignored_venv));
+  assert!(!session.should_reload_on_watched_path(&ignored_gen));
+  assert!(session.should_reload_on_watched_path(&RepoPath::new("generated/.gitignore")));
+  assert!(session.should_reload_on_watched_path(&RepoPath::new("tarski.toml")));
+  assert!(session.should_reload_on_watched_path(&tracked_gen));
 }

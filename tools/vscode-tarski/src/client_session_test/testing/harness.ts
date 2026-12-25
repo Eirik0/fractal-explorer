@@ -26,7 +26,10 @@ export interface FakeHarness {
   readonly diagnosticsByUri: Map<string, readonly vscode.Diagnostic[]>;
   readonly watchers: FakeWatcher[];
   setEnabled(enabled: boolean): void;
+  fireOpen(document: vscode.TextDocument): void;
+  fireChange(event: vscode.TextDocumentChangeEvent): void;
   fireSave(document: vscode.TextDocument): void;
+  fireClose(document: vscode.TextDocument): void;
   codeActionProvider(): vscode.CodeActionProvider | undefined;
   linkProvider(): vscode.DocumentLinkProvider | undefined;
 }
@@ -37,7 +40,10 @@ interface HarnessState {
   readonly outputLines: string[];
   readonly diagnosticsByUri: Map<string, readonly vscode.Diagnostic[]>;
   readonly watchers: FakeWatcher[];
+  readonly openListeners: Array<(document: vscode.TextDocument) => void>;
+  readonly changeListeners: Array<(event: vscode.TextDocumentChangeEvent) => void>;
   readonly saveListeners: Array<(document: vscode.TextDocument) => void>;
+  readonly closeListeners: Array<(document: vscode.TextDocument) => void>;
   readonly configListeners: Array<(event: vscode.ConfigurationChangeEvent) => void>;
   readonly statusBar: vscode.StatusBarItem;
   extensionEnabled: boolean;
@@ -74,8 +80,23 @@ export function createFakeHarness(
         });
       }
     },
+    fireOpen(document: vscode.TextDocument): void {
+      for (const fn of state.openListeners) {
+        fn(document);
+      }
+    },
+    fireChange(event: vscode.TextDocumentChangeEvent): void {
+      for (const fn of state.changeListeners) {
+        fn(event);
+      }
+    },
     fireSave(document: vscode.TextDocument): void {
       for (const fn of state.saveListeners) {
+        fn(document);
+      }
+    },
+    fireClose(document: vscode.TextDocument): void {
+      for (const fn of state.closeListeners) {
         fn(document);
       }
     },
@@ -142,7 +163,10 @@ function createHarnessState(
     outputLines: [],
     diagnosticsByUri: new Map<string, readonly vscode.Diagnostic[]>(),
     watchers: [],
+    openListeners: [],
+    changeListeners: [],
     saveListeners: [],
+    closeListeners: [],
     configListeners: [],
     statusBar: {
       text: "",
@@ -222,13 +246,22 @@ function createFakeWorkspace(state: HarnessState): EditorHost["workspace"] {
       state.watchers.push(watcher);
       return watcher;
     },
-    onDidOpenTextDocument: () => noopDisposable(),
-    onDidChangeTextDocument: () => noopDisposable(),
+    onDidOpenTextDocument(fn) {
+      state.openListeners.push(fn);
+      return noopDisposable();
+    },
+    onDidChangeTextDocument(fn) {
+      state.changeListeners.push(fn);
+      return noopDisposable();
+    },
     onDidSaveTextDocument(fn) {
       state.saveListeners.push(fn);
       return noopDisposable();
     },
-    onDidCloseTextDocument: () => noopDisposable(),
+    onDidCloseTextDocument(fn) {
+      state.closeListeners.push(fn);
+      return noopDisposable();
+    },
     onDidChangeConfiguration(fn) {
       state.configListeners.push(fn);
       return noopDisposable();
@@ -368,7 +401,7 @@ function makeInitializeResponse(id: number): unknown {
     result: {
       capabilities: {
         experimental: {
-          ignoredDirs: [".cache", ".git", "node_modules", "target"],
+          ignoredDirs: [".cache", ".git", ".venv", "node_modules", "target"],
           watchGlobs: ["tarski.toml", "docs/proofs/**/*.md", "tools/**/*.{Cargo.toml,*.rs}"],
         },
       },

@@ -32,7 +32,7 @@ use crate::diagnostics::{
   posix_extension,
   posix_file_name,
 };
-use crate::vfs::RepoVfs;
+use crate::vfs::{IgnorePolicy, RepoVfs};
 
 pub const DEFAULT_CONFIG_NAME: &str = "tarski.toml";
 pub const MAX_SAFE_JS_INTEGER: u128 = 9_007_199_254_740_991;
@@ -145,6 +145,8 @@ pub struct GeneralConfig {
   pub max_file_lines: Option<usize>,
   #[serde(default = "default_project_manifest_path")]
   pub project_manifest_path: RepoPath,
+  #[serde(default = "default_use_gitignore")]
+  pub use_gitignore: bool,
   pub waivers_path: RepoPath,
 }
 
@@ -162,6 +164,7 @@ impl Default for GeneralConfig {
       max_file_bytes: None,
       max_file_lines: None,
       project_manifest_path: default_project_manifest_path(),
+      use_gitignore: default_use_gitignore(),
       waivers_path: RepoPath::new(DEFAULT_WAIVERS_PATH),
     }
   }
@@ -515,6 +518,28 @@ pub fn strip_jsonc_comments(raw: &str) -> String {
   out
 }
 
+/// Peek `[general].use_gitignore` from raw `tarski.toml` text via typed `serde` deserialization,
+/// defaulting to `IgnorePolicy::RespectGitignore` on missing or malformed manifests.
+#[must_use]
+pub fn peek_ignore_policy(policy_raw: &str) -> IgnorePolicy {
+  let use_gitignore = toml::from_str::<RawIgnorePolicyManifest>(policy_raw)
+    .ok()
+    .and_then(|manifest| manifest.general.use_gitignore)
+    .unwrap_or(true);
+  IgnorePolicy::from_use_gitignore(use_gitignore)
+}
+
+#[derive(Deserialize)]
+struct RawIgnorePolicyManifest {
+  #[serde(default)]
+  general: RawIgnorePolicyGeneral,
+}
+
+#[derive(Default, Deserialize)]
+struct RawIgnorePolicyGeneral {
+  use_gitignore: Option<bool>,
+}
+
 #[must_use]
 pub(crate) fn target_matches_path(target: &TargetSpec, relative_path: &str) -> bool {
   let norm = canonical_relative_cow(relative_path);
@@ -606,6 +631,10 @@ fn parse_project_manifest(
 
 fn default_project_manifest_path() -> RepoPath {
   RepoPath::new(DEFAULT_PROJECT_MANIFEST)
+}
+
+const fn default_use_gitignore() -> bool {
+  true
 }
 
 fn default_proofs_dir() -> String {

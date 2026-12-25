@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::config::load_config_from_vfs;
 use super::diagnostics::RepoPath;
-use super::vfs::RepoVfs;
+use super::vfs::{IgnoreMatcher, IgnorePolicy, RepoVfs};
 use super::{
   CheckDomain,
   check_file,
@@ -11,6 +11,7 @@ use super::{
   check_vfs_raw,
   fix_file_in_vfs,
   fix_vfs_domains,
+  resolve_proof_links_in_file,
   watched_inputs,
 };
 
@@ -451,4 +452,66 @@ types = []
       watched.exact_files
     );
   }
+  assert!(!watched.exact_files.contains(".gitignore"));
+  assert!(watched.workspace_globs.contains("**/.gitignore"), "{:?}", watched.workspace_globs);
+
+  let disabled_policy = format!("{MINIMAL_POLICY}use_gitignore = false\n");
+  let disabled_vfs = RepoVfs::from_utf8_memory([("tarski.toml", disabled_policy.as_str())]);
+  let disabled_config = load_config_from_vfs(&disabled_vfs).unwrap();
+  let disabled_watched = watched_inputs(&disabled_config);
+  assert!(!disabled_watched.exact_files.contains(".gitignore"));
+  assert!(!disabled_watched.workspace_globs.contains("**/.gitignore"));
+}
+
+#[test]
+fn single_file_entrypoints_match_check_vfs_raw_on_tracked_files_and_skip_absent_paths() {
+  let dirty_rust = "/// `proof-ref: math_01#alpha`\n#[derive(Serialize, Clone)]\npub struct Item;\n// TODO: tracked\n";
+  let vfs = RepoVfs::from_utf8_memory([
+    ("tarski.toml", MINIMAL_POLICY),
+    (".gitignore", "generated/\n*.gen.rs\n"),
+    ("docs/proofs/math_01_demo.md", "# Demo\n\n## Alpha\n\nBody.\n"),
+    ("generated/tracked.rs", dirty_rust),
+  ]);
+  let config = load_config_from_vfs(&vfs).unwrap();
+  let waivers = BTreeMap::new();
+
+  let matcher = IgnoreMatcher::from_vfs(&vfs, IgnorePolicy::RespectGitignore);
+  let absent_ignored = RepoPath::new("generated/untracked.rs");
+  assert!(matcher.is_ignored_in(&vfs, &absent_ignored));
+  assert_eq!(check_file(&vfs, &config, &absent_ignored).unwrap(), Vec::new());
+  assert_eq!(
+    fix_file_in_vfs(&vfs, &config, &absent_ignored, &waivers).unwrap(),
+    (String::new(), Vec::new())
+  );
+  assert_eq!(resolve_proof_links_in_file(&vfs, &config, &absent_ignored).unwrap(), Vec::new());
+
+  let tracked_path = RepoPath::new("generated/tracked.rs");
+  assert!(matcher.matches_rule(&tracked_path));
+  assert!(!matcher.is_ignored_in(&vfs, &tracked_path));
+  let file_diagnostics = check_file(&vfs, &config, &tracked_path).unwrap();
+  let mut batch_diagnostics: Vec<_> = check_vfs_raw(&vfs, &config)
+    .unwrap()
+    .into_iter()
+    .filter(|diagnostic| diagnostic.file == tracked_path)
+    .collect();
+  batch_diagnostics.sort();
+  batch_diagnostics.dedup();
+  assert!(!file_diagnostics.is_empty(), "tracked file in VFS must remain checked");
+  assert_eq!(file_diagnostics, batch_diagnostics);
+  assert_ne!(resolve_proof_links_in_file(&vfs, &config, &tracked_path).unwrap(), Vec::new());
+  let (fixed_tracked, _) = fix_file_in_vfs(&vfs, &config, &tracked_path, &waivers).unwrap();
+  assert!(fixed_tracked.contains("#[derive(Clone, Serialize)]"), "{fixed_tracked}");
+
+  assert_eq!(
+    crate::config::peek_ignore_policy("[general]\nuse_gitignore = false\n"),
+    IgnorePolicy::SkipGitignore
+  );
+  assert_eq!(
+    crate::config::peek_ignore_policy("[general]\nuse_gitignore = true\n"),
+    IgnorePolicy::RespectGitignore
+  );
+  assert_eq!(
+    crate::config::peek_ignore_policy("[general\nbroken = "),
+    IgnorePolicy::RespectGitignore
+  );
 }

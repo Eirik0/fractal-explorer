@@ -1,24 +1,38 @@
 //! In-memory and disk-backed repository snapshot (`RepoVfs`) isolating analyzers from `std::fs`.
 
+mod gitignore;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
+pub(crate) use self::gitignore::IGNORED_WALK_DIRS;
+use self::gitignore::{GitignoreMatcher, has_ignored_walk_segment};
 use crate::diagnostics::{RepoPath, TarskiError, canonical_relative_cow, normalize_relative_path};
 
-pub(crate) const IGNORED_WALK_DIRS: &[&str] = &[
-  ".cache",
-  ".git",
-  ".hypothesis",
-  ".pytest_cache",
-  ".ruff_cache",
-  ".rumdl_cache",
-  ".venv",
-  "__pycache__",
-  "node_modules",
-  "target",
-];
+pub const GITIGNORE_FILE_NAME: &str = ".gitignore";
+pub(crate) const GITIGNORE_WATCH_GLOB: &str = "**/.gitignore";
+
+/// Explicit `.gitignore` filtering policy injected into `IgnoreMatcher::from_vfs` and disk walkers.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum IgnorePolicy {
+  #[default]
+  RespectGitignore,
+  SkipGitignore,
+}
+
+impl IgnorePolicy {
+  #[must_use]
+  pub const fn from_use_gitignore(use_gitignore: bool) -> Self {
+    if use_gitignore { Self::RespectGitignore } else { Self::SkipGitignore }
+  }
+
+  #[must_use]
+  pub const fn uses_gitignore(self) -> bool {
+    matches!(self, Self::RespectGitignore)
+  }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct RepoVfs {
@@ -29,16 +43,6 @@ pub struct RepoVfs {
 }
 
 impl RepoVfs {
-  /// Snapshot all non-ignored files under `repo_root` into memory.
-  ///
-  /// # Errors
-  ///
-  /// Returns `TarskiError::Io` when directory traversal or file reads fail.
-  pub fn from_disk(repo_root: &Path) -> Result<Self, TarskiError> {
-    let repo_files = walk_repo_files(repo_root)?;
-    Self::from_disk_paths(repo_root, &repo_files)
-  }
-
   /// Snapshot an explicit list of repo-relative files from disk.
   ///
   /// # Errors
@@ -95,7 +99,9 @@ impl RepoVfs {
     empty_dirs.sort();
     empty_dirs.dedup();
     for dir in &empty_dirs {
-      insert_repo_dir_and_ancestors(&mut self.dirs, dir);
+      if self.dirs.insert(dir.clone()) {
+        insert_dir_and_ancestors(&mut self.dirs, dir.parent_dir());
+      }
     }
     self.empty_dirs = empty_dirs;
     self
@@ -184,14 +190,68 @@ impl RepoVfs {
   }
 }
 
+/// Compiled repository `.gitignore` and `IGNORED_WALK_DIRS` matcher paired with an `IgnorePolicy`.
+///
+/// Decoupled from `RepoVfs` so CLI snapshots pay zero compilation overhead and transient overlays
+/// never mutate ignore decisions.
+#[derive(Clone, Debug, Default)]
+pub struct IgnoreMatcher {
+  policy: IgnorePolicy,
+  matcher: Arc<GitignoreMatcher>,
+}
+
+impl IgnoreMatcher {
+  /// Compile all `.gitignore` files present in `vfs` under `policy`.
+  #[must_use]
+  pub fn from_vfs(vfs: &RepoVfs, policy: IgnorePolicy) -> Self {
+    let matcher = if policy.uses_gitignore() {
+      build_gitignore_from_vfs(vfs)
+    } else {
+      Arc::new(GitignoreMatcher::new())
+    };
+    Self { policy, matcher }
+  }
+
+  /// Return the active `IgnorePolicy` with which this matcher was compiled.
+  #[must_use]
+  pub const fn policy(&self) -> IgnorePolicy {
+    self.policy
+  }
+
+  /// Return `true` when `path` is ignored against repository snapshot `vfs`, honoring Git
+  /// tracked-file precedence (files already tracked in `vfs` remain checked unless they traverse
+  /// `.git` or `IGNORED_WALK_DIRS`).
+  #[must_use]
+  pub fn is_ignored_in(&self, vfs: &RepoVfs, path: &RepoPath) -> bool {
+    is_ignored_walk_path(path) || (!vfs.is_file(path) && self.matches_rule(path))
+  }
+
+  /// Return `true` when `path` traverses `.git` or `IGNORED_WALK_DIRS`, or matches an active
+  /// `.gitignore` rule (pure rule evaluation independent of snapshot membership).
+  #[must_use]
+  pub fn matches_rule(&self, path: &RepoPath) -> bool {
+    self.matcher.is_path_ignored(path.as_str(), false)
+  }
+}
+
+/// Return `true` when `path` traverses `.git` or any statically pruned `IGNORED_WALK_DIRS` segment.
+#[must_use]
+pub fn is_ignored_walk_path(path: &RepoPath) -> bool {
+  has_ignored_walk_segment(path.as_str(), false)
+}
+
 /// Recursively discover non-ignored repository files on disk in sorted POSIX order.
 ///
 /// # Errors
 ///
 /// Returns `TarskiError::Io` when directory traversal fails.
-pub fn walk_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, TarskiError> {
+pub fn walk_repo_files(
+  repo_root: &Path,
+  ignore_policy: IgnorePolicy,
+) -> Result<Vec<RepoPath>, TarskiError> {
+  let mut walk = DiskWalkContext { ignore_policy, matcher: GitignoreMatcher::new() };
   let mut repo_files = Vec::new();
-  walk_dir_recursive(repo_root, repo_root, &mut repo_files)?;
+  walk_dir_recursive(&mut walk, repo_root, "", &mut repo_files)?;
   repo_files.sort();
   repo_files.dedup();
   Ok(repo_files)
@@ -206,17 +266,164 @@ pub fn walk_repo_files(repo_root: &Path) -> Result<Vec<RepoPath>, TarskiError> {
 pub fn scan_empty_dirs_on_disk(
   repo_root: &Path,
   checked_dir_roots: &BTreeSet<RepoPath>,
+  ignore_policy: IgnorePolicy,
 ) -> Result<Vec<RepoPath>, TarskiError> {
+  let use_gitignore = ignore_policy.uses_gitignore();
+  let mut root_matcher = GitignoreMatcher::new();
+  if use_gitignore {
+    load_dir_gitignore(repo_root, "", &mut root_matcher);
+  }
   let mut empty = Vec::new();
   for watch in checked_dir_roots {
     let root_dir = repo_root.join(watch);
-    if root_dir.is_dir() {
-      let _has_content = collect_empty_dirs_recursive(repo_root, &root_dir, &mut empty)?;
+    if !root_dir.is_dir() {
+      continue;
     }
+    let mut walk = DiskWalkContext { ignore_policy, matcher: root_matcher.clone() };
+    if use_gitignore {
+      load_ancestor_gitignores(repo_root, watch.parent_dir(), &mut walk.matcher);
+    }
+    if walk.matcher.is_path_ignored(watch.as_str(), true) {
+      continue;
+    }
+    let _has_content =
+      collect_empty_dirs_recursive(&mut walk, &root_dir, watch.as_str(), &mut empty)?;
   }
   empty.sort();
   empty.dedup();
   Ok(empty)
+}
+
+struct DiskWalkContext {
+  ignore_policy: IgnorePolicy,
+  matcher: GitignoreMatcher,
+}
+
+fn walk_dir_recursive(
+  walk: &mut DiskWalkContext,
+  current: &Path,
+  current_relative: &str,
+  out: &mut Vec<RepoPath>,
+) -> Result<(), TarskiError> {
+  let saved_rules = walk.matcher.rule_count();
+  if walk.ignore_policy.uses_gitignore() {
+    load_dir_gitignore(current, current_relative, &mut walk.matcher);
+  }
+  let entries = fs::read_dir(current)
+    .map_err(|source| TarskiError::Io { path: current.to_path_buf(), source })?;
+  let mut children: Vec<(PathBuf, fs::FileType)> = Vec::new();
+  for entry in entries {
+    let entry = entry.map_err(|source| TarskiError::Io { path: current.to_path_buf(), source })?;
+    let path = entry.path();
+    let file_type =
+      entry.file_type().map_err(|source| TarskiError::Io { path: path.clone(), source })?;
+    children.push((path, file_type));
+  }
+  children.sort_by(|left, right| left.0.cmp(&right.0));
+  for (path, file_type) in children {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+      continue;
+    };
+    let child_relative = join_relative(current_relative, name);
+    if file_type.is_dir() {
+      if !walk.matcher.is_entry_ignored(&child_relative, true) {
+        walk_dir_recursive(walk, &path, &child_relative, out)?;
+      }
+    } else if file_type.is_file()
+      && !walk.matcher.is_entry_ignored(&child_relative, false)
+      && let Ok(repo_path) = RepoPath::try_new(&child_relative)
+    {
+      out.push(repo_path);
+    }
+  }
+  walk.matcher.truncate(saved_rules);
+  Ok(())
+}
+
+fn collect_empty_dirs_recursive(
+  walk: &mut DiskWalkContext,
+  dir: &Path,
+  current_relative: &str,
+  empty_dirs: &mut Vec<RepoPath>,
+) -> Result<bool, TarskiError> {
+  let saved_rules = walk.matcher.rule_count();
+  if walk.ignore_policy.uses_gitignore() {
+    load_dir_gitignore(dir, current_relative, &mut walk.matcher);
+  }
+  let entries =
+    fs::read_dir(dir).map_err(|source| TarskiError::Io { path: dir.to_path_buf(), source })?;
+  let mut has_any_content = false;
+  let mut child_dirs: Vec<(PathBuf, String)> = Vec::new();
+  for entry in entries {
+    let entry = entry.map_err(|source| TarskiError::Io { path: dir.to_path_buf(), source })?;
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let child_relative = join_relative(current_relative, &name);
+    let path = entry.path();
+    let file_type =
+      entry.file_type().map_err(|source| TarskiError::Io { path: path.clone(), source })?;
+    let is_dir = file_type.is_dir();
+    if walk.matcher.is_entry_ignored(&child_relative, is_dir) {
+      has_any_content = true;
+      continue;
+    }
+    if is_dir {
+      child_dirs.push((path, child_relative));
+    } else {
+      has_any_content = true;
+    }
+  }
+  child_dirs.sort_by(|left, right| left.0.cmp(&right.0));
+  for (sub, sub_relative) in child_dirs {
+    if collect_empty_dirs_recursive(walk, &sub, &sub_relative, empty_dirs)? {
+      has_any_content = true;
+    }
+  }
+  if !has_any_content && let Ok(repo_dir) = RepoPath::try_new(current_relative) {
+    empty_dirs.push(repo_dir);
+  }
+  walk.matcher.truncate(saved_rules);
+  Ok(has_any_content)
+}
+
+fn load_ancestor_gitignores(repo_root: &Path, parent_dir: &str, matcher: &mut GitignoreMatcher) {
+  if parent_dir.is_empty() {
+    return;
+  }
+  let mut prefix = String::new();
+  for segment in parent_dir.split('/') {
+    if !prefix.is_empty() {
+      prefix.push('/');
+    }
+    prefix.push_str(segment);
+    load_dir_gitignore(&repo_root.join(&prefix), &prefix, matcher);
+  }
+}
+
+fn load_dir_gitignore(dir: &Path, relative_dir: &str, matcher: &mut GitignoreMatcher) {
+  let ignore_file = dir.join(GITIGNORE_FILE_NAME);
+  if ignore_file.is_file()
+    && let Ok(contents) = fs::read_to_string(&ignore_file)
+  {
+    matcher.push_gitignore_str(relative_dir, &contents);
+  }
+}
+
+fn build_gitignore_from_vfs(vfs: &RepoVfs) -> Arc<GitignoreMatcher> {
+  let mut ignore_entries: Vec<&RepoPath> =
+    vfs.files().iter().filter(|path| path.file_name() == GITIGNORE_FILE_NAME).collect();
+  ignore_entries.sort_by_key(|path| (path.as_str().len(), path.as_str()));
+
+  let mut matcher = GitignoreMatcher::new();
+  for path in ignore_entries {
+    if let Ok(contents) = vfs.read_utf8(path) {
+      matcher.push_gitignore_str(path.parent_dir(), contents);
+    }
+  }
+  Arc::new(matcher)
+}
+
+fn join_relative(parent: &str, name: &str) -> String {
+  if parent.is_empty() { name.to_owned() } else { format!("{parent}/{name}") }
 }
 
 fn is_same_or_ancestor_dir(dir: &str, file_path: &str) -> bool {
@@ -234,16 +441,6 @@ fn derive_ancestor_dirs(files: &[RepoPath]) -> BTreeSet<RepoPath> {
   dirs
 }
 
-fn insert_repo_dir_and_ancestors(dirs: &mut BTreeSet<RepoPath>, dir: &RepoPath) {
-  if !dirs.insert(dir.clone()) {
-    return;
-  }
-  let parent = dir.parent_dir();
-  if !parent.is_empty() {
-    insert_dir_and_ancestors(dirs, parent);
-  }
-}
-
 fn insert_dir_and_ancestors(dirs: &mut BTreeSet<RepoPath>, dir: &str) {
   let mut current = dir.trim_end_matches('/');
   while !current.is_empty() {
@@ -253,75 +450,6 @@ fn insert_dir_and_ancestors(dirs: &mut BTreeSet<RepoPath>, dir: &str) {
     dirs.insert(RepoPath::new(current));
     current = current.rsplit_once('/').map_or("", |(parent, _)| parent);
   }
-}
-
-fn walk_dir_recursive(
-  root: &Path,
-  current: &Path,
-  out: &mut Vec<RepoPath>,
-) -> Result<(), TarskiError> {
-  let entries = fs::read_dir(current)
-    .map_err(|source| TarskiError::Io { path: current.to_path_buf(), source })?;
-  let mut children: Vec<PathBuf> = Vec::new();
-  for entry in entries {
-    let entry = entry.map_err(|source| TarskiError::Io { path: current.to_path_buf(), source })?;
-    children.push(entry.path());
-  }
-  children.sort();
-  for path in children {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-      continue;
-    };
-    if path.is_dir() {
-      if !IGNORED_WALK_DIRS.contains(&name) {
-        walk_dir_recursive(root, &path, out)?;
-      }
-    } else if path.is_file()
-      && let Ok(relative) = path.strip_prefix(root)
-      && let Ok(repo_path) = RepoPath::try_new(&relative.to_string_lossy())
-    {
-      out.push(repo_path);
-    }
-  }
-  Ok(())
-}
-
-fn collect_empty_dirs_recursive(
-  repo_root: &Path,
-  dir: &Path,
-  empty_dirs: &mut Vec<RepoPath>,
-) -> Result<bool, TarskiError> {
-  let entries =
-    fs::read_dir(dir).map_err(|source| TarskiError::Io { path: dir.to_path_buf(), source })?;
-  let mut has_any_content = false;
-  let mut child_dirs = Vec::new();
-  for entry in entries {
-    let entry = entry.map_err(|source| TarskiError::Io { path: dir.to_path_buf(), source })?;
-    let name = entry.file_name().to_string_lossy().into_owned();
-    if IGNORED_WALK_DIRS.contains(&name.as_str()) {
-      has_any_content = true;
-      continue;
-    }
-    let path = entry.path();
-    if path.is_file() {
-      has_any_content = true;
-    } else if path.is_dir() {
-      child_dirs.push(path);
-    }
-  }
-  child_dirs.sort();
-  for sub in child_dirs {
-    if collect_empty_dirs_recursive(repo_root, &sub, empty_dirs)? {
-      has_any_content = true;
-    }
-  }
-  if !has_any_content
-    && let Ok(relative) = dir.strip_prefix(repo_root)
-    && let Ok(repo_dir) = RepoPath::try_new(&relative.to_string_lossy())
-  {
-    empty_dirs.push(repo_dir);
-  }
-  Ok(has_any_content)
 }
 
 #[cfg(test)]
