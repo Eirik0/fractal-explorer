@@ -126,7 +126,9 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     alongside `if: always()` terminal `ci-gate`, and truthy non-zero values first in GitHub Actions
     `&&`/`||` ternaries (`0` is falsy in Actions expressions).
   - Keep exact `X.Y.Z` tool versions synchronized across `mise.toml` + 4-OS `mise.lock`,
-    `rust-toolchain.toml` (with `.github/actions/setup-rust` defaulting `toolchain` to `""`),
-    `.github/ci.toml` (which compiles both `ci.yaml` and `cache-warm.yaml` on `just fix`), and
-    `.github/workflows/release.yaml` (plus `.github/actions/setup-tarski/action.yaml`
-    `actions/cache` SHA parity; see `.agents/skills/dependency-upkeep/SKILL.md`).
+    `rust-toolchain.toml` (projected by `tools/ci/config.py` into `RUST_STABLE_TOOLCHAIN` and
+    explicit `components`/`targets` for `.github/actions/setup-rust`), `.github/ci.toml` (which
+    compiles both `ci.yaml` and `cache-warm.yaml` on `just fix`), and
+    `.github/workflows/release.yaml` (carrying `RUST_STABLE_TOOLCHAIN` in `env:`, plus
+    `.github/actions/setup-tarski/action.yaml` `actions/cache` SHA parity; see
+    `.agents/skills/dependency-upkeep/SKILL.md`).

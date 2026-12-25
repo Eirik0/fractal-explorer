@@ -40,6 +40,7 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
   } <= set(by_id)
   assert ".github/workflows/cache-warm.yaml" in by_id["check-ci"].input_files
   assert ".github/workflows/release.yaml" in by_id["check-ci"].input_files
+  assert "rust-toolchain.toml" in by_id["check-ci"].input_files
   assert {
     "check-bundle",
     "check-miri",

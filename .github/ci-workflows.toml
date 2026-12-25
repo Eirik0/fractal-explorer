@@ -136,7 +136,7 @@ checks = ["check-mutants-tarski"]
 [cache_warm]
 name = "🔥 Cache Warm"
 branches = ["main"]
-env = ["CARGO_TERM_COLOR", "PYTHON_VERSION", "RUST_NIGHTLY_TOOLCHAIN"]
+env = ["CARGO_TERM_COLOR", "PYTHON_VERSION", "RUST_NIGHTLY_TOOLCHAIN", "RUST_STABLE_TOOLCHAIN"]
 paths = [
   ".github/actions/setup-rust/**",
   ".github/actions/setup-tarski/**",

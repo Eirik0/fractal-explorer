@@ -26,6 +26,7 @@ env:
   NODE_VERSION: "26.13.1"
   PYTHON_VERSION: "3.15.3"
   RUST_NIGHTLY_TOOLCHAIN: "nightly-2026-12-03"
+  RUST_STABLE_TOOLCHAIN: "1.100.1"
 
 jobs:
   plan:
@@ -94,9 +95,12 @@ jobs:
           install-deps: "false"
       - name: 🦀 Set up Rust stable
         uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
       - name: 🏗️ Build UI and stamped release binary
         env:
           FRACTAL_EXPLORER_VERSION: ${{ needs.plan.outputs.version }}
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_STABLE_TOOLCHAIN }}
         run: |
           npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
           npx vite build --config fractal-explorer-ui/src/web/vite.config.ts

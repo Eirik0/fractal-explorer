@@ -545,3 +545,62 @@ def test_conftest_isolates_unmarked_tests_from_live_repo_root() -> None:
     text=True,
   )
   assert probe.returncode == 0, probe.stdout + probe.stderr
+
+
+def test_rust_toolchain_projection_rejects_manual_env_or_missing_manifest(
+  tmp_path: Path,
+) -> None:
+  _write_minimal_repo(tmp_path, "")
+  for action in ("setup-rust", "setup-tarski"):
+    action_dir = tmp_path / ".github" / "actions" / action
+    action_dir.mkdir(parents=True, exist_ok=True)
+    (action_dir / "action.yaml").write_text(f"name: {action}\n", encoding="utf-8")
+
+  missing_rust_ci = (
+    MINIMAL_TOML_HEADER
+    + """
+[toolchains.rust]
+name = "Setup Rust"
+uses = "$/.github/actions/setup-rust"
+
+[[jobs]]
+id = "lint"
+emoji = "🦀"
+toolchains = ["node", "rust"]
+paths = ["@node"]
+step_name = "Lint"
+run = ["echo ok"]
+
+[[lanes]]
+id = "rust"
+emoji = "🦀"
+runners = ["ubuntu"]
+checks = ["lint"]
+"""
+  )
+  with pytest.raises(ValueError, match=r"rust-toolchain\.toml is missing"):
+    config.parse_config(missing_rust_ci, repo_root=tmp_path, project_toml="")
+
+  missing_tarski_ci = missing_rust_ci.replace("setup-rust", "setup-tarski")
+  with pytest.raises(ValueError, match=r"rust-toolchain\.toml is missing"):
+    config.parse_config(missing_tarski_ci, repo_root=tmp_path, project_toml="")
+
+  toolchain_file = tmp_path / "rust-toolchain.toml"
+  toolchain_file.write_text('[toolchain]\nchannel = ""\n', encoding="utf-8")
+  with pytest.raises(ValueError, match=r"\[toolchain\]\.channel must be a non-empty string"):
+    config.parse_config(missing_rust_ci, repo_root=tmp_path, project_toml="")
+
+  toolchain_file.write_text(
+    '[toolchain]\nchannel = "1.100.1"\ncomponents = "clippy"\n',
+    encoding="utf-8",
+  )
+  with pytest.raises(ValueError, match=r"\[toolchain\]\.components must be a list"):
+    config.parse_config(missing_rust_ci, repo_root=tmp_path, project_toml="")
+
+  toolchain_file.write_text('[toolchain]\nchannel = "1.100.1"\n', encoding="utf-8")
+  manual_env_ci = missing_rust_ci.replace(
+    'NODE_VERSION = "26.13.1"',
+    'NODE_VERSION = "26.13.1"\nRUST_STABLE_TOOLCHAIN = "1.100.1"',
+  )
+  with pytest.raises(ValueError, match=r"must not declare env\.RUST_STABLE_TOOLCHAIN"):
+    config.parse_config(manual_env_ci, repo_root=tmp_path, project_toml="")

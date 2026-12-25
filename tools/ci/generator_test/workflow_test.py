@@ -443,6 +443,55 @@ run = ["echo warming"]
   assert "out of date" in drift
 
 
+def test_render_workflow_rejects_tarski_consumer_without_rust_stable_toolchain(
+  tmp_path: Path,
+) -> None:
+  (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
+  (tmp_path / ".github" / "workflows").mkdir(parents=True)
+  (tmp_path / ".github" / "ci.toml").write_text("", encoding="utf-8")
+  (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
+  (tmp_path / ".github" / "actions" / "setup-node" / "action.yaml").write_text(
+    "name: node\n", encoding="utf-8"
+  )
+  parsed = config.parse_config(
+    MINIMAL_TOML_HEADER
+    + """
+[[jobs]]
+id = "check-s0"
+emoji = "🏛️"
+toolchains = ["node"]
+produces_tool = "tarski"
+paths = ["@node"]
+step_name = "S0"
+run = ["echo s0"]
+
+[[jobs]]
+id = "check-consumer"
+emoji = "📏"
+tool_deps = ["tarski"]
+paths = ["@node"]
+step_name = "Consumer"
+run = ["echo consumer"]
+
+[[lanes]]
+id = "s0-tarski"
+emoji = "🏛️"
+runners = ["ubuntu"]
+checks = ["check-s0"]
+
+[[lanes]]
+id = "tarski"
+emoji = "🧭"
+runners = ["ubuntu"]
+checks = ["check-consumer"]
+""",
+    repo_root=tmp_path,
+    project_toml="",
+  )
+  with pytest.raises(ValueError, match=r"RUST_STABLE_TOOLCHAIN"):
+    generator.render_workflow(parsed)
+
+
 @settings(max_examples=40)
 @given(
   hazard=st.one_of(

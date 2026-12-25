@@ -186,7 +186,7 @@ uses = "$/.github/actions/setup-tarski"
 [cache_warm]
 name = "Cache Warm"
 branches = ["main"]
-env = ["RUST_NIGHTLY_TOOLCHAIN"]
+env = ["RUST_NIGHTLY_TOOLCHAIN", "RUST_STABLE_TOOLCHAIN"]
 paths = ["Cargo.toml", "rust-toolchain.toml", "src/**"]
 
 [[cache_warm.jobs]]
@@ -269,11 +269,24 @@ run = ['cargo +"$RUST_NIGHTLY_TOOLCHAIN" miri setup']
       r"hashFiles input 'src/\*\*' is not covered",
     ),
     (
-      valid_warm.replace('env = ["RUST_NIGHTLY_TOOLCHAIN"]', "env = []"),
+      valid_warm.replace(
+        'env = ["RUST_NIGHTLY_TOOLCHAIN", "RUST_STABLE_TOOLCHAIN"]',
+        'env = ["RUST_STABLE_TOOLCHAIN"]',
+      ),
       "references env 'RUST_NIGHTLY_TOOLCHAIN' missing from cache_warm.env",
     ),
     (
-      valid_warm.replace('env = ["RUST_NIGHTLY_TOOLCHAIN"]', 'env = ["NO_SUCH_ENV"]'),
+      valid_warm.replace(
+        'env = ["RUST_NIGHTLY_TOOLCHAIN", "RUST_STABLE_TOOLCHAIN"]',
+        'env = ["RUST_NIGHTLY_TOOLCHAIN"]',
+      ),
+      "references env 'RUST_STABLE_TOOLCHAIN' missing from cache_warm.env",
+    ),
+    (
+      valid_warm.replace(
+        'env = ["RUST_NIGHTLY_TOOLCHAIN", "RUST_STABLE_TOOLCHAIN"]',
+        'env = ["NO_SUCH_ENV"]',
+      ),
       "unknown top-level env key 'NO_SUCH_ENV'",
     ),
     (

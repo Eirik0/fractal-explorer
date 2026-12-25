@@ -25,6 +25,7 @@ env:
   NODE_VERSION: 26.13.1
   PYTHON_VERSION: 3.15.3
   RUST_NIGHTLY_TOOLCHAIN: nightly-2026-12-03
+  RUST_STABLE_TOOLCHAIN: 1.100.1
   UV_VERSION: 0.13.13
 
 jobs:
@@ -126,6 +127,9 @@ jobs:
         id: setup-rust-tarski
         uses: $/.github/actions/setup-rust
         with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
           cache-shared-key: tarski-debug
           cache-workspaces: tools/tarski -> target
       - name: 🧪 Set up cargo-nextest
@@ -165,6 +169,9 @@ jobs:
         id: setup-rust-tarski
         uses: $/.github/actions/setup-rust
         with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
           cache-shared-key: tarski-debug
           cache-workspaces: tools/tarski -> target
       - name: 🧪 Set up cargo-nextest
@@ -204,6 +211,9 @@ jobs:
         id: setup-rust-tarski
         uses: $/.github/actions/setup-rust
         with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
           cache-shared-key: tarski-debug
           cache-workspaces: tools/tarski -> target
       - name: 🧪 Set up cargo-nextest
@@ -251,6 +261,8 @@ jobs:
       - name: 🏛️ Set up prebuilt tarski
         id: setup-tarski
         uses: $/.github/actions/setup-tarski
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
       - name: 🧭 Verify topology, contracts, and proof-ref parity (tarski)
         id: check-architecture
         if: |
@@ -631,6 +643,8 @@ jobs:
       - name: 🏛️ Set up prebuilt tarski
         id: setup-tarski
         uses: $/.github/actions/setup-tarski
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
       - name: 🐍 Set up Python
         id: setup-python
         uses: $/.github/actions/setup-python
@@ -668,6 +682,8 @@ jobs:
       - name: 🏛️ Set up prebuilt tarski
         id: setup-tarski
         uses: $/.github/actions/setup-tarski
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
       - name: 🐍 Set up Python
         id: setup-python
         uses: $/.github/actions/setup-python
@@ -705,6 +721,8 @@ jobs:
       - name: 🏛️ Set up prebuilt tarski
         id: setup-tarski
         uses: $/.github/actions/setup-tarski
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
       - name: 🐍 Set up Python
         id: setup-python
         uses: $/.github/actions/setup-python
@@ -748,6 +766,10 @@ jobs:
           needs.determine-which-jobs.outputs.check-doc-rust == 'true' ||
           needs.determine-which-jobs.outputs.check-tests-rust == 'true'
         uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
       - name: 🛡️ Set up cargo-deny
         id: setup-cargo-deny
         if: needs.determine-which-jobs.outputs.check-deny == 'true'
@@ -863,6 +885,10 @@ jobs:
       - name: 🦀 Set up Rust stable
         id: setup-rust
         uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
       - name: 🧪 Set up cargo-nextest
         id: setup-cargo-nextest
         if: needs.determine-which-jobs.outputs.check-tests-rust == 'true'
@@ -926,6 +952,10 @@ jobs:
       - name: 🦀 Set up Rust stable
         id: setup-rust
         uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
       - name: 🧪 Set up cargo-nextest
         id: setup-cargo-nextest
         if: needs.determine-which-jobs.outputs.check-tests-rust == 'true'
@@ -997,9 +1027,15 @@ jobs:
       - name: 🏛️ Set up prebuilt tarski
         id: setup-tarski
         uses: $/.github/actions/setup-tarski
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
       - name: 🦀 Set up Rust stable
         id: setup-rust
         uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
       - name: 🔬 Run release numerical deep oracles and native symbol audits
         run: |
           cargo test --locked --profile release-symbols -p fractal_engine --test it --features deep-tests
@@ -1028,9 +1064,15 @@ jobs:
       - name: 🏛️ Set up prebuilt tarski
         id: setup-tarski
         uses: $/.github/actions/setup-tarski
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
       - name: 🦀 Set up Rust stable
         id: setup-rust
         uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
       - name: 🔬 Run release numerical deep oracles and native symbol audits
         run: |
           cargo test --locked --profile release-symbols -p fractal_engine --test it --features deep-tests
@@ -1059,9 +1101,15 @@ jobs:
       - name: 🏛️ Set up prebuilt tarski
         id: setup-tarski
         uses: $/.github/actions/setup-tarski
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
       - name: 🦀 Set up Rust stable
         id: setup-rust
         uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
       - name: 🔬 Run release numerical deep oracles and native symbol audits
         run: |
           cargo test --locked --profile release-symbols -p fractal_engine --test it --features deep-tests
@@ -1090,6 +1138,8 @@ jobs:
       - name: 🏛️ Set up prebuilt tarski
         id: setup-tarski
         uses: $/.github/actions/setup-tarski
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
       - name: 🐍 Set up Python
         id: setup-python
         uses: $/.github/actions/setup-python
@@ -1117,6 +1167,9 @@ jobs:
         id: setup-rust-wasm-audit
         uses: $/.github/actions/setup-rust
         with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
           cache-workspaces: . -> target/wasm-audit
       - name: 🕸️ Run WebAssembly release-symbols audits
         run: |
@@ -1177,6 +1230,10 @@ jobs:
       - name: 🦀 Set up Rust stable
         id: setup-rust
         uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
       - name: 📦 Build production UI and embedded release server
         run: |
           npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
@@ -1205,6 +1262,10 @@ jobs:
       - name: 🦀 Set up Rust stable
         id: setup-rust
         uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
       - name: 📦 Build production UI and embedded release server
         run: |
           npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
@@ -1233,6 +1294,10 @@ jobs:
       - name: 🦀 Set up Rust stable
         id: setup-rust
         uses: $/.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
       - name: 📦 Build production UI and embedded release server
         run: |
           npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
@@ -1264,6 +1329,9 @@ jobs:
         id: setup-rust-base
         uses: $/.github/actions/setup-rust
         with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
           cache: "false"
       - name: 🧪 Set up cargo-nextest
         id: setup-cargo-nextest
@@ -1309,6 +1377,9 @@ jobs:
         id: setup-rust-tarski-restore
         uses: $/.github/actions/setup-rust
         with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+          components: clippy
+          targets: wasm32-unknown-unknown
           cache-shared-key: tarski-debug
           cache-save: "false"
           cache-workspaces: tools/tarski -> target

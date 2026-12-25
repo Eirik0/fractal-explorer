@@ -52,19 +52,22 @@ update all four surfaces in lockstep in a single commit (`tarski` `toolchain-par
    `tools/tasks/mutants.py` (install locally via
    `cargo install --locked cargo-mutants --version <pinned>`).
 2. **`rust-toolchain.toml`:** Update `channel = "X.Y.Z"` (keeping `components = ["clippy"]` and
-   `targets = ["wasm32-unknown-unknown"]`). `.github/actions/setup-rust/action.yaml` defaults
-   `inputs.toolchain` to `""` so `ci.yaml` and `release.yaml` inherit `rust-toolchain.toml`
-   automatically.
+   `targets = ["wasm32-unknown-unknown"]`). `tools/ci/config.py` reads `rust-toolchain.toml` via
+   standard-library `tomllib` and projects `RUST_STABLE_TOOLCHAIN` (plus explicit `components` and
+   `targets`) into generated `.github/workflows/ci.yaml` and `.github/workflows/cache-warm.yaml`
+   when you run `just fix`; `.github/actions/setup-rust/action.yaml` requires an explicit
+   `toolchain` input.
 3. **`.github/ci.toml` (+ `just fix`):** Update matching `[toolchains.*.with]` versions (`node`,
    `python`, `uv`, `just`, `cargo-deny`, `cargo-nextest`) and full 40-char Action commit SHAs with
    `comment = "vX.Y.Z"` (keeping `taiki-e/install-action >= v2.90.19` for Windows `7z` `.zip`
    fallback), then run `just fix` to recompile `.github/workflows/ci.yaml` and
    `.github/workflows/cache-warm.yaml`.
 4. **`.github/workflows/release.yaml` (and `.github/actions/setup-tarski/action.yaml`):** Update
-   `NODE_VERSION`, `PYTHON_VERSION`, `RUST_NIGHTLY_TOOLCHAIN`, and any Action 40-char commit SHAs +
-   `# vX.Y.Z` comments to match `.github/ci.toml` identically (`actions/cache/{restore,save}` SHAs
-   in `setup-tarski/action.yaml` must stay aligned with `[toolchains.cache-*]` in `.github/ci.toml`,
-   enforced by `tools/ci/config_test/parity_test.py`).
+   `NODE_VERSION`, `PYTHON_VERSION`, `RUST_NIGHTLY_TOOLCHAIN`, `RUST_STABLE_TOOLCHAIN` (matching
+   `rust-toolchain.toml`, enforced by `tarski` `toolchain-parity`), and any Action 40-char commit
+   SHAs + `# vX.Y.Z` comments to match `.github/ci.toml` identically (`actions/cache/{restore,save}`
+   SHAs in `setup-tarski/action.yaml` must stay aligned with `[toolchains.cache-*]` in
+   `.github/ci.toml`, enforced by `tools/ci/config_test/parity_test.py`).
 
 ## 3. Pinned `RUST_NIGHTLY_TOOLCHAIN` (`rustfmt` + `miri` + Wasm `-Z build-std`) Verification
 

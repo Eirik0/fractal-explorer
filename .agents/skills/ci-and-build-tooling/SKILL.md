@@ -82,15 +82,21 @@ cross-OS CI stay strictly synchronized and drop-in portable.
 
 - **Exact `X.Y.Z` 4-way toolchain parity:** Keep exact `X.Y.Z` versions synchronized across the four
   host-tool surfaces: (1) `mise.toml` + 4-OS `mise.lock` (`linux-arm64`, `linux-x64`, `macos-arm64`,
-  `windows-x64`), (2) `rust-toolchain.toml` (`clippy` + `wasm32-unknown-unknown`, with
-  `.github/actions/setup-rust/action.yaml` defaulting `toolchain` to `""`), (3) `.github/ci.toml`
-  (compiling both `ci.yaml` and `cache-warm.yaml` on `just fix`), and (4)
-  `.github/workflows/release.yaml` (plus locked Python dev tools in `pyproject.toml` + `uv.lock`).
-  `tarski` `toolchain-parity` enforces semver parity across `mise.toml`, `rust-toolchain.toml`,
-  `.github/ci.toml`, and `.github/workflows/release.yaml`, while
-  `tools/ci/config_test/parity_test.py` additionally enforces 4-OS `mise.lock`, installed tool pins,
-  `actions/cache` SHA parity with `.github/actions/setup-tarski/action.yaml`, and compiled
-  `.github/workflows/cache-warm.yaml` parity.
+  `windows-x64`), (2) `rust-toolchain.toml` (`clippy` + `wasm32-unknown-unknown`, parsed via
+  standard-library `tomllib` in `tools/ci/config.py` to project `RUST_STABLE_TOOLCHAIN`,
+  `components`, and `targets` into generated `ci.yaml` and `cache-warm.yaml`;
+  `.github/actions/setup-rust/action.yaml` requires an explicit `toolchain` input with zero Bash
+  TOML parsing, and `.github/actions/setup-tarski/action.yaml` passes bare `toolchain` +
+  `RUSTUP_TOOLCHAIN` so cache-miss fallback builds skip unnecessary `clippy`/`wasm32` downloads),
+  (3) `.github/ci.toml` (compiling both `ci.yaml` and `cache-warm.yaml` on `just fix`), and (4)
+  `.github/workflows/release.yaml` (carrying `RUST_STABLE_TOOLCHAIN` in `env:`, plus locked Python
+  dev tools in `pyproject.toml` + `uv.lock`). `tarski` `toolchain-parity` enforces exact semver
+  parity across `mise.toml`, `rust-toolchain.toml`, `.github/ci.toml`, and
+  `.github/workflows/release.yaml` (including `rust-toolchain.toml` <-> `release.yaml`
+  `RUST_STABLE_TOOLCHAIN` lockstep), while `tools/ci/config_test/parity_test.py` additionally
+  enforces 4-OS `mise.lock`, installed tool pins, `actions/cache` SHA parity with
+  `.github/actions/setup-tarski/action.yaml`, and compiled `.github/workflows/cache-warm.yaml`
+  parity.
 - **Binary-only `justfile` & `just --dump` CI parity:** Keep
   `[windows] set shell := ["cmd.exe", "/d", "/c"]` (`just >= 1.57.0`) and restrict every recipe
   command line to an unquoted binary name with double-quoted glob/config arguments (zero shell

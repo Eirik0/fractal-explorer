@@ -226,12 +226,28 @@ def test_mutants_ci_cache_sharing_and_setup_rust_inputs() -> None:
     if job.id in {"check-tarski", "check-lint-rust", "check-mutants", "check-mutants-tarski"}
   }
   assert rust_with_by_job["check-tarski"] == {
+    "toolchain": "${{ env.RUST_STABLE_TOOLCHAIN }}",
+    "components": "clippy",
+    "targets": "wasm32-unknown-unknown",
     "cache-shared-key": "tarski-debug",
     "cache-workspaces": "tools/tarski -> target",
   }
   assert "cache-workspaces" not in rust_with_by_job["check-lint-rust"]
-  assert rust_with_by_job["check-mutants"] == {"cache": "false"}
+  assert rust_with_by_job["check-lint-rust"] == {
+    "toolchain": "${{ env.RUST_STABLE_TOOLCHAIN }}",
+    "components": "clippy",
+    "targets": "wasm32-unknown-unknown",
+  }
+  assert rust_with_by_job["check-mutants"] == {
+    "toolchain": "${{ env.RUST_STABLE_TOOLCHAIN }}",
+    "components": "clippy",
+    "targets": "wasm32-unknown-unknown",
+    "cache": "false",
+  }
   assert rust_with_by_job["check-mutants-tarski"] == {
+    "toolchain": "${{ env.RUST_STABLE_TOOLCHAIN }}",
+    "components": "clippy",
+    "targets": "wasm32-unknown-unknown",
     "cache-shared-key": "tarski-debug",
     "cache-save": "false",
     "cache-workspaces": "tools/tarski -> target",
