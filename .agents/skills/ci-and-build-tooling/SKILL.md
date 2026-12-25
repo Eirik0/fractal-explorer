@@ -121,7 +121,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `[[lanes]]`, Linux-only PR CI lanes plus unified local `just check-mutants` and scoped
   `just check-mutants-tarski` invoking `tools/tasks/mutants.py`), `check-embed` scoped to the host
   server crate, dual-lockfile `check-deny`, and local telemetry `just metrics`), verified via
-  `just --dump --dump-format json` in `tools/ci/generator_test.py` and `tools/ci/detect_test/` plus
+  `just --dump --dump-format json` in `tools/ci/generator_test/` and `tools/ci/detect_test/` plus
   `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and
   `docs/style/**`.
 - **Isolated Stratum `S0` `tools/tarski` & dual-lockfile `cargo-deny`:** Keep `tools/tarski` in root
