@@ -182,7 +182,6 @@ id = "check-architecture"
 emoji = "A"
 toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-tarski"]
 targets = ["*"]
 step_name = "Arch"
 run = ["./tools/tarski/target/debug/tarski check --domain=topology,proofs"]
@@ -192,7 +191,6 @@ id = "check-lint-css"
 emoji = "C"
 toolchains = []
 tool_deps = ["tarski"]
-needs = ["check-format-oxfmt", "check-tarski"]
 targets = ["*"]
 filter_globs = ["**/*.css"]
 step_name = "CSS"
@@ -203,7 +201,6 @@ id = "check-lint-ts"
 emoji = "L"
 toolchains = ["node"]
 tool_deps = ["tarski"]
-needs = ["check-format-oxfmt", "check-tarski"]
 targets = ["*"]
 filter_globs = ["**/*.ts"]
 step_name = "TS"
@@ -213,7 +210,6 @@ run = ["npx oxlint .", "./tools/tarski/target/debug/tarski check --domain=ts"]
 id = "check-types-ts"
 emoji = "Y"
 toolchains = ["node"]
-needs = ["check-lint-ts"]
 targets = ["*"]
 filter_globs = ["**/*.ts"]
 step_name = "TSC"
@@ -223,7 +219,6 @@ run = ["npx tsc -b tools/vscode-tarski/tsconfig.json"]
 id = "check-tests-vsix"
 emoji = "V"
 toolchains = ["node"]
-needs = ["check-types-ts"]
 targets = ["vscode-tarski"]
 step_name = "VSIX"
 run = [
@@ -244,7 +239,6 @@ id = "check-miri"
 emoji = "M"
 tier = "deep"
 toolchains = ["node"]
-needs = ["check-lint-rust"]
 targets = ["core-pkg"]
 step_name = "Miri"
 run = ["cargo +nightly-2026-12-03 miri test --locked --lib -p core_pkg"]
@@ -255,10 +249,34 @@ emoji = "D"
 tier = "deep"
 toolchains = ["node"]
 tool_deps = ["tarski"]
-needs = ["check-tarski", "check-lint-rust"]
 targets = ["core-pkg"]
 step_name = "DeepNative"
 run = ["./tools/tarski/target/debug/tarski check-symbols target/bin"]
+
+[[lanes]]
+id = "s0-tarski"
+emoji = "T"
+runners = ["ubuntu"]
+checks = ["check-tarski"]
+
+[[lanes]]
+id = "tarski"
+emoji = "A"
+runners = ["ubuntu"]
+checks = ["check-architecture", "check-lint-css", "check-lint-ts", "check-deep-native"]
+
+[[lanes]]
+id = "all"
+emoji = "B"
+runners = ["ubuntu"]
+checks = [
+  "check-spelling",
+  "check-format-oxfmt",
+  "check-types-ts",
+  "check-tests-vsix",
+  "check-lint-rust",
+  "check-miri",
+]
 """.lstrip(),
     encoding="utf-8",
   )
@@ -450,32 +468,34 @@ def test_run_cli_failure_and_timeout_delete_stamps_and_skip_dependents(
   monkeypatch.setattr(cli, "run_process", runner)
 
   assert cli.run_cli(["check"], repo_root=repo, error_stream=io.StringIO()) == 0
-  assert (repo / ".cache/check/check-lint-ts.json").is_file()
   assert (repo / ".cache/check/check-types-ts.json").is_file()
+  assert (repo / ".cache/check/check-tests-vsix.json").is_file()
 
   # TimeoutExpired on `--all` deletes pre-existing passing stamps on the failed subgraph only.
-  runner.raise_substring = "oxlint"
+  runner.raise_substring = "tsconfig.json"
   runner.calls.clear()
   timeout_error = io.StringIO()
   assert cli.run_cli(["check", "--all", "-j", "1"], repo_root=repo, error_stream=timeout_error) == 1
   assert "FAILED" in timeout_error.getvalue()
-  assert not (repo / ".cache/check/check-lint-ts.json").exists()
   assert not (repo / ".cache/check/check-types-ts.json").exists()
+  assert not (repo / ".cache/check/check-tests-vsix.json").exists()
   assert (repo / ".cache/check/check-lint-css.json").is_file()
   assert (repo / ".cache/check/check-architecture.json").is_file()
-  assert not any("tsconfig.json" in " ".join(c) for c in runner.calls)
+  assert not any("package_vsix" in " ".join(c) for c in runner.calls)
 
   runner.raise_substring = None
   assert cli.run_cli(["check"], repo_root=repo, error_stream=io.StringIO()) == 0
 
-  (repo / "web" / "app.ts").write_text("export const x = 2;\n", encoding="utf-8")
-  runner.fail_substring = "oxlint"
+  (repo / "tools" / "tarski" / "src" / "main.rs").write_text(
+    "fn main() { let _ = 1; }\n", encoding="utf-8"
+  )
+  runner.fail_substring = "--bin tarski"
   runner.calls.clear()
   error_buffer = io.StringIO()
   assert cli.run_cli(["check", "-j", "1"], repo_root=repo, error_stream=error_buffer) == 1
   assert "simulated failure:" in error_buffer.getvalue()
-  assert not (repo / ".cache/check/check-lint-ts.json").exists()
-  assert not (repo / ".cache/check/check-types-ts.json").exists()
+  assert not (repo / ".cache/check/check-tarski.json").exists()
+  assert not (repo / ".cache/check/check-architecture.json").exists()
 
 
 def test_run_cli_fix_stage1_generation_feature_scoping_and_postfix_verification(

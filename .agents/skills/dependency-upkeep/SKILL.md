@@ -38,16 +38,19 @@ on-demand upkeep sweeps governed by strict supply-chain cooldowns and stratum se
 
 Host tools use exact `X.Y.Z` semver pins (never floating `"stable"`, `"latest"`, or `"3.15"`).
 Whenever upgrading `node`, `python`, `uv`, `just`, `cargo-deny`, `cargo-nextest`, or stable Rust,
-update all four surfaces in lockstep in a single commit (`tools/ci/config_test.py` and `tarski`
-reject any drift):
+update all four surfaces in lockstep in a single commit (`tarski` `toolchain-parity` checks
+`mise.toml`, `rust-toolchain.toml`, `.github/ci.toml`, and `release.yaml`, while
+`tools/ci/config_test/parity_test.py` additionally checks `mise.lock`, installed tools, and
+`cache-warm.yaml`):
 
 1. **`mise.toml` & 4-OS `mise.lock`:** Update the exact `X.Y.Z` version in `mise.toml` and run
    `mise lock` so SHA-256 digests refresh across `linux-x64`, `linux-arm64`, `macos-arm64`, and
    `windows-x64` (`cargo-mutants` stays out of `mise.toml` because upstream omits `linux-arm64` and
    `macos-arm64` binaries; its exact `X.Y.Z` pin lives in `.github/ci.toml`
    `[toolchains.cargo-mutants]` via `taiki-e/install-action` for Linux-only PR CI and is enforced by
-   `tools/ci/config_test.py` plus local `cargo-mutants --version` parity in `tools/tasks/mutants.py`
-   (install locally via `cargo install --locked cargo-mutants --version <pinned>`).
+   `tools/ci/config_test/parity_test.py` plus local `cargo-mutants --version` parity in
+   `tools/tasks/mutants.py` (install locally via
+   `cargo install --locked cargo-mutants --version <pinned>`).
 2. **`rust-toolchain.toml`:** Update `channel = "X.Y.Z"` (keeping `components = ["clippy"]` and
    `targets = ["wasm32-unknown-unknown"]`). `.github/actions/setup-rust/action.yaml` defaults
    `inputs.toolchain` to `""` so `ci.yaml` and `release.yaml` inherit `rust-toolchain.toml`
@@ -55,9 +58,13 @@ reject any drift):
 3. **`.github/ci.toml` (+ `just fix`):** Update matching `[toolchains.*.with]` versions (`node`,
    `python`, `uv`, `just`, `cargo-deny`, `cargo-nextest`) and full 40-char Action commit SHAs with
    `comment = "vX.Y.Z"` (keeping `taiki-e/install-action >= v2.90.19` for Windows `7z` `.zip`
-   fallback), then run `just fix` to recompile `.github/workflows/ci.yaml`.
-4. **`.github/workflows/release.yaml`:** Update `NODE_VERSION`, `PYTHON_VERSION`, and any Action
-   40-char commit SHAs + `# vX.Y.Z` comments to match `.github/ci.toml` identically.
+   fallback), then run `just fix` to recompile `.github/workflows/ci.yaml` and
+   `.github/workflows/cache-warm.yaml`.
+4. **`.github/workflows/release.yaml` (and `.github/actions/setup-tarski/action.yaml`):** Update
+   `NODE_VERSION`, `PYTHON_VERSION`, `RUST_NIGHTLY_TOOLCHAIN`, and any Action 40-char commit SHAs +
+   `# vX.Y.Z` comments to match `.github/ci.toml` identically (`actions/cache/{restore,save}` SHAs
+   in `setup-tarski/action.yaml` must stay aligned with `[toolchains.cache-*]` in `.github/ci.toml`,
+   enforced by `tools/ci/config_test/parity_test.py`).
 
 ## 3. Pinned `RUST_NIGHTLY_TOOLCHAIN` (`rustfmt` + `miri` + Wasm `-Z build-std`) Verification
 
@@ -72,8 +79,8 @@ Before bumping `nightly-YYYY-MM-DD` (used strictly for nightly `rustfmt` formatt
    - `aarch64-apple-darwin`
    - `x86_64-pc-windows-msvc`
 2. Update the exact `nightly-YYYY-MM-DD` string in lockstep across:
-   - `.github/ci.toml` (`RUST_NIGHTLY_TOOLCHAIN` driving `rust-fmt`, `rust-miri`, and `rust-wasm`
-     toolchains, plus hardcoded `+nightly-YYYY-MM-DD` `run` commands),
+   - `.github/ci.toml` (`RUST_NIGHTLY_TOOLCHAIN` driving `rust-fmt`, `rust-miri`, `rust-wasm`, and
+     compiled `cache-warm.yaml`, plus hardcoded `+nightly-YYYY-MM-DD` `run` commands),
    - `.github/workflows/release.yaml` (`RUST_NIGHTLY_TOOLCHAIN`),
    - `justfile` (`+nightly-YYYY-MM-DD` on `fmt` and `miri` commands), and
    - `.vscode/settings.json` (`"rust-analyzer.rustfmt.extraArgs": ["+nightly-YYYY-MM-DD"]`).

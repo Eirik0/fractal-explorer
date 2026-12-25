@@ -155,7 +155,7 @@ chain and give feedback first.
   `git push --force-with-lease` when commits were amended or rebased per user preference)—never open
   a duplicate PR.
 - **Merge-commit model & PR titles:** Pull requests merge into `main` via **GitHub Merge Commits**
-  (preserving atomic per-commit history for `tools/ci/release.py` `[#PR]` release notes and
+  (preserving atomic per-commit history for `tools/ci/release/cli.py` `[#PR]` release notes and
   `.git-blame-ignore-revs`). Write concise, user-facing release-note PR titles describing the change
   itself (keep roadmap or plan labels in the branch slug or PR body).
 - **PR description structure:** Write a high-signal Markdown description for the PR body (avoiding

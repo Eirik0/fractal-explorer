@@ -31,15 +31,23 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
     dir_digest=dir_digest,
   )
   by_id = {n.id: n for n in nodes}
-  assert "check-ci" in by_id
+  assert {
+    "check-ci",
+    "check-embed",
+    "check-lint-python-ast",
+    "check-lint-wasm",
+    "check-doc-rust",
+  } <= set(by_id)
+  assert ".github/workflows/cache-warm.yaml" in by_id["check-ci"].input_files
   assert ".github/workflows/release.yaml" in by_id["check-ci"].input_files
-  assert "check-embed" in by_id
-  assert "build-release" not in by_id
-  assert "check-miri" not in by_id
-  assert "check-deep-native" not in by_id
-  assert "check-deep-wasm" not in by_id
-  assert "check-mutants" not in by_id
-  assert "check-mutants-tarski" not in by_id
+  assert {
+    "check-bundle",
+    "check-miri",
+    "check-deep-native",
+    "check-deep-wasm",
+    "check-mutants",
+    "check-mutants-tarski",
+  }.isdisjoint(by_id)
 
   for node in nodes:
     assert set(node.needs) <= set(by_id)
@@ -47,12 +55,19 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
   cargo_tarski = graph.resolve_cargo_tarski_path(config.REPO_ROOT)
   assert cargo_tarski in by_id["check-tarski"].expected_outputs
   assert external_tarski not in by_id["check-tarski"].expected_outputs
-  assert any(token.startswith("tarski_bin=") for token in by_id["check-lint-ts"].extra_tokens)
+  assert any(token.startswith("tarski_bin=") for token in by_id["check-lint-ts-ast"].extra_tokens)
   assert not any(
-    token.startswith("tarski_bin=") for token in by_id["check-lint-markdown"].extra_tokens
+    token.startswith("tarski_bin=")
+    for check_id in ("check-lint-ts", "check-lint-markdown")
+    for token in by_id[check_id].extra_tokens
   )
-  assert (config.REPO_ROOT / graph.VSIX_ENTRY_PATH) in by_id["check-types-ts"].expected_outputs
-  assert (config.REPO_ROOT / graph.VSIX_BUILD_INFO_PATH) in by_id["check-types-ts"].expected_outputs
+  assert "check-tarski" in by_id["check-architecture"].needs
+  assert "check-tarski" in by_id["check-lint-ts-ast"].needs
+  assert "check-tarski" not in by_id["check-lint-ts"].needs
+  assert {
+    config.REPO_ROOT / graph.VSIX_ENTRY_PATH,
+    config.REPO_ROOT / graph.VSIX_BUILD_INFO_PATH,
+  } <= set(by_id["check-types-ts"].expected_outputs)
   assert any(p.suffix == ".vsix" for p in by_id["check-tests-vsix"].expected_outputs)
   assert by_id["check-tests-vsix"].skip_vsix_tsc_if_built is True
 
@@ -61,15 +76,13 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
     command.startswith("cargo build ") and " --release " in command for command in embed.commands
   )
   assert any(p.name == "index.html" for p in embed.expected_outputs)
+  assert all(" --offline " in command for command in by_id["check-deny"].commands)
 
-  deny = by_id["check-deny"]
-  assert all(" --offline " in command for command in deny.commands)
-
-  lint_ts = by_id["check-lint-ts"]
-  assert lint_ts.commands[:3] == ("npx oxlint .", "npx knip", "npx knip --production")
-  assert lint_ts.commands[3].endswith(" check --domain=ts")
-  assert "project.toml" in lint_ts.input_files
-  assert "tarski.toml" in lint_ts.input_files
+  assert by_id["check-lint-ts"].commands == ("npx oxlint .", "npx knip", "npx knip --production")
+  lint_ts_ast = by_id["check-lint-ts-ast"]
+  assert len(lint_ts_ast.commands) == 1
+  assert lint_ts_ast.commands[0].endswith(" check --domain=ts")
+  assert {"project.toml", "tarski.toml"} <= set(lint_ts_ast.input_files)
 
   arch = by_id["check-architecture"]
   assert len(arch.commands) == 1
@@ -125,6 +138,7 @@ def test_build_fix_stages_orders_four_stages_and_ignores_commented_contracts(
 
   assert s1_ids == {"fix-contracts", "fix-ci"}
   fix_ci = next(n for n in stages[0] if n.id == "fix-ci")
+  assert ".github/workflows/cache-warm.yaml" in fix_ci.input_files
   assert ".github/workflows/release.yaml" in fix_ci.input_files
   assert s2_ids == {"fix-lint-tarski"}
   assert {

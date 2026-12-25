@@ -1,15 +1,16 @@
-"""Unit tests for tools.ci.release_scope."""
+"""Unit tests for tools.ci.release.scope."""
 
 from pathlib import Path
 
 import pytest
 
-from tools.ci import config, release_scope
+from tools.ci import targets as ci_targets
+from tools.ci.release import scope as release_scope
 
 
 def test_matches_release_scope_expands_deps_and_artifact_deps_respecting_excludes() -> None:
   targets = {
-    "core": config.TargetNode(
+    "core": ci_targets.TargetNode(
       id="core",
       stratum="s1",
       paths=("crates/core/**",),
@@ -17,7 +18,7 @@ def test_matches_release_scope_expands_deps_and_artifact_deps_respecting_exclude
       deps=(),
       artifact_deps=(),
     ),
-    "ui": config.TargetNode(
+    "ui": ci_targets.TargetNode(
       id="ui",
       stratum="s1",
       paths=("web-ui/**",),
@@ -25,7 +26,7 @@ def test_matches_release_scope_expands_deps_and_artifact_deps_respecting_exclude
       deps=(),
       artifact_deps=(),
     ),
-    "server": config.TargetNode(
+    "server": ci_targets.TargetNode(
       id="server",
       stratum="s1",
       paths=("crates/server/**",),

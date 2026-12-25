@@ -43,7 +43,7 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     hijacking on Windows and POSIX alike.
   - Scope `S603` `per-file-ignores` strictly to the 12 thin Imperative-Shell subprocess boundary
     modules (`tools/tasks/build_wasm.py`, `tools/tasks/check/cli.py`, `clean.py`, `git_cli.py`,
-    `mutants.py`, `package_vsix.py`, `release.py`, `processes.py`, `git_guard.py`, `open_pr.py`,
+    `mutants.py`, `package_vsix.py`, `release/cli.py`, `processes.py`, `git_guard.py`, `open_pr.py`,
     `git_diff.py`, and `host_bridge.py`), always passing argument lists with `shell=False`, explicit
     `encoding="utf-8"`, bounded `timeout=` values, stripped `GIT_*` repo environment variables, and
     `--end-of-options` before dynamic Git revision arguments.
@@ -113,16 +113,20 @@ exit/stream conventions, the binary-only `justfile`, and declarative `.github/ci
     `uv run --no-project --python 3.15 python -m tools.tasks.clean ...` (preserving
     `tools/tarski/target/` on `just clean` while cleaning `.venv` safely via `sys._base_executable`
     parking on `clean-all` without Windows `[WinError 5]` self-locks).
-- **Declarative `project.toml` + `.github/ci.toml` -> `ci.yaml` & Exact `X.Y.Z` Parity:**
-  - Edit `project.toml`, `.github/ci.toml`, and `tools/ci/template.yaml` (never
-    `.github/workflows/ci.yaml` by hand) and regenerate via `just fix`. Keep 1:1 recipe command and
-    `[env(...)]` parity verified via `just --dump --dump-format json`, unroll cross-OS jobs into
-    static per-OS legs (`<id>`, `<id>-windows`, `<id>-macos`) behind Stage-0 `S0` barriers with
-    `setup-tarski` / `TARSKI_BIN` binary handoff, evaluate Target-DAG reverse dependencies
-    dynamically at CI runtime via `tools/ci/detect.py` (`--no-renames`), keep `if: always()` on
-    terminal `ci-gate`, and put truthy non-zero values first in GitHub Actions `&&`/`||` ternaries
-    (`0` is falsy in Actions expressions).
+- **Declarative `project.toml` + `.github/ci.toml` -> `{ci,cache-warm}.yaml` & Exact `X.Y.Z`
+  Parity:**
+  - Edit `project.toml`, `.github/ci.toml` (plus included `.github/ci-workflows.toml` for
+    `[[lanes]]` and `[cache_warm]`), and `tools/ci/template.yaml` (never `.github/workflows/ci.yaml`
+    or `.github/workflows/cache-warm.yaml` by hand) and regenerate both workflows via `just fix`.
+    Keep fine-grained `[[jobs]]` (1:1 `justfile` command and `[env(...)]` parity verified via
+    `just --dump --dump-format json`) decoupled from coarse homogeneous `[[lanes]]` unrolled
+    statically per OS (`<lane_id>` on primary Ubuntu, `<lane_id>-<runner_id>` on Windows/macOS) with
+    exact-hash `setup-tarski` / `TARSKI_BIN` caching + compiled `.github/workflows/cache-warm.yaml`,
+    Target-DAG change detection via `tools/ci/detect.py` (`--no-renames`), per-lane check summaries
+    alongside `if: always()` terminal `ci-gate`, and truthy non-zero values first in GitHub Actions
+    `&&`/`||` ternaries (`0` is falsy in Actions expressions).
   - Keep exact `X.Y.Z` tool versions synchronized across `mise.toml` + 4-OS `mise.lock`,
     `rust-toolchain.toml` (with `.github/actions/setup-rust` defaulting `toolchain` to `""`),
-    `.github/ci.toml`, and `.github/workflows/release.yaml` (see
-    `.agents/skills/dependency-upkeep/SKILL.md`).
+    `.github/ci.toml` (which compiles both `ci.yaml` and `cache-warm.yaml` on `just fix`), and
+    `.github/workflows/release.yaml` (plus `.github/actions/setup-tarski/action.yaml`
+    `actions/cache` SHA parity; see `.agents/skills/dependency-upkeep/SKILL.md`).

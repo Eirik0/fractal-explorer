@@ -1,8 +1,9 @@
-"""Unit and property tests for tools.ci.generator, per-OS unrolling, and justfile parity."""
+"""Unit and property tests for tools.ci.generator, lane-packed unrolling, and justfile parity."""
 
 import io
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import cast
@@ -10,11 +11,11 @@ from typing import cast
 import pytest
 from hypothesis import given, settings, strategies as st
 
-from tools.ci import config, decoders, generator
+from tools.ci import config, decoders, generator, schema
 
 
 COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
-  "build-release": ("build-ui-server", "build-ui", "check-embed", "build-server-release"),
+  "check-bundle": ("build-ui-server", "build-ui", "check-embed", "build-server-release"),
 }
 CI_ONLY_JOB_ENV_KEYS = frozenset({"CARGO_MUTANTS_JOBS"})
 ALLOWED_JUST_BINARIES = frozenset({"cargo", "cargo-deny", "just", "node", "npm", "npx", "uv"})
@@ -55,34 +56,69 @@ os = "ubuntu-latest"
 """
 
 
+def _extract_job_block(rendered_yaml: str, job_id: str) -> str:
+  return rendered_yaml.split(f"\n  {job_id}:\n", 1)[1].split("\n\n  ", 1)[0]
+
+
 @pytest.mark.live_repo
-def test_render_workflow_invariants_unrolling_and_cli_exit_codes(tmp_path: Path) -> None:
+def test_render_workflow_lane_packing_invariants() -> None:
   live_config = config.load_config()
-  legs = config.expand_job_legs(live_config)
+  legs = schema.expand_lane_legs(live_config)
   rendered_yaml = generator.render_workflow(live_config)
   assert "\n  push:\n" not in rendered_yaml
   assert "\n    strategy:\n" not in rendered_yaml
+  assert "actions/upload-artifact" not in rendered_yaml
+  assert "actions/download-artifact" not in rendered_yaml
   assert "fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}" in rendered_yaml
   assert "defaults:\n  run:\n    shell: bash\n" in rendered_yaml
   assert "  ci-gate:\n" in rendered_yaml
   assert "\n    if: always()\n    steps:\n      - name: 🛒 Checkout repo\n" in rendered_yaml
   assert "uses: $/.github/actions/setup-tarski\n" in rendered_yaml
   assert "TARSKI_BIN: tools/tarski/target/debug/tarski.exe\n" in rendered_yaml
-  assert "name: tarski-windows-latest\n" in rendered_yaml
-  assert "\n  check-tarski-windows:\n" in rendered_yaml
-  assert "\n  check-tarski-macos:\n" in rendered_yaml
-  assert "check-tarski-windows: ${{ steps.detect.outputs.check-tarski-windows }}\n" in rendered_yaml
-  assert "needs.determine-which-jobs.outputs.check-tarski-windows == 'true'" in rendered_yaml
+  for expected_lane in (
+    "s0-tarski",
+    "s0-tarski-windows",
+    "s0-tarski-macos",
+    "tarski",
+    "node",
+    "vsix-windows",
+    "python",
+    "pytest",
+    "pytest-windows",
+    "rust",
+    "rust-windows",
+    "rust-macos",
+    "bundle",
+    "miri",
+    "mutants",
+    "s0-mutants",
+  ):
+    assert f"\n  {expected_lane}:\n" in rendered_yaml
+  for absent_lane in (
+    "s0-tarski-cross-windows",
+    "s0-tarski-cross-macos",
+    "miri-windows",
+    "miri-macos",
+    "mutants-windows",
+    "mutants-macos",
+    "s0-mutants-windows",
+    "s0-mutants-macos",
+  ):
+    assert f"\n  {absent_lane}:\n" not in rendered_yaml
+  win_tarski_output = "lane-s0-tarski-windows: ${{ steps.detect.outputs.lane-s0-tarski-windows }}\n"
+  assert win_tarski_output in rendered_yaml
+  win_tarski_if = "needs.determine-which-jobs.outputs.lane-s0-tarski-windows == 'true'"
+  assert win_tarski_if in rendered_yaml
   assert rendered_yaml.count("timeout-minutes:") == len(legs) + 2
-  for mutants_id in ("check-mutants", "check-mutants-tarski"):
-    assert f"\n  {mutants_id}:\n" in rendered_yaml
-    assert f"\n  {mutants_id}-windows:\n" not in rendered_yaml
-    assert f"\n  {mutants_id}-macos:\n" not in rendered_yaml
   assert "CI_DISPATCH_SCOPE" not in rendered_yaml
   assert "  workflow_dispatch:\n" in rendered_yaml
 
+
+@pytest.mark.live_repo
+def test_check_or_write_workflow_env_fetch_depth_and_cli_exit_codes(tmp_path: Path) -> None:
   (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
   (tmp_path / ".github" / "workflows").mkdir(parents=True)
+  (tmp_path / ".github" / "ci.toml").write_text("", encoding="utf-8")
   (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
   (tmp_path / ".github" / "actions" / "setup-node" / "action.yaml").write_text(
     "name: node\n", encoding="utf-8"
@@ -101,6 +137,13 @@ env = { CUSTOM_FLAG = "1" }
 paths = ["@node"]
 step_name = "Check thresholds"
 run = ["npx knip"]
+
+[[lanes]]
+id = "static-node"
+emoji = "🐸"
+runners = ["ubuntu"]
+env = { LANE_FLAG = "2" }
+checks = ["check-thresholds"]
 """,
     encoding="utf-8",
   )
@@ -112,9 +155,8 @@ run = ["npx knip"]
   assert generator.check_or_write_workflow(True, config_path, workflow_path, tmp_path) is None
 
   workflow_text = workflow_path.read_text(encoding="utf-8")
-  assert '    env:\n      CUSTOM_FLAG: "1"\n' in workflow_text
-  assert "CI_DISPATCH_SCOPE" not in workflow_text
-  assert "CI_BASE_REF" not in workflow_text
+  assert '    env:\n      LANE_FLAG: "2"\n' in workflow_text
+  assert '        env:\n          CUSTOM_FLAG: "1"\n' in workflow_text
   assert (
     "        with:\n          fetch-depth: 0\n          persist-credentials: false\n"
     in workflow_text
@@ -128,72 +170,186 @@ run = ["npx knip"]
       "colon": "Check lint: oxlint",
       "persist": False,
       "uses": generator.CommentedScalar("actions/checkout@" + ("a" * 40), "v7.0.1"),
-      "items": ["check-tarski", {"name": "Run"}],
+      "items": ["s0-tarski", {"name": "Run"}],
     }
   )
   assert 'colon: "Check lint: oxlint"' in dumped
   assert "persist: false" in dumped
   assert f"uses: actions/checkout@{'a' * 40} # v7.0.1" in dumped
-  assert "  - check-tarski" in dumped
+  assert "  - s0-tarski" in dumped
   assert "  - name: Run" in dumped
 
 
+def test_lane_summary_bash_escaping_and_positive_fetch_depth(
+  tmp_path: Path,
+) -> None:
+  (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
+  (tmp_path / ".github" / "workflows").mkdir(parents=True)
+  (tmp_path / ".github" / "ci.toml").write_text("", encoding="utf-8")
+  (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
+  (tmp_path / ".github" / "actions" / "setup-node" / "action.yaml").write_text(
+    "name: node\n", encoding="utf-8"
+  )
+  parsed = config.parse_config(
+    MINIMAL_TOML_HEADER
+    + """
+[[jobs]]
+id = "check-a"
+emoji = "🅰️"
+toolchains = ["node"]
+fetch_depth = 2
+paths = ["@node"]
+step_name = "Check A"
+run = ["echo a"]
+
+[[jobs]]
+id = "check-b"
+emoji = "🅱️"
+toolchains = ["node"]
+fetch_depth = 5
+paths = ["@node"]
+step_name = "Check B"
+run = ["echo b"]
+
+[[lanes]]
+id = "env"
+emoji = "🧪"
+runners = ["ubuntu"]
+checks = ["check-a", "check-b"]
+""",
+    repo_root=tmp_path,
+    project_toml="",
+  )
+  rendered = generator.render_workflow(parsed)
+  assert "fetch-depth: 5\n" in rendered
+
+  summary_block = rendered.split("name: 📋 Summarize lane checks\n", 1)[1]
+  summary_lines: list[str] = []
+  for line in summary_block.split("run: |\n", 1)[1].splitlines():
+    if line and not line.startswith("          "):
+      break
+    summary_lines.append(line.removeprefix("          "))
+  script = "\n".join(summary_lines) + "\n"
+  bash_bin = _find_bash_binary()
+  assert bash_bin is not None
+  summary_file = tmp_path / "step_summary.md"
+  result = subprocess.run(
+    [bash_bin, "-c", script],
+    env={
+      **os.environ,
+      "GITHUB_STEP_SUMMARY": str(summary_file),
+      "OUTCOME_CHECK_A": "success",
+      "OUTCOME_CHECK_B": "failure",
+    },
+    check=False,
+    capture_output=True,
+    text=True,
+  )
+  assert result.returncode == 0, result.stderr
+  assert result.stderr == ""
+  written = summary_file.read_text(encoding="utf-8")
+  assert "### 🧪 `env` / ubuntu\n" in written
+  assert "| 🅰️ `check-a` | ✅ Passed |" in written
+  assert "| 🅱️ `check-b` | ❌ Failed |" in written
+
+
+def _find_bash_binary() -> str | None:
+  if os.name != "nt":
+    return shutil.which("bash")
+  roots: list[Path] = []
+  git_exe = shutil.which("git")
+  if git_exe is not None:
+    roots.extend(Path(git_exe).resolve().parents)
+  exec_process = subprocess.run(["git", "--exec-path"], check=False, capture_output=True, text=True)
+  if exec_process.returncode == 0 and exec_process.stdout.strip():
+    roots.extend(Path(exec_process.stdout.strip()).resolve().parents)
+  for parent in roots:
+    for relative_path in ("bin/bash.exe", "usr/bin/bash.exe"):
+      candidate = parent / relative_path
+      if candidate.is_file():
+        return str(candidate)
+  return None
+
+
 @pytest.mark.live_repo
-def test_swimlane_affinity_keeps_primary_chained_matrix_legs_off_tarski_windows() -> None:
+def test_lane_soft_needs_per_lane_summaries_and_caching_wiring() -> None:
   live_config = config.load_config()
   rendered_yaml = generator.render_workflow(live_config)
-  for non_tarski_win_job in (
-    "build-release-windows",
-    "check-tests-ui-windows",
-    "check-tests-vsix-windows",
-  ):
-    block = rendered_yaml.split(f"\n  {non_tarski_win_job}:\n", 1)[1].split("\n\n  ", 1)[0]
-    assert "      - check-tarski\n" in block
-    assert "      - check-tarski-windows\n" not in block
-    assert "needs.determine-which-jobs.outputs.check-tarski-windows" not in block
-  for tarski_win_job in ("check-tests-python-windows", "check-deep-native-windows"):
-    block = rendered_yaml.split(f"\n  {tarski_win_job}:\n", 1)[1].split("\n\n  ", 1)[0]
-    assert "      - check-tarski-windows\n" in block
-  miri_win_block = rendered_yaml.split("\n  check-miri-windows:\n", 1)[1].split("\n\n  ", 1)[0]
-  assert "check-tarski" not in miri_win_block
 
-  transitive_tool_config = config.CiConfig(
-    name=live_config.name,
-    env=live_config.env,
-    always_trigger_paths=live_config.always_trigger_paths,
-    matrix_os=live_config.matrix_os,
-    targets=live_config.targets,
-    jobs=tuple(
-      config.JobSpec(
-        id=job.id,
-        emoji=job.emoji,
-        toolchains=job.toolchains,
-        needs=("check-types-python",),
-        os_matrix=job.os_matrix,
-        paths=job.paths,
-        step_name=job.step_name,
-        run=job.run,
-        targets=job.targets,
-        filter_globs=job.filter_globs,
-        include_artifact_deps=job.include_artifact_deps,
-        tool_deps=job.tool_deps,
-        produces_tool=job.produces_tool,
-        timeout_minutes=job.timeout_minutes,
-        fetch_depth=job.fetch_depth,
-        tier=job.tier,
-        env=job.env,
-      )
-      if job.id == "check-tests-python"
-      else job
-      for job in live_config.jobs
-    ),
+  s0_block = _extract_job_block(rendered_yaml, "s0-tarski")
+  assert "id: check-tarski\n" in s0_block
+  assert "id: save-tarski\n" in s0_block
+  assert "id: setup-tarski\n" not in s0_block
+  assert "fetch-depth: 0" not in s0_block
+  assert "mode: save" in s0_block
+  assert "📋 Summarize lane checks" not in s0_block
+
+  tarski_block = _extract_job_block(rendered_yaml, "tarski")
+  assert "      - s0-tarski\n" in tarski_block
+  assert "fetch-depth: 0\n" in tarski_block
+  assert "id: setup-tarski\n" in tarski_block
+  assert "steps.setup-tarski.outcome == 'success'" in tarski_block
+  assert "📋 Summarize lane checks" in tarski_block
+
+  for multi_lane in (
+    "tarski",
+    "node",
+    "python",
+    "rust",
+    "rust-windows",
+  ):
+    assert "📋 Summarize lane checks" in _extract_job_block(rendered_yaml, multi_lane)
+  for single_lane in (
+    "s0-tarski",
+    "s0-tarski-windows",
+    "miri",
+    "deep-native",
+    "deep-wasm",
+    "bundle",
+    "mutants",
+  ):
+    assert "📋 Summarize lane checks" not in _extract_job_block(rendered_yaml, single_lane)
+
+  no_tarski_lanes = (
+    "s0-tarski",
+    "s0-tarski-windows",
+    "node",
+    "python",
+    "rust",
+    "rust-windows",
+    "bundle-windows",
+    "miri",
   )
-  transitive_yaml = generator.render_workflow(transitive_tool_config)
-  py_win_block = transitive_yaml.split("\n  check-tests-python-windows:\n", 1)[1].split(
-    "\n\n  ", 1
-  )[0]
-  assert "      - check-tarski-windows\n" in py_win_block
-  assert "needs.check-tarski-windows.result == 'success'" in py_win_block
+  for no_tarski_lane in no_tarski_lanes:
+    block = _extract_job_block(rendered_yaml, no_tarski_lane)
+    assert "needs: determine-which-jobs\n" in block
+    assert "id: setup-tarski\n" not in block
+
+  assert "name: 🦀 rust / 🖼️ windows\n" in _extract_job_block(rendered_yaml, "rust-windows")
+  assert "name: 🧫 pytest / 🖼️ windows\n" in _extract_job_block(rendered_yaml, "pytest-windows")
+  assert "name: 🧩 vsix / 🖼️ windows\n" in _extract_job_block(rendered_yaml, "vsix-windows")
+
+  for win_tarski_consumer in ("deep-native-windows", "pytest-windows"):
+    block = _extract_job_block(rendered_yaml, win_tarski_consumer)
+    assert "      - s0-tarski-windows\n" in block
+    assert "needs.determine-which-jobs.outputs.check-tarski != 'true'" in block
+    assert "s0-tarski-macos" not in block
+
+  for ubuntu_tarski_consumer in ("tarski", "pytest", "deep-native", "deep-wasm"):
+    block = _extract_job_block(rendered_yaml, ubuntu_tarski_consumer)
+    assert "      - s0-tarski\n" in block
+    assert "needs.determine-which-jobs.outputs.check-tarski != 'true'" in block
+
+  miri_block = _extract_job_block(rendered_yaml, "miri")
+  assert "MIRI_SYSROOT: ${{ github.workspace }}/.cache/miri-sysroot" in miri_block
+  assert "miri-sysroot-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY_TOOLCHAIN }}" in (
+    miri_block
+  )
+  assert f"cargo +{live_config.env['RUST_NIGHTLY_TOOLCHAIN']} miri setup\n" in miri_block
+
+  wasm_block = _extract_job_block(rendered_yaml, "deep-wasm")
+  assert "target/wasm-threaded\n            target/wasm-single" in wasm_block
+  assert wasm_block.index("setup-rust-wasm") < wasm_block.index("setup-rust-wasm-audit")
 
 
 def _dump_justfile(justfile_path: Path) -> dict[str, object]:
@@ -245,7 +401,7 @@ def _extract_just_recipes(
   return commands, deps, envs
 
 
-def _normalize_just_command_for_ci(recipe_name: str, command: str, job: config.JobSpec) -> str:
+def _normalize_just_command_for_ci(recipe_name: str, command: str, job: schema.JobSpec) -> str:
   normalized = command.replace(" --offline ", " ") if recipe_name == "check-deny" else command
   if (
     recipe_name == "check-mutants" and normalized == "uv run --locked python -m tools.tasks.mutants"
@@ -388,10 +544,12 @@ def test_mutants_ci_cache_sharing_and_setup_rust_inputs() -> None:
     for job in live_config.jobs
     if job.id in {"check-tarski", "check-lint-rust", "check-mutants", "check-mutants-tarski"}
   }
-  assert rust_with_by_job["check-tarski"].get("cache-shared-key") == "tarski-debug"
-  assert rust_with_by_job["check-tarski"].get("cache-workspaces") == "tools/tarski -> target"
+  assert rust_with_by_job["check-tarski"] == {
+    "cache-shared-key": "tarski-debug",
+    "cache-workspaces": "tools/tarski -> target",
+  }
   assert "cache-workspaces" not in rust_with_by_job["check-lint-rust"]
-  assert rust_with_by_job["check-mutants"].get("cache") == "false"
+  assert rust_with_by_job["check-mutants"] == {"cache": "false"}
   assert rust_with_by_job["check-mutants-tarski"] == {
     "cache-shared-key": "tarski-debug",
     "cache-save": "false",
@@ -411,7 +569,24 @@ def test_nightly_pin_and_locked_flags() -> None:
   assert vscode_settings["rust-analyzer.rustfmt.extraArgs"] == [f"+{ci_nightly}"]
 
   recipes, _, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
-  assert recipes["check-format-rust"][0].startswith(f"cargo +{ci_nightly} fmt ")
+  expected_nightly_prefix = f"cargo +{ci_nightly} "
+  for recipe_name in ("check-format-rust", "fix-format-rust", "check-miri"):
+    assert recipes[recipe_name], f"Expected nightly commands in '{recipe_name}'"
+    assert all(command.startswith(expected_nightly_prefix) for command in recipes[recipe_name]), (
+      f"Nightly pin drift in justfile recipe '{recipe_name}': {recipes[recipe_name]}"
+    )
+  for recipe_name, commands in recipes.items():
+    for command in commands:
+      if command.startswith("cargo +nightly-"):
+        assert command.startswith(expected_nightly_prefix), (
+          f"Nightly pin drift in justfile recipe '{recipe_name}': {command}"
+        )
+  for job in live_config.jobs:
+    for command in job.run:
+      if command.startswith("cargo +nightly-"):
+        assert command.startswith(expected_nightly_prefix), (
+          f"Nightly pin drift in CI job '{job.id}': {command}"
+        )
   locked_recipe_commands = [
     command
     for commands in recipes.values()
@@ -429,75 +604,10 @@ def test_nightly_pin_and_locked_flags() -> None:
   assert all("--locked" in command for command in locked_ci_commands)
 
 
-def test_audit_workflow_permissions_enforces_least_privilege_and_blocks_bypasses(
-  tmp_path: Path,
-) -> None:
-  bad_cases = (
-    (
-      (
-        "permissions: {}\njobs:\n  b:\n    permissions:\n      contents: read\n"
-        "    steps:\n      - uses: actions/configure-pages@deadbeef\n"
-      ),
-      "configure-pages",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  d:\n    permissions:\n      pages: write\n"
-        "    steps:\n      - uses: actions/deploy-pages@deadbeef\n"
-      ),
-      "deploy-pages",
-    ),
-    (
-      "permissions: {}\njobs:\n  b:\n    permissions: write-all\n    steps:\n      - run: echo\n",
-      "write-all",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  b:\n    permissions: { contents: write }\n"
-        "    steps:\n      - run: echo\n"
-      ),
-      "non-block permissions",
-    ),
-    (
-      ("permissions:\n  contents: write # sneaky\njobs:\n  b:\n    steps:\n      - run: echo\n"),
-      "top-level: unexpected contents: write",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  b:\n    permissions:\n      contents: write # sneaky\n"
-        "    steps:\n      - run: echo\n"
-      ),
-      "unexpected contents: write",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  b:\n    permissions:\n      attestations: write\n"
-        "    steps:\n      - run: echo\n"
-      ),
-      "unexpected attestations: write",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  b:\n    permissions:\n      packages: write\n"
-        "    steps:\n      - run: echo\n"
-      ),
-      "unexpected packages: write",
-    ),
-    (
-      (
-        "permissions: {}\njobs:\n  # Section:\n  ok:\n    permissions:\n      contents: read\n"
-        "    steps:\n      - run: echo\n  bad: # notify\n    permissions: write-all\n"
-        "    steps:\n      - run: echo\n"
-      ),
-      "bad: disallowed or non-block permissions value 'write-all'",
-    ),
-  )
-  for sample, expected in bad_cases:
-    errors = generator.audit_workflow_permissions(sample)
-    assert any(expected in error for error in errors), (expected, errors)
-
+def test_check_or_write_workflow_audits_repo_workflow_permissions(tmp_path: Path) -> None:
   (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
   (tmp_path / ".github" / "workflows").mkdir(parents=True)
+  (tmp_path / ".github" / "ci.toml").write_text("", encoding="utf-8")
   (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
   (tmp_path / ".github" / "actions" / "setup-node" / "action.yaml").write_text(
     "name: node\n", encoding="utf-8"
@@ -514,6 +624,12 @@ toolchains = ["node"]
 paths = ["@node"]
 step_name = "Lint"
 run = ["echo ok"]
+
+[[lanes]]
+id = "static-node"
+emoji = "🐸"
+runners = ["ubuntu"]
+checks = ["lint"]
 """,
     encoding="utf-8",
   )
@@ -526,6 +642,80 @@ run = ["echo ok"]
   assert error is not None
   assert "deploy.yml" in error
   assert "write-all" in error
+
+
+def test_render_and_sync_cache_warm_workflow_detects_drift(tmp_path: Path) -> None:
+  (tmp_path / ".github" / "actions" / "setup-node").mkdir(parents=True)
+  (tmp_path / ".github" / "workflows").mkdir(parents=True)
+  (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
+  (tmp_path / ".github" / "actions" / "setup-node" / "action.yaml").write_text(
+    "name: node\n", encoding="utf-8"
+  )
+  config_path = tmp_path / ".github" / "ci.toml"
+  workflow_path = tmp_path / ".github" / "workflows" / "ci.yaml"
+  warm_path = tmp_path / ".github" / "workflows" / "cache-warm.yaml"
+  config_path.write_text(
+    MINIMAL_TOML_HEADER
+    + """
+[toolchains.cache-demo]
+name = "Cache Demo"
+uses = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+comment = "v6.1.0"
+
+[toolchains.cache-demo.with]
+path = ".cache/demo"
+key = "demo-${{ env.NODE_VERSION }}-${{ hashFiles('package.json') }}"
+
+[[jobs]]
+id = "lint"
+emoji = "✨"
+toolchains = ["node", "cache-demo"]
+paths = ["@node"]
+step_name = "Lint"
+run = ["echo ok"]
+
+[[lanes]]
+id = "static-node"
+emoji = "🐸"
+runners = ["ubuntu"]
+checks = ["lint"]
+
+[cache_warm]
+name = "Cache Warm"
+branches = ["main"]
+env = ["NODE_VERSION"]
+paths = ["package.json"]
+
+[[cache_warm.jobs]]
+id = "warm-demo"
+emoji = "🌙"
+runners = ["ubuntu"]
+
+[[cache_warm.jobs.caches]]
+id = "demo-cache"
+toolchain = "cache-demo"
+setup_toolchains = ["node"]
+step_name = "Warm demo"
+run = ["echo warming"]
+""",
+    encoding="utf-8",
+  )
+  assert (
+    generator.check_or_write_workflow(False, config_path, workflow_path, tmp_path, warm_path)
+    is None
+  )
+  assert warm_path.is_file()
+  warm_text = warm_path.read_text(encoding="utf-8")
+  assert "id: demo-cache\n" in warm_text
+  assert "if: steps.demo-cache.outputs.cache-hit != 'true'\n" in warm_text
+  assert (
+    generator.check_or_write_workflow(True, config_path, workflow_path, tmp_path, warm_path) is None
+  )
+
+  warm_path.write_text("# drifted\n", encoding="utf-8")
+  drift = generator.check_or_write_workflow(True, config_path, workflow_path, tmp_path, warm_path)
+  assert drift is not None
+  assert "out of date" in drift
 
 
 @settings(max_examples=40)

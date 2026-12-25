@@ -184,11 +184,12 @@ launch:
 - `project.toml` & `tarski.toml` — Declarative project manifest (`[topology]`, single-authority
   `[[targets]]` Target-DAG, `[[contracts]]`, `[launcher]`, `[release]`, `[review]`, `[wasm]`) paired
   with `100%`-portable Stratum `S0` framework lint policy and `S1` complexity thresholds.
-- `tools/ci/` — Declarative Target-DAG CI compiler (`project.toml` + `.github/ci.toml` -> static
-  per-OS `.github/workflows/ci.yaml` with `setup-tarski` / `TARSKI_BIN` binary handoff), PR
+- `tools/ci/` — Declarative Target-DAG CI compiler (`project.toml` + `.github/ci.toml` +
+  `.github/ci-workflows.toml` -> static per-OS `.github/workflows/ci.yaml` and
+  `.github/workflows/cache-warm.yaml` with `setup-tarski` / `TARSKI_BIN` binary handoff), PR
   reverse-dependency change detector, terminal gate evaluator, `CWD`-safe Git subprocess boundary
   (`git_cli.py`), declarative JSON/TOML boundary decoders (`decoders.py`), multi-OS release
-  planner/packager (`release.py`), and co-located `pytest`/`Hypothesis` `*_test.py` suites.
+  planner/packager (`release/`), and co-located `pytest`/`Hypothesis` `*_test.py` suites.
 - `tools/tasks/` — Cross-OS workspace task runners: content-addressed incremental Target-DAG runner
   for `just check` and `just fix` (`check/`), dual-target WebAssembly builder (`build_wasm.py`),
   `.venv`-safe cleanup helper (`clean.py`), diff-scoped `cargo-mutants` runner (`mutants.py`), and

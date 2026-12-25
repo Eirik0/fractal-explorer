@@ -5,13 +5,9 @@ from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import cast
 
-from tools.ci.config import (
-  REPO_ROOT,
-  TargetNode,
-  load_project_targets,
-  validate_pattern_exists,
-)
+from tools.ci.config import REPO_ROOT
 from tools.ci.decoders import load_json_object, load_toml_object
+from tools.ci.targets import TargetNode, load_project_targets, validate_pattern_exists
 
 
 EXPECTED_SEMVER_PARTS = 3

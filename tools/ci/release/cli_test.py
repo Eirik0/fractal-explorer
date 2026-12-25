@@ -1,4 +1,4 @@
-"""Unit tests for tools.ci.release."""
+"""Unit tests for tools.ci.release.cli."""
 
 import hashlib
 import io
@@ -10,7 +10,8 @@ from typing import cast
 
 import pytest
 
-from tools.ci import config, decoders, release, release_scope
+from tools.ci import config, decoders
+from tools.ci.release import cli as release, scope as release_scope
 
 
 SHA1_HEX_LENGTH = 40

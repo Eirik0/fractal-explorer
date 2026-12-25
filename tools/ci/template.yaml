@@ -20,7 +20,7 @@ defaults:
 # __CI_ENV__
 
 jobs:
-  # Determine which jobs need to run and verify ci.yaml matches ci.toml
+  # Determine which jobs need to run and verify generated workflows match ci.toml
   determine-which-jobs:
     name: 🔮 determine-which-jobs / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -37,7 +37,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           install-deps: "false"
-      - name: 🔒 Verify ci.yaml matches ci.toml
+      - name: 🔒 Verify generated workflows match ci.toml
         run: |
           python -m tools.ci.generator --check
       - name: 🔮 Detect changed dependencies

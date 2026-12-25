@@ -33,24 +33,13 @@ integer `Phase N` merges all sub-phases into `1` `[x]` line under `## Completed 
 
 ## Next S0 / S2 Maintenance PR
 
-- [ ] **Lane-packed GitHub Actions CI overhaul (Dedicated Pure-`S0` PR — zero `S1` runtime edits):**
-  - Decouple fine-grained check definitions (`[[jobs]]`, preserving granular content-addressed
-    `.cache/check/` nodes in local `just check`) from coarse GitHub Actions VM scheduling
-    (`[[lanes]]` in `.github/ci.toml` and `tools/ci/{config,detect,generator,gate}.py`) so CI
-    compiles from ~50 micro-VMs / 7 serial hops down to ~10–12 parallel toolchain-aligned lanes with
-    per-check `determine-which-jobs` step gating and zero `format -> lint -> types -> tests` VM
-    barriers.
-  - Run `check-architecture`, `check-thresholds`, and all `tarski check --domain=*` checks inside
-    the `s0-tarski` Ubuntu lane (eliminating 5 Ubuntu VMs, Ubuntu artifact upload/download, and
-    `tarski`'s critical-path block on Node/Python/TS/UI checks), pack fast Node
-    (`cspell`/`oxfmt`/`oxlint`/`knip`/`tsc`/UI/VSIX) and Python
-    (`ruff`/`basedpyright`/`tombi`/`rumdl`/`zizmor`/Ubuntu `pytest`) checks onto single warm
-    toolchain VMs, and unify per-OS Rust `clippy` + `nextest` + `doctest` onto one warm Cargo VM per
-    OS.
-  - Trim redundant cross-OS matrix legs (keep `rustfmt`, `wasm32` Clippy, `rustdoc`, `cargo-deny`,
-    and pure-Node UI tests Ubuntu-only; drop redundant Windows Miri), enable caching for nightly
-    `-Z build-std` Wasm and Miri sysroots, and cache prebuilt `tarski` binaries by `tools/tarski/**`
-    - `rust-toolchain.toml` hash so non-`tarski` PRs skip cross-OS `tarski` builds.
+- [ ] **Declarative `[prebuilt_tools.<id>]` in `tools/ci` (triggered on `N >= 2` workspace-built
+      `S0` binaries or external `tools/ci` adoption before standalone `tarski` extraction):**
+      Replace the 4 hardcoded `"tarski"` hooks in `tools/ci/schema.py` (`SUPPORTED_PREBUILT_TOOLS`)
+      and `tools/ci/generator.py` (`SETUP_TARSKI_ACTION`, `TARSKI_BIN`, `produces_tool == "tarski"`)
+      with a declarative `[prebuilt_tools.<id>]` table in `.github/ci.toml` (`setup_action`,
+      `env_var`, `bin_path`, `bin_path_windows`). Omit/delete this item if `tarski` extracts to
+      standalone `mise`-installed releases first.
 
 ---
 

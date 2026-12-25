@@ -12,9 +12,8 @@ from pathlib import Path
 from typing import TextIO, cast
 
 from tools.ci import config, git_cli
-from tools.ci.config import TargetNode
 from tools.ci.decoders import load_toml_object
-from tools.ci.release_scope import (
+from tools.ci.release.scope import (
   ReleaseScope,
   load_project_release_bundle,
   matches_release_scope,
@@ -22,6 +21,7 @@ from tools.ci.release_scope import (
   read_manifest_base_version,
   read_release_names,
 )
+from tools.ci.targets import TargetNode
 
 
 BINARY_VERSION_TIMEOUT_SECONDS = 15.0
