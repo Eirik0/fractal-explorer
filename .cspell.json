@@ -76,6 +76,7 @@
   "ignorePaths": [
     ".git",
     "Cargo.lock",
+    "LICENSE",
     "mise.lock",
     "package-lock.json",
     "tools/dictionaries/**",
