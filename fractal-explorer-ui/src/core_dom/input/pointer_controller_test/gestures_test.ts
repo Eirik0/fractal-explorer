@@ -99,8 +99,22 @@ void describe("pointer_controller gestures", () => {
 
   void it("coalesces two-finger pinch pan, zoom, and rotation 1:1 in a single TransformView", () => {
     withControllerHarness(2, {}, harness => {
-      harness.emit("pointerdown", { pointerId: 10, button: 0, clientX: 100, clientY: 100 });
-      harness.emit("pointerdown", { pointerId: 20, button: 0, clientX: 200, clientY: 100 });
+      harness.emit("pointerdown", {
+        pointerId: 10,
+        pointerType: "touch",
+        button: 0,
+        clientX: 100,
+        clientY: 100,
+        timeStamp: 10,
+      });
+      harness.emit("pointerdown", {
+        pointerId: 20,
+        pointerType: "touch",
+        button: 0,
+        clientX: 200,
+        clientY: 100,
+        timeStamp: 15,
+      });
 
       // Spread to 2x distance, shift midpoint by (+20, -15), AND twist +30 degrees clockwise.
       const angle = Math.PI / 6;
@@ -110,8 +124,20 @@ void describe("pointer_controller gestures", () => {
       const leftEndY = 85 - armY;
       const rightEndX = 170 + armX;
       const rightEndY = 85 + armY;
-      harness.emit("pointermove", { pointerId: 10, clientX: leftEndX, clientY: leftEndY });
-      harness.emit("pointermove", { pointerId: 20, clientX: rightEndX, clientY: rightEndY });
+      harness.emit("pointermove", {
+        pointerId: 10,
+        pointerType: "touch",
+        clientX: leftEndX,
+        clientY: leftEndY,
+        timeStamp: 30,
+      });
+      harness.emit("pointermove", {
+        pointerId: 20,
+        pointerType: "touch",
+        clientX: rightEndX,
+        clientY: rightEndY,
+        timeStamp: 35,
+      });
       harness.flushNextRaf();
 
       const transform = harness.sent[0];
@@ -135,13 +161,17 @@ void describe("pointer_controller gestures", () => {
       harness.sent.length = 0;
       harness.emit("pointermove", {
         pointerId: 10,
+        pointerType: "touch",
         clientX: leftEndX + 10,
         clientY: leftEndY + 10,
+        timeStamp: 50,
       });
       harness.emit("pointermove", {
         pointerId: 20,
+        pointerType: "touch",
         clientX: rightEndX + 10,
         clientY: rightEndY + 10,
+        timeStamp: 55,
       });
       harness.flushNextRaf();
       const parallel = harness.sent[0];
@@ -248,24 +278,63 @@ void describe("pointer_controller gestures", () => {
 
   void it("hands off cleanly across 1->2->1 fingers, ignores a 3rd pointer, and guards zero distance", () => {
     withControllerHarness(1, {}, harness => {
-      harness.emit("pointerdown", { pointerId: 1, button: 0, clientX: 10, clientY: 20 });
-      harness.emit("pointermove", { pointerId: 1, clientX: 25, clientY: 30 });
-      harness.emit("pointerdown", { pointerId: 2, button: 0, clientX: 125, clientY: 30 });
+      harness.emit("pointerdown", {
+        pointerId: 1,
+        pointerType: "touch",
+        button: 0,
+        clientX: 10,
+        clientY: 20,
+        timeStamp: 10,
+      });
+      harness.emit("pointermove", {
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 25,
+        clientY: 30,
+        timeStamp: 20,
+      });
+      harness.emit("pointerdown", {
+        pointerId: 2,
+        pointerType: "touch",
+        button: 0,
+        clientX: 125,
+        clientY: 30,
+        timeStamp: 30,
+      });
       assert.deepEqual(
         [...harness.sent],
         [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 15, dy: 10 } }],
       );
 
       // Accidental 3rd finger must neither be captured nor disrupt active pinch tracking.
-      harness.emit("pointerdown", { pointerId: 3, button: 0, clientX: 400, clientY: 400 });
+      harness.emit("pointerdown", {
+        pointerId: 3,
+        pointerType: "touch",
+        button: 0,
+        clientX: 400,
+        clientY: 400,
+        timeStamp: 40,
+      });
       assert.deepEqual(harness.capturedPointers, [1, 2]);
-      harness.emit("pointermove", { pointerId: 3, clientX: 450, clientY: 450 });
+      harness.emit("pointermove", {
+        pointerId: 3,
+        pointerType: "touch",
+        clientX: 450,
+        clientY: 450,
+        timeStamp: 45,
+      });
       assert.equal(harness.pendingRafCount(), 0);
 
       // Lift finger 2 before rAF: trailing pinch flushes atomically, then finger 1 pans smoothly.
       harness.sent.length = 0;
-      harness.emit("pointermove", { pointerId: 2, clientX: 145, clientY: 30 });
-      harness.emit("pointercancel", { pointerId: 2 });
+      harness.emit("pointermove", {
+        pointerId: 2,
+        pointerType: "touch",
+        clientX: 145,
+        clientY: 30,
+        timeStamp: 50,
+      });
+      harness.emit("pointercancel", { pointerId: 2, pointerType: "touch", timeStamp: 55 });
       const pinchCommand = harness.sent[0];
       assert.ok(
         pinchCommand?.type === CLIENT_TRANSFORM_VIEW
@@ -275,14 +344,33 @@ void describe("pointer_controller gestures", () => {
       );
 
       harness.sent.length = 0;
-      harness.emit("pointermove", { pointerId: 1, clientX: 30, clientY: 38 });
+      harness.emit("pointermove", {
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 30,
+        clientY: 38,
+        timeStamp: 60,
+      });
       harness.flushNextRaf();
       assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 5, dy: 8 } }]);
 
       // Pinching two fingers to identical coordinates emits midpoint pan without anchored fields.
       harness.sent.length = 0;
-      harness.emit("pointerdown", { pointerId: 4, button: 0, clientX: 50, clientY: 38 });
-      harness.emit("pointermove", { pointerId: 4, clientX: 30, clientY: 38 });
+      harness.emit("pointerdown", {
+        pointerId: 4,
+        pointerType: "touch",
+        button: 0,
+        clientX: 50,
+        clientY: 38,
+        timeStamp: 70,
+      });
+      harness.emit("pointermove", {
+        pointerId: 4,
+        pointerType: "touch",
+        clientX: 30,
+        clientY: 38,
+        timeStamp: 80,
+      });
       harness.flushNextRaf();
       assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: -10, dy: 0 } }]);
 
@@ -300,8 +388,20 @@ void describe("pointer_controller gestures", () => {
       assert.equal(harness.pendingRafCount(), 0);
       assert.equal(harness.sent.length, 0);
 
-      harness.emit("pointerup", { pointerId: 4 });
-      harness.emit("pointermove", { pointerId: 1, clientX: 34, clientY: 40 });
+      harness.emit("pointerup", {
+        pointerId: 4,
+        pointerType: "touch",
+        clientX: 30,
+        clientY: 38,
+        timeStamp: 90,
+      });
+      harness.emit("pointermove", {
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 34,
+        clientY: 40,
+        timeStamp: 100,
+      });
       harness.flushNextRaf();
       assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 4, dy: 2 } }]);
     });
@@ -349,18 +449,45 @@ function assertPinchGestureInvariants(sample: PinchCase): void {
   withControllerHarness(sample.scale, {}, harness => {
     harness.emit("pointerdown", {
       pointerId: 1,
+      pointerType: "touch",
       button: 0,
       clientX: startFirstX,
       clientY: startFirstY,
+      timeStamp: 10,
     });
     harness.emit("pointerdown", {
       pointerId: 2,
+      pointerType: "touch",
       button: 0,
       clientX: startSecondX,
       clientY: startSecondY,
+      timeStamp: 15,
     });
-    harness.emit("pointermove", { pointerId: 1, clientX: endFirstX, clientY: endFirstY });
-    harness.emit("pointermove", { pointerId: 2, clientX: endSecondX, clientY: endSecondY });
+    harness.emit("pointermove", {
+      pointerId: 1,
+      pointerType: "touch",
+      clientX: endFirstX,
+      clientY: endFirstY,
+      timeStamp: 30,
+    });
+    harness.emit("pointermove", {
+      pointerId: 2,
+      pointerType: "touch",
+      clientX: endSecondX,
+      clientY: endSecondY,
+      timeStamp: 35,
+    });
+
+    const maxTravel = Math.max(
+      Math.hypot(endFirstX - startFirstX, endFirstY - startFirstY),
+      Math.hypot(endSecondX - startSecondX, endSecondY - startSecondY),
+    );
+    if (maxTravel <= 5) {
+      assert.equal(harness.pendingRafCount(), 0);
+      assert.equal(harness.sent.length, 0);
+      return;
+    }
+
     harness.flushNextRaf();
     assert.ok(harness.sent.length <= 1);
 

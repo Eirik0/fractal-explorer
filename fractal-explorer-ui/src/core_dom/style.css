@@ -107,8 +107,7 @@ body {
   left: var(--marquee-frame-left);
   width: var(--marquee-frame-width);
   height: var(--marquee-frame-height);
-  border: 1px dashed rgb(255 255 255 / 80%);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%);
+  border: 1px solid rgb(0 255 0);
 }
 
 .marquee-selection {
@@ -116,9 +115,7 @@ body {
   left: var(--marquee-selection-left);
   width: var(--marquee-selection-width);
   height: var(--marquee-selection-height);
-  background: rgb(255 255 255 / 12%);
-  border: 1px solid rgb(255 255 255 / 95%);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 70%);
+  border: 1px dashed rgb(255 0 0);
 }
 
 #canvas-controls {
@@ -575,13 +572,10 @@ input[type="range"].ui-interactive:not(:disabled)::-moz-range-thumb:hover {
 
   .marquee-frame {
     border-color: CanvasText;
-    box-shadow: none;
   }
 
   .marquee-selection {
-    background: none;
     border-color: Highlight;
-    box-shadow: none;
   }
 
   .tab-button.active {

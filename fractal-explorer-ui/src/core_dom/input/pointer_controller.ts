@@ -1,18 +1,17 @@
-import { assert } from "../../core_protocol/assert.ts";
 import { CLIENT_TRANSFORM_VIEW } from "../../core_protocol/protocol_api.ts";
 import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { type Viewport } from "../viewport.ts";
 import {
+  type PinchDelta,
   type StagePoint,
   accumulateWheelLogScale,
   computeCenterRotationDelta,
   computeMarqueeGeometry,
   computeMarqueeTransform,
-  computePinchRotationDelta,
-  computePinchZoomFactor,
   computeWheelZoomFactor,
 } from "./gesture_math.ts";
 import { type MarqueeOverlay, createMarqueeOverlay } from "./marquee_dom.ts";
+import { TouchGestureController } from "./touch_gesture.ts";
 
 const DOUBLE_CLICK_ZOOM_FACTOR = Math.LN2;
 
@@ -23,14 +22,8 @@ interface StageBounds {
   readonly height: number;
 }
 
-interface PinchMetrics {
-  readonly midX: number;
-  readonly midY: number;
-  readonly distance: number;
-  readonly angle: number;
-}
-
 type ActiveDrag =
+  | { readonly kind: "pan"; readonly pointerId: number; readonly lastPoint: StagePoint }
   | { readonly kind: "marquee"; readonly pointerId: number; readonly start: StagePoint }
   | { readonly kind: "rotate"; readonly pointerId: number; readonly lastPoint: StagePoint };
 
@@ -55,12 +48,12 @@ class PointerGestureController {
   readonly #stage: HTMLElement;
   readonly #viewport: Viewport;
   readonly #marqueeOverlay: MarqueeOverlay;
+  readonly #touch = new TouchGestureController();
   readonly #abort = new AbortController();
-  readonly #pointers = new Map<number, StagePoint>();
 
-  #pinchAnchor: PinchMetrics | undefined = undefined;
   #activeDrag: ActiveDrag | undefined = undefined;
   #pending: PendingTransform | undefined = undefined;
+  #lastPointerType: string | undefined = undefined;
   #rafId: number | undefined = undefined;
 
   constructor(transport: RenderTransport, stage: HTMLElement, viewport: Viewport) {
@@ -140,78 +133,92 @@ class PointerGestureController {
     this.#cancelScheduledFlush();
     this.#cancelMarquee();
     this.#marqueeOverlay.dispose();
-    this.#pointers.clear();
-    this.#pinchAnchor = undefined;
+    this.#touch.cancelAll();
     this.#activeDrag = undefined;
     this.#pending = undefined;
+    this.#lastPointerType = undefined;
     this.#abort.abort();
   }
 
   #handlePointerDown(event: PointerEvent): void {
-    if (!this.#canStartPointer(event)) {
+    this.#lastPointerType = event.pointerType;
+    if (event.pointerType === "touch") {
+      this.#handleTouchDown(event);
+      return;
+    }
+    if (
+      event.button !== 0
+      || this.#activeDrag !== undefined
+      || this.#touch.hasActiveTouches
+      || (event.shiftKey && event.ctrlKey)
+    ) {
+      return;
+    }
+    this.#touch.cancelAll();
+    const point = toStagePoint(event, this.#readStageBounds());
+    this.#flush();
+    this.#stage.setPointerCapture(event.pointerId);
+    if (event.shiftKey) {
+      this.#activeDrag = { kind: "marquee", pointerId: event.pointerId, start: point };
+      return;
+    }
+    if (event.ctrlKey) {
+      this.#activeDrag = { kind: "rotate", pointerId: event.pointerId, lastPoint: point };
+      return;
+    }
+    this.#activeDrag = { kind: "pan", pointerId: event.pointerId, lastPoint: point };
+  }
+
+  #handleTouchDown(event: PointerEvent): void {
+    if (event.button !== 0 || this.#activeDrag !== undefined) {
+      return;
+    }
+    if (!this.#touch.canAcceptPointer(event.pointerId)) {
+      this.#touch.onExtraTouchDown();
       return;
     }
     const point = toStagePoint(event, this.#readStageBounds());
     this.#flush();
     this.#stage.setPointerCapture(event.pointerId);
-    if (this.#pointers.size === 0 && event.shiftKey) {
-      this.#activeDrag = { kind: "marquee", pointerId: event.pointerId, start: point };
-      return;
-    }
-    if (this.#pointers.size === 0 && event.ctrlKey) {
-      this.#activeDrag = { kind: "rotate", pointerId: event.pointerId, lastPoint: point };
-      return;
-    }
-    this.#pointers.set(event.pointerId, point);
-    if (this.#pointers.size === 2) {
-      this.#pinchAnchor = this.#readPinchMetrics();
-    }
+    this.#touch.onTouchDown(event.pointerId, point, event.timeStamp);
   }
 
   #handlePointerMove(event: PointerEvent): void {
-    if (this.#activeDrag !== undefined) {
-      if (event.pointerId === this.#activeDrag.pointerId) {
-        this.#updateActiveDrag(this.#activeDrag, event);
+    if (this.#touch.hasPointer(event.pointerId)) {
+      const next = toStagePoint(event, this.#readStageBounds());
+      const intent = this.#touch.onTouchMove(event.pointerId, next);
+      if (intent?.kind === "pan") {
+        this.#accumulatePanDelta(intent.dx, intent.dy);
+      } else if (intent?.kind === "pinch") {
+        this.#scheduleFlush();
       }
       return;
     }
-
-    const previous = this.#pointers.get(event.pointerId);
-    if (!previous) {
-      return;
+    if (this.#activeDrag?.pointerId === event.pointerId) {
+      this.#updateActiveDrag(this.#activeDrag, event);
     }
-    const next = toStagePoint(event, this.#readStageBounds());
-    this.#pointers.set(event.pointerId, next);
-
-    if (this.#pinchAnchor !== undefined) {
-      this.#scheduleFlush();
-      return;
-    }
-    this.#accumulatePan(previous, next);
   }
 
   #handlePointerUp(event: PointerEvent): void {
-    if (this.#activeDrag?.pointerId === event.pointerId) {
-      if (this.#activeDrag.kind === "marquee") {
-        this.#commitMarquee(this.#activeDrag.start, event);
-      } else {
-        this.#endRotateDrag();
+    if (this.#touch.hasPointer(event.pointerId)) {
+      this.#flush();
+      const point = toStagePoint(event, this.#readStageBounds());
+      const tapZoom = this.#touch.onTouchUp(event.pointerId, point, event.timeStamp);
+      if (tapZoom) {
+        this.#emitAnchoredZoom(tapZoom.anchor, tapZoom.logScale);
       }
       return;
     }
-    this.#endPointer(event.pointerId);
+    this.#finishActiveDrag(event, "commit");
   }
 
   #handlePointerCancel(event: PointerEvent): void {
-    if (this.#activeDrag?.pointerId === event.pointerId) {
-      if (this.#activeDrag.kind === "marquee") {
-        this.#cancelMarquee();
-      } else {
-        this.#endRotateDrag();
-      }
+    if (this.#touch.hasPointer(event.pointerId)) {
+      this.#flush();
+      this.#touch.onTouchCancel(event.pointerId);
       return;
     }
-    this.#endPointer(event.pointerId);
+    this.#finishActiveDrag(event, "cancel");
   }
 
   #handleKeyDown(event: KeyboardEvent): void {
@@ -223,9 +230,10 @@ class PointerGestureController {
 
   #handleWheel(event: WheelEvent): void {
     event.preventDefault();
-    if (this.#activeDrag !== undefined || this.#pinchAnchor !== undefined) {
+    if (this.#isWheelBlocked()) {
       return;
     }
+    this.#touch.cancelAll();
     const bounds = this.#readStageBounds();
     const pageHeight = bounds.height > 0 ? bounds.height : globalThis.innerHeight;
     const factor = computeWheelZoomFactor(event.deltaY, event.deltaMode, pageHeight, event.ctrlKey);
@@ -247,24 +255,33 @@ class PointerGestureController {
 
   #handleDoubleClick(event: MouseEvent): void {
     if (
-      event.button !== 0
+      this.#lastPointerType === "touch"
+      || event.button !== 0
       || event.ctrlKey
       || event.metaKey
       || event.shiftKey
       || this.#activeDrag !== undefined
+      || this.#touch.hasActiveTouches
     ) {
       return;
     }
     event.preventDefault();
+    this.#touch.cancelAll();
     this.#flush();
-    const point = toStagePoint(event, this.#readStageBounds());
+    this.#emitAnchoredZoom(
+      toStagePoint(event, this.#readStageBounds()),
+      event.altKey ? -DOUBLE_CLICK_ZOOM_FACTOR : DOUBLE_CLICK_ZOOM_FACTOR,
+    );
+  }
+
+  #emitAnchoredZoom(anchor: StagePoint, logScale: number): void {
     const scale = this.#viewport.getScale();
     this.#transport.sendClientMessage({
       type: CLIENT_TRANSFORM_VIEW,
       anchored: {
-        anchorX: point.x * scale,
-        anchorY: point.y * scale,
-        logScale: event.altKey ? -DOUBLE_CLICK_ZOOM_FACTOR : DOUBLE_CLICK_ZOOM_FACTOR,
+        anchorX: anchor.x * scale,
+        anchorY: anchor.y * scale,
+        logScale,
       },
     });
   }
@@ -272,9 +289,14 @@ class PointerGestureController {
   #updateActiveDrag(active: ActiveDrag, event: PointerEvent): void {
     const bounds = this.#readStageBounds();
     const next = toStagePoint(event, bounds);
+    if (active.kind === "pan") {
+      this.#activeDrag = { kind: "pan", pointerId: active.pointerId, lastPoint: next };
+      this.#accumulatePanDelta(next.x - active.lastPoint.x, next.y - active.lastPoint.y);
+      return;
+    }
     if (active.kind === "marquee") {
       const geometry = computeMarqueeGeometry(active.start, next, bounds.width, bounds.height);
-      if (!geometry || (geometry.selection.width === 0 && geometry.selection.height === 0)) {
+      if (!geometry?.canCommit) {
         this.#marqueeOverlay.hide();
       } else {
         this.#marqueeOverlay.show(geometry.selection, geometry.frame);
@@ -296,13 +318,13 @@ class PointerGestureController {
     this.#scheduleFlush();
   }
 
-  #accumulatePan(previous: StagePoint, next: StagePoint): void {
+  #accumulatePanDelta(rawDx: number, rawDy: number): void {
     if (this.#pending !== undefined && this.#pending.kind !== "pan") {
       this.#flush();
     }
     const scale = this.#viewport.getScale();
-    const dx = (next.x - previous.x) * scale;
-    const dy = (next.y - previous.y) * scale;
+    const dx = rawDx * scale;
+    const dy = rawDy * scale;
     if (dx === 0 && dy === 0) {
       return;
     }
@@ -318,6 +340,17 @@ class PointerGestureController {
     }
     this.#pending = { kind: "pan", dx: nextDx, dy: nextDy };
     this.#scheduleFlush();
+  }
+
+  #finishActiveDrag(event: PointerEvent, mode: "commit" | "cancel"): void {
+    if (this.#activeDrag?.pointerId !== event.pointerId) return;
+    if (this.#activeDrag.kind === "marquee") {
+      if (mode === "commit") this.#commitMarquee(this.#activeDrag.start, event);
+      else this.#cancelMarquee();
+      return;
+    }
+    this.#flush();
+    this.#activeDrag = undefined;
   }
 
   #commitMarquee(start: StagePoint, event: PointerEvent): void {
@@ -347,20 +380,6 @@ class PointerGestureController {
     this.#marqueeOverlay.hide();
   }
 
-  #endRotateDrag(): void {
-    this.#flush();
-    this.#activeDrag = undefined;
-  }
-
-  #endPointer(pointerId: number): void {
-    if (!this.#pointers.has(pointerId)) {
-      return;
-    }
-    this.#flush();
-    this.#pointers.delete(pointerId);
-    this.#pinchAnchor = undefined;
-  }
-
   #scheduleFlush(): void {
     if (this.#rafId !== undefined) {
       return;
@@ -373,8 +392,11 @@ class PointerGestureController {
 
   #flush(): void {
     this.#cancelScheduledFlush();
-    if (this.#pinchAnchor !== undefined) {
-      this.#flushPinch(this.#pinchAnchor);
+    if (this.#touch.isPinching) {
+      const delta = this.#touch.consumePinchDelta();
+      if (delta) {
+        this.#emitPinchDelta(delta);
+      }
       return;
     }
     const pending = this.#pending;
@@ -420,36 +442,23 @@ class PointerGestureController {
     }
   }
 
-  #flushPinch(anchor: PinchMetrics): void {
-    const current = this.#readPinchMetrics();
-    this.#pinchAnchor = current;
-
+  #emitPinchDelta(delta: PinchDelta): void {
     const scale = this.#viewport.getScale();
-    const panDx = (current.midX - anchor.midX) * scale;
-    const panDy = (current.midY - anchor.midY) * scale;
-    const logScale = computePinchZoomFactor(anchor.distance, current.distance);
-    const deltaRotation = computePinchRotationDelta(
-      anchor.angle,
-      current.angle,
-      anchor.distance,
-      current.distance,
-    );
+    const panDx = delta.panDx * scale;
+    const panDy = delta.panDy * scale;
     const hasPan = panDx !== 0 || panDy !== 0;
-    const hasZoom = logScale !== 0;
-    const hasRotation = deltaRotation !== 0;
-    if (!hasPan && !hasZoom && !hasRotation) {
-      return;
-    }
+    const hasZoom = delta.logScale !== 0;
+    const hasRotation = delta.deltaRotation !== 0;
     this.#transport.sendClientMessage({
       type: CLIENT_TRANSFORM_VIEW,
       ...(hasPan ? { pan: { dx: panDx, dy: panDy } } : {}),
       ...(hasZoom || hasRotation
         ? {
             anchored: {
-              anchorX: current.midX * scale,
-              anchorY: current.midY * scale,
-              ...(hasZoom ? { logScale } : {}),
-              ...(hasRotation ? { deltaRotation } : {}),
+              anchorX: delta.anchorX * scale,
+              anchorY: delta.anchorY * scale,
+              ...(hasZoom ? { logScale: delta.logScale } : {}),
+              ...(hasRotation ? { deltaRotation: delta.deltaRotation } : {}),
             },
           }
         : {}),
@@ -463,29 +472,11 @@ class PointerGestureController {
     }
   }
 
-  #canStartPointer(event: PointerEvent): boolean {
+  #isWheelBlocked(): boolean {
     return (
-      event.button === 0
-      && this.#activeDrag === undefined
-      && !this.#pointers.has(event.pointerId)
-      && this.#pointers.size < 2
-      && !(event.shiftKey && event.ctrlKey)
+      (this.#activeDrag !== undefined && this.#activeDrag.kind !== "pan")
+      || this.#touch.hasActiveTouches
     );
-  }
-
-  #readPinchMetrics(): PinchMetrics {
-    const iterator = this.#pointers.values();
-    const first = iterator.next().value;
-    const second = iterator.next().value;
-    assert(first && second, "Pinch metrics require two active pointers");
-    const deltaX = second.x - first.x;
-    const deltaY = second.y - first.y;
-    return {
-      midX: (first.x + second.x) * 0.5,
-      midY: (first.y + second.y) * 0.5,
-      distance: Math.hypot(deltaX, deltaY),
-      angle: Math.atan2(deltaY, deltaX),
-    };
   }
 
   #readStageBounds(): StageBounds {

@@ -15,6 +15,22 @@ export interface StagePoint {
   readonly y: number;
 }
 
+export interface PinchMetrics {
+  readonly midX: number;
+  readonly midY: number;
+  readonly distance: number;
+  readonly angle: number;
+}
+
+export interface PinchDelta {
+  readonly panDx: number;
+  readonly panDy: number;
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly logScale: number;
+  readonly deltaRotation: number;
+}
+
 export interface MarqueeRect {
   readonly left: number;
   readonly top: number;
@@ -50,6 +66,43 @@ export function accumulateWheelLogScale(currentLogScale: number, deltaLogScale: 
     -MAX_WHEEL_ZOOM_FACTOR,
     MAX_WHEEL_ZOOM_FACTOR,
   );
+}
+
+export function computePinchMetrics(first: StagePoint, second: StagePoint): PinchMetrics {
+  const deltaX = second.x - first.x;
+  const deltaY = second.y - first.y;
+  return {
+    midX: (first.x + second.x) * 0.5,
+    midY: (first.y + second.y) * 0.5,
+    distance: Math.hypot(deltaX, deltaY),
+    angle: Math.atan2(deltaY, deltaX),
+  };
+}
+
+export function computePinchDelta(
+  anchor: PinchMetrics,
+  current: PinchMetrics,
+): PinchDelta | undefined {
+  const panDx = current.midX - anchor.midX;
+  const panDy = current.midY - anchor.midY;
+  const logScale = computePinchZoomFactor(anchor.distance, current.distance);
+  const deltaRotation = computePinchRotationDelta(
+    anchor.angle,
+    current.angle,
+    anchor.distance,
+    current.distance,
+  );
+  if (panDx === 0 && panDy === 0 && logScale === 0 && deltaRotation === 0) {
+    return undefined;
+  }
+  return {
+    panDx,
+    panDy,
+    anchorX: current.midX,
+    anchorY: current.midY,
+    logScale,
+    deltaRotation,
+  };
 }
 
 export function computePinchZoomFactor(previousDistance: number, currentDistance: number): number {
