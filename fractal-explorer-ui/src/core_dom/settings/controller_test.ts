@@ -205,11 +205,25 @@ function withControllerHarness(
   const reducedMotionQuery = new FakeMediaQueryList(reducedMotion);
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
   const previousMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+  const previousAddEventListener = Object.getOwnPropertyDescriptor(globalThis, "addEventListener");
+  const previousHtmlElement = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
+  Object.defineProperty(globalThis, "HTMLElement", {
+    configurable: true,
+    writable: true,
+    value: FakeNode,
+  });
+  Object.defineProperty(globalThis, "addEventListener", {
+    configurable: true,
+    writable: true,
+    value: (): void => {},
+  });
   Object.defineProperty(globalThis, "document", {
     configurable: true,
     writable: true,
     value: {
+      body: root,
       documentElement: new FakeNode("html"),
+      activeElement: root,
       createElement: (tag: string): FakeNode => new FakeNode(tag),
       querySelector: (selector: string): FakeNode | undefined => root.querySelector(selector),
       querySelectorAll: (selector: string): FakeNode[] => root.querySelectorAll(selector),
@@ -271,6 +285,13 @@ function withControllerHarness(
     else Reflect.deleteProperty(globalThis, "document");
     if (previousMatchMedia) Object.defineProperty(globalThis, "matchMedia", previousMatchMedia);
     else Reflect.deleteProperty(globalThis, "matchMedia");
+    if (previousAddEventListener) {
+      Object.defineProperty(globalThis, "addEventListener", previousAddEventListener);
+    } else {
+      Reflect.deleteProperty(globalThis, "addEventListener");
+    }
+    if (previousHtmlElement) Object.defineProperty(globalThis, "HTMLElement", previousHtmlElement);
+    else Reflect.deleteProperty(globalThis, "HTMLElement");
   }
 }
 
@@ -396,19 +417,8 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
     );
   });
 
-  void it("locks Remove Color at one stop and toggles active state on the settings button", () => {
-    withControllerHarness(false, ({ store, settingsButton, settingsPane, removeColorButton }) => {
-      assert.equal(settingsButton.classList.has("active"), false);
-      assert.equal(settingsPane.classList.has("hidden"), true);
-      settingsButton.dispatch("click");
-      assert.equal(settingsButton.classList.has("active"), true);
-      assert.equal(settingsButton.attributes.get("aria-expanded"), "true");
-      assert.equal(settingsPane.classList.has("hidden"), false);
-      settingsButton.dispatch("click");
-      assert.equal(settingsButton.classList.has("active"), false);
-      assert.equal(settingsButton.attributes.get("aria-expanded"), "false");
-      assert.equal(settingsPane.classList.has("hidden"), true);
-
+  void it("locks Remove Color when one or fewer palette stops remain", () => {
+    withControllerHarness(false, ({ store, removeColorButton }) => {
       // SAMPLE_INIT starts with a single color stop, so Remove Color must be disabled.
       assert.equal(removeColorButton.disabled, true);
       store.setPalette(

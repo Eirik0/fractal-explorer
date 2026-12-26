@@ -53,6 +53,7 @@ class FakeDomNode {
   };
 
   public readonly listeners = new Map<string, Set<GenericListener>>();
+  public parent: FakeDomNode | undefined = undefined;
   public id = "";
   public type = "";
   public value = "";
@@ -65,26 +66,75 @@ class FakeDomNode {
   public checked = false;
   public disabled = false;
   public selected = false;
+  public open = false;
+  public focusCount = 0;
 
   constructor(tagName: string) {
     this.tagName = tagName.toUpperCase();
   }
 
   public append(...nodes: (FakeDomNode | string)[]): void {
-    this.children.push(...nodes);
+    for (const node of nodes) {
+      if (node instanceof FakeDomNode) node.parent = this;
+      this.children.push(node);
+    }
   }
 
   public before(...nodes: (FakeDomNode | string)[]): void {
+    for (const node of nodes) {
+      if (node instanceof FakeDomNode) node.parent = this;
+    }
     this.children.unshift(...nodes);
   }
 
-  public remove(): void {}
+  public after(...nodes: (FakeDomNode | string)[]): void {
+    const target = this.parent ?? this;
+    for (const node of nodes) {
+      if (node instanceof FakeDomNode) node.parent = target;
+      target.children.push(node);
+    }
+  }
+
+  public remove(): void {
+    if (!this.parent) return;
+    const index = this.parent.children.indexOf(this);
+    if (index >= 0) this.parent.children.splice(index, 1);
+    this.parent = undefined;
+  }
 
   public setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
   }
 
+  public showModal(): void {
+    this.open = true;
+  }
+
+  public close(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.dispatch("close");
+  }
+
+  public focus(): void {
+    this.focusCount += 1;
+  }
+
+  public blur(): void {}
+
+  public contains(node: unknown): boolean {
+    if (node === this) return true;
+    for (const child of this.children) {
+      if (child instanceof FakeDomNode && child.contains(node)) return true;
+    }
+    return false;
+  }
+
   public scrollIntoView(): void {}
+
+  public closest(): FakeDomNode | undefined {
+    return undefined;
+  }
 
   public getBoundingClientRect(): {
     readonly left: number;
@@ -145,9 +195,14 @@ const SAMPLE_INIT: ServerInit = {
 };
 
 interface ExplorerUiFixture {
+  readonly body: FakeDomNode;
   readonly stage: FakeDomNode;
+  readonly settingsButton: FakeDomNode;
+  readonly settingsPane: FakeDomNode;
   readonly resetButton: FakeDomNode;
+  readonly helpButton: FakeDomNode;
   readonly globalListeners: ReadonlyMap<string, ReadonlySet<GenericListener>>;
+  readonly dispatchGlobalKeyDown: (key: string) => void;
   readonly restoreGlobals: () => void;
 }
 
@@ -159,6 +214,8 @@ function createExplorerUiFixture(): ExplorerUiFixture {
   settingsButton.id = "settings-button";
   const resetButton = new FakeDomNode("button");
   resetButton.id = "reset-view-button";
+  const helpButton = new FakeDomNode("button");
+  helpButton.id = "help-button";
   const settingsPane = new FakeDomNode("div");
   settingsPane.id = "settings-pane";
   settingsPane.classList.add("hidden");
@@ -177,7 +234,7 @@ function createExplorerUiFixture(): ExplorerUiFixture {
     section.id = sectionId;
     settingsPane.append(section);
   }
-  body.append(stage, settingsButton, resetButton, settingsPane);
+  body.append(stage, settingsButton, resetButton, helpButton, settingsPane);
 
   const globalListeners = new Map<string, Set<GenericListener>>();
   const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
@@ -209,16 +266,42 @@ function createExplorerUiFixture(): ExplorerUiFixture {
     },
   );
   overrideGlobal("document", {
+    body,
     documentElement: new FakeDomNode("html"),
+    activeElement: stage,
     createElement: (tag: string): FakeDomNode => new FakeDomNode(tag),
     querySelector: (selector: string): FakeDomNode | undefined => body.querySelector(selector),
     querySelectorAll: (selector: string): FakeDomNode[] => body.querySelectorAll(selector),
   });
 
   return {
+    body,
     stage,
+    settingsButton,
+    settingsPane,
     resetButton,
+    helpButton,
     globalListeners,
+    dispatchGlobalKeyDown: (key: string): void => {
+      let prevented = false;
+      const event = {
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        repeat: false,
+        target: stage,
+        get defaultPrevented(): boolean {
+          return prevented;
+        },
+        preventDefault: (): void => {
+          prevented = true;
+        },
+      };
+      for (const listener of globalListeners.get("keydown") ?? []) {
+        listener(event);
+      }
+    },
     restoreGlobals: (): void => {
       for (const [name, descriptor] of savedGlobals) {
         if (descriptor) {
@@ -232,7 +315,7 @@ function createExplorerUiFixture(): ExplorerUiFixture {
 }
 
 void describe("mountExplorerUi", () => {
-  void it("mounts viewport, pointer, keyboard, and settings controllers and tears down cleanly", () => {
+  void it("mounts viewport, HUD surfaces, shortcuts dialog, and tears down cleanly", () => {
     const fixture = createExplorerUiFixture();
     const messages: ClientMessage[] = [];
     const overlayResizes: OverlayResize[] = [];
@@ -259,11 +342,31 @@ void describe("mountExplorerUi", () => {
       assert.equal(overlayResizes.length, 1);
       assert.deepEqual(messages[0], { type: CLIENT_RESIZE, width: 800, height: 600 });
 
+      fixture.settingsButton.dispatch("click");
+      assert.equal(fixture.settingsPane.classList.has("hidden"), false);
+      assert.equal(fixture.settingsButton.attributes.get("aria-expanded"), "true");
+      fixture.dispatchGlobalKeyDown("Escape");
+      assert.equal(fixture.settingsPane.classList.has("hidden"), true);
+      assert.equal(fixture.settingsButton.focusCount, 1);
+
       fixture.resetButton.dispatch("click");
       assert.deepEqual(messages[1], { type: CLIENT_RESET_VIEW });
 
-      const keydownListeners = fixture.globalListeners.get("keydown");
-      assert.ok(keydownListeners && keydownListeners.size >= 2);
+      const dialog = fixture.body.querySelector("#shortcuts-dialog");
+      assert.ok(dialog);
+      assert.equal(dialog.open, false);
+
+      // Pressing ? toggles the shortcuts modal open and suppresses canvas reset while open.
+      fixture.dispatchGlobalKeyDown("?");
+      assert.equal(dialog.open, true);
+      assert.equal(fixture.helpButton.attributes.get("aria-expanded"), "true");
+      fixture.dispatchGlobalKeyDown("r");
+      assert.equal(messages.length, 2);
+
+      // Pressing ? again closes the dialog and restores focus to #viewport-stage.
+      fixture.dispatchGlobalKeyDown("?");
+      assert.equal(dialog.open, false);
+      assert.equal(fixture.stage.focusCount, 1);
 
       dispose();
 

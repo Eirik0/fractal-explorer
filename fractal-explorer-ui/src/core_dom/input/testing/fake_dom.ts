@@ -67,7 +67,7 @@ export class FakeDomElement {
   }
 
   public closest(selector: string): FakeDomElement | undefined {
-    return selector === "#settings-pane" && this.insidePanel ? this : undefined;
+    return selector === ".ui-panel, dialog" && this.insidePanel ? this : undefined;
   }
 
   public setAttribute(name: string, value: string): void {

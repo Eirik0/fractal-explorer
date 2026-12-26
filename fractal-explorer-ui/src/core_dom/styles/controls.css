@@ -2,7 +2,7 @@
   position: absolute;
   top: calc(10px + var(--safe-top));
   left: calc(10px + var(--safe-left));
-  z-index: var(--z-chrome);
+  z-index: var(--z-hud);
   display: flex;
   gap: 6px;
   touch-action: manipulation;
@@ -21,13 +21,13 @@
   backdrop-filter: blur(2px);
 }
 
-#settings-button.active {
+#canvas-controls > button.active {
   background: var(--color-border);
 }
 
 /* Panel & Interactive Primitives */
 .ui-panel {
-  z-index: var(--z-chrome);
+  z-index: var(--z-hud);
   touch-action: manipulation;
   backdrop-filter: blur(2px);
 }
@@ -62,7 +62,7 @@
 }
 
 /* Buttons, Selects, and Text/Number Inputs */
-.ui-interactive:not([type="range"], [type="checkbox"], [type="color"]) {
+.ui-interactive:where(:not([type="range"], [type="checkbox"], [type="color"])) {
   padding: 4px 8px;
   border-radius: 4px;
 }

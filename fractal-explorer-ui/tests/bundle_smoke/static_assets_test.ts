@@ -37,7 +37,7 @@ void describe("Oxc production bundle static assets", () => {
     assert.match(cssText, /--thumb-size:\s*24px/);
     assert.match(cssText, /font-size:\s*16px/);
     assert.match(cssText, /color-scheme:\s*dark/);
-    assert.match(cssText, /--z-chrome:\s*10/);
+    assert.match(cssText, /--z-hud:\s*10/);
     assert.match(cssText, /prefers-reduced-transparency:\s*reduce/);
     assert.match(cssText, /forced-colors:\s*active/);
     assert.match(cssText, /forced-color-adjust:\s*none/);

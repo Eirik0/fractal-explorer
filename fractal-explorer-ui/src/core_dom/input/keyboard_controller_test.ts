@@ -11,6 +11,7 @@ import { type Viewport } from "../viewport.ts";
 import {
   type KeyboardStageMetrics,
   initializeKeyboardController,
+  isShortcutsToggleEvent,
   resolveKeyboardCommand,
 } from "./keyboard_controller.ts";
 import {
@@ -189,8 +190,54 @@ void describe("resolveKeyboardCommand", () => {
       { key: "ArrowDown", hasModifier: false, repeat: false, targetTagName: "BUTTON" },
       { key: "+", hasModifier: false, repeat: false, targetTagName: "BUTTON" },
       { key: "]", hasModifier: false, repeat: false, targetTagName: "A" },
+      { key: "r", hasModifier: false, repeat: false, targetTagName: "BODY", isModalOpen: true },
+      {
+        key: "ArrowLeft",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "BODY",
+        isModalOpen: true,
+      },
     ]) {
       assert.equal(resolveKeyboardCommand(info, readDefaultStage), undefined);
+    }
+  });
+
+  void it("matches unmodified non-repeat ? outside editable targets even while a modal is open", () => {
+    assert.equal(
+      isShortcutsToggleEvent({
+        key: "?",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "BODY",
+        isModalOpen: false,
+      }),
+      true,
+    );
+    assert.equal(
+      isShortcutsToggleEvent({
+        key: "?",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "DIALOG",
+        isModalOpen: true,
+      }),
+      true,
+    );
+    for (const info of [
+      { key: "?", hasModifier: true, repeat: false, targetTagName: "BODY" },
+      { key: "?", hasModifier: false, repeat: true, targetTagName: "BODY" },
+      { key: "?", hasModifier: false, repeat: false, targetTagName: "INPUT" },
+      { key: "?", hasModifier: false, repeat: false, targetTagName: "TEXTAREA" },
+      {
+        key: "?",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "DIV",
+        isContentEditable: true,
+      },
+    ]) {
+      assert.equal(isShortcutsToggleEvent(info), false);
     }
   });
 
@@ -221,7 +268,15 @@ void describe("resolveKeyboardCommand", () => {
         getScale: () => 2,
       } as unknown as Viewport;
 
-      const dispose = initializeKeyboardController(transport, fakeStage, fakeViewport);
+      let shortcutToggles = 0;
+      let modalOpen = false;
+      const dispose = initializeKeyboardController(transport, fakeStage, fakeViewport, {
+        isModalOpen: () => modalOpen,
+        onToggleShortcuts: () => {
+          shortcutToggles += 1;
+          modalOpen = !modalOpen;
+        },
+      });
       assert.equal(globalListeners.listeners.size, 1);
       const dispatch = globalListeners.listeners.get("keydown");
       assert.ok(dispatch);
@@ -251,6 +306,43 @@ void describe("resolveKeyboardCommand", () => {
           prevented += 1;
         },
       });
+      dispatch({
+        key: "?",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        repeat: false,
+        target: new FakeDomElement("BODY"),
+        preventDefault: (): void => {
+          prevented += 1;
+        },
+      });
+      // While the shortcuts modal is open, canvas reset and navigation stay suppressed,
+      // while ? still toggles the modal closed.
+      dispatch({
+        key: "r",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        repeat: false,
+        target: new FakeDomElement("BODY"),
+        preventDefault: (): void => {
+          prevented += 1;
+        },
+      });
+      dispatch({
+        key: "?",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        repeat: false,
+        target: new FakeDomElement("BODY"),
+        preventDefault: (): void => {
+          prevented += 1;
+        },
+      });
+      assert.equal(shortcutToggles, 2);
+      assert.equal(modalOpen, false);
       dispatch({
         key: "Escape",
         ctrlKey: false,
@@ -285,7 +377,7 @@ void describe("resolveKeyboardCommand", () => {
         },
       });
       assert.equal(rectReads, 1);
-      assert.equal(prevented, 2);
+      assert.equal(prevented, 4);
       assert.deepEqual(sent, [
         {
           type: CLIENT_TRANSFORM_VIEW,

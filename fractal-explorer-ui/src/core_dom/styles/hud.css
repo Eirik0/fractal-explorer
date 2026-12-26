@@ -1,0 +1,154 @@
+/* Top-Right Help Trigger & Modal Dialog Surfaces */
+#help-button {
+  position: absolute;
+  top: calc(10px + var(--safe-top));
+  right: calc(10px + var(--safe-right));
+  z-index: var(--z-hud);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+  line-height: 1;
+  backdrop-filter: blur(2px);
+}
+
+#help-button.active {
+  background: var(--color-border);
+}
+
+dialog.modal-dialog {
+  width: min(500px, calc(100dvw - 24px - var(--safe-left) - var(--safe-right)));
+  max-width: calc(100dvw - 24px - var(--safe-left) - var(--safe-right));
+  max-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
+  padding: 0;
+  margin: auto;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+dialog.modal-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+  backdrop-filter: blur(2px);
+}
+
+.dialog-surface {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+
+.dialog-header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.dialog-close {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.dialog-body {
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dialog-body:focus {
+  outline: none;
+}
+
+.dialog-body:focus-visible {
+  outline: 2px solid var(--color-fg);
+  outline-offset: -2px;
+}
+
+.shortcuts-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.shortcuts-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shortcuts-heading {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--color-fg) 80%, transparent);
+  letter-spacing: 0.04em;
+}
+
+.shortcuts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.shortcut-row {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 4px 0;
+  font-size: 0.85rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 45%, transparent);
+}
+
+.shortcut-row:last-child {
+  border-bottom: 0;
+}
+
+.shortcut-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.shortcut-separator {
+  font-size: 0.75rem;
+  color: color-mix(in srgb, var(--color-fg) 65%, transparent);
+}
+
+.shortcut-key {
+  padding: 2px 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.3;
+  background: color-mix(in srgb, var(--color-bg-base) 80%, var(--color-fg) 10%);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+
+.shortcut-description {
+  margin: 0;
+  color: color-mix(in srgb, var(--color-fg) 90%, transparent);
+  text-align: right;
+}

@@ -18,7 +18,7 @@
   --z-overlay: 1;
   --z-marquee: 2;
   --z-status: 5;
-  --z-chrome: 10;
+  --z-hud: 10;
 }
 
 /* Box-Sizing Reset */

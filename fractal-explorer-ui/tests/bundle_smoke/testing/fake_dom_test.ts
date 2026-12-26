@@ -65,5 +65,17 @@ void describe("FakeElement DOM shim", () => {
     });
     button.dispatch("click", { detail: 1 });
     assert.deepEqual(events, [{ detail: 1 }]);
+
+    const dialog = new FakeElement("dialog");
+    let closedCount = 0;
+    dialog.addEventListener("close", () => {
+      closedCount += 1;
+    });
+    dialog.showModal();
+    assert.equal(dialog.open, true);
+    dialog.close();
+    assert.equal(dialog.open, false);
+    assert.equal(closedCount, 1);
+    dialog.focus();
   });
 });

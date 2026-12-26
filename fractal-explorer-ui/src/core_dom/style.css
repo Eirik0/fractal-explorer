@@ -2,4 +2,5 @@
 @import "./styles/viewport.css";
 @import "./styles/controls.css";
 @import "./styles/settings.css";
+@import "./styles/hud.css";
 @import "./styles/media.css";
